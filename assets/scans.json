@@ -163,7 +163,8 @@
         "look": "deep vertical fissures between grey checkered ridges",
         "for": [
           "Oak",
-          "Hawthorn"
+          "Hawthorn",
+          "Blackthorn"
         ],
         "source": "oak"
       },
@@ -191,7 +192,10 @@
         "for": [
           "California sycamore",
           "Shrub",
-          "Gorse"
+          "Gorse",
+          "Sea buckthorn",
+          "Elder",
+          "Scotch broom"
         ],
         "source": "bark_willow_02"
       },
@@ -820,6 +824,266 @@
           "Monterey cypress"
         ],
         "source": "ai_cypress_bark"
+      },
+      {
+        "id": "ash",
+        "layer": 31,
+        "tileCm": [
+          55,
+          55
+        ],
+        "tileFrom": "estimated: ~12 diamond ridges across, a mature ash's 3–5 cm",
+        "meanLinear": [
+          0.289,
+          0.256,
+          0.215
+        ],
+        "meanColor": "#928a80",
+        "roughness": 0.787,
+        "seams": {
+          "albedo": 0.796,
+          "normal": 1.267
+        },
+        "origin": "generated",
+        "look": "pale grey bark in a tight net of narrow interlacing diamond ridges (a European ash's)",
+        "for": [
+          "Ash"
+        ],
+        "source": "ai_ash_bark"
+      },
+      {
+        "id": "sycMaple",
+        "layer": 32,
+        "tileCm": [
+          60,
+          60
+        ],
+        "tileFrom": "estimated: ~8 flaking plates across, a mature sycamore maple's 5–10 cm",
+        "meanLinear": [
+          0.314,
+          0.233,
+          0.176
+        ],
+        "meanColor": "#988574",
+        "roughness": 0.789,
+        "seams": {
+          "albedo": 0.728,
+          "normal": 1.212
+        },
+        "origin": "generated",
+        "look": "grey to pinkish-grey bark flaking in irregular plates with orange-brown and pale buff patches (a sycamore maple's)",
+        "for": [
+          "Sycamore maple"
+        ],
+        "source": "ai_sycmaple_bark"
+      },
+      {
+        "id": "whiteWillow",
+        "layer": 33,
+        "tileCm": [
+          60,
+          60
+        ],
+        "tileFrom": "estimated: ~10 coarse ridges across, a mature white willow's 4–7 cm",
+        "meanLinear": [
+          0.182,
+          0.144,
+          0.111
+        ],
+        "meanColor": "#766a5e",
+        "roughness": 0.795,
+        "seams": {
+          "albedo": 0.769,
+          "normal": 1.188
+        },
+        "origin": "generated",
+        "look": "grey-brown bark in deep coarse interlacing vertical furrows (a white willow's)",
+        "for": [
+          "White willow"
+        ],
+        "source": "ai_whitewillow_bark"
+      },
+      {
+        "id": "larch",
+        "layer": 34,
+        "tileCm": [
+          65,
+          65
+        ],
+        "tileFrom": "estimated: ~7 scaly plates across, a mature European larch's 6–12 cm",
+        "meanLinear": [
+          0.194,
+          0.125,
+          0.104
+        ],
+        "meanColor": "#7a635b",
+        "roughness": 0.798,
+        "seams": {
+          "albedo": 0.728,
+          "normal": 1.224
+        },
+        "origin": "generated",
+        "look": "thick reddish-brown to grey-brown scaly plates split by deep fissures with pinkish-red inner bark (a European larch's)",
+        "for": [
+          "European larch"
+        ],
+        "source": "ai_larch_bark"
+      },
+      {
+        "id": "lime",
+        "layer": 35,
+        "tileCm": [
+          55,
+          55
+        ],
+        "tileFrom": "estimated: ~14 narrow ridges across, a mature small-leaved lime's 2–5 cm",
+        "meanLinear": [
+          0.184,
+          0.147,
+          0.112
+        ],
+        "meanColor": "#776b5e",
+        "roughness": 0.795,
+        "seams": {
+          "albedo": 0.714,
+          "normal": 1.113
+        },
+        "origin": "generated",
+        "look": "grey-brown bark with fine close shallow vertical fissures and long flat ridges, small burrs (a small-leaved lime's)",
+        "for": [
+          "Small-leaved lime"
+        ],
+        "source": "ai_lime_bark"
+      },
+      {
+        "id": "hemlock",
+        "layer": 36,
+        "tileCm": [
+          65,
+          65
+        ],
+        "tileFrom": "estimated: ~8 flat-topped ridges across, a mature western hemlock's 5–10 cm",
+        "meanLinear": [
+          0.101,
+          0.05,
+          0.034
+        ],
+        "meanColor": "#593f34",
+        "roughness": 0.812,
+        "seams": {
+          "albedo": 0.709,
+          "normal": 1.142
+        },
+        "origin": "generated",
+        "look": "dark reddish-brown to russet bark in thick flat-topped scaly ridges with deep fissures (a western hemlock's)",
+        "for": [
+          "Western hemlock"
+        ],
+        "source": "ai_hemlock_bark"
+      },
+      {
+        "id": "redAlder",
+        "layer": 37,
+        "tileCm": [
+          70,
+          70
+        ],
+        "tileFrom": "estimated: lichen blotches 5–15 cm across on a pale smooth stem",
+        "meanLinear": [
+          0.502,
+          0.485,
+          0.452
+        ],
+        "meanColor": "#bcb9b3",
+        "roughness": 0.81,
+        "seams": {
+          "albedo": 0.757,
+          "normal": 1.126
+        },
+        "origin": "generated",
+        "look": "smooth thin pale ash-grey bark with whitish lichen blotches and faint horizontal lenticels (a red alder's)",
+        "for": [
+          "Red alder"
+        ],
+        "source": "ai_redalder_bark"
+      },
+      {
+        "id": "norMaple",
+        "layer": 38,
+        "tileCm": [
+          55,
+          55
+        ],
+        "tileFrom": "estimated: ~16 close ridges across, a mature Norway maple's 2–4 cm",
+        "meanLinear": [
+          0.2,
+          0.175,
+          0.148
+        ],
+        "meanColor": "#7b746b",
+        "roughness": 0.796,
+        "seams": {
+          "albedo": 0.695,
+          "normal": 1.172
+        },
+        "origin": "generated",
+        "look": "grey bark in close regular shallow vertical ridges that never flake (a Norway maple's)",
+        "for": [
+          "Norway maple"
+        ],
+        "source": "ai_normaple_bark"
+      },
+      {
+        "id": "hornbeam",
+        "layer": 39,
+        "tileCm": [
+          75,
+          75
+        ],
+        "tileFrom": "estimated: muscle-like flutes 8–18 cm wide across a hornbeam stem",
+        "meanLinear": [
+          0.215,
+          0.205,
+          0.185
+        ],
+        "meanColor": "#807d77",
+        "roughness": 0.818,
+        "seams": {
+          "albedo": 0.771,
+          "normal": 1.208
+        },
+        "origin": "generated",
+        "look": "smooth steel-grey bark with faint paler streaks and twisted muscle-like ripples (a hornbeam's)",
+        "for": [
+          "Hornbeam"
+        ],
+        "source": "ai_hornbeam_bark"
+      },
+      {
+        "id": "aspen",
+        "layer": 40,
+        "tileCm": [
+          70,
+          70
+        ],
+        "tileFrom": "estimated: dark diamond lenticels 3–8 cm wide across an aspen stem",
+        "meanLinear": [
+          0.378,
+          0.352,
+          0.254
+        ],
+        "meanColor": "#a5a08a",
+        "roughness": 0.766,
+        "seams": {
+          "albedo": 0.654,
+          "normal": 0.865
+        },
+        "origin": "generated",
+        "look": "smooth pale greenish-grey to cream bark with dark diamond-shaped lenticels and black rough patches (an aspen's)",
+        "for": [
+          "Aspen"
+        ],
+        "source": "ai_aspen_bark"
       }
     ]
   },
@@ -1163,7 +1427,8 @@
         ],
         "look": "palmate maple leaves",
         "for": [
-          "Sugar maple"
+          "Sugar maple",
+          "Sycamore maple"
         ],
         "source": "LeafSet010"
       },
@@ -4020,6 +4285,1355 @@
           "Gorse"
         ],
         "source": "ai_gorse_sprig"
+      },
+      {
+        "id": "ash",
+        "size": [
+          512,
+          960
+        ],
+        "lengthCm": 30,
+        "tone": false,
+        "meanLinear": [
+          0.134,
+          0.191,
+          0.041
+        ],
+        "meanColor": "#667939",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 192,
+            "y": 468,
+            "w": 185,
+            "h": 236,
+            "base": [
+              94.5,
+              230
+            ],
+            "tip": [
+              155,
+              6
+            ],
+            "size": 0.498
+          },
+          {
+            "x": 4,
+            "y": 468,
+            "w": 184,
+            "h": 238,
+            "base": [
+              90.5,
+              232
+            ],
+            "tip": [
+              153.5,
+              6
+            ],
+            "size": 0.504
+          },
+          {
+            "x": 4,
+            "y": 710,
+            "w": 183,
+            "h": 236,
+            "base": [
+              90,
+              230
+            ],
+            "tip": [
+              154.5,
+              6
+            ],
+            "size": 0.499
+          },
+          {
+            "x": 192,
+            "y": 4,
+            "w": 114,
+            "h": 459,
+            "base": [
+              57,
+              453
+            ],
+            "tip": [
+              56.5,
+              6
+            ],
+            "size": 0.998
+          },
+          {
+            "x": 400,
+            "y": 4,
+            "w": 98,
+            "h": 378,
+            "base": [
+              49.5,
+              372
+            ],
+            "tip": [
+              86,
+              6
+            ],
+            "size": 0.816
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 83,
+            "h": 460,
+            "base": [
+              38.5,
+              454
+            ],
+            "tip": [
+              40.5,
+              6
+            ],
+            "size": 0.999
+          },
+          {
+            "x": 91,
+            "y": 4,
+            "w": 97,
+            "h": 460,
+            "base": [
+              49,
+              454
+            ],
+            "tip": [
+              49,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 310,
+            "y": 4,
+            "w": 86,
+            "h": 385,
+            "base": [
+              41,
+              379
+            ],
+            "tip": [
+              76.5,
+              6
+            ],
+            "size": 0.832
+          }
+        ],
+        "look": "pinnate European ash compound leaves, nine to thirteen narrow pointed leaflets",
+        "for": [
+          "Ash"
+        ],
+        "source": "ai_ash_leaves"
+      },
+      {
+        "id": "whiteWillow",
+        "size": [
+          512,
+          416
+        ],
+        "lengthCm": 9,
+        "tone": false,
+        "meanLinear": [
+          0.34,
+          0.401,
+          0.291
+        ],
+        "meanColor": "#9eaa93",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 181,
+            "y": 4,
+            "w": 63,
+            "h": 259,
+            "base": [
+              29,
+              253
+            ],
+            "tip": [
+              30.5,
+              6
+            ],
+            "size": 0.642
+          },
+          {
+            "x": 118,
+            "y": 4,
+            "w": 59,
+            "h": 260,
+            "base": [
+              25,
+              254
+            ],
+            "tip": [
+              30,
+              6
+            ],
+            "size": 0.645
+          },
+          {
+            "x": 248,
+            "y": 4,
+            "w": 64,
+            "h": 259,
+            "base": [
+              31.5,
+              253
+            ],
+            "tip": [
+              33.5,
+              6
+            ],
+            "size": 0.643
+          },
+          {
+            "x": 379,
+            "y": 4,
+            "w": 61,
+            "h": 258,
+            "base": [
+              28,
+              252
+            ],
+            "tip": [
+              33,
+              6
+            ],
+            "size": 0.639
+          },
+          {
+            "x": 444,
+            "y": 4,
+            "w": 64,
+            "h": 256,
+            "base": [
+              29.5,
+              250
+            ],
+            "tip": [
+              27,
+              6
+            ],
+            "size": 0.634
+          },
+          {
+            "x": 316,
+            "y": 4,
+            "w": 59,
+            "h": 259,
+            "base": [
+              24.5,
+              253
+            ],
+            "tip": [
+              29,
+              6
+            ],
+            "size": 0.642
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 54,
+            "h": 396,
+            "base": [
+              33.5,
+              390
+            ],
+            "tip": [
+              33,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 62,
+            "y": 4,
+            "w": 52,
+            "h": 395,
+            "base": [
+              24.5,
+              389
+            ],
+            "tip": [
+              21,
+              6
+            ],
+            "size": 0.996
+          }
+        ],
+        "look": "narrow lance-shaped white willow leaves, silvery grey-green, some showing their silky white underside",
+        "for": [
+          "White willow"
+        ],
+        "source": "ai_whitewillow_leaves"
+      },
+      {
+        "id": "lime",
+        "size": [
+          512,
+          864
+        ],
+        "lengthCm": 6,
+        "tone": false,
+        "meanLinear": [
+          0.041,
+          0.069,
+          0.016
+        ],
+        "meanColor": "#394a22",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 322,
+            "y": 4,
+            "w": 155,
+            "h": 291,
+            "base": [
+              94,
+              285
+            ],
+            "tip": [
+              69.5,
+              6
+            ],
+            "size": 0.969
+          },
+          {
+            "x": 305,
+            "y": 308,
+            "w": 139,
+            "h": 263,
+            "base": [
+              40.5,
+              257
+            ],
+            "tip": [
+              82.5,
+              6
+            ],
+            "size": 0.87
+          },
+          {
+            "x": 4,
+            "y": 584,
+            "w": 142,
+            "h": 262,
+            "base": [
+              29.5,
+              256
+            ],
+            "tip": [
+              83.5,
+              6
+            ],
+            "size": 0.867
+          },
+          {
+            "x": 150,
+            "y": 584,
+            "w": 129,
+            "h": 244,
+            "base": [
+              44.5,
+              238
+            ],
+            "tip": [
+              80,
+              6
+            ],
+            "size": 0.804
+          },
+          {
+            "x": 169,
+            "y": 4,
+            "w": 149,
+            "h": 292,
+            "base": [
+              47.5,
+              286
+            ],
+            "tip": [
+              88.5,
+              6
+            ],
+            "size": 0.97
+          },
+          {
+            "x": 4,
+            "y": 308,
+            "w": 154,
+            "h": 272,
+            "base": [
+              125.5,
+              265
+            ],
+            "tip": [
+              56.5,
+              6
+            ],
+            "size": 0.9
+          },
+          {
+            "x": 162,
+            "y": 308,
+            "w": 139,
+            "h": 264,
+            "base": [
+              102,
+              258
+            ],
+            "tip": [
+              59.5,
+              6
+            ],
+            "size": 0.872
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 161,
+            "h": 300,
+            "base": [
+              55.5,
+              294
+            ],
+            "tip": [
+              83.5,
+              6
+            ],
+            "size": 1
+          }
+        ],
+        "look": "heart-shaped small-leaved lime leaves, finely toothed, pointed tips",
+        "for": [
+          "Small-leaved lime"
+        ],
+        "source": "ai_lime_leaves"
+      },
+      {
+        "id": "redAlder",
+        "size": [
+          512,
+          944
+        ],
+        "lengthCm": 10,
+        "tone": false,
+        "meanLinear": [
+          0.034,
+          0.077,
+          0.016
+        ],
+        "meanColor": "#344f22",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 151,
+            "h": 332,
+            "base": [
+              80,
+              326
+            ],
+            "tip": [
+              73.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 4,
+            "y": 340,
+            "w": 144,
+            "h": 303,
+            "base": [
+              72,
+              297
+            ],
+            "tip": [
+              73,
+              5
+            ],
+            "size": 0.908
+          },
+          {
+            "x": 152,
+            "y": 340,
+            "w": 150,
+            "h": 302,
+            "base": [
+              72,
+              296
+            ],
+            "tip": [
+              75.5,
+              5
+            ],
+            "size": 0.904
+          },
+          {
+            "x": 306,
+            "y": 340,
+            "w": 145,
+            "h": 283,
+            "base": [
+              64.5,
+              277
+            ],
+            "tip": [
+              71.5,
+              6
+            ],
+            "size": 0.846
+          },
+          {
+            "x": 4,
+            "y": 647,
+            "w": 141,
+            "h": 282,
+            "base": [
+              68,
+              276
+            ],
+            "tip": [
+              68,
+              5
+            ],
+            "size": 0.841
+          },
+          {
+            "x": 328,
+            "y": 4,
+            "w": 151,
+            "h": 304,
+            "base": [
+              82.5,
+              298
+            ],
+            "tip": [
+              73,
+              6
+            ],
+            "size": 0.911
+          },
+          {
+            "x": 159,
+            "y": 4,
+            "w": 165,
+            "h": 332,
+            "base": [
+              84.5,
+              326
+            ],
+            "tip": [
+              82,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 149,
+            "y": 647,
+            "w": 145,
+            "h": 280,
+            "base": [
+              65,
+              274
+            ],
+            "tip": [
+              75,
+              6
+            ],
+            "size": 0.836
+          }
+        ],
+        "look": "oval red alder leaves, coarsely double-toothed, prominent straight veins",
+        "for": [
+          "Red alder"
+        ],
+        "source": "ai_redalder_leaves"
+      },
+      {
+        "id": "norMaple",
+        "size": [
+          1024,
+          704
+        ],
+        "lengthCm": 12,
+        "tone": false,
+        "meanLinear": [
+          0.124,
+          0.313,
+          0.013
+        ],
+        "meanColor": "#63981f",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 255,
+            "y": 372,
+            "w": 249,
+            "h": 315,
+            "base": [
+              161,
+              309
+            ],
+            "tip": [
+              128,
+              6
+            ],
+            "size": 0.861
+          },
+          {
+            "x": 508,
+            "y": 372,
+            "w": 230,
+            "h": 312,
+            "base": [
+              115,
+              305
+            ],
+            "tip": [
+              115,
+              6
+            ],
+            "size": 0.85
+          },
+          {
+            "x": 742,
+            "y": 372,
+            "w": 241,
+            "h": 308,
+            "base": [
+              117,
+              302
+            ],
+            "tip": [
+              122.5,
+              6
+            ],
+            "size": 0.839
+          },
+          {
+            "x": 4,
+            "y": 372,
+            "w": 247,
+            "h": 321,
+            "base": [
+              122,
+              316
+            ],
+            "tip": [
+              114.5,
+              6
+            ],
+            "size": 0.878
+          },
+          {
+            "x": 778,
+            "y": 4,
+            "w": 232,
+            "h": 328,
+            "base": [
+              117,
+              322
+            ],
+            "tip": [
+              110.5,
+              6
+            ],
+            "size": 0.897
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 282,
+            "h": 364,
+            "base": [
+              141.5,
+              359
+            ],
+            "tip": [
+              141,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 524,
+            "y": 4,
+            "w": 250,
+            "h": 335,
+            "base": [
+              129.5,
+              329
+            ],
+            "tip": [
+              129.5,
+              6
+            ],
+            "size": 0.916
+          },
+          {
+            "x": 290,
+            "y": 4,
+            "w": 230,
+            "h": 336,
+            "base": [
+              116,
+              329
+            ],
+            "tip": [
+              114.5,
+              6
+            ],
+            "size": 0.918
+          }
+        ],
+        "look": "bright green five-lobed palmate Norway maple leaves with long sharp pointed teeth",
+        "for": [
+          "Norway maple"
+        ],
+        "source": "ai_normaple_leaves"
+      },
+      {
+        "id": "hornbeam",
+        "size": [
+          768,
+          592
+        ],
+        "lengthCm": 8,
+        "tone": false,
+        "meanLinear": [
+          0.101,
+          0.189,
+          0.025
+        ],
+        "meanColor": "#59782c",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 272,
+            "y": 308,
+            "w": 124,
+            "h": 275,
+            "base": [
+              67.5,
+              269
+            ],
+            "tip": [
+              61.5,
+              6
+            ],
+            "size": 0.91
+          },
+          {
+            "x": 276,
+            "y": 4,
+            "w": 129,
+            "h": 295,
+            "base": [
+              70.5,
+              289
+            ],
+            "tip": [
+              58,
+              6
+            ],
+            "size": 0.982
+          },
+          {
+            "x": 409,
+            "y": 4,
+            "w": 133,
+            "h": 293,
+            "base": [
+              70.5,
+              287
+            ],
+            "tip": [
+              65.5,
+              6
+            ],
+            "size": 0.975
+          },
+          {
+            "x": 4,
+            "y": 308,
+            "w": 131,
+            "h": 276,
+            "base": [
+              57,
+              269
+            ],
+            "tip": [
+              68,
+              5
+            ],
+            "size": 0.914
+          },
+          {
+            "x": 546,
+            "y": 4,
+            "w": 124,
+            "h": 279,
+            "base": [
+              53,
+              273
+            ],
+            "tip": [
+              62,
+              6
+            ],
+            "size": 0.924
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 133,
+            "h": 300,
+            "base": [
+              58,
+              294
+            ],
+            "tip": [
+              66.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 139,
+            "y": 308,
+            "w": 129,
+            "h": 276,
+            "base": [
+              69,
+              270
+            ],
+            "tip": [
+              62.5,
+              6
+            ],
+            "size": 0.915
+          },
+          {
+            "x": 141,
+            "y": 4,
+            "w": 131,
+            "h": 300,
+            "base": [
+              59.5,
+              294
+            ],
+            "tip": [
+              66.5,
+              6
+            ],
+            "size": 1
+          }
+        ],
+        "look": "oval hornbeam leaves, sharply double-toothed, pleated straight parallel veins",
+        "for": [
+          "Hornbeam"
+        ],
+        "source": "ai_hornbeam_leaves"
+      },
+      {
+        "id": "aspen",
+        "size": [
+          512,
+          720
+        ],
+        "lengthCm": 6,
+        "tone": false,
+        "meanLinear": [
+          0.142,
+          0.284,
+          0.034
+        ],
+        "meanColor": "#699134",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 173,
+            "h": 268,
+            "base": [
+              69.5,
+              262
+            ],
+            "tip": [
+              94.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 311,
+            "y": 544,
+            "w": 146,
+            "h": 149,
+            "base": [
+              74,
+              137
+            ],
+            "tip": [
+              69,
+              6
+            ],
+            "size": 0.533
+          },
+          {
+            "x": 4,
+            "y": 544,
+            "w": 161,
+            "h": 167,
+            "base": [
+              82,
+              161
+            ],
+            "tip": [
+              78,
+              6
+            ],
+            "size": 0.605
+          },
+          {
+            "x": 169,
+            "y": 544,
+            "w": 138,
+            "h": 151,
+            "base": [
+              65,
+              144
+            ],
+            "tip": [
+              70.5,
+              5
+            ],
+            "size": 0.539
+          },
+          {
+            "x": 181,
+            "y": 4,
+            "w": 174,
+            "h": 267,
+            "base": [
+              59,
+              261
+            ],
+            "tip": [
+              101.5,
+              6
+            ],
+            "size": 0.994
+          },
+          {
+            "x": 174,
+            "y": 276,
+            "w": 168,
+            "h": 262,
+            "base": [
+              69.5,
+              256
+            ],
+            "tip": [
+              90,
+              6
+            ],
+            "size": 0.975
+          },
+          {
+            "x": 4,
+            "y": 276,
+            "w": 166,
+            "h": 264,
+            "base": [
+              76,
+              258
+            ],
+            "tip": [
+              83.5,
+              6
+            ],
+            "size": 0.984
+          },
+          {
+            "x": 346,
+            "y": 276,
+            "w": 157,
+            "h": 252,
+            "base": [
+              83.5,
+              245
+            ],
+            "tip": [
+              77.5,
+              5
+            ],
+            "size": 0.935
+          }
+        ],
+        "look": "nearly round aspen leaves with wavy rounded teeth and long flattened stalks",
+        "for": [
+          "Aspen"
+        ],
+        "source": "ai_aspen_leaves"
+      },
+      {
+        "id": "larchShoot",
+        "size": [
+          512,
+          544
+        ],
+        "lengthCm": 24,
+        "tone": false,
+        "meanLinear": [
+          0.37,
+          0.384,
+          0.108
+        ],
+        "meanColor": "#a4a75c",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 168,
+            "h": 524,
+            "base": [
+              113,
+              518
+            ],
+            "tip": [
+              55,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 176,
+            "y": 4,
+            "w": 153,
+            "h": 512,
+            "base": [
+              75,
+              505
+            ],
+            "tip": [
+              100,
+              6
+            ],
+            "size": 0.975
+          }
+        ],
+        "look": "a European larch twig with soft bright green needle tufts on short spurs and small upright cones",
+        "for": [
+          "European larch"
+        ],
+        "source": "ai_larch_shoot"
+      },
+      {
+        "id": "hemlockShoot",
+        "size": [
+          512,
+          544
+        ],
+        "lengthCm": 22,
+        "tone": false,
+        "meanLinear": [
+          0.123,
+          0.146,
+          0.059
+        ],
+        "meanColor": "#626b45",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 169,
+            "h": 524,
+            "base": [
+              92,
+              518
+            ],
+            "tip": [
+              54.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 177,
+            "y": 4,
+            "w": 177,
+            "h": 482,
+            "base": [
+              59,
+              475
+            ],
+            "tip": [
+              104.7,
+              6
+            ],
+            "size": 0.916
+          }
+        ],
+        "look": "a drooping western hemlock branch tip with short flat uneven needles in two rows",
+        "for": [
+          "Western hemlock"
+        ],
+        "source": "ai_hemlock_shoot"
+      },
+      {
+        "id": "seaBuckthornSprig",
+        "size": [
+          768,
+          544
+        ],
+        "lengthCm": 25,
+        "tone": false,
+        "meanLinear": [
+          0.415,
+          0.279,
+          0.176
+        ],
+        "meanColor": "#ac9075",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 329,
+            "y": 4,
+            "w": 312,
+            "h": 513,
+            "base": [
+              150.5,
+              507
+            ],
+            "tip": [
+              75.5,
+              6
+            ],
+            "size": 0.978
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 321,
+            "h": 524,
+            "base": [
+              156,
+              518
+            ],
+            "tip": [
+              174.5,
+              6
+            ],
+            "size": 1
+          }
+        ],
+        "look": "a sea buckthorn sprig with silvery narrow willow-like leaves, thorns and bright orange berries",
+        "for": [
+          "Sea buckthorn"
+        ],
+        "source": "ai_seabuckthorn_sprig"
+      },
+      {
+        "id": "elderSprig",
+        "size": [
+          1024,
+          544
+        ],
+        "lengthCm": 28,
+        "tone": false,
+        "meanLinear": [
+          0.322,
+          0.344,
+          0.15
+        ],
+        "meanColor": "#9a9e6c",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 537,
+            "h": 524,
+            "base": [
+              259.5,
+              518
+            ],
+            "tip": [
+              272,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 545,
+            "y": 4,
+            "w": 471,
+            "h": 467,
+            "base": [
+              230.5,
+              461
+            ],
+            "tip": [
+              187,
+              6
+            ],
+            "size": 0.888
+          }
+        ],
+        "look": "an elder sprig with pinnate oval toothed leaflets and a flat cluster of creamy-white flowers",
+        "for": [
+          "Elder"
+        ],
+        "source": "ai_elder_sprig"
+      },
+      {
+        "id": "broomSprig",
+        "size": [
+          512,
+          1040
+        ],
+        "lengthCm": 25,
+        "tone": false,
+        "meanLinear": [
+          0.458,
+          0.299,
+          0.034
+        ],
+        "meanColor": "#b49533",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 474,
+            "h": 524,
+            "base": [
+              251.5,
+              518
+            ],
+            "tip": [
+              141.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 4,
+            "y": 532,
+            "w": 380,
+            "h": 495,
+            "base": [
+              195,
+              489
+            ],
+            "tip": [
+              191.5,
+              6
+            ],
+            "size": 0.943
+          }
+        ],
+        "look": "a Scotch broom sprig of slender green stems, tiny three-part leaves and bright yellow pea flowers",
+        "for": [
+          "Scotch broom"
+        ],
+        "source": "ai_broom_sprig"
+      },
+      {
+        "id": "blackthorn",
+        "size": [
+          512,
+          288
+        ],
+        "lengthCm": 4,
+        "tone": false,
+        "meanLinear": [
+          0.043,
+          0.088,
+          0.01
+        ],
+        "meanColor": "#3a541a",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 322,
+            "y": 4,
+            "w": 96,
+            "h": 238,
+            "base": [
+              53,
+              232
+            ],
+            "tip": [
+              47.5,
+              5
+            ],
+            "size": 0.881
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 106,
+            "h": 268,
+            "base": [
+              54.5,
+              262
+            ],
+            "tip": [
+              53,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 225,
+            "y": 4,
+            "w": 93,
+            "h": 239,
+            "base": [
+              42,
+              232
+            ],
+            "tip": [
+              46.5,
+              5
+            ],
+            "size": 0.884
+          },
+          {
+            "x": 114,
+            "y": 4,
+            "w": 107,
+            "h": 260,
+            "base": [
+              49,
+              255
+            ],
+            "tip": [
+              53,
+              5
+            ],
+            "size": 0.968
+          }
+        ],
+        "look": "small oval finely toothed blackthorn leaves cut from the sprig pictures",
+        "for": [
+          "Blackthorn"
+        ],
+        "source": "ai_blackthorn_sprig"
       },
       {
         "id": "frond",

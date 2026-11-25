@@ -97,6 +97,8 @@ const NANO_ANTIGRAVITY = { tool: "Nano Banana via Antigravity", date: "2026-11-2
  * kept as `-3` with a near twin `-4` spare; the prompt each subject's own words, then the shared rule for its kind.
  */
 const REGEN_2048 = { tool: "Nano Banana via Antigravity", date: "2026-11-25" };
+/** Leaves, shoots and sprigs for the fourteen new species (Antigravity CLI `agy`, 2026-11-25). */
+const AGY_FLASH = { tool: "Antigravity / gemini-3.8-flash image (agy CLI)", date: "2026-11-25" };
 
 export const SOURCES = {
   // Barks.
@@ -181,6 +183,30 @@ export const SOURCES = {
   ai_whitespruce_shoot: generated("real-whitespruce-shoot", ["real-whitespruce-shoot-1.png", "real-whitespruce-shoot-2.png"], "White spruce shoot", "Make every image at the highest resolution you can (at least 2048 pixels on the long side) and as PNG. White spruce shoot (tall portrait): one branch tip with short stiff four-sided blue-green needles about 1.5 cm long crowded on the upper side of the twig, slightly curved. As a top-down photograph like a botanical scan on a pure flat magenta background with no gradient and no shadow, the whole subject fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light.", { ...REGEN_2048, key: "magenta", unmix: true }),
   ai_douglas_shoot: generated("real-douglas-shoot", ["real-douglas-shoot-1.png", "real-douglas-shoot-2.png"], "Douglas fir shoot", "Make every image at the highest resolution you can (at least 2048 pixels on the long side) and as PNG. Douglas fir shoot (tall portrait): one branch tip with soft flat needles 2 to 3 cm long spreading all round the twig like a bottle brush, yellow-green to dark green, two pale lines underneath, a pointed brown bud at the tip. As a top-down photograph like a botanical scan on a pure flat magenta background with no gradient and no shadow, the whole subject fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light.", { ...REGEN_2048, key: "magenta", unmix: true }),
   ai_corsican_shoot: generated("real-corsican-shoot", ["real-corsican-shoot-1.png", "real-corsican-shoot-2.png"], "Corsican pine shoot", "Make every image at the highest resolution you can (at least 2048 pixels on the long side) and as PNG. Corsican pine shoot (tall portrait): one stout twig ending in a dense brush of long, stiff, straight dark green needles in pairs, 10 to 15 cm long, spreading forward. As a top-down photograph like a botanical scan on a pure flat magenta background with no gradient and no shadow, the whole subject fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light.", { ...REGEN_2048, key: "magenta", unmix: true }),
+  // Ten new trees' barks (Nano Banana via Antigravity, 2026-11-25) and leaves/shoots plus four shrubs' sprigs (agy CLI, 2026-11-25).
+  ai_ash_bark: generated("real-ash-bark-1", "real-ash-bark-1.jpg", "European ash bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. European ash (Fraxinus excelsior), mature trunk: pale grey bark in a tight net of narrow interlacing vertical ridges, the ridges forming long diamond shapes, the fissures shallow and slightly darker.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_sycmaple_bark: generated("real-sycmaple-bark-1", "real-sycmaple-bark-1.jpg", "Sycamore maple bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Sycamore maple (Acer pseudoplatanus), mature trunk: grey to pinkish-grey bark flaking off in small irregular square-ish plates, showing fresh orange-brown and pale buff patches where the plates have fallen.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_whitewillow_bark: generated("real-whitewillow-bark-1", "real-whitewillow-bark-1.jpg", "White willow bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. White willow (Salix alba), mature trunk: grey-brown bark in deep, coarse vertical furrows, the thick ridges crossing and joining in a rough net.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_larch_bark: generated("real-larch-bark-1", "real-larch-bark-1.jpg", "European larch bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. European larch (Larix decidua), mature trunk: thick reddish-brown to grey-brown scaly plates split by deep fissures, a pinkish-red inner bark showing in the cracks.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_lime_bark: generated("real-lime-bark-1", "real-lime-bark-1.jpg", "Small-leaved lime bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Small-leaved lime (Tilia cordata), mature trunk: grey-brown bark with fine, close, shallow vertical fissures and long flat ridges, a few dark burrs and small shoots.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_hemlock_bark: generated("real-hemlock-bark-1", "real-hemlock-bark-1.jpg", "Western hemlock bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Western hemlock (Tsuga heterophylla), mature trunk: dark reddish-brown to russet bark in thick flat-topped scaly ridges with deep fissures between them.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_redalder_bark: generated("real-redalder-bark-1", "real-redalder-bark-1.jpg", "Red alder bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Red alder (Alnus rubra), mature trunk: smooth thin pale ash-grey bark, almost white in patches, with whitish lichen blotches and faint small horizontal lenticels.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16, relief: 0.35 } }),
+  ai_normaple_bark: generated("real-normaple-bark-1", "real-normaple-bark-1.jpg", "Norway maple bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Norway maple (Acer platanoides), mature trunk: grey bark in close, regular, shallow vertical ridges that sometimes cross, the ridges never flaking off in plates.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_hornbeam_bark: generated("real-hornbeam-bark-1", "real-hornbeam-bark-1.jpg", "Common hornbeam bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Common hornbeam (Carpinus betulus), mature trunk: smooth steel-grey bark with faint paler vertical streaks and twisted muscle-like ripples, a few fine darker cracks.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16, relief: 0.35 } }),
+  ai_aspen_bark: generated("real-aspen-bark-1", "real-aspen-bark-1.jpg", "Aspen bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Aspen (Populus tremula), mature trunk: smooth pale greenish-grey to cream bark with dark diamond-shaped lenticel marks and black rough patches, a few horizontal lines.", { ...NANO_ANTIGRAVITY, date: "2026-11-25", crop: { x: 0.5, size: 0.9, overlap: 0.16, relief: 0.35 } }),
+  ai_ash_leaves: generated("real-ash-leaves", ["real-ash-leaves-1.jpg", "real-ash-leaves-2.jpg"], "European ash leaves", "European ash leaves: six pinnate compound leaves, each 25 to 35 cm long with 9 to 13 narrow pointed toothed leaflets in opposite pairs and one at the tip, mid green, a central stalk. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_whitewillow_leaves: generated("real-whitewillow-leaves", ["real-whitewillow-leaves-1.jpg", "real-whitewillow-leaves-2.jpg"], "White willow leaves", "White willow leaves: twelve long narrow lance-shaped leaves, 6 to 10 cm, finely toothed, silvery grey-green, with the silky white underside showing on three of them. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_larch_shoot: generated("real-larch-shoot", ["real-larch-shoot-1.jpg", "real-larch-shoot-2.jpg"], "European larch shoot", "European larch shoot: one twig with soft bright green needles in round tufts of 20 to 40 on short spurs along the twig, a few small upright cones. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_lime_leaves: generated("real-lime-leaves", ["real-lime-leaves-1.jpg", "real-lime-leaves-2.jpg"], "Small-leaved lime leaves", "Small-leaved lime leaves: ten heart-shaped leaves, 4 to 7 cm, finely toothed, dark green with a pointed tip, thin stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_hemlock_shoot: generated("real-hemlock-shoot", ["real-hemlock-shoot-1.jpg", "real-hemlock-shoot-2.jpg"], "Western hemlock shoot", "Western hemlock shoot: one drooping branch tip with short flat soft needles of uneven length in two rows, dark green with two white lines underneath, the leading tip nodding. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_redalder_leaves: generated("real-redalder-leaves", ["real-redalder-leaves-1.jpg", "real-redalder-leaves-2.jpg"], "Red alder leaves", "Red alder leaves: ten oval leaves, 7 to 12 cm, with coarse double teeth and edges slightly rolled under, dark green, prominent straight veins. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_normaple_leaves: generated("real-normaple-leaves", ["real-normaple-leaves-1.jpg", "real-normaple-leaves-2.jpg"], "Norway maple leaves", "Norway maple leaves: six palmate leaves, 10 to 15 cm, five lobes ending in long sharp pointed teeth, bright green, long stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_hornbeam_leaves: generated("real-hornbeam-leaves", ["real-hornbeam-leaves-1.jpg", "real-hornbeam-leaves-2.jpg"], "Hornbeam leaves", "Hornbeam leaves: ten oval leaves, 5 to 10 cm, sharply double-toothed, with many straight parallel veins giving a pleated look, mid green. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_aspen_leaves: generated("real-aspen-leaves", ["real-aspen-leaves-1.jpg", "real-aspen-leaves-2.jpg"], "Aspen leaves", "Aspen leaves: twelve nearly round leaves, 3 to 7 cm, with wavy rounded teeth and long flattened stalks, fresh green on top and paler beneath. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_seabuckthorn_sprig: generated("real-seabuckthorn-sprig", ["real-seabuckthorn-sprig-1.jpg", "real-seabuckthorn-sprig-2.jpg"], "Sea buckthorn sprig", "Sea buckthorn sprig: one sprig with narrow silvery grey-green willow-like leaves 3 to 6 cm long and dense clusters of bright orange berries along the stem, a few thorns. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_elder_sprig: generated("real-elder-sprig", ["real-elder-sprig-1.jpg", "real-elder-sprig-2.jpg"], "Elder sprig", "Elder sprig: one sprig with pinnate leaves of five to seven oval toothed leaflets and one flat umbrella-shaped cluster of tiny creamy-white flowers. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_broom_sprig: generated("real-broom-sprig", ["real-broom-sprig-1.jpg", "real-broom-sprig-2.jpg"], "Scotch broom sprig", "Scotch broom sprig: one sprig of slender green ridged almost leafless stems with small three-part leaves and many bright yellow pea flowers. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  ai_blackthorn_sprig: generated("real-blackthorn-sprig", ["real-blackthorn-sprig-1.jpg", "real-blackthorn-sprig-2.jpg"], "Blackthorn sprig", "Blackthorn sprig: one thorny dark twig with small oval finely toothed leaves 2 to 4 cm and a few dusty blue-black sloe berries. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
   // Leaves.
   LeafSet016: acg("LeafSet016", "2K", { title: "Leaf Set 016" }),
   LeafSet030: acg("LeafSet030", "2K", { title: "Leaf Set 030" }),
@@ -264,7 +290,7 @@ export const BARK = [
     id: "oak",
     source: "oak",
     look: "deep vertical fissures between grey checkered ridges",
-    for: ["Oak", "Hawthorn"],
+    for: ["Oak", "Hawthorn", "Blackthorn"],
     // An oak's ridges 2–6 cm wide (MORPHOLOGY.md): about eight across this tile's width.
     tileCm: [35, 70],
     tileFrom: "estimated: ~8 ridges across, an oak's ridges 2–6 cm",
@@ -274,7 +300,7 @@ export const BARK = [
     id: "ridged",
     source: "bark_willow_02",
     look: "grey-brown interlacing furrows and corky ridges",
-    for: ["California sycamore", "Shrub", "Gorse"],
+    for: ["California sycamore", "Shrub", "Gorse", "Sea buckthorn", "Elder", "Scotch broom"],
     delight: 0.6,
   },
   {
@@ -511,6 +537,96 @@ export const BARK = [
     tileFrom: "estimated: ~12 strips across, a Monterey cypress's 2–5 cm",
     delight: 0.6,
   },
+  {
+    id: "ash",
+    source: "ai_ash_bark",
+    look: "pale grey bark in a tight net of narrow interlacing diamond ridges (a European ash's)",
+    for: ["Ash"],
+    tileCm: [55, 55],
+    tileFrom: "estimated: ~12 diamond ridges across, a mature ash's 3–5 cm",
+    delight: 0.6,
+  },
+  {
+    id: "sycMaple",
+    source: "ai_sycmaple_bark",
+    look: "grey to pinkish-grey bark flaking in irregular plates with orange-brown and pale buff patches (a sycamore maple's)",
+    for: ["Sycamore maple"],
+    tileCm: [60, 60],
+    tileFrom: "estimated: ~8 flaking plates across, a mature sycamore maple's 5–10 cm",
+    delight: 0.6,
+  },
+  {
+    id: "whiteWillow",
+    source: "ai_whitewillow_bark",
+    look: "grey-brown bark in deep coarse interlacing vertical furrows (a white willow's)",
+    for: ["White willow"],
+    tileCm: [60, 60],
+    tileFrom: "estimated: ~10 coarse ridges across, a mature white willow's 4–7 cm",
+    delight: 0.6,
+  },
+  {
+    id: "larch",
+    source: "ai_larch_bark",
+    look: "thick reddish-brown to grey-brown scaly plates split by deep fissures with pinkish-red inner bark (a European larch's)",
+    for: ["European larch"],
+    tileCm: [65, 65],
+    tileFrom: "estimated: ~7 scaly plates across, a mature European larch's 6–12 cm",
+    delight: 0.6,
+  },
+  {
+    id: "lime",
+    source: "ai_lime_bark",
+    look: "grey-brown bark with fine close shallow vertical fissures and long flat ridges, small burrs (a small-leaved lime's)",
+    for: ["Small-leaved lime"],
+    tileCm: [55, 55],
+    tileFrom: "estimated: ~14 narrow ridges across, a mature small-leaved lime's 2–5 cm",
+    delight: 0.65,
+  },
+  {
+    id: "hemlock",
+    source: "ai_hemlock_bark",
+    look: "dark reddish-brown to russet bark in thick flat-topped scaly ridges with deep fissures (a western hemlock's)",
+    for: ["Western hemlock"],
+    tileCm: [65, 65],
+    tileFrom: "estimated: ~8 flat-topped ridges across, a mature western hemlock's 5–10 cm",
+    delight: 0.6,
+  },
+  {
+    id: "redAlder",
+    source: "ai_redalder_bark",
+    look: "smooth thin pale ash-grey bark with whitish lichen blotches and faint horizontal lenticels (a red alder's)",
+    for: ["Red alder"],
+    tileCm: [70, 70],
+    tileFrom: "estimated: lichen blotches 5–15 cm across on a pale smooth stem",
+    delight: 0.7,
+  },
+  {
+    id: "norMaple",
+    source: "ai_normaple_bark",
+    look: "grey bark in close regular shallow vertical ridges that never flake (a Norway maple's)",
+    for: ["Norway maple"],
+    tileCm: [55, 55],
+    tileFrom: "estimated: ~16 close ridges across, a mature Norway maple's 2–4 cm",
+    delight: 0.6,
+  },
+  {
+    id: "hornbeam",
+    source: "ai_hornbeam_bark",
+    look: "smooth steel-grey bark with faint paler streaks and twisted muscle-like ripples (a hornbeam's)",
+    for: ["Hornbeam"],
+    tileCm: [75, 75],
+    tileFrom: "estimated: muscle-like flutes 8–18 cm wide across a hornbeam stem",
+    delight: 0.7,
+  },
+  {
+    id: "aspen",
+    source: "ai_aspen_bark",
+    look: "smooth pale greenish-grey to cream bark with dark diamond-shaped lenticels and black rough patches (an aspen's)",
+    for: ["Aspen"],
+    tileCm: [70, 70],
+    tileFrom: "estimated: dark diamond lenticels 3–8 cm wide across an aspen stem",
+    delight: 0.7,
+  },
 ];
 
 /**
@@ -534,7 +650,7 @@ const HAWTHORN_BASES = ["down", "down", "down", "down", "up", "down", "up", "dow
 export const LEAVES = [
   { id: "oak", source: "LeafSet016", look: "lobed oak leaves", for: ["Oak"], base: "down", px: 320, lengthCm: 11 },
   { id: "redOak", source: "LeafSet030", look: "bristle-lobed red oak leaves (autumn colours, kept as lightness only)", for: ["Red oak"], base: "right", px: 288, lengthCm: 17, tone: true },
-  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple"], base: "down", px: 352, lengthCm: 16 },
+  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple", "Sycamore maple"], base: "down", px: 352, lengthCm: 16 },
   // (Six leaves to each of two pictures: the first row of each and two more, as the sheet holds eight.)
   { id: "londonPlane", source: "ai_plane_leaves", look: "broad London plane leaves, three big pointed lobes and two small, sparse coarse teeth, stalks swollen at the base", for: ["Plane"], base: "down", px: 288, lengthCm: 30 },
   { id: "round", source: "LeafSet009", look: "round leaves, toothed", for: ["a host's species (none of the library's now)"], base: "down", px: 288, lengthCm: 9 },
@@ -613,6 +729,19 @@ export const LEAVES = [
   { id: "whitePine", source: "ai_whitepine_shoot", look: "eastern white pine shoots: a slender twig ending in a soft feathery brush of fine blue-green needles", for: ["Eastern white pine"], base: "down", px: 448, lengthCm: 30, deskew: false, whole: true },
   // (Each picture one sprig: one to a sprite. Its yellow flowers kept as such: sprays.ts `Layer.flower`.)
   { id: "gorse", source: "ai_gorse_sprig", look: "a spiny gorse sprig, clusters of yellow pea flowers along its upper half", for: ["Gorse"], base: "down", px: 512, lengthCm: 30, deskew: false, whole: true },
+  { id: "ash", source: "ai_ash_leaves", look: "pinnate European ash compound leaves, nine to thirteen narrow pointed leaflets", for: ["Ash"], base: "down", px: 448, lengthCm: 30, deskew: false, skip: [0, 1, 2, 4] },
+  { id: "whiteWillow", source: "ai_whitewillow_leaves", look: "narrow lance-shaped white willow leaves, silvery grey-green, some showing their silky white underside", for: ["White willow"], base: "down", px: 384, lengthCm: 9 },
+  { id: "lime", source: "ai_lime_leaves", look: "heart-shaped small-leaved lime leaves, finely toothed, pointed tips", for: ["Small-leaved lime"], base: "down", px: 288, lengthCm: 6 },
+  { id: "redAlder", source: "ai_redalder_leaves", look: "oval red alder leaves, coarsely double-toothed, prominent straight veins", for: ["Red alder"], base: "down", px: 320, lengthCm: 10 },
+  { id: "norMaple", source: "ai_normaple_leaves", look: "bright green five-lobed palmate Norway maple leaves with long sharp pointed teeth", for: ["Norway maple"], base: "down", px: 352, lengthCm: 12 },
+  { id: "hornbeam", source: "ai_hornbeam_leaves", look: "oval hornbeam leaves, sharply double-toothed, pleated straight parallel veins", for: ["Hornbeam"], base: "down", px: 288, lengthCm: 8 },
+  { id: "aspen", source: "ai_aspen_leaves", look: "nearly round aspen leaves with wavy rounded teeth and long flattened stalks", for: ["Aspen"], base: "down", px: 256, lengthCm: 6 },
+  { id: "larchShoot", source: "ai_larch_shoot", look: "a European larch twig with soft bright green needle tufts on short spurs and small upright cones", for: ["European larch"], base: "down", px: 512, lengthCm: 24, deskew: false, whole: true },
+  { id: "hemlockShoot", source: "ai_hemlock_shoot", look: "a drooping western hemlock branch tip with short flat uneven needles in two rows", for: ["Western hemlock"], base: "down", px: 512, lengthCm: 22, deskew: false, whole: true },
+  { id: "seaBuckthornSprig", source: "ai_seabuckthorn_sprig", look: "a sea buckthorn sprig with silvery narrow willow-like leaves, thorns and bright orange berries", for: ["Sea buckthorn"], base: "down", px: 512, lengthCm: 25, deskew: false, whole: true },
+  { id: "elderSprig", source: "ai_elder_sprig", look: "an elder sprig with pinnate oval toothed leaflets and a flat cluster of creamy-white flowers", for: ["Elder"], base: "down", px: 512, lengthCm: 28, deskew: false, whole: true },
+  { id: "broomSprig", source: "ai_broom_sprig", look: "a Scotch broom sprig of slender green stems, tiny three-part leaves and bright yellow pea flowers", for: ["Scotch broom"], base: "down", px: 512, lengthCm: 25, deskew: false, whole: true },
+  { id: "blackthorn", source: "ai_blackthorn_sprig", look: "small oval finely toothed blackthorn leaves cut from the sprig pictures", for: ["Blackthorn"], base: "down", px: 256, lengthCm: 4, skip: [0, 3] },
   { id: "frond", source: "ai_canary_frond", look: "a whole feather-shaped palm frond", for: ["Canary date palm", "Queen palm"], base: "down", px: 640, lengthCm: 450, deskew: false },
   { id: "blade", source: "Foliage001", look: "long narrow blades (a palm's leaflets)", for: ["Mexican fan palm", "California fan palm"], base: "down", px: 512, lengthCm: 40, skip: [8] },
   // The palms' whole leaves, each one to a picture (palm.ts lays them on its own fronds).

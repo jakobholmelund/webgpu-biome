@@ -270,6 +270,22 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needleCm: 10, tuftPicture: true },
   // (Its own pale flaky scales; its own branch tips, short stiff needles crowded on the twig's upper side.)
   "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays" },
+  // (Fourteen European and Pacific Northwest trees and shrubs added 2026-11-25.)
+  Ash: { bark: "ash", leaves: "ash", leafCm: 26, spray: "opposite" },
+  // (Its own leaves are queued; using Sugar maple's palmate sheet until they arrive.)
+  "Sycamore maple": { bark: "sycMaple", leaves: "maple", leafCm: 13, spray: "opposite" },
+  "White willow": { bark: "whiteWillow", leaves: "whiteWillow", leafCm: 9, spray: "alternate" },
+  "European larch": { bark: "larch", leaves: "larchShoot", leafCm: 24, spray: "sprays" },
+  "Small-leaved lime": { bark: "lime", leaves: "lime", leafCm: 6, spray: "alternate" },
+  "Western hemlock": { bark: "hemlock", leaves: "hemlockShoot", leafCm: 22, spray: "sprays", hang: 0.45 },
+  "Red alder": { bark: "redAlder", leaves: "redAlder", leafCm: 10, spray: "alternate" },
+  "Norway maple": { bark: "norMaple", leaves: "norMaple", leafCm: 13, spray: "opposite" },
+  Hornbeam: { bark: "hornbeam", leaves: "hornbeam", leafCm: 8, spray: "alternate" },
+  Aspen: { bark: "aspen", leaves: "aspen", leafCm: 6, spray: "alternate" },
+  "Sea buckthorn": { bark: "ridged", barkScale: 0.4, leaves: "seaBuckthornSprig", leafCm: 22, spray: "sprays" },
+  Elder: { bark: "ridged", barkScale: 0.45, leaves: "elderSprig", leafCm: 24, spray: "sprays" },
+  "Scotch broom": { bark: "ridged", barkScale: 0.35, leaves: "broomSprig", leafCm: 24, spray: "sprays", flowers: "#f2c230" },
+  Blackthorn: { bark: "oak", barkScale: 0.45, leaves: "blackthorn", leafCm: 4, spray: "alternate", perSpray: 14 },
 };
 
 /**
