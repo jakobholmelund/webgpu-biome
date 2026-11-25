@@ -826,21 +826,30 @@ export function createTrees(options: TreesOptions): Trees {
     const along = dot(vec2(T.r0.x, T.r0.z), dir);
     const across = dot(vec2(T.r0.x, T.r0.z), vec2(dir.y.negate(), dir.x));
     const wave = along.sub(speed.mul(uTime.sub(lag)));
-    const gust = float(0.55).add(sin(wave.mul(0.11)).mul(0.3)).add(sin(wave.mul(0.047).add(across.mul(0.021))).mul(0.25));
-    const push = min(speed.mul(speed).div(100), float(4)).mul(float(1).sub(stiff.mul(0.85)));
+    const gust = float(0.55)
+      .add(sin(wave.mul(0.11)).mul(0.24))
+      .add(sin(wave.mul(0.047).add(across.mul(0.021))).mul(0.2))
+      .add(sin(wave.mul(0.34).add(across.mul(0.13)).sub(uTime.mul(0.45))).mul(0.14));
     // (Its own sway: about half a cycle a second for a tree of 15 m, slower for a taller one.)
     // (A palm's tall unbranched stem bends far further than a tree's trunk, and its crown follows its foot a
-    // moment late, the bend running up it.)
+    // moment late, the bend running up it; shorter young trees flex slightly more than mature timber.)
     const palm = min(T.srow(7).w, float(1));
+    const youngFlex = mix(float(0.68), float(1), smoothstep(float(3.5), float(11.0), h));
+    const stiffTrunk = stiff.mul(mix(youngFlex, float(1), palm));
+    const rawPush = min(float(0.008).add(speed.mul(0.032)).add(speed.mul(speed).div(115)), float(4));
+    const push = rawPush.mul(float(1).sub(stiffTrunk.mul(0.82)));
     const up = clamp(p.y.div(h), 0, 1);
     const beat = float(2.6).div(sqrt(max(h, float(1)))).mul(uTime).add(T.r2.w.mul(6.283)).sub(up.mul(palm).mul(0.9));
     const lean = push.mul(gust).add(sin(beat).mul(push.mul(0.25).add(0.02))).mul(h).mul(0.03).mul(float(1).add(palm.mul(1.6)));
     const trunk = vec3(dirTree.x, 0, dirTree.z).mul(lean.mul(up.mul(up)));
-    // (A limb: its own beat, from where it leaves the trunk.)
+    // (A limb: its own beat, from where it leaves the trunk, decorrelated within whorls.)
     const arm = length(p.sub(limb));
-    const phase = limb.x.mul(1.37).add(limb.y.mul(0.71)).add(limb.z.mul(1.13)).add(T.r2.w.mul(17));
+    const armEff = arm.add(min(arm, float(0.6)).mul(0.35));
+    const phase = sin(limb.x.mul(31.7).add(limb.y.mul(13.3)).add(limb.z.mul(27.1))).mul(3.1416).add(T.r2.w.mul(17));
     const swing = sin(uTime.mul(float(2.1).add(speed.mul(0.06))).add(phase)).add(gust.sub(0.5).mul(1.2));
-    const limbMove = vec3(dirTree.x.mul(0.7), 0.45, dirTree.z.mul(0.7)).mul(swing.mul(arm).mul(float(0.012).add(push.mul(0.012))).mul(float(1).sub(stiff.mul(0.6)))).mul(onLimb);
+    const limbMove = vec3(dirTree.x.mul(0.7), 0.45, dirTree.z.mul(0.7))
+      .mul(swing.mul(armEff).mul(float(0.014).add(push.mul(0.018))).mul(float(1).sub(stiffTrunk.mul(0.52))))
+      .mul(onLimb);
     return trunk.add(limbMove);
   };
 
@@ -1168,7 +1177,21 @@ export function createTrees(options: TreesOptions): Trees {
         const onSkin = centre.add(out.div(max(length(out), float(1e-3))).mul(aDab.z.mul(fit.size).mul(0.6)));
         centre = mix(centre, onSkin, sprig);
       }
-      const at = toWorld(T, centre.add(blown));
+      const tuftSway = !sheet
+        ? vec3(
+            sin(uTime.mul(2.9).add(own.mul(37.0))),
+            cos(uTime.mul(2.3).add(own.mul(53.0))).mul(0.6),
+            cos(uTime.mul(2.6).add(own.mul(41.0))),
+          ).mul(
+            aDab.z
+              .mul(fit.size)
+              .mul(0.035)
+              .mul(clamp(uWind.z.div(5), 0.08, 1.4))
+              .mul(float(1).sub(T.srow(2).w.mul(0.45)))
+              .mul(max(onLimb, smoothstep(float(0.15), float(0.45), centre.y.div(max(T.r1.x, float(1)))))),
+          )
+        : vec3(0);
+      const at = toWorld(T, centre.add(blown).add(tuftSway));
       // (The lobe it is lit by: the one whose ball the eye's ray through it meets first, as solid masses hide
       // one another; its own, nearest, where the ray meets none (a leaf standing out of the crown's outline).
       // Lobes overlap, and lit each by its own the dabs of two lobes would interleave in a patchwork.)
@@ -1374,7 +1397,7 @@ export function createTrees(options: TreesOptions): Trees {
       const flutter = sin(uTime.mul(5.3).add(own.mul(40))).mul(0.08).mul(clamp(uWind.z.div(6), 0.1, 1.5));
       let ang: Float = own.mul(6.283).add(flutter);
       // (A far dab of a pine with cushion pictures stands upright, its cushion's flat base down.)
-      if (scanned && !card && !sheet) ang = mix(ang, flutter.mul(0.3), T.srow(8).x);
+      if (scanned && !card && !sheet) ang = mix(ang, flutter.mul(0.5), T.srow(8).x);
       if (look === "painterly") {
         // (A painterly conifer's sprays are boughs, a pine's plates of tufts: kept level, give or take a little.)
         const needle = select(T.srow(3).z.equal(float(LEAF_KIND_ROWS.indexOf("needle"))).or(T.srow(3).z.equal(float(LEAF_KIND_ROWS.indexOf("pine")))), float(1), float(0));
@@ -1865,7 +1888,7 @@ export function createTrees(options: TreesOptions): Trees {
     const fit = fitOf(T);
     const centre = fit.point(positionGeometry);
     const limb = fit.point(aLimb.xyz);
-    const onLimb = select(aWood.y.greaterThan(0.5), float(1), float(0));
+    const onLimb = select(aLimb.y.lessThan(-0.5), float(0), float(1));
     const moved = centre.add(windAt(T, centre, limb, onLimb));
     const atCentre = toWorld(T, moved);
     // (A near twig is a ribbon (geometry.ts `ribbonRing`, no normal): turned to the eye, square to the wood as

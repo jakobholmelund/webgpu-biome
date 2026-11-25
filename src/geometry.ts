@@ -222,10 +222,7 @@ export function dabPieces(trees: readonly GrownTree[], shape: TierShape, part: "
   trees.forEach((tree, v) => {
     b.begin();
     const { clumps: cl, skeleton: sk } = tree;
-    const limbOf = (node: number) => {
-      const l = sk.limb[node];
-      return sk.order[node] === 0 ? [0, -1, 0] : [sk.x[l], sk.y[l], sk.z[l]];
-    };
+    const limbOf = windLimbs(sk).foot;
     if (part === "stroke") {
       // (The trunk, far off: one upright stroke from the ground into the crown.)
       if (shape.woodFrom >= 1) {
@@ -279,7 +276,7 @@ export function dabPieces(trees: readonly GrownTree[], shape: TierShape, part: "
       }
     } else {
       for (const g of gatherClumps(tree, shape.gather)) {
-        quad(g.centre, g.size * shape.dabSize, g.own, g.normal, g.depth, [0, 0, 0], 0, [0, -1, 0], v);
+        quad(g.centre, g.size * shape.dabSize, g.own, g.normal, g.depth, [0, 0, 0], 0, g.limb, v);
       }
     }
     b.end();
@@ -305,11 +302,12 @@ function trunkHalfWidth(tree: GrownTree): number {
   return tree.size.trunkRadius * 1.15;
 }
 
-/** A crown's clumps gathered into a few broad ones: where each lies, how big it is, which way it faces. */
-export function gatherClumps(tree: GrownTree, count: number): { centre: number[]; size: number; normal: number[]; depth: number; own: number }[] {
+/** A crown's clumps gathered into a few broad ones: where each lies, how big it is, which way it faces, and its limb's foot. */
+export function gatherClumps(tree: GrownTree, count: number): { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number] }[] {
   const cl = tree.clumps;
   const n = cl.count;
   if (n === 0) return [];
+  const wl = windLimbs(tree.skeleton);
   const k = Math.min(count, n);
   // (k-means over the clumps' centres, from clumps at even steps through them.)
   const cx: number[] = [];
@@ -352,16 +350,23 @@ export function gatherClumps(tree: GrownTree, count: number): { centre: number[]
       }
     }
   }
-  const out: { centre: number[]; size: number; normal: number[]; depth: number; own: number }[] = [];
+  const out: { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number] }[] = [];
   for (let g = 0; g < k; g++) {
     let reach = 0;
     let area = 0;
     const nn = [0, 0, 0];
     let depth = 0;
     let m = 0;
+    let bestI = -1;
+    let bestD = Infinity;
     for (let i = 0; i < n; i++) {
       if (of[i] !== g) continue;
-      const d = Math.hypot(cl.x[i] - cx[g], cl.y[i] - cy[g], cl.z[i] - cz[g]) + cl.radius[i];
+      const d2 = (cl.x[i] - cx[g]) ** 2 + (cl.y[i] - cy[g]) ** 2 + (cl.z[i] - cz[g]) ** 2;
+      if (d2 < bestD) {
+        bestD = d2;
+        bestI = i;
+      }
+      const d = Math.sqrt(d2) + cl.radius[i];
       reach = Math.max(reach, d);
       area += cl.radius[i] ** 2;
       nn[0] += cl.nx[i];
@@ -376,7 +381,7 @@ export function gatherClumps(tree: GrownTree, count: number): { centre: number[]
     // clumps is not a ball of them.)
     // (And never past it: a dab reaching out of the crown shows, as a tree passes from tier to tier and each
     // draws in the other's pixels, as specks of leaves floating round its top.)
-    out.push({ centre: [cx[g], cy[g], cz[g]], size: Math.min(reach, Math.max(Math.sqrt(area) * 1.1, reach * 0.8)), normal: nn.map((q) => q / l), depth: depth / m, own: hash01(g, 41) });
+    out.push({ centre: [cx[g], cy[g], cz[g]], size: Math.min(reach, Math.max(Math.sqrt(area) * 1.1, reach * 0.8)), normal: nn.map((q) => q / l), depth: depth / m, own: hash01(g, 41), limb: wl.foot(cl.node[bestI]) });
   }
   return out;
 }
@@ -1010,11 +1015,12 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
           ribbonRing(c, d, r, limb, order, along);
         } else ring(c, d, r, g, limb, order, along, blend);
       };
+      const wl = windLimbs(sk);
       for (let q = 0; q < chain.length; q++) {
         const i = chain[q];
         const line = W.line[i]!;
-        const limbNode = sk.order[i] === 0 ? -1 : sk.limb[i];
-        const limb = limbNode < 0 ? [0, -1, 0] : [sk.x[limbNode], sk.y[limbNode], sk.z[limbNode]];
+        const limbNode = wl.node[i];
+        const limb = wl.foot(i);
         const key = `${limbNode},${sk.order[i]}`;
         const samples = line.length / LINE_STRIDE;
         for (let s = 0; s < samples; s++) {
@@ -1418,7 +1424,7 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
       // (The last of a bough's sheets hangs most, as its tip does; those along it lie as the wood does.)
       const tipward = sb >= s1 - 1e-6 ? 1 : 0.35;
       const h = piece * 31 + v * 7;
-      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : 1), arch: 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1]), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, [sk.x[l], sk.y[l], sk.z[l]], v, coarse ? 2 : SHEET_ALONG);
+      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : 1), arch: 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1]), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, limbOf(sk, l), v, coarse ? 2 : SHEET_ALONG);
       piece++;
     }
   }
@@ -1528,9 +1534,80 @@ function offLine(p: number[], foot: number[], dir: number[], length: number): nu
   return Math.hypot(d[0] - dir[0] * s, d[1] - dir[1] * s, d[2] - dir[2] * s);
 }
 
+interface WindLimbs {
+  node: Int32Array;
+  foot: (n: number) => [number, number, number];
+}
+
+const WIND_LIMBS = new WeakMap<GrownTree["skeleton"], WindLimbs>();
+
+/**
+ * Resolves each skeleton node's wind-limb anchor without mutating `sk.order` or `sk.limb`.
+ * Keeps V-fork `k = 0` arms symmetric with their `order === 1` siblings (skipping vertical
+ * `FORK_APART` crotch spacers) and places `foot(n)` on the parent stem's bark collar so
+ * short whorl boughs keep their full first-internode lever arm and wood collars do not tear.
+ */
+function windLimbs(sk: GrownTree["skeleton"]): WindLimbs {
+  const cached = WIND_LIMBS.get(sk);
+  if (cached) return cached;
+  const kids: number[][] = Array.from({ length: sk.count }, () => []);
+  const queue: number[] = [];
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0) queue.push(i);
+    else kids[p].push(i);
+  }
+  const wnode = new Int32Array(sk.count).fill(-1);
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q];
+    for (const c of kids[i]) queue.push(c);
+    if (sk.order[i] !== 0) {
+      wnode[i] = sk.limb[i];
+      continue;
+    }
+    const p = sk.parent[i];
+    if (p < 0) continue;
+    if (wnode[p] >= 0) {
+      wnode[i] = wnode[p];
+      continue;
+    }
+    const hasForkSibling = kids[p].some((s) => s !== i && sk.order[s] === 1 && sk.radius[s] >= 0.4 * sk.radius[p]);
+    if (hasForkSibling && Math.hypot(sk.x[i] - sk.x[p], sk.z[i] - sk.z[p]) > 0.08 * Math.max(0.1, sk.y[i] - sk.y[p])) {
+      wnode[i] = i;
+    }
+  }
+  const feet = new Map<number, [number, number, number]>();
+  const foot = (n: number): [number, number, number] => {
+    const l = wnode[n];
+    if (l < 0) return [0, -1, 0];
+    const hit = feet.get(l);
+    if (hit) return hit;
+    const p = sk.parent[l];
+    let res: [number, number, number];
+    if (p < 0) {
+      res = [sk.x[l], Math.max(0, sk.y[l]), sk.z[l]];
+    } else {
+      const dx = sk.x[l] - sk.x[p];
+      const dy = sk.y[l] - sk.y[p];
+      const dz = sk.z[l] - sk.z[p];
+      const segLen = Math.hypot(dx, dy, dz);
+      if (segLen < 1e-6) {
+        res = [sk.x[p], Math.max(0, sk.y[p]), sk.z[p]];
+      } else {
+        const step = Math.min(0.5 * segLen, Math.max(0.02, sk.radius[p]));
+        res = [sk.x[p] + (dx / segLen) * step, Math.max(0, sk.y[p] + (dy / segLen) * step), sk.z[p] + (dz / segLen) * step];
+      }
+    }
+    feet.set(l, res);
+    return res;
+  };
+  const wl = { node: wnode, foot };
+  WIND_LIMBS.set(sk, wl);
+  return wl;
+}
+
 function limbOf(sk: GrownTree["skeleton"], node: number): number[] {
-  const l = sk.limb[node];
-  return sk.order[node] === 0 ? [0, -1, 0] : [sk.x[l], sk.y[l], sk.z[l]];
+  return windLimbs(sk).foot(node);
 }
 
 /** How a sheet curves: lifted at its foot and drooping to its tip (shares of its length), its edges falling (a share of its half width), and twisted (rad). */
@@ -1658,6 +1735,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       return;
     }
     const { clumps: cl, skeleton: sk } = tree;
+    const wl = windLimbs(sk);
     const twigs = clumpTwigs(tree);
     const lines = woodLines(tree, TIER_SHAPES[0]);
     const pads = Math.min(1, Math.max(0, tree.habit?.pads ?? 0));
@@ -1686,8 +1764,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const twig = twigs[c][d % shoots.length];
         const shoot = clothing && unders.length > 0 ? unders[d % unders.length] : shoots[d % shoots.length];
         const reach = shoot.length;
-        const l = sk.limb[twig];
-        const limb = sk.order[twig] === 0 ? [0, -1, 0] : [sk.x[l], sk.y[l], sk.z[l]];
+        const limb = wl.foot(twig);
         const k = c * 37 + d;
         const own = hash01(k, v * 613 + 7);
         const u = hash01(k, 21) * 2 - 1;
