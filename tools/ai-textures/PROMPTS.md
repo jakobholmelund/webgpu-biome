@@ -308,3 +308,49 @@ photographic scan quality, neutral colour."
 - `real-normaple-bark`: Norway maple (Acer platanoides), mature trunk: grey bark in close, regular, shallow vertical ridges that sometimes cross, the ridges never flaking off in plates.
 - `real-hornbeam-bark`: Common hornbeam (Carpinus betulus), mature trunk: smooth steel-grey bark with faint paler vertical streaks and twisted muscle-like ripples, a few fine darker cracks.
 - `real-aspen-bark`: Aspen (Populus tremula), mature trunk: smooth pale greenish-grey to cream bark with dark diamond-shaped lenticel marks and black rough patches, a few horizontal lines.
+
+## Ten new species' leaves, shoots and the four shrubs' sprigs (added 2026-11-25)
+
+Made with Nano Banana (`gemini-3.8-flash-medium` via `agy`), two variations each, on a pure flat magenta `#FF00FF` background.
+
+### European ash leaves — file: `real-ash-leaves`
+European ash leaves: six pinnate compound leaves, each 25 to 35 cm long with 9 to 13 narrow pointed toothed leaflets in opposite pairs and one at the tip, mid green, a central stalk. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Sycamore maple leaves — file: `real-sycmaple-leaves` (queued, not yet made)
+Sycamore maple (Acer pseudoplatanus) leaves: six large palmate leaves, 10 to 15 cm, five broad lobes with coarse rounded teeth and shallow notches, dark green, long reddish stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### White willow leaves — file: `real-whitewillow-leaves`
+White willow leaves: twelve long narrow lance-shaped leaves, 6 to 10 cm, finely toothed, silvery grey-green, with the silky white underside showing on three of them. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### European larch shoot — file: `real-larch-shoot` (tall portrait)
+European larch shoot: one twig with soft bright green needles in round tufts of 20 to 40 on short spurs along the twig, a few small upright cones. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.
+
+### Small-leaved lime leaves — file: `real-lime-leaves`
+Small-leaved lime leaves: ten heart-shaped leaves, 4 to 7 cm, finely toothed, dark green with a pointed tip, thin stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Western hemlock shoot — file: `real-hemlock-shoot` (tall portrait)
+Western hemlock shoot: one drooping branch tip with short flat soft needles of uneven length in two rows, dark green with two white lines underneath, the leading tip nodding. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.
+
+### Red alder leaves — file: `real-redalder-leaves`
+Red alder leaves: ten oval leaves, 7 to 12 cm, with coarse double teeth and edges slightly rolled under, dark green, prominent straight veins. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Norway maple leaves — file: `real-normaple-leaves`
+Norway maple leaves: six palmate leaves, 10 to 15 cm, five lobes ending in long sharp pointed teeth, bright green, long stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Hornbeam leaves — file: `real-hornbeam-leaves`
+Hornbeam leaves: ten oval leaves, 5 to 10 cm, sharply double-toothed, with many straight parallel veins giving a pleated look, mid green. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Aspen leaves — file: `real-aspen-leaves`
+Aspen leaves: twelve nearly round leaves, 3 to 7 cm, with wavy rounded teeth and long flattened stalks, fresh green on top and paler beneath. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Sea buckthorn sprig — file: `real-seabuckthorn-sprig`
+Sea buckthorn sprig: one sprig with narrow silvery grey-green willow-like leaves 3 to 6 cm long and dense clusters of bright orange berries along the stem, a few thorns. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Elder sprig — file: `real-elder-sprig`
+Elder sprig: one sprig with pinnate leaves of five to seven oval toothed leaflets and one flat umbrella-shaped cluster of tiny creamy-white flowers. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Scotch broom sprig — file: `real-broom-sprig`
+Scotch broom sprig: one sprig of slender green ridged almost leafless stems with small three-part leaves and many bright yellow pea flowers. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Blackthorn sprig — file: `real-blackthorn-sprig`
+Blackthorn sprig: one thorny dark twig with small oval finely toothed leaves 2 to 4 cm and a few dusty blue-black sloe berries. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
