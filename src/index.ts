@@ -11,4 +11,19 @@ export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type Tr
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
 export { OPEN_STAND, STAND_SECTORS, type Stand, type Standing, closedness, standLight, standShare, standingOf, standsOf } from "./stand.ts";
 export { PRUNINGS, type PalmLeaf, type Pruning, growPalm } from "./palm.ts";
-export { GORSE_FLOWERING, type ScanLook, bloomShare } from "./scans.ts";
+export {
+  BARK_SETS,
+  GORSE_FLOWERING,
+  LEAF_SETS,
+  SCAN_LOOKS,
+  SPRAY_KINDS,
+  type BarkSet,
+  type LeafSet,
+  type ScanLook,
+  type SprayKind,
+  barkSet,
+  bloomShare,
+  checkScanLook,
+  leafSet,
+  scanLookOf,
+} from "./scans.ts";

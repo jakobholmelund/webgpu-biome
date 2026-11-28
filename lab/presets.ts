@@ -20,8 +20,10 @@ import {
   type TreeSpecies,
   type TreeStyle,
   type VariantOptions,
+  type ScanLook,
   checkAtmosphere,
   checkDetail,
+  checkScanLook,
   checkSpecies,
   cloneSpecies,
   isSpeciesFieldKind,
@@ -33,6 +35,8 @@ export interface Preset {
   /** The look the style is for (left out: the painted look). */
   look?: TreeLook;
   species: TreeSpecies[];
+  /** Custom realistic scan looks keyed by species name when present. */
+  scanLooks?: Record<string, Partial<ScanLook>>;
   style: TreeStyle;
   detail: TreeDetail;
   variants: VariantOptions;
@@ -121,10 +125,25 @@ export function readPreset(value: unknown): Preset | string {
   if (!numbersLike(variants, DEFAULT_VARIANT_OPTIONS)) return "its variants are missing a number";
   const look = p.look === undefined ? "stylized" : p.look;
   if (!TREE_LOOKS.includes(look)) return `its look must be one of ${TREE_LOOKS.join(", ")}`;
+  let scanLooks: Record<string, Partial<ScanLook>> | undefined;
+  if (p.scanLooks !== undefined) {
+    if (typeof p.scanLooks !== "object" || p.scanLooks === null || Array.isArray(p.scanLooks)) {
+      return "its scanLooks is not an object";
+    }
+    const clean: Record<string, Partial<ScanLook>> = {};
+    for (const [spName, lk] of Object.entries(p.scanLooks)) {
+      if (typeof lk !== "object" || lk === null || Array.isArray(lk)) return `${spName}: scanLook is not an object`;
+      const bad = checkScanLook(lk as Partial<ScanLook>);
+      if (bad.length > 0) return `${spName}: ${bad.join("; ")}`;
+      clean[spName] = structuredClone(lk as Partial<ScanLook>);
+    }
+    if (Object.keys(clean).length > 0) scanLooks = clean;
+  }
   return {
     version: 1,
     look,
     species: p.species.map((s) => cloneSpecies(s)),
+    ...(scanLooks ? { scanLooks } : {}),
     style: { ...LOOK_STYLES[look], ...p.style },
     detail,
     variants: { ...DEFAULT_VARIANT_OPTIONS, ...variants },

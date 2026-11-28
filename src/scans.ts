@@ -77,6 +77,8 @@ export type SprayKind =
   /** The sheet's picture is the whole leaf (a palm's frond): one to a card. */
   | "whole";
 
+export const SPRAY_KINDS: readonly SprayKind[] = ["alternate", "opposite", "hanging", "weeping", "sprays", "tufts", "pinnate", "fan", "whole"];
+
 /** The realistic look's photographs for a species. */
 export interface ScanLook {
   /** Its bark: the set (assets/scans.json) and how much bigger or smaller its pattern is than the scan's (1). */
@@ -331,6 +333,79 @@ export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Parti
   const own = looks?.[s.name];
   const base = SCAN_LOOKS[s.name] ?? BY_KIND[s.leafKind] ?? SCAN_LOOKS.Oak;
   return own ? { ...base, ...own } : base;
+}
+
+/** Validate a partial or complete `ScanLook` against known bark/leaf sets and parameter ranges. */
+export function checkScanLook(look: Partial<ScanLook>): string[] {
+  const out: string[] = [];
+  const hex = /^#[0-9a-f]{6}$/i;
+  if (look.bark !== undefined && (typeof look.bark !== "string" || !barkSet(look.bark))) {
+    out.push(`bark "${String(look.bark)}" is not a known bark set`);
+  }
+  if (look.barkScale !== undefined && !(typeof look.barkScale === "number" && Number.isFinite(look.barkScale) && look.barkScale > 0 && look.barkScale <= 10)) {
+    out.push("barkScale must be > 0 and <= 10");
+  }
+  if (look.barkFoot !== undefined && (typeof look.barkFoot !== "string" || !hex.test(look.barkFoot))) {
+    out.push("barkFoot must be a hex colour like #6a625a");
+  }
+  if (look.flowers !== undefined && (typeof look.flowers !== "string" || !hex.test(look.flowers))) {
+    out.push("flowers must be a hex colour like #f2c230");
+  }
+  if (look.upper !== undefined) {
+    const u = look.upper;
+    if (typeof u !== "object" || u === null || Array.isArray(u)) {
+      out.push("upper must be an object");
+    } else {
+      if (typeof u.set !== "string" || !barkSet(u.set)) out.push(`upper.set "${String(u.set)}" is not a known bark set`);
+      if (!(typeof u.from === "number" && Number.isFinite(u.from) && u.from >= 0 && typeof u.to === "number" && Number.isFinite(u.to) && u.from < u.to && u.to <= 1)) {
+        out.push("upper.from and upper.to must satisfy 0 <= from < to <= 1");
+      }
+      if (u.scale !== undefined && !(typeof u.scale === "number" && Number.isFinite(u.scale) && u.scale > 0 && u.scale <= 10)) {
+        out.push("upper.scale must be > 0 and <= 10");
+      }
+      if (u.color !== undefined && (typeof u.color !== "string" || !hex.test(u.color))) {
+        out.push("upper.color must be a hex colour like #b4643c");
+      }
+    }
+  }
+  if (look.leaves !== undefined && (typeof look.leaves !== "string" || !leafSet(look.leaves))) {
+    out.push(`leaves "${String(look.leaves)}" is not a known leaf set`);
+  }
+  if (look.leafCm !== undefined && !(typeof look.leafCm === "number" && Number.isFinite(look.leafCm) && look.leafCm > 0 && look.leafCm <= 1000)) {
+    out.push("leafCm must be > 0 and <= 1000");
+  }
+  if (look.spray !== undefined && !SPRAY_KINDS.includes(look.spray)) {
+    out.push(`spray must be one of ${SPRAY_KINDS.join(", ")}`);
+  }
+  for (const [k, lo, hi, strictLo] of [
+    ["leafWidth", 0, 4, true],
+    ["leafBend", -1, 1, false],
+    ["hang", 0, 1, false],
+    ["perSpray", 1, 60, false],
+    ["needleCm", 0, 100, true],
+    ["brush", 0, 10, true],
+    ["padThick", 0, 4, true],
+    ["tuftShoot", 0, 10, true],
+    ["tuftFrom", 0, 0.95, false],
+    ["tuftFan", 1, 16, false],
+    ["cushionCards", 0, 16, false],
+    ["cushionSize", 0, 6, true],
+  ] as const) {
+    const v = look[k];
+    if (v === undefined) continue;
+    const ok = typeof v === "number" && Number.isFinite(v) && (strictLo ? v > lo : v >= lo) && v <= hi;
+    if (!ok) out.push(`${k} must be ${strictLo ? ">" : ">="} ${lo} and <= ${hi}`);
+  }
+  if (look.tuftPicture !== undefined && typeof look.tuftPicture !== "boolean") {
+    out.push("tuftPicture must be a boolean");
+  }
+  for (const ck of ["cushion", "cushionFar"] as const) {
+    const c = look[ck];
+    if (c !== undefined && (typeof c !== "string" || (c !== "drawn" && !leafSet(c)))) {
+      out.push(`${ck} "${String(c)}" must be "drawn" or a known leaf set`);
+    }
+  }
+  return out;
 }
 
 /** How far a species' near cards reach from their middle (m): a twig's end, a few shoots with their leaves. */

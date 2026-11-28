@@ -28,6 +28,7 @@ import {
   type Pruning,
   REGION_ROWS,
   type Region,
+  type ScanLook,
   STARTER_SPECIES,
   STYLE_RANGES,
   type Stand,
@@ -45,6 +46,8 @@ import {
   createAtmosphere,
   createGpuScatter,
   createTrees,
+  forkHeight,
+  formOf,
 } from "../src/index";
 import {
   DEFAULT_HILLS_SCATTER,
@@ -63,6 +66,7 @@ import {
 import { type Standing, disposeEnvelopes, makeEnvelopes } from "./envelope";
 import { SKY as SKY_HEX, makeGround, makeSky, sunAt, tintsFor } from "./stage";
 import { ARCHITECTURES, type Preset, SHAPES, readPreset, upToDate } from "./presets";
+import { type ViewName, aspectOf, shotFor } from "./views";
 
 const STORE_KEY = "tree-lab-preset-v3";
 const INPUT_STORE_KEY = "tree-lab-input-mode";
@@ -159,6 +163,7 @@ async function start() {
   // ---- Studio state ----
 
   let species: TreeSpecies[] = ALL_SPECIES.map((s) => cloneSpecies(s));
+  let scanLooks: Record<string, Partial<ScanLook>> = {};
   const style: TreeStyle = { ...DEFAULT_STYLE };
   const detail: TreeDetail = { ...DEFAULT_DETAIL };
   const variants: VariantOptions = {
@@ -215,6 +220,7 @@ async function start() {
 
   const applyPreset = (p: Preset) => {
     species = p.species;
+    scanLooks = p.scanLooks ? structuredClone(p.scanLooks) : {};
     if (p.look && !query.has("look")) state.look = p.look;
     Object.assign(style, p.style);
     Object.assign(detail, p.detail);
@@ -378,7 +384,11 @@ async function start() {
       variants: vOpts,
       look: state.look,
       scans: scansCfg.enabled
-        ? { barkSize: scansCfg.barkSize, ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}) }
+        ? {
+            barkSize: scansCfg.barkSize,
+            ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
+            ...(Object.keys(scanLooks).length > 0 ? { looks: scanLooks } : {}),
+          }
         : false,
       impostors: { ...impostors },
       world: state.aerial ? { air: atmosphere.air } : undefined,
@@ -601,6 +611,7 @@ async function start() {
     version: 1,
     look: state.look,
     species: species.map((s) => cloneSpecies(s)),
+    ...(Object.keys(scanLooks).length > 0 ? { scanLooks: structuredClone(scanLooks) } : {}),
     style: { ...style },
     detail: { ...detail },
     variants: { ...variants },
@@ -2449,8 +2460,229 @@ async function start() {
     return text;
   };
 
+  interface McpPayload {
+    preset?: unknown;
+    upsertSpecies?: TreeSpecies[];
+    scanLooks?: Record<string, Partial<ScanLook>>;
+    selectSpecies?: string;
+    scene?: SceneName;
+    look?: TreeLook;
+    bare?: boolean;
+    hour?: number;
+    windSpeed?: number;
+    day?: number;
+    aerial?: boolean;
+    atmosphere?: Partial<AtmosphereOptions>;
+    farMode?: FarMode;
+    distance?: DistanceStop;
+    studioView?: "tee" | "60m" | "under" | "foot" | "trunk" | "ages";
+  }
+
+  const frameStudioView = (viewKey: "tee" | "60m" | "under" | "foot" | "trunk" | "ages") => {
+    const sp = species[chosen.row];
+    const seed = variants.seed ?? 0;
+    const forkY = forkHeight(sp, { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius }, formOf(sp, seed));
+    const viewName: ViewName =
+      viewKey === "tee"
+        ? "tee25"
+        : viewKey === "60m"
+          ? "fairway60"
+          : viewKey === "under"
+            ? "up"
+            : viewKey;
+    const standings =
+      viewKey === "ages"
+        ? agesRow(sp, chosen.row).map((t) => ({
+            x: t.x,
+            z: t.z,
+            height: t.height ?? sp.height,
+            crownRadius: t.crownRadius ?? sp.crownRadius,
+            crownBase: t.crownBase ?? sp.crownBase,
+            trunkRadius: t.trunkRadius ?? sp.trunkRadius,
+          }))
+        : [{ x: 0, z: 0, height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius }];
+    const shot = shotFor({
+      view: viewName,
+      trees: standings,
+      forkY,
+      aspect: aspectOf(viewName, camera.aspect),
+      cellLines: Math.max(200, innerHeight),
+    });
+    camera.fov = shot.fov;
+    camera.updateProjectionMatrix();
+    lookFrom(shot.eye, shot.target);
+  };
+
+  const applyMcpPayload = async (payload: McpPayload): Promise<void> => {
+    if (payload.preset !== undefined) {
+      const p = readPreset(payload.preset);
+      if (typeof p === "string") throw new Error(p);
+      applyPreset(p);
+    }
+    if (Array.isArray(payload.upsertSpecies)) {
+      for (const raw of payload.upsertSpecies) {
+        const sp = cloneSpecies(raw);
+        const idx = species.findIndex((s) => s.name.toLowerCase() === sp.name.toLowerCase());
+        if (idx >= 0) species[idx] = sp;
+        else species.push(sp);
+      }
+    }
+    if (payload.scanLooks && typeof payload.scanLooks === "object") {
+      for (const [k, lk] of Object.entries(payload.scanLooks)) {
+        scanLooks[k] = structuredClone(lk);
+      }
+    }
+    if (typeof payload.selectSpecies === "string") {
+      const target = payload.selectSpecies.toLowerCase();
+      const idx = species.findIndex((s) => s.name.toLowerCase() === target);
+      if (idx >= 0) chosen.row = idx;
+    }
+    if (payload.look && TREE_LOOKS.includes(payload.look)) {
+      state.look = payload.look;
+      Object.assign(style, LOOK_STYLES[payload.look]);
+      if (payload.look === "real") scansCfg.enabled = true;
+    }
+    if (payload.scene && SCENES.some(([, n]) => n === payload.scene)) {
+      state.scene = payload.scene;
+      setFog();
+    } else if (payload.studioView) {
+      state.scene = payload.studioView === "ages" ? "ages" : "one";
+      setFog();
+    }
+    if (typeof payload.bare === "boolean") show.leaves = !payload.bare;
+    if (typeof payload.hour === "number" && Number.isFinite(payload.hour)) light.hour = THREE.MathUtils.clamp(payload.hour, 4, 20);
+    if (typeof payload.windSpeed === "number" && Number.isFinite(payload.windSpeed)) light.windSpeed = THREE.MathUtils.clamp(payload.windSpeed, 0, 20);
+    if (typeof payload.day === "number" && Number.isFinite(payload.day)) light.day = THREE.MathUtils.clamp(payload.day, 0, 366);
+    if (typeof payload.aerial === "boolean") {
+      state.aerial = payload.aerial;
+      syncAir();
+    }
+    if (payload.atmosphere) Object.assign(atmosphere.options, payload.atmosphere);
+    if (payload.farMode && FAR_MODES.includes(payload.farMode)) detail.farMode = payload.farMode;
+    builtRow = -1;
+    rebuildSpecies();
+    syncAllControls();
+    save();
+    await regrow();
+    if (payload.studioView) frameStudioView(payload.studioView);
+    else if (payload.distance) setDistance(payload.distance, false);
+    else if (payload.scene || payload.selectSpecies) {
+      const v = viewFor(state.scene, defaultEye(state.scene));
+      lookFrom(v.at, v.look);
+    }
+    refreshEye();
+    refreshDistanceUi();
+    said(`Botanical Studio MCP: synced ${species[chosen.row].name}.`);
+  };
+
+  const captureMcpViews = async (req: {
+    id: string;
+    views?: string[];
+    maxPx?: number;
+    payload?: McpPayload;
+  }): Promise<{ ok: boolean; shots?: { view: string; width: number; height: number; data: string }[]; error?: string }> => {
+    try {
+      if (req.payload) await applyMcpPayload(req.payload);
+      const requested = req.views && req.views.length > 0 ? req.views : ["tee"];
+      const maxPx = Math.max(256, Math.min(1024, Number(req.maxPx ?? 720)));
+      const was = {
+        scene: state.scene,
+        fov: camera.fov,
+        at: camera.position.toArray(),
+        look: controls.target.toArray(),
+        leaves: show.leaves,
+      };
+      const shots: { view: string; width: number; height: number; data: string }[] = [];
+      const scratch = document.createElement("canvas");
+      const sctx = scratch.getContext("2d");
+      if (!sctx) throw new Error("2D scratch canvas unavailable");
+      try {
+        for (const vKey of requested) {
+          const isBareTee = vKey === "bare-tee";
+          const normKey = isBareTee ? "tee" : vKey;
+          if (vKey !== "current") {
+            const targetScene: SceneName = normKey === "ages" ? "ages" : "one";
+            const needRegrow = state.scene !== targetScene || show.leaves !== !isBareTee;
+            state.scene = targetScene;
+            show.leaves = !isBareTee;
+            setFog();
+            if (needRegrow) {
+              syncAllControls();
+              await regrow();
+            }
+            if (normKey === "tee" || normKey === "60m" || normKey === "under" || normKey === "foot" || normKey === "trunk" || normKey === "ages") {
+              frameStudioView(normKey);
+            }
+          }
+          await trees.ready;
+          for (let i = 0; i < 6; i++) frame();
+          await new Promise((done) => setTimeout(done, 180));
+          frame();
+          const portrait = normKey === "foot" || normKey === "under";
+          const cw = canvas.width;
+          const ch = canvas.height;
+          let sx = 0;
+          let sy = 0;
+          let sw = cw;
+          let sh = ch;
+          if (portrait) {
+            sw = Math.min(cw, Math.round((ch * 9) / 16));
+            sx = Math.max(0, Math.floor((cw - sw) / 2));
+          }
+          const scale = Math.min(1, maxPx / Math.max(sw, sh));
+          const dw = Math.max(64, Math.round(sw * scale));
+          const dh = Math.max(64, Math.round(sh * scale));
+          scratch.width = dw;
+          scratch.height = dh;
+          sctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, dw, dh);
+          const dataUrl = scratch.toDataURL("image/png");
+          shots.push({ view: vKey, width: dw, height: dh, data: dataUrl.replace(/^data:image\/png;base64,/, "") });
+        }
+      } finally {
+        const needRestoreRegrow = state.scene !== was.scene || show.leaves !== was.leaves;
+        state.scene = was.scene;
+        show.leaves = was.leaves;
+        camera.fov = was.fov;
+        camera.updateProjectionMatrix();
+        setFog();
+        if (needRestoreRegrow) {
+          syncAllControls();
+          await regrow();
+        }
+        lookFrom(was.at, was.look);
+        frame();
+      }
+      return { ok: true, shots };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  if (import.meta.hot) {
+    import.meta.hot.on("trees:mcp-push", (msg: { seq?: number; payload?: McpPayload }) => {
+      if (msg?.payload) void applyMcpPayload(msg.payload);
+    });
+    import.meta.hot.on("trees:mcp-capture", (msg: { id: string; views?: string[]; maxPx?: number; payload?: McpPayload }) => {
+      void (async () => {
+        const reply = await captureMcpViews(msg);
+        await fetch(`/__mcp/capture-reply?id=${encodeURIComponent(msg.id)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(reply),
+        });
+      })();
+    });
+    void fetch("/__mcp/state")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res: { state?: McpPayload | null } | null) => {
+        if (res?.state) void applyMcpPayload(res.state);
+      })
+      .catch(() => undefined);
+  }
+
   const lab = {
     saveView,
+    applyMcpPayload,
     get trees() {
       return trees;
     },
