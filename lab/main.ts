@@ -1,64 +1,142 @@
-// The tree lab: a plain ground, a sky, the package's trees on it, and a panel
-// that edits the species, the style and the detail while you look.
+// The tree lab: a Botanical Field Studio over WebGPU.
+// Reaches the package only through its public face (../src/index), as any host project would.
 //
-// It reaches the package only through its public face (../src/index.ts), as a
-// stranger's project would: what the lab cannot do through that, the package
-// cannot do.
-//
-//   ?scene=one | specimen | grove | woodland | course   what stands on the ground (grove by default)
-//   ?species=2       the species (its row) the inspector opens on, and the one "One tree" grows
-//   ?fill=1          the scene with only that species in it
-//   ?hour=9          the sun's hour, 5 to 19
-//   ?wind=4          the wind's speed (m/s)
-//   ?day=105         the day of the year (a gorse's bloom; left out, none: the style's bloom)
-//   ?eye=standing | tree | overhead | course   where the eye starts
-//   ?at=x,y,z,tx,ty,tz   exactly a view, as "Share view" writes it
-//   ?look=painterly  the look: stylized (painted), painterly, sculpted or real
-//   ?prune=natural | skirt | skinned | pineapple   every palm kept so (else as its species is)
-//   ?tier=0|1|2      draw one tier alone
-//   ?scans=0         the realistic look without its photographs (drawn bark and sprays)
-//   ?fresh           ignore what the lab kept from last time
+// URL query flags remain supported for deep-linking & automation (?scene=, ?species=, ?fill=,
+// ?hour=, ?wind=, ?day=, ?eye=, ?at=, ?look=, ?prune=, ?stand=, ?far=, ?occlusion=, ?barkTile=,
+// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?fresh).
 
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
 import {
+  ALL_SPECIES,
+  ATMOSPHERE_RANGES,
+  type AtmosphereOptions,
+  DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
   DEFAULT_STYLE,
   DEFAULT_VARIANT_OPTIONS,
-  ALL_SPECIES,
+  FAR_MODES,
+  type FarMode,
+  type ImpostorOptions,
   LEAF_KIND_ROWS,
   LOOK_STYLES,
+  OCCLUSION_MODES,
+  type OcclusionMode,
+  OPEN_STAND,
   PRUNINGS,
   type Pruning,
+  REGION_ROWS,
+  type Region,
+  STARTER_SPECIES,
   STYLE_RANGES,
+  type Stand,
   TREE_LOOKS,
-  type TreeLook,
+  TREE_STRIDE,
   type TreeDetail,
   type TreeInstance,
+  type TreeLook,
   type TreeSpecies,
   type TreeStyle,
   type Trees,
   type VariantOptions,
   checkSpecies,
   cloneSpecies,
+  createAtmosphere,
+  createGpuScatter,
   createTrees,
 } from "../src/index";
-import { course, grove, oneTree, specimenRow, specimens, woodland } from "./world";
+import {
+  DEFAULT_HILLS_SCATTER,
+  type HillsScatterConfig,
+  agesRow,
+  course,
+  grove,
+  hillHeight,
+  hills,
+  makeHillTerrainTexture,
+  oneTree,
+  specimenRow,
+  specimens,
+  woodland,
+} from "./world";
 import { type Standing, disposeEnvelopes, makeEnvelopes } from "./envelope";
 import { SKY as SKY_HEX, makeGround, makeSky, sunAt, tintsFor } from "./stage";
 import { ARCHITECTURES, type Preset, SHAPES, readPreset, upToDate } from "./presets";
 
-// (v3: the styles: four looks, and the style has lobe, bulge, warm, cool, chroma, rim and sprigs.)
 const STORE_KEY = "tree-lab-preset-v3";
+const INPUT_STORE_KEY = "tree-lab-input-mode";
 const query = new URLSearchParams(location.search);
 
-type SceneName = "one" | "specimen" | "grove" | "woodland" | "course";
-const SCENES: [string, SceneName][] = [["One tree", "one"], ["Specimen", "specimen"], ["Grove", "grove"], ["Wood edge", "woodland"], ["Course", "course"]];
+type SceneName = "one" | "ages" | "specimen" | "grove" | "woodland" | "hills" | "course";
+type StandMode = "auto" | "open" | "edge" | "interior";
 type EyeName = "standing" | "tree" | "overhead" | "course";
-const EYES: [string, EyeName, number][] = [["Standing", "standing", 1.7], ["Up a tree", "tree", 8], ["Overhead", "overhead", 60], ["Course", "course", 30]];
-const HOURS: [string, number][] = [["Dawn", 6], ["Morning", 9], ["Noon", 13], ["Evening", 18]];
-const WINDS: [string, number][] = [["Still", 0], ["Breeze", 4], ["Wind", 9], ["Gale", 16]];
+type StudioTab = "world" | "tech" | "species" | "style";
+type DistanceStop = "close" | "near" | "mid" | "far" | "vista";
+type InputMode = "trackpad" | "mouse";
+
+const DISTANCE_STOPS: [string, DistanceStop][] = [
+  ["1 Close", "close"],
+  ["2 Near", "near"],
+  ["3 Mid", "mid"],
+  ["4 Far", "far"],
+  ["5 Vista", "vista"],
+];
+
+const SCENES: [string, SceneName][] = [
+  ["One", "one"],
+  ["Ages", "ages"],
+  ["Specimen", "specimen"],
+  ["Grove", "grove"],
+  ["Wood edge", "woodland"],
+  ["Hills", "hills"],
+  ["Course", "course"],
+];
+const EYES: [string, EyeName, number][] = [
+  ["Standing", "standing", 1.7],
+  ["Up a tree", "tree", 8],
+  ["Overhead", "overhead", 60],
+  ["Course", "course", 30],
+];
+const HOURS: [string, number][] = [
+  ["Dawn", 6],
+  ["Morning", 9],
+  ["Noon", 13],
+  ["Evening", 18],
+];
+const WINDS: [string, number][] = [
+  ["Still", 0],
+  ["Breeze", 4],
+  ["Wind", 9],
+  ["Gale", 16],
+];
+const SEASONS: [string, number][] = [
+  ["Off", 0],
+  ["Spring", 110],
+  ["Summer", 172],
+  ["Autumn", 288],
+  ["Winter", 15],
+];
+const STAND_PRESETS: Record<Exclude<StandMode, "auto">, Stand> = {
+  open: { ...OPEN_STAND },
+  edge: { enclosure: 0.52, lopsided: 0.62, openX: 0, openZ: 1, canopy: 1.0, gap: 0.35 },
+  interior: { enclosure: 0.85, lopsided: 0.05, openX: 0, openZ: 1, canopy: 1.05, gap: 0.2 },
+};
+const REGION_LABELS: Record<Region, string> = {
+  california: "California",
+  "pacific-northwest": "Pacific Northwest",
+  "great-britain": "Great Britain",
+  france: "France",
+  ontario: "Ontario",
+  netherlands: "Netherlands",
+  denmark: "Denmark",
+};
+const FAR_MODE_INFO: Record<FarMode, string> = {
+  hybrid: "Blends distant dabs into octahedral impostor billboards across far distances.",
+  impostor: "Single-draw-call GPU-baked hemi-octahedral impostor billboards with dynamic sun lighting.",
+  splat: "Tile-culled deferred visibility buffer (8×8 compute patches + 16×16 active-tile hardware resolve, 1× shading).",
+  dabs: "Classic coarse foliage dabs and upright trunk strokes without billboard impostors.",
+};
 
 function fail(text: string): never {
   document.getElementById("fail-text")!.textContent = text;
@@ -69,8 +147,6 @@ function fail(text: string): never {
 async function start() {
   const canvas = document.getElementById("view") as HTMLCanvasElement;
   if (!("gpu" in navigator)) fail("This page needs WebGPU, which this browser does not have.");
-  // (Timestamps: the graphics card times its own passes, for Measure. Not see-through: a far dab is drawn
-  // with less than its whole pixel, and on a canvas that keeps its alpha the page shows through it.)
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false, trackTimestamp: true, reversedDepthBuffer: true });
   try {
     await renderer.init();
@@ -80,54 +156,92 @@ async function start() {
   if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail("This page needs WebGPU; only WebGL is available here.");
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
-  // ---- What the lab is set to. The trees are made from these, and these outlive any one making of them. ----
+  // ---- Studio state ----
 
-  // (Every species the package has: its starters and the regional ones.)
   let species: TreeSpecies[] = ALL_SPECIES.map((s) => cloneSpecies(s));
   const style: TreeStyle = { ...DEFAULT_STYLE };
   const detail: TreeDetail = { ...DEFAULT_DETAIL };
-  const variants: VariantOptions = { ...DEFAULT_VARIANT_OPTIONS };
-  const show = { near: true, mid: true, far: true, wood: true, leaves: true };
+  const variants: VariantOptions = {
+    ...DEFAULT_VARIANT_OPTIONS,
+    stretch: DEFAULT_VARIANT_OPTIONS.stretch ?? 1.3,
+    mostShapes: DEFAULT_VARIANT_OPTIONS.mostShapes ?? 12,
+    seed: DEFAULT_VARIANT_OPTIONS.seed ?? 0,
+  };
+  const impostors: Required<ImpostorOptions> = { grid: 8, cell: 32 };
+  const scansCfg = {
+    enabled: query.get("scans") !== "0",
+    barkSize: Number(query.get("barkSize")) === 512 ? 512 : 1024,
+    leafCell: Number(query.get("leafCell")) === 256 || Number(query.get("leafCell")) === 512 ? Number(query.get("leafCell")) : 0,
+  };
+  const scatterCfg: HillsScatterConfig & { engine: "cpu" | "gpu" } = {
+    ...DEFAULT_HILLS_SCATTER,
+    engine: query.get("scatter") === "gpu" ? "gpu" : "cpu",
+  };
+  const show = { near: true, mid: true, far: true, wood: true, leaves: query.get("leaves") !== "0" };
   const tierAsked = query.get("tier");
   if (tierAsked !== null) Object.assign(show, { near: tierAsked === "0", mid: tierAsked === "1", far: tierAsked === "2" });
+
   const hourAsked = Number(query.get("hour"));
   const windAsked = Number(query.get("wind"));
   const dayAsked = Number(query.get("day"));
-  const light = { day: query.has("day") && Number.isFinite(dayAsked) ? dayAsked : 0, hour: query.has("hour") && Number.isFinite(hourAsked) ? hourAsked : 9, windSpeed: query.has("wind") && Number.isFinite(windAsked) ? windAsked : 4, windHeading: 37 };
+  const light = {
+    day: query.has("day") && Number.isFinite(dayAsked) ? dayAsked : 0,
+    hour: query.has("hour") && Number.isFinite(hourAsked) ? hourAsked : 9,
+    windSpeed: query.has("wind") && Number.isFinite(windAsked) ? windAsked : 4,
+    windHeading: 37,
+  };
+
   const sceneAsked = query.get("scene") === "specimens" ? "specimen" : query.get("scene");
+  const farAsked = query.get("far");
+  if (farAsked && FAR_MODES.includes(farAsked as FarMode)) detail.farMode = farAsked as FarMode;
+  const occAsked = query.get("occlusion");
+  if (occAsked && OCCLUSION_MODES.includes(occAsked as OcclusionMode)) detail.occlusion = occAsked as OcclusionMode;
+  if (query.get("barkTile") === "0") detail.stochasticBark = false;
+  const standAsked = query.get("stand");
+
   const state = {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
     fill: query.get("fill") === "1",
     envelope: false,
+    aerial: query.get("air") === "1",
     look: (TREE_LOOKS.find((l) => l === query.get("look")) ?? "stylized") as TreeLook,
-    /** How every palm is kept, or "species": as its species is. */
     prune: (PRUNINGS.find((p) => p === query.get("prune")) ?? "species") as Pruning | "species",
+    standMode: (["auto", "open", "edge", "interior"].includes(standAsked ?? "") ? standAsked : "auto") as StandMode,
+    showcase: "",
   };
   Object.assign(style, LOOK_STYLES[state.look]);
 
-  // What was kept from last time, unless asked not to.
+  const atmosphere = createAtmosphere();
+
   const applyPreset = (p: Preset) => {
     species = p.species;
-    // (The look from the address wins over the kept one, as the scene does.)
     if (p.look && !query.has("look")) state.look = p.look;
     Object.assign(style, p.style);
     Object.assign(detail, p.detail);
-    Object.assign(variants, p.variants);
+    Object.assign(variants, {
+      ...DEFAULT_VARIANT_OPTIONS,
+      stretch: DEFAULT_VARIANT_OPTIONS.stretch ?? 1.3,
+      mostShapes: DEFAULT_VARIANT_OPTIONS.mostShapes ?? 12,
+      seed: DEFAULT_VARIANT_OPTIONS.seed ?? 0,
+      ...p.variants,
+    });
+    if (p.aerial !== undefined && !query.has("air")) state.aerial = p.aerial;
+    if (p.atmosphere) Object.assign(atmosphere.options, p.atmosphere);
+    if (p.impostors) Object.assign(impostors, p.impostors);
   };
-  if (!query.has("fresh")) {
+  if (!query.has("fresh") && !query.has("showcase")) {
     try {
       const kept = localStorage.getItem(STORE_KEY);
       const p = kept ? readPreset(JSON.parse(kept)) : null;
-      // (Kept before some species or fields were added: those come from the package's own.)
       if (p && typeof p !== "string") applyPreset({ ...p, species: upToDate(p.species, ALL_SPECIES) });
     } catch {
-      // Nothing kept, or not readable: the starter species stand.
+      // Ignore unreadable local storage.
     }
   }
   const rowAsked = Number(query.get("species"));
   const chosen = { row: Number.isInteger(rowAsked) ? Math.max(0, Math.min(species.length - 1, rowAsked)) : 0 };
 
-  // ---- The world: a sky, a plain lit ground. ----
+  // ---- World: sky, atmosphere & ground ----
 
   const SKY = new THREE.Color(SKY_HEX);
   const scene = new THREE.Scene();
@@ -135,59 +249,218 @@ async function start() {
   const fog = new THREE.Fog(SKY, 100, 700);
   scene.fog = fog;
   const setFog = () => {
-    const far = state.scene === "course" ? 2600 : 700;
+    const far = state.scene === "course" || state.scene === "hills" ? 2600 : 700;
     fog.near = far * 0.15;
     fog.far = far;
   };
   setFog();
 
-  // The sky, and the ground: flat, mown grass, lit by the same sun and in the same light's colours as the
-  // leaves, in the trees' shade (stage.ts). (Later the grass library may stand on it, as an option.)
-  scene.add(makeSky());
-  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor } = makeGround();
+  const plainSky = makeSky();
+  const atmSky = atmosphere.makeSkyMesh();
+  scene.add(plainSky);
+  scene.add(atmSky);
+  const syncAir = () => {
+    scene.fog = state.aerial ? null : fog;
+    plainSky.visible = !state.aerial;
+    atmSky.visible = state.aerial;
+  };
+  syncAir();
+  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor, setTerrain } = makeGround();
   scene.add(ground);
-  /** What the shade was last worked out for: the trees, the hour, and the style's `structure` and `density` (bakeShade). */
-  let shadeFor: { trees: Trees | null; hour: number; structure: number; density: number } = { trees: null, hour: NaN, structure: NaN, density: NaN };
 
-  // ---- The trees. ----
+  let depthRt: THREE.RenderTarget | null = null;
+  const depthScene = new THREE.Scene();
+  const depthMat = new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: true, depthTest: true });
+  const depthGround = new THREE.Mesh(ground.geometry, depthMat);
+  depthScene.add(depthGround);
+  const ensureDepthRt = () => {
+    if (depthRt) return depthRt;
+    const dt = new THREE.DepthTexture(256, 128);
+    dt.type = THREE.FloatType;
+    depthRt = new THREE.RenderTarget(256, 128, { depthBuffer: true, depthTexture: dt });
+    return depthRt;
+  };
 
-  /** The trees the scene stands, as plain numbers: the lab's own, handed to the package as any host's would be. */
+  let shadeFor: { trees: Trees | null; hour: number; structure: number; density: number; leaves: boolean; aerial: boolean } = {
+    trees: null,
+    hour: NaN,
+    structure: NaN,
+    density: NaN,
+    leaves: true,
+    aerial: false,
+  };
+
+  // ---- Growing trees ----
+
   const treesFor = (): TreeInstance[] => {
     const row = chosen.row;
-    // (Filled: the scene made for that one species alone, then told which row it is.)
     const only = (list: TreeInstance[]) => list.map((t) => ({ ...t, species: row }));
     switch (state.scene) {
       case "one":
         return oneTree(row);
+      case "ages":
+        return agesRow(species[row], row);
       case "specimen":
         return state.fill ? specimenRow(species[row], row) : specimens(species);
       case "grove":
         return state.fill ? only(grove([species[row]])) : grove(species);
       case "woodland":
         return state.fill ? only(woodland(species)) : woodland(species);
+      case "hills":
       case "course":
         return state.fill ? only(course([species[row]])) : course(species);
     }
   };
-  const growNow = () => {
-    const asked = treesFor();
-    const list = state.prune === "species" ? asked : asked.map((t) => ({ ...t, pruning: state.prune as Pruning }));
+
+  const growNow = async () => {
+    setTerrain(state.scene === "hills" ? hillHeight : null, scatterCfg.side);
+    const applyStand = state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen");
+    const vOpts: VariantOptions =
+      state.scene === "ages"
+        ? { ...variants, shapes: Math.max(4, variants.shapes), stands: false }
+        : applyStand
+          ? { ...variants, stands: true }
+          : { ...variants };
     const t0 = performance.now();
-    const made = createTrees({ trees: list, species, variants: { ...variants }, look: state.look, scans: query.get("scans") === "0" ? false : undefined });
-    return { made, count: list.length, ms: performance.now() - t0 };
+
+    let treeInput: readonly TreeInstance[] | Float32Array;
+    let count: number;
+    let prunings: Pruning[] | undefined;
+    let stands: Stand[] | undefined;
+
+    if (state.scene === "hills") {
+      let packed: Float32Array;
+      if (scatterCfg.engine === "gpu") {
+        const terrainTex = makeHillTerrainTexture(scatterCfg.side);
+        const gpu = createGpuScatter({
+          x0: -scatterCfg.side / 2,
+          z0: -scatterCfg.side / 2,
+          width: scatterCfg.side,
+          depth: scatterCfg.side,
+          spacing: scatterCfg.spacing,
+          maxTrees: 40000,
+          terrainTex,
+          maxSlopeCos: Math.cos((scatterCfg.maxSlopeDeg * Math.PI) / 180),
+          speciesCount: state.fill ? 1 : species.length,
+          seed: scatterCfg.seed,
+        });
+        try {
+          const res = await gpu.run(renderer);
+          packed = res.packed;
+        } finally {
+          gpu.dispose();
+          terrainTex.dispose();
+        }
+        if (state.fill) {
+          for (let o = 3; o < packed.length; o += TREE_STRIDE) packed[o] = chosen.row;
+        }
+      } else {
+        packed = hills(species, scatterCfg, state.fill ? chosen.row : undefined);
+      }
+      count = Math.floor(packed.length / TREE_STRIDE);
+      treeInput = packed;
+      if (state.prune !== "species") prunings = new Array<Pruning>(count).fill(state.prune);
+    } else {
+      const asked = treesFor();
+      treeInput = state.prune === "species" ? asked : asked.map((t) => ({ ...t, pruning: state.prune as Pruning }));
+      count = asked.length;
+      if (applyStand) {
+        const st = STAND_PRESETS[state.standMode as Exclude<StandMode, "auto">];
+        stands = new Array<Stand>(count).fill(st);
+      }
+    }
+
+    const made = createTrees({
+      trees: treeInput,
+      species,
+      stands,
+      prunings,
+      variants: vOpts,
+      look: state.look,
+      scans: scansCfg.enabled
+        ? { barkSize: scansCfg.barkSize, ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}) }
+        : false,
+      impostors: { ...impostors },
+      world: state.aerial ? { air: atmosphere.air } : undefined,
+    });
+    return { made, count, ms: performance.now() - t0 };
   };
-  let grownAt = growNow();
+
+  let grownAt = await growNow();
   let trees: Trees = grownAt.made;
   scene.add(trees.object);
 
-  // ---- The eye. ----
+  // ---- Camera & navigation state ----
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000);
   const controls = new OrbitControls(camera, canvas);
-  /** Where the eye stands and what it looks at, for each scene and eye height. */
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.085;
+  controls.enableZoom = false; // Handled by unified MacBook trackpad / mouse wheel handler.
+  controls.maxPolarAngle = Math.PI * 0.495;
+  controls.minDistance = 1.5;
+  controls.maxDistance = 6000;
+  canvas.addEventListener("pointerdown", () => {
+    cancelGlide();
+    canvas.classList.add("dragging");
+  });
+  addEventListener("pointerup", () => canvas.classList.remove("dragging"));
+
+  const isMac = /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+  const storedInput = (() => {
+    try {
+      return localStorage.getItem(INPUT_STORE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const inputAsked = query.get("input");
+  let inputMode: InputMode =
+    inputAsked === "trackpad" || inputAsked === "mouse"
+      ? inputAsked
+      : storedInput === "trackpad" || storedInput === "mouse"
+        ? storedInput
+        : isMac
+          ? "trackpad"
+          : "mouse";
+
+  const groundAt = (x: number, z: number) => (state.scene === "hills" ? hillHeight(x, z) : 0);
+  const clampAboveGround = (minClearance = 0.65) => {
+    const minY = groundAt(camera.position.x, camera.position.z) + minClearance;
+    if (camera.position.y < minY) camera.position.y = minY;
+  };
+  const snapControls = () => {
+    const prevDamp = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = prevDamp;
+  };
+
+  interface GlideTween {
+    fromAt: THREE.Vector3;
+    fromLook: THREE.Vector3;
+    toAt: THREE.Vector3;
+    toLook: THREE.Vector3;
+    started: number;
+    duration: number;
+  }
+  let activeGlide: GlideTween | null = null;
+  const keyVel = new THREE.Vector3();
+  let keyYawVel = 0;
+  let keyPitchVel = 0;
+  let keyZoomVel = 0;
+  const cancelGlide = () => {
+    activeGlide = null;
+  };
+  const zeroKeyMotion = () => {
+    keyVel.set(0, 0, 0);
+    keyYawVel = 0;
+    keyPitchVel = 0;
+    keyZoomVel = 0;
+  };
+
   const viewFor = (name: SceneName, eye: EyeName): { at: number[]; look: number[] } => {
     if (name === "one") {
-      // (Far enough off to see all of the tree, whatever its size.)
       const sp = species[chosen.row];
       const h = sp.height;
       const d = Math.max(h * 1.5, sp.crownRadius * 3.5, 6);
@@ -196,6 +469,15 @@ async function start() {
       if (eye === "overhead") return { at: [0, 60, d * 0.5 + 4], look: [0, h * 0.3, 0] };
       return { at: [0, 30, d * 3], look: [0, h * 0.4, 0] };
     }
+    if (name === "ages") {
+      const sp = species[chosen.row];
+      const h = sp.height;
+      const d = Math.max(h * 1.8, sp.crownRadius * 5.2, 10);
+      if (eye === "standing") return { at: [0, 1.7, d], look: [0, h * 0.45, 0] };
+      if (eye === "tree") return { at: [0, 8, d * 0.9], look: [0, h * 0.5, 0] };
+      if (eye === "overhead") return { at: [0, 60, d * 0.6 + 6], look: [0, h * 0.3, 0] };
+      return { at: [0, 30, d * 2.2], look: [0, h * 0.4, 0] };
+    }
     if (name === "specimen") {
       if (eye === "standing") return { at: [0, 1.7, 80], look: [0, 9, 0] };
       if (eye === "tree") return { at: [0, 8, 60], look: [0, 8, 0] };
@@ -203,37 +485,53 @@ async function start() {
       return { at: [-60, 30, 170], look: [0, 8, 0] };
     }
     if (name === "grove") {
-      // (From the clearing in the middle, or from outside the grove.)
       if (eye === "standing") return { at: [0, 1.7, 20], look: [0, 7, -60] };
       if (eye === "tree") return { at: [0, 8, 20], look: [0, 8, -60] };
       if (eye === "overhead") return { at: [0, 60, 120], look: [0, 0, 0] };
       return { at: [0, 30, 260], look: [0, 8, 0] };
     }
     if (name === "woodland") {
-      // (Out on the open ground, a fairway's width off the edge, at a golfer's eye; up a tree, inside the
-      // wood looking out to the edge.)
       if (eye === "standing") return { at: [0, 1.6, 100], look: [0, 9, 0] };
       if (eye === "tree") return { at: [12, 8, -70], look: [0, 6, 30] };
       if (eye === "overhead") return { at: [0, 60, 150], look: [0, 0, -20] };
       return { at: [-40, 30, 230], look: [0, 8, -20] };
+    }
+    if (name === "hills") {
+      if (eye === "standing") return { at: [0, hillHeight(0, 38) + 1.7, 38], look: [0, hillHeight(0, -58) + 10, -140] };
+      if (eye === "tree") return { at: [-30, hillHeight(-30, 30) + 10, 30], look: [10, 14, -140] };
+      if (eye === "overhead") return { at: [0, 110, 240], look: [0, 12, -40] };
+      return { at: [-90, 65, 340], look: [0, 10, 0] };
     }
     if (eye === "standing") return { at: [180, 1.7, 0], look: [180, 6, -200] };
     if (eye === "tree") return { at: [40, 8, 40], look: [100, 8, 90] };
     if (eye === "overhead") return { at: [0, 60, 400], look: [0, 0, 0] };
     return { at: [-60, 30, 260], look: [0, 10, 0] };
   };
+
   const defaultEye = (name: SceneName): EyeName => (name === "course" ? "course" : "standing");
   const lookFrom = (at: number[], look: number[]) => {
+    cancelGlide();
+    zeroKeyMotion();
     camera.position.fromArray(at);
     controls.target.fromArray(look);
-    controls.update();
+    snapControls();
+  };
+  const glideTo = (at: number[], look: number[], duration = 320) => {
+    zeroKeyMotion();
+    activeGlide = {
+      fromAt: camera.position.clone(),
+      fromLook: controls.target.clone(),
+      toAt: new THREE.Vector3().fromArray(at),
+      toLook: new THREE.Vector3().fromArray(look),
+      started: performance.now(),
+      duration,
+    };
   };
   const eyeAsked = query.get("eye");
   const firstEye = EYES.find(([, name, height]) => name === eyeAsked || String(height) === eyeAsked)?.[1] ?? defaultEye(state.scene);
   {
     const v = viewFor(state.scene, firstEye);
     lookFrom(v.at, v.look);
-    // (?at=: exactly a view, as "Share view" writes it.)
     const at = (query.get("at") ?? "").split(",").map(Number);
     if (at.length === 6 && at.every(Number.isFinite)) lookFrom(at.slice(0, 3), at.slice(3));
   }
@@ -245,10 +543,10 @@ async function start() {
   addEventListener("resize", resize);
   resize();
 
-  // ---- The envelopes: each tree's numbers drawn round it, in the scenes with few enough trees. ----
+  // ---- Envelopes ----
 
   let envelopes: THREE.Group | null = null;
-  const envelopeScene = () => state.scene === "one" || state.scene === "specimen";
+  const envelopeScene = () => state.scene === "one" || state.scene === "ages" || state.scene === "specimen";
   const refreshEnvelope = () => {
     if (envelopes) {
       scene.remove(envelopes);
@@ -258,48 +556,67 @@ async function start() {
     el("envelope").hidden = !envelopeScene();
     el("envelope").setAttribute("aria-pressed", String(state.envelope));
     if (!state.envelope || !envelopeScene()) return;
-    // (Each tree as it was fitted: its own size, from the plan, and its species' crown shape.)
-    const standing: Standing[] = trees.plan.placements.map((p) => ({ x: p.x, y: p.y, z: p.z, size: p.size, shape: species[trees.plan.variants[p.variant].species].shape, over: species[trees.plan.variants[p.variant].species] }));
+    const standing: Standing[] = trees.plan.placements.map((p) => ({
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      size: p.size,
+      shape: species[trees.plan.variants[p.variant].species].shape,
+      over: species[trees.plan.variants[p.variant].species],
+    }));
     envelopes = makeEnvelopes(standing);
     scene.add(envelopes);
   };
 
-  // ---- The panel: the lab's own bar, rail and inspector (index.html, lab.css), with lil-gui for the rows of numbers. ----
+  // ---- Studio DOM & GUI ----
 
   function el<T extends HTMLElement = HTMLElement>(id: string) {
     return document.getElementById(id) as T;
   }
   const hud = el("status-line");
-  // (The rail and the inspector stand under the bar, however many lines it wraps to: its foot, kept in a variable.)
   const bar = el("bar");
   const fitUnderBar = () => document.documentElement.style.setProperty("--bar-bottom", `${Math.ceil(bar.getBoundingClientRect().bottom)}px`);
   new ResizeObserver(fitUnderBar).observe(bar);
   fitUnderBar();
-  const speciesGui = new GUI({ container: el("species-gui"), title: "" });
-  const sceneGui = new GUI({ container: el("scene-gui"), title: "" });
-  const refreshNumbers = () => [speciesGui, sceneGui].forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
 
-  /** Say something in the status strip that stays a few seconds, over the running readout. */
+  const camGui = new GUI({ container: el("cam-gui"), title: "" });
+  const worldGui = new GUI({ container: el("world-gui"), title: "" });
+  const hillsGui = new GUI({ container: el("hills-gui"), title: "" });
+  const farGui = new GUI({ container: el("far-gui"), title: "" });
+  const atmGui = new GUI({ container: el("atm-gui"), title: "" });
+  const scansGui = new GUI({ container: el("scans-gui"), title: "" });
+  const variantsGui = new GUI({ container: el("variants-gui"), title: "" });
+  const speciesGui = new GUI({ container: el("species-gui"), title: "" });
+  const styleGui = new GUI({ container: el("style-gui"), title: "" });
+  const allGuis = [camGui, worldGui, hillsGui, farGui, atmGui, scansGui, variantsGui, speciesGui, styleGui];
+  const refreshNumbers = () => allGuis.forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
+
   let saidUntil = 0;
   const said = (message: string) => {
     hud.textContent = message;
     saidUntil = performance.now() + 6000;
   };
 
-  const preset = (): Preset => ({ version: 1, look: state.look, species: species.map((s) => cloneSpecies(s)), style: { ...style }, detail: { ...detail }, variants: { ...variants } });
+  const preset = (): Preset => ({
+    version: 1,
+    look: state.look,
+    species: species.map((s) => cloneSpecies(s)),
+    style: { ...style },
+    detail: { ...detail },
+    variants: { ...variants },
+    aerial: state.aerial,
+    atmosphere: { ...atmosphere.options },
+    impostors: { ...impostors },
+  });
   const save = () => {
-    // (Only a sound state is kept: one that will not grow would be thrown away on the next load, and all with it.)
     if (species.some((s) => checkSpecies(s).length > 0)) return;
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(preset()));
     } catch {
-      // No storage here (a private window): the lab works without it.
+      // No storage available.
     }
   };
 
-  // Growing again: what shapes a tree is read only when it is grown, so a change to it makes the trees
-  // again (the old ones are let go, the eye stays where it is). A slider sends many changes; the trees
-  // are made again once they stop for a moment.
   let growing = false;
   let growToken = 0;
   let growTimer = 0;
@@ -314,15 +631,18 @@ async function start() {
     const token = ++growToken;
     growing = true;
     readout();
-    // (A moment for the strip to say so before the page is busy. Not a frame: a pane out of view draws none.)
     await new Promise((done) => setTimeout(done, 30));
     if (token !== growToken) return false;
-    let next: typeof grownAt;
+    let next: Awaited<ReturnType<typeof growNow>>;
     try {
-      next = growNow();
+      next = await growNow();
     } catch (err) {
       growing = false;
       said(`Could not grow: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+    if (token !== growToken) {
+      next.made.dispose();
       return false;
     }
     scene.remove(trees.object);
@@ -338,10 +658,9 @@ async function start() {
   };
   const regrowSoon = () => {
     clearTimeout(growTimer);
-    growTimer = window.setTimeout(() => void regrow(), 300);
+    growTimer = window.setTimeout(() => void regrow(), 260);
   };
 
-  /** A row of buttons of which one is pressed. Returns what presses the right one again after a change from elsewhere. */
   const segment = <T>(host: HTMLElement, options: [string, T][], current: () => T | null, pick: (value: T) => void) => {
     const buttons = options.map(([label, value]) => {
       const b = document.createElement("button");
@@ -359,56 +678,77 @@ async function start() {
     return refresh;
   };
 
-  // The bar: what stands on the ground, where the eye is, the hour and the wind.
-  const setScene = (name: SceneName) => {
-    if (name === state.scene) return;
+  const switchTab = (tab: StudioTab) => {
+    for (const btn of el("tabs").querySelectorAll("button")) {
+      const active = btn.dataset.tab === tab;
+      btn.setAttribute("aria-pressed", String(active));
+      el(`tab-${btn.dataset.tab}`).hidden = !active;
+    }
+  };
+  for (const b of el("tabs").querySelectorAll("button")) {
+    b.addEventListener("click", () => switchTab(b.dataset.tab as StudioTab));
+  }
+
+  // ---- Top bar controls ----
+
+  const setScene = (name: SceneName, keepCamera = false) => {
+    if (name === state.scene && !keepCamera) return;
     const eye = EYES.find(([, , height]) => Math.abs(camera.position.y - height) < height * 0.03)?.[1] ?? defaultEye(name);
     state.scene = name;
     setFog();
-    const v = viewFor(name, eye);
-    lookFrom(v.at, v.look);
+    if (!keepCamera) {
+      const v = viewFor(name, eye);
+      lookFrom(v.at, v.look);
+    }
     refreshEye();
-    // (The envelopes follow once the new trees are grown: drawn now, they would be round the old scene's.)
     void regrow();
   };
-  const refreshScene = segment(el("scene"), SCENES.map(([label, name]) => [label, name] as [string, SceneName]), () => state.scene, setScene);
+  const refreshScene = segment(
+    el("scene"),
+    SCENES.map(([label, name]) => [label, name] as [string, SceneName]),
+    () => state.scene,
+    (name) => setScene(name),
+  );
   const stepScene = (by: number) => {
     const i = SCENES.findIndex(([, name]) => name === state.scene);
     setScene(SCENES[(i + by + SCENES.length) % SCENES.length][1]);
     refreshScene();
   };
-  const refreshEye = segment(el("eye"), EYES.map(([label, name]) => [label, name] as [string, EyeName]), () => EYES.find(([, , height]) => Math.abs(camera.position.y - height) < height * 0.03)?.[1] ?? null, (eye) => {
-    const v = viewFor(state.scene, eye);
-    lookFrom(v.at, v.look);
-  });
-  controls.addEventListener("end", () => refreshEye());
-  const refreshHour = segment(el("hour"), HOURS, () => HOURS.find(([, h]) => h === light.hour)?.[1] ?? null, (h) => {
-    light.hour = h;
-    refreshNumbers();
-  });
-  const refreshWind = segment(el("wind"), WINDS, () => WINDS.find(([, w]) => w === light.windSpeed)?.[1] ?? null, (w) => {
-    light.windSpeed = w;
-    refreshNumbers();
-  });
-  // The look: the pieces differ (dabs, leaf clusters, lobes, or leaf cards), so the trees are made again, with
-  // the look's own style.
-  const refreshLook = segment(el("look"), [["Painted", "stylized"], ["Painterly", "painterly"], ["Sculpted", "sculpted"], ["Real", "real"]] as [string, TreeLook][], () => state.look, (look) => setLook(look));
-  const refreshPrune = segment(el("prune"), [["Palms as kept", "species"], ["Natural", "natural"], ["Skirt", "skirt"], ["Skinned", "skinned"], ["Pineapple", "pineapple"]] as [string, Pruning | "species"][], () => state.prune, (p) => {
-    state.prune = p;
-    refreshPrune();
-    return regrow();
-  });
+
   const setLook = (look: TreeLook) => {
     state.look = look;
     Object.assign(style, LOOK_STYLES[look]);
-    sceneGui.controllersRecursive().forEach((c) => c.updateDisplay());
     refreshLook();
+    refreshStyleNote();
+    refreshNumbers();
     save();
     return regrow();
   };
+  const refreshLook = segment(
+    el("look"),
+    [
+      ["Painted", "stylized"],
+      ["Painterly", "painterly"],
+      ["Sculpted", "sculpted"],
+      ["Real", "real"],
+    ] as [string, TreeLook][],
+    () => state.look,
+    (look) => {
+      void setLook(look);
+    },
+  );
+
   el("envelope").addEventListener("click", () => {
     state.envelope = !state.envelope;
     refreshEnvelope();
+  });
+
+  const setStudioOpen = (open: boolean) => {
+    document.body.classList.toggle("studio-closed", !open);
+    el("toggle-studio").setAttribute("aria-expanded", String(open));
+  };
+  el("toggle-studio").addEventListener("click", () => {
+    setStudioOpen(document.body.classList.contains("studio-closed"));
   });
 
   const setBare = (on: boolean) => {
@@ -416,40 +756,703 @@ async function start() {
     el("bare").setAttribute("aria-pressed", String(on));
   };
   el("bare").addEventListener("click", () => setBare(!document.body.classList.contains("bare")));
-  addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest?.("input, textarea, select, dialog")) return;
-    if (e.key === "h" || e.key === "H") setBare(!document.body.classList.contains("bare"));
-    if (e.key === "]") stepScene(1);
-    if (e.key === "[") stepScene(-1);
+
+  const refreshNaked = () => {
+    el("naked").setAttribute("aria-pressed", String(!show.leaves));
+    refreshShowChips();
+  };
+  el("naked").addEventListener("click", () => {
+    show.leaves = !show.leaves;
+    refreshNaked();
   });
-  for (const b of el("tabs").querySelectorAll("button")) {
-    b.addEventListener("click", () => {
-      for (const other of el("tabs").querySelectorAll("button")) {
-        other.setAttribute("aria-pressed", String(other === b));
-        el(`tab-${other.dataset.tab}`).hidden = other !== b;
+
+  // ---- Distance viewing stops, MacBook trackpad gestures & keyboard navigation ----
+
+  const refTreeHeight = () => (state.scene === "one" || state.scene === "ages" || state.fill ? species[chosen.row].height : 18);
+  const pxPerMetre = () => {
+    const h = Math.max(200, innerHeight * Math.min(devicePixelRatio, 2));
+    return (h * camera.zoom) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  };
+  const distanceForStop = (stop: DistanceStop): number => {
+    const refH = refTreeHeight();
+    const pxM = pxPerMetre();
+    const nearEdge = (refH * pxM) / Math.max(20, detail.nearPx);
+    const farEdge = (refH * pxM) / Math.max(5, detail.farPx);
+    switch (stop) {
+      case "close":
+        return Math.max(3.5, Math.min(refH * 0.65, 12));
+      case "near":
+        return Math.max(14, Math.min(nearEdge * 0.62, 55));
+      case "mid":
+        return Math.max(36, Math.sqrt(nearEdge * farEdge));
+      case "far":
+        return Math.min(detail.range * 0.72, Math.max(farEdge * 1.45, state.scene === "course" || state.scene === "hills" ? 280 : 220));
+      case "vista":
+        return Math.min(detail.range * 0.85, state.scene === "course" || state.scene === "hills" ? 880 : 620);
+    }
+  };
+  const activeTierLabel = (dist: number): string => {
+    const px = (refTreeHeight() * pxPerMetre()) / Math.max(0.1, dist);
+    if (px >= detail.nearPx) return "near";
+    if (px >= detail.farPx) return "mid";
+    return detail.farMode === "dabs" ? "far" : `far (${detail.farMode})`;
+  };
+  const activeStopNow = (): DistanceStop | null => {
+    const dist = camera.position.distanceTo(controls.target);
+    let best: DistanceStop | null = null;
+    let bestErr = 0.22;
+    for (const [, stop] of DISTANCE_STOPS) {
+      const targetD = distanceForStop(stop);
+      const err = Math.abs(dist - targetD) / Math.max(1, targetD);
+      if (err < bestErr) {
+        bestErr = err;
+        best = stop;
       }
+    }
+    return best;
+  };
+  const moveToDistance = (dist: number, target?: THREE.Vector3, smooth = true) => {
+    const t = target ?? controls.target.clone();
+    const offset = camera.position.clone().sub(controls.target);
+    const curLen = offset.length();
+    const azim = curLen > 0.05 ? Math.atan2(offset.x, offset.z) : 0;
+    let pitch = curLen > 0.05 ? Math.asin(THREE.MathUtils.clamp(offset.y / curLen, -0.95, 0.95)) : 0.14;
+    if (dist > 150) pitch = Math.max(pitch, 0.14);
+    else if (dist < 22) pitch = THREE.MathUtils.clamp(pitch, 0.04, 0.45);
+    const cosP = Math.cos(pitch);
+    const nextAt = [
+      t.x + dist * cosP * Math.sin(azim),
+      Math.max(groundAt(t.x + dist * cosP * Math.sin(azim), t.z + dist * cosP * Math.cos(azim)) + 0.8, t.y + dist * Math.sin(pitch)),
+      t.z + dist * cosP * Math.cos(azim),
+    ];
+    if (smooth) glideTo(nextAt, [t.x, t.y, t.z]);
+    else lookFrom(nextAt, [t.x, t.y, t.z]);
+  };
+  const setDistance = (stop: DistanceStop, smooth = true) => {
+    const dist = distanceForStop(stop);
+    const t = controls.target.clone();
+    const h = refTreeHeight();
+    if (state.scene === "one" || state.scene === "ages") {
+      t.set(0, h * (stop === "close" ? 0.35 : 0.45), 0);
+    } else if (state.scene === "grove" && (stop === "close" || stop === "near") && Math.hypot(t.x, t.z) < 25) {
+      t.set(0, 7, -55);
+    }
+    moveToDistance(dist, t, smooth);
+    refreshDistanceUi();
+    said(`${stop[0].toUpperCase() + stop.slice(1)} view · ${dist.toFixed(dist < 20 ? 1 : 0)} m (${activeTierLabel(dist)})`);
+  };
+  const resetView = (smooth = true) => {
+    const v = viewFor(state.scene, defaultEye(state.scene));
+    if (smooth) glideTo(v.at, v.look);
+    else lookFrom(v.at, v.look);
+    refreshEye();
+    refreshDistanceUi();
+  };
+  const jumpToFarView = () => setDistance("far");
+
+  const distSegRefresh = segment(el("dist-seg"), DISTANCE_STOPS, activeStopNow, (s) => setDistance(s));
+  const worldDistRefresh = segment(el("world-dist"), DISTANCE_STOPS, activeStopNow, (s) => setDistance(s));
+  const techDistRefresh = segment(el("tech-dist"), DISTANCE_STOPS.slice(1), activeStopNow, (s) => setDistance(s));
+
+  const distProxy = {
+    get distance() {
+      return Number(camera.position.distanceTo(controls.target).toFixed(1));
+    },
+    set distance(d: number) {
+      moveToDistance(THREE.MathUtils.clamp(d, 2, 3000), undefined, false);
+      refreshDistanceUi();
+    },
+  };
+  const camDistCtrl = camGui.add(distProxy, "distance", 3, 1200, 1).name("distance (m)");
+  camGui
+    .add(camera, "fov", 25, 80, 1)
+    .name("field of view (°)")
+    .onChange(() => {
+      camera.updateProjectionMatrix();
+      refreshDistanceUi();
     });
+
+  function refreshDistanceUi() {
+    const dist = camera.position.distanceTo(controls.target);
+    el("dist-readout").textContent = `${dist.toFixed(dist < 20 ? 1 : 0)} m · ${activeTierLabel(dist)}`;
+    distSegRefresh();
+    worldDistRefresh();
+    techDistRefresh();
+    camDistCtrl.updateDisplay();
   }
 
-  // A link to exactly this view: the scene, the species, the hour, the wind and the eye, written into the
-  // address (so a reload keeps it) and copied.
-  el("copy-view").addEventListener("click", () => {
-    const q = new URLSearchParams();
-    q.set("scene", state.scene);
-    if (state.look !== "stylized") q.set("look", state.look);
-    if (state.prune !== "species") q.set("prune", state.prune);
-    q.set("species", String(chosen.row));
-    if (state.fill) q.set("fill", "1");
-    q.set("hour", String(light.hour));
-    q.set("wind", String(light.windSpeed));
-    if (light.day > 0) q.set("day", String(light.day));
-    else q.delete("day");
-    q.set("at", [...camera.position.toArray(), ...controls.target.toArray()].map((n) => Number(n.toFixed(2))).join(","));
-    history.replaceState(null, "", `${location.pathname}?${q.toString()}`);
-    navigator.clipboard.writeText(location.href).then(() => said("The link to this view is in the address, and copied."), () => said("The link to this view is in the address (it could not be copied)."));
+  const refreshInputModeUi = () => {
+    const label = inputMode === "trackpad" ? "Trackpad" : "Mouse";
+    el("input-mode-btn").textContent = label;
+    el("input-mode-btn").setAttribute("aria-pressed", String(inputMode === "trackpad"));
+    el("nav-help").textContent =
+      inputMode === "trackpad"
+        ? "Trackpad: two-finger swipe orbits · pinch zooms · Space+drag or Shift+swipe pans · Double-click focuses · Keys: WASD move, Q/E down/up, Arrows turn, =/- zoom, 1–5 distance, 0 reset, \\ studio, H hide UI."
+        : "Mouse: drag orbits · wheel zooms · right-drag or Space+drag pans · Double-click focuses · Keys: WASD move, Q/E down/up, Arrows turn, =/- zoom, 1–5 distance, 0 reset, \\ studio, H hide UI.";
+    el("status-keys").textContent =
+      inputMode === "trackpad"
+        ? "Trackpad: 2-finger orbit · pinch zoom · Space+drag pan · WASD / Q-E move · Arrows turn · 1–5 distance · 0 reset · \\ studio · H hide UI"
+        : "Mouse: drag orbit · wheel zoom · right/Space+drag pan · WASD / Q-E move · Arrows turn · 1–5 distance · 0 reset · \\ studio · H hide UI";
+  };
+  const setInputMode = (mode: InputMode) => {
+    inputMode = mode;
+    try {
+      localStorage.setItem(INPUT_STORE_KEY, mode);
+    } catch {
+      // Ignore storage errors.
+    }
+    refreshInputModeUi();
+    refreshWorldInput();
+    said(mode === "trackpad" ? "Trackpad gestures on: two-finger swipe orbits, pinch zooms, Space+drag pans." : "Mouse mode on: wheel zooms, drag orbits, right-drag pans.");
+  };
+  const refreshWorldInput = segment(
+    el("world-input-mode"),
+    [
+      ["MacBook Trackpad", "trackpad"],
+      ["Mouse + Wheel", "mouse"],
+    ] as [string, InputMode][],
+    () => inputMode,
+    setInputMode,
+  );
+  el("input-mode-btn").addEventListener("click", () => setInputMode(inputMode === "trackpad" ? "mouse" : "trackpad"));
+  el("reset-cam").addEventListener("click", () => resetView());
+  el("world-reset-cam").addEventListener("click", () => resetView());
+  refreshInputModeUi();
+  refreshDistanceUi();
+
+  const dollyBy = (factor: number) => {
+    const offset = camera.position.clone().sub(controls.target);
+    const len = offset.length();
+    const nextLen = THREE.MathUtils.clamp(len * factor, controls.minDistance, controls.maxDistance);
+    if (len > 1e-4) offset.multiplyScalar(nextLen / len);
+    camera.position.copy(controls.target).add(offset);
+    clampAboveGround();
+    snapControls();
+  };
+  const orbitBy = (dYaw: number, dPitch: number) => {
+    const offset = camera.position.clone().sub(controls.target);
+    const sph = new THREE.Spherical().setFromVector3(offset);
+    sph.theta += dYaw;
+    sph.phi = THREE.MathUtils.clamp(sph.phi + dPitch, 0.04, Math.PI * 0.492);
+    offset.setFromSpherical(sph);
+    camera.position.copy(controls.target).add(offset);
+    clampAboveGround();
+    snapControls();
+  };
+  const panBy = (dxPx: number, dyPx: number) => {
+    const dist = camera.position.distanceTo(controls.target);
+    const step = dist * 0.0014;
+    const right = new THREE.Vector3();
+    const fwd = new THREE.Vector3();
+    camera.matrixWorld.extractBasis(right, new THREE.Vector3(), fwd);
+    right.y = 0;
+    fwd.y = 0;
+    if (right.lengthSq() > 1e-6) right.normalize();
+    if (fwd.lengthSq() > 1e-6) fwd.normalize();
+    const prevY = groundAt(controls.target.x, controls.target.z);
+    const delta = right.multiplyScalar(dxPx * step).addScaledVector(fwd, dyPx * step);
+    controls.target.add(delta);
+    camera.position.add(delta);
+    const dyTerrain = groundAt(controls.target.x, controls.target.z) - prevY;
+    controls.target.y += dyTerrain;
+    camera.position.y += dyTerrain;
+    clampAboveGround();
+    snapControls();
+  };
+
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      cancelGlide();
+      const scale = e.deltaMode === 1 ? 16 : 1;
+      const dx = e.deltaX * scale;
+      const dy = e.deltaY * scale;
+      if (e.ctrlKey) {
+        dollyBy(Math.exp(dy * 0.01));
+      } else if (inputMode === "trackpad" && e.deltaMode === 0) {
+        if (e.shiftKey) panBy(dx, dy);
+        else if (e.altKey || e.metaKey) dollyBy(Math.exp(dy * 0.0045));
+        else orbitBy(-dx * 0.0042, -dy * 0.0042);
+      } else {
+        if (e.shiftKey) panBy(dx, dy);
+        else if (e.altKey) orbitBy(-dx * 0.0042, -dy * 0.0042);
+        else dollyBy(Math.exp(dy * 0.0022));
+      }
+      refreshEye();
+      refreshDistanceUi();
+    },
+    { passive: false },
+  );
+
+  const raycaster = new THREE.Raycaster();
+  const dblNdc = new THREE.Vector2();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  canvas.addEventListener("dblclick", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    dblNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(dblNdc, camera);
+    const hits = raycaster.intersectObject(ground, false);
+    const targetPt = new THREE.Vector3();
+    if (hits.length > 0) {
+      targetPt.copy(hits[0].point);
+    } else {
+      groundPlane.constant = -controls.target.y;
+      if (!raycaster.ray.intersectPlane(groundPlane, targetPt)) return;
+    }
+    targetPt.y = Math.max(groundAt(targetPt.x, targetPt.z), targetPt.y) + Math.min(6, refTreeHeight() * 0.3);
+    const nextDist = Math.max(4, camera.position.distanceTo(targetPt) * 0.52);
+    moveToDistance(nextDist, targetPt, true);
   });
 
-  // The species: the rail to choose one, the inspector to change it.
+  const heldKeys = new Set<string>();
+  const syncDragModifier = () => {
+    if (heldKeys.has("Space")) {
+      controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+      canvas.classList.add("panning");
+    } else if (heldKeys.has("AltLeft") || heldKeys.has("AltRight")) {
+      controls.mouseButtons.LEFT = THREE.MOUSE.DOLLY;
+      canvas.classList.remove("panning");
+    } else {
+      controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      canvas.classList.remove("panning");
+    }
+  };
+  const clearKeys = () => {
+    heldKeys.clear();
+    syncDragModifier();
+  };
+  addEventListener("blur", clearKeys);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearKeys();
+  });
+
+  addEventListener("keydown", (e) => {
+    const inInput = Boolean((e.target as HTMLElement).closest?.("input, textarea, select, dialog"));
+    if (inInput) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      heldKeys.add("Space");
+      syncDragModifier();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) return;
+    heldKeys.add(e.code);
+    syncDragModifier();
+
+    if (e.altKey) return;
+    if (e.code === "Digit1") setDistance("close");
+    else if (e.code === "Digit2") setDistance("near");
+    else if (e.code === "Digit3") setDistance("mid");
+    else if (e.code === "Digit4") setDistance("far");
+    else if (e.code === "Digit5") setDistance("vista");
+    else if (e.code === "Digit0" || e.code === "KeyR") resetView();
+    else if (e.code === "Backslash") setStudioOpen(document.body.classList.contains("studio-closed"));
+    else if (e.code === "KeyH") setBare(!document.body.classList.contains("bare"));
+    else if (e.key === "]") stepScene(1);
+    else if (e.key === "[") stepScene(-1);
+  });
+  addEventListener("keyup", (e) => {
+    heldKeys.delete(e.code);
+    syncDragModifier();
+  });
+
+  const updateCameraMotion = (dt: number) => {
+    if (activeGlide) {
+      const t = Math.min(1, (performance.now() - activeGlide.started) / activeGlide.duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      camera.position.lerpVectors(activeGlide.fromAt, activeGlide.toAt, ease);
+      controls.target.lerpVectors(activeGlide.fromLook, activeGlide.toLook, ease);
+      clampAboveGround();
+      snapControls();
+      refreshEye();
+      refreshDistanceUi();
+      if (t >= 1) activeGlide = null;
+      return;
+    }
+
+    const fwdIn = (heldKeys.has("KeyW") ? 1 : 0) - (heldKeys.has("KeyS") ? 1 : 0);
+    const strafeIn = (heldKeys.has("KeyD") ? 1 : 0) - (heldKeys.has("KeyA") ? 1 : 0);
+    const upIn = (heldKeys.has("KeyE") || heldKeys.has("PageUp") ? 1 : 0) - (heldKeys.has("KeyQ") || heldKeys.has("PageDown") ? 1 : 0);
+    const yawIn = (heldKeys.has("ArrowLeft") ? 1 : 0) - (heldKeys.has("ArrowRight") ? 1 : 0);
+    const pitchIn = (heldKeys.has("ArrowUp") ? -1 : 0) - (heldKeys.has("ArrowDown") ? -1 : 0);
+    const zoomIn = (heldKeys.has("Minus") || heldKeys.has("NumpadSubtract") ? 1 : 0) - (heldKeys.has("Equal") || heldKeys.has("NumpadAdd") ? 1 : 0);
+
+    const moving = fwdIn !== 0 || strafeIn !== 0 || upIn !== 0 || yawIn !== 0 || pitchIn !== 0 || zoomIn !== 0;
+    const speedMult = heldKeys.has("ShiftLeft") || heldKeys.has("ShiftRight") ? 2.8 : heldKeys.has("AltLeft") || heldKeys.has("AltRight") ? 0.3 : 1;
+    const dist = camera.position.distanceTo(controls.target);
+    const clearance = Math.max(1, camera.position.y - groundAt(camera.position.x, camera.position.z));
+    const speed = THREE.MathUtils.clamp(Math.max(dist * 0.65, clearance * 1.6), 8, 520) * speedMult;
+
+    const blend = 1 - Math.exp(-14 * dt);
+    const right = new THREE.Vector3();
+    const fwd = new THREE.Vector3();
+    camera.matrixWorld.extractBasis(right, new THREE.Vector3(), fwd);
+    fwd.negate();
+    right.y = 0;
+    fwd.y = 0;
+    if (right.lengthSq() > 1e-6) right.normalize();
+    if (fwd.lengthSq() > 1e-6) fwd.normalize();
+
+    const targetVel = new THREE.Vector3();
+    if (fwdIn !== 0) targetVel.addScaledVector(fwd, fwdIn * speed);
+    if (strafeIn !== 0) targetVel.addScaledVector(right, strafeIn * speed);
+    if (upIn !== 0) targetVel.y += upIn * speed * 0.65;
+
+    keyVel.lerp(targetVel, blend);
+    keyYawVel = THREE.MathUtils.lerp(keyYawVel, yawIn * 1.45 * speedMult, blend);
+    keyPitchVel = THREE.MathUtils.lerp(keyPitchVel, pitchIn * 1.15 * speedMult, blend);
+    keyZoomVel = THREE.MathUtils.lerp(keyZoomVel, zoomIn * 1.35 * speedMult, blend);
+
+    const activeMotion = keyVel.lengthSq() > 1e-4 || Math.abs(keyYawVel) > 1e-4 || Math.abs(keyPitchVel) > 1e-4 || Math.abs(keyZoomVel) > 1e-4;
+    if (moving || activeMotion) {
+      if (keyVel.lengthSq() > 1e-4) {
+        const prevY = groundAt(controls.target.x, controls.target.z);
+        const step = keyVel.clone().multiplyScalar(dt);
+        camera.position.add(step);
+        controls.target.add(step);
+        const dyTerrain = groundAt(controls.target.x, controls.target.z) - prevY;
+        camera.position.y += dyTerrain;
+        controls.target.y += dyTerrain;
+      }
+      if (Math.abs(keyYawVel) > 1e-4 || Math.abs(keyPitchVel) > 1e-4) {
+        orbitBy(keyYawVel * dt, keyPitchVel * dt);
+      }
+      if (Math.abs(keyZoomVel) > 1e-4) {
+        dollyBy(Math.exp(keyZoomVel * dt));
+      }
+      clampAboveGround();
+      snapControls();
+      refreshEye();
+      refreshDistanceUi();
+    } else {
+      controls.update();
+    }
+  };
+
+  el("world-open-hills").addEventListener("click", () => {
+    setScene("hills");
+    refreshScene();
+  });
+
+  // ---- World tab controls ----
+
+  const refreshEye = segment(
+    el("eye"),
+    EYES.map(([label, name]) => [label, name] as [string, EyeName]),
+    () => EYES.find(([, , height]) => Math.abs(camera.position.y - height) < height * 0.03)?.[1] ?? null,
+    (eye) => {
+      const v = viewFor(state.scene, eye);
+      glideTo(v.at, v.look);
+    },
+  );
+  controls.addEventListener("end", () => {
+    refreshEye();
+    refreshDistanceUi();
+  });
+
+  const refreshStandMode = segment(
+    el("stand-mode"),
+    [
+      ["Auto", "auto"],
+      ["Open ground", "open"],
+      ["Wood edge", "edge"],
+      ["Deep wood", "interior"],
+    ] as [string, StandMode][],
+    () => state.standMode,
+    (m) => {
+      state.standMode = m;
+      if (state.scene !== "one" && state.scene !== "specimen") {
+        state.scene = "one";
+        setFog();
+        refreshScene();
+        const v = viewFor("one", "standing");
+        lookFrom(v.at, v.look);
+        refreshEye();
+      }
+      void regrow();
+    },
+  );
+
+  const refreshPrune = segment(
+    el("prune"),
+    [
+      ["Palms: species", "species"],
+      ["Natural", "natural"],
+      ["Skirt", "skirt"],
+      ["Skinned", "skinned"],
+      ["Pineapple", "pineapple"],
+    ] as [string, Pruning | "species"][],
+    () => state.prune,
+    (p) => {
+      state.prune = p;
+      void regrow();
+    },
+  );
+
+  const refreshHour = segment(
+    el("hour"),
+    HOURS,
+    () => HOURS.find(([, h]) => h === light.hour)?.[1] ?? null,
+    (h) => {
+      light.hour = h;
+      refreshNumbers();
+    },
+  );
+  const refreshSeason = segment(
+    el("season"),
+    SEASONS,
+    () => SEASONS.find(([, d]) => Math.abs(light.day - d) <= 2)?.[1] ?? null,
+    (d) => {
+      light.day = d;
+      refreshNumbers();
+    },
+  );
+  const refreshWind = segment(
+    el("wind"),
+    WINDS,
+    () => WINDS.find(([, w]) => w === light.windSpeed)?.[1] ?? null,
+    (w) => {
+      light.windSpeed = w;
+      refreshNumbers();
+    },
+  );
+
+  worldGui.add(light, "hour", 4, 20, 0.25).name("sun hour").onChange(() => refreshHour());
+  worldGui.add(light, "day", 0, 366, 1).name("day of year (0: off)").onChange(() => refreshSeason());
+  worldGui.add(light, "windSpeed", 0, 20, 0.5).name("wind speed (m/s)").onChange(() => refreshWind());
+  worldGui.add(light, "windHeading", 0, 360, 1).name("wind heading (°)");
+
+  const refreshScatterEngine = segment(
+    el("scatter-engine"),
+    [
+      ["CPU scatter", "cpu"],
+      ["GPU compute scatter", "gpu"],
+    ] as [string, "cpu" | "gpu"][],
+    () => scatterCfg.engine,
+    (eng) => {
+      scatterCfg.engine = eng;
+      if (state.scene === "hills") void regrow();
+    },
+  );
+  const hillsChanged = () => {
+    if (state.scene === "hills") regrowSoon();
+  };
+  hillsGui.add(scatterCfg, "spacing", 6, 24, 1).name("grid spacing (m)").onChange(hillsChanged);
+  hillsGui.add(scatterCfg, "maxSlopeDeg", 10, 60, 1).name("max slope (°)").onChange(hillsChanged);
+  hillsGui.add(scatterCfg, "seed", 1, 999, 1).name("scatter seed").onChange(hillsChanged);
+
+  // ---- Techniques tab controls ----
+
+  const updateFarDesc = () => {
+    el("far-desc").textContent = FAR_MODE_INFO[detail.farMode];
+  };
+  const refreshFarMode = segment(
+    el("far-mode"),
+    [
+      ["Hybrid", "hybrid"],
+      ["Impostor", "impostor"],
+      ["Splat (VisBuffer)", "splat"],
+      ["Dabs", "dabs"],
+    ] as [string, FarMode][],
+    () => detail.farMode,
+    (m) => {
+      detail.farMode = m;
+      updateFarDesc();
+      save();
+      readout();
+    },
+  );
+  updateFarDesc();
+
+  farGui.add(detail, "nearPx", 20, 1200, 1).name("near above (px)").onChange(save);
+  farGui.add(detail, "farPx", 5, 600, 1).name("far below (px)").onChange(save);
+  farGui.add(detail, "impostorPx", 4, 300, 1).name("impostor below (px)").onChange(save);
+  farGui.add(detail, "band", 0, 0.6, 0.01).name("hand-over width").onChange(save);
+  farGui.add(detail, "range", 100, 6000, 10).name("max draw range (m)").onChange(save);
+  farGui.add(impostors, "grid", [4, 6, 8, 12]).name("impostor atlas grid").onChange(() => (save(), regrowSoon()));
+  farGui.add(impostors, "cell", [16, 24, 32, 48, 64]).name("impostor cell (px)").onChange(() => (save(), regrowSoon()));
+
+  const refreshOccMode = segment(
+    el("occ-mode"),
+    [
+      ["Off", "off"],
+      ["Canopy Hi-Z", "canopy"],
+      ["Terrain depth", "depth"],
+    ] as [string, OcclusionMode][],
+    () => detail.occlusion,
+    (m) => {
+      detail.occlusion = m;
+      save();
+      readout();
+    },
+  );
+
+  const setSwitch = (id: string, on: boolean) => {
+    const btn = el(id);
+    btn.setAttribute("aria-pressed", String(on));
+    const stateEl = btn.querySelector(".toggle-state");
+    if (stateEl) stateEl.textContent = on ? "On" : "Off";
+    else btn.textContent = on ? "On" : "Off";
+  };
+  const refreshAirToggle = () => setSwitch("air-toggle", state.aerial);
+  el("air-toggle").addEventListener("click", () => {
+    state.aerial = !state.aerial;
+    refreshAirToggle();
+    syncAir();
+    save();
+    void regrow();
+  });
+  refreshAirToggle();
+
+  const atmFolder = atmGui.addFolder("Atmosphere parameters");
+  atmFolder.close();
+  const ATM_NAMES: Record<keyof AtmosphereOptions, string> = {
+    turbidity: "turbidity",
+    rayleigh: "rayleigh",
+    mie: "mie",
+    mieAnisotropy: "mie anisotropy (g)",
+    ozone: "ozone",
+    hazeDensity: "haze density",
+    hazeScaleHeight: "haze scale height (m)",
+    aerialStrength: "aerial strength",
+    sunIntensity: "sun intensity",
+    groundElevation: "ground elevation (m)",
+  };
+  for (const [key, r] of Object.entries(ATMOSPHERE_RANGES) as [keyof AtmosphereOptions, { min: number; max: number; step: number }][]) {
+    atmFolder.add(atmosphere.options, key, r.min, r.max, r.step).name(ATM_NAMES[key]).onChange(save);
+  }
+  atmFolder.add({ reset: () => (Object.assign(atmosphere.options, DEFAULT_ATMOSPHERE), refreshNumbers(), save()) }, "reset").name("reset atmosphere");
+
+  const refreshScanToggles = () => {
+    setSwitch("scans-toggle", scansCfg.enabled);
+    setSwitch("bark-tile-toggle", detail.stochasticBark);
+  };
+  el("scans-toggle").addEventListener("click", () => {
+    scansCfg.enabled = !scansCfg.enabled;
+    refreshScanToggles();
+    void regrow();
+  });
+  el("bark-tile-toggle").addEventListener("click", () => {
+    detail.stochasticBark = !detail.stochasticBark;
+    refreshScanToggles();
+    save();
+  });
+  refreshScanToggles();
+
+  scansGui
+    .add(scansCfg, "barkSize", { "1024 px (full)": 1024, "512 px (compact)": 512 })
+    .name("bark scan size")
+    .onChange(() => void regrow());
+  scansGui
+    .add(scansCfg, "leafCell", { Auto: 0, "512 px": 512, "256 px": 256 })
+    .name("leaf card resolution")
+    .onChange(() => void regrow());
+
+  const showChipsHost = el("show-chips");
+  const SHOW_KEYS: [string, keyof typeof show][] = [
+    ["Near tier", "near"],
+    ["Mid tier", "mid"],
+    ["Far tier", "far"],
+    ["Wood", "wood"],
+    ["Leaves", "leaves"],
+  ];
+  const showButtons = SHOW_KEYS.map(([label, key]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill-toggle";
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      show[key] = !show[key];
+      refreshNaked();
+      refreshShowChips();
+    });
+    showChipsHost.append(b);
+    return [b, key] as const;
+  });
+  function refreshShowChips() {
+    showButtons.forEach(([b, k]) => b.setAttribute("aria-pressed", String(show[k])));
+  }
+  refreshShowChips();
+
+  const varFolder = variantsGui.addFolder("Variant pool & fitting");
+  varFolder.close();
+  const variantsChanged = () => {
+    save();
+    regrowSoon();
+  };
+  varFolder.add(variants, "shapes", 1, 8, 1).name("shapes a species").onChange(variantsChanged);
+  varFolder.add(variants, "seeds", 1, 6, 1).name("seeds a shape").onChange(variantsChanged);
+  varFolder
+    .add(
+      {
+        get v() {
+          return variants.mostShapes ?? 12;
+        },
+        set v(x: number) {
+          variants.mostShapes = x;
+        },
+      },
+      "v",
+      1,
+      12,
+      1,
+    )
+    .name("max shapes / stand")
+    .onChange(variantsChanged);
+  varFolder
+    .add(
+      {
+        get v() {
+          return variants.stretch ?? 1.3;
+        },
+        set v(x: number) {
+          variants.stretch = x;
+        },
+      },
+      "v",
+      1.05,
+      2.5,
+      0.05,
+    )
+    .name("max crown stretch")
+    .onChange(variantsChanged);
+  varFolder
+    .add(
+      {
+        get v() {
+          return variants.seed ?? 0;
+        },
+        set v(x: number) {
+          variants.seed = Math.round(x);
+        },
+      },
+      "v",
+      0,
+      999,
+      1,
+    )
+    .name("forest seed (0: default)")
+    .onChange(variantsChanged);
+  varFolder.add(variants, "lean", 0, 10, 0.5).name("lean up to (°)").onChange(variantsChanged);
+  varFolder.add(variants, "mirror").name("mirrored").onChange(variantsChanged);
+  varFolder.add(variants, "stands").name("stand-adapted").onChange(variantsChanged);
+
+  // ---- Species tab controls ----
+
+  const searchInput = el<HTMLInputElement>("species-search");
+  const regionSelect = el<HTMLSelectElement>("species-region");
+  const kindSelect = el<HTMLSelectElement>("species-kind");
+
+  regionSelect.append(
+    Object.assign(document.createElement("option"), { value: "all", textContent: "All regions" }),
+    ...REGION_ROWS.map((r) => Object.assign(document.createElement("option"), { value: r, textContent: REGION_LABELS[r] })),
+  );
+  kindSelect.append(
+    Object.assign(document.createElement("option"), { value: "all", textContent: "All kinds" }),
+    ...ARCHITECTURES.map((a) => Object.assign(document.createElement("option"), { value: a, textContent: a[0].toUpperCase() + a.slice(1) })),
+  );
+
   const refreshFill = () => el("fill").setAttribute("aria-pressed", String(state.fill));
   el("fill").addEventListener("click", () => {
     state.fill = !state.fill;
@@ -457,45 +1460,91 @@ async function start() {
     void regrow();
   });
   refreshFill();
-  const refreshRail = () => {
-    const rows = species.map((sp, i) => {
-      const li = document.createElement("li");
-      const b = document.createElement("button");
-      b.type = "button";
-      b.title = sp.name;
-      b.setAttribute("aria-current", String(i === chosen.row));
-      const swatch = document.createElement("span");
-      swatch.className = "swatch";
-      swatch.style.background = sp.leafColor;
-      const name = document.createElement("span");
-      name.className = "name";
-      name.textContent = sp.name;
-      const tall = document.createElement("span");
-      tall.className = "tall";
-      tall.textContent = `${sp.height.toFixed(sp.height < 10 ? 1 : 0)} m`;
-      b.append(swatch, name, tall);
-      b.addEventListener("click", () => {
-        if (i === chosen.row) return;
-        chosen.row = i;
-        rebuildSpecies();
-        // (One tree, or a scene filled with one species: the chosen one is what stands there.)
-        if (state.scene === "one" || state.fill) void regrow();
-      });
-      li.append(b);
-      return li;
-    });
-    el("species").replaceChildren(...rows);
-    el("who-swatch").style.background = species[chosen.row].leafColor;
+
+  const refreshSpeciesMeta = () => {
+    const s = species[chosen.row];
+    el("who-swatch").style.background = s.leafColor;
     const nameBox = el<HTMLInputElement>("who-name");
-    if (document.activeElement !== nameBox) nameBox.value = species[chosen.row].name;
+    if (document.activeElement !== nameBox) nameBox.value = s.name;
+    el("who-latin").textContent = s.latin ?? "";
+    const parts: string[] = [s.architecture];
+    if (s.heightRange) parts.push(`doc ${s.heightRange[0]}–${s.heightRange[1]} m`);
+    if (s.crownRatio) parts.push(`r/H ${s.crownRatio[0]}–${s.crownRatio[1]}`);
+    if (s.regions && s.regions.length > 0) parts.push(s.regions.map((r) => REGION_LABELS[r]).join(", "));
+    el("who-facts").textContent = parts.join(" · ");
   };
-  /** What is wrong with the species being edited, said under its name. */
+
   const refreshProblems = () => {
     const problems = checkSpecies(species[chosen.row]);
     const box = el("problems");
     box.hidden = problems.length === 0;
     box.replaceChildren(...problems.map((p) => Object.assign(document.createElement("li"), { textContent: p })));
   };
+
+  const refreshRail = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    const reg = regionSelect.value;
+    const knd = kindSelect.value;
+    const rows: HTMLLIElement[] = [];
+    species.forEach((sp, i) => {
+      if (reg !== "all" && !(sp.regions ?? []).includes(reg as Region)) return;
+      if (knd !== "all" && sp.architecture !== knd) return;
+      if (q && !`${sp.name} ${sp.latin ?? ""} ${sp.architecture}`.toLowerCase().includes(q)) return;
+
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.title = sp.latin ? `${sp.name} (${sp.latin})` : sp.name;
+      b.setAttribute("aria-current", String(i === chosen.row));
+
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = sp.leafColor;
+
+      const labelWrap = document.createElement("span");
+      labelWrap.className = "sp-label";
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = sp.name;
+      labelWrap.append(name);
+      if (sp.latin) {
+        const latin = document.createElement("span");
+        latin.className = "latin";
+        latin.textContent = sp.latin;
+        labelWrap.append(latin);
+      }
+
+      const tall = document.createElement("span");
+      tall.className = "tall";
+      tall.textContent = `${sp.height.toFixed(sp.height < 10 ? 1 : 0)} m`;
+
+      b.append(swatch, labelWrap, tall);
+      b.addEventListener("click", () => {
+        if (i === chosen.row) return;
+        chosen.row = i;
+        rebuildSpecies();
+        if (state.scene === "one" || state.scene === "ages" || state.fill) void regrow();
+      });
+      li.append(b);
+      rows.push(li);
+    });
+    el("species").replaceChildren(...rows);
+    refreshSpeciesMeta();
+  };
+
+  searchInput.addEventListener("input", refreshRail);
+  regionSelect.addEventListener("change", refreshRail);
+  kindSelect.addEventListener("change", refreshRail);
+
+  el("reset-species").addEventListener("click", () => {
+    const def = ALL_SPECIES[chosen.row] ?? STARTER_SPECIES[0];
+    species[chosen.row] = cloneSpecies(def);
+    rebuildSpecies();
+    save();
+    said(`Restored ${species[chosen.row].name} to package defaults.`);
+    void regrow();
+  });
+
   el<HTMLInputElement>("who-name").addEventListener("input", (e) => {
     species[chosen.row].name = (e.target as HTMLInputElement).value;
     refreshRail();
@@ -508,16 +1557,18 @@ async function start() {
     save();
   });
 
-  /** Which of the inspector's folders are shut, by title, so that making it again leaves them as they were. */
-  const shut = new Set<string>();
+  const shutSpecies = new Set<string>(["Branches & shoots", "Wind response"]);
+  let builtRow = -1;
   function rebuildSpecies() {
-    for (const f of speciesGui.folders) (f._closed ? shut.add(f._title) : shut.delete(f._title));
+    if (builtRow >= 0) {
+      for (const f of speciesGui.folders) f._closed ? shutSpecies.add(f._title) : shutSpecies.delete(f._title);
+    }
     [...speciesGui.controllers].forEach((c) => c.destroy());
     [...speciesGui.folders].forEach((f) => f.destroy());
     chosen.row = Math.min(chosen.row, species.length - 1);
+    builtRow = chosen.row;
     const s = species[chosen.row];
-    // Two kinds of change: what the shaders read (colour, light, stiffness) goes in at once; what growing
-    // reads makes the trees again.
+
     const live = () => {
       trees.setSpecies(species);
       refreshRail();
@@ -532,10 +1583,19 @@ async function start() {
     };
     const folder = (title: string) => {
       const f = speciesGui.addFolder(title);
-      if (shut.has(title)) f.close();
+      if (shutSpecies.has(title)) f.close();
       return f;
     };
-    // (A number that is one of three, shown as a slider of its own: lil-gui cannot hold an array's item.)
+    const optNum = <K extends keyof TreeSpecies>(key: K, fallback: number, afterSet?: (v: number) => void) => ({
+      get v() {
+        const cur = s[key];
+        return typeof cur === "number" ? cur : fallback;
+      },
+      set v(x: number) {
+        (s as unknown as Record<string, unknown>)[key as string] = x;
+        afterSet?.(x);
+      },
+    });
     const part = (tint: [number, number, number], i: number) => ({
       get v() {
         return tint[i];
@@ -546,126 +1606,604 @@ async function start() {
     });
 
     const kind = folder("Kind and size");
-    kind.add(s, "architecture", ARCHITECTURES).name("architecture").onChange(grows);
+    kind.add(s, "architecture", ARCHITECTURES).name("architecture").onChange(() => {
+      grows();
+      rebuildSpecies();
+    });
     kind.add(s, "height", 0.5, 45, 0.1).name("height (m)").onChange(grows);
     kind.add(s, "crownRadius", 0.2, 20, 0.1).name("crown radius (m)").onChange(grows);
     kind.add(s, "crownBase", 0, 30, 0.1).name("crown base (m)").onChange(grows);
     kind.add(s, "trunkRadius", 0.01, 1.5, 0.01).name("trunk radius (m)").onChange(grows);
-    const crown = folder("Crown");
+
+    const crown = folder("Crown & silhouette");
     crown.add(s, "shape", SHAPES).name("shape").onChange(grows);
-    crown.add(s, "foliageDepth", 0, 1, 0.01).name("leaves inward (0 shell, 1 all)").onChange(grows);
+    crown.add(s, "foliageDepth", 0, 1, 0.01).name("leaves inward").onChange(grows);
     crown.add(s, "openness", 0, 1, 0.01).name("openness").onChange(grows);
-    const branches = folder("Branches");
-    branches.add(s, "stems", 1, 12, 1).name("stems").onChange(grows);
-    branches.add(s, "branchAngle", 0, 120, 1).name("angle (°)").onChange(grows);
+    crown.add(optNum("crownPeak", 0.5), "v", 0, 0.95, 0.01).name("widest height share").onChange(grows);
+    crown.add(optNum("crownRound", 2.0), "v", 0.8, 6.0, 0.05).name("top roundness").onChange(grows);
+    crown.add(optNum("lobes", 0), "v", 0, 1, 0.01).name("crown lobes").onChange(grows);
+    crown.add(optNum("canopyLift", 0), "v", 0, 1, 0.01).name("underside lift").onChange(grows);
+    crown.add(optNum("pads", 0), "v", 0, 1, 0.01).name("layered pads").onChange(grows);
+    crown.add(optNum("clusters", 0), "v", 0, 1, 0.01).name("hanging clusters").onChange(grows);
+
+    const trunk = folder("Trunk & forking");
+    trunk.add(s, "stems", 1, 12, 1).name("stems").onChange(grows);
+    trunk.add(s, "leader", 0, 1, 0.01).name("leader").onChange(grows);
+    trunk.add(optNum("lean", 0), "v", 0, 30, 0.5).name("sweep lean (°)").onChange(grows);
+    trunk.add(optNum("buttress", 0), "v", 0, 1, 0.01).name("root buttress").onChange(grows);
+    trunk.add(optNum("boleStubs", 0), "v", 0, 1, 0.01).name("dead bole stubs").onChange(grows);
+    trunk.add(optNum("fork", 0.75), "v", 0, 1, 0.01).name("split height (0 low – 1 high)").onChange(grows);
+    trunk
+      .add(
+        optNum("forkShare", 0, (v) => {
+          if (s.stemShare !== undefined && v + s.stemShare > 1) s.stemShare = Math.max(0, 1 - v);
+        }),
+        "v",
+        0,
+        1,
+        0.01,
+      )
+      .name("forked trees share")
+      .onChange(grows);
+    trunk.add(optNum("forkSpread", 0), "v", 0, 1, 0.01).name("fork spread").onChange(grows);
+    trunk
+      .add(
+        optNum("forkStems", 2, (v) => {
+          if (s.forkStemsMost !== undefined && s.forkStemsMost < v) s.forkStemsMost = v;
+        }),
+        "v",
+        1,
+        4,
+        1,
+      )
+      .name("fork stems (min)")
+      .onChange(grows);
+    trunk
+      .add(
+        optNum("forkStemsMost", s.forkStems ?? 2, (v) => {
+          if (s.forkStems === undefined) s.forkStems = Math.min(v, 2);
+          else if (v < s.forkStems) s.forkStemsMost = s.forkStems;
+        }),
+        "v",
+        2,
+        4,
+        1,
+      )
+      .name("fork stems (max)")
+      .onChange(grows);
+    trunk.add(optNum("forkSplits", 0), "v", 0, 3, 1).name("V-fork splits").onChange(grows);
+    trunk
+      .add(
+        optNum("stemShare", 0, (v) => {
+          if (s.forkShare !== undefined && v + s.forkShare > 1) s.forkShare = Math.max(0, 1 - v);
+        }),
+        "v",
+        0,
+        1,
+        0.01,
+      )
+      .name("coppice clump share")
+      .onChange(grows);
+
+    const branches = folder("Branches & shoots");
+    branches.add(s, "branchAngle", 0, 120, 1).name("branch angle (°)").onChange(grows);
     branches.add(s, "branchAngleSpread", 0, 45, 1).name("angle spread (°)").onChange(grows);
-    branches.add(s, "bend", -1, 1, 0.01).name("bend (down to up)").onChange(grows);
-    branches.add(s, "crooked", 0, 1, 0.01).name("crooked").onChange(grows);
-    branches.add(s, "leader", 0, 1, 0.01).name("leader").onChange(grows);
+    branches
+      .add(
+        {
+          get v() {
+            return s.limbAngle?.[0] ?? s.branchAngle;
+          },
+          set v(x: number) {
+            s.limbAngle = [x, s.limbAngle?.[1] ?? s.branchAngle];
+          },
+        },
+        "v",
+        10,
+        160,
+        1,
+      )
+      .name("limb angle top (°)")
+      .onChange(grows);
+    branches
+      .add(
+        {
+          get v() {
+            return s.limbAngle?.[1] ?? s.branchAngle;
+          },
+          set v(x: number) {
+            s.limbAngle = [s.limbAngle?.[0] ?? s.branchAngle, x];
+          },
+        },
+        "v",
+        10,
+        160,
+        1,
+      )
+      .name("limb angle base (°)")
+      .onChange(grows);
+    branches.add(s, "bend", -1, 1, 0.01).name("bend (down..up)").onChange(grows);
+    branches.add(optNum("limbCurve", 0), "v", -90, 90, 1).name("limb curve inner (°)").onChange(grows);
+    branches.add(optNum("limbCurveBack", 0), "v", -90, 90, 1).name("limb curve tip (°)").onChange(grows);
+    branches.add(s, "crooked", 0, 1, 0.01).name("crookedness").onChange(grows);
+    branches.add(optNum("zigzag", 15), "v", 0, 60, 1).name("twig zigzag (°)").onChange(grows);
+    branches.add(optNum("zigzagRun", 0), "v", 0, 5, 0.1).name("elbow run (m)").onChange(grows);
+    branches
+      .add(
+        {
+          get v() {
+            return s.phyllotaxis ?? "default";
+          },
+          set v(x: string) {
+            if (x === "default") delete s.phyllotaxis;
+            else s.phyllotaxis = x as "spiral" | "opposite" | "distichous";
+          },
+        },
+        "v",
+        ["default", "spiral", "opposite", "distichous"],
+      )
+      .name("bud phyllotaxis")
+      .onChange(grows);
     branches.add(s, "whorl", 0, 60, 1).name("to a whorl").onChange(grows);
     branches.add(s, "whorlsPerMetre", 0, 4, 0.05).name("whorls a metre").onChange(grows);
     branches.add(s, "branchiness", 0, 1, 0.01).name("branchiness").onChange(grows);
-    // (Left out of a row, it is none: the slider needs a number.)
-    if (s.weep === undefined) s.weep = 0;
-    branches.add(s as Required<Pick<TreeSpecies, "weep">>, "weep", 0, 1, 0.01).name("hangs in whips").onChange(grows);
-    const leaves = folder("Clumps of leaves");
-    leaves.add(s, "leafKind", [...LEAF_KIND_ROWS]).name("leaves (real look)").onChange(live);
-    leaves.add(s, "clumpSize", 0.1, 4, 0.05).name("across (m)").onChange(grows);
-    leaves.add(s, "clumpSpread", 0, 1, 0.01).name("size spread").onChange(grows);
-    const colour = folder("Colour");
-    colour.addColor(s, "leafColor").name("leaves").onChange(live);
-    colour.add(s, "leafVariation", 0, 1, 0.01).name("clump to clump").onChange(live);
-    // (A tree's own tint is chosen when the trees are fitted to their variants: it makes them again.)
-    colour.add(s, "treeVariation", 0, 1, 0.01).name("tree to tree").onChange(grows);
-    (["red", "green", "blue"] as const).forEach((ch, i) => colour.add(part(s.throughTint, i), "v", 0, 1.5, 0.01).name(`through, ${ch}`).onChange(live));
-    colour.addColor(s, "barkColor").name("bark").onChange(live);
-    colour.add(s, "barkPale", 0, 1, 0.01).name("bark paler up").onChange(live);
-    const behaviour = folder("Behaviour");
+    branches.add(optNum("scaffolds", Math.round(4 + s.leader * 3)), "v", 1, 12, 1).name("scaffold limbs").onChange(grows);
+    branches.add(optNum("shed", 0.35), "v", 0, 1, 0.01).name("shade shedding").onChange(grows);
+    branches.add(optNum("sprayHang", 0), "v", 0, 1, 0.01).name("conifer shoot hang").onChange(grows);
+    branches.add(optNum("weep", 0), "v", 0, 1, 0.01).name("weeping whips").onChange(grows);
+
+    if (s.architecture === "palm") {
+      const palm = folder("Palm crown");
+      palm
+        .add(
+          {
+            get v() {
+              return s.palmLeaf ?? "feather";
+            },
+            set v(x: string) {
+              s.palmLeaf = x as "feather" | "fan";
+            },
+          },
+          "v",
+          ["feather", "fan"],
+        )
+        .name("frond leaf")
+        .onChange(grows);
+      palm
+        .add(
+          {
+            get v() {
+              return s.pruning ?? "species default";
+            },
+            set v(x: string) {
+              if (x === "species default") delete s.pruning;
+              else s.pruning = x as Pruning;
+            },
+          },
+          "v",
+          ["species default", ...PRUNINGS],
+        )
+        .name("palm pruning")
+        .onChange(grows);
+      palm.add(optNum("plumose", 0), "v", 0, 1, 0.01).name("plumose leaflets").onChange(grows);
+      palm.add(optNum("skirt", 0.4), "v", 0, 1, 0.01).name("dead skirt drop").onChange(grows);
+      palm.add(optNum("frondWidth", 1), "v", 0.3, 2, 0.05).name("frond width scale").onChange(grows);
+      palm.add(optNum("fanDroop", 1), "v", 0.3, 2, 0.05).name("fan tip droop").onChange(grows);
+      palm
+        .addColor(
+          {
+            get v() {
+              return s.deadColor ?? "#a88f68";
+            },
+            set v(x: string) {
+              s.deadColor = x;
+            },
+          },
+          "v",
+        )
+        .name("dead frond colour")
+        .onChange(live);
+    }
+
+    const leaves = folder("Leaves & colour");
+    leaves.add(s, "leafKind", [...LEAF_KIND_ROWS]).name("leaf kind (real)").onChange(live);
+    leaves.add(s, "clumpSize", 0.1, 4, 0.05).name("clump across (m)").onChange(grows);
+    leaves.add(s, "clumpSpread", 0, 1, 0.01).name("clump size spread").onChange(grows);
+    leaves.addColor(s, "leafColor").name("leaf colour").onChange(live);
+    leaves.add(s, "leafVariation", 0, 1, 0.01).name("clump variation").onChange(live);
+    leaves.add(s, "treeVariation", 0, 1, 0.01).name("tree variation").onChange(grows);
+    (["red", "green", "blue"] as const).forEach((ch, i) => leaves.add(part(s.throughTint, i), "v", 0, 1.5, 0.01).name(`through, ${ch}`).onChange(live));
+    leaves.addColor(s, "barkColor").name("bark colour").onChange(live);
+    leaves.add(s, "barkPale", 0, 1, 0.01).name("bark paler up").onChange(live);
+
+    const behaviour = folder("Wind response");
     behaviour.add(s, "stiffness", 0, 1, 0.01).name("stiffness").onChange(live);
+
     refreshRail();
     refreshProblems();
   }
   rebuildSpecies();
 
-  // The scene: what holds for every species.
-  const lightPanel = sceneGui.addFolder("Light and wind");
-  lightPanel.add(light, "hour", 4, 20, 0.25).name("hour").onChange(() => refreshHour());
-  lightPanel.add(light, "windSpeed", 0, 20, 0.5).name("wind (m/s)").onChange(() => refreshWind());
-  lightPanel.add(light, "windHeading", 0, 360, 1).name("wind heading (°)");
-  lightPanel.add(light, "day", 0, 366, 1).name("day of year (0: none)");
-  const stylePanel = sceneGui.addFolder("Style");
-  // (Every number of the style, in the package's own ranges; the button sets the look's own again.)
+  // ---- Style tab (grouped into 4 folders) ----
+
+  const refreshStyleNote = () => {
+    const names: Record<TreeLook, string> = { stylized: "Painted", painterly: "Painterly", sculpted: "Sculpted", real: "Real" };
+    el("style-look-note").textContent = `${names[state.look]} look parameters`;
+  };
+  refreshStyleNote();
+
+  el("reset-style").addEventListener("click", () => {
+    Object.assign(style, LOOK_STYLES[state.look]);
+    refreshNumbers();
+    save();
+    said(`Reset style to ${state.look} look defaults.`);
+  });
+
   const STYLE_NAMES: Record<keyof TreeStyle, string> = {
     steps: "flat bands",
-    bands: "how many bands",
+    bands: "band count",
     round: "clumps lit round",
     jitter: "dab to dab",
     dabScale: "dab size",
     through: "sun through",
-    throughPower: "through: gathered to the sun",
-    throughWarp: "through: bent by the leaf",
-    throughVary: "through: varies leaf to leaf",
-    moss: "moss on the wood",
-    wrap: "light wraps",
+    throughPower: "through focus",
+    throughWarp: "through leaf warp",
+    throughVary: "through leaf vary",
+    moss: "moss on wood",
+    wrap: "light wrap",
     strokes: "brush strokes",
-    selfShade: "crown shades itself",
+    selfShade: "self shading",
     fullLight: "full sun from",
     bark: "bark furrows",
-    faceEye: "cards face the eye",
-    lobe: "lit as big lobes",
-    bulge: "each dab a ball",
+    faceEye: "cards face eye",
+    lobe: "lit as lobes",
+    bulge: "dab bulge",
     warm: "light warm",
     cool: "shade cool",
-    chroma: "colour",
-    rim: "rim against the sun",
+    chroma: "colour chroma",
+    rim: "backlit rim",
     sprigs: "sprigs (sculpted)",
-    bright: "sunlit side's brightness",
-    leafSize: "longest leaf, m (painterly)",
-    structure: "light from the crown's own leaves",
-    density: "leaves' thickness to the light",
+    bright: "sunlit brightness",
+    leafSize: "longest leaf (m)",
+    structure: "3D crown light",
+    density: "canopy opacity",
     bloom: "in flower",
   };
-  for (const [key, r] of Object.entries(STYLE_RANGES) as [keyof TreeStyle, { min: number; max: number; step: number }][]) {
-    stylePanel.add(style, key, r.min, r.max, r.step).name(STYLE_NAMES[key]).onChange(save);
+  const STYLE_GROUPS: [string, boolean, (keyof TreeStyle)[]][] = [
+    ["Shading & crown light", true, ["structure", "density", "selfShade", "fullLight", "wrap", "bright", "steps", "bands"]],
+    ["Form, lobes & cards", true, ["round", "lobe", "bulge", "dabScale", "leafSize", "faceEye", "sprigs", "strokes", "jitter"]],
+    ["Sun through & rim", false, ["through", "throughPower", "throughWarp", "throughVary", "rim", "warm", "cool", "chroma"]],
+    ["Bark, moss & bloom", false, ["bark", "moss", "bloom"]],
+  ];
+  for (const [title, open, keys] of STYLE_GROUPS) {
+    const f = styleGui.addFolder(title);
+    for (const k of keys) {
+      const r = STYLE_RANGES[k];
+      f.add(style, k, r.min, r.max, r.step).name(STYLE_NAMES[k]).onChange(save);
+    }
+    if (!open) f.close();
   }
-  stylePanel.add({ reset: () => (Object.assign(style, LOOK_STYLES[state.look]), refreshNumbers(), save()) }, "reset").name("the look's own style");
-  const detailPanel = sceneGui.addFolder("Detail");
-  detailPanel.add(detail, "nearPx", 20, 1200, 1).name("near above (px)").onChange(save);
-  detailPanel.add(detail, "farPx", 5, 600, 1).name("far below (px)").onChange(save);
-  detailPanel.add(detail, "band", 0, 0.6, 0.01).name("hand-over").onChange(save);
-  detailPanel.add(detail, "range", 100, 6000, 10).name("drawn to (m)").onChange(save);
-  const showPanel = sceneGui.addFolder("Show");
-  showPanel.add(show, "near").name("near tier");
-  showPanel.add(show, "mid").name("mid tier");
-  showPanel.add(show, "far").name("far tier");
-  showPanel.add(show, "wood").name("wood");
-  showPanel.add(show, "leaves").name("leaves");
-  // How many trees are grown for each species: what is grown is shared by all the trees fitted to it.
-  const variantPanel = sceneGui.addFolder("Variants (grown again)");
-  const variantsChanged = () => {
-    save();
-    regrowSoon();
+
+  // ---- Curated Feature Showcases ----
+
+  const findRow = (name: string) => {
+    const i = species.findIndex((s) => s.name.toLowerCase() === name.toLowerCase());
+    return i >= 0 ? i : 0;
   };
-  variantPanel.add(variants, "shapes", 1, 8, 1).name("shapes a species").onChange(variantsChanged);
-  variantPanel.add(variants, "seeds", 1, 6, 1).name("seeds a shape").onChange(variantsChanged);
-  variantPanel.add(variants, "lean", 0, 10, 0.5).name("lean up to (°)").onChange(variantsChanged);
-  variantPanel.add(variants, "mirror").name("mirrored").onChange(variantsChanged);
-  variantPanel.add(variants, "stands").name("grown where they stand").onChange(variantsChanged);
+  interface ShowcaseDef {
+    id: string;
+    label: string;
+    tab?: StudioTab;
+    apply: () => Promise<void>;
+  }
+  const SHOWCASES: ShowcaseDef[] = [
+    {
+      id: "grove-painterly",
+      label: "Parkland grove (painterly)",
+      tab: "world",
+      async apply() {
+        state.scene = "grove";
+        state.fill = false;
+        state.look = "painterly";
+        state.standMode = "auto";
+        state.prune = "species";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.painterly);
+        Object.assign(detail, { ...DEFAULT_DETAIL, farMode: "hybrid", occlusion: "canopy" });
+        scansCfg.enabled = true;
+        light.hour = 9;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        lookFrom([0, 2.2, 22], [0, 7.5, -60]);
+        await regrow();
+      },
+    },
+    {
+      id: "real-bark-scans",
+      label: "Photographed bark & leaves (scans + seam-breaking)",
+      tab: "tech",
+      async apply() {
+        chosen.row = findRow("Oak");
+        state.scene = "one";
+        state.fill = false;
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.real);
+        detail.stochasticBark = true;
+        scansCfg.enabled = true;
+        light.hour = 9.5;
+        light.windSpeed = 2;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        rebuildSpecies();
+        lookFrom([0, 3.6, 12.5], [0, 5.2, 0]);
+        await regrow();
+      },
+    },
+    {
+      id: "ages-stages",
+      label: "Life stages: sapling to mature",
+      tab: "world",
+      async apply() {
+        chosen.row = findRow("Oak");
+        state.scene = "ages";
+        state.fill = false;
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.real);
+        scansCfg.enabled = true;
+        light.hour = 9.5;
+        light.windSpeed = 2;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        rebuildSpecies();
+        const v = viewFor("ages", "standing");
+        lookFrom(v.at, v.look);
+        await regrow();
+      },
+    },
+    {
+      id: "woodland-edge",
+      label: "Woodland edge self-pruning",
+      tab: "world",
+      async apply() {
+        state.scene = "woodland";
+        state.fill = false;
+        state.look = "painterly";
+        state.standMode = "auto";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.painterly);
+        Object.assign(detail, { ...DEFAULT_DETAIL, occlusion: "canopy" });
+        light.hour = 10;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        lookFrom([-24, 3.2, 84], [0, 8, -12]);
+        await regrow();
+      },
+    },
+    {
+      id: "course-splat",
+      label: "30k trees: atomicMax visibility splatting",
+      tab: "tech",
+      async apply() {
+        state.scene = "course";
+        state.fill = false;
+        state.look = "painterly";
+        state.standMode = "auto";
+        state.aerial = true;
+        Object.assign(style, LOOK_STYLES.painterly);
+        Object.assign(detail, { ...DEFAULT_DETAIL, farMode: "splat", farPx: 92, impostorPx: 45, occlusion: "canopy" });
+        light.hour = 16;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        lookFrom([-60, 34, 275], [0, 8, -140]);
+        await regrow();
+      },
+    },
+    {
+      id: "course-hybrid",
+      label: "30k trees: octahedral impostors & hybrid LOD",
+      tab: "tech",
+      async apply() {
+        state.scene = "course";
+        state.fill = false;
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = true;
+        Object.assign(style, LOOK_STYLES.real);
+        Object.assign(detail, { ...DEFAULT_DETAIL, farMode: "hybrid", farPx: 70, impostorPx: 42, occlusion: "canopy" });
+        scansCfg.enabled = true;
+        light.hour = 9;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        lookFrom([-60, 32, 270], [0, 8, -130]);
+        await regrow();
+      },
+    },
+    {
+      id: "hills-scatter-hiz",
+      label: "Mountain GPU biome scatter + terrain Hi-Z",
+      tab: "tech",
+      async apply() {
+        state.scene = "hills";
+        state.fill = false;
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = true;
+        scatterCfg.engine = "gpu";
+        Object.assign(style, LOOK_STYLES.real);
+        Object.assign(detail, { ...DEFAULT_DETAIL, farMode: "hybrid", occlusion: "depth" });
+        light.hour = 16.5;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        const v = viewFor("hills", "standing");
+        lookFrom(v.at, v.look);
+        await regrow();
+      },
+    },
+    {
+      id: "gorse-bloom",
+      label: "Spring gorse in flower (day 110)",
+      tab: "world",
+      async apply() {
+        chosen.row = findRow("Gorse");
+        state.scene = "one";
+        state.fill = false;
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.real);
+        scansCfg.enabled = true;
+        light.hour = 10.5;
+        light.windSpeed = 3;
+        light.day = 110;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        rebuildSpecies();
+        lookFrom([0, 1.5, 4.4], [0, 0.9, 0]);
+        await regrow();
+      },
+    },
+    {
+      id: "palms-california",
+      label: "California palms & pruning",
+      tab: "species",
+      async apply() {
+        chosen.row = findRow("Canary Island date palm");
+        state.scene = "specimen";
+        state.fill = true;
+        state.look = "real";
+        state.prune = "natural";
+        state.standMode = "auto";
+        state.aerial = true;
+        Object.assign(style, LOOK_STYLES.real);
+        scansCfg.enabled = true;
+        light.hour = 16.5;
+        light.windSpeed = 4;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        rebuildSpecies();
+        lookFrom([0, 4.5, 38], [0, 8, 0]);
+        await regrow();
+      },
+    },
+  ];
 
-  // ---- Presets: the lab's state as JSON, to keep and to hand to a game. ----
+  const showcaseSelect = el<HTMLSelectElement>("showcase");
+  showcaseSelect.append(
+    Object.assign(document.createElement("option"), { value: "", textContent: "Showcases…" }),
+    ...SHOWCASES.map((s) => Object.assign(document.createElement("option"), { value: s.id, textContent: s.label })),
+  );
 
-  /** Take a preset in; the reason if it cannot be. */
+  const syncAllControls = () => {
+    refreshScene();
+    refreshLook();
+    refreshEye();
+    refreshStandMode();
+    refreshPrune();
+    refreshHour();
+    refreshSeason();
+    refreshWind();
+    refreshScatterEngine();
+    refreshFarMode();
+    updateFarDesc();
+    refreshOccMode();
+    refreshAirToggle();
+    refreshScanToggles();
+    refreshNaked();
+    refreshFill();
+    refreshStyleNote();
+    refreshNumbers();
+    refreshRail();
+    refreshDistanceUi();
+    refreshInputModeUi();
+  };
+
+  const applyShowcase = async (id: string): Promise<boolean> => {
+    const sc = SHOWCASES.find((s) => s.id === id);
+    if (!sc) return false;
+    state.showcase = id;
+    showcaseSelect.value = id;
+    await sc.apply();
+    if (sc.tab) switchTab(sc.tab);
+    syncAllControls();
+    save();
+    said(`Showcase: ${sc.label}`);
+    return true;
+  };
+  showcaseSelect.addEventListener("change", () => {
+    if (showcaseSelect.value) void applyShowcase(showcaseSelect.value);
+  });
+
+  if (query.get("showcase")) {
+    await applyShowcase(query.get("showcase")!);
+  }
+
+  // ---- Share link ----
+
+  el("copy-view").addEventListener("click", () => {
+    const q = new URLSearchParams();
+    q.set("scene", state.scene);
+    if (state.look !== "stylized") q.set("look", state.look);
+    if (state.prune !== "species") q.set("prune", state.prune);
+    if (state.standMode !== "auto") q.set("stand", state.standMode);
+    if (!show.leaves) q.set("leaves", "0");
+    if (!scansCfg.enabled) q.set("scans", "0");
+    q.set("species", String(chosen.row));
+    if (state.fill) q.set("fill", "1");
+    q.set("hour", String(light.hour));
+    q.set("wind", String(light.windSpeed));
+    if (light.day > 0) q.set("day", String(light.day));
+    if (detail.farMode !== DEFAULT_DETAIL.farMode) q.set("far", detail.farMode);
+    if (detail.occlusion !== DEFAULT_DETAIL.occlusion) q.set("occlusion", detail.occlusion);
+    if (!detail.stochasticBark) q.set("barkTile", "0");
+    if (state.aerial) q.set("air", "1");
+    if (scatterCfg.engine !== "cpu") q.set("scatter", scatterCfg.engine);
+    q.set("at", [...camera.position.toArray(), ...controls.target.toArray()].map((n) => Number(n.toFixed(2))).join(","));
+    history.replaceState(null, "", `${location.pathname}?${q.toString()}`);
+    navigator.clipboard.writeText(location.href).then(
+      () => said("Shareable view link updated and copied to clipboard."),
+      () => said("Shareable view link updated in the address bar."),
+    );
+  });
+
+  // ---- Presets dialog ----
+
   const load = async (value: unknown): Promise<string | null> => {
     const p = readPreset(value);
     if (typeof p === "string") return p;
-    // (The list may be longer or shorter than before: the trees are made again from it, never re-read.)
     applyPreset(p);
-    // (A preset handed in is all of it, its look too, whatever the address said.)
     if (p.look) state.look = p.look;
-    refreshLook();
+    if (p.aerial !== undefined) state.aerial = p.aerial;
+    syncAir();
     chosen.row = Math.min(chosen.row, species.length - 1);
+    builtRow = -1;
     rebuildSpecies();
-    refreshNumbers();
+    syncAllControls();
     save();
     await regrow();
     return null;
@@ -683,9 +2221,19 @@ async function start() {
     navigator.clipboard.writeText(text.value).then(() => (note.textContent = "Copied."), () => (note.textContent = "Could not copy: select the text instead."));
   });
   el("preset-reset").addEventListener("click", async () => {
-    const bad = await load({ version: 1, look: state.look, species: ALL_SPECIES.map((s) => cloneSpecies(s)), style: LOOK_STYLES[state.look], detail: DEFAULT_DETAIL, variants: DEFAULT_VARIANT_OPTIONS });
+    const bad = await load({
+      version: 1,
+      look: state.look,
+      species: ALL_SPECIES.map((s) => cloneSpecies(s)),
+      style: LOOK_STYLES[state.look],
+      detail: DEFAULT_DETAIL,
+      variants: DEFAULT_VARIANT_OPTIONS,
+      aerial: false,
+      atmosphere: DEFAULT_ATMOSPHERE,
+      impostors: { grid: 8, cell: 32 },
+    });
     text.value = JSON.stringify(preset(), null, 2);
-    note.textContent = bad ? `Not reset: ${bad}.` : "Back to the package's own species and settings.";
+    note.textContent = bad ? `Not reset: ${bad}.` : "Restored to package defaults.";
   });
   el("preset-load").addEventListener("click", async () => {
     let parsed: unknown;
@@ -699,31 +2247,48 @@ async function start() {
     note.textContent = bad ? `Not loaded: ${bad}.` : "Loaded.";
   });
 
-  // ---- Each frame. ----
+  // ---- Render loop & telemetry ----
 
   let drawn = [0, 0, 0];
   let counting = false;
   let frames = 0;
   let fpsSince = performance.now();
   let fps = 0;
-  const sceneLabel = () => SCENES.find(([, name]) => name === state.scene)![0] + (state.fill && state.scene !== "one" ? `, all ${species[chosen.row].name}` : "");
-  /** The running readout in the status strip. */
+  const farTelemetry = el("far-telemetry");
+  const sceneLabel = () => {
+    const base = SCENES.find(([, name]) => name === state.scene)![0];
+    const parts = [base];
+    if (state.fill && state.scene !== "one") parts.push(`all ${species[chosen.row].name}`);
+    if (state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen")) parts.push(`${state.standMode} stand`);
+    return parts.join(", ");
+  };
+
   function readout() {
+    farTelemetry.textContent =
+      drawn[2] > 0
+        ? `Far tier active: ${drawn[2].toLocaleString("en")} trees drawn via ${detail.farMode}`
+        : `Far tier: 0 trees in view — press 4 (Far) or zoom out`;
+    refreshDistanceUi();
     if (growing) {
       hud.textContent = "Growing…";
       return;
     }
     if (performance.now() < saidUntil) return;
     const eye = camera.position.y;
-    hud.textContent = `${sceneLabel()} · ${grownAt.count.toLocaleString("en")} trees · ${trees.plan.variants.length} variants grown in ${grownAt.ms.toFixed(0)} ms · drawn near ${drawn[0]}, mid ${drawn[1]}, far ${drawn[2]} · ${fps.toFixed(0)} fps · eye at ${eye.toFixed(eye < 10 ? 1 : 0)} m`;
+    const tags = [`far:${detail.farMode}`, `hiz:${detail.occlusion}`];
+    if (state.aerial) tags.push("air");
+    if (!scansCfg.enabled) tags.push("no-scans");
+    hud.textContent = `${sceneLabel()} · ${grownAt.count.toLocaleString("en")} trees · ${trees.plan.variants.length} variants (${grownAt.ms.toFixed(0)} ms) · near ${drawn[0]}, mid ${drawn[1]}, far ${drawn[2]} [${tags.join(" · ")}] · ${fps.toFixed(0)} fps · eye ${eye.toFixed(eye < 10 ? 1 : 0)} m`;
   }
 
   const clock = new THREE.Timer();
   const sunNow = new THREE.Vector3();
   const frame = () => {
     clock.update();
-    // The lab's settings into the trees as they are now (they may have been made again since the last frame).
+    const dt = Math.min(0.05, Math.max(1 / 240, clock.getDelta()));
+    if (!measuring) updateCameraMotion(dt);
     sunNow.copy(sunAt(light.hour));
+    if (state.aerial) atmosphere.update(sunNow);
     tintsFor(sunNow, uSunTint.value, uShadeTint.value);
     uSun.value.copy(sunNow);
     trees.environment.sun.copy(sunNow);
@@ -733,20 +2298,42 @@ async function start() {
     trees.environment.wind.set(Math.cos(heading), Math.sin(heading), light.windSpeed);
     trees.environment.day = light.day > 0 ? light.day : null;
     Object.assign(trees.style, style);
-    Object.assign(trees.detail, detail);
+    Object.assign(trees.detail, show.leaves ? detail : { ...detail, nearPx: 1, farPx: 0.5 });
     Object.assign(trees.show, show);
-    // (The shade on the ground, again whenever the trees, the sun, or how far the style takes the crowns' own
-    // leaves and how thick (`structure`, `density`) have changed. Over the scene's ground: finer for a few
-    // trees, coarser for a course.)
-    if (shadeFor.trees !== trees || shadeFor.hour !== light.hour || shadeFor.structure !== style.structure || shadeFor.density !== style.density) {
-      if (shadeFor.trees !== trees) {
+
+    if (
+      shadeFor.trees !== trees ||
+      shadeFor.hour !== light.hour ||
+      shadeFor.structure !== style.structure ||
+      shadeFor.density !== style.density ||
+      shadeFor.leaves !== show.leaves ||
+      shadeFor.aerial !== state.aerial
+    ) {
+      if (shadeFor.trees !== trees || shadeFor.aerial !== state.aerial) {
         (ground.material as THREE.Material).dispose();
-        ground.material = groundFor(trees);
+        ground.material = groundFor(trees, state.aerial ? atmosphere.air : undefined);
       }
-      const side = state.scene === "course" ? 2600 : state.scene === "grove" || state.scene === "woodland" ? 400 : 200;
-      trees.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: state.scene === "course" ? 1.25 : 0.4 });
-      shadeFor = { trees, hour: light.hour, structure: style.structure, density: style.density };
+      const prevDensity = trees.style.density;
+      if (!show.leaves) trees.style.density = prevDensity * 0.18;
+      const side = state.scene === "course" ? 2600 : state.scene === "hills" ? scatterCfg.side + 100 : state.scene === "grove" || state.scene === "woodland" ? 400 : 200;
+      trees.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: state.scene === "course" || state.scene === "hills" ? 1.25 : 0.4 });
+      trees.style.density = prevDensity;
+      shadeFor = { trees, hour: light.hour, structure: style.structure, density: style.density, leaves: show.leaves, aerial: state.aerial };
     }
+
+    if (detail.occlusion === "depth" && show.leaves) {
+      depthGround.geometry = ground.geometry;
+      const rt = ensureDepthRt();
+      const prevTarget = renderer.getRenderTarget();
+      renderer.setRenderTarget(rt);
+      renderer.clear();
+      renderer.render(depthScene, camera);
+      renderer.setRenderTarget(prevTarget);
+      trees.setDepthTexture(rt.depthTexture);
+    } else {
+      trees.setDepthTexture(null);
+    }
+
     trees.update(renderer, camera, clock.getElapsed());
     renderer.render(scene, camera);
     frames++;
@@ -755,7 +2342,6 @@ async function start() {
       fps = (frames * 1000) / (now - fpsSince);
       frames = 0;
       fpsSince = now;
-      // (How many trees each tier drew: asked of the graphics card once a second, as it is a wait.)
       if (!counting) {
         counting = true;
         const asked = trees;
@@ -774,9 +2360,8 @@ async function start() {
   refreshEnvelope();
   readout();
 
-  // ---- Measure: the graphics card's own time for each part of a frame, over fixed views. ----
+  // ---- Benchmark modal ----
 
-  // (The grove's and the course's views are the ones measured since the first cut, so numbers compare.)
   const FIXED_VIEWS: Partial<Record<SceneName, [string, number[], number[]][]>> = {
     course: [
       ["Over the course, 30 m up", [-60, 30, 260], [0, 10, 0]],
@@ -794,6 +2379,10 @@ async function start() {
       ["From the fairway, 60 m", [-30, 1.6, 60], [-10, 7, -10]],
       ["Inside the wood", [10, 1.6, -60], [10, 5, 40]],
     ],
+    hills: [
+      ["Ridge vista", [0, hillHeight(0, 38) + 1.7, 38], [0, hillHeight(0, -58) + 10, -140]],
+      ["High overlook", [-90, 65, 340], [0, 10, 0]],
+    ],
   };
   const viewsToMeasure = (): [string, number[], number[]][] =>
     FIXED_VIEWS[state.scene] ??
@@ -802,7 +2391,6 @@ async function start() {
       return [label, v.at, v.look];
     });
   let measuring = false;
-  /** Run from the console too: `await __treeLab.measure()`. */
   const measure = async (): Promise<string> => {
     if (measuring) return "Already measuring.";
     measuring = true;
@@ -832,7 +2420,8 @@ async function start() {
       measuring = false;
     }
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    return [`${size.x} x ${size.y}, ${sceneLabel()}, ${grownAt.count} trees, ${trees.plan.variants.length} variants`, "view                         compute     draw", ...rows].join("\n");
+    const active = `far:${detail.farMode}, hiz:${detail.occlusion}, air:${state.aerial ? "on" : "off"}`;
+    return [`${size.x} x ${size.y}, ${sceneLabel()}, ${grownAt.count} trees, ${trees.plan.variants.length} variants (${active})`, "view                         compute     draw", ...rows].join("\n");
   };
   const benchBox = el<HTMLDialogElement>("bench");
   el("open-bench").addEventListener("click", async () => {
@@ -846,10 +2435,6 @@ async function start() {
     navigator.clipboard.writeText(el("bench-text").textContent ?? "").then(() => (el("bench-note").textContent = "Copied."), () => (el("bench-note").textContent = "Could not copy: select the text instead."));
   });
 
-  /**
-   * Draw the scene from a view and have the dev server write it into its GALLERY_OUT folder as `name` (a
-   * .png): for scripts, which may run while the lab is out of view and draws no frames of its own.
-   */
   const saveView = async (at: number[], look: number[], name: string): Promise<string> => {
     await trees.ready;
     lookFrom(at, look);
@@ -864,7 +2449,6 @@ async function start() {
     return text;
   };
 
-  // For checking the lab by script. `trees` is whichever trees stand now: they are made again on a change.
   const lab = {
     saveView,
     get trees() {
@@ -882,6 +2466,10 @@ async function start() {
     style,
     detail,
     variants,
+    impostors,
+    atmosphere,
+    scatter: scatterCfg,
+    scans: scansCfg,
     show,
     light,
     state,
@@ -889,6 +2477,11 @@ async function start() {
     regrow,
     load,
     preset,
+    applyShowcase,
+    jumpToFarView,
+    setDistance,
+    setInputMode,
+    resetView,
     setBare,
     setLook,
     setScene: (name: SceneName) => {

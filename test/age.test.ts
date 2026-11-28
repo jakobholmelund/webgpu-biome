@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { habitAt, narrownessOf, youthOf } from "../src/age.ts";
+import { LIFE_STAGE_KEYS, habitAt, lifeStageSizes, narrownessOf, youthOf } from "../src/age.ts";
 import { growTree } from "../src/grow.ts";
 import { frondSurface } from "../src/palm.ts";
 import { ALL_SPECIES, type TreeSpecies } from "../src/species.ts";
@@ -85,9 +85,15 @@ test("a young blue gum keeps its leader and fewer of its trunks fork; a tall one
   assert.equal(habitAt(sp, sized(sp, 26.5, 6, 11.5)).leader, sp.leader);
 });
 
-test("a weeping willow weeps young: its whips are kept", () => {
+test("a weeping willow weeps young: its whips are kept, while a young silver birch stays upright", () => {
   const sp = species("Weeping willow");
   assert.equal(habitAt(sp, sized(sp, 0.3 * sp.height, 0.3 * sp.crownRadius, 0.3 * sp.crownBase)).weep, sp.weep);
+  const birch = species("Silver birch");
+  const youngBirch = habitAt(birch, sized(birch, 0.3 * birch.height, 0.3 * birch.crownRadius, 0.3 * birch.crownBase));
+  assert.ok((youngBirch.weep ?? 0) < 0.1, `young birch weep ${(youngBirch.weep ?? 0).toFixed(2)}`);
+  const syc = species("California sycamore");
+  const youngSyc = habitAt(syc, sized(syc, 0.3 * syc.height, 0.3 * syc.crownRadius, 0.3 * syc.crownBase));
+  assert.ok((youngSyc.lean ?? 0) < 0.35 * (syc.lean ?? 0), `young sycamore lean ${(youngSyc.lean ?? 0).toFixed(1)}`);
 });
 
 test("a Mexican fan palm on a head 1.4 m round (Riviera's median) keeps leaves near its kind's size, held up, not a third of them", () => {
@@ -148,4 +154,33 @@ test("a Scots pine drawn up in a wood (Walton Heath's p10, 13.7 m on a crown 2.4
   console.log(`Scots pine 13.7 x 2.4: ${thin.map((t) => t.toFixed(2)).join(", ")} of its height between shelves`);
   // (In shelves, as an open old tree's plates, 0.14 on average over these seeds.)
   assert.ok(mean(thin) <= 0.11, `${mean(thin).toFixed(2)} of its height between shelves`);
+});
+
+test("lifeStageSizes builds four non-overlapping sapling-to-mature stages and every stage grows cleanly", () => {
+  for (const sp of ALL_SPECIES) {
+    const stages = lifeStageSizes(sp);
+    assert.deepEqual(stages.map((s) => s.key), [...LIFE_STAGE_KEYS], sp.name);
+    for (let i = 1; i < stages.length; i++) {
+      const prev = stages[i - 1];
+      const cur = stages[i];
+      assert.ok(cur.size.height > prev.size.height, `${sp.name}: ${cur.key} height`);
+      assert.ok(cur.size.crownRadius > prev.size.crownRadius, `${sp.name}: ${cur.key} radius`);
+      assert.ok(cur.size.trunkRadius > prev.size.trunkRadius, `${sp.name}: ${cur.key} trunk`);
+      assert.ok(cur.x - cur.size.crownRadius > prev.x + prev.size.crownRadius, `${sp.name}: non-overlapping x`);
+    }
+  }
+  for (const name of ["Oak", "Spruce", "European larch", "Weeping willow", "Shrub", "Mexican fan palm"]) {
+    const sp = species(name);
+    for (const [i, st] of lifeStageSizes(sp).entries()) {
+      const t = growTree(sp, st.size, i + 1);
+      if (sp.architecture === "palm") assert.ok(t.palm && t.palm.fronds.length > 0, `${name} ${st.key}`);
+      else assert.ok(t.skeleton.count > 2 && t.clumps.count > 0, `${name} ${st.key}`);
+    }
+  }
+  for (const name of ["Oak", "Beech", "Stone pine"]) {
+    const stages = lifeStageSizes(species(name));
+    assert.ok(stages[0].size.crownRadius * 2 < stages[0].size.height, `${name} sapling is taller than wide`);
+    assert.ok(stages[1].size.crownRadius * 2 < stages[1].size.height, `${name} young tree is taller than wide`);
+    assert.ok(stages[3].size.crownRadius * 2 > stages[3].size.height, `${name} mature specimen spreads wider than tall`);
+  }
 });

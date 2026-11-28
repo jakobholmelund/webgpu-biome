@@ -900,7 +900,14 @@ upper crowns to Rautiainen's exponents.
   which is what a ball hitting it meets. It is then turned, maybe mirrored,
   leant up to 3 degrees and tinted. An edge tree is turned so its open side
   faces its own open ground (give or take 17 degrees), and leans that way.
-- **Three tiers, chosen on the graphics card.** A compute pass puts every
+- **Four distant modes, selectable per frame (`detail.farMode`)**:
+  - `dabs`: the classic 16 gathered dabs and trunk stroke;
+  - `impostor`: GPU-baked hemi-octahedral G-buffer impostors (`impostor.ts`: 8×8 views per variant, premultiplied albedo + octahedral normal + depth + sky AO, 3-view simplex blending with depth parallax, dynamically relit across all four looks in a single indirect draw call);
+  - `hybrid` (default): 4-tier transition (`near` → `mid` → `far` dabs → `impostor` below `detail.impostorPx`);
+  - `splat`: compute-driven `atomicMax` software visibility buffer (`visibility.ts`) resolved with hardware `depthNode` for zero-overdraw sub-pixel distant forests.
+- **GPU Hi-Z occlusion culling (`detail.occlusion`)**: `off`, `canopy` (zero-setup compute splat of dense crown cores into a 256×128 conservative `min` pyramid), or `depth` (downsampling an external scene `DepthTexture` handed to `trees.setDepthTexture`).
+- **Stochastic vertical bark tiling (`detail.stochasticBark`)**: breaks periodic tile seams along tall trunks in the `real` look (live boolean toggle, `true` by default).
+- **Physically based atmosphere (`createAtmosphere`) & biome scatterer (`scatterTrees`, `createGpuScatter`)**: Rayleigh + Mie + ozone Sky-View LUT and height-integrated aerial perspective wired into `world.air`, plus deterministic CPU and WebGPU compute biome scattering. Every SOTA technique can also be toggled or tuned live in the Tree Lab (`Techniques (SOTA)` panel, `Hills` scene, and URL parameters).
   tree in view on the list of the tier its size in the picture calls for:
   near (all its wood, down to the twigs, and three dabs to a clump of
   leaves, one more over any of its twigs they leave out; a clump finer than
@@ -1495,7 +1502,6 @@ a variant where there was one.
   conifer's sheets and a realistic crown's cards reach past their clumps
   and are not in it as drawn; the stem is not in it; the sky it sees is
   baked for the tree as grown, not stretched with its fit.
-- Impostors for the farthest trees.
 - A fan palm's skirt of dead fronds; multi-stemmed trees (a sycamore's, a
   live oak's).
 - In a wood: crowns that press into each other's shapes (each is still its

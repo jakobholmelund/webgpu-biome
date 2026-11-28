@@ -1,5 +1,10 @@
-export { DEFAULT_DETAIL, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, createTrees } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees } from "./engine.ts";
 export { DEFAULT_STYLE, LOOK_LOBES, LOOK_STYLES, PAINTERLY_STYLE, REAL_STYLE, SCULPTED_STYLE, STYLE_RANGES, TREE_LOOKS, type TreeLook, type TreeStyle, checkStyle } from "./styles.ts";
+export { OCCLUSION_MODES, type OcclusionMode } from "./hiz.ts";
+export { type ImpostorOptions } from "./impostor.ts";
+export { ATMOSPHERE_RANGES, type Atmosphere, type AtmosphereOptions, DEFAULT_ATMOSPHERE, checkAtmosphere, createAtmosphere, evalAerialPerspective, evalSkyScattering } from "./atmosphere.ts";
+export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type ScatterOptions, createGpuScatter, scatterTrees } from "./scatter.ts";
+export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";

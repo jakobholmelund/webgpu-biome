@@ -8,7 +8,7 @@
 // screen's own pixels. The trees choose their tier by their size on that screen (`detailScale`), so a cell
 // shows the tier a player at that spot would see.
 
-export type ViewName = "tee" | "fairway" | "far" | "under" | "trunk" | RefViewName;
+export type ViewName = "tee" | "fairway" | "far" | "under" | "trunk" | RefViewName | "ages";
 /** The reference pictures' views (lab/references): framed as the owner asked for them, with a phone's lens. */
 export type RefViewName = "tee25" | "fairway60" | "up" | "foot";
 
@@ -40,12 +40,14 @@ export const REF_VIEWS: readonly (ViewInfo & { name: RefViewName; ref: string; a
   { name: "foot", label: "Trunk foot", note: "the lower 2 m of the trunk and its flare from 3 m, portrait", ref: "foot", aspect: 9 / 16 },
 ];
 export const REF_VIEW_NAMES: readonly RefViewName[] = REF_VIEWS.map((v) => v.name);
+/** A 16:9 side-by-side lineup of four life stages from sapling to mature specimen. */
+export const AGES_VIEW = { name: "ages" as const, label: "Life stages", note: "sapling, young, mid-age and mature side by side, 16:9", ref: "ages", aspect: 16 / 9 };
 /** Every view, the gallery's and the reference row's. */
-export const ALL_VIEWS: readonly ViewInfo[] = [...VIEWS, ...REF_VIEWS];
+export const ALL_VIEWS: readonly ViewInfo[] = [...VIEWS, ...REF_VIEWS, AGES_VIEW];
 /** The phone's field of view from top to bottom (degrees): a 16:9 picture held level, or upright. */
 export const PHONE_FOV = { landscape: 42.6, portrait: 69.4 };
 /** The width over the height of a view's picture: a reference view's own, else the cell's. */
-export const aspectOf = (view: ViewName, cellAspect: number) => REF_VIEWS.find((v) => v.name === view)?.aspect ?? cellAspect;
+export const aspectOf = (view: ViewName, cellAspect: number) => (view === "ages" ? AGES_VIEW.aspect : (REF_VIEWS.find((v) => v.name === view)?.aspect ?? cellAspect));
 
 /** The screen a cell is a piece of: how many lines it has and its field of view from top to bottom (degrees). */
 export interface Screen {
@@ -239,6 +241,11 @@ export function shotFor(input: ShotInput): Shot {
       // picture, the ground before it below, the stem on up out of the top.)
       const d = t.trunkRadius + 3;
       return { eye: [t.x, 1.1, t.z + d], target: [t.x, 1.0, t.z], fov: PHONE_FOV.portrait };
+    }
+    case "ages": {
+      const d = fitDistance(points, 1.6, aspect, PHONE_FOV.landscape, 18, 0.14);
+      const fit = fitFrom(points, 1.6, d, aspect, 0.14);
+      return { ...fit, fov: PHONE_FOV.landscape };
     }
     case "trunk": {
       // (From the ground in front of its foot to a little above where it first forks: the flare, the bark,

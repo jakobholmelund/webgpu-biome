@@ -585,14 +585,55 @@ export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningO
     return { top, low, reach };
   };
   /**
+   * Linear precompute for a candidate frond set: since `layFrond` and `frondSurface` scale strictly linearly
+   * in `L` around `[bx + cos(az)*r0, 0, bz + sin(az)*r0]`, laying fronds once at unit `L = 1` makes the 18-step
+   * binary search ~15x faster with identical geometry.
+   */
+  const rulerOf = (plans: FrondPlan[]) => {
+    let top1 = 0;
+    let low1 = Infinity;
+    const fxArr: number[] = [];
+    const fzArr: number[] = [];
+    const uxArr: number[] = [];
+    const uzArr: number[] = [];
+    for (const p of plans) {
+      const fx = bx + Math.cos(p.azimuth) * r0;
+      const fz = bz + Math.sin(p.azimuth) * r0;
+      const f1 = layFrond(p, [0, -p.drop, 0], p.lengthK, form, sp);
+      for (const q of frondSurface(f1)) {
+        top1 = Math.max(top1, q[1]);
+        if (f1.cls !== "dead") low1 = Math.min(low1, q[1]);
+        fxArr.push(fx);
+        fzArr.push(fz);
+        uxArr.push(q[0]);
+        uzArr.push(q[2]);
+      }
+    }
+    const fx64 = Float64Array.from(fxArr);
+    const fz64 = Float64Array.from(fzArr);
+    const ux64 = Float64Array.from(uxArr);
+    const uz64 = Float64Array.from(uzArr);
+    const nPts = fx64.length;
+    return (L: number) => {
+      let reach2 = 0;
+      for (let i = 0; i < nPts; i++) {
+        const rx = fx64[i] + ux64[i] * L;
+        const rz = fz64[i] + uz64[i] * L;
+        const d2 = rx * rx + rz * rz;
+        if (d2 > reach2) reach2 = d2;
+      }
+      return { top: top1 * L, low: low1 === Infinity ? Infinity : low1 * L, reach: Math.sqrt(reach2) };
+    };
+  };
+  /**
    * The best leaves for a head (its radius, height and base): how long, and which of them, at what droop and raise.
    * `natural` is its leaves' own length (m), to keep near; 0, any.
    */
   const fitHead = (R: number, H: number, base: number, natural: number) => {
     /** The longest its leaves may be at a droop: no wider than its crown, no deeper, its heart well over the ground. */
-    const longest = (plans: FrondPlan[]) => {
+    const longest = (measure: (L: number) => { top: number; low: number; reach: number }) => {
       const fits = (L: number) => {
-        const e = extent(plans, L);
+        const e = measure(L);
         const heartY = H - e.top;
         return e.reach <= R && heartY + e.low >= base - 0.02 && heartY > 0.35 * H;
       };
@@ -627,8 +668,9 @@ export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningO
         if (u > 0 && (natural <= 0 || best.L * PALM_LEAF_BAND >= natural)) break;
         for (const k of leaf === "fan" ? [0.5, 0.75, 1, 1.3, 1.75] : pruning === "pineapple" ? [0.5, 0.7, 0.85, 1, 1.15, 1.3] : [0.45, 0.65, 0.85, 1, 1.2, 1.45, 1.8]) {
           const plans = green.map((p) => raised(drooped(p, k), u));
-          const L = longest(plans);
-          const e = extent(plans, L);
+          const measure = rulerOf(plans);
+          const L = longest(measure);
+          const e = measure(L);
           const heartY = H - e.top;
           const fillR = e.reach / R;
           const fillD = (H - (heartY + e.low)) / depthBox;

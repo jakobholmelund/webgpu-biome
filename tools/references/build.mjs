@@ -6,11 +6,12 @@
 //
 //   node tools/references/build.mjs <raw folder>
 //
-// A set is a species' four views: `<set>-tee`, `-60m`, `-under`, `-foot`, as .png or .webp. A set missing
-// a view is written with the views it has.
+// Base sets: `<set>-tee`, `-60m`, `-under`, `-foot`, as .png, .webp, or .jpg.
+// Winter leafless sets: `<set>-bare-tee`, `-bare-60m`, `-bare-under`, `-bare-foot`.
+// Life-stage lineups (16:9 sapling to mature): `<set>-ages` (or `<set>-ages-ages`) and `<set>-ages-bare` (or `<set>-ages-bare-ages`).
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +37,40 @@ export const SETS = {
   beech: { species: "Beech", note: "" },
   oak: { species: "Oak", note: "a large open-grown parkland oak" },
   "scots-pine": { species: "Scots pine", note: "a mature tree with a long orange upper stem and a flat-topped crown" },
+  ash: { species: "Ash", note: "" },
+  "sycamore-maple": { species: "Sycamore maple", note: "" },
+  "white-willow": { species: "White willow", note: "" },
+  larch: { species: "European larch", note: "" },
+  lime: { species: "Small-leaved lime", note: "under and foot views only; tee and 60 m rejected as too round" },
+  "red-alder": { species: "Red alder", note: "60 m view only so far" },
+  plane: { species: "Plane", note: "" },
+  spruce: { species: "Spruce", note: "" },
+  shrub: { species: "Shrub", note: "" },
+  "black-alder": { species: "Black alder", note: "" },
+  "lombardy-poplar": { species: "Lombardy poplar", note: "" },
+  "weeping-willow": { species: "Weeping willow", note: "" },
+  hawthorn: { species: "Hawthorn", note: "" },
+  gorse: { species: "Gorse", note: "" },
+  "sitka-spruce": { species: "Sitka spruce", note: "" },
+  "corsican-pine": { species: "Corsican pine", note: "" },
+  "douglas-fir": { species: "Douglas fir", note: "" },
+  "western-red-cedar": { species: "Western red cedar", note: "" },
+  "monterey-pine": { species: "Monterey pine", note: "" },
+  "aleppo-pine": { species: "Aleppo pine", note: "" },
+  "sugar-maple": { species: "Sugar maple", note: "" },
+  "red-oak": { species: "Red oak", note: "" },
+  "eastern-white-pine": { species: "Eastern white pine", note: "" },
+  "california-fan-palm": { species: "California fan palm", note: "" },
+  "queen-palm": { species: "Queen palm", note: "" },
+  "white-spruce": { species: "White spruce", note: "" },
+  "western-hemlock": { species: "Western hemlock", note: "" },
+  "norway-maple": { species: "Norway maple", note: "" },
+  hornbeam: { species: "Hornbeam", note: "" },
+  aspen: { species: "Aspen", note: "" },
+  "sea-buckthorn": { species: "Sea buckthorn", note: "" },
+  elder: { species: "Elder", note: "" },
+  "scotch-broom": { species: "Scotch broom", note: "" },
+  blackthorn: { species: "Blackthorn", note: "" },
 };
 /** The views, in the gallery's order, and the gallery's view each is set beside. */
 export const REF_VIEWS = [
@@ -52,24 +87,62 @@ if (raw) build(raw);
 function build(rawDir) {
   const out = join(root, "lab/references");
   mkdirSync(out, { recursive: true });
+  const force = process.argv.includes("--force");
+  const prevPath = join(out, "manifest.json");
+  const prevByFile = new Map();
+  if (!force && existsSync(prevPath)) {
+    try {
+      const prev = JSON.parse(readFileSync(prevPath, "utf8"));
+      for (const r of prev.references ?? []) prevByFile.set(r.file, r);
+    } catch {
+      // Rebuild cleanly if manifest.json cannot be parsed.
+    }
+  }
   const tmp = mkdtempSync(join(tmpdir(), "refs-"));
   const files = readdirSync(rawDir);
   const entries = [];
+  const manifestSets = {};
+  const convert = (set, species, viewName, stems, meta) => {
+    const src = stems.flatMap((stem) => ["png", "webp", "jpg"].map((x) => `${stem}.${x}`)).find((f) => files.includes(f));
+    if (!src) return false;
+    const rawPath = join(rawDir, src);
+    const file = `${set}-${viewName}.avif`;
+    const outPath = join(out, file);
+    if (!force && existsSync(outPath) && statSync(outPath).mtimeMs >= statSync(rawPath).mtimeMs) {
+      const prev = prevByFile.get(file);
+      const [w, h] =
+        prev && prev.source === src && Number.isFinite(prev.width) && Number.isFinite(prev.height)
+          ? [prev.width, prev.height]
+          : execFileSync(MAGICK, ["identify", "-format", "%w %h", outPath]).toString().trim().split(" ").map(Number);
+      entries.push({ set, species, view: viewName, file, source: src, width: w, height: h, bytes: statSync(outPath).size });
+      manifestSets[set] = { species, ...meta };
+      return true;
+    }
+    const png = join(tmp, `${set}-${viewName}.png`);
+    // (Resized in linear light, sharpened a little after, its profile and metadata left out.)
+    execFileSync(MAGICK, [rawPath, "-colorspace", "RGB", "-resize", `${LONG}x${LONG}>`, "-colorspace", "sRGB", "-unsharp", "0x0.6+0.4+0", "-strip", png]);
+    execFileSync(AVIFENC, ["-j", "1", "-s", "4", "-q", String(QUALITY), "--yuv", "420", "--ignore-exif", "--ignore-xmp", png, outPath], { stdio: "ignore" });
+    const [w, h] = execFileSync(MAGICK, ["identify", "-format", "%w %h", png]).toString().trim().split(" ").map(Number);
+    entries.push({ set, species, view: viewName, file, source: src, width: w, height: h, bytes: statSync(outPath).size });
+    manifestSets[set] = { species, ...meta };
+    console.log(`${file}  ${w}×${h}  ${(statSync(outPath).size / 1024).toFixed(0)} KB`);
+    return true;
+  };
   try {
     for (const [set, info] of Object.entries(SETS)) {
+      const { from, ...meta } = info;
       for (const view of REF_VIEWS) {
-        const stem = `${set}-${info.from?.[view.name] ?? view.name}`;
-        const src = ["png", "webp", "jpg"].map((x) => `${stem}.${x}`).find((f) => files.includes(f));
-        if (!src) continue;
-        const png = join(tmp, `${set}-${view.name}.png`);
-        // (Resized in linear light, sharpened a little after, its profile and metadata left out.)
-        execFileSync(MAGICK, [join(rawDir, src), "-colorspace", "RGB", "-resize", `${LONG}x${LONG}>`, "-colorspace", "sRGB", "-unsharp", "0x0.6+0.4+0", "-strip", png]);
-        const file = `${set}-${view.name}.avif`;
-        execFileSync(AVIFENC, ["-j", "1", "-s", "4", "-q", String(QUALITY), "--yuv", "420", "--ignore-exif", "--ignore-xmp", png, join(out, file)], { stdio: "ignore" });
-        const [w, h] = execFileSync(MAGICK, ["identify", "-format", "%w %h", png]).toString().trim().split(" ").map(Number);
-        entries.push({ set, species: info.species, view: view.name, file, source: src, width: w, height: h, bytes: statSync(join(out, file)).size });
-        console.log(`${file}  ${w}×${h}  ${(statSync(join(out, file)).size / 1024).toFixed(0)} KB`);
+        const stem = `${set}-${from?.[view.name] ?? view.name}`;
+        convert(set, info.species, view.name, [stem], meta);
       }
+      const bareSet = `${set}-bare`;
+      for (const view of REF_VIEWS) {
+        convert(bareSet, info.species, view.name, [`${bareSet}-${view.name}`], { note: "winter, leafless", bare: true });
+      }
+      const agesSet = `${set}-ages`;
+      convert(agesSet, info.species, "ages", [`${set}-ages`, `${set}-ages-ages`], { note: "sapling to mature lineup", ages: true });
+      const agesBareSet = `${set}-ages-bare`;
+      convert(agesBareSet, info.species, "ages", [`${set}-ages-bare`, `${set}-ages-bare-ages`], { note: "winter, leafless sapling to mature lineup", bare: true, ages: true });
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -77,7 +150,7 @@ function build(rawDir) {
   const manifest = {
     about: "AI-generated reference pictures (Nano Banana, in the Antigravity app), made by the owner on 2026-11-25; see SOURCES.md. Not photographs, not CC0; for the lab and the gallery only.",
     views: REF_VIEWS,
-    sets: Object.fromEntries(Object.entries(SETS).filter(([s]) => entries.some((e) => e.set === s)).map(([s, { from, ...info }]) => [s, info])),
+    sets: manifestSets,
     references: entries.map(({ bytes, ...e }) => e),
   };
   writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");

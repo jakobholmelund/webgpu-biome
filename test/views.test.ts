@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_SPECIES } from "../src/index.ts";
-import { GROUP, PHONE_FOV, REFERENCE_SCREEN, REF_VIEWS, type Standing, VIEW_NAMES, aspectOf, detailScale, groupSpacing, oneToOneFov, project, shotFor, treePoints } from "../lab/views.ts";
+import { ALL_SPECIES, lifeStageSizes } from "../src/index.ts";
+import { AGES_VIEW, GROUP, PHONE_FOV, REFERENCE_SCREEN, REF_VIEWS, type Standing, VIEW_NAMES, aspectOf, detailScale, groupSpacing, oneToOneFov, project, shotFor, treePoints } from "../lab/views.ts";
 
 const ASPECT = 0.8;
 const LINES = 500;
@@ -98,6 +98,20 @@ test("the reference row's views are framed as the reference pictures were asked 
         assert.ok(Math.abs(shot.eye[2] - t.trunkRadius - 3) < 1e-9, name);
         for (const y of [0, 1, 2]) assert.ok(inside(project(shot, aspect, [0, y, t.trunkRadius])), `${name}: ${y} m up the trunk is out of the picture`);
       }
+    }
+  }
+});
+
+test("the ages lineup view holds all four life stages side by side in 16:9", () => {
+  const aspect = aspectOf(AGES_VIEW.name, ASPECT);
+  assert.equal(aspect, 16 / 9);
+  for (const sp of ALL_SPECIES) {
+    const trees: Standing[] = lifeStageSizes(sp).map((st) => ({ x: st.x, z: 0, ...st.size }));
+    const shot = shotFor({ view: "ages", trees, forkY: sp.crownBase, aspect, cellLines: LINES });
+    assert.equal(shot.eye[1], 1.6);
+    assert.equal(shot.fov, PHONE_FOV.landscape);
+    for (const p of trees.flatMap(treePoints)) {
+      assert.ok(inside(project(shot, aspect, p)), `${sp.name}, ages: point out of frame`);
     }
   }
 });

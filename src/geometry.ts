@@ -418,13 +418,13 @@ const COLLAR = 0.5;
 const COLLAR_FALL = 0.9;
 const COLLAR_FROM = 0.025;
 /** A stem's buttresses: how much they swell it at the ground, over how much of its flare's height they ease away, and how far the foot goes on under the ground (m, and its radii). */
-const BUTTRESS = 0.9;
+const BUTTRESS = 0.75;
 const BUTTRESS_RISE = 0.55;
 /** How wide a buttress is round the stem, in its share of the spacing between them; more sides go round a stem's foot to draw them. */
-const BUTTRESS_WIDTH = 0.17;
+const BUTTRESS_WIDTH = 0.22;
 const BUTTRESS_SIDES = 16;
-const UNDERGROUND = 0.15;
-const UNDERGROUND_RADII = 0.4;
+const UNDERGROUND = 0.25;
+const UNDERGROUND_RADII = 0.75;
 /** A cap closing a tube's end: a ring this far round from its side towards its tip (rad), on wood with at least `CAP_RING_SIDES` sides. */
 const CAP_RING = 55 * DEG;
 const CAP_RING_SIDES = 6;
@@ -683,35 +683,42 @@ function sidesFor(shape: TierShape, r: number, trunk: number): number {
 
 /**
  * A stem's buttresses: lobes round its foot where its roots run off, each its own size and a little off even
- * spacing. Gives how much they widen the stem at an angle round it (1 none) and a height above its foot,
- * how fast that changes round it (per radian) and up it (per m).
+ * spacing. Gives `swell` — how much they widen the stem at an angle round it (1 none) and a height above
+ * its foot, and how fast that changes round it (per radian) and up it (per m) — plus the `lobes` themselves so
+ * radiating surface roots follow the same ridges.
  */
-function buttresses(seed: number, hf: number, foot = 0): (angle: number, h: number) => [number, number, number] {
+function buttresses(seed: number, hf: number, foot = 0): {
+  swell: (angle: number, h: number) => [number, number, number];
+  lobes: { angle: number; size: number }[];
+} {
   // (A buttressed species' foot has more of them, and they stand out further: a cedar's fluted foot.)
   const count = 4 + Math.floor(hash01(seed, 17) * 3) + Math.round(3 * foot);
   const step = (Math.PI * 2) / count;
-  const at: number[] = [];
-  const size: number[] = [];
+  const lobes: { angle: number; size: number }[] = [];
   for (let k = 0; k < count; k++) {
-    at.push(step * (k + (hash01(seed + k, 18) - 0.5) * 0.7));
-    size.push(0.35 + 0.65 * hash01(seed + k, 19));
+    lobes.push({
+      angle: step * (k + (hash01(seed + k, 18) - 0.5) * 0.7),
+      size: 0.35 + 0.65 * hash01(seed + k, 19),
+    });
   }
   const sigma = step * BUTTRESS_WIDTH;
   const rise = BUTTRESS_RISE * hf;
-  return (angle, h) => {
+  const swell = (angle: number, h: number): [number, number, number] => {
     let lobe = 0;
     let dLobe = 0;
     for (let k = 0; k < count; k++) {
-      let d = angle - at[k];
+      let d = angle - lobes[k].angle;
       d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
-      const g = size[k] * Math.exp(-0.5 * (d / sigma) ** 2);
+      const g = lobes[k].size * Math.exp(-0.5 * (d / sigma) ** 2);
       lobe += g;
       dLobe += (-g * d) / (sigma * sigma);
     }
     const A = BUTTRESS * (1 + 0.6 * foot) * Math.exp(-Math.max(0, h) / rise);
     const dA = h > 0 ? -A / rise : 0;
-    return [1 + A * (lobe - 0.12), A * dLobe, dA * (lobe - 0.12)];
+    const shape = Math.max(-0.04, lobe - 0.06);
+    return [1 + A * shape, A * dLobe, dA * shape];
   };
+  return { swell, lobes };
 }
 
 /**
@@ -842,7 +849,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
       if (p < 0) ownOf[j] = own;
       const foot = p < 0 ? j : -1;
       const flared = foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
-      const lobe = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
+      const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
+      const lobe = buttSpec ? buttSpec.swell : null;
       let u: number[] = [];
       let last = -1;
       let lastSides = 0;
@@ -1044,6 +1052,126 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
       }
       if (inRibbon) ribbonTip();
       else capTube();
+      // Radiating surface roots on mature near-tier flared stems: sinuous tapering tubes emerging from the
+      // strongest buttress ridges, hugging the turf, and diving underground at their capped tips.
+      if (buttSpec && sk.radius[foot] >= 0.12) {
+        const rFoot = sk.radius[foot];
+        const butt = tree.buttress ?? 0.25;
+        const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
+        const strong = sorted.filter((l) => l.size >= 0.48);
+        const pool = strong.length >= 3 ? strong : sorted;
+        const rootCount = Math.min(pool.length, Math.max(3, Math.round(3 + 3 * butt)));
+        const rootLimb = wl.foot(foot);
+        const cx0 = sk.x[foot];
+        const cy0 = sk.y[foot];
+        const cz0 = sk.z[foot];
+        const ROOT_STATIONS = [0, 0.24, 0.52, 0.80, 1.0] as const;
+        const ROOT_SIDES = 6;
+        const rMaxCap = 0.44 * trunk;
+        for (let ri = 0; ri < rootCount; ri++) {
+          const lb = pool[ri];
+          const rBase = Math.max(0.022, Math.min(rMaxCap, rFoot * (0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)));
+          const rTip = Math.max(0.018, Math.min(0.35 * rBase, 0.045 * rFoot));
+          const reach = rFoot * (1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
+          const rStart = 0.42 * rFoot;
+          const wiggle = (hash01(foot * 31 + v * 977 + ri, 71) - 0.5) * 0.28;
+          const hook = (hash01(foot * 31 + v * 977 + ri, 72) - 0.5) * 0.16;
+          const rads = ROOT_STATIONS.map((t) => (t >= 1 ? rTip : Math.max(rTip, Math.min(rMaxCap, rBase * (1 - 0.62 * t) ** 1.15))));
+          const pts = ROOT_STATIONS.map((t, k) => {
+            const dist = rStart + (reach - rStart) * t;
+            const az = lb.angle + wiggle * Math.sin(Math.PI * t) + hook * t * t;
+            const rk = rads[k];
+            const yOff =
+              k === 0
+                ? Math.min(0.36 * hf, 0.52 * rFoot)
+                : k === 1
+                  ? 0.30 * rk
+                  : k === 2
+                    ? 0.12 * rk
+                    : k === 3
+                      ? -0.15 * rk
+                      : -0.18 - 0.35 * rBase;
+            return [cx0 + dist * Math.cos(az), cy0 + yOff, cz0 + dist * Math.sin(az)];
+          });
+          const dirs = pts.map((_, k) => {
+            const a = pts[Math.max(0, k - 1)];
+            const q = pts[Math.min(pts.length - 1, k + 1)];
+            return norm([q[0] - a[0], q[1] - a[1], q[2] - a[2]]);
+          });
+          let ru = norm(sub([0, 1, 0], scale(dirs[0], dirs[0][1])));
+          if (!Number.isFinite(ru[0]) || Math.hypot(ru[0], ru[1], ru[2]) < 0.5) ru = basis(dirs[0])[0];
+          const ringIds: number[] = [];
+          let rootAlong = startAlong;
+          for (let k = 0; k < pts.length; k++) {
+            const c = pts[k];
+            const d = dirs[k];
+            if (k > 0) rootAlong -= Math.hypot(c[0] - pts[k - 1][0], c[1] - pts[k - 1][1], c[2] - pts[k - 1][2]);
+            ru = norm(sub(ru, scale(d, dot(ru, d))));
+            if (!Number.isFinite(ru[0]) || Math.hypot(ru[0], ru[1], ru[2]) < 0.5) ru = basis(d)[0];
+            const rw = cross(d, ru);
+            const r = rads[k];
+            const squash = k >= 1 && k <= 3 ? 0.72 : 0.85;
+            const segBefore = k > 0 ? Math.hypot(c[0] - pts[k - 1][0], c[1] - pts[k - 1][1], c[2] - pts[k - 1][2]) : 0;
+            const segAfter = k + 1 < pts.length ? Math.hypot(pts[k + 1][0] - c[0], pts[k + 1][1] - c[1], pts[k + 1][2] - c[2]) : 0;
+            const slope =
+              k === 0
+                ? (rads[1] - r) / Math.max(segAfter, 1e-4)
+                : k === pts.length - 1
+                  ? (r - rads[k - 1]) / Math.max(segBefore, 1e-4)
+                  : (rads[k + 1] - rads[k - 1]) / Math.max(segBefore + segAfter, 1e-4);
+            let firstV = -1;
+            for (let s = 0; s < ROOT_SIDES; s++) {
+              const a = (s / ROOT_SIDES) * Math.PI * 2;
+              const cs = Math.cos(a);
+              const sn = Math.sin(a);
+              const e0 = ru[0] * (cs * squash) + rw[0] * sn;
+              const e1 = ru[1] * (cs * squash) + rw[1] * sn;
+              const e2 = ru[2] * (cs * squash) + rw[2] * sn;
+              const nu = cs / squash;
+              const nw = sn;
+              const q0 = ru[0] * nu + rw[0] * nw - d[0] * slope;
+              const q1 = ru[1] * nu + rw[1] * nw - d[1] * slope;
+              const q2 = ru[2] * nu + rw[2] * nw - d[2] * slope;
+              const ql = Math.hypot(q0, q1, q2) || 1;
+              b.putAt(P, c[0], c[1], c[2]);
+              b.putAt(RADIAL, e0, e1, e2, r);
+              b.putAt(NORMAL, q0 / ql, q1 / ql, q2 / ql);
+              b.putAt(LIMB, rootLimb[0], rootLimb[1], rootLimb[2], v);
+              b.putAt(WOOD, rootAlong, 0, ownFrom, 1);
+              b.putAt(FRAME, ru[0], ru[1], ru[2]);
+              b.putAt(AXIS, d[0], d[1], d[2]);
+              const idx = b.next();
+              if (firstV < 0) firstV = idx;
+            }
+            ringIds.push(firstV);
+            if (k > 0) stitch(ringIds[k - 1], ROOT_SIDES, firstV, ROOT_SIDES, Math.max(rads[k - 1], r));
+          }
+          const dStart = dirs[0];
+          const startApex = b.vertex({
+            position: pts[0],
+            aRadial: [-dStart[0], -dStart[1], -dStart[2], 0.25 * rads[0]],
+            aNormal: [-dStart[0], -dStart[1], -dStart[2]],
+            aLimb: [...rootLimb, v],
+            aWood: [startAlong, 0, ownFrom, 1],
+            aFrame: ru,
+            aAxis: dStart,
+          });
+          const r0 = ringIds[0];
+          for (let s = 0; s < ROOT_SIDES; s++) bands[0].push(r0 + s, r0 + ((s + 1) % ROOT_SIDES), startApex);
+          const dEnd = dirs[dirs.length - 1];
+          const endApex = b.vertex({
+            position: pts[pts.length - 1],
+            aRadial: [dEnd[0], dEnd[1], dEnd[2], rTip],
+            aNormal: dEnd,
+            aLimb: [...rootLimb, v],
+            aWood: [rootAlong, 0, ownFrom, 1],
+            aFrame: ru,
+            aAxis: dEnd,
+          });
+          const rLast = ringIds[ringIds.length - 1];
+          for (let s = 0; s < ROOT_SIDES; s++) bands[0].push(rLast + s, endApex, rLast + ((s + 1) % ROOT_SIDES));
+        }
+      }
     }
     b.endBands(bands);
   });
@@ -1091,7 +1219,7 @@ const SHOOT = 1.1;
 export const SPRAY_FOOT = 0.8;
 /** An upright cushion card's size about its kind's, from 1 - this / 2 to 1 + this / 2; and how far up or down its twig it stands, in its clump's radii. */
 const CUSHION_VARY = 0.7;
-const CUSHION_RISE = 1;
+const CUSHION_RISE = 0.55;
 
 /**
  * Each clump's twigs: the node it hangs on, then the ends of the other twigs inside it. A clump is a spray of
@@ -1689,7 +1817,7 @@ const HANG_TOP_FROM = 0.3;
 const PAD_WIDE = 0.5;
 const PAD_FLAT = 0.75;
 const PAD_LEVEL = 0.8;
-const PAD_FACE_UP = 1.2;
+const PAD_FACE_UP = 1.65;
 /** How far back along the wood under a clump its clothing sprays reach (m, `FixedCards.clothe`), and how big they are beside its own. */
 const CLOTHE_REACH = 3.5;
 /** A crown this far in pads is shelves (a coastal cypress's), each laid on its wood and not hung below it. */

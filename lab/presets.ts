@@ -3,10 +3,13 @@
 
 import {
   type Architecture,
+  type AtmosphereOptions,
   type CrownShape,
+  DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
   DEFAULT_STYLE,
   DEFAULT_VARIANT_OPTIONS,
+  type ImpostorOptions,
   LOOK_STYLES,
   OPTIONAL_SPECIES_FIELDS,
   type SpeciesFieldKind,
@@ -17,6 +20,8 @@ import {
   type TreeSpecies,
   type TreeStyle,
   type VariantOptions,
+  checkAtmosphere,
+  checkDetail,
   checkSpecies,
   cloneSpecies,
   isSpeciesFieldKind,
@@ -31,6 +36,12 @@ export interface Preset {
   style: TreeStyle;
   detail: TreeDetail;
   variants: VariantOptions;
+  /** Whether physically based atmosphere + aerial perspective is active. */
+  aerial?: boolean;
+  /** Physically based atmosphere parameters when present. */
+  atmosphere?: AtmosphereOptions;
+  /** GPU impostor atlas grid/cell resolution when present. */
+  impostors?: Required<ImpostorOptions>;
 }
 
 export const ARCHITECTURES: Architecture[] = ["broadleaf", "conifer", "shrub", "palm"];
@@ -82,7 +93,28 @@ export function readPreset(value: unknown): Preset | string {
   }
   // (A style from before a number was added takes the package's for it: only those it has must be numbers.)
   if (typeof p.style !== "object" || p.style === null || !Object.entries(p.style).every(([k, v]) => !(k in DEFAULT_STYLE) || Number.isFinite(v))) return "its style has something not a number";
-  if (!numbersLike(p.detail, DEFAULT_DETAIL)) return "its detail is missing a number";
+  const coreDetail = { nearPx: DEFAULT_DETAIL.nearPx, farPx: DEFAULT_DETAIL.farPx, band: DEFAULT_DETAIL.band, range: DEFAULT_DETAIL.range };
+  if (!numbersLike(p.detail, coreDetail)) return "its detail is missing a number";
+  const detail: TreeDetail = { ...DEFAULT_DETAIL, ...(p.detail as Partial<TreeDetail>) };
+  const detailBad = checkDetail(detail);
+  if (detailBad.length > 0) return `its detail.${detailBad[0]}`;
+  if (p.aerial !== undefined && typeof p.aerial !== "boolean") return "its aerial flag must be true or false";
+  let atmosphere: AtmosphereOptions | undefined;
+  if (p.atmosphere !== undefined) {
+    if (typeof p.atmosphere !== "object" || p.atmosphere === null) return "its atmosphere is not an object";
+    atmosphere = { ...DEFAULT_ATMOSPHERE, ...p.atmosphere };
+    const atmBad = checkAtmosphere(atmosphere);
+    if (atmBad.length > 0) return `its atmosphere.${atmBad[0]}`;
+  }
+  let impostors: Required<ImpostorOptions> | undefined;
+  if (p.impostors !== undefined) {
+    if (typeof p.impostors !== "object" || p.impostors === null) return "its impostors is not an object";
+    const grid = Number(p.impostors.grid ?? 8);
+    const cell = Number(p.impostors.cell ?? 32);
+    if (!Number.isInteger(grid) || grid < 2 || grid > 16) return "its impostors.grid must be an integer 2..16";
+    if (!Number.isInteger(cell) || cell < 8 || cell > 256) return "its impostors.cell must be an integer 8..256";
+    impostors = { grid, cell };
+  }
   // (Variants came later than the rest: a preset without them takes the package's own.)
   // (And each option since: a preset without it takes the package's own.)
   const variants = { ...DEFAULT_VARIANT_OPTIONS, ...p.variants };
@@ -94,8 +126,11 @@ export function readPreset(value: unknown): Preset | string {
     look,
     species: p.species.map((s) => cloneSpecies(s)),
     style: { ...LOOK_STYLES[look], ...p.style },
-    detail: { ...DEFAULT_DETAIL, ...p.detail },
+    detail,
     variants: { ...DEFAULT_VARIANT_OPTIONS, ...variants },
+    ...(p.aerial !== undefined ? { aerial: p.aerial } : {}),
+    ...(atmosphere ? { atmosphere } : {}),
+    ...(impostors ? { impostors } : {}),
   };
 }
 

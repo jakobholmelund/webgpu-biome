@@ -1,7 +1,8 @@
 // The lab's trees: plain numbers made here, handed to the package as any host's would be.
 // Each scene is a list of trees with their own measured sizes, as a survey gives them.
 
-import { type TreeInstance, type TreeSpecies } from "../src/index";
+import * as THREE from "three/webgpu";
+import { type ScatterBiome, type TreeInstance, type TreeSpecies, lifeStageSizes, scatterTrees } from "../src/index.ts";
 
 /** A number 0..1 from an integer: the lab's own, so its scenes are the same every time. */
 function rnd(n: number): number {
@@ -36,6 +37,18 @@ export function specimens(species: readonly TreeSpecies[]): TreeInstance[] {
 /** One tree of a species at its own size, at the plot's centre: the "One tree" scene. */
 export function oneTree(row: number): TreeInstance[] {
   return [{ x: 0, y: 0, z: 0, species: row }];
+}
+
+/** Four life stages of a species (sapling, young, mid-age, mature) standing left-to-right to true scale. */
+export function agesRow(sp: TreeSpecies, row: number): TreeInstance[] {
+  return lifeStageSizes(sp).map((st, i) => ({
+    x: st.x,
+    y: 0,
+    z: 0,
+    species: row,
+    ...st.size,
+    seed: i + 1,
+  }));
 }
 
 /** Five trees of one species in a row, each a little different in size, as five of a kind measured in a park would be. */
@@ -166,4 +179,94 @@ export function woodland(species: readonly TreeSpecies[]): TreeInstance[] {
   out.push({ x: -55, y: 0, z: 45, species: oak });
   out.push({ x: 70, y: 0, z: 60, species: beech });
   return out;
+}
+
+export interface HillsScatterConfig {
+  spacing: number;
+  maxSlopeDeg: number;
+  side: number;
+  seed: number;
+}
+
+export const DEFAULT_HILLS_SCATTER: HillsScatterConfig = {
+  spacing: 11,
+  maxSlopeDeg: 32,
+  side: 1400,
+  seed: 42,
+};
+
+/** Deterministic multi-frequency rolling hills with a foreground ridge (`z ≈ -58 m`) and back valley for terrain/Hi-Z testing. */
+export function hillHeight(x: number, z: number): number {
+  const macro = 14 * Math.sin(x / 185 + 0.3) * Math.cos(z / 165 - 0.2);
+  const dzRidge = (z + 58) / 48;
+  const ridge = 24 * Math.exp(-dzRidge * dzRidge) * (0.75 + 0.25 * Math.cos(x / 110));
+  const detail = 4.5 * Math.sin(x / 52 - z / 61) + 2.2 * Math.cos((x + z) / 29);
+  return macro + ridge + detail;
+}
+
+export function hillMoisture(x: number, z: number): number {
+  const h = hillHeight(x, z);
+  const valleyWet = Math.max(0, Math.min(1, 0.85 - (h + 10) / 52));
+  const patch = 0.15 * Math.sin(x / 95 + 1.1) * Math.cos(z / 85);
+  return Math.max(0, Math.min(1, valleyWet + patch));
+}
+
+/**
+ * Procedural biome-scattered mountain/hills woodland produced via `scatterTrees`:
+ * damp valley broadleaves, mid-slope mixed trees, ridge conifers, leaving steep rock slopes bare.
+ */
+export function hills(species: readonly TreeSpecies[], cfg: Partial<HillsScatterConfig> = {}, onlyRow?: number): Float32Array {
+  const opts = { ...DEFAULT_HILLS_SCATTER, ...cfg };
+  const row = (name: string, fallback: number) => {
+    const i = species.findIndex((s) => s.name === name);
+    return i >= 0 ? i : Math.min(fallback, Math.max(0, species.length - 1));
+  };
+  const biomes: ScatterBiome[] =
+    onlyRow !== undefined
+      ? [{ species: Math.max(0, Math.min(species.length - 1, onlyRow)), weight: 1, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.75, 1.25] }]
+      : [
+          { species: row("Alder", 0), weight: 1.5, maxElevation: 8, maxSlopeDeg: opts.maxSlopeDeg, moistureRange: [0.45, 1], scaleRange: [0.8, 1.2] },
+          { species: row("Oak", 0), weight: 2.0, minElevation: -10, maxElevation: 22, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.75, 1.15] },
+          { species: row("Beech", 1), weight: 1.5, minElevation: 0, maxElevation: 26, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.8, 1.15] },
+          { species: row("Silver birch", 2), weight: 1.2, minElevation: 4, maxElevation: 34, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.75, 1.2] },
+          { species: row("Spruce", 3), weight: 2.2, minElevation: 12, maxElevation: 60, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.8, 1.3] },
+          { species: row("Scots pine", 3), weight: 1.8, minElevation: 14, maxElevation: 60, maxSlopeDeg: opts.maxSlopeDeg, scaleRange: [0.75, 1.25] },
+        ];
+  return scatterTrees({
+    x0: -opts.side / 2,
+    z0: -opts.side / 2,
+    width: opts.side,
+    depth: opts.side,
+    spacing: opts.spacing,
+    seed: opts.seed,
+    biomes,
+    species,
+    heightAt: hillHeight,
+    moistureAt: hillMoisture,
+    // Keep a small viewpoint clearing around the default camera perch.
+    allowAt: (x, z) => Math.hypot(x, z - 38) > 12,
+  });
+}
+
+/** Bake `hillHeight` and `hillMoisture` into an RGBA float `DataTexture` for `createGpuScatter`. */
+export function makeHillTerrainTexture(side: number, res = 192): THREE.DataTexture {
+  const data = new Float32Array(res * res * 4);
+  const half = side / 2;
+  for (let j = 0; j < res; j++) {
+    const z = -half + (j / Math.max(1, res - 1)) * side;
+    for (let i = 0; i < res; i++) {
+      const x = -half + (i / Math.max(1, res - 1)) * side;
+      const o = (j * res + i) * 4;
+      data[o] = hillHeight(x, z);
+      data[o + 1] = hillMoisture(x, z);
+      data[o + 2] = 0;
+      data[o + 3] = 1;
+    }
+  }
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.FloatType);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.magFilter = tex.minFilter = THREE.NearestFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
 }

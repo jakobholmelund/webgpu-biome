@@ -12,85 +12,201 @@
     <canvas id="view"></canvas>
 
     <header id="bar">
-      <div class="group paper">
+      <div class="group paper bar-primary">
         <span id="mark">Tree lab</span>
-        <div class="seg" id="scene" role="group" aria-label="What stands on the ground"></div>
-        <button class="plain" id="envelope" type="button" aria-pressed="false" title="Draw each tree's envelope over it: its crown's ellipsoid, its crown's outline and its trunk">Envelope</button>
-      </div>
-      <div class="group paper">
+        <select id="showcase" class="select-pill" aria-label="Feature showcases" title="Jump to a curated demo showcasing library features and rendering techniques"></select>
+        <div class="seg" id="scene" role="group" aria-label="Scene"></div>
         <div class="seg" id="look" role="group" aria-label="Look"></div>
       </div>
-      <div class="group paper" title="How the palms are kept: as their species is, or all one way">
-        <div class="seg" id="prune" role="group" aria-label="How the palms are kept"></div>
-      </div>
-      <div class="group paper">
-        <div class="seg" id="eye" role="group" aria-label="Eye height"></div>
-      </div>
-      <div class="group paper" id="hour-group">
-        <div class="seg" id="hour" role="group" aria-label="Time of day"></div>
-      </div>
-      <div class="group paper" id="wind-group">
-        <div class="seg" id="wind" role="group" aria-label="Wind"></div>
-      </div>
       <span class="spacer"></span>
-      <div class="group paper">
-        <button class="plain" id="open-preset" type="button" title="The species, the style and the detail as JSON, to keep or to hand to a game">Preset</button>
-        <button class="plain" id="open-bench" type="button" title="Time the trees over fixed views of this scene">Measure</button>
-        <a class="plain" id="open-gallery" href="./gallery.html" title="Every species from the same five views, in a look, to judge and to compare between commits">Gallery</a>
-        <button class="plain" id="copy-view" type="button" title="Put this view in the address and copy a link to it">Share view</button>
-        <button class="plain" id="bare" type="button" aria-pressed="false" title="Put the panels away (H)">Picture only</button>
+      <div class="group paper bar-actions">
+        <button class="plain" id="naked" type="button" aria-pressed="false" title="Hide leaves to inspect bare branch structure">Bare wood</button>
+        <button class="plain" id="envelope" type="button" aria-pressed="false" title="Draw each tree's crown envelope and trunk measurements">Envelope</button>
+        <button class="plain" id="open-preset" type="button" title="Import or export settings as JSON">Preset</button>
+        <button class="plain" id="open-bench" type="button" title="Measure GPU compute and render timings across fixed views">Measure</button>
+        <a class="plain" id="open-gallery" href="./gallery.html" title="Compare species and looks side by side">Gallery</a>
+        <button class="plain" id="copy-view" type="button" title="Put this view in the address and copy a link to it">Share</button>
+        <button class="plain" id="toggle-studio" type="button" aria-expanded="true" title="Show or collapse the studio panel (\)">Studio</button>
+        <button class="plain" id="bare" type="button" aria-pressed="false" title="Put all panels away (H)">Hide UI</button>
       </div>
     </header>
 
-    <nav id="rail" class="paper" aria-label="Species">
-      <h2>Species</h2>
-      <ul id="species"></ul>
-      <div class="foot">
-        <button class="plain" id="fill" type="button" aria-pressed="false" title="Make the scene again with only this species in it">Fill with it</button>
-      </div>
-    </nav>
-
-    <aside id="inspector" class="paper" aria-label="Settings">
+    <aside id="studio" class="paper" aria-label="Tree studio">
       <div class="tabs">
-        <div class="seg" id="tabs" role="group" aria-label="What to set">
-          <button type="button" data-tab="species" aria-pressed="true">Species</button>
-          <button type="button" data-tab="scene" aria-pressed="false">Scene</button>
+        <div class="seg" id="tabs" role="group" aria-label="Studio sections">
+          <button type="button" data-tab="world" aria-pressed="true">World</button>
+          <button type="button" data-tab="tech" aria-pressed="false">Techniques</button>
+          <button type="button" data-tab="species" aria-pressed="false">Species</button>
+          <button type="button" data-tab="style" aria-pressed="false">Style</button>
         </div>
       </div>
-      <div class="body" id="tab-species">
+
+      <div class="body" id="tab-world">
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Camera &amp; navigation</h3>
+            <button class="link-btn" id="world-reset-cam" type="button" title="Reset camera to the default scene framing (0 or R)">Reset view (0)</button>
+          </div>
+          <div class="seg wrap-seg" id="world-dist" role="group" aria-label="Viewing distance presets"></div>
+          <div class="seg wrap-seg sub-seg" id="eye" role="group" aria-label="Eye height"></div>
+          <div class="seg wrap-seg sub-seg" id="world-input-mode" role="group" aria-label="Trackpad or mouse gestures"></div>
+          <div id="cam-gui" class="gui-slot"></div>
+          <p class="sec-note nav-help" id="nav-help"></p>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Stand context &amp; palm pruning</h3>
+          </div>
+          <p class="sec-note">Shape a single or specimen tree as open-grown, asymmetric at a wood edge, or drawn up in closed canopy.</p>
+          <div class="seg wrap-seg" id="stand-mode" role="group" aria-label="Stand context override"></div>
+          <div class="seg wrap-seg sub-seg" id="prune" role="group" aria-label="Palm pruning"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Sun, season &amp; wind</h3>
+          </div>
+          <div class="seg wrap-seg" id="hour" role="group" aria-label="Time of day"></div>
+          <div class="seg wrap-seg sub-seg" id="season" role="group" aria-label="Season flowering"></div>
+          <div class="seg wrap-seg sub-seg" id="wind" role="group" aria-label="Wind"></div>
+          <div id="world-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Hills biome scatter</h3>
+            <button class="link-btn" id="world-open-hills" type="button">Open Hills scene</button>
+          </div>
+          <p class="sec-note">Elevation, moisture, and slope placement driven by CPU or a WebGPU compute scatter pass.</p>
+          <div class="seg wrap-seg" id="scatter-engine" role="group" aria-label="Hills scatter engine"></div>
+          <div id="hills-gui" class="gui-slot"></div>
+        </section>
+      </div>
+
+      <div class="body" id="tab-tech" hidden>
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Distant rendering</h3>
+          </div>
+          <p class="sec-note" id="far-desc">Octahedral impostor billboards, software atomicMax visibility splatting, hybrid blend, or classic dabs.</p>
+          <div class="seg wrap-seg" id="far-mode" role="group" aria-label="Distant rendering mode"></div>
+          <div class="seg wrap-seg sub-seg" id="tech-dist" role="group" aria-label="Test tier at distance"></div>
+          <div class="mini-telemetry" id="far-telemetry">Far tier: 0 trees in view</div>
+          <div id="far-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>GPU Hi-Z occlusion</h3>
+          </div>
+          <p class="sec-note">Builds a 64×64 min-depth pyramid from foreground canopies or terrain depth to cull hidden trees on the GPU.</p>
+          <div class="seg wrap-seg" id="occ-mode" role="group" aria-label="Hi-Z occlusion mode"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Atmosphere &amp; aerial perspective</h3>
+            <button class="pill-toggle switch" id="air-toggle" type="button" aria-pressed="false">
+              <span class="toggle-state">Off</span><span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </button>
+          </div>
+          <p class="sec-note">Precomputed Rayleigh/Mie sky dome and distance-integrated haze matching distant impostors and splats.</p>
+          <div id="atm-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Photographs &amp; bark detail</h3>
+          </div>
+          <div class="toggle-stack">
+            <button class="pill-toggle wide switch" id="scans-toggle" type="button" aria-pressed="true">
+              <span class="toggle-label">Photographed bark &amp; leaves</span>
+              <span class="toggle-right"><span class="toggle-state">On</span><span class="toggle-track"><span class="toggle-thumb"></span></span></span>
+            </button>
+            <button class="pill-toggle wide switch" id="bark-tile-toggle" type="button" aria-pressed="true">
+              <span class="toggle-label">Break bark tile seams</span>
+              <span class="toggle-right"><span class="toggle-state">On</span><span class="toggle-track"><span class="toggle-thumb"></span></span></span>
+            </button>
+          </div>
+          <div id="scans-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Tier &amp; layer isolation</h3>
+          </div>
+          <div class="chip-row" id="show-chips"></div>
+          <div id="variants-gui" class="gui-slot"></div>
+        </section>
+      </div>
+
+      <div class="body" id="tab-species" hidden>
+        <section class="studio-section species-browser">
+          <div class="filter-row">
+            <input id="species-search" type="search" placeholder="Search species or Latin name…" aria-label="Filter species by name" />
+          </div>
+          <div class="filter-selects">
+            <select id="species-region" aria-label="Filter by region"></select>
+            <select id="species-kind" aria-label="Filter by architecture"></select>
+          </div>
+          <ul id="species"></ul>
+          <div class="browser-actions">
+            <button class="plain" id="fill" type="button" aria-pressed="false" title="Populate the current scene with only the selected species">Fill scene with it</button>
+            <button class="plain" id="reset-species" type="button" title="Restore the selected species to the package defaults">Reset species</button>
+          </div>
+        </section>
+
         <div id="who">
           <span class="swatch" id="who-swatch"></span>
-          <input id="who-name" type="text" maxlength="40" spellcheck="false" aria-label="The species' name" />
+          <div class="who-meta">
+            <input id="who-name" type="text" maxlength="40" spellcheck="false" aria-label="Species name" />
+            <div id="who-latin" class="who-latin"></div>
+            <div id="who-facts" class="who-facts"></div>
+          </div>
         </div>
         <ul id="problems" hidden></ul>
         <div id="species-gui"></div>
       </div>
-      <div class="body" id="tab-scene" hidden>
-        <div id="scene-gui"></div>
+
+      <div class="body" id="tab-style" hidden>
+        <div class="style-top">
+          <span id="style-look-note" class="sec-note"></span>
+          <button class="plain" id="reset-style" type="button">Reset look</button>
+        </div>
+        <div id="style-gui"></div>
       </div>
     </aside>
 
-    <div id="status" role="status">
-      <div id="status-line">Growing the trees…</div>
-      <div class="keys" id="status-keys">Drag to turn · right-drag to move · wheel: nearer and further · [ ]: scenes · H: picture only</div>
+    <div id="hud-stack">
+      <div id="cam-dock" class="paper" role="toolbar" aria-label="Viewing distance and trackpad mode">
+        <div class="seg" id="dist-seg" role="group" aria-label="Viewing distance"></div>
+        <span class="dist-readout" id="dist-readout">25 m · near</span>
+        <button class="plain compact" id="reset-cam" type="button" title="Reset camera to default scene framing (0 or R)">Reset</button>
+        <button class="plain compact" id="input-mode-btn" type="button" title="Switch between MacBook Trackpad (two-finger orbit, pinch zoom) and Mouse wheel zoom">Trackpad</button>
+      </div>
+      <div id="status" role="status">
+        <div id="status-line">Growing trees…</div>
+        <div class="keys" id="status-keys">WASD move · Q/E down/up · Arrows turn · 1–5 distance · Trackpad: 2-finger orbit, pinch zoom, Space+drag pan</div>
+      </div>
     </div>
 
     <dialog id="preset" class="sheet" aria-labelledby="preset-title">
       <h1 id="preset-title">Preset</h1>
-      <p>The species, the style, the detail and the variants as JSON: copy it to keep it, or paste one here and load it.</p>
+      <p>The species, style, rendering detail, atmosphere, impostors, and variants as JSON.</p>
       <textarea id="preset-text" spellcheck="false" aria-label="Preset as JSON"></textarea>
       <div class="row">
         <button class="go" id="preset-load" type="button">Load this</button>
         <button class="plain" id="preset-copy" type="button">Copy</button>
-        <button class="plain" id="preset-reset" type="button">The package's species</button>
+        <button class="plain" id="preset-reset" type="button">Reset all to defaults</button>
         <span class="note" id="preset-note"></span>
         <button class="plain" id="preset-close" type="button">Close</button>
       </div>
     </dialog>
 
     <dialog id="bench" class="sheet" aria-labelledby="bench-title">
-      <h1 id="bench-title">What a frame costs</h1>
-      <p>The graphics card's own time for the trees and the rest of the picture, over fixed views of this scene: its compute passes and its drawing, in milliseconds a frame, with how many trees each tier drew. A frame at 60 a second has 16.7 ms.</p>
+      <h1 id="bench-title">GPU frame breakdown</h1>
+      <p>Graphics-card timestamps across fixed camera views: compute passes and render draws in milliseconds per frame, with drawn counts per tier. A 60 fps frame budget is 16.7 ms.</p>
       <pre id="bench-text">Measuring…</pre>
       <div class="row">
         <button class="plain" id="bench-copy" type="button">Copy</button>

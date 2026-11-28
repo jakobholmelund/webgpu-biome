@@ -2,7 +2,7 @@
 // and a plain lit ground. One place, so a tree in the gallery is lit as it is in the lab.
 
 import * as THREE from "three/webgpu";
-import { dot, float, max, mix, normalize, positionGeometry, positionWorld, pow, smoothstep, uniform, vec3 } from "three/tsl";
+import { dot, float, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, smoothstep, uniform, vec3 } from "three/tsl";
 import { type Trees } from "../src/index";
 
 /** The sky's colour at the horizon, for the scene's background and fog. */
@@ -41,24 +41,53 @@ export function makeSky(): THREE.Mesh {
   return sky;
 }
 
+type Vec3Node = THREE.Node<"vec3">;
+
 /**
- * The ground: flat, mown grass, lit by the same sun and in the same light's colours as the leaves, and in
- * the trees' shade where they cast it (the package's `sunAt`, from its `bakeShade`): so its material is
- * made again for each making of the trees (`materialFor`). The sun and the tints are the host's to set.
+ * The ground: flat or terrain-displaced grass (rock scree on steep slopes), lit by the same sun and in the
+ * same light's colours as the leaves, and in the trees' shade where they cast it (`sunAt`), plus optional
+ * physically based aerial perspective (`air`). `materialFor` remakes the material when trees or air change.
  */
 export function makeGround() {
   const uSun = uniform(new THREE.Vector3(0, 1, 0));
   const uSunTint = uniform(new THREE.Vector3(1.14, 1.04, 0.86));
   const uShadeTint = uniform(new THREE.Vector3(0.6, 0.7, 0.88));
-  const materialFor = (t: Trees | null) => {
-    const mat = new THREE.MeshBasicNodeMaterial();
-    const lit = max(dot(vec3(0, 1, 0), uSun), float(0));
+  const materialFor = (t: Trees | null, air?: (colour: Vec3Node, at: Vec3Node) => Vec3Node) => {
+    const mat = new THREE.MeshBasicNodeMaterial({ fog: !air });
+    const n = normalize(normalWorld);
+    const lit = max(dot(n, uSun), float(0));
     const sunLeft = t ? t.sunAt(positionWorld.xz) : float(1);
-    mat.colorNode = vec3(0.16, 0.25, 0.09).mul(mix(uShadeTint, uSunTint, lit.mul(sunLeft)));
+    const steep = float(1).sub(smoothstep(float(0.76), float(0.9), n.y));
+    const albedo = mix(vec3(0.16, 0.25, 0.09), vec3(0.27, 0.25, 0.22), steep);
+    const shaded = albedo.mul(mix(uShadeTint, uSunTint, lit.mul(sunLeft)));
+    mat.colorNode = air ? air(shaded, positionWorld) : shaded;
     return mat;
   };
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000).rotateX(-Math.PI / 2), materialFor(null));
-  return { mesh, uSun, uSunTint, uShadeTint, materialFor };
+  const flatGeom = new THREE.PlaneGeometry(8000, 8000).rotateX(-Math.PI / 2);
+  let customGeom: THREE.BufferGeometry | null = null;
+  const mesh = new THREE.Mesh(flatGeom, materialFor(null));
+  const setTerrain = (heightAt: ((x: number, z: number) => number) | null, side = 1600) => {
+    if (!heightAt) {
+      if (mesh.geometry !== flatGeom) {
+        mesh.geometry = flatGeom;
+        customGeom?.dispose();
+        customGeom = null;
+      }
+      return;
+    }
+    const geom = new THREE.PlaneGeometry(side + 400, side + 400, 192, 192).rotateX(-Math.PI / 2);
+    const pos = geom.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, heightAt(pos.getX(i), pos.getZ(i)));
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    geom.computeBoundingSphere();
+    mesh.geometry = geom;
+    customGeom?.dispose();
+    customGeom = geom;
+  };
+  return { mesh, uSun, uSunTint, uShadeTint, materialFor, setTerrain };
 }
 
 /**

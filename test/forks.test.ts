@@ -140,6 +140,12 @@ for (const name of ["Oak", "Coast live oak", "Silver birch", "Black alder", "Cal
       });
     }
 
+    if (!form.clump && form.fork >= 0.5) {
+      test(`${label}: an open-grown fork above mid-bole splits cleanly above breast height`, () => {
+        assert.ok(forkHeight(sp, size, form) >= bh + 0.25, `fork at ${forkHeight(sp, size, form).toFixed(2)} m vs bh ${bh.toFixed(2)} m`);
+      });
+    }
+
     test(`${label}: its stems share one crown, each its own part of it, not a blob of overlapping crowns`, () => {
       const k = tree.skeleton;
       const c = tree.clumps;

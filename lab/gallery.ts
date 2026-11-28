@@ -26,11 +26,13 @@
 //                             (lab/references) over ours from the same four views, framed as they are
 //                             (tee25, fairway60, up, foot), in their light: 8:00 with the sun on the left
 //   ?sun=left                 the sun mirrored to the eye's left (the reference pictures' light)
+//   ?bare=1                   leafless winter wood only (filtered to deciduous species, paired with -bare references)
+//   ?ages=1                   sapling-to-mature 16:9 lineup for each species (paired with -ages / -ages-bare references)
 //   ?fitted=1                 each species at the sizes the game's courses give it (courseSizes.ts: p10, p50
 //                             and p90 of a course's first hole, or a young, typical and old tree), under its
 //                             specimen and its reference pictures, from the tee (25 m) and 60 m, in their light
 //
-// For scripts: `await __gallery.render({ look, views, species, refs })` gives every cell as a PNG data URL;
+// For scripts: `await __gallery.render({ look, views, species, refs, bare, ages })` gives every cell as a PNG data URL;
 // `await __gallery.sheet({...})` the contact sheet; `await __gallery.saveCells({...}, prefix)` writes each cell to
 // the GALLERY_OUT folder; `await __gallery.save({...})` writes the sheet to the
 // folder the dev server was started with (GALLERY_OUT=<folder> pnpm dev).
@@ -38,13 +40,13 @@
 import * as THREE from "three/webgpu";
 import { ALL_SPECIES, type Architecture, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, REGION_ROWS, type Region, TREE_LOOKS, type TreeInstance, type TreeLook, type TreeSpecies, type TreeStyle, type Trees, cloneSpecies, createTrees } from "../src/index";
 import referenceText from "./REFERENCE.md?raw";
-import { type RefSet, readManifest, setsFor, speciesWithReferences } from "./referenceRow";
+import { type RefMode, type RefSet, isDeciduous, readManifest, setsFor, speciesWithReferences } from "./referenceRow";
 import { type Reference, readReferences } from "./references";
 import manifestText from "./references/manifest.json?raw";
 import { SKY, makeGround, makeSky, sunAt, sunFromLeft, tintsFor } from "./stage";
-import { ALL_VIEWS, GROUP, REFERENCE_SCREEN, REF_VIEWS, REF_VIEW_NAMES, type Screen, type Shot, type Standing, VIEWS, VIEW_NAMES, type ViewName, aspectOf, detailScale, groupSpacing, shotFor } from "./views";
+import { AGES_VIEW, ALL_VIEWS, GROUP, REFERENCE_SCREEN, REF_VIEWS, REF_VIEW_NAMES, type Screen, type Shot, type Standing, VIEWS, VIEW_NAMES, type ViewName, aspectOf, detailScale, groupSpacing, shotFor } from "./views";
 import { type FitSize, fitSizesFor, surveyTrunk } from "./courseSizes";
-import { measured } from "./world";
+import { agesRow, measured } from "./world";
 
 declare const __COMMIT__: string;
 
@@ -86,6 +88,10 @@ interface Settings {
   style?: Partial<TreeStyle>;
   /** The reference row: each species' reference pictures over ours, from the reference views. */
   refs: boolean;
+  /** Leafless winter wood only (deciduous species, paired with `-bare` references). */
+  bare: boolean;
+  /** Four life stages from sapling to mature side by side in one 16:9 lineup (`-ages` / `-ages-bare`). */
+  ages: boolean;
   /** The sun mirrored to the eye's left. */
   sunLeft: boolean;
   /** Each species at its course sizes too (courseSizes.ts), under its specimen: the reference row's light and views. */
@@ -124,6 +130,8 @@ interface RenderAsk {
   style?: Partial<TreeStyle>;
   /** The reference row (its views, its light, unless asked otherwise). */
   refs?: boolean;
+  bare?: boolean;
+  ages?: boolean;
   sunLeft?: boolean;
   /** Each species at its course sizes too (`?fitted=1`): the reference row with it. */
   fitted?: boolean;
@@ -133,7 +141,6 @@ const query = new URLSearchParams(location.search);
 const species: TreeSpecies[] = ALL_SPECIES.map((s) => cloneSpecies(s));
 const references = new Map<string, Reference>(readReferences(referenceText).map((r) => [r.name, r]));
 const refManifest = readManifest(manifestText);
-const refSpecies = speciesWithReferences(refManifest);
 /** The reference pictures' addresses, by file name (Vite hands out each one's). */
 const refUrls = new Map(Object.entries(import.meta.glob("./references/*.avif", { eager: true, query: "?url", import: "default" }) as Record<string, string>).map(([k, v]) => [k.replace(/^.*\//, ""), v]));
 const cellW = Math.max(120, Math.min(1200, Number(query.get("cell")) || 400));
@@ -189,9 +196,11 @@ function rowOf(v: number | string): number {
 
 function settingsFromQuery(): Settings {
   const look = query.get("look");
-  const fitted = query.get("fitted") === "1";
+  const bare = query.get("bare") === "1";
+  const ages = query.get("ages") === "1";
+  const fitted = !ages && query.get("fitted") === "1";
   const refs = fitted || query.get("refs") === "1";
-  const views = (query.get("views") ?? "").split(",").filter((v): v is ViewName => (viewsFor({ refs, fitted }) as string[]).includes(v));
+  const views = (query.get("views") ?? "").split(",").filter((v): v is ViewName => (viewsFor({ refs, fitted, ages }) as string[]).includes(v));
   const only = (query.get("species") ?? "").split(",").filter(Boolean).map(rowOf).filter((r) => r >= 0);
   const region = query.get("region") as Region | null;
   const kind = query.get("kind") as Architecture | null;
@@ -204,11 +213,13 @@ function settingsFromQuery(): Settings {
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
     kind: kind && KINDS.includes(kind) ? kind : "all",
-    views: views.length > 0 ? views : fitted ? [...FITTED_VIEWS] : refs ? [...REF_VIEW_NAMES] : [...VIEW_NAMES],
+    views: views.length > 0 ? views : [...defaultViews({ refs, fitted, bare, ages })],
     hour: query.has("hour") && Number.isFinite(hour) ? hour : refs ? REF_HOUR : 9,
     wind: query.has("wind") && Number.isFinite(wind) ? wind : 4,
     day: query.has("day") && Number.isFinite(day) ? day : null,
     refs,
+    bare,
+    ages,
     sunLeft: query.has("sun") ? query.get("sun") === "left" : refs,
     fitted,
   };
@@ -219,8 +230,13 @@ function settingsFromQuery(): Settings {
  * gallery's own tee (two and a half crown widths off), close enough to judge a small tree's form.
  */
 const FITTED_VIEWS: readonly ViewName[] = ["tee25", "fairway60", "tee"];
-/** The views a setting may draw: the reference row's, or the gallery's; the fitted mode's either. */
-const viewsFor = (s: { refs: boolean; fitted: boolean }): readonly ViewName[] => (s.fitted ? [...REF_VIEW_NAMES, ...VIEW_NAMES] : s.refs ? REF_VIEW_NAMES : VIEW_NAMES);
+/** Winter bare reference views: 25 m, 60 m, and straight up into the dormant crown (`foot` bark is unchanged). */
+const BARE_REF_VIEWS: readonly ViewName[] = ["tee25", "fairway60", "up"];
+const defaultViews = (s: { refs: boolean; fitted: boolean; bare: boolean; ages: boolean }): readonly ViewName[] =>
+  s.ages ? [AGES_VIEW.name] : s.fitted ? FITTED_VIEWS : s.refs && s.bare ? BARE_REF_VIEWS : s.refs ? REF_VIEW_NAMES : VIEW_NAMES;
+/** The views a setting may draw. */
+const viewsFor = (s: { refs: boolean; fitted: boolean; ages?: boolean }): readonly ViewName[] =>
+  s.fitted ? [...REF_VIEW_NAMES, ...VIEW_NAMES, AGES_VIEW.name] : s.refs ? [...REF_VIEW_NAMES, AGES_VIEW.name] : [...VIEW_NAMES, AGES_VIEW.name];
 
 /** A row of cells: a species in a look, at its specimen's size or at a course's (`fit`). */
 interface Row {
@@ -229,10 +245,24 @@ interface Row {
   fit?: FitSize;
 }
 
+const refModeOf = (s: { bare: boolean; ages: boolean }): RefMode => (s.ages ? (s.bare ? "ages-bare" : "ages") : s.bare ? "bare" : "leaf");
+
 /** The rows a setting draws: species in a look, or the looks of one species; in the fitted mode, each at its course sizes too. */
 function rowsOf(s: Settings): Row[] {
   if (s.look === "all") return TREE_LOOKS.map((look) => ({ row: s.one, look }));
-  const rows = s.only ?? species.map((_, i) => i).filter((i) => (s.region === "all" || (species[i].regions ?? []).includes(s.region as Region)) && (s.kind === "all" || species[i].architecture === s.kind) && (s.fitted || !s.refs || refSpecies.has(species[i].name)));
+  const modeRefs = s.refs && !s.fitted ? speciesWithReferences(refManifest, refModeOf(s)) : null;
+  const filterByRefs = modeRefs !== null && modeRefs.size > 0;
+  const rows =
+    s.only ??
+    species
+      .map((_, i) => i)
+      .filter(
+        (i) =>
+          (s.region === "all" || (species[i].regions ?? []).includes(s.region as Region)) &&
+          (s.kind === "all" || species[i].architecture === s.kind) &&
+          (!s.bare || isDeciduous(species[i])) &&
+          (!filterByRefs || modeRefs.has(species[i].name)),
+      );
   return rows.flatMap((row) => [{ row, look: s.look as TreeLook }, ...(s.fitted ? fitSizesFor(species[row]).map((fit) => ({ row, look: s.look as TreeLook, fit })) : [])]);
 }
 
@@ -240,6 +270,8 @@ function rowsOf(s: Settings): Row[] {
 function setName(s: Settings, commit: string): string {
   const parts = ["trees", commit, s.look === "all" ? `${slug(species[s.one].name)}-all-looks` : s.look, `h${s.hour}${s.sunLeft ? "left" : ""}`, `w${s.wind}`];
   if (s.refs) parts.splice(2, 0, s.fitted ? "fitted" : "refs");
+  if (s.bare) parts.splice(2, 0, "bare");
+  if (s.ages) parts.splice(2, 0, "ages");
   if (s.look !== "all") {
     if (s.only && s.only.length < species.length) parts.push(s.only.length <= 4 ? s.only.map((r) => slug(species[r].name)).join("+") : `${s.only.length}-species`);
     else {
@@ -247,7 +279,7 @@ function setName(s: Settings, commit: string): string {
       if (s.kind !== "all") parts.push(s.kind);
     }
   }
-  if (s.views.join() !== (s.fitted ? FITTED_VIEWS : s.refs ? REF_VIEW_NAMES : VIEW_NAMES).join()) parts.push(s.views.join("+"));
+  if (s.views.join() !== defaultViews(s).join()) parts.push(s.views.join("+"));
   if (cellW !== 400) parts.push(`c${cellW}`);
   if (screen.lines !== REFERENCE_SCREEN.lines) parts.push(`s${screen.lines}`);
   return parts.join("-") + ".png";
@@ -302,14 +334,15 @@ async function start() {
     shadeHour: number;
     shadeSide: number;
   }
-  const standOf = (row: number, look: TreeLook, group: boolean, over?: Partial<TreeStyle>, fit?: FitSize): Stand => {
+  const standOf = (row: number, look: TreeLook, kind: "one" | "group" | "ages", over?: Partial<TreeStyle>, fit?: FitSize): Stand => {
     const sp = species[row];
     const step = groupSpacing(sp.crownRadius);
     // (At a course's size, its trunk as its species' for its height, as the game's survey leaves it; a palm's
     // the survey's own, 3 % of its height.)
     const one: TreeInstance = fit ? { x: 0, y: 0, z: 0, species: row, height: fit.height, crownRadius: fit.crownRadius, crownBase: fit.crownBase, ...(sp.architecture === "palm" ? { trunkRadius: surveyTrunk(fit.height) } : {}), ...(fit.stand ? { stand: fit.stand } : {}) } : { x: 0, y: 0, z: 0, species: row };
-    const list: TreeInstance[] = group ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : [one];
-    const trees = createTrees({ trees: list, species, look, variants: { ...DEFAULT_VARIANT_OPTIONS, seed: seedFor(row) } });
+    const list: TreeInstance[] = kind === "group" ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : kind === "ages" ? agesRow(sp, row) : [one];
+    const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: seedFor(row) };
+    const trees = createTrees({ trees: list, species, look, variants });
     Object.assign(trees.style, LOOK_STYLES[look], over);
     const standing = trees.plan.placements.map((p) => ({ x: p.x, z: p.z, ...p.size }));
     // (Where the trunk first forks: the lowest limb of a fair size leaving the stem, in the tree as grown, at
@@ -326,7 +359,9 @@ async function start() {
     }
     if (sp.stems > 1) fork = 0;
     const forkY = (Number.isFinite(fork) ? fork : g.size.crownBase) * (p0.size.height / g.size.height);
-    return { trees, groundMat: ground.materialFor(trees), standing, forkY, shadeHour: NaN, shadeSide: group ? 420 : 320 };
+    const maxExtent = Math.max(0, ...standing.map((p) => Math.abs(p.x) + p.crownRadius));
+    const shadeSide = kind === "ages" ? Math.max(140, Math.ceil((maxExtent * 2 + 40) / 10) * 10) : kind === "group" ? 420 : 320;
+    return { trees, groundMat: ground.materialFor(trees), standing, forkY, shadeHour: NaN, shadeSide };
   };
   const dropStand = (s: Stand) => {
     scene.remove(s.trees.object);
@@ -342,7 +377,7 @@ async function start() {
     // (A reference view, through a phone's wide lens, drawn at the screen's own pixels for its field and shrunk
     // into the cell, as a screenshot of the game would be: drawn at the cell's few pixels, a pine's needles
     // were mipped down into a broad leaf's blot a player never sees. The tiers as on the screen.)
-    const ss = isRef(view) ? Math.min(4, Math.max(1, (screen.lines * Math.tan((shot.fov * Math.PI) / 360)) / Math.tan((screen.fov * Math.PI) / 360) / h)) : 1;
+    const ss = isRef(view) || view === AGES_VIEW.name ? Math.min(4, Math.max(1, (screen.lines * Math.tan((shot.fov * Math.PI) / 360)) / Math.tan((screen.fov * Math.PI) / 360) / h)) : 1;
     const rw = Math.round(w * ss);
     const rh = Math.round(h * ss);
     renderer.setSize(rw, rh, false);
@@ -367,16 +402,22 @@ async function start() {
     const heading = THREE.MathUtils.degToRad(WIND_HEADING);
     t.environment.wind.set(Math.cos(heading), Math.sin(heading), s.wind);
     t.environment.day = s.day;
-    const shadeKey = s.sunLeft ? -s.hour : s.hour;
+    t.show.wood = true;
+    t.show.leaves = !s.bare;
+    const shadeKey = (s.sunLeft ? -s.hour : s.hour) + (s.bare ? 1000 : 0);
     if (stand.shadeHour !== shadeKey) {
       const side = stand.shadeSide;
+      const prevDensity = t.style.density;
+      if (s.bare) t.style.density = prevDensity * 0.18;
       t.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: 0.4 });
+      t.style.density = prevDensity;
       stand.shadeHour = shadeKey;
     }
     // (The tiers by the tree's size on the screen the cell is a piece of, not on the cell.)
     const k = detailScale(rh, shot.fov, screen);
-    t.detail.nearPx = DEFAULT_DETAIL.nearPx * k;
-    t.detail.farPx = DEFAULT_DETAIL.farPx * k;
+    t.detail.nearPx = s.bare ? 1 : DEFAULT_DETAIL.nearPx * k;
+    t.detail.farPx = s.bare ? 0.5 : DEFAULT_DETAIL.farPx * k;
+    t.detail.impostorPx = s.bare ? 0.2 : DEFAULT_DETAIL.impostorPx * k;
     // (Twice: whatever the first frame of new trees has still to set up, the second has.)
     for (let i = 0; i < 2; i++) {
       t.update(renderer, camera, TIME_S);
@@ -392,7 +433,7 @@ async function start() {
     return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${look}|${view}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${look}|${view}|${s.bare ? "B" : "L"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -417,12 +458,18 @@ async function start() {
         const wanted = s.views.filter((v) => !cells.has(cellKey(row, look, v, s, fit)));
         let one: Stand | null = null;
         let group: Stand | null = null;
+        let agesStand: Stand | null = null;
         try {
           for (const view of s.views) {
             if (!stillWanted()) return out;
             let c = cells.get(cellKey(row, look, view, s, fit));
             if (!c && wanted.includes(view)) {
-              const stand = view === "far" ? (group ??= standOf(row, look, true, s.style)) : (one ??= standOf(row, look, false, s.style, fit));
+              const stand =
+                view === "far"
+                  ? (group ??= standOf(row, look, "group", s.style))
+                  : view === AGES_VIEW.name
+                    ? (agesStand ??= standOf(row, look, "ages", s.style))
+                    : (one ??= standOf(row, look, "one", s.style, fit));
               c = await drawCell(stand, row, look, view, s, fit);
               cells.set(c.key, c);
               // (A moment for the page between cells: a pane out of view draws no frames, so not a frame.)
@@ -434,6 +481,7 @@ async function start() {
         } finally {
           if (one) dropStand(one);
           if (group) dropStand(group);
+          if (agesStand) dropStand(agesStand);
         }
       }
       return out;
@@ -467,9 +515,9 @@ async function start() {
     return p;
   };
   /** A species' reference sets, when the setting shows the reference row. */
-  const refSetsOf = (s: Settings, row: number): RefSet[] => (s.refs && s.look !== "all" ? setsFor(refManifest, species[row].name) : []);
+  const refSetsOf = (s: Settings, row: number): RefSet[] => (s.refs && s.look !== "all" ? setsFor(refManifest, species[row].name, refModeOf(s)) : []);
   /** The reference picture a reference view's cell sits under. */
-  const refPicture = (set: RefSet, view: ViewName) => set.pictures.get(REF_VIEWS.find((v) => v.name === view)?.ref ?? "");
+  const refPicture = (set: RefSet, view: ViewName) => set.pictures.get(view === AGES_VIEW.name ? AGES_VIEW.ref : (REF_VIEWS.find((v) => v.name === view)?.ref ?? ""));
 
   const makeSheet = async (s: Settings, list: Cell[], commit: string): Promise<Blob> => {
     const rows = rowsOf(s);
@@ -491,7 +539,8 @@ async function start() {
     ctx.textBaseline = "top";
     ctx.fillStyle = ink;
     ctx.font = `600 22px ${serif}`;
-    const title = s.look === "all" ? `${species[s.one].name}, every look` : `${LOOK_LABELS[s.look]} look${s.fitted ? ", at the courses' sizes, under the specimen and its reference pictures (AI-generated)" : s.refs ? ", under its reference pictures (AI-generated)" : ""}`;
+    const tags = [s.ages ? "sapling to mature" : "", s.bare ? "winter, bare wood" : "", s.fitted ? "at the courses' sizes, under the specimen and its reference pictures (AI-generated)" : s.refs ? "under its reference pictures (AI-generated)" : ""].filter(Boolean);
+    const title = s.look === "all" ? `${species[s.one].name}, every look` : `${LOOK_LABELS[s.look]} look${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`;
     ctx.fillText(`webgpu-trees ${commit} · ${title}`, SHEET.pad, SHEET.pad);
     ctx.fillStyle = soft;
     ctx.font = `13px ${sans}`;
@@ -594,7 +643,9 @@ async function start() {
     if (settings.only) q.set("species", settings.only.join(","));
     if (settings.region !== "all") q.set("region", settings.region);
     if (settings.kind !== "all") q.set("kind", settings.kind);
-    if (settings.views.join() !== (settings.fitted ? FITTED_VIEWS : settings.refs ? REF_VIEW_NAMES : VIEW_NAMES).join()) q.set("views", settings.views.join(","));
+    if (settings.views.join() !== defaultViews(settings).join()) q.set("views", settings.views.join(","));
+    if (settings.bare) q.set("bare", "1");
+    if (settings.ages) q.set("ages", "1");
     if (settings.fitted) q.set("fitted", "1");
     else if (settings.refs) q.set("refs", "1");
     if (settings.hour !== (settings.refs ? REF_HOUR : 9)) q.set("hour", String(settings.hour));
@@ -629,9 +680,13 @@ async function start() {
   const refreshHour = segment(el("hour"), HOURS, () => settings.hour, (h) => ((settings.hour = h), changed()));
   // (The reference row: its views and its light, the sun on the left at 8:00; off, the gallery's own.)
   const refsButton = el("refs");
+  const bareButton = el("bare");
+  const agesButton = el("ages");
   const sunButton = el("sunleft");
   const refreshToggles = () => {
     refsButton.setAttribute("aria-pressed", String(settings.refs && !settings.fitted));
+    bareButton.setAttribute("aria-pressed", String(settings.bare));
+    agesButton.setAttribute("aria-pressed", String(settings.ages));
     el("fitted").setAttribute("aria-pressed", String(settings.fitted));
     sunButton.setAttribute("aria-pressed", String(settings.sunLeft));
     refreshHour();
@@ -639,11 +694,24 @@ async function start() {
   refsButton.addEventListener("click", () => {
     settings.refs = !settings.refs;
     settings.fitted = false;
-    settings.views = settings.refs ? [...REF_VIEW_NAMES] : [...VIEW_NAMES];
+    settings.views = [...defaultViews(settings)];
     settings.hour = settings.refs ? REF_HOUR : 9;
     settings.sunLeft = settings.refs;
     settings.only = null;
     if (settings.refs && settings.look === "all") settings.look = "real";
+    refreshToggles();
+    changed();
+  });
+  bareButton.addEventListener("click", () => {
+    settings.bare = !settings.bare;
+    if (!settings.ages && !settings.fitted) settings.views = [...defaultViews(settings)];
+    refreshToggles();
+    changed();
+  });
+  agesButton.addEventListener("click", () => {
+    settings.ages = !settings.ages;
+    if (settings.ages) settings.fitted = false;
+    settings.views = [...defaultViews(settings)];
     refreshToggles();
     changed();
   });
@@ -652,7 +720,8 @@ async function start() {
   fittedButton.addEventListener("click", () => {
     settings.fitted = !settings.fitted;
     settings.refs = settings.fitted;
-    settings.views = settings.fitted ? [...FITTED_VIEWS] : [...VIEW_NAMES];
+    if (settings.fitted) settings.ages = false;
+    settings.views = [...defaultViews(settings)];
     settings.hour = settings.refs ? REF_HOUR : 9;
     settings.sunLeft = settings.refs;
     if (settings.fitted && settings.look === "all") settings.look = "real";
@@ -965,20 +1034,27 @@ async function start() {
   const askToSettings = (ask: RenderAsk = {}): Settings => {
     const s: Settings = { ...settings, views: [...settings.views] };
     if (ask.look) s.look = ask.look;
+    if (ask.bare !== undefined) s.bare = ask.bare;
+    if (ask.ages !== undefined) {
+      s.ages = ask.ages;
+      if (s.ages) s.fitted = false;
+    }
     if (ask.refs !== undefined && ask.refs !== s.refs) {
       // (Into the reference row or out of it: its views and its light, unless asked for others.)
       s.refs = ask.refs;
-      s.views = ask.refs ? [...REF_VIEW_NAMES] : [...VIEW_NAMES];
       s.hour = ask.refs ? REF_HOUR : 9;
       s.sunLeft = ask.refs;
     }
     if (ask.fitted !== undefined && ask.fitted !== s.fitted) {
       // (Into the fitted mode or out of it: the reference row's light, and its two views.)
       s.fitted = ask.fitted;
+      if (s.fitted) s.ages = false;
       s.refs = ask.fitted || (ask.refs ?? false);
-      s.views = ask.fitted ? [...FITTED_VIEWS] : s.refs ? [...REF_VIEW_NAMES] : [...VIEW_NAMES];
       s.hour = s.refs ? REF_HOUR : 9;
       s.sunLeft = s.refs;
+    }
+    if (ask.refs !== undefined || ask.fitted !== undefined || ask.bare !== undefined || ask.ages !== undefined) {
+      s.views = [...defaultViews(s)];
     }
     if (ask.views) s.views = ask.views.filter((v) => viewsFor(s).includes(v));
     if (ask.sunLeft !== undefined) s.sunLeft = ask.sunLeft;

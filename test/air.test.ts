@@ -31,6 +31,8 @@ for (const look of TREE_LOOKS) {
     assert.ok(found.some(([n]) => n.startsWith("trees-dabs")), "the leaves are there");
     assert.ok(found.some(([n]) => n.startsWith("trees-wood")), "the wood is there");
     assert.ok(found.some(([n]) => n.startsWith("trees-fronds")), "the palms' fronds are there");
+    assert.ok(found.some(([n]) => n === "trees-impostors"), "the distant impostors are there");
+    assert.ok(found.some(([n]) => n === "trees-splats"), "the distant splats are there");
     for (const [name, fog] of found) assert.equal(fog, false, `${name} keeps to the host's air`);
   });
 

@@ -179,9 +179,9 @@ export interface View {
 }
 
 /** The engine's detail (engine.ts `DEFAULT_DETAIL`). */
-export const DETAIL = { nearPx: 260, farPx: 70, band: 0.2, range: 3000 };
+export const DETAIL = { nearPx: 260, farPx: 70, impostorPx: 32, band: 0.2, range: 3000, farMode: "hybrid" as const };
 
-/** A view's cost, by tier (0 near, 1 mid, 2 far). */
+/** A view's cost, by tier (0 near, 1 mid, 2 far dabs, 3 impostor/splat). */
 export interface ViewCost {
   /** Trees each tier draws (a tree being handed over counts in both). */
   trees: number[];
@@ -196,7 +196,7 @@ export interface ViewCost {
   frondPx: number[];
 }
 
-const emptyCost = (): ViewCost => ({ trees: [0, 0, 0], cards: [0, 0, 0], cardVerts: [0, 0, 0], woodVerts: [0, 0, 0], frondVerts: [0, 0, 0], cardPx: [0, 0, 0], woodPx: [0, 0, 0], frondPx: [0, 0, 0] });
+const emptyCost = (): ViewCost => ({ trees: [0, 0, 0, 0], cards: [0, 0, 0, 0], cardVerts: [0, 0, 0, 0], woodVerts: [0, 0, 0, 0], frondVerts: [0, 0, 0, 0], cardPx: [0, 0, 0, 0], woodPx: [0, 0, 0, 0], frondPx: [0, 0, 0, 0] });
 
 /**
  * A rough guess at what a view cost takes of the graphics card (ms), from what was measured on this Mac: a
@@ -208,17 +208,27 @@ const emptyCost = (): ViewCost => ({ trees: [0, 0, 0], cards: [0, 0, 0], cardVer
  */
 export const MS = { vertex: 0.45e-6, cardPx: 0.014e-6, woodPx: 0.028e-6 };
 export const msOf = (c: ViewCost, t?: number, only?: "wood") =>
-  (t === undefined ? [0, 1, 2] : [t]).reduce((a, k) => a + (only ? 0 : MS.vertex * (c.cardVerts[k] + c.frondVerts[k]) + MS.cardPx * (c.cardPx[k] + c.frondPx[k])) + MS.vertex * c.woodVerts[k] + MS.woodPx * c.woodPx[k], 0);
+  (t === undefined ? [0, 1, 2, 3] : [t]).reduce((a, k) => a + (only ? 0 : MS.vertex * ((c.cardVerts[k] ?? 0) + (c.frondVerts[k] ?? 0)) + MS.cardPx * ((c.cardPx[k] ?? 0) + (c.frondPx[k] ?? 0))) + MS.vertex * (c.woodVerts[k] ?? 0) + MS.woodPx * (c.woodPx[k] ?? 0), 0);
 
 /** A view cost's vertices, and its pixels, of a tier (or all of them). */
-export const vertsOf = (c: ViewCost, t?: number) => (t === undefined ? [0, 1, 2] : [t]).reduce((a, k) => a + c.cardVerts[k] + c.woodVerts[k] + c.frondVerts[k], 0);
-export const pxOf = (c: ViewCost, t?: number) => (t === undefined ? [0, 1, 2] : [t]).reduce((a, k) => a + c.cardPx[k] + c.woodPx[k] + c.frondPx[k], 0);
+export const vertsOf = (c: ViewCost, t?: number) => (t === undefined ? [0, 1, 2, 3] : [t]).reduce((a, k) => a + (c.cardVerts[k] ?? 0) + (c.woodVerts[k] ?? 0) + (c.frondVerts[k] ?? 0), 0);
+export const pxOf = (c: ViewCost, t?: number) => (t === undefined ? [0, 1, 2, 3] : [t]).reduce((a, k) => a + (c.cardPx[k] ?? 0) + (c.woodPx[k] ?? 0) + (c.frondPx[k] ?? 0), 0);
 
 /**
  * A view's trees through the engine's cull and tiers, each tier's pieces counted for every tree it draws.
  * `keep` picks the trees to count (all, by default: a nearer subset, say).
  */
-export function viewCost(plan: Plan, costs: readonly TierCost[][], grown: readonly GrownTree[], species: readonly TreeSpecies[], view: View, keep: (i: number) => boolean = () => true, bands?: readonly number[]): ViewCost {
+export function viewCost(
+  plan: Plan,
+  costs: readonly TierCost[][],
+  grown: readonly GrownTree[],
+  species: readonly TreeSpecies[],
+  view: View,
+  keep: (i: number) => boolean = () => true,
+  bands?: readonly number[],
+  farMode: "dabs" | "impostor" | "hybrid" | "splat" = DETAIL.farMode,
+  impostorPx = DETAIL.impostorPx,
+): ViewCost {
   const out = emptyCost();
   const pxPerM = pxPerMOf(view);
   const fw = forwardOf(view);
@@ -235,7 +245,7 @@ export function viewCost(plan: Plan, costs: readonly TierCost[][], grown: readon
     const k = pxPerM / Math.max(zc, 1e-3);
     return [W / 2 + dot(d, right) * k, H / 2 - dot(d, up) * k, zc];
   };
-  for (const { i, dist, shares } of seenTrees(plan, species, view, keep)) {
+  for (const { i, dist, shares } of seenTrees(plan, species, view, keep, farMode, impostorPx)) {
     const p = plan.placements[i];
     const s = p.size;
     const v = p.variant;
@@ -255,6 +265,13 @@ export function viewCost(plan: Plan, costs: readonly TierCost[][], grown: readon
     const onScreen = (pxPerM / Math.max(dist, 0.1)) ** 2;
     shares.forEach((share, t) => {
       if (share < 0) return;
+      if (t === 3) {
+        out.trees[3]++;
+        out.cards[3] += 1;
+        out.cardVerts[3] += 4;
+        out.cardPx[3] += share * clipped(cx, cy, rs);
+        return;
+      }
       const k = costs[v][t];
       out.trees[t]++;
       out.cards[t] += k.cards;
@@ -300,7 +317,14 @@ export interface SeenTree {
 }
 
 /** The trees in view, through the engine's cull and tiers (engine.ts `cull`, `tierSize`, `tierShares`). */
-export function seenTrees(plan: Plan, species: readonly TreeSpecies[], view: View, keep: (i: number) => boolean = () => true): SeenTree[] {
+export function seenTrees(
+  plan: Plan,
+  species: readonly TreeSpecies[],
+  view: View,
+  keep: (i: number) => boolean = () => true,
+  farMode: "dabs" | "impostor" | "hybrid" | "splat" = DETAIL.farMode,
+  impostorPx = DETAIL.impostorPx,
+): SeenTree[] {
   const out: SeenTree[] = [];
   const pxPerM = pxPerMOf(view);
   const fw = forwardOf(view);
@@ -308,6 +332,7 @@ export function seenTrees(plan: Plan, species: readonly TreeSpecies[], view: Vie
   const tanH = tanV * (view.width / view.height);
   const right = norm([-fw[2], 0, fw[0]]);
   const up = cross(right, fw);
+  const effImpPx = farMode === "hybrid" ? Math.min(impostorPx, DETAIL.farPx * 0.8) : DETAIL.farPx;
   plan.placements.forEach((p, i) => {
     if (!keep(i)) return;
     const s = p.size;
@@ -330,8 +355,19 @@ export function seenTrees(plan: Plan, species: readonly TreeSpecies[], view: Vie
     const px = (size * pxPerM) / Math.max(dist, 0.1);
     const near = clamp01((px - DETAIL.nearPx * (1 - DETAIL.band)) / (DETAIL.nearPx * DETAIL.band * 2));
     const far = clamp01((px - DETAIL.farPx * (1 - DETAIL.band)) / (DETAIL.farPx * DETAIL.band * 2));
-    // (Which tiers draw it, and the share of its pixels each: near below `near` of the pattern, mid to `far`, far the rest.)
-    out.push({ i, dist, shares: [near > 0 ? near : -1, near < 1 && far > 0 ? far - near : -1, far < 1 ? 1 - far : -1] });
+    const imp = clamp01((px - effImpPx * (1 - DETAIL.band)) / (effImpPx * DETAIL.band * 2));
+    const impEff = farMode === "dabs" ? 1 : farMode === "hybrid" ? imp : far;
+    // (Which tiers draw it, and the share of its pixels each: near below `near`, mid to `far`, far dabs to `impEff`, impostor the rest.)
+    out.push({
+      i,
+      dist,
+      shares: [
+        near > 0 ? near : -1,
+        near < 1 && far > 0 ? far - near : -1,
+        far < impEff ? impEff - far : -1,
+        impEff < 1 ? 1 - impEff : -1,
+      ],
+    });
   });
   return out;
 }
@@ -370,6 +406,6 @@ function norm(a: number[]): number[] {
 /** Two view costs added. */
 export function addCost(a: ViewCost, b: ViewCost): ViewCost {
   const o = emptyCost();
-  for (const k of Object.keys(o) as (keyof ViewCost)[]) for (let t = 0; t < TIERS; t++) o[k][t] = a[k][t] + b[k][t];
+  for (const k of Object.keys(o) as (keyof ViewCost)[]) for (let t = 0; t < o[k].length; t++) o[k][t] = (a[k][t] ?? 0) + (b[k][t] ?? 0);
   return o;
 }

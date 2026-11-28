@@ -17,8 +17,9 @@
 //   tufts at the ends of long bare limbs an old tree's; Aleppo pine "flattening and opening up with age"); a
 //   young tree keeps its leader (eucalyptus and birch "excurrent while young", Scots pine excurrent young,
 //   decurrent old), its trunk not yet forked into its old limbs, its underside not yet lifted bare; a
-//   blue gum's hanging bunches are its open adult crown's. (A weeping tree weeps young: a weeping willow is a
-//   cultivar that hangs from its first years, so its whips are kept.)
+//   blue gum's hanging bunches are its open adult crown's. (A weeping cultivar with `weep >= 0.7`, such as
+//   weeping willow, hangs from its first years so its whips are kept, whereas a silver birch's pendulous
+//   outer tresses come with age.)
 // - How narrow it is for its depth beside its specimen: a flat top or an umbrella is a wide crown's (a crown as
 //   deep as it is wide is a dome, not a slab), so a flat-topped species' top rounds as its crown narrows, all
 //   the way to a dome at half its specimen's width for its depth.
@@ -90,8 +91,89 @@ export function habitAt(sp: TreeSpecies, size: TreeSize): TreeSpecies {
     if (sp.fork !== undefined || sp.forkShare !== undefined) out.forkShare = (sp.forkShare ?? (sp.fork !== undefined && sp.forkStems !== undefined ? 1 : 0)) * (1 - y);
     out.canopyLift = fade(sp.canopyLift, y);
     out.clusters = fade(sp.clusters, YOUNG_CLUSTERS * y);
+    out.lean = fade(sp.lean, 0.8 * y);
+    if ((sp.weep ?? 0) > 0 && (sp.weep ?? 0) < 0.7) {
+      out.weep = fade(sp.weep, y);
+      if (sp.bend < 0) out.bend = sp.bend * (1 - 0.8 * y);
+      if ((sp.limbCurveBack ?? 0) < 0) out.limbCurveBack = sp.limbCurveBack! * (1 - 0.8 * y);
+    }
   }
   // (Fields left out stay left out: a copy with `undefined` written in is the same row to the grower.)
   for (const k of Object.keys(out) as (keyof TreeSpecies)[]) if (out[k] === undefined) delete out[k];
   return out;
+}
+
+export type LifeStageKey = "sapling" | "young" | "mid" | "mature";
+export const LIFE_STAGE_KEYS: readonly LifeStageKey[] = ["sapling", "young", "mid", "mature"];
+
+export interface LifeStage {
+  key: LifeStageKey;
+  label: string;
+  heightFrac: number;
+  size: TreeSize;
+  /** Horizontal centre `x` (m) when the four stages stand left-to-right centred round x = 0. */
+  x: number;
+}
+
+/**
+ * Four representative life stages of a species from sapling to mature specimen, arranged left-to-right
+ * to true relative scale round `x = 0` without overlapping crowns.
+ */
+export function lifeStageSizes(sp: TreeSpecies): LifeStage[] {
+  const { height: H, crownRadius: R, crownBase: B, trunkRadius: T } = sp;
+  const palm = sp.architecture === "palm";
+  const tree = sp.architecture === "broadleaf" || sp.architecture === "conifer";
+  const h0 = Math.max(0.7, 0.18 * H);
+  const h1 = Math.max(1.1, 0.38 * H);
+  const h2 = Math.max(1.5, 0.68 * H);
+  const raw: Omit<LifeStage, "x">[] = [
+    {
+      key: "sapling",
+      label: "Sapling",
+      heightFrac: 0.18,
+      size: {
+        height: h0,
+        crownRadius: palm ? Math.max(0.45, 0.55 * R) : tree ? Math.max(0.28, Math.min(0.14 * R, 0.28 * h0)) : Math.max(0.28, 0.14 * R),
+        crownBase: palm ? Math.min(0.25 * h0, 0.08 * B) : tree ? Math.min(0.22 * h0, 0.35 * B) : Math.min(0.3 * h0, 0.12 * B),
+        trunkRadius: Math.max(0.012, T * 0.18 ** (tree ? 1.55 : 1.25)),
+      },
+    },
+    {
+      key: "young",
+      label: "Young",
+      heightFrac: 0.38,
+      size: {
+        height: h1,
+        crownRadius: palm ? Math.max(0.65, 0.78 * R) : tree ? Math.max(0.45, Math.min(0.32 * R, 0.34 * h1)) : Math.max(0.45, 0.32 * R),
+        crownBase: tree ? Math.min(0.24 * h1, 0.65 * B) : Math.min(0.6 * h1, B * 0.32),
+        trunkRadius: Math.max(0.02, T * 0.38 ** (tree ? 1.45 : 1.2)),
+      },
+    },
+    {
+      key: "mid",
+      label: "Mid-age",
+      heightFrac: 0.68,
+      size: {
+        height: h2,
+        crownRadius: palm ? 0.92 * R : tree ? Math.max(0.65, Math.min(0.64 * R, 0.48 * h2)) : 0.64 * R,
+        crownBase: tree ? Math.min(0.24 * h2, 0.85 * B) : Math.min(0.8 * h2, B * 0.66),
+        trunkRadius: Math.max(0.025, T * 0.68 ** (tree ? 1.25 : 1.15)),
+      },
+    },
+    {
+      key: "mature",
+      label: "Mature",
+      heightFrac: 1,
+      size: { height: H, crownRadius: R, crownBase: B, trunkRadius: T },
+    },
+  ];
+  const gap = Math.max(1.2, 0.35 * R);
+  const xs = [0];
+  for (let i = 1; i < raw.length; i++) {
+    xs.push(xs[i - 1] + raw[i - 1].size.crownRadius + gap + raw[i].size.crownRadius);
+  }
+  const left = xs[0] - raw[0].size.crownRadius;
+  const right = xs[raw.length - 1] + raw[raw.length - 1].size.crownRadius;
+  const midX = 0.5 * (left + right);
+  return raw.map((st, i) => ({ ...st, x: xs[i] - midX }));
 }

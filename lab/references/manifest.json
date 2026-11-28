@@ -27,6 +27,11 @@
       "species": "Stone pine",
       "note": "checked against real photographs by the owner; its tee and 60 m pictures were named the other way round"
     },
+    "stone-pine-ages": {
+      "species": "Stone pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
     "stone-pine-2": {
       "species": "Stone pine",
       "note": "a second tree, generated again (its foot and under pictures much like the first set's)"
@@ -35,45 +40,666 @@
       "species": "Torrey pine",
       "note": "as it grows on the California coast"
     },
+    "torrey-pine-ages": {
+      "species": "Torrey pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
     "monterey-cypress": {
       "species": "Monterey cypress",
       "note": "an old coastal tree with flat-topped wind-shaped foliage"
+    },
+    "monterey-cypress-ages": {
+      "species": "Monterey cypress",
+      "note": "sapling to mature lineup",
+      "ages": true
     },
     "eucalyptus": {
       "species": "Eucalyptus",
       "note": ""
     },
+    "eucalyptus-ages": {
+      "species": "Eucalyptus",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
     "coast-live-oak": {
       "species": "Coast live oak",
       "note": ""
+    },
+    "coast-live-oak-ages": {
+      "species": "Coast live oak",
+      "note": "sapling to mature lineup",
+      "ages": true
     },
     "california-sycamore": {
       "species": "California sycamore",
       "note": ""
     },
+    "california-sycamore-bare": {
+      "species": "California sycamore",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "california-sycamore-ages": {
+      "species": "California sycamore",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "california-sycamore-ages-bare": {
+      "species": "California sycamore",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
     "mexican-fan-palm": {
       "species": "Mexican fan palm",
       "note": "a tall skinned palm as kept on golf courses"
+    },
+    "mexican-fan-palm-ages": {
+      "species": "Mexican fan palm",
+      "note": "sapling to mature lineup",
+      "ages": true
     },
     "canary-date-palm": {
       "species": "Canary date palm",
       "note": "its leaf bases trimmed into a pineapple shape"
     },
+    "canary-date-palm-ages": {
+      "species": "Canary date palm",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
     "silver-birch": {
       "species": "Silver birch",
       "note": ""
+    },
+    "silver-birch-bare": {
+      "species": "Silver birch",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "silver-birch-ages": {
+      "species": "Silver birch",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "silver-birch-ages-bare": {
+      "species": "Silver birch",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
     },
     "beech": {
       "species": "Beech",
       "note": ""
     },
+    "beech-bare": {
+      "species": "Beech",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "beech-ages": {
+      "species": "Beech",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "beech-ages-bare": {
+      "species": "Beech",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
     "oak": {
       "species": "Oak",
       "note": "a large open-grown parkland oak"
     },
+    "oak-bare": {
+      "species": "Oak",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "oak-ages": {
+      "species": "Oak",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "oak-ages-bare": {
+      "species": "Oak",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
     "scots-pine": {
       "species": "Scots pine",
       "note": "a mature tree with a long orange upper stem and a flat-topped crown"
+    },
+    "scots-pine-ages": {
+      "species": "Scots pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "ash": {
+      "species": "Ash",
+      "note": ""
+    },
+    "ash-bare": {
+      "species": "Ash",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "ash-ages": {
+      "species": "Ash",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "ash-ages-bare": {
+      "species": "Ash",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "sycamore-maple": {
+      "species": "Sycamore maple",
+      "note": ""
+    },
+    "sycamore-maple-bare": {
+      "species": "Sycamore maple",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "sycamore-maple-ages": {
+      "species": "Sycamore maple",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sycamore-maple-ages-bare": {
+      "species": "Sycamore maple",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "white-willow": {
+      "species": "White willow",
+      "note": ""
+    },
+    "white-willow-bare": {
+      "species": "White willow",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "white-willow-ages": {
+      "species": "White willow",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "white-willow-ages-bare": {
+      "species": "White willow",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "larch": {
+      "species": "European larch",
+      "note": ""
+    },
+    "larch-bare": {
+      "species": "European larch",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "larch-ages": {
+      "species": "European larch",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "larch-ages-bare": {
+      "species": "European larch",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "lime": {
+      "species": "Small-leaved lime",
+      "note": "under and foot views only; tee and 60 m rejected as too round"
+    },
+    "lime-bare": {
+      "species": "Small-leaved lime",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "lime-ages": {
+      "species": "Small-leaved lime",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "lime-ages-bare": {
+      "species": "Small-leaved lime",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "red-alder": {
+      "species": "Red alder",
+      "note": "60 m view only so far"
+    },
+    "red-alder-bare": {
+      "species": "Red alder",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "red-alder-ages": {
+      "species": "Red alder",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "red-alder-ages-bare": {
+      "species": "Red alder",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "plane": {
+      "species": "Plane",
+      "note": ""
+    },
+    "plane-bare": {
+      "species": "Plane",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "plane-ages": {
+      "species": "Plane",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "plane-ages-bare": {
+      "species": "Plane",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "spruce": {
+      "species": "Spruce",
+      "note": ""
+    },
+    "spruce-ages": {
+      "species": "Spruce",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "shrub-ages": {
+      "species": "Shrub",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "black-alder": {
+      "species": "Black alder",
+      "note": ""
+    },
+    "black-alder-bare": {
+      "species": "Black alder",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "black-alder-ages": {
+      "species": "Black alder",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "black-alder-ages-bare": {
+      "species": "Black alder",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "lombardy-poplar": {
+      "species": "Lombardy poplar",
+      "note": ""
+    },
+    "lombardy-poplar-bare": {
+      "species": "Lombardy poplar",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "lombardy-poplar-ages": {
+      "species": "Lombardy poplar",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "lombardy-poplar-ages-bare": {
+      "species": "Lombardy poplar",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "weeping-willow": {
+      "species": "Weeping willow",
+      "note": ""
+    },
+    "weeping-willow-bare": {
+      "species": "Weeping willow",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "weeping-willow-ages": {
+      "species": "Weeping willow",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "weeping-willow-ages-bare": {
+      "species": "Weeping willow",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "hawthorn": {
+      "species": "Hawthorn",
+      "note": ""
+    },
+    "hawthorn-bare": {
+      "species": "Hawthorn",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "hawthorn-ages": {
+      "species": "Hawthorn",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "hawthorn-ages-bare": {
+      "species": "Hawthorn",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "gorse": {
+      "species": "Gorse",
+      "note": ""
+    },
+    "gorse-ages": {
+      "species": "Gorse",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sitka-spruce": {
+      "species": "Sitka spruce",
+      "note": ""
+    },
+    "sitka-spruce-ages": {
+      "species": "Sitka spruce",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "corsican-pine": {
+      "species": "Corsican pine",
+      "note": ""
+    },
+    "corsican-pine-ages": {
+      "species": "Corsican pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "douglas-fir": {
+      "species": "Douglas fir",
+      "note": ""
+    },
+    "douglas-fir-ages": {
+      "species": "Douglas fir",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "western-red-cedar": {
+      "species": "Western red cedar",
+      "note": ""
+    },
+    "western-red-cedar-ages": {
+      "species": "Western red cedar",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "monterey-pine": {
+      "species": "Monterey pine",
+      "note": ""
+    },
+    "monterey-pine-ages": {
+      "species": "Monterey pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "aleppo-pine": {
+      "species": "Aleppo pine",
+      "note": ""
+    },
+    "aleppo-pine-ages": {
+      "species": "Aleppo pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sugar-maple": {
+      "species": "Sugar maple",
+      "note": ""
+    },
+    "sugar-maple-bare": {
+      "species": "Sugar maple",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "sugar-maple-ages": {
+      "species": "Sugar maple",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sugar-maple-ages-bare": {
+      "species": "Sugar maple",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "red-oak": {
+      "species": "Red oak",
+      "note": ""
+    },
+    "red-oak-bare": {
+      "species": "Red oak",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "red-oak-ages": {
+      "species": "Red oak",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "red-oak-ages-bare": {
+      "species": "Red oak",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "eastern-white-pine": {
+      "species": "Eastern white pine",
+      "note": ""
+    },
+    "eastern-white-pine-ages": {
+      "species": "Eastern white pine",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "california-fan-palm": {
+      "species": "California fan palm",
+      "note": ""
+    },
+    "california-fan-palm-ages": {
+      "species": "California fan palm",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "queen-palm": {
+      "species": "Queen palm",
+      "note": ""
+    },
+    "queen-palm-ages": {
+      "species": "Queen palm",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "white-spruce": {
+      "species": "White spruce",
+      "note": ""
+    },
+    "white-spruce-ages": {
+      "species": "White spruce",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "western-hemlock": {
+      "species": "Western hemlock",
+      "note": ""
+    },
+    "western-hemlock-ages": {
+      "species": "Western hemlock",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "norway-maple": {
+      "species": "Norway maple",
+      "note": ""
+    },
+    "norway-maple-bare": {
+      "species": "Norway maple",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "norway-maple-ages": {
+      "species": "Norway maple",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "norway-maple-ages-bare": {
+      "species": "Norway maple",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "hornbeam": {
+      "species": "Hornbeam",
+      "note": ""
+    },
+    "hornbeam-bare": {
+      "species": "Hornbeam",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "hornbeam-ages": {
+      "species": "Hornbeam",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "hornbeam-ages-bare": {
+      "species": "Hornbeam",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "aspen": {
+      "species": "Aspen",
+      "note": ""
+    },
+    "aspen-bare": {
+      "species": "Aspen",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "aspen-ages": {
+      "species": "Aspen",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "aspen-ages-bare": {
+      "species": "Aspen",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "sea-buckthorn": {
+      "species": "Sea buckthorn",
+      "note": ""
+    },
+    "sea-buckthorn-bare": {
+      "species": "Sea buckthorn",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "sea-buckthorn-ages": {
+      "species": "Sea buckthorn",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sea-buckthorn-ages-bare": {
+      "species": "Sea buckthorn",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "elder": {
+      "species": "Elder",
+      "note": ""
+    },
+    "elder-bare": {
+      "species": "Elder",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "elder-ages": {
+      "species": "Elder",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "elder-ages-bare": {
+      "species": "Elder",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "scotch-broom": {
+      "species": "Scotch broom",
+      "note": ""
+    },
+    "scotch-broom-bare": {
+      "species": "Scotch broom",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "scotch-broom-ages": {
+      "species": "Scotch broom",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "scotch-broom-ages-bare": {
+      "species": "Scotch broom",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "blackthorn": {
+      "species": "Blackthorn",
+      "note": ""
+    },
+    "blackthorn-bare": {
+      "species": "Blackthorn",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "blackthorn-ages": {
+      "species": "Blackthorn",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "blackthorn-ages-bare": {
+      "species": "Blackthorn",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
     }
   },
   "references": [
@@ -112,6 +738,15 @@
       "source": "stone-pine-foot.webp",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "stone-pine-ages",
+      "species": "Stone pine",
+      "view": "ages",
+      "file": "stone-pine-ages-ages.avif",
+      "source": "stone-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
     },
     {
       "set": "stone-pine-2",
@@ -186,6 +821,15 @@
       "height": 1024
     },
     {
+      "set": "torrey-pine-ages",
+      "species": "Torrey pine",
+      "view": "ages",
+      "file": "torrey-pine-ages-ages.avif",
+      "source": "torrey-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
       "set": "monterey-cypress",
       "species": "Monterey cypress",
       "view": "tee",
@@ -220,6 +864,15 @@
       "source": "monterey-cypress-foot.png",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "monterey-cypress-ages",
+      "species": "Monterey cypress",
+      "view": "ages",
+      "file": "monterey-cypress-ages-ages.avif",
+      "source": "monterey-cypress-ages.jpg",
+      "width": 1024,
+      "height": 572
     },
     {
       "set": "eucalyptus",
@@ -258,6 +911,15 @@
       "height": 1024
     },
     {
+      "set": "eucalyptus-ages",
+      "species": "Eucalyptus",
+      "view": "ages",
+      "file": "eucalyptus-ages-ages.avif",
+      "source": "eucalyptus-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
       "set": "coast-live-oak",
       "species": "Coast live oak",
       "view": "tee",
@@ -292,6 +954,15 @@
       "source": "coast-live-oak-foot.png",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "coast-live-oak-ages",
+      "species": "Coast live oak",
+      "view": "ages",
+      "file": "coast-live-oak-ages-ages.avif",
+      "source": "coast-live-oak-ages.jpg",
+      "width": 1024,
+      "height": 572
     },
     {
       "set": "california-sycamore",
@@ -330,6 +1001,51 @@
       "height": 1024
     },
     {
+      "set": "california-sycamore-bare",
+      "species": "California sycamore",
+      "view": "tee",
+      "file": "california-sycamore-bare-tee.avif",
+      "source": "california-sycamore-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "california-sycamore-bare",
+      "species": "California sycamore",
+      "view": "60m",
+      "file": "california-sycamore-bare-60m.avif",
+      "source": "california-sycamore-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "california-sycamore-bare",
+      "species": "California sycamore",
+      "view": "under",
+      "file": "california-sycamore-bare-under.avif",
+      "source": "california-sycamore-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "california-sycamore-ages",
+      "species": "California sycamore",
+      "view": "ages",
+      "file": "california-sycamore-ages-ages.avif",
+      "source": "california-sycamore-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "california-sycamore-ages-bare",
+      "species": "California sycamore",
+      "view": "ages",
+      "file": "california-sycamore-ages-bare-ages.avif",
+      "source": "california-sycamore-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
       "set": "mexican-fan-palm",
       "species": "Mexican fan palm",
       "view": "tee",
@@ -364,6 +1080,15 @@
       "source": "mexican-fan-palm-foot.png",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "mexican-fan-palm-ages",
+      "species": "Mexican fan palm",
+      "view": "ages",
+      "file": "mexican-fan-palm-ages-ages.avif",
+      "source": "mexican-fan-palm-ages.jpg",
+      "width": 1024,
+      "height": 572
     },
     {
       "set": "canary-date-palm",
@@ -402,6 +1127,15 @@
       "height": 1024
     },
     {
+      "set": "canary-date-palm-ages",
+      "species": "Canary date palm",
+      "view": "ages",
+      "file": "canary-date-palm-ages-ages.avif",
+      "source": "canary-date-palm-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
       "set": "silver-birch",
       "species": "Silver birch",
       "view": "tee",
@@ -436,6 +1170,51 @@
       "source": "silver-birch-foot.png",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "silver-birch-bare",
+      "species": "Silver birch",
+      "view": "tee",
+      "file": "silver-birch-bare-tee.avif",
+      "source": "silver-birch-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "silver-birch-bare",
+      "species": "Silver birch",
+      "view": "60m",
+      "file": "silver-birch-bare-60m.avif",
+      "source": "silver-birch-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "silver-birch-bare",
+      "species": "Silver birch",
+      "view": "under",
+      "file": "silver-birch-bare-under.avif",
+      "source": "silver-birch-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "silver-birch-ages",
+      "species": "Silver birch",
+      "view": "ages",
+      "file": "silver-birch-ages-ages.avif",
+      "source": "silver-birch-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "silver-birch-ages-bare",
+      "species": "Silver birch",
+      "view": "ages",
+      "file": "silver-birch-ages-bare-ages.avif",
+      "source": "silver-birch-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
     },
     {
       "set": "beech",
@@ -474,6 +1253,51 @@
       "height": 1024
     },
     {
+      "set": "beech-bare",
+      "species": "Beech",
+      "view": "tee",
+      "file": "beech-bare-tee.avif",
+      "source": "beech-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "beech-bare",
+      "species": "Beech",
+      "view": "60m",
+      "file": "beech-bare-60m.avif",
+      "source": "beech-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "beech-bare",
+      "species": "Beech",
+      "view": "under",
+      "file": "beech-bare-under.avif",
+      "source": "beech-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "beech-ages",
+      "species": "Beech",
+      "view": "ages",
+      "file": "beech-ages-ages.avif",
+      "source": "beech-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "beech-ages-bare",
+      "species": "Beech",
+      "view": "ages",
+      "file": "beech-ages-bare-ages.avif",
+      "source": "beech-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
       "set": "oak",
       "species": "Oak",
       "view": "tee",
@@ -510,6 +1334,51 @@
       "height": 1024
     },
     {
+      "set": "oak-bare",
+      "species": "Oak",
+      "view": "tee",
+      "file": "oak-bare-tee.avif",
+      "source": "oak-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "oak-bare",
+      "species": "Oak",
+      "view": "60m",
+      "file": "oak-bare-60m.avif",
+      "source": "oak-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "oak-bare",
+      "species": "Oak",
+      "view": "under",
+      "file": "oak-bare-under.avif",
+      "source": "oak-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "oak-ages",
+      "species": "Oak",
+      "view": "ages",
+      "file": "oak-ages-ages.avif",
+      "source": "oak-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "oak-ages-bare",
+      "species": "Oak",
+      "view": "ages",
+      "file": "oak-ages-bare-ages.avif",
+      "source": "oak-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
       "set": "scots-pine",
       "species": "Scots pine",
       "view": "tee",
@@ -544,6 +1413,2184 @@
       "source": "scots-pine-foot.png",
       "width": 576,
       "height": 1024
+    },
+    {
+      "set": "scots-pine-ages",
+      "species": "Scots pine",
+      "view": "ages",
+      "file": "scots-pine-ages-ages.avif",
+      "source": "scots-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "ash",
+      "species": "Ash",
+      "view": "tee",
+      "file": "ash-tee.avif",
+      "source": "ash-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "ash",
+      "species": "Ash",
+      "view": "60m",
+      "file": "ash-60m.avif",
+      "source": "ash-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "ash",
+      "species": "Ash",
+      "view": "under",
+      "file": "ash-under.avif",
+      "source": "ash-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "ash",
+      "species": "Ash",
+      "view": "foot",
+      "file": "ash-foot.avif",
+      "source": "ash-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "ash-bare",
+      "species": "Ash",
+      "view": "tee",
+      "file": "ash-bare-tee.avif",
+      "source": "ash-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "ash-bare",
+      "species": "Ash",
+      "view": "60m",
+      "file": "ash-bare-60m.avif",
+      "source": "ash-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "ash-bare",
+      "species": "Ash",
+      "view": "under",
+      "file": "ash-bare-under.avif",
+      "source": "ash-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "ash-ages",
+      "species": "Ash",
+      "view": "ages",
+      "file": "ash-ages-ages.avif",
+      "source": "ash-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "ash-ages-bare",
+      "species": "Ash",
+      "view": "ages",
+      "file": "ash-ages-bare-ages.avif",
+      "source": "ash-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sycamore-maple",
+      "species": "Sycamore maple",
+      "view": "tee",
+      "file": "sycamore-maple-tee.avif",
+      "source": "sycamore-maple-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sycamore-maple",
+      "species": "Sycamore maple",
+      "view": "60m",
+      "file": "sycamore-maple-60m.avif",
+      "source": "sycamore-maple-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sycamore-maple",
+      "species": "Sycamore maple",
+      "view": "under",
+      "file": "sycamore-maple-under.avif",
+      "source": "sycamore-maple-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sycamore-maple",
+      "species": "Sycamore maple",
+      "view": "foot",
+      "file": "sycamore-maple-foot.avif",
+      "source": "sycamore-maple-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sycamore-maple-bare",
+      "species": "Sycamore maple",
+      "view": "tee",
+      "file": "sycamore-maple-bare-tee.avif",
+      "source": "sycamore-maple-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sycamore-maple-bare",
+      "species": "Sycamore maple",
+      "view": "60m",
+      "file": "sycamore-maple-bare-60m.avif",
+      "source": "sycamore-maple-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sycamore-maple-bare",
+      "species": "Sycamore maple",
+      "view": "under",
+      "file": "sycamore-maple-bare-under.avif",
+      "source": "sycamore-maple-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sycamore-maple-ages",
+      "species": "Sycamore maple",
+      "view": "ages",
+      "file": "sycamore-maple-ages-ages.avif",
+      "source": "sycamore-maple-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sycamore-maple-ages-bare",
+      "species": "Sycamore maple",
+      "view": "ages",
+      "file": "sycamore-maple-ages-bare-ages.avif",
+      "source": "sycamore-maple-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "white-willow",
+      "species": "White willow",
+      "view": "tee",
+      "file": "white-willow-tee.avif",
+      "source": "white-willow-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "white-willow",
+      "species": "White willow",
+      "view": "60m",
+      "file": "white-willow-60m.avif",
+      "source": "white-willow-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "white-willow",
+      "species": "White willow",
+      "view": "under",
+      "file": "white-willow-under.avif",
+      "source": "white-willow-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "white-willow",
+      "species": "White willow",
+      "view": "foot",
+      "file": "white-willow-foot.avif",
+      "source": "white-willow-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "white-willow-bare",
+      "species": "White willow",
+      "view": "tee",
+      "file": "white-willow-bare-tee.avif",
+      "source": "white-willow-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "white-willow-bare",
+      "species": "White willow",
+      "view": "60m",
+      "file": "white-willow-bare-60m.avif",
+      "source": "white-willow-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "white-willow-bare",
+      "species": "White willow",
+      "view": "under",
+      "file": "white-willow-bare-under.avif",
+      "source": "white-willow-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "white-willow-ages",
+      "species": "White willow",
+      "view": "ages",
+      "file": "white-willow-ages-ages.avif",
+      "source": "white-willow-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "white-willow-ages-bare",
+      "species": "White willow",
+      "view": "ages",
+      "file": "white-willow-ages-bare-ages.avif",
+      "source": "white-willow-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "larch",
+      "species": "European larch",
+      "view": "tee",
+      "file": "larch-tee.avif",
+      "source": "larch-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "larch",
+      "species": "European larch",
+      "view": "60m",
+      "file": "larch-60m.avif",
+      "source": "larch-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "larch",
+      "species": "European larch",
+      "view": "under",
+      "file": "larch-under.avif",
+      "source": "larch-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "larch",
+      "species": "European larch",
+      "view": "foot",
+      "file": "larch-foot.avif",
+      "source": "larch-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "larch-bare",
+      "species": "European larch",
+      "view": "tee",
+      "file": "larch-bare-tee.avif",
+      "source": "larch-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "larch-bare",
+      "species": "European larch",
+      "view": "60m",
+      "file": "larch-bare-60m.avif",
+      "source": "larch-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "larch-bare",
+      "species": "European larch",
+      "view": "under",
+      "file": "larch-bare-under.avif",
+      "source": "larch-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "larch-ages",
+      "species": "European larch",
+      "view": "ages",
+      "file": "larch-ages-ages.avif",
+      "source": "larch-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "larch-ages-bare",
+      "species": "European larch",
+      "view": "ages",
+      "file": "larch-ages-bare-ages.avif",
+      "source": "larch-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "lime",
+      "species": "Small-leaved lime",
+      "view": "under",
+      "file": "lime-under.avif",
+      "source": "lime-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "lime",
+      "species": "Small-leaved lime",
+      "view": "foot",
+      "file": "lime-foot.avif",
+      "source": "lime-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "lime-bare",
+      "species": "Small-leaved lime",
+      "view": "tee",
+      "file": "lime-bare-tee.avif",
+      "source": "lime-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "lime-bare",
+      "species": "Small-leaved lime",
+      "view": "60m",
+      "file": "lime-bare-60m.avif",
+      "source": "lime-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "lime-bare",
+      "species": "Small-leaved lime",
+      "view": "under",
+      "file": "lime-bare-under.avif",
+      "source": "lime-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "lime-ages",
+      "species": "Small-leaved lime",
+      "view": "ages",
+      "file": "lime-ages-ages.avif",
+      "source": "lime-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "lime-ages-bare",
+      "species": "Small-leaved lime",
+      "view": "ages",
+      "file": "lime-ages-bare-ages.avif",
+      "source": "lime-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-alder",
+      "species": "Red alder",
+      "view": "60m",
+      "file": "red-alder-60m.avif",
+      "source": "red-alder-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "red-alder-bare",
+      "species": "Red alder",
+      "view": "tee",
+      "file": "red-alder-bare-tee.avif",
+      "source": "red-alder-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-alder-bare",
+      "species": "Red alder",
+      "view": "60m",
+      "file": "red-alder-bare-60m.avif",
+      "source": "red-alder-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-alder-bare",
+      "species": "Red alder",
+      "view": "under",
+      "file": "red-alder-bare-under.avif",
+      "source": "red-alder-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "red-alder-ages",
+      "species": "Red alder",
+      "view": "ages",
+      "file": "red-alder-ages-ages.avif",
+      "source": "red-alder-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-alder-ages-bare",
+      "species": "Red alder",
+      "view": "ages",
+      "file": "red-alder-ages-bare-ages.avif",
+      "source": "red-alder-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane",
+      "species": "Plane",
+      "view": "tee",
+      "file": "plane-tee.avif",
+      "source": "plane-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane",
+      "species": "Plane",
+      "view": "60m",
+      "file": "plane-60m.avif",
+      "source": "plane-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane",
+      "species": "Plane",
+      "view": "under",
+      "file": "plane-under.avif",
+      "source": "plane-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "plane",
+      "species": "Plane",
+      "view": "foot",
+      "file": "plane-foot.avif",
+      "source": "plane-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "plane-bare",
+      "species": "Plane",
+      "view": "tee",
+      "file": "plane-bare-tee.avif",
+      "source": "plane-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane-bare",
+      "species": "Plane",
+      "view": "60m",
+      "file": "plane-bare-60m.avif",
+      "source": "plane-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane-bare",
+      "species": "Plane",
+      "view": "under",
+      "file": "plane-bare-under.avif",
+      "source": "plane-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "plane-ages",
+      "species": "Plane",
+      "view": "ages",
+      "file": "plane-ages-ages.avif",
+      "source": "plane-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "plane-ages-bare",
+      "species": "Plane",
+      "view": "ages",
+      "file": "plane-ages-bare-ages.avif",
+      "source": "plane-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "spruce",
+      "species": "Spruce",
+      "view": "tee",
+      "file": "spruce-tee.avif",
+      "source": "spruce-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "spruce",
+      "species": "Spruce",
+      "view": "60m",
+      "file": "spruce-60m.avif",
+      "source": "spruce-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "spruce",
+      "species": "Spruce",
+      "view": "under",
+      "file": "spruce-under.avif",
+      "source": "spruce-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "spruce",
+      "species": "Spruce",
+      "view": "foot",
+      "file": "spruce-foot.avif",
+      "source": "spruce-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "spruce-ages",
+      "species": "Spruce",
+      "view": "ages",
+      "file": "spruce-ages-ages.avif",
+      "source": "spruce-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "shrub-ages",
+      "species": "Shrub",
+      "view": "ages",
+      "file": "shrub-ages-ages.avif",
+      "source": "shrub-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder",
+      "species": "Black alder",
+      "view": "tee",
+      "file": "black-alder-tee.avif",
+      "source": "black-alder-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder",
+      "species": "Black alder",
+      "view": "60m",
+      "file": "black-alder-60m.avif",
+      "source": "black-alder-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder",
+      "species": "Black alder",
+      "view": "under",
+      "file": "black-alder-under.avif",
+      "source": "black-alder-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "black-alder",
+      "species": "Black alder",
+      "view": "foot",
+      "file": "black-alder-foot.avif",
+      "source": "black-alder-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "black-alder-bare",
+      "species": "Black alder",
+      "view": "tee",
+      "file": "black-alder-bare-tee.avif",
+      "source": "black-alder-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder-bare",
+      "species": "Black alder",
+      "view": "60m",
+      "file": "black-alder-bare-60m.avif",
+      "source": "black-alder-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder-bare",
+      "species": "Black alder",
+      "view": "under",
+      "file": "black-alder-bare-under.avif",
+      "source": "black-alder-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "black-alder-ages",
+      "species": "Black alder",
+      "view": "ages",
+      "file": "black-alder-ages-ages.avif",
+      "source": "black-alder-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "black-alder-ages-bare",
+      "species": "Black alder",
+      "view": "ages",
+      "file": "black-alder-ages-bare-ages.avif",
+      "source": "black-alder-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar",
+      "species": "Lombardy poplar",
+      "view": "tee",
+      "file": "lombardy-poplar-tee.avif",
+      "source": "lombardy-poplar-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar",
+      "species": "Lombardy poplar",
+      "view": "60m",
+      "file": "lombardy-poplar-60m.avif",
+      "source": "lombardy-poplar-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar",
+      "species": "Lombardy poplar",
+      "view": "under",
+      "file": "lombardy-poplar-under.avif",
+      "source": "lombardy-poplar-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "lombardy-poplar",
+      "species": "Lombardy poplar",
+      "view": "foot",
+      "file": "lombardy-poplar-foot.avif",
+      "source": "lombardy-poplar-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "lombardy-poplar-bare",
+      "species": "Lombardy poplar",
+      "view": "tee",
+      "file": "lombardy-poplar-bare-tee.avif",
+      "source": "lombardy-poplar-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar-bare",
+      "species": "Lombardy poplar",
+      "view": "60m",
+      "file": "lombardy-poplar-bare-60m.avif",
+      "source": "lombardy-poplar-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar-bare",
+      "species": "Lombardy poplar",
+      "view": "under",
+      "file": "lombardy-poplar-bare-under.avif",
+      "source": "lombardy-poplar-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "lombardy-poplar-ages",
+      "species": "Lombardy poplar",
+      "view": "ages",
+      "file": "lombardy-poplar-ages-ages.avif",
+      "source": "lombardy-poplar-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "lombardy-poplar-ages-bare",
+      "species": "Lombardy poplar",
+      "view": "ages",
+      "file": "lombardy-poplar-ages-bare-ages.avif",
+      "source": "lombardy-poplar-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow",
+      "species": "Weeping willow",
+      "view": "tee",
+      "file": "weeping-willow-tee.avif",
+      "source": "weeping-willow-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow",
+      "species": "Weeping willow",
+      "view": "60m",
+      "file": "weeping-willow-60m.avif",
+      "source": "weeping-willow-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow",
+      "species": "Weeping willow",
+      "view": "under",
+      "file": "weeping-willow-under.avif",
+      "source": "weeping-willow-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "weeping-willow",
+      "species": "Weeping willow",
+      "view": "foot",
+      "file": "weeping-willow-foot.avif",
+      "source": "weeping-willow-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "weeping-willow-bare",
+      "species": "Weeping willow",
+      "view": "tee",
+      "file": "weeping-willow-bare-tee.avif",
+      "source": "weeping-willow-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow-bare",
+      "species": "Weeping willow",
+      "view": "60m",
+      "file": "weeping-willow-bare-60m.avif",
+      "source": "weeping-willow-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow-bare",
+      "species": "Weeping willow",
+      "view": "under",
+      "file": "weeping-willow-bare-under.avif",
+      "source": "weeping-willow-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "weeping-willow-ages",
+      "species": "Weeping willow",
+      "view": "ages",
+      "file": "weeping-willow-ages-ages.avif",
+      "source": "weeping-willow-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "weeping-willow-ages-bare",
+      "species": "Weeping willow",
+      "view": "ages",
+      "file": "weeping-willow-ages-bare-ages.avif",
+      "source": "weeping-willow-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn",
+      "species": "Hawthorn",
+      "view": "tee",
+      "file": "hawthorn-tee.avif",
+      "source": "hawthorn-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn",
+      "species": "Hawthorn",
+      "view": "60m",
+      "file": "hawthorn-60m.avif",
+      "source": "hawthorn-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn",
+      "species": "Hawthorn",
+      "view": "under",
+      "file": "hawthorn-under.avif",
+      "source": "hawthorn-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "hawthorn",
+      "species": "Hawthorn",
+      "view": "foot",
+      "file": "hawthorn-foot.avif",
+      "source": "hawthorn-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "hawthorn-bare",
+      "species": "Hawthorn",
+      "view": "tee",
+      "file": "hawthorn-bare-tee.avif",
+      "source": "hawthorn-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn-bare",
+      "species": "Hawthorn",
+      "view": "60m",
+      "file": "hawthorn-bare-60m.avif",
+      "source": "hawthorn-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn-bare",
+      "species": "Hawthorn",
+      "view": "under",
+      "file": "hawthorn-bare-under.avif",
+      "source": "hawthorn-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "hawthorn-ages",
+      "species": "Hawthorn",
+      "view": "ages",
+      "file": "hawthorn-ages-ages.avif",
+      "source": "hawthorn-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "hawthorn-ages-bare",
+      "species": "Hawthorn",
+      "view": "ages",
+      "file": "hawthorn-ages-bare-ages.avif",
+      "source": "hawthorn-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "gorse",
+      "species": "Gorse",
+      "view": "tee",
+      "file": "gorse-tee.avif",
+      "source": "gorse-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "gorse",
+      "species": "Gorse",
+      "view": "60m",
+      "file": "gorse-60m.avif",
+      "source": "gorse-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "gorse",
+      "species": "Gorse",
+      "view": "under",
+      "file": "gorse-under.avif",
+      "source": "gorse-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "gorse",
+      "species": "Gorse",
+      "view": "foot",
+      "file": "gorse-foot.avif",
+      "source": "gorse-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "gorse-ages",
+      "species": "Gorse",
+      "view": "ages",
+      "file": "gorse-ages-ages.avif",
+      "source": "gorse-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sitka-spruce",
+      "species": "Sitka spruce",
+      "view": "tee",
+      "file": "sitka-spruce-tee.avif",
+      "source": "sitka-spruce-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sitka-spruce",
+      "species": "Sitka spruce",
+      "view": "60m",
+      "file": "sitka-spruce-60m.avif",
+      "source": "sitka-spruce-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sitka-spruce",
+      "species": "Sitka spruce",
+      "view": "under",
+      "file": "sitka-spruce-under.avif",
+      "source": "sitka-spruce-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sitka-spruce",
+      "species": "Sitka spruce",
+      "view": "foot",
+      "file": "sitka-spruce-foot.avif",
+      "source": "sitka-spruce-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sitka-spruce-ages",
+      "species": "Sitka spruce",
+      "view": "ages",
+      "file": "sitka-spruce-ages-ages.avif",
+      "source": "sitka-spruce-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "corsican-pine",
+      "species": "Corsican pine",
+      "view": "tee",
+      "file": "corsican-pine-tee.avif",
+      "source": "corsican-pine-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "corsican-pine",
+      "species": "Corsican pine",
+      "view": "60m",
+      "file": "corsican-pine-60m.avif",
+      "source": "corsican-pine-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "corsican-pine",
+      "species": "Corsican pine",
+      "view": "under",
+      "file": "corsican-pine-under.avif",
+      "source": "corsican-pine-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "corsican-pine",
+      "species": "Corsican pine",
+      "view": "foot",
+      "file": "corsican-pine-foot.avif",
+      "source": "corsican-pine-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "corsican-pine-ages",
+      "species": "Corsican pine",
+      "view": "ages",
+      "file": "corsican-pine-ages-ages.avif",
+      "source": "corsican-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "douglas-fir",
+      "species": "Douglas fir",
+      "view": "tee",
+      "file": "douglas-fir-tee.avif",
+      "source": "douglas-fir-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "douglas-fir",
+      "species": "Douglas fir",
+      "view": "60m",
+      "file": "douglas-fir-60m.avif",
+      "source": "douglas-fir-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "douglas-fir",
+      "species": "Douglas fir",
+      "view": "under",
+      "file": "douglas-fir-under.avif",
+      "source": "douglas-fir-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "douglas-fir",
+      "species": "Douglas fir",
+      "view": "foot",
+      "file": "douglas-fir-foot.avif",
+      "source": "douglas-fir-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "douglas-fir-ages",
+      "species": "Douglas fir",
+      "view": "ages",
+      "file": "douglas-fir-ages-ages.avif",
+      "source": "douglas-fir-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-red-cedar",
+      "species": "Western red cedar",
+      "view": "tee",
+      "file": "western-red-cedar-tee.avif",
+      "source": "western-red-cedar-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-red-cedar",
+      "species": "Western red cedar",
+      "view": "60m",
+      "file": "western-red-cedar-60m.avif",
+      "source": "western-red-cedar-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-red-cedar",
+      "species": "Western red cedar",
+      "view": "under",
+      "file": "western-red-cedar-under.avif",
+      "source": "western-red-cedar-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "western-red-cedar",
+      "species": "Western red cedar",
+      "view": "foot",
+      "file": "western-red-cedar-foot.avif",
+      "source": "western-red-cedar-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "western-red-cedar-ages",
+      "species": "Western red cedar",
+      "view": "ages",
+      "file": "western-red-cedar-ages-ages.avif",
+      "source": "western-red-cedar-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "monterey-pine",
+      "species": "Monterey pine",
+      "view": "tee",
+      "file": "monterey-pine-tee.avif",
+      "source": "monterey-pine-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "monterey-pine",
+      "species": "Monterey pine",
+      "view": "60m",
+      "file": "monterey-pine-60m.avif",
+      "source": "monterey-pine-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "monterey-pine",
+      "species": "Monterey pine",
+      "view": "under",
+      "file": "monterey-pine-under.avif",
+      "source": "monterey-pine-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "monterey-pine",
+      "species": "Monterey pine",
+      "view": "foot",
+      "file": "monterey-pine-foot.avif",
+      "source": "monterey-pine-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "monterey-pine-ages",
+      "species": "Monterey pine",
+      "view": "ages",
+      "file": "monterey-pine-ages-ages.avif",
+      "source": "monterey-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aleppo-pine",
+      "species": "Aleppo pine",
+      "view": "tee",
+      "file": "aleppo-pine-tee.avif",
+      "source": "aleppo-pine-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aleppo-pine",
+      "species": "Aleppo pine",
+      "view": "60m",
+      "file": "aleppo-pine-60m.avif",
+      "source": "aleppo-pine-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aleppo-pine",
+      "species": "Aleppo pine",
+      "view": "under",
+      "file": "aleppo-pine-under.avif",
+      "source": "aleppo-pine-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "aleppo-pine",
+      "species": "Aleppo pine",
+      "view": "foot",
+      "file": "aleppo-pine-foot.avif",
+      "source": "aleppo-pine-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "aleppo-pine-ages",
+      "species": "Aleppo pine",
+      "view": "ages",
+      "file": "aleppo-pine-ages-ages.avif",
+      "source": "aleppo-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sugar-maple",
+      "species": "Sugar maple",
+      "view": "tee",
+      "file": "sugar-maple-tee.avif",
+      "source": "sugar-maple-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sugar-maple",
+      "species": "Sugar maple",
+      "view": "60m",
+      "file": "sugar-maple-60m.avif",
+      "source": "sugar-maple-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sugar-maple",
+      "species": "Sugar maple",
+      "view": "under",
+      "file": "sugar-maple-under.avif",
+      "source": "sugar-maple-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sugar-maple",
+      "species": "Sugar maple",
+      "view": "foot",
+      "file": "sugar-maple-foot.avif",
+      "source": "sugar-maple-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sugar-maple-bare",
+      "species": "Sugar maple",
+      "view": "tee",
+      "file": "sugar-maple-bare-tee.avif",
+      "source": "sugar-maple-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sugar-maple-bare",
+      "species": "Sugar maple",
+      "view": "60m",
+      "file": "sugar-maple-bare-60m.avif",
+      "source": "sugar-maple-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sugar-maple-bare",
+      "species": "Sugar maple",
+      "view": "under",
+      "file": "sugar-maple-bare-under.avif",
+      "source": "sugar-maple-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sugar-maple-ages",
+      "species": "Sugar maple",
+      "view": "ages",
+      "file": "sugar-maple-ages-ages.avif",
+      "source": "sugar-maple-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sugar-maple-ages-bare",
+      "species": "Sugar maple",
+      "view": "ages",
+      "file": "sugar-maple-ages-bare-ages.avif",
+      "source": "sugar-maple-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak",
+      "species": "Red oak",
+      "view": "tee",
+      "file": "red-oak-tee.avif",
+      "source": "red-oak-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak",
+      "species": "Red oak",
+      "view": "60m",
+      "file": "red-oak-60m.avif",
+      "source": "red-oak-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak",
+      "species": "Red oak",
+      "view": "under",
+      "file": "red-oak-under.avif",
+      "source": "red-oak-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "red-oak",
+      "species": "Red oak",
+      "view": "foot",
+      "file": "red-oak-foot.avif",
+      "source": "red-oak-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "red-oak-bare",
+      "species": "Red oak",
+      "view": "tee",
+      "file": "red-oak-bare-tee.avif",
+      "source": "red-oak-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak-bare",
+      "species": "Red oak",
+      "view": "60m",
+      "file": "red-oak-bare-60m.avif",
+      "source": "red-oak-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak-bare",
+      "species": "Red oak",
+      "view": "under",
+      "file": "red-oak-bare-under.avif",
+      "source": "red-oak-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "red-oak-ages",
+      "species": "Red oak",
+      "view": "ages",
+      "file": "red-oak-ages-ages.avif",
+      "source": "red-oak-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "red-oak-ages-bare",
+      "species": "Red oak",
+      "view": "ages",
+      "file": "red-oak-ages-bare-ages.avif",
+      "source": "red-oak-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "eastern-white-pine",
+      "species": "Eastern white pine",
+      "view": "tee",
+      "file": "eastern-white-pine-tee.avif",
+      "source": "eastern-white-pine-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "eastern-white-pine",
+      "species": "Eastern white pine",
+      "view": "60m",
+      "file": "eastern-white-pine-60m.avif",
+      "source": "eastern-white-pine-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "eastern-white-pine",
+      "species": "Eastern white pine",
+      "view": "under",
+      "file": "eastern-white-pine-under.avif",
+      "source": "eastern-white-pine-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "eastern-white-pine",
+      "species": "Eastern white pine",
+      "view": "foot",
+      "file": "eastern-white-pine-foot.avif",
+      "source": "eastern-white-pine-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "eastern-white-pine-ages",
+      "species": "Eastern white pine",
+      "view": "ages",
+      "file": "eastern-white-pine-ages-ages.avif",
+      "source": "eastern-white-pine-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "california-fan-palm",
+      "species": "California fan palm",
+      "view": "tee",
+      "file": "california-fan-palm-tee.avif",
+      "source": "california-fan-palm-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "california-fan-palm",
+      "species": "California fan palm",
+      "view": "60m",
+      "file": "california-fan-palm-60m.avif",
+      "source": "california-fan-palm-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "california-fan-palm",
+      "species": "California fan palm",
+      "view": "under",
+      "file": "california-fan-palm-under.avif",
+      "source": "california-fan-palm-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "california-fan-palm",
+      "species": "California fan palm",
+      "view": "foot",
+      "file": "california-fan-palm-foot.avif",
+      "source": "california-fan-palm-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "california-fan-palm-ages",
+      "species": "California fan palm",
+      "view": "ages",
+      "file": "california-fan-palm-ages-ages.avif",
+      "source": "california-fan-palm-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "queen-palm",
+      "species": "Queen palm",
+      "view": "tee",
+      "file": "queen-palm-tee.avif",
+      "source": "queen-palm-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "queen-palm",
+      "species": "Queen palm",
+      "view": "60m",
+      "file": "queen-palm-60m.avif",
+      "source": "queen-palm-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "queen-palm",
+      "species": "Queen palm",
+      "view": "under",
+      "file": "queen-palm-under.avif",
+      "source": "queen-palm-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "queen-palm",
+      "species": "Queen palm",
+      "view": "foot",
+      "file": "queen-palm-foot.avif",
+      "source": "queen-palm-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "queen-palm-ages",
+      "species": "Queen palm",
+      "view": "ages",
+      "file": "queen-palm-ages-ages.avif",
+      "source": "queen-palm-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "white-spruce",
+      "species": "White spruce",
+      "view": "tee",
+      "file": "white-spruce-tee.avif",
+      "source": "white-spruce-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "white-spruce",
+      "species": "White spruce",
+      "view": "60m",
+      "file": "white-spruce-60m.avif",
+      "source": "white-spruce-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "white-spruce",
+      "species": "White spruce",
+      "view": "under",
+      "file": "white-spruce-under.avif",
+      "source": "white-spruce-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "white-spruce",
+      "species": "White spruce",
+      "view": "foot",
+      "file": "white-spruce-foot.avif",
+      "source": "white-spruce-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "white-spruce-ages",
+      "species": "White spruce",
+      "view": "ages",
+      "file": "white-spruce-ages-ages.avif",
+      "source": "white-spruce-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-hemlock",
+      "species": "Western hemlock",
+      "view": "tee",
+      "file": "western-hemlock-tee.avif",
+      "source": "western-hemlock-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-hemlock",
+      "species": "Western hemlock",
+      "view": "60m",
+      "file": "western-hemlock-60m.avif",
+      "source": "western-hemlock-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "western-hemlock",
+      "species": "Western hemlock",
+      "view": "under",
+      "file": "western-hemlock-under.avif",
+      "source": "western-hemlock-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "western-hemlock",
+      "species": "Western hemlock",
+      "view": "foot",
+      "file": "western-hemlock-foot.avif",
+      "source": "western-hemlock-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "western-hemlock-ages",
+      "species": "Western hemlock",
+      "view": "ages",
+      "file": "western-hemlock-ages-ages.avif",
+      "source": "western-hemlock-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "norway-maple",
+      "species": "Norway maple",
+      "view": "tee",
+      "file": "norway-maple-tee.avif",
+      "source": "norway-maple-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "norway-maple",
+      "species": "Norway maple",
+      "view": "60m",
+      "file": "norway-maple-60m.avif",
+      "source": "norway-maple-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "norway-maple",
+      "species": "Norway maple",
+      "view": "under",
+      "file": "norway-maple-under.avif",
+      "source": "norway-maple-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "norway-maple",
+      "species": "Norway maple",
+      "view": "foot",
+      "file": "norway-maple-foot.avif",
+      "source": "norway-maple-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "norway-maple-bare",
+      "species": "Norway maple",
+      "view": "tee",
+      "file": "norway-maple-bare-tee.avif",
+      "source": "norway-maple-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "norway-maple-bare",
+      "species": "Norway maple",
+      "view": "60m",
+      "file": "norway-maple-bare-60m.avif",
+      "source": "norway-maple-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "norway-maple-bare",
+      "species": "Norway maple",
+      "view": "under",
+      "file": "norway-maple-bare-under.avif",
+      "source": "norway-maple-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "norway-maple-ages",
+      "species": "Norway maple",
+      "view": "ages",
+      "file": "norway-maple-ages-ages.avif",
+      "source": "norway-maple-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "norway-maple-ages-bare",
+      "species": "Norway maple",
+      "view": "ages",
+      "file": "norway-maple-ages-bare-ages.avif",
+      "source": "norway-maple-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam",
+      "species": "Hornbeam",
+      "view": "tee",
+      "file": "hornbeam-tee.avif",
+      "source": "hornbeam-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam",
+      "species": "Hornbeam",
+      "view": "60m",
+      "file": "hornbeam-60m.avif",
+      "source": "hornbeam-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam",
+      "species": "Hornbeam",
+      "view": "under",
+      "file": "hornbeam-under.avif",
+      "source": "hornbeam-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "hornbeam",
+      "species": "Hornbeam",
+      "view": "foot",
+      "file": "hornbeam-foot.avif",
+      "source": "hornbeam-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "hornbeam-bare",
+      "species": "Hornbeam",
+      "view": "tee",
+      "file": "hornbeam-bare-tee.avif",
+      "source": "hornbeam-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam-bare",
+      "species": "Hornbeam",
+      "view": "60m",
+      "file": "hornbeam-bare-60m.avif",
+      "source": "hornbeam-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam-bare",
+      "species": "Hornbeam",
+      "view": "under",
+      "file": "hornbeam-bare-under.avif",
+      "source": "hornbeam-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "hornbeam-ages",
+      "species": "Hornbeam",
+      "view": "ages",
+      "file": "hornbeam-ages-ages.avif",
+      "source": "hornbeam-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "hornbeam-ages-bare",
+      "species": "Hornbeam",
+      "view": "ages",
+      "file": "hornbeam-ages-bare-ages.avif",
+      "source": "hornbeam-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "aspen",
+      "species": "Aspen",
+      "view": "tee",
+      "file": "aspen-tee.avif",
+      "source": "aspen-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aspen",
+      "species": "Aspen",
+      "view": "60m",
+      "file": "aspen-60m.avif",
+      "source": "aspen-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aspen",
+      "species": "Aspen",
+      "view": "under",
+      "file": "aspen-under.avif",
+      "source": "aspen-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "aspen",
+      "species": "Aspen",
+      "view": "foot",
+      "file": "aspen-foot.avif",
+      "source": "aspen-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "aspen-bare",
+      "species": "Aspen",
+      "view": "tee",
+      "file": "aspen-bare-tee.avif",
+      "source": "aspen-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aspen-bare",
+      "species": "Aspen",
+      "view": "60m",
+      "file": "aspen-bare-60m.avif",
+      "source": "aspen-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aspen-bare",
+      "species": "Aspen",
+      "view": "under",
+      "file": "aspen-bare-under.avif",
+      "source": "aspen-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "aspen-ages",
+      "species": "Aspen",
+      "view": "ages",
+      "file": "aspen-ages-ages.avif",
+      "source": "aspen-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "aspen-ages-bare",
+      "species": "Aspen",
+      "view": "ages",
+      "file": "aspen-ages-bare-ages.avif",
+      "source": "aspen-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn",
+      "species": "Sea buckthorn",
+      "view": "tee",
+      "file": "sea-buckthorn-tee.avif",
+      "source": "sea-buckthorn-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn",
+      "species": "Sea buckthorn",
+      "view": "60m",
+      "file": "sea-buckthorn-60m.avif",
+      "source": "sea-buckthorn-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn",
+      "species": "Sea buckthorn",
+      "view": "under",
+      "file": "sea-buckthorn-under.avif",
+      "source": "sea-buckthorn-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sea-buckthorn",
+      "species": "Sea buckthorn",
+      "view": "foot",
+      "file": "sea-buckthorn-foot.avif",
+      "source": "sea-buckthorn-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sea-buckthorn-bare",
+      "species": "Sea buckthorn",
+      "view": "tee",
+      "file": "sea-buckthorn-bare-tee.avif",
+      "source": "sea-buckthorn-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn-bare",
+      "species": "Sea buckthorn",
+      "view": "60m",
+      "file": "sea-buckthorn-bare-60m.avif",
+      "source": "sea-buckthorn-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn-bare",
+      "species": "Sea buckthorn",
+      "view": "under",
+      "file": "sea-buckthorn-bare-under.avif",
+      "source": "sea-buckthorn-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "sea-buckthorn-ages",
+      "species": "Sea buckthorn",
+      "view": "ages",
+      "file": "sea-buckthorn-ages-ages.avif",
+      "source": "sea-buckthorn-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "sea-buckthorn-ages-bare",
+      "species": "Sea buckthorn",
+      "view": "ages",
+      "file": "sea-buckthorn-ages-bare-ages.avif",
+      "source": "sea-buckthorn-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder",
+      "species": "Elder",
+      "view": "tee",
+      "file": "elder-tee.avif",
+      "source": "elder-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder",
+      "species": "Elder",
+      "view": "60m",
+      "file": "elder-60m.avif",
+      "source": "elder-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder",
+      "species": "Elder",
+      "view": "under",
+      "file": "elder-under.avif",
+      "source": "elder-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "elder",
+      "species": "Elder",
+      "view": "foot",
+      "file": "elder-foot.avif",
+      "source": "elder-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "elder-bare",
+      "species": "Elder",
+      "view": "tee",
+      "file": "elder-bare-tee.avif",
+      "source": "elder-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder-bare",
+      "species": "Elder",
+      "view": "60m",
+      "file": "elder-bare-60m.avif",
+      "source": "elder-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder-bare",
+      "species": "Elder",
+      "view": "under",
+      "file": "elder-bare-under.avif",
+      "source": "elder-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "elder-ages",
+      "species": "Elder",
+      "view": "ages",
+      "file": "elder-ages-ages.avif",
+      "source": "elder-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "elder-ages-bare",
+      "species": "Elder",
+      "view": "ages",
+      "file": "elder-ages-bare-ages.avif",
+      "source": "elder-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom",
+      "species": "Scotch broom",
+      "view": "tee",
+      "file": "scotch-broom-tee.avif",
+      "source": "scotch-broom-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom",
+      "species": "Scotch broom",
+      "view": "60m",
+      "file": "scotch-broom-60m.avif",
+      "source": "scotch-broom-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom",
+      "species": "Scotch broom",
+      "view": "under",
+      "file": "scotch-broom-under.avif",
+      "source": "scotch-broom-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "scotch-broom",
+      "species": "Scotch broom",
+      "view": "foot",
+      "file": "scotch-broom-foot.avif",
+      "source": "scotch-broom-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "scotch-broom-bare",
+      "species": "Scotch broom",
+      "view": "tee",
+      "file": "scotch-broom-bare-tee.avif",
+      "source": "scotch-broom-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom-bare",
+      "species": "Scotch broom",
+      "view": "60m",
+      "file": "scotch-broom-bare-60m.avif",
+      "source": "scotch-broom-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom-bare",
+      "species": "Scotch broom",
+      "view": "under",
+      "file": "scotch-broom-bare-under.avif",
+      "source": "scotch-broom-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "scotch-broom-ages",
+      "species": "Scotch broom",
+      "view": "ages",
+      "file": "scotch-broom-ages-ages.avif",
+      "source": "scotch-broom-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "scotch-broom-ages-bare",
+      "species": "Scotch broom",
+      "view": "ages",
+      "file": "scotch-broom-ages-bare-ages.avif",
+      "source": "scotch-broom-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn",
+      "species": "Blackthorn",
+      "view": "tee",
+      "file": "blackthorn-tee.avif",
+      "source": "blackthorn-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn",
+      "species": "Blackthorn",
+      "view": "60m",
+      "file": "blackthorn-60m.avif",
+      "source": "blackthorn-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn",
+      "species": "Blackthorn",
+      "view": "under",
+      "file": "blackthorn-under.avif",
+      "source": "blackthorn-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "blackthorn",
+      "species": "Blackthorn",
+      "view": "foot",
+      "file": "blackthorn-foot.avif",
+      "source": "blackthorn-foot.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "blackthorn-bare",
+      "species": "Blackthorn",
+      "view": "tee",
+      "file": "blackthorn-bare-tee.avif",
+      "source": "blackthorn-bare-tee.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn-bare",
+      "species": "Blackthorn",
+      "view": "60m",
+      "file": "blackthorn-bare-60m.avif",
+      "source": "blackthorn-bare-60m.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn-bare",
+      "species": "Blackthorn",
+      "view": "under",
+      "file": "blackthorn-bare-under.avif",
+      "source": "blackthorn-bare-under.jpg",
+      "width": 572,
+      "height": 1024
+    },
+    {
+      "set": "blackthorn-ages",
+      "species": "Blackthorn",
+      "view": "ages",
+      "file": "blackthorn-ages-ages.avif",
+      "source": "blackthorn-ages.jpg",
+      "width": 1024,
+      "height": 572
+    },
+    {
+      "set": "blackthorn-ages-bare",
+      "species": "Blackthorn",
+      "view": "ages",
+      "file": "blackthorn-ages-bare-ages.avif",
+      "source": "blackthorn-ages-bare.jpg",
+      "width": 1024,
+      "height": 572
     }
   ]
 }

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_SPECIES, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, OPTIONAL_SPECIES_FIELDS, STARTER_SPECIES, TREE_LOOKS, cloneSpecies, isSpeciesFieldKind } from "../src/index.ts";
+import { ALL_SPECIES, DEFAULT_ATMOSPHERE, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, FAR_MODES, LOOK_STYLES, OCCLUSION_MODES, OPTIONAL_SPECIES_FIELDS, STARTER_SPECIES, TREE_LOOKS, checkDetail, cloneSpecies, isSpeciesFieldKind } from "../src/index.ts";
 import { readPreset, speciesProblem, upToDate } from "../lab/presets.ts";
 
 const resetPreset = (look: (typeof TREE_LOOKS)[number]) => ({ version: 1, look, species: ALL_SPECIES.map((s) => cloneSpecies(s)), style: LOOK_STYLES[look], detail: DEFAULT_DETAIL, variants: DEFAULT_VARIANT_OPTIONS });
@@ -89,4 +89,55 @@ test("a preset kept before fields and species were added is brought up to date, 
   // (A species of its own making stays, and takes nothing.)
   const mine = { ...JSON.parse(JSON.stringify(ALL_SPECIES[0])), name: "My oak" };
   assert.equal(upToDate([mine], ALL_SPECIES)[0].name, "My oak");
+});
+
+test("distant modes, Hi-Z occlusion modes, stochasticBark, SOTA preset options, and legacy 4-field detail presets round-trip and validate", () => {
+  assert.deepEqual(checkDetail(DEFAULT_DETAIL), []);
+  assert.equal(DEFAULT_DETAIL.stochasticBark, true);
+  for (const farMode of FAR_MODES) {
+    for (const occlusion of OCCLUSION_MODES) {
+      for (const stochasticBark of [true, false]) {
+        const p = {
+          ...resetPreset("painterly"),
+          detail: { ...DEFAULT_DETAIL, farMode, occlusion, impostorPx: 28, stochasticBark },
+          aerial: stochasticBark,
+          atmosphere: { ...DEFAULT_ATMOSPHERE, turbidity: 4.5, aerialStrength: 1.4 },
+          impostors: { grid: 6, cell: 48 },
+        };
+        const read = readPreset(JSON.parse(JSON.stringify(p)));
+        assert.notEqual(typeof read, "string", `${farMode}/${occlusion}: ${read}`);
+        if (typeof read !== "string") {
+          assert.equal(read.detail.farMode, farMode);
+          assert.equal(read.detail.occlusion, occlusion);
+          assert.equal(read.detail.impostorPx, 28);
+          assert.equal(read.detail.stochasticBark, stochasticBark);
+          assert.equal(read.aerial, stochasticBark);
+          assert.equal(read.atmosphere?.turbidity, 4.5);
+          assert.deepEqual(read.impostors, { grid: 6, cell: 48 });
+        }
+      }
+    }
+  }
+  const legacy = {
+    ...resetPreset("stylized"),
+    detail: { nearPx: 260, farPx: 70, band: 0.2, range: 3000 },
+  };
+  const migrated = readPreset(legacy);
+  assert.notEqual(typeof migrated, "string", `legacy detail: ${migrated}`);
+  if (typeof migrated !== "string") {
+    assert.equal(migrated.detail.farMode, DEFAULT_DETAIL.farMode);
+    assert.equal(migrated.detail.occlusion, DEFAULT_DETAIL.occlusion);
+    assert.equal(migrated.detail.impostorPx, DEFAULT_DETAIL.impostorPx);
+    assert.equal(migrated.detail.stochasticBark, DEFAULT_DETAIL.stochasticBark);
+    assert.equal(migrated.aerial, undefined);
+    assert.equal(migrated.atmosphere, undefined);
+    assert.equal(migrated.impostors, undefined);
+  }
+  assert.match(String(readPreset({ ...resetPreset("stylized"), detail: { ...DEFAULT_DETAIL, farMode: "bogus" } })), /farMode/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), detail: { ...DEFAULT_DETAIL, occlusion: "bogus" } })), /occlusion/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), detail: { ...DEFAULT_DETAIL, impostorPx: 0 } })), /impostorPx/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), detail: { ...DEFAULT_DETAIL, stochasticBark: "yes" } })), /stochasticBark/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), aerial: "yes" })), /aerial/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), atmosphere: { ...DEFAULT_ATMOSPHERE, turbidity: 99 } })), /turbidity/);
+  assert.match(String(readPreset({ ...resetPreset("stylized"), impostors: { grid: 99, cell: 32 } })), /impostors\.grid/);
 });

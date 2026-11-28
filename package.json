@@ -21,7 +21,7 @@
     "dev": "vite --open /lab/",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.mjs test/*.test.ts"
+    "test": "node --test --test-concurrency=1 test/*.test.mjs test/*.test.ts"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

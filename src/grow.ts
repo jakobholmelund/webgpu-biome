@@ -240,8 +240,8 @@ const FORK_APART = 0.3;
  * stem's wood may grow, a share of the crown's radius.
  */
 const TRUNK_SHARE = [0, 0, 0.42, 0.5, 0.55];
-const TRUNK_TILT: [number, number] = [12 * DEG, 38 * DEG];
-const TRUNK_CURVE = 2.4;
+const TRUNK_TILT: [number, number] = [12 * DEG, 36 * DEG];
+const TRUNK_CURVE = 2.6;
 const TRUNK_COVER = 1.3;
 const SHARE_OVERLAP = 0.08;
 /**
@@ -251,11 +251,11 @@ const SHARE_OVERLAP = 0.08;
 const STEM_FIRST = 0.2;
 /** ... and at least this many of the trunk's radii: it narrows from the trunk to itself over that, a crotch's shoulder. */
 const STEM_FIRST_RADII = 1.4;
-const STEM_EASE = 1.6;
+const STEM_EASE = 2.0;
 /** How much thicker such a stem is where it leaves the trunk, fused into it, and over how much of its first piece that falls by e. */
-const STEM_JOIN = 0.25;
-const STEM_JOIN_FALL = 0.5;
-const STEM_EASE_LEAST = 0.45;
+const STEM_JOIN = 0.2;
+const STEM_JOIN_FALL = 0.35;
+const STEM_EASE_LEAST = 0.55;
 /** A trunk is not forked this close under breast height or over it (m): measured, it is one trunk or its stems. */
 const FORK_CLEAR_BH = 0.3;
 /** How a leaning trunk turns upright (`lean`): its slope falls as 1 - (its height over the height it is upright by) to this power, so the higher, the longer it holds its lean. */
@@ -583,7 +583,7 @@ const WOOD_FEWER_CLUMPS = 0.35;
 /** ... and those that fork do so this share of the way higher, towards the crown's base. */
 const WOOD_HIGHER = 0.5;
 /** Where a clump's stems part from their root plate, in flare heights. */
-const CLUMP_JOIN: [number, number] = [1.4, 2.2];
+const CLUMP_JOIN: [number, number] = [1.6, 2.3];
 /** A fork is never lower than this many flare heights (or half its crown's base): its root plate, under it. */
 const ROOT_PLATE = 1.2;
 
@@ -652,9 +652,12 @@ export function forkHeight(sp: TreeSpecies, size: TreeSize, form: TreeForm): num
   const under = Math.max(FORK_CLEAR_BH, stemFirst(size));
   if (form.clump) return Math.max(0.1, Math.min(hf * form.join, 0.6 * bh, bh - under, 0.6 * size.crownBase));
   if (sp.forkSplits !== undefined) return form.fork * size.crownBase;
-  const y = Math.max(form.fork * size.crownBase, Math.min(ROOT_PLATE * hf, 0.5 * size.crownBase));
-  // (Not at breast height, where its trunk is measured: over it if the crown leaves room, else under it.)
-  if (y > bh - under && y < bh + FORK_CLEAR_BH) return bh + FORK_CLEAR_BH <= 0.9 * size.crownBase ? bh + FORK_CLEAR_BH : Math.max(0.1, Math.min(y, bh - under));
+  const ceil = Math.max(size.crownBase, Math.min(bh + FORK_CLEAR_BH + 0.6, 0.45 * size.height));
+  const floorY = Math.min(Math.max(1.8 * hf, 0.12 * size.height), 0.45 * ceil);
+  const y = Math.max(form.fork * ceil, floorY);
+  // Clear breast height so survey trunk measurement is unambiguous; push above bh whenever the tree leaves room, unless `fork` explicitly asked for a basal split (< 0.22).
+  if (form.fork >= 0.22 && y < bh + FORK_CLEAR_BH && bh + FORK_CLEAR_BH <= 0.92 * ceil) return bh + FORK_CLEAR_BH;
+  if (y > bh - under && y < bh + FORK_CLEAR_BH) return bh + FORK_CLEAR_BH <= 0.92 * ceil ? bh + FORK_CLEAR_BH : Math.max(0.1, Math.min(y, bh - under));
   return y;
 }
 
@@ -1670,7 +1673,7 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         const more = splits - (k > 0 && rng.chance(0.3) ? 1 : 0);
         arm(nodes[k], k === 0, a, tilt, first * rng.range(0.85, 1.15), more);
       }
-    } else if (form.stems > 1) {
+    } else if (form.stems > 1 && !vFork) {
       // A trunk that forks into a few stems (`forkShare`; near the ground, its stems rising from one root
       // plate and leaning apart from it), or a clump of stems from one root plate (`stemShare`): each a tree's
       // stem of its own, leaning out from where they part and turning up, its leader in the middle of its own
@@ -1740,14 +1743,15 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         const slope = (y: number): number => {
           const t = Math.min(1, Math.max(0, (y - yF) / rise));
           const u = Math.min(1, Math.max(0, (y - yF) / ramp));
-          return ((d * p * (1 - t) ** (p - 1)) / rise) * u * u * (3 - 2 * u) + (y - yF < first0 ? aside / first0 : 0);
+          const s = (y - yF) / Math.max(first0, 1e-4);
+          const stepOut = s > 0 && s < 1 ? (aside / Math.max(first0, 1e-4)) * 6 * s * (1 - s) : 0;
+          return ((d * p * (1 - t) ** (p - 1)) / rise) * u * u * (3 - 2 * u) + stepOut;
         };
         const marks: number[] = [];
         for (let j = 0; j < each; j++) marks.push(yLo + ((j + rng.range(0.15, 0.85)) / each) * (yHi - yLo));
         const levels: { y: number; scaffold: number }[] = [];
-        // (A short first piece, a stem leaving the fork as itself and not as a cone from the trunk's thickness;
-        // then pieces close enough to draw its easing out as a curve.)
-        for (const y of [first0, ...[0.4, 0.7, 1].map((f) => f * ramp).filter((y) => y > first0 + 0.1)]) if (yF + y < yLo - 0.1) levels.push({ y: yF + y, scaffold: -1 });
+        // (A curved shoulder leaving the fork smoothly over `first0`, then pieces close enough to draw its easing out as a curve.)
+        for (const y of [0.5 * first0, first0, ...[0.4, 0.7, 1].map((f) => f * ramp).filter((y) => y > first0 + 0.1)]) if (yF + y < yLo - 0.1) levels.push({ y: yF + y, scaffold: y < first0 ? -2 : -1 });
         const from0 = levels.length > 0 ? levels[levels.length - 1].y : yF;
         const rest = Math.max(1, Math.ceil((yLo - from0) / TRUNK_STEP));
         for (let j = 1; j < rest; j++) levels.push({ y: from0 + ((yLo - from0) * j) / rest, scaffold: -1 });
@@ -1763,12 +1767,14 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         // (A leaning kind's, `lean`: its stems wander as its trunk leans.)
         const bowOut = (sp.lean ?? 0) > 0 && !liveAt ? Math.min(STEM_BOW * sp.crooked * (top - yF), STEM_BOW_ROOM * R) : 0;
         for (const lv of levels) {
-          const j = rng.onSphere();
           // (Its stems stand side by side in the trunk where they part, each stepping out from its middle to its
           // own side: so a stem's outer side runs on from the trunk's, and they part in a crotch between them.)
           const calm = Math.min(1, Math.max(0, (lv.y - yF) / ramp));
-          wx = 0.6 * wx + 0.08 * sp.crooked * j[0] * calm;
-          wz = 0.6 * wz + 0.08 * sp.crooked * j[2] * calm;
+          if (lv.scaffold !== -2) {
+            const j = rng.onSphere();
+            wx = 0.6 * wx + 0.08 * sp.crooked * j[0] * calm;
+            wz = 0.6 * wz + 0.08 * sp.crooked * j[2] * calm;
+          }
           const sl = slope(0.5 * (py[node] + lv.y));
           // (And bows in a long sinuous bend, as crooked as its kind: STEM_BOW. Straight, a sycamore's two stems were poles.)
           const u = (0.5 * (py[node] + lv.y) - yF) / Math.max(L, top - yF);
@@ -3494,7 +3500,9 @@ function fit(size: TreeSize, w: Wood, h: Hung, keep: number[], lifted = false, b
   const upward = topY > from ? (FIT_TOP * size.height - to) / (topY - from) : 1;
   // (A trunk that forks or a clump's root plate keeps where its stems part, and their first pieces, as grown:
   // what is stretched is the trunk over them. So a fork kept clear of breast height stays clear of it.)
-  const b = Math.max(0, Math.min(below, 0.8 * to, 0.8 * from));
+  const clear = breastHeight(size) + FORK_CLEAR_BH + 0.15;
+  const keepTo = Math.min(Math.max(0.8 * to, Math.min(to - 0.1, clear)), Math.max(0.8 * from, Math.min(from - 0.1, clear)));
+  const b = Math.max(0, Math.min(below, keepTo));
   const stretch = (y: number) => (y > from ? to + (y - from) * upward : from <= 0 ? y : y <= b ? y : b + ((y - b) * (to - b)) / (from - b));
   for (let i = 0; i < w.x.length; i++) {
     w.x[i] *= across;
