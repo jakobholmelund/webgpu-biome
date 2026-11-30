@@ -31,7 +31,8 @@ pnpm install --frozen-lockfile
 | `pnpm build` | Each package's production lab build into `packages/*/dist` |
 | `pnpm check` | All three of the above |
 | `pnpm reference:scenes` | Fixed-seed Woodland Meadow and Palm Lagoon digests (`--check docs/reference-scenes.json` to compare) |
-| `pnpm consumer:grass` | Packs `webgpu-grass`, installs it into [examples/grass-patch](./examples/grass-patch) outside the workspace, then type-checks, builds, and checks the result |
+| `pnpm consumer:trees` | Packs `webgpu-trees`, installs it into [examples/one-tree](./examples/one-tree) outside the workspace, then type-checks, builds, and checks the result, including its 196 photographs |
+| `pnpm consumer:grass` | The same for `webgpu-grass` and [examples/grass-patch](./examples/grass-patch) |
 | `pnpm consumer:rocks` | The same for `webgpu-rocks` and [examples/rock-on-slope](./examples/rock-on-slope), including its 12 scan pictures |
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |

@@ -8,3 +8,4 @@ dist-file
 tools/ai-textures/raw/
 tools/ai-references/raw/
 .pnpm-store/
+lib/

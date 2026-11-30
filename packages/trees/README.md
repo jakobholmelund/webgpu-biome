@@ -86,6 +86,25 @@ trees.update(renderer, camera, timeSeconds);
   at)` let a host's clouds and haze reach the trees. Without `world.air` the
   trees take the scene's fog; with it, only the host's air.
 
+## In a host
+
+It is not on a registry yet. Pack it from the workspace and install the
+tarball, alongside the host's own `three` (a peer, r187):
+
+```bash
+pnpm --filter webgpu-trees pack --pack-destination <dir>
+pnpm add <dir>/webgpu-trees-0.0.0.tgz three@^0.187.0
+```
+
+The package holds compiled JavaScript and type declarations (`lib/`) beside
+its `assets/` (about 27 MB of photographs and painted marks, credited in
+`assets/SOURCES.md`). A page fetches only the pictures its species wear.
+A bundler copies all of them into a build, though, because the photographs
+are named with a pattern (`` `../assets/bark/${id}.${map}.avif` ``). The
+smallest working host is [examples/one-tree](../../examples/one-tree), and
+`pnpm consumer:trees` checks it against the packed tarball. Inside the
+workspace, the package resolves to its TypeScript source.
+
 ## Styles
 
 A look is the pieces a crown is laid with, chosen when the trees are made; a
@@ -606,12 +625,14 @@ pine's bare limbs under its umbrella).
 
 ## The lab
 
+From the workspace root:
+
 ```bash
 pnpm install
-pnpm dev
+pnpm lab:trees
 ```
 
-Then open the address it prints (the lab is at `/lab/`). Drag to turn,
+The lab opens at <http://localhost:5173/lab/>. Drag to turn,
 right-drag to move, the wheel to come nearer. The bar chooses what stands on
 the ground (*One tree*, *Specimen*: one of each, *Grove*: 400, *Wood edge*:
 a wood of some 1,400 trees, their undergrowth among them, seen across open

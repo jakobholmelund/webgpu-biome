@@ -21,12 +21,14 @@ against the plants' ranks and hashes (`test/placement.test.mjs`).
 
 ## The lab
 
+From the workspace root:
+
 ```bash
 pnpm install
-pnpm dev
+pnpm lab:grass
 ```
 
-Then open the address it prints (the lab is at `/lab/`). Drag to look, W A S D to walk, the wheel for eye
+The lab opens at <http://localhost:5174/lab/>. Drag to look, W A S D to walk, the wheel for eye
 height. `?plot=3` fills the plot with one species (its row), `?eye=0.15`
 sets the eye height, `?fresh` ignores what the lab kept from last time.
 

@@ -23,6 +23,9 @@ const TARGETS = {
   rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
   // Flora ships its botanical atlas: one albedo and one normal picture.
   flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 2 },
+  // Trees names its photographs with a template literal (`../assets/bark/${id}.${map}.avif`), which a
+  // bundler turns into a glob, so a build carries every bark and leaf picture (196), not just its own.
+  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 196 },
 };
 
 const name = process.argv[2];

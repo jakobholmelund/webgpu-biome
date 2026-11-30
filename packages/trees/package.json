@@ -10,8 +10,18 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "publishConfig": {
+    "main": "./lib/index.js",
+    "types": "./lib/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "import": "./lib/index.js"
+      }
+    }
+  },
   "files": [
-    "src",
+    "lib",
     "assets",
     "README.md",
     "LICENSE"
@@ -22,7 +32,9 @@
     "build": "vite build",
     "mcp": "node mcp/server.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs test/*.test.ts"
+    "test": "node --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib",
+    "prepack": "pnpm run build:lib"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
@@ -31,6 +43,12 @@
     "vite": "^8.3.7"
   },
   "peerDependencies": {
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "@types/three": "^0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
   }
 }
