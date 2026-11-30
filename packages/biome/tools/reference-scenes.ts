@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { BIOME_ECOLOGY_SPECS, createBiomeSandbox, solveRecipeBiome } from "../src/index.ts";
 
 const SEED = 1337;
@@ -86,9 +87,10 @@ function scene(id: (typeof RECIPES)[number]) {
 }
 
 const args = process.argv.slice(2);
+// Paths are relative to where `pnpm` was invoked (INIT_CWD), not to packages/biome.
 const flag = (name: string) => {
   const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : undefined;
+  return i >= 0 && args[i + 1] ? resolve(process.env.INIT_CWD ?? process.cwd(), args[i + 1]) : undefined;
 };
 
 const report = {
