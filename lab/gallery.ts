@@ -38,7 +38,8 @@
 // folder the dev server was started with (GALLERY_OUT=<folder> pnpm dev).
 
 import * as THREE from "three/webgpu";
-import { ALL_SPECIES, type Architecture, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, REGION_ROWS, type Region, TREE_LOOKS, type TreeInstance, type TreeLook, type TreeSpecies, type TreeStyle, type Trees, cloneSpecies, createTrees } from "../src/index";
+import { float } from "three/tsl";
+import { ALL_SPECIES, type Architecture, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, REGION_ROWS, type Region, TREE_LOOKS, type TreeInstance, type TreeLook, type TreeSpecies, type TreeStyle, type Trees, cloneSpecies, createAtmosphere, createTrees } from "../src/index";
 import referenceText from "./REFERENCE.md?raw";
 import { type RefMode, type RefSet, isDeciduous, readManifest, setsFor, speciesWithReferences } from "./referenceRow";
 import { type Reference, readReferences } from "./references";
@@ -50,11 +51,13 @@ import { agesRow, measured } from "./world";
 
 declare const __COMMIT__: string;
 
+const GALLERY_LOOKS: readonly TreeLook[] = ["real", "painterly", "sculpted", "stylized"];
 const LOOK_LABELS: Record<TreeLook, string> = { stylized: "Painted", painterly: "Painterly", sculpted: "Sculpted", real: "Real" };
 const HOURS: [string, number][] = [["Dawn", 6], ["Early", 8], ["Morning", 9], ["Noon", 13], ["Evening", 18]];
 /** The reference pictures' hour: a clear morning, the sun low (34 degrees) and, mirrored, on the left. */
 const REF_HOUR = 8;
 const WINDS: [string, number][] = [["Still", 0], ["Breeze", 4], ["Wind", 9], ["Gale", 16]];
+const SEASONS: [string, number | null][] = [["Lush (default)", null], ["Spring bloom", 115], ["Summer", 172], ["Autumn", 288], ["Winter", 15]];
 const KINDS: Architecture[] = ["broadleaf", "conifer", "shrub", "palm"];
 const REGION_LABELS: Record<Region, string> = {
   california: "California",
@@ -94,6 +97,8 @@ interface Settings {
   ages: boolean;
   /** The sun mirrored to the eye's left. */
   sunLeft: boolean;
+  /** Physically based Rayleigh/Mie sky and height-integrated aerial perspective. */
+  air: boolean;
   /** Each species at its course sizes too (courseSizes.ts), under its specimen: the reference row's light and views. */
   fitted: boolean;
 }
@@ -133,6 +138,7 @@ interface RenderAsk {
   bare?: boolean;
   ages?: boolean;
   sunLeft?: boolean;
+  air?: boolean;
   /** Each species at its course sizes too (`?fitted=1`): the reference row with it. */
   fitted?: boolean;
 }
@@ -195,7 +201,8 @@ function rowOf(v: number | string): number {
 }
 
 function settingsFromQuery(): Settings {
-  const look = query.get("look");
+  const rawLook = query.get("look");
+  const normalizedLook = rawLook === "painted" ? "stylized" : rawLook;
   const bare = query.get("bare") === "1";
   const ages = query.get("ages") === "1";
   const fitted = !ages && query.get("fitted") === "1";
@@ -208,7 +215,7 @@ function settingsFromQuery(): Settings {
   const wind = Number(query.get("wind"));
   const day = Number(query.get("day"));
   return {
-    look: look === "all" ? "all" : (TREE_LOOKS.find((l) => l === look) ?? "stylized"),
+    look: normalizedLook === "all" ? "all" : (TREE_LOOKS.find((l) => l === normalizedLook) ?? "real"),
     one: Math.max(0, rowOf(query.get("one") ?? "0")),
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
@@ -221,6 +228,7 @@ function settingsFromQuery(): Settings {
     bare,
     ages,
     sunLeft: query.has("sun") ? query.get("sun") === "left" : refs,
+    air: query.get("air") !== "0",
     fitted,
   };
 }
@@ -249,7 +257,7 @@ const refModeOf = (s: { bare: boolean; ages: boolean }): RefMode => (s.ages ? (s
 
 /** The rows a setting draws: species in a look, or the looks of one species; in the fitted mode, each at its course sizes too. */
 function rowsOf(s: Settings): Row[] {
-  if (s.look === "all") return TREE_LOOKS.map((look) => ({ row: s.one, look }));
+  if (s.look === "all") return GALLERY_LOOKS.map((look) => ({ row: s.one, look }));
   const modeRefs = s.refs && !s.fitted ? speciesWithReferences(refManifest, refModeOf(s)) : null;
   const filterByRefs = modeRefs !== null && modeRefs.size > 0;
   const rows =
@@ -269,6 +277,7 @@ function rowsOf(s: Settings): Row[] {
 /** A setting's picture of the trees, as a file name: the commit, the look, the light, and what was left out. */
 function setName(s: Settings, commit: string): string {
   const parts = ["trees", commit, s.look === "all" ? `${slug(species[s.one].name)}-all-looks` : s.look, `h${s.hour}${s.sunLeft ? "left" : ""}`, `w${s.wind}`];
+  if (!s.air) parts.push("noair");
   if (s.refs) parts.splice(2, 0, s.fitted ? "fitted" : "refs");
   if (s.bare) parts.splice(2, 0, "bare");
   if (s.ages) parts.splice(2, 0, "ages");
@@ -308,14 +317,21 @@ async function start() {
   }
   if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail("This page needs WebGPU; only WebGL is available here.");
   renderer.setPixelRatio(1);
-  renderer.setSize(cellW, cellH, false);
+  let curW = cellW;
+  let curH = cellH;
+  renderer.setSize(curW, curH, false);
 
-  // ---- The stage: the lab's sky and ground, its fog as for one tree. ----
+  // ---- The stage: physically based atmospheric sky & aerial perspective (with legacy fog fallback) + ground. ----
 
+  const atmosphere = createAtmosphere({ turbidity: 2.4, sunIntensity: 2.35, mieAnisotropy: 0.72, hazeDensity: 0.85, aerialStrength: 0.9 });
+  const legacyFog = new THREE.Fog(SKY, 105, 700);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 105, 700);
-  scene.add(makeSky());
+  scene.fog = null;
+  const plainSky = makeSky();
+  const atmSky = atmosphere.makeSkyMesh();
+  scene.add(plainSky);
+  scene.add(atmSky);
   const ground = makeGround();
   scene.add(ground.mesh);
   const plainGround = ground.mesh.material;
@@ -334,7 +350,7 @@ async function start() {
     shadeHour: number;
     shadeSide: number;
   }
-  const standOf = (row: number, look: TreeLook, kind: "one" | "group" | "ages", over?: Partial<TreeStyle>, fit?: FitSize): Stand => {
+  const standOf = (row: number, look: TreeLook, kind: "one" | "group" | "ages", useAir: boolean, over?: Partial<TreeStyle>, fit?: FitSize): Stand => {
     const sp = species[row];
     const step = groupSpacing(sp.crownRadius);
     // (At a course's size, its trunk as its species' for its height, as the game's survey leaves it; a palm's
@@ -342,7 +358,18 @@ async function start() {
     const one: TreeInstance = fit ? { x: 0, y: 0, z: 0, species: row, height: fit.height, crownRadius: fit.crownRadius, crownBase: fit.crownBase, ...(sp.architecture === "palm" ? { trunkRadius: surveyTrunk(fit.height) } : {}), ...(fit.stand ? { stand: fit.stand } : {}) } : { x: 0, y: 0, z: 0, species: row };
     const list: TreeInstance[] = kind === "group" ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : kind === "ages" ? agesRow(sp, row) : [one];
     const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: seedFor(row) };
-    const trees = createTrees({ trees: list, species, look, variants });
+    const trees = createTrees({
+      trees: list,
+      species,
+      look,
+      variants,
+      scans: { barkSize: 1024, leafCell: 512 },
+      impostors: { grid: 12, cell: 64 },
+      world: {
+        ...(useAir ? { air: atmosphere.air } : {}),
+        ground: () => float(0),
+      },
+    });
     Object.assign(trees.style, LOOK_STYLES[look], over);
     const standing = trees.plan.placements.map((p) => ({ x: p.x, z: p.z, ...p.size }));
     // (Where the trunk first forks: the lowest limb of a fair size leaving the stem, in the tree as grown, at
@@ -361,7 +388,7 @@ async function start() {
     const forkY = (Number.isFinite(fork) ? fork : g.size.crownBase) * (p0.size.height / g.size.height);
     const maxExtent = Math.max(0, ...standing.map((p) => Math.abs(p.x) + p.crownRadius));
     const shadeSide = kind === "ages" ? Math.max(140, Math.ceil((maxExtent * 2 + 40) / 10) * 10) : kind === "group" ? 420 : 320;
-    return { trees, groundMat: ground.materialFor(trees), standing, forkY, shadeHour: NaN, shadeSide };
+    return { trees, groundMat: ground.materialFor(trees, useAir ? atmosphere.air : undefined), standing, forkY, shadeHour: NaN, shadeSide };
   };
   const dropStand = (s: Stand) => {
     scene.remove(s.trees.object);
@@ -370,6 +397,20 @@ async function start() {
   };
 
   const sunNow = new THREE.Vector3();
+  const fallbackTiersFor = (stand: Stand, shot: Shot, t: Trees): number[] => {
+    const counts = [0, 0, 0];
+    const [ex, ey, ez] = shot.eye;
+    const uPxPerM = curH / (2 * Math.tan((shot.fov * Math.PI) / 360));
+    for (const p of stand.standing) {
+      const cy = p.crownBase + (p.height - p.crownBase) * 0.5;
+      const dist = Math.max(0.5, Math.hypot(p.x - ex, cy - ey, p.z - ez));
+      const treePx = (p.height * uPxPerM) / dist;
+      if (treePx >= t.detail.nearPx) counts[0]++;
+      else if (treePx >= t.detail.farPx) counts[1]++;
+      else counts[2]++;
+    }
+    return counts;
+  };
   /** Draw one cell. Nothing else may draw meanwhile (see `exclusive`). */
   const drawCell = async (stand: Stand, row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize): Promise<Cell> => {
     const { w, h } = sizeOf(view);
@@ -380,7 +421,11 @@ async function start() {
     const ss = isRef(view) || view === AGES_VIEW.name ? Math.min(4, Math.max(1, (screen.lines * Math.tan((shot.fov * Math.PI) / 360)) / Math.tan((screen.fov * Math.PI) / 360) / h)) : 1;
     const rw = Math.round(w * ss);
     const rh = Math.round(h * ss);
-    renderer.setSize(rw, rh, false);
+    if (rw !== curW || rh !== curH) {
+      curW = rw;
+      curH = rh;
+      renderer.setSize(rw, rh, false);
+    }
     if (grab.width !== w || grab.height !== h) Object.assign(grab, { width: w, height: h });
     camera.fov = shot.fov;
     camera.aspect = rw / rh;
@@ -392,8 +437,12 @@ async function start() {
     await t.ready;
     scene.add(t.object);
     ground.mesh.material = stand.groundMat;
-    // The light, as the lab sets it.
+    // The light, atmosphere, and full realistic detail settings, as the lab sets them.
     sunNow.copy(s.sunLeft ? sunFromLeft(s.hour) : sunAt(s.hour));
+    if (s.air) atmosphere.update(sunNow);
+    scene.fog = s.air ? null : legacyFog;
+    atmSky.visible = s.air;
+    plainSky.visible = !s.air;
     tintsFor(sunNow, ground.uSunTint.value, ground.uShadeTint.value);
     ground.uSun.value.copy(sunNow);
     t.environment.sun.copy(sunNow);
@@ -404,6 +453,9 @@ async function start() {
     t.environment.day = s.day;
     t.show.wood = true;
     t.show.leaves = !s.bare;
+    t.detail.stochasticBark = true;
+    t.detail.farMode = "hybrid";
+    t.detail.occlusion = "canopy";
     const shadeKey = (s.sunLeft ? -s.hour : s.hour) + (s.bare ? 1000 : 0);
     if (stand.shadeHour !== shadeKey) {
       const side = stand.shadeSide;
@@ -428,12 +480,36 @@ async function start() {
     grabCtx.drawImage(renderer.domElement, 0, 0, w, h);
     scene.remove(t.object);
     ground.mesh.material = plainGround;
-    const tiers = await t.countDrawn(renderer);
-    const blob = await new Promise<Blob>((done, no) => grab.toBlob((b) => (b ? done(b) : no(new Error("no picture"))), "image/png"));
+    const readback = await Promise.race([
+      t.countDrawn(renderer).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+    ]);
+    const tiers = readback ?? fallbackTiersFor(stand, shot, t);
+    const blob = await new Promise<Blob>((done, no) => {
+      let settled = false;
+      const finishFromDataUrl = () => {
+        if (settled) return;
+        settled = true;
+        fetch(grab.toDataURL("image/png"))
+          .then((r) => r.blob())
+          .then(done, no);
+      };
+      const fallbackTimer = setTimeout(finishFromDataUrl, 1500);
+      grab.toBlob((b) => {
+        clearTimeout(fallbackTimer);
+        if (settled) return;
+        if (b) {
+          settled = true;
+          done(b);
+        } else {
+          finishFromDataUrl();
+        }
+      }, "image/png");
+    });
     return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${look}|${view}|${s.bare ? "B" : "L"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -445,38 +521,52 @@ async function start() {
   };
 
   /**
-   * Every cell of a setting, drawn if not drawn already, in order, row by row; `onCell` hears of each.
+   * Every cell of a setting, drawn if not drawn already, row by row (`pickNextRow` may prioritize visible
+   * rows first while preserving canonical row order in the returned array); `onCell` hears of each.
    * `stillWanted` is asked between cells: false stops it.
    */
-  const renderSet = (s: Settings, onCell: (c: Cell, done: number, all: number) => void, stillWanted: () => boolean = () => true) =>
+  const renderSet = (
+    s: Settings,
+    onCell: (c: Cell, done: number, all: number) => void,
+    stillWanted: () => boolean = () => true,
+    pickNextRow?: (remainingIndices: number[], rows: readonly Row[]) => number,
+  ) =>
     exclusive(async () => {
       const rows = rowsOf(s);
       const all = rows.length * s.views.length;
       let done = 0;
-      const out: Cell[] = [];
-      for (const { row, look, fit } of rows) {
+      const resultsByRow: Cell[][] = Array.from({ length: rows.length }, () => []);
+      const remaining = rows.map((_, i) => i);
+      while (remaining.length > 0) {
+        if (!stillWanted()) break;
+        const chosen = pickNextRow ? pickNextRow(remaining, rows) : remaining[0];
+        const removeAt = remaining.indexOf(chosen);
+        const idx = removeAt >= 0 ? remaining.splice(removeAt, 1)[0] : remaining.shift()!;
+        const { row, look, fit } = rows[idx];
         const wanted = s.views.filter((v) => !cells.has(cellKey(row, look, v, s, fit)));
         let one: Stand | null = null;
         let group: Stand | null = null;
         let agesStand: Stand | null = null;
         try {
           for (const view of s.views) {
-            if (!stillWanted()) return out;
+            if (!stillWanted()) return resultsByRow.flat();
             let c = cells.get(cellKey(row, look, view, s, fit));
             if (!c && wanted.includes(view)) {
               const stand =
                 view === "far"
-                  ? (group ??= standOf(row, look, "group", s.style))
+                  ? (group ??= standOf(row, look, "group", s.air, s.style))
                   : view === AGES_VIEW.name
-                    ? (agesStand ??= standOf(row, look, "ages", s.style))
-                    : (one ??= standOf(row, look, "one", s.style, fit));
+                    ? (agesStand ??= standOf(row, look, "ages", s.air, s.style))
+                    : (one ??= standOf(row, look, "one", s.air, s.style, fit));
               c = await drawCell(stand, row, look, view, s, fit);
               cells.set(c.key, c);
               // (A moment for the page between cells: a pane out of view draws no frames, so not a frame.)
               await new Promise((r) => setTimeout(r, 0));
             }
-            out.push(c!);
-            onCell(c!, ++done, all);
+            if (c) {
+              resultsByRow[idx].push(c);
+              onCell(c, ++done, all);
+            }
           }
         } finally {
           if (one) dropStand(one);
@@ -484,7 +574,7 @@ async function start() {
           if (agesStand) dropStand(agesStand);
         }
       }
-      return out;
+      return resultsByRow.flat();
     });
 
   // ---- The contact sheet: every cell of a setting in one picture, with what it is written on it. ----
@@ -638,7 +728,7 @@ async function start() {
 
   const writeQuery = () => {
     const q = new URLSearchParams();
-    if (settings.look !== "stylized") q.set("look", settings.look);
+    if (settings.look !== "real") q.set("look", settings.look);
     if (settings.look === "all") q.set("one", String(settings.one));
     if (settings.only) q.set("species", settings.only.join(","));
     if (settings.region !== "all") q.set("region", settings.region);
@@ -650,6 +740,7 @@ async function start() {
     else if (settings.refs) q.set("refs", "1");
     if (settings.hour !== (settings.refs ? REF_HOUR : 9)) q.set("hour", String(settings.hour));
     if (settings.sunLeft !== settings.refs) q.set("sun", settings.sunLeft ? "left" : "right");
+    if (!settings.air) q.set("air", "0");
     if (settings.wind !== 4) q.set("wind", String(settings.wind));
     if (settings.day !== null) q.set("day", String(settings.day));
     for (const key of ["cell", "screen", "photos", "thumbs", "seed"]) if (query.has(key)) q.set(key, query.get(key)!);
@@ -674,21 +765,26 @@ async function start() {
   const changed = () => {
     writeQuery();
     refreshBar();
-    void show();
+    void show().catch((err) => {
+      console.error(err);
+      status(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
   };
-  segment(el("look"), [...TREE_LOOKS.map((l) => [LOOK_LABELS[l], l] as [string, LookChoice]), ["All looks", "all"] as [string, LookChoice]], () => settings.look, (l) => ((settings.look = l), changed()));
+  segment(el("look"), [...GALLERY_LOOKS.map((l) => [LOOK_LABELS[l], l] as [string, LookChoice]), ["All looks", "all"] as [string, LookChoice]], () => settings.look, (l) => ((settings.look = l), changed()));
   const refreshHour = segment(el("hour"), HOURS, () => settings.hour, (h) => ((settings.hour = h), changed()));
   // (The reference row: its views and its light, the sun on the left at 8:00; off, the gallery's own.)
   const refsButton = el("refs");
   const bareButton = el("bare");
   const agesButton = el("ages");
   const sunButton = el("sunleft");
+  const airButton = el("air");
   const refreshToggles = () => {
     refsButton.setAttribute("aria-pressed", String(settings.refs && !settings.fitted));
     bareButton.setAttribute("aria-pressed", String(settings.bare));
     agesButton.setAttribute("aria-pressed", String(settings.ages));
     el("fitted").setAttribute("aria-pressed", String(settings.fitted));
     sunButton.setAttribute("aria-pressed", String(settings.sunLeft));
+    airButton.setAttribute("aria-pressed", String(settings.air));
     refreshHour();
   };
   refsButton.addEventListener("click", () => {
@@ -733,6 +829,11 @@ async function start() {
     refreshToggles();
     changed();
   });
+  airButton.addEventListener("click", () => {
+    settings.air = !settings.air;
+    refreshToggles();
+    changed();
+  });
   refreshToggles();
   segment(el("wind"), WINDS, () => settings.wind, (w) => ((settings.wind = w), changed()));
   const oneBox = el<HTMLSelectElement>("one");
@@ -744,12 +845,19 @@ async function start() {
   const kindBox = el<HTMLSelectElement>("kind");
   kindBox.append(make("option", { value: "all", textContent: "Every kind" }), ...KINDS.map((k) => make("option", { value: k, textContent: k })));
   kindBox.addEventListener("change", () => ((settings.kind = kindBox.value as Architecture | "all"), (settings.only = null), changed()));
+  const seasonBox = el<HTMLSelectElement>("season");
+  seasonBox.append(...SEASONS.map(([label, d]) => make("option", { value: d === null ? "" : String(d), textContent: label })));
+  if (settings.day !== null && !SEASONS.some(([, d]) => d === settings.day)) {
+    seasonBox.append(make("option", { value: String(settings.day), textContent: `Day ${settings.day}` }));
+  }
+  seasonBox.addEventListener("change", () => ((settings.day = seasonBox.value === "" ? null : Number(seasonBox.value)), changed()));
   const refreshBar = () => {
     oneBox.hidden = settings.look !== "all";
     regionBox.hidden = kindBox.hidden = settings.look === "all";
     oneBox.value = String(settings.one);
     regionBox.value = settings.region;
     kindBox.value = settings.kind;
+    seasonBox.value = settings.day === null ? "" : String(settings.day);
     barH();
   };
   refreshBar();
@@ -776,7 +884,7 @@ async function start() {
     else if (sp.latin) box.append(make("div", { className: "latin", textContent: sp.latin }));
     box.append(make("div", { className: "facts", textContent: `${sp.architecture} · ${sp.height} m tall, crown ${(sp.crownRadius * 2).toFixed(0)} m across` }));
     box.append(make("div", { className: "facts", textContent: (sp.regions ?? []).map((g) => REGION_LABELS[g]).join(", ") }));
-    if (look && look !== "stylized") return box;
+    if (look && look !== GALLERY_LOOKS[0]) return box;
     const refs = make("div", { className: "refs" });
     const ref = references.get(sp.name);
     const listOf = (label: string, photos: Reference["whole"]) => {
@@ -836,7 +944,7 @@ async function start() {
           const pic = make("div", { className: "pic" });
           pic.style.aspectRatio = `${sizeOf(v).w} / ${sizeOf(v).h}`;
           if (p) {
-            const img = make("img", { src: refUrls.get(p.file) ?? "", alt: `${species[row].name}, reference (AI-generated), ${p.view}`, title: `${p.file}, from ${p.source}: AI-generated (lab/references/SOURCES.md)` });
+            const img = make("img", { src: refUrls.get(p.file) ?? "", alt: `${species[row].name}, reference (AI-generated), ${p.view}`, title: `${p.file}, from ${p.source}: AI-generated (lab/references/SOURCES.md)`, loading: "lazy", decoding: "async" });
             img.addEventListener("click", () => window.open(img.src, "_blank"));
             pic.append(img);
           }
@@ -872,12 +980,45 @@ async function start() {
 
   let showing = 0;
   let lastSet: Cell[] = [];
-  /** Draw what the settings ask for, into the grid. */
+  /** Draw what the settings ask for, into the grid (visible/nearby rows first so scrolling shows rendered trees fast). */
   const show = async () => {
     const token = ++showing;
     buildGrid();
     const s = { ...settings, views: [...settings.views] };
+    const plannedRows = rowsOf(s);
+    const totalCells = plannedRows.length * s.views.length;
+    if (totalCells === 0) {
+      lastSet = [];
+      status("0 cells, 0 rows (no species match these filters)");
+      return;
+    }
+    status(`Drawing ${totalCells} cells across ${plannedRows.length} rows…`);
     const t0 = performance.now();
+    const pickVisibleRow = (remaining: number[], rows: readonly Row[]): number => {
+      if (s.views.length === 0 || remaining.length <= 1) return remaining[0];
+      const v0 = s.views[0];
+      const vh = window.innerHeight || 900;
+      let bestIdx = remaining[0];
+      let bestScore = Infinity;
+      for (const idx of remaining) {
+        const { row, look, fit } = rows[idx];
+        const slot = slots.get(cellKey(row, look, v0, s, fit));
+        if (!slot) continue;
+        const rect = slot.pic.getBoundingClientRect();
+        // Currently visible or within 200 px below viewport: lowest top first, top-to-bottom.
+        // Below viewport: distance from viewport bottom. Above viewport: lowest priority (offset by 1e6).
+        let score: number;
+        if (rect.bottom >= -100 && rect.top <= vh + 200) score = Math.max(0, rect.top);
+        else if (rect.top > vh + 200) score = 10_000 + (rect.top - vh);
+        else score = 1_000_000 + Math.abs(rect.bottom);
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = idx;
+          if (score === 0) break;
+        }
+      }
+      return bestIdx;
+    };
     const list = await renderSet(
       s,
       (c, done, all) => {
@@ -887,6 +1028,7 @@ async function start() {
         status(`Drawn ${done} of ${all}: ${species[c.row].name}, ${LOOK_LABELS[c.look]}, ${c.view}`);
       },
       () => token === showing,
+      pickVisibleRow,
     );
     if (token !== showing) return;
     lastSet = list;
@@ -1058,6 +1200,7 @@ async function start() {
     }
     if (ask.views) s.views = ask.views.filter((v) => viewsFor(s).includes(v));
     if (ask.sunLeft !== undefined) s.sunLeft = ask.sunLeft;
+    if (ask.air !== undefined) s.air = ask.air;
     if (ask.one !== undefined) s.one = Math.max(0, rowOf(ask.one));
     if (ask.species) s.only = ask.species.map(rowOf).filter((r) => r >= 0);
     if (ask.region) ((s.region = ask.region), ask.species || (s.only = null));

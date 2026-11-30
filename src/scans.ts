@@ -189,6 +189,39 @@ export const GORSE_FLOWERING: readonly (readonly [number, number])[] = [
   [335, 0.18], // 1 December: coming out again
 ];
 
+/** Scotch broom's flush of yellow pea flowers across the late-spring peak (May–June). */
+export const BROOM_FLOWERING: readonly (readonly [number, number])[] = [
+  [1, 0.02],
+  [90, 0.06],
+  [122, 0.52],
+  [145, 0.95], // late May peak
+  [170, 0.75], // mid June
+  [198, 0.12],
+  [245, 0.02],
+  [335, 0.02],
+];
+
+/** Elder's early-summer creamy corymb flush (`26–34%` peak in late May–June so leaves stay richly dominant). */
+export const ELDER_FLOWERING: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [130, 0.02],
+  [148, 0.26],
+  [166, 0.34],
+  [185, 0.14],
+  [205, 0.02],
+  [335, 0],
+];
+
+/** Sea buckthorn's late-summer and autumn orange berry crop. */
+export const SEA_BUCKTHORN_FRUITING: readonly (readonly [number, number])[] = [
+  [1, 0.06],
+  [120, 0],
+  [205, 0.08],
+  [235, 0.36],
+  [280, 0.42],
+  [330, 0.14],
+];
+
 /** The year's length the flowering is laid round (days). */
 const YEAR_DAYS = 365.25;
 
@@ -226,7 +259,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   Spruce: { bark: "spruce", leaves: "fir", leafCm: 30, spray: "sprays" },
   // (Its grey-brown plates giving way, from about a third of the way up, to copper-orange flakes: the plates
   // its own grey-brown, not the orange its species is known by from afar.)
-  "Scots pine": { bark: "pine", barkFoot: "#6a625a", upper: { set: "pineFlakes", from: 0.25, to: 0.5, color: "#b4643c" }, leaves: "pine", leafCm: 28, spray: "tufts", needleCm: 6, brush: 1.6, cushion: "scotsPineClump" },
+  "Scots pine": { bark: "pine", barkFoot: "#6a625a", upper: { set: "pineFlakes", from: 0.25, to: 0.5, color: "#b4643c" }, leaves: "pine", leafCm: 28, spray: "tufts", needleCm: 6, brush: 1.6 },
   Shrub: { bark: "ridged", barkScale: 0.4, leaves: "elliptic", leafCm: 5, spray: "alternate" },
   Beech: { bark: "beech", leaves: "beech", leafCm: 8, spray: "alternate" },
   // (Its own rugged blackish foot giving way to its white upper bark; its own leaves, 3–6 cm and a thin stalk.)
@@ -253,13 +286,13 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own bark of long fibrous strips, lichened.)
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 28, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionSize: 2.8 },
   // (Its own very thick dark ridged bark, reddish in the furrows.)
-  "Monterey pine": { bark: "montereyPine", leaves: "pine", leafCm: 34, spray: "tufts", needleCm: 12, brush: 1.8, cushion: "pineClumpDark", cushionCards: 1, cushionSize: 1.2 },
+  "Monterey pine": { bark: "montereyPine", leaves: "pine", leafCm: 34, spray: "tufts", needleCm: 12, brush: 1.8, cushionSize: 1.32 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
   // shoot pictures, `tuftPicture`, the brush two thirds of the picture.)
   "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
   // (Its own bark of broad flat plates.)
-  "Aleppo pine": { bark: "aleppoPine", leaves: "pine", leafCm: 26, spray: "tufts", needleCm: 8, brush: 1.2, cushion: "pineClumpLight" },
-  "Stone pine": { bark: "stonePine", barkScale: 1, leaves: "pine", leafCm: 32, spray: "tufts", needleCm: 14, brush: 2, cushion: "stonePineCushion", cushionFar: "stonePineCanopy", cushionCards: 6, cushionSize: 1.6 },
+  "Aleppo pine": { bark: "aleppoPine", leaves: "pine", leafCm: 26, spray: "tufts", needleCm: 8, brush: 1.2 },
+  "Stone pine": { bark: "stonePine", barkScale: 1, leaves: "pine", leafCm: 32, spray: "tufts", needleCm: 14, brush: 2, cushion: "stonePineCushion", cushionFar: "stonePineCanopy", cushionCards: 3, cushionSize: 1.24 },
   "Canary date palm": { bark: "palmLattice", leaves: "frond", leafCm: 450, spray: "whole" },
   "Mexican fan palm": { bark: "palmRings", leaves: "blade", leafCm: 60, spray: "fan" },
   "California fan palm": { bark: "palmRings", barkScale: 1.3, leaves: "blade", leafCm: 70, spray: "fan" },
@@ -284,10 +317,16 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Norway maple": { bark: "norMaple", leaves: "norMaple", leafCm: 13, spray: "opposite" },
   Hornbeam: { bark: "hornbeam", leaves: "hornbeam", leafCm: 8, spray: "alternate" },
   Aspen: { bark: "aspen", leaves: "aspen", leafCm: 6, spray: "alternate" },
-  "Sea buckthorn": { bark: "ridged", barkScale: 0.4, leaves: "seaBuckthornSprig", leafCm: 22, spray: "sprays" },
-  Elder: { bark: "ridged", barkScale: 0.45, leaves: "elderSprig", leafCm: 24, spray: "sprays" },
-  "Scotch broom": { bark: "ridged", barkScale: 0.35, leaves: "broomSprig", leafCm: 24, spray: "sprays", flowers: "#f2c230" },
+  "Sea buckthorn": { bark: "ridged", barkScale: 0.4, leaves: "seaBuckthornSprig", leafCm: 20, spray: "sprays", flowers: "#e87824", flowering: SEA_BUCKTHORN_FRUITING },
+  Elder: { bark: "ridged", barkScale: 0.45, leaves: "elderSprig", leafCm: 20, spray: "sprays", flowers: "#f5f1dc", flowering: ELDER_FLOWERING },
+  "Scotch broom": { bark: "ridged", barkScale: 0.35, leaves: "broomSprig", leafCm: 24, spray: "sprays", flowers: "#f2c230", flowering: BROOM_FLOWERING },
   Blackthorn: { bark: "oak", barkScale: 0.45, leaves: "blackthorn", leafCm: 4, spray: "alternate", perSpray: 14 },
+  Rowan: { bark: "hornbeam", barkScale: 0.65, leaves: "ash", leafCm: 16, spray: "alternate" },
+  "Sweet chestnut": { bark: "oak", barkScale: 1.35, leaves: "serrate", leafCm: 16, spray: "alternate" },
+  "Black poplar": { bark: "poplar", barkScale: 1.15, leaves: "deltoid", leafCm: 10, spray: "alternate" },
+  "Crack willow": { bark: "willow", barkScale: 1.1, leaves: "lance", leafCm: 13, spray: "alternate", leafWidth: 0.72 },
+  "Holm oak": { bark: "liveOak", barkScale: 0.9, leaves: "liveOak", leafCm: 8.5, spray: "alternate", leafWidth: 0.85, perSpray: 12 },
+  "Subalpine fir": { bark: "whiteSpruce", barkScale: 0.95, leaves: "fir", leafCm: 24, spray: "sprays" },
 };
 
 /**

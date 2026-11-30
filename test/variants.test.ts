@@ -70,3 +70,28 @@ test("a fitted tree fills its own envelope: its top, its crown's base and its re
     assert.ok(low > Math.min(s.crownBase - depth * 0.12, -0.3) && low < highest, `${what} (${p.standing}): lowest leaves ${low.toFixed(2)} for a crown base of ${s.crownBase.toFixed(2)}`);
   });
 });
+
+test("host world-space leans and edaphic tints transform cleanly into tree frame and clamp safely", () => {
+  const packed = packTrees([
+    { x: 0, y: 0, z: 0, species: 0, yaw: Math.PI * 0.5 },
+    { x: 24, y: 0, z: 0, species: 1, yaw: 0.7 },
+  ]);
+  const leans = new Float32Array([0.28, 0.14, 0.9, 0.9]);
+  const tints = new Float32Array([0.85, 1.12, 0.92, 1.2, 0.96, 0.72]);
+  const basePlan = planVariants(packed, STARTER_SPECIES, DEFAULT_VARIANT_OPTIONS);
+  const customPlan = planVariants(packed, STARTER_SPECIES, { ...DEFAULT_VARIANT_OPTIONS, leans, tints });
+
+  const p0 = customPlan.placements[0];
+  const cy = Math.cos(p0.yaw);
+  const sy = Math.sin(p0.yaw);
+  // Rotate tree-frame lean back to world space using toWorld's yaw matrix.
+  const worldLx = p0.leanX * cy + p0.leanZ * sy;
+  const worldLz = p0.leanZ * cy - p0.leanX * sy;
+  assert.ok(Math.abs(worldLx - 0.28) < 0.04, `expected world leanX ~ 0.28, got ${worldLx}`);
+  assert.ok(Math.abs(worldLz - 0.14) < 0.04, `expected world leanZ ~ 0.14, got ${worldLz}`);
+
+  const p1 = customPlan.placements[1];
+  assert.ok(Math.hypot(p1.leanX, p1.leanZ) <= 0.4801, "lean magnitude clamped <= 0.48");
+  assert.ok(p0.tint[1] > basePlan.placements[0].tint[1] * 1.08, "edaphic green boost applied");
+  assert.ok(p1.tint[2] < basePlan.placements[1].tint[2] * 0.8, "edaphic drought blue reduction applied");
+});

@@ -74,7 +74,7 @@ export function speciesWithReferences(m: RefManifest, mode: RefMode = "leaf"): S
   return out;
 }
 
-const EVERGREEN_BROADLEAVES = new Set(["Eucalyptus", "Coast live oak", "Monterey cypress", "Shrub"]);
+const EVERGREEN_BROADLEAVES = new Set(["Eucalyptus", "Coast live oak", "Holm oak", "Monterey cypress", "Shrub"]);
 
 /** Whether a species sheds its leaves in winter (including European larch, the deciduous conifer). */
 export function isDeciduous(sp: { name: string; latin?: string; architecture: string; leafKind: string }): boolean {

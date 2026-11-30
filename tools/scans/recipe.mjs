@@ -290,7 +290,7 @@ export const BARK = [
     id: "oak",
     source: "oak",
     look: "deep vertical fissures between grey checkered ridges",
-    for: ["Oak", "Hawthorn", "Blackthorn"],
+    for: ["Oak", "Hawthorn", "Blackthorn", "Sweet chestnut"],
     // An oak's ridges 2–6 cm wide (MORPHOLOGY.md): about eight across this tile's width.
     tileCm: [35, 70],
     tileFrom: "estimated: ~8 ridges across, an oak's ridges 2–6 cm",
@@ -325,7 +325,7 @@ export const BARK = [
     id: "spruce",
     source: "spruce",
     look: "small thin grey scales with orange-brown flakes",
-    for: ["Spruce"],
+    for: ["Spruce", "Subalpine fir"],
     // Scales 1–3 cm (Norway, white spruce), 3–10 cm (Sitka): about twenty across the tile.
     tileCm: [60, 60],
     tileFrom: "estimated: ~20 scales across, a spruce's 1–3 cm",
@@ -399,7 +399,7 @@ export const BARK = [
     id: "liveOak",
     source: "ai_liveoak_bark",
     look: "smooth light grey to grey-brown, broad flat ridges between shallow vertical furrows, pale green and grey lichen (an old coast live oak's)",
-    for: ["Coast live oak"],
+    for: ["Coast live oak", "Holm oak"],
     // (Broad lighter-grey ridges between deep furrows on an old coast live oak (MORPHOLOGY.md): some seven across the
     // tile here, each 6–10 cm.)
     tileCm: [60, 60],
@@ -420,7 +420,7 @@ export const BARK = [
     id: "willow",
     source: "ai_willow_bark",
     look: "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
-    for: ["Weeping willow"],
+    for: ["Weeping willow", "Crack willow"],
     // (A willow's corky ridges 2–5 cm wide: some twelve across the tile here.)
     tileCm: [55, 55],
     tileFrom: "estimated: ~12 interlacing ridges across, a willow's 2–5 cm",
@@ -430,7 +430,7 @@ export const BARK = [
     id: "poplar",
     source: "ai_poplar_bark",
     look: "dark grey, deeply and roughly furrowed into thick vertical ridges, a few rounded burrs (a Lombardy poplar's)",
-    for: ["Lombardy poplar"],
+    for: ["Lombardy poplar", "Black poplar"],
     // (Thick ridges, about seven across, and burrs a hand across: a black poplar's burred trunk.)
     tileCm: [60, 60],
     tileFrom: "estimated: ~7 thick ridges across, burrs ~8–10 cm",
@@ -521,7 +521,7 @@ export const BARK = [
     id: "whiteSpruce",
     source: "ai_whitespruce_bark",
     look: "thin pale silvery-grey to light brown bark in small flaky scales, a few resin spots (a white spruce's)",
-    for: ["White spruce"],
+    for: ["White spruce", "Subalpine fir"],
     // (A white spruce's scales 1–3 cm (MORPHOLOGY.md): some thirty across the tile here.)
     tileCm: [50, 50],
     tileFrom: "estimated: ~30 scales across, a white spruce's 1–3 cm",
@@ -613,7 +613,7 @@ export const BARK = [
     id: "hornbeam",
     source: "ai_hornbeam_bark",
     look: "smooth steel-grey bark with faint paler streaks and twisted muscle-like ripples (a hornbeam's)",
-    for: ["Hornbeam"],
+    for: ["Hornbeam", "Rowan"],
     tileCm: [75, 75],
     tileFrom: "estimated: muscle-like flutes 8–18 cm wide across a hornbeam stem",
     delight: 0.7,
@@ -654,12 +654,12 @@ export const LEAVES = [
   // (Six leaves to each of two pictures: the first row of each and two more, as the sheet holds eight.)
   { id: "londonPlane", source: "ai_plane_leaves", look: "broad London plane leaves, three big pointed lobes and two small, sparse coarse teeth, stalks swollen at the base", for: ["Plane"], base: "down", px: 288, lengthCm: 30 },
   { id: "round", source: "LeafSet009", look: "round leaves, toothed", for: ["a host's species (none of the library's now)"], base: "down", px: 288, lengthCm: 9 },
-  { id: "deltoid", source: "LeafSet004", look: "triangular leaves on long stalks", for: ["a host's species (none of the library's now)"], base: "down", px: 320, lengthCm: 10 },
-  { id: "serrate", source: "LeafSet014", look: "ovate leaves, finely toothed, straight veins", for: ["a host's species (none of the library's now)"], base: "down", px: 320, lengthCm: 9 },
+  { id: "deltoid", source: "LeafSet004", look: "triangular leaves on long stalks", for: ["Black poplar"], base: "down", px: 320, lengthCm: 10 },
+  { id: "serrate", source: "LeafSet014", look: "ovate leaves, finely toothed, straight veins", for: ["Sweet chestnut"], base: "down", px: 320, lengthCm: 9 },
   { id: "beech", source: "LeafSet024", look: "oval leaves with wavy margins and straight veins", for: ["Beech"], base: "down", px: 288, lengthCm: 9 },
   { id: "elliptic", source: "LeafSet003", look: "elliptic leaves, toothed", for: ["Shrub"], base: "down", px: 320, lengthCm: 7 },
-  { id: "liveOak", source: "ai_liveoak_leaves", look: "small cupped holly-like coast live oak leaves, spiny-toothed, glossy dark green", for: ["Coast live oak"], base: "down", px: 256, lengthCm: 6 },
-  { id: "lance", source: "LeafSet013", look: "narrow lanceolate leaves", for: ["a host's narrow-leaved species (none of the library's now)"], base: "down", px: 384, lengthCm: 12, skip: [2, 4, 5] },
+  { id: "liveOak", source: "ai_liveoak_leaves", look: "small cupped holly-like coast live oak leaves, spiny-toothed, glossy dark green", for: ["Coast live oak", "Holm oak"], base: "down", px: 256, lengthCm: 6 },
+  { id: "lance", source: "LeafSet013", look: "narrow lanceolate leaves", for: ["Crack willow"], base: "down", px: 384, lengthCm: 12, skip: [2, 4, 5] },
   { id: "scale", source: "LeafSet019", look: "sprays of scale leaves", for: ["Western red cedar"], base: "left", px: 448, lengthCm: 18, deskew: false },
   // (Each picture one branchlet: one to a sprite.)
   { id: "cypress", source: "ai_cypress_spray", look: "Monterey cypress branchlets of scale leaves, dense, dark green", for: ["Monterey cypress"], base: "down", px: 512, lengthCm: 30, deskew: false, whole: true },
@@ -682,7 +682,7 @@ export const LEAVES = [
     id: "fir",
     source: "fir_tree_01",
     look: "fir sprays, flat-needled",
-    for: ["Spruce"],
+    for: ["Spruce", "Subalpine fir"],
     base: "down",
     px: 448,
     lengthCm: 25,
@@ -729,7 +729,7 @@ export const LEAVES = [
   { id: "whitePine", source: "ai_whitepine_shoot", look: "eastern white pine shoots: a slender twig ending in a soft feathery brush of fine blue-green needles", for: ["Eastern white pine"], base: "down", px: 448, lengthCm: 30, deskew: false, whole: true },
   // (Each picture one sprig: one to a sprite. Its yellow flowers kept as such: sprays.ts `Layer.flower`.)
   { id: "gorse", source: "ai_gorse_sprig", look: "a spiny gorse sprig, clusters of yellow pea flowers along its upper half", for: ["Gorse"], base: "down", px: 512, lengthCm: 30, deskew: false, whole: true },
-  { id: "ash", source: "ai_ash_leaves", look: "pinnate European ash compound leaves, nine to thirteen narrow pointed leaflets", for: ["Ash"], base: "down", px: 448, lengthCm: 30, deskew: false, skip: [0, 1, 2, 4] },
+  { id: "ash", source: "ai_ash_leaves", look: "pinnate European ash compound leaves, nine to thirteen narrow pointed leaflets", for: ["Ash", "Rowan"], base: "down", px: 448, lengthCm: 30, deskew: false, skip: [0, 1, 2, 4] },
   { id: "whiteWillow", source: "ai_whitewillow_leaves", look: "narrow lance-shaped white willow leaves, silvery grey-green, some showing their silky white underside", for: ["White willow"], base: "down", px: 384, lengthCm: 9 },
   { id: "lime", source: "ai_lime_leaves", look: "heart-shaped small-leaved lime leaves, finely toothed, pointed tips", for: ["Small-leaved lime"], base: "down", px: 288, lengthCm: 6 },
   { id: "redAlder", source: "ai_redalder_leaves", look: "oval red alder leaves, coarsely double-toothed, prominent straight veins", for: ["Red alder"], base: "down", px: 320, lengthCm: 10 },

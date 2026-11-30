@@ -5,6 +5,7 @@ export { type ImpostorOptions } from "./impostor.ts";
 export { ATMOSPHERE_RANGES, type Atmosphere, type AtmosphereOptions, DEFAULT_ATMOSPHERE, checkAtmosphere, createAtmosphere, evalAerialPerspective, evalSkyScattering } from "./atmosphere.ts";
 export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type ScatterOptions, createGpuScatter, scatterTrees } from "./scatter.ts";
 export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
+export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
@@ -13,6 +14,7 @@ export { OPEN_STAND, STAND_SECTORS, type Stand, type Standing, closedness, stand
 export { PRUNINGS, type PalmLeaf, type Pruning, growPalm } from "./palm.ts";
 export {
   BARK_SETS,
+  BROOM_FLOWERING,
   GORSE_FLOWERING,
   LEAF_SETS,
   SCAN_LOOKS,
@@ -27,3 +29,25 @@ export {
   leafSet,
   scanLookOf,
 } from "./scans.ts";
+export {
+  type AllelePair,
+  type ArchitectureLocus,
+  type BreedCohortOptions,
+  type BredCohort,
+  type CrownLocus,
+  type FoliageBarkLocus,
+  LOCUS_NAMES,
+  type LocusName,
+  type PhenologyVigourLocus,
+  type TreeGenome,
+  type TropismLocus,
+  breedCohort,
+  cloneGenome,
+  crossoverGenomes,
+  decodeDna,
+  encodeDna,
+  genomeToScanLook,
+  genomeToSpecies,
+  mutateGenome,
+  speciesToGenome,
+} from "./genetics.ts";

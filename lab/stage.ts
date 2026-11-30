@@ -2,7 +2,7 @@
 // and a plain lit ground. One place, so a tree in the gallery is lit as it is in the lab.
 
 import * as THREE from "three/webgpu";
-import { dot, float, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, smoothstep, uniform, vec3 } from "three/tsl";
+import { cameraPosition, dot, float, floor, fract, length, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import { type Trees } from "../src/index";
 
 /** The sky's colour at the horizon, for the scene's background and fog. */
@@ -41,10 +41,27 @@ export function makeSky(): THREE.Mesh {
   return sky;
 }
 
+type Vec2Node = THREE.Node<"vec2">;
 type Vec3Node = THREE.Node<"vec3">;
 
+/** Smooth 2D hash value noise (`0..1`, `0` texture bindings) for distance-attenuated meadow turf variation. */
+function hash21(p: Vec2Node) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453123));
+}
+
+function vnoise2(p: Vec2Node) {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(vec2(3, 3).sub(f.mul(2)));
+  const a = hash21(i);
+  const b = hash21(i.add(vec2(1, 0)));
+  const c = hash21(i.add(vec2(0, 1)));
+  const d = hash21(i.add(vec2(1, 1)));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 /**
- * The ground: flat or terrain-displaced grass (rock scree on steep slopes), lit by the same sun and in the
+ * The ground: flat or terrain-displaced meadow turf (rock scree on steep slopes), lit by the same sun and in the
  * same light's colours as the leaves, and in the trees' shade where they cast it (`sunAt`), plus optional
  * physically based aerial perspective (`air`). `materialFor` remakes the material when trees or air change.
  */
@@ -54,11 +71,24 @@ export function makeGround() {
   const uShadeTint = uniform(new THREE.Vector3(0.6, 0.7, 0.88));
   const materialFor = (t: Trees | null, air?: (colour: Vec3Node, at: Vec3Node) => Vec3Node) => {
     const mat = new THREE.MeshBasicNodeMaterial({ fog: !air });
-    const n = normalize(normalWorld);
+    const baseN = normalize(normalWorld);
+    const xz = positionWorld.xz;
+    const microFade = float(1).sub(smoothstep(float(8), float(32), length(positionWorld.sub(cameraPosition))));
+    const turfMacro = vnoise2(xz.mul(0.14));
+    const turfPatch = vnoise2(xz.mul(0.65).add(vec2(7.3, 13.1)));
+    const turfBlade = vnoise2(xz.mul(7.5).add(vec2(23.4, 5.7)));
+    const eps = float(0.08);
+    const bladeDx = vnoise2(xz.add(vec2(eps, 0)).mul(7.5).add(vec2(23.4, 5.7))).sub(turfBlade);
+    const bladeDz = vnoise2(xz.add(vec2(0, eps)).mul(7.5).add(vec2(23.4, 5.7))).sub(turfBlade);
+    const flatWeight = smoothstep(float(0.76), float(0.95), baseN.y);
+    const n = normalize(baseN.add(vec3(bladeDx.negate(), float(0), bladeDz.negate()).mul(0.85).mul(microFade).mul(flatWeight)));
     const lit = max(dot(n, uSun), float(0));
-    const sunLeft = t ? t.sunAt(positionWorld.xz) : float(1);
-    const steep = float(1).sub(smoothstep(float(0.76), float(0.9), n.y));
-    const albedo = mix(vec3(0.16, 0.25, 0.09), vec3(0.27, 0.25, 0.22), steep);
+    const sunLeft = t ? t.sunAt(xz) : float(1);
+    const steep = float(1).sub(smoothstep(float(0.76), float(0.9), baseN.y));
+    const greenMix = mix(vec3(0.12, 0.21, 0.065), vec3(0.19, 0.28, 0.105), turfMacro.mul(0.55).add(turfPatch.mul(0.45)));
+    const thatchAmt = smoothstep(float(0.52), float(0.88), turfPatch).mul(0.28).add(turfBlade.sub(0.5).mul(0.14).mul(microFade));
+    const grassAlbedo = mix(greenMix, vec3(0.24, 0.23, 0.12), thatchAmt.clamp(0, 0.45));
+    const albedo = mix(grassAlbedo, vec3(0.27, 0.25, 0.22), steep);
     const shaded = albedo.mul(mix(uShadeTint, uSunTint, lit.mul(sunLeft)));
     mat.colorNode = air ? air(shaded, positionWorld) : shaded;
     return mat;

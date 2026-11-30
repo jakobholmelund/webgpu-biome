@@ -38,6 +38,7 @@
           <button type="button" data-tab="tech" aria-pressed="false">Techniques</button>
           <button type="button" data-tab="species" aria-pressed="false">Species</button>
           <button type="button" data-tab="style" aria-pressed="false">Style</button>
+          <button type="button" data-tab="breed" aria-pressed="false">Breed</button>
         </div>
       </div>
 
@@ -175,6 +176,51 @@
           <button class="plain" id="reset-style" type="button">Reset look</button>
         </div>
         <div id="style-gui"></div>
+      </div>
+
+      <div class="body" id="tab-breed" hidden>
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Arboretum DNA Nursery</h3>
+            <span id="breed-gen" class="mini-telemetry">Gen 1</span>
+          </div>
+          <p class="sec-note">Pick 1–4 parent cultivars (click trees in the 4×3 clearing or toggle chips below) and breed the next generation.</p>
+          <div class="filter-selects">
+            <select id="breed-parent-a" aria-label="Seed parent A"></select>
+            <select id="breed-parent-b" aria-label="Seed parent B"></select>
+          </div>
+          <div class="browser-actions">
+            <button class="plain" id="breed-seed" type="button">Seed initial cross</button>
+            <button class="go" id="breed-next" type="button">Breed Next Generation</button>
+          </div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Select parents (1–4)</h3>
+            <span id="breed-sel-note" class="sec-note">Selected: #1, #2</span>
+          </div>
+          <div id="breed-chips" class="breed-chips"></div>
+          <div class="breed-slider-row">
+            <label for="breed-mut">Mutation</label>
+            <input id="breed-mut" type="range" min="0" max="60" value="22" />
+            <span id="breed-mut-val">22%</span>
+          </div>
+          <div class="sec-head"><h3>Locus locks (keep from primary parent)</h3></div>
+          <div id="breed-locks" class="chip-row"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Active cultivar DNA</h3>
+            <button class="link-btn" id="breed-copy-dna" type="button">Copy DNA</button>
+          </div>
+          <input id="breed-dna" class="dna-input" type="text" spellcheck="false" aria-label="Cultivar DNA code" />
+          <div class="browser-actions">
+            <button class="plain" id="breed-load-dna" type="button">Load DNA into #1</button>
+            <button class="plain" id="breed-copy-json" type="button">Copy Cultivar JSON</button>
+          </div>
+        </section>
       </div>
     </aside>
 

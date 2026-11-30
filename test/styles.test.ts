@@ -36,6 +36,7 @@ test("light through the leaves varies through every crown, gathered about the su
   }
   assert.ok(REAL_STYLE.throughVary >= 0.6 && LOOK_STYLES.painterly.throughVary >= 0.5, "the realistic and painterly looks vary most");
   assert.ok(REAL_STYLE.moss > DEFAULT_STYLE.moss, "a real trunk carries more moss than a painted one");
+  assert.ok(REAL_STYLE.lichen > DEFAULT_STYLE.lichen, "a real trunk carries more bark lichen than a painted one");
 });
 
 test("a style out of its range is said to be", () => {

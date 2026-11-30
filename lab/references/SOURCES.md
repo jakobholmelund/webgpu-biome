@@ -194,3 +194,23 @@ bases trimmed into a pineapple shape".
 | shrub-ages | Shrub (*Evergreen*) | sapling to mature lineup (generated 2026-11-28 via `agy`) |
 | monterey-pine | Monterey pine (*Pinus radiata*) | mature 4 views: tee, 60m, under, foot (generated 2026-11-28 via `agy`) |
 | monterey-pine-ages | Monterey pine (*Pinus radiata*) | sapling to mature lineup (generated 2026-11-28 via `agy`) |
+| rowan | Rowan (*Sorbus aucuparia*) | generated 2026-11-29 via `agy` |
+| rowan-bare | Rowan (*Sorbus aucuparia*) | winter, leafless (generated 2026-11-29 via `agy`) |
+| rowan-ages | Rowan (*Sorbus aucuparia*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| rowan-ages-bare | Rowan (*Sorbus aucuparia*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| sweet-chestnut | Sweet chestnut (*Castanea sativa*) | generated 2026-11-29 via `agy` |
+| sweet-chestnut-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless (generated 2026-11-29 via `agy`) |
+| sweet-chestnut-ages | Sweet chestnut (*Castanea sativa*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| sweet-chestnut-ages-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| black-poplar | Black poplar (*Populus nigra*) | generated 2026-11-29 via `agy` |
+| black-poplar-bare | Black poplar (*Populus nigra*) | winter, leafless (generated 2026-11-29 via `agy`) |
+| black-poplar-ages | Black poplar (*Populus nigra*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| black-poplar-ages-bare | Black poplar (*Populus nigra*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| crack-willow | Crack willow (*Salix fragilis*) | generated 2026-11-29 via `agy` |
+| crack-willow-bare | Crack willow (*Salix fragilis*) | winter, leafless (generated 2026-11-29 via `agy`) |
+| crack-willow-ages | Crack willow (*Salix fragilis*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| crack-willow-ages-bare | Crack willow (*Salix fragilis*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| holm-oak | Holm oak (*Quercus ilex*) | evergreen 4 views: tee, 60m, under, foot (generated 2026-11-29 via `agy`) |
+| holm-oak-ages | Holm oak (*Quercus ilex*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| subalpine-fir | Subalpine fir (*Abies lasiocarpa*) | evergreen 4 views: tee, 60m, under, foot (generated 2026-11-29 via `agy`) |
+| subalpine-fir-ages | Subalpine fir (*Abies lasiocarpa*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |

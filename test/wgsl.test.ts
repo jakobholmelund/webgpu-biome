@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
+import { float } from "three/tsl";
 import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees } from "../src/index.ts";
 import { makeHillTerrainTexture } from "../lab/world.ts";
 
@@ -44,7 +45,7 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
         species: ALL_SPECIES,
         look,
         scans: false,
-        world: atm ? { air: atm.air } : undefined,
+        world: atm ? { air: atm.air, ground: (xz) => xz.x.mul(0.15), sun: () => float(0.85) } : undefined,
       });
       const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
       const scene = new THREE.Scene();

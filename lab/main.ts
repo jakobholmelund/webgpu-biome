@@ -12,6 +12,7 @@ import {
   ALL_SPECIES,
   ATMOSPHERE_RANGES,
   type AtmosphereOptions,
+  type BredCohort,
   DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
   DEFAULT_STYLE,
@@ -20,7 +21,9 @@ import {
   type FarMode,
   type ImpostorOptions,
   LEAF_KIND_ROWS,
+  LOCUS_NAMES,
   LOOK_STYLES,
+  type LocusName,
   OCCLUSION_MODES,
   type OcclusionMode,
   OPEN_STAND,
@@ -41,13 +44,17 @@ import {
   type TreeStyle,
   type Trees,
   type VariantOptions,
+  breedCohort,
   checkSpecies,
   cloneSpecies,
   createAtmosphere,
   createGpuScatter,
   createTrees,
+  decodeDna,
   forkHeight,
   formOf,
+  genomeToScanLook,
+  speciesToGenome,
 } from "../src/index";
 import {
   DEFAULT_HILLS_SCATTER,
@@ -72,10 +79,10 @@ const STORE_KEY = "tree-lab-preset-v3";
 const INPUT_STORE_KEY = "tree-lab-input-mode";
 const query = new URLSearchParams(location.search);
 
-type SceneName = "one" | "ages" | "specimen" | "grove" | "woodland" | "hills" | "course";
+type SceneName = "one" | "ages" | "specimen" | "grove" | "woodland" | "hills" | "course" | "nursery";
 type StandMode = "auto" | "open" | "edge" | "interior";
 type EyeName = "standing" | "tree" | "overhead" | "course";
-type StudioTab = "world" | "tech" | "species" | "style";
+type StudioTab = "world" | "tech" | "species" | "style" | "breed";
 type DistanceStop = "close" | "near" | "mid" | "far" | "vista";
 type InputMode = "trackpad" | "mouse";
 
@@ -95,6 +102,7 @@ const SCENES: [string, SceneName][] = [
   ["Wood edge", "woodland"],
   ["Hills", "hills"],
   ["Course", "course"],
+  ["Nursery", "nursery"],
 ];
 const EYES: [string, EyeName, number][] = [
   ["Standing", "standing", 1.7],
@@ -164,6 +172,33 @@ async function start() {
 
   let species: TreeSpecies[] = ALL_SPECIES.map((s) => cloneSpecies(s));
   let scanLooks: Record<string, Partial<ScanLook>> = {};
+  const nurseryParentNames: [string, string] = ["Oak", "Weeping willow"];
+  const nurseryLockedLoci = new Set<LocusName>();
+  const nurserySelected = new Set<number>([0, 1]);
+  let nurseryMutRate = 0.22;
+  let nurseryFocus = 0;
+  let nurserySeedCounter = 1;
+  const seedInitialCohort = (aName: string, bName: string): BredCohort => {
+    const a = species.find((s) => s.name === aName) ?? species[0];
+    const b = species.find((s) => s.name === bName) ?? species[1] ?? species[0];
+    return breedCohort([speciesToGenome(a, 101), speciesToGenome(b, 202)], {
+      count: 12,
+      mutationRate: nurseryMutRate,
+      mutationStrength: Math.min(0.35, nurseryMutRate * 0.7),
+      seed: nurserySeedCounter * 733,
+    });
+  };
+  let nurseryCohort: BredCohort = seedInitialCohort(nurseryParentNames[0], nurseryParentNames[1]);
+  const nurseryPositions = (cohort: BredCohort): { x: number; z: number; step: number }[] => {
+    let maxR = 4;
+    for (const sp of cohort.species) if (sp.crownRadius > maxR) maxR = sp.crownRadius;
+    const step = Math.max(15, Math.min(28, maxR * 2.45));
+    return cohort.species.map((_, i) => {
+      const col = (i % 4) - 1.5;
+      const row = Math.floor(i / 4) - 1;
+      return { x: col * step, z: row * step, step };
+    });
+  };
   const style: TreeStyle = { ...DEFAULT_STYLE };
   const detail: TreeDetail = { ...DEFAULT_DETAIL };
   const variants: VariantOptions = {
@@ -315,6 +350,10 @@ async function start() {
       case "hills":
       case "course":
         return state.fill ? only(course([species[row]])) : course(species);
+      case "nursery": {
+        const pos = nurseryPositions(nurseryCohort);
+        return nurseryCohort.species.map((_, i) => ({ x: pos[i].x, y: 0, z: pos[i].z, species: i, seed: 100 + i }));
+      }
     }
   };
 
@@ -322,8 +361,8 @@ async function start() {
     setTerrain(state.scene === "hills" ? hillHeight : null, scatterCfg.side);
     const applyStand = state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen");
     const vOpts: VariantOptions =
-      state.scene === "ages"
-        ? { ...variants, shapes: Math.max(4, variants.shapes), stands: false }
+      state.scene === "ages" || state.scene === "nursery"
+        ? { ...variants, shapes: Math.max(12, variants.shapes), stands: false }
         : applyStand
           ? { ...variants, stands: true }
           : { ...variants };
@@ -376,9 +415,12 @@ async function start() {
       }
     }
 
+    const activeSpecies = state.scene === "nursery" ? nurseryCohort.species : species;
+    const mergedLooks =
+      state.scene === "nursery" ? { ...scanLooks, ...nurseryCohort.scanLooks } : scanLooks;
     const made = createTrees({
       trees: treeInput,
-      species,
+      species: activeSpecies,
       stands,
       prunings,
       variants: vOpts,
@@ -387,7 +429,7 @@ async function start() {
         ? {
             barkSize: scansCfg.barkSize,
             ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
-            ...(Object.keys(scanLooks).length > 0 ? { looks: scanLooks } : {}),
+            ...(Object.keys(mergedLooks).length > 0 ? { looks: mergedLooks } : {}),
           }
         : false,
       impostors: { ...impostors },
@@ -410,11 +452,42 @@ async function start() {
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.minDistance = 1.5;
   controls.maxDistance = 6000;
-  canvas.addEventListener("pointerdown", () => {
+  let downX = 0;
+  let downY = 0;
+  canvas.addEventListener("pointerdown", (e) => {
     cancelGlide();
+    downX = e.clientX;
+    downY = e.clientY;
     canvas.classList.add("dragging");
   });
-  addEventListener("pointerup", () => canvas.classList.remove("dragging"));
+  const pickRay = new THREE.Raycaster();
+  const pickNdc = new THREE.Vector2();
+  const nurseryGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const pickHit = new THREE.Vector3();
+  addEventListener("pointerup", (e) => {
+    canvas.classList.remove("dragging");
+    if (e.target === canvas && state.scene === "nursery" && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) {
+      const rect = canvas.getBoundingClientRect();
+      pickNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      pickNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      pickRay.setFromCamera(pickNdc, camera);
+      if (pickRay.ray.intersectPlane(nurseryGroundPlane, pickHit)) {
+        const pos = nurseryPositions(nurseryCohort);
+        let best = -1;
+        let bestDist = Infinity;
+        for (let i = 0; i < pos.length; i++) {
+          const d = Math.hypot(pickHit.x - pos[i].x, pickHit.z - pos[i].z);
+          if (d < pos[i].step * 0.55 && d < bestDist) {
+            bestDist = d;
+            best = i;
+          }
+        }
+        if (best >= 0) {
+          toggleNurseryParent(best);
+        }
+      }
+    }
+  });
 
   const isMac = /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
   const storedInput = (() => {
@@ -512,6 +585,12 @@ async function start() {
       if (eye === "overhead") return { at: [0, 110, 240], look: [0, 12, -40] };
       return { at: [-90, 65, 340], look: [0, 10, 0] };
     }
+    if (name === "nursery") {
+      if (eye === "standing") return { at: [0, 4.2, 66], look: [0, 6.5, 0] };
+      if (eye === "tree") return { at: [0, 14, 58], look: [0, 6, 0] };
+      if (eye === "overhead") return { at: [0, 76, 22], look: [0, 0, 0] };
+      return { at: [0, 28, 86], look: [0, 6, 0] };
+    }
     if (eye === "standing") return { at: [180, 1.7, 0], look: [180, 6, -200] };
     if (eye === "tree") return { at: [40, 8, 40], look: [100, 8, 90] };
     if (eye === "overhead") return { at: [0, 60, 400], look: [0, 0, 0] };
@@ -556,8 +635,43 @@ async function start() {
   // ---- Envelopes ----
 
   let envelopes: THREE.Group | null = null;
+  let nurseryRings: THREE.Group | null = null;
   const envelopeScene = () => state.scene === "one" || state.scene === "ages" || state.scene === "specimen";
+  const refreshNurseryRings = () => {
+    if (nurseryRings) {
+      scene.remove(nurseryRings);
+      nurseryRings.traverse((c) => {
+        if (c instanceof THREE.Mesh) {
+          c.geometry.dispose();
+          (c.material as THREE.Material).dispose();
+        }
+      });
+      nurseryRings = null;
+    }
+    if (state.scene !== "nursery") return;
+    const g = new THREE.Group();
+    const pos = nurseryPositions(nurseryCohort);
+    for (let i = 0; i < pos.length; i++) {
+      const selected = nurserySelected.has(i);
+      const rIn = selected ? 2.2 : 1.5;
+      const rOut = selected ? 2.75 : 1.82;
+      const geo = new THREE.RingGeometry(rIn, rOut, 32);
+      const mat = new THREE.MeshBasicNodeMaterial({
+        color: selected ? 0x2b6e44 : 0xa39a84,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: selected ? 0.92 : 0.45,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(pos[i].x, 0.05, pos[i].z);
+      g.add(m);
+    }
+    nurseryRings = g;
+    scene.add(g);
+  };
   const refreshEnvelope = () => {
+    refreshNurseryRings();
     if (envelopes) {
       scene.remove(envelopes);
       disposeEnvelopes(envelopes);
@@ -631,7 +745,8 @@ async function start() {
   let growing = false;
   let growToken = 0;
   let growTimer = 0;
-  const problemsOfAll = () => species.flatMap((s) => checkSpecies(s).map((p) => `${s.name}: ${p}`));
+  const problemsOfAll = () =>
+    (state.scene === "nursery" ? nurseryCohort.species : species).flatMap((s) => checkSpecies(s).map((p) => `${s.name}: ${p}`));
   const regrow = async (): Promise<boolean> => {
     clearTimeout(growTimer);
     const problems = problemsOfAll();
@@ -1850,6 +1965,165 @@ async function start() {
     said(`Reset style to ${state.look} look defaults.`);
   });
 
+  // ---- Breed (Arboretum DNA Nursery) tab ----
+
+  const breedParentA = el<HTMLSelectElement>("breed-parent-a");
+  const breedParentB = el<HTMLSelectElement>("breed-parent-b");
+  const breedGenEl = el("breed-gen");
+  const breedSelNote = el("breed-sel-note");
+  const breedChipsHost = el("breed-chips");
+  const breedLocksHost = el("breed-locks");
+  const breedMutInput = el<HTMLInputElement>("breed-mut");
+  const breedMutVal = el("breed-mut-val");
+  const breedDnaInput = el<HTMLInputElement>("breed-dna");
+
+  for (const sp of species) {
+    breedParentA.append(Object.assign(document.createElement("option"), { value: sp.name, textContent: sp.name }));
+    breedParentB.append(Object.assign(document.createElement("option"), { value: sp.name, textContent: sp.name }));
+  }
+  breedParentA.value = nurseryParentNames[0];
+  breedParentB.value = nurseryParentNames[1];
+
+  const locusLabels: Record<LocusName, string> = {
+    architecture: "Architecture",
+    crown: "Crown",
+    tropism: "Tropism",
+    foliageBark: "Foliage & Bark",
+    phenologyVigour: "Phenology",
+  };
+  const lockButtons = LOCUS_NAMES.map((locus) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plain";
+    b.textContent = locusLabels[locus];
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      if (nurseryLockedLoci.has(locus)) nurseryLockedLoci.delete(locus);
+      else nurseryLockedLoci.add(locus);
+      b.setAttribute("aria-pressed", String(nurseryLockedLoci.has(locus)));
+    });
+    breedLocksHost.append(b);
+    return b;
+  });
+  void lockButtons;
+
+  const chipButtons: HTMLButtonElement[] = [];
+  for (let i = 0; i < 12; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `#${i + 1}`;
+    b.addEventListener("click", () => toggleNurseryParent(i));
+    breedChipsHost.append(b);
+    chipButtons.push(b);
+  }
+
+  function refreshBreedUi() {
+    breedGenEl.textContent = `Gen ${nurseryCohort.generation}`;
+    const selList = [...nurserySelected].sort((a, b) => a - b);
+    breedSelNote.textContent = `Selected: ${selList.map((i) => `#${i + 1}`).join(", ")}`;
+    chipButtons.forEach((b, i) => {
+      const sp = nurseryCohort.species[i];
+      b.setAttribute("aria-pressed", String(nurserySelected.has(i)));
+      if (sp) b.title = `${sp.name} · ${sp.architecture} · ${sp.height}m · ${sp.leafKind}`;
+    });
+    breedDnaInput.value = nurseryCohort.dnaCodes[nurseryFocus] ?? nurseryCohort.dnaCodes[0] ?? "";
+    refreshNurseryRings();
+  }
+
+  function toggleNurseryParent(idx: number) {
+    if (idx < 0 || idx >= nurseryCohort.species.length) return;
+    nurseryFocus = idx;
+    if (nurserySelected.has(idx)) {
+      if (nurserySelected.size > 1) nurserySelected.delete(idx);
+    } else {
+      if (nurserySelected.size >= 4) {
+        const first = nurserySelected.values().next().value;
+        if (first !== undefined) nurserySelected.delete(first);
+      }
+      nurserySelected.add(idx);
+    }
+    refreshBreedUi();
+  }
+
+  breedMutInput.addEventListener("input", () => {
+    nurseryMutRate = Number(breedMutInput.value) / 100;
+    breedMutVal.textContent = `${breedMutInput.value}%`;
+  });
+
+  const openNurseryScene = async () => {
+    if (state.scene !== "nursery") {
+      state.scene = "nursery";
+      setFog();
+      const v = viewFor("nursery", defaultEye("nursery"));
+      lookFrom(v.at, v.look);
+      refreshScene();
+    }
+    refreshBreedUi();
+    await regrow();
+  };
+
+  el("breed-seed").addEventListener("click", () => {
+    nurserySeedCounter++;
+    nurseryParentNames[0] = breedParentA.value;
+    nurseryParentNames[1] = breedParentB.value;
+    nurseryCohort = seedInitialCohort(nurseryParentNames[0], nurseryParentNames[1]);
+    nurserySelected.clear();
+    nurserySelected.add(0);
+    nurserySelected.add(1);
+    nurseryFocus = 0;
+    void openNurseryScene();
+    said(`Seeded Nursery cross: ${nurseryParentNames[0]} × ${nurseryParentNames[1]}`);
+  });
+
+  el("breed-next").addEventListener("click", () => {
+    nurserySeedCounter++;
+    const sel = [...nurserySelected].sort((a, b) => a - b).map((i) => nurseryCohort.genomes[i]).filter(Boolean);
+    const parents = sel.length > 0 ? sel : [nurseryCohort.genomes[0], nurseryCohort.genomes[1]].filter(Boolean);
+    nurseryCohort = breedCohort(parents, {
+      count: 12,
+      mutationRate: nurseryMutRate,
+      mutationStrength: Math.min(0.4, nurseryMutRate * 0.72 + 0.04),
+      lockedLoci: [...nurseryLockedLoci],
+      keepElites: 1,
+      seed: nurserySeedCounter * 1009,
+    });
+    nurserySelected.clear();
+    nurserySelected.add(0);
+    nurserySelected.add(1);
+    nurseryFocus = 0;
+    void openNurseryScene();
+    said(`Bred Gen ${nurseryCohort.generation} from ${parents.length} selected parent(s).`);
+  });
+
+  el("breed-load-dna").addEventListener("click", () => {
+    try {
+      const g = decodeDna(breedDnaInput.value);
+      nurseryCohort = breedCohort([g], { count: 12, mutationRate: nurseryMutRate, keepElites: 1, seed: ++nurserySeedCounter * 577 });
+      nurserySelected.clear();
+      nurserySelected.add(0);
+      nurseryFocus = 0;
+      void openNurseryScene();
+      said(`Loaded DNA cultivar into Nursery #1.`);
+    } catch (err) {
+      said(`Invalid DNA: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  el("breed-copy-dna").addEventListener("click", () => {
+    const code = nurseryCohort.dnaCodes[nurseryFocus] ?? breedDnaInput.value;
+    void navigator.clipboard?.writeText(code);
+    said(`Copied ${code}`);
+  });
+
+  el("breed-copy-json").addEventListener("click", () => {
+    const sp = nurseryCohort.species[nurseryFocus] ?? nurseryCohort.species[0];
+    void navigator.clipboard?.writeText(JSON.stringify(sp, null, 2));
+    said(`Copied ${sp.name} TreeSpecies JSON.`);
+  });
+
+  refreshBreedUi();
+  if (state.scene === "nursery") switchTab("breed");
+
   const STYLE_NAMES: Record<keyof TreeStyle, string> = {
     steps: "flat bands",
     bands: "band count",
@@ -1861,6 +2135,7 @@ async function start() {
     throughWarp: "through leaf warp",
     throughVary: "through leaf vary",
     moss: "moss on wood",
+    lichen: "bark lichens",
     wrap: "light wrap",
     strokes: "brush strokes",
     selfShade: "self shading",
@@ -1884,7 +2159,7 @@ async function start() {
     ["Shading & crown light", true, ["structure", "density", "selfShade", "fullLight", "wrap", "bright", "steps", "bands"]],
     ["Form, lobes & cards", true, ["round", "lobe", "bulge", "dabScale", "leafSize", "faceEye", "sprigs", "strokes", "jitter"]],
     ["Sun through & rim", false, ["through", "throughPower", "throughWarp", "throughVary", "rim", "warm", "cool", "chroma"]],
-    ["Bark, moss & bloom", false, ["bark", "moss", "bloom"]],
+    ["Bark, moss & bloom", false, ["bark", "moss", "lichen", "bloom"]],
   ];
   for (const [title, open, keys] of STYLE_GROUPS) {
     const f = styleGui.addFolder(title);
@@ -2119,6 +2394,29 @@ async function start() {
         syncAir();
         rebuildSpecies();
         lookFrom([0, 4.5, 38], [0, 8, 0]);
+        await regrow();
+      },
+    },
+    {
+      id: "nursery-breed",
+      label: "Arboretum DNA Nursery (Breed)",
+      tab: "breed",
+      async apply() {
+        state.scene = "nursery";
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = false;
+        Object.assign(style, LOOK_STYLES.real);
+        scansCfg.enabled = true;
+        light.hour = 9.5;
+        light.windSpeed = 3;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        const v = viewFor("nursery", "standing");
+        lookFrom(v.at, v.look);
+        refreshBreedUi();
         await regrow();
       },
     },
@@ -2476,6 +2774,7 @@ async function start() {
     farMode?: FarMode;
     distance?: DistanceStop;
     studioView?: "tee" | "60m" | "under" | "foot" | "trunk" | "ages";
+    nurseryDnaCodes?: string[];
   }
 
   const frameStudioView = (viewKey: "tee" | "60m" | "under" | "foot" | "trunk" | "ages") => {
@@ -2541,6 +2840,22 @@ async function start() {
       state.look = payload.look;
       Object.assign(style, LOOK_STYLES[payload.look]);
       if (payload.look === "real") scansCfg.enabled = true;
+    }
+    if (Array.isArray(payload.nurseryDnaCodes) && payload.nurseryDnaCodes.length > 0) {
+      const decoded = payload.nurseryDnaCodes.slice(0, 12).map((code) => decodeDna(code));
+      nurseryCohort = {
+        genomes: decoded,
+        species: decoded.map((_, idx) =>
+          payload.upsertSpecies?.[idx] ? cloneSpecies(payload.upsertSpecies[idx]) : nurseryCohort.species[idx] ?? species[0],
+        ),
+        scanLooks: { ...(payload.scanLooks ?? {}) },
+        dnaCodes: [...payload.nurseryDnaCodes.slice(0, 12)],
+        generation: decoded[0]?.generation ?? nurseryCohort.generation + 1,
+      };
+      for (let idx = 0; idx < nurseryCohort.species.length; idx++) {
+        nurseryCohort.scanLooks[nurseryCohort.species[idx].name] = genomeToScanLook(decoded[idx]);
+      }
+      refreshBreedUi();
     }
     if (payload.scene && SCENES.some(([, n]) => n === payload.scene)) {
       state.scene = payload.scene;

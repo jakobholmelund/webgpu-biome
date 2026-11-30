@@ -28,6 +28,13 @@ import {
   checkSpecies,
   cloneSpecies,
 } from "../src/species.ts";
+import {
+  LOCUS_NAMES,
+  type LocusName,
+  breedCohort,
+  decodeDna,
+  speciesToGenome,
+} from "../src/genetics.ts";
 import { standingOf, standsOf } from "../src/stand.ts";
 import { LOOK_STYLES, TREE_LOOKS, type TreeLook } from "../src/styles.ts";
 import { type GrownTree, type TreeSize } from "../src/tree.ts";
@@ -884,6 +891,97 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
       return okText(
         savedTo ? `Saved validated preset (${selected.length} species) to \`${savedTo}\`.` : json,
         { savedTo, preset: verified },
+      );
+    },
+  });
+
+  server.registerTool({
+    name: "breed_trees",
+    title: "Breed Hybrid Tree Cultivars",
+    description: "Breeds a cohort of offspring trees via linked-locus diploid crossover and mutation from species names or `DNA1-...` codes, returning cultivar stats, DNA strings, and optional live Nursery push.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        parents: {
+          type: "array",
+          items: { type: "string" },
+          description: "1 to 4 parent species names (e.g. ['Oak', 'Weeping willow']) or DNA1-... codes",
+        },
+        count: { type: "number", description: "Cohort size 1..16 (default 12)" },
+        mutationRate: { type: "number", description: "0..1 (default 0.24)" },
+        mutationStrength: { type: "number", description: "0..0.5 (default 0.14)" },
+        lockedLoci: {
+          type: "array",
+          items: { type: "string", enum: [...LOCUS_NAMES] },
+          description: "Optional loci to inherit unchanged from the first parent",
+        },
+        seed: { type: "number" },
+        registerOffspring: { type: "boolean", description: "Register offspring in session customSpecies (default true)" },
+        pushToLab: { type: "boolean", description: "Push nursery cohort live to `/lab/` Nursery scene" },
+      },
+      required: ["parents"],
+    },
+    handler: async (args) => {
+      const rawParents = Array.isArray(args.parents) ? args.parents : [];
+      if (rawParents.length === 0) return errText("Provide at least 1 parent species name or DNA1-... code.");
+      const parentGenomes = [];
+      for (const p of rawParents.slice(0, 4)) {
+        const s = String(p).trim();
+        if (s.startsWith("DNA1-")) {
+          parentGenomes.push(decodeDna(s));
+        } else {
+          const sp = findSpecies(s);
+          if (!sp) return errText(`Unknown parent species "${s}".`);
+          parentGenomes.push(speciesToGenome(sp));
+        }
+      }
+
+      const count = typeof args.count === "number" && Number.isFinite(args.count) ? clamp(Math.round(args.count), 1, 16) : 12;
+      const mutationRate = typeof args.mutationRate === "number" && Number.isFinite(args.mutationRate) ? clamp(args.mutationRate, 0, 1) : 0.24;
+      const mutationStrength = typeof args.mutationStrength === "number" && Number.isFinite(args.mutationStrength) ? clamp(args.mutationStrength, 0, 0.5) : 0.14;
+      const lockedLoci = Array.isArray(args.lockedLoci)
+        ? (args.lockedLoci.filter((l) => (LOCUS_NAMES as readonly string[]).includes(String(l))) as LocusName[])
+        : [];
+      const seed = typeof args.seed === "number" && Number.isFinite(args.seed) ? Math.trunc(args.seed) : undefined;
+
+      const cohort = breedCohort(parentGenomes, { count, mutationRate, mutationStrength, lockedLoci, seed });
+      const registerOff = args.registerOffspring !== false;
+      if (registerOff) {
+        for (let i = 0; i < cohort.species.length; i++) {
+          const sp = cohort.species[i];
+          customSpecies.set(sp.name.toLowerCase(), cloneSpecies(sp));
+          const lk = cohort.scanLooks[sp.name];
+          if (lk) customLooks.set(sp.name, lk);
+        }
+      }
+
+      let sync: { pushed: boolean; url?: string; seq?: number; note?: string } = { pushed: false };
+      if (args.pushToLab) {
+        sync = await pushPayloadToLab({
+          scene: "nursery",
+          upsertSpecies: cohort.species,
+          scanLooks: cohort.scanLooks,
+          nurseryDnaCodes: cohort.dnaCodes,
+        });
+      }
+
+      const offspring = cohort.species.map((sp, i) => ({
+        index: i + 1,
+        name: sp.name,
+        dna: cohort.dnaCodes[i],
+        architecture: sp.architecture,
+        height: sp.height,
+        crownRadius: sp.crownRadius,
+        leafKind: sp.leafKind,
+        leafColor: sp.leafColor,
+      }));
+      const topMetrics = measureTree(cohort.species[0], 1);
+      const secondIdx = offspring.length > 1 ? 1 : 0;
+      const previewAscii = renderAsciiSilhouette(measureTree(cohort.species[secondIdx], 1).grown, 14, 32);
+
+      return okText(
+        `Bred Generation ${cohort.generation} cohort (${offspring.length} cultivars): #1 ${offspring[0].dna}\n\n#1 ${cohort.species[0].name} (${cohort.species[0].height}m):\n${renderAsciiSilhouette(topMetrics.grown, 14, 32)}\n\n#${secondIdx + 1}:\n${previewAscii}`,
+        { generation: cohort.generation, offspring, sync },
       );
     },
   });

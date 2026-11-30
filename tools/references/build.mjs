@@ -71,6 +71,12 @@ export const SETS = {
   elder: { species: "Elder", note: "" },
   "scotch-broom": { species: "Scotch broom", note: "" },
   blackthorn: { species: "Blackthorn", note: "" },
+  rowan: { species: "Rowan", note: "" },
+  "sweet-chestnut": { species: "Sweet chestnut", note: "" },
+  "black-poplar": { species: "Black poplar", note: "" },
+  "crack-willow": { species: "Crack willow", note: "" },
+  "holm-oak": { species: "Holm oak", note: "" },
+  "subalpine-fir": { species: "Subalpine fir", note: "" },
 };
 /** The views, in the gallery's order, and the gallery's view each is set beside. */
 export const REF_VIEWS = [

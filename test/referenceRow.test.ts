@@ -251,6 +251,10 @@ test("isDeciduous separates winter-bare species from evergreens and setsFor filt
     "Elder",
     "Sea buckthorn",
     "Scotch broom",
+    "Rowan",
+    "Sweet chestnut",
+    "Black poplar",
+    "Crack willow",
   ]) {
     const leaf = setsFor(manifest, species, "leaf");
     assert.equal(leaf.length, 1, `${species} leaf set`);
@@ -279,6 +283,8 @@ test("isDeciduous separates winter-bare species from evergreens and setsFor filt
     "Queen palm",
     "Gorse",
     "Monterey pine",
+    "Holm oak",
+    "Subalpine fir",
   ]) {
     const leaf = setsFor(manifest, species, "leaf");
     assert.equal(leaf.length, 1, `${species} leaf set`);

@@ -1066,14 +1066,14 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
         const cy0 = sk.y[foot];
         const cz0 = sk.z[foot];
         const ROOT_STATIONS = [0, 0.24, 0.52, 0.80, 1.0] as const;
-        const ROOT_SIDES = 6;
+        const ROOT_SIDES = 10;
         const rMaxCap = 0.44 * trunk;
         for (let ri = 0; ri < rootCount; ri++) {
           const lb = pool[ri];
           const rBase = Math.max(0.022, Math.min(rMaxCap, rFoot * (0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)));
           const rTip = Math.max(0.018, Math.min(0.35 * rBase, 0.045 * rFoot));
           const reach = rFoot * (1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
-          const rStart = 0.42 * rFoot;
+          const rStart = 0.22 * rFoot;
           const wiggle = (hash01(foot * 31 + v * 977 + ri, 71) - 0.5) * 0.28;
           const hook = (hash01(foot * 31 + v * 977 + ri, 72) - 0.5) * 0.16;
           const rads = ROOT_STATIONS.map((t) => (t >= 1 ? rTip : Math.max(rTip, Math.min(rMaxCap, rBase * (1 - 0.62 * t) ** 1.15))));
@@ -1083,14 +1083,14 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
             const rk = rads[k];
             const yOff =
               k === 0
-                ? Math.min(0.36 * hf, 0.52 * rFoot)
+                ? Math.min(0.18 * hf, 0.28 * rFoot)
                 : k === 1
-                  ? 0.30 * rk
+                  ? 0.14 * rk
                   : k === 2
-                    ? 0.12 * rk
+                    ? 0.02 * rk
                     : k === 3
-                      ? -0.15 * rk
-                      : -0.18 - 0.35 * rBase;
+                      ? -0.16 * rk
+                      : -0.34 - 0.4 * rBase;
             return [cx0 + dist * Math.cos(az), cy0 + yOff, cz0 + dist * Math.sin(az)];
           });
           const dirs = pts.map((_, k) => {
@@ -1105,7 +1105,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
           for (let k = 0; k < pts.length; k++) {
             const c = pts[k];
             const d = dirs[k];
-            if (k > 0) rootAlong -= Math.hypot(c[0] - pts[k - 1][0], c[1] - pts[k - 1][1], c[2] - pts[k - 1][2]);
+            if (k > 0) rootAlong -= Math.hypot(c[0] - pts[k - 1][0], c[1] - pts[k - 1][1], c[2] - pts[k - 1][2]) * 0.7;
             ru = norm(sub(ru, scale(d, dot(ru, d))));
             if (!Number.isFinite(ru[0]) || Math.hypot(ru[0], ru[1], ru[2]) < 0.5) ru = basis(d)[0];
             const rw = cross(d, ru);
@@ -1137,7 +1137,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
               b.putAt(RADIAL, e0, e1, e2, r);
               b.putAt(NORMAL, q0 / ql, q1 / ql, q2 / ql);
               b.putAt(LIMB, rootLimb[0], rootLimb[1], rootLimb[2], v);
-              b.putAt(WOOD, rootAlong, 0, ownFrom, 1);
+              b.putAt(WOOD, rootAlong, 0, ownFrom, 0.75);
               b.putAt(FRAME, ru[0], ru[1], ru[2]);
               b.putAt(AXIS, d[0], d[1], d[2]);
               const idx = b.next();
@@ -1149,10 +1149,10 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
           const dStart = dirs[0];
           const startApex = b.vertex({
             position: pts[0],
-            aRadial: [-dStart[0], -dStart[1], -dStart[2], 0.25 * rads[0]],
+            aRadial: [-dStart[0], -dStart[1], -dStart[2], 0.1 * rads[0]],
             aNormal: [-dStart[0], -dStart[1], -dStart[2]],
             aLimb: [...rootLimb, v],
-            aWood: [startAlong, 0, ownFrom, 1],
+            aWood: [startAlong, 0, ownFrom, 0.75],
             aFrame: ru,
             aAxis: dStart,
           });
@@ -1164,7 +1164,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
             aRadial: [dEnd[0], dEnd[1], dEnd[2], rTip],
             aNormal: dEnd,
             aLimb: [...rootLimb, v],
-            aWood: [rootAlong, 0, ownFrom, 1],
+            aWood: [rootAlong, 0, ownFrom, 0.75],
             aFrame: ru,
             aAxis: dEnd,
           });
@@ -1908,13 +1908,15 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         // would crowd along a line or two.)
         // (In a tree whose leaves lie in pads, `habit.pads`, flattened into a shelf: wider, and thin.)
         const spread = fix && !filler ? r * (clothing ? 0.2 : 0.55) * Math.sqrt(hash01(k, 26)) : 0;
-        const wide = 1 + PAD_WIDE * pads;
+        const pineShelf = fix && (fix.rise ?? 0) >= 0.7 ? 1 : 0;
+        const wide = Math.max(1 + PAD_WIDE * pads, 1 + 0.28 * pineShelf);
+        const flatV = Math.min(1 - PAD_FLAT * pads, 1 - 0.55 * pineShelf);
         // (A weeping tree's sprays, `lift`, spring from as high as their clump is hung over its wood: a
         // whip's arch, its crown's clothed top. Hung from the wood, they left it bare over them.)
         const lift = fix?.lift ? Math.max(0, cl.y[c] - at0.p[1]) : 0;
-        // (A pine's tufts, held up off their shoots, make a cushion domed above them: none hang under it.)
+        // (A pine's tufts, held up off their shoots, make a layered bough shelf rather than hanging below the branch.)
         const offUp = fix && (fix.rise ?? 0) > 0.5 ? Math.abs(off[1]) : off[1];
-        const from = fix && !filler ? { p: [at0.p[0] + off[0] * spread * wide, at0.p[1] + lift + offUp * spread * (1 - PAD_FLAT * pads), at0.p[2] + off[2] * spread * wide], d: at0.d } : lift > 0 ? { p: [at0.p[0], at0.p[1] + lift, at0.p[2]], d: at0.d } : at0;
+        const from = fix && !filler ? { p: [at0.p[0] + off[0] * spread * wide, at0.p[1] + lift + offUp * spread * flatV, at0.p[2] + off[2] * spread * wide], d: at0.d } : lift > 0 ? { p: [at0.p[0], at0.p[1] + lift, at0.p[2]], d: at0.d } : at0;
         // (A hanging spray's twig turned down, as far as the species' sprays hang: a eucalyptus's, a willow's;
         // its big cards too, the clump's hanging mass.)
         // (Less on a clump facing the sky, as far as its kind says: `hangTop`.)

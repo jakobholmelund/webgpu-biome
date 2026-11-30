@@ -124,6 +124,15 @@ export interface VariantOptions {
    * set as it has always been).
    */
   seed?: number;
+  /**
+   * Optional per-tree world-space trunk lean `[leanX, leanZ]` (`2 * N` floats, as `sin(angle)` in world XZ)
+   * applied atop gentle random jitter so phototropic, shoreline, or wind-flagged leans point accurately in world space.
+   */
+  leans?: Float32Array;
+  /**
+   * Optional per-tree linear leaf tint multiplier `[r, g, b]` (`3 * N` floats) for host edaphic moisture/fertility/exposure gradients.
+   */
+  tints?: Float32Array;
 }
 
 /**
@@ -570,6 +579,42 @@ export function planVariants(packed: Float32Array, species: readonly TreeSpecies
         const pick = linearRgb(own);
         const base = linearRgb(sp.leafColor);
         const ratio = pick.map((c, k) => c / Math.max(base[k], 1e-4));
+
+        let finalLeanX = Math.cos(leanA) * leanR;
+        let finalLeanZ = Math.sin(leanA) * leanR;
+        if (options.leans && i * 2 + 1 < options.leans.length) {
+          const wx = options.leans[i * 2];
+          const wz = options.leans[i * 2 + 1];
+          if (Number.isFinite(wx) && Number.isFinite(wz) && Math.hypot(wx, wz) > 1e-4) {
+            const cy = Math.cos(yaw);
+            const sy = Math.sin(yaw);
+            const treeWx = wx * cy - wz * sy;
+            const treeWz = wz * cy + wx * sy;
+            finalLeanX = finalLeanX * 0.35 + treeWx;
+            finalLeanZ = finalLeanZ * 0.35 + treeWz;
+          }
+        }
+        const leanMag = Math.hypot(finalLeanX, finalLeanZ);
+        if (leanMag > 0.48) {
+          const kLean = 0.48 / leanMag;
+          finalLeanX *= kLean;
+          finalLeanZ *= kLean;
+        }
+
+        let tintR = ratio[0] * tone * (1 + warm);
+        let tintG = ratio[1] * tone;
+        let tintB = ratio[2] * tone * (1 - warm);
+        if (options.tints && i * 3 + 2 < options.tints.length) {
+          const hr = options.tints[i * 3];
+          const hg = options.tints[i * 3 + 1];
+          const hb = options.tints[i * 3 + 2];
+          if (Number.isFinite(hr) && Number.isFinite(hg) && Number.isFinite(hb)) {
+            tintR *= Math.min(1.8, Math.max(0.35, hr));
+            tintG *= Math.min(1.8, Math.max(0.35, hg));
+            tintB *= Math.min(1.8, Math.max(0.35, hb));
+          }
+        }
+
         placements[i] = {
           variant: v,
           x,
@@ -577,10 +622,10 @@ export function planVariants(packed: Float32Array, species: readonly TreeSpecies
           z,
           yaw,
           size: sp.architecture === "palm" ? palmFitted(sizes[j], variants[v].size) : sizes[j],
-          leanX: Math.cos(leanA) * leanR,
-          leanZ: Math.sin(leanA) * leanR,
+          leanX: finalLeanX,
+          leanZ: finalLeanZ,
           mirror,
-          tint: [ratio[0] * tone * (1 + warm), ratio[1] * tone, ratio[2] * tone * (1 - warm)],
+          tint: [tintR, tintG, tintB],
           own: hash01(seed, 8),
           stand: st,
           standing,

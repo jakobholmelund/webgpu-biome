@@ -107,3 +107,25 @@ Longer term, these packages can power a serene 3D ecological gardening and fores
 - Plant seeds, cuttings, and understory companions (*lyng*, ferns, wildflowers, inoculated mycorrhizal fungi) and watch real botanical growth unfold across seasons using `lifeStageSizes()` and species succession rules.
 - Sculpt stands and clearings through light, shelter, pruning, and coppicing: opening a canopy gap lets wildflowers and birch seedlings rush in; sheltering an understory lets shade-tolerant beech, ferns, and mosses take hold while lianas and lichens colonize veteran oaks.
 - Wander freely from tee/path distance right down under the canopy (`foot` / `under` camera proximity), listening to wind sweeping across distinct species silhouettes in real time.
+- Collect seeds from standout specimens and breed heirloom woodland cultivars across generations in an interactive arboretum nursery (Section 8).
+
+---
+
+## 8. Evolutionary Tree Genetics & Interactive Cultivar Breeding ("Arboretum DNA")
+
+Because every tree in `webgpu-trees` is pure declarative data (`TreeSpecies` + `ScanLook` + `TreeSpeciesPhenology`), grown deterministically on the CPU in milliseconds (`growTree`), and bounded by `checkSpecies`, the architecture maps naturally onto interactive evolutionary breeding (a 3D botanical descendant of Dawkins *Biomorphs* and Karl Sims's interactive evolution):
+
+1. **Declarative Genotype (`TreeGenome`) → Phenotype (`TreeSpecies` + `ScanLook`)**:
+   - Encode continuous and discrete traits as normalized `[0, 1]` alleles (or diploid `[a, b]` pairs with dominance so hidden recessive traits can resurface later) grouped into **5 linked biological loci** so crossover keeps forms coherent rather than scrambled:
+     1. *Architecture & Apical Dominance*: `architecture`, `leader`, `stems`, `scaffolds`, `whorl`, `whorlsPerMetre`
+     2. *Crown Allometry & Silhouette*: `shape`, `height`, `crownRadius`, `crownBase`, `crownPeak`, `crownRound`, `lobes`, `foliageDepth`, `openness`
+     3. *Tropism & Wood Mechanics*: `branchAngle`, `limbAngle`, `bend`, `limbCurve`, `crooked`, `shed`, `boleStubs`, `trunkRadius` pipe-model taper
+     4. *Foliage & Bark Surface*: `leafKind`, `leafCm`, `leafWidth`, `leafBend`, spring/autumn pigment shifts, bark scan family & furrow scale
+     5. *Phenology & Niche Tolerance*: budburst/senescence timing and shade, moisture, pH, and wind-exposure envelopes
+2. **Interactive $(\mu + \lambda)$ Nursery Breeding Loop**:
+   - Plant a cohort of **9–12 trees** in a clearing (mutated off one founder species or crossed between two compatible parents), inspect both full-leaf silhouettes and `bare` winter skeletons side-by-side, pick `1–3` favorites (or keep one elite parent untouched), and breed the next generation.
+   - Use linked-locus **BLX-$\alpha$ crossover** (allowing controlled transgressive extremes—deep weeping boughs, flat wind-pruned bonsai plates, cathedral oak domes), an adjustable mutation slider (subtle garden selection vs. wild exploration), per-locus trait locks (e.g., lock bark/foliage and evolve silhouette only), and automatic `checkSpecies` + pipe-model mechanical viability guards.
+3. **Environment-Driven Plasticity ($G \times E$)**:
+   - `growTree` and `stand.ts` already adapt growth to neighbour shade and wind exposure, so planting identical DNA inside a crowded forest stand vs. a windswept headland produces two distinct, botanically believable forms.
+4. **Dual Payoff (Authoring Tool & Living Sandbox)**:
+   - Export any evolved beauty as a reusable `TreeSpecies` cultivar preset or compact shareable DNA seed string (also usable inside Botanical Studio MCP workflows), and let the §7 living forest game drive wind cross-pollination and natural seedling recruitment filtered by `webgpu-biome` niche fitness.

@@ -365,14 +365,32 @@ const stretches = (f: Fit) => ({
   crownUp: (f.size.height - f.size.crownBase) / Math.max(f.grown.height - f.grown.crownBase, 0.01),
 });
 
+/** Residual crown-region lean slope fraction after basal sweep recovery (`dy_bend / dy` for `y >= crownBase`). */
+export const LEAN_CROWN_SLOPE = 0.08;
+
+/** C1 gravitropic J-curve vertical weighting: full lean tangent at `y = 0`, curving smoothly to `LEAN_CROWN_SLOPE` at `y >= crownBase`. */
+export function leanBend(y: number, crownBase: number): number {
+  if (y <= 0) return y;
+  const b = Math.max(crownBase, 0.05);
+  if (y < b) return y - ((1 - LEAN_CROWN_SLOPE) * 0.5 * y * y) / b;
+  return (1 - LEAN_CROWN_SLOPE) * 0.5 * b + LEAN_CROWN_SLOPE * y;
+}
+
+/** Crown-region straight continuation of `leanBend` down below `crownBase`, keeping sun rays linear. */
+export function leanCrownLine(y: number, crownBase: number): number {
+  const b = Math.max(crownBase, 0.05);
+  return (1 - LEAN_CROWN_SLOPE) * 0.5 * b + LEAN_CROWN_SLOPE * y;
+}
+
 /** A point of the variant's frame into the world, on the tree fitted to it (no wind). */
 export function fitToWorld(f: Fit, p: readonly number[]): [number, number, number] {
   const { across, trunkUp, crownUp } = stretches(f);
   const y = p[1] < f.grown.crownBase ? p[1] * trunkUp : f.size.crownBase + (p[1] - f.grown.crownBase) * crownUp;
+  const ly = leanBend(y, f.size.crownBase);
   const qx = p[0] * f.mirror * across;
   const qz = p[2] * across;
-  const lx = qx + f.leanX * y;
-  const lz = qz + f.leanZ * y;
+  const lx = qx + f.leanX * ly;
+  const lz = qz + f.leanZ * ly;
   const c = Math.cos(f.yaw);
   const s = Math.sin(f.yaw);
   return [f.x + lx * c + lz * s, f.y + y, f.z + lz * c - lx * s];
@@ -405,8 +423,9 @@ function unfit(f: Fit, w: readonly number[], crownOnly: boolean): [number, numbe
   const s = Math.sin(f.yaw);
   const lx = dx * c - dz * s;
   const lz = dz * c + dx * s;
-  const qx = lx - f.leanX * y;
-  const qz = lz - f.leanZ * y;
+  const ly = crownOnly ? leanCrownLine(y, f.size.crownBase) : leanBend(y, f.size.crownBase);
+  const qx = lx - f.leanX * ly;
+  const qz = lz - f.leanZ * ly;
   const py = y < f.size.crownBase && !crownOnly ? y / Math.max(trunkUp, 1e-6) : f.grown.crownBase + (y - f.size.crownBase) / Math.max(crownUp, 1e-6);
   return [(qx * f.mirror) / across, py, qz / across];
 }
@@ -421,9 +440,9 @@ export function dirToFit(f: Fit, d: readonly number[]): { dir: [number, number, 
   const s = Math.sin(f.yaw);
   const lx = d[0] * c - d[2] * s;
   const lz = d[2] * c + d[0] * s;
-  const x = ((lx - f.leanX * d[1]) * f.mirror) / across;
+  const x = ((lx - f.leanX * LEAN_CROWN_SLOPE * d[1]) * f.mirror) / across;
   const y = d[1] / crownUp;
-  const z = (lz - f.leanZ * d[1]) / across;
+  const z = (lz - f.leanZ * LEAN_CROWN_SLOPE * d[1]) / across;
   const l = Math.hypot(x, y, z);
   return { dir: [x / l, y / l, z / l], perMetre: l };
 }

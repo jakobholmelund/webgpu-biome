@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALL_SPECIES, createTrees } from "../src/index.ts";
-import { GORSE_FLOWERING, SCAN_LOOKS, bloomShare } from "../src/scans.ts";
+import { BROOM_FLOWERING, GORSE_FLOWERING, SCAN_LOOKS, bloomShare } from "../src/scans.ts";
 import { DEFAULT_STYLE, LOOK_STYLES, REAL_STYLE } from "../src/styles.ts";
 
 const gorse = SCAN_LOOKS.Gorse;
@@ -32,6 +32,14 @@ test("gorse is in flower mainly from January to June, most in spring", () => {
   const peak = Math.max(...Array.from({ length: 365 }, (_, d) => bloomShare(gorse, d + 1, 0.3)));
   const peakDay = Array.from({ length: 365 }, (_, d) => d + 1).find((d) => bloomShare(gorse, d, 0.3) === peak)!;
   assert.ok(peakDay >= dayOf(3, 15) && peakDay <= dayOf(5, 15), `at its height on day ${peakDay}`);
+});
+
+test("Scotch broom flowers sharply in late spring (May–June) and drops back by autumn", () => {
+  const broom = SCAN_LOOKS["Scotch broom"];
+  assert.ok(BROOM_FLOWERING.length >= 6);
+  assert.ok(bloomShare(broom, dayOf(5, 25), 0.3) >= 0.85);
+  assert.ok(bloomShare(broom, dayOf(1, 15), 0.3) <= 0.05);
+  assert.ok(bloomShare(broom, dayOf(10, 15), 0.3) <= 0.05);
 });
 
 test("the year goes round smoothly, and takes any day", () => {

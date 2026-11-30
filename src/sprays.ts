@@ -133,9 +133,11 @@ interface Layer {
   far?: number;
 }
 
-/** How far a photograph's texel (sRGB, 0..1) is a yellow or orange flower: red and green both well over blue, red not under green. */
+/** How far a photograph's texel (sRGB, 0..1) is a flower or berry cluster: warm yellow/orange blooms (`Gorse`, `Scotch broom`, `Sea buckthorn`) or creamy-white flower corymbs (`Elder`). */
 export function flowerOf(r: number, g: number, b: number): number {
-  return clamp01((Math.min(r, g) - b - 0.2) / 0.2) * clamp01((r / Math.max(g, 0.01) - 0.8) / 0.15);
+  const warm = clamp01((Math.min(r, g) - b - 0.2) / 0.2) * clamp01((r / Math.max(g, 0.01) - 0.8) / 0.15);
+  const cream = clamp01((Math.min(r, g, b) - 0.56) / 0.16) * clamp01((0.08 - (g - Math.max(r, b))) / 0.08);
+  return Math.max(warm, cream);
 }
 
 /**

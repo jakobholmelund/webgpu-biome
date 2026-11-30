@@ -642,3 +642,40 @@ body.bare #bar .bar-actions a { display: none; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.breed-chips {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.breed-chips button {
+  border: 1px solid var(--paper-edge);
+  background: var(--paper-warm);
+  border-radius: 7px;
+  padding: 5px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.breed-chips button[aria-pressed="true"] {
+  background: var(--green);
+  color: #fff;
+  border-color: var(--green);
+}
+.breed-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.breed-slider-row input[type="range"] { flex: 1; accent-color: var(--green); }
+.dna-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--paper-edge);
+  background: #fffaf0;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin-bottom: 6px;
+}

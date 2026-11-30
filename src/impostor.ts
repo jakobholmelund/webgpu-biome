@@ -23,7 +23,7 @@ export const IMPOSTOR_GUTTER = 2;
 export interface ImpostorOptions {
   /** Views per axis in the hemi-octahedral grid (default 8 -> 64 views). */
   grid?: number;
-  /** Texels per view cell (default 64 up to 32 variants, 32 beyond). */
+  /** Texels per view cell (default 64 up to 64 variants, 32 beyond). */
   cell?: number;
 }
 
@@ -44,7 +44,7 @@ export interface ImpostorLayout {
 export function impostorLayout(variants: number, options?: ImpostorOptions): ImpostorLayout {
   const n = Math.max(1, variants);
   const grid = Math.max(2, Math.min(16, Math.round(options?.grid ?? IMPOSTOR_GRID)));
-  let cell = Math.max(16, Math.min(128, Math.round(options?.cell ?? (n <= 32 ? 64 : 32))));
+  let cell = Math.max(16, Math.min(128, Math.round(options?.cell ?? (n <= 64 ? 64 : 32))));
   let sheetSize = grid * cell;
   let atlasSize = Math.max(IMPOSTOR_ATLAS_SIZE, sheetSize);
   // Round atlasSize up to a power of two >= sheetSize.

@@ -92,6 +92,7 @@ test("a flower is told from a leaf by its colour: a gorse's yellow and orange, n
   assert.equal(flowerOf(0.25, 0.32, 0.12), 0, "a spine");
   assert.equal(flowerOf(0.45, 0.62, 0.2), 0, "a bright green leaf");
   assert.equal(flowerOf(0.4, 0.32, 0.22), 0, "a brown stem");
+  assert.ok(flowerOf(0.92, 0.91, 0.8) > 0.9, "creamy-white elderflower");
   // (The gorse's flower colour, packed for the shader as an upper bark's is, reads back as given.)
   const c = upperColorOf(flowerColorCode(SCAN_LOOKS.Gorse))!;
   assert.deepEqual(c.map((v) => Math.round(v * 255)), [0xf2, 0xc2, 0x30]);

@@ -164,7 +164,8 @@
         "for": [
           "Oak",
           "Hawthorn",
-          "Blackthorn"
+          "Blackthorn",
+          "Sweet chestnut"
         ],
         "source": "oak"
       },
@@ -273,7 +274,8 @@
         "origin": "scan",
         "look": "small thin grey scales with orange-brown flakes",
         "for": [
-          "Spruce"
+          "Spruce",
+          "Subalpine fir"
         ],
         "source": "spruce"
       },
@@ -483,7 +485,8 @@
         "origin": "generated",
         "look": "smooth light grey to grey-brown, broad flat ridges between shallow vertical furrows, pale green and grey lichen (an old coast live oak's)",
         "for": [
-          "Coast live oak"
+          "Coast live oak",
+          "Holm oak"
         ],
         "source": "ai_liveoak_bark"
       },
@@ -535,7 +538,8 @@
         "origin": "generated",
         "look": "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
         "for": [
-          "Weeping willow"
+          "Weeping willow",
+          "Crack willow"
         ],
         "source": "ai_willow_bark"
       },
@@ -561,7 +565,8 @@
         "origin": "generated",
         "look": "dark grey, deeply and roughly furrowed into thick vertical ridges, a few rounded burrs (a Lombardy poplar's)",
         "for": [
-          "Lombardy poplar"
+          "Lombardy poplar",
+          "Black poplar"
         ],
         "source": "ai_poplar_bark"
       },
@@ -795,7 +800,8 @@
         "origin": "generated",
         "look": "thin pale silvery-grey to light brown bark in small flaky scales, a few resin spots (a white spruce's)",
         "for": [
-          "White spruce"
+          "White spruce",
+          "Subalpine fir"
         ],
         "source": "ai_whitespruce_bark"
       },
@@ -1055,7 +1061,8 @@
         "origin": "generated",
         "look": "smooth steel-grey bark with faint paler streaks and twisted muscle-like ripples (a hornbeam's)",
         "for": [
-          "Hornbeam"
+          "Hornbeam",
+          "Rowan"
         ],
         "source": "ai_hornbeam_bark"
       },
@@ -1797,7 +1804,7 @@
         ],
         "look": "triangular leaves on long stalks",
         "for": [
-          "a host's species (none of the library's now)"
+          "Black poplar"
         ],
         "source": "LeafSet004"
       },
@@ -1910,7 +1917,7 @@
         ],
         "look": "ovate leaves, finely toothed, straight veins",
         "for": [
-          "a host's species (none of the library's now)"
+          "Sweet chestnut"
         ],
         "source": "LeafSet014"
       },
@@ -2279,7 +2286,8 @@
         ],
         "look": "small cupped holly-like coast live oak leaves, spiny-toothed, glossy dark green",
         "for": [
-          "Coast live oak"
+          "Coast live oak",
+          "Holm oak"
         ],
         "source": "ai_liveoak_leaves"
       },
@@ -2347,7 +2355,7 @@
         ],
         "look": "narrow lanceolate leaves",
         "for": [
-          "a host's narrow-leaved species (none of the library's now)"
+          "Crack willow"
         ],
         "source": "LeafSet013"
       },
@@ -2622,7 +2630,8 @@
         ],
         "look": "fir sprays, flat-needled",
         "for": [
-          "Spruce"
+          "Spruce",
+          "Subalpine fir"
         ],
         "source": "fir_tree_01"
       },
@@ -4425,7 +4434,8 @@
         ],
         "look": "pinnate European ash compound leaves, nine to thirteen narrow pointed leaflets",
         "for": [
-          "Ash"
+          "Ash",
+          "Rowan"
         ],
         "source": "ai_ash_leaves"
       },

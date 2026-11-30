@@ -700,6 +700,104 @@
       "note": "winter, leafless sapling to mature lineup",
       "bare": true,
       "ages": true
+    },
+    "rowan": {
+      "species": "Rowan",
+      "note": ""
+    },
+    "rowan-bare": {
+      "species": "Rowan",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "rowan-ages": {
+      "species": "Rowan",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "rowan-ages-bare": {
+      "species": "Rowan",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "sweet-chestnut": {
+      "species": "Sweet chestnut",
+      "note": ""
+    },
+    "sweet-chestnut-bare": {
+      "species": "Sweet chestnut",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "sweet-chestnut-ages": {
+      "species": "Sweet chestnut",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "sweet-chestnut-ages-bare": {
+      "species": "Sweet chestnut",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "black-poplar": {
+      "species": "Black poplar",
+      "note": ""
+    },
+    "black-poplar-bare": {
+      "species": "Black poplar",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "black-poplar-ages": {
+      "species": "Black poplar",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "black-poplar-ages-bare": {
+      "species": "Black poplar",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "crack-willow": {
+      "species": "Crack willow",
+      "note": ""
+    },
+    "crack-willow-bare": {
+      "species": "Crack willow",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "crack-willow-ages": {
+      "species": "Crack willow",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "crack-willow-ages-bare": {
+      "species": "Crack willow",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "holm-oak": {
+      "species": "Holm oak",
+      "note": ""
+    },
+    "holm-oak-ages": {
+      "species": "Holm oak",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "subalpine-fir": {
+      "species": "Subalpine fir",
+      "note": ""
+    },
+    "subalpine-fir-ages": {
+      "species": "Subalpine fir",
+      "note": "sapling to mature lineup",
+      "ages": true
     }
   },
   "references": [
@@ -3591,6 +3689,420 @@
       "source": "blackthorn-ages-bare.jpg",
       "width": 1024,
       "height": 572
+    },
+    {
+      "set": "rowan",
+      "species": "Rowan",
+      "view": "tee",
+      "file": "rowan-tee.avif",
+      "source": "rowan-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "rowan",
+      "species": "Rowan",
+      "view": "60m",
+      "file": "rowan-60m.avif",
+      "source": "rowan-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "rowan",
+      "species": "Rowan",
+      "view": "under",
+      "file": "rowan-under.avif",
+      "source": "rowan-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "rowan",
+      "species": "Rowan",
+      "view": "foot",
+      "file": "rowan-foot.avif",
+      "source": "rowan-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "rowan-bare",
+      "species": "Rowan",
+      "view": "tee",
+      "file": "rowan-bare-tee.avif",
+      "source": "rowan-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "rowan-bare",
+      "species": "Rowan",
+      "view": "60m",
+      "file": "rowan-bare-60m.avif",
+      "source": "rowan-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "rowan-bare",
+      "species": "Rowan",
+      "view": "under",
+      "file": "rowan-bare-under.avif",
+      "source": "rowan-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "rowan-ages",
+      "species": "Rowan",
+      "view": "ages",
+      "file": "rowan-ages-ages.avif",
+      "source": "rowan-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "rowan-ages-bare",
+      "species": "Rowan",
+      "view": "ages",
+      "file": "rowan-ages-bare-ages.avif",
+      "source": "rowan-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut",
+      "species": "Sweet chestnut",
+      "view": "tee",
+      "file": "sweet-chestnut-tee.avif",
+      "source": "sweet-chestnut-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut",
+      "species": "Sweet chestnut",
+      "view": "60m",
+      "file": "sweet-chestnut-60m.avif",
+      "source": "sweet-chestnut-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut",
+      "species": "Sweet chestnut",
+      "view": "under",
+      "file": "sweet-chestnut-under.avif",
+      "source": "sweet-chestnut-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sweet-chestnut",
+      "species": "Sweet chestnut",
+      "view": "foot",
+      "file": "sweet-chestnut-foot.avif",
+      "source": "sweet-chestnut-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sweet-chestnut-bare",
+      "species": "Sweet chestnut",
+      "view": "tee",
+      "file": "sweet-chestnut-bare-tee.avif",
+      "source": "sweet-chestnut-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut-bare",
+      "species": "Sweet chestnut",
+      "view": "60m",
+      "file": "sweet-chestnut-bare-60m.avif",
+      "source": "sweet-chestnut-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut-bare",
+      "species": "Sweet chestnut",
+      "view": "under",
+      "file": "sweet-chestnut-bare-under.avif",
+      "source": "sweet-chestnut-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "sweet-chestnut-ages",
+      "species": "Sweet chestnut",
+      "view": "ages",
+      "file": "sweet-chestnut-ages-ages.avif",
+      "source": "sweet-chestnut-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "sweet-chestnut-ages-bare",
+      "species": "Sweet chestnut",
+      "view": "ages",
+      "file": "sweet-chestnut-ages-bare-ages.avif",
+      "source": "sweet-chestnut-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar",
+      "species": "Black poplar",
+      "view": "tee",
+      "file": "black-poplar-tee.avif",
+      "source": "black-poplar-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar",
+      "species": "Black poplar",
+      "view": "60m",
+      "file": "black-poplar-60m.avif",
+      "source": "black-poplar-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar",
+      "species": "Black poplar",
+      "view": "under",
+      "file": "black-poplar-under.avif",
+      "source": "black-poplar-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "black-poplar",
+      "species": "Black poplar",
+      "view": "foot",
+      "file": "black-poplar-foot.avif",
+      "source": "black-poplar-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "black-poplar-bare",
+      "species": "Black poplar",
+      "view": "tee",
+      "file": "black-poplar-bare-tee.avif",
+      "source": "black-poplar-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar-bare",
+      "species": "Black poplar",
+      "view": "60m",
+      "file": "black-poplar-bare-60m.avif",
+      "source": "black-poplar-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar-bare",
+      "species": "Black poplar",
+      "view": "under",
+      "file": "black-poplar-bare-under.avif",
+      "source": "black-poplar-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "black-poplar-ages",
+      "species": "Black poplar",
+      "view": "ages",
+      "file": "black-poplar-ages-ages.avif",
+      "source": "black-poplar-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "black-poplar-ages-bare",
+      "species": "Black poplar",
+      "view": "ages",
+      "file": "black-poplar-ages-bare-ages.avif",
+      "source": "black-poplar-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow",
+      "species": "Crack willow",
+      "view": "tee",
+      "file": "crack-willow-tee.avif",
+      "source": "crack-willow-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow",
+      "species": "Crack willow",
+      "view": "60m",
+      "file": "crack-willow-60m.avif",
+      "source": "crack-willow-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow",
+      "species": "Crack willow",
+      "view": "under",
+      "file": "crack-willow-under.avif",
+      "source": "crack-willow-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "crack-willow",
+      "species": "Crack willow",
+      "view": "foot",
+      "file": "crack-willow-foot.avif",
+      "source": "crack-willow-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "crack-willow-bare",
+      "species": "Crack willow",
+      "view": "tee",
+      "file": "crack-willow-bare-tee.avif",
+      "source": "crack-willow-bare-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow-bare",
+      "species": "Crack willow",
+      "view": "60m",
+      "file": "crack-willow-bare-60m.avif",
+      "source": "crack-willow-bare-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow-bare",
+      "species": "Crack willow",
+      "view": "under",
+      "file": "crack-willow-bare-under.avif",
+      "source": "crack-willow-bare-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "crack-willow-ages",
+      "species": "Crack willow",
+      "view": "ages",
+      "file": "crack-willow-ages-ages.avif",
+      "source": "crack-willow-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "crack-willow-ages-bare",
+      "species": "Crack willow",
+      "view": "ages",
+      "file": "crack-willow-ages-bare-ages.avif",
+      "source": "crack-willow-ages-bare.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "holm-oak",
+      "species": "Holm oak",
+      "view": "tee",
+      "file": "holm-oak-tee.avif",
+      "source": "holm-oak-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "holm-oak",
+      "species": "Holm oak",
+      "view": "60m",
+      "file": "holm-oak-60m.avif",
+      "source": "holm-oak-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "holm-oak",
+      "species": "Holm oak",
+      "view": "under",
+      "file": "holm-oak-under.avif",
+      "source": "holm-oak-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "holm-oak",
+      "species": "Holm oak",
+      "view": "foot",
+      "file": "holm-oak-foot.avif",
+      "source": "holm-oak-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "holm-oak-ages",
+      "species": "Holm oak",
+      "view": "ages",
+      "file": "holm-oak-ages-ages.avif",
+      "source": "holm-oak-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "subalpine-fir",
+      "species": "Subalpine fir",
+      "view": "tee",
+      "file": "subalpine-fir-tee.avif",
+      "source": "subalpine-fir-tee.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "subalpine-fir",
+      "species": "Subalpine fir",
+      "view": "60m",
+      "file": "subalpine-fir-60m.avif",
+      "source": "subalpine-fir-60m.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "subalpine-fir",
+      "species": "Subalpine fir",
+      "view": "under",
+      "file": "subalpine-fir-under.avif",
+      "source": "subalpine-fir-under.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "subalpine-fir",
+      "species": "Subalpine fir",
+      "view": "foot",
+      "file": "subalpine-fir-foot.avif",
+      "source": "subalpine-fir-foot.jpg",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "subalpine-fir-ages",
+      "species": "Subalpine fir",
+      "view": "ages",
+      "file": "subalpine-fir-ages-ages.avif",
+      "source": "subalpine-fir-ages.jpg",
+      "width": 1024,
+      "height": 576
     }
   ]
 }
