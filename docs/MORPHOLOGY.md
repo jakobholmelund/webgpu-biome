@@ -1,6 +1,6 @@
 # Species morphology reference for the tree library
 
-Covers 31 species plus a generic shrub, for courses in California, the Pacific Northwest, Ontario, Great Britain, France, the Netherlands and Denmark. Compiled 2026-11-24. TALLO per-species medians added the same day.
+Covers 45 species plus a generic shrub, for courses in California, the Pacific Northwest, Ontario, Great Britain, France, the Netherlands and Denmark. Compiled 2026-11-24; 14 more European and Pacific Northwest trees and shrubs added 2026-11-25. TALLO per-species medians added the same day.
 
 ## How to read this
 
@@ -99,6 +99,16 @@ Each species section below gives a crown spread and a height. The open-grown r/H
 | Red oak | 0.35–0.50 | 3–10 m: 0.22 (0.20–0.32, n=20); 10–18 m: 0.20 (0.16–0.25, n=128); 18–25 m: 0.19 (0.15–0.23, n=197); 25 m and over: 0.16 (0.13–0.20, n=129) [S:TALLO] |
 | Eastern white pine | 0.25–0.35 | 3–10 m: 0.20 (0.16–0.26, n=12); 10–18 m: 0.18 (0.14–0.21, n=117); 18–25 m: 0.15 (0.11–0.20, n=80); 25 m and over: 0.12 (0.09–0.15, n=121) [S:TALLO] |
 | White spruce | 0.12–0.18 | 3–10 m: 0.18 (0.13–0.22, n=95); 10–18 m: 0.10 (0.08–0.12, n=241); 18–25 m: 0.09 (0.07–0.11, n=117) [S:TALLO] |
+| Ash | 0.33–0.48 | 3–10 m: 0.16 (0.12–0.23, n=112); 10–18 m: 0.10 (0.08–0.14, n=226); 18–25 m: 0.08 (0.06–0.11, n=223); 25 m and over: 0.09 (0.06–0.13, n=431) [S:TALLO] |
+| Sycamore maple | 0.30–0.55 (crown diameter can exceed height [S:EUAT]) | 3–10 m: 0.29 (0.21–0.34, n=18); 10–18 m: 0.13 (0.09–0.17, n=149); 18–25 m: 0.12 (0.09–0.15, n=225); 25 m and over: 0.10 (0.08–0.13, n=274) [S:TALLO] |
+| White willow | 0.25–0.45 | not in TALLO |
+| European larch | 0.20–0.32 | 3–10 m: 0.28 (0.19–0.33, n=22); 10–18 m: 0.18 (0.14–0.21, n=147); 18–25 m: 0.14 (0.10–0.16, n=152); 25 m and over: 0.10 (0.08–0.13, n=136) [S:TALLO] |
+| Small-leaved lime | 0.22–0.35 | 3–10 m: 0.29 (0.10–0.34, n=38); 10–18 m: 0.17 (0.12–0.22, n=90); 18–25 m: 0.10 (0.07–0.13, n=85) [S:TALLO] |
+| Western hemlock | 0.15–0.28 | 3–10 m: 0.19 (0.17–0.23, n=21); 18–25 m: 0.14 (0.12–0.16, n=16); 25 m and over: 0.12 (0.10–0.12, n=50) [S:TALLO] |
+| Red alder | 0.15–0.32 | 18–25 m: 0.14 (0.09–0.17, n=15) [S:TALLO] |
+| Norway maple | 0.30–0.50 | 10–18 m: 0.18 (0.13–0.19, n=25); 18–25 m: 0.17 (0.14–0.18, n=15); 25 m and over: 0.14 (0.13–0.16, n=20) [S:TALLO] |
+| Hornbeam | 0.30–0.48 | 3–10 m: 0.25 (0.16–0.35, n=357); 10–18 m: 0.20 (0.14–0.25, n=899); 18–25 m: 0.16 (0.13–0.20, n=780); 25 m and over: 0.17 (0.14–0.22, n=239) [S:TALLO] |
+| Aspen | 0.16–0.30 | 10–18 m: 0.13 (0.11–0.16, n=47); 18–25 m: 0.13 (0.10–0.14, n=22); 25 m and over: 0.10 (0.07–0.11, n=27) [S:TALLO] |
 
 **How this compares with the course data.** The course woodland value of about 0.08 is a little narrower than TALLO's medians even for the conifers (0.09–0.11 for spruces, Douglas fir and Scots pine of 18 m and more), and too narrow for woodland broadleaves, where TALLO gives 0.15–0.20 for oak, beech, sugar maple and red oak at 18–25 m.
 
@@ -1450,6 +1460,183 @@ A South American feather palm (Atlantic and semideciduous forests of the Paraná
 
 **Sources:** Broschat et al., UF/IFAS ENH-767 (UFQP); Noblick 2017, *Phytotaxa* (NOB17); Frew, Botany Brisbane (BBNE); Virginia Tech factsheet 899 (VT); Broschat, ENH1182 (UFPP). Palmpedia, PACSOA and PalmWeb were not reachable.
 
+### 33. Ash — *Fraxinus excelsior*
+
+**Form**
+- Height: 20–35 m, occasionally to 45 m [S:EUAT]; up to 35 m [S:WT]; 20–25 m in gardens and avenues, 30–43 m on favoured sites [S:TSO]; record 41.4 m [S:MON].
+- Spread: 20 m [S:PFAF], 20–30 m (to 35 m) on mature open-grown trees [S:BRUNS].
+- Architecture: tall open-crowned broadleaf with ascending limbs whose tips curve up; open-grown trees self-prune slowly (low height to crown base) until crown width is nearly equal to crown length [S:HS08].
+- Live crown ratio: open-grown 0.70–0.90 [est.]; stand-grown 0.35–0.50 [est.].
+
+**Branching & Foliage**
+- Arrangement: opposite; straight twigs with terminal bud intact (`zigzag: 0`).
+- Leaf: pinnate compound, 9–13 leaflets, airy light crown.
+- Bark: pale grey in a tight net of narrow interlacing vertical diamond ridges.
+
+**Sources:** EU Atlas *Fraxinus excelsior*; Woodland Trust; TSO; PFAF; Monumental Trees; Bruns Pflanzen; Hein & Spiecker 2008 (HS08).
+
+### 34. Sycamore maple — *Acer pseudoplatanus*
+
+**Form**
+- Height: 25–35 m, up to 40+ m [S:TSO]; up to 35 m [S:EUAT; S:WT]; 12–21 m in landscapes [S:UFSM]; record 40.7 m [S:MON].
+- Spread: very broad, domed crown whose diameter can sometimes exceed the height of the tree [S:EUAT]; 20–25 m [S:EBBEN]; 12–18 m in landscapes [S:UFSM]; 15 m [S:PFAF].
+- Architecture: broad dense dome; slow self-pruning when open-grown [S:HS08].
+- Live crown ratio: open-grown 0.75–0.90 [est.]; stand-grown 0.35–0.55 [est.].
+
+**Branching & Foliage**
+- Arrangement: opposite (`zigzag: 0`). Dense five-lobed dark green leaves.
+- Bark: grey to pinkish-grey flaking off in irregular plates, showing orange-brown patches beneath.
+
+**Sources:** EU Atlas *Acer pseudoplatanus*; Woodland Trust; TSO; PFAF; UF/IFAS (UFSM); Monumental Trees; Ebben; Hein & Spiecker 2008 (HS08).
+
+### 35. White willow — *Salix alba*
+
+**Form**
+- Height: up to 30 m [S:EUAT]; 25–30 m [S:WT]; up to 27–32 m [S:TSO]; 25 m [S:PFAF].
+- Spread: broad and rounded when free-standing [S:EUAT]; 10 m [S:PFAF]; 10–21 m (40–70 ft) [S:MOBOT].
+- Architecture: upright, upswept limbs, often leaning or multi-stemmed by water [est.], non-weeping (unlike *S. × sepulcralis*).
+- Live crown ratio: open-grown 0.65–0.85 [est.]; crowded by water 0.55–0.75 [est.].
+
+**Branching & Foliage**
+- Arrangement: alternate; slender upswept branches, foliage silvery grey-green (silky white undersides).
+- Bark: grey-brown with deep coarse vertical furrows.
+
+**Sources:** EU Atlas *Salix alba*; Woodland Trust; TSO; PFAF; Missouri Botanical Garden (MOBOT).
+
+### 36. European larch — *Larix decidua*
+
+**Form**
+- Height: 25–35 m, up to 45–50 m [S:EUAT; S:ACS]; up to 35 m [S:WT]; 30–55 m [S:TSO]; record 53.8 m [S:MON].
+- Spread: 12–15 m, occasionally 20 m open-grown [S:ACS; S:BRUNS]; 15 m [S:PFAF]; 4–8 m managed [S:RHS].
+- Architecture: excurrent conical deciduous conifer, open crown, drooping branches with upturned tips [est.].
+- Live crown ratio: open-grown 0.70–0.95 [est.]; stand-grown 0.35–0.55 [est.].
+
+**Branching & Foliage**
+- Needles: soft bright green in tufts on short spurs along the twig; small upright cones.
+- Bark: thick reddish-brown to grey-brown scaly plates with pinkish-red inner bark in deep fissures.
+
+**Sources:** EU Atlas *Larix decidua*; Woodland Trust; TSO; PFAF; RHS; Monumental Trees; American Conifer Society (ACS); Bruns Pflanzen.
+
+### 37. Small-leaved lime — *Tilia cordata*
+
+**Form**
+- Height: 30–40 m in forest [S:EUAT; S:TSO]; 25–30+ m [S:WT]; 12–15 m (to 24 m) in landscapes [S:UFSL]; 30 m [S:PFAF].
+- Spread: 10–15 m [S:EBBEN; S:UFSL]; 12 m [S:PFAF].
+- Architecture: straight trunk, dense taller oval-dome; branch-free bole 10–15 m in 30–40 m forest trees [S:EUAT].
+- Live crown ratio: open-grown 0.75–0.90 [est.]; forest-grown 0.45–0.65 [S:EUAT].
+
+**Branching & Foliage**
+- Arrangement: alternate; heart-shaped dark green leaves.
+- Bark: grey-brown with fine close shallow vertical fissures and long flat ridges.
+
+**Sources:** EU Atlas *Tilia cordata*; Woodland Trust; TSO; PFAF; RHS; UF/IFAS (UFSL); Ebben.
+
+### 38. Western hemlock — *Tsuga heterophylla*
+
+**Form**
+- Height: 30–46 m typical, 49–61 m on favourable sites, max 79 m [S:FEIS]; 60+ m [S:VT]; to 70 m [S:TSO]; 20–30 m in landscapes [S:VDB]; record 82.8 m [S:DNR].
+- Spread: 1.7–11.1 m max crown width on trees 1.5–19 m tall in SE Alaska [S:F89]; 8–15 m in open landscapes [S:VDB].
+- Architecture: narrow excurrent cone with drooping branch tips and a characteristic nodding leader (the grower keeps the stem upright, as no nodding-leader field exists). Open-grown trees keep live branches down the trunk; understory LCR often ≥ 0.80, whereas dense old stands self-prune 30–40 m [S:FEIS].
+- Live crown ratio: open-grown 0.80–1.0; dense forest 0.35–0.55 [S:FEIS].
+
+**Branching & Foliage**
+- Needles: short flat uneven-length needles in two rows, dark green with two white lines beneath.
+- Bark: dark reddish-brown to russet thick flat-topped scaly ridges with deep fissures.
+
+**Sources:** USDA Silvics / FEIS *Tsuga heterophylla*; Virginia Tech; TSO; Farr, DeMars & Dealy 1989 (F89); Van den Berk (VDB); WA DNR / MdVaden (DNR).
+
+### 39. Red alder — *Alnus rubra*
+
+**Form**
+- Height: 21–37 m typical, max 40 m [S:SILV]; 25–30 m [S:TSO].
+- Spread: broadly conical in the open [S:SILV]; 6–10 m typical [S:LBJ; S:EBBEN]; champion 20.7 m spread on 29.8 m [S:CHAMP].
+- Architecture: narrow dome to conical crown, occasionally multi-stemmed [est.]. Clear bole 60–70 % of total height in dense stands; open-grown trees retain lower branches [S:SILV].
+- Live crown ratio: open-grown 0.70–0.85 [est.]; dense stand 0.30–0.40 [S:SILV].
+
+**Branching & Foliage**
+- Arrangement: alternate; oval dark green leaves with coarse double teeth and prominent straight veins.
+- Bark: smooth thin pale ash-grey with whitish lichen blotches and faint horizontal lenticels.
+
+**Sources:** USDA Silvics *Alnus rubra*; TSO; LBJ Wildflower Center (LBJ); Ebben; National Champion Tree (CHAMP).
+
+### 40. Norway maple — *Acer platanoides*
+
+**Form**
+- Height: 20–30 m [S:EUAT; S:VT]; to 25 m [S:WT]; 12–18 m in landscapes [S:UFNM]; max 30 m [S:FEIS]; record 36.1 m UK, 37.9 m wild [S:TSO].
+- Spread: 10.7–12.2 m [S:UFNM]; 9–15 m typical open-grown, up to 18–24 m on old specimens [S:BRUNS].
+- Architecture: dense symmetrical round crown.
+- Live crown ratio: open-grown 0.70–0.90 [est.]; stand-grown 0.45–0.65 [est.].
+
+**Branching & Foliage**
+- Arrangement: opposite (`zigzag: 0`). Bright green five-lobed palmate leaves with long sharp teeth.
+- Bark: grey in close regular shallow vertical ridges, never flaking in plates.
+
+**Sources:** EU Atlas / EUFORGEN *Acer platanoides*; Woodland Trust; TSO; UF/IFAS ENH-187 (UFNM); Virginia Tech; Bruns Pflanzen.
+
+### 41. Hornbeam — *Carpinus betulus*
+
+**Form**
+- Height: 20–25 m, rarely over 30 m [S:EUAT]; 15–25 m, occ. 30 m [S:WT; S:TSO]; 18.3 m [S:UFHB]; record 34+ m [S:TSO; S:MON].
+- Spread: 12.2 m [S:UFHB]; 10–15 m [S:TCV]; 15–20 m [S:PFAF].
+- Architecture: dense oval dome, smaller than beech, with a fluted muscle-ribbed grey trunk.
+- Live crown ratio: open-grown 0.75–0.92 [est.]; stand-grown 0.45–0.65 [est.].
+
+**Branching & Foliage**
+- Arrangement: distichous (two-ranked flat fans, like beech). Oval doubly toothed leaves with pleated parallel veins.
+- Bark: smooth steel-grey with twisted muscle-like ripples and faint paler streaks.
+
+**Sources:** EU Atlas *Carpinus betulus*; Woodland Trust; TSO; UF/IFAS (UFHB); TCV; PFAF; Monumental Trees.
+
+### 42. Aspen — *Populus tremula*
+
+**Form**
+- Height: up to 30 m [S:EUAT]; up to 25 m [S:WT]; rarely over 15 m in Britain, 30 m specimen [S:TSO]; up to 40 m [S:EUFORGEN]; record 45.5 m [S:MON].
+- Spread: 5–10 m typical, 8–12 m open-grown [S:EBBEN; S:PFAF].
+- Architecture: narrow open crown on a long slender trunk with light perpendicular branches [S:EUAT]; non-weeping.
+- Live crown ratio: open-grown 0.55–0.80 [est.]; stand-grown 0.30–0.50 [est.].
+
+**Branching & Foliage**
+- Arrangement: alternate; nearly round leaves with wavy teeth on long flattened stalks.
+- Bark: smooth pale greenish-grey to cream with dark diamond-shaped lenticels and rough black patches.
+
+**Sources:** EU Atlas *Populus tremula*; Woodland Trust; TSO; EUFORGEN; PFAF; Ebben; Monumental Trees.
+
+### 43. Sea buckthorn — *Hippophae rhamnoides* (shrub)
+
+**Form**
+- Height: 4–8 m [S:RHS]; 6 m [S:PFAF]; up to 4 m [S:WT]; up to 9–12 m (30–40 ft) [S:TSO].
+- Spread: 4–8 m [S:RHS]; 2.5 m [S:PFAF].
+- Architecture: stiffly branched thorny suckering shrub with narrow silvery grey-green willow-like leaves and bright orange berries.
+
+**Sources:** RHS; PFAF; TSO; Woodland Trust Handbook; EUFORGEN.
+
+### 44. Elder — *Sambucus nigra* (shrub)
+
+**Form**
+- Height: 4–8 m [S:RHS]; 6 m [S:PFAF]; 4.5–6 m shrub, 9 m+ small tree [S:TSO]; up to 10 m (mature records to 15 m) [S:WT].
+- Spread: 2.5–4 m [S:RHS]; 6 m [S:PFAF].
+- Architecture: large arching multi-stemmed deciduous shrub with opposite pinnate leaves and flat clusters of creamy-white flowers.
+
+**Sources:** RHS; PFAF; Woodland Trust; TSO; EUFORGEN.
+
+### 45. Scotch broom — *Cytisus scoparius* (shrub)
+
+**Form**
+- Height: 1–1.5 m [S:RHS]; 2.4 m [S:PFAF]; 1.5–1.8 m open, twice as high in shrubberies [S:TSO]; 2–4 m [S:FEIS].
+- Spread: 1–1.5 m [S:RHS]; 1 m [S:PFAF].
+- Architecture: upright bushy deciduous shrub with slender ridged green whippy stems, tiny three-part leaves and bright yellow pea flowers.
+
+**Sources:** RHS; PFAF; TSO; USDA FEIS (`cytspp`); USDA PLANTS.
+
+### 46. Blackthorn — *Prunus spinosa* (shrub)
+
+**Form**
+- Height: 2.5–4 m [S:RHS]; 3 m [S:PFAF]; up to 7 m [S:WT]; 3–4.5 m, to >6 m in woods [S:TSO]; up to 5 m [S:EUFORGEN].
+- Spread: 2.5–4 m [S:RHS].
+- Architecture: dense thorny suckering deciduous thicket-forming shrub with dark bark, small oval leaves and dusty blue-black sloe berries.
+
+**Sources:** RHS; PFAF; Woodland Trust; TSO; EUFORGEN.
+
 ## Young, old and narrow trees: what a fitted tree is
 
 The species sections above describe each kind's **specimen**: a grown tree old enough to show all it comes to. The game fits each tree to its own survey (height, crown radius, crown base from lidar), and most course trees are much smaller or narrower than that. Measured on the first holes of three courses in the game on 2026-11-25 (10th, 50th and 90th percentiles, each number on its own; lab/courseSizes.ts) [S:COURSE]:
@@ -1638,6 +1825,15 @@ At 1 m, the stems still lie within 0.1–0.3 m of a single trunk cylinder, and w
 | BBNE | Frew J., Botany Brisbane, *Syagrus romanzoffiana* page | Height, trunk, rings, 10–25 leaves, leaf length, leaflets in groups of 2–7 in several planes, drooping tips, persistent dead leaves | https://www.botanybrisbane.com/?p=16512 | © 2026 J. Frew; no licence stated. Read through a summarising fetch, not raw text. |
 | SEINET | NEON Biorepository (Symbiota/SEINet portal) taxon page for *W. filifera*, carrying Zona in *Flora of North America* vol. 22, Mason 1999 (*J. Ariz.-Nev. Acad. Sci.* 32(1)) and Simono 2014 | Trunk size, petiole spines, blade length, 40–60 segments split nearly to the middle, thread-like fibres, grey-green blades, native range | https://biorepo.neonscience.org/portal/taxa/index.php?taxon=8529 | Descriptions © their authors; portal terms not checked. The FNA excerpt is garbled on the page. |
 | WPWF | Wikipedia, *Washingtonia filifera* | Trunk 0.3–0.6 m, skirt to the full trunk length, white threads ("cotton palm"), grey-blue-green leaves, blunt petiole teeth, fire resistance | https://en.wikipedia.org/wiki/Washingtonia_filifera | CC BY-SA 4.0. Read through a summarising fetch; treat as a lead where it is the only source. |
+| RHS | Royal Horticultural Society plant profiles | *Fraxinus excelsior*, *Acer pseudoplatanus*, *Salix alba*, *Larix decidua*, *Tilia cordata*, *Hippophae rhamnoides*, *Sambucus nigra*, *Cytisus scoparius*, *Prunus spinosa*: ultimate height, spread and habit | https://www.rhs.org.uk/plants/ | Free to read, © RHS |
+| PFAF | Plants For A Future database | Height and spread for European trees and the four shrubs (*Hippophae*, *Sambucus*, *Cytisus*, *Prunus*) | https://pfaf.org/ | Free to read |
+| EUFORGEN | European Forest Genetic Resources Programme | *Acer platanoides*, *Populus tremula*, *Hippophae rhamnoides*, *Sambucus nigra*, *Prunus spinosa*: habit and heights | https://www.euforgen.org/species/ | Free to read, © EUFORGEN |
+| MON | Monumental Trees | Record heights for *Fraxinus excelsior* (41.4 m), *Acer pseudoplatanus* (40.7 m), *Larix decidua* (53.8 m), *Tilia cordata*, *Carpinus betulus* (34+ m), *Populus tremula* (45.5 m) | https://www.monumentaltrees.com/ | Free to read |
+| HS08 | Hein S. & Spiecker H. 2008, Crown and tree allometry of open-grown ash and sycamore, *Agroforestry Systems* 73 | Open-grown *Fraxinus excelsior* and *Acer pseudoplatanus* crown allometry and slow natural self-pruning | — | Journal terms; read via search summary |
+| F89 | Farr W.A., DeMars D.J. & Dealy J.E. 1989, *Can. J. For. Res.* | Open-grown *Tsuga heterophylla* maximum crown width (1.7–11.1 m) in SE Alaska | — | Journal terms; read via search summary |
+| BRUNS / EBBEN / VDB | Bruns Pflanzen, Boomkwekerij Ebben, Van den Berk Nurseries | Mature open-grown crown spread for *Fraxinus excelsior*, *Acer pseudoplatanus*, *Larix decidua*, *Tilia cordata*, *Tsuga heterophylla*, *Alnus rubra*, *Acer platanoides*, *Populus tremula* | — | Nursery catalogues, free to read |
+| UFNM / UFSM / UFSL / UFHB | Gilman E.F. & Watson D.G., UF/IFAS EDIS fact sheets (ENH-187, *Acer pseudoplatanus*, *Tilia cordata*, *Carpinus betulus*) | Landscape height and spread for Norway maple, sycamore maple, small-leaved lime and hornbeam | https://edis.ifas.ufl.edu/ | Free to read, © UF/IFAS |
+| ACS / LBJ / CHAMP / DNR / MOBOT / TCV | American Conifer Society, LBJ Wildflower Center, National Champion Tree registry, WA DNR, Missouri Botanical Garden, TCV | *Larix decidua* spread, *Alnus rubra* spread/champion, *Tsuga heterophylla* record (82.8 m), *Salix alba* spread, *Carpinus betulus* spread | — | Free to read |
 
 **Not reached**
 - **Jepson eFlora**: the connection was refused from this machine (again on the palm pass, for *W. filifera*).

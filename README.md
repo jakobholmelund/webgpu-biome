@@ -333,6 +333,20 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Red oak | *Quercus rubra* | a rounded crown on a few big limbs | ontario, denmark, netherlands | 20 | 8 | 3 |
 | Eastern white pine | *Pinus strobus* | tiers of level boughs, soft blue-green | ontario | 22 | 5.5 | 3 |
 | White spruce | *Picea glauca* | a narrow blue-green cone | ontario | 16 | 2.8 | 0.8 |
+| Ash | *Fraxinus excelsior* | a tall airy dome of ascending limbs and pinnate leaves | great-britain, france, netherlands, denmark | 20 | 8 | 3.5 |
+| Sycamore maple | *Acer pseudoplatanus* | a broad dense dome, flaking pale-patched bark | great-britain, france, netherlands, denmark | 20 | 8.5 | 2.5 |
+| White willow | *Salix alba* | a broad upswept crown of silvery grey-green leaves, often leaning | france, netherlands, denmark, great-britain | 18 | 6.5 | 2.5 |
+| European larch | *Larix decidua* | an open light-green cone of drooping boughs with upturned tips | great-britain, denmark | 26 | 5.5 | 3 |
+| Small-leaved lime | *Tilia cordata* | a dense, taller oval dome | great-britain, france, netherlands, denmark | 22 | 6 | 2.5 |
+| Western hemlock | *Tsuga heterophylla* | a narrow dark cone of drooping branch tips | pacific-northwest | 28 | 4.8 | 1.5 |
+| Red alder | *Alnus rubra* | a narrow dome on pale mottled grey bark | pacific-northwest | 20 | 5 | 3 |
+| Norway maple | *Acer platanoides* | a dense round crown of bright green palmate leaves | denmark, france, netherlands | 18 | 7 | 2.5 |
+| Hornbeam | *Carpinus betulus* | a dense oval dome on a fluted steel-grey trunk | great-britain, france, netherlands, denmark | 16 | 6.5 | 2 |
+| Aspen | *Populus tremula* | a narrow open crown on pale grey-green bark | denmark, great-britain, netherlands | 18 | 4.5 | 4.5 |
+| Sea buckthorn | *Hippophae rhamnoides* | a thorny silvery narrow-leaved coastal shrub | netherlands, denmark, great-britain | 3.2 | 2 | 0.15 |
+| Elder | *Sambucus nigra* | a large arching shrub of pinnate leaves | great-britain, france, netherlands, denmark | 4.5 | 2.6 | 0.3 |
+| Scotch broom | *Cytisus scoparius* | a bushy shrub of slender green whippy stems | great-britain, france, netherlands, denmark, pacific-northwest | 1.8 | 1 | 0.1 |
+| Blackthorn | *Prunus spinosa* | a dense dark thorny thicket shrub | great-britain, france, netherlands, denmark | 3.2 | 2 | 0.15 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are
