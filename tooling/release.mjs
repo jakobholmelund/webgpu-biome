@@ -8,8 +8,8 @@
 //   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
 //   - typecheck, tests, and builds passing for the whole workspace;
 //   - the packed-install check passing for each package (tooling/consumer-check.mjs);
-//   - for a package that ships pictures or scans, an ASSETS.md beside its package.json that says where
-//     they came from and under what terms they may be redistributed.
+//   - for a package that ships pictures or scans, a provenance file (`provenance` below: ASSETS.md beside its
+//     package.json unless named) that says where they came from and under what terms they may be redistributed.
 // A version already on npm is skipped, never overwritten (npm does not allow reusing one).
 // You must be logged in to npm (`pnpm login`) for --publish.
 
@@ -22,10 +22,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLISH = process.argv.includes("--publish");
 
 const PACKAGES = [
-  { name: "webgpu-grass", dir: "packages/grass", check: "grass", shipsAssets: false },
-  { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", shipsAssets: true },
-  { name: "webgpu-flora", dir: "packages/flora", check: "flora", shipsAssets: true },
-  { name: "webgpu-trees", dir: "packages/trees", check: "trees", shipsAssets: true },
+  { name: "webgpu-grass", dir: "packages/grass", check: "grass", provenance: null },
+  { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", provenance: "ASSETS.md" },
+  { name: "webgpu-flora", dir: "packages/flora", check: "flora", provenance: "ASSETS.md" },
+  { name: "webgpu-trees", dir: "packages/trees", check: "trees", provenance: "assets/SOURCES.md" },
 ];
 
 const run = (cmd, args, opts = {}) => {
@@ -58,8 +58,8 @@ if (head !== remote) blockers.push(`HEAD ${head.slice(0, 7)} is not origin/main 
 
 // 2. Asset provenance for packages that ship pictures.
 for (const p of PACKAGES) {
-  if (p.shipsAssets && !existsSync(join(ROOT, p.dir, "ASSETS.md"))) {
-    blockers.push(`${p.name} ships assets but has no ${p.dir}/ASSETS.md saying where they came from and how they may be redistributed`);
+  if (p.provenance && !existsSync(join(ROOT, p.dir, p.provenance))) {
+    blockers.push(`${p.name} ships assets but has no ${p.dir}/${p.provenance} saying where they came from and how they may be redistributed`);
   }
 }
 

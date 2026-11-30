@@ -85,7 +85,7 @@ Tasmanian blue gum (Eucalyptus globulus) trunk bark, photographed straight-on as
 
 Tell Claude the files are in `tools/ai-textures/raw/`. The build keys out the
 magenta, makes tiles seamless, derives relief maps, and records every image
-in `assets/SOURCES.md` as AI-generated (not CC0), with its prompt. The raw
+in `assets/SOURCES.md` as AI-generated (CC0 1.0, dedicated by the owner), with its prompt. The raw
 folder is gitignored; only processed assets are committed.
 
 ## Palms (added 2026-11-24)

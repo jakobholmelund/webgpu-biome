@@ -57,7 +57,7 @@ The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flor
 3. `pnpm release` and read its summary. It lists anything that would stop a publish.
 4. `pnpm login`, then `pnpm release --publish`.
 
-A package that ships pictures or scans (trees, rocks, flora) is published only once it has an `ASSETS.md` beside its `package.json`, saying where the files came from and under what terms they may be redistributed.
+A package that ships pictures or scans is published only once it says where they came from and under what terms they may be redistributed: trees in `assets/SOURCES.md` (all CC0), rocks and flora in an `ASSETS.md` beside their `package.json` (not written yet).
 
 ## MCP studios
 

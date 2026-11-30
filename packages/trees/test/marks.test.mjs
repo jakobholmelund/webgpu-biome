@@ -1,7 +1,7 @@
 // The painterly look's painted marks (assets/marks/, made by tools/marks/build.mjs): laid out cell for cell as
 // the drawn marks are, every cell what the shader reads (a mass of leaves, a clear border, its tone where the
 // shader expects it, its painted leaves each a number of its own), the files small, and every painting they
-// are made from credited in SOURCES.md as AI-generated, not CC0, with its tool, date and whole prompt.
+// are made from credited in SOURCES.md as AI-generated and CC0 (dedicated by the owner), with its tool, date and whole prompt.
 //
 //   node --test test/marks.test.mjs
 
@@ -77,7 +77,7 @@ test("each painted kind's leaf is no bigger than the drawn one's, and the shader
   }
 });
 
-test("every painting used is credited in SOURCES.md: AI-generated, not CC0, its tool, date and whole prompt", () => {
+test("every painting used is credited in SOURCES.md: AI-generated, CC0 by the owner, its tool, date and whole prompt", () => {
   const md = readFileSync(at("SOURCES.md"), "utf8");
   const prompts = readFileSync(new URL("../tools/ai-textures/PROMPTS.md", import.meta.url), "utf8");
   const used = new Set([...Object.values(ROWS).flatMap((r) => r.densities.flat()), ...SHEETS.flatMap((s) => s.sides)]);
@@ -86,7 +86,7 @@ test("every painting used is credited in SOURCES.md: AI-generated, not CC0, its 
     const p = PAINTINGS[id];
     const line = md.split("\n").find((l) => l.includes(`\`${p.file}\``));
     assert.ok(line, `${p.file} is not credited`);
-    assert.ok(line.includes("AI-generated, not CC0") && line.includes(TOOL) && line.includes(DATE), `${p.file}: ${line.slice(0, 120)}`);
+    assert.ok(line.includes("AI-generated, CC0 1.0 (dedicated by the owner)") && line.includes(TOOL) && line.includes(DATE), `${p.file}: ${line.slice(0, 120)}`);
     assert.ok(line.includes(p.prompt), `${p.file}: its whole prompt`);
     // (The prompt as PROMPTS.md gives it: its first sentences word for word.)
     assert.ok(prompts.includes(p.prompt.split(". ").slice(0, 2).join(". ")), `${p.file}: its prompt is PROMPTS.md's`);

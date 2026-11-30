@@ -1,7 +1,8 @@
 # Reference pictures (AI-generated)
 
-The pictures in this folder are **AI-generated**, not photographs, and not
-CC0. The owner made them on 2026-11-25 (the oak's under and foot pictures and the Scots pine's the same evening) with Nano Banana in the Antigravity
+The pictures in this folder are **AI-generated**, not photographs. The owner
+dedicates them to the public domain under CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/). The owner made them on 2026-11-25 (the oak's under and foot pictures and the Scots pine's the same evening) with Nano Banana in the Antigravity
 app, to set the realistic look's trees against, species by species, in the
 gallery's reference row. They are for the lab and the gallery only: they are
 not in the package (`package.json` `files` lists `src`, `assets`, the README

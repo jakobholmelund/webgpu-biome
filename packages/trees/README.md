@@ -1119,7 +1119,7 @@ eastern white pine's and a Corsican pine's shoots, a Sitka spruce's, a white
 spruce's and a Douglas fir's branch tips; the palms' fans, queen palm frond, dead skirt
 and pineapple cut, and the painted fronds and fans of the other looks), all
 credited in `assets/SOURCES.md` with the tool and the prompt each was made with
-(the generated ones marked so: they are not CC0). A generated bark is pieced
+(the generated ones marked so: their owner dedicates them to the public domain, CC0 1.0, as the scans are). A generated bark is pieced
 into a tile from its own overlap, along the path where its two edges differ
 least (its streaks first lined up, where it has long ones), and its relief
 read from its lightness; a generated sheet of leaves is keyed off its magenta,
@@ -1260,7 +1260,7 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   of a pine's) and drawn only close to, whole to 9 m and gone by 15 m: a tuft a few
   pixels across was a broad leaf's blot on the cushions. Its wood thinner than 2 cm
   is not drawn (it crossed over the cushions as sticks); its limbs are.
-- **Cushions from photographs.** The owner's pictures (AI-generated, not CC0; `assets/SOURCES.md`),
+- **Cushions from photographs.** The owner's pictures (AI-generated, CC0 1.0; `assets/SOURCES.md`),
   keyed off magenta and kept whole (`tools/scans`): a stone pine's single cushions on its big
   cards and strips of its canopy, several cushions side by side over crooked branches, on its
   far cards, its mid cards 2.6 of a clump's radius from their middle so a strip's cushions are
@@ -1533,3 +1533,10 @@ a variant where there was one.
   edge's crowns to the trees behind it, and the undergrowth, which is the
   host's to plant (the lab's wood has some).
 - Phones: WebGPU only.
+
+## Licence
+
+The code is MIT (`LICENSE`). The pictures in `assets/` are all CC0 1.0 Universal (public domain): the
+scans as ambientCG and Poly Haven publish them, and the AI-generated pictures as their owner dedicates
+them. `assets/SOURCES.md` lists each one, where it came from, and for a generated one the tool, date and
+prompt.

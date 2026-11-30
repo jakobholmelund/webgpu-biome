@@ -174,7 +174,7 @@ test("the palms' pictures are in assets/, AI-generated and credited as such with
     assert.equal(set.sprites.length, 1, `${id}: one whole leaf`);
     for (const map of ["albedo", "normal"]) assert.ok(existsSync(new URL(`assets/leaves/${id}.${map}.avif`, root)), `${id}.${map}.avif`);
     assert.equal(set.origin, "generated", id);
-    assert.match(sources, new RegExp(`\\| ${id} \\|[^\\n]*AI-generated[^\\n]*not CC0`), `${id} credited as AI-generated in SOURCES.md`);
+    assert.match(sources, new RegExp(`\\| ${id} \\|[^\\n]*AI-generated[^\\n]*CC0 1\\.0 Universal[^\\n]*dedicated by the owner`), `${id} credited as AI-generated in SOURCES.md`);
   }
   for (const id of ["palmPineapple", "palmLattice"]) {
     assert.ok(manifest.bark.sets.some((s: { id: string }) => s.id === id), id);

@@ -1,5 +1,5 @@
 {
-  "about": "The painterly look's painted marks: hand-painted leaf clusters and boughs (AI-generated, not CC0; SOURCES.md), keyed, toned and cut into their leaves. Written by tools/marks/build.mjs.",
+  "about": "The painterly look's painted marks: hand-painted leaf clusters and boughs (AI-generated, CC0 1.0; SOURCES.md), keyed, toned and cut into their leaves. Written by tools/marks/build.mjs.",
   "tools": {
     "magick": "Version: ImageMagick 7.1.1-47 Q16-HDRI aarch64 22763",
     "avifenc": "Version: 1.4.2 (dav1d [dec]:1.5.4, aom [enc/dec]:3.15.2)"

@@ -1154,8 +1154,9 @@ function sourcesMd() {
     "The realistic look's bark and leaf pictures (this folder) are made from these scans, and, where no scan exists, from a few",
     "AI-generated pictures. Every scan is **CC0 1.0 Universal** (public domain dedication) as its publisher states for everything",
     "it publishes: ambientCG (" + SITES.ambientcg.licenceUrl + ") and Poly Haven (" + SITES.polyhaven.licenceUrl + "). Credit is not",
-    "required; it is given here anyway, with thanks. The **AI-generated** pictures (marked so below) are not CC0 scans: they were",
-    "made for this project with the owner's approval, each with the tool and on the date listed below, with its prompt.",
+    "required; it is given here anyway, with thanks. The **AI-generated** pictures (marked so below) are not scans: the project's",
+    "owner made them for it, each with the tool and on the date listed below, with its prompt, and dedicates them to the public",
+    "domain under **CC0 1.0 Universal** too (https://creativecommons.org/publicdomain/zero/1.0/).",
     "",
     "They are cut, cleaned, resampled and packed by `tools/scans/build.mjs` from the files `tools/scans/fetch.mjs` downloads",
     "(the list is `tools/scans/recipe.mjs`). This file is written by the build.",
@@ -1169,7 +1170,7 @@ function sourcesMd() {
     const s = SOURCES[key];
     const site = SITES[s.site];
     const page = site.page(s.id);
-    if (s.site === "generated") return { src: `${s.title} (\`${s.id}\`)`, author: `AI-generated (${s.tool}, ${s.date}; prompt below)`, licence: "AI-generated, **not CC0**: made for this project, owner-approved" };
+    if (s.site === "generated") return { src: `${s.title} (\`${s.id}\`)`, author: `AI-generated (${s.tool}, ${s.date}; prompt below)`, licence: "AI-generated; [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/), dedicated by the owner" };
     return { src: `[${site.name}: ${s.title ?? s.id}](${page}) (\`${s.id}\`)`, author: s.authors ? s.authors.join(", ") : site.author, licence: `[${site.licence}](${site.licenceUrl})` };
   };
   for (const b of bark) {

@@ -1,6 +1,6 @@
 // The realistic look's photographs: every set the manifest names is in the repository, none too big, all of
 // them together kept modest, and every source credited in SOURCES.md, with its licence (CC0 for a scan; an
-// AI-generated picture said to be one, and not CC0).
+// AI-generated picture said to be one, and CC0 as dedicated by its owner).
 //
 //   node --test test/scans.test.mjs
 
@@ -68,7 +68,7 @@ test("SOURCES.md credits every source used, with its page, author and CC0 licenc
     assert.ok(row, `${s.id} has no row`);
     if (s.site === "generated") {
       assert.match(row, /AI-generated/);
-      assert.doesNotMatch(row, /CC0 1\.0/);
+      assert.match(row, /CC0 1\.0 Universal\]\(https:\/\/creativecommons\.org\/publicdomain\/zero\/1\.0\/\), dedicated by the owner/);
       assert.ok(md.includes(s.prompt), `${s.id}'s prompt not listed`);
     } else assert.match(row, /CC0 1\.0 Universal/);
   }

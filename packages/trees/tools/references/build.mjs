@@ -154,7 +154,7 @@ function build(rawDir) {
     rmSync(tmp, { recursive: true, force: true });
   }
   const manifest = {
-    about: "AI-generated reference pictures (Nano Banana, in the Antigravity app), made by the owner on 2026-11-25; see SOURCES.md. Not photographs, not CC0; for the lab and the gallery only.",
+    about: "AI-generated reference pictures (Nano Banana, in the Antigravity app), made by the owner on 2026-11-25; see SOURCES.md. Not photographs; CC0 1.0, dedicated by the owner; for the lab and the gallery only.",
     views: REF_VIEWS,
     sets: manifestSets,
     references: entries.map(({ bytes, ...e }) => e),

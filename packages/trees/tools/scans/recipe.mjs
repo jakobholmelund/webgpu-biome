@@ -1,7 +1,7 @@
 // What the realistic look's photographs are made from: every scanned source (a bark, a sheet of leaves, a
 // conifer's twig cards), where it is published, who made it and under what licence, and how it is cut,
 // cleaned and packed into what the library loads (assets/). The scans are all CC0 (public domain), from
-// ambientCG and Poly Haven; where no scan exists, a picture was generated (not CC0, owner-approved). All are
+// ambientCG and Poly Haven; where no scan exists, a picture was generated (CC0 too, dedicated by the owner). All are
 // credited (assets/SOURCES.md is written from this list).
 //
 // fetch.mjs downloads exactly these files into a folder of your choosing; build.mjs turns them into
@@ -11,8 +11,8 @@
 export const SITES = {
   generated: {
     name: "AI-generated",
-    licence: "AI-generated, not CC0: made for this project (owner-approved)",
-    licenceUrl: null,
+    licence: "AI-generated; CC0 1.0 Universal, dedicated by the owner",
+    licenceUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
     page: () => null,
     author: "AI-generated (each picture names its tool)",
   },
@@ -67,8 +67,8 @@ const phModel = (id, part, title, authors, extra = {}) => ({
 
 /**
  * A picture generated where no scan exists: one PNG or JPG (or, for a sheet of leaves, several, set side by
- * side), copied by hand into <raw>/<key>/ (fetch.mjs does not fetch it). Not CC0: generated for this project
- * with the owner's approval; SOURCES.md says so, with the tool (`extra.tool`, else Nano Banana) and the prompt.
+ * side), copied by hand into <raw>/<key>/ (fetch.mjs does not fetch it). Generated for this project by its owner,
+ * who dedicates it to the public domain (CC0 1.0); SOURCES.md says so, with the tool (`extra.tool`, else Nano Banana) and the prompt.
  * `crop`: a bark, cut square at `x` (a share of the spare width) and made to tile; `grade`: its colour brought
  * nearer a real bark's before (`saturation` scaled, its mean moved `toward` an sRGB colour); `overlap`: made to
  * tile from that share of itself, pieced (else cross-faded with itself moved half a tile); `streaks`: its
