@@ -3,6 +3,7 @@
 //
 //   pnpm release            check everything and show what each package would publish (nothing is published)
 //   pnpm release --publish  the same checks, then publish every package whose version is not on npm yet
+//   --only grass,trees      only these packages (by short or full name): their checks, blockers, and publishing
 //
 // Before publishing it requires:
 //   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
@@ -27,6 +28,18 @@ const PACKAGES = [
   { name: "webgpu-flora", dir: "packages/flora", check: "flora", provenance: "ASSETS.md" },
   { name: "webgpu-trees", dir: "packages/trees", check: "trees", provenance: "assets/SOURCES.md" },
 ];
+
+// `--only a,b` (or `--only=a,b`): release only these, as their short names (grass) or package names (webgpu-grass).
+const onlyArg = process.argv.find((a) => a.startsWith("--only=")) ?? (process.argv.includes("--only") ? `--only=${process.argv[process.argv.indexOf("--only") + 1] ?? ""}` : null);
+const only = onlyArg === null ? null : onlyArg.slice("--only=".length).split(",").map((n) => n.trim()).filter(Boolean);
+if (only !== null) {
+  const unknown = only.filter((n) => !PACKAGES.some((p) => p.check === n || p.name === n));
+  if (only.length === 0 || unknown.length > 0) {
+    console.error(`release: --only takes a comma-separated list of ${PACKAGES.map((p) => p.check).join(", ")}${unknown.length ? ` (not known: ${unknown.join(", ")})` : ""}`);
+    process.exit(1);
+  }
+}
+const SELECTED = only === null ? PACKAGES : PACKAGES.filter((p) => only.includes(p.check) || only.includes(p.name));
 
 const run = (cmd, args, opts = {}) => {
   console.log(`\n$ ${cmd} ${args.join(" ")}${opts.cwd ? `   (in ${opts.cwd.replace(ROOT + "/", "")})` : ""}`);
@@ -57,7 +70,7 @@ const remote = spawnSync("git", ["rev-parse", "origin/main"], { cwd: ROOT, encod
 if (head !== remote) blockers.push(`HEAD ${head.slice(0, 7)} is not origin/main ${remote.slice(0, 7) || "(none)"}`);
 
 // 2. Asset provenance for packages that ship pictures.
-for (const p of PACKAGES) {
+for (const p of SELECTED) {
   if (p.provenance && !existsSync(join(ROOT, p.dir, p.provenance))) {
     blockers.push(`${p.name} ships assets but has no ${p.dir}/${p.provenance} saying where they came from and how they may be redistributed`);
   }
@@ -67,11 +80,11 @@ if (PUBLISH && blockers.length > 0) fail(`not publishing:\n- ${blockers.join("\n
 
 // 3. The whole workspace checks, and each package installs from its tarball outside it.
 run("pnpm", ["run", "check"]);
-for (const p of PACKAGES) run("node", ["tooling/consumer-check.mjs", p.check]);
+for (const p of SELECTED) run("node", ["tooling/consumer-check.mjs", p.check]);
 
 // 4. Show (or publish) each package.
 const plan = [];
-for (const p of PACKAGES) {
+for (const p of SELECTED) {
   const { version, private: isPrivate } = JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8"));
   if (isPrivate) fail(`${p.name} is marked private`);
   const already = published(p.name, version);

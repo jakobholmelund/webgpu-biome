@@ -37,7 +37,7 @@ pnpm install --frozen-lockfile
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
 | `pnpm pack:local` | Builds and packs grass, trees, rocks, and flora into `packs/webgpu-<name>.tgz` (no version in the name), for a project on this machine to install with `file:` |
 | `pnpm release` | Checks everything (workspace, packed installs, a clean tree level with `origin/main`) and shows what each library would publish to npm. Publishes nothing |
-| `pnpm release --publish` | The same checks, then publishes each library whose version is not on npm yet. See [Releasing](#releasing) |
+| `pnpm release --publish` | The same checks, then publishes each library whose version is not on npm yet. `--only grass,trees` limits either to those packages. See [Releasing](#releasing) |
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
 | `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
 | `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
@@ -56,6 +56,8 @@ The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flor
 2. Commit and push to `main`.
 3. `pnpm release` and read its summary. It lists anything that would stop a publish.
 4. `pnpm login`, then `pnpm release --publish`.
+
+`--only grass,trees` limits a release (its checks, what can block it, and what it publishes) to those packages, so one that is ready need not wait for another. For example, `pnpm release --only grass,trees --publish`.
 
 A package that ships pictures or scans is published only once it says where they came from and under what terms they may be redistributed: trees in `assets/SOURCES.md` (all CC0), rocks and flora in an `ASSETS.md` beside their `package.json` (not written yet).
 
