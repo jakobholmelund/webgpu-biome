@@ -59,7 +59,7 @@ The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flor
 
 `--only grass,trees` limits a release (its checks, what can block it, and what it publishes) to those packages, so one that is ready need not wait for another. For example, `pnpm release --only grass,trees --publish`.
 
-A package that ships pictures or scans is published only once it says where they came from and under what terms they may be redistributed: trees in `assets/SOURCES.md` (all CC0), rocks and flora in an `ASSETS.md` beside their `package.json` (not written yet).
+A package that ships pictures or scans is published only once it says where they came from and under what terms they may be redistributed: trees in `assets/SOURCES.md`, rocks and flora in `ASSETS.md` beside their `package.json` (all CC0).
 
 ## MCP studios
 

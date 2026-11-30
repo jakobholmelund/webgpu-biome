@@ -56,4 +56,4 @@ The smallest working host is [examples/rock-on-slope](../../examples/rock-on-slo
 
 ## Licence
 
-MIT (`LICENSE`).
+The code is MIT (`LICENSE`). The pictures in `assets/` are AI-generated and CC0 1.0 Universal (public domain), dedicated by their owner; `ASSETS.md` lists each one, what it was made from, and the prompt it was generated with.
