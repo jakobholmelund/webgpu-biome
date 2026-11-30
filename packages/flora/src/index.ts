@@ -1,4 +1,4 @@
-// Public face of `src/flora/` (future sibling package `webgpu-flora`).
+// Public API for `webgpu-flora`. Imports only `three/*` and its own modules (test/boundary.test.mjs).
 
 export {
   DEFAULT_FLORA_DETAIL,

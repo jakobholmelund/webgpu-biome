@@ -14,7 +14,7 @@ const AVIFENC = process.env.AVIFENC ?? "avifenc";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const RAW_DIR = join(ROOT, "tools/scans/raw");
 const ROCK_OUT = join(ROOT, "../rocks/src/assets");
-const FLORA_OUT = join(ROOT, "src/flora/assets");
+const FLORA_OUT = join(ROOT, "../flora/src/assets");
 const TMP = join(ROOT, "node_modules/.cache/biome-scans-tmp");
 
 mkdirSync(ROCK_OUT, { recursive: true });

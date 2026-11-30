@@ -9,7 +9,7 @@ import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "./canopy.ts";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, effectiveSnow, evalDaylightTints, evalPhenology, evalSolarDirection, windVectorFrom } from "./climate.ts";
 import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, resolveBiomeDetail } from "./detail.ts";
 import { type SolvedBiome, solveBiomeStrata } from "./ecotone.ts";
-import { ALL_FLORA_SPECIES, type Flora, createFlora } from "./flora/index.ts";
+import { ALL_FLORA_SPECIES, type Flora, createFlora } from "webgpu-flora";
 import { type BiomeGround, createBiomeGround, makeSharedNoiseTexture } from "./ground.ts";
 import { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 import { type BiomeParticles, createBiomeParticles } from "./particles.ts";

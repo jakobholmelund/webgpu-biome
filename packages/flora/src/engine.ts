@@ -1,6 +1,5 @@
 // GPU compute compaction and TSL renderer for `webgpu-flora`.
-// Imports strictly `three/webgpu`, `three/tsl`, and `./*.ts` so it can graduate
-// standalone to `/Users/jakob/Dev/flora`.
+// Imports only `three/webgpu`, `three/tsl`, and its own modules.
 
 import * as THREE from "three/webgpu";
 import {

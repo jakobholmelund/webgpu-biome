@@ -7,11 +7,12 @@ One pnpm workspace for the landscape libraries and their reference host:
 | `webgpu-trees` | [packages/trees](./packages/trees) | Trees, palms, and shrubs for three.js on WebGPU, with the tree lab. |
 | `webgpu-grass` | [packages/grass](./packages/grass) | Turf and meadows for three.js on WebGPU, with the grass lab. |
 | `webgpu-rocks` | [packages/rocks](./packages/rocks) | Boulders, cliffs, talus, and cobble beds for three.js on WebGPU, with scatter and ground-cover grids. |
-| `webgpu-biome` | [packages/biome](./packages/biome) | The ecosystem host. Flora (`src/flora`) still lives here. |
+| `webgpu-flora` | [packages/flora](./packages/flora) | Ferns, heather, forbs, fungi, deadwood, and epiphytes for three.js on WebGPU, with seasons and scatter. |
+| `webgpu-biome` | [packages/biome](./packages/biome) | The ecosystem host and reference implementation that composes the four libraries. |
 
 [examples/](./examples) holds small apps with their own manifests that use the libraries the way an outside project would, from packed tarballs. [tooling/](./tooling) holds scripts shared across packages.
 
-Biome depends on trees, grass, and rocks through `workspace:*`, and it re-exports the rocks API under its old names. The plan for splitting out flora and shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
+Biome depends on trees, grass, rocks, and flora through `workspace:*`, and it still re-exports the rocks and flora APIs it exported before they became their own packages. The plan for shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
 
 ## Requirements
 
@@ -32,10 +33,11 @@ pnpm install --frozen-lockfile
 | `pnpm reference:scenes` | Fixed-seed Woodland Meadow and Palm Lagoon digests (`--check docs/reference-scenes.json` to compare) |
 | `pnpm consumer:grass` | Packs `webgpu-grass`, installs it into [examples/grass-patch](./examples/grass-patch) outside the workspace, then type-checks, builds, and checks the result |
 | `pnpm consumer:rocks` | The same for `webgpu-rocks` and [examples/rock-on-slope](./examples/rock-on-slope), including its 12 scan pictures |
+| `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
 | `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
 | `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
-| `pnpm lab:flora` | Flora Studio at <http://localhost:5175/lab/?studio=flora> |
+| `pnpm lab:flora` | Flora Studio (a view of the biome lab, which uses `webgpu-flora`) at <http://localhost:5175/lab/?studio=flora> |
 | `pnpm lab:rocks` | Rock Studio (a view of the biome lab, which uses `webgpu-rocks`) at <http://localhost:5175/lab/?studio=rocks> |
 
 Each lab has a fixed port with `--strictPort`, so the three dev servers can run side by side. The biome, flora, and rocks views are pages of the same biome dev server; start one of those commands and open the other URLs in the same server.

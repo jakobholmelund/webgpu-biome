@@ -19,7 +19,7 @@ import {
 } from "webgpu-trees";
 import { type MycorrhizaBoost, bakeCanopyCpu, sampleCanopyCpu } from "./canopy.ts";
 import { BARE_GROUND, type EcotoneRules, type SolvedBiome, computeTreeEdaphicTints, nicheScore } from "./ecotone.ts";
-import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "./flora/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
 import { type SubstrateGrid, deriveLitterSoil, sampleSubstrateCpu } from "./substrate.ts";
 

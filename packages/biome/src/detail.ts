@@ -15,7 +15,7 @@ import {
   type TreeDetail,
   checkDetail,
 } from "webgpu-trees";
-import { DEFAULT_FLORA_DETAIL, type FloraDetail, resolveFloraDetail } from "./flora/index.ts";
+import { DEFAULT_FLORA_DETAIL, type FloraDetail, resolveFloraDetail } from "webgpu-flora";
 import { DEFAULT_ROCK_DETAIL, type RockDetail, resolveRockDetail } from "webgpu-rocks";
 
 export const BIOME_QUALITY_PRESETS = ["ultra", "balanced", "fast"] as const;

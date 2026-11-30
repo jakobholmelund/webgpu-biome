@@ -168,6 +168,9 @@ importers:
 
   packages/biome:
     dependencies:
+      webgpu-flora:
+        specifier: workspace:*
+        version: link:../flora
       webgpu-grass:
         specifier: workspace:*
         version: link:../grass
@@ -190,6 +193,18 @@ importers:
       vite:
         specifier: ^8.3.7
         version: 8.4.0
+
+  packages/flora:
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/grass:
     devDependencies:

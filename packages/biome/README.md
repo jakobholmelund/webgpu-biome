@@ -7,8 +7,7 @@ It is at Phase 5 of [docs/MASTERPLAN.md](./docs/MASTERPLAN.md). WebGPU only (`th
 The plan for four independently installable landscape libraries covers the workspace migration, standalone flora and rocks, and biome's runnable integration examples. [Library masterplan](./docs/LIBRARY_MASTERPLAN.md)
 
 ```text
-src/       the biome orchestrator: imports three, webgpu-trees, webgpu-grass, webgpu-rocks, and itself
-src/flora/ isolated undergrowth & epiphyte engine (cushion, rosette, forb, fungi, deadwood, bracket, epiphyte)
+src/       the biome orchestrator: imports three, webgpu-trees, webgpu-grass, webgpu-rocks, webgpu-flora, and itself
 mcp/       unified Biome Studio MCP server (`node mcp/server.mjs`) + `/__mcp/` live browser bridge (6 tools incl. compose_biome)
 lab/       the lab: six starter biomes, camera walks, time/season/snow/look/flora/rock/water controls
 docs/      MASTERPLAN.md — unified architecture and phased roadmap
@@ -45,7 +44,7 @@ biome.update(renderer, camera, timeSeconds);
 - **Canopy (`src/canopy.ts`)** bakes sun-invariant daily `shelter`, hemispherical `sky`, `litter` + `coniferShare`, tight root-collar humus/moss aprons, and ectomycorrhizal root zones (`mycorrhiza`) from the placed trees, feeding `webgpu-grass`'s `WorldLight` (`shelter`, `sky`, `tint`, `light`) and the forest floor.
 - **Climate & Phenology (`src/climate.ts`)** drives solar direction, `createAtmosphere()` Sky-View LUT & aerial perspective, sun/shade daylight tints, drifting `cloudSunAt` shadows, `effectiveSnow`, and 365-day seasonal curves (`foliageRetention`, `heatherBloom`, `fungiSeason`, `winterSnow`, `strains`) synced into `webgpu-trees` per-species budburst/autumn/leaf-drop & impostors across all strata at once.
 - **Ecotone Solver (`src/ecotone.ts` & `src/recipes.ts`)** solves overstory trees, shrub mantles, undergrowth, tree-hosted epiphytes (`climbingIvy`, `tinderConk`, `sulphurShelf`, `beardLichen`), meadow/rough grass mixes, and bare rock/litter/sand thresholds (`NO_GRASS`) from declarative `NicheEnvelope` rules.
-- **Undergrowth & Epiphytes (`src/flora/`)** implements 20 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and a strict zero-coupling wall (`three` only) ready to graduate to `webgpu-flora`.
+- **Undergrowth & Epiphytes ([`webgpu-flora`](../flora))** implements 28 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and imports only `three`. Biome chooses the tree hosts for ivy and bracket fungi and decides which flora suppresses turf.
 - **Geology ([`webgpu-rocks`](../rocks))** implements 8 plain-data `ROCK_SPECIES` across 4 procedural archetypes (`erratic`, `cliff`, `talus`, `cobble`) with Voronoi/jointed fracturing, world-space mineral strata, directional moss & lichen, ground-contact collars, `BARE_GROUND` & tree exclusion footprints, fern micro-habitat halos, and `depthScene` Hi-Z occlusion.
 - **Water (`src/water.ts`)** builds a pruned submerged-basin mesh with Beer-Lambert depth absorption, animated wind ripples, Schlick Fresnel sky reflections, solar glints, winter lake ice, and shoreline darkening in `ground.ts`.
 - **Forest Floor (`src/ground.ts`)** blends mineral sand, peat, loam, triplanar steep mountain rock strata & scree aprons, deciduous duff, pine needle mat, bryophyte moss, wet shorelines, and `grass.groundColor(xz)` without seams while staying well inside WebGPU's 16-sampled-textures-per-stage limit.

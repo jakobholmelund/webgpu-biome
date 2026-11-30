@@ -6,7 +6,7 @@ import { createGrass, speciesMap } from "webgpu-grass";
 import { ALL_SPECIES, createAtmosphere, createTrees } from "webgpu-trees";
 import { createBiomeStudio } from "../mcp/studio.ts";
 import { bakeCanopyCpu, createCanopyMap } from "../src/canopy.ts";
-import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_STRIDE, createFlora } from "../src/flora/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_STRIDE, createFlora } from "webgpu-flora";
 import { createBiomeGround, makeSharedNoiseTexture } from "../src/ground.ts";
 import { createBiomeHorizon } from "../src/horizon.ts";
 import { createBiomeParticles } from "../src/particles.ts";

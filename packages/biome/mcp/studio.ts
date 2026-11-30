@@ -17,7 +17,7 @@ import {
 import { DEFAULT_CLIMATE } from "../src/climate.ts";
 import { BIOME_QUALITY_PRESETS } from "../src/detail.ts";
 import { BARE_GROUND, type EcotoneRules } from "../src/ecotone.ts";
-import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_STRIDE } from "../src/flora/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_STRIDE } from "webgpu-flora";
 import { BIOME_ECOLOGY_SPECS, type BiomeRecipeId, DEFAULT_SOLVE_SETTINGS, solveRecipeBiome } from "../src/recipe-specs.ts";
 import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE } from "webgpu-rocks";
 import { type BiomeSandbox, type BiomeSandboxSnapshot, type PlantStage, createBiomeSandbox } from "../src/sandbox.ts";

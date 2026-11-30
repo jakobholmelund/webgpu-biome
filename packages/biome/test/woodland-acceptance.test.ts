@@ -4,7 +4,7 @@ import * as THREE from "three/webgpu";
 import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
 import { createBiomeStudio } from "../mcp/studio.ts";
 import { BARE_GROUND, solveBiomeStrata } from "../src/ecotone.ts";
-import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "../src/flora/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 import { BIOME_ECOLOGY_SPECS, DEFAULT_SOLVE_SETTINGS, solveRecipeBiome } from "../src/recipe-specs.ts";
 import { ALL_ROCK_SPECIES, ROCK_SPECIES, ROCK_STRIDE, evalRockVertexWorld, makeRockGeometry } from "webgpu-rocks";
 import { makePresetTerrain } from "../src/substrate.ts";

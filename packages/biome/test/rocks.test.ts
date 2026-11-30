@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
 import { BARE_GROUND, type EcotoneRules, solveBiomeStrata } from "../src/ecotone.ts";
-import { ALL_FLORA_SPECIES, FLORA_SPECIES, FLORA_STRIDE } from "../src/flora/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 import { ALL_ROCK_SPECIES, ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
 import { bakeSubstrateGrid, sampleSubstrateCpu } from "../src/substrate.ts";
 

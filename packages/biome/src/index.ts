@@ -180,7 +180,7 @@ export {
   makePlaceholderFloraNormalTexture,
   resolveFloraDetail,
   scatterFlora,
-} from "./flora/index.ts";
+} from "webgpu-flora";
 export {
   ALL_SPECIES,
   type Atmosphere,

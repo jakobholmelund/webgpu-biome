@@ -1,5 +1,5 @@
 // Two-wall package boundary check:
-//   1. `src/` imports only `three` (`three/*`), `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, and itself.
+//   1. `src/` imports only `three` (`three/*`), `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself.
 //   2. `lab/` imports only `three` (`three/*`), `../src/index.ts`, and itself.
 
 import assert from "node:assert/strict";
@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
-const FLORA = join(SRC, "flora");
 const LAB = join(ROOT, "lab");
 
 function imports(file) {
@@ -29,7 +28,7 @@ const sources = (dir) =>
     .map((f) => join(dir, f));
 
 const isAllowedExternalInSrc = (spec) =>
-  spec === "three" || spec.startsWith("three/") || spec === "webgpu-trees" || spec === "webgpu-grass" || spec === "webgpu-rocks";
+  spec === "three" || spec.startsWith("three/") || spec === "webgpu-trees" || spec === "webgpu-grass" || spec === "webgpu-rocks" || spec === "webgpu-flora";
 
 const isThree = (spec) => spec === "three" || spec.startsWith("three/");
 
@@ -42,19 +41,6 @@ test("src imports only three, sister packages, and itself", () => {
       assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports disallowed ${spec}`);
       const to = resolve(dirname(file), spec);
       assert.ok(to.startsWith(SRC + "/"), `${relative(ROOT, file)} imports ${spec} outside src`);
-    }
-  }
-});
-
-test("src/flora imports only three and itself", () => {
-  const files = sources(FLORA);
-  assert.ok(files.length >= 5, "src/flora has its modules");
-  for (const file of files) {
-    for (const spec of imports(file)) {
-      if (isThree(spec)) continue;
-      assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports disallowed ${spec}`);
-      const to = resolve(dirname(file), spec);
-      assert.ok(to.startsWith(FLORA + "/"), `${relative(ROOT, file)} imports ${spec} outside src/flora`);
     }
   }
 });
@@ -80,11 +66,28 @@ test("lab reaches webgpu-biome only through src/index.ts", () => {
   assert.ok(usesPackage, "lab imports src/index.ts");
 });
 
-test("webgpu-biome still exports the rocks API it had before webgpu-rocks was its own package", async () => {
-  const rocks = await import("webgpu-rocks");
-  const biome = await import("../src/index.ts");
-  for (const name of Object.keys(rocks)) {
-    assert.ok(name in biome, `webgpu-biome no longer exports ${name}`);
-    assert.equal(biome[name], rocks[name], `webgpu-biome's ${name} is not webgpu-rocks' ${name}`);
-  }
-});
+// Exports of the extracted packages that webgpu-biome never re-exported (import them from the package).
+const NEVER_FORWARDED = {
+  "webgpu-rocks": [],
+  "webgpu-flora": [
+    "makeArchetypeGeometry",
+    "makeBracketGeometry",
+    "makeCushionGeometry",
+    "makeDeadwoodGeometry",
+    "makeEpiphyteGeometry",
+    "makeForbGeometry",
+    "makeFungiGeometry",
+    "makeRosetteGeometry",
+  ],
+};
+
+for (const pkg of ["webgpu-rocks", "webgpu-flora"]) {
+  test(`webgpu-biome still exports the ${pkg} API it had before ${pkg} was its own package`, async () => {
+    const lib = await import(pkg);
+    const biome = await import("../src/index.ts");
+    for (const name of Object.keys(lib).filter((n) => !NEVER_FORWARDED[pkg].includes(n))) {
+      assert.ok(name in biome, `webgpu-biome no longer exports ${name}`);
+      assert.equal(biome[name], lib[name], `webgpu-biome's ${name} is not ${pkg}'s ${name}`);
+    }
+  });
+}

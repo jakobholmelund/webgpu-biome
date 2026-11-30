@@ -21,6 +21,8 @@ const TARGETS = {
   grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch", assets: 0 },
   // Rocks ships 12 scan pictures (6 lithologies and moss, albedo and normal) that the build must emit.
   rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
+  // Flora ships its botanical atlas: one albedo and one normal picture.
+  flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 2 },
 };
 
 const name = process.argv[2];
