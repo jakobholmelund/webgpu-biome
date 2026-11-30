@@ -1,4 +1,4 @@
-export { DEFAULT_DETAIL, FAR_MODES, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, leafDayOf } from "./engine.ts";
 export { DEFAULT_STYLE, LOOK_LOBES, LOOK_STYLES, PAINTERLY_STYLE, REAL_STYLE, SCULPTED_STYLE, STYLE_RANGES, TREE_LOOKS, type TreeLook, type TreeStyle, checkStyle } from "./styles.ts";
 export { OCCLUSION_MODES, type OcclusionMode } from "./hiz.ts";
 export { type ImpostorOptions } from "./impostor.ts";

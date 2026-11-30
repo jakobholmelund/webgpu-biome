@@ -260,6 +260,11 @@ export interface TreeWorld {
  * the 1st of January, to 365 or 366; fractions allowed), from which a flowering species' bloom is worked out
  * (`ScanLook.flowering`), or null for none known (the style's `bloom`). A host south of the equator passes the
  * day half a year on (day + 182.5), the seasons being the other way round there.
+ *
+ * `leafDay` is the day the leaves keep to (their colour, autumn turn, and how many a deciduous crown holds),
+ * when it is not `day`: left out, they follow `day`; `null`, they are held in full summer leaf whatever the
+ * day, while flowering still follows `day`; a number, they keep to that day. For a host whose colliders or
+ * baked shade assume full crowns, or that shows the season's flowers but not bare winter trees.
  */
 export interface TreeEnvironment {
   sun: THREE.Vector3;
@@ -267,6 +272,7 @@ export interface TreeEnvironment {
   shadeTint: THREE.Vector3;
   wind: THREE.Vector3;
   day: number | null;
+  leafDay?: number | null;
   wetness?: number;
   snow?: number;
 }
@@ -429,6 +435,13 @@ function linear(hex: string): THREE.Color {
   return new THREE.Color(hex);
 }
 
+const finiteDay = (day: number | null | undefined): number | null => (day !== null && day !== undefined && Number.isFinite(day) ? day : null);
+
+/** The day a set of trees' leaves keep to: `leafDay` where the host gives one (null: summer leaf), else `day`. */
+export function leafDayOf(environment: Pick<TreeEnvironment, "day" | "leafDay">): number | null {
+  return environment.leafDay === undefined ? finiteDay(environment.day) : finiteDay(environment.leafDay);
+}
+
 export function createTrees(options: TreesOptions): Trees {
   let species = options.species;
   const packed = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
@@ -532,7 +545,7 @@ export function createTrees(options: TreesOptions): Trees {
   // takes (none on a palm's stem, less on pale, peeling bark: a birch's, a eucalyptus's, a plane's).
   const speciesData = new Float32Array(Math.max(1, species.length) * SPECIES_ROWS * 4);
   /** The day and the style's bloom the species' bloom was last worked out for. */
-  const bloomAt = { day: null as number | null, bloom: style.bloom };
+  const bloomAt = { day: null as number | null, leafDay: null as number | null, bloom: style.bloom };
   const packSpecies = () => {
     species.forEach((s, i) => {
       // (Its photographs: its bark's layers, the share of its height the lower gives way to the upper over,
@@ -544,7 +557,7 @@ export function createTrees(options: TreesOptions): Trees {
       const lower = barkIds.indexOf(sl.bark);
       const upper = up ? barkIds.indexOf(up.set) : -1;
       speciesData.set([Math.max(0, lower), upper >= 0 ? upper : Math.max(0, lower), up && upper >= 0 ? up.from : 9, up && upper >= 0 ? up.to : 10, leafRowOf.get(i) ?? 0, sl.barkScale ?? 1, up?.scale ?? 1, upperColorCode(sl), foot?.r ?? 0, foot?.g ?? 0, foot?.b ?? 0, foot ? 1 : 0], (i * SPECIES_ROWS + 4) * 4);
-      const ph = evalTreeSpeciesPhenology(s, bloomAt.day);
+      const ph = evalTreeSpeciesPhenology(s, bloomAt.leafDay);
       const bark = linear(s.barkColor);
       // (Leaf area per cubic metre of crown, about 0.3 in an open crown to 1.4 in a dense one, half of it
       // facing any one way: Monsi and Saeki's extinction through a crown, with G = 0.5.)
@@ -3601,7 +3614,7 @@ export function createTrees(options: TreesOptions): Trees {
     const sun = uSun.value.clone().normalize();
     const trans = new Float32Array(nx * nz).fill(1);
     if (sun.y > 0.02) {
-      const phenos = species.map((sp) => evalTreeSpeciesPhenology(sp, environment.day));
+      const phenos = species.map((sp) => evalTreeSpeciesPhenology(sp, leafDayOf(environment)));
       const rets = phenos.map((ph) => 0.16 + 0.84 * ph.retention);
       const ks = species.map((sp, i) => 0.5 * (0.3 + (1 - sp.openness) * 1.1) * rets[i]);
       const structure = Math.min(1, Math.max(0, style.structure));
@@ -3928,15 +3941,17 @@ export function createTrees(options: TreesOptions): Trees {
       uLight.value.set(style.structure, style.density, style.bloom, 0);
       uWeather.value.set(Math.min(1, Math.max(0, environment.wetness ?? 0)), Math.min(1, Math.max(0, environment.snow ?? 0)), 0, 0);
       // (Flowering & 365-day seasonal leaf phenology: updates bloom, leaf colour, winter leaf retention, and re-bakes impostors across seasons.)
-      const day = environment.day !== null && Number.isFinite(environment.day) ? environment.day : null;
-      if (day !== bloomAt.day || style.bloom !== bloomAt.bloom) {
-        const dayChanged = day !== bloomAt.day;
+      const day = finiteDay(environment.day);
+      const leafDay = leafDayOf(environment);
+      if (day !== bloomAt.day || leafDay !== bloomAt.leafDay || style.bloom !== bloomAt.bloom) {
+        const dayChanged = leafDay !== bloomAt.leafDay;
         bloomAt.day = day;
+        bloomAt.leafDay = leafDay;
         bloomAt.bloom = style.bloom;
         species.forEach((s, i) => {
           speciesData[(i * SPECIES_ROWS + 9) * 4] = bloomShare(looks[i], day, style.bloom);
           if (dayChanged) {
-            const ph = evalTreeSpeciesPhenology(s, day);
+            const ph = evalTreeSpeciesPhenology(s, leafDay);
             speciesData[i * SPECIES_ROWS * 4] = ph.color[0];
             speciesData[i * SPECIES_ROWS * 4 + 1] = ph.color[1];
             speciesData[i * SPECIES_ROWS * 4 + 2] = ph.color[2];

@@ -1328,7 +1328,10 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   the species' rows only when the day changes): common gorse's (`GORSE_FLOWERING`) mainly in flower from
   January to June, at its height from March to May (0.95 on the 20th of April), a few flowers the rest of
   the year (0.08 to 0.18; Clements et al. 2001, Tarayre et al. 2007). A host south of the equator passes
-  the day half a year on.
+  the day half a year on. The same day also sets the leaves' season (`evalTreeSpeciesPhenology`): spring
+  flush, autumn colour, and deciduous crowns bare from about late October to April. A host that wants the
+  season's flowers on full crowns sets `trees.environment.leafDay = null` (the leaves held in summer
+  leaf, the shade they bake too); a number there sets the leaves' day apart from the flowers'.
 - **Shoots for tufts** (`ScanLook.tuftPicture`). An eastern white pine's needles are long, soft and
   fine, in fives; drawn needle by needle as a Scots pine's they were stiff spiky brushes. Its tufts
   are laid from its own shoot pictures instead, a soft drooping tassel at each shoot's end (the
