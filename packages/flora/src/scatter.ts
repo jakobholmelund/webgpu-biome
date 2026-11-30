@@ -47,6 +47,8 @@ export interface ScatterFloraOptions {
 export interface ScatterFloraResult {
   instances: Float32Array;
   count: number;
+  /** Per instance: `1` if it keeps turf off the ground under it (stamped into `turfSuppressGrid`). */
+  suppressesTurf: Uint8Array;
   turfSuppressGrid: Uint8Array;
   gridNx: number;
   gridNz: number;
@@ -313,7 +315,9 @@ export function scatterFlora(opts: ScatterFloraOptions): ScatterFloraResult {
   );
 
   const raw: number[] = [];
+  const stamped: number[] = [];
   let count = 0;
+  const suppression: TurfSuppressionGrid = { cells: turfSuppressGrid, nx: gridNx, nz: gridNz, x0: opts.x0, z0: opts.z0, cell: gridCell };
 
   const tryAccept = (cand: FloraCandidate): boolean => {
     if (cand.isSolidGuard) {
@@ -339,21 +343,12 @@ export function scatterFlora(opts: ScatterFloraOptions): ScatterFloraResult {
     raw.push(cand.x, cand.y, cand.z, cand.speciesIndex, cand.h, cand.rad, cand.yaw, cand.pSeed);
     count++;
 
-    if (cand.suppressesTurf && cand.prob > 0.56) {
-      const radCells = Math.ceil(cand.rad / gridCell);
-      const ci0 = Math.max(0, Math.floor((cand.x - opts.x0) / gridCell) - radCells);
-      const ci1 = Math.min(gridNx - 1, Math.floor((cand.x - opts.x0) / gridCell) + radCells);
-      const cj0 = Math.max(0, Math.floor((cand.z - opts.z0) / gridCell) - radCells);
-      const cj1 = Math.min(gridNz - 1, Math.floor((cand.z - opts.z0) / gridCell) + radCells);
-      for (let cj = cj0; cj <= cj1; cj++) {
-        const cz = opts.z0 + (cj + 0.5) * gridCell;
-        for (let ci = ci0; ci <= ci1; ci++) {
-          const cx = opts.x0 + (ci + 0.5) * gridCell;
-          if (Math.hypot(cx - cand.x, cz - cand.z) <= cand.rad * 0.82) {
-            turfSuppressGrid[cj * gridNx + ci] = 1;
-          }
-        }
-      }
+    // Only a colony's core (not its stray outliers) keeps turf off the ground under it.
+    const suppresses = cand.suppressesTurf && cand.prob > 0.56;
+    stamped.push(suppresses ? 1 : 0);
+    if (suppresses) {
+      // Stamp from the values the packed row will hold, so a host can rebuild this grid from the rows.
+      stampTurfSuppression(suppression, Math.fround(cand.x), Math.fround(cand.z), Math.fround(cand.rad));
     }
     return true;
   };
@@ -387,9 +382,50 @@ export function scatterFlora(opts: ScatterFloraOptions): ScatterFloraResult {
   return {
     instances: new Float32Array(raw),
     count,
+    suppressesTurf: Uint8Array.from(stamped),
     turfSuppressGrid,
     gridNx,
     gridNz,
     gridCell,
   };
+}
+
+/** A grid of cells where flora keeps turf off the ground (`1`), as `scatterFlora` makes it. */
+export interface TurfSuppressionGrid {
+  cells: Uint8Array;
+  nx: number;
+  nz: number;
+  x0: number;
+  z0: number;
+  cell: number;
+}
+
+/** An empty suppression grid over an area, laid out as `scatterFlora` lays out its own (1 m cells). */
+export function makeTurfSuppressionGrid(x0: number, z0: number, width: number, depth: number, cell = 1): TurfSuppressionGrid {
+  const nx = Math.max(2, Math.ceil(width / cell));
+  const nz = Math.max(2, Math.ceil(depth / cell));
+  return { cells: new Uint8Array(nx * nz), nx, nz, x0, z0, cell };
+}
+
+/**
+ * Mark the cells a plant of `radius` at `(x, z)` keeps turf off: those whose centres lie within
+ * `0.82 * radius`. The one rule `scatterFlora` uses, so a host that adds, removes, or restores plants
+ * can rebuild the same grid from packed rows and their `suppressesTurf` flags.
+ */
+export function stampTurfSuppression(grid: TurfSuppressionGrid, x: number, z: number, radius: number): void {
+  const { cells, nx, nz, x0, z0, cell } = grid;
+  const radCells = Math.ceil(radius / cell);
+  const ci = Math.floor((x - x0) / cell);
+  const cj = Math.floor((z - z0) / cell);
+  const ci0 = Math.max(0, ci - radCells);
+  const ci1 = Math.min(nx - 1, ci + radCells);
+  const cj0 = Math.max(0, cj - radCells);
+  const cj1 = Math.min(nz - 1, cj + radCells);
+  for (let j = cj0; j <= cj1; j++) {
+    const cz = z0 + (j + 0.5) * cell;
+    for (let i = ci0; i <= ci1; i++) {
+      const cx = x0 + (i + 0.5) * cell;
+      if (Math.hypot(cx - x, cz - z) <= radius * 0.82) cells[j * nx + i] = 1;
+    }
+  }
 }

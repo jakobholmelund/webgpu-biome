@@ -52,7 +52,10 @@ export {
   type FloraSiteSample,
   type ScatterFloraOptions,
   type ScatterFloraResult,
+  type TurfSuppressionGrid,
+  makeTurfSuppressionGrid,
   scatterFlora,
+  stampTurfSuppression,
 } from "./scatter.ts";
 export {
   makeArchetypeGeometry,

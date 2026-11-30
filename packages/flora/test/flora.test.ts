@@ -6,10 +6,14 @@ import {
   ALL_FLORA_SPECIES,
   FLORA_ARCHETYPES,
   FLORA_SPECIES,
+  FLORA_STRIDE,
   buildFloraCoverageMips,
   evalFloraSeason,
   floraCoverage,
   makeArchetypeGeometry,
+  makeTurfSuppressionGrid,
+  scatterFlora,
+  stampTurfSuppression,
 } from "../src/index.ts";
 
 test("all 28 FLORA_SPECIES have valid positive dimensions and hex colors", () => {
@@ -131,3 +135,27 @@ test("flora .avif scan atlases exist and buildFloraCoverageMips preserves cutout
   assert.equal(mip2Cov[7], 1);
 });
 
+
+test("scatterFlora's turf-suppression grid can be rebuilt from its packed rows and suppressesTurf flags", () => {
+  const species = [FLORA_SPECIES.heather, FLORA_SPECIES.bluebell];
+  const r = scatterFlora({
+    x0: -20, z0: -15, width: 40, depth: 30, maxInstances: 2000, seed: 99, species,
+    sampleAt: (x, z) => ({ x, z, height: 0, slopeDeg: 3, moisture: 0.4, soilPh: 0.3, fertility: 0.4, exposure: 0.6 + 0.01 * x, shelter: 0.2, litter: 0.3, coniferShare: 0, mycorrhiza: 0.4 }),
+    rules: [
+      { speciesIndex: 0, spacing: 0.7, colonyRadius: 4, suitability: (s) => s.exposure * 1.4, suppressesTurf: true },
+      { speciesIndex: 1, spacing: 0.5, colonyRadius: 3, suitability: () => 0.6 },
+    ],
+  });
+  assert.equal(r.suppressesTurf.length, r.count);
+  let flagged = 0;
+  const rebuilt = makeTurfSuppressionGrid(-20, -15, 40, 30);
+  for (let i = 0; i < r.count; i++) {
+    if (!r.suppressesTurf[i]) continue;
+    flagged++;
+    assert.equal(r.instances[i * FLORA_STRIDE + 3], 0, "only the heather rule suppresses turf");
+    stampTurfSuppression(rebuilt, r.instances[i * FLORA_STRIDE], r.instances[i * FLORA_STRIDE + 2], r.instances[i * FLORA_STRIDE + 5]);
+  }
+  assert.ok(flagged > 20, `expected a heather colony core to suppress turf, got ${flagged}`);
+  assert.deepEqual([rebuilt.nx, rebuilt.nz, rebuilt.cell], [r.gridNx, r.gridNz, r.gridCell]);
+  assert.deepEqual(rebuilt.cells, r.turfSuppressGrid);
+});
