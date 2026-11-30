@@ -101,5 +101,5 @@ console.log("\nrelease summary:");
 for (const p of plan) console.log(`  ${p.name}@${p.version}: ${p.already ? "already on npm" : PUBLISH ? "published" : "would publish"}`);
 if (!PUBLISH) {
   if (blockers.length > 0) console.log(`\n--publish would refuse until these are resolved:\n- ${blockers.join("\n- ")}`);
-  else console.log("\nNothing was published. Run `pnpm release --publish` to publish.");
+  else console.log(`\nNothing was published. Run \`pnpm release${only ? ` --only ${only.join(",")}` : ""} --publish\` to publish.`);
 }
