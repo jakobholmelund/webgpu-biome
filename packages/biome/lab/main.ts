@@ -50,6 +50,8 @@ import {
   OCCLUSION_MODES,
   type OcclusionMode,
   type PlantStage,
+  type SandboxCommand,
+  applySandboxCommand,
   ROCK_ARCHETYPES,
   ROCK_SPECIES,
   ROCK_STRIDE,
@@ -84,6 +86,7 @@ import {
   speciesToGenome,
   windVectorFrom,
 } from "../src/index.ts";
+import { type BridgeView, createLabReplayer } from "./bridge-state.ts";
 
 type StudioMode = "biome" | "flora" | "rocks" | "nursery";
 type ViewId = "vista" | "edge" | "under" | "floor";
@@ -1672,18 +1675,7 @@ async function start() {
     floraShow?: Partial<Record<FloraArchetype, boolean>>;
     rockShow?: Partial<Record<RockArchetype, boolean>>;
     showWater?: boolean;
-    sandboxActions?: Array<{
-      action: "plantTree" | "plantFlora" | "inoculateMycorrhiza" | "coppiceTree" | "fellTree" | "stepSuccession" | "reset";
-      x?: number;
-      z?: number;
-      species?: string;
-      dna?: string;
-      stage?: PlantStage;
-      speciesId?: string;
-      count?: number;
-      radius?: number;
-      years?: number;
-    }>;
+    sandboxActions?: SandboxCommand[];
     importSnapshot?: BiomeSandboxSnapshot;
     customSpec?: {
       baseRecipe?: BiomeRecipeId;
@@ -1794,23 +1786,7 @@ async function start() {
       [cam.x, cam.z, cam.eye, cam.yaw, cam.pitch] = p.pose as [number, number, number, number, number];
     }
     if (biome && Array.isArray(p.sandboxActions)) {
-      for (const act of p.sandboxActions) {
-        if (act.action === "plantTree") {
-          biome.sandbox.plantTree({ x: act.x ?? 0, z: act.z ?? 0, species: act.species, dna: act.dna, stage: act.stage });
-        } else if (act.action === "plantFlora" && act.speciesId) {
-          biome.sandbox.plantFlora({ x: act.x ?? 0, z: act.z ?? 0, speciesId: act.speciesId, count: act.count });
-        } else if (act.action === "inoculateMycorrhiza") {
-          biome.sandbox.inoculateMycorrhiza({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
-        } else if (act.action === "coppiceTree") {
-          biome.sandbox.coppiceTree({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
-        } else if (act.action === "fellTree") {
-          biome.sandbox.fellTree({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
-        } else if (act.action === "stepSuccession") {
-          biome.sandbox.stepSuccession(act.years ?? 5);
-        } else if (act.action === "reset") {
-          biome.sandbox.reset();
-        }
-      }
+      for (const act of p.sandboxActions) applySandboxCommand(biome.sandbox, act);
     }
     if (biome && p.importSnapshot) {
       biome.sandbox.importSnapshot(p.importSnapshot);
@@ -1874,8 +1850,29 @@ async function start() {
   };
 
   if (import.meta.hot) {
-    import.meta.hot.on("biome:mcp-push", (msg: { payload?: McpPayload }) => {
-      if (msg?.payload) void applyMcpPayload(msg.payload);
+    // Settings and one-time commands from the bridge (lab/bridge-state.ts): each command applies once, in
+    // order, whether it arrives live or on a reload, and the stand is reported back after each one.
+    const replayer = createLabReplayer({
+      applySettings: (settings) => applyMcpPayload(settings as McpPayload),
+      applyCommand: (command) => applyMcpPayload(command as McpPayload),
+      importSnapshot: async (snapshot) => {
+        if (biome) biome.sandbox.importSnapshot(snapshot as BiomeSandboxSnapshot);
+      },
+    });
+    const reportStand = () => {
+      if (!biome) return;
+      void fetch("/__mcp/snapshot", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seq: replayer.appliedSeq, recipe: biome.recipe.id, snapshot: biome.sandbox.exportSnapshot(biome.recipe.id) }),
+      }).catch(() => undefined);
+    };
+    import.meta.hot.on("biome:mcp-push", (msg: { seq?: number; payload?: McpPayload }) => {
+      if (!msg?.payload || typeof msg.seq !== "number") return;
+      const isCommand = Boolean(msg.payload.sandboxActions || msg.payload.importSnapshot);
+      void replayer.receive({ seq: msg.seq, payload: msg.payload as Record<string, unknown> }).then((applied) => {
+        if (applied && isCommand) reportStand();
+      });
     });
     import.meta.hot.on("biome:mcp-capture", (msg: { id: string; views?: string[]; maxPx?: number; payload?: McpPayload }) => {
       void (async () => {
@@ -1889,8 +1886,8 @@ async function start() {
     });
     void fetch("/__mcp/state")
       .then((r) => (r.ok ? r.json() : null))
-      .then((res: { state?: McpPayload | null } | null) => {
-        if (res?.state) void applyMcpPayload(res.state);
+      .then((view: BridgeView | null) => {
+        if (view && Array.isArray(view.commands)) void replayer.catchUp(view);
       })
       .catch(() => undefined);
   }

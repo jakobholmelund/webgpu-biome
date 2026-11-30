@@ -43,7 +43,7 @@ test("Biome Studio MCP server handles initialize, tools/list, guide, inspect, de
   const mockFetch: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.endsWith("/__mcp/status")) {
-      return new Response(JSON.stringify({ ok: true, seq: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, project: "webgpu-biome", seq: 1 }), { status: 200 });
     }
     if (url.endsWith("/__mcp/push")) {
       pushedBodies.push(String(init?.body ?? ""));

@@ -102,7 +102,7 @@ function mcpBridge(): Plugin {
     configureServer(server) {
       server.middlewares.use("/__mcp/status", (_req, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ ok: true, seq, customSpecies: sessionSpecies.size }));
+        res.end(JSON.stringify({ ok: true, project: "webgpu-trees", seq, customSpecies: sessionSpecies.size }));
       });
       server.middlewares.use("/__mcp/state", (_req, res) => {
         res.setHeader("content-type", "application/json");

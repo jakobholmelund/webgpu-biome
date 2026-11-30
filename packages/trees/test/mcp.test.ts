@@ -65,7 +65,7 @@ test("MCP protocol + Botanical Studio tools validate, grow, capture, compose sta
     const jsonRes = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (url.pathname === "/__mcp/status") {
-      return jsonRes({ ok: true, seq: pushes.length });
+      return jsonRes({ ok: true, project: "webgpu-trees", seq: pushes.length });
     }
     if (url.pathname === "/__mcp/push") {
       pushes.push(JSON.parse(String(init?.body ?? "{}")));
@@ -223,4 +223,28 @@ test("stdio framing handles both newline JSON and Content-Length headers, and se
   child.kill();
   const res = reply.result as { structuredContent?: { count: number } };
   assert.equal(res.structuredContent?.count, ALL_SPECIES.filter((s) => s.architecture === "palm").length);
+});
+
+test("the studio pushes only to a lab that says it is webgpu-trees", async () => {
+  const { createBotanicalStudio } = await import("../mcp/studio.ts");
+  // Another project's lab answers first, on a port this client also tries (PROJECT_REVIEW.md).
+  const labs: Record<string, { project: string; pushes: unknown[] }> = {
+    "http://localhost:5601": { project: "webgpu-biome", pushes: [] },
+    "http://localhost:5602": { project: "webgpu-trees", pushes: [] },
+  };
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const lab = labs[url.origin];
+    if (!lab) throw new Error(`connection refused: ${url.origin}`);
+    if (url.pathname === "/__mcp/status") return new Response(JSON.stringify({ ok: true, project: lab.project, seq: 0 }));
+    if (url.pathname === "/__mcp/push") {
+      lab.pushes.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ ok: true, seq: lab.pushes.length }));
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const studio = createBotanicalStudio({ labUrls: Object.keys(labs), fetchImpl });
+  await studio.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_lab_scene", arguments: { scene: "grove" } } });
+  assert.equal(labs["http://localhost:5601"].pushes.length, 0, "nothing reaches the other project's lab");
+  assert.equal(labs["http://localhost:5602"].pushes.length, 1);
 });

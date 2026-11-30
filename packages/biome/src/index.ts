@@ -25,9 +25,11 @@ export {
   type PlantStage,
   type PlantTreeOptions,
   type SandboxActionResult,
+  type SandboxCommand,
   type SandboxTreeInspection,
   type SandboxTreeRecord,
   type TreeEditTargetOptions,
+  applySandboxCommand,
   createBiomeSandbox,
 } from "./sandbox.ts";
 export {

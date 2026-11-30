@@ -1,6 +1,7 @@
 import { type IncomingMessage } from "node:http";
 import { resolve } from "node:path";
 import { type Plugin, defineConfig, searchForWorkspaceRoot } from "vite";
+import { createBridgeState } from "./lab/bridge-state.ts";
 
 /**
  * Biome Studio MCP dev bridge: lets the unified MCP server push biome/climate/camera updates
@@ -28,9 +29,9 @@ function biomeMcpBridge(): Plugin {
       req.on("error", fail);
     });
 
-  let seq = 0;
+  // Durable settings, an ordered command log, and the latest stand snapshot a tab reported.
+  const bridge = createBridgeState();
   let captureSeq = 0;
-  let latestState: Record<string, unknown> | null = null;
   const pendingCaptures = new Map<string, { resolve: (v: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
 
   return {
@@ -39,11 +40,11 @@ function biomeMcpBridge(): Plugin {
     configureServer(server) {
       server.middlewares.use("/__mcp/status", (_req, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ ok: true, project: "webgpu-biome", seq }));
+        res.end(JSON.stringify({ ok: true, project: "webgpu-biome", seq: bridge.view().seq }));
       });
       server.middlewares.use("/__mcp/state", (_req, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ ok: true, seq, state: latestState }));
+        res.end(JSON.stringify({ ok: true, ...bridge.view() }));
       });
       server.middlewares.use("/__mcp/push", async (req, res) => {
         if (req.method !== "POST") {
@@ -53,11 +54,31 @@ function biomeMcpBridge(): Plugin {
         }
         try {
           const payload = await readJson(req);
-          latestState = { ...(latestState ?? {}), ...payload };
-          seq++;
-          server.ws.send("biome:mcp-push", { seq, payload });
+          const pushed = bridge.push(payload);
+          if (pushed.message) server.ws.send("biome:mcp-push", pushed.message);
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify({ ok: true, seq }));
+          res.end(JSON.stringify({ ok: true, seq: pushed.seq, duplicate: pushed.duplicate }));
+        } catch (err) {
+          res.statusCode = 400;
+          res.end(err instanceof Error ? err.message : String(err));
+        }
+      });
+      // A lab tab reports its stand after applying commands, so a reloaded tab can start from it.
+      server.middlewares.use("/__mcp/snapshot", async (req, res) => {
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.end("POST JSON expected");
+          return;
+        }
+        try {
+          const report = await readJson(req);
+          const kept = bridge.snapshot({
+            seq: Number(report.seq),
+            recipe: typeof report.recipe === "string" ? report.recipe : null,
+            snapshot: report.snapshot,
+          });
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ ok: true, kept }));
         } catch (err) {
           res.statusCode = 400;
           res.end(err instanceof Error ? err.message : String(err));

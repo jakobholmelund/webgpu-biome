@@ -108,6 +108,10 @@ export interface BiomeSubstrate extends HeightSource {
     fertility: Float;
     exposure: Float;
   };
+  /**
+   * Make `soilOverride` (a solve's `soil`) the current soil: the texture is refreshed from it, and `grid`
+   * and `sampleCpu` read it from now on. Without one, refresh the texture from the current soil.
+   */
   refreshEdaphicTexture(soilOverride?: LitterSoil): void;
   dispose(): void;
 }
@@ -1116,9 +1120,13 @@ export function createSubstrate(grid: SubstrateGrid): BiomeSubstrate {
   heightTex.generateMipmaps = false;
   heightTex.needsUpdate = true;
 
+  // The current soil: the grid's own until an edit hands over new arrays. The texture and the CPU sampler
+  // both read it, so they agree after any number of edits.
+  let current: SubstrateGrid = grid;
   const refreshEdaphicTexture = (soilOverride?: LitterSoil) => {
-    const ph = soilOverride?.soilPh ?? grid.soilPh;
-    const fert = soilOverride?.fertility ?? grid.fertility;
+    if (soilOverride) current = { ...grid, soilPh: soilOverride.soilPh, fertility: soilOverride.fertility };
+    const ph = current.soilPh;
+    const fert = current.fertility;
     for (let k = 0; k < n; k++) {
       edaphicData[k * 4] = Math.round(clamp01(grid.moisture[k]) * 255);
       edaphicData[k * 4 + 1] = Math.round(clamp01(ph[k]) * 255);
@@ -1132,12 +1140,14 @@ export function createSubstrate(grid: SubstrateGrid): BiomeSubstrate {
   const uOrigin = uniform(vec4(x0, z0, cell, 1 / Math.max(1e-4, width)));
 
   return {
-    grid,
+    get grid() {
+      return current;
+    },
     bounds: { x0, z0, width, depth },
     edaphicTex,
     heightTex,
     sampleCpu(x: number, z: number) {
-      return sampleSubstrateCpu(grid, x, z);
+      return sampleSubstrateCpu(current, x, z);
     },
     sampleHeightTex(xz: Vec2) {
       const u = clamp(xz.x.sub(uOrigin.x).div(uOrigin.z).add(0.5).div(nx), float(0.5 / nx), float(1 - 0.5 / nx));

@@ -132,3 +132,12 @@ Manually planted flora now keeps turf off the ground with the scatterer's disc (
 - **vite 8.4.0 for trees and grass** instead of their previously locked 8.3.8.
 - **The browser** was the desktop app's built-in Chromium with a hidden pane, not a separate Chrome with a fresh profile. Startup checks are equivalent, but the frame timings above are not comparable to a visible-window measurement.
 - **Not measured:** long-session GPU memory, visual accuracy across hardware, and image captures through the MCP capture bridge. The MCP servers were started and listed, but no push or capture was exercised.
+
+#### Also in phase 3: listeners, soil, and Biome Studio
+
+None of these changes the reference scenes.
+
+- **Change listeners.** `sandbox.subscribe(listener)` adds a listener and returns a function that removes only that one. `createBiome` keeps its renderer in sync through its own subscription, so `setOnChange` (which still works, as a single handler slot) can no longer disconnect it. `test/engine-sync.test.ts` plants trees through `createBiome` with zero, one, and several listeners, including after one is removed. It checks the sandbox, `biome.stats`, and the rendered placements every time.
+- **Soil.** `substrate.refreshEdaphicTexture(soil)` makes that soil current for `sampleCpu` and `grid` as well as for the texture. After a fell on an 80 m woodland, every changed soil post agrees between the CPU sampler and the current solve exactly, and with the texture to within its quantization.
+- **Biome Studio.** The bridge keeps durable settings apart from an ordered log of one-time commands (`sandboxActions`, `importSnapshot`), each with a sequence number. A command repeated with the same `commandId` is applied once. A lab tab applies each command once, reports its stand as a snapshot (`POST /__mcp/snapshot`), and after a reload imports that snapshot and replays only later commands. Choosing another recipe starts a new log (`lab/bridge-state.ts`, `test/studio-bridge.test.ts`). In the lab, two plantings and one repeated command gave 952 trees in the open tab, and the reloaded tab rebuilt the same 952 trees and 13,680 flora.
+- **Lab identity.** The trees, grass, and biome MCP clients send pushes and captures only to a bridge whose `/__mcp/status` names their own project, and the trees bridge now names itself (`webgpu-trees`). Each package has a test in which another project's lab answers first. Against the old clients, the grass and trees versions of that test fail.

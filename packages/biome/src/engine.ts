@@ -513,7 +513,8 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   syncClimate();
   syncDetail();
 
-  sandbox.setOnChange((res: SandboxActionResult, nextSolved: SolvedBiome) => {
+  // The engine's own subscription: a caller's `setOnChange` or `subscribe` cannot replace it.
+  const unsubscribeSync = sandbox.subscribe((res: SandboxActionResult, nextSolved: SolvedBiome) => {
     if (!res.ok || disposed) return;
     currentSolved = nextSolved;
     substrate.refreshEdaphicTexture(currentSolved.soil);
@@ -866,6 +867,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubscribeSync();
       reflRt?.dispose();
       shadows.dispose();
       depthRt.dispose();

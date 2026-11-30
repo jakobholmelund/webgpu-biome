@@ -164,6 +164,16 @@ export interface BiomeSandbox {
   readonly maxGeneration: number;
   readonly wildHybridCount: number;
   setFoliageRetention(retention: number): void;
+  /**
+   * Call `listener` after every successful action, with its result and the new solve. Returns a function
+   * that removes this listener only. Any number may listen; `createBiome` keeps its renderer in sync
+   * with its own subscription, which no caller's listener replaces.
+   */
+  subscribe(listener: (res: SandboxActionResult, solved: SolvedBiome) => void): () => void;
+  /**
+   * Set (or with no handler, clear) the one listener this method keeps, as `onChange` in the options
+   * does. It replaces only the previous `setOnChange` handler: subscribers and the renderer stay connected.
+   */
   setOnChange(handler?: (res: SandboxActionResult, solved: SolvedBiome) => void): void;
   registerCultivar(species: TreeSpecies): number;
   plantTree(opts: PlantTreeOptions): SandboxActionResult;
@@ -295,6 +305,7 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
   const seed = opts.seed ?? 1337;
   let foliageRetention = opts.foliageRetention ?? 1;
   let onChange = opts.onChange;
+  const subscribers = new Set<(res: SandboxActionResult, solved: SolvedBiome) => void>();
 
   const floraIdxById = floraIndexMap();
   // The solve's own rock cover (webgpu-rocks); rocks never change in the sandbox.
@@ -581,7 +592,10 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
   };
 
   const emitResult = (res: SandboxActionResult): SandboxActionResult => {
-    if (res.ok && onChange) onChange(res, solved);
+    if (res.ok) {
+      for (const listener of [...subscribers]) listener(res, solved);
+      if (onChange) onChange(res, solved);
+    }
     return res;
   };
 
@@ -667,6 +681,12 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
     },
     setFoliageRetention(retention: number) {
       foliageRetention = clamp01(retention);
+    },
+    subscribe(listener: (res: SandboxActionResult, solved: SolvedBiome) => void) {
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+      };
     },
     setOnChange(handler?: (res: SandboxActionResult, solved: SolvedBiome) => void) {
       onChange = handler;
@@ -1242,4 +1262,40 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
       });
     },
   };
+}
+
+/** One sandbox edit as plain data: what Biome Studio and its MCP tools send (`sandboxActions`). */
+export interface SandboxCommand {
+  action: "plantTree" | "plantFlora" | "inoculateMycorrhiza" | "coppiceTree" | "fellTree" | "stepSuccession" | "reset";
+  x?: number;
+  z?: number;
+  species?: string;
+  dna?: string;
+  stage?: PlantStage;
+  speciesId?: string;
+  count?: number;
+  radius?: number;
+  years?: number;
+}
+
+/** Apply one `SandboxCommand` to a sandbox. Unknown or incomplete commands do nothing and return `null`. */
+export function applySandboxCommand(sandbox: BiomeSandbox, act: SandboxCommand): SandboxActionResult | null {
+  switch (act.action) {
+    case "plantTree":
+      return sandbox.plantTree({ x: act.x ?? 0, z: act.z ?? 0, species: act.species, dna: act.dna, stage: act.stage });
+    case "plantFlora":
+      return act.speciesId ? sandbox.plantFlora({ x: act.x ?? 0, z: act.z ?? 0, speciesId: act.speciesId, count: act.count }) : null;
+    case "inoculateMycorrhiza":
+      return sandbox.inoculateMycorrhiza({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
+    case "coppiceTree":
+      return sandbox.coppiceTree({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
+    case "fellTree":
+      return sandbox.fellTree({ x: act.x ?? 0, z: act.z ?? 0, radius: act.radius });
+    case "stepSuccession":
+      return sandbox.stepSuccession(act.years ?? 5);
+    case "reset":
+      return sandbox.reset();
+    default:
+      return null;
+  }
 }

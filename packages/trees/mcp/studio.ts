@@ -319,7 +319,8 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
           method: "GET",
           signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(450) : undefined,
         });
-        if (res.ok) return base;
+        // Another project's lab may answer on one of these ports: only the trees lab's bridge counts.
+        if (res.ok && ((await res.json()) as { project?: unknown }).project === "webgpu-trees") return base;
       } catch {
         // Ignore offline port and probe next candidate.
       }
@@ -330,7 +331,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
   const pushPayloadToLab = async (payload: Record<string, unknown>): Promise<{ pushed: boolean; url?: string; seq?: number; note?: string }> => {
     const base = await resolveActiveLabUrl();
     if (!base || !doFetch) {
-      return { pushed: false, note: `No running /lab/ dev server found on ${labUrls.join(", ")}. Run \`pnpm dev\` to enable live preview.` };
+      return { pushed: false, note: `No webgpu-trees lab answered on ${labUrls.join(", ")}. Run \`pnpm lab:trees\` to enable live preview.` };
     }
     try {
       const res = await doFetch(`${base}/__mcp/push`, {
@@ -663,7 +664,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
     handler: async (args) => {
       const base = await resolveActiveLabUrl();
       if (!base || !doFetch) {
-        return errText(`No running /lab/ dev server found on ${labUrls.join(", ")}. Run \`pnpm dev\` and keep \`/lab/\` open in a WebGPU browser tab.`);
+        return errText(`No webgpu-trees lab answered on ${labUrls.join(", ")}. Run \`pnpm lab:trees\` and keep \`/lab/\` open in a WebGPU browser tab.`);
       }
       const askPayload: Record<string, unknown> = {};
       if (typeof args.speciesName === "string" && args.speciesName.trim()) {

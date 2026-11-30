@@ -9,6 +9,9 @@ test("Grass Studio MCP server handles initialize, guide, natural/cut listing, de
 
   const mockFetch: typeof fetch = async (input, init) => {
     const url = String(input);
+    if (url.endsWith("/__mcp/status")) {
+      return new Response(JSON.stringify({ ok: true, project: "webgpu-grass", seq: 0 }), { status: 200 });
+    }
     if (url.endsWith("/__mcp/push")) {
       pushedBodies.push(String(init?.body ?? ""));
       return new Response(JSON.stringify({ ok: true, seq: 1 }), { status: 200 });
@@ -136,4 +139,28 @@ test("Grass Studio MCP server handles initialize, guide, natural/cut listing, de
   const totalShare = mixData.breakdown.reduce((acc, b) => acc + b.coverShare, 0);
   assert.ok(Math.abs(totalShare - 1) < 1e-3, `expected shares summing to ~1, got ${totalShare}`);
   assert.equal(wrotePresetPath, "lab/presets/test-meadow.json");
+});
+
+test("the studio pushes only to a lab that says it is webgpu-grass", async () => {
+  const { createGrassStudio } = await import("../mcp/studio.ts");
+  // Another project's lab answers first, on a port this client also tries (PROJECT_REVIEW.md).
+  const labs: Record<string, { project: string; pushes: unknown[] }> = {
+    "http://localhost:5601": { project: "webgpu-biome", pushes: [] },
+    "http://localhost:5602": { project: "webgpu-grass", pushes: [] },
+  };
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const lab = labs[url.origin];
+    if (!lab) throw new Error(`connection refused: ${url.origin}`);
+    if (url.pathname === "/__mcp/status") return new Response(JSON.stringify({ ok: true, project: lab.project, seq: 0 }));
+    if (url.pathname === "/__mcp/push") {
+      lab.pushes.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ ok: true, seq: lab.pushes.length }));
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const studio = createGrassStudio({ labUrls: Object.keys(labs), fetchImpl });
+  await studio.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_grass_lab", arguments: { sceneId: "green" } } });
+  assert.equal(labs["http://localhost:5601"].pushes.length, 0, "nothing reaches the other project's lab");
+  assert.equal(labs["http://localhost:5602"].pushes.length, 1);
 });

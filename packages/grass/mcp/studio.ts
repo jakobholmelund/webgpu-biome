@@ -178,6 +178,13 @@ async function postToLab(
   for (const base of labUrls) {
     const clean = base.replace(/\/+$/, "");
     try {
+      // Another project's lab may answer on one of these ports: send only to the grass lab's bridge.
+      const status = await fetchImpl(`${clean}/__mcp/status`, { method: "GET" });
+      const project = status.ok ? ((await status.json()) as { project?: unknown }).project : undefined;
+      if (project !== "webgpu-grass") {
+        errors.push(`${clean}: ${status.ok ? `serves ${typeof project === "string" ? project : "an unnamed project"}, not webgpu-grass` : `HTTP ${status.status}`}`);
+        continue;
+      }
       const res = await fetchImpl(`${clean}${endpoint}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -193,7 +200,7 @@ async function postToLab(
       errors.push(`${clean}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  return { error: `Could not reach webgpu-grass dev server (${errors.join("; ")}). Start \`pnpm dev\` and open /lab/.` };
+  return { error: `Could not reach the webgpu-grass lab (${errors.join("; ")}). Start \`pnpm lab:grass\` and open /lab/.` };
 }
 
 export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
