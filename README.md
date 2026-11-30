@@ -59,6 +59,8 @@ The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flor
 
 `--only grass,trees` limits a release (its checks, what can block it, and what it publishes) to those packages, so one that is ready need not wait for another. For example, `pnpm release --only grass,trees --publish`.
 
+A fresh release cannot be installed everywhere on the day it is published: pnpm 12 refuses packages less than a day old by default. A project that needs it sooner lists the package under `minimumReleaseAgeExclude` in its `pnpm-workspace.yaml`, as the game does for `webgpu-grass` and `webgpu-trees`.
+
 A package that ships pictures or scans is published only once it says where they came from and under what terms they may be redistributed: trees in `assets/SOURCES.md`, rocks and flora in `ASSETS.md` beside their `package.json` (all CC0).
 
 ## MCP studios
