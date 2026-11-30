@@ -1,0 +1,10 @@
+node_modules
+dist
+.DS_Store
+.claude/
+dist-file
+
+# AI-generated sources (raw); only processed assets are committed
+tools/ai-textures/raw/
+tools/ai-references/raw/
+.pnpm-store/

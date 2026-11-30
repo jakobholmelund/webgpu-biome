@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three/webgpu";
+import { float } from "three/tsl";
+import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees } from "../src/index.ts";
+import { makeHillTerrainTexture } from "../lab/world.ts";
+
+function makeMockRenderer() {
+  Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
+  (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
+  const renderer = new THREE.WebGPURenderer({ reversedDepthBuffer: true }) as THREE.WebGPURenderer & Record<string, unknown>;
+  renderer._initialized = true;
+  renderer.hasFeature = () => false;
+  renderer._bindings = { getSharedBindGroup: (b: unknown) => b };
+  const backend = renderer.backend as unknown as Record<string, unknown>;
+  backend.renderer = renderer;
+  backend.isWebGPUBackend = true;
+  backend.hasFeature = () => false;
+  backend.isStandardDerivatives = () => true;
+  backend.getMaxAnisotropy = () => 1;
+  renderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 720);
+  renderer.clear = () => {};
+  renderer.copyTextureToTexture = () => {};
+  return renderer;
+}
+
+test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU 8-storage-buffer limit", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  const capturedRenders: { sc: THREE.Scene; cm: THREE.Camera; rt: THREE.RenderTarget | null }[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = ((sc: THREE.Scene, cm: THREE.Camera) => {
+    capturedRenders.push({ sc, cm, rt: renderer.getRenderTarget() });
+  }) as unknown as THREE.WebGPURenderer["render"];
+
+  for (const look of ["stylized", "painterly", "sculpted", "real"] as const) {
+    for (const withAir of [true, false]) {
+      capturedComputes.length = 0;
+      capturedRenders.length = 0;
+      const atm = withAir ? createAtmosphere() : null;
+      const t = createTrees({
+        trees: ALL_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -30, species: i })),
+        species: ALL_SPECIES,
+        look,
+        scans: false,
+        world: atm ? { air: atm.air, ground: (xz) => xz.x.mul(0.15), sun: () => float(0.85) } : undefined,
+      });
+      const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+      const scene = new THREE.Scene();
+      if (!withAir) scene.fog = new THREE.Fog(0xb9cfe0, 100, 700);
+      scene.add(t.object);
+      t.detail.farMode = "hybrid";
+      t.detail.occlusion = "canopy";
+      t.update(renderer, cam, 1.0);
+      t.detail.farMode = "splat";
+      t.detail.occlusion = "depth";
+      const dt = new THREE.DepthTexture(256, 128);
+      dt.type = THREE.FloatType;
+      t.setDepthTexture(dt);
+      t.update(renderer, cam, 1.1);
+
+      for (const [idx, comp] of [...new Set(capturedComputes)].entries()) {
+        const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+          compute: THREE.Node;
+          computeShader: string;
+          build(): void;
+        };
+        b.compute = comp;
+        b.build();
+        const stor = (b.computeShader.match(/var<storage/g) || []).length;
+        assert.ok(stor <= 8, `${look}(air=${withAir}) compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
+        assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `${look}(air=${withAir}) compute[${idx}] has shadowed nested loop variable i`);
+      }
+
+      for (const child of t.object.children) {
+        if (!(child as THREE.Mesh).isMesh) continue;
+        renderer.setRenderTarget(null);
+        const mesh = child as THREE.Mesh;
+        const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+          scene: THREE.Scene;
+          camera: THREE.Camera;
+          material: THREE.Material;
+          context: Record<string, unknown>;
+          vertexShader: string;
+          fragmentShader: string;
+          build(): void;
+        };
+        b.scene = scene;
+        b.camera = cam;
+        b.material = mesh.material as THREE.Material;
+        b.context.material = mesh.material;
+        b.build();
+        const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+        const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+        assert.ok(vStor <= 8, `${look}(air=${withAir}) ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
+        assert.ok(fStor <= 8, `${look}(air=${withAir}) ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
+      }
+
+      if (withAir) {
+        assert.ok(capturedRenders.length > 0, `${look} baked impostor render pass executed`);
+        const { sc, cm, rt } = capturedRenders[0];
+        renderer.setRenderTarget(rt);
+        for (const child of sc.children) {
+          const mesh = child as THREE.Mesh;
+          const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+            scene: THREE.Scene;
+            camera: THREE.Camera;
+            material: THREE.Material;
+            context: Record<string, unknown>;
+            vertexShader: string;
+            fragmentShader: string;
+            build(): void;
+          };
+          b.scene = sc;
+          b.camera = cm;
+          b.material = mesh.material as THREE.Material;
+          b.context.material = mesh.material;
+          b.build();
+          const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+          const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+          assert.ok(vStor <= 8 && fStor <= 8, `${look} impostor bake shader exceeds 8 storage buffers`);
+        }
+        renderer.setRenderTarget(null);
+      }
+      t.dispose();
+      atm?.dispose();
+    }
+  }
+
+  const tex = makeHillTerrainTexture(400, 32);
+  const gs = createGpuScatter({ x0: -200, z0: -200, width: 400, depth: 400, spacing: 20, maxTrees: 500, terrainTex: tex, speciesCount: 5 });
+  capturedComputes.length = 0;
+  void gs.run(renderer).catch(() => {});
+  for (const [idx, comp] of capturedComputes.entries()) {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    const stor = (b.computeShader.match(/var<storage/g) || []).length;
+    assert.ok(stor <= 8, `gpuScatter[${idx}] binds ${stor} storage buffers (> 8)`);
+  }
+  gs.dispose();
+  tex.dispose();
+});

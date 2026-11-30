@@ -1,0 +1,131 @@
+// Plain-number tests for the switchable distance techniques (src/distance.ts).
+//
+//   pnpm test
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three/webgpu";
+import {
+  DEFAULT_DISTANCE,
+  frustumPlanesPad,
+  hexTileWeights,
+  inFrustumSphere,
+  isHorizonOccluded,
+  resolveDistance,
+} from "../src/distance.ts";
+
+test("resolveDistance handles undefined, boolean, and partial overrides", () => {
+  assert.deepEqual(resolveDistance(undefined), DEFAULT_DISTANCE);
+  assert.deepEqual(resolveDistance(true), DEFAULT_DISTANCE);
+  assert.deepEqual(resolveDistance(false), {
+    frustumCull: false,
+    horizonCull: false,
+    grazingLod: false,
+    horizonLod: false,
+    hexGround: false,
+    windSheen: false,
+  });
+  const custom = resolveDistance({ horizonLod: false, hexGround: false });
+  assert.equal(custom.frustumCull, true);
+  assert.equal(custom.horizonCull, true);
+  assert.equal(custom.grazingLod, true);
+  assert.equal(custom.horizonLod, false);
+  assert.equal(custom.hexGround, false);
+  assert.equal(custom.windSheen, true);
+  const compat = resolveDistance({ clumpCards: false });
+  assert.equal(compat.horizonLod, false);
+});
+
+test("inFrustumSphere never false-negatives against THREE.Frustum", () => {
+  const projView = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere();
+
+  const cameras = [];
+  for (const [fov, aspect, yaw, pitch, roll] of [
+    [50, 1.6, 0.3, -0.2, 0],
+    [35, 0.8, -1.7, -0.8, 0.15],
+    [75, 2.1, 2.4, 0.25, -0.1],
+  ]) {
+    const cam = new THREE.PerspectiveCamera(fov, aspect, 0.05, 300);
+    cam.position.set(12, 3.5, -8);
+    cam.rotation.set(pitch, yaw, roll, "YXZ");
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    cameras.push(cam);
+  }
+  const ortho = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 120);
+  ortho.position.set(-5, 25, 10);
+  ortho.lookAt(0, 0, 0);
+  ortho.updateProjectionMatrix();
+  ortho.updateMatrixWorld();
+  cameras.push(ortho);
+
+  for (const cam of cameras) {
+    projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projView);
+    const [padX, padY] = frustumPlanesPad(projView.elements);
+
+    let rejected = 0;
+    let total = 0;
+    for (let x = -60; x <= 60; x += 10) {
+      for (let y = -4; y <= 12; y += 8) {
+        for (let z = -60; z <= 60; z += 10) {
+          const radius = 0.6;
+          sphere.set(new THREE.Vector3(x, y, z), radius);
+          const threeSays = frustum.intersectsSphere(sphere);
+          const ours = inFrustumSphere(projView.elements, x, y, z, radius, padX, padY);
+          if (threeSays) {
+            assert.ok(ours, `false negative at (${x}, ${y}, ${z})`);
+          }
+          if (!ours) rejected++;
+          total++;
+        }
+      }
+    }
+    assert.ok(rejected > total * 0.2, `expected frustum to reject off-screen spheres, rejected ${rejected}/${total}`);
+  }
+});
+
+test("isHorizonOccluded keeps flat ground and ridge crests while culling behind hills", () => {
+  const flat = () => 0;
+  assert.equal(isHorizonOccluded(flat, 30, 0, 0, 0.4, 0, 1.7, 0), false);
+
+  // Ridge of height 6 m along x = 20
+  const ridge = (x) => 6 * Math.exp(-Math.pow((x - 20) / 5, 2));
+  // Camera at x = 0, eye height 1.7 m looking toward +x:
+  // Point on ridge crest (x = 20) is visible
+  assert.equal(isHorizonOccluded(ridge, 20, ridge(20), 0, 0.3, 0, 1.7, 0), false);
+  // Point in valley behind ridge (x = 45, ground ~0) is occluded by the 6 m ridge
+  assert.equal(isHorizonOccluded(ridge, 45, ridge(45), 0, 0.3, 0, 1.7, 0), true);
+  // Close point (< 4 m) is never occluded
+  assert.equal(isHorizonOccluded(ridge, 3, ridge(3), 0, 0.3, 0, 1.7, 0), false);
+
+  // Low camera (eye = 0.35 m) looking across a 0.8 m roll 4 m ahead (t ≈ 0.90)
+  // occludes short turf behind the roll even when the valley floor is higher than camY - 0.05
+  const roll = (x) => (x < 8 ? 0.8 * Math.exp(-Math.pow((x - 4) / 1.8, 2)) : 0.32);
+  assert.equal(isHorizonOccluded(roll, 40, roll(40), 0, 0.02, 0, 0.35, 0, 0.16), true);
+});
+
+test("hexTileWeights produces continuous unit-sum weights and bounded norm", () => {
+  for (let i = 0; i < 20; i++) {
+    for (let j = 0; j < 20; j++) {
+      const u = -3.7 + i * 0.37;
+      const v = 1.1 + j * 0.41;
+      const res = hexTileWeights(u, v);
+      const sum = res.w[0] + res.w[1] + res.w[2];
+      assert.ok(Math.abs(sum - 1) < 1e-6, `weights sum to ${sum}`);
+      for (const w of res.w) assert.ok(w >= 0 && w <= 1, `weight out of range: ${w}`);
+      const norm = Math.hypot(res.w[0], res.w[1], res.w[2]);
+      assert.ok(res.normW >= 0.57735 - 1e-6 && res.normW <= 1.00001);
+      assert.ok(Math.abs(norm / res.normW - 1) < 1e-5, `expected unit variance norm, got ${norm / res.normW}`);
+    }
+  }
+
+  // Continuity across a triangle edge (fx == fy)
+  const a = hexTileWeights(0.4999, 0.5);
+  const b = hexTileWeights(0.5001, 0.5);
+  // Dominant vertices v1=(0,0) and v3=(1,1) should match across the diagonal
+  assert.ok(Math.abs(a.w[0] - b.w[0]) < 1e-3);
+  assert.ok(Math.abs(a.w[2] - b.w[2]) < 1e-3);
+});

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "webgpu-grass": {
+      "command": "node",
+      "args": ["mcp/server.mjs"]
+    }
+  }
+}

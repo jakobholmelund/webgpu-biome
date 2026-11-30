@@ -1,0 +1,248 @@
+/*
+ * The grass lab's look. The picture comes first; everything else stands at
+ * its edges and can be put away (H).
+ *
+ * One rule: what is read is ink, what is touched is paper, and the one
+ * next thing to do is green.
+ */
+:root {
+  --paper: #f6f1e4;
+  --paper-edge: #e2dac6;
+  --paper-deep: #ebe4d2;
+  --ink: #1f3a2b;
+  --ink-soft: #55695c;
+  --green: #2f7a4c;
+  --paper-glass: color-mix(in srgb, var(--paper) 92%, transparent);
+  --ink-glass: color-mix(in srgb, #14281d 66%, transparent);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --gap: 12px;
+  --radius: 12px;
+  --shadow: 0 1px 2px rgb(20 40 29 / 0.12), 0 8px 28px rgb(20 40 29 / 0.16);
+}
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: #b9cfe0; font: 13px/1.4 var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+canvas#view { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+canvas#view.dragging { cursor: grabbing; }
+
+/* Paper: what is touched. */
+.paper { background: var(--paper-glass); border: 1px solid color-mix(in srgb, var(--paper-edge) 80%, transparent); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(10px) saturate(1.2); -webkit-backdrop-filter: blur(10px) saturate(1.2); }
+
+/* The top bar: what is looked at, and from where. */
+#bar { position: fixed; top: var(--gap); left: var(--gap); right: var(--gap); display: flex; align-items: center; gap: 10px; pointer-events: none; }
+#bar > * { pointer-events: auto; }
+#bar .group { display: flex; align-items: center; gap: 8px; padding: 5px; }
+#mark { font: 600 16px/1 var(--serif); letter-spacing: 0.01em; padding: 0 8px 0 9px; white-space: nowrap; }
+#bar .spacer { flex: 1; }
+.seg { display: flex; gap: 2px; background: var(--paper-deep); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 5px 11px; border-radius: 7px; white-space: nowrap; color: var(--ink-soft); transition: background 0.12s, color 0.12s; }
+.seg button:hover { color: var(--ink); background: color-mix(in srgb, var(--paper) 70%, transparent); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.plain { border: 1px solid var(--paper-edge); background: var(--paper); padding: 5px 12px; border-radius: 8px; white-space: nowrap; transition: background 0.12s, border-color 0.12s; }
+.plain:hover { background: #fffaf0; border-color: color-mix(in srgb, var(--ink-soft) 40%, var(--paper-edge)); }
+.plain[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.go { border: 0; background: var(--green); color: #fff; padding: 6px 14px; border-radius: 8px; font-weight: 600; }
+.go:hover { background: color-mix(in srgb, var(--green) 88%, black); }
+[hidden] { display: none !important; }
+
+/* The species: a rail down the left. */
+#rail { position: fixed; top: 64px; left: var(--gap); width: 248px; max-height: calc(100vh - 64px - 64px); display: flex; flex-direction: column; overflow: hidden; }
+#rail h2, #inspector h2 { margin: 0; padding: 11px 14px 7px; font: 600 11px/1 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+#species { list-style: none; margin: 0; padding: 0 6px 6px; overflow-y: auto; }
+#species button { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 9px; width: 100%; text-align: left; border: 1px solid transparent; background: none; padding: 6px 8px; border-radius: 9px; }
+#species button:hover { background: color-mix(in srgb, var(--paper-deep) 70%, transparent); }
+#species button[aria-current="true"] { background: #fffaf0; border-color: var(--paper-edge); box-shadow: 0 1px 2px rgb(20 40 29 / 0.08); }
+#species .swatch { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(20 40 29 / 0.18), inset 0 -5px 7px rgb(0 0 0 / 0.14); }
+#species .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#species .tall { font: 12px/1 var(--serif); color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#rail .foot { padding: 6px 10px 10px; border-top: 1px solid var(--paper-edge); }
+#rail .foot .plain { width: 100%; }
+
+/* The inspector: down the right. */
+#inspector { position: fixed; top: 64px; right: var(--gap); width: 308px; max-height: calc(100vh - 64px - var(--gap)); display: flex; flex-direction: column; overflow: hidden; }
+#inspector .tabs { padding: 8px 8px 0; }
+#inspector .tabs .seg button { flex: 1; }
+#inspector .body { overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--paper-edge) transparent; }
+#who { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: center; padding: 12px 14px 8px; }
+#who .swatch { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(20 40 29 / 0.18), inset 0 -7px 9px rgb(0 0 0 / 0.14); }
+#who input { width: 100%; box-sizing: border-box; border: 1px solid transparent; background: none; border-radius: 6px; padding: 3px 6px; margin-left: -6px; font: 600 17px/1.2 var(--serif); }
+#who input:hover { border-color: var(--paper-edge); }
+#who input:focus { border-color: var(--green); background: #fffaf0; outline: none; }
+
+/* lil-gui, dressed as paper. */
+.lil-gui {
+  --background-color: transparent;
+  --text-color: var(--ink);
+  --title-background-color: transparent;
+  --title-text-color: var(--ink);
+  --widget-color: var(--paper-deep);
+  --hover-color: #e1d9c4;
+  --focus-color: #d9d0b8;
+  --number-color: var(--green);
+  --string-color: var(--ink);
+  --font-size: 12px;
+  --input-font-size: 12px;
+  --font-family: var(--sans);
+  --font-family-mono: var(--sans);
+  --padding: 6px;
+  --spacing: 5px;
+  --widget-height: 22px;
+  --name-width: 42%;
+  --slider-input-width: 30%;
+  --widget-border-radius: 6px;
+  --folder-indent: 0px;
+  --checkbox-size: 16px;
+}
+.lil-gui.root { width: 100%; }
+.lil-gui.root > .title { display: none; }
+.lil-gui .title { font: 600 11px/1 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); height: 30px; line-height: 30px; padding: 0 14px; }
+.lil-gui .title:before { opacity: 0.6; }
+.lil-gui .lil-gui { border-top: 1px solid var(--paper-edge); }
+.lil-gui .children { padding: 0 8px 6px; }
+.lil-gui.root > .children { padding: 0; }
+.lil-gui .controller { padding: 0 6px; }
+.lil-gui .controller .name { color: var(--ink-soft); }
+.lil-gui .controller.number input, .lil-gui .controller.string input { font-variant-numeric: tabular-nums; }
+.lil-gui .controller.number .slider { border-radius: 6px; overflow: hidden; }
+.lil-gui .controller.number .fill { border-right: 0; background: color-mix(in srgb, var(--green) 55%, var(--paper-deep)); }
+.lil-gui select { background: var(--paper-deep); }
+.lil-gui .controller.option .display { border-radius: 6px; }
+.lil-gui input[type="checkbox"]:checked:before { color: var(--green); }
+.lil-gui .lil-gui.transition > .children { transition-duration: 0.18s; }
+
+/* A leaf's picture: the pictures as a row of leaves to pick from. */
+#pictures { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 8px; }
+#pictures button { position: relative; width: 24px; height: 74px; padding: 0; border: 1px solid var(--paper-edge); border-radius: 6px; overflow: hidden; background: repeating-conic-gradient(#e9e2cf 0 25%, #f6f1e4 0 50%) 0 0 / 8px 8px; }
+#pictures button canvas { display: block; width: 100%; height: 100%; }
+#pictures button:hover { border-color: var(--ink-soft); }
+#pictures button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+#pictures button.none { background: var(--paper-deep); }
+#pictures button.none:after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 0.5px), var(--ink-soft) calc(50% - 0.5px), var(--ink-soft) calc(50% + 0.5px), transparent calc(50% + 0.5px)); opacity: 0.5; }
+#pictures button.add { background: none; border-style: dashed; color: var(--ink-soft); font: 18px/1 var(--sans); }
+#picture-name { padding: 0 8px 6px; color: var(--ink-soft); font-size: 12px; }
+#picture-name b { color: var(--ink); font-weight: 600; }
+
+/* Ink: what is read. */
+#status { position: fixed; left: var(--gap); bottom: var(--gap); max-width: min(560px, calc(100vw - 2 * var(--gap))); padding: 8px 13px; border-radius: 10px; background: var(--ink-glass); color: var(--paper); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: none; }
+#status-line { font: 14px/1.3 var(--serif); font-variant-numeric: tabular-nums; }
+#status .keys { font-size: 11.5px; opacity: 0.72; margin-top: 2px; }
+
+/* Presets. */
+dialog.sheet { width: min(560px, calc(100vw - 32px)); padding: 0; color: var(--ink); background: var(--paper); border: 1px solid var(--paper-edge); border-radius: 14px; box-shadow: 0 24px 80px rgb(20 40 29 / 0.35); }
+dialog.sheet::backdrop { background: rgb(20 40 29 / 0.35); backdrop-filter: blur(2px); }
+dialog.sheet h1 { margin: 0; padding: 16px 18px 4px; font: 600 19px/1.2 var(--serif); }
+dialog.sheet p { margin: 0; padding: 0 18px 10px; color: var(--ink-soft); }
+dialog.sheet textarea { display: block; box-sizing: border-box; width: calc(100% - 36px); height: min(46vh, 340px); margin: 0 18px; padding: 10px; border: 1px solid var(--paper-edge); border-radius: 8px; background: #fffaf0; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+dialog.sheet .row { display: flex; gap: 8px; align-items: center; padding: 12px 18px 16px; }
+dialog.sheet .note { flex: 1; color: var(--ink-soft); min-height: 1.4em; }
+
+#fail { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; text-align: center; background: var(--paper); font: 18px/1.4 var(--serif); }
+#fail.on { display: grid; }
+
+/* Put away: the picture alone, but for the bar. */
+body.bare #rail, body.bare #inspector, body.bare #status .keys { display: none; }
+
+/* A narrow window: the rail is its swatches, the inspector a little slimmer, the bar wraps. */
+@media (max-width: 900px) {
+  #rail { width: 50px; }
+  #rail h2, #species .name, #species .tall, #rail .foot { display: none; }
+  #species { padding: 6px; }
+  #species button { grid-template-columns: 22px; padding: 6px 7px; }
+  #inspector { width: 272px; }
+  #bar { flex-wrap: wrap; }
+  #mark { display: none; }
+  #rail, #inspector { top: 106px; }
+  #inspector { max-height: calc(100vh - 106px - var(--gap)); }
+  #rail { max-height: calc(100vh - 106px - 64px); }
+}
+/* A phone held upright: the bar in rows, the species a row of swatches under it, the inspector a sheet at the foot. */
+@media (max-width: 560px) {
+  #bar { gap: 6px; }
+  #bar .spacer { display: none; }
+  #rail { top: 166px; width: auto; max-height: none; }
+  #species { display: flex; gap: 2px; padding: 4px; }
+  #inspector { left: var(--gap); right: var(--gap); width: auto; top: auto; bottom: var(--gap); max-height: 40vh; }
+  #status { bottom: calc(40vh + 2 * var(--gap)); }
+  #status .keys { display: none; }
+  body.bare #status { bottom: var(--gap); }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+
+/* What the benchmark found. */
+#bench-text { margin: 0 18px; padding: 10px; border: 1px solid var(--paper-edge); border-radius: 8px; background: #fffaf0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow-x: auto; }
+
+/* The gallery: the scenes as cards, their pictures first. */
+dialog#gallery { width: min(1080px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog#gallery[open] { display: flex; flex-direction: column; }
+dialog#gallery header { display: flex; align-items: start; gap: 16px; padding: 6px 18px 4px 0; }
+dialog#gallery header > div { flex: 1; }
+dialog#gallery header h1 { font-size: 24px; padding-top: 18px; }
+dialog#gallery header .plain { margin-top: 16px; }
+#gallery-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 8px 18px 20px; overflow-y: auto; }
+#gallery-cards button { display: flex; flex-direction: column; text-align: left; padding: 0; border: 1px solid var(--paper-edge); border-radius: 12px; background: #fffaf0; overflow: hidden; transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s; }
+#gallery-cards button:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgb(20 40 29 / 0.2); border-color: color-mix(in srgb, var(--ink-soft) 50%, var(--paper-edge)); }
+#gallery-cards button[aria-current="true"] { border-color: var(--green); box-shadow: 0 0 0 2px var(--green); }
+#gallery-cards .picture { display: block; aspect-ratio: 3 / 2; width: 100%; overflow: hidden; }
+#gallery-cards .picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+#gallery-cards .title { padding: 10px 12px 2px; font: 600 15px/1.25 var(--serif); }
+#gallery-cards .blurb { padding: 0 12px 12px; color: var(--ink-soft); font-size: 12px; line-height: 1.4; }
+
+/* The scene that is on: what it is and what to look at, with the ones either side a press away. */
+#caption { position: fixed; left: 50%; bottom: var(--gap); transform: translateX(-50%); display: flex; align-items: center; gap: 14px; width: min(560px, calc(100vw - 2 * var(--gap))); box-sizing: border-box; padding: 10px 10px 10px 16px; }
+#caption .words { flex: 1; min-width: 0; }
+#caption h2 { margin: 0; font: 600 16px/1.2 var(--serif); }
+#caption p { margin: 2px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.4; }
+#caption .turn { display: flex; gap: 4px; align-items: center; }
+#caption .turn .plain { padding: 5px 10px; font-variant-numeric: tabular-nums; }
+#caption-prev, #caption-next { font: 600 16px/1 var(--sans); }
+body.bare #caption { display: none; }
+#status { max-width: min(330px, calc(50vw - 300px)); }
+@media (max-width: 1240px) {
+  #caption { left: var(--gap); transform: none; bottom: 70px; width: min(420px, calc(100vw - 2 * var(--gap))); }
+  #status { max-width: min(560px, calc(100vw - 2 * var(--gap))); }
+}
+@media (max-width: 900px) {
+  #caption p { display: none; }
+}
+@media (max-width: 560px) {
+  #caption { bottom: calc(40vh + 3 * var(--gap) + 52px); padding: 8px 8px 8px 12px; }
+  #caption h2 { font-size: 14px; }
+  /* (The hour is under Scene, Light and wind: the bar has no room for it here.) */
+  #bar #hour-group { display: none; }
+}
+
+/* The photograph: the real grass, standing beside the drawn one. */
+#photo { position: fixed; right: calc(308px + 2 * var(--gap)); bottom: calc(var(--gap) + 84px); width: 300px; margin: 0; overflow: hidden; }
+#photo.big { width: min(560px, calc(100vw - 308px - 214px - 4 * var(--gap))); }
+#photo img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; background: var(--paper-deep); }
+#photo figcaption { display: flex; flex-direction: column; gap: 3px; padding: 8px 12px 10px; font-size: 12px; line-height: 1.4; }
+#photo .ref-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 1px; }
+#photo .ref-views { padding: 2px; border-radius: 7px; }
+#photo .ref-views button { padding: 2px 7px; font-size: 11px; border-radius: 5px; }
+#photo .ref-match { padding: 2px 8px; font-size: 11px; border-radius: 6px; margin-left: auto; }
+#photo .tag { font: 600 10.5px/1 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--green); }
+#photo a { color: var(--ink-soft); font-size: 11px; text-decoration-color: color-mix(in srgb, var(--ink-soft) 40%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#photo .turn { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+#photo .turn .plain { padding: 2px 8px; line-height: 1.3; background: var(--paper-glass); }
+body.bare #photo { right: var(--gap); }
+@media (max-width: 1240px) {
+  #photo { width: 220px; }
+}
+@media (max-width: 900px) {
+  #photo { display: none; }
+}
+
+/* A window of middling width: the bar's buttons draw in so that all of them are on it. */
+@media (max-width: 1560px) and (min-width: 901px) {
+  #bar { gap: 6px; }
+  #bar .group { gap: 5px; padding: 4px; }
+  .seg button { padding: 5px 8px; }
+  .plain { padding: 5px 9px; }
+  #mark { padding: 0 4px 0 6px; }
+}
