@@ -432,12 +432,10 @@ take a few millimetres. The lab's "A ball in the grass" panel sets it.
 
 ## In a host
 
-It is not on a registry yet. Pack it from the workspace and install the
-tarball, alongside the host's own `three` (a peer, r187):
+From npm, alongside the host's own `three` (a peer, r187):
 
 ```bash
-pnpm --filter webgpu-grass pack --pack-destination <dir>
-pnpm add <dir>/webgpu-grass-0.0.0.tgz three@^0.187.0
+pnpm add webgpu-grass three@^0.187.0
 ```
 
 The package holds compiled JavaScript and type declarations (`lib/`), and

@@ -1,30 +1,37 @@
 // One granite erratic on a hillside in a plain three.js WebGPU scene, using only the installed
 // `webgpu-rocks` package.
 //
-// The host owns the terrain, the ground mesh, the camera, and the frame loop. Rocks takes packed
-// placements (ROCK_STRIDE floats each), draws them with its own lighting, and asks the host's
-// `world.ground` for the terrain height so each stone gets a soil-and-moss collar where it meets it.
+// The host owns the terrain, the ground mesh, the camera, and the frame loop. Rocks takes placements
+// (`packRocks` turns named fields into the packed rows `createRocks` reads), draws them with its own
+// lighting, and asks the host's `world.ground` for the terrain height so each stone gets a soil-and-moss
+// collar where it meets it.
+//
+// Try the page with ?scale=1.6&yaw=2&sink=0.2&wet=0.8 to see each setting.
 
 import * as THREE from "three/webgpu";
 import { float, max, normalWorld, positionWorld, uniform, vec3, vec4 } from "three/tsl";
-import { ROCK_SPECIES, ROCK_STRIDE, createRocks } from "webgpu-rocks";
+import { ROCK_SPECIES, createRocks, packRocks } from "webgpu-rocks";
 
 // --- The host's terrain: a hillside rising 1 m for every 4 m east (about 14°), with a gentle roll. ---
 const SLOPE = 0.25;
 const heightAt = (x: number, z: number) => SLOPE * x + 0.18 * Math.sin(z * 0.35);
 
-// --- One placement: [x, y, z, speciesIndex, height, radius, yaw, seed]. ---
+// --- The settings a first scene turns: from the page's address, with sensible defaults. ---
+const q = new URLSearchParams(location.search);
+const num = (k: string, d: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
+const scale = num("scale", 1); // size, as a share of the species' typical size
+const yaw = num("yaw", 0.6); // turn about the vertical, radians
+const sink = num("sink", 0); // sunk this much further into the ground (m), beyond the species' own embed
+const wet = num("wet", 0.15); // 0 dry .. 1 streaming
+// ?cycle=N: dispose and remake the rock set N times, then report what the renderer still holds (a leak check).
+const cycles = Math.max(0, Math.floor(num("cycle", 0)));
+
+// --- One placement: a granite erratic on the slope at the origin. ---
 const species = [ROCK_SPECIES.graniteErratic];
 const erratic = species[0];
-const instances = new Float32Array(ROCK_STRIDE);
-instances.set([
-  0, heightAt(0, 0), 0, // where it stands: on the ground at the origin
-  0, // index into `species`
-  erratic.height, // metres; the species' typical size
-  erratic.radius,
-  0.6, // yaw, radians
-  17, // seed: picks this stone's own fracture and aspect
-]);
+// `packRocks` asks `heightAt` for the ground and seats the stone on the slope as `scatterRocks` would, so
+// its uphill side is buried and its downhill side does not float. `seed` picks its own fracture and aspect.
+const instances = packRocks([{ x: 0, z: 0, species: erratic, scale, yaw, sink, seed: 17 }], species, heightAt);
 
 async function main(): Promise<void> {
   const status = document.getElementById("status")!;
@@ -43,13 +50,17 @@ async function main(): Promise<void> {
   scene.background = new THREE.Color(0.66, 0.76, 0.86);
   const camera = new THREE.PerspectiveCamera(45, innerWidth / Math.max(1, innerHeight), 0.05, 400);
 
-  const rocks = createRocks({
-    instances,
-    species,
-    world: { ground: (xz) => xz.x.mul(SLOPE).add(xz.y.mul(0.35).sin().mul(0.18)) },
-  });
-  rocks.environment.wetness = 0.15;
-  scene.add(rocks.object);
+  const makeRocks = () => {
+    const r = createRocks({
+      instances,
+      species,
+      world: { ground: (xz) => xz.x.mul(SLOPE).add(xz.y.mul(0.35).sin().mul(0.18)) },
+    });
+    r.environment.wetness = wet;
+    scene.add(r.object);
+    return r;
+  };
+  let rocks = makeRocks();
 
   // The host's ground, lit by the same sun the rocks use.
   const SIDE = 40;
@@ -73,6 +84,29 @@ async function main(): Promise<void> {
   let scans = "loading scans";
   void rocks.ready.then((ok) => (scans = ok ? "scans loaded" : "scans unavailable (placeholder look)"));
 
+  // The leak check: after each set has drawn with its scans, dispose it and make another. The renderer's
+  // counts after the second set (warmed up) and after the last should be the same.
+  let cycled = 0;
+  let cycling = false;
+  const counts: { cycle: number; geometries: number; textures: number }[] = [];
+  const memory = () => (renderer.info as unknown as { memory: { geometries: number; textures: number } }).memory;
+  const cycleOnce = async () => {
+    cycling = true;
+    await rocks.ready;
+    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the scans
+    const m = memory();
+    counts.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
+    if (cycled < cycles) {
+      scene.remove(rocks.object);
+      rocks.dispose();
+      rocks = makeRocks();
+      cycled++;
+      cycling = false;
+    } else {
+      (globalThis as Record<string, unknown>).__cycleReport = counts;
+    }
+  };
+
   let frames = 0;
   let lastReport = performance.now();
   renderer.setAnimationLoop((now: number) => {
@@ -88,16 +122,19 @@ async function main(): Promise<void> {
     const x = Math.cos(a) * 5.5;
     const z = Math.sin(a) * 5.5;
     camera.position.set(x, heightAt(x, z) + 1.6, z);
-    camera.lookAt(0, heightAt(0, 0) + erratic.height * 0.35, 0);
+    camera.lookAt(0, heightAt(0, 0) + erratic.height * scale * 0.35, 0);
     camera.updateMatrixWorld();
     rocks.update(renderer, camera);
     renderer.render(scene, camera);
+    if (cycles > 0 && !cycling) void cycleOnce();
     frames++;
     if (now - lastReport > 1000) {
       const fps = (frames * 1000) / (now - lastReport);
       frames = 0;
       lastReport = now;
-      status.textContent = `${erratic.name} · ${rocks.totalCount} rock · ${scans} · ${fps.toFixed(0)} fps`;
+      const c = counts.at(-1);
+      const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
+      status.textContent = `${erratic.name} ×${scale} · yaw ${yaw} · sink ${sink} m · wet ${wet} · ${scans}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 

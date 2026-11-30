@@ -1,6 +1,6 @@
 {
   "name": "webgpu-rocks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rocks for three.js on WebGPU, written in TSL: lithologies, boulders, cliffs, talus, and cobble beds, with scatter, footprints, and habitat halos.",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "webgpu-flora",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Undergrowth for three.js on WebGPU, written in TSL: ferns, heather, forbs, fungi, deadwood, bracket fungi, and epiphytes, with seasons and deterministic scatter.",
   "license": "MIT",
   "repository": {

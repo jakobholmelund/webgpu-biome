@@ -88,12 +88,10 @@ trees.update(renderer, camera, timeSeconds);
 
 ## In a host
 
-It is not on a registry yet. Pack it from the workspace and install the
-tarball, alongside the host's own `three` (a peer, r187):
+From npm, alongside the host's own `three` (a peer, r187):
 
 ```bash
-pnpm --filter webgpu-trees pack --pack-destination <dir>
-pnpm add <dir>/webgpu-trees-0.0.0.tgz three@^0.187.0
+pnpm add webgpu-trees three@^0.187.0
 ```
 
 The package holds compiled JavaScript and type declarations (`lib/`) beside

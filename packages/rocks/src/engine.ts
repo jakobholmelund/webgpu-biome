@@ -41,7 +41,7 @@ import {
 } from "three/tsl";
 import { type RockDetail, evalRockVisibility, resolveRockDetail } from "./detail.ts";
 import { makeRockGeometry } from "./geometry.ts";
-import { MOSS_SCAN_LAYER, loadRockScanArrays, makePlaceholderRockArrays } from "./scans.ts";
+import { MOSS_SCAN_LAYER, acquireRockScanArrays, makePlaceholderRockArrays } from "./scans.ts";
 import { ROCK_STRIDE } from "./scatter.ts";
 import { MAX_ROCK_SPECIES, ROCK_ARCHETYPES, type RockArchetype, type RockSpecies } from "./species.ts";
 
@@ -297,17 +297,27 @@ export function createRocks(options: RockOptions): Rocks {
     return n.depth(layerNode) as unknown as Vec4;
   };
   let disposed = false;
+  // (The placeholders are this set's own until the scans replace them; the scans are shared, held until `dispose`.)
+  let placeholdersOwned = true;
+  let scanLease: { release(): void } | null = null;
   const ready: Promise<boolean> =
     options.scans === false
       ? Promise.resolve(false)
-      : loadRockScanArrays().then((arrays) => {
-          if (!arrays || disposed) return false;
+      : acquireRockScanArrays().then((lease) => {
+          if (!lease) return false;
+          if (disposed) {
+            lease.release();
+            return false;
+          }
+          scanLease = lease;
+          const arrays = lease.arrays;
           activeAlbedo = arrays.albedo;
           activeNormal = arrays.normal;
           for (const s of scanNodes) s.node.value = s.isNormal ? arrays.normal : arrays.albedo;
           uScanOn.value = 1;
           placeholders.albedo.dispose();
           placeholders.normal.dispose();
+          placeholdersOwned = false;
           return true;
         });
 
@@ -743,9 +753,15 @@ export function createRocks(options: RockOptions): Rocks {
       if (passes.length > 0) renderer.compute(passes);
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
-      placeholders.albedo.dispose();
-      placeholders.normal.dispose();
+      if (placeholdersOwned) {
+        placeholders.albedo.dispose();
+        placeholders.normal.dispose();
+        placeholdersOwned = false;
+      }
+      scanLease?.release();
+      scanLease = null;
       for (const b of buckets) {
         b.resetPass.dispose();
         b.cullPass.dispose();

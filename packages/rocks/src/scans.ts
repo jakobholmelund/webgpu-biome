@@ -81,7 +81,12 @@ export function makePlaceholderRockArrays(): RockScanArrays {
   };
 }
 
+/** The scans' decoded texels, kept for the page: textures made again after all were released need no fetch. */
+let pixelsPromise: Promise<{ albedo: Uint8Array; normal: Uint8Array } | null> | null = null;
+/** The arrays `loadRockScanArrays` hands out: one pair for the page, the caller's to keep. */
 let cachedPromise: Promise<RockScanArrays | null> | null = null;
+/** The arrays shared by rock sets (`acquireRockScanArrays`), and how many hold them. */
+let shared: { arrays: RockScanArrays; users: number } | null = null;
 
 async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
   const res = await fetch(url);
@@ -102,13 +107,13 @@ async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
   return new Uint8Array(img.data.buffer);
 }
 
-/** Load and pack all 6 rock/moss PBR scan layers into `512x512x6` `DataArrayTexture`s. */
-export function loadRockScanArrays(): Promise<RockScanArrays | null> {
-  if (typeof fetch !== "function" || typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") {
-    return Promise.resolve(null);
-  }
-  if (!cachedPromise) {
-    cachedPromise = (async () => {
+const canDecode = (): boolean => typeof fetch === "function" && typeof createImageBitmap === "function" && typeof OffscreenCanvas !== "undefined";
+
+/** All 6 rock/moss PBR scan layers' texels, `512x512x6` each, fetched and decoded once a page. */
+function loadRockScanPixels(): Promise<{ albedo: Uint8Array; normal: Uint8Array } | null> {
+  if (!canDecode()) return Promise.resolve(null);
+  if (!pixelsPromise) {
+    pixelsPromise = (async () => {
       const S = ROCK_SCAN_SIZE;
       const L = ROCK_SCAN_IDS.length;
       const layerBytes = S * S * 4;
@@ -121,15 +126,63 @@ export function loadRockScanArrays(): Promise<RockScanArrays | null> {
         albData.set(a.subarray(0, layerBytes), li * layerBytes);
         nrmData.set(n.subarray(0, layerBytes), li * layerBytes);
       });
-      return {
-        albedo: configureRockArray(albData, S, L),
-        normal: configureRockArray(nrmData, S, L),
-      };
+      return { albedo: albData, normal: nrmData };
     })().catch((err) => {
-      cachedPromise = null;
+      pixelsPromise = null;
       console.warn("webgpu-rocks: could not load .avif scan arrays:", err);
       return null;
     });
   }
+  return pixelsPromise;
+}
+
+const arraysOf = (px: { albedo: Uint8Array; normal: Uint8Array }): RockScanArrays => ({
+  albedo: configureRockArray(px.albedo, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
+  normal: configureRockArray(px.normal, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
+});
+
+/**
+ * Load and pack all 6 rock/moss PBR scan layers into `512x512x6` `DataArrayTexture`s: one pair for the page,
+ * the same each call, which the caller keeps (rock sets made by `createRocks` hold their own, below).
+ */
+export function loadRockScanArrays(): Promise<RockScanArrays | null> {
+  if (!canDecode()) return Promise.resolve(null);
+  if (!cachedPromise) {
+    cachedPromise = loadRockScanPixels().then((px) => {
+      if (!px) cachedPromise = null;
+      return px ? arraysOf(px) : null;
+    });
+  }
   return cachedPromise;
+}
+
+/**
+ * The scan arrays for one rock set (or anything else drawn with them, such as a host's ground), shared with
+ * every other holder: `release` when done. The last to release disposes them; one that acquires after that
+ * has them made again from the texels kept.
+ */
+export async function acquireRockScanArrays(): Promise<{ arrays: RockScanArrays; release(): void } | null> {
+  const px = await loadRockScanPixels();
+  if (!px) return null;
+  if (!shared) shared = { arrays: arraysOf(px), users: 0 };
+  const entry = shared;
+  entry.users++;
+  let released = false;
+  return {
+    arrays: entry.arrays,
+    release() {
+      if (released) return;
+      released = true;
+      entry.users--;
+      if (entry.users > 0) return;
+      entry.arrays.albedo.dispose();
+      entry.arrays.normal.dispose();
+      if (shared === entry) shared = null;
+    },
+  };
+}
+
+/** How many rock sets hold the shared scan arrays now (0 when none are on the GPU). For tests. */
+export function rockScanArraysInUse(): number {
+  return shared?.users ?? 0;
 }

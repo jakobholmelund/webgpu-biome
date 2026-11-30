@@ -14,25 +14,50 @@ Each species follows its own season through the year. A compute pass culls plant
 
 It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors and Flora Studio. It imports only `three`.
 
-## The contract
+## Your first plant
+
+One lady fern on your terrain, in a scene you already have. [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank) is this, runnable, with a scattered bank around it.
 
 ```ts
-import { FLORA_SPECIES, FLORA_STRIDE, createFlora } from "webgpu-flora";
+import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
 
-const species = [FLORA_SPECIES.ladyFern];
-//                                 x  y              z  species height                     radius                     yaw  seed
-const instances = new Float32Array([0, groundAt(0, 0), 0, 0, species[0].height, species[0].radius, 0.4, 7]);
+// Your terrain's height, on the CPU (to place the plant) and in TSL (with its normal, to stand and lean on).
+const groundAt = (x: number, z: number) => -0.12 * z;
+const species = [FLORA_SPECIES.ladyFern]; // see FLORA_SPECIES / ALL_FLORA_SPECIES for the 28 species
 
-const flora = createFlora({ instances, species, world: { height: (xz) => ({ height: hNode(xz), normal: nNode(xz) }) } });
-flora.environment.day = 140; // day of the year
+const instances = packFlora([{ x: 0, z: 0, species: species[0], scale: 1.2, yaw: 0.4, seed: 7 }], species, groundAt);
+const flora = createFlora({
+  instances,
+  species,
+  world: { height: (xz) => ({ height: xz.y.mul(-0.12), normal: vec3(0, 1, 0.12).normalize() }) },
+});
+flora.environment.day = 290; // day of the year: mid October, the fern turning
+flora.environment.wind.set(0.8, 0.6, 6); // heading (x, z) and speed in m/s
 scene.add(flora.object);
-// each frame, before rendering:
+
+// Each frame, before rendering:
 flora.update(renderer, camera, timeSeconds);
-// when done:
+// When done:
 flora.dispose();
 ```
 
-- **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `speciesIndex` points into the `species` list you pass.
+What each placement field does:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `x`, `z` | Where it stands (m). | Required |
+| `species` | An index into the `species` list, or one of its species. | Required |
+| `y` | The ground height it stands on (m). | Asked of `groundAt`; else 0 |
+| `scale` | Size as a share of the species' typical size. | 1 |
+| `height`, `radius` | Size outright (m), instead of `scale`. | Species size × `scale` |
+| `yaw` | Turn about the vertical (radians). | From `seed` |
+| `seed` | Picks the plant's own shape and variation. | From its place in the list |
+
+`readFlora(instances, i)` reads a row back as named fields.
+
+## The contract
+
+- **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes. `speciesIndex` points into the `species` list you pass.
 - **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are five season modes: `evergreen`, `heather`, `deciduous`, `vernal`, and `autumnFungi`. `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
 - **World** hooks are TSL functions of a place, and each one is optional. `height(xz)` returns the terrain's height and normal, which plants stand on and lean with. `sun`, `sky`, and `tint` let a host's shade and canopy reach the plants. `air` applies the host's haze.
 - **Environment** (`flora.environment`) holds the sun direction and tints, wind, day of the year, wetness, and snow.
@@ -41,7 +66,7 @@ flora.dispose();
 
 ## Assets
 
-The botanical atlas in `src/assets/` (one albedo and one normal picture) ships with the package. It loads once per page and is shared by every `createFlora` instance. Until it arrives, plants draw with a procedural atlas. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them. `buildFloraCoverageMips` builds the atlas's mipmaps so that cut-out leaves keep their coverage with distance instead of thinning away.
+The botanical atlas in `assets/` (one albedo and one normal picture) ships with the package; `ASSETS.md` says where each part came from. It is fetched and decoded once per page, and every `createFlora` instance shares the textures made from it. The last instance to be disposed disposes them, and an instance made after that has them made again from the decoded pixels, with no second fetch. Until it arrives, plants draw with a procedural atlas. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them. `buildFloraCoverageMips` builds the atlas's mipmaps so that cut-out leaves keep their coverage with distance instead of thinning away.
 
 The atlas is located with `new URL("./assets/…", import.meta.url)`, which a bundler's production build follows. In Vite's dev server, exclude the package from dependency pre-bundling (`optimizeDeps: { exclude: ["webgpu-flora"] }`) so the module stays beside its assets.
 
@@ -49,19 +74,16 @@ To rebuild the atlas from its raw inputs, run `node packages/biome/tools/scans/b
 
 ## Install
 
-It is not on a registry yet. Pack it from the workspace and install the tarball, alongside the host's own `three` (a peer, r187):
+From npm, alongside the host's own `three` (a peer, r187):
 
 ```bash
-pnpm --filter webgpu-flora pack --pack-destination <dir>
-pnpm add <dir>/webgpu-flora-0.0.0.tgz three@^0.187.0
+pnpm add webgpu-flora three@^0.187.0
 ```
 
-The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source.
+`packFlora` and `readFlora` are new in 0.2.0. The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source.
 
 ## Known gaps
 
-- The renderer culls by the camera's local `position` and raw field of view, so a camera inside a moved parent, or with zoom, is culled around the wrong place ([project review](../biome/docs/PROJECT_REVIEW.md)).
-- The shared atlas lasts for the whole page. Disposing every instance leaves it loaded.
 - There is no standalone flora lab yet. Flora Studio is a view of biome's lab (`pnpm lab:flora`).
 
 ## Licence

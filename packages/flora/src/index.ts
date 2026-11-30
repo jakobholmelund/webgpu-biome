@@ -67,3 +67,4 @@ export {
   makeFungiGeometry,
   makeRosetteGeometry,
 } from "./geometry.ts";
+export { type FloraPlacement, type PackedFlora, packFlora, readFlora } from "./placement.ts";

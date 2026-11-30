@@ -23,6 +23,7 @@ export {
   ROCK_SCAN_SIZE,
   type RockScanArrays,
   type RockScanId,
+  acquireRockScanArrays,
   loadRockScanArrays,
   makePlaceholderRockArrays,
 } from "./scans.ts";
@@ -45,3 +46,4 @@ export {
   evalRockDistanceScale,
   evalRockVertexWorld,
 } from "./engine.ts";
+export { type PackedRock, type RockPlacement, packRocks, readRock } from "./placement.ts";

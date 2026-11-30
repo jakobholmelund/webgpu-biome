@@ -9,7 +9,7 @@ import { Discard, Fn, abs, cameraPosition, clamp, dot, exp, float, int, length, 
 import { type Grass, type MapSource, NO_GRASS } from "webgpu-grass";
 import { type Atmosphere, type Trees } from "webgpu-trees";
 import { type BiomeCanopy } from "./canopy.ts";
-import { MOSS_SCAN_LAYER, loadRockScanArrays, makePlaceholderRockArrays } from "webgpu-rocks";
+import { MOSS_SCAN_LAYER, acquireRockScanArrays, makePlaceholderRockArrays } from "webgpu-rocks";
 import { type BiomeSubstrate, type SubstrateGrid } from "./substrate.ts";
 
 type Float = THREE.Node<"float">;
@@ -183,17 +183,27 @@ export function createBiomeGround(opts: {
     return mix(sampleScanLayer(isNormal, uvNode, layerNode), sampleScanLayer(isNormal, uvB, layerNode), blend) as unknown as Vec4;
   };
   let disposed = false;
+  // (The rock scans are shared with the stand's rocks, held until `dispose`; the placeholders are the ground's own until then.)
+  let placeholdersOwned = true;
+  let scanLease: { release(): void } | null = null;
   const ready: Promise<boolean> =
     opts.scans === false
       ? Promise.resolve(false)
-      : loadRockScanArrays().then((arrays) => {
-          if (!arrays || disposed) return false;
+      : acquireRockScanArrays().then((lease) => {
+          if (!lease) return false;
+          if (disposed) {
+            lease.release();
+            return false;
+          }
+          scanLease = lease;
+          const arrays = lease.arrays;
           activeAlbedo = arrays.albedo;
           activeNormal = arrays.normal;
           for (const s of scanNodes) s.node.value = s.isNormal ? arrays.normal : arrays.albedo;
           uScanOn.value = 1;
           placeholders.albedo.dispose();
           placeholders.normal.dispose();
+          placeholdersOwned = false;
           return true;
         });
 
@@ -542,9 +552,15 @@ export function createBiomeGround(opts: {
       uTime.value = timeS;
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
-      placeholders.albedo.dispose();
-      placeholders.normal.dispose();
+      if (placeholdersOwned) {
+        placeholders.albedo.dispose();
+        placeholders.normal.dispose();
+        placeholdersOwned = false;
+      }
+      scanLease?.release();
+      scanLease = null;
       geo.dispose();
       mat.dispose();
     },

@@ -46,7 +46,7 @@ import {
   FLORA_ATLAS_CELLS,
   FLORA_ATLAS_COLS,
   FLORA_ATLAS_ROWS,
-  loadFloraScanAtlases,
+  acquireFloraScanAtlases,
   makeFloraAtlasTexture,
   makePlaceholderFloraNormalTexture,
 } from "./atlas.ts";
@@ -237,11 +237,20 @@ export function createFlora(options: FloraOptions): Flora {
     return n as unknown as Vec4;
   };
   let disposed = false;
+  // (The placeholders are this set's own until the scans replace them; the scans are shared, held until `dispose`.)
+  let placeholdersOwned = true;
+  let scanLease: { release(): void } | null = null;
   const ready: Promise<boolean> =
     options.scans === false
       ? Promise.resolve(false)
-      : loadFloraScanAtlases().then((atlases) => {
-          if (!atlases || disposed) return false;
+      : acquireFloraScanAtlases().then((lease) => {
+          if (!lease) return false;
+          if (disposed) {
+            lease.release();
+            return false;
+          }
+          scanLease = lease;
+          const atlases = lease.atlases;
           activeAlbedo = atlases.albedo;
           activeNormal = atlases.normal;
           for (const n of albedoNodes) n.value = atlases.albedo;
@@ -249,6 +258,7 @@ export function createFlora(options: FloraOptions): Flora {
           uScanOn.value = 1;
           floraAtlasTex.dispose();
           floraNormalPlaceholder.dispose();
+          placeholdersOwned = false;
           return true;
         });
   const uSun = uniform(environment.sun.clone());
@@ -1010,9 +1020,15 @@ export function createFlora(options: FloraOptions): Flora {
       if (passes.length > 0) renderer.compute(passes);
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
-      floraAtlasTex.dispose();
-      floraNormalPlaceholder.dispose();
+      if (placeholdersOwned) {
+        floraAtlasTex.dispose();
+        floraNormalPlaceholder.dispose();
+        placeholdersOwned = false;
+      }
+      scanLease?.release();
+      scanLease = null;
       for (const b of buckets) {
         b.resetPass.dispose();
         b.cullPass.dispose();

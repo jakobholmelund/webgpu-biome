@@ -388,7 +388,13 @@ export interface FloraScanAtlases {
   normal: THREE.DataTexture;
 }
 
+/** The atlases' decoded texels (the albedo with its coverage mips), kept for the page. */
+type FloraAtlasPixels = { levels: { data: Uint8Array; width: number; height: number }[]; normal: Uint8Array };
+let pixelsPromise: Promise<FloraAtlasPixels | null> | null = null;
+/** The atlases `loadFloraScanAtlases` hands out: one pair for the page, the caller's to keep. */
 let cachedFloraPromise: Promise<FloraScanAtlases | null> | null = null;
+/** The atlases shared by flora sets (`acquireFloraScanAtlases`), and how many hold them. */
+let shared: { atlases: FloraScanAtlases; users: number } | null = null;
 
 async function decodeAtlasImage(url: string, width: number, height: number): Promise<Uint8Array> {
   const res = await fetch(url);
@@ -409,54 +415,102 @@ async function decodeAtlasImage(url: string, width: number, height: number): Pro
   return new Uint8Array(img.data.buffer);
 }
 
-/**
- * Load the `2048x1024` `.avif` botanical flora albedo & normal/mask atlases with Castaño coverage mips.
- * Gracefully returns `null` in headless/Node environments where browser image APIs are unavailable.
- */
-export function loadFloraScanAtlases(): Promise<FloraScanAtlases | null> {
-  if (typeof fetch !== "function" || typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") {
-    return Promise.resolve(null);
-  }
-  if (!cachedFloraPromise) {
-    cachedFloraPromise = (async () => {
+const canDecode = (): boolean => typeof fetch === "function" && typeof createImageBitmap === "function" && typeof OffscreenCanvas !== "undefined";
+
+/** The atlases' texels, fetched and decoded once a page. */
+function loadFloraAtlasPixels(): Promise<FloraAtlasPixels | null> {
+  if (!canDecode()) return Promise.resolve(null);
+  if (!pixelsPromise) {
+    pixelsPromise = (async () => {
       const albUrl = new URL("./assets/flora.albedo.avif", import.meta.url).href;
       const nrmUrl = new URL("./assets/flora.normal.avif", import.meta.url).href;
       const [albBytes, nrmBytes] = await Promise.all([
         decodeAtlasImage(albUrl, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT),
         decodeAtlasImage(nrmUrl, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT),
       ]);
-
       const levels = buildFloraCoverageMips(
         { data: albBytes, width: FLORA_SCAN_WIDTH, height: FLORA_SCAN_HEIGHT },
         FLORA_SCAN_CELL,
         0.5,
         [0.12, 0.06, 0.04, 0.05, 0.05, 0.08, 0, 0],
       );
-      const albedo = new THREE.DataTexture(levels[0].data, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT, THREE.RGBAFormat, THREE.UnsignedByteType);
-      albedo.mipmaps = levels as unknown as typeof albedo.mipmaps;
-      albedo.colorSpace = THREE.NoColorSpace;
-      albedo.wrapS = albedo.wrapT = THREE.ClampToEdgeWrapping;
-      albedo.magFilter = THREE.LinearFilter;
-      albedo.minFilter = THREE.LinearMipmapLinearFilter;
-      albedo.generateMipmaps = false;
-      albedo.anisotropy = 4;
-      albedo.needsUpdate = true;
-
-      const normal = new THREE.DataTexture(nrmBytes, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT, THREE.RGBAFormat, THREE.UnsignedByteType);
-      normal.colorSpace = THREE.NoColorSpace;
-      normal.wrapS = normal.wrapT = THREE.ClampToEdgeWrapping;
-      normal.magFilter = THREE.LinearFilter;
-      normal.minFilter = THREE.LinearMipmapLinearFilter;
-      normal.generateMipmaps = true;
-      normal.anisotropy = 4;
-      normal.needsUpdate = true;
-
-      return { albedo, normal };
+      return { levels, normal: nrmBytes };
     })().catch((err) => {
-      cachedFloraPromise = null;
+      pixelsPromise = null;
       console.warn("webgpu-flora: could not load .avif scan atlases:", err);
       return null;
     });
   }
+  return pixelsPromise;
+}
+
+function atlasesOf(px: FloraAtlasPixels): FloraScanAtlases {
+  const levels = px.levels;
+  const nrmBytes = px.normal;
+  const albedo = new THREE.DataTexture(levels[0].data, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT, THREE.RGBAFormat, THREE.UnsignedByteType);
+  albedo.mipmaps = levels as unknown as typeof albedo.mipmaps;
+  albedo.colorSpace = THREE.NoColorSpace;
+  albedo.wrapS = albedo.wrapT = THREE.ClampToEdgeWrapping;
+  albedo.magFilter = THREE.LinearFilter;
+  albedo.minFilter = THREE.LinearMipmapLinearFilter;
+  albedo.generateMipmaps = false;
+  albedo.anisotropy = 4;
+  albedo.needsUpdate = true;
+
+  const normal = new THREE.DataTexture(nrmBytes, FLORA_SCAN_WIDTH, FLORA_SCAN_HEIGHT, THREE.RGBAFormat, THREE.UnsignedByteType);
+  normal.colorSpace = THREE.NoColorSpace;
+  normal.wrapS = normal.wrapT = THREE.ClampToEdgeWrapping;
+  normal.magFilter = THREE.LinearFilter;
+  normal.minFilter = THREE.LinearMipmapLinearFilter;
+  normal.generateMipmaps = true;
+  normal.anisotropy = 4;
+  normal.needsUpdate = true;
+
+  return { albedo, normal };
+}
+
+/**
+ * Load the `2048x1024` `.avif` botanical flora albedo & normal/mask atlases with Castaño coverage mips: one pair
+ * for the page, the same each call, which the caller keeps (flora sets made by `createFlora` hold their own,
+ * below). Gracefully returns `null` in headless/Node environments where browser image APIs are unavailable.
+ */
+export function loadFloraScanAtlases(): Promise<FloraScanAtlases | null> {
+  if (!canDecode()) return Promise.resolve(null);
+  if (!cachedFloraPromise) {
+    cachedFloraPromise = loadFloraAtlasPixels().then((px) => {
+      if (!px) cachedFloraPromise = null;
+      return px ? atlasesOf(px) : null;
+    });
+  }
   return cachedFloraPromise;
+}
+
+/**
+ * The atlases for one flora set, shared with every other set that holds them: `release` when done. The last
+ * to release disposes them; a set made after that has them made again from the texels kept.
+ */
+export async function acquireFloraScanAtlases(): Promise<{ atlases: FloraScanAtlases; release(): void } | null> {
+  const px = await loadFloraAtlasPixels();
+  if (!px) return null;
+  if (!shared) shared = { atlases: atlasesOf(px), users: 0 };
+  const entry = shared;
+  entry.users++;
+  let released = false;
+  return {
+    atlases: entry.atlases,
+    release() {
+      if (released) return;
+      released = true;
+      entry.users--;
+      if (entry.users > 0) return;
+      entry.atlases.albedo.dispose();
+      entry.atlases.normal.dispose();
+      if (shared === entry) shared = null;
+    },
+  };
+}
+
+/** How many flora sets hold the shared atlases now (0 when none are on the GPU). For tests. */
+export function floraScanAtlasesInUse(): number {
+  return shared?.users ?? 0;
 }

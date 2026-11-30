@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "three": "^0.187.0",
-    "webgpu-rocks": "^0.1.0"
+    "webgpu-rocks": "^0.2.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

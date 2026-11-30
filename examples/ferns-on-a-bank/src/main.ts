@@ -1,13 +1,16 @@
 // A lady fern and a scatter of undergrowth on a woodland bank in a plain three.js WebGPU scene, using
 // only the installed `webgpu-flora` package.
 //
-// The host owns the terrain, the ground mesh, the camera, and the frame loop. Flora takes packed
-// placements (FLORA_STRIDE floats each): one placed by hand, the rest from `scatterFlora`, which asks the
-// host what each spot is like (`sampleAt`) and how well each species likes it (`suitability`).
+// The host owns the terrain, the ground mesh, the camera, and the frame loop. Flora takes placements: one
+// placed by hand (`packFlora` turns named fields into the packed rows `createFlora` reads), the rest from
+// `scatterFlora`, which asks the host what each spot is like (`sampleAt`) and how well each species likes it
+// (`suitability`).
+//
+// Try the page with ?size=1.5&day=290&wind=7, or ?only=1 for the hand-placed fern alone.
 
 import * as THREE from "three/webgpu";
 import { cos, float, max, normalWorld, normalize, positionWorld, sin, uniform, vec3, vec4 } from "three/tsl";
-import { FLORA_SPECIES, FLORA_STRIDE, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
+import { FLORA_SPECIES, FLORA_STRIDE, type FloraSiteSample, createFlora, packFlora, scatterFlora } from "webgpu-flora";
 
 // --- The host's terrain: a bank rising gently to the north, with a soft roll across it. ---
 const heightAt = (x: number, z: number) => -0.12 * z + 0.3 * Math.sin(x * 0.25);
@@ -16,9 +19,19 @@ const heightAt = (x: number, z: number) => -0.12 * z + 0.3 * Math.sin(x * 0.25);
 const species = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.heather, FLORA_SPECIES.bluebell, FLORA_SPECIES.chanterelle];
 const [FERN, HEATHER, BLUEBELL, CHANTERELLE] = [0, 1, 2, 3];
 
-// One lady fern placed by hand at the foot of the bank: [x, y, z, speciesIndex, height, radius, yaw, seed].
+// --- The settings a first scene turns: from the page's address, with sensible defaults. ---
+const q = new URLSearchParams(location.search);
+const num = (k: string, d: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
+const size = num("size", 1.1); // the fern's size, as a share of its species' typical size
+const day = num("day", 140); // day of the year: 140 late May (bluebells out), 290 mid October (bracken turning)
+const windSpeed = num("wind", 2.5); // m/s
+const only = q.get("only") === "1"; // the hand-placed fern alone
+// ?cycle=N: dispose and remake the flora set N times, then report what the renderer still holds (a leak check).
+const cycles = Math.max(0, Math.floor(num("cycle", 0)));
+
+// One lady fern placed by hand at the foot of the bank, standing on the host's ground (`heightAt`).
 const fern = species[FERN];
-const handPlaced = new Float32Array([0, heightAt(0, 0), 0, FERN, fern.height * 1.1, fern.radius * 1.1, 0.4, 7]);
+const handPlaced = packFlora([{ x: 0, z: 0, species: fern, scale: size, yaw: 0.4, seed: 7 }], species, heightAt);
 
 // The rest scattered over a 16 m square. The bank is drier and more open the higher it goes.
 const sampleAt = (x: number, z: number): FloraSiteSample => {
@@ -39,9 +52,11 @@ const scattered = scatterFlora({
     { speciesIndex: CHANTERELLE, spacing: 0.5, colonyRadius: 0.8, suitability: (s) => s.mycorrhiza * s.litter * 0.8 },
   ],
 });
-const instances = new Float32Array(handPlaced.length + scattered.count * FLORA_STRIDE);
-instances.set(handPlaced);
-instances.set(scattered.instances.subarray(0, scattered.count * FLORA_STRIDE), handPlaced.length);
+const instances = only ? handPlaced : new Float32Array(handPlaced.length + scattered.count * FLORA_STRIDE);
+if (!only) {
+  instances.set(handPlaced);
+  instances.set(scattered.instances.subarray(0, scattered.count * FLORA_STRIDE), handPlaced.length);
+}
 
 async function main(): Promise<void> {
   const status = document.getElementById("status")!;
@@ -60,19 +75,25 @@ async function main(): Promise<void> {
   scene.background = new THREE.Color(0.66, 0.76, 0.86);
   const camera = new THREE.PerspectiveCamera(45, innerWidth / Math.max(1, innerHeight), 0.05, 400);
 
-  const flora = createFlora({
-    instances,
-    species,
-    world: {
-      // The same terrain as `heightAt`, with its normal, for plants to stand on and lean with.
-      height: (xz) => ({
-        height: xz.y.mul(-0.12).add(sin(xz.x.mul(0.25)).mul(0.3)),
-        normal: normalize(vec3(cos(xz.x.mul(0.25)).mul(-0.075), 1, 0.12)),
-      }),
-    },
-  });
-  flora.environment.day = 140; // late May: bluebells in flower, bracken-green ferns
-  scene.add(flora.object);
+  const makeFlora = () => {
+    const f = createFlora({
+      instances,
+      species,
+      world: {
+        // The same terrain as `heightAt`, with its normal, for plants to stand on and lean with.
+        height: (xz) => ({
+          height: xz.y.mul(-0.12).add(sin(xz.x.mul(0.25)).mul(0.3)),
+          normal: normalize(vec3(cos(xz.x.mul(0.25)).mul(-0.075), 1, 0.12)),
+        }),
+      },
+    });
+    f.environment.day = day;
+    // Wind: its heading (x, y: unit, in the ground's x and z) and its speed in m/s (z).
+    f.environment.wind.set(0.8, 0.6, windSpeed);
+    scene.add(f.object);
+    return f;
+  };
+  let flora = makeFlora();
 
   // The host's ground: leaf litter, lit by the same sun as the plants.
   const geo = new THREE.PlaneGeometry(30, 30, 60, 60).rotateX(-Math.PI / 2);
@@ -95,6 +116,29 @@ async function main(): Promise<void> {
   let scans = "loading scans";
   void flora.ready.then((ok) => (scans = ok ? "scans loaded" : "scans unavailable (drawn look)"));
 
+  // The leak check: after each set has drawn with its scans, dispose it and make another. The renderer's
+  // counts after the second set (warmed up) and after the last should be the same.
+  let cycled = 0;
+  let cycling = false;
+  const counts: { cycle: number; geometries: number; textures: number }[] = [];
+  const memory = () => (renderer.info as unknown as { memory: { geometries: number; textures: number } }).memory;
+  const cycleOnce = async () => {
+    cycling = true;
+    await flora.ready;
+    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the scans
+    const m = memory();
+    counts.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
+    if (cycled < cycles) {
+      scene.remove(flora.object);
+      flora.dispose();
+      flora = makeFlora();
+      cycled++;
+      cycling = false;
+    } else {
+      (globalThis as Record<string, unknown>).__cycleReport = counts;
+    }
+  };
+
   let frames = 0;
   let lastReport = performance.now();
   renderer.setAnimationLoop((now: number) => {
@@ -115,12 +159,15 @@ async function main(): Promise<void> {
     camera.updateMatrixWorld();
     flora.update(renderer, camera, t);
     renderer.render(scene, camera);
+    if (cycles > 0 && !cycling) void cycleOnce();
     frames++;
     if (now - lastReport > 1000) {
       const fps = (frames * 1000) / (now - lastReport);
       frames = 0;
       lastReport = now;
-      status.textContent = `${flora.totalCount} plants (1 by hand, ${scattered.count} scattered) · ${scans} · ${fps.toFixed(0)} fps`;
+      const c = counts.at(-1);
+      const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
+      status.textContent = `${cycle ? cycle.slice(3) + " · " : ""}${flora.totalCount} plants (1 by hand${only ? "" : `, ${scattered.count} scattered`}) · fern ×${size} · day ${day} · wind ${windSpeed} m/s · ${scans} · ${fps.toFixed(0)} fps`;
     }
   });
 

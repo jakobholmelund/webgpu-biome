@@ -4,7 +4,8 @@ One granite erratic from `webgpu-rocks` on a 14° hillside, in a plain three.js 
 
 [src/main.ts](./src/main.ts) shows what the host owns:
 
-- **The placement.** One row of `ROCK_STRIDE` floats, with each slot named.
+- **The placement.** `packRocks([{ x, z, species, scale, yaw, sink, seed }], species, heightAt)`: named fields, packed into the rows `createRocks` reads. Given the ground, it seats the stone on the slope as `scatterRocks` would.
+- **The settings.** Scale, turn, how far the stone is sunk, and how wet it is come from the page's address: try `?scale=1.6&yaw=2&sink=0.2&wet=0.8`.
 - **The terrain.** The same height function serves on the CPU, to stand the boulder and walk the camera, and in TSL, as `world.ground`, so the stone gets a soil-and-moss collar where it meets the hillside.
 - **The ground mesh.** It is lit by the same sun as the rock (`rocks.environment.sun`).
 - **The frame loop.** It calls `rocks.update(renderer, camera)` before each render, and `rocks.dispose()` at teardown.

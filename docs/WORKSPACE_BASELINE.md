@@ -181,3 +181,24 @@ The fix:
 - `horizonLod` feathers tufts only from half of `horizonStart` out.
 
 The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's Deep rough has blades and clumps with the distance features on or off.
+
+## Released: the four libraries at 0.1.0 (December 1, 2026)
+
+| Package | Published from | Tag | Tarball sha1 |
+| --- | --- | --- | --- |
+| `webgpu-grass@0.1.0` | `356aaeb` | `webgpu-grass@0.1.0` | `8511afa137c9256a21025f8ee015989a71c3deb6` |
+| `webgpu-trees@0.1.0` | `356aaeb` | `webgpu-trees@0.1.0` | `ab2f4ebd81c1f3e7832c95bb469a5cba94c26d77` |
+| `webgpu-rocks@0.1.0` | `0247ed6` | `webgpu-rocks@0.1.0` | `9d5bbdc2822347ce01ad716d8861d1bb43cac992` |
+| `webgpu-flora@0.1.0` | `0247ed6` | `webgpu-flora@0.1.0` | `89011752e5294d9f7387a46be09f6eb59c699437` |
+
+Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
+
+## Rocks and flora on their own (masterplan step 4, first part)
+
+- **Placing by hand.** `packRocks` and `packFlora` turn named fields (`x`, `z`, `species`, `scale`, `yaw`, `seed`, and for rocks `sink`) into the packed rows the engines take; `readRock` and `readFlora` read them back. Given the host's ground, `packRocks` seats a stone on a slope exactly as `scatterRocks` does: same height and same added size, tested against scattered stones. The packed path is unchanged.
+- **Scan texture lifetime.** The decoded scan pixels are kept for the page. The GPU textures made from them are shared by every rocks or flora instance (and biome's ground, through `acquireRockScanArrays`). The last holder to be disposed disposes them; a later instance makes them again without fetching. Placeholders are disposed once, and `dispose()` can be called twice. Tests in each package mock the image APIs and count every texture's disposals.
+- **First scenes.** `examples/rock-on-slope` and `examples/ferns-on-a-bank` use the helpers and read their settings from the page address (`?scale=1.6&yaw=2&sink=0.2&wet=0.8`; `?size=1.5&day=290&wind=7&only=1`). Each package README opens with a "Your first rock" or "Your first plant" walkthrough and a table of placement fields.
+- **Real-device check.** Both examples, built from the packed tarballs, take `?cycle=N`: dispose and remake the set N times and record `renderer.info.memory` after each. On this Mac (Apple metal-3, browser pane), 12 cycles each: rocks held 3 geometries and 4 textures throughout; flora held 6 geometries and 4 textures throughout. No console errors.
+- **Versions.** `webgpu-rocks` and `webgpu-flora` are 0.2.0 in the workspace (new API); not yet published.
+
+Not done yet from step 4: standalone authoring labs for rocks and flora (species selection, editable traits, preset import and export through a shared validator). Flora Studio and Rock Studio are still views of biome's lab.
