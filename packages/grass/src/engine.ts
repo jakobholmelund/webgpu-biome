@@ -19,7 +19,7 @@
 
 import * as THREE from "three/webgpu";
 import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, sign, sin, smoothstep, step, storage, texture, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
-import { type GrassDistance, frustumPlanesPad, resolveDistance } from "./distance.ts";
+import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
 import { makeNoiseTexture } from "./noise.ts";
@@ -1078,7 +1078,8 @@ export function createGrass(options: GrassOptions): Grass {
       const fl = flowers[name];
       return Math.max(most, fl.stem * 2.1 + (fl.length ?? 0) + fl.petalLength * 1.2 + fl.centre + 0.1);
     }, 0.1);
-    uDistGround.value.w = Math.max(0.05, ...current.map((s) => s.height));
+    // (The furthest any plant of these species reaches from its root, for the frustum cull's first test.)
+    uDistGround.value.w = Math.max(0.05, ...current.map((s) => plantReach(s)));
     packSpecies(current, table, leafLayers, groundOf, flowerAt);
   };
   /** Put a picture's pixels (sRGB, and in alpha how high each stands; GROUND_SIZE square) in a species' layer, and note its mean. */
@@ -2362,10 +2363,11 @@ export function createGrass(options: GrassOptions): Grass {
         const gy = ground.height;
         const root = vec3(xz.x, gy, xz.y);
         const dist = distance(root, uCamPos);
-        const maxH = uDistGround.w;
-        const frustumCenter = vec3(xz.x, gy.add(maxH.mul(0.5)), xz.y);
-        const frustumRad = max(maxH.mul(1.25).add(fine ? 0.2 : 0.45), float(0.45));
-        const frustumOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.5)).or(inFrustum(frustumCenter, frustumRad));
+        // (A sphere round the root as wide as the furthest any plant here can reach (`plantReach`): it holds
+        // every blade however it leans, so none that leans into the picture from outside it is culled.)
+        const maxReach = uDistGround.w;
+        const frustumRad = maxReach.add(fine ? 0.2 : 0.45);
+        const frustumOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.5)).or(inFrustum(root, frustumRad));
 
         If(frustumOk, () => {
           const here = lookup(xz);
@@ -2376,8 +2378,12 @@ export function createGrass(options: GrassOptions): Grass {
           const tall0 = stand.x;
           const castsShadow = fine && L.range < SHADOW_NEAR_RANGE_M;
           const shadowPad = castsShadow ? uShadowOn.mul(min(tall0.div(max(uSun.y, float(0.15))), float(0.75))) : float(0);
-          const tightRad = tall0.mul(1.25).add(fine ? 0.06 : 0.34).add(shadowPad);
-          const tightOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.35)).or(inFrustum(vec3(xz.x, gy.add(tall0.mul(0.5)), xz.y), tightRad));
+          // (This species' own reach, as `plantReach` works it out: its patches, its spread or its mown
+          // leaves' length, and the luck of the plant, its stand and its seed.)
+          const bladeMost = max(float(1).add(stand.y.mul(0.5)), step(float(0.5), row(k, 2).x).mul(1.8));
+          const reach = tall0.mul(max(row(k, 8).w, float(1))).mul(bladeMost).mul(PLANT_REACH_LUCK);
+          const tightRad = reach.add(fine ? 0.06 : 0.34).add(shadowPad);
+          const tightOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.35)).or(inFrustum(root, tightRad));
 
           If(tightOk, () => {
             const density = stand.z;

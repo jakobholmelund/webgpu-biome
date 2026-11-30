@@ -70,7 +70,7 @@ From npm, alongside the host's own `three` (a peer, r187):
 pnpm add webgpu-rocks three@^0.187.0
 ```
 
-`packRocks`, `readRock` and `acquireRockScanArrays` are new in 0.2.0. The smallest working host is [examples/rock-on-slope](../../examples/rock-on-slope), and `pnpm consumer:rocks` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source.
+`packRocks`, `readRock` and `acquireRockScanArrays` are new in 0.2.0. The smallest working host is [examples/rock-on-slope](../../examples/rock-on-slope), and `pnpm consumer:rocks` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 ## Known gaps
 

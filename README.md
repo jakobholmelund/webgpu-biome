@@ -10,9 +10,21 @@ One pnpm workspace for the landscape libraries and their reference host:
 | `webgpu-flora` | [packages/flora](./packages/flora) | Ferns, heather, forbs, fungi, deadwood, and epiphytes for three.js on WebGPU, with seasons and scatter. |
 | `webgpu-biome` | [packages/biome](./packages/biome) | The ecosystem host and reference implementation that composes the four libraries. |
 
-[examples/](./examples) holds small apps with their own manifests that use the libraries the way an outside project would, from packed tarballs. [tooling/](./tooling) holds scripts shared across packages.
+[examples/](./examples) holds small apps with their own manifests that use the libraries the way an outside project would (see [Reading order](#reading-order)). [tooling/](./tooling) holds scripts shared across packages.
 
 Biome depends on trees, grass, rocks, and flora through `workspace:*`, and it still re-exports the rocks and flora APIs it exported before they became their own packages. The plan for shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
+
+## Reading order
+
+Each example is a small app with its own manifest that uses the libraries the way an outside project would. Start with one library, then see how they meet:
+
+1. **One library at a time.** Add one tree ([examples/one-tree](./examples/one-tree)), a patch of turf ([examples/grass-patch](./examples/grass-patch)), a fern ([examples/ferns-on-a-bank](./examples/ferns-on-a-bank)) or a boulder ([examples/rock-on-slope](./examples/rock-on-slope)) to a scene: setup, the per-frame update, teardown.
+2. **Grass under trees** ([examples/grass-under-trees](./examples/grass-under-trees)). One terrain and one sun: the trees bake their shade (`trees.bakeShade`), and the grass and the host's ground take it as their sunlight (`trees.sunAt`). Move the sun and bake again.
+3. **Ferns around an outcrop** ([examples/ferns-around-an-outcrop](./examples/ferns-around-an-outcrop)). The rocks' cover and halo grids, and a host deciding what they mean for plants: nothing on rock, ferns in the halo. Each rule can be switched off to see what it does.
+4. **A small woodland by hand** ([examples/woodland-by-hand](./examples/woodland-by-hand)). All four libraries on one terrain, one sun, one camera and one frame loop, built in the order a host has to follow. Written to be copied into a game.
+5. **The same kind of scene as a recipe**: [webgpu-biome](./packages/biome)'s `createBiome()`, which solves where everything grows and wires the same hand-offs.
+
+`pnpm consumer:<example>` packs the libraries an example uses, installs them into a copy of it outside the workspace, type-checks, builds and checks the result.
 
 ## Requirements
 
@@ -35,6 +47,7 @@ pnpm install --frozen-lockfile
 | `pnpm consumer:grass` | The same for `webgpu-grass` and [examples/grass-patch](./examples/grass-patch) |
 | `pnpm consumer:rocks` | The same for `webgpu-rocks` and [examples/rock-on-slope](./examples/rock-on-slope), including its 12 scan pictures |
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
+| `pnpm consumer:grass-under-trees` | The same for the examples that compose several libraries: also `consumer:ferns-around-an-outcrop` and `consumer:woodland-by-hand` |
 | `pnpm pack:local` | Builds and packs grass, trees, rocks, and flora into `packs/webgpu-<name>.tgz` (no version in the name), for a project on this machine to install with `file:` |
 | `pnpm release` | Checks everything (workspace, packed installs, a clean tree level with `origin/main`) and shows what each library would publish to npm. Publishes nothing |
 | `pnpm release --publish` | The same checks, then publishes each library whose version is not on npm yet. `--only grass,trees` limits either to those packages. See [Releasing](#releasing) |

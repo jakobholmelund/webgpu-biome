@@ -23,6 +23,15 @@ pnpm dev
 
 Open `/lab/` in a WebGPU-capable browser. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
 
+## From the libraries to a recipe
+
+`createBiome()` composes the four libraries ([trees](../trees), [grass](../grass), [rocks](../rocks), [flora](../flora)) from a recipe. To see what it does for you, read the examples in this order:
+
+1. One library at a time: [one-tree](../../examples/one-tree), [grass-patch](../../examples/grass-patch), [ferns-on-a-bank](../../examples/ferns-on-a-bank), [rock-on-slope](../../examples/rock-on-slope).
+2. Two at a time: [grass-under-trees](../../examples/grass-under-trees) (the trees' baked shade as the grass's sunlight) and [ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) (the rocks' cover and halo grids in a plant scatter).
+3. All four by hand: [woodland-by-hand](../../examples/woodland-by-hand), one terrain, one sun, one frame loop, in the order a host has to follow.
+4. Then a recipe here. Biome also solves what the manual woodland leaves to its author: soil and moisture, a daily shelter field (how much of a day's light a place gets, which decides where shade plants grow, as distinct from the direct shade the trees bake for lighting), succession, and edits with snapshot and restore.
+
 ## The contract
 
 ```ts

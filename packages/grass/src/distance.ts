@@ -52,6 +52,21 @@ export function resolveDistance(init?: boolean | (Partial<GrassDistance> & { clu
 }
 
 /**
+ * How far above its root (and so, leaning, to any side) a plant of a species can reach, as a multiple of the
+ * species' `height`: the most each of the compute pass's height factors can give at once. The plant's own
+ * luck and the disorder of the stand (up to 1.26), its clump (up to 1.25), a patch of taller grass (`patchTall`),
+ * a blade's own length (its share of the height spread above the mean, or a mown leaf's up to 1.8 of the cut),
+ * and a seed stalk (1.2). The frustum cull sizes its sphere round each root from this, so no blade that leans
+ * into the picture from a plant outside it is lost.
+ */
+export const PLANT_REACH_LUCK = 1.26 * 1.25 * 1.2;
+export function plantReach(s: { height: number; heightSpread: number; patchTall?: number; tip?: string }): number {
+  const mown = s.tip === "cut" || s.tip === "square";
+  const blade = Math.max(1 + 0.5 * s.heightSpread, mown ? 1.8 : 0);
+  return s.height * Math.max(1, s.patchTall ?? 1) * blade * PLANT_REACH_LUCK;
+}
+
+/**
  * Given a column-major projection-view matrix `m`, return `[padX, padY]`: the max Euclidean norm
  * of the Left/Right and Bottom/Top Gribb-Hartmann frustum plane xyz normals so a world-space
  * sphere of `radius` can be tested conservatively in clip space via `|cx| <= cw + radius * padX`.

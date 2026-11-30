@@ -204,3 +204,17 @@ Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. A
 - **Versions.** `webgpu-rocks` and `webgpu-flora` 0.2.0 are on npm (December 1, 2026); both install from the registry into their examples, type-check and build.
 
 Not done yet from step 4: standalone authoring labs for rocks and flora (species selection, editable traits, preset import and export through a shared validator). Flora Studio and Rock Studio are still views of biome's lab.
+
+## Composition examples (masterplan step 5, December 1, 2026)
+
+Three examples compose the libraries the way an outside project would, each with its own manifest, installed from packed tarballs by `pnpm consumer:<example>` (the check now packs every library an example uses and runs its per-package checks for each):
+
+| Example | Libraries | What it shows | Checked in the browser (this Mac, Apple metal-3) |
+| --- | --- | --- | --- |
+| `grass-under-trees` | trees, grass | `trees.bakeShade` + `trees.sunAt` as grass's `world.sun` and the host ground's shade; one sun, rebaked when it moves a degree | Shade on vs `?shade=0` from above: the path and rough darken under and beyond the crowns |
+| `ferns-around-an-outcrop` | rocks, flora | `rockCoverGrid` and `haloGrid` in a flora site sampler; ground tinted by the halo | 2,423 plants: 0 on rock and 30% of ferns in the halo; `?cover=0` 38 on rock; `?halo=0` 2% in the halo |
+| `woodland-by-hand` | all four | One terrain, sun, camera and frame loop, built in the order a host follows: trees, rocks, flora (canopy, cover, halo, turf suppression), grass map, ground | 7 trees, 11 rocks, 4,476 plants, no console errors |
+
+The workspace README has a reading order (one library, two, all four, then a biome recipe); biome's README and each package README link to it. The grass-patch example's comment named its species rows wrongly (rows 2 and 4 are "Rough" and "Fescue in seed"); the new examples look rows up by name.
+
+**Grass frustum cull (0.1.1, not yet published).** The cull's spheres sat at half a plant's mean height with a radius of 1.25 times it, while a blade can reach about 2.4 times the mean (seeding rough) to 3.4 times (a mown sward's leaves past the cut). Seed stems leaning into the picture from plants just outside it were culled: the game's 15 single pixels along straight lines. The spheres are now round each root, as wide as `plantReach` (the product of the compute pass's height factors at their most), for both the coarse and the tight test. In the grass lab's Deep rough from the Standing view, culling keeps 13.3k plants where it kept 12.9k (40.7k unculled). Not yet re-measured in the game.

@@ -101,7 +101,7 @@ A bundler copies all of them into a build, though, because the photographs
 are named with a pattern (`` `../assets/bark/${id}.${map}.avif` ``). The
 smallest working host is [examples/one-tree](../../examples/one-tree), and
 `pnpm consumer:trees` checks it against the packed tarball. Inside the
-workspace, the package resolves to its TypeScript source.
+workspace, the package resolves to its TypeScript source. With other libraries: [examples/grass-under-trees](../../examples/grass-under-trees) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 ## Styles
 

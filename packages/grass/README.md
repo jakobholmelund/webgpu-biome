@@ -443,7 +443,7 @@ its exports name `three/webgpu` and `three/tsl` only, so any bundler takes
 it. Add `@types/three` for its types. Inside the workspace, the package
 still resolves to its TypeScript source. The smallest working host is
 [examples/grass-patch](../../examples/grass-patch), and `pnpm consumer:grass`
-checks it against the packed tarball.
+checks it against the packed tarball. With other libraries: [examples/grass-under-trees](../../examples/grass-under-trees) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 What stands over the grass and is not grass is the host's to tell it, as
 `createGrass({ ..., world })`: functions of a place, any of them left

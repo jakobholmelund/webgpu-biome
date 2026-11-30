@@ -10,6 +10,8 @@ import {
   frustumPlanesPad,
   hexTileWeights,
   inFrustumSphere,
+  plantReach,
+  PLANT_REACH_LUCK,
   isHorizonOccluded,
   resolveDistance,
 } from "../src/distance.ts";
@@ -128,4 +130,32 @@ test("hexTileWeights produces continuous unit-sum weights and bounded norm", () 
   // Dominant vertices v1=(0,0) and v3=(1,1) should match across the diagonal
   assert.ok(Math.abs(a.w[0] - b.w[0]) < 1e-3);
   assert.ok(Math.abs(a.w[2] - b.w[2]) < 1e-3);
+});
+
+test("plantReach bounds the tallest blade any plant of a species can grow, so leaning tips are never culled", async () => {
+  const { GRASSES, MORE_TURF } = await import("../src/species.ts");
+  // The compute pass's height factors at their most: plant luck and disorder 1.26, clump 1.25, seed stalk 1.2.
+  assert.ok(Math.abs(PLANT_REACH_LUCK - 1.26 * 1.25 * 1.2) < 1e-12);
+  for (const s of [...Object.values(GRASSES), ...Object.values(MORE_TURF ?? {})]) {
+    const mown = s.tip === "cut" || s.tip === "square";
+    const tallest = s.height * Math.max(1, s.patchTall ?? 1) * Math.max(1 + 0.5 * s.heightSpread, mown ? 1.8 : 0) * 1.26 * 1.25 * 1.2;
+    assert.ok(plantReach(s) >= tallest - 1e-12, `${s.name}: reach ${plantReach(s)} under its tallest ${tallest}`);
+    // The old cull allowed 1.25 of the mean height from half way up: it fell short for every species.
+    assert.ok(plantReach(s) > s.height * 1.25, `${s.name}`);
+  }
+  // A mown leaf grows past the cut: up to 1.8 of the cut height.
+  assert.ok(plantReach({ height: 0.01, heightSpread: 0.1, tip: "cut" }) >= 0.01 * 1.8 * PLANT_REACH_LUCK - 1e-12);
+});
+
+test("a plant just outside the picture whose seed stems lean into it is kept by a sphere of its reach round its root", () => {
+  // Camera at the origin looking down -z; a tall rough plant 0.3 m beyond the left edge of the frustum, 10 m out.
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 1000);
+  cam.updateMatrixWorld();
+  const m = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements;
+  const [padX, padY] = frustumPlanesPad(m);
+  const halfW = Math.tan(THREE.MathUtils.degToRad(27.5)) * (16 / 9) * 10;
+  const x = -halfW - 0.3;
+  const s = { height: 0.5, heightSpread: 0.5 };
+  assert.equal(inFrustumSphere(m, x, 0, -10, plantReach(s) + 0.06, padX, padY), true, "kept: its stems can reach into the picture");
+  assert.equal(inFrustumSphere(m, x - 3, 0, -10, plantReach(s) + 0.06, padX, padY), false, "a plant well outside is still culled");
 });

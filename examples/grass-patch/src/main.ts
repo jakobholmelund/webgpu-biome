@@ -24,9 +24,9 @@ for (let j = 0; j < N; j++) {
 }
 const terrain = { heights, nx: N, nz: N, x0: X0, z0: Z0, cell: CELL };
 
-// --- What grows where: rows of STARTER_SPECIES (2 fairway, 4 rough), and a bare path. ---
-const FAIRWAY = 2;
-const ROUGH = 4;
+// --- What grows where: rows of STARTER_SPECIES (2 "Rough", 4 "Fescue in seed"), and a bare path. ---
+const FAIRWAY = 2; // the short grass round the middle
+const ROUGH = 4; // the long grass beyond it
 const ids = new Uint8Array(N * N);
 for (let j = 0; j < N; j++) {
   for (let i = 0; i < N; i++) {
