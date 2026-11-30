@@ -282,6 +282,12 @@ here: it was set by eye.
   the other (`patchSite`): meadow-grass to the wet, drought to the crowns.
   It is the ground's shape only: not shade, not which way a slope faces,
   not where the sprinklers reach.
+- **Wild turf from a way off.** From about 8 m out, a species that is not
+  mown (its tip not cut or square, and not laid by the roller while the
+  field is mown) gets tussock clumps, drifts of dry thatch and hummock
+  relief, so a far meadow does not read as lawn. `look.wild` (0..1,
+  default 1) sets how strongly; a host whose ground already carries its
+  own drift of colour turns it down or off (0), since the two patterns stack.
 - **Mowing stripes** are off unless `look.mown` is set: then leaves are
   laid one way and back in passes (`mowStripes`). Nothing is painted: a
   stand of leaves that all face one way sends back light by how much of

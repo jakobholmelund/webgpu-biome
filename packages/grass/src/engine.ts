@@ -495,9 +495,11 @@ export interface Grass {
    * `groundShade`: the
    * ground's colour under a stand, as a share of the colour of the stand's
    * roots. `bare`: the
-   * ground's colour where nothing grows.
+   * ground's colour where nothing grows. `wild`: how strongly the wild meso-scale turf (tussock clumps, thatch
+   * drifts and hummock relief from about 8 m out, on species that are not mown) is laid over the ground, 0..1:
+   * 1 as drawn, 0 none, for a host whose ground already carries its own drift of colour.
    */
-  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes: number; shadow: number; occlusion: number; fold: number; relief: number; leafPixels: number; depth: number; mown: boolean; site: number; leafShadows: boolean; brightest: number; wet: number; blooms: boolean; amount: number; strains: number; drought: number; bare: THREE.Color };
+  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes: number; shadow: number; occlusion: number; fold: number; relief: number; leafPixels: number; depth: number; mown: boolean; site: number; leafShadows: boolean; brightest: number; wet: number; blooms: boolean; amount: number; strains: number; drought: number; wild: number; bare: THREE.Color };
   /** Read the species again after changing them (or give another list). */
   setSpecies(list: readonly Species[]): void;
   /**
@@ -938,6 +940,8 @@ export function createGrass(options: GrassOptions): Grass {
   const uStripes = uniform(1);
   /** 1 while the field is mown in stripes (`look.mown`), 0 while it is not: then no leaf is laid over. */
   const uMown = uniform(0);
+  /** `look.wild`: how strongly the wild meso-scale turf is laid over the ground, 0..1. */
+  const uWild = uniform(1).setName("grassWild");
   /** The eye's height over the ground it looks at (m), as near as the host has said. */
   const uEyeUp = uniform(1.5);
   /** The cells' ranks for thinning (placement.ts). */
@@ -1746,7 +1750,7 @@ export function createGrass(options: GrassOptions): Grass {
     // (Only where the species here is not mown (`mownRow`): a green or a fairway beside the rough has no
     // tussocks or thatch, and the rough keeps them.)
     const wildHere = float(1).sub(mownRow(k));
-    const mesoFade = smoothstep(float(8), float(22), eyeAway).mul(wildHere);
+    const mesoFade = smoothstep(float(8), float(22), eyeAway).mul(wildHere).mul(uWild);
     const mesoBaseCol = vec3(base.x, base.y, base.z);
     const wildMesoCol = onlyWhere(mesoFade.greaterThan(0.02), () => {
       const mCoarse = noise(xz.div(34.0).add(vec2(0.19, 0.43)));
@@ -3207,7 +3211,7 @@ export function createGrass(options: GrassOptions): Grass {
   };
   const bloomMeshes = makeBlooms();
   const stats = { plants: all.reduce((n, l) => n + l.total, 0), leaves: all.reduce((n, l) => n + l.leaves, 0), computed: 0, flowers: BLOOM_NEAR.count * BLOOM_NEAR.count + BLOOM_FAR.count * BLOOM_FAR.count, flowersDrawn: 0 };
-  const look = { clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, fold: 1, relief: 1, leafPixels: 1, depth: 0.5, mown: false, site: 0.5, leafShadows: true, brightest: 4, wet: 0, blooms: true, amount: 1, strains: 0.5, drought: 0, bare };
+  const look = { clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, fold: 1, relief: 1, leafPixels: 1, depth: 0.5, mown: false, site: 0.5, leafShadows: true, brightest: 4, wet: 0, blooms: true, amount: 1, strains: 0.5, drought: 0, wild: 1, bare };
   const fwd = new THREE.Vector3();
   const eye = new THREE.Vector3();
   const shadowAt = new THREE.Vector3();
@@ -3367,6 +3371,7 @@ export function createGrass(options: GrassOptions): Grass {
       uWet.value = Math.min(1, Math.max(0, look.wet));
       uStrains.value = Math.min(1, Math.max(0, look.strains));
       uDrought.value = Math.min(1, Math.max(0, look.drought));
+      uWild.value = Math.min(1, Math.max(0, Number.isFinite(look.wild) ? look.wild : 1));
       for (const m of bloomMeshes) m.visible = look.blooms && anyBlooms;
       uAmount.value = Math.min(1, Math.max(0.05, look.amount));
       uShade.value.set(look.shadow, look.occlusion);

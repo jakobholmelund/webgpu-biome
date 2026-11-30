@@ -79,4 +79,6 @@ test("the wild ground's meso-scale turf is left off where the species there is m
   assert.ok(line.includes(`* ${SPECIES_SLOTS} ) + 2 ) ].x`), `the fade reads the species' tip: ${line.trim()}`);
   assert.ok(line.includes(`* ${SPECIES_SLOTS} ) + 6 ) ].w`), `the fade reads the species' lay: ${line.trim()}`);
   assert.match(line, /1\.0 - max\( step\( 0\.5,/, "the fade is taken away where the species is mown");
+
+  assert.ok(line.includes("grassWild"), `the fade is scaled by look.wild: ${line.trim()}`);
 });
