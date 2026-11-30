@@ -85,13 +85,21 @@ check(lstatSync(join(installed, "package.json")).isFile() && !existsSync(join(in
 const installedManifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
 check(JSON.stringify(installedManifest.exports).includes("./lib/index.js"), "installed exports point at lib/");
 
+// The installed manifest may name its folder in the repository on purpose (`repository.directory`,
+// `homepage`): those are links for people, not paths the package resolves. Everything else is scanned.
+const contents = (p) => {
+  const text = readFileSync(p, "latin1");
+  if (p !== join(installed, "package.json")) return text;
+  const { repository: _repository, homepage: _homepage, ...rest } = JSON.parse(text);
+  return JSON.stringify(rest);
+};
 const grep = (dir, needle) => {
   const hits = [];
   const walk = (d) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (readFileSync(p, "latin1").includes(needle)) hits.push(p);
+      else if (contents(p).includes(needle)) hits.push(p);
     }
   };
   walk(dir);

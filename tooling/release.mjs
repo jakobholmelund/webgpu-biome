@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Release the libraries to npm: webgpu-grass, webgpu-trees, webgpu-rocks, webgpu-flora.
+//
+//   pnpm release            check everything and show what each package would publish (nothing is published)
+//   pnpm release --publish  the same checks, then publish every package whose version is not on npm yet
+//
+// Before publishing it requires:
+//   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
+//   - typecheck, tests, and builds passing for the whole workspace;
+//   - the packed-install check passing for each package (tooling/consumer-check.mjs);
+//   - for a package that ships pictures or scans, an ASSETS.md beside its package.json that says where
+//     they came from and under what terms they may be redistributed.
+// A version already on npm is skipped, never overwritten (npm does not allow reusing one).
+// You must be logged in to npm (`pnpm login`) for --publish.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PUBLISH = process.argv.includes("--publish");
+
+const PACKAGES = [
+  { name: "webgpu-grass", dir: "packages/grass", check: "grass", shipsAssets: false },
+  { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", shipsAssets: true },
+  { name: "webgpu-flora", dir: "packages/flora", check: "flora", shipsAssets: true },
+  { name: "webgpu-trees", dir: "packages/trees", check: "trees", shipsAssets: true },
+];
+
+const run = (cmd, args, opts = {}) => {
+  console.log(`\n$ ${cmd} ${args.join(" ")}${opts.cwd ? `   (in ${opts.cwd.replace(ROOT + "/", "")})` : ""}`);
+  const res = spawnSync(cmd, args, { stdio: "inherit", cwd: ROOT, ...opts });
+  if (res.status !== 0) fail(`${cmd} ${args.join(" ")} failed`);
+};
+const out = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8" }).trim();
+function fail(msg) {
+  console.error(`\nrelease: ${msg}`);
+  process.exit(1);
+}
+
+/** The version of `name` on npm, or null if it was never published. */
+function published(name, version) {
+  const res = spawnSync("pnpm", ["view", `${name}@${version}`, "version"], { cwd: ROOT, encoding: "utf8" });
+  return res.status === 0 && res.stdout.trim() === version;
+}
+
+// 1. What is being released is a pushed commit.
+const blockers = [];
+const dirty = out("git", ["status", "--porcelain"]);
+if (dirty) blockers.push(`the working tree has changes:\n${dirty}`);
+const branch = out("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+if (branch !== "main") blockers.push(`on branch ${branch}, not main`);
+spawnSync("git", ["fetch", "-q", "origin", "main"], { cwd: ROOT });
+const head = out("git", ["rev-parse", "HEAD"]);
+const remote = spawnSync("git", ["rev-parse", "origin/main"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
+if (head !== remote) blockers.push(`HEAD ${head.slice(0, 7)} is not origin/main ${remote.slice(0, 7) || "(none)"}`);
+
+// 2. Asset provenance for packages that ship pictures.
+for (const p of PACKAGES) {
+  if (p.shipsAssets && !existsSync(join(ROOT, p.dir, "ASSETS.md"))) {
+    blockers.push(`${p.name} ships assets but has no ${p.dir}/ASSETS.md saying where they came from and how they may be redistributed`);
+  }
+}
+
+if (PUBLISH && blockers.length > 0) fail(`not publishing:\n- ${blockers.join("\n- ")}`);
+
+// 3. The whole workspace checks, and each package installs from its tarball outside it.
+run("pnpm", ["run", "check"]);
+for (const p of PACKAGES) run("node", ["tooling/consumer-check.mjs", p.check]);
+
+// 4. Show (or publish) each package.
+const plan = [];
+for (const p of PACKAGES) {
+  const { version, private: isPrivate } = JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8"));
+  if (isPrivate) fail(`${p.name} is marked private`);
+  const already = published(p.name, version);
+  plan.push({ ...p, version, already });
+  const args = ["publish", "--no-git-checks", ...(PUBLISH && !already ? [] : ["--dry-run"])];
+  if (already) {
+    console.log(`\n${p.name}@${version} is already on npm: skipped. Raise its version to release it again.`);
+    continue;
+  }
+  run("pnpm", args, { cwd: join(ROOT, p.dir) });
+}
+
+console.log("\nrelease summary:");
+for (const p of plan) console.log(`  ${p.name}@${p.version}: ${p.already ? "already on npm" : PUBLISH ? "published" : "would publish"}`);
+if (!PUBLISH) {
+  if (blockers.length > 0) console.log(`\n--publish would refuse until these are resolved:\n- ${blockers.join("\n- ")}`);
+  else console.log("\nNothing was published. Run `pnpm release --publish` to publish.");
+}

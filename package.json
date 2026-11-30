@@ -24,6 +24,7 @@
     "consumer:grass": "node tooling/consumer-check.mjs grass",
     "consumer:rocks": "node tooling/consumer-check.mjs rocks",
     "consumer:flora": "node tooling/consumer-check.mjs flora",
-    "pack:local": "rm -rf packs && pnpm --filter webgpu-grass --filter webgpu-trees --filter webgpu-rocks --filter webgpu-flora --workspace-concurrency=1 exec pnpm pack --pack-destination ../../packs"
+    "pack:local": "rm -rf packs && pnpm --filter webgpu-grass --filter webgpu-trees --filter webgpu-rocks --filter webgpu-flora --workspace-concurrency=1 exec pnpm pack --out ../../packs/%s.tgz",
+    "release": "node tooling/release.mjs"
   }
 }

@@ -1,9 +1,24 @@
 {
   "name": "webgpu-grass",
-  "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Grass for three.js on WebGPU, written in TSL, with a lab to set it in.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/grass"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "tsl",
+    "grass",
+    "terrain",
+    "procedural"
+  ],
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,7 +33,8 @@
         "types": "./lib/index.d.ts",
         "import": "./lib/index.js"
       }
-    }
+    },
+    "access": "public"
   },
   "files": [
     "lib",

@@ -1,9 +1,25 @@
 {
   "name": "webgpu-flora",
-  "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Undergrowth for three.js on WebGPU, written in TSL: ferns, heather, forbs, fungi, deadwood, bracket fungi, and epiphytes, with seasons and deterministic scatter.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/flora"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/flora#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "tsl",
+    "plants",
+    "ferns",
+    "ground-cover",
+    "scatter"
+  ],
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,7 +34,8 @@
         "types": "./lib/index.d.ts",
         "import": "./lib/index.js"
       }
-    }
+    },
+    "access": "public"
   },
   "files": [
     "lib",

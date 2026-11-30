@@ -1,9 +1,24 @@
 {
   "name": "webgpu-rocks",
-  "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Rocks for three.js on WebGPU, written in TSL: lithologies, boulders, cliffs, talus, and cobble beds, with scatter, footprints, and habitat halos.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/rocks"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/rocks#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "tsl",
+    "rocks",
+    "boulders",
+    "scatter"
+  ],
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,7 +33,8 @@
         "types": "./lib/index.d.ts",
         "import": "./lib/index.js"
       }
-    }
+    },
+    "access": "public"
   },
   "files": [
     "lib",

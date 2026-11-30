@@ -35,6 +35,9 @@ pnpm install --frozen-lockfile
 | `pnpm consumer:grass` | The same for `webgpu-grass` and [examples/grass-patch](./examples/grass-patch) |
 | `pnpm consumer:rocks` | The same for `webgpu-rocks` and [examples/rock-on-slope](./examples/rock-on-slope), including its 12 scan pictures |
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
+| `pnpm pack:local` | Builds and packs grass, trees, rocks, and flora into `packs/webgpu-<name>.tgz` (no version in the name), for a project on this machine to install with `file:` |
+| `pnpm release` | Checks everything (workspace, packed installs, a clean tree level with `origin/main`) and shows what each library would publish to npm. Publishes nothing |
+| `pnpm release --publish` | The same checks, then publishes each library whose version is not on npm yet. See [Releasing](#releasing) |
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
 | `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
 | `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
@@ -44,6 +47,17 @@ pnpm install --frozen-lockfile
 Each lab has a fixed port with `--strictPort`, so the three dev servers can run side by side. The biome, flora, and rocks views are pages of the same biome dev server; start one of those commands and open the other URLs in the same server.
 
 Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
+
+## Releasing
+
+The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flora`) are versioned separately and published to npm. `webgpu-biome` stays private for now.
+
+1. Raise the version in each package that changed (a published version cannot be reused).
+2. Commit and push to `main`.
+3. `pnpm release` and read its summary. It lists anything that would stop a publish.
+4. `pnpm login`, then `pnpm release --publish`.
+
+A package that ships pictures or scans (trees, rocks, flora) is published only once it has an `ASSETS.md` beside its `package.json`, saying where the files came from and under what terms they may be redistributed.
 
 ## MCP studios
 
