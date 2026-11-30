@@ -171,7 +171,7 @@ test("sandbox natural wind cross-pollination evolves F2+ wild cultivars across s
   // Deterministic JSON snapshot export -> reset -> import restores exact state and DNA lineage.
   const snap = sb.exportSnapshot("woodlandMeadow");
   const jsonCopy = JSON.parse(JSON.stringify(snap));
-  assert.equal(snap.version, 1);
+  assert.equal(snap.version, 2);
   assert.ok(snap.trees.some((t) => t.generation >= 2 && t.dna.startsWith("DNA1-")));
   const expectedTrees = sb.solved.treeCount;
   const expectedFlora = sb.solved.floraCount;

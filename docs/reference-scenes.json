@@ -26,8 +26,8 @@
         "3": 16921,
         "4": 687,
         "5": 6146,
-        "6": 2708,
-        "255": 9146
+        "6": 2713,
+        "255": 9141
       },
       "digests": {
         "grid.concavity": "Float32Array[14641] f8468d652b64f997",
@@ -43,22 +43,25 @@
         "solved.canopy.mycorrhiza": "Float32Array[3721] 46ef42036afcf840",
         "solved.canopy.shelter": "Float32Array[3721] 91ef841acf3efe94",
         "solved.canopy.sky": "Float32Array[3721] 9422bcec14070eea",
-        "solved.flora": "Float32Array[108408] 81bd028675e35317",
-        "solved.grassMap.ids": "Uint8Array[57600] 3be70fe21894078e",
+        "solved.flora": "Float32Array[108408] b9e9abf42978368a",
+        "solved.grassMap.ids": "Uint8Array[57600] 5658cdf3f969b09a",
+        "solved.groundFloraSuppressesTurf": "Uint8Array[13500] dcdae7337e3a65cf",
+        "solved.rockCover.grid": "Uint8Array[14400] 0ef671d97f6f5676",
         "solved.rocks": "Float32Array[568] b8299f75edd5d8d1",
         "solved.soil.fertility": "Float32Array[14641] 06c8c50800ef215b",
         "solved.soil.soilPh": "Float32Array[14641] 385cc02c5bb2ccf6",
+        "solved.treeCollars": "Uint8Array[241] fdf5b1efffdd1c7f",
         "solved.treeLeans": "Float32Array[482] 0e2d19a0235da5a7",
         "solved.treeTints": "Float32Array[723] 25336b7edcb945cf",
         "solved.trees": "Float32Array[2410] ec95424e4b163399"
       },
       "snapshotRoundTrip": {
         "importOk": true,
-        "turfCellsChanged": 6122,
+        "turfCellsChanged": 0,
         "turfCells": 57600
       },
       "timingMs": {
-        "solve": 310
+        "solve": 305
       }
     },
     "palmLagoon": {
@@ -79,12 +82,12 @@
       },
       "meanShelter": 0.20957,
       "turfHistogram": {
-        "0": 9657,
-        "1": 4030,
-        "2": 4579,
-        "3": 3690,
+        "0": 9650,
+        "1": 4055,
+        "2": 4574,
+        "3": 3696,
         "4": 1,
-        "255": 35643
+        "255": 35624
       },
       "digests": {
         "grid.concavity": "Float32Array[14641] c48032b415cd640f",
@@ -100,22 +103,25 @@
         "solved.canopy.mycorrhiza": "Float32Array[3721] 04f89814e3f8d783",
         "solved.canopy.shelter": "Float32Array[3721] 74922fea66f08f38",
         "solved.canopy.sky": "Float32Array[3721] 7c874145ea6a6f00",
-        "solved.flora": "Float32Array[16568] 571e163b710109f6",
-        "solved.grassMap.ids": "Uint8Array[57600] a6d3b19377a1d9d0",
+        "solved.flora": "Float32Array[16568] ffedca9c3543abb7",
+        "solved.grassMap.ids": "Uint8Array[57600] 5e17bb0c190443c2",
+        "solved.groundFloraSuppressesTurf": "Uint8Array[2064] 1d830c8af4ff60b1",
+        "solved.rockCover.grid": "Uint8Array[14400] 365fda28a4e29204",
         "solved.rocks": "Float32Array[608] ed05977ed195cf45",
         "solved.soil.fertility": "Float32Array[14641] 83f2be2450948260",
         "solved.soil.soilPh": "Float32Array[14641] fefd3dbde0062aa0",
+        "solved.treeCollars": "Uint8Array[113] 854e2412dcabc07e",
         "solved.treeLeans": "Float32Array[226] 48def7649b5894a5",
         "solved.treeTints": "Float32Array[339] d63be1024fa7a4f0",
         "solved.trees": "Float32Array[1130] ced5b03b47dcf8fd"
       },
       "snapshotRoundTrip": {
         "importOk": true,
-        "turfCellsChanged": 9472,
+        "turfCellsChanged": 0,
         "turfCells": 57600
       },
       "timingMs": {
-        "solve": 139
+        "solve": 137
       }
     }
   }

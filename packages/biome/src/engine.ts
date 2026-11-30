@@ -19,7 +19,7 @@ import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "webgpu-
 import { type BiomeSandbox, type SandboxActionResult, createBiomeSandbox } from "./sandbox.ts";
 import { type BiomeShadows, createBiomeShadows } from "./shadows.ts";
 import { type BiomeSky, createBiomeSky } from "./sky.ts";
-import { type BiomeSubstrate, type SubstrateGrid, applyRootHeaveMounds, createSubstrate, makePresetTerrain } from "./substrate.ts";
+import { type BiomeSubstrate, type SubstrateGrid, createSubstrate, makePresetTerrain } from "./substrate.ts";
 import { type BiomeWater, createBiomeWater } from "./water.ts";
 
 export interface BiomeOptions {
@@ -138,17 +138,8 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       foliageRetention: phenology.foliageRetention,
       windHeading: climate.windHeading,
       seed: options.seed ?? DEFAULT_SOLVE_SETTINGS.seed,
+      rootHeave: true,
     });
-  if (!options.preSolved) {
-    applyRootHeaveMounds(
-      baseGrid,
-      solved.trees,
-      solved.treeCount,
-      solved.flora,
-      solved.groundFloraCount,
-      recipe.rules.waterLevel,
-    );
-  }
   let currentSolved: SolvedBiome = solved;
   const grid: SubstrateGrid = {
     ...baseGrid,

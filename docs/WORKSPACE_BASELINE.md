@@ -103,7 +103,28 @@ These were captured in the biome lab at the default 320 m plot, in a 1280×960 c
 | Turf cells | 57,600 | 57,600 |
 | Turf cells changed by export → JSON → import | **6,122** | **9,472** |
 
-The round-trip figures reproduce review finding 2 exactly, and Palm Lagoon's 113 trees match finding 4's "112 survivors" after felling one. These defects are recorded as they are, not fixed. Phase 3 should change these numbers on purpose and update the JSON with an explanation.
+The round-trip figures reproduce review finding 2 exactly, and Palm Lagoon's 113 trees match finding 4's "112 survivors" after felling one. At this baseline, these defects were recorded as they were, not fixed.
+
+#### Changed on purpose: one world state (phase 3, November 30, 2026)
+
+The initial solve and the sandbox now share one implementation of each derived layer: turf classification (`src/turf.ts`), turf suppression (`webgpu-flora` `stampTurfSuppression`), tree-hosted epiphytes (`src/epiphytes.ts`), rock cover (the rocks package's own grid), and the shrub collar field. Each tree's lean and collar is stored on its sandbox record. Snapshots are now version 2, and version 1 snapshots still open. `docs/reference-scenes.json` was re-recorded with these results:
+
+| | Woodland Meadow | Palm Lagoon |
+| --- | --- | --- |
+| Turf cells changed by export → JSON → import | 6,122 → **0** | 9,472 → **0** |
+| Survivors whose lean changes when the first tree is felled | — | 112 → **0** |
+| Initial turf cells that differ from the baseline | 5 of 57,600 | 61 of 57,600 |
+| Epiphyte rows that moved | 44 values, heights only, up by at most 0.115 m | 7 values, heights only, up by at most 0.088 m |
+| Trees, rocks, terrain, canopy, soil, ground flora, counts, mean shelter | unchanged | unchanged |
+
+The initial turf and the epiphyte heights changed for two reasons:
+
+- **Turf.** Root heave raises the ground round trunk feet. It used to run after the solve, so the initial turf was classified on unheaved terrain while the sandbox and the renderer used heaved terrain. `solveBiomeStrata({ rootHeave: true })` now raises it before classifying turf.
+- **Epiphytes.** They are now placed after root heave too, so they sit on the trunks as drawn, where before they hung below them.
+
+Three per-row arrays are new in the solved biome and its digests: `treeCollars`, `rockCover`, and `groundFloraSuppressesTurf`. `test/world-state.test.ts` checks the round trip by comparing the full typed arrays: turf, trees, leans, flora, canopy, and soil.
+
+Manually planted flora now keeps turf off the ground with the scatterer's disc (centres within 0.82 of its radius). The old sandbox rule used a larger disc (radius plus 0.6 m), so a manual planting now clears a little less turf.
 
 ## Differences from the review and checks the environment prevented
 

@@ -5,7 +5,7 @@
 import { ALL_SPECIES } from "webgpu-trees";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, evalPhenology } from "./climate.ts";
 import { type EcotoneRules, type SolvedBiome, solveBiomeStrata } from "./ecotone.ts";
-import { type SubstrateGrid, type TerrainShape, applyRootHeaveMounds, makePresetTerrain } from "./substrate.ts";
+import { type SubstrateGrid, type TerrainShape, makePresetTerrain } from "./substrate.ts";
 import { type WaterConfig } from "./water.ts";
 
 export type BiomeRecipeId =
@@ -71,8 +71,8 @@ export function solveRecipeBiome(
     foliageRetention: phenology.foliageRetention,
     windHeading: spec.climate.windHeading,
     seed,
+    rootHeave: true,
   });
-  applyRootHeaveMounds(grid, solved.trees, solved.treeCount, solved.flora, solved.groundFloraCount, (opts?.rules ?? spec.rules).waterLevel);
   return { grid, solved, phenology, side, day, seed };
 }
 

@@ -2,7 +2,8 @@
 //
 // Solves Woodland Meadow and Palm Lagoon on the CPU with the review's settings (seed 1337, 120 m plot),
 // then prints counts, SHA-256 digests of every typed array the solve produces, and the turf cells that
-// change across a sandbox export -> JSON -> import round trip (PROJECT_REVIEW.md finding 2).
+// change across a sandbox export -> JSON -> import round trip (PROJECT_REVIEW.md finding 2; 0 since the
+// shared turf classification in src/turf.ts).
 // A later change that alters any of these is either a deliberate behavior change or a regression.
 //
 //   pnpm reference:scenes                    # print JSON to stdout

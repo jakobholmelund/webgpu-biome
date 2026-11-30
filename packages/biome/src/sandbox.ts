@@ -18,9 +18,10 @@ import {
   speciesToGenome,
 } from "webgpu-trees";
 import { type MycorrhizaBoost, bakeCanopyCpu, sampleCanopyCpu } from "./canopy.ts";
-import { BARE_GROUND, type EcotoneRules, type SolvedBiome, computeTreeEdaphicTints, nicheScore } from "./ecotone.ts";
+import { type EcotoneRules, type SolvedBiome, computeTreeEdaphicTints } from "./ecotone.ts";
 import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
-import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
+import { buildTurfSuppression, classifyTurf, createShrubHaloField } from "./turf.ts";
+import { placeEpiphytes } from "./epiphytes.ts";
 import { type SubstrateGrid, deriveLitterSoil, sampleSubstrateCpu } from "./substrate.ts";
 
 export type PlantStage = "sapling" | "young" | "mid" | "mature";
@@ -40,6 +41,11 @@ export interface SandboxTreeRecord {
   coppiced: boolean;
   dna: string;
   generation: number;
+  /** World-space lean (`sin` of the angle) along x and z. It stays with this tree through edits and snapshots. */
+  leanX: number;
+  leanZ: number;
+  /** A shrub-mantle stem or sapling: the ground round it gets a collar that shade-tolerant turf favours. */
+  collar: boolean;
 }
 
 export interface MycorrhizaPatch {
@@ -133,8 +139,13 @@ export interface SandboxTreeInspection {
   site: { shelter: number; moisture: number; soilPh: number; exposure: number };
 }
 
+/**
+ * Version 2 adds `leanX`, `leanZ`, and `collar` to each tree. A version 1 snapshot still opens: each of
+ * its trees that stands where a tree of the initial solve stands takes that tree's lean and collar, and
+ * any other tree stands upright without a collar.
+ */
 export interface BiomeSandboxSnapshot {
-  version: 1;
+  version: 1 | 2;
   recipeId?: string;
   year: number;
   actionSeq: number;
@@ -204,46 +215,19 @@ function hash01(index: number, seed: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-function buildRockCoverGrid(
-  baseSubstrate: SubstrateGrid,
-  rocks: Float32Array,
-  rockCount: number,
-  cell = 1,
-): { grid: Uint8Array; nx: number; nz: number; cell: number } {
-  const nx = Math.max(4, Math.ceil(baseSubstrate.width / cell));
-  const nz = Math.max(4, Math.ceil(baseSubstrate.depth / cell));
-  const grid = new Uint8Array(nx * nz);
-  for (let i = 0; i < rockCount; i++) {
-    const o = i * ROCK_STRIDE;
-    const rx = rocks[o];
-    const rz = rocks[o + 2];
-    const sp = ALL_ROCK_SPECIES[Math.round(rocks[o + 3])];
-    if (!sp || sp.archetype === "cobble") continue;
-    const rad = Math.max(0.5, rocks[o + 5]);
-    const xMin = Math.max(0, Math.floor((rx - rad - baseSubstrate.x0) / cell));
-    const xMax = Math.min(nx - 1, Math.ceil((rx + rad - baseSubstrate.x0) / cell));
-    const zMin = Math.max(0, Math.floor((rz - rad - baseSubstrate.z0) / cell));
-    const zMax = Math.min(nz - 1, Math.ceil((rz + rad - baseSubstrate.z0) / cell));
-    for (let j = zMin; j <= zMax; j++) {
-      const gz = baseSubstrate.z0 + (j + 0.5) * cell;
-      for (let ii = xMin; ii <= xMax; ii++) {
-        const gx = baseSubstrate.x0 + (ii + 0.5) * cell;
-        if (Math.hypot(gx - rx, gz - rz) <= rad * 0.92) {
-          grid[j * nx + ii] = 1;
-        }
-      }
-    }
-  }
-  return { grid, nx, nz, cell };
-}
-
 function floraIndexMap(): Map<string, number> {
   const map = new Map<string, number>();
   for (let i = 0; i < ALL_FLORA_SPECIES.length; i++) map.set(ALL_FLORA_SPECIES[i].id, i);
   return map;
 }
 
-function parseTreeRecords(trees: Float32Array, speciesList: readonly TreeSpecies[], speciesDnaCache?: string[]): SandboxTreeRecord[] {
+function parseTreeRecords(
+  trees: Float32Array,
+  speciesList: readonly TreeSpecies[],
+  speciesDnaCache?: string[],
+  leans?: Float32Array,
+  collars?: Uint8Array,
+): SandboxTreeRecord[] {
   const count = Math.floor(trees.length / TREE_STRIDE);
   const out: SandboxTreeRecord[] = [];
   for (let i = 0; i < count; i++) {
@@ -273,6 +257,9 @@ function parseTreeRecords(trees: Float32Array, speciesList: readonly TreeSpecies
       coppiced: false,
       dna,
       generation: 1,
+      leanX: leans?.[i * 2] ?? 0,
+      leanZ: leans?.[i * 2 + 1] ?? 0,
+      collar: collars?.[i] === 1,
     });
   }
   return out;
@@ -310,7 +297,22 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
   let onChange = opts.onChange;
 
   const floraIdxById = floraIndexMap();
-  const rockMask = buildRockCoverGrid(baseSubstrate, initialSolved.rocks, initialSolved.rockCount, 1);
+  // The solve's own rock cover (webgpu-rocks); rocks never change in the sandbox.
+  const rockCover = initialSolved.rockCover;
+  const rockCovered = (x: number, z: number): boolean => {
+    if (!rockCover) return false;
+    const ri = Math.min(rockCover.nx - 1, Math.max(0, Math.floor((x - baseSubstrate.x0) / rockCover.cell)));
+    const rj = Math.min(rockCover.nz - 1, Math.max(0, Math.floor((z - baseSubstrate.z0) / rockCover.cell)));
+    return rockCover.grid[rj * rockCover.nx + ri] === 1;
+  };
+  // Shrub-mantle guilds give the ground round their stems a collar, as in the initial solve.
+  const mantleSpecies = new Set(rules.overstory.filter((g) => g.role === "mantle").map((g) => g.speciesName));
+  // Where a version 1 snapshot (no per-tree lean or collar) stands a tree of the initial solve.
+  const initialTreeAt = new Map<string, number>();
+  for (let t = 0; t < initialSolved.treeCount; t++) {
+    const o = t * TREE_STRIDE;
+    initialTreeAt.set(`${initialSolved.trees[o]},${initialSolved.trees[o + 2]},${initialSolved.trees[o + 9]}`, t);
+  }
 
   const initialGroundFlora = initialSolved.flora.slice(0, initialSolved.groundFloraCount * FLORA_STRIDE);
   const suppressMap = new Map<number, boolean>();
@@ -324,7 +326,7 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
   const baseSpeciesCount = (opts.treeSpecies ?? ALL_SPECIES).length;
   let speciesList: TreeSpecies[] = (opts.treeSpecies ?? ALL_SPECIES).map((s) => cloneSpecies(s));
   const baseDnaCache: string[] = [];
-  let trees: SandboxTreeRecord[] = parseTreeRecords(initialSolved.trees, speciesList, baseDnaCache);
+  let trees: SandboxTreeRecord[] = parseTreeRecords(initialSolved.trees, speciesList, baseDnaCache, initialSolved.treeLeans, initialSolved.treeCollars);
   let manualFlora: ManualFloraEntry[] = [];
   let mycoPatches: MycorrhizaPatch[] = [];
   let solved: SolvedBiome = initialSolved;
@@ -479,10 +481,8 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
 
     // Ground flora: keep ecologically compatible baseline ground flora + active manual/recruited flora.
     const keptGround: number[] = [];
+    const keptSuppresses: number[] = [];
     const baseCount = Math.floor(initialGroundFlora.length / FLORA_STRIDE);
-    const supNx = Math.max(4, Math.ceil(baseSubstrate.width));
-    const supNz = Math.max(4, Math.ceil(baseSubstrate.depth));
-    const supGrid = new Uint8Array(supNx * supNz);
 
     for (let i = 0; i < baseCount; i++) {
       const o = i * FLORA_STRIDE;
@@ -494,204 +494,67 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
         const can = sampleCanopyCpu(canopy, fx, fz);
         // Sun-loving dwarf shrubs (`heather`, `cistusScrub`) thin out under newly closed deep canopy.
         if ((sp.id === "heather" || sp.id === "cistusScrub") && can.shelter > 0.72) continue;
-        if (suppressMap.get(spIdx)) {
-          const si = Math.min(supNx - 1, Math.max(0, Math.floor(fx - baseSubstrate.x0)));
-          const sj = Math.min(supNz - 1, Math.max(0, Math.floor(fz - baseSubstrate.z0)));
-          supGrid[sj * supNx + si] = 1;
-        }
       }
       for (let c = 0; c < FLORA_STRIDE; c++) keptGround.push(initialGroundFlora[o + c]);
+      keptSuppresses.push(initialSolved.groundFloraSuppressesTurf[i] ?? 0);
     }
 
     for (const mf of manualFlora) {
       keptGround.push(mf.x, mf.y, mf.z, mf.speciesIndex, mf.height, mf.radius, mf.yaw, mf.seed);
-      if (mf.suppressesTurf) {
-        const span = Math.ceil(Math.max(1, mf.radius));
-        const siCenter = Math.floor(mf.x - baseSubstrate.x0);
-        const sjCenter = Math.floor(mf.z - baseSubstrate.z0);
-        for (let dj = -span; dj <= span; dj++) {
-          for (let di = -span; di <= span; di++) {
-            const si = siCenter + di;
-            const sj = sjCenter + dj;
-            if (si >= 0 && si < supNx && sj >= 0 && sj < supNz && Math.hypot(di, dj) <= mf.radius + 0.6) {
-              supGrid[sj * supNx + si] = 1;
-            }
-          }
-        }
-      }
+      keptSuppresses.push(mf.suppressesTurf ? 1 : 0);
     }
 
     const groundFloraCount = Math.floor(keptGround.length / FLORA_STRIDE);
 
-    // Recompute tree-hosted epiphytes for current stand.
-    const epiRaw: number[] = [];
-    if (rules.epiphytes && rules.epiphytes.length > 0 && treeCount > 0) {
-      const maxEpiCap = rules.maxEpiphytes ?? 2400;
-      const perGuild: { data: [number, number, number, number, number, number, number, number]; prio: number; hk: number }[][] =
-        rules.epiphytes.map(() => []);
-
-      for (let gIdx = 0; gIdx < rules.epiphytes.length; gIdx++) {
-        const eg = rules.epiphytes[gIdx];
-        const spIdx = floraIdxById.get(eg.speciesId);
-        if (spIdx === undefined) continue;
-        const sp = ALL_FLORA_SPECIES[spIdx];
-        const hosts = new Set(eg.hostSpecies);
-        const sr = eg.scaleRange ?? [0.8, 1.25];
-        const guildCands = perGuild[gIdx];
-
-        for (let t = 0; t < treeCount; t++) {
-          const rec = trees[t];
-          const treeSp = speciesList[rec.speciesIndex];
-          if (!treeSp || !hosts.has(treeSp.name)) continue;
-          if (rec.height < 5.0 || rec.trunkRadius < 0.12) continue;
-
-          const sub = sampleSubstrateCpu(effectiveSubstrate, rec.x, rec.z);
-          const can = sampleCanopyCpu(canopy, rec.x, rec.z);
-          if (eg.minShelter !== undefined && can.shelter < eg.minShelter) continue;
-          if (eg.minMoisture !== undefined && sub.moisture < eg.minMoisture) continue;
-
-          const hKey = Math.imul(Math.round(rec.x * 3 + rec.z * 7), 97) + gIdx * 1013 + rec.seed;
-          if (hash01(hKey, seed + 701) > eg.chance) continue;
-
-          const copies =
-            eg.attachment === "bough-curtain"
-              ? 2 + Math.floor(hash01(hKey, seed + 709) * 3)
-              : eg.attachment === "trunk-vine"
-                ? 1 + Math.floor(hash01(hKey, seed + 709) * 2)
-                : 1;
-
-          for (let k = 0; k < copies; k++) {
-            const hk = hKey + k * 37;
-            const az = hash01(hk, seed + 719) * Math.PI * 2;
-            const dx = Math.cos(az);
-            const dz = Math.sin(az);
-            const yaw = Math.atan2(-dx, dz);
-            const scale = sr[0] + hash01(hk, seed + 727) * (sr[1] - sr[0]);
-            const eSeed = Math.floor(hash01(hk, seed + 733) * 1_000_000);
-
-            let px = rec.x;
-            let py = rec.y;
-            let pz = rec.z;
-            if (eg.attachment === "trunk-shelf") {
-              const rOff = rec.trunkRadius * 0.9;
-              px = rec.x + dx * rOff;
-              pz = rec.z + dz * rOff;
-              py = rec.y + 0.45 + hash01(hk, seed + 739) * Math.min(2.0, Math.max(0.6, rec.crownBase - 0.5));
-            } else if (eg.attachment === "trunk-vine") {
-              const rOff = rec.trunkRadius * 1.02;
-              px = rec.x + dx * rOff;
-              pz = rec.z + dz * rOff;
-              py = rec.y + 0.85 + hash01(hk, seed + 739) * 0.45;
-            } else {
-              const rOff = rec.crownRadius * (0.28 + 0.34 * hash01(hk, seed + 743));
-              px = rec.x + dx * rOff;
-              pz = rec.z + dz * rOff;
-              py = rec.y + rec.crownBase + 0.15 + hash01(hk, seed + 739) * Math.max(0.4, (rec.height - rec.crownBase) * 0.28);
-            }
-            guildCands.push({
-              data: [px, py, pz, spIdx, sp.height * scale, sp.radius * scale, yaw, eSeed],
-              prio: hash01(hk, seed + 751),
-              hk,
-            });
-          }
-        }
-        guildCands.sort((a, b) => (a.prio !== b.prio ? a.prio - b.prio : a.hk - b.hk));
-      }
-
-      const counts = perGuild.map((g) => g.length);
-      const totalCands = counts.reduce((acc, v) => acc + v, 0);
-      if (totalCands <= maxEpiCap) {
-        for (const cands of perGuild) for (const c of cands) epiRaw.push(...c.data);
-      } else {
-        const shareScale = maxEpiCap / Math.max(1, totalCands);
-        for (const cands of perGuild) {
-          const lim = Math.min(cands.length, Math.max(1, Math.floor(cands.length * shareScale)));
-          for (let k = 0; k < lim && epiRaw.length / FLORA_STRIDE < maxEpiCap; k++) {
-            epiRaw.push(...cands[k].data);
-          }
-        }
-      }
+    // Each tree's lean and collar travel with its record, whatever was felled or reordered.
+    const nextLeans = new Float32Array(treeCount * 2);
+    const treeCollars = new Uint8Array(treeCount);
+    for (let t = 0; t < treeCount; t++) {
+      nextLeans[t * 2] = trees[t].leanX;
+      nextLeans[t * 2 + 1] = trees[t].leanZ;
+      treeCollars[t] = trees[t].collar ? 1 : 0;
     }
 
+    // Tree-hosted epiphytes, placed as the initial solve places them (epiphytes.ts).
+    const epiRaw = placeEpiphytes({
+      rules,
+      trees: packedTrees,
+      treeCount,
+      treeLeans: nextLeans,
+      treeSpecies: speciesList,
+      substrate: effectiveSubstrate,
+      canopy,
+      seed,
+    });
     const epiphyteCount = Math.floor(epiRaw.length / FLORA_STRIDE);
     const flora = new Float32Array(keptGround.length + epiRaw.length);
     flora.set(keptGround, 0);
     flora.set(epiRaw, keptGround.length);
     const floraCount = groundFloraCount + epiphyteCount;
 
-    // Re-solve continuous turf grid under updated canopy/soil/nurse-log state.
-    const mnx = initialSolved.grassMap.nx;
-    const mnz = initialSolved.grassMap.nz;
-    const ids = new Uint8Array(mnx * mnz);
-    for (let j = 0; j < mnz; j++) {
-      const z = effectiveSubstrate.z0 + (j + 0.5) * mapCell;
-      for (let i = 0; i < mnx; i++) {
-        const x = effectiveSubstrate.x0 + (i + 0.5) * mapCell;
-        const idx = j * mnx + i;
+    // Re-solve the turf with the initial solve's own classification (turf.ts) under the current stand.
+    const groundFloraSuppressesTurf = Uint8Array.from(keptSuppresses);
+    const shrubHalo = createShrubHaloField(baseSubstrate);
+    for (const rec of trees) if (rec.collar) shrubHalo.stamp(Math.fround(rec.x), Math.fround(rec.z), Math.fround(rec.crownRadius));
+    const layout = {
+      nx: initialSolved.grassMap.nx,
+      nz: initialSolved.grassMap.nz,
+      x0: initialSolved.grassMap.x0,
+      z0: initialSolved.grassMap.z0,
+      cell: mapCell,
+    };
+    const ids = classifyTurf({
+      substrate: effectiveSubstrate,
+      rules,
+      canopy,
+      layout,
+      rockCover,
+      flora,
+      groundFloraCount,
+      suppression: buildTurfSuppression(baseSubstrate, flora, groundFloraCount, groundFloraSuppressesTurf),
+      shrubHalo,
+    });
 
-        const pathState = rules.pathFn ? rules.pathFn(x, z) : null;
-        if (pathState === "bare") {
-          ids[idx] = BARE_GROUND;
-          continue;
-        }
-        if (pathState === "mown" && rules.mownRow !== undefined) {
-          ids[idx] = rules.mownRow;
-          continue;
-        }
-
-        const ri = Math.min(rockMask.nx - 1, Math.max(0, Math.floor((x - effectiveSubstrate.x0) / rockMask.cell)));
-        const rj = Math.min(rockMask.nz - 1, Math.max(0, Math.floor((z - effectiveSubstrate.z0) / rockMask.cell)));
-        if (rockMask.grid[rj * rockMask.nx + ri] === 1) {
-          ids[idx] = BARE_GROUND;
-          continue;
-        }
-
-        const si = Math.min(supNx - 1, Math.max(0, Math.floor(x - effectiveSubstrate.x0)));
-        const sj = Math.min(supNz - 1, Math.max(0, Math.floor(z - effectiveSubstrate.z0)));
-        if (supGrid[sj * supNx + si] === 1) {
-          ids[idx] = BARE_GROUND;
-          continue;
-        }
-
-        const sub = sampleSubstrateCpu(effectiveSubstrate, x, z);
-        if (rules.waterLevel !== undefined && sub.height < rules.waterLevel - 0.04) {
-          ids[idx] = BARE_GROUND;
-          continue;
-        }
-        const can = sampleCanopyCpu(canopy, x, z);
-        if (sub.slopeDeg > rules.rockSlopeDeg || can.shelter > rules.maxCanopyShelterForGrass || can.litter > rules.maxLitterForGrass) {
-          ids[idx] = BARE_GROUND;
-          continue;
-        }
-
-        const light = 1 - can.shelter;
-        const warp = 0.06 * Math.sin(x / 13 + z / 17) + 0.04 * Math.cos(x / 6.3 - z / 7.1);
-        let bestScore = 0.025;
-        let bestRow = BARE_GROUND;
-        for (const tg of rules.turf) {
-          const sc =
-            tg.weight *
-            nicheScore(tg.niche, {
-              light,
-              moisture: Math.min(1, Math.max(0, sub.moisture + warp * 0.5)),
-              soilPh: Math.min(1, Math.max(0, sub.soilPh - warp * 0.3)),
-              fertility: sub.fertility,
-              elevation: sub.height,
-              slopeDeg: sub.slopeDeg,
-              exposure: sub.exposure,
-            });
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestRow = tg.row;
-          }
-        }
-        ids[idx] = bestRow;
-      }
-    }
-
-    const nextLeans = new Float32Array(treeCount * 2);
-    const carryLeans = Math.min(treeCount, Math.floor(initialSolved.treeLeans.length / 2));
-    if (carryLeans > 0) nextLeans.set(initialSolved.treeLeans.subarray(0, carryLeans * 2), 0);
     const nextTints = computeTreeEdaphicTints(packedTrees, treeCount, effectiveSubstrate);
 
     solved = {
@@ -708,14 +571,10 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
       groundFloraCount,
       epiphyteCount,
       floraCount,
-      grassMap: {
-        ids,
-        nx: mnx,
-        nz: mnz,
-        x0: initialSolved.grassMap.x0,
-        z0: initialSolved.grassMap.z0,
-        cell: mapCell,
-      },
+      grassMap: { ids, ...layout },
+      treeCollars,
+      rockCover,
+      groundFloraSuppressesTurf,
     };
     void changedTrees;
     void changedFlora;
@@ -870,6 +729,9 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
         coppiced: false,
         dna: treeDna,
         generation: treeGen,
+        leanX: 0,
+        leanZ: 0,
+        collar: stage === "sapling" || mantleSpecies.has(sp.name),
       });
 
       recompute(true, true);
@@ -1066,9 +928,7 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
         if (rules.waterLevel !== undefined && sub.height < rules.waterLevel + 0.1) continue;
         if (sub.slopeDeg > rules.rockSlopeDeg) continue;
 
-        const ri = Math.min(rockMask.nx - 1, Math.max(0, Math.floor((px - baseSubstrate.x0) / rockMask.cell)));
-        const rj = Math.min(rockMask.nz - 1, Math.max(0, Math.floor((pz - baseSubstrate.z0) / rockMask.cell)));
-        if (rockMask.grid[rj * rockMask.nx + ri] === 1) continue;
+        if (rockCovered(px, pz)) continue;
 
         const can = sampleCanopyCpu(solved.canopy, px, pz);
         // Check spacing against existing trunks.
@@ -1156,6 +1016,9 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
                 coppiced: false,
                 dna,
                 generation: gen,
+                leanX: 0,
+                leanZ: 0,
+                collar: !useYoungStage,
               });
               return;
             }
@@ -1186,6 +1049,9 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
             coppiced: false,
             dna,
             generation: 1,
+            leanX: 0,
+            leanZ: 0,
+            collar: !useYoungStage || mantleSpecies.has(sp.name),
           });
         };
 
@@ -1232,7 +1098,7 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
         cultivars.push({ index: i, species: cloneSpecies(speciesList[i]) });
       }
       return {
-        version: 1,
+        version: 2,
         ...(recipeId ? { recipeId } : {}),
         year,
         actionSeq,
@@ -1268,8 +1134,8 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
     },
 
     importSnapshot(snapshot: BiomeSandboxSnapshot): SandboxActionResult {
-      if (!snapshot || typeof snapshot !== "object" || snapshot.version !== 1 || !Array.isArray(snapshot.trees)) {
-        return failResult("importSnapshot", "Invalid BiomeSandboxSnapshot (expected version 1 with trees array).");
+      if (!snapshot || typeof snapshot !== "object" || (snapshot.version !== 1 && snapshot.version !== 2) || !Array.isArray(snapshot.trees)) {
+        return failResult("importSnapshot", "Invalid BiomeSandboxSnapshot (expected version 1 or 2 with trees array).");
       }
       const nextSpecies: TreeSpecies[] = (opts.treeSpecies ?? ALL_SPECIES).map((s) => cloneSpecies(s));
       const nextWildSlots: number[] = [];
@@ -1297,6 +1163,11 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
         const spIdx = Math.max(0, Math.min(nextSpecies.length - 1, Math.round(raw.speciesIndex)));
         const sp = nextSpecies[spIdx] ?? nextSpecies[0];
         const tSeed = Number.isFinite(raw.seed) ? Math.round(raw.seed) : 101;
+        // Version 1 kept no lean or collar: take the initial solve's for a tree that stands where one of its trees stands.
+        const fromInitial = initialTreeAt.get(`${raw.x},${raw.z},${tSeed}`);
+        const leanX = Number.isFinite(raw.leanX) ? raw.leanX : fromInitial !== undefined ? initialSolved.treeLeans[fromInitial * 2] : 0;
+        const leanZ = Number.isFinite(raw.leanZ) ? raw.leanZ : fromInitial !== undefined ? initialSolved.treeLeans[fromInitial * 2 + 1] : 0;
+        const collar = typeof raw.collar === "boolean" ? raw.collar : fromInitial !== undefined && initialSolved.treeCollars[fromInitial] === 1;
         nextTrees.push({
           x: raw.x,
           y: Number.isFinite(raw.y) ? raw.y : sampleSubstrateCpu(baseSubstrate, raw.x, raw.z).height,
@@ -1312,6 +1183,9 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
           coppiced: Boolean(raw.coppiced),
           dna: typeof raw.dna === "string" && raw.dna.startsWith("DNA1-") ? raw.dna : encodeDna(speciesToGenome(sp, tSeed)),
           generation: Number.isFinite(raw.generation) ? Math.max(1, Math.round(raw.generation)) : 1,
+          leanX,
+          leanZ,
+          collar,
         });
       }
 
@@ -1349,7 +1223,7 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
       wildSeq = 0;
       wildSlotIndices.length = 0;
       speciesList = (opts.treeSpecies ?? ALL_SPECIES).map((s) => cloneSpecies(s));
-      trees = parseTreeRecords(initialSolved.trees, speciesList, baseDnaCache);
+      trees = parseTreeRecords(initialSolved.trees, speciesList, baseDnaCache, initialSolved.treeLeans, initialSolved.treeCollars);
       manualFlora = [];
       mycoPatches = [];
       solved = initialSolved;

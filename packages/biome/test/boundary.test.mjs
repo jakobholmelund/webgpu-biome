@@ -66,10 +66,13 @@ test("lab reaches webgpu-biome only through src/index.ts", () => {
   assert.ok(usesPackage, "lab imports src/index.ts");
 });
 
-// Exports of the extracted packages that webgpu-biome never re-exported (import them from the package).
+// Exports of the extracted packages that were never webgpu-biome's: never re-exported before the split,
+// or added to the package after it. Import them from the package.
 const NEVER_FORWARDED = {
   "webgpu-rocks": [],
   "webgpu-flora": [
+    "makeTurfSuppressionGrid",
+    "stampTurfSuppression",
     "makeArchetypeGeometry",
     "makeBracketGeometry",
     "makeCushionGeometry",
