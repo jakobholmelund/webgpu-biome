@@ -8,7 +8,7 @@ Each project's reviewed working tree, including uncommitted and untracked files 
 
 | Tag | Parent | What it holds |
 | --- | --- | --- |
-| `snapshot/trees-reviewed-2026-11-30` | trees `0763fc5` (local `main`, 5 commits ahead of `origin/main` `92a561b`) | 26 modified files, plus untracked `src/genetics.ts`, `src/phenology.ts`, their tests, and 40 reference AVIFs |
+| `snapshot/trees-reviewed-2026-11-30` | trees `0763fc5` (local `main`, 6 commits ahead of `origin/main` `92a561b`) | 26 modified files, plus untracked `src/genetics.ts`, `src/phenology.ts`, their tests, and 40 reference AVIFs |
 | `snapshot/grass-reviewed-2026-11-30` | grass `ea0d1a6` (equal to `origin/main`) | 15 modified files, plus untracked `src/distance.ts`, `src/transitions.ts`, `mcp/`, `lab/references/`, `.agents/`, `.mcp.json`, and 3 tests |
 | `snapshot/biome-reviewed-2026-11-30` | none (biome had no commits) | The whole biome working tree, 136 files, including `tools/scans/raw` (23 MB) |
 | `snapshot/trees-ag-species-worktree-2026-11-30` | trees `522c85a` | Uncommitted changes in the `trees/.claude/worktrees/ag-species` worktree. **Not merged.** 49 of its 54 files are identical in trees `main`. The other five hold older content that `0763fc5` later changed, for example the pine cushion looks it removed. Kept for recovery only. |
@@ -23,7 +23,7 @@ The trees snapshot's tree object, `d3f244f`, is identical to the tree recorded u
 git worktree add ../trees-reviewed snapshot/trees-reviewed-2026-11-30
 ```
 
-The original directories `/Users/jakob/Dev/{trees,grass,webgpu-biome}` were not modified.
+No files in the original directories `/Users/jakob/Dev/{trees,grass,webgpu-biome}` were modified. Afterwards, at the owner's request, trees `main` and grass `main` were fast-forwarded to their snapshot commits (`355a57f` and `348e3b9`), so both original repositories are clean and share these exact commits with the workspace. Nothing was pushed: trees `main` is 7 commits ahead of `origin/main`, and grass `main` is 1 ahead. Biome's original directory still has no commits, and the workspace is its history.
 
 **Ignored inputs not carried over.** In trees, `tools/ai-textures/raw/` and `tools/ai-references/` (about 1.4 GB of raw generated sources) are excluded, because only their processed outputs are used at runtime. Grass's `lab/reference/` holds the owner's private reference photographs and is optional to the lab. No test, build, or lab view requires either one.
 
