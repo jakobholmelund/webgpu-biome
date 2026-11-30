@@ -7,7 +7,7 @@
 import * as THREE from "three/webgpu";
 import { abs, clamp, cos, floor, float, fract, int, ivec2, length, max, mix, select, sin, smoothstep, step, texture, textureLoad, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { TREE_STRIDE, type TreeSpecies, type Trees } from "webgpu-trees";
-import { ROCK_STRIDE, type RockSpecies } from "./rocks/index.ts";
+import { ROCK_STRIDE, type RockSpecies } from "webgpu-rocks";
 import { type BiomeSubstrate, type SubstrateGrid, type TerrainShape, evalHorizonTerrainHeight } from "./substrate.ts";
 
 type Float = THREE.Node<"float">;

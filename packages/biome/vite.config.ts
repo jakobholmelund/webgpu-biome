@@ -123,7 +123,7 @@ export default defineConfig({
     dedupe: ["three"],
   },
   optimizeDeps: {
-    exclude: ["webgpu-trees", "webgpu-grass"],
+    exclude: ["webgpu-trees", "webgpu-grass", "webgpu-rocks"],
   },
   worker: {
     format: "es",

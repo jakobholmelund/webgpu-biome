@@ -9,7 +9,7 @@ import { Discard, Fn, abs, cameraPosition, clamp, dot, exp, float, int, length, 
 import { type Grass, type MapSource, NO_GRASS } from "webgpu-grass";
 import { type Atmosphere, type Trees } from "webgpu-trees";
 import { type BiomeCanopy } from "./canopy.ts";
-import { MOSS_SCAN_LAYER, loadRockScanArrays, makePlaceholderRockArrays } from "./rocks/index.ts";
+import { MOSS_SCAN_LAYER, loadRockScanArrays, makePlaceholderRockArrays } from "webgpu-rocks";
 import { type BiomeSubstrate, type SubstrateGrid } from "./substrate.ts";
 
 type Float = THREE.Node<"float">;

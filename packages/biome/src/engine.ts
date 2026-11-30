@@ -15,7 +15,7 @@ import { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 import { type BiomeParticles, createBiomeParticles } from "./particles.ts";
 import { DEFAULT_SOLVE_SETTINGS } from "./recipe-specs.ts";
 import { BIOME_RECIPES, type BiomeRecipe, type BiomeRecipeId } from "./recipes.ts";
-import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "./rocks/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
 import { type BiomeSandbox, type SandboxActionResult, createBiomeSandbox } from "./sandbox.ts";
 import { type BiomeShadows, createBiomeShadows } from "./shadows.ts";
 import { type BiomeSky, createBiomeSky } from "./sky.ts";

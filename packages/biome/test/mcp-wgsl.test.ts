@@ -11,7 +11,7 @@ import { createBiomeGround, makeSharedNoiseTexture } from "../src/ground.ts";
 import { createBiomeHorizon } from "../src/horizon.ts";
 import { createBiomeParticles } from "../src/particles.ts";
 import { BIOME_RECIPES } from "../src/recipes.ts";
-import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE, createRocks } from "../src/rocks/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE, createRocks } from "webgpu-rocks";
 import { createBiomeShadows } from "../src/shadows.ts";
 import { createBiomeSky } from "../src/sky.ts";
 import { createSubstrate, makePresetTerrain } from "../src/substrate.ts";

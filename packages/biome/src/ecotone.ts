@@ -7,7 +7,7 @@
 import { TREE_STRIDE, type TreeSpecies, lifeStageSizes } from "webgpu-trees";
 import { type CanopyFields, bakeCanopyCpu, sampleCanopyCpu } from "./canopy.ts";
 import { ALL_FLORA_SPECIES, FLORA_STRIDE, type FloraScatterRule, scatterFlora } from "./flora/index.ts";
-import { ALL_ROCK_SPECIES, ROCK_STRIDE, type RockPlacementMode, type RockScatterRule, scatterRocks } from "./rocks/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE, type RockPlacementMode, type RockScatterRule, scatterRocks } from "webgpu-rocks";
 import { type LitterSoil, type SubstrateGrid, deriveLitterSoil, sampleSubstrateCpu } from "./substrate.ts";
 
 /** Constant matching `NO_GRASS` in `webgpu-grass`. */

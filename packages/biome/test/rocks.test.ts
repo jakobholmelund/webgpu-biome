@@ -5,65 +5,8 @@ import { test } from "node:test";
 import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
 import { BARE_GROUND, type EcotoneRules, solveBiomeStrata } from "../src/ecotone.ts";
 import { ALL_FLORA_SPECIES, FLORA_SPECIES, FLORA_STRIDE } from "../src/flora/index.ts";
-import {
-  ALL_ROCK_SPECIES,
-  ROCK_ARCHETYPES,
-  ROCK_SCAN_IDS,
-  ROCK_SPECIES,
-  ROCK_STRIDE,
-  makeRockGeometry,
-} from "../src/rocks/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
 import { bakeSubstrateGrid, sampleSubstrateCpu } from "../src/substrate.ts";
-
-test("all 14 ROCK_SPECIES have valid positive dimensions, embed fractions, and hex colors", () => {
-  assert.equal(ALL_ROCK_SPECIES.length, 14);
-  const hexRe = /^#[0-9a-f]{6}$/i;
-  for (const sp of ALL_ROCK_SPECIES) {
-    assert.ok(Number.isFinite(sp.height) && sp.height > 0, `${sp.id} height`);
-    assert.ok(Number.isFinite(sp.radius) && sp.radius > 0, `${sp.id} radius`);
-    assert.ok(sp.embed >= 0.15 && sp.embed <= 0.5, `${sp.id} embed (${sp.embed})`);
-    assert.ok(sp.maxRange >= 80, `${sp.id} maxRange`);
-    assert.match(sp.baseColor, hexRe, `${sp.id} baseColor`);
-    assert.match(sp.veinColor, hexRe, `${sp.id} veinColor`);
-    assert.match(sp.lichenColor, hexRe, `${sp.id} lichenColor`);
-  }
-});
-
-test("all 4 rock archetype geometries have finite positions, embedded bases, unit normals, and valid indices", () => {
-  assert.equal(ROCK_ARCHETYPES.length, 4);
-  for (const arch of ROCK_ARCHETYPES) {
-    const geo = makeRockGeometry(arch);
-    const pos = geo.getAttribute("position");
-    const norm = geo.getAttribute("normal");
-    const uvAttr = geo.getAttribute("uv");
-    const part = geo.getAttribute("aRockPart");
-    const idx = geo.getIndex();
-
-    assert.ok(pos && pos.count >= 42, `${arch} positions`);
-    assert.ok(norm && norm.count === pos.count, `${arch} normals`);
-    assert.ok(uvAttr && uvAttr.count === pos.count, `${arch} uvs`);
-    assert.ok(part && part.count === pos.count, `${arch} aRockPart`);
-    assert.ok(idx && idx.count >= 60, `${arch} indices`);
-
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(y) && Number.isFinite(pos.getZ(i)));
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      const nLen = Math.hypot(norm.getX(i), norm.getY(i), norm.getZ(i));
-      assert.ok(Math.abs(nLen - 1) < 1e-4, `${arch} normal ${i} not unit: ${nLen}`);
-    }
-    assert.ok(minY < -0.15, `${arch} base should embed below y = 0 (minY=${minY})`);
-    assert.ok(maxY > 0.35, `${arch} crest should rise above ground (maxY=${maxY})`);
-    for (let i = 0; i < idx.count; i++) {
-      const vi = idx.getX(i);
-      assert.ok(vi >= 0 && vi < pos.count, `${arch} index out of range`);
-    }
-    geo.dispose();
-  }
-});
 
 test("solveBiomeStrata aligns cliff-contour slabs downslope, clears tree footprints, stamps BARE_GROUND, and boosts fern halos", () => {
   // East-facing ridge rising toward -X with a steep slope around x in [-18, +8] and flatter apron east of x > 12.
@@ -187,21 +130,6 @@ test("solveBiomeStrata aligns cliff-contour slabs downslope, clears tree footpri
   assert.ok(withRocks.floraCount >= withoutRocks.floraCount, `flora should match or increase with rock halos (${withRocks.floraCount} vs ${withoutRocks.floraCount})`);
   assert.equal(withRocks.flora.length, withRocks.floraCount * FLORA_STRIDE);
   assert.equal(ALL_FLORA_SPECIES.length, 28);
-});
-
-test("all 12 rock & moss .avif PBR scan files exist and every species has valid scanLayer/texScale", () => {
-  const assetsDir = resolve(import.meta.dirname, "../src/rocks/assets");
-  for (const id of ROCK_SCAN_IDS) {
-    for (const kind of ["albedo", "normal"] as const) {
-      const p = resolve(assetsDir, `${id}.${kind}.avif`);
-      const st = statSync(p);
-      assert.ok(st.size > 10_000, `${id}.${kind}.avif should exceed 10 KB, got ${st.size}`);
-    }
-  }
-  for (const sp of ALL_ROCK_SPECIES) {
-    assert.ok(Number.isInteger(sp.scanLayer) && sp.scanLayer >= 0 && sp.scanLayer <= 4, `${sp.id} scanLayer ${sp.scanLayer}`);
-    assert.ok(Number.isFinite(sp.texScale) && sp.texScale > 0, `${sp.id} texScale ${sp.texScale}`);
-  }
 });
 
 test("all 14 rock lithologies have valid reference plates in lab/references/rocks/", () => {

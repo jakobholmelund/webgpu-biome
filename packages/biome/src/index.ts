@@ -136,7 +136,7 @@ export {
   makeRockGeometry,
   resolveRockDetail,
   scatterRocks,
-} from "./rocks/index.ts";
+} from "webgpu-rocks";
 export {
   ALL_FLORA_SPECIES,
   DEFAULT_FLORA_DETAIL,

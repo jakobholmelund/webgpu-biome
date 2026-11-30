@@ -6,7 +6,7 @@ import { createBiomeStudio } from "../mcp/studio.ts";
 import { BARE_GROUND, solveBiomeStrata } from "../src/ecotone.ts";
 import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "../src/flora/index.ts";
 import { BIOME_ECOLOGY_SPECS, DEFAULT_SOLVE_SETTINGS, solveRecipeBiome } from "../src/recipe-specs.ts";
-import { ALL_ROCK_SPECIES, ROCK_SPECIES, ROCK_STRIDE, evalRockVertexWorld, makeRockGeometry } from "../src/rocks/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_SPECIES, ROCK_STRIDE, evalRockVertexWorld, makeRockGeometry } from "webgpu-rocks";
 import { makePresetTerrain } from "../src/substrate.ts";
 
 test("acceptance: 320m woodlandMeadow (seed 1337) scatters diverse flora, epiphytes, and rocks across north and south", () => {

@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "webgpu-grass": "workspace:*",
+    "webgpu-rocks": "workspace:*",
     "webgpu-trees": "workspace:*"
   },
   "devDependencies": {

@@ -171,6 +171,9 @@ importers:
       webgpu-grass:
         specifier: workspace:*
         version: link:../grass
+      webgpu-rocks:
+        specifier: workspace:*
+        version: link:../rocks
       webgpu-trees:
         specifier: workspace:*
         version: link:../trees
@@ -202,6 +205,18 @@ importers:
       vite:
         specifier: ^8.3.7
         version: 8.4.0
+
+  packages/rocks:
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/trees:
     devDependencies:

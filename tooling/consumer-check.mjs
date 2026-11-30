@@ -18,7 +18,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
-  grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch" },
+  grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch", assets: 0 },
+  // Rocks ships 12 scan pictures (6 lithologies and moss, albedo and normal) that the build must emit.
+  rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
 };
 
 const name = process.argv[2];
@@ -90,7 +92,7 @@ const grep = (dir, needle) => {
   walk(dir);
   return hits;
 };
-for (const needle of [ROOT, "packages/grass", "workspace:"]) {
+for (const needle of [ROOT, target.dir, "workspace:"]) {
   const hits = [...grep(installed, needle), ...grep(join(app, "dist"), needle)];
   check(hits.length === 0, `no "${needle}" in the installed package or the build${hits.length ? `: ${hits.slice(0, 3).join(", ")}` : ""}`);
 }
@@ -102,6 +104,8 @@ const bundles = readdirSync(join(app, "dist", "assets")).filter((f) => f.endsWit
 // three's core warns about duplicate copies with this message, so each bundled copy carries it once.
 const copies = bundles.reduce((n, f) => n + (readFileSync(join(app, "dist", "assets", f), "utf8").match(/Multiple instances of Three\.js being imported/g) ?? []).length, 0);
 check(copies === 1, `the build holds one copy of three (${copies} found)`);
+const emitted = readdirSync(join(app, "dist", "assets")).filter((f) => /\.(avif|png|jpe?g|webp|ktx2)$/.test(f));
+check(emitted.length === target.assets, `the build emits the package's ${target.assets} runtime assets (${emitted.length} found)`);
 const html = readFileSync(join(app, "dist", "index.html"), "utf8");
 check(html.includes(`${base}assets/`), `the build loads its assets from ${base}`);
 

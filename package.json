@@ -20,6 +20,7 @@
     "lab:flora": "pnpm --filter webgpu-biome exec vite --port 5175 --strictPort --open /lab/?studio=flora",
     "lab:rocks": "pnpm --filter webgpu-biome exec vite --port 5175 --strictPort --open /lab/?studio=rocks",
     "reference:scenes": "pnpm --filter webgpu-biome exec node tools/reference-scenes.ts",
-    "consumer:grass": "node tooling/consumer-check.mjs grass"
+    "consumer:grass": "node tooling/consumer-check.mjs grass",
+    "consumer:rocks": "node tooling/consumer-check.mjs rocks"
   }
 }

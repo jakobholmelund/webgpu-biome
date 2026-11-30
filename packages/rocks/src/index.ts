@@ -1,5 +1,5 @@
-// Public API for `webgpu-rocks` (`src/rocks/` incubator).
-// Imports strictly `three/*` and `./*.ts` so it can graduate cleanly to `/Users/jakob/Dev/rocks`.
+// Public API for `webgpu-rocks`.
+// Imports only `three/*` and its own modules (test/boundary.test.mjs).
 
 export {
   DEFAULT_ROCK_DETAIL,

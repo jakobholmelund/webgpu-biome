@@ -1,6 +1,5 @@
 // GPU compute compaction and TSL geological renderer for `webgpu-rocks`.
-// Imports strictly `three/webgpu`, `three/tsl`, and `./*.ts` so it can graduate
-// standalone to `/Users/jakob/Dev/rocks`.
+// Imports only `three/webgpu`, `three/tsl`, and its own modules.
 
 import * as THREE from "three/webgpu";
 import {
@@ -116,6 +115,8 @@ function fractNum(x: number): number {
 /** CPU twin of `cullPass` distance scale fade (`0` when `away >= maxRange * rangeScale`). */
 export function evalRockDistanceScale(away: number, maxRange: number, rangeScale = 1): number {
   const effRange = maxRange * rangeScale;
+  // An unbounded range never fades. Without this, the fade edge is Infinity - Infinity and the scale NaN.
+  if (effRange === Infinity) return 1;
   if (away >= effRange) return 0;
   const edge0 = effRange * 0.88;
   const t = Math.max(0, Math.min(1, (away - edge0) / Math.max(1e-6, effRange - edge0)));

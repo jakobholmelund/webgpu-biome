@@ -1,5 +1,5 @@
 // Plain-data geological & lithological catalog for `webgpu-rocks`.
-// Strict zero external dependencies (`three`-only incubator ready to graduate to `/Users/jakob/Dev/rocks`).
+// Plain data with no imports outside this package.
 
 export const ROCK_ARCHETYPES = ["erratic", "cliff", "talus", "cobble"] as const;
 export type RockArchetype = (typeof ROCK_ARCHETYPES)[number];
