@@ -38,7 +38,7 @@ import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts"
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
 import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, sheetPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, loadPaintedMarks } from "./paintedMarks.ts";
-import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, setScanBase, upperColorCode } from "./scans.ts";
+import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { clothed, growTree } from "./grow.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
@@ -372,8 +372,11 @@ function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs
   return atlasTexture(levels, which === "sheets" ? 4 : 1);
 }
 
-/** The painterly look's painted marks' mips (paintedMarks.ts), once they came: worked out once a page. */
-let paintedMips: { painterly: Pixels[]; sheets: Pixels[] } | null = null;
+/**
+ * The painterly look's painted marks' mips (paintedMarks.ts), once they came: worked out once a page for each
+ * place they came from (keyed by the atlases `loadPaintedMarks` gave, which it keeps by their URLs).
+ */
+const paintedMips = new WeakMap<{ painterly: Pixels; sheets: Pixels }, { painterly: Pixels[]; sheets: Pixels[] }>();
 
 /**
  * The bark sets' texture (`size` texels square, `count` layers), and the one texel standing in for it until the
@@ -453,7 +456,8 @@ export function createTrees(options: TreesOptions): Trees {
   // a layer of the bark texture (scans.ts).)
   const scanOpts = options.scans === false ? null : (options.scans ?? {});
   const scanned = real && scanOpts !== null;
-  if (scanOpts?.base !== undefined) setScanBase(scanOpts.base);
+  // (Where this set of trees fetches its pictures from, its own: another set's `base` leaves it be.)
+  const source = scanSource(scanOpts?.base);
   let looks = species.map((s) => scanLookOf(s, scanOpts?.looks));
   const usedSpecies = [...new Set(plan.variants.map((v) => v.species))].sort((a, b) => a - b);
   const leafRowOf = new Map(usedSpecies.map((s, i) => [s, i] as const));
@@ -3716,7 +3720,7 @@ export function createTrees(options: TreesOptions): Trees {
           for (const [cell, pic] of pics.entries()) {
             const set = leafSet(pic.set);
             if (!set) throw new Error(`no leaf set ${pic.set}`);
-            const sheet = await loadLeaves(set.id);
+            const sheet = await loadLeaves(set.id, source);
             if (disposed) return false;
             means.push(layPicture(out, cell, { set, albedo: sheet.albedo }, pic.fan, pic.mirror));
             await new Promise((done) => setTimeout(done, 0));
@@ -3740,7 +3744,7 @@ export function createTrees(options: TreesOptions): Trees {
     : (async () => {
         try {
           const size = scanOpts?.barkSize ?? BARK_SIZE;
-          const sets = await Promise.all(barkIds.map((id) => loadBark(id, size)));
+          const sets = await Promise.all(barkIds.map((id) => loadBark(id, size, source)));
           if (disposed) return false;
           const layers = (pick: (s: (typeof sets)[number]) => Pixels): THREE.DataArrayTexture => {
             const data = new Uint8Array(size * size * 4 * sets.length);
@@ -3767,12 +3771,12 @@ export function createTrees(options: TreesOptions): Trees {
             const l = looks[sp];
             const set = leafSet(l.leaves);
             if (!set) throw new Error(`no leaf set ${l.leaves}`);
-            const sheet = await loadLeaves(set.id);
+            const sheet = await loadLeaves(set.id, source);
             // (A pine's cushions, where it has pictures of them: its big cards.)
             const cushionSet = l.cushion ? leafSet(l.cushion) : undefined;
-            const cushions = cushionSet ? { set: cushionSet, ...(await loadLeaves(cushionSet.id)) } : undefined;
+            const cushions = cushionSet ? { set: cushionSet, ...(await loadLeaves(cushionSet.id, source)) } : undefined;
             const farSet = l.cushionFar ? leafSet(l.cushionFar) : undefined;
-            const far = farSet ? { set: farSet, ...(await loadLeaves(farSet.id)) } : undefined;
+            const far = farSet ? { set: farSet, ...(await loadLeaves(farSet.id, source)) } : undefined;
             if (disposed) return false;
             // (Its big card a mid card's width: a clump's, half again.)
             drawSprayRow(px, row, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, 1 - species[sp].openness, cushions, far);
@@ -3823,9 +3827,10 @@ export function createTrees(options: TreesOptions): Trees {
     ? Promise.resolve(false)
     : (async () => {
         try {
-          const px = await loadPaintedMarks();
+          const px = await loadPaintedMarks(source);
           if (disposed) return false;
-          const mips = (paintedMips ??= { painterly: coverageMips(px.painterly, MARK_CELL, ALPHA_CUT, 0), sheets: coverageMips(px.sheets, SHEET_CELL, ALPHA_CUT, 0.3) });
+          let mips = paintedMips.get(px);
+          if (!mips) paintedMips.set(px, (mips = { painterly: coverageMips(px.painterly, MARK_CELL, ALPHA_CUT, 0), sheets: coverageMips(px.sheets, SHEET_CELL, ALPHA_CUT, 0.3) }));
           const marks = atlasTexture(mips.painterly, 1);
           for (const n of atlasNodes) n.value = marks;
           cardsTex = marks;
@@ -3833,6 +3838,7 @@ export function createTrees(options: TreesOptions): Trees {
           if (sheetAtlas) {
             const sheets = atlasTexture(mips.sheets, 4);
             for (const n of sheetNodes) n.value = sheets;
+            // (The sheets in use now, the drawn ones the first time: each disposed once, here or at teardown.)
             sheetTex?.dispose();
             sheetTex = sheets;
           }
@@ -3886,7 +3892,8 @@ export function createTrees(options: TreesOptions): Trees {
         console.warn("webgpu-trees: the renderer's depth is not reversed (reversedDepthBuffer: true): neighbouring crowns' leaves will flicker, their dabs lying closer in depth than it can tell apart.");
       }
       uTime.value = timeS;
-      camera.updateMatrixWorld();
+      // (Its parents too: a host's rig may have moved since the scene's matrices were last brought up to date.)
+      camera.updateWorldMatrix(true, false);
       uCam.value.setFromMatrixPosition(camera.matrixWorld);
       camera.matrixWorld.extractBasis(camRightTmp, camUpTmp, camFwdTmp);
       uCamRight.value.copy(camRightTmp).normalize();
@@ -4054,7 +4061,9 @@ export function createTrees(options: TreesOptions): Trees {
       cardsTex.dispose();
       barkAlbedo.dispose();
       barkNormal.dispose();
-      sheetAtlas?.dispose();
+      // (The sheets in use: the drawn ones, or the painted ones that took their place and disposed them.)
+      sheetTex?.dispose();
+      sheetTex = null;
       if (shadeNode.value !== shadeTex) shadeNode.value.dispose();
       shadeTex.dispose();
     },

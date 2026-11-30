@@ -3,13 +3,13 @@
 // marks src/marks.ts draws by arithmetic. The same layout, cell for cell, so the shader reads them as it reads
 // those: red each mark's tone, green each painted leaf's own number, alpha coverage.
 //
-// Fetched once a page, whichever trees ask first, and kept: until they come (or when they cannot be had, or
+// Fetched once a page from each place they are asked from, whichever trees ask first, and kept: until they come (or when they cannot be had, or
 // `scans: false`), the trees are drawn with the drawn marks.
 
 import meta from "../assets/marks/marks.json" with { type: "json" };
 import { LEAF_SHARE, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, SHEET_CELL, SHEET_COLS, SHEET_ROWS, painterlyAtlasPixels } from "./marks.ts";
 import { type Pixels } from "./mips.ts";
-import { assetUrl, decode } from "./scans.ts";
+import { DEFAULT_SCAN_SOURCE, type ScanSource, decode } from "./scans.ts";
 
 type Kind = (typeof MARK_KINDS)[number];
 const M = meta as unknown as { painterly: { cell: number; cols: number; rows: number; leafShare: Partial<Record<Kind, number>>; kinds: Partial<Record<Kind, { row: number; upright: boolean }>> }; sheets: { cell: number; cols: number; rows: number } };
@@ -27,20 +27,22 @@ if (M.painterly.cell !== MARK_CELL || M.painterly.cols !== PAINTERLY_COLS || M.p
   throw new Error("webgpu-trees: assets/marks/ was built for another layout of the marks; run tools/marks/build.mjs");
 }
 
-let loading: Promise<{ painterly: Pixels; sheets: Pixels }> | null = null;
+/** The painted atlases fetched, by their pictures' URLs: two sets of trees fetching from two places share none. */
+const loading = new Map<string, Promise<{ painterly: Pixels; sheets: Pixels }>>();
 
 /**
  * The painted atlases' texels, RGBA8, as src/marks.ts's: the painterly atlas (its unpainted rows the drawn
- * marks') and the sheet atlas.
+ * marks') and the sheet atlas, from `source`.
  */
-export function loadPaintedMarks(): Promise<{ painterly: Pixels; sheets: Pixels }> {
-  if (!loading) {
-    loading = (async () => {
-      // (Written out whole, so a bundler sees each file and copies it.)
-      const [painted, sheets] = await Promise.all([
-        decode(assetUrl("marks/painterly.avif", new URL("../assets/marks/painterly.avif", import.meta.url).href)),
-        decode(assetUrl("marks/sheets.avif", new URL("../assets/marks/sheets.avif", import.meta.url).href)),
-      ]);
+export function loadPaintedMarks(source: ScanSource = DEFAULT_SCAN_SOURCE): Promise<{ painterly: Pixels; sheets: Pixels }> {
+  // (Written out whole, so a bundler sees each file and copies it.)
+  const paintedUrl = source.asset("marks/painterly.avif", new URL("../assets/marks/painterly.avif", import.meta.url).href);
+  const sheetsUrl = source.asset("marks/sheets.avif", new URL("../assets/marks/sheets.avif", import.meta.url).href);
+  const key = `${paintedUrl} ${sheetsUrl}`;
+  let p = loading.get(key);
+  if (!p) {
+    p = (async () => {
+      const [painted, sheets] = await Promise.all([decode(paintedUrl), decode(sheetsUrl)]);
       const drawn = painterlyAtlasPixels();
       if (painted.width !== drawn.width || painted.height !== drawn.height) throw new Error(`painted marks ${painted.width} x ${painted.height}, not ${drawn.width} x ${drawn.height}`);
       // (The kinds with no paintings keep the drawn rows.)
@@ -51,7 +53,8 @@ export function loadPaintedMarks(): Promise<{ painterly: Pixels; sheets: Pixels 
       }
       return { painterly: drawn, sheets };
     })();
-    loading.catch(() => (loading = null));
+    loading.set(key, p);
+    p.catch(() => loading.delete(key));
   }
-  return loading;
+  return p;
 }

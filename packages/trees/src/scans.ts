@@ -465,27 +465,62 @@ export function nearCardHalf(look: ScanLook): number {
 // ---------------------------------------------------------------------------------------------------------------------
 // Loading.
 
-/** Where the pictures are: beside this module in the package (assets/), unless a host says. */
+/** Where the pictures are by default: beside this module in the package (assets/), unless a host says. */
 let assetBase: string | null = null;
 /**
  * Fetch the photographs from `base` (a folder holding bark/ and leaves/, as assets/ does) instead of from
- * beside the package: for a host whose bundler moves the package's modules away from its files.
+ * beside the package: for a host whose bundler moves the package's modules away from its files. The default
+ * for trees made without a `base` of their own (`scanSource`); one made with its own keeps to it.
  */
 export function setScanBase(base: string | null): void {
   assetBase = base;
 }
 
-/** A file of assets/ at `path` there: from where `setScanBase` says, if it was set, else `here` (its URL beside the package). */
-export function assetUrl(path: string, here: string): string {
-  return assetBase !== null ? `${assetBase.replace(/\/?$/, "/")}${path}` : here;
+/**
+ * Where one set of trees fetches its pictures from: bound when the trees are made, so another set's `base`
+ * never changes where this one's come from, even while both are loading.
+ */
+export interface ScanSource {
+  /** A file of assets/ at `path` there; `here` its URL beside the package. */
+  asset(path: string, here: string): string;
+  /** A photograph's URL: a bark set's or a leaf sheet's colour or surface. */
+  picture(kind: "bark" | "leaves", id: string, map: "albedo" | "normal"): string;
 }
 
-function urlOf(kind: "bark" | "leaves", id: string, map: "albedo" | "normal"): string {
-  if (assetBase !== null) return `${assetBase.replace(/\/?$/, "/")}${kind}/${id}.${map}.avif`;
+const under = (base: string, path: string): string => `${base.replace(/\/?$/, "/")}${path}`;
+
+function besidePackage(kind: "bark" | "leaves", id: string, map: "albedo" | "normal"): string {
   // (Written out whole, so a bundler sees each folder and copies its pictures.)
   return kind === "bark" ? new URL(`../assets/bark/${id}.${map}.avif`, import.meta.url).href : new URL(`../assets/leaves/${id}.${map}.avif`, import.meta.url).href;
 }
 
+/**
+ * Pictures fetched from `base`, a folder laid out as assets/ is; with none (undefined), from where
+ * `setScanBase` says when they are fetched, else from beside the package; `null`, from beside the package.
+ */
+export function scanSource(base?: string | null): ScanSource {
+  const from = (): string | null => (base === undefined ? assetBase : base);
+  return {
+    asset: (path, here) => {
+      const b = from();
+      return b !== null ? under(b, path) : here;
+    },
+    picture: (kind, id, map) => {
+      const b = from();
+      return b !== null ? under(b, `${kind}/${id}.${map}.avif`) : besidePackage(kind, id, map);
+    },
+  };
+}
+
+/** The pictures of trees made without a `base`: from where `setScanBase` says, else beside the package. */
+export const DEFAULT_SCAN_SOURCE: ScanSource = scanSource();
+
+/** A file of assets/ at `path` there: from where `setScanBase` says, if it was set, else `here` (its URL beside the package). */
+export function assetUrl(path: string, here: string): string {
+  return DEFAULT_SCAN_SOURCE.asset(path, here);
+}
+
+/** The pictures fetched, by URL and size: two sets of trees fetching from two places share none. */
 const loaded = new Map<string, Promise<Pixels>>();
 
 /** A picture's texels, as they are in the file: RGBA8, no colour conversion, alpha not multiplied in. */
@@ -502,26 +537,27 @@ export async function decode(url: string, size?: number): Promise<Pixels> {
   return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
 }
 
-function picture(kind: "bark" | "leaves", id: string, map: "albedo" | "normal", size?: number): Promise<Pixels> {
-  const key = `${kind}/${id}.${map}@${size ?? 0}`;
+function picture(source: ScanSource, kind: "bark" | "leaves", id: string, map: "albedo" | "normal", size?: number): Promise<Pixels> {
+  const url = source.picture(kind, id, map);
+  const key = `${url}@${size ?? 0}`;
   let p = loaded.get(key);
   if (!p) {
-    p = decode(urlOf(kind, id, map), size);
+    p = decode(url, size);
     loaded.set(key, p);
     p.catch(() => loaded.delete(key));
   }
   return p;
 }
 
-/** A bark set's colour (roughness in alpha) and relief (normal x, y, height), `size` texels square. */
-export async function loadBark(id: string, size = BARK_SIZE): Promise<{ albedo: Pixels; normal: Pixels }> {
+/** A bark set's colour (roughness in alpha) and relief (normal x, y, height), `size` texels square, from `source`. */
+export async function loadBark(id: string, size = BARK_SIZE, source: ScanSource = DEFAULT_SCAN_SOURCE): Promise<{ albedo: Pixels; normal: Pixels }> {
   const s = size === BARK_SIZE ? undefined : size;
-  const [albedo, normal] = await Promise.all([picture("bark", id, "albedo", s), picture("bark", id, "normal", s)]);
+  const [albedo, normal] = await Promise.all([picture(source, "bark", id, "albedo", s), picture(source, "bark", id, "normal", s)]);
   return { albedo, normal };
 }
 
-/** A leaf sheet's colour (coverage in alpha) and surface (normal x, y, light let through). */
-export async function loadLeaves(id: string): Promise<{ albedo: Pixels; normal: Pixels }> {
-  const [albedo, normal] = await Promise.all([picture("leaves", id, "albedo"), picture("leaves", id, "normal")]);
+/** A leaf sheet's colour (coverage in alpha) and surface (normal x, y, light let through), from `source`. */
+export async function loadLeaves(id: string, source: ScanSource = DEFAULT_SCAN_SOURCE): Promise<{ albedo: Pixels; normal: Pixels }> {
+  const [albedo, normal] = await Promise.all([picture(source, "leaves", id, "albedo"), picture(source, "leaves", id, "normal")]);
   return { albedo, normal };
 }
