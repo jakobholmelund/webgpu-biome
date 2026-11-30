@@ -1,0 +1,113 @@
+# Workspace baseline (Phase 1)
+
+Recorded November 30, 2026. This is phase 1 of the [library masterplan](../packages/biome/docs/LIBRARY_MASTERPLAN.md): one reproducible pnpm workspace holding trees, grass, and biome, checked against the [project review](../packages/biome/docs/PROJECT_REVIEW.md). Flora and rocks are still inside biome.
+
+## Where everything came from
+
+Each project's reviewed working tree, including uncommitted and untracked files but not ignored ones, is recorded as an annotated tag. Each tag was checked to match its original directory with no modified or untracked differences.
+
+| Tag | Parent | What it holds |
+| --- | --- | --- |
+| `snapshot/trees-reviewed-2026-11-30` | trees `0763fc5` (local `main`, 5 commits ahead of `origin/main` `92a561b`) | 26 modified files, plus untracked `src/genetics.ts`, `src/phenology.ts`, their tests, and 40 reference AVIFs |
+| `snapshot/grass-reviewed-2026-11-30` | grass `ea0d1a6` (equal to `origin/main`) | 15 modified files, plus untracked `src/distance.ts`, `src/transitions.ts`, `mcp/`, `lab/references/`, `.agents/`, `.mcp.json`, and 3 tests |
+| `snapshot/biome-reviewed-2026-11-30` | none (biome had no commits) | The whole biome working tree, 136 files, including `tools/scans/raw` (23 MB) |
+| `snapshot/trees-ag-species-worktree-2026-11-30` | trees `522c85a` | Uncommitted changes in the `trees/.claude/worktrees/ag-species` worktree. **Not merged.** 49 of its 54 files are identical in trees `main`. The other five hold older content that `0763fc5` later changed, for example the pine cushion looks it removed. Kept for recovery only. |
+
+The trees snapshot's tree object, `d3f244f`, is identical to the tree recorded under `refs/codex/turn-diffs/…` in the trees repository, which independently confirms the captured state.
+
+**History.** All 125 trees commits and 77 grass commits keep their original hashes. The trees branches `claude/palm-boots`, `claude/riviera-fits`, `claude/riviera-fits-seeds`, and `claude/tree-merge` are ancestors of trees `main`, so they are already in this history. Every snapshot is followed by a commit that moves it under `packages/<name>/`, and one merge combines them, so `git log --follow packages/trees/src/engine.ts` reaches the original history.
+
+**Recovering a pre-migration project.**
+
+```bash
+git worktree add ../trees-reviewed snapshot/trees-reviewed-2026-11-30
+```
+
+The original directories `/Users/jakob/Dev/{trees,grass,webgpu-biome}` were not modified.
+
+**Ignored inputs not carried over.** In trees, `tools/ai-textures/raw/` and `tools/ai-references/` (about 1.4 GB of raw generated sources) are excluded, because only their processed outputs are used at runtime. Grass's `lab/reference/` holds the owner's private reference photographs and is optional to the lab. No test, build, or lab view requires either one.
+
+## What changed to make it a workspace
+
+- `pnpm-workspace.yaml` covers `packages/*`. Biome depends on `webgpu-trees` and `webgpu-grass` through `workspace:*` instead of `link:../trees` and `link:../grass`.
+- There is one root `pnpm-lock.yaml`, with three 0.187.0, typescript 7.0.2, @types/three 0.187.0, and vite 8.4.0. Trees and grass previously locked vite 8.3.8 and now use biome's 8.4.0. Nothing else changed version.
+- `packageManager` is `pnpm@12.14.0`, and `.node-version` is 22.20.0.
+- Biome's dev server `fs.allow` is the workspace root instead of the sibling folders.
+- Each lab has a fixed port with `--strictPort`: trees 5173, grass 5174, biome 5175. Each port is the first one its own MCP studio probes. The root `.mcp.json` also pins every studio server to its own lab.
+- `packages/biome/tools/reference-scenes.ts` records the fixed-seed reference scenes.
+
+No library source changed.
+
+## Commands
+
+| Purpose | Command |
+| --- | --- |
+| Install | `pnpm install --frozen-lockfile` |
+| Type checks, tests, builds | `pnpm typecheck` · `pnpm test` · `pnpm build` · `pnpm check` |
+| Tree lab | `pnpm lab:trees` → <http://localhost:5173/lab/> |
+| Grass lab | `pnpm lab:grass` → <http://localhost:5174/lab/> |
+| Biome lab (Woodland Meadow) | `pnpm lab:biome` → <http://localhost:5175/lab/> |
+| Flora Studio | `pnpm lab:flora` → <http://localhost:5175/lab/?studio=flora> |
+| Rock Studio | `pnpm lab:rocks` → <http://localhost:5175/lab/?studio=rocks> |
+| Reference scenes | `pnpm reference:scenes --check docs/reference-scenes.json` |
+| MCP studios | `node packages/{trees,grass,biome}/mcp/server.mjs` (registered in `.mcp.json`) |
+
+Biome lab URL parameters: `biome=<recipeId>` (for example `palmLagoon`), `view=vista|edge|under|floor`, `studio=flora|rocks|nursery`. Tree lab: `look=real` loads the photographed bark and leaves.
+
+## Verification from a fresh checkout
+
+The workspace commit was cloned into a temporary directory with no `trees` or `grass` folders beside it. It was installed with `pnpm install --frozen-lockfile --store-dir <empty store>`, which downloaded all 26 packages from the lockfile. The run used Node 22.20.0, pnpm 12.14.0, and macOS 27.2.1 on a MacBook Pro with an Apple M3 Max and 64 GB of memory.
+
+| Check | Result | Review baseline |
+| --- | --- | --- |
+| Node tests | **5,933 passed, 0 failed**: trees 5,867 (158 s), grass 20 (5 s), biome 46 (34 s) | 5,933 (5,867 + 20 + 46) |
+| `tsc --noEmit` | 3 of 3 passed | 3 passed |
+| Production builds | 3 of 3 passed. No `/Users/jakob/Dev` paths in any `dist/` | 3 passed |
+| Reference scenes | Match `docs/reference-scenes.json`, and match the output of the same script run against the original `/Users/jakob/Dev/webgpu-biome` with its sibling links | (new) |
+| MCP servers | All start from the root paths: trees 8 tools, grass 6, biome 10 | (not in review) |
+
+### Lab views (WebGPU startup)
+
+Every view was started from the fresh checkout through its root `lab:` command and opened in the desktop app's built-in Chromium 156 browser (WebGPU adapter: Apple, `metal-3`). In each one, every `/@fs/` module came from the fresh checkout: trees and grass resolved to `packages/trees` and `packages/grass` through the workspace links. No request failed.
+
+| View | Frame status reached |
+| --- | --- |
+| Tree lab | `Grove · 400 trees · 63 variants · near 92, mid 32, far 0`. With `?look=real`, 10 of 10 scan AVIFs loaded from `packages/trees/assets`. |
+| Grass lab | Opens on its scene picker, drawing 0 plants. After "The green" was chosen: `52.0k of 781k plants drawn · eye at 30 cm`. |
+| Biome, Woodland Meadow | `431 rocks · 950 trees · 13679 flora · shelter 19%` |
+| Flora Studio | `Common heather (Lyng) (Calluna vulgaris) · cushion · lodDist 22 m` |
+| Rock Studio | `Granite erratic · erratic · lodDist 55 m` |
+
+That is five of five views, the same as the review. Biome's dev server returns 200 for trees assets through the workspace path and 403 for the same file under the original `/Users/jakob/Dev/trees`.
+
+### Near and distant reference views
+
+These were captured in the biome lab at the default 320 m plot, in a 1280×960 canvas. Near is `view=floor`; distant is `view=vista`.
+
+| Scene | URL | Counts | Ready | fps |
+| --- | --- | --- | --- | --- |
+| Woodland Meadow, near (eye 0.62 m) | `/lab/?biome=woodlandMeadow&view=floor` | 431 rocks · 950 trees · 13,679 flora | 32.8 s (first load, cold) | 10 |
+| Woodland Meadow, distant (eye 4.50 m) | `/lab/?biome=woodlandMeadow&view=vista` | same | 11.5 s | 15 |
+| Palm Lagoon, near (eye 0.62 m) | `/lab/?biome=palmLagoon&view=floor` | 437 rocks · 740 trees · 6,828 flora | 21.1 s | 11 |
+| Palm Lagoon, distant (eye 6.40 m) | `/lab/?biome=palmLagoon&view=vista` | same | 10.2 s | 16 |
+
+**Treat the timings as indicative only.** The browser pane was hidden while these ran, which throttles the page. The same views reported 29 to 241 fps once they were visible or settled, and the first view also paid for Vite's cold dependency optimization. The hidden pane also produced 0×0 swap-chain validation errors before it was first sized. Before using these numbers as a performance baseline, re-measure frame time in a visible window on a fixed device.
+
+### Fixed-seed CPU reference scenes
+
+`docs/reference-scenes.json` holds the full digests. The settings match the review: seed 1337 and a 120 m plot.
+
+| | Woodland Meadow | Palm Lagoon |
+| --- | --- | --- |
+| Trees · rocks · flora (ground + epiphytes) | 241 · 71 · 13,551 (13,500 + 51) | 113 · 76 · 2,071 (2,064 + 7) |
+| Turf cells | 57,600 | 57,600 |
+| Turf cells changed by export → JSON → import | **6,122** | **9,472** |
+
+The round-trip figures reproduce review finding 2 exactly, and Palm Lagoon's 113 trees match finding 4's "112 survivors" after felling one. These defects are recorded as they are, not fixed. Phase 3 should change these numbers on purpose and update the JSON with an explanation.
+
+## Differences from the review and checks the environment prevented
+
+- **pnpm 12.14.0 instead of 10.33.0.** pnpm 12 is what is installed on this machine, and the workspace pins it in `packageManager`. The lockfile is still `lockfileVersion: '9.0'`. pnpm 10.33.0 installs it with `--frozen-lockfile` when run with `--config.manage-package-manager-versions=false`. Without that flag, pnpm 10 tries to switch to 12.14.0. On this machine the switch failed with `spawnSync … Unknown system error -8`: the pnpm-managed copy under `~/Library/pnpm/.tools/@pnpm+exe/12.14.0` will not execute. A pnpm 12.14 installed directly works.
+- **vite 8.4.0 for trees and grass** instead of their previously locked 8.3.8.
+- **The browser** was the desktop app's built-in Chromium with a hidden pane, not a separate Chrome with a fresh profile. Startup checks are equivalent, but the frame timings above are not comparable to a visible-window measurement.
+- **Not measured:** long-session GPU memory, visual accuracy across hardware, and image captures through the MCP capture bridge. The MCP servers were started and listed, but no push or capture was exercised.
