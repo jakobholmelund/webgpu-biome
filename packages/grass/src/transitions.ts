@@ -33,7 +33,7 @@ export interface GrassTransitions {
   unseenTufts: number;
   /** Tuft blade breadth multiplier relative to the species' own leaf width. Clamped `0.8..5`. */
   tuftWidthScale: number;
-  /** Minimum full tuft blade width (m) near the handoff, swelling smoothly with distance (`4..22 m`). Clamped `0..0.015`. */
+  /** Minimum full tuft blade width (m); toward the horizon with `horizonLod`, half of it near the handoff, swelling with distance (`4..22 m`). Clamped `0..0.015`. */
   tuftMinWidth: number;
   /** Cap on distance-thinning width boost for far tufts. Clamped `1..4.5`. */
   tuftWidenMax: number;
@@ -76,12 +76,14 @@ export const DEFAULT_TRANSITIONS: Readonly<GrassTransitions> = {
 
   tuftStart: 0.45,
   tuftFull: 1.0,
-  tuftMinDist: 2.6,
-  unseenTufts: 0.85,
-  tuftWidthScale: 2.4,
-  tuftMinWidth: 0.0022,
-  tuftWidenMax: 2.2,
-  tuftShadeMatch: 1.0,
+  // (The tufts' defaults are the values they were drawn with before these became settings: narrower tufts, a
+  // later start and a darker foot at the hand-over left a thin-leaved rough reading as a flat carpet.)
+  tuftMinDist: 1.5,
+  unseenTufts: 1,
+  tuftWidthScale: 3.1,
+  tuftMinWidth: 0.0055,
+  tuftWidenMax: 3,
+  tuftShadeMatch: 0,
   tuftsToGroundStart: 0.55,
   tuftsToGroundEnd: 0.95,
   horizonStart: 34,
@@ -175,7 +177,15 @@ export function leafSeenShare(
   return smoothstepN(endPx, startPx, inPicture);
 }
 
-/** Plain-number twin of the procedural tuft blade half-width (`ownTuftW`) in `leafMaterial`. */
+/** Plain-number twin of a tuft blade's width as drawn (`classicTuftW` in `leafMaterial`), short of the horizon. */
+export function tuftWidth(leafWidth: number, dist: number, leafReach: number, kept: number, t?: Partial<GrassTransitions>): number {
+  const cfg = resolveTransitions(t);
+  const nearTaper = 0.55 + 0.45 * Math.min(1, Math.max(0, dist / Math.max(leafReach, 0.5)));
+  const widen = Math.min(1 / Math.max(kept, 1e-4), cfg.tuftWidenMax);
+  return Math.max(leafWidth * cfg.tuftWidthScale, cfg.tuftMinWidth) * nearTaper * (1 + dist * 0.09) * widen;
+}
+
+/** Plain-number twin of the procedural tuft blade half-width (`ownTuftW`) in `leafMaterial`: `horizonLod`'s, toward the horizon. */
 export function tuftHalfWidth(
   leafHalfWidth: number,
   dist: number,

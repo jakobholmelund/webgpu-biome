@@ -166,3 +166,18 @@ Changed on purpose:
 Results: typecheck, tests, and build pass for all five packages (flora 9, grass 28, rocks 8, trees 5,874, biome 55: 5,974 tests). `consumer-check` passes for grass, rocks, flora, and trees. In the built-in browser (hidden pane, so frame rates are throttled), the grass lab drew "A ball in the rough" near and overhead, and the biome lab reached its frame status for Woodland Meadow (950 trees, 13,679 flora) and Palm Lagoon (740 trees, 6,828 flora, water reflecting), all with no console errors.
 
 Found and not fixed: `MORE_TURF.bermuda` has tip `point`, so its blades are drawn unmown although it is a mown turf; its `lay` keeps the wild layer off it while the field is mown.
+
+### Grass tufts: the old defaults back (December 1, 2026)
+
+A game reported unmown rough drawing as a flat carpet where the pinned grass (`ea0d1a6`) drew blades and clumps. The grass lab's Deep rough from the Standing view showed it too, both before and after phase 4, so it came in with the reviewed grass work. Setting the transition values back one group at a time found the cause:
+- The tuft widths had become narrower (`tuftWidthScale` 2.4, `tuftMinWidth` 2.2 mm, `tuftWidenMax` 2.2, against 3.1, 5.5 mm and 3), so a thin-leaved rough's tufts left their ground showing.
+- `tuftShadeMatch` 1 darkened the tufts' feet at the hand-over.
+- `horizonLod` applied its narrower, feathered tufts at every distance.
+- A later tuft start (2.6 m) and `unseenTufts` 0.85 flattened it a little more.
+
+The fix:
+- The tuft defaults are the values they replaced: 3.1, 5.5 mm, 3, a start at 1.5 m, `unseenTufts` 1, and `tuftShadeMatch` 0.
+- The classic tuft width is the old formula again (`tuftWidth` is its CPU twin, tested against it).
+- `horizonLod` feathers tufts only from half of `horizonStart` out.
+
+The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's Deep rough has blades and clumps with the distance features on or off.

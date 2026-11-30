@@ -12,6 +12,7 @@ import {
   leavesAtShare,
   resolveTransitions,
   tuftHalfWidth,
+  tuftWidth,
 } from "../src/transitions.ts";
 
 test("resolveTransitions handles undefined, partial overrides, non-finite inputs, and clamping", () => {
@@ -46,9 +47,11 @@ test("fine red fescue blades survive beyond 3.5 m at knee height and match tuft 
   assert.equal(leafSeenShare(fescueWide, 20, pixel, 0), 1);
   assert.equal(leafSeenShare(fescueWide, 20, pixel, 1, 0, 0), 1);
 
-  // Tuft half-width at 4 m matches broadened fine fescue (~1.1 mm half-width) closely, and widens cleanly by 25 m
-  const halfAt4 = tuftHalfWidth(fescueWide * 0.5, 4, 8.96, 0.9);
-  const halfAt25 = tuftHalfWidth(fescueWide * 0.5, 25, 8.96, 0.5);
+  // With narrow tufts asked for (the horizon's own, or a host's), the half-width at 4 m matches broadened fine
+  // fescue (~1.1 mm half-width) closely, and widens cleanly by 25 m.
+  const narrow = { tuftWidthScale: 2.4, tuftMinWidth: 0.0022, tuftWidenMax: 2.2 };
+  const halfAt4 = tuftHalfWidth(fescueWide * 0.5, 4, 8.96, 0.9, narrow);
+  const halfAt25 = tuftHalfWidth(fescueWide * 0.5, 25, 8.96, 0.5, narrow);
   assert.ok(halfAt4 < 0.0014, `expected near-handoff tuft half-width < 1.4 mm, got ${halfAt4 * 1000} mm`);
   assert.ok(halfAt25 > halfAt4 * 1.4, `expected far tuft half-width to widen on distant hills (${halfAt4} -> ${halfAt25})`);
 });
@@ -63,4 +66,22 @@ test("leavesAtShare and groundUnderFar obey endpoint and monotonicity invariants
   assert.equal(groundUnderFar(0, 1, 0), 1);
   assert.equal(groundUnderFar(0, 1, 1), 1);
   assert.ok(groundUnderFar(0.5, 0, 0) < groundUnderFar(0.5, 0, 1));
+});
+
+test("by default, tufts are drawn as wide as before they were settings, so a thin-leaved rough is not a flat carpet", () => {
+  // The constants they replaced: TUFT_BROAD 3.1, TUFT_LEAST_M 0.0055, TUFT_WIDEN_MOST 3; tufts from 1.5 m, at the
+  // unseen leaves' full strength, their foot shaded as before (a game's links rough went flat under the narrower ones).
+  assert.equal(DEFAULT_TRANSITIONS.tuftWidthScale, 3.1);
+  assert.equal(DEFAULT_TRANSITIONS.tuftMinWidth, 0.0055);
+  assert.equal(DEFAULT_TRANSITIONS.tuftWidenMax, 3);
+  assert.equal(DEFAULT_TRANSITIONS.tuftMinDist, 1.5);
+  assert.equal(DEFAULT_TRANSITIONS.unseenTufts, 1);
+  assert.equal(DEFAULT_TRANSITIONS.tuftShadeMatch, 0);
+  // The width as the old engine drew it: max(leaf * 3.1, 5.5 mm) * taper * (1 + 0.09 d) * min(1 / kept, 3).
+  const old = (leaf, d, reach, kept) => Math.max(leaf * 3.1, 0.0055) * (0.55 + 0.45 * Math.min(1, d / reach)) * (1 + 0.09 * d) * Math.min(1 / kept, 3);
+  for (const [leaf, d, kept] of [[0.0006, 4, 0.9], [0.0006, 12, 0.4], [0.0024, 3, 1], [0.0024, 30, 0.2]]) {
+    assert.ok(Math.abs(tuftWidth(leaf, d, 8.96, kept) - old(leaf, d, 8.96, kept)) < 1e-12, `leaf ${leaf} at ${d} m`);
+  }
+  // A fescue's tuft (0.6 mm leaf) is held at the 5.5 mm least, not drawn at under half of it.
+  assert.ok(tuftWidth(0.0006, 4, 8.96, 1) > 0.004);
 });

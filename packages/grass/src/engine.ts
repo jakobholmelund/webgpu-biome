@@ -2014,10 +2014,16 @@ export function createGrass(options: GrassOptions): Grass {
     const seen = max(leafWidth, pixel.mul(0.6));
     const minHalf = mix(uTransTuftB.y.mul(0.5), uTransTuftB.y.mul(0.95), smoothstep(float(4), float(22), dist));
     const nearTaper = mix(float(0.55), float(1), clamp(dist.div(max(uLeafReach, float(0.5))), float(0), float(1)));
-    const classicTuftW = max(leafWidth.mul(uTransTuftB.x.mul(1.25)), minHalf.mul(1.35)).mul(nearTaper).mul(float(1).add(dist.mul(0.09))).mul(min(float(1).div(tuftKept(dist, o.range)), uTransTuftB.z.mul(1.35)));
+    // (As tufts were always drawn: the species' leaf times `tuftWidthScale`, never under `tuftMinWidth`, widened for
+    // those thinned out about it up to `tuftWidenMax`. With the defaults, 3.1, 5.5 mm and 3, a thin-leaved rough's
+    // tufts cover their ground as a stand does; narrower, the ground shows between them and the rough reads flat.)
+    const classicTuftW = max(leafWidth.mul(uTransTuftB.x), uTransTuftB.y).mul(nearTaper).mul(float(1).add(dist.mul(0.09))).mul(min(float(1).div(tuftKept(dist, o.range)), uTransTuftB.z));
     const ownTuftW = max(leafWidth.mul(uTransTuftB.x.mul(o.horizon ? 1.33 : 1)), minHalf).mul(nearTaper).mul(min(float(1).div(tuftKept(dist, o.range).sqrt()), uTransTuftB.z));
     const featheredTuftW = max(ownTuftW, pixel.mul(0.62));
-    const tuftW = mix(classicTuftW, featheredTuftW, uDistCull.w);
+    // (`horizonLod`'s narrower, feathered tufts only toward the horizon, from half of `horizonStart` out: nearer,
+    // they leave ground showing between them and a rough reads as a flat carpet.)
+    const featherShare = uDistCull.w.mul(smoothstep(uTransTuftC.z.mul(0.5), uTransTuftC.z, dist));
+    const tuftW = mix(classicTuftW, featheredTuftW, featherShare);
     const fineMaxPx = pixel.mul(float(1.15).add(uTransLeafB.x.mul(0.4)));
     const width = !o.field
       ? leafWidth.mul(fine ? float(1) : uTransTuftB.x)
@@ -2229,7 +2235,7 @@ export function createGrass(options: GrassOptions): Grass {
     const ownCol = vec3(baseCol.x, baseCol.y, baseCol.z);
     const against = mix(vec3(0.2140), mix(ownCol, vec3(dot(ownCol, vec3(0.3, 0.5, 0.2))), isDry), picture.z);
     // How much of the strip drawn is leaf: a leaf thinner than the pixel it was widened to is that much see-through.
-    const tuftCover = mix(float(1), clamp(ownTuftW.div(max(featheredTuftW, float(1e-6))), float(0.48), float(1)), uDistCull.w);
+    const tuftCover = mix(float(1), clamp(ownTuftW.div(max(featheredTuftW, float(1e-6))), float(0.48), float(1)), featherShare);
     const cover = o.field ? (fine ? clamp(leafWidth.div(seen), float(0.5), float(1)) : tuftCover) : float(1);
     // What is drawn on the leaf itself, pixel by pixel, when it is broad enough in the picture to show it
     // (see `leafMaterial`): how many pixels broad it is there, and how far its face is turned side-on to the sun.
