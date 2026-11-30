@@ -1,6 +1,6 @@
 import { type IncomingMessage } from "node:http";
 import { resolve } from "node:path";
-import { type Plugin, defineConfig } from "vite";
+import { type Plugin, defineConfig, searchForWorkspaceRoot } from "vite";
 
 /**
  * Biome Studio MCP dev bridge: lets the unified MCP server push biome/climate/camera updates
@@ -130,11 +130,9 @@ export default defineConfig({
   },
   server: {
     fs: {
-      allow: [
-        import.meta.dirname,
-        resolve(import.meta.dirname, "../trees"),
-        resolve(import.meta.dirname, "../grass"),
-      ],
+      // The pnpm workspace root: webgpu-trees and webgpu-grass resolve through workspace links to
+      // packages/trees and packages/grass, whose modules and assets are served from there.
+      allow: [searchForWorkspaceRoot(import.meta.dirname)],
     },
   },
   build: {

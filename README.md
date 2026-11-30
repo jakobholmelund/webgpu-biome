@@ -1,0 +1,42 @@
+# WebGPU landscape workspace
+
+One pnpm workspace for the landscape libraries and their reference host:
+
+| Package | Path | What it is |
+| --- | --- | --- |
+| `webgpu-trees` | [packages/trees](./packages/trees) | Trees, palms, and shrubs for three.js on WebGPU, with the tree lab. |
+| `webgpu-grass` | [packages/grass](./packages/grass) | Turf and meadows for three.js on WebGPU, with the grass lab. |
+| `webgpu-biome` | [packages/biome](./packages/biome) | The ecosystem host. Flora (`src/flora`) and rocks (`src/rocks`) still live here. |
+
+Biome depends on trees and grass through `workspace:*`. The plan for splitting out flora and rocks and shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
+
+## Requirements
+
+Node 22.20 or later (see `.node-version`) and pnpm 12.14 (pinned in `packageManager`). The labs need a browser with WebGPU.
+
+```bash
+pnpm install --frozen-lockfile
+```
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `pnpm typecheck` | `tsc --noEmit` in each package |
+| `pnpm test` | Each package's Node tests, one package at a time |
+| `pnpm build` | Each package's production lab build into `packages/*/dist` |
+| `pnpm check` | All three of the above |
+| `pnpm reference:scenes` | Fixed-seed Woodland Meadow and Palm Lagoon digests (`--check docs/reference-scenes.json` to compare) |
+| `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
+| `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
+| `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
+| `pnpm lab:flora` | Flora Studio at <http://localhost:5175/lab/?studio=flora> |
+| `pnpm lab:rocks` | Rock Studio at <http://localhost:5175/lab/?studio=rocks> |
+
+Each lab has a fixed port with `--strictPort`, so the three dev servers can run side by side. The biome, flora, and rocks views are pages of the same biome dev server; start one of those commands and open the other URLs in the same server.
+
+Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
+
+## MCP studios
+
+The root [.mcp.json](./.mcp.json) registers the three studio servers and pins each one to its own lab port (`TREES_LAB_URL`, `GRASS_LAB_URL`, `BIOME_LAB_URL`), so a push or capture reaches the intended lab when several are open. Each package's own `.mcp.json` still works when you open that package on its own.

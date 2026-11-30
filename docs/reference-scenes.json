@@ -1,0 +1,122 @@
+{
+  "node": "v22.20.0",
+  "platform": "darwin-arm64",
+  "scenes": {
+    "woodlandMeadow": {
+      "title": "Woodland Meadow",
+      "settings": {
+        "seed": 1337,
+        "side": 120,
+        "day": 172
+      },
+      "counts": {
+        "trees": 241,
+        "rocks": 71,
+        "groundFlora": 13500,
+        "epiphytes": 51,
+        "flora": 13551,
+        "turfCells": 57600,
+        "gridPosts": 14641
+      },
+      "meanShelter": 0.396033,
+      "turfHistogram": {
+        "0": 3605,
+        "1": 12405,
+        "2": 5982,
+        "3": 16921,
+        "4": 687,
+        "5": 6146,
+        "6": 2708,
+        "255": 9146
+      },
+      "digests": {
+        "grid.concavity": "Float32Array[14641] f8468d652b64f997",
+        "grid.exposure": "Float32Array[14641] 1b18b52ffb2ae641",
+        "grid.fertility": "Float32Array[14641] 25f03e12eee73d60",
+        "grid.heights": "Float32Array[14641] a3b9ae0761b4fc40",
+        "grid.moisture": "Float32Array[14641] d3fab6e6680d836a",
+        "grid.normals": "Float32Array[43923] 9229866e3e2fe80e",
+        "grid.slopeDeg": "Float32Array[14641] 994bce41b85d92d7",
+        "grid.soilPh": "Float32Array[14641] 1350f2866675c9b1",
+        "solved.canopy.coniferShare": "Float32Array[3721] a5376e4783a2164d",
+        "solved.canopy.litter": "Float32Array[3721] 0030b277b2c9bed6",
+        "solved.canopy.mycorrhiza": "Float32Array[3721] 46ef42036afcf840",
+        "solved.canopy.shelter": "Float32Array[3721] 91ef841acf3efe94",
+        "solved.canopy.sky": "Float32Array[3721] 9422bcec14070eea",
+        "solved.flora": "Float32Array[108408] 81bd028675e35317",
+        "solved.grassMap.ids": "Uint8Array[57600] 3be70fe21894078e",
+        "solved.rocks": "Float32Array[568] b8299f75edd5d8d1",
+        "solved.soil.fertility": "Float32Array[14641] 06c8c50800ef215b",
+        "solved.soil.soilPh": "Float32Array[14641] 385cc02c5bb2ccf6",
+        "solved.treeLeans": "Float32Array[482] 0e2d19a0235da5a7",
+        "solved.treeTints": "Float32Array[723] 25336b7edcb945cf",
+        "solved.trees": "Float32Array[2410] ec95424e4b163399"
+      },
+      "snapshotRoundTrip": {
+        "importOk": true,
+        "turfCellsChanged": 6122,
+        "turfCells": 57600
+      },
+      "timingMs": {
+        "solve": 310
+      }
+    },
+    "palmLagoon": {
+      "title": "Coastal Palm Lagoon",
+      "settings": {
+        "seed": 1337,
+        "side": 120,
+        "day": 172
+      },
+      "counts": {
+        "trees": 113,
+        "rocks": 76,
+        "groundFlora": 2064,
+        "epiphytes": 7,
+        "flora": 2071,
+        "turfCells": 57600,
+        "gridPosts": 14641
+      },
+      "meanShelter": 0.20957,
+      "turfHistogram": {
+        "0": 9657,
+        "1": 4030,
+        "2": 4579,
+        "3": 3690,
+        "4": 1,
+        "255": 35643
+      },
+      "digests": {
+        "grid.concavity": "Float32Array[14641] c48032b415cd640f",
+        "grid.exposure": "Float32Array[14641] f505a4a32aff1ad8",
+        "grid.fertility": "Float32Array[14641] 4342a1b9bd2b870d",
+        "grid.heights": "Float32Array[14641] 04865fdace0c6527",
+        "grid.moisture": "Float32Array[14641] d30da9096970f99e",
+        "grid.normals": "Float32Array[43923] b1807f243f762333",
+        "grid.slopeDeg": "Float32Array[14641] 618aa240f75c1794",
+        "grid.soilPh": "Float32Array[14641] 6bf6131ea583bf14",
+        "solved.canopy.coniferShare": "Float32Array[3721] 7be3fc7a7e3d07f6",
+        "solved.canopy.litter": "Float32Array[3721] c26a7a66a2b1baa1",
+        "solved.canopy.mycorrhiza": "Float32Array[3721] 04f89814e3f8d783",
+        "solved.canopy.shelter": "Float32Array[3721] 74922fea66f08f38",
+        "solved.canopy.sky": "Float32Array[3721] 7c874145ea6a6f00",
+        "solved.flora": "Float32Array[16568] 571e163b710109f6",
+        "solved.grassMap.ids": "Uint8Array[57600] a6d3b19377a1d9d0",
+        "solved.rocks": "Float32Array[608] ed05977ed195cf45",
+        "solved.soil.fertility": "Float32Array[14641] 83f2be2450948260",
+        "solved.soil.soilPh": "Float32Array[14641] fefd3dbde0062aa0",
+        "solved.treeLeans": "Float32Array[226] 48def7649b5894a5",
+        "solved.treeTints": "Float32Array[339] d63be1024fa7a4f0",
+        "solved.trees": "Float32Array[1130] ced5b03b47dcf8fd"
+      },
+      "snapshotRoundTrip": {
+        "importOk": true,
+        "turfCellsChanged": 9472,
+        "turfCells": 57600
+      },
+      "timingMs": {
+        "solve": 139
+      }
+    }
+  }
+}

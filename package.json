@@ -1,0 +1,24 @@
+{
+  "name": "webgpu-landscape-workspace",
+  "private": true,
+  "version": "0.0.0",
+  "description": "One workspace for webgpu-trees, webgpu-grass, and webgpu-biome (with flora and rocks still inside biome).",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.14.0",
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+    "test": "pnpm -r --workspace-concurrency=1 run test",
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "lab:trees": "pnpm --filter webgpu-trees exec vite --port 5173 --strictPort --open /lab/",
+    "lab:grass": "pnpm --filter webgpu-grass exec vite --port 5174 --strictPort --open /lab/",
+    "lab:biome": "pnpm --filter webgpu-biome exec vite --port 5175 --strictPort --open /lab/",
+    "lab:flora": "pnpm --filter webgpu-biome exec vite --port 5175 --strictPort --open /lab/?studio=flora",
+    "lab:rocks": "pnpm --filter webgpu-biome exec vite --port 5175 --strictPort --open /lab/?studio=rocks",
+    "reference:scenes": "pnpm --filter webgpu-biome exec node tools/reference-scenes.ts"
+  }
+}

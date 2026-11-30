@@ -25,8 +25,8 @@
     "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts"
   },
   "dependencies": {
-    "webgpu-grass": "link:../grass",
-    "webgpu-trees": "link:../trees"
+    "webgpu-grass": "workspace:*",
+    "webgpu-trees": "workspace:*"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

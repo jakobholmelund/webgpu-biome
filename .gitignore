@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-file/
+.pnpm-store/
+.DS_Store
+.claude/

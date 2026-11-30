@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "webgpu-trees": {
+      "command": "node",
+      "args": ["packages/trees/mcp/server.mjs"],
+      "env": { "TREES_LAB_URL": "http://localhost:5173" }
+    },
+    "webgpu-grass": {
+      "command": "node",
+      "args": ["packages/grass/mcp/server.mjs"],
+      "env": { "GRASS_LAB_URL": "http://localhost:5174" }
+    },
+    "webgpu-biome": {
+      "command": "node",
+      "args": ["packages/biome/mcp/server.mjs"],
+      "env": { "BIOME_LAB_URL": "http://localhost:5175" }
+    }
+  }
+}
