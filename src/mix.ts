@@ -3,10 +3,10 @@
 
 import * as THREE from "three/webgpu";
 import { Fn, If, cos, dot, exp, float, floor, length, max, mod, normalize, sin, step, vec2 } from "three/tsl";
-import { type MapSource, NO_GRASS } from "./field";
-import { type GrassMix, memberSalt, mixChances } from "./mixshare";
-import { hashCell } from "./placement";
-import { MAX_SPECIES } from "./species";
+import { type MapSource, NO_GRASS } from "./field.ts";
+import { type GrassMix, memberSalt, mixChances } from "./mixshare.ts";
+import { hashCell } from "./placement.ts";
+import { MAX_SPECIES } from "./species.ts";
 
 type Vec2 = THREE.Node<"vec2">;
 type Float = THREE.Node<"float">;

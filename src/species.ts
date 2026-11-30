@@ -6,7 +6,7 @@
 // names one.
 
 import * as THREE from "three/webgpu";
-import { type Bloom, MAX_BLOOMS } from "./flowers";
+import { type Bloom, MAX_BLOOMS } from "./flowers.ts";
 
 /** How a leaf ends: grown to a point, cut by a mower on a slant, or cut off square as close-mown turf is. */
 export type TipShape = "point" | "cut" | "square";
@@ -710,6 +710,12 @@ export const NATIVE_GRASSES: {
   wavyHairGrass: Species;
   creepingBent: Species;
   saltmarshRush: Species;
+  tuftedHairGrass: Species;
+  purpleMoorGrass: Species;
+  cottonGrass: Species;
+  pendulousSedge: Species;
+  crestedDogsTail: Species;
+  lymeGrass: Species;
 } = {
   sheepsFescue: turf("Sheep's fescue", 4, {
     height: 0.18, heightSpread: 0.7, density: 0.85, width: 0.00045, widthSpread: 0.00015, tip: "point",
@@ -724,9 +730,9 @@ export const NATIVE_GRASSES: {
     blooms: [],
   }),
   yorkshireFog: turf("Yorkshire fog", 5, {
-    height: 0.35, heightSpread: 0.6, density: 0.7, width: 0.005, widthSpread: 0.002, tip: "point",
-    splay: 0.9, droop: 1.1, twist: 1, seedHead: 1, seedShare: 0.3, stiffness: 0.15, clump: 0.8, disorder: 1,
-    color: "#8ea57a", tipTint: [1.08, 1.06, 0.96], seedTint: [1.45, 1.22, 1.24], rootShade: 0.4, variation: 0.2, dry: 0.12, sheen: 0, edgeBlend: 1,
+    height: 0.35, heightSpread: 0.72, density: 0.7, width: 0.005, widthSpread: 0.002, tip: "point",
+    splay: 0.9, droop: 1.15, twist: 1, seedHead: 1, seedShare: 0.42, stiffness: 0.15, clump: 0.8, tussock: 0.25, disorder: 1,
+    color: "#8ea57a", tipTint: [1.08, 1.06, 0.96], seedTint: [1.78, 1.02, 1.38], rootShade: 0.4, variation: 0.2, dry: 0.16, sheen: 0, edgeBlend: 1,
     blooms: [],
   }),
   sweetVernal: turf("Sweet vernal grass", 5, {
@@ -736,9 +742,9 @@ export const NATIVE_GRASSES: {
     blooms: [],
   }),
   wavyHairGrass: turf("Wavy hair-grass", 4, {
-    height: 0.18, heightSpread: 0.7, density: 0.9, width: 0.00045, widthSpread: 0.0002, tip: "point",
-    splay: 1, droop: 1, twist: 1, seedHead: 1, seedShare: 0.4, stiffness: 0.25, clump: 1, tussock: 0.3, disorder: 1,
-    color: "#6f9052", tipTint: [1.1, 1.08, 0.9], seedTint: [1.4, 1.26, 1.36], rootShade: 0.42, variation: 0.2, dry: 0.15, sheen: 0.6, edgeBlend: 0.8,
+    height: 0.18, heightSpread: 0.78, density: 0.9, width: 0.00045, widthSpread: 0.0002, tip: "point",
+    splay: 1, droop: 1, twist: 1, seedHead: 1, seedShare: 0.45, stiffness: 0.25, clump: 1, tussock: 0.38, disorder: 1,
+    color: "#6f9052", tipTint: [1.1, 1.08, 0.9], seedTint: [1.58, 1.28, 1.56], rootShade: 0.42, variation: 0.2, dry: 0.16, sheen: 0.6, edgeBlend: 0.8,
     blooms: [],
   }),
   creepingBent: turf("Creeping bent", 4, {
@@ -751,6 +757,42 @@ export const NATIVE_GRASSES: {
     height: 0.4, heightSpread: 0.45, density: 0.9, tufted: true, width: 0.0014, widthSpread: 0.0005, tip: "point",
     splay: 0.35, droop: 0.1, twist: 0, seedHead: 0, stiffness: 0.8, clump: 0.6, disorder: 0.6, tussock: 0.15, stem: 1, flower: 0.4,
     color: "#4d6b3c", tipTint: [1.1, 1.0, 0.8], rootShade: 0.4, variation: 0.2, dry: 0.15, sheen: 0.8, edgeBlend: 0.6,
+    blooms: [],
+  }),
+  tuftedHairGrass: turf("Tufted hair-grass", 5, {
+    height: 0.62, heightSpread: 0.72, density: 0.95, tufted: true, width: 0.0042, widthSpread: 0.0014, tip: "point",
+    splay: 0.95, droop: 1.05, twist: 0.85, seedHead: 1, seedShare: 0.48, stiffness: 0.35, clump: 1, clumpScale: 1.45, tussock: 0.55, disorder: 1,
+    color: "#5e8048", tipTint: [1.1, 1.06, 0.9], seedTint: [1.62, 1.48, 1.08], rootShade: 0.38, variation: 0.22, dry: 0.22, sheen: 0.45, edgeBlend: 0.9,
+    blooms: [],
+  }),
+  purpleMoorGrass: turf("Purple moor-grass", 5, {
+    height: 0.48, heightSpread: 0.68, density: 0.88, tufted: true, width: 0.0038, widthSpread: 0.0012, tip: "point",
+    splay: 0.82, droop: 0.95, twist: 0.8, seedHead: 1, seedShare: 0.44, stiffness: 0.32, clump: 1, clumpScale: 1.35, tussock: 0.62, disorder: 1,
+    color: "#6d8c54", tipTint: [1.12, 1.04, 0.88], seedTint: [1.38, 0.96, 1.32], rootShade: 0.4, variation: 0.24, dry: 0.28, sheen: 0.3, edgeBlend: 0.85,
+    blooms: [],
+  }),
+  cottonGrass: turf("Cotton-grass", 5, {
+    height: 0.36, heightSpread: 0.55, density: 0.82, tufted: true, width: 0.0022, widthSpread: 0.0008, tip: "point",
+    splay: 0.55, droop: 0.5, twist: 0.35, seedHead: 1, seedShare: 0.52, stiffness: 0.45, clump: 0.9, clumpScale: 1.2, tussock: 0.48, disorder: 0.85,
+    color: "#597a49", tipTint: [1.08, 1.02, 0.86], seedTint: [2.25, 2.22, 2.15], rootShade: 0.42, variation: 0.2, dry: 0.18, sheen: 0.35, edgeBlend: 0.75,
+    blooms: [],
+  }),
+  pendulousSedge: turf("Pendulous sedge", 5, {
+    height: 0.68, heightSpread: 0.58, density: 0.92, tufted: true, width: 0.0075, widthSpread: 0.0022, tip: "point",
+    splay: 1.15, droop: 1.35, twist: 0.65, seedHead: 1, seedShare: 0.36, stiffness: 0.28, clump: 1, clumpScale: 1.5, tussock: 0.45, disorder: 0.9,
+    color: "#4b7638", tipTint: [1.08, 1.06, 0.92], seedTint: [1.22, 1.15, 0.78], rootShade: 0.36, variation: 0.18, dry: 0.1, sheen: 0.65, edgeBlend: 0.8,
+    blooms: [],
+  }),
+  crestedDogsTail: turf("Crested dog's-tail", 4, {
+    height: 0.28, heightSpread: 0.62, density: 0.85, tufted: true, width: 0.0024, widthSpread: 0.0009, tip: "point",
+    splay: 0.75, droop: 0.75, twist: 0.7, seedHead: 1, seedShare: 0.38, stiffness: 0.42, clump: 0.65, tussock: 0.18, disorder: 0.95,
+    color: "#6c914d", tipTint: [1.09, 1.07, 0.92], seedTint: [1.46, 1.38, 0.96], rootShade: 0.42, variation: 0.2, dry: 0.15, sheen: 0.35, edgeBlend: 0.9,
+    blooms: [],
+  }),
+  lymeGrass: turf("Lyme-grass", 5, {
+    height: 0.74, heightSpread: 0.48, density: 0.95, tufted: true, width: 0.0062, widthSpread: 0.0018, tip: "point",
+    splay: 0.6, droop: 0.42, twist: 0.35, seedHead: 1, seedShare: 0.32, stiffness: 0.68, clump: 1, clumpScale: 1.8, tussock: 0.78, disorder: 0.65,
+    color: "#6d9387", tipTint: [1.12, 1.1, 0.94], seedTint: [1.55, 1.44, 1.12], rootShade: 0.48, variation: 0.18, dry: 0.22, sheen: 0.55, edgeBlend: 0.8,
     blooms: [],
   }),
 };

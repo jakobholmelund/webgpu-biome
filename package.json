@@ -20,7 +20,8 @@
     "dev": "vite --open /lab/",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/boundary.test.mjs test/placement.test.mjs test/mix.test.mjs"
+    "mcp": "node mcp/server.mjs",
+    "test": "node --test test/boundary.test.mjs test/placement.test.mjs test/mix.test.mjs test/distance.test.mjs test/transitions.test.mjs test/mcp.test.ts"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

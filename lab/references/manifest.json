@@ -1,0 +1,58 @@
+{
+  "about": "Studio botanical reference plates (`clump` & `grazing`) for unmown natural grasses and rushes in webgpu-grass.",
+  "credit": "Botanical studio reference",
+  "species": {
+    "Marram": {
+      "latin": "Ammophila arenaria",
+      "views": {
+        "clump": {
+          "file": "marram-clump.jpg",
+          "shows": "Stiff grey-green rolled blades (~80 cm), dry straw base blades, and tall pale-cream cylindrical seed spikes."
+        },
+        "grazing": {
+          "file": "marram-grazing.jpg",
+          "shows": "Dune stand in low morning sun: spaced tussocks, pale sand between bases, and sunlit cylindrical spikes."
+        }
+      }
+    },
+    "Yorkshire fog": {
+      "latin": "Holcus lanatus",
+      "views": {
+        "clump": {
+          "file": "yorkshire-fog-clump.jpg",
+          "shows": "Soft matte grey-green flat blades arching from a tussock with feathery pinkish-purple panicles rising above."
+        },
+        "grazing": {
+          "file": "yorkshire-fog-grazing.jpg",
+          "shows": "Damp meadow stand backlit at 16 deg: drooping downy blades beneath a haze of pinkish-purple panicles."
+        }
+      }
+    },
+    "Wavy hair-grass": {
+      "latin": "Deschampsia flexuosa",
+      "views": {
+        "clump": {
+          "file": "wavy-hair-grass-clump.jpg",
+          "shows": "Low dense cushion (~18 cm) of thread-fine bristles strongly overtopped by wavy stems and silvery-purple panicles."
+        },
+        "grazing": {
+          "file": "wavy-hair-grass-grazing.jpg",
+          "shows": "Heathland stand at low sun: dark bristle cushions veiled by shimmering airy silvery-purple spikelets."
+        }
+      }
+    },
+    "Soft rush": {
+      "latin": "Juncus effusus",
+      "views": {
+        "clump": {
+          "file": "soft-rush-clump.jpg",
+          "shows": "Dense tussock of glossy cylindrical leafless stems (~75 cm) with straw dead stems and brown lateral flower tufts."
+        },
+        "grazing": {
+          "file": "soft-rush-grazing.jpg",
+          "shows": "Wet marsh tussocks with dark soil gaps between stiff fanning stems and upper lateral flower clusters."
+        }
+      }
+    }
+  }
+}

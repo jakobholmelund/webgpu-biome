@@ -5,7 +5,7 @@
 
 import * as THREE from "three/webgpu";
 import { Fn, dot, float, floor, fract, instanceIndex, int, mod, storage, uniform, uniformArray, vec2, vec3, vec4 } from "three/tsl";
-import { RANK_SIDE, grassRanks } from "./rank";
+import { RANK_SIDE, grassRanks } from "./rank.ts";
 
 type Vec2 = THREE.Node<"vec2">;
 type Float = THREE.Node<"float">;

@@ -7,7 +7,7 @@
 // distance fields) writes a source of its own with the same `sample`.
 
 import * as THREE from "three/webgpu";
-import { MAX_SPECIES } from "./species";
+import { MAX_SPECIES } from "./species.ts";
 import { abs, clamp, cos, dot, float, floor, fract, int, max, min, mix, normalize, sin, smoothstep, step, storage, texture, uniform, vec2, vec3 } from "three/tsl";
 
 type Vec2 = THREE.Node<"vec2">;

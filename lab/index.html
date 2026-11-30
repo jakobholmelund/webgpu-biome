@@ -77,7 +77,11 @@
     <figure id="photo" class="paper" hidden>
       <img id="photo-img" alt="" />
       <figcaption>
-        <span class="tag">The real thing</span>
+        <div class="ref-head">
+          <span class="tag">Reference</span>
+          <div class="seg ref-views" id="photo-views" role="group" aria-label="Reference view"></div>
+          <button class="plain ref-match" id="photo-match" type="button" title="Snap the lab camera to match this reference view" hidden>Match view</button>
+        </div>
         <span id="photo-shows"></span>
         <a id="photo-credit" target="_blank" rel="noopener noreferrer"></a>
       </figcaption>
@@ -96,7 +100,7 @@
       <header>
         <div>
           <h1 id="gallery-title">What grass can be</h1>
-          <p>Fourteen scenes, drawn live in this window from the same few numbers. Pick one, then walk about in it and change anything.</p>
+          <p>Fifteen scenes, drawn live in this window from the same few numbers. Pick one, then walk about in it and change anything.</p>
         </div>
         <button class="plain" id="gallery-close" type="button">Close</button>
       </header>

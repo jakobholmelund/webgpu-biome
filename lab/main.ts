@@ -13,26 +13,28 @@
 import * as THREE from "three/webgpu";
 import { dot, float, length, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
-import { FLOWERS, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
+import { DEFAULT_TRANSITIONS, FLOWERS, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
 import { LEAF_ART } from "./leafart";
 import { type PlotLayout, TURF_LAYOUT, makeHeights, makeMap } from "./world";
 import { SCENES, type Scene } from "./scenes";
-import { REFERENCES } from "./reference";
+import { type ReferenceCard, type StudioRefView, referencesForSpecies } from "./reference";
 
 // (v2: a leaf's width became its whole breadth, where it had been half of it.)
 // (v3: the lab starts from the named turf grasses, eight of them.)
 const STORE_KEY = "grass-lab-preset-v3";
 /** Which lab this is, shown in the status strip: so a picture of it says what was drawn. Change it with the grass. */
-const LAB_BUILD = "b71";
+const LAB_BUILD = "b76";
 const query = new URLSearchParams(location.search);
 /** The most species a scene of the lab's has. */
-const LAB_ROWS = 11;
+const LAB_ROWS = 16;
 
 interface Preset {
   version: 1;
   species: Species[];
   style: { broad: number; flat: number };
   look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes?: number; mown?: boolean };
+  distance?: Partial<GrassDistance>;
+  transitions?: Partial<GrassTransitions>;
 }
 
 function fail(text: string): never {
@@ -273,6 +275,8 @@ async function start() {
     species: cloneSpecies(species),
     style: { ...grass.style },
     look: { clumpSize: grass.look.clumpSize, macro: grass.look.macro, edgeWobble: grass.look.edgeWobble, groundShade: grass.look.groundShade, stripes: grass.look.stripes, mown: grass.look.mown },
+    distance: { ...grass.distance },
+    transitions: { ...grass.transitions },
   });
   /** Take a preset in; the reason if it cannot be. */
   const load = (value: unknown): string | null => {
@@ -285,6 +289,8 @@ async function start() {
     species = cloneSpecies(p.species!);
     Object.assign(grass.style, { broad: p.style!.broad, flat: p.style!.flat });
     Object.assign(grass.look, { clumpSize: p.look!.clumpSize, macro: p.look!.macro, edgeWobble: p.look!.edgeWobble, groundShade: p.look!.groundShade, stripes: Number.isFinite(p.look!.stripes) ? p.look!.stripes : 1, mown: p.look!.mown === true });
+    Object.assign(grass.distance, resolveDistance(p.distance));
+    Object.assign(grass.transitions, resolveTransitions(p.transitions));
     grass.setSpecies(species);
     rebuildSpecies();
     refreshNumbers();
@@ -353,6 +359,41 @@ async function start() {
   shownAs(detailPanel, grass.look, "fold", 100, 0, 250, "fold of near leaves (%)");
   shownAs(detailPanel, grass.look, "relief", 100, 0, 200, "depth of the ground (%)");
   detailPanel.add(grass.look, "leafPixels", 0, 3, 0.05).name("drop leaves thinner than (px)");
+  const distancePanel = sceneGui.addFolder("Distance");
+  distancePanel.add(grass.distance, "frustumCull").name("frustum culling").onChange(save);
+  distancePanel.add(grass.distance, "horizonCull").name("horizon occlusion culling").onChange(save);
+  distancePanel.add(grass.distance, "grazingLod").name("grazing-angle LOD").onChange(save);
+  distancePanel.add(grass.distance, "horizonLod").name("horizon blade LOD (84 m)").onChange(save);
+  distancePanel.add(grass.distance, "hexGround").name("hex-tiled far ground").onChange(save);
+  distancePanel.add(grass.distance, "windSheen").name("wind sheen on far ground").onChange(save);
+  const transitionsPanel = sceneGui.addFolder("Transitions");
+  transitionsPanel.close();
+  shownAs(transitionsPanel, grass.transitions, "reachScale", 100, 30, 105, "fine reach (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "falloffPower", 0.5, 4, 0.1).name("fine falloff curve").onChange(save);
+  transitionsPanel.add(grass.transitions, "leafFadeStart", 0, 2.0, 0.02).name("leaf fade start (px)").onChange(save);
+  transitionsPanel.add(grass.transitions, "leafFadeEnd", 0, 1.5, 0.02).name("leaf fade end (px)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "broadenMax", 100, 0, 300, "max fine broaden (%)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "fineFlatten", 100, 0, 100, "flatten thinned fine (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "heightThinFrom", 0.5, 20, 0.5).name("altitude thin from (m)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "heightThinLeast", 100, 5, 100, "altitude min kept (%)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftStart", 100, 5, 140, "tuft fade start (% reach)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftFull", 100, 10, 180, "tuft fade full (% reach)").onChange(save);
+  transitionsPanel.add(grass.transitions, "tuftMinDist", 0.4, 10, 0.1).name("min tuft distance (m)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "unseenTufts", 100, 0, 100, "early unseen tufts (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "tuftWidthScale", 0.8, 5, 0.1).name("tuft width (x leaf)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftMinWidth", 1000, 0, 12, "min tuft width (mm)", 1).onChange(save);
+  transitionsPanel.add(grass.transitions, "tuftWidenMax", 1, 4.5, 0.1).name("max far tuft widen (x)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftShadeMatch", 100, 0, 100, "near tuft shade match (%)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftsToGroundStart", 100, 15, 98, "tufts to ground start (%)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "tuftsToGroundEnd", 100, 20, 100, "tufts to ground end (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "horizonStart", 14, 70, 1).name("horizon fade start (m)").onChange(save);
+  transitionsPanel.add(grass.transitions, "horizonEnd", 18, 80, 1).name("horizon fade end (m)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "groundShadeLift", 100, 0, 100, "ground under shade lift (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "groundDetailTo", 3, 40, 0.5).name("ground relief to (m)").onChange(save);
+  transitionsPanel.add(grass.transitions, "groundGrainTo", 1, 35, 0.5).name("ground tip grain to (m)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "edgeRamp", 100, 0, 100, "border height ramp (cm)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "edgeBlendScale", 100, 0, 300, "border straying (%)").onChange(save);
+  transitionsPanel.add({ reset: () => { Object.assign(grass.transitions, DEFAULT_TRANSITIONS); refreshNumbers(); save(); } }, "reset").name("Reset transitions");
   const fieldPanel = sceneGui.addFolder("Field");
   shownAs(fieldPanel, grass.look, "clumpSize", 100, 20, 300, "clump size (cm)").onChange(save);
   shownAs(fieldPanel, grass.look, "macro", 100, 0, 100, "colour drift (%)").onChange(save);
@@ -531,26 +572,63 @@ async function start() {
   });
 
   /** Which of the inspector's folders are shut, by title, so that making it again leaves them as they were. */
-  // The photograph: a real stand of the species being edited, beside the drawn one, to set it against.
-  const photo = { on: true };
+  // Reference card beside the lab: multi-view studio plates (`clump`, `grazing`) + any user photo.
+  type StudioViewName = "clump" | "tuft" | "grazing" | "sward" | "ball-lie" | "stripes";
+  const photo = { on: true, activeView: "clump" as StudioRefView };
+  let activeRefCard: ReferenceCard | null = null;
+  let applyStudioView = (_v: StudioViewName, _row?: number) => {};
   const refreshPhoto = () => {
-    const ref = REFERENCES.find((r) => r.species === species[chosen.row]?.name);
-    el("open-photo").hidden = !ref;
+    const cards = referencesForSpecies(species[chosen.row]?.name ?? "");
+    el("open-photo").hidden = cards.length === 0;
     el("open-photo").setAttribute("aria-pressed", String(photo.on));
-    el("photo").hidden = !ref || !photo.on;
-    if (!ref) return;
+    el("photo").hidden = cards.length === 0 || !photo.on;
+    if (cards.length === 0) {
+      activeRefCard = null;
+      return;
+    }
+    const card = cards.find((c) => c.view === photo.activeView) ?? cards[0];
+    photo.activeView = card.view;
+    activeRefCard = card;
+
     const img = el<HTMLImageElement>("photo-img");
-    const src = new URL(`./reference/${ref.file}`, import.meta.url).href;
-    if (img.src !== src) img.src = src;
-    img.alt = ref.shows;
-    el("photo-shows").textContent = ref.shows;
+    if (img.src !== card.url) img.src = card.url;
+    img.alt = card.shows;
+    el("photo-shows").textContent = card.shows;
+
     const credit = el<HTMLAnchorElement>("photo-credit");
-    credit.textContent = `${ref.credit} · ${ref.licence}`;
-    credit.href = ref.source;
+    credit.textContent = card.credit;
+    if (card.source) {
+      credit.href = card.source;
+      credit.hidden = false;
+    } else {
+      credit.removeAttribute("href");
+      credit.hidden = !card.credit;
+    }
+
+    const viewsHost = el("photo-views");
+    viewsHost.replaceChildren(
+      ...cards.map((c) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = c.label;
+        b.setAttribute("aria-pressed", String(c.view === card.view));
+        b.addEventListener("click", () => {
+          photo.activeView = c.view;
+          refreshPhoto();
+          if (c.view !== "photo") applyStudioView(c.view, chosen.row);
+        });
+        return b;
+      }),
+    );
+    const matchBtn = el("photo-match");
+    matchBtn.hidden = card.view === "photo";
   };
   el("open-photo").addEventListener("click", () => {
     photo.on = !photo.on;
     refreshPhoto();
+  });
+  el("photo-match").addEventListener("click", () => {
+    if (activeRefCard && activeRefCard.view !== "photo") applyStudioView(activeRefCard.view, chosen.row);
   });
   el("photo-close").addEventListener("click", () => {
     photo.on = false;
@@ -761,6 +839,11 @@ async function start() {
     save();
     refreshCaption();
   };
+  const THUMBS = import.meta.glob<string>("./thumbs/*.jpg", {
+    eager: true,
+    query: "?url",
+    import: "default",
+  });
   el("gallery-cards").replaceChildren(...SCENES.map((sc, i) => {
     const card = document.createElement("button");
     card.type = "button";
@@ -770,11 +853,14 @@ async function start() {
     // (Until its picture is there, a card is its grass's own colour.)
     const main = sc.species[sc.row];
     picture.style.background = `linear-gradient(to top, color-mix(in srgb, ${main.color} 78%, black), ${main.color} 58%, #c6d6e2 58%, #7fa7d6)`;
-    const img = new Image();
-    img.alt = "";
-    img.addEventListener("error", () => img.remove());
-    picture.append(img);
-    img.src = new URL(`./thumbs/${sc.id}.jpg`, import.meta.url).href;
+    const thumbUrl = THUMBS[`./thumbs/${sc.id}.jpg`];
+    if (thumbUrl) {
+      const img = new Image();
+      img.alt = "";
+      img.addEventListener("error", () => img.remove());
+      img.src = thumbUrl;
+      picture.append(img);
+    }
     const title = document.createElement("span");
     title.className = "title";
     title.textContent = sc.title;
@@ -948,19 +1034,20 @@ async function start() {
     renderer.render(scene, camera);
 
     // (How many plants were drawn: asked of the graphics card now and then, as it is a wait.)
-    if (!counting && frames % 30 === 0) {
+    if (!counting && frames % 12 === 0) {
       counting = true;
       grass.countDrawn(renderer).then((n) => (drawn = n), () => undefined).finally(() => (counting = false));
     }
     frames++;
     const wall = performance.now();
-    if (wall - fpsSince > 500) {
+    if (wall - fpsSince > 250) {
       fps = (frames * 1000) / (wall - fpsSince);
       frames = 0;
       fpsSince = wall;
+      const fmtPlants = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`);
       if (wall > saidUntil) hud.textContent = onBench
         ? `${bench.show} · ${species[chosen.row].name} · ${tallLabel(specimen.height)} tall`
-        : `${fps.toFixed(0)} frames a second · ${(drawn / 1000).toFixed(0)}k of ${(grass.stats.plants / 1000).toFixed(0)}k plants drawn · eye at ${view.eye < 1 ? `${(view.eye * 100).toFixed(0)} cm` : `${view.eye.toFixed(1)} m`}`;
+        : `${fps.toFixed(0)} frames a second · ${fmtPlants(drawn)} of ${(grass.stats.plants / 1000).toFixed(0)}k plants drawn · eye at ${view.eye < 1 ? `${(view.eye * 100).toFixed(0)} cm` : `${view.eye.toFixed(1)} m`}`;
     }
   }
   renderer.setAnimationLoop(() => {
@@ -1028,6 +1115,216 @@ async function start() {
     navigator.clipboard.writeText(el("bench-text").textContent ?? "").then(() => (el("bench-note").textContent = "Copied."), () => (el("bench-note").textContent = "Could not copy: select the text instead."));
   });
 
+  applyStudioView = (viewName, row = chosen.row) => {
+    chosen.row = Math.max(0, Math.min(species.length - 1, row));
+    const sp = species[chosen.row];
+    if (viewName === "clump" || viewName === "tuft") {
+      bench.show = viewName === "tuft" ? "One tuft" : "One clump";
+      bench.another = 1;
+      bench.yaw = viewName === "tuft" ? 0.55 : 0.7;
+      bench.pitch = viewName === "tuft" ? 0.16 : 0.2;
+      bench.zoom = viewName === "tuft" ? 0.92 : 0.95;
+      light.sunAzimuth = 300;
+      light.sunElevation = 32;
+      light.windHeading = 70;
+      light.windSpeed = viewName === "tuft" ? 1.0 : 1.5;
+      setBench();
+    } else if (viewName === "grazing") {
+      bench.show = "The plot";
+      setPlot(chosen.row);
+      setBall(null);
+      grass.look.mown = false;
+      const eye = Math.min(0.88, Math.max(0.24, (sp?.height ?? 0.3) * 1.25));
+      Object.assign(view, { x: -14, z: 6, eye, yaw: 2.35, pitch: -0.14, fov: 44 });
+      light.sunAzimuth = 315;
+      light.sunElevation = 16;
+      light.windHeading = 210;
+      light.windSpeed = 3.5;
+    } else if (viewName === "sward") {
+      bench.show = "The plot";
+      setPlot(chosen.row);
+      setBall(null);
+      grass.look.mown = false;
+      Object.assign(view, { x: -14, z: 8, eye: 1.55, yaw: 2.35, pitch: -0.26, fov: 48 });
+      light.sunAzimuth = 205;
+      light.sunElevation = 34;
+      light.windHeading = 240;
+      light.windSpeed = 3.5;
+    } else if (viewName === "ball-lie") {
+      bench.show = "The plot";
+      setPlot(chosen.row);
+      grass.look.mown = true;
+      Object.assign(view, { x: 10.6, z: 21, eye: 0.22, yaw: 0.36, pitch: -0.38, fov: 36 });
+      setBall({ ahead: 0.45, showing: 0.5, uncover: 0.55 });
+      light.sunAzimuth = 140;
+      light.sunElevation = 36;
+      light.windHeading = 90;
+      light.windSpeed = 2.0;
+    } else if (viewName === "stripes") {
+      bench.show = "The plot";
+      setPlot(chosen.row);
+      setBall(null);
+      grass.look.mown = true;
+      mow.width = 2.6;
+      mow.heading = 10;
+      Object.assign(view, { x: 2, z: 24, eye: 4.5, yaw: 0.18, pitch: -0.28, fov: 48 });
+      light.sunAzimuth = 215;
+      light.sunElevation = 24;
+      light.windHeading = 70;
+      light.windSpeed = 2.0;
+    }
+    refreshBar();
+    refreshShow();
+    refreshEye();
+    refreshLight();
+    refreshRail();
+    refreshNumbers();
+  };
+
+  interface McpPayload {
+    speciesKey?: string;
+    species?: Species;
+    studioView?: "clump" | "tuft" | "grazing" | "sward" | "ball-lie" | "stripes";
+    sceneId?: string;
+    sun?: [number, number];
+    wind?: [number, number];
+    style?: Partial<{ broad: number; flat: number }>;
+    distance?: Partial<GrassDistance>;
+    transitions?: Partial<GrassTransitions>;
+    showPhoto?: boolean;
+  }
+
+  const applyMcpPayload = async (payload: McpPayload) => {
+    if (typeof payload.sceneId === "string") {
+      const idx = SCENES.findIndex((sc) => sc.id === payload.sceneId);
+      if (idx >= 0) applyScene(idx);
+    }
+
+    let nextSp: Species | null = null;
+    if (payload.species && !checkSpecies([payload.species])) {
+      nextSp = cloneSpecies([payload.species])[0];
+    } else if (typeof payload.speciesKey === "string" && payload.speciesKey in GRASSES) {
+      nextSp = cloneSpecies([GRASSES[payload.speciesKey as GrassName]])[0];
+    }
+
+    if (nextSp) {
+      const existingRow = species.findIndex((s) => s.name.toLowerCase() === nextSp!.name.toLowerCase());
+      if (existingRow >= 0) chosen.row = existingRow;
+      species[chosen.row] = nextSp;
+      grass.setSpecies(species);
+      await grass.bakeGround(renderer, chosen.row);
+      rebuildSpecies();
+      save();
+    }
+
+    if (payload.style) Object.assign(grass.style, payload.style);
+    if (payload.distance) Object.assign(grass.distance, resolveDistance({ ...grass.distance, ...payload.distance }));
+    if (payload.transitions) Object.assign(grass.transitions, resolveTransitions({ ...grass.transitions, ...payload.transitions }));
+    if (Array.isArray(payload.sun) && payload.sun.length === 2) {
+      light.sunAzimuth = Number(payload.sun[0]);
+      light.sunElevation = Number(payload.sun[1]);
+    }
+    if (Array.isArray(payload.wind) && payload.wind.length === 2) {
+      light.windHeading = Number(payload.wind[0]);
+      light.windSpeed = Number(payload.wind[1]);
+    }
+    if (payload.studioView) applyStudioView(payload.studioView, chosen.row);
+    if (typeof payload.showPhoto === "boolean") {
+      photo.on = payload.showPhoto;
+      refreshPhoto();
+    }
+    refreshNumbers();
+  };
+
+  const captureMcpViews = async (ask: {
+    speciesKey?: string;
+    species?: Species;
+    views?: string[];
+    maxPx?: number;
+    keepState?: boolean;
+  }) => {
+    const prevShow = bench.show;
+    const prevPlot = field.plot;
+    const prevRow = chosen.row;
+    const prevView = { ...view };
+    const prevLight = { ...light };
+    const prevMown = grass.look.mown;
+    const prevBall = { ...ballSet };
+
+    try {
+      if (ask.species || ask.speciesKey) {
+        await applyMcpPayload({ species: ask.species, speciesKey: ask.speciesKey });
+      }
+      const requested = Array.isArray(ask.views) && ask.views.length > 0 ? ask.views : ["clump", "grazing", "sward"];
+      const maxPx = typeof ask.maxPx === "number" ? Math.max(240, Math.min(1200, Math.round(ask.maxPx))) : 768;
+      const shots: { view: string; width: number; height: number; data: string; species: string }[] = [];
+      const out = document.createElement("canvas");
+      const outCtx = out.getContext("2d")!;
+
+      for (const v of requested) {
+        if (v === "clump" || v === "tuft" || v === "grazing" || v === "sward" || v === "ball-lie" || v === "stripes") {
+          applyStudioView(v, chosen.row);
+        }
+        for (let i = 0; i < 4; i++) tick(last + 1 / 60);
+
+        const cw = canvas.width;
+        const ch = canvas.height;
+        const srcW = Math.min(cw, Math.round((ch * 3) / 2));
+        const srcH = Math.round((srcW * 2) / 3);
+        const sx = Math.round((cw - srcW) * 0.5);
+        const sy = Math.round((ch - srcH) * 0.5);
+        out.width = maxPx;
+        out.height = Math.round((maxPx * 2) / 3);
+        outCtx.drawImage(canvas, sx, sy, srcW, srcH, 0, 0, out.width, out.height);
+        const pngData = out.toDataURL("image/png").split(",")[1] ?? "";
+        shots.push({ view: v, width: out.width, height: out.height, data: pngData, species: species[chosen.row]?.name ?? "Unknown" });
+      }
+      return { ok: true, shots };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (!ask.keepState) {
+        chosen.row = prevRow;
+        bench.show = prevShow;
+        setPlot(prevPlot);
+        Object.assign(view, prevView);
+        Object.assign(light, prevLight);
+        grass.look.mown = prevMown;
+        setBall(prevBall.on ? { ahead: prevBall.ahead, showing: prevBall.showing, uncover: prevBall.uncover } : null);
+        setBench();
+        refreshBar();
+        refreshShow();
+        refreshEye();
+        refreshLight();
+        refreshRail();
+        refreshNumbers();
+        tick(last + 1 / 60);
+      }
+    }
+  };
+
+  if (import.meta.hot) {
+    import.meta.hot.on("grass:mcp-push", (msg: { payload?: McpPayload }) => {
+      if (msg?.payload) void applyMcpPayload(msg.payload);
+    });
+    import.meta.hot.on("grass:mcp-capture", (msg: { id: string; speciesKey?: string; species?: Species; views?: string[]; maxPx?: number; keepState?: boolean }) => {
+      void (async () => {
+        const reply = await captureMcpViews(msg);
+        await fetch(`/__mcp/capture-reply?id=${encodeURIComponent(msg.id)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(reply),
+        });
+      })();
+    });
+    void fetch("/__mcp/state")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res: { state?: McpPayload | null } | null) => {
+        if (res?.state) void applyMcpPayload(res.state);
+      })
+      .catch(() => undefined);
+  }
+
   // For checking the lab by script: a pane out of view draws no frames of its own.
   (window as unknown as Record<string, unknown>).__grassLab = {
     view,
@@ -1043,6 +1340,8 @@ async function start() {
     bench,
     specimen,
     setBench,
+    applyStudioView,
+    captureMcpViews,
     addPictures,
     /** Draw `n` frames, `dt` seconds apart. */
     frame(n = 1, dt = 1 / 60) {

@@ -86,6 +86,14 @@ grass.update(renderer, camera, timeSeconds, lookAt);
   grass keeps as many as it is given species; `speciesMap` keeps a channel
   to each row its map may hold (`rows`), four to a texture.
 - **Style** (`grass.style`) is how it is drawn, apart from what it is.
+- **Distance** (`options.distance` / `grass.distance`) lets a host switch each distance technique on or off (`frustumCull`, `horizonCull`, `grazingLod`, `horizonLod`, `hexGround`, `windSheen`—all on by default; `distance: false` turns all off):
+  - `frustumCull`: Gribb-Hartmann clip-space sphere culling in compute (keeping near shadow-casters within 2.6 m).
+  - `horizonCull`: 6-step heightfield ray occlusion culling behind hills and dunes.
+  - `grazingLod`: denser silhouettes along ridges and faster ground fade when looking steeply down.
+  - `horizonLod`: procedural 16-triangle horizon blade ring out to 84 m with constant-density handoff and sub-pixel tuft feathering.
+  - `hexGround`: variance-preserving 3-tap simplex hex-tiling on distant ground (7–84 m) with zero extra texture bindings.
+  - `windSheen`: analytical wind-tilted canopy reflectance and sheen waves on distant tall grass.
+- **Transitions** (`options.transitions` / `grass.transitions`) exposes runtime shader uniforms for every distance border, sub-pixel fade, fine-to-tuft handoff (`tuftStart`, `tuftFull`, `tuftMinDist`, `unseenTufts`, `tuftWidthScale`, `tuftMinWidth`, `tuftShadeMatch`), radial falloff (`reachScale`, `falloffPower`), ground relief/shade curve (`groundShadeLift`, `groundDetailTo`, `groundGrainTo`), horizon crossfade (`horizonStart`, `horizonEnd`), and stand border ramp (`edgeRamp`, `edgeBlendScale`).
 - **Light and wind** (`grass.environment`) are the host's to set.
 - **The ground** is the host's mesh. `grass.groundColor(xz)` and
   `grass.light(normal)` give it the colour and light the grass takes, so the
