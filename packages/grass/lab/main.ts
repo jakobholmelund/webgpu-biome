@@ -13,7 +13,7 @@
 import * as THREE from "three/webgpu";
 import { dot, float, length, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
-import { DEFAULT_TRANSITIONS, FLOWERS, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
+import { DEFAULT_TRANSITIONS, FLOWERS, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, parseSpecies, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
 import { LEAF_ART } from "./leafart";
 import { type PlotLayout, TURF_LAYOUT, makeHeights, makeMap } from "./world";
 import { SCENES, type Scene } from "./scenes";
@@ -282,11 +282,12 @@ async function start() {
   const load = (value: unknown): string | null => {
     const p = value as Partial<Preset> | null;
     if (typeof p !== "object" || p === null || p.version !== 1) return "not a grass lab preset (version 1)";
-    const bad = checkSpecies(p.species);
-    if (bad) return bad;
+    // (Read, checked and with what an older preset has not got filled in, in one: what is read can be drawn.)
+    const read = parseSpecies(p.species);
+    if (read.error !== null) return read.error;
     const num = (o: unknown, keys: string[]) => typeof o === "object" && o !== null && keys.every((k) => Number.isFinite((o as Record<string, unknown>)[k]));
     if (!num(p.style, ["broad", "flat"]) || !num(p.look, ["clumpSize", "macro", "edgeWobble", "groundShade"])) return "style or look is missing a number";
-    species = cloneSpecies(p.species!);
+    species = read.species;
     Object.assign(grass.style, { broad: p.style!.broad, flat: p.style!.flat });
     Object.assign(grass.look, { clumpSize: p.look!.clumpSize, macro: p.look!.macro, edgeWobble: p.look!.edgeWobble, groundShade: p.look!.groundShade, stripes: Number.isFinite(p.look!.stripes) ? p.look!.stripes : 1, mown: p.look!.mown === true });
     Object.assign(grass.distance, resolveDistance(p.distance));

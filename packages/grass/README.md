@@ -86,7 +86,7 @@ grass.update(renderer, camera, timeSeconds, lookAt);
   sixteen species (`MAX_SPECIES`). What a species costs is mostly its
   ground picture, 4 MB here and a third more on the graphics card, and the
   grass keeps as many as it is given species; `speciesMap` keeps a channel
-  to each row its map may hold (`rows`), four to a texture.
+  to each row its map may hold (`rows`), four to a layer of one array texture.
 - **Style** (`grass.style`) is how it is drawn, apart from what it is.
 - **Distance** (`options.distance` / `grass.distance`) lets a host switch each distance technique on or off (`frustumCull`, `horizonCull`, `grazingLod`, `horizonLod`, `hexGround`, `windSheen`—all on by default; `distance: false` turns all off):
   - `frustumCull`: Gribb-Hartmann clip-space sphere culling in compute (keeping near shadow-casters within 2.6 m).
@@ -471,10 +471,36 @@ the ground under it (dark between the leaves near the eye, the stand's
 mean where the leaves are too far off to draw, its picture from above,
 its patches, the grass's own shade). It takes the host's colour to be the
 stand's as a whole, so give each species that colour over
-`standTone(species)` for its leaves. It adds four textures to the
-ground's shader, and a shader stage has sixteen on any machine: three if
-the host gives its own tiling noise as `createGrass({ noise })`. The lab's
-`?hostground` draws its ground this way.
+`standTone(species)` for its leaves. The lab's `?hostground` draws its
+ground this way.
+
+### What `groundShade` binds
+
+A shader stage has sixteen sampled textures (and sixteen samplers) on any
+machine, and `groundShade` takes some of the host's ground shader's. It
+binds four textures and four samplers, however many species there are and
+whichever distance techniques are on (`test/wgsl.test.ts` holds it to that):
+
+- the species map: `speciesMap` keeps all its rows in one array texture, so
+  16 species are one binding as 3 are. (A `fieldMap` binds the host's own
+  field textures, one each; `mixedMap` adds none.)
+- the grass's tiling noise: none of its own if the host gives the noise its
+  ground already looks up, as `createGrass({ noise })`, which makes it three.
+- the canopy's picture (the stand's height about the place, for its shade).
+- the ground's pictures: one array texture, a layer to a species.
+
+The distance techniques add none. `hexGround`, the hex-tiling of the far
+ground, reads the ground's pictures again, which is the same binding, and
+`windSheen` reads only the noise. They are switched by a uniform, so the
+shader and its bindings are the same with them on or off; what turning them
+off saves is their work, not a binding. A host switches them when it makes
+the grass, `createGrass({ distance: { hexGround: false, windSheen: false } })`
+(or `distance: false` for every distance technique), or later on
+`grass.distance` (`grass.distance.hexGround = false`). The host's `world`
+functions are not called in `groundShade` (the light on its ground is the
+host's), but a `mow` source of its own is, with whatever it looks up
+(`mowStripes` looks up none). `groundColor`, the grass's own ground, binds
+two more: the leaves' shadow picture and the near canopy's.
 
 The leaves are thickest about the eye and thin out from it. A picture of
 something on the ground some way off (a ball at a golfer's feet, seen from

@@ -382,9 +382,14 @@ export const STARTER_SPECIES: Species[] = [
   },
 ];
 
-/** A copy that shares nothing with the original, for the lab's editing and for presets. */
+/**
+ * A copy that shares nothing with the original, for the lab's editing and for presets, with what a species
+ * from an older preset has not got filled in. (A preset read from outside is read with `parseSpecies`.)
+ */
 export function cloneSpecies(list: readonly Species[]): Species[] {
-  return list.map((s) => {
+  return list.map((given) => {
+    // (A setting given as undefined is one left out: it is filled in as one left out is, not copied over the fill.)
+    const s = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) as unknown as Species;
     // (A preset from when a species had one flower: `bloom`, `bloomPerM2`, `bloomCover`.)
     const { bloom, bloomPerM2, bloomCover, ...rest } = s as Species & { bloom?: string; bloomPerM2?: number; bloomCover?: number };
     const blooms: Bloom[] = s.blooms ? s.blooms.map((b) => ({ ...b })) : bloom && (bloomPerM2 ?? 0) > 0 ? [{ flower: bloom, perM2: bloomPerM2!, cover: bloomCover ?? 0, site: 0, where: "drifts" }] : [];
@@ -392,40 +397,103 @@ export function cloneSpecies(list: readonly Species[]): Species[] {
   });
 }
 
-/** Whether a parsed preset is a list of species this version can draw; the reason if not. */
-export function checkSpecies(value: unknown): string | null {
-  if (!Array.isArray(value) || value.length === 0) return "not a list of species";
-  if (value.length > MAX_SPECIES) return `more than ${MAX_SPECIES} species`;
-  const model = STARTER_SPECIES[0] as unknown as Record<string, unknown>;
-  for (const [i, s] of value.entries()) {
-    if (typeof s !== "object" || s === null) return `species ${i} is not an object`;
-    const row = s as Record<string, unknown>;
-    for (const key of Object.keys(model)) {
-      const want = model[key];
-      // (A preset from before a setting was added has not got it: `cloneSpecies` fills it in.)
-      if (key in ADDED_LATER && !(key in row)) continue;
-      // (Checked below, flower by flower.)
-      if (key === "blooms") continue;
-      const got = row[key];
-      if (Array.isArray(want)) {
-        if (!Array.isArray(got) || got.length !== want.length || got.some((n) => typeof n !== "number" || !Number.isFinite(n))) return `species ${i}: ${key} is not ${want.length} numbers`;
-      } else if (typeof got !== typeof want || (typeof got === "number" && !Number.isFinite(got))) {
-        return `species ${i}: ${key} is missing or not a ${typeof want}`;
+/** What a species' setting must be, for `parseSpecies`. "rgb": three numbers (`tipTint`, `soil`...). */
+type FieldKind = "number" | "boolean" | "string" | "rgb" | "hex" | "tip" | "textureMode" | "patchKind" | "blooms";
+/**
+ * Every setting a species has, and what it must be. A preset's species is read by this and nothing else:
+ * a setting added to `Species` must be added here (the type says so), and to `ADDED_LATER` with what an
+ * older preset is given, or to `LEFT_OUT_IS_UNSET` if it may be left out.
+ */
+const FIELDS: { readonly [K in keyof Species]-?: FieldKind } = {
+  name: "string",
+  height: "number", heightSpread: "number", density: "number", tufted: "boolean",
+  width: "number", widthSpread: "number", tip: "tip", splay: "number", droop: "number", twist: "number",
+  seedHead: "number", seedShare: "number", stem: "number", flower: "number",
+  stiffness: "number", clump: "number", clumpScale: "number", tussock: "number", disorder: "number",
+  color: "hex", tipTint: "rgb", seedTint: "rgb", rootShade: "number", variation: "number", dry: "number", sheen: "number", lay: "number",
+  cutTip: "number", blooms: "blooms", edgeBlend: "number",
+  patchKind: "patchKind", patchSite: "number", patch: "number", patchSize: "number", patchTint: "rgb", patchTall: "number",
+  patchEdge: "number", mosaic: "number", mosaicSize: "number", soil: "rgb", scorch: "number",
+  groundDetail: "number", groundTile: "number",
+  leafTexture: "string", textureMode: "textureMode", textureStrength: "number", textureCutout: "boolean",
+};
+type OptionalKey = { [K in keyof Species]-?: undefined extends Species[K] ? K : never }[keyof Species];
+/** The settings a species may go without, and has no value for when it does (the shaders take their own: see `packSpecies`). */
+const LEFT_OUT_IS_UNSET: ReadonlySet<string> = new Set<OptionalKey>(["patchEdge", "mosaic", "mosaicSize", "soil", "scorch"]);
+/** What a preset's one flower was before a species had a list of them (`cloneSpecies` turns it into `blooms`). */
+const OLD_BLOOM: Readonly<Record<string, "string" | "number">> = { bloom: "string", bloomPerM2: "number", bloomCover: "number" };
+
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const describe = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? `a list of ${v.length}` : typeof v === "string" ? JSON.stringify(v.length > 24 ? `${v.slice(0, 24)}...` : v) : typeof v === "number" ? String(v) : typeof v);
+
+/** Why `value` cannot be a setting of this kind, or null if it can. */
+const fieldProblem = (kind: FieldKind, v: unknown): string | null => {
+  switch (kind) {
+    case "number":
+      return isNumber(v) ? null : `is not a number (got ${describe(v)})`;
+    case "boolean":
+      return typeof v === "boolean" ? null : `is not true or false (got ${describe(v)})`;
+    case "string":
+      return typeof v === "string" ? null : `is not text (got ${describe(v)})`;
+    case "rgb":
+      return Array.isArray(v) && v.length === 3 && v.every(isNumber) ? null : `is not 3 numbers (got ${describe(v)})`;
+    case "hex":
+      return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? null : `is not a hex colour like #4f8d38 (got ${describe(v)})`;
+    case "tip":
+      return typeof v === "string" && Object.hasOwn(TIP_CODE, v) ? null : `is not point, cut or square (got ${describe(v)})`;
+    case "textureMode":
+      return v === "detail" || v === "color" ? null : `is not detail or color (got ${describe(v)})`;
+    case "patchKind":
+      return v === "colonies" || v === "runners" || v === "blotches" ? null : `is not colonies, runners or blotches (got ${describe(v)})`;
+    case "blooms": {
+      if (!Array.isArray(v) || v.length > MAX_BLOOMS) return `is not a list of at most ${MAX_BLOOMS} (got ${describe(v)})`;
+      for (const [j, b] of v.entries()) {
+        if (typeof b !== "object" || b === null || Array.isArray(b)) return `${j} is not a flower`;
+        const r = b as Record<string, unknown>;
+        if (typeof r.flower !== "string") return `${j}: flower is not a flower's name`;
+        for (const key of ["perM2", "cover", "site"]) if (!isNumber(r[key])) return `${j}: ${key} is not a number (got ${describe(r[key])})`;
+        if (r.where !== "drifts" && r.where !== "patches" && r.where !== "tussocks") return `${j}: where is not drifts, patches or tussocks`;
       }
-    }
-    if (!Object.hasOwn(TIP_CODE, row.tip as string)) return `species ${i}: tip is not point, cut or square`;
-    if (!/^#[0-9a-f]{6}$/i.test(row.color as string)) return `species ${i}: color is not a hex colour`;
-    if ("textureMode" in row && row.textureMode !== "detail" && row.textureMode !== "color") return `species ${i}: textureMode is not detail or color`;
-    if ("blooms" in row) {
-      const blooms = row.blooms;
-      if (!Array.isArray(blooms) || blooms.length > MAX_BLOOMS) return `species ${i}: blooms is not a list of at most ${MAX_BLOOMS}`;
-      for (const b of blooms as Record<string, unknown>[]) {
-        if (typeof b !== "object" || b === null || typeof b.flower !== "string" || ![b.perM2, b.cover, b.site].every((n) => typeof n === "number" && Number.isFinite(n))) return `species ${i}: a bloom is not a flower's name and three numbers`;
-        if (b.where !== "drifts" && b.where !== "patches" && b.where !== "tussocks") return `species ${i}: a bloom's where is not drifts, patches or tussocks`;
-      }
+      return null;
     }
   }
-  return null;
+};
+
+/**
+ * Read a parsed preset's species: each setting checked for what it must be (a setting an older preset has
+ * not got is filled in, as `cloneSpecies` does, and so is its one flower of before), or the reason they
+ * cannot be read. What this gives back is a copy that shares nothing with `value`.
+ */
+export function parseSpecies(value: unknown): { species: Species[]; error: null } | { species: null; error: string } {
+  const fail = (error: string) => ({ species: null, error });
+  if (!Array.isArray(value) || value.length === 0) return fail("not a list of species");
+  if (value.length > MAX_SPECIES) return fail(`more than ${MAX_SPECIES} species`);
+  for (const [i, s] of value.entries()) {
+    if (typeof s !== "object" || s === null || Array.isArray(s)) return fail(`species ${i} is not an object`);
+    const row = s as Record<string, unknown>;
+    const named = typeof row.name === "string" ? ` (${row.name})` : "";
+    for (const [key, kind] of Object.entries(FIELDS) as [string, FieldKind][]) {
+      const has = Object.hasOwn(row, key) && row[key] !== undefined;
+      if (!has) {
+        // (A preset from before a setting was added has not got it: `cloneSpecies` fills it in.)
+        if (key in ADDED_LATER || LEFT_OUT_IS_UNSET.has(key)) continue;
+        return fail(`species ${i}${named}: ${key} is missing`);
+      }
+      const problem = fieldProblem(kind, row[key]);
+      if (problem) return fail(`species ${i}${named}: ${key} ${problem}`);
+    }
+    for (const [key, kind] of Object.entries(OLD_BLOOM)) {
+      if (!Object.hasOwn(row, key) || row[key] === undefined) continue;
+      const problem = fieldProblem(kind, row[key]);
+      if (problem) return fail(`species ${i}${named}: ${key} ${problem}`);
+    }
+  }
+  return { species: cloneSpecies(value as Species[]), error: null };
+}
+
+/** Whether a parsed preset is a list of species this version can draw; the reason if not. (`parseSpecies` reads it.) */
+export function checkSpecies(value: unknown): string | null {
+  return parseSpecies(value).error;
 }
 
 const turf = (name: string, from: number, set: Partial<Species>): Species => ({ ...STARTER_SPECIES[from], ...set, name });

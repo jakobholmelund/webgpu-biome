@@ -1161,6 +1161,14 @@ export function createGrass(options: GrassOptions): Grass {
     return mix(uShadeTint, uSunTint, lit);
   };
 
+  /**
+   * Whether a species is mown, 0 or 1: its leaves are cut to a level top (`Species.tip` "cut" or "square",
+   * which is what draws its blades at the mower's height), or, while the field is mown (`look.mown`), the
+   * mower's roller lays them over (`Species.lay`), as `layAt` does. By species, so a green and a fairway are mown and the rough beside them, in the same
+   * field, is not: whatever stands for wild, unkept grass (`ground`'s meso-scale tussocks and thatch) is
+   * left off where this is 1.
+   */
+  const mownRow = (k: Int): THREE.Node<"float"> => max(step(float(0.5), row(k, 2).x), step(float(1e-3), row(k, 6).w).mul(uMown));
   /** The way a species' leaves were laid over at a place (x, z), by how far the mower lays that species. */
   const layAt = (xz: Vec2, k: Int): Vec2 => (mow ? mow.sample(xz).mul(row(k, 6).w).mul(uMown) : vec2(0, 0));
   /**
@@ -1735,7 +1743,10 @@ export function createGrass(options: GrassOptions): Grass {
     const lying = max(vec3(0.25), vec3(1).add(nearDelta.mul(shows)).add(hexDelta.mul(hexShows)));
     // Wild meso-scale turf (10-180 m): multi-scale tussock clumping, dry thatch/senescence drifts,
     // and sunward hummock normal relief so mid/far meadows never flatten into uniform park lawn (`0` new textures).
-    const mesoFade = smoothstep(float(8), float(22), eyeAway).mul(float(1).sub(uMown.mul(0.75)));
+    // (Only where the species here is not mown (`mownRow`): a green or a fairway beside the rough has no
+    // tussocks or thatch, and the rough keeps them.)
+    const wildHere = float(1).sub(mownRow(k));
+    const mesoFade = smoothstep(float(8), float(22), eyeAway).mul(wildHere);
     const mesoBaseCol = vec3(base.x, base.y, base.z);
     const wildMesoCol = onlyWhere(mesoFade.greaterThan(0.02), () => {
       const mCoarse = noise(xz.div(34.0).add(vec2(0.19, 0.43)));
@@ -3392,7 +3403,7 @@ export function createGrass(options: GrassOptions): Grass {
         }
       }
       uBare.value.set(look.bare.r, look.bare.g, look.bare.b);
-      camera.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
       uProjView.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       const [padX, padY] = frustumPlanesPad(uProjView.value.elements);
       uFrustumPad.value.set(padX, padY);

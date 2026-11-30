@@ -129,9 +129,11 @@ export interface SpeciesMapSource extends MapSource {
 
 /**
  * A map source from a grid of species numbers. It keeps a channel to each species' row the map may hold
- * and one for ground where nothing grows, four to a texture: `rows` says how many rows that is (the
- * highest number in the grid and one, if not said). A number from `rows` up is ground where nothing grows,
- * and so it stays if it is painted in later: a map that will be painted with more species says so.
+ * and one for ground where nothing grows, four to a layer of one array texture: `rows` says how many rows
+ * that is (the highest number in the grid and one, if not said). A number from `rows` up is ground where
+ * nothing grows, and so it stays if it is painted in later: a map that will be painted with more species
+ * says so. However many rows, it is one texture to a shader that asks it (a stage may have sixteen in all,
+ * and a host's ground shader that asks `groundShade` has its own to look up too).
  *
  * A grid's borders are steps a cell wide. So the grid is not looked up as
  * it is: each species' cells are spread into a smooth field of how much of
@@ -150,14 +152,16 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
   const kept = Math.min(MAX_SPECIES, Math.max(1, rows ?? highest + 1));
   /** Channels: one to each species' row, and one for ground where nothing grows. */
   const CHANNELS = kept + 1;
-  const data = Array.from({ length: Math.ceil(CHANNELS / 4) }, () => new Uint8Array(n * 4));
-  const textures = data.map((d) => {
-    const tex = new THREE.DataTexture(d, nx, nz, THREE.RGBAFormat, THREE.UnsignedByteType);
-    tex.magFilter = tex.minFilter = THREE.LinearFilter;
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.generateMipmaps = false;
-    return tex;
-  });
+  const LAYERS = Math.ceil(CHANNELS / 4);
+  // (One texture of `LAYERS` layers, not a texture to a layer: every layer is then one binding.)
+  const pixels = new Uint8Array(n * 4 * LAYERS);
+  const data = Array.from({ length: LAYERS }, (_, l) => pixels.subarray(l * n * 4, (l + 1) * n * 4));
+  const fields = new THREE.DataArrayTexture(pixels, nx, nz, LAYERS);
+  fields.format = THREE.RGBAFormat;
+  fields.type = THREE.UnsignedByteType;
+  fields.magFilter = fields.minFilter = THREE.LinearFilter;
+  fields.colorSpace = THREE.NoColorSpace;
+  fields.generateMipmaps = false;
   /** Three passes of a box three cells wide: near enough a bell 1.4 cells to either side. */
   const smooth = (field: Float32Array) => {
     const other = new Float32Array(n);
@@ -198,7 +202,7 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
       const share = any ? smooth(field) : field;
       for (let k = 0; k < n; k++) out[k * 4 + at] = Math.round(share[k] * 255);
     }
-    for (const tex of textures) tex.needsUpdate = true;
+    fields.needsUpdate = true;
   };
   set(m.ids);
   const size = vec2(nx, nz);
@@ -209,24 +213,26 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
     sample(xz) {
       const t = xz.sub(vec2(m.x0, m.z0)).div(cell);
       // (Across a border the lead grows about as the distance over the blur's width does.)
-      return leaderOf(textures, t.div(size), Array.from({ length: CHANNELS }, (_, k) => (k < CHANNELS - 1 ? k : NO_GRASS)), 1.25 * SMOOTH_CELLS * cell);
+      const uv = t.div(size);
+      const taken = data.map((_, l) => texture(fields, uv).depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">);
+      return leaderOf(taken, uv, Array.from({ length: CHANNELS }, (_, k) => (k < CHANNELS - 1 ? k : NO_GRASS)), 1.25 * SMOOTH_CELLS * cell);
     },
     dispose() {
-      for (const tex of textures) tex.dispose();
+      fields.dispose();
     },
   };
 }
 
 /**
- * Which of several fields leads at a place, and by how much. Each channel of each texture is one
+ * Which of several fields leads at a place, and by how much. `taken` is the fields looked up at the place
+ * (at `uv`, which says only whether the place is on the map), four to a lookup. Each channel of each is one
  * surface's field: how much of the ground about a place is that surface's (or how far inside it the
  * place is: any measure that is highest for the surface the place belongs to, on one scale for all).
  * `species[k]` is the species (or `NO_GRASS`) of channel `k`, counted r, g, b, a through the textures
  * in turn. The border between two surfaces is where their fields are level, and `edgePerLead` is the
  * metres to it for a lead of 1 over the next.
  */
-const leaderOf = (textures: readonly THREE.Texture[], uv: Vec2, species: readonly number[], edgePerLead: number): { species: Float; edge: Float } => {
-  const taken = textures.map((tex) => texture(tex, uv).level(float(0)));
+const leaderOf = (taken: readonly THREE.Node<"vec4">[], uv: Vec2, species: readonly number[], edgePerLead: number): { species: Float; edge: Float } => {
   const channel = (k: number) => [taken[k >> 2].r, taken[k >> 2].g, taken[k >> 2].b, taken[k >> 2].a][k & 3];
   // (Two surfaces may be one species: a species' share is its surfaces' most. The line between two surfaces of one
   // species is no edge, or every place along it is told it stands on one, and loses what grows only off edges.)
@@ -271,7 +277,8 @@ export function fieldMap(m: FieldMap): MapSource {
   return {
     bounds: { x0: m.x0, z0: m.z0, x1: m.x0 + m.width, z1: m.z0 + m.depth },
     sample(xz) {
-      return leaderOf(m.fields, xz.sub(vec2(m.x0, m.z0)).div(vec2(m.width, m.depth)), m.species, m.edgePerLead);
+      const uv = xz.sub(vec2(m.x0, m.z0)).div(vec2(m.width, m.depth));
+      return leaderOf(m.fields.map((tex) => texture(tex, uv).level(float(0)) as unknown as THREE.Node<"vec4">), uv, m.species, m.edgePerLead);
     },
     dispose() {},
   };

@@ -12,7 +12,7 @@ export interface GrassDistance {
   grazingLod: boolean;
   /** Procedural 16-tri horizon blade ring out to 84 m with sub-pixel tuft feathering. */
   horizonLod: boolean;
-  /** Variance-preserving 3-tap simplex hex-tiling on distant ground (7–84 m) with zero extra textures. */
+  /** Variance-preserving 3-tap simplex hex-tiling on distant ground (7–84 m) with zero extra textures: it reads the ground pictures `groundShade` binds already. */
   hexGround: boolean;
   /** Analytical wind-tilted canopy normal & waxy Fresnel sheen waves on distant tall grass. */
   windSheen: boolean;

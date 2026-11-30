@@ -31,7 +31,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
-    "test": "node --test test/boundary.test.mjs test/placement.test.mjs test/mix.test.mjs test/distance.test.mjs test/transitions.test.mjs test/mcp.test.ts",
+    "test": "node --test test/boundary.test.mjs test/placement.test.mjs test/mix.test.mjs test/distance.test.mjs test/transitions.test.mjs test/species.test.ts test/wgsl.test.ts test/mcp.test.ts",
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib",
     "prepack": "pnpm run build:lib"
   },
