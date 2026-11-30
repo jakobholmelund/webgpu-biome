@@ -1,0 +1,22 @@
+{
+  "name": "grass-patch-example",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A patch of webgpu-grass in a plain three.js WebGPU scene, built only from installed packages.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "webgpu-grass": "^0.0.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  }
+}

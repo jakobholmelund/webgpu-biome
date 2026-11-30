@@ -424,14 +424,20 @@ take a few millimetres. The lab's "A ball in the grass" panel sets it.
 
 ## In a host
 
-As a dependency, from this repository at a commit you have looked at:
+It is not on a registry yet. Pack it from the workspace and install the
+tarball, alongside the host's own `three` (a peer, r187):
 
 ```bash
-pnpm add github:jakobholmelund/webgpu-grass#<commit>
+pnpm --filter webgpu-grass pack --pack-destination <dir>
+pnpm add <dir>/webgpu-grass-0.0.0.tgz three@^0.187.0
 ```
 
-It is TypeScript source (`src/index.ts`), for a bundler that takes
-TypeScript, and `three` is a peer: the host's own copy, r187.
+The package holds compiled JavaScript and type declarations (`lib/`), and
+its exports name `three/webgpu` and `three/tsl` only, so any bundler takes
+it. Add `@types/three` for its types. Inside the workspace, the package
+still resolves to its TypeScript source. The smallest working host is
+[examples/grass-patch](../../examples/grass-patch), and `pnpm consumer:grass`
+checks it against the packed tarball.
 
 What stands over the grass and is not grass is the host's to tell it, as
 `createGrass({ ..., world })`: functions of a place, any of them left

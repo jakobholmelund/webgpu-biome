@@ -8,6 +8,8 @@ One pnpm workspace for the landscape libraries and their reference host:
 | `webgpu-grass` | [packages/grass](./packages/grass) | Turf and meadows for three.js on WebGPU, with the grass lab. |
 | `webgpu-biome` | [packages/biome](./packages/biome) | The ecosystem host. Flora (`src/flora`) and rocks (`src/rocks`) still live here. |
 
+[examples/](./examples) holds small apps with their own manifests that use the libraries the way an outside project would, from packed tarballs. [tooling/](./tooling) holds scripts shared across packages.
+
 Biome depends on trees and grass through `workspace:*`. The plan for splitting out flora and rocks and shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
 
 ## Requirements
@@ -27,6 +29,7 @@ pnpm install --frozen-lockfile
 | `pnpm build` | Each package's production lab build into `packages/*/dist` |
 | `pnpm check` | All three of the above |
 | `pnpm reference:scenes` | Fixed-seed Woodland Meadow and Palm Lagoon digests (`--check docs/reference-scenes.json` to compare) |
+| `pnpm consumer:grass` | Packs `webgpu-grass`, installs it into [examples/grass-patch](./examples/grass-patch) outside the workspace, then type-checks, builds, and checks the result |
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
 | `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
 | `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
