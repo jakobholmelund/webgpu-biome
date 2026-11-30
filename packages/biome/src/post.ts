@@ -253,7 +253,7 @@ export function createBiomePostPipeline(
     },
 
     update({ sun, sunTint, sunElevDeg, shelterAtCam, snow, dt }: BiomePostUpdateParams): void {
-      camera.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
       uProj.value.copy(camera.projectionMatrix);
       uProjInv.value.copy(camera.projectionMatrixInverse);
       uNear.value = camera.near;

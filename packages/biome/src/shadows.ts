@@ -216,6 +216,7 @@ export function createBiomeShadows(opts: {
   const uWind = uniform(new THREE.Vector3(1, 0, 2));
   const uTime = uniform(0);
 
+  const _camPosTmp = new THREE.Vector3();
   const _fwdTmp = new THREE.Vector3();
   const _focusTmp = new THREE.Vector3();
   const _lightPosTmp = new THREE.Vector3();
@@ -586,9 +587,11 @@ export function createBiomeShadows(opts: {
     updateCascadeCamera(camera, sun, reversedDepth) {
       _sunTmp.copy(sun).normalize();
       camera.getWorldDirection(_fwdTmp);
+      // World position: the camera may sit inside a host's moving rig.
+      camera.getWorldPosition(_camPosTmp);
       const fwdFlatLen = Math.hypot(_fwdTmp.x, _fwdTmp.z) || 1;
-      const fx = camera.position.x + (_fwdTmp.x / fwdFlatLen) * 18;
-      const fz = camera.position.z + (_fwdTmp.z / fwdFlatLen) * 18;
+      const fx = _camPosTmp.x + (_fwdTmp.x / fwdFlatLen) * 18;
+      const fz = _camPosTmp.z + (_fwdTmp.z / fwdFlatLen) * 18;
       const clampedX = Math.max(bounds.x0 + 10, Math.min(bounds.x0 + bounds.width - 10, fx));
       const clampedZ = Math.max(bounds.z0 + 10, Math.min(bounds.z0 + bounds.depth - 10, fz));
       const groundH = fastBilinearHeight(grid, clampedX, clampedZ);

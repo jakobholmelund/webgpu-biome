@@ -108,6 +108,39 @@ interface RockBucket {
   attrs: THREE.BufferAttribute[];
 }
 
+/** What the culler needs from a camera, all in world space. */
+export interface CameraCullView {
+  position: THREE.Vector3;
+  forward: THREE.Vector3;
+  right: THREE.Vector3;
+  up: THREE.Vector3;
+  /** Half-angle tangents of the effective view (zoom included). */
+  tanHalfX: number;
+  tanHalfY: number;
+  /** Screen pixels a 1 m object covers at 1 m, for the given drawing-buffer height. */
+  pxPerMetreAt1m: number;
+}
+
+/**
+ * Read the camera's world pose (a camera inside a moving rig has a local position near the origin) and its
+ * effective projection (from the projection matrix, so zoom counts, not the raw field of view).
+ */
+export function cameraCullView(camera: THREE.PerspectiveCamera, drawingBufferHeight: number, out?: CameraCullView): CameraCullView {
+  const v = out ?? { position: new THREE.Vector3(), forward: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), tanHalfX: 1, tanHalfY: 1, pxPerMetreAt1m: 1 };
+  camera.updateWorldMatrix(true, false);
+  v.position.setFromMatrixPosition(camera.matrixWorld);
+  camera.matrixWorld.extractBasis(v.right, v.up, v.forward);
+  // Camera looks along -localZ in Three.js.
+  v.forward.negate().normalize();
+  v.right.normalize();
+  v.up.normalize();
+  const e = camera.projectionMatrix.elements;
+  v.tanHalfX = 1 / Math.max(1e-6, Math.abs(e[0]));
+  v.tanHalfY = 1 / Math.max(1e-6, Math.abs(e[5]));
+  v.pxPerMetreAt1m = (drawingBufferHeight > 0 ? drawingBufferHeight : 1080) / Math.max(1e-4, 2 * v.tanHalfY);
+  return v;
+}
+
 function fractNum(x: number): number {
   return x - Math.floor(x);
 }
@@ -671,9 +704,7 @@ export function createRocks(options: RockOptions): Rocks {
     });
   }
 
-  const fwdVec = new THREE.Vector3();
-  const rightVec = new THREE.Vector3();
-  const upVecCam = new THREE.Vector3();
+  const cullView = cameraCullView(new THREE.PerspectiveCamera(), 0);
   const sizeVec = new THREE.Vector2();
 
   return {
@@ -689,18 +720,12 @@ export function createRocks(options: RockOptions): Rocks {
       Object.assign(detail, resolveRockDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
 
-      camera.updateMatrixWorld();
-      uCamPos.value.copy(camera.position);
-      camera.matrixWorld.extractBasis(rightVec, upVecCam, fwdVec);
-      fwdVec.negate().normalize();
-      uCamFwd.value.copy(fwdVec);
-      uCamRight.value.copy(rightVec).normalize();
-      uCamUp.value.copy(upVecCam).normalize();
-
-      const tanHalfY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-      const bufH = renderer.getDrawingBufferSize(sizeVec).y;
-      const pxPerMetreAt1m = (bufH > 0 ? bufH : 1080) / Math.max(1e-4, 2 * tanHalfY);
-      uFrustum.value.set(tanHalfY * camera.aspect, tanHalfY, pxPerMetreAt1m, 1);
+      const view = cameraCullView(camera, renderer.getDrawingBufferSize(sizeVec).y, cullView);
+      uCamPos.value.copy(view.position);
+      uCamFwd.value.copy(view.forward);
+      uCamRight.value.copy(view.right);
+      uCamUp.value.copy(view.up);
+      uFrustum.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, 1);
 
       uSun.value.copy(environment.sun).normalize();
       uSunTint.value.copy(environment.sunTint);

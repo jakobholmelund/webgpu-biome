@@ -369,6 +369,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   const _drawSize = new THREE.Vector2();
   const _lastCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
   const _lastCamQuat = new THREE.Quaternion();
+  // The camera's world pose this frame: a host may put the camera inside a moving rig.
+  const _camPos = new THREE.Vector3();
+  const _camQuat = new THREE.Quaternion();
+  const _camScale = new THREE.Vector3();
   const _lastAuxSun = new THREE.Vector3(0, -1, 0);
 
   const sunVec = new THREE.Vector3();
@@ -628,13 +632,14 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       if (disposed) return;
       lastTimeS = timeS;
       frameTick++;
-      camera.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
+      camera.matrixWorld.decompose(_camPos, _camQuat, _camScale);
       _camVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _camFrustum.setFromProjectionMatrix(_camVP, THREE.WebGPUCoordinateSystem);
 
       const camMoved =
-        _lastCamPos.distanceToSquared(camera.position) > 4e-4 ||
-        1 - Math.abs(_lastCamQuat.dot(camera.quaternion)) > 2e-5;
+        _lastCamPos.distanceToSquared(_camPos) > 4e-4 ||
+        1 - Math.abs(_lastCamQuat.dot(_camQuat)) > 2e-5;
       const sunMoved = _lastAuxSun.distanceToSquared(sunVec) > 1e-6;
 
       // Scroll cloud shadow field slowly downwind and sync volumetric sky + horizon + ambient life.
@@ -645,7 +650,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
       shadows.update(sunVec, trees, phenology.foliageRetention, wind, timeS);
       ground.updateLights(sunVec, sunTintVec, shadeTintVec, climate.wetness, snowCover, phenology.autumnTurn, timeS);
-      sky.update(sunVec, sunTintVec, shadeTintVec, uCloud.value.x, uCloud.value.y, climate.cloudCover, camera.position);
+      sky.update(sunVec, sunTintVec, shadeTintVec, uCloud.value.x, uCloud.value.y, climate.cloudCover, _camPos);
       horizon.update(sunVec, sunTintVec, shadeTintVec, snowCover, phenology.autumnTurn);
       particles.update(camera, sunVec, sunTintVec, shadeTintVec, wind, timeS, snowCover, detail.post.particles);
 
@@ -663,7 +668,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           water.hasSurface &&
           water.mesh.visible &&
           detail.post.planarReflections &&
-          camera.position.y > water.level + 0.05 &&
+          _camPos.y > water.level + 0.05 &&
           _camFrustum.intersectsBox(water.bounds),
       );
       if (water && waterInView && reflRt && targetScene) {
@@ -675,11 +680,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             reflRt.setSize(rw, rh);
           }
           reflCam.fov = camera.fov;
+          reflCam.zoom = camera.zoom;
           reflCam.aspect = camera.aspect;
           reflCam.near = camera.near;
           reflCam.far = camera.far;
           reflCam.updateProjectionMatrix();
-          reflCam.position.set(camera.position.x, 2 * water.level - camera.position.y, camera.position.z);
+          reflCam.position.set(_camPos.x, 2 * water.level - _camPos.y, _camPos.z);
           camera.getWorldDirection(_camFwd);
           reflCam.up.set(0, 1, 0);
           reflCam.lookAt(
@@ -690,6 +696,9 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           reflCam.updateMatrixWorld();
           reflVP.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
 
+          // Everything the pass changes is put back in `finally`, so a pass that throws leaves the host's
+          // scene, render target, and detail settings as they were.
+          const prevWaterVis = water.mesh.visible;
           const prevGrassVis = grass.object.visible;
           const prevFloraVis = flora.object.visible;
           const prevParticlesVis = particles.object.visible;
@@ -700,42 +709,44 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevImpPx = trees.detail.impostorPx;
           const prevTreeRange = trees.detail.range;
           const prevRockRange = rocks.detail.rangeScale;
-
-          water.mesh.visible = false;
-          grass.object.visible = false;
-          flora.object.visible = false;
-          particles.object.visible = false;
-          trees.detail.occlusion = "off";
-          trees.detail.farMode = prevFarMode === "splat" ? "impostor" : prevFarMode;
-          trees.detail.nearPx = 680;
-          trees.detail.farPx = 260;
-          trees.detail.impostorPx = 200;
-          trees.detail.range = 420;
-          rocks.detail.rangeScale = 0.55;
-          ground.setReflectionClipY(water.level - 0.05);
-
-          rocks.update(renderer, reflCam);
-          trees.update(renderer, reflCam, timeS);
-
           const prevRt = renderer.getRenderTarget();
-          renderer.setRenderTarget(reflRt);
-          renderer.clear();
-          renderer.render(targetScene, reflCam);
-          renderer.setRenderTarget(prevRt);
+          reflValid = false;
+          try {
+            water.mesh.visible = false;
+            grass.object.visible = false;
+            flora.object.visible = false;
+            particles.object.visible = false;
+            trees.detail.occlusion = "off";
+            trees.detail.farMode = prevFarMode === "splat" ? "impostor" : prevFarMode;
+            trees.detail.nearPx = 680;
+            trees.detail.farPx = 260;
+            trees.detail.impostorPx = 200;
+            trees.detail.range = 420;
+            rocks.detail.rangeScale = 0.55;
+            ground.setReflectionClipY(water.level - 0.05);
 
-          ground.setReflectionClipY(-9999);
-          trees.detail.occlusion = prevOcc;
-          trees.detail.farMode = prevFarMode;
-          trees.detail.nearPx = prevNearPx;
-          trees.detail.farPx = prevFarPx;
-          trees.detail.impostorPx = prevImpPx;
-          trees.detail.range = prevTreeRange;
-          rocks.detail.rangeScale = prevRockRange;
-          water.mesh.visible = true;
-          grass.object.visible = prevGrassVis;
-          flora.object.visible = prevFloraVis;
-          particles.object.visible = prevParticlesVis;
-          reflValid = true;
+            rocks.update(renderer, reflCam);
+            trees.update(renderer, reflCam, timeS);
+
+            renderer.setRenderTarget(reflRt);
+            renderer.clear();
+            renderer.render(targetScene, reflCam);
+            reflValid = true;
+          } finally {
+            renderer.setRenderTarget(prevRt);
+            ground.setReflectionClipY(-9999);
+            trees.detail.occlusion = prevOcc;
+            trees.detail.farMode = prevFarMode;
+            trees.detail.nearPx = prevNearPx;
+            trees.detail.farPx = prevFarPx;
+            trees.detail.impostorPx = prevImpPx;
+            trees.detail.range = prevTreeRange;
+            rocks.detail.rangeScale = prevRockRange;
+            water.mesh.visible = prevWaterVis;
+            grass.object.visible = prevGrassVis;
+            flora.object.visible = prevFloraVis;
+            particles.object.visible = prevParticlesVis;
+          }
         }
         water.setReflection(reflRt.texture, reflVP, true);
       } else if (water) {
@@ -763,55 +774,57 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevImpPx = trees.detail.impostorPx;
           const prevTreeRange = trees.detail.range;
           const prevRockRange = rocks.detail.rangeScale;
-
-          sky.mesh.visible = false;
-          horizon.object.visible = false;
-          ground.mesh.visible = false;
-          if (water) water.mesh.visible = false;
-          flora.object.visible = false;
-          grass.object.visible = false;
-          particles.object.visible = false;
-          trees.detail.occlusion = "off";
-          trees.detail.farMode = "dabs";
-          trees.detail.nearPx = 460;
-          trees.detail.farPx = 210;
-          trees.detail.impostorPx = 160;
-          trees.detail.range = 165;
-          rocks.detail.rangeScale = 0.55;
-          trees.setShadowPass(true);
-
-          const cullCam = shadows.cascadeCullCamera;
-          rocks.update(renderer, cullCam);
-          trees.update(renderer, cullCam, timeS);
-
           const prevRt = renderer.getRenderTarget();
-          // Initialize sample depth target once on GPU with identical Depth32Float format, then copy from write-only cascadeRt.
-          if (!cascadeSampleInit) {
-            cascadeSampleInit = true;
-            renderer.setRenderTarget(shadows.cascadeSampleRt);
-            renderer.clear();
-          }
-          renderer.setRenderTarget(shadows.cascadeRt);
-          renderer.clear();
-          renderer.render(group, shadows.cascadeCamera);
-          renderer.setRenderTarget(prevRt);
-          renderer.copyTextureToTexture(shadows.cascadeRenderDepthTex, shadows.cascadeSampleDepthTex);
+          try {
+            sky.mesh.visible = false;
+            horizon.object.visible = false;
+            ground.mesh.visible = false;
+            if (water) water.mesh.visible = false;
+            flora.object.visible = false;
+            grass.object.visible = false;
+            particles.object.visible = false;
+            trees.detail.occlusion = "off";
+            trees.detail.farMode = "dabs";
+            trees.detail.nearPx = 460;
+            trees.detail.farPx = 210;
+            trees.detail.impostorPx = 160;
+            trees.detail.range = 165;
+            rocks.detail.rangeScale = 0.55;
+            trees.setShadowPass(true);
 
-          trees.setShadowPass(false);
-          trees.detail.occlusion = prevOcc;
-          trees.detail.farMode = prevFarMode;
-          trees.detail.nearPx = prevNearPx;
-          trees.detail.farPx = prevFarPx;
-          trees.detail.impostorPx = prevImpPx;
-          trees.detail.range = prevTreeRange;
-          rocks.detail.rangeScale = prevRockRange;
-          sky.mesh.visible = prevSkyVis;
-          horizon.object.visible = prevHorizVis;
-          ground.mesh.visible = prevGroundVis;
-          if (water) water.mesh.visible = prevWaterVis;
-          flora.object.visible = prevFloraVis;
-          grass.object.visible = prevGrassVis;
-          particles.object.visible = prevParticlesVis;
+            const cullCam = shadows.cascadeCullCamera;
+            rocks.update(renderer, cullCam);
+            trees.update(renderer, cullCam, timeS);
+
+            // Initialize sample depth target once on GPU with identical Depth32Float format, then copy from write-only cascadeRt.
+            if (!cascadeSampleInit) {
+              cascadeSampleInit = true;
+              renderer.setRenderTarget(shadows.cascadeSampleRt);
+              renderer.clear();
+            }
+            renderer.setRenderTarget(shadows.cascadeRt);
+            renderer.clear();
+            renderer.render(group, shadows.cascadeCamera);
+            renderer.setRenderTarget(prevRt);
+            renderer.copyTextureToTexture(shadows.cascadeRenderDepthTex, shadows.cascadeSampleDepthTex);
+          } finally {
+            renderer.setRenderTarget(prevRt);
+            trees.setShadowPass(false);
+            trees.detail.occlusion = prevOcc;
+            trees.detail.farMode = prevFarMode;
+            trees.detail.nearPx = prevNearPx;
+            trees.detail.farPx = prevFarPx;
+            trees.detail.impostorPx = prevImpPx;
+            trees.detail.range = prevTreeRange;
+            rocks.detail.rangeScale = prevRockRange;
+            sky.mesh.visible = prevSkyVis;
+            horizon.object.visible = prevHorizVis;
+            ground.mesh.visible = prevGroundVis;
+            if (water) water.mesh.visible = prevWaterVis;
+            flora.object.visible = prevFloraVis;
+            grass.object.visible = prevGrassVis;
+            particles.object.visible = prevParticlesVis;
+          }
         }
       } else {
         shadows.disableCascade();
@@ -823,10 +836,13 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       trees.detail.occlusion = occlusionMode;
       if (occlusionMode === "depth") {
         const prevRt = renderer.getRenderTarget();
-        renderer.setRenderTarget(depthRt);
-        renderer.clear();
-        renderer.render(depthScene, camera);
-        renderer.setRenderTarget(prevRt);
+        try {
+          renderer.setRenderTarget(depthRt);
+          renderer.clear();
+          renderer.render(depthScene, camera);
+        } finally {
+          renderer.setRenderTarget(prevRt);
+        }
         trees.setDepthTexture(depthTex);
       } else {
         trees.setDepthTexture(null);
@@ -836,12 +852,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       flora.update(renderer, camera, timeS);
 
       // Gentle camera clear-sphere parting tall blades right around Forest Floor lenses without mowing a bald circle.
-      const eyeSite = substrate.sampleCpu(camera.position.x, camera.position.z);
-      const eyeAbove = camera.position.y - eyeSite.height;
+      const eyeSite = substrate.sampleCpu(_camPos.x, _camPos.z);
+      const eyeAbove = _camPos.y - eyeSite.height;
       if (eyeAbove < 0.85) {
         camera.getWorldDirection(_camFwd);
-        const cx = camera.position.x + _camFwd.x * 0.25;
-        const cz = camera.position.z + _camFwd.z * 0.25;
+        const cx = _camPos.x + _camFwd.x * 0.25;
+        const cz = _camPos.z + _camFwd.z * 0.25;
         const qx = Math.round(cx * 8);
         const qz = Math.round(cz * 8);
         if (!clearActive || qx !== lastClearCellX || qz !== lastClearCellZ) {
@@ -860,8 +876,8 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
       grass.update(renderer, camera, timeS, lookAt);
       water?.update(sunVec, sunTintVec, shadeTintVec, wind, timeS, snowCover);
-      _lastCamPos.copy(camera.position);
-      _lastCamQuat.copy(camera.quaternion);
+      _lastCamPos.copy(_camPos);
+      _lastCamQuat.copy(_camQuat);
       _lastAuxSun.copy(sunVec);
     },
     dispose() {
