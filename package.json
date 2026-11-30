@@ -1,0 +1,40 @@
+{
+  "name": "webgpu-biome",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Unified ecosystems for three.js on WebGPU, written in TSL: soil, climate, canopy light, trees, undergrowth, and grass, with a lab to set them in.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite --open /lab/",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "mcp": "node mcp/server.mjs",
+    "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts"
+  },
+  "dependencies": {
+    "webgpu-grass": "link:../grass",
+    "webgpu-trees": "link:../trees"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0"
+  }
+}

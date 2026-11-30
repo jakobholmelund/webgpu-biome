@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "webgpu-biome": {
+      "command": "node",
+      "args": ["mcp/server.mjs"]
+    }
+  }
+}

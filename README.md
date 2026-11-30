@@ -1,0 +1,73 @@
+# Biome
+
+Unified ecosystems for `three.js` on WebGPU, written in TSL: shared terrain hydrology and soil chemistry, 365-day solar ephemeris and physical sky, canopy shelter and leaf-litter feedback, [`webgpu-trees`](../trees), [`webgpu-grass`](../grass), and a unified forest floor — with a lab to walk through them.
+
+It is at Phase 5 of [docs/MASTERPLAN.md](./docs/MASTERPLAN.md). WebGPU only (`three` r187, `three/webgpu`).
+
+The plan for four independently installable landscape libraries covers the workspace migration, standalone flora and rocks, and biome's runnable integration examples. [Library masterplan](./docs/LIBRARY_MASTERPLAN.md)
+
+```text
+src/       the biome orchestrator: imports three, webgpu-trees, webgpu-grass, water.ts, and itself
+src/flora/ isolated undergrowth & epiphyte engine (cushion, rosette, forb, fungi, deadwood, bracket, epiphyte)
+src/rocks/ isolated 3D geology engine (erratic, cliff, talus, cobble — incubator for webgpu-rocks)
+mcp/       unified Biome Studio MCP server (`node mcp/server.mjs`) + `/__mcp/` live browser bridge (6 tools incl. compose_biome)
+lab/       the lab: six starter biomes, camera walks, time/season/snow/look/flora/rock/water controls
+docs/      MASTERPLAN.md — unified architecture and phased roadmap
+test/      boundary, substrate hydrology, canopy light/litter, rocks, flora, MCP & WGSL shader tests
+```
+
+## Quickstart
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Open `/lab/` in a WebGPU-capable browser. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
+
+## The contract
+
+```ts
+import { createBiome } from "webgpu-biome";
+
+const biome = createBiome({
+  recipe: "woodlandMeadow",
+  look: "real",
+  climate: { hour: 9.5, day: 172, windSpeed: 4.5 },
+});
+scene.add(biome.object);
+await biome.ready;
+
+// each frame, before renderer.render(scene, camera):
+biome.update(renderer, camera, timeSeconds);
+```
+
+- **Substrate (`src/substrate.ts`)** computes normals, slope, aspect, multi-scale concavity, and Topographic Wetness Index (`moisture`), soil pH, fertility, and wind exposure. It implements `webgpu-grass`'s `HeightSource` using a single read-only `StorageBufferAttribute` (`vec4`), one `RGBA8` `edaphicTex`, and a 16-bit `HalfFloatType` `heightTex` (`sampleHeightTex`).
+- **Canopy (`src/canopy.ts`)** bakes sun-invariant daily `shelter`, hemispherical `sky`, `litter` + `coniferShare`, tight root-collar humus/moss aprons, and ectomycorrhizal root zones (`mycorrhiza`) from the placed trees, feeding `webgpu-grass`'s `WorldLight` (`shelter`, `sky`, `tint`, `light`) and the forest floor.
+- **Climate & Phenology (`src/climate.ts`)** drives solar direction, `createAtmosphere()` Sky-View LUT & aerial perspective, sun/shade daylight tints, drifting `cloudSunAt` shadows, `effectiveSnow`, and 365-day seasonal curves (`foliageRetention`, `heatherBloom`, `fungiSeason`, `winterSnow`, `strains`) synced into `webgpu-trees` per-species budburst/autumn/leaf-drop & impostors across all strata at once.
+- **Ecotone Solver (`src/ecotone.ts` & `src/recipes.ts`)** solves overstory trees, shrub mantles, undergrowth, tree-hosted epiphytes (`climbingIvy`, `tinderConk`, `sulphurShelf`, `beardLichen`), meadow/rough grass mixes, and bare rock/litter/sand thresholds (`NO_GRASS`) from declarative `NicheEnvelope` rules.
+- **Undergrowth & Epiphytes (`src/flora/`)** implements 20 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and a strict zero-coupling wall (`three` only) ready to graduate to `webgpu-flora`.
+- **Geology (`src/rocks/`)** implements 8 plain-data `ROCK_SPECIES` across 4 procedural archetypes (`erratic`, `cliff`, `talus`, `cobble`) with Voronoi/jointed fracturing, world-space mineral strata, directional moss & lichen, ground-contact collars, `BARE_GROUND` & tree exclusion footprints, fern micro-habitat halos, and `depthScene` Hi-Z occlusion (incubator for `webgpu-rocks`).
+- **Water (`src/water.ts`)** builds a pruned submerged-basin mesh with Beer-Lambert depth absorption, animated wind ripples, Schlick Fresnel sky reflections, solar glints, winter lake ice, and shoreline darkening in `ground.ts`.
+- **Forest Floor (`src/ground.ts`)** blends mineral sand, peat, loam, triplanar steep mountain rock strata & scree aprons, deciduous duff, pine needle mat, bryophyte moss, wet shorelines, and `grass.groundColor(xz)` without seams while staying well inside WebGPU's 16-sampled-textures-per-stage limit.
+
+## Global Biomes (`BIOME_RECIPES`)
+
+1. **`woodlandMeadow`** — Oak, beech, silver birch, Scots pine, black alder pond hollows, hawthorn/blackthorn/elder edge mantle, rich hay & buttercup meadows grading into shady fine fescue and mossy leaf-litter floors, plus a mown grass ride.
+2. **`danishCoastalHeath`** — Wind-exposed coastal dunes and slacks with Scots/Corsican pine, sea buckthorn, gorse, Scotch broom, marram crests, sheep's fescue, coastal meadow blooms (*thrift*, *sea aster*, *sea plantain*), saltmarsh rush, and dune-slack pools.
+3. **`montaneValley`** — Alder & white willow stream bottom with clear alpine water, mixed Douglas fir / Sitka spruce / European larch / birch slopes, schist crags, talus scree, and subalpine fescue turf.
+4. **`mediterraneanKarst`** — Umbrella stone pines, Aleppo pines, Monterey cypress, Coast live oak, limestone karst cliffs, scree, and a turquoise coastal cove.
+5. **`borealTaiga`** — Spruce, White spruce, Scots pine, European larch, silver birch & aspen over shield-granite erratics, bilberry-heather groundcover, and a boreal tarn.
+6. **`palmLagoon`** — Canary date palm, queen palm, fan palms, coastal Torrey/Monterey pines, and fern-edged sandspits framing a turquoise lagoon.
+
+## Verification
+
+```bash
+pnpm test
+pnpm typecheck
+pnpm build
+```
+
+## Licence
+
+MIT (`LICENSE`).

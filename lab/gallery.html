@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Rock &amp; Flora gallery</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./lab.css" />
+    <link rel="stylesheet" href="./gallery.css" />
+  </head>
+  <body class="gallery">
+    <header id="gbar" class="paper">
+      <a id="mark" href="./index.html" title="Back to Biome lab">Rock &amp; Flora gallery</a>
+      <div class="seg" id="domain" role="group" aria-label="Domain"></div>
+      <select id="archetype" aria-label="Archetype"></select>
+      <div class="seg" id="hour" role="group" aria-label="Time of day"></div>
+      <select id="season" aria-label="Season phenology"></select>
+      <span class="spacer"></span>
+      <button class="plain" id="refs" type="button" aria-pressed="false" title="Show AI studio reference plates alongside rendered views">Reference plate</button>
+      <button class="plain" id="save" type="button" title="Download all rendered cells as one contact sheet (PNG)">Save set</button>
+    </header>
+
+    <div id="gstatus" role="status"><span id="gstatus-line">Starting WebGPU gallery…</span></div>
+
+    <main id="grid" aria-label="Rocks and flora contact sheets"></main>
+
+    <dialog id="zoom" aria-label="Specimen view enlarged">
+      <img id="zoom-img" alt="" />
+      <div class="row">
+        <span class="note" id="zoom-note"></span>
+        <button class="plain" id="zoom-close" type="button">Close</button>
+      </div>
+    </dialog>
+
+    <script type="module" src="./gallery.ts"></script>
+  </body>
+</html>
