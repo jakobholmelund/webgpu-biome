@@ -12,7 +12,7 @@ One pnpm workspace for the landscape libraries and their reference host:
 
 [examples/](./examples) holds small apps with their own manifests that use the libraries the way an outside project would (see [Reading order](#reading-order)). [tooling/](./tooling) holds scripts shared across packages.
 
-Biome depends on trees, grass, rocks, and flora through `workspace:^`, so it builds against them here and is published against their released versions. It exports its own API and the library types that API names; for a library's functions and species, a host installs that library. The plan for shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, and how to get back to it, is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md).
+Biome depends on trees, grass, rocks, and flora through `workspace:^`, so it builds against them here and is published against their released versions. It exports its own API and the library types that API names; for a library's functions and species, a host installs that library. The plan for shipping each library on its own is in the [library masterplan](./packages/biome/docs/LIBRARY_MASTERPLAN.md). The state this workspace was built from, how to get back to it, and every step since (with the release table), is in the [workspace baseline](./docs/WORKSPACE_BASELINE.md). Where the plan stands is in its "Where it stands" section; a new session starts from [docs/HANDOVER.md](./docs/HANDOVER.md).
 
 ## Reading order
 

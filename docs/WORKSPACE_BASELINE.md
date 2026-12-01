@@ -1,6 +1,6 @@
 # Workspace baseline (Phase 1)
 
-Recorded November 30, 2026. This is phase 1 of the [library masterplan](../packages/biome/docs/LIBRARY_MASTERPLAN.md): one reproducible pnpm workspace holding trees, grass, and biome, checked against the [project review](../packages/biome/docs/PROJECT_REVIEW.md). Flora and rocks are still inside biome.
+Recorded November 30, 2026, as phase 1 of the [library masterplan](../packages/biome/docs/LIBRARY_MASTERPLAN.md): one reproducible pnpm workspace holding trees, grass, and biome, checked against the [project review](../packages/biome/docs/PROJECT_REVIEW.md). Since then it has recorded every later step as it was done: flora and rocks became packages of their own, all five packages were released to npm (the release table is in "Released"), and the sections after it follow each change in order. The masterplan's "Where it stands" section says which steps are done and what is still open.
 
 ## Where everything came from
 
@@ -182,7 +182,7 @@ The fix:
 
 The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's Deep rough has blades and clumps with the distance features on or off.
 
-## Released: the four libraries at 0.1.0 (December 1, 2026)
+## Released: every version on npm (from December 1, 2026)
 
 | Package | Published from | Tag | Tarball sha1 |
 | --- | --- | --- | --- |

@@ -4,6 +4,26 @@
 
 Use **one Git repository, one pnpm workspace, four independently installable rendering libraries, and one installable biome host**. This is the implementation plan for that structure. The ecology roadmap still describes what the landscapes should eventually do. The November 2026 review records the starting point and the defects this migration should close. [Ecology roadmap](./MASTERPLAN.md) · [Project review](./PROJECT_REVIEW.md)
 
+## Where it stands (December 1, 2026)
+
+Steps 1 to 5 are done, and step 6 is done except for its automated visual and performance acceptance. Every library and biome is on npm. What was done and measured, step by step, is in the [workspace baseline](../../../docs/WORKSPACE_BASELINE.md), which also holds the release table (every published version, its commit, tag and tarball sha1).
+
+| Step | State | Where it is recorded |
+| --- | --- | --- |
+| 1. Reproducible starting point | Done (November 30). Snapshot tags for the three reviewed trees, history imported, one frozen lockfile, root commands, fixed-seed reference scenes (`pnpm reference:scenes --check docs/reference-scenes.json`). | Baseline: "Where everything came from" to "Fixed-seed CPU reference scenes" |
+| 2. Consumer build, rocks and flora promoted | Done. Each library builds `lib/` and installs from its tarball into an app outside the workspace (`pnpm consumer:<name>`). Rocks, then flora, extracted. Biome's forwarding exports were kept at first and dropped in step 6 (biome now exports its own API and the library types that API names). | Baseline: "Released" (the release table), "Biome as a package" |
+| 3. Trustworthy world state | Done. One turf classification for solve, edits and restore (export then import changes no turf cell); lean kept with its tree; `sandbox.subscribe` with unsubscribe; current soil for CPU and GPU; the studio's durable state apart from its one-time commands. | Baseline: "Changed on purpose: one world state" (6,122 and 9,472 changed turf cells down to 0; 112 survivors' lean changes down to 0), "Also in phase 3: listeners, soil, and Biome Studio" |
+| 4. Flora and rocks at product quality | Done. `packRocks` / `packFlora`, first-scene examples, scan textures freed with their last holder, standalone labs with a species picker, every setting editable and one validator for the lab, MCP and import; plates compared and the shortcomings fixed (moss, collar, crags, basalt, heather, ferns). Trees: per-instance scan sources. Grass: strict preset parsing. Biome: pass state restored on failure. | Baseline: "Rocks and flora on their own", "Rock and flora labs", "The stone look", "Heather and ferns", "Library fixes from the review" |
+| 5. Biome as the guide to composition | Done. Four standalone starts (`one-tree`, `grass-patch`, `rock-on-slope`, `ferns-on-a-bank`), `grass-under-trees`, `ferns-around-an-outcrop`, `woodland-by-hand`, `woodland-by-recipe`; the reading order is in the workspace README. | Baseline: "Composition examples", "Biome as a package" |
+| 6. Verify and release | Released: grass 0.1.2, trees 0.2.0, rocks 0.3.1, flora 0.4.0, biome 0.1.1. `pnpm release` checks, packs and installs each package outside the workspace (biome alone, and all four libraries directly in `woodland-by-hand`), checks asset provenance, releases biome last against the published libraries, and with `--only` checks only the packages released and those that depend on them. Each tarball was compared byte for byte with a pack of its commit. | Baseline: release table and the sections after it |
+
+Not done yet:
+
+- **Checks on every change.** There is no CI. Checks run by hand (`pnpm check`, `pnpm release`), and no WebGPU-capable runner submits shaders or renders.
+- **Visual and performance acceptance as a repeatable run.** The six recipes were drawn in the lab with their counts and frame rates, and rocks and flora were put through repeated create and dispose cycles. There are no recorded image captures to compare against, no frame-time baseline from a visible window on a named device, and no memory check across repeated loads for trees, grass and biome.
+- **The studio bridge.** Rocks and flora use the shared `tooling/studio/` transport; trees, grass and biome still keep their own copies.
+- **Look follow-ups,** listed in each package README: one crag shape for every cliff species, and crags as free-standing blocks rather than faces in the hillside (rocks); the Leyland cypress's own pictures, the magnolia's flowers, and sweetgum keeping its leaves into November (trees).
+
 ## Package ownership
 
 | Package | What someone installs it for | What it owns |
