@@ -99,6 +99,8 @@ const NANO_ANTIGRAVITY = { tool: "Nano Banana via Antigravity", date: "2026-11-2
 const REGEN_2048 = { tool: "Nano Banana via Antigravity", date: "2026-11-25" };
 /** Leaves, shoots and sprigs for the fourteen new species (Antigravity CLI `agy`, 2026-11-25). */
 const AGY_FLASH = { tool: "Antigravity / gemini-3.8-flash image (agy CLI)", date: "2026-11-25" };
+/** The southern magnolia's and American sweetgum's pictures (the owner, Gemini in the browser, 2026-12-01). */
+const GEMINI_WEB = { tool: "Gemini (web app)", date: "2026-12-01" };
 
 export const SOURCES = {
   // Barks.
@@ -201,6 +203,13 @@ export const SOURCES = {
   ai_hemlock_shoot: generated("real-hemlock-shoot", ["real-hemlock-shoot-1.jpg", "real-hemlock-shoot-2.jpg"], "Western hemlock shoot", "Western hemlock shoot: one drooping branch tip with short flat soft needles of uneven length in two rows, dark green with two white lines underneath, the leading tip nodding. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.", { ...AGY_FLASH, key: "magenta", unmix: true }),
   ai_redalder_leaves: generated("real-redalder-leaves", ["real-redalder-leaves-1.jpg", "real-redalder-leaves-2.jpg"], "Red alder leaves", "Red alder leaves: ten oval leaves, 7 to 12 cm, with coarse double teeth and edges slightly rolled under, dark green, prominent straight veins. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
   ai_normaple_leaves: generated("real-normaple-leaves", ["real-normaple-leaves-1.jpg", "real-normaple-leaves-2.jpg"], "Norway maple leaves", "Norway maple leaves: six palmate leaves, 10 to 15 cm, five lobes ending in long sharp pointed teeth, bright green, long stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
+  // Southern magnolia and American sweetgum (asked for by a game's courses): made by the owner with Gemini in the
+  // browser, 2026-12-01, one prompt for all five pictures run twice (tools/ai-textures/PROMPTS.md), 1024 px JPEG; each
+  // bark from its first run (the second kept as a spare), each leaf set from both.
+  ai_magnolia_bark: generated("real-magnolia-bark-1", "real-magnolia-bark-1.jpg", "Southern magnolia bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. Southern magnolia (Magnolia grandiflora), mature trunk: smooth thin grey to light grey-brown bark, breaking into fine small flat scales near the foot, a few small round lenticels.", { ...GEMINI_WEB, crop: { x: 0.5, y: 0.12, size: 0.6, overlap: 0.16 }, cropWhy: "the smooth lichened upper part: the flaking patch at its foot repeated as a band up the trunk" }),
+  ai_sweetgum_bark: generated("real-sweetgum-bark-1", "real-sweetgum-bark-1.jpg", "American sweetgum bark", "A straight-on photographic bark texture filling the whole square frame edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality, neutral colour. American sweetgum (Liquidambar styraciflua), mature trunk: grey-brown bark deeply furrowed into narrow rounded corky ridges that run up the trunk and now and then join.", { ...GEMINI_WEB, crop: { x: 0.5, size: 0.9, overlap: 0.16 } }),
+  ai_magnolia_leaves: generated("real-magnolia-leaves", ["real-magnolia-leaves-1.jpg", "real-magnolia-leaves-2.jpg"], "Southern magnolia leaves", "Southern magnolia leaves: six large elliptic leaves, 13 to 25 cm, thick and leathery with smooth untoothed edges, very glossy dark green on top, two of them turned over to show the rusty-brown felted underside, short stout stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, very sharp, even light; leaves laid flat, upright, side by side, not touching.", { ...GEMINI_WEB, key: "magenta", unmix: true }),
+  ai_sweetgum_leaves: generated("real-sweetgum-leaves", ["real-sweetgum-leaves-1.jpg", "real-sweetgum-leaves-2.jpg"], "American sweetgum leaves", "American sweetgum leaves: eight star-shaped leaves, 10 to 18 cm, five to seven long pointed lobes with finely toothed edges, glossy green, long slender stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, very sharp, even light; leaves laid flat, upright, side by side, not touching.", { ...GEMINI_WEB, key: "magenta", unmix: true }),
   ai_hornbeam_leaves: generated("real-hornbeam-leaves", ["real-hornbeam-leaves-1.jpg", "real-hornbeam-leaves-2.jpg"], "Hornbeam leaves", "Hornbeam leaves: ten oval leaves, 5 to 10 cm, sharply double-toothed, with many straight parallel veins giving a pleated look, mid green. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
   ai_aspen_leaves: generated("real-aspen-leaves", ["real-aspen-leaves-1.jpg", "real-aspen-leaves-2.jpg"], "Aspen leaves", "Aspen leaves: twelve nearly round leaves, 3 to 7 cm, with wavy rounded teeth and long flattened stalks, fresh green on top and paler beneath. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
   ai_seabuckthorn_sprig: generated("real-seabuckthorn-sprig", ["real-seabuckthorn-sprig-1.jpg", "real-seabuckthorn-sprig-2.jpg"], "Sea buckthorn sprig", "Sea buckthorn sprig: one sprig with narrow silvery grey-green willow-like leaves 3 to 6 cm long and dense clusters of bright orange berries along the stem, a few thorns. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.", { ...AGY_FLASH, key: "magenta", unmix: true }),
@@ -269,7 +278,7 @@ export const BARK = [
     id: "beech",
     source: "ai_beech_bark",
     look: "smooth silver-grey skin, darker mottling, small horizontal lenticels and lichen spots",
-    for: ["Beech", "Southern magnolia"],
+    for: ["Beech"],
     // A beech's lenticels 0.5–2 cm long, longer on an old stem: some 15–30 texels of the 860 here. (At 50 cm its
     // mottling repeated in columns round a trunk: taken at the long end.)
     tileCm: [85, 85],
@@ -420,7 +429,7 @@ export const BARK = [
     id: "willow",
     source: "ai_willow_bark",
     look: "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
-    for: ["Weeping willow", "Crack willow", "American sweetgum"],
+    for: ["Weeping willow", "Crack willow"],
     // (A willow's corky ridges 2–5 cm wide: some twelve across the tile here.)
     tileCm: [55, 55],
     tileFrom: "estimated: ~12 interlacing ridges across, a willow's 2–5 cm",
@@ -610,6 +619,24 @@ export const BARK = [
     delight: 0.6,
   },
   {
+    id: "magnolia",
+    source: "ai_magnolia_bark",
+    look: "smooth thin grey to grey-brown bark, small flat scales flaking near the foot, a few lichen patches (a southern magnolia's)",
+    for: ["Southern magnolia"],
+    tileCm: [60, 60],
+    tileFrom: "estimated: scales 1–3 cm and lichen patches 5–10 cm across on a smooth stem",
+    delight: 0.6,
+  },
+  {
+    id: "sweetgum",
+    source: "ai_sweetgum_bark",
+    look: "grey-brown bark deeply furrowed into narrow rounded corky ridges (an American sweetgum's)",
+    for: ["American sweetgum"],
+    tileCm: [50, 50],
+    tileFrom: "estimated: ~12 ridges across, a mature sweetgum's 2–4 cm",
+    delight: 0.6,
+  },
+  {
     id: "hornbeam",
     source: "ai_hornbeam_bark",
     look: "smooth steel-grey bark with faint paler streaks and twisted muscle-like ripples (a hornbeam's)",
@@ -650,13 +677,13 @@ const HAWTHORN_BASES = ["down", "down", "down", "down", "up", "down", "up", "dow
 export const LEAVES = [
   { id: "oak", source: "LeafSet016", look: "lobed oak leaves", for: ["Oak"], base: "down", px: 320, lengthCm: 11 },
   { id: "redOak", source: "LeafSet030", look: "bristle-lobed red oak leaves (autumn colours, kept as lightness only)", for: ["Red oak"], base: "right", px: 288, lengthCm: 17, tone: true },
-  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple", "Sycamore maple", "American sweetgum"], base: "down", px: 352, lengthCm: 16 },
+  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple", "Sycamore maple"], base: "down", px: 352, lengthCm: 16 },
   // (Six leaves to each of two pictures: the first row of each and two more, as the sheet holds eight.)
   { id: "londonPlane", source: "ai_plane_leaves", look: "broad London plane leaves, three big pointed lobes and two small, sparse coarse teeth, stalks swollen at the base", for: ["Plane"], base: "down", px: 288, lengthCm: 30 },
   { id: "round", source: "LeafSet009", look: "round leaves, toothed", for: ["a host's species (none of the library's now)"], base: "down", px: 288, lengthCm: 9 },
   { id: "deltoid", source: "LeafSet004", look: "triangular leaves on long stalks", for: ["Black poplar"], base: "down", px: 320, lengthCm: 10 },
   { id: "serrate", source: "LeafSet014", look: "ovate leaves, finely toothed, straight veins", for: ["Sweet chestnut"], base: "down", px: 320, lengthCm: 9 },
-  { id: "beech", source: "LeafSet024", look: "oval leaves with wavy margins and straight veins", for: ["Beech", "Southern magnolia"], base: "down", px: 288, lengthCm: 9 },
+  { id: "beech", source: "LeafSet024", look: "oval leaves with wavy margins and straight veins", for: ["Beech"], base: "down", px: 288, lengthCm: 9 },
   { id: "elliptic", source: "LeafSet003", look: "elliptic leaves, toothed", for: ["Shrub"], base: "down", px: 320, lengthCm: 7 },
   { id: "liveOak", source: "ai_liveoak_leaves", look: "small cupped holly-like coast live oak leaves, spiny-toothed, glossy dark green", for: ["Coast live oak", "Holm oak"], base: "down", px: 256, lengthCm: 6 },
   { id: "lance", source: "LeafSet013", look: "narrow lanceolate leaves", for: ["Crack willow"], base: "down", px: 384, lengthCm: 12, skip: [2, 4, 5] },
@@ -734,6 +761,8 @@ export const LEAVES = [
   { id: "lime", source: "ai_lime_leaves", look: "heart-shaped small-leaved lime leaves, finely toothed, pointed tips", for: ["Small-leaved lime"], base: "down", px: 288, lengthCm: 6 },
   { id: "redAlder", source: "ai_redalder_leaves", look: "oval red alder leaves, coarsely double-toothed, prominent straight veins", for: ["Red alder"], base: "down", px: 320, lengthCm: 10 },
   { id: "norMaple", source: "ai_normaple_leaves", look: "bright green five-lobed palmate Norway maple leaves with long sharp pointed teeth", for: ["Norway maple"], base: "down", px: 352, lengthCm: 12 },
+  { id: "magnolia", source: "ai_magnolia_leaves", look: "large glossy dark green elliptic southern magnolia leaves, untoothed, two showing the rusty-brown felted underside", for: ["Southern magnolia"], base: "down", px: 352, lengthCm: 20 },
+  { id: "sweetgum", source: "ai_sweetgum_leaves", look: "star-shaped American sweetgum leaves, five to seven long pointed finely toothed lobes, on long slender stalks", for: ["American sweetgum"], base: "down", px: 320, lengthCm: 15 },
   { id: "hornbeam", source: "ai_hornbeam_leaves", look: "oval hornbeam leaves, sharply double-toothed, pleated straight parallel veins", for: ["Hornbeam"], base: "down", px: 288, lengthCm: 8 },
   { id: "aspen", source: "ai_aspen_leaves", look: "nearly round aspen leaves with wavy rounded teeth and long flattened stalks", for: ["Aspen"], base: "down", px: 256, lengthCm: 6 },
   { id: "larchShoot", source: "ai_larch_shoot", look: "a European larch twig with soft bright green needle tufts on short spurs and small upright cones", for: ["European larch"], base: "down", px: 512, lengthCm: 24, deskew: false, whole: true },

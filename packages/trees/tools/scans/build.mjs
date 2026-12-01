@@ -89,7 +89,8 @@ function prepareGenerated(key) {
     const { w, h } = sizeOf(src);
     const n = Math.round(Math.min(w, h) * s.crop.size);
     const x0 = Math.round((w - n) * s.crop.x);
-    const y0 = Math.round((h - n) / 2);
+    // (Centred, unless the source says how far down to cut: `crop.y`, 0 the top, 1 the bottom.)
+    const y0 = Math.round((h - n) * (s.crop.y ?? 0.5));
     const N = BARK_N;
     const img = read(src, { channels: 3 });
     const sq = new Img(N, N, 3);

@@ -110,8 +110,7 @@
         "origin": "generated",
         "look": "smooth silver-grey skin, darker mottling, small horizontal lenticels and lichen spots",
         "for": [
-          "Beech",
-          "Southern magnolia"
+          "Beech"
         ],
         "source": "ai_beech_bark"
       },
@@ -540,8 +539,7 @@
         "look": "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
         "for": [
           "Weeping willow",
-          "Crack willow",
-          "American sweetgum"
+          "Crack willow"
         ],
         "source": "ai_willow_bark"
       },
@@ -1043,8 +1041,60 @@
         "source": "ai_normaple_bark"
       },
       {
-        "id": "hornbeam",
+        "id": "magnolia",
         "layer": 39,
+        "tileCm": [
+          60,
+          60
+        ],
+        "tileFrom": "estimated: scales 1–3 cm and lichen patches 5–10 cm across on a smooth stem",
+        "meanLinear": [
+          0.284,
+          0.254,
+          0.221
+        ],
+        "meanColor": "#918a81",
+        "roughness": 0.807,
+        "seams": {
+          "albedo": 0.952,
+          "normal": 1.151
+        },
+        "origin": "generated",
+        "look": "smooth thin grey to grey-brown bark, small flat scales flaking near the foot, a few lichen patches (a southern magnolia's)",
+        "for": [
+          "Southern magnolia"
+        ],
+        "source": "ai_magnolia_bark"
+      },
+      {
+        "id": "sweetgum",
+        "layer": 40,
+        "tileCm": [
+          50,
+          50
+        ],
+        "tileFrom": "estimated: ~12 ridges across, a mature sweetgum's 2–4 cm",
+        "meanLinear": [
+          0.173,
+          0.139,
+          0.114
+        ],
+        "meanColor": "#73685f",
+        "roughness": 0.793,
+        "seams": {
+          "albedo": 0.715,
+          "normal": 1.196
+        },
+        "origin": "generated",
+        "look": "grey-brown bark deeply furrowed into narrow rounded corky ridges (an American sweetgum's)",
+        "for": [
+          "American sweetgum"
+        ],
+        "source": "ai_sweetgum_bark"
+      },
+      {
+        "id": "hornbeam",
+        "layer": 41,
         "tileCm": [
           75,
           75
@@ -1071,7 +1121,7 @@
       },
       {
         "id": "aspen",
-        "layer": 40,
+        "layer": 42,
         "tileCm": [
           70,
           70
@@ -1438,8 +1488,7 @@
         "look": "palmate maple leaves",
         "for": [
           "Sugar maple",
-          "Sycamore maple",
-          "American sweetgum"
+          "Sycamore maple"
         ],
         "source": "LeafSet010"
       },
@@ -2064,8 +2113,7 @@
         ],
         "look": "oval leaves with wavy margins and straight veins",
         "for": [
-          "Beech",
-          "Southern magnolia"
+          "Beech"
         ],
         "source": "LeafSet024"
       },
@@ -5016,6 +5064,292 @@
           "Norway maple"
         ],
         "source": "ai_normaple_leaves"
+      },
+      {
+        "id": "magnolia",
+        "size": [
+          512,
+          1056
+        ],
+        "lengthCm": 20,
+        "tone": false,
+        "meanLinear": [
+          0.128,
+          0.086,
+          0.022
+        ],
+        "meanColor": "#645329",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 372,
+            "w": 140,
+            "h": 338,
+            "base": [
+              74.5,
+              331
+            ],
+            "tip": [
+              73,
+              5
+            ],
+            "size": 0.924
+          },
+          {
+            "x": 285,
+            "y": 4,
+            "w": 141,
+            "h": 343,
+            "base": [
+              64.5,
+              338
+            ],
+            "tip": [
+              67,
+              5
+            ],
+            "size": 0.94
+          },
+          {
+            "x": 140,
+            "y": 714,
+            "w": 133,
+            "h": 326,
+            "base": [
+              63.5,
+              320
+            ],
+            "tip": [
+              63,
+              5
+            ],
+            "size": 0.892
+          },
+          {
+            "x": 148,
+            "y": 372,
+            "w": 136,
+            "h": 338,
+            "base": [
+              69.5,
+              331
+            ],
+            "tip": [
+              70,
+              6
+            ],
+            "size": 0.924
+          },
+          {
+            "x": 288,
+            "y": 372,
+            "w": 137,
+            "h": 334,
+            "base": [
+              69,
+              328
+            ],
+            "tip": [
+              64.5,
+              6
+            ],
+            "size": 0.915
+          },
+          {
+            "x": 4,
+            "y": 714,
+            "w": 132,
+            "h": 327,
+            "base": [
+              67,
+              321
+            ],
+            "tip": [
+              67.5,
+              6
+            ],
+            "size": 0.894
+          },
+          {
+            "x": 144,
+            "y": 4,
+            "w": 137,
+            "h": 356,
+            "base": [
+              68.5,
+              349
+            ],
+            "tip": [
+              68,
+              5
+            ],
+            "size": 0.975
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 136,
+            "h": 364,
+            "base": [
+              64,
+              359
+            ],
+            "tip": [
+              66.5,
+              6
+            ],
+            "size": 1
+          }
+        ],
+        "look": "large glossy dark green elliptic southern magnolia leaves, untoothed, two showing the rusty-brown felted underside",
+        "for": [
+          "Southern magnolia"
+        ],
+        "source": "ai_magnolia_leaves"
+      },
+      {
+        "id": "sweetgum",
+        "size": [
+          1024,
+          608
+        ],
+        "lengthCm": 15,
+        "tone": false,
+        "meanLinear": [
+          0.101,
+          0.153,
+          0.029
+        ],
+        "meanColor": "#5a6d30",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 266,
+            "h": 332,
+            "base": [
+              144.5,
+              326
+            ],
+            "tip": [
+              135.5,
+              5
+            ],
+            "size": 1
+          },
+          {
+            "x": 274,
+            "y": 4,
+            "w": 244,
+            "h": 305,
+            "base": [
+              102,
+              299
+            ],
+            "tip": [
+              121,
+              6
+            ],
+            "size": 0.915
+          },
+          {
+            "x": 758,
+            "y": 4,
+            "w": 232,
+            "h": 285,
+            "base": [
+              124,
+              278
+            ],
+            "tip": [
+              113,
+              5
+            ],
+            "size": 0.851
+          },
+          {
+            "x": 566,
+            "y": 340,
+            "w": 176,
+            "h": 232,
+            "base": [
+              87,
+              226
+            ],
+            "tip": [
+              87,
+              6
+            ],
+            "size": 0.687
+          },
+          {
+            "x": 193,
+            "y": 340,
+            "w": 182,
+            "h": 253,
+            "base": [
+              84.5,
+              246
+            ],
+            "tip": [
+              90.5,
+              5
+            ],
+            "size": 0.751
+          },
+          {
+            "x": 4,
+            "y": 340,
+            "w": 185,
+            "h": 256,
+            "base": [
+              102.5,
+              250
+            ],
+            "tip": [
+              93,
+              6
+            ],
+            "size": 0.761
+          },
+          {
+            "x": 379,
+            "y": 340,
+            "w": 183,
+            "h": 245,
+            "base": [
+              76,
+              239
+            ],
+            "tip": [
+              93,
+              6
+            ],
+            "size": 0.727
+          },
+          {
+            "x": 522,
+            "y": 4,
+            "w": 232,
+            "h": 292,
+            "base": [
+              111,
+              286
+            ],
+            "tip": [
+              113.5,
+              6
+            ],
+            "size": 0.874
+          }
+        ],
+        "look": "star-shaped American sweetgum leaves, five to seven long pointed finely toothed lobes, on long slender stalks",
+        "for": [
+          "American sweetgum"
+        ],
+        "source": "ai_sweetgum_leaves"
       },
       {
         "id": "hornbeam",

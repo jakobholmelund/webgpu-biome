@@ -19,4 +19,4 @@ From the workspace root:
 pnpm consumer:trees
 ```
 
-This packs `webgpu-trees` and installs it into a copy of this folder outside the workspace. It type-checks, builds under `/consumer/trees/`, and checks that all 196 photographs are in the build. A bundler copies all of them even though the page fetches only the oak's 4. It then prints the command that serves it.
+This packs `webgpu-trees` and installs it into a copy of this folder outside the workspace. It type-checks, builds under `/consumer/trees/`, and checks that all 204 photographs are in the build. A bundler copies all of them even though the page fetches only the oak's 4. It then prints the command that serves it.

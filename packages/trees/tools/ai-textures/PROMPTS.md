@@ -358,8 +358,10 @@ Blackthorn sprig: one thorny dark twig with small oval finely toothed leaves 2 t
 ## Southern magnolia, American sweetgum and Leyland cypress (asked for 2026-12-01)
 
 A game's courses name them (Riviera: southern magnolia and American sweetgum; Torrey Pines: a Leyland cypress).
-They wear stand-ins until these are made (`src/scans.ts`): magnolia the beech's bark and leaves, sweetgum the willow's
-bark and the maple leaves, Leyland cypress the Monterey cypress's bark and the western red cedar's sprays. Save to
+The magnolia's and sweetgum's were made 2026-12-01 with Gemini in the browser, all five from one prompt run twice
+(their barks, leaves and the magnolia's sprig; the prompt is the five below in one message, file names left out),
+and are built and worn. The Leyland cypress still wears the Monterey cypress's bark and the western red cedar's
+sprays. Save to
 `tools/ai-textures/raw/` in the trees checkout as `<file>-1.png`, `<file>-2.png` (two variations each), as before.
 In order of need: the magnolia's and the sweetgum's four first; the Leyland cypress's two only if its stand-ins look
 wrong beside them.

@@ -28,16 +28,16 @@ const TARGETS = {
   // Flora ships its botanical atlas: one albedo and one normal picture.
   flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 2 },
   // Trees names its photographs with a template literal (`../assets/bark/${id}.${map}.avif`), which a
-  // bundler turns into a glob, so a build carries every bark and leaf picture (196), not just its own.
-  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 196 },
+  // bundler turns into a glob, so a build carries every bark and leaf picture (204), not just its own.
+  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 204 },
   // Composition examples: several libraries in one app (each library's pictures, all emitted).
-  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 196 },
+  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 204 },
   "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop", assets: 14 },
-  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 210 },
+  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 218 },
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
   // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships no
-  // pictures of its own; the build carries its libraries' (trees 196, rocks 12, flora 2).
-  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 210, uses: ["grass", "trees", "rocks", "flora"] },
+  // pictures of its own; the build carries its libraries' (trees 204, rocks 12, flora 2).
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 218, uses: ["grass", "trees", "rocks", "flora"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */

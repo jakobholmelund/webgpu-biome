@@ -326,12 +326,11 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Black poplar": { bark: "poplar", barkScale: 1.15, leaves: "deltoid", leafCm: 10, spray: "alternate" },
   "Crack willow": { bark: "willow", barkScale: 1.1, leaves: "lance", leafCm: 13, spray: "alternate", leafWidth: 0.72 },
   "Holm oak": { bark: "liveOak", barkScale: 0.9, leaves: "liveOak", leafCm: 8.5, spray: "alternate", leafWidth: 0.85, perSpray: 12 },
-  // (Stand-ins until their own pictures are made: tools/ai-textures/PROMPTS.md. The magnolia's big oval leaves
-  // from the beech's, scaled to its 13–25 cm and its smooth grey bark from the beech's; the sweetgum's star-shaped
-  // leaves from the palmate maple set, its corky furrowed bark from the willow's; the Leyland cypress, a Monterey
-  // cypress hybrid, in that cypress's bark and the flat scale-leaf sprays of the western red cedar's.)
-  "Southern magnolia": { bark: "beech", barkScale: 1.2, leaves: "beech", leafCm: 18, spray: "alternate", leafWidth: 0.8, perSpray: 8 },
-  "American sweetgum": { bark: "willow", barkScale: 0.75, leaves: "maple", leafCm: 14, spray: "alternate" },
+  // (The magnolia's own big glossy leaves, 13–25 cm, and smooth grey bark; the sweetgum's own star-shaped leaves and
+  // corky furrowed bark. The Leyland cypress, a Monterey cypress hybrid, wears that cypress's bark and the flat
+  // scale-leaf sprays of the western red cedar's until it has its own: tools/ai-textures/PROMPTS.md.)
+  "Southern magnolia": { bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8 },
+  "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "cypress", leaves: "scale", leafCm: 28, spray: "sprays", hang: 0.2 },
   "Subalpine fir": { bark: "whiteSpruce", barkScale: 0.95, leaves: "fir", leafCm: 24, spray: "sprays" },
 };
