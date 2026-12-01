@@ -200,6 +200,7 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-rocks@0.3.1` | `fbf2263` | `webgpu-rocks@0.3.1` | `0a111330792becc7bb104f7a5204297789c1304d` |
 | `webgpu-trees@0.2.0` | `fbf2263` | `webgpu-trees@0.2.0` | `55188931d22cb5e5ae6358eb4c4facaa15dfdc38` |
 | `webgpu-biome@0.1.1` | `ad2aa34` | `webgpu-biome@0.1.1` | `96b5831a9ce29e683529dd93c5b352983cc9b441` |
+| `webgpu-grass@0.1.2` | `b564c45` | `webgpu-grass@0.1.2` | `995063040dd7e6f125eec4f56651de209f749829` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -317,4 +318,6 @@ The game makes a new grass for each hole and bakes each species' ground layer ag
 - changes the layer: the species and its row (which seeds where the leaves lie), the leaf picture, `environment.sunTint` (halved, the layer is a fifth darker), `shadeTint` and `sun` (near the horizon, 2%), `look.brightest`, `look.depth` and `style`;
 - does not: `look.strains`, `drought`, `mown`, `wet` and the other `look` fields, the wind and the time; a bake repeated with nothing changed is the same bytes.
 
-In the lab with no wind, a frame drawn with carried layers is within 5 of one with freshly baked layers (as one frame is of the next); without layers, 39.6% of pixels are off by more than 8. `test/ground-layer.test.ts` covers the round trip between two grasses, a row the new grass has not yet made room for, `Uint8ClampedArray` input, `null`, and refused sizes and rows. The game changes the light and the species' colours per hole, so it puts the carried layers in before the first frame and bakes every row again behind them. Released as `webgpu-grass` 0.1.2, a patch so that biome 0.1.1's `^0.1.1` and the game's pin take it.
+In the lab with no wind, a frame drawn with carried layers is within 5 of one with freshly baked layers (as one frame is of the next); without layers, 39.6% of pixels are off by more than 8. `test/ground-layer.test.ts` covers the round trip between two grasses, a row the new grass has not yet made room for, `Uint8ClampedArray` input, `null`, and refused sizes and rows. The game changes the light and the species' colours per hole, so it puts the carried layers in before the first frame and bakes every row again behind them. Released as `webgpu-grass` 0.1.2 (December 1, 2026, from `b564c45`; staged by npm for review, then live), a patch so that biome 0.1.1's `^0.1.1` and the game's pin take it. Its tarball matches a pack of that commit byte for byte.
+
+**Scoped release checks.** `pnpm release --only <packages>` now typechecks, tests and builds only those packages and the ones that depend on them (any library brings biome along); a plain `pnpm release` still checks the whole workspace. Releasing grass this way checked grass and biome in 78 s.
