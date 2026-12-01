@@ -24,10 +24,11 @@
     "consumer:grass": "node tooling/consumer-check.mjs grass",
     "consumer:rocks": "node tooling/consumer-check.mjs rocks",
     "consumer:flora": "node tooling/consumer-check.mjs flora",
-    "pack:local": "rm -rf packs && pnpm --filter webgpu-grass --filter webgpu-trees --filter webgpu-rocks --filter webgpu-flora --workspace-concurrency=1 exec pnpm pack --out ../../packs/%s.tgz",
+    "pack:local": "rm -rf packs && pnpm --filter webgpu-grass --filter webgpu-trees --filter webgpu-rocks --filter webgpu-flora --filter webgpu-biome --workspace-concurrency=1 exec pnpm pack --out ../../packs/%s.tgz",
     "release": "node tooling/release.mjs",
     "consumer:grass-under-trees": "node tooling/consumer-check.mjs grass-under-trees",
     "consumer:ferns-around-an-outcrop": "node tooling/consumer-check.mjs ferns-around-an-outcrop",
-    "consumer:woodland-by-hand": "node tooling/consumer-check.mjs woodland-by-hand"
+    "consumer:woodland-by-hand": "node tooling/consumer-check.mjs woodland-by-hand",
+    "consumer:biome": "node tooling/consumer-check.mjs biome"
   }
 }

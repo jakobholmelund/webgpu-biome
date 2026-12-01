@@ -260,3 +260,25 @@ Fixes for the two flora shortcomings, in `webgpu-flora` 0.4.0 (published Decembe
 - **`deciduous` through the new year.** It kept 60% of its size and a full autumn turn on December 31, then 38% and green on January 1. It now goes back to 38% by late November and stays turned until it leafs out. `test/flora.test.ts` checks that no mode jumps between December 31 and January 1 (deciduous failed it on both size and colour).
 - The flora lab's seasons view shows the new mode's four days (dead fronds, unfurling, summer, dying back); bilberry's four days were checked on the GPU against the CPU curve.
 
+## Biome as a package (masterplan step 6, December 1, 2026)
+
+- **Packaging.** `webgpu-biome` 0.1.0 builds to `lib/` (`tsconfig.lib.json`, `build:lib`, `prepack`) and publishes `lib/`, README and LICENSE, like the libraries. It depends on them through `workspace:^`, which a pack turns into `^0.1.1` (grass), `^0.1.0` (trees), `^0.3.0` (rocks) and `^0.4.0` (flora). It ships no pictures of its own: its ground uses the rock scans through `acquireRockScanArrays`.
+- **Its public face.** Biome no longer re-exports the libraries' functions and catalogues (it re-exported most of the rocks, flora and trees APIs). It exports its own API and, as types only, the 21 library types its declarations name (`Trees`, `TreeLook`, `OcclusionMode`, `Rocks`, `Flora`, `Grass`, `Species as GrassSpecies`, ...), so a host with biome alone can name them. `test/boundary.test.mjs` checks that biome exports no library value and that every library type its sources name in their API is exported (removing `Trees` from the index fails it). The lab and tests import the libraries directly.
+- **The last composition example.** `examples/woodland-by-recipe` installs `webgpu-biome` alone and draws Woodland Meadow from one `createBiome()` call; its README maps each recipe field to the woodland-by-hand step it replaces. Built from the packs: 720 trees, 242 rocks, 13,635 plants (`side` 240); felling three trees gives 717 trees and 13,665 plants (nurse logs, fungi, foxgloves), and restoring the snapshot gives 720 and 13,635 again. Photographs loaded, no console errors.
+- **Packed installs.** `pnpm consumer:biome` packs biome and its four libraries, installs only biome (the libraries pinned to their packs with overrides in the app's `pnpm-workspace.yaml`), and runs every check on all five packages: 47 pass. `node tooling/consumer-check.mjs biome --libs-from-npm` takes the libraries from npm: all four came from npm, every check passes. The check now writes `minimumReleaseAge: 0` into the app, so a library released the same day installs. All eight consumer checks pass.
+- **Release.** `pnpm release` handles biome last: it refuses to publish while a library version biome depends on is not on npm, and runs biome's packed-install check against the published libraries.
+- **Six recipes in the lab** (this Mac, Apple metal-3, pane visible; near is `view=floor`, distant is `view=vista`), all with no console errors:
+
+| Recipe | Rocks | Trees | Flora | fps near / distant |
+| --- | --- | --- | --- | --- |
+| Woodland Meadow | 431 | 950 | 13,679 | 71 / 56 |
+| Danish Coastal Heath | 370 | 700 | 17,568 | 120 / 110 |
+| Montane Valley & Crags | 1,200 | 711 | 10,929 | 86 / 69 |
+| Mediterranean Karst | 1,550 | 720 | 9,548 | 90 / 64 |
+| Boreal Taiga | 894 | 1,050 | 14,918 | (near view slow to start; not timed) / 74 |
+| Palm Lagoon | 437 | 740 | 6,828 | 93 / 83 |
+
+Woodland Meadow and Palm Lagoon match the counts recorded at the migration exactly (the only two recorded then). Mediterranean Karst's limestone crags read as pale stepped ledges in the new crag form.
+
+**Known issue, not fixed.** In Montane Valley's distant view (day 278, 8.8 h, sun 21.6°), many crags and boulders draw nearly black. The same view with the rock engine and geometry from before the stone-look fixes (`b0287e8`) is as dark, and turning Hi-Z occlusion off changes nothing, so it predates today's rock changes and is not the depth prepass. The rock lab's distant view of the same species is not dark; the difference is biome's world hooks (`sun` below the canopy and terrain, `sky`, `tint`, `air`) in a low autumn morning sun. The new crag form also reads as rounded blocks there, a little regular at that distance.
+

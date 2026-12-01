@@ -1,6 +1,7 @@
 // Two-wall package boundary check:
 //   1. `src/` imports only `three` (`three/*`), `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself.
-//   2. `lab/` imports only `three` (`three/*`), `../src/index.ts`, and itself.
+//   2. `lab/` imports only `three` (`three/*`), the four libraries, `../src/index.ts`, and itself.
+//   3. webgpu-biome's public face offers its own API, and of the libraries only the types that API names.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -45,13 +46,13 @@ test("src imports only three, sister packages, and itself", () => {
   }
 });
 
-test("lab reaches webgpu-biome only through src/index.ts", () => {
+test("lab reaches webgpu-biome only through src/index.ts (and the libraries as themselves)", () => {
   const files = sources(LAB);
   assert.ok(files.length >= 1, "lab has its entry");
   let usesPackage = false;
   for (const file of files) {
     for (const spec of imports(file)) {
-      if (isThree(spec)) continue;
+      if (isThree(spec) || isAllowedExternalInSrc(spec)) continue;
       assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports disallowed ${spec}`);
       const to = resolve(dirname(file), spec);
       if (to.startsWith(LAB + "/")) continue;
@@ -66,36 +67,34 @@ test("lab reaches webgpu-biome only through src/index.ts", () => {
   assert.ok(usesPackage, "lab imports src/index.ts");
 });
 
-// Exports of the extracted packages that were never webgpu-biome's: never re-exported before the split,
-// or added to the package after it. Import them from the package.
-const NEVER_FORWARDED = {
-  "webgpu-rocks": ["acquireRockScanArrays", "packRocks", "readRock", "ROCK_LITHOLOGY_LAYERS", "ROCK_SPECIES_RULES", "checkRockSpecies", "parseRockSpecies"],
-  "webgpu-flora": [
-    "FLORA_SPECIES_RULES",
-    "checkFloraSpecies",
-    "parseFloraSpecies",
-    "packFlora",
-    "readFlora",
-    "makeTurfSuppressionGrid",
-    "stampTurfSuppression",
-    "makeArchetypeGeometry",
-    "makeBracketGeometry",
-    "makeCushionGeometry",
-    "makeDeadwoodGeometry",
-    "makeEpiphyteGeometry",
-    "makeForbGeometry",
-    "makeFungiGeometry",
-    "makeRosetteGeometry",
-  ],
-};
-
-for (const pkg of ["webgpu-rocks", "webgpu-flora"]) {
-  test(`webgpu-biome still exports the ${pkg} API it had before ${pkg} was its own package`, async () => {
+// Biome does not pass the libraries' functions or catalogues on: a host that needs them installs the library,
+// so biome's API changes only when biome changes. It does name the library types its own API uses.
+test("webgpu-biome exports no value of a library", async () => {
+  const biome = await import("../src/index.ts");
+  for (const pkg of ["webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"]) {
     const lib = await import(pkg);
-    const biome = await import("../src/index.ts");
-    for (const name of Object.keys(lib).filter((n) => !NEVER_FORWARDED[pkg].includes(n))) {
-      assert.ok(name in biome, `webgpu-biome no longer exports ${name}`);
-      assert.equal(biome[name], lib[name], `webgpu-biome's ${name} is not ${pkg}'s ${name}`);
+    const shared = Object.keys(lib).filter((name) => name in biome && biome[name] === lib[name]);
+    assert.deepEqual(shared, [], `webgpu-biome re-exports ${pkg}'s ${shared.join(", ")}`);
+  }
+});
+
+test("every library type biome's declarations name is exported by biome", () => {
+  const index = readFileSync(join(SRC, "index.ts"), "utf8");
+  const exported = new Set(
+    [...index.matchAll(/export type \{([^}]*)\} from "webgpu-[a-z]+"/g)].flatMap((m) => m[1].split(",").map((n) => n.trim().split(/\s+as\s+/)[0])),
+  );
+  for (const file of sources(SRC)) {
+    if (file.endsWith("index.ts")) continue;
+    const text = readFileSync(file, "utf8");
+    for (const m of text.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"webgpu-[a-z]+"/g)) {
+      for (const raw of m[1].split(",")) {
+        const name = raw.trim();
+        if (!name.startsWith("type ")) continue; // a value biome uses inside itself, not part of its API
+        const typeName = name.slice(5).trim();
+        // Named in an exported declaration of this file: `export interface ... typeName` or in a signature.
+        const used = new RegExp(`export[^;{]*\\b${typeName}\\b|^\\s+(readonly\\s+)?\\w+\\??:[^;]*\\b${typeName}\\b`, "m").test(text);
+        if (used) assert.ok(exported.has(typeName), `${relative(ROOT, file)} names ${typeName} in its API, which index.ts does not export`);
+      }
     }
-  });
-}
+  }
+});

@@ -1,4 +1,5 @@
 node_modules/
 dist/
+lib/
 .pnpm-store/
 .DS_Store

@@ -1,18 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDetail } from "webgpu-trees";
-import {
-  BIOME_QUALITY_PRESETS,
-  DEFAULT_FLORA_DETAIL,
-  DEFAULT_ROCK_DETAIL,
-  biomeDetailForPreset,
-  evalFloraVisibility,
-  evalRockVertexWorld,
-  evalRockVisibility,
-  resolveBiomeDetail,
-  resolveFloraDetail,
-  resolveRockDetail,
-} from "../src/index.ts";
+import { BIOME_QUALITY_PRESETS, biomeDetailForPreset, resolveBiomeDetail } from "../src/index.ts";
+import { DEFAULT_ROCK_DETAIL, evalRockVertexWorld, evalRockVisibility, resolveRockDetail } from "webgpu-rocks";
+import { DEFAULT_FLORA_DETAIL, evalFloraVisibility, resolveFloraDetail } from "webgpu-flora";
 
 test("resolveFloraDetail clamps ranges and evalFloraVisibility thins monotonically", () => {
   const clamped = resolveFloraDetail({ rangeScale: 99, densityScale: -1, minScreenPx: 50, frustumCull: false });

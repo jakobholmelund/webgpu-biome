@@ -4,6 +4,16 @@ Unified ecosystems for `three.js` on WebGPU, written in TSL: shared terrain hydr
 
 It is at Phase 5 of [docs/MASTERPLAN.md](./docs/MASTERPLAN.md). WebGPU only (`three` r187, `three/webgpu`).
 
+## Install
+
+```bash
+pnpm add webgpu-biome three@^0.187.0
+```
+
+The four libraries come in as its dependencies (`webgpu-trees` ^0.1.0, `webgpu-grass` ^0.1.1, `webgpu-rocks` ^0.3.0, `webgpu-flora` ^0.4.0). The smallest working host is [examples/woodland-by-recipe](../../examples/woodland-by-recipe), and `pnpm consumer:biome` checks it against the packed packages. In Vite's dev server, exclude biome and the libraries from dependency pre-bundling (`optimizeDeps: { exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"] }`) so each library's modules stay beside their pictures.
+
+**What biome exports.** Its own API: `createBiome`, the recipes (`BIOME_RECIPES`, `BIOME_ECOLOGY_SPECS`, `solveRecipeBiome`), the sandbox (`createBiomeSandbox`, snapshots), substrate, canopy, climate, ecotone, ground, sky, water and the rest of `src/index.ts`. Of the libraries, only the types its own options and results name (`Trees`, `TreeLook`, `Rocks`, `Flora`, `Grass`, `GrassSpecies`, ...), so a host that installs biome alone can name them. The libraries' functions and species lists are theirs: a host that writes its own recipe from `ALL_SPECIES`, `GRASSES` or `FLORA_SPECIES`, or draws one library on its own, installs that library too. (Before 0.1.0, inside the workspace, biome re-exported most of the rocks, flora and trees APIs; it no longer does.)
+
 The plan for four independently installable landscape libraries covers the workspace migration, standalone flora and rocks, and biome's runnable integration examples. [Library masterplan](./docs/LIBRARY_MASTERPLAN.md)
 
 ```text
@@ -30,7 +40,7 @@ Open `/lab/` in a WebGPU-capable browser. Drag to look, `W A S D` / arrows to wa
 1. One library at a time: [one-tree](../../examples/one-tree), [grass-patch](../../examples/grass-patch), [ferns-on-a-bank](../../examples/ferns-on-a-bank), [rock-on-slope](../../examples/rock-on-slope).
 2. Two at a time: [grass-under-trees](../../examples/grass-under-trees) (the trees' baked shade as the grass's sunlight) and [ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) (the rocks' cover and halo grids in a plant scatter).
 3. All four by hand: [woodland-by-hand](../../examples/woodland-by-hand), one terrain, one sun, one frame loop, in the order a host has to follow.
-4. Then a recipe here. Biome also solves what the manual woodland leaves to its author: soil and moisture, a daily shelter field (how much of a day's light a place gets, which decides where shade plants grow, as distinct from the direct shade the trees bake for lighting), succession, and edits with snapshot and restore.
+4. Then the same woodland as a recipe: [woodland-by-recipe](../../examples/woodland-by-recipe), with a table from each recipe field to the manual step it replaces, an edit, and a snapshot restore. Biome also solves what the manual woodland leaves to its author: soil and moisture, a daily shelter field (how much of a day's light a place gets, which decides where shade plants grow, as distinct from the direct shade the trees bake for lighting), succession, and edits with snapshot and restore.
 
 ## The contract
 

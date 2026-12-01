@@ -3,15 +3,10 @@ import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { ALL_SPECIES, createTrees } from "webgpu-trees";
 import {
-  ALL_FLORA_SPECIES,
-  ALL_ROCK_SPECIES,
   BARE_GROUND,
   BIOME_RECIPES,
-  FLORA_STRIDE,
-  ROCK_STRIDE,
   TERRAIN_SHAPES,
   biomeDetailForPreset,
-  createAtmosphere,
   createBiome,
   createBiomeHorizon,
   createBiomeShadows,
@@ -27,6 +22,9 @@ import {
   sampleSubstrateCpu,
   solveRecipeBiome,
 } from "../src/index.ts";
+import { createAtmosphere } from "webgpu-trees";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 
 test("5.5 km horizon terrain height stitches C0 cleanly at +/- half across all 6 terrain shapes", () => {
   const side = 320;

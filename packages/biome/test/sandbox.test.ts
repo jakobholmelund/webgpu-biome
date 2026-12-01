@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALL_SPECIES, TREE_STRIDE, breedCohort, speciesToGenome } from "webgpu-trees";
-import {
-  ALL_FLORA_SPECIES,
-  BIOME_ECOLOGY_SPECS,
-  FLORA_STRIDE,
-  createBiomeSandbox,
-  sampleCanopyCpu,
-  solveRecipeBiome,
-} from "../src/index.ts";
+import { BIOME_ECOLOGY_SPECS, createBiomeSandbox, sampleCanopyCpu, solveRecipeBiome } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 import { createBiomeStudio } from "../mcp/studio.ts";
 
 test("sandbox plantTree, fellTree, coppiceTree, inoculateMycorrhiza, stepSuccession & reset", () => {

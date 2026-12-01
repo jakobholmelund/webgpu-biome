@@ -169,16 +169,16 @@ importers:
   packages/biome:
     dependencies:
       webgpu-flora:
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../flora
       webgpu-grass:
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../grass
       webgpu-rocks:
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../rocks
       webgpu-trees:
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../trees
     devDependencies:
       '@types/three':

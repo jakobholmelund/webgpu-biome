@@ -1,0 +1,22 @@
+{
+  "name": "woodland-by-recipe-example",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The woodland of woodland-by-hand as a webgpu-biome recipe: one createBiome() call, then an edit and a snapshot restore, built only from the installed webgpu-biome.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "webgpu-biome": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  }
+}

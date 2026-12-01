@@ -21,25 +21,17 @@ import {
   vec2,
   vec3,
 } from "three/tsl";
+import { DEFAULT_CLIMATE, evalDaylightTints, evalSolarDirection, makeSharedNoiseTexture } from "../src/index.ts";
+import { createAtmosphere } from "webgpu-trees";
+import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE, type RockSpecies, type Rocks, createRocks } from "webgpu-rocks";
 import {
   ALL_FLORA_SPECIES,
-  ALL_ROCK_SPECIES,
-  DEFAULT_CLIMATE,
   FLORA_ARCHETYPES,
   FLORA_STRIDE,
   type Flora,
   type FloraSpecies,
-  ROCK_ARCHETYPES,
-  ROCK_STRIDE,
-  type RockSpecies,
-  type Rocks,
-  createAtmosphere,
   createFlora,
-  createRocks,
-  evalDaylightTints,
-  evalSolarDirection,
-  makeSharedNoiseTexture,
-} from "../src/index.ts";
+} from "webgpu-flora";
 
 const CELL_W = 440;
 const CELL_H = 330;

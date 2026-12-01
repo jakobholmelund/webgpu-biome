@@ -4,6 +4,9 @@
 //
 //   node tooling/consumer-check.mjs grass [--out <dir>]
 //   node tooling/consumer-check.mjs grass-under-trees      (an example that composes several libraries)
+//   node tooling/consumer-check.mjs biome                  (webgpu-biome alone; its four libraries come in
+//                                                           as its dependencies, from their packs)
+//   node tooling/consumer-check.mjs biome --libs-from-npm  (the same, with the libraries as published on npm)
 //
 // Steps: `pnpm pack` each library the example uses, copy examples/<example> to <out>/app, install the
 // tarballs there (no workspace, no links), type-check, build under /consumer/<name>/, then check:
@@ -31,9 +34,17 @@ const TARGETS = {
   "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 196 },
   "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop", assets: 14 },
   "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 210 },
+  // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
+  // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships no
+  // pictures of its own; the build carries its libraries' (trees 196, rocks 12, flora 2).
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 210, uses: ["grass", "trees", "rocks", "flora"] },
 };
-/** The libraries a target installs: itself, or the ones it composes. */
+TARGETS["woodland-by-recipe"] = TARGETS.biome;
+/** The libraries a target installs directly: itself, or the ones it composes. */
 const libsOf = (t) => (t.pkgs ? t.pkgs.map((k) => TARGETS[k]) : [t]);
+/** The libraries a target's packages bring in as their own dependencies. */
+const usedOf = (t) => (t.uses ?? []).map((k) => TARGETS[k]);
+const LIBS_FROM_NPM = process.argv.includes("--libs-from-npm");
 
 const name = process.argv[2];
 const target = TARGETS[name];
@@ -64,8 +75,9 @@ const check = (ok, what) => {
 const packs = join(out, "packs");
 mkdirSync(packs);
 const libs = libsOf(target);
+const used = usedOf(target);
 const tarballs = {};
-for (const lib of libs) {
+for (const lib of LIBS_FROM_NPM ? libs : [...libs, ...used]) {
   const before = new Set(readdirSync(packs));
   run("pnpm", ["pack", "--pack-destination", packs], join(ROOT, lib.dir));
   tarballs[lib.pkg] = readdirSync(packs).find((f) => f.endsWith(".tgz") && !before.has(f));
@@ -82,9 +94,15 @@ const manifestPath = join(app, "package.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 for (const lib of libs) manifest.dependencies[lib.pkg] = `file:../packs/${tarballs[lib.pkg]}`;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+// The app's own pnpm settings, for every pnpm command run in it: versions published today are allowed (pnpm's
+// minimum release age would otherwise refuse a library released the same day as the check), and a dependency
+// of a dependency (biome's libraries) is pinned to its pack by an override.
+let settings = "minimumReleaseAge: 0\n";
+if (used.length && !LIBS_FROM_NPM) settings += `overrides:\n${used.map((lib) => `  ${lib.pkg}: file:${join(packs, tarballs[lib.pkg])}`).join("\n")}\n`;
+writeFileSync(join(app, "pnpm-workspace.yaml"), settings);
 
 // 3. Install, type-check, build under a subdirectory.
-run("pnpm", ["install", "--ignore-workspace", "--config.confirmModulesPurge=false"], app);
+run("pnpm", ["install", "--config.confirmModulesPurge=false"], app);
 run("pnpm", ["run", "typecheck"], app);
 const base = `/consumer/${name}/`;
 run("pnpm", ["run", "build"], app, { BASE: base });
@@ -109,9 +127,18 @@ const grep = (dir, needle, installed) => {
   return hits;
 };
 const appThree = realpathSync(join(app, "node_modules", "three"));
-for (const lib of libs) {
-  const installed = realpathSync(join(app, "node_modules", lib.pkg));
+const installedDirs = {};
+for (const lib of libs) installedDirs[lib.pkg] = realpathSync(join(app, "node_modules", lib.pkg));
+// (Not the app's own dependencies: found beside the package that depends on them, as pnpm lays them out.)
+for (const lib of used) installedDirs[lib.pkg] = realpathSync(join(installedDirs[libs[0].pkg], "..", lib.pkg));
+for (const lib of [...libs, ...used]) {
+  const installed = installedDirs[lib.pkg];
   check(!installed.startsWith(ROOT), `installed ${lib.pkg} is outside the workspace (${installed})`);
+  if (used.includes(lib)) {
+    const version = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).version;
+    const from = installed.includes("+packs+") || installed.includes("file+") ? "its pack" : "npm";
+    check(LIBS_FROM_NPM ? from === "npm" : from === "its pack", `${lib.pkg} ${version} came from ${from}`);
+  }
   check(lstatSync(join(installed, "package.json")).isFile() && !existsSync(join(installed, "src")), `installed ${lib.pkg} holds its packed files only (no src/)`);
   const installedManifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
   check(JSON.stringify(installedManifest.exports).includes("./lib/index.js"), `installed ${lib.pkg}'s exports point at lib/`);

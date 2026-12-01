@@ -1,18 +1,46 @@
 {
   "name": "webgpu-biome",
-  "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Unified ecosystems for three.js on WebGPU, written in TSL: soil, climate, canopy light, trees, undergrowth, and grass, with a lab to set them in.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/biome"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "biome",
+    "ecosystem",
+    "forest",
+    "grass",
+    "procedural",
+    "terrain",
+    "three",
+    "threejs",
+    "tsl",
+    "webgpu"
+  ],
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
   },
+  "publishConfig": {
+    "main": "./lib/index.js",
+    "types": "./lib/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "import": "./lib/index.js"
+      }
+    },
+    "access": "public"
+  },
   "files": [
-    "src",
-    "docs",
+    "lib",
     "README.md",
     "LICENSE"
   ],
@@ -22,13 +50,15 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
-    "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts"
+    "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib",
+    "prepack": "pnpm run build:lib"
   },
   "dependencies": {
-    "webgpu-flora": "workspace:*",
-    "webgpu-grass": "workspace:*",
-    "webgpu-rocks": "workspace:*",
-    "webgpu-trees": "workspace:*"
+    "webgpu-flora": "workspace:^",
+    "webgpu-grass": "workspace:^",
+    "webgpu-rocks": "workspace:^",
+    "webgpu-trees": "workspace:^"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
