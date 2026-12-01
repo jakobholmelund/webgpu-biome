@@ -197,6 +197,9 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-flora@0.3.0` | `1b8ccd3` | `webgpu-flora@0.3.0` | `3cbf803f9148b76619d39af1faf46582e52d4b1b` |
 | `webgpu-flora@0.4.0` | `c2a18f7` | `webgpu-flora@0.4.0` | `5ea63a346026aca13b44c9460d546481be03858c` |
 | `webgpu-biome@0.1.0` | `2bab5e8` | `webgpu-biome@0.1.0` | `7321ba59054901741a881aec8c0308fa16985d0a` |
+| `webgpu-rocks@0.3.1` | `fbf2263` | `webgpu-rocks@0.3.1` | `0a111330792becc7bb104f7a5204297789c1304d` |
+| `webgpu-trees@0.2.0` | `fbf2263` | `webgpu-trees@0.2.0` | `55188931d22cb5e5ae6358eb4c4facaa15dfdc38` |
+| `webgpu-biome@0.1.1` | `ad2aa34` | `webgpu-biome@0.1.1` | `96b5831a9ce29e683529dd93c5b352983cc9b441` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -282,7 +285,7 @@ Fixes for the two flora shortcomings, in `webgpu-flora` 0.4.0 (published Decembe
 
 Woodland Meadow and Palm Lagoon match the counts recorded at the migration exactly (the only two recorded then). Mediterranean Karst's limestone crags read as pale stepped ledges in the new crag form.
 
-**The dark Montane crags (investigated after the release; fixed in `webgpu-rocks` 0.3.1 and `webgpu-biome` 0.1.1, unpublished).** Tinting the basalt layer red in the shader showed the near-black stones were all columnar basalt crags. Three causes, measured:
+**The dark Montane crags (investigated after the release; fixed in `webgpu-rocks` 0.3.1 and `webgpu-biome` 0.1.1, both released December 1, 2026).** Tinting the basalt layer red in the shader showed the near-black stones were all columnar basalt crags. Three causes, measured:
 
 - **The basalt scan.** Generated "charcoal-black": mean linear luminance 0.020 (granite 0.376, schist 0.114, sandstone 0.207, limestone 0.588), 10th to 90th percentile 0.002 to 0.043 (21×, schist 2.5×). The shader's match to the species colour cannot lift a texel below its floor, and the mipmaps (averaged in sRGB) are darker still. The scan build now tones basalt (`ROCK_TONE`: mean 0.08, contrast exponent 0.5; result mean 0.078, 3.4×); its relief map is byte-identical. The columnar basalt crag's colour goes from `#424240` (0.054) to `#5b5a56` (0.10), basalt's real reflectance. And the shader lifts any scan darker on average than its species' colour to it, from each layer's mean measured when the scans are decoded (`scanMeanLuminance`, `RockScanArrays.meanLuminance`): basalt 0.0204 measured in the page before the toning. In the unlit colour, basalt went from about a third of the schist beside it to about two thirds.
 - **A biome shadow bug.** The baked sun map stamped each solid rock's cast shadow from inside its own footprint, and the rock's surface samples that map at its own position: every rock outside the near shadow cascade (~40 m) stood in its own shadow, at most 16 to 23% sun. Now a rock does not shade its own footprint; its shadow on the ground beyond, other rocks' shadows on it and the terrain's stay. `test/aaa-world.test.ts` checks both (without the fix, the footprint reads 58 of 255). In this view, distant stones are 20 to 30% brighter; near ones (inside the cascade, which tests real depth) are unchanged.
@@ -292,7 +295,7 @@ The crag form also reads as rounded blocks there, a little regular at that dista
 
 ## Three tree species for the game's courses (December 1, 2026)
 
-The game (worldgolf) keeps each course's species to what is known to stand there and asks for what the library cannot draw. `webgpu-trees` 0.2.0 (unpublished) adds them at the end of `MORE_SPECIES`, so every existing species keeps its index:
+The game (worldgolf) keeps each course's species to what is known to stand there and asks for what the library cannot draw. `webgpu-trees` 0.2.0 (released December 1, 2026) adds them at the end of `MORE_SPECIES`, so every existing species keeps its index:
 
 | Species | Asked for | Source of the row | Wears for now |
 | --- | --- | --- | --- |
@@ -304,3 +307,14 @@ Each bark and leaf set they borrow lists them among its wearers (`recipe.mjs`, `
 
 **Their own pictures (same day).** The owner generated the magnolia's and sweetgum's pictures with Gemini in the browser, one prompt for all five run twice (bark, leaves and a sprig in flower for the magnolia; bark and leaves for the sweetgum), 1024 px JPEG, kept as `real-*-1`/`-2` in the trees checkout's `tools/ai-textures/raw/`. Built with `node tools/scans/build.mjs <raw> --only bark:magnolia,bark:sweetgum,leaves:magnolia,leaves:sweetgum`: each leaf set takes its best eight leaves from both runs (three of the magnolia's eight show the rusty underside); each bark is from its first run, the second kept as a spare. The magnolia bark's flaking patch at its foot repeated as a band every 60 cm up the trunk, so the build's crop gained a vertical position (`crop.y`, default the centre, so every other set builds as before) and the magnolia's is cut from its smooth, lichened upper part. The two species now wear their own sets (`magnolia`, `sweetgum`) and are off the borrowed beech, willow and maple sets. In the gallery: under the magnolia, big dark glossy elliptic leaves on smooth grey limbs; under the sweetgum, star-shaped leaves against the sky on furrowed bark; at day 300 the sweetgum is deep red, its crown already thinning (the shared leaf-fall timing; real sweetgums often hold into November). Not done: the magnolia's flowers (its sprig, two variations, would tile as every card); the Leyland cypress's own pictures.
 
+
+**Released (December 1, 2026).** `webgpu-rocks` 0.3.1 and `webgpu-trees` 0.2.0 from `fbf2263`, then `webgpu-biome` 0.1.1 from `ad2aa34` (biome's files are the same in both commits), depending on `^0.4.0` flora, `^0.1.1` grass, `^0.3.1` rocks and `^0.2.0` trees. Each tarball matches a pack of its commit byte for byte. npm staged rocks and trees for review before they went live. The first rocks attempt was refused with a 404 because the npm sign-in had expired (`pnpm login` fixed it), and the first biome attempt timed out at the sign-in; neither published anything.
+
+## Carrying grass's ground layers over (December 1, 2026)
+
+The game makes a new grass for each hole and bakes each species' ground layer again, so the first frames of every hole show flat ground that then jumps to the relief. `webgpu-grass` adds `groundLayer(row)`, a copy of a species' layer as the grass keeps it, and `setGroundLayer(row, pixels)`, which puts one in at once with nothing read back from the card. `GROUND_LAYER_SIZE` (1,024) is exported. The README's "Carrying the ground over" documents what the bake reads, measured in the grass lab by baking a row again under each change and comparing bytes:
+
+- changes the layer: the species and its row (which seeds where the leaves lie), the leaf picture, `environment.sunTint` (halved, the layer is a fifth darker), `shadeTint` and `sun` (near the horizon, 2%), `look.brightest`, `look.depth` and `style`;
+- does not: `look.strains`, `drought`, `mown`, `wet` and the other `look` fields, the wind and the time; a bake repeated with nothing changed is the same bytes.
+
+In the lab with no wind, a frame drawn with carried layers is within 5 of one with freshly baked layers (as one frame is of the next); without layers, 39.6% of pixels are off by more than 8. `test/ground-layer.test.ts` covers the round trip between two grasses, a row the new grass has not yet made room for, `Uint8ClampedArray` input, `null`, and refused sizes and rows. The game changes the light and the species' colours per hole, so it puts the carried layers in before the first frame and bakes every row again behind them. Released as `webgpu-grass` 0.1.2, a patch so that biome 0.1.1's `^0.1.1` and the game's pin take it.
