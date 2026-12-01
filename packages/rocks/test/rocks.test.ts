@@ -85,3 +85,25 @@ test("evalRockVertexWorld with only its required arguments returns finite coordi
   assert.ok(evalRockDistanceScale(95, 100) < 1 && evalRockDistanceScale(95, 100) > 0.6);
   assert.equal(evalRockDistanceScale(100, 100), 0);
 });
+
+test("a crag is a steep-sided block with a level crest, not a dome", () => {
+  const g = makeRockGeometry("cliff");
+  const p = g.attributes.position.array as Float32Array;
+  const n = g.attributes.normal.array as Float32Array;
+  // The crest along the crag: the highest point in each tenth of its length, over the middle eight tenths.
+  const crest = new Array(11).fill(-Infinity);
+  let mid = 0;
+  let steep = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const bin = Math.round(((p[i] + 1.05) / 2.1) * 10);
+    crest[bin] = Math.max(crest[bin], p[i + 1]);
+    if (p[i + 1] > 0.1 && p[i + 1] < 0.8) {
+      mid++;
+      if (Math.abs(n[i + 1]) < 0.3) steep++;
+    }
+  }
+  const inner = crest.slice(1, 10);
+  assert.ok(Math.max(...inner) - Math.min(...inner) < 0.25, `crest ${inner.map((v) => v.toFixed(2)).join(" ")}`);
+  assert.ok(Math.min(...inner) > 0.8, "the crest stays high along the crag");
+  assert.ok(steep / mid > 0.5, `most of the mid-height surface is near-vertical (${(steep / mid).toFixed(2)})`);
+});

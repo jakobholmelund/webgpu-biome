@@ -295,40 +295,62 @@ export function makeRockGeometry(archetype: RockArchetype): THREE.BufferGeometry
   }
 
   if (archetype === "cliff") {
+    // A crag: a steep-sided block (a superellipsoid, boxy in plan and nearly flat-sided in elevation) rather
+    // than a rounded dome, stepped back in bedding benches, split by vertical clefts, its corners and crest
+    // broken by steep joint planes. The face is towards +z (thinner than the back, as a crag is a slab).
     const base = buildIcosphere(4);
-    const planes = makeJointPlanes(13, 223, 0.64, 0.92).map((pl) =>
-      pl.ny > 0.42 ? { ...pl, d: Math.max(pl.d, 0.95) } : pl,
-    );
+    const PLAN = 3.2; // boxiness in plan
+    const ELEV = 7; // steepness of the sides
+    const planes = makeJointPlanes(16, 223, 0.8, 1.02).map((pl) => {
+      // Mostly steep joints: they cut the faces into facets instead of rounding the top.
+      const ny = pl.ny * 0.12;
+      const l = Math.hypot(pl.nx, ny, pl.nz) || 1;
+      return { nx: pl.nx / l, ny: ny / l, nz: pl.nz / l, d: pl.d };
+    });
     const count = base.positions.length / 3;
     for (let i = 0; i < count; i++) {
-      let x = base.positions[i * 3];
-      let y = base.positions[i * 3 + 1];
-      let z = base.positions[i * 3 + 2];
+      const dx = base.positions[i * 3];
+      const dy = base.positions[i * 3 + 1];
+      const dz = base.positions[i * 3 + 2];
+      const plan = Math.pow(Math.pow(Math.abs(dx), PLAN) + Math.pow(Math.abs(dz), PLAN), 1 / PLAN);
+      const f = Math.pow(Math.pow(plan, ELEV) + Math.pow(Math.abs(dy), ELEV), -1 / ELEV);
+      let x = dx * f;
+      let y = dy * f;
+      let z = dz * f;
 
-      x *= 1.05;
-      if (z < 0) z *= 0.85;
-      else z *= 0.66 + 0.18 * (vnoise3Cpu(x * 1.2, y * 1.5, z * 1.2, 81) - 0.2);
+      // A ragged crest: the top rises and falls along the crag.
+      if (y > 0) y *= 1 + (fbm3Cpu(x * 2.6, 0.3, z * 2.6, 29) - 0.5) * 0.2 * y;
+      // Bedding benches: each band of the face steps back at its top, leaving a ledge under the next.
+      const bandPos = (y + 1) * 3.4 + (vnoise3Cpu(x * 1.1, 0.7, z * 1.1, 19) - 0.5) * 0.7;
+      const inBand = bandPos - Math.floor(bandPos);
+      const inset = Math.pow(inBand, 3) * 0.085;
+      // Vertical clefts: narrow bands round the crag where the face is cut back.
+      const cleftNoise = Math.abs(vnoise3Cpu(Math.atan2(z, x) * 2.6, y * 0.35, 0.5, 67) - 0.5) * 2;
+      const cleft = Math.max(0, 1 - cleftNoise * 2.2) * 0.16;
+      const side = Math.min(1, Math.max(0, (0.92 - Math.abs(y)) * 4)); // the faces, not the crest or the sole
+      const r = Math.hypot(x, z) || 1;
+      const pull = (inset + cleft) * side;
+      x -= (x / r) * pull;
+      z -= (z / r) * pull;
 
-      // Stepped geological strata benches + crisp vertical dihedral clefts.
-      const benchWave = Math.sin((y + 1.0) * Math.PI * 5.0 + (vnoise3Cpu(x * 1.3, 0.5, z * 1.3, 19) - 0.5) * 1.6);
-      const ledgeStep = benchWave * 0.068;
-      const cleftNoise = Math.abs(vnoise3Cpu(x * 2.2, y * 0.45, z * 0.9, 67) - 0.5) * 2.0;
-      const cleft = Math.max(0, 1 - cleftNoise * 1.8) * 0.135;
-      z += ledgeStep - cleft * (z > 0 ? 0.8 : 0.15);
+      // The slab: deeper at the back than at the face.
+      z *= z < 0 ? 0.86 : 0.7 + 0.1 * (vnoise3Cpu(x * 1.2, y * 1.5, 0.4, 81) - 0.5);
+      x *= 1.04;
 
-      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, 0.022);
+      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, 0.02);
       const ny = cy >= 0 ? cy : cy * 0.45;
       const fx = Math.max(-1.05, Math.min(1.05, cx));
-      const fz = Math.max(-0.92, Math.min(0.88, cz + (ny > 0.35 ? 0.08 : 0)));
+      const fz = Math.max(-0.92, Math.min(0.88, cz));
+      const ledge = inBand > 0.82 ? (inBand - 0.82) * 5 * side : 0;
 
       allPositions.push(fx, ny, fz);
       allUvs.push((fx + 1.05) / 2.1, (ny + 0.45) / 1.45);
       const h01 = Math.max(0, Math.min(1, (ny + 0.45) / 1.45));
-      const ao = 0.28 + 0.72 * Math.pow(h01, 0.6) * (1 - cleft * 1.6);
-      allParts.push(Math.max(0.22, ao), Math.min(1, crease + cleft * 2.4), 0.71, h01);
+      const ao = 0.3 + 0.7 * Math.pow(h01, 0.55) * (1 - cleft * 2.4) * (1 - ledge * 0.25);
+      allParts.push(Math.max(0.22, ao), Math.min(1, crease + cleft * 3 + ledge * 0.6), 0.71, h01);
     }
     for (const idx of base.indices) allIndices.push(idx);
-    return buildCreasedBuffers(allPositions, allUvs, allParts, allIndices, 0.80);
+    return buildCreasedBuffers(allPositions, allUvs, allParts, allIndices, 0.8);
   }
 
   // Compound scatter clusters (`talus` = 9 angular cleavage wedges, `cobble` = 10 water-worn ellipsoids).

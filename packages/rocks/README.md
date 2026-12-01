@@ -99,11 +99,13 @@ pnpm add webgpu-rocks three@^0.187.0
 
 ## Known gaps
 
-Found comparing species with their reference plates in the lab (December 2026):
+Found comparing species with their reference plates in the lab (December 2026), and fixed in 0.3.0:
 
-- **Low stones read as moss.** The collar that blends a stone into the ground covers everything within 0.38 m of it with moss green, whatever `environment.moss` is. A 0.26 m bed of river cobbles is all collar, so it reads as green pads where its plate shows grey stones. The collar should scale with the stone's height and follow the moss setting.
-- **Crags read as boulders.** The alpine schist crag and the columnar basalt crag draw as rounded, moss-topped domes; their plates show vertical faces, foliation and columns. The cliff form needs steeper faces and the strata to cut it.
-- **Moss is heavy at the default.** With `environment.moss` at 1, most species are mostly green on top; the granite erratic's plate shows bare, lichened granite.
+- **Moss** now covers a share of the stone set by the species' `mossAffinity` times `environment.moss` (0 to 2): a low affinity leaves moss in the deepest pockets and shaded ledges only, a high one covers most of the top. It used to cover nearly every upward face of every species, more or less strongly.
+- **The ground collar** is at most a fifth of the stone's height (up to 0.38 m), and soil-coloured unless moss is about. A low cobble bed used to be all collar, and moss-green.
+- **Crags** are steep-sided blocks with a level, broken crest, bedding benches and vertical clefts, where they were rounded domes. Basalt crags (lithology layer 4) show columnar joints about half a metre across, up their faces and across their tops.
+
+Still to do: the crag form is one shape for every cliff species (foliated schist and bedded limestone differ only in their strata bands and scans), and a cliff is still a free-standing block rather than a face set into the hillside.
 
 ## Licence
 

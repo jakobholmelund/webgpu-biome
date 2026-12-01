@@ -218,9 +218,9 @@ Compared with their plates in the labs (this Mac, Apple metal-3, captured throug
 
 | Species | What the lab shows | What the plate shows |
 | --- | --- | --- |
-| Granite erratic | A rounded boulder, mostly moss-green on top at the default `moss` 1 | Bare grey granite with lichen and a little moss |
-| Alpine schist crag, columnar basalt crag | Rounded, moss-topped domes | Vertical faces with foliation; columns |
-| River cobbles | Green pads: the ground collar paints everything within 0.38 m of the ground moss-green, whatever `moss` is set to | Grey, water-worn stones |
+| Granite erratic | A rounded boulder, mostly moss-green on top at the default `moss` 1 (fixed, below) | Bare grey granite with lichen and a little moss |
+| Alpine schist crag, columnar basalt crag | Rounded, moss-topped domes (fixed, below) | Vertical faces with foliation; columns |
+| River cobbles | Green pads: the ground collar paints everything within 0.38 m of the ground moss-green, whatever `moss` is set to (fixed, below) | Grey, water-worn stones |
 | Lady fern | Reads as a fern; turns in October; but 38-60% of its size stays up all winter, with a jump on January 1 (the `deciduous` mode, shared with bilberry, foxglove and cloudberry) | Dies back to the crown |
 | Common heather | In full bloom the whole cushion is an even lavender | Green shoots with pink-purple spikes |
 | Chanterelle, fly agaric | None in April, a few in June, a flush in September | (matches) |
@@ -238,3 +238,13 @@ Three examples compose the libraries the way an outside project would, each with
 The workspace README has a reading order (one library, two, all four, then a biome recipe); biome's README and each package README link to it. The grass-patch example's comment named its species rows wrongly (rows 2 and 4 are "Rough" and "Fescue in seed"); the new examples look rows up by name.
 
 **Grass frustum cull (0.1.1, published 2026-12-01 from `c5af556`).** The cull's spheres sat at half a plant's mean height with a radius of 1.25 times it, while a blade can reach about 2.4 times the mean (seeding rough) to 3.4 times (a mown sward's leaves past the cut). Seed stems leaning into the picture from plants just outside it were culled: the game's 15 single pixels along straight lines. The spheres are now round each root, as wide as `plantReach` (the product of the compute pass's height factors at their most), for both the coarse and the tight test. In the grass lab's Deep rough from the Standing view, culling keeps 13.3k plants where it kept 12.9k (40.7k unculled). Not yet re-measured in the game.
+
+## The stone look (December 1, 2026)
+
+Fixes for the three rock shortcomings the labs found, in `webgpu-rocks` 0.3.0 (unpublished):
+
+- **Moss coverage.** `mossAffinity × environment.moss` now sets the threshold that a place's moss priority (broad patches, pockets, shaded north ledges) must reach, instead of how strongly moss blends over a surface that nearly all passed a fixed threshold. The scans' fine relief only roughens the edge, so partial cover is patches, not specks, and the scan's moss is a little desaturated (it read lime in full sun). Granite erratic (affinity 0.65): moss in pockets and on the shaded side; mossy woodland boulder (0.95): mossed along its top; river cobbles (0.5): a few flecks.
+- **Ground collar.** At most a fifth of the stone's drawn height (0.03 to 0.38 m, the height carried to the fragment stage in the normal varying's w), with its contact shade scaled to match, and soil-coloured unless moss is about. River cobbles now read as grey stones.
+- **Crags.** The cliff form is a superellipsoid (boxy in plan, near-vertical sides), stepped back in bedding benches, cut by vertical clefts, and faceted by near-vertical joint planes; its crest stays level along the crag (it fell away to one end when the joints were allowed to tilt). Basalt crags draw columnar joints from a cellular pattern in plan, about 0.55 m across. `test/rocks.test.ts` checks the crest (level within 0.25 of the form's height over its middle eight tenths, and above 0.8) and that over half the mid-height surface is near-vertical: the old dome fails all three (crest 0.66 to 0.98, 38% steep).
+- **Unchanged:** the CPU placements (`pnpm reference:scenes --check` matches), stone sizes, the depth hulls' transform. The biome lab's Woodland Meadow and Montane Crags (1,200 rocks) draw with no console errors.
+

@@ -477,7 +477,8 @@ export function createRocks(options: RockOptions): Rocks {
     mat.positionNode = worldPos;
 
     // Keep varyings compact (`6` vectors).
-    const vNorm = varying(worldNorm, `vRockNorm_${arch}`) as unknown as Vec3;
+    // (The normal's w carries the stone's drawn height, for the ground collar.)
+    const vNorm = varying(vec4(worldNorm, aMeta.x), `vRockNorm_${arch}`) as unknown as Vec4;
     const vPart = varying(vec4(aPart.x, aPart.y, aMeta.w, trNode.x), `vRockPart_${arch}`) as unknown as Vec4;
     const vBase = varying(vec4(baseNode.x, baseNode.y, baseNode.z, trNode.y), `vRockBase_${arch}`) as unknown as Vec4;
     const vVein = varying(vec4(veinNode.x, veinNode.y, veinNode.z, veinNode.w), `vRockVein_${arch}`) as unknown as Vec4;
@@ -486,7 +487,8 @@ export function createRocks(options: RockOptions): Rocks {
 
     mat.colorNode = Fn(() => {
       const posW = positionWorld;
-      const gNorm = normalize(vNorm);
+      const gNorm = normalize(vNorm.xyz);
+      const stoneHeight = vNorm.w;
       const ao = vPart.x;
       const edgeCrease = vPart.y;
       const seedF = vPart.z;
@@ -561,6 +563,33 @@ export function createRocks(options: RockOptions): Rocks {
       const veinMask = smoothstep(float(0.04), float(0.008), veinField).mul(0.45);
       rockAlb = mix(rockAlb, veinCol, veinMask);
       rockAlb = mix(rockAlb, veinCol.mul(1.18), edgeCrease.mul(0.42));
+      if (arch === "cliff") {
+        // Columnar jointing on basalt crags (lithology layer 4): vertical prisms about half a metre across,
+        // drawn as the edges of a cellular pattern in plan, so they run up the faces and pave the tops.
+        const isBasalt = step(float(3.5), vScan.z).mul(step(vScan.z, float(4.5)));
+        const cp = vec2(posW.x, posW.z).div(0.55).add(vec2(seedF.mul(13.1), seedF.mul(7.7)));
+        const cell = floor(cp);
+        const f = fract(cp);
+        const hashOf = (q: Vec2, k: number) => fract(sin(dot(q, vec2(127.1 + k, 311.7 - k))).mul(43758.5453));
+        let d1: Float = float(9);
+        let d2: Float = float(9);
+        let tone1: Float = float(0.5);
+        for (let j = -1; j <= 1; j++) {
+          for (let i = -1; i <= 1; i++) {
+            const o = vec2(i, j);
+            const q = cell.add(o);
+            const site = o.add(vec2(hashOf(q, 0), hashOf(q, 19)).mul(0.7).add(0.15));
+            const d = length(site.sub(f));
+            const nearer = d.lessThan(d1);
+            d2 = min(d2, max(d1, d));
+            tone1 = select(nearer, hashOf(q, 41), tone1);
+            d1 = min(d1, d);
+          }
+        }
+        const jointDist = d2.sub(d1).mul(0.5 * 0.55);
+        const joint = smoothstep(float(0.04), float(0.008), jointDist).mul(isBasalt);
+        rockAlb = rockAlb.mul(mix(float(1), float(0.84).add(tone1.mul(0.3)), isBasalt)).mul(float(1).sub(joint.mul(0.62)));
+      }
       const microAO = mix(float(1), float(0.78).add(scanCavity.mul(0.36)), uScanOn);
       rockAlb = rockAlb.mul(float(0.58).add(ao.mul(0.42))).mul(microAO);
 
@@ -586,17 +615,25 @@ export function createRocks(options: RockOptions): Rocks {
       const mossNrmSample = sampleRockArray(true, mossUvA, mossLayer);
       const mossAlbScan = pow(max(mossScanSrgb, vec3(0.015)), vec3(2.2)).mul(float(1.15).add(mossNrmSample.b.mul(0.55)));
       const mossAlbVelvet = mix(vec3(0.042, 0.105, 0.024), vec3(0.115, 0.205, 0.048), clamp(mossNrmSample.b, float(0), float(1)));
-      const mossAlbLin = mix(mossAlbVelvet, mossAlbScan.mul(vec3(0.86, 1.08, 0.72)), uScanOn);
+      // (The scan's moss, a little desaturated and darker: in full sun the raw scan reads lime.)
+      const mossScanLum = dot(mossAlbScan, vec3(0.2126, 0.7152, 0.0722));
+      const mossAlbLin = mix(mossAlbVelvet, mix(vec3(mossScanLum, mossScanLum, mossScanLum), mossAlbScan.mul(vec3(0.86, 1.08, 0.72)), float(0.72)).mul(0.82), uScanOn);
 
       const mossPatchNoise = fbm3(posW.mul(1.75).add(vec3(1.1, 3.7, 2.5)));
       const northShade = float(0.76).add(clamp(gNorm.z.negate(), float(0), float(1)).mul(0.38));
-      const cavityDrive = float(1).sub(ao).mul(0.62).add(float(1).sub(rockHeight).mul(0.42).mul(uScanOn));
+      // (Broad pockets and patches decide where moss grows; the scans' fine relief only roughens its edge, so
+      // partial cover reads as patches, not specks.)
+      const cavityDrive = float(1).sub(ao).mul(0.62).add(float(1).sub(rockHeight).mul(0.16).mul(uScanOn)).add(0.14);
       const ridgeStrip = float(1).sub(edgeCrease.mul(0.78));
-      const mossPriority = mossPatchNoise.mul(0.64).add(cavityDrive).add(mossNrmSample.b.mul(0.24).mul(uScanOn)).mul(ridgeStrip);
+      const mossPriority = mossPatchNoise.mul(0.8).add(cavityDrive).add(mossNrmSample.b.mul(0.1).mul(uScanOn)).mul(ridgeStrip);
       const mossSlope = smoothstep(float(0.32), float(0.78), gNorm.y);
-      const mossGate = mossSlope.mul(northShade).mul(clamp(mossAff.mul(1.18), float(0), float(1))).mul(clamp(uEnv.x, float(0), float(1)));
-      const mossFill = smoothstep(float(0.54), float(0.63), mossPriority);
-      const mossRim = smoothstep(float(0.49), float(0.55), mossPriority).mul(float(1).sub(mossFill));
+      // How much of the stone moss takes: the species' affinity times the scene's moss sets the threshold the
+      // pockets and shaded ledges must reach, so a low affinity leaves moss in the deepest pockets only.
+      const mossCover = clamp(mossAff.mul(clamp(uEnv.x, float(0), float(2))), float(0), float(1.2));
+      const mossThreshold = float(1.3).sub(mossCover.mul(0.75));
+      const mossGate = mossSlope.mul(northShade).mul(smoothstep(float(0), float(0.15), mossCover));
+      const mossFill = smoothstep(mossThreshold, mossThreshold.add(0.12), mossPriority);
+      const mossRim = smoothstep(mossThreshold.sub(0.05), mossThreshold.add(0.01), mossPriority).mul(float(1).sub(mossFill));
       const mossWeight = clamp(mossFill.mul(mossGate), float(0), float(0.86));
 
       const mOff = mossNrmSample.rg.mul(2).sub(1);
@@ -605,19 +642,22 @@ export function createRocks(options: RockOptions): Rocks {
       rockAlb = rockAlb.mul(float(1).sub(mossRim.mul(mossGate).mul(0.32)));
       rockAlb = mix(rockAlb, mossAlbLin.mul(float(0.86).add(gMacro.mul(0.26))), mossWeight);
 
-      // Seamless terrain-matched soil/moss/sand base skirt + contact AO (`0..0.38 m`) erasing polygon cut seams.
+      // A soil (or moss) collar and contact shade where the stone meets the ground, hiding the cut. It is up to
+      // 0.38 m tall, but no more than a fifth of the stone, so a low cobble bed is not all collar.
       const rockContactAo = float(1).toVar();
       if (world?.ground) {
         const gH = world.ground(xz);
-        const above = posW.y.sub(gH).add(mossPatchNoise.sub(0.5).mul(0.14));
-        const collar = smoothstep(float(0.38), float(-0.03), above);
-        const skirtMoss = mix(vec3(0.075, 0.105, 0.045), mossAlbLin.mul(0.88), clamp(mossAff.mul(0.92), float(0), float(1)));
+        const collarH = clamp(stoneHeight.mul(0.2), float(0.03), float(0.38));
+        const collarK = collarH.div(0.38);
+        const above = posW.y.sub(gH).add(mossPatchNoise.sub(0.5).mul(0.14).mul(collarK));
+        const collar = smoothstep(collarH, float(-0.03), above);
+        const skirtMoss = mix(vec3(0.13, 0.11, 0.075), mossAlbLin.mul(0.88), clamp(mossCover.mul(0.8), float(0), float(1)));
         const hasWaterHere = step(float(-900), uLodWater.y);
         const nearShore = smoothstep(float(0.85), float(0.0), posW.y.sub(uLodWater.y)).mul(hasWaterHere);
         const skirtCol = mix(skirtMoss, vec3(0.22, 0.19, 0.13), nearShore.mul(0.68));
         rockAlb = mix(rockAlb, skirtCol, collar.mul(0.78));
-        rockAlb = rockAlb.mul(mix(float(0.64), float(1.0), smoothstep(float(-0.02), float(0.18), above)));
-        rockContactAo.assign(mix(float(0.42), float(1.0), smoothstep(float(-0.02), float(0.32), above)));
+        rockAlb = rockAlb.mul(mix(float(0.64), float(1.0), smoothstep(float(-0.02), collarK.mul(0.18), above)));
+        rockContactAo.assign(mix(float(0.42), float(1.0), smoothstep(float(-0.02), collarK.mul(0.32), above)));
         n = normalize(mix(n, vec3(0, 1, 0), collar.mul(0.58)));
       }
 
