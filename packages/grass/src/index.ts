@@ -12,3 +12,14 @@ export { mixedMap } from "./mix.ts";
 export { type GrassMix, type MixMember, mixAt, mixChances, mostCover } from "./mixshare.ts";
 export { probePlacement } from "./placement.ts";
 export { RANK_SIDE, finePlace, grassRanks, rankMatrix, rankOf } from "./rank.ts";
+export {
+  GUST_ADVECT_RATE,
+  GUST_WAVELENGTH_M,
+  MAX_WIND_FORCES,
+  type WindForce,
+  type WindForceKind,
+  evalGustEnvelopeCpu,
+  evalLocalForcesCpu,
+  evalWorldGustPhaseCpu,
+  packWindForces,
+} from "./wind.ts";

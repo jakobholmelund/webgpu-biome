@@ -1,5 +1,6 @@
 // CPU parametric botanical 3D geometries (`v3`) for all seven `webgpu-flora` archetypes.
 // Every geometry outputs `position`, `normal`, `uv`, `aFloraPart (partKind, partIndexOrOccl)`,
+// `aFloraPivot (px, py, pz)`, `aFloraSkin (chainIdx, sParam, flutterEdge, auxParam)`,
 // and strictly unit-length vertex normals inside normalized `[height = 1, radius = 1]` bounds.
 
 import * as THREE from "three/webgpu";
@@ -10,11 +11,13 @@ interface MeshBuilder {
   normals: number[];
   uvs: number[];
   parts: number[];
+  pivots: number[];
+  skins: number[];
   indices: number[];
 }
 
 function createBuilder(): MeshBuilder {
-  return { positions: [], normals: [], uvs: [], parts: [], indices: [] };
+  return { positions: [], normals: [], uvs: [], parts: [], pivots: [], skins: [], indices: [] };
 }
 
 function pushVertex(
@@ -36,7 +39,29 @@ function pushVertex(
   b.normals.push(nx / len, ny / len, nz / len);
   b.uvs.push(u, v);
   b.parts.push(partKind, partIndex);
+  b.pivots.push(0, 0, 0);
+  b.skins.push(0, 0, 0, 0);
   return idx;
+}
+
+function setVertexSkin(
+  b: MeshBuilder,
+  idx: number,
+  px: number,
+  py: number,
+  pz: number,
+  chainIdx: number,
+  sParam: number,
+  flutterEdge: number,
+  auxParam = 0,
+): void {
+  b.pivots[idx * 3] = px;
+  b.pivots[idx * 3 + 1] = py;
+  b.pivots[idx * 3 + 2] = pz;
+  b.skins[idx * 4] = chainIdx;
+  b.skins[idx * 4 + 1] = sParam;
+  b.skins[idx * 4 + 2] = flutterEdge;
+  b.skins[idx * 4 + 3] = auxParam;
 }
 
 function finalizeGeometry(b: MeshBuilder): THREE.BufferGeometry {
@@ -45,6 +70,8 @@ function finalizeGeometry(b: MeshBuilder): THREE.BufferGeometry {
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.normals, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uvs, 2));
   geo.setAttribute("aFloraPart", new THREE.Float32BufferAttribute(b.parts, 2));
+  geo.setAttribute("aFloraPivot", new THREE.Float32BufferAttribute(b.pivots, 3));
+  geo.setAttribute("aFloraSkin", new THREE.Float32BufferAttribute(b.skins, 4));
   geo.setIndex(b.indices);
   geo.computeBoundingSphere();
   return geo;
@@ -260,12 +287,21 @@ export function makeCushionGeometry(): THREE.BufferGeometry {
     const reach = 0.44 + (st % 3) * 0.14;
     const topY = 0.28 + (st % 2) * 0.14;
     const hw = 0.032;
-    const i0 = pushVertex(b, ca * 0.04 - px * hw, 0.0, sa * 0.04 - pz * hw, ca * 0.3, 0.95, sa * 0.3, 0.42, 0.04, 0, 0.25);
-    const i1 = pushVertex(b, ca * 0.04 + px * hw, 0.0, sa * 0.04 + pz * hw, ca * 0.3, 0.95, sa * 0.3, 0.58, 0.04, 0, 0.25);
+    const sx = ca * 0.04;
+    const sz = sa * 0.04;
+    const ch = st % 4;
+    const i0 = pushVertex(b, sx - px * hw, 0.0, sz - pz * hw, ca * 0.3, 0.95, sa * 0.3, 0.42, 0.04, 0, 0.25);
+    const i1 = pushVertex(b, sx + px * hw, 0.0, sz + pz * hw, ca * 0.3, 0.95, sa * 0.3, 0.58, 0.04, 0, 0.25);
     const i2 = pushVertex(b, ca * reach * 0.55 - px * hw * 0.7, topY * 0.65, sa * reach * 0.55 - pz * hw * 0.7, ca * 0.5, 0.85, sa * 0.5, 0.44, 0.22, 0, 0.42);
     const i3 = pushVertex(b, ca * reach * 0.55 + px * hw * 0.7, topY * 0.65, sa * reach * 0.55 + pz * hw * 0.7, ca * 0.5, 0.85, sa * 0.5, 0.56, 0.22, 0, 0.42);
     const i4 = pushVertex(b, ca * reach - px * hw * 0.35, topY, sa * reach - pz * hw * 0.35, ca * 0.6, 0.8, sa * 0.6, 0.46, 0.4, 0, 0.62);
     const i5 = pushVertex(b, ca * reach + px * hw * 0.35, topY, sa * reach + pz * hw * 0.35, ca * 0.6, 0.8, sa * 0.6, 0.54, 0.4, 0, 0.62);
+    setVertexSkin(b, i0, sx, 0, sz, ch, 0.0, 0);
+    setVertexSkin(b, i1, sx, 0, sz, ch, 0.0, 0);
+    setVertexSkin(b, i2, sx, 0, sz, ch, 0.22, 0);
+    setVertexSkin(b, i3, sx, 0, sz, ch, 0.22, 0);
+    setVertexSkin(b, i4, sx, 0, sz, ch, 0.48, 0);
+    setVertexSkin(b, i5, sx, 0, sz, ch, 0.48, 0);
     b.indices.push(i0, i1, i2, i1, i3, i2, i2, i3, i4, i3, i5, i4);
   }
 
@@ -311,6 +347,7 @@ export function makeCushionGeometry(): THREE.BufferGeometry {
 
     // 3 vertices per row (left wing, cambered spine, right wing) x 3 vertical steps = 8 triangles per shoot card.
     const ridgeOffset = 0.055;
+    const ch = k % 8;
     const r0L = pushVertex(b, baseX - tx * 0.72, baseY, baseZ - tz * 0.72, nBase[0], nBase[1], nBase[2], 0.0, 0.0, 1, occBase);
     const r0C = pushVertex(b, baseX + dirX * ridgeOffset * 0.4, baseY + 0.02, baseZ + dirZ * ridgeOffset * 0.4, nBase[0], nBase[1], nBase[2], 0.5, 0.0, 1, occBase);
     const r0R = pushVertex(b, baseX + tx * 0.72, baseY, baseZ + tz * 0.72, nBase[0], nBase[1], nBase[2], 1.0, 0.0, 1, occBase);
@@ -322,6 +359,16 @@ export function makeCushionGeometry(): THREE.BufferGeometry {
     const r2L = pushVertex(b, exTop - tx * 0.88, eyTop - 0.025, ezTop - tz * 0.88, nTop[0], nTop[1], nTop[2], 0.0, 1.0, 1, occTip);
     const r2C = pushVertex(b, exTop + dirX * ridgeOffset * 0.6, eyTop + 0.02, ezTop + dirZ * ridgeOffset * 0.6, nTop[0], nTop[1], nTop[2], 0.5, 1.0, 1, occTip);
     const r2R = pushVertex(b, exTop + tx * 0.88, eyTop - 0.025, ezTop + tz * 0.88, nTop[0], nTop[1], nTop[2], 1.0, 1.0, 1, occTip);
+
+    setVertexSkin(b, r0L, baseX, baseY, baseZ, ch, 0.0, 0.0);
+    setVertexSkin(b, r0C, baseX, baseY, baseZ, ch, 0.0, 0.0);
+    setVertexSkin(b, r0R, baseX, baseY, baseZ, ch, 0.0, 0.0);
+    setVertexSkin(b, r1L, baseX, baseY, baseZ, ch, 0.52, 0.65);
+    setVertexSkin(b, r1C, baseX, baseY, baseZ, ch, 0.52, 0.0);
+    setVertexSkin(b, r1R, baseX, baseY, baseZ, ch, 0.52, 0.65);
+    setVertexSkin(b, r2L, baseX, baseY, baseZ, ch, 1.0, 1.0);
+    setVertexSkin(b, r2C, baseX, baseY, baseZ, ch, 1.0, 0.3);
+    setVertexSkin(b, r2R, baseX, baseY, baseZ, ch, 1.0, 1.0);
 
     b.indices.push(r0L, r0C, r1L, r0C, r1C, r1L, r0C, r0R, r1C, r0R, r1R, r1C);
     b.indices.push(r1L, r1C, r2L, r1C, r2C, r2L, r1C, r1R, r2C, r1R, r2R, r2C);
@@ -335,7 +382,13 @@ export function makeCushionGeometry(): THREE.BufferGeometry {
     const fx = mound[0] + Math.cos(ang) * radF * 0.62 * mound[2];
     const fz = mound[1] + Math.sin(ang) * radF * 0.62 * mound[2];
     const fy = Math.max(0.28, (0.76 + (1 - radF * 0.4) * 0.24) * mound[2]);
+    const flStart = b.positions.length / 3;
     addCuppedBlossom(b, fx, fy, fz, Math.cos(ang) * 0.34, 0.94, Math.sin(ang) * 0.34, 0.115, ang * 1.3, 2, 0.72 + 0.28 * (1 - radF));
+    const flEnd = b.positions.length / 3;
+    for (let vi = flStart; vi < flEnd; vi++) {
+      const uvY = b.uvs[vi * 2 + 1];
+      setVertexSkin(b, vi, fx, fy * 0.35, fz, fl % 8, 0.78, uvY > 0.2 ? 0.9 : 0.2);
+    }
   }
 
   return finalizeGeometry(b);
@@ -393,9 +446,15 @@ export function makeRosetteGeometry(): THREE.BufferGeometry {
       const nx = ca * 0.28;
       const nz = sa * 0.28;
 
-      pushVertex(b, cx - rx * halfW, y + foldY - rollTwist * v, cz - rz * halfW, nx - rx * 0.42, ny, nz - rz * 0.42, 0, v, 1, f);
-      pushVertex(b, cx, y, cz, nx, ny + 0.3, nz, 0.5, v, 1, f);
-      pushVertex(b, cx + rx * halfW, y + foldY + rollTwist * v, cz + rz * halfW, nx + rx * 0.42, ny, nz + rz * 0.42, 1, v, 1, f);
+      const px0 = ca * r0;
+      const pz0 = sa * r0;
+      const iL = pushVertex(b, cx - rx * halfW, y + foldY - rollTwist * v, cz - rz * halfW, nx - rx * 0.42, ny, nz - rz * 0.42, 0, v, 1, f);
+      const iC = pushVertex(b, cx, y, cz, nx, ny + 0.3, nz, 0.5, v, 1, f);
+      const iR = pushVertex(b, cx + rx * halfW, y + foldY + rollTwist * v, cz + rz * halfW, nx + rx * 0.42, ny, nz + rz * 0.42, 1, v, 1, f);
+      const edgeW = s === 0 ? 0 : Math.min(1, 0.25 + v * 0.85);
+      setVertexSkin(b, iL, px0, y0, pz0, f, v, edgeW);
+      setVertexSkin(b, iC, px0, y0, pz0, f, v, s === 0 ? 0 : 0.15);
+      setVertexSkin(b, iR, px0, y0, pz0, f, v, edgeW);
     }
 
     for (let s = 0; s < segs; s++) {
@@ -431,6 +490,12 @@ export function makeForbGeometry(): THREE.BufferGeometry {
     const i3 = pushVertex(b, ca * reach * 0.52 + rx, 0.25, sa * reach * 0.52 + rz, ca * 0.3, 0.95, sa * 0.3, 1, 0.52, 0, 0);
     const i4 = pushVertex(b, ca * reach - rx * 0.42, 0.14, sa * reach - rz * 0.42, ca * 0.45, 0.89, sa * 0.45, 0.12, 1, 0, 0);
     const i5 = pushVertex(b, ca * reach + rx * 0.42, 0.14, sa * reach + rz * 0.42, ca * 0.45, 0.89, sa * 0.45, 0.88, 1, 0, 0);
+    setVertexSkin(b, i0, 0, 0, 0, l, 0.0, 0);
+    setVertexSkin(b, i1, 0, 0, 0, l, 0.0, 0);
+    setVertexSkin(b, i2, 0, 0, 0, l, 0.28, 0.55);
+    setVertexSkin(b, i3, 0, 0, 0, l, 0.28, 0.55);
+    setVertexSkin(b, i4, 0, 0, 0, l, 0.52, 0.75);
+    setVertexSkin(b, i5, 0, 0, 0, l, 0.52, 0.75);
     b.indices.push(i0, i1, i2, i1, i3, i2, i2, i3, i4, i3, i5, i4);
   }
 
@@ -451,8 +516,10 @@ export function makeForbGeometry(): THREE.BufferGeometry {
       const lz = dirZ * Math.pow(v, 1.5) * maxLean;
       const y = maxH * v;
       const w = 1 - 0.55 * v;
-      pushVertex(b, lx - rx * w, y, lz - rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 0, v, 1, st);
-      pushVertex(b, lx + rx * w, y, lz + rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 1, v, 1, st);
+      const ia = pushVertex(b, lx - rx * w, y, lz - rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 0, v, 1, st);
+      const ib = pushVertex(b, lx + rx * w, y, lz + rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 1, v, 1, st);
+      setVertexSkin(b, ia, 0, 0, 0, st, v, v * 0.2);
+      setVertexSkin(b, ib, 0, 0, 0, st, v, v * 0.2);
     }
     for (let s = 0; s < segs; s++) {
       const a = stStart + s * 2;
@@ -466,7 +533,13 @@ export function makeForbGeometry(): THREE.BufferGeometry {
       const fx = dirX * Math.pow(vt, 1.5) * maxLean - dirZ * side * 0.14;
       const fz = dirZ * Math.pow(vt, 1.5) * maxLean + dirX * side * 0.14;
       const fy = maxH * vt + (fl === 0 ? 0.02 : -0.02);
+      const flStart = b.positions.length / 3;
       addCuppedBlossom(b, fx, fy, fz, dirX * 0.3 + -dirZ * side * 0.25, 0.92, dirZ * 0.3 + dirX * side * 0.25, fl === 0 ? 0.21 : 0.17, az + fl * 1.1, 2, st);
+      const flEnd = b.positions.length / 3;
+      for (let vi = flStart; vi < flEnd; vi++) {
+        const uvY = b.uvs[vi * 2 + 1];
+        setVertexSkin(b, vi, 0, 0, 0, st, vt, uvY > 0.2 ? 0.95 : 0.25);
+      }
     }
 
     // 4 sculpted 3D pendulous bells (`partKind = 3`) hung along the upper arching raceme (`bluebell`, `foxglove`).
@@ -476,7 +549,13 @@ export function makeForbGeometry(): THREE.BufferGeometry {
       const bx = dirX * Math.pow(vt, 1.5) * maxLean + Math.cos(sideA) * 0.08;
       const bz = dirZ * Math.pow(vt, 1.5) * maxLean + Math.sin(sideA) * 0.08;
       const by = maxH * vt;
+      const blStart = b.positions.length / 3;
       addTubularBell(b, bx, by, bz, Math.cos(sideA), Math.sin(sideA), 0.11 - bl * 0.01, 0.22 - bl * 0.02, 3, st);
+      const blEnd = b.positions.length / 3;
+      for (let vi = blStart; vi < blEnd; vi++) {
+        const uvY = b.uvs[vi * 2 + 1];
+        setVertexSkin(b, vi, bx, by, bz, st, vt, uvY * 0.4, 0.5 + uvY * 0.5);
+      }
     }
   }
 
@@ -523,7 +602,8 @@ export function makeFungiGeometry(): THREE.BufferGeometry {
         const cz = Math.sin(th);
         const flute = 1 + 0.055 * Math.sin(th * 8 + vt * 2.5 + m);
         const rr = rrBase * flute;
-        pushVertex(b, ox + cxOff + cx * rr, y, oz + czOff + cz * rr, cx, 0.08 - vt * 0.04, cz, i / sides, vt, 0, m);
+        const vi = pushVertex(b, ox + cxOff + cx * rr, y, oz + czOff + cz * rr, cx, 0.08 - vt * 0.04, cz, i / sides, vt, 0, m);
+        setVertexSkin(b, vi, ox, 0, oz, m, vt * 0.35, 0);
       }
     }
     for (let row = 0; row < sRings; row++) {
@@ -548,7 +628,7 @@ export function makeFungiGeometry(): THREE.BufferGeometry {
         const th = (i / sides) * Math.PI * 2;
         const gillPleat = Math.sin(th * sides) * 0.004 * s * Math.sin(gt * Math.PI);
         const rimWave = gt > 0.7 ? (gt - 0.7) * 0.08 * s * Math.sin(th * 3 + m * 1.4) : 0;
-        pushVertex(
+        const gi = pushVertex(
           b,
           capApexX + Math.cos(th) * rr,
           gyBase + gillPleat + rimWave,
@@ -561,6 +641,7 @@ export function makeFungiGeometry(): THREE.BufferGeometry {
           2,
           m,
         );
+        setVertexSkin(b, gi, ox, 0, oz, m, 0.35, gt * 0.15);
       }
     }
     for (let r = 0; r < gillRings; r++) {
@@ -587,7 +668,7 @@ export function makeFungiGeometry(): THREE.BufferGeometry {
         const capR = Math.max(0.002, 0.585 * s * Math.sin(t * Math.PI * 0.5) + scallop * 0.48 - notch);
         const capY =
           stipeH + 0.35 * s * Math.cos(t * Math.PI * 0.5) - 0.055 * s * Math.pow(t, 1.3) + scallop;
-        pushVertex(
+        const ci = pushVertex(
           b,
           capApexX + cx * capR,
           capY,
@@ -600,6 +681,7 @@ export function makeFungiGeometry(): THREE.BufferGeometry {
           1,
           m,
         );
+        setVertexSkin(b, ci, ox, 0, oz, m, 0.35, t * 0.28);
       }
     }
     for (let r = 0; r < rings; r++) {
@@ -811,6 +893,7 @@ export function makeEpiphyteGeometry(): THREE.BufferGeometry {
     const rz = -Math.sin(az) * hw;
     const tilt = 0.16;
 
+    const startV = b.positions.length / 3;
     addQuad(
       b,
       [cx - rx, y0, cz - rz],
@@ -821,6 +904,10 @@ export function makeEpiphyteGeometry(): THREE.BufferGeometry {
       1,
       k,
     );
+    setVertexSkin(b, startV + 0, cx, y0, cz, k % 6, 0.0, 0.0);
+    setVertexSkin(b, startV + 1, cx, y0, cz, k % 6, 0.0, 0.0);
+    setVertexSkin(b, startV + 2, cx, y0, cz, k % 6, 1.0, 1.0);
+    setVertexSkin(b, startV + 3, cx, y0, cz, k % 6, 1.0, 1.0);
   }
 
   return finalizeGeometry(b);

@@ -413,6 +413,7 @@ async function start(status: HTMLElement): Promise<void> {
   addEventListener("resize", size);
 
   // --- Frame. ---
+  let activeForces: import("../src/index.ts").WindForce[] = [];
   const projected = new THREE.Vector3();
   const frame = (t = performance.now() / 1000) => {
     if (dirty) {
@@ -430,6 +431,7 @@ async function start(status: HTMLElement): Promise<void> {
       e.day = s.day ?? state.day;
       e.wetness = state.wetness;
       e.snow = state.snow;
+      s.flora.setForces(activeForces);
       s.flora.update(renderer, camera, t);
     }
     renderer.render(scene, camera);
@@ -544,6 +546,9 @@ async function start(status: HTMLElement): Promise<void> {
     renderer,
     frame,
     settle,
+    setForces(forces: import("../src/index.ts").WindForce[]) {
+      activeForces = [...forces];
+    },
     applyPush,
     importPreset,
   };

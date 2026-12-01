@@ -103,6 +103,7 @@ export { type BiomePostPipeline, type BiomePostUpdateParams, createBiomePostPipe
 export { type BiomeShadows, type HeightfieldRayResult, createBiomeShadows, evalHeightfieldRayShadow } from "./shadows.ts";
 export { type BiomeSky, createBiomeSky, evalCloudCoverageSample } from "./sky.ts";
 export { type BiomeWater, type WaterConfig, createBiomeWater } from "./water.ts";
+export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type WindForceKind, createBiomeWind, evalUnderstoryWindShelterCpu } from "./wind.ts";
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.

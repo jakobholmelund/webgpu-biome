@@ -21,6 +21,7 @@ import { type BiomeShadows, createBiomeShadows } from "./shadows.ts";
 import { type BiomeSky, createBiomeSky } from "./sky.ts";
 import { type BiomeSubstrate, type SubstrateGrid, createSubstrate, makePresetTerrain } from "./substrate.ts";
 import { type BiomeWater, createBiomeWater } from "./water.ts";
+import { type BiomeWind, type WindForce, createBiomeWind } from "./wind.ts";
 
 export interface BiomeOptions {
   /** Starter recipe id or a custom `BiomeRecipe` object (default `"woodlandMeadow"`). */
@@ -76,6 +77,7 @@ export interface Biome {
   readonly grass: Grass;
   readonly ground: BiomeGround;
   readonly water: BiomeWater | null;
+  readonly wind: BiomeWind;
   readonly sandbox: BiomeSandbox;
   readonly climate: ClimateOptions;
   readonly look: TreeLook;
@@ -86,6 +88,8 @@ export interface Biome {
   setClimate(partial: Partial<ClimateOptions>): void;
   setDetail(patch: BiomeQualityPreset | BiomeDetailPatch): void;
   setOcclusion(mode: OcclusionMode): void;
+  /** Inject up to 8 external radial/vortex/directional wind forces across trees, grass, and flora. */
+  setForces(forces: readonly WindForce[]): void;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, lookAt?: { x: number; y?: number; z: number; focus?: boolean }): void;
   dispose(): void;
 }
@@ -160,6 +164,9 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   group.add(particles.object);
 
   const canopy = createCanopyMap(currentSolved.canopy);
+  const uWindDir = uniform(new THREE.Vector2(1, 0));
+  const biomeWind = createBiomeWind({ canopy, substrate, windDirUniform: uWindDir, windDirNode: uWindDir });
+  let activeForces: WindForce[] = [];
 
   // Shared analytic 2-octave drifting cloud shadows across trees, flora, grass, and ground (0 extra texture slots).
   const uCloud = uniform(new THREE.Vector4(0, 0, climate.cloudCover, 0));
@@ -212,6 +219,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         woodSun: (at, normal) => shadows.woodSunAt3d(at, normal),
         air: (colour, at) => atmosphere.air(colour, at),
         ground: (xz) => substrate.sampleHeightTex(xz),
+        windShelter: (xz) => biomeWind.overstoryShelterAt(xz),
       },
     });
 
@@ -255,6 +263,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       sun: sunBelowCanopy,
       sky: (xz) => canopy.skyAt(xz),
       shelter: (xz) => canopy.shelterAt(xz),
+      windShelter: (xz) => biomeWind.understoryShelterAt(xz),
       tint: (xz) =>
         canopy
           .tintAt(xz)
@@ -286,6 +295,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         sun: sunBelowCanopy,
         sky: (xz) => canopy.skyAt(xz),
         tint: (xz) => canopy.tintAt(xz).mul(edaphicFoliarTint(xz)),
+        windShelter: (xz) => biomeWind.understoryShelterAt(xz),
         air: (colour, at) => atmosphere.air(colour, at),
       },
     });
@@ -403,6 +413,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     shadeTintVec.set(shadeTint[0], shadeTint[1], shadeTint[2]);
 
     const wind = windVectorFrom(climate.windHeading, climate.windSpeed);
+    uWindDir.value.set(wind[0], wind[1]);
     phenology = evalPhenology(climate.day);
     snowCover = effectiveSnow(climate, phenology);
     sandbox.setFoliageRetention(phenology.foliageRetention);
@@ -535,6 +546,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       group.remove(flora.object);
       flora.dispose();
       flora = makeFloraInstance();
+      flora.setForces(activeForces);
       Object.assign(flora.show, prevFloraShow);
       group.add(flora.object);
     }
@@ -543,6 +555,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       group.remove(trees.object);
       trees.dispose();
       trees = makeTreesInstance();
+      trees.setForces(activeForces);
       group.add(trees.object);
     }
 
@@ -573,6 +586,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     grass,
     ground,
     water,
+    wind: biomeWind,
     sandbox,
     climate,
     look,
@@ -627,6 +641,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       detail.preset = next.preset;
       Object.assign(detail.trees, next.trees);
       syncDetail();
+    },
+    setForces(forces) {
+      activeForces = forces.map((f) => ({ ...f }));
+      trees.setForces(activeForces);
+      grass.setForces(activeForces);
+      flora.setForces(activeForces);
     },
     update(renderer, camera, timeS, lookAt) {
       if (disposed) return;

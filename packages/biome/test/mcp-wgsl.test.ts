@@ -213,7 +213,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
   flora.update(renderer, cam, 1.25);
 
-  assert.equal(capturedComputes.length, FLORA_ARCHETYPES.length * 2, "expected reset + cull compute pass per archetype");
+  assert.equal(capturedComputes.length, FLORA_ARCHETYPES.length * 2 + 2, "expected promotedReset + reset/cull per archetype + windStepPass");
   for (const [idx, comp] of capturedComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -685,7 +685,7 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   splatTrees.setDepthTexture(splatDt);
   splatTrees.update(splatRenderer, cam, 1.25);
 
-  assert.equal(splatComputes.length, 16, `expected 16 splat compute passes, got ${splatComputes.length}`);
+  assert.equal(splatComputes.length, 18, `expected 18 splat compute passes (including treePromotedReset + treeWindStep), got ${splatComputes.length}`);
   for (const [idx, comp] of splatComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, splatRenderer) as unknown as {
       compute: THREE.Node;

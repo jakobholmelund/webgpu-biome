@@ -1975,6 +1975,9 @@ async function start() {
     applyMcpPayload,
     captureMcpViews,
     loadBiomeAsync,
+    setForces(forces: import("../src/index.ts").WindForce[]) {
+      biome?.setForces(forces);
+    },
     setPaused(v: boolean) {
       paused = v;
     },

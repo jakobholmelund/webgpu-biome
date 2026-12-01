@@ -54,6 +54,22 @@ import { type FloraDetail, resolveFloraDetail } from "./detail.ts";
 import { makeArchetypeGeometry } from "./geometry.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
 import { FLORA_ARCHETYPES, type FloraArchetype, type FloraSpecies, MAX_FLORA_SPECIES, SEASON_CODE } from "./species.ts";
+import {
+  FLORA_AMBIENT_SLOTS,
+  FLORA_BONE_VEC4_STRIDE,
+  FLORA_PROMOTED_SLOTS,
+  FLORA_TOTAL_BONE_SLOTS,
+  FLORA_WIND_PRESETS,
+  GUST_ADVECT_RATE,
+  MAX_WIND_FORCES,
+  type WindForce,
+  archetypeIndex,
+  buildEvalLocalForcesGpu,
+  evalGustEnvelopeGpu,
+  evalWorldGustPhaseGpu,
+  packWindForces,
+  rotateByBendVecGpu,
+} from "./wind.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -66,6 +82,7 @@ export interface FloraWorld {
   sun?(xz: Vec2): Float;
   sky?(xz: Vec2): Float;
   tint?(xz: Vec2): Vec3;
+  windShelter?(xz: Vec2): Float;
   air?(colour: Vec3, at: Vec3): Vec3;
 }
 
@@ -97,6 +114,7 @@ export interface Flora {
   readonly totalCount: number;
   /** Resolves `true` once `.avif` botanical scan atlases finish uploading (`false` when unavailable/headless). */
   readonly ready: Promise<boolean>;
+  setForces(forces: readonly WindForce[]): void;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number): void;
   dispose(): void;
 }
@@ -266,8 +284,144 @@ export function createFlora(options: FloraOptions): Flora {
   const uShadeTint = uniform(environment.shadeTint.clone());
   /** `(windDirX, windDirZ, windSpeed, timeS)` */
   const uWindTime = uniform(new THREE.Vector4(environment.wind.x, environment.wind.y, environment.wind.z, 0));
+  /** `(dt, gustPhase, speed, forceCount)` */
+  const uWindStep = uniform(new THREE.Vector4(0, 0, environment.wind.z, 0));
+  const forceData = new Float32Array(MAX_WIND_FORCES * 8);
+  const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
+  const uForceRows = forceRows.map((v) => uniform(v));
+  const uArchDynA = uniformArray(
+    FLORA_ARCHETYPES.map((a) => {
+      const p = FLORA_WIND_PRESETS[a];
+      return new THREE.Vector4(p.omega0, p.zeta, p.drag, p.maxBendRad);
+    }),
+  );
+  const uArchDynB = uniformArray(
+    FLORA_ARCHETYPES.map((a) => {
+      const p = FLORA_WIND_PRESETS[a];
+      return new THREE.Vector4(p.flutterBaseHz, p.flutterSlopeHz, p.flutterAmp, p.maxBendScale);
+    }),
+  );
   /** `(wetness, snow)` */
   const uWetSnow = uniform(new THREE.Vector2(0, 0));
+
+  const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
+  const boneStateAttr = new THREE.StorageBufferAttribute(FLORA_TOTAL_BONE_SLOTS * FLORA_BONE_VEC4_STRIDE, 4);
+  const boneStateRW = storage(boneStateAttr, "vec4", FLORA_TOTAL_BONE_SLOTS * FLORA_BONE_VEC4_STRIDE);
+  const boneStateR = storage(boneStateAttr, "vec4", FLORA_TOTAL_BONE_SLOTS * FLORA_BONE_VEC4_STRIDE).toReadOnly();
+  const promotedMetaAttr = new THREE.StorageBufferAttribute(FLORA_PROMOTED_SLOTS, 4);
+  const promotedMetaW = storage(promotedMetaAttr, "vec4", FLORA_PROMOTED_SLOTS);
+  const promotedMetaR = storage(promotedMetaAttr, "vec4", FLORA_PROMOTED_SLOTS).toReadOnly();
+
+  const promotedResetPass = Fn(() => {
+    const pSlot = instanceIndex;
+    If(pSlot.lessThan(uint(FLORA_PROMOTED_SLOTS)), () => {
+      promotedMetaW.element(pSlot).assign(vec4(0, 0, 0, 0));
+    });
+  })().compute(FLORA_PROMOTED_SLOTS);
+
+  const windStepPass = Fn(() => {
+    const slot = instanceIndex;
+    If(slot.lessThan(uint(FLORA_TOTAL_BONE_SLOTS)), () => {
+      const ambTotal = uint(FLORA_ARCHETYPES.length * FLORA_AMBIENT_SLOTS);
+      const isPromoted = slot.greaterThanEqual(ambTotal);
+      const pSlot = select(isPromoted, slot.sub(ambTotal), uint(0));
+      const pMeta = promotedMetaR.element(pSlot);
+      const ambArch = slot.div(uint(FLORA_AMBIENT_SLOTS));
+      const ambBin = slot.mod(uint(FLORA_AMBIENT_SLOTS));
+      const promArch = uint(clamp(floor(pMeta.z), float(0), float(FLORA_ARCHETYPES.length - 1)));
+      const archIdx = select(isPromoted, promArch, ambArch);
+
+      const dynA = uArchDynA.element(archIdx) as unknown as Vec4;
+      const dynB = uArchDynB.element(archIdx) as unknown as Vec4;
+      const prev0 = boneStateRW.element(slot.mul(uint(2)));
+      const prev1 = boneStateRW.element(slot.mul(uint(2)).add(uint(1)));
+
+      const wDir = normalize(vec2(uWindTime.x, uWindTime.y).add(vec2(1e-4, 0)));
+      const windSpd = max(uWindTime.z, float(0));
+      const pressure = clamp(windSpd.div(10), float(0), float(1.4));
+
+      const binTheta = float(ambBin).div(FLORA_AMBIENT_SLOTS).mul(Math.PI * 2).sub(uWindStep.y);
+      const promTheta = evalWorldGustPhaseGpu(pMeta.x, pMeta.y, wDir, uWindStep.y);
+      const seed01 = select(isPromoted, fract(pMeta.z).mul(2.0), float(0));
+      const theta = select(isPromoted, promTheta, binTheta);
+      const gust = evalGustEnvelopeGpu(theta, seed01);
+
+      const shelterProm = options.world?.windShelter
+        ? clamp(options.world.windShelter(vec2(pMeta.x, pMeta.y)), float(0), float(1))
+        : float(1);
+      const shelterVal = select(isPromoted, shelterProm, float(1));
+      const ambAmp = pressure.mul(float(0.28).add(gust.mul(0.72))).mul(dynA.z).mul(shelterVal);
+      const ambX = wDir.x.mul(ambAmp);
+      const ambZ = wDir.y.mul(ambAmp);
+
+      const fVec = evalLocalForcesGpu(pMeta.x, pMeta.y);
+      const forceSuscept = step(float(0.01), dynA.z).mul(max(dynA.z, float(0.65)));
+      const rawTX = ambX.add(select(isPromoted, fVec.x.mul(forceSuscept), float(0)));
+      const rawTZ = ambZ.add(select(isPromoted, fVec.y.mul(forceSuscept), float(0)));
+
+      const tLen = length(vec2(rawTX, rawTZ));
+      const clampScale = select(tLen.greaterThan(dynA.w), dynA.w.div(max(tLen, float(1e-5))), float(1));
+      const tx = rawTX.mul(clampScale);
+      const tz = rawTZ.mul(clampScale);
+
+      const activePromoted = pMeta.w.greaterThan(0.5);
+      If(isPromoted.not().or(activePromoted), () => {
+        const ownerVal = select(isPromoted, pMeta.w, float(0));
+        const newOwner = isPromoted.and(abs(prev1.z.sub(pMeta.w)).greaterThan(0.5));
+        const ambLen = length(vec2(ambX, ambZ));
+        const ambClScale = select(ambLen.greaterThan(dynA.w), dynA.w.div(max(ambLen, float(1e-5))), float(1));
+        const bx = select(newOwner, ambX.mul(ambClScale), prev0.x).toVar();
+        const bz = select(newOwner, ambZ.mul(ambClScale), prev0.y).toVar();
+        const vx = select(newOwner, float(0), prev0.z).toVar();
+        const vz = select(newOwner, float(0), prev0.w).toVar();
+        const fPhase = select(newOwner, seed01.mul(6.283185), prev1.y).toVar();
+
+        If(dynA.x.greaterThan(0.01).and(dynB.w.greaterThan(0.001)), () => {
+          const dt = min(max(uWindStep.x, float(0)), float(0.05));
+          If(dt.lessThanEqual(1e-5), () => {
+            bx.assign(tx);
+            bz.assign(tz);
+            vx.assign(0);
+            vz.assign(0);
+            fPhase.assign(seed01.mul(6.283185));
+            boneStateRW.element(slot.mul(uint(2))).assign(vec4(bx, bz, vx, vz));
+            boneStateRW.element(slot.mul(uint(2)).add(uint(1))).assign(vec4(0, fPhase, ownerVal, 0));
+          }).Else(() => {
+            const h = dt.mul(0.5);
+            const w2 = dynA.x.mul(dynA.x);
+            const damp = dynA.y.mul(dynA.x).mul(2.0);
+            for (let s = 0; s < 2; s++) {
+              const ax = w2.mul(tx.sub(bx)).sub(damp.mul(vx));
+              const az = w2.mul(tz.sub(bz)).sub(damp.mul(vz));
+              vx.addAssign(ax.mul(h));
+              vz.addAssign(az.mul(h));
+              bx.addAssign(vx.mul(h));
+              bz.addAssign(vz.mul(h));
+            }
+            const bLen = length(vec2(bx, bz));
+            If(bLen.greaterThan(dynA.w), () => {
+              const sc = dynA.w.div(max(bLen, float(1e-5)));
+              bx.mulAssign(sc);
+              bz.mulAssign(sc);
+              vx.mulAssign(0.5);
+              vz.mulAssign(0.5);
+            });
+            const vMag = length(vec2(vx, vz));
+            const effSpeed = min(vMag.mul(1.4).add(windSpd), float(20));
+            const freqHz = dynB.x.add(dynB.y.mul(effSpeed));
+            const nextPhase = mod(fPhase.add(freqHz.mul(dt.mul(Math.PI * 2))), float(Math.PI * 200));
+            const fAmp = dynB.z.mul(min(float(1.4), effSpeed.div(7.5)));
+            const fVal = sin(nextPhase).mul(fAmp);
+            boneStateRW.element(slot.mul(uint(2))).assign(vec4(bx, bz, vx, vz));
+            boneStateRW.element(slot.mul(uint(2)).add(uint(1))).assign(vec4(fVal, nextPhase, ownerVal, 0));
+          });
+        }).Else(() => {
+          boneStateRW.element(slot.mul(uint(2))).assign(vec4(0, 0, 0, 0));
+          boneStateRW.element(slot.mul(uint(2)).add(uint(1))).assign(vec4(0, 0, ownerVal, 0));
+        });
+      });
+    });
+  })().compute(FLORA_TOTAL_BONE_SLOTS);
 
   // GPU twin of `evalFloraSeason` returning `(scale, bloom, autumn)`.
   const evalSeasonGpu = (seasonCode: Float, dayNode: Float) => {
@@ -356,15 +510,22 @@ export function createFlora(options: FloraOptions): Flora {
   for (const arch of FLORA_ARCHETYPES) {
     const count = counts[arch];
     if (count === 0) continue;
+    const archIdx = archetypeIndex(arch);
+    const archPreset = FLORA_WIND_PRESETS[arch];
 
     const inData = Float32Array.from(perArch[arch]);
     const inAttr = new THREE.StorageBufferAttribute(inData, 4);
     const inStore = storage(inAttr, "vec4", count * 2).toReadOnly();
 
-    const outPosAttr = new THREE.StorageInstancedBufferAttribute(count, 4);
-    const outMetaAttr = new THREE.StorageInstancedBufferAttribute(count, 4);
+    const outPosAttr = new THREE.StorageBufferAttribute(count, 4);
+    const outMetaAttr = new THREE.StorageBufferAttribute(count, 4);
+    const outWindAttr = new THREE.StorageBufferAttribute(count, 4);
     const outPosStore = storage(outPosAttr, "vec4", count);
     const outMetaStore = storage(outMetaAttr, "vec4", count);
+    const outWindStore = storage(outWindAttr, "vec4", count);
+    const outPosR = storage(outPosAttr, "vec4", count).toReadOnly();
+    const outMetaR = storage(outMetaAttr, "vec4", count).toReadOnly();
+    const outWindR = storage(outWindAttr, "vec4", count).toReadOnly();
 
     const baseGeo = makeArchetypeGeometry(arch);
     const indexCount = baseGeo.index!.count;
@@ -404,6 +565,31 @@ export function createFlora(options: FloraOptions): Flora {
         const inConeY = sideY.lessThan(zClamped.mul(uFrustum.y).add(boundR.mul(1.6)));
         const inFrust = select(uDetail.z.greaterThan(0.5), inFront.and(inConeX).and(inConeY), float(1).greaterThan(0.5));
 
+        const wDirC = normalize(vec2(uWindTime.x, uWindTime.y).add(vec2(1e-4, 0)));
+        const shelterC = options.world?.windShelter
+          ? clamp(options.world.windShelter(vec2(pos.x, pos.z)), float(0), float(1))
+          : float(1);
+        const gustCoordC = evalWorldGustPhaseGpu(pos.x, pos.z, wDirC, uWindStep.y);
+        const binFC = fract(gustCoordC.div(Math.PI * 2)).mul(FLORA_AMBIENT_SLOTS);
+        const binIdx0 = uint(floor(binFC)).mod(uint(FLORA_AMBIENT_SLOTS));
+        const ambSlotBase = uint(archIdx * FLORA_AMBIENT_SLOTS);
+        const ambBone0 = boneStateR.element(ambSlotBase.add(binIdx0).mul(uint(2)));
+
+        const ownerU = idx.mul(uint(8)).add(uint(archIdx)).add(uint(1));
+        const pHash = ownerU.mul(uint(2654435761)).div(uint(65536)).mod(uint(FLORA_PROMOTED_SLOTS));
+        const gSlot = uint(FLORA_ARCHETYPES.length * FLORA_AMBIENT_SLOTS).add(pHash);
+        const prevBone0 = boneStateR.element(gSlot.mul(uint(2)));
+        const prevBone1 = boneStateR.element(gSlot.mul(uint(2)).add(uint(1)));
+        const wasOwner = abs(prevBone1.z.sub(float(ownerU))).lessThan(0.5);
+        const deltaB = length(vec2(prevBone0.x.sub(ambBone0.x), prevBone0.y.sub(ambBone0.y)));
+        const velMagC = length(vec2(prevBone0.z, prevBone0.w));
+        const stillRebounding = deltaB.add(velMagC.mul(0.08)).greaterThan(0.015);
+        const fCull = evalLocalForcesGpu(pos.x, pos.z);
+        const wantPromote =
+          archPreset.maxBendScale > 0
+            ? fCull.z.greaterThan(0.001).or(wasOwner.and(stillRebounding))
+            : float(0).greaterThan(0.5);
+
         If(
           away.lessThan(maxRange)
             .and(seas.scale.greaterThan(0.05))
@@ -417,20 +603,25 @@ export function createFlora(options: FloraOptions): Flora {
             const slot = atomicAdd(drawStore.element(uint(1)), uint(1));
             outPosStore.element(slot).assign(vec4(pos, p0.w));
             outMetaStore.element(slot).assign(vec4(hEff, rEff, p1.z, seed01));
+            If(wantPromote, () => {
+              promotedMetaW.element(pHash).assign(vec4(pos.x, pos.z, float(archIdx).add(seed01.mul(0.5)), float(ownerU)));
+            });
+            const windSlotVal = select(wantPromote, float(gSlot), binFC);
+            outWindStore.element(slot).assign(vec4(windSlotVal, float(archIdx), shelterC, select(wantPromote, float(1), float(0))));
           },
         );
       });
     })().compute(count);
 
-    // Build instanced geometry driven by indirect draw arguments.
+    // Build instanced geometry driven by indirect draw arguments (6 vertex buffers total <= 8 WebGPU limit).
     const geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute("position", baseGeo.attributes.position);
     geo.setAttribute("normal", baseGeo.attributes.normal);
     geo.setAttribute("uv", baseGeo.attributes.uv);
     geo.setAttribute("aFloraPart", baseGeo.attributes.aFloraPart);
+    geo.setAttribute("aFloraPivot", baseGeo.attributes.aFloraPivot);
+    geo.setAttribute("aFloraSkin", baseGeo.attributes.aFloraSkin);
     geo.setIndex(baseGeo.index);
-    geo.setAttribute("aFloraPos", outPosAttr);
-    geo.setAttribute("aFloraMeta", outMetaAttr);
     geo.instanceCount = count;
     geo.setIndirect(drawArgs);
 
@@ -443,9 +634,12 @@ export function createFlora(options: FloraOptions): Flora {
       alphaToCoverage: hasCutout,
     });
 
-    const aPos = attribute("aFloraPos", "vec4") as unknown as Vec4;
-    const aMeta = attribute("aFloraMeta", "vec4") as unknown as Vec4;
+    const aPos = outPosR.element(instanceIndex) as unknown as Vec4;
+    const aMeta = outMetaR.element(instanceIndex) as unknown as Vec4;
+    const aWind = outWindR.element(instanceIndex) as unknown as Vec4;
     const aPart = attribute("aFloraPart", "vec2") as unknown as Vec2;
+    const aPivot = attribute("aFloraPivot", "vec3") as unknown as Vec3;
+    const aSkin = attribute("aFloraSkin", "vec4") as unknown as Vec4;
     const spIdx = int(aPos.w.add(0.5));
 
     const folNode = uFoliage.element(spIdx) as unknown as Vec4;
@@ -520,10 +714,61 @@ export function createFlora(options: FloraOptions): Flora {
       activeMul = partActive.mul(flowerGate);
     }
 
-    // Scale to instance radius & height.
+    // UE 5.9 procedural bone-chain rotational skinning + Strouhal vortex flutter + bell pendulum.
     const yaw = aMeta.z;
     const cy = cos(yaw);
     const sy = sin(yaw);
+    if (archPreset.maxBendScale > 0) {
+      const baseArchSlot = uint(archIdx * FLORA_AMBIENT_SLOTS);
+      const isProm = aWind.w.greaterThan(0.5);
+      const binF = aWind.x;
+      const b0 = uint(floor(binF)).mod(uint(FLORA_AMBIENT_SLOTS));
+      const b1 = b0.add(uint(1)).mod(uint(FLORA_AMBIENT_SLOTS));
+      const s0 = select(isProm, uint(aWind.x), baseArchSlot.add(b0));
+      const s1 = select(isProm, uint(aWind.x), baseArchSlot.add(b1));
+      const alphaW = select(isProm, float(0), fract(binF));
+      const st0 = mix(boneStateR.element(s0.mul(uint(2))), boneStateR.element(s1.mul(uint(2))), alphaW);
+      const st1 = mix(boneStateR.element(s0.mul(uint(2)).add(uint(1))), boneStateR.element(s1.mul(uint(2)).add(uint(1))), alphaW);
+
+      const stiff = trNode.z;
+      const shelterW = select(isProm, float(1), aWind.z);
+      const chGain = float(0.84).add(sin(aSkin.x.mul(1.73).add(aMeta.w.mul(6.283185))).mul(0.16));
+      const flexGain = float(1).sub(stiff.mul(0.88)).mul(shelterW).mul(chGain);
+      const bLocalX = st0.x.mul(cy).add(st0.y.mul(sy)).mul(flexGain);
+      const bLocalZ = st0.x.negate().mul(sy).add(st0.y.mul(cy)).mul(flexGain);
+      const sWeight = aSkin.y.mul(float(0.45).add(aSkin.y.mul(0.55)));
+      const bendStep = vec2(bLocalX.mul(sWeight), bLocalZ.mul(sWeight));
+
+      const arm0 = localP.sub(aPivot);
+      const bentArm = rotateByBendVecGpu(arm0, bendStep);
+      const bentPosSimple = aPivot.add(bentArm);
+      let skinnedPos = bentPosSimple as Vec3;
+      let skinnedNorm = rotateByBendVecGpu(localN, bendStep) as Vec3;
+
+      if (arch === "forb" && archPreset.bellPendulumGain > 0) {
+        const isBell = aSkin.w.greaterThan(0.25);
+        const hingeBent = rotateByBendVecGpu(aPivot, bendStep);
+        const velLX = st0.z.mul(cy).add(st0.w.mul(sy)).mul(flexGain);
+        const velLZ = st0.z.negate().mul(sy).add(st0.w.mul(cy)).mul(flexGain);
+        const bellT = clamp(aSkin.w.sub(0.5).mul(2.0), float(0), float(1));
+        const pendAngle = vec2(
+          bendStep.x.add(velLX.mul(archPreset.bellPendulumGain * 0.08)).mul(bellT),
+          bendStep.y.add(velLZ.mul(archPreset.bellPendulumGain * 0.08)).mul(bellT),
+        );
+        const bellPos = hingeBent.add(rotateByBendVecGpu(arm0, pendAngle));
+        const bellNorm = rotateByBendVecGpu(localN, pendAngle);
+        skinnedPos = select(isBell, bellPos, skinnedPos) as Vec3;
+        skinnedNorm = select(isBell, bellNorm, skinnedNorm) as Vec3;
+      }
+
+      // Strouhal edge vortex flutter modulated per sub-chain phase (`flutterEdge`).
+      const flutterPhaseOff = st1.y.add(aSkin.x.mul(2.1)).add(aMeta.w.mul(6.283185));
+      const flutterWave = sin(flutterPhaseOff).mul(st1.x).mul(aSkin.z).mul(clamp(aSkin.y.mul(1.5), float(0), float(1))).mul(flexGain);
+      localP = skinnedPos.add(skinnedNorm.mul(flutterWave.mul(0.45))).add(vec3(0, flutterWave.mul(0.22), 0));
+      localN = normalize(skinnedNorm);
+    }
+
+    // Scale to instance radius & height.
     const rad = aMeta.y.mul(activeMul);
     const h = aMeta.x.mul(activeMul);
 
@@ -548,16 +793,7 @@ export function createFlora(options: FloraOptions): Flora {
     const alignedPos = tangentX.mul(rx).add(upVec.mul(syH)).add(tangentZ.mul(rz));
     const alignedNorm = normalize(tangentX.mul(nrx).add(upVec.mul(localN.y)).add(tangentZ.mul(nrz)));
 
-    // Travelling 2-scale gust wind sway in phase with grass & trees.
-    const stiff = trNode.z;
-    const swayGain = float(1).sub(stiff).mul(clamp(localP.y, float(0), float(1)));
-    const wDir = normalize(vec2(uWindTime.x, uWindTime.y).add(vec2(1e-4, 0)));
-    const gustPhase = dot(instXZ, wDir).mul(0.24).sub(uWindTime.w.mul(max(uWindTime.z, float(0.5))).mul(0.32));
-    const gust = sin(gustPhase).mul(0.65).add(sin(gustPhase.mul(2.3).add(aMeta.w.mul(6.28))).mul(0.35));
-    const windAmp = clamp(uWindTime.z.div(10), float(0), float(1.4)).mul(swayGain).mul(h).mul(0.32);
-    const windOffset = vec3(wDir.x.mul(gust).mul(windAmp), windAmp.abs().mul(-0.18), wDir.y.mul(gust).mul(windAmp));
-
-    const worldPos = vBaseWorld.add(alignedPos).add(windOffset);
+    const worldPos = vBaseWorld.add(alignedPos);
     mat.positionNode = worldPos;
 
     // Varying payload to fragment shader.
@@ -989,12 +1225,15 @@ export function createFlora(options: FloraOptions): Flora {
       mat,
       resetPass,
       cullPass,
-      attrs: [inAttr, outPosAttr, outMetaAttr, drawArgs],
+      attrs: [inAttr, outPosAttr, outMetaAttr, outWindAttr, drawArgs],
     });
   }
 
   const cullView = cameraCullView(new THREE.PerspectiveCamera(), 0);
   const sizeVec = new THREE.Vector2();
+  let lastTimeS = Number.NaN;
+  let gustPhase = 0;
+  let forceCount = 0;
 
   return {
     object: group,
@@ -1004,6 +1243,13 @@ export function createFlora(options: FloraOptions): Flora {
     counts,
     totalCount,
     ready,
+    setForces(forces) {
+      forceCount = packWindForces(forces, forceData);
+      for (let i = 0; i < MAX_WIND_FORCES * 2; i++) {
+        forceRows[i].set(forceData[i * 4], forceData[i * 4 + 1], forceData[i * 4 + 2], forceData[i * 4 + 3]);
+      }
+      uWindStep.value.w = forceCount;
+    },
     update(renderer, camera, timeS) {
       Object.assign(detail, resolveFloraDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
@@ -1016,17 +1262,26 @@ export function createFlora(options: FloraOptions): Flora {
       uCamUp.value.copy(view.up);
       uFrustum.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, environment.day);
 
+      const dt = Number.isFinite(lastTimeS) ? Math.max(0, Math.min(0.05, timeS - lastTimeS)) : 0;
+      lastTimeS = timeS;
+      const windSpeed = Math.max(0, environment.wind.z);
+      if (dt > 0) {
+        gustPhase = (gustPhase + dt * Math.max(windSpeed, 0.5) * GUST_ADVECT_RATE) % (Math.PI * 2 * 1024);
+      }
+
       uSun.value.copy(environment.sun).normalize();
       uSunTint.value.copy(environment.sunTint);
       uShadeTint.value.copy(environment.shadeTint);
-      uWindTime.value.set(environment.wind.x, environment.wind.y, environment.wind.z, timeS);
+      uWindTime.value.set(environment.wind.x, environment.wind.y, windSpeed, timeS);
+      uWindStep.value.set(dt, gustPhase, windSpeed, forceCount);
       uWetSnow.value.set(environment.wetness, environment.snow);
 
-      const passes: ComputePass[] = [];
+      const passes: ComputePass[] = [promotedResetPass];
       for (const b of buckets) {
         b.mesh.visible = show[b.archetype];
         if (b.mesh.visible) passes.push(b.resetPass, b.cullPass);
       }
+      passes.push(windStepPass);
       if (passes.length > 0) renderer.compute(passes);
     },
     dispose() {
@@ -1039,6 +1294,10 @@ export function createFlora(options: FloraOptions): Flora {
       }
       scanLease?.release();
       scanLease = null;
+      promotedResetPass.dispose();
+      windStepPass.dispose();
+      boneStateAttr.dispose();
+      promotedMetaAttr.dispose();
       for (const b of buckets) {
         b.resetPass.dispose();
         b.cullPass.dispose();

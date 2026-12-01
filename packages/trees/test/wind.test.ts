@@ -3,8 +3,18 @@ import { test } from "node:test";
 import { fitSizesFor } from "../lab/courseSizes.ts";
 import { TIER_SHAPES, dabPieces, gatherClumps, woodPieces } from "../src/geometry.ts";
 import { growTree, formOf } from "../src/grow.ts";
+import { RAILE_BH } from "../src/roots.ts";
 import { ALL_SPECIES, type TreeSpecies } from "../src/species.ts";
 import { type GrownTree } from "../src/tree.ts";
+import {
+  computeVariantWindRig,
+  evalGustEnvelopeCpu,
+  evalLocalForcesCpu,
+  evalWorldGustPhaseCpu,
+  rotateTreeArmDispCpu,
+  stepTreeBoneCpu,
+  type TreeBoneSpringState,
+} from "../src/index.ts";
 
 const named = (name: string): TreeSpecies => {
   const sp = ALL_SPECIES.find((s) => s.name === name);
@@ -37,6 +47,8 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
 /** Exact TS mirror of `windAt` + `tuftSway` in `src/engine.ts` for quantitative motion checks. */
 function evalWindDisp(
   opts: {
+    sp: TreeSpecies;
+    tree: GrownTree;
     h: number;
     stiff: number;
     palm?: boolean;
@@ -44,33 +56,49 @@ function evalWindDisp(
     time: number;
     own?: number;
     dabRadius?: number;
+    stump?: boolean;
   },
   p: [number, number, number],
   limb: [number, number, number],
   onLimb: number,
+  stateRef?: { state: TreeBoneSpringState },
 ): [number, number, number] {
-  const { h, stiff, palm = false, speed, time, own = 0.37, dabRadius = 0.6 } = opts;
-  const lag = Math.sqrt(h) * 0.15;
-  const wave = -speed * (time - lag);
-  const gust =
-    0.55 +
-    Math.sin(wave * 0.11) * 0.24 +
-    Math.sin(wave * 0.047) * 0.2 +
-    Math.sin(wave * 0.34 - time * 0.45) * 0.14;
-  const youngFlex = smoothstep(3.5, 11.0, h) * (1 - 0.68) + 0.68;
-  const stiffTrunk = stiff * (palm ? 1 : youngFlex);
-  const rawPush = Math.min(0.008 + speed * 0.032 + (speed * speed) / 115, 4);
-  const push = rawPush * (1 - stiffTrunk * 0.82);
-  const up = Math.min(1, Math.max(0, p[1] / h));
-  const beat = (2.6 / Math.sqrt(Math.max(h, 1))) * time - (palm ? up * 0.9 : 0);
-  const lean = (push * gust + Math.sin(beat) * (push * 0.25 + 0.02)) * h * 0.03 * (1 + (palm ? 1.6 : 0));
-  const trunkX = lean * up * up;
+  const { sp, tree, h, stiff, palm = false, speed, time, own = 0.37, dabRadius = 0.6, stump = false } = opts;
+  const rig = computeVariantWindRig(tree, sp);
+  const gPhase = evalWorldGustPhaseCpu(0, 0, 1, 0, time * Math.max(speed, 0.5) * 0.32);
+  const gust = evalGustEnvelopeCpu(gPhase, own);
+  const initState: TreeBoneSpringState = stateRef?.state ?? {
+    trunkBX: 0,
+    trunkBZ: 0,
+    trunkVX: 0,
+    trunkVZ: 0,
+    limbBX: 0,
+    limbBZ: 0,
+    limbVX: 0,
+    limbVZ: 0,
+    flutterVal: 0,
+    flutterPhase: 0,
+    gustNow: 0.55,
+  };
+  const next = stepTreeBoneCpu(initState, rig, gust, 1, 0, speed, 0, 0, 1, time === 0 ? 0 : 1 / 4, own * 6.283);
+  if (stateRef) stateRef.state = next;
 
-  const arm = Math.hypot(p[0] - limb[0], p[1] - limb[1], p[2] - limb[2]);
-  const armEff = arm + Math.min(arm, 0.6) * 0.35;
-  const phase = Math.sin(limb[0] * 31.7 + limb[1] * 13.3 + limb[2] * 27.1) * 3.1416;
-  const swing = Math.sin(time * (2.1 + speed * 0.06) + phase) + (gust - 0.5) * 1.2;
-  const lScale = swing * armEff * (0.014 + push * 0.018) * (1 - stiffTrunk * 0.52) * onLimb;
+  const up = stump
+    ? Math.min(1, Math.max(0, (p[1] - RAILE_BH) / Math.max(h - RAILE_BH, 0.1)))
+    : Math.min(1, Math.max(0, p[1] / Math.max(h, 0.1)));
+  const hingeY = stump ? Math.min(RAILE_BH, h) : 0;
+  const aboveStump = stump ? (p[1] >= RAILE_BH ? 1 : 0) : 1;
+  const trunkW = up * (0.55 + up * 0.6) * aboveStump;
+  const tDisp = rotateTreeArmDispCpu(p[0], Math.max(p[1] - hingeY, 0), p[2], next.trunkBX * trunkW, next.trunkBZ * trunkW);
+
+  const armX = p[0] - limb[0];
+  const armY = p[1] - limb[1];
+  const armZ = p[2] - limb[2];
+  const armLen = Math.hypot(armX, armY, armZ);
+  const armW = Math.min(1.35, Math.max(0.15, armLen / Math.max(h * 0.5, 0.8))) * onLimb * aboveStump;
+  const phase = Math.sin(limb[0] * 31.7 + limb[1] * 13.3 + limb[2] * 27.1) * 3.1416 + own * 17;
+  const osc = 0.76 + Math.sin(next.flutterPhase * 0.55 + phase) * 0.32;
+  const lDisp = rotateTreeArmDispCpu(armX, armY, armZ, next.limbBX * armW * osc, next.limbBZ * armW * osc);
 
   const tuftAmp =
     dabRadius *
@@ -79,10 +107,11 @@ function evalWindDisp(
     (1 - stiff * 0.45) *
     Math.max(onLimb, smoothstep(0.15, 0.45, p[1] / Math.max(h, 1)));
 
+  void palm;
   return [
-    trunkX + 0.7 * lScale + Math.sin(time * 2.9 + own * 37.0) * tuftAmp,
-    0.45 * lScale + Math.cos(time * 2.3 + own * 53.0) * 0.6 * tuftAmp,
-    Math.cos(time * 2.6 + own * 41.0) * tuftAmp,
+    tDisp[0] + lDisp[0] + Math.sin(time * 2.9 + own * 37.0) * tuftAmp,
+    tDisp[1] + lDisp[1] + Math.cos(time * 2.3 + own * 53.0) * 0.6 * tuftAmp,
+    tDisp[2] + lDisp[2] + Math.cos(time * 2.6 + own * 41.0) * tuftAmp,
   ];
 }
 
@@ -278,8 +307,11 @@ test("pine motion at 4 m/s is visible in pixels on specimens and course-fitted t
       const own = dab[i * 4 + 3];
       const rad = dab[i * 4 + 2];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const stateRef: { state: TreeBoneSpringState } = {
+        state: { trunkBX: 0, trunkBZ: 0, trunkVX: 0, trunkVZ: 0, limbBX: 0, limbBZ: 0, limbVX: 0, limbVZ: 0, flutterVal: 0, flutterPhase: 0, gustNow: 0.55 },
+      };
       for (let t = 0; t <= 6; t += 0.25) {
-        const d = evalWindDisp({ h: size.height, stiff: sp.stiffness, speed, time: t, own, dabRadius: rad }, p, l, onLimb);
+        const d = evalWindDisp({ sp, tree, h: size.height, stiff: sp.stiffness, speed, time: t, own, dabRadius: rad }, p, l, onLimb, stateRef);
         minX = Math.min(minX, d[0]);
         maxX = Math.max(maxX, d[0]);
         minY = Math.min(minY, d[1]);
@@ -320,4 +352,40 @@ test("pine motion at 4 m/s is visible in pixels on specimens and course-fitted t
 
   // Verify fitSizesFor still runs cleanly on Stone pine
   assert.ok(fitSizesFor(named("Stone pine")).length > 0);
+});
+
+test("pipe-model wind rig scales physically with skeleton slenderness and preserves Raile stump rigid zone", () => {
+  const oak = named("Oak");
+  const pine = named("Scots pine");
+  const palmSp = ALL_SPECIES.find((s) => s.architecture === "palm")!;
+  assert.ok(palmSp, "palm species exists");
+  const oakRig = computeVariantWindRig(specimen(oak, 1), oak);
+  const pineRig = computeVariantWindRig(specimen(pine, 1), pine);
+  const palmRig = computeVariantWindRig(specimen(palmSp, 1), palmSp);
+
+  assert.ok(oakRig.omegaLimb > oakRig.omegaTrunk, "limbs oscillate faster than trunk bole");
+  assert.ok(palmRig.palm === 1 && palmRig.omegaTrunk <= pineRig.omegaTrunk + 1.5, "palm rig flags palm architecture and lower bole frequency");
+
+  // Raile stump zone (`y <= 1.3716 m` with `stump = true`) must have zero trunk deflection even in a gale.
+  const scots = specimen(pine, 1);
+  for (const y of [0.0, 0.5, 1.35]) {
+    const d = evalWindDisp({ sp: pine, tree: scots, h: pine.height, stiff: pine.stiffness, speed: 18, time: 2.0, dabRadius: 0, stump: true }, [0.18, y, 0.05], [0, -2, 0], 0);
+    assert.deepEqual(d, [0, 0, 0], `Raile stump vertex at y=${y} must remain strictly motionless (got ${JSON.stringify(d)})`);
+  }
+
+  // Limb rotation strictly preserves Euclidean arm length.
+  const dRot = rotateTreeArmDispCpu(1.4, 0.6, -0.3, 0.25, -0.14);
+  const len0 = Math.hypot(1.4, 0.6, -0.3);
+  const len1 = Math.hypot(1.4 + dRot[0], 0.6 + dRot[1], -0.3 + dRot[2]);
+  assert.ok(Math.abs(len0 - len1) < 1e-6, `limb rotation stretched arm: ${len0} -> ${len1}`);
+
+  // Local force promotion deflects tree spring and rebounds cleanly when removed.
+  const fImpulse = evalLocalForcesCpu(1.5, 0, [{ x: 0, y: 0, z: 0, radius: 5, strength: 1.8, kind: "radial" }]);
+  assert.ok(fImpulse.fx > 0.8);
+  let st: TreeBoneSpringState = { trunkBX: 0, trunkBZ: 0, trunkVX: 0, trunkVZ: 0, limbBX: 0, limbBZ: 0, limbVX: 0, limbVZ: 0, flutterVal: 0, flutterPhase: 0, gustNow: 0.55 };
+  for (let i = 0; i < 30; i++) st = stepTreeBoneCpu(st, oakRig, 0, 1, 0, 0, fImpulse.fx, fImpulse.fz, 1, 1 / 60);
+  const peakTrunk = st.trunkBX;
+  assert.ok(peakTrunk > 0.02, `expected radial impulse to bend trunk, got ${peakTrunk}`);
+  for (let i = 0; i < 180; i++) st = stepTreeBoneCpu(st, oakRig, 0, 1, 0, 0, 0, 0, 1, 1 / 60);
+  assert.ok(Math.abs(st.trunkBX) < 0.005, `expected trunk spring to settle back toward 0, got ${st.trunkBX}`);
 });

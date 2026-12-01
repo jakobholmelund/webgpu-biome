@@ -27,6 +27,7 @@ import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerT
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
 import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
+import { GUST_ADVECT_RATE, MAX_WIND_FORCES, type WindForce, buildEvalLocalForcesGpu, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, packWindForces } from "./wind.ts";
 
 type Int = THREE.Node<"int">;
 type Vec2 = THREE.Node<"vec2">;
@@ -429,6 +430,8 @@ export interface WorldLight {
    * The flowers of open grassland take little of it (`Flower.colony`). Not given: open everywhere.
    */
   shelter?(xz: Vec2): THREE.Node<"float">;
+  /** Optional physical wind shelter multiplier (`0..1`, default `1`) from overhead canopy and leeward terrain slopes. */
+  windShelter?(xz: Vec2): THREE.Node<"float">;
   /**
    * What the grass's colour is multiplied by there: wet grass is darker, grass under leaves is lit green.
    * `at`, when given, is what the grass already knows of the place (`PlaceKnown`), for a host that would
@@ -531,6 +534,8 @@ export interface Grass {
   setTrail(points: readonly { x: number; z: number; radius: number; at: number }[]): void;
   /** A stir of the air at a place: the grass within a stride of it is pushed out from it and along (`dx`, `dz`: which way, and how hard, 1 being a club's swing). None, for still. */
   setStir(stir: { x: number; z: number; dx: number; dz: number } | null): void;
+  /** Inject up to `MAX_WIND_FORCES` shared radial/vortex/directional wind forces across the turf. */
+  setForces(forces: readonly WindForce[]): void;
   /**
    * The pictures the species' leaves can have, by the names the species use
    * (`Species.leafTexture`): at most `MAX_LEAF_TEXTURES`. Each is kept at 64
@@ -927,6 +932,14 @@ export function createGrass(options: GrassOptions): Grass {
   const uSunTint = uniform(new THREE.Vector3(1.14, 1.04, 0.86));
   const uShadeTint = uniform(new THREE.Vector3(0.6, 0.7, 0.88));
   const uWind = uniform(new THREE.Vector3(1, 0, 3));
+  const uEffWind = uniform(new THREE.Vector3(1, 0, 3));
+  const uWindStep = uniform(new THREE.Vector4(0, 0, 3, 0));
+  const forceData = new Float32Array(MAX_WIND_FORCES * 8);
+  const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
+  const uForceRows = forceRows.map((v) => uniform(v));
+  const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
+  let gustPhase = 0;
+  let forceCount = 0;
   const uTime = uniform(0);
   /**
    * The wind's running totals, kept on the CPU from one frame to the next (see `update`): how far the gusts
@@ -2859,20 +2872,24 @@ export function createGrass(options: GrassOptions): Grass {
                 const plantFactor = mix(float(0.78).add(r0.mul(0.3)), mix(float(0.92).add(r0.mul(0.22)), float(0.98).add(r0.mul(0.2)), isMown), roughScale);
                 const tall = (fine ? amongThings(tallNode.mul(plantFactor).mul(grow).mul(lodKeep), xz, gy) : tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(lodKeep)).mul(pressed.z);
 
-                // Gusts: wind does not arrive as even waves. A field of stronger and
-                // weaker air, broad patches with smaller ones inside, travels downwind
-                // at about the wind's own pace, and the grass lies down as each crosses it.
-                const wDir = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
-                const windy = clamp(uWind.z.div(8.0), float(0), float(1.7));
+                // Gusts: canonical harmonic travelling wave phase-locked with flora & trees, blended with fine noise patches + windShelter + local WindForces.
+                const wDir = normalize(vec2(uEffWind.x, uEffWind.y).add(vec2(1e-4, 0)));
+                const windy = clamp(uEffWind.z.div(8.0), float(0), float(1.7));
                 const gustAt = xz.sub(vec2(uGust.x, uGust.y));
                 const gustBroad = noise(gustAt.div(61.0)).r;
                 const gustSmall = noise(gustAt.mul(1.35).div(19.0).add(0.43)).g;
                 const flutter = sin(uPhase.z.add(sin(xz.x.mul(1.9).add(xz.y.mul(1.1))).mul(1.4)).add(sin(xz.y.mul(2.3).sub(xz.x.mul(0.7))).mul(1.2)).add(r0.sub(0.5).mul(SWING_OWN_RAD * 2))).mul(0.06);
-                const gust = clamp(smoothstep(float(0.3), float(0.72), gustBroad.mul(0.68).add(gustSmall.mul(0.32))).add(flutter), float(0), float(1));
-                const swirl = vec2(cos(uPhase.w.add(xz.x.mul(0.28))), sin(uGust.z.add(xz.y.mul(0.25)))).mul(0.06).mul(smoothstep(float(0), float(1.5), uWind.z));
+                const gPhaseCanon = evalWorldGustPhaseGpu(xz.x, xz.y, wDir, uWindStep.y);
+                const canonGust = clamp(float(0.5).add(evalGustEnvelopeGpu(gPhaseCanon, r0).mul(0.5)), float(0), float(1));
+                const noiseGust = clamp(smoothstep(float(0.3), float(0.72), gustBroad.mul(0.68).add(gustSmall.mul(0.32))).add(flutter), float(0), float(1));
+                const gust = clamp(mix(noiseGust, canonGust, float(0.55)).add(flutter.mul(0.5)), float(0), float(1));
+                const swirl = vec2(cos(uPhase.w.add(xz.x.mul(0.28))), sin(uGust.z.add(xz.y.mul(0.25)))).mul(0.06).mul(smoothstep(float(0), float(1.5), uEffWind.z));
                 const windTakes = smoothstep(float(0.075), float(0.17), tall0).mul(float(1).sub(stiffness)).mul(1.4);
+                const windShelterMul = options.world?.windShelter ? clamp(options.world.windShelter(xz), float(0), float(1)) : float(1);
+                const localF = evalLocalForcesGpu(xz.x, xz.y);
                 const lay = layAt(xz, k);
-                const lean = wDir.mul(windy.mul(float(0.1).add(gust.mul(0.42)))).add(swirl).mul(windTakes)
+                const lean = wDir.mul(windy.mul(float(0.1).add(gust.mul(0.42)))).add(swirl).mul(windTakes).mul(windShelterMul)
+                  .add(vec2(localF.x, localF.y).mul(windTakes).mul(0.42))
                   .add(clumpOut.mul(0.22).mul(clumped))
                   .add(fine ? vec2(cos(chaosTurn), sin(chaosTurn)).mul(disorder.mul(0.24)) : vec2(0, 0))
                   .add(lay.mul(LAY_LEAN))
@@ -3624,6 +3641,13 @@ export function createGrass(options: GrassOptions): Grass {
       if (stir) uStir.value.set(stir.x, stir.z, stir.dx, stir.dz);
       else uStir.value.set(0, 0, 0, 0);
     },
+    setForces(forces) {
+      forceCount = packWindForces(forces, forceData);
+      for (let i = 0; i < MAX_WIND_FORCES * 2; i++) {
+        forceRows[i].set(forceData[i * 4], forceData[i * 4 + 1], forceData[i * 4 + 2], forceData[i * 4 + 3]);
+      }
+      uWindStep.value.w = forceCount;
+    },
     setThings(list) {
       let count = 0;
       let activeSlots = 0;
@@ -3755,15 +3779,29 @@ export function createGrass(options: GrassOptions): Grass {
         // (Never narrower than the 53 degrees it was: only wider pictures and pictures looking down gain by it.)
         uFineCone.value = Math.min(0.6, Math.cos(Math.min(Math.PI, halfWide + (12 * Math.PI) / 180 + down * 1.5)));
       }
-      // The wind's running totals: what it has done since the last frame, at the pace it blows now.
+      // The wind's running totals: stateful smoothing + advected gusts phase-locked with flora & trees.
       const dt = lastTimeS === null ? 0 : Math.min(0.25, Math.max(0, timeS - lastTimeS));
       lastTimeS = timeS;
-      const w = uWind.value;
+      const wTarget = uWind.value;
+      const wEff = uEffWind.value;
+      if (dt <= 0) {
+        wEff.copy(wTarget);
+      } else {
+        const alpha = 1 - Math.exp(-dt * 4.5);
+        wEff.x += (wTarget.x - wEff.x) * alpha;
+        wEff.y += (wTarget.y - wEff.y) * alpha;
+        wEff.z += (wTarget.z - wEff.z) * alpha;
+      }
+      const w = wEff;
       const wLen = Math.hypot(w.x, w.y) || 1;
-      const travel = (GUST_PACE + GUST_PACE_PER_MS * w.z) * dt;
+      const travel = (GUST_PACE + GUST_PACE_PER_MS * Math.max(0, w.z)) * dt;
       const g = uGust.value;
       g.x = (((g.x + (w.x / wLen) * travel) % GUST_REPEAT_M) + GUST_REPEAT_M) % GUST_REPEAT_M;
       g.y = (((g.y + (w.y / wLen) * travel) % GUST_REPEAT_M) + GUST_REPEAT_M) % GUST_REPEAT_M;
+      if (dt > 0) {
+        gustPhase = (gustPhase + dt * Math.max(w.z, 0.5) * GUST_ADVECT_RATE) % (Math.PI * 2 * 1024);
+      }
+      uWindStep.value.set(dt, gustPhase, Math.max(0, w.z), forceCount);
       const turn = (phase: number, rate: number) => (phase + rate * dt) % (Math.PI * 2);
       g.z = turn(g.z, 1.05);
       const ph = uPhase.value;

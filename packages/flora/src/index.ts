@@ -69,3 +69,17 @@ export {
 } from "./geometry.ts";
 export { type FloraPlacement, type PackedFlora, packFlora, readFlora } from "./placement.ts";
 export { FLORA_SPECIES_RULES, type FloraPresetResult, type FloraSpeciesRule, checkFloraSpecies, parseFloraSpecies } from "./preset.ts";
+export {
+  FLORA_WIND_PRESETS,
+  MAX_WIND_FORCES,
+  type BoneSpringState,
+  type FloraWindPreset,
+  type WindForce,
+  type WindForceKind,
+  evalGustEnvelopeCpu,
+  evalLocalForcesCpu,
+  evalWorldGustPhaseCpu,
+  skinFloraVertexCpu,
+  stepBoneSpringCpu,
+  wrapUnitPhaseCpu,
+} from "./wind.ts";

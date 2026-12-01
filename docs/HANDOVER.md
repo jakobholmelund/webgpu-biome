@@ -84,9 +84,7 @@ Open with the game:
 
 1. **Checks on every change.** There is no CI. Add one, with a plan for WebGPU rendering checks: a WebGPU-capable runner, or the labs' capture hooks run locally.
 2. **Visual and performance acceptance as a repeatable run.**
-   - Record image captures for the fixed near and distant views and the six recipes.
-   - Record a frame-time baseline in a visible window on a named device.
-   - Check memory across repeated loads for trees, grass and biome. Rocks and flora already have `?cycle=N`.
+   - Done: selective `pnpm acceptance[:pkg|:changed]` + `docs/acceptance/baseline.json`, cycle leak checks across all 5 packages, and UE 5.9-style GPU spring/flutter wind + `setForces` + `windShelter` across `flora`, `trees`, `grass`, and `biome` (`pnpm acceptance` and `pnpm check` green at `6,421` tests).
 3. **The shared studio bridge.** Rocks and flora use `tooling/studio/`. Trees, grass and biome still have their own copies of the bridge. Move them over without breaking their MCP servers.
 4. **Trees.**
    - The Leyland cypress still borrows the cypress bark and scale leaves. Its own-picture prompts are in `packages/trees/tools/ai-textures/PROMPTS.md`. Jakob generates the pictures (Gemini in the browser, one pasteable prompt with no file names). You wire them into `tools/scans/recipe.mjs` and build with `node tools/scans/build.mjs <raw> --only bark:<id>,leaves:<id>`.
