@@ -47,3 +47,11 @@ export {
   evalRockVertexWorld,
 } from "./engine.ts";
 export { type PackedRock, type RockPlacement, packRocks, readRock } from "./placement.ts";
+export {
+  ROCK_LITHOLOGY_LAYERS,
+  ROCK_SPECIES_RULES,
+  type RockPresetResult,
+  type RockSpeciesRule,
+  checkRockSpecies,
+  parseRockSpecies,
+} from "./preset.ts";

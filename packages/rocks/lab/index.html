@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rock lab</title>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <aside id="panel">
+      <header>
+        <h1>Rock lab <small>webgpu-rocks</small></h1>
+        <p id="status">Starting WebGPU…</p>
+      </header>
+
+      <section>
+        <h2>Species</h2>
+        <div class="row">
+          <select id="species" aria-label="Species"></select>
+          <button id="reset" type="button" title="Back to the shipped species">Reset</button>
+        </div>
+        <p id="edited" class="note" hidden>Edited: differs from the shipped species.</p>
+      </section>
+
+      <section>
+        <h2>View</h2>
+        <div class="seg" id="view-seg" role="group" aria-label="View">
+          <button type="button" data-view="near">Near</button>
+          <button type="button" data-view="distant">Distant</button>
+          <button type="button" data-view="telephoto">Telephoto</button>
+        </div>
+        <div class="seg" id="light-seg" role="group" aria-label="Light">
+          <button type="button" data-light="morning">Low sun</button>
+          <button type="button" data-light="noon">High sun</button>
+          <button type="button" data-light="backlit">Backlit</button>
+          <button type="button" data-light="overcast">Overcast</button>
+        </div>
+        <div class="seg" id="ground-seg" role="group" aria-label="Ground">
+          <button type="button" data-ground="flat">Flat</button>
+          <button type="button" data-ground="slope">20° slope</button>
+        </div>
+        <div class="seg" id="layout-seg" role="group" aria-label="Layout">
+          <button type="button" data-layout="group">Group</button>
+          <button type="button" data-layout="single">One stone</button>
+        </div>
+        <label class="check"><input type="checkbox" id="scale-ref" checked /> Scale reference (1.75 m figure, 2 m pole in 0.5 m bands)</label>
+        <label class="check"><input type="checkbox" id="plate" checked /> Reference plate</label>
+      </section>
+
+      <section>
+        <h2>Weather</h2>
+        <div id="weather"></div>
+      </section>
+
+      <section>
+        <h2>Traits</h2>
+        <div id="traits"></div>
+      </section>
+
+      <section>
+        <h2>Preset</h2>
+        <div class="row wrap">
+          <button id="export" type="button">Export JSON</button>
+          <button id="copy" type="button">Copy</button>
+          <label class="button">Import file<input id="import-file" type="file" accept=".json,application/json" hidden /></label>
+          <button id="apply" type="button">Apply text</button>
+        </div>
+        <textarea id="preset" spellcheck="false" rows="10" aria-label="Preset JSON"></textarea>
+        <p id="preset-msg" class="note" role="status"></p>
+      </section>
+    </aside>
+    <figure id="plate-card" hidden>
+      <img id="plate-img" alt="" />
+      <figcaption id="plate-cap"></figcaption>
+    </figure>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

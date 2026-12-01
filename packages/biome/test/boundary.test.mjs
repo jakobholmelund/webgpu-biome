@@ -69,8 +69,11 @@ test("lab reaches webgpu-biome only through src/index.ts", () => {
 // Exports of the extracted packages that were never webgpu-biome's: never re-exported before the split,
 // or added to the package after it. Import them from the package.
 const NEVER_FORWARDED = {
-  "webgpu-rocks": ["acquireRockScanArrays", "packRocks", "readRock"],
+  "webgpu-rocks": ["acquireRockScanArrays", "packRocks", "readRock", "ROCK_LITHOLOGY_LAYERS", "ROCK_SPECIES_RULES", "checkRockSpecies", "parseRockSpecies"],
   "webgpu-flora": [
+    "FLORA_SPECIES_RULES",
+    "checkFloraSpecies",
+    "parseFloraSpecies",
     "packFlora",
     "readFlora",
     "makeTurfSuppressionGrid",

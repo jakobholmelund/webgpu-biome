@@ -47,10 +47,10 @@ No library source changed.
 | Tree lab | `pnpm lab:trees` → <http://localhost:5173/lab/> |
 | Grass lab | `pnpm lab:grass` → <http://localhost:5174/lab/> |
 | Biome lab (Woodland Meadow) | `pnpm lab:biome` → <http://localhost:5175/lab/> |
-| Flora Studio | `pnpm lab:flora` → <http://localhost:5175/lab/?studio=flora> |
-| Rock Studio | `pnpm lab:rocks` → <http://localhost:5175/lab/?studio=rocks> |
+| Rock lab | `pnpm lab:rocks` → <http://localhost:5176/lab/> (since step 4's second part; before it, Rock Studio in the biome lab) |
+| Flora lab | `pnpm lab:flora` → <http://localhost:5177/lab/> (likewise; Flora Studio is still `/lab/?studio=flora` on 5175) |
 | Reference scenes | `pnpm reference:scenes --check docs/reference-scenes.json` |
-| MCP studios | `node packages/{trees,grass,biome}/mcp/server.mjs` (registered in `.mcp.json`) |
+| MCP studios | `node packages/{trees,grass,rocks,flora,biome}/mcp/server.mjs` (registered in `.mcp.json`) |
 
 Biome lab URL parameters: `biome=<recipeId>` (for example `palmLagoon`), `view=vista|edge|under|floor`, `studio=flora|rocks|nursery`. Tree lab: `look=real` loads the photographed bark and leaves.
 
@@ -204,7 +204,26 @@ Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. A
 - **Real-device check.** Both examples, built from the packed tarballs, take `?cycle=N`: dispose and remake the set N times and record `renderer.info.memory` after each. On this Mac (Apple metal-3, browser pane), 12 cycles each: rocks held 3 geometries and 4 textures throughout; flora held 6 geometries and 4 textures throughout. No console errors.
 - **Versions.** `webgpu-rocks` and `webgpu-flora` 0.2.0 are on npm (December 1, 2026); both install from the registry into their examples, type-check and build.
 
-Not done yet from step 4: standalone authoring labs for rocks and flora (species selection, editable traits, preset import and export through a shared validator). Flora Studio and Rock Studio are still views of biome's lab.
+## Rock and flora labs (masterplan step 4, second part, December 1, 2026)
+
+- **One validator per package.** `parseRockSpecies` and `parseFloraSpecies` read a preset (one species or a list) from an explicit rules table (`ROCK_SPECIES_RULES`, `FLORA_SPECIES_RULES`; a field added to the species type that is not in the table fails to compile). Every setting is required and range-checked, ids must differ, and unknown settings are refused. The lab's import, the MCP tools, and the labs' dev-server bridges all use it. Tests: every shipped species round-trips alone, as a list and through JSON; 17 and 18 malformed presets are refused with their reason; a 4,000-case seeded fuzz where every accepted preset is within its rules and packs finite rows. Flora's `pinnate` turned out to be a 0..2 code (hart's-tongue uses 2, an undivided strap frond); its doc said 0 or 1.
+- **The labs.** `pnpm lab:rocks` (5176) and `pnpm lab:flora` (5177) start each package's own Vite lab. Both have a species picker (shipped species by form, plus imported ones), a control for every setting (tests check none is missing), the reference plate, a scale reference, preset export, copy, file import and pasted-text import, and the state in the page address. Rocks: near, distant (half the draw distance) and telephoto (the distant camera zoomed to the near framing) views; low, high, backlit and overcast light; flat ground or a 20° slope (stones seated with `packRocks`); one stone or a group; wetness, moss, lichen and snow. A 1.75 m figure and a 2 m pole in 0.5 m bands stand level with the stone. Flora: one plant, a patch, or the plant on four days of its season mode, labelled; four lights; day and wind. A 1 m rule in 10 cm bands and the figure. Brackets and epiphytes are shown on a trunk.
+- **Shared studio transport** (`tooling/studio/`): the Vite bridge (`/__mcp/status|state|push|capture|capture-reply`, with the package's validator on push and capture), the lab client, posting to a lab only if its status names the package, the MCP protocol core, the form builder, and the labs' stylesheet. Trees, grass and biome keep their own copies of the bridge for now. A capture draws its own frames instead of waiting for animation frames, so it works in a tab out of view (the browser pane was hidden for these checks).
+- **MCP studios.** `packages/rocks/mcp/server.mjs` and `packages/flora/mcp/server.mjs` (in `.mcp.json`): list, get, validate, preview and capture. A preset is checked before it is sent; a lab that names another project is skipped. Tests use a fake set of labs; end to end, an edited basalt preset was validated, shown and captured in the live rock lab, and a malformed one was refused before reaching it.
+- **No leak from rebuilding.** Each edit disposes the lab's set and makes a new one. Three rounds of switching between four species (and, in flora, between views, including the four-set seasons view) left the renderer at the same counts after every round: rocks 6 geometries and 4 textures, flora 10 and 4.
+- **Reference plates** moved from `packages/biome/lab/references/{rocks,flora}` to `packages/{rocks,flora}/lab/references`; biome's lab and gallery read them from there. Their tests moved to the packages.
+- **Versions.** `webgpu-rocks` and `webgpu-flora` are 0.3.0 in the workspace (new exports; not published). The plates and labs are not in the tarballs.
+
+Compared with their plates in the labs (this Mac, Apple metal-3, captured through the MCP studios), as the masterplan asks. Follow-up work, also in each package README's known gaps:
+
+| Species | What the lab shows | What the plate shows |
+| --- | --- | --- |
+| Granite erratic | A rounded boulder, mostly moss-green on top at the default `moss` 1 | Bare grey granite with lichen and a little moss |
+| Alpine schist crag, columnar basalt crag | Rounded, moss-topped domes | Vertical faces with foliation; columns |
+| River cobbles | Green pads: the ground collar paints everything within 0.38 m of the ground moss-green, whatever `moss` is set to | Grey, water-worn stones |
+| Lady fern | Reads as a fern; turns in October; but 38-60% of its size stays up all winter, with a jump on January 1 (the `deciduous` mode, shared with bilberry, foxglove and cloudberry) | Dies back to the crown |
+| Common heather | In full bloom the whole cushion is an even lavender | Green shoots with pink-purple spikes |
+| Chanterelle, fly agaric | None in April, a few in June, a flush in September | (matches) |
 
 ## Composition examples (masterplan step 5, December 1, 2026)
 

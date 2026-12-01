@@ -36,7 +36,7 @@ export interface FloraSpecies {
   parts: number;
   /** Form parameter `[0, 1]`: frond arch, cushion flatness, or moss saddle coverage. */
   arch: number;
-  /** `1` for toothed pinnate fern fronds, `0` for smooth sedge/grass-like blades. */
+  /** Leaf form: `0` smooth sedge/grass-like blades, `1` toothed pinnate fern fronds, `2` undivided strap fronds (hart's-tongue). */
   pinnate: number;
   /** Wind resistance `[0, 1]`. */
   stiffness: number;

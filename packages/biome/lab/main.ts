@@ -94,7 +94,8 @@ type FloraViewId = "specimen" | "grazing" | "crown" | "far";
 type RockViewId = "outcrop" | "cleavage" | "cliffWall" | "shoreline" | "far";
 type NurseryViewId = "overview" | "front" | "crown" | "low";
 
-const STUDIO_REFS = import.meta.glob("./references/**/*.jpg", { eager: true, import: "default" }) as Record<string, string>;
+// The reference plates live with their libraries' labs (rocks/lab/references, flora/lab/references).
+const STUDIO_REFS = import.meta.glob(["../../rocks/lab/references/*.jpg", "../../flora/lab/references/*.jpg"], { eager: true, import: "default" }) as Record<string, string>;
 
 function camelToKebab(id: string): string {
   return id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -662,7 +663,7 @@ async function start() {
 
   const findStudioRef = (kind: "flora" | "rocks", id: string): string | undefined => {
     const slug = camelToKebab(id);
-    return STUDIO_REFS[`./references/${kind}/${slug}.jpg`];
+    return STUDIO_REFS[`../../${kind}/lab/references/${slug}.jpg`];
   };
 
   const syncRefCard = () => {

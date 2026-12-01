@@ -12,7 +12,7 @@ Undergrowth for three.js on WebGPU, written in TSL. It draws 28 species in seven
 
 Each species follows its own season through the year. A compute pass culls plants and sizes them for distance on the graphics card, and a deterministic scatterer places colonies on a host's terrain.
 
-It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors and Flora Studio. It imports only `three`.
+It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors and Flora Studio. It imports only `three`. Its own lab is `pnpm lab:flora` (see [Your own species](#your-own-species)).
 
 ## Your first plant
 
@@ -55,6 +55,31 @@ What each placement field does:
 
 `readFlora(instances, i)` reads a row back as named fields.
 
+## Your own species
+
+A species is plain data, so a preset is a JSON file of one (or a list of up to 32). Start from a shipped one in the lab, change it, and export it:
+
+```bash
+pnpm lab:flora    # in the workspace, then open http://localhost:5177/lab/
+```
+
+The lab shows one plant, a patch of them, or the same plant on four days of its year (for heather: green, coming out, full bloom, over; for fungi: none, early, the autumn flush, going), under four lights, with the day of the year and the wind to set. A 1 m rule in 10 cm bands and a 1.75 m figure stand beside it, and the species' reference plate sits in the corner. Bracket fungi and epiphytes are shown on a trunk. Every setting has a control. *Export JSON* saves `<id>.flora.json`; *Import file* or *Apply text* takes a preset back. The page address keeps the species and view (`?species=heather&view=seasons&light=noon`).
+
+Read a preset in your own code the way the lab does:
+
+```ts
+import { createFlora, packFlora, parseFloraSpecies } from "webgpu-flora";
+
+const read = parseFloraSpecies(JSON.parse(await (await fetch("/pale-heather.flora.json")).text()));
+if (read.error !== null) throw new Error(read.error); // e.g. "species 0 (Pale heather): season is not one of evergreen, ..."
+const species = read.species;
+const flora = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species });
+```
+
+`parseFloraSpecies` takes one species or a list. Every setting must be there and within its range (`FLORA_SPECIES_RULES` lists them), ids must differ, and a setting it does not know is refused rather than dropped, so a misspelt one is caught. `checkFloraSpecies(value)` gives just the reason, or `null`.
+
+The lab's MCP server (`webgpu-flora` in the workspace's `.mcp.json`) lets an assistant do the same: `list_flora_species`, `get_flora_species`, `validate_flora_preset` (which also gives the species' growth, bloom and autumn turn month by month), `preview_flora_preset` and `capture_flora_views`. It checks a preset with the same `parseFloraSpecies` before sending it, and the lab's dev server checks it again.
+
 ## The contract
 
 - **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes. `speciesIndex` points into the `species` list you pass.
@@ -80,11 +105,15 @@ From npm, alongside the host's own `three` (a peer, r187):
 pnpm add webgpu-flora three@^0.187.0
 ```
 
-`packFlora` and `readFlora` are new in 0.2.0. The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
+`packFlora` and `readFlora` are new in 0.2.0; `parseFloraSpecies`, `checkFloraSpecies` and `FLORA_SPECIES_RULES` in 0.3.0. `pinnate` is a leaf form code, 0 to 2 (2 is an undivided strap frond, as on hart's-tongue); it was described as 0 or 1 before. The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 ## Known gaps
 
-- There is no standalone flora lab yet. Flora Studio is a view of biome's lab (`pnpm lab:flora`).
+Found comparing species with their reference plates in the lab (December 2026):
+
+- **Heather blooms as lavender.** In full bloom the whole cushion turns an even purple; the plate shows green shoots with pink-purple flower spikes along them. The bloom should sit on the shoot tips, at a share of the cushion.
+- **Deciduous ferns stay up in winter, and jump at the new year.** The `deciduous` mode keeps a plant at 60% of its size, turned brown, from late November to December 31, then 38% from January 1 until it unfurls in April. Lady fern, royal fern and bracken die back to the crown instead. The mode is shared with bilberry, foxglove and cloudberry, which do keep stems or leaves, so the ferns may want a mode of their own.
+- Chanterelle and fly agaric follow their season well: none in April, a few in June, a flush in September.
 
 ## Licence
 

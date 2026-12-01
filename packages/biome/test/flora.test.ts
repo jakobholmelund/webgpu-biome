@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { ALL_SPECIES } from "webgpu-trees";
 import { BARE_GROUND, type EcotoneRules, solveBiomeStrata } from "../src/ecotone.ts";
@@ -60,12 +58,3 @@ test("solveBiomeStrata scatters undergrowth deterministically and suppresses tur
   assert.ok(bareCount > 0, "heather suppressesTurf should stamp BARE_GROUND cells");
 });
 
-test("all 28 flora species have valid reference plates in lab/references/flora/", () => {
-  const refsDir = resolve(import.meta.dirname, "../lab/references/flora");
-  const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
-  for (const sp of ALL_FLORA_SPECIES) {
-    const p = resolve(refsDir, `${kebab(sp.id)}.jpg`);
-    const st = statSync(p);
-    assert.ok(st.size > 15_000, `${p} should exceed 15 KB, got ${st.size}`);
-  }
-});

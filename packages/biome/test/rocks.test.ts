@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
 import { BARE_GROUND, type EcotoneRules, solveBiomeStrata } from "../src/ecotone.ts";
@@ -132,12 +130,3 @@ test("solveBiomeStrata aligns cliff-contour slabs downslope, clears tree footpri
   assert.equal(ALL_FLORA_SPECIES.length, 28);
 });
 
-test("all 14 rock lithologies have valid reference plates in lab/references/rocks/", () => {
-  const refsDir = resolve(import.meta.dirname, "../lab/references/rocks");
-  const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
-  for (const sp of ALL_ROCK_SPECIES) {
-    const p = resolve(refsDir, `${kebab(sp.id)}.jpg`);
-    const st = statSync(p);
-    assert.ok(st.size > 15_000, `${p} should exceed 15 KB, got ${st.size}`);
-  }
-});

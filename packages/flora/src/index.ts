@@ -68,3 +68,4 @@ export {
   makeRosetteGeometry,
 } from "./geometry.ts";
 export { type FloraPlacement, type PackedFlora, packFlora, readFlora } from "./placement.ts";
+export { FLORA_SPECIES_RULES, type FloraPresetResult, type FloraSpeciesRule, checkFloraSpecies, parseFloraSpecies } from "./preset.ts";

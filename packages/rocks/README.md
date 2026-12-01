@@ -2,7 +2,7 @@
 
 Rocks for three.js on WebGPU, written in TSL: 14 lithologies across four archetypes. Erratic boulders, cliff slabs, talus, and cobble beds, with photographed granite, slate, sandstone, limestone, basalt, and moss. A compute pass culls and sizes them on the graphics card. A deterministic scatterer places them on a host's terrain and reports where they cover the ground and where they shelter it.
 
-It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors, cliffs, and Rock Studio. It imports only `three`.
+It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors, cliffs, and Rock Studio. It imports only `three`. Its own lab is `pnpm lab:rocks` (see [Your own species](#your-own-species)).
 
 ## Your first rock
 
@@ -45,6 +45,31 @@ What each placement field does:
 
 `readRock(instances, i)` reads a row back as named fields.
 
+## Your own species
+
+A species is plain data, so a preset is a JSON file of one (or a list of up to 16). Start from a shipped one in the lab, change it, and export it:
+
+```bash
+pnpm lab:rocks    # in the workspace, then open http://localhost:5176/lab/
+```
+
+The lab shows the species near, distant, and through a telephoto lens (the same distance, zoomed in), under a low sun, a high sun, backlit, or overcast, on flat ground or a 20° slope. A 1.75 m figure and a 2 m ranging pole in 0.5 m bands stand beside it, and the species' reference plate sits in the corner. Every setting has a control. *Export JSON* saves `<id>.rock.json`; *Import file* or *Apply text* takes a preset back. The page address keeps the species and view (`?species=basaltColumnCrag&view=telephoto&light=backlit&ground=slope`).
+
+Read a preset in your own code the way the lab does:
+
+```ts
+import { createRocks, packRocks, parseRockSpecies } from "webgpu-rocks";
+
+const read = parseRockSpecies(JSON.parse(await (await fetch("/red-basalt.rock.json")).text()));
+if (read.error !== null) throw new Error(read.error); // e.g. "species 0 (Red basalt): embed is 3, outside 0 to 0.9"
+const species = read.species;
+const rocks = createRocks({ instances: packRocks([{ x: 0, z: 0, species: 0 }], species), species });
+```
+
+`parseRockSpecies` takes one species or a list. Every setting must be there and within its range (`ROCK_SPECIES_RULES` lists them), ids must differ, and a setting it does not know is refused rather than dropped, so a misspelt one is caught. `checkRockSpecies(value)` gives just the reason, or `null`.
+
+The lab's MCP server (`webgpu-rocks` in the workspace's `.mcp.json`) lets an assistant do the same: `list_rock_species`, `get_rock_species`, `validate_rock_preset`, `preview_rock_preset` (shown in the open lab) and `capture_rock_views` (pictures of the asked views, with the reference plate if asked). It checks a preset with the same `parseRockSpecies` before sending it, and the lab's dev server checks it again.
+
 ## The contract
 
 - **Placements** are packed rows of `ROCK_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packRocks` writes them from named fields; `scatterRocks` writes them for large scenes. `speciesIndex` points into the `species` list you pass. The base sinks `species.embed` of its height below `y`.
@@ -70,11 +95,15 @@ From npm, alongside the host's own `three` (a peer, r187):
 pnpm add webgpu-rocks three@^0.187.0
 ```
 
-`packRocks`, `readRock` and `acquireRockScanArrays` are new in 0.2.0. The smallest working host is [examples/rock-on-slope](../../examples/rock-on-slope), and `pnpm consumer:rocks` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
+`packRocks`, `readRock` and `acquireRockScanArrays` are new in 0.2.0; `parseRockSpecies`, `checkRockSpecies` and `ROCK_SPECIES_RULES` in 0.3.0. The smallest working host is [examples/rock-on-slope](../../examples/rock-on-slope), and `pnpm consumer:rocks` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 ## Known gaps
 
-- There is no standalone rocks lab yet. Rock Studio is a view of biome's lab (`pnpm lab:rocks`).
+Found comparing species with their reference plates in the lab (December 2026):
+
+- **Low stones read as moss.** The collar that blends a stone into the ground covers everything within 0.38 m of it with moss green, whatever `environment.moss` is. A 0.26 m bed of river cobbles is all collar, so it reads as green pads where its plate shows grey stones. The collar should scale with the stone's height and follow the moss setting.
+- **Crags read as boulders.** The alpine schist crag and the columnar basalt crag draw as rounded, moss-topped domes; their plates show vertical faces, foliation and columns. The cliff form needs steeper faces and the strata to cut it.
+- **Moss is heavy at the default.** With `environment.moss` at 1, most species are mostly green on top; the granite erratic's plate shows bare, lichened granite.
 
 ## Licence
 

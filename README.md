@@ -54,10 +54,12 @@ pnpm install --frozen-lockfile
 | `pnpm lab:trees` | Tree lab at <http://localhost:5173/lab/> |
 | `pnpm lab:grass` | Grass lab at <http://localhost:5174/lab/> |
 | `pnpm lab:biome` | Biome lab (Woodland Meadow) at <http://localhost:5175/lab/> |
-| `pnpm lab:flora` | Flora Studio (a view of the biome lab, which uses `webgpu-flora`) at <http://localhost:5175/lab/?studio=flora> |
-| `pnpm lab:rocks` | Rock Studio (a view of the biome lab, which uses `webgpu-rocks`) at <http://localhost:5175/lab/?studio=rocks> |
+| `pnpm lab:rocks` | Rock lab at <http://localhost:5176/lab/>: pick, edit, compare and export rock species |
+| `pnpm lab:flora` | Flora lab at <http://localhost:5177/lab/>: pick, edit, compare and export plant species |
 
-Each lab has a fixed port with `--strictPort`, so the three dev servers can run side by side. The biome, flora, and rocks views are pages of the same biome dev server; start one of those commands and open the other URLs in the same server.
+Each lab has a fixed port with `--strictPort`, so all five dev servers can run side by side. The biome lab still has its own Flora and Rock Studio views (`/lab/?studio=flora`, `/lab/?studio=rocks` on 5175), which show the species in biome's world.
+
+Each lab has an MCP studio server (`.mcp.json`: `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-biome`) that pushes presets into the open lab and captures views of it. A studio sends only to a lab whose `/__mcp/status` names its own package. The rock and flora labs share their transport, form controls and look from `tooling/studio/`.
 
 Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
 

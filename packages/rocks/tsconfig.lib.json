@@ -8,7 +8,8 @@
     "inlineSources": true,
     "rewriteRelativeImportExtensions": true,
     "rootDir": "src",
-    "outDir": "lib"
+    "outDir": "lib",
+    "types": []
   },
   "include": ["src"]
 }

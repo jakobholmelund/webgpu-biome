@@ -95,7 +95,8 @@ const SEASON_DAYS: Record<SeasonFilter, number> = {
   winter: 18,
 };
 
-const REFS_GLOB = import.meta.glob("./references/**/*.jpg", { import: "default" }) as Record<
+// The reference plates live with their libraries' labs (rocks/lab/references, flora/lab/references).
+const REFS_GLOB = import.meta.glob(["../../rocks/lab/references/*.jpg", "../../flora/lab/references/*.jpg"], { import: "default" }) as Record<
   string,
   () => Promise<string>
 >;
@@ -162,7 +163,7 @@ function buildItems(): GalleryItem[] {
     latin: `${sp.archetype} lithology`,
     archetype: sp.archetype,
     facts: `h ${sp.height.toFixed(1)} m · r ${sp.radius.toFixed(1)} m · moss ${(sp.mossAffinity * 100).toFixed(0)}% · lichen ${(sp.lichenAffinity * 100).toFixed(0)}%`,
-    refSlug: `./references/rocks/${camelToKebab(sp.id)}.jpg`,
+    refSlug: `../../rocks/lab/references/${camelToKebab(sp.id)}.jpg`,
     rockSpecies: sp,
     views: rockViewsFor(sp),
   }));
@@ -174,7 +175,7 @@ function buildItems(): GalleryItem[] {
     latin: sp.latin,
     archetype: sp.archetype,
     facts: `h ${(sp.height * 100).toFixed(0)} cm · r ${(sp.radius * 100).toFixed(0)} cm · ${sp.season}`,
-    refSlug: `./references/flora/${camelToKebab(sp.id)}.jpg`,
+    refSlug: `../../flora/lab/references/${camelToKebab(sp.id)}.jpg`,
     floraSpecies: sp,
     views: floraViewsFor(sp),
   }));

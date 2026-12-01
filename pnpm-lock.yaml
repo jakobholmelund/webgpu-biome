@@ -205,6 +205,9 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      vite:
+        specifier: ^8.3.7
+        version: 8.4.0
 
   packages/grass:
     devDependencies:
@@ -232,6 +235,9 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      vite:
+        specifier: ^8.3.7
+        version: 8.4.0
 
   packages/trees:
     devDependencies:
