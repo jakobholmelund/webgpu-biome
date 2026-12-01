@@ -193,6 +193,8 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-rocks@0.2.0` | `18451e8` | `webgpu-rocks@0.2.0` | `bb9c2306f847502c640d2ed0ca993fe19c1f3a12` |
 | `webgpu-flora@0.2.0` | `18451e8` | `webgpu-flora@0.2.0` | `3b3f0037e63a430cb01cd9e25415d5a0dcda62ab` |
 | `webgpu-grass@0.1.1` | `c5af556` | `webgpu-grass@0.1.1` | `fc22b7e253b67d3829557a6bd57a6ef1999f4ed5` |
+| `webgpu-rocks@0.3.0` | `1b8ccd3` | `webgpu-rocks@0.3.0` | `3fde939061d263158e0e69280bd4dd9383aff564` |
+| `webgpu-flora@0.3.0` | `1b8ccd3` | `webgpu-flora@0.3.0` | `3cbf803f9148b76619d39af1faf46582e52d4b1b` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -212,7 +214,7 @@ Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. A
 - **MCP studios.** `packages/rocks/mcp/server.mjs` and `packages/flora/mcp/server.mjs` (in `.mcp.json`): list, get, validate, preview and capture. A preset is checked before it is sent; a lab that names another project is skipped. Tests use a fake set of labs; end to end, an edited basalt preset was validated, shown and captured in the live rock lab, and a malformed one was refused before reaching it.
 - **No leak from rebuilding.** Each edit disposes the lab's set and makes a new one. Three rounds of switching between four species (and, in flora, between views, including the four-set seasons view) left the renderer at the same counts after every round: rocks 6 geometries and 4 textures, flora 10 and 4.
 - **Reference plates** moved from `packages/biome/lab/references/{rocks,flora}` to `packages/{rocks,flora}/lab/references`; biome's lab and gallery read them from there. Their tests moved to the packages.
-- **Versions.** `webgpu-rocks` and `webgpu-flora` are 0.3.0 in the workspace (new exports; not published). The plates and labs are not in the tarballs.
+- **Versions.** `webgpu-rocks` and `webgpu-flora` 0.3.0 are on npm (December 1, 2026, from `1b8ccd3`, with the stone look fixes below). The plates and labs are not in the tarballs.
 
 Compared with their plates in the labs (this Mac, Apple metal-3, captured through the MCP studios), as the masterplan asks. Follow-up work, also in each package README's known gaps:
 
@@ -241,7 +243,7 @@ The workspace README has a reading order (one library, two, all four, then a bio
 
 ## The stone look (December 1, 2026)
 
-Fixes for the three rock shortcomings the labs found, in `webgpu-rocks` 0.3.0 (unpublished):
+Fixes for the three rock shortcomings the labs found, in `webgpu-rocks` 0.3.0 (published December 1, 2026):
 
 - **Moss coverage.** `mossAffinity × environment.moss` now sets the threshold that a place's moss priority (broad patches, pockets, shaded north ledges) must reach, instead of how strongly moss blends over a surface that nearly all passed a fixed threshold. The scans' fine relief only roughens the edge, so partial cover is patches, not specks, and the scan's moss is a little desaturated (it read lime in full sun). Granite erratic (affinity 0.65): moss in pockets and on the shaded side; mossy woodland boulder (0.95): mossed along its top; river cobbles (0.5): a few flecks.
 - **Ground collar.** At most a fifth of the stone's drawn height (0.03 to 0.38 m, the height carried to the fragment stage in the normal varying's w), with its contact shade scaled to match, and soil-coloured unless moss is about. River cobbles now read as grey stones.
