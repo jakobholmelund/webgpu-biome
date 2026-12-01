@@ -12,6 +12,7 @@
 
 import { flareHeight } from "./grow.ts";
 import { palmStemInto } from "./palmGeometry.ts";
+import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
 import { type GrownTree } from "./tree.ts";
 
@@ -793,7 +794,7 @@ export function flareBark(lines: readonly Float64Array[], y0: number, hf: number
  * own first direction out from the centre line (carried along the tube without twisting) and `aAxis` the
  * way the wood runs there, so a picture of bark can be wrapped round it (engine.ts).
  */
-export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Pieces {
+export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true): Pieces {
   const b = new Builder({ position: 3, aRadial: 4, aNormal: 3, aLimb: 4, aWood: 4, aFrame: 3, aAxis: 3 });
   const [P, RADIAL, NORMAL, LIMB, WOOD, FRAME, AXIS] = ["position", "aRadial", "aNormal", "aLimb", "aWood", "aFrame", "aAxis"].map((k) => b.slot(k));
   trees.forEach((tree, v) => {
@@ -899,7 +900,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
         const swells = lobe !== null && h < 2.5 * hf;
         // (Its bark laid over the root flare as over the stem above it: see `flareBark`.)
         const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
-        const sides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
+        const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
+        const sides = tree.singleStem && shape.round && foot >= 0 && order === 0 && h <= Math.max(2.5 * hf, 2.2) ? Math.max(baseSides, STUMP_FOOT_SIDES) : baseSides;
         let first = -1;
         // (Its numbers laid one by one (`Builder.put`), each worked out as before, without arrays a vertex.)
         const own = ownAt(along);
@@ -1043,7 +1045,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
             if (q === 0 && foot >= 0) {
               // (A stem's foot goes on a little into the ground, so it stands in it on a slope.)
               const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6];
-              put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, line[o + 6] * 1.15, 0, limb, sk.order[i], line[o + 8] - deep);
+              put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, tree.singleStem ? line[o + 6] : line[o + 6] * 1.15, 0, limb, sk.order[i], line[o + 8] - deep);
             }
           }
           put(c, d, line[o + 6], line[o + 7], limb, sk.order[i], line[o + 8], q === 0 && parentLines.length > 0);
@@ -1054,14 +1056,14 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape): Piece
       else capTube();
       // Radiating surface roots on mature near-tier flared stems: sinuous tapering tubes emerging from the
       // strongest buttress ridges, hugging the turf, and diving underground at their capped tips.
-      if (buttSpec && sk.radius[foot] >= 0.12) {
+      if (ownRoots && buttSpec && sk.radius[foot] >= 0.12) {
         const rFoot = sk.radius[foot];
         const butt = tree.buttress ?? 0.25;
         const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
         const strong = sorted.filter((l) => l.size >= 0.48);
         const pool = strong.length >= 3 ? strong : sorted;
         const rootCount = Math.min(pool.length, Math.max(3, Math.round(3 + 3 * butt)));
-        const rootLimb = wl.foot(foot);
+        const rootLimb: [number, number, number] = [0, -2, 0];
         const cx0 = sk.x[foot];
         const cy0 = sk.y[foot];
         const cz0 = sk.z[foot];

@@ -462,7 +462,7 @@ export function fanPoint(f: Frond, th: number, r: number, across: number[], plea
  * A palm of a species grown to a size (its height, crown radius and base; its trunk's radius at breast
  * height), kept as `pruning` says (else as its species is). The same arguments give the same palm.
  */
-export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningOver?: Pruning, anyLength = false): GrownTree {
+export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningOver?: Pruning, anyLength = false, singleStem = false): GrownTree {
   const rng = new Random(seed ^ 0x5a1d);
   const leaf = leafOf(sp);
   const form = FORMS[leaf];
@@ -542,8 +542,11 @@ export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningO
     return ((trunkRadius * swell(y)) / swell(bh)) * (1 - taper * u);
   };
   const stemAt = (y: number, heartY: number): [number, number] => {
+    const uprightTo = singleStem ? Math.max(base, 1.3716) : 0;
+    if (singleStem && y <= uprightTo) return [0, 0];
+    const u0 = singleStem ? Math.min(1, Math.max(0, uprightTo / Math.max(heartY, 0.01))) : 0;
     const u = Math.min(1, Math.max(0, y / Math.max(heartY, 0.01)));
-    const b = bowK * heartY * (1 - (1 - u) * (1 - u));
+    const b = bowK * heartY * (1 - (1 - u) * (1 - u) - (1 - (1 - u0) * (1 - u0)));
     return [b * Math.cos(lean), b * Math.sin(lean)];
   };
   // (Its leaves' feet round the stem's top: the youngest at the heart, the older lower, round the crown shaft.)
@@ -743,10 +746,13 @@ export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningO
   // ---- The stem, ring by ring, to the top of the crown shaft. ----
   const stem: PalmStem = { x: [], y: [], z: [], radius: [], surface: [] };
   const top = heartY + 0.25 * rTop;
-  const ringYs: number[] = [0, Math.min(0.12, 0.05 * H), Math.min(0.3, 0.1 * H), Math.min(0.6, 0.15 * H)];
+  const ringYs: number[] = singleStem
+    ? [0, 0.015, 0.032, 0.052, 0.075, 0.105, 0.145, 0.195, 0.26, 0.34, 0.44, 0.56, 0.72, 0.90, 1.12, 1.3716]
+    : [0, Math.min(0.12, 0.05 * H), Math.min(0.3, 0.1 * H), Math.min(0.6, 0.15 * H)];
   const shaft = knobLow;
-  const along = Math.max(1, Math.ceil((shaft - ringYs[3]) / 0.9));
-  for (let k = 1; k <= along; k++) ringYs.push(ringYs[3] + ((shaft - ringYs[3]) * k) / along);
+  const footTop = ringYs[ringYs.length - 1];
+  const along = Math.max(1, Math.ceil((shaft - footTop) / 0.9));
+  for (let k = 1; k <= along; k++) ringYs.push(footTop + ((shaft - footTop) * k) / along);
   const head = 8;
   for (let k = 1; k <= head; k++) ringYs.push(shaft + ((top - shaft) * k) / head);
   if (ball) for (let k = 0; k <= 10; k++) ringYs.push(ball.y0 + ((ball.y1 - ball.y0) * k) / 10);
@@ -902,5 +908,5 @@ export function growPalm(sp: TreeSpecies, size: TreeSize, seed: number, pruningO
     tz: Float32Array.from(clumps.tz),
   };
   const palm: PalmCrown = { leaf, pruning, heart: [stemAt(heartY, heartY)[0], heartY, stemAt(heartY, heartY)[1]], fronds, stem, ball, boots, skirt, leafArea };
-  return { size, skeleton, clumps: cl, palm, leafArea, ...(sp.buttress ? { buttress: sp.buttress } : {}) };
+  return { size, skeleton, clumps: cl, palm, leafArea, ...(sp.buttress ? { buttress: sp.buttress } : {}), ...(singleStem ? { singleStem: true } : {}) };
 }

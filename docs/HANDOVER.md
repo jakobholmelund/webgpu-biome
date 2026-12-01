@@ -23,8 +23,8 @@ You are taking over as the orchestrator for the WebGPU landscape libraries: five
 
 | Package | Version | What it is |
 | --- | --- | --- |
-| `webgpu-grass` | 0.1.3 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`; 0.1.3 keeps leaning/wind-swept fine leaves and flowers out of spherical things across tall stands. |
-| `webgpu-trees` | 0.2.0 | Trees, palms and shrubs, with 55 species. 0.2.0 adds southern magnolia, American sweetgum and Leyland cypress. |
+| `webgpu-grass` | 0.1.4 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`; 0.1.3 keeps leaning/wind-swept fine leaves and flowers out of spherical things; 0.1.4 calibrates `standTop` / rough stand height (`STAND_TOP = 1`) and 3D `keepSeen` sight-window trimming. |
+| `webgpu-trees` | 0.2.1 | Trees, palms and shrubs, with 55 species. 0.2.0 adds southern magnolia, American sweetgum and Leyland cypress; 0.2.1 adds `ownRoots`, host-supplied capsule `roots` / `setRoots` (`TreeRoot`, `packRoots`), and the Raile `stump` foot envelope. |
 | `webgpu-rocks` | 0.3.1 | Rocks: lithologies, boulders, crags, scatter, footprint and halo grids. |
 | `webgpu-flora` | 0.4.0 | Undergrowth: ferns, heather, forbs, fungi, deadwood, epiphytes. |
 | `webgpu-biome` | 0.1.1 | The host: terrain, soil, climate, recipes (`createBiome()`), sandbox edits and water. It depends on the four libraries. |
@@ -75,8 +75,8 @@ A golf game (worldgolf) installs `webgpu-grass` and `webgpu-trees` from npm.
 
 Open with the game:
 - **The ground carry-over.** The game uses grass 0.1.2's carried layers. Its c08 numbers are in the baseline: a reloaded hole now starts on the settled picture. On a change of hole, two frames are still off for something on the game's side.
-- **Two notes from play,** not yet requests (Jakob hasn't decided). Both are in the package READMEs' gaps:
-  - A golf ball can sit inside a tree's surface roots. Trees has no option to leave the roots out or cap their reach, and a root can cross a cart path.
+- **Two notes from play:**
+  - `webgpu-trees` `0.2.1` adds `ownRoots`, `roots`/`setRoots` (`TreeRoot`, `ROOT_STRIDE = 18`, `packRoots`), and the Raile `stump` trunk-foot envelope so the game's collider and drawn roots/stump agree within `< 5 mm`.
   - Only grass's fine leaves keep out of a ball. The tufts beyond them stand through it. This is from reading the code and hasn't been matched to a picture.
 - **Its trees pin.** It must raise `webgpu-trees` from `^0.1.0` to `^0.2.0` to get the three new species. It has put that to Jakob.
 

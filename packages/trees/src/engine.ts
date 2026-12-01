@@ -19,7 +19,7 @@
 // frame to the next.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, acos, atan, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, instanceIndex, length, localId, log2, max, min, mix, mod, mrt, normalize, positionGeometry, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, instanceIndex, length, localId, log2, max, min, mix, mod, mrt, normalize, positionGeometry, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
 import { makeDabAtlas } from "./dabs.ts";
 
 /** The painted look's brush marks' texels (dabs.ts makes them as a texture). */
@@ -47,7 +47,8 @@ import { PALM_CELL, type Pruning } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
 import { type Stand, standingOf } from "./stand.ts";
 import { type GrownTree, type TreeSize } from "./tree.ts";
-import { DEFAULT_VARIANT_OPTIONS, type Plan, type TreeInstance, type VariantOptions, packTrees, planVariants } from "./variants.ts";
+import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, packTrees, planVariants } from "./variants.ts";
+import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, unpackRootSegments } from "./roots.ts";
 import { IMPOSTOR_COLLAR, IMPOSTOR_GUTTER, type ImpostorOptions, impostorBounds, impostorLayout } from "./impostor.ts";
 import { HIZ_BASE_H, HIZ_BASE_W, HIZ_MAX_UINT, type OcclusionMode, OCCLUSION_MODES, hizLayout } from "./hiz.ts";
 import { VIS_DEPTH_MAX, VIS_ID_BITS, VIS_ID_MAX, VIS_MICRO_MAX, VIS_PATCH_SIZE, VIS_TILE_SIZE } from "./visibility.ts";
@@ -75,7 +76,7 @@ const KEEP_THIN = [0.25, 0.6] as const;
 /** The least of the sky a stand leaves anywhere (engine.ts `standOn`). */
 const STAND_SKY = 0.22;
 /** Rows (vec4) a tree has in the shaders' list of trees. */
-const TREE_ROWS = 5;
+const TREE_ROWS = 6;
 /** Rows (vec4) a species has in the shaders' list of species. */
 const SPECIES_ROWS = 10;
 /** A near tree's big cards: how far they turn to the eye at least (as `faceEye`), and from how many of their half widths off they start to give way to the small sprays over them, gone by the second. */
@@ -312,6 +313,23 @@ export interface TreesOptions {
   leans?: Float32Array;
   /** Optional per-tree linear leaf tint multiplier `[r, g, b]` (`3 * N` floats). */
   tints?: Float32Array;
+  /**
+   * Library-generated procedural surface roots (default `true`, matching 0.2.0):
+   * - `false`: omitted from near wood geometry for the whole forest.
+   * - `Uint8Array | readonly boolean[]` of length `N`: per-tree switch (`0`/`false` hides procedural roots).
+   * Any tree referenced in `roots` also suppresses its procedural roots automatically.
+   */
+  ownRoots?: boolean | Uint8Array | readonly boolean[];
+  /** Host-given surface roots (object list, or `ROOT_STRIDE` packed `Float32Array`). */
+  roots?: readonly TreeRoot[] | Float32Array;
+  /**
+   * Raile (1982, eq. 2) stump flare parameter `B` below 1.3716 m:
+   *   r(h) = trunkRadius * (1 + B * (1.3716 - h) / (h + 0.3048))
+   * - omitted: 0.2.0 flare and buttress ridges.
+   * - `number` (e.g. `0.128`): applied to every trunked tree (shrubs / `trunkRadius` `NaN` get no stump).
+   * - `Float32Array` of length `N`: per-tree `B` (`NaN` keeps 0.2.0's foot on that tree).
+   */
+  stump?: number | Float32Array;
   /** Resolution options for GPU-baked hemi-octahedral distant impostors (`grid`, `cell`). */
   impostors?: ImpostorOptions;
 }
@@ -365,6 +383,8 @@ export interface Trees {
   setDepthTexture(depthTexture: THREE.Texture | null): void;
   /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades. */
   setShadowPass(active: boolean): void;
+  /** Replace or clear host-supplied surface roots without regrowing tree variants. */
+  setRoots(roots: readonly TreeRoot[] | Float32Array | null): void;
   dispose(): void;
 }
 
@@ -445,19 +465,58 @@ export function leafDayOf(environment: Pick<TreeEnvironment, "day" | "leafDay">)
 export function createTrees(options: TreesOptions): Trees {
   let species = options.species;
   const packed = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
+  const N = Math.floor(packed.length / TREE_STRIDE);
   const stands = options.stands ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.stand));
   const prunings = options.prunings ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.pruning));
+
+  const stumpB = new Float32Array(N);
+  const hasStump = new Uint8Array(N);
+  const baseOwnRoots = new Uint8Array(N).fill(1);
+  const globalOwnRoots = options.ownRoots !== false;
+  const speciesOfTree = (i: number) => Math.min(species.length - 1, Math.max(0, Math.round(packed[i * TREE_STRIDE + 3])));
+  for (let i = 0; i < N; i++) {
+    const sp = species[speciesOfTree(i)];
+    let b = NaN;
+    if (typeof options.stump === "number") b = options.stump;
+    else if (options.stump instanceof Float32Array && i < options.stump.length) b = options.stump[i];
+    if (!(options.trees instanceof Float32Array) && options.trees[i]?.stump !== undefined) b = options.trees[i].stump!;
+    const rawTrunk = packed[i * TREE_STRIDE + 7];
+    const hasTrunkCollider =
+      options.trees instanceof Float32Array
+        ? Number.isFinite(rawTrunk) && rawTrunk > 0
+        : options.trees[i]?.trunkRadius === undefined || (Number.isFinite(options.trees[i]!.trunkRadius) && options.trees[i]!.trunkRadius! > 0);
+    if (sp && sp.architecture !== "shrub" && hasTrunkCollider && Number.isFinite(b) && b >= 0) {
+      hasStump[i] = 1;
+      stumpB[i] = b;
+    }
+
+    let ownR = globalOwnRoots;
+    if (options.ownRoots && typeof options.ownRoots !== "boolean" && i < options.ownRoots.length) ownR = Boolean(options.ownRoots[i]);
+    if (!(options.trees instanceof Float32Array) && options.trees[i]?.ownRoots !== undefined) ownR = Boolean(options.trees[i].ownRoots);
+    baseOwnRoots[i] = ownR ? 1 : 0;
+  }
+
+  let unpackedRoots = unpackRootSegments(options.roots, N);
+
   const plan = planVariants(
     packed,
     species,
     { ...DEFAULT_VARIANT_OPTIONS, ...options.variants, leans: options.leans, tints: options.tints },
     stands,
     prunings,
+    hasStump,
   );
   const grow = options.grow ?? growTree;
   // (A palm kept otherwise than its species is grown as its species with that word.)
-  const grown = plan.variants.map((v) => grow(v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species], v.size, v.seed, v.standing === "open" ? undefined : v.stand));
-  const N = plan.placements.length;
+  const grown = plan.variants.map((v) =>
+    (grow as typeof growTree)(
+      v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
+      v.size,
+      v.seed,
+      v.standing === "open" ? undefined : v.stand,
+      v.singleStem ? { singleStem: true } : undefined,
+    ),
+  );
   const V = plan.variants.length;
   const world = options.world ?? {};
 
@@ -511,11 +570,10 @@ export function createTrees(options: TreesOptions): Trees {
 
   // ---- What the shaders read: the trees, the variants, the species. ----
 
-  // Five rows a tree: where (x, y, z) and which way (yaw); its size; its tint and a number of its own; its
+  // Six rows a tree: where (x, y, z) and which way (yaw); its size; its tint and a number of its own; its
   // lean (x, z), whether mirrored, and its variant; its stand (stand.ts): how enclosed, which way open by how
   // much (on the ground), and its walls' top and how far off they stand (decimetres, packed in one number:
-  // top * 1024 + off). A tree that stands in the open has none: whatever little its neighbours hide of its
-  // sky (a park's next tree, 30 m off) fades out, and it is lit as it always was.
+  // top * 1024 + off); and its root/stump controls [stumpB, ownRootsFlag, hasStumpFlag, 0].
   const treeData = new Float32Array(Math.max(1, N) * TREE_ROWS * 4);
   plan.placements.forEach((p, i) => {
     const st = p.stand;
@@ -524,7 +582,36 @@ export function createTrees(options: TreesOptions): Trees {
     const by = p.standing !== "open" || standingOf(st) !== "open" ? 1 : Math.min(1, Math.max(0, (most - 0.3) / 0.2));
     const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
     const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
-    treeData.set([p.x, p.y, p.z, p.yaw, p.size.height, p.size.crownBase, p.size.crownRadius, p.size.trunkRadius, p.tint[0], p.tint[1], p.tint[2], p.own, p.leanX, p.leanZ, p.mirror, p.variant, st.enclosure * by, st.lopsided * st.openX * by, st.lopsided * st.openZ * by, top * 1024 + off], i * TREE_ROWS * 4);
+    const ownRootsFlag = baseOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
+    treeData.set(
+      [
+        p.x,
+        p.y,
+        p.z,
+        p.yaw,
+        p.size.height,
+        p.size.crownBase,
+        p.size.crownRadius,
+        p.size.trunkRadius,
+        p.tint[0],
+        p.tint[1],
+        p.tint[2],
+        p.own,
+        p.leanX,
+        p.leanZ,
+        p.mirror,
+        p.variant,
+        st.enclosure * by,
+        st.lopsided * st.openX * by,
+        st.lopsided * st.openZ * by,
+        top * 1024 + off,
+        hasStump[i] ? stumpB[i] : 0,
+        ownRootsFlag,
+        hasStump[i],
+        0,
+      ],
+      i * TREE_ROWS * 4,
+    );
   });
   // Three rows a variant: its size as grown; where its lists start, how long each is, its species, and how many
   // lobes its crown has (a lobed look's); its impostor bounding sphere (centre xyz, radius w).
@@ -536,8 +623,19 @@ export function createTrees(options: TreesOptions): Trees {
   const variantData = new Float32Array(Math.max(1, V) * 12);
   plan.variants.forEach((v, i) => {
     const g = grown[i].size;
+    let grownTrunkR = g.trunkRadius;
+    const palmStem = grown[i].palm?.stem;
+    if (v.singleStem && palmStem && palmStem.y.length > 0) {
+      const hRef = Math.min(RAILE_BH, palmStem.y[palmStem.y.length - 1]);
+      let k = 0;
+      while (k + 1 < palmStem.y.length && palmStem.y[k + 1] < hRef) k++;
+      const y0 = palmStem.y[k];
+      const y1 = palmStem.y[Math.min(k + 1, palmStem.y.length - 1)];
+      const f = y1 > y0 + 1e-5 ? Math.min(1, Math.max(0, (hRef - y0) / (y1 - y0))) : 0;
+      grownTrunkR = palmStem.radius[k] + (palmStem.radius[Math.min(k + 1, palmStem.y.length - 1)] - palmStem.radius[k]) * f;
+    }
     const b = impBounds[i];
-    variantData.set([g.height, g.crownBase, g.crownRadius, g.trunkRadius, starts[i] * LISTS, counts[i], v.species, lobes[i]?.length ?? 0, b.cx, b.cy, b.cz, b.radius], i * 12);
+    variantData.set([g.height, g.crownBase, g.crownRadius, grownTrunkR, starts[i] * LISTS, counts[i], v.species, lobes[i]?.length ?? 0, b.cx, b.cy, b.cz, b.radius], i * 12);
   });
   // Four rows a species: its leaves' colour (linear) and how much it varies; its bark's, and how pale it
   // goes up the trunk; the colour of light through its leaves, and its stiffness; how fast its crown
@@ -700,7 +798,7 @@ export function createTrees(options: TreesOptions): Trees {
     return lobed ? withLobes(p, lobes) : p;
   });
   const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
-  const woodSets: Pieces[] = TIER_SHAPES.map((s) => woodPieces(grown, s));
+  const woodSets: Pieces[] = TIER_SHAPES.map((s) => woodPieces(grown, s, globalOwnRoots));
   const makeArgs = (sets: Pieces[], lists = TIERS) => {
     const a = new Uint32Array(Math.max(1, lists * V) * 5);
     sets.forEach((set, t) =>
@@ -1079,6 +1177,7 @@ export function createTrees(options: TreesOptions): Trees {
     const r2 = treesR.element(id.mul(TREE_ROWS).add(2));
     const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
     const r4 = treesR.element(id.mul(TREE_ROWS).add(4));
+    const r5 = treesR.element(id.mul(TREE_ROWS).add(5));
     const v = uint(r3.w);
     const vrow0 = variantsR.element(v.mul(3));
     const vrow1 = variantsR.element(v.mul(3).add(1));
@@ -1087,7 +1186,7 @@ export function createTrees(options: TreesOptions): Trees {
     // (Its yaw's cosine and sine, once: every turn into and out of the tree's frame uses them.)
     const yawC = cos(r0.w);
     const yawS = sin(r0.w);
-    return { id, vrow0, vrow1, r0, r1, r2, r3, r4, srow, yawC, yawS, tier: t };
+    return { id, vrow0, vrow1, r0, r1, r2, r3, r4, r5, srow, yawC, yawS, tier: t };
   };
   const treeOf = (t: number, v: Float, list = t) => {
     const vrow1 = variantsR.element(uint(v).mul(3).add(1));
@@ -1119,11 +1218,22 @@ export function createTrees(options: TreesOptions): Trees {
     const b = max(T.r1.y, float(0.05));
     const quad = select(y.lessThanEqual(0), y, y.sub(y.mul(y).mul((1 - LEAN_CROWN_SLOPE) * 0.5).div(b)));
     const lin = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
-    return select(y.lessThan(b), quad, lin);
+    const regular = select(y.lessThan(b), quad, lin);
+    const yHold = max(float(RAILE_BH), T.r1.y);
+    const ySub = max(y.sub(yHold), float(0));
+    const bSub = max(T.r1.x.sub(yHold).mul(0.5), float(0.25));
+    const stumpQuad = ySub.mul(ySub).mul(LEAN_CROWN_SLOPE * 0.5).div(bSub);
+    const stumpLin = ySub.sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
+    const stumpBend = select(y.lessThanEqual(yHold), float(0), select(ySub.lessThan(bSub), stumpQuad, stumpLin));
+    return select(T.r5.z.greaterThan(0.5), stumpBend, regular);
   };
   const leanCrownNode = (T: TreeRows, y: Float): Float => {
     const b = max(T.r1.y, float(0.05));
-    return b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
+    const reg = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
+    const yHold = max(float(RAILE_BH), T.r1.y);
+    const bSub = max(T.r1.x.sub(yHold).mul(0.5), float(0.25));
+    const stump = max(y.sub(yHold), float(0)).sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
+    return select(T.r5.z.greaterThan(0.5), stump, reg);
   };
 
   /** Into the world: leant with basal J-curve sweep, turned and stood at the tree's foot. */
@@ -1164,7 +1274,11 @@ export function createTrees(options: TreesOptions): Trees {
     const palm = min(T.srow(7).w, float(1));
     const youngFlex = mix(float(0.68), float(1), smoothstep(float(3.5), float(11.0), h));
     const stiffTrunk = stiff.mul(mix(youngFlex, float(1), palm));
-    const up = clamp(p.y.div(h), 0, 1);
+    const up = select(
+      T.r5.z.greaterThan(0.5),
+      clamp(p.y.sub(float(RAILE_BH)).div(max(h.sub(float(RAILE_BH)), float(0.1))), 0, 1),
+      clamp(p.y.div(h), 0, 1),
+    );
     const beat = float(2.6).div(sqrt(max(h, float(1)))).mul(uTime).add(T.r2.w.mul(6.283)).sub(up.mul(palm).mul(0.9));
     const lean = push.mul(gust).add(sin(beat).mul(push.mul(0.25).add(0.02))).mul(h).mul(0.03).mul(float(1).add(palm.mul(1.6)));
     const trunk = vec3(dirTree.x, 0, dirTree.z).mul(lean.mul(up.mul(up)));
@@ -2254,6 +2368,163 @@ export function createTrees(options: TreesOptions): Trees {
     return n.depth(layer) as unknown as Vec4;
   };
 
+  /** Shared fragment shader for realistic scanned bark (`trees-wood-0` and `trees-roots`). */
+  const shadeScannedWood = (
+    vE: Vec3,
+    vR: Vec3,
+    vU: Vec3,
+    vD: Vec3,
+    vGeo: Vec4,
+    vLight: Vec4,
+    vWoodAt: Vec3,
+    vInfo: Vec4,
+    vMossRaw: Vec4,
+    vPlace: Vec3,
+    vAirAdd: Vec3 | null,
+    vAirMul: Vec3 | null,
+    vShares: Vec2 | null,
+  ) =>
+    Fn(() => {
+      if (vShares) handOver(vShares);
+      // The photograph wrapped round the wood, at its size in metres: seen from two sides square to the wood,
+      // each side's picture laid as the bark runs (up the wood), the two blended by which way the surface
+      // faces (and by their relief, the proud parts showing through), so there is no seam round the stem.
+      const e = normalize(vE);
+      const d = normalize(vD);
+      const u = normalize(vU.sub(d.mul(dot(vU, d))));
+      const w = cross(d, u);
+      const er = normalize(vR);
+      const cu = dot(er, u);
+      const cw = dot(er, w);
+      const sa = select(cu.lessThan(0), float(-1), float(1));
+      const sb = select(cw.lessThan(0), float(-1), float(1));
+      const r = vGeo.x;
+      const alongW = vGeo.y;
+      const round = atan(cw, cu);
+      const roundT = atan(vPlace.y, vPlace.x);
+      const upT = vPlace.z;
+      const streaks = sin(roundT.mul(23).add(sin(upT.mul(2.1).add(roundT.mul(5))).mul(2.2))).mul(0.12).add(sin(roundT.mul(41).sub(upT.mul(1.3))).mul(0.06));
+      const tongue = sin(upT.mul(5.3).add(roundT.mul(3))).mul(0.18).add(sin(upT.mul(13.1).sub(roundT.mul(7))).mul(0.12)).add(sin(upT.mul(2.3).add(roundT.mul(11))).mul(0.1)).add(streaks).add(0.5);
+      const spIdx = floor(vInfo.x.add(0.001));
+      const treeSeed = vInfo.x.sub(spIdx).mul(2);
+      const sp = uint(spIdx).mul(SPECIES_ROWS);
+      const S4f = speciesR.element(sp.add(4));
+      const upper = smoothstep(S4f.z, S4f.w, vGeo.z);
+      const up = step(tongue, upper);
+      const S5 = speciesR.element(sp.add(5));
+      const S6 = speciesR.element(sp.add(6));
+      const layer = mix(mix(S4f.x, S4f.y, up), mix(float(ballLayer), float(bootsLayer), vInfo.w), vInfo.z);
+      const L0 = layersR.element(uint(layer).mul(2));
+      const L1 = layersR.element(uint(layer).mul(2).add(1));
+      const tile = vec2(L0.w, L1.x).mul(mix(mix(S5.y, S5.z, up), float(1), vInfo.z));
+      const baseA = vec2(r.mul(cw).mul(sa), alongW.negate()).div(tile);
+      const baseB = vec2(r.mul(cu).mul(sb).negate(), alongW.negate()).div(tile);
+      const li = int(layer);
+      const halfY = baseA.y.mul(0.5);
+      const band0 = floor(halfY).mul(2);
+      const band1 = floor(halfY.add(0.5)).mul(2).sub(1);
+      const hashOf = (k: Float): Float => sin(k.mul(127.1).add(treeSeed.mul(311.7))).mul(43758.5453).fract();
+      const stripOn = uStochasticBark;
+      const off0 = vec2(hashOf(band0).mul(0.75).mul(stripOn), float(0));
+      const off1 = vec2(hashOf(band1).mul(0.75).mul(stripOn), float(0));
+      const uvA0 = baseA.add(off0);
+      const uvA1 = baseA.add(off1);
+      const uvB0 = baseB.add(off0);
+      const uvB1 = baseB.add(off1);
+      const colA0 = barkTex(barkAlbedo, uvA0, li);
+      const colA1 = barkTex(barkAlbedo, uvA1, li);
+      const colB0 = barkTex(barkAlbedo, uvB0, li);
+      const colB1 = barkTex(barkAlbedo, uvB1, li);
+      const nA0 = barkTex(barkNormal, uvA0, li);
+      const nA1 = barkTex(barkNormal, uvA1, li);
+      const nB0 = barkTex(barkNormal, uvB0, li);
+      const nB1 = barkTex(barkNormal, uvB1, li);
+      const tBlend = abs(halfY.fract().mul(2).sub(1));
+      const seamBlend = smoothstep(float(0.28), float(0.72), tBlend.add(nA0.b.sub(0.5).mul(0.22))).mul(stripOn);
+      const colA = mix(colA0, colA1, seamBlend);
+      const colB = mix(colB0, colB1, seamBlend);
+      const nA = mix(nA0, nA1, seamBlend);
+      const nB = mix(nB0, nB1, seamBlend);
+      const wA = pow(abs(cu), float(4)).mul(nA.b.add(0.3));
+      const wB = pow(abs(cw), float(4)).mul(nB.b.add(0.3));
+      const kA = wA.div(max(wA.add(wB), float(1e-4)));
+      const kB = float(1).sub(kA);
+      const albedo = pow(max(colA.rgb.mul(kA).add(colB.rgb.mul(kB)), vec3(0)), vec3(2.2));
+      const bark = speciesR.element(sp.add(1)).xyz;
+      const paled = mix(bark, vec3(0.42, 0.4, 0.35), vLight.w.mul(0.7));
+      const upCode = S5.w.sub(1);
+      const upR = floor(upCode.div(65536));
+      const upG = floor(upCode.sub(upR.mul(65536)).div(256));
+      const upB = upCode.sub(upR.mul(65536)).sub(upG.mul(256));
+      const upperCol = select(S5.w.greaterThan(0.5), pow(vec3(upR, upG, upB).div(255), vec3(2.2)), paled);
+      const footCol = mix(S6.xyz, mix(S6.xyz, paled, 0.45), upper);
+      const target = mix(mix(select(S6.w.greaterThan(0.5), footCol, paled), upperCol, up), mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), vInfo.w), vInfo.z);
+      const tinted = mix(albedo.mul(target).div(max(L0.xyz, vec3(0.005))), target, float(1).sub(uBarkOn)).mul(vInfo.y);
+      const relief = (nt: Vec4, across: Vec3): Vec3 => {
+        const x = nt.r.mul(2).sub(1);
+        const y = nt.g.mul(2).sub(1);
+        const z = sqrt(max(float(1).sub(x.mul(x)).sub(y.mul(y)), float(0.02)));
+        return across.mul(x).add(d.mul(y)).add(e.mul(z));
+      };
+      const n = normalize(mix(e, relief(nA, w.mul(sa)).mul(kA).add(relief(nB, u.mul(sb).negate()).mul(kB)), uStyle3.z.mul(uBarkOn)));
+      const height = mix(float(0.6), nA.b.mul(kA).add(nB.b.mul(kB)), uBarkOn);
+      const groundBounce = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(e.y.negate(), float(0), float(1)).mul(0.12))).mul(vLight.z);
+      const skyLight = uShadeTint.mul(vLight.x).mul(mix(float(0.68), float(1), height)).add(groundBounce);
+      const woodShadow = world.woodSun ? world.woodSun(vWoodAt, e) : float(1);
+      const effWoodSun = mix(float(0.22), float(1), woodShadow);
+      const sunOf = (nn: Vec3): Vec3 => uSunTint.mul(vLight.z).mul(smoothstep(float(-0.2), uStyle3.y, dot(nn, uSun)).mul(vLight.y).mul(effWoodSun));
+      const wetMul = float(1).sub(uWeather.x.mul(0.3));
+      let lit = tinted.mul(wetMul).mul(skyLight.add(sunOf(n)));
+      const twigCol = vec3(0.055, 0.047, 0.038).mul(vInfo.y).mul(wetMul).mul(uShadeTint.mul(vLight.x).add(sunOf(e)));
+      lit = mix(lit, twigCol, vGeo.w.mul(0.85));
+      const patch = sin(round.mul(7).add(alongW.mul(4.3))).mul(sin(round.mul(4).sub(alongW.mul(6.1)))).mul(0.22).add(sin(alongW.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(alongW.mul(27.1)))).mul(0.16)).add(0.5);
+      const mossHere = smoothstep(float(1).sub(vMossRaw.w), float(1.18).sub(vMossRaw.w), patch.mul(0.55).add(float(1).sub(height).mul(0.45)));
+      lit = mix(lit, vMossRaw.xyz.mul(patch.mul(0.5).add(0.75)).mul(skyLight.add(sunOf(e))), mossHere);
+      const lichenPatch = sin(round.mul(11).add(alongW.mul(7.3))).mul(cos(round.mul(5).sub(alongW.mul(9.1)))).mul(0.28).add(sin(alongW.mul(29).add(round.mul(37)).add(treeSeed.mul(17))).mul(0.22)).add(0.5);
+      const aboveZone = smoothstep(float(0.35), float(1.35), vPlace.z);
+      const notTwig = float(1).sub(vGeo.w);
+      const notPalmSpecial = float(1).sub(vInfo.z);
+      const roughBark = speciesR.element(sp.add(3)).w;
+      const onRidge = smoothstep(float(0.35), float(0.8), height);
+      const lichenStrength = clamp(uLichen.mul(roughBark).mul(aboveZone).mul(notTwig).mul(notPalmSpecial).mul(float(0.45).add(onRidge.mul(0.55))), 0, 0.85);
+      const lichenHere = smoothstep(float(1.02).sub(lichenStrength.mul(0.72)), float(1.16).sub(lichenStrength.mul(0.72)), lichenPatch).mul(float(1).sub(mossHere));
+      const xanthoria = step(float(0.76), sin(alongW.mul(13.7).sub(round.mul(8.3))).mul(0.5).add(0.5));
+      const lichenAlbedo = mix(vec3(0.28, 0.32, 0.25), vec3(0.38, 0.28, 0.08), xanthoria);
+      const lichenLit = lichenAlbedo.mul(skyLight.add(sunOf(e)));
+      lit = mix(lit, lichenLit, lichenHere.mul(0.78));
+      const snowHere = smoothstep(float(0.35), float(0.82), e.y).mul(uWeather.y).mul(float(0.78).add(onRidge.mul(0.22))).mul(float(1).sub(vGeo.w.mul(0.35)));
+      lit = mix(lit, vec3(0.88, 0.91, 0.96).mul(skyLight.add(sunOf(e))), clamp(snowHere, 0, 0.9));
+      const seen = vAirAdd && vAirMul ? lit.mul(vAirMul).add(vAirAdd) : lit;
+      return vec4(seen, 1);
+    })();
+
+  /** Shared fragment shader for procedural/furrowed bark (`trees-wood-*` and non-scanned `trees-roots`). */
+  const shadeBasicWood = (vCol: Vec3, vMoss: Vec4, vLichen: Vec4, vBark: Vec3, vPalm: Vec4, vShares: Vec2 | null) =>
+    Fn(() => {
+      if (vShares) handOver(vShares);
+      const round = atan(vBark.y, vBark.x);
+      const ridge = sin(round.mul(9).add(sin(vBark.z.mul(1.7).add(round.mul(2))).mul(1.4)));
+      const lattice = sin(round.mul(11).add(vBark.z.mul(9))).mul(sin(round.mul(11).sub(vBark.z.mul(9))));
+      const stubs = sin(round.mul(16).add(vBark.z.mul(15))).mul(sin(round.mul(16).sub(vBark.z.mul(15))));
+      const rings = sin(vBark.z.mul(48).add(sin(round.mul(3)).mul(0.6)));
+      const latticeK = mix(lattice, stubs, vPalm.y);
+      const palmPattern = select(vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5)), float(0.86).add(smoothstep(float(-0.6), float(0.9), rings).mul(0.16)), float(0.7).add(smoothstep(float(-0.2), float(0.5), latticeK).mul(0.38)));
+      const ringsPx = fwidth(vBark.z.mul(select(vPalm.x.greaterThan(1.5), float(48 / 6.283), float(15 / 6.283))));
+      const ringed = vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5));
+      const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
+      const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(0.42)), uStyle3.z));
+      const patch = sin(round.mul(7).add(vBark.z.mul(4.3))).mul(sin(round.mul(4).sub(vBark.z.mul(6.1)))).mul(0.22).add(sin(vBark.z.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(vBark.z.mul(27.1)))).mul(0.16)).add(0.5);
+      const inFurrow = float(1).sub(smoothstep(float(-0.4), float(0.7), ridge));
+      const where = patch.mul(0.6).add(inFurrow.mul(0.4));
+      const realMix = smoothstep(float(1).sub(vMoss.w), float(1.18).sub(vMoss.w), where);
+      const cover = mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, uStyle3.z);
+      const moss = vMoss.xyz.mul(mix(float(1), patch.mul(0.5).add(0.75), uStyle3.z));
+      const woodAndMoss = mix(vCol.mul(furrows), moss, cover);
+      const lichenPatch = sin(round.mul(11).add(vBark.z.mul(7.3))).mul(cos(round.mul(5).sub(vBark.z.mul(9.1)))).mul(0.28).add(sin(vBark.z.mul(29).add(round.mul(37))).mul(0.22)).add(0.5);
+      const lichenHere = smoothstep(float(1.02).sub(vLichen.w.mul(0.7)), float(1.16).sub(vLichen.w.mul(0.7)), lichenPatch).mul(smoothstep(float(0.0), float(0.75), ridge)).mul(float(1).sub(cover));
+      return vec4(mix(woodAndMoss, vLichen.xyz, lichenHere.mul(0.75)), 1);
+    })();
+
   /** The wood of tier `t`, drawn for the trees on list `list` (the near tier's: a depth of its bands, `WOOD_DEPTHS`). */
   const woodMaterial = (t: number, list = t) => {
     const m = new THREE.MeshBasicNodeMaterial({ fog: sceneFog });
@@ -2267,33 +2538,80 @@ export function createTrees(options: TreesOptions): Trees {
     const centre = fit.point(positionGeometry);
     const limb = fit.point(aLimb.xyz);
     const onLimb = select(aLimb.y.lessThan(-0.5), float(0), float(1));
-    const moved = centre.add(windAt(T, centre, limb, onLimb));
+    const movedRaw = centre.add(windAt(T, centre, limb, onLimb));
+    const ribbon = t === 0 ? float(1).sub(step(float(0.25), dot(aNormal, aNormal))) : float(0);
+    const isProcRoot = t === 0 ? step(aLimb.y, float(-1.5)) : float(0);
+    const hideProcRoot = t === 0 ? isProcRoot.mul(float(1).sub(T.r5.y)) : float(0);
+    const isMainStem = float(1).sub(step(float(0.5), aWood.y)).mul(float(1).sub(isProcRoot));
+    const stumpMain = t <= 1 ? T.r5.z.mul(isMainStem) : float(0);
+    const yHold = max(float(RAILE_BH), T.r1.y);
+    const radFitted = fit.radial(aRadial.xyz);
+    const radHorizLen = length(vec2(radFitted.x, radFitted.z));
+    const radLen = max(length(radFitted), float(1e-4));
+    const stumpCapOk = t <= 1
+      ? smoothstep(float(0.05), float(0.25), radHorizLen)
+          .mul(float(1).sub(smoothstep(float(0.35), float(0.55), abs(radFitted.y).div(radLen))))
+          .mul(float(1).sub(ribbon))
+      : float(0);
+    const stumpPin = stumpMain.mul(float(1).sub(smoothstep(yHold, yHold.add(0.4), centre.y))).mul(stumpCapOk);
+    const moved = mix(movedRaw, vec3(0, movedRaw.y, 0), stumpPin);
     const atCentre = toWorld(T, moved);
     // (A near twig is a ribbon (geometry.ts `ribbonRing`, no normal): turned to the eye, square to the wood as
     // fitted, its two sides out along that. Lit as a round twig is: facing the eye in its middle, and half
     // way out to its sides at its edges.)
-    const ribbon = t === 0 ? float(1).sub(step(float(0.25), dot(aNormal, aNormal))) : float(0);
     const eyeT = normalize(dirToTree(T, cameraPosition.sub(atCentre)));
     const axisT = fit.point(positionGeometry.add(attribute<"vec3">("aAxis", "vec3").mul(0.05))).sub(centre);
     const across = cross(axisT, eyeT);
     const side = across.div(max(length(across), float(1e-6)));
-    const radial = t === 0 ? mix(fit.radial(aRadial.xyz), side.mul(aRadial.x), ribbon) : fit.radial(aRadial.xyz);
-    const radialDir = t === 0 ? mix(normalize(fit.radial(aRadial.xyz)), normalize(side.mul(sign(aRadial.x)).add(eyeT.mul(0.01))), ribbon) : normalize(fit.radial(aRadial.xyz));
-    const facing = t === 0 ? mix(fit.radial(aNormal), normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : fit.radial(aNormal);
-    // (A twig thinner than half a pixel in the picture is shrunk away (`KEEP_THIN`). The trunk and limbs never are.)
+    const radialBase = t === 0 ? mix(radFitted, side.mul(aRadial.x), ribbon) : radFitted;
+    const radialDirBase = t === 0 ? mix(normalize(radFitted), normalize(side.mul(sign(aRadial.x)).add(eyeT.mul(0.01))), ribbon) : normalize(radFitted);
+    const facingBase = t === 0 ? mix(fit.radial(aNormal), normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : fit.radial(aNormal);
+
+    // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots.)
+    const special = step(float(1.5), aWood.w);
+    const boots = step(float(2.5), aWood.w);
+
+    // Raile (1982) trunk-foot envelope when `stump` is set on this tree (`T.r5.z > 0.5`).
     const r0 = aRadial.w.mul(fit.wood);
-    const pxAcross = r0.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
+    const radStump = normalize(vec3(radFitted.x, float(0), radFitted.z).add(vec3(1e-6, 0, 0)));
+    const angleStump = atan(radStump.z, radStump.x);
+    const hRaw = centre.y;
+    const hc = clamp(hRaw, float(0), float(RAILE_BH));
+    const rEnv = T.r1.w.mul(float(1).add(T.r5.x.mul(float(RAILE_BH).sub(hc)).div(hc.add(float(RAILE_FOOT)))));
+    const stumpPhase = T.r2.w.mul(Math.PI * 2);
+    const stumpWave = float(0.5).add(sin(angleStump.mul(5).add(stumpPhase)).mul(0.35)).add(sin(angleStump.mul(7).sub(stumpPhase.mul(1.7))).mul(0.15));
+    const fadeB = clamp(T.r5.x.div(0.05), float(0), float(1));
+    const uH = float(1).sub(hc.div(float(RAILE_BH)));
+    const stumpFade = select(hRaw.lessThan(float(RAILE_BH)), uH.mul(uH).mul(fadeB), float(0));
+    const fluteInset = min(rEnv.mul(0.25), float(STUMP_FLUTE_MIN_INSET).add(stumpWave.mul(STUMP_FLUTE_SPAN_INSET)).mul(stumpFade));
+    const rFluted = max(rEnv.sub(fluteInset), float(0.002));
+    const drDh = select(
+      hRaw.greaterThan(float(0)).and(hRaw.lessThan(float(RAILE_BH))),
+      T.r1.w.negate().mul(float(RAILE_BH + RAILE_FOOT).mul(T.r5.x)).div(hc.add(float(RAILE_FOOT)).pow(float(2))),
+      float(0),
+    );
+    const rAboveBh = select(special.greaterThan(0.5), max(T.r1.w, r0), T.r1.w);
+    const rTarget = select(hRaw.lessThanEqual(float(RAILE_BH)), rFluted, rAboveBh);
+    const stumpRegion = stumpMain.mul(float(1).sub(smoothstep(yHold, yHold.add(max(float(0.4), T.r1.x.sub(yHold).mul(0.25))), hRaw))).mul(stumpCapOk);
+    const rEff = mix(r0, rTarget, stumpRegion);
+    const radial = mix(radialBase, radStump, stumpRegion);
+    const radialDir = mix(radialDirBase, radStump, stumpRegion);
+    const facing = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
+
+    // (A twig thinner than half a pixel in the picture is shrunk away (`KEEP_THIN`). The trunk and limbs never are.)
+    const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
-    const inCushion = scanned ? T.srow(8).x.mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), r0))) : float(0);
-    const keepThin = smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion));
-    const surface = moved.add(radial.mul(r0.mul(keepThin)));
+    const inCushion = scanned ? T.srow(8).x.mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
+    const keepThin = select(stumpRegion.greaterThan(0.5), float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
+    const surface = moved.add(radial.mul(rEff.mul(keepThin)));
     const atRaw = toWorld(T, surface);
     const groundY = t === 0 && world.ground ? world.ground(vec2(atRaw.x, atRaw.z)) : T.r0.y;
     const groundDelta = clamp(groundY.sub(T.r0.y), float(-3.5), float(3.5));
     const flareTop = max(T.r1.y.mul(0.55), float(1.35));
-    const drape = t === 0 && world.ground ? float(1).sub(smoothstep(float(0.22), flareTop, max(surface.y, float(0)))) : float(0);
-    const at = t === 0 && world.ground ? vec3(atRaw.x, atRaw.y.add(groundDelta.mul(drape)), atRaw.z) : atRaw;
+    const drape = t === 0 && world.ground ? float(1).sub(smoothstep(float(0.22), flareTop, max(surface.y, float(0)))).mul(float(1).sub(stumpMain)) : float(0);
+    const atDrape = t === 0 && world.ground ? vec3(atRaw.x, atRaw.y.add(groundDelta.mul(drape)), atRaw.z) : atRaw;
+    const at = select(hideProcRoot.greaterThan(0.5), vec3(T.r0.x, T.r0.y.sub(1), T.r0.z), atDrape);
     const aboveGround = max(at.y.sub(groundY), float(0));
     const nWorld = dirToWorld(T, facing);
     const C = crownAt(T, at, nWorld, dot(positionGeometry, vec3(0.731, 1.37, 0.513)).fract());
@@ -2302,11 +2620,8 @@ export function createTrees(options: TreesOptions): Trees {
     const pale = bark.w.mul(smoothstep(float(0.05), float(0.5), surface.y.div(T.r1.x)));
     // (Twigs are a twig's dark grey-brown whatever the trunk is: a birch is white only on its trunk and big
     // limbs, and white sticks out of its crown read as bones.)
-    const thick = aRadial.w.mul(fit.wood);
+    const thick = rEff;
     const twig = float(1).sub(smoothstep(float(0.03), float(0.11), thick));
-    // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots.)
-    const special = step(float(1.5), aWood.w);
-    const boots = step(float(2.5), aWood.w);
     // (Fresh trimmed bases #b8a27a, old boots #8a6f52: MORPHOLOGY.md.)
     const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
     // (Realistic, its foot's own colour and, up the stem, its upper bark's, where it has them, as its photographs
@@ -2343,7 +2658,9 @@ export function createTrees(options: TreesOptions): Trees {
     const facesUp = smoothstep(float(0.3), float(0.85), nWorld.y);
     const away = smoothstep(float(0.2), float(-0.6), dot(normalize(vec2(nWorld.x, nWorld.z).add(vec2(1e-4, 0))), normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)))));
     const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
-    const groove = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
+    const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
+    const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
+    const groove = mix(grooveOld, grooveStump, stumpRegion);
     const collarMoss = float(1).sub(smoothstep(float(0.05), float(0.35), aboveGround)).mul(0.22).mul(float(1).sub(ribbon));
     const mossAmount = clamp(facesUp.mul(mix(float(0.45), float(1), away)).add(low.mul(mix(float(0.3), float(1), away)).mul(0.75)).add(groove.mul(0.8)).add(collarMoss), 0, 1)
       .mul(smoothstep(float(0.025), float(0.07), thick))
@@ -2359,211 +2676,35 @@ export function createTrees(options: TreesOptions): Trees {
       const aAxis = attribute<"vec3">("aAxis", "vec3");
       // (Directions out of the tree's frame, fitted as its normals are.)
       const toW = (v: Vec3): Vec3 => dirToWorld(T, normalize(fit.radial(v)));
-      // (Where it is up the tree, as a share of its height: where one bark gives way to the next.)
-      // (Its height as a share, handed on as it is and eased pixel by pixel: eased once a vertex, a forked stem's or a
-      // clump's tubes, whose first ring is where the stems part, had the whole of the upper bark from there up, the
-      // lower ending in a line round the top of the root plate.)
       const upper = surface.y.div(max(T.r1.x, float(0.01)));
       const vE = varying(nWorld, "vWoodE");
-      // (Which way round the wood the point is, for laying the bark: out from the centre line, not the way the
-      // surface faces, which turns aside on a buttress's flank and up on a flare, and drew the bark across them.)
       const vR = varying(dirToWorld(T, radialDir), "vWoodR");
       const vU = varying(toW(aFrame), "vWoodU");
       const vD = varying(toW(aAxis), "vWoodD");
-      // (The radius its bark is laid round: over a stem's root flare the stem's own above it, a share of the
-      // flare's (geometry.ts `flareBark`; a palm's surface code is no share), so the furrows run on down the
-      // flare, spreading, and do not cross in chevrons where the bark's two sides meet.)
-      const barkShare = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
-      const vGeo = varying(vec4(r0.mul(keepThin).mul(barkShare), aWood.x.mul(fit.trunkUp), upper, twig), "vWoodGeo");
-      // (Its light: the sky's with floor, darker at its foot; the sun's share past the crown; its foot's dark; how pale.)
+      const barkShareRaw = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
+      const barkShare = mix(barkShareRaw, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion);
+      const vGeo = varying(vec4(rEff.mul(keepThin).mul(barkShare), aWood.x.mul(fit.trunkUp), upper, twig), "vWoodGeo");
       const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, pale), "vWoodLight");
       const vWoodAt = varying(at, "vWoodWorldAt");
       const vInfo = varying(
         vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T).mul(float(0.9).add(aWood.z.mul(0.2))), special, boots),
         "vWoodInfo",
       );
-      // (The air between it and the eye, as a scale and an offset: only if the host has any.)
       const airAdd = world.air ? intoAir(vec3(0), at) : null;
       const vAirAdd = airAdd ? varying(airAdd, "vWoodAirAdd") : null;
       const vAirMul = airAdd ? varying(intoAir(vec3(1), at).sub(airAdd), "vWoodAirMul") : null;
       const vMossRaw = varying(vec4(mossAlbedo, mossAmount), "vWoodMoss");
-      // (Where it is in the tree's own frame, still (out from the stem's foot, and up), for where one bark gives way to
-      // the next: the same pattern on a trunk and on the stems it parts into, with no line where they meet.)
-      const still = centre.add(radial.mul(r0.mul(keepThin)));
+      const still = moved.add(radial.mul(rEff.mul(keepThin)));
       const vPlace = varying(vec3(still.x, still.z, still.y), "vWoodPlace");
-      m.colorNode = Fn(() => {
-        handOver(vShares);
-        // The photograph wrapped round the wood, at its size in metres: seen from two sides square to the wood,
-        // each side's picture laid as the bark runs (up the wood), the two blended by which way the surface
-        // faces (and by their relief, the proud parts showing through), so there is no seam round the stem.
-        const e = normalize(vE);
-        const d = normalize(vD);
-        const u = normalize(vU.sub(d.mul(dot(vU, d))));
-        const w = cross(d, u);
-        const er = normalize(vR);
-        const cu = dot(er, u);
-        const cw = dot(er, w);
-        const sa = select(cu.lessThan(0), float(-1), float(1));
-        const sb = select(cw.lessThan(0), float(-1), float(1));
-        const r = vGeo.x;
-        const alongW = vGeo.y;
-        const round = atan(cw, cu);
-        // (Where the upper bark takes over, in tongues up and down the furrows, not in a line round the stem.)
-        // (Its edge ragged at two sizes, and drawn out up and down in streaks, as bark gives way along its furrows.)
-        // (Laid round the tree's own axis and up its height, not round each tube and along it: a forked stem's or a
-        // clump's stems each took up the pattern afresh where they part, the lower bark ending in a line round the top
-        // of the root plate.)
-        const roundT = atan(vPlace.y, vPlace.x);
-        const upT = vPlace.z;
-        const streaks = sin(roundT.mul(23).add(sin(upT.mul(2.1).add(roundT.mul(5))).mul(2.2))).mul(0.12).add(sin(roundT.mul(41).sub(upT.mul(1.3))).mul(0.06));
-        const tongue = sin(upT.mul(5.3).add(roundT.mul(3))).mul(0.18).add(sin(upT.mul(13.1).sub(roundT.mul(7))).mul(0.12)).add(sin(upT.mul(2.3).add(roundT.mul(11))).mul(0.1)).add(streaks).add(0.5);
-        const spIdx = floor(vInfo.x.add(0.001));
-        const treeSeed = vInfo.x.sub(spIdx).mul(2);
-        const sp = uint(spIdx).mul(SPECIES_ROWS);
-        const S4f = speciesR.element(sp.add(4));
-        const upper = smoothstep(S4f.z, S4f.w, vGeo.z);
-        const up = step(tongue, upper);
-        const S5 = speciesR.element(sp.add(5));
-        const S6 = speciesR.element(sp.add(6));
-        const layer = mix(mix(S4f.x, S4f.y, up), mix(float(ballLayer), float(bootsLayer), vInfo.w), vInfo.z);
-        const L0 = layersR.element(uint(layer).mul(2));
-        const L1 = layersR.element(uint(layer).mul(2).add(1));
-        const tile = vec2(L0.w, L1.x).mul(mix(mix(S5.y, S5.z, up), float(1), vInfo.z));
-        const baseA = vec2(r.mul(cw).mul(sa), alongW.negate()).div(tile);
-        const baseB = vec2(r.mul(cu).mul(sb).negate(), alongW.negate()).div(tile);
-        const li = int(layer);
-        // Stochastic vertical bark tiling: blend two staggered 2-tile-period bands seeded by constant per-tree `treeSeed`
-        // so neither `floor()` edge ever lands where its weight is non-zero and lateral collars never blur to the 1x1 mip.
-        const halfY = baseA.y.mul(0.5);
-        const band0 = floor(halfY).mul(2);
-        const band1 = floor(halfY.add(0.5)).mul(2).sub(1);
-        const hashOf = (k: Float): Float => sin(k.mul(127.1).add(treeSeed.mul(311.7))).mul(43758.5453).fract();
-        const stripOn = uStochasticBark;
-        const off0 = vec2(hashOf(band0).mul(0.75).mul(stripOn), float(0));
-        const off1 = vec2(hashOf(band1).mul(0.75).mul(stripOn), float(0));
-        const uvA0 = baseA.add(off0);
-        const uvA1 = baseA.add(off1);
-        const uvB0 = baseB.add(off0);
-        const uvB1 = baseB.add(off1);
-        const colA0 = barkTex(barkAlbedo, uvA0, li);
-        const colA1 = barkTex(barkAlbedo, uvA1, li);
-        const colB0 = barkTex(barkAlbedo, uvB0, li);
-        const colB1 = barkTex(barkAlbedo, uvB1, li);
-        const nA0 = barkTex(barkNormal, uvA0, li);
-        const nA1 = barkTex(barkNormal, uvA1, li);
-        const nB0 = barkTex(barkNormal, uvB0, li);
-        const nB1 = barkTex(barkNormal, uvB1, li);
-        const tBlend = abs(halfY.fract().mul(2).sub(1));
-        const seamBlend = smoothstep(float(0.28), float(0.72), tBlend.add(nA0.b.sub(0.5).mul(0.22))).mul(stripOn);
-        const colA = mix(colA0, colA1, seamBlend);
-        const colB = mix(colB0, colB1, seamBlend);
-        const nA = mix(nA0, nA1, seamBlend);
-        const nB = mix(nB0, nB1, seamBlend);
-        const wA = pow(abs(cu), float(4)).mul(nA.b.add(0.3));
-        const wB = pow(abs(cw), float(4)).mul(nB.b.add(0.3));
-        const kA = wA.div(max(wA.add(wB), float(1e-4)));
-        const kB = float(1).sub(kA);
-        // (Its colour, light as it adds (the picture is sRGB), scaled from the set's own mean to the species'
-        // bark (paler up the trunk where the species' is), or to its foot's where it has one of its own, or up
-        // the stem to the upper bark's where that has one (a Scots pine's copper: its sRGB bytes in one number,
-        // plus one).)
-        const albedo = pow(max(colA.rgb.mul(kA).add(colB.rgb.mul(kB)), vec3(0)), vec3(2.2));
-        const bark = speciesR.element(sp.add(1)).xyz;
-        const paled = mix(bark, vec3(0.42, 0.4, 0.35), vLight.w.mul(0.7));
-        const upCode = S5.w.sub(1);
-        const upR = floor(upCode.div(65536));
-        const upG = floor(upCode.sub(upR.mul(65536)).div(256));
-        const upB = upCode.sub(upR.mul(65536)).sub(upG.mul(256));
-        const upperCol = select(S5.w.greaterThan(0.5), pow(vec3(upR, upG, upB).div(255), vec3(2.2)), paled);
-        // (A foot's own colour lightens up the stem as it gives way: a birch's black, deepest at the ground.)
-        const footCol = mix(S6.xyz, mix(S6.xyz, paled, 0.45), upper);
-        const target = mix(mix(select(S6.w.greaterThan(0.5), footCol, paled), upperCol, up), mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), vInfo.w), vInfo.z);
-        const tinted = mix(albedo.mul(target).div(max(L0.xyz, vec3(0.005))), target, float(1).sub(uBarkOn)).mul(vInfo.y);
-        // (Its relief: each side's normal from its picture, round the wood (across the picture) and along it
-        // (up the picture), as far as the style's `bark` takes it.)
-        const relief = (nt: Vec4, across: Vec3): Vec3 => {
-          const x = nt.r.mul(2).sub(1);
-          const y = nt.g.mul(2).sub(1);
-          const z = sqrt(max(float(1).sub(x.mul(x)).sub(y.mul(y)), float(0.02)));
-          return across.mul(x).add(d.mul(y)).add(e.mul(z));
-        };
-        const n = normalize(mix(e, relief(nA, w.mul(sa)).mul(kA).add(relief(nB, u.mul(sb).negate()).mul(kB)), uStyle3.z.mul(uBarkOn)));
-        const height = mix(float(0.6), nA.b.mul(kA).add(nB.b.mul(kB)), uBarkOn);
-        // (The sky's light less deep in its furrows plus warm ground-bounce fill; the sun's on the side of each ridge that faces it.)
-        const groundBounce = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(e.y.negate(), float(0), float(1)).mul(0.12))).mul(vLight.z);
-        const skyLight = uShadeTint.mul(vLight.x).mul(mix(float(0.68), float(1), height)).add(groundBounce);
-        const woodShadow = world.woodSun ? world.woodSun(vWoodAt, e) : float(1);
-        const effWoodSun = mix(float(0.22), float(1), woodShadow);
-        const sunOf = (nn: Vec3): Vec3 => uSunTint.mul(vLight.z).mul(smoothstep(float(-0.2), uStyle3.y, dot(nn, uSun)).mul(vLight.y).mul(effWoodSun));
-        const wetMul = float(1).sub(uWeather.x.mul(0.3));
-        let lit = tinted.mul(wetMul).mul(skyLight.add(sunOf(n)));
-        // (A twig is a twig's dark grey-brown, lit as its round.)
-        const twigCol = vec3(0.055, 0.047, 0.038).mul(vInfo.y).mul(wetMul).mul(uShadeTint.mul(vLight.x).add(sunOf(e)));
-        lit = mix(lit, twigCol, vGeo.w.mul(0.85));
-        // (Moss in its furrows first, and in patches, lit as the bark's sky and sun.)
-        const patch = sin(round.mul(7).add(alongW.mul(4.3))).mul(sin(round.mul(4).sub(alongW.mul(6.1)))).mul(0.22).add(sin(alongW.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(alongW.mul(27.1)))).mul(0.16)).add(0.5);
-        const mossHere = smoothstep(float(1).sub(vMossRaw.w), float(1.18).sub(vMossRaw.w), patch.mul(0.55).add(float(1).sub(height).mul(0.45)));
-        lit = mix(lit, vMossRaw.xyz.mul(patch.mul(0.5).add(0.75)).mul(skyLight.add(sunOf(e))), mossHere);
-        // Crustose & foliose bark lichens on rough trunks and scaffold limbs above the root-collar splash zone.
-        const lichenPatch = sin(round.mul(11).add(alongW.mul(7.3))).mul(cos(round.mul(5).sub(alongW.mul(9.1)))).mul(0.28).add(sin(alongW.mul(29).add(round.mul(37)).add(treeSeed.mul(17))).mul(0.22)).add(0.5);
-        const aboveZone = smoothstep(float(0.35), float(1.35), vPlace.z);
-        const notTwig = float(1).sub(vGeo.w);
-        const notPalmSpecial = float(1).sub(vInfo.z);
-        const roughBark = speciesR.element(sp.add(3)).w;
-        const onRidge = smoothstep(float(0.35), float(0.8), height);
-        const lichenStrength = clamp(uLichen.mul(roughBark).mul(aboveZone).mul(notTwig).mul(notPalmSpecial).mul(float(0.45).add(onRidge.mul(0.55))), 0, 0.85);
-        const lichenHere = smoothstep(float(1.02).sub(lichenStrength.mul(0.72)), float(1.16).sub(lichenStrength.mul(0.72)), lichenPatch).mul(float(1).sub(mossHere));
-        const xanthoria = step(float(0.76), sin(alongW.mul(13.7).sub(round.mul(8.3))).mul(0.5).add(0.5));
-        const lichenAlbedo = mix(vec3(0.28, 0.32, 0.25), vec3(0.38, 0.28, 0.08), xanthoria);
-        const lichenLit = lichenAlbedo.mul(skyLight.add(sunOf(e)));
-        lit = mix(lit, lichenLit, lichenHere.mul(0.78));
-        // Winter snow pillows resting on upward-facing boughs, forks, and root flares.
-        const snowHere = smoothstep(float(0.35), float(0.82), e.y).mul(uWeather.y).mul(float(0.78).add(onRidge.mul(0.22))).mul(float(1).sub(vGeo.w.mul(0.35)));
-        lit = mix(lit, vec3(0.88, 0.91, 0.96).mul(skyLight.add(sunOf(e))), clamp(snowHere, 0, 0.9));
-        const seen = vAirAdd && vAirMul ? lit.mul(vAirMul).add(vAirAdd) : lit;
-        return vec4(seen, 1);
-      })();
+      m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, vShares);
     } else {
       const vCol = varying(intoAir(col, at), "vWoodCol");
       const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vWoodMoss");
       const lichenAmt = clamp(uLichen.mul(T.srow(3).w).mul(smoothstep(float(0.35), float(1.35), aboveGround)).mul(float(1).sub(twig)).mul(float(1).sub(special)), 0, 0.85);
       const vLichen = varying(vec4(intoAir(vec3(0.28, 0.32, 0.25).mul(light), at), lichenAmt), "vWoodLichen");
-      // (Its furrows: ridges running up the wood, some nine round a trunk, wandering a little as they go; round
-      // by the way its surface faces, so where a limb leaves its parent, lit as its parent, they run on from its.)
-      const vBark = varying(vec3(aNormal.x, aNormal.z, aWood.x), "vWoodBark");
-      // (A palm's stem: how it is patterned (lattice or rings), and its trunk's girth for the pattern's size.)
+      const vBark = varying(vec3(facing.x, facing.z, aWood.x), "vWoodBark");
       const vPalm = varying(vec4(T.srow(7).w, special, boots, T.r1.w.mul(fit.trunkUp.add(1)).mul(0.5)), "vWoodPalm");
-      m.colorNode = Fn(() => {
-        handOver(vShares);
-        const round = atan(vBark.y, vBark.x);
-        const ridge = sin(round.mul(9).add(sin(vBark.z.mul(1.7).add(round.mul(2))).mul(1.4)));
-        // (A palm's stem drawn with the record of its leaves even where bark is painted flat: a Canary palm's
-        // diamond lattice of leaf bases, a fan palm's rings of scars a hand apart, a pineapple's stubs.)
-        const lattice = sin(round.mul(11).add(vBark.z.mul(9))).mul(sin(round.mul(11).sub(vBark.z.mul(9))));
-        const stubs = sin(round.mul(16).add(vBark.z.mul(15))).mul(sin(round.mul(16).sub(vBark.z.mul(15))));
-        const rings = sin(vBark.z.mul(48).add(sin(round.mul(3)).mul(0.6)));
-        const latticeK = mix(lattice, stubs, vPalm.y);
-        const palmPattern = select(vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5)), float(0.86).add(smoothstep(float(-0.6), float(0.9), rings).mul(0.16)), float(0.7).add(smoothstep(float(-0.2), float(0.5), latticeK).mul(0.38)));
-        // (Faded where its period nears a pixel, so it never shimmers far off.)
-        // (A fan palm's rings, close to, would read as fine stripes on a painted stem: they come in only once
-        // they are a few pixels apart.)
-        const ringsPx = fwidth(vBark.z.mul(select(vPalm.x.greaterThan(1.5), float(48 / 6.283), float(15 / 6.283))));
-        const ringed = vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5));
-        const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
-        const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(0.42)), uStyle3.z));
-        // (The moss: flat and soft where the bark is painted; where it is furrowed, in the furrows first and
-        // in patches, a cheap wobble of the furrows' own coordinates.)
-        const patch = sin(round.mul(7).add(vBark.z.mul(4.3))).mul(sin(round.mul(4).sub(vBark.z.mul(6.1)))).mul(0.22).add(sin(vBark.z.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(vBark.z.mul(27.1)))).mul(0.16)).add(0.5);
-        const inFurrow = float(1).sub(smoothstep(float(-0.4), float(0.7), ridge));
-        const where = patch.mul(0.6).add(inFurrow.mul(0.4));
-        const real = smoothstep(float(1).sub(vMoss.w), float(1.18).sub(vMoss.w), where);
-        const cover = mix(smoothstep(float(0.4), float(0.5), vMoss.w), real, uStyle3.z);
-        const moss = vMoss.xyz.mul(mix(float(1), patch.mul(0.5).add(0.75), uStyle3.z));
-        const woodAndMoss = mix(vCol.mul(furrows), moss, cover);
-        const lichenPatch = sin(round.mul(11).add(vBark.z.mul(7.3))).mul(cos(round.mul(5).sub(vBark.z.mul(9.1)))).mul(0.28).add(sin(vBark.z.mul(29).add(round.mul(37))).mul(0.22)).add(0.5);
-        const lichenHere = smoothstep(float(1.02).sub(vLichen.w.mul(0.7)), float(1.16).sub(vLichen.w.mul(0.7)), lichenPatch).mul(smoothstep(float(0.0), float(0.75), ridge)).mul(float(1).sub(cover));
-        return vec4(mix(woodAndMoss, vLichen.xyz, lichenHere.mul(0.75)), 1);
-      })();
+      m.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, vShares);
     }
     m.name = `trees-wood-${t}`;
     return m;
@@ -2652,6 +2793,178 @@ export function createTrees(options: TreesOptions): Trees {
       if (shared) geometries.push(shared);
     }
   }
+
+  // ---- Host-supplied surface roots (flat instanced tapered capsules). ----
+
+  const rootTemplate = buildRootTemplateGeometry();
+  const rootIndexCount = rootTemplate.index!.count;
+  let activeRootSegs = unpackedRoots.segCount;
+  const uRootSegCount = uniform(uint(activeRootSegs));
+  const rootCountAttr = new THREE.StorageBufferAttribute(new Uint32Array(1), 1);
+  const rootCountStore = storage(rootCountAttr, "uint", 1).toAtomic();
+  const rootArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([rootIndexCount, 0, 0, 0, 0]), 5);
+  const rootArgsStore = storage(rootArgs, "uint", 5);
+  const rootFinish = Fn(() => {
+    If(instanceIndex.equal(uint(0)), () => {
+      const c = atomicLoad(rootCountStore.element(uint(0)));
+      rootArgsStore.element(uint(1)).assign(c);
+      atomicStore(rootCountStore.element(uint(0)), uint(0));
+    });
+  })().compute(1);
+
+  interface RootPipelineState {
+    capacity: number;
+    segAttr: THREE.StorageBufferAttribute;
+    visAttr: THREE.StorageBufferAttribute;
+    cull: typeof rootFinish;
+    geom: THREE.BufferGeometry;
+    mat: THREE.MeshBasicNodeMaterial;
+    mesh: THREE.Mesh;
+  }
+
+  const buildRootPipeline = (capacity: number, initialData?: Float32Array): RootPipelineState => {
+    const cap = Math.max(1, capacity);
+    const segBuf = new Float32Array(cap * ROOT_SEG_FLOATS);
+    if (initialData && initialData.length > 0) segBuf.set(initialData.subarray(0, segBuf.length));
+    const segAttr = new THREE.StorageBufferAttribute(segBuf, 4);
+    const rootSegR = storage(segAttr, "vec4", cap * 4).toReadOnly();
+    const visAttr = new THREE.StorageBufferAttribute(new Uint32Array(cap), 1);
+    const rootVisW = storage(visAttr, "uint", cap);
+    const rootVisR = storage(visAttr, "uint", cap).toReadOnly();
+
+    const cullPass = Fn(() => {
+      const idx = instanceIndex;
+      If(idx.lessThan(uRootSegCount), () => {
+        const s0 = rootSegR.element(idx.mul(uint(4)));
+        const s1 = rootSegR.element(idx.mul(uint(4)).add(uint(1)));
+        const mid = s0.xyz.add(s1.xyz).mul(0.5);
+        const halfSpan = length(s1.xyz.sub(s0.xyz)).mul(0.5);
+        const maxR = max(s0.w, s1.w);
+        const rad = halfSpan.add(maxR).add(ROOT_SEG_SKIRT_MIN).add(maxR.mul(ROOT_SEG_SKIRT_RADII));
+        const seen = float(1).toVar();
+        for (let p = 0; p < 6; p++) {
+          const plane = uPlanes.element(p) as unknown as Vec4;
+          If(dot(plane.xyz, mid).add(plane.w).lessThan(rad.negate()), () => {
+            seen.assign(0);
+          });
+        }
+        const dist = length(mid.sub(uCam));
+        const pxDiam = maxR.mul(2).mul(uPxPerM).div(max(dist.sub(rad), float(0.1)));
+        If(seen.greaterThan(0.5).and(dist.lessThan(uDetail.w)).and(pxDiam.greaterThanEqual(float(0.45))), () => {
+          const slot = atomicAdd(rootCountStore.element(uint(0)), uint(1));
+          rootVisW.element(slot).assign(idx);
+        });
+      });
+    })().compute(cap);
+
+    const geom = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(rootTemplate.attributes)) geom.setAttribute(name, attr);
+    geom.setIndex(rootTemplate.index);
+    geom.setIndirect(rootArgs);
+    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+
+    const mat = new THREE.MeshBasicNodeMaterial({ fog: sceneFog });
+    const aGrid = attribute<"vec4">("aRootGrid", "vec4");
+    const segIdx = rootVisR.element(instanceIndex);
+    const s0 = rootSegR.element(segIdx.mul(uint(4)));
+    const s1 = rootSegR.element(segIdx.mul(uint(4)).add(uint(1)));
+    const s2 = rootSegR.element(segIdx.mul(uint(4)).add(uint(2)));
+    const s3 = rootSegR.element(segIdx.mul(uint(4)).add(uint(3)));
+    const T = treeById(0, uint(s2.x.add(0.5)));
+
+    const dRaw = s1.xyz.sub(s0.xyz);
+    const segLen = length(dRaw);
+    const uRaw = s3.xyz;
+    const dFallbackRaw = vec3(float(1).sub(uRaw.x.mul(uRaw.x)), uRaw.x.mul(uRaw.y).negate(), uRaw.x.mul(uRaw.z).negate());
+    const dFallbackLen = length(dFallbackRaw);
+    const dFallback = select(dFallbackLen.greaterThan(1e-4), dFallbackRaw.div(max(dFallbackLen, float(1e-6))), vec3(0, 0, 1));
+    const dAxis = select(segLen.greaterThan(1e-5), dRaw.div(max(segLen, float(1e-6))), dFallback);
+    const uOrtho = uRaw.sub(dAxis.mul(dot(uRaw, dAxis)));
+    const uAxis = uOrtho.div(max(length(uOrtho), float(1e-6)));
+    const wAxis = cross(uAxis, dAxis);
+
+    const sinAlpha = select(segLen.greaterThan(1e-5), clamp(s0.w.sub(s1.w).div(max(segLen, float(1e-6))), float(-0.999), float(0.999)), float(0));
+    const alpha = asin(sinAlpha);
+
+    const isBack = aGrid.x.lessThan(0.5);
+    const isBarrel = aGrid.x.greaterThanEqual(0.5).and(aGrid.x.lessThan(1.5));
+    const phiBack = float(-Math.PI * 0.5).add(aGrid.y.mul(alpha.add(Math.PI * 0.5)));
+    const phiFront = alpha.add(aGrid.y.mul(float(Math.PI * 0.5).sub(alpha)));
+    const phi = select(isBack, phiBack, select(isBarrel, alpha, phiFront));
+    const cSpine = select(isBack, s0.xyz, select(isBarrel, mix(s0.xyz, s1.xyz, aGrid.y), s1.xyz));
+    const rad = select(isBack, s0.w, select(isBarrel, mix(s0.w, s1.w, aGrid.y), s1.w));
+    const along = select(isBack, s2.y, select(isBarrel, mix(s2.y, s2.z, aGrid.y), s2.z));
+
+    const rDir = wAxis.mul(cos(aGrid.z)).add(uAxis.mul(sin(aGrid.z)));
+    const nWorld = normalize(dAxis.mul(sin(phi)).add(rDir.mul(cos(phi))));
+    const pSurf = cSpine.add(nWorld.mul(rad));
+    const drop = float(ROOT_SEG_SKIRT_MIN).add(rad.mul(ROOT_SEG_SKIRT_RADII));
+    const pSkirt = vec3(cSpine.x.add(pSurf.x.sub(cSpine.x).mul(0.65)), pSurf.y.sub(drop), cSpine.z.add(pSurf.z.sub(cSpine.z).mul(0.65)));
+    const at = select(aGrid.w.greaterThan(0.5), pSkirt, pSurf);
+
+    const aboveGround = max(at.y.sub(cSpine.y), float(0));
+    const C = crownAt(T, at, nWorld, s2.w);
+    const bark = T.srow(1);
+    let barkCol: Vec3 = bark.xyz;
+    if (real) {
+      const S6w = T.srow(6);
+      barkCol = select(S6w.w.greaterThan(0.5), S6w.xyz, barkCol);
+    }
+    const albedo = barkCol.mul(barkTone(T));
+    const collar = mix(float(0.86), float(1), smoothstep(float(0), float(0.22), aboveGround));
+    const foot = mix(float(0.78), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar);
+    const woodSky = max(C.sky, float(0.45));
+    const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
+    const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
+    const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(0.85);
+    const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
+
+    const facesUp = smoothstep(float(0.3), float(0.85), nWorld.y);
+    const away = smoothstep(float(0.2), float(-0.6), dot(normalize(vec2(nWorld.x, nWorld.z).add(vec2(1e-4, 0))), normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)))));
+    const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
+    const collarMoss = float(1).sub(smoothstep(float(0.05), float(0.35), aboveGround)).mul(0.22);
+    const mossAmount = clamp(facesUp.mul(mix(float(0.45), float(1), away)).add(low.mul(mix(float(0.3), float(1), away)).mul(0.75)).add(collarMoss), 0, 1)
+      .mul(smoothstep(float(0.015), float(0.05), rad))
+      .mul(uThrough.w.mul(T.srow(3).w).mul(1.6));
+    const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
+
+    mat.positionNode = at;
+    if (scanned) {
+      const localAt = dirToTree(T, at.sub(T.r0.xyz));
+      const vE = varying(nWorld, "vRootE");
+      const vR = varying(rDir, "vRootR");
+      const vU = varying(uAxis, "vRootU");
+      const vD = varying(dAxis, "vRootD");
+      const vGeo = varying(vec4(max(rad, float(0.035)), along, float(0), float(0)), "vRootGeo");
+      const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, float(0)), "vRootLight");
+      const vWoodAt = varying(at, "vRootWorldAt");
+      const vInfo = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T), float(0), float(0)), "vRootInfo");
+      const airAdd = world.air ? intoAir(vec3(0), at) : null;
+      const vAirAdd = airAdd ? varying(airAdd, "vRootAirAdd") : null;
+      const vAirMul = airAdd ? varying(intoAir(vec3(1), at).sub(airAdd), "vRootAirMul") : null;
+      const vMossRaw = varying(vec4(mossAlbedo, mossAmount), "vRootMoss");
+      const vPlace = varying(vec3(localAt.x, localAt.z, float(0)), "vRootPlace");
+      mat.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, null);
+    } else {
+      const vCol = varying(intoAir(col, at), "vRootCol");
+      const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vRootMoss");
+      const vLichen = varying(vec4(vec3(0), float(0)), "vRootLichen");
+      const vBark = varying(vec3(dot(nWorld, wAxis), dot(nWorld, uAxis), along), "vRootBark");
+      const vPalm = varying(vec4(float(0), float(0), float(0), rad), "vRootPalm");
+      mat.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, null);
+    }
+    mat.name = "trees-roots";
+
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.frustumCulled = false;
+    mesh.name = "trees-roots";
+    mesh.visible = activeRootSegs > 0;
+    group.add(mesh);
+
+    return { capacity: cap, segAttr, visAttr, cull: cullPass, geom, mat, mesh };
+  };
+
+  let rootState = buildRootPipeline(Math.max(1, unpackedRoots.segCount), unpackedRoots.data);
 
   // ---- Distant Octahedral Impostors & Software Visibility Splatting. ----
 
@@ -3985,9 +4298,12 @@ export function createTrees(options: TreesOptions): Trees {
         visState.mesh.visible = false;
       }
 
+      const rootsOn = activeRootSegs > 0 && show.wood && (show.near || show.mid);
+      rootState.mesh.visible = rootsOn;
+
       if (N > 0 && V > 0) {
         const splatOn = !shadowPassActive && show.far && show.leaves && effMode === "splat" && !!visState;
-        const key = `${occMode}:${splatOn ? 1 : 0}`;
+        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}`;
         let passes = passCache.get(key);
         if (!passes) {
           passes = [];
@@ -3997,6 +4313,7 @@ export function createTrees(options: TreesOptions): Trees {
             passes.push(hizDepthSeed, ...hizDownsamplePasses);
           }
           passes.push(cull, finish);
+          if (rootsOn) passes.push(rootState.cull, rootFinish);
           if (splatOn && visState) {
             passes.push(visState.clear, visState.prepare, visState.splatPatches, visState.splatMicro, visState.finish);
           }
@@ -4018,6 +4335,40 @@ export function createTrees(options: TreesOptions): Trees {
       speciesAttr.needsUpdate = true;
       impDirty = true;
     },
+    setRoots(nextRoots) {
+      unpackedRoots = unpackRootSegments(nextRoots, N);
+      let flagsChanged = false;
+      for (let i = 0; i < N; i++) {
+        const idx = (i * TREE_ROWS + 5) * 4 + 1;
+        const nextFlag = baseOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
+        if (treeData[idx] !== nextFlag) {
+          treeData[idx] = nextFlag;
+          flagsChanged = true;
+        }
+      }
+      if (flagsChanged) treeAttr.needsUpdate = true;
+
+      activeRootSegs = unpackedRoots.segCount;
+      uRootSegCount.value = activeRootSegs;
+      if (activeRootSegs === 0) {
+        rootArgs.array[1] = 0;
+        rootArgs.needsUpdate = true;
+        rootState.mesh.visible = false;
+      } else if (activeRootSegs > rootState.capacity) {
+        group.remove(rootState.mesh);
+        rootState.cull.dispose();
+        rootState.segAttr.dispose();
+        rootState.visAttr.dispose();
+        rootState.geom.dispose();
+        rootState.mat.dispose();
+        rootState = buildRootPipeline(Math.max(activeRootSegs, rootState.capacity * 2), unpackedRoots.data);
+        passCache.clear();
+      } else {
+        (rootState.segAttr.array as Float32Array).fill(0, activeRootSegs * ROOT_SEG_FLOATS);
+        (rootState.segAttr.array as Float32Array).set(unpackedRoots.data);
+        rootState.segAttr.needsUpdate = true;
+      }
+    },
     async countDrawn(renderer) {
       const out = [0, 0, 0];
       // (No trees: nothing is culled, and the counts were never on the graphics card to read back.)
@@ -4037,11 +4388,16 @@ export function createTrees(options: TreesOptions): Trees {
       disposed = true;
       cull.dispose();
       finish.dispose();
+      rootFinish.dispose();
+      rootState.cull.dispose();
       hizClear.dispose();
       hizCanopySplat.dispose();
       hizDepthSeed.dispose();
       for (const p of hizDownsamplePasses) p.dispose();
-      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs]) a.dispose();
+      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs, rootCountAttr, rootArgs, rootState.segAttr, rootState.visAttr]) a.dispose();
+      rootTemplate.dispose();
+      rootState.geom.dispose();
+      rootState.mat.dispose();
       palmTex?.dispose();
       lightTex.dispose();
       impAlbedoTex.dispose();

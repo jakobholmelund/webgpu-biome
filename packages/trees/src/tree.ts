@@ -172,4 +172,6 @@ export interface GrownTree {
    * clumps: fewer to a finer clump (geometry.ts `dabPieces`).
    */
   clumpShare?: number;
+  /** Grown with a single upright lower bole below 1.3716 m / crownBase so a host Raile `stump` collider fits it. */
+  singleStem?: boolean;
 }

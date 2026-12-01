@@ -14,6 +14,7 @@
 import { Builder, type Pieces, type TierShape } from "./geometry.ts";
 import { FAN_SPREAD, type Frond, PALM_CELL, STEM_BARK, fanPoint, leafletProfile, skirtOut, skirtWeathered } from "./palm.ts";
 import { FAN_CENTRE_V, FAN_RADIUS_UV, FAN_STALK_V, cellUv } from "./palmAtlas.ts";
+import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { type GrownTree } from "./tree.ts";
 import { hash01 } from "./variants.ts";
 
@@ -293,7 +294,7 @@ function skirt(b: Builder, tree: GrownTree, T: PalmTier, v: number): void {
 export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: number): void {
   const st = tree.palm!.stem;
   if (shape.woodFrom >= 1) return;
-  const sides = shape.sides[0];
+  const sides = tree.singleStem && shape.round ? Math.max(shape.sides[0], STUMP_FOOT_SIDES) : shape.sides[0];
   const n = st.y.length;
   let u = [1, 0, 0];
   let last = -1;

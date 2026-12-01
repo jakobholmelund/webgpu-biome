@@ -10,6 +10,7 @@ export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from 
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
+export { ROOT_STRIDE, type TreeRoot, packRoots } from "./roots.ts";
 export { OPEN_STAND, STAND_SECTORS, type Stand, type Standing, closedness, standLight, standShare, standingOf, standsOf } from "./stand.ts";
 export { PRUNINGS, type PalmLeaf, type Pruning, growPalm } from "./palm.ts";
 export {

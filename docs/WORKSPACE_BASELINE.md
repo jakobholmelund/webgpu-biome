@@ -201,6 +201,7 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-trees@0.2.0` | `fbf2263` | `webgpu-trees@0.2.0` | `55188931d22cb5e5ae6358eb4c4facaa15dfdc38` |
 | `webgpu-biome@0.1.1` | `ad2aa34` | `webgpu-biome@0.1.1` | `96b5831a9ce29e683529dd93c5b352983cc9b441` |
 | `webgpu-grass@0.1.2` | `b564c45` | `webgpu-grass@0.1.2` | `995063040dd7e6f125eec4f56651de209f749829` |
+| `webgpu-grass@0.1.3` | `52d840c` | `webgpu-grass@0.1.3` | `19bfb25162df5727d2ff664e49ed873f808c1ac6` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -398,3 +399,23 @@ Fixed fine field leaves passing through spherical things (`Grass.setThings`) in 
   - **After (`0.1.3`):** `noGrass` `0` (`76,346` front/back px); `doubleSphere` `50,148 / 251,513` (`19.939%`); **0 inside pixels and 0 GPU errors across all 207 tested cases** (9/9 `10 cm` deep rough spots, `semi-rough-3cm`, `rough-6cm`, `deep-rough-10cm`, and 195 exhaustive cases across `near` on/off, stands `0.032–0.20 m`, sphere centres `0.021335–0.12 m`, `keepSeen` `0–1`, winds `3.5–9 m/s`, blooms on/off).
 - **Frame time (`benchGpu` over 40 frames at `2048×1536` on `10 cm` deep rough):** `0.1.2` `7.74 ms` (`0` things, median `9.2`) / `7.88 ms` (`1` thing, median `9.1`); `0.1.3` `6.09 ms` (`0` things, median `6.9`) / `6.81 ms` (`1` thing, median `7.9`).
 - **Unit & WGSL checks:** Added `packages/grass/test/things.test.ts` (8,000 random blades + away/miss invariance) and leaf-layer WGSL build + `textureSampleLevel === 4` assertion in `packages/grass/test/wgsl.test.ts`.
+
+## 2026-12-01 — Selective acceptance targets & `webgpu-grass@0.1.4` rough-lie calibration
+
+- **Selective acceptance runner (`tooling/acceptance.mjs`, `package.json`):** Added `--only` / positional targets (`grass`, `trees`, `rocks`, `flora`, `biome`, `demos`, `biomes`, `cycles`, `demo:<pkg>`, `cycle:<pkg>`, `<recipe>[/floor|/vista]`) and `--changed` auto-detection from git changes, alongside `pnpm acceptance:{grass,trees,rocks,flora,biome,changed}` scripts and partial `--record` merge into existing `docs/acceptance/baseline.json` (preserving unselected targets).
+- **`webgpu-grass@0.1.4` (`packages/grass/src/{engine,field,things,index}.ts`):**
+  - Exported `standTop(species)` and set `STAND_TOP = 1` (`archLiftFor`) so grass stands reach `Species.height` cleanly where seated lies expect cover (`thingMiddleFor(grassTall, radius, showing)`).
+  - Replaced screen-space `keepSeen` height lowering with 3D perspective sight-wedge trimming (`segmentSightWindowCut`) so leaves already under the sight line stay untouched and plants are never cut below the sphere's underside (`y - r`), while matching requested `keepSeen` visible share `s` (0 when hidden in deep rough).
+  - Updated affected grass-containing baseline PNGs (`demo-grass.png`, `mediterraneanKarst-floor.png`, `palmLagoon-floor.png`, `woodlandMeadow-floor.png`) and verified `pnpm acceptance:grass`.
+
+## 2026-12-01 — `webgpu-trees@0.2.1`: host-supplied surface roots and Raile stump foot
+
+- **API (`packages/trees/src/{roots,engine,index,variants,grow,palm,palmGeometry,geometry,tree}.ts`, `packages/biome/src/index.ts`):**
+  - `ownRoots?: boolean | Uint8Array | readonly boolean[]` (`TreeInstance.ownRoots`, default `true`): omits library procedural surface roots (`rootLimb` wood) when `false`, and auto-suppresses procedural roots on any tree referenced in `roots` (restoring if cleared via `setRoots(null)`).
+  - `TreeRoot` / `ROOT_STRIDE = 18` / `packRoots` / `TreesOptions.roots` / `Trees.setRoots`: draws 2–4 world `[x, y, z, radius]` spine points as instanced 3D tapered capsules with spherical joints, rounded `r_last` tip, `-35°..+215°` cross-section (`ROOT_SEG_ANGLE_STEPS = 20`, `ROOT_SEG_CAP_STEPS = 6`), and inward underground skirt using the owning tree's bark, tint, and light without reading `world.ground` or wind (zero compute/draw cost when empty).
+  - `stump?: number | Float32Array` (`TreeInstance.stump`): widens trunked trees below `1.3716 m` inside Raile's (1982, USDA FS NC-224 eq. 2) upright axis-symmetric envelope `r(h) = trunkRadius * (1 + B * (1.3716 - h_c) / (h_c + 0.3048))` with single-stem variants, zero lean/wander below `max(1.3716, crownBase)`, `STUMP_FOOT_SIDES = 40`, and subtle bark fluting tucked strictly `0..5 mm` inside `r(h)` (`0 mm` outside). Shrubs (`architecture === "shrub"`) and `trunkRadius: NaN` trees keep no stump.
+- **Verification:**
+  - `pnpm --filter webgpu-trees typecheck && pnpm --filter webgpu-trees test`: **6,219 / 6,219 passed** (including exact `< 5 mm` triangle distance & `0.021335 m` sphere checks on 2/3/4-point sloped roots, Raile `0 mm` outside / `< 5 mm` inside checks, and `<= 8` storage-buffer WGSL checks across basic and scanned root pipelines).
+  - Live Chrome WebGPU `0.021335 m` sphere contact check (`22°` FOV, `0.45 m`): **0.00%** occluded at contract surface (`root-flank-mid`, `root-joint`, `root-tip`, `stump-foot-0.35m`), and **1.43%–2.18%** clipped when nudged `5 mm` inward.
+  - 1,000-tree course benchmark (Chrome WebGPU `1280×720`, 50 synced frames): default `0.2.0` `1811.5 ms` build (`48` variants), `3.0–3.1 ms/frame`; whole-forest `stump: 0.128, ownRoots: false` `1075.3 ms` build (`33` variants), `3.0–3.1 ms/frame`; `+ 1,000` host roots `3.0–3.3 ms/frame` (`+0.2–0.3 ms`); `+ 3,200` host roots `3.5–4.3 ms/frame` (`+0.5–1.3 ms`).
+  - `pnpm check`, `pnpm consumer:trees`, and `pnpm acceptance:trees` (`one-tree` `120.2 fps`, `diff mean=0`, `?cycle=6` `13 geo, 11 tex`) all passed.

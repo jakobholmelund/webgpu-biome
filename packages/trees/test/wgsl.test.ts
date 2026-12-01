@@ -147,3 +147,104 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
   gs.dispose();
   tex.dispose();
 });
+
+test("host-driven roots, Raile stump, and setRoots shaders obey 8-storage-buffer limit (basic and scanned)", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+
+  for (const [label, look, scans] of [
+    ["stylized", "stylized", false],
+    ["real-basic", "real", false],
+    ["real-scanned", "real", {}],
+  ] as const) {
+    capturedComputes.length = 0;
+    const atm = createAtmosphere();
+    const t = createTrees({
+      trees: ALL_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -20, species: i })),
+      species: ALL_SPECIES,
+      look,
+      scans,
+      ownRoots: false,
+      stump: 0.128,
+      roots: [
+        {
+          tree: 0,
+          points: [
+            [0, 0, -20, 0.16],
+            [0.8, 0.04, -19.5, 0.08],
+            [1.6, 0.0, -19.1, 0.02],
+          ],
+        },
+      ],
+      world: { air: atm.air, sun: () => float(0.85) },
+    });
+    const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+    const scene = new THREE.Scene();
+    scene.add(t.object);
+    t.update(renderer, cam, 1.0);
+    t.setRoots([
+      {
+        tree: 0,
+        points: [
+          [0, 0, -20, 0.16],
+          [0.8, 0.04, -19.5, 0.08],
+          [1.4, 0.02, -19.2, 0.04],
+          [1.9, -0.01, -18.9, 0.012],
+        ],
+      },
+      {
+        tree: 1,
+        points: [
+          [10, 0, -20, 0.14],
+          [11.2, 0.03, -19.4, 0.03],
+        ],
+      },
+    ]);
+    t.update(renderer, cam, 1.1);
+
+    for (const [idx, comp] of [...new Set(capturedComputes)].entries()) {
+      const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+        compute: THREE.Node;
+        computeShader: string;
+        build(): void;
+      };
+      b.compute = comp;
+      b.build();
+      const stor = (b.computeShader.match(/var<storage/g) || []).length;
+      assert.ok(stor <= 8, `${label} compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
+    }
+
+    const rootsMesh = t.object.children.find((c) => c.name === "trees-roots") as THREE.Mesh | undefined;
+    assert.ok(rootsMesh, `${label}: trees-roots mesh must exist`);
+    for (const child of t.object.children) {
+      if (!(child as THREE.Mesh).isMesh) continue;
+      renderer.setRenderTarget(null);
+      const mesh = child as THREE.Mesh;
+      const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        scene: THREE.Scene;
+        camera: THREE.Camera;
+        material: THREE.Material;
+        context: Record<string, unknown>;
+        vertexShader: string;
+        fragmentShader: string;
+        build(): void;
+      };
+      b.scene = scene;
+      b.camera = cam;
+      b.material = mesh.material as THREE.Material;
+      b.context.material = mesh.material;
+      b.build();
+      const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+      const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+      assert.ok(vStor <= 8, `${label} ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
+      assert.ok(fStor <= 8, `${label} ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
+    }
+
+    t.dispose();
+    atm.dispose();
+  }
+});

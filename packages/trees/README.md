@@ -50,6 +50,10 @@ trees.update(renderer, camera, timeSeconds);
   trunk's radius (all optional; left out, they are its species'). A yaw and
   a seed may be given; left out, they come from its place. Many trees go in
   packed, ten numbers a tree (`packTrees`, `TREE_FIELDS`).
+- **Host roots and stump foot** (`ownRoots`, `roots`, `setRoots`, `stump`):
+  - `ownRoots` (`true` by default, or `false`, or per-tree `Uint8Array` / `boolean[]` / `TreeInstance.ownRoots`): hides the library's procedural surface roots so nothing is drawn beyond the trunk's foot. Any tree referenced in `roots` also suppresses procedural roots automatically.
+  - `roots` / `trees.setRoots(roots)` (`TreeRoot[]` or `ROOT_STRIDE = 18` packed `Float32Array` via `packRoots`): draws straight 3D tapered-capsule surface roots along 2–4 world-space `[x, y, z, radius]` points per root, circular around the spine (top at `y + r`) with rounded joints, rounded tip `r_last`, and an underground skirt, within `< 5 mm` of the capsule surface and using the owning tree's bark and stand/canopy light without reading `world.ground`.
+  - `stump` (`number` e.g. `0.128`, or per-tree `Float32Array` / `TreeInstance.stump`): widens trunked trees below breast height (`1.3716 m`) inside Raile's (1982, USDA FS NC-224 eq. 2) upright axis-symmetric envelope `r(h) = trunkRadius * (1 + B * (1.3716 - clamp(h, 0, 1.3716)) / (clamp(h, 0, 1.3716) + 0.3048))` (`0 mm` outside, `0..5 mm` inward fluting), with single-stem variants and lean held at `0` up to `max(1.3716, crownBase)`. Shrubs (`architecture: "shrub"`) and `trunkRadius: NaN` trees keep no stump.
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a
@@ -1539,11 +1543,11 @@ a variant where there was one.
   edge's crowns to the trees behind it, and the undergrowth, which is the
   host's to plant (the lab's wood has some).
 - Phones: WebGPU only.
-- Surface roots take no account of the host. A mature near stem with a flared foot grows three to six
-  roots along its strongest buttress ridges, each reaching the foot's radius times
-  (1.35 + 1.55 × `buttress`) × (0.78 + 0.42 × its lobe's size) (`geometry.ts`; the game measured 1.8 to 2.8). There is no option to leave them out or cap their
-  reach, so a host's collider at the trunk's foot does not cover them (a golf ball passes through), and a
-  root can lie across a path, since roots do not know what the ground is.
+- Procedural surface roots (`ownRoots: true`, the default) take no account of the host: a mature near stem
+  with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
+  lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn
+  them off (`ownRoots: false`) and pass exact tapered-capsule roots (`roots`, `setRoots`) plus the
+  Raile stump-foot envelope (`stump`).
 
 ## Licence
 
