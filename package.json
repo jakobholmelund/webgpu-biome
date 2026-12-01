@@ -30,7 +30,13 @@
     "consumer:ferns-around-an-outcrop": "node tooling/consumer-check.mjs ferns-around-an-outcrop",
     "consumer:woodland-by-hand": "node tooling/consumer-check.mjs woodland-by-hand",
     "consumer:biome": "node tooling/consumer-check.mjs biome",
-    "acceptance": "node tooling/acceptance.mjs --check",
+    "acceptance": "node tooling/acceptance.mjs",
+    "acceptance:grass": "node tooling/acceptance.mjs --only grass",
+    "acceptance:trees": "node tooling/acceptance.mjs --only trees",
+    "acceptance:rocks": "node tooling/acceptance.mjs --only rocks",
+    "acceptance:flora": "node tooling/acceptance.mjs --only flora",
+    "acceptance:biome": "node tooling/acceptance.mjs --only biome",
+    "acceptance:changed": "node tooling/acceptance.mjs --changed",
     "acceptance:record": "node tooling/acceptance.mjs --record"
   }
 }

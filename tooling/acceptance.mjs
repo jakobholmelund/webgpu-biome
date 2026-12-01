@@ -7,9 +7,13 @@
 //   3. Repeated load/dispose ?cycle=N memory checks across all 5 packages (trees, grass, rocks, flora, biome)
 //
 // Usage:
-//   pnpm acceptance                                 # compare against docs/acceptance/baseline.json
-//   pnpm acceptance:record                          # record PNGs, counts, timings, and calibrated tolerances
-//   node tooling/acceptance.mjs --only biomes       # filter by category (demos|biomes|cycles) or item id
+//   pnpm acceptance                                 # compare everything against docs/acceptance/baseline.json
+//   pnpm acceptance:grass                           # only webgpu-grass (grass-patch demo + grass cycle check)
+//   pnpm acceptance grass                           # positional targets work too (grass, trees, rocks, flora, biome)
+//   pnpm acceptance:changed                         # auto-detect touched packages/examples from git diff
+//   pnpm acceptance:record                          # record full baseline + PNGs + tolerances
+//   pnpm acceptance:record grass woodlandMeadow/floor # re-record only selected targets and merge into baseline.json
+//   node tooling/acceptance.mjs --only biomes       # filter by category (demos|biomes|cycles), pkg, recipe, or view
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,24 +27,97 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INVOKED_FROM = process.env.INIT_CWD ?? process.cwd();
 
 const args = process.argv.slice(2);
-const flagValue = (name) => {
-  const i = args.indexOf(name);
-  return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : null;
-};
+if (args.includes("--help") || args.includes("-h")) {
+  process.stdout.write(`Usage: node tooling/acceptance.mjs [options] [targets...]
 
-const RECORD = args.includes("--record");
-const STRICT_TIMING = args.includes("--strict-timing");
-const rawBaselineArg = flagValue(RECORD ? "--record" : "--check") ?? flagValue("--check");
+Options:
+  --check [file.json]     Compare against baseline (default mode)
+  --record [file.json]    Record PNGs/timings and merge into baseline JSON
+  --baseline <path>       Explicit baseline JSON path (default: docs/acceptance/baseline.json)
+  --out <dir>             Diff output directory (default: acceptance-out)
+  --only <t1,t2,...>      Filter targets (may be repeated or passed positionally)
+  --changed               Auto-select targets from uncommitted / unpushed git changes
+  --strict-timing         Fail on >1.5x GPU frame time regressions
+
+Targets:
+  all, demos, biomes, cycles
+  grass, trees, rocks, flora, biome (or webgpu-*)
+  demo:<pkg>, cycle:<pkg>, <demo-id> (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
+  <recipe>, <recipe>/floor, <recipe>/vista
+`);
+  process.exit(0);
+}
+
+let RECORD = false;
+let STRICT_TIMING = false;
+let CHANGED = false;
+let rawBaselineArg = null;
+let rawOutArg = null;
+const onlyTokens = [];
+
+const splitTokens = (s) =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === "--record") {
+    RECORD = true;
+    const next = args[i + 1];
+    if (next && !next.startsWith("-") && next.endsWith(".json")) {
+      rawBaselineArg = next;
+      i++;
+    }
+  } else if (a.startsWith("--record=")) {
+    RECORD = true;
+    rawBaselineArg = a.slice("--record=".length);
+  } else if (a === "--check") {
+    const next = args[i + 1];
+    if (next && !next.startsWith("-") && next.endsWith(".json")) {
+      rawBaselineArg = next;
+      i++;
+    }
+  } else if (a.startsWith("--check=")) {
+    rawBaselineArg = a.slice("--check=".length);
+  } else if (a === "--baseline") {
+    const next = args[i + 1];
+    if (!next || next.startsWith("-")) throw new Error("--baseline requires a file path");
+    rawBaselineArg = next;
+    i++;
+  } else if (a.startsWith("--baseline=")) {
+    rawBaselineArg = a.slice("--baseline=".length);
+  } else if (a === "--out") {
+    const next = args[i + 1];
+    if (!next || next.startsWith("-")) throw new Error("--out requires a directory path");
+    rawOutArg = next;
+    i++;
+  } else if (a.startsWith("--out=")) {
+    rawOutArg = a.slice("--out=".length);
+  } else if (a === "--only") {
+    const next = args[i + 1];
+    if (!next || next.startsWith("-")) throw new Error("--only requires one or more targets");
+    onlyTokens.push(...splitTokens(next));
+    i++;
+  } else if (a.startsWith("--only=")) {
+    const val = a.slice("--only=".length);
+    if (!val) throw new Error("--only= requires one or more targets");
+    onlyTokens.push(...splitTokens(val));
+  } else if (a === "--strict-timing") {
+    STRICT_TIMING = true;
+  } else if (a === "--changed") {
+    CHANGED = true;
+  } else if (a.startsWith("-")) {
+    throw new Error(`Unknown flag: ${a}. Run with --help for usage.`);
+  } else {
+    onlyTokens.push(...splitTokens(a));
+  }
+}
+
 const BASELINE_PATH = rawBaselineArg ? resolve(INVOKED_FROM, rawBaselineArg) : resolve(ROOT, "docs/acceptance/baseline.json");
 const BASELINE_DIR = dirname(BASELINE_PATH);
-const rawOutArg = flagValue("--out");
 const OUT_DIR = rawOutArg ? resolve(INVOKED_FROM, rawOutArg) : resolve(ROOT, "acceptance-out");
-const ONLY = (flagValue("--only") ?? "")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
-
-const wants = (category, ...keys) => ONLY.length === 0 || ONLY.includes(category) || keys.some((k) => ONLY.includes(k));
 
 const DEMOS = [
   { key: "trees", pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", id: "one-tree" },
@@ -600,18 +677,176 @@ async function runCycleCheck(cdp, baseUrl, entry) {
   };
 }
 
-async function main() {
-  const selectedDemos = DEMOS.filter((d) => wants("demos", d.key, d.id));
-  const selectedBiomes = BIOMES.filter((b) => wants("biomes", b));
-  const selectedCycles = CYCLES.filter((c) => wants("cycles", `cycle:${c.key}`, c.key));
-  if (selectedDemos.length === 0 && selectedBiomes.length === 0 && selectedCycles.length === 0) {
-    throw new Error(`No acceptance targets matched --only ${ONLY.join(",")}`);
+function detectChangedTargets() {
+  const collectPaths = (paths) => {
+    const out = new Set();
+    for (const p of paths) {
+      if (!p || p.startsWith("docs/acceptance/") || p.startsWith("acceptance-out/")) continue;
+      if (p.startsWith("packages/grass/") || p.startsWith("examples/grass-patch/")) out.add("grass");
+      else if (p.startsWith("packages/trees/") || p.startsWith("examples/one-tree/")) out.add("trees");
+      else if (p.startsWith("packages/rocks/") || p.startsWith("examples/rock-on-slope/")) out.add("rocks");
+      else if (p.startsWith("packages/flora/") || p.startsWith("examples/ferns-on-a-bank/")) out.add("flora");
+      else if (p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
+      else if (p.startsWith("examples/grass-under-trees/")) {
+        out.add("grass");
+        out.add("trees");
+      } else if (p.startsWith("examples/ferns-around-an-outcrop/")) {
+        out.add("rocks");
+        out.add("flora");
+      } else if (p.startsWith("examples/woodland-by-hand/")) {
+        out.add("grass");
+        out.add("trees");
+        out.add("rocks");
+        out.add("flora");
+      }
+    }
+    return [...out];
+  };
+
+  const working = new Set();
+  const statusOut = execFileSync("git", ["status", "--porcelain", "-z"], { cwd: ROOT, encoding: "utf8" });
+  const statusEntries = statusOut.split("\0").filter(Boolean);
+  for (let i = 0; i < statusEntries.length; i++) {
+    const entry = statusEntries[i];
+    const code = entry.slice(0, 2);
+    const file = entry.slice(3);
+    working.add(file);
+    if (code.includes("R") || code.includes("C")) {
+      const orig = statusEntries[++i];
+      if (orig) working.add(orig);
+    }
+  }
+  const trackedOut = execFileSync("git", ["diff", "--name-only", "HEAD"], { cwd: ROOT, encoding: "utf8" });
+  for (const line of trackedOut.split("\n")) {
+    if (line.trim()) working.add(line.trim());
+  }
+  const untrackedOut = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" });
+  for (const line of untrackedOut.split("\n")) {
+    if (line.trim()) working.add(line.trim());
   }
 
-  let existingBaseline = null;
-  if (!RECORD) {
-    if (!existsSync(BASELINE_PATH)) throw new Error(`Missing baseline file: ${BASELINE_PATH}. Run \`pnpm acceptance:record\` first.`);
-    existingBaseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+  const dirtyMatched = collectPaths(working);
+  if (dirtyMatched.length > 0) return dirtyMatched;
+
+  try {
+    const branchOut = execFileSync("git", ["diff", "--name-only", "origin/main...HEAD"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return collectPaths(branchOut.split("\n").map((s) => s.trim()).filter(Boolean));
+  } catch {
+    return [];
+  }
+}
+
+function resolveSelection(tokens) {
+  const demoKeys = new Set();
+  const cycleKeys = new Set();
+  const biomeViews = new Map();
+  const addBiomeView = (recipe, view = null) => {
+    let set = biomeViews.get(recipe);
+    if (!set) biomeViews.set(recipe, (set = new Set()));
+    if (view) set.add(view);
+    else for (const v of BIOME_VIEWS) set.add(v);
+  };
+
+  const hasAll = tokens.length === 0 || tokens.includes("all");
+  if (hasAll) {
+    for (const d of DEMOS) demoKeys.add(d.key);
+    for (const b of BIOMES) addBiomeView(b);
+    for (const c of CYCLES) cycleKeys.add(c.key);
+    return {
+      selectedDemos: DEMOS,
+      selectedBiomes: BIOMES,
+      selectedBiomeViews: new Map(BIOMES.map((b) => [b, [...BIOME_VIEWS]])),
+      selectedCycles: CYCLES,
+    };
+  }
+
+  for (const raw of tokens) {
+    const t = raw.trim();
+    if (!t) continue;
+    const shortPkg = t.startsWith("webgpu-") ? t.slice("webgpu-".length) : t;
+    if (t === "demos") {
+      for (const d of DEMOS) demoKeys.add(d.key);
+      continue;
+    }
+    if (t === "biomes") {
+      for (const b of BIOMES) addBiomeView(b);
+      continue;
+    }
+    if (t === "cycles") {
+      for (const c of CYCLES) cycleKeys.add(c.key);
+      continue;
+    }
+    if (shortPkg === "biome") {
+      for (const b of BIOMES) addBiomeView(b);
+      cycleKeys.add("biome");
+      continue;
+    }
+    const demoMatch = DEMOS.find((d) => d.key === shortPkg || d.id === t || `demo:${d.key}` === t);
+    if (demoMatch && (t.startsWith("demo:") || t === demoMatch.id)) {
+      demoKeys.add(demoMatch.key);
+      continue;
+    }
+    const cycleMatch = CYCLES.find((c) => `cycle:${c.key}` === t);
+    if (cycleMatch) {
+      cycleKeys.add(cycleMatch.key);
+      continue;
+    }
+    if (DEMOS.some((d) => d.key === shortPkg)) {
+      demoKeys.add(shortPkg);
+      if (CYCLES.some((c) => c.key === shortPkg)) cycleKeys.add(shortPkg);
+      continue;
+    }
+    if (BIOMES.includes(t)) {
+      addBiomeView(t);
+      continue;
+    }
+    const viewMatch = /^([^/:]+)[/:](floor|vista)$/.exec(t);
+    if (viewMatch && BIOMES.includes(viewMatch[1])) {
+      addBiomeView(viewMatch[1], viewMatch[2]);
+      continue;
+    }
+    throw new Error(
+      `Unknown acceptance target ${JSON.stringify(t)}. Valid targets: all, demos, biomes, cycles, grass, trees, rocks, flora, biome, demo:<pkg>, cycle:<pkg>, <recipe>[/floor|/vista]`,
+    );
+  }
+
+  const selectedDemos = DEMOS.filter((d) => demoKeys.has(d.key));
+  const selectedBiomes = BIOMES.filter((b) => biomeViews.has(b));
+  const selectedBiomeViews = new Map(
+    selectedBiomes.map((b) => [b, BIOME_VIEWS.filter((v) => biomeViews.get(b).has(v))]),
+  );
+  const selectedCycles = CYCLES.filter((c) => cycleKeys.has(c.key));
+  return { selectedDemos, selectedBiomes, selectedBiomeViews, selectedCycles };
+}
+
+async function main() {
+  const effectiveTokens = [...onlyTokens];
+  if (CHANGED && effectiveTokens.length === 0) {
+    const detected = detectChangedTargets();
+    if (detected.length === 0) {
+      process.stdout.write("No acceptance package changes detected (run `pnpm acceptance` to check everything).\n");
+      return;
+    }
+    process.stdout.write(`Detected changed targets: ${detected.join(", ")}\n`);
+    effectiveTokens.push(...detected);
+  }
+
+  const { selectedDemos, selectedBiomes, selectedBiomeViews, selectedCycles } = resolveSelection(effectiveTokens);
+  if (selectedDemos.length === 0 && selectedBiomes.length === 0 && selectedCycles.length === 0) {
+    throw new Error(`No acceptance targets matched ${effectiveTokens.join(",")}`);
+  }
+
+  const existingBaseline = existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, "utf8")) : null;
+  if (!RECORD && !existingBaseline) {
+    throw new Error(`Missing baseline file: ${BASELINE_PATH}. Run \`pnpm acceptance:record\` first.`);
+  }
+  const isPartial =
+    selectedDemos.length < DEMOS.length ||
+    selectedBiomes.length < BIOMES.length ||
+    selectedBiomes.some((r) => selectedBiomeViews.get(r).length < BIOME_VIEWS.length) ||
+    selectedCycles.length < CYCLES.length;
+  if (RECORD && isPartial && !existingBaseline) {
+    throw new Error(`Cannot record partial baseline without existing ${BASELINE_PATH}. Run \`pnpm acceptance:record\` first.`);
   }
 
   const tmpDir = mkdtempSync(join(tmpdir(), "webgpu-acceptance-"));
@@ -706,14 +941,15 @@ async function main() {
       }
     }
 
-    // 2. Six biome recipes (near `floor` + distant `vista`)
+    // 2. Selected biome recipes (`floor` and/or `vista`)
     for (const recipeId of selectedBiomes) {
-      process.stdout.write(`\n[biome] ${recipeId}...\n`);
-      const out = await runBiomeRecipe(cdp, serverObj.baseUrl, recipeId, BIOME_VIEWS);
+      const viewKeys = selectedBiomeViews.get(recipeId) ?? BIOME_VIEWS;
+      process.stdout.write(`\n[biome] ${recipeId} (${viewKeys.join(", ")})...\n`);
+      const out = await runBiomeRecipe(cdp, serverObj.baseUrl, recipeId, viewKeys);
       if (RECORD) {
         mkdirSync(BASELINE_DIR, { recursive: true });
         const recordedViews = {};
-        for (const vk of BIOME_VIEWS) {
+        for (const vk of viewKeys) {
           const v = out.views[vk];
           if (v.gpuErrors.length > 0 || v.consoleErrors.length > 0) {
             failures.push(`biome ${recipeId}/${vk}: errors (${[...v.gpuErrors, ...v.consoleErrors].join("; ")})`);
@@ -743,7 +979,7 @@ async function main() {
           }
         }
         const checkedViews = {};
-        for (const vk of BIOME_VIEWS) {
+        for (const vk of viewKeys) {
           const v = out.views[vk];
           const expV = expRecipe.views[vk];
           if (v.gpuErrors.length > 0 || v.consoleErrors.length > 0) {
@@ -811,7 +1047,7 @@ async function main() {
         const again = await runDemo(cdp, serverObj.baseUrl, DEMOS.find((d) => d.key === "grass"));
         noiseSamples["demo-grass"] = await diffTwoBase64InBrowser(cdp.evalJs, results.demos.grass.rawBase64, again.data);
       }
-      if (results.biomes.woodlandMeadow) {
+      if (results.biomes.woodlandMeadow?.views?.floor) {
         const againW = await runBiomeRecipe(cdp, serverObj.baseUrl, "woodlandMeadow", ["floor"]);
         noiseSamples["woodlandMeadow-floor"] = await diffTwoBase64InBrowser(
           cdp.evalJs,
@@ -819,7 +1055,7 @@ async function main() {
           againW.views.floor.data,
         );
       }
-      if (results.biomes.palmLagoon) {
+      if (results.biomes.palmLagoon?.views?.vista) {
         const againP = await runBiomeRecipe(cdp, serverObj.baseUrl, "palmLagoon", ["vista"]);
         noiseSamples["palmLagoon-vista"] = await diffTwoBase64InBrowser(
           cdp.evalJs,
@@ -827,31 +1063,89 @@ async function main() {
           againP.views.vista.data,
         );
       }
-      const vals = Object.values(noiseSamples);
+      let sanityCheck = null;
+      if (Object.keys(noiseSamples).length === 0) {
+        if (selectedDemos.length > 0) {
+          const firstDemo = selectedDemos[0];
+          const again = await runDemo(cdp, serverObj.baseUrl, firstDemo);
+          sanityCheck = await diffTwoBase64InBrowser(cdp.evalJs, results.demos[firstDemo.key].rawBase64, again.data);
+        } else if (selectedBiomes.length > 0) {
+          const firstRecipe = selectedBiomes[0];
+          const firstView = selectedBiomeViews.get(firstRecipe)[0];
+          const again = await runBiomeRecipe(cdp, serverObj.baseUrl, firstRecipe, [firstView]);
+          sanityCheck = await diffTwoBase64InBrowser(
+            cdp.evalJs,
+            results.biomes[firstRecipe].views[firstView].rawBase64,
+            again.views[firstView].data,
+          );
+        }
+      }
+      const vals = sanityCheck ? [sanityCheck] : Object.values(noiseSamples);
       const maxMean = vals.reduce((m, v) => Math.max(m, v.meanAbsDiff), 0);
       const maxPct = vals.reduce((m, v) => Math.max(m, v.offByMoreThan8Pct), 0);
       if (maxMean > 2.0 || maxPct > 2.5) {
-        throw new Error(`Repeat-run capture noise too high: ${JSON.stringify(noiseSamples)}`);
+        throw new Error(`Repeat-run capture noise too high: ${JSON.stringify(sanityCheck ?? noiseSamples)}`);
       }
 
       for (const d of Object.values(results.demos)) delete d.rawBase64;
       for (const b of Object.values(results.biomes)) for (const v of Object.values(b.views)) delete v.rawBase64;
 
+      const mergedDemos = {};
+      for (const d of DEMOS) {
+        const val = results.demos[d.key] ?? (isPartial ? existingBaseline.demos?.[d.key] : undefined);
+        if (val) mergedDemos[d.key] = val;
+      }
+
+      const mergedBiomes = {};
+      for (const recipeId of BIOMES) {
+        const prev = isPartial ? existingBaseline.biomes?.[recipeId] : undefined;
+        const curr = results.biomes[recipeId];
+        if (!prev && !curr) continue;
+        const mergedViews = {};
+        for (const vk of BIOME_VIEWS) {
+          const v = curr?.views?.[vk] ?? prev?.views?.[vk];
+          if (v) mergedViews[vk] = v;
+        }
+        mergedBiomes[recipeId] = {
+          counts: curr?.counts ?? prev?.counts,
+          views: mergedViews,
+        };
+      }
+
+      const mergedCycles = {};
+      for (const c of CYCLES) {
+        const val = results.cycles[c.key] ?? (isPartial ? existingBaseline.cycles?.[c.key] : undefined);
+        if (val) mergedCycles[c.key] = val;
+      }
+
+      const mergedNoise = isPartial
+        ? { ...(existingBaseline.tolerance?.repeatNoiseMeasured ?? {}), ...noiseSamples }
+        : noiseSamples;
+      let tolerance;
+      if (isPartial && Object.keys(noiseSamples).length === 0 && existingBaseline.tolerance) {
+        tolerance = existingBaseline.tolerance;
+      } else {
+        const noiseVals = Object.values(mergedNoise);
+        const tolMaxMean = noiseVals.reduce((m, v) => Math.max(m, v.meanAbsDiff), 0);
+        const tolMaxPct = noiseVals.reduce((m, v) => Math.max(m, v.offByMoreThan8Pct), 0);
+        tolerance = {
+          maxMeanAbsDiff: Math.min(8.0, Math.max(1.5, Number((tolMaxMean * 4 + 0.5).toFixed(2)))),
+          maxOffByMoreThan8Pct: Math.min(10.0, Math.max(1.0, Number((tolMaxPct * 4 + 0.25).toFixed(2)))),
+          repeatNoiseMeasured: mergedNoise,
+        };
+      }
+
       const baseline = {
         recordedAt: new Date().toISOString().slice(0, 10),
         machine,
-        tolerance: {
-          maxMeanAbsDiff: Math.min(8.0, Math.max(1.5, Number((maxMean * 4 + 0.5).toFixed(2)))),
-          maxOffByMoreThan8Pct: Math.min(10.0, Math.max(1.0, Number((maxPct * 4 + 0.25).toFixed(2)))),
-          repeatNoiseMeasured: noiseSamples,
-        },
-        demos: results.demos,
-        biomes: results.biomes,
-        cycles: results.cycles,
+        tolerance,
+        demos: mergedDemos,
+        biomes: mergedBiomes,
+        cycles: mergedCycles,
       };
       mkdirSync(BASELINE_DIR, { recursive: true });
       writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + "\n");
-      process.stdout.write(`\nRecorded baseline to ${relative(ROOT, BASELINE_PATH)}\n`);
+      process.stdout.write(`\nRecorded${isPartial ? " partial" : ""} baseline to ${relative(ROOT, BASELINE_PATH)}\n`);
     } else {
       if (warnings.length > 0) {
         process.stdout.write(`\nWarnings:\n- ${warnings.join("\n- ")}\n`);
