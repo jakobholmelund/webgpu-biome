@@ -110,7 +110,8 @@
         "origin": "generated",
         "look": "smooth silver-grey skin, darker mottling, small horizontal lenticels and lichen spots",
         "for": [
-          "Beech"
+          "Beech",
+          "Southern magnolia"
         ],
         "source": "ai_beech_bark"
       },
@@ -539,7 +540,8 @@
         "look": "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
         "for": [
           "Weeping willow",
-          "Crack willow"
+          "Crack willow",
+          "American sweetgum"
         ],
         "source": "ai_willow_bark"
       },
@@ -827,7 +829,8 @@
         "origin": "generated",
         "look": "grey to reddish-brown, long fibrous vertical strips and ridges, a little shaggy, lichen patches (an old Monterey cypress's)",
         "for": [
-          "Monterey cypress"
+          "Monterey cypress",
+          "Leyland cypress"
         ],
         "source": "ai_cypress_bark"
       },
@@ -1435,7 +1438,8 @@
         "look": "palmate maple leaves",
         "for": [
           "Sugar maple",
-          "Sycamore maple"
+          "Sycamore maple",
+          "American sweetgum"
         ],
         "source": "LeafSet010"
       },
@@ -2060,7 +2064,8 @@
         ],
         "look": "oval leaves with wavy margins and straight veins",
         "for": [
-          "Beech"
+          "Beech",
+          "Southern magnolia"
         ],
         "source": "LeafSet024"
       },
@@ -2423,7 +2428,8 @@
         ],
         "look": "sprays of scale leaves",
         "for": [
-          "Western red cedar"
+          "Western red cedar",
+          "Leyland cypress"
         ],
         "source": "LeafSet019"
       },

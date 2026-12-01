@@ -354,3 +354,35 @@ Scotch broom sprig: one sprig of slender green ridged almost leafless stems with
 
 ### Blackthorn sprig — file: `real-blackthorn-sprig`
 Blackthorn sprig: one thorny dark twig with small oval finely toothed leaves 2 to 4 cm and a few dusty blue-black sloe berries. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+## Southern magnolia, American sweetgum and Leyland cypress (asked for 2026-12-01)
+
+A game's courses name them (Riviera: southern magnolia and American sweetgum; Torrey Pines: a Leyland cypress).
+They wear stand-ins until these are made (`src/scans.ts`): magnolia the beech's bark and leaves, sweetgum the willow's
+bark and the maple leaves, Leyland cypress the Monterey cypress's bark and the western red cedar's sprays. Save to
+`tools/ai-textures/raw/` in the trees checkout as `<file>-1.png`, `<file>-2.png` (two variations each), as before.
+In order of need: the magnolia's and the sweetgum's four first; the Leyland cypress's two only if its stand-ins look
+wrong beside them.
+
+### Barks
+
+Header for every bark (as for the ten above): "A straight-on photographic bark texture filling the whole square frame
+edge to edge, even diffuse light, no shadows, no perspective, no trunk edges visible, photographic scan quality,
+neutral colour."
+
+- `real-magnolia-bark`: Southern magnolia (Magnolia grandiflora), mature trunk: smooth thin grey to light grey-brown bark, breaking into fine small flat scales near the foot, a few small round lenticels.
+- `real-sweetgum-bark`: American sweetgum (Liquidambar styraciflua), mature trunk: grey-brown bark deeply furrowed into narrow rounded corky ridges that run up the trunk and now and then join.
+- `real-leyland-bark` (only if needed): Leyland cypress (× Cuprocyparis leylandii), mature trunk: reddish-brown bark with shallow vertical fissures and long thin stringy strips, a little shaggy.
+
+### Southern magnolia leaves — file: `real-magnolia-leaves`
+Southern magnolia leaves: six large elliptic leaves, 13 to 25 cm, thick and leathery with smooth untoothed edges, very glossy dark green on top, two of them turned over to show the rusty-brown felted underside, short stout stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Southern magnolia sprig in flower — file: `real-magnolia-sprig`
+Southern magnolia sprig: one stout twig ending in a ring of six large glossy dark green elliptic leaves around one fully open creamy-white flower about 25 cm across, with nine thick cupped petals and a cone-shaped centre. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### American sweetgum leaves — file: `real-sweetgum-leaves`
+American sweetgum leaves: eight star-shaped leaves, 10 to 18 cm, five to seven long pointed lobes with finely toothed edges, glossy green, long slender stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
+
+### Leyland cypress spray — file: `real-leyland-spray` (only if needed; tall portrait)
+Leyland cypress spray: one flat fan-shaped branchlet spray about 25 cm long, of tiny overlapping dark grey-green scale leaves on slender flattened shoots, all held in one plane. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.
+

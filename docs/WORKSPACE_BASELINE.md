@@ -290,3 +290,15 @@ Woodland Meadow and Palm Lagoon match the counts recorded at the migration exact
 
 The crag form also reads as rounded blocks there, a little regular at that distance.
 
+## Three tree species for the game's courses (December 1, 2026)
+
+The game (worldgolf) keeps each course's species to what is known to stand there and asks for what the library cannot draw. `webgpu-trees` 0.2.0 (unpublished) adds them at the end of `MORE_SPECIES`, so every existing species keeps its index:
+
+| Species | Asked for | Source of the row | Wears for now |
+| --- | --- | --- | --- |
+| Southern magnolia (*Magnolia grandiflora*), evergreen | Riviera (named by Golf Digest as part of its planting) | UF/IFAS ST-371: 60–80 ft, 30–40 ft across, dense pyramidal to oval, low-branched | the beech's bark and leaves (leaves at 18 cm, narrower) |
+| American sweetgum (*Liquidambar styraciflua*), red-purple in autumn | Riviera (likewise) | UF/IFAS ST-358: 60–75 ft, 40–50 ft across, pyramidal on a central leader, oval with age | the willow's furrowed bark, the palmate maple leaves |
+| Leyland cypress (*× Cuprocyparis leylandii*), evergreen | Torrey Pines South (one tree at the 14th in 1987, one source, unconfirmed) | RHS: over 12 m, 4–8 m across, dense columnar to narrowly conical | the Monterey cypress's bark (its parent), the western red cedar's flat scale-leaf sprays |
+
+Each bark and leaf set they borrow lists them among its wearers (`recipe.mjs`, `assets/scans.json`, `assets/SOURCES.md`; `test/sprays.test.ts` requires it). In the tree lab's gallery (real look) all three grow and draw with no console errors: the magnolia a dense dark oval-pyramid, the sweetgum a lighter pyramidal oval on a straight leader, the Leyland cypress a dense narrow column-cone. Their own pictures are to be made in Antigravity from the prompts added to `tools/ai-textures/PROMPTS.md` (magnolia bark, leaves and a sprig in flower; sweetgum bark and leaves; Leyland cypress bark and spray only if needed), then wired into `recipe.mjs` and built. Biome's sandbox note about a 64-row species limit was stale (species data is a storage buffer); biome's tests pass with 55 species.
+

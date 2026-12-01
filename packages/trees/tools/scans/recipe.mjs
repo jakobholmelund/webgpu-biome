@@ -269,7 +269,7 @@ export const BARK = [
     id: "beech",
     source: "ai_beech_bark",
     look: "smooth silver-grey skin, darker mottling, small horizontal lenticels and lichen spots",
-    for: ["Beech"],
+    for: ["Beech", "Southern magnolia"],
     // A beech's lenticels 0.5–2 cm long, longer on an old stem: some 15–30 texels of the 860 here. (At 50 cm its
     // mottling repeated in columns round a trunk: taken at the long end.)
     tileCm: [85, 85],
@@ -420,7 +420,7 @@ export const BARK = [
     id: "willow",
     source: "ai_willow_bark",
     look: "grey-brown, deeply furrowed into long thick interlacing ridges, a coarse net (a weeping willow's)",
-    for: ["Weeping willow", "Crack willow"],
+    for: ["Weeping willow", "Crack willow", "American sweetgum"],
     // (A willow's corky ridges 2–5 cm wide: some twelve across the tile here.)
     tileCm: [55, 55],
     tileFrom: "estimated: ~12 interlacing ridges across, a willow's 2–5 cm",
@@ -531,7 +531,7 @@ export const BARK = [
     id: "cypress",
     source: "ai_cypress_bark",
     look: "grey to reddish-brown, long fibrous vertical strips and ridges, a little shaggy, lichen patches (an old Monterey cypress's)",
-    for: ["Monterey cypress"],
+    for: ["Monterey cypress", "Leyland cypress"],
     // (A Monterey cypress's long shallow fibrous ridges (MORPHOLOGY.md) 2–5 cm: some twelve across the tile here.)
     tileCm: [50, 50],
     tileFrom: "estimated: ~12 strips across, a Monterey cypress's 2–5 cm",
@@ -650,17 +650,17 @@ const HAWTHORN_BASES = ["down", "down", "down", "down", "up", "down", "up", "dow
 export const LEAVES = [
   { id: "oak", source: "LeafSet016", look: "lobed oak leaves", for: ["Oak"], base: "down", px: 320, lengthCm: 11 },
   { id: "redOak", source: "LeafSet030", look: "bristle-lobed red oak leaves (autumn colours, kept as lightness only)", for: ["Red oak"], base: "right", px: 288, lengthCm: 17, tone: true },
-  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple", "Sycamore maple"], base: "down", px: 352, lengthCm: 16 },
+  { id: "maple", source: "LeafSet010", look: "palmate maple leaves", for: ["Sugar maple", "Sycamore maple", "American sweetgum"], base: "down", px: 352, lengthCm: 16 },
   // (Six leaves to each of two pictures: the first row of each and two more, as the sheet holds eight.)
   { id: "londonPlane", source: "ai_plane_leaves", look: "broad London plane leaves, three big pointed lobes and two small, sparse coarse teeth, stalks swollen at the base", for: ["Plane"], base: "down", px: 288, lengthCm: 30 },
   { id: "round", source: "LeafSet009", look: "round leaves, toothed", for: ["a host's species (none of the library's now)"], base: "down", px: 288, lengthCm: 9 },
   { id: "deltoid", source: "LeafSet004", look: "triangular leaves on long stalks", for: ["Black poplar"], base: "down", px: 320, lengthCm: 10 },
   { id: "serrate", source: "LeafSet014", look: "ovate leaves, finely toothed, straight veins", for: ["Sweet chestnut"], base: "down", px: 320, lengthCm: 9 },
-  { id: "beech", source: "LeafSet024", look: "oval leaves with wavy margins and straight veins", for: ["Beech"], base: "down", px: 288, lengthCm: 9 },
+  { id: "beech", source: "LeafSet024", look: "oval leaves with wavy margins and straight veins", for: ["Beech", "Southern magnolia"], base: "down", px: 288, lengthCm: 9 },
   { id: "elliptic", source: "LeafSet003", look: "elliptic leaves, toothed", for: ["Shrub"], base: "down", px: 320, lengthCm: 7 },
   { id: "liveOak", source: "ai_liveoak_leaves", look: "small cupped holly-like coast live oak leaves, spiny-toothed, glossy dark green", for: ["Coast live oak", "Holm oak"], base: "down", px: 256, lengthCm: 6 },
   { id: "lance", source: "LeafSet013", look: "narrow lanceolate leaves", for: ["Crack willow"], base: "down", px: 384, lengthCm: 12, skip: [2, 4, 5] },
-  { id: "scale", source: "LeafSet019", look: "sprays of scale leaves", for: ["Western red cedar"], base: "left", px: 448, lengthCm: 18, deskew: false },
+  { id: "scale", source: "LeafSet019", look: "sprays of scale leaves", for: ["Western red cedar", "Leyland cypress"], base: "left", px: 448, lengthCm: 18, deskew: false },
   // (Each picture one branchlet: one to a sprite.)
   { id: "cypress", source: "ai_cypress_spray", look: "Monterey cypress branchlets of scale leaves, dense, dark green", for: ["Monterey cypress"], base: "down", px: 512, lengthCm: 30, deskew: false, whole: true },
   {

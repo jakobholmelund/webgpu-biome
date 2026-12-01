@@ -364,6 +364,9 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Elder | *Sambucus nigra* | a large arching shrub of pinnate leaves | great-britain, france, netherlands, denmark | 4.5 | 2.6 | 0.3 |
 | Scotch broom | *Cytisus scoparius* | a bushy shrub of slender green whippy stems | great-britain, france, netherlands, denmark, pacific-northwest | 1.8 | 1 | 0.1 |
 | Blackthorn | *Prunus spinosa* | a dense dark thorny thicket shrub | great-britain, france, netherlands, denmark | 3.2 | 2 | 0.15 |
+| Southern magnolia | *Magnolia grandiflora* | a dense dark evergreen pyramid-to-oval, branched low, smooth grey bark (stand-in pictures) | california | 18 | 6 | 1.2 |
+| American sweetgum | *Liquidambar styraciflua* | a pyramidal oval on a straight leader, corky furrowed bark, red-purple in autumn (stand-in pictures) | california | 20 | 6.5 | 3 |
+| Leyland cypress | *× Cuprocyparis leylandii* | a dense narrow column-cone to the ground | great-britain, california | 20 | 3.2 | 0.5 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are
@@ -1506,6 +1509,12 @@ shader does with them). A course size's near wood over the fitted species,
 a variant where there was one.
 
 ## Left out, for now
+
+- Pictures of their own for three species added in 0.2.0: the southern magnolia wears the beech's bark and
+  leaves (its own big glossy rusty-backed leaves and white flowers are not drawn), the American sweetgum the
+  willow's bark and the palmate maple leaves (not its star-shaped ones), and the Leyland cypress, a Monterey
+  cypress hybrid, that cypress's bark and the western red cedar's sprays. The prompts for their own are in
+  `tools/ai-textures/PROMPTS.md`.
 
 - The photographs: a birch's dark diamonds are not drawn; the leaves' own colour is used only as lightness (the
   species gives the hue); the cards are composed on the page's thread, a row

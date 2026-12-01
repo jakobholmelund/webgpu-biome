@@ -190,7 +190,8 @@ export interface BiomeSandbox {
 
 type ManualFloraEntry = ManualFloraSnapshot;
 
-// Keep total species (`52 base + wild`) within WebGPU default `maxTextureDimension2D` (`8192 / 128 = 64` rows).
+// Keep the species list bounded: the shipped species plus at most this many wild cultivars (each one more row of
+// `webgpu-trees`' per-species storage, and more variants to grow).
 const MAX_WILD_CULTIVARS = 10;
 
 function evalWildFitness(sp: TreeSpecies, shelter: number, exposure: number, moisture: number): number {
