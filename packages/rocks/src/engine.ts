@@ -288,6 +288,9 @@ export function createRocks(options: RockOptions): Rocks {
 
   const placeholders = makePlaceholderRockArrays();
   const uScanOn = uniform(0);
+  /** Each scan layer's mean linear luminance (layers 0..3, then 4..5), from the scans once they are in. */
+  const uScanMeanA = uniform(new THREE.Vector4(...placeholders.meanLuminance.slice(0, 4)));
+  const uScanMeanB = uniform(new THREE.Vector2(...placeholders.meanLuminance.slice(4, 6)));
   let activeAlbedo: THREE.DataArrayTexture = placeholders.albedo;
   let activeNormal: THREE.DataArrayTexture = placeholders.normal;
   const scanNodes: { node: ReturnType<typeof texture>; isNormal: boolean }[] = [];
@@ -314,6 +317,9 @@ export function createRocks(options: RockOptions): Rocks {
           activeAlbedo = arrays.albedo;
           activeNormal = arrays.normal;
           for (const s of scanNodes) s.node.value = s.isNormal ? arrays.normal : arrays.albedo;
+          const m = arrays.meanLuminance;
+          uScanMeanA.value.set(m[0], m[1], m[2], m[3]);
+          uScanMeanB.value.set(m[4], m[5]);
           uScanOn.value = 1;
           placeholders.albedo.dispose();
           placeholders.normal.dispose();
@@ -546,7 +552,14 @@ export function createRocks(options: RockOptions): Rocks {
       const tone = float(0.88).add(seedF.mul(0.2)).add(stoneVar.mul(0.12)).add(gMacro.sub(0.5).mul(0.24));
 
       // Blend photographed mineral texture (sRGB -> linear) with each species' lithological hue, de-blueing cool slate scans.
-      const scanAlbRaw = pow(max(scanAlbSrgb, vec3(0.01)), vec3(2.2));
+      // A scan darker on average than the species' own colour is first lifted to it: the basalt scan's mean is about
+      // 0.02, its species about 0.05, and without this a basalt crag drew near black in any shade.
+      const layerF = vScan.z;
+      const isLayer = (k: number) => float(1).sub(step(float(0.5), abs(layerF.sub(k))));
+      const layerMean = dot(uScanMeanA, vec4(isLayer(0), isLayer(1), isLayer(2), isLayer(3))).add(dot(uScanMeanB, vec2(isLayer(4), isLayer(5))));
+      const baseLum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
+      const darkScanLift = max(float(1), baseLum.div(max(layerMean, float(0.005))));
+      const scanAlbRaw = pow(max(scanAlbSrgb, vec3(0.01)), vec3(2.2)).mul(darkScanLift);
       const scanLum = max(dot(scanAlbRaw, vec3(0.2126, 0.7152, 0.0722)), float(0.08));
       const neutralRG = max(scanAlbRaw.x, scanAlbRaw.y);
       const debluedB = mix(scanAlbRaw.z, min(scanAlbRaw.z, neutralRG.mul(1.03)), float(0.68));

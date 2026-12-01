@@ -148,6 +148,41 @@ test("createBiomeShadows populates trunk/crown, heightfield/rock, blockerHeight,
   substrate.dispose();
 });
 
+test("a solid rock is not in its own baked shadow, while the ground beyond it is", () => {
+  const grid = makePresetTerrain("woodland-meadow", 160, 2);
+  const substrate = createSubstrate(grid);
+  const trees = createTrees({ trees: [], species: ALL_SPECIES, look: "real", scans: false });
+  const erratic = ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "erratic");
+  const rock = { x: -12, z: 8, h: 2.2, r: 2.2 };
+  const shadows = createBiomeShadows({
+    grid,
+    substrate,
+    shape: "woodland-meadow",
+    trees: new Float32Array(0),
+    treeSpecies: ALL_SPECIES,
+    rocks: new Float32Array([rock.x, 0, rock.z, erratic, rock.h, rock.r, 0, 0]),
+    rockSpecies: ALL_ROCK_SPECIES,
+  });
+  const sun = new THREE.Vector3(0.85, 0.25, 0.46).normalize();
+  shadows.update(sun, trees, 1.0, [1, 0, 2], 1.0);
+  const tex = shadows.shadowTex.image as { data: Uint8Array; width: number; height: number };
+  const side = (grid.nx - 1) * grid.cell;
+  const g = (x: number, z: number) => {
+    const i = Math.min(tex.width - 1, Math.max(0, Math.floor(((x - grid.x0) / side) * tex.width)));
+    const j = Math.min(tex.height - 1, Math.max(0, Math.floor(((z - grid.z0) / ((grid.nz - 1) * grid.cell)) * tex.height)));
+    return tex.data[(j * tex.width + i) * 4 + 1];
+  };
+  // The shadow falls away from the sun, along the ground.
+  const away = new THREE.Vector2(-sun.x, -sun.z).normalize();
+  const onRock = Math.min(g(rock.x, rock.z), g(rock.x + away.x * rock.r * 0.5, rock.z + away.y * rock.r * 0.5));
+  const beyond = g(rock.x + away.x * (rock.r + 2.5), rock.z + away.y * (rock.r + 2.5));
+  assert.ok(onRock > 200, `the rock's own footprint is sunlit in the map (${onRock} of 255)`);
+  assert.ok(beyond < 140, `the ground beyond it, away from the sun, is in its shadow (${beyond} of 255)`);
+  shadows.dispose();
+  trees.dispose();
+  substrate.dispose();
+});
+
 test("evalCloudCoverageSample returns 0 at zero cover and increases with cloudCover", () => {
   assert.equal(evalCloudCoverageSample(12, -18, 0), 0);
   let lowSum = 0;

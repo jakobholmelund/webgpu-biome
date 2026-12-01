@@ -105,6 +105,8 @@ Found comparing species with their reference plates in the lab (December 2026), 
 - **The ground collar** is at most a fifth of the stone's height (up to 0.38 m), and soil-coloured unless moss is about. A low cobble bed used to be all collar, and moss-green.
 - **Crags** are steep-sided blocks with a level, broken crest, bedding benches and vertical clefts, where they were rounded domes. Basalt crags (lithology layer 4) show columnar joints about half a metre across, up their faces and across their tops.
 
+Fixed in 0.3.1: basalt drew near black. Its scan was generated charcoal-black (mean linear luminance 0.020, where basalt reflects about 0.08) and very contrasty; the build now tones it (`ASSETS.md`), the columnar basalt crag's colour is a realistic dark grey (`#5b5a56`), and a scan darker on average than its species' colour is lifted to it when drawn (each layer's mean is measured from the decoded pixels: `RockScanArrays.meanLuminance`).
+
 Still to do: the crag form is one shape for every cliff species (foliated schist and bedded limestone differ only in their strata bands and scans), and a cliff is still a free-standing block rather than a face set into the hillside.
 
 ## Licence

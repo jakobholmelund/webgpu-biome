@@ -457,6 +457,10 @@ export function createBiomeShadows(opts: {
             const pz = gz - rk.z;
             const along = px * ux + pz * uz;
             if (along < -rk.r * 0.65 || along > lenXZ + rk.r * 0.8) continue;
+            // A rock does not shade its own footprint: its surface is sampled here, and would otherwise sit in
+            // its own shadow (sun at most 16%, so every rock drew near black outside the near cascade). Its faces
+            // turned from the sun are shaded by their own lighting; its shadow on the ground beyond stays.
+            if (px * px + pz * pz < rk.r * rk.r * 0.85) continue;
             const perp = Math.abs(-px * uz + pz * ux);
             const tRatio = clamp01(along / Math.max(0.5, lenXZ));
             const widthAt = rk.r * (0.95 - tRatio * 0.32);

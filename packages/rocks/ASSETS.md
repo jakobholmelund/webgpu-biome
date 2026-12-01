@@ -9,6 +9,9 @@ the pictures built from them, to the public domain under [CC0 1.0 Universal](htt
 **How they are made.** The generated pictures are kept as PNGs in the workspace at
 `packages/biome/tools/scans/raw/` (each identical, pixel for pixel, to the picture the tool returned).
 `packages/biome/tools/scans/build.mjs` keys, tiles, grades and packs them into the `.avif` files shipped here.
+The basalt colour is also toned there (since 0.3.1): its source came out far darker and more contrasty than basalt
+(mean linear luminance 0.020, the 10th to 90th percentile 21× apart), so the build sets its mean to 0.08 and flattens
+its contrast to 3.4× (`ROCK_TONE` in `build.mjs`); the relief is made from the untoned source, as before.
 
 | Shipped files | Made from | Generated as |
 |---|---|---|

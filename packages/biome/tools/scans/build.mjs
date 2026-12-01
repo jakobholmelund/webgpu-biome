@@ -2,7 +2,7 @@
 // Turns raw PNG scans in `tools/scans/raw/` into tileable PBR `.avif` rock arrays and a `2048x1024`
 // coverage-ready botanical flora atlas using ImageMagick (`magick`) and `avifenc`.
 //
-// Run: node tools/scans/build.mjs [--only rocks|flora]
+// Run: node tools/scans/build.mjs [--only rocks|flora|rocks:<layer>]
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -277,6 +277,32 @@ function normalsFromHeight(H, strength, wrap = true) {
 }
 
 /** Build a seamless 512x512 rock/moss albedo + normal `.avif` pair. */
+/**
+ * Tone a rock layer whose raw scan is far from the stone it stands for. `mean` is the target mean linear
+ * luminance and `contrast` the exponent on each texel's luminance relative to the mean (1 keeps it, below 1
+ * flattens it). The basalt scan was generated "charcoal-black": mean 0.020, 10th to 90th percentile 0.002 to
+ * 0.043 (21×), where real basalt reflects about 0.08 and the other scans span 2 to 3×. Untoned, a basalt crag
+ * drew near black in any shade, and its mipmaps (averaged in sRGB) darker still.
+ */
+const ROCK_TONE = { basalt: { mean: 0.08, contrast: 0.5 } };
+
+function toneRock(tiledLin, n, { mean, contrast }) {
+  let m = 0;
+  for (let i = 0; i < n; i++) m += luminance(tiledLin.data[i * 3], tiledLin.data[i * 3 + 1], tiledLin.data[i * 3 + 2]);
+  m /= n;
+  // Each texel's luminance becomes mean × (l / m)^contrast; its colour keeps its own ratios.
+  let after = 0;
+  const gains = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = Math.max(1e-5, luminance(tiledLin.data[i * 3], tiledLin.data[i * 3 + 1], tiledLin.data[i * 3 + 2]));
+    gains[i] = (mean * Math.pow(l / m, contrast)) / l;
+    after += l * gains[i];
+  }
+  // (The power changes the mean a little: scale once more so it lands on `mean`.)
+  const fix = mean / (after / n);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) tiledLin.data[i * 3 + c] = Math.min(1, tiledLin.data[i * 3 + c] * gains[i] * fix);
+}
+
 function buildRockTile(id) {
   const srcPath = join(RAW_DIR, `${id}.png`);
   if (!existsSync(srcPath)) throw new Error(`Missing raw rock scan: ${srcPath}`);
@@ -327,6 +353,7 @@ function buildRockTile(id) {
     const gain = clamp01(Math.pow(meanL / Math.max(0.02, broadL.data[i]), 0.45) * 0.55) / 0.55;
     for (let c = 0; c < 3; c++) tiledLin.data[i * 3 + c] *= gain;
   }
+  if (ROCK_TONE[id]) toneRock(tiledLin, N * N, ROCK_TONE[id]);
 
   const fine = blurGray(L, 1, { passes: 1, wrap: true });
   const localBroad = blurGray(L, 28, { passes: 2, wrap: true });
@@ -624,8 +651,16 @@ function buildFloraAtlas() {
 const onlyIdx = process.argv.indexOf("--only");
 const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : "all";
 
+// `--only rocks:basalt` builds one rock layer.
+const rockIds = ["granite", "slate_schist", "sandstone", "limestone", "basalt", "bryophyte_moss"];
+if (only.startsWith("rocks:")) {
+  const id = only.slice("rocks:".length);
+  if (!rockIds.includes(id)) throw new Error(`no rock layer "${id}" (${rockIds.join(", ")})`);
+  buildRockTile(id);
+  console.log(`built rock tile: ${id}`);
+}
 if (only === "all" || only === "rocks") {
-  for (const id of ["granite", "slate_schist", "sandstone", "limestone", "basalt", "bryophyte_moss"]) {
+  for (const id of rockIds) {
     buildRockTile(id);
     console.log(`built rock tile: ${id}`);
   }

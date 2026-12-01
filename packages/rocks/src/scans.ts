@@ -11,6 +11,31 @@ export const ROCK_SCAN_SIZE = 512;
 export interface RockScanArrays {
   albedo: THREE.DataArrayTexture;
   normal: THREE.DataArrayTexture;
+  /**
+   * Each layer's mean linear luminance (`ROCK_SCAN_IDS` order). A scan darker than its species' own colour is
+   * lifted to it when drawn: the basalt scan's mean is about 0.02, where basalt species are coloured about 0.05.
+   */
+  meanLuminance: readonly number[];
+}
+
+/** The mean linear luminance of each `size`×`size` RGBA sRGB layer in `albedo` (every 4th texel each way). */
+export function scanMeanLuminance(albedo: Uint8Array, size: number, layers: number): number[] {
+  const lin = (v: number) => (v / 255) ** 2.2;
+  const out: number[] = [];
+  for (let l = 0; l < layers; l++) {
+    let sum = 0;
+    let n = 0;
+    const base = l * size * size * 4;
+    for (let y = 0; y < size; y += 4) {
+      for (let x = 0; x < size; x += 4) {
+        const o = base + (y * size + x) * 4;
+        sum += 0.2126 * lin(albedo[o]) + 0.7152 * lin(albedo[o + 1]) + 0.0722 * lin(albedo[o + 2]);
+        n++;
+      }
+    }
+    out.push(n ? sum / n : 0);
+  }
+  return out;
 }
 
 function assetUrlFor(id: RockScanId, kind: "albedo" | "normal"): string {
@@ -78,6 +103,7 @@ export function makePlaceholderRockArrays(): RockScanArrays {
   return {
     albedo: configureRockArray(albData, S, L),
     normal: configureRockArray(nrmData, S, L),
+    meanLuminance: scanMeanLuminance(albData, S, L),
   };
 }
 
@@ -139,6 +165,7 @@ function loadRockScanPixels(): Promise<{ albedo: Uint8Array; normal: Uint8Array 
 const arraysOf = (px: { albedo: Uint8Array; normal: Uint8Array }): RockScanArrays => ({
   albedo: configureRockArray(px.albedo, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
   normal: configureRockArray(px.normal, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
+  meanLuminance: scanMeanLuminance(px.albedo, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
 });
 
 /**
