@@ -20,6 +20,8 @@ export const NO_GRASS = 255;
 /** The ground's height (m) and its normal at a place. Sampled in the compute passes, in vertex shaders and in the canopy's fragment shader. */
 export interface HeightSource {
   sample(xz: Vec2): { height: Float; normal: Vec3 };
+  /** Optional CPU-side height query (m) for close-ground framing when `lookAt.y` is omitted. */
+  heightAt?(x: number, z: number): number;
   dispose(): void;
 }
 
@@ -102,6 +104,9 @@ export function heightGrid(g: HeightGrid): HeightSource {
       const height = mix(mix(a.x, b.x, pf.x), mix(c.x, d.x, pf.x), pf.y);
       const n = mix(mix(vec3(a.y, a.z, a.w), vec3(b.y, b.z, b.w), pf.x), mix(vec3(c.y, c.z, c.w), vec3(d.y, d.z, d.w), pf.x), pf.y);
       return { height, normal: normalize(n) };
+    },
+    heightAt(x, z) {
+      return heightAt(g, x, z);
     },
     dispose() {
       attr.dispose();

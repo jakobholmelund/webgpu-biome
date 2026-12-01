@@ -21,12 +21,12 @@
     "repeatNoiseMeasured": {
       "demo-grass": {
         "meanAbsDiff": 0,
-        "maxChannelDiff": 1,
+        "maxChannelDiff": 3,
         "offByMoreThan8Pct": 0
       },
       "woodlandMeadow-floor": {
         "meanAbsDiff": 0,
-        "maxChannelDiff": 7,
+        "maxChannelDiff": 3,
         "offByMoreThan8Pct": 0
       },
       "palmLagoon-vista": {
@@ -50,10 +50,10 @@
       "file": "demo-grass.png",
       "width": 640,
       "height": 480,
-      "sha256": "fdef96270b97a712d49cceb311423638ff715fe9e057796c897ff4588bc38b7c",
-      "rafFps": 120,
+      "sha256": "c2fc17d3a8b75f2b580b809cc2369d88667ad394f84225f9d2d515ad08c84490",
+      "rafFps": 119.9,
       "rafMedianMs": 8.3,
-      "rafP95Ms": 8.8
+      "rafP95Ms": 10.1
     },
     "rocks": {
       "file": "demo-rocks.png",
@@ -86,12 +86,12 @@
           "file": "woodlandMeadow-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "39695421bbdfee266a896a301f00be69cedeab35622cfe5cf0ca72f558e148b3",
-          "gpuMeanMs": 17.21,
-          "gpuMedianMs": 16.9,
-          "rafFps": 75.8,
-          "rafMedianMs": 16.6,
-          "rafP95Ms": 17.5
+          "sha256": "25df483727a791ef523926e538c5e3da2fe180f420d8f4de81171e958d4fa3f7",
+          "gpuMeanMs": 13.86,
+          "gpuMedianMs": 12.1,
+          "rafFps": 101.4,
+          "rafMedianMs": 8.4,
+          "rafP95Ms": 16.7
         },
         "vista": {
           "file": "woodlandMeadow-vista.png",
@@ -179,12 +179,12 @@
           "file": "mediterraneanKarst-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "6e46b4b28dacb13f4b07fba47be20b0db720ec16e0c3fc8799bd3e9d64e59623",
-          "gpuMeanMs": 11.41,
-          "gpuMedianMs": 11.1,
-          "rafFps": 118,
+          "sha256": "a9966d23d264c5671f6b5b7887d2180642283c33122b9e22b80704c2f392c0e3",
+          "gpuMeanMs": 9.31,
+          "gpuMedianMs": 9.6,
+          "rafFps": 120.4,
           "rafMedianMs": 8.3,
-          "rafP95Ms": 8.7
+          "rafP95Ms": 9.8
         },
         "vista": {
           "file": "mediterraneanKarst-vista.png",
@@ -241,12 +241,12 @@
           "file": "palmLagoon-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "f68b0cab99fc16f264ba659d086d5a607da50cc370d9cb38fcabfd257af6dafd",
-          "gpuMeanMs": 11.83,
-          "gpuMedianMs": 11.4,
-          "rafFps": 120.1,
+          "sha256": "228d7a28956f71e801938d1a76b85f88e117e2034db905428c9870c9d8841c0f",
+          "gpuMeanMs": 9.26,
+          "gpuMedianMs": 9.2,
+          "rafFps": 120.4,
           "rafMedianMs": 8.3,
-          "rafP95Ms": 8.9
+          "rafP95Ms": 9.7
         },
         "vista": {
           "file": "palmLagoon-vista.png",

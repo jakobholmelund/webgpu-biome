@@ -394,12 +394,13 @@ and further drawings of it, follows
 what lies in it: up to four spheres (a ball, a stone). The grass under one
 is pressed down beneath it, no leaf goes through it, and the leaves against
 it are held still in the wind. `clear` is a nest pressed round it. With
-`keepSeen` the leaves between the eye and the thing are kept under
-the line of sight to its middle, so its top half shows and how deep it sits
-can be read off: grass taller than a ball otherwise hides the ball. Give
+`keepSeen` the leaves crossing into the 3D sight wedge between the eye and
+the thing are trimmed to that share of its height from the top down (`true`
+is a half); leaves already under the sight line stay untouched, and no
+plant is cut below the sphere's own underside (`y - radius`). Give
 `keepSeen` a share, 0 to 1, and that much of the thing shows from its top
-down (`true` is a half). The thing itself is the host's to draw, and it
-casts no shadow on the grass yet.
+down (`0` leaves it hidden when grass stands over its top). The thing
+itself is the host's to draw, and it casts no shadow on the grass yet.
 
 A thing with `flat: true` is not a sphere but a place something stands
 on, a foot: the grass there is pressed to a third of its height.
@@ -424,11 +425,12 @@ stir of the air at a place, a club swung through: the grass within a
 stride is pushed out and along.
 
 A ball's lie in rough is how much of it stands above the grass: the grass
-holds it up. `thingMiddleFor(grassTall, radius, showing)` gives the height
-of its middle above the ground for a share `showing` of it to stand above
-grass that tall, taking the top of a stand as its plants' mean height. No
-two plants are the same height, so at any one place it is that give or
-take a few millimetres. The lab's "A ball in the grass" panel sets it.
+holds it up. `standTop(species)` gives where the stand's cover sits above
+the ground (`Species.height`), and `thingMiddleFor(grassTall, radius, showing)`
+gives the height of its middle above the ground for a share `showing` of it
+to stand above grass that tall. No two plants are the same height, so at
+any one place it is that give or take a few millimetres. The lab's "A ball
+in the grass" panel sets it.
 
 ## In a host
 

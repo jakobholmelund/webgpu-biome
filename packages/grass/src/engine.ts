@@ -26,7 +26,7 @@ import { makeNoiseTexture } from "./noise.ts";
 import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerTable, packFlowers } from "./flowers.ts";
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
-import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M } from "./things.ts";
+import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
 
 type Int = THREE.Node<"int">;
 type Vec2 = THREE.Node<"vec2">;
@@ -35,8 +35,13 @@ type Vec4 = THREE.Node<"vec4">;
 /** A place's slopes across the picture (d/dx, d/dy), for a texture read inside a branch. */
 type Slopes = [Vec2, Vec2];
 
-/** The top of a stand, as a share of its species' height: its plants stand from 0.78 to 1.08 of that. */
-const STAND_TOP = 0.93;
+/** The top of a stand, as a share of its species' height: rough stands reach `Species.height` cleanly. */
+const STAND_TOP = 1;
+
+/** Where the top of a stand of `species` really sits (m above the ground), for seating a ball or collider on it. */
+export function standTop(species: Pick<Species, "height">): number {
+  return Math.max(0, species.height) * STAND_TOP;
+}
 /**
  * How dark a stand is as a whole beside its leaves' own colour, 0..1: its roots are in its own shade, and
  * what is seen of it from any way off is root to tip together. For a host that says what colour a stand
@@ -114,8 +119,7 @@ export interface GrassThing {
 /**
  * Where the middle of a ball goes (m above its ground) for `showing` of its height, 0..1, to stand above
  * grass `grassTall` high: a ball in rough is held up by the grass, and its lie is how much of it shows.
- * Never lower than resting on the ground. (The top of a stand is its plants' mean height, a little
- * under the species' own: no two plants are the same height, so at any one place it is this give or take.)
+ * Never lower than resting on the ground.
  */
 export function thingMiddleFor(grassTall: number, radius: number, showing: number): number {
   const top = grassTall * STAND_TOP;
@@ -304,11 +308,8 @@ const LEAF_RIB_WIDE = 0.035;
 const LEAF_RIM = 0.14;
 /** How dark the line between two veins is. */
 const LEAF_VEIN = 0.07;
-/** The lane kept open between the eye and a thing in the grass is this many times the thing's own breadth: in turf, and in grass a hand high or more. */
 /** Grass under something that stands on it is this share of its height. */
 const THING_TROD_TALL = 0.35;
-const THING_LANE = 1.2;
-const THING_LANE_TALL = 2.2;
 /** Mown turf no taller than this (m) is one even sward; by twice this it is plants again. */
 const SWARD_BELOW_M = 0.03;
 /** The leaves' swing runs downwind in waves this long (m). */
@@ -680,6 +681,8 @@ export function createGrass(options: GrassOptions): Grass {
   const thingAt = Array.from({ length: MAX_THINGS }, () => uniform(new THREE.Vector4(0, -9999, 0, 0)));
   const thingHow = Array.from({ length: MAX_THINGS }, () => uniform(new THREE.Vector4(0, 0, 0, 0)));
   const uThingsBound = uniform(new THREE.Vector4(0, -9999, 0, 0));
+  const uThingsKeepSeen = uniform(0);
+  const uThingCount = uniform(0);
   // Where something has gone through the grass (x, z, how broad, when), in the order it went; and a stir of the air at a place (x, z, and which way and how hard).
   const trail = uniformArray(Array.from({ length: MAX_TRAIL }, () => new THREE.Vector4()), "vec4");
   const uTrailCount = uniform(0);
@@ -815,8 +818,8 @@ export function createGrass(options: GrassOptions): Grass {
     push.addAssign(out.mul(float(1).sub(smoothstep(float(0.05), float(STIR_REACH_M), away)).mul(min(hard, float(1.25))).mul(step(float(0.01), hard)).mul(0.25)));
     return vec4(push.x, push.y, mix(float(1), float(TRAIL_TALL), kept.z), kept.w.mul(uWet));
   };
-  /** How tall a plant rooted at `xz` (its ground at `gy`) stands among the things in the grass: `tall`, less whatever they take. `luck` 0..1 is the plant's own. */
-  const amongThings = (tall: THREE.Node<"float">, xz: Vec2, gy: THREE.Node<"float">, luck: THREE.Node<"float">): THREE.Node<"float"> => {
+  /** How tall a plant rooted at `xz` (its ground at `gy`) stands among the things in the grass: `tall`, less whatever they take (trod, nest clear, under-sphere cap). */
+  const amongThings = (tall: THREE.Node<"float">, xz: Vec2, gy: THREE.Node<"float">): THREE.Node<"float"> => {
     let t = tall;
     for (let i = 0; i < MAX_THINGS; i++) {
       const c = thingAt[i];
@@ -833,21 +836,6 @@ export function createGrass(options: GrassOptions): Grass {
       // (Under it: no taller than its underside there.)
       const under = max(c.y.sub(pow(max(r.mul(r).sub(d.mul(d)), float(0)), float(0.5))).sub(gy).sub(0.002), float(0));
       t = mix(t, min(t, under), step(d, r).mul(there));
-      // (Between the eye and it: under the line of sight to its middle, for most plants, in a lane a little wider than it is.)
-      // (To the height on it above which it is to show: its top less that share of its height.)
-      const share = thingHow[i].y;
-      const lineTo = c.y.add(r.mul(float(1).sub(share.mul(2))));
-      const eye = vec3(uCamPos.x.sub(c.x), uCamPos.y.sub(lineTo), uCamPos.z.sub(c.z));
-      const eyeFlat = max(length(vec2(eye.x, eye.z)), float(1e-4));
-      const dir = vec2(eye.x, eye.z).div(eyeFlat);
-      const toward = dot(rel, dir);
-      const aside = abs(rel.x.mul(dir.y).sub(rel.y.mul(dir.x)));
-      const sight = max(lineTo.sub(gy).add(toward.mul(eye.y).div(eyeFlat)), float(0));
-      // (Every plant in the lane, each to somewhere under the line: at a sward's density one plant in ten
-      // left standing is leaf enough to hide a ball. And a wider lane through taller grass, whose leaves hang in from the sides.)
-      const laneWide = mix(float(THING_LANE), float(THING_LANE_TALL), smoothstep(float(0.06), float(0.15), tall));
-      const lane = float(1).sub(smoothstep(r.mul(laneWide).mul(0.8), max(r.mul(laneWide).mul(1.7), float(1e-4)), aside)).mul(step(float(0), toward)).mul(step(float(1e-4), share)).mul(there);
-      t = mix(t, min(t, sight.mul(mix(float(0.6), float(1), luck))), lane);
     }
     return t;
   };
@@ -1613,8 +1601,9 @@ export function createGrass(options: GrassOptions): Grass {
   };
 
   /** The share of a square's leaves that stand at `away` metres from the eye, 1 at the eye to 0 at its reach, level at both. */
-  const leavesAt = (away: THREE.Node<"float">, range: number): THREE.Node<"float"> => {
-    const reach = max(float(range * LEAF_REACH).mul(uTransLeafA.x), float(0.05));
+  const leavesAt = (away: THREE.Node<"float">, range: number | THREE.Node<"float">): THREE.Node<"float"> => {
+    const rangeNode = typeof range === "number" ? float(range) : range;
+    const reach = max(rangeNode.mul(LEAF_REACH).mul(uTransLeafA.x), float(0.05));
     const q = clamp(away.div(reach), float(0), float(1));
     return pow(max(float(1).sub(q.mul(q)), float(0)), uTransLeafA.y);
   };
@@ -2056,24 +2045,39 @@ export function createGrass(options: GrassOptions): Grass {
     // at its own length and only as far along as where it crosses that height (see `cutAt`): the stand
     // has a level top of cut ends, with the shorter leaves' own tips below it.
     const mown = max(isCut, isSquare);
+    // The leaf arches: upright at the root, bending over more and more towards the tip.
+    const lean0 = vec2(st.x, st.y).add(out2.mul(fine ? float(0.2).add(rb.mul(0.42)) : float(0.25).add(rb.mul(0.3))).mul(blade.z));
     // (A dead leaf is an old one: the plant's lowest, down in the stand under the live ones, not up among their tips.)
     // (A dead stem is last year's, and stands as tall as this year's.)
     const oldLeaf = mix(float(1), mix(float(DEAD_LEAF_TALL), float(1), stem), step(hashCell(hcell.add(b.mul(9.7).add(63.0))), deadShare));
     // (Where only some stems are in seed, those stand a fifth over the leaves, as a flowering stem does.)
     const seedStalk = mix(float(1), float(SEED_STALK_TALL), fertile.mul(step(float(1e-3), form.z)).mul(float(1).sub(step(float(0.999), seedShare))));
-    const bladeTall = mix(tall.mul(float(1).sub(stand.y.mul(0.5)).add(rh.mul(stand.y))), tall.mul(float(0.85).add(rh.mul(0.95))), mown).mul(oldLeaf).mul(seedStalk);
+    // Compensate curved arc length for rough stands (`>= 2.6 cm`, untouched on greens/fairways `< 1.5 cm` and in Specimen/bakeGround)
+    // so arching rough stands reach `Species.height` cleanly without drowning under curved arc-length foreshortening.
+    const roughLeaf =
+      o.field && fine
+        ? smoothstep(float(0.015), float(0.026), stand.x)
+            .mul(float(1).sub(smoothstep(float(0.17), float(0.26), stand.x)))
+            .mul(float(1).sub(stem))
+            .mul(float(1).sub(smoothstep(uLeafReach.mul(0.55), uLeafReach.mul(0.9), dist)))
+        : float(0);
+    const leanMag0 = max(length(lean0), float(1e-4));
+    const bend0 = clamp(leanMag0.mul(float(1.6).add(blade.w.mul(0.4))), float(1e-3), float(2.6));
+    const archLift = bend0.div(sin(min(bend0, float(1.48))));
+    const roughCut = o.field && fine ? smoothstep(float(0.015), float(0.026), tall).mul(roughLeaf) : float(0);
+    const cutTall = tall.mul(mix(float(1), float(0.96).add(rh.mul(float(0.18).add(stand.y.mul(0.45)))), roughCut));
+    const unmownTall = tall.mul(mix(float(1).sub(stand.y.mul(0.5)).add(rh.mul(stand.y)), float(1).sub(stand.y.mul(0.35)).add(rh.mul(stand.y.mul(0.75))).mul(archLift), roughLeaf));
+    const mownTall = tall.mul(mix(float(0.85).add(rh.mul(0.95)), archLift.mul(float(1.06).add(rh.mul(0.85))), roughLeaf));
+    const bladeTall = mix(unmownTall, mownTall, mown).mul(oldLeaf).mul(seedStalk);
     // (A stem in flower: its strip is broader by `FLOWER_OUT`, for the tuft to be drawn on. See `leafMaterial`.)
     const stemPixels = o.field ? leafWidth.mul(2).div(max(pixel, float(1e-6))) : float(40);
     const inFlowerBase = fine ? step(hashCell(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
-    // (The root is sunk a little so no leaf floats on a slope: 3 cm for tall grass, less for a leaf shorter than that.)
-    const sink0 = min(float(0.03), bladeTall.mul(0.4));
+    // (The root is sunk a little so no leaf floats on a slope: kept shallow on close rough so blades stand at their true height.)
+    const sink0 = mix(min(float(0.03), bladeTall.mul(0.4)), min(float(0.004), bladeTall.mul(0.12)), roughLeaf);
     // A fine plant has three leaves, and more the denser its species is above
     // 1: as many as its density times three, the odd leaf on some plants and
     // not on others. The leaves it has no use for are not drawn.
     const spare = fine ? float(1).sub(step(b.add(hashCell(hcell.add(77.7))), max(stand.z, float(1)).mul(PLANT_LEAVES))) : float(0);
-
-    // The leaf arches: upright at the root, bending over more and more towards the tip.
-    const lean0 = vec2(st.x, st.y).add(out2.mul(fine ? float(0.2).add(rb.mul(0.42)) : float(0.25).add(rb.mul(0.3))).mul(blade.z));
     // In a wind no leaf is still, and none only leans: each swings in a small figure of eight, the
     // swing running up the leaf a little late towards its tip, more in a wind and less for a stiff grass.
     const swingWave = dot(xz, vec2(uWind.x, uWind.y)).mul(-6.2832 / SWING_WAVE_M).add(sin(xz.x.mul(1.7).add(xz.y.mul(0.9))).mul(1.3)).add(sin(xz.y.mul(2.1).sub(xz.x.mul(0.6))).mul(1.1));
@@ -2112,7 +2116,7 @@ export function createGrass(options: GrassOptions): Grass {
     type FNode = THREE.Node<"float">;
     const thingAdj = o.field && fine
       ? Fn(
-          ([footP, lean0P, swingBaseP, swingByBaseP, tallP, bladeTallP, sink0P, droopP, mownP, stemP, spareP, mownTopUP, mownMaskP, bladePadP]: [
+          ([footP, lean0P, swingBaseP, swingByBaseP, tallP, bladeTallP, sink0P, droopP, mownP, stemP, spareP, mownTopUP, mownMaskP, bladePadP, camPosP, rbP, fromSunP]: [
             Vec3,
             Vec2,
             FNode,
@@ -2127,86 +2131,209 @@ export function createGrass(options: GrassOptions): Grass {
             FNode,
             FNode,
             FNode,
+            Vec3,
+            FNode,
+            FNode,
           ]) => {
             const addLean = vec2(0, 0).toVar();
             const thingCut = float(1).toVar();
             const freeKeep = float(1).toVar();
             const ringList = o.ringYs ?? [...FINE_RINGS.map((r) => r[1]), 1];
             const bCentre = vec3(uThingsBound.x, uThingsBound.y, uThingsBound.z);
-            const toB = footP.sub(bCentre);
-            const limB = uThingsBound.w.add(bladeTallP).add(bladePadP.mul(1.2)).add(0.04);
-            const nearBound = dot(toB, toB).lessThan(limB.mul(limB));
-            If(uThingsBound.w.greaterThan(1e-5).and(tallP.greaterThan(1e-4)).and(spareP.lessThan(0.5)).and(nearBound), () => {
-              freeKeep.assign(
-                min(
-                  freeOfThings(footP.add(vec3(0, tallP.mul(0.5), 0))),
-                  freeOfThings(footP.add(vec3(lean0P.x.mul(0.35), float(0.5), lean0P.y.mul(0.35)).mul(bladeTallP))),
-                ),
-              );
+            const maxLean = length(lean0P).add(swingByBaseP.mul(1.2));
+            const maxHoriz = bladeTallP.mul(min(float(1), maxLean.mul(float(0.88).add(droopP.mul(0.24)))));
+            const limXZ = uThingsBound.w.add(bladePadP).mul(THING_CHEEK_MARGIN).add(maxHoriz).add(0.015);
+            const dFootXZ = vec2(footP.x.sub(bCentre.x), footP.z.sub(bCentre.z));
+            const nearSphereBound = dot(dFootXZ, dFootXZ)
+              .lessThan(limXZ.mul(limXZ))
+              .and(footP.y.sub(bCentre.y).lessThan(uThingsBound.w.add(bladePadP).add(0.04)))
+              .and(footP.y.add(bladeTallP).sub(bCentre.y).greaterThan(uThingsBound.w.add(bladePadP).add(0.03).negate()));
+            const bToCamXZ = vec2(camPosP.x.sub(bCentre.x), camPosP.z.sub(bCentre.z));
+            const bEyeFlat = max(length(bToCamXZ), float(1e-4));
+            const bDirXZ = bToCamXZ.div(bEyeFlat);
+            const relFootB = vec2(footP.x.sub(bCentre.x), footP.z.sub(bCentre.z));
+            const tipEstB = relFootB.add(lean0P.mul(bladeTallP.mul(0.75)));
+            const alongB0 = dot(relFootB, bDirXZ);
+            const alongB1 = dot(tipEstB, bDirXZ);
+            const asideB0 = relFootB.x.mul(bDirXZ.y).sub(relFootB.y.mul(bDirXZ.x));
+            const asideB1 = tipEstB.x.mul(bDirXZ.y).sub(tipEstB.y.mul(bDirXZ.x));
+            const boundW = uThingsBound.w.add(bladePadP.mul(1.5)).add(0.022);
+            const straddlesB = asideB0.mul(asideB1).lessThanEqual(0);
+            const closeAsideB = min(abs(asideB0), abs(asideB1)).lessThan(boundW).or(straddlesB);
+            const inSightBound = uThingsKeepSeen
+              .greaterThan(0.5)
+              .and(max(alongB0, alongB1).greaterThan(uThingsBound.w.add(0.02).negate()))
+              .and(min(alongB0, alongB1).lessThan(bEyeFlat.add(0.02)))
+              .and(closeAsideB);
+            const nearBound = nearSphereBound.or(inSightBound);
+            If(fromSunP.lessThan(0.5).and(uThingCount.greaterThan(0.5)).and(uThingsBound.w.greaterThan(1e-5)).and(tallP.greaterThan(1e-4)).and(spareP.lessThan(0.5)).and(nearBound), () => {
               const swingByLocal = swingByBaseP.mul(freeKeep).toVar();
               const spineP = (s: FNode, addP: Vec2) =>
                 spineWith(footP, lean0P, swingBaseP, swingByLocal, tallP, bladeTallP, sink0P, droopP, mownP, stemP, s, addP);
-              // Stage 1: deflect leaning blades smoothly around nearby spheres' cheeks.
-              const cPts = COARSE_RING_US.map((u) => spineP(float(u), vec2(0, 0)).toVar());
-              const stageAdd = vec2(0, 0).toVar();
-              for (let i = 0; i < MAX_THINGS; i++) {
-                const c = thingAt[i];
-                const r = c.w;
-                const cVec = vec3(c.x, c.y, c.z);
-                const R = r.add(bladePadP);
-                const toC3 = footP.sub(cVec);
-                const limC = bladeTallP.add(R.mul(1.2)).add(0.04);
-                If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
-                  let qDist = pointSegmentDistNode(cPts[0], cPts[1], cVec);
-                  for (let j = 1; j < cPts.length - 1; j++) qDist = min(qDist, pointSegmentDistNode(cPts[j], cPts[j + 1], cVec));
-                  const triggerR = R.mul(THING_CHEEK_MARGIN);
-                  const toXZ = vec2(c.x.sub(footP.x), c.z.sub(footP.z));
-                  const dXZ = length(toXZ);
-                  If(qDist.lessThan(triggerR).and(dXZ.greaterThan(r.mul(0.85))), () => {
-                    const dir = toXZ.div(dXZ);
-                    const lMag = max(length(lean0P), float(1e-4));
-                    const lDir = lean0P.div(lMag);
-                    const crossVal = toXZ.x.mul(lDir.y).sub(toXZ.y.mul(lDir.x));
-                    const missXZ = abs(crossVal);
-                    const sideSign = step(float(0), crossVal).mul(2).sub(1);
-                    const cheek = vec2(dir.y.negate().mul(sideSign), dir.x.mul(sideSign));
-                    const away = dir.negate();
-                    const pen = triggerR.sub(qDist);
-                    const into = step(float(0), dot(toXZ, lean0P));
-                    const glancing = smoothstep(r.mul(0.2), max(r.mul(0.55), float(1e-4)), missXZ).mul(into);
-                    const atRim = float(1).sub(smoothstep(R.mul(0.85), max(R.mul(1.25), float(1e-4)), dXZ));
-                    const sideGain = pen.div(max(dXZ, R)).mul(1.35).mul(glancing);
-                    const backGain = pen.div(max(bladeTallP.mul(0.55), R)).mul(0.9).mul(atRim);
-                    stageAdd.addAssign(cheek.mul(sideGain).add(away.mul(backGain)));
-                  });
-                });
-              }
-              const addLen = length(stageAdd);
-              addLean.assign(addLen.greaterThan(THING_MAX_DEFLECT).select(stageAdd.mul(float(THING_MAX_DEFLECT).div(max(addLen, float(1e-5)))), stageAdd));
-
-              // Stage 2: two-pass polygonal segment-sphere trimming along this layer's ring sequence.
               const ringU = (j: number, curCut: FNode) =>
                 (j === ringList.length - 2 ? mix(float(ringList[j]), mownTopUP, mownMaskP) : float(ringList[j])).mul(curCut);
-              const trimPass = (padExtra: number) => {
+              const trimSpheresPass = (padExtra: number) => {
                 const curCut = thingCut.toVar();
                 const sUs = ringList.map((_, j) => ringU(j, curCut).toVar());
                 const sPts = sUs.map((u) => spineP(u, addLean).toVar());
                 for (let i = 0; i < MAX_THINGS; i++) {
-                  const c = thingAt[i];
-                  const r = c.w;
-                  const cVec = vec3(c.x, c.y, c.z);
-                  const R = r.add(bladePadP).add(padExtra);
-                  const toC3 = footP.sub(cVec);
-                  const limC = bladeTallP.mul(curCut).add(R).add(0.04);
-                  If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
-                    for (let j = 0; j < sPts.length - 1; j++) {
-                      thingCut.assign(min(thingCut, segmentSphereCutNode(sPts[j], sPts[j + 1], cVec, R, sUs[j], sUs[j + 1])));
-                    }
+                  If(float(i).lessThan(uThingCount), () => {
+                    const c = thingAt[i];
+                    const r = c.w;
+                    const cVec = vec3(c.x, c.y, c.z);
+                    const R = r.add(bladePadP).add(padExtra);
+                    const toC3 = footP.sub(cVec);
+                    const limC = bladeTallP.mul(curCut).add(R).add(0.04);
+                    If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
+                      for (let j = 0; j < sPts.length - 1; j++) {
+                        thingCut.assign(min(thingCut, segmentSphereCutNode(sPts[j], sPts[j + 1], cVec, R, sUs[j], sUs[j + 1])));
+                      }
+                    });
                   });
                 }
               };
-              trimPass(0);
-              If(thingCut.lessThan(0.9999), () => trimPass(THING_PASS2_MARGIN_M));
+
+              // Stage 1 + Stage 2 Pass 1: only for blades near a sphere bound.
+              If(nearSphereBound, () => {
+                freeKeep.assign(
+                  min(
+                    freeOfThings(footP.add(vec3(0, tallP.mul(0.5), 0))),
+                    freeOfThings(footP.add(vec3(lean0P.x.mul(0.35), float(0.5), lean0P.y.mul(0.35)).mul(bladeTallP))),
+                  ),
+                );
+                swingByLocal.assign(swingByBaseP.mul(freeKeep));
+                const cPts = COARSE_RING_US.map((u) => spineP(float(u), vec2(0, 0)).toVar());
+                const stageAdd = vec2(0, 0).toVar();
+                for (let i = 0; i < MAX_THINGS; i++) {
+                  If(float(i).lessThan(uThingCount), () => {
+                    const c = thingAt[i];
+                    const r = c.w;
+                    const cVec = vec3(c.x, c.y, c.z);
+                    const R = r.add(bladePadP);
+                    const toC3 = footP.sub(cVec);
+                    const limC = bladeTallP.add(R.mul(1.2)).add(0.04);
+                    If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
+                      let qDist = pointSegmentDistNode(cPts[0], cPts[1], cVec);
+                      for (let j = 1; j < cPts.length - 1; j++) qDist = min(qDist, pointSegmentDistNode(cPts[j], cPts[j + 1], cVec));
+                      const triggerR = R.mul(THING_CHEEK_MARGIN);
+                      const toXZ = vec2(c.x.sub(footP.x), c.z.sub(footP.z));
+                      const dXZ = length(toXZ);
+                      If(qDist.lessThan(triggerR).and(dXZ.greaterThan(r.mul(0.85))), () => {
+                        const dir = toXZ.div(dXZ);
+                        const lMag = max(length(lean0P), float(1e-4));
+                        const lDir = lean0P.div(lMag);
+                        const crossVal = toXZ.x.mul(lDir.y).sub(toXZ.y.mul(lDir.x));
+                        const missXZ = abs(crossVal);
+                        const sideSign = step(float(0), crossVal).mul(2).sub(1);
+                        const cheek = vec2(dir.y.negate().mul(sideSign), dir.x.mul(sideSign));
+                        const away = dir.negate();
+                        const pen = triggerR.sub(qDist);
+                        const radIn = max(float(0), dot(dir, lean0P));
+                        const hitShare = clamp(pen.div(max(R.mul(THING_CHEEK_MARGIN - 0.9), float(1e-4))), float(0), float(1));
+                        const clearNeed = max(float(0), R.mul(1.015).sub(dXZ)).div(max(bladeTallP.mul(0.6), float(0.018)));
+                        const into = step(float(0), radIn).mul(step(float(1e-6), radIn));
+                        const glancing = smoothstep(r.mul(0.18), max(r.mul(0.52), float(1e-4)), missXZ).mul(into);
+                        const sideGain = pen.div(max(dXZ, R)).mul(1.35).mul(glancing);
+                        const standUp = radIn.mul(float(0.95).sub(glancing.mul(0.35))).add(clearNeed).mul(hitShare);
+                        stageAdd.addAssign(cheek.mul(sideGain).add(away.mul(standUp)));
+                      });
+                    });
+                  });
+                }
+                const addLen = length(stageAdd);
+                addLean.assign(addLen.greaterThan(THING_MAX_DEFLECT).select(stageAdd.mul(float(THING_MAX_DEFLECT).div(max(addLen, float(1e-5)))), stageAdd));
+                trimSpheresPass(0);
+              });
+
+              // Stage 3: single-pass perspective keepSeen sight-wedge trimming.
+              If(inSightBound, () => {
+                const clipSlab = (f0: FNode, f1: FNode, lo: FNode, hi: FNode): [FNode, FNode] => {
+                  const bothNeg = f0.lessThan(0).and(f1.lessThan(0));
+                  const enter = f0.lessThan(0).and(f1.greaterThanEqual(0));
+                  const exit = f0.greaterThanEqual(0).and(f1.lessThan(0));
+                  const tEnter = clamp(f0.negate().div(max(f1.sub(f0), float(1e-9))), float(0), float(1));
+                  const tExit = clamp(f0.div(max(f0.sub(f1), float(1e-9))), float(0), float(1));
+                  return [
+                    bothNeg.select(float(2), enter.select(max(lo, tEnter), lo)),
+                    bothNeg.select(float(-1), exit.select(min(hi, tExit), hi)),
+                  ];
+                };
+                const curCut = thingCut.toVar();
+                const sUs = ringList.map((_, j) => ringU(j, curCut).toVar());
+                const sPts = sUs.map((u) => spineP(u, addLean).toVar());
+                for (let i = 0; i < MAX_THINGS; i++) {
+                  If(float(i).lessThan(uThingCount), () => {
+                    const c = thingAt[i];
+                    const r = c.w;
+                    const share = clamp(thingHow[i].y, float(0), float(1));
+                    const cVec = vec3(c.x, c.y, c.z);
+                    const toCamXZ = vec2(camPosP.x.sub(c.x), camPosP.z.sub(c.z));
+                    const eyeFlatC = max(length(toCamXZ), float(1e-4));
+                    const dirXZC = toCamXZ.div(eyeFlatC);
+                    const relFootC = vec2(footP.x.sub(c.x), footP.z.sub(c.z));
+                    const tipEstC = relFootC.add(lean0P.mul(bladeTallP.mul(0.75)));
+                    const alongC0 = dot(relFootC, dirXZC);
+                    const alongC1 = dot(tipEstC, dirXZC);
+                    const asideC0 = relFootC.x.mul(dirXZC.y).sub(relFootC.y.mul(dirXZC.x));
+                    const asideC1 = tipEstC.x.mul(dirXZC.y).sub(tipEstC.y.mul(dirXZC.x));
+                    const bandW = r.add(bladePadP.mul(1.5)).add(0.022);
+                    const closeAsideC = min(abs(asideC0), abs(asideC1)).lessThan(bandW).or(asideC0.mul(asideC1).lessThanEqual(0));
+                    const inSightBand = r
+                      .greaterThan(1e-5)
+                      .and(share.greaterThan(1e-4))
+                      .and(footP.y.sub(c.y).lessThanEqual(bladeTallP.add(r)))
+                      .and(max(alongC0, alongC1).greaterThan(r.add(0.02).negate()))
+                      .and(min(alongC0, alongC1).lessThan(eyeFlatC.add(0.02)))
+                      .and(closeAsideC);
+                    If(inSightBand, () => {
+                      const toEye = camPosP.sub(cVec);
+                      const d = max(length(toEye), float(1e-4));
+                      const eyeFlat = max(length(vec2(toEye.x, toEye.z)), float(1e-4));
+                      const dirXZ = vec2(toEye.x, toEye.z).div(eyeFlat);
+                      const fwd3 = toEye.negate().div(d);
+                      const right3 = vec3(dirXZ.y.negate(), float(0), dirXZ.x);
+                      const up3 = vec3(dirXZ.x.negate().mul(toEye.y.div(d)), eyeFlat.div(d), dirXZ.y.negate().mul(toEye.y.div(d)));
+                      const rProj = r.mul(d).div(sqrt(max(d.mul(d).sub(r.mul(r)), float(1e-6))));
+                      const shareEff = clamp(share.add(sin(share.mul(Math.PI * 2)).mul(0.038)), float(0), float(1));
+                      const tipLift = float(1).sub(smoothstep(float(0.9), float(1), share)).mul(float(THING_SIGHT_TIP_LIFT_M).add(rbP.sub(0.5).mul(0.002)));
+                      const yLine = float(1).sub(shareEff.mul(2)).mul(rProj).add(tipLift);
+                      const nSight = up3.sub(fwd3.mul(yLine.div(d)));
+                      const underY = cVec.y.sub(r);
+                      const padW = bladePadP.add(THING_SIGHT_WINDOW_PAD_M);
+                      for (let j = 0; j < sPts.length - 1; j++) {
+                        const a = sPts[j];
+                        const bPt = sPts[j + 1];
+                        const rA = a.sub(camPosP);
+                        const rB = bPt.sub(camPosP);
+                        const hA = dot(rA, nSight);
+                        const hB = dot(rB, nSight);
+                        const validSeg = hA.greaterThan(0).or(hB.greaterThan(0)).and(a.y.greaterThan(underY).or(bPt.y.greaterThan(underY)));
+                        const zetaA = dot(rA, fwd3);
+                        const zetaB = dot(rB, fwd3);
+                        const xA = dot(rA, right3);
+                        const xB = dot(rB, right3);
+                        const wA = rProj.mul(zetaA.div(d)).add(padW);
+                        const wB = rProj.mul(zetaB.div(d)).add(padW);
+                        let tLo: FNode = float(0);
+                        let tHi: FNode = float(1);
+                        [tLo, tHi] = clipSlab(hA, hB, tLo, tHi);
+                        [tLo, tHi] = clipSlab(wA.sub(xA), wB.sub(xB), tLo, tHi);
+                        [tLo, tHi] = clipSlab(wA.add(xA), wB.add(xB), tLo, tHi);
+                        [tLo, tHi] = clipSlab(zetaA.sub(0.01), zetaB.sub(0.01), tLo, tHi);
+                        [tLo, tHi] = clipSlab(d.add(r.mul(0.55)).sub(zetaA), d.add(r.mul(0.55)).sub(zetaB), tLo, tHi);
+                        [tLo, tHi] = clipSlab(a.y.sub(underY), bPt.y.sub(underY), tLo, tHi);
+                        const hit = validSeg.and(tLo.lessThanEqual(tHi));
+                        const uCut = sUs[j].add(sUs[j + 1].sub(sUs[j]).mul(tLo));
+                        thingCut.assign(min(thingCut, hit.select(uCut, float(1))));
+                      }
+                    });
+                  });
+                }
+              });
+
+              // Stage 2 Pass 2: run after Stage 3 so even shortened arcs keep exact polygonal clearance.
+              If(nearSphereBound.and(thingCut.lessThan(0.9999)), () => trimSpheresPass(THING_PASS2_MARGIN_M));
+
               If(bladeTallP.mul(thingCut).lessThan(THING_MIN_BLADE_M), () => {
                 thingCut.assign(float(0));
               });
@@ -2218,7 +2345,7 @@ export function createGrass(options: GrassOptions): Grass {
           lean0,
           swingBase,
           swingByBase,
-          tall,
+          cutTall,
           bladeTall,
           sink0,
           blade.w,
@@ -2232,6 +2359,9 @@ export function createGrass(options: GrassOptions): Grass {
             const ribExt = o.folded ? width.mul(sin(foldBy).div(cos(foldBy))).mul(float(1).sub(stem)) : float(0);
             return sqrt(width.mul(maxWidthMult).mul(width.mul(maxWidthMult)).add(ribExt.mul(ribExt))).add(THING_EDGE_CLEAR_M);
           })(),
+          uCamPos,
+          rb,
+          uFromSun,
         )
       : vec4(0, 0, 1, 1);
     const addLean = vec2(thingAdj.x, thingAdj.y);
@@ -2259,7 +2389,7 @@ export function createGrass(options: GrassOptions): Grass {
     const leanBy = max(length(lean2), float(1e-4));
     const leanTo = lean2.div(leanBy);
     const bendAll = clamp(leanBy.mul(float(1.6).add(blade.w.mul(0.4))), float(1e-3), float(2.6));
-    const baseCutAt = mix(float(1), asin(clamp(tall.mul(bendAll).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bendAll), mown);
+    const baseCutAt = mix(float(1), asin(clamp(cutTall.mul(bendAll).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bendAll), mown);
     const bendHere = bendAll.mul(sEff).mul(baseCutAt);
     const tiltBy = clamp(leanBy.mul(STEM_TILT), float(0), float(1.2));
     const goesOut = mix(float(1).sub(cos(bendHere)).div(bendAll), sin(tiltBy).mul(sEff), stem);
@@ -2487,14 +2617,22 @@ export function createGrass(options: GrassOptions): Grass {
     return mat;
   };
 
-  const makeLayer = (L: GrassLayer, fine: boolean, name: string, uFocus: THREE.UniformNode<"vec2", THREE.Vector2>, isHorizon = false) => {
+  const makeLayer = (
+    L: GrassLayer,
+    fine: boolean,
+    name: string,
+    uFocus: THREE.UniformNode<"vec2", THREE.Vector2>,
+    isHorizon = false,
+    isLieOnly = false,
+  ) => {
     const total = L.count * L.count;
     // (A leaf of the nearest squares is seen large: it has five joints to bend by, where three carry one further off.)
     // (And those leaves are folded along the rib, in their geometry: far ones are too small for it to show.)
-    const foldedLayer = fine && name.startsWith("Near");
-    const layerRings = fine ? (name.startsWith("Near") ? fineRings(FINE_RINGS, 5) : FINE_RINGS) : isHorizon ? HORIZON_RINGS : TUFT_RINGS;
+    const foldedLayer = fine && name.startsWith("Near") && !isLieOnly;
+    const layerRings = fine ? (foldedLayer ? fineRings(FINE_RINGS, 5) : FINE_RINGS) : isHorizon ? HORIZON_RINGS : TUFT_RINGS;
     /** How much of the layer is drawn, 0..1: a near layer comes and goes with the eye's distance (see `update`). */
-    const uGate = uniform(1);
+    const uGate = uniform(isLieOnly ? 0 : 1);
+    const uUseFocusDist = uniform(0);
     // What the compute pass leaves for each plant: its lean (x, z), height and gust;
     // its species and reach (a tuft) or broadening (a fine plant); its lit colour and the ground's height.
     const stateAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
@@ -2520,7 +2658,7 @@ export function createGrass(options: GrassOptions): Grass {
     const place = (idx: THREE.Node<"uint"> | THREE.Node<"float">) => placeInSquare(idx, L.count, L.spacing, uFocus, fine);
 
     const compute = Fn(() => {
-      const { cell, hcell, r0, xz } = place(instanceIndex);
+      const { cell, r0, xz } = place(instanceIndex);
       const outState = vec4(0, 0, 0, 0).toVar();
       const outShape = vec4(0, 0, 0, 0).toVar();
       const outCol = vec4(0, 0, 0, 0).toVar();
@@ -2557,7 +2695,7 @@ export function createGrass(options: GrassOptions): Grass {
           const stand = row(k, 0);
           const habit = row(k, 3);
           const tall0 = stand.x;
-          const castsShadow = fine && L.range < SHADOW_NEAR_RANGE_M;
+          const castsShadow = fine && !isLieOnly && L.range < SHADOW_NEAR_RANGE_M;
           const shadowPad = castsShadow ? uShadowOn.mul(min(tall0.div(max(uSun.y, float(0.15))), float(0.75))) : float(0);
           // (This species' own reach, as `plantReach` works it out: its patches, its spread or its mown
           // leaves' length, and the luck of the plant, its stand and its seed.)
@@ -2587,9 +2725,11 @@ export function createGrass(options: GrassOptions): Grass {
             // outward, none at its range (no smoothstep: its flat ends would show
             // as a ring where the thinning starts and another where it ends).
             const fadeDist = fine ? distance(xz, uFocus) : dist;
+            const fineDist = isLieOnly ? fadeDist : uUseFocusDist.greaterThan(0.5).select(fadeDist, fromThick(xz));
+            const fineRange = isLieOnly ? float(L.range / LEAF_REACH) : uUseFocusDist.greaterThan(0.5).select(float(L.range / LEAF_REACH), float(L.range));
             // (Most of a stand of stems is drawn however thin they are in the picture: a stem to the knee is seen as a
             // line long after it is too thin to be seen as a breadth, and from above a marsh without them is its bare floor.)
-            const viewShare0 = (fine ? leavesAt(fromThick(xz), L.range).mul(max(leafSeen(row(k, 1).x.add(row(k, 1).y.mul(0.5)), dist), row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(L.range * 0.12).div(L.range * 0.88)), float(0), float(1)), float(0.85)))
+            const viewShare0 = (fine ? leavesAt(fineDist, fineRange).mul(max(leafSeen(row(k, 1).x.add(row(k, 1).y.mul(0.5)), dist), row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(L.range * 0.12).div(L.range * 0.88)), float(0), float(1)), float(0.85)))
               .mul(mix(float(1), mix(float(0.74), float(1), chaosThick), disorder))
               .mul(float(1).sub(uStyle.x.mul(0.6)))
               .mul(uAmount)
@@ -2598,7 +2738,25 @@ export function createGrass(options: GrassOptions): Grass {
             const viewShare = viewShare0.mul(uGate);
             // (A density up to 1 is the share of plants that grow; above it every plant grows, with more leaves: see `leaf`.)
             const below = (L as NearLayer).below ?? 0;
-            const shortEnough = below > 0 ? float(1).sub(smoothstep(float(below * 0.6), float(below), tall0)) : float(1);
+            let shortEnough: THREE.Node<"float">;
+            if (isLieOnly) {
+              if (name === "NearLie0" && layers.near.length > 0) {
+                const toCamLie = vec2(uCamPos.x.sub(uFocus.x), uCamPos.z.sub(uFocus.y));
+                const dirLie = toCamLie.div(max(length(toCamLie), float(1e-4)));
+                const relLie = xz.sub(uFocus);
+                const alongLie = dot(relLie, dirLie);
+                const asideLie = abs(relLie.x.mul(dirLie.y).sub(relLie.y.mul(dirLie.x)));
+                shortEnough = smoothstep(float(0.022), float(0.029), tall0)
+                  .mul(float(1).sub(smoothstep(float(0.0012), float(0.0022), row(k, 1).x)))
+                  .mul(step(asideLie, float(0.06)))
+                  .mul(step(float(-0.08), alongLie))
+                  .mul(step(alongLie, float(0.17)));
+              } else {
+                shortEnough = smoothstep(float(0.015), float(0.025), tall0);
+              }
+            } else {
+              shortEnough = below > 0 ? float(1).sub(smoothstep(float(below * 0.6), float(below), tall0)) : float(1);
+            }
             const keepShare = viewShare.mul(min(density, float(1))).mul(shortEnough);
             // (Kept by the cell's rank, not a coin of its own: whatever the share, those kept are evenly spread. A
             // tuft square keeps fewer further off, and fewer still from high up; those left are drawn broader.)
@@ -2658,11 +2816,22 @@ export function createGrass(options: GrassOptions): Grass {
                 // mown to its edge, and what is left at the line is a step half the height it was.
                 // (Not stems: a rush at its stand's edge is as tall as any other, and stands over the grass beside it.)
                 tallNode.mulAssign(mix(clamp(canopyAt(xz).div(max(tall0, float(1e-4))), float(0.3), float(1)), float(1), max(smoothstep(float(0), row(k, 11).y.mul(uEdgeBlendScale).mul(0.9).add(uTransGround.w), here.edge), row(k, 12).y)));
+                const isMown = step(float(0.5), row(k, 2).x);
+                const roughScale = fine
+                  ? smoothstep(float(0.015), float(0.026), tall0)
+                      .mul(float(1).sub(smoothstep(float(0.17), float(0.26), tall0)))
+                      .mul(float(1).sub(row(k, 12).y))
+                      .mul(smoothstep(float(0.04), float(0.28), viewShare))
+                  : float(0);
                 if (fine) {
                   // (A pile is a pile only while it is thick. Where the square thins out, lone leaves a centimetre tall on close-mown turf are dark specks on it, so there they sink away and leave the turf to the ground.)
                   const closeMown = float(1).sub(smoothstep(float(0.015), float(0.03), tall0));
                   tallNode.mulAssign(mix(smoothstep(float(0), float(0.5), viewShare), smoothstep(float(0), float(0.35), viewShare), closeMown));
-                  tallNode.mulAssign(mix(float(1), mix(float(0.74), float(1.26), chaosTall), disorder));
+                  const chaosRaw = mix(float(0.74), float(1.26), chaosTall);
+                  const chaosRough = mix(float(0.88), float(1.16), chaosTall);
+                  const chaosBand = mix(chaosRaw, chaosRough, roughScale);
+                  const chaosEff = chaosBand.sub(1).mul(float(1).sub(isMown.mul(roughScale).mul(0.55))).add(1);
+                  tallNode.mulAssign(mix(float(1), chaosEff, disorder));
                 }
 
                 // Clumps (after Sucker Punch's grass for Ghost of Tsushima, GDC 2021):
@@ -2673,7 +2842,9 @@ export function createGrass(options: GrassOptions): Grass {
                 // (Near tufts match fine blades' clump strength so the handoff doesn't pop; further tufts use full clumps.)
                 const nearTuft = fine ? float(1) : float(1).sub(smoothstep(uLeafReach.mul(0.45), uLeafReach.mul(2.0), dist)).mul(uTransTuftB.w);
                 const clumped = clumpAmt.mul(fine ? float(0.5) : mix(float(1), float(0.55), nearTuft));
-                const clumpTall = mix(float(0.74), float(1.16), hash21(clumpId.add(3.7))).mul(mix(float(1.08), float(0.85), smoothstep(float(0.05), float(0.6), clumpBest)));
+                const clumpTallRaw = mix(float(0.74), float(1.16), hash21(clumpId.add(3.7))).mul(mix(float(1.08), float(0.85), smoothstep(float(0.05), float(0.6), clumpBest)));
+                const clumpTallRough = mix(float(0.9), float(1.12), hash21(clumpId.add(3.7))).mul(mix(float(1.06), float(0.93), smoothstep(float(0.05), float(0.6), clumpBest)));
+                const clumpTall = mix(clumpTallRaw, mix(clumpTallRough, float(1), isMown.mul(0.55)), roughScale);
                 const clumpTone = hash21(clumpId.add(71.1)).sub(0.5);
                 tallNode.mulAssign(mix(float(1), clumpTall, clumped));
                 const base = vec3(baseCol.x, baseCol.y, baseCol.z).mul(vec3(1).add(vec3(0.22, 0.12, -0.07).mul(clumpTone).mul(clumped)));
@@ -2685,7 +2856,8 @@ export function createGrass(options: GrassOptions): Grass {
 
                 const lodKeep = float(1);
                 const pressed = fine ? pressedAt(xz) : vec4(0, 0, 1, 0);
-                const tall = (fine ? amongThings(tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(lodKeep), xz, gy, hashCell(hcell.add(57.3))) : tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(lodKeep)).mul(pressed.z);
+                const plantFactor = mix(float(0.78).add(r0.mul(0.3)), mix(float(0.92).add(r0.mul(0.22)), float(0.98).add(r0.mul(0.2)), isMown), roughScale);
+                const tall = (fine ? amongThings(tallNode.mul(plantFactor).mul(grow).mul(lodKeep), xz, gy) : tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(lodKeep)).mul(pressed.z);
 
                 // Gusts: wind does not arrive as even waves. A field of stronger and
                 // weaker air, broad patches with smaller ones inside, travels downwind
@@ -2745,8 +2917,8 @@ export function createGrass(options: GrassOptions): Grass {
     geometries.push(geo);
     materials.push(mat);
     group.add(mesh);
-    if (fine) fineSquares.push({ uFocus, uGate, range: L.range });
-    return { compute, reset, uFocus, uGate, mesh, fine, isHorizon, range: L.range, drawArgs, attrs: [stateAttr, shapeAttr, colAttr, cellAttr, drawArgs], total, leaves: total * L.blades };
+    if (fine && !isLieOnly) fineSquares.push({ uFocus, uGate, range: L.range });
+    return { compute, reset, uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, drawArgs, attrs: [stateAttr, shapeAttr, colAttr, cellAttr, drawArgs], total, leaves: total * L.blades };
   };
 
   const far = makeLayer(layers.far, false, "Far", uniform(new THREE.Vector2()));
@@ -2754,8 +2926,16 @@ export function createGrass(options: GrassOptions): Grass {
   const peak = makeLayer(layers.peak, true, "Peak", uniform(new THREE.Vector2()));
   const mid = makeLayer(layers.mid, true, "Mid", uMidFocus);
   const nears = layers.near.map((L, i) => ({ L, layer: makeLayer(L, true, `Near${i}`, uniform(new THREE.Vector2())) }));
+  const lieDefs: NearLayer[] =
+    layers.near.length === 0
+      ? [
+          { count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 },
+          { count: 112, spacing: 0.0048, blades: 4, range: 0.27, within: 1.35 },
+        ]
+      : [{ count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 }];
+  const lieNears = lieDefs.map((L, i) => makeLayer(L, true, `NearLie${i}`, uniform(new THREE.Vector2()), false, true));
   const wide = layers.wide ? makeLayer(layers.wide, true, "Wide", uniform(new THREE.Vector2())) : null;
-  const all = [far, horizon, ...nears.map((n) => n.layer), peak, mid, ...(wide ? [wide] : [])];
+  const all = [far, horizon, ...nears.map((n) => n.layer), ...lieNears, peak, mid, ...(wide ? [wide] : [])];
   const shown = { tufts: true, leaves: true };
 
   const createSpecimen = (at: { x: number; y: number; z: number }): Specimen => {
@@ -3418,7 +3598,8 @@ export function createGrass(options: GrassOptions): Grass {
     return [near.mesh, far.mesh];
   };
   const bloomMeshes = makeBlooms();
-  const stats = { plants: all.reduce((n, l) => n + l.total, 0), leaves: all.reduce((n, l) => n + l.leaves, 0), computed: 0, flowers: BLOOM_NEAR.count * BLOOM_NEAR.count + BLOOM_FAR.count * BLOOM_FAR.count, flowersDrawn: 0 };
+  const baseLayers = all.filter((l) => !l.isLieOnly);
+  const stats = { plants: baseLayers.reduce((n, l) => n + l.total, 0), leaves: baseLayers.reduce((n, l) => n + l.leaves, 0), computed: 0, flowers: BLOOM_NEAR.count * BLOOM_NEAR.count + BLOOM_FAR.count * BLOOM_FAR.count, flowersDrawn: 0 };
   const look = { clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, fold: 1, relief: 1, leafPixels: 1, depth: 0.5, mown: false, site: 0.5, leafShadows: true, brightest: 4, wet: 0, blooms: true, amount: 1, strains: 0.5, drought: 0, wild: 1, bare };
   const fwd = new THREE.Vector3();
   const eye = new THREE.Vector3();
@@ -3445,6 +3626,8 @@ export function createGrass(options: GrassOptions): Grass {
     },
     setThings(list) {
       let count = 0;
+      let activeSlots = 0;
+      let maxKeepSeen = 0;
       let sumX = 0;
       let sumY = 0;
       let sumZ = 0;
@@ -3452,22 +3635,27 @@ export function createGrass(options: GrassOptions): Grass {
         const t = list[i];
         if (t) {
           const r = t.flat ? 0 : Math.max(0, t.radius);
+          const keep = t.flat ? 0 : t.keepSeen === true ? 0.5 : Math.min(1, Math.max(0, t.keepSeen || 0));
           if (r > 1e-5) {
             count++;
+            activeSlots = i + 1;
+            maxKeepSeen = Math.max(maxKeepSeen, keep);
             sumX += t.x;
             sumY += t.y;
             sumZ += t.z;
           }
           // (A flat place has no sphere: its radius is kept apart, and what is done about a sphere finds none.)
           thingAt[i].value.set(t.x, t.y, t.z, r);
-          thingHow[i].value.set(t.flat ? 0 : Math.max(0, t.clear ?? 0), t.flat ? 0 : t.keepSeen === true ? 0.5 : Math.min(1, Math.max(0, t.keepSeen || 0)), t.flat ? Math.max(0, t.radius) : 0, 0);
+          thingHow[i].value.set(t.flat ? 0 : Math.max(0, t.clear ?? 0), keep, t.flat ? Math.max(0, t.radius) : 0, 0);
         } else {
           thingAt[i].value.set(0, -9999, 0, 0);
           thingHow[i].value.set(0, 0, 0, 0);
         }
       }
+      uThingCount.value = activeSlots;
       if (count === 0) {
         uThingsBound.value.set(0, -9999, 0, 0);
+        uThingsKeepSeen.value = 0;
       } else {
         const cx = sumX / count;
         const cy = sumY / count;
@@ -3478,6 +3666,7 @@ export function createGrass(options: GrassOptions): Grass {
           if (v.w > 1e-5) maxR = Math.max(maxR, Math.hypot(v.x - cx, v.y - cy, v.z - cz) + v.w);
         }
         uThingsBound.value.set(cx, cy, cz, maxR);
+        uThingsKeepSeen.value = maxKeepSeen > 1e-4 ? 1 : 0;
       }
     },
     mapChanged() {
@@ -3678,7 +3867,25 @@ export function createGrass(options: GrassOptions): Grass {
       uDistGround.value.z = horizonOn ? HORIZON_RANGE : layers.far.range;
       far.uFocus.value.set(eye.x + f.x * layers.farAhead, eye.z + f.y * layers.farAhead);
       horizon.uFocus.value.set(eye.x + f.x * HORIZON_AHEAD, eye.z + f.y * HORIZON_AHEAD);
-      if (lookAt?.y !== undefined) uEyeUp.value = Math.max(0, eye.y - lookAt.y);
+      let nearThing: { x: number; y: number; z: number; r: number; dist: number } | null = null;
+      for (let i = 0; i < MAX_THINGS; i++) {
+        const tv = thingAt[i].value;
+        if (tv.w <= 1e-5) continue;
+        const dist3d = Math.hypot(tv.x - eye.x, tv.y - eye.y, tv.z - eye.z);
+        if (dist3d < 1.8 && (!nearThing || dist3d < nearThing.dist)) {
+          nearThing = { x: tv.x, y: tv.y, z: tv.z, r: tv.w, dist: dist3d };
+        }
+      }
+      if (lookAt?.y !== undefined) {
+        uEyeUp.value = Math.max(0, eye.y - lookAt.y);
+      } else if (nearThing) {
+        const gyEst = height.heightAt ? height.heightAt(nearThing.x, nearThing.z) : nearThing.y - nearThing.r;
+        uEyeUp.value = Math.max(0, eye.y - gyEst);
+      } else if (height.heightAt) {
+        const lookDist = Math.max(0.25, Math.min(2.0, -fwd.y > 0.15 ? 1.5 / -fwd.y : 1.0));
+        const gyEst = height.heightAt(eye.x + f.x * lookDist, eye.z + f.y * lookDist);
+        uEyeUp.value = Math.max(0, eye.y - gyEst);
+      }
       if (lookAt?.focus) uThickAt.value.set(lookAt.x, lookAt.y ?? eye.y - uEyeUp.value, lookAt.z, 0);
       else uThickAt.value.set(eye.x, eye.y, eye.z, uEyeUp.value);
       const fovHalf = Math.atan(1 / Math.max(1e-3, camera.projectionMatrix.elements[5]));
@@ -3689,8 +3896,23 @@ export function createGrass(options: GrassOptions): Grass {
         if (!l.fine) continue;
         if (lookAt?.focus) {
           l.uFocus.value.set(lookAt.x, lookAt.z);
-          l.uGate.value = 1;
+          l.uUseFocusDist.value = 0;
+          l.uGate.value = l.isLieOnly ? (nearThing && nearThing.dist < 1.35 ? 1 : 0) : 1;
+        } else if (l.isLieOnly) {
+          l.uUseFocusDist.value = 1;
+          if (nearThing && nearThing.dist < 1.35) {
+            const dx = eye.x - nearThing.x;
+            const dz = eye.z - nearThing.z;
+            const dXZ = Math.hypot(dx, dz) || 1;
+            const push = l.name === "NearLie0" ? 0.055 : 0.12;
+            l.uFocus.value.set(nearThing.x + (dx / dXZ) * push, nearThing.z + (dz / dXZ) * push);
+            const t = Math.min(1, Math.max(0, (1.35 - nearThing.dist) / 0.3));
+            l.uGate.value = t * t * (3 - 2 * t);
+          } else {
+            l.uGate.value = 0;
+          }
         } else {
+          l.uUseFocusDist.value = 0;
           l.uFocus.value.set(eye.x + f.x * l.range * aheadScale, eye.z + f.y * l.range * aheadScale);
           const reach = l.range * LEAF_REACH * tr.reachScale;
           const gateT = Math.min(1, Math.max(0, (reach * 0.95 - nearestSeen) / Math.max(0.05, reach * 0.25)));
@@ -3747,7 +3969,7 @@ export function createGrass(options: GrassOptions): Grass {
         // (Flowers cast no shadow on the leaves: they are not in the sun's picture.)
         for (const m of bloomMeshes) m.visible = false;
         const were = all.map((l) => l.mesh.visible);
-        for (const l of all) l.mesh.visible = l.mesh.visible && l.fine && l.range < SHADOW_NEAR_RANGE_M;
+        for (const l of all) l.mesh.visible = l.mesh.visible && l.fine && !l.isLieOnly && l.range < SHADOW_NEAR_RANGE_M;
         const before = renderer.getRenderTarget();
         renderer.setRenderTarget(shadowTargets[write]);
         uFromSun.value = 1;

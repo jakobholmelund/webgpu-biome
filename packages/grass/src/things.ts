@@ -10,7 +10,9 @@ export const THING_EDGE_CLEAR_M = 0.0022;
 export const THING_PASS2_MARGIN_M = 0.0005;
 export const THING_CHEEK_MARGIN = 1.18;
 export const THING_MIN_BLADE_M = 0.0025;
-export const THING_MAX_DEFLECT = 0.55;
+export const THING_MAX_DEFLECT = 0.95;
+export const THING_SIGHT_TIP_LIFT_M = -0.001;
+export const THING_SIGHT_WINDOW_PAD_M = 0.0035;
 export const COARSE_RING_US: readonly number[] = [0, 0.34, 0.76, 1];
 
 export interface SphereThingInput {
@@ -18,6 +20,7 @@ export interface SphereThingInput {
   y: number;
   z: number;
   r: number;
+  keepSeen?: number;
 }
 
 export interface BladeThingInput {
@@ -36,6 +39,10 @@ export interface BladeThingInput {
   ringYs: readonly number[];
   bladePad: number;
   spheres: readonly SphereThingInput[];
+  camX?: number;
+  camY?: number;
+  camZ?: number;
+  jitter?: number;
 }
 
 export interface Vec3Plain {
@@ -50,6 +57,12 @@ const smoothstepN = (e0: number, e1: number, x: number): number => {
 };
 
 const clampN = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
+
+/** Arc-length multiplier so an arching blade reaches its vertical target `tall` at its crest. */
+export function archLiftFor(leanMag: number, droop: number): number {
+  const bend0 = clampN(Math.max(leanMag, 1e-4) * (1.6 + droop * 0.4), 1e-3, 2.6);
+  return bend0 / Math.sin(Math.min(bend0, 1.48));
+}
 
 /** Cross-section vertex radius bound around a blade's spine point, plus collision clearance margin. */
 export function bladePadRadius(width: number, maxWidthMult: number, foldTan: number, folded: boolean): number {
@@ -115,7 +128,99 @@ export function evalBladeSpine(input: BladeThingInput, s: number, lx: number, lz
   };
 }
 
-/** Resolve Stage 1 lean deflection and Stage 2 polygonal chord trim against active spheres. */
+/**
+ * Stage 3 (`keepSeen`): trim a segment where it intersects the 3D perspective sight wedge in front of a sphere's
+ * visible cap, leaving any segment already below the sight line untouched and never cutting below `s.y - s.r`.
+ */
+export function segmentSightWindowCut(
+  a: Vec3Plain,
+  b: Vec3Plain,
+  s: SphereThingInput,
+  camX: number,
+  camY: number,
+  camZ: number,
+  bladePad: number,
+  jitter: number,
+  uA: number,
+  uB: number,
+): number {
+  const share = clampN(s.keepSeen ?? 0, 0, 1);
+  if (s.r <= 1e-5 || share <= 1e-4) return 1;
+
+  const toEx = camX - s.x;
+  const toEy = camY - s.y;
+  const toEz = camZ - s.z;
+  const d = Math.max(Math.hypot(toEx, toEy, toEz), 1e-4);
+  const eyeFlat = Math.max(Math.hypot(toEx, toEz), 1e-4);
+  const dirX = toEx / eyeFlat;
+  const dirZ = toEz / eyeFlat;
+
+  const fwdX = -toEx / d;
+  const fwdY = -toEy / d;
+  const fwdZ = -toEz / d;
+  const rightX = -dirZ;
+  const rightZ = dirX;
+  const upX = -dirX * (toEy / d);
+  const upY = eyeFlat / d;
+  const upZ = -dirZ * (toEy / d);
+
+  const rProj = (s.r * d) / Math.sqrt(Math.max(d * d - s.r * s.r, 1e-6));
+  const shareEff = clampN(share + 0.038 * Math.sin(Math.PI * 2 * share), 0, 1);
+  const tipLift = (1 - smoothstepN(0.9, 1.0, share)) * (THING_SIGHT_TIP_LIFT_M + (jitter - 0.5) * 0.002);
+  const yLine = (1 - 2 * shareEff) * rProj + tipLift;
+  const slope = yLine / d;
+  const nX = upX - fwdX * slope;
+  const nY = upY - fwdY * slope;
+  const nZ = upZ - fwdZ * slope;
+
+  const rAx = a.x - camX;
+  const rAy = a.y - camY;
+  const rAz = a.z - camZ;
+  const rBx = b.x - camX;
+  const rBy = b.y - camY;
+  const rBz = b.z - camZ;
+
+  const hA = rAx * nX + rAy * nY + rAz * nZ;
+  const hB = rBx * nX + rBy * nY + rBz * nZ;
+  if (hA <= 0 && hB <= 0) return 1;
+
+  const underY = s.y - s.r;
+  if (a.y <= underY && b.y <= underY) return 1;
+
+  const zetaA = rAx * fwdX + rAy * fwdY + rAz * fwdZ;
+  const zetaB = rBx * fwdX + rBy * fwdY + rBz * fwdZ;
+  const xA = rAx * rightX + rAz * rightZ;
+  const xB = rBx * rightX + rBz * rightZ;
+  const padW = bladePad + THING_SIGHT_WINDOW_PAD_M;
+  const wA = (rProj * zetaA) / d + padW;
+  const wB = (rProj * zetaB) / d + padW;
+
+  let tLo = 0;
+  let tHi = 1;
+  const clipSlab = (f0: number, f1: number): boolean => {
+    if (f0 < 0 && f1 < 0) return false;
+    if (f0 < 0 && f1 >= 0) {
+      tLo = Math.max(tLo, clampN(-f0 / Math.max(f1 - f0, 1e-9), 0, 1));
+    } else if (f0 >= 0 && f1 < 0) {
+      tHi = Math.min(tHi, clampN(f0 / Math.max(f0 - f1, 1e-9), 0, 1));
+    }
+    return tLo <= tHi;
+  };
+
+  if (
+    !clipSlab(hA, hB) ||
+    !clipSlab(wA - xA, wB - xB) ||
+    !clipSlab(wA + xA, wB + xB) ||
+    !clipSlab(zetaA - 0.01, zetaB - 0.01) ||
+    !clipSlab(d + s.r * 0.55 - zetaA, d + s.r * 0.55 - zetaB) ||
+    !clipSlab(a.y - underY, b.y - underY)
+  ) {
+    return 1;
+  }
+  return uA + (uB - uA) * tLo;
+}
+
+/** Resolve Stage 1 lean deflection, Stage 2 polygonal chord trim, and Stage 3 keepSeen window trim against active spheres. */
 export function solveBladeThings(input: BladeThingInput): {
   leanX: number;
   leanZ: number;
@@ -163,13 +268,15 @@ export function solveBladeThings(input: BladeThingInput): {
       const awayX = -dirX;
       const awayZ = -dirZ;
       const pen = triggerR - qDist;
-      const intoSphere = toX * leanX + toZ * leanZ > 0 ? 1 : 0;
-      const glancing = smoothstepN(s.r * 0.2, s.r * 0.55, missXZ) * intoSphere;
-      const atRim = 1 - smoothstepN(R * 0.85, R * 1.25, dXZ);
+      const radIn = Math.max(0, dirX * leanX + dirZ * leanZ);
+      const hitShare = clampN((triggerR - qDist) / Math.max(R * (THING_CHEEK_MARGIN - 0.9), 1e-4), 0, 1);
+      const clearNeed = dXZ < R * 1.015 ? (R * 1.015 - dXZ) / Math.max(input.bladeTall * 0.6, 0.018) : 0;
+      const intoSphere = radIn > 0 ? 1 : 0;
+      const glancing = smoothstepN(s.r * 0.18, s.r * 0.52, missXZ) * intoSphere;
       const sideGain = (pen / Math.max(dXZ, R)) * 1.35 * glancing;
-      const backGain = (pen / Math.max(input.bladeTall * 0.55, R)) * 0.9 * atRim;
-      addX += cheekX * sideGain + awayX * backGain;
-      addZ += cheekZ * sideGain + awayZ * backGain;
+      const standUp = (radIn * (0.95 - 0.35 * glancing) + clearNeed) * hitShare;
+      addX += cheekX * sideGain + awayX * standUp;
+      addZ += cheekZ * sideGain + awayZ * standUp;
     }
   }
   const addMag = Math.hypot(addX, addZ);
@@ -181,24 +288,70 @@ export function solveBladeThings(input: BladeThingInput): {
   leanX += addX;
   leanZ += addZ;
 
-  // Stage 2: two-pass exact segment-sphere trimming along the geometry's ring parameters.
+  // Stage 2 + Stage 3: sphere contact Pass 1, keepSeen sight-wedge trim, then sphere contact Pass 2 on shortened arc.
+  const hasCam = input.camX !== undefined && input.camY !== undefined && input.camZ !== undefined;
+  const jitter = input.jitter ?? 0.5;
   let thingCut = 1;
-  for (let pass = 0; pass < 2; pass++) {
-    if (pass === 1 && thingCut >= 0.9999) break;
+  {
+    const sPts = ringUs.map((u) => evalBladeSpine(input, u, leanX, leanZ));
+    for (const s of input.spheres) {
+      if (s.r <= 1e-5) continue;
+      const R = s.r + input.bladePad;
+      const footDist = Math.hypot(input.footX - s.x, input.footY - s.y, input.footZ - s.z);
+      if (footDist < input.bladeTall + R + 0.04) {
+        for (let j = 0; j < sPts.length - 1; j++) {
+          const tau = segmentSphereEntry(sPts[j], sPts[j + 1], s, R);
+          if (tau < 1) thingCut = Math.min(thingCut, ringUs[j] + (ringUs[j + 1] - ringUs[j]) * tau);
+        }
+      }
+    }
+  }
+  if (hasCam) {
     const curCut = thingCut;
-    const padExtra = pass === 1 ? THING_PASS2_MARGIN_M : 0;
+    const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ));
+    for (const s of input.spheres) {
+      const keep = clampN(s.keepSeen ?? 0, 0, 1);
+      if (s.r <= 1e-5 || keep <= 1e-4 || input.footY - s.y > input.bladeTall + s.r) continue;
+      const toCamX = input.camX! - s.x;
+      const toCamZ = input.camZ! - s.z;
+      const eyeFlat = Math.max(Math.hypot(toCamX, toCamZ), 1e-4);
+      const dirX = toCamX / eyeFlat;
+      const dirZ = toCamZ / eyeFlat;
+      const relX = input.footX - s.x;
+      const relZ = input.footZ - s.z;
+      const tipX = relX + leanX * input.bladeTall * 0.75;
+      const tipZ = relZ + leanZ * input.bladeTall * 0.75;
+      const along0 = relX * dirX + relZ * dirZ;
+      const along1 = tipX * dirX + tipZ * dirZ;
+      const aside0 = relX * dirZ - relZ * dirX;
+      const aside1 = tipX * dirZ - tipZ * dirX;
+      const boundW = s.r + input.bladePad * 1.5 + 0.022;
+      const closeAside = Math.min(Math.abs(aside0), Math.abs(aside1)) < boundW || aside0 * aside1 <= 0;
+      if (Math.max(along0, along1) > -(s.r + 0.02) && Math.min(along0, along1) < eyeFlat + 0.02 && closeAside) {
+        for (let j = 0; j < sPts.length - 1; j++) {
+          const uA = ringUs[j] * curCut;
+          const uB = ringUs[j + 1] * curCut;
+          thingCut = Math.min(
+            thingCut,
+            segmentSightWindowCut(sPts[j], sPts[j + 1], s, input.camX!, input.camY!, input.camZ!, input.bladePad, jitter, uA, uB),
+          );
+        }
+      }
+    }
+  }
+  if (thingCut < 0.9999) {
+    const curCut = thingCut;
     const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ));
     for (const s of input.spheres) {
       if (s.r <= 1e-5) continue;
-      const R = s.r + input.bladePad + padExtra;
+      const R = s.r + input.bladePad + THING_PASS2_MARGIN_M;
       const footDist = Math.hypot(input.footX - s.x, input.footY - s.y, input.footZ - s.z);
-      if (footDist >= input.bladeTall * curCut + R + 0.04) continue;
-      for (let j = 0; j < sPts.length - 1; j++) {
-        const uA = ringUs[j] * curCut;
-        const uB = ringUs[j + 1] * curCut;
-        const tau = segmentSphereEntry(sPts[j], sPts[j + 1], s, R);
-        if (tau < 1) {
-          thingCut = Math.min(thingCut, uA + (uB - uA) * tau);
+      if (footDist < input.bladeTall * curCut + R + 0.04) {
+        for (let j = 0; j < sPts.length - 1; j++) {
+          const uA = ringUs[j] * curCut;
+          const uB = ringUs[j + 1] * curCut;
+          const tau = segmentSphereEntry(sPts[j], sPts[j + 1], s, R);
+          if (tau < 1) thingCut = Math.min(thingCut, uA + (uB - uA) * tau);
         }
       }
     }

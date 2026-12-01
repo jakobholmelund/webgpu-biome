@@ -169,3 +169,152 @@ test("blades rooted near a sphere that lean away or miss cleanly remain untouche
     assert.equal(solved.leanZ, input.leanZ);
   }
 });
+
+test("keepSeen never lowers a blade below the sphere underside and leaves blades under the sight line untouched", () => {
+  const r = 0.021335;
+  const cY = 0.041335; // underside at 0.020 m in a 3 cm stand
+  const cam = { camX: 0, camY: 0.28, camZ: 0.5 };
+
+  // Foreground blade rising up through the sight line with keepSeen = 1: must be trimmed to the sight line, and never below underside (0.020 m).
+  const blocking: BladeThingInput = {
+    footX: 0,
+    footY: 0,
+    footZ: 0.035,
+    tall: 0.055,
+    bladeTall: 0.06,
+    sink0: 0.004,
+    leanX: 0,
+    leanZ: -0.05,
+    droop: 0.3,
+    stem: 0,
+    mown: 1,
+    mownTopU: 0.92,
+    ringYs: NEAR_RINGS,
+    bladePad: 0.0032,
+    spheres: [{ x: 0, y: cY, z: 0, r, keepSeen: 1 }],
+    ...cam,
+    jitter: 0.5,
+  };
+  const solvedBlocking = solveBladeThings(blocking);
+  assert.ok(solvedBlocking.thingCut < 1, `expected foreground blocking blade to be trimmed, got ${solvedBlocking.thingCut}`);
+  const tipBlocking = evalBladeSpine(blocking, solvedBlocking.thingCut, solvedBlocking.leanX, solvedBlocking.leanZ);
+  assert.ok(
+    tipBlocking.y >= cY - r - 1e-4,
+    `blade cut below sphere underside: tip.y=${tipBlocking.y.toFixed(5)} < underY=${(cY - r).toFixed(5)}`,
+  );
+
+  // Even from a low eye where the sight ray drops slightly below cY - r at a horizontal offset, the underside floor holds.
+  const lowEye: BladeThingInput = {
+    ...blocking,
+    tall: 0.032,
+    bladeTall: 0.035,
+    camX: 0,
+    camY: 0.015,
+    camZ: 0.5,
+  };
+  const solvedLow = solveBladeThings(lowEye);
+  assert.ok(solvedLow.thingCut < 1, "expected low-eye foreground blade to be trimmed");
+  const tipLow = evalBladeSpine(lowEye, solvedLow.thingCut, solvedLow.leanX, solvedLow.leanZ);
+  assert.ok(
+    tipLow.y >= cY - r - 1e-4,
+    `low-eye blade cut below sphere underside: tip.y=${tipLow.y.toFixed(5)} < underY=${(cY - r).toFixed(5)}`,
+  );
+
+  // Foreground blade already below the sight line (2.2 cm tall, underside 2.0 cm, keepSeen = 0.5 -> sight line ~0.045 m): untouched.
+  const alreadyUnder: BladeThingInput = {
+    ...blocking,
+    footZ: 0.06,
+    tall: 0.022,
+    bladeTall: 0.023,
+    spheres: [{ x: 0, y: cY, z: 0, r, keepSeen: 0.5 }],
+  };
+  const solvedUnder = solveBladeThings(alreadyUnder);
+  assert.equal(solvedUnder.thingCut, 1, "blade below sight line must stay untouched");
+
+  // With keepSeen = 0, foreground blades outside the sphere skin are untouched.
+  const keepZero: BladeThingInput = {
+    ...blocking,
+    footZ: 0.1,
+    tall: 0.12,
+    bladeTall: 0.13,
+    spheres: [{ x: 0, y: 0.08, z: 0, r, keepSeen: 0 }],
+  };
+  assert.equal(solveBladeThings(keepZero).thingCut, 1);
+});
+
+test("Stage 2 + Stage 3 preserve zero sphere penetrations across keepSeen = 0..1 and eye angles 20..40 deg", () => {
+  const rnd = makePrng(1337);
+  const r = 0.021335;
+  for (let k = 0; k < 4000; k++) {
+    const standH = 0.03 + rnd() * 0.12;
+    const cY = r + rnd() * (standH + 0.01);
+    const angDeg = 20 + rnd() * 20;
+    const camY = cY + 0.5 * Math.tan((angDeg * Math.PI) / 180);
+    const keepSeen = [0, 0.25, 0.5, 0.75, 1][k % 5];
+    const mown = rnd() < 0.5 ? 1 : 0;
+    const tall = standH * (0.9 + rnd() * 0.25);
+    const bladeTall = tall * (mown ? 1.05 + rnd() * 0.8 : 0.85 + rnd() * 0.6);
+    const width = (0.0005 + rnd() * 0.0033) * 0.5;
+    const bladePad = bladePadRadius(width, 1, Math.tan(0.5), true);
+    const input: BladeThingInput = {
+      footX: (rnd() - 0.5) * 0.18,
+      footY: 0,
+      footZ: (rnd() - 0.5) * 0.45,
+      tall,
+      bladeTall,
+      sink0: 0.004,
+      leanX: (rnd() - 0.5) * 0.8,
+      leanZ: (rnd() - 0.5) * 0.8,
+      droop: rnd() * 1.6,
+      stem: 0,
+      mown,
+      mownTopU: 0.9,
+      ringYs: NEAR_RINGS,
+      bladePad,
+      spheres: [{ x: 0, y: cY, z: 0, r, keepSeen }],
+      camX: 0,
+      camY,
+      camZ: 0.5,
+      jitter: rnd(),
+    };
+    const solved = solveBladeThings(input);
+    if (solved.thingCut <= 1e-4) continue;
+    const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ));
+    const halfMax = bladePad - 0.0022;
+    for (let j = 0; j < pts.length - 1; j++) {
+      const dSeg = pointSegmentDist(pts[j], pts[j + 1], input.spheres[0]);
+      assert.ok(dSeg - halfMax - r > 0, `k=${k} seg ${j} penetrated sphere with keepSeen=${keepSeen}`);
+    }
+  }
+});
+
+test("side-rooted blade arching into the keepSeen sight window is clipped on horizontal entry", () => {
+  const r = 0.021335;
+  const cY = 0.06;
+  const sideEnter: BladeThingInput = {
+    footX: 0.052,
+    footY: 0,
+    footZ: 0.06,
+    tall: 0.12,
+    bladeTall: 0.15,
+    sink0: 0.004,
+    leanX: -0.65,
+    leanZ: 0,
+    droop: 0.6,
+    stem: 0,
+    mown: 0,
+    mownTopU: 1,
+    ringYs: NEAR_RINGS,
+    bladePad: 0.0028,
+    spheres: [{ x: 0, y: cY, z: 0, r, keepSeen: 0.8 }],
+    camX: 0,
+    camY: 0.34,
+    camZ: 0.5,
+    jitter: 0.5,
+  };
+  const solvedEnter = solveBladeThings(sideEnter);
+  assert.ok(solvedEnter.thingCut < 1, `expected side-entering arching blade to be trimmed, got ${solvedEnter.thingCut}`);
+
+  const sideAway: BladeThingInput = { ...sideEnter, leanX: 0.65 };
+  assert.equal(solveBladeThings(sideAway).thingCut, 1, "side blade leaning away from sight window must stay untouched");
+});
