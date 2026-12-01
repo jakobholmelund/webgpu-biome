@@ -73,6 +73,7 @@ import {
 import { type Standing, disposeEnvelopes, makeEnvelopes } from "./envelope";
 import { SKY as SKY_HEX, makeGround, makeSky, sunAt, tintsFor } from "./stage";
 import { ARCHITECTURES, type Preset, SHAPES, readPreset, upToDate } from "./presets";
+import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 import { type ViewName, aspectOf, shotFor } from "./views";
 
 const STORE_KEY = "tree-lab-preset-v3";
@@ -2891,7 +2892,7 @@ async function start() {
   };
 
   const captureMcpViews = async (req: {
-    id: string;
+    id?: string;
     views?: string[];
     maxPx?: number;
     payload?: McpPayload;
@@ -2929,9 +2930,11 @@ async function start() {
               frameStudioView(normKey);
             }
           }
-          await trees.ready;
-          for (let i = 0; i < 6; i++) frame();
-          await new Promise((done) => setTimeout(done, 180));
+          await Promise.race([trees.ready, new Promise((done) => setTimeout(done, 8000))]);
+          for (let i = 0; i < 4; i++) {
+            frame();
+            await yieldToPage();
+          }
           frame();
           const portrait = normKey === "foot" || normKey === "under";
           const cw = canvas.width;
@@ -2973,31 +2976,16 @@ async function start() {
     }
   };
 
-  if (import.meta.hot) {
-    import.meta.hot.on("trees:mcp-push", (msg: { seq?: number; payload?: McpPayload }) => {
-      if (msg?.payload) void applyMcpPayload(msg.payload);
-    });
-    import.meta.hot.on("trees:mcp-capture", (msg: { id: string; views?: string[]; maxPx?: number; payload?: McpPayload }) => {
-      void (async () => {
-        const reply = await captureMcpViews(msg);
-        await fetch(`/__mcp/capture-reply?id=${encodeURIComponent(msg.id)}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(reply),
-        });
-      })();
-    });
-    void fetch("/__mcp/state")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res: { state?: McpPayload | null } | null) => {
-        if (res?.state) void applyMcpPayload(res.state);
-      })
-      .catch(() => undefined);
-  }
+  connectStudio<McpPayload & Record<string, unknown>>(import.meta.hot, {
+    channel: "trees",
+    onPush: (payload) => applyMcpPayload(payload),
+    onCapture: (ask) => captureMcpViews(ask),
+  });
 
   const lab = {
     saveView,
     applyMcpPayload,
+    captureMcpViews,
     get trees() {
       return trees;
     },

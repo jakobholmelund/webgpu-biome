@@ -18,6 +18,7 @@ import { LEAF_ART } from "./leafart";
 import { type PlotLayout, TURF_LAYOUT, makeHeights, makeMap } from "./world";
 import { SCENES, type Scene } from "./scenes";
 import { type ReferenceCard, type StudioRefView, referencesForSpecies } from "./reference";
+import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
 // (v2: a leaf's width became its whole breadth, where it had been half of it.)
 // (v3: the lab starts from the named turf grasses, eight of them.)
@@ -1266,7 +1267,10 @@ async function start() {
         if (v === "clump" || v === "tuft" || v === "grazing" || v === "sward" || v === "ball-lie" || v === "stripes") {
           applyStudioView(v, chosen.row);
         }
-        for (let i = 0; i < 4; i++) tick(last + 1 / 60);
+        for (let i = 0; i < 4; i++) {
+          tick(last + 1 / 60);
+          await yieldToPage();
+        }
 
         const cw = canvas.width;
         const ch = canvas.height;
@@ -1304,27 +1308,11 @@ async function start() {
     }
   };
 
-  if (import.meta.hot) {
-    import.meta.hot.on("grass:mcp-push", (msg: { payload?: McpPayload }) => {
-      if (msg?.payload) void applyMcpPayload(msg.payload);
-    });
-    import.meta.hot.on("grass:mcp-capture", (msg: { id: string; speciesKey?: string; species?: Species; views?: string[]; maxPx?: number; keepState?: boolean }) => {
-      void (async () => {
-        const reply = await captureMcpViews(msg);
-        await fetch(`/__mcp/capture-reply?id=${encodeURIComponent(msg.id)}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(reply),
-        });
-      })();
-    });
-    void fetch("/__mcp/state")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res: { state?: McpPayload | null } | null) => {
-        if (res?.state) void applyMcpPayload(res.state);
-      })
-      .catch(() => undefined);
-  }
+  connectStudio<McpPayload & Record<string, unknown>>(import.meta.hot, {
+    channel: "grass",
+    onPush: (payload) => applyMcpPayload(payload),
+    onCapture: (ask) => captureMcpViews(ask),
+  });
 
   // For checking the lab by script: a pane out of view draws no frames of its own.
   (window as unknown as Record<string, unknown>).__grassLab = {
@@ -1343,6 +1331,7 @@ async function start() {
     specimen,
     setBench,
     applyStudioView,
+    applyMcpPayload,
     captureMcpViews,
     addPictures,
     /** Draw `n` frames, `dt` seconds apart. */

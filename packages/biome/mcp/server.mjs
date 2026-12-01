@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Unified Nature Studio MCP Server (stdio transport).
 
-import { createStdioDecoder } from "./protocol.ts";
+import { createStdioDecoder } from "../../../tooling/studio/protocol.ts";
 import { createBiomeStudio } from "./studio.ts";
 
 const envUrls = process.env.BIOME_LAB_URL

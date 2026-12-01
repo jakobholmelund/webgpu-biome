@@ -86,6 +86,7 @@ import {
   createFlora,
 } from "webgpu-flora";
 import { type BridgeView, createLabReplayer } from "./bridge-state.ts";
+import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
 type StudioMode = "biome" | "flora" | "rocks" | "nursery";
 type ViewId = "vista" | "edge" | "under" | "floor";
@@ -1819,8 +1820,10 @@ async function start() {
       try {
         for (const vKey of reqViews) {
           applyViewPose(vKey);
-          for (let i = 0; i < 4; i++) renderOnce(performance.now());
-          await new Promise((done) => setTimeout(done, 120));
+          for (let i = 0; i < 4; i++) {
+            renderOnce(performance.now());
+            await yieldToPage();
+          }
           renderOnce(performance.now());
           const scale = Math.min(1, maxPx / Math.max(canvas.width, canvas.height));
           const dw = Math.max(64, Math.round(canvas.width * scale));
@@ -1867,29 +1870,20 @@ async function start() {
         body: JSON.stringify({ seq: replayer.appliedSeq, recipe: biome.recipe.id, snapshot: biome.sandbox.exportSnapshot(biome.recipe.id) }),
       }).catch(() => undefined);
     };
-    import.meta.hot.on("biome:mcp-push", (msg: { seq?: number; payload?: McpPayload }) => {
-      if (!msg?.payload || typeof msg.seq !== "number") return;
-      const isCommand = Boolean(msg.payload.sandboxActions || msg.payload.importSnapshot);
-      void replayer.receive({ seq: msg.seq, payload: msg.payload as Record<string, unknown> }).then((applied) => {
+    connectStudio<McpPayload & Record<string, unknown>>(import.meta.hot, {
+      channel: "biome",
+      onPush: async (payload, seq) => {
+        if (typeof seq !== "number") return;
+        const isCommand = Boolean(payload.sandboxActions || payload.importSnapshot);
+        const applied = await replayer.receive({ seq, payload: payload as Record<string, unknown> });
         if (applied && isCommand) reportStand();
-      });
+      },
+      onCatchUp: (body) => {
+        const view = body as unknown as BridgeView;
+        if (Array.isArray(view.commands)) return replayer.catchUp(view);
+      },
+      onCapture: (ask) => captureMcpViews(ask),
     });
-    import.meta.hot.on("biome:mcp-capture", (msg: { id: string; views?: string[]; maxPx?: number; payload?: McpPayload }) => {
-      void (async () => {
-        const reply = await captureMcpViews(msg);
-        await fetch(`/__mcp/capture-reply?id=${encodeURIComponent(msg.id)}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(reply),
-        });
-      })();
-    });
-    void fetch("/__mcp/state")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((view: BridgeView | null) => {
-        if (view && Array.isArray(view.commands)) void replayer.catchUp(view);
-      })
-      .catch(() => undefined);
   }
 
   const frame = (now: number) => {
@@ -1955,6 +1949,21 @@ async function start() {
     }
 
     requestAnimationFrame(frame);
+  };
+
+  (window as unknown as Record<string, unknown>).__biomeLab = {
+    get biome() {
+      return biome;
+    },
+    state,
+    cam,
+    renderer,
+    camera,
+    scene,
+    renderOnce,
+    applyMcpPayload,
+    captureMcpViews,
+    loadBiomeAsync,
   };
 
   requestAnimationFrame(frame);

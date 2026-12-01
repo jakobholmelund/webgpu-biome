@@ -17,6 +17,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
 const LAB = join(ROOT, "lab");
 const ASSETS = join(ROOT, "assets");
+const STUDIO = resolve(ROOT, "../../tooling/studio");
 
 /** Every module a file imports or re-exports from. */
 function imports(file) {
@@ -57,6 +58,7 @@ test("the lab reaches the package only through its public face", () => {
       assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports ${spec}`);
       const to = resolve(dirname(file), spec);
       if (to.startsWith(LAB + "/")) continue;
+      if (to.startsWith(STUDIO + "/")) continue;
       assert.equal(to.replace(/\.ts$/, ""), join(SRC, "index"), `${relative(ROOT, file)} imports ${spec}: the lab may import only src/index.ts from outside itself`);
       usesPackage = true;
     }

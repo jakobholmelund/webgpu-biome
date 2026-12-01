@@ -20,16 +20,18 @@ export interface StudioClientOptions<State extends Record<string, unknown>> {
   /** The bridge's `channel` (`rocks`). */
   channel: string;
   /** Apply a pushed state (also called once at start with the last state pushed before the tab opened). */
-  onPush(state: State): void | Promise<void>;
+  onPush(state: State, seq?: number): void | Promise<void>;
   /** Render the asked views and answer with PNGs. */
-  onCapture(ask: State & { views?: string[]; maxPx?: number }): Promise<StudioCaptureReply>;
+  onCapture(ask: State & { id: string; views?: string[]; maxPx?: number }): Promise<StudioCaptureReply>;
+  /** Custom catch-up handler for GET `/__mcp/state` (for example biome's ordered command log). */
+  onCatchUp?(body: Record<string, unknown>): void | Promise<void>;
 }
 
 export function connectStudio<State extends Record<string, unknown>>(hot: ViteHotContext | undefined, options: StudioClientOptions<State>): void {
   if (!hot) return;
   hot.on(`${options.channel}:mcp-push`, (raw) => {
-    const msg = raw as { payload?: State } | undefined;
-    if (msg?.payload) void options.onPush(msg.payload);
+    const msg = raw as { seq?: number; payload?: State } | undefined;
+    if (msg?.payload) void options.onPush(msg.payload, msg.seq);
   });
   hot.on(`${options.channel}:mcp-capture`, (raw) => {
     const msg = raw as State & { id: string };
@@ -49,8 +51,10 @@ export function connectStudio<State extends Record<string, unknown>>(hot: ViteHo
   });
   void fetch("/__mcp/state")
     .then((r) => (r.ok ? r.json() : null))
-    .then((res: { state?: State | null } | null) => {
-      if (res?.state) void options.onPush(res.state);
+    .then((res: Record<string, unknown> | null) => {
+      if (!res) return;
+      if (options.onCatchUp) void options.onCatchUp(res);
+      else if (res.state) void options.onPush(res.state as State, typeof res.seq === "number" ? res.seq : undefined);
     })
     .catch(() => undefined);
 }

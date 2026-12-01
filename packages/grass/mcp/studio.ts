@@ -17,7 +17,8 @@ import {
   mostCover,
   tuftHalfWidth,
 } from "../src/index.ts";
-import { type McpContentBlock, McpServer, type McpToolResult } from "./protocol.ts";
+import { type McpContentBlock, McpServer, type McpToolResult } from "../../../tooling/studio/protocol.ts";
+import { postToLab } from "../../../tooling/studio/post.ts";
 
 export interface GrassStudioOptions {
   labUrls?: string[];
@@ -168,40 +169,7 @@ function asciiTussock(sp: Species): string {
   return grid.map((r) => r.join("")).join("\n");
 }
 
-async function postToLab(
-  labUrls: string[],
-  fetchImpl: typeof fetch,
-  endpoint: "/__mcp/push" | "/__mcp/capture",
-  body: Record<string, unknown>,
-): Promise<{ url: string; data: Record<string, unknown> } | { error: string }> {
-  const errors: string[] = [];
-  for (const base of labUrls) {
-    const clean = base.replace(/\/+$/, "");
-    try {
-      // Another project's lab may answer on one of these ports: send only to the grass lab's bridge.
-      const status = await fetchImpl(`${clean}/__mcp/status`, { method: "GET" });
-      const project = status.ok ? ((await status.json()) as { project?: unknown }).project : undefined;
-      if (project !== "webgpu-grass") {
-        errors.push(`${clean}: ${status.ok ? `serves ${typeof project === "string" ? project : "an unnamed project"}, not webgpu-grass` : `HTTP ${status.status}`}`);
-        continue;
-      }
-      const res = await fetchImpl(`${clean}${endpoint}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        errors.push(`${clean}: HTTP ${res.status}`);
-        continue;
-      }
-      const data = (await res.json()) as Record<string, unknown>;
-      return { url: clean, data };
-    } catch (e) {
-      errors.push(`${clean}: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-  return { error: `Could not reach the webgpu-grass lab (${errors.join("; ")}). Start \`pnpm lab:grass\` and open /lab/.` };
-}
+const START = "Start `pnpm lab:grass` and open /lab/.";
 
 export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
   const labUrls = options.labUrls && options.labUrls.length > 0 ? options.labUrls : DEFAULT_LAB_URLS;
@@ -359,11 +327,11 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
       const diag = speciesDiagnostics(merged, saveKey);
       let pushedUrl: string | undefined;
       if (args.pushToLab) {
-        const res = await postToLab(labUrls, fetchImpl, "/__mcp/push", {
+        const res = await postToLab("webgpu-grass", labUrls, fetchImpl, "/__mcp/push", {
           speciesKey: found.key,
           species: merged,
           ...(typeof args.studioView === "string" ? { studioView: args.studioView } : { studioView: "clump" }),
-        });
+        }, START);
         if ("error" in res) return errText(res.error);
         pushedUrl = res.url;
       }
@@ -407,7 +375,7 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
         const hit = findSpeciesEntry(args.speciesKey);
         if (hit) payload.species = hit.species;
       }
-      const res = await postToLab(labUrls, fetchImpl, "/__mcp/push", payload);
+      const res = await postToLab("webgpu-grass", labUrls, fetchImpl, "/__mcp/push", payload, START);
       if ("error" in res) return errText(res.error);
       return okText(`Pushed update to ${res.url} (seq ${res.data.seq ?? "?"}).`, res.data);
     },
@@ -449,13 +417,13 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
       }
 
       const views = Array.isArray(args.views) && args.views.length > 0 ? args.views.filter((v): v is string => typeof v === "string") : ["clump", "grazing", "sward"];
-      const res = await postToLab(labUrls, fetchImpl, "/__mcp/capture", {
+      const res = await postToLab("webgpu-grass", labUrls, fetchImpl, "/__mcp/capture", {
         ...(typeof args.speciesKey === "string" ? { speciesKey: args.speciesKey } : {}),
         ...(resolvedSpecies ? { species: resolvedSpecies } : {}),
         views,
         maxPx: typeof args.maxPx === "number" ? args.maxPx : 768,
         keepState: args.keepState === true,
-      });
+      }, START);
       if ("error" in res) return errText(res.error);
       if (!res.data.ok || !Array.isArray(res.data.shots)) {
         return errText(`Capture failed: ${String(res.data.error ?? "unknown error")}`);

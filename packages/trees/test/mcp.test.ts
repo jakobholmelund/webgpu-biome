@@ -14,7 +14,8 @@ import {
   cloneSpecies,
 } from "../src/index.ts";
 import { readPreset } from "../lab/presets.ts";
-import { createStdioDecoder } from "../mcp/protocol.ts";
+import { createStdioDecoder } from "../../../tooling/studio/protocol.ts";
+import { createTreeBridgeState } from "../lab/bridge-state.ts";
 import { createBotanicalStudio } from "../mcp/studio.ts";
 
 test("checkScanLook accepts all built-in SCAN_LOOKS and rejects invalid entries", () => {
@@ -247,4 +248,21 @@ test("the studio pushes only to a lab that says it is webgpu-trees", async () =>
   await studio.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_lab_scene", arguments: { scene: "grove" } } });
   assert.equal(labs["http://localhost:5601"].pushes.length, 0, "nothing reaches the other project's lab");
   assert.equal(labs["http://localhost:5602"].pushes.length, 1);
+});
+
+test("createTreeBridgeState accumulates custom species and scanLooks across pushes", () => {
+  const store = createTreeBridgeState();
+  assert.equal(store.view().state, null);
+  store.push({ upsertSpecies: [{ name: "Pine A" }], scanLooks: { "Pine A": { bark: "oak" } }, look: "real" });
+  store.push({ upsertSpecies: [{ name: "Pine B" }], scanLooks: { "Pine B": { bark: "pine" } }, scene: "one" });
+  assert.deepEqual(store.status(), { seq: 2, customSpecies: 2 });
+  assert.deepEqual(store.view(), {
+    seq: 2,
+    state: {
+      look: "real",
+      scene: "one",
+      upsertSpecies: [{ name: "Pine A" }, { name: "Pine B" }],
+      scanLooks: { "Pine A": { bark: "oak" }, "Pine B": { bark: "pine" } },
+    },
+  });
 });

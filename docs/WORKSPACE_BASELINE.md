@@ -345,3 +345,17 @@ Verified the full CI command set locally on this machine (`darwin-arm64`, Node `
 - `consumer-check.mjs woodland-by-hand` and `consumer-check.mjs biome`: all checks passed (4-library and biome-only packed installs outside the workspace, single `three` instance, 218 runtime assets emitted, zero workspace path leaks).
 
 A live GitHub Actions run has not been observed yet until pushed to `origin/main`, and WebGPU shader/rendering checks remain local.
+
+## Shared studio bridge across all five labs (December 1, 2026)
+
+Moved `webgpu-trees`, `webgpu-grass`, and `webgpu-biome` onto `tooling/studio/` alongside `webgpu-rocks` and `webgpu-flora`, removing the three duplicate `mcp/protocol.ts` files and the per-package Vite/HMR bridge copies:
+
+- **`tooling/studio/protocol.ts`**: Added MCP `registerResource`, `listResources`, `resources/list`, and `resources/read` (advertising `resources` capability when registered, used by `webgpu-trees`) while keeping the module pure Web APIs.
+- **`tooling/studio/bridge.ts`**: Added `stateStore` (`defaultStateStore`, `packages/trees/lab/bridge-state.ts`, and `packages/biome/lab/bridge-state.ts`) and `postRoutes` (`/__mcp/snapshot` for biome) so `trees`, `grass` (validating pushed `species` with `checkSpecies`), `rocks`, `flora`, and `biome` all run on `studioBridge`.
+- **`tooling/studio/lab-client.ts` and lab pages**: Added `seq` propagation and `onCatchUp` to `connectStudio` for biome's ordered command replay, switched `trees`, `grass`, and `biome` captures from `setTimeout` to `yieldToPage()` frame pumping so background tabs render reliably, and exposed `window.__biomeLab` on biome's lab page.
+
+Verified on this machine (`darwin-arm64`, Node `v22.20.0`, pnpm `12.14.0`):
+
+- **Stdio MCP smoke check**: All 5 `packages/*/mcp/server.mjs` processes started over stdio and answered `initialize` and `tools/list` (`trees` 8 tools + 3 resources, `grass` 6 tools, `rocks` 5 tools, `flora` 5 tools, `biome` 10 tools).
+- **`pnpm check`**: 5 of 5 typechecks (`tsc --noEmit`) passed; **6,395 of 6,395** Node tests passed (flora 47, grass 36, rocks 44, trees 6,213 including `createTreeBridgeState`, biome 55 including HTTP `studioBridge` round-trip); 5 of 5 production lab builds (`vite build`) passed.
+- **`pnpm reference:scenes --check docs/reference-scenes.json`**: Matched recorded digests (`0` turf cells changed across snapshot round trip).

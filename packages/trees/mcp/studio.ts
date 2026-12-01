@@ -40,7 +40,8 @@ import { LOOK_STYLES, TREE_LOOKS, type TreeLook } from "../src/styles.ts";
 import { type GrownTree, type TreeSize } from "../src/tree.ts";
 import { DEFAULT_VARIANT_OPTIONS, TREE_STRIDE } from "../src/variants.ts";
 import { ARCHITECTURES, SHAPES, type Preset, readPreset, speciesProblem } from "../lab/presets.ts";
-import { type McpContentBlock, McpServer, type McpToolResult } from "./protocol.ts";
+import { type McpContentBlock, McpServer, type McpToolResult } from "../../../tooling/studio/protocol.ts";
+import { postToLab } from "../../../tooling/studio/post.ts";
 
 export interface BotanicalStudioOptions {
   /** Candidate Vite dev server URLs for live `/lab/` sync & capture (default `5173..5175`). */
@@ -310,41 +311,19 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
     return scanLookOf(sp, ov ? { [sp.name]: ov } : undefined);
   };
 
-  const resolveActiveLabUrl = async (): Promise<string | null> => {
-    if (!doFetch) return null;
-    for (const raw of labUrls) {
-      const base = raw.replace(/\/+$/, "");
-      try {
-        const res = await doFetch(`${base}/__mcp/status`, {
-          method: "GET",
-          signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(450) : undefined,
-        });
-        // Another project's lab may answer on one of these ports: only the trees lab's bridge counts.
-        if (res.ok && ((await res.json()) as { project?: unknown }).project === "webgpu-trees") return base;
-      } catch {
-        // Ignore offline port and probe next candidate.
-      }
-    }
-    return null;
-  };
+  const START = "Run `pnpm lab:trees` and keep `/lab/` open in a WebGPU browser tab.";
 
   const pushPayloadToLab = async (payload: Record<string, unknown>): Promise<{ pushed: boolean; url?: string; seq?: number; note?: string }> => {
-    const base = await resolveActiveLabUrl();
-    if (!base || !doFetch) {
-      return { pushed: false, note: `No webgpu-trees lab answered on ${labUrls.join(", ")}. Run \`pnpm lab:trees\` to enable live preview.` };
+    if (!doFetch) {
+      return { pushed: false, note: `No webgpu-trees lab answered on ${labUrls.join(", ")}. ${START}` };
     }
-    try {
-      const res = await doFetch(`${base}/__mcp/push`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) return { pushed: false, url: base, note: `Lab bridge returned HTTP ${res.status}` };
-      const body = (await res.json()) as { ok?: boolean; seq?: number };
-      return { pushed: Boolean(body.ok), url: base, seq: body.seq };
-    } catch (e) {
-      return { pushed: false, url: base, note: e instanceof Error ? e.message : String(e) };
-    }
+    const res = await postToLab("webgpu-trees", labUrls, doFetch, "/__mcp/push", payload, START);
+    if ("error" in res) return { pushed: false, note: res.error };
+    return {
+      pushed: Boolean(res.data.ok),
+      url: res.url,
+      seq: typeof res.data.seq === "number" ? res.data.seq : undefined,
+    };
   };
 
   // ---- Resources ----
@@ -662,10 +641,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
       },
     },
     handler: async (args) => {
-      const base = await resolveActiveLabUrl();
-      if (!base || !doFetch) {
-        return errText(`No webgpu-trees lab answered on ${labUrls.join(", ")}. Run \`pnpm lab:trees\` and keep \`/lab/\` open in a WebGPU browser tab.`);
-      }
+      if (!doFetch) return errText(`No webgpu-trees lab answered on ${labUrls.join(", ")}. ${START}`);
       const askPayload: Record<string, unknown> = {};
       if (typeof args.speciesName === "string" && args.speciesName.trim()) {
         const sp = findSpecies(args.speciesName);
@@ -683,13 +659,9 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
         ...(Object.keys(askPayload).length > 0 ? { payload: askPayload } : {}),
       };
 
-      const res = await doFetch(`${base}/__mcp/capture`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) return errText(`Lab capture endpoint returned HTTP ${res.status}`);
-      const reply = (await res.json()) as {
+      const res = await postToLab("webgpu-trees", labUrls, doFetch, "/__mcp/capture", body, START);
+      if ("error" in res) return errText(res.error);
+      const reply = res.data as {
         ok?: boolean;
         error?: string;
         shots?: { view: string; width: number; height: number; data: string }[];
@@ -700,7 +672,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
       const content: McpContentBlock[] = [
         {
           type: "text",
-          text: `Captured ${reply.shots.length} WebGPU view(s) from ${base}/lab/: ${reply.shots.map((s) => `${s.view} (${s.width}×${s.height})`).join(", ")}.`,
+          text: `Captured ${reply.shots.length} WebGPU view(s) from ${res.url}/lab/: ${reply.shots.map((s) => `${s.view} (${s.width}×${s.height})`).join(", ")}.`,
         },
         ...reply.shots.map((s) => ({ type: "image" as const, mimeType: "image/png", data: s.data })),
       ];

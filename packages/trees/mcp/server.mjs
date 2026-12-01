@@ -6,7 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createStdioDecoder } from "./protocol.ts";
+import { createStdioDecoder } from "../../../tooling/studio/protocol.ts";
 import { createBotanicalStudio } from "./studio.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

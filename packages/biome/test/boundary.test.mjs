@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
 const LAB = join(ROOT, "lab");
+const STUDIO = resolve(ROOT, "../../tooling/studio");
 
 function imports(file) {
   const text = readFileSync(file, "utf8");
@@ -56,6 +57,7 @@ test("lab reaches webgpu-biome only through src/index.ts (and the libraries as t
       assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports disallowed ${spec}`);
       const to = resolve(dirname(file), spec);
       if (to.startsWith(LAB + "/")) continue;
+      if (to.startsWith(STUDIO + "/")) continue;
       assert.equal(
         to.replace(/\.ts$/, ""),
         join(SRC, "index"),

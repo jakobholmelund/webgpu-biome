@@ -60,7 +60,7 @@ pnpm install --frozen-lockfile
 
 Each lab has a fixed port with `--strictPort`, so all five dev servers can run side by side. The biome lab still has its own Flora and Rock Studio views (`/lab/?studio=flora`, `/lab/?studio=rocks` on 5175), which show the species in biome's world.
 
-Each lab has an MCP studio server (`.mcp.json`: `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-biome`) that pushes presets into the open lab and captures views of it. A studio sends only to a lab whose `/__mcp/status` names its own package. The rock and flora labs share their transport, form controls and look from `tooling/studio/`.
+Each lab has an MCP studio server (`.mcp.json`: `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-biome`) that pushes presets into the open lab and captures views of it. A studio sends only to a lab whose `/__mcp/status` names its own package. All five labs and MCP studios share their transport and protocol from `tooling/studio/`; the rock and flora labs also share its form controls and stylesheet.
 
 Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
 
@@ -83,4 +83,4 @@ A package that ships pictures or scans is published only once it says where they
 
 ## MCP studios
 
-The root [.mcp.json](./.mcp.json) registers the three studio servers and pins each one to its own lab port (`TREES_LAB_URL`, `GRASS_LAB_URL`, `BIOME_LAB_URL`), so a push or capture reaches the intended lab when several are open. Each package's own `.mcp.json` still works when you open that package on its own.
+The root [.mcp.json](./.mcp.json) registers the five studio servers and pins each one to its own lab port (`TREES_LAB_URL`, `GRASS_LAB_URL`, `BIOME_LAB_URL`, `ROCKS_LAB_URL`, `FLORA_LAB_URL`), so a push or capture reaches the intended lab when several are open. Each package's own `.mcp.json` still works when you open that package on its own.

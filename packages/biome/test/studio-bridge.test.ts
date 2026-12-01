@@ -3,7 +3,9 @@
 // (PROJECT_REVIEW.md, "Biome Studio reloads"). The tabs here are real sandboxes.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
+import { studioBridge } from "../../../tooling/studio/bridge.ts";
 import { type BridgePayload, type BridgeView, createBridgeState, createLabReplayer } from "../lab/bridge-state.ts";
 import {
   BIOME_ECOLOGY_SPECS,
@@ -147,4 +149,121 @@ test("the Biome Studio MCP server pushes only to a lab that says it is webgpu-bi
   });
   assert.equal(labs["http://localhost:5174"].pushes.length, 0);
   assert.match(JSON.stringify(missing), /serves webgpu-grass, not webgpu-biome/);
+});
+
+test("studioBridge handles biome status, duplicate commandId, snapshot, state, and capture round-trip over HTTP", async () => {
+  const bridge = createBridgeState();
+  const wsEvents: { event: string; data: unknown }[] = [];
+  const routes: { prefix: string; fn: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => unknown }[] = [];
+
+  const plugin = studioBridge({
+    project: "webgpu-biome",
+    channel: "biome",
+    captureTimeoutMs: 5000,
+    stateStore: {
+      status: () => ({ seq: bridge.view().seq }),
+      view: () => ({ ...bridge.view() }),
+      push: (payload) => {
+        const pushed = bridge.push(payload);
+        return { seq: pushed.seq, broadcast: pushed.message, reply: { duplicate: pushed.duplicate } };
+      },
+    },
+    postRoutes: {
+      "/__mcp/snapshot": (report) => ({
+        kept: bridge.snapshot({
+          seq: Number(report.seq),
+          recipe: typeof report.recipe === "string" ? report.recipe : null,
+          snapshot: report.snapshot,
+        }),
+      }),
+    },
+  });
+
+  const server = createServer((req, res) => {
+    const urlPath = (req.url ?? "/").split("?")[0];
+    const hit = routes.find((r) => urlPath === r.prefix || urlPath.startsWith(`${r.prefix}/`));
+    if (!hit) {
+      res.statusCode = 404;
+      res.end("not found");
+      return;
+    }
+    void hit.fn(req, res);
+  });
+
+  const configure = plugin.configureServer as (srv: unknown) => void;
+  configure({
+    middlewares: {
+      use(prefix: string, fn: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => unknown) {
+        routes.push({ prefix, fn });
+      },
+    },
+    ws: {
+      send(event: string, data: unknown) {
+        wsEvents.push({ event, data });
+        if (event === "biome:mcp-capture") {
+          const id = (data as { id: string }).id;
+          void fetch(`${base}/__mcp/capture-reply?id=${encodeURIComponent(id)}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ok: true, shots: [{ view: "vista", width: 640, height: 480, data: "png" }] }),
+          });
+        }
+      },
+    },
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address() as import("node:net").AddressInfo;
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const status = (await (await fetch(`${base}/__mcp/status`)).json()) as { ok: boolean; project: string; seq: number };
+    assert.deepEqual(status, { ok: true, project: "webgpu-biome", seq: 0 });
+
+    const push1 = (await (
+      await fetch(`${base}/__mcp/push`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ recipe: "woodlandMeadow", ...plant(4, 30), commandId: "cmd-1" }),
+      })
+    ).json()) as { ok: boolean; seq: number; duplicate: boolean };
+    assert.deepEqual(push1, { ok: true, seq: 1, duplicate: false });
+
+    const dup = (await (
+      await fetch(`${base}/__mcp/push`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ recipe: "woodlandMeadow", ...plant(4, 30), commandId: "cmd-1" }),
+      })
+    ).json()) as { ok: boolean; seq: number; duplicate: boolean };
+    assert.deepEqual(dup, { ok: true, seq: 1, duplicate: true });
+    assert.equal(wsEvents.filter((e) => e.event === "biome:mcp-push").length, 1);
+
+    const snapRes = (await (
+      await fetch(`${base}/__mcp/snapshot`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seq: 1, recipe: "woodlandMeadow", snapshot: { year: 1 } }),
+      })
+    ).json()) as { ok: boolean; kept: boolean };
+    assert.deepEqual(snapRes, { ok: true, kept: true });
+
+    const state = (await (await fetch(`${base}/__mcp/state`)).json()) as { ok: boolean } & BridgeView;
+    assert.equal(state.ok, true);
+    assert.equal(state.seq, 1);
+    assert.deepEqual(state.snapshot, { seq: 1, recipe: "woodlandMeadow", snapshot: { year: 1 } });
+    assert.equal(state.commands.length, 0);
+
+    const cap = (await (
+      await fetch(`${base}/__mcp/capture`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ views: ["vista"] }),
+      })
+    ).json()) as { ok: boolean; shots: { view: string }[] };
+    assert.equal(cap.ok, true);
+    assert.equal(cap.shots[0].view, "vista");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

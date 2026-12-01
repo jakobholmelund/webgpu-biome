@@ -22,7 +22,8 @@ import { BIOME_ECOLOGY_SPECS, type BiomeRecipeId, DEFAULT_SOLVE_SETTINGS, solveR
 import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE } from "webgpu-rocks";
 import { type BiomeSandbox, type BiomeSandboxSnapshot, type PlantStage, createBiomeSandbox } from "../src/sandbox.ts";
 import { TERRAIN_SHAPES, type TerrainShape } from "../src/substrate.ts";
-import { type McpContentBlock, McpServer, type McpToolResult } from "./protocol.ts";
+import { type McpContentBlock, McpServer, type McpToolResult } from "../../../tooling/studio/protocol.ts";
+import { postToLab as sendToLab } from "../../../tooling/studio/post.ts";
 
 export interface BiomeStudioOptions {
   labUrls?: string[];
@@ -62,48 +63,18 @@ function asciiTree(sp: TreeSpecies): string {
   return grid.map((r) => r.join("")).join("\n");
 }
 
-/** Whether the dev server at `base` is this project's lab bridge (another project's lab may answer first). */
-async function isOwnLab(base: string, fetchImpl: typeof fetch, project: string): Promise<boolean | string> {
-  const res = await fetchImpl(`${base}/__mcp/status`, { method: "GET" });
-  if (!res.ok) return `HTTP ${res.status}`;
-  const status = (await res.json()) as { project?: unknown };
-  return status.project === project ? true : `serves ${typeof status.project === "string" ? status.project : "an unnamed project"}, not ${project}`;
-}
+const START = "Start `pnpm lab:biome` and open /lab/.";
 
-async function postToLab(
+function postToLab(
   labUrls: string[],
   fetchImpl: typeof fetch,
   endpoint: "/__mcp/push" | "/__mcp/capture",
   body: Record<string, unknown>,
 ): Promise<{ url: string; data: Record<string, unknown> } | { error: string }> {
-  const errors: string[] = [];
   // One id for this command across every port tried, so the bridge applies it once.
   const isCommand = endpoint === "/__mcp/push" && (body.sandboxActions !== undefined || body.importSnapshot !== undefined);
   const payload = isCommand && typeof body.commandId !== "string" ? { ...body, commandId: crypto.randomUUID() } : body;
-  for (const base of labUrls) {
-    const clean = base.replace(/\/+$/, "");
-    try {
-      const own = await isOwnLab(clean, fetchImpl, "webgpu-biome");
-      if (own !== true) {
-        errors.push(`${clean}: ${own}`);
-        continue;
-      }
-      const res = await fetchImpl(`${clean}${endpoint}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        errors.push(`${clean}: HTTP ${res.status}`);
-        continue;
-      }
-      const data = (await res.json()) as Record<string, unknown>;
-      return { url: clean, data };
-    } catch (e) {
-      errors.push(`${clean}: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-  return { error: `Could not reach the webgpu-biome lab (${errors.join("; ")}). Start \`pnpm lab:biome\` and open /lab/.` };
+  return sendToLab("webgpu-biome", labUrls, fetchImpl, endpoint, payload, START);
 }
 
 export function createBiomeStudio(options: BiomeStudioOptions = {}): McpServer {

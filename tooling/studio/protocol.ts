@@ -33,6 +33,14 @@ export interface McpToolDef {
   handler: (args: Record<string, unknown>) => Promise<McpToolResult> | McpToolResult;
 }
 
+export interface McpResourceDef {
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+  read: () => Promise<string> | string;
+}
+
 export interface McpServerInfo {
   name: string;
   version: string;
@@ -44,6 +52,7 @@ const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 export class McpServer {
   private readonly info: McpServerInfo;
   private readonly tools = new Map<string, McpToolDef>();
+  private readonly resources = new Map<string, McpResourceDef>();
 
   constructor(info: McpServerInfo) {
     this.info = info;
@@ -53,8 +62,16 @@ export class McpServer {
     this.tools.set(tool.name, tool);
   }
 
+  registerResource(resource: McpResourceDef): void {
+    this.resources.set(resource.uri, resource);
+  }
+
   listTools(): Omit<McpToolDef, "handler">[] {
     return [...this.tools.values()].map(({ handler: _h, ...meta }) => meta);
+  }
+
+  listResources(): Omit<McpResourceDef, "read">[] {
+    return [...this.resources.values()].map(({ read: _r, ...meta }) => meta);
   }
 
   async handleMessage(raw: unknown): Promise<JsonRpcResponse | null> {
@@ -86,7 +103,10 @@ export class McpServer {
           const protocolVersion = (SUPPORTED_VERSIONS as readonly string[]).includes(asked) ? asked : SUPPORTED_VERSIONS[0];
           return ok({
             protocolVersion,
-            capabilities: { tools: { listChanged: false } },
+            capabilities: {
+              tools: { listChanged: false },
+              ...(this.resources.size > 0 ? { resources: { listChanged: false } } : {}),
+            },
             serverInfo: this.info,
           });
         }
@@ -110,6 +130,15 @@ export class McpServer {
               isError: true,
             });
           }
+        }
+        case "resources/list":
+          return ok({ resources: this.listResources() });
+        case "resources/read": {
+          const uri = typeof req.params?.uri === "string" ? req.params.uri : "";
+          const res = this.resources.get(uri);
+          if (!res) return err(-32602, `Unknown resource: ${uri}`);
+          const text = await res.read();
+          return ok({ contents: [{ uri: res.uri, mimeType: res.mimeType, text }] });
         }
         default:
           return err(-32601, `Method not found: ${req.method}`);
