@@ -1539,6 +1539,11 @@ a variant where there was one.
   edge's crowns to the trees behind it, and the undergrowth, which is the
   host's to plant (the lab's wood has some).
 - Phones: WebGPU only.
+- Surface roots take no account of the host. A mature near stem with a flared foot grows three to six
+  roots along its strongest buttress ridges, reaching about 1.05 to 2.8 times the foot's radius
+  (`geometry.ts`, by `buttress` and each lobe's size). There is no option to leave them out or cap their
+  reach, so a host's collider at the trunk's foot does not cover them (a golf ball passes through), and a
+  root can lie across a path, since roots do not know what the ground is.
 
 ## Licence
 

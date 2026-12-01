@@ -74,7 +74,10 @@ A golf game (worldgolf) installs `webgpu-grass` and `webgpu-trees` from npm.
 - It keeps each course's species to what is known to grow there, and asks for missing species instead of using look-alikes.
 
 Open with the game:
-- **Its grass pin.** It was told grass 0.1.2 is live. It will put carried ground layers into each new hole before the first frame, bake again behind them, and report first-frame-against-settled numbers on its course c08. Record them in the baseline when they come.
+- **The ground carry-over.** The game uses grass 0.1.2's carried layers. Its c08 numbers are in the baseline: a reloaded hole now starts on the settled picture. On a change of hole, two frames are still off for something on the game's side.
+- **Two notes from play,** not yet requests (Jakob hasn't decided). Both are in the package READMEs' gaps:
+  - A golf ball can sit inside a tree's surface roots. Trees has no option to leave the roots out or cap their reach, and a root can cross a cart path.
+  - Only grass's fine leaves keep out of a ball. The tufts beyond them stand through it. This is from reading the code and hasn't been matched to a picture.
 - **Its trees pin.** It must raise `webgpu-trees` from `^0.1.0` to `^0.2.0` to get the three new species. It has put that to Jakob.
 
 ## Open work, roughly in order of value
@@ -90,7 +93,10 @@ Open with the game:
    - The magnolia's flowers aren't drawn; they need more sprig variations.
    - Sweetgum drops its leaves with the shared timing, where real ones hold into November.
 5. **Rocks.** Every cliff species shares one crag shape, and crags are free-standing blocks rather than faces set into the hillside. Fill light on shaded rock faces in biome is a look decision for Jakob, not a bug.
-6. **Biome and grass's new calls.** Biome bakes grass ground layers on every `createBiome()`. It could carry them between instances with grass's new calls, if a host rebuilds biomes often.
+6. **If Jakob asks for them, the game's two notes from play:**
+   - a trees option to leave out or cap the surface roots, or to keep them off given ground;
+   - grass tufts kept out of things.
+7. **Biome and grass's new calls.** Biome bakes grass ground layers on every `createBiome()`. It could carry them between instances with grass's new calls, if a host rebuilds biomes often.
 
 ## How Jakob likes to work
 

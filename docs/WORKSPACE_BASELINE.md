@@ -321,3 +321,15 @@ The game makes a new grass for each hole and bakes each species' ground layer ag
 In the lab with no wind, a frame drawn with carried layers is within 5 of one with freshly baked layers (as one frame is of the next); without layers, 39.6% of pixels are off by more than 8. `test/ground-layer.test.ts` covers the round trip between two grasses, a row the new grass has not yet made room for, `Uint8ClampedArray` input, `null`, and refused sizes and rows. The game changes the light and the species' colours per hole, so it puts the carried layers in before the first frame and bakes every row again behind them. Released as `webgpu-grass` 0.1.2 (December 1, 2026, from `b564c45`; staged by npm for review, then live), a patch so that biome 0.1.1's `^0.1.1` and the game's pin take it. Its tarball matches a pack of that commit byte for byte.
 
 **Scoped release checks.** `pnpm release --only <packages>` now typechecks, tests and builds only those packages and the ones that depend on them (any library brings biome along); a plain `pnpm release` still checks the whole workspace. Releasing grass this way checked grass and biome in 78 s.
+
+**In the game (December 1, 2026).** The game took grass 0.1.2 (its `ccb541c`): it reads the layers from the old grass as it is cleared, sets them into the new one before its first frame wherever the row's species is the same but for its colour, and bakes every row again behind them. Its measurements (course c08, weather off, 960×600, pane hidden; pixels off by more than 8 from the settled picture, the largest difference in brackets, frame by frame):
+
+| Case | Without the layers carried | Carried |
+| --- | --- | --- |
+| The same hole loaded again, 1st tee | 200,167 (85), 973 (35), 0 | 14 (24) on the first frame, as two takes of the settled picture differ |
+| The same hole again, rough from eye height | 94,072 (34) for three frames | 0 |
+| 1st hole to 2nd, its tee (a real change; all ten rows carried) | 146,869 (59), 13,294 (39), 0 | 30,442 (76), 3,793 (47), 0 |
+
+What is left on a real change is not the ground layers: something else of a newly loaded hole is two frames late, on the game's side. Frame time at c08's tee: 6.69 ms with 0.1.1, 6.92 with 0.1.2, 6.88 with 0.1.1 again (hidden pane, so not what a player sees); the picture within 1 of 255.
+
+Two things the owner noticed in play, recorded as known gaps, not yet asked for: a ball can lie inside a tree's surface roots, which no host option can leave out or shorten, and a root can cross a cart path (trees README, "Left out, for now"); and only grass's fine leaves are kept out of a thing, so tufts can show through a ball (grass README, "What it does not do yet"; a code reading, not yet matched to a picture).

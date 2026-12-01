@@ -585,6 +585,11 @@ nearly on the horizon by 2%.
   remembers them (see "Things in the grass"), but nothing in it casts a
   shadow on it, and a dew track, dark through pale, is not drawn: the grid
   is where its wiped dew is kept, and the dew itself is the host's to draw.
+  Only the fine leaves are kept out of a thing and pressed by it
+  (`amongThings`, `outOfThings` and `pressedAt` run only for them); the
+  tufts beyond them stand through it. A host whose tufts start near the eye
+  (the game's begin 1.5 m out) can see leaves through a ball. This is from
+  reading the code; it has not yet been matched to a picture.
 - **Mowing beyond straight passes.** `mowStripes` is passes side by side,
   there and back. A species says how far the mower lays it over
   (`Species.lay`); laid grass leans that way, and it and the ground under it
