@@ -359,3 +359,30 @@ Verified on this machine (`darwin-arm64`, Node `v22.20.0`, pnpm `12.14.0`):
 - **Stdio MCP smoke check**: All 5 `packages/*/mcp/server.mjs` processes started over stdio and answered `initialize` and `tools/list` (`trees` 8 tools + 3 resources, `grass` 6 tools, `rocks` 5 tools, `flora` 5 tools, `biome` 10 tools).
 - **`pnpm check`**: 5 of 5 typechecks (`tsc --noEmit`) passed; **6,395 of 6,395** Node tests passed (flora 47, grass 36, rocks 44, trees 6,213 including `createTreeBridgeState`, biome 55 including HTTP `studioBridge` round-trip); 5 of 5 production lab builds (`vite build`) passed.
 - **`pnpm reference:scenes --check docs/reference-scenes.json`**: Matched recorded digests (`0` turf cells changed across snapshot round trip).
+
+## 2026-12-01 — WebGPU visual, frame-time, and memory acceptance baseline (`docs/acceptance/baseline.json`)
+
+Added a local CDP WebGPU acceptance runner (`tooling/acceptance.mjs`, `pnpm acceptance` / `pnpm acceptance:record`) and CI baseline-integrity test (`packages/biome/test/acceptance-baseline.test.mjs`). Recorded and verified on `Apple M3 Max` (`64` GB, `macOS 27.2.1`), `Node v22.20.0`, `Chrome/158.0.8127.38` (`apple` / `metal-3` adapter, `1280x960` `visible` window):
+
+- **Deterministic capture setup:** Standalone examples (`examples/{one-tree,grass-patch,rock-on-slope,ferns-on-a-bank}`) accept `?t=0` and expose `globalThis.__demo`; `packages/biome/lab/main.ts` accepts `?paused=1` and exposes `window.__biomeLab` (`settleAndCapture`, `measureGpuFrames`, `applyViewPose`, `setPaused`) so biome views capture at `t=0` before wall-clock `requestAnimationFrame` frames advance running grass wind phases (`uGust` / `uPhase`).
+- **Calibrated repeat-run noise (`acceptance:record`):** `maxMeanAbsDiff: 1.5`, `maxOffByMoreThan8Pct: 1` (measured across reloads: `demo-grass` mean `0` / max channel `1` / `>8`: `0%`; `woodlandMeadow-floor` mean `0` / max channel `7` / `>8`: `0%`; `palmLagoon-vista` mean `0` / max channel `0` / `>8`: `0%`).
+- **4 packed standalone demos (`640x480` PNG + `--check` diff & visible `rAF`):**
+  - `one-tree` (`webgpu-trees`): recorded `120` fps (median `8.3` ms, p95 `9.1` ms); `--check` `120.1` fps, diff mean `0` (`>8`: `0%`).
+  - `grass-patch` (`webgpu-grass`): recorded `120` fps (median `8.3` ms, p95 `8.8` ms); `--check` `120.2` fps, diff mean `0` (`>8`: `0%`).
+  - `rock-on-slope` (`webgpu-rocks`): recorded `120` fps (median `8.3` ms, p95 `9.2` ms); `--check` `119.8` fps, diff mean `0` (`>8`: `0%`).
+  - `ferns-on-a-bank` (`webgpu-flora`): recorded `120` fps (median `8.3` ms, p95 `9.2` ms); `--check` `120` fps, diff mean `0` (`>8`: `0%`).
+- **6 biome recipes (`640x480` PNGs at `floor` + `vista`, counts, GPU mean / median, visible `rAF`, `--check`):**
+  - `woodlandMeadow` (rocks `431`, trees `950`, flora `13,679`): `floor` gpu `17.21` ms (median `16.9`), raf `75.8` fps (`--check`: gpu `17.2` ms, raf `71.3` fps, diff `0`); `vista` gpu `20.23` ms (median `18`), raf `52.6` fps (`--check`: gpu `20.09` ms, raf `49.5` fps, diff `0`).
+  - `danishCoastalHeath` (rocks `370`, trees `700`, flora `17,568`): `floor` gpu `9.2` ms (median `9.3`), raf `120` fps (`--check`: gpu `9.39` ms, raf `120` fps, diff `0`); `vista` gpu `10.82` ms (median `10.6`), raf `120` fps (`--check`: gpu `11.2` ms, raf `114.3` fps, diff `0`).
+  - `montaneValley` (rocks `1,200`, trees `711`, flora `10,929`): `floor` gpu `13.29` ms (median `13.1`), raf `105.9` fps (`--check`: gpu `13.93` ms, raf `82.8` fps, diff `0`); `vista` gpu `16.17` ms (median `16.7`), raf `73.5` fps (`--check`: gpu `17.91` ms, raf `72` fps, diff `0`).
+  - `mediterraneanKarst` (rocks `1,550`, trees `720`, flora `9,548`): `floor` gpu `11.41` ms (median `11.1`), raf `118` fps (`--check`: gpu `11.85` ms, raf `98.5` fps, diff `0`); `vista` gpu `18.32` ms (median `18.9`), raf `66` fps (`--check`: gpu `17.45` ms, raf `64.6` fps, diff `0`).
+  - `borealTaiga` (rocks `894`, trees `1,050`, flora `14,918`): `floor` gpu `10.25` ms (median `9.9`), raf `120.2` fps (`--check`: gpu `9.97` ms, raf `120` fps, diff `0`); `vista` gpu `16.63` ms (median `16.7`), raf `80` fps (`--check`: gpu `15.56` ms, raf `76.6` fps, diff `0`).
+  - `palmLagoon` (rocks `437`, trees `740`, flora `6,828`): `floor` gpu `11.83` ms (median `11.4`), raf `120.1` fps (`--check`: gpu `11.94` ms, raf `98.6` fps, diff `0`); `vista` gpu `14.9` ms (median `14.2`), raf `87.8` fps (`--check`: gpu `13.75` ms, raf `88.9` fps, diff `0`).
+- **Repeated load/dispose GPU resource leak checks (`?cycle=N`, zero console/GPU errors):**
+  - `rocks` (`?cycle=6`): warmup `3` geo, `4` tex -> final `3` geo, `4` tex (`leaked: false`).
+  - `flora` (`?cycle=6`): warmup `6` geo, `4` tex -> final `6` geo, `4` tex (`leaked: false`).
+  - `trees` (`?cycle=6`): warmup `13` geo, `11` tex -> final `13` geo, `11` tex (`leaked: false`).
+  - `grass` (`?cycle=6`): warmup `7` geo, `12` tex -> final `7` geo, `12` tex (`leaked: false`).
+  - `biome` (`?side=120&edit=0&cycle=4`): warmup `33` geo, `36` tex -> final `33` geo, `36` tex (`leaked: false`).
+- **`pnpm acceptance`**: Passed (`4` demos, `6` biomes × `2` views, `5` cycle checks, all `diff mean=0`).
+- **`pnpm check`**: 5 of 5 typechecks (`tsc --noEmit`) passed; **6,396 of 6,396** Node tests passed (flora 47, grass 36, rocks 44, trees 6,213, biome 56 including `acceptance-baseline.test.mjs`); 5 of 5 production builds (`vite build`) passed.

@@ -21,7 +21,8 @@ const view = (["edge", "under", "floor"] as const).find((v) => v === q.get("view
 const hour = num("hour", 10, 6, 20);
 const day = num("day", 172, 1, 365);
 const side = num("side", 240, 120, 320);
-const doEdit = q.get("edit") !== "0";
+const cycles = Math.max(0, Math.floor(num("cycle", 0, 0, 50)));
+const doEdit = cycles === 0 && q.get("edit") !== "0";
 
 async function main(): Promise<void> {
   const status = document.getElementById("status")!;
@@ -36,6 +37,11 @@ async function main(): Promise<void> {
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
 
+  const gpuErrors: string[] = [];
+  (renderer.backend as unknown as { device?: GPUDevice }).device?.addEventListener("uncapturederror", (e) => {
+    if (gpuErrors.length < 5) gpuErrors.push((e as GPUUncapturedErrorEvent).error.message);
+  });
+
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, innerWidth / Math.max(1, innerHeight), 0.05, 2000);
   camera.rotation.order = "YXZ";
@@ -43,8 +49,12 @@ async function main(): Promise<void> {
   // 1. The whole woodland: terrain, soil, climate, trees, rocks, plants, grass, sky and water, from a recipe.
   status.textContent = "Solving the woodland…";
   await new Promise((r) => setTimeout(r, 0)); // let the status show before the solve
-  const biome = createBiome({ recipe: "woodlandMeadow", side, look: "real", climate: { hour, day } });
-  scene.add(biome.object);
+  const makeBiome = () => {
+    const b = createBiome({ recipe: "woodlandMeadow", side, look: "real", climate: { hour, day } });
+    scene.add(b.object);
+    return b;
+  };
+  let biome = makeBiome();
 
   // 2. Stand where the recipe says this view is: [x, z, eye height, yaw, pitch].
   const [px, pz, eye, yaw, pitch] = biome.recipe.views?.[view] ?? biome.recipe.vista;
@@ -87,6 +97,41 @@ async function main(): Promise<void> {
   let edited = false;
   let restored = false;
 
+  let cycled = 0;
+  let cycling = false;
+  const countsLog: { cycle: number; geometries: number; textures: number }[] = [];
+  const memory = () => (renderer.info as unknown as { memory: { geometries: number; textures: number } }).memory;
+  const cycleOnce = async () => {
+    cycling = true;
+    await biome.ready;
+    const lastRow = Math.max(0, biome.recipe.grassSpecies.length - 1);
+    const deadline = performance.now() + 15000;
+    while (biome.grass.groundLayer(lastRow) === null && performance.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    const m = memory();
+    countsLog.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
+    if (cycled < cycles) {
+      scene.remove(biome.object);
+      biome.dispose();
+      biome = makeBiome();
+      cycled++;
+      cycling = false;
+    } else {
+      (globalThis as Record<string, unknown>).__cycleReport = countsLog;
+    }
+  };
+
+  (globalThis as Record<string, unknown>).__demo = {
+    get ready() {
+      return biome.ready;
+    },
+    renderer,
+    canvas,
+    gpuErrors,
+  };
+
   let frames = 0;
   let lastReport = performance.now();
   renderer.setAnimationLoop((now: number) => {
@@ -102,6 +147,7 @@ async function main(): Promise<void> {
     camera.updateMatrixWorld();
     biome.update(renderer, camera, now / 1000);
     renderer.render(scene, camera);
+    if (cycles > 0 && !cycling) void cycleOnce();
 
     frames++;
     if (now - lastReport > 1000) {
@@ -109,12 +155,22 @@ async function main(): Promise<void> {
       frames = 0;
       lastReport = now;
       const s = biome.stats;
-      status.textContent = `${biome.recipe.title} · ${view} · ${s.treeCount} trees, ${s.rockCount} rocks, ${s.floraCount} plants · ${phase} · ${photos} · ${fps.toFixed(0)} fps`;
+      const c = countsLog.at(-1);
+      const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
+      status.textContent = `${biome.recipe.title} · ${view} · ${s.treeCount} trees, ${s.rockCount} rocks, ${s.floraCount} plants · ${phase} · ${photos}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 
   // For checking the page by script (a page out of view draws no frames of its own).
-  (globalThis as Record<string, unknown>).__recipe = { biome, edit, restore, counts, before: () => before };
+  (globalThis as Record<string, unknown>).__recipe = {
+    get biome() {
+      return biome;
+    },
+    edit,
+    restore,
+    counts,
+    before: () => before,
+  };
 
   addEventListener("pagehide", () => {
     renderer.setAnimationLoop(null);

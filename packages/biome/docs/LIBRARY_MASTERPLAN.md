@@ -17,10 +17,13 @@ Steps 1 to 5 are done, and step 6 is done except for its automated visual and pe
 | 5. Biome as the guide to composition | Done. Four standalone starts (`one-tree`, `grass-patch`, `rock-on-slope`, `ferns-on-a-bank`), `grass-under-trees`, `ferns-around-an-outcrop`, `woodland-by-hand`, `woodland-by-recipe`; the reading order is in the workspace README. | Baseline: "Composition examples", "Biome as a package" |
 | 6. Verify and release | Released: grass 0.1.2, trees 0.2.0, rocks 0.3.1, flora 0.4.0, biome 0.1.1. `pnpm release` checks, packs and installs each package outside the workspace (biome alone, and all four libraries directly in `woodland-by-hand`), checks asset provenance, releases biome last against the published libraries, and with `--only` checks only the packages released and those that depend on them. Each tarball was compared byte for byte with a pack of its commit. | Baseline: release table and the sections after it |
 
+Done in acceptance tooling:
+
+- **Visual, frame-time, and memory acceptance (`pnpm acceptance` / `pnpm acceptance:record`).** `tooling/acceptance.mjs` drives a visible `1280x960` Chrome window (`Apple M3 Max`, `Chrome/158.0.8127.38`, `apple` `metal-3` adapter) over CDP to capture and diff all 4 packed standalone demos (`?t=0`) and all 6 biome recipes (`floor` near and `vista` distant views at `t=0`), record GPU and visible `requestAnimationFrame` timings in `docs/acceptance/baseline.json` (16 `640x480` PNGs), and verify `?cycle=N` create/dispose GPU memory stability across all 5 packages (`rocks`, `flora`, `trees`, `grass`, `biome`). CI verifies baseline integrity via `packages/biome/test/acceptance-baseline.test.mjs`.
+
 Not done yet:
 
-- **WebGPU rendering checks on a change.** GitHub Actions (`.github/workflows/ci.yml`) runs `pnpm check`, `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on every push to `main` and pull request; no WebGPU-capable runner submits shaders or renders yet.
-- **Visual and performance acceptance as a repeatable run.** The six recipes were drawn in the lab with their counts and frame rates, and rocks and flora were put through repeated create and dispose cycles. There are no recorded image captures to compare against, no frame-time baseline from a visible window on a named device, and no memory check across repeated loads for trees, grass and biome.
+- **WebGPU rendering checks on remote CI.** GitHub Actions (`.github/workflows/ci.yml`) runs `pnpm check` (including `acceptance-baseline.test.mjs`), `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on every push to `main` and pull request; WebGPU rendering acceptance runs locally via `pnpm acceptance` since no GitHub-hosted WebGPU GPU runner submits shaders remotely yet.
 - **Look follow-ups,** listed in each package README: one crag shape for every cliff species, and crags as free-standing blocks rather than faces in the hillside (rocks); the Leyland cypress's own pictures, the magnolia's flowers, and sweetgum keeping its leaves into November (trees).
 
 ## Package ownership

@@ -49,6 +49,8 @@ pnpm install --frozen-lockfile
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
 | `pnpm consumer:grass-under-trees` | The same for the examples that compose several libraries: also `consumer:ferns-around-an-outcrop` and `consumer:woodland-by-hand` |
 | `pnpm consumer:biome` | Packs `webgpu-biome` and its four libraries, installs only biome into [examples/woodland-by-recipe](./examples/woodland-by-recipe) outside the workspace (the libraries come in as its dependencies), and checks all five packages and the build, with its 218 pictures |
+| `pnpm acceptance` | Runs the local WebGPU visual, frame-time, and memory acceptance suite in a visible Chrome window against `docs/acceptance/baseline.json` (4 packed standalone demos, 6 biome recipes × `floor`/`vista`, and `?cycle=N` create/dispose checks across all 5 packages) |
+| `pnpm acceptance:record` | Re-records `docs/acceptance/baseline.json`, the 16 baseline PNG captures, GPU/rAF timings, and repeat-run pixel-noise tolerances on the current machine |
 | `pnpm pack:local` | Builds and packs grass, trees, rocks, flora and biome into `packs/webgpu-<name>.tgz` (no version in the name), for a project on this machine to install with `file:` |
 | `pnpm release` | Checks everything (workspace, packed installs, a clean tree level with `origin/main`) and shows what each library would publish to npm. Publishes nothing |
 | `pnpm release --publish` | The same checks, then publishes each library whose version is not on npm yet. `--only grass,trees` limits either to those packages. See [Releasing](#releasing) |

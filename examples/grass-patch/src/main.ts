@@ -36,6 +36,11 @@ for (let j = 0; j < N; j++) {
   }
 }
 
+const q = new URLSearchParams(location.search);
+const num = (k: string, d: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
+const fixedT = q.has("t") && Number.isFinite(Number(q.get("t"))) ? Number(q.get("t")) : null;
+const cycles = Math.max(0, Math.floor(num("cycle", 0)));
+
 async function main(): Promise<void> {
   const status = document.getElementById("status")!;
   if (!("gpu" in navigator)) {
@@ -49,36 +54,81 @@ async function main(): Promise<void> {
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
 
+  const gpuErrors: string[] = [];
+  (renderer.backend as unknown as { device?: GPUDevice }).device?.addEventListener("uncapturederror", (e) => {
+    if (gpuErrors.length < 5) gpuErrors.push((e as GPUUncapturedErrorEvent).error.message);
+  });
+
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0.62, 0.74, 0.86);
   const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 400);
 
-  const grass = createGrass({
-    height: heightGrid(terrain),
-    map: speciesMap({ ids, nx: N, nz: N, x0: X0, z0: Z0, cell: CELL }),
-    species: STARTER_SPECIES,
-  });
-  scene.add(grass.object);
-
   // The host's ground mesh, coloured and lit the way the grass is.
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(SIDE, SIDE, N - 1, N - 1).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicNodeMaterial(),
-  );
-  const pos = ground.geometry.attributes.position as THREE.BufferAttribute;
+  const groundGeo = new THREE.PlaneGeometry(SIDE, SIDE, N - 1, N - 1).rotateX(-Math.PI / 2);
+  const pos = groundGeo.attributes.position as THREE.BufferAttribute;
   for (let k = 0; k < pos.count; k++) pos.setY(k, heightAt(terrain, pos.getX(k), pos.getZ(k)));
-  ground.geometry.computeVertexNormals();
-  (ground.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(
-    grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)),
-    1,
-  );
+  groundGeo.computeVertexNormals();
+  const ground = new THREE.Mesh(groundGeo, new THREE.MeshBasicNodeMaterial());
   scene.add(ground);
+
+  const makePatch = () => {
+    const height = heightGrid(terrain);
+    const map = speciesMap({ ids, nx: N, nz: N, x0: X0, z0: Z0, cell: CELL });
+    const grass = createGrass({ height, map, species: STARTER_SPECIES });
+    scene.add(grass.object);
+    const groundMat = new THREE.MeshBasicNodeMaterial();
+    groundMat.colorNode = vec4(grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)), 1);
+    (ground.material as THREE.Material).dispose();
+    ground.material = groundMat;
+    const ready = Promise.all([grass.bakeGround(renderer, FAIRWAY), grass.bakeGround(renderer, ROUGH)]).then(() => true);
+    return {
+      grass,
+      ready,
+      dispose() {
+        scene.remove(grass.object);
+        groundMat.dispose();
+        grass.dispose();
+        map.dispose();
+        height.dispose();
+      },
+    };
+  };
+  let patch = makePatch();
 
   addEventListener("resize", () => {
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   });
+
+  let cycled = 0;
+  let cycling = false;
+  const counts: { cycle: number; geometries: number; textures: number }[] = [];
+  const memory = () => (renderer.info as unknown as { memory: { geometries: number; textures: number } }).memory;
+  const cycleOnce = async () => {
+    cycling = true;
+    await patch.ready;
+    await new Promise((r) => setTimeout(r, 300));
+    const m = memory();
+    counts.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
+    if (cycled < cycles) {
+      patch.dispose();
+      patch = makePatch();
+      cycled++;
+      cycling = false;
+    } else {
+      (globalThis as Record<string, unknown>).__cycleReport = counts;
+    }
+  };
+
+  (globalThis as Record<string, unknown>).__demo = {
+    get ready() {
+      return patch.ready;
+    },
+    renderer,
+    canvas,
+    gpuErrors,
+  };
 
   // A slow walk around the patch at eye height.
   let drawn = 0;
@@ -92,27 +142,31 @@ async function main(): Promise<void> {
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
     }
-    const t = now / 1000;
+    const t = fixedT ?? now / 1000;
     const a = t * 0.08;
     const x = Math.cos(a) * 9;
     const z = Math.sin(a) * 9;
     camera.position.set(x, heightAt(terrain, x, z) + 1.6, z);
     camera.lookAt(0, 0.4, 0);
-    grass.update(renderer, camera, t, { x: 0, z: 0 });
+    patch.grass.update(renderer, camera, t, { x: 0, z: 0 });
     renderer.render(scene, camera);
+    if (cycles > 0 && !cycling) void cycleOnce();
     frames++;
     if (now - lastReport > 1000) {
       const fps = (frames * 1000) / (now - lastReport);
       frames = 0;
       lastReport = now;
-      void grass.countDrawn(renderer).then((n) => (drawn = n));
-      status.textContent = `${(drawn / 1000).toFixed(1)}k of ${(grass.stats.plants / 1000).toFixed(0)}k plants drawn · ${fps.toFixed(0)} fps`;
+      if (cycles === 0) void patch.grass.countDrawn(renderer).then((n) => (drawn = n));
+      const c = counts.at(-1);
+      const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
+      status.textContent = `${cycles > 0 ? `${(patch.grass.stats.plants / 1000).toFixed(0)}k plants` : `${(drawn / 1000).toFixed(1)}k of ${(patch.grass.stats.plants / 1000).toFixed(0)}k plants drawn`}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 
   addEventListener("pagehide", () => {
     renderer.setAnimationLoop(null);
-    grass.dispose();
+    patch.dispose();
+    groundGeo.dispose();
     renderer.dispose();
   });
 }

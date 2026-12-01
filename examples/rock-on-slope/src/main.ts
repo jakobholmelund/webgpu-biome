@@ -23,6 +23,7 @@ const scale = num("scale", 1); // size, as a share of the species' typical size
 const yaw = num("yaw", 0.6); // turn about the vertical, radians
 const sink = num("sink", 0); // sunk this much further into the ground (m), beyond the species' own embed
 const wet = num("wet", 0.15); // 0 dry .. 1 streaming
+const fixedT = q.has("t") && Number.isFinite(Number(q.get("t"))) ? Number(q.get("t")) : null;
 // ?cycle=N: dispose and remake the rock set N times, then report what the renderer still holds (a leak check).
 const cycles = Math.max(0, Math.floor(num("cycle", 0)));
 
@@ -45,6 +46,11 @@ async function main(): Promise<void> {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
+
+  const gpuErrors: string[] = [];
+  (renderer.backend as unknown as { device?: GPUDevice }).device?.addEventListener("uncapturederror", (e) => {
+    if (gpuErrors.length < 5) gpuErrors.push((e as GPUUncapturedErrorEvent).error.message);
+  });
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0.66, 0.76, 0.86);
@@ -107,6 +113,15 @@ async function main(): Promise<void> {
     }
   };
 
+  (globalThis as Record<string, unknown>).__demo = {
+    get ready() {
+      return rocks.ready;
+    },
+    renderer,
+    canvas,
+    gpuErrors,
+  };
+
   let frames = 0;
   let lastReport = performance.now();
   renderer.setAnimationLoop((now: number) => {
@@ -118,7 +133,7 @@ async function main(): Promise<void> {
       camera.updateProjectionMatrix();
     }
     // Walk slowly around the boulder at eye height.
-    const a = now / 1000 * 0.12;
+    const a = (fixedT ?? now / 1000) * 0.12;
     const x = Math.cos(a) * 5.5;
     const z = Math.sin(a) * 5.5;
     camera.position.set(x, heightAt(x, z) + 1.6, z);

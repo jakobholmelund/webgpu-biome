@@ -5,3 +5,4 @@ dist-file/
 .DS_Store
 .claude/
 packs/
+acceptance-out/

@@ -26,6 +26,7 @@ const size = num("size", 1.1); // the fern's size, as a share of its species' ty
 const day = num("day", 140); // day of the year: 140 late May (bluebells out), 290 mid October (bracken turning)
 const windSpeed = num("wind", 2.5); // m/s
 const only = q.get("only") === "1"; // the hand-placed fern alone
+const fixedT = q.has("t") && Number.isFinite(Number(q.get("t"))) ? Number(q.get("t")) : null;
 // ?cycle=N: dispose and remake the flora set N times, then report what the renderer still holds (a leak check).
 const cycles = Math.max(0, Math.floor(num("cycle", 0)));
 
@@ -70,6 +71,11 @@ async function main(): Promise<void> {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
+
+  const gpuErrors: string[] = [];
+  (renderer.backend as unknown as { device?: GPUDevice }).device?.addEventListener("uncapturederror", (e) => {
+    if (gpuErrors.length < 5) gpuErrors.push((e as GPUUncapturedErrorEvent).error.message);
+  });
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0.66, 0.76, 0.86);
@@ -139,6 +145,15 @@ async function main(): Promise<void> {
     }
   };
 
+  (globalThis as Record<string, unknown>).__demo = {
+    get ready() {
+      return flora.ready;
+    },
+    renderer,
+    canvas,
+    gpuErrors,
+  };
+
   let frames = 0;
   let lastReport = performance.now();
   renderer.setAnimationLoop((now: number) => {
@@ -149,7 +164,7 @@ async function main(): Promise<void> {
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
     }
-    const t = now / 1000;
+    const t = fixedT ?? now / 1000;
     // Crouch near the fern and drift slowly around it.
     const a = t * 0.1;
     const x = Math.cos(a) * 3.2;

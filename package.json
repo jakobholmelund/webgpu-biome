@@ -29,6 +29,8 @@
     "consumer:grass-under-trees": "node tooling/consumer-check.mjs grass-under-trees",
     "consumer:ferns-around-an-outcrop": "node tooling/consumer-check.mjs ferns-around-an-outcrop",
     "consumer:woodland-by-hand": "node tooling/consumer-check.mjs woodland-by-hand",
-    "consumer:biome": "node tooling/consumer-check.mjs biome"
+    "consumer:biome": "node tooling/consumer-check.mjs biome",
+    "acceptance": "node tooling/acceptance.mjs --check",
+    "acceptance:record": "node tooling/acceptance.mjs --record"
   }
 }

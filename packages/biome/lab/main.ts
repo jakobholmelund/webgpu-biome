@@ -1609,9 +1609,9 @@ async function start() {
   let fpsFrames = 0;
   let fpsDisplay = 0;
 
-  const renderOnce = (nowMs: number) => {
+  const renderOnce = (nowMs: number, fixedDt?: number) => {
     if (!biome) return;
-    const renderDt = Math.min(0.1, Math.max(0.004, (nowMs - lastRenderMs) * 0.001));
+    const renderDt = fixedDt ?? Math.min(0.1, Math.max(0.004, (nowMs - lastRenderMs) * 0.001));
     lastRenderMs = nowMs;
     const fwdX = -Math.sin(cam.yaw);
     const fwdZ = -Math.cos(cam.yaw);
@@ -1886,7 +1886,12 @@ async function start() {
     });
   }
 
+  let paused = query.get("paused") === "1";
   const frame = (now: number) => {
+    if (paused) {
+      requestAnimationFrame(frame);
+      return;
+    }
     const dt = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
 
@@ -1951,6 +1956,11 @@ async function start() {
     requestAnimationFrame(frame);
   };
 
+  const waitGpu = async () => {
+    const dev = (renderer.backend as unknown as { device?: GPUDevice }).device;
+    if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone();
+  };
+
   (window as unknown as Record<string, unknown>).__biomeLab = {
     get biome() {
       return biome;
@@ -1961,9 +1971,74 @@ async function start() {
     camera,
     scene,
     renderOnce,
+    applyViewPose,
     applyMcpPayload,
     captureMcpViews,
     loadBiomeAsync,
+    setPaused(v: boolean) {
+      paused = v;
+    },
+    async settleAndCapture(viewKey: string, timeMs = 0, maxPx = 640) {
+      const wasPaused = paused;
+      paused = true;
+      try {
+        if (!sctx || !biome) return { ok: false, error: "Canvas or biome unavailable" };
+        applyViewPose(viewKey);
+        await biome.ready;
+        renderOnce(timeMs, 10);
+        if (biome.recipe.grassSpecies.length > 0) {
+          const lastRow = biome.recipe.grassSpecies.length - 1;
+          const deadline = performance.now() + 15000;
+          while (biome.grass.groundLayer(lastRow) === null && performance.now() < deadline) {
+            await yieldToPage();
+            await new Promise((r) => setTimeout(r, 25));
+          }
+        }
+        for (let i = 0; i < 6; i++) {
+          renderOnce(timeMs, 10);
+          await waitGpu();
+        }
+        renderOnce(timeMs, 10);
+        const scale = Math.min(1, maxPx / Math.max(canvas.width, canvas.height));
+        const dw = Math.max(64, Math.round(canvas.width * scale));
+        const dh = Math.max(64, Math.round(canvas.height * scale));
+        scratch.width = dw;
+        scratch.height = dh;
+        sctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, dw, dh);
+        await waitGpu();
+        const dataUrl = scratch.toDataURL("image/png");
+        return { ok: true, view: viewKey, width: dw, height: dh, data: dataUrl.replace(/^data:image\/png;base64,/, "") };
+      } finally {
+        paused = wasPaused;
+      }
+    },
+    async measureGpuFrames(count = 15, startMs = 1000) {
+      const wasPaused = paused;
+      paused = true;
+      try {
+        for (let i = 0; i < 3; i++) {
+          renderOnce(startMs);
+          await waitGpu();
+        }
+        const times: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const t0 = performance.now();
+          renderOnce(startMs + i * 16.67);
+          await waitGpu();
+          times.push(performance.now() - t0);
+        }
+        times.sort((a, b) => a - b);
+        const sum = times.reduce((a, b) => a + b, 0);
+        const mid = Math.floor(times.length / 2);
+        const median = times.length % 2 === 1 ? times[mid] : (times[mid - 1] + times[mid]) * 0.5;
+        return {
+          gpuMeanMs: Number((sum / Math.max(1, times.length)).toFixed(2)),
+          gpuMedianMs: Number(median.toFixed(2)),
+        };
+      } finally {
+        paused = wasPaused;
+      }
+    },
   };
 
   requestAnimationFrame(frame);

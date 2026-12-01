@@ -1,0 +1,337 @@
+{
+  "recordedAt": "2026-12-01",
+  "machine": {
+    "cpu": "Apple M3 Max",
+    "memoryGb": 64,
+    "os": "macOS 27.2.1",
+    "node": "v22.20.0",
+    "browser": "Chrome/158.0.8127.38",
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": ""
+    },
+    "viewport": "1280x960",
+    "visibilityState": "visible"
+  },
+  "tolerance": {
+    "maxMeanAbsDiff": 1.5,
+    "maxOffByMoreThan8Pct": 1,
+    "repeatNoiseMeasured": {
+      "demo-grass": {
+        "meanAbsDiff": 0,
+        "maxChannelDiff": 1,
+        "offByMoreThan8Pct": 0
+      },
+      "woodlandMeadow-floor": {
+        "meanAbsDiff": 0,
+        "maxChannelDiff": 7,
+        "offByMoreThan8Pct": 0
+      },
+      "palmLagoon-vista": {
+        "meanAbsDiff": 0,
+        "maxChannelDiff": 0,
+        "offByMoreThan8Pct": 0
+      }
+    }
+  },
+  "demos": {
+    "trees": {
+      "file": "demo-trees.png",
+      "width": 640,
+      "height": 480,
+      "sha256": "bf2abe9cd0056c6853f569eee58636e3a2d9654a6bcbff7da9d217b3d6667dc1",
+      "rafFps": 120,
+      "rafMedianMs": 8.3,
+      "rafP95Ms": 9.1
+    },
+    "grass": {
+      "file": "demo-grass.png",
+      "width": 640,
+      "height": 480,
+      "sha256": "fdef96270b97a712d49cceb311423638ff715fe9e057796c897ff4588bc38b7c",
+      "rafFps": 120,
+      "rafMedianMs": 8.3,
+      "rafP95Ms": 8.8
+    },
+    "rocks": {
+      "file": "demo-rocks.png",
+      "width": 640,
+      "height": 480,
+      "sha256": "bbc24f17b2ae6ec6f1af31a5d134a67f0b8b892f6cc00f5f3fb99ce5aeee80e7",
+      "rafFps": 120,
+      "rafMedianMs": 8.3,
+      "rafP95Ms": 9.2
+    },
+    "flora": {
+      "file": "demo-flora.png",
+      "width": 640,
+      "height": 480,
+      "sha256": "0bb6d1839f6dec313f6a6b853eabb9d65ed03ea4a44c1cdc8f70f7db05cbf8a8",
+      "rafFps": 120,
+      "rafMedianMs": 8.3,
+      "rafP95Ms": 9.2
+    }
+  },
+  "biomes": {
+    "woodlandMeadow": {
+      "counts": {
+        "rocks": 431,
+        "trees": 950,
+        "flora": 13679
+      },
+      "views": {
+        "floor": {
+          "file": "woodlandMeadow-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "39695421bbdfee266a896a301f00be69cedeab35622cfe5cf0ca72f558e148b3",
+          "gpuMeanMs": 17.21,
+          "gpuMedianMs": 16.9,
+          "rafFps": 75.8,
+          "rafMedianMs": 16.6,
+          "rafP95Ms": 17.5
+        },
+        "vista": {
+          "file": "woodlandMeadow-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "99c13059d0bc638ff542c0ff7e6b49e71c3f2b36727779dd440e6d770acb30e4",
+          "gpuMeanMs": 20.23,
+          "gpuMedianMs": 18,
+          "rafFps": 52.6,
+          "rafMedianMs": 16.8,
+          "rafP95Ms": 35.5
+        }
+      }
+    },
+    "danishCoastalHeath": {
+      "counts": {
+        "rocks": 370,
+        "trees": 700,
+        "flora": 17568
+      },
+      "views": {
+        "floor": {
+          "file": "danishCoastalHeath-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "0ad18ce0fb14b80da5f18cb49652f602670a97646899f1f9166a3f51fba5904d",
+          "gpuMeanMs": 9.2,
+          "gpuMedianMs": 9.3,
+          "rafFps": 120,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 9.2
+        },
+        "vista": {
+          "file": "danishCoastalHeath-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "c576f2189fb5bd65ca532b27ab05630c15a9e115c5cbf2a489668e65ae753a63",
+          "gpuMeanMs": 10.82,
+          "gpuMedianMs": 10.6,
+          "rafFps": 120,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 9
+        }
+      }
+    },
+    "montaneValley": {
+      "counts": {
+        "rocks": 1200,
+        "trees": 711,
+        "flora": 10929
+      },
+      "views": {
+        "floor": {
+          "file": "montaneValley-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "18db5f5aa8d7fb9b36fc28f793ea1051bf49002b8f7d864eae36e7cd3f4aa297",
+          "gpuMeanMs": 13.29,
+          "gpuMedianMs": 13.1,
+          "rafFps": 105.9,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 16.7
+        },
+        "vista": {
+          "file": "montaneValley-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "ecc66b391dd5bbef572e472f91c466ccf35a69f7b1a9a4e06d9bd23ceca9db0e",
+          "gpuMeanMs": 16.17,
+          "gpuMedianMs": 16.7,
+          "rafFps": 73.5,
+          "rafMedianMs": 16.6,
+          "rafP95Ms": 17.2
+        }
+      }
+    },
+    "mediterraneanKarst": {
+      "counts": {
+        "rocks": 1550,
+        "trees": 720,
+        "flora": 9548
+      },
+      "views": {
+        "floor": {
+          "file": "mediterraneanKarst-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "6e46b4b28dacb13f4b07fba47be20b0db720ec16e0c3fc8799bd3e9d64e59623",
+          "gpuMeanMs": 11.41,
+          "gpuMedianMs": 11.1,
+          "rafFps": 118,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 8.7
+        },
+        "vista": {
+          "file": "mediterraneanKarst-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "2bf0ea1bc98cd437919b55b1c7d6c527f230ff7f8735ea87b2b534d62fba21ec",
+          "gpuMeanMs": 18.32,
+          "gpuMedianMs": 18.9,
+          "rafFps": 66,
+          "rafMedianMs": 16.6,
+          "rafP95Ms": 21.7
+        }
+      }
+    },
+    "borealTaiga": {
+      "counts": {
+        "rocks": 894,
+        "trees": 1050,
+        "flora": 14918
+      },
+      "views": {
+        "floor": {
+          "file": "borealTaiga-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "ff7304695f9e3930178bdb240d239d85ec76bf5e41cc3a832735c307bbc7798d",
+          "gpuMeanMs": 10.25,
+          "gpuMedianMs": 9.9,
+          "rafFps": 120.2,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 9.1
+        },
+        "vista": {
+          "file": "borealTaiga-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "884e32767bbd78b75ce22da2db8792fee57ea0edcb060ace88d8a2c47d5882cf",
+          "gpuMeanMs": 16.63,
+          "gpuMedianMs": 16.7,
+          "rafFps": 80,
+          "rafMedianMs": 15.7,
+          "rafP95Ms": 17.1
+        }
+      }
+    },
+    "palmLagoon": {
+      "counts": {
+        "rocks": 437,
+        "trees": 740,
+        "flora": 6828
+      },
+      "views": {
+        "floor": {
+          "file": "palmLagoon-floor.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "f68b0cab99fc16f264ba659d086d5a607da50cc370d9cb38fcabfd257af6dafd",
+          "gpuMeanMs": 11.83,
+          "gpuMedianMs": 11.4,
+          "rafFps": 120.1,
+          "rafMedianMs": 8.3,
+          "rafP95Ms": 8.9
+        },
+        "vista": {
+          "file": "palmLagoon-vista.png",
+          "width": 640,
+          "height": 480,
+          "sha256": "cc7377244d1af488ac02c03c41721c121422aa875bf0ab16fbc5d557313b08f6",
+          "gpuMeanMs": 14.9,
+          "gpuMedianMs": 14.2,
+          "rafFps": 87.8,
+          "rafMedianMs": 8.6,
+          "rafP95Ms": 16.7
+        }
+      }
+    }
+  },
+  "cycles": {
+    "rocks": {
+      "cycles": 6,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 3,
+        "textures": 4
+      },
+      "final": {
+        "cycle": 6,
+        "geometries": 3,
+        "textures": 4
+      },
+      "leaked": false
+    },
+    "flora": {
+      "cycles": 6,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 6,
+        "textures": 4
+      },
+      "final": {
+        "cycle": 6,
+        "geometries": 6,
+        "textures": 4
+      },
+      "leaked": false
+    },
+    "trees": {
+      "cycles": 6,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 13,
+        "textures": 11
+      },
+      "final": {
+        "cycle": 6,
+        "geometries": 13,
+        "textures": 11
+      },
+      "leaked": false
+    },
+    "grass": {
+      "cycles": 6,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 7,
+        "textures": 12
+      },
+      "final": {
+        "cycle": 6,
+        "geometries": 7,
+        "textures": 12
+      },
+      "leaked": false
+    },
+    "biome": {
+      "cycles": 4,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 33,
+        "textures": 36
+      },
+      "final": {
+        "cycle": 4,
+        "geometries": 33,
+        "textures": 36
+      },
+      "leaked": false
+    }
+  }
+}
