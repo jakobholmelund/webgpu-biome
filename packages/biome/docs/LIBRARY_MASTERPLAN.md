@@ -24,7 +24,7 @@ Done in acceptance tooling:
 Not done yet:
 
 - **WebGPU rendering checks on remote CI.** GitHub Actions (`.github/workflows/ci.yml`) runs `pnpm check` (including `acceptance-baseline.test.mjs`), `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on every push to `main` and pull request; WebGPU rendering acceptance runs locally via `pnpm acceptance` since no GitHub-hosted WebGPU GPU runner submits shaders remotely yet.
-- **Look follow-ups,** listed in each package README: one crag shape for every cliff species, and crags as free-standing blocks rather than faces in the hillside (rocks); the Leyland cypress's own pictures, the magnolia's flowers, and sweetgum keeping its leaves into November (trees).
+- **Look follow-ups,** listed in each package README: one crag shape for every cliff species, and crags as free-standing blocks rather than faces in the hillside (rocks); the Leyland cypress's own pictures, the magnolia's flowers, sweetgum keeping its leaves into November, and host-supplied `roots` reworked within the `5 mm` capsule contract so the foot swells seamlessly into curved, worn-bark roots with sunk tips, `< 5 mm` knuckles, and a grass exclusion mask (`packages/trees/docs/ROADMAP.md` §4.4) (trees + grass).
 
 ## Package ownership
 

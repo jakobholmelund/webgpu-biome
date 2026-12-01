@@ -91,9 +91,16 @@ Open with the game:
    - The magnolia's flowers aren't drawn; they need more sprig variations.
    - Sweetgum drops its leaves with the shared timing, where real ones hold into November.
 5. **Rocks.** Every cliff species shares one crag shape, and crags are free-standing blocks rather than faces set into the hillside. Fill light on shaded rock faces in biome is a look decision for Jakob, not a bug.
-6. **If Jakob asks for them, the game's two notes from play:**
-   - a trees option to leave out or cap the surface roots, or to keep them off given ground;
-   - grass tufts kept out of things.
+6. **Host-supplied roots realism + grass exclusion (`packages/trees/docs/ROADMAP.md` §4.4, next priority from golf game feedback):**
+   - Keep the `0.2.1` `[x, y, z, radius]` tapered-capsule contract and `< 5 mm` upper-surface ball tolerance, and make host `roots` read as one piece of wood with the trunk foot:
+     1. Seamless collar swell toward each root (within the Raile `stump` envelope or inside the root itself) and continuous bark/colour across the join.
+     2. Smooth curved centreline between points within `5 mm` of the capsule chain (state point-count capacity if raising above `4`).
+     3. Irregular cross-section: flatter on top, broader against the ground, still within `5 mm` on the upper surface.
+     4. Species bark running down the root, worn smoother/paler on top and darker in creases.
+     5. Ground/side soil blend and root tips sinking into the ground rather than resting in a point.
+     6. Optional fine side roots and knuckles under `5 mm` proud.
+     7. A root mask / exclusion path for `webgpu-grass` so grass does not grow through root wood, plus keeping grass tufts out of spherical things.
+   - Deliverable: before-and-after pictures of the same rooted tree with grass on from a low `2–5 m` camera.
 7. **Biome and grass's new calls.** Biome bakes grass ground layers on every `createBiome()`. It could carry them between instances with grass's new calls, if a host rebuilds biomes often.
 
 ## How Jakob likes to work

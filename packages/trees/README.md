@@ -1547,7 +1547,10 @@ a variant where there was one.
   with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
   lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn
   them off (`ownRoots: false`) and pass exact tapered-capsule roots (`roots`, `setRoots`) plus the
-  Raile stump-foot envelope (`stump`).
+  Raile stump-foot envelope (`stump`). Note that in `0.2.1`, host-supplied `roots` draw as clean straight
+  tapered tubes attached to a smooth Raile foot: seamless collar swelling toward each root, smooth curved
+  centrelines within `5 mm`, flattened/broad ground cross-sections, worn species bark, sunk tips with `< 5 mm`
+  fine knuckles, and a matching `webgpu-grass` exclusion mask are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Licence
 
