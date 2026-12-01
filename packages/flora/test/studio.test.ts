@@ -48,6 +48,7 @@ test("the four days the seasons view shows are in order and show what their labe
   assert.ok(at("autumnFungi", 0).scale === 0 && at("autumnFungi", 2).scale > 0.9, "fungi: none in April, a flush in September");
   assert.ok(at("vernal", 1).bloom > 0.9 && at("vernal", 3).scale < 0.3, "vernal: flowering in April, gone back by July");
   assert.ok(at("deciduous", 0).scale < 0.5 && at("deciduous", 3).autumn > 0.9, "deciduous: small before it unfurls, turned in October");
+  assert.ok(at("herbaceous", 0).scale < 0.15 && at("herbaceous", 0).autumn === 1 && at("herbaceous", 2).scale === 1 && at("herbaceous", 3).autumn === 1, "herbaceous: dead fronds in March, up in July, dying back in October");
 });
 
 test("the studio lists its tools and the shipped species", async () => {

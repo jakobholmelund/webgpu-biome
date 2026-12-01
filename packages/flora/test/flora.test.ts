@@ -7,6 +7,7 @@ import {
   FLORA_ARCHETYPES,
   FLORA_SPECIES,
   FLORA_STRIDE,
+  SEASON_CODE,
   buildFloraCoverageMips,
   evalFloraSeason,
   floraCoverage,
@@ -58,7 +59,7 @@ test("all 7 archetype geometries produce finite attributes, valid indices, and u
   }
 });
 
-test("evalFloraSeason models evergreen, heather, deciduous, vernal, and autumnFungi", () => {
+test("evalFloraSeason models evergreen, heather, deciduous, vernal, autumnFungi (and herbaceous, below)", () => {
   assert.deepEqual(evalFloraSeason("evergreen", 15), { scale: 1, bloom: 1, autumn: 0 });
 
   const hAug = evalFloraSeason("heather", 225);
@@ -82,6 +83,28 @@ test("evalFloraSeason models evergreen, heather, deciduous, vernal, and autumnFu
   const fJan = evalFloraSeason("autumnFungi", 15);
   assert.ok(fOct.scale > 0.85);
   assert.equal(fJan.scale, 0);
+});
+
+test("every season mode runs on through the new year without a jump", () => {
+  for (const mode of Object.keys(SEASON_CODE) as (keyof typeof SEASON_CODE)[]) {
+    const dec31 = evalFloraSeason(mode, 365);
+    const jan1 = evalFloraSeason(mode, 1);
+    for (const k of ["scale", "bloom", "autumn"] as const) assert.ok(Math.abs(dec31[k] - jan1[k]) < 0.02, `${mode} ${k}: ${dec31[k]} on Dec 31, ${jan1[k]} on Jan 1`);
+  }
+});
+
+test("herbaceous ferns die back to the crown and lie brown until they unfurl again", () => {
+  for (const id of ["ladyFern", "royalFern", "bracken"] as const) assert.equal(FLORA_SPECIES[id].season, "herbaceous", id);
+  const winter = evalFloraSeason("herbaceous", 30);
+  assert.ok(winter.scale < 0.15 && winter.autumn === 1, `January: dead fronds, low and brown (${JSON.stringify(winter)})`);
+  const summer = evalFloraSeason("herbaceous", 200);
+  assert.deepEqual(summer, { scale: 1, bloom: 0, autumn: 0 });
+  const october = evalFloraSeason("herbaceous", 280);
+  assert.ok(october.scale > 0.9 && october.autumn > 0.8, "October: still up, turned");
+  const lateNov = evalFloraSeason("herbaceous", 330);
+  assert.ok(lateNov.scale < 0.15, "collapsed by late November");
+  // Bilberry, foxglove and cloudberry keep theirs: deciduous holds its winter size, the same either side of the year.
+  assert.equal(evalFloraSeason("deciduous", 340).scale, evalFloraSeason("deciduous", 20).scale);
 });
 
 test("flora .avif scan atlases exist and buildFloraCoverageMips preserves cutout coverage", () => {

@@ -83,7 +83,7 @@ The lab's MCP server (`webgpu-flora` in the workspace's `.mcp.json`) lets an ass
 ## The contract
 
 - **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes. `speciesIndex` points into the `species` list you pass.
-- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are five season modes: `evergreen`, `heather`, `deciduous`, `vernal`, and `autumnFungi`. `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
+- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are six season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, and `herbaceous` (new in 0.4.0: dies back to the crown, its dead fronds lying brown and low through winter, as lady fern, royal fern and bracken do). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
 - **World** hooks are TSL functions of a place, and each one is optional. `height(xz)` returns the terrain's height and normal, which plants stand on and lean with. `sun`, `sky`, and `tint` let a host's shade and canopy reach the plants. `air` applies the host's haze.
 - **Environment** (`flora.environment`) holds the sun direction and tints, wind, day of the year, wetness, and snow.
 - **Scatter.** `scatterFlora({ ..., sampleAt, rules })` asks the host what each spot is like and how well each species likes it. A spot is a `FloraSiteSample`: moisture, soil pH, shelter, litter, and so on. The result is packed `instances`, plus a 1 m `turfSuppressGrid` that marks where rules with `suppressesTurf` grow. The library draws no grass and does nothing with that grid. A host decides what it means. [webgpu-biome](../biome) clears turf there.
@@ -105,14 +105,14 @@ From npm, alongside the host's own `three` (a peer, r187):
 pnpm add webgpu-flora three@^0.187.0
 ```
 
-`packFlora` and `readFlora` are new in 0.2.0; `parseFloraSpecies`, `checkFloraSpecies` and `FLORA_SPECIES_RULES` in 0.3.0. `pinnate` is a leaf form code, 0 to 2 (2 is an undivided strap frond, as on hart's-tongue); it was described as 0 or 1 before. The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
+`packFlora` and `readFlora` are new in 0.2.0; `parseFloraSpecies`, `checkFloraSpecies` and `FLORA_SPECIES_RULES` in 0.3.0; the `herbaceous` season mode in 0.4.0 (a preset written for 0.4.0 that uses it is refused by 0.3.0). `pinnate` is a leaf form code, 0 to 2 (2 is an undivided strap frond, as on hart's-tongue); it was described as 0 or 1 before. The smallest working host is [examples/ferns-on-a-bank](../../examples/ferns-on-a-bank), and `pnpm consumer:flora` checks it against the packed tarball. Inside the workspace, the package resolves to its TypeScript source. With other libraries: [examples/ferns-around-an-outcrop](../../examples/ferns-around-an-outcrop) and [examples/woodland-by-hand](../../examples/woodland-by-hand), and the reading order in the [workspace README](../../README.md#reading-order).
 
 ## Known gaps
 
-Found comparing species with their reference plates in the lab (December 2026):
+Found comparing species with their reference plates in the lab (December 2026), and fixed in 0.4.0:
 
-- **Heather blooms as lavender.** In full bloom the whole cushion turns an even purple; the plate shows green shoots with pink-purple flower spikes along them. The bloom should sit on the shoot tips, at a share of the cushion.
-- **Deciduous ferns stay up in winter, and jump at the new year.** The `deciduous` mode keeps a plant at 60% of its size, turned brown, from late November to December 31, then 38% from January 1 until it unfurls in April. Lady fern, royal fern and bracken die back to the crown instead. The mode is shared with bilberry, foxglove and cloudberry, which do keep stems or leaves, so the ferns may want a mode of their own.
+- **Heather bloomed as lavender.** In full bloom the whole cushion turned an even purple. Now the flowers sit in spikes along the upper part of the outer shoots, and the rest of the shoot stays green.
+- **Ferns stayed up in winter, and jumped at the new year.** Lady fern, royal fern and bracken now use the `herbaceous` mode: they unfurl from late April, turn from September, collapse in October and November, and lie brown at an eighth of their height until spring. `deciduous` plants (bilberry, foxglove, cloudberry) keep their winter size, and their autumn colour, until they leaf out, instead of jumping from 60% to 38% of their size, and from brown to green, on January 1. A test checks every mode runs through the new year without a jump.
 - Chanterelle and fly agaric follow their season well: none in April, a few in June, a flush in September.
 
 ## Licence

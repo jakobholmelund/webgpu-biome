@@ -280,9 +280,9 @@ export function createFlora(options: FloraOptions): Flora {
 
     // 1: deciduous
     const unfurl = smoothstep(float(88), float(128), d);
-    const persist = float(1).sub(smoothstep(float(290), float(330), d).mul(0.65));
+    const persist = float(1).sub(smoothstep(float(290), float(330), d));
     const sDecid = clamp(float(0.38).add(min(unfurl, persist).mul(0.62)), float(0), float(1));
-    const aDecid = clamp(smoothstep(float(245), float(280), d), float(0), float(1));
+    const aDecid = clamp(max(smoothstep(float(245), float(280), d), float(1).sub(unfurl)), float(0), float(1));
     const bDecid = clamp(smoothstep(float(140), float(170), d).mul(float(1).sub(smoothstep(float(235), float(265), d))), float(0), float(1));
 
     // 2: vernal
@@ -301,14 +301,21 @@ export function createFlora(options: FloraOptions): Flora {
     const autF = smoothstep(float(215), float(250), d).mul(float(1).sub(smoothstep(float(305), float(332), d)));
     const sFungi = clamp(max(earlyF, autF), float(0), float(1)).mul(inFungi);
 
+    // 5: herbaceous
+    const emergeH = smoothstep(float(95), float(140), d);
+    const diebackH = float(1).sub(smoothstep(float(285), float(325), d));
+    const sHerb = clamp(float(0.12).add(min(emergeH, diebackH).mul(0.88)), float(0), float(1));
+    const aHerb = clamp(max(smoothstep(float(250), float(290), d), float(1).sub(emergeH)), float(0), float(1));
+
     const is1 = step(float(0.5), seasonCode);
     const is2 = step(float(1.5), seasonCode);
     const is3 = step(float(2.5), seasonCode);
     const is4 = step(float(3.5), seasonCode);
+    const is5 = step(float(4.5), seasonCode);
 
-    const scale = mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4);
-    const bloom = mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4);
-    const autumn = mix(aEver, aDecid, is1.mul(float(1).sub(is2)));
+    const scale = mix(mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4), sHerb, is5);
+    const bloom = mix(mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4), float(0), is5);
+    const autumn = mix(mix(aEver, aDecid, is1.mul(float(1).sub(is2))), aHerb, is5);
 
     return { scale, bloom, autumn };
   };
@@ -625,18 +632,21 @@ export function createFlora(options: FloraOptions): Flora {
           const texLin = toLin(tex.rgb);
           const bilberryAutumn = select(isBroadCushion.and(accShare.lessThanEqual(0.68)), autumnAmt, float(0));
           const leafTarget = mix(folCol, accCol, bilberryAutumn.mul(0.58));
+          // Heather flowers in spikes along the upper part of its shoots, on the outside of the cushion; the rest
+          // of the shoot, and the inner shoots, stay green.
+          const spike = smoothstep(float(0.42), float(0.82), vUv.y).mul(smoothstep(float(0.3), float(0.78), clamp(vPart.y, float(0), float(1))));
           const scanBudMask = select(
             isBroadCushion,
             float(0),
-            clamp(nrmTex.a.mul(bloomAmt).mul(accShare).mul(1.4), float(0), float(1)),
+            clamp(smoothstep(float(0.3), float(0.72), nrmTex.a).mul(bloomAmt).mul(accShare).mul(spike).mul(1.1), float(0), float(1)),
           );
           const leafScan = mix(baseCol.mul(0.85), tintScan(texLin, leafTarget, float(0.56)), smoothstep(float(0.05), float(0.24), vUv.y));
-          const flowerScan = tintScan(texLin, accCol, float(0.76));
+          const flowerScan = tintScan(texLin, accCol, float(0.7));
           const scCol = mix(leafScan, flowerScan, scanBudMask).mul(interiorAo).mul(tone);
 
           const shootBase = mix(baseCol, leafTarget.mul(float(0.68).add(tex.r.mul(0.62))), smoothstep(float(0.06), float(0.28), vUv.y));
           const highlighted = shootBase.add(leafTarget.mul(tex.b.mul(0.22)));
-          const budBloom = select(isBroadCushion, float(0), clamp(tex.g.mul(bloomAmt).mul(accShare).mul(1.25), float(0), float(1)));
+          const budBloom = select(isBroadCushion, float(0), clamp(tex.g.mul(bloomAmt).mul(accShare).mul(spike).mul(1.25), float(0), float(1)));
           const prCol = mix(highlighted, accCol.mul(float(0.85).add(tex.b.mul(0.3))), budBloom).mul(interiorAo).mul(tone);
 
           albedo.assign(select(scanActive, scCol, prCol));

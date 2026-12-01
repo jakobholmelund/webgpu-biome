@@ -20,6 +20,7 @@ const SEASON_LABEL: Record<keyof typeof SEASON_CODE, string> = {
   vernal: "Vernal (spring flowers, gone by summer)",
   heather: "Heather (blooms late summer)",
   autumnFungi: "Autumn fungi (fruit in autumn)",
+  herbaceous: "Herbaceous (dies back to the crown in winter)",
 };
 
 const number = (key: keyof typeof FLORA_SPECIES_RULES, label: string, slider: readonly [number, number], step: number, extra: Partial<FieldSpec> = {}): FieldSpec => {
@@ -63,4 +64,5 @@ export const SEASON_DAYS: Record<keyof typeof SEASON_CODE, readonly [number, str
   vernal: [[70, "Mar 11 · emerging"], [105, "Apr 15 · flowering"], [150, "May 30 · seeding"], [200, "Jul 19 · gone back"]],
   heather: [[160, "Jun 9 · green"], [212, "Jul 31 · coming out"], [235, "Aug 23 · full bloom"], [290, "Oct 17 · over"]],
   autumnFungi: [[110, "Apr 20 · none"], [180, "Jun 29 · early"], [255, "Sep 12 · flush"], [320, "Nov 16 · going"]],
+  herbaceous: [[60, "Mar 1 · dead fronds"], [125, "May 5 · unfurling"], [200, "Jul 19 · summer"], [295, "Oct 22 · dying back"]],
 };

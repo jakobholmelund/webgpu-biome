@@ -223,8 +223,8 @@ Compared with their plates in the labs (this Mac, Apple metal-3, captured throug
 | Granite erratic | A rounded boulder, mostly moss-green on top at the default `moss` 1 (fixed, below) | Bare grey granite with lichen and a little moss |
 | Alpine schist crag, columnar basalt crag | Rounded, moss-topped domes (fixed, below) | Vertical faces with foliation; columns |
 | River cobbles | Green pads: the ground collar paints everything within 0.38 m of the ground moss-green, whatever `moss` is set to (fixed, below) | Grey, water-worn stones |
-| Lady fern | Reads as a fern; turns in October; but 38-60% of its size stays up all winter, with a jump on January 1 (the `deciduous` mode, shared with bilberry, foxglove and cloudberry) | Dies back to the crown |
-| Common heather | In full bloom the whole cushion is an even lavender | Green shoots with pink-purple spikes |
+| Lady fern | Reads as a fern; turns in October; but 38-60% of its size stays up all winter, with a jump on January 1 (the `deciduous` mode, shared with bilberry, foxglove and cloudberry) (fixed, below) | Dies back to the crown |
+| Common heather | In full bloom the whole cushion is an even lavender (fixed, below) | Green shoots with pink-purple spikes |
 | Chanterelle, fly agaric | None in April, a few in June, a flush in September | (matches) |
 
 ## Composition examples (masterplan step 5, December 1, 2026)
@@ -249,4 +249,13 @@ Fixes for the three rock shortcomings the labs found, in `webgpu-rocks` 0.3.0 (p
 - **Ground collar.** At most a fifth of the stone's drawn height (0.03 to 0.38 m, the height carried to the fragment stage in the normal varying's w), with its contact shade scaled to match, and soil-coloured unless moss is about. River cobbles now read as grey stones.
 - **Crags.** The cliff form is a superellipsoid (boxy in plan, near-vertical sides), stepped back in bedding benches, cut by vertical clefts, and faceted by near-vertical joint planes; its crest stays level along the crag (it fell away to one end when the joints were allowed to tilt). Basalt crags draw columnar joints from a cellular pattern in plan, about 0.55 m across. `test/rocks.test.ts` checks the crest (level within 0.25 of the form's height over its middle eight tenths, and above 0.8) and that over half the mid-height surface is near-vertical: the old dome fails all three (crest 0.66 to 0.98, 38% steep).
 - **Unchanged:** the CPU placements (`pnpm reference:scenes --check` matches), stone sizes, the depth hulls' transform. The biome lab's Woodland Meadow and Montane Crags (1,200 rocks) draw with no console errors.
+
+## Heather and ferns (December 1, 2026)
+
+Fixes for the two flora shortcomings, in `webgpu-flora` 0.4.0 (unpublished):
+
+- **Heather bloom.** A shoot's bloom (scanned and drawn looks alike) is now limited to the upper part of the shoot (`uv.y` 0.42 to 0.82) on the outer shoots of the cushion (`part.y` 0.3 to 0.78), with a firmer bud threshold on the scan's bud channel and a lighter tint (0.7, was 0.76). Common and bell heather now show green shoots under pink-purple spikes; a patch reads dusky purple from above.
+- **A `herbaceous` season mode** (code 5, CPU and GPU) for lady fern, royal fern and bracken: unfurling from late April (day 95 to 140), turning from September (250 to 290), collapsing by late November (285 to 325) to 12% of their height, brown, until spring. It has no bloom; ferns did not use it.
+- **`deciduous` through the new year.** It kept 60% of its size and a full autumn turn on December 31, then 38% and green on January 1. It now goes back to 38% by late November and stays turned until it leafs out. `test/flora.test.ts` checks that no mode jumps between December 31 and January 1 (deciduous failed it on both size and colour).
+- The flora lab's seasons view shows the new mode's four days (dead fronds, unfurling, summer, dying back); bilberry's four days were checked on the GPU against the CPU curve.
 

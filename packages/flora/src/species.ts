@@ -4,7 +4,12 @@
 export type FloraArchetype = "cushion" | "rosette" | "forb" | "fungi" | "deadwood" | "bracket" | "epiphyte";
 export const FLORA_ARCHETYPES: readonly FloraArchetype[] = ["cushion", "rosette", "forb", "fungi", "deadwood", "bracket", "epiphyte"];
 
-export type SeasonMode = "evergreen" | "deciduous" | "vernal" | "heather" | "autumnFungi";
+/**
+ * How a species changes through the year. `deciduous`: shrinks back in winter, leafs out in spring, turns
+ * in autumn (bilberry, foxglove, cloudberry). `herbaceous`: dies back to the crown, its dead fronds lying
+ * brown and low through winter, unfurling again in late spring (lady fern, royal fern, bracken).
+ */
+export type SeasonMode = "evergreen" | "deciduous" | "vernal" | "heather" | "autumnFungi" | "herbaceous";
 
 export const SEASON_CODE: Record<SeasonMode, number> = {
   evergreen: 0,
@@ -12,6 +17,7 @@ export const SEASON_CODE: Record<SeasonMode, number> = {
   vernal: 2,
   heather: 3,
   autumnFungi: 4,
+  herbaceous: 5,
 };
 
 export interface FloraSpecies {
@@ -76,12 +82,24 @@ export function evalFloraSeason(season: SeasonMode, dayOfYear: number): FloraSea
   }
 
   if (season === "deciduous") {
+    // (Back to its winter size by late November, the size it keeps until it leafs out: no jump at the new year.)
     const unfurl = smoothstep(88, 128, d);
-    const persist = 1 - 0.65 * smoothstep(290, 330, d);
+    const persist = 1 - smoothstep(290, 330, d);
     const scale = clamp01(0.38 + 0.62 * Math.min(unfurl, persist));
-    const autumn = clamp01(smoothstep(245, 280, d));
+    // (Turned from autumn until it leafs out again, through the new year.)
+    const autumn = clamp01(Math.max(smoothstep(245, 280, d), 1 - unfurl));
     const bloom = clamp01(smoothstep(140, 170, d) * (1 - smoothstep(235, 265, d)));
     return { scale, bloom, autumn };
+  }
+
+  if (season === "herbaceous") {
+    // Crosiers unfurl from late April; the fronds turn from September, collapse in October and November,
+    // and lie brown at an eighth of their height until the new ones come up.
+    const emerge = smoothstep(95, 140, d);
+    const dieback = 1 - smoothstep(285, 325, d);
+    const scale = clamp01(0.12 + 0.88 * Math.min(emerge, dieback));
+    const autumn = clamp01(Math.max(smoothstep(250, 290, d), 1 - emerge));
+    return { scale, bloom: 0, autumn };
   }
 
   if (season === "vernal") {
@@ -178,7 +196,7 @@ export const FLORA_SPECIES = {
     name: "Bracken",
     latin: "Pteridium aquilinum",
     archetype: "rosette",
-    season: "deciduous",
+    season: "herbaceous",
     height: 1.05,
     radius: 0.92,
     foliageColor: "#487330",
@@ -196,7 +214,7 @@ export const FLORA_SPECIES = {
     name: "Lady fern",
     latin: "Athyrium filix-femina",
     archetype: "rosette",
-    season: "deciduous",
+    season: "herbaceous",
     height: 0.74,
     radius: 0.68,
     foliageColor: "#538538",
@@ -502,7 +520,7 @@ export const FLORA_SPECIES = {
     name: "Royal fern",
     latin: "Osmunda regalis",
     archetype: "rosette",
-    season: "deciduous",
+    season: "herbaceous",
     height: 1.18,
     radius: 0.96,
     foliageColor: "#4f8236",
