@@ -73,7 +73,7 @@ The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flor
 3. `pnpm release` and read its summary. It lists anything that would stop a publish.
 4. `pnpm login`, then `pnpm release --publish`.
 
-`--only grass,trees` limits a release (its checks, what can block it, and what it publishes) to those packages, so one that is ready need not wait for another. For example, `pnpm release --only grass,trees --publish`.
+`--only grass,trees` limits a release (its checks, what can block it, and what it publishes) to those packages, so one that is ready need not wait for another. For example, `pnpm release --only grass,trees --publish`. Its typecheck, tests and builds then cover those packages and every package that depends on them, and skip the rest, which use none of them: releasing grass checks grass and biome (about a minute and a half), not the trees' 6,000 tests. Without `--only`, the whole workspace is checked.
 
 A fresh release cannot be installed everywhere on the day it is published: pnpm 12 refuses packages less than a day old by default. A project that needs it sooner lists the package under `minimumReleaseAgeExclude` in its `pnpm-workspace.yaml`, as the game does for `webgpu-grass` and `webgpu-trees`.
 

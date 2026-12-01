@@ -8,7 +8,8 @@
 //
 // Before publishing it requires:
 //   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
-//   - typecheck, tests, and builds passing for the whole workspace;
+//   - typecheck, tests, and builds passing: for the whole workspace, or with --only, for the packages being
+//     released and every package that depends on them (releasing grass checks grass and biome, not trees);
 //   - the packed-install check passing for each package (tooling/consumer-check.mjs);
 //   - for webgpu-biome, every library version it depends on already on npm, and its packed-install check
 //     passing against those published versions (`consumer-check.mjs biome --libs-from-npm`);
@@ -57,6 +58,22 @@ function fail(msg) {
   process.exit(1);
 }
 
+/** `names` and every workspace package that depends on any of them, directly or through another, in PACKAGES' order. */
+function withDependents(names) {
+  const deps = Object.fromEntries(
+    PACKAGES.map((p) => {
+      const j = JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8"));
+      return [p.name, Object.keys({ ...j.dependencies, ...j.devDependencies, ...j.peerDependencies })];
+    }),
+  );
+  const set = new Set(names);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const p of PACKAGES) if (!set.has(p.name) && deps[p.name].some((d) => set.has(d))) (set.add(p.name), (grew = true));
+  }
+  return PACKAGES.map((p) => p.name).filter((n) => set.has(n));
+}
+
 /** The version of `name` on npm, or null if it was never published. */
 function published(name, version) {
   const res = spawnSync("pnpm", ["view", `${name}@${version}`, "version"], { cwd: ROOT, encoding: "utf8" });
@@ -93,9 +110,17 @@ for (const p of SELECTED.filter((x) => x.dependsOnPublished)) {
 
 if (PUBLISH && blockers.length > 0) fail(`not publishing:\n- ${blockers.join("\n- ")}`);
 
-// 4. The whole workspace checks, and each package installs from its tarball outside it (biome also with its
-// libraries as published).
-run("pnpm", ["run", "check"]);
+// 4. The workspace checks (all of it, or with --only the packages released and those that depend on them: a
+// change to one cannot change the results of a package that does not use it), and each package installs from
+// its tarball outside it (biome also with its libraries as published).
+if (only === null) run("pnpm", ["run", "check"]);
+else {
+  const checked = withDependents(SELECTED.map((p) => p.name));
+  const skipped = PACKAGES.map((p) => p.name).filter((n) => !checked.includes(n));
+  console.log(`\nchecking ${checked.join(", ")}${skipped.length ? `; not ${skipped.join(", ")}, which use${skipped.length === 1 ? "s" : ""} none of them` : ""}`);
+  const filters = checked.flatMap((n) => ["--filter", n]);
+  for (const script of ["typecheck", "test", "build"]) run("pnpm", ["--workspace-concurrency=1", ...filters, "run", script]);
+}
 for (const p of SELECTED) {
   run("node", ["tooling/consumer-check.mjs", p.check]);
   if (p.dependsOnPublished && blockers.length === 0) run("node", ["tooling/consumer-check.mjs", p.check, "--libs-from-npm"]);
