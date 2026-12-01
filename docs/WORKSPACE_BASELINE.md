@@ -192,6 +192,7 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-flora@0.1.0` | `0247ed6` | `webgpu-flora@0.1.0` | `89011752e5294d9f7387a46be09f6eb59c699437` |
 | `webgpu-rocks@0.2.0` | `18451e8` | `webgpu-rocks@0.2.0` | `bb9c2306f847502c640d2ed0ca993fe19c1f3a12` |
 | `webgpu-flora@0.2.0` | `18451e8` | `webgpu-flora@0.2.0` | `3b3f0037e63a430cb01cd9e25415d5a0dcda62ab` |
+| `webgpu-grass@0.1.1` | `c5af556` | `webgpu-grass@0.1.1` | `fc22b7e253b67d3829557a6bd57a6ef1999f4ed5` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -217,4 +218,4 @@ Three examples compose the libraries the way an outside project would, each with
 
 The workspace README has a reading order (one library, two, all four, then a biome recipe); biome's README and each package README link to it. The grass-patch example's comment named its species rows wrongly (rows 2 and 4 are "Rough" and "Fescue in seed"); the new examples look rows up by name.
 
-**Grass frustum cull (0.1.1, not yet published).** The cull's spheres sat at half a plant's mean height with a radius of 1.25 times it, while a blade can reach about 2.4 times the mean (seeding rough) to 3.4 times (a mown sward's leaves past the cut). Seed stems leaning into the picture from plants just outside it were culled: the game's 15 single pixels along straight lines. The spheres are now round each root, as wide as `plantReach` (the product of the compute pass's height factors at their most), for both the coarse and the tight test. In the grass lab's Deep rough from the Standing view, culling keeps 13.3k plants where it kept 12.9k (40.7k unculled). Not yet re-measured in the game.
+**Grass frustum cull (0.1.1, published 2026-12-01 from `c5af556`).** The cull's spheres sat at half a plant's mean height with a radius of 1.25 times it, while a blade can reach about 2.4 times the mean (seeding rough) to 3.4 times (a mown sward's leaves past the cut). Seed stems leaning into the picture from plants just outside it were culled: the game's 15 single pixels along straight lines. The spheres are now round each root, as wide as `plantReach` (the product of the compute pass's height factors at their most), for both the coarse and the tight test. In the grass lab's Deep rough from the Standing view, culling keeps 13.3k plants where it kept 12.9k (40.7k unculled). Not yet re-measured in the game.
