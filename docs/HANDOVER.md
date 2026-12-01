@@ -23,7 +23,7 @@ You are taking over as the orchestrator for the WebGPU landscape libraries: five
 
 | Package | Version | What it is |
 | --- | --- | --- |
-| `webgpu-grass` | 0.1.2 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`, which carry baked ground layers between grass instances. |
+| `webgpu-grass` | 0.1.3 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`; 0.1.3 keeps leaning/wind-swept fine leaves and flowers out of spherical things across tall stands. |
 | `webgpu-trees` | 0.2.0 | Trees, palms and shrubs, with 55 species. 0.2.0 adds southern magnolia, American sweetgum and Leyland cypress. |
 | `webgpu-rocks` | 0.3.1 | Rocks: lithologies, boulders, crags, scatter, footprint and halo grids. |
 | `webgpu-flora` | 0.4.0 | Undergrowth: ferns, heather, forbs, fungi, deadwood, epiphytes. |

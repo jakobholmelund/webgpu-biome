@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, sign, sin, smoothstep, step, storage, texture, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, sign, sin, smoothstep, sqrt, step, storage, texture, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -26,6 +26,7 @@ import { makeNoiseTexture } from "./noise.ts";
 import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerTable, packFlowers } from "./flowers.ts";
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
+import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M } from "./things.ts";
 
 type Int = THREE.Node<"int">;
 type Vec2 = THREE.Node<"vec2">;
@@ -678,6 +679,7 @@ export function createGrass(options: GrassOptions): Grass {
   // What lies in the grass: each a sphere (its centre and radius), and how the grass is about it (x: cleared to this far, y: kept in sight).
   const thingAt = Array.from({ length: MAX_THINGS }, () => uniform(new THREE.Vector4(0, -9999, 0, 0)));
   const thingHow = Array.from({ length: MAX_THINGS }, () => uniform(new THREE.Vector4(0, 0, 0, 0)));
+  const uThingsBound = uniform(new THREE.Vector4(0, -9999, 0, 0));
   // Where something has gone through the grass (x, z, how broad, when), in the order it went; and a stir of the air at a place (x, z, and which way and how hard).
   const trail = uniformArray(Array.from({ length: MAX_TRAIL }, () => new THREE.Vector4()), "vec4");
   const uTrailCount = uniform(0);
@@ -849,18 +851,26 @@ export function createGrass(options: GrassOptions): Grass {
     }
     return t;
   };
-  /** A point carried out of the things in the grass, if it is inside one: to just off its skin. */
-  const outOfThings = (at: Vec3): Vec3 => {
-    let q = at;
-    for (let i = 0; i < MAX_THINGS; i++) {
-      const c = thingAt[i];
-      const centre = vec3(c.x, c.y, c.z);
-      const from = q.sub(centre);
-      const reach = max(length(from), float(1e-5));
-      const skin = c.w.add(0.002);
-      q = mix(q, centre.add(from.div(reach).mul(skin)), step(reach, skin).mul(step(float(1e-5), c.w)));
-    }
-    return q;
+  /** Minimum distance from point `c` to segment `a->b`. */
+  const pointSegmentDistNode = (a: Vec3, b: Vec3, c: Vec3): THREE.Node<"float"> => {
+    const d = b.sub(a);
+    const f = a.sub(c);
+    const t = clamp(dot(f, d).negate().div(max(dot(d, d), float(1e-12))), float(0), float(1));
+    return length(f.add(d.mul(t)));
+  };
+  /** Blade parameter cut in `[0, 1]` where segment `a->b` (spanning `[uA, uB]`) enters sphere `(c, rad)`, or `1` if clear. */
+  const segmentSphereCutNode = (a: Vec3, b: Vec3, c: Vec3, rad: THREE.Node<"float">, uA: THREE.Node<"float">, uB: THREE.Node<"float">): THREE.Node<"float"> => {
+    const f = a.sub(c);
+    const d = b.sub(a);
+    const aa = dot(d, d);
+    const bb = dot(f, d);
+    const cc = dot(f, f).sub(rad.mul(rad));
+    const disc = bb.mul(bb).sub(aa.mul(cc));
+    const mayHit = cc.greaterThan(0).and(aa.greaterThan(1e-12)).and(bb.lessThan(0)).and(disc.greaterThanEqual(0));
+    const rawTau = cc.div(max(bb.negate().add(sqrt(max(disc, float(0)))), float(1e-12)));
+    const rayHit = mayHit.and(rawTau.lessThanEqual(1));
+    const hitCut = uA.add(uB.sub(uA).mul(clamp(rawTau.mul(0.995), float(0), float(1))));
+    return cc.lessThanEqual(0).select(uA, rayHit.select(hitCut, float(1)));
   };
   /** How free a leaf at `at` is to move, 0..1: one against a thing in the grass is held by it. */
   const freeOfThings = (at: Vec3): THREE.Node<"float"> => {
@@ -1930,6 +1940,8 @@ export function createGrass(options: GrassOptions): Grass {
     folded?: boolean;
     /** Decimated horizon ring (4 blades/tuft, slightly wider optical compensation). */
     horizon?: boolean;
+    /** Geometry ring `y` fractions from root (`0`) to tip (`1`), for exact segment-sphere collision. */
+    ringYs?: readonly number[];
   }
 
   /**
@@ -2008,24 +2020,8 @@ export function createGrass(options: GrassOptions): Grass {
     const isTip = step(float(0.99), gPos.y);
     const isTopJoint = step(float(0.7), gPos.y).mul(float(1).sub(isTip));
     const cutSide = step(float(0.5), rb).mul(2).sub(1);
-    // A seed head: a third of a leaf's width up a third of its height, swelling to nearly twice it below the tip.
-    const seedHead = mix(float(1), mix(float(0.32), float(1.9), smoothstep(float(0.3), float(0.78), gPos.y)), seed);
-    const squareX = mix(sign(gPos.x).mul(0.85), float(0), isTip);
-    // (A stem is thickest at its foot and tapers evenly to its point.)
-    const stemX = mix(sign(gPos.x).mul(mix(float(1), float(STEM_TAPER), gPos.y)), float(0), isTip);
-    const shapedX = mix(mix(mix(gPos.x, mix(gPos.x, cutSide.mul(TOP_HALF_WIDTH), isTip), isCut), squareX, isSquare), stemX, stem).mul(seedHead);
-    // (A cut-out leaf is a plain strip, its outline left to its picture.)
-    const leafX = mix(shapedX, edge.mul(float(1).sub(onRib)), cutout);
-    // (The slant is the mower's tear across the leaf: about as high as the leaf is broad, some nearly
-    // square and some well aslant, whatever the leaf's length. As a share of a long leaf that is very
-    // little: a cut leaf is a strap with an end, not a spear.)
     const tear = clamp(row(k, 1).x.mul(mix(float(0.25), float(1.1), hashCell(hcell.add(b.mul(9.7).add(53.0))))).div(max(tall, float(1e-4))), float(0.006), float(0.14));
     const gy = mix(mix(gPos.y, mix(gPos.y, mix(float(1).sub(tear), float(0.88), isSquare), isTopJoint), isCut), gPos.y, cutout);
-    // A leaf does not turn to face whoever looks at it. Each is turned its
-    // own way, up to some 60 degrees from square-on, and twists a little up
-    // its length, so some are seen broad and some nearly edge-on.
-    const turn = hashCell(hcell.add(b.mul(5.9).add(41.0))).sub(0.5).mul(2.1).add(gy.mul(0.5).mul(cutSide)).mul(form.y);
-    const side = vec3(toCam.y.negate(), 0, toCam.x).mul(cos(turn)).add(vec3(toCam.x, 0, toCam.y).mul(sin(turn)));
     // (Half the leaf's breadth: the strip's vertices stand at -1 and 1 across it.)
     // (A dead leaf has dried and rolled in on itself: half as broad as it was.)
     const leafWidth = blade.x.add(rb.mul(blade.y)).mul(0.5).mul(float(1).add(uStyle.x.mul(2.5))).mul(mix(float(1), mix(float(0.5), float(1), stem), step(hashCell(hcell.add(b.mul(9.7).add(63.0))), deadShare)));
@@ -2066,52 +2062,215 @@ export function createGrass(options: GrassOptions): Grass {
     // (Where only some stems are in seed, those stand a fifth over the leaves, as a flowering stem does.)
     const seedStalk = mix(float(1), float(SEED_STALK_TALL), fertile.mul(step(float(1e-3), form.z)).mul(float(1).sub(step(float(0.999), seedShare))));
     const bladeTall = mix(tall.mul(float(1).sub(stand.y.mul(0.5)).add(rh.mul(stand.y))), tall.mul(float(0.85).add(rh.mul(0.95))), mown).mul(oldLeaf).mul(seedStalk);
+    // (A stem in flower: its strip is broader by `FLOWER_OUT`, for the tuft to be drawn on. See `leafMaterial`.)
+    const stemPixels = o.field ? leafWidth.mul(2).div(max(pixel, float(1e-6))) : float(40);
+    const inFlowerBase = fine ? step(hashCell(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
+    // (The root is sunk a little so no leaf floats on a slope: 3 cm for tall grass, less for a leaf shorter than that.)
+    const sink0 = min(float(0.03), bladeTall.mul(0.4));
+    // A fine plant has three leaves, and more the denser its species is above
+    // 1: as many as its density times three, the odd leaf on some plants and
+    // not on others. The leaves it has no use for are not drawn.
+    const spare = fine ? float(1).sub(step(b.add(hashCell(hcell.add(77.7))), max(stand.z, float(1)).mul(PLANT_LEAVES))) : float(0);
 
     // The leaf arches: upright at the root, bending over more and more towards the tip.
     const lean0 = vec2(st.x, st.y).add(out2.mul(fine ? float(0.2).add(rb.mul(0.42)) : float(0.25).add(rb.mul(0.3))).mul(blade.z));
     // In a wind no leaf is still, and none only leans: each swings in a small figure of eight, the
     // swing running up the leaf a little late towards its tip, more in a wind and less for a stiff grass.
-    // (Most of what is seen of a field moving is this, and the gusts over it the rest: Sanders, GDC 2018.)
-    // (Not each to its own beat: leaves that stand together swing together, a little out of step, and the
-    // swing runs downwind through the stand in waves a stride or two long. Each wholly to its own beat,
-    // a stand does not sway: it shimmers.)
     const swingWave = dot(xz, vec2(uWind.x, uWind.y)).mul(-6.2832 / SWING_WAVE_M).add(sin(xz.x.mul(1.7).add(xz.y.mul(0.9))).mul(1.3)).add(sin(xz.y.mul(2.1).sub(xz.x.mul(0.6))).mul(1.1));
-    const swingAt = uPhase.x.add(swingWave).add(hashCell(hcell.add(b.mul(5.3).add(41.0))).sub(0.5).mul(SWING_OWN_RAD * 2)).sub(gy.mul(1.4));
-    // (And in still air nothing swings at all.)
-    // (Only grass long enough to swing: mown turf up to the first cut stands still in any wind, rough hardly stirs, and from deep rough up it all goes.)
-    const swingBy = smoothstep(float(SWING_FROM_M), float(SWING_FULL_M), row(k, 0).x).mul(float(1).sub(row(k, 2).w.mul(0.75))).mul(smoothstep(float(0), float(1.5), uWind.z).mul(0.014).add(min(uWind.z.div(8), float(1.5)).mul(0.034))).mul(o.field && fine ? freeOfThings(root.add(vec3(0, tall.mul(0.5), 0))) : float(1));
-    const lean2 = o.spin ? lean0 : lean0.add(vec2(sin(swingAt), sin(swingAt.mul(2)).mul(0.5)).mul(swingBy));
-    const bendPow = fine ? gy.mul(gy) : pow(gy, float(2.1));
-    // The leaf bends over in an arc, and is as long bent as straight: it leans the way of `lean2`, and
-    // from root to tip turns through an angle that grows with the lean (and with how far the species'
-    // leaves hang). At a share `gy` of its length it has turned that share of the angle, so it has gone
-    // out (1 - cos) and up (sin) of it, over the whole angle: a bow, where a leaf sheared sideways by
-    // its lean grew longer the further it leant.
+    const swingBase = uPhase.x.add(swingWave).add(hashCell(hcell.add(b.mul(5.3).add(41.0))).sub(0.5).mul(SWING_OWN_RAD * 2));
+    // (Only grass long enough to swing, and leaves near a sphere in `setThings` are held still along their leaning arc.)
+    const swingByBase = smoothstep(float(SWING_FROM_M), float(SWING_FULL_M), row(k, 0).x).mul(float(1).sub(row(k, 2).w.mul(0.75))).mul(smoothstep(float(0), float(1.5), uWind.z).mul(0.014).add(min(uWind.z.div(8), float(1.5)).mul(0.034)));
+
+    const spineWith = (
+      footP: Vec3,
+      lean0P: Vec2,
+      swingBaseP: THREE.Node<"float">,
+      swingByP: THREE.Node<"float">,
+      tallP: THREE.Node<"float">,
+      bladeTallP: THREE.Node<"float">,
+      sink0P: THREE.Node<"float">,
+      droopP: THREE.Node<"float">,
+      mownP: THREE.Node<"float">,
+      stemP: THREE.Node<"float">,
+      s: THREE.Node<"float">,
+      addLeanP: Vec2,
+    ): Vec3 => {
+      const sw = swingBaseP.sub(s.mul(1.4));
+      const lVec = (o.spin ? lean0P : lean0P.add(vec2(sin(sw), sin(sw.mul(2)).mul(0.5)).mul(swingByP))).add(addLeanP);
+      const lBy = max(length(lVec), float(1e-4));
+      const lTo = lVec.div(lBy);
+      const bAll = clamp(lBy.mul(float(1.6).add(droopP.mul(0.4))), float(1e-3), float(2.6));
+      const cAt = mix(float(1), asin(clamp(tallP.mul(bAll).div(max(bladeTallP, float(1e-5))), float(0), float(1))).div(bAll), mownP);
+      const bHere = bAll.mul(s).mul(cAt);
+      const tBy = clamp(lBy.mul(STEM_TILT), float(0), float(1.2));
+      const gOut = mix(float(1).sub(cos(bHere)).div(bAll), sin(tBy).mul(s), stemP);
+      const gUp = mix(sin(bHere).div(bAll), cos(tBy).mul(s), stemP);
+      const reach = bladeTallP.mul(gOut);
+      return footP.add(vec3(lTo.x.mul(reach), bladeTallP.mul(gUp).sub(sink0P.mul(float(1).sub(s))), lTo.y.mul(reach)));
+    };
+
+    type FNode = THREE.Node<"float">;
+    const thingAdj = o.field && fine
+      ? Fn(
+          ([footP, lean0P, swingBaseP, swingByBaseP, tallP, bladeTallP, sink0P, droopP, mownP, stemP, spareP, mownTopUP, mownMaskP, bladePadP]: [
+            Vec3,
+            Vec2,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+            FNode,
+          ]) => {
+            const addLean = vec2(0, 0).toVar();
+            const thingCut = float(1).toVar();
+            const freeKeep = float(1).toVar();
+            const ringList = o.ringYs ?? [...FINE_RINGS.map((r) => r[1]), 1];
+            const bCentre = vec3(uThingsBound.x, uThingsBound.y, uThingsBound.z);
+            const toB = footP.sub(bCentre);
+            const limB = uThingsBound.w.add(bladeTallP).add(bladePadP.mul(1.2)).add(0.04);
+            const nearBound = dot(toB, toB).lessThan(limB.mul(limB));
+            If(uThingsBound.w.greaterThan(1e-5).and(tallP.greaterThan(1e-4)).and(spareP.lessThan(0.5)).and(nearBound), () => {
+              freeKeep.assign(
+                min(
+                  freeOfThings(footP.add(vec3(0, tallP.mul(0.5), 0))),
+                  freeOfThings(footP.add(vec3(lean0P.x.mul(0.35), float(0.5), lean0P.y.mul(0.35)).mul(bladeTallP))),
+                ),
+              );
+              const swingByLocal = swingByBaseP.mul(freeKeep).toVar();
+              const spineP = (s: FNode, addP: Vec2) =>
+                spineWith(footP, lean0P, swingBaseP, swingByLocal, tallP, bladeTallP, sink0P, droopP, mownP, stemP, s, addP);
+              // Stage 1: deflect leaning blades smoothly around nearby spheres' cheeks.
+              const cPts = COARSE_RING_US.map((u) => spineP(float(u), vec2(0, 0)).toVar());
+              const stageAdd = vec2(0, 0).toVar();
+              for (let i = 0; i < MAX_THINGS; i++) {
+                const c = thingAt[i];
+                const r = c.w;
+                const cVec = vec3(c.x, c.y, c.z);
+                const R = r.add(bladePadP);
+                const toC3 = footP.sub(cVec);
+                const limC = bladeTallP.add(R.mul(1.2)).add(0.04);
+                If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
+                  let qDist = pointSegmentDistNode(cPts[0], cPts[1], cVec);
+                  for (let j = 1; j < cPts.length - 1; j++) qDist = min(qDist, pointSegmentDistNode(cPts[j], cPts[j + 1], cVec));
+                  const triggerR = R.mul(THING_CHEEK_MARGIN);
+                  const toXZ = vec2(c.x.sub(footP.x), c.z.sub(footP.z));
+                  const dXZ = length(toXZ);
+                  If(qDist.lessThan(triggerR).and(dXZ.greaterThan(r.mul(0.85))), () => {
+                    const dir = toXZ.div(dXZ);
+                    const lMag = max(length(lean0P), float(1e-4));
+                    const lDir = lean0P.div(lMag);
+                    const crossVal = toXZ.x.mul(lDir.y).sub(toXZ.y.mul(lDir.x));
+                    const missXZ = abs(crossVal);
+                    const sideSign = step(float(0), crossVal).mul(2).sub(1);
+                    const cheek = vec2(dir.y.negate().mul(sideSign), dir.x.mul(sideSign));
+                    const away = dir.negate();
+                    const pen = triggerR.sub(qDist);
+                    const into = step(float(0), dot(toXZ, lean0P));
+                    const glancing = smoothstep(r.mul(0.2), max(r.mul(0.55), float(1e-4)), missXZ).mul(into);
+                    const atRim = float(1).sub(smoothstep(R.mul(0.85), max(R.mul(1.25), float(1e-4)), dXZ));
+                    const sideGain = pen.div(max(dXZ, R)).mul(1.35).mul(glancing);
+                    const backGain = pen.div(max(bladeTallP.mul(0.55), R)).mul(0.9).mul(atRim);
+                    stageAdd.addAssign(cheek.mul(sideGain).add(away.mul(backGain)));
+                  });
+                });
+              }
+              const addLen = length(stageAdd);
+              addLean.assign(addLen.greaterThan(THING_MAX_DEFLECT).select(stageAdd.mul(float(THING_MAX_DEFLECT).div(max(addLen, float(1e-5)))), stageAdd));
+
+              // Stage 2: two-pass polygonal segment-sphere trimming along this layer's ring sequence.
+              const ringU = (j: number, curCut: FNode) =>
+                (j === ringList.length - 2 ? mix(float(ringList[j]), mownTopUP, mownMaskP) : float(ringList[j])).mul(curCut);
+              const trimPass = (padExtra: number) => {
+                const curCut = thingCut.toVar();
+                const sUs = ringList.map((_, j) => ringU(j, curCut).toVar());
+                const sPts = sUs.map((u) => spineP(u, addLean).toVar());
+                for (let i = 0; i < MAX_THINGS; i++) {
+                  const c = thingAt[i];
+                  const r = c.w;
+                  const cVec = vec3(c.x, c.y, c.z);
+                  const R = r.add(bladePadP).add(padExtra);
+                  const toC3 = footP.sub(cVec);
+                  const limC = bladeTallP.mul(curCut).add(R).add(0.04);
+                  If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
+                    for (let j = 0; j < sPts.length - 1; j++) {
+                      thingCut.assign(min(thingCut, segmentSphereCutNode(sPts[j], sPts[j + 1], cVec, R, sUs[j], sUs[j + 1])));
+                    }
+                  });
+                }
+              };
+              trimPass(0);
+              If(thingCut.lessThan(0.9999), () => trimPass(THING_PASS2_MARGIN_M));
+              If(bladeTallP.mul(thingCut).lessThan(THING_MIN_BLADE_M), () => {
+                thingCut.assign(float(0));
+              });
+            });
+            return vec4(addLean.x, addLean.y, thingCut, freeKeep);
+          },
+        )(
+          foot,
+          lean0,
+          swingBase,
+          swingByBase,
+          tall,
+          bladeTall,
+          sink0,
+          blade.w,
+          mown,
+          stem,
+          spare,
+          mix(float(1).sub(tear), float(0.88), isSquare),
+          mown.mul(float(1).sub(cutout)),
+          (() => {
+            const maxWidthMult = mix(float(1).add(seed.mul(0.9)), float(FLOWER_OUT * 0.5), inFlowerBase);
+            const ribExt = o.folded ? width.mul(sin(foldBy).div(cos(foldBy))).mul(float(1).sub(stem)) : float(0);
+            return sqrt(width.mul(maxWidthMult).mul(width.mul(maxWidthMult)).add(ribExt.mul(ribExt))).add(THING_EDGE_CLEAR_M);
+          })(),
+        )
+      : vec4(0, 0, 1, 1);
+    const addLean = vec2(thingAdj.x, thingAdj.y);
+    const thingCut = thingAdj.z;
+    const swingBy = swingByBase.mul(thingAdj.w);
+    const leanVecAt = (s: THREE.Node<"float">, addL: Vec2): Vec2 => {
+      const sw = swingBase.sub(s.mul(1.4));
+      return (o.spin ? lean0 : lean0.add(vec2(sin(sw), sin(sw.mul(2)).mul(0.5)).mul(swingBy))).add(addL);
+    };
+
+    const sEff = gy.mul(thingCut);
+    const sAlong = gPos.y.mul(thingCut);
+    // A seed head, on the share of the stems that carry one, at the shortened blade's true position.
+    const seedHead = mix(float(1), mix(float(0.32), float(1.9), smoothstep(float(0.3), float(0.78), sAlong)), seed);
+    const squareX = mix(sign(gPos.x).mul(0.85), float(0), isTip);
+    const stemX = mix(sign(gPos.x).mul(mix(float(1), float(STEM_TAPER), sAlong)), float(0), isTip);
+    const cutTipX = mix(gPos.x, cutSide.mul(TOP_HALF_WIDTH), isTip.mul(step(float(0.98), thingCut)));
+    const shapedX = mix(mix(mix(gPos.x, cutTipX, isCut), squareX, isSquare), stemX, stem).mul(seedHead);
+    const leafX = mix(shapedX, edge.mul(float(1).sub(onRib)), cutout);
+    const turn = hashCell(hcell.add(b.mul(5.9).add(41.0))).sub(0.5).mul(2.1).add(sEff.mul(0.5).mul(cutSide)).mul(form.y);
+    const side = vec3(toCam.y.negate(), 0, toCam.x).mul(cos(turn)).add(vec3(toCam.x, 0, toCam.y).mul(sin(turn)));
+
+    const lean2 = leanVecAt(sEff, addLean);
+    const bendPow = fine ? sEff.mul(sEff) : pow(sEff, float(2.1));
     const leanBy = max(length(lean2), float(1e-4));
     const leanTo = lean2.div(leanBy);
     const bendAll = clamp(leanBy.mul(float(1.6).add(blade.w.mul(0.4))), float(1e-3), float(2.6));
-    // (How far along itself a mown leaf gets before the mower's height: it rises as sin(bend g) / bend of its length.)
-    const cutAt = mix(float(1), asin(clamp(tall.mul(bendAll).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bendAll), mown);
-    const bendHere = bendAll.mul(gy).mul(cutAt);
-    // (A stem does not bow: it is stiff, and stands straight at whatever angle it leans, so a tussock is a
-    // sheaf of straight stems fanning out from its foot.)
+    const baseCutAt = mix(float(1), asin(clamp(tall.mul(bendAll).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bendAll), mown);
+    const bendHere = bendAll.mul(sEff).mul(baseCutAt);
     const tiltBy = clamp(leanBy.mul(STEM_TILT), float(0), float(1.2));
-    const goesOut = mix(float(1).sub(cos(bendHere)).div(bendAll), sin(tiltBy).mul(gy), stem);
-    const goesUp = mix(sin(bendHere).div(bendAll), cos(tiltBy).mul(gy), stem);
+    const goesOut = mix(float(1).sub(cos(bendHere)).div(bendAll), sin(tiltBy).mul(sEff), stem);
+    const goesUp = mix(sin(bendHere).div(bendAll), cos(tiltBy).mul(sEff), stem);
     const runAll = normalize(mix(vec3(leanTo.x.mul(sin(bendHere)), cos(bendHere), leanTo.y.mul(sin(bendHere))), vec3(leanTo.x.mul(sin(tiltBy)), cos(tiltBy), leanTo.y.mul(sin(tiltBy))), stem));
     const faceAll = normalize(cross(side, runAll));
-    // (A stem in flower: its strip is broader by `FLOWER_OUT`, for the tuft to be drawn on. See `leafMaterial`.)
-    const stemPixels = o.field ? leafWidth.mul(2).div(max(pixel, float(1e-6))) : float(40);
-    const inFlower = fine ? step(hashCell(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
+    const inFlower = inFlowerBase.mul(step(float(0.85), thingCut));
     const stripBroader = mix(float(1), float(FLOWER_OUT), inFlower);
     const rawPos = foot.add(side.mul(leafX).mul(width).mul(stripBroader)).add(vec3(0, bladeTall.mul(goesUp), 0)).add(vec3(leanTo.x, 0, leanTo.y).mul(bladeTall).mul(goesOut)).sub(faceAll.mul(ribBack.mul(width).mul(sin(foldBy).div(cos(foldBy)))));
-    // (The root is sunk a little so no leaf floats on a slope: 3 cm for tall grass, less for a leaf shorter than that.)
-    const rawY = rawPos.y.sub(min(float(0.03), bladeTall.mul(0.4)).mul(float(1).sub(gy)));
-    // A fine plant has three leaves, and more the denser its species is above
-    // 1: as many as its density times three, the odd leaf on some plants and
-    // not on others. The leaves it has no use for are not drawn.
-    const spare = fine ? float(1).sub(step(b.add(hashCell(hcell.add(77.7))), max(stand.z, float(1)).mul(PLANT_LEAVES))) : float(0);
-    const worldPos = tall.lessThanEqual(1e-4).or(spare.greaterThan(0.5)).select(vec3(0, -9999, 0), o.field && fine ? outOfThings(vec3(rawPos.x, rawY, rawPos.z)) : vec3(rawPos.x, rawY, rawPos.z));
+    const rawY = rawPos.y.sub(sink0.mul(float(1).sub(sEff)));
+    const worldPos = tall.lessThanEqual(1e-4).or(thingCut.lessThanEqual(1e-4)).or(spare.greaterThan(0.5)).select(vec3(0, -9999, 0), vec3(rawPos.x, rawY, rawPos.z));
 
     const colLit = vec3(colSt.x, colSt.y, colSt.z);
     const tipTint = vec3(tint.x, tint.y, tint.z);
@@ -2134,7 +2293,7 @@ export function createGrass(options: GrassOptions): Grass {
       // root in the stand's shade. Low contrast between neighbours is what
       // reads as lush, and a leaf hardly lighter or darker than the ground it
       // stands on is not seen one by one where the leaves are few.
-      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), gPos.y)).mul(leafTone);
+      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), sAlong)).mul(leafTone);
       // (Less of it the smaller the leaf is in the picture: a leaf under a pixel wide is its stand's mean, or a
       // field seen from far above glitters where its near leaves are.)
       const calm = o.field ? float(1).sub(float(1).sub(flat).mul(clamp(leafWidth.div(pixel.mul(1.2)), float(0), float(1)))) : flat;
@@ -2149,7 +2308,7 @@ export function createGrass(options: GrassOptions): Grass {
       // And each leaf is in the sun or out of it: the sun gets down between the others to some depth, a
       // different depth for every leaf, so each has its own line with sun above it and the others' shade
       // below. (How often the sun reaches a height is the same fall through the stand as the roots' shade.)
-      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(gPos.y));
+      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(sAlong));
       const ownLuck = hashCell(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
       const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x) : vec4(1, 0, 1, 1);
@@ -2163,7 +2322,7 @@ export function createGrass(options: GrassOptions): Grass {
       // direction: Barre-Brisebois and Bouchard 2011. By PROSPECT-D a grass leaf passes about as much green
       // as it sends back, nine tenths as much red and next to no blue: what comes through is the leaf's
       // colour without its blue, a yellower and deeper green.)
-      const through = pow(max(dot(V.negate(), normalize(uSun.add(face.mul(0.2)))), float(0)), float(4)).mul(float(1).sub(abs(dot(face, V)).mul(0.5))).mul(gPos.y).mul(float(1).sub(calm)).mul(float(1).sub(stem));
+      const through = pow(max(dot(V.negate(), normalize(uSun.add(face.mul(0.2)))), float(0)), float(4)).mul(float(1).sub(abs(dot(face, V)).mul(0.5))).mul(sAlong).mul(float(1).sub(calm)).mul(float(1).sub(stem));
       // and the sun off it, where its face lies between the sun and the eye. A leaf's shine is white, not
       // its own colour, weak face on and strong at a glancing angle (Fresnel, for wax of index 1.5), and
       // narrower along the leaf than across it (wheat leaves: roughness 0.18 along the veins, 0.46 across).
@@ -2180,7 +2339,7 @@ export function createGrass(options: GrassOptions): Grass {
       const across = dot(side, halfway).div(roughAcross);
       const lobe = exp(along.mul(along).add(across.mul(across)).div(offFace.mul(offFace)).negate()).mul(float(0.18 * 0.46).div(roughAlong.mul(roughAcross)));
       const glance = float(0.04).add(float(0.96).mul(pow(clamp(float(1).sub(dot(V, halfway)), float(0), float(1)), float(5))));
-      const gloss = min(lobe.mul(glance).mul(1.6), float(LEAF_SHINE_MOST)).mul(sheenAmt).mul(gPos.y).mul(float(1).sub(calm));
+      const gloss = min(lobe.mul(glance).mul(1.6), float(LEAF_SHINE_MOST)).mul(sheenAmt).mul(sAlong).mul(float(1).sub(calm));
       // (In place of the sun off its face, not on top of it: a leaf seen from its far side shows the light
       // through it and not the light it sends back the other way. Added together a back-lit leaf was twice
       // as bright as any leaf is, and a picture that blooms what is bright made a lamp of it.)
@@ -2220,14 +2379,14 @@ export function createGrass(options: GrassOptions): Grass {
     // It is lit as the leaf it was would be: by how bright that leaf is beside its species' own colour.)
     const lum = vec3(0.3, 0.5, 0.2);
     const lightOnIt = dot(colLit, lum).div(max(dot(vec3(baseCol.x, baseCol.y, baseCol.z), lum), float(1e-3)));
-    const straw = vec3(STRAW.r, STRAW.g, STRAW.b).mul(lightOnIt).mul(mix(rootShade, float(1), gPos.y));
+    const straw = vec3(STRAW.r, STRAW.g, STRAW.b).mul(lightOnIt).mul(mix(rootShade, float(1), fine ? sAlong : gPos.y));
     // A seed head is pale against its stalk.
-    const head = smoothstep(float(0.42), float(0.82), gPos.y).mul(seed).mul(float(1).sub(toGround)).mul(float(1).sub(cutout));
+    const head = smoothstep(float(0.42), float(0.82), fine ? sAlong : gPos.y).mul(seed).mul(float(1).sub(toGround)).mul(float(1).sub(cutout));
     // (A tuft's blade stands for several leaves and is as much broader: its head is paled less, or the tufts are a pale band beyond the leaves.)
     // A cut end dies back: a day or two after mowing the last couple of millimetres of a leaf are straw,
     // the more of the leaves the more the mower tore them (`cutTip`). Only the end, and only on leaves the
     // mower reached: the leaf below it is as green as it was.
-    const frayed = step(hashCell(hcell.add(b.mul(13.3).add(29.0))), row(k, 11).z).mul(mown).mul(step(cutAt, float(0.999)).add(isSquare).min(1));
+    const frayed = step(hashCell(hcell.add(b.mul(13.3).add(29.0))), row(k, 11).z).mul(mown).mul(step(baseCutAt, float(0.999)).add(isSquare).min(1)).mul(step(float(0.98), thingCut));
     // (The very end, and a little of it below: the leaf's own green gone yellow, not another colour laid on it.)
     const cutEnd = isTip.add(isTopJoint.mul(0.3)).mul(frayed).mul(float(1).sub(toGround)).mul(float(1).sub(flat));
     const cutCol = leafCol.mul(vec3(1.55, 1.32, 0.5)).mul(mix(float(0.9), float(1.15), rh));
@@ -2235,7 +2394,7 @@ export function createGrass(options: GrassOptions): Grass {
     // The sun reaches its tip more than its root, by what stands between each and the sun (`sunReach`).
     // (A far tuft is lit root to tip as its top is, because the ground it gives way to is: a tuft with its
     // foot in its stand's shade is a dark blot on ground that stands for the whole stand in the sun.)
-    const own = sunlit.mul(mix(inShade(), vec3(1), mix(mix(sh.z, sh.w, fine ? gPos.y : mix(gPos.y.mul(0.4).add(0.6), gPos.y, nearStand)), mix(sh.z, sh.w, STAND_SUN), toGround)));
+    const own = sunlit.mul(mix(inShade(), vec3(1), mix(mix(sh.z, sh.w, fine ? sAlong : mix(gPos.y.mul(0.4).add(0.6), gPos.y, nearStand)), mix(sh.z, sh.w, STAND_SUN), toGround)));
     // Where a square of fine leaves thins out, the few leaves left take the colour of the ground that is
     // taking over from them (the stand's own, lit as its top is): a lone leaf with its own light tip and
     // its own turn to the sun is a pale fleck on that ground, and a band of them is where the leaves end.
@@ -2578,7 +2737,7 @@ export function createGrass(options: GrassOptions): Grass {
     const mat = leafMaterial(() => {
       const { hcell, r0, xz } = place(attribute("aGrassCell", "vec4").x);
       return { hcell, r0, xz };
-    }, { fine, field: true, range: L.range, spacing: L.spacing, folded: foldedLayer, horizon: isHorizon }, name);
+    }, { fine, field: true, range: L.range, spacing: L.spacing, folded: foldedLayer, horizon: isHorizon, ringYs: [...layerRings.map((r) => r[1]), 1] }, name);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `grass-${name}`;
     // (Its plants are wherever the camera is; there is no box to cull it by.)
@@ -3010,7 +3169,7 @@ export function createGrass(options: GrassOptions): Grass {
             upTo.addAssign(at(perM2).mul(L.spacing * L.spacing).mul(inDrift).mul(uAmount).mul(step(float(-0.5), at(ids))));
             chosen.assign(chosen.lessThan(0).and(pick.lessThan(upTo)).select(at(ids), chosen));
           }
-          const alive = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge));
+          const alive = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge)).toVar();
           const f = int(max(chosen, float(0)));
           // How tall it stands: its own height, some more and some less; and in grass as tall as it or taller,
           // drawn up towards the light by as much as two fifths again, and no more: a short flower in long
@@ -3024,6 +3183,21 @@ export function createGrass(options: GrassOptions): Grass {
           const swing = sin(uPhase.y.add(luck.mul(6.2832)).sub(dot(xz, wDir).mul(3.2)));
           const nod = wDir.mul(clamp(uWind.z.div(8), float(0), float(1.7)).mul(float(0.22).add(gust.mul(0.5))).add(swing.mul(0.1).mul(min(uWind.z.div(4), float(1))))).mul(tall).mul(0.4);
           const head = root.add(vec3(nod.x, tall, nod.y));
+          If(uThingsBound.w.greaterThan(1e-5).and(alive.greaterThan(0.5)), () => {
+            const headPad = frow(f, 0).x.add(frow(f, 0).w).add(0.005);
+            for (let i = 0; i < MAX_THINGS; i++) {
+              const c = thingAt[i];
+              const r = c.w;
+              const clear = thingHow[i].x;
+              const cVec = vec3(c.x, c.y, c.z);
+              const dXZ = length(xz.sub(vec2(c.x, c.z)));
+              const inClear = step(float(1e-4), clear).mul(step(dXZ, clear.mul(0.85)));
+              const segDist = pointSegmentDistNode(root, head, cVec);
+              If(r.greaterThan(1e-5).and(inClear.greaterThan(0.5).or(segDist.lessThan(r.add(headPad)))), () => {
+                alive.assign(float(0));
+              });
+            }
+          });
           // (The head faces up the stalk, each tipped a little its own way.)
           const tip = vec2(hashCell(hcell.add(13.9)), hashCell(hcell.add(71.3))).sub(0.5).mul(0.5);
           const up = normalize(vec3(nod.x.div(tall).add(tip.x), float(1), nod.y.div(tall).add(tip.y)));
@@ -3270,16 +3444,40 @@ export function createGrass(options: GrassOptions): Grass {
       else uStir.value.set(0, 0, 0, 0);
     },
     setThings(list) {
+      let count = 0;
+      let sumX = 0;
+      let sumY = 0;
+      let sumZ = 0;
       for (let i = 0; i < MAX_THINGS; i++) {
         const t = list[i];
         if (t) {
+          const r = t.flat ? 0 : Math.max(0, t.radius);
+          if (r > 1e-5) {
+            count++;
+            sumX += t.x;
+            sumY += t.y;
+            sumZ += t.z;
+          }
           // (A flat place has no sphere: its radius is kept apart, and what is done about a sphere finds none.)
-          thingAt[i].value.set(t.x, t.y, t.z, t.flat ? 0 : Math.max(0, t.radius));
+          thingAt[i].value.set(t.x, t.y, t.z, r);
           thingHow[i].value.set(t.flat ? 0 : Math.max(0, t.clear ?? 0), t.flat ? 0 : t.keepSeen === true ? 0.5 : Math.min(1, Math.max(0, t.keepSeen || 0)), t.flat ? Math.max(0, t.radius) : 0, 0);
         } else {
           thingAt[i].value.set(0, -9999, 0, 0);
           thingHow[i].value.set(0, 0, 0, 0);
         }
+      }
+      if (count === 0) {
+        uThingsBound.value.set(0, -9999, 0, 0);
+      } else {
+        const cx = sumX / count;
+        const cy = sumY / count;
+        const cz = sumZ / count;
+        let maxR = 0;
+        for (let i = 0; i < MAX_THINGS; i++) {
+          const v = thingAt[i].value;
+          if (v.w > 1e-5) maxR = Math.max(maxR, Math.hypot(v.x - cx, v.y - cy, v.z - cz) + v.w);
+        }
+        uThingsBound.value.set(cx, cy, cz, maxR);
       }
     },
     mapChanged() {

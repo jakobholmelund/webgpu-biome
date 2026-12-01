@@ -82,3 +82,44 @@ test("the wild ground's meso-scale turf is left off where the species there is m
 
   assert.ok(line.includes("grassWild"), `the fade is scaled by look.wild: ${line.trim()}`);
 });
+
+test("all field leaf layers (Near folded, Peak/Mid flat, and Far tufts) compile cleanly to WGSL", () => {
+  const rows = STARTER_SPECIES.length;
+  const ids = new Uint8Array(N * N).map((_, i) => i % rows);
+  const grass = createGrass({
+    height: heightGrid(terrain),
+    map: speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, rows),
+    species: STARTER_SPECIES,
+  });
+  grass.setThings([{ x: 0, y: 0.076, z: 0, radius: 0.021335, keepSeen: 0.5 }]);
+  const scene = new THREE.Scene();
+  scene.add(grass.object);
+  const cam = new THREE.PerspectiveCamera();
+  let compiledMeshes = 0;
+  grass.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.name.startsWith("grass-") || mesh.name.startsWith("grass-Bloom")) return;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    assert.ok(b.vertexShader.length > 100 && b.fragmentShader.length > 50, `${mesh.name} compiled WGSL`);
+    if (mesh.name === "grass-Peak") {
+      const texSamples = (b.vertexShader.match(/textureSampleLevel\(/g) ?? []).length;
+      assert.equal(texSamples, 4, `expected exactly 4 textureSampleLevel calls (zero duplication) in grass-Peak vertex shader, got ${texSamples}`);
+    }
+    compiledMeshes++;
+  });
+  assert.ok(compiledMeshes >= 6, `expected >= 6 grass layer meshes, compiled ${compiledMeshes}`);
+  grass.dispose();
+});
