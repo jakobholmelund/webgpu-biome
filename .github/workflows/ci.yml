@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, test, build & packed consumers
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck, test and build workspace
+        run: pnpm check
+
+      - name: Check fixed-seed reference scenes
+        run: pnpm reference:scenes --check docs/reference-scenes.json
+
+      - name: Check packed four-library consumer (woodland-by-hand)
+        run: pnpm consumer:woodland-by-hand
+
+      - name: Check packed biome consumer (woodland-by-recipe)
+        run: pnpm consumer:biome

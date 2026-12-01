@@ -333,3 +333,15 @@ In the lab with no wind, a frame drawn with carried layers is within 5 of one wi
 What is left on a real change is not the ground layers: something else of a newly loaded hole is two frames late, on the game's side. Frame time at c08's tee: 6.69 ms with 0.1.1, 6.92 with 0.1.2, 6.88 with 0.1.1 again (hidden pane, so not what a player sees); the picture within 1 of 255.
 
 Two things the owner noticed in play, recorded as known gaps, not yet asked for: a ball can lie inside a tree's surface roots, which no host option can leave out or shorten, and a root can cross a cart path (trees README, "Left out, for now"); and only grass's fine leaves are kept out of a thing, so tufts can show through a ball (grass README, "What it does not do yet"; a code reading, not yet matched to a picture).
+
+## GitHub Actions CI (December 1, 2026)
+
+Added [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) to run on standard `ubuntu-latest` runners for every push to `main` and pull request, with concurrency cancelling superseded runs on the same ref: `pnpm install --frozen-lockfile` (Node from `.node-version`, `pnpm` from `packageManager`), `pnpm check`, `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand`, and `pnpm consumer:biome`.
+
+Verified the full CI command set locally on this machine (`darwin-arm64`, Node `v22.20.0`, pnpm `12.14.0`):
+
+- `pnpm check`: 5 of 5 typechecks (`tsc --noEmit`) passed; 6,393 of 6,393 Node tests passed (flora 47, grass 36, rocks 44, trees 6,212, biome 54); 5 of 5 production lab builds (`vite build`) passed.
+- `pnpm reference:scenes --check docs/reference-scenes.json`: matched recorded digests (`0` turf cells changed across snapshot round trip in both `woodlandMeadow` and `palmLagoon`).
+- `consumer-check.mjs woodland-by-hand` and `consumer-check.mjs biome`: all checks passed (4-library and biome-only packed installs outside the workspace, single `three` instance, 218 runtime assets emitted, zero workspace path leaks).
+
+A live GitHub Actions run has not been observed yet until pushed to `origin/main`, and WebGPU shader/rendering checks remain local.

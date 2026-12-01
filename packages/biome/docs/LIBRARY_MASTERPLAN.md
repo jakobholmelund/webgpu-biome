@@ -19,7 +19,7 @@ Steps 1 to 5 are done, and step 6 is done except for its automated visual and pe
 
 Not done yet:
 
-- **Checks on every change.** There is no CI. Checks run by hand (`pnpm check`, `pnpm release`), and no WebGPU-capable runner submits shaders or renders.
+- **WebGPU rendering checks on a change.** GitHub Actions (`.github/workflows/ci.yml`) runs `pnpm check`, `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on every push to `main` and pull request; no WebGPU-capable runner submits shaders or renders yet.
 - **Visual and performance acceptance as a repeatable run.** The six recipes were drawn in the lab with their counts and frame rates, and rocks and flora were put through repeated create and dispose cycles. There are no recorded image captures to compare against, no frame-time baseline from a visible window on a named device, and no memory check across repeated loads for trees, grass and biome.
 - **The studio bridge.** Rocks and flora use the shared `tooling/studio/` transport; trees, grass and biome still keep their own copies.
 - **Look follow-ups,** listed in each package README: one crag shape for every cliff species, and crags as free-standing blocks rather than faces in the hillside (rocks); the Leyland cypress's own pictures, the magnolia's flowers, and sweetgum keeping its leaves into November (trees).

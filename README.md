@@ -64,6 +64,8 @@ Each lab has an MCP studio server (`.mcp.json`: `webgpu-trees`, `webgpu-grass`, 
 
 Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
 
+On GitHub, [.github/workflows/ci.yml](./.github/workflows/ci.yml) runs `pnpm check`, `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on `ubuntu-latest` for every push to `main` and pull request.
+
 ## Releasing
 
 The four libraries (`webgpu-grass`, `webgpu-trees`, `webgpu-rocks`, `webgpu-flora`) and `webgpu-biome` are versioned separately and published to npm. Biome is released after the libraries, against their published versions: `pnpm release` refuses to publish it while a library version it depends on is not on npm, and checks it installs and builds with the libraries taken from npm.
