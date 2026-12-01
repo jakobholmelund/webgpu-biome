@@ -195,6 +195,7 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-grass@0.1.1` | `c5af556` | `webgpu-grass@0.1.1` | `fc22b7e253b67d3829557a6bd57a6ef1999f4ed5` |
 | `webgpu-rocks@0.3.0` | `1b8ccd3` | `webgpu-rocks@0.3.0` | `3fde939061d263158e0e69280bd4dd9383aff564` |
 | `webgpu-flora@0.3.0` | `1b8ccd3` | `webgpu-flora@0.3.0` | `3cbf803f9148b76619d39af1faf46582e52d4b1b` |
+| `webgpu-flora@0.4.0` | `c2a18f7` | `webgpu-flora@0.4.0` | `5ea63a346026aca13b44c9460d546481be03858c` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -252,7 +253,7 @@ Fixes for the three rock shortcomings the labs found, in `webgpu-rocks` 0.3.0 (p
 
 ## Heather and ferns (December 1, 2026)
 
-Fixes for the two flora shortcomings, in `webgpu-flora` 0.4.0 (unpublished):
+Fixes for the two flora shortcomings, in `webgpu-flora` 0.4.0 (published December 1, 2026):
 
 - **Heather bloom.** A shoot's bloom (scanned and drawn looks alike) is now limited to the upper part of the shoot (`uv.y` 0.42 to 0.82) on the outer shoots of the cushion (`part.y` 0.3 to 0.78), with a firmer bud threshold on the scan's bud channel and a lighter tint (0.7, was 0.76). Common and bell heather now show green shoots under pink-purple spikes; a patch reads dusky purple from above.
 - **A `herbaceous` season mode** (code 5, CPU and GPU) for lady fern, royal fern and bracken: unfurling from late April (day 95 to 140), turning from September (250 to 290), collapsing by late November (285 to 325) to 12% of their height, brown, until spring. It has no bloom; ferns did not use it.
