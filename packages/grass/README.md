@@ -518,6 +518,56 @@ channel is: a place belongs to the surface whose field is highest there.
 `speciesMap`, for a plain grid of species numbers, is the same thing with
 the fields made for you.
 
+### Carrying the ground over
+
+A host that makes a new grass for each scene (a game's next hole, say) need
+not bake the same ground layers again. Until a species' `bakeGround` lands,
+its ground is flat: the first frames show smooth ground and thin-looking
+grass, which then jumps to the relief. In the lab, a view drawn without its
+layers has 40% of its pixels off by more than 8 from the same view with
+them.
+
+`grass.groundLayer(row)` gives a copy of a species' layer as the grass
+keeps it, `GROUND_LAYER_SIZE` (1,024) texels square, sRGB in red, green
+and blue and in alpha how high the pile stands, or `null` while the row has
+none. `grass.setGroundLayer(row, pixels)` puts one in, at once: it is drawn
+from the next frame on, with nothing read back from the graphics card in
+between. So a host keeps the layers it baked and hands them to the next
+grass before its first frame:
+
+```ts
+// Before the old grass goes: what it baked, by species.
+const kept = new Map(species.map((sp, row) => [sp.name, grass.groundLayer(row)]));
+grass.dispose();
+
+// The new one, before its first frame.
+const next = createGrass({ ...options, species });
+species.forEach((sp, row) => {
+  const layer = kept.get(sp.name);
+  if (layer) next.setGroundLayer(row, layer);
+  else void next.bakeGround(renderer, row);
+});
+```
+
+A layer is what the bake made when it was made. It is the very layer a new
+bake would make (byte for byte, measured in the lab) only while what the
+bake reads is the same:
+
+- the species in that row, every trait, and the row itself, which seeds
+  where its leaves lie (so carry a layer to the same row, or bake that row
+  again);
+- the leaf picture it wears (`setLeafTextures`);
+- the light it was baked in: `environment.sunTint`, `shadeTint` and `sun`;
+- `look.brightest`, `look.depth` and `style`.
+
+Nothing else changes it. `look.strains`, `look.drought`, `look.mown`,
+`look.wet` and the rest of `look` are drawn over the layer, not baked into
+it, and neither the wind nor the time is read. A host that changes the
+light between scenes (a sun lower in the evening) and carries the layers
+over keeps the light they were baked in: close, but not the same as a new
+bake. In the lab, halving `sunTint` darkens a layer by a fifth, and a sun
+nearly on the horizon by 2%.
+
 ## What it does not do yet
 
 - **Light.** Leaves are unlit materials, coloured in the compute pass by a
@@ -547,7 +597,9 @@ the fields made for you.
   ground, seen from straight above, which shows between the leaves and
   fades to the species' plain colour with distance. `grass.bakeGround`
   makes it from the species' own leaves (the lab does, again whenever a
-  species changes); `grass.setGroundPicture` takes a photograph instead.
+  species changes); `grass.setGroundPicture` takes a photograph instead,
+  and `grass.groundLayer` and `setGroundLayer` carry a baked one to another
+  grass ("Carrying the ground over").
   Only its light and dark are used. A baked picture carries how high each
   of its leaves stands, and from that is seen with parallax and lit by its
   slope to the sun (`look.relief`); a photograph brings no heights, so

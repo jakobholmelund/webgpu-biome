@@ -1328,6 +1328,7 @@ async function start() {
 
   // For checking the lab by script: a pane out of view draws no frames of its own.
   (window as unknown as Record<string, unknown>).__grassLab = {
+    renderer,
     view,
     light,
     show,

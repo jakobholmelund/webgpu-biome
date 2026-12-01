@@ -343,7 +343,9 @@ const LEAF_TEXTURE_W = 64;
 const LEAF_TEXTURE_H = 256;
 
 /** A ground picture's side, in pixels. */
-const GROUND_SIZE = 1024;
+/** The side, in texels, of a species' ground layer (`Grass.groundLayer`, `Grass.setGroundLayer`). */
+export const GROUND_LAYER_SIZE = 1024;
+const GROUND_SIZE = GROUND_LAYER_SIZE;
 /** The procedural horizon blade layer's reach (m), centre ahead of the eye (m), and 2-segment blade outline. */
 const HORIZON_RANGE = 84;
 const HORIZON_AHEAD = 44;
@@ -554,6 +556,26 @@ export interface Grass {
    * species changes.
    */
   bakeGround(renderer: THREE.WebGPURenderer, row: number): Promise<void>;
+  /**
+   * A species' ground layer as it is now (its row): `GROUND_LAYER_SIZE` square, row by row, sRGB in red,
+   * green and blue and in alpha how high the pile stands there: what `bakeGround` makes and `setGroundLayer`
+   * takes. A copy, read from what the grass keeps, not from the graphics card. `null` while the row has none.
+   * For carrying a baked layer to another grass, so that it need not be baked again (`setGroundLayer`).
+   */
+  groundLayer(row: number): Uint8Array | null;
+  /**
+   * Put a ground layer in a species' row at once, as `groundLayer` gave it (from this grass or another made
+   * before it): drawn from the next frame on, with nothing read back from the graphics card in between.
+   * `null` takes the row's layer away, as `setGroundPicture(row, null)` does.
+   *
+   * A baked layer is the bake's at the time it was made, and is the very layer a new bake would make only
+   * while what the bake reads is the same: the species in that row (its traits) and the row itself (it seeds
+   * where the leaves lie), the leaf picture it wears (`setLeafTextures`), the light it was baked in
+   * (`environment.sunTint`, `shadeTint` and `sun`), `look.brightest`, `look.depth` and `style`. Nothing
+   * else in `look` changes it (`strains`, `drought`, `mown`, `wet` and the rest are drawn over it, not baked
+   * in), nor the wind, nor the time. Baked again with all of those the same, it comes out byte for byte the same.
+   */
+  setGroundLayer(row: number, pixels: Uint8Array | Uint8ClampedArray | null): void;
   /**
    * (With `lookAt.focus`, the leaves are thickest about that place and not about the eye: a picture
    * of something on the ground some way off, a ball at a golfer's feet seen from behind, has its grass
@@ -3316,6 +3338,16 @@ export function createGrass(options: GrassOptions): Grass {
       setGroundLayer(rowIndex, px);
     },
     bakeGround,
+    groundLayer(rowIndex) {
+      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex]) return null;
+      const n = GROUND_SIZE * GROUND_SIZE * 4;
+      return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
+    },
+    setGroundLayer(rowIndex, pixels) {
+      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) throw new Error(`setGroundLayer: row ${rowIndex} is not a species' row (0 to ${MAX_SPECIES - 1})`);
+      if (pixels !== null && pixels.length !== GROUND_SIZE * GROUND_SIZE * 4) throw new Error(`setGroundLayer: a layer is ${GROUND_SIZE} by ${GROUND_SIZE} RGBA (${GROUND_SIZE * GROUND_SIZE * 4} bytes), got ${pixels.length}`);
+      setGroundLayer(rowIndex, pixels);
+    },
     update(renderer, camera, timeS, lookAt, pictureHeight) {
       camera.getWorldPosition(eye);
       camera.getWorldDirection(fwd);
