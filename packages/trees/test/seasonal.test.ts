@@ -37,6 +37,40 @@ test("reversing a woodland edge moves the crown toward the new opening", () => {
   assert.ok(shift > 0.12 * oak.crownRadius, `mean crown displacement ${shift} m`);
 });
 
+test("an open-grown oak scaffold continues through its crown without doubling back into a gap", () => {
+  // These are the variant seeds of the single-stem gallery oaks 7, 19 and 43.
+  for (const seed of [82423816, 3291555540, 1119884396]) {
+    const { nodes } = growSeasonalSkeleton(oak, oak, seed, undefined, { footStems: 1 });
+    let measured = 0;
+    for (const tip of nodes) {
+      if (!tip.alive || tip.order > 2) continue;
+      const p = nodes[tip.parent];
+      const q = p && nodes[p.parent];
+      const r = q && nodes[q.parent];
+      const start = r && nodes[r.parent];
+      if (!start || start.axis !== tip.axis) continue;
+      // Compare the tip direction with three extensions earlier on the same piece of wood.
+      const dx = tip.x - p.x, dy = tip.y - p.y, dz = tip.z - p.z;
+      const ex = r.x - start.x, ey = r.y - start.y, ez = r.z - start.z;
+      const dot = dx * ex + dy * ey + dz * ez;
+      assert.ok(dot >= -0.15 * Math.hypot(dx, dy, dz) * Math.hypot(ex, ey, ez), `seed ${seed}, scaffold ${tip.axis}`);
+      measured++;
+    }
+    assert.ok(measured > 20, `seed ${seed} should retain several extended scaffolds`);
+  }
+});
+
+test("several established oak limbs can carry later flushes of upright wood", () => {
+  const { nodes } = growSeasonalSkeleton(oak, oak, 82423816, undefined, { footStems: 1 });
+  const supports = new Set<number>();
+  for (const n of nodes) {
+    const parent = nodes[n.parent];
+    if (!parent || !n.alive || parent.order === 0 || parent.axis === n.axis) continue;
+    if (n.born - parent.born >= 4 && n.y > parent.y) supports.add(parent.axis);
+  }
+  assert.ok(supports.size >= 3, `found later upright shoots on ${supports.size} established limbs`);
+});
+
 test("crowded mature conifers keep live tips and archive shed wood without orphaning live branches", () => {
   for (const name of ["Eastern white pine", "Spruce", "Subalpine fir"]) {
     const sp = ALL_SPECIES.find(s => s.name === name)!;

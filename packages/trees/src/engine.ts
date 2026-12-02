@@ -636,7 +636,16 @@ export function createTrees(options: TreesOptions): Trees {
   const scanned = real && scanOpts !== null;
   // (Where this set of trees fetches its pictures from, its own: another set's `base` leaves it be.)
   const source = scanSource(scanOpts?.base);
-  let looks = species.map((s) => scanLookOf(s, scanOpts?.looks));
+  const useShootPads = (sp: TreeSpecies, sl: ScanLook) => {
+    const own = scanOpts?.looks?.[sp.name];
+    return growVariant === growSeasonalTree && !options.grow && sl.spray === "tufts" && !!sl.cushion && !own?.cushion && !own?.cushionFar;
+  };
+  const foliageLook = (sp: TreeSpecies): ScanLook => {
+    const sl = scanLookOf(sp, scanOpts?.looks);
+    // Make each pad out of needle tufts. A whole canopy photograph at every shoot obscures the forks.
+    return useShootPads(sp, sl) ? { ...sl, cushion: "drawn", cushionFar: undefined, cushionSize: scanOpts?.looks?.[sp.name]?.cushionSize ?? 1.5 } : sl;
+  };
+  let looks = species.map(foliageLook);
   const usedSpecies = [...new Set(plan.variants.map((v) => v.species))].sort((a, b) => a - b);
   const leafRowOf = new Map(usedSpecies.map((s, i) => [s, i] as const));
   const barkIds: string[] = [];
@@ -4874,8 +4883,11 @@ export function createTrees(options: TreesOptions): Trees {
             const farSet = l.cushionFar ? leafSet(l.cushionFar) : undefined;
             const far = farSet ? { set: farSet, ...(await loadLeaves(farSet.id, source)) } : undefined;
             if (disposed) return false;
+            // Several shoots overlap at a seasonal pine's tip. Air between their individual needle
+            // brushes breaks up the edge, even where the joined crown is dense.
+            const density = (1 - species[sp].openness) * (useShootPads(species[sp], l) ? 0.62 : 1);
             // (Its big card a mid card's width: a clump's, half again.)
-            drawSprayRow(px, row, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, 1 - species[sp].openness, cushions, far);
+            drawSprayRow(px, row, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, density, cushions, far);
             // (A pine's tufts drawn again for its first mips, each needle as wide as a texel there and as many
             // fewer: averaged down, they were a disc a few dozen metres off, a broad leaf's blot.)
             const needled = needledCards(l, cushions, far);
@@ -4885,7 +4897,7 @@ export function createTrees(options: TreesOptions): Trees {
                 // (A mip at a time, so a page keeps drawing between them.)
                 await new Promise((done) => setTimeout(done, 0));
                 if (disposed) return false;
-                const m = pineMip(i + 1, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, 1 - species[sp].openness, cushions, far);
+                const m = pineMip(i + 1, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, density, cushions, far);
                 const into = (drawnLevels[i] ??= { data: new Uint8Array((px.width >> (i + 1)) * (px.height >> (i + 1)) * 4), width: px.width >> (i + 1), height: px.height >> (i + 1) });
                 into.data.set(m.data, row * m.width * m.height * 4);
               }
@@ -5121,7 +5133,7 @@ export function createTrees(options: TreesOptions): Trees {
     ready,
     setSpecies(list) {
       species = list;
-      looks = species.map((s) => scanLookOf(s, scanOpts?.looks));
+      looks = species.map(foliageLook);
       packSpecies();
       speciesAttr.needsUpdate = true;
       impDirty = true;
