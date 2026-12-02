@@ -28,6 +28,9 @@ export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type Scatte
 export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
+export { fitSeasonalSkeleton, growSeasonalSkeleton, growSeasonalTree } from "./seasonal.ts";
+export { growSeasonalPatch, type SeasonalPatchTree, type SeasonalPatchOptions, type SeasonalPatchResult } from "./seasonal/patch.ts";
+export { type TreeGrowthModel, type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./seasonal/types.ts";
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
 export {
   BONE_RIG_VEC4_STRIDE,

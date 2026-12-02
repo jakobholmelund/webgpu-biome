@@ -1,0 +1,292 @@
+import { breastHeight, flareHeight, FOOT_CUTS } from "../grow.ts";
+import { Random } from "../random.ts";
+import type { TreeSpecies } from "../species.ts";
+import type { Stand } from "../stand.ts";
+import type { Clumps, GrownTree, Skeleton, TreeSize } from "../tree.ts";
+import type { SeasonalGrowthOptions, SeasonalSkeleton } from "./types.ts";
+
+/** The simulation keeps old IDs forever. The render mesh contains only wood still attached to the tree. */
+function standingWood(growth: SeasonalSkeleton): SeasonalSkeleton {
+  if (!growth.nodes.some(node => node.shed)) return growth;
+  const nodes: SeasonalSkeleton["nodes"] = [];
+  const remap = new Int32Array(growth.nodes.length).fill(-1);
+  for (let i = 0; i < growth.nodes.length; i++) {
+    const n = growth.nodes[i];
+    const parent = n.parent < 0 ? -1 : remap[n.parent];
+    if (n.shed || (n.parent >= 0 && parent < 0)) continue;
+    remap[i] = nodes.length;
+    nodes.push({ ...n, parent });
+  }
+  return { nodes, flushes: growth.flushes };
+}
+
+interface LeafSite {
+  node: number;
+  radius: number;
+  priority: number;
+}
+
+/** A site belongs to a particular flush's living shoot. Dead wood never acquires leaves at mesh time. */
+function leafSites(sp: TreeSpecies, size: TreeSize, seed: number, { nodes }: SeasonalSkeleton): LeafSite[] {
+  const rng = new Random(seed);
+  const children = new Uint16Array(nodes.length);
+  for (const n of nodes) if (n.alive && n.parent >= 0) children[n.parent]++;
+  const depth = size.height - size.crownBase;
+  const sprayRadius = Math.min(0.5 * sp.clumpSize * Math.sqrt(size.height / sp.height), 0.20 * size.crownRadius, 0.16 * depth);
+  const sites: LeafSite[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.parent < 0 || !n.alive || n.foliage <= 0) continue;
+    const vigor = Math.min(1, n.foliage);
+    const variation = 1 + rng.range(-0.7, 0.9) * sp.clumpSpread;
+    const radius = Math.min(0.25 * size.crownRadius, 0.20 * depth, sprayRadius * variation * (0.63 + 0.55 * vigor));
+    // A terminal claims its patch ahead of older leaves underneath it. Variation avoids level bands
+    // when several whorls or the ends of opposite shoots unfurl in the same flush.
+    const priority = 0.45 * vigor + 0.20 * Number(children[i] === 0) + 0.35 * rng.next();
+    sites.push({ node: i, radius, priority });
+  }
+  return sites;
+}
+
+/** One scale up the skeleton preserves the height of every fork. A measured crown base describes
+ * the lowest leaves. Raising a bent bough's attachment to satisfy that measurement creates a pole. */
+function surveyFit(size: TreeSize, { nodes }: SeasonalSkeleton, sites: LeafSite[], stand?: Stand) {
+  let rawTop = 0.001;
+  for (const n of nodes) rawTop = Math.max(rawTop, n.y);
+  let up = size.height / rawTop;
+  for (const s of sites) {
+    const y = nodes[s.node].y;
+    if (y > 0) up = Math.min(up, (size.height - s.radius) / y);
+  }
+
+  // Enclosure on all sides lifts the live crown. An edge tree keeps leaves on its open-facing limbs.
+  const shelter = stand ? Math.min(1, Math.max(0, stand.enclosure - stand.lopsided)) : 0;
+  const floor = size.crownBase + 0.34 * shelter * shelter * (size.height - size.crownBase);
+  const eligible = sites.filter(s => nodes[s.node].y * up - 0.50 * s.radius >= floor);
+  // A very short stage or a storm-damaged leader can have just one surviving flush under the
+  // survey line. Keep its highest living shoot in that case.
+  if (!eligible.length && sites.length) {
+    const highest = sites.reduce((a, b) => nodes[a.node].y >= nodes[b.node].y ? a : b);
+    eligible.push(highest);
+  }
+  let across = Infinity;
+  const wood = new Uint8Array(nodes.length);
+  for (const s of eligible) {
+    wood[s.node] = 1;
+    const n = nodes[s.node];
+    const reach = Math.hypot(n.x, n.z);
+    if (reach > 0.001) across = Math.min(across, (size.crownRadius - s.radius) / reach);
+  }
+  // The spindly side shoots below the live crown would otherwise hang there denuded by survey
+  // fitting. Carry only a short butt of a failed limb; older deadwood elsewhere remains visible.
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    if (n.order === 0 || n.y * up >= floor) wood[i] = 1;
+    if (wood[i] && n.parent >= 0) wood[n.parent] = 1;
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.order === 1 && n.parent >= 0 && nodes[n.parent].order === 0) wood[i] = 1;
+    if (!wood[i]) continue;
+    const reach = Math.hypot(n.x, n.z);
+    if (reach > 0.001) across = Math.min(across, size.crownRadius / reach);
+  }
+  // A seedling which has only its leader should still be an upright shoot.
+  across = Math.min(across, 5 * up);
+  return { across, up, wood, eligible };
+}
+
+interface WoodPoint { parent: number; order: number; x: number; y: number; z: number; radius: number }
+
+function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, fit: ReturnType<typeof surveyFit>, options: SeasonalGrowthOptions) {
+  const wood: WoodPoint[] = [];
+  const index = new Int32Array(growth.nodes.length).fill(-1);
+  const bh = breastHeight(size);
+  const hf = flareHeight(size, sp.buttress);
+  const hostFoot = options.footStems !== undefined || options.singleStem;
+  const cuts = [...(hostFoot ? FOOT_CUTS : [0.25 * hf, 0.65 * hf, 1.5 * hf]), bh].sort((a, b) => a - b);
+  for (let i = 0; i < growth.nodes.length; i++) {
+    if (!fit.wood[i]) continue;
+    const n = growth.nodes[i];
+    let parent = n.parent < 0 ? -1 : index[n.parent];
+    const y = n.y * fit.up;
+    const x = n.x * fit.across;
+    const z = n.z * fit.across;
+    const straight = !!options.singleStem && n.order === 0 && y <= Math.max(size.crownBase, 1.3716);
+    const end = { parent, order: n.order, x: straight ? 0 : x, y, z: straight ? 0 : z, radius: n.radius };
+    if (parent >= 0 && n.order === 0 && wood[parent].order === 0) {
+      const start = wood[parent];
+      for (const cut of cuts) {
+        if (cut <= wood[parent].y + 1e-5 || cut >= y - 1e-5) continue;
+        const t = (cut - start.y) / (y - start.y);
+        const upright = options.singleStem && cut <= Math.max(size.crownBase, 1.3716);
+        wood.push({ parent, order: 0, x: upright ? 0 : start.x + t * (end.x - start.x), y: cut,
+          z: upright ? 0 : start.z + t * (end.z - start.z), radius: start.radius + t * (end.radius - start.radius) });
+        parent = wood.length - 1;
+      }
+    }
+    end.parent = parent;
+    index[i] = wood.length;
+    wood.push(end);
+  }
+
+  // The wood budget models a whole flush with one segment, including its leaf mass. The live end
+  // of that segment is a millimetre-scale twig, even when its parent must support a full spray.
+  const beyond = new Float32Array(wood.length);
+  const living = new Uint8Array(wood.length);
+  for (const s of fit.eligible) living[index[s.node]] = 1;
+  for (let i = wood.length - 1; i >= 0; i--) {
+    const n = wood[i], p = wood[n.parent];
+    if (n.parent < 0) continue;
+    living[n.parent] |= living[i];
+    beyond[n.parent] = Math.max(beyond[n.parent], beyond[i] + Math.hypot(n.x - p.x, n.y - p.y, n.z - p.z));
+    if (!living[i] || n.order === 0) continue;
+    const tapered = Math.min(1, beyond[i] / Math.max(0.04, 0.10 * size.height));
+    const tipRadius = Math.min(n.radius, 0.002 + 0.0015 * sp.clumpSize);
+    n.radius = tipRadius + (n.radius - tipRadius) * (tapered * (2 - tapered));
+  }
+
+  // Resolve the terminal flush into small woody leaf-bearing shoots. The cards can follow
+  // these actual twig ends in summer, and the same forks stay visible on a bare tree in winter.
+  const tips = fit.eligible.filter(s => beyond[index[s.node]] === 0).sort((a, b) => b.priority - a.priority);
+  const rng = new Random(seed);
+  for (const site of tips.slice(0, 280)) {
+    const i = index[site.node], n = wood[i], p = wood[n.parent];
+    if (!p || n.order === 0) continue;
+    const dx = n.x - p.x, dy = n.y - p.y, dz = n.z - p.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-6) continue;
+    const heading = Math.atan2(dz, dx), pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const paired = sp.phyllotaxis === "opposite" || sp.architecture === "conifer";
+    const sides = paired || rng.chance(0.45 + 0.25 * sp.branchiness) ? 2 : 1;
+    const sign = rng.chance(0.5) ? 1 : -1;
+    for (let side = 0; side < sides; side++) {
+      const length = Math.min(site.radius * rng.range(0.37, 0.75), len * rng.range(0.48, 1.2));
+      const az = heading + sign * (side ? -1 : 1) * rng.range(0.42, 1.1);
+      const incline = 0.64 * pitch + rng.range(-0.18, 0.48) - 0.72 * (sp.weep ?? sp.sprayHang ?? 0);
+      const horizontal = Math.cos(incline) * length;
+      wood.push({ parent: i, order: n.order + 1, x: n.x + horizontal * Math.cos(az), y: n.y + length * Math.sin(incline),
+        z: n.z + horizontal * Math.sin(az), radius: n.radius * rng.range(0.28, 0.48) });
+    }
+  }
+  const count = wood.length;
+  const sk: Skeleton = { count, x: new Float32Array(count), y: new Float32Array(count), z: new Float32Array(count),
+    radius: new Float32Array(count), parent: new Int32Array(count), order: new Uint8Array(count),
+    along: new Float32Array(count), limb: new Int32Array(count) };
+  let areaAtBreast = 0;
+  for (let i = 0; i < count; i++) {
+    const n = wood[i];
+    const p = n.parent;
+    sk.x[i] = n.x;
+    sk.y[i] = n.y;
+    sk.z[i] = n.z;
+    sk.parent[i] = p;
+    sk.order[i] = n.order;
+    sk.radius[i] = n.radius * (n.order === 0 ? 1 + (0.30 + 0.35 * (sp.buttress ?? 0)) * Math.exp(-n.y / hf) : 1);
+    if (p >= 0 && n.order === 0 && wood[p].y < bh && n.y >= bh) {
+      const t = (bh - wood[p].y) / (n.y - wood[p].y);
+      const rb = sk.radius[p] + t * (sk.radius[i] - sk.radius[p]);
+      areaAtBreast += rb * rb;
+    }
+    if (p < 0) sk.limb[i] = i;
+    else {
+      sk.along[i] = sk.along[p] + Math.hypot(n.x - wood[p].x, n.y - wood[p].y, n.z - wood[p].z);
+      sk.limb[i] = n.order > 0 && wood[p].order === 0 ? i : sk.limb[p];
+    }
+  }
+  if (areaAtBreast > 0) {
+    const scale = size.trunkRadius / Math.sqrt(areaAtBreast);
+    for (let i = 0; i < count; i++) sk.radius[i] *= scale;
+  }
+  return { sk, index };
+}
+
+/** Keep the tips defining the skyline and the low canopy. Competing nearby sites share one spray. */
+function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies): LeafSite[] {
+  if (!sites.length) return [];
+  const extrema = [sites[0], sites[0], sites[0]];
+  const extent = (site: LeafSite) => [wood.y[site.node] + site.radius, site.radius - wood.y[site.node], Math.hypot(wood.x[site.node], wood.z[site.node]) + site.radius];
+  const extremes = extent(sites[0]);
+  for (const s of sites) {
+    const distances = extent(s);
+    for (let k = 0; k < extremes.length; k++) if (distances[k] > extremes[k]) {
+      extrema[k] = s;
+      extremes[k] = distances[k];
+    }
+  }
+  const preferred = new Set(extrema);
+  sites.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)) || b.priority - a.priority || a.node - b.node);
+  const kept: LeafSite[] = [];
+  const gap = 0.43 + 0.22 * sp.openness;
+  const budget = Math.round(180 + 60 * (1 - sp.openness));
+  for (const s of sites) {
+    const i = s.node;
+    if (!preferred.has(s) && kept.some(k => {
+      const j = k.node;
+      const d = gap * (s.radius + k.radius);
+      return (wood.x[i] - wood.x[j]) ** 2 + (wood.y[i] - wood.y[j]) ** 2 + (wood.z[i] - wood.z[j]) ** 2 < d * d;
+    })) continue;
+    kept.push(s);
+    if (kept.length === budget) break;
+  }
+  return kept.sort((a, b) => a.node - b.node);
+}
+
+function leafClumps(sites: LeafSite[], sk: Skeleton, size: TreeSize): Clumps {
+  const count = sites.length;
+  const cl: Clumps = { count, node: new Int32Array(count), x: new Float32Array(count), y: new Float32Array(count), z: new Float32Array(count),
+    radius: new Float32Array(count), nx: new Float32Array(count), ny: new Float32Array(count), nz: new Float32Array(count),
+    tx: new Float32Array(count), ty: new Float32Array(count), tz: new Float32Array(count), depth: new Float32Array(count) };
+  for (let c = 0; c < count; c++) {
+    const { node: i, radius } = sites[c];
+    const p = sk.parent[i];
+    const dx = sk.x[i] - sk.x[p], dy = sk.y[i] - sk.y[p], dz = sk.z[i] - sk.z[p];
+    const length = Math.hypot(dx, dy, dz);
+    cl.node[c] = i;
+    cl.radius[c] = radius;
+    cl.x[c] = sk.x[i];
+    cl.y[c] = sk.y[i];
+    cl.z[c] = sk.z[i];
+    cl.tx[c] = length ? dx / length : 0;
+    cl.ty[c] = length ? dy / length : 1;
+    cl.tz[c] = length ? dz / length : 0;
+    // Local foliage masses have their own lit surfaces. A leaf looking into a gap can face a different
+    // direction from one facing away from the trunk, even when they belong to the same bough.
+    let nx = sk.x[i] / size.crownRadius + 0.30 * cl.tx[c];
+    let ny = 0.48 + (sk.y[i] - size.crownBase) / (size.height - size.crownBase) * 0.42;
+    let nz = sk.z[i] / size.crownRadius + 0.30 * cl.tz[c];
+    let cover = 0;
+    for (const neighbor of sites) {
+      if (neighbor.node === i) continue;
+      const j = neighbor.node;
+      const x = sk.x[i] - sk.x[j], y = sk.y[i] - sk.y[j], z = sk.z[i] - sk.z[j];
+      const distance2 = x * x + y * y + z * z;
+      const span = 1.65 * (radius + neighbor.radius);
+      if (distance2 >= span * span || distance2 < 1e-10) continue;
+      const distance = Math.sqrt(distance2);
+      const weight = (1 - distance / span) ** 2;
+      nx += x / distance * weight;
+      ny += y / distance * weight;
+      nz += z / distance * weight;
+      cover += weight * (y <= 0 ? 1 : 0.35);
+    }
+    const magnitude = Math.hypot(nx, ny, nz) || 1;
+    cl.nx[c] = nx / magnitude;
+    cl.ny[c] = ny / magnitude;
+    cl.nz[c] = nz / magnitude;
+    cl.depth[c] = 1 - Math.exp(-cover);
+  }
+  return cl;
+}
+
+/** Adapt a seasonally grown branch network to the same wood, foliage and wind buffers as other trees. */
+export function seasonalTreeOutput(sp: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, options: SeasonalGrowthOptions = {}, stand?: Stand): GrownTree {
+  const retained = standingWood(growth);
+  const sites = leafSites(sp, size, seed, retained);
+  const fit = surveyFit(size, retained, sites, stand);
+  const { sk, index } = fittedWood(sp, size, seed, retained, fit, options);
+  for (const s of fit.eligible) s.node = index[s.node];
+  const clumps = leafClumps(thinSites(fit.eligible, sk, sp), sk, size);
+  return { size, skeleton: sk, clumps, forkSections: "areaWeighted", buttress: sp.buttress,
+    habit: { pads: sp.pads, clusters: sp.clusters, sprayHang: sp.sprayHang }, singleStem: options.singleStem };
+}

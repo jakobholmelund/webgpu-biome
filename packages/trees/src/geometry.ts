@@ -11,6 +11,7 @@
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
+import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
 import { palmStemInto } from "./palmGeometry.ts";
 import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
@@ -486,6 +487,8 @@ export interface WoodLines {
    * on the piece from it to the next), or -1 if it starts at the parent's node itself.
    */
   from: Int32Array;
+  /** Optional local elliptical sections aligned with a major fork, in centre-line sample order. */
+  forkRings?: Map<number, (ForkRing | undefined)[]>;
 }
 
 /** Each grown tree's wood lines, by tier: the near cards, the near wood and the clumps' shoots all ask for the same ones. */
@@ -523,12 +526,15 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     len[i] = Math.hypot(d[0], d[1], d[2]);
     dirIn[i] = len[i] > 1e-6 ? [d[0] / len[i], d[1] / len[i], d[2] / len[i]] : dirIn[p];
   }
+  const forks = tree.forkSections === "areaWeighted" && shape.round ? forkSections(sk, main, dirIn) : undefined;
   // (The way a tube runs through each node: halfway between the pieces either side, if it runs on.)
   const tan: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {
     const c = main[i];
     tan[i] = sk.parent[i] >= 0 && drawn(c) ? norm(add(dirIn[i], dirIn[c])) : dirIn[i];
   }
+  if (forks?.size) steerForks(forks, sk, main, dirIn, len, tan);
+  const forkRings = forks?.size ? new Map<number, (ForkRing | undefined)[]>() : undefined;
   // (How fast its radius falls along it there: between the pieces either side, flat where it swells.)
   const slope = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -618,6 +624,16 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       ts.push((j - 1 + Math.min(1, Math.max(0, f))) / FINE);
     }
     ts.push(1);
+    const upperFork = forks?.get(i);
+    const parentFork = forks?.get(p);
+    const lowerFork = parentFork?.limbs.includes(i) ? parentFork : undefined;
+    // Give both shoulders rings even on a perfectly straight internode.
+    if (upperFork || lowerFork) {
+      for (const f of [0, 0.5, 1]) {
+        if (upperFork) ts.push(1 - f * Math.min(0.47, upperFork.reach / L));
+        if (lowerFork) ts.push((back + f * Math.min(0.47 * L, lowerFork.reach)) / L);
+      }
+    }
     // (A stem's foot in finer rings, where its buttresses ease away.)
     if (shape.round && sk.order[i] === 0 && sk.y[p] - sk.y[sk.limb[i]] < 2 * hf) {
       const m = Math.min(6, Math.ceil(L / (0.3 * hf)));
@@ -685,8 +701,10 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       out[o + 8] = sk.along[p] + s - back;
     });
     line[i] = out;
+    if (forkRings && (lowerFork || upperFork)) forkRings.set(i, kept.map(t =>
+      forkRing(lowerFork, t * L - back, L) ?? forkRing(upperFork, (t - 1) * L, L)));
   }
-  return { line, main, from };
+  return forkRings ? { line, main, from, forkRings } : { line, main, from };
 }
 
 /**
@@ -935,6 +953,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         const t = Math.min(1, Math.max(0, best / (1.5 * rLimb)));
         return { n, w: 1 - t * t * (3 - 2 * t) };
       };
+      let fork: ForkRing | undefined;
       const ring = (c: number[], d: number[], r: number, g: number, limb: number[], order: number, along: number, blend = false): number => {
         u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
         if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
@@ -958,6 +977,11 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         let first = -1;
         // (Its numbers laid one by one (`Builder.put`), each worked out as before, without arrays a vertex.)
         const own = ownAt(along);
+        // An ellipse with axes r*exp(k) and r*exp(-k) carries exactly the round section's area.
+        const fu = fork ? dot(fork.across, u) : 0, fw = fork ? dot(fork.across, w) : 0;
+        const projected = fork ? Math.hypot(fu, fw) : 0;
+        const logStretch = fork ? fork.stretch * projected * projected : 0;
+        const axisSquared = fork ? Math.exp(2 * logStretch) : 1;
         for (let s = 0; s < sides; s++) {
           const a = (s / sides) * Math.PI * 2;
           const cs = Math.cos(a);
@@ -973,7 +997,18 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
           let mH = 0;
           if (swells) [m, mA, mH] = lobe(a, h);
           // (The surface's normal: out, tipped back where it swells along the wood and round where it swells round it.)
-          const slopeAlong = g * m + r * mH * d[1];
+          let forkSlope = 0;
+          if (fork && projected > 1e-5) {
+            const ca = (fu * cs + fw * sn) / projected;
+            const dca = (-fu * sn + fw * cs) / projected;
+            const ca2 = ca * ca, sa2 = Math.max(0, 1 - ca2);
+            const radial = 1 / Math.sqrt(ca2 / axisSquared + sa2 * axisSquared);
+            const cube = radial ** 3;
+            m = radial;
+            mA = ca * dca * (axisSquared - 1 / axisSquared) * cube;
+            forkSlope = (ca2 / axisSquared - sa2 * axisSquared) * cube * fork.slope * projected * projected;
+          }
+          const slopeAlong = fork ? g * m + r * forkSlope : g * m + r * mH * d[1];
           const q0 = e0 - r0 * (mA / m) - d[0] * slopeAlong;
           const q1 = e1 - r1 * (mA / m) - d[1] * slopeAlong;
           const q2 = e2 - r2 * (mA / m) - d[2] * slopeAlong;
@@ -982,7 +1017,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
           let n1 = q1 / ql;
           let n2 = q2 / ql;
           if (blend) {
-            const at = leaving([c[0] + e0 * r, c[1] + e1 * r, c[2] + e2 * r], r);
+            const drawR = fork ? r * m : r;
+            const at = leaving([c[0] + e0 * drawR, c[1] + e1 * drawR, c[2] + e2 * drawR], r);
             if (at && at.w > 0) [n0, n1, n2] = norm(add(scale([n0, n1, n2], 1 - at.w), scale(at.n, at.w)));
           }
           const barkAlong = bark ? bark.along(along, a) : along;
@@ -1089,8 +1125,10 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         const woodOrder = foot >= 0 && sk.order[i] === 0 ? stemOrderAttr : sk.order[i];
         const key = `${limbNode},${sk.order[i]}`;
         const samples = line.length / LINE_STRIDE;
+        const profiles = W.forkRings?.get(i);
         for (let s = 0; s < samples; s++) {
           const o = s * LINE_STRIDE;
+          fork = profiles?.[s];
           const c = [line[o], line[o + 1], line[o + 2]];
           const d = [line[o + 3], line[o + 4], line[o + 5]];
           if (s === 0) {

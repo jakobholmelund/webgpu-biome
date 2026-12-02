@@ -154,6 +154,8 @@ export interface GrownTree {
   size: TreeSize;
   skeleton: Skeleton;
   clumps: Clumps;
+  /** Area-weighted near-wood sections at large two-way forks. Unset uses the usual round tubes. */
+  forkSections?: "areaWeighted";
   /** How much its trunk's foot spreads into buttresses, 0..1 (its species' `buttress`; left out, 0). */
   buttress?: number;
   /**
