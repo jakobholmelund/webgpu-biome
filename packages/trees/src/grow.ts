@@ -699,7 +699,16 @@ function branchAngle(sp: TreeSpecies, rng: Random): number {
  * Grow one tree of a species to a size. The same arguments give the same tree. A `stand` (in the tree's own
  * frame: its open side along +x) grows it in the light its neighbours leave it; left out, it stands alone.
  */
-export function growTree(row: TreeSpecies, size: TreeSize, seed: number, stand?: Stand, opts?: { singleStem?: boolean }): GrownTree {
+/** Height below which `footOf` models the trunk/clump foot collider (`1.4 m`). */
+export const TREE_FOOT_HEIGHT = 1.4;
+/** Vertical subdivision heights (`<= 3.25 m` in variant space) so `<= 1.4 m` stays dense across any height stretch. */
+export const FOOT_CUTS = [0, 0.008, 0.02, 0.038, 0.06, 0.09, 0.13, 0.18, 0.24, 0.31, 0.39, 0.48, 0.57, 0.66, 0.75, 0.84, 0.94, 1.04, 1.15, 1.27, 1.40, 1.58, 1.82, 2.15, 2.60] as const;
+/** Circumferential ring segment counts used when drawing `TreeFoot` in near/mid wood tiers. */
+export const FOOT_NEAR_SIDES = 128;
+export const FOOT_SHRUB_SIDES = 56;
+export const FOOT_MID_SIDES = 48;
+
+export function growTree(row: TreeSpecies, size: TreeSize, seed: number, stand?: Stand, opts?: { singleStem?: boolean; footStems?: number }): GrownTree {
   // (An umbrella pine's crown deep for its width is its top's: `umbrellaCap`. Grown so, it keeps the size it was
   // asked for, as a crown its stand has lifted does: the fit stretches its trunk and its crown from that size's crown
   // base, and its crown, kept to its top, stays at its top.)
@@ -708,6 +717,7 @@ export function growTree(row: TreeSpecies, size: TreeSize, seed: number, stand?:
   // (Its row as a tree of its own size grows: a small or narrow one as a younger tree of its kind, age.ts.)
   const species = habitAt(row, sz);
   const singleStem = Boolean(opts?.singleStem) && species.architecture !== "shrub";
+  const footMode = opts?.footStems !== undefined;
   const rng = new Random(seed);
   const wood = newWood();
   // (Nothing round it is no stand: it grows exactly as one alone.)
@@ -742,7 +752,23 @@ export function growTree(row: TreeSpecies, size: TreeSize, seed: number, stand?:
   // FORK_ROOM_TRUNKS of its trunk's radius, is one stem's. A blue gum's clump of two stems 24 m tall under a crown 1 m
   // round leaned its stems out of it, and bore one clump of leaves.)
   const roomy = sz.crownRadius >= FORK_ROOM_R && sz.crownRadius >= FORK_ROOM_TRUNKS * sz.trunkRadius;
-  const form = !singleStem && species.architecture === "broadleaf" && roomy ? formOf(species, seed, st) : { stems: 1, fork: 1, clump: false, join: 0 };
+  let form = !singleStem && species.architecture === "broadleaf" && roomy ? formOf(species, seed, st) : { stems: 1, fork: 1, clump: false, join: 0 };
+  if (footMode && !singleStem && species.architecture === "broadleaf") {
+    const req = Math.max(1, Math.round(opts!.footStems!));
+    if (req >= 2) {
+      form = { stems: req, fork: 0, clump: true, join: 1.8 };
+    } else if (form.stems > 1) {
+      const yF = forkHeight(species, sz, form);
+      if (form.clump || yF < TREE_FOOT_HEIGHT) {
+        const minForkY = Math.max(1.55, breastHeight(sz) + FORK_CLEAR_BH);
+        if (species.forkSplits === undefined && minForkY <= 0.85 * sz.crownBase) {
+          form = { stems: form.stems, fork: Math.max(form.fork, 0.55), clump: false, join: 0 };
+        } else {
+          form = { stems: 1, fork: 1, clump: false, join: 0 };
+        }
+      }
+    }
+  }
   let hung: Hung;
   switch (species.architecture) {
     case "conifer":
@@ -750,18 +776,18 @@ export function growTree(row: TreeSpecies, size: TreeSize, seed: number, stand?:
       break;
     case "broadleaf":
     case "shrub":
-      hung = budGrow(species, sz, rng.fork(), wood, clumpR, st, lift, form, leanWay(seed), singleStem);
+      hung = budGrow(species, sz, rng.fork(), wood, clumpR, st, lift, form, leanWay(seed), singleStem, opts?.footStems);
       break;
     case "palm":
       // (A palm is grown as a palm: palm.ts.)
-      return growPalm(species, sz, seed, undefined, false, singleStem);
+      return growPalm(species, sz, seed, undefined, false, singleStem, footMode);
   }
   // (A stone pine's V-forks below its crown keep their limbs from there; a forked trunk's or a clump's
   // stems are kept as trunks.)
   const vForkY = form.stems > 1 && species.forkSplits !== undefined ? forkHeight(species, sz, form) : undefined;
   // (A forked trunk's or a clump's: where its stems part and their first pieces are kept as grown by the fit.)
-  const keepBelow = form.stems > 1 && species.forkSplits === undefined ? forkHeight(species, sz, form) + stemFirst(sz) + 0.05 : 0;
-  const grown = boleStubs(species, finish(species, sz, wood, hung, st ? lift : undefined, vForkY, keepBelow, singleStem), rng.fork(), st);
+  const keepBelow = form.stems > 1 && species.forkSplits === undefined ? (footMode && form.clump ? 0 : forkHeight(species, sz, form) + stemFirst(sz) + 0.05) : 0;
+  const grown = boleStubs(species, finish(species, sz, wood, hung, st ? lift : undefined, vForkY, keepBelow, singleStem, footMode), rng.fork(), st);
   const tree = sz === asked ? grown : { ...grown, size: asked };
   const habit = { sprayHang: species.sprayHang, pads: species.pads, clusters: species.clusters };
   const said = Object.values(habit).some((v) => v !== undefined && v > 0);
@@ -1182,7 +1208,7 @@ class Lobes {
  * or down by the species' bend, with a lateral bud at every one (by the golden angle); and a branch that
  * gathers too little light for its wood is shed (Takenaka). Nothing grows out of the crown's outline.
  */
-function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: number, stand?: Stand, liftTo = size.crownBase, form: TreeForm = { stems: 1, fork: 1, clump: false, join: 0 }, way = 0, singleStem = false): Hung {
+function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: number, stand?: Stand, liftTo = size.crownBase, form: TreeForm = { stems: 1, fork: 1, clump: false, join: 0 }, way = 0, singleStem = false, footStems?: number): Hung {
   const { height: H, crownRadius: R, crownBase: base } = size;
   const depth = Math.max(0.01, H - base);
   const crown = Math.cbrt(R * R * depth);
@@ -1528,7 +1554,9 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
 
   // The stems. One for a tree; for a shrub or a stool, several from feet spread within a third of the
   // crown, leaning out from it.
-  const stems = Math.max(1, Math.round(sp.stems));
+  const footMode = footStems !== undefined;
+  const rootClump = footMode && (footStems ?? 0) >= 2 && sp.architecture === "broadleaf";
+  const stems = footMode && sp.architecture === "shrub" ? Math.max(2, Math.round(footStems!)) : Math.max(1, Math.round(sp.stems));
   const scaffolds = scaffoldCount(sp);
   // (A forked trunk's or a clump's stems share the crown: each the part of it nearer the middle of its own
   // share than of another's, by a little. Their middles, out from the axis, are laid with the stems.)
@@ -1546,16 +1574,17 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
     }
     return true;
   };
-  const turn = rng.range(0, 2 * Math.PI);
+  const turn = footMode && sp.architecture === "shrub" ? 0 : rng.range(0, 2 * Math.PI);
   for (let s = 0; s < stems; s++) {
-    const azs = turn + s * GOLDEN_ANGLE + rng.range(-0.3, 0.3);
+    const azs = turn + s * GOLDEN_ANGLE + (footMode && sp.architecture === "shrub" ? 0 : rng.range(-0.3, 0.3));
     if (stems > 1) {
       // A shrub's stem: from its foot, leaning out, turning up by its bend, through the crown to its edge.
       const rr = (R / 3) * Math.sqrt((s + 0.5) / stems);
       const lean = Math.min(0.5 * sp.branchAngle * DEG, Math.atan(Math.max(0, 0.6 * R - rr) / Math.max(L, 0.5 * depth)));
       const foot = add(rr * Math.cos(azs), 0, rr * Math.sin(azs), -1, true, 0, [0, 1, 0]);
-      const e0 = 0.5 * Math.PI - lean * rng.range(0.6, 1.2);
-      const sway = SCAFFOLD_SWAY * sp.crooked * rng.range(-1, 1);
+      if (footMode) lBud[foot] = 0;
+      const e0 = 0.5 * Math.PI - lean * (footMode ? 0.9 : rng.range(0.6, 1.2));
+      const sway = SCAFFOLD_SWAY * sp.crooked * (footMode ? 0 : rng.range(-1, 1));
       const pts = spine(foot, (u) => {
         const f = u / Math.max(L, R);
         const e = Math.min(0.5 * Math.PI, e0 + 0.5 * sp.bend * SCAFFOLD_CURVE * f);
@@ -1676,48 +1705,60 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         const more = splits - (k > 0 && rng.chance(0.3) ? 1 : 0);
         arm(nodes[k], k === 0, a, tilt, first * rng.range(0.85, 1.15), more);
       }
-    } else if (form.stems > 1 && !vFork) {
+    } else if (rootClump || (form.stems > 1 && !vFork)) {
       // A trunk that forks into a few stems (`forkShare`; near the ground, its stems rising from one root
       // plate and leaning apart from it), or a clump of stems from one root plate (`stemShare`): each a tree's
       // stem of its own, leaning out from where they part and turning up, its leader in the middle of its own
       // share of the crown, its great limbs round it and out over its share (crowns that touch, not one
       // blob: Leonardo's tree is one crown however many its stems).
-      const n = form.stems;
-      const yF = forkHeight(sp, size, form);
-      // (Its stems part a little apart: under breast height downwards from the fork, over it upwards, so a
-      // trunk is measured there as one trunk or as its stems.)
-      const apart = Math.min(FORK_APART, 0.12 * yF);
-      const yLow = yF >= breastHeight(size) ? yF : yF - apart * (n - 2);
-      let at = add(0, 0, 0, -1, true, 0, [0, 1, 0]);
-      lBud[at] = 0;
-      // (A leaning tree's trunk, `lean`, leans under its fork, easing upright to it.)
-      const leaning = leanOf(sp, liveAt !== null, way, yLow, R, depth);
-      const steps = Math.max(1, Math.ceil(yLow / TRUNK_STEP));
-      for (let k = 1; k <= steps; k++) {
-        const y = (yLow * k) / steps;
-        const o = leaning.at(y);
-        at = add(o[0], y, o[1], at, true, 0, norm([o[0] - px[at], y - py[at], o[1] - pz[at]]));
-        lBud[at] = 0;
-      }
-      const below: number[] = [];
-      for (let k = 2; k < n; k++) {
-        below.push(at);
-        at = add(0, py[at] + apart, 0, at, true, 0, [0, 1, 0]);
-        lBud[at] = 0;
-      }
-      even[at] = 1;
-      for (const b of below) even[b] = 1;
-      const from = [at, at, ...below];
-      const az0 = rng.range(0, 2 * Math.PI);
-      // (Its share's middle: out from the axis, the further the more stems share the crown.)
+      const n = rootClump ? footStems! : form.stems;
+      const yF = rootClump ? 0 : forkHeight(sp, size, form);
+      const from: number[] = [];
+      const az0 = rootClump ? 0 : rng.range(0, 2 * Math.PI);
       const out = TRUNK_SHARE[Math.min(4, n)] * R;
       const azOf: number[] = [];
       for (let k = 0; k < n; k++) {
-        const a = az0 + (k * 2 * Math.PI) / n + rng.range(-0.25, 0.25);
-        const d = out * rng.range(0.85, 1.15);
+        const a = az0 + (k * 2 * Math.PI) / n + (rootClump ? 0 : rng.range(-0.25, 0.25));
+        const d = out * (rootClump ? 1 : rng.range(0.85, 1.15));
         azOf.push(a);
         shareX.push(d * Math.cos(a));
         shareZ.push(d * Math.sin(a));
+      }
+      if (rootClump) {
+        const baseOff = size.trunkRadius * 0.28;
+        for (let k = 0; k < n; k++) {
+          const a = azOf[k];
+          const fk = add(baseOff * Math.cos(a), 0, baseOff * Math.sin(a), -1, true, 0, [0, 1, 0]);
+          lBud[fk] = 0;
+          owner[fk] = k;
+          even[fk] = 1;
+          from.push(fk);
+        }
+      } else {
+        // (Its stems part a little apart: under breast height downwards from the fork, over it upwards, so a
+        // trunk is measured there as one trunk or as its stems.)
+        const apart = Math.min(FORK_APART, 0.12 * yF);
+        const yLow = yF >= breastHeight(size) ? yF : yF - apart * (n - 2);
+        let at = add(0, 0, 0, -1, true, 0, [0, 1, 0]);
+        lBud[at] = 0;
+        // (A leaning tree's trunk, `lean`, leans under its fork, easing upright to it.)
+        const leaning = leanOf(sp, liveAt !== null, way, yLow, R, depth);
+        const steps = Math.max(1, Math.ceil(yLow / TRUNK_STEP));
+        for (let k = 1; k <= steps; k++) {
+          const y = (yLow * k) / steps;
+          const o = leaning.at(y);
+          at = add(o[0], y, o[1], at, true, 0, norm([o[0] - px[at], y - py[at], o[1] - pz[at]]));
+          lBud[at] = 0;
+        }
+        const below: number[] = [];
+        for (let k = 2; k < n; k++) {
+          below.push(at);
+          at = add(0, py[at] + apart, 0, at, true, 0, [0, 1, 0]);
+          lBud[at] = 0;
+        }
+        even[at] = 1;
+        for (const b of below) even[b] = 1;
+        from.push(at, at, ...below);
       }
       // (How far a stem may lean where it leaves: an excurrent tree's stems rise nearly upright, a decurrent
       // one's lean out.)
@@ -1742,7 +1783,7 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         // stems' areas together, a stem its share), taken over its first piece.)
         const first0 = stemFirst(size);
         const trunkAt = (size.trunkRadius * boleShape(size, yF, sp.buttress ?? 0)) / boleShape(size, breastHeight(size), sp.buttress ?? 0);
-        const aside = Math.max(0, trunkAt * (1 - 1 / Math.sqrt(n)));
+        const aside = rootClump ? 0 : Math.max(0, trunkAt * (1 - 1 / Math.sqrt(n)));
         const slope = (y: number): number => {
           const t = Math.min(1, Math.max(0, (y - yF) / rise));
           const u = Math.min(1, Math.max(0, (y - yF) / ramp));
@@ -1754,7 +1795,9 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
         for (let j = 0; j < each; j++) marks.push(yLo + ((j + rng.range(0.15, 0.85)) / each) * (yHi - yLo));
         const levels: { y: number; scaffold: number }[] = [];
         // (A curved shoulder leaving the fork smoothly over `first0`, then pieces close enough to draw its easing out as a curve.)
-        for (const y of [0.5 * first0, first0, ...[0.4, 0.7, 1].map((f) => f * ramp).filter((y) => y > first0 + 0.1)]) if (yF + y < yLo - 0.1) levels.push({ y: yF + y, scaffold: y < first0 ? -2 : -1 });
+        if (!rootClump) {
+          for (const y of [0.5 * first0, first0, ...[0.4, 0.7, 1].map((f) => f * ramp).filter((y) => y > first0 + 0.1)]) if (yF + y < yLo - 0.1) levels.push({ y: yF + y, scaffold: y < first0 ? -2 : -1 });
+        }
         const from0 = levels.length > 0 ? levels[levels.length - 1].y : yF;
         const rest = Math.max(1, Math.ceil((yLo - from0) / TRUNK_STEP));
         for (let j = 1; j < rest; j++) levels.push({ y: from0 + ((yLo - from0) * j) / rest, scaffold: -1 });
@@ -1784,8 +1827,8 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
           const bow = (bowOut * Math.PI * Math.cos(Math.PI * 1.5 * u) * 1.5) / Math.max(L, top - yF);
           const dir = norm([wx + sl * Math.cos(a) + bow * Math.cos(phase), 1, wz + sl * Math.sin(a) + bow * Math.sin(phase)]);
           const len = (lv.y - py[node]) / dir[1];
-          node = add(px[node] + dir[0] * len, lv.y, pz[node] + dir[2] * len, node, first ? k === 0 : true, 0, dir);
-          if (first) owner[node] = k;
+          node = add(px[node] + dir[0] * len, lv.y, pz[node] + dir[2] * len, node, first ? rootClump || k === 0 : true, 0, dir);
+          if (first && !rootClump) owner[node] = k;
           first = false;
           if (lv.scaffold >= 0) {
             lBud[node] = 0;
@@ -2104,14 +2147,16 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
   }
   w.shed = shed;
   // (A forked trunk's or a clump's stems are stems of their own, each with its own bole: `pipeRadii`.)
-  const feet = w.stems;
-  let lastOwner = -1;
-  for (let i = 0; i < count; i++) {
-    if (!alive[i] || owner[i] < 0) continue;
-    w.stem[index[i]] = feet + owner[i];
-    lastOwner = Math.max(lastOwner, owner[i]);
+  if (!rootClump) {
+    const feet = w.stems;
+    let lastOwner = -1;
+    for (let i = 0; i < count; i++) {
+      if (!alive[i] || owner[i] < 0) continue;
+      w.stem[index[i]] = feet + owner[i];
+      lastOwner = Math.max(lastOwner, owner[i]);
+    }
+    w.stems = feet + lastOwner + 1;
   }
-  w.stems = feet + lastOwner + 1;
 
   // Leaves: on the lit shoots near their twigs' ends (further back the deeper the species keeps its leaves),
   // the lighter the bigger; each at its node, a little on along its twig and out of the crown.
@@ -2180,7 +2225,8 @@ function budGrow(sp: TreeSpecies, size: TreeSize, rng: Random, w: Wood, clumpR: 
   // Smoothed, bowed by its weight, and its straight runs joined; then a tree that weeps hangs its whips.
   const unit = L;
   straightenLeads(w, h, (sp.zigzag ?? TAKE_LEAD_KEEP / DEG) * DEG, sp.zigzag === 0 ? TAKE_LEAD_STRAIGHT : TAKE_LEAD);
-  smoothWood(w, h);
+  const kSmooth = (sp.pads ?? 0) >= 0.8 || (sp.weep ?? 0) > 0 ? SMOOTH : SMOOTH * (1 - 0.45 * sp.crooked);
+  smoothWood(w, h, SMOOTH_PASSES, kSmooth, size.crownBase + 0.5);
   // (Wood that runs straight between elbows, `zigzagRun`, has zigzagged as it grew: not again, internode by
   // internode, which drawn as a curve through its nodes is a wavy line.)
   if ((sp.zigzag ?? 0) > ZIGZAG_FROM && elbows === 1) zigzagWood(w, h, ((sp.zigzag ?? 0) - ZIGZAG_FROM) * DEG);
@@ -2211,7 +2257,7 @@ function sagOf(sp: TreeSpecies): number {
 // The wood made good: smoothed, bowed, simplified. Each moves the clumps with the nodes they hang on.
 
 /** Laplacian smoothing (as Evergrove's): each node of a run moves part way to its neighbours' middle; forks, feet and ends stay. */
-function smoothWood(w: Wood, h: Hung, passes = SMOOTH_PASSES, k = SMOOTH): void {
+function smoothWood(w: Wood, h: Hung, passes = SMOOTH_PASSES, k = SMOOTH, crownOnlyAbove = -Infinity): void {
   const n = w.x.length;
   const x0 = Float64Array.from(w.x);
   const y0 = Float64Array.from(w.y);
@@ -2227,9 +2273,10 @@ function smoothWood(w: Wood, h: Hung, passes = SMOOTH_PASSES, k = SMOOTH): void 
       const p = w.parent[i];
       if (p < 0 || w.kids[i].length !== 1) continue;
       const c = w.kids[i][0];
-      nx[i] += ((w.x[p] + w.x[c]) / 2 - w.x[i]) * k;
-      ny[i] += ((w.y[p] + w.y[c]) / 2 - w.y[i]) * k;
-      nz[i] += ((w.z[p] + w.z[c]) / 2 - w.z[i]) * k;
+      const ki = w.y[i] > crownOnlyAbove ? k : SMOOTH;
+      nx[i] += ((w.x[p] + w.x[c]) / 2 - w.x[i]) * ki;
+      ny[i] += ((w.y[p] + w.y[c]) / 2 - w.y[i]) * ki;
+      nz[i] += ((w.z[p] + w.z[c]) / 2 - w.z[i]) * ki;
     }
     for (let i = 0; i < n; i++) {
       w.x[i] = nx[i];
@@ -2919,7 +2966,7 @@ function hangNeedles(h: Hung, w: Wood, node: number, sp: TreeSpecies, size: Tree
 // ---------------------------------------------------------------------------
 // For every tree: thin the clumps, fit to size, the radii, and the arrays.
 
-function finish(sp: TreeSpecies, size: TreeSize, w: Wood, hung: Hung, lift?: number, forkY?: number, keepBelow = 0, singleStem = false): GrownTree {
+function finish(sp: TreeSpecies, size: TreeSize, w: Wood, hung: Hung, lift?: number, forkY?: number, keepBelow = 0, singleStem = false, footMode = false): GrownTree {
   const lifted = lift !== undefined;
   const env = new Envelope(sp, size, 0, 0, 0, lift);
   liftCanopy(sp, size, hung);
@@ -2929,7 +2976,7 @@ function finish(sp: TreeSpecies, size: TreeSize, w: Wood, hung: Hung, lift?: num
   if (sp.architecture !== "palm") keep = shedBare(w, hung, keep, sp.architecture === "conifer" && !tufted(sp) ? IN_SHEET : IN_SPRAY);
   if (clothed(sp)) keep = clotheTop(size, w, hung, keep);
   fit(size, w, hung, keep, lifted, keepBelow);
-  if (sp.architecture !== "palm") keepToOutline(env, w, hung);
+  if (sp.architecture !== "palm") keepToOutline(env, w, hung, keep);
   // (And again where drawing the crown in to its outline took its clothing off its wood.)
   if (clothed(sp)) keep = clotheTop(size, w, hung, keep);
   if (singleStem && w.x.length > 0) {
@@ -2945,7 +2992,7 @@ function finish(sp: TreeSpecies, size: TreeSize, w: Wood, hung: Hung, lift?: num
     }
     follow(w, hung, x0, y0, z0);
   }
-  if (!w.radius) refineBoles(size, w, hung, sp.buttress ?? 0, singleStem);
+  if (!w.radius) refineBoles(size, w, hung, sp.buttress ?? 0, singleStem, footMode);
 
   // A clump keeps to its twig: its centre within its radius of the node it hangs on.
   for (const c of keep) {
@@ -2974,7 +3021,7 @@ function finish(sp: TreeSpecies, size: TreeSize, w: Wood, hung: Hung, lift?: num
     limb: new Int32Array(n),
     along: new Float32Array(n),
   };
-  skeleton.radius.set(w.radius ?? pipeRadii(size, w, sp.buttress ?? 0));
+  skeleton.radius.set(w.radius ?? pipeRadii(size, w, sp.buttress ?? 0, footMode));
   for (let i = 0; i < n; i++) {
     const p = w.parent[i];
     if (p < 0) {
@@ -3476,16 +3523,37 @@ function thin(sp: TreeSpecies, env: Envelope, h: Hung): number[] {
  * What the fit and the wood's sag pushed out of the crown's outline is drawn back in to it, square to the
  * trunk, its clumps with it (and any clump still out, after it): a twig the shears would have taken.
  */
-function keepToOutline(env: Envelope, w: Wood, h: Hung): void {
+function keepToOutline(env: Envelope, w: Wood, h: Hung, keep?: readonly number[]): void {
   const n = w.x.length;
   const dx = new Float64Array(n);
   const dz = new Float64Array(n);
+  const carries = new Uint8Array(n);
+  let rSum = 0;
+  let rN = 0;
+  if (keep && keep.length > 0) {
+    for (const c of keep) {
+      carries[h.node[c]] = 1;
+      rSum += h.r[c];
+      rN++;
+    }
+  } else {
+    for (let c = 0; c < h.r.length; c++) {
+      carries[h.node[c]] = 1;
+      rSum += h.r[c];
+      rN++;
+    }
+  }
+  const rMean = rN > 0 ? rSum / rN : 0.5;
   for (let i = 0; i < n; i++) {
     if (w.parent[i] < 0) continue;
     const wd = env.width(Math.min(env.hi, Math.max(env.lo, w.y[i])));
-    const d = Math.hypot(w.x[i], w.z[i]);
-    if (wd <= 0 || d <= wd) continue;
-    const k = wd / d;
+    const wdWood =
+      !carries[i] && w.kids[i].length > 0 && w.y[i] >= env.lo + 0.2 * rMean
+        ? Math.max(0.58 * wd, wd - 0.42 * rMean)
+        : wd;
+    const d0 = Math.hypot(w.x[i], w.z[i]);
+    if (wdWood <= 0 || d0 <= wdWood) continue;
+    const k = wdWood / d0;
     dx[i] = w.x[i] * (k - 1);
     dz[i] = w.z[i] * (k - 1);
     w.x[i] += dx[i];
@@ -3597,7 +3665,7 @@ function trunkBole(w: Wood, start: number): number[] {
   }
 }
 
-function boleNodes(w: Wood, start: number, singleStem: boolean): number[] {
+function boleNodes(w: Wood, start: number, singleStem: boolean, footMode = false): number[] {
   const out = [start];
   const s = w.stem[start];
   let at = start;
@@ -3605,7 +3673,8 @@ function boleNodes(w: Wood, start: number, singleStem: boolean): number[] {
     const kids = w.kids[at];
     const next = kids.find((c) => w.cont[c] && w.stem[c] === s);
     const branched = kids.some((c) => c !== next && w.stem[c] === s);
-    if (next === undefined || (branched && !(singleStem && s === 0 && w.y[at] < 2.2))) return out;
+    const keepLow = (singleStem && s === 0 && w.y[at] < 2.2) || (footMode && w.parent[start] < 0 && w.y[at] < 2.65);
+    if (next === undefined || (branched && !keepLow)) return out;
     at = next;
     out.push(at);
   }
@@ -3651,7 +3720,7 @@ export function flareHeight(size: TreeSize, buttress = 0): number {
  * above (Behre's and Kozak's taper curves are near this between the butt and the crown), swollen at its
  * foot where the roots flare out.
  */
-function boleShape(size: TreeSize, y: number, buttress = 0): number {
+export function boleShape(size: TreeSize, y: number, buttress = 0): number {
   const H = Math.max(0.1, size.height);
   const above = Math.max(0.02, (H - y) / H);
   return above ** BOLE_TAPER * (1 + FLARE * (1 + FLARE_BUTTRESS * buttress) * Math.exp(-Math.max(0, y) / flareHeight(size, buttress)));
@@ -3664,16 +3733,16 @@ function boleShape(size: TreeSize, y: number, buttress = 0): number {
  */
 const STUMP_CUTS = [0.015, 0.032, 0.052, 0.075, 0.105, 0.145, 0.195, 0.26, 0.34, 0.44, 0.56, 0.72, 0.90, 1.12, 1.3716, 1.7, 2.05];
 
-function refineBoles(size: TreeSize, w: Wood, h: Hung, buttress = 0, singleStem = false): void {
+function refineBoles(size: TreeSize, w: Wood, h: Hung, buttress = 0, singleStem = false, footMode = false): void {
   const n = w.x.length;
   const bh = breastHeight(size);
   const hf = flareHeight(size, buttress);
   /** For each node, the heights at which to cut the piece under it. */
   const cuts = new Map<number, number[]>();
   for (const start of stemStarts(w)) {
-    const bole = boleNodes(w, start, singleStem);
-    // (A stem's under breast height is a shrub's, of the pipe model: but not a root plate that stems leave, or a `singleStem` stump tree.)
-    if (!singleStem && w.y[bole[bole.length - 1]] <= bh && stemsOff(w, bole).length === 0) continue;
+    const bole = boleNodes(w, start, singleStem, footMode);
+    // (A stem's under breast height is a shrub's, of the pipe model: but not a root plate that stems leave, or a `singleStem` stump tree, or `footMode`.)
+    if (!singleStem && !footMode && w.y[bole[bole.length - 1]] <= bh && stemsOff(w, bole).length === 0) continue;
     // (A stem off a forked trunk from the piece under its start.)
     for (let k = w.parent[start] >= 0 ? 0 : 1; k < bole.length; k++) {
       const c = bole[k];
@@ -3682,7 +3751,9 @@ function refineBoles(size: TreeSize, w: Wood, h: Hung, buttress = 0, singleStem 
       const ys: number[] = [];
       // (Not the first piece of a stem leaving a forked trunk: it narrows from the trunk to itself along it,
       // and cut, it would narrow at the cut, a ledge.)
-      if (singleStem && w.stem[c] === 0) {
+      if (footMode && w.parent[start] < 0) {
+        for (const yCut of FOOT_CUTS) if (yCut > y0 + 0.004 && yCut < y1 - 0.004) ys.push(yCut);
+      } else if (singleStem && w.stem[c] === 0) {
         for (const yCut of STUMP_CUTS) if (yCut > y0 + 0.01 && yCut < y1 - 0.01) ys.push(yCut);
       } else if (k > 0 || w.parent[start] < 0) {
         for (const f of FLARE_CUTS) if (f * hf > y0 + 0.05 && f * hf < y1 - 0.05) ys.push(f * hf);
@@ -3691,7 +3762,8 @@ function refineBoles(size: TreeSize, w: Wood, h: Hung, buttress = 0, singleStem 
       const pieces = Math.ceil((y1 - from) / BOLE_PIECE - 1e-9);
       for (let m = 1; m < pieces; m++) ys.push(from + ((y1 - from) * m) / pieces);
       ys.sort((a, b) => a - b);
-      const dedup = ys.filter((y, idx) => idx === 0 || y - ys[idx - 1] > 0.008);
+      const minGap = footMode ? 0.004 : 0.008;
+      const dedup = ys.filter((y, idx) => idx === 0 || y - ys[idx - 1] > minGap);
       if (dedup.length > 0) cuts.set(c, dedup);
     }
   }
@@ -3738,7 +3810,7 @@ function refineBoles(size: TreeSize, w: Wood, h: Hung, buttress = 0, singleStem 
  * its own growth over years, not its crown's twigs. A stem whose crown starts low (a shrub's) is the pipe
  * model's, scaled so its radius at breast height is the trunk radius.
  */
-function pipeRadii(size: TreeSize, w: Wood, buttress = 0): Float64Array {
+function pipeRadii(size: TreeSize, w: Wood, buttress = 0, footMode = false): Float64Array {
   const n = w.x.length;
   const r = pipeUnits(w, unitOf(size));
   const bh = breastHeight(size);
@@ -3751,8 +3823,27 @@ function pipeRadii(size: TreeSize, w: Wood, buttress = 0): Float64Array {
     const top = bole[bole.length - 1];
     scale[w.stem[top]] = boleR[top] / r[top];
   };
+  const sharedRoots = new Set<number>();
+  if (footMode) {
+    const multi: { root: number; bole: number[]; top: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      if (w.parent[i] >= 0) continue;
+      const bole = trunkBole(w, i);
+      const top = bole[bole.length - 1];
+      if (stemsOff(w, bole).length === 0 && w.y[top] > bh) multi.push({ root: i, bole, top });
+    }
+    if (multi.length > 1) {
+      let total = 0;
+      for (const m of multi) total += r[m.top] * r[m.top];
+      for (const m of multi) {
+        sharedRoots.add(m.root);
+        const share = (r[m.top] * r[m.top]) / Math.max(1e-12, total);
+        taper(m.bole, size.trunkRadius * Math.sqrt(share), bh);
+      }
+    }
+  }
   for (let i = 0; i < n; i++) {
-    if (w.parent[i] >= 0) continue;
+    if (w.parent[i] >= 0 || sharedRoots.has(i)) continue;
     const bole = trunkBole(w, i);
     const top = bole[bole.length - 1];
     const stems = stemsOff(w, bole);

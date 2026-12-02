@@ -22,7 +22,7 @@ test("every set the recipe makes is in the manifest, in the recipe's order", () 
   manifest.bark.sets.forEach((b, i) => assert.equal(b.layer, i));
 });
 
-test("every picture is there, an AVIF, under 1 MB; all of them under 28 MB", () => {
+test("every picture is there, an AVIF, under 1 MB; all of them under 38 MB", () => {
   let total = 0;
   for (const f of files) {
     assert.ok(existsSync(at(f)), `${f} missing`);
@@ -32,8 +32,8 @@ test("every picture is there, an AVIF, under 1 MB; all of them under 28 MB", () 
     assert.ok(n > 5_000 && n < 1_000_000, `${f}: ${n} bytes`);
     total += n;
   }
-  // (25.4 MB with the fourteen new European and Pacific Northwest species: 41 bark sets and 56 leaf sets.)
-  assert.ok(total < 28e6, `${(total / 1e6).toFixed(1)} MB`);
+  // (33.8 MB with the 28 ImageGen 2 bark, leaf, sprig, and shoot sets: 56 bark sets and 73 leaf sets.)
+  assert.ok(total < 38e6, `${(total / 1e6).toFixed(1)} MB`);
 });
 
 test("bark tiles are a sensible size of bark (cm), leaves a sensible length (a palm frond's whole)", () => {

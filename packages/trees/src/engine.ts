@@ -19,7 +19,7 @@
 // frame to the next.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, acos, asin, atan, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, max, min, mix, mod, mrt, normalize, positionGeometry, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
 import { makeDabAtlas } from "./dabs.ts";
 
 /** The painted look's brush marks' texels (dabs.ts makes them as a texture). */
@@ -43,29 +43,37 @@ import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS
 import { clothed, growTree } from "./grow.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
 import { palmPieces } from "./palmGeometry.ts";
-import { PALM_CELL, type Pruning } from "./palm.ts";
+import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
-import { type Stand, standingOf } from "./stand.ts";
+import { OPEN_STAND, type Stand, standingOf, standsOf } from "./stand.ts";
 import { type GrownTree, type TreeSize } from "./tree.ts";
-import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, packTrees, planVariants } from "./variants.ts";
-import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, unpackRootSegments } from "./roots.ts";
+import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, packTrees, planVariants, sizeOf, standOver } from "./variants.ts";
+import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, evalStumpFlutedRadius, unpackRootSegments } from "./roots.ts";
+import {
+  type TreeFoot,
+  cloneFoot,
+  evalStemCenter,
+  evalStemRadiusAndGrad,
+  footOf,
+  footVec4Count,
+  packFootInto,
+  unpackFeet,
+} from "./foot.ts";
+import { BONE_RIG_VEC4_STRIDE, DEFAULT_MAX_TREE_BONES, bindPiecesToBoneRig, buildTreeBoneRig, packVariantBoneRig } from "./skeletonRig.ts";
 import { IMPOSTOR_COLLAR, IMPOSTOR_GUTTER, type ImpostorOptions, impostorBounds, impostorLayout } from "./impostor.ts";
 import { HIZ_BASE_H, HIZ_BASE_W, HIZ_MAX_UINT, type OcclusionMode, OCCLUSION_MODES, hizLayout } from "./hiz.ts";
 import { VIS_DEPTH_MAX, VIS_ID_BITS, VIS_ID_MAX, VIS_MICRO_MAX, VIS_PATCH_SIZE, VIS_TILE_SIZE } from "./visibility.ts";
 import {
   GUST_ADVECT_RATE,
   MAX_WIND_FORCES,
-  TREE_AMBIENT_SLOTS,
-  TREE_BONE_VEC4_STRIDE,
-  TREE_PROMOTED_SLOTS,
-  type VariantWindRig,
   type WindForce,
+  boneSwingBasisGpu,
   buildEvalLocalForcesGpu,
-  computeVariantWindRig,
+  composeRotVecGpu,
   evalGustEnvelopeGpu,
   evalWorldGustPhaseGpu,
   packWindForces,
-  rotateTreeArmDispGpu,
+  rotateVec3DispGpu,
 } from "./wind.ts";
 
 type Float = THREE.Node<"float">;
@@ -144,11 +152,11 @@ const PINE_BIG_FILL = 0.05;
 const PINE_MID_RISE = 1;
 const PINE_RIM = 1.5;
 /** How dark a pine's needles are at the foot of their clump, beside its top's (`cardPieces`' height in the clump). */
-const PINE_CLUMP_LOW = 0.62;
+const PINE_CLUMP_LOW = 0.46;
 /** How much of its leaf area a pine's crown shades with, for its needles' clumping into shoots and cushions. */
 const PINE_CLUMPING = 0.55;
 /** ... and how much lighter, and yellower, its top. */
-const PINE_CLUMP_TOP = 1.14;
+const PINE_CLUMP_TOP = 1.18;
 /** How much of that a cushion picture's big card takes, its own light and shade being in the picture. */
 const CUSHION_CLUMP_SHADE = 0.24;
 /** ... and a photographed one, whose picture's light carries it. */
@@ -347,6 +355,8 @@ export interface TreesOptions {
    * - `Float32Array` of length `N`: per-tree `B` (`NaN` keeps 0.2.0's foot on that tree).
    */
   stump?: number | Float32Array;
+  /** Optional per-tree plain-number feet (`TreeFoot` array or `packFeet` buffer). Drawn as stored rather than regenerated. */
+  feet?: readonly (TreeFoot | null | undefined)[] | Float32Array;
   /** Resolution options for GPU-baked hemi-octahedral distant impostors (`grid`, `cell`). */
   impostors?: ImpostorOptions;
 }
@@ -362,6 +372,8 @@ export interface Trees {
   readonly plan: Plan;
   /** The trees as grown, by variant. */
   readonly grown: readonly GrownTree[];
+  /** Resolved per-tree plain-number feet below 1.4 m (`N` entries, matching GPU rendering). */
+  readonly feet: readonly TreeFoot[];
   /** Each tier's pieces for one tree of each variant, all told: dabs, pieces of wood, and the triangles of conifers' sheets. */
   readonly pieces: { dabs: number; wood: number; sheets: number; fronds: number }[];
   /** Once a frame, before rendering. */
@@ -404,6 +416,8 @@ export interface Trees {
   setRoots(roots: readonly TreeRoot[] | Float32Array | null): void;
   /** Inject up to `MAX_WIND_FORCES` external wind impulses / wakes / vortices. */
   setForces(forces: readonly WindForce[]): void;
+  /** Current accumulated world gust-advection phase (radians). */
+  readonly windPhase: number;
   dispose(): void;
 }
 
@@ -490,9 +504,26 @@ export function createTrees(options: TreesOptions): Trees {
 
   const stumpB = new Float32Array(N);
   const hasStump = new Uint8Array(N);
+  const explicitFootFlag = new Uint8Array(N);
   const baseOwnRoots = new Uint8Array(N).fill(1);
   const globalOwnRoots = options.ownRoots !== false;
   const speciesOfTree = (i: number) => Math.min(species.length - 1, Math.max(0, Math.round(packed[i * TREE_STRIDE + 3])));
+  const optFeet = options.feet instanceof Float32Array ? unpackFeet(options.feet, N) : options.feet;
+  const varOpts = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants, leans: options.leans, tints: options.tints };
+  const allSizes = N > 0 ? Array.from({ length: N }, (_, i) => sizeOf(packed, i, species[speciesOfTree(i)])) : [];
+  let workedStands: readonly Stand[] | null = null;
+  if (varOpts.stands !== false && N > 0) {
+    const xs = new Float64Array(N);
+    const zs = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      xs[i] = packed[i * TREE_STRIDE];
+      zs[i] = packed[i * TREE_STRIDE + 2];
+    }
+    workedStands = standsOf(xs, zs, allSizes);
+  }
+  const effectiveFeet: TreeFoot[] = new Array(N);
+  const stemCounts = new Uint16Array(N);
+
   for (let i = 0; i < N; i++) {
     const sp = species[speciesOfTree(i)];
     let b = NaN;
@@ -513,6 +544,46 @@ export function createTrees(options: TreesOptions): Trees {
     if (options.ownRoots && typeof options.ownRoots !== "boolean" && i < options.ownRoots.length) ownR = Boolean(options.ownRoots[i]);
     if (!(options.trees instanceof Float32Array) && options.trees[i]?.ownRoots !== undefined) ownR = Boolean(options.trees[i].ownRoots);
     baseOwnRoots[i] = ownR ? 1 : 0;
+
+    const explicit = (!(options.trees instanceof Float32Array) ? options.trees[i]?.foot : undefined) ?? optFeet?.[i] ?? null;
+    if (explicit) {
+      const cloned = cloneFoot(explicit);
+      effectiveFeet[i] = cloned;
+      explicitFootFlag[i] = 1;
+      if (cloned.raileB !== undefined && Number.isFinite(cloned.raileB)) {
+        hasStump[i] = 1;
+        stumpB[i] = cloned.raileB;
+      } else {
+        hasStump[i] = 0;
+        stumpB[i] = 0;
+      }
+    } else {
+      const o = i * TREE_STRIDE;
+      const mergedStand = standOver(workedStands ? workedStands[i] : { ...OPEN_STAND }, stands?.[i]);
+      const inst: Partial<TreeInstance> = {
+        x: packed[o],
+        y: packed[o + 1],
+        z: packed[o + 2],
+        species: speciesOfTree(i),
+        ...(Number.isFinite(packed[o + 4]) ? { height: packed[o + 4] } : {}),
+        ...(Number.isFinite(packed[o + 5]) ? { crownRadius: packed[o + 5] } : {}),
+        ...(Number.isFinite(packed[o + 6]) ? { crownBase: packed[o + 6] } : {}),
+        ...(Number.isFinite(packed[o + 7]) ? { trunkRadius: packed[o + 7] } : {}),
+        ...(Number.isFinite(packed[o + 8]) ? { yaw: packed[o + 8] } : {}),
+        ...(Number.isFinite(packed[o + 9]) ? { seed: packed[o + 9] } : {}),
+        stand: mergedStand,
+        ...(hasStump[i] ? { stump: stumpB[i] } : {}),
+      };
+      const hostLean: readonly [number, number] | undefined =
+        varOpts.leans && i * 2 + 1 < varOpts.leans.length ? [varOpts.leans[i * 2], varOpts.leans[i * 2 + 1]] : undefined;
+      effectiveFeet[i] = footOf(sp, inst, {
+        stands: varOpts.stands,
+        mirror: varOpts.mirror,
+        lean: varOpts.lean,
+        hostLean,
+      });
+    }
+    stemCounts[i] = Math.max(1, effectiveFeet[i].stems.length);
   }
 
   let unpackedRoots = unpackRootSegments(options.roots, N);
@@ -520,21 +591,32 @@ export function createTrees(options: TreesOptions): Trees {
   const plan = planVariants(
     packed,
     species,
-    { ...DEFAULT_VARIANT_OPTIONS, ...options.variants, leans: options.leans, tints: options.tints },
+    varOpts,
     stands,
     prunings,
     hasStump,
+    stemCounts,
+    workedStands ?? undefined,
   );
-  const grow = options.grow ?? growTree;
   // (A palm kept otherwise than its species is grown as its species with that word.)
   const grown = plan.variants.map((v) =>
-    (grow as typeof growTree)(
-      v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
-      v.size,
-      v.seed,
-      v.standing === "open" ? undefined : v.stand,
-      v.singleStem ? { singleStem: true } : undefined,
-    ),
+    options.grow
+      ? options.grow(
+          v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
+          v.size,
+          v.seed,
+          v.standing === "open" ? undefined : v.stand,
+        )
+      : growTree(
+          v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
+          v.size,
+          v.seed,
+          v.standing === "open" ? undefined : v.stand,
+          {
+            ...(v.singleStem ? { singleStem: true } : {}),
+            ...(v.stemCount !== undefined && !v.singleStem ? { footStems: v.stemCount } : {}),
+          },
+        ),
   );
   const V = plan.variants.length;
   const world = options.world ?? {};
@@ -589,11 +671,17 @@ export function createTrees(options: TreesOptions): Trees {
 
   // ---- What the shaders read: the trees, the variants, the species. ----
 
-  // Six rows a tree: where (x, y, z) and which way (yaw); its size; its tint and a number of its own; its
-  // lean (x, z), whether mirrored, and its variant; its stand (stand.ts): how enclosed, which way open by how
-  // much (on the ground), and its walls' top and how far off they stand (decimetres, packed in one number:
-  // top * 1024 + off); and its root/stump controls [stumpB, ownRootsFlag, hasStumpFlag, 0].
-  const treeData = new Float32Array(Math.max(1, N) * TREE_ROWS * 4);
+  // Six rows a tree, followed at the tail by packed `TreeFoot` vec4 records (`T.r5.z` mode, `T.r5.w` vec4Offset).
+  const baseTreeVec4s = Math.max(1, N) * TREE_ROWS;
+  let totalFootVec4s = 0;
+  const treeFootOffsets = new Uint32Array(N);
+  for (let i = 0; i < N; i++) {
+    if (!hasStump[i] && effectiveFeet[i].raileB === undefined) {
+      treeFootOffsets[i] = baseTreeVec4s + totalFootVec4s;
+      totalFootVec4s += footVec4Count(effectiveFeet[i]);
+    }
+  }
+  const treeData = new Float32Array((baseTreeVec4s + totalFootVec4s) * 4);
   plan.placements.forEach((p, i) => {
     const st = p.stand;
     const most = st.enclosure + st.lopsided;
@@ -602,6 +690,8 @@ export function createTrees(options: TreesOptions): Trees {
     const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
     const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
     const ownRootsFlag = baseOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
+    const footOff = treeFootOffsets[i];
+    const mode = hasStump[i] ? 1 : explicitFootFlag[i] ? 2 : 0;
     treeData.set(
       [
         p.x,
@@ -626,11 +716,12 @@ export function createTrees(options: TreesOptions): Trees {
         top * 1024 + off,
         hasStump[i] ? stumpB[i] : 0,
         ownRootsFlag,
-        hasStump[i],
-        0,
+        mode,
+        footOff,
       ],
       i * TREE_ROWS * 4,
     );
+    if (footOff > 0) packFootInto(effectiveFeet[i], treeData, footOff);
   });
   // Three rows a variant: its size as grown; where its lists start, how long each is, its species, and how many
   // lobes its crown has (a lobed look's); its impostor bounding sphere (centre xyz, radius w).
@@ -639,22 +730,36 @@ export function createTrees(options: TreesOptions): Trees {
   counts.reduce((sum, n, v) => ((starts[v] = sum), sum + n), 0);
   const impLayout = impostorLayout(V, options.impostors);
   const impBounds = grown.map((g) => impostorBounds(g));
-  const variantData = new Float32Array(Math.max(1, V) * 12);
+  const V1 = Math.max(1, V);
+  const isPalm = grown.map((g) => !!g.palm);
+  const boneRigs = grown.map((g) => buildTreeBoneRig(g, { maxBones: DEFAULT_MAX_TREE_BONES }));
+  const packedRigs = boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i]));
+  const totalRigVec4s = packedRigs.reduce((acc, p) => acc + p.length / 4, 0);
+  const variantData = new Float32Array((V1 * 4 + totalRigVec4s) * 4);
+  let rigVec4Cursor = V1 * 4;
   plan.variants.forEach((v, i) => {
     const g = grown[i].size;
     let grownTrunkR = g.trunkRadius;
     const palmStem = grown[i].palm?.stem;
-    if (v.singleStem && palmStem && palmStem.y.length > 0) {
-      const hRef = Math.min(RAILE_BH, palmStem.y[palmStem.y.length - 1]);
-      let k = 0;
-      while (k + 1 < palmStem.y.length && palmStem.y[k + 1] < hRef) k++;
-      const y0 = palmStem.y[k];
-      const y1 = palmStem.y[Math.min(k + 1, palmStem.y.length - 1)];
-      const f = y1 > y0 + 1e-5 ? Math.min(1, Math.max(0, (hRef - y0) / (y1 - y0))) : 0;
-      grownTrunkR = palmStem.radius[k] + (palmStem.radius[Math.min(k + 1, palmStem.y.length - 1)] - palmStem.radius[k]) * f;
+    if (palmStem && palmStem.y.length > 0) {
+      if (v.singleStem) {
+        const hRef = Math.min(RAILE_BH, palmStem.y[palmStem.y.length - 1]);
+        let k = 0;
+        while (k + 1 < palmStem.y.length && palmStem.y[k + 1] < hRef) k++;
+        const y0 = palmStem.y[k];
+        const y1 = palmStem.y[Math.min(k + 1, palmStem.y.length - 1)];
+        const f = y1 > y0 + 1e-5 ? Math.min(1, Math.max(0, (hRef - y0) / (y1 - y0))) : 0;
+        grownTrunkR = palmStem.radius[k] + (palmStem.radius[Math.min(k + 1, palmStem.y.length - 1)] - palmStem.radius[k]) * f;
+      } else {
+        grownTrunkR = palmGirth(species[v.species], g.trunkRadius);
+      }
     }
     const b = impBounds[i];
     variantData.set([g.height, g.crownBase, g.crownRadius, grownTrunkR, starts[i] * LISTS, counts[i], v.species, lobes[i]?.length ?? 0, b.cx, b.cy, b.cz, b.radius], i * 12);
+    const rigCount = boneRigs[i].count;
+    variantData.set([rigVec4Cursor, rigCount, 0, 0], (V1 * 3 + i) * 4);
+    variantData.set(packedRigs[i], rigVec4Cursor * 4);
+    rigVec4Cursor += rigCount * BONE_RIG_VEC4_STRIDE;
   });
   // Four rows a species: its leaves' colour (linear) and how much it varies; its bark's, and how pale it
   // goes up the trunk; the colour of light through its leaves, and its stiffness; how fast its crown
@@ -746,12 +851,16 @@ export function createTrees(options: TreesOptions): Trees {
   // row1=[near,far,impEff,gone], row2=[windSlotOrBinF,shelterC,isPromoted,0]), followed by
   // TREE_PROMOTED_SLOTS promotedMeta rows and (V1 * TREE_AMBIENT_SLOTS + TREE_PROMOTED_SLOTS) * 3 bone state rows.
   const N1 = Math.max(1, N);
-  const V1 = Math.max(1, V);
   const TREE_FRAME_ROWS = 3;
+  const TREE_BONE_PHASE_BINS = 4;
+  const TREE_BONE_QUAD_DIRS = 4;
+  const TREE_BONE_AMBIENT = TREE_BONE_QUAD_DIRS * TREE_BONE_PHASE_BINS;
+  const TREE_BONE_PROMOTED = 64;
+  const TREE_BONE_SLOT_STRIDE = 1 + DEFAULT_MAX_TREE_BONES * 3;
   const TREE_PROMOTED_OFFSET = N1 * TREE_FRAME_ROWS;
-  const TREE_BONE_OFFSET = TREE_PROMOTED_OFFSET + TREE_PROMOTED_SLOTS;
-  const TREE_BONE_TOTAL = V1 * TREE_AMBIENT_SLOTS + TREE_PROMOTED_SLOTS;
-  const TREE_FRAME_TOTAL = TREE_BONE_OFFSET + TREE_BONE_TOTAL * TREE_BONE_VEC4_STRIDE;
+  const TREE_BONE_OFFSET = TREE_PROMOTED_OFFSET + TREE_BONE_PROMOTED;
+  const TREE_BONE_TOTAL = V1 * TREE_BONE_AMBIENT + TREE_BONE_PROMOTED;
+  const TREE_FRAME_TOTAL = TREE_BONE_OFFSET + TREE_BONE_TOTAL * TREE_BONE_SLOT_STRIDE;
   const treeFrameAttr = new THREE.StorageBufferAttribute(new Float32Array(TREE_FRAME_TOTAL * 4), 4);
   const treeFrameW = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL);
   const treeFrameR = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL).toReadOnly();
@@ -793,7 +902,7 @@ export function createTrees(options: TreesOptions): Trees {
           // at its rim and close to.)
           l.cushion
           ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
-          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness), most: 38, big: 2, bigSize: 1.06, hang: 0, rise: 0.82, clothe: 4 }
+          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness), most: 42, big: species[v.species].openness >= 0.45 ? 1 : 2, bigSize: 0.78, hang: 0, rise: 0.82, clothe: 5 }
         : l.spray === "sprays"
         ? // (Needles and scales in whole sprays leave more air between them: three big cards under them.)
           // (One with pictures of its pads (a Monterey cypress's shelves): those on its big cards, as a pine's
@@ -803,12 +912,11 @@ export function createTrees(options: TreesOptions): Trees {
             // hanging from its underside: the wood leading into a shelf clothed near it, not bare sticks up to a disc.)
             // (And its limbs clothed in short sprays below each shelf, `clothe`.)
             { half, fill: 0.5 * (l.padThick ? 1 : CUSHION_SPRAYS), most: 24, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: l.padThick ? PAD_SPRAY_HANG : 0, clothe: l.padThick ? PAD_CLOTHE : 0 }
-          : { half, fill: 0.5, most: 36, big: 2, bigSize: 1.06, hang: l.hang ?? 0 }
+          : { half, fill: 0.58, most: 40, big: 1, bigSize: 0.82, hang: l.hang ?? 0, clothe: 2 }
         : // (A weeping tree's sprays hang less over its crown's top, over the arches of its limbs.)
-          { half, fill: 0.5, most: 36, big: 2, bigSize: 1.04, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(species[v.species]) };
+          { half, fill: 0.62, most: 42, big: species[v.species].openness >= 0.35 ? 1 : 2, bigSize: 0.76, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(species[v.species]), clothe: 3 };
   });
   // (A palm's leaves are its fronds, drawn as they are: `frondSets`. Its clumps are only for its light.)
-  const isPalm = grown.map((g) => !!g.palm);
   const noDabs = sheeted.map((k, v) => k || isPalm[v]);
   // (A pine's mid cards stand up, its big card's cushion of tufts flat beneath and domed above.)
   const midRises = plan.variants.map((v) => (looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
@@ -816,8 +924,8 @@ export function createTrees(options: TreesOptions): Trees {
   const cushioned = plan.variants.map((v) => scanned && !!looks[v.species].cushion);
   // (One with pictures of its canopy has bigger mid cards, each a strip of several cushions as wide as they are.)
   // (An open pine's mid cards smaller, as its near ones are: its clumps with air between.)
-  const midSizes = plan.variants.map((v) => (scanned && looks[v.species].cushionFar ? CANOPY_SIZE : scanned && looks[v.species].cushion ? Math.max((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * (cushionSizeOf(v.species) / cushionSizeByClosed(v.species)), looks[v.species].padThick ? cushionSizeOf(v.species) * PAD_MID : 0) : 1.45));
-  const dabSets: Pieces[] = TIER_SHAPES.map((s, t) => (real && t === 0 ? cardPieces(grown, 12, 0.8, noDabs, fixedCards, undefined, cushioned) : real && t === 1 ? cardPieces(grown, 2, 1.45, noDabs, undefined, midRises, cushioned, midSizes) : lobed ? withLobes(dabPieces(grown, s, "leaves", t <= 1 ? noDabs : isPalm), lobes) : dabPieces(grown, s, "leaves", isPalm)));
+  const midSizes = plan.variants.map((v) => (scanned && looks[v.species].cushionFar ? CANOPY_SIZE : scanned && looks[v.species].cushion ? Math.max((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * (cushionSizeOf(v.species) / cushionSizeByClosed(v.species)), looks[v.species].padThick ? cushionSizeOf(v.species) * PAD_MID : 0) : 1.06));
+  const dabSets: Pieces[] = TIER_SHAPES.map((s, t) => (real && t === 0 ? cardPieces(grown, 12, 0.8, noDabs, fixedCards, undefined, cushioned, undefined, true) : real && t === 1 ? cardPieces(grown, 4, 1.06, noDabs, undefined, midRises, cushioned, midSizes) : lobed ? withLobes(dabPieces(grown, s, "leaves", t <= 1 ? noDabs : isPalm), lobes) : dabPieces(grown, s, "leaves", isPalm)));
   const frondSets: Pieces[] = TIER_SHAPES.map((_, t) => palmPieces(grown, t));
   // (Mid trees too, in longer, coarser sheets: drawn as dabs, a conifer passing from near to mid changed
   // from boughs to blots, pixel by pixel, a speckle over the whole hand-over.)
@@ -826,7 +934,17 @@ export function createTrees(options: TreesOptions): Trees {
     return lobed ? withLobes(p, lobes) : p;
   });
   const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
-  const woodSets: Pieces[] = TIER_SHAPES.map((s) => woodPieces(grown, s, globalOwnRoots));
+  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) => woodPieces(grown, s, globalOwnRoots, t === 0));
+  const withBoneAttr = (sets: Pieces[], kind: "wood" | "foliage" | "sheet" | "stroke" | "palm") => {
+    for (const s of sets) {
+      if (s.index.length > 0) s.attributes.aBone = { array: bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes), size: 2 };
+    }
+  };
+  withBoneAttr(dabSets, "foliage");
+  withBoneAttr(sheetSets, "sheet");
+  withBoneAttr(strokeSets, "stroke");
+  withBoneAttr(frondSets, "palm");
+  withBoneAttr(woodSets, "wood");
   const makeArgs = (sets: Pieces[], lists = TIERS) => {
     const a = new Uint32Array(Math.max(1, lists * V) * 5);
     sets.forEach((set, t) =>
@@ -867,37 +985,6 @@ export function createTrees(options: TreesOptions): Trees {
   const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
   const uForceRows = forceRows.map((v) => uniform(v));
   const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
-  const fallbackRig: VariantWindRig = {
-    omegaTrunk: 4.5,
-    zetaTrunk: 0.22,
-    dragTrunk: 0.03,
-    maxTrunkRad: 0.18,
-    omegaLimb: 8.5,
-    zetaLimb: 0.17,
-    dragLimb: 0.05,
-    maxLimbRad: 0.34,
-    flutterBaseHz: 2.5,
-    flutterSlopeHz: 0.35,
-    flutterAmp: 0.025,
-    palm: 0,
-    stiffness: 0.5,
-    meanLimbLen: 1.5,
-  };
-  const varWindA: THREE.Vector4[] = Array.from({ length: V1 }, () => new THREE.Vector4());
-  const varWindB: THREE.Vector4[] = Array.from({ length: V1 }, () => new THREE.Vector4());
-  const varWindC: THREE.Vector4[] = Array.from({ length: V1 }, () => new THREE.Vector4());
-  const packVarWind = () => {
-    for (let i = 0; i < V1; i++) {
-      const rig = i < V ? computeVariantWindRig(grown[i], species[plan.variants[i].species]) : fallbackRig;
-      varWindA[i].set(rig.omegaTrunk, rig.zetaTrunk, rig.dragTrunk, rig.maxTrunkRad);
-      varWindB[i].set(rig.omegaLimb, rig.zetaLimb, rig.dragLimb, rig.maxLimbRad);
-      varWindC[i].set(rig.flutterBaseHz, rig.flutterSlopeHz, rig.flutterAmp, rig.palm);
-    }
-  };
-  packVarWind();
-  const uVarWindA = uniformArray(varWindA, "vec4");
-  const uVarWindB = uniformArray(varWindB, "vec4");
-  const uVarWindC = uniformArray(varWindC, "vec4");
   const uCam = uniform(new THREE.Vector3());
   const uCamRight = uniform(new THREE.Vector3(1, 0, 0));
   const uCamUp = uniform(new THREE.Vector3(0, 1, 0));
@@ -1164,7 +1251,7 @@ export function createTrees(options: TreesOptions): Trees {
             select(uDetailMode.x.greaterThan(1.5).and(uDetailMode.x.lessThan(2.5)), imp, far),
           );
 
-          // Hoist per-tree wind gust, shelter, and UE 5.9 pipe-model ambient/promoted bone assignment.
+          // Hoist per-tree wind gust, shelter, and hierarchical 256-bone ambient/promoted slot assignment.
           const h = r1.x;
           const stiff = speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w;
           const palm = min(speciesR.element(sp.mul(SPECIES_ROWS).add(7)).w, float(1));
@@ -1174,24 +1261,24 @@ export function createTrees(options: TreesOptions): Trees {
           const seed01 = fract(treesR.element(id.mul(TREE_ROWS).add(2)).w);
           const shelterC = world.windShelter ? clamp(world.windShelter(vec2(r0.x, r0.z)), float(0), float(1)) : float(1);
           const gustCoordC = evalWorldGustPhaseGpu(r0.x, r0.z, wDir, uWindStep.y.sub(lag.mul(0.32)));
-          const binFC = fract(gustCoordC.div(Math.PI * 2)).mul(TREE_AMBIENT_SLOTS);
-          const binIdx0 = uint(floor(binFC)).mod(uint(TREE_AMBIENT_SLOTS));
-          const ambSlotBase = v.mul(uint(TREE_AMBIENT_SLOTS)).add(binIdx0);
-          const ambBone0 = treeFrameW.element(uint(TREE_BONE_OFFSET).add(ambSlotBase.mul(uint(TREE_BONE_VEC4_STRIDE))));
+          const ambSpatialCoord = evalWorldGustPhaseGpu(r0.x, r0.z, wDir, lag.mul(0.32));
+          const binFC = fract(ambSpatialCoord.div(Math.PI * 2)).mul(TREE_BONE_PHASE_BINS);
 
           const ownerU = id.add(uint(1));
-          const pHash = ownerU.mul(uint(2654435761)).div(uint(65536)).mod(uint(TREE_PROMOTED_SLOTS));
-          const gSlot = uint(V1 * TREE_AMBIENT_SLOTS).add(pHash);
-          const gOff = uint(TREE_BONE_OFFSET).add(gSlot.mul(uint(TREE_BONE_VEC4_STRIDE)));
-          const prevBone0 = treeFrameW.element(gOff);
-          const prevBone1 = treeFrameW.element(gOff.add(uint(1)));
-          const prevBone2 = treeFrameW.element(gOff.add(uint(2)));
-          const wasOwner = abs(prevBone2.w.sub(float(ownerU))).lessThan(0.5);
-          const deltaB = length(vec2(prevBone0.x.sub(ambBone0.x), prevBone0.y.sub(ambBone0.y))).add(length(vec2(prevBone1.x, prevBone1.y)));
-          const velMag = length(vec2(prevBone0.z, prevBone0.w)).add(length(vec2(prevBone1.z, prevBone1.w)));
-          const stillRebounding = deltaB.add(velMag.mul(0.08)).greaterThan(0.012);
+          const pHash =
+            N <= TREE_BONE_PROMOTED
+              ? id
+              : ownerU.mul(uint(2654435761)).div(uint(65536)).mod(uint(TREE_BONE_PROMOTED));
+          const gSlot = uint(V1 * TREE_BONE_AMBIENT).add(pHash);
+          const gHdrOff = uint(TREE_BONE_OFFSET).add(gSlot.mul(uint(TREE_BONE_SLOT_STRIDE)));
+          const prevHdr = treeFrameW.element(gHdrOff);
+          const wasOwner = abs(prevHdr.w.sub(float(ownerU))).lessThan(0.5);
+          const stillRebounding = prevHdr.z.greaterThan(0.015);
           const fCull = evalLocalForcesGpu(r0.x, r0.z);
-          const wantPromote = fCull.z.greaterThan(0.001).or(wasOwner.and(stillRebounding));
+          const wantPromote =
+            N <= TREE_BONE_PROMOTED
+              ? float(1).greaterThan(0)
+              : dist.lessThan(42.0).or(fCull.z.greaterThan(0.001)).or(wasOwner.and(stillRebounding));
 
           If(wantPromote, () => {
             treeFrameW.element(uint(TREE_PROMOTED_OFFSET).add(pHash)).assign(vec4(r0.x, r0.z, float(v).add(seed01.mul(0.5)), float(ownerU)));
@@ -1238,119 +1325,270 @@ export function createTrees(options: TreesOptions): Trees {
   // The counts go into the draws' arguments, and are cleared for the next frame.
   const treePromotedReset = Fn(() => {
     const pSlot = instanceIndex;
-    If(pSlot.lessThan(uint(TREE_PROMOTED_SLOTS)), () => {
+    If(pSlot.lessThan(uint(TREE_BONE_PROMOTED)), () => {
       treeFrameW.element(uint(TREE_PROMOTED_OFFSET).add(pSlot)).assign(vec4(0, 0, 0, 0));
     });
-  })().compute(TREE_PROMOTED_SLOTS);
+  })().compute(TREE_BONE_PROMOTED);
 
   const treeWindStep = Fn(() => {
     const slot = instanceIndex;
     If(slot.lessThan(uint(TREE_BONE_TOTAL)), () => {
-      const ambTotal = uint(V1 * TREE_AMBIENT_SLOTS);
+      const ambTotal = uint(V1 * TREE_BONE_AMBIENT);
       const isProm = slot.greaterThanEqual(ambTotal);
       const pSlot = select(isProm, slot.sub(ambTotal), uint(0));
       const pMeta = treeFrameW.element(uint(TREE_PROMOTED_OFFSET).add(pSlot));
-      const vAmb = slot.div(uint(TREE_AMBIENT_SLOTS));
-      const binIdx = slot.mod(uint(TREE_AMBIENT_SLOTS));
-      const vProm = uint(clamp(floor(pMeta.z), float(0), float(Math.max(0, V1 - 1))));
-      const vIdx = select(isProm, vProm, vAmb);
-
-      const dynA = uVarWindA.element(vIdx) as unknown as Vec4;
-      const dynB = uVarWindB.element(vIdx) as unknown as Vec4;
-      const dynC = uVarWindC.element(vIdx) as unknown as Vec4;
-      const bOff = uint(TREE_BONE_OFFSET).add(slot.mul(uint(TREE_BONE_VEC4_STRIDE)));
-      const prev0 = treeFrameW.element(bOff);
-      const prev1 = treeFrameW.element(bOff.add(uint(1)));
-      const prev2 = treeFrameW.element(bOff.add(uint(2)));
-
-      const wDir = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
-      const windSpd = max(uWind.z, float(0));
-      const pressure = min(float(0.008).add(windSpd.mul(0.032)).add(windSpd.mul(windSpd).div(115)).mul(4.5), float(1.4));
-
-      const binTheta = float(binIdx).div(TREE_AMBIENT_SLOTS).mul(Math.PI * 2).sub(uWindStep.y);
-      const promTheta = evalWorldGustPhaseGpu(pMeta.x, pMeta.y, wDir, uWindStep.y);
-      const seed01 = select(isProm, fract(pMeta.z).mul(2.0), float(0));
-      const theta = select(isProm, promTheta, binTheta);
-      const gust = evalGustEnvelopeGpu(theta, seed01);
-      const gustDrive = float(0.55).add(gust.mul(0.48));
-      const limbDrive = float(0.45).add(gust.mul(0.65));
-
-      const shelterProm = world.windShelter ? clamp(world.windShelter(vec2(pMeta.x, pMeta.y)), float(0), float(1)) : float(1);
-      const shelterVal = select(isProm, shelterProm, float(1));
-      const fVec = evalLocalForcesGpu(pMeta.x, pMeta.y);
-
-      const ambTX = wDir.x.mul(pressure).mul(gustDrive).mul(dynA.z).mul(5.0).mul(shelterVal);
-      const ambTZ = wDir.y.mul(pressure).mul(gustDrive).mul(dynA.z).mul(5.0).mul(shelterVal);
-      const rawTX = ambTX.add(select(isProm, fVec.x.mul(dynA.z).mul(1.4), float(0)));
-      const rawTZ = ambTZ.add(select(isProm, fVec.y.mul(dynA.z).mul(1.4), float(0)));
-      const tLen = length(vec2(rawTX, rawTZ));
-      const tScale = select(tLen.greaterThan(dynA.w), dynA.w.div(max(tLen, float(1e-5))), float(1));
-      const tx = rawTX.mul(tScale);
-      const tz = rawTZ.mul(tScale);
-
-      const ambLX = wDir.x.mul(pressure).mul(limbDrive).mul(dynB.z).mul(4.2).mul(shelterVal);
-      const ambLZ = wDir.y.mul(pressure).mul(limbDrive).mul(dynB.z).mul(4.2).mul(shelterVal);
-      const rawLX = ambLX.add(select(isProm, fVec.x.mul(dynB.z).mul(1.8), float(0)));
-      const rawLZ = ambLZ.add(select(isProm, fVec.y.mul(dynB.z).mul(1.8), float(0)));
-      const lLen = length(vec2(rawLX, rawLZ));
-      const lScale = select(lLen.greaterThan(dynB.w), dynB.w.div(max(lLen, float(1e-5))), float(1));
-      const lx = rawLX.mul(lScale);
-      const lz = rawLZ.mul(lScale);
-
       const activeProm = pMeta.w.greaterThan(0.5);
+
       If(isProm.not().or(activeProm), () => {
-        const ownerVal = select(isProm, pMeta.w, float(0));
-        const newOwner = isProm.and(abs(prev2.w.sub(pMeta.w)).greaterThan(0.5));
-        const ambTLen = length(vec2(ambTX, ambTZ));
-        const ambTSc = select(ambTLen.greaterThan(dynA.w), dynA.w.div(max(ambTLen, float(1e-5))), float(1));
-        const ambLLen = length(vec2(ambLX, ambLZ));
-        const ambLSc = select(ambLLen.greaterThan(dynB.w), dynB.w.div(max(ambLLen, float(1e-5))), float(1));
+        const safeOwner = uint(clamp(floor(pMeta.w.sub(1.0)), float(0), float(Math.max(0, N - 1))));
+        const ownerR0 = treesR.element(safeOwner.mul(uint(TREE_ROWS)));
+        const ownerR3 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(3)));
+        const ownerR5 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(5)));
 
-        const tbx = select(newOwner, ambTX.mul(ambTSc), prev0.x).toVar();
-        const tbz = select(newOwner, ambTZ.mul(ambTSc), prev0.y).toVar();
-        const tvx = select(newOwner, float(0), prev0.z).toVar();
-        const tvz = select(newOwner, float(0), prev0.w).toVar();
-        const lbx = select(newOwner, ambLX.mul(ambLSc), prev1.x).toVar();
-        const lbz = select(newOwner, ambLZ.mul(ambLSc), prev1.y).toVar();
-        const lvx = select(newOwner, float(0), prev1.z).toVar();
-        const lvz = select(newOwner, float(0), prev1.w).toVar();
-        const fPhase = select(newOwner, seed01.mul(6.283185), prev2.y).toVar();
+        const vAmb = slot.div(uint(TREE_BONE_AMBIENT));
+        const vProm = uint(clamp(floor(ownerR3.w), float(0), float(Math.max(0, V1 - 1))));
+        const vIdx = select(isProm, vProm, vAmb);
+        const dirRow = variantsR.element(uint(V1 * 3).add(vIdx));
+        const rigOff = uint(dirRow.x);
+        const boneCount = uint(clamp(floor(dirRow.y), float(0), float(DEFAULT_MAX_TREE_BONES)));
 
-        const dt = min(max(uWindStep.x, float(0)), float(0.05));
-        If(dt.lessThanEqual(1e-5), () => {
-          treeFrameW.element(bOff).assign(vec4(tx, tz, 0, 0));
-          treeFrameW.element(bOff.add(uint(1))).assign(vec4(lx, lz, 0, 0));
-          treeFrameW.element(bOff.add(uint(2))).assign(vec4(0, fPhase, gustDrive, ownerVal));
-        }).Else(() => {
-          const hStep = dt.mul(0.5);
-          const wT2 = dynA.x.mul(dynA.x);
-          const dT = dynA.y.mul(dynA.x).mul(2.0);
-          const wL2 = dynB.x.mul(dynB.x);
-          const dL = dynB.y.mul(dynB.x).mul(2.0);
-          for (let s = 0; s < 2; s++) {
-            const tax = wT2.mul(tx.sub(tbx)).sub(dT.mul(tvx));
-            const taz = wT2.mul(tz.sub(tbz)).sub(dT.mul(tvz));
-            tvx.addAssign(tax.mul(hStep));
-            tvz.addAssign(taz.mul(hStep));
-            tbx.addAssign(tvx.mul(hStep));
-            tbz.addAssign(tvz.mul(hStep));
+        If(boneCount.greaterThan(uint(0)), () => {
+          const sp = uint(variantsR.element(vIdx.mul(3).add(1)).z);
+          const stiff = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w, float(0), float(1));
+          const retention = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z, float(0), float(1));
+          const flexMul = float(1).sub(stiff.mul(0.62));
+          const freqMul = float(1).add(stiff.mul(0.55));
 
-            const lax = wL2.mul(lx.sub(lbx)).sub(dL.mul(lvx)).sub(tax.mul(0.18));
-            const laz = wL2.mul(lz.sub(lbz)).sub(dL.mul(lvz)).sub(taz.mul(0.18));
-            lvx.addAssign(lax.mul(hStep));
-            lvz.addAssign(laz.mul(hStep));
-            lbx.addAssign(lvx.mul(hStep));
-            lbz.addAssign(lvz.mul(hStep));
-          }
-          const vMagT = length(vec2(tvx, tvz));
-          const effSpd = min(vMagT.mul(2.5).add(windSpd), float(20));
-          const freqHz = dynC.x.add(dynC.y.mul(effSpd));
-          const nextPhase = mod(fPhase.add(freqHz.mul(dt.mul(Math.PI * 2))), float(Math.PI * 200));
-          const fAmp = dynC.z.mul(min(float(1.4), max(float(0.08), effSpd.div(5))));
-          const fVal = sin(nextPhase).mul(fAmp);
-          treeFrameW.element(bOff).assign(vec4(tbx, tbz, tvx, tvz));
-          treeFrameW.element(bOff.add(uint(1))).assign(vec4(lbx, lbz, lvx, lvz));
-          treeFrameW.element(bOff.add(uint(2))).assign(vec4(fVal, nextPhase, gustDrive, ownerVal));
+          const ambLocal = slot.mod(uint(TREE_BONE_AMBIENT));
+          const qIdx = ambLocal.div(uint(TREE_BONE_PHASE_BINS));
+          const pIdx = ambLocal.mod(uint(TREE_BONE_PHASE_BINS));
+          const angQ = float(qIdx).mul(Math.PI * 0.5);
+          const ambDirVar = vec2(cos(angQ), sin(angQ));
+          const ambTheta = float(pIdx).div(TREE_BONE_PHASE_BINS).mul(Math.PI * 2).sub(uWindStep.y);
+
+          const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
+          const yawC = cos(ownerR0.w);
+          const yawS = sin(ownerR0.w);
+          const mirror = ownerR3.z;
+          const promDirVar = normalize(
+            vec2(wDirW.x.mul(yawC).sub(wDirW.y.mul(yawS)).mul(mirror), wDirW.y.mul(yawC).add(wDirW.x.mul(yawS))).add(vec2(1e-5, 0)),
+          );
+          const promTheta = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, uWindStep.y);
+          const shelterProm = world.windShelter ? clamp(world.windShelter(vec2(ownerR0.x, ownerR0.z)), float(0), float(1)) : float(1);
+          const fVec = evalLocalForcesGpu(ownerR0.x, ownerR0.z);
+          const fLocalVar = vec2(fVec.x.mul(yawC).sub(fVec.y.mul(yawS)).mul(mirror), fVec.y.mul(yawC).add(fVec.x.mul(yawS)));
+
+          const wDirVar = select(isProm, promDirVar, ambDirVar);
+          const gustTheta = select(isProm, promTheta, ambTheta);
+          const shelterVal = select(isProm, shelterProm, float(1));
+          const locFVar = select(isProm, fLocalVar, vec2(0, 0));
+          const hasStump = isProm.and(ownerR5.z.greaterThan(0.5));
+
+          const ws = max(uWindStep.z, float(0));
+          const qDyn = ws.mul(0.022).add(ws.mul(ws).mul(0.016)).div(float(1).add(pow(ws, float(1.35)).mul(0.055)));
+          const dampMul = min(float(1.0), ws.mul(0.08));
+
+          const slotOff = uint(TREE_BONE_OFFSET).add(slot.mul(uint(TREE_BONE_SLOT_STRIDE)));
+          const prevHdr = treeFrameW.element(slotOff).toVar();
+          const ownerVal = select(isProm, pMeta.w, float(0));
+          const newOwner = isProm.and(abs(prevHdr.w.sub(ownerVal)).greaterThan(0.5));
+          const dtEff = select(newOwner, float(0), min(max(uWindStep.x, float(0)), float(0.05)));
+          const hStep = dtEff.mul(0.5);
+
+          const namedLoop = (name: string, end: THREE.Node<"uint">, body: (idx: THREE.Node<"uint">) => void) =>
+            (
+              Loop as unknown as (
+                p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
+                f: (inputs: Record<string, THREE.Node<"uint">>) => void,
+              ) => void
+            )({ start: uint(0), end, type: "uint", condition: "<", name }, (inputs) => body(inputs[name]));
+
+          // Stage 0: Clear child force (`+0`) and 3D moment (`+2`) accumulators, preserving spring state (`+1`).
+          namedLoop("bz", boneCount, (bz) => {
+            const zOff = slotOff.add(uint(1)).add(bz.mul(uint(3)));
+            treeFrameW.element(zOff).assign(vec4(0, 0, 0, 0));
+            treeFrameW.element(zOff.add(uint(2))).assign(vec4(0, 0, 0, 0));
+          });
+
+          // Stage 1: Outward -> Inward 3D leaf-sail drag & cross-product moment cascade (`boneCount - 1 .. 0`).
+          namedLoop("br", boneCount, (br) => {
+            const b = boneCount.sub(uint(1)).sub(br);
+            const rOff = rigOff.add(b.mul(uint(3)));
+            const row0 = variantsR.element(rOff);
+            const row1 = variantsR.element(rOff.add(uint(1)));
+            const row2 = variantsR.element(rOff.add(uint(2)));
+            const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
+
+            const childF = treeFrameW.element(bOff).xyz.toVar();
+            const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
+            const childM = treeFrameW.element(bOff.add(uint(2))).xyz.toVar();
+            const velPrev = select(newOwner, vec2(0, 0), prevState.zw);
+
+            const parentF = row0.w;
+            const exposedSail = row1.w;
+            const woodArea = row2.x;
+            const meta = row2.w;
+
+            const hashCode = floor(meta.div(32.0));
+            const rem = meta.sub(hashCode.mul(32.0));
+            const ordClass = floor(rem.div(8.0));
+            const boneHash = hashCode.div(255.0);
+
+            const bVec = row1.xyz.sub(row0.xyz);
+            const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
+            const e1 = vec3(basis.element(0));
+            const e2 = vec3(basis.element(1));
+            const lenB = basis.element(2).x;
+            const uB = bVec.div(max(lenB, float(1e-5)));
+            const weepK = clamp(uB.y.negate().sub(0.32).div(0.55), float(0), float(1));
+
+            const midB = row0.xyz.add(row1.xyz).mul(0.5);
+            const phaseB = gustTheta.add(midB.x.mul(wDirVar.x).add(midB.z.mul(wDirVar.y)).mul(0.35)).sub(midB.y.mul(weepK).mul(0.55));
+            const gustB = evalGustEnvelopeGpu(phaseB, boneHash.mul(0.5));
+            const turbB = select(ordClass.greaterThanEqual(2.0), float(0.22), float(0.08)).mul(sin(phaseB.mul(2.7).add(boneHash.mul(6.283185))));
+            const driveB = max(float(0.06), float(0.58).add(gustB.mul(0.46)).add(turbB)).mul(shelterVal);
+
+            const perpW = vec2(wDirVar.y.negate(), wDirVar.x);
+            const swayAmp = select(ordClass.greaterThanEqual(2.0), float(0.16), select(ordClass.greaterThanEqual(1.0), float(0.11), float(0.04)));
+            const swayCross = swayAmp.mul(sin(phaseB.mul(1.93).add(boneHash.mul(6.283185)))).mul(shelterVal);
+            const intoWind = max(float(0), uB.x.mul(wDirVar.x).add(uB.z.mul(wDirVar.y)).negate());
+            const liftY = float(0.11).mul(gustB).add(float(0.2).mul(intoWind).mul(float(1).sub(weepK))).mul(qDyn).mul(driveB);
+
+            const effArea = retention.mul(exposedSail).add(woodArea);
+            const wVelVec = e1.mul(velPrev.x).add(e2.mul(velPrev.y));
+            const tipVel = cross(wVelVec, bVec).mul(0.35);
+            const windVec3 = vec3(
+              wDirVar.x.mul(driveB).add(perpW.x.mul(swayCross)).mul(qDyn).add(locFVar.x.mul(0.35)),
+              liftY,
+              wDirVar.y.mul(driveB).add(perpW.y.mul(swayCross)).mul(qDyn).add(locFVar.y.mul(0.35)),
+            );
+            const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea);
+
+            const mHere = childM.mul(0.9).add(cross(bVec, ownF.mul(0.5).add(childF)));
+            const m1 = dot(mHere, e1);
+            const m2 = dot(mHere, e2);
+
+            If(parentF.greaterThanEqual(-0.5), () => {
+              const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
+              const curPF = treeFrameW.element(pOff).toVar();
+              const curPM = treeFrameW.element(pOff.add(uint(2))).toVar();
+              const totF = ownF.add(childF);
+              treeFrameW.element(pOff).assign(vec4(curPF.xyz.add(totF), curPF.w));
+              treeFrameW.element(pOff.add(uint(2))).assign(vec4(curPM.xyz.add(mHere), curPM.w));
+            });
+
+            treeFrameW.element(bOff).assign(vec4(m1, m2, 0, 0));
+          });
+
+          // Stage 2 + 3: Root -> Tip symplectic springs + 3D SO(3) quaternion FK (`0 .. boneCount - 1`).
+          const deflectSum = float(0).toVar();
+          namedLoop("bf", boneCount, (bf) => {
+            const b = bf;
+            const rOff = rigOff.add(b.mul(uint(3)));
+            const row0 = variantsR.element(rOff);
+            const row1 = variantsR.element(rOff.add(uint(1)));
+            const row2 = variantsR.element(rOff.add(uint(2)));
+            const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
+
+            const m12 = treeFrameW.element(bOff).xy.toVar();
+            const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
+            const parentF = row0.w;
+            const ty = row1.y;
+            const omega = min(row2.y.mul(freqMul), float(36.0));
+            const compliance = row2.z;
+            const meta = row2.w;
+
+            const bVec = row1.xyz.sub(row0.xyz);
+            const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
+            const e1 = vec3(basis.element(0));
+            const e2 = vec3(basis.element(1));
+            const lenB = basis.element(2).x;
+
+            const hashCode = floor(meta.div(32.0));
+            const rem = meta.sub(hashCode.mul(32.0));
+            const ordClass = floor(rem.div(8.0));
+            const maxRad = max(float(0.01), rem.sub(ordClass.mul(8.0)));
+
+            const pinned = hasStump.and(ordClass.lessThan(0.5)).and(ty.lessThanEqual(float(RAILE_BH + 0.02)));
+            const rawEq = m12.mul(compliance.mul(flexMul));
+            const eqLen = length(rawEq);
+            const softScale = select(eqLen.greaterThan(1e-6), float(1).div(float(1).add(eqLen.div(maxRad))), float(1));
+            const eq = select(pinned, vec2(0, 0), rawEq.mul(softScale));
+
+            const hasP = parentF.greaterThanEqual(-0.5);
+            const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
+            const pRow0 = select(hasP, treeFrameW.element(pOff), vec4(0, 0, 0, 0)).toVar();
+            const pRow2 = select(hasP, treeFrameW.element(pOff.add(uint(2))), vec4(0, 0, 0, 0)).toVar();
+            const headDisp = pRow0.xyz;
+            const pCum = vec3(pRow0.w, pRow2.x, pRow2.y);
+            const pAcc = pRow2.zw;
+
+            const th1 = select(newOwner, float(0), prevState.x).toVar();
+            const th2 = select(newOwner, float(0), prevState.y).toVar();
+            const v1 = select(newOwner, float(0), prevState.z).toVar();
+            const v2 = select(newOwner, float(0), prevState.w).toVar();
+            const ax = float(0).toVar();
+            const az = float(0).toVar();
+
+            If(pinned, () => {
+              th1.assign(0);
+              th2.assign(0);
+              v1.assign(0);
+              v2.assign(0);
+            }).Else(() => {
+              If(dtEff.lessThanEqual(1e-5), () => {
+                th1.assign(eq.x);
+                th2.assign(eq.y);
+                v1.assign(0);
+                v2.assign(0);
+              }).Else(() => {
+                const isPend = ordClass.greaterThanEqual(2.0).and(bVec.y.lessThan(lenB.mul(-0.45)));
+                const zeta = select(
+                  isPend,
+                  float(0.24),
+                  select(
+                    ordClass.lessThan(0.5),
+                    float(0.28),
+                    select(ordClass.lessThan(1.5), float(0.24), select(ordClass.lessThan(2.5), float(0.22), float(0.2))),
+                  ),
+                );
+                const w2 = omega.mul(omega);
+                const d = zeta.mul(omega).mul(2.0);
+                const pAccC = clamp(pAcc, vec2(-12.0, -12.0), vec2(12.0, 12.0));
+                for (let s = 0; s < 2; s++) {
+                  ax.assign(w2.mul(eq.x.sub(th1)).sub(d.mul(v1)).sub(pAccC.x.mul(0.05)));
+                  az.assign(w2.mul(eq.y.sub(th2)).sub(d.mul(v2)).sub(pAccC.y.mul(0.05)));
+                  v1.addAssign(ax.mul(hStep));
+                  v2.addAssign(az.mul(hStep));
+                  th1.addAssign(v1.mul(hStep));
+                  th2.addAssign(v2.mul(hStep));
+                }
+                const thNorm = length(vec2(th1, th2));
+                const thLim = maxRad.mul(1.15);
+                If(thNorm.greaterThan(thLim), () => {
+                  const sc = thLim.div(thNorm);
+                  th1.mulAssign(sc);
+                  th2.mulAssign(sc);
+                  v1.mulAssign(0.5);
+                  v2.mulAssign(0.5);
+                });
+              });
+            });
+
+            const dOmega = e1.mul(th1).add(e2.mul(th2));
+            const cumOmega = select(hasP, composeRotVecGpu(pCum, dOmega), dOmega);
+            const armDisp = rotateVec3DispGpu(bVec, cumOmega);
+            const tailDisp = headDisp.add(armDisp);
+            deflectSum.addAssign(length(vec2(th1, th2)).add(length(vec2(v1, v2)).mul(0.08)));
+
+            treeFrameW.element(bOff).assign(vec4(tailDisp.x, tailDisp.y, tailDisp.z, cumOmega.x));
+            treeFrameW.element(bOff.add(uint(1))).assign(vec4(th1, th2, v1, v2));
+            treeFrameW.element(bOff.add(uint(2))).assign(vec4(cumOmega.y, cumOmega.z, ax, az));
+          });
+
+          const gustCenter = float(0.55).add(evalGustEnvelopeGpu(gustTheta, float(0)).mul(0.45));
+          const nextPhase = mod(prevHdr.y.add(dtEff.mul(14.0)), float(Math.PI * 200));
+          treeFrameW.element(slotOff).assign(vec4(gustCenter, nextPhase, deflectSum, ownerVal));
         });
       });
     });
@@ -1433,7 +1671,7 @@ export function createTrees(options: TreesOptions): Trees {
     const stumpQuad = ySub.mul(ySub).mul(LEAN_CROWN_SLOPE * 0.5).div(bSub);
     const stumpLin = ySub.sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
     const stumpBend = select(y.lessThanEqual(yHold), float(0), select(ySub.lessThan(bSub), stumpQuad, stumpLin));
-    return select(T.r5.z.greaterThan(0.5), stumpBend, regular);
+    return select(T.r5.z.greaterThan(0.5).and(T.r5.z.lessThan(1.5)), stumpBend, regular);
   };
   const leanCrownNode = (T: TreeRows, y: Float): Float => {
     const b = max(T.r1.y, float(0.05));
@@ -1441,7 +1679,7 @@ export function createTrees(options: TreesOptions): Trees {
     const yHold = max(float(RAILE_BH), T.r1.y);
     const bSub = max(T.r1.x.sub(yHold).mul(0.5), float(0.25));
     const stump = max(y.sub(yHold), float(0)).sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
-    return select(T.r5.z.greaterThan(0.5), stump, reg);
+    return select(T.r5.z.greaterThan(0.5).and(T.r5.z.lessThan(1.5)), stump, reg);
   };
 
   /** Into the world: leant with basal J-curve sweep, turned and stood at the tree's foot. */
@@ -1465,59 +1703,224 @@ export function createTrees(options: TreesOptions): Trees {
     return vec3(n.x.mul(c).sub(n.z.mul(s)), n.y, n.z.mul(c).add(n.x.mul(s)));
   };
 
+  const evalBoneWindFn = Fn(
+    ([tidF, vIdxF, yawC, yawS, mirrorF, pVar, aBone]: [Float, Float, Float, Float, Float, Vec3, Vec2]) => {
+      const outDisp = vec3(0, 0, 0).toVar();
+      const outOmega = vec3(0, 0, 0).toVar();
+
+      If(aBone.x.greaterThanEqual(-0.5), () => {
+        const tid = uint(tidF);
+        const f2 = treeFrameR.element(tid.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
+        const vIdx = uint(vIdxF);
+        const dirRow = variantsR.element(uint(V1 * 3).add(vIdx));
+        const rigOff = uint(dirRow.x);
+        const boneCount = uint(clamp(floor(dirRow.y), float(0), float(DEFAULT_MAX_TREE_BONES)));
+
+        If(boneCount.greaterThan(uint(0)), () => {
+          const bIdx = uint(clamp(floor(aBone.x.add(0.5)), float(0), max(dirRow.y.sub(1.0), float(0))));
+          const bT = clamp(aBone.y, float(0), float(1));
+          const rOff = rigOff.add(bIdx.mul(uint(3)));
+          const br0 = variantsR.element(rOff);
+          const br1 = variantsR.element(rOff.add(uint(1)));
+          const hasP = br0.w.greaterThanEqual(-0.5);
+          const pIdx = uint(max(br0.w, float(0)));
+
+          const readSlotPose = (slotIdx: THREE.Node<"uint">) => {
+            const sBase = uint(TREE_BONE_OFFSET).add(slotIdx.mul(uint(TREE_BONE_SLOT_STRIDE))).add(uint(1));
+            const bOff = sBase.add(bIdx.mul(uint(3)));
+            const b0 = treeFrameR.element(bOff);
+            const b2 = treeFrameR.element(bOff.add(uint(2)));
+            const pOff = sBase.add(pIdx.mul(uint(3)));
+            const p0 = select(hasP, treeFrameR.element(pOff), vec4(0, 0, 0, 0));
+            const p2 = select(hasP, treeFrameR.element(pOff.add(uint(2))), vec4(0, 0, 0, 0));
+            return {
+              headDisp: p0.xyz,
+              tailDisp: b0.xyz,
+              pCum: vec3(p0.w, p2.x, p2.y),
+              bCum: vec3(b0.w, b2.x, b2.y),
+            };
+          };
+
+          const pSlot = uint(f2.x);
+          const pHdr = treeFrameR.element(uint(TREE_BONE_OFFSET).add(pSlot.mul(uint(TREE_BONE_SLOT_STRIDE))));
+          const useProm = f2.z.greaterThan(0.5).and(abs(pHdr.w.sub(tidF.add(1.0))).lessThan(0.5));
+
+          const headDisp = vec3(0, 0, 0).toVar();
+          const tailDisp = vec3(0, 0, 0).toVar();
+          const pCum = vec3(0, 0, 0).toVar();
+          const bCum = vec3(0, 0, 0).toVar();
+
+          If(useProm, () => {
+            const pose = readSlotPose(pSlot);
+            headDisp.assign(pose.headDisp);
+            tailDisp.assign(pose.tailDisp);
+            pCum.assign(pose.pCum);
+            bCum.assign(pose.bCum);
+          }).Else(() => {
+            const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
+            const wlx = wDirW.x.mul(yawC).sub(wDirW.y.mul(yawS)).mul(mirrorF);
+            const wlz = wDirW.y.mul(yawC).add(wDirW.x.mul(yawS));
+            const qF = fract(atan(wlz, wlx).div(Math.PI * 2)).mul(TREE_BONE_QUAD_DIRS);
+            const q0 = uint(floor(qF)).mod(uint(TREE_BONE_QUAD_DIRS));
+            const q1 = q0.add(uint(1)).mod(uint(TREE_BONE_QUAD_DIRS));
+            const aq = fract(qF);
+
+            const pF = max(f2.x, float(0));
+            const p0 = uint(floor(pF)).mod(uint(TREE_BONE_PHASE_BINS));
+            const p1 = p0.add(uint(1)).mod(uint(TREE_BONE_PHASE_BINS));
+            const ap = fract(pF);
+
+            const baseAmb = vIdx.mul(uint(TREE_BONE_AMBIENT));
+            const s00 = readSlotPose(baseAmb.add(q0.mul(uint(TREE_BONE_PHASE_BINS))).add(p0));
+            const s01 = readSlotPose(baseAmb.add(q0.mul(uint(TREE_BONE_PHASE_BINS))).add(p1));
+            const s10 = readSlotPose(baseAmb.add(q1.mul(uint(TREE_BONE_PHASE_BINS))).add(p0));
+            const s11 = readSlotPose(baseAmb.add(q1.mul(uint(TREE_BONE_PHASE_BINS))).add(p1));
+
+            const shelterMul = f2.y;
+            headDisp.assign(mix(mix(s00.headDisp, s01.headDisp, ap), mix(s10.headDisp, s11.headDisp, ap), aq).mul(shelterMul));
+            tailDisp.assign(mix(mix(s00.tailDisp, s01.tailDisp, ap), mix(s10.tailDisp, s11.tailDisp, ap), aq).mul(shelterMul));
+            pCum.assign(mix(mix(s00.pCum, s01.pCum, ap), mix(s10.pCum, s11.pCum, ap), aq).mul(shelterMul));
+            bCum.assign(mix(mix(s00.bCum, s01.bCum, ap), mix(s10.bCum, s11.bCum, ap), aq).mul(shelterMul));
+          });
+
+          const spineOrig = mix(br0.xyz, br1.xyz, bT);
+          const spineDisp = mix(headDisp, tailDisp, bT);
+          const omegaHere = mix(pCum, bCum, bT);
+          outDisp.assign(spineDisp.add(rotateVec3DispGpu(pVar.sub(spineOrig), omegaHere)));
+          outOmega.assign(omegaHere);
+        });
+      });
+
+      return mat3(outDisp, outOmega, vec3(0, 0, 0));
+    },
+  );
+
   /**
-   * How a point of the tree (its own frame, fitted) moves in the wind: reads the per-tree
-   * simulated bone state (Shared Ambient Pool or Promoted Local-Force Pool inside `treeFrameR`),
-   * applies length-preserving rotational trunk bending above any Raile stump collar (`1.3716 m`),
-   * and couples scaffold limb deflection around `limb`. `onLimb` is `0` for stems/roots.
+   * Evaluate variant-space hierarchical bone displacement and cumulative 3D rotation vector `omegaHere`
+   * for vertex `pVar` bound to `aBone = [boneIdx, boneT]`. Reads promoted 256-bone slots when available
+   * and bilinearly blends `(quadrant, phase)` ambient slots for distant/collided instances.
    */
-  const windAt = (T: TreeRows, p: Vec3, limb: Vec3, onLimb: Float): Vec3 => {
-    const h = T.r1.x;
-    const f2 = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
-    const vIdx = uint(T.r3.w);
-    const isProm = f2.z.greaterThan(0.5);
-    const binF = max(f2.x, float(0));
-    const b0 = uint(floor(binF)).mod(uint(TREE_AMBIENT_SLOTS));
-    const b1 = b0.add(uint(1)).mod(uint(TREE_AMBIENT_SLOTS));
-    const s0 = select(isProm, uint(f2.x), vIdx.mul(uint(TREE_AMBIENT_SLOTS)).add(b0));
-    const s1 = select(isProm, uint(f2.x), vIdx.mul(uint(TREE_AMBIENT_SLOTS)).add(b1));
-    const alphaW = select(isProm, float(0), fract(binF));
-
-    const off0 = uint(TREE_BONE_OFFSET).add(s0.mul(uint(TREE_BONE_VEC4_STRIDE)));
-    const off1 = uint(TREE_BONE_OFFSET).add(s1.mul(uint(TREE_BONE_VEC4_STRIDE)));
-    const st0 = mix(treeFrameR.element(off0), treeFrameR.element(off1), alphaW);
-    const st1 = mix(treeFrameR.element(off0.add(uint(1))), treeFrameR.element(off1.add(uint(1))), alphaW);
-    const st2 = mix(treeFrameR.element(off0.add(uint(2))), treeFrameR.element(off1.add(uint(2))), alphaW);
-
-    const shelterMul = select(isProm, float(1), f2.y);
-    const tDirT = dirToTree(T, vec3(st0.x, 0, st0.y));
-    const lDirT = dirToTree(T, vec3(st1.x, 0, st1.y));
-    const trunkBend = vec2(tDirT.x, tDirT.z).mul(shelterMul);
-    const limbBend = vec2(lDirT.x, lDirT.z).mul(shelterMul);
-
-    const hasStump = T.r5.z.greaterThan(0.5);
-    const up = select(
-      hasStump,
-      clamp(p.y.sub(float(RAILE_BH)).div(max(h.sub(float(RAILE_BH)), float(0.1))), 0, 1),
-      clamp(p.y.div(max(h, float(0.1))), 0, 1),
-    );
-    const hingeY = select(hasStump, min(float(RAILE_BH), h), float(0));
-    const trunkArm = vec3(p.x, max(p.y.sub(hingeY), float(0)), p.z);
-    const aboveStump = select(hasStump, step(float(RAILE_BH), p.y), float(1));
-    const trunkAngle = trunkBend.mul(up.mul(float(0.55).add(up.mul(0.6)))).mul(aboveStump);
-    const trunkDisp = rotateTreeArmDispGpu(trunkArm, trunkAngle);
-
-    // Coupled scaffold limb whip around its trunk collar `limb`.
-    const arm = p.sub(limb);
-    const armLen = length(arm);
-    const armWeight = clamp(armLen.div(max(fitOf(T).size.mul(1.1), float(0.8))), float(0.15), float(1.35))
-      .mul(onLimb)
-      .mul(aboveStump);
-    const phase = sin(limb.x.mul(31.7).add(limb.y.mul(13.3)).add(limb.z.mul(27.1))).mul(3.1416).add(T.r2.w.mul(17));
-    const limbOsc = float(0.76).add(sin(st2.y.mul(0.55).add(phase)).mul(0.32));
-    const limbDisp = rotateTreeArmDispGpu(arm, limbBend.mul(armWeight).mul(limbOsc));
-    return trunkDisp.add(limbDisp);
+  const boneWindVariant = (T: TreeRows, pVar: Vec3, aBone: Vec2): { dispVar: Vec3; omegaHere: Vec3 } => {
+    const res = evalBoneWindFn(float(T.id), T.r3.w, T.yawC, T.yawS, T.r3.z, pVar, aBone) as unknown as {
+      element: (col: number) => Vec3;
+    };
+    return {
+      dispVar: vec3(res.element(0)),
+      omegaHere: vec3(res.element(1)),
+    };
   };
+
+  /**
+   * Evaluate a tree's packed `TreeFoot` record directly from `treesR` in world-relative space:
+   * horizontal planar slices (`cx(h), cz(h)`) and radial envelope `r(h, theta)` matching CPU/Rust `foot.ts`.
+   * Uses two sequential (non-nested) loops with distinct iterator names to obey WGSL scoping rules.
+   */
+  const evalTreeFootFn = Fn(
+    ([footOff, wantStem, rwX, rwZ, hRaw]: [UInt, UInt, Float, Float, Float]) => {
+      const outPosRad = vec3(0, 0, 0).toVar();
+      const outNorm = vec3(0, 1, 0).toVar();
+      const outMeta = vec3(0, 0, 0).toVar();
+
+      If(footOff.greaterThan(uint(0)).and(hRaw.lessThan(float(2.65))), () => {
+        const uH = normalize(vec2(rwX, rwZ).add(vec2(1e-6, 0)));
+        const theta = atan(uH.y, uH.x);
+        const fHdr = treesR.element(footOff);
+        const stemCount = uint(max(fHdr.y, float(1)));
+        const sIdx = select(wantStem.lessThan(stemCount), wantStem, stemCount.sub(uint(1)));
+        const cur = footOff.add(uint(1)).toVar();
+        (
+          Loop as unknown as (
+            p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
+            f: (inputs: Record<string, THREE.Node<"uint">>) => void,
+          ) => void
+        )({ start: uint(0), end: sIdx, type: "uint", condition: "<", name: "ks" }, () => {
+          const rc = uint(clamp(floor(treesR.element(cur.add(uint(2))).w.div(4.0).add(1e-5)), float(0), float(12)));
+          cur.addAssign(uint(3).add(rc));
+        });
+
+        const s0 = treesR.element(cur);
+        const s1 = treesR.element(cur.add(uint(1)));
+        const s2 = treesR.element(cur.add(uint(2)));
+        const rCount = uint(clamp(floor(s2.w.div(4.0).add(1e-5)), float(0), float(12)));
+        const hollow = max(s2.w.sub(float(rCount).mul(4.0)), float(0));
+        const sTop = s1.w;
+
+        const hd = clamp(hRaw, float(0), sTop);
+        const hAbove = max(hRaw.sub(sTop), float(0));
+        const dxTop = s0.z.add(s1.x.mul(2.0).mul(sTop));
+        const dzTop = s0.w.add(s1.y.mul(2.0).mul(sTop));
+        const cx = s0.x.add(s0.z.mul(hd)).add(s1.x.mul(hd).mul(hd)).add(dxTop.mul(hAbove));
+        const cz = s0.y.add(s0.w.mul(hd)).add(s1.y.mul(hd).mul(hd)).add(dzTop.mul(hAbove));
+        const inSpine = hRaw.greaterThan(0);
+        const dxDh = select(inSpine, select(hRaw.lessThanEqual(sTop), s0.z.add(s1.x.mul(2.0).mul(hd)), dxTop), float(0));
+        const dzDh = select(inSpine, select(hRaw.lessThanEqual(sTop), s0.w.add(s1.y.mul(2.0).mul(hd)), dzTop), float(0));
+
+        const hc = clamp(hRaw, float(0), sTop);
+        const hf = max(s2.z, float(0.05));
+        const eFlare = exp(hc.negate().div(hf));
+        const taperRaw = float(1).sub(s2.x.mul(hc));
+        const taperK = max(taperRaw, float(0.2));
+        const dtaperDh = select(taperRaw.greaterThan(0.2), s2.x.negate(), float(0));
+        const fTerm = float(1).add(s2.y.mul(eFlare));
+        const dfDh = s2.y.negate().mul(eFlare).div(hf);
+        const rAxis = s1.z.mul(taperK).mul(fTerm);
+        const drAxisDh = s1.z.mul(dtaperDh.mul(fTerm).add(taperK.mul(dfDh)));
+
+        const hHol = hf.mul(1.25);
+        const uHol = max(float(0), float(1).sub(hc.div(hHol)));
+        const hol = hollow.mul(uHol).mul(uHol);
+        const dholDh = select(hc.lessThan(hHol), hollow.mul(-2.0).mul(uHol).div(hHol), float(0));
+
+        const rSum = float(0).toVar();
+        const drDhSum = float(0).toVar();
+        const drDthSum = float(0).toVar();
+        const ridgeBase = cur.add(uint(3));
+        (
+          Loop as unknown as (
+            p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
+            f: (inputs: Record<string, THREE.Node<"uint">>) => void,
+          ) => void
+        )({ start: uint(0), end: rCount, type: "uint", condition: "<", name: "kr" }, ({ kr }) => {
+          const rd = treesR.element(ridgeBase.add(kr));
+          const active = hc.lessThan(rd.w).and(rd.w.greaterThan(1e-4)).and(rd.y.greaterThan(0));
+          If(active, () => {
+            const u = float(1).sub(hc.div(rd.w));
+            const v = u.mul(u);
+            const dvDh = u.mul(-2.0).div(rd.w);
+            const sig = max(rd.z, float(0.08));
+            const rawD = theta.sub(rd.x);
+            const dth = rawD.sub(floor(rawD.div(Math.PI * 2).add(0.5)).mul(Math.PI * 2));
+            const z = dth.div(sig);
+            const g = exp(z.mul(z).mul(-0.5));
+            rSum.addAssign(rd.y.mul(v).mul(g));
+            drDhSum.addAssign(rd.y.mul(dvDh).mul(g));
+            drDthSum.addAssign(rd.y.mul(v).mul(g.negate()).mul(dth).div(sig.mul(sig)));
+          });
+        });
+
+        const rRaw = rAxis.sub(hol).add(rSum);
+        const rFoot = max(rRaw, float(0.002));
+        const derivHActive = hRaw.greaterThan(0).and(hRaw.lessThan(sTop)).and(rRaw.greaterThan(0.002));
+        const derivThActive = hRaw.greaterThanEqual(0).and(hRaw.lessThanEqual(sTop)).and(rRaw.greaterThan(0.002));
+        const drDh = select(derivHActive, drAxisDh.sub(dholDh).add(drDhSum), float(0));
+        const drDth = select(derivThActive, drDthSum, float(0));
+
+        const cs = cos(theta);
+        const sn = sin(theta);
+        const tTx = rFoot.negate().mul(sn).add(drDth.mul(cs));
+        const tTz = rFoot.mul(cs).add(drDth.mul(sn));
+        const tHx = dxDh.add(drDh.mul(cs));
+        const tHz = dzDh.add(drDh.mul(sn));
+        const nWorldFoot = normalize(vec3(tTz, tHz.mul(tTx).sub(tHx.mul(tTz)), tTx.negate()));
+
+        outPosRad.assign(vec3(cx, cz, rFoot));
+        outNorm.assign(nWorldFoot);
+        outMeta.assign(vec3(sTop, rAxis, 0));
+      });
+
+      return mat3(outPosRad, outNorm, outMeta);
+    },
+  );
 
   /**
    * Steps a ray towards the sun is marched in through a tree's box of light, by tier: fewer far off, where a
@@ -1800,6 +2203,7 @@ export function createTrees(options: TreesOptions): Trees {
     const aNormal = attribute<"vec4">("aNormal", "vec4");
     const aOffset = attribute<"vec4">("aOffset", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
+    const aBone = attribute<"vec2">("aBone", "vec2");
     const T = treeOf(t, aLimb.w);
     const fit = fitOf(T);
     const own = aDab.w;
@@ -1824,17 +2228,21 @@ export function createTrees(options: TreesOptions): Trees {
     const sprig = look === "sculpted" && t === 0 && lobed ? step(float(1).sub(uStyle5.z), own).mul(step(attribute<"vec4">("aLobe", "vec4").y, positionGeometry.y)) : float(0);
 
     if (!stroke) {
-      // Where the dab's centre is, in the wind.
+      // Where the dab's centre is, driven by the multi-order hierarchical 3D bone wind cascade.
       let centre = fit.point(positionGeometry);
-      const limb = fit.point(aLimb.xyz);
       const onLimb = select(aLimb.y.lessThan(-0.5), float(0), float(1));
       const bigEarly = scanned && card && t === 0 ? step(float(0.5), aOffset.w) : float(0);
       const cushionEarly = scanned ? T.srow(8).x.mul(card && t === 0 ? bigEarly : sheet ? float(0) : float(1)) : float(0);
       // (A sheet bends: each of its points moves as the wood there does, and its tip bobs as a bough's does.)
       const along = aDab.y.mul(0.5).add(0.5);
       const bob = sheet ? vec3(0, sin(uTime.mul(3.1).add(own.mul(40))).mul(aDab.z.mul(fit.size).mul(0.05).mul(along.mul(along))).mul(clamp(uWind.z.div(6), 0.1, 1.5)), 0) : vec3(0);
-      const windOrigin = scanned && card ? centre.sub(vec3(0, aDab.z.mul(fit.size).mul(SPRAY_FOOT).mul(cushionEarly), 0)) : centre;
-      const blown = windAt(T, windOrigin, limb, onLimb).add(bob);
+      const aTanCard = card ? attribute<"vec4">("aTangent", "vec4") : null;
+      const bindVar = aTanCard ? positionGeometry.sub(aTanCard.xyz.mul(aDab.z.mul(SPRAY_FOOT))) : positionGeometry;
+      const bw = boneWindVariant(T, bindVar, aBone);
+      const rotLeaf = (v: Vec3): Vec3 => v.add(rotateVec3DispGpu(v, bw.omegaHere));
+      const blown = aTanCard
+        ? fit.point(bindVar.add(rotLeaf(aTanCard.xyz).mul(aDab.z.mul(SPRAY_FOOT))).add(bw.dispVar)).sub(centre).add(bob)
+        : fit.point(positionGeometry.add(bw.dispVar)).sub(centre).add(bob);
       // (Its lobe's centre, carried by the same wind as the dab, and how far it reaches: lobes.ts.)
       const aLobe = lobed ? attribute<"vec4">("aLobe", "vec4") : null;
       const lobeAt = aLobe ? toWorld(T, fit.point(aLobe.xyz).add(blown)) : null;
@@ -1861,7 +2269,16 @@ export function createTrees(options: TreesOptions): Trees {
               .mul(max(onLimb, smoothstep(float(0.15), float(0.45), centre.y.div(max(T.r1.x, float(1)))))),
           )
         : vec3(0);
-      const at = toWorld(T, centre.add(blown).add(tuftSway));
+      const weepCardK = aTanCard ? smoothstep(float(-0.35), float(-0.75), rotLeaf(aTanCard.xyz).y).mul(float(1).sub(bigEarly)) : float(0);
+      const wDirCard = normalize(vec3(uWind.x, float(0), uWind.y).add(vec3(1e-4, 0, 0)));
+      const streamerWave = wDirCard.mul(
+        sin(uTime.mul(4.4).sub(positionGeometry.y.mul(1.9)).add(T.r2.w.mul(12.0)))
+          .mul(0.045)
+          .mul(clamp(uWind.z.div(8.0), float(0), float(1.4)))
+          .mul(weepCardK),
+      );
+      const at = toWorld(T, centre.add(blown).add(tuftSway)).add(streamerWave);
+      const footAt = toWorld(T, fit.point(bindVar.add(bw.dispVar))).add(tuftSway.mul(0.35)).add(streamerWave);
       // (The lobe it is lit by: the one whose ball the eye's ray through it meets first, as solid masses hide
       // one another; its own, nearest, where the ray meets none (a leaf standing out of the crown's outline).
       // Lobes overlap, and lit each by its own the dabs of two lobes would interleave in a patchwork.)
@@ -1927,14 +2344,15 @@ export function createTrees(options: TreesOptions): Trees {
       const C = crownAt(T, litAt, undefined, sheet ? own.add(aDab.x.mul(0.37)).add(aDab.y.mul(0.61)) : own, scanned && card && t === 0 ? 4 : undefined);
       // (A card: its own face, turned towards the eye as far as `faceEye` says, and lit from the side the eye
       // sees, as a leaf is: the other side's light is what comes through it.)
-      const face0 = dirToWorld(T, fit.normal(aOffset.xyz));
+      const face0 = dirToWorld(T, fit.normal(rotLeaf(aOffset.xyz)));
       // (A near tree's big cards, the clump's mass under its small sprays (`aOffset.w`), are turned further to the
       // eye: a picture a clump wide seen near edge on is smeared along it, its mip chosen by the way it is
       // squeezed most, a streak through the crown from under it.)
       const big = scanned && card && t === 0 ? step(float(0.5), aOffset.w) : float(0);
       // (A mid tree's cards are big cards too, and are turned as far.)
       const turned = scanned && card && t === 1 ? float(1) : big;
-      let face = normalize(mix(face0, toEye, mix(uStyle3.w, max(uStyle3.w, float(BIG_CARD_FACE_EYE)), turned)));
+      const sprayEyeBase = card && t === 0 ? uStyle3.w.mul(0.22) : uStyle3.w;
+      let face = normalize(mix(face0, toEye, mix(sprayEyeBase, max(uStyle3.w, float(BIG_CARD_FACE_EYE)), turned)));
       // (A pine's cushion picture (`ScanLook.cushion`) on a big card: stood upright on its twig (geometry.ts
       // `upright`) and turned to the eye about the vertical, a cylindrical billboard, so its flat base stays
       // level however it is seen.)
@@ -1963,7 +2381,7 @@ export function createTrees(options: TreesOptions): Trees {
       const seen = face.mul(select(dot(face, toEye).lessThan(0), float(-1), float(1)));
       // (A sheet's own facing, its top's side, as fitted; and its clump's, which its light is laid over.)
       const sheetN = face0;
-      const clumpN = dirToWorld(T, fit.normal(aNormal.xyz));
+      const clumpN = dirToWorld(T, fit.normal(rotLeaf(aNormal.xyz)));
       const nClump = card ? normalize(mix(seen, clumpN, uStyle.z)) : sheet ? clumpN : dirToWorld(T, fit.normal(normalize(aNormal.xyz.add(aOffset.xyz.mul(0.6)))));
       const nLit = card ? nClump : normalize(mix(C.form, nClump, uStyle.z));
       const jit = own.sub(0.5).mul(uStyle.w);
@@ -2002,8 +2420,8 @@ export function createTrees(options: TreesOptions): Trees {
       }
       // Deep interior sub-clump and branch-crossing AO pockets while keeping outer spray shells vibrant (`12-80 m`).
       const pocketDepth = clamp(aNormal.w, float(0), float(1));
-      const pocketSkyAo = mix(float(1.06), float(0.42), pow(pocketDepth, float(1.28)).mul(mix(float(1), float(0.68), uLight.x)));
-      const pocketSunAo = mix(float(1.05), float(0.64), smoothstep(float(0.32), float(0.95), pocketDepth));
+      const pocketSkyAo = mix(float(1.12), float(0.20), pow(pocketDepth, float(1.12)).mul(mix(float(1), float(0.72), uLight.x)));
+      const pocketSunAo = mix(float(1.14), float(0.32), smoothstep(float(0.18), float(0.88), pocketDepth)).mul(mix(float(0.68), float(1.06), smoothstep(float(-0.45), float(0.45), nLit.y)));
       const sky = C.sky.mul(pocketSkyAo);
       // Leaf cuticle glossiness modulated by species leaf kind (`broad/lobed/scale` waxy, `pine/needle` softer) & wetness.
       const leafKind = T.srow(3).z;
@@ -2156,7 +2574,7 @@ export function createTrees(options: TreesOptions): Trees {
           // seen edge-on: a sheet aslant, its picture squeezed across its sprays, was streaks along its bough,
           // and from under a crown a smear of them.)
           const aSpine = attribute<"vec3">("aSpine", "vec3");
-          const mid = toWorld(T, fit.point(positionGeometry.add(aSpine)).add(blown));
+          const mid = toWorld(T, fit.point(positionGeometry.add(bw.dispVar).add(rotLeaf(aSpine))).add(bob));
           const across = at.sub(mid);
           const reach = length(across);
           const axis = normalize(cross(across, sheetN).add(vec3(1e-6, 0, 0)));
@@ -2179,14 +2597,9 @@ export function createTrees(options: TreesOptions): Trees {
           lobeLight.q = d.sub(toEye.mul(dot(d, toEye))).div(frontR);
         }
       } else if (card) {
-        // (Its twig runs along `aTangent`, fitted and turned as the tree is, and kept square to its face.)
-        const aTangent = attribute<"vec4">("aTangent", "vec4");
-        const twig0 = dirToWorld(T, normalize(fit.radial(aTangent.xyz).mul(vec3(fit.across, fit.crownUp, fit.across))));
-        // (A cushion stands upright, turned to the eye about the vertical. Tipped over to an eye under it, its up was
-        // the way out from under the eye, the same for every cushion overhead: their pictures, wide and low, lay in
-        // rings round the eye, a thin pad's (`padThick`) as stretched bands. So, tipped, each is turned its own way
-        // about the eye, and a thin pad's picture drawn longer up it, so its shelf seen from beneath is about as
-        // deep as it is wide, as a shelf is from under it.)
+        // (Its twig runs along `aTangent`, fitted and rotated 1:1 with its bone in 3D, and kept square to its face.)
+        const aTangent = aTanCard ?? attribute<"vec4">("aTangent", "vec4");
+        const twig0 = dirToWorld(T, normalize(fit.radial(rotLeaf(aTangent.xyz)).mul(vec3(fit.across, fit.crownUp, fit.across))));
         const upright = normalize(vec3(0, 1, 0).sub(face.mul(face.y)).add(vec3(face.x, 0, face.z).mul(-1e-3)));
         const ownWay = vec3(cos(own.mul(40.84)), 0, sin(own.mul(40.84)));
         const turnedWay = normalize(ownWay.sub(face.mul(dot(ownWay, face))).add(vec3(0, 1e-4, 0)));
@@ -2197,8 +2610,14 @@ export function createTrees(options: TreesOptions): Trees {
         const across = cross(face, twig);
         const hinge = clamp(aDab.y.add(SPRAY_FOOT).mul(0.55), float(0), float(1)).mul(float(1).sub(cushionBig.mul(0.9)));
         const sway = vec2(aDab.x.add(flutter.mul(hinge)), aDab.y);
+        const yFromFoot = select(big.greaterThan(0.5), aDab.y, aDab.y.add(SPRAY_FOOT));
+        const footPivot = select(big.greaterThan(0.5), at, footAt);
         const padRound = float(1).add(beneath.mul(T.srow(9).y).mul(PAD_BELOW_ROUND));
-        position = at.add(across.mul(sway.x.mul(size))).add(twig.mul(sway.y.mul(size).mul(padRound)));
+        const dihedral =
+          t === 0
+            ? seen.mul(abs(aDab.x).mul(float(1).sub(big)).mul(float(1).sub(pineCard ?? float(0)).mul(0.7).add(0.3)).mul(-0.2).mul(size))
+            : vec3(0);
+        position = footPivot.add(across.mul(sway.x.mul(size))).add(twig.mul(yFromFoot.mul(size).mul(padRound))).add(dihedral);
       } else {
         const cornerW = right.mul(corner.x).add(upCam.mul(corner.y));
         position = at.add(cornerW.mul(size));
@@ -2211,9 +2630,9 @@ export function createTrees(options: TreesOptions): Trees {
     } else {
       // The trunk's stroke stands upright from the ground into the crown, turned about its own axis to the
       // eye, and is lit as a cylinder seen side-on.
-      const top = fit.point(vec3(0, positionGeometry.y.mul(2), 0)).y;
-      const y = aDab.y.mul(0.5).add(0.5).mul(top);
-      const axis = toWorld(T, vec3(0, y, 0).add(windAt(T, vec3(0, y, 0), vec3(0, 0, 0), float(0))));
+      const yVar = positionGeometry.y.mul(2).mul(aDab.y.mul(0.5).add(0.5));
+      const bwS = boneWindVariant(T, vec3(0, yVar, 0), aBone);
+      const axis = toWorld(T, fit.point(vec3(0, yVar, 0).add(bwS.dispVar)));
       const toEye = normalize(cameraPosition.sub(axis));
       const side = normalize(cross(vec3(0, 1, 0), toEye).add(vec3(1e-4, 0, 0)));
       position = axis.add(side.mul(aDab.x.mul(aNormal.x).mul(fit.wood)));
@@ -2441,41 +2860,29 @@ export function createTrees(options: TreesOptions): Trees {
     const aLimb = attribute<"vec4">("aLimb", "vec4");
     const aFrond = attribute<"vec4">("aFrond", "vec4");
     const aAxis = attribute<"vec4">("aAxis", "vec4");
+    const aBone = attribute<"vec2">("aBone", "vec2");
     const T = treeOf(t, aLimb.w);
     const fit = fitOf(T);
     const own = aFrond.x;
     const flex = aFrond.w;
     const s = aNormal.w;
-    const p0 = fit.point(positionGeometry);
-    const foot = fit.point(aLimb.xyz);
-    // The crown on the stem: moved as the stem's top is, and tilted as it bends there.
-    const atFoot = windAt(T, foot, vec3(0), float(0));
-    const tilt = windAt(T, foot.add(vec3(0, 1, 0)), vec3(0), float(0)).sub(atFoot);
-    const rel = p0.sub(foot);
-    const crown = atFoot.add(vec3(tilt.x, 0, tilt.z).mul(rel.y)).sub(vec3(0, dot(vec3(tilt.x, 0, tilt.z), vec3(rel.x, 0, rel.z)), 0));
-    // Its own frond: how hard the wind is on it, by gusts as they roll through.
+    const bw = boneWindVariant(T, positionGeometry, aBone);
+    const rotF = (v: Vec3): Vec3 => v.add(rotateVec3DispGpu(v, bw.omegaHere));
+    // Its own frond: driven by the multi-bone palm rachis rig plus fast leaflet flapping, twisting & shimmer.
     const speed = uWind.z;
-    const dirTree = dirToTree(T, vec3(uWind.x, 0, uWind.y));
     const L = aAxis.w.mul(fit.size);
-    const axis = normalize(fit.normal(aAxis.xyz));
-    const n0 = fit.normal(aNormal.xyz);
+    const axis = normalize(fit.normal(rotF(aAxis.xyz)));
+    const n0 = fit.normal(rotF(aNormal.xyz));
     const side = normalize(cross(axis, n0).add(vec3(1e-4, 0, 0)));
-    const wDirF = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
-    const gPhaseF = evalWorldGustPhaseGpu(T.r0.x, T.r0.z, wDirF, uWindStep.y);
-    const gust = float(0.55).add(evalGustEnvelopeGpu(gPhaseF, own.mul(0.25)).mul(0.45));
-    const push = min(speed.mul(speed).div(100), float(3)).mul(gust).mul(flex);
     const amp = clamp(speed.div(7), 0.04, 1.6).mul(flex);
     const k = s.mul(s);
-    // (Streaming: pushed downwind, the more the further out; a frond into the wind is folded back over the crown.)
-    const stream = dirTree.mul(L.mul(0.32).mul(push).mul(k));
     // (Flapping: up and down across its leaf, on a beat of its own, slower for a long frond; and sideways.)
     const beat = uTime.mul(float(1.3).add(own.mul(0.9)).mul(float(5).div(L.add(2)).sqrt())).add(own.mul(23)).sub(s.mul(1.3));
-    const flap = n0.mul(sin(beat).mul(L).mul(0.055).mul(amp).mul(k)).add(side.mul(sin(beat.mul(0.73).add(1.7)).mul(L).mul(0.035).mul(amp).mul(k)));
+    const flap = n0.mul(sin(beat).mul(L).mul(0.056).mul(amp).mul(k)).add(side.mul(sin(beat.mul(0.73).add(1.7)).mul(L).mul(0.036).mul(amp).mul(k)));
     // (Twisting about its rachis: its leaflets either side rising and falling against each other.)
-    const twist = sin(uTime.mul(2.2).add(own.mul(17))).mul(0.16).mul(amp).mul(s);
+    const twist = sin(uTime.mul(2.2).add(own.mul(17))).mul(0.24).mul(amp).mul(s);
     const turned = n0.mul(aUv.w.mul(fit.across).mul(twist));
-    const blown = crown.add(stream).add(flap).add(turned);
-    const at = toWorld(T, p0.add(blown));
+    const at = toWorld(T, fit.point(positionGeometry.add(bw.dispVar)).add(flap).add(turned));
     // (Its leaflets shimmer: each turning a little on its own, fast, as the light catches them.)
     const shimmer = sin(uTime.mul(7.3).add(s.mul(19)).add(own.mul(41)).add(aUv.w.mul(9))).mul(0.22).mul(amp).mul(step(float(0.01), abs(aUv.w)));
     const n = normalize(dirToWorld(T, normalize(n0.add(axis.mul(shimmer)))));
@@ -2553,7 +2960,7 @@ export function createTrees(options: TreesOptions): Trees {
       const [a4, b4] = off(PALM_CELL.fanB);
       const isFan = step(float(PALM_CELL.fan - 0.5), aUv.z).mul(step(aUv.z, float(PALM_CELL.fanB + 0.5)));
       const b = aUv.z.greaterThan(float(PALM_CELL.fanB - 0.5));
-      const footAt = toWorld(T, foot.add(atFoot));
+      const footAt = toWorld(T, fit.point(aLimb.xyz));
       const bladePx = L.mul(0.3).mul(uPxPerM).div(max(length(cameraPosition.sub(footAt)), float(0.1)));
       vFanFar = varying(step(own.mul(0.9).add(0.05), smoothstep(float(40), float(22), bladePx)).mul(isFan), "vPalmFanFar");
       vFanOff = varying(vec2(select(b, float(a4), float(a3)), select(b, float(b4), float(b3))), "vPalmFanOff");
@@ -2629,8 +3036,8 @@ export function createTrees(options: TreesOptions): Trees {
       const round = atan(cw, cu);
       const roundT = atan(vPlace.y, vPlace.x);
       const upT = vPlace.z;
-      const streaks = sin(roundT.mul(23).add(sin(upT.mul(2.1).add(roundT.mul(5))).mul(2.2))).mul(0.12).add(sin(roundT.mul(41).sub(upT.mul(1.3))).mul(0.06));
-      const tongue = sin(upT.mul(5.3).add(roundT.mul(3))).mul(0.18).add(sin(upT.mul(13.1).sub(roundT.mul(7))).mul(0.12)).add(sin(upT.mul(2.3).add(roundT.mul(11))).mul(0.1)).add(streaks).add(0.5);
+      const streaks = sin(roundT.mul(17).add(sin(upT.mul(2.4).add(roundT.mul(4))).mul(2.1))).mul(0.22).add(sin(roundT.mul(37).sub(upT.mul(1.7))).mul(0.11));
+      const tongue = sin(upT.mul(4.1).add(roundT.mul(5))).mul(0.18).add(sin(upT.mul(11.3).sub(roundT.mul(9))).mul(0.13)).add(streaks).add(0.5);
       const spIdx = floor(vInfo.x.add(0.001));
       const treeSeed = vInfo.x.sub(spIdx).mul(2);
       const sp = uint(spIdx).mul(SPECIES_ROWS);
@@ -2753,25 +3160,30 @@ export function createTrees(options: TreesOptions): Trees {
 
   /** The wood of tier `t`, drawn for the trees on list `list` (the near tier's: a depth of its bands, `WOOD_DEPTHS`). */
   const woodMaterial = (t: number, list = t) => {
-    const m = new THREE.MeshBasicNodeMaterial({ fog: sceneFog });
+    const m = new THREE.MeshBasicNodeMaterial({ side: t === 0 ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
     const aRadial = attribute<"vec4">("aRadial", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
     const aWood = attribute<"vec4">("aWood", "vec4");
+    const aBone = attribute<"vec2">("aBone", "vec2");
+    const aAxis = attribute<"vec3">("aAxis", "vec3");
     // (Which way the surface faces: out from the centre line, tipped where the wood swells, at a collar or a buttress.)
     const aNormal = attribute<"vec3">("aNormal", "vec3");
     const T = treeOf(t, aLimb.w, list);
     const fit = fitOf(T);
     const centre = fit.point(positionGeometry);
-    const limb = fit.point(aLimb.xyz);
-    const onLimb = select(aLimb.y.lessThan(-0.5), float(0), float(1));
-    const movedRaw = centre.add(windAt(T, centre, limb, onLimb));
+    const bw = boneWindVariant(T, positionGeometry, aBone);
+    const rotVec = (v: Vec3): Vec3 => v.add(rotateVec3DispGpu(v, bw.omegaHere));
+    const movedRaw = fit.point(positionGeometry.add(bw.dispVar));
     const ribbon = t === 0 ? float(1).sub(step(float(0.25), dot(aNormal, aNormal))) : float(0);
     const isProcRoot = t === 0 ? step(aLimb.y, float(-1.5)) : float(0);
     const hideProcRoot = t === 0 ? isProcRoot.mul(float(1).sub(T.r5.y)) : float(0);
     const isMainStem = float(1).sub(step(float(0.5), aWood.y)).mul(float(1).sub(isProcRoot));
-    const stumpMain = t <= 1 ? T.r5.z.mul(isMainStem) : float(0);
+    const isStumpTree = t <= 1 ? select(T.r5.z.greaterThan(0.5).and(T.r5.z.lessThan(1.5)), float(1), float(0)) : float(0);
+    const isExplicitFoot = t === 0 ? step(float(1.5), T.r5.z) : float(0);
+    const footOff = t === 0 ? uint(T.r5.w) : uint(0);
+    const stumpMain = t <= 1 ? isStumpTree.mul(isMainStem) : float(0);
     const yHold = max(float(RAILE_BH), T.r1.y);
-    const radFitted = fit.radial(aRadial.xyz);
+    const radFitted = fit.radial(rotVec(aRadial.xyz));
     const radHorizLen = length(vec2(radFitted.x, radFitted.z));
     const radLen = max(length(radFitted), float(1e-4));
     const stumpCapOk = t <= 1
@@ -2782,22 +3194,24 @@ export function createTrees(options: TreesOptions): Trees {
     const stumpPin = stumpMain.mul(float(1).sub(smoothstep(yHold, yHold.add(0.4), centre.y))).mul(stumpCapOk);
     const moved = mix(movedRaw, vec3(0, movedRaw.y, 0), stumpPin);
     const atCentre = toWorld(T, moved);
+    const restCentreWorld = toWorld(T, centre);
     // (A near twig is a ribbon (geometry.ts `ribbonRing`, no normal): turned to the eye, square to the wood as
     // fitted, its two sides out along that. Lit as a round twig is: facing the eye in its middle, and half
     // way out to its sides at its edges.)
     const eyeT = normalize(dirToTree(T, cameraPosition.sub(atCentre)));
-    const axisT = fit.point(positionGeometry.add(attribute<"vec3">("aAxis", "vec3").mul(0.05))).sub(centre);
+    const axisT = fit.point(positionGeometry.add(rotVec(aAxis).mul(0.05))).sub(centre);
     const across = cross(axisT, eyeT);
     const side = across.div(max(length(across), float(1e-6)));
     const radialBase = t === 0 ? mix(radFitted, side.mul(aRadial.x), ribbon) : radFitted;
     const radialDirBase = t === 0 ? mix(normalize(radFitted), normalize(side.mul(sign(aRadial.x)).add(eyeT.mul(0.01))), ribbon) : normalize(radFitted);
-    const facingBase = t === 0 ? mix(fit.radial(aNormal), normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : fit.radial(aNormal);
+    const rotNormal = fit.radial(rotVec(aNormal));
+    const facingBase = t === 0 ? mix(rotNormal, normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : rotNormal;
 
     // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots.)
     const special = step(float(1.5), aWood.w);
     const boots = step(float(2.5), aWood.w);
 
-    // Raile (1982) trunk-foot envelope when `stump` is set on this tree (`T.r5.z > 0.5`).
+    // Raile (1982) trunk-foot envelope when `stump` is set on this tree (`T.r5.z` in `(0.5, 1.5)`).
     const r0 = aRadial.w.mul(fit.wood);
     const radStump = normalize(vec3(radFitted.x, float(0), radFitted.z).add(vec3(1e-6, 0, 0)));
     const angleStump = atan(radStump.z, radStump.x);
@@ -2819,27 +3233,76 @@ export function createTrees(options: TreesOptions): Trees {
     const rAboveBh = select(special.greaterThan(0.5), max(T.r1.w, r0), T.r1.w);
     const rTarget = select(hRaw.lessThanEqual(float(RAILE_BH)), rFluted, rAboveBh);
     const stumpRegion = stumpMain.mul(float(1).sub(smoothstep(yHold, yHold.add(max(float(0.4), T.r1.x.sub(yHold).mul(0.25))), hRaw))).mul(stumpCapOk);
-    const rEff = mix(r0, rTarget, stumpRegion);
+
+    // Exact `TreeFoot` evaluation (`treesR` packed data) for near-tier lower stem rings (`hRaw < 2.65`, `footOff > 0`).
+    const footActive =
+      t === 0
+        ? footOff
+            .greaterThan(uint(0))
+            .and(isMainStem.greaterThan(0.5))
+            .and(ribbon.lessThan(0.5))
+            .and(isStumpTree.lessThan(0.5))
+            .and(hRaw.lessThan(float(2.65)))
+        : uint(0).greaterThan(uint(1));
+    const radWorldXZ = t === 0 ? dirToWorld(T, vec3(aRadial.x.mul(T.r3.z), float(0), aRadial.z)) : vec3(1, 0, 0);
+    const uHoriz = t === 0 ? normalize(vec2(radWorldXZ.x, radWorldXZ.z).add(vec2(1e-6, 0))) : vec2(1, 0);
+    const wantStem = t === 0 ? uint(clamp(floor(aWood.y.negate().add(0.5)), float(0), float(15))) : uint(0);
+    const footRes =
+      t === 0
+        ? (evalTreeFootFn(select(footActive, footOff, uint(0)), wantStem, radWorldXZ.x, radWorldXZ.z, hRaw) as unknown as {
+            element: (c: number) => Vec3;
+          })
+        : null;
+    const fPos = footRes ? vec3(footRes.element(0)) : vec3(0, 0, 0);
+    const nFootWorld = footRes ? vec3(footRes.element(1)) : vec3(0, 1, 0);
+    const fMeta = footRes ? vec3(footRes.element(2)) : vec3(0, 0, 0);
+    const radialAxisDot = t === 0 ? abs(dot(normalize(aRadial.xyz.add(vec3(1e-6, 0, 0))), normalize(aAxis.add(vec3(0, 1e-6, 0))))) : float(0);
+    const footCapOk = t === 0 ? float(1).sub(smoothstep(float(0.65), float(0.85), radialAxisDot)).mul(float(1).sub(ribbon)) : float(0);
+    const footBlendSpan = max(float(0.55), min(float(1.1), T.r1.x.sub(fMeta.x).mul(0.28)));
+    const footW = t === 0 ? select(footActive, float(1).sub(smoothstep(fMeta.x, fMeta.x.add(footBlendSpan), hRaw)).mul(footCapOk), float(0)) : float(0);
+
+    const rVar = mix(r0, rTarget, stumpRegion);
+    const rEff = t === 0 ? mix(rVar, fPos.z, footW) : rVar;
     const radial = mix(radialBase, radStump, stumpRegion);
     const radialDir = mix(radialDirBase, radStump, stumpRegion);
-    const facing = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
+    const facingStump = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
 
     // (A twig thinner than half a pixel in the picture is shrunk away (`KEEP_THIN`). The trunk and limbs never are.)
     const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
     const inCushion = scanned ? T.srow(8).x.mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
-    const keepThin = select(stumpRegion.greaterThan(0.5), float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
-    const surface = moved.add(radial.mul(rEff.mul(keepThin)));
-    const atRaw = toWorld(T, surface);
+    const keepFootOrStump = t === 0 ? stumpRegion.greaterThan(0.5).or(footW.greaterThan(0.01)) : stumpRegion.greaterThan(0.5);
+    const keepThin = select(keepFootOrStump, float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
+    const surface = moved.add(radial.mul(rVar.mul(keepThin)));
+    const atVarRaw = toWorld(T, surface);
+    const windDelta = atCentre.sub(restCentreWorld);
+    const windScale = t === 0 ? select(isExplicitFoot.greaterThan(0.5), float(0), smoothstep(float(0), float(0.08), max(hRaw, float(0)))) : float(0);
+    const atFootWorld =
+      t === 0
+        ? vec3(T.r0.x.add(fPos.x).add(uHoriz.x.mul(fPos.z)), T.r0.y.add(hRaw), T.r0.z.add(fPos.y).add(uHoriz.y.mul(fPos.z))).add(windDelta.mul(windScale))
+        : atVarRaw;
+    const atRaw = t === 0 ? mix(atVarRaw, atFootWorld, footW) : atVarRaw;
     const groundY = t === 0 && world.ground ? world.ground(vec2(atRaw.x, atRaw.z)) : T.r0.y;
     const groundDelta = clamp(groundY.sub(T.r0.y), float(-3.5), float(3.5));
     const flareTop = max(T.r1.y.mul(0.55), float(1.35));
-    const drape = t === 0 && world.ground ? float(1).sub(smoothstep(float(0.22), flareTop, max(surface.y, float(0)))).mul(float(1).sub(stumpMain)) : float(0);
+    const drapeSuppress = max(stumpMain, select(isExplicitFoot.greaterThan(0.5), footW, float(0)));
+    const drape = t === 0 && world.ground ? float(1).sub(smoothstep(float(0.22), flareTop, max(surface.y, float(0)))).mul(float(1).sub(drapeSuppress)) : float(0);
     const atDrape = t === 0 && world.ground ? vec3(atRaw.x, atRaw.y.add(groundDelta.mul(drape)), atRaw.z) : atRaw;
-    const at = select(hideProcRoot.greaterThan(0.5), vec3(T.r0.x, T.r0.y.sub(1), T.r0.z), atDrape);
+    const rotAxisY = t === 0 ? fit.radial(rotVec(aAxis)).y : float(0);
+    const weepWoodK = t === 0 ? ribbon.mul(smoothstep(float(-0.35), float(-0.75), rotAxisY)) : float(0);
+    const wDirWood = normalize(vec3(uWind.x, float(0), uWind.y).add(vec3(1e-4, 0, 0)));
+    const woodWave = wDirWood.mul(
+      sin(uTime.mul(4.4).sub(positionGeometry.y.mul(1.9)).add(T.r2.w.mul(12.0)))
+        .mul(0.045)
+        .mul(clamp(uWind.z.div(8.0), float(0), float(1.4)))
+        .mul(weepWoodK),
+    );
+    const at = select(hideProcRoot.greaterThan(0.5), vec3(T.r0.x, T.r0.y.sub(1), T.r0.z), atDrape.add(woodWave));
     const aboveGround = max(at.y.sub(groundY), float(0));
-    const nWorld = dirToWorld(T, facing);
+    const nWorld = normalize(mix(dirToWorld(T, facingStump), nFootWorld, footW));
+    const facing = normalize(mix(facingStump, dirToTree(T, nFootWorld), footW));
+    const radialDirWorld = normalize(mix(dirToWorld(T, radialDir), vec3(uHoriz.x, float(0), uHoriz.y), footW));
     const C = crownAt(T, at, nWorld, dot(positionGeometry, vec3(0.731, 1.37, 0.513)).fract());
     const bark = T.srow(1);
     // (Paler up the trunk where the species' bark is: a eucalyptus's, a plane's.)
@@ -2870,9 +3333,14 @@ export function createTrees(options: TreesOptions): Trees {
       barkCol = select(code.greaterThan(0.5), mix(footOrBark, pow(max(vec3(r, g, b), vec3(0)).div(255), vec3(2.2)), along), footOrBark);
     }
     const albedo = mix(mix(barkCol, vec3(0.055, 0.047, 0.038), twig.mul(0.85)), basesCol, special).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
+    const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
+    const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
+    const grooveFoot = clamp(fMeta.y.sub(fPos.z).div(max(fMeta.y.mul(0.08), float(1e-3))), float(0), float(1)).mul(low).mul(float(1).sub(ribbon));
+    const groove = mix(mix(grooveOld, grooveStump, stumpRegion), grooveFoot, footW);
     // (Darker at its foot, in the grass and its own shade, with warm sky/ground-bounce fill so shaded bark keeps grain relief.)
-    const collar = mix(float(0.86), float(1), smoothstep(float(0), float(0.22), aboveGround));
-    const foot = mix(float(0.78), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar);
+    const collar = mix(float(0.68), float(1), smoothstep(float(0), float(0.28), aboveGround));
+    const foot = mix(float(0.72), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.22)));
     const woodSky = max(C.sky, float(0.45));
     const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
@@ -2883,10 +3351,6 @@ export function createTrees(options: TreesOptions): Trees {
     // side away from the sun. None on twigs. As much as the style and the species' bark take.)
     const facesUp = smoothstep(float(0.3), float(0.85), nWorld.y);
     const away = smoothstep(float(0.2), float(-0.6), dot(normalize(vec2(nWorld.x, nWorld.z).add(vec2(1e-4, 0))), normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)))));
-    const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
-    const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
-    const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
-    const groove = mix(grooveOld, grooveStump, stumpRegion);
     const collarMoss = float(1).sub(smoothstep(float(0.05), float(0.35), aboveGround)).mul(0.22).mul(float(1).sub(ribbon));
     const mossAmount = clamp(facesUp.mul(mix(float(0.45), float(1), away)).add(low.mul(mix(float(0.3), float(1), away)).mul(0.75)).add(groove.mul(0.8)).add(collarMoss), 0, 1)
       .mul(smoothstep(float(0.025), float(0.07), thick))
@@ -2899,16 +3363,15 @@ export function createTrees(options: TreesOptions): Trees {
     // the photographs come, the bark is drawn as without them.)
     if (scanned && t === 0) {
       const aFrame = attribute<"vec3">("aFrame", "vec3");
-      const aAxis = attribute<"vec3">("aAxis", "vec3");
       // (Directions out of the tree's frame, fitted as its normals are.)
       const toW = (v: Vec3): Vec3 => dirToWorld(T, normalize(fit.radial(v)));
       const upper = surface.y.div(max(T.r1.x, float(0.01)));
       const vE = varying(nWorld, "vWoodE");
-      const vR = varying(dirToWorld(T, radialDir), "vWoodR");
-      const vU = varying(toW(aFrame), "vWoodU");
-      const vD = varying(toW(aAxis), "vWoodD");
+      const vR = varying(radialDirWorld, "vWoodR");
+      const vU = varying(toW(rotVec(aFrame)), "vWoodU");
+      const vD = varying(toW(rotVec(aAxis)), "vWoodD");
       const barkShareRaw = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
-      const barkShare = mix(barkShareRaw, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion);
+      const barkShare = mix(barkShareRaw, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), max(stumpRegion, footW));
       const vGeo = varying(vec4(rEff.mul(keepThin).mul(barkShare), aWood.x.mul(fit.trunkUp), upper, twig), "vWoodGeo");
       const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, pale), "vWoodLight");
       const vWoodAt = varying(at, "vWoodWorldAt");
@@ -2920,7 +3383,9 @@ export function createTrees(options: TreesOptions): Trees {
       const vAirAdd = airAdd ? varying(airAdd, "vWoodAirAdd") : null;
       const vAirMul = airAdd ? varying(intoAir(vec3(1), at).sub(airAdd), "vWoodAirMul") : null;
       const vMossRaw = varying(vec4(mossAlbedo, mossAmount), "vWoodMoss");
-      const still = moved.add(radial.mul(rEff.mul(keepThin)));
+      const stillVar = moved.add(radial.mul(rVar.mul(keepThin)));
+      const stillFoot = dirToTree(T, atFootWorld.sub(T.r0.xyz));
+      const still = mix(stillVar, stillFoot, footW);
       const vPlace = varying(vec3(still.x, still.z, still.y), "vWoodPlace");
       m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, vShares);
     } else {
@@ -4146,11 +4611,14 @@ export function createTrees(options: TreesOptions): Trees {
   shadeTex.needsUpdate = true;
   const shadeNode = texture(shadeTex);
   const uShadeArea = uniform(new THREE.Vector4(0, 0, 1, 1));
+  const uShadeSize = uniform(new THREE.Vector2(1, 1));
   let warnedDepth = false;
   const bakeShade = (area: { x0: number; z0: number; width: number; depth: number; cell: number }) => {
     const nx = Math.max(1, Math.ceil(area.width / area.cell));
     const nz = Math.max(1, Math.ceil(area.depth / area.cell));
     const sun = uSun.value.clone().normalize();
+    const canopyGrid = new Float32Array(nx * nz).fill(1);
+    const boleGrid = new Float32Array(nx * nz).fill(1);
     const trans = new Float32Array(nx * nz).fill(1);
     if (sun.y > 0.02) {
       const phenos = species.map((sp) => evalTreeSpeciesPhenology(sp, leafDayOf(environment)));
@@ -4197,6 +4665,8 @@ export function createTrees(options: TreesOptions): Trees {
         const dz = sun.z / rx;
         const a = dx * dx + dy * dy + dz * dz;
         const ray = dirToFit(fit, sunArr);
+        const sh2 = sun.x * sun.x + sun.z * sun.z;
+        const boleTop = Math.max(0.5, s.crownBase * 1.08);
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) {
             const gx = area.x0 + (i + 0.5) * area.cell;
@@ -4216,10 +4686,62 @@ export function createTrees(options: TreesOptions): Trees {
               }
             }
             // (Its own leaves and wood: the same box the shaders march, from the ground up the sun's ray.)
-            const through = structure > 0 ? sunThrough(vol, worldToCrownFit(fit, [gx, p.y, gz]), ray.dir, density * retFactor) : 1;
-            trans[j * nx + i] *= shade + (through - shade) * structure;
+            const through = structure > 0 ? sunThrough(vol, worldToCrownFit(fit, [gx, p.y, gz]), ray.dir, density * retFactor * 1.45) : 1;
+            const cap = 0.35 + 0.65 * shade;
+            const hSmooth = Math.max(0, 0.14 - Math.abs(through - cap)) / 0.14;
+            const boundedThrough = Math.min(through, cap) - hSmooth * hSmooth * (0.14 * 0.25);
+            const canopyTrans = shade + (boundedThrough - shade) * structure;
+            // Root-collar ambient occlusion & bandlimited analytic ray-cylinder trunk cast shadow.
+            const dFoot = Math.hypot(gx - p.x, gz - p.z);
+            const collarAo = 1 - 0.52 * Math.exp(-((dFoot / Math.max(0.22, s.trunkRadius * 2.2)) ** 2));
+            let trunkTrans = 1;
+            if (sh2 > 1e-6) {
+              const tClosest = ((p.x - gx) * sun.x + (p.z - gz) * sun.z) / sh2;
+              if (tClosest > 0) {
+                const yHit = tClosest * sun.y;
+                if (yHit >= 0 && yHit <= boleTop) {
+                  const rBole = s.trunkRadius * (1 + 0.55 * Math.exp(-yHit / 0.45));
+                  const dPerp = Math.hypot(gx + sun.x * tClosest - p.x, gz + sun.z * tClosest - p.z);
+                  const rEff = Math.max(rBole, area.cell * 0.55);
+                  const halfEdge = Math.max(rBole * 0.45, area.cell * 0.65);
+                  const inner = rEff - halfEdge * 0.5;
+                  const outer = rEff + halfEdge * 0.5;
+                  if (dPerp < outer) {
+                    const u = Math.min(1, Math.max(0, (dPerp - inner) / Math.max(1e-4, outer - inner)));
+                    const sStep = u * u * (3 - 2 * u);
+                    const maxDrop = Math.min(0.94, 0.94 * (rBole / rEff));
+                    trunkTrans = 1 - maxDrop * (1 - sStep);
+                  }
+                }
+              }
+            }
+            const idx = j * nx + i;
+            canopyGrid[idx] *= canopyTrans;
+            boleGrid[idx] *= trunkTrans * collarAo;
           }
         }
+      }
+      if (nx > 1 && nz > 1) {
+        const tmp = new Float32Array(nx * nz);
+        for (let j = 0; j < nz; j++) {
+          const row = j * nx;
+          for (let i = 0; i < nx; i++) {
+            const im = i > 0 ? i - 1 : 0;
+            const ip = i < nx - 1 ? i + 1 : nx - 1;
+            tmp[row + i] = (canopyGrid[row + im] + 2 * canopyGrid[row + i] + canopyGrid[row + ip]) * 0.25;
+          }
+        }
+        for (let j = 0; j < nz; j++) {
+          const jm = (j > 0 ? j - 1 : 0) * nx;
+          const j0 = j * nx;
+          const jp = (j < nz - 1 ? j + 1 : nz - 1) * nx;
+          for (let i = 0; i < nx; i++) {
+            canopyGrid[j0 + i] = (tmp[jm + i] + 2 * tmp[j0 + i] + tmp[jp + i]) * 0.25;
+          }
+        }
+      }
+      for (let q = 0; q < nx * nz; q++) {
+        trans[q] = canopyGrid[q] * boleGrid[q];
       }
     }
     const data = new Uint8Array(nx * nz * 4);
@@ -4236,25 +4758,42 @@ export function createTrees(options: TreesOptions): Trees {
     shadeNode.value = next;
     if (old !== shadeTex) old.dispose();
     uShadeArea.value.set(area.x0, area.z0, nx * area.cell, nz * area.cell);
+    uShadeSize.value.set(nx, nz);
+  };
+  const sampleShadeBspline = (uvIn: Vec2): Float => {
+    const invTex = vec2(1).div(max(uShadeSize, vec2(1)));
+    const tc = uvIn.mul(uShadeSize).sub(0.5);
+    const base = floor(tc);
+    const f = tc.sub(base);
+    const oneMinusF = vec2(1).sub(f);
+    const f2 = f.mul(f);
+    const f3 = f2.mul(f);
+    const w0 = oneMinusF.mul(oneMinusF).mul(oneMinusF).mul(1 / 6);
+    const w1 = f3.mul(3).sub(f2.mul(6)).add(4).mul(1 / 6);
+    const w3 = f3.mul(1 / 6);
+    const g0 = w0.add(w1);
+    const g1 = vec2(1).sub(g0);
+    const h0 = base.sub(0.5).add(w1.div(max(g0, vec2(1e-5)))).mul(invTex);
+    const h1 = base.add(1.5).add(w3.div(max(g1, vec2(1e-5)))).mul(invTex);
+    const s00 = shadeNode.sample(clamp(vec2(h0.x, h0.y), vec2(0), vec2(1))).level(float(0)).r;
+    const s10 = shadeNode.sample(clamp(vec2(h1.x, h0.y), vec2(0), vec2(1))).level(float(0)).r;
+    const s01 = shadeNode.sample(clamp(vec2(h0.x, h1.y), vec2(0), vec2(1))).level(float(0)).r;
+    const s11 = shadeNode.sample(clamp(vec2(h1.x, h1.y), vec2(0), vec2(1))).level(float(0)).r;
+    return mix(mix(s11, s01, g0.x), mix(s10, s00, g0.x), g0.y);
   };
   const sunAt = (xz: Vec2): Float => {
     const invArea = vec2(1).div(max(vec2(uShadeArea.z, uShadeArea.w), vec2(1e-4)));
-    const uv = xz.sub(vec2(uShadeArea.x, uShadeArea.y)).mul(invArea);
-    const inside = step(float(0), uv.x).mul(step(float(0), uv.y)).mul(step(uv.x, float(1))).mul(step(uv.y, float(1)));
-    const sBase = shadeNode.sample(uv).level(float(0)).r;
-    // Wind-animated canopy sway & dappled leaf-gap sun-flecks inside crown penumbras (`0` extra texture slots).
-    const penumbra = clamp(sBase.mul(float(1).sub(sBase)).mul(4), float(0), float(1));
+    const uvRaw = xz.sub(vec2(uShadeArea.x, uShadeArea.y)).mul(invArea);
+    const inside = step(float(0), uvRaw.x).mul(step(float(0), uvRaw.y)).mul(step(uvRaw.x, float(1))).mul(step(uvRaw.y, float(1)));
     const wLen = max(length(uWind.xy), float(1e-4));
     const wDir = uWind.xy.div(wLen);
-    const swayAmp = clamp(uWind.z.div(8), float(0.08), float(1.4));
-    const gustPhase = xz.x.mul(0.27).add(xz.y.mul(0.19)).sub(uTime.mul(max(uWind.z, float(1.2))).mul(0.55));
-    const swayWorld = wDir.mul(sin(gustPhase).mul(0.7).mul(swayAmp)).add(vec2(wDir.y.negate(), wDir.x).mul(cos(gustPhase.mul(1.7)).mul(0.35).mul(swayAmp)));
-    const uvSway = clamp(uv.add(swayWorld.mul(invArea)), vec2(0.001), vec2(0.999));
-    const sSway = shadeNode.sample(uvSway).level(float(0)).r;
-    const pDap = xz.sub(wDir.mul(uTime.mul(max(uWind.z, float(1.0))).mul(0.42)));
-    const fleck = sin(pDap.x.mul(3.1).add(pDap.y.mul(2.3)).add(uTime.mul(2.4))).mul(cos(pDap.y.mul(3.7).sub(pDap.x.mul(2.1)).sub(uTime.mul(1.9)))).mul(0.16);
-    const dapple = clamp(mix(sBase, sSway, penumbra).add(fleck.mul(penumbra)), float(0), float(1));
-    return mix(float(1), dapple, inside);
+    const swayAmp = clamp(uWind.z.mul(0.004), float(0), float(0.04));
+    const gustPhase = xz.x.mul(0.31).add(xz.y.mul(0.23)).sub(uTime.mul(uWind.z.mul(0.28)));
+    const xzSample = xz.add(
+      wDir.mul(sin(gustPhase).mul(swayAmp)).add(vec2(wDir.y.negate(), wDir.x).mul(cos(gustPhase.mul(1.6)).mul(0.5).mul(swayAmp))),
+    );
+    const uvSample = xzSample.sub(vec2(uShadeArea.x, uShadeArea.y)).mul(invArea);
+    return mix(float(1), sampleShadeBspline(uvSample), inside);
   };
 
   // ---- The photographs: fetched, then put in place of the drawn bark and cards. ----
@@ -4424,13 +4963,14 @@ export function createTrees(options: TreesOptions): Trees {
   let forceCount = 0;
   const pieces = TIER_SHAPES.map((_, t) => ({ dabs: dabSets[t].index.length / 6, wood: woodSets[t].index.length / 3, sheets: sheetSets[t].index.length / 3, fronds: frondSets[t].index.length / 3 }));
 
-  return {
+  const out: Trees = {
     object: group,
     environment,
     style,
     detail,
     plan,
     grown,
+    feet: effectiveFeet,
     pieces,
     show,
     setDepthTexture(depthTexture) {
@@ -4447,6 +4987,9 @@ export function createTrees(options: TreesOptions): Trees {
         forceRows[i].set(forceData[i * 4], forceData[i * 4 + 1], forceData[i * 4 + 2], forceData[i * 4 + 3]);
       }
       uWindStep.value.w = forceCount;
+    },
+    get windPhase() {
+      return gustPhase;
     },
     update(renderer, camera, timeS) {
       if (!warnedDepth && !renderer.reversedDepthBuffer) {
@@ -4575,7 +5118,6 @@ export function createTrees(options: TreesOptions): Trees {
       species = list;
       looks = species.map((s) => scanLookOf(s, scanOpts?.looks));
       packSpecies();
-      packVarWind();
       speciesAttr.needsUpdate = true;
       impDirty = true;
     },
@@ -4685,4 +5227,208 @@ export function createTrees(options: TreesOptions): Trees {
       shadeTex.dispose();
     },
   };
+  WOOD_CPU_STATES.set(out, { N, treeData, variantData, nearWood: woodSets[0] });
+  return out;
+}
+
+const WOOD_CPU_STATES = new WeakMap<
+  Trees,
+  {
+    N: number;
+    treeData: Float32Array;
+    variantData: Float32Array;
+    nearWood: Pieces;
+  }
+>();
+
+export interface ExtractedNearWoodMesh {
+  /** World-space triangle vertices `[x0, y0, z0, x1, y1, z1, x2, y2, z2, ...]` (9 floats per triangle). */
+  positions: Float32Array;
+  /** Per-triangle root stem index (`0..K-1`), or `-1` for branches / ribbons / procedural roots. */
+  stemIndices: Int16Array;
+  /** Per-vertex `TreeFoot` blend weight (`3` floats per triangle, `1.0` inside `TreeFoot`). */
+  footWeights: Float32Array;
+}
+
+const cpuSmoothstep = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / Math.max(1e-9, e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Evaluate near-tier wood mesh triangles for tree `treeIndex` in world space at rest (`wind = 0`),
+ * mirroring the exact vertex equations of `woodMaterial(0)` on `trees`'s GPU buffers.
+ */
+export function extractNearWoodTrianglesCpu(trees: Trees, treeIndex: number): ExtractedNearWoodMesh {
+  const state = WOOD_CPU_STATES.get(trees);
+  if (!state) throw new Error("extractNearWoodTrianglesCpu: unknown Trees instance");
+  const { N, treeData, variantData, nearWood } = state;
+  if (treeIndex < 0 || treeIndex >= N) throw new RangeError(`treeIndex ${treeIndex} out of bounds [0, ${N})`);
+
+  const tb = treeIndex * TREE_ROWS * 4;
+  const rx = treeData[tb], ry = treeData[tb + 1], rz = treeData[tb + 2], yaw = treeData[tb + 3];
+  const r1x = treeData[tb + 4], r1y = treeData[tb + 5], r1z = treeData[tb + 6], r1w = treeData[tb + 7];
+  const r2w = treeData[tb + 11];
+  const r3x = treeData[tb + 12], r3y = treeData[tb + 13], mirror = treeData[tb + 14], vIdx = Math.round(treeData[tb + 15]);
+  const r5x = treeData[tb + 20], r5y = treeData[tb + 21], r5z = treeData[tb + 22], footOff = Math.round(treeData[tb + 23]);
+
+  const vb = vIdx * 12;
+  const v0x = variantData[vb], v0y = variantData[vb + 1], v0z = variantData[vb + 2], v0w = variantData[vb + 3];
+  const across = r1z / v0z;
+  const trunkUp = r1y / Math.max(v0y, 0.01);
+  const crownUp = (r1x - r1y) / Math.max(v0x - v0y, 0.01);
+  const woodScale = r1w / v0w;
+  const yawC = Math.cos(yaw);
+  const yawS = Math.sin(yaw);
+
+  const isStumpTree = r5z > 0.5 && r5z < 1.5;
+  const yHold = Math.max(RAILE_BH, r1y);
+  const leanBend = (y: number) => {
+    const b = Math.max(r1y, 0.05);
+    const quad = y <= 0 ? y : y - (y * y * ((1 - LEAN_CROWN_SLOPE) * 0.5)) / b;
+    const lin = b * ((1 - LEAN_CROWN_SLOPE) * 0.5) + y * LEAN_CROWN_SLOPE;
+    const regular = y < b ? quad : lin;
+    if (!isStumpTree) return regular;
+    const ySub = Math.max(y - yHold, 0);
+    const bSub = Math.max((r1x - yHold) * 0.5, 0.25);
+    if (y <= yHold) return 0;
+    return ySub < bSub ? (ySub * ySub * LEAN_CROWN_SLOPE * 0.5) / bSub : (ySub - bSub * 0.5) * LEAN_CROWN_SLOPE;
+  };
+  const toWorld = (qx: number, qy: number, qz: number): [number, number, number] => {
+    const ly = leanBend(qy);
+    const lx = qx + r3x * ly;
+    const lz = qz + r3y * ly;
+    return [rx + lx * yawC + lz * yawS, ry + qy, rz + lz * yawC - lx * yawS];
+  };
+  const dirToWorldXZ = (dx: number, dz: number): [number, number] => [dx * yawC + dz * yawS, dz * yawC - dx * yawS];
+
+  const foot = trees.feet[treeIndex];
+  const range = nearWood.ranges[vIdx];
+  if (!range || range.indexCount === 0) {
+    return { positions: new Float32Array(0), stemIndices: new Int16Array(0), footWeights: new Float32Array(0) };
+  }
+
+  const posArr = nearWood.attributes.position.array;
+  const radArr = nearWood.attributes.aRadial.array;
+  const nrmArr = nearWood.attributes.aNormal.array;
+  const limbArr = nearWood.attributes.aLimb.array;
+  const woodArr = nearWood.attributes.aWood.array;
+  const axisArr = nearWood.attributes.aAxis.array;
+
+  const evalVert = (vi: number): { pos: [number, number, number]; stemIdx: number; footW: number } => {
+    const px = posArr[3 * vi], py = posArr[3 * vi + 1], pz = posArr[3 * vi + 2];
+    const ax0 = radArr[4 * vi], ay0 = radArr[4 * vi + 1], az0 = radArr[4 * vi + 2], rBase = radArr[4 * vi + 3];
+    const nx0 = nrmArr[3 * vi], ny0 = nrmArr[3 * vi + 1], nz0 = nrmArr[3 * vi + 2];
+    const limbY = limbArr[4 * vi + 1];
+    const woodY = woodArr[4 * vi + 1];
+    const woodW = woodArr[4 * vi + 3];
+    const axisX = axisArr[3 * vi], axisY = axisArr[3 * vi + 1], axisZ = axisArr[3 * vi + 2];
+
+    const cy = py < 0 ? py * Math.max(trunkUp, 0.75) : py < v0y ? py * trunkUp : r1y + (py - v0y) * crownUp;
+    const cx = px * mirror * across;
+    const cz = pz * across;
+
+    const isRibbon = nx0 * nx0 + ny0 * ny0 + nz0 * nz0 < 0.25;
+    const isProcRoot = limbY <= -1.5;
+    if (isProcRoot && r5y < 0.5) return { pos: [rx, ry - 1, rz], stemIdx: -1, footW: 0 };
+
+    const isMainStem = woodY < 0.5 && !isProcRoot;
+    const r0 = rBase * woodScale;
+    const fx = ax0 * mirror;
+    const fy = ay0;
+    const fz = az0;
+    const hRaw = cy;
+
+    let stumpRegion = 0;
+    let rVar = r0;
+    let radX = fx, radY = fy, radZ = fz;
+    if (isStumpTree && isMainStem && !isRibbon) {
+      const fhl = Math.hypot(fx, fz);
+      const fl = Math.max(Math.hypot(fx, fy, fz), 1e-4);
+      const stumpCapOk = cpuSmoothstep(0.05, 0.25, fhl) * (1 - cpuSmoothstep(0.35, 0.55, Math.abs(fy) / fl));
+      const hcS = Math.max(0, Math.min(RAILE_BH, hRaw));
+      const sPhase = r2w * Math.PI * 2;
+      const srl = Math.hypot(fx, fz) || 1;
+      const sx = fx / srl, sz = fz / srl;
+      const angS = Math.atan2(sz, sx);
+      const { r: rFluted } = evalStumpFlutedRadius(r1w, r5x, hcS, angS, sPhase);
+      const special = woodW >= 1.5;
+      const rAbove = special ? Math.max(r1w, r0) : r1w;
+      const rTarget = hRaw <= RAILE_BH ? rFluted : rAbove;
+      stumpRegion = (1 - cpuSmoothstep(yHold, yHold + Math.max(0.4, (r1x - yHold) * 0.25), hRaw)) * stumpCapOk;
+      rVar = r0 * (1 - stumpRegion) + rTarget * stumpRegion;
+      radX = fx * (1 - stumpRegion) + sx * stumpRegion;
+      radY = fy * (1 - stumpRegion);
+      radZ = fz * (1 - stumpRegion) + sz * stumpRegion;
+    }
+
+    const stumpPin = isStumpTree && isMainStem && !isRibbon
+      ? (1 - cpuSmoothstep(yHold, yHold + 0.4, cy)) * cpuSmoothstep(0.05, 0.25, Math.hypot(fx, fz)) * (1 - cpuSmoothstep(0.35, 0.55, Math.abs(fy) / Math.max(Math.hypot(fx, fy, fz), 1e-4)))
+      : 0;
+    const mx = cx * (1 - stumpPin);
+    const mz = cz * (1 - stumpPin);
+    const atVar = toWorld(mx + radX * rVar, cy + radY * rVar, mz + radZ * rVar);
+
+    let footW = 0;
+    let stemIdx = -1;
+    let atFoot: [number, number, number] = atVar;
+    if (footOff > 0 && hRaw < 2.65 && isMainStem && !isRibbon && !isStumpTree && foot && foot.stems.length > 0) {
+      const wantStem = Math.max(0, Math.min(15, Math.floor(-woodY + 0.5)));
+      stemIdx = Math.min(wantStem, foot.stems.length - 1);
+      const stem = foot.stems[stemIdx];
+      const [rwX, rwZ] = dirToWorldXZ(fx, fz);
+      const rwl = Math.hypot(rwX + 1e-6, rwZ) || 1;
+      const ux = (rwX + 1e-6) / rwl;
+      const uz = rwZ / rwl;
+      const theta = Math.atan2(uz, ux);
+      const [scx, scz] = evalStemCenter(stem, hRaw);
+      const { r: rFoot } = evalStemRadiusAndGrad(stem, foot.raileB, hRaw, theta);
+      const aL = Math.hypot(ax0, ay0, az0) || 1;
+      const bL = Math.hypot(axisX, axisY, axisZ) || 1;
+      const rDot = Math.abs((ax0 * axisX + ay0 * axisY + az0 * axisZ) / (aL * bL));
+      const footCapOk = 1 - cpuSmoothstep(0.65, 0.85, rDot);
+      const blendSpan = Math.max(0.55, Math.min(1.1, (r1x - stem.top) * 0.28));
+      footW = (1 - cpuSmoothstep(stem.top, stem.top + blendSpan, hRaw)) * footCapOk;
+      atFoot = [rx + scx + ux * rFoot, ry + hRaw, rz + scz + uz * rFoot];
+    }
+
+    return {
+      pos: [
+        atVar[0] * (1 - footW) + atFoot[0] * footW,
+        atVar[1] * (1 - footW) + atFoot[1] * footW,
+        atVar[2] * (1 - footW) + atFoot[2] * footW,
+      ],
+      stemIdx: footW > 0 ? stemIdx : -1,
+      footW,
+    };
+  };
+
+  const triCount = Math.floor(range.indexCount / 3);
+  const positions = new Float32Array(triCount * 9);
+  const stemIndices = new Int16Array(triCount);
+  const footWeights = new Float32Array(triCount * 3);
+  const cache = new Map<number, ReturnType<typeof evalVert>>();
+  const getV = (idx: number) => {
+    let v = cache.get(idx);
+    if (!v) {
+      v = evalVert(idx);
+      cache.set(idx, v);
+    }
+    return v;
+  };
+  for (let t = 0; t < triCount; t++) {
+    const i0 = range.baseVertex + nearWood.index[range.firstIndex + t * 3];
+    const i1 = range.baseVertex + nearWood.index[range.firstIndex + t * 3 + 1];
+    const i2 = range.baseVertex + nearWood.index[range.firstIndex + t * 3 + 2];
+    const v0 = getV(i0), v1 = getV(i1), v2 = getV(i2);
+    const po = t * 9;
+    positions[po] = v0.pos[0]; positions[po + 1] = v0.pos[1]; positions[po + 2] = v0.pos[2];
+    positions[po + 3] = v1.pos[0]; positions[po + 4] = v1.pos[1]; positions[po + 5] = v1.pos[2];
+    positions[po + 6] = v2.pos[0]; positions[po + 7] = v2.pos[1]; positions[po + 8] = v2.pos[2];
+    stemIndices[t] = v0.stemIdx >= 0 && v1.stemIdx === v0.stemIdx && v2.stemIdx === v0.stemIdx ? v0.stemIdx : -1;
+    footWeights[t * 3] = v0.footW;
+    footWeights[t * 3 + 1] = v1.footW;
+    footWeights[t * 3 + 2] = v2.footW;
+  }
+  return { positions, stemIndices, footWeights };
 }

@@ -1,4 +1,25 @@
-export { DEFAULT_DETAIL, FAR_MODES, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, leafDayOf } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export {
+  TREE_FOOT_HEIGHT,
+  TREE_FOOT_VERSION,
+  type FootOptions,
+  type SpeciesFootFacts,
+  type TreeFoot,
+  type TreeFootRidge,
+  type TreeStemFoot,
+  allSpeciesFootFacts,
+  evalFootSignedDistance,
+  evalStemCenter,
+  evalStemRadiusAndGrad,
+  evalStemSurfaceAndNormal,
+  footOf,
+  packFeet,
+  packFoot,
+  speciesFootFacts,
+  unpackFeet,
+  unpackFoot,
+  wrapAnglePi,
+} from "./foot.ts";
 export { DEFAULT_STYLE, LOOK_LOBES, LOOK_STYLES, PAINTERLY_STYLE, REAL_STYLE, SCULPTED_STYLE, STYLE_RANGES, TREE_LOOKS, type TreeLook, type TreeStyle, checkStyle } from "./styles.ts";
 export { OCCLUSION_MODES, type OcclusionMode } from "./hiz.ts";
 export { type ImpostorOptions } from "./impostor.ts";
@@ -8,6 +29,25 @@ export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey,
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
+export {
+  BONE_RIG_VEC4_STRIDE,
+  DEFAULT_MAX_TREE_BONES,
+  WEBGPU_WORKGROUP_SHARED_LIMIT,
+  WORKGROUP_BYTES_PER_BONE,
+  type BonePlacementFit,
+  type BoneRigOptions,
+  type SkeletonWindState,
+  type SkeletonWindStepInput,
+  type TreeBoneRig,
+  type WorldBoneRig,
+  bindPiecesToBoneRig,
+  buildTreeBoneRig,
+  createSkeletonWindState,
+  evalBoneSkinnedDispCpu,
+  packVariantBoneRig,
+  stepTreeSkeletonCpu,
+  transformBoneRigToWorld,
+} from "./skeletonRig.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
 export {
@@ -71,3 +111,15 @@ export {
   mutateGenome,
   speciesToGenome,
 } from "./genetics.ts";
+export {
+  type CalibrationBounds,
+  type CalibrationSuggestion,
+  type ProfileComparison,
+  type ReferenceProfile,
+  type ReferenceViewPixels,
+  compareProfiles,
+  extractReferenceProfile,
+  measureMacroView,
+  resizePixels,
+  suggestCalibrationPatch,
+} from "./referenceCalibration.ts";

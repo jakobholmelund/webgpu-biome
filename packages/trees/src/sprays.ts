@@ -43,7 +43,7 @@ export const FOOT = 0.1;
  */
 export const CARD_V = 0.5;
 /** A big card's leaves behind its own: from how dense a species (1 - openness), and how dark, in their shade. */
-const DENSE_FROM = 0.6;
+const DENSE_FROM = 0.3;
 /**
  * A pine's tuft (see `needleTuft`): the stretch of its shoot that bears needles, in needle lengths; the angle its
  * needles leave the shoot at, at the tip (the young, forward) and at the back of that stretch (the old, spread
@@ -101,7 +101,7 @@ const BRANCH_WOOD = 0.5;
 const BRANCH_NEEDLE = 0.1;
 /** A pine's needle when its look gives none: this share of its brush (`leafCm`). */
 const NEEDLE_OF_BRUSH = 0.45;
-const UNDER_TONE = 0.55;
+const UNDER_TONE = 0.38;
 /** Texels kept clear round a cell's edge, so its mips do not bleed into the next. */
 const MARGIN = 6;
 
@@ -133,11 +133,12 @@ interface Layer {
   far?: number;
 }
 
-/** How far a photograph's texel (sRGB, 0..1) is a flower or berry cluster: warm yellow/orange blooms (`Gorse`, `Scotch broom`, `Sea buckthorn`) or creamy-white flower corymbs (`Elder`). */
+/** How far a photograph's texel (sRGB, 0..1) is a flower or berry cluster: warm yellow/orange blooms (`Gorse`, `Scotch broom`, `Sea buckthorn`), creamy-white flower corymbs (`Elder`, `Hawthorn`), or scarlet-red berries (`Rowan`). */
 export function flowerOf(r: number, g: number, b: number): number {
   const warm = clamp01((Math.min(r, g) - b - 0.2) / 0.2) * clamp01((r / Math.max(g, 0.01) - 0.8) / 0.15);
   const cream = clamp01((Math.min(r, g, b) - 0.56) / 0.16) * clamp01((0.08 - (g - Math.max(r, b))) / 0.08);
-  return Math.max(warm, cream);
+  const berry = clamp01((r - Math.max(g * 1.45, b * 1.55) - 0.18) / 0.18);
+  return Math.max(warm, cream, berry);
 }
 
 /**
@@ -418,7 +419,7 @@ function leaf(L: Layer, sh: Sheet, l: Lay, shadow: number): void {
         const at = toSheet(i + 0.5 - l.x - shadow * 0.4, j + 0.5 - l.y - shadow);
         if (!at) continue;
         const c = sample(sh.albedo, at[0], at[1], 3);
-        if (c > 0) L.tone[o] *= 1 - 0.3 * c;
+        if (c > 0) L.tone[o] *= 1 - 0.42 * c;
       }
     }
   }
@@ -833,7 +834,13 @@ export function drawSprayCard(out: Pixels, ox: number, oy: number, n: number, sh
     };
     // (A pine whose pictures are its whole shoots (`ScanLook.tuftPicture`) lays one at each tuft: its brush reaching as
     // far past the shoot's end as a drawn tuft's needles would, its twig back along the shoot.)
-    const shootPicture = !!l.needles && !!look.tuftPicture;
+    const hasShootSprite =
+      sheet.albedo.width > 1 &&
+      Number.isFinite(lay.sprite?.w) &&
+      Number.isFinite(lay.sprite?.h) &&
+      Array.isArray(lay.sprite?.base) &&
+      Array.isArray(lay.sprite?.tip);
+    const shootPicture = !!l.needles && !!look.tuftPicture && hasShootSprite;
     // (Its picture cut where its brush begins (`tuftFrom`), the wood behind left to the card's own twigs, and laid as
     // a fan of a few (`tuftFan`), turned about the brush's foot: a long-needled pine's brush stands out all round its
     // shoot's end, a starburst, where one flat-laid picture was a narrow tassel, a leaf's blot from the tee.)

@@ -396,8 +396,9 @@ is pressed down beneath it, no leaf goes through it, and the leaves against
 it are held still in the wind. `clear` is a nest pressed round it. With
 `keepSeen` the leaves crossing into the 3D sight wedge between the eye and
 the thing are trimmed to that share of its height from the top down (`true`
-is a half); leaves already under the sight line stay untouched, and no
-plant is cut below the sphere's own underside (`y - radius`). Give
+is a half), while taller leaves along the corridor's sides part gently outward
+over a staggered shoulder; leaves already under the sight line stay untouched,
+and no plant is cut below the sphere's own underside (`y - radius`). Give
 `keepSeen` a share, 0 to 1, and that much of the thing shows from its top
 down (`0` leaves it hidden when grass stands over its top). The thing
 itself is the host's to draw, and it casts no shadow on the grass yet.
@@ -428,9 +429,11 @@ A ball's lie in rough is how much of it stands above the grass: the grass
 holds it up. `standTop(species)` gives where the stand's cover sits above
 the ground (`Species.height`), and `thingMiddleFor(grassTall, radius, showing)`
 gives the height of its middle above the ground for a share `showing` of it
-to stand above grass that tall. No two plants are the same height, so at
-any one place it is that give or take a few millimetres. The lab's "A ball
-in the grass" panel sets it.
+to stand above grass that tall. Set `heightCap: true` on a `Species` when
+`Species.height` should act as a strict ceiling (with variation falling below
+the top so no leaf ends above it) rather than a nominal middle. No two plants
+are the same height, so at any one place it is that give or take a few
+millimetres. The lab's "A ball in the grass" panel sets it.
 
 ## In a host
 

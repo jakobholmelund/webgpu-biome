@@ -3,7 +3,7 @@
 // second-order spring-dampers packed into the tail of `treeFrameAttr` (zero extra vertex storage buffers).
 
 import type * as THREE from "three/webgpu";
-import { Fn, If, clamp, cos, float, length, max, select, sin, smoothstep, vec2, vec3 } from "three/tsl";
+import { Fn, If, atan, clamp, cos, cross, float, length, mat3, max, select, sin, smoothstep, vec2, vec3, vec4 } from "three/tsl";
 import { type TreeSpecies } from "./species.ts";
 import { type GrownTree } from "./tree.ts";
 
@@ -318,6 +318,89 @@ export function rotateTreeArmDispCpu(rx: number, ry: number, rz: number, bx: num
   return [outX - rx, outY - ry, outZ - rz];
 }
 
+/** Singularity-free orthonormal basis `(e1, e2)` perpendicular to bone vector `(bx, by, bz)`. */
+export function boneSwingBasisCpu(
+  bx: number,
+  by: number,
+  bz: number,
+): [e1x: number, e1y: number, e1z: number, e2x: number, e2y: number, e2z: number, len: number] {
+  const len = Math.hypot(bx, by, bz);
+  if (len < 1e-6) return [0, 0, -1, 1, 0, 0, 0];
+  const invL = 1 / len;
+  const ux = bx * invL;
+  const uy = by * invL;
+  const uz = bz * invL;
+  const s = uz >= 0 ? 1 : -1;
+  const a = -1 / (s + uz);
+  const b = ux * uy * a;
+  return [b, s + uy * uy * a, -uy, 1 + s * ux * ux * a, s * b, -s * ux, len];
+}
+
+/** Rodrigues 3D rotation displacement `(R(omega) - I) * v` for vector `v` and rotation vector `omega`. */
+export function rotateVec3DispCpu(
+  vx: number,
+  vy: number,
+  vz: number,
+  ox: number,
+  oy: number,
+  oz: number,
+): [number, number, number] {
+  const ang = Math.hypot(ox, oy, oz);
+  if (ang < 1e-6) return [0, 0, 0];
+  const invA = 1 / ang;
+  const kx = ox * invA;
+  const ky = oy * invA;
+  const kz = oz * invA;
+  const tx = ky * vz - kz * vy;
+  const ty = kz * vx - kx * vz;
+  const tz = kx * vy - ky * vx;
+  const sn = Math.sin(ang);
+  const omc = 1 - Math.cos(ang);
+  const ktx = ky * tz - kz * ty;
+  const kty = kz * tx - kx * tz;
+  const ktz = kx * ty - ky * tx;
+  return [tx * sn + ktx * omc, ty * sn + kty * omc, tz * sn + ktz * omc];
+}
+
+/** Compose parent 3D rotation vector `p` with local 3D rotation vector `d` via unit quaternions (`R(p) * R(d)`). */
+export function composeRotVecCpu(
+  px: number,
+  py: number,
+  pz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+): [number, number, number] {
+  const pa = Math.hypot(px, py, pz);
+  const da = Math.hypot(dx, dy, dz);
+  if (pa < 1e-6) return [dx, dy, dz];
+  if (da < 1e-6) return [px, py, pz];
+  const pk = Math.sin(0.5 * pa) / pa;
+  const pqx = px * pk;
+  const pqy = py * pk;
+  const pqz = pz * pk;
+  const pqw = Math.cos(0.5 * pa);
+  const dk = Math.sin(0.5 * da) / da;
+  const dqx = dx * dk;
+  const dqy = dy * dk;
+  const dqz = dz * dk;
+  const dqw = Math.cos(0.5 * da);
+
+  let qx = pqw * dqx + pqx * dqw + pqy * dqz - pqz * dqy;
+  let qy = pqw * dqy - pqx * dqz + pqy * dqw + pqz * dqx;
+  let qz = pqw * dqz + pqx * dqy - pqy * dqx + pqz * dqw;
+  let qw = pqw * dqw - pqx * dqx - pqy * dqy - pqz * dqz;
+  if (qw < 0) {
+    qx = -qx;
+    qy = -qy;
+    qz = -qz;
+    qw = -qw;
+  }
+  const sh = Math.hypot(qx, qy, qz);
+  const scale = sh > 1e-5 ? (2 * Math.atan2(sh, qw)) / sh : 2;
+  return [qx * scale, qy * scale, qz * scale];
+}
+
 // --- TSL GPU Helpers ---
 
 export const evalGustEnvelopeGpu = Fn(([phaseRad, seed01]: [Float, Float]) => {
@@ -387,4 +470,48 @@ export const rotateTreeArmDispGpu = Fn(([r, bVec]: [Vec3, Vec2]) => {
   const dy = r.y.mul(c).sub(dotR.mul(sn)).sub(r.y).mul(mask);
   const dz = dotR.mul(c.sub(1)).add(r.y.mul(sn)).mul(kz).mul(mask);
   return vec3(dx, dy, dz);
+});
+
+/** TSL orthonormal swing basis `(e1, e2)` + `(len, 0, 0)` packed as `mat3` for bone vector `B`. */
+export const boneSwingBasisGpu = Fn(([bVec]: [Vec3]) => {
+  const len = length(bVec);
+  const invL = float(1).div(max(len, float(1e-5)));
+  const u = bVec.mul(invL);
+  const s = select(u.z.greaterThanEqual(0), float(1), float(-1));
+  const a = float(-1).div(s.add(u.z));
+  const b = u.x.mul(u.y).mul(a);
+  const e1 = vec3(b, s.add(u.y.mul(u.y).mul(a)), u.y.negate());
+  const e2 = vec3(float(1).add(s.mul(u.x).mul(u.x).mul(a)), s.mul(b), s.mul(u.x).negate());
+  return mat3(e1, e2, vec3(len, 0, 0));
+});
+
+/** TSL 3D Rodrigues displacement `(R(omega) - I) * v`. */
+export const rotateVec3DispGpu = Fn(([v, omega]: [Vec3, Vec3]) => {
+  const ang = length(omega);
+  const mask = clamp(ang.mul(1e4), float(0), float(1));
+  const k = omega.div(max(ang, float(1e-5)));
+  const t = cross(k, v);
+  const sn = sin(ang);
+  const omc = float(1).sub(cos(ang));
+  return t.mul(sn).add(cross(k, t).mul(omc)).mul(mask);
+});
+
+/** TSL 3D rotation-vector composition `log(exp(pOmega) * exp(dOmega))`. */
+export const composeRotVecGpu = Fn(([pOmega, dOmega]: [Vec3, Vec3]) => {
+  const pa = length(pOmega);
+  const da = length(dOmega);
+  const pk = select(pa.greaterThan(1e-5), sin(pa.mul(0.5)).div(max(pa, float(1e-5))), float(0.5));
+  const dk = select(da.greaterThan(1e-5), sin(da.mul(0.5)).div(max(da, float(1e-5))), float(0.5));
+  const pq = vec4(pOmega.mul(pk), cos(pa.mul(0.5)));
+  const dq = vec4(dOmega.mul(dk), cos(da.mul(0.5)));
+  const qx = pq.w.mul(dq.x).add(pq.x.mul(dq.w)).add(pq.y.mul(dq.z)).sub(pq.z.mul(dq.y));
+  const qy = pq.w.mul(dq.y).sub(pq.x.mul(dq.z)).add(pq.y.mul(dq.w)).add(pq.z.mul(dq.x));
+  const qz = pq.w.mul(dq.z).add(pq.x.mul(dq.y)).sub(pq.y.mul(dq.x)).add(pq.z.mul(dq.w));
+  const qwRaw = pq.w.mul(dq.w).sub(pq.x.mul(dq.x)).sub(pq.y.mul(dq.y)).sub(pq.z.mul(dq.z));
+  const flip = select(qwRaw.lessThan(0), float(-1), float(1));
+  const qv = vec3(qx, qy, qz).mul(flip);
+  const qw = qwRaw.mul(flip);
+  const sh = length(qv);
+  const scale = select(sh.greaterThan(1e-5), atan(sh, max(qw, float(1e-5))).mul(2.0).div(max(sh, float(1e-5))), float(2.0));
+  return qv.mul(scale);
 });

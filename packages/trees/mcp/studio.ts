@@ -40,6 +40,14 @@ import { LOOK_STYLES, TREE_LOOKS, type TreeLook } from "../src/styles.ts";
 import { type GrownTree, type TreeSize } from "../src/tree.ts";
 import { DEFAULT_VARIANT_OPTIONS, TREE_STRIDE } from "../src/variants.ts";
 import { ARCHITECTURES, SHAPES, type Preset, readPreset, speciesProblem } from "../lab/presets.ts";
+import {
+  type CalibrationBounds,
+  type ReferenceProfile,
+  type ReferenceViewPixels,
+  compareProfiles,
+  extractReferenceProfile,
+  suggestCalibrationPatch,
+} from "../src/referenceCalibration.ts";
 import { type McpContentBlock, McpServer, type McpToolResult } from "../../../tooling/studio/protocol.ts";
 import { postToLab } from "../../../tooling/studio/post.ts";
 
@@ -74,6 +82,58 @@ function errText(text: string): McpToolResult {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
+}
+
+interface EncodedRgbaView {
+  width: number;
+  height: number;
+  dataBase64: string;
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const clean = b64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  if (typeof globalThis.atob === "function") {
+    const bin = globalThis.atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes: number[] = [];
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === "=") break;
+    const val = alphabet.indexOf(ch);
+    if (val < 0) continue;
+    acc = (acc << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((acc >> bits) & 255);
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function decodeRgbaViews(raw: unknown): ReferenceViewPixels | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out: ReferenceViewPixels = {};
+  let any = false;
+  for (const key of ["tee", "fairway60", "under", "foot"] as const) {
+    const item = src[key] as Partial<EncodedRgbaView> | undefined;
+    if (!item || typeof item !== "object") continue;
+    if (typeof item.width === "number" && typeof item.height === "number" && typeof item.dataBase64 === "string") {
+      const data = decodeBase64Bytes(item.dataBase64);
+      if (data.length >= item.width * item.height * 4) {
+        out[key] = { width: item.width, height: item.height, data };
+        any = true;
+      }
+    }
+  }
+  return any ? out : null;
 }
 
 /** 18-row side-on ASCII silhouette of foliage clumps & thick trunk/limb skeleton (seen along +x). */
@@ -956,6 +1016,108 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
         `Bred Generation ${cohort.generation} cohort (${offspring.length} cultivars): #1 ${offspring[0].dna}\n\n#1 ${cohort.species[0].name} (${cohort.species[0].height}m):\n${renderAsciiSilhouette(topMetrics.grown, 14, 32)}\n\n#${secondIdx + 1}:\n${previewAscii}`,
         { generation: cohort.generation, offspring, sync },
       );
+    },
+  });
+
+  server.registerTool({
+    name: "calibrate_species",
+    title: "Calibrate Species Against Reference Profile",
+    description:
+      "Compares a species' rendered metrics against a target 4-view reference profile (or base64 RGBA views), proposes bounded TreeSpecies + ScanLook patches, validates them, optionally saves them into the studio session, and pushes live to `/lab/`.",
+    inputSchema: {
+      type: "object",
+      required: ["speciesName"],
+      properties: {
+        speciesName: { type: "string", description: "Target built-in or custom species name." },
+        referenceProfile: { type: "object", description: "Target ReferenceProfile extracted from reference photographs." },
+        renderedProfile: { type: "object", description: "Optional rendered ReferenceProfile from live WebGPU views." },
+        referenceViews: {
+          type: "object",
+          description: "Optional raw RGBA8 base64 views `{ tee?, fairway60?, under?, foot? }` (`{ width, height, dataBase64 }`).",
+        },
+        renderedViews: {
+          type: "object",
+          description: "Optional raw rendered RGBA8 base64 views `{ tee?, fairway60?, under?, foot? }`.",
+        },
+        bounds: { type: "object", description: "Optional CalibrationBounds clamping constraints." },
+        apply: { type: "boolean", description: "Store calibrated species + look in session customSpecies/customLooks (default true)." },
+        pushToLab: { type: "boolean", description: "Push calibrated species live to open `/lab/` viewer (default false)." },
+      },
+    },
+    handler: async (args) => {
+      const spName = typeof args.speciesName === "string" ? args.speciesName.trim() : "";
+      const sp = spName ? findSpecies(spName) : undefined;
+      if (!sp) return errText(`Species "${spName}" not found.`);
+
+      const refViews = decodeRgbaViews(args.referenceViews);
+      const refProf = refViews
+        ? extractReferenceProfile(refViews)
+        : typeof args.referenceProfile === "object" && args.referenceProfile !== null && !Array.isArray(args.referenceProfile)
+          ? (args.referenceProfile as ReferenceProfile)
+          : null;
+      if (!refProf) {
+        return errText("Provide either `referenceProfile` or `referenceViews` (`{ tee?, fairway60?, under?, foot? }`).");
+      }
+
+      const rendViews = decodeRgbaViews(args.renderedViews);
+      const rendProf = rendViews
+        ? extractReferenceProfile(rendViews)
+        : typeof args.renderedProfile === "object" && args.renderedProfile !== null && !Array.isArray(args.renderedProfile)
+          ? (args.renderedProfile as ReferenceProfile)
+          : undefined;
+
+      const look = lookForSpecies(sp);
+      const bounds =
+        typeof args.bounds === "object" && args.bounds !== null && !Array.isArray(args.bounds)
+          ? (args.bounds as CalibrationBounds)
+          : undefined;
+
+      const comparison = rendProf ? compareProfiles(refProf, rendProf) : null;
+      const suggestion = suggestCalibrationPatch(sp, look, refProf, rendProf, bounds);
+
+      const calibratedSpecies = cloneSpecies({ ...cloneSpecies(sp), ...suggestion.speciesPatch } as TreeSpecies);
+      const calibratedLook: ScanLook = { ...look, ...suggestion.scanLookPatch };
+
+      const presetIssue = speciesProblem(JSON.parse(JSON.stringify(calibratedSpecies)) as unknown, 0);
+      if (presetIssue) return errText(`Calibrated TreeSpecies invalid: ${presetIssue}`);
+      const checkIssues = checkSpecies(calibratedSpecies);
+      if (checkIssues.length > 0) return errText(`Calibrated TreeSpecies failed checkSpecies: ${checkIssues.join("; ")}`);
+      const lookIssues = checkScanLook(calibratedLook);
+      if (lookIssues.length > 0) return errText(`Calibrated ScanLook invalid: ${lookIssues.join("; ")}`);
+
+      const { grown, metrics } = measureTree(calibratedSpecies, 1);
+      if (args.apply !== false) {
+        customSpecies.set(calibratedSpecies.name, calibratedSpecies);
+        customLooks.set(calibratedSpecies.name, structuredClone(calibratedLook));
+      }
+
+      let sync: { pushed: boolean; url?: string; seq?: number; note?: string } = { pushed: false };
+      if (args.pushToLab === true) {
+        sync = await pushPayloadToLab({
+          upsertSpecies: [calibratedSpecies],
+          selectSpecies: calibratedSpecies.name,
+          scene: "one",
+          look: "real",
+          scanLooks: { [calibratedSpecies.name]: calibratedLook },
+        });
+      }
+
+      const summary = [
+        `Calibrated ${calibratedSpecies.name}${comparison ? ` (score ${comparison.score.toFixed(2)}, issues: ${comparison.issues.join("; ") || "none"})` : ""}:`,
+        suggestion.notes.length ? suggestion.notes.map((n) => `- ${n}`).join("\n") : "- No bounded patch needed.",
+        "",
+        renderAsciiSilhouette(grown),
+      ].join("\n");
+
+      return okText(summary, {
+        speciesName: calibratedSpecies.name,
+        comparison,
+        suggestion,
+        calibratedSpecies,
+        calibratedLook,
+        metrics,
+        sync,
+      });
     },
   });
 

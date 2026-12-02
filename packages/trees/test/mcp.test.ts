@@ -99,6 +99,7 @@ test("MCP protocol + Botanical Studio tools validate, grow, capture, compose sta
     const toolNames = ((listRes?.result as { tools: { name: string }[] }).tools).map((t) => t.name);
     assert.ok(toolNames.includes("design_tree"));
     assert.ok(toolNames.includes("capture_lab_views"));
+    assert.ok(toolNames.includes("calibrate_species"));
 
     const resRead = await studio.handleMessage({ jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: "trees://catalog/scans" } });
     assert.match((resRead?.result as { contents: { text: string }[] }).contents[0].text, /corsicanPine/);
@@ -181,6 +182,77 @@ test("MCP protocol + Botanical Studio tools validate, grow, capture, compose sta
     assert.equal(written.length, 1);
     const parsedPreset = readPreset(JSON.parse(written[0].content));
     assert.notEqual(typeof parsedPreset, "string");
+
+    const cal = await studio.handleMessage({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: {
+        name: "calibrate_species",
+        arguments: {
+          speciesName: "Plane",
+          referenceProfile: {
+            macroView: "fairway60",
+            rOverH: 0.88,
+            baseOverH: 0.16,
+            crownPeak: 0.36,
+            crownRound: 2.3,
+            skyPorosity: 0.22,
+            meanGapSpanNorm: 0.04,
+            trunkGirthOverH: 0.044,
+            trunkLeanDeg: 2,
+            lowForkOverH: 0.19,
+            perimeterWireShare: 0.04,
+            canopyContrastRatio: 4.1,
+            groundShadowContrast: 3.8,
+            foliageSunHex: "#82a238",
+            foliageShadeHex: "#2d451c",
+            lowerBarkHex: "#9b8c74",
+            upperBarkHex: "#c9bea4",
+            viewsUsed: ["tee", "fairway60", "under", "foot"],
+          },
+          renderedProfile: {
+            macroView: "fairway60",
+            rOverH: 0.56,
+            baseOverH: 0.16,
+            crownPeak: 0.34,
+            crownRound: 2.2,
+            skyPorosity: 0.12,
+            meanGapSpanNorm: 0.02,
+            trunkGirthOverH: 0.04,
+            trunkLeanDeg: 1,
+            lowForkOverH: 0.18,
+            perimeterWireShare: 0.02,
+            canopyContrastRatio: 2.4,
+            groundShadowContrast: 2.8,
+            foliageSunHex: "#6f8d38",
+            foliageShadeHex: "#283c1a",
+            lowerBarkHex: "#7d7260",
+            upperBarkHex: "#b8ac92",
+            viewsUsed: ["tee", "fairway60", "under", "foot"],
+          },
+        },
+      },
+    });
+    const calRes = cal?.result as {
+      isError?: boolean;
+      structuredContent?: {
+        suggestion: { speciesPatch: { crownRadius?: number } };
+        calibratedSpecies: { name: string; crownRadius: number };
+      };
+    };
+    assert.ok(!calRes.isError);
+    assert.ok((calRes.structuredContent?.suggestion.speciesPatch.crownRadius ?? 0) > 12);
+    const listed = await studio.handleMessage({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "tools/call",
+      params: { name: "list_species", arguments: { query: "Plane" } },
+    });
+    const listedData = (listed?.result as { structuredContent?: { species: { name: string; custom: boolean; crownRadius: number }[] } }).structuredContent;
+    const updatedPlane = listedData?.species.find((s) => s.name === "Plane");
+    assert.ok(updatedPlane?.custom);
+    assert.equal(updatedPlane?.crownRadius, calRes.structuredContent?.calibratedSpecies.crownRadius);
   }
 });
 

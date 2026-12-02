@@ -316,7 +316,7 @@ Made with Nano Banana (`gemini-3.8-flash-medium` via `agy`), two variations each
 ### European ash leaves — file: `real-ash-leaves`
 European ash leaves: six pinnate compound leaves, each 25 to 35 cm long with 9 to 13 narrow pointed toothed leaflets in opposite pairs and one at the tip, mid green, a central stalk. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
 
-### Sycamore maple leaves — file: `real-sycmaple-leaves` (queued, not yet made)
+### Sycamore maple leaves — file: `real-sycmaple-leaves` (built 2026-12-02)
 Sycamore maple (Acer pseudoplatanus) leaves: six large palmate leaves, 10 to 15 cm, five broad lobes with coarse rounded teeth and shallow notches, dark green, long reddish stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
 
 ### White willow leaves — file: `real-whitewillow-leaves`
@@ -360,11 +360,9 @@ Blackthorn sprig: one thorny dark twig with small oval finely toothed leaves 2 t
 A game's courses name them (Riviera: southern magnolia and American sweetgum; Torrey Pines: a Leyland cypress).
 The magnolia's and sweetgum's were made 2026-12-01 with Gemini in the browser, all five from one prompt run twice
 (their barks, leaves and the magnolia's sprig; the prompt is the five below in one message, file names left out),
-and are built and worn. The Leyland cypress still wears the Monterey cypress's bark and the western red cedar's
-sprays. Save to
-`tools/ai-textures/raw/` in the trees checkout as `<file>-1.png`, `<file>-2.png` (two variations each), as before.
-In order of need: the magnolia's and the sweetgum's four first; the Leyland cypress's two only if its stand-ins look
-wrong beside them.
+and are built and worn. The Leyland cypress's own bark and sprays (plus 25 additional stand-in/shoot assets) were
+made 2026-12-02 with OpenAI ImageGen 2 (`gpt-image-1.5`), saved to `tools/ai-textures/raw/` as `<file>-1.png` and
+`<file>-2.png`, and built into `assets/`.
 
 ### Barks
 
@@ -374,7 +372,7 @@ neutral colour."
 
 - `real-magnolia-bark`: Southern magnolia (Magnolia grandiflora), mature trunk: smooth thin grey to light grey-brown bark, breaking into fine small flat scales near the foot, a few small round lenticels.
 - `real-sweetgum-bark`: American sweetgum (Liquidambar styraciflua), mature trunk: grey-brown bark deeply furrowed into narrow rounded corky ridges that run up the trunk and now and then join.
-- `real-leyland-bark` (only if needed): Leyland cypress (× Cuprocyparis leylandii), mature trunk: reddish-brown bark with shallow vertical fissures and long thin stringy strips, a little shaggy.
+- `real-leyland-bark`: Leyland cypress (× Cuprocyparis leylandii), mature trunk: reddish-brown bark with shallow vertical fissures and long thin stringy strips, a little shaggy.
 
 ### Southern magnolia leaves — file: `real-magnolia-leaves`
 Southern magnolia leaves: six large elliptic leaves, 13 to 25 cm, thick and leathery with smooth untoothed edges, very glossy dark green on top, two of them turned over to show the rusty-brown felted underside, short stout stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
@@ -385,6 +383,6 @@ Southern magnolia sprig: one stout twig ending in a ring of six large glossy dar
 ### American sweetgum leaves — file: `real-sweetgum-leaves`
 American sweetgum leaves: eight star-shaped leaves, 10 to 18 cm, five to seven long pointed lobes with finely toothed edges, glossy green, long slender stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 1:1.
 
-### Leyland cypress spray — file: `real-leyland-spray` (only if needed; tall portrait)
+### Leyland cypress spray — file: `real-leyland-spray` (tall portrait; built 2026-12-02)
 Leyland cypress spray: one flat fan-shaped branchlet spray about 25 cm long, of tiny overlapping dark grey-green scale leaves on slender flattened shoots, all held in one plane. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.
 

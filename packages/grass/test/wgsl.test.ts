@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { positionWorld, vec2, vec4 } from "three/tsl";
-import { GRASSES, STARTER_SPECIES, type Species, cloneSpecies, createGrass, heightGrid, speciesMap } from "../src/index.ts";
+import { GRASSES, STARTER_SPECIES, type Species, cloneSpecies, createGrass, heightGrid, mixedMap, speciesMap } from "../src/index.ts";
 import { SPECIES_SLOTS } from "../src/species.ts";
 
 function makeMockRenderer() {
@@ -121,5 +121,104 @@ test("all field leaf layers (Near folded, Peak/Mid flat, and Far tufts) compile 
     compiledMeshes++;
   });
   assert.ok(compiledMeshes >= 6, `expected >= 6 grass layer meshes, compiled ${compiledMeshes}`);
+  grass.dispose();
+});
+
+test("mixedMap groundShade compiles with O(1) colony loop, single mix resolution, and 4 texture bindings", () => {
+  const compileMixedGround = (memberCount: number) => {
+    const sp = cloneSpecies([
+      GRASSES.bentGreen,
+      GRASSES.ryeFairway,
+      GRASSES.redFescueRough,
+      GRASSES.sheepsFescue,
+      GRASSES.commonBent,
+      GRASSES.yorkshireFog,
+      GRASSES.sweetVernal,
+      GRASSES.wavyHairGrass,
+    ]);
+    const members = [
+      { species: 3, share: 0.22, patchSize: 1.5 },
+      { species: 4, share: 0.18, patchSize: 2.0 },
+      { species: 5, share: 0.15, patchSize: 2.5 },
+      { species: 6, share: 0.12, patchSize: 1.2 },
+      { species: 7, share: 0.08, patchSize: 1.8 },
+    ].slice(0, memberCount);
+    const ids = new Uint8Array(N * N).map((_, i) => i % 3);
+    const map = mixedMap(speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, 8), [{ species: 2, members }]);
+    const grass = createGrass({ height: heightGrid(terrain), map, species: sp });
+    const material = new THREE.MeshBasicNodeMaterial();
+    material.colorNode = vec4(grass.groundShade(vec2(positionWorld.x, positionWorld.z)), 1);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = new THREE.PerspectiveCamera();
+    b.material = material;
+    b.context.material = material;
+    b.build();
+    grass.dispose();
+    return b.fragmentShader;
+  };
+  const wgsl1 = compileMixedGround(1);
+  const wgsl5 = compileMixedGround(5);
+  assert.deepEqual(bindings(wgsl1), GROUND_SHADE_BINDINGS);
+  assert.deepEqual(bindings(wgsl5), GROUND_SHADE_BINDINGS);
+  assert.equal((wgsl1.match(/\bfor\s*\(/g) ?? []).length, 2, "expected 1 member loop + 1 colony 3x3 loop");
+  assert.equal((wgsl5.match(/\bfor\s*\(/g) ?? []).length, 2, "5-member mix must not unroll extra colony loops");
+  assert.equal((wgsl5.match(/\bexp\(/g) ?? []).length, (wgsl1.match(/\bexp\(/g) ?? []).length, "exp count must not scale with mix member count");
+  assert.equal((wgsl5.match(/\bcos\(/g) ?? []).length, (wgsl1.match(/\bcos\(/g) ?? []).length, "cos count must not scale with mix member count");
+
+  const fnMatch = wgsl5.match(/\bfn\s+grassInColony\s*\([\s\S]*?\n\}/);
+  assert.ok(fnMatch, "grassInColony compiles as a standalone WGSL function");
+  const fnBody = fnMatch[0];
+  assert.equal((fnBody.match(/nodeUniform/g) ?? []).length, 0, "grassInColony must not access member uniform arrays directly");
+  assert.equal((fnBody.match(/\bexp\(/g) ?? []).length, 1, "grassInColony materializes reach once");
+  assert.equal((fnBody.match(/\bfor\s*\(/g) ?? []).length, 1, "grassInColony has a single 9-cell loop");
+  const mainPart = wgsl5.slice(wgsl5.indexOf("fn main("));
+  assert.equal((mainPart.match(/\bgrassInColony\s*\(/g) ?? []).length, 1, "lookup resolves mix colonies once");
+});
+
+test("heightCap species compile cleanly across all field layers without duplicating height samples", () => {
+  const cappedSpecies = cloneSpecies([GRASSES.ryeFirstCut, GRASSES.redFescueRough]).map((s) => ({ ...s, heightCap: true }));
+  const ids = new Uint8Array(N * N).map((_, i) => i % cappedSpecies.length);
+  const grass = createGrass({
+    height: heightGrid(terrain),
+    map: speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, cappedSpecies.length),
+    species: cappedSpecies,
+  });
+  grass.setThings([{ x: 0, y: 0.04, z: 0, radius: 0.021335, keepSeen: 0.5 }]);
+  const scene = new THREE.Scene();
+  scene.add(grass.object);
+  const cam = new THREE.PerspectiveCamera();
+  grass.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.name.startsWith("grass-") || mesh.name.startsWith("grass-Bloom")) return;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    assert.ok(b.vertexShader.length > 100 && b.fragmentShader.length > 50, `${mesh.name} compiled WGSL`);
+    if (mesh.name === "grass-Peak") {
+      assert.equal((b.vertexShader.match(/textureSampleLevel\(/g) ?? []).length, 4);
+    }
+  });
   grass.dispose();
 });

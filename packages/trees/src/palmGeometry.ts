@@ -12,6 +12,7 @@
 // Plain arithmetic, no three.
 
 import { Builder, type Pieces, type TierShape } from "./geometry.ts";
+import { FOOT_MID_SIDES, FOOT_NEAR_SIDES } from "./grow.ts";
 import { FAN_SPREAD, type Frond, PALM_CELL, STEM_BARK, fanPoint, leafletProfile, skirtOut, skirtWeathered } from "./palm.ts";
 import { FAN_CENTRE_V, FAN_RADIUS_UV, FAN_STALK_V, cellUv } from "./palmAtlas.ts";
 import { STUMP_FOOT_SIDES } from "./roots.ts";
@@ -77,6 +78,32 @@ const SIZES = { position: 3, aNormal: 4, aUv: 4, aLimb: 4, aFrond: 4, aAxis: 4 }
  * foot and the variant; `aFrond` the frond's own number, how dead, how light, how freely it moves; `aAxis`
  * which way the frond runs there, and its length.
  */
+function frondChainNodes(tree: GrownTree, f: Frond): number[] {
+  const sk = tree.skeleton;
+  if (f.points.length < 2) return [];
+  const p1 = f.points[1];
+  let foot = -1;
+  let bestD = 1e-4;
+  for (let i = 0; i < sk.count; i++) {
+    if (sk.order[i] !== 1 || sk.limb[i] !== i) continue;
+    const d = Math.hypot(sk.x[i] - p1[0], sk.y[i] - p1[1], sk.z[i] - p1[2]);
+    if (d < bestD) {
+      bestD = d;
+      foot = i;
+    }
+  }
+  if (foot < 0) return [];
+  const chain: number[] = [];
+  for (let i = foot; i < sk.count && sk.limb[i] === foot; i++) chain.push(i);
+  return chain;
+}
+
+function nodeAlongChain(chain: readonly number[], s: number, bare = 1): number {
+  if (chain.length === 0) return -1;
+  const u = Math.min(1, Math.max(0, s / Math.max(bare, 1e-4)));
+  return chain[Math.min(chain.length - 1, Math.floor(u * (chain.length - 1) + 0.5))];
+}
+
 export function palmPieces(trees: readonly GrownTree[], tier: number): Pieces {
   const b = new Builder(SIZES);
   const T = PALM_TIERS[tier];
@@ -86,10 +113,14 @@ export function palmPieces(trees: readonly GrownTree[], tier: number): Pieces {
     if (palm) {
       for (const f of palm.fronds) {
         if (f.cls === "spear" && !T.spears) continue;
-        if (f.hastula) fan(b, f, T, v);
-        else feather(b, f, T, v);
+        const chain = frondChainNodes(tree, f);
+        if (f.hastula) fan(b, f, T, v, chain);
+        else feather(b, f, T, v, chain);
       }
-      if (palm.skirt) skirt(b, tree, T, v);
+      if (palm.skirt) {
+        b.setNode(-1);
+        skirt(b, tree, T, v);
+      }
     }
     b.end();
   });
@@ -112,7 +143,7 @@ function strip(b: Builder, rows: number[][]): void {
 }
 
 /** A feather frond: the V of its two ranks of leaflets, each half a strip, and a queen palm's drooping second rank. */
-function feather(b: Builder, f: Frond, T: PalmTier, v: number): void {
+function feather(b: Builder, f: Frond, T: PalmTier, v: number, chain: readonly number[]): void {
   const foot = f.points[0];
   const segs = f.cls === "spear" ? Math.max(2, Math.round(T.segs / 2)) : T.segs;
   const layers: { fold: number; width: number; flip: boolean }[] = [{ fold: f.fold, width: f.width, flip: false }];
@@ -122,6 +153,7 @@ function feather(b: Builder, f: Frond, T: PalmTier, v: number): void {
       const rows: number[][] = [];
       for (let k = 0; k <= segs; k++) {
         const s = k / segs;
+        b.setNode(nodeAlongChain(chain, s));
         const { p, t, a, n } = frameAt(f, s);
         const prof = leafletProfile(s);
         const w = layer.width * prof;
@@ -142,7 +174,7 @@ function feather(b: Builder, f: Frond, T: PalmTier, v: number): void {
 }
 
 /** A fan palm's leaf: its stalk, a narrow strip, and its blade, a pleated fan of rays round the stalk's end. */
-function fan(b: Builder, f: Frond, T: PalmTier, v: number): void {
+function fan(b: Builder, f: Frond, T: PalmTier, v: number, chain: readonly number[]): void {
   const foot = f.points[0];
   const cell = T.starburst ? PALM_CELL.fanFar : f.cell;
   // (The stalk: a strip facing up, from its foot to the blade, the picture's own stalk along it.)
@@ -150,6 +182,7 @@ function fan(b: Builder, f: Frond, T: PalmTier, v: number): void {
   const rows: number[][] = [];
   for (let k = 0; k <= T.stalk; k++) {
     const s = (k / T.stalk) * f.bare;
+    b.setNode(nodeAlongChain(chain, s, f.bare));
     const { p, t, a, n } = frameAt(f, s);
     const vC = FAN_STALK_V + (FAN_CENTRE_V - FAN_STALK_V) * (k / T.stalk);
     const row: number[] = [];
@@ -158,6 +191,7 @@ function fan(b: Builder, f: Frond, T: PalmTier, v: number): void {
   }
   strip(b, rows);
   // The blade: rays round the stalk's end, rings out to its rim.
+  b.setNode(chain.length > 0 ? chain[chain.length - 1] : -1);
   const d = f.bladeDir!;
   const up = f.bladeUp!;
   const across = norm(cross(up, d));
@@ -291,17 +325,35 @@ function skirt(b: Builder, tree: GrownTree, T: PalmTier, v: number): void {
  * its crown shaft swelling round the leaves' feet and closing over at the heart; each ring says what its
  * surface is (`aWood.w`: its bark, a pineapple cut's trimmed leaf bases, or old leaf bases).
  */
-export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: number): void {
+export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: number, footMesh = false): void {
   const st = tree.palm!.stem;
   if (shape.woodFrom >= 1) return;
-  const sides = tree.singleStem && shape.round ? Math.max(shape.sides[0], STUMP_FOOT_SIDES) : shape.sides[0];
+  const baseSides = tree.singleStem && shape.round ? Math.max(shape.sides[0], STUMP_FOOT_SIDES) : shape.sides[0];
+  const footSidesLow =
+    footMesh && shape.round ? (shape.twig.sides === 2 ? FOOT_NEAR_SIDES : Math.max(baseSides, FOOT_MID_SIDES)) : baseSides;
+  const footSidesBlend = footMesh && shape.round && shape.twig.sides === 2 ? 80 : footSidesLow;
   const n = st.y.length;
   let u = [1, 0, 0];
   let last = -1;
+  let lastSides = 0;
   const own = hash01(v, 131);
+  const stitch = (a: number, na: number, c: number, nc: number) => {
+    let i = 0;
+    let j = 0;
+    while (i < na || j < nc) {
+      if (j >= nc || (i < na && (i + 1) / na <= (j + 1) / nc)) {
+        b.index.push(a + (i % na), c + (j % nc), a + ((i + 1) % na));
+        i++;
+      } else {
+        b.index.push(a + (i % na), c + (j % nc), c + ((j + 1) % nc));
+        j++;
+      }
+    }
+  };
   const ring = (c: number[], d: number[], r: number, slope: number, along: number, surface: number) => {
     u = norm(sub(u, scale(d, dot(u, d))));
     const w = cross(d, u);
+    const sides = footMesh && shape.round && c[1] <= 2.65 ? (c[1] <= 1.65 ? footSidesLow : footSidesBlend) : baseSides;
     let first = -1;
     for (let s = 0; s < sides; s++) {
       const a = (s / sides) * Math.PI * 2;
@@ -310,17 +362,13 @@ export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: n
       const k = b.vertex({ position: c, aRadial: [...e, r], aNormal: nrm, aLimb: [0, -1, 0, v], aWood: [along, 0, own, surface], aFrame: u, aAxis: d });
       if (first < 0) first = k;
     }
-    if (last >= 0) {
-      for (let s = 0; s < sides; s++) {
-        const s1 = (s + 1) % sides;
-        b.index.push(last + s, first + s, last + s1, last + s1, first + s, first + s1);
-      }
-    }
+    if (last >= 0) stitch(last, lastSides, first, sides);
     last = first;
+    lastSides = sides;
   };
   const dirAt = (k: number) => norm(sub([st.x[Math.min(n - 1, k + 1)], st.y[Math.min(n - 1, k + 1)], st.z[Math.min(n - 1, k + 1)]], [st.x[Math.max(0, k - 1)], st.y[Math.max(0, k - 1)], st.z[Math.max(0, k - 1)]]));
   // (Its foot a little into the ground, so it stands in it on a slope.)
-  ring([st.x[0], -0.15, st.z[0]], [0, 1, 0], st.radius[0] * 1.05, 0, -0.15, STEM_BARK);
+  ring([st.x[0], -0.15, st.z[0]], [0, 1, 0], st.radius[0] * (footMesh || tree.singleStem ? 1 : 1.05), 0, -0.15, STEM_BARK);
   for (let k = 0; k < n; k++) {
     const d = dirAt(k);
     const dy = st.y[Math.min(n - 1, k + 1)] - st.y[Math.max(0, k - 1)];
@@ -330,5 +378,5 @@ export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: n
   // Closed over at its top.
   const k = n - 1;
   const tip = b.vertex({ position: [st.x[k], st.y[k] + st.radius[k] * 0.3, st.z[k]], aRadial: [0, 1, 0, 0], aNormal: [0, 1, 0], aLimb: [0, -1, 0, v], aWood: [st.y[k], 0, own, st.surface[k]], aFrame: u, aAxis: [0, 1, 0] });
-  for (let s = 0; s < sides; s++) b.index.push(last + s, tip, last + ((s + 1) % sides));
+  for (let s = 0; s < lastSides; s++) b.index.push(last + s, tip, last + ((s + 1) % lastSides));
 }

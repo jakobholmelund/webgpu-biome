@@ -24,10 +24,11 @@
 // that way, as far as a lean may go.
 
 import { formDraw, formsVary } from "./grow.ts";
-import { type Pruning } from "./palm.ts";
+import { type Pruning, palmGirth } from "./palm.ts";
 import { type TreeSpecies } from "./species.ts";
 import { OPEN_STAND, type Stand, type Standing, standingOf, standsOf } from "./stand.ts";
 import { type TreeSize } from "./tree.ts";
+import type { TreeFoot } from "./foot.ts";
 
 /** One tree on the ground. Its size, left out, is its species'. */
 export interface TreeInstance {
@@ -53,6 +54,8 @@ export interface TreeInstance {
   ownRoots?: boolean;
   /** Raile (1982, eq. 2) stump flare parameter `B` below 1.3716 m (omit or `NaN` for 0.2.0 foot). */
   stump?: number;
+  /** Explicit plain-number trunk/clump foot shape below 1.4 m (`footOf`). Drawn as stored rather than regenerated. */
+  foot?: TreeFoot;
 }
 
 /** Trees packed as numbers, `TREE_STRIDE` to a tree, in the order of `TREE_FIELDS`: what a host with many trees hands over. NaN for a size, yaw or seed is "left out". */
@@ -205,6 +208,8 @@ export interface Variant {
   pruning?: Pruning;
   /** Grown as a single upright lower bole (`growTree` / `growPalm`), for trees with a host Raile `stump` collider. */
   singleStem?: boolean;
+  /** Number of root stems at ground level when grown for `TreeFoot` matching. */
+  stemCount?: number;
 }
 
 /** Where one tree on the ground stands and how its variant is fitted to it. */
@@ -317,9 +322,78 @@ function palmGroups(heights: number[], points: number[][], k: number): { centres
  * girth (palm.ts `palmGirth`). Its survey's crown base would stretch its head and its collar apart from its
  * stem: a 24 m palm drawn from a 24 m variant whose head started 6 m higher had its collar of boots 4 m deep.
  */
-function palmFitted(own: TreeSize, grown: TreeSize, keepTrunk = false): TreeSize {
+function palmFitted(own: TreeSize, grown: TreeSize, keepTrunk = false, sp?: TreeSpecies, footMode = false): TreeSize {
   const k = own.height / grown.height;
-  return { height: own.height, crownRadius: own.crownRadius, crownBase: grown.crownBase * k, trunkRadius: keepTrunk ? own.trunkRadius : grown.trunkRadius };
+  const trunkRadius = keepTrunk ? own.trunkRadius : footMode && sp ? palmGirth(sp, own.trunkRadius) : grown.trunkRadius;
+  return { height: own.height, crownRadius: own.crownRadius, crownBase: grown.crownBase * k, trunkRadius };
+}
+
+/** Resolve one tree's own size (`height`, `crownRadius`, `crownBase`, `trunkRadius`) from a `TreeInstance` and species defaults. */
+export function resolveInstanceSize(inst: Pick<Partial<TreeInstance>, "height" | "crownRadius" | "crownBase" | "trunkRadius"> | undefined, species: TreeSpecies): TreeSize {
+  const pick = (v: number | undefined, d: number) => (v !== undefined && Number.isFinite(v) && v > 0 ? v : d);
+  const height = pick(inst?.height, species.height);
+  const crownRadius = pick(inst?.crownRadius, species.crownRadius * (height / species.height));
+  const cb = inst?.crownBase;
+  const crownBase = Math.min(height * 0.92, cb !== undefined && Number.isFinite(cb) && cb >= 0 ? cb : species.crownBase * (height / species.height));
+  const trunkRadius = pick(inst?.trunkRadius, species.trunkRadius * (height / species.height));
+  return { height, crownRadius: Math.max(0.15, crownRadius), crownBase, trunkRadius: Math.max(0.01, trunkRadius) };
+}
+
+/** Resolve one tree's seed, stand, standing class, yaw, mirror, tree-frame lean, and own hash deterministically. */
+export function resolvePlacementTransform(
+  sp: TreeSpecies,
+  x: number,
+  z: number,
+  rawYaw: number | undefined,
+  rawSeed: number | undefined,
+  standIn: Stand,
+  options: Pick<VariantOptions, "lean" | "mirror" | "stands"> = DEFAULT_VARIANT_OPTIONS,
+  hostLeanWorld?: readonly [number, number],
+): {
+  seed: number;
+  yaw: number;
+  mirror: number;
+  leanX: number;
+  leanZ: number;
+  own: number;
+  stand: Stand;
+  standing: Standing;
+} {
+  const shaped = options.stands !== false && (sp.architecture === "broadleaf" || sp.architecture === "conifer");
+  const standing: Standing = shaped ? standingOf(standIn) : "open";
+  const seed = rawSeed !== undefined && Number.isFinite(rawSeed) ? rawSeed >>> 0 : seedOfPlace(x, z);
+  const mirror = options.mirror !== false && hash01(seed, 7) < 0.5 ? -1 : 1;
+  const leanMax = Math.sin(((options.lean ?? DEFAULT_VARIANT_OPTIONS.lean) * Math.PI) / 180);
+  let yaw = rawYaw !== undefined && Number.isFinite(rawYaw) ? rawYaw : hash01(seed, 2) * Math.PI * 2;
+  let leanA = hash01(seed, 3) * Math.PI * 2;
+  let leanR = leanMax * Math.sqrt(hash01(seed, 4));
+  if (standing !== "open") {
+    yaw = Math.atan2(-standIn.openZ, standIn.openX) + (hash01(seed, 10) - 0.5) * 0.6 + (mirror < 0 ? Math.PI : 0);
+    const c = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    leanA = Math.atan2(standIn.openZ * c + standIn.openX * sn, standIn.openX * c - standIn.openZ * sn);
+    leanR = leanMax * Math.min(1, 0.35 + standIn.lopsided) * (0.7 + 0.3 * hash01(seed, 4));
+  }
+  let leanX = Math.cos(leanA) * leanR;
+  let leanZ = Math.sin(leanA) * leanR;
+  if (hostLeanWorld) {
+    const [wx, wz] = hostLeanWorld;
+    if (Number.isFinite(wx) && Number.isFinite(wz) && Math.hypot(wx, wz) > 1e-4) {
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      const treeWx = wx * cy - wz * sy;
+      const treeWz = wz * cy + wx * sy;
+      leanX = leanX * 0.35 + treeWx;
+      leanZ = leanZ * 0.35 + treeWz;
+    }
+  }
+  const leanMag = Math.hypot(leanX, leanZ);
+  if (leanMag > 0.48) {
+    const kLean = 0.48 / leanMag;
+    leanX *= kLean;
+    leanZ *= kLean;
+  }
+  return { seed, yaw, mirror, leanX, leanZ, own: hash01(seed, 8), stand: standIn, standing };
 }
 
 /** How far apart (in its enclosure) two trees in a wood may stand and be grown as one shape. */
@@ -435,7 +509,7 @@ const STANDINGS: { standing: Standing; shapes: (n: number) => number }[] = [
 ];
 
 /** A stand with a host's parts over it, kept to what can be grown. */
-function standOver(s: Stand, over: Partial<Stand> | null | undefined): Stand {
+export function standOver(s: Stand, over: Partial<Stand> | null | undefined): Stand {
   if (!over) return s;
   const pick = (v: number | undefined, d: number) => (v !== undefined && Number.isFinite(v) ? v : d);
   const ox = pick(over.openX, s.openX);
@@ -462,38 +536,44 @@ export function planVariants(
   stands?: readonly (Partial<Stand> | null | undefined)[],
   prunings?: readonly (Pruning | null | undefined)[],
   singleStems?: ArrayLike<boolean | number>,
+  stemCounts?: ArrayLike<number>,
+  workedStands?: readonly Stand[],
 ): Plan {
   const count = Math.floor(packed.length / TREE_STRIDE);
   const variants: Variant[] = [];
   const placements: Placement[] = new Array(count);
-  // (By species, a palm's pruning, and whether the tree has a single-stem stump collider.)
-  const bySpecies = new Map<string, { s: number; pruning?: Pruning; single: boolean; members: number[] }>();
+  const useFootStems = stemCounts !== undefined;
+  // (By species, a palm's pruning, whether the tree has a single-stem stump collider, and optional foot stem count.)
+  const bySpecies = new Map<string, { s: number; pruning?: Pruning; single: boolean; stemCount?: number; members: number[] }>();
   const speciesOf = (i: number) => Math.min(species.length - 1, Math.max(0, Math.round(packed[i * TREE_STRIDE + 3])));
   for (let i = 0; i < count; i++) {
     const s = speciesOf(i);
     const own = species[s].architecture === "palm" ? (prunings?.[i] ?? undefined) : undefined;
     const pruning = own && own !== species[s].pruning ? own : undefined;
     const single = Boolean(singleStems?.[i]) && species[s].architecture !== "shrub";
-    const key = `${s}|${pruning ?? ""}|${single ? 1 : 0}`;
+    const stemCount = useFootStems ? Math.max(1, Math.round(stemCounts[i] || 1)) : undefined;
+    const key = useFootStems ? `${s}|${pruning ?? ""}|${single ? 1 : 0}|${stemCount}` : `${s}|${pruning ?? ""}|${single ? 1 : 0}`;
     let g = bySpecies.get(key);
-    if (!g) bySpecies.set(key, (g = { s, pruning, single, members: [] }));
+    if (!g) bySpecies.set(key, (g = { s, pruning, single, stemCount, members: [] }));
     g.members.push(i);
   }
   const allSizes: TreeSize[] = Array.from({ length: count }, (_, i) => sizeOf(packed, i, species[speciesOf(i)]));
   // Where each tree stands, from its neighbours; then whatever the host says of it.
-  const xs = new Float64Array(count);
-  const zs = new Float64Array(count);
-  for (let i = 0; i < count; i++) {
-    xs[i] = packed[i * TREE_STRIDE];
-    zs[i] = packed[i * TREE_STRIDE + 2];
+  let worked = workedStands ?? null;
+  if (!worked && options.stands !== false) {
+    const xs = new Float64Array(count);
+    const zs = new Float64Array(count);
+    for (let i = 0; i < count; i++) {
+      xs[i] = packed[i * TREE_STRIDE];
+      zs[i] = packed[i * TREE_STRIDE + 2];
+    }
+    worked = standsOf(xs, zs, allSizes);
   }
-  const worked = options.stands !== false ? standsOf(xs, zs, allSizes) : null;
   const standOf = (i: number): Stand => standOver(worked ? worked[i] : { ...OPEN_STAND }, stands?.[i]);
-  const leanMax = Math.sin((options.lean * Math.PI) / 180);
   const stretch = Math.max(1.01, options.stretch ?? FIT_STRETCH);
   const mostShapes = options.mostShapes ?? MOST_SHAPES;
-  for (const { s, pruning, single, members } of [...bySpecies.values()].sort(
-    (a, b) => a.s - b.s || (a.pruning ?? "").localeCompare(b.pruning ?? "") || Number(a.single) - Number(b.single),
+  for (const { s, pruning, single, stemCount, members } of [...bySpecies.values()].sort(
+    (a, b) => a.s - b.s || (a.pruning ?? "").localeCompare(b.pruning ?? "") || Number(a.single) - Number(b.single) || (a.stemCount ?? 0) - (b.stemCount ?? 0),
   )) {
     const sp = species[s];
     // (A shrub or a palm is grown as it stands in the open wherever it is: it is not shaped by a wood.)
@@ -505,11 +585,6 @@ export function planVariants(
       if (inClass.length === 0) return;
       const stOf = ownStand.filter((_, j) => classOf[j] === standing);
       const sizes = inClass.map((i) => allSizes[i]);
-      // (A tree's shape: how deep its crown is for its width, how big it is, and how high its crown starts beside
-      // its crown's size, each on a log scale by how far a tree may be stretched that way from its variant; and,
-      // in a wood, how closed it stands, which shapes it as much: a tree one row in from the edge is not one deep
-      // inside. Its size counts: a tree's habit changes with it (age.ts: a stone pine of 4 m is a young rounded
-      // one, of 15 m an umbrella), so a shape's variant is grown near its trees' heights.)
       const aspectLog = Math.log(stretch);
       const wholeLog = WHOLE_STRETCH * aspectLog;
       const trunkLog = TRUNK_STRETCH * aspectLog;
@@ -519,11 +594,7 @@ export function planVariants(
         if (standing !== "open") out.push(stOf[j].enclosure / ENCLOSURE_SPREAD);
         return out;
       });
-      // (A palm's head is its fronds, as long as its kind's whatever its crown's numbers, and a palm takes many
-      // times a broadleaf's time to grow: its few shapes stay few.)
       const fewest = shapesOf(options.shapes);
-      // (A palm's, within bands of height (`palmGroups`): its head and collar are its kind's size in metres, so it is
-      // grown near its trees' heights.)
       const { centres: scaled, of } = sp.architecture === "palm" ? palmGroups(sizes.map((z) => z.height), shapes, fewest) : coveringGroups(shapes, fewest, Math.max(fewest, mostShapes));
       const centres = scaled.map((c) => sizeOfFeatures([c[0] * aspectLog, c[1] * wholeLog, c[2] * trunkLog]));
       const firstOf: number[] = [];
@@ -533,23 +604,14 @@ export function planVariants(
         const inShape = sizes.filter((_, j) => of[j] === c);
         const { height, crownRadius, crownBase } = centres[c];
         const trunkShare = median(inShape.map((z) => z.trunkRadius / z.height)) || sp.trunkRadius / sp.height;
-        // (Its stand: its trees' on the whole, its open side along +x. An open tree's is the open ground's, so
-        // it grows as it always has.)
         const st = stOf.filter((_, j) => of[j] === c);
         const mean = (f: (x: Stand) => number) => st.reduce((sum, x) => sum + f(x), 0) / Math.max(1, st.length);
         const stand: Stand = standing === "open" ? { ...OPEN_STAND } : { enclosure: mean((x) => x.enclosure), lopsided: mean((x) => x.lopsided), openX: 1, openZ: 0, canopy: mean((x) => x.canopy), gap: mean((x) => x.gap) };
-        // (No more seeds than trees of this shape: a second variant nothing is fitted to is grown for nothing.)
-        const varied = !single && formsVary(sp);
-        // (And a seed more only for every `SEED_TREES` of its trees (`FORM_TREES`, of a species whose forms vary): a
-        // shape of a few trees is one or two trees. The forms are spread over the shapes too, `spreadSeed`.)
-        // (And a class of many shapes is varied by them: its seeds a shape shared out so it has about as many trees
-        // grown as its fewest shapes would have with all their seeds, and one a shape at the least. Its shapes are
-        // there for its trees' fit; grown again from more seeds each, a hole of Riviera took three times as long.)
+        const varied = !single && (stemCount === undefined || stemCount === 1) && formsVary(sp);
         const nominal = varied ? Math.max(options.seeds, FORM_SEEDS) : options.seeds;
         const shared = Math.max(1, Math.ceil((fewest * nominal) / centres.length));
         const seeds = Math.max(1, Math.min(nominal, shared, Math.ceil(inShape.length / (varied ? FORM_TREES : SEED_TREES))));
         for (let k = 0; k < seeds; k++) {
-          // (An open tree's seed as it always was; an edge or interior tree's its own; another set's mixed.)
           const base = (s * 7919 + (c + 16 * which) * 104729 + k * 1299709 + 17 + Math.imul(Math.round(options.seed ?? 0), 0x2545f491)) >>> 0;
           variants.push({
             species: s,
@@ -560,6 +622,7 @@ export function planVariants(
             stand,
             ...(pruning ? { pruning } : {}),
             ...(single ? { singleStem: true } : {}),
+            ...(stemCount !== undefined ? { stemCount } : {}),
           });
         }
         seedsOf.push(seeds);
@@ -568,54 +631,21 @@ export function planVariants(
         const o = i * TREE_STRIDE;
         const x = packed[o];
         const z = packed[o + 2];
-        const seed = Number.isFinite(packed[o + 9]) ? packed[o + 9] >>> 0 : seedOfPlace(x, z);
-        const v = firstOf[of[j]] + Math.floor(hash01(seed, 1) * seedsOf[of[j]]);
+        const rawSeed = Number.isFinite(packed[o + 9]) ? packed[o + 9] : undefined;
+        const rawYaw = Number.isFinite(packed[o + 8]) ? packed[o + 8] : undefined;
+        const hostLean: readonly [number, number] | undefined =
+          options.leans && i * 2 + 1 < options.leans.length ? [options.leans[i * 2], options.leans[i * 2 + 1]] : undefined;
+        const xf = resolvePlacementTransform(sp, x, z, rawYaw, rawSeed, stOf[j], options, hostLean);
+        const v = firstOf[of[j]] + Math.floor(hash01(xf.seed, 1) * seedsOf[of[j]]);
         variants[v].trees++;
-        const st = stOf[j];
-        const mirror = options.mirror && hash01(seed, 7) < 0.5 ? -1 : 1;
-        let yaw = Number.isFinite(packed[o + 8]) ? packed[o + 8] : hash01(seed, 2) * Math.PI * 2;
-        let leanA = hash01(seed, 3) * Math.PI * 2;
-        let leanR = leanMax * Math.sqrt(hash01(seed, 4));
-        if (standing !== "open") {
-          // Its variant's open side (+x, or -x mirrored) turned to face its own open side, give or take a
-          // little: a wood's edge is not ruled straight. Its own yaw, if the host gave one, is not kept.
-          yaw = Math.atan2(-st.openZ, st.openX) + (hash01(seed, 10) - 0.5) * 0.6 + (mirror < 0 ? Math.PI : 0);
-          // And it leans out over the open ground, towards the light, more the more lopsided it stands. (The
-          // lean is in the tree's own frame, before it is turned.)
-          const c = Math.cos(yaw);
-          const sn = Math.sin(yaw);
-          leanA = Math.atan2(st.openZ * c + st.openX * sn, st.openX * c - st.openZ * sn);
-          leanR = leanMax * Math.min(1, 0.35 + st.lopsided) * (0.7 + 0.3 * hash01(seed, 4));
-        }
+
         const tv = sp.treeVariation;
-        const tone = 1 + (hash01(seed, 5) - 0.5) * 0.3 * tv;
-        const warm = (hash01(seed, 6) - 0.5) * 0.2 * tv;
-        // (A species with a palette: this tree's colour from it, as a tint over the species' own.)
-        const own = sp.leafColors && sp.leafColors.length > 0 ? sp.leafColors[Math.floor(hash01(seed, 9) * sp.leafColors.length)] : sp.leafColor;
+        const tone = 1 + (hash01(xf.seed, 5) - 0.5) * 0.3 * tv;
+        const warm = (hash01(xf.seed, 6) - 0.5) * 0.2 * tv;
+        const own = sp.leafColors && sp.leafColors.length > 0 ? sp.leafColors[Math.floor(hash01(xf.seed, 9) * sp.leafColors.length)] : sp.leafColor;
         const pick = linearRgb(own);
         const base = linearRgb(sp.leafColor);
         const ratio = pick.map((c, k) => c / Math.max(base[k], 1e-4));
-
-        let finalLeanX = Math.cos(leanA) * leanR;
-        let finalLeanZ = Math.sin(leanA) * leanR;
-        if (options.leans && i * 2 + 1 < options.leans.length) {
-          const wx = options.leans[i * 2];
-          const wz = options.leans[i * 2 + 1];
-          if (Number.isFinite(wx) && Number.isFinite(wz) && Math.hypot(wx, wz) > 1e-4) {
-            const cy = Math.cos(yaw);
-            const sy = Math.sin(yaw);
-            const treeWx = wx * cy - wz * sy;
-            const treeWz = wz * cy + wx * sy;
-            finalLeanX = finalLeanX * 0.35 + treeWx;
-            finalLeanZ = finalLeanZ * 0.35 + treeWz;
-          }
-        }
-        const leanMag = Math.hypot(finalLeanX, finalLeanZ);
-        if (leanMag > 0.48) {
-          const kLean = 0.48 / leanMag;
-          finalLeanX *= kLean;
-          finalLeanZ *= kLean;
-        }
 
         let tintR = ratio[0] * tone * (1 + warm);
         let tintG = ratio[1] * tone;
@@ -636,15 +666,15 @@ export function planVariants(
           x,
           y: packed[o + 1],
           z,
-          yaw,
-          size: sp.architecture === "palm" ? palmFitted(sizes[j], variants[v].size, single) : sizes[j],
-          leanX: finalLeanX,
-          leanZ: finalLeanZ,
-          mirror,
+          yaw: xf.yaw,
+          size: sp.architecture === "palm" ? palmFitted(sizes[j], variants[v].size, single, sp, useFootStems) : sizes[j],
+          leanX: xf.leanX,
+          leanZ: xf.leanZ,
+          mirror: xf.mirror,
           tint: [tintR, tintG, tintB],
-          own: hash01(seed, 8),
-          stand: st,
-          standing,
+          own: xf.own,
+          stand: xf.stand,
+          standing: xf.standing,
         };
       });
     });

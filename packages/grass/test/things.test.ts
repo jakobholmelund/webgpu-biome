@@ -6,10 +6,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   type BladeThingInput,
+  bladeCrestY,
   bladePadRadius,
   evalBladeSpine,
   pointSegmentDist,
+  ringPeakSin,
   segmentSphereEntry,
+  softCapHeight,
   solveBladeThings,
 } from "../src/things.ts";
 
@@ -317,4 +320,218 @@ test("side-rooted blade arching into the keepSeen sight window is clipped on hor
 
   const sideAway: BladeThingInput = { ...sideEnter, leanX: 0.65 };
   assert.equal(solveBladeThings(sideAway).thingCut, 1, "side blade leaning away from sight window must stay untouched");
+});
+
+test("softCapHeight is monotonic, C1-continuous at the knee, and strictly below ceiling", () => {
+  const ceiling = 0.06;
+  for (const spread of [0, 0.16, 0.5, 0.9]) {
+    let prev = -1;
+    for (let i = 0; i <= 300; i++) {
+      const raw = (i / 150) * ceiling;
+      const capped = softCapHeight(raw, ceiling, spread);
+      assert.ok(capped >= prev - 1e-12, `non-monotonic at spread=${spread} raw=${raw}`);
+      assert.ok(capped <= ceiling, `exceeded ceiling at spread=${spread} raw=${raw}: ${capped}`);
+      if (raw <= ceiling * 1.25) assert.ok(capped < ceiling, `not strictly below ceiling at spread=${spread} raw=${raw}: ${capped}`);
+      prev = capped;
+    }
+    const span = Math.min(0.1, Math.max(0.025, 0.16 * Math.max(spread, 0.15)));
+    const knee = (1 - span) * ceiling;
+    assert.ok(Math.abs(softCapHeight(knee - 1e-6, ceiling, spread) - softCapHeight(knee + 1e-6, ceiling, spread)) < 2e-5);
+  }
+});
+
+test("Stage 1 deflection never stands blades upright above unbent crest or capY across rough & first cut", () => {
+  const rnd = makePrng(9001);
+  const ballRadius = 0.021335;
+  const cases = [
+    { standH: 0.06, spread: 0.5, droop: 1.6, mown: 0, capY: 0.06 },
+    { standH: 0.10, spread: 0.5, droop: 1.6, mown: 0, capY: 0.10 },
+    { standH: 0.032, spread: 0.16, droop: 0.45, mown: 1, capY: 0.032 },
+  ];
+  for (const cfg of cases) {
+    for (let k = 0; k < 1500; k++) {
+      const tall = cfg.standH * (0.85 + rnd() * 0.15);
+      const bladeTall = cfg.mown
+        ? tall * (1.06 + rnd() * 0.85)
+        : softCapHeight(tall * (0.82 + rnd() * 0.35), cfg.capY, cfg.spread) * (1.2 + rnd() * 0.8);
+      const centerY = ballRadius + rnd() * Math.max(0.005, cfg.standH - ballRadius + 0.005);
+      const distR = ballRadius * 0.86 + rnd() * (cfg.standH + ballRadius + 0.03);
+      const ang = rnd() * Math.PI * 2;
+      const leanMag = 0.25 + rnd() * 0.9;
+      const leanAng = rnd() * Math.PI * 2;
+      const input: BladeThingInput = {
+        footX: Math.cos(ang) * distR,
+        footY: 0,
+        footZ: Math.sin(ang) * distR,
+        tall,
+        bladeTall,
+        sink0: Math.min(0.004, bladeTall * 0.12),
+        leanX: Math.cos(leanAng) * leanMag,
+        leanZ: Math.sin(leanAng) * leanMag,
+        droop: cfg.droop,
+        stem: 0,
+        mown: cfg.mown,
+        mownTopU: 0.9,
+        ringYs: NEAR_RINGS,
+        bladePad: 0.003,
+        capY: cfg.capY,
+        spheres: [{ x: 0, y: centerY, z: 0, r: ballRadius }],
+      };
+      const unbentMaxY = Math.min(cfg.capY, bladeCrestY(input, input.leanX, input.leanZ));
+      const solved = solveBladeThings(input);
+      if (solved.thingCut <= 1e-4) continue;
+      const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+      for (const pt of pts) {
+        assert.ok(pt.y <= unbentMaxY + 1e-5, `blade rose above unbent crest: ${pt.y.toFixed(5)} > ${unbentMaxY.toFixed(5)}`);
+        assert.ok(pt.y <= cfg.capY + 1e-5, `blade exceeded capY: ${pt.y.toFixed(5)} > ${cfg.capY.toFixed(5)}`);
+      }
+      const halfMax = input.bladePad - 0.0022;
+      for (let j = 0; j < pts.length - 1; j++) {
+        const dSeg = pointSegmentDist(pts[j], pts[j + 1], input.spheres[0]);
+        assert.ok(dSeg - halfMax - ballRadius > 0, `sphere penetration k=${k} seg=${j}`);
+      }
+    }
+  }
+});
+
+test("Stage 3 keepSeen in tall stands parts shoulder blades outward and keeps core sightline clear", () => {
+  const r = 0.021335;
+  for (const standH of [0.2, 0.45]) {
+    const cY = r;
+    const cam = { camX: 0, camY: 0.35, camZ: 0.8 };
+    const shoulderBlade: BladeThingInput = {
+      footX: 0.032,
+      footY: 0,
+      footZ: 0.18,
+      tall: standH,
+      bladeTall: standH * 1.15,
+      sink0: 0.01,
+      leanX: 0.02,
+      leanZ: 0.1,
+      droop: 1.1,
+      stem: 0,
+      mown: 0,
+      mownTopU: 1,
+      ringYs: NEAR_RINGS,
+      bladePad: 0.0032,
+      spheres: [{ x: 0, y: cY, z: 0, r, keepSeen: 0.7 }],
+      ...cam,
+      jitter: 0.5,
+    };
+    const unbentCrest = bladeCrestY(shoulderBlade, shoulderBlade.leanX, shoulderBlade.leanZ);
+    const solvedShoulder = solveBladeThings(shoulderBlade);
+    assert.ok(solvedShoulder.leanX - shoulderBlade.leanX > 0.15, `expected outward parting lean in +x, got ${solvedShoulder.leanX - shoulderBlade.leanX}`);
+    for (const u of solvedShoulder.ringUs) {
+      const pt = evalBladeSpine(shoulderBlade, u * solvedShoulder.thingCut, solvedShoulder.leanX, solvedShoulder.leanZ, solvedShoulder.crestCap);
+      assert.ok(pt.y <= unbentCrest + 1e-5, `parted blade rose above unbent crest: ${pt.y.toFixed(5)} > ${unbentCrest.toFixed(5)}`);
+    }
+
+    const centerBlade: BladeThingInput = { ...shoulderBlade, footX: 0, leanX: 0, leanZ: 0 };
+    const solvedCenter = solveBladeThings(centerBlade);
+    const pts = solvedCenter.ringUs.map((u) => evalBladeSpine(centerBlade, u * solvedCenter.thingCut, solvedCenter.leanX, solvedCenter.leanZ, solvedCenter.crestCap));
+    const wCoreMax = r + centerBlade.bladePad + 0.0035;
+    for (const pt of pts) {
+      if (Math.abs(pt.x) <= wCoreMax) {
+        const sightYAtZ = cam.camY + ((pt.z - cam.camZ) * (cY + r * (1 - 2 * 0.7) - cam.camY)) / -cam.camZ;
+        assert.ok(pt.y <= sightYAtZ + 0.005, `core segment blocked sightline at x=${pt.x.toFixed(4)}: y=${pt.y.toFixed(4)} > ${sightYAtZ.toFixed(4)}`);
+      }
+    }
+  }
+});
+
+test("ringPeakSin lets heavily drooping capped blades reach discrete ring crest up to heightCap", () => {
+  const capY = 0.1;
+  for (const ringYs of [PEAK_RINGS, NEAR_RINGS]) {
+    for (const leanMag of [0.95, 1.15, 1.35]) {
+      const droop = 1.4;
+      const bend0 = Math.min(2.6, leanMag * (1.6 + droop * 0.4));
+      const archLiftCap = bend0 / Math.max(ringPeakSin(bend0, ringYs), 1e-4);
+      const targetCrest = softCapHeight(capY * 1.05, capY, 0.5);
+      const bladeTall = targetCrest * archLiftCap;
+      const input: BladeThingInput = {
+        footX: 0.5,
+        footY: 0,
+        footZ: 0.5,
+        tall: capY,
+        bladeTall,
+        sink0: 0,
+        leanX: leanMag,
+        leanZ: 0,
+        droop,
+        stem: 0,
+        mown: 0,
+        mownTopU: 0.9,
+        ringYs,
+        bladePad: 0.003,
+        capY,
+        spheres: [],
+      };
+      const peakY = Math.max(...ringYs.map((u) => evalBladeSpine(input, u, leanMag, 0).y));
+      assert.ok(Math.abs(peakY - targetCrest) < 1e-5, `ringYs=${ringYs.length} lean=${leanMag}: peakY=${peakY.toFixed(5)} != target=${targetCrest.toFixed(5)}`);
+      assert.ok(peakY < capY, `peakY=${peakY.toFixed(5)} must stay below capY=${capY}`);
+    }
+  }
+});
+
+test("distant drooping cheek blades keep upper canopy height while steering clear of a buried ball", () => {
+  const r = 0.021335;
+  const capY = 0.1;
+  const droop = 1.4;
+  const ringYs = NEAR_RINGS;
+  const targetCrest = softCapHeight(capY * 1.03, capY, 0.5);
+  const leanX = 1.05;
+  const leanZ = 0.25;
+  const bend0 = Math.min(2.6, Math.hypot(leanX, leanZ) * (1.6 + droop * 0.4));
+  const bladeTall = (targetCrest * bend0) / Math.max(ringPeakSin(bend0, ringYs), 1e-4);
+  const input: BladeThingInput = {
+    footX: -0.055,
+    footY: 0,
+    footZ: 0.012,
+    tall: capY,
+    bladeTall,
+    sink0: 0.004,
+    leanX,
+    leanZ,
+    droop,
+    stem: 0,
+    mown: 0,
+    mownTopU: 0.9,
+    ringYs,
+    bladePad: 0.0028,
+    capY,
+    spheres: [{ x: 0, y: capY - r - 0.002, z: 0, r }],
+  };
+  const solved = solveBladeThings(input);
+  const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+  const peakY = Math.max(...pts.map((p) => p.y));
+  assert.ok(peakY >= targetCrest * 0.85, `cheek blade collapsed: ${peakY.toFixed(5)} < ${(targetCrest * 0.85).toFixed(5)}`);
+  assert.ok(peakY <= capY + 1e-5);
+});
+
+test("mown rim blades conserve cut arc length and lean outward without exceeding heightCap", () => {
+  const r = 0.021335;
+  const capY = 0.05;
+  const input: BladeThingInput = {
+    footX: 0.0245,
+    footY: 0,
+    footZ: 0.003,
+    tall: 0.049,
+    bladeTall: 0.072,
+    sink0: 0.003,
+    leanX: 0.06,
+    leanZ: 0.04,
+    droop: 0.45,
+    stem: 0,
+    mown: 1,
+    mownTopU: 0.9,
+    ringYs: NEAR_RINGS,
+    bladePad: 0.0038,
+    capY,
+    spheres: [{ x: 0, y: capY + 0.005 - r, z: 0, r }],
+  };
+  const solved = solveBladeThings(input);
+  assert.ok(solved.leanX > input.leanX + 0.15, `expected upright rim blade to lean outward (+X), got ${solved.leanX}`);
+  const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+  const peakY = Math.max(...pts.map((p) => p.y));
+  assert.ok(peakY < capY - 0.001, `deflected mown rim blade stayed pinned near top: ${peakY.toFixed(5)}`);
 });

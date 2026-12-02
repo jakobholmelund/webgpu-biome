@@ -49,8 +49,16 @@ Set `"env": { "TREES_LAB_URL": "http://localhost:5174" }` if your Vite server ru
 | `design_tree` | Merges/validates a `TreeSpecies` + `ScanLook`, grows 3 seeds + life stages in ~20 ms, computes GPU card/wood budgets + ASCII/SVG silhouettes, and pushes live to `/lab/`. |
 | `update_lab_scene` | Switches the open `/lab/` viewer between scenes (`one`, `ages`, `grove`, `hills`, ...), camera studio views (`tee`, `foot`, `under`, `60m`, `trunk`, `ages`), looks (`real`, `painterly`, `sculpted`, `stylized`), hour, wind, day of year, and atmosphere. |
 | `capture_lab_views` | Captures real WebGPU PNG renders (`tee`, `foot`, `under`, `60m`, `ages`, `bare-tee`) from the live `/lab/` tab so vision models can visually critique and self-tune trees. |
+| `calibrate_species` | Compares a species' rendered 4-view metrics or base64 RGBA captures against a target `ReferenceProfile`, proposes bounded `TreeSpecies` + `ScanLook` patches, validates them, and optionally saves/pushes to `/lab/`. |
 | `compose_stand` | Uses `scatterTrees` + `standsOf` to generate multi-species groves/biomes and reports open/edge/interior stand shares. |
 | `export_preset` | Exports a validated `Preset` JSON (`species` + `scanLooks` + style/detail/atmosphere) and optionally writes it to a repo `.json` file. |
+
+## Reference Calibration CLI
+
+For automated 4-view headless Chrome WebGPU comparison against `lab/references/` photographs:
+```sh
+node tools/calibrate-references.mjs --species "Oak,Plane" --wind 0 --json /tmp/calib.json --contact-sheet /tmp/calib.png
+```
 
 ## Example Prompts
 - *"Create an ancient wind-sculpted Japanese black pine on a sea cliff with scaly grey bark, twisting trunk, layered needle cushions, and push it into the lab in Real look."*

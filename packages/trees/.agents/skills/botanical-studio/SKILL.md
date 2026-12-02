@@ -19,8 +19,9 @@ When creating or refining trees in this repository with the `webgpu-trees` MCP s
 3. **Check quantitative output & GPU cost immediately:**
    - Inspect the returned `metrics` (`nearCards` ideally `<= 520` at course sizes, wood vertices, clumps, fork height) and the ASCII/SVG silhouette before assuming a change worked.
 
-4. **Visual critique loop when `/lab/` is open:**
+4. **Visual critique & reference calibration loop when `/lab/` is open:**
    - Call `capture_lab_views` with views like `["tee", "foot", "under", "ages"]` (or `"bare-tee"` for leafless branching structure) to examine actual WebGPU renders and iterate on `limbCurve`, `canopyLift`, `pads`, `openness`, `buttress`, and leaf/bark colors.
+   - To calibrate against real-world 4-view references with minimal manual trial-and-error, pass extracted `ReferenceProfile` metrics (or raw RGBA8 views) to `calibrate_species`, review the bounded patch, and run `node tools/calibrate-references.mjs --species "<Name>" --wind 0 --contact-sheet ...` (and `--wind 12.5`) to inspect side-by-side contact sheets in Chrome WebGPU.
 
 5. **Export cleanly:**
    - Use `export_preset` to produce a lab-compatible `Preset` JSON (which preserves both `species` and `scanLooks`).

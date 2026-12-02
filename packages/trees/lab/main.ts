@@ -15,6 +15,7 @@ import {
   type BredCohort,
   DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
+  DEFAULT_MAX_TREE_BONES,
   DEFAULT_STYLE,
   DEFAULT_VARIANT_OPTIONS,
   FAR_MODES,
@@ -54,6 +55,7 @@ import {
   forkHeight,
   formOf,
   genomeToScanLook,
+  leafDayOf,
   speciesToGenome,
 } from "../src/index";
 import {
@@ -71,6 +73,7 @@ import {
   woodland,
 } from "./world";
 import { type Standing, disposeEnvelopes, makeEnvelopes } from "./envelope";
+import { type BoneColorMode, type BoneOverlayController, type BoneOverlayMode, disposeBoneOverlay, makeBoneOverlay } from "./bones";
 import { SKY as SKY_HEX, makeGround, makeSky, sunAt, tintsFor } from "./stage";
 import { ARCHITECTURES, type Preset, SHAPES, readPreset, upToDate } from "./presets";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
@@ -244,6 +247,12 @@ async function start() {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
     fill: query.get("fill") === "1",
     envelope: false,
+    bones: query.get("bones") === "1",
+    boneMode: (query.get("boneMode") === "raw" ? "raw" : "rig") as BoneOverlayMode,
+    boneColor: (["ue", "order", "sail"].includes(query.get("boneColor") ?? "") ? query.get("boneColor") : "ue") as BoneColorMode,
+    boneMax: Math.max(64, Math.min(1024, Number(query.get("maxBones")) || DEFAULT_MAX_TREE_BONES)),
+    boneXray: query.get("xray") !== "0",
+    boneMaxTrees: 20,
     aerial: query.get("air") === "1",
     look: (TREE_LOOKS.find((l) => l === query.get("look")) ?? "stylized") as TreeLook,
     prune: (PRUNINGS.find((p) => p === query.get("prune")) ?? "species") as Pruning | "species",
@@ -671,6 +680,10 @@ async function start() {
     nurseryRings = g;
     scene.add(g);
   };
+  let boneOverlay: BoneOverlayController | null = null;
+  let prevBoneElapsed = Number.NaN;
+  let refreshBones = () => {};
+
   const refreshEnvelope = () => {
     refreshNurseryRings();
     if (envelopes) {
@@ -680,6 +693,7 @@ async function start() {
     }
     el("envelope").hidden = !envelopeScene();
     el("envelope").setAttribute("aria-pressed", String(state.envelope));
+    refreshBones();
     if (!state.envelope || !envelopeScene()) return;
     const standing: Standing[] = trees.plan.placements.map((p) => ({
       x: p.x,
@@ -710,10 +724,11 @@ async function start() {
   const farGui = new GUI({ container: el("far-gui"), title: "" });
   const atmGui = new GUI({ container: el("atm-gui"), title: "" });
   const scansGui = new GUI({ container: el("scans-gui"), title: "" });
+  const bonesGui = new GUI({ container: el("bones-gui"), title: "" });
   const variantsGui = new GUI({ container: el("variants-gui"), title: "" });
   const speciesGui = new GUI({ container: el("species-gui"), title: "" });
   const styleGui = new GUI({ container: el("style-gui"), title: "" });
-  const allGuis = [camGui, worldGui, hillsGui, farGui, atmGui, scansGui, variantsGui, speciesGui, styleGui];
+  const allGuis = [camGui, worldGui, hillsGui, farGui, atmGui, scansGui, bonesGui, variantsGui, speciesGui, styleGui];
   const refreshNumbers = () => allGuis.forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
 
   let saidUntil = 0;
@@ -868,6 +883,11 @@ async function start() {
   el("envelope").addEventListener("click", () => {
     state.envelope = !state.envelope;
     refreshEnvelope();
+  });
+
+  el("bones").addEventListener("click", () => {
+    state.bones = !state.bones;
+    refreshBones();
   });
 
   const setStudioOpen = (open: boolean) => {
@@ -1475,6 +1495,81 @@ async function start() {
     .add(scansCfg, "leafCell", { Auto: 0, "512 px": 512, "256 px": 256 })
     .name("leaf card resolution")
     .onChange(() => void regrow());
+
+  const refreshBoneMode = segment(
+    el("bones-mode"),
+    [
+      ["GPU Rig (<=256)", "rig"],
+      ["Raw Graph", "raw"],
+    ] as [string, BoneOverlayMode][],
+    () => state.boneMode,
+    (m) => {
+      state.boneMode = m;
+      refreshBones();
+    },
+  );
+  const refreshBoneColor = segment(
+    el("bones-color"),
+    [
+      ["UE Pose", "ue"],
+      ["Order", "order"],
+      ["Leaf Sail", "sail"],
+    ] as [string, BoneColorMode][],
+    () => state.boneColor,
+    (c) => {
+      state.boneColor = c;
+      refreshBones();
+    },
+  );
+  refreshBones = () => {
+    if (boneOverlay) {
+      scene.remove(boneOverlay.group);
+      disposeBoneOverlay(boneOverlay);
+      boneOverlay = null;
+    }
+    prevBoneElapsed = Number.NaN;
+    el("bones").setAttribute("aria-pressed", String(state.bones));
+    setSwitch("bones-toggle", state.bones);
+    refreshBoneMode();
+    refreshBoneColor();
+    if (!state.bones) {
+      el("bones-telemetry").textContent = "Bones overlay off";
+      return;
+    }
+    const ctrl = makeBoneOverlay({
+      placements: trees.plan.placements,
+      grown: trees.grown,
+      speciesIndices: trees.plan.variants.map((v) => v.species),
+      species,
+      mode: state.boneMode,
+      colorMode: state.boneColor,
+      maxBones: state.boneMax,
+      xray: state.boneXray,
+      focusX: controls.target.x,
+      focusZ: controls.target.z,
+      maxTrees: state.boneMaxTrees,
+    });
+    ctrl.update({
+      dt: 0,
+      windX: Math.cos(THREE.MathUtils.degToRad(light.windHeading)),
+      windZ: Math.sin(THREE.MathUtils.degToRad(light.windHeading)),
+      windSpeed: light.windSpeed,
+      gustPhase: trees.windPhase,
+      leafDay: leafDayOf(trees.environment),
+      species,
+    });
+    boneOverlay = ctrl;
+    scene.add(ctrl.group);
+    const { stats } = ctrl;
+    el("bones-telemetry").textContent = `${stats.bonesPerPrimary} / ${stats.rawPerPrimary} nodes · depth ${stats.maxDepth} · ${stats.workgroupKB} KB/tree · ${stats.sailCoveragePct}% direct clumps`;
+  };
+  el("bones-toggle").addEventListener("click", () => {
+    state.bones = !state.bones;
+    refreshBones();
+  });
+  bonesGui.add(state, "boneMax", 64, 1024, 32).name("max bones / tree").onChange(() => refreshBones());
+  bonesGui.add(state, "boneXray").name("x-ray through leaves").onChange(() => refreshBones());
+  bonesGui.add(state, "boneMaxTrees", 1, 48, 1).name("nearest trees").onChange(() => refreshBones());
 
   const showChipsHost = el("show-chips");
   const SHOW_KEYS: [string, keyof typeof show][] = [
@@ -2626,7 +2721,7 @@ async function start() {
       const prevDensity = trees.style.density;
       if (!show.leaves) trees.style.density = prevDensity * 0.18;
       const side = state.scene === "course" ? 2600 : state.scene === "hills" ? scatterCfg.side + 100 : state.scene === "grove" || state.scene === "woodland" ? 400 : 200;
-      trees.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: state.scene === "course" || state.scene === "hills" ? 1.25 : 0.4 });
+      trees.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: state.scene === "course" ? 1.0 : state.scene === "hills" ? 0.5 : 0.35 });
       trees.style.density = prevDensity;
       shadeFor = { trees, hour: light.hour, structure: style.structure, density: style.density, leaves: show.leaves, aerial: state.aerial };
     }
@@ -2644,7 +2739,21 @@ async function start() {
       trees.setDepthTexture(null);
     }
 
-    trees.update(renderer, camera, clock.getElapsed());
+    const elapsed = clock.getElapsed();
+    trees.update(renderer, camera, elapsed);
+    if (boneOverlay && state.bones) {
+      const stepDt = Number.isFinite(prevBoneElapsed) ? Math.max(0, Math.min(0.05, elapsed - prevBoneElapsed)) : 0;
+      prevBoneElapsed = elapsed;
+      boneOverlay.update({
+        dt: stepDt,
+        windX: trees.environment.wind.x,
+        windZ: trees.environment.wind.y,
+        windSpeed: trees.environment.wind.z,
+        gustPhase: trees.windPhase,
+        leafDay: leafDayOf(trees.environment),
+        species,
+      });
+    }
     renderer.render(scene, camera);
     frames++;
     const now = performance.now();

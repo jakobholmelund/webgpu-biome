@@ -20,6 +20,12 @@ export interface Species {
   /** How much its leaves differ in height, 0 (cut to one height) to 1 (half to one and a half times it). */
   heightSpread: number;
   /**
+   * When true, `height` is the stand's top ceiling rather than its nominal middle: height variation falls
+   * smoothly below `height` (keeping the upper canopy full) so no leaf ends above `height`. Left out or false
+   * keeps the default spread around `height`.
+   */
+  heightCap?: boolean;
+  /**
    * How thick it grows. Up to 1, the share of a sward's plants that grow: a
    * wiry grass is thin on the ground. Above 1, every plant grows and has
    * more leaves, in proportion: 2 is twice the leaves. (As far as the
@@ -230,7 +236,7 @@ export function makeSpeciesTable(): THREE.Vector4[] {
  *  16    where they take (-1 hollows .. 1 crowns)
  *  17    where: 0 in drifts, 1 only in the species' patches, 2 in drifts on its tussocks
  *  18  mosaic, mosaicSize, patchEdge, scorch
- *  19  soil r, g, b
+ *  19  soil r, g, b, heightCap
  *
  * `layers` gives each picture's name its layer in the leaf texture, `flowerAt` each flower's name its
  * row in the flower table (`packFlowers`).
@@ -284,7 +290,7 @@ export function packSpecies(
     table[row + 16].set(site[0], site[1], site[2], site[3]);
     table[row + 17].set(inPatches[0], inPatches[1], inPatches[2], inPatches[3]);
     const soil = s.soil ?? [1, 1, 1];
-    table[row + 19].set(Math.max(0, soil[0]), Math.max(0, soil[1]), Math.max(0, soil[2]), 0);
+    table[row + 19].set(Math.max(0, soil[0]), Math.max(0, soil[1]), Math.max(0, soil[2]), s.heightCap ? 1 : 0);
     table[row + 18].set(Math.min(0.3, Math.max(0, s.mosaic ?? 0)), Math.max(0.1, s.mosaicSize ?? 0.9), Math.min(1, Math.max(-1, s.patchEdge ?? 0)), Math.min(1, Math.max(0, s.scorch ?? 0)));
     table[row + 12].set(Math.min(1, Math.max(0, s.tussock)), Math.min(1, Math.max(0, s.stem)), Math.min(1, Math.max(0, s.flower)), Math.min(4, Math.max(0.25, s.clumpScale ?? 1)));
     table[row + 10].set(s.patchTint[0], s.patchTint[1], s.patchTint[2], Math.min(1, Math.max(0, s.patch)));
@@ -406,7 +412,7 @@ type FieldKind = "number" | "boolean" | "string" | "rgb" | "hex" | "tip" | "text
  */
 const FIELDS: { readonly [K in keyof Species]-?: FieldKind } = {
   name: "string",
-  height: "number", heightSpread: "number", density: "number", tufted: "boolean",
+  height: "number", heightSpread: "number", heightCap: "boolean", density: "number", tufted: "boolean",
   width: "number", widthSpread: "number", tip: "tip", splay: "number", droop: "number", twist: "number",
   seedHead: "number", seedShare: "number", stem: "number", flower: "number",
   stiffness: "number", clump: "number", clumpScale: "number", tussock: "number", disorder: "number",
@@ -419,7 +425,7 @@ const FIELDS: { readonly [K in keyof Species]-?: FieldKind } = {
 };
 type OptionalKey = { [K in keyof Species]-?: undefined extends Species[K] ? K : never }[keyof Species];
 /** The settings a species may go without, and has no value for when it does (the shaders take their own: see `packSpecies`). */
-const LEFT_OUT_IS_UNSET: ReadonlySet<string> = new Set<OptionalKey>(["patchEdge", "mosaic", "mosaicSize", "soil", "scorch"]);
+const LEFT_OUT_IS_UNSET: ReadonlySet<string> = new Set<OptionalKey>(["heightCap", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch"]);
 /** What a preset's one flower was before a species had a list of them (`cloneSpecies` turns it into `blooms`). */
 const OLD_BLOOM: Readonly<Record<string, "string" | "number">> = { bloom: "string", bloomPerM2: "number", bloomCover: "number" };
 

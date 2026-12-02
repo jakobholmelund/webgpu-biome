@@ -5,13 +5,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GRASSES, STARTER_SPECIES, type Species, TURF_SPECIES, checkSpecies, cloneSpecies, makeSpeciesTable, packSpecies, parseSpecies } from "../src/species.ts";
+import { GRASSES, SPECIES_SLOTS, STARTER_SPECIES, type Species, TURF_SPECIES, checkSpecies, cloneSpecies, makeSpeciesTable, packSpecies, parseSpecies } from "../src/species.ts";
 
 /** A species as a preset carries it: through JSON, as the lab saves and loads it. */
 const viaJson = (list: readonly Species[]) => JSON.parse(JSON.stringify(list)) as Record<string, unknown>[];
 
 /** The settings a species has gained since the first presets: an old preset has none of them. */
-const LATER = ["leafTexture", "textureMode", "textureStrength", "textureCutout", "tussock", "stem", "flower", "seedShare", "clumpScale", "blooms", "cutTip", "edgeBlend", "patchKind", "patchSite", "patch", "patchSize", "patchTint", "patchTall", "lay", "groundDetail", "groundTile", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch"];
+const LATER = ["leafTexture", "textureMode", "textureStrength", "textureCutout", "tussock", "stem", "flower", "seedShare", "clumpScale", "blooms", "cutTip", "edgeBlend", "patchKind", "patchSite", "patch", "patchSize", "patchTint", "patchTall", "lay", "groundDetail", "groundTile", "heightCap", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch"];
 
 test("every species the package ships reads back as itself", () => {
   const all = [...STARTER_SPECIES, ...TURF_SPECIES, ...Object.values(GRASSES)];
@@ -79,6 +79,8 @@ test("optional settings of the wrong shape are turned away, by name", () => {
     ["patchKind", 2, /patchKind is not colonies, runners or blotches/],
     ["textureMode", "both", /textureMode is not detail or color/],
     ["textureCutout", 1, /textureCutout is not true or false/],
+    ["heightCap", 1, /heightCap is not true or false/],
+    ["heightCap", "yes", /heightCap is not true or false/],
     ["leafTexture", 7, /leafTexture is not text/],
     ["blooms", {}, /blooms is not a list/],
     ["blooms", [null], /blooms 0 is not a flower/],
@@ -113,7 +115,7 @@ test("what passes can be copied and packed: settings shuffled, dropped and set t
   };
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
   const odd: unknown[] = [undefined, null, 0, -1, 1.5, 42, Number.NaN, "", "x", "#123456", "point", "cut", "colonies", "detail", true, false, [], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4], ["a", "b", "c"], {}, [{ flower: "oxeye", perM2: 6, cover: 0.1, site: 0, where: "drifts" }], [null]];
-  const keys = [...Object.keys(STARTER_SPECIES[0]), "patchEdge", "mosaic", "mosaicSize", "soil", "scorch", "bloom", "bloomPerM2", "bloomCover"];
+  const keys = [...Object.keys(STARTER_SPECIES[0]), "heightCap", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch", "bloom", "bloomPerM2", "bloomCover"];
   const sources = viaJson([...TURF_SPECIES, ...STARTER_SPECIES]);
   let passed = 0;
   for (let n = 0; n < 4000; n++) {
@@ -135,4 +137,20 @@ test("what passes can be copied and packed: settings shuffled, dropped and set t
     assert.ok(table.every((v) => [v.x, v.y, v.z, v.w].every(Number.isFinite)), JSON.stringify(s));
   }
   assert.ok(passed > 300, `only ${passed} of the cases passed: the test is not testing what passes`);
+});
+
+test("heightCap packs into slot 19.w and defaults to 0 when omitted or false", () => {
+  const capped = { ...STARTER_SPECIES[2], heightCap: true };
+  const uncapped = { ...STARTER_SPECIES[2], heightCap: false };
+  const omitted = { ...STARTER_SPECIES[2] };
+  const table = makeSpeciesTable();
+  packSpecies([capped, uncapped, omitted], table);
+  assert.equal(table[0 * SPECIES_SLOTS + 19].w, 1);
+  assert.equal(table[1 * SPECIES_SLOTS + 19].w, 0);
+  assert.equal(table[2 * SPECIES_SLOTS + 19].w, 0);
+  const parsed = parseSpecies(viaJson([capped, uncapped, omitted]));
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.species![0].heightCap, true);
+  assert.equal(parsed.species![1].heightCap, false);
+  assert.equal(parsed.species![2].heightCap, undefined);
 });

@@ -43,13 +43,14 @@ pnpm install --frozen-lockfile
 | `pnpm build` | Each package's production lab build into `packages/*/dist` |
 | `pnpm check` | All three of the above |
 | `pnpm reference:scenes` | Fixed-seed Woodland Meadow and Palm Lagoon digests (`--check docs/reference-scenes.json` to compare) |
-| `pnpm consumer:trees` | Packs `webgpu-trees`, installs it into [examples/one-tree](./examples/one-tree) outside the workspace, then type-checks, builds, and checks the result, including its 204 photographs |
+| `pnpm consumer:trees` | Packs `webgpu-trees`, installs it into [examples/one-tree](./examples/one-tree) outside the workspace, then type-checks, builds, and checks the result, including its 260 photographs |
 | `pnpm consumer:grass` | The same for `webgpu-grass` and [examples/grass-patch](./examples/grass-patch) |
 | `pnpm consumer:rocks` | The same for `webgpu-rocks` and [examples/rock-on-slope](./examples/rock-on-slope), including its 12 scan pictures |
 | `pnpm consumer:flora` | The same for `webgpu-flora` and [examples/ferns-on-a-bank](./examples/ferns-on-a-bank), including its botanical atlas |
 | `pnpm consumer:grass-under-trees` | The same for the examples that compose several libraries: also `consumer:ferns-around-an-outcrop` and `consumer:woodland-by-hand` |
-| `pnpm consumer:biome` | Packs `webgpu-biome` and its four libraries, installs only biome into [examples/woodland-by-recipe](./examples/woodland-by-recipe) outside the workspace (the libraries come in as its dependencies), and checks all five packages and the build, with its 218 pictures |
-| `pnpm acceptance` | Runs the local WebGPU visual, frame-time, and memory acceptance suite in a visible Chrome window against `docs/acceptance/baseline.json` (4 packed standalone demos, 6 biome recipes × `floor`/`vista`, and `?cycle=N` create/dispose checks across all 5 packages). Also accepts selective targets: `pnpm acceptance:grass` (`trees`, `rocks`, `flora`, `biome`), `pnpm acceptance grass`, or `pnpm acceptance:changed` |
+| `pnpm consumer:biome` | Packs `webgpu-biome` and its four libraries, installs only biome into [examples/woodland-by-recipe](./examples/woodland-by-recipe) outside the workspace (the libraries come in as its dependencies), and checks all five packages and the build, with its 274 pictures |
+| `pnpm smoke` | Fast (~5 s) headless WebGPU smoke check (`tooling/acceptance.mjs --smoke --changed`): verifies `0` WebGPU/console errors and `0` leaked geometries/textures on touched packages without PNG diffs (`smoke:trees`, `smoke:grass`, `smoke:rocks`, `smoke:flora`, `smoke:biome`) |
+| `pnpm acceptance` | Runs the local WebGPU visual, frame-time, and memory acceptance suite headlessly (`--headless=new`; pass `--headed` for a visible window) against workspace Vite sources (pass `--packed` to test packed `/tmp` consumer tarballs) and `docs/acceptance/baseline.json` (4 demos, 6 biome recipes × `floor`/`vista`, and `?cycle=N` create/dispose checks across all 5 packages). Also accepts selective targets: `pnpm acceptance:grass` (`trees`, `rocks`, `flora`, `biome`), `pnpm acceptance grass`, or `pnpm acceptance:changed` |
 | `pnpm acceptance:record` | Re-records `docs/acceptance/baseline.json`, PNG captures, GPU/rAF timings, and repeat-run pixel-noise tolerances on the current machine (pass targets such as `pnpm acceptance:record grass` to merge only selected entries) |
 | `pnpm pack:local` | Builds and packs grass, trees, rocks, flora and biome into `packs/webgpu-<name>.tgz` (no version in the name), for a project on this machine to install with `file:` |
 | `pnpm release` | Checks everything (workspace, packed installs, a clean tree level with `origin/main`) and shows what each library would publish to npm. Publishes nothing |
@@ -64,7 +65,7 @@ Each lab has a fixed port with `--strictPort`, so all five dev servers can run s
 
 Each lab has an MCP studio server (`.mcp.json`: `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-biome`) that pushes presets into the open lab and captures views of it. A studio sends only to a lab whose `/__mcp/status` names its own package. All five labs and MCP studios share their transport and protocol from `tooling/studio/`; the rock and flora labs also share its form controls and stylesheet.
 
-Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`.
+Run a single package's commands with a filter, for example `pnpm --filter webgpu-grass test`. See [AGENTS.md](./AGENTS.md) for the two-tier verification policy (`pnpm smoke:*` for everyday shader/disposal edits; `pnpm acceptance` and `pnpm consumer:*` before releases or when requested).
 
 On GitHub, [.github/workflows/ci.yml](./.github/workflows/ci.yml) runs `pnpm check`, `pnpm reference:scenes --check docs/reference-scenes.json`, `pnpm consumer:woodland-by-hand` and `pnpm consumer:biome` on `ubuntu-latest` for every push to `main` and pull request.
 

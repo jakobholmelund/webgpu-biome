@@ -23,8 +23,8 @@ You are taking over as the orchestrator for the WebGPU landscape libraries: five
 
 | Package | Version | What it is |
 | --- | --- | --- |
-| `webgpu-grass` | 0.1.4 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`; 0.1.3 keeps leaning/wind-swept fine leaves and flowers out of spherical things; 0.1.4 calibrates `standTop` / rough stand height (`STAND_TOP = 1`) and 3D `keepSeen` sight-window trimming. |
-| `webgpu-trees` | 0.2.1 | Trees, palms and shrubs, with 55 species. 0.2.0 adds southern magnolia, American sweetgum and Leyland cypress; 0.2.1 adds `ownRoots`, host-supplied capsule `roots` / `setRoots` (`TreeRoot`, `packRoots`), and the Raile `stump` foot envelope. |
+| `webgpu-grass` | 0.1.6 | Turf and meadows: species maps, mowing, trampling, flowers, ground shading. 0.1.2 adds `groundLayer` and `setGroundLayer`; 0.1.3 keeps leaning/wind-swept fine leaves and flowers out of spherical things; 0.1.4 calibrates `standTop` / rough stand height (`STAND_TOP = 1`) and 3D `keepSeen` sight-window trimming; 0.1.6 adds `Species.heightCap` and staggered shoulder parting along sight corridors. |
+| `webgpu-trees` | 0.2.2 | Trees, palms and shrubs, with 55 species. 0.2.0 adds southern magnolia, American sweetgum and Leyland cypress; 0.2.1 adds `ownRoots`, host-supplied capsule `roots` / `setRoots` (`TreeRoot`, `packRoots`), and the Raile `stump` foot envelope; 0.2.2 adds pure-CPU `footOf` / `TreeFoot` (`<= 5 mm` Rust collider match), hierarchical 3D `SO(3)` skeleton wind, $C^2$ cubic B-spline `sunAt` ground shadows, calibrated silhouettes, and 28 new custom scan sets across 23 species. |
 | `webgpu-rocks` | 0.3.1 | Rocks: lithologies, boulders, crags, scatter, footprint and halo grids. |
 | `webgpu-flora` | 0.4.0 | Undergrowth: ferns, heather, forbs, fungi, deadwood, epiphytes. |
 | `webgpu-biome` | 0.1.1 | The host: terrain, soil, climate, recipes (`createBiome()`), sandbox edits and water. It depends on the four libraries. |
@@ -87,7 +87,7 @@ Open with the game:
    - Done: selective `pnpm acceptance[:pkg|:changed]` + `docs/acceptance/baseline.json`, cycle leak checks across all 5 packages, and UE 5.9-style GPU spring/flutter wind + `setForces` + `windShelter` across `flora`, `trees`, `grass`, and `biome` (`pnpm acceptance` and `pnpm check` green at `6,421` tests).
 3. **The shared studio bridge.** Rocks and flora use `tooling/studio/`. Trees, grass and biome still have their own copies of the bridge. Move them over without breaking their MCP servers.
 4. **Trees.**
-   - The Leyland cypress still borrows the cypress bark and scale leaves. Its own-picture prompts are in `packages/trees/tools/ai-textures/PROMPTS.md`. Jakob generates the pictures (Gemini in the browser, one pasteable prompt with no file names). You wire them into `tools/scans/recipe.mjs` and build with `node tools/scans/build.mjs <raw> --only bark:<id>,leaves:<id>`.
+   - Leyland cypress now has its own bark (`leylandCypress`) and spray (`leylandSpray`) scans as of `0.2.2`.
    - The magnolia's flowers aren't drawn; they need more sprig variations.
    - Sweetgum drops its leaves with the shared timing, where real ones hold into November.
 5. **Rocks.** Every cliff species shares one crag shape, and crags are free-standing blocks rather than faces set into the hillside. Fill light on shaded rock faces in biome is a look decision for Jakob, not a bug.

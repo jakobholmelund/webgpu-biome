@@ -10,9 +10,10 @@ export const THING_EDGE_CLEAR_M = 0.0022;
 export const THING_PASS2_MARGIN_M = 0.0005;
 export const THING_CHEEK_MARGIN = 1.18;
 export const THING_MIN_BLADE_M = 0.0025;
-export const THING_MAX_DEFLECT = 0.95;
+export const THING_MAX_DEFLECT = 1.85;
 export const THING_SIGHT_TIP_LIFT_M = -0.001;
 export const THING_SIGHT_WINDOW_PAD_M = 0.0035;
+export const THING_SIGHT_PART_PAD_M = 0.18;
 export const COARSE_RING_US: readonly number[] = [0, 0.34, 0.76, 1];
 
 export interface SphereThingInput {
@@ -43,6 +44,7 @@ export interface BladeThingInput {
   camY?: number;
   camZ?: number;
   jitter?: number;
+  capY?: number;
 }
 
 export interface Vec3Plain {
@@ -62,6 +64,50 @@ const clampN = (x: number, lo: number, hi: number): number => Math.min(hi, Math.
 export function archLiftFor(leanMag: number, droop: number): number {
   const bend0 = clampN(Math.max(leanMag, 1e-4) * (1.6 + droop * 0.4), 1e-3, 2.6);
   return bend0 / Math.sin(Math.min(bend0, 1.48));
+}
+
+/**
+ * Smooth C1 ceiling for `Species.heightCap`: compresses upward height variation smoothly into
+ * `[knee * ceiling, ceiling)` so no leaf ends above `ceiling` while keeping the upper canopy full.
+ */
+export function softCapHeight(raw: number, ceiling: number, spread: number): number {
+  if (ceiling <= 1e-6) return 0;
+  const span = clampN(0.16 * Math.max(spread, 0.15), 0.025, 0.1);
+  const knee = 1 - span;
+  const r = raw / ceiling;
+  if (r <= knee) return raw;
+  return ceiling * (1 - span * Math.exp(-(r - knee) / span));
+}
+
+/** Peak discrete `sin(ang * u)` across ring parametric positions `ringYs` (matches GPU ring crest). */
+export function ringPeakSin(ang: number, ringYs: readonly number[] = COARSE_RING_US): number {
+  let peak = 0;
+  for (const u of ringYs) {
+    peak = Math.max(peak, Math.sin(ang * u));
+  }
+  return peak;
+}
+
+/** Vertical crest above foot (m) reached by an unbent or deflected blade before `capY` clamping. */
+export function bladeCrestY(
+  input: Pick<BladeThingInput, "tall" | "bladeTall" | "droop" | "stem" | "mown"> & {
+    leanX?: number;
+    leanZ?: number;
+    ringYs?: readonly number[];
+  },
+  lx: number,
+  lz: number,
+): number {
+  const baseLeanBy = Math.max(Math.hypot(input.leanX ?? lx, input.leanZ ?? lz), 1e-4);
+  const bend0 = clampN(baseLeanBy * (1.6 + input.droop * 0.4), 1e-3, 2.6);
+  const ratio = clampN((input.tall * bend0) / Math.max(input.bladeTall, 1e-5), 0, 1);
+  const cutAt = input.mown > 0.5 ? Math.asin(ratio) / bend0 : 1;
+  const leanBy = Math.max(Math.hypot(lx, lz), 1e-4);
+  const bendAll = clampN(leanBy * (1.6 + input.droop * 0.4), 1e-3, 2.6);
+  const tiltBy = clampN(leanBy * 1.1, 0, 1.2);
+  const rings = input.ringYs ?? COARSE_RING_US;
+  const maxUp = input.stem > 0.5 ? Math.cos(tiltBy) : ringPeakSin(bendAll * cutAt, rings) / bendAll;
+  return input.bladeTall * maxUp;
 }
 
 /** Cross-section vertex radius bound around a blade's spine point, plus collision clearance margin. */
@@ -108,19 +154,24 @@ export function pointSegmentDist(a: Vec3Plain, b: Vec3Plain, c: SphereThingInput
 }
 
 /** Evaluate a fine blade's spine position at parametric fraction `s` in `[0, 1]` for lean `(lx, lz)`. */
-export function evalBladeSpine(input: BladeThingInput, s: number, lx: number, lz: number): Vec3Plain {
+export function evalBladeSpine(input: BladeThingInput, s: number, lx: number, lz: number, maxCrestY?: number): Vec3Plain {
+  const baseLeanBy = Math.max(Math.hypot(input.leanX, input.leanZ), 1e-4);
+  const bend0 = clampN(baseLeanBy * (1.6 + input.droop * 0.4), 1e-3, 2.6);
+  const ratio = clampN((input.tall * bend0) / Math.max(input.bladeTall, 1e-5), 0, 1);
+  const cutAt = input.mown > 0.5 ? Math.asin(ratio) / bend0 : 1;
   const leanBy = Math.max(Math.hypot(lx, lz), 1e-4);
   const toX = lx / leanBy;
   const toZ = lz / leanBy;
   const bendAll = clampN(leanBy * (1.6 + input.droop * 0.4), 1e-3, 2.6);
-  const ratio = clampN((input.tall * bendAll) / Math.max(input.bladeTall, 1e-5), 0, 1);
-  const cutAt = input.mown > 0.5 ? Math.asin(ratio) / bendAll : 1;
   const bendHere = bendAll * s * cutAt;
   const tiltBy = clampN(leanBy * 1.1, 0, 1.2);
+  const maxUp = input.stem > 0.5 ? Math.cos(tiltBy) : ringPeakSin(bendAll * cutAt, input.ringYs) / bendAll;
+  const effBladeTall = maxCrestY !== undefined && maxCrestY > 0 ? Math.min(input.bladeTall, maxCrestY / Math.max(maxUp, 1e-4)) : input.bladeTall;
   const goesOut = input.stem > 0.5 ? Math.sin(tiltBy) * s : (1 - Math.cos(bendHere)) / bendAll;
   const goesUp = input.stem > 0.5 ? Math.cos(tiltBy) * s : Math.sin(bendHere) / bendAll;
-  const reach = input.bladeTall * goesOut;
-  const y = input.footY + input.bladeTall * goesUp - input.sink0 * (1 - s);
+  const reach = effBladeTall * goesOut;
+  const rawY = input.footY + effBladeTall * goesUp - input.sink0 * (1 - s);
+  const y = maxCrestY !== undefined && maxCrestY > 0 ? Math.min(rawY, input.footY + maxCrestY) : rawY;
   return {
     x: input.footX + toX * reach,
     y,
@@ -143,6 +194,11 @@ export function segmentSightWindowCut(
   jitter: number,
   uA: number,
   uB: number,
+  bladeTall = 0,
+  footX = 0,
+  footZ = 0,
+  leanX = 0,
+  leanZ = 0,
 ): number {
   const share = clampN(s.keepSeen ?? 0, 0, 1);
   if (s.r <= 1e-5 || share <= 1e-4) return 1;
@@ -192,8 +248,31 @@ export function segmentSightWindowCut(
   const xA = rAx * rightX + rAz * rightZ;
   const xB = rBx * rightX + rBz * rightZ;
   const padW = bladePad + THING_SIGHT_WINDOW_PAD_M;
-  const wA = (rProj * zetaA) / d + padW;
-  const wB = (rProj * zetaB) / d + padW;
+  const wCoreA = (rProj * zetaA) / d + padW;
+  const wCoreB = (rProj * zetaB) / d + padW;
+
+  let hEffA = hA;
+  let hEffB = hB;
+  let wA = wCoreA;
+  let wB = wCoreB;
+  if (bladeTall > 1e-4) {
+    const xRoot = (footX - camX) * rightX + (footZ - camZ) * rightZ;
+    const leanRight = leanX * rightX + leanZ * rightZ;
+    const wCoreMid = 0.5 * (wCoreA + wCoreB);
+    const leaningOutOutsideCore = Math.abs(xRoot) > wCoreMid + 0.015 && xRoot * leanRight > 0;
+    if (!leaningOutOutsideCore) {
+      const xNear = xA * xB <= 0 ? 0 : Math.min(Math.abs(xA), Math.abs(xB));
+      const hMax = Math.max(hA, hB);
+      const shoulderW = clampN(0.012 + Math.max(0, hMax) * 0.25, 0.012, 0.085) * (0.65 + 0.7 * jitter);
+      const sLat = clampN((xNear - wCoreMid) / Math.max(shoulderW, 1e-4), 0, 1);
+      const yFloorBoost = bladeTall * 0.95 * sLat * sLat * (0.8 + 0.4 * jitter);
+      hEffA -= yFloorBoost;
+      hEffB -= yFloorBoost;
+      wA += shoulderW;
+      wB += shoulderW;
+    }
+  }
+  if (hEffA <= 0 && hEffB <= 0) return 1;
 
   let tLo = 0;
   let tHi = 1;
@@ -208,7 +287,7 @@ export function segmentSightWindowCut(
   };
 
   if (
-    !clipSlab(hA, hB) ||
+    !clipSlab(hEffA, hEffB) ||
     !clipSlab(wA - xA, wB - xB) ||
     !clipSlab(wA + xA, wB + xB) ||
     !clipSlab(zetaA - 0.01, zetaB - 0.01) ||
@@ -220,80 +299,189 @@ export function segmentSightWindowCut(
   return uA + (uB - uA) * tLo;
 }
 
-/** Resolve Stage 1 lean deflection, Stage 2 polygonal chord trim, and Stage 3 keepSeen window trim against active spheres. */
+/** Resolve Stage 1 lean deflection, Stage 2 polygonal chord trim, and Stage 3 keepSeen parting/window trim against active spheres. */
 export function solveBladeThings(input: BladeThingInput): {
   leanX: number;
   leanZ: number;
   thingCut: number;
   ringUs: number[];
+  crestCap: number | undefined;
 } {
-  let leanX = input.leanX;
-  let leanZ = input.leanZ;
+  const origLeanX = input.leanX;
+  const origLeanZ = input.leanZ;
+  let leanX = origLeanX;
+  let leanZ = origLeanZ;
+  const capY = input.capY !== undefined && input.capY > 0 ? input.capY : undefined;
+  const unbentCrestY = bladeCrestY(input, origLeanX, origLeanZ);
   const ringUs = input.ringYs.map((u, idx) =>
     idx === input.ringYs.length - 2 && input.mown > 0.5 ? input.mownTopU : u,
   );
   if (input.tall <= 1e-4 || input.bladeTall <= 1e-5 || input.spheres.length === 0) {
-    return { leanX, leanZ, thingCut: 1, ringUs };
+    return { leanX, leanZ, thingCut: 1, ringUs, crestCap: capY };
   }
 
-  // Stage 1: deflect leaning blades smoothly around nearby spheres' cheeks.
-  const cPts = COARSE_RING_US.map((u) => evalBladeSpine(input, u, leanX, leanZ));
+  const hasCam = input.camX !== undefined && input.camY !== undefined && input.camZ !== undefined;
+  const jitter = input.jitter ?? 0.5;
+
+  // Stage 1: deflect leaning blades down-and-aside around nearby spheres' cheeks,
+  // and gently part tall blades outward from any active keepSeen sight corridor.
+  const cPts = COARSE_RING_US.map((u) => evalBladeSpine(input, u, leanX, leanZ, capY));
   let addX = 0;
   let addZ = 0;
+  let maxSphereHit = 0;
+  let maxRimHit = 0;
+  let maxPartHit = 0;
+  let pushAwayX = 0;
+  let pushAwayZ = 0;
   for (const s of input.spheres) {
     if (s.r <= 1e-5) continue;
     const R = s.r + input.bladePad;
     const footDist = Math.hypot(input.footX - s.x, input.footY - s.y, input.footZ - s.z);
-    if (footDist >= input.bladeTall + R * 1.2 + 0.04) continue;
-
-    let qDist = Infinity;
-    for (let j = 0; j < cPts.length - 1; j++) {
-      qDist = Math.min(qDist, pointSegmentDist(cPts[j], cPts[j + 1], s));
+    if (footDist < input.bladeTall + R * 1.2 + 0.04) {
+      let qDist = Infinity;
+      for (let j = 0; j < cPts.length - 1; j++) {
+        qDist = Math.min(qDist, pointSegmentDist(cPts[j], cPts[j + 1], s));
+      }
+      const triggerR = R * THING_CHEEK_MARGIN;
+      const dXZ = Math.hypot(input.footX - s.x, input.footZ - s.z);
+      if (qDist < triggerR && dXZ > s.r * 0.85) {
+        const toX = s.x - input.footX;
+        const toZ = s.z - input.footZ;
+        const dirX = toX / dXZ;
+        const dirZ = toZ / dXZ;
+        const lMag = Math.max(Math.hypot(leanX, leanZ), 1e-4);
+        const lDirX = leanX / lMag;
+        const lDirZ = leanZ / lMag;
+        const crossVal = toX * lDirZ - toZ * lDirX;
+        const missXZ = Math.abs(crossVal);
+        const sideSign = crossVal >= 0 ? 1 : -1;
+        const cheekX = -dirZ * sideSign;
+        const cheekZ = dirX * sideSign;
+        const awayX = -dirX;
+        const awayZ = -dirZ;
+        const pen = triggerR - qDist;
+        const curAway = -(dirX * (leanX + addX) + dirZ * (leanZ + addZ));
+        const radIn = Math.max(0, dirX * leanX + dirZ * leanZ);
+        const hitShare = clampN((triggerR - qDist) / Math.max(R * (THING_CHEEK_MARGIN - 0.9), 1e-4), 0, 1);
+        const rimZone = 1 - smoothstepN(R * 0.98, R * 1.34, dXZ);
+        const rimShare = hitShare * rimZone;
+        const awayScale = 0.25 + 0.75 * rimZone;
+        const clearNeed = dXZ < R * 1.08 ? (R * 1.08 - dXZ) / Math.max(input.bladeTall * 0.55, 0.018) : 0;
+        const rimLean = rimShare * 0.48 * Math.max(0, 1 - Math.max(0, curAway) / 0.55);
+        const intoSphere = radIn > 0 ? 1 : 0;
+        const glancing = smoothstepN(s.r * 0.18, s.r * 0.52, missXZ) * intoSphere;
+        const sideGain = (pen / Math.max(dXZ, R)) * 1.45 * Math.max(glancing, 0.35 * intoSphere);
+        const awayGain = (radIn * (1.28 - 0.25 * glancing) * awayScale + clearNeed) * hitShare + rimLean;
+        const rimPush = rimShare * 0.5 + hitShare;
+        addX += cheekX * sideGain + awayX * awayGain;
+        addZ += cheekZ * sideGain + awayZ * awayGain;
+        maxSphereHit = Math.max(maxSphereHit, hitShare);
+        maxRimHit = Math.max(maxRimHit, rimShare);
+        pushAwayX += awayX * rimPush;
+        pushAwayZ += awayZ * rimPush;
+      }
     }
-    const triggerR = R * THING_CHEEK_MARGIN;
-    const dXZ = Math.hypot(input.footX - s.x, input.footZ - s.z);
-    if (qDist < triggerR && dXZ > s.r * 0.85) {
-      const toX = s.x - input.footX;
-      const toZ = s.z - input.footZ;
-      const dirX = toX / dXZ;
-      const dirZ = toZ / dXZ;
-      const lMag = Math.max(Math.hypot(leanX, leanZ), 1e-4);
-      const lDirX = leanX / lMag;
-      const lDirZ = leanZ / lMag;
-      const crossVal = toX * lDirZ - toZ * lDirX;
-      const missXZ = Math.abs(crossVal);
-      const sideSign = crossVal >= 0 ? 1 : -1;
-      const cheekX = -dirZ * sideSign;
-      const cheekZ = dirX * sideSign;
-      const awayX = -dirX;
-      const awayZ = -dirZ;
-      const pen = triggerR - qDist;
-      const radIn = Math.max(0, dirX * leanX + dirZ * leanZ);
-      const hitShare = clampN((triggerR - qDist) / Math.max(R * (THING_CHEEK_MARGIN - 0.9), 1e-4), 0, 1);
-      const clearNeed = dXZ < R * 1.015 ? (R * 1.015 - dXZ) / Math.max(input.bladeTall * 0.6, 0.018) : 0;
-      const intoSphere = radIn > 0 ? 1 : 0;
-      const glancing = smoothstepN(s.r * 0.18, s.r * 0.52, missXZ) * intoSphere;
-      const sideGain = (pen / Math.max(dXZ, R)) * 1.35 * glancing;
-      const standUp = (radIn * (0.95 - 0.35 * glancing) + clearNeed) * hitShare;
-      addX += cheekX * sideGain + awayX * standUp;
-      addZ += cheekZ * sideGain + awayZ * standUp;
+
+    if (hasCam) {
+      const keep = clampN(s.keepSeen ?? 0, 0, 1);
+      if (keep > 1e-4 && input.footY - s.y <= input.bladeTall + s.r) {
+        const toEx = input.camX! - s.x;
+        const toEy = input.camY! - s.y;
+        const toEz = input.camZ! - s.z;
+        const d = Math.max(Math.hypot(toEx, toEy, toEz), 1e-4);
+        const eyeFlat = Math.max(Math.hypot(toEx, toEz), 1e-4);
+        const dirX = toEx / eyeFlat;
+        const dirZ = toEz / eyeFlat;
+        const fwdX = -toEx / d;
+        const fwdY = -toEy / d;
+        const fwdZ = -toEz / d;
+        const rightX = -dirZ;
+        const rightZ = dirX;
+        const upX = -dirX * (toEy / d);
+        const upY = eyeFlat / d;
+        const upZ = -dirZ * (toEy / d);
+        const rProj = (s.r * d) / Math.sqrt(Math.max(d * d - s.r * s.r, 1e-6));
+        const shareEff = clampN(keep + 0.038 * Math.sin(Math.PI * 2 * keep), 0, 1);
+        const tipLift = (1 - smoothstepN(0.9, 1.0, keep)) * (THING_SIGHT_TIP_LIFT_M + (jitter - 0.5) * 0.002);
+        const yLine = (1 - 2 * shareEff) * rProj + tipLift;
+        const slope = yLine / d;
+        const nX = upX - fwdX * slope;
+        const nY = upY - fwdY * slope;
+        const nZ = upZ - fwdZ * slope;
+
+        const rFootX = input.footX - input.camX!;
+        const rFootY = input.footY - input.camY!;
+        const rFootZ = input.footZ - input.camZ!;
+        const zeta = rFootX * fwdX + rFootY * fwdY + rFootZ * fwdZ;
+        const xRoot = rFootX * rightX + rFootZ * rightZ;
+        const tip = cPts[cPts.length - 1];
+        const hTip = (tip.x - input.camX!) * nX + (tip.y - input.camY!) * nY + (tip.z - input.camZ!) * nZ;
+        const wCore = (rProj * zeta) / d + input.bladePad + THING_SIGHT_WINDOW_PAD_M;
+        const shoulderW = clampN(0.018 + Math.max(0, hTip) * 0.48, 0.018, 0.16);
+        const partAmt =
+          (1 - smoothstepN(wCore * 0.4, wCore + shoulderW, Math.abs(xRoot))) *
+          smoothstepN(0, 0.035, hTip) *
+          smoothstepN(0.01, 0.06, zeta) *
+          (1 - smoothstepN(d + s.r * 0.15, d + s.r * 0.65, zeta));
+        if (partAmt > 1e-4) {
+          const outSign = Math.abs(xRoot) > 0.002 ? (xRoot >= 0 ? 1 : -1) : jitter >= 0.5 ? 1 : -1;
+          const outX = outSign * rightX;
+          const outZ = outSign * rightZ;
+          const desiredOut = partAmt * clampN(0.55 + Math.max(0, hTip) * 2.4, 0.55, 1.45);
+          const curOut = (leanX + addX) * outX + (leanZ + addZ) * outZ;
+          const needOut = Math.max(0, desiredOut - Math.max(0, curOut));
+          addX += outX * needOut;
+          addZ += outZ * needOut;
+          maxPartHit = Math.max(maxPartHit, partAmt);
+          pushAwayX += outX * partAmt;
+          pushAwayZ += outZ * partAmt;
+        }
+      }
     }
   }
+
+  const maxHit = Math.max(maxSphereHit, maxPartHit);
+  if (maxHit > 1e-4) {
+    const origMag = Math.hypot(origLeanX, origLeanZ);
+    let candX = origLeanX + addX;
+    let candZ = origLeanZ + addZ;
+    const candMag = Math.hypot(candX, candZ);
+    const rimOrPart = Math.max(maxRimHit, maxPartHit);
+    const minMag = origMag * (1 + 0.04 * maxSphereHit + 0.08 * rimOrPart);
+    const lowMax = Math.max(origMag * (1 + 0.06 * maxSphereHit), 0.78);
+    const highMax = Math.max(origMag * (1 + 0.16 * maxHit), 1.45);
+    const maxMag = lowMax + (highMax - lowMax) * rimOrPart;
+    if (candMag < minMag && minMag > 1e-5) {
+      const pushMag = Math.hypot(pushAwayX, pushAwayZ);
+      const dirX = candMag > 1e-4 ? candX / candMag : pushMag > 1e-5 ? pushAwayX / pushMag : 1;
+      const dirZ = candMag > 1e-4 ? candZ / candMag : pushMag > 1e-5 ? pushAwayZ / pushMag : 0;
+      candX = dirX * minMag;
+      candZ = dirZ * minMag;
+    } else if (candMag > maxMag && candMag > 1e-5) {
+      const scale = maxMag / candMag;
+      candX *= scale;
+      candZ *= scale;
+    }
+    addX = candX - origLeanX;
+    addZ = candZ - origLeanZ;
+  }
+
   const addMag = Math.hypot(addX, addZ);
   if (addMag > THING_MAX_DEFLECT) {
     const scale = THING_MAX_DEFLECT / addMag;
     addX *= scale;
     addZ *= scale;
   }
-  leanX += addX;
-  leanZ += addZ;
+  leanX = origLeanX + addX;
+  leanZ = origLeanZ + addZ;
+
+  const deflected = Math.hypot(addX, addZ) > 1e-5;
+  const crestCap = capY !== undefined ? (deflected ? Math.min(unbentCrestY, capY) : capY) : deflected ? unbentCrestY : undefined;
 
   // Stage 2 + Stage 3: sphere contact Pass 1, keepSeen sight-wedge trim, then sphere contact Pass 2 on shortened arc.
-  const hasCam = input.camX !== undefined && input.camY !== undefined && input.camZ !== undefined;
-  const jitter = input.jitter ?? 0.5;
   let thingCut = 1;
   {
-    const sPts = ringUs.map((u) => evalBladeSpine(input, u, leanX, leanZ));
+    const sPts = ringUs.map((u) => evalBladeSpine(input, u, leanX, leanZ, crestCap));
     for (const s of input.spheres) {
       if (s.r <= 1e-5) continue;
       const R = s.r + input.bladePad;
@@ -308,7 +496,7 @@ export function solveBladeThings(input: BladeThingInput): {
   }
   if (hasCam) {
     const curCut = thingCut;
-    const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ));
+    const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ, crestCap));
     for (const s of input.spheres) {
       const keep = clampN(s.keepSeen ?? 0, 0, 1);
       if (s.r <= 1e-5 || keep <= 1e-4 || input.footY - s.y > input.bladeTall + s.r) continue;
@@ -325,7 +513,7 @@ export function solveBladeThings(input: BladeThingInput): {
       const along1 = tipX * dirX + tipZ * dirZ;
       const aside0 = relX * dirZ - relZ * dirX;
       const aside1 = tipX * dirZ - tipZ * dirX;
-      const boundW = s.r + input.bladePad * 1.5 + 0.022;
+      const boundW = s.r + input.bladePad * 1.5 + THING_SIGHT_PART_PAD_M;
       const closeAside = Math.min(Math.abs(aside0), Math.abs(aside1)) < boundW || aside0 * aside1 <= 0;
       if (Math.max(along0, along1) > -(s.r + 0.02) && Math.min(along0, along1) < eyeFlat + 0.02 && closeAside) {
         for (let j = 0; j < sPts.length - 1; j++) {
@@ -333,7 +521,23 @@ export function solveBladeThings(input: BladeThingInput): {
           const uB = ringUs[j + 1] * curCut;
           thingCut = Math.min(
             thingCut,
-            segmentSightWindowCut(sPts[j], sPts[j + 1], s, input.camX!, input.camY!, input.camZ!, input.bladePad, jitter, uA, uB),
+            segmentSightWindowCut(
+              sPts[j],
+              sPts[j + 1],
+              s,
+              input.camX!,
+              input.camY!,
+              input.camZ!,
+              input.bladePad,
+              jitter,
+              uA,
+              uB,
+              input.bladeTall,
+              input.footX,
+              input.footZ,
+              leanX,
+              leanZ,
+            ),
           );
         }
       }
@@ -341,7 +545,7 @@ export function solveBladeThings(input: BladeThingInput): {
   }
   if (thingCut < 0.9999) {
     const curCut = thingCut;
-    const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ));
+    const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ, crestCap));
     for (const s of input.spheres) {
       if (s.r <= 1e-5) continue;
       const R = s.r + input.bladePad + THING_PASS2_MARGIN_M;
@@ -357,5 +561,5 @@ export function solveBladeThings(input: BladeThingInput): {
     }
   }
   if (input.bladeTall * thingCut < THING_MIN_BLADE_M) thingCut = 0;
-  return { leanX, leanZ, thingCut, ringUs };
+  return { leanX, leanZ, thingCut, ringUs, crestCap };
 }

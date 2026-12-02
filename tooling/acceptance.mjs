@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Repeatable local WebGPU visual, performance, and memory acceptance runner.
-// Uses a visible Google Chrome window over Chrome DevTools Protocol (zero extra dependencies)
+// Uses headless Google Chrome (`--headless=new` by default; pass `--headed` for a visible window)
+// over Chrome DevTools Protocol against the live workspace Vite dev server (or packed tarballs with `--packed`)
 // to test:
-//   1. All 4 standalone packed demos (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
+//   1. All 4 standalone demos (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
 //   2. All 6 biome recipes (near `floor` + distant `vista`: counts, GPU frame time, visible rAF fps, PNG capture)
 //   3. Repeated load/dispose ?cycle=N memory checks across all 5 packages (trees, grass, rocks, flora, biome)
 //
 // Usage:
-//   pnpm acceptance                                 # compare everything against docs/acceptance/baseline.json
+//   pnpm smoke                                      # fast (~5s) headless GPU/console/leak check on changed targets
+//   pnpm smoke:trees                                # fast headless smoke check for webgpu-trees
+//   pnpm acceptance                                 # compare everything against docs/acceptance/baseline.json (headless Vite)
 //   pnpm acceptance:grass                           # only webgpu-grass (grass-patch demo + grass cycle check)
 //   pnpm acceptance grass                           # positional targets work too (grass, trees, rocks, flora, biome)
 //   pnpm acceptance:changed                         # auto-detect touched packages/examples from git diff
@@ -19,9 +22,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { cpus, tmpdir, totalmem } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INVOKED_FROM = process.env.INIT_CWD ?? process.cwd();
@@ -33,6 +37,9 @@ if (args.includes("--help") || args.includes("-h")) {
 Options:
   --check [file.json]     Compare against baseline (default mode)
   --record [file.json]    Record PNGs/timings and merge into baseline JSON
+  --smoke                 Fast headless GPU/console error + ?cycle leak check (skips PNG diffs & timings)
+  --headed                Open a visible Chrome window (default is --headless=new)
+  --packed                Pack tarballs & build isolated /tmp consumer apps instead of workspace Vite
   --baseline <path>       Explicit baseline JSON path (default: docs/acceptance/baseline.json)
   --out <dir>             Diff output directory (default: acceptance-out)
   --only <t1,t2,...>      Filter targets (may be repeated or passed positionally)
@@ -49,6 +56,9 @@ Targets:
 }
 
 let RECORD = false;
+let SMOKE = false;
+let HEADED = false;
+let PACKED = false;
 let STRICT_TIMING = false;
 let CHANGED = false;
 let rawBaselineArg = null;
@@ -104,6 +114,12 @@ for (let i = 0; i < args.length; i++) {
     const val = a.slice("--only=".length);
     if (!val) throw new Error("--only= requires one or more targets");
     onlyTokens.push(...splitTokens(val));
+  } else if (a === "--smoke") {
+    SMOKE = true;
+  } else if (a === "--headed") {
+    HEADED = true;
+  } else if (a === "--packed") {
+    PACKED = true;
   } else if (a === "--strict-timing") {
     STRICT_TIMING = true;
   } else if (a === "--changed") {
@@ -113,6 +129,10 @@ for (let i = 0; i < args.length; i++) {
   } else {
     onlyTokens.push(...splitTokens(a));
   }
+}
+
+if (SMOKE && RECORD) {
+  throw new Error("--smoke and --record cannot be combined.");
 }
 
 const BASELINE_PATH = rawBaselineArg ? resolve(INVOKED_FROM, rawBaselineArg) : resolve(ROOT, "docs/acceptance/baseline.json");
@@ -230,6 +250,108 @@ function packAndBuildConsumers(tmpDir, selectedKeys) {
   return dists;
 }
 
+async function startWorkspaceViteServer(baselineDir) {
+  const biomeRequire = createRequire(resolve(ROOT, "packages/biome/package.json"));
+  const { createServer: createViteServer } = await import(pathToFileURL(biomeRequire.resolve("vite")).href);
+  const threeEntry = biomeRequire.resolve("three");
+  const threeWebgpu = biomeRequire.resolve("three/webgpu");
+  const threeTsl = biomeRequire.resolve("three/tsl");
+  const threePkgDir = resolve(dirname(threeEntry), "..");
+
+  const plugin = {
+    name: "acceptance-middleware",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = decodeURIComponent((req.url ?? "/").split("?")[0]);
+        if (pathname === "/favicon.ico") {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+        if (pathname === "/__probe") {
+          res.setHeader("content-type", "text/html; charset=utf-8");
+          res.end('<!doctype html><meta charset="utf-8"><title>probe</title>');
+          return;
+        }
+        if (pathname.startsWith("/__mcp/")) {
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ ok: true, seq: 0 }));
+          return;
+        }
+        if (pathname.startsWith("/__baseline/")) {
+          const rel = pathname.slice("/__baseline/".length);
+          const filePath = resolve(baselineDir, rel);
+          if (!filePath.startsWith(baselineDir)) {
+            res.statusCode = 403;
+            res.end("forbidden");
+            return;
+          }
+          if (!existsSync(filePath)) {
+            res.statusCode = 404;
+            res.end(`not found: ${pathname}`);
+            return;
+          }
+          res.setHeader("content-type", MIME[extname(filePath).toLowerCase()] ?? "application/octet-stream");
+          res.setHeader("cache-control", "no-store");
+          res.end(readFileSync(filePath));
+          return;
+        }
+        next();
+      });
+    },
+  };
+
+  const vite = await createViteServer({
+    configFile: false,
+    root: ROOT,
+    logLevel: "silent",
+    plugins: [plugin],
+    resolve: {
+      dedupe: ["three"],
+      alias: [
+        { find: /^webgpu-trees$/, replacement: resolve(ROOT, "packages/trees/src/index.ts") },
+        { find: /^webgpu-grass$/, replacement: resolve(ROOT, "packages/grass/src/index.ts") },
+        { find: /^webgpu-rocks$/, replacement: resolve(ROOT, "packages/rocks/src/index.ts") },
+        { find: /^webgpu-flora$/, replacement: resolve(ROOT, "packages/flora/src/index.ts") },
+        { find: /^webgpu-biome$/, replacement: resolve(ROOT, "packages/biome/src/index.ts") },
+        { find: /^three\/webgpu$/, replacement: threeWebgpu },
+        { find: /^three\/tsl$/, replacement: threeTsl },
+        { find: /^three$/, replacement: threeEntry },
+        { find: /^three\/addons\/(.*)$/, replacement: resolve(threePkgDir, "examples/jsm/$1") },
+      ],
+    },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: [],
+    },
+    worker: {
+      format: "es",
+    },
+    server: {
+      port: 0,
+      host: "127.0.0.1",
+      hmr: false,
+      fs: {
+        allow: [ROOT],
+      },
+    },
+  });
+
+  await vite.listen();
+  const addr = vite.httpServer.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  return {
+    baseUrl,
+    demoUrl: (demo) => `${baseUrl}/${demo.example}/index.html?t=0`,
+    biomeUrl: (recipeId) => `${baseUrl}/packages/biome/lab/index.html?biome=${recipeId}&paused=1`,
+    cycleUrl: (entry, query) => {
+      const example = entry.example ?? DEMOS.find((d) => d.key === entry.key).example;
+      return `${baseUrl}/${example}/index.html${query}`;
+    },
+    close: () => vite.close(),
+  };
+}
+
 function startStaticServer(biomeDist, consumerDists, baselineDir) {
   const server = createServer((req, res) => {
     const pathname = decodeURIComponent((req.url ?? "/").split("?")[0]);
@@ -281,16 +403,24 @@ function startStaticServer(biomeDist, consumerDists, baselineDir) {
   return new Promise((resolveReady) => {
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address();
-      resolveReady({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolveReady({
+        baseUrl,
+        demoUrl: (demo) => `${baseUrl}/consumer/${demo.key}/?t=0`,
+        biomeUrl: (recipeId) => `${baseUrl}/lab/index.html?biome=${recipeId}&paused=1`,
+        cycleUrl: (entry, query) => `${baseUrl}/consumer/${entry.key}/${query}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
     });
   });
 }
 
-async function launchChromeCdp(chromePath, profileDir) {
+async function launchChromeCdp(chromePath, profileDir, headed = false) {
   mkdirSync(profileDir, { recursive: true });
   const proc = spawn(
     chromePath,
     [
+      ...(headed ? [] : ["--headless=new"]),
       "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
@@ -300,7 +430,7 @@ async function launchChromeCdp(chromePath, profileDir) {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
-      "--new-window",
+      ...(headed ? ["--new-window"] : []),
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
@@ -371,7 +501,7 @@ async function launchChromeCdp(chromePath, profileDir) {
   await send("Runtime.enable", {}, sessionId);
   await send("Log.enable", {}, sessionId);
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 960, deviceScaleFactor: 1, mobile: false }, sessionId);
-  await send("Page.bringToFront", {}, sessionId);
+  if (headed) await send("Page.bringToFront", {}, sessionId);
 
   const pageErrors = [];
   on("Runtime.exceptionThrown", (p) => {
@@ -417,7 +547,7 @@ async function launchChromeCdp(chromePath, profileDir) {
     });
     await send("Page.navigate", { url }, sessionId);
     await loaded;
-    await send("Page.bringToFront", {}, sessionId);
+    if (headed) await send("Page.bringToFront", {}, sessionId);
   };
 
   const browserVersion = await send("Browser.getVersion");
@@ -428,6 +558,13 @@ async function launchChromeCdp(chromePath, profileDir) {
     evalJs,
     navigate,
     async close() {
+      const exited = new Promise((res) => {
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+          res();
+          return;
+        }
+        proc.once("exit", () => res());
+      });
       try {
         await send("Browser.close");
       } catch {
@@ -435,6 +572,13 @@ async function launchChromeCdp(chromePath, profileDir) {
       }
       ws.close();
       proc.kill("SIGTERM");
+      await Promise.race([
+        exited,
+        new Promise((res) => setTimeout(() => {
+          try { proc.kill("SIGKILL"); } catch {}
+          res();
+        }, 3000)),
+      ]);
     },
   };
 }
@@ -571,15 +715,25 @@ async function diffTwoBase64InBrowser(evalJs, base64A, base64B) {
   `);
 }
 
-async function runDemo(cdp, baseUrl, demo) {
-  await cdp.navigate(`${baseUrl}/consumer/${demo.key}/?t=0`);
+async function runDemo(cdp, serverObj, demo, smoke = false) {
+  await cdp.navigate(serverObj.demoUrl(demo));
+  const settleFrames = smoke ? 5 : 25;
   const cap = await cdp.evalJs(`
     while (!globalThis.__demo) await new Promise((r) => setTimeout(r, 25));
     await globalThis.__demo.ready;
     return await new Promise((resolve) => {
       let n = 0;
       const tick = () => {
-        if (++n >= 25) {
+        if (++n >= ${settleFrames}) {
+          if (${smoke}) {
+            resolve({
+              width: 0,
+              height: 0,
+              data: null,
+              gpuErrors: [...globalThis.__demo.gpuErrors],
+            });
+            return;
+          }
           const src = globalThis.__demo.canvas;
           const out = document.createElement("canvas");
           out.width = 640;
@@ -598,7 +752,7 @@ async function runDemo(cdp, baseUrl, demo) {
       requestAnimationFrame(tick);
     });
   `, 45000);
-  const raf = await cdp.evalJs(measureRafScript(60), 30000);
+  const raf = smoke ? { rafFps: 0, rafMedianMs: 0, rafP95Ms: 0 } : await cdp.evalJs(measureRafScript(60), 30000);
   return {
     file: `demo-${demo.key}.png`,
     width: cap.width,
@@ -610,17 +764,17 @@ async function runDemo(cdp, baseUrl, demo) {
   };
 }
 
-async function runBiomeRecipe(cdp, baseUrl, recipeId, viewKeys) {
-  await cdp.navigate(`${baseUrl}/lab/index.html?biome=${recipeId}&paused=1`);
+async function runBiomeRecipe(cdp, serverObj, recipeId, viewKeys, smoke = false) {
+  await cdp.navigate(serverObj.biomeUrl(recipeId));
   const stats = await cdp.evalJs(`
     while (!globalThis.__biomeLab?.biome) await new Promise((r) => setTimeout(r, 50));
     await globalThis.__biomeLab.biome.ready;
     return globalThis.__biomeLab.biome.stats;
-  `, 60000);
+  `, 120000);
 
   const captures = {};
   for (const viewKey of viewKeys) {
-    const shot = await cdp.evalJs(`return await globalThis.__biomeLab.settleAndCapture(${JSON.stringify(viewKey)}, 0, 640);`, 60000);
+    const shot = await cdp.evalJs(`return await globalThis.__biomeLab.settleAndCapture(${JSON.stringify(viewKey)}, 0, ${smoke ? 320 : 640});`, 120000);
     if (!shot?.ok) throw new Error(`settleAndCapture(${recipeId}, ${viewKey}) failed: ${shot?.error}`);
     captures[viewKey] = shot;
   }
@@ -628,19 +782,26 @@ async function runBiomeRecipe(cdp, baseUrl, recipeId, viewKeys) {
   const views = {};
   for (const viewKey of viewKeys) {
     const shot = captures[viewKey];
-    await cdp.evalJs(`globalThis.__biomeLab.applyViewPose(${JSON.stringify(viewKey)});`, 10000);
-    const timing = await cdp.evalJs(`return await globalThis.__biomeLab.measureGpuFrames(15, 1000);`, 45000);
-    await cdp.evalJs(`globalThis.__biomeLab.setPaused(false);`, 5000);
-    const raf = await cdp.evalJs(measureRafScript(60), 30000);
-    await cdp.evalJs(`globalThis.__biomeLab.setPaused(true);`, 5000);
+    let gpuMeanMs = 0;
+    let gpuMedianMs = 0;
+    let raf = { rafFps: 0, rafMedianMs: 0, rafP95Ms: 0 };
+    if (!smoke) {
+      await cdp.evalJs(`globalThis.__biomeLab.applyViewPose(${JSON.stringify(viewKey)});`, 10000);
+      const timing = await cdp.evalJs(`return await globalThis.__biomeLab.measureGpuFrames(15, 1000);`, 45000);
+      gpuMeanMs = timing.gpuMeanMs;
+      gpuMedianMs = timing.gpuMedianMs;
+      await cdp.evalJs(`globalThis.__biomeLab.setPaused(false);`, 5000);
+      raf = await cdp.evalJs(measureRafScript(60), 30000);
+      await cdp.evalJs(`globalThis.__biomeLab.setPaused(true);`, 5000);
+    }
     const gpuErrors = await cdp.evalJs(`return [...(globalThis.__gpuErrors ?? [])];`, 5000);
     views[viewKey] = {
       file: `${recipeId}-${viewKey}.png`,
       width: shot.width,
       height: shot.height,
       data: shot.data,
-      gpuMeanMs: timing.gpuMeanMs,
-      gpuMedianMs: timing.gpuMedianMs,
+      gpuMeanMs,
+      gpuMedianMs,
       ...raf,
       gpuErrors,
       consoleErrors: [...cdp.pageErrors],
@@ -652,8 +813,10 @@ async function runBiomeRecipe(cdp, baseUrl, recipeId, viewKeys) {
   };
 }
 
-async function runCycleCheck(cdp, baseUrl, entry) {
-  await cdp.navigate(`${baseUrl}/consumer/${entry.key}/${entry.query}`);
+async function runCycleCheck(cdp, serverObj, entry, smoke = false) {
+  const effectiveCycles = smoke ? 2 : entry.cycles;
+  const effectiveQuery = smoke ? entry.query.replace(/cycle=\d+/, `cycle=${effectiveCycles}`) : entry.query;
+  await cdp.navigate(serverObj.cycleUrl(entry, effectiveQuery));
   const res = await cdp.evalJs(`
     const deadline = performance.now() + 90000;
     while (!globalThis.__cycleReport && performance.now() < deadline) {
@@ -664,11 +827,11 @@ async function runCycleCheck(cdp, baseUrl, entry) {
       gpuErrors: [...(globalThis.__demo?.gpuErrors ?? [])],
     };
   `, 95000);
-  if (!res.report || res.report.length < entry.cycles + 1) {
-    throw new Error(`Cycle check for ${entry.key} did not complete (got ${res.report?.length ?? 0} of ${entry.cycles + 1})`);
+  if (!res.report || res.report.length < effectiveCycles + 1) {
+    throw new Error(`Cycle check for ${entry.key} did not complete (got ${res.report?.length ?? 0} of ${effectiveCycles + 1})`);
   }
   return {
-    cycles: entry.cycles,
+    cycles: effectiveCycles,
     warmup: res.report[1],
     final: res.report[res.report.length - 1],
     report: res.report,
@@ -831,13 +994,24 @@ async function main() {
     effectiveTokens.push(...detected);
   }
 
-  const { selectedDemos, selectedBiomes, selectedBiomeViews, selectedCycles } = resolveSelection(effectiveTokens);
+  let { selectedDemos, selectedBiomes, selectedBiomeViews, selectedCycles } = resolveSelection(effectiveTokens);
+  if (SMOKE) {
+    const explicitRecipe = effectiveTokens.some((t) => BIOMES.includes(t.split(/[/:]/)[0]));
+    const explicitBiomesGroup = effectiveTokens.includes("biomes");
+    if (explicitBiomesGroup && !explicitRecipe) {
+      selectedBiomes = ["woodlandMeadow"];
+      selectedBiomeViews = new Map([["woodlandMeadow", ["floor"]]]);
+    } else if (!explicitRecipe && !explicitBiomesGroup) {
+      selectedBiomes = [];
+      selectedBiomeViews = new Map();
+    }
+  }
   if (selectedDemos.length === 0 && selectedBiomes.length === 0 && selectedCycles.length === 0) {
     throw new Error(`No acceptance targets matched ${effectiveTokens.join(",")}`);
   }
 
   const existingBaseline = existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, "utf8")) : null;
-  if (!RECORD && !existingBaseline) {
+  if (!RECORD && !SMOKE && !existingBaseline) {
     throw new Error(`Missing baseline file: ${BASELINE_PATH}. Run \`pnpm acceptance:record\` first.`);
   }
   const isPartial =
@@ -854,13 +1028,15 @@ async function main() {
   let cdp = null;
 
   try {
-    if (selectedBiomes.length > 0) runSync("pnpm", ["--filter", "webgpu-biome", "build"]);
-
-    const consumerKeys = [...new Set([...selectedDemos.map((d) => d.key), ...selectedCycles.map((c) => c.key)])];
-    const consumerDists = consumerKeys.length > 0 ? packAndBuildConsumers(tmpDir, consumerKeys) : {};
-
-    serverObj = await startStaticServer(join(ROOT, "packages/biome/dist"), consumerDists, BASELINE_DIR);
-    cdp = await launchChromeCdp(findChrome(), join(tmpDir, "chrome-profile"));
+    if (PACKED) {
+      if (selectedBiomes.length > 0) runSync("pnpm", ["--filter", "webgpu-biome", "build"]);
+      const consumerKeys = [...new Set([...selectedDemos.map((d) => d.key), ...selectedCycles.map((c) => c.key)])];
+      const consumerDists = consumerKeys.length > 0 ? packAndBuildConsumers(tmpDir, consumerKeys) : {};
+      serverObj = await startStaticServer(join(ROOT, "packages/biome/dist"), consumerDists, BASELINE_DIR);
+    } else {
+      serverObj = await startWorkspaceViteServer(BASELINE_DIR);
+    }
+    cdp = await launchChromeCdp(findChrome(), join(tmpDir, "chrome-profile"), HEADED);
 
     await cdp.navigate(`${serverObj.baseUrl}/__probe`);
     const deviceInfo = await cdp.evalJs(`
@@ -901,11 +1077,15 @@ async function main() {
     // 1. Standalone demos
     for (const demo of selectedDemos) {
       process.stdout.write(`\n[demo] ${demo.id} (${demo.pkg})...\n`);
-      const out = await runDemo(cdp, serverObj.baseUrl, demo);
-      if (out.gpuErrors.length > 0 || out.consoleErrors.length > 0) {
+      const out = await runDemo(cdp, serverObj, demo, SMOKE);
+      const hasErr = out.gpuErrors.length > 0 || out.consoleErrors.length > 0;
+      if (hasErr) {
         failures.push(`demo ${demo.key}: errors (${[...out.gpuErrors, ...out.consoleErrors].join("; ")})`);
       }
-      if (RECORD) {
+      if (SMOKE) {
+        results.demos[demo.key] = { ok: !hasErr };
+        process.stdout.write(`  ${!hasErr ? "ok  " : "FAIL"} ${demo.id}: ${hasErr ? "errors" : "0 WebGPU/console errors"}\n`);
+      } else if (RECORD) {
         mkdirSync(BASELINE_DIR, { recursive: true });
         const buf = Buffer.from(out.data, "base64");
         writeFileSync(join(BASELINE_DIR, out.file), buf);
@@ -945,8 +1125,23 @@ async function main() {
     for (const recipeId of selectedBiomes) {
       const viewKeys = selectedBiomeViews.get(recipeId) ?? BIOME_VIEWS;
       process.stdout.write(`\n[biome] ${recipeId} (${viewKeys.join(", ")})...\n`);
-      const out = await runBiomeRecipe(cdp, serverObj.baseUrl, recipeId, viewKeys);
-      if (RECORD) {
+      const out = await runBiomeRecipe(cdp, serverObj, recipeId, viewKeys, SMOKE);
+      if (SMOKE) {
+        const checkedViews = {};
+        if (!(out.counts.trees > 0 && out.counts.rocks > 0 && out.counts.flora > 0)) {
+          failures.push(`biome ${recipeId}: empty counts (${JSON.stringify(out.counts)})`);
+        }
+        for (const vk of viewKeys) {
+          const v = out.views[vk];
+          const hasErr = v.gpuErrors.length > 0 || v.consoleErrors.length > 0;
+          if (hasErr) {
+            failures.push(`biome ${recipeId}/${vk}: errors (${[...v.gpuErrors, ...v.consoleErrors].join("; ")})`);
+          }
+          checkedViews[vk] = { ok: !hasErr };
+          process.stdout.write(`  ${!hasErr ? "ok  " : "FAIL"} ${vk}: rocks=${out.counts.rocks}, trees=${out.counts.trees}, flora=${out.counts.flora}, 0 errors\n`);
+        }
+        results.biomes[recipeId] = { counts: out.counts, views: checkedViews };
+      } else if (RECORD) {
         mkdirSync(BASELINE_DIR, { recursive: true });
         const recordedViews = {};
         for (const vk of viewKeys) {
@@ -1016,7 +1211,7 @@ async function main() {
     // 3. Repeated load/dispose ?cycle=N checks
     for (const c of selectedCycles) {
       process.stdout.write(`\n[cycle] ${c.key} (${c.query})...\n`);
-      const out = await runCycleCheck(cdp, serverObj.baseUrl, c);
+      const out = await runCycleCheck(cdp, serverObj, c, SMOKE);
       if (out.gpuErrors.length > 0 || out.consoleErrors.length > 0) {
         failures.push(`cycle ${c.key}: errors (${[...out.gpuErrors, ...out.consoleErrors].join("; ")})`);
       }
@@ -1044,11 +1239,11 @@ async function main() {
       }
       const noiseSamples = {};
       if (results.demos.grass) {
-        const again = await runDemo(cdp, serverObj.baseUrl, DEMOS.find((d) => d.key === "grass"));
+        const again = await runDemo(cdp, serverObj, DEMOS.find((d) => d.key === "grass"));
         noiseSamples["demo-grass"] = await diffTwoBase64InBrowser(cdp.evalJs, results.demos.grass.rawBase64, again.data);
       }
       if (results.biomes.woodlandMeadow?.views?.floor) {
-        const againW = await runBiomeRecipe(cdp, serverObj.baseUrl, "woodlandMeadow", ["floor"]);
+        const againW = await runBiomeRecipe(cdp, serverObj, "woodlandMeadow", ["floor"]);
         noiseSamples["woodlandMeadow-floor"] = await diffTwoBase64InBrowser(
           cdp.evalJs,
           results.biomes.woodlandMeadow.views.floor.rawBase64,
@@ -1056,7 +1251,7 @@ async function main() {
         );
       }
       if (results.biomes.palmLagoon?.views?.vista) {
-        const againP = await runBiomeRecipe(cdp, serverObj.baseUrl, "palmLagoon", ["vista"]);
+        const againP = await runBiomeRecipe(cdp, serverObj, "palmLagoon", ["vista"]);
         noiseSamples["palmLagoon-vista"] = await diffTwoBase64InBrowser(
           cdp.evalJs,
           results.biomes.palmLagoon.views.vista.rawBase64,
@@ -1067,12 +1262,12 @@ async function main() {
       if (Object.keys(noiseSamples).length === 0) {
         if (selectedDemos.length > 0) {
           const firstDemo = selectedDemos[0];
-          const again = await runDemo(cdp, serverObj.baseUrl, firstDemo);
+          const again = await runDemo(cdp, serverObj, firstDemo);
           sanityCheck = await diffTwoBase64InBrowser(cdp.evalJs, results.demos[firstDemo.key].rawBase64, again.data);
         } else if (selectedBiomes.length > 0) {
           const firstRecipe = selectedBiomes[0];
           const firstView = selectedBiomeViews.get(firstRecipe)[0];
-          const again = await runBiomeRecipe(cdp, serverObj.baseUrl, firstRecipe, [firstView]);
+          const again = await runBiomeRecipe(cdp, serverObj, firstRecipe, [firstView]);
           sanityCheck = await diffTwoBase64InBrowser(
             cdp.evalJs,
             results.biomes[firstRecipe].views[firstView].rawBase64,
@@ -1154,13 +1349,18 @@ async function main() {
         process.stderr.write(`\nFAILED:\n- ${failures.join("\n- ")}\n`);
         process.exitCode = 1;
       } else {
-        process.stdout.write(`\nAll acceptance checks passed (${selectedDemos.length} demos, ${selectedBiomes.length} biomes, ${selectedCycles.length} cycle checks).\n`);
+        const label = SMOKE ? "smoke" : "acceptance";
+        process.stdout.write(`\nAll ${label} checks passed (${selectedDemos.length} demos, ${selectedBiomes.length} biomes, ${selectedCycles.length} cycle checks).\n`);
       }
     }
   } finally {
     if (cdp) await cdp.close();
-    if (serverObj) serverObj.server.close();
-    rmSync(tmpDir, { recursive: true, force: true });
+    if (serverObj) await serverObj.close();
+    try {
+      rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // Best-effort cleanup for stray Chromium temp files on macOS.
+    }
   }
 }
 

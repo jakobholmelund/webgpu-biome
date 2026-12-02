@@ -21,6 +21,7 @@
       <span class="spacer"></span>
       <div class="group paper bar-actions">
         <button class="plain" id="naked" type="button" aria-pressed="false" title="Hide leaves to inspect bare branch structure">Bare wood</button>
+        <button class="plain" id="bones" type="button" aria-pressed="false" title="Overlay 3D octahedral skeletal bones (UE reference pose)">Bones</button>
         <button class="plain" id="envelope" type="button" aria-pressed="false" title="Draw each tree's crown envelope and trunk measurements">Envelope</button>
         <button class="plain" id="open-preset" type="button" title="Import or export settings as JSON">Preset</button>
         <button class="plain" id="open-bench" type="button" title="Measure GPU compute and render timings across fixed views">Measure</button>
@@ -131,6 +132,20 @@
             </button>
           </div>
           <div id="scans-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Skeletal wind rig</h3>
+            <button class="pill-toggle switch" id="bones-toggle" type="button" aria-pressed="false">
+              <span class="toggle-state">Off</span><span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </button>
+          </div>
+          <p class="sec-note">Inspect Unreal-style octahedral bone chains (&le; 256 GPU rig fitting 8 KB workgroup memory vs raw growth nodes).</p>
+          <div class="seg wrap-seg" id="bones-mode" role="group" aria-label="Bone rig mode"></div>
+          <div class="seg wrap-seg sub-seg" id="bones-color" role="group" aria-label="Bone visualization color"></div>
+          <div class="mini-telemetry" id="bones-telemetry">Bones overlay off</div>
+          <div id="bones-gui" class="gui-slot"></div>
         </section>
 
         <section class="studio-section">

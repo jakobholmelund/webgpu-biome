@@ -118,7 +118,7 @@ export const DEFAULT_STYLE: TreeStyle = { steps: 0.75, bands: 3, round: 0.45, ji
 /** The realistic look's style: light as the sun gives it, the crown's shade, light through the leaves, furrowed bark. */
 // (selfShade a half, as the painted look's: the crown's own shade taken in full, through a whole leafy
 // shell, leaves out the light the leaves scatter to one another, and a sunlit crown comes out dark.)
-export const REAL_STYLE: TreeStyle = { ...DEFAULT_STYLE, steps: 0, bands: 3, round: 0.3, jitter: 0.15, dabScale: 1, through: 0.9, throughPower: 3.5, throughWarp: 0.2, throughVary: 0.8, moss: 0.55, lichen: 0.45, wrap: 0.3, strokes: 1, selfShade: 0.45, fullLight: 0.9, bark: 1, faceEye: 0.35, structure: 1, density: 1.5 };
+export const REAL_STYLE: TreeStyle = { ...DEFAULT_STYLE, steps: 0, bands: 3, round: 0.42, jitter: 0.15, dabScale: 1, through: 0.9, throughPower: 3.5, throughWarp: 0.2, throughVary: 0.8, moss: 0.55, lichen: 0.45, wrap: 0.22, strokes: 1, selfShade: 0.62, fullLight: 0.78, bark: 1, faceEye: 0.28, structure: 1, density: 1.75 };
 
 /**
  * The painterly look's style, after the painted crowns of stylized games: smooth light laid over big lobes

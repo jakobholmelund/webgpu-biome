@@ -10,7 +10,7 @@
 // A dab's corners all carry the dab's centre: it is turned to face the eye
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
-import { flareHeight } from "./grow.ts";
+import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
 import { palmStemInto } from "./palmGeometry.ts";
 import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
@@ -70,6 +70,8 @@ export interface Pieces {
   attributes: Record<string, { array: Float32Array; size: number }>;
   index: Uint32Array;
   ranges: Range[];
+  /** Optional CPU-only skeleton node index per vertex (`-1` none, `-2` procedural root) for exact bone binding. */
+  vertexNodes?: Int32Array;
 }
 
 export class Builder {
@@ -91,6 +93,8 @@ export class Builder {
   private readonly names: string[];
   private readonly data: Float64Array[];
   private readonly at: number[];
+  private nodeBuf = new Int32Array(1024).fill(-1);
+  private curNode = -1;
   constructor(sizes: Record<string, number>) {
     this.sizes = sizes;
     this.names = Object.keys(sizes);
@@ -100,6 +104,19 @@ export class Builder {
       Object.defineProperty(this.floats, k, { get: () => this.data[i], enumerable: true });
       Object.defineProperty(this.filled, k, { get: () => this.at[i], enumerable: true });
     });
+  }
+  /** Set the active skeleton node index recorded for subsequently emitted vertices. */
+  setNode(node: number): void {
+    this.curNode = node;
+  }
+  private putNode(vertexIndex: number): void {
+    if (vertexIndex >= this.nodeBuf.length) {
+      const next = new Int32Array(Math.max(vertexIndex + 1, 2 * this.nodeBuf.length));
+      next.fill(-1);
+      next.set(this.nodeBuf);
+      this.nodeBuf = next;
+    }
+    this.nodeBuf[vertexIndex] = this.curNode;
   }
   /** An attribute's number, for `putAt`. */
   slot(k: string): number {
@@ -155,6 +172,8 @@ export class Builder {
         for (let j = 0; j < size; j++) a[to + j] = old[at + j];
       }
     });
+    const oldNodes = this.nodeBuf.slice(from, from + count);
+    for (let k = 0; k < count; k++) this.nodeBuf[from + order[k]] = oldNodes[k];
     this.ranges.push({ firstIndex: this.start.index, indexCount: index.length - first, baseVertex: from, bands: cumulative });
   }
   /** A vertex, numbered from the variant's first. */
@@ -167,6 +186,7 @@ export class Builder {
       for (let j = 0; j < from.length; j++) to[n++] = from[j];
       this.at[i] = n;
     }
+    this.putNode(this.vertices);
     return this.vertices++ - this.start.vertex;
   }
   /** One attribute's numbers (by its `slot`) for the vertex being laid (then `next`): as `vertex` lays them, without an object of arrays. */
@@ -181,12 +201,18 @@ export class Builder {
   }
   /** The vertex whose attributes were `putAt`, numbered from the variant's first. */
   next(): number {
+    this.putNode(this.vertices);
     return this.vertices++ - this.start.vertex;
   }
   done(): Pieces {
     const attributes: Pieces["attributes"] = {};
     this.names.forEach((k, i) => (attributes[k] = { array: Float32Array.from(this.data[i].subarray(0, this.at[i])), size: this.sizes[k] }));
-    return { attributes, index: new Uint32Array(this.index), ranges: this.ranges };
+    return {
+      attributes,
+      index: new Uint32Array(this.index),
+      ranges: this.ranges,
+      vertexNodes: Int32Array.from(this.nodeBuf.subarray(0, this.vertices)),
+    };
   }
 }
 
@@ -195,6 +221,15 @@ const CORNERS = [
   [1, -1],
   [1, 1],
   [-1, 1],
+];
+
+const CAMBER_CORNERS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
 ];
 
 /**
@@ -233,6 +268,7 @@ export function dabPieces(trees: readonly GrownTree[], shape: TierShape, part: "
         for (let c = 0; c < cl.count; c++) low = Math.min(low, cl.y[c] - cl.radius[c]);
         const from = Math.max(tree.size.crownBase, low < tree.size.height ? low : tree.size.crownBase);
         const top = from + (tree.size.height - from) * 0.25;
+        b.setNode(-1);
         quad([0, top / 2, 0], top / 2, 0.5, [trunkHalfWidth(tree), 0, 0], 0, [0, 0, 0], 1, [0, -1, 0], v);
       }
     } else if (skip?.[v]) {
@@ -247,6 +283,7 @@ export function dabPieces(trees: readonly GrownTree[], shape: TierShape, part: "
         // (And a finer clump than its kind's, fewer: as many dabs over the crown as its kind's clumps would lay.)
         const dabs = cl.depth[c] > 0.65 ? 1 : dabsOf(shape.dabsPerClump, tree.clumpShare ?? 1, hash01(c * 31, v * 977 + 5));
         const laid: number[][] = [];
+        b.setNode(cl.node[c]);
         for (let d = 0; d < dabs; d++) {
           const own = hash01(c * 31 + d, v * 977 + 3);
           let off = [0, 0, 0];
@@ -272,11 +309,13 @@ export function dabPieces(trees: readonly GrownTree[], shape: TierShape, part: "
           const own = hash01(c * 31 + dabs + j, v * 977 + 3);
           const at = [(sk.x[t] + centre[0]) / 2, (sk.y[t] + centre[1]) / 2, (sk.z[t] + centre[2]) / 2];
           const off = norm([sk.x[t] - centre[0], sk.y[t] - centre[1], sk.z[t] - centre[2]]);
+          b.setNode(t);
           quad(at, r * shape.dabSize * (0.85 + own * 0.3), own, n, cl.depth[c], off, 0, limbOf(t), v);
         });
       }
     } else {
       for (const g of gatherClumps(tree, shape.gather)) {
+        b.setNode(g.node);
         quad(g.centre, g.size * shape.dabSize, g.own, g.normal, g.depth, [0, 0, 0], 0, g.limb, v);
       }
     }
@@ -304,7 +343,7 @@ function trunkHalfWidth(tree: GrownTree): number {
 }
 
 /** A crown's clumps gathered into a few broad ones: where each lies, how big it is, which way it faces, and its limb's foot. */
-export function gatherClumps(tree: GrownTree, count: number): { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number] }[] {
+export function gatherClumps(tree: GrownTree, count: number): { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number]; node: number }[] {
   const cl = tree.clumps;
   const n = cl.count;
   if (n === 0) return [];
@@ -351,7 +390,7 @@ export function gatherClumps(tree: GrownTree, count: number): { centre: number[]
       }
     }
   }
-  const out: { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number] }[] = [];
+  const out: { centre: number[]; size: number; normal: number[]; depth: number; own: number; limb: [number, number, number]; node: number }[] = [];
   for (let g = 0; g < k; g++) {
     let reach = 0;
     let area = 0;
@@ -382,7 +421,7 @@ export function gatherClumps(tree: GrownTree, count: number): { centre: number[]
     // clumps is not a ball of them.)
     // (And never past it: a dab reaching out of the crown shows, as a tree passes from tier to tier and each
     // draws in the other's pixels, as specks of leaves floating round its top.)
-    out.push({ centre: [cx[g], cy[g], cz[g]], size: Math.min(reach, Math.max(Math.sqrt(area) * 1.1, reach * 0.8)), normal: nn.map((q) => q / l), depth: depth / m, own: hash01(g, 41), limb: wl.foot(cl.node[bestI]) });
+    out.push({ centre: [cx[g], cy[g], cz[g]], size: Math.min(reach, Math.max(Math.sqrt(area) * 1.1, reach * 0.8)), normal: nn.map((q) => q / l), depth: depth / m, own: hash01(g, 41), limb: wl.foot(cl.node[bestI]), node: cl.node[bestI] });
   }
   return out;
 }
@@ -794,7 +833,7 @@ export function flareBark(lines: readonly Float64Array[], y0: number, hf: number
  * own first direction out from the centre line (carried along the tube without twisting) and `aAxis` the
  * way the wood runs there, so a picture of bark can be wrapped round it (engine.ts).
  */
-export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true): Pieces {
+export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true, footMesh = false): Pieces {
   const b = new Builder({ position: 3, aRadial: 4, aNormal: 3, aLimb: 4, aWood: 4, aFrame: 3, aAxis: 3 });
   const [P, RADIAL, NORMAL, LIMB, WOOD, FRAME, AXIS] = ["position", "aRadial", "aNormal", "aLimb", "aWood", "aFrame", "aAxis"].map((k) => b.slot(k));
   trees.forEach((tree, v) => {
@@ -802,7 +841,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
     if (tree.palm) {
       // (A palm's stem, as palm.ts shaped it, all of it in the first band; its fronds' rachises are its leaves'
       // to draw: palmGeometry.ts.)
-      palmStemInto(b, tree, shape, v);
+      b.setNode(-1);
+      palmStemInto(b, tree, shape, v, footMesh);
       const all = b.index.splice(b.start.index);
       b.endBands([all, ...WOOD_BANDS.map(() => [])]);
       return;
@@ -816,6 +856,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
     const hf = flareHeight(tree.size, tree.buttress ?? 0);
     const ownOf = new Float64Array(sk.count).fill(0.5);
     const kidCount = new Uint16Array(sk.count);
+    let rootStemIdx = 0;
     // (Children of a fair size: a stem dividing, not a stub or a twig leaving it.)
     for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0 && sk.radius[i] >= 0.3 * sk.radius[sk.parent[i]]) kidCount[sk.parent[i]]++;
     const stitch = (a: number, na: number, c: number, nc: number, r: number) => {
@@ -849,6 +890,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       for (const i of chain) ownOf[i] = own;
       if (p < 0) ownOf[j] = own;
       const foot = p < 0 ? j : -1;
+      const stemOrderAttr = foot >= 0 && footMesh ? -rootStemIdx : 0;
+      if (foot >= 0) rootStemIdx++;
       const flared = foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
       const lobe = buttSpec ? buttSpec.swell : null;
@@ -901,7 +944,17 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         // (Its bark laid over the root flare as over the stem above it: see `flareBark`.)
         const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
         const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
-        const sides = tree.singleStem && shape.round && foot >= 0 && order === 0 && h <= Math.max(2.5 * hf, 2.2) ? Math.max(baseSides, STUMP_FOOT_SIDES) : baseSides;
+        const footRingSides =
+          footMesh && shape.round && foot >= 0 && h <= 2.65
+            ? shape.twig.sides === 2
+              ? tree.size.trunkRadius < 0.045
+                ? FOOT_SHRUB_SIDES
+                : h <= 1.65
+                  ? FOOT_NEAR_SIDES
+                  : 80
+              : Math.max(baseSides, FOOT_MID_SIDES)
+            : baseSides;
+        const sides = tree.singleStem && shape.round && foot >= 0 && order <= 0 && h <= Math.max(2.5 * hf, 2.2) ? Math.max(footRingSides, STUMP_FOOT_SIDES) : footRingSides;
         let first = -1;
         // (Its numbers laid one by one (`Builder.put`), each worked out as before, without arrays a vertex.)
         const own = ownAt(along);
@@ -1011,7 +1064,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       // (A ring of the tube, or of its ribbon once it is a twig: a tube closed where its ribbon starts, and a
       // ribbon a ribbon to its end.)
       const put = (c: number[], d: number[], r: number, g: number, limb: number[], order: number, along: number, blend = false) => {
-        if (shape.twig.sides === 2 && (inRibbon || r < TWIG)) {
+        const keepRound = footMesh && foot >= 0 && c[1] - sk.y[foot] <= 2.65;
+        if (!keepRound && shape.twig.sides === 2 && (inRibbon || r < TWIG)) {
           if (!inRibbon) {
             inRibbon = true;
             if (last >= 0) {
@@ -1028,9 +1082,11 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       const wl = windLimbs(sk);
       for (let q = 0; q < chain.length; q++) {
         const i = chain[q];
+        b.setNode(i);
         const line = W.line[i]!;
         const limbNode = wl.node[i];
         const limb = wl.foot(i);
+        const woodOrder = foot >= 0 && sk.order[i] === 0 ? stemOrderAttr : sk.order[i];
         const key = `${limbNode},${sk.order[i]}`;
         const samples = line.length / LINE_STRIDE;
         for (let s = 0; s < samples; s++) {
@@ -1045,10 +1101,10 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
             if (q === 0 && foot >= 0) {
               // (A stem's foot goes on a little into the ground, so it stands in it on a slope.)
               const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6];
-              put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, tree.singleStem ? line[o + 6] : line[o + 6] * 1.15, 0, limb, sk.order[i], line[o + 8] - deep);
+              put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, tree.singleStem || footMesh ? line[o + 6] : line[o + 6] * 1.15, 0, limb, woodOrder, line[o + 8] - deep);
             }
           }
-          put(c, d, line[o + 6], line[o + 7], limb, sk.order[i], line[o + 8], q === 0 && parentLines.length > 0);
+          put(c, d, line[o + 6], line[o + 7], limb, woodOrder, line[o + 8], q === 0 && parentLines.length > 0);
         }
         lastKey = key;
       }
@@ -1057,6 +1113,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       // Radiating surface roots on mature near-tier flared stems: sinuous tapering tubes emerging from the
       // strongest buttress ridges, hugging the turf, and diving underground at their capped tips.
       if (ownRoots && buttSpec && sk.radius[foot] >= 0.12) {
+        b.setNode(-2);
         const rFoot = sk.radius[foot];
         const butt = tree.buttress ?? 0.25;
         const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
@@ -1268,12 +1325,13 @@ function twigsOf(tree: GrownTree): number[][] {
  * unless the node is on one), along its centre line as drawn close to (`lines`): `at(s)` is the point `s`
  * metres back from the node, and which way the wood runs there (out, towards the node).
  */
-function shootOf(sk: GrownTree["skeleton"], lines: WoodLines, node: number, most: number): { length: number; at(s: number): { p: number[]; d: number[] } } {
+function shootOf(sk: GrownTree["skeleton"], lines: WoodLines, node: number, most: number): { length: number; at(s: number): { p: number[]; d: number[]; node: number } } {
   const pts: number[][] = [[sk.x[node], sk.y[node], sk.z[node]]];
   const dirs: number[][] = [];
   const lens: number[] = [];
+  const nodes: number[] = [];
   let length = 0;
-  const back = (q: number[]) => {
+  const back = (q: number[], nIdx: number) => {
     const a = pts[pts.length - 1];
     const seg = [a[0] - q[0], a[1] - q[1], a[2] - q[2]];
     const l = Math.hypot(seg[0], seg[1], seg[2]);
@@ -1281,6 +1339,7 @@ function shootOf(sk: GrownTree["skeleton"], lines: WoodLines, node: number, most
     pts.push(q);
     dirs.push(seg.map((x) => x / l));
     lens.push(l);
+    nodes.push(nIdx);
     length += l;
   };
   // (Down each line from where the wood came onto it: a node's own line from its end, its parent's from
@@ -1291,8 +1350,8 @@ function shootOf(sk: GrownTree["skeleton"], lines: WoodLines, node: number, most
     if (p < 0 || (sk.order[i] === 0 && sk.order[node] > 0)) break;
     const line = lines.line[i];
     const top = at >= 0 ? at * LINE_STRIDE : line ? line.length - 2 * LINE_STRIDE : 0;
-    if (line) for (let o = top; o >= 0 && length < most; o -= LINE_STRIDE) back([line[o], line[o + 1], line[o + 2]]);
-    else back([sk.x[p], sk.y[p], sk.z[p]]);
+    if (line) for (let o = top; o >= 0 && length < most; o -= LINE_STRIDE) back([line[o], line[o + 1], line[o + 2]], i);
+    else back([sk.x[p], sk.y[p], sk.z[p]], i);
     at = lines.from[i];
     i = p;
   }
@@ -1300,18 +1359,18 @@ function shootOf(sk: GrownTree["skeleton"], lines: WoodLines, node: number, most
   return {
     length,
     at(s: number) {
-      if (dirs.length === 0) return { p: pts[0], d: [0, 1, 0] };
+      if (dirs.length === 0) return { p: pts[0], d: [0, 1, 0], node };
       let left = Math.min(Math.max(0, s), length);
       for (let j = 0; j < lens.length; j++) {
         if (left <= lens[j] || j === lens.length - 1) {
           const f = Math.min(1, left / lens[j]);
           const a = pts[j];
           const b = pts[j + 1];
-          return { p: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], d: dirs[j] };
+          return { p: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], d: dirs[j], node: nodes[j] };
         }
         left -= lens[j];
       }
-      return { p: pts[0], d: dirs[0] };
+      return { p: pts[0], d: dirs[0], node: nodes[0] };
     },
   };
 }
@@ -1408,7 +1467,7 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
             const k = c * 53 + s;
             const dir = norm([out[0] * 0.85, 1, out[2] * 0.85]);
             const length = r * SPIRE_SHEET_LENGTH * (0.9 + 0.2 * hash01(k, 12));
-            sheet(b, foot, dir, length, r * SPIRE_SHEET_HALF, { lift: 0.04, droop: 0.12 + 0.08 * hash01(k, 14), arch: 0.5 + 0.3 * hash01(k, 15), twist: (hash01(k, 16) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, node), v, coarse ? 2 : SHEET_ALONG);
+            sheet(b, foot, dir, length, r * SPIRE_SHEET_HALF, { lift: 0.04, droop: 0.12 + 0.08 * hash01(k, 14), arch: 0.5 + 0.3 * hash01(k, 15), twist: (hash01(k, 16) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, node), v, coarse ? 2 : SHEET_ALONG, node);
           }
           continue;
         }
@@ -1434,7 +1493,7 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
           const half = r * SHEET_HALF * (0.85 + 0.3 * hash01(k, 13)) * (coarse ? 1.15 : 1) * (sk.order[t] === 0 ? 0.3 : 1);
           laid.push({ foot, dir, length });
           const a = hash01(k, 14);
-          sheet(b, foot, dir, length, half, { lift: 0.1 + 0.08 * a, droop: 0.26 + 0.22 * a, arch: 0.55 + 0.35 * hash01(k, 15) + curtainOf(tree, foot[1]), twist: (hash01(k, 16) - 0.5) * 0.7 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, t), v, coarse ? 2 : SHEET_ALONG);
+          sheet(b, foot, dir, length, half, { lift: 0.1 + 0.08 * a, droop: 0.26 + 0.22 * a, arch: 0.55 + 0.35 * hash01(k, 15) + curtainOf(tree, foot[1]), twist: (hash01(k, 16) - 0.5) * 0.7 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, t), v, coarse ? 2 : SHEET_ALONG, t);
         }
       }
       // (Any twig's end the sheets leave out, a sheet of its own along that twig, over its end: a twig poking out
@@ -1462,7 +1521,7 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
         for (let s = 0; s < 2; s++) {
           const a = lowest * 2.39996 + s * Math.PI * 0.5;
           const dir = norm([Math.cos(a) * 0.04, 1, Math.sin(a) * 0.04]);
-          sheet(b, foot, dir, hi - lo, wide * 1.15, { lift: 0, droop: 0.02, arch: 0.25, twist: 0, point: true }, hash01(lowest * 53 + s, v * 389 + 11), n, cl.depth[lowest], kind, limbOf(sk, node), v, 2);
+          sheet(b, foot, dir, hi - lo, wide * 1.15, { lift: 0, droop: 0.02, arch: 0.25, twist: 0, point: true }, hash01(lowest * 53 + s, v * 389 + 11), n, cl.depth[lowest], kind, limbOf(sk, node), v, 2, node);
         }
       }
     }
@@ -1490,12 +1549,18 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
   for (const [l, list] of byLimb) {
     // (The bough's wood as drawn: its centre line from where it leaves the trunk, on through its thickest child.)
     const pts: number[][] = [];
+    const ptNodes: number[] = [];
+    let limbNode = l;
     for (let i = l; i >= 0 && lines.line[i]; i = lines.main[i]) {
+      if (sk.order[i] === sk.order[l]) limbNode = i;
       const line = lines.line[i]!;
       for (let o = 0; o < line.length; o += LINE_STRIDE) {
         const p = [line[o], line[o + 1], line[o + 2]];
         const last = pts[pts.length - 1];
-        if (!last || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > 1e-4) pts.push(p);
+        if (!last || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > 1e-4) {
+          pts.push(p);
+          ptNodes.push(limbNode);
+        }
       }
     }
     if (pts.length < 2) continue;
@@ -1508,6 +1573,12 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
       while (q < pts.length - 1 && along[q] < t) q++;
       const f = (t - along[q - 1]) / Math.max(1e-9, along[q] - along[q - 1]);
       return [pts[q - 1][0] + (pts[q][0] - pts[q - 1][0]) * f, pts[q - 1][1] + (pts[q][1] - pts[q - 1][1]) * f, pts[q - 1][2] + (pts[q][2] - pts[q - 1][2]) * f];
+    };
+    const nodeAt = (s: number): number => {
+      const t = Math.min(total, Math.max(0, s));
+      let q = 1;
+      while (q < pts.length - 1 && along[q] < t) q++;
+      return ptNodes[q];
     };
     // (Where each clump lies along the bough, and how far off it.)
     const on: { c: number; s: number; off: number }[] = [];
@@ -1554,7 +1625,7 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
       // (The last of a bough's sheets hangs most, as its tip does; those along it lie as the wood does.)
       const tipward = sb >= s1 - 1e-6 ? 1 : 0.35;
       const h = piece * 31 + v * 7;
-      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : 1), arch: 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1]), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, limbOf(sk, l), v, coarse ? 2 : SHEET_ALONG);
+      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : 1), arch: 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1]), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, limbOf(sk, l), v, coarse ? 2 : SHEET_ALONG, (u) => nodeAt(sa + (sb - sa) * u));
       piece++;
     }
   }
@@ -1615,7 +1686,7 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
     const dir = along;
     const k = i * 37 + 5;
     const length = Math.max(r * 1.7, Math.hypot(...sub(tip, foot)) * 1.6);
-    sheet(b, foot, dir, length, r * (coarse ? 0.9 : 0.75), { lift: 0, droop: 0.02 + 0.04 * hash01(k, 22), arch: 0.35, twist: (hash01(k, 24) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), norm([tip[0], 0.4, tip[2]]), 0.3, kind, limbOf(sk, i), v, coarse ? 2 : SHEET_ALONG);
+    sheet(b, foot, dir, length, r * (coarse ? 0.9 : 0.75), { lift: 0, droop: 0.02 + 0.04 * hash01(k, 22), arch: 0.35, twist: (hash01(k, 24) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), norm([tip[0], 0.4, tip[2]]), 0.3, kind, limbOf(sk, i), v, coarse ? 2 : SHEET_ALONG, i);
     // (Its triangles count for the ends after it.)
     const vtx = b.vertices - (coarse ? 2 : SHEET_ALONG) * SHEET_ACROSS;
     const rows = coarse ? 2 : SHEET_ALONG;
@@ -1754,7 +1825,7 @@ interface SheetShape {
  * One sheet: `rows` rows of `SHEET_ACROSS` points from its foot along `dir`, `length` long and `half`
  * wide either side at its widest, curved as `shape` says.
  */
-function sheet(b: Builder, foot: number[], dir: number[], length: number, half: number, shape: SheetShape, own: number, n: number[], depth: number, kind: number, limb: number[], v: number, rows = SHEET_ALONG): void {
+function sheet(b: Builder, foot: number[], dir: number[], length: number, half: number, shape: SheetShape, own: number, n: number[], depth: number, kind: number, limb: number[], v: number, rows = SHEET_ALONG, nodeOrAt?: number | ((u: number) => number)): void {
   const up = [0, 1, 0];
   let side = cross(up, dir);
   if (Math.hypot(side[0], side[1], side[2]) < 0.2) side = basis(dir)[0];
@@ -1775,6 +1846,7 @@ function sheet(b: Builder, foot: number[], dir: number[], length: number, half: 
   let first = -1;
   for (let j = 0; j < rows; j++) {
     const u = j / (rows - 1);
+    b.setNode(typeof nodeOrAt === "function" ? nodeOrAt(u) : (nodeOrAt ?? -1));
     for (let i = 0; i < SHEET_ACROSS; i++) {
       const s = (i / (SHEET_ACROSS - 1)) * 2 - 1;
       const p = point(u, s);
@@ -1854,7 +1926,7 @@ export interface FixedCards {
   clothe?: number;
 }
 
-export function cardPieces(trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[], fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[], sizes?: readonly number[]): Pieces {
+export function cardPieces(trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[], fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[], sizes?: readonly number[], cambered = false): Pieces {
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aTangent: 4, aLimb: 4 });
   const [P, DAB, NORMAL, OFFSET, TANGENT, LIMB] = ["position", "aDab", "aNormal", "aOffset", "aTangent", "aLimb"].map((k) => b.slot(k));
   trees.forEach((tree, v) => {
@@ -1875,7 +1947,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       // (Its twigs in turn, the one it hangs on first. Close to, a card for each at the least: no twig of it
       // is left bare. A few broad cards a clump (mid) cover it whole, and its twigs are under a pixel there.
       // Deep in the crown, fewer: little of it shows.)
-      const shoots = twigs[c].map((t) => shootOf(sk, lines, t, r * SHOOT));
+      const shoots = twigs[c].map((t) => shootOf(sk, lines, t, r * SHOOT * 1.25));
       const fix = fixed?.[v] ?? null;
       // (Cards of a fixed size: as many as cover the clump as the usual ones would, the leaves' spray a card
       // fills more of than a whole clump's; the deep ones fewer, as below.)
@@ -1901,15 +1973,13 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const a = hash01(k, 22) * Math.PI * 2;
         const s = Math.sqrt(1 - u * u);
         const off = [s * Math.cos(a), u, s * Math.sin(a)];
-        // (Its foot is on the wood: on its twig, or on the last of the wood leading to it, more of them near
-        // its end, and each twig's first card at its very end. A spray grows from a shoot; set about the
-        // clump's centre, the cards hang in the air beside the twig, and past its end.)
+        // (Its foot is on the wood: on its twig, or on the last of the wood leading to it; each twig's
+        // primary terminal spray roots right at the twig tip (`shoot.at(0)`), and additional sprays track the wood.)
         const near0 = Math.min(reach, r * SHOOT);
-        const at0 = clothing ? shoot.at(near0 + (reach - near0) * ((d - count - big + hash01(k, 25)) / clothes)) : shoot.at(reach * hash01(k, 25) ** 1.6 * (d < shoots.length ? 0.2 : 1));
-        // (Small cards spread through the clump about their shoots, as its side twigs carry them: else they
-        // would crowd along a line or two.)
-        // (In a tree whose leaves lie in pads, `habit.pads`, flattened into a shelf: wider, and thin.)
-        const spread = fix && !filler ? r * (clothing ? 0.2 : 0.55) * Math.sqrt(hash01(k, 26)) : 0;
+        const primaryTip = d < shoots.length && !clothing && !filler;
+        const at0 = clothing ? shoot.at(near0 + (reach - near0) * ((d - count - big + hash01(k, 25)) / clothes)) : primaryTip ? shoot.at(0) : shoot.at(reach * hash01(k, 25) ** 1.6);
+        // (Small cards stay tightly bound to their shoots (`0.32 r`, or `0.48 r` on layered pads) so wind bends wood & foliage as one.)
+        const spread = fix && !filler && !primaryTip ? r * (clothing ? 0.16 : pads > 0.5 ? 0.48 : 0.32) * Math.sqrt(hash01(k, 26)) : 0;
         const pineShelf = fix && (fix.rise ?? 0) >= 0.7 ? 1 : 0;
         const wide = Math.max(1 + PAD_WIDE * pads, 1 + 0.28 * pineShelf);
         const flatV = Math.min(1 - PAD_FLAT * pads, 1 - 0.55 * pineShelf);
@@ -1965,8 +2035,10 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const upDown = pads >= PAD_SHELF ? 0.5 * hash01(k, 28) : hash01(k, 28) - 0.5;
         const on = half * SPRAY_FOOT + (stands ? upDown * r * CUSHION_RISE : 0);
         const at = [from.p[0] + tangent[0] * on, from.p[1] + tangent[1] * on, from.p[2] + tangent[2] * on];
+        b.setNode(at0.node);
+        const corners = cambered && !filler ? CAMBER_CORNERS : CORNERS;
         let f = -1;
-        for (const [cx, cy] of CORNERS) {
+        for (const [cx, cy] of corners) {
           // (How high the corner is in its clump, in the clump's radii: along the twig, which the card keeps
           // however it is turned to the eye. A dense clump's needles low in it are in its own shade.)
           const inClump = Math.max(-1.5, Math.min(1.5, (at[1] + tangent[1] * cy * half - cl.y[c]) / Math.max(r, 1e-3)));
@@ -1979,7 +2051,8 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
           const i = b.next();
           if (f < 0) f = i;
         }
-        b.index.push(f, f + 1, f + 2, f, f + 2, f + 3);
+        if (cambered && !filler) b.index.push(f, f + 1, f + 4, f, f + 4, f + 3, f + 1, f + 2, f + 5, f + 1, f + 5, f + 4);
+        else b.index.push(f, f + 1, f + 2, f, f + 2, f + 3);
       }
     }
     b.end();

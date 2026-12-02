@@ -90,8 +90,8 @@ test("a Torrey pine's tufts are its own shoots, laid as brushes over its drawn n
 
 test("every conifer of the last batch wears its own bark and shoots", () => {
   const own: [string, string, string | null][] = [
-    ["Monterey pine", "montereyPine", null],
-    ["Aleppo pine", "aleppoPine", null],
+    ["Monterey pine", "montereyPine", "montereyShoot"],
+    ["Aleppo pine", "aleppoPine", "aleppoShoot"],
     ["Corsican pine", "corsicanPine", "corsicanShoot"],
     ["Eastern white pine", "whitePine", null],
     ["Sitka spruce", "sitkaSpruce", "sitkaShoot"],

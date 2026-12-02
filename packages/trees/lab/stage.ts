@@ -89,7 +89,9 @@ export function makeGround() {
     const thatchAmt = smoothstep(float(0.52), float(0.88), turfPatch).mul(0.28).add(turfBlade.sub(0.5).mul(0.14).mul(microFade));
     const grassAlbedo = mix(greenMix, vec3(0.24, 0.23, 0.12), thatchAmt.clamp(0, 0.45));
     const albedo = mix(grassAlbedo, vec3(0.27, 0.25, 0.22), steep);
-    const shaded = albedo.mul(mix(uShadeTint, uSunTint, lit.mul(sunLeft)));
+    const skyFill = uShadeTint.mul(mix(float(0.24), float(0.64), smoothstep(float(0), float(0.85), sunLeft)));
+    const sunDirect = uSunTint.mul(pow(lit, float(0.76)).mul(1.42)).mul(pow(sunLeft, float(1.22)));
+    const shaded = albedo.mul(0.82).mul(skyFill.add(sunDirect));
     mat.colorNode = air ? air(shaded, positionWorld) : shaded;
     return mat;
   };

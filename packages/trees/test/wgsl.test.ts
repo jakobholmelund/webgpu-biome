@@ -72,6 +72,16 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
         const stor = (b.computeShader.match(/var<storage/g) || []).length;
         assert.ok(stor <= 8, `${look}(air=${withAir}) compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
         assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `${look}(air=${withAir}) compute[${idx}] has shadowed nested loop variable i`);
+        if (b.computeShader.includes("for ( var br : u32")) {
+          const brSlice = b.computeShader.slice(b.computeShader.indexOf("for ( var br : u32"), b.computeShader.indexOf("for ( var bf : u32"));
+          const writeMatch = brSlice.match(/nodeUniform0\.value\[\s*(nodeConst\d+)\s*\]\s*=\s*vec4<f32>\(\s*dot\(/);
+          assert.ok(writeMatch, `${look}(air=${withAir}) treeWindStep br loop missing local moment write`);
+          const afterWrite = brSlice.slice(writeMatch.index! + writeMatch[0].length);
+          assert.ok(
+            !/nodeUniform0\.value/.test(afterWrite),
+            `${look}(air=${withAir}) treeWindStep br loop reads/writes treeFrameW after overwriting bOff`,
+          );
+        }
       }
 
       for (const child of t.object.children) {
@@ -92,6 +102,8 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
         b.material = mesh.material as THREE.Material;
         b.context.material = mesh.material;
         b.build();
+        const vAttrs = Object.keys(mesh.geometry.attributes).length;
+        assert.ok(vAttrs <= 8, `${look}(air=${withAir}) ${mesh.name} binds ${vAttrs} vertex buffers (> 8 limit)`);
         const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
         const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
         assert.ok(vStor <= 8, `${look}(air=${withAir}) ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
@@ -118,7 +130,9 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
           b.material = mesh.material as THREE.Material;
           b.context.material = mesh.material;
           b.build();
-          const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+          const vAttrs = Object.keys(mesh.geometry.attributes).length;
+        assert.ok(vAttrs <= 8, `${look}(air=${withAir}) ${mesh.name} binds ${vAttrs} vertex buffers (> 8 limit)`);
+        const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
           const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
           assert.ok(vStor <= 8 && fStor <= 8, `${look} impostor bake shader exceeds 8 storage buffers`);
         }

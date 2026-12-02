@@ -535,21 +535,17 @@ export function createBiomeShadows(opts: {
   const groundSunAt = (xz: Vec2, yWorld?: Float): Float => {
     const uv = clamp(vec2(xz.x.sub(uArea.x).mul(uArea.z), xz.y.sub(uArea.y).mul(uArea.w)), vec2(0.001), vec2(0.999));
     const inside = step(float(0), uv.x).mul(step(float(0), uv.y)).mul(step(uv.x, float(1))).mul(step(uv.y, float(1)));
-    const s = shadowNode.sample(uv).level(float(0));
-    const sBase = s.r;
-    const penumbra = clamp(sBase.mul(float(1).sub(sBase)).mul(4), float(0), float(1));
     const wLen = max(length(uWind.xy), float(1e-4));
     const wDir = uWind.xy.div(wLen);
-    // Gentle stationary-anchored canopy breeze tremor (no scrolling 2 m wave ripples across sunlit sand).
-    const swayAmp = clamp(uWind.z.div(10), float(0.02), float(0.055));
-    const gustPhase = xz.x.mul(0.31).add(xz.y.mul(0.23)).sub(uTime.mul(max(uWind.z, float(0.8))).mul(0.35));
+    // Gentle stationary-anchored canopy breeze tremor (zero at calm wind; no wave ripples).
+    const swayAmp = clamp(uWind.z.mul(0.004), float(0), float(0.04));
+    const gustPhase = xz.x.mul(0.31).add(xz.y.mul(0.23)).sub(uTime.mul(uWind.z.mul(0.28)));
     const swayWorld = wDir
       .mul(sin(gustPhase).mul(swayAmp))
       .add(vec2(wDir.y.negate(), wDir.x).mul(cos(gustPhase.mul(1.6)).mul(0.5).mul(swayAmp)));
     const uvSway = clamp(uv.add(vec2(swayWorld.x.mul(uArea.z), swayWorld.y.mul(uArea.w))), vec2(0.001), vec2(0.999));
-    const sSway = shadowNode.sample(uvSway).level(float(0)).r;
-    const canopySun = clamp(mix(sBase, sSway, penumbra.mul(0.65)), float(0), float(1));
-    const farSun = canopySun.mul(s.g);
+    const s = shadowNode.sample(uvSway).level(float(0));
+    const farSun = s.r.mul(s.g);
     const worldY = yWorld ?? substrate.sampleHeightTex(xz);
     const casc = sampleCascadeTap(vec3(xz.x, worldY, xz.y), float(0.0018));
     const nearSun = casc.x.mul(s.g);

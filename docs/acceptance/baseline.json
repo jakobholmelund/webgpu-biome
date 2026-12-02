@@ -1,11 +1,11 @@
 {
-  "recordedAt": "2026-12-01",
+  "recordedAt": "2026-12-02",
   "machine": {
     "cpu": "Apple M3 Max",
     "memoryGb": 64,
     "os": "macOS 27.2.1",
     "node": "v22.20.0",
-    "browser": "Chrome/158.0.8127.38",
+    "browser": "Chrome/158.0.8127.91",
     "adapter": {
       "vendor": "apple",
       "architecture": "metal-3",
@@ -26,7 +26,7 @@
       },
       "woodlandMeadow-floor": {
         "meanAbsDiff": 0,
-        "maxChannelDiff": 6,
+        "maxChannelDiff": 2,
         "offByMoreThan8Pct": 0
       },
       "palmLagoon-vista": {
@@ -41,37 +41,37 @@
       "file": "demo-trees.png",
       "width": 640,
       "height": 480,
-      "sha256": "37f010d281c9aeee72fda8ae26dc2758e535a219aa4a6321182393e26c9908dd",
-      "rafFps": 120,
-      "rafMedianMs": 8.3,
-      "rafP95Ms": 9.2
+      "sha256": "eb596b9e95a19d848a82cc005dccc94d6dab7cedfa73154c44ea6107b6de0d72",
+      "rafFps": 60,
+      "rafMedianMs": 16.7,
+      "rafP95Ms": 16.8
     },
     "grass": {
       "file": "demo-grass.png",
       "width": 640,
       "height": 480,
-      "sha256": "059f892a900141a618645b3e46ec54c2f2a270894e2c73a90d23819ef8d49f3f",
-      "rafFps": 120,
-      "rafMedianMs": 8.3,
-      "rafP95Ms": 9.2
+      "sha256": "8380ec4774e39658f350737fc1a027e0009a8d5a51cd060cdf95e2f7bf442f36",
+      "rafFps": 60,
+      "rafMedianMs": 16.7,
+      "rafP95Ms": 16.8
     },
     "rocks": {
       "file": "demo-rocks.png",
       "width": 640,
       "height": 480,
       "sha256": "bbc24f17b2ae6ec6f1af31a5d134a67f0b8b892f6cc00f5f3fb99ce5aeee80e7",
-      "rafFps": 120,
-      "rafMedianMs": 8.3,
-      "rafP95Ms": 9.2
+      "rafFps": 60,
+      "rafMedianMs": 16.7,
+      "rafP95Ms": 16.8
     },
     "flora": {
       "file": "demo-flora.png",
       "width": 640,
       "height": 480,
-      "sha256": "951140d57c829122c7b57f438617614242138f6129e8703fd76f23c0131845ee",
-      "rafFps": 120,
-      "rafMedianMs": 8.3,
-      "rafP95Ms": 9.3
+      "sha256": "0ed9f0ec1d0b5fb95a91064564b930c75d7317167e3286afa2e6af83feb44070",
+      "rafFps": 60,
+      "rafMedianMs": 16.7,
+      "rafP95Ms": 16.8
     }
   },
   "biomes": {
@@ -79,30 +79,30 @@
       "counts": {
         "rocks": 431,
         "trees": 950,
-        "flora": 13679
+        "flora": 13686
       },
       "views": {
         "floor": {
           "file": "woodlandMeadow-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "bf746fa3d16dfd233b1fea858516b9b87cbf3f5831b71e167823c304b32af6d6",
-          "gpuMeanMs": 17.11,
-          "gpuMedianMs": 16.8,
-          "rafFps": 77.5,
-          "rafMedianMs": 16.5,
-          "rafP95Ms": 16.8
+          "sha256": "b3d9acb829f4bd8f0d67e530622e7176835bbac73d5a0eab26916cb24e0bf024",
+          "gpuMeanMs": 60.74,
+          "gpuMedianMs": 55.1,
+          "rafFps": 18.4,
+          "rafMedianMs": 50,
+          "rafP95Ms": 66.7
         },
         "vista": {
           "file": "woodlandMeadow-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "e9bea629ec1b2ee926ea48a47d16555d2d5d0da9e2b390d1f5c0500cc9a53e7d",
-          "gpuMeanMs": 22.81,
-          "gpuMedianMs": 23.2,
-          "rafFps": 52,
-          "rafMedianMs": 16.9,
-          "rafP95Ms": 37.9
+          "sha256": "7dcc85c30fabd3e8ff0b5d6e8ce1dc06001d56db9c58c198a77fad628b221182",
+          "gpuMeanMs": 55.71,
+          "gpuMedianMs": 57.6,
+          "rafFps": 20.3,
+          "rafMedianMs": 50,
+          "rafP95Ms": 66.7
         }
       }
     },
@@ -110,61 +110,61 @@
       "counts": {
         "rocks": 370,
         "trees": 700,
-        "flora": 17568
+        "flora": 17590
       },
       "views": {
         "floor": {
           "file": "danishCoastalHeath-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "dfa2ee0902b7e75c8f69045059a62ca843ec39efd1e54615faddeb503016d7a2",
-          "gpuMeanMs": 8.71,
-          "gpuMedianMs": 8.6,
-          "rafFps": 120,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 9.2
+          "sha256": "fb9d358a4c3fbdfb41f347e7458b545b06fa3ca8303a40e490aeec661337eee8",
+          "gpuMeanMs": 44.92,
+          "gpuMedianMs": 47.2,
+          "rafFps": 24.3,
+          "rafMedianMs": 49.9,
+          "rafP95Ms": 66.7
         },
         "vista": {
           "file": "danishCoastalHeath-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "6456b8cbfb53456372c3700f77316d765cb405d04185276beaf614cc2007e999",
-          "gpuMeanMs": 10.85,
-          "gpuMedianMs": 10.8,
-          "rafFps": 120,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 8.7
+          "sha256": "323746db948d5baf3a6bd092e2f3b1e799a33d01b22047dd36e4eb6cbe80cff0",
+          "gpuMeanMs": 33.32,
+          "gpuMedianMs": 34.8,
+          "rafFps": 32.1,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 50
         }
       }
     },
     "montaneValley": {
       "counts": {
         "rocks": 1200,
-        "trees": 711,
-        "flora": 10929
+        "trees": 702,
+        "flora": 10930
       },
       "views": {
         "floor": {
           "file": "montaneValley-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "25bbac17113d01c0c575940625cfe9d72704ff38638409a5b2d69166fd250138",
-          "gpuMeanMs": 12.49,
-          "gpuMedianMs": 12.2,
-          "rafFps": 110.8,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 16.7
+          "sha256": "074b853f66413717c6efe1b137c19e5736d87ef75ff0f6cfaa3a976de2bb786b",
+          "gpuMeanMs": 57.65,
+          "gpuMedianMs": 57.7,
+          "rafFps": 21.1,
+          "rafMedianMs": 50,
+          "rafP95Ms": 66.8
         },
         "vista": {
           "file": "montaneValley-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "f730dfacec3b72c7eda422a701d06cfd0cc838815b52d0be2604b5867ca6fbaa",
-          "gpuMeanMs": 16.34,
-          "gpuMedianMs": 16.3,
-          "rafFps": 72,
-          "rafMedianMs": 16.6,
-          "rafP95Ms": 25
+          "sha256": "b5b602af65d82693d73e0e82fd8fa0541a71ce7c94b21dd186aff74e70379dc6",
+          "gpuMeanMs": 53.53,
+          "gpuMedianMs": 53.6,
+          "rafFps": 19.3,
+          "rafMedianMs": 50,
+          "rafP95Ms": 83.4
         }
       }
     },
@@ -172,30 +172,30 @@
       "counts": {
         "rocks": 1550,
         "trees": 720,
-        "flora": 9548
+        "flora": 9544
       },
       "views": {
         "floor": {
           "file": "mediterraneanKarst-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "95b9768ae73b6b690b85630eff46c7bcff878e4c00f5a7824f9b94d5aca47095",
-          "gpuMeanMs": 11.71,
-          "gpuMedianMs": 11.7,
-          "rafFps": 120,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 9.2
+          "sha256": "09283fe9eb975aec9c63c560649cabbc3f2255407dbc0743f19019e4d9cde544",
+          "gpuMeanMs": 42.87,
+          "gpuMedianMs": 41.1,
+          "rafFps": 25,
+          "rafMedianMs": 33.4,
+          "rafP95Ms": 66.7
         },
         "vista": {
           "file": "mediterraneanKarst-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "c211e857f382a28afd6ed81ecec895a2692892ee32754f21a2483ff9cbc94058",
-          "gpuMeanMs": 18.44,
-          "gpuMedianMs": 19.1,
-          "rafFps": 59.5,
-          "rafMedianMs": 16.7,
-          "rafP95Ms": 25
+          "sha256": "87e4e85a9e5d4722719f6ae428d9ed98ac7b5e3d5a50abc845571ae5a71b04af",
+          "gpuMeanMs": 77.08,
+          "gpuMedianMs": 74.1,
+          "rafFps": 15.7,
+          "rafMedianMs": 66.6,
+          "rafP95Ms": 100
         }
       }
     },
@@ -203,37 +203,37 @@
       "counts": {
         "rocks": 894,
         "trees": 1050,
-        "flora": 14918
+        "flora": 14938
       },
       "views": {
         "floor": {
           "file": "borealTaiga-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "61b8234a2b11b4f8017357d763b46fe976712449b0c372920adaa34b42d30018",
-          "gpuMeanMs": 10.05,
-          "gpuMedianMs": 9.8,
-          "rafFps": 120.2,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 9.2
+          "sha256": "71353228a1917575c4723f9880457e652dcfc4700a5a55625c87a0579622157e",
+          "gpuMeanMs": 42.81,
+          "gpuMedianMs": 43.5,
+          "rafFps": 27.5,
+          "rafMedianMs": 33.4,
+          "rafP95Ms": 50.1
         },
         "vista": {
           "file": "borealTaiga-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "08b9b5a406486017e94a299ef551e96484f74f12f3e015ef0fb85b562462ae79",
-          "gpuMeanMs": 16.75,
-          "gpuMedianMs": 16.8,
-          "rafFps": 78.3,
-          "rafMedianMs": 16.6,
-          "rafP95Ms": 16.8
+          "sha256": "a9a7e982d16a459c48ef8db77c553a25e1213be98f1353ec7fefa4ac64380512",
+          "gpuMeanMs": 50.57,
+          "gpuMedianMs": 53,
+          "rafFps": 23.4,
+          "rafMedianMs": 49.9,
+          "rafP95Ms": 66.7
         }
       }
     },
     "palmLagoon": {
       "counts": {
         "rocks": 437,
-        "trees": 740,
+        "trees": 702,
         "flora": 6828
       },
       "views": {
@@ -241,23 +241,23 @@
           "file": "palmLagoon-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "b87569ce8752324b3dcf1f10bcaca9f5d015d31e1715ba0b653f2db1f9dd0dec",
-          "gpuMeanMs": 11.73,
-          "gpuMedianMs": 11.6,
-          "rafFps": 116.1,
-          "rafMedianMs": 8.3,
-          "rafP95Ms": 9.3
+          "sha256": "018a7156fb75dde25b17859a8210517b54c2bdecee36918da196a136dad72cd1",
+          "gpuMeanMs": 40.97,
+          "gpuMedianMs": 41.7,
+          "rafFps": 27.3,
+          "rafMedianMs": 33.4,
+          "rafP95Ms": 50.1
         },
         "vista": {
           "file": "palmLagoon-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "69bb211206374779c9abd438f2cb7d755e034ead644d1c51ece296dff11f38cf",
-          "gpuMeanMs": 13.57,
-          "gpuMedianMs": 13.4,
-          "rafFps": 86.6,
-          "rafMedianMs": 8.4,
-          "rafP95Ms": 16.8
+          "sha256": "3051d193b5637927327dc26d371396035d5eb99887aabfb33739fe91801f80ba",
+          "gpuMeanMs": 37.41,
+          "gpuMedianMs": 39,
+          "rafFps": 21.8,
+          "rafMedianMs": 50,
+          "rafP95Ms": 66.7
         }
       }
     }
