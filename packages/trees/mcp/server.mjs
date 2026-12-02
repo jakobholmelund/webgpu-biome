@@ -53,6 +53,8 @@ const decode = createStdioDecoder(
 );
 
 process.stdin.on("data", (chunk) => decode(chunk));
+process.stdin.on("end", () => process.exit(0));
+process.stdin.on("close", () => process.exit(0));
 process.stdin.on("error", (err) => {
   process.stderr.write(`webgpu-trees-studio stdin error: ${err.message}\n`);
 });

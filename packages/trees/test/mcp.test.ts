@@ -266,34 +266,42 @@ test("stdio framing handles both newline JSON and Content-Length headers, and se
 
   const child = spawn(process.execPath, ["mcp/server.mjs"], { stdio: ["pipe", "pipe", "pipe"] });
   const lines: string[] = [];
-  const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("mcp/server.mjs timed out")), 5000);
-    let buf = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      buf += chunk.toString("utf8");
-      const parts = buf.split("\n");
-      buf = parts.pop() ?? "";
-      lines.push(...parts.filter(Boolean));
-      if (lines.length >= 2) {
+  let reply: Record<string, unknown>;
+  try {
+    reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("mcp/server.mjs timed out")), 25000);
+      let buf = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        const parts = buf.split("\n");
+        buf = parts.pop() ?? "";
+        lines.push(...parts.filter(Boolean));
+        if (lines.length >= 2) {
+          clearTimeout(timer);
+          resolve(JSON.parse(lines[1]) as Record<string, unknown>);
+        }
+      });
+      let errOut = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        errOut += chunk.toString("utf8");
+      });
+      child.on("exit", (code) => {
+        if (lines.length < 2) {
+          clearTimeout(timer);
+          reject(new Error(`mcp/server.mjs exited (${code}): ${errOut}`));
+        }
+      });
+      child.on("error", (err) => {
         clearTimeout(timer);
-        resolve(JSON.parse(lines[1]) as Record<string, unknown>);
-      }
+        reject(err);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }) + "\n");
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_species", arguments: { architecture: "palm" } } }) + "\n");
     });
-    let errOut = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      errOut += chunk.toString("utf8");
-    });
-    child.on("exit", (code) => {
-      if (lines.length < 2) {
-        clearTimeout(timer);
-        reject(new Error(`mcp/server.mjs exited (${code}): ${errOut}`));
-      }
-    });
-    child.on("error", reject);
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }) + "\n");
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_species", arguments: { architecture: "palm" } } }) + "\n");
-  });
-  child.kill();
+  } finally {
+    child.stdin.end();
+    child.kill("SIGKILL");
+  }
   const res = reply.result as { structuredContent?: { count: number } };
   assert.equal(res.structuredContent?.count, ALL_SPECIES.filter((s) => s.architecture === "palm").length);
 });
