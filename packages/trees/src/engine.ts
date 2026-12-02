@@ -41,6 +41,8 @@ import { PAINTED_LEAF_SHARE, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { clothed, growTree } from "./grow.ts";
+import { growSeasonalTree } from "./seasonal.ts";
+import { type TreeGrowthModel } from "./seasonal/types.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
@@ -322,6 +324,8 @@ export interface TreesOptions {
   prunings?: readonly (Pruning | null | undefined)[];
   /** Grow trees some other way than this library's (see `growTree`; `stand` left out, a tree alone). */
   grow?: (species: TreeSpecies, size: TreeSize, seed: number, stand?: Stand) => GrownTree;
+  /** Built-in grower for shared variants. Defaults to classic. An explicit grow callback takes precedence. */
+  growthModel?: TreeGrowthModel;
   /** The look (`stylized` unless given). `style` starts as the look's (`LOOK_STYLES`). */
   look?: TreeLook;
   /**
@@ -599,6 +603,7 @@ export function createTrees(options: TreesOptions): Trees {
     workedStands ?? undefined,
   );
   // (A palm kept otherwise than its species is grown as its species with that word.)
+  const growVariant = options.growthModel === "seasonal" ? growSeasonalTree : growTree;
   const grown = plan.variants.map((v) =>
     options.grow
       ? options.grow(
@@ -607,7 +612,7 @@ export function createTrees(options: TreesOptions): Trees {
           v.seed,
           v.standing === "open" ? undefined : v.stand,
         )
-      : growTree(
+      : growVariant(
           v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
           v.size,
           v.seed,

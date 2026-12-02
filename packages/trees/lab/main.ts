@@ -3,7 +3,7 @@
 //
 // URL query flags remain supported for deep-linking & automation (?scene=, ?species=, ?fill=,
 // ?hour=, ?wind=, ?day=, ?eye=, ?at=, ?look=, ?prune=, ?stand=, ?far=, ?occlusion=, ?barkTile=,
-// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?fresh).
+// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?growth=seasonal, ?seed=, ?fresh).
 
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -39,6 +39,7 @@ import {
   TREE_LOOKS,
   TREE_STRIDE,
   type TreeDetail,
+  type TreeGrowthModel,
   type TreeInstance,
   type TreeLook,
   type TreeSpecies,
@@ -245,6 +246,7 @@ async function start() {
 
   const state = {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
+    growthModel: (query.get("growth") === "seasonal" ? "seasonal" : "classic") as TreeGrowthModel,
     fill: query.get("fill") === "1",
     envelope: false,
     bones: query.get("bones") === "1",
@@ -290,6 +292,8 @@ async function start() {
     }
   }
   const rowAsked = Number(query.get("species"));
+  const seedAsked = Number(query.get("seed"));
+  if (query.has("seed") && Number.isSafeInteger(seedAsked)) variants.seed = seedAsked;
   const chosen = { row: Number.isInteger(rowAsked) ? Math.max(0, Math.min(species.length - 1, rowAsked)) : 0 };
 
   // ---- World: sky, atmosphere & ground ----
@@ -429,6 +433,7 @@ async function start() {
     const mergedLooks =
       state.scene === "nursery" ? { ...scanLooks, ...nurseryCohort.scanLooks } : scanLooks;
     const made = createTrees({
+      growthModel: state.growthModel,
       trees: treeInput,
       species: activeSpecies,
       stands,
@@ -856,6 +861,29 @@ async function start() {
     setScene(SCENES[(i + by + SCENES.length) % SCENES.length][1]);
     refreshScene();
   };
+
+  const galleryLink = el<HTMLAnchorElement>("open-gallery");
+  const syncGalleryLink = () => {
+    galleryLink.href = state.growthModel === "seasonal" ? "./gallery.html?growth=seasonal" : "./gallery.html";
+  };
+  syncGalleryLink();
+  const setGrowthModel = async (model: TreeGrowthModel) => {
+    if (state.growthModel === model) return true;
+    state.growthModel = model;
+    refreshGrowthModel();
+    syncGalleryLink();
+    const url = new URL(location.href);
+    if (model === "seasonal") url.searchParams.set("growth", model);
+    else url.searchParams.delete("growth");
+    history.replaceState(null, "", url);
+    return regrow();
+  };
+  const refreshGrowthModel = segment<TreeGrowthModel>(
+    el("growth-model"),
+    [["Classic", "classic"], ["Seasonal", "seasonal"]],
+    () => state.growthModel,
+    (model) => void setGrowthModel(model),
+  );
 
   const setLook = (look: TreeLook) => {
     state.look = look;
@@ -2573,6 +2601,9 @@ async function start() {
   el("copy-view").addEventListener("click", () => {
     const q = new URLSearchParams();
     q.set("scene", state.scene);
+    if (state.growthModel === "seasonal") q.set("growth", "seasonal");
+    if (variants.seed || query.has("seed")) q.set("seed", String(variants.seed ?? 0));
+    if (query.has("fresh")) q.set("fresh", "1");
     if (state.look !== "stylized") q.set("look", state.look);
     if (state.prune !== "species") q.set("prune", state.prune);
     if (state.standMode !== "auto") q.set("stand", state.standMode);
@@ -3128,6 +3159,7 @@ async function start() {
     resetView,
     setBare,
     setLook,
+    setGrowthModel,
     setScene: (name: SceneName) => {
       setScene(name);
       refreshScene();

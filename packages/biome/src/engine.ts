@@ -4,7 +4,7 @@
 import * as THREE from "three/webgpu";
 import { clamp, float, mix, sin, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import { type Grass, type GrassThing, type MapSource, cloneSpecies, createGrass, mixedMap, mowStripes, speciesMap } from "webgpu-grass";
-import { ALL_SPECIES, type Atmosphere, type OcclusionMode, type TreeLook, type Trees, createAtmosphere, createTrees } from "webgpu-trees";
+import { ALL_SPECIES, type Atmosphere, type OcclusionMode, type TreeGrowthModel, type TreeLook, type Trees, createAtmosphere, createTrees } from "webgpu-trees";
 import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "./canopy.ts";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, effectiveSnow, evalDaylightTints, evalPhenology, evalSolarDirection, windVectorFrom } from "./climate.ts";
 import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, resolveBiomeDetail } from "./detail.ts";
@@ -32,6 +32,8 @@ export interface BiomeOptions {
   climate?: Partial<ClimateOptions>;
   /** Tree look (`"real" | "painterly" | "sculpted" | "stylized"`, default `"real"`). */
   look?: TreeLook;
+  /** Woody growth model for initial trees and subsequent sandbox rebuilds. Defaults to classic. */
+  growthModel?: TreeGrowthModel;
   /** Unified LOD, culling & quality preset or per-library overrides across trees, grass, flora, and rocks. */
   detail?: BiomeQualityPreset | BiomeDetailPatch;
   /** Tree Hi-Z occlusion culling mode (`"depth" | "canopy" | "off"`, default `"depth"`). */
@@ -211,6 +213,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       species: sandbox.species,
       leans: currentSolved.treeLeans,
       tints: currentSolved.treeTints,
+      growthModel: options.growthModel,
       look,
       scans: options.scans,
       world: {

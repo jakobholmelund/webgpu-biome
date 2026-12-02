@@ -259,6 +259,7 @@ async function start() {
     nurseryView: (query.get("view") && query.get("view")! in NURSERY_VIEW_STOPS ? query.get("view") : "overview") as NurseryViewId,
     recipe: initialRecipe,
     look: initialLook,
+    growthModel: query.get("growth") === "seasonal" ? "seasonal" as const : "classic" as const,
     view: (query.get("view") && query.get("view")! in VIEW_STOPS ? query.get("view") : "vista") as ViewId,
     hour: initialHour,
     day: initialDay,
@@ -545,6 +546,7 @@ async function start() {
     studioNursery = createTrees({
       trees: arr,
       species: nurseryCohort.species,
+      growthModel: state.growthModel,
       look: state.look,
       world: {
         ground: () => float(0),
@@ -993,6 +995,7 @@ async function start() {
     biome = createBiome({
       recipe: rec,
       look: state.look,
+      growthModel: state.growthModel,
       detail: detailState,
       occlusion: state.occlusion,
       preSolved,

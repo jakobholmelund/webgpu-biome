@@ -8,6 +8,7 @@
 // view), from a view worked out from the tree's size (views.ts).
 //
 //   ?look=painterly | all     the look (stylized, painterly, sculpted, real), or all of them for one species
+//   ?growth=seasonal          grow each tree with the seasonal model (default: classic)
 //   ?one=3                    the species (its row) all the looks are drawn for
 //   ?species=0,3,Oak          only these species (rows or names); else ?region= and ?kind= choose them
 //   ?region=france ?kind=conifer
@@ -39,7 +40,7 @@
 
 import * as THREE from "three/webgpu";
 import { float } from "three/tsl";
-import { ALL_SPECIES, type Architecture, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, REGION_ROWS, type Region, TREE_LOOKS, type TreeInstance, type TreeLook, type TreeSpecies, type TreeStyle, type Trees, cloneSpecies, createAtmosphere, createTrees } from "../src/index";
+import { ALL_SPECIES, type Architecture, DEFAULT_DETAIL, DEFAULT_VARIANT_OPTIONS, LOOK_STYLES, REGION_ROWS, type Region, TREE_LOOKS, type TreeGrowthModel, type TreeInstance, type TreeLook, type TreeSpecies, type TreeStyle, type Trees, cloneSpecies, createAtmosphere, createTrees } from "../src/index";
 import referenceText from "./REFERENCE.md?raw";
 import { type RefMode, type RefSet, isDeciduous, readManifest, setsFor, speciesWithReferences } from "./referenceRow";
 import { type Reference, readReferences } from "./references";
@@ -76,6 +77,7 @@ type LookChoice = TreeLook | "all";
 
 interface Settings {
   look: LookChoice;
+  growthModel: TreeGrowthModel;
   /** The species all the looks are drawn for. */
   one: number;
   /** Only these species (rows), or null: those the region and kind choose. */
@@ -121,6 +123,7 @@ interface Cell {
 /** What the script asks for (all of it may be left out: the page's own settings). */
 interface RenderAsk {
   look?: LookChoice;
+  growthModel?: TreeGrowthModel;
   views?: ViewName[];
   /** Rows or names. */
   species?: (number | string)[];
@@ -216,6 +219,7 @@ function settingsFromQuery(): Settings {
   const day = Number(query.get("day"));
   return {
     look: normalizedLook === "all" ? "all" : (TREE_LOOKS.find((l) => l === normalizedLook) ?? "real"),
+    growthModel: query.get("growth") === "seasonal" ? "seasonal" : "classic",
     one: Math.max(0, rowOf(query.get("one") ?? "0")),
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
@@ -278,6 +282,7 @@ function rowsOf(s: Settings): Row[] {
 function setName(s: Settings, commit: string): string {
   const parts = ["trees", commit, s.look === "all" ? `${slug(species[s.one].name)}-all-looks` : s.look, `h${s.hour}${s.sunLeft ? "left" : ""}`, `w${s.wind}`];
   if (!s.air) parts.push("noair");
+  if (s.growthModel === "seasonal") parts.splice(2, 0, "seasonal");
   if (s.refs) parts.splice(2, 0, s.fitted ? "fitted" : "refs");
   if (s.bare) parts.splice(2, 0, "bare");
   if (s.ages) parts.splice(2, 0, "ages");
@@ -350,7 +355,7 @@ async function start() {
     shadeHour: number;
     shadeSide: number;
   }
-  const standOf = (row: number, look: TreeLook, kind: "one" | "group" | "ages", useAir: boolean, over?: Partial<TreeStyle>, fit?: FitSize): Stand => {
+  const standOf = (row: number, look: TreeLook, kind: "one" | "group" | "ages", s: Settings, fit?: FitSize): Stand => {
     const sp = species[row];
     const step = groupSpacing(sp.crownRadius);
     // (At a course's size, its trunk as its species' for its height, as the game's survey leaves it; a palm's
@@ -362,15 +367,16 @@ async function start() {
       trees: list,
       species,
       look,
+      growthModel: s.growthModel,
       variants,
       scans: { barkSize: 1024, leafCell: 512 },
       impostors: { grid: 12, cell: 64 },
       world: {
-        ...(useAir ? { air: atmosphere.air } : {}),
+        ...(s.air ? { air: atmosphere.air } : {}),
         ground: () => float(0),
       },
     });
-    Object.assign(trees.style, LOOK_STYLES[look], over);
+    Object.assign(trees.style, LOOK_STYLES[look], s.style);
     const standing = trees.plan.placements.map((p) => ({ x: p.x, z: p.z, ...p.size }));
     // (Where the trunk first forks: the lowest limb of a fair size leaving the stem, in the tree as grown, at
     // the size it stands at. A tree of many stems forks at its foot.)
@@ -388,7 +394,7 @@ async function start() {
     const forkY = (Number.isFinite(fork) ? fork : g.size.crownBase) * (p0.size.height / g.size.height);
     const maxExtent = Math.max(0, ...standing.map((p) => Math.abs(p.x) + p.crownRadius));
     const shadeSide = kind === "ages" ? Math.max(140, Math.ceil((maxExtent * 2 + 40) / 10) * 10) : kind === "group" ? 420 : 320;
-    return { trees, groundMat: ground.materialFor(trees, useAir ? atmosphere.air : undefined), standing, forkY, shadeHour: NaN, shadeSide };
+    return { trees, groundMat: ground.materialFor(trees, s.air ? atmosphere.air : undefined), standing, forkY, shadeHour: NaN, shadeSide };
   };
   const dropStand = (s: Stand) => {
     scene.remove(s.trees.object);
@@ -509,7 +515,7 @@ async function start() {
     return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -554,10 +560,10 @@ async function start() {
             if (!c && wanted.includes(view)) {
               const stand =
                 view === "far"
-                  ? (group ??= standOf(row, look, "group", s.air, s.style))
+                  ? (group ??= standOf(row, look, "group", s))
                   : view === AGES_VIEW.name
-                    ? (agesStand ??= standOf(row, look, "ages", s.air, s.style))
-                    : (one ??= standOf(row, look, "one", s.air, s.style, fit));
+                    ? (agesStand ??= standOf(row, look, "ages", s))
+                    : (one ??= standOf(row, look, "one", s, fit));
               c = await drawCell(stand, row, look, view, s, fit);
               cells.set(c.key, c);
               // (A moment for the page between cells: a pane out of view draws no frames, so not a frame.)
@@ -631,7 +637,7 @@ async function start() {
     ctx.font = `600 22px ${serif}`;
     const tags = [s.ages ? "sapling to mature" : "", s.bare ? "winter, bare wood" : "", s.fitted ? "at the courses' sizes, under the specimen and its reference pictures (AI-generated)" : s.refs ? "under its reference pictures (AI-generated)" : ""].filter(Boolean);
     const title = s.look === "all" ? `${species[s.one].name}, every look` : `${LOOK_LABELS[s.look]} look${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`;
-    ctx.fillText(`webgpu-trees ${commit} · ${title}`, SHEET.pad, SHEET.pad);
+    ctx.fillText(`webgpu-trees ${commit}${s.growthModel === "seasonal" ? " · Seasonal growth" : ""} · ${title}`, SHEET.pad, SHEET.pad);
     ctx.fillStyle = soft;
     ctx.font = `13px ${sans}`;
     const hourLabel = HOURS.find(([, v]) => v === s.hour)?.[0];
@@ -728,6 +734,7 @@ async function start() {
 
   const writeQuery = () => {
     const q = new URLSearchParams();
+    if (settings.growthModel === "seasonal") q.set("growth", "seasonal");
     if (settings.look !== "real") q.set("look", settings.look);
     if (settings.look === "all") q.set("one", String(settings.one));
     if (settings.only) q.set("species", settings.only.join(","));
@@ -772,6 +779,11 @@ async function start() {
   };
   segment(el("look"), [...GALLERY_LOOKS.map((l) => [LOOK_LABELS[l], l] as [string, LookChoice]), ["All looks", "all"] as [string, LookChoice]], () => settings.look, (l) => ((settings.look = l), changed()));
   const refreshHour = segment(el("hour"), HOURS, () => settings.hour, (h) => ((settings.hour = h), changed()));
+  const growthBox = el<HTMLSelectElement>("growth-model");
+  growthBox.addEventListener("change", () => {
+    settings.growthModel = growthBox.value === "seasonal" ? "seasonal" : "classic";
+    changed();
+  });
   // (The reference row: its views and its light, the sun on the left at 8:00; off, the gallery's own.)
   const refsButton = el("refs");
   const bareButton = el("bare");
@@ -852,6 +864,8 @@ async function start() {
   }
   seasonBox.addEventListener("change", () => ((settings.day = seasonBox.value === "" ? null : Number(seasonBox.value)), changed()));
   const refreshBar = () => {
+    growthBox.value = settings.growthModel;
+    el<HTMLAnchorElement>("mark").href = settings.growthModel === "seasonal" ? "./index.html?growth=seasonal" : "./index.html";
     oneBox.hidden = settings.look !== "all";
     regionBox.hidden = kindBox.hidden = settings.look === "all";
     oneBox.value = String(settings.one);
@@ -1176,6 +1190,7 @@ async function start() {
   const askToSettings = (ask: RenderAsk = {}): Settings => {
     const s: Settings = { ...settings, views: [...settings.views] };
     if (ask.look) s.look = ask.look;
+    if (ask.growthModel) s.growthModel = ask.growthModel;
     if (ask.bare !== undefined) s.bare = ask.bare;
     if (ask.ages !== undefined) {
       s.ages = ask.ages;
@@ -1250,10 +1265,11 @@ async function start() {
     },
     /** Every cell asked for, each written by the dev server into its GALLERY_OUT folder as <prefix>-<species>-<look>-<view>.png: their names. */
     async saveCells(ask?: RenderAsk, prefix = "cell") {
-      const list = await renderSet(askToSettings(ask), () => undefined);
+      const s = askToSettings(ask);
+      const list = await renderSet(s, () => undefined);
       const out: string[] = [];
       for (const c of list) {
-        const name = `${prefix}-${species[c.row].name.replace(/\W+/g, "_")}-${c.look}-${c.view}.png`;
+        const name = `${prefix}${s.growthModel === "seasonal" ? "-seasonal" : ""}-${species[c.row].name.replace(/\W+/g, "_")}-${c.look}-${c.view}.png`;
         const r = await fetch(`/__gallery/save?name=${encodeURIComponent(name)}`, { method: "POST", body: c.blob });
         if (!r.ok) throw new Error(await r.text());
         out.push(name);
