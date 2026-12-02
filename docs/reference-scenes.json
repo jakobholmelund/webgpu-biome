@@ -10,50 +10,50 @@
         "day": 172
       },
       "counts": {
-        "trees": 233,
+        "trees": 226,
         "rocks": 71,
         "groundFlora": 13500,
-        "epiphytes": 47,
-        "flora": 13547,
+        "epiphytes": 44,
+        "flora": 13544,
         "turfCells": 57600,
         "gridPosts": 14641
       },
-      "meanShelter": 0.395923,
+      "meanShelter": 0.397819,
       "turfHistogram": {
-        "0": 3607,
-        "1": 12346,
-        "2": 5356,
-        "3": 16442,
-        "4": 772,
-        "5": 6154,
-        "6": 2794,
-        "255": 10129
+        "0": 3604,
+        "1": 12858,
+        "2": 5379,
+        "3": 16061,
+        "4": 759,
+        "5": 6394,
+        "6": 2458,
+        "255": 10087
       },
       "digests": {
         "grid.concavity": "Float32Array[14641] f8468d652b64f997",
         "grid.exposure": "Float32Array[14641] 1b18b52ffb2ae641",
         "grid.fertility": "Float32Array[14641] 25f03e12eee73d60",
-        "grid.heights": "Float32Array[14641] 6e4ca9849225ca9e",
+        "grid.heights": "Float32Array[14641] 29a2b260c7bac7d2",
         "grid.moisture": "Float32Array[14641] d3fab6e6680d836a",
-        "grid.normals": "Float32Array[43923] cd95981dabd364a4",
-        "grid.slopeDeg": "Float32Array[14641] 94b7077aedd5bb81",
+        "grid.normals": "Float32Array[43923] 7b8dedfbab21a88d",
+        "grid.slopeDeg": "Float32Array[14641] 927655e49f961159",
         "grid.soilPh": "Float32Array[14641] 1350f2866675c9b1",
-        "solved.canopy.coniferShare": "Float32Array[3721] fad08444ca4079b8",
-        "solved.canopy.litter": "Float32Array[3721] 40dfaccd44d19f20",
-        "solved.canopy.mycorrhiza": "Float32Array[3721] cfc302469c6436dd",
-        "solved.canopy.shelter": "Float32Array[3721] 7f5805aca2c8289a",
-        "solved.canopy.sky": "Float32Array[3721] 2204f7ce3c2c0a75",
-        "solved.flora": "Float32Array[108376] 53f43e5324d935a2",
-        "solved.grassMap.ids": "Uint8Array[57600] bae567e510bb0b27",
+        "solved.canopy.coniferShare": "Float32Array[3721] 93750891618ff3f4",
+        "solved.canopy.litter": "Float32Array[3721] 8729f1d7219e3d18",
+        "solved.canopy.mycorrhiza": "Float32Array[3721] 9a6237baf0c04eb8",
+        "solved.canopy.shelter": "Float32Array[3721] 5ad9b7bda7cb6c9e",
+        "solved.canopy.sky": "Float32Array[3721] 3a4c6cd36c2ab48c",
+        "solved.flora": "Float32Array[108352] 1534f6f493209858",
+        "solved.grassMap.ids": "Uint8Array[57600] 797511f8eb4b9634",
         "solved.groundFloraSuppressesTurf": "Uint8Array[13500] 0656eb2acf215a2c",
         "solved.rockCover.grid": "Uint8Array[14400] 0ef671d97f6f5676",
         "solved.rocks": "Float32Array[568] b8299f75edd5d8d1",
-        "solved.soil.fertility": "Float32Array[14641] 4dc85316a4d72921",
-        "solved.soil.soilPh": "Float32Array[14641] a6aaba6ed3ab464f",
-        "solved.treeCollars": "Uint8Array[233] ef2031039da8df6e",
-        "solved.treeLeans": "Float32Array[466] 70a5bda8abf302ef",
-        "solved.treeTints": "Float32Array[699] 6dd67d152355e460",
-        "solved.trees": "Float32Array[2330] 15374ad3599a9d8b"
+        "solved.soil.fertility": "Float32Array[14641] cb8751d6c7611178",
+        "solved.soil.soilPh": "Float32Array[14641] 624c6902687244d0",
+        "solved.treeCollars": "Uint8Array[226] 58c0fd5a64666dfe",
+        "solved.treeLeans": "Float32Array[452] 7a728126af42e849",
+        "solved.treeTints": "Float32Array[678] a87a319b80baa1d4",
+        "solved.trees": "Float32Array[2260] 6913f90561cbcdf0"
       },
       "snapshotRoundTrip": {
         "importOk": true,
@@ -61,7 +61,7 @@
         "turfCells": 57600
       },
       "timingMs": {
-        "solve": 336
+        "solve": 381
       }
     },
     "palmLagoon": {
@@ -121,7 +121,7 @@
         "turfCells": 57600
       },
       "timingMs": {
-        "solve": 168
+        "solve": 199
       }
     }
   }

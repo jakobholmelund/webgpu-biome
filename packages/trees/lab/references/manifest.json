@@ -1607,26 +1607,26 @@
       "species": "Sycamore maple",
       "view": "tee",
       "file": "sycamore-maple-tee.avif",
-      "source": "sycamore-maple-tee.jpg",
+      "source": "sycamore-maple-tee.png",
       "width": 1024,
-      "height": 572
+      "height": 576
     },
     {
       "set": "sycamore-maple",
       "species": "Sycamore maple",
       "view": "60m",
       "file": "sycamore-maple-60m.avif",
-      "source": "sycamore-maple-60m.jpg",
+      "source": "sycamore-maple-60m.png",
       "width": 1024,
-      "height": 572
+      "height": 576
     },
     {
       "set": "sycamore-maple",
       "species": "Sycamore maple",
       "view": "under",
       "file": "sycamore-maple-under.avif",
-      "source": "sycamore-maple-under.jpg",
-      "width": 572,
+      "source": "sycamore-maple-under.png",
+      "width": 576,
       "height": 1024
     },
     {
@@ -1634,8 +1634,8 @@
       "species": "Sycamore maple",
       "view": "foot",
       "file": "sycamore-maple-foot.avif",
-      "source": "sycamore-maple-foot.jpg",
-      "width": 572,
+      "source": "sycamore-maple-foot.png",
+      "width": 576,
       "height": 1024
     },
     {
@@ -1643,7 +1643,7 @@
       "species": "Sycamore maple",
       "view": "tee",
       "file": "sycamore-maple-bare-tee.avif",
-      "source": "sycamore-maple-bare-tee.jpg",
+      "source": "sycamore-maple-bare-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -1652,7 +1652,7 @@
       "species": "Sycamore maple",
       "view": "60m",
       "file": "sycamore-maple-bare-60m.avif",
-      "source": "sycamore-maple-bare-60m.jpg",
+      "source": "sycamore-maple-bare-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -1661,7 +1661,7 @@
       "species": "Sycamore maple",
       "view": "under",
       "file": "sycamore-maple-bare-under.avif",
-      "source": "sycamore-maple-bare-under.jpg",
+      "source": "sycamore-maple-bare-under.png",
       "width": 576,
       "height": 1024
     },
@@ -1670,7 +1670,7 @@
       "species": "Sycamore maple",
       "view": "ages",
       "file": "sycamore-maple-ages-ages.avif",
-      "source": "sycamore-maple-ages.jpg",
+      "source": "sycamore-maple-ages.png",
       "width": 1024,
       "height": 576
     },
@@ -1679,7 +1679,7 @@
       "species": "Sycamore maple",
       "view": "ages",
       "file": "sycamore-maple-ages-bare-ages.avif",
-      "source": "sycamore-maple-ages-bare.jpg",
+      "source": "sycamore-maple-ages-bare.png",
       "width": 1024,
       "height": 576
     },
@@ -3695,7 +3695,7 @@
       "species": "Rowan",
       "view": "tee",
       "file": "rowan-tee.avif",
-      "source": "rowan-tee.jpg",
+      "source": "rowan-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3704,7 +3704,7 @@
       "species": "Rowan",
       "view": "60m",
       "file": "rowan-60m.avif",
-      "source": "rowan-60m.jpg",
+      "source": "rowan-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3713,7 +3713,7 @@
       "species": "Rowan",
       "view": "under",
       "file": "rowan-under.avif",
-      "source": "rowan-under.jpg",
+      "source": "rowan-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3722,7 +3722,7 @@
       "species": "Rowan",
       "view": "foot",
       "file": "rowan-foot.avif",
-      "source": "rowan-foot.jpg",
+      "source": "rowan-foot.png",
       "width": 576,
       "height": 1024
     },
@@ -3731,7 +3731,7 @@
       "species": "Rowan",
       "view": "tee",
       "file": "rowan-bare-tee.avif",
-      "source": "rowan-bare-tee.jpg",
+      "source": "rowan-bare-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3740,7 +3740,7 @@
       "species": "Rowan",
       "view": "60m",
       "file": "rowan-bare-60m.avif",
-      "source": "rowan-bare-60m.jpg",
+      "source": "rowan-bare-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3749,7 +3749,7 @@
       "species": "Rowan",
       "view": "under",
       "file": "rowan-bare-under.avif",
-      "source": "rowan-bare-under.jpg",
+      "source": "rowan-bare-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3758,7 +3758,7 @@
       "species": "Rowan",
       "view": "ages",
       "file": "rowan-ages-ages.avif",
-      "source": "rowan-ages.jpg",
+      "source": "rowan-ages.png",
       "width": 1024,
       "height": 576
     },
@@ -3767,7 +3767,7 @@
       "species": "Rowan",
       "view": "ages",
       "file": "rowan-ages-bare-ages.avif",
-      "source": "rowan-ages-bare.jpg",
+      "source": "rowan-ages-bare.png",
       "width": 1024,
       "height": 576
     },
@@ -3776,7 +3776,7 @@
       "species": "Sweet chestnut",
       "view": "tee",
       "file": "sweet-chestnut-tee.avif",
-      "source": "sweet-chestnut-tee.jpg",
+      "source": "sweet-chestnut-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3785,7 +3785,7 @@
       "species": "Sweet chestnut",
       "view": "60m",
       "file": "sweet-chestnut-60m.avif",
-      "source": "sweet-chestnut-60m.jpg",
+      "source": "sweet-chestnut-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3794,7 +3794,7 @@
       "species": "Sweet chestnut",
       "view": "under",
       "file": "sweet-chestnut-under.avif",
-      "source": "sweet-chestnut-under.jpg",
+      "source": "sweet-chestnut-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3803,7 +3803,7 @@
       "species": "Sweet chestnut",
       "view": "foot",
       "file": "sweet-chestnut-foot.avif",
-      "source": "sweet-chestnut-foot.jpg",
+      "source": "sweet-chestnut-foot.png",
       "width": 576,
       "height": 1024
     },
@@ -3812,7 +3812,7 @@
       "species": "Sweet chestnut",
       "view": "tee",
       "file": "sweet-chestnut-bare-tee.avif",
-      "source": "sweet-chestnut-bare-tee.jpg",
+      "source": "sweet-chestnut-bare-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3821,7 +3821,7 @@
       "species": "Sweet chestnut",
       "view": "60m",
       "file": "sweet-chestnut-bare-60m.avif",
-      "source": "sweet-chestnut-bare-60m.jpg",
+      "source": "sweet-chestnut-bare-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3830,7 +3830,7 @@
       "species": "Sweet chestnut",
       "view": "under",
       "file": "sweet-chestnut-bare-under.avif",
-      "source": "sweet-chestnut-bare-under.jpg",
+      "source": "sweet-chestnut-bare-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3839,7 +3839,7 @@
       "species": "Sweet chestnut",
       "view": "ages",
       "file": "sweet-chestnut-ages-ages.avif",
-      "source": "sweet-chestnut-ages.jpg",
+      "source": "sweet-chestnut-ages.png",
       "width": 1024,
       "height": 576
     },
@@ -3848,7 +3848,7 @@
       "species": "Sweet chestnut",
       "view": "ages",
       "file": "sweet-chestnut-ages-bare-ages.avif",
-      "source": "sweet-chestnut-ages-bare.jpg",
+      "source": "sweet-chestnut-ages-bare.png",
       "width": 1024,
       "height": 576
     },
@@ -3857,7 +3857,7 @@
       "species": "Black poplar",
       "view": "tee",
       "file": "black-poplar-tee.avif",
-      "source": "black-poplar-tee.jpg",
+      "source": "black-poplar-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3866,7 +3866,7 @@
       "species": "Black poplar",
       "view": "60m",
       "file": "black-poplar-60m.avif",
-      "source": "black-poplar-60m.jpg",
+      "source": "black-poplar-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3875,7 +3875,7 @@
       "species": "Black poplar",
       "view": "under",
       "file": "black-poplar-under.avif",
-      "source": "black-poplar-under.jpg",
+      "source": "black-poplar-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3884,7 +3884,7 @@
       "species": "Black poplar",
       "view": "foot",
       "file": "black-poplar-foot.avif",
-      "source": "black-poplar-foot.jpg",
+      "source": "black-poplar-foot.png",
       "width": 576,
       "height": 1024
     },
@@ -3893,7 +3893,7 @@
       "species": "Black poplar",
       "view": "tee",
       "file": "black-poplar-bare-tee.avif",
-      "source": "black-poplar-bare-tee.jpg",
+      "source": "black-poplar-bare-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3902,7 +3902,7 @@
       "species": "Black poplar",
       "view": "60m",
       "file": "black-poplar-bare-60m.avif",
-      "source": "black-poplar-bare-60m.jpg",
+      "source": "black-poplar-bare-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3911,7 +3911,7 @@
       "species": "Black poplar",
       "view": "under",
       "file": "black-poplar-bare-under.avif",
-      "source": "black-poplar-bare-under.jpg",
+      "source": "black-poplar-bare-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3920,7 +3920,7 @@
       "species": "Black poplar",
       "view": "ages",
       "file": "black-poplar-ages-ages.avif",
-      "source": "black-poplar-ages.jpg",
+      "source": "black-poplar-ages.png",
       "width": 1024,
       "height": 576
     },
@@ -3929,7 +3929,7 @@
       "species": "Black poplar",
       "view": "ages",
       "file": "black-poplar-ages-bare-ages.avif",
-      "source": "black-poplar-ages-bare.jpg",
+      "source": "black-poplar-ages-bare.png",
       "width": 1024,
       "height": 576
     },
@@ -3938,7 +3938,7 @@
       "species": "Crack willow",
       "view": "tee",
       "file": "crack-willow-tee.avif",
-      "source": "crack-willow-tee.jpg",
+      "source": "crack-willow-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3947,7 +3947,7 @@
       "species": "Crack willow",
       "view": "60m",
       "file": "crack-willow-60m.avif",
-      "source": "crack-willow-60m.jpg",
+      "source": "crack-willow-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3956,7 +3956,7 @@
       "species": "Crack willow",
       "view": "under",
       "file": "crack-willow-under.avif",
-      "source": "crack-willow-under.jpg",
+      "source": "crack-willow-under.png",
       "width": 576,
       "height": 1024
     },
@@ -3965,7 +3965,7 @@
       "species": "Crack willow",
       "view": "foot",
       "file": "crack-willow-foot.avif",
-      "source": "crack-willow-foot.jpg",
+      "source": "crack-willow-foot.png",
       "width": 576,
       "height": 1024
     },
@@ -3974,7 +3974,7 @@
       "species": "Crack willow",
       "view": "tee",
       "file": "crack-willow-bare-tee.avif",
-      "source": "crack-willow-bare-tee.jpg",
+      "source": "crack-willow-bare-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -3983,7 +3983,7 @@
       "species": "Crack willow",
       "view": "60m",
       "file": "crack-willow-bare-60m.avif",
-      "source": "crack-willow-bare-60m.jpg",
+      "source": "crack-willow-bare-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -3992,7 +3992,7 @@
       "species": "Crack willow",
       "view": "under",
       "file": "crack-willow-bare-under.avif",
-      "source": "crack-willow-bare-under.jpg",
+      "source": "crack-willow-bare-under.png",
       "width": 576,
       "height": 1024
     },
@@ -4001,7 +4001,7 @@
       "species": "Crack willow",
       "view": "ages",
       "file": "crack-willow-ages-ages.avif",
-      "source": "crack-willow-ages.jpg",
+      "source": "crack-willow-ages.png",
       "width": 1024,
       "height": 576
     },
@@ -4010,7 +4010,7 @@
       "species": "Crack willow",
       "view": "ages",
       "file": "crack-willow-ages-bare-ages.avif",
-      "source": "crack-willow-ages-bare.jpg",
+      "source": "crack-willow-ages-bare.png",
       "width": 1024,
       "height": 576
     },
@@ -4019,7 +4019,7 @@
       "species": "Holm oak",
       "view": "tee",
       "file": "holm-oak-tee.avif",
-      "source": "holm-oak-tee.jpg",
+      "source": "holm-oak-tee.png",
       "width": 1024,
       "height": 576
     },
@@ -4028,7 +4028,7 @@
       "species": "Holm oak",
       "view": "60m",
       "file": "holm-oak-60m.avif",
-      "source": "holm-oak-60m.jpg",
+      "source": "holm-oak-60m.png",
       "width": 1024,
       "height": 576
     },
@@ -4037,7 +4037,7 @@
       "species": "Holm oak",
       "view": "under",
       "file": "holm-oak-under.avif",
-      "source": "holm-oak-under.jpg",
+      "source": "holm-oak-under.png",
       "width": 576,
       "height": 1024
     },
@@ -4046,7 +4046,7 @@
       "species": "Holm oak",
       "view": "foot",
       "file": "holm-oak-foot.avif",
-      "source": "holm-oak-foot.jpg",
+      "source": "holm-oak-foot.png",
       "width": 576,
       "height": 1024
     },
@@ -4055,7 +4055,7 @@
       "species": "Holm oak",
       "view": "ages",
       "file": "holm-oak-ages-ages.avif",
-      "source": "holm-oak-ages.jpg",
+      "source": "holm-oak-ages.png",
       "width": 1024,
       "height": 576
     },

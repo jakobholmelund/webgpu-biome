@@ -204,7 +204,8 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-grass@0.1.3` | `52d840c` | `webgpu-grass@0.1.3` | `19bfb25162df5727d2ff664e49ed873f808c1ac6` |
 | `webgpu-grass@0.1.4` | `10a0a08` | `webgpu-grass@0.1.4` | `05ddab5176458a0980bb462171403d00d3659248` |
 | `webgpu-trees@0.2.1` | `10a0a08` | `webgpu-trees@0.2.1` | `7bb2b256778251c2c76fc499b94953bc2d1d8d8a` |
-| `webgpu-grass@0.1.6` | (this commit) | `webgpu-grass@0.1.6` | `d6c71222dd0bf935cb31ebf8eba672d55815767b` |
+| `webgpu-grass@0.1.6` | `3b968f8` | `webgpu-grass@0.1.6` | `d6c71222dd0bf935cb31ebf8eba672d55815767b` |
+| `webgpu-trees@0.2.2` | `5e2827d` | `webgpu-trees@0.2.2` | `c237c2820e12eb71ec7cac1c534394da6b3526ec` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
