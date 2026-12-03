@@ -13,6 +13,7 @@ import {
   FAR_MODES,
   OCCLUSION_MODES,
   type TreeDetail,
+  WIND_MODES,
   checkDetail,
 } from "webgpu-trees";
 import { DEFAULT_FLORA_DETAIL, type FloraDetail, resolveFloraDetail } from "webgpu-flora";
@@ -130,6 +131,8 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         farMode: "splat",
         occlusion: "canopy",
         stochasticBark: false,
+        windMode: "sway",
+        footDetailDist: 0,
       },
       grass: {
         amount: 0.55,
@@ -209,6 +212,8 @@ function resolveTreeDetail(base: TreeDetail, patch?: Partial<TreeDetail>): TreeD
     farMode: patch?.farMode && FAR_MODES.includes(patch.farMode) ? patch.farMode : base.farMode,
     occlusion: patch?.occlusion && OCCLUSION_MODES.includes(patch.occlusion) ? patch.occlusion : base.occlusion,
     stochasticBark: patch?.stochasticBark !== undefined ? Boolean(patch.stochasticBark) : base.stochasticBark,
+    windMode: patch?.windMode && WIND_MODES.includes(patch.windMode) ? patch.windMode : base.windMode,
+    footDetailDist: clampNum(patch?.footDetailDist, base.footDetailDist, 0, 500),
   };
   merged.farPx = Math.min(merged.farPx, Math.max(8, merged.nearPx - 4));
   merged.impostorPx = Math.min(merged.impostorPx, Math.max(4, Math.floor(merged.farPx * 0.8)));

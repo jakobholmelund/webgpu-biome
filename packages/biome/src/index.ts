@@ -107,7 +107,7 @@ export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type 
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, OcclusionMode, TreeDetail, TreeLook, TreeRoot, TreeSpecies, Trees } from "webgpu-trees";
+export type { Atmosphere, AtmosphereOptions, OcclusionMode, TreeDetail, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees } from "webgpu-trees";
 export type { Grass, GrassDistance, GrassMix, GrassTransitions, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, TurfSuppressionGrid } from "webgpu-flora";
