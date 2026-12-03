@@ -3,7 +3,7 @@
 // second-order spring-dampers packed into the tail of `treeFrameAttr` (zero extra vertex storage buffers).
 
 import type * as THREE from "three/webgpu";
-import { Fn, If, atan, clamp, cos, cross, float, length, mat3, max, select, sin, smoothstep, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, atan, clamp, cos, cross, float, length, log2, mat3, max, min, pow, select, sin, smoothstep, vec2, vec3, vec4 } from "three/tsl";
 import { type TreeSpecies } from "./species.ts";
 import { type GrownTree } from "./tree.ts";
 
@@ -34,6 +34,40 @@ export const TREE_BONE_VEC4_STRIDE = 3;
 
 export const GUST_WAVELENGTH_M = (Math.PI * 2) / 0.24;
 export const GUST_ADVECT_RATE = 0.32;
+export const TREE_WIND_Z0 = 0.05;
+export const LN_10_Z0 = Math.log(10 / TREE_WIND_Z0);
+export const LOG2_10_Z0 = Math.log2(10 / TREE_WIND_Z0);
+
+const clampCpu = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
+
+/** Logarithmic boundary-layer wind speed ratio `U(z) / U(10 m)` for open aerodynamic roughness `z0 = 0.05 m`. */
+export function evalWindHeightProfileCpu(zM: number): number {
+  return clampCpu(Math.log(Math.max(zM, 0.25) / TREE_WIND_Z0) / LN_10_Z0, 0.35, 1.18);
+}
+
+/**
+ * Aerodynamic dynamic pressure `q(U)` normalized near 1.0 at `10 m/s`:
+ * quadratic at low/moderate speeds, easing toward `~U^1.35` via Vogel crown reconfiguration above `~11 m/s`,
+ * with a gentle C1 rational storm attenuation only above `25 m/s`.
+ */
+export function evalAeroPressureCpu(uLocal: number): number {
+  const u = Math.max(0, uLocal);
+  const over25 = Math.max(u - 25, 0);
+  const uEff = Math.min(u, 25) + (over25 * 12) / (12 + over25);
+  const u10 = uEff * 0.1;
+  return (u10 * u10 * 1.233) / Math.pow(1 + (uEff / 11) * (uEff / 11), 0.325);
+}
+
+/** Gust-dominated turbulent forcing (Cardona & Dabiri, Flow 2022): small steady mean lean, swing carried by gusts. */
+export function evalGustDriveCpu(gustEnv: number): number {
+  const uInst = Math.max(0.14, 0.54 + 0.62 * gustEnv);
+  return uInst * uInst;
+}
+
+/** Advected gust phase rate (rad/s) keeping peak gust energy near natural trunk frequencies up to 24 m/s. */
+export function evalGustPhaseRateCpu(windSpeed: number): number {
+  return 0.42 + 0.085 * Math.min(Math.max(windSpeed, 0), 24);
+}
 
 export interface VariantWindRig {
   omegaTrunk: number;
@@ -50,28 +84,32 @@ export interface VariantWindRig {
   palm: number;
   stiffness: number;
   meanLimbLen: number;
+  crownZ: number;
+  isConifer: number;
 }
 
 /**
  * Derive pipe-model Simulation Group frequencies and drag ratios from `GrownTree.skeleton` and `TreeSpecies`.
- * Taller/slender trunks & palms swing slowly with larger whip; thick-boled or stiff trees oscillate faster and stiffer.
+ * Calibrated to Flesch & Wilson (1999), Moore & Maguire (2004), and Hallam, James & Spencer (2013).
  */
 export function computeVariantWindRig(tree: GrownTree, species: TreeSpecies): VariantWindRig {
   const sk = tree.skeleton;
   const h = Math.max(tree.size.height, 0.5);
-  const r0 = Math.max(sk.radius[0] || tree.size.trunkRadius || h * 0.025, 0.015);
+  const dbhR = Math.max(tree.size.trunkRadius || (sk.radius[0] || h * 0.028) * 0.72, 0.015);
   const palm = tree.palm || species.architecture === "palm" ? 1 : 0;
-  const youngFlex = 0.68 + 0.32 * Math.min(1, Math.max(0, (h - 3.5) / 7.5));
-  const stiffTrunk = species.stiffness * (palm ? 1 : youngFlex);
+  const isConifer = species.architecture === "conifer" ? 1 : 0;
 
-  // Euler-Bernoulli slender beam scaling (`r0 / h^1.4`) blended with species stiffness.
-  const slender = Math.min(1.6, Math.max(0.35, (r0 / Math.pow(h, 1.35)) * 28));
+  // Euler-Bernoulli slenderness using DBH stem radius (`h / (dbhR * 30)`).
+  const geomSlender = clampCpu(h / (dbhR * 30), 0.55, 2.0);
   const omegaTrunk = palm
-    ? 2.4 + species.stiffness * 1.1
-    : Math.min(8.8, Math.max(2.6, (3.2 + species.stiffness * 3.4) * (0.72 + 0.28 * slender)));
-  const zetaTrunk = palm ? 0.16 : 0.22;
-  const dragTrunk = 0.055 * (1 - stiffTrunk * 0.82) * (1 + palm * 0.85);
-  const maxTrunkRad = palm ? 0.26 : 0.18;
+    ? clampCpu(3.5 / Math.pow(geomSlender, 0.62), 2.1, 4.3)
+    : isConifer
+      ? clampCpu(3.35 / Math.pow(geomSlender, 0.55), 2.1, 4.6)
+      : clampCpu((3.1 + species.stiffness * 1.9) / Math.pow(geomSlender, 0.48), 2.5, 6.2);
+  const zetaTrunk = palm ? 0.14 : isConifer ? 0.12 : 0.17 + species.stiffness * 0.06;
+  const flexTrunk = (palm ? 0.9 : 1.0) * Math.pow(geomSlender, 0.52) * (1 - species.stiffness * (palm ? 0.42 : 0.52));
+  const dragTrunk = 0.03 * flexTrunk;
+  const maxTrunkRad = palm ? 0.12 : 0.085;
 
   // Measure average order-1 scaffold limb span from skeleton.
   let limbSum = 0;
@@ -85,9 +123,10 @@ export function computeVariantWindRig(tree: GrownTree, species: TreeSpecies): Va
   }
   const meanLimbLen = limbCount > 0 ? limbSum / limbCount : Math.max(tree.size.crownRadius * 0.6, 0.4);
   const omegaLimb = Math.min(14.5, omegaTrunk * 1.85);
-  const zetaLimb = 0.17;
-  const dragLimb = 0.068 * (1 - stiffTrunk * 0.52);
-  const maxLimbRad = 0.34;
+  const zetaLimb = isConifer ? 0.14 : 0.18;
+  const dragLimb = (palm ? 0.115 : 0.052) * (0.62 + (1 - species.stiffness) * 0.68);
+  const maxLimbRad = palm ? 0.38 : 0.18;
+  const crownZ = tree.size.crownBase + (h - tree.size.crownBase) * 0.58;
 
   return {
     omegaTrunk,
@@ -104,6 +143,8 @@ export function computeVariantWindRig(tree: GrownTree, species: TreeSpecies): Va
     palm,
     stiffness: species.stiffness,
     meanLimbLen,
+    crownZ,
+    isConifer,
   };
 }
 
@@ -219,19 +260,30 @@ export function stepTreeBoneCpu(
   dt: number,
   phaseSeed = 0,
 ): TreeBoneSpringState {
-  const pressure = Math.min(1.4, (0.008 + windSpeed * 0.032 + (windSpeed * windSpeed) / 115) * 4.5);
-  const gustDrive = 0.55 + gustVal * 0.48;
-  const rawTX = (windDirX * pressure * gustDrive * rig.dragTrunk * 5.0 * shelter) + localFX * rig.dragTrunk * 1.4;
-  const rawTZ = (windDirZ * pressure * gustDrive * rig.dragTrunk * 5.0 * shelter) + localFZ * rig.dragTrunk * 1.4;
+  const wLen = Math.hypot(windDirX, windDirZ) || 1;
+  const wx = windDirX / wLen;
+  const wz = windDirZ / wLen;
+  const perpX = -wz;
+  const perpZ = wx;
+  const uLocal = Math.max(0, windSpeed) * evalWindHeightProfileCpu(rig.crownZ ?? 10);
+  const pressure = evalAeroPressureCpu(uLocal);
+  const gustDrive = evalGustDriveCpu(gustVal);
+  const swayC = Math.sin(phaseSeed + gustVal * 1.7) * 0.18 * gustDrive;
+  const fScaleT = 0.022 + rig.dragTrunk * 0.8;
+  const rawTX = (wx * gustDrive + perpX * swayC) * pressure * rig.dragTrunk * shelter + localFX * fScaleT;
+  const rawTZ = (wz * gustDrive + perpZ * swayC) * pressure * rig.dragTrunk * shelter + localFZ * fScaleT;
   const tLen = Math.hypot(rawTX, rawTZ);
-  const tScale = tLen > rig.maxTrunkRad && tLen > 1e-6 ? rig.maxTrunkRad / tLen : 1;
+  const tScale = tLen > 1e-6 ? 1 / (1 + tLen / Math.max(rig.maxTrunkRad, 0.005)) : 1;
   const tx = rawTX * tScale;
   const tz = rawTZ * tScale;
 
-  const rawLX = (windDirX * pressure * (0.45 + gustVal * 0.65) * rig.dragLimb * 4.2 * shelter) + localFX * rig.dragLimb * 1.8;
-  const rawLZ = (windDirZ * pressure * (0.45 + gustVal * 0.65) * rig.dragLimb * 4.2 * shelter) + localFZ * rig.dragLimb * 1.8;
+  const limbBase = Math.max(0.12, 0.5 + 0.66 * gustVal);
+  const limbDrive = limbBase * limbBase;
+  const fScaleL = 0.035 + rig.dragLimb * 0.9;
+  const rawLX = wx * pressure * limbDrive * rig.dragLimb * shelter + localFX * fScaleL;
+  const rawLZ = wz * pressure * limbDrive * rig.dragLimb * shelter + localFZ * fScaleL;
   const lLen = Math.hypot(rawLX, rawLZ);
-  const lScale = lLen > rig.maxLimbRad && lLen > 1e-6 ? rig.maxLimbRad / lLen : 1;
+  const lScale = lLen > 1e-6 ? 1 / (1 + lLen / Math.max(rig.maxLimbRad, 0.005)) : 1;
   const lx = rawLX * lScale;
   const lz = rawLZ * lScale;
 
@@ -287,7 +339,8 @@ export function stepTreeBoneCpu(
   const speedEff = Math.min(Math.hypot(tvx, tvz) * 2.5 + windSpeed, 20);
   const freqHz = rig.flutterBaseHz + rig.flutterSlopeHz * speedEff;
   const nextPhase = (state.flutterPhase + Math.PI * 2 * freqHz * cDt) % (Math.PI * 200);
-  const fAmp = rig.flutterAmp * Math.min(1.4, Math.max(0.08, speedEff / 5));
+  const windGate = clampCpu((speedEff - 0.15) / 5.05, 0, 1);
+  const fAmp = rig.flutterAmp * windGate * (1 + Math.max(0, speedEff - 5.2) * 0.045);
   return {
     trunkBX: tbx,
     trunkBZ: tbz,
@@ -401,7 +454,255 @@ export function composeRotVecCpu(
   return [qx * scale, qy * scale, qz * scale];
 }
 
+export const PROMOTED_BLEND_TAU = 0.3;
+export const PROMOTED_ENTER_DIST = 42.0;
+export const PROMOTED_EXIT_DIST = 43.5;
+
+export interface PromotedSlotBounds {
+  cx: Float32Array;
+  cy: Float32Array;
+  cz: Float32Array;
+  radius: Float32Array;
+  heightScale: Float32Array;
+}
+
+export interface PromotedSlotUpdateInput {
+  camX: number;
+  camY: number;
+  camZ: number;
+  planes?: Float32Array;
+  forceData?: Float32Array;
+  forceCount?: number;
+  dt: number;
+  instant?: boolean;
+}
+
+export interface PromotedSlotAllocator {
+  readonly maxSlots: number;
+  readonly treeCount: number;
+  readonly slotOwner: Int32Array;
+  readonly slotBlend: Float32Array;
+  readonly slotSmoothBlend: Float32Array;
+  readonly slotHeightScale: Float32Array;
+  readonly slotWanted: Uint8Array;
+  readonly treeSlot: Int16Array;
+  update(bounds: PromotedSlotBounds, input: PromotedSlotUpdateInput): void;
+}
+
+/**
+ * Collision-free, hysteresis-stabilized allocator for promoted near-tree bone simulation slots.
+ * Owners retain their exact slot while wanted, drop with a 1.5 m distance hysteresis + 0.30 s fade-out,
+ * and free slots go deterministically to the nearest wanted trees (sorted by frustum priority and distance).
+ */
+export function createPromotedSlotAllocator(maxSlots: number, treeCount: number): PromotedSlotAllocator {
+  const N = Math.max(0, treeCount);
+  const M = Math.max(1, maxSlots);
+  const slotOwner = new Int32Array(M).fill(-1);
+  const slotBlend = new Float32Array(M);
+  const slotSmoothBlend = new Float32Array(M);
+  const slotHeightScale = new Float32Array(M).fill(1);
+  const slotWanted = new Uint8Array(M);
+  const treeSlot = new Int16Array(Math.max(1, N)).fill(-1);
+
+  const wasWanted = new Uint8Array(Math.max(1, N));
+  const inTop = new Uint8Array(Math.max(1, N));
+  const candIds = new Int32Array(Math.max(1, N));
+  const candOrder = new Int32Array(Math.max(1, N));
+  const candScore = new Float32Array(Math.max(1, N));
+  const topIds = new Int32Array(M);
+
+  const sortCands = (lo: number, hi: number): void => {
+    if (lo >= hi) return;
+    if (hi - lo < 16) {
+      for (let i = lo + 1; i <= hi; i++) {
+        const key = candOrder[i];
+        const ks = candScore[key];
+        const kid = candIds[key];
+        let j = i - 1;
+        while (j >= lo) {
+          const cur = candOrder[j];
+          if (candScore[cur] < ks || (candScore[cur] === ks && candIds[cur] <= kid)) break;
+          candOrder[j + 1] = cur;
+          j--;
+        }
+        candOrder[j + 1] = key;
+      }
+      return;
+    }
+    const mid = (lo + hi) >> 1;
+    const pivot = candOrder[mid];
+    const ps = candScore[pivot];
+    const pid = candIds[pivot];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (candScore[candOrder[i]] < ps || (candScore[candOrder[i]] === ps && candIds[candOrder[i]] < pid)) i++;
+      while (candScore[candOrder[j]] > ps || (candScore[candOrder[j]] === ps && candIds[candOrder[j]] > pid)) j--;
+      if (i <= j) {
+        const t = candOrder[i];
+        candOrder[i] = candOrder[j];
+        candOrder[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (lo < j) sortCands(lo, j);
+    if (i < hi) sortCands(i, hi);
+  };
+
+  return {
+    maxSlots: M,
+    treeCount: N,
+    slotOwner,
+    slotBlend,
+    slotSmoothBlend,
+    slotHeightScale,
+    slotWanted,
+    treeSlot,
+    update(bounds, input) {
+      if (N === 0) return;
+      const { camX, camY, camZ, planes, forceData, forceCount = 0, dt, instant = false } = input;
+      const { cx, cy, cz, radius, heightScale } = bounds;
+      const stepDelta = Math.max(dt, 0) / PROMOTED_BLEND_TAU;
+
+      inTop.fill(0);
+      let topCount = 0;
+
+      if (N <= M) {
+        for (let i = 0; i < N; i++) {
+          inTop[i] = 1;
+          topIds[topCount++] = i;
+        }
+      } else {
+        const fLim = Math.min(forceCount, MAX_WIND_FORCES);
+        let candCount = 0;
+        for (let i = 0; i < N; i++) {
+          const tx = cx[i];
+          const ty = cy[i];
+          const tz = cz[i];
+          const dx = tx - camX;
+          const dy = ty - camY;
+          const dz = tz - camZ;
+          const dist = Math.hypot(dx, dy, dz);
+
+          let forceW = 0;
+          if (forceData && fLim > 0) {
+            for (let f = 0; f < fLim; f++) {
+              const fb = f * 8;
+              const rad = forceData[fb + 3];
+              const str = forceData[fb + 6];
+              if (rad <= 1e-4 || Math.abs(str) < 1e-6) continue;
+              const fd = Math.hypot(tx - forceData[fb], tz - forceData[fb + 2]);
+              if (fd < rad) {
+                const t = 1 - fd / rad;
+                const fw = t * t * (3 - 2 * t);
+                if (fw > forceW) forceW = fw;
+              }
+            }
+          }
+
+          const distCap = wasWanted[i] ? PROMOTED_EXIT_DIST : PROMOTED_ENTER_DIST;
+          if (dist >= distCap && forceW <= 0.001) continue;
+
+          let seen = 1;
+          if (planes && planes.length >= 24) {
+            const radNeg = -radius[i];
+            for (let p = 0; p < 6; p++) {
+              const pb = p * 4;
+              if (planes[pb] * tx + planes[pb + 1] * ty + planes[pb + 2] * tz + planes[pb + 3] < radNeg) {
+                seen = 0;
+                break;
+              }
+            }
+          }
+
+          candIds[candCount] = i;
+          candOrder[candCount] = candCount;
+          candScore[candCount] = (seen ? dist : dist + 120) - forceW * 60 - (wasWanted[i] ? 1.0 : 0);
+          candCount++;
+        }
+
+        if (candCount > 1) sortCands(0, candCount - 1);
+        topCount = Math.min(candCount, M);
+        for (let k = 0; k < topCount; k++) {
+          const id = candIds[candOrder[k]];
+          inTop[id] = 1;
+          topIds[k] = id;
+        }
+      }
+
+      wasWanted.fill(0);
+      for (let k = 0; k < topCount; k++) wasWanted[topIds[k]] = 1;
+
+      // Update existing slots: retain wanted owners and ramp up; demote unwanted owners smoothly over 0.30 s.
+      for (let s = 0; s < M; s++) {
+        const owner = slotOwner[s];
+        if (owner < 0) {
+          slotWanted[s] = 0;
+          slotBlend[s] = 0;
+          slotSmoothBlend[s] = 0;
+          slotHeightScale[s] = 1;
+          continue;
+        }
+        if (inTop[owner]) {
+          slotWanted[s] = 1;
+          slotBlend[s] = instant ? 1 : Math.min(1, slotBlend[s] + stepDelta);
+          slotHeightScale[s] = heightScale[owner];
+        } else {
+          slotWanted[s] = 0;
+          slotBlend[s] = instant ? 0 : Math.max(0, slotBlend[s] - stepDelta);
+          if (slotBlend[s] <= 1e-4) {
+            treeSlot[owner] = -1;
+            slotOwner[s] = -1;
+            slotBlend[s] = 0;
+            slotSmoothBlend[s] = 0;
+            slotHeightScale[s] = 1;
+            continue;
+          }
+        }
+        const b = slotBlend[s];
+        slotSmoothBlend[s] = b * b * (3 - 2 * b);
+      }
+
+      // Assign free slots nearest-first to unowned wanted trees.
+      let freeScan = 0;
+      for (let k = 0; k < topCount; k++) {
+        const id = topIds[k];
+        if (treeSlot[id] >= 0) continue;
+        while (freeScan < M && slotOwner[freeScan] >= 0) freeScan++;
+        if (freeScan >= M) break;
+        const s = freeScan++;
+        slotOwner[s] = id;
+        treeSlot[id] = s;
+        slotWanted[s] = 1;
+        const initB = instant ? 1 : Math.min(1, Math.max(stepDelta, 1 / 36));
+        slotBlend[s] = initB;
+        slotSmoothBlend[s] = initB * initB * (3 - 2 * initB);
+        slotHeightScale[s] = heightScale[id];
+      }
+    },
+  };
+}
+
 // --- TSL GPU Helpers ---
+
+export const evalWindHeightProfileGpu = Fn(([zM]: [Float]) =>
+  clamp(log2(max(zM, float(0.25)).mul(20.0)).div(LOG2_10_Z0), float(0.35), float(1.18)),
+);
+
+export const evalAeroPressureGpu = Fn(([uLocal]: [Float]) => {
+  const u = max(uLocal, float(0));
+  const over25 = max(u.sub(25.0), float(0));
+  const uEff = min(u, float(25.0)).add(over25.mul(12.0).div(over25.add(12.0)));
+  const u10 = uEff.mul(0.1);
+  const u11 = uEff.div(11.0);
+  return u10.mul(u10).mul(1.233).div(pow(float(1).add(u11.mul(u11)), float(0.325)));
+});
+
+export const evalGustDriveGpu = Fn(([gustEnv]: [Float]) => {
+  const uInst = max(float(0.14), float(0.54).add(gustEnv.mul(0.62)));
+  return uInst.mul(uInst);
+});
 
 export const evalGustEnvelopeGpu = Fn(([phaseRad, seed01]: [Float, Float]) => {
   const p = phaseRad.sub(seed01.mul(0.45));

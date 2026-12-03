@@ -7,12 +7,19 @@ import { RAILE_BH } from "../src/roots.ts";
 import { ALL_SPECIES, type TreeSpecies } from "../src/species.ts";
 import { type GrownTree } from "../src/tree.ts";
 import {
+  buildTreeBoneRig,
   computeVariantWindRig,
+  createPromotedSlotAllocator,
+  createSkeletonWindState,
+  evalGustPhaseRateCpu,
+  evalWindHeightProfileCpu,
   evalGustEnvelopeCpu,
   evalLocalForcesCpu,
   evalWorldGustPhaseCpu,
+  packVariantBoneRig,
   rotateTreeArmDispCpu,
   stepTreeBoneCpu,
+  stepTreeSkeletonCpu,
   type TreeBoneSpringState,
 } from "../src/index.ts";
 
@@ -44,7 +51,7 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** Exact TS mirror of `windAt` + `tuftSway` in `src/engine.ts` for quantitative motion checks. */
+/** Exact TS mirror of `evalAmbientWindFn` + `tuftSway` in `src/engine.ts` for quantitative motion checks. */
 function evalWindDisp(
   opts: {
     sp: TreeSpecies;
@@ -65,7 +72,7 @@ function evalWindDisp(
 ): [number, number, number] {
   const { sp, tree, h, stiff, palm = false, speed, time, own = 0.37, dabRadius = 0.6, stump = false } = opts;
   const rig = computeVariantWindRig(tree, sp);
-  const gPhase = evalWorldGustPhaseCpu(0, 0, 1, 0, time * Math.max(speed, 0.5) * 0.32);
+  const gPhase = evalWorldGustPhaseCpu(0, 0, 1, 0, time * evalGustPhaseRateCpu(speed));
   const gust = evalGustEnvelopeCpu(gPhase, own);
   const initState: TreeBoneSpringState = stateRef?.state ?? {
     trunkBX: 0,
@@ -78,32 +85,40 @@ function evalWindDisp(
     limbVZ: 0,
     flutterVal: 0,
     flutterPhase: 0,
-    gustNow: 0.55,
+    gustNow: 0.29,
   };
   const next = stepTreeBoneCpu(initState, rig, gust, 1, 0, speed, 0, 0, 1, time === 0 ? 0 : 1 / 4, own * 6.283);
   if (stateRef) stateRef.state = next;
 
-  const up = stump
-    ? Math.min(1, Math.max(0, (p[1] - RAILE_BH) / Math.max(h - RAILE_BH, 0.1)))
-    : Math.min(1, Math.max(0, p[1] / Math.max(h, 0.1)));
   const hingeY = stump ? Math.min(RAILE_BH, h) : 0;
   const aboveStump = stump ? (p[1] >= RAILE_BH ? 1 : 0) : 1;
-  const trunkW = up * (0.55 + up * 0.6) * aboveStump;
-  const tDisp = rotateTreeArmDispCpu(p[0], Math.max(p[1] - hingeY, 0), p[2], next.trunkBX * trunkW, next.trunkBZ * trunkW);
+  const hFrac = Math.min(1, Math.max(0, p[1] / Math.max(h, 0.5)));
+  const cantileverW = hFrac * (0.42 + hFrac * 0.58) * aboveStump;
+  const tDisp = rotateTreeArmDispCpu(
+    p[0],
+    Math.max(p[1] - hingeY, 0),
+    p[2],
+    next.trunkBX * cantileverW,
+    next.trunkBZ * cantileverW,
+  );
 
-  const armX = p[0] - limb[0];
-  const armY = p[1] - limb[1];
-  const armZ = p[2] - limb[2];
-  const armLen = Math.hypot(armX, armY, armZ);
-  const armW = Math.min(1.35, Math.max(0.15, armLen / Math.max(h * 0.5, 0.8))) * onLimb * aboveStump;
-  const phase = Math.sin(limb[0] * 31.7 + limb[1] * 13.3 + limb[2] * 27.1) * 3.1416 + own * 17;
-  const osc = 0.76 + Math.sin(next.flutterPhase * 0.55 + phase) * 0.32;
-  const lDisp = rotateTreeArmDispCpu(armX, armY, armZ, next.limbBX * armW * osc, next.limbBZ * armW * osc);
+  const attachY = tree.size.crownBase + (h - tree.size.crownBase) * 0.52;
+  const rFrac = Math.min(1, Math.hypot(p[0], p[2]) / Math.max(tree.size.crownRadius, 0.5));
+  const crownW = smoothstep(tree.size.crownBase * 0.75, h, p[1]) * rFrac * aboveStump;
+  const lDisp = rotateTreeArmDispCpu(
+    p[0],
+    (p[1] - attachY) * 0.45,
+    p[2],
+    next.limbBX * crownW,
+    next.limbBZ * crownW,
+  );
+  void limb;
 
+  const leafWind = smoothstep(0.15, 5.2, speed) * (1 + Math.max(speed - 5.2, 0) * 0.05);
   const tuftAmp =
-    dabRadius *
-    0.035 *
-    Math.min(1.4, Math.max(0.08, speed / 5)) *
+    Math.min(dabRadius, 0.4) *
+    0.042 *
+    leafWind *
     (1 - stiff * 0.45) *
     Math.max(onLimb, smoothstep(0.15, 0.45, p[1] / Math.max(h, 1)));
 
@@ -388,4 +403,171 @@ test("pipe-model wind rig scales physically with skeleton slenderness and preser
   assert.ok(peakTrunk > 0.02, `expected radial impulse to bend trunk, got ${peakTrunk}`);
   for (let i = 0; i < 180; i++) st = stepTreeBoneCpu(st, oakRig, 0, 1, 0, 0, 0, 0, 1, 1 / 60);
   assert.ok(Math.abs(st.trunkBX) < 0.005, `expected trunk spring to settle back toward 0, got ${st.trunkBX}`);
+});
+
+test("calibrated aerodynamic wind curve grows smoothly from 2 to 20 m/s without saturation across sway and skeleton modes", () => {
+  const speeds = [2, 4, 6, 9, 12, 16, 20] as const;
+  const checkSpecies = ["Oak", "Silver birch", "Spruce", "Canary date palm", "Mexican fan palm", "Weeping willow"] as const;
+
+  for (const name of checkSpecies) {
+    const sp = named(name);
+    const tree = specimen(sp, 42);
+    const rig = computeVariantWindRig(tree, sp);
+    const bRig = buildTreeBoneRig(tree);
+    const packed = packVariantBoneRig(bRig, tree, sp.architecture === "palm", sp.architecture);
+    let topTrunkIdx = 0;
+    let topBoneIdx = 0;
+    for (let b = 0; b < bRig.count; b++) {
+      if (bRig.order[b] === 0 && bRig.tailY[b] > bRig.tailY[topTrunkIdx]) topTrunkIdx = b;
+      if (bRig.tailY[b] > bRig.tailY[topBoneIdx]) topBoneIdx = b;
+    }
+
+    let prevSwayTop = 0;
+    let prevSkelTop = 0;
+    let oak10Sway = 0;
+    let oak16Sway = 0;
+    let oak10Skel = 0;
+    let oak16Skel = 0;
+
+    for (const U of speeds) {
+      let st: TreeBoneSpringState = {
+        trunkBX: 0,
+        trunkBZ: 0,
+        trunkVX: 0,
+        trunkVZ: 0,
+        limbBX: 0,
+        limbBZ: 0,
+        limbVX: 0,
+        limbVZ: 0,
+        flutterVal: 0,
+        flutterPhase: 0,
+        gustNow: 0.29,
+      };
+      const skSt = createSkeletonWindState(bRig.count);
+      const dt = 1 / 60;
+      const steps = 1800; // 30 s per wind speed
+      let windPhase = 0;
+      let maxSwayTop = 0;
+      let maxSkelTop = 0;
+      let maxTrunkDegSway = 0;
+      let maxTrunkDegSkel = 0;
+      for (let i = 0; i < steps; i++) {
+        windPhase += dt * evalGustPhaseRateCpu(U);
+        const gPhase = evalWorldGustPhaseCpu(0, 0, 1, 0, windPhase);
+        const gust = evalGustEnvelopeCpu(gPhase, 0.37);
+        st = stepTreeBoneCpu(st, rig, gust, 1, 0, U, 0, 0, 1, dt, 0.37 * 6.283);
+        stepTreeSkeletonCpu(skSt, packed, {
+          windDirX: 1,
+          windDirZ: 0,
+          windSpeed: U,
+          gustTheta: gPhase,
+          retention: 1,
+          stiffness: sp.stiffness,
+          architecture: sp.architecture,
+          dt,
+        });
+        if (i >= 180) {
+          const trunkDeg = (Math.hypot(st.trunkBX, st.trunkBZ) * 180) / Math.PI;
+          const [tdx, , tdz] = rotateTreeArmDispCpu(0, sp.height, 0, st.trunkBX, st.trunkBZ);
+          const [, ,] = rotateTreeArmDispCpu(sp.crownRadius * 0.6, (sp.height - sp.crownBase) * 0.48 * 0.45, 0, st.limbBX * 0.6, 0);
+          const swayTop = Math.hypot(tdx, tdz) * 0.72 + sp.crownRadius * 0.28 * Math.abs(st.limbBX);
+          const skTrunkDeg = (Math.hypot(skSt.cumOmegaX[topTrunkIdx], skSt.cumOmegaZ[topTrunkIdx]) * 180) / Math.PI;
+          const skelTop = Math.hypot(skSt.tailDispX[topBoneIdx], skSt.tailDispZ[topBoneIdx]);
+          if (trunkDeg > maxTrunkDegSway) maxTrunkDegSway = trunkDeg;
+          if (swayTop > maxSwayTop) maxSwayTop = swayTop;
+          if (skTrunkDeg > maxTrunkDegSkel) maxTrunkDegSkel = skTrunkDeg;
+          if (skelTop > maxSkelTop) maxSkelTop = skelTop;
+        }
+      }
+
+      assert.ok(maxSwayTop > prevSwayTop * 1.08, `${name} sway top disp did not grow cleanly at U=${U}: ${prevSwayTop.toFixed(3)} -> ${maxSwayTop.toFixed(3)}`);
+      assert.ok(maxSkelTop > prevSkelTop * 1.08, `${name} skel top disp did not grow cleanly at U=${U}: ${prevSkelTop.toFixed(3)} -> ${maxSkelTop.toFixed(3)}`);
+      prevSwayTop = maxSwayTop;
+      prevSkelTop = maxSkelTop;
+
+      if (name === "Oak" && U <= 16) {
+        assert.ok(maxTrunkDegSway < 1.8, `Oak sway trunk lean at U=${U} too high: ${maxTrunkDegSway.toFixed(2)}°`);
+        assert.ok(maxTrunkDegSkel < 1.8, `Oak skel trunk lean at U=${U} too high: ${maxTrunkDegSkel.toFixed(2)}°`);
+        if (U === 12) {
+          oak10Sway = maxSwayTop;
+          oak10Skel = maxSkelTop;
+        }
+        if (U === 16) {
+          oak16Sway = maxSwayTop;
+          oak16Skel = maxSkelTop;
+        }
+      }
+    }
+
+    if (name === "Oak") {
+      assert.ok(oak10Sway >= 0.08 && oak10Sway <= 0.45, `Oak 12 m/s sway top disp=${oak10Sway.toFixed(3)} m out of range`);
+      assert.ok(oak10Skel >= 0.1 && oak10Skel <= 0.55, `Oak 12 m/s skel top disp=${oak10Skel.toFixed(3)} m out of range`);
+      assert.ok(oak16Sway >= 0.2 && oak16Sway <= 0.75, `Oak 16 m/s sway top disp=${oak16Sway.toFixed(3)} m out of range`);
+      assert.ok(oak16Skel >= 0.25 && oak16Skel <= 0.85, `Oak 16 m/s skel top disp=${oak16Skel.toFixed(3)} m out of range`);
+    }
+  }
+
+  // Height profile at U_10 = 10 m/s: a 4 m sapling receives noticeably less wind than an 18 m crown.
+  assert.ok(evalWindHeightProfileCpu(4 * 0.65) < 0.8 * evalWindHeightProfileCpu(18 * 0.65));
+  assert.ok(Math.abs(evalWindHeightProfileCpu(10) - 1.0) < 1e-6);
+});
+
+test("promoted slot allocator is deterministic, collision-free above 64 trees, and blends smoothly over 0.30 s", () => {
+  const SLOTS = 64;
+  const N = 100;
+  const cx = new Float32Array(N);
+  const cy = new Float32Array(N);
+  const cz = new Float32Array(N);
+  const radius = new Float32Array(N).fill(4);
+  const heightScale = new Float32Array(N).fill(1);
+  // Place all 100 trees within 42 m (rings at 10..39 m, including IDs spaced by 15 and 30).
+  for (let i = 0; i < N; i++) {
+    const r = 10 + (i * 29) / (N - 1);
+    const a = i * 2.39996;
+    cx[i] = Math.cos(a) * r;
+    cy[i] = 6;
+    cz[i] = Math.sin(a) * r;
+  }
+  const alloc = createPromotedSlotAllocator(SLOTS, N);
+  const bounds = { cx, cy, cz, radius, heightScale };
+
+  // First frame initializes the 64 nearest trees immediately with zero collisions.
+  alloc.update(bounds, { camX: 0, camY: 2, camZ: 0, dt: 0, instant: true });
+  const initialOwners = Array.from(alloc.slotOwner);
+  const uniqueInitial = new Set(initialOwners.filter((id) => id >= 0));
+  assert.equal(uniqueInitial.size, SLOTS);
+  for (let i = 0; i < SLOTS; i++) {
+    assert.ok(alloc.treeSlot[i] >= 0, `nearest tree ${i} should hold a slot`);
+    assert.equal(alloc.slotBlend[alloc.treeSlot[i]], 1);
+  }
+  for (let i = SLOTS; i < N; i++) {
+    assert.equal(alloc.treeSlot[i], -1, `farther tree ${i} (>64th) must stay ambient`);
+  }
+
+  // With a still camera across 120 frames, every single slot owner remains identical on every frame.
+  for (let f = 0; f < 120; f++) {
+    alloc.update(bounds, { camX: 0, camY: 2, camZ: 0, dt: 1 / 60, instant: false });
+    for (let s = 0; s < SLOTS; s++) {
+      assert.equal(alloc.slotOwner[s], initialOwners[s], `slot ${s} changed owner on still frame ${f}`);
+      assert.equal(alloc.slotBlend[s], 1);
+    }
+  }
+
+  // Move tree 99 right next to the camera to force promotion and verify ~0.30 s smooth ramp.
+  cx[99] = 1.0;
+  cz[99] = 1.0;
+  let promotedFrame = -1;
+  let maxBlendStep = 0;
+  let prevBlend99 = 0;
+  for (let f = 0; f < 45; f++) {
+    alloc.update(bounds, { camX: 0, camY: 2, camZ: 0, dt: 1 / 60, instant: false });
+    const s99 = alloc.treeSlot[99];
+    const b99 = s99 >= 0 ? alloc.slotBlend[s99] : 0;
+    if (s99 >= 0 && promotedFrame < 0) promotedFrame = f;
+    maxBlendStep = Math.max(maxBlendStep, Math.abs(b99 - prevBlend99));
+    prevBlend99 = b99;
+  }
+  assert.ok(promotedFrame >= 0, "newly approached tree 99 claimed a freed slot once demoted tree faded out");
+  assert.ok(prevBlend99 > 0.9, `newly promoted tree 99 finished ramping up (got ${prevBlend99.toFixed(2)})`);
+  assert.ok(maxBlendStep <= (1 / 60 / 0.3) * 1.8, `promotion blend jumped too fast in one frame: ${maxBlendStep}`);
 });

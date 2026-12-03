@@ -8,8 +8,17 @@
 
 import { type Fit, fitToWorld } from "./light.ts";
 import { RAILE_BH } from "./roots.ts";
+import { type Architecture } from "./species.ts";
 import { type GrownTree, type Skeleton } from "./tree.ts";
-import { boneSwingBasisCpu, composeRotVecCpu, evalGustEnvelopeCpu, rotateVec3DispCpu } from "./wind.ts";
+import {
+  boneSwingBasisCpu,
+  composeRotVecCpu,
+  evalAeroPressureCpu,
+  evalGustDriveCpu,
+  evalGustEnvelopeCpu,
+  evalWindHeightProfileCpu,
+  rotateVec3DispCpu,
+} from "./wind.ts";
 
 /** Default per-variant bone cap: `256 * 32 B = 8,192 B`, well below WebGPU's 16 KB workgroup limit. */
 export const DEFAULT_MAX_TREE_BONES = 256;
@@ -693,7 +702,7 @@ export function buildTreeBoneRig(tree: GrownTree, options?: BoneRigOptions): Tre
  * Calibrates stiffness-normalized compliance via a unit-pressure reference pass (`q = 1, retention = 1`)
  * so winter defoliation or uneven leaf loading naturally modulates every branch and trunk torque.
  */
-export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: boolean): Float32Array {
+export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: boolean, architecture?: Architecture): Float32Array {
   const n = rig.count;
   const out = new Float32Array(n * BONE_RIG_VEC4_STRIDE * 4);
   if (n === 0) return out;
@@ -725,40 +734,55 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
     }
   }
 
-  // Count serial unbranched segment counts and total chain lengths along each contiguous `effOrder` run.
-  const chainSegs = new Uint16Array(n).fill(1);
-  const chainTotalLen = new Float64Array(n);
-  const chainHead = new Int32Array(n);
+  // True serial path segment counts and path lengths along contiguous `effOrder` chains (ignoring lateral child forks)
+  // plus contiguous primary-stem (`rig.order === 0`) segment counts.
+  const upSegs = new Uint16Array(n);
+  const upLen = new Float64Array(n);
+  const downSegs = new Uint16Array(n);
+  const downLen = new Float64Array(n);
+  const stemUp = new Uint16Array(n);
+  const stemDown = new Uint16Array(n);
   for (let b = 0; b < n; b++) {
     const p = rig.parent[b];
-    const sameRun = p >= 0 && effOrder[b] === effOrder[p] && kids[p].length === 1;
-    chainHead[b] = sameRun ? chainHead[p] : b;
+    if (p >= 0 && effOrder[p] === effOrder[b]) {
+      upSegs[b] = upSegs[p] + 1;
+      upLen[b] = upLen[p] + rig.length[b];
+    } else {
+      upSegs[b] = 1;
+      upLen[b] = rig.length[b];
+    }
+    if (rig.order[b] === 0) {
+      stemUp[b] = p >= 0 && rig.order[p] === 0 ? stemUp[p] + 1 : 1;
+    }
   }
-  const runCounts = new Int32Array(n);
-  const runLens = new Float64Array(n);
-  for (let b = 0; b < n; b++) {
-    const hd = chainHead[b];
-    runCounts[hd]++;
-    runLens[hd] += rig.length[b];
+  for (let b = n - 1; b >= 0; b--) {
+    const p = rig.parent[b];
+    if (p >= 0 && effOrder[p] === effOrder[b]) {
+      if (downSegs[b] + 1 > downSegs[p]) downSegs[p] = downSegs[b] + 1;
+      if (downLen[b] + rig.length[b] > downLen[p]) downLen[p] = downLen[b] + rig.length[b];
+    }
+    if (rig.order[b] === 0 && p >= 0 && rig.order[p] === 0) {
+      if (stemDown[b] + 1 > stemDown[p]) stemDown[p] = stemDown[b] + 1;
+    }
   }
+  const chainSegs = new Uint16Array(n);
+  const chainTotalLen = new Float64Array(n);
+  const stemSegs = new Uint16Array(n);
   for (let b = 0; b < n; b++) {
-    const hd = chainHead[b];
-    chainSegs[b] = Math.max(1, runCounts[hd]);
-    chainTotalLen[b] = Math.max(rig.length[b], runLens[hd]);
+    chainSegs[b] = Math.max(1, upSegs[b] + downSegs[b]);
+    chainTotalLen[b] = Math.max(rig.length[b], upLen[b] + downLen[b]);
+    stemSegs[b] = Math.max(1, stemUp[b] + stemDown[b]);
   }
 
   const woodArea = new Float64Array(n);
   const childF = new Float64Array(n);
   const childM = new Float64Array(n);
   const refM = new Float64Array(n);
-  let nTrunk = 0;
 
   for (let b = 0; b < n; b++) {
-    if (effOrder[b] === 0) nTrunk++;
     const rMean = Math.max(0.008, 0.5 * (rig.radiusHead[b] + rig.radiusTail[b]));
-    woodArea[b] = 0.2 * rMean * rig.length[b];
+    woodArea[b] = 0.08 * rMean * rig.length[b];
   }
-  nTrunk = Math.max(1, nTrunk);
 
   // Unit-pressure reference pass (`retention = 1, q = 1`) bottom-up.
   for (let b = n - 1; b >= 0; b--) {
@@ -774,10 +798,16 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
   }
 
   const h = Math.max(tree.size.height, 0.6);
-  const r0 = Math.max(tree.skeleton.radius[0] || tree.size.trunkRadius || h * 0.028, 0.015);
-  const slender = clamp(h / (r0 * 32), 0.55, 1.85);
-  const rigFlex = isPalm ? 1.25 : slender;
-  const omegaBase = isPalm ? 2.6 : clamp(3.4 / Math.pow(slender, 0.35), 2.5, 6.2);
+  const dbhR = Math.max(tree.size.trunkRadius || (tree.skeleton.radius[0] || h * 0.028) * 0.72, 0.015);
+  const geomSlender = clamp(h / (dbhR * 30), 0.55, 2.0);
+  const isConifer = !isPalm && architecture === "conifer";
+  const r0 = Math.max(tree.skeleton.radius[0] || dbhR, 0.015);
+  const rigFlex = (isPalm ? 0.9 : 1.0) * Math.pow(geomSlender, 0.52);
+  const omegaBase = isPalm
+    ? clamp(3.5 / Math.pow(geomSlender, 0.62), 2.1, 4.3)
+    : isConifer
+      ? clamp(3.35 / Math.pow(geomSlender, 0.55), 2.1, 4.6)
+      : clamp(3.5 / Math.pow(geomSlender, 0.48), 2.3, 5.2);
 
   const sk = tree.skeleton;
   const maxOffSpan = new Float32Array(n);
@@ -813,24 +843,25 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
     let targetSeg: number;
     let omega: number;
     let maxRad: number;
-    if (ord === 0) {
-      targetSeg = ((isPalm ? 0.19 : 0.115) * rigFlex) / Math.pow(nTrunk, 0.8);
+    if (rig.order[b] === 0) {
+      const nStem = Math.max(1, stemSegs[b]);
+      targetSeg = ((isPalm ? 0.036 : 0.035) * rigFlex) / Math.pow(nStem, 0.92);
       omega = omegaBase * 1.0;
-      maxRad = (isPalm ? 0.24 : 0.11) / Math.pow(nTrunk, 0.72);
+      maxRad = (isPalm ? 0.14 : 0.095) / Math.pow(nStem, 0.85);
     } else if (ord === 1) {
-      targetSeg = ((isPalm ? 1.35 : 0.105) * rigFlex * thinBoost) / Math.pow(segN, 0.8);
-      omega = omegaBase * (isPalm ? 1.65 : 1.68);
-      maxRad = ((isPalm ? 0.92 : 0.21) * clamp(thinBoost, 0.7, 1.4)) / Math.pow(segN, 0.68);
+      targetSeg = ((isPalm ? 0.16 : 0.075) * thinBoost) / Math.pow(segN, 0.85);
+      omega = omegaBase * (isPalm ? 1.65 : 1.75);
+      maxRad = ((isPalm ? 0.34 : 0.15) * clamp(thinBoost, 0.75, 1.35)) / Math.pow(segN, 0.72);
     } else if (ord === 2) {
-      targetSeg = ((0.14 * rigFlex * thinBoost * (1 + 0.45 * weepBone)) / Math.pow(segN, 0.78)) * spanAtten;
+      targetSeg = ((0.042 * thinBoost * (1 + 1.4 * weepBone)) / Math.pow(segN, 0.85)) * spanAtten;
       omega = omegaBase * 2.45 * (1 - weepBone) + pendOmega * weepBone;
-      maxRad = ((0.24 * (1 + 0.35 * weepBone)) / Math.pow(segN, 0.65)) * spanAtten;
+      maxRad = ((0.11 * (1 + 0.75 * weepBone)) / Math.pow(segN, 0.72)) * spanAtten;
     } else {
-      targetSeg = ((0.19 * rigFlex * thinBoost * (1 + 0.7 * weepBone)) / Math.pow(segN, 0.75)) * spanAtten;
+      targetSeg = ((0.058 * thinBoost * (1 + 2.1 * weepBone)) / Math.pow(segN, 0.82)) * spanAtten;
       omega = omegaBase * 3.35 * (1 - weepBone) + pendOmega * weepBone;
-      maxRad = ((0.28 * (1 + 0.42 * weepBone)) / Math.pow(segN, 0.62)) * spanAtten;
+      maxRad = ((0.15 * (1 + 0.9 * weepBone)) / Math.pow(segN, 0.68)) * spanAtten;
     }
-    maxRad = clamp(maxRad, 0.015, 0.95);
+    maxRad = clamp(maxRad, 0.008, 0.95);
 
     const compliance = targetSeg / Math.max(refM[b], 0.025);
     const hash01 = fract(
@@ -1139,6 +1170,8 @@ export interface SkeletonWindStepInput {
   localFX?: number;
   localFZ?: number;
   hasStump?: boolean;
+  heightScale?: number;
+  architecture?: Architecture;
   dt: number;
 }
 
@@ -1191,6 +1224,8 @@ export function stepTreeSkeletonCpu(
     localFX = 0,
     localFZ = 0,
     hasStump = false,
+    heightScale = 1,
+    architecture,
     dt,
   } = input;
 
@@ -1200,13 +1235,13 @@ export function stepTreeSkeletonCpu(
   const perpX = -wz;
   const perpZ = wx;
   const ws = Math.max(0, windSpeed);
-  const qDyn = (0.022 * ws + 0.016 * ws * ws) / (1.0 + 0.055 * Math.pow(ws, 1.35));
   const dampMul = Math.min(1.0, ws * 0.08);
   const ret = clamp(retention, 0, 1);
   const sh = clamp(shelter, 0, 1);
   const stiff = clamp(stiffness, 0, 1);
-  const flexMul = 1 - 0.62 * stiff;
-  const freqMul = 1 + 0.55 * stiff;
+  const flexMul = 1 - 0.52 * stiff;
+  const freqMul = 1 + 0.28 * stiff;
+  const hScale = Math.max(heightScale, 0.25);
 
   const childFX = new Float64Array(n);
   const childFY = new Float64Array(n);
@@ -1249,15 +1284,19 @@ export function stepTreeSkeletonCpu(
     const mx = 0.5 * (hx + tx);
     const my = 0.5 * (hy + ty);
     const mz = 0.5 * (hz + tz);
+    const uBone = ws * evalWindHeightProfileCpu(Math.max(0.25, my * hScale));
+    const qDyn = evalAeroPressureCpu(uBone);
     const phaseB = gustTheta + (mx * wx + mz * wz) * 0.35 - my * weepK * 0.55;
     const gustB = evalGustEnvelopeCpu(phaseB, boneHash * 0.5);
-    const turbB = (ordClass >= 2 ? 0.22 : 0.08) * Math.sin(phaseB * 2.7 + boneHash * 6.283185);
-    const driveB = Math.max(0.06, 0.58 + 0.46 * gustB + turbB) * sh;
+    const gDrive = evalGustDriveCpu(gustB);
+    const turbAmp = (ordClass >= 2 ? 0.24 : 0.05) * Math.min(1, ws / (ordClass >= 2 ? 4.5 : 6.0));
+    const turbB = turbAmp * Math.sin(phaseB * 2.7 + boneHash * 6.283185);
+    const driveB = Math.max(0.02, gDrive + turbB) * sh;
 
     const swayAmp = ordClass >= 2 ? 0.16 : ordClass >= 1 ? 0.11 : 0.04;
-    const swayCross = swayAmp * Math.sin(phaseB * 1.93 + boneHash * 6.283185) * sh;
+    const swayCross = swayAmp * gDrive * Math.sin(phaseB * 1.93 + boneHash * 6.283185) * sh;
     const intoWind = Math.max(0, -(ux * wx + uz * wz));
-    const liftY = (0.11 * gustB + 0.20 * intoWind * (1 - weepK)) * qDyn * driveB;
+    const liftY = (0.11 * gustB + 0.2 * intoWind * (1 - weepK)) * qDyn * driveB;
 
     const effArea = ret * exposedSail + woodArea;
     const wvx = e1x * state.velX[b] + e2x * state.velZ[b];
@@ -1267,9 +1306,9 @@ export function stepTreeSkeletonCpu(
     const tipVy = (wvz * bx - wvx * bz) * 0.35;
     const tipVz = (wvx * by - wvy * bx) * 0.35;
 
-    const ownFx = effArea * ((wx * driveB + perpX * swayCross) * qDyn + localFX * 0.35 - tipVx * dampMul);
+    const ownFx = effArea * ((wx * driveB + perpX * swayCross) * qDyn + localFX * 0.12 - tipVx * dampMul);
     const ownFy = effArea * (liftY - tipVy * dampMul);
-    const ownFz = effArea * ((wz * driveB + perpZ * swayCross) * qDyn + localFZ * 0.35 - tipVz * dampMul);
+    const ownFz = effArea * ((wz * driveB + perpZ * swayCross) * qDyn + localFZ * 0.12 - tipVz * dampMul);
 
     const effFx = 0.5 * ownFx + childFX[b];
     const effFy = 0.5 * ownFy + childFY[b];
@@ -1317,7 +1356,7 @@ export function stepTreeSkeletonCpu(
     const hashCode = Math.floor(meta / 32.0);
     const rem = meta - hashCode * 32.0;
     const ordClass = Math.floor(rem / 8.0);
-    const maxRad = Math.max(0.01, rem - ordClass * 8.0);
+    const maxRad = Math.max(0.004, rem - ordClass * 8.0);
 
     const pinnedStump = hasStump && ordClass === 0 && ty <= RAILE_BH + 0.02;
     const rawEq1 = totM1[b] * compliance * flexMul;
@@ -1343,7 +1382,21 @@ export function stepTreeSkeletonCpu(
       state.alphaZ[b] = 0;
     } else {
       const isPend = ordClass >= 2 && by < -0.45 * lenB;
-      const zeta = isPend ? 0.24 : ordClass === 0 ? 0.28 : ordClass === 1 ? 0.24 : ordClass === 2 ? 0.22 : 0.2;
+      const archConifer = architecture === "conifer";
+      const archPalm = architecture === "palm";
+      const zeta = isPend
+        ? 0.18
+        : ordClass === 0
+          ? archConifer
+            ? 0.12
+            : archPalm
+              ? 0.14
+              : 0.17 + 0.05 * stiff
+          : ordClass === 1
+            ? archConifer
+              ? 0.14
+              : 0.17
+            : 0.16;
       const w2 = omega * omega;
       const d = 2 * zeta * omega;
       const pAx = parent >= 0 ? clamp(state.alphaX[parent], -12, 12) : 0;
