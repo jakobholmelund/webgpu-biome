@@ -15,6 +15,8 @@
 //   lib=new|base       this library, or 0.2.4 (`mode=time`)
 //   per=course         one set of trees made once of all the course's holes there are (`courseTrees`), each hole
 //                      then shown with `showTrees` (`lib=new`); `per=hole` (the default) a set made for each hole
+//   most=4, stretch=1.5  a course's set with fewer variants (`VariantOptions.mostShapes`, `stretch`): time and
+//                      memory make the course's set so; pictures add it beside the course's set as made
 //   prof=0             time without the JS sampler (which slows what it samples)
 //   mode=time          each hole's times, function by function, and the shaders built in its first frame
 //   mode=pictures      each hole drawn by 0.2.4, by 0.2.4 again (how far it differs from itself), by this library,
@@ -54,6 +56,9 @@ const look = (q.get("look") ?? "real") as NewLib.TreeLook;
 const mode = q.get("mode") ?? "time";
 const libName = q.get("lib") ?? "new";
 const perCourse = q.get("per") === "course";
+/** The variant options asked for a course's set (`most`, `stretch`), or none. */
+const capped: Partial<NewLib.VariantOptions> | null = q.has("most") || q.has("stretch") ? { ...(q.has("most") ? { mostShapes: Number(q.get("most")) } : {}), ...(q.has("stretch") ? { stretch: Number(q.get("stretch")) } : {}) } : null;
+const cappedName = capped ? Object.entries(capped).map(([k, v]) => `${k}${v}`).join("-") : "";
 const holeNumbers = (q.get("holes") ?? "1-6").split(",").flatMap((part) => {
   const [a, b] = part.split("-").map(Number);
   return b ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a];
@@ -96,7 +101,7 @@ async function main() {
     const got = await fetchHole(h);
     if (got) allHoles.push(got);
   }
-  log(`${course}: holes ${holeNumbers.join(",")} (${holes.map((h) => h.list.length).join(", ")} trees), look ${look}, ${mode}${mode === "time" ? `, lib ${libName}, per ${perCourse ? "course" : "hole"}` : ""}`);
+  log(`${course}: holes ${holeNumbers.join(",")} (${holes.map((h) => h.list.length).join(", ")} trees), look ${look}, ${mode}${mode === "time" ? `, lib ${libName}, per ${perCourse ? "course" : "hole"}` : ""}${capped ? `, course's set with ${JSON.stringify(capped)}` : ""}`);
 
   const canvas = document.getElementById("view") as HTMLCanvasElement;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false, reversedDepthBuffer: true });
@@ -241,7 +246,7 @@ async function main() {
     }
     log(`per hole, after the last freed: ${JSON.stringify(held())}`);
     const whole = courseOf(now);
-    const set = now.createTrees(optionsFor(holes[0], whole.trees));
+    const set = now.createTrees({ ...optionsFor(holes[0], whole.trees), ...(capped ? { variants: capped } : {}) });
     set.showTrees(whole.idsOf(holes[0]));
     scene.add(set.object);
     look_at(views(holes[0]).high);
@@ -250,11 +255,30 @@ async function main() {
     await settle(set);
     const course = { trees: whole.trees.length, variants: set.plan.variants.length, ...held() };
     log(`per course: ${JSON.stringify(course)}`);
+    // (The meshes' attributes, each counted once, by name: what the vertex buffers hold.)
+    const attrs = new Map<string, { bytes: number; itemSize: number; type: string; count: number }>();
+    const seen = new Set<unknown>();
+    set.object.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (!g) return;
+      const all: [string, THREE.BufferAttribute | THREE.InterleavedBufferAttribute][] = Object.entries(g.attributes);
+      if (g.index) all.push(["(index)", g.index]);
+      for (const [name, a] of all) {
+        const arr = (a as THREE.BufferAttribute).array ?? (a as THREE.InterleavedBufferAttribute).data.array;
+        if (seen.has(arr)) continue;
+        seen.add(arr);
+        const e = attrs.get(name) ?? { bytes: 0, itemSize: a.itemSize, type: arr.constructor.name, count: 0 };
+        e.bytes += arr.byteLength;
+        e.count += a.count;
+        attrs.set(name, e);
+      }
+    });
+    log(`per course, the meshes' attributes: ${[...attrs].sort((a, b) => b[1].bytes - a[1].bytes).map(([n, e]) => `${n} ${mb(e.bytes)} MB (${e.type} ×${e.itemSize}, ${e.count} items)`).join(" · ")}`);
     scene.remove(set.object);
     set.dispose();
     await settle(null);
     log(`per course, after it is freed: ${JSON.stringify(held())}`);
-    await save(`memory-${course}-${look}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
+    await save(`memory-${course}-${look}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
     log("done");
   }
 
@@ -307,7 +331,7 @@ async function main() {
       let trees: Trees;
       const reuse = !!whole && !!current;
       if (whole) {
-        trees = current ?? lib.createTrees(optionsFor(h, whole.trees));
+        trees = current ?? lib.createTrees({ ...optionsFor(h, whole.trees), ...(capped ? { variants: capped } : {}) });
         trees.showTrees(whole.idsOf(h));
       } else trees = lib.createTrees(opts);
       const t1 = performance.now();
@@ -384,7 +408,7 @@ async function main() {
       log(`  ${row.top.slice(0, 24).join(" · ")}`);
     }
     (window as unknown as { __bench: unknown }).__bench = results;
-    await save(`time-${course}-${look}-${libName}${perCourse ? "-course" : ""}-${Date.now()}.json`, JSON.stringify(results, null, 1));
+    await save(`time-${course}-${look}-${libName}${perCourse ? "-course" : ""}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify(results, null, 1));
     log("done");
   }
 
@@ -432,6 +456,7 @@ async function main() {
     const results: unknown[] = [];
     const whole = courseOf(now);
     let courseSet: Trees | null = null;
+    let cappedSet: Trees | null = null;
     for (const h of holes) {
       const opts = optionsFor(h);
       // (One tree turned a little, the one the low view looks at: the change the comparison must see.)
@@ -451,16 +476,24 @@ async function main() {
       courseSet ??= now.createTrees(optionsFor(h, whole.trees));
       courseSet.showTrees(whole.idsOf(h));
       shots.course = await draw(courseSet, h);
+      if (capped) {
+        cappedSet ??= now.createTrees({ ...optionsFor(h, whole.trees), variants: capped });
+        cappedSet.showTrees(whole.idsOf(h));
+        shots[`course-${cappedName}`] = await draw(cappedSet, h);
+      }
       const row: Record<string, unknown> = { hole: h.hole };
       for (const name of Object.keys(shots)) {
         if (name === "base") continue;
         for (const v of Object.keys(shots.base)) row[`${name}/${v}`] = diff(shots.base[v], shots[name][v]);
       }
+      // (And the course's set with fewer variants against the course's set as made.)
+      if (capped) for (const v of Object.keys(shots.base)) row[`course-${cappedName}-vs-course/${v}`] = diff(shots.course[v], shots[`course-${cappedName}`][v]);
       for (const [name, s] of Object.entries(shots)) for (const [v, img] of Object.entries(s)) await save(`pic-${course}-h${h.hole}-${v}-${name}.png`, await png(img));
       results.push(row);
       log(`hole ${h.hole}: ${JSON.stringify(row)}`);
     }
     courseSet?.dispose();
+    cappedSet?.dispose();
     (window as unknown as { __bench: unknown }).__bench = results;
     await save(`pictures-${course}-${look}-${Date.now()}.json`, JSON.stringify(results, null, 1));
     log("done");
