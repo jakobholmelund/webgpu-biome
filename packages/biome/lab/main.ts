@@ -86,10 +86,11 @@ import {
   createFlora,
 } from "webgpu-flora";
 import { type BridgeView, createLabReplayer } from "./bridge-state.ts";
+import { pineBoughPose } from "./pineBough.ts";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
 type StudioMode = "biome" | "flora" | "rocks" | "nursery";
-type ViewId = "vista" | "edge" | "under" | "floor";
+type ViewId = "vista" | "edge" | "under" | "floor" | "bough";
 type FloraViewId = "specimen" | "grazing" | "crown" | "far";
 type RockViewId = "outcrop" | "cleavage" | "cliffWall" | "shoreline" | "far";
 type NurseryViewId = "overview" | "front" | "crown" | "low";
@@ -105,6 +106,7 @@ const VIEW_STOPS: Record<ViewId, { label: string; pose: (b: Biome) => readonly [
   vista: { label: "Vista", pose: (b) => b.recipe.vista },
   edge: { label: "Wood Edge", pose: (b) => b.recipe.views?.edge ?? [-12, 22, 1.75, 0.25, -0.06] },
   under: { label: "Under Canopy", pose: (b) => b.recipe.views?.under ?? [-6, -24, 1.7, -0.3, 0.08] },
+  bough: { label: "Pine Bough", pose: pineBoughPose },
   floor: { label: "Forest Floor", pose: (b) => b.recipe.views?.floor ?? [8, 18, 0.35, 0.4, -0.18] },
 };
 

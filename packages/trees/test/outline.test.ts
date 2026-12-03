@@ -89,7 +89,7 @@ for (const photo of outlines) {
 
 // An isolated leader can satisfy the surveyed height and radius while leaving most
 // of the real crown empty. Check its width at intermediate heights across individuals.
-for (const [name, maxError] of [["Oak", 0.16], ["Spruce", 0.18]] as const) {
+for (const [name, maxError] of [["Oak", 0.16], ["Spruce", 0.18], ["Aleppo pine", 0.14], ["Scots pine", 0.14], ["Stone pine", 0.12]] as const) {
   test(`seasonal ${name} occupies the photographed crown at intermediate heights`, () => {
     const photo = outlines.find(row => row.name === name)!;
     const species = ALL_SPECIES.find(s => s.name === name)!;

@@ -12,6 +12,7 @@
 
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
+import { closeShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto } from "./palmGeometry.ts";
 import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
@@ -64,6 +65,8 @@ export interface Range {
    * up to and with that band (the last band's are the run's own).
    */
   bands?: { indexCount: number; vertexCount: number }[];
+  /** Cards occupy the prefix, physical shoots the suffix. Bounds enclose their attachment points in tree space. */
+  close?: { cardIndexCount: number; radius: number; minY: number; maxY: number };
 }
 
 /** Plain arrays for a buffer of pieces, and where each variant's run of them is. */
@@ -1938,6 +1941,8 @@ const CLOTHE_SIZE = 0.8;
 
 /** Near cards of a size of their own (m, half across), as many to a clump as cover it, hanging as much as `hang` (0..1). */
 export interface FixedCards {
+  /** Individual sunlit leaves or needle fascicles attached to the nearest-tier shoots. */
+  close?: ShootDetail;
   half: number;
   /** How much more of a card its spray fills than a whole clump's picture does (so how many fewer are needed). */
   fill: number;
@@ -1979,6 +1984,8 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
     const twigs = clumpTwigs(tree);
     const lines = woodLines(tree, TIER_SHAPES[0]);
     const pads = Math.min(1, Math.max(0, tree.habit?.pads ?? 0));
+    const detail = fixed?.[v]?.close;
+    const closeSites: { node: number; root: number[]; tangent: number[]; canopy: number[]; depth: number; limb: number[]; key: number }[] = [];
     for (let c = 0; c < cl.count; c++) {
       const n = [cl.nx[c], cl.ny[c], cl.nz[c]];
       const r = cl.radius[c];
@@ -1987,6 +1994,10 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       // Deep in the crown, fewer: little of it shows.)
       const shoots = twigs[c].map((t) => shootOf(sk, lines, t, r * SHOOT * 1.25));
       const fix = fixed?.[v] ?? null;
+      // Spend the camera-distance detail budget across the whole tree. Keep more
+      // shoots on the lit exterior, where a walker can see between them.
+      const quota = detail ? Math.min(10, (detail.needles ? 260 : 610) / Math.max(1, cl.count)) * (1 - 0.55 * cl.depth[c]) : 0;
+      const closeCount = Math.floor(quota) + Number(hash01(c, 832) < quota % 1);
       // (Cards of a fixed size: as many as cover the clump as the usual ones would, the leaves' spray a card
       // fills more of than a whole clump's; the deep ones fewer, as below.)
       const own = fix ? Math.round(Math.min(fix.most, Math.max(perClump, perClump * ((r * size) / fix.half) ** 2 * fix.fill))) : perClump;
@@ -1998,6 +2009,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       // (Sprays clothing the wood under it (`clothe`): along its first twig's wood, back past its own reach.)
       const clothes = fix?.clothe && cl.depth[c] <= 0.65 ? fix.clothe : 0;
       const unders = clothes > 0 ? twigs[c].slice(0, 2).map((t) => shootOf(sk, lines, t, r * SHOOT + CLOTHE_REACH)) : [];
+      const firstSite = closeSites.length;
       for (let d = 0; d < count + big + clothes; d++) {
         const clothing = d >= count + big;
         const filler = d >= count && !clothing;
@@ -2016,6 +2028,9 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const near0 = Math.min(reach, r * SHOOT);
         const primaryTip = d < shoots.length && !clothing && !filler;
         const at0 = clothing ? shoot.at(near0 + (reach - near0) * ((d - count - big + hash01(k, 25)) / clothes)) : primaryTip ? shoot.at(0) : shoot.at(reach * hash01(k, 25) ** 1.6);
+        if (detail && d < closeCount) {
+          closeSites.push({ node: at0.node, root: at0.p, tangent: at0.d, canopy: n, depth: cl.depth[c], limb, key: k });
+        }
         // (Small cards stay tightly bound to their shoots (`0.32 r`, or `0.48 r` on layered pads) so wind bends wood & foliage as one.)
         const spread = fix && !filler && !primaryTip ? r * (clothing ? 0.16 : pads > 0.5 ? 0.48 : 0.32) * Math.sqrt(hash01(k, 26)) : 0;
         const pineShelf = fix && (fix.rise ?? 0) >= 0.7 ? 1 : 0;
@@ -2027,6 +2042,20 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         // (A pine's tufts, held up off their shoots, make a layered bough shelf rather than hanging below the branch.)
         const offUp = fix && (fix.rise ?? 0) > 0.5 ? Math.abs(off[1]) : off[1];
         const from = fix && !filler ? { p: [at0.p[0] + off[0] * spread * wide, at0.p[1] + lift + offUp * spread * flatV, at0.p[2] + off[2] * spread * wide], d: at0.d } : lift > 0 ? { p: [at0.p[0], at0.p[1] + lift, at0.p[2]], d: at0.d } : at0;
+        // At arm's length the full-size photograph should yield only where a
+        // real shoot replaces it. Include extra sprites borne by that same
+        // terminal, not all the foliage belonging to this clump.
+        let backed = false;
+        if (detail && !filler) {
+          const radius = Math.max(0.08, detail.length * 1.25);
+          for (let j = firstSite; j < closeSites.length; j++) {
+            const p = closeSites[j].root;
+            if (Math.hypot(from.p[0] - p[0], from.p[1] - p[1], from.p[2] - p[2]) <= radius) {
+              backed = true;
+              break;
+            }
+          }
+        }
         // (A hanging spray's twig turned down, as far as the species' sprays hang: a eucalyptus's, a willow's;
         // its big cards too, the clump's hanging mass.)
         // (Less on a clump facing the sky, as far as its kind says: `hangTop`.)
@@ -2083,7 +2112,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
           b.putAt(P, at[0], at[1], at[2]);
           b.putAt(DAB, cx, cy, half, own);
           b.putAt(NORMAL, n[0], n[1], n[2], cl.depth[c]);
-          b.putAt(OFFSET, facing[0], facing[1], facing[2], filler ? 1 : 0);
+          b.putAt(OFFSET, facing[0], facing[1], facing[2], (filler ? 1 : 0) + (backed ? 0.375 : detail ? 0.25 : 0));
           b.putAt(TANGENT, tangent[0], tangent[1], tangent[2], inClump);
           b.putAt(LIMB, limb[0], limb[1], limb[2], v);
           const i = b.next();
@@ -2093,7 +2122,17 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         else b.index.push(f, f + 1, f + 2, f, f + 2, f + 3);
       }
     }
+    const cardIndexCount = b.index.length - b.start.index;
+    let radius = 0, minY = Infinity, maxY = -Infinity;
+    if (detail) for (const { node, root, tangent, canopy, depth, limb, key } of closeSites) {
+      b.setNode(node);
+      closeShoot(b, detail, root, tangent, canopy, depth, limb, v, key);
+      radius = Math.max(radius, Math.hypot(root[0], root[2]));
+      minY = Math.min(minY, root[1]);
+      maxY = Math.max(maxY, root[1]);
+    }
     b.end();
+    if (closeSites.length) b.ranges[v].close = { cardIndexCount, radius, minY, maxY };
   });
   return b.done();
 }

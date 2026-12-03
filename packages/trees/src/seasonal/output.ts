@@ -1,3 +1,4 @@
+import { habitAt } from "../age.ts";
 import { breastHeight, flareHeight, FOOT_CUTS } from "../grow.ts";
 import { Random } from "../random.ts";
 import type { TreeSpecies } from "../species.ts";
@@ -243,9 +244,11 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
   const preferred = new Set(extrema);
   sites.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)) || b.priority - a.priority || a.node - b.node);
   const kept: LeafSite[] = [];
-  const hardwood = sp.architecture === "broadleaf" && sp.leafKind === "broad";
+  const broadleaf = sp.architecture === "broadleaf" && sp.leafKind === "broad";
+  const pine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
+  const shareArea = broadleaf || pine;
   const area: number[] = [];
-  const gap = (0.43 + 0.22 * sp.openness) * (hardwood ? 0.78 : 1);
+  const gap = (0.43 + 0.22 * sp.openness) * (broadleaf ? 0.78 : 1);
   const budget = Math.round(180 + 60 * (1 - sp.openness));
   for (const s of sites) {
     const i = s.node;
@@ -257,26 +260,29 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
         const distance2 = (wood.x[i] - wood.x[j]) ** 2 + (wood.y[i] - wood.y[j]) ** 2 + (wood.z[i] - wood.z[j]) ** 2;
         if (distance2 >= best * d * d) continue;
         nearest = g;
-        if (!hardwood) break;
+        if (!shareArea) break;
         best = distance2 / (d * d);
       }
     }
     if (nearest >= 0) {
       // Fine shoots in the same pocket contribute leaves even when one draw clump represents
       // them all. Closely packed sprays overlap in projection; keep some of each one's area.
-      if (hardwood) area[nearest] += s.radius * s.radius * (0.60 + 0.40 * best);
+      if (shareArea) area[nearest] += s.radius * s.radius * (0.60 + 0.40 * best);
     } else if (kept.length < budget) {
       kept.push(s);
-      if (hardwood) area.push(s.radius * s.radius);
-      if (!hardwood && kept.length === budget) break;
+      if (shareArea) area.push(s.radius * s.radius);
+      if (!shareArea && kept.length === budget) break;
     }
   }
-  if (hardwood) {
+  if (shareArea) {
+    // Short needle shoots still read separately within a pad. Their combined
+    // footprint grows more slowly than overlapping hardwood foliage.
+    const maximumExpansion = pine ? 1.18 : 1.45;
     for (let g = 0; g < kept.length; g++) {
       const s = kept[g], i = s.node;
       const room = Math.min(size.height - wood.y[i], size.crownRadius - Math.hypot(wood.x[i], wood.z[i]),
         2 * (wood.y[i] - size.crownBase));
-      s.radius = Math.max(s.radius, Math.min(1.45 * s.radius, room, Math.sqrt(area[g])));
+      s.radius = Math.max(s.radius, Math.min(maximumExpansion * s.radius, room, Math.sqrt(area[g])));
     }
   }
   return kept.sort((a, b) => a.node - b.node);
@@ -330,7 +336,8 @@ function leafClumps(sites: LeafSite[], sk: Skeleton, size: TreeSize): Clumps {
 }
 
 /** Adapt a seasonally grown branch network to the same wood, foliage and wind buffers as other trees. */
-export function seasonalTreeOutput(sp: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, options: SeasonalGrowthOptions = {}, stand?: Stand): GrownTree {
+export function seasonalTreeOutput(row: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, options: SeasonalGrowthOptions = {}, stand?: Stand): GrownTree {
+  const sp = row.architecture === "broadleaf" && row.leafKind === "pine" ? habitAt(row, size) : row;
   const retained = standingWood(growth);
   const sites = leafSites(sp, size, seed, retained);
   const fit = surveyFit(size, retained, sites, stand);

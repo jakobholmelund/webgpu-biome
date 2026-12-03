@@ -106,6 +106,8 @@ export interface ScanLook {
   perSpray?: number;
   /** A pine's needles, how long (cm): its tufts are as big (else a share of `leafCm`, `sprays.ts` `needleOf`). */
   needleCm?: number;
+  /** Needles sharing a single sheath at a node on a close pine shoot. Defaults to two. */
+  needlesPerFascicle?: 2 | 3 | 5;
   /**
    * How long a pine's brush of needles is along its shoot's end, in its needles' lengths (else `TUFT_STRETCH`,
    * a starburst at the tip): a pine keeps its needles two to four years, so a dense one's shoots are clothed
@@ -307,10 +309,10 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own bark of long fibrous strips, lichened.)
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 26, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionCards: 2, cushionSize: 2.25 },
   // (Its own very thick dark ridged bark, reddish in the furrows.)
-  "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
+  "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needlesPerFascicle: 3, needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
   // shoot pictures, `tuftPicture`, the brush two thirds of the picture.)
-  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
+  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needlesPerFascicle: 5, needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
   // (Its own bark of broad flat plates.)
   "Aleppo pine": { bark: "aleppoPine", leaves: "aleppoShoot", leafCm: 24, spray: "tufts", needleCm: 8.5, brush: 1.25, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.32, tuftFan: 2 },
   "Stone pine": { bark: "stonePine", barkScale: 1, leaves: "stonePineShoot", leafCm: 30, spray: "tufts", needleCm: 14, brush: 2, cushion: "stonePineCushion", cushionFar: "stonePineCanopy", cushionCards: 3, cushionSize: 1.28, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.34, tuftFan: 3 },
@@ -323,7 +325,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Sugar maple": { bark: "maple", leaves: "maple", leafCm: 12, spray: "opposite" },
   "Red oak": { bark: "redOak", leaves: "redOak", leafCm: 17, spray: "alternate" },
   // (Its own shoots, soft feathery brushes of fine needles 8–12 cm in fives: its tufts laid from them, `tuftPicture`.)
-  "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needleCm: 10, tuftPicture: true },
+  "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needlesPerFascicle: 5, needleCm: 10, tuftPicture: true },
   // (Its own pale flaky scales; its own branch tips, short stiff needles crowded on the twig's upper side.)
   "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays" },
   // (Fourteen European and Pacific Northwest trees and shrubs added 2026-11-25.)
@@ -400,9 +402,17 @@ export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Parti
   return own ? { ...base, ...own } : base;
 }
 
+/** Resolve a host or preset's count before using it as the size of a needle bundle. */
+export function fascicleSize(count?: number): 2 | 3 | 5 {
+  return count === 3 || count === 5 ? count : 2;
+}
+
 /** Validate a partial or complete `ScanLook` against known bark/leaf sets and parameter ranges. */
 export function checkScanLook(look: Partial<ScanLook>): string[] {
   const out: string[] = [];
+  if (look.needlesPerFascicle !== undefined && look.needlesPerFascicle !== fascicleSize(look.needlesPerFascicle)) {
+    out.push("needlesPerFascicle must be 2, 3 or 5");
+  }
   const hex = /^#[0-9a-f]{6}$/i;
   if (look.bark !== undefined && (typeof look.bark !== "string" || !barkSet(look.bark))) {
     out.push(`bark "${String(look.bark)}" is not a known bark set`);

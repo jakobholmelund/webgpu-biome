@@ -52,6 +52,7 @@ export {
   transformBoneRigToWorld,
 } from "./skeletonRig.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
+export { fitToWorld } from "./light.ts";
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
 export {
   GUST_ADVECT_RATE,
