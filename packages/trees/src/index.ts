@@ -1,4 +1,4 @@
-export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
 export {
   TREE_FOOT_HEIGHT,
   TREE_FOOT_VERSION,
@@ -49,7 +49,7 @@ export {
   transformBoneRigToWorld,
 } from "./skeletonRig.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
-export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
+export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, courseTrees, packTrees, planVariants } from "./variants.ts";
 export {
   GUST_ADVECT_RATE,
   GUST_WAVELENGTH_M,

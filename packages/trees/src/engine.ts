@@ -37,8 +37,8 @@ import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
 import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
-import { PAINTED_LEAF_SHARE, loadPaintedMarks } from "./paintedMarks.ts";
-import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
+import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
+import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { clothed, growTree } from "./grow.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
@@ -446,6 +446,14 @@ export interface Trees {
   setDepthTexture(depthTexture: THREE.Texture | null): void;
   /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades. */
   setShadowPass(active: boolean): void;
+  /**
+   * Draw only these trees (by number, as in `trees`), and keep the rest as they are, undrawn: they cast no
+   * shade, hide nothing and are not promoted for the wind. `null`: all of them (as made). For one set of trees
+   * made once for a whole course (`courseTrees`), shown a hole at a time: a new hole is then a list of numbers,
+   * and nothing is grown, baked or put together again. A host's roots (`roots`, `setRoots`) of a tree left out
+   * are not drawn either, so a course's roots may be given all at once.
+   */
+  showTrees(which: Iterable<number> | null): void;
   /** Replace or clear host-supplied surface roots without regrowing tree variants. */
   setRoots(roots: readonly TreeRoot[] | Float32Array | null): void;
   /** Inject up to `MAX_WIND_FORCES` external wind impulses / wakes / vortices. */
@@ -470,6 +478,74 @@ function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs
  * place they came from (keyed by the atlases `loadPaintedMarks` gave, which it keeps by their URLs).
  */
 const paintedMips = new WeakMap<{ painterly: Pixels; sheets: Pixels }, { painterly: Pixels[]; sheets: Pixels[] }>();
+
+/** A palm atlas's mips (`coverageMips`) and its cells' mean colours (linear). */
+interface PalmMips {
+  levels: Pixels[];
+  means: [number, number, number][];
+}
+
+/**
+ * The palms' atlas drawn by arithmetic (palmAtlas.ts `drawnPalmAtlas`), with its mips: it takes nothing, so it is
+ * drawn once a page. Drawn for every set of trees, it was most of the time a hole's trees took to make.
+ */
+let drawnPalms: PalmMips | null = null;
+function drawnPalmMips(): PalmMips {
+  if (!drawnPalms) {
+    const d = drawnPalmAtlas();
+    drawnPalms = { levels: coverageMips(d.px, PALM_ATLAS_CELL, ALPHA_CUT, 0), means: d.means };
+  }
+  return drawnPalms;
+}
+
+/**
+ * The palms' pictures laid in their atlas (`layPicture`), with its mips: once a page for each kind of look and
+ * each place the pictures come from, so a later set of trees shows them from its first frame. `done` once laid.
+ */
+const laidPalms = new Map<string, { promise: Promise<PalmMips>; done?: PalmMips }>();
+function laidPalmMips(kind: "real" | "painted", source: ScanSource): { promise: Promise<PalmMips>; done?: PalmMips } {
+  const pics = PALM_PICTURES[kind];
+  const key = `${kind}|${source.picture("leaves", pics[0].set, "albedo")}`;
+  let entry = laidPalms.get(key);
+  if (!entry) {
+    const made: { promise: Promise<PalmMips>; done?: PalmMips } = { promise: Promise.resolve({ levels: [], means: [] }) };
+    made.promise = (async () => {
+      const out = emptyPalmAtlas();
+      const means: [number, number, number][] = [];
+      for (const [cell, pic] of pics.entries()) {
+        const set = leafSet(pic.set);
+        if (!set) throw new Error(`no leaf set ${pic.set}`);
+        const sheet = await loadLeaves(set.id, source);
+        means.push(layPicture(out, cell, { set, albedo: sheet.albedo }, pic.fan, pic.mirror));
+        await new Promise((done) => setTimeout(done, 0));
+      }
+      // (The far fans' starburst, in the colours of the near fan's picture.)
+      means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan));
+      const mips: PalmMips = { levels: coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), means };
+      made.done = mips;
+      return mips;
+    })();
+    // (Not kept if they could not be had: the next set of trees asks again.)
+    made.promise.catch(() => {
+      if (laidPalms.get(key) === made) laidPalms.delete(key);
+    });
+    laidPalms.set(key, (entry = made));
+  }
+  return entry;
+}
+
+/**
+ * Let go of what the trees keep from one set of trees to the next for as long as the page lives: the drawn and
+ * laid palm atlases, the marks' mips, the photographs fetched. A set of trees made after this makes them again.
+ * For a host that is done with trees altogether (a course left for a menu); sets of trees alive keep their own.
+ */
+export function clearTreeCaches(): void {
+  drawnPalms = null;
+  laidPalms.clear();
+  for (const k of Object.keys(atlasMips) as (keyof typeof atlasMips)[]) delete atlasMips[k];
+  clearScanCache();
+  clearPaintedMarksCache();
+}
 
 /**
  * The bark sets' texture (`size` texels square, `count` layers), and the one texel standing in for it until the
@@ -907,6 +983,11 @@ export function createTrees(options: TreesOptions): Trees {
   const hiz = hizLayout(HIZ_BASE_W, HIZ_BASE_H);
   const hizAttr = new THREE.StorageBufferAttribute(new Uint32Array(hiz.total), 1);
   const hizStore = storage(hizAttr, "uint", hiz.total).toAtomic();
+  // Which trees are drawn (`showTrees`): 1 a tree drawn, 0 one kept but not drawn, as a course's trees are
+  // outside the hole being played.
+  const shownData = new Uint32Array(N1).fill(1);
+  const shownAttr = new THREE.StorageBufferAttribute(shownData, 1);
+  const shownR = storage(shownAttr, "uint", N1).toReadOnly();
 
   // ---- The pieces, and their draws. ----
 
@@ -1062,7 +1143,7 @@ export function createTrees(options: TreesOptions): Trees {
       const gH = grown[p.variant]?.size.height ?? p.size.height;
       heightScale[i] = p.size.height / Math.max(gH, 0.5);
     });
-    return { cx, cy, cz, radius, heightScale };
+    return { cx, cy, cz, radius, heightScale, shown: shownData };
   })();
   let lastCamX = Number.NaN;
   let lastCamY = 0;
@@ -1136,7 +1217,7 @@ export function createTrees(options: TreesOptions): Trees {
 
   const hizCanopySplat = Fn(() => {
     const id = instanceIndex;
-    If(id.lessThan(uint(N)), () => {
+    If(id.lessThan(uint(N)).and(shownR.element(id).notEqual(uint(0))), () => {
       const r0 = treesR.element(id.mul(TREE_ROWS));
       const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
       const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
@@ -1256,7 +1337,8 @@ export function createTrees(options: TreesOptions): Trees {
       // (A sphere round the whole tree, foot to top and crown wide, leant as far as it may.)
       const centre = vec3(r0.x, r0.y.add(r1.x.mul(0.5)), r0.z);
       const radius = max(r1.x.mul(0.55), r1.z).add(r1.x.mul(0.06));
-      const seen = float(1).toVar();
+      // (A tree `showTrees` leaves out is on no list, as one out of view.)
+      const seen = select(shownR.element(id).equal(uint(0)), float(0), float(1)).toVar();
       for (let p = 0; p < 6; p++) {
         const plane = uPlanes.element(p) as unknown as Vec4;
         If(dot(plane.xyz, centre).add(plane.w).lessThan(radius.negate()), () => {
@@ -3066,10 +3148,13 @@ export function createTrees(options: TreesOptions): Trees {
   // (The palms' pictures (palmAtlas.ts): drawn by arithmetic until the look's pictures come, then theirs.
   // Each cell's mean colour goes with it, so each frond is brought to its own colour and keeps the picture's
   // light and shade.)
-  const drawnPalms = palms ? drawnPalmAtlas() : null;
-  let palmTex: THREE.DataTexture | null = drawnPalms ? atlasTexture(coverageMips(drawnPalms.px, PALM_ATLAS_CELL, ALPHA_CUT, 0), 4) : null;
+  // (Both kept a page long: the drawn atlas drawn once, the pictures laid once for each look. A set of trees
+  // made after the pictures were laid starts with them.)
+  const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source) : null;
+  const palmsAtFirst = palms ? (palmPictures?.done ?? drawnPalmMips()) : null;
+  let palmTex: THREE.DataTexture | null = palmsAtFirst ? atlasTexture(palmsAtFirst.levels, 4) : null;
   const palmNodes: ReturnType<typeof texture>[] = [];
-  const uPalmMeans = uniformArray((drawnPalms?.means ?? [[0.2, 0.3, 0.1]]).map((m) => new THREE.Vector3(...m)), "vec3");
+  const uPalmMeans = uniformArray((palmsAtFirst?.means ?? [[0.2, 0.3, 0.1]]).map((m) => new THREE.Vector3(...m)), "vec3");
 
   /**
    * A palm's fronds, fans and skirt at a tier (palmGeometry.ts): each vertex where its leaf is, carried by the
@@ -3771,11 +3856,13 @@ export function createTrees(options: TreesOptions): Trees {
       If(idx.lessThan(uRootSegCount), () => {
         const s0 = rootSegR.element(idx.mul(uint(4)));
         const s1 = rootSegR.element(idx.mul(uint(4)).add(uint(1)));
+        const tree = uint(rootSegR.element(idx.mul(uint(4)).add(uint(2))).x.add(0.5));
         const mid = s0.xyz.add(s1.xyz).mul(0.5);
         const halfSpan = length(s1.xyz.sub(s0.xyz)).mul(0.5);
         const maxR = max(s0.w, s1.w);
         const rad = halfSpan.add(maxR).add(ROOT_SEG_SKIRT_MIN).add(maxR.mul(ROOT_SEG_SKIRT_RADII));
-        const seen = float(1).toVar();
+        // (A root of a tree `showTrees` leaves out is not drawn either.)
+        const seen = select(shownR.element(umin(tree, uint(N1 - 1))).equal(uint(0)), float(0), float(1)).toVar();
         for (let p = 0; p < 6; p++) {
           const plane = uPlanes.element(p) as unknown as Vec4;
           If(dot(plane.xyz, mid).add(plane.w).lessThan(rad.negate()), () => {
@@ -4871,7 +4958,9 @@ export function createTrees(options: TreesOptions): Trees {
       const structure = Math.min(1, Math.max(0, style.structure));
       const density = style.density;
       const sunArr = [sun.x, sun.y, sun.z];
-      for (const p of plan.placements) {
+      for (const [i, p] of plan.placements.entries()) {
+        // (A tree `showTrees` leaves out casts no shade.)
+        if (!shownData[i]) continue;
         const s = p.size;
         const ry = Math.max(0.05, (s.height - s.crownBase) / 2);
         const rx = Math.max(0.05, s.crownRadius);
@@ -5045,35 +5134,25 @@ export function createTrees(options: TreesOptions): Trees {
   let disposed = false;
   // (The palms' pictures, in any look but with none asked for: the photographs for the realistic look, the
   // painted ones for the others.)
-  const palmsReady: Promise<boolean> = !palms || scanOpts === null
+  const palmsReady: Promise<boolean> = !palmPictures
     ? Promise.resolve(false)
-    : (async () => {
-        try {
-          const pics = PALM_PICTURES[real ? "real" : "painted"];
-          const out = emptyPalmAtlas();
-          const means: [number, number, number][] = [];
-          for (const [cell, pic] of pics.entries()) {
-            const set = leafSet(pic.set);
-            if (!set) throw new Error(`no leaf set ${pic.set}`);
-            const sheet = await loadLeaves(set.id, source);
+    : palmPictures.done
+      ? Promise.resolve(true)
+      : (async () => {
+          try {
+            const laid = await palmPictures.promise;
             if (disposed) return false;
-            means.push(layPicture(out, cell, { set, albedo: sheet.albedo }, pic.fan, pic.mirror));
-            await new Promise((done) => setTimeout(done, 0));
+            const tex = atlasTexture(laid.levels, 4);
+            for (const n of palmNodes) n.value = tex;
+            laid.means.forEach((m, k) => (uPalmMeans.array[k] as THREE.Vector3).set(...m));
+            palmTex?.dispose();
+            palmTex = tex;
+            return true;
+          } catch (err) {
+            console.warn("webgpu-trees: the palms' pictures could not be had; drawing them without.", err);
+            return false;
           }
-          if (disposed) return false;
-          // (The far fans' starburst, in the colours of the near fan's picture.)
-          means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan));
-          const tex = atlasTexture(coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), 4);
-          for (const n of palmNodes) n.value = tex;
-          means.forEach((m, k) => (uPalmMeans.array[k] as THREE.Vector3).set(...m));
-          palmTex?.dispose();
-          palmTex = tex;
-          return true;
-        } catch (err) {
-          console.warn("webgpu-trees: the palms' pictures could not be had; drawing them without.", err);
-          return false;
-        }
-      })();
+        })();
   const cardsReady: Promise<boolean> = !scanned
     ? Promise.resolve(false)
     : (async () => {
@@ -5408,6 +5487,14 @@ export function createTrees(options: TreesOptions): Trees {
       speciesAttr.needsUpdate = true;
       impDirty = true;
     },
+    showTrees(which) {
+      if (which === null) shownData.fill(1);
+      else {
+        shownData.fill(0);
+        for (const i of which) if (i >= 0 && i < N) shownData[Math.floor(i)] = 1;
+      }
+      shownAttr.needsUpdate = true;
+    },
     setRoots(nextRoots) {
       unpackedRoots = unpackRootSegments(nextRoots, N);
       let flagsChanged = false;
@@ -5469,7 +5556,7 @@ export function createTrees(options: TreesOptions): Trees {
       hizCanopySplat.dispose();
       hizDepthSeed.dispose();
       for (const p of hizDownsamplePasses) p.dispose();
-      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs, rootCountAttr, rootArgs, rootState.segAttr, rootState.visAttr]) a.dispose();
+      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, shownAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs, rootCountAttr, rootArgs, rootState.segAttr, rootState.visAttr]) a.dispose();
       rootTemplate.dispose();
       rootState.geom.dispose();
       rootState.mat.dispose();

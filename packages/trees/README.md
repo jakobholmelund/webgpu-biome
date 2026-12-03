@@ -55,6 +55,40 @@ trees.update(renderer, camera, timeSeconds);
   - `roots` / `trees.setRoots(roots)` (`TreeRoot[]` or `ROOT_STRIDE = 18` packed `Float32Array` via `packRoots`): draws straight 3D tapered-capsule surface roots along 2–4 world-space `[x, y, z, radius]` points per root, circular around the spine (top at `y + r`) with rounded joints, rounded tip `r_last`, and an underground skirt, within `< 5 mm` of the capsule surface and using the owning tree's bark and stand/canopy light without reading `world.ground`.
   - `stump` (`number` e.g. `0.128`, or per-tree `Float32Array` / `TreeInstance.stump`): widens trunked trees below breast height (`1.3716 m`) inside Raile's (1982, USDA FS NC-224 eq. 2) upright axis-symmetric envelope `r(h) = trunkRadius * (1 + B * (1.3716 - clamp(h, 0, 1.3716)) / (clamp(h, 0, 1.3716) + 0.3048))` (`0 mm` outside, `0..5 mm` inward fluting), with single-stem variants and lean held at `0` up to `max(1.3716, crownBase)`. Shrubs (`architecture: "shrub"`) and `trunkRadius: NaN` trees keep no stump.
   - `footOf(species, instance, opts?)` -> `TreeFoot` (`TreeInstance.foot` / `TreesOptions.feet`, `packFoot` / `packFeet`, `speciesFootFacts`): pure CPU descriptor returning the uneven `0.2.0`-style lower trunk/clump foot (`flare`, buttress `ridges`, hollows, curved clump `stems`) as plain versioned numbers (`<= 5 mm` exact agreement below `1.4 m`). See *Plain-number tree feet* below for the exact mathematical and Rust collider formula.
+- **A course made once, shown a hole at a time** (`courseTrees`,
+  `trees.showTrees`): a host that draws one hole's trees at a time makes
+  one set of all the course's trees, and shows each hole by its trees'
+  numbers. Nothing is grown, baked or put together again for a hole, so a
+  hole changes in the time it takes to write a list of numbers, and its
+  first frame builds no shaders:
+
+  ```ts
+  const course = courseTrees(holes.map((h) => h.trees)); // every tree once; each hole's by number
+  const trees = createTrees({ trees: course.trees, species });
+  trees.showTrees(course.holes[0]); // and course.holes[n] for hole n + 1
+  ```
+
+  A tree left out is kept and not drawn: it casts no shade (`bakeShade`),
+  hides nothing and takes none of the wind's close trees' bones, and the
+  host's roots of it are not drawn either. The variants are planned from the whole course, so a
+  tree is fitted from the course's variants, not its hole's: drawn from
+  another variant than a set made of its hole alone would give it, and the
+  same on every hole it is seen from. Where each tree stands is worked out
+  among all the course's trees. Whatever the host bakes into what it hands
+  over (`world.air`, `world.sun`) is the course's, for every hole: a host
+  whose air knows the hole's edge passes it the edge as uniforms.
+  On Riviera (c01: 8,632 trees on 18 holes, 164 variants) the course's set
+  takes 5.2 s to make where a hole's alone took 2.1 to 3.3 s, and holds
+  0.9 GB of the graphics card's memory where a hole's held 0.5 to 0.58 GB;
+  on c11 (8,585 trees, 285 variants), 9.5 s against 4.6 to 6.3 s, and
+  2.1 GB against 1.1 to 1.3 GB (most of it the variants' pieces, so it goes
+  with the variants, not the trees). Every hole after the first then takes
+  no time in the library and builds no shaders, and a frame costs what a
+  hole's alone did (this Mac, in the browser: `lab/holes.html`, driven by
+  `node tools/holes.mjs`).
+  `clearTreeCaches()` lets go of what is kept from one set of trees to the
+  next (the palms' pictures, the marks' mips, the photographs), for a host
+  done with trees; `dispose` frees the set's own, as always.
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a
@@ -1739,6 +1773,9 @@ pub fn foot_signed_distance(stems: &[TreeStemFoot], tree_pos: [f32; 3], p_world:
   edge's crowns to the trees behind it, and the undergrowth, which is the
   host's to plant (the lab's wood has some).
 - Phones: WebGPU only.
+- A course's set of trees (`courseTrees`, `showTrees`) is made in one piece, on the page's thread: all its
+  variants grown at once, not as a hole first needs them, nor in slices across frames or in a worker. A set
+  made for one hole still builds its own shaders, as before; only a set kept across holes builds none.
 - Procedural surface roots (`ownRoots: true`, the default) take no account of the host: a mature near stem
   with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
   lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn

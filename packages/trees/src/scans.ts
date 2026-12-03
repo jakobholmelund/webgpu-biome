@@ -549,6 +549,11 @@ export function assetUrl(path: string, here: string): string {
 /** The pictures fetched, by URL and size: two sets of trees fetching from two places share none. */
 const loaded = new Map<string, Promise<Pixels>>();
 
+/** Let go of the pictures fetched (engine.ts `clearTreeCaches`): the next asked for are fetched again. */
+export function clearScanCache(): void {
+  loaded.clear();
+}
+
 /** A picture's texels, as they are in the file: RGBA8, no colour conversion, alpha not multiplied in. */
 export async function decode(url: string, size?: number): Promise<Pixels> {
   const res = await fetch(url);

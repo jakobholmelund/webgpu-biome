@@ -464,6 +464,8 @@ export interface PromotedSlotBounds {
   cz: Float32Array;
   radius: Float32Array;
   heightScale: Float32Array;
+  /** Which trees may be promoted (non-zero): left out, all of them. */
+  shown?: Uint8Array | Uint32Array;
 }
 
 export interface PromotedSlotUpdateInput {
@@ -562,7 +564,7 @@ export function createPromotedSlotAllocator(maxSlots: number, treeCount: number)
     update(bounds, input) {
       if (N === 0) return;
       const { camX, camY, camZ, planes, forceData, forceCount = 0, dt, instant = false } = input;
-      const { cx, cy, cz, radius, heightScale } = bounds;
+      const { cx, cy, cz, radius, heightScale, shown } = bounds;
       const stepDelta = Math.max(dt, 0) / PROMOTED_BLEND_TAU;
 
       inTop.fill(0);
@@ -570,6 +572,7 @@ export function createPromotedSlotAllocator(maxSlots: number, treeCount: number)
 
       if (N <= M) {
         for (let i = 0; i < N; i++) {
+          if (shown && !shown[i]) continue;
           inTop[i] = 1;
           topIds[topCount++] = i;
         }
@@ -577,6 +580,7 @@ export function createPromotedSlotAllocator(maxSlots: number, treeCount: number)
         const fLim = Math.min(forceCount, MAX_WIND_FORCES);
         let candCount = 0;
         for (let i = 0; i < N; i++) {
+          if (shown && !shown[i]) continue;
           const tx = cx[i];
           const ty = cy[i];
           const tz = cz[i];

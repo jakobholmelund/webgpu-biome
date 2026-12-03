@@ -58,6 +58,31 @@ export interface TreeInstance {
   foot?: TreeFoot;
 }
 
+/**
+ * A course's trees from its holes' (each a list of trees, as `createTrees` takes them): every tree once (a tree
+ * in more than one hole's list, at the same place and of the same species, is the first hole's), and each hole's
+ * trees by their numbers in that list, for `Trees.showTrees`. One set of trees made of them grows and lays out
+ * the course's variants once; a hole is then shown by its numbers.
+ */
+export function courseTrees(holes: readonly (readonly TreeInstance[])[]): { trees: TreeInstance[]; holes: Uint32Array[] } {
+  const trees: TreeInstance[] = [];
+  const at = new Map<string, number>();
+  const out = holes.map((list) => {
+    const ids = new Uint32Array(list.length);
+    list.forEach((t, k) => {
+      const key = `${t.x}|${t.y}|${t.z}|${t.species}`;
+      let i = at.get(key);
+      if (i === undefined) {
+        i = trees.push(t) - 1;
+        at.set(key, i);
+      }
+      ids[k] = i;
+    });
+    return ids;
+  });
+  return { trees, holes: out };
+}
+
 /** Trees packed as numbers, `TREE_STRIDE` to a tree, in the order of `TREE_FIELDS`: what a host with many trees hands over. NaN for a size, yaw or seed is "left out". */
 export const TREE_FIELDS = ["x", "y", "z", "species", "height", "crownRadius", "crownBase", "trunkRadius", "yaw", "seed"] as const;
 export const TREE_STRIDE = TREE_FIELDS.length;
@@ -247,39 +272,62 @@ function median(values: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-/** Sorts points into `k` groups by nearness (k-means, from spread-out starts, a fixed number of rounds: the same every time). */
-function groups(points: number[][], k: number, starts?: number[][]): { centres: number[][]; of: number[] } {
+/** The order `groups` takes its starts in: the points sorted by their first number, then by their second. */
+function startOrder(points: number[][]): number[] {
+  return points.map((_, i) => i).sort((a, b) => points[a][0] - points[b][0] || points[a][1] - points[b][1]);
+}
+
+/**
+ * Sorts points into `k` groups by nearness (k-means, from spread-out starts, a fixed number of rounds: the same every time).
+ * (A round that moves no point leaves the centres where they were, and every round after it too: the rounds stop
+ * there, with the same groups the twelve would give. `order` is `startOrder(points)`, where the caller has it.)
+ */
+function groups(points: number[][], k: number, starts?: number[][], order?: number[]): { centres: number[][]; of: number[] } {
   const n = points.length;
   const dims = n > 0 ? points[0].length : 0;
   k = Math.max(1, Math.min(k, n));
   // (Starts: those given, or the points at even steps through them sorted by the first number, then by the second.)
-  const order = points.map((_, i) => i).sort((a, b) => points[a][0] - points[b][0] || points[a][1] - points[b][1]);
+  const sorted = order ?? startOrder(points);
   const centres: number[][] = starts ? starts.slice(0, k).map((c) => [...c]) : [];
-  for (let c = centres.length; c < k; c++) centres.push([...points[order[Math.floor(((c + 0.5) * n) / k)]]]);
+  for (let c = centres.length; c < k; c++) centres.push([...points[sorted[Math.floor(((c + 0.5) * n) / k)]]]);
   const of = new Array<number>(n).fill(0);
+  const sums = new Float64Array(k * dims);
+  const members = new Int32Array(k);
   for (let round = 0; round < 12; round++) {
+    let moved = round === 0;
     for (let i = 0; i < n; i++) {
+      const p = points[i];
       let best = 0;
       let bestD = Infinity;
       for (let c = 0; c < k; c++) {
+        const ctr = centres[c];
         let d = 0;
-        for (let q = 0; q < dims; q++) d += (points[i][q] - centres[c][q]) ** 2;
+        for (let q = 0; q < dims; q++) d += (p[q] - ctr[q]) ** 2;
         if (d < bestD) {
           bestD = d;
           best = c;
         }
       }
+      if (of[i] !== best) moved = true;
       of[i] = best;
     }
+    if (!moved) break;
+    // (Each centre the mean of its points, summed in the points' order: one pass over them, not one a centre.)
+    sums.fill(0);
+    members.fill(0);
+    for (let i = 0; i < n; i++) {
+      const c = of[i];
+      const p = points[i];
+      for (let q = 0; q < dims; q++) sums[c * dims + q] += p[q];
+      members[c]++;
+    }
     for (let c = 0; c < k; c++) {
-      const sum = new Array<number>(dims).fill(0);
-      let m = 0;
-      for (let i = 0; i < n; i++) {
-        if (of[i] !== c) continue;
-        for (let q = 0; q < dims; q++) sum[q] += points[i][q];
-        m++;
+      const m = members[c];
+      if (m > 0) {
+        const ctr = new Array<number>(dims);
+        for (let q = 0; q < dims; q++) ctr[q] = sums[c * dims + q] / m;
+        centres[c] = ctr;
       }
-      if (m > 0) centres[c] = sum.map((v) => v / m);
     }
   }
   return { centres, of };
@@ -437,34 +485,47 @@ function coveringGroups(points: number[][], k: number, most: number): { centres:
   };
   // (Each group's centre the middle of its extent, and each point to the centre it is least far from, a few rounds.)
   const settle = (centres: number[][], of: number[]) => {
+    const k = centres.length;
+    const lo = new Float64Array(k * dims);
+    const hi = new Float64Array(k * dims);
     for (let round = 0; round < 4; round++) {
-      for (let c = 0; c < centres.length; c++) {
-        const lo = new Array<number>(dims).fill(Infinity);
-        const hi = new Array<number>(dims).fill(-Infinity);
-        for (let i = 0; i < n; i++) {
-          if (of[i] !== c) continue;
-          for (let q = 0; q < dims; q++) {
-            lo[q] = Math.min(lo[q], points[i][q]);
-            hi[q] = Math.max(hi[q], points[i][q]);
-          }
+      // (Each group's extent, in one pass over the points.)
+      lo.fill(Infinity);
+      hi.fill(-Infinity);
+      for (let i = 0; i < n; i++) {
+        const c = of[i];
+        const p = points[i];
+        for (let q = 0; q < dims; q++) {
+          lo[c * dims + q] = Math.min(lo[c * dims + q], p[q]);
+          hi[c * dims + q] = Math.max(hi[c * dims + q], p[q]);
         }
-        if (Number.isFinite(lo[0])) centres[c] = lo.map((v, q) => 0.5 * (v + hi[q]));
       }
+      for (let c = 0; c < k; c++) {
+        if (!Number.isFinite(lo[c * dims])) continue;
+        const ctr = new Array<number>(dims);
+        for (let q = 0; q < dims; q++) ctr[q] = 0.5 * (lo[c * dims + q] + hi[c * dims + q]);
+        centres[c] = ctr;
+      }
+      // (A round that moves no point leaves the next as it was: done.)
+      let moved = false;
       for (let i = 0; i < n; i++) {
         let best = of[i];
         let bestD = far(points[i], centres[best]);
-        for (let c = 0; c < centres.length; c++) {
+        for (let c = 0; c < k; c++) {
           const d = far(points[i], centres[c]);
           if (d < bestD - 1e-12) {
             bestD = d;
             best = c;
           }
         }
+        if (best !== of[i]) moved = true;
         of[i] = best;
       }
+      if (!moved) break;
     }
   };
-  let { centres, of } = groups(points, k);
+  const order = startOrder(points);
+  let { centres, of } = groups(points, k, undefined, order);
   settle(centres, of);
   while (centres.length < Math.min(most, n)) {
     let worst = -1;
@@ -477,7 +538,7 @@ function coveringGroups(points: number[][], k: number, most: number): { centres:
       }
     }
     if (worst < 0) break;
-    ({ centres, of } = groups(points, centres.length + 1, [...centres, [...points[worst]]]));
+    ({ centres, of } = groups(points, centres.length + 1, [...centres, [...points[worst]]], order));
     settle(centres, of);
   }
   // (Groups no point is left in are dropped.)
