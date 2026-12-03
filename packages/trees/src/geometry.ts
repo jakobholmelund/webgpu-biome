@@ -11,7 +11,7 @@
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
-import { palmStemInto } from "./palmGeometry.ts";
+import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
 import { type GrownTree } from "./tree.ts";
@@ -820,6 +820,27 @@ export function flareBark(lines: readonly Float64Array[], y0: number, hf: number
   return { along, radius };
 }
 
+/** Height (m, variant space) where near-tier trunk feet split cleanly from upper wood (`> stem.top + blendSpan`). */
+export const FOOT_SPLIT_Y = 2.55;
+/** Circumferential sides for far-near (`> footDetailDist`) and shrub feet below `FOOT_SPLIT_Y`. */
+export const FOOT_FAR_SIDES = 20;
+export const FOOT_FAR_SHRUB_SIDES = 12;
+
+export interface SplitNearWood {
+  upper: Pieces;
+  footClose: Pieces;
+  footFar: Pieces;
+}
+
+/**
+ * Split near-tier wood into `upper` (branches, twigs, proc roots, and stems above `FOOT_SPLIT_Y`),
+ * `footClose` (`<= 128`-sided `TreeFoot` stems for close trees), and `footFar` (lean `20`-sided
+ * `<= FOOT_SPLIT_Y` foot stems for mid-near trees), meeting vertex-for-vertex at `FOOT_SPLIT_Y`.
+ */
+export function splitNearWoodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true): SplitNearWood {
+  return buildWoodPieces(trees, shape, ownRoots, true, true);
+}
+
 /**
  * The wood of every variant at one distance, as tubes along the curves `woodLines` draws: one tube from each
  * stem's foot, and from where each limb leaves its parent, on through each node's thickest child, its rings
@@ -834,33 +855,56 @@ export function flareBark(lines: readonly Float64Array[], y0: number, hf: number
  * way the wood runs there, so a picture of bark can be wrapped round it (engine.ts).
  */
 export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true, footMesh = false): Pieces {
-  const b = new Builder({ position: 3, aRadial: 4, aNormal: 3, aLimb: 4, aWood: 4, aFrame: 3, aAxis: 3 });
-  const [P, RADIAL, NORMAL, LIMB, WOOD, FRAME, AXIS] = ["position", "aRadial", "aNormal", "aLimb", "aWood", "aFrame", "aAxis"].map((k) => b.slot(k));
+  return buildWoodPieces(trees, shape, ownRoots, footMesh, false).upper;
+}
+
+function buildWoodPieces(
+  trees: readonly GrownTree[],
+  shape: TierShape,
+  ownRoots: boolean,
+  footMesh: boolean,
+  split: boolean,
+): SplitNearWood {
+  const attrLayout = { position: 3, aRadial: 4, aNormal: 3, aLimb: 4, aWood: 4, aFrame: 3, aAxis: 3 };
+  const bUpper = new Builder(attrLayout);
+  const bFootClose = split ? new Builder(attrLayout) : bUpper;
+  const bFootFar = split ? new Builder(attrLayout) : bUpper;
+  const [P, RADIAL, NORMAL, LIMB, WOOD, FRAME, AXIS] = ["position", "aRadial", "aNormal", "aLimb", "aWood", "aFrame", "aAxis"].map((k) => bUpper.slot(k));
+  const bandOf = (r: number) => WOOD_BANDS.reduce((k, e) => (r < e ? k + 1 : k), 0);
+
   trees.forEach((tree, v) => {
-    b.begin();
+    bUpper.begin();
+    if (split) {
+      bFootClose.begin();
+      bFootFar.begin();
+    }
     if (tree.palm) {
-      // (A palm's stem, as palm.ts shaped it, all of it in the first band; its fronds' rachises are its leaves'
-      // to draw: palmGeometry.ts.)
-      b.setNode(-1);
-      palmStemInto(b, tree, shape, v, footMesh);
-      const all = b.index.splice(b.start.index);
-      b.endBands([all, ...WOOD_BANDS.map(() => [])]);
+      bUpper.setNode(-1);
+      if (split) {
+        bFootClose.setNode(-1);
+        bFootFar.setNode(-1);
+        palmStemSplitInto(bUpper, bFootClose, bFootFar, tree, shape, v);
+        bFootClose.end();
+        bFootFar.end();
+      } else {
+        palmStemInto(bUpper, tree, shape, v, footMesh);
+      }
+      const all = bUpper.index.splice(bUpper.start.index);
+      bUpper.endBands([all, ...WOOD_BANDS.map(() => [])]);
       return;
     }
+
     const sk = tree.skeleton;
     const W = woodLines(tree, shape);
-    // (Each band's triangles; a piece of tube goes in the band of the thicker of its two rings.)
-    const bands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
-    const bandOf = (r: number) => WOOD_BANDS.reduce((k, e) => (r < e ? k + 1 : k), 0);
+    const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
     const trunk = sk.radius[0] || tree.size.trunkRadius;
     const hf = flareHeight(tree.size, tree.buttress ?? 0);
     const ownOf = new Float64Array(sk.count).fill(0.5);
     const kidCount = new Uint16Array(sk.count);
     let rootStemIdx = 0;
-    // (Children of a fair size: a stem dividing, not a stub or a twig leaving it.)
     for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0 && sk.radius[i] >= 0.3 * sk.radius[sk.parent[i]]) kidCount[sk.parent[i]]++;
-    const stitch = (a: number, na: number, c: number, nc: number, r: number) => {
-      const into = bands[bandOf(r)];
+
+    const stitchInto = (into: number[], a: number, na: number, c: number, nc: number) => {
       let i = 0;
       let j = 0;
       while (i < na || j < nc) {
@@ -873,9 +917,11 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         }
       }
     };
+
+    const wl = windLimbs(sk);
+
     for (let j = 0; j < sk.count; j++) {
       const p = sk.parent[j];
-      // A tube starts at a stem's foot, or where a limb leaves its parent.
       const chain: number[] = [];
       let at = p < 0 ? W.main[j] : W.line[j] && W.main[p] !== j ? j : -1;
       while (at >= 0 && W.line[at]) {
@@ -883,7 +929,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         at = W.main[at];
       }
       if (chain.length === 0) continue;
-      // (Each tube a shade of its own, from its parent's where it leaves it: no seam of colour at a fork.)
+
       const own = hash01(chain[0], v * 131 + 5);
       const ownFrom = p < 0 ? own : ownOf[p];
       const blend = p < 0 ? 1 : 4 * sk.radius[j] + 0.3;
@@ -895,24 +941,14 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       const flared = foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
       const lobe = buttSpec ? buttSpec.swell : null;
-      let u: number[] = [];
-      let last = -1;
-      let lastSides = 0;
-      let lastR = 0;
-      let lastKey = "";
-      let end = { c: [0, 1, 0], d: [0, 1, 0], r: 0, attrs: { limb: [0, 0, 0], order: 0, along: 0 } };
       const startAlong = W.line[chain[0]]![8];
-      // (Over its root flare up to where the stem first divides, if lower: a forked trunk's or a clump's stems
-      // narrow fast where they part, and that is not flare to lay bark over.)
       const parts = flared ? chain.findIndex((i) => (kidCount[i] ?? 0) > 1) : -1;
       const bark = flared ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], hf, lobe ?? undefined) : null;
       const ownAt = (along: number) => {
         const f = Math.min(1, Math.max(0, (along - startAlong) / blend));
         return ownFrom + (own - ownFrom) * f * f * (3 - 2 * f);
       };
-      // (Where a limb leaves its parent, its surface is lit as its parent's is, easing to its own over its
-      // first radius or so out of it: two tubes meet in a crease, and lit as two they show it as a seam; lit
-      // as one, the eye reads the crotch of a fork, the swell of a collar.)
+
       const parentLines = p >= 0 && shape.round ? [W.line[p], W.line[W.main[p]]].filter((l): l is Float64Array => l !== null) : [];
       const leaving = (x: number[], rLimb: number): { n: number[]; w: number } | null => {
         let best = Infinity;
@@ -935,154 +971,202 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         const t = Math.min(1, Math.max(0, best / (1.5 * rLimb)));
         return { n, w: 1 - t * t * (3 - 2 * t) };
       };
-      const ring = (c: number[], d: number[], r: number, g: number, limb: number[], order: number, along: number, blend = false): number => {
-        u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
-        if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
-        const w = cross(d, u);
-        const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
-        const swells = lobe !== null && h < 2.5 * hf;
-        // (Its bark laid over the root flare as over the stem above it: see `flareBark`.)
-        const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
-        const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
-        const footRingSides =
-          footMesh && shape.round && foot >= 0 && h <= 2.65
-            ? shape.twig.sides === 2
-              ? tree.size.trunkRadius < 0.045
-                ? FOOT_SHRUB_SIDES
-                : h <= 1.65
-                  ? FOOT_NEAR_SIDES
-                  : 80
-              : Math.max(baseSides, FOOT_MID_SIDES)
-            : baseSides;
-        const sides = tree.singleStem && shape.round && foot >= 0 && order <= 0 && h <= Math.max(2.5 * hf, 2.2) ? Math.max(footRingSides, STUMP_FOOT_SIDES) : footRingSides;
-        let first = -1;
-        // (Its numbers laid one by one (`Builder.put`), each worked out as before, without arrays a vertex.)
-        const own = ownAt(along);
-        for (let s = 0; s < sides; s++) {
-          const a = (s / sides) * Math.PI * 2;
-          const cs = Math.cos(a);
-          const sn = Math.sin(a);
-          const e0 = u[0] * cs + w[0] * sn;
-          const e1 = u[1] * cs + w[1] * sn;
-          const e2 = u[2] * cs + w[2] * sn;
-          const r0 = -u[0] * sn + w[0] * cs;
-          const r1 = -u[1] * sn + w[1] * cs;
-          const r2 = -u[2] * sn + w[2] * cs;
-          let m = 1;
-          let mA = 0;
-          let mH = 0;
-          if (swells) [m, mA, mH] = lobe(a, h);
-          // (The surface's normal: out, tipped back where it swells along the wood and round where it swells round it.)
-          const slopeAlong = g * m + r * mH * d[1];
-          const q0 = e0 - r0 * (mA / m) - d[0] * slopeAlong;
-          const q1 = e1 - r1 * (mA / m) - d[1] * slopeAlong;
-          const q2 = e2 - r2 * (mA / m) - d[2] * slopeAlong;
-          const ql = Math.hypot(q0, q1, q2) || 1;
-          let n0 = q0 / ql;
-          let n1 = q1 / ql;
-          let n2 = q2 / ql;
-          if (blend) {
-            const at = leaving([c[0] + e0 * r, c[1] + e1 * r, c[2] + e2 * r], r);
-            if (at && at.w > 0) [n0, n1, n2] = norm(add(scale([n0, n1, n2], 1 - at.w), scale(at.n, at.w)));
+
+      interface ChainSample {
+        node: number;
+        breakBefore: boolean;
+        c: number[];
+        d: number[];
+        r: number;
+        g: number;
+        limb: number[];
+        order: number;
+        along: number;
+        doBlend: boolean;
+      }
+
+      const emitChainTo = (
+        b: Builder,
+        bands: number[][],
+        samplesList: readonly ChainSample[],
+        precomputedU: readonly number[][] | null,
+        useFootClose: boolean,
+        useFootFar: boolean,
+        forceSeamIdx: number,
+        startIdx: number,
+        endIdx: number,
+        capEnd: boolean,
+      ) => {
+        let u: number[] = [];
+        let last = -1;
+        let lastSides = 0;
+        let lastR = 0;
+        let end = { c: [0, 1, 0], d: [0, 1, 0], r: 0, attrs: { limb: [0, 0, 0], order: 0, along: 0 } };
+        let inRibbon = false;
+
+        const emitRing = (idx: number, smp: ChainSample): number => {
+          const { c, d, r, g, limb, order, along, doBlend } = smp;
+          if (precomputedU) {
+            u = precomputedU[idx];
+          } else {
+            u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
+            if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
           }
-          const barkAlong = bark ? bark.along(along, a) : along;
-          b.putAt(P, c[0], c[1], c[2]);
-          b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r);
-          b.putAt(NORMAL, n0, n1, n2);
-          b.putAt(LIMB, limb[0], limb[1], limb[2], v);
-          b.putAt(WOOD, barkAlong, order, own, barkShare);
-          b.putAt(FRAME, u[0], u[1], u[2]);
-          b.putAt(AXIS, d[0], d[1], d[2]);
-          const k = b.next();
-          if (first < 0) first = k;
-        }
-        if (last >= 0) stitch(last, lastSides, first, sides, Math.max(lastR, r));
-        last = first;
-        lastSides = sides;
-        lastR = r;
-        end = { c, d, r, attrs: { limb, order, along } };
-        return first;
-      };
-      // A tube's end closed: a rounded cap (a ring part way round and its tip), or on thin wood its tip alone.
-      const capTube = () => {
-        const { c, d, r, attrs } = end;
-        const w = cross(d, u);
-        let rim = last;
-        let rimSides = lastSides;
-        if (lastSides >= CAP_RING_SIDES) {
-          const cs = Math.cos(CAP_RING);
-          const sn = Math.sin(CAP_RING);
-          let first = -1;
-          for (let s = 0; s < lastSides; s++) {
-            const a = (s / lastSides) * Math.PI * 2;
-            const e = [u[0] * Math.cos(a) + w[0] * Math.sin(a), u[1] * Math.cos(a) + w[1] * Math.sin(a), u[2] * Math.cos(a) + w[2] * Math.sin(a)];
-            const dir = [e[0] * cs + d[0] * sn, e[1] * cs + d[1] * sn, e[2] * cs + d[2] * sn];
-            const k = b.vertex({ position: c, aRadial: [...dir, r], aNormal: dir, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
-            if (first < 0) first = k;
-          }
-          stitch(rim, rimSides, first, lastSides, r);
-          rim = first;
-        }
-        const tip = b.vertex({ position: c, aRadial: [...d, r], aNormal: d, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
-        for (let s = 0; s < rimSides; s++) bands[bandOf(r)].push(rim + s, tip, rim + ((s + 1) % rimSides));
-      };
-      // (A twig, near: a ribbon of two vertices a ring, turned to the eye in the shader (engine.ts), its own
-      // side of the centre line in `aRadial.x`, as wide as the four-sided tube it was (`RIBBON_WIDE`); no normal
-      // (`aNormal` 0: the shader rounds it, facing the eye in the middle and out to its sides at its edges).
-      // Its side is the wood's way crossed with the way to the eye, so its triangles, wound from its -1 side
-      // to its +1 and on along the wood, always face the eye.)
-      let inRibbon = false;
-      const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number) => {
-        u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
-        if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
-        const own = ownAt(along);
-        let k = -1;
-        for (const side of [-RIBBON_WIDE, RIBBON_WIDE]) {
-          b.putAt(P, c[0], c[1], c[2]);
-          b.putAt(RADIAL, side, 0, 0, r);
-          b.putAt(NORMAL, 0, 0, 0);
-          b.putAt(LIMB, limb[0], limb[1], limb[2], v);
-          b.putAt(WOOD, along, order, own, 1);
-          b.putAt(FRAME, u[0], u[1], u[2]);
-          b.putAt(AXIS, d[0], d[1], d[2]);
-          const at = b.next();
-          if (k < 0) k = at;
-        }
-        if (last >= 0) bands[bandOf(Math.max(lastR, r))].push(last, last + 1, k, last + 1, k + 1, k);
-        last = k;
-        lastSides = 2;
-        lastR = r;
-        end = { c, d, r, attrs: { limb, order, along } };
-      };
-      // (Its end: a point a radius on.)
-      const ribbonTip = () => {
-        const { c, d, r, attrs } = end;
-        if (last < 0) return;
-        const tip = b.vertex({ position: [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r], aRadial: [0, 0, 0, r], aNormal: [0, 0, 0], aLimb: [...attrs.limb, v], aWood: [attrs.along + r, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
-        bands[bandOf(r)].push(last, last + 1, tip);
-      };
-      // (A ring of the tube, or of its ribbon once it is a twig: a tube closed where its ribbon starts, and a
-      // ribbon a ribbon to its end.)
-      const put = (c: number[], d: number[], r: number, g: number, limb: number[], order: number, along: number, blend = false) => {
-        const keepRound = footMesh && foot >= 0 && c[1] - sk.y[foot] <= 2.65;
-        if (!keepRound && shape.twig.sides === 2 && (inRibbon || r < TWIG)) {
-          if (!inRibbon) {
-            inRibbon = true;
-            if (last >= 0) {
-              // (Closed with its tip, and its ribbon starting at its last ring, as thick as the ribbon is here,
-              // in the tip: the piece between that ring and this one is the ribbon's.)
-              capTube();
-              last = -1;
-              ribbonRing(end.c, end.d, r, end.attrs.limb, end.attrs.order, end.attrs.along);
+          const w = cross(d, u);
+          const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
+          const swells = lobe !== null && h < 2.5 * hf;
+          const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
+          const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
+          let footRingSides = baseSides;
+          if (idx !== forceSeamIdx && shape.round && foot >= 0 && h <= 2.65) {
+            if (useFootClose) {
+              footRingSides =
+                shape.twig.sides === 2
+                  ? tree.size.trunkRadius < 0.045
+                    ? FOOT_SHRUB_SIDES
+                    : h <= 1.65
+                      ? FOOT_NEAR_SIDES
+                      : 80
+                  : Math.max(baseSides, FOOT_MID_SIDES);
+            } else if (useFootFar) {
+              footRingSides = tree.size.trunkRadius < 0.045 ? FOOT_FAR_SHRUB_SIDES : FOOT_FAR_SIDES;
             }
           }
-          ribbonRing(c, d, r, limb, order, along);
-        } else ring(c, d, r, g, limb, order, along, blend);
+          const sides =
+            idx !== forceSeamIdx && tree.singleStem && shape.round && foot >= 0 && order <= 0 && h <= Math.max(2.5 * hf, 2.2)
+              ? Math.max(footRingSides, STUMP_FOOT_SIDES)
+              : footRingSides;
+          let first = -1;
+          const ownV = ownAt(along);
+          for (let s = 0; s < sides; s++) {
+            const a = (s / sides) * Math.PI * 2;
+            const cs = Math.cos(a);
+            const sn = Math.sin(a);
+            const e0 = u[0] * cs + w[0] * sn;
+            const e1 = u[1] * cs + w[1] * sn;
+            const e2 = u[2] * cs + w[2] * sn;
+            const r0 = -u[0] * sn + w[0] * cs;
+            const r1 = -u[1] * sn + w[1] * cs;
+            const r2 = -u[2] * sn + w[2] * cs;
+            let m = 1;
+            let mA = 0;
+            let mH = 0;
+            if (swells) [m, mA, mH] = lobe(a, h);
+            const slopeAlong = g * m + r * mH * d[1];
+            const q0 = e0 - r0 * (mA / m) - d[0] * slopeAlong;
+            const q1 = e1 - r1 * (mA / m) - d[1] * slopeAlong;
+            const q2 = e2 - r2 * (mA / m) - d[2] * slopeAlong;
+            const ql = Math.hypot(q0, q1, q2) || 1;
+            let n0 = q0 / ql;
+            let n1 = q1 / ql;
+            let n2 = q2 / ql;
+            if (doBlend) {
+              const atPt = leaving([c[0] + e0 * r, c[1] + e1 * r, c[2] + e2 * r], r);
+              if (atPt && atPt.w > 0) [n0, n1, n2] = norm(add(scale([n0, n1, n2], 1 - atPt.w), scale(atPt.n, atPt.w)));
+            }
+            const barkAlong = bark ? bark.along(along, a) : along;
+            b.putAt(P, c[0], c[1], c[2]);
+            b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r);
+            b.putAt(NORMAL, n0, n1, n2);
+            b.putAt(LIMB, limb[0], limb[1], limb[2], v);
+            b.putAt(WOOD, barkAlong, order, ownV, barkShare);
+            b.putAt(FRAME, u[0], u[1], u[2]);
+            b.putAt(AXIS, d[0], d[1], d[2]);
+            const k = b.next();
+            if (first < 0) first = k;
+          }
+          if (last >= 0) stitchInto(bands[bands.length === 1 ? 0 : bandOf(Math.max(lastR, r))], last, lastSides, first, sides);
+          last = first;
+          lastSides = sides;
+          lastR = r;
+          end = { c, d, r, attrs: { limb, order, along } };
+          return first;
+        };
+
+        const capTube = () => {
+          const { c, d, r, attrs } = end;
+          const into = bands[bands.length === 1 ? 0 : bandOf(r)];
+          const w = cross(d, u);
+          let rim = last;
+          let rimSides = lastSides;
+          if (lastSides >= CAP_RING_SIDES) {
+            const cs = Math.cos(CAP_RING);
+            const sn = Math.sin(CAP_RING);
+            let first = -1;
+            for (let s = 0; s < lastSides; s++) {
+              const a = (s / lastSides) * Math.PI * 2;
+              const e = [u[0] * Math.cos(a) + w[0] * Math.sin(a), u[1] * Math.cos(a) + w[1] * Math.sin(a), u[2] * Math.cos(a) + w[2] * Math.sin(a)];
+              const dir = [e[0] * cs + d[0] * sn, e[1] * cs + d[1] * sn, e[2] * cs + d[2] * sn];
+              const k = b.vertex({ position: c, aRadial: [...dir, r], aNormal: dir, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+              if (first < 0) first = k;
+            }
+            stitchInto(into, rim, rimSides, first, lastSides);
+            rim = first;
+          }
+          const tip = b.vertex({ position: c, aRadial: [...d, r], aNormal: d, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+          for (let s = 0; s < rimSides; s++) into.push(rim + s, tip, rim + ((s + 1) % rimSides));
+        };
+
+        const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number) => {
+          u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
+          if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
+          const ownV = ownAt(along);
+          let k = -1;
+          for (const side of [-RIBBON_WIDE, RIBBON_WIDE]) {
+            b.putAt(P, c[0], c[1], c[2]);
+            b.putAt(RADIAL, side, 0, 0, r);
+            b.putAt(NORMAL, 0, 0, 0);
+            b.putAt(LIMB, limb[0], limb[1], limb[2], v);
+            b.putAt(WOOD, along, order, ownV, 1);
+            b.putAt(FRAME, u[0], u[1], u[2]);
+            b.putAt(AXIS, d[0], d[1], d[2]);
+            const atIdx = b.next();
+            if (k < 0) k = atIdx;
+          }
+          if (last >= 0) bands[bands.length === 1 ? 0 : bandOf(Math.max(lastR, r))].push(last, last + 1, k, last + 1, k + 1, k);
+          last = k;
+          lastSides = 2;
+          lastR = r;
+          end = { c, d, r, attrs: { limb, order, along } };
+        };
+
+        const ribbonTip = () => {
+          const { c, d, r, attrs } = end;
+          if (last < 0) return;
+          const tip = b.vertex({ position: [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r], aRadial: [0, 0, 0, r], aNormal: [0, 0, 0], aLimb: [...attrs.limb, v], aWood: [attrs.along + r, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+          bands[bands.length === 1 ? 0 : bandOf(r)].push(last, last + 1, tip);
+        };
+
+        for (let idx = startIdx; idx <= endIdx; idx++) {
+          const smp = samplesList[idx];
+          b.setNode(smp.node);
+          if (idx > startIdx && smp.breakBefore) last = -1;
+          const h = foot >= 0 ? smp.c[1] - sk.y[foot] : 0;
+          const keepRound = (useFootClose || useFootFar) && foot >= 0 && h <= 2.65;
+          if (!keepRound && idx !== forceSeamIdx && shape.twig.sides === 2 && (inRibbon || smp.r < TWIG)) {
+            if (!inRibbon) {
+              inRibbon = true;
+              if (last >= 0) {
+                capTube();
+                last = -1;
+                ribbonRing(end.c, end.d, smp.r, end.attrs.limb, end.attrs.order, end.attrs.along);
+              }
+            }
+            ribbonRing(smp.c, smp.d, smp.r, smp.limb, smp.order, smp.along);
+          } else {
+            emitRing(idx, smp);
+          }
+        }
+        if (capEnd) {
+          if (inRibbon) ribbonTip();
+          else capTube();
+        }
       };
-      const wl = windLimbs(sk);
+
+      const chainSamples: ChainSample[] = [];
+      let lastKey = "";
       for (let q = 0; q < chain.length; q++) {
         const i = chain[q];
-        b.setNode(i);
         const line = W.line[i]!;
         const limbNode = wl.node[i];
         const limb = wl.foot(i);
@@ -1094,26 +1178,87 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
           const c = [line[o], line[o + 1], line[o + 2]];
           const d = [line[o + 3], line[o + 4], line[o + 5]];
           if (s === 0) {
-            // (Where one piece runs on into the next, they share a ring; where a tube runs on into wood of
-            // another limb or order, which the wind moves its own way, a ring of its own starts it again.)
             if (q > 0 && key === lastKey) continue;
-            if (q > 0) last = -1;
             if (q === 0 && foot >= 0) {
-              // (A stem's foot goes on a little into the ground, so it stands in it on a slope.)
               const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6];
-              put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, tree.singleStem || footMesh ? line[o + 6] : line[o + 6] * 1.15, 0, limb, woodOrder, line[o + 8] - deep);
+              chainSamples.push({
+                node: i,
+                breakBefore: false,
+                c: [c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep],
+                d,
+                r: tree.singleStem || footMesh ? line[o + 6] : line[o + 6] * 1.15,
+                g: 0,
+                limb,
+                order: woodOrder,
+                along: line[o + 8] - deep,
+                doBlend: false,
+              });
             }
           }
-          put(c, d, line[o + 6], line[o + 7], limb, woodOrder, line[o + 8], q === 0 && parentLines.length > 0);
+          chainSamples.push({
+            node: i,
+            breakBefore: s === 0 && q > 0,
+            c,
+            d,
+            r: line[o + 6],
+            g: line[o + 7],
+            limb,
+            order: woodOrder,
+            along: line[o + 8],
+            doBlend: q === 0 && parentLines.length > 0,
+          });
         }
         lastKey = key;
       }
-      if (inRibbon) ribbonTip();
-      else capTube();
-      // Radiating surface roots on mature near-tier flared stems: sinuous tapering tubes emerging from the
-      // strongest buttress ridges, hugging the turf, and diving underground at their capped tips.
+
+      if (split && foot >= 0 && chainSamples.length > 0) {
+        // Compute exact parallel-transported frame `u` across the full stem once so close/far/upper agree at the seam.
+        const preU: number[][] = new Array(chainSamples.length);
+        let curU: number[] = [];
+        for (let idx = 0; idx < chainSamples.length; idx++) {
+          const d = chainSamples[idx].d;
+          curU = curU.length ? norm(sub(curU, scale(d, dot(curU, d)))) : basis(d)[0];
+          if (!Number.isFinite(curU[0]) || Math.hypot(curU[0], curU[1], curU[2]) < 0.5) curU = basis(d)[0];
+          preU[idx] = curU;
+        }
+        const footY0 = sk.y[foot];
+        const seamIdx = chainSamples.findIndex((smp) => smp.c[1] - footY0 >= FOOT_SPLIT_Y);
+        const footEnd = seamIdx >= 0 ? seamIdx : chainSamples.length - 1;
+        const closeBands = [bFootClose.index];
+        const farBands = [bFootFar.index];
+        emitChainTo(bFootClose, closeBands, chainSamples, preU, true, false, seamIdx, 0, footEnd, seamIdx < 0);
+
+        const farSamples: ChainSample[] = [];
+        const farPreU: number[][] = [];
+        let lastFarH = -1e9;
+        let farSeamIdx = -1;
+        for (let idx = 0; idx <= footEnd; idx++) {
+          const h = chainSamples[idx].c[1] - footY0;
+          const mustKeep =
+            idx === 0 ||
+            idx === 1 ||
+            idx === footEnd ||
+            chainSamples[idx].breakBefore ||
+            Math.abs(h - 1.4) < 0.06 ||
+            h - lastFarH >= 0.28;
+          if (mustKeep) {
+            if (idx === seamIdx) farSeamIdx = farSamples.length;
+            farSamples.push(chainSamples[idx]);
+            farPreU.push(preU[idx]);
+            lastFarH = h;
+          }
+        }
+        emitChainTo(bFootFar, farBands, farSamples, farPreU, false, true, farSeamIdx, 0, farSamples.length - 1, seamIdx < 0);
+
+        if (seamIdx >= 0) {
+          emitChainTo(bUpper, upperBands, chainSamples, preU, false, false, seamIdx, seamIdx, chainSamples.length - 1, true);
+        }
+      } else {
+        emitChainTo(bUpper, upperBands, chainSamples, null, footMesh && foot >= 0, false, -1, 0, chainSamples.length - 1, true);
+      }
+
       if (ownRoots && buttSpec && sk.radius[foot] >= 0.12) {
-        b.setNode(-2);
+        bUpper.setNode(-2);
         const rFoot = sk.radius[foot];
         const butt = tree.buttress ?? 0.25;
         const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
@@ -1192,21 +1337,21 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
               const q1 = ru[1] * nu + rw[1] * nw - d[1] * slope;
               const q2 = ru[2] * nu + rw[2] * nw - d[2] * slope;
               const ql = Math.hypot(q0, q1, q2) || 1;
-              b.putAt(P, c[0], c[1], c[2]);
-              b.putAt(RADIAL, e0, e1, e2, r);
-              b.putAt(NORMAL, q0 / ql, q1 / ql, q2 / ql);
-              b.putAt(LIMB, rootLimb[0], rootLimb[1], rootLimb[2], v);
-              b.putAt(WOOD, rootAlong, 0, ownFrom, 0.75);
-              b.putAt(FRAME, ru[0], ru[1], ru[2]);
-              b.putAt(AXIS, d[0], d[1], d[2]);
-              const idx = b.next();
+              bUpper.putAt(P, c[0], c[1], c[2]);
+              bUpper.putAt(RADIAL, e0, e1, e2, r);
+              bUpper.putAt(NORMAL, q0 / ql, q1 / ql, q2 / ql);
+              bUpper.putAt(LIMB, rootLimb[0], rootLimb[1], rootLimb[2], v);
+              bUpper.putAt(WOOD, rootAlong, 0, ownFrom, 0.75);
+              bUpper.putAt(FRAME, ru[0], ru[1], ru[2]);
+              bUpper.putAt(AXIS, d[0], d[1], d[2]);
+              const idx = bUpper.next();
               if (firstV < 0) firstV = idx;
             }
             ringIds.push(firstV);
-            if (k > 0) stitch(ringIds[k - 1], ROOT_SIDES, firstV, ROOT_SIDES, Math.max(rads[k - 1], r));
+            if (k > 0) stitchInto(upperBands[0], ringIds[k - 1], ROOT_SIDES, firstV, ROOT_SIDES);
           }
           const dStart = dirs[0];
-          const startApex = b.vertex({
+          const startApex = bUpper.vertex({
             position: pts[0],
             aRadial: [-dStart[0], -dStart[1], -dStart[2], 0.1 * rads[0]],
             aNormal: [-dStart[0], -dStart[1], -dStart[2]],
@@ -1216,9 +1361,9 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
             aAxis: dStart,
           });
           const r0 = ringIds[0];
-          for (let s = 0; s < ROOT_SIDES; s++) bands[0].push(r0 + s, r0 + ((s + 1) % ROOT_SIDES), startApex);
+          for (let s = 0; s < ROOT_SIDES; s++) upperBands[0].push(r0 + s, r0 + ((s + 1) % ROOT_SIDES), startApex);
           const dEnd = dirs[dirs.length - 1];
-          const endApex = b.vertex({
+          const endApex = bUpper.vertex({
             position: pts[pts.length - 1],
             aRadial: [dEnd[0], dEnd[1], dEnd[2], rTip],
             aNormal: dEnd,
@@ -1228,13 +1373,23 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
             aAxis: dEnd,
           });
           const rLast = ringIds[ringIds.length - 1];
-          for (let s = 0; s < ROOT_SIDES; s++) bands[0].push(rLast + s, endApex, rLast + ((s + 1) % ROOT_SIDES));
+          for (let s = 0; s < ROOT_SIDES; s++) upperBands[0].push(rLast + s, endApex, rLast + ((s + 1) % ROOT_SIDES));
         }
       }
     }
-    b.endBands(bands);
+    bUpper.endBands(upperBands);
+    if (split) {
+      bFootClose.end();
+      bFootFar.end();
+    }
   });
-  return b.done();
+
+  const upper = bUpper.done();
+  return {
+    upper,
+    footClose: split ? bFootClose.done() : upper,
+    footFar: split ? bFootFar.done() : upper,
+  };
 }
 
 function add(a: number[], b: number[]): number[] {

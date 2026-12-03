@@ -496,6 +496,19 @@ export const rotateVec3DispGpu = Fn(([v, omega]: [Vec3, Vec3]) => {
   return t.mul(sn).add(cross(k, t).mul(omc)).mul(mask);
 });
 
+/** Precompute Rodrigues axis/trig terms once from `omega` so rotating multiple vectors skips redundant `length`/`sin`/`cos`. */
+export function makeRotVec3Gpu(omega: Vec3): (v: Vec3) => Vec3 {
+  const ang = length(omega);
+  const mask = clamp(ang.mul(1e4), float(0), float(1));
+  const k = omega.div(max(ang, float(1e-5)));
+  const sn = sin(ang).mul(mask);
+  const omc = float(1).sub(cos(ang)).mul(mask);
+  return (v: Vec3) => {
+    const t = cross(k, v);
+    return v.add(t.mul(sn)).add(cross(k, t).mul(omc));
+  };
+}
+
 /** TSL 3D rotation-vector composition `log(exp(pOmega) * exp(dOmega))`. */
 export const composeRotVecGpu = Fn(([pOmega, dOmega]: [Vec3, Vec3]) => {
   const pa = length(pOmega);
