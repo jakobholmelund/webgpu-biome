@@ -3717,10 +3717,24 @@ export function createTrees(options: TreesOptions): Trees {
   const materials: THREE.Material[] = [];
   const meshes: { mesh: THREE.Mesh; tier: number; wood: boolean }[] = [];
   const offsetsFor = (t: number) => Array.from({ length: V }, (_, v) => (t * V + v) * 5 * 4);
+  /**
+   * Each set of pieces' attributes as made for its first mesh: a mesh drawing the same pieces again (the impostors'
+   * bake) takes these, so the graphics card holds them once (three.js keeps a buffer for each attribute object).
+   */
+  const attributesOf = new Map<Pieces, { attributes: [string, THREE.BufferAttribute][]; index: THREE.BufferAttribute }>();
+  const piecesAttributes = (set: Pieces) => {
+    let got = attributesOf.get(set);
+    if (!got) {
+      got = { attributes: Object.entries(set.attributes).map(([name, a]) => [name, new THREE.BufferAttribute(a.array, a.size)]), index: new THREE.BufferAttribute(set.index, 1) };
+      attributesOf.set(set, got);
+    }
+    return got;
+  };
   const geometryOf = (set: Pieces, args: THREE.IndirectStorageBufferAttribute, t: number) => {
     const g = new THREE.BufferGeometry();
-    for (const [name, a] of Object.entries(set.attributes)) g.setAttribute(name, new THREE.BufferAttribute(a.array, a.size));
-    g.setIndex(new THREE.BufferAttribute(set.index, 1));
+    const { attributes, index } = piecesAttributes(set);
+    for (const [name, a] of attributes) g.setAttribute(name, a);
+    g.setIndex(index);
     g.setIndirect(args, offsetsFor(t));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
     return g;
@@ -4169,8 +4183,10 @@ export function createTrees(options: TreesOptions): Trees {
       if (set.index.length === 0) return;
       const args = makeBakeArgs(set);
       const geom = new THREE.BufferGeometry();
-      for (const [name, a] of Object.entries(set.attributes)) geom.setAttribute(name, new THREE.BufferAttribute(a.array, a.size));
-      geom.setIndex(new THREE.BufferAttribute(set.index, 1));
+      // (The drawn meshes' own attributes, not copies: the bake's meshes are freed with them, in `dispose`.)
+      const { attributes, index } = piecesAttributes(set);
+      for (const [name, a] of attributes) geom.setAttribute(name, a);
+      geom.setIndex(index);
       geom.setIndirect(args, 0);
       geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
       const mesh = new THREE.Mesh(geom, mat);

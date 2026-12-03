@@ -79,10 +79,15 @@ trees.update(renderer, camera, timeSeconds);
   whose air knows the hole's edge passes it the edge as uniforms.
   On Riviera (c01: 8,632 trees on 18 holes, 164 variants) the course's set
   takes 5.2 s to make where a hole's alone took 2.1 to 3.3 s, and holds
-  0.9 GB of the graphics card's memory where a hole's held 0.5 to 0.58 GB;
+  0.71 GB of the graphics card's memory where a hole's held 0.45 to 0.46 GB;
   on c11 (8,585 trees, 285 variants), 9.5 s against 4.6 to 6.3 s, and
-  2.1 GB against 1.1 to 1.3 GB (most of it the variants' pieces, so it goes
-  with the variants, not the trees). Every hole after the first then takes
+  1.49 GB against 0.85 to 0.97 GB (most of it the variants' pieces, so it
+  goes with the variants, not the trees). Fewer variants
+  (`variants: { mostShapes }`) hold less, and stretch more trees further
+  from theirs: with `mostShapes: 4`, Riviera's set has 93 variants, takes
+  3.4 s and holds 0.45 GB, a hole's, with 28% of its trees' crowns stretched
+  past `stretch` (a hole's own variants: under 1%); c11's, 230 variants,
+  7.7 s and 1.27 GB, 12% past. Every hole after the first then takes
   no time in the library and builds no shaders, and a frame costs what a
   hole's alone did (this Mac, in the browser: `lab/holes.html`, driven by
   `node tools/holes.mjs`).
