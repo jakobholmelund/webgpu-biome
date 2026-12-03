@@ -661,7 +661,10 @@ export function createTrees(options: TreesOptions): Trees {
     if (!scanned || !seasonal || l.flowers) return;
     const needles = l.spray === "tufts";
     if (!needles && !(sp.architecture === "broadleaf" && ["alternate", "opposite", "hanging", "weeping"].includes(l.spray))) return;
-    return { needles, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite", length: needles ? needleOf(l) : l.leafCm / 100, hang: l.hang ?? 0 };
+    const branched = l.spray === "alternate" || l.spray === "opposite"
+      ? { reach: 1.44 * nearCardHalf(l), perSpray: l.perSpray } : undefined;
+    return { needles, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite",
+      length: needles ? needleOf(l) : l.leafCm / 100, hang: l.hang ?? 0, branched };
   };
   const closeByVariant = plan.variants.map(v => detailFor(species[v.species], looks[v.species]));
   const closeFoliage = closeByVariant.some(Boolean);
@@ -999,7 +1002,11 @@ export function createTrees(options: TreesOptions): Trees {
     if (!r.close) return;
     const { cardIndexCount, radius, minY, maxY } = r.close;
     closeOffsets.push((TIERS * V + v) * 20);
-    const range = closeByVariant[v]?.needles ? NEEDLE_CLOSE_DISTANCE : CLOSE_DISTANCE;
+    const detail = closeByVariant[v];
+    // Resolve small blades only within a few metres. At equal angular size a red
+    // oak's 17 cm leaves hold parallax farther away than a live oak's 5 cm leaves.
+    const leafRange = detail?.branched ? Math.min(CLOSE_DISTANCE, Math.max(6, detail.length * 88)) : CLOSE_DISTANCE;
+    const range = detail?.needles ? NEEDLE_CLOSE_DISTANCE : leafRange;
     variantData.set([radius, minY, maxY, range], (V1 * 4 + v) * 4);
     dabArgs.array.set([r.indexCount - cardIndexCount, 0, r.firstIndex + cardIndexCount, r.baseVertex, 0], (TIERS * V + v) * 5);
   });
@@ -3004,11 +3011,14 @@ export function createTrees(options: TreesOptions): Trees {
             const barkLight = dot(base, vec3(0.2126, 0.7152, 0.0722));
             base = mix(base, vec3(1.42, 0.86, 0.49).mul(barkLight), twig);
           }
-          if (vThru) base = base.add(vThru.xyz.mul(vThru.w).mul(leafThin(ownLeaf ? mark.g : float(0.5))));
+          // Light passing through a close blade is filtered by the same pigment
+          // as reflected light. A uniform additive term washes its veins away.
+          const pigment = tissue ? select(tissue.equal(BLADE), clamp(mark.r.mul(PHOTO_TONE), 0.52, 1.55), float(1)) : float(1);
+          if (vThru) base = base.add(vThru.xyz.mul(vThru.w).mul(leafThin(ownLeaf ? mark.g : float(0.5))).mul(pigment));
           if (vTissue) {
             const lamina = mark.b;
             const midrib = float(1).sub(smoothstep(float(0.20), float(0.66), lamina));
-            base = base.mul(float(1).add(midrib.mul(vTissue.w).mul(0.36))).add(vTissue.xyz.mul(lamina));
+            base = base.mul(float(1).add(midrib.mul(vTissue.w).mul(0.36))).add(vTissue.xyz.mul(lamina).mul(pigment));
           }
           // (Its flowers in their own colour: the light on the leaf there, the air's own taken off and put back.)
           if (vFlower && vFlowerAir && flower) base = mix(base, base.sub(vFlowerAir.xyz).mul(vFlower.xyz).add(vFlowerAir.xyz), flower.mul(inBloom));

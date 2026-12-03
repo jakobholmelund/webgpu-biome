@@ -2,6 +2,7 @@
 // space. A complete shoot keeps a single wood attachment and wind pivot.
 import type { Builder } from "./geometry.ts";
 import { type ScanLook, fascicleSize } from "./scans.ts";
+import { broadleafNodes } from "./sprays.ts";
 import { hash01 } from "./variants.ts";
 
 export interface ShootDetail {
@@ -10,6 +11,8 @@ export interface ShootDetail {
   needles: boolean;
   needlesPerFascicle?: ScanLook["needlesPerFascicle"];
   paired: boolean;
+  /** The photographed sprig has a main shoot and shorter leafy laterals. */
+  branched?: { reach: number; perSpray?: number };
   hang: number;
 }
 
@@ -32,7 +35,7 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
   limb: Point, variant: number, key: number): void {
   const rand = (n: number) => hash01(key, n + 187);
   const L = detail.length * (0.85 + 0.30 * rand(1));
-  const stemLength = L * (detail.needles ? 1.9 : 3.4);
+  const stemLength = detail.branched?.reach ?? L * (detail.needles ? 1.9 : 3.4);
   const direction = normalized([0.82 * tangent[0] + 0.4 * canopy[0] + 0.65 * (rand(2) - 0.5),
     0.80 * tangent[1] + 0.26 - 0.82 * detail.hang + 0.32 * (rand(3) - 0.5),
     0.82 * tangent[2] + 0.4 * canopy[2] + 0.65 * (rand(4) - 0.5)]);
@@ -104,13 +107,19 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
     tip[1] -= length * (0.08 + 0.14 * detail.hang);
     const folded = offset(mid, normal, length * 0.075);
     const w = length * 0.67;
-    const first = vertex(foot, normal, BLADE, 0, -1);
-    vertex(offset(mid, tilted, -w), normalized(offset(normal, tilted, -0.32)), BLADE, -1, 0);
+    // The transparent atlas gutter (~4% of a blade) lies behind the insertion.
+    // Cover the full scan so basal ears and asymmetric lobes survive the fold.
+    const base = offset(foot, shoot, -0.04 * length);
+    const end = offset(tip, shoot, 0.04 * length);
+    const left = normalized(offset(normal, tilted, -0.32));
+    const right = normalized(offset(normal, tilted, 0.32));
+    const first = vertex(offset(base, tilted, -w), left, BLADE, -1, -1);
+    vertex(offset(base, tilted, w), right, BLADE, 1, -1);
     vertex(folded, normal, BLADE, 0, 0);
-    vertex(offset(mid, tilted, w), normalized(offset(normal, tilted, 0.32)), BLADE, 1, 0);
-    vertex(tip, normal, BLADE, 0, 1);
-    b.index.push(first, first + 1, first + 2, first, first + 2, first + 3,
-      first + 1, first + 4, first + 2, first + 2, first + 4, first + 3);
+    vertex(offset(end, tilted, -w), left, BLADE, -1, 1);
+    vertex(offset(end, tilted, w), right, BLADE, 1, 1);
+    b.index.push(first, first + 2, first + 1, first, first + 3, first + 2,
+      first + 2, first + 3, first + 4, first + 2, first + 4, first + 1);
   };
   const radialAt = (side: Point, up: Point, angle: number) =>
     side.map((v, i) => v * Math.cos(angle) + up[i] * Math.sin(angle));
@@ -228,6 +237,35 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
       const distal = normalized(tip.map((v, i) => v - middle[i]));
       const budLength = Math.max(0.006, Math.min(0.023, L * (terminal ? 0.19 : 0.12)));
       bud(tip, distal, budLength, 12000 + 47 * j);
+    }
+    return;
+  }
+
+  if (detail.branched) {
+    const { perSpray } = detail.branched;
+    const fill = (twig: (t: number) => Point, axis: Point, span: number, main: boolean, start: number, twist: number) => {
+      const side = normalTo(axis), up = normalized(cross(axis, side));
+      const middle = twig(0.54);
+      const along = normalized(twig(1).map((v, i) => v - middle[i]));
+      let k = start;
+      broadleafNodes(L, span, main, detail.paired, Math.min(perSpray ?? 8, 16), () => rand(k++), (t, angle, size) => {
+        const around = twist + 1.4 * t + 0.42 * (rand(k + 120) - 0.5);
+        const outward = radialAt(side, up, around);
+        const dir = normalized(along.map((v, i) => v * Math.cos(angle) + outward[i] * Math.sin(angle)
+          - (i === 1 ? 0.12 + 0.18 * rand(k + 121) : 0)));
+        blade(twig(t), dir, size, 0.34 * Math.sin(around) + 0.62 * (rand(k + 122) - 0.5));
+      });
+    };
+    fill(stem, direction, stemLength, true, 600, phase);
+    for (let j = 0; j < 2; j++) {
+      const turn = phase + j * 2.40 + 0.5 * (rand(760 + j) - 0.5);
+      const radial = radialAt(side, up, turn);
+      const spread = 0.82 + 0.38 * rand(770 + j);
+      const axis = normalized(direction.map((v, i) => v + radial[i] * spread));
+      const length = stemLength * (0.44 + 0.16 * rand(780 + j));
+      const base = stem(0.20 + 0.29 * j + 0.08 * rand(790 + j));
+      const twig = wood(base, axis, length, Math.max(0.0009, L * 0.018), radial);
+      fill(twig, axis, length, false, 900 + j * 290, turn);
     }
     return;
   }

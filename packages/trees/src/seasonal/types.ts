@@ -2,6 +2,11 @@ import { type Stand } from "../stand.ts";
 import { type TreeSpecies } from "../species.ts";
 import { type TreeSize } from "../tree.ts";
 
+// Large and small blades both occupy the lateral shoots of a branching hardwood crown.
+export function bearsLeafySpurs(sp: TreeSpecies): boolean {
+  return sp.architecture === "broadleaf" && (sp.leafKind === "broad" || sp.leafKind === "small");
+}
+
 /** Whole-tree growth algorithm selected at construction. */
 export type TreeGrowthModel = "classic" | "seasonal";
 

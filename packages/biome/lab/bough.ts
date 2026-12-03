@@ -2,7 +2,7 @@ import { fitToWorld } from "webgpu-trees";
 import type { Biome, BiomePose } from "../src/index.ts";
 
 /** Find a living bough reachable on foot from the recipe's under-canopy stop. */
-export function pineBoughPose(biome: Biome): BiomePose {
+export function boughPose(biome: Biome, speciesName?: string): BiomePose {
   const anchor = biome.recipe.views?.under ?? biome.recipe.vista;
   const { placements, variants } = biome.trees.plan;
   const bounds = biome.substrate.bounds;
@@ -11,7 +11,8 @@ export function pineBoughPose(biome: Biome): BiomePose {
   let pose = anchor;
   for (const tree of placements) {
     const kind = biome.sandbox.species[variants[tree.variant].species];
-    if (!kind?.latin?.startsWith("Pinus ") || tree.size.height < 5) continue;
+    const matches = speciesName ? kind?.name === speciesName : kind?.latin?.startsWith("Pinus ");
+    if (!matches || tree.size.height < 5) continue;
     const distance = Math.hypot(tree.x - anchor[0], tree.z - anchor[1]);
     const cost = 0.025 * distance + 0.12 * Math.abs(tree.size.height - 11);
     if (cost >= best) continue;

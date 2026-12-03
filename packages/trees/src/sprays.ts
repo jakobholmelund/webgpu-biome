@@ -525,6 +525,27 @@ function along(pts: Twig["pts"], s: number): { x: number; y: number; a: number }
 
 const UP = Math.PI / 2;
 
+/** Alternate or opposite leaves along a shoot, closer together towards the terminal bud.
+ * Both the photographed sprays and the walk-up wood use these attachment positions in metres. */
+export function broadleafNodes(leafLength: number, shootLength: number, main: boolean, paired: boolean,
+  perSpray: number | undefined, rnd: () => number, put: (at: number, angle: number, length: number) => void): void {
+  let at = (main ? 0.22 : 0.12) + rnd() * 0.06;
+  let side = rnd() < 0.5 ? 1 : -1;
+  const gap = Math.max(0.12, leafLength * 0.42 / shootLength);
+  const density = perSpray ? Math.max(1, perSpray / 8) : 1;
+  const length = () => leafLength * (0.82 + rnd() * 0.3);
+  while (at < 0.92) {
+    for (const sign of paired ? [1, -1] : [(side = -side)]) {
+      put(at, sign * (0.55 + rnd() * 0.45), length() * (1 - 0.15 * at));
+    }
+    at += (gap / density) * (0.8 + rnd() * 0.4) * (1 - 0.35 * at);
+  }
+  const tipLeaves = paired ? 3 : 2 + Math.floor(rnd() * 2);
+  for (let k = 0; k < tipLeaves; k++) {
+    put(1, (k - (tipLeaves - 1) / 2) * 0.45 + (rnd() - 0.5) * 0.2, length() * 0.95);
+  }
+}
+
 /** A near card's spray of `look`'s leaves, `extent` metres across: a short twig or two and their leaves, in metres from its foot. */
 function nearSpray(look: ScanLook, extent: number, rnd: () => number, density = 0.5): { twigs: Twig[]; leaves: LeafAt[] } {
   const L = look.leafCm / 100;
@@ -571,22 +592,10 @@ function nearSpray(look: ScanLook, extent: number, rnd: () => number, density = 
   for (const sh of shoots) {
     const first = sh === shoots[0];
     if (kind === "alternate" || kind === "opposite") {
-      // (A leaf at each node, to either side in turn (or a pair), set off from the shoot and forward; nodes
-      // closer towards the tip, and a few leaves gathered at it.)
-      let s = (first ? 0.22 : 0.12) + rnd() * 0.06;
-      let side = rnd() < 0.5 ? 1 : -1;
-      const gap = Math.max(0.12, (L * 0.42) / sh.len);
-      const per = look.perSpray ? Math.max(1, look.perSpray / 8) : 1;
-      while (s < 0.92) {
-        const p = along(sh.pts, s);
-        for (const sd of kind === "opposite" ? [1, -1] : [(side = -side)]) {
-          leaves.push({ x: p.x, y: p.y, ang: p.a + sd * (0.55 + rnd() * 0.45), len: size() * (1 - 0.15 * s) });
-        }
-        s += (gap / per) * (0.8 + rnd() * 0.4) * (1 - 0.35 * s);
-      }
-      const tip = sh.pts[sh.pts.length - 1];
-      const n = kind === "opposite" ? 3 : 2 + Math.floor(rnd() * 2);
-      for (let k = 0; k < n; k++) leaves.push({ x: tip.x, y: tip.y, ang: tip.a + (k - (n - 1) / 2) * 0.45 + (rnd() - 0.5) * 0.2, len: size() * 0.95 });
+      broadleafNodes(L, sh.len, first, kind === "opposite", look.perSpray, rnd, (s, angle, length) => {
+        const p = s === 1 ? sh.pts[sh.pts.length - 1] : along(sh.pts, s);
+        leaves.push({ x: p.x, y: p.y, ang: p.a + angle, len: length });
+      });
     } else if (kind === "hanging") {
       // (A few long leaves alternate along the shoot's outer stretch, each hanging on its stalk beside it,
       // sickle-curved and edge on, a little apart: gathered at its end, they lay over one another into a lobed
@@ -1160,6 +1169,8 @@ export function drawCloseOrgans(out: Pixels, row: number, n: number, sheet: Shee
     // and tapers almost to nothing at the tip. Preserve the actual scan's
     // pigment detail inside the lamina and its silhouette at the margins.
     L.warm = new Float32Array(cell * cell);
+    const scannedTone = sheet?.set.sprites.length ? L.tone.slice() : undefined;
+    const step = Math.max(1, Math.round(cell / 72));
     for (let j = 0; j < cell; j++) {
       let lo = 0, hi = cell - 1;
       while (lo < hi && L.cover[j * cell + lo] < 0.4) lo++;
@@ -1173,7 +1184,25 @@ export function drawCloseOrgans(out: Pixels, row: number, n: number, sheet: Shee
         const away = (i - axis) / radius;
         const rib = Math.abs(away) < 4 ? Math.exp(-0.5 * away * away) : 0;
         const pigment = clamp01(L.tone[o] / L.cover[o]);
-        L.warm[o] = L.cover[o] * (0.56 + 0.37 * pigment - (0.38 + 0.12 * (1 - t)) * rib);
+        // Preserve the scan's fine relief across the atlas resample. A
+        // coverage-weighted neighbourhood keeps transparent edges from
+        // becoming light rims on pale leaves.
+        let thickness = 0;
+        if (scannedTone) {
+          const left = j * cell + Math.max(0, i - step), right = j * cell + Math.min(cell - 1, i + step);
+          const below = Math.max(0, j - step) * cell + i, above = Math.min(cell - 1, j + step) * cell + i;
+          const weight = L.cover[left] + L.cover[right] + L.cover[below] + L.cover[above];
+          if (weight > 0.01) {
+            const mean = (scannedTone[left] + scannedTone[right] + scannedTone[below] + scannedTone[above]) / weight;
+            const relief = Math.max(-0.075, Math.min(0.075, 1.1 * (pigment - mean)));
+            L.tone[o] = L.cover[o] * clamp01(pigment + relief);
+          }
+          // leaf() stores the source transmission with this organ's fixed
+          // 0.55 variation value. Recover it for the optical-thickness map.
+          const transmission = clamp01((L.own[o] / L.cover[o] - 0.55 * 0.55) / 0.45);
+          thickness = (transmission - 0.5) * 0.34;
+        }
+        L.warm[o] = L.cover[o] * clamp01(0.56 + 0.37 * pigment + thickness - (0.38 + 0.12 * (1 - t)) * rib);
       }
     }
     write(out, (NEAR_CARDS - 1) * n + (tile % 2) * cell, row * n + Math.floor(tile / 2) * cell, cell, L, LEAF, false);

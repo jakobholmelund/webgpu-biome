@@ -86,7 +86,7 @@ import {
   createFlora,
 } from "webgpu-flora";
 import { type BridgeView, createLabReplayer } from "./bridge-state.ts";
-import { pineBoughPose } from "./pineBough.ts";
+import { boughPose } from "./bough.ts";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
 type StudioMode = "biome" | "flora" | "rocks" | "nursery";
@@ -101,14 +101,6 @@ const STUDIO_REFS = import.meta.glob(["../../rocks/lab/references/*.jpg", "../..
 function camelToKebab(id: string): string {
   return id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
-
-const VIEW_STOPS: Record<ViewId, { label: string; pose: (b: Biome) => readonly [number, number, number, number, number] }> = {
-  vista: { label: "Vista", pose: (b) => b.recipe.vista },
-  edge: { label: "Wood Edge", pose: (b) => b.recipe.views?.edge ?? [-12, 22, 1.75, 0.25, -0.06] },
-  under: { label: "Under Canopy", pose: (b) => b.recipe.views?.under ?? [-6, -24, 1.7, -0.3, 0.08] },
-  bough: { label: "Pine Bough", pose: pineBoughPose },
-  floor: { label: "Forest Floor", pose: (b) => b.recipe.views?.floor ?? [8, 18, 0.35, 0.4, -0.18] },
-};
 
 const FLORA_VIEW_STOPS: Record<FloraViewId, { label: string; pose: readonly [number, number, number, number, number] }> = {
   specimen: { label: "Specimen", pose: [0, 1.85, 0.72, 0, -0.3] },
@@ -199,6 +191,15 @@ async function start() {
   });
 
   const query = new URLSearchParams(location.search);
+  const treeName = query.get("boughSpecies")?.trim().toLowerCase();
+  const boughSpecies = treeName ? ALL_SPECIES.find((sp) => sp.name.toLowerCase() === treeName || sp.latin?.toLowerCase() === treeName)?.name : undefined;
+  const VIEW_STOPS: Record<ViewId, { label: string; pose: (b: Biome) => readonly [number, number, number, number, number] }> = {
+    vista: { label: "Vista", pose: (b) => b.recipe.vista },
+    edge: { label: "Wood Edge", pose: (b) => b.recipe.views?.edge ?? [-12, 22, 1.75, 0.25, -0.06] },
+    under: { label: "Under Canopy", pose: (b) => b.recipe.views?.under ?? [-6, -24, 1.7, -0.3, 0.08] },
+    bough: { label: `${boughSpecies ?? "Pine"} Bough`, pose: (b) => boughPose(b, boughSpecies) },
+    floor: { label: "Forest Floor", pose: (b) => b.recipe.views?.floor ?? [8, 18, 0.35, 0.4, -0.18] },
+  };
   const studioParam = query.get("studio");
   const initialStudio = (
     studioParam === "flora" || studioParam === "rocks" || studioParam === "nursery" ? studioParam : "biome"

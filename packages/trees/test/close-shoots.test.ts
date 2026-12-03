@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD, closeShoot } from "../src/closeShoots.ts";
+import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD, closeShoot, type ShootDetail } from "../src/closeShoots.ts";
 import { Builder, SPRAY_FOOT, cardPieces } from "../src/geometry.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { growSeasonalTree } from "../src/seasonal.ts";
-import { SCAN_LOOKS, type ScanLook, checkScanLook } from "../src/scans.ts";
-import { NEAR_CARDS, SPRAY_COLS, drawCloseOrgans } from "../src/sprays.ts";
+import { SCAN_LOOKS, type ScanLook, checkScanLook, nearCardHalf } from "../src/scans.ts";
+import { NEAR_CARDS, SPRAY_COLS, drawCloseOrgans, type Sheet } from "../src/sprays.ts";
 
 const root = [2, 3, 4];
 
-function shoot(needles: boolean, seed = 4711, needlesPerFascicle?: ScanLook["needlesPerFascicle"]) {
+function shoot(needles: boolean, seed = 4711, needlesPerFascicle?: ScanLook["needlesPerFascicle"], detail?: Partial<ShootDetail>) {
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aTangent: 4, aLimb: 4 });
   b.begin();
   b.setNode(5);
-  closeShoot(b, { needles, needlesPerFascicle, paired: false, length: 0.1, hang: 0 }, root, [1, 0, 0], [1, 0, 0], 0.2, [0, 1, 0], 2, seed);
+  closeShoot(b, { needles, needlesPerFascicle, paired: false, length: 0.1, hang: 0, ...detail }, root, [1, 0, 0], [1, 0, 0], 0.2, [0, 1, 0], 2, seed);
   b.end();
   return b.done();
 }
@@ -44,6 +44,36 @@ test("every organ on a close shoot shares one woody attachment through wind and 
     assert.ok(index.length / 3 <= (needles ? 825 : 200), "bounded triangles per shoot");
     assert.deepEqual(shoot(needles).attributes.position.array, points);
     assert.notDeepEqual(shoot(needles, 4712).attributes.position.array, points);
+  }
+});
+
+test("close oak leaves occupy a branched sprig at each species' physical blade length", () => {
+  const average = (p: Float32Array, i: number, j: number) => [0, 1, 2].map(k => (p[3 * i + k] + p[3 * j + k]) / 2);
+  for (const name of ["Oak", "Red oak", "Coast live oak", "Holm oak"]) {
+    const look = SCAN_LOOKS[name], length = look.leafCm / 100;
+    const { attributes: a, index } = shoot(false, 147, undefined, {
+      length, branched: { reach: nearCardHalf(look) * 1.44, perSpray: look.perSpray },
+    });
+    const p = a.position.array, tags = a.aOffset.array;
+    const blades: number[] = [];
+    let woodyAxis = -1;
+    for (let i = 0; i < p.length / 3;) {
+      if (tags[4 * i + 3] === SHOOT_WOOD) {
+        woodyAxis++;
+        blades.push(0);
+        i += 9; // Three rings of three vertices.
+      } else {
+        assert.equal(tags[4 * i + 3], BLADE);
+        const base = average(p, i, i + 1), tip = average(p, i + 3, i + 4);
+        const span = Math.hypot(...tip.map((v, k) => v - base[k]));
+        assert.ok(span > 0.55 * length && span < 1.6 * length, name);
+        blades[woodyAxis]++;
+        i += 5;
+      }
+    }
+    assert.equal(blades.length, 3);
+    assert.ok(blades.every(n => n >= 3));
+    assert.ok(index.length / 3 < 260, name);
   }
 });
 
@@ -163,6 +193,28 @@ test("only sprites at an actual replacement shoot yield at arm's length", () => 
   for (const p of fading.values()) {
     assert.ok(roots.some(q => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= 1.25 * length + 1e-5));
   }
+});
+
+test("the close lamina preserves measured variation in transmission at constant pigment", () => {
+  const n = 256, size = 32;
+  const albedo = { width: size, height: size, data: new Uint8Array(size * size * 4) };
+  const normal = { ...albedo, data: new Uint8Array(albedo.data.length) };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4;
+    albedo.data.set([80, 140, 65, 255], i);
+    normal.data.set([128, 128, x < size / 2 ? 35 : 205, 255], i);
+  }
+  const sheet: Sheet = { albedo, normal, set: { id: "measurement", size: [size, size], lengthCm: 11, tone: false,
+    meanLinear: [0.08, 0.26, 0.05], sprites: [{ x: 0, y: 0, w: size, h: size, base: [16, 31], tip: [16, 0], size: 1 }] } };
+  const width = n * SPRAY_COLS;
+  const out = { width, height: n, data: new Uint8Array(width * n * 4) };
+  drawCloseOrgans(out, 0, n, sheet, SCAN_LOOKS.Oak);
+  const center = (n / 4 * width + (NEAR_CARDS - 1) * n + n / 4) * 4;
+  const left = center - 18 * 4, right = center + 18 * 4;
+  assert.equal(out.data[left + 3], 255);
+  assert.equal(out.data[right + 3], 255);
+  assert.equal(out.data[left], out.data[right]);
+  assert.ok(Math.abs(out.data[left + 2] - out.data[right + 2]) > 40);
 });
 
 test("the thick oak midrib transmits less sky than the surrounding blade", () => {

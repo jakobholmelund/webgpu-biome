@@ -4,7 +4,7 @@ import { Random } from "../random.ts";
 import type { TreeSpecies } from "../species.ts";
 import type { Stand } from "../stand.ts";
 import type { Clumps, GrownTree, Skeleton, TreeSize } from "../tree.ts";
-import type { SeasonalGrowthOptions, SeasonalSkeleton } from "./types.ts";
+import { bearsLeafySpurs, type SeasonalGrowthOptions, type SeasonalSkeleton } from "./types.ts";
 
 /** The simulation keeps old IDs forever. The render mesh contains only wood still attached to the tree. */
 function standingWood(growth: SeasonalSkeleton): SeasonalSkeleton {
@@ -228,7 +228,7 @@ function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: Seaso
   // these actual twig ends in summer, and the same forks stay visible on a bare tree in winter.
   const tips = fit.eligible.filter(s => beyond[index[s.node]] === 0).sort((a, b) => b.priority - a.priority);
   const leaves = fit.eligible.map(s => ({ ...s, node: index[s.node] }));
-  const broadleaf = sp.architecture === "broadleaf" && sp.leafKind === "broad";
+  const broadleaf = bearsLeafySpurs(sp);
   const pine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
   const repeatFlush = sp.shootFlushes === "multiple";
   const rng = new Random(seed);
@@ -319,7 +319,7 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
   const preferred = new Set(extrema);
   sites.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)) || b.priority - a.priority || a.node - b.node);
   const kept: LeafSite[] = [];
-  const broadleaf = sp.architecture === "broadleaf" && sp.leafKind === "broad";
+  const broadleaf = bearsLeafySpurs(sp);
   const pine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
   const shareArea = broadleaf || pine;
   const area: number[] = [];
@@ -327,9 +327,26 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
   const pineSpacing = repeatFlush ? 0.72 : 0.91;
   const gap = (0.43 + 0.22 * sp.openness) * (broadleaf ? 0.78 : pine ? pineSpacing : 1);
   const budget = Math.round(180 + 60 * (1 - sp.openness));
-  for (const s of sites) {
+  // First allocate a representative to each occupied volume of a hardwood crown. Otherwise
+  // a mass of bright terminal buds can spend the entire budget on the highest two branches.
+  let ordered = sites;
+  if (broadleaf && sites.length > budget) {
+    const pockets = new Set<string>();
+    const representatives: LeafSite[] = [], others: LeafSite[] = [];
+    const span = 1.35 * Math.cbrt(size.crownRadius ** 2 * (size.height - floor) / budget);
+    for (const s of sites) {
+      const i = s.node;
+      const cell = `${Math.floor(wood.x[i] / span)},${Math.floor(wood.y[i] / span)},${Math.floor(wood.z[i] / span)}`;
+      if (!pockets.has(cell) || preferred.has(s)) representatives.push(s);
+      else others.push(s);
+      pockets.add(cell);
+    }
+    ordered = [...representatives, ...others];
+  }
+  for (const s of ordered) {
     const i = s.node;
-    let nearest = -1, best = 1;
+    // At the budget limit an adjacent hardwood shoot shares its nearest spray out to three spacings.
+    let nearest = -1, best = broadleaf && kept.length === budget ? 9 : 1;
     if (!preferred.has(s)) {
       for (let g = 0; g < kept.length; g++) {
         const k = kept[g], j = k.node;
@@ -344,7 +361,7 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
     if (nearest >= 0) {
       // Fine shoots in the same pocket contribute leaves even when one draw clump represents
       // them all. Closely packed sprays overlap in projection; keep some of each one's area.
-      if (shareArea) area[nearest] += s.radius * s.radius * (0.60 + 0.40 * best);
+      if (shareArea) area[nearest] += s.radius * s.radius * (best < 1 ? 0.60 + 0.40 * best : 1 / Math.sqrt(best));
     } else if (kept.length < budget) {
       kept.push(s);
       if (shareArea) area.push(s.radius * s.radius);
@@ -354,7 +371,7 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
   if (shareArea) {
     // An extra flush on a vigorous pine shoot fills more of its local pocket.
     // The fit still leaves each pocket inside its measured crown.
-    const maximumExpansion = repeatFlush ? 1.66 : pine ? 1.32 : 1.45;
+    const maximumExpansion = repeatFlush ? 1.66 : pine ? 1.32 : 1.95;
     for (let g = 0; g < kept.length; g++) {
       const s = kept[g], i = s.node;
       const room = Math.min(size.height - wood.y[i], size.crownRadius - Math.hypot(wood.x[i], wood.z[i]),
@@ -414,7 +431,7 @@ function leafClumps(sites: LeafSite[], sk: Skeleton, size: TreeSize): Clumps {
 
 /** Adapt a seasonally grown branch network to the same wood, foliage and wind buffers as other trees. */
 export function seasonalTreeOutput(row: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, options: SeasonalGrowthOptions = {}, stand?: Stand): GrownTree {
-  const sp = row.architecture === "broadleaf" && row.leafKind === "pine" ? habitAt(row, size) : row;
+  const sp = habitAt(row, size);
   const retained = standingWood(growth);
   const sites = leafSites(sp, size, seed, retained);
   const fit = surveyFit(size, retained, sites, stand);
