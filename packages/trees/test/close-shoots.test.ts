@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BLADE, NEEDLE, SHOOT_WOOD, closeShoot } from "../src/closeShoots.ts";
+import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD, closeShoot } from "../src/closeShoots.ts";
 import { Builder, SPRAY_FOOT, cardPieces } from "../src/geometry.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { growSeasonalTree } from "../src/seasonal.ts";
@@ -33,55 +33,91 @@ test("every organ on a close shoot shares one woody attachment through wind and 
       assert.equal(vertexNodes![i], 5);
       assert.deepEqual(Array.from(a.aTangent.array.subarray(4 * i, 4 * i + 3)), root);
       assert.equal(a.aLimb.array[4 * i + 3], 2);
-      assert.equal(a.aDab.array[4 * i + 2], 0);
+      if (a.aOffset.array[4 * i + 3] !== NEEDLE_ARC) assert.equal(a.aDab.array[4 * i + 2], 0);
       assert.equal(a.aDab.array[4 * i + 3], a.aDab.array[3]);
       const distance = Math.hypot(...root.map((r, k) => points[3 * i + k] - r));
-      assert.ok(Number.isFinite(distance) && distance < 0.55);
+      assert.ok(Number.isFinite(distance) && distance < 0.65);
       materials.add(a.aOffset.array[4 * i + 3]);
     }
-    assert.deepEqual(materials, new Set(needles ? [SHOOT_WOOD, BLADE, NEEDLE] : [SHOOT_WOOD, BLADE]));
+    assert.deepEqual(materials, new Set(needles ? [SHOOT_WOOD, NEEDLE, NEEDLE_ARC] : [SHOOT_WOOD, BLADE]));
     assert.ok(index.every(i => i < points.length / 3));
-    assert.ok(index.length / 3 < 200, "bounded triangles per shoot");
+    assert.ok(index.length / 3 <= (needles ? 825 : 200), "bounded triangles per shoot");
     assert.deepEqual(shoot(needles).attributes.position.array, points);
     assert.notDeepEqual(shoot(needles, 4712).attributes.position.array, points);
   }
 });
 
-test("actual pine needles grow around the twig and both needles of a fascicle share their base", () => {
-  const a = shoot(true).attributes;
-  const pos = a.position.array, tag = a.aOffset.array;
-  const needles: number[] = [];
-  for (let i = 0; i < pos.length / 3; i++) if (tag[i * 4 + 3] === NEEDLE) needles.push(i);
-  assert.equal(needles.length % 12, 0);
-  const sides = new Set<number>();
-  for (let i = 0; i < needles.length; i += 12) {
-    const foot = needles[i] * 3, partner = needles[i + 6] * 3, tip = needles[i + 5] * 3;
-    assert.deepEqual(pos.subarray(foot, foot + 3), pos.subarray(partner, partner + 3));
-    const dy = pos[tip + 1] - pos[foot + 1], dz = pos[tip + 2] - pos[foot + 2];
-    const length = Math.hypot(pos[tip] - pos[foot], dy, dz);
-    assert.ok(length > 0.055 && length < 0.14);
-    sides.add(Math.floor((Math.atan2(dz, dy) + Math.PI) * 2 / Math.PI) % 4);
+/** Rebuild the actual ends of every needle. The minor needles curve within a
+ * four-cornered patch; x in needle radii gives the centreline at its ends. */
+function needleEnds(geometry: ReturnType<typeof shoot>) {
+  const a = geometry.attributes, pos = a.position.array, uv = a.aDab.array;
+  const point = (i: number) => Array.from(pos.subarray(3 * i, 3 * i + 3));
+  const ends: { base: number[]; tip: number[]; analytic: boolean }[] = [];
+  for (let i = 0; i < pos.length / 3;) {
+    const tag = a.aOffset.array[4 * i + 3];
+    if (tag === NEEDLE) {
+      ends.push({ base: point(i), tip: point(i + 5), analytic: false });
+      i += 6;
+    } else if (tag === NEEDLE_ARC) {
+      const lo = uv[4 * i], hi = uv[4 * (i + 1)];
+      const bow = uv[4 * i + 2];
+      assert.ok(lo < 0 && hi > bow && bow > 0);
+      const across = -lo / (hi - lo);
+      const axis = (p: number) => point(p).map((v, k) => v + (point(p + 1)[k] - v) * across);
+      ends.push({ base: axis(i), tip: axis(i + 2), analytic: true });
+      i += 4;
+    } else i++;
   }
-  assert.ok(sides.size >= 3);
-});
+  return ends;
+}
 
-test("Monterey, Torrey and eastern white pines have their species' needle count at every fascicle", () => {
-  for (const [name, count] of [["Monterey pine", 3], ["Torrey pine", 5], ["Eastern white pine", 5]] as const) {
-    const a = shoot(true, 417, SCAN_LOOKS[name].needlesPerFascicle).attributes;
-    const pos = a.position.array;
-    const roots = new Map<string, number>();
-    for (let i = 0; i < pos.length / 3; i++) {
-      if (a.aOffset.array[4 * i + 3] !== NEEDLE) continue;
-      const key = pos.subarray(i * 3, i * 3 + 3).join(",");
-      roots.set(key, (roots.get(key) ?? 0) + 1);
+test("close pine shoots have individual curved needles in species-sized fascicles", () => {
+  for (const [name, count, maxTriangles] of [["Stone pine", 2, 825], ["Monterey pine", 3, 765],
+    ["Torrey pine", 5, 735], ["Eastern white pine", 5, 735]] as const) {
+    for (const seed of [7, 19, 37, 417, 4711]) {
+      const g = shoot(true, seed, SCAN_LOOKS[name].needlesPerFascicle);
+      const needles = needleEnds(g);
+      assert.ok(needles.length >= 200 && needles.length <= 270);
+      assert.equal(needles.length % count, 0);
+      assert.ok(g.index.length / 3 <= maxTriangles);
+      const sides = new Set<number>();
+      for (let i = 0; i < needles.length; i++) {
+        const { base, tip, analytic } = needles[i];
+        assert.equal(analytic, i % count !== 0);
+        const foot = needles[i - i % count].base;
+        assert.ok(Math.hypot(...base.map((v, k) => v - foot[k])) < 2e-6);
+        const [dx, dy, dz] = tip.map((v, k) => v - base[k]);
+        const len = Math.hypot(dx, dy, dz);
+        assert.ok(len > 0.03 && len < 0.17);
+        sides.add(Math.floor((Math.atan2(dz, dy) + Math.PI) * 2 / Math.PI) % 4);
+      }
+      assert.ok(sides.size >= 3);
     }
-    const fascicles = [...roots.values()].filter(n => n > 1);
-    assert.ok(fascicles.length >= 3);
-    assert.ok(fascicles.every(n => n === count));
   }
 });
 
-test("drawn needles and leaf fallback fill four registered subpictures and preserve adjoining spray cells", () => {
+test("each pine bud joins the last twig ring and tapers above its papery scales", () => {
+  const a = shoot(true).attributes, p = a.position.array, uv = a.aDab.array;
+  let buds = 0;
+  const ring: number[] = [];
+  for (let i = 0; i < p.length / 3; i++) {
+    if (a.aOffset.array[4 * i + 3] !== SHOOT_WOOD) continue;
+    if (uv[4 * i] < 1) {
+      ring.push(i);
+      if (ring.length > 3) ring.shift();
+    } else if (uv[4 * i + 1] === 0) {
+      buds++;
+      const d = [0, 1, 2].map(k => p[3 * i + k] - ring.reduce((sum, j) => sum + p[j * 3 + k] / 3, 0));
+      assert.ok(Math.hypot(...d) < 1e-6);
+      const length = Math.hypot(...[0, 1, 2].map(k => p[(i + 1) * 3 + k] - p[i * 3 + k]));
+      assert.ok(length >= 0.006 && length < 0.024);
+      for (let j = 2; j < 12; j++) assert.ok(uv[(i + j) * 4 + 1] < 1);
+    }
+  }
+  assert.ok(buds >= 2 && buds <= 3);
+});
+
+test("only the broadleaf shoot reserves an atlas cell for its four blades", () => {
   const n = 128, width = SPRAY_COLS * n;
   for (const name of ["Stone pine", "Oak"]) {
     const out = { data: new Uint8Array(width * n * 4), width, height: n };
@@ -95,7 +131,10 @@ test("drawn needles and leaf fallback fill four registered subpictures and prese
       const tile = Number(x >= left + n / 2) + 2 * Number(y >= n / 2);
       if (alpha >= 64) counts[tile]++;
     }
-    for (const count of counts) assert.ok(count > 100 && count < 0.8 * (n / 2) ** 2);
+    for (const count of counts) {
+      if (name === "Stone pine") assert.equal(count, 0);
+      else assert.ok(count > 100 && count < 0.8 * (n / 2) ** 2);
+    }
   }
 });
 

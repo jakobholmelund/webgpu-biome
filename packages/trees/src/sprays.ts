@@ -15,7 +15,7 @@
 
 import { type Pixels } from "./mips.ts";
 import { hash01 } from "./variants.ts";
-import { type LeafSet, type LeafSprite, type ScanLook, fascicleSize, nearCardHalf } from "./scans.ts";
+import { type LeafSet, type LeafSprite, type ScanLook, nearCardHalf } from "./scans.ts";
 
 /** Columns of a species' row: three near cards, two big ones, and two far ones. */
 export const SPRAY_COLS = 7;
@@ -131,6 +131,8 @@ interface Layer {
    * texel and as many fewer as they are wider, so its tufts keep their spikes there.
    */
   far?: number;
+  /** Curved, fine needles for Seasonal shoots near the eye. */
+  fineNeedles?: boolean;
 }
 
 /** How far a photograph's texel (sRGB, 0..1) is a flower or berry cluster: warm yellow/orange blooms (`Gorse`, `Scotch broom`, `Sea buckthorn`), creamy-white flower corymbs (`Elder`, `Hawthorn`), or scarlet-red berries (`Rowan`). */
@@ -206,6 +208,9 @@ function stroke(L: Layer, ax: number, ay: number, bx: number, by: number, ra: nu
       L.tone[o] = L.tone[o] * (1 - c) + t1 * c;
       L.own[o] = L.own[o] * (1 - c) + own * c;
       L.cover[o] = L.cover[o] * (1 - c) + c;
+      // The fine pine row reserves blue for the little woody axes behind
+      // its needles. Each overlying needle hides the twig underneath it.
+      if (L.fineNeedles && L.warm) L.warm[o] = L.warm[o] * (1 - c) + (tone === TWIG ? c : 0);
       if (L.flower) L.flower[o] *= 1 - c;
     }
   }
@@ -290,6 +295,22 @@ function needleTuft(L: Layer, x: number, y: number, ang: number, len: number, rn
     // is a ball of needles, its heart dark, and not a flat leaf of one tone.)
     const up = nd.dy / Math.max(1e-6, Math.hypot(nd.dx, nd.dy));
     const lit = (0.7 + 0.45 * (nd.front * 0.5 + 0.5)) * (1 + TUFT_UP_LIGHT * up);
+    if (L.fineNeedles && far === 1) {
+      const bend = (hash01(i, salt + 11) - 0.45) * 0.42;
+      const droop = len * (0.12 + 0.16 * hash01(i, salt + 13));
+      let x = nd.bx, y = nd.by;
+      const base = Math.max(0.65, wide * 0.75);
+      let r = base * 0.74;
+      for (let j = 1; j <= 4; j++) {
+        const t = j / 4;
+        const nx = nd.bx + nd.dx * t - nd.dy * bend * t * (1 - t);
+        const ny = nd.by + nd.dy * t + nd.dx * bend * t * (1 - t) - droop * t * t;
+        const tipRadius = base * (1 - 0.90 * t ** 1.9);
+        stroke(L, x, y, nx, ny, r, tipRadius, nd.t * lit * (0.60 + 0.72 * t), own);
+        x = nx; y = ny; r = tipRadius;
+      }
+      return;
+    }
     const mx = nd.bx + nd.dx * 0.45;
     const my = nd.by + nd.dy * 0.45;
     stroke(L, nd.bx, nd.by, mx, my, wide, wide * 0.9, nd.t * lit * TUFT_HEART, own);
@@ -746,7 +767,7 @@ function frond(look: ScanLook, rnd: () => number): { twigs: Twig[]; leaves: Leaf
  * (ox, oy): a near card (`big` false, `extent` its width in metres, its twig coming in near its first row),
  * or its big card. `seed` makes each card its own.
  */
-export function drawSprayCard(out: Pixels, ox: number, oy: number, n: number, sheet: Sheet, look: ScanLook, extent: number, big: boolean, seed: number, density = 0, far = 1): void {
+export function drawSprayCard(out: Pixels, ox: number, oy: number, n: number, sheet: Sheet, look: ScanLook, extent: number, big: boolean, seed: number, density = 0, far = 1, fineNeedles = false): void {
   const rnd = rng(seed);
   const whole = look.spray === "whole";
   const palm = look.spray === "pinnate" || look.spray === "fan" || whole;
@@ -763,7 +784,7 @@ export function drawSprayCard(out: Pixels, ox: number, oy: number, n: number, sh
     const more = bigSpray(look, extent, 2 * nearCardHalf(look), rnd, density);
     for (const l of more.leaves) if (rnd() < thick) under.push(l);
   }
-  const L: Layer = { n, far, tone: new Float32Array(n * n), own: new Float32Array(n * n), cover: new Float32Array(n * n), ...(look.flowers ? { flower: new Float32Array(n * n) } : {}) };
+  const L: Layer = { n, far, fineNeedles, ...(fineNeedles ? { warm: new Float32Array(n * n) } : {}), tone: new Float32Array(n * n), own: new Float32Array(n * n), cover: new Float32Array(n * n), ...(look.flowers ? { flower: new Float32Array(n * n) } : {}) };
   // (Metres to texels: a near card at its real size, its foot near its first row; a big card or a palm's
   // leaf fitted inside its cell.)
   let k = n / extent;
@@ -801,7 +822,10 @@ export function drawSprayCard(out: Pixels, ox: number, oy: number, n: number, sh
     for (let i = 1; i < t.pts.length; i++) {
       const f0 = (i - 1) / (t.pts.length - 1);
       const f1 = i / (t.pts.length - 1);
-      stroke(L, X(t.pts[i - 1].x), Y(t.pts[i - 1].y), X(t.pts[i].x), Y(t.pts[i].y), Math.max(0.7, lerp(t.r0, t.r1, f0) * k), Math.max(0.6, lerp(t.r0, t.r1, f1) * k), TWIG);
+      // On magnified peripheral sprays, run the little stems down to a tip.
+      const r0 = Math.max(0.7, lerp(t.r0, t.r1, f0) * k) * (fineNeedles ? 0.72 * (1 - 0.7 * f0 ** 3) : 1);
+      const r1 = Math.max(0.6, lerp(t.r0, t.r1, f1) * k) * (fineNeedles ? 0.72 * (1 - 0.7 * f1 ** 3) : 1);
+      stroke(L, X(t.pts[i - 1].x), Y(t.pts[i - 1].y), X(t.pts[i].x), Y(t.pts[i].y), r0, r1, TWIG);
     }
   }
   const sprites = sheet.set.sprites;
@@ -1105,45 +1129,14 @@ function write(out: Pixels, ox: number, oy: number, n: number, L: Layer, mean: n
   }
 }
 
-/** Four single leaf blades or four sheaves of needles for the near shoot geometry. */
+/** Four single leaf blades for broadleaf close shoots. Pines carry individual needles in geometry. */
 export function drawCloseOrgans(out: Pixels, row: number, n: number, sheet: Sheet | undefined, look: ScanLook): void {
   const cell = Math.floor(n / 2);
-  if (!cell) return;
+  if (!cell || look.spray === "tufts") return;
   for (let tile = 0; tile < 4; tile++) {
     const L: Layer = { n: cell, tone: new Float32Array(cell * cell), own: new Float32Array(cell * cell), cover: new Float32Array(cell * cell) };
     const margin = Math.max(MARGIN, 0.035 * cell);
-    if (look.spray === "tufts") {
-      const rnd = rng(tile * 3571 + 11);
-      const span = cell - margin * 2;
-      const width = Math.min(0.017, 0.00125 / Math.max(0.02, needleOf(look))) * span;
-      // The needles of a fascicle share their attachment. Each has its own
-      // arch, terminal angle and length. A smooth curve avoids the conspicuous
-      // raked elbow of an entire row of two-segment blades against the sky.
-      const count = fascicleSize(look.needlesPerFascicle);
-      const stations = Math.round(26 / count);
-      for (let j = 0; j < stations; j++) {
-        const base = (j + 0.14 + 0.72 * rnd()) / stations;
-        const sweep = (rnd() - 0.5) * 0.53;
-        const reach = 0.51 + 0.48 * rnd();
-        const tone = LEAF * (0.76 + 0.56 * rnd());
-        for (let k = 0; k < count; k++) {
-          const spread = k / (count - 1) - 0.5;
-          const tip = clamp01(base + sweep + spread * (0.06 + 0.15 * rnd()));
-          const arch = (rnd() - 0.43) * 0.36;
-          const len = span * reach * (0.76 + 0.24 * rnd());
-          const x0 = margin + base * span, z = margin + tip * span;
-          let x = x0, y = margin, r = width * 0.58;
-          for (let seg = 1; seg <= 6; seg++) {
-            const t = seg / 6;
-            const nx = x0 + (z - x0) * t + arch * span * t * (1 - t);
-            const ny = margin + len * t;
-            const nr = width * (0.66 - 0.54 * t ** 1.65);
-            stroke(L, x, y, nx, ny, r, nr, tone * (0.79 + 0.21 * t), base);
-            x = nx; y = ny; r = nr;
-          }
-        }
-      }
-    } else if (sheet?.set.sprites.length) {
+    if (sheet?.set.sprites.length) {
       const sprite = sheet.set.sprites[tile % sheet.set.sprites.length];
       leaf(L, sheet, { sprite, x: cell * 0.5, y: margin, ang: UP, len: cell - 2 * margin,
         width: (look.leafWidth ?? 1) / 1.34, bend: 0, flip: tile % 2 === 1, tone: 1, own: 0.55 }, 0);
@@ -1163,26 +1156,24 @@ export function drawCloseOrgans(out: Pixels, row: number, n: number, sheet: Shee
         }
       }
     }
-    if (look.spray !== "tufts") {
-      // Optical thickness of the blade. Its midrib is thicker at the stalk
-      // and tapers almost to nothing at the tip. Preserve the actual scan's
-      // pigment detail inside the lamina and its silhouette at the margins.
-      L.warm = new Float32Array(cell * cell);
-      for (let j = 0; j < cell; j++) {
-        let lo = 0, hi = cell - 1;
-        while (lo < hi && L.cover[j * cell + lo] < 0.4) lo++;
-        while (hi > lo && L.cover[j * cell + hi] < 0.4) hi--;
-        const t = clamp01((j - margin) / Math.max(1, cell - 2 * margin));
-        const axis = (cell * 0.5) * 0.58 + (lo + hi) * 0.21;
-        const radius = Math.max(0.7, cell * (0.004 + 0.008 * (1 - t)));
-        for (let i = lo; i <= hi; i++) {
-          const o = j * cell + i;
-          if (L.cover[o] <= 0) continue;
-          const away = (i - axis) / radius;
-          const rib = Math.abs(away) < 4 ? Math.exp(-0.5 * away * away) : 0;
-          const pigment = clamp01(L.tone[o] / L.cover[o]);
-          L.warm[o] = L.cover[o] * (0.56 + 0.37 * pigment - (0.38 + 0.12 * (1 - t)) * rib);
-        }
+    // Optical thickness of the blade. Its midrib is thicker at the stalk
+    // and tapers almost to nothing at the tip. Preserve the actual scan's
+    // pigment detail inside the lamina and its silhouette at the margins.
+    L.warm = new Float32Array(cell * cell);
+    for (let j = 0; j < cell; j++) {
+      let lo = 0, hi = cell - 1;
+      while (lo < hi && L.cover[j * cell + lo] < 0.4) lo++;
+      while (hi > lo && L.cover[j * cell + hi] < 0.4) hi--;
+      const t = clamp01((j - margin) / Math.max(1, cell - 2 * margin));
+      const axis = (cell * 0.5) * 0.58 + (lo + hi) * 0.21;
+      const radius = Math.max(0.7, cell * (0.004 + 0.008 * (1 - t)));
+      for (let i = lo; i <= hi; i++) {
+        const o = j * cell + i;
+        if (L.cover[o] <= 0) continue;
+        const away = (i - axis) / radius;
+        const rib = Math.abs(away) < 4 ? Math.exp(-0.5 * away * away) : 0;
+        const pigment = clamp01(L.tone[o] / L.cover[o]);
+        L.warm[o] = L.cover[o] * (0.56 + 0.37 * pigment - (0.38 + 0.12 * (1 - t)) * rib);
       }
     }
     write(out, (NEAR_CARDS - 1) * n + (tile % 2) * cell, row * n + Math.floor(tile / 2) * cell, cell, L, LEAF, false);
@@ -1203,7 +1194,7 @@ export function drawSprayRow(out: Pixels, row: number, n: number, sheet: Sheet, 
     const big = c >= BIG_CARD;
     if (big && look.cushion && cushions && cushions.set.sprites.length > 0) drawCushionCard(out, c * n, row * n, n, cushions, c - BIG_CARD, look.padThick);
     else if (big && look.cushion) drawnCushionCard(out, c * n, row * n, n, look, bigExtent, seed * 31 + c * 7 + 3, density, mip);
-    else drawSprayCard(out, c * n, row * n, n, sheet, big ? look : nearLook, big && look.spray !== "whole" ? bigExtent : near, big, seed * 31 + c * 7 + 3, density, mip);
+    else drawSprayCard(out, c * n, row * n, n, sheet, big ? look : nearLook, big && look.spray !== "whole" ? bigExtent : near, big, seed * 31 + c * 7 + 3, density, mip, !big && nearLook !== look);
   }
   for (let c = FAR_CARD; c < FAR_CARD + FAR_CARDS; c++) {
     if (far && far.set.sprites.length > 0) {

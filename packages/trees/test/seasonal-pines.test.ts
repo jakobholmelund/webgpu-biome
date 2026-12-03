@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lifeStageSizes } from "../src/age.ts";
 import { growSeasonalSkeleton, growSeasonalTree } from "../src/seasonal.ts";
-import { ALL_SPECIES } from "../src/species.ts";
+import { ALL_SPECIES, checkSpecies } from "../src/species.ts";
 
 const seeds = [2, 7, 19, 53];
 const stone = ALL_SPECIES.find(sp => sp.name === "Stone pine")!;
@@ -35,5 +35,28 @@ test("open-grown spreading pines carry living outer sprays around the crown", ()
       occupied += sides.size;
     }
     assert.ok(occupied / seeds.length >= 7, `${sp.name} occupies ${occupied / seeds.length} outer sectors`);
+  }
+});
+
+
+test("repeated Aleppo flushes fill the lower outer boughs and leave the inner fork exposed", () => {
+  const aleppo = ALL_SPECIES.find(sp => sp.name === "Aleppo pine")!;
+  const single = { ...aleppo, shootFlushes: "single" as const };
+  assert.equal(aleppo.shootFlushes, "multiple");
+  assert.deepEqual(checkSpecies(single), []);
+  for (const seed of seeds) {
+    const areas = [single, aleppo].map(sp => {
+      const { clumps: cl } = growSeasonalTree(sp, sp, seed);
+      let outer = 0, inner = 0;
+      for (let i = 0; i < cl.count; i++) {
+        if (cl.y[i] > sp.crownBase + 0.60 * (sp.height - sp.crownBase)) continue;
+        const radius = Math.hypot(cl.x[i], cl.z[i]) / sp.crownRadius;
+        if (radius > 0.40) outer += cl.radius[i] ** 2;
+        if (radius < 0.28) inner += cl.radius[i] ** 2;
+      }
+      return { outer, inner };
+    });
+    assert.ok(areas[1].outer > 1.35 * areas[0].outer, `seed ${seed} lower bough area`);
+    assert.ok(areas[1].inner < 0.10 * areas[1].outer, `seed ${seed} inner fork coverage`);
   }
 });

@@ -16,6 +16,7 @@ export interface ShootDetail {
 export const BLADE = -1;
 export const SHOOT_WOOD = -2;
 export const NEEDLE = -3;
+export const NEEDLE_ARC = -4;
 
 type Point = number[];
 const offset = (p: Point, dir: Point, distance: number) => p.map((v, i) => v + dir[i] * distance);
@@ -42,25 +43,26 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
     ["position", "aDab", "aNormal", "aOffset", "aTangent", "aLimb"].map(k => b.slot(k));
   let tile = 0;
   let organ = 0;
-  const vertex = (p: Point, n: Point, mat: number, u = 0, v = 0) => {
+  const vertex = (p: Point, n: Point, mat: number, u = 0, v = 0, bow = 0, fresh = 0) => {
     // aTangent is the wood attachment and common wind pivot. A blade's UVs
     // register its foot and tip to one of four small pictures in the atlas.
     const x = mat === BLADE ? (u + 1) / 2 + (tile % 2) - 1 : u;
     const y = mat === BLADE ? (v + 1) / 2 + Math.floor(tile / 2) - 1 : v;
     b.putAt(P, p[0], p[1], p[2]);
-    b.putAt(DAB, x, y, 0, own);
+    b.putAt(DAB, x, y, bow, own);
     b.putAt(NORMAL, canopy[0], canopy[1], canopy[2], depth);
     b.putAt(OFFSET, n[0], n[1], n[2], mat);
-    b.putAt(TANGENT, root[0], root[1], root[2], 0);
+    b.putAt(TANGENT, root[0], root[1], root[2], fresh);
     b.putAt(LIMB, limb[0], limb[1], limb[2], variant);
     return b.next();
   };
-  const ring = (at: Point, r: number, side: Point, up: Point) => {
-    const start = vertex(offset(at, side, r), side, SHOOT_WOOD);
+  const ring = (at: Point, r: number, side: Point, up: Point, along: number) => {
+    const height = detail.needles ? along : 0;
+    const start = vertex(offset(at, side, r), side, SHOOT_WOOD, 0, height, 0, Number(detail.needles));
     for (let j = 1; j < 3; j++) {
       const angle = j * 2 * Math.PI / 3;
       const n = side.map((v, i) => v * Math.cos(angle) + up[i] * Math.sin(angle));
-      vertex(offset(at, n, r), n, SHOOT_WOOD);
+      vertex(offset(at, n, r), n, SHOOT_WOOD, detail.needles ? j / 3 : 0, height, 0, Number(detail.needles));
     }
     return start;
   };
@@ -75,9 +77,9 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
       const u = t < 0.54 ? t / 0.54 : (t - 0.54) / 0.46;
       return a.map((v, i) => v + (b[i] - v) * u);
     };
-    let last = ring(p, r, x, y);
+    let last = ring(p, r, x, y, 0);
     for (const [t, radius] of [[0.54, 0.74], [1, 0.21]]) {
-      const next = ring(point(t), r * radius, x, y);
+      const next = ring(point(t), r * radius, x, y, t);
       for (let j = 0; j < 3; j++) {
         const k = (j + 1) % 3;
         b.index.push(last + j, next + j, next + k, last + j, next + k, last + k);
@@ -87,7 +89,7 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
     return point;
   };
   const bend = side.map((v, i) => v * Math.cos(phase) + up[i] * Math.sin(phase));
-  const stem = wood(root, direction, stemLength, Math.max(0.0013, L * (detail.needles ? 0.024 : 0.030)), bend);
+  const stem = wood(root, direction, stemLength, Math.max(0.0013, L * (detail.needles ? 0.038 : 0.030)), bend);
 
   const blade = (foot: Point, shoot: Point, length: number, roll: number) => {
     // Fold the scanned blade about its midrib.
@@ -110,75 +112,139 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
     b.index.push(first, first + 1, first + 2, first, first + 2, first + 3,
       first + 1, first + 4, first + 2, first + 2, first + 4, first + 3);
   };
+  const radialAt = (side: Point, up: Point, angle: number) =>
+    side.map((v, i) => v * Math.cos(angle) + up[i] * Math.sin(angle));
+
   if (detail.needles) {
-    // Three buds carry distinct brushes. Each azimuth holds a thin, planar
-    // strip of curved needles. Parallel sides keep the needle lines smooth
-    // even when the eye skims along the strip.
-    for (let shoot = 0; shoot < 3; shoot++) {
-      const turn = phase + shoot * 2.39996;
-      const radial = side.map((v, i) => v * Math.cos(turn) + up[i] * Math.sin(turn));
-      const axis = normalized(direction.map((v, i) => v + radial[i] * (shoot ? 0.95 : 0.23)));
-      const base = stem(shoot ? 0.24 + shoot * 0.18 : 0.78);
-      const length = L * (shoot ? 1.15 : 1.65);
-      const x = normalTo(axis), y = normalized(cross(axis, x));
-      const bud = wood(base, axis, length, Math.max(0.0008, L * 0.017), radial);
-      const sectors = 7;
-      for (let j = 0; j < sectors; j++) {
-        const key = 80 + 9 * (shoot * sectors + j);
-        const az = turn + (j + 0.53 * (rand(key) - 0.5)) * 2 * Math.PI / sectors;
-        const n = x.map((v, i) => v * Math.cos(az) + y[i] * Math.sin(az));
-        const reach = L * (0.68 + 0.39 * rand(key + 1));
-        const lean = L * (0.26 + 0.76 * rand(key + 2));
-        const a = bud(0.03 + 0.16 * rand(key + 3));
-        const z = bud(0.78 + 0.21 * rand(key + 4));
-        // The bases run along the bud. A whole strip has one plane, and the
-        // seven independently tilted planes supply parallax around the bud.
-        const endA = offset(offset(a, n, reach), axis, lean);
-        const endZ = offset(offset(z, n, reach), axis, lean);
-        tile = Math.floor(rand(400 + organ++) * 4);
-        const first = vertex(a, n, BLADE, -1, -1);
-        vertex(z, n, BLADE, 1, -1);
-        vertex(endA, n, BLADE, -1, 1);
-        vertex(endZ, n, BLADE, 1, 1);
-        b.index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+    const count = fascicleSize(detail.needlesPerFascicle);
+    // The needles grow from staggered fascicle sheaths in a spiral around each bud.
+    const fascicles = (twig: (t: number) => Point, axis: Point, stations: number, start: number, old: boolean, id: number) => {
+      const side = normalTo(axis), up = normalized(cross(axis, side));
+      const spin = phase + 2 * Math.PI * rand(id);
+      for (let j = 0; j < stations; j++) {
+        const k = id + 1 + j * 32;
+        const u = (j + 0.15 + rand(k) * 0.70) / stations;
+        // Current needles gather around the maturing bud. Older wood keeps
+        // longer exposed intervals between the sheaths it still carries.
+        const t = start + (0.96 - start) * (old ? u : u ** 0.78);
+        const foot = twig(t);
+        const angle = spin + j * 2.39996 + 0.95 * (rand(k + 1) - 0.5);
+        const pitch = 0.21 + (1 - u) * (old ? 1.18 : 0.64) + 0.32 * rand(k + 2);
+        const size = L * (old ? 0.93 : 1) * (0.75 + 0.37 * rand(k + 3)) * (1 - 0.23 * u ** 3);
+        const fresh = (old ? 0.06 : 0.15) + 0.43 * u + 0.41 * rand(k + 4);
+        const splay = 0.23 + 0.55 * rand(k + 5);
+        for (let member = 0; member < count; member++) {
+          const m = k + 6 + 4 * member;
+          const split = (member + 0.35 * rand(m)) / count - 0.5;
+          const radial = radialAt(side, up, angle + split * splay);
+          const normal = normalized(cross(axis, radial));
+          const theta = pitch + split * 0.44;
+          const shoot = axis.map((v, i) => v * Math.cos(theta) + radial[i] * Math.sin(theta));
+          const len = size * (0.85 + 0.21 * rand(m + 1));
+          const width = Math.max(0.0007, Math.min(0.00130, L * 0.011)) * (0.9 + 0.24 * rand(m + 2));
+          // The free end bends progressively under its own weight. A small
+          // sideways sweep separates the two tips even in profile.
+          const bow = 0.08 + 0.19 * rand(m + 3);
+          const sag = (old ? 0.45 : 0.29) * (1 - 0.5 * u) * Math.min(1.1, len / 0.095);
+          const center = (t: number) => {
+            const p = offset(foot, shoot, len * t);
+            for (let i = 0; i < 3; i++) p[i] += len * (radial[i] * bow * t * (1 - t)
+              + normal[i] * (split * 0.29) * t * t);
+            p[1] -= len * sag * t * t;
+            return p;
+          };
+          const edge = normalized(radialAt(normal, radial, 0.62 * split));
+          const ridge = normalized(cross(edge, shoot));
+          if (member > 0) {
+            // A quadratic curve lies in the plane of its ends and midpoint.
+            // The shader clips this little parallelogram to ONE needle along
+            // that curve. Each needle has its own plane, curvature and tip.
+            const end = center(1), mid = center(0.5);
+            const bend = mid.map((v, i) => v - (foot[i] + end[i]) * 0.5);
+            const bowRatio = Math.hypot(...bend) / width;
+            const lateral = bowRatio > 1e-4 ? normalized(bend) : edge;
+            const lo = -1.05, hi = bowRatio + 1.05;
+            const first = vertex(offset(foot, lateral, lo * width), ridge, NEEDLE_ARC, lo, 0, bowRatio, fresh);
+            vertex(offset(foot, lateral, hi * width), ridge, NEEDLE_ARC, hi, 0, bowRatio, fresh);
+            vertex(offset(end, lateral, lo * width), ridge, NEEDLE_ARC, lo, 1, bowRatio, fresh);
+            vertex(offset(end, lateral, hi * width), ridge, NEEDLE_ARC, hi, 1, bowRatio, fresh);
+            b.index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+            continue;
+          }
+          const first = vertex(foot, ridge, NEEDLE, 0, 0, 0, fresh);
+          const near = center(0.29), far = center(0.72);
+          const leftNormal = normalized(offset(ridge, edge, -0.82)), rightNormal = normalized(offset(ridge, edge, 0.82));
+          vertex(offset(near, edge, -width), leftNormal, NEEDLE, 0, 0.29, 0, fresh);
+          vertex(offset(near, edge, width), rightNormal, NEEDLE, 0, 0.29, 0, fresh);
+          vertex(offset(far, edge, -0.66 * width), leftNormal, NEEDLE, 0, 0.72, 0, fresh);
+          vertex(offset(far, edge, 0.66 * width), rightNormal, NEEDLE, 0, 0.72, 0, fresh);
+          vertex(center(1), ridge, NEEDLE, 0, 1, 0, fresh);
+          b.index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2,
+            first + 2, first + 3, first + 4, first + 3, first + 5, first + 4);
+        }
       }
+    };
+    // A tapered resting bud at the woody tip. Individual overlapping scales
+    // lift off its flanks, with their dry edges catching light at arm's length.
+    const bud = (at: Point, axis: Point, len: number, id: number) => {
+      const x = normalTo(axis), y = normalized(cross(axis, x));
+      const end = offset(at, axis, len);
+      const crest = offset(at, axis, 0.40 * len);
+      const radius = len * 0.24;
+      const phase = rand(id) * 2 * Math.PI;
+      const sides = 5;
+      const base = vertex(at, axis, SHOOT_WOOD, 1.2, 0, 0, 1);
+      const tip = vertex(end, axis, SHOOT_WOOD, 1.9, 1, 0, 1);
+      for (let j = 0; j < sides; j++) {
+        const n = radialAt(x, y, phase + 2 * Math.PI * j / sides);
+        vertex(offset(crest, n, radius), n, SHOOT_WOOD, 1.4 + rand(id + 1 + j) * 0.4, 0.4, 0, 1);
+      }
+      for (let j = 0; j < sides; j++) {
+        const prev = tip + 1 + j, next = tip + 1 + ((j + 1) % sides);
+        b.index.push(base, next, prev, prev, next, tip);
+        const normal = radialAt(x, y, phase + 2 * Math.PI * (j + 0.5) / sides);
+        const point = offset(offset(crest, axis, len * (0.26 + rand(id + 7 + j) * 0.23)), normal, radius * 0.82);
+        b.index.push(prev, next, vertex(point, normal, SHOOT_WOOD, 1.88, 0.8, 0, 1));
+      }
+    };
+    // The older wood shows between annual shoots. Its few retained fascicles
+    // spread outward, while this year's terminal and lateral brushes point on.
+    fascicles(stem, direction, 7, 0.35, true, 105);
+    const brushes = rand(8) < 0.4 ? 3 : 2;
+    for (let j = 0; j < brushes; j++) {
+      const k = 70 + j * 7;
+      const turn = phase + j * 2.39996 + 0.66 * (rand(k) - 0.5);
+      const radial = radialAt(side, up, turn);
+      const terminal = j === 0;
+      const spread = terminal ? 0.19 : 0.56 + 0.75 * rand(k + 1);
+      const lift = 0.48 + 0.42 * rand(k + 6) - 0.45 * Math.min(0, direction[1]);
+      const axis = normalized(direction.map((v, i) => v + radial[i] * spread + (i === 1 ? lift : 0)));
+      const base = stem(terminal ? 0.96 : 0.34 + 0.36 * rand(k + 2));
+      const length = L * (terminal ? 1.72 : 0.97) * (0.86 + 0.39 * rand(k + 3));
+      const twig = wood(base, axis, length, Math.max(0.001, L * 0.024), radial);
+      const stations = Math.max(2, Math.round(((terminal ? 103 : 89 / (brushes - 1)) + 12 * rand(k + 4)) / count));
+      fascicles(twig, axis, stations, 0.05 + 0.17 * rand(k + 5), false, 900 + 2400 * j);
+      const tip = twig(1), middle = twig(0.54);
+      const distal = normalized(tip.map((v, i) => v - middle[i]));
+      const budLength = Math.max(0.006, Math.min(0.023, L * (terminal ? 0.19 : 0.12)));
+      bud(tip, distal, budLength, 12000 + 47 * j);
     }
+    return;
   }
 
-  // Needles share the base of each fascicle and diverge towards their tips.
-  // Vary age along the shoot: the young terminal needles lean forward, older ones spread.
-  const count = detail.needles ? fascicleSize(detail.needlesPerFascicle) : detail.paired ? 2 : 1;
-  const stations = detail.needles ? Math.max(3, Math.round(10 / count)) : 7;
+  const count = detail.paired ? 2 : 1;
+  const stations = 7;
   for (let j = 0; j < stations; j++) {
     const u = (j + 0.6) / stations;
     const foot = stem(0.13 + 0.82 * u);
-    const angle = phase + j * (detail.paired && !detail.needles ? Math.PI / 2 : 2.39996);
+    const angle = phase + j * (detail.paired ? Math.PI / 2 : 2.39996);
     for (let k = 0; k < count; k++) {
-      const a = angle + (detail.needles ? k * 0.21 : k * Math.PI);
-      const radial = side.map((v, i) => Math.cos(a) * v + Math.sin(a) * up[i]);
-      const lean = detail.needles ? 0.18 + 1.35 * u + k * 0.19 : 0.38 + 0.30 * u;
-      const shoot = normalized(radial.map((v, i) => v + lean * direction[i] - (i === 1 && !detail.needles ? 0.32 + detail.hang : 0)));
+      const a = angle + k * Math.PI;
+      const radial = radialAt(side, up, a);
+      const lean = 0.38 + 0.30 * u;
+      const shoot = normalized(radial.map((v, i) => v + lean * direction[i] - (i === 1 ? 0.32 + detail.hang : 0)));
       const length = L * (0.78 + 0.34 * rand(7 + count * j + k));
-      if (detail.needles) {
-        const width = Math.max(0.0007, Math.min(0.00165, length * 0.013));
-        const edge = normalized(cross(shoot, radial));
-        const bow = (0.07 + rand(50 + j * count + k) * 0.17) * length;
-        const at = (t: number) => {
-          const p = offset(foot, shoot, length * t);
-          p[1] -= bow * t * t;
-          return p;
-        };
-        const first = vertex(foot, radial, NEEDLE);
-        for (const [t, w] of [[0.26, width], [0.68, width * 0.70]]) {
-          vertex(offset(at(t), edge, -w), radial, NEEDLE);
-          vertex(offset(at(t), edge, w), radial, NEEDLE);
-        }
-        vertex(at(1), radial, NEEDLE);
-        b.index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2,
-          first + 2, first + 3, first + 4, first + 3, first + 5, first + 4);
-      } else {
-        blade(foot, shoot, length, 0.72 * Math.sin(a));
-      }
+      blade(foot, shoot, length, 0.72 * Math.sin(a));
     }
   }
 }

@@ -7,6 +7,12 @@ them. Open a photograph beside the lab's *One tree* (the species, *Standing*)
 and compare: the outline, how high the crown starts, how open it is, how the
 leaves gather, the colours in daylight.
 
+The Seasonal pine comparisons also use AI-generated images for art direction.
+The December 2026 ImageGen studies show the weight of a full [Aleppo crown](seasonal-studies/aleppo-crown.avif),
+branch visibility [beneath a stone pine](seasonal-studies/stone-bough.avif) at a requested eye height of 1.65 m,
+and the overlap and backlighting of [a stone pine shoot](seasonal-studies/stone-shoot.avif) at a requested distance of 60 cm.
+The [studio gallery](references/SOURCES.md) includes the stone pine and Scots pine crown targets.
+
 | Species | Whole tree | Foliage |
 | --- | --- | --- |
 | Oak (*Quercus robur*) | [Stileiche Naturdenkmal Bindsachsen](https://commons.wikimedia.org/wiki/File:Stileiche_Naturdenkmal_Bindsachsen.jpg), Heidrun Lutz, CC BY-SA 4.0; [Eiche bei Graditz](https://commons.wikimedia.org/wiki/File:Eiche_bei_Graditz,_a.jpg), Rainer Lippert, CC BY-SA 4.0 | [Under a canopy of oak leaves at Myrstigen](https://commons.wikimedia.org/wiki/File:Under_a_canopy_of_oak_leaves_at_Myrstigen_1.jpg), W.carter, CC BY-SA 4.0 |

@@ -108,10 +108,73 @@ function surveyFit(size: TreeSize, { nodes }: SeasonalSkeleton, sites: LeafSite[
   }
   // A seedling which has only its leader should still be an upright shoot.
   across = Math.min(across, 5 * up);
-  return { across, up, wood, eligible };
+  return { across, up, wood, eligible, floor };
 }
 
 interface WoodPoint { parent: number; order: number; x: number; y: number; z: number; radius: number }
+
+/** Distal buds break into space beside the live shoot. Keep the mature scaffold bare between flushes. */
+function pineLaterals(wood: WoodPoint[], leaves: LeafSite[], size: TreeSize, sp: TreeSpecies, seed: number, floor: number): void {
+  const multiple = sp.shootFlushes === "multiple";
+  const depth = size.height - size.crownBase;
+  const spacing = Math.max(0.04, Math.min(sp.clumpSize * Math.sqrt(size.height / sp.height) * 0.72, depth * 0.27, size.crownRadius * 0.25));
+  const cell = (x: number, y: number, z: number) => `${Math.round(x / spacing)},${Math.round(y / spacing)},${Math.round(z / spacing)}`;
+  const occupied = new Set<string>();
+  let massX = 0, massZ = 0;
+  for (const s of leaves) {
+    const n = wood[s.node];
+    occupied.add(cell(n.x, n.y, n.z));
+    massX += n.x * s.radius ** 2;
+    massZ += n.z * s.radius ** 2;
+  }
+  const buds = new Set<number>();
+  const rng = new Random(seed);
+  const aspect = Math.atan2(massZ, massX);
+  const budget = multiple ? 135 : Math.round(42 * Math.min(1, (1 - sp.openness) / 0.55));
+  // The boughs that already sustained long living shoots have more buds for the next flush.
+  const candidates = [...leaves].sort((a, b) => b.priority - a.priority);
+  for (const s of candidates) {
+    if (buds.size >= budget) break;
+    const n = wood[s.node], p = wood[n.parent];
+    if (!p || n.order < 2 || p.order < 1 || buds.has(n.parent)) continue;
+    const reach = Math.hypot(p.x, p.z);
+    if (reach < 0.28 * size.crownRadius || p.y < floor) continue;
+    const az = Math.atan2(n.z - p.z, n.x - p.x);
+    const exposure = 0.5 + 0.5 * Math.cos(Math.atan2(p.z, p.x) - aspect);
+    const outer = Math.min(1, reach / (0.7 * size.crownRadius));
+    // The youngest shoots near the apex have shorter laterals. An umbrella crown
+    // keeps long laterals up at its roof, where most of its foliage is carried.
+    const headroom = Math.min(1, Math.max(0, (size.height - p.y) / (0.64 * depth)));
+    const taper = Math.max(0, 1 - 2 * (sp.canopyLift ?? 0)) * (multiple ? 1 : 0.56);
+    const apex = 1 - (1 - headroom * headroom) * taper;
+    const extension = (0.20 + 0.80 * apex) * spacing * rng.range(1.05, 1.90) * (multiple ? 1.55 : 1.06);
+    const length = Math.min(0.27 * size.crownRadius, extension * (0.71 + 0.29 * outer) * (0.74 + 0.45 * exposure));
+    if (rng.next() > 0.46 + 0.54 * exposure) continue;
+    const firstSide = rng.chance(0.5) ? 1 : -1;
+    for (const side of [firstSide, -firstSide]) {
+      const turn = az + side * rng.range(0.72, 1.45);
+      const slope = rng.range(-0.34, 0.31);
+      const x = p.x + length * Math.cos(turn), z = p.z + length * Math.sin(turn);
+      const y = p.y + length * slope;
+      const tipReach = Math.hypot(x, z);
+      if (y < size.crownBase + 0.62 * depth && tipReach < 0.32 * size.crownRadius) continue;
+      const pocket = cell(x, y, z);
+      if (occupied.has(pocket)) continue;
+      const room = Math.min(size.height - y, size.crownRadius - tipReach, 2 * (y - floor));
+      const radius = Math.min(room, spacing * (0.50 + 0.50 * apex) * (multiple ? 0.92 : 0.71) * (0.65 + 0.56 * exposure) * rng.range(0.83, 1.18));
+      if (radius < 0.37 * spacing) continue;
+      const order = p.order + 1;
+      // A small ascending tip on a spur that initially follows its supporting branch.
+      wood.push({ parent: n.parent, order, x: 0.5 * (p.x + x) + 0.12 * (n.x - p.x),
+        z: 0.5 * (p.z + z) + 0.12 * (n.z - p.z), y: Math.max(0, 0.5 * (p.y + y) - 0.10 * length), radius: Math.min(0.46 * p.radius, 0.008 * length) });
+      leaves.push({ node: wood.length, radius, priority: s.priority * (0.80 + 0.15 * exposure) });
+      wood.push({ parent: wood.length - 1, order, x, y, z, radius: Math.min(0.21 * p.radius, 0.0025 * length) });
+      occupied.add(pocket);
+      buds.add(n.parent);
+      break;
+    }
+  }
+}
 
 function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: SeasonalSkeleton, fit: ReturnType<typeof surveyFit>, options: SeasonalGrowthOptions) {
   const wood: WoodPoint[] = [];
@@ -166,6 +229,8 @@ function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: Seaso
   const tips = fit.eligible.filter(s => beyond[index[s.node]] === 0).sort((a, b) => b.priority - a.priority);
   const leaves = fit.eligible.map(s => ({ ...s, node: index[s.node] }));
   const broadleaf = sp.architecture === "broadleaf" && sp.leafKind === "broad";
+  const pine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
+  const repeatFlush = sp.shootFlushes === "multiple";
   const rng = new Random(seed);
   for (const site of tips.slice(0, 280)) {
     const i = index[site.node], n = wood[i], p = wood[n.parent];
@@ -193,9 +258,19 @@ function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: Seaso
         const radius = Math.min(room, site.radius * rng.range(0.60, 0.93));
         leaves.push({ node: wood.length, radius, priority: site.priority * rng.range(0.83, 1.12) });
       }
+      if (pine) {
+        // The last flush carries lateral brushes on actual twig ends. The more vigorous
+        // shoots of Aleppo pine can break bud repeatedly in one growing season.
+        const vigor = Math.min(1, growth.nodes[site.node].foliage);
+        const room = Math.min(size.height - end.y, size.crownRadius - Math.hypot(end.x, end.z), 2 * (end.y - fit.floor));
+        const fraction = (repeatFlush ? 0.70 : 0.43) + 0.30 * vigor;
+        const radius = Math.min(room, site.radius * fraction);
+        if (radius > 0.25 * site.radius) leaves.push({ node: wood.length, radius, priority: site.priority * (0.68 + 0.30 * vigor) });
+      }
       wood.push(end);
     }
   }
+  if (pine) pineLaterals(wood, leaves, size, sp, seed, fit.floor);
   const count = wood.length;
   const sk: Skeleton = { count, x: new Float32Array(count), y: new Float32Array(count), z: new Float32Array(count),
     radius: new Float32Array(count), parent: new Int32Array(count), order: new Uint8Array(count),
@@ -229,7 +304,7 @@ function fittedWood(sp: TreeSpecies, size: TreeSize, seed: number, growth: Seaso
 }
 
 /** Keep the tips defining the skyline and the low canopy. Competing nearby sites share one spray. */
-function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: TreeSize): LeafSite[] {
+function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: TreeSize, floor: number): LeafSite[] {
   if (!sites.length) return [];
   const extrema = [sites[0], sites[0], sites[0]];
   const extent = (site: LeafSite) => [wood.y[site.node] + site.radius, site.radius - wood.y[site.node], Math.hypot(wood.x[site.node], wood.z[site.node]) + site.radius];
@@ -248,7 +323,9 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
   const pine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
   const shareArea = broadleaf || pine;
   const area: number[] = [];
-  const gap = (0.43 + 0.22 * sp.openness) * (broadleaf ? 0.78 : 1);
+  const repeatFlush = pine && sp.shootFlushes === "multiple";
+  const pineSpacing = repeatFlush ? 0.72 : 0.91;
+  const gap = (0.43 + 0.22 * sp.openness) * (broadleaf ? 0.78 : pine ? pineSpacing : 1);
   const budget = Math.round(180 + 60 * (1 - sp.openness));
   for (const s of sites) {
     const i = s.node;
@@ -275,13 +352,13 @@ function thinSites(sites: LeafSite[], wood: Skeleton, sp: TreeSpecies, size: Tre
     }
   }
   if (shareArea) {
-    // Short needle shoots still read separately within a pad. Their combined
-    // footprint grows more slowly than overlapping hardwood foliage.
-    const maximumExpansion = pine ? 1.18 : 1.45;
+    // An extra flush on a vigorous pine shoot fills more of its local pocket.
+    // The fit still leaves each pocket inside its measured crown.
+    const maximumExpansion = repeatFlush ? 1.66 : pine ? 1.32 : 1.45;
     for (let g = 0; g < kept.length; g++) {
       const s = kept[g], i = s.node;
       const room = Math.min(size.height - wood.y[i], size.crownRadius - Math.hypot(wood.x[i], wood.z[i]),
-        2 * (wood.y[i] - size.crownBase));
+        2 * (wood.y[i] - (pine ? floor : size.crownBase)));
       s.radius = Math.max(s.radius, Math.min(maximumExpansion * s.radius, room, Math.sqrt(area[g])));
     }
   }
@@ -342,7 +419,7 @@ export function seasonalTreeOutput(row: TreeSpecies, size: TreeSize, seed: numbe
   const sites = leafSites(sp, size, seed, retained);
   const fit = surveyFit(size, retained, sites, stand);
   const { sk, leaves } = fittedWood(sp, size, seed, retained, fit, options);
-  const clumps = leafClumps(thinSites(leaves, sk, sp, size), sk, size);
+  const clumps = leafClumps(thinSites(leaves, sk, sp, size, fit.floor), sk, size);
   return { size, skeleton: sk, clumps, forkSections: "areaWeighted", buttress: sp.buttress,
     habit: { pads: sp.pads, clusters: sp.clusters, sprayHang: sp.sprayHang }, singleStem: options.singleStem };
 }

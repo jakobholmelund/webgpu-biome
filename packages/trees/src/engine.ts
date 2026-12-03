@@ -40,7 +40,7 @@ import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, card
 import { PAINTED_LEAF_SHARE, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
-import { BLADE, SHOOT_WOOD } from "./closeShoots.ts";
+import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed, growTree } from "./grow.ts";
 import { growSeasonalTree } from "./seasonal.ts";
 import { type TreeGrowthModel } from "./seasonal/types.ts";
@@ -94,6 +94,9 @@ const TIERS = 3;
 const WOOD_DEPTHS = WOOD_BANDS.length + 1;
 const CLOSE_LIST = TIERS + WOOD_DEPTHS;
 const CLOSE_DISTANCE = 15;
+// An individual needle becomes subpixel well before a broad leaf. At this distance
+// the ordinary shoot already carries its silhouette, including during the handover.
+const NEEDLE_CLOSE_DISTANCE = 8;
 /**
  * Wood thinner than the first (px across) is shrunk to nothing, and drawn whole from the second: a twig thinner
  * than half a pixel shows only as a line blinking in and out between pixels as the eye moves. A band of the
@@ -996,7 +999,8 @@ export function createTrees(options: TreesOptions): Trees {
     if (!r.close) return;
     const { cardIndexCount, radius, minY, maxY } = r.close;
     closeOffsets.push((TIERS * V + v) * 20);
-    variantData.set([radius, minY, maxY, 1], (V1 * 4 + v) * 4);
+    const range = closeByVariant[v]?.needles ? NEEDLE_CLOSE_DISTANCE : CLOSE_DISTANCE;
+    variantData.set([radius, minY, maxY, range], (V1 * 4 + v) * 4);
     dabArgs.array.set([r.indexCount - cardIndexCount, 0, r.firstIndex + cardIndexCount, r.baseVertex, 0], (TIERS * V + v) * 5);
   });
   const woodArgs = makeArgs(woodSets, LISTS);
@@ -1367,7 +1371,7 @@ export function createTrees(options: TreesOptions): Trees {
               const dxz = max(float(0), length(uCam.xz.sub(r0.xz)).sub(reach));
               const y = uCam.y.sub(r0.y);
               const dy = max(float(0), max(low.sub(y), y.sub(high)));
-              If(envelope.w.mul(uDrawClose).greaterThan(0).and(dxz.mul(dxz).add(dy.mul(dy)).lessThanEqual((CLOSE_DISTANCE + 0.01) ** 2)), () => put(CLOSE_LIST));
+              If(envelope.w.mul(uDrawClose).greaterThan(0).and(dxz.mul(dxz).add(dy.mul(dy)).lessThanEqual(envelope.w.add(0.01).pow(2))), () => put(CLOSE_LIST));
             }
             const pxPerR = r1.w.div(vrow0.w).mul(2).mul(uPxPerM).div(max(dist.sub(radius), float(0.1)));
             let depth: Float = float(0);
@@ -1709,6 +1713,14 @@ export function createTrees(options: TreesOptions): Trees {
     return treeById(t, id);
   };
   type TreeRows = ReturnType<typeof treeOf>;
+
+  // Share the draw-list cutoff with the foliage and its supporting wood. A zero
+  // range belongs to a variant that only draws the ordinary cards.
+  const shootFade = (variant: Float, distance: Float) => {
+    const range = variantsR.element(uint(V1 * 4).add(uint(variant))).w;
+    const end = max(range, float(0.01));
+    return select(range.greaterThan(0), smoothstep(end.div(3), end, distance), float(1));
+  };
 
   /** How a variant is stretched to a tree: across, up its trunk, up its crown; and its wood's thickness. */
   const fitOf = (T: TreeRows) => {
@@ -2265,12 +2277,17 @@ export function createTrees(options: TreesOptions): Trees {
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
     const marks = sheet && sheetAtlas ? sheetAtlas : atlas;
     m.alphaToCoverage = !stroke;
-    const aDab = attribute<"vec4">("aDab", "vec4");
+    const organProfile = attribute<"vec4">("aDab", "vec4");
     const aNormal = attribute<"vec4">("aNormal", "vec4");
     const aOffset = attribute<"vec4">("aOffset", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
     const aBone = attribute<"vec2">("aBone", "vec2");
     const physical = closeFoliage && t === 0 && card ? aOffset.w.lessThan(-0.5) : null;
+    const needleArc = physical ? aOffset.w.equal(NEEDLE_ARC) : null;
+    // The same slot holds a spray card's half-width and an analytic needle's
+    // curvature. A shoot carries its own world geometry, so its card size is zero.
+    const aDab = needleArc ? vec4(select(needleArc, float(0), organProfile.x), organProfile.y,
+      select(needleArc, float(0), organProfile.z), organProfile.w) : organProfile;
     // The two index ranges share the shader and GPU attributes. A physical vertex reads its own compact list.
     const T = treeOf(t, aLimb.w, physical ? select(physical, uint(CLOSE_LIST), uint(t)) : t);
     const fit = fitOf(T);
@@ -2406,7 +2423,7 @@ export function createTrees(options: TreesOptions): Trees {
       // branch even though the trunk and the opposite crown are a dozen metres away.
       const fromShoot = physical ? length(cameraPosition.sub(toWorld(T, fit.point(bindVar)))) : float(CLOSE_DISTANCE);
       const contact = physical ? float(1).sub(smoothstep(float(0.7), float(2), fromShoot)).mul(uDrawClose) : float(0);
-      const closeView = physical ? float(1).sub(smoothstep(float(5), float(CLOSE_DISTANCE), fromShoot)).mul(uDrawClose)
+      const closeView = physical ? float(1).sub(shootFade(aLimb.w, fromShoot)).mul(uDrawClose)
         .mul(select(physical.or(fract(aOffset.w).greaterThan(0.12)), float(1), float(0))) : float(0);
       // (A far dab stands for a whole gathered group of clumps, its centre deep among them: lit as the group's
       // outside is, half its size out along its facing, as the near leaves it hands over to are.)
@@ -2468,7 +2485,16 @@ export function createTrees(options: TreesOptions): Trees {
       if (physical) {
         const underside = physical.and(dot(face0, toEye).lessThan(0)).and(aOffset.w.equal(BLADE));
         albedo = select(underside, albedo.mul(vec3(1.18, 1.12, 1.02)), albedo);
-        albedo = select(aOffset.w.equal(SHOOT_WOOD), mix(T.srow(1).xyz, vec3(0.18, 0.11, 0.055), float(0.54)), albedo);
+        // A needle's waxy outer face catches light toward its tip. Young distal
+        // fascicles are paler; the older, shaded needles retain a deeper green.
+        const fresh = attribute<"vec4">("aTangent", "vec4").w, tip = aDab.y;
+        const needleTint = mix(vec3(0.73, 0.84, 0.85), vec3(2.35, 1.67, 0.75), fresh)
+          .mul(float(0.69).add(tip.mul(0.76)));
+        albedo = select(aOffset.w.lessThanEqual(NEEDLE), albedo.mul(needleTint), albedo);
+        const twig = mix(T.srow(1).xyz, vec3(0.18, 0.11, 0.055), float(0.54));
+        const twigTint = mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69));
+        const budTint = mix(vec3(0.19, 0.063, 0.022), vec3(0.54, 0.29, 0.10), clamp(aDab.x.sub(1), 0, 1));
+        albedo = select(aOffset.w.equal(SHOOT_WOOD), select(aDab.x.greaterThan(1), budTint, twigTint), albedo);
       }
       const foliageSnow = clamp(smoothstep(float(0.22), float(0.78), nLit.y).mul(uWeather.y).mul(0.82), 0, 0.88);
       albedo = mix(albedo, vec3(0.86, 0.9, 0.96), foliageSnow);
@@ -2587,6 +2613,20 @@ export function createTrees(options: TreesOptions): Trees {
             const skyOver = max(float(0), face0.y).mul(C.sky);
             const underside = smoothstep(float(0.1), float(0.7), dot(face0, toEye).negate());
             const scattered = skyOver.mul(underside).mul(closeView).mul(uStyle2.y);
+            // A cylindrical needle receives diffuse sky all around its axis.
+            // Let light entering the far side show through the thinner tips.
+            // Waxy needle surfaces catch fine, warm highlights on the sunward
+            // side. Keep the change local to exposed needles and their free ends.
+            const needleGlint = pow(max(dot(n, normalize(uSun.add(toEye))), float(0)), float(7))
+              .mul(C.cloud).mul(sqrt(C.sunIn)).mul(aDab.y.mul(0.72).add(0.28));
+            c = c.add(uSunTint.mul(vec3(0.13, 0.135, 0.065)).mul(needleGlint)
+              .mul(select(aOffset.w.lessThanEqual(NEEDLE), closeView, float(0))));
+            const twigLight = sqrt(C.sky).mul(0.70).add(max(dot(n, uSun), float(0)).mul(C.cloud).mul(sqrt(C.sunIn)).mul(0.40));
+            c = c.add(albedo.mul(uShadeTint).mul(twigLight)
+              .mul(select(aOffset.w.equal(SHOOT_WOOD), closeView.mul(attribute<"vec4">("aTangent", "vec4").w), float(0))));
+            const needleLight = sqrt(C.sky).mul(0.52).add(sqrt(C.sunIn).mul(C.cloud).mul(0.42));
+            c = c.add(albedo.mul(uShadeTint).mul(needleLight).mul(aDab.y.mul(0.70).add(0.45))
+              .mul(select(aOffset.w.lessThanEqual(NEEDLE), closeView, float(0))).mul(uStyle2.y));
             c = c.add(albedo.mul(vec3(0.54, 0.61, 0.32)).mul(scattered)
               .mul(select(aOffset.w.equal(SHOOT_WOOD), float(0), float(1))));
           }
@@ -2925,8 +2965,18 @@ export function createTrees(options: TreesOptions): Trees {
           const flower = vFlower ? tex.b.mul(vFlower.w) : null;
           const inBloom = vFlowerAir ? vFlowerAir.w : float(1);
           if (flower) cover = cover.mul(float(1).sub(flower.mul(float(1).sub(inBloom))));
-          const solid = physical ? varying(aOffset.w, "vTreeOrgan").lessThan(BLADE) : null;
-          const mark = solid ? select(solid, vec4(0.60, 0.48, 0.5, 1), vec4(tex.rgb, cover)) : vec4(tex.rgb, cover);
+          const tissue = physical ? varying(aOffset.w, "vTreeOrgan") : null;
+          const solid = tissue?.lessThan(BLADE);
+          let tissueCover: Float = float(1);
+          if (tissue) {
+            const v = varying(organProfile.xyz, "vTreeNeedleProfile");
+            const t = clamp(v.y, 0, 1);
+            const off = v.x.sub(v.z.mul(4).mul(t).mul(float(1).sub(t)));
+            const radius = smoothstep(float(0), float(0.09), t).mul(float(1).sub(pow(t, float(1.7))));
+            const aa = max(float(0.05), fwidth(off).mul(0.50));
+            tissueCover = select(tissue.equal(NEEDLE_ARC), float(1).sub(smoothstep(radius.sub(aa), radius.add(aa), abs(off))), float(1));
+          }
+          const mark = solid ? select(solid, vec4(0.60, 0.48, 0.5, tissueCover), vec4(tex.rgb, cover)) : vec4(tex.rgb, cover);
           Discard(mark.a.lessThan(uAlphaCut));
           let base: Vec3 = vTop && vUnder ? mix(vTop, vUnder, under) : vCol;
           base = base.mul(mix(float(1), mark.r.mul(scanned ? PHOTO_TONE : 1.12), uStyle2.w));
@@ -2934,6 +2984,25 @@ export function createTrees(options: TreesOptions): Trees {
           if (vWarm) {
             const w = mark.b.sub(0.5).mul(CUSHION_WARMTH);
             base = base.mul(mix(vec3(1), vec3(float(1).add(w), float(1).add(w.mul(0.3)), float(1).sub(w.mul(1.2))).max(vec3(0)), vWarm));
+          }
+          if (vPine && tissue) {
+            // Fine, staggered scars where the papery sheaths fell away. Use
+            // the twig's own coordinates so the marks follow its wind bend.
+            const uv = varying(organProfile.xyz, "vTreeNeedleProfile");
+            const row = uv.y.mul(19);
+            const band = floor(row);
+            const around = uv.x.mul(6).add(band.mul(0.618)).add(sin(band.mul(7.7)).mul(0.17)).fract().sub(0.5);
+            const scale = row.fract().sub(abs(around).mul(0.82)).sub(0.36);
+            const rim = float(1).sub(smoothstep(float(0.025), float(0.17), abs(scale)));
+            const pit = float(1).sub(smoothstep(float(0.04), float(0.29), abs(scale.add(0.21))));
+            const isolated = float(1).sub(smoothstep(float(0.20), float(0.43), abs(around)));
+            const visible = float(1).sub(smoothstep(float(0.22), float(0.60), fwidth(row)));
+            const wood = select(tissue.equal(SHOOT_WOOD).and(uv.x.lessThan(1)), vPine.mul(visible), float(0));
+            base = base.mul(float(1).add(rim.mul(0.82).sub(pit.mul(0.33)).mul(isolated).mul(wood)));
+            const twig = smoothstep(float(0.24), float(0.55), tex.b.sub(tex.r)).mul(vPine)
+              .mul(select(tissue.greaterThan(0).and(tissue.lessThan(0.5)), float(1), float(0)));
+            const barkLight = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            base = mix(base, vec3(1.42, 0.86, 0.49).mul(barkLight), twig);
           }
           if (vThru) base = base.add(vThru.xyz.mul(vThru.w).mul(leafThin(ownLeaf ? mark.g : float(0.5))));
           if (vTissue) {
@@ -3393,7 +3462,12 @@ export function createTrees(options: TreesOptions): Trees {
     const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
-    const inCushion = scanned ? T.srow(8).x.mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
+    // As a walker approaches, the physical fascicles reveal the wood they grow
+    // from. Keep that continuation all the way to the shoot, even below 4 mm.
+    const hideTwigs = closeFoliage && t === 0
+      ? shootFade(aLimb.w, length(cameraPosition.sub(atCentre))).max(float(1).sub(uDrawClose))
+      : float(1);
+    const inCushion = scanned ? hideTwigs.mul(T.srow(8).x).mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
     const keepFootOrStump = t === 0 ? stumpRegion.greaterThan(0.5).or(footW.greaterThan(0.01)) : stumpRegion.greaterThan(0.5);
     const keepThin = select(keepFootOrStump, float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
     const surface = moved.add(radial.mul(rVar.mul(keepThin)));

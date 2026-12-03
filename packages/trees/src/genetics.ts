@@ -90,6 +90,7 @@ export interface PhenologyVigourLocus {
   sprayHang: AllelePair;
   shed: AllelePair;
   vigour: AllelePair;
+  shootFlushes?: TreeSpecies["shootFlushes"];
 }
 
 export interface TreeGenome {
@@ -279,6 +280,7 @@ export function speciesToGenome(sp: TreeSpecies, seed = 101): TreeGenome {
       sprayHang: pairOf(sp.sprayHang ?? 0, 0.04, seed + 84),
       shed: pairOf(sp.shed ?? 0, 0.04, seed + 85),
       vigour: pairOf(0.5, 0.04, seed + 86),
+      shootFlushes: sp.shootFlushes ?? "single",
     },
   };
 }
@@ -381,6 +383,7 @@ export function genomeToSpecies(genome: TreeGenome, name = `Cultivar #${genome.s
     weep: Number(express(genome.tropism.weep).toFixed(2)),
     sprayHang: Number(express(genome.phenologyVigour.sprayHang).toFixed(2)),
     shed: Number(express(genome.phenologyVigour.shed).toFixed(2)),
+    ...(genome.phenologyVigour.shootFlushes === "multiple" && { shootFlushes: "multiple" }),
     leafKind,
     clumpSize: Number(clumpSize.toFixed(2)),
     clumpSpread: Number(clamp(express(genome.foliageBark.clumpSpread), 0.14, 0.65).toFixed(2)),
@@ -484,7 +487,7 @@ export function crossoverGenomes(
   const blendObj = <T extends object>(objA: T, objB: T, baseIdx: number, locus: LocusName): T => {
     if (locks.has(locus)) return cloneLocus(objA);
     const out: Record<string, unknown> = {};
-    const keys = Object.keys(objA);
+    const keys = [...new Set([...Object.keys(objA), ...Object.keys(objB)])];
     for (let k = 0; k < keys.length; k++) {
       const key = keys[k];
       const va = (objA as Record<string, unknown>)[key];
@@ -756,6 +759,8 @@ export function encodeDna(g: TreeGenome): string {
   bytes[5] = Math.max(0, SHAPE_LIST.indexOf(g.crown.shape));
   bytes[6] = Math.max(0, LEAF_KIND_ROWS.indexOf(g.foliageBark.leafKind));
   bytes[7] = (Math.max(0, PHYLLO_LIST.indexOf(g.architecture.phyllotaxis)) << 2) | Math.max(0, PALM_LEAF_LIST.indexOf(g.architecture.palmLeaf));
+  // The lower nibble encodes phyllotaxis and palm shape. Older DNA1 codes have bit 4 clear.
+  if (g.phenologyVigour.shootFlushes === "multiple") bytes[7] |= 0x10;
   bytes[8] = barkIdx & 255;
   bytes[9] = leavesIdx & 255;
   bytes[10] = sprayIdx & 255;
@@ -870,6 +875,7 @@ export function decodeDna(code: string): TreeGenome {
       sprayHang: pairAt(47),
       shed: pairAt(48),
       vigour: pairAt(49),
+      shootFlushes: (bytes[7] & 0x10) ? "multiple" : "single",
     },
   };
 }

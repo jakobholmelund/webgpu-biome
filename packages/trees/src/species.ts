@@ -192,6 +192,8 @@ export interface TreeSpecies {
    * sprays). Left out: from `bend`.
    */
   sprayHang?: number;
+  /** Seasonal pine shoots may flush repeatedly within a growing season, extending lateral needle-bearing sprays. Defaults to single. */
+  shootFlushes?: "single" | "multiple";
   /**
    * How much of the crown's underside is cleared of leaves, 0..1, so its limbs show beneath it (a stone
    * pine's umbrella on bare limbs, a park oak's raised skirt): the leaves under a bowl from the crown's base at
@@ -353,6 +355,7 @@ export const OPTIONAL_SPECIES_FIELDS = {
   zigzagRun: "number",
   phyllotaxis: ["spiral", "opposite", "distichous"],
   sprayHang: "number",
+  shootFlushes: ["single", "multiple"],
   canopyLift: "number",
   fork: "number",
   forkStems: "number",
@@ -1446,6 +1449,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   // stands it upright. Its crown's reach and base are a photographed open-grown tree's (test/outlines.json).
   aleppoPine: {
     name: "Aleppo pine",
+    shootFlushes: "multiple",
     latin: "Pinus halepensis",
     regions: ["california", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
@@ -3255,6 +3259,7 @@ export function checkSpecies(s: TreeSpecies): string[] {
   if (s.zigzag !== undefined && !(s.zigzag >= 0 && s.zigzag <= 60)) out.push("zigzag must be 0..60 degrees");
   if (s.lean !== undefined && !(s.lean >= 0 && s.lean <= 35)) out.push("lean must be 0..35 degrees");
   if (s.zigzagRun !== undefined && !(s.zigzagRun >= 0 && s.zigzagRun <= 5)) out.push("zigzagRun must be 0..5 m");
+  if (s.shootFlushes !== undefined && s.shootFlushes !== "single" && s.shootFlushes !== "multiple") out.push("shootFlushes must be single or multiple");
   if (s.phyllotaxis !== undefined && !["spiral", "opposite", "distichous"].includes(s.phyllotaxis)) out.push("phyllotaxis must be spiral, opposite or distichous");
   for (const k of ["sprayHang", "canopyLift", "pads", "clusters", "buttress", "fork", "forkShare", "stemShare"] as const) if (s[k] !== undefined && !((s[k] as number) >= 0 && (s[k] as number) <= 1)) out.push(`${k} must be 0..1`);
   if (!(s.clumpSize > 0)) out.push("clumpSize must be above 0");

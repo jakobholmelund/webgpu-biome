@@ -23,6 +23,7 @@ describe("Arboretum DNA & evolutionary genetics", () => {
       const out = genomeToSpecies(g, sp.name);
       assert.deepEqual(checkSpecies(out), [], `${sp.name} failed checkSpecies`);
       assert.equal(out.architecture, sp.architecture);
+      assert.equal(out.shootFlushes ?? "single", sp.shootFlushes ?? "single");
       assert.ok(Math.abs(out.height - sp.height) / sp.height < 0.06, `${sp.name} height drift ${out.height} vs ${sp.height}`);
       const grown = growTree(out, { height: out.height, crownRadius: out.crownRadius, crownBase: out.crownBase, trunkRadius: out.trunkRadius }, 1);
       assert.ok(grown.skeleton.count > 0 && grown.clumps.count > 0, `${sp.name} failed growTree`);
@@ -39,6 +40,7 @@ describe("Arboretum DNA & evolutionary genetics", () => {
       assert.equal(dec.architecture.architecture, g.architecture.architecture);
       assert.equal(dec.crown.shape, g.crown.shape);
       assert.equal(dec.foliageBark.leafKind, g.foliageBark.leafKind);
+      assert.equal(dec.phenologyVigour.shootFlushes, g.phenologyVigour.shootFlushes);
       assert.ok(Math.abs(dec.crown.height[0] - g.crown.height[0]) <= 1 / 255 + 1e-6);
 
       // Corrupt both a middle char and the final char and confirm decodeDna throws on both.
@@ -48,6 +50,20 @@ describe("Arboretum DNA & evolutionary genetics", () => {
       const last = code[code.length - 1];
       const flipped = `${code.slice(0, -1)}${last === "A" ? "B" : "A"}`;
       assert.throws(() => decodeDna(flipped), /checksum|Invalid|padding/i);
+    }
+  });
+
+  it("inherits the pine flush habit and reads earlier DNA with a single growing flush", () => {
+    const aleppo = ALL_SPECIES.find(sp => sp.name === "Aleppo pine")!;
+    const multiple = speciesToGenome(aleppo);
+    const earlier = speciesToGenome(aleppo);
+    delete earlier.phenologyVigour.shootFlushes;
+    assert.equal(genomeToSpecies(decodeDna(encodeDna(multiple))).shootFlushes, "multiple");
+    assert.equal(decodeDna(encodeDna(earlier)).phenologyVigour.shootFlushes, "single");
+    for (const [mother, father] of [[earlier, multiple], [multiple, earlier]]) {
+      const habits = new Set(Array.from({ length: 20 }, (_, seed) =>
+        crossoverGenomes(mother, father, { seed }).phenologyVigour.shootFlushes ?? "single"));
+      assert.deepEqual(habits, new Set(["single", "multiple"]));
     }
   });
 
