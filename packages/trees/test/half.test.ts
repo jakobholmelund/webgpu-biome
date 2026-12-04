@@ -54,8 +54,12 @@ test("indexAttribute is 16-bit where every index fits, else 32-bit as given", ()
   assert.equal(indexAttribute(big).array, big);
 });
 
-test("a dab's numbers and every vertex's place stay 32-bit", () => {
+test("a dab's numbers, every vertex's place and a palm's fronds stay 32-bit", () => {
   assert.equal(heldHalf("aDab"), false);
   assert.equal(heldHalf("position"), false);
   assert.equal(heldHalf("aNormal"), true);
+  // (Nothing of a palm's fronds: their beat's rate, which the clock multiplies, is made of their numbers.)
+  assert.equal(heldHalf("aFrond", true), false);
+  assert.equal(heldHalf("aNormal", true), false);
+  assert.equal(heldHalf("aAxis"), true);
 });

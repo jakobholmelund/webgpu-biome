@@ -107,11 +107,16 @@ trees.update(renderer, camera, timeSeconds);
   levels in 255 or less, at leaves' and leaflets' edges (`lab/holes.html`,
   c01 and c11, holes 1 and 5, from above, beside a tree, up to one, and
   under a palm's crown; on c01 a tree turned a little changes 35 to 140
-  times as much, up to it). Two attributes stay 32-bit. A dab's
-  (`aDab`): its fourth number seeds its light in the crown and its sway,
-  and at 16 bits lit crowns otherwise to the eye. And every vertex's place
+  times as much, up to it; the same with the clock at a thousand hours,
+  3.6e6 s, as the game's bench holds it). Some numbers stay 32-bit. A
+  dab's (`aDab`): its fourth seeds its light in the crown and its sway, and
+  at 16 bits lit crowns otherwise to the eye. Every vertex's place
   (`position`): 16 bits of a place up a crown are steps of 8 mm, which
-  moved a palm's thin leaflets enough to change five times the pixels. Making a set takes about 0.25 s more (5%), the
+  moved a palm's thin leaflets enough to change five times the pixels. And
+  all of a palm's fronds': a frond flaps at a rate made of its own numbers,
+  times the clock, and with the clock at a thousand hours 16 bits' rounding
+  of that rate put every frond elsewhere in its beat (palms are few, and
+  their fronds about 1 MB of c01's set). Making a set takes about 0.25 s more (5%), the
   numbers rounded on the page's thread. `vertices: "full"` holds them as
   0.3.0 did, and draws as 0.2.4 drew, pixel for pixel (the 16-bit indices
   change nothing drawn).

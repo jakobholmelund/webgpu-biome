@@ -396,7 +396,7 @@ export interface TreesOptions {
   maxBones?: number;
   /**
    * How the graphics card holds the trees' vertices (half.ts): `"half"` (the default), their numbers 16-bit
-   * floats but a vertex's place and a dab's own (`heldHalf`), a fifth to a quarter less of the card's memory,
+   * floats but a vertex's place, a dab's own and a palm's fronds (`heldHalf`), a fifth to a quarter less of the card's memory,
    * drawn as the eye sees 32-bit ones drawn; `"full"`, 32-bit floats, as 0.3.0 held them. The indices are 16-bit either way where they fit, which changes nothing drawn.
    */
   vertices?: "half" | "full";
@@ -3734,7 +3734,7 @@ export function createTrees(options: TreesOptions): Trees {
     let got = attributesOf.get(set);
     if (!got) {
       got = {
-        attributes: Object.entries(set.attributes).map(([name, a]) => [name, halfVertices && heldHalf(name) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
+        attributes: Object.entries(set.attributes).map(([name, a]) => [name, halfVertices && heldHalf(name, frondSets.includes(set)) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
         index: indexAttribute(set.index),
       };
       attributesOf.set(set, got);
