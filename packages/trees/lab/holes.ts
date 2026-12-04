@@ -58,6 +58,10 @@ const libName = q.get("lib") ?? "new";
 const perCourse = q.get("per") === "course";
 /** The variant options asked for a course's set (`most`, `stretch`), or none. */
 const capped: Partial<NewLib.VariantOptions> | null = q.has("most") || q.has("stretch") ? { ...(q.has("most") ? { mostShapes: Number(q.get("most")) } : {}), ...(q.has("stretch") ? { stretch: Number(q.get("stretch")) } : {}) } : null;
+/** The vertices' numbers as `vertices=full` or `half` say (the library's own default left out). */
+const vertices = (q.get("vertices") ?? undefined) as "half" | "full" | undefined;
+/** Only this library's trees, 32-bit against 16-bit (`quick=1`): none of 0.2.4's, nor the course's. */
+const quick = q.has("quick");
 const cappedName = capped ? Object.entries(capped).map(([k, v]) => `${k}${v}`).join("-") : "";
 const holeNumbers = (q.get("holes") ?? "1-6").split(",").flatMap((part) => {
   const [a, b] = part.split("-").map(Number);
@@ -126,7 +130,7 @@ async function main() {
   const optionsFor = (h: Hole, trees: NewLib.TreeInstance[] = h.list): TreesOptions => {
     const swell = typeof h.swell === "number" ? h.swell : 0;
     // (As the game hands them over: its own feet in the list, its roots (none here), and its trunks' swell.)
-    return { trees, species, look, ownRoots: false, roots: new Float32Array(0), ...(swell > 0 ? { stump: swell } : {}) };
+    return { trees, species, look, ownRoots: false, roots: new Float32Array(0), ...(swell > 0 ? { stump: swell } : {}), ...(vertices ? { vertices } : {}) };
   };
   /** The course's trees, every one once, and each hole's by number (`courseTrees`), for the holes saved. */
   const courseOf = (lib: Lib) => {
@@ -159,6 +163,8 @@ async function main() {
     return {
       high: { from: new THREE.Vector3(cx - 220, cy + 110, cz - 140), at: new THREE.Vector3(cx, cy, cz) },
       low: { from: new THREE.Vector3(mid.x - 22, mid.y + 2.5, mid.z - 9), at: new THREE.Vector3(mid.x, mid.y + ht * 0.45, mid.z) },
+      // (Up to the same tree's foot: its bark and the leaves over it, nearest of all.)
+      near: { from: new THREE.Vector3(mid.x - 3.2, mid.y + 1.7, mid.z - 1.4), at: new THREE.Vector3(mid.x, mid.y + 1.4, mid.z) },
     };
   };
   const look_at = (v: { from: THREE.Vector3; at: THREE.Vector3 }) => {
@@ -176,7 +182,48 @@ async function main() {
   if (mode === "time") await timeHoles(await loadLib(libName));
   else if (mode === "mask") await mask();
   else if (mode === "memory") await memory();
+  else if (mode === "attrs") await attrs();
   else await pictures();
+
+  /**
+   * What the course's meshes' attributes hold, mesh by mesh and number by number: the least, the most, the largest
+   * step a 16-bit float would make there, and whether every value is a whole number. What a leaner format must keep.
+   */
+  async function attrs() {
+    const now = await loadLib("new");
+    const whole = courseOf(now);
+    const set = now.createTrees({ ...optionsFor(holes[0], whole.trees), ...(capped ? { variants: capped } : {}) });
+    const seen = new Set<unknown>();
+    const out: Record<string, unknown> = {};
+    set.object.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (!g) return;
+      const kind = o.name.replace(/-\d+$/, "");
+      const all: [string, THREE.BufferAttribute][] = Object.entries(g.attributes) as [string, THREE.BufferAttribute][];
+      if (g.index) all.push(["(index)", g.index]);
+      for (const [name, a] of all) {
+        const arr = a.array as ArrayLike<number>;
+        if (seen.has(arr)) continue;
+        seen.add(arr);
+        const n = a.itemSize;
+        const comps = Array.from({ length: n }, () => ({ min: Infinity, max: -Infinity, whole: true, mag: 0 }));
+        for (let i = 0; i < arr.length; i++) {
+          const v = arr[i];
+          const c = comps[i % n];
+          if (v < c.min) c.min = v;
+          if (v > c.max) c.max = v;
+          if (c.whole && v !== Math.round(v)) c.whole = false;
+        }
+        for (const c of comps) c.mag = Math.max(Math.abs(c.min), Math.abs(c.max));
+        const key = `${kind} ${name}`;
+        out[key] = { items: a.count, comps: comps.map((c) => `[${+c.min.toPrecision(4)}, ${+c.max.toPrecision(4)}]${c.whole ? " whole" : ""}`) };
+        log(`${key} ×${a.count}: ${(out[key] as { comps: string[] }).comps.join(" · ")}`);
+      }
+    });
+    set.dispose();
+    await save(`attrs-${course}-${look}-${Date.now()}.json`, JSON.stringify(out, null, 1));
+    log("done");
+  }
 
   /**
    * The graphics card's memory a set of trees holds: every buffer and texture the device makes from here on, less
@@ -278,7 +325,7 @@ async function main() {
     set.dispose();
     await settle(null);
     log(`per course, after it is freed: ${JSON.stringify(held())}`);
-    await save(`memory-${course}-${look}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
+    await save(`memory-${course}-${look}${vertices ? `-${vertices}` : ""}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
     log("done");
   }
 
@@ -468,14 +515,19 @@ async function main() {
         shots[name] = await draw(trees, h);
         trees.dispose();
       };
-      await run("base", () => base.createTrees(opts));
-      await run("base-again", () => base.createTrees(opts));
+      await run("base", () => (quick ? now.createTrees({ ...opts, vertices: "full" }) : base.createTrees(opts)));
+      if (!quick) await run("base-again", () => base.createTrees(opts));
       await run("new", () => now.createTrees(opts));
-      await run("new-one-tree-turned", () => now.createTrees(moved));
+      // (Its vertices as 32-bit floats, as 0.3.0 held them: against which "new", 16-bit ones, shows what they change.)
+      if (!quick) await run("new-full", () => now.createTrees({ ...opts, vertices: "full" }));
+      if (quick) shots["new-full"] = shots.base;
+      if (!quick) await run("new-one-tree-turned", () => now.createTrees(moved));
       // (And the course's set of trees showing this hole, made once for all of them.)
-      courseSet ??= now.createTrees(optionsFor(h, whole.trees));
-      courseSet.showTrees(whole.idsOf(h));
-      shots.course = await draw(courseSet, h);
+      if (!quick) courseSet ??= now.createTrees(optionsFor(h, whole.trees));
+      if (courseSet) {
+        courseSet.showTrees(whole.idsOf(h));
+        shots.course = await draw(courseSet, h);
+      }
       if (capped) {
         cappedSet ??= now.createTrees({ ...optionsFor(h, whole.trees), variants: capped });
         cappedSet.showTrees(whole.idsOf(h));
@@ -485,6 +537,18 @@ async function main() {
       for (const name of Object.keys(shots)) {
         if (name === "base") continue;
         for (const v of Object.keys(shots.base)) row[`${name}/${v}`] = diff(shots.base[v], shots[name][v]);
+      }
+      for (const v of Object.keys(shots.base)) {
+        row[`new-vs-new-full/${v}`] = diff(shots["new-full"][v], shots.new[v]);
+        // (Where 16-bit vertices drew otherwise than 32-bit ones, brightened fourfold, on black.)
+        const a = shots["new-full"][v].data;
+        const b = shots.new[v].data;
+        const d = new ImageData(960, 540);
+        for (let i = 0; i < a.length; i += 4) {
+          for (let c = 0; c < 3; c++) d.data[i + c] = Math.min(255, Math.abs(a[i + c] - b[i + c]) * 4);
+          d.data[i + 3] = 255;
+        }
+        shots["half-vs-full-diff"] = { ...(shots["half-vs-full-diff"] ?? {}), [v]: d };
       }
       // (And the course's set with fewer variants against the course's set as made.)
       if (capped) for (const v of Object.keys(shots.base)) row[`course-${cappedName}-vs-course/${v}`] = diff(shots.course[v], shots[`course-${cappedName}`][v]);
