@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Break, Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -27,7 +27,7 @@ import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerT
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { unwrapMixedMap } from "./mix.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
-import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
+import { COARSE_RING_US, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_PASS2_REPEATS, THING_PRESS_OUT, THING_PRESS_STEPS, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
 import { GUST_ADVECT_RATE, MAX_WIND_FORCES, type WindForce, buildEvalLocalForcesGpu, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, packWindForces } from "./wind.ts";
 
 type Int = THREE.Node<"int">;
@@ -532,8 +532,8 @@ export interface Grass {
   mapChanged(): void;
   /**
    * What lies in the grass (a ball, a stone): at most `MAX_THINGS` spheres. No leaf goes through one:
-   * the grass under it is pressed down beneath it, a leaf that would cross it is carried round it, and
-   * the leaves about it are held still. Give them again whenever one moves; none, to clear them.
+   * the grass under it is pressed down and out, a leaf that would cross it leans against it, touching it,
+   * and the leaves about it are held still. Give them again whenever one moves; none, to clear them.
    */
   setThings(list: readonly GrassThing[]): void;
   /**
@@ -893,6 +893,18 @@ export function createGrass(options: GrassOptions): Grass {
     const rayHit = mayHit.and(rawTau.lessThanEqual(1));
     const hitCut = uA.add(uB.sub(uA).mul(clamp(rawTau.mul(0.995), float(0), float(1))));
     return cc.lessThanEqual(0).select(uA, rayHit.select(hitCut, float(1)));
+  };
+  /** Whether segment `a->b` starts inside or enters sphere `(c, rad)`. */
+  const segmentSphereHitNode = (a: Vec3, b: Vec3, c: Vec3, rad: THREE.Node<"float">) => {
+    const f = a.sub(c);
+    const d = b.sub(a);
+    const aa = dot(d, d);
+    const bb = dot(f, d);
+    const cc = dot(f, f).sub(rad.mul(rad));
+    const disc = bb.mul(bb).sub(aa.mul(cc));
+    const mayHit = aa.greaterThan(1e-12).and(bb.lessThan(0)).and(disc.greaterThanEqual(0));
+    const rawTau = cc.div(max(bb.negate().add(sqrt(max(disc, float(0)))), float(1e-12)));
+    return cc.lessThanEqual(0).or(mayHit.and(rawTau.lessThanEqual(1)));
   };
   /** How free a leaf at `at` is to move, 0..1: one against a thing in the grass is held by it. */
   const freeOfThings = (at: Vec3): THREE.Node<"float"> => {
@@ -2261,7 +2273,7 @@ export function createGrass(options: GrassOptions): Grass {
             const bCentre = vec3(uThingsBound.x, uThingsBound.y, uThingsBound.z);
             const maxLean = length(lean0P).add(swingByBaseP.mul(1.2));
             const maxHoriz = bladeTallP.mul(min(float(1), maxLean.mul(float(0.88).add(droopP.mul(0.24)))));
-            const limXZ = uThingsBound.w.add(bladePadP).mul(THING_CHEEK_MARGIN).add(maxHoriz).add(0.015);
+            const limXZ = uThingsBound.w.add(bladePadP).mul(1.18).add(maxHoriz).add(0.015);
             const dFootXZ = vec2(footP.x.sub(bCentre.x), footP.z.sub(bCentre.z));
             const nearSphereBound = dot(dFootXZ, dFootXZ)
               .lessThan(limXZ.mul(limXZ))
@@ -2324,59 +2336,8 @@ export function createGrass(options: GrassOptions): Grass {
               });
               const cPts = COARSE_RING_US.map((u) => spineP(float(u), vec2(0, 0), capYP).toVar());
               const stageAdd = vec2(0, 0).toVar();
-              const maxSphereHit = float(0).toVar();
-              const maxRimHit = float(0).toVar();
               const maxPartHit = float(0).toVar();
               const pushAway = vec2(0, 0).toVar();
-
-              // Stage 1a: deflect leaning blades down-and-aside around nearby spheres' cheeks.
-              If(nearSphereBound, () => {
-                for (let i = 0; i < MAX_THINGS; i++) {
-                  If(float(i).lessThan(uThingCount), () => {
-                    const c = thingAt[i];
-                    const r = c.w;
-                    const cVec = vec3(c.x, c.y, c.z);
-                    const R = r.add(bladePadP);
-                    const toC3 = footP.sub(cVec);
-                    const limC = bladeTallP.add(R.mul(1.2)).add(0.04);
-                    If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
-                      let qDist = pointSegmentDistNode(cPts[0], cPts[1], cVec);
-                      for (let j = 1; j < cPts.length - 1; j++) qDist = min(qDist, pointSegmentDistNode(cPts[j], cPts[j + 1], cVec));
-                      const triggerR = R.mul(THING_CHEEK_MARGIN);
-                      const toXZ = vec2(c.x.sub(footP.x), c.z.sub(footP.z));
-                      const dXZ = length(toXZ);
-                      If(qDist.lessThan(triggerR).and(dXZ.greaterThan(r.mul(0.85))), () => {
-                        const dir = toXZ.div(dXZ);
-                        const lMag = max(length(lean0P), float(1e-4));
-                        const lDir = lean0P.div(lMag);
-                        const crossVal = toXZ.x.mul(lDir.y).sub(toXZ.y.mul(lDir.x));
-                        const missXZ = abs(crossVal);
-                        const sideSign = step(float(0), crossVal).mul(2).sub(1);
-                        const cheek = vec2(dir.y.negate().mul(sideSign), dir.x.mul(sideSign));
-                        const away = dir.negate();
-                        const pen = triggerR.sub(qDist);
-                        const curAway = dot(dir, lean0P.add(stageAdd)).negate();
-                        const radIn = max(float(0), dot(dir, lean0P));
-                        const hitShare = clamp(pen.div(max(R.mul(THING_CHEEK_MARGIN - 0.9), float(1e-4))), float(0), float(1));
-                        const rimZone = float(1).sub(smoothstep(R.mul(0.98), R.mul(1.34), dXZ));
-                        const rimShare = hitShare.mul(rimZone);
-                        const awayScale = float(0.25).add(rimZone.mul(0.75));
-                        const clearNeed = max(float(0), R.mul(1.08).sub(dXZ)).div(max(bladeTallP.mul(0.55), float(0.018)));
-                        const rimLean = rimShare.mul(0.48).mul(max(float(0), float(1).sub(max(float(0), curAway).div(0.55))));
-                        const into = step(float(0), radIn).mul(step(float(1e-6), radIn));
-                        const glancing = smoothstep(r.mul(0.18), max(r.mul(0.52), float(1e-4)), missXZ).mul(into);
-                        const sideGain = pen.div(max(dXZ, R)).mul(1.45).mul(max(glancing, into.mul(0.35)));
-                        const awayGain = radIn.mul(float(1.28).sub(glancing.mul(0.25))).mul(awayScale).add(clearNeed).mul(hitShare).add(rimLean);
-                        const rimPush = rimShare.mul(0.5).add(hitShare);
-                        stageAdd.addAssign(cheek.mul(sideGain).add(away.mul(awayGain)));
-                        maxSphereHit.assign(max(maxSphereHit, hitShare));
-                        maxRimHit.assign(max(maxRimHit, rimShare));
-                        pushAway.addAssign(away.mul(rimPush));
-                      });
-                    });
-                  });
-                }
-              });
 
               // Stage 1b: gently part tall blades outward from any active keepSeen sight corridor.
               If(inSightBound, () => {
@@ -2429,16 +2390,15 @@ export function createGrass(options: GrassOptions): Grass {
                 }
               });
 
-              const maxHit = max(maxSphereHit, maxPartHit);
-              If(maxHit.greaterThan(1e-4), () => {
+
+              If(maxPartHit.greaterThan(1e-4), () => {
                 const origMag = length(lean0P);
                 const cand = lean0P.add(stageAdd).toVar();
                 const candMag = length(cand);
-                const rimOrPart = max(maxRimHit, maxPartHit);
-                const minMag = origMag.mul(float(1).add(maxSphereHit.mul(0.04)).add(rimOrPart.mul(0.08)));
-                const lowMax = max(origMag.mul(float(1).add(maxSphereHit.mul(0.06))), float(0.78));
-                const highMax = max(origMag.mul(float(1).add(maxHit.mul(0.16))), float(1.45));
-                const maxMag = mix(lowMax, highMax, rimOrPart);
+                const minMag = origMag.mul(float(1).add(maxPartHit.mul(0.08)));
+                const lowMax = max(origMag, float(0.78));
+                const highMax = max(origMag.mul(float(1).add(maxPartHit.mul(0.16))), float(1.45));
+                const maxMag = mix(lowMax, highMax, maxPartHit);
                 If(candMag.lessThan(minMag).and(minMag.greaterThan(1e-5)), () => {
                   const pushMag = length(pushAway);
                   const fallback = pushMag.greaterThan(1e-5).select(pushAway.div(max(pushMag, float(1e-5))), vec2(1, 0));
@@ -2448,6 +2408,62 @@ export function createGrass(options: GrassOptions): Grass {
                   cand.assign(cand.mul(maxMag.div(candMag)));
                 });
                 stageAdd.assign(cand.sub(lean0P));
+              });
+
+              // Stage 1a: contact, as turf takes a ball resting in it. A leaf that would enter a sphere leans against
+              // it instead: it gives up its lean towards the sphere until it only touches it (t up to 1), and if it
+              // still crosses it (rooted under its overhang) it is pressed outward as well (t past 1), by the least
+              // that keeps it out, found by halving. Along the leaf's own rings, so it touches the sphere as drawn.
+              If(nearSphereBound, () => {
+                const pressCrest = capYP.greaterThan(1e-5).select(min(unbentCrestYP, capYP), unbentCrestYP);
+                const blocks = (addP: Vec2, capP: FNode, cVec: Vec3, R: FNode) => {
+                  const pts = ringList.map((_, j) => spineP(ringU(j, float(1)), addP, capP).toVar());
+                  let hit = segmentSphereHitNode(pts[0], pts[1], cVec, R);
+                  for (let j = 1; j < pts.length - 1; j++) hit = hit.or(segmentSphereHitNode(pts[j], pts[j + 1], cVec, R));
+                  return hit;
+                };
+                // (Against the sphere whose surface its root is nearest: a leaf is near two balls hardly ever, and
+                // the halving is done once, not once for each of `MAX_THINGS`, for the shader's sake.)
+                const best = vec4(0, -9999, 0, 0).toVar();
+                const bestGap = float(1e9).toVar();
+                for (let i = 0; i < MAX_THINGS; i++) {
+                  const c = thingAt[i];
+                  const gap = length(footP.sub(vec3(c.x, c.y, c.z))).sub(c.w);
+                  const take = float(i).lessThan(uThingCount).and(c.w.greaterThan(1e-5)).and(gap.lessThan(bestGap));
+                  best.assign(take.select(c, best));
+                  bestGap.assign(take.select(gap, bestGap));
+                }
+                const r = best.w;
+                const cVec = vec3(best.x, best.y, best.z);
+                const R = r.add(bladePadP);
+                const limC = bladeTallP.add(R).add(0.04);
+                const capNow = dot(stageAdd, stageAdd).greaterThan(1e-10).select(pressCrest, capYP);
+                If(r.greaterThan(1e-5).and(bestGap.add(r).lessThan(limC)), () => {
+                  const base = lean0P.add(stageAdd).toVar();
+                  const rel = vec2(footP.x.sub(best.x), footP.z.sub(best.z));
+                  const dXZ = length(rel);
+                  const baseMag = length(base);
+                  const byLean = baseMag.greaterThan(1e-4).select(base.div(max(baseMag, float(1e-4))), vec2(1, 0));
+                  const out = dXZ.greaterThan(1e-4).select(rel.div(max(dXZ, float(1e-4))), byLean).toVar();
+                  const radIn = max(float(0), dot(base, out).negate()).toVar();
+                  const pushAt = (t: FNode): FNode => radIn.mul(min(t, float(1))).add(max(float(0), t.sub(1)).mul(THING_PRESS_OUT));
+                  const lo = float(0).toVar();
+                  const hi = float(2).toVar();
+                  // (The leaf as it is first, t = 0: clear of the sphere, it is left as it is. Then the halving. One
+                  // test in the shader, run in a loop, keeps it small.)
+                  Loop(THING_PRESS_STEPS + 1, ({ i }: { i: THREE.Node<"int"> }) => {
+                    const first = i.equal(int(0));
+                    const mid = first.select(float(0), lo.add(hi).mul(0.5)).toVar();
+                    const blocked = blocks(stageAdd.add(out.mul(pushAt(mid))), first.select(capNow, pressCrest), cVec, R).toVar();
+                    If(first.and(blocked.not()), () => {
+                      hi.assign(0);
+                      Break();
+                    });
+                    lo.assign(blocked.select(mid, lo));
+                    hi.assign(blocked.select(hi, mid));
+                  });
+                  stageAdd.addAssign(out.mul(pushAt(hi)));
+                });
               });
 
               const addLen = length(stageAdd);
@@ -2561,8 +2577,12 @@ export function createGrass(options: GrassOptions): Grass {
                 }
               });
 
-              // Stage 2 Pass 2: run after Stage 3 so even shortened arcs keep exact polygonal clearance.
-              If(nearSphereBound.and(thingCut.lessThan(0.9999)), () => trimSpheresPass(THING_PASS2_MARGIN_M));
+              // Stage 2 Pass 2: run after Stage 3 so even shortened arcs keep exact polygonal clearance. (Cut shorter,
+              // the leaf's rings sit at other places along its arc, and a chord between them can sag into the sphere
+              // where the longer leaf's did not: so again, until it holds.)
+              Loop(THING_PASS2_REPEATS, () => {
+                If(nearSphereBound.and(thingCut.lessThan(0.9999)), () => trimSpheresPass(THING_PASS2_MARGIN_M));
+              });
 
               If(bladeTallP.mul(thingCut).lessThan(THING_MIN_BLADE_M), () => {
                 thingCut.assign(float(0));

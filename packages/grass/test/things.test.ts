@@ -14,6 +14,7 @@ import {
   segmentSphereEntry,
   softCapHeight,
   solveBladeThings,
+  THING_EDGE_CLEAR_M,
 } from "../src/things.ts";
 
 function makePrng(seed = 0x517cc1b7) {
@@ -45,6 +46,7 @@ test("no fine blade segment enters any spherical thing across stands 3 cm to 25 
   let trimmedCount = 0;
   let deflectedCount = 0;
   let minEdgeClearance = Infinity;
+  const touching: number[] = [];
 
   for (const ringYs of [PEAK_RINGS, NEAR_RINGS]) {
     const folded = ringYs.length === 6;
@@ -94,29 +96,38 @@ test("no fine blade segment enters any spherical thing across stands 3 cm to 25 
 
       const solved = solveBladeThings(input);
       checked++;
-      if (Math.hypot(solved.leanX - input.leanX, solved.leanZ - input.leanZ) > 1e-6) deflectedCount++;
+      const deflected = Math.hypot(solved.leanX - input.leanX, solved.leanZ - input.leanZ) > 1e-6;
+      if (deflected) deflectedCount++;
       if (solved.thingCut < 0.9999) trimmedCount++;
 
       if (solved.thingCut <= 1e-4) continue;
 
-      const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ));
-      const halfMax = bladePad - 0.0022;
+      const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+      const halfMax = bladePad - THING_EDGE_CLEAR_M;
+      let leafClear = Infinity;
       for (let j = 0; j < pts.length - 1; j++) {
         const dSeg = pointSegmentDist(pts[j], pts[j + 1], input.spheres[0]);
         const surfaceClearance = dSeg - halfMax - ballRadius;
+        leafClear = Math.min(leafClear, surfaceClearance);
         if (surfaceClearance < minEdgeClearance) minEdgeClearance = surfaceClearance;
         assert.ok(
           surfaceClearance > 0,
           `blade k=${k} (folded=${folded}, mown=${mown}, bladeTall=${bladeTall.toFixed(4)}) seg ${j} penetrated sphere: seg=${dSeg.toFixed(5)} half=${halfMax.toFixed(5)} r=${ballRadius}`,
         );
       }
+      if (deflected || solved.thingCut < 0.9999) touching.push(leafClear);
     }
   }
 
   assert.equal(checked, 8000);
-  assert.ok(deflectedCount > 100, `expected Stage 1 to deflect glancing blades, got ${deflectedCount}`);
-  assert.ok(trimmedCount > 100, `expected Stage 2 to trim blocking blades, got ${trimmedCount}`);
-  assert.ok(minEdgeClearance > 0.001, `expected >1mm minimum surface clearance, got ${minEdgeClearance}`);
+  assert.ok(deflectedCount > 100, `expected Stage 1 to lean blades against the sphere, got ${deflectedCount}`);
+  assert.ok(trimmedCount > 5, `expected Stage 2 to trim the blades leaning against it cannot clear, got ${trimmedCount}`);
+  assert.ok(minEdgeClearance > 0, `expected no blade edge inside the sphere, got ${minEdgeClearance}`);
+  // (And the ones it moved touch it: no ring of empty air between the leaves and the ball.)
+  touching.sort((a, b) => a - b);
+  const median = touching[Math.floor(touching.length / 2)];
+  console.log(`moved ${touching.length}: clearance median ${(median * 1000).toFixed(2)} mm, 90% under ${(touching[Math.floor(touching.length * 0.9)] * 1000).toFixed(2)} mm`);
+  assert.ok(median < 0.0012, `expected blades moved by the sphere to touch it, median clearance ${median}`);
 });
 
 test("blades clear of spheres remain bit-for-bit untouched", () => {
@@ -282,8 +293,8 @@ test("Stage 2 + Stage 3 preserve zero sphere penetrations across keepSeen = 0..1
     };
     const solved = solveBladeThings(input);
     if (solved.thingCut <= 1e-4) continue;
-    const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ));
-    const halfMax = bladePad - 0.0022;
+    const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+    const halfMax = bladePad - THING_EDGE_CLEAR_M;
     for (let j = 0; j < pts.length - 1; j++) {
       const dSeg = pointSegmentDist(pts[j], pts[j + 1], input.spheres[0]);
       assert.ok(dSeg - halfMax - r > 0, `k=${k} seg ${j} penetrated sphere with keepSeen=${keepSeen}`);
@@ -385,7 +396,7 @@ test("Stage 1 deflection never stands blades upright above unbent crest or capY 
         assert.ok(pt.y <= unbentMaxY + 1e-5, `blade rose above unbent crest: ${pt.y.toFixed(5)} > ${unbentMaxY.toFixed(5)}`);
         assert.ok(pt.y <= cfg.capY + 1e-5, `blade exceeded capY: ${pt.y.toFixed(5)} > ${cfg.capY.toFixed(5)}`);
       }
-      const halfMax = input.bladePad - 0.0022;
+      const halfMax = input.bladePad - THING_EDGE_CLEAR_M;
       for (let j = 0; j < pts.length - 1; j++) {
         const dSeg = pointSegmentDist(pts[j], pts[j + 1], input.spheres[0]);
         assert.ok(dSeg - halfMax - ballRadius > 0, `sphere penetration k=${k} seg=${j}`);
@@ -508,30 +519,86 @@ test("distant drooping cheek blades keep upper canopy height while steering clea
   assert.ok(peakY <= capY + 1e-5);
 });
 
-test("mown rim blades conserve cut arc length and lean outward without exceeding heightCap", () => {
+test("mown rim blades leaning into a resting ball stand at full height against it, touching it", () => {
   const r = 0.021335;
-  const capY = 0.05;
-  const input: BladeThingInput = {
-    footX: 0.0245,
-    footY: 0,
-    footZ: 0.003,
-    tall: 0.049,
-    bladeTall: 0.072,
-    sink0: 0.003,
-    leanX: 0.06,
-    leanZ: 0.04,
-    droop: 0.45,
-    stem: 0,
-    mown: 1,
-    mownTopU: 0.9,
-    ringYs: NEAR_RINGS,
-    bladePad: 0.0038,
-    capY,
-    spheres: [{ x: 0, y: capY + 0.005 - r, z: 0, r }],
-  };
-  const solved = solveBladeThings(input);
-  assert.ok(solved.leanX > input.leanX + 0.15, `expected upright rim blade to lean outward (+X), got ${solved.leanX}`);
-  const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
-  const peakY = Math.max(...pts.map((p) => p.y));
-  assert.ok(peakY < capY - 0.001, `deflected mown rim blade stayed pinned near top: ${peakY.toFixed(5)}`);
+  const capY = 0.035;
+  // A ball with 59% of it above the top of a 3.5 cm capped rough, and blades rooted round its front leaning in.
+  const ball = { x: 0, y: capY + (0.59 * 2 - 1) * r, z: 0, r };
+  let checked = 0;
+  for (const footD of [0.0235, 0.026, 0.03]) {
+    for (const leanIn of [0.2, 0.45, 0.7]) {
+      const input: BladeThingInput = {
+        footX: footD,
+        footY: 0,
+        footZ: 0.002,
+        tall: capY,
+        bladeTall: 0.045,
+        sink0: 0.003,
+        leanX: -leanIn,
+        leanZ: 0.05,
+        droop: 0.7,
+        stem: 0,
+        mown: 1,
+        mownTopU: 0.9,
+        ringYs: NEAR_RINGS,
+        bladePad: 0.0015,
+        capY,
+        spheres: [ball],
+      };
+      const unbentPeak = Math.max(...NEAR_RINGS.map((u) => evalBladeSpine(input, u, input.leanX, input.leanZ, capY).y));
+      const solved = solveBladeThings(input);
+      const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+      const peakY = Math.max(...pts.map((p) => p.y));
+      let clear = Infinity;
+      for (let j = 0; j < pts.length - 1; j++) clear = Math.min(clear, pointSegmentDist(pts[j], pts[j + 1], ball) - r - (input.bladePad - THING_EDGE_CLEAR_M));
+      if (Math.hypot(solved.leanX - input.leanX, solved.leanZ - input.leanZ) < 1e-6 && solved.thingCut > 0.9999) continue;
+      checked++;
+      assert.ok(clear > 0, `foot ${footD} lean ${leanIn}: blade inside the ball (${clear})`);
+      assert.ok(clear < 0.0015, `foot ${footD} lean ${leanIn}: blade stands ${(clear * 1000).toFixed(2)} mm off the ball, not against it`);
+      assert.ok(peakY > unbentPeak * 0.9, `foot ${footD} lean ${leanIn}: blade laid down to ${peakY.toFixed(4)} from ${unbentPeak.toFixed(4)}`);
+      assert.ok(peakY <= capY + 1e-5);
+    }
+  }
+  assert.ok(checked >= 4, `expected the ball to move most of these blades, moved ${checked}`);
+});
+
+test("blades rooted under a resting ball are pressed down and out, not cut away", () => {
+  const r = 0.021335;
+  const capY = 0.035;
+  const ball = { x: 0, y: capY + (0.59 * 2 - 1) * r, z: 0, r };
+  for (const footD of [0.004, 0.012, 0.019]) {
+    for (const ang of [0, 2.1, 4.2]) {
+      const fx = Math.cos(ang) * footD;
+      const fz = Math.sin(ang) * footD;
+      // (Its plant is held under the ball's underside, as `amongThings` holds it, and it leans as it grew.)
+      const tall = Math.max(0, ball.y - Math.sqrt(r * r - footD * footD) - 0.002);
+      const input: BladeThingInput = {
+        footX: fx,
+        footY: 0,
+        footZ: fz,
+        tall,
+        bladeTall: tall * 1.25,
+        sink0: 0.002,
+        leanX: Math.cos(ang + 2.6) * 0.4,
+        leanZ: Math.sin(ang + 2.6) * 0.4,
+        droop: 0.7,
+        stem: 0,
+        mown: 0,
+        mownTopU: 0.76,
+        ringYs: NEAR_RINGS,
+        bladePad: 0.0015,
+        capY,
+        spheres: [ball],
+      };
+      const solved = solveBladeThings(input);
+      const outward = (solved.leanX * fx + solved.leanZ * fz) / footD;
+      const outward0 = (input.leanX * fx + input.leanZ * fz) / footD;
+      assert.ok(outward > outward0 + 0.2, `foot ${footD} at ${ang}: not pressed outward (${outward0.toFixed(2)} -> ${outward.toFixed(2)})`);
+      assert.ok(solved.thingCut > 0.5, `foot ${footD} at ${ang}: cut to ${solved.thingCut.toFixed(2)} instead of pressed out`);
+      const pts = solved.ringUs.map((u) => evalBladeSpine(input, u * solved.thingCut, solved.leanX, solved.leanZ, solved.crestCap));
+      const crest0 = Math.max(...NEAR_RINGS.map((u) => evalBladeSpine(input, u, input.leanX, input.leanZ, capY).y));
+      for (const p of pts) assert.ok(p.y <= crest0 + 1e-5, `foot ${footD}: pressed blade rose to ${p.y.toFixed(4)}, over its own ${crest0.toFixed(4)}`);
+      for (let j = 0; j < pts.length - 1; j++) assert.ok(pointSegmentDist(pts[j], pts[j + 1], ball) > r, `foot ${footD}: inside the ball`);
+    }
+  }
 });
