@@ -1,0 +1,87 @@
+// The trees' vertices as the graphics card holds them: each number a 16-bit float (half the bytes of a 32-bit one,
+// near enough to it that a tree drawn from them looks as it did), and the indices 16-bit where a run's fit. A run
+// of pieces is drawn from its first vertex (`Range.baseVertex`), so its indices count from there, and stay small.
+
+import * as THREE from "three/webgpu";
+
+const f32 = new Float32Array(1);
+const u32 = new Uint32Array(f32.buffer);
+
+/** The 16-bit float nearest a number (ties to even, as `Float16Array` rounds), as its bits. */
+export function toHalf(v: number): number {
+  f32[0] = v;
+  const x = u32[0];
+  const sign = (x >>> 16) & 0x8000;
+  const m = x & 0x7fffff;
+  const e32 = (x >>> 23) & 0xff;
+  if (e32 === 0xff) return sign | 0x7c00 | (m ? 0x200 : 0);
+  const e = e32 - 112;
+  if (e >= 0x1f) return sign | 0x7c00;
+  if (e <= 0) {
+    // (Below the least normal half: a subnormal one, in steps of 2^-24, or zero.)
+    if (e < -10) return sign;
+    const full = m | 0x800000;
+    const shift = 14 - e;
+    let h = full >>> shift;
+    const rest = full & ((1 << shift) - 1);
+    const tie = 1 << (shift - 1);
+    if (rest > tie || (rest === tie && h & 1)) h++;
+    return sign | h;
+  }
+  let h = (e << 10) | (m >>> 13);
+  const rest = m & 0x1fff;
+  // (A carry out of the mantissa steps the exponent, up to infinity: as it should.)
+  if (rest > 0x1000 || (rest === 0x1000 && h & 1)) h++;
+  return sign | h;
+}
+
+/** The number a 16-bit float's bits stand for. */
+export function fromHalf(h: number): number {
+  const sign = h & 0x8000 ? -1 : 1;
+  const e = (h >>> 10) & 0x1f;
+  const m = h & 0x3ff;
+  if (e === 0) return sign * m * 2 ** -24;
+  if (e === 0x1f) return m ? NaN : sign * Infinity;
+  return sign * (1 + m / 1024) * 2 ** (e - 15);
+}
+
+/**
+ * Whether an attribute is held 16-bit. A dab's (`aDab`) is not: its fourth number is the dab's own (`own`), which
+ * seeds its light in the crown (`crownAt`) and its sway, and 16 bits of it lit a crown's leaves otherwise to the
+ * eye (c01 hole 1, from beside a tree: 15% of the picture's pixels changed, its crown's lit patches moved).
+ */
+export const heldHalf = (name: string) => name !== "aDab";
+
+type Float16ArrayCtor = new (from: ArrayLike<number> | number) => ArrayLike<number> & ArrayBufferView;
+const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array;
+
+/**
+ * An attribute's numbers as 16-bit floats, for a vertex buffer. Three at a vertex are laid as four (the fourth
+ * nought): the graphics card reads vertices whole 4-byte words at a time, and a shader asking for three of the
+ * four is given them.
+ */
+export function halfAttribute(array: Float32Array, size: number): THREE.BufferAttribute {
+  const width = size === 3 ? 4 : size;
+  let from: Float32Array = array;
+  if (width !== size) {
+    const n = array.length / size;
+    from = new Float32Array(n * width);
+    for (let i = 0, j = 0; i < array.length; i += size, j += width) {
+      from[j] = array[i];
+      from[j + 1] = array[i + 1];
+      from[j + 2] = array[i + 2];
+    }
+  }
+  // (Where the browser has 16-bit float arrays, its own rounding, much the faster; else the same by hand.)
+  if (Float16) return new THREE.BufferAttribute(new Float16(from) as unknown as THREE.TypedArray, width);
+  const bits = new Uint16Array(from.length);
+  for (let i = 0; i < from.length; i++) bits[i] = toHalf(from[i]);
+  return new THREE.Float16BufferAttribute(bits, width);
+}
+
+/** Indices, 16-bit if every one fits (each counts from its run's first vertex), else as they are. */
+export function indexAttribute(index: Uint32Array): THREE.BufferAttribute {
+  let most = 0;
+  for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
+  return new THREE.BufferAttribute(most < 0x10000 ? new Uint16Array(index) : index, 1);
+}

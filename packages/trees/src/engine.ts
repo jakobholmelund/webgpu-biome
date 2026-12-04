@@ -36,6 +36,7 @@ import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTE
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
+import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
 import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
@@ -393,6 +394,12 @@ export interface TreesOptions {
   impostors?: ImpostorOptions;
   /** Maximum skeleton wind bones retained per variant (`1..256`, default `64`). */
   maxBones?: number;
+  /**
+   * How the graphics card holds the trees' vertices (half.ts): `"half"` (the default), every number a 16-bit
+   * float, near half the memory, drawn as near as the eye can tell as with 32-bit ones; `"full"`, 32-bit floats,
+   * as 0.3.0 held them. The indices are 16-bit either way where they fit, which changes nothing drawn.
+   */
+  vertices?: "half" | "full";
 }
 
 export interface Trees {
@@ -3721,11 +3728,15 @@ export function createTrees(options: TreesOptions): Trees {
    * Each set of pieces' attributes as made for its first mesh: a mesh drawing the same pieces again (the impostors'
    * bake) takes these, so the graphics card holds them once (three.js keeps a buffer for each attribute object).
    */
+  const halfVertices = (options.vertices ?? "half") === "half";
   const attributesOf = new Map<Pieces, { attributes: [string, THREE.BufferAttribute][]; index: THREE.BufferAttribute }>();
   const piecesAttributes = (set: Pieces) => {
     let got = attributesOf.get(set);
     if (!got) {
-      got = { attributes: Object.entries(set.attributes).map(([name, a]) => [name, new THREE.BufferAttribute(a.array, a.size)]), index: new THREE.BufferAttribute(set.index, 1) };
+      got = {
+        attributes: Object.entries(set.attributes).map(([name, a]) => [name, halfVertices && heldHalf(name) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
+        index: indexAttribute(set.index),
+      };
       attributesOf.set(set, got);
     }
     return got;
