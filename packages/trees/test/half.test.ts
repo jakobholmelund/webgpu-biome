@@ -54,7 +54,8 @@ test("indexAttribute is 16-bit where every index fits, else 32-bit as given", ()
   assert.equal(indexAttribute(big).array, big);
 });
 
-test("a dab's numbers stay 32-bit: its own seeds its light", () => {
+test("a dab's numbers and every vertex's place stay 32-bit", () => {
   assert.equal(heldHalf("aDab"), false);
-  assert.equal(heldHalf("position"), true);
+  assert.equal(heldHalf("position"), false);
+  assert.equal(heldHalf("aNormal"), true);
 });

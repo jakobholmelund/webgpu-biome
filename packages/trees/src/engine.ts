@@ -395,9 +395,9 @@ export interface TreesOptions {
   /** Maximum skeleton wind bones retained per variant (`1..256`, default `64`). */
   maxBones?: number;
   /**
-   * How the graphics card holds the trees' vertices (half.ts): `"half"` (the default), every number a 16-bit
-   * float, near half the memory, drawn as near as the eye can tell as with 32-bit ones; `"full"`, 32-bit floats,
-   * as 0.3.0 held them. The indices are 16-bit either way where they fit, which changes nothing drawn.
+   * How the graphics card holds the trees' vertices (half.ts): `"half"` (the default), their numbers 16-bit
+   * floats but a vertex's place and a dab's own (`heldHalf`), a fifth to a quarter less of the card's memory,
+   * drawn as the eye sees 32-bit ones drawn; `"full"`, 32-bit floats, as 0.3.0 held them. The indices are 16-bit either way where they fit, which changes nothing drawn.
    */
   vertices?: "half" | "full";
 }

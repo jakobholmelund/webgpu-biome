@@ -48,9 +48,12 @@ export function fromHalf(h: number): number {
 /**
  * Whether an attribute is held 16-bit. A dab's (`aDab`) is not: its fourth number is the dab's own (`own`), which
  * seeds its light in the crown (`crownAt`) and its sway, and 16 bits of it lit a crown's leaves otherwise to the
- * eye (c01 hole 1, from beside a tree: 15% of the picture's pixels changed, its crown's lit patches moved).
+ * eye (c01 hole 1, from beside a tree: 15% of the picture's pixels changed, its crown's lit patches moved). Nor is
+ * a vertex's place (`position`): 16 bits of a place up a crown 16 m tall are steps of 8 mm, and a palm's thin
+ * leaflets moved by half of that changed five times the pixels the rest of the 16-bit numbers did (c01 hole 1, a
+ * palm's crown from under it: 23,151 pixels against 5,122), for 4% of the memory saved.
  */
-export const heldHalf = (name: string) => name !== "aDab";
+export const heldHalf = (name: string) => name !== "aDab" && name !== "position";
 
 type Float16ArrayCtor = new (from: ArrayLike<number> | number) => ArrayLike<number> & ArrayBufferView;
 const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array;

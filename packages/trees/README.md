@@ -79,17 +79,17 @@ trees.update(renderer, camera, timeSeconds);
   whose air knows the hole's edge passes it the edge as uniforms.
   On Riviera (c01: 8,632 trees on 18 holes, 164 variants) the course's set
   takes 5.2 s to make where a hole's alone took 2.1 to 3.3 s, and holds
-  0.51 GB of the graphics card's memory where a hole's held 0.25 to 0.41 GB
-  (holes 1 to 15; with 32-bit vertices, `vertices: "full"`, 0.67 GB and
-  0.42 GB for holes 1 and 5); on c11 (8,585 trees, 285 variants), 9.0 s
-  against 4.7 to 5.5 s, and 0.99 GB against 0.46 to 0.67 GB (32-bit: 1.40
-  GB, and 0.84 to 0.88 GB), most of it the variants' pieces, so it goes with
-  the variants, not the trees. Fewer variants
+  0.53 GB of the graphics card's memory where a hole's held 0.33 to 0.35 GB
+  (holes 1 and 5; with 32-bit vertices, `vertices: "full"`, 0.67 GB and
+  0.42 to 0.43 GB); on c11 (8,585 trees, 285 variants), 9.0 s against 4.7
+  to 5.5 s, and 1.03 GB against 0.64 to 0.67 GB (32-bit: 1.40 GB, and 0.84
+  to 0.88 GB), most of it the variants' pieces, so it goes with the
+  variants, not the trees. Fewer variants
   (`variants: { mostShapes }`) hold less, and stretch more trees further
   from theirs: with `mostShapes: 4`, Riviera's set has 93 variants, takes
-  3.4 s and holds 0.34 GB, with 28% of its trees' crowns stretched
+  3.4 s and holds 0.35 GB, with 28% of its trees' crowns stretched
   past `stretch` (a hole's own variants: under 1%); c11's, 230 variants,
-  7.7 s and 0.85 GB, 12% past. Every hole after the first then takes
+  7.7 s and 0.89 GB, 12% past. Every hole after the first then takes
   no time in the library and builds no shaders, and a frame costs what a
   hole's alone did (this Mac, in the browser: `lab/holes.html`, driven by
   `node tools/holes.mjs`).
@@ -97,19 +97,21 @@ trees.update(renderer, camera, timeSeconds);
   next (the palms' pictures, the marks' mips, the photographs), for a host
   done with trees; `dispose` frees the set's own, as always.
 - **Vertices in 16 bits** (`vertices`, `"half"` by default): the graphics
-  card holds each number of the trees' pieces as a 16-bit float, not a
-  32-bit one, and their indices as 16-bit numbers (each run of pieces counts
+  card holds most numbers of the trees' pieces as 16-bit floats, not
+  32-bit ones, and their indices as 16-bit numbers (each run of pieces counts
   its vertices from its own first one, and none has more than 65,536). That
-  is a fifth to near a third less of the card's memory: c11's course set
-  1.40 to 0.99 GB, a hole's 0.84–0.88 to 0.62–0.65 GB; c01's 0.67 to 0.51
-  GB, a hole's 0.42–0.43 to 0.32–0.34 GB. Drawn, it is as near as the eye can tell what 32-bit vertices
-  draw: a few per cent of a picture's pixels change, by a mean of under one
-  level in 255, at leaves' and twigs' edges, where a vertex moved by a
-  fraction of a pixel (`lab/holes.html`, c01 and c11, holes 1 and 5, from
-  above, beside a tree, and up to one; on c01 a tree turned a little
-  changes ten to twenty times as much, up to it). A dab's own numbers (`aDab`) stay 32-bit: its
-  fourth seeds its light in the crown and its sway, and at 16 bits lit
-  crowns otherwise to the eye. Making a set takes about 0.25 s more (5%), the
+  is a fifth to a quarter less of the card's memory: c11's course set 1.40
+  to 1.03 GB, a hole's 0.84–0.88 to 0.64–0.67 GB; c01's 0.67 to 0.53 GB, a
+  hole's 0.42–0.43 to 0.33–0.35 GB. Drawn, it is what 32-bit vertices draw
+  to the eye: at most 1% of a picture's pixels change, by a mean of 0.15
+  levels in 255 or less, at leaves' and leaflets' edges (`lab/holes.html`,
+  c01 and c11, holes 1 and 5, from above, beside a tree, up to one, and
+  under a palm's crown; on c01 a tree turned a little changes 35 to 140
+  times as much, up to it). Two attributes stay 32-bit. A dab's
+  (`aDab`): its fourth number seeds its light in the crown and its sway,
+  and at 16 bits lit crowns otherwise to the eye. And every vertex's place
+  (`position`): 16 bits of a place up a crown are steps of 8 mm, which
+  moved a palm's thin leaflets enough to change five times the pixels. Making a set takes about 0.25 s more (5%), the
   numbers rounded on the page's thread. `vertices: "full"` holds them as
   0.3.0 did, and draws as 0.2.4 drew, pixel for pixel (the 16-bit indices
   change nothing drawn).
