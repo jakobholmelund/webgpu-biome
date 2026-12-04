@@ -58,6 +58,8 @@ const libName = q.get("lib") ?? "new";
 const perCourse = q.get("per") === "course";
 /** The variant options asked for a course's set (`most`, `stretch`), or none. */
 const capped: Partial<NewLib.VariantOptions> | null = q.has("most") || q.has("stretch") ? { ...(q.has("most") ? { mostShapes: Number(q.get("most")) } : {}), ...(q.has("stretch") ? { stretch: Number(q.get("stretch")) } : {}) } : null;
+/** Where the pictures' clock starts, in seconds (`at=3.6e6`, as the game's bench holds it): 0 unless given. */
+const clockAt = Number(q.get("at") ?? 0);
 /** The vertices' numbers as `vertices=full` or `half` say (the library's own default left out). */
 const vertices = (q.get("vertices") ?? undefined) as "half" | "full" | undefined;
 /** Only this library's trees, 32-bit against 16-bit (`quick=1`): none of 0.2.4's, nor the course's. */
@@ -477,7 +479,7 @@ async function main() {
       const out: Record<string, ImageData> = {};
       for (const [name, v] of Object.entries(views(h))) {
         look_at(v);
-        time = 0;
+        time = clockAt;
         for (let i = 0; i < 24; i++) {
           await nextFrame();
           frame(trees);
