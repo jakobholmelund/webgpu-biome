@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, sign, sin, smoothstep, sqrt, step, storage, texture, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -350,6 +350,20 @@ const LEAF_TEXTURE_H = 256;
 /** The side, in texels, of a species' ground layer (`Grass.groundLayer`, `Grass.setGroundLayer`). */
 export const GROUND_LAYER_SIZE = 1024;
 const GROUND_SIZE = GROUND_LAYER_SIZE;
+/** The most plants a ground picture is made of (`bakeGround`): each drawn nine times, a tile apart. */
+const BAKE_PLANTS_MOST = 36000;
+/** Ground pictures are made for this long (ms) in one task, then the page has its turn (`bakeGround`). */
+const BAKE_STRETCH_MS = 16;
+/** A new task, soon: not a timer, which a hidden page has only every second or so. */
+const nextTask = () =>
+  new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      resolve();
+    };
+    ch.port2.postMessage(0);
+  });
 /** The procedural horizon blade layer's reach (m), centre ahead of the eye (m), and 2-segment blade outline. */
 const HORIZON_RANGE = 84;
 const HORIZON_AHEAD = 44;
@@ -562,6 +576,11 @@ export interface Grass {
    * with its colours and its leaf picture, laid over as a mown or trodden
    * sward's are and drawn from straight above. Do it again when the
    * species changes.
+   *
+   * The pictures asked for together (in the same task, as a host asks for all its species' at once) are made
+   * together, and on the graphics card: one shader for every species, drawn straight into the ground's
+   * texture. The promise is kept when the picture is drawn with. (On a renderer without WebGPU each is made
+   * as before 0.2.0: drawn, read back and put in by the processor, one after another.)
    */
   bakeGround(renderer: THREE.WebGPURenderer, row: number): Promise<void>;
   /**
@@ -569,8 +588,17 @@ export interface Grass {
    * green and blue and in alpha how high the pile stands there: what `bakeGround` makes and `setGroundLayer`
    * takes. A copy, read from what the grass keeps, not from the graphics card. `null` while the row has none.
    * For carrying a baked layer to another grass, so that it need not be baked again (`setGroundLayer`).
+   *
+   * A picture `bakeGround` made on the graphics card is read back from there after it is made, in the
+   * background, a few milliseconds after its promise is kept: until then this is `null` for its row
+   * (`readGroundLayer` waits for it).
    */
   groundLayer(row: number): Uint8Array | null;
+  /**
+   * `groundLayer`, once the row's picture can be had: a picture just made on the graphics card is read back
+   * for it now if it has not been yet. `null` if the row has none.
+   */
+  readGroundLayer(row: number): Promise<Uint8Array | null>;
   /**
    * Put a ground layer in a species' row at once, as `groundLayer` gave it (from this grass or another made
    * before it): drawn from the next frame on, with nothing read back from the graphics card in between.
@@ -1082,6 +1110,17 @@ export function createGrass(options: GrassOptions): Grass {
     // (With the place's slopes, worked out before any branch: inside one a read cannot find its own.)
     return (slopes ? n.grad(slopes[0], slopes[1]).depth(k) : n.depth(k)) as unknown as Vec4;
   };
+  /**
+   * The rows whose picture was made on the graphics card (`bakeGround`) and is not yet read back into
+   * `groundPixels`: there the texture, not `groundPixels`, has it. While any row is, the texture is never put
+   * in whole from `groundPixels` again, only a layer at a time (`addLayerUpdate`), and it has been put in
+   * whole once already (a copy into it does that first: `Renderer.copyTextureToTexture`).
+   */
+  const onCard = new Set<number>();
+  /** Each row's picture's number, counted up whenever it changes: a read back of an older one is let go. */
+  const groundMade = new Uint32Array(MAX_SPECIES);
+  /** The renderer the pictures on the card were drawn with, for copying them into a larger texture. */
+  let cardRenderer: THREE.WebGPURenderer | null = null;
   /** Make room for the ground pictures of `rows` species. */
   const growGround = (rows: number) => {
     if (rows <= groundLayers) return;
@@ -1093,6 +1132,16 @@ export function createGrass(options: GrassOptions): Grass {
     groundLayers = layers;
     groundTex = makeGroundTex(px, layers);
     for (const n of groundNodes) n.value = groundTex;
+    // (The pictures only on the card are copied across on it: the new texture is put in whole from
+    // `groundPixels` first, and theirs over it. Its smaller copies are made again after the last.)
+    if (onCard.size > 0 && cardRenderer) {
+      const rowsOnCard = [...onCard];
+      rowsOnCard.forEach((r, i) => {
+        groundTex.mipmapsAutoUpdate = i === rowsOnCard.length - 1;
+        cardRenderer!.copyTextureToTexture(old, groundTex, new THREE.Box3(new THREE.Vector3(0, 0, r), new THREE.Vector3(GROUND_SIZE, GROUND_SIZE, r + 1)), new THREE.Vector3(0, 0, r));
+      });
+      groundTex.mipmapsAutoUpdate = true;
+    }
     old.dispose();
   };
   /** For each species' row, its ground picture's mean colour (linear), or null if it has no picture. */
@@ -1118,6 +1167,8 @@ export function createGrass(options: GrassOptions): Grass {
   };
   /** Put a picture's pixels (sRGB, and in alpha how high each stands; GROUND_SIZE square) in a species' layer, and note its mean. */
   const setGroundLayer = (rowIndex: number, px: Uint8Array | Uint8ClampedArray | null) => {
+    groundMade[rowIndex]++;
+    onCard.delete(rowIndex);
     if (px === null) groundOf[rowIndex] = null;
     else {
       growGround(rowIndex + 1);
@@ -1126,9 +1177,17 @@ export function createGrass(options: GrassOptions): Grass {
       for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += SRGB_TO_LINEAR[px[i + c]];
       const n = px.length / 4;
       groundOf[rowIndex] = { mean: [Math.max(0.004, sum[0] / n), Math.max(0.004, sum[1] / n), Math.max(0.004, sum[2] / n)] };
+      // (Only this layer, while others are on the card alone: put in whole, `groundPixels` would undo them.)
+      if (onCard.size > 0) groundTex.addLayerUpdate(rowIndex);
       groundTex.needsUpdate = true;
     }
     repack();
+  };
+  /** `Grass.groundLayer`. */
+  const groundLayerCopy = (rowIndex: number): Uint8Array | null => {
+    if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex] || onCard.has(rowIndex)) return null;
+    const n = GROUND_SIZE * GROUND_SIZE * 4;
+    return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
   };
   let current: readonly Species[] = options.species;
   /** The far tufts' materials and the mask each goes without while no species has a cut-out leaf picture. */
@@ -1935,7 +1994,11 @@ export function createGrass(options: GrassOptions): Grass {
     return geo;
   };
 
-  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2 }
+  /**
+   * Where a plant grows, and (`plant`, for the ground pictures' bake) what was worked out for it when that
+   * is not in the geometry's `aGrassState`, `aGrassShape` and `aGrassColor`.
+   */
+  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2; plant?: { st: Vec4; sh: Vec4; col: Vec4 } }
   interface LeafKind {
     /** A fine single leaf, or a tuft's broad blade. */
     fine: boolean;
@@ -1966,9 +2029,9 @@ export function createGrass(options: GrassOptions): Grass {
     const { hcell, r0, xz } = at;
     const { fine } = o;
     const TOP_HALF_WIDTH = (fine ? FINE_RINGS : TUFT_RINGS).at(-1)![0];
-    const st = attribute("aGrassState", "vec4");
-    const sh = attribute("aGrassShape", "vec4");
-    const colSt = attribute("aGrassColor", "vec4");
+    const st = at.plant?.st ?? (attribute("aGrassState", "vec4") as unknown as Vec4);
+    const sh = at.plant?.sh ?? (attribute("aGrassShape", "vec4") as unknown as Vec4);
+    const colSt = at.plant?.col ?? (attribute("aGrassColor", "vec4") as unknown as Vec4);
     const edge = attribute("aSide", "float");
     // (The fold: at a rib vertex, the half-breadth it is carried back by; the angle each half is turned through.)
     const ribBack0 = o.folded ? attribute("aMid", "float") : float(0);
@@ -3249,18 +3312,12 @@ export function createGrass(options: GrassOptions): Grass {
     };
   };
 
-  let baking = Promise.resolve();
-  const bakeGround = (renderer: THREE.WebGPURenderer, rowIndex: number): Promise<void> => {
-    // (One at a time: they share the renderer.)
-    baking = baking.then(() => bakeOne(renderer, rowIndex)).catch((err) => console.warn("[grass] the ground's picture was not made:", err));
-    return baking;
-  };
-  const bakeOne = async (renderer: THREE.WebGPURenderer, rowIndex: number) => {
-    // (A picture asked for before the grass was disposed waits its turn behind the others: by then it may be
-    // gone, and drawing it would take back the textures just freed.)
-    if (disposed) return;
-    const s = current[rowIndex];
-    if (!s) return;
+  /**
+   * What a ground picture is drawn of (`bakeGround`): the species' plants laid over in a tile, by the row's own
+   * luck. Each plant is drawn nine times, a tile apart, so what hangs over one edge comes in at the other.
+   * `each(i, x, z, cx, cz, lean x, lean z, tall, r, g, b, depth)` for each plant in turn.
+   */
+  const bakePlants = (s: Species, rowIndex: number) => {
     const tile = Math.max(0.05, s.groundTile);
     let seed = (rowIndex + 1) * 2654435761;
     const rnd = () => {
@@ -3272,35 +3329,312 @@ export function createGrass(options: GrassOptions): Grass {
     // Enough leaves to lie four deep over the ground, as a sward's do: by the leaf's own breadth and length.
     const lying = 1.5;
     const leafArea = Math.max(1e-6, (s.width + s.widthSpread * 0.5) * s.height * lying * 0.8);
-    const plants = Math.round(Math.min(36000, Math.max(300, ((4 * Math.min(2, Math.max(0.1, s.density)) * tile * tile) / leafArea / PLANT_LEAVES))));
+    const plants = Math.round(Math.min(BAKE_PLANTS_MOST, Math.max(300, ((4 * Math.min(2, Math.max(0.1, s.density)) * tile * tile) / leafArea / PLANT_LEAVES))));
     const base = new THREE.Color(s.color);
     const lit = [0, 1, 2].map((c) => uShadeTint.value.getComponent(c) + (uSunTint.value.getComponent(c) - uShadeTint.value.getComponent(c)) * 0.62);
-    // (Nine of each, a tile apart, so what hangs over one edge comes in at the other and the picture repeats without a seam.)
+    return {
+      tile,
+      plants,
+      // (What shows through the leaves is the bottom of the pile, in its shade.)
+      floor: new THREE.Color(base.r * lit[0] * 0.3, base.g * lit[1] * 0.3, base.b * lit[2] * 0.3),
+      each(fn: (i: number, x: number, z: number, cx: number, cz: number, lx: number, lz: number, tall: number, r: number, g: number, b: number, depth: number) => void) {
+        for (let i = 0; i < plants; i++) {
+          const x = rnd() * tile;
+          const z = rnd() * tile;
+          const cx = Math.floor(rnd() * 1000);
+          const cz = Math.floor(rnd() * 1000);
+          const turn = rnd() * Math.PI * 2;
+          // Laid over, each its own way: some nearly flat, some half up.
+          const over = (0.5 + rnd() * 1.6) * lying * 0.6;
+          const tall = s.height * (0.8 + rnd() * 0.4);
+          // (The lower in the pile, the more in the shade of the rest.)
+          const depth = rnd();
+          const tone = (0.5 + 0.6 * depth) * (0.9 + rnd() * 0.2);
+          fn(i, x, z, cx, cz, Math.cos(turn) * over, Math.sin(turn) * over, tall, base.r * lit[0] * tone, base.g * lit[1] * tone, base.b * lit[2] * tone, depth * s.height * 0.5);
+        }
+      },
+    };
+  };
+  /** A camera straight over a picture's tile. */
+  const bakeCamera = (tile: number) => {
+    const above = new THREE.OrthographicCamera(-tile / 2, tile / 2, tile / 2, -tile / 2, 0.1, 50);
+    above.position.set(tile / 2, 20, tile / 2);
+    above.up.set(0, 0, -1);
+    above.lookAt(tile / 2, 0, tile / 2);
+    return above;
+  };
+
+  /**
+   * What the ground pictures are made with on the graphics card, made once a grass and kept: one leaf
+   * shader for every species (its height and which of its two pictures as uniforms), the plants in one
+   * buffer, and the pictures drawn into, put together, measured and copied from.
+   * (The pictures are byte for byte those `bakeOneRead` makes, and so those of 0.1.6: lab/grounds.html.
+   * What the leaf shader works out must come in as `bakeOneRead`'s attributes did, a value to each plant:
+   * the species' row and shape as a uniform instead changed a pixel or so in some pictures, by a step.)
+   */
+  type BakeKit = ReturnType<typeof makeBakeKit>;
+  let bakeKit: BakeKit | null = null;
+  const makeBakeKit = () => {
+    // Each plant's five: x a tile before, at and after its place, and its cell's x; the same in z; its lean
+    // (x, z) and height; its lit colour and depth in the pile; its species' row and shape (`aGrassShape`).
+    // Worked out on the processor, as the picture drawn by `bakeOneRead` has them, nine copies of each made
+    // by the shader.
+    const plantAttr = new THREE.StorageBufferAttribute(BAKE_PLANTS_MOST * 5, 4);
+    const plantStore = storage(plantAttr, "vec4", BAKE_PLANTS_MOST * 5).toReadOnly();
+    const uPileTall = uniform(1);
+    const geo = bladeGeometry(PLANT_LEAVES, FINE_RINGS);
+    const place = () => {
+      const copy = uint(instanceIndex).mod(9);
+      const base = uint(instanceIndex).div(9).mul(5);
+      const px = plantStore.element(base) as unknown as Vec4;
+      const pz = plantStore.element(base.add(1)) as unknown as Vec4;
+      const across = copy.mod(3);
+      const along = copy.div(3);
+      const x = across.equal(uint(0)).select(px.x, across.equal(uint(1)).select(px.y, px.z));
+      const z = along.equal(uint(0)).select(pz.x, along.equal(uint(1)).select(pz.y, pz.z));
+      const hcell = vec2(px.w, pz.w);
+      return {
+        hcell,
+        r0: hashCell(hcell),
+        xz: vec2(x, z),
+        plant: { st: plantStore.element(base.add(2)) as unknown as Vec4, sh: plantStore.element(base.add(4)) as unknown as Vec4, col: plantStore.element(base.add(3)) as unknown as Vec4 },
+      };
+    };
+    const mat = leafMaterial(place, { fine: true, field: false, range: 0, spin: true }, "Bake");
+    mat.fog = false;
+    // The second picture, by the same shader: each leaf painted by how high it is there, the pile's relief.
+    const uRelief = uniform(0);
+    mat.colorNode = uRelief.greaterThan(0.5).select(vec4(vec3(clamp(positionWorld.y.div(uPileTall), float(0), float(1))), 1), mat.colorNode as Vec4);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const target = () => new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: true });
+    const colourTarget = target();
+    const reliefTarget = target();
+    // Put together: the colour, drawn in linear light, as sRGB (each byte through `LINEAR_TO_SRGB`, as the
+    // processor did it), and the relief in alpha. Into a picture of its own, which is copied into the layer.
+    const sRGB = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) sRGB[i * 4] = LINEAR_TO_SRGB(i / 255);
+    const sRGBTex = new THREE.DataTexture(sRGB, 256, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    sRGBTex.needsUpdate = true;
+    const wholeTarget = new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: false });
+    const at = ivec2(screenCoordinate.xy);
+    const lit = textureLoad(colourTarget.texture, at) as unknown as Vec4;
+    const toSRGB = (c: THREE.Node<"float">) => (textureLoad(sRGBTex, ivec2(int(round(c.mul(255))), int(0))) as unknown as Vec4).x;
+    const wholeMat = new THREE.MeshBasicNodeMaterial({ fog: false });
+    // (Not opaque: an opaque material's alpha is made 1.)
+    wholeMat.blending = THREE.NoBlending;
+    wholeMat.toneMapped = false;
+    wholeMat.colorNode = vec4(toSRGB(lit.x), toSRGB(lit.y), toSRGB(lit.z), (textureLoad(reliefTarget.texture, at) as unknown as Vec4).x);
+    const whole = new THREE.QuadMesh(wholeMat);
+    // Its mean colour (linear), for the species' table: each row of the picture summed, into the row's slot.
+    const sumAttr = new THREE.StorageBufferAttribute(MAX_SPECIES * GROUND_SIZE, 4);
+    const sumStore = storage(sumAttr, "vec4", MAX_SPECIES * GROUND_SIZE);
+    const uSumRow = uniform(0, "uint");
+    const sum = Fn(() => {
+      const y = int(instanceIndex);
+      const acc = vec3(0).toVar();
+      Loop(GROUND_SIZE, ({ i }: { i: Int }) => {
+        const c = (textureLoad(wholeTarget.texture, ivec2(i, y)) as unknown as Vec4).xyz;
+        acc.addAssign(mix(c.div(12.92), pow(c.add(0.055).div(1.055), vec3(2.4)), step(vec3(0.04045), c)));
+      });
+      sumStore.element(uSumRow.mul(GROUND_SIZE).add(uint(instanceIndex))).assign(vec4(acc, 0));
+    })().compute(GROUND_SIZE);
+    return {
+      plantAttr,
+      uPileTall,
+      uRelief,
+      geo,
+      scene,
+      colourTarget,
+      reliefTarget,
+      wholeTarget,
+      whole,
+      sumAttr,
+      uSumRow,
+      sum,
+      dispose() {
+        sum.dispose();
+        geo.dispose();
+        mat.dispose();
+        plantAttr.dispose?.();
+        sumAttr.dispose?.();
+        colourTarget.dispose();
+        reliefTarget.dispose();
+        wholeTarget.dispose();
+        wholeMat.dispose();
+        sRGBTex.dispose();
+      },
+    };
+  };
+
+  let baking = Promise.resolve();
+  /** The pictures asked for in this task, made together once it is over (`bakeGround`). */
+  let gathering: { renderer: THREE.WebGPURenderer; rows: number[]; done: Promise<void> } | null = null;
+  const bakeGround = (renderer: THREE.WebGPURenderer, rowIndex: number): Promise<void> => {
+    if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) {
+      // (One at a time: they share the renderer.)
+      baking = baking.then(() => bakeOneRead(renderer, rowIndex)).catch((err) => console.warn("[grass] the ground's picture was not made:", err));
+      return baking;
+    }
+    if (gathering && gathering.renderer === renderer) {
+      if (!gathering.rows.includes(rowIndex)) gathering.rows.push(rowIndex);
+      return gathering.done;
+    }
+    const asked = { renderer, rows: [rowIndex], done: Promise.resolve() };
+    // (After the pictures asked for before, and after this task, so every picture asked for in it is one of these.)
+    asked.done = baking
+      .then(() => {
+        if (gathering === asked) gathering = null;
+        return bakeOnCard(renderer, asked.rows);
+      })
+      .catch((err) => console.warn("[grass] the ground's pictures were not made:", err));
+    gathering = asked;
+    baking = asked.done;
+    return asked.done;
+  };
+  /** Pictures made on the graphics card, every one of them before any is waited for. */
+  const bakeOnCard = async (renderer: THREE.WebGPURenderer, rows: number[]) => {
+    // (Pictures asked for before the grass was disposed wait their turn behind the others: by then it may be
+    // gone, and drawing them would take back the textures just freed.)
+    if (disposed) return;
+    const todo = rows.filter((r) => current[r] && r < MAX_SPECIES);
+    if (todo.length === 0) return;
+    const kit = (bakeKit ??= makeBakeKit());
+    growGround(Math.max(...todo) + 1);
+    cardRenderer = renderer;
+    const plantData = kit.plantAttr.array as Float32Array;
+    const made = new Map<number, number>();
+    let stretch = performance.now();
+    let pause = false;
+    for (let n = 0; n < todo.length; n++) {
+      // (A host's frames between them, every frame or so: one task drawing many of a course's species is long.)
+      if (pause) {
+        pause = false;
+        await nextTask();
+        if (disposed) return;
+        stretch = performance.now();
+      }
+      const rowIndex = todo[n];
+      const s = current[rowIndex];
+      if (!s) continue;
+      growGround(rowIndex + 1);
+      const before = renderer.getRenderTarget();
+      try {
+        const { tile, plants, floor: pileFloor, each } = bakePlants(s, rowIndex);
+        // (In single precision as the attributes of `bakeOneRead` had them: a place a tile on is worked out first.)
+        each((i, x, z, cx, cz, lx, lz, tall, r, g, b, depth) => {
+          const k = i * 20;
+          plantData[k] = x - tile;
+          plantData[k + 1] = x;
+          plantData[k + 2] = x + tile;
+          plantData[k + 3] = cx;
+          plantData[k + 4] = z - tile;
+          plantData[k + 5] = z;
+          plantData[k + 6] = z + tile;
+          plantData[k + 7] = cz;
+          plantData[k + 8] = lx;
+          plantData[k + 9] = lz;
+          plantData[k + 10] = tall;
+          plantData[k + 11] = 0;
+          plantData[k + 12] = r;
+          plantData[k + 13] = g;
+          plantData[k + 14] = b;
+          plantData[k + 15] = depth;
+          plantData[k + 16] = rowIndex;
+          plantData[k + 17] = 0;
+          plantData[k + 18] = 1;
+          plantData[k + 19] = 1;
+        });
+        kit.plantAttr.clearUpdateRanges();
+        kit.plantAttr.addUpdateRange(0, plants * 20);
+        kit.plantAttr.needsUpdate = true;
+        kit.geo.instanceCount = plants * 9;
+        kit.uPileTall.value = s.height * PILE_TALL;
+        const above = bakeCamera(tile);
+        kit.uRelief.value = 0;
+        kit.scene.background = pileFloor;
+        renderer.setRenderTarget(kit.colourTarget);
+        renderer.render(kit.scene, above);
+        kit.uRelief.value = 1;
+        kit.scene.background = new THREE.Color(0, 0, 0);
+        renderer.setRenderTarget(kit.reliefTarget);
+        renderer.render(kit.scene, above);
+        renderer.setRenderTarget(kit.wholeTarget);
+        kit.whole.render(renderer);
+        renderer.setRenderTarget(before);
+        // (The layers' smaller copies made once, after the last of a stretch.)
+        pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
+        groundTex.mipmapsAutoUpdate = n === todo.length - 1 || pause;
+        renderer.copyTextureToTexture(kit.wholeTarget.texture, groundTex, null, new THREE.Vector3(0, 0, rowIndex));
+        groundTex.mipmapsAutoUpdate = true;
+        kit.uSumRow.value = rowIndex;
+        renderer.compute(kit.sum);
+        groundMade[rowIndex]++;
+        made.set(rowIndex, groundMade[rowIndex]);
+        onCard.add(rowIndex);
+      } finally {
+        renderer.setRenderTarget(before);
+        groundTex.mipmapsAutoUpdate = true;
+      }
+    }
+    if (made.size === 0) return;
+    const sums = new Float32Array(await renderer.getArrayBufferAsync(kit.sumAttr));
+    if (disposed) return;
+    for (const [rowIndex, number] of made) {
+      if (groundMade[rowIndex] !== number) continue;
+      const mean: [number, number, number] = [0, 0, 0];
+      for (let y = 0; y < GROUND_SIZE; y++) for (let c = 0; c < 3; c++) mean[c] += sums[(rowIndex * GROUND_SIZE + y) * 4 + c];
+      const n = GROUND_SIZE * GROUND_SIZE;
+      groundOf[rowIndex] = { mean: [Math.max(0.004, mean[0] / n), Math.max(0.004, mean[1] / n), Math.max(0.004, mean[2] / n)] };
+    }
+    repack();
+    // The pictures read back for `groundLayer`, after this: none is waited for.
+    for (const [rowIndex, number] of made) void readBack(renderer, rowIndex, number);
+  };
+  /** The reads back of pictures made on the card, by row. */
+  const readingBack = new Map<number, Promise<void>>();
+  const readBack = (renderer: THREE.WebGPURenderer, rowIndex: number, number: number): Promise<void> => {
+    const already = readingBack.get(rowIndex);
+    if (already) return already;
+    const read = (async () => {
+      try {
+        if (disposed || groundMade[rowIndex] !== number || !onCard.has(rowIndex)) return;
+        const backend = renderer.backend as unknown as { copyTextureToBuffer(t: THREE.Texture, x: number, y: number, w: number, h: number, layer: number): Promise<Uint8Array> };
+        const px = new Uint8Array((await backend.copyTextureToBuffer(groundTex, 0, 0, GROUND_SIZE, GROUND_SIZE, rowIndex)).buffer);
+        if (disposed || groundMade[rowIndex] !== number || !onCard.has(rowIndex)) return;
+        groundPixels.set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
+        onCard.delete(rowIndex);
+      } finally {
+        readingBack.delete(rowIndex);
+      }
+    })();
+    readingBack.set(rowIndex, read);
+    return read;
+  };
+  /** A picture made as before 0.2.0, for a renderer without WebGPU: drawn twice, read back and put in by the processor. */
+  const bakeOneRead = async (renderer: THREE.WebGPURenderer, rowIndex: number) => {
+    // (A picture asked for before the grass was disposed waits its turn behind the others: by then it may be
+    // gone, and drawing it would take back the textures just freed.)
+    if (disposed) return;
+    const s = current[rowIndex];
+    if (!s) return;
+    const { tile, plants, floor: pileFloor, each } = bakePlants(s, rowIndex);
     const count = plants * 9;
     const place = new Float32Array(count * 4);
     const state = new Float32Array(count * 4);
     const shape = new Float32Array(count * 4);
     const colour = new Float32Array(count * 4);
-    for (let i = 0; i < plants; i++) {
-      const x = rnd() * tile;
-      const z = rnd() * tile;
-      const cx = Math.floor(rnd() * 1000);
-      const cz = Math.floor(rnd() * 1000);
-      const turn = rnd() * Math.PI * 2;
-      // Laid over, each its own way: some nearly flat, some half up.
-      const over = (0.5 + rnd() * 1.6) * lying * 0.6;
-      const tall = s.height * (0.8 + rnd() * 0.4);
-      // (The lower in the pile, the more in the shade of the rest.)
-      const depth = rnd();
-      const tone = (0.5 + 0.6 * depth) * (0.9 + rnd() * 0.2);
+    each((i, x, z, cx, cz, lx, lz, tall, r, g, b, depth) => {
       for (let c = 0; c < 9; c++) {
         const k = (i * 9 + c) * 4;
         place.set([x + ((c % 3) - 1) * tile, z + (Math.floor(c / 3) - 1) * tile, cx, cz], k);
-        state.set([Math.cos(turn) * over, Math.sin(turn) * over, tall, 0], k);
+        state.set([lx, lz, tall, 0], k);
         shape.set([rowIndex, 0, 1, 1], k);
-        colour.set([base.r * lit[0] * tone, base.g * lit[1] * tone, base.b * lit[2] * tone, depth * s.height * 0.5], k);
+        colour.set([r, g, b, depth], k);
       }
-    }
+    });
     const geo = bladeGeometry(PLANT_LEAVES, FINE_RINGS);
     geo.setAttribute("aGrassPlace", new THREE.InstancedBufferAttribute(place, 4));
     geo.setAttribute("aGrassState", new THREE.InstancedBufferAttribute(state, 4));
@@ -3311,18 +3645,14 @@ export function createGrass(options: GrassOptions): Grass {
       const placed = attribute("aGrassPlace", "vec4");
       const hcell = vec2(placed.z, placed.w);
       return { hcell, r0: hashCell(hcell), xz: vec2(placed.x, placed.y) };
-    }, { fine: true, field: false, range: 0, spin: true }, "Bake");
+    }, { fine: true, field: false, range: 0, spin: true }, "BakeRead");
     mat.fog = false;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     const scene = new THREE.Scene();
-    // (What shows through the leaves is the bottom of the pile, in its shade.)
-    scene.background = new THREE.Color(base.r * lit[0] * 0.3, base.g * lit[1] * 0.3, base.b * lit[2] * 0.3);
+    scene.background = pileFloor;
     scene.add(mesh);
-    const above = new THREE.OrthographicCamera(-tile / 2, tile / 2, tile / 2, -tile / 2, 0.1, 50);
-    above.position.set(tile / 2, 20, tile / 2);
-    above.up.set(0, 0, -1);
-    above.lookAt(tile / 2, 0, tile / 2);
+    const above = bakeCamera(tile);
     const target = new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: true });
     try {
       const before = renderer.getRenderTarget();
@@ -3916,10 +4246,13 @@ export function createGrass(options: GrassOptions): Grass {
       setGroundLayer(rowIndex, px);
     },
     bakeGround,
-    groundLayer(rowIndex) {
-      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex]) return null;
-      const n = GROUND_SIZE * GROUND_SIZE * 4;
-      return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
+    groundLayer: groundLayerCopy,
+    async readGroundLayer(rowIndex) {
+      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) return null;
+      // (A picture still being made is waited for, then one only on the card is read back.)
+      await baking;
+      if (onCard.has(rowIndex) && cardRenderer) await readBack(cardRenderer, rowIndex, groundMade[rowIndex]);
+      return groundLayerCopy(rowIndex);
     },
     setGroundLayer(rowIndex, pixels) {
       if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) throw new Error(`setGroundLayer: row ${rowIndex} is not a species' row (0 to ${MAX_SPECIES - 1})`);
@@ -4207,6 +4540,8 @@ export function createGrass(options: GrassOptions): Grass {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       disposed = true;
+      bakeKit?.dispose();
+      bakeKit = null;
       if (ownNoise) noiseTex.dispose();
       leafTex.dispose();
       groundTex.dispose();

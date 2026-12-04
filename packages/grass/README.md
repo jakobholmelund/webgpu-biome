@@ -535,10 +535,13 @@ them.
 `grass.groundLayer(row)` gives a copy of a species' layer as the grass
 keeps it, `GROUND_LAYER_SIZE` (1,024) texels square, sRGB in red, green
 and blue and in alpha how high the pile stands, or `null` while the row has
-none. `grass.setGroundLayer(row, pixels)` puts one in, at once: it is drawn
-from the next frame on, with nothing read back from the graphics card in
-between. So a host keeps the layers it baked and hands them to the next
-grass before its first frame:
+none. `bakeGround` makes its layer on the graphics card and reads it back
+for `groundLayer` in the background, a few milliseconds after its promise is
+kept: until then `groundLayer` gives `null` for that row, and
+`await grass.readGroundLayer(row)` waits for it. `grass.setGroundLayer(row,
+pixels)` puts one in, at once: it is drawn from the next frame on, with
+nothing read back from the graphics card in between. So a host keeps the
+layers it baked and hands them to the next grass before its first frame:
 
 ```ts
 // Before the old grass goes: what it baked, by species.
@@ -607,7 +610,11 @@ nearly on the horizon by 2%.
   ground, seen from straight above, which shows between the leaves and
   fades to the species' plain colour with distance. `grass.bakeGround`
   makes it from the species' own leaves (the lab does, again whenever a
-  species changes); `grass.setGroundPicture` takes a photograph instead,
+  species changes). Every picture asked for in the same task is made
+  together, on the graphics card, with one shader for all the species: a
+  course's fifteen in 0.08 s on a warm page and 0.13 s on a new one (M3
+  Max, `lab/grounds.html`), none of it a long task on the page's thread.
+  `grass.setGroundPicture` takes a photograph instead,
   and `grass.groundLayer` and `setGroundLayer` carry a baked one to another
   grass ("Carrying the ground over").
   Only its light and dark are used. A baked picture carries how high each
