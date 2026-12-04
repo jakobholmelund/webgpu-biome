@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Break, Fn, If, Loop, abs, asin, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -1024,6 +1024,8 @@ export function createGrass(options: GrassOptions): Grass {
   const uTransTuftC = uniform(new THREE.Vector4(transitions.tuftsToGroundStart, transitions.tuftsToGroundEnd, transitions.horizonStart, transitions.horizonEnd));
   /** groundShadeLift, groundDetailTo, groundGrainTo, edgeRamp. */
   const uTransGround = uniform(new THREE.Vector4(transitions.groundShadeLift, transitions.groundDetailTo, transitions.groundGrainTo, transitions.edgeRamp));
+  /** groundMarch, groundShadow, groundGraze. */
+  const uTransRelief = uniform(new THREE.Vector3(transitions.groundMarch, transitions.groundShadow, transitions.groundGraze));
   const uEdgeBlendScale = uniform(transitions.edgeBlendScale);
   /** x: frustumCull, y: horizonCull, z: grazingLod, w: horizonLod. */
   const uDistCull = uniform(new THREE.Vector4(distanceFlags.frustumCull ? 1 : 0, distanceFlags.horizonCull ? 1 : 0, distanceFlags.grazingLod ? 1 : 0, distanceFlags.horizonLod ? 1 : 0));
@@ -1737,6 +1739,7 @@ export function createGrass(options: GrassOptions): Grass {
     const thinning = float(1).sub(leavesLeft(xz, row(k, 1).x.add(row(k, 1).y.mul(0.5))));
     const lift = uTransGround.x;
     const far = max(pow(max(thinning, float(0)), mix(float(2.2), float(1.0), lift)).mul(lift), farOff);
+
     // (Not as dark as the roots themselves: the ground's picture has the dark between the leaves in it.)
     // Between the leaves it is nearly as dark as their roots; standing in for them it is their mean, root
     // to tip (`STAND_MEAN`), which is what the last leaves and the far tufts turn to as they go.
@@ -1773,21 +1776,113 @@ export function createGrass(options: GrassOptions): Grass {
     //    shades what faces from it, as a slope is lit: by its angle to the light.
     const pileTall = row(k, 0).x.mul(PILE_TALL);
     // (How far the sight line runs along the ground for each metre it drops; held, near the horizon.)
-    const sightRun = vec2(toEye.x, toEye.z).div(max(toEye.y, eyeAway.mul(0.3)));
+    const sightRun = vec2(toEye.x, toEye.z).div(max(toEye.y, eyeAway.mul(uTransRelief.z)));
     const sunAlong = normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)));
     const sunFlat = length(vec2(uSun.x, uSun.z));
     const turn = (v: Vec2) => vec2(v.x.mul(0.819).sub(v.y.mul(0.574)), v.x.mul(0.574).add(v.y.mul(0.819)));
     // (Its reads are made only where it shows, so they take the place's slopes from before that branch: the
     // flat ground's, not the moved place's, which differ by the parallax alone.)
+    // Marched (`groundMarch` steps, where the pile is tall for its picture): the line of sight is followed down
+    // through the pile, from its top to its foot, to where it first meets what stands there (with a last step
+    // between the two heights on either side of that meeting), and not taken to meet it where it meets the
+    // height at the flat place (one lookup: right only while the shift is a few of the picture's pixels; from the
+    // rough up it is many leaves wide). And from there, `groundShadow`, the same toward the sun: what stands
+    // higher than that line hides the place from it.
+    const pileMarched = (pileTall: THREE.Node<"float">, tileM: THREE.Node<"float">) =>
+      uTransRelief.x.greaterThan(0.5).and(pileTall.mul(uDetail.y).div(tileM).mul(GROUND_SIZE).greaterThan(12));
     const pileAt = (at: Vec2, slopes: Slopes, tileM: THREE.Node<"float">, run: Vec2, sunWay: Vec2) => {
+      // (How far across the picture the sight line moves for the pile's whole height.)
+      const sightUv = run.mul(pileTall).mul(uDetail.y).div(tileM);
       const tall0 = groundSample(at, k, slopes).w;
-      const seenAt = at.add(run.mul(tall0.sub(0.5)).mul(pileTall).mul(uDetail.y).div(tileM));
+      const marched = pileMarched(pileTall, tileM);
+      const hitTall = onlyWhere(marched, () =>
+        Fn(() => {
+          // (As many steps as the sight line crosses pixels' worth of the picture, a step to every two of
+          // its pixels or to every pixel of the screen, whichever is coarser: up close, `groundMarch`; further
+          // off, where a pixel of the screen covers many of the picture, fewer.)
+          const across = length(sightUv).mul(GROUND_SIZE);
+          const perPixel = max(length(slopes[0]), length(slopes[1])).mul(GROUND_SIZE);
+          // (Not rounded: a step's length, and the level read at, change smoothly with the place, where a whole
+          // number of steps would jump, a seam that slides across the ground as the eye moves. The last step is
+          // shorter, to the foot of the pile.)
+          const steps = clamp(across.div(max(perPixel, float(2))), float(3), max(uTransRelief.x, float(3)));
+          const stepTall = float(1).div(steps);
+          // (Read at the level of the picture whose pixels are a step apart: at the finest, a leaf narrower than a
+          // step is stepped over at one pixel and met at the next, a pattern of stripes over the whole pile.)
+          const coarser = max(across.div(steps).div(max(perPixel, float(1e-3))), float(1));
+          const stepping: Slopes = [slopes[0].mul(coarser), slopes[1].mul(coarser)];
+          const tall = float(1).toVar();
+          const gapBefore = float(-1e-3).toVar();
+          // (The last height over what stands there, and the first in it: the meeting is between them.)
+          const over = float(1).toVar();
+          const overGap = float(-1e-3).toVar();
+          const under = float(0).toVar();
+          const underGap = float(0).toVar();
+          Loop({ start: int(0), end: int(ceil(steps)).add(1), type: "int", condition: "<" }, () => {
+            const gap = groundSample(at.add(sightUv.mul(tall.sub(0.5))), k, stepping).w.sub(tall);
+            If(gap.greaterThanEqual(0), () => {
+              over.assign(min(tall.add(stepTall), float(1)));
+              overGap.assign(gapBefore);
+              under.assign(tall);
+              underGap.assign(gap);
+              Break();
+            });
+            gapBefore.assign(gap);
+            tall.assign(max(tall.sub(stepTall), float(0)));
+          });
+          // (Narrowed twice, each time where a straight line between the two would cross what stands there:
+          // the steps' stairs, at the leaves' edges, are gone.)
+          for (let n = 0; n < 2; n++) {
+            const at2 = over.sub(over.sub(under).mul(overGap.div(min(overGap.sub(underGap), float(-1e-5)))));
+            const gap = groundSample(at.add(sightUv.mul(at2.sub(0.5))), k, stepping).w.sub(at2);
+            If(gap.greaterThanEqual(0), () => {
+              under.assign(at2);
+              underGap.assign(gap);
+            }).Else(() => {
+              over.assign(at2);
+              overGap.assign(min(gap, float(-1e-5)));
+            });
+          }
+          return clamp(over.sub(over.sub(under).mul(overGap.div(min(overGap.sub(underGap), float(-1e-5))))), float(0), float(1));
+        })() as unknown as THREE.Node<"float">,
+      tall0);
+      const seenAt = at.add(sightUv.mul(hitTall.sub(0.5)));
       const texel = groundSample(seenAt, k, slopes);
       const sunward = groundSample(seenAt.add(sunWay.mul(RELIEF_STEP / GROUND_SIZE)), k, slopes).w;
       // (Metres risen per metre towards the sun.)
       const climb = sunward.sub(texel.w).mul(pileTall).div(tileM.mul(RELIEF_STEP / GROUND_SIZE)).mul(uDetail.y);
       const lit = clamp(uSun.y.sub(climb.mul(sunFlat)).div(max(uSun.y, float(0.15)).mul(pow(climb.mul(climb).add(1), float(0.5)))), float(0.6), float(1.15));
-      return min(vec3(texel.x, texel.y, texel.z).div(max(vec3(mean.x, mean.y, mean.z), vec3(1e-4))), vec3(3)).mul(lit);
+      const hidden = onlyWhere(marched.and(uTransRelief.y.greaterThan(0.01)).and(uSun.y.greaterThan(0.02)), () =>
+        Fn(() => {
+          // (Across the picture per height risen toward the sun, held for a low sun.)
+          const sunUv = sunWay.mul(sunFlat.div(max(uSun.y, float(0.12)))).mul(pileTall).mul(uDetail.y).div(tileM);
+          const most = float(0).toVar();
+          const SHADOW_STEPS = 6;
+          // (Read from a coarser level of the picture: a soft shadow needs no finer, and reads close together
+          // in the card's memory are quicker; a tall pile's sun line crosses much of the picture.)
+          const coarse: Slopes = [slopes[0].mul(4), slopes[1].mul(4)];
+          Loop(SHADOW_STEPS, ({ i }: { i: Int }) => {
+            const up = float(i).add(1).div(SHADOW_STEPS);
+            const tall = mix(hitTall, float(1), up);
+            const over = groundSample(seenAt.add(sunUv.mul(tall.sub(hitTall))), k, coarse).w.sub(tall);
+            // (Softer the further off what hides it is.)
+            most.assign(max(most, over.mul(float(1).sub(up.mul(0.6))).mul(9)));
+          });
+          return clamp(most, float(0), float(1));
+        })() as unknown as THREE.Node<"float">,
+      float(0));
+      const shade = float(1).sub(hidden.mul(uTransRelief.y).mul(0.45));
+      // (Where fewer plants are drawn, `look.amount`, what is seen of the pile stands in for the ones left out:
+      // where the sight line meets it high up it is a leaf's tip in the open, not the dark between leaves
+      // (`under`), and lit as one; low down it is still that dark. Nothing when every plant is drawn.)
+      // (Only the near ground's dark is lifted: further off, `far`, the ground stands in for the whole stand
+      // already. And a tip seen against the sun has the sun through it, as a tuft's has.)
+      const standIn = float(1).sub(uAmount).mul(hitTall).mul(float(1).sub(far));
+      const open = mix(float(1), float(1).div(max(under, float(0.05))), standIn);
+      const backSun = pow(max(dot(normalize(toEye).negate(), uSun), float(0)), float(3));
+      const litGate = clamp(dot(vec3(base.x, base.y, base.z), vec3(0.3, 0.5, 0.2)).mul(2.8), float(0.28), float(1));
+      const through = vec3(1).add(vec3(1.25, 1.4, 0.05).mul(backSun.mul(0.6).mul(litGate).mul(hitTall).mul(standIn)));
+      return min(vec3(texel.x, texel.y, texel.z).div(max(vec3(mean.x, mean.y, mean.z), vec3(1e-4))), vec3(3)).mul(lit).mul(shade).mul(open).mul(through);
     };
     const atOne = xz.div(picture.y);
     const atTwo = turned.div(picture.y.mul(1.31)).add(vec2(0.37, 0.61));
@@ -1795,9 +1890,10 @@ export function createGrass(options: GrassOptions): Grass {
     const slopesTwo: Slopes = [dFdx(atTwo), dFdy(atTwo)];
     const nearDelta = onlyWhere(shows.greaterThan(0), () => {
       const which = smoothstep(float(0.35), float(0.65), noise(xz.div(5.3).add(0.71)).g);
+      // (Each copy only where it has a share: both only in the band where one gives way to the other.)
       return mix(
-        pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong),
-        pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong)),
+        onlyWhere(which.lessThan(1), () => pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong), vec3(1)),
+        onlyWhere(which.greaterThan(0), () => pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong)), vec3(1)),
         which,
       ).sub(1);
     }, vec3(0));
@@ -2645,6 +2741,14 @@ export function createGrass(options: GrassOptions): Grass {
     const leafTone = float(1).sub(variation.mul(0.5)).add(rb.mul(variation));
     const rootIs = rootDark(k);
     const rootShade = mix(rootIs, float(1), flat.mul(0.7));
+    // (Where fewer plants are drawn, `look.amount`, a leaf's lower part is coloured as the whole stand's leaves
+    // are seen at the height they hide each other down to: in the whole stand the lower parts of most leaves are
+    // behind the others, and what the eye sees of it is mostly their upper parts; a few broad leaves hide little,
+    // and their dark feet, shown, are a darker stand. Its colour only: its shape is as it was. Only the field's
+    // fine leaves, about the eye, where the feet are seen: the tufts further off are as they were, and the
+    // ground's pictures, made with this material, are the same whatever the amount.)
+    const shownFrom = (h: THREE.Node<"float">): THREE.Node<"float"> =>
+      o.field ? uAmount.lessThan(1).select(float(1).sub(float(1).sub(h).mul(sqrt(uAmount))), h) : h;
     const V = normalize(cameraPosition.sub(worldPos));
     // Towards the end of their range the tufts take the ground's own flat
     // colour, root to tip, so where they stop there is nothing to see stop.
@@ -2660,7 +2764,7 @@ export function createGrass(options: GrassOptions): Grass {
       // root in the stand's shade. Low contrast between neighbours is what
       // reads as lush, and a leaf hardly lighter or darker than the ground it
       // stands on is not seen one by one where the leaves are few.
-      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), sAlong)).mul(leafTone);
+      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), shownFrom(sAlong))).mul(leafTone);
       // (Less of it the smaller the leaf is in the picture: a leaf under a pixel wide is its stand's mean, or a
       // field seen from far above glitters where its near leaves are.)
       const calm = o.field ? float(1).sub(float(1).sub(flat).mul(clamp(leafWidth.div(pixel.mul(1.2)), float(0), float(1)))) : flat;
@@ -2675,7 +2779,7 @@ export function createGrass(options: GrassOptions): Grass {
       // And each leaf is in the sun or out of it: the sun gets down between the others to some depth, a
       // different depth for every leaf, so each has its own line with sun above it and the others' shade
       // below. (How often the sun reaches a height is the same fall through the stand as the roots' shade.)
-      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(sAlong));
+      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(shownFrom(sAlong)));
       const ownLuck = hashCell(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
       const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x) : vec4(1, 0, 1, 1);
@@ -4393,6 +4497,7 @@ export function createGrass(options: GrassOptions): Grass {
       uTransTuftB.value.set(tr.tuftWidthScale, tr.tuftMinWidth, tr.tuftWidenMax, tr.tuftShadeMatch);
       uTransTuftC.value.set(tr.tuftsToGroundStart, tgEnd, tr.horizonStart, hEnd);
       uTransGround.value.set(tr.groundShadeLift, tr.groundDetailTo, tr.groundGrainTo, tr.edgeRamp);
+      uTransRelief.value.set(Math.round(tr.groundMarch), tr.groundShadow, tr.groundGraze);
       uEdgeBlendScale.value = tr.edgeBlendScale;
       uDistCull.value.set(
         distanceFlags.frustumCull ? 1 : 0,

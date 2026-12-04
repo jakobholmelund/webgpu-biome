@@ -13,7 +13,7 @@
 import * as THREE from "three/webgpu";
 import { dot, float, length, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
-import { DEFAULT_TRANSITIONS, FLOWERS, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, parseSpecies, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
+import { DEFAULT_TRANSITIONS, FLOWERS, GRASS_PRESETS, applyPreset, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, parseSpecies, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
 import { LEAF_ART } from "./leafart";
 import { type PlotLayout, TURF_LAYOUT, makeHeights, makeMap } from "./world";
 import { SCENES, type Scene } from "./scenes";
@@ -392,10 +392,16 @@ async function start() {
   transitionsPanel.add(grass.transitions, "horizonEnd", 18, 80, 1).name("horizon fade end (m)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "groundShadeLift", 100, 0, 100, "ground under shade lift (%)").onChange(save);
   transitionsPanel.add(grass.transitions, "groundDetailTo", 3, 40, 0.5).name("ground relief to (m)").onChange(save);
+  transitionsPanel.add(grass.transitions, "groundMarch", 0, 48, 1).name("ground relief march (steps, 0 off)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "groundShadow", 100, 0, 100, "ground pile shadows (%)").onChange(save);
+  transitionsPanel.add(grass.transitions, "groundGraze", 0.05, 1, 0.01).name("ground sight lowest rise").onChange(save);
   transitionsPanel.add(grass.transitions, "groundGrainTo", 1, 35, 0.5).name("ground tip grain to (m)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "edgeRamp", 100, 0, 100, "border height ramp (cm)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "edgeBlendScale", 100, 0, 300, "border straying (%)").onChange(save);
   transitionsPanel.add({ reset: () => { Object.assign(grass.transitions, DEFAULT_TRANSITIONS); refreshNumbers(); save(); } }, "reset").name("Reset transitions");
+  // (The presets, `GRASS_PRESETS`: what each sets of the look and of these.)
+  transitionsPanel.add({ desktop: () => { applyPreset(grass, GRASS_PRESETS.desktop); refreshNumbers(); save(); } }, "desktop").name("Preset: desktop");
+  transitionsPanel.add({ phone: () => { applyPreset(grass, GRASS_PRESETS.phone); refreshNumbers(); save(); } }, "phone").name("Preset: phone");
   const fieldPanel = sceneGui.addFolder("Field");
   shownAs(fieldPanel, grass.look, "clumpSize", 100, 20, 300, "clump size (cm)").onChange(save);
   shownAs(fieldPanel, grass.look, "macro", 100, 0, 100, "colour drift (%)").onChange(save);

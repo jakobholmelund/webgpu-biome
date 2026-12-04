@@ -95,7 +95,10 @@ grass.update(renderer, camera, timeSeconds, lookAt);
   - `horizonLod`: procedural 16-triangle horizon blade ring out to 84 m with constant-density handoff and sub-pixel tuft feathering.
   - `hexGround`: variance-preserving 3-tap simplex hex-tiling on distant ground (7–84 m) with zero extra texture bindings.
   - `windSheen`: analytical wind-tilted canopy reflectance and sheen waves on distant tall grass.
-- **Transitions** (`options.transitions` / `grass.transitions`) exposes runtime shader uniforms for every distance border, sub-pixel fade, fine-to-tuft handoff (`tuftStart`, `tuftFull`, `tuftMinDist`, `unseenTufts`, `tuftWidthScale`, `tuftMinWidth`, `tuftShadeMatch`), radial falloff (`reachScale`, `falloffPower`), ground relief/shade curve (`groundShadeLift`, `groundDetailTo`, `groundGrainTo`), horizon crossfade (`horizonStart`, `horizonEnd`), and stand border ramp (`edgeRamp`, `edgeBlendScale`).
+- **Transitions** (`options.transitions` / `grass.transitions`) exposes runtime shader uniforms for every distance border, sub-pixel fade, fine-to-tuft handoff (`tuftStart`, `tuftFull`, `tuftMinDist`, `unseenTufts`, `tuftWidthScale`, `tuftMinWidth`, `tuftShadeMatch`), radial falloff (`reachScale`, `falloffPower`), ground relief/shade curve (`groundShadeLift`, `groundDetailTo`, `groundGrainTo`), the ground's marched relief (`groundMarch`, `groundShadow`, `groundGraze`: see "A ground with relief"), horizon crossfade (`horizonStart`, `horizonEnd`), and stand border ramp (`edgeRamp`, `edgeBlendScale`).
+- **Presets** (`GRASS_PRESETS`, `applyPreset(grass, preset)`) set some of `grass.look` and `grass.transitions` for a kind of machine, the rest left as it is:
+  - `desktop`: every plant, leaf shadows, and the ground's pile marched with its own shadows.
+  - `phone`: half the plants (broader), no leaf shadows, the fine leaves to 0.8 of their reach, and the ground's pile marched, so the ground between the plants stands as leaves where they are left out. On an M3 Max, rough seen crouched, it draws in about a third of the desktop's time; standing, where the leaves cost less to begin with, about nine tenths. It is as bright as the desktop within a few percent standing, crouched or looking down (crouched in a sparse tall stand, fescue in seed, a tenth darker), and as still when the eye moves. Where fewer plants are drawn (`look.amount` under 1) a fine leaf's foot is coloured as the whole stand's leaves are seen where they hide each other (a few leaves hide little, and their dark feet showing were a darker field), and the near ground's pile, marched, is lit as leaves' tips where the sight line meets it high up.
 - **Light and wind** (`grass.environment`) are the host's to set.
 - **The ground** is the host's mesh. `grass.groundColor(xz)` and
   `grass.light(normal)` give it the colour and light the grass takes, so the
@@ -620,7 +623,17 @@ nearly on the horizon by 2%.
   Only its light and dark are used. A baked picture carries how high each
   of its leaves stands, and from that is seen with parallax and lit by its
   slope to the sun (`look.relief`); a photograph brings no heights, so
-  what is lighter in it is taken to stand higher. It has no shadows of its
+  what is lighter in it is taken to stand higher. By default the line of
+  sight is taken to meet the pile where it meets the height at the flat
+  place, one lookup: right while the shift is a few of the picture's
+  pixels, a green's, but from the rough up it is many leaves wide and the
+  ground shimmers as the eye moves a fraction of a pixel.
+  `transitions.groundMarch` follows the sight line down through the pile
+  instead (parallax occlusion mapping: steps a picture's level apart,
+  fewer further off, the meeting narrowed between the last two), and the
+  pile stands as leaves and holds still (`lab/relief.html`).
+  `groundShadow` adds what the pile hides from the sun. Off by default;
+  the presets turn it on. It has no shadows of its
   own, it repeats every `groundTile`, and at 1,024 pixels to the tile it
   is a blur from a few centimetres off.
 - **A leaf's cross-section.** A leaf bends in an arc and keeps its length.

@@ -3,7 +3,7 @@
 // pictures (`groundLayer`) or compares them byte for byte with pictures saved before: a page that is not hidden,
 // so its frames come when they should (a hidden pane draws one every second or two).
 //
-//   node tools/grounds.mjs <dev server url> [query] [--save <dir>] [--compare <dir>] [--headed]
+//   node tools/grounds.mjs <dev server url> [query] [--save <dir>] [--compare <dir>] [--page relief --shots <dir>] [--headed]
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --save /tmp/grounds-0.1.6
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --compare /tmp/grounds-0.1.6
 //
@@ -24,6 +24,8 @@ const flag = (name) => {
 };
 const saveDir = flag("--save");
 const compareDir = flag("--compare");
+const page = flag("--page") ?? "grounds";
+const shotsDir = flag("--shots");
 const headed = args.includes("--headed");
 const [base, query = ""] = args.filter((a) => !a.startsWith("--"));
 if (!base) {
@@ -99,10 +101,16 @@ listeners.push((msg) => {
 });
 await send("Runtime.enable", {}, sessionId);
 await send("Page.enable", {}, sessionId);
-await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/grounds.html?${query}` }, sessionId);
+await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${page}.html?${query}` }, sessionId);
 const started = Date.now();
 while (!finished && Date.now() - started < 10 * 60 * 1000) await new Promise((r) => setTimeout(r, 250));
 
+if (finished && !failed && shotsDir) {
+  mkdirSync(shotsDir, { recursive: true });
+  const got = (await send("Runtime.evaluate", { expression: "window.__shots ?? []", returnByValue: true }, sessionId)).result.value;
+  for (const s of got) writeFileSync(join(shotsDir, `${s.name}.png`), Buffer.from(s.png, "base64"));
+  console.log(`shots: ${got.length} saved in ${shotsDir}`);
+}
 let differs = false;
 if (finished && !failed && (saveDir || compareDir)) {
   const evalValue = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;

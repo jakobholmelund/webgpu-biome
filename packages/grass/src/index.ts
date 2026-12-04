@@ -9,6 +9,7 @@ export { type FieldMap, type GrassMap, type HeightGrid, type HeightSource, type 
 export { GRASSES, type GrassName, MAX_SPECIES, MORE_GRASSES, MORE_PLANTS, MORE_TURF, NATIVE_GRASSES, type PatchKind, STARTER_SPECIES, TURF_SPECIES, type Species, type TextureMode, type TipShape, checkSpecies, cloneSpecies, parseSpecies } from "./species.ts";
 export { type Bloom, FLOWERS, type Flower, MAX_BLOOMS, MAX_FLOWERS, MAX_PETALS } from "./flowers.ts";
 export { mixedMap } from "./mix.ts";
+export { GRASS_PRESETS, type GrassPreset, applyPreset } from "./presets.ts";
 export { type GrassMix, type MixMember, mixAt, mixChances, mostCover } from "./mixshare.ts";
 export { probePlacement } from "./placement.ts";
 export { RANK_SIDE, finePlace, grassRanks, rankMatrix, rankOf } from "./rank.ts";
