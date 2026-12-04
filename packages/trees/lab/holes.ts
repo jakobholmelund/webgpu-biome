@@ -159,12 +159,16 @@ async function main() {
     const ys = h.list.map((t) => t.y).sort((a, b) => a - b);
     const cy = ys[n >> 1];
     const mid = h.list[middleOf(h)];
+    const palms = h.list.filter((t) => species[t.species]?.architecture === "palm");
+    const palm = palms.length ? palms.reduce((a, b) => (Math.hypot(b.x - cx, b.z - cz) < Math.hypot(a.x - cx, a.z - cz) ? b : a)) : null;
     const ht = mid.height ?? 10;
     return {
       high: { from: new THREE.Vector3(cx - 220, cy + 110, cz - 140), at: new THREE.Vector3(cx, cy, cz) },
       low: { from: new THREE.Vector3(mid.x - 22, mid.y + 2.5, mid.z - 9), at: new THREE.Vector3(mid.x, mid.y + ht * 0.45, mid.z) },
       // (Up to the same tree's foot: its bark and the leaves over it, nearest of all.)
       near: { from: new THREE.Vector3(mid.x - 3.2, mid.y + 1.7, mid.z - 1.4), at: new THREE.Vector3(mid.x, mid.y + 1.4, mid.z) },
+      // (And the palm nearest the middle, its crown from a little below and beside it, where a hole has palms.)
+      ...(palm ? { palm: { from: new THREE.Vector3(palm.x - 7, palm.y + (palm.height ?? 10) * 0.6, palm.z - 3), at: new THREE.Vector3(palm.x, palm.y + (palm.height ?? 10) * 0.9, palm.z) } } : {}),
     };
   };
   const look_at = (v: { from: THREE.Vector3; at: THREE.Vector3 }) => {
