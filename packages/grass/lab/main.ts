@@ -148,6 +148,9 @@ async function start() {
     scene.add(ground);
   }
 
+  // (For checking by script, `__grassLab.cutAway`: how near the eye anything is drawn on the plot, m. Further
+  // than the eye's own few centimetres, it cuts away the grass between the eye and what it looks at.)
+  const cutAway = { near: 0.02 };
   // The view: an eye carried over the ground at a height.
   const eyeAsked = Number(query.get("eye"));
   const view = { x: 10.6, z: 21, eye: eyeAsked > 0 ? eyeAsked : 0.5, yaw: 0.36, pitch: -0.13, fov: 50 };
@@ -1004,7 +1007,7 @@ async function start() {
       view.z = Math.min(60, Math.max(-60, view.z + (fz * along + fx * across) * speed));
       camera.position.set(view.x, heightAt(heights, view.x, view.z) + view.eye, view.z);
       camera.rotation.set(view.pitch, view.yaw, 0, "YXZ");
-      camera.near = 0.02;
+      camera.near = cutAway.near;
     }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
@@ -1381,6 +1384,9 @@ async function start() {
     setBall,
     ballSet,
     placeBall,
+    ball,
+    ground,
+    cutAway,
     applyScene,
     /** The picture as it is now, as a JPEG `wide` pixels across (3:2, cut from its middle). */
     shot(wide = 720) {

@@ -394,9 +394,13 @@ and further drawings of it, follows
 ## Things in the grass
 
 `grass.setThings([{ x, y, z, radius, clear, keepSeen }])` tells the grass
-what lies in it: up to four spheres (a ball, a stone). The grass under one
-is pressed down beneath it, no leaf goes through it, and the leaves against
-it are held still in the wind. `clear` is a nest pressed round it. With
+what lies in it: up to four spheres (a ball, a stone). It takes one as turf
+takes a resting ball: the leaves under it are pressed down and out, a leaf
+that would cross it leans against it instead, touching it (it gives up as much
+of its lean towards it as it must, and is pressed outward only if it still
+crosses it), so the leaves in front stand at full height before its lower part
+and there is no ring of air round it. No leaf goes through it, and the leaves
+against it are held still in the wind. `clear` is a nest pressed round it. With
 `keepSeen` the leaves crossing into the 3D sight wedge between the eye and
 the thing are trimmed to that share of its height from the top down (`true`
 is a half), while taller leaves along the corridor's sides part gently outward
