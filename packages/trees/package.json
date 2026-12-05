@@ -1,6 +1,6 @@
 {
   "name": "webgpu-trees",
-  "version": "0.5.2-pipes.0",
+  "version": "0.5.2",
   "description": "Trees for three.js on WebGPU, written in TSL: grown to measured sizes, drawn stylized or real, with a lab to set them in.",
   "license": "MIT",
   "repository": {
