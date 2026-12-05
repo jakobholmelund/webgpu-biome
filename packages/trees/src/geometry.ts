@@ -12,7 +12,6 @@
 
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
-import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { hash01 } from "./variants.ts";
 import { type GrownTree } from "./tree.ts";
 
@@ -52,6 +51,9 @@ export const TIER_SHAPES: readonly TierShape[] = [
   { dabsPerClump: 0, dabSize: 1, gather: 56, woodFrom: 0.1, sides: [7, 3], turn: 18, rings: [3, 1], twig: { sides: 3, rings: 1, turn: 28.8 }, round: false },
   { dabsPerClump: 0, dabSize: 1, gather: 16, woodFrom: 9, sides: [3, 3], turn: 30, rings: [1, 1], twig: { sides: 3, rings: 1, turn: 48 }, round: false },
 ];
+
+/** Side subdivisions round the trunk foot when `stump` is active (`R * (1 - cos(pi / 40))` = 1.9 mm at R = 0.63 m). */
+export const STUMP_FOOT_SIDES = 40;
 
 /** A run of one variant's pieces in a buffer: what one indirect draw draws. */
 export interface Range {
@@ -214,6 +216,45 @@ export class Builder {
       vertexNodes: Int32Array.from(this.nodeBuf.subarray(0, this.vertices)),
     };
   }
+}
+
+/**
+ * Variants' pieces built apart (each variant alone, at its own number: a builder handed a sparse list holding only
+ * it) laid one after another, as one build of them all lays them: each variant's indices are numbered from its
+ * first vertex, so only where each run starts moves. In order of their variants, each with its one range.
+ */
+export function joinPieces(parts: readonly Pieces[]): Pieces {
+  if (parts.length === 0) return { attributes: {}, index: new Uint32Array(0), ranges: [] };
+  const attributes: Pieces["attributes"] = {};
+  for (const [k, a] of Object.entries(parts[0].attributes)) {
+    const array = new Float32Array(parts.reduce((n, p) => n + p.attributes[k].array.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      array.set(p.attributes[k].array, at);
+      at += p.attributes[k].array.length;
+    }
+    attributes[k] = { array, size: a.size };
+  }
+  const index = new Uint32Array(parts.reduce((n, p) => n + p.index.length, 0));
+  const nodes = parts.every((p) => p.vertexNodes) ? new Int32Array(parts.reduce((n, p) => n + p.vertexNodes!.length, 0)) : null;
+  const ranges: Range[] = [];
+  let indexAt = 0;
+  let vertexAt = 0;
+  for (const p of parts) {
+    index.set(p.index, indexAt);
+    nodes?.set(p.vertexNodes!, vertexAt);
+    for (const r of p.ranges) ranges.push({ ...r, firstIndex: r.firstIndex + indexAt, baseVertex: r.baseVertex + vertexAt });
+    indexAt += p.index.length;
+    vertexAt += p.attributes.position.array.length / p.attributes.position.size;
+  }
+  return { attributes, index, ranges, ...(nodes ? { vertexNodes: nodes } : {}) };
+}
+
+/** A list holding only `tree`, at `v`: what a builder builds one variant alone from, numbered as among them all. */
+export function aloneAt<T>(tree: T, v: number): T[] {
+  const sparse: T[] = [];
+  sparse[v] = tree;
+  return sparse;
 }
 
 const CORNERS = [

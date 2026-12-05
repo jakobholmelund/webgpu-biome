@@ -1,0 +1,94 @@
+// What a worker hands back and what a page keeps between visits (work.ts, store.ts): keyed by this library's
+// version, and made as the page would have made it.
+//
+//   node --test test/store.test.ts
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { type Pixels } from "../src/mips.ts";
+import { PALM_ATLAS, PALM_PICTURES, emptyPalmAtlas, layPicture, layPictureRows, layStarburst } from "../src/palmAtlas.ts";
+import { PALM_CELL } from "../src/palm.ts";
+import { leafSet } from "../src/scans.ts";
+import { TREES_VERSION, keyText, storedName } from "../src/store.ts";
+import { type LaidPicture, buffersOf, palmAtlasOf, palmBands, runJob } from "../src/work.ts";
+import { ALL_SPECIES } from "../src/species.ts";
+import { growTree } from "../src/grow.ts";
+import { bakeLight } from "../src/light.ts";
+
+test("the store's keys carry this library's version, as package.json has it", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+  assert.equal(TREES_VERSION, pkg.version);
+  assert.ok(storedName("grow", "x").startsWith(`${pkg.version}|grow|`));
+});
+
+test("a key's text tells apart what JSON writes alike", () => {
+  assert.notEqual(keyText({ a: NaN }), keyText({ a: Infinity }));
+  assert.notEqual(keyText({ a: NaN }), keyText({ a: null }));
+  assert.notEqual(keyText({ a: new Float32Array([1]) }), keyText({ a: [1] }));
+  assert.equal(storedName("grow", keyText({ a: 1, b: [2, 3] })), storedName("grow", keyText({ a: 1, b: [2, 3] })));
+  assert.notEqual(storedName("grow", "a"), storedName("grow", "b"));
+});
+
+test("a variant grown as a job is the variant grown and baked on the page", async () => {
+  const sp = ALL_SPECIES.find((s) => s.architecture === "broadleaf")!;
+  const size = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+  const made = (await runJob({ kind: "grow", args: { species: sp, size, seed: 7, opts: {} }, lai: 4, keep: false })) as { grown: unknown; volume: unknown };
+  const grown = growTree(sp, size, 7, undefined, {});
+  assert.deepEqual(made.grown, grown);
+  assert.deepEqual(made.volume, bakeLight(grown, { lai: 4 }));
+  // (Its buffers are handed back whole, each once.)
+  const buffers = buffersOf(made);
+  assert.equal(new Set(buffers).size, buffers.length);
+  assert.ok(buffers.length > 10);
+});
+
+/** A picture's texels made up, as big as its sheet, every texel different. */
+function madeUp(w: number, h: number, seed: number): Pixels {
+  const data = new Uint8Array(w * h * 4);
+  let x = seed;
+  for (let i = 0; i < data.length; i++) data[i] = (x = (Math.imul(x, 1103515245) + 12345) >>> 0) >>> 24;
+  return { data, width: w, height: h };
+}
+
+test("the palms' pictures laid in bands and put together are the pictures laid whole", () => {
+  for (const kind of ["real", "painted"] as const) {
+    const albedo = new Map<string, Pixels>();
+    const pictures: LaidPicture[] = PALM_PICTURES[kind].map((p, i) => {
+      const set = leafSet(p.set)!;
+      if (!albedo.has(set.id)) albedo.set(set.id, madeUp(set.size[0], set.size[1], i + 1));
+      return { set, url: set.id, ...(p.fan !== undefined ? { fan: p.fan } : {}), ...(p.mirror ? { mirror: true } : {}) };
+    });
+    const whole = emptyPalmAtlas();
+    const means = pictures.map((p, cell) => layPicture(whole, cell, { set: p.set, albedo: albedo.get(p.set.id)! }, p.fan, p.mirror));
+    means.push(layStarburst(whole, PALM_CELL.fanFar, PALM_CELL.fan));
+    const bands = palmBands(pictures);
+    assert.ok(bands.length > PALM_ATLAS.cells.length, "more bands than cells");
+    // (Laid as a worker lays them: each band alone.)
+    const laid = bands.map((b) => {
+      return { cell: b.cell, j0: b.j0, data: layPictureRows(b.cell, { set: b.picture.set, albedo: albedo.get(b.picture.set.id)! }, b.picture.fan, !!b.picture.mirror, b.j0, b.j1) };
+    });
+    const together = palmAtlasOf(pictures, laid);
+    assert.deepEqual(together.means, means, `${kind}: the cells' mean colours`);
+    assert.ok(Buffer.from(together.levels[0].data).equals(Buffer.from(whole.data)), `${kind}: the atlas`);
+  }
+});
+
+test("a worker's modules hold no three: a phone's six workers each load only arithmetic", () => {
+  const seen = new Set<string>();
+  const outside = new Set<string>();
+  const walk = (url: URL) => {
+    if (seen.has(url.href)) return;
+    seen.add(url.href);
+    const text = readFileSync(url, "utf8");
+    for (const m of text.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^;]*?\bfrom\s+["']([^"']+)["']/g)) {
+      // (A type's import is gone once compiled: `import { type A }` alone, too.)
+      if (/^\s*(?:import|export)\s*\{\s*(?:type\s+\w+\s*,?\s*)+\}/.test(m[0].trim())) continue;
+      if (m[1].startsWith(".")) walk(new URL(m[1], url));
+      else outside.add(m[1]);
+    }
+  };
+  walk(new URL("../src/growWorker.ts", import.meta.url));
+  assert.ok(seen.size > 5, "the worker has its modules");
+  assert.deepEqual([...outside], []);
+});
