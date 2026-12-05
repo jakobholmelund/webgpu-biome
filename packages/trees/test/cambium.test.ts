@@ -21,6 +21,7 @@ import {
   formOf,
   growCambium,
   growCambiumTree,
+  growTree,
   leafSet,
   mutateCambiumDna,
   simulateCambiumGrove,
@@ -1055,6 +1056,36 @@ test("All 55 species habits, growCambium backward-compat, and TreeFoot / Raile s
     const dna = speciesToCambiumDna(sp);
     const sim = simulateCambiumTree(dna, 42, { years: dna.matureYears, computeShadows: false });
     assert.ok(sim.twigs.count >= 180, `${sp.name}: expected twigs >= 180, got ${sim.twigs.count}`);
+
+    const specSize = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+    const classicGrown = growTree(sp, specSize, 42);
+    const cambiumGrown = growCambiumTree(sp, specSize, 42);
+    let classicSumR2 = 0;
+    for (let i = 0; i < classicGrown.clumps.count; i++) classicSumR2 += classicGrown.clumps.radius[i] ** 2;
+    let cambiumSumR2 = 0;
+    for (let i = 0; i < cambiumGrown.clumps.count; i++) cambiumSumR2 += cambiumGrown.clumps.radius[i] ** 2;
+    assert.ok(
+      cambiumSumR2 >= 0.60 * classicSumR2,
+      `${sp.name}: expected cambium sumR2 ${cambiumSumR2.toFixed(1)} >= 0.60 * classic ${classicSumR2.toFixed(1)}`,
+    );
+
+    const sk = cambiumGrown.skeleton;
+    const cl = cambiumGrown.clumps;
+    const hasChild = new Uint8Array(sk.count);
+    for (let i = 1; i < sk.count; i++) if (sk.parent[i] >= 0) hasChild[sk.parent[i]] = 1;
+    const maxTipGap = Math.max(1.2, 0.18 * specSize.height);
+    for (let i = 1; i < sk.count; i++) {
+      if (hasChild[i] || sk.order[i] < 1) continue;
+      let minDist = Infinity;
+      for (let c = 0; c < cl.count; c++) {
+        const d = Math.hypot(sk.x[i] - cl.x[c], sk.y[i] - cl.y[c], sk.z[i] - cl.z[c]);
+        if (d < minDist) minDist = d;
+      }
+      assert.ok(
+        minDist <= maxTipGap,
+        `${sp.name}: terminal branch node ${i} nearest clump ${minDist.toFixed(2)}m > ${maxTipGap.toFixed(2)}m`,
+      );
+    }
   }
 
   // Backward-compatible growCambium helper also works cleanly

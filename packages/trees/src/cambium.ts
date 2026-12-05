@@ -35,6 +35,8 @@ interface RawClump {
   y: number;
   z: number;
   r: number;
+  baseR: number;
+  initArea: number;
   tx: number;
   ty: number;
   tz: number;
@@ -86,16 +88,24 @@ function fitCambiumToGrownTree(
       ? Math.max(0.15 * size.crownBase, size.crownBase - 0.15 * depth)
       : size.crownBase + 0.34 * shelter * shelter * depth;
 
+  const isWeeping = weep >= 0.42;
+  const isPine = sp.leafKind === "pine";
+  const isWhorledConifer = sp.architecture === "conifer" && !isPine;
+  const isShrub = sp.architecture === "shrub";
   const baseClumpR = clamp(
-    0.48 * sp.clumpSize * Math.sqrt(size.height / Math.max(0.5, sp.height)),
-    0.12,
-    Math.max(0.22, size.crownRadius * 0.24),
+    (isWeeping ? 0.42 : isShrub || size.height <= 7.5 ? 0.64 : 0.46) * sp.clumpSize * Math.sqrt(size.height / Math.max(0.5, sp.height)),
+    0.10,
+    Math.max(0.18, Math.min(0.18 * size.crownRadius, 0.16 * Math.max(0.5, depth))),
+  );
+  const maxInitClumpR = Math.max(
+    0.14,
+    Math.min(0.18 * size.crownRadius, 0.16 * Math.max(0.5, depth)),
   );
   const maxClumpR = Math.max(
-    0.12,
+    0.16,
     Math.min(
-      0.22 * size.crownRadius,
-      sp.architecture === "conifer" || (sp.clusters ?? 0) > 0.3 ? 0.24 * size.crownRadius : 0.20 * Math.max(0.5, depth),
+      (isWeeping ? 0.18 : isShrub || size.height <= 7.5 || isWhorledConifer ? 0.28 : 0.24) * size.crownRadius,
+      (isWeeping ? 0.18 : isShrub || size.height <= 7.5 ? 0.24 : 0.20) * Math.max(0.5, depth),
     ),
   );
 
@@ -153,6 +163,15 @@ function fitCambiumToGrownTree(
     const p = src.parent[i];
     if (p >= 0) children[p].push(i);
   }
+
+  const subtreeMaxY = new Float32Array(srcN);
+  for (let i = 0; i < srcN; i++) subtreeMaxY[i] = src.y[i] * up;
+  for (let i = srcN - 1; i >= 1; i--) {
+    const p = src.parent[i];
+    if (p >= 0 && subtreeMaxY[i] > subtreeMaxY[p]) subtreeMaxY[p] = subtreeMaxY[i];
+  }
+  const pruneUnderstory = shelter > 0.15;
+  const pruneFloor = floor;
 
   const reqStems = options.singleStem
     ? 1
@@ -229,6 +248,7 @@ function fitCambiumToGrownTree(
         const { srcIdx, dstParent } = stack.pop()!;
         const isStemAxis = stemSet.has(srcIdx);
         const ord = isStemAxis ? 0 : Math.max(1, src.order[srcIdx]);
+        if (pruneUnderstory && ord >= 1 && subtreeMaxY[srcIdx] < pruneFloor) continue;
         const dstIdx = wood.length;
         const x = wood[footIdx].x + src.x[srcIdx] * across;
         const z = wood[footIdx].z + src.z[srcIdx] * across;
@@ -323,6 +343,7 @@ function fitCambiumToGrownTree(
       const y = src.y[i] * up;
       const onMainStem = mainStemSet.has(i);
       const ord = onMainStem ? 0 : Math.max(1, src.order[i]);
+      if (pruneUnderstory && ord >= 1 && subtreeMaxY[i] < pruneFloor) continue;
 
       // Honor singleStem collar clearance below max(crownBase, 1.3716)
       if (options.singleStem && ord > 0 && wood[dstParent].order === 0 && wood[dstParent].y < singleClearY - 1e-4) {
@@ -434,9 +455,22 @@ function fitCambiumToGrownTree(
     for (let i = 0; i < skCount; i++) if (sk.order[i] === 0 && sk.radius[i] > fallbackR) fallbackR = sk.radius[i];
     areaAtBreast = Math.max(1e-6, fallbackR * fallbackR);
   }
+  const skKids = new Uint8Array(skCount);
+  for (let i = 1; i < skCount; i++) if (sk.parent[i] >= 0) skKids[sk.parent[i]] = 1;
+
   const rScale = clamp(size.trunkRadius / Math.sqrt(areaAtBreast), 0.25, 3.2);
+  const tipScale = clamp(Math.pow(rScale, 0.35), 0.60, 1.15);
+  const maxTerminalR = isPine ? 0.0052 : 0.0042;
   for (let i = 0; i < skCount; i++) {
-    sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale);
+    if (sk.order[i] === 0) {
+      sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale);
+    } else {
+      const ordBlend = clamp((sk.order[i] - 1) / 2.2, 0, 1);
+      const s = rScale * (1 - ordBlend) + tipScale * ordBlend;
+      let r = Math.max(0.0015, sk.radius[i] * s);
+      if (!skKids[i] && sk.order[i] >= 2) r = Math.min(r, maxTerminalR);
+      sk.radius[i] = r;
+    }
   }
   // Remap indices inside `remap` through `subMap` for clump attachment
   for (let i = 0; i < srcN; i++) {
@@ -448,85 +482,297 @@ function fitCambiumToGrownTree(
     if (p >= 0 && sk.radius[p] < sk.radius[i]) sk.radius[p] = sk.radius[i];
   }
 
-  // 5. Build foliage `Clumps` aligned to fitted skeleton nodes
+  // 5. Build foliage `Clumps` aligned to fitted skeleton nodes (with area accumulation & zero naked limbs)
   const pool: RawClump[] = [];
-  const skKids = new Uint8Array(skCount);
-  for (let i = 1; i < skCount; i++) if (sk.parent[i] >= 0) skKids[sk.parent[i]] = 1;
+  const coveredNodes = new Set<number>();
 
   if (tw.count > 0) {
-    for (let k = 0; k < tw.count; k++) {
-      const dstNode = tw.nodeIndex[k] >= 0 && tw.nodeIndex[k] < srcN ? remap[tw.nodeIndex[k]] : -1;
-      const attach = dstNode >= 0 ? dstNode : 0;
-      const p = sk.parent[attach];
-      const cx = dstNode >= 0 ? sk.x[attach] : tw.x[k] * across;
-      const cy = dstNode >= 0 ? sk.y[attach] : tw.y[k] * up;
-      const cz = dstNode >= 0 ? sk.z[attach] : tw.z[k] * across;
-      const r = clamp(baseClumpR * (0.75 + 0.45 * tw.sky[k]) * clamp(tw.scale[k], 0.72, 1.25), 0.08, maxClumpR);
-      if (cy - 0.5 * r < floor && tw.y[k] * up < floor) continue;
-      const twigDir = p >= 0 ? norm3(sk.x[attach] - sk.x[p], sk.y[attach] - sk.y[p], sk.z[attach] - sk.z[p]) : norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
-      pool.push({
-        node: attach,
-        x: cx,
-        y: cy,
-        z: cz,
-        r,
-        tx: twigDir[0],
-        ty: twigDir[1],
-        tz: twigDir[2],
-        nx: tw.lobeNx[k],
-        ny: tw.lobeNy[k],
-        nz: tw.lobeNz[k],
-        sky: tw.sky[k],
-      });
-    }
-  }
-  if (pool.length === 0) {
-    for (let i = 1; i < skCount; i++) {
-      if (skKids[i]) continue;
-      const p = sk.parent[i];
-      const twigDir = p >= 0 ? norm3(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) : ([0, 1, 0] as [number, number, number]);
-      const out = norm3(sk.x[i], sk.y[i] - 0.5 * (size.crownBase + size.height), sk.z[i]);
-      pool.push({
-        node: i,
-        x: sk.x[i],
-        y: sk.y[i],
-        z: sk.z[i],
-        r: clamp(baseClumpR, 0.08, maxClumpR),
-        tx: twigDir[0],
-        ty: twigDir[1],
-        tz: twigDir[2],
-        nx: out[0],
-        ny: out[1],
-        nz: out[2],
-        sky: 0.75,
-      });
+    if (isWeeping || isShrub || size.height <= 7.5) {
+      for (let k = 0; k < tw.count; k++) {
+        const dstNode = tw.nodeIndex[k] >= 0 && tw.nodeIndex[k] < srcN ? remap[tw.nodeIndex[k]] : -1;
+        const attach = dstNode >= 0 ? dstNode : 0;
+        const p = sk.parent[attach];
+        const wTw = isWeeping ? 0.65 : 0.52;
+        const cx = dstNode >= 0 ? (1 - wTw) * sk.x[attach] + wTw * (tw.x[k] * across) : tw.x[k] * across;
+        const cy = dstNode >= 0 ? (1 - wTw) * sk.y[attach] + wTw * (tw.y[k] * up) : tw.y[k] * up;
+        const cz = dstNode >= 0 ? (1 - wTw) * sk.z[attach] + wTw * (tw.z[k] * across) : tw.z[k] * across;
+        const rk = clamp(baseClumpR * (0.76 + 0.42 * tw.sky[k]), 0.10, maxInitClumpR);
+        const twigDir = p >= 0 ? norm3(sk.x[attach] - sk.x[p], sk.y[attach] - sk.y[p], sk.z[attach] - sk.z[p]) : norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
+        pool.push({
+          node: attach,
+          x: cx,
+          y: cy,
+          z: cz,
+          r: rk,
+          baseR: rk,
+          initArea: rk * rk,
+          tx: twigDir[0],
+          ty: twigDir[1],
+          tz: twigDir[2],
+          nx: tw.lobeNx[k],
+          ny: tw.lobeNy[k],
+          nz: tw.lobeNz[k],
+          sky: tw.sky[k],
+        });
+        coveredNodes.add(attach);
+      }
+    } else {
+      interface NodeClumpAgg extends RawClump {
+        area: number;
+      }
+      const byNode = new Map<number, NodeClumpAgg>();
+      for (let k = 0; k < tw.count; k++) {
+        const dstNode = tw.nodeIndex[k] >= 0 && tw.nodeIndex[k] < srcN ? remap[tw.nodeIndex[k]] : -1;
+        const attach = dstNode >= 0 ? dstNode : 0;
+        const p = sk.parent[attach];
+        const cx = dstNode >= 0 ? sk.x[attach] : tw.x[k] * across;
+        const cy = dstNode >= 0 ? sk.y[attach] : tw.y[k] * up;
+        const cz = dstNode >= 0 ? sk.z[attach] : tw.z[k] * across;
+        const rk = clamp(baseClumpR * (0.72 + 0.44 * tw.sky[k]) * clamp(tw.scale[k], 0.78, 1.24), 0.10, maxInitClumpR);
+        const a = rk * rk;
+        const prev = byNode.get(attach);
+        if (prev) {
+          prev.area += a;
+          prev.nx += tw.lobeNx[k] * a;
+          prev.ny += tw.lobeNy[k] * a;
+          prev.nz += tw.lobeNz[k] * a;
+          if (tw.sky[k] > prev.sky) prev.sky = tw.sky[k];
+        } else {
+          const twigDir = p >= 0 ? norm3(sk.x[attach] - sk.x[p], sk.y[attach] - sk.y[p], sk.z[attach] - sk.z[p]) : norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
+          byNode.set(attach, {
+            node: attach,
+            x: cx,
+            y: cy,
+            z: cz,
+            r: rk,
+            baseR: rk,
+            initArea: a,
+            tx: twigDir[0],
+            ty: twigDir[1],
+            tz: twigDir[2],
+            nx: tw.lobeNx[k] * a,
+            ny: tw.lobeNy[k] * a,
+            nz: tw.lobeNz[k] * a,
+            sky: tw.sky[k],
+            area: a,
+          });
+          coveredNodes.add(attach);
+        }
+      }
+      for (const agg of byNode.values()) {
+        const n = norm3(agg.nx, agg.ny, agg.nz);
+        pool.push({
+          node: agg.node,
+          x: agg.x,
+          y: agg.y,
+          z: agg.z,
+          r: agg.baseR,
+          baseR: agg.baseR,
+          initArea: agg.area,
+          tx: agg.tx,
+          ty: agg.ty,
+          tz: agg.tz,
+          nx: n[0],
+          ny: n[1],
+          nz: n[2],
+          sky: agg.sky,
+        });
+      }
     }
   }
 
-  pool.sort((a, b) => b.sky - a.sky);
-  const maxClumps = Math.round(240 * (1 + Math.max(0, weep)));
-  if (pool.length > maxClumps * 3) pool.length = maxClumps * 3;
-  let gapFactor = 0.55;
-  let kept: RawClump[] = [];
-  for (let tries = 0; tries < 5; tries++) {
-    kept = [];
-    for (let i = 0; i < pool.length; i++) {
-      const c = pool[i];
-      let ok = true;
-      for (let j = 0; j < kept.length; j++) {
-        const o = kept[j];
-        const minGap = gapFactor * (c.r + o.r);
-        if ((c.x - o.x) ** 2 + (c.y - o.y) ** 2 + (c.z - o.z) ** 2 < minGap * minGap) {
-          ok = false;
-          break;
+  // Guarantee zero naked terminal branches: every living terminal branch tip carries a clump
+  const midY = 0.5 * (size.crownBase + size.height);
+  for (let i = 1; i < skCount; i++) {
+    if (skKids[i] || sk.order[i] < 1) continue;
+    if (coveredNodes.has(i)) continue;
+    const p = sk.parent[i];
+    if (p >= 0 && coveredNodes.has(p)) {
+      const segLen2 = (sk.x[i] - sk.x[p]) ** 2 + (sk.y[i] - sk.y[p]) ** 2 + (sk.z[i] - sk.z[p]) ** 2;
+      if (segLen2 <= 0.35 * 0.35) continue;
+    }
+    const twigDir = p >= 0 ? norm3(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) : ([0, 1, 0] as [number, number, number]);
+    const out = norm3(sk.x[i], sk.y[i] - midY, sk.z[i]);
+    const rk = clamp(0.82 * baseClumpR, 0.10, maxInitClumpR);
+    pool.push({
+      node: i,
+      x: sk.x[i],
+      y: sk.y[i],
+      z: sk.z[i],
+      r: rk,
+      baseR: rk,
+      initArea: rk * rk,
+      tx: twigDir[0],
+      ty: twigDir[1],
+      tz: twigDir[2],
+      nx: out[0],
+      ny: out[1],
+      nz: out[2],
+      sky: 0.72,
+    });
+    coveredNodes.add(i);
+  }
+
+  if (pool.length === 0) {
+    return {
+      size,
+      skeleton: sk,
+      clumps: {
+        count: 0,
+        x: new Float32Array(0),
+        y: new Float32Array(0),
+        z: new Float32Array(0),
+        radius: new Float32Array(0),
+        nx: new Float32Array(0),
+        ny: new Float32Array(0),
+        nz: new Float32Array(0),
+        node: new Int32Array(0),
+        depth: new Float32Array(0),
+        tx: new Float32Array(0),
+        ty: new Float32Array(0),
+        tz: new Float32Array(0),
+      },
+      forkSections: "areaWeighted",
+      ...(sp.buttress ? { buttress: sp.buttress } : {}),
+      ...(options.singleStem ? { singleStem: true } : {}),
+    };
+  }
+
+  // Select crown-skyline extrema and uncovered scaffold terminals as `preferred`
+  const preferred = new Set<RawClump>();
+  let topSite = pool[0];
+  let botSite = pool[0];
+  let outSite = pool[0];
+  let topVal = -Infinity;
+  let botVal = -Infinity;
+  let outVal = -Infinity;
+  for (const c of pool) {
+    const tv = c.y + c.r;
+    const bv = c.r - c.y;
+    const ov = Math.hypot(c.x, c.z) + c.r;
+    if (tv > topVal) {
+      topVal = tv;
+      topSite = c;
+    }
+    if (bv > botVal) {
+      botVal = bv;
+      botSite = c;
+    }
+    if (ov > outVal) {
+      outVal = ov;
+      outSite = c;
+    }
+    if (isWhorledConifer && sk.order[c.node] <= 1 && c.y >= 0.78 * size.height) {
+      preferred.add(c);
+    }
+  }
+  preferred.add(topSite);
+  preferred.add(botSite);
+  preferred.add(outSite);
+
+  if (!isWeeping) {
+    const coveredPath = new Uint8Array(skCount);
+    const markPath = (node: number) => {
+      for (let i = node; i >= 0 && !coveredPath[i]; i = sk.parent[i]) coveredPath[i] = 1;
+    };
+    for (const c of preferred) markPath(c.node);
+    const lastCovered = new Float32Array(skCount);
+    const gapAlong = clamp(size.height * 0.065, 0.28, 1.10);
+    while (preferred.size < 180) {
+      for (let i = 0; i < skCount; i++) {
+        const p = sk.parent[i];
+        lastCovered[i] = coveredPath[i] || p < 0 ? sk.along[i] : lastCovered[p];
+      }
+      let best: RawClump | undefined;
+      let bestReach = gapAlong;
+      for (const c of pool) {
+        if (preferred.has(c)) continue;
+        const reach = sk.along[c.node] - lastCovered[c.node];
+        if (reach > bestReach) {
+          bestReach = reach;
+          best = c;
         }
       }
-      if (ok) kept.push(c);
+      if (!best) break;
+      preferred.add(best);
+      markPath(best.node);
     }
-    if (kept.length <= maxClumps) break;
-    gapFactor *= 1.22;
   }
-  if (kept.length > maxClumps) kept = kept.slice(0, maxClumps);
+
+  // 3D voxel-pocket stratification + shareArea thinning
+  const budget = isWeeping
+    ? Math.min(820, Math.max(360, pool.length))
+    : isShrub || size.height <= 7.5
+      ? Math.round(240 + 40 * (1 - sp.openness))
+      : isPine
+        ? sp.shootFlushes === "multiple"
+          ? 420
+          : 300
+        : isWhorledConifer
+          ? Math.round(235 + 50 * (1 - sp.openness))
+          : Math.round(220 + 65 * (1 - sp.openness));
+  const gap = isWeeping
+    ? 0.22
+    : isWhorledConifer
+      ? 0.16 + 0.10 * sp.openness
+      : isShrub || size.height <= 7.5
+        ? 0.12 + 0.06 * sp.openness
+        : isPine
+          ? 0.34 + 0.14 * sp.openness
+          : 0.36 + 0.16 * sp.openness;
+
+  const rest = pool.filter((c) => !preferred.has(c)).sort((a, b) => b.sky - a.sky);
+  const span = 1.28 * Math.cbrt(Math.max(0.2, size.crownRadius ** 2 * Math.max(0.5, depth)) / Math.max(1, budget));
+  const pockets = new Set<string>();
+  const pocketReps: RawClump[] = [];
+  const pocketRest: RawClump[] = [];
+  for (const c of rest) {
+    const key = `${Math.floor(c.x / span)},${Math.floor(c.y / span)},${Math.floor(c.z / span)}`;
+    if (!pockets.has(key)) {
+      pockets.add(key);
+      pocketReps.push(c);
+    } else {
+      pocketRest.push(c);
+    }
+  }
+  const ordered: RawClump[] = [...preferred, ...pocketReps, ...pocketRest];
+
+  const kept: RawClump[] = [];
+  const accumArea: number[] = [];
+  for (const c of ordered) {
+    const isPref = preferred.has(c);
+    let nearest = -1;
+    let bestRatio2 = !isPref && kept.length >= budget ? 9 : 1;
+    if (!isPref) {
+      for (let g = 0; g < kept.length; g++) {
+        const o = kept[g];
+        const d = gap * (c.r + o.r);
+        const dist2 = (c.x - o.x) ** 2 + (c.y - o.y) ** 2 + (c.z - o.z) ** 2;
+        if (dist2 >= bestRatio2 * d * d) continue;
+        nearest = g;
+        bestRatio2 = dist2 / (d * d);
+      }
+    }
+    if (nearest >= 0) {
+      accumArea[nearest] += c.initArea * (bestRatio2 < 1 ? 0.62 + 0.38 * bestRatio2 : 1 / Math.sqrt(bestRatio2));
+    } else if (kept.length < budget || isPref) {
+      kept.push({ ...c });
+      accumArea.push(c.initArea);
+    }
+  }
+
+  const maxExpand = isWeeping ? 1.35 : isWhorledConifer ? 1.85 : isPine ? 1.55 : isShrub || size.height <= 7.5 ? 2.2 : 1.75;
+  for (let g = 0; g < kept.length; g++) {
+    const c = kept[g];
+    const room = Math.max(
+      c.baseR,
+      Math.min(
+        size.height * 1.03 - c.y + 0.25 * baseClumpR,
+        size.crownRadius * 1.05 - Math.hypot(c.x, c.z) + 0.25 * baseClumpR,
+      ),
+    );
+    c.r = clamp(Math.max(c.baseR, Math.min(maxExpand * c.baseR, maxClumpR, room, Math.sqrt(accumArea[g]))), 0.10, maxClumpR);
+  }
 
   const m = kept.length;
   const clumps: Clumps = {
@@ -545,7 +791,6 @@ function fitCambiumToGrownTree(
     tz: new Float32Array(m),
   };
 
-  const midY = 0.5 * (size.crownBase + size.height);
   for (let k = 0; k < m; k++) {
     const c = kept[k];
     clumps.x[k] = c.x;
@@ -553,12 +798,33 @@ function fitCambiumToGrownTree(
     clumps.z[k] = c.z;
     clumps.radius[k] = c.r;
     clumps.node[k] = c.node;
-    const out = norm3(c.x, (c.y - midY) * 1.1, c.z);
-    const nVec = norm3(0.62 * c.nx + 0.38 * out[0], 0.62 * c.ny + 0.38 * out[1], 0.62 * c.nz + 0.38 * out[2]);
+    let gx = c.x / Math.max(0.2, size.crownRadius) + 0.30 * c.tx;
+    let gy = 0.48 + clamp((c.y - size.crownBase) / Math.max(0.2, depth), 0, 1) * 0.42;
+    let gz = c.z / Math.max(0.2, size.crownRadius) + 0.30 * c.tz;
+    let cover = 0;
+    for (let j = 0; j < m; j++) {
+      if (j === k) continue;
+      const o = kept[j];
+      const dx = c.x - o.x;
+      const dy = c.y - o.y;
+      const dz = c.z - o.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      const spanN = 1.65 * (c.r + o.r);
+      if (d2 >= spanN * spanN || d2 < 1e-10) continue;
+      const d = Math.sqrt(d2);
+      const w = (1 - d / spanN) ** 2;
+      gx += (dx / d) * w;
+      gy += (dy / d) * w;
+      gz += (dz / d) * w;
+      cover += w * (dy <= 0 ? 1 : 0.35);
+    }
+    const gNorm = norm3(gx, gy, gz);
+    const cNorm = norm3(c.nx, c.ny, c.nz);
+    const nVec = norm3(0.45 * cNorm[0] + 0.55 * gNorm[0], 0.45 * cNorm[1] + 0.55 * gNorm[1], 0.45 * cNorm[2] + 0.55 * gNorm[2]);
     clumps.nx[k] = nVec[0];
     clumps.ny[k] = nVec[1];
     clumps.nz[k] = nVec[2];
-    clumps.depth[k] = clamp(1 - c.sky, 0, 1);
+    clumps.depth[k] = clamp(0.55 * (1 - Math.exp(-cover)) + 0.45 * (1 - c.sky), 0, 1);
     clumps.tx[k] = c.tx;
     clumps.ty[k] = c.ty;
     clumps.tz[k] = c.tz;

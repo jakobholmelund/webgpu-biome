@@ -804,7 +804,7 @@ export function createTrees(options: TreesOptions): Trees {
     let sl = scanLookOf(sp, scanOpts?.looks);
     // Mature Scots pine keeps greyer plates up its main limbs. The copper flakes are most
     // apparent toward the upper branches; don't wash an entire fork in the same orange.
-    if (seasonal && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
+    if ((seasonal || cambium) && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
       sl = { ...sl, upper: { ...sl.upper, from: 0.27, to: 0.74, color: "#b48265" } };
     }
     if (sl.branchSpray) return { ...sl, cushion: undefined, cushionFar: undefined };
