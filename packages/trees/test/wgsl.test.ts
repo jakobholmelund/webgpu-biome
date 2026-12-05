@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { float } from "three/tsl";
-import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees } from "../src/index.ts";
+import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees, createTreesStandIn } from "../src/index.ts";
 import { makeHillTerrainTexture } from "../lab/world.ts";
 
 function makeMockRenderer() {
@@ -259,6 +259,54 @@ test("host-driven roots, Raile stump, and setRoots shaders obey 8-storage-buffer
     }
 
     t.dispose();
+    atm.dispose();
+  }
+});
+
+test("a stand-in (createTreesStandIn) draws with its set's own render shaders, whatever the set's size", async () => {
+  const renderer = makeMockRenderer();
+  const shaders = (trees: { object: THREE.Group }) => {
+    const scene = new THREE.Scene();
+    scene.add(trees.object);
+    const camera = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+    const out = new Map<string, string>();
+    for (const child of trees.object.children) {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) continue;
+      const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        scene: THREE.Scene;
+        camera: THREE.Camera;
+        material: THREE.Material;
+        context: Record<string, unknown>;
+        vertexShader: string;
+        fragmentShader: string;
+        build(): void;
+      };
+      b.scene = scene;
+      b.camera = camera;
+      b.material = mesh.material as THREE.Material;
+      b.context.material = mesh.material;
+      b.build();
+      out.set(mesh.name, `${b.vertexShader}\n----\n${b.fragmentShader}\n----\n${(mesh.material as THREE.Material).side}`);
+    }
+    return out;
+  };
+  // More than 64 variants (the impostors' cells halve past it) and trees of every species, some of them palms.
+  // (Broadleaves, conifers, shrubs and palms, each in four sizes.)
+  const species = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 22, 23, 29, 30].map((i) => ALL_SPECIES[i]);
+  const trees = species.flatMap((s, i) => Array.from({ length: 8 }, (_, k) => ({ x: i * 40 + (k % 4) * 9, y: 0, z: Math.floor(k / 4) * 9, species: i, height: s.height * (0.45 + 0.2 * (k % 4)) })));
+  for (const look of ["stylized", "real"] as const) {
+    const atm = createAtmosphere();
+    const options = { trees, species, look, scans: false as const, world: { air: atm.air, sun: () => float(0.85) }, variants: { mostShapes: 4 } };
+    const set = createTrees(options);
+    assert.ok(set.plan.variants.length > 64, `${look}: more than 64 variants (${set.plan.variants.length})`);
+    const stand = await createTreesStandIn(options, { workers: false });
+    const want = shaders(set);
+    const got = shaders(stand);
+    assert.deepEqual([...got.keys()].sort(), [...want.keys()].sort(), `${look}: the stand-in has the set's meshes`);
+    for (const [name, code] of got) assert.ok(code === want.get(name), `${look}: the stand-in's ${name} is drawn with the set's shaders`);
+    set.dispose();
+    stand.dispose();
     atm.dispose();
   }
 });

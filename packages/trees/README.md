@@ -175,6 +175,46 @@ trees.update(renderer, camera, timeSeconds);
   5 MB after `clearTreeCaches`), where 0.5.0 still held 813 MB. Drawn,
   every way of making them is 0.5.0's to the pixel (six holes, two looks,
   every view, and the course's set).
+- **Fewer, smaller shaders**: a set's render pipelines take their strides,
+  depths and lists from uniforms, so the near wood's three depths share one
+  pipeline, the foot's close and far trees one, and the middle and far
+  tiers' dabs (the painted looks) and fronds one each; and a tree's rows,
+  its variant's and its species' are read once in a shader, not wherever
+  they are used. On Riviera's course set (c01, `mostShapes: 4`, the
+  painted look, as the game draws it) 16 pipelines of 1,330 KB of WGSL
+  became 11 of 503 KB (the foot's vertex shader 178 to 73 KB); the
+  realistic look's 16 of 1,862 KB, 12 of 674 KB. Made one at a time
+  (`lab/compile.html`, headless on this Mac), the 14 pipelines the
+  painted set draws from over the first hole took 6.0 to 9.0 s, its 9 now
+  3.2 to 3.7 s. Drawn, the trees are 0.5.1's but for single pixels at the
+  edges of near trunks, where Metal rounds a place a little otherwise now
+  that a row is read once: at most 84 pixels of a view's 518,400 in the
+  painted look and 142 in the realistic one (six holes, four views, every
+  way of making them; one tree turned changes up to 174,000 and 203,000).
+- **Pipelines before the trees** (`createTreesStandIn`): a set's render
+  shaders are the same whatever its number of trees and variants, so a
+  few trees made first, the first of each species the set has, make the
+  pipelines the whole set draws with, while the set grows:
+
+  ```ts
+  const growing = createTreesAsync(options);
+  const standIn = await createTreesStandIn(options); // the same options
+  scene.add(standIn.object);
+  await renderer.compileAsync(scene, camera); // with the render target the trees are drawn into
+  const trees = await growing;
+  scene.remove(standIn.object);
+  scene.add(trees.object);
+  // once the set has drawn a frame:
+  standIn.dispose();
+  ```
+
+  Three lets go of a pipeline nothing draws with, so the stand-in is kept
+  until the set has drawn. Its pipelines are the set's render pipelines
+  only; the trees' compute passes are made when the set is first updated,
+  as before. On c01 the stand-in grows in 1.4 to 1.6 s and its pipelines
+  take 3.0 to 3.5 s; the set then makes none (0.12 to 0.14 s). Its meshes'
+  shaders are the set's letter for letter (test/wgsl.test.ts, and
+  `tools/shader-sizes.ts --stand-in` for the hole bench's course).
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a
@@ -1861,7 +1901,8 @@ pub fn foot_signed_distance(stems: &[TreeStemFoot], tree_pos: [f32; 3], p_world:
 - Phones: WebGPU only.
 - A course's set of trees (`courseTrees`, `showTrees`) grows all its variants at once, not as a hole first
   needs them (`createTreesAsync` grows them in workers). A set made for one hole still builds its own shaders,
-  as before; only a set kept across holes builds none. Its first frame builds every shader, on the page.
+  as before; only a set kept across holes builds none. Its first frame builds every shader, on the page, unless
+  a stand-in made them first (`createTreesStandIn`, render pipelines only).
 - Procedural surface roots (`ownRoots: true`, the default) take no account of the host: a mature near stem
   with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
   lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn

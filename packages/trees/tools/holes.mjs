@@ -5,6 +5,7 @@
 //   node tools/holes.mjs <dev server url> [query]
 //   node tools/holes.mjs http://127.0.0.1:5711 "course=c01&holes=1-6&lib=base"
 //   node tools/holes.mjs http://127.0.0.1:5711 "course=c01&holes=1&mode=load" --throttle=4
+//   node tools/holes.mjs http://127.0.0.1:5711 "lib=base" --page=compile   (lab/compile.html: the pipelines timed)
 //
 // The dev server is the package's own (`pnpm dev`), started with GALLERY_OUT if the bench should keep its
 // results and pictures. `--headed` opens a window instead (only when asked: never steal focus otherwise).
@@ -140,7 +141,9 @@ if (cpuprofile) {
   await send("Profiler.setSamplingInterval", { interval: 500 }, sessionId);
   await send("Profiler.start", {}, sessionId);
 }
-await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/holes.html?${query}` }, sessionId);
+/** `--page=compile`: another of the lab's pages (lab/compile.html), run the same way. */
+const page = args.find((a) => a.startsWith("--page="))?.slice("--page=".length) ?? "holes";
+await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${page}.html?${query}` }, sessionId);
 const started = Date.now();
 while (!finished && Date.now() - started < 30 * 60 * 1000) await new Promise((r) => setTimeout(r, 250));
 if (cpuprofile) {
