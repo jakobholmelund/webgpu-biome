@@ -12,6 +12,8 @@
 // ArrayBuffers' memory apart (`--snap <dir>`: and a heap snapshot, <label>.heapsnapshot); then `__measured()` lets it go on.
 //
 // `--cpu 4` slows the page's processor four times (DevTools' CPU throttling), as a stand-in for a phone.
+// `--browser brave` runs Brave instead of Chrome; `--plain` leaves out `--enable-unsafe-webgpu`, so the browser's
+// WebGPU is what anyone's is, with its default settings.
 // The dev server is the package's own (`pnpm dev`). `--headed` opens a window instead (only when asked).
 
 import { spawn } from "node:child_process";
@@ -34,12 +36,14 @@ const shotsDir = flag("--shots");
 const cpuRate = Number(flag("--cpu") ?? 1);
 const headed = args.includes("--headed");
 const snapDir = flag("--snap");
+const browserName = flag("--browser") ?? "chrome";
+const plain = args.includes("--plain");
 const [base, query = ""] = args.filter((a) => !a.startsWith("--"));
 if (!base) {
   console.error("usage: node tools/grounds.mjs <dev server url> [query] [--save dir] [--compare dir] [--headed]");
   process.exit(2);
 }
-const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = browserName === "brave" ? "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const profile = mkdtempSync(join(tmpdir(), "grass-grounds-"));
 const proc = spawn(
   chrome,
@@ -50,7 +54,7 @@ const proc = spawn(
     "--no-first-run",
     "--no-default-browser-check",
     "--window-size=1100,900",
-    "--enable-unsafe-webgpu",
+    ...(plain ? [] : ["--enable-unsafe-webgpu"]),
     "--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",

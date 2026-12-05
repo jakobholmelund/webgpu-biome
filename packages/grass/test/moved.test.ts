@@ -43,13 +43,25 @@ const fields = (seed: number): FieldMap => {
 };
 
 /**
- * A shader with three's one-line helper functions (`fn tsl_...`) sorted: three may put the same helpers in
- * another order from one build to the next, for reasons of its own that have nothing to do with the hole.
+ * A shader with three's helper functions (`fn tsl_...`, of one line or several) sorted: three may put the same
+ * helpers in another order from one build to the next, for reasons of its own that have nothing to do with the hole.
  */
 const helpersSorted = (code: string) => {
   const lines = code.split("\n");
-  const helpers = lines.filter((l) => /^fn tsl_.*\}\s*$/.test(l)).sort();
-  return [...lines.filter((l) => !/^fn tsl_.*\}\s*$/.test(l)), ...helpers].join("\n");
+  const rest: string[] = [];
+  const helpers: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("fn tsl_")) {
+      rest.push(lines[i]);
+      continue;
+    }
+    // (To the line that closes it: its own, for a helper of one line.)
+    let j = i;
+    while (!/^\}\s*$/.test(lines[j]) && !/\}\s*$/.test(lines[i])) j++;
+    helpers.push(lines.slice(i, j + 1).join("\n"));
+    i = j;
+  }
+  return [...rest.filter((l) => l.trim() !== ""), ...helpers.sort()].join("\n");
 };
 
 /** Every shader of a grass, as WGSL: each layer's leaves (vertex and fragment), and a host's ground that asks `groundShade`. */

@@ -599,6 +599,25 @@ new grass's but for a few dozen pixels in 518,400 (the order leaves are
 drawn in, which two runs of either mode differ by as much); `&tweak=1`, one
 species a shade lighter, changes 2% to 80% of them.
 
+### What the graphics card compiles
+
+A grass asks for eleven pipelines: five compute passes (the track, the
+draws' emptying, the flowers' places, the fine squares' leaves and the far
+squares' tufts) and six render pipelines (the folded leaves of the nearest
+squares, the flat leaves of the others, the tufts, the near flowers, the far
+flowers, and the leaves' shadow), some 620 KB of WGSL. The squares of a form
+share one compute pass, dispatched over the squares drawn that frame, and
+the squares drawn alike share one shader: a square's own numbers (its cells,
+spacing, range, where its stretch of the buffers starts) are rows of a
+uniform table, and the leaves come from storage buffers, not numbers written
+into each square's copy of the code. Before 0.2.5 a grass asked for 33, some
+2.7 MB (36, 3.4 MB, on a phone), most of them the same code with another
+number in it. `test/pipelines.test.ts` pins this; `lab/compile.html`
+(`node tools/grounds.mjs <dev server> "shadows=1" --page compile`) counts the
+pipelines with their sizes and times their compiling one at a time, and
+`node --experimental-strip-types tools/compute-sizes.ts` gives the compute
+passes' WGSL without a GPU.
+
 ### Carrying the ground over
 
 A host that makes a new grass for each scene (a game's next hole, say,
@@ -616,7 +635,11 @@ back from the graphics card, which has it, for the host to keep. (Since
 0.2.4 the grass keeps no copy of its own once the card has a layer, 4 MB a
 species. `grass.groundLayer(row)` gives one at once only while it has it,
 which is with `createGrass({ keepGroundLayers: true })`: then `bakeGround`
-reads its layer back in the background, as every grass did before.)
+reads its layer back in the background, as every grass did before. Since
+0.2.5 the texture starts empty on the graphics card, nothing sent to it:
+before, every layer was sent grey first, and three sends a layered texture
+a layer at a time, handing each the whole array, so eight species' 32 MB
+went as 256.)
 `grass.setGroundLayer(row, pixels)` puts one in, at once: it is drawn from
 the next frame on, with nothing read back from the graphics card in
 between. So a host reads the layers it baked and hands them to the next
