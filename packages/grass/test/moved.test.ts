@@ -141,3 +141,35 @@ test("moved refuses a map that has bounds now and had none when the grass was ma
   grass.moved();
   grass.dispose();
 });
+
+/** The texture nodes a graph reads, found by walking its children. */
+function textureNodesOf(root: THREE.Node): THREE.TextureNode[] {
+  const seen = new Set<THREE.Node>();
+  const found: THREE.TextureNode[] = [];
+  const walk = (n: THREE.Node) => {
+    if (seen.has(n)) return;
+    seen.add(n);
+    if ((n as THREE.TextureNode).isTextureNode) found.push(n as THREE.TextureNode);
+    for (const c of (n as unknown as { getChildren(): Iterable<THREE.Node> }).getChildren()) walk(c);
+  };
+  walk(root);
+  return found;
+}
+
+test("every lookup a source made, for any material, reads the hole the source was last put on, and none is kept by the source", () => {
+  const xz = vec2(positionWorld.x, positionWorld.z);
+  const fm = fieldMap(fields(1));
+  const looks = [fm.sample(xz).species, fm.sample(xz).species].flatMap((n) => textureNodesOf(n as unknown as THREE.Node));
+  assert.ok(looks.length >= 4);
+  const next = fields(2);
+  fm.set(next);
+  for (const t of looks) assert.ok(next.fields.includes(t.value as THREE.DataTexture), "a lookup made before set reads the new hole's textures");
+  // (Each lookup refers to one node per texture, which holds the texture: the source keeps no list of lookups.)
+  assert.equal(new Set(looks.map((t) => t.getBase())).size, next.fields.length);
+  const sm = speciesMap(HOLE_A.map, rows);
+  const smLooks = textureNodesOf(sm.sample(xz).species as unknown as THREE.Node);
+  sm.moveTo(plot(31, 4, -11, 3));
+  const moved = new Set(smLooks.map((t) => t.value));
+  assert.equal(moved.size, 1);
+  assert.equal((smLooks[0].value as THREE.DataArrayTexture).image.width, 31);
+});

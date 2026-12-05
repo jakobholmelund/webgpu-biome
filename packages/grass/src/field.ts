@@ -206,8 +206,11 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
   let n = 0;
   let data: Uint8Array[] = [];
   let fields: THREE.DataArrayTexture | null = null;
-  /** Every lookup of the fields, so another map's texture can be put in their place (`moveTo`). */
-  const nodes: THREE.TextureNode[] = [];
+  /**
+   * The one node of the fields that every lookup samples (three's `referenceNode`), so another map's texture is put
+   * in all their places at once (`moveTo`), and lookups made by materials since disposed are not kept.
+   */
+  let base: THREE.TextureNode | null = null;
   /** The map's first corner (x0, z0) and its size in cells (nx, nz). */
   const uAt = uniform(new THREE.Vector4());
   const bounds = { x0: 0, z0: 0, x1: 0, z1: 0 };
@@ -225,7 +228,8 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
     tex.generateMipmaps = false;
     fields?.dispose();
     fields = tex;
-    for (const node of nodes) node.value = tex;
+    if (base) base.value = tex;
+    else base = texture(tex);
   };
   /** Three passes of a box three cells wide: near enough a bell 1.4 cells to either side. */
   const smooth = (field: Float32Array) => {
@@ -289,11 +293,7 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
       const t = xz.sub(vec2(uAt.x, uAt.y)).div(cell);
       // (Across a border the lead grows about as the distance over the blur's width does.)
       const uv = t.div(vec2(uAt.z, uAt.w));
-      const taken = data.map((_, l) => {
-        const node = texture(fields!, uv);
-        nodes.push(node);
-        return node.depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">;
-      });
+      const taken = data.map((_, l) => texture(base!, uv).depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">);
       return leaderOf(taken, uv, Array.from({ length: CHANNELS }, (_, k) => (k < CHANNELS - 1 ? k : NO_GRASS)), 1.25 * SMOOTH_CELLS * cell);
     },
     dispose() {
@@ -366,8 +366,8 @@ export function fieldMap(m: FieldMap): FieldMapSource {
   if (m.species.length === 0 || m.species.length > m.fields.length * 4) throw new Error(`${m.species.length} species for ${m.fields.length} textures of four channels`);
   const species = [...m.species];
   let fields = [...m.fields];
-  /** Every lookup of each texture, so another hole's can be put in their place. */
-  const nodes: THREE.TextureNode[][] = fields.map(() => []);
+  /** One node to each texture, that every lookup samples: another hole's texture is put in all their places at once. */
+  const bases = fields.map((tex) => texture(tex));
   /** x0, z0, width, depth; and the metres to the border for a lead of 1. */
   const uAt = uniform(new THREE.Vector4());
   const uPerLead = uniform(0);
@@ -377,7 +377,7 @@ export function fieldMap(m: FieldMap): FieldMapSource {
     if (next.species.length !== species.length || next.species.some((s, k) => s !== species[k])) throw new Error(`fieldMap.set: species ${next.species.join(",")}, and the map has ${species.join(",")}`);
     fields = [...next.fields];
     fields.forEach((tex, i) => {
-      for (const node of nodes[i]) node.value = tex;
+      bases[i].value = tex;
     });
     uAt.value.set(next.x0, next.z0, next.width, next.depth);
     uPerLead.value = next.edgePerLead;
@@ -390,11 +390,7 @@ export function fieldMap(m: FieldMap): FieldMapSource {
     },
     sample(xz) {
       const uv = xz.sub(vec2(uAt.x, uAt.y)).div(vec2(uAt.z, uAt.w));
-      const taken = fields.map((tex, i) => {
-        const node = texture(tex, uv);
-        nodes[i].push(node);
-        return node.level(float(0)) as unknown as THREE.Node<"vec4">;
-      });
+      const taken = bases.map((b) => texture(b, uv).level(float(0)) as unknown as THREE.Node<"vec4">);
       return leaderOf(taken, uv, species, uPerLead);
     },
     set,
