@@ -1165,8 +1165,12 @@ export function createGrass(options: GrassOptions): Grass {
   // The ground's pictures: a layer to a species (its row), each with smaller copies of itself for distance.
   // (As many layers as there are species, not as many as there could be: a layer is 4 MB here and a
   // third more on the card for its smaller copies. A longer list given later grows it.)
-  const makeGroundTex = (px: Uint8Array, layers: number) => {
+  // (Without pixels, the texture is made on the card and nothing is sent: no picture is put in it yet, and a
+  // row without one is never shown, its `groundDetail` held at 0. Before 0.2.5 every layer was sent grey, and
+  // three sends a layered texture a layer at a time, handing each the whole array: 8 species' 32 MB went as 256.)
+  const makeGroundTex = (px: Uint8Array | null, layers: number) => {
     const tex = new THREE.DataArrayTexture(px, GROUND_SIZE, GROUND_SIZE, layers);
+    tex.source.dataReady = px !== null;
     tex.format = THREE.RGBAFormat;
     tex.type = THREE.UnsignedByteType;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -1191,14 +1195,13 @@ export function createGrass(options: GrassOptions): Grass {
   let groundLayers = Math.max(1, Math.min(MAX_SPECIES, options.species.length));
   /**
    * The ground's pictures on the processor, as the texture's own array, or null. With `keepGroundLayers`,
-   * always: every row but those only on the card (`onCard`). Without it, only until the card has them: a
-   * texture's first pixels, and then the layers put in since (`groundSparse`), each let go of once it is put
-   * on the card (4 MB a species).
+   * always: every row but those only on the card (`onCard`). Without it, only the layers put in and not yet
+   * on the card (`groundSparse`), each let go of once it is (4 MB a species): the texture starts with none.
    */
-  let groundPixels: Uint8Array | null = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers).fill(128);
+  let groundPixels: Uint8Array | null = keepGround ? new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers).fill(128) : null;
   /**
-   * Whether `groundPixels` was made after the card had the texture, to put single layers in: then only the
-   * layers waiting to go (the texture's `layerUpdates`) are the ground's, and the rest of it is zeros.
+   * Whether `groundPixels` holds single layers to put in: then only the layers waiting to go (the texture's
+   * `layerUpdates`) are the ground's, and the rest of it is zeros. (Never with `keepGroundLayers`.)
    */
   let groundSparse = false;
   let groundTex = makeGroundTex(groundPixels, groundLayers);
@@ -1209,6 +1212,7 @@ export function createGrass(options: GrassOptions): Grass {
     groundPixels = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers);
     groundSparse = true;
     (groundTex.image as { data: Uint8Array }).data = groundPixels;
+    groundTex.source.dataReady = true;
     return groundPixels;
   };
   /**
@@ -1240,21 +1244,28 @@ export function createGrass(options: GrassOptions): Grass {
   const growGround = (rows: number) => {
     if (rows <= groundLayers) return;
     const layers = Math.min(MAX_SPECIES, rows);
-    const px = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * layers).fill(128);
-    // (The processor has every layer but those only on the card, unless its pixels were let go of: then the
-    // card has every layer, and those waiting to go there are put there first, by the copy.)
-    const whole = groundPixels !== null && !groundSparse;
-    if (whole) px.set(groundPixels!);
     const oldLayers = groundLayers;
     const old = groundTex;
+    const renderer = cardRenderer ?? drawnWith;
+    // (With `keepGroundLayers` the processor has every layer but those only on the card. Without it, the card
+    // has every layer but those waiting to go there: with a renderer, the copy puts them there first; with none
+    // yet, they wait to go to the new texture instead, and the card has nothing.)
+    const whole = groundPixels !== null && !groundSparse;
+    const carried = !whole && groundPixels !== null && !renderer ? [...old.layerUpdates] : [];
+    let px: Uint8Array | null = null;
+    if (whole || carried.length > 0) {
+      px = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * layers);
+      if (whole) px.fill(128);
+      px.set(groundPixels!);
+    }
     groundPixels = px;
-    groundSparse = false;
+    groundSparse = carried.length > 0;
     groundLayers = layers;
     groundTex = makeGroundTex(px, layers);
+    for (const r of carried) groundTex.addLayerUpdate(r);
     groundBase.value = groundTex;
-    // (The pictures only on the card are copied across on it: the new texture is put in whole from
-    // `groundPixels` first, and theirs over it. Its smaller copies are made again after the last.)
-    const renderer = cardRenderer ?? drawnWith;
+    // (The pictures on the card are copied across on it, and the new texture's smaller copies made again after
+    // the last. Without `keepGroundLayers` the new texture is sent nothing first: the copy makes it on the card.)
     const rowsOnCard = whole ? [...onCard] : Array.from({ length: oldLayers }, (_, r) => r).filter((r) => groundOf[r] || onCard.has(r));
     if (rowsOnCard.length > 0 && renderer) {
       rowsOnCard.forEach((r, i) => {

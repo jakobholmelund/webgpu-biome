@@ -15,6 +15,11 @@
 //   &gpu=1          (frame time: after hole B's pictures, each view drawn 60 frames more: the compute passes as the
 //                    graphics card times them, the whole frame from update to the card's having done it, and the
 //                    processor's time in update and render)
+//   &unbaked=4      (that species' row has no ground picture: neither baked nor carried to hole B)
+//   &grow=1         (the grass made with the first three species and then given them all, so its ground's texture
+//                    grows: in moved mode while three rows are on the card, in fresh mode while three wait to go)
+//   &uploads=1      (what is sent to textures, by writeTexture: the calls, the bytes they are handed and the bytes of
+//                    the texels they write, from the renderer's start to hole A drawn, and to hole B drawn)
 //   &holes=17       (memory: after hole A, the grass moved that many times between B and A, each hole with a new
 //                    ground material of the host's that reads the grass's ground, as a game makes one; the page asks
 //                    tools/grounds.mjs to measure the heap after the first load, after the changes and after dispose)
@@ -118,6 +123,24 @@ async function start() {
   if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) throw new Error("no WebGPU here");
   renderer.setSize(960, 540, false);
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
+  const uploads = { calls: 0, handed: 0, written: 0 };
+  if (query.get("uploads") === "1") {
+    const queue = device.queue;
+    const own = queue.writeTexture.bind(queue);
+    (queue as unknown as { writeTexture: unknown }).writeTexture = (dest: GPUTexelCopyTextureInfo, data: AllowSharedBufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D) => {
+      const s = size as GPUExtent3DDict;
+      uploads.calls++;
+      uploads.handed += ArrayBuffer.isView(data) ? data.byteLength : (data as ArrayBuffer).byteLength;
+      // (Four bytes a texel: the grass's textures are rgba8 or r32float.)
+      uploads.written += s.width * (s.height ?? 1) * (s.depthOrArrayLayers ?? 1) * 4;
+      return own(dest, data, layout, size);
+    };
+  }
+  const uploadsSoFar = (label: string) => {
+    if (query.get("uploads") !== "1") return;
+    const mb = (b: number) => (b / 1048576).toFixed(1);
+    log(`uploads to ${label}: ${uploads.calls} writeTexture calls, handed ${mb(uploads.handed)} MB for ${mb(uploads.written)} MB of texels`);
+  };
 
   // What the renderer builds: node graphs (one to a material and object, or a compute pass), shader modules, pipelines.
   const states = new Set<object>();
@@ -189,6 +212,8 @@ async function start() {
 
   const species = cloneSpecies(TURF_SPECIES);
   const rows = species.length;
+  const grow = query.get("grow") === "1";
+  const unbaked = query.has("unbaked") ? Number(query.get("unbaked")) : -1;
   log(`lib ${libName}, mode ${mode}: ${rows} species`);
 
   // The ground under the grass, as a host has it: a mesh of the hole's heights, its colour the grass's (`groundColor`)
@@ -220,7 +245,8 @@ async function start() {
     const height = heightGrid(grid);
     const map = speciesMap(mapOf(h, rows, NO_GRASS), rows);
     const mow = mowStripes({ width: 2.5, heading: h.mowHeading });
-    const grass = createGrass({ height, map, mow, species });
+    const grass = createGrass({ height, map, mow, species: grow ? species.slice(0, 3) : species });
+    if (grow) grass.setSpecies(species);
     putGround(h, grid);
     const ground = new THREE.Mesh(groundGeo, groundMatOf(grass));
     ground.name = "ground";
@@ -302,8 +328,11 @@ async function start() {
     return firsts;
   };
   const bakeAll = async (g: Lib.Grass) => {
-    await Promise.all(species.map((_, row) => g.bakeGround(renderer, row)));
-    await Promise.all(species.map((_, row) => g.readGroundLayer(row)));
+    const baked = species.map((_, row) => row).filter((row) => row !== unbaked);
+    // (`grow`: the first three, on the card before the texture grows for the rest.)
+    if (grow) await Promise.all(baked.filter((row) => row < 3).map((row) => g.bakeGround(renderer, row)));
+    await Promise.all(baked.filter((row) => !grow || row >= 3).map((row) => g.bakeGround(renderer, row)));
+    await Promise.all(baked.map((row) => g.readGroundLayer(row)));
   };
 
   // Hole A: made, its ground layers baked, drawn from every view, a ball's track through the standing view.
@@ -316,6 +345,7 @@ async function start() {
     { x: 3, z: 6, radius: 0.04, at: 1000.2 },
   ]);
   const firstA = await play(a, HOLES[0], false);
+  uploadsSoFar("hole A");
   log(`hole A: ${(performance.now() - tA).toFixed(0)} ms, first frames ${firstA.map((ms) => ms.toFixed(0)).join(" ")} ms; built ${JSON.stringify(since({ nodes: 0, programs: 0, renderPipelines: 0, computePipelines: 0, nodeMs: 0, what: [] }))}`);
   // (The track again, just before the change, so a grass that kept it would show it on B.)
   a.grass.setTrail([
@@ -420,6 +450,7 @@ async function start() {
   const tPlay = performance.now();
   // (Its pictures are of these very frames: the moved grass's and the new one's clocks both start here.)
   const firstB = await play(b, hole, true);
+  uploadsSoFar("hole B");
   await device.queue.onSubmittedWorkDone();
   const tDrawn = performance.now();
   const builtB = since(before);

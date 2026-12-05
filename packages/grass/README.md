@@ -635,7 +635,11 @@ back from the graphics card, which has it, for the host to keep. (Since
 0.2.4 the grass keeps no copy of its own once the card has a layer, 4 MB a
 species. `grass.groundLayer(row)` gives one at once only while it has it,
 which is with `createGrass({ keepGroundLayers: true })`: then `bakeGround`
-reads its layer back in the background, as every grass did before.)
+reads its layer back in the background, as every grass did before. Since
+0.2.5 the texture starts empty on the graphics card, nothing sent to it:
+before, every layer was sent grey first, and three sends a layered texture
+a layer at a time, handing each the whole array, so eight species' 32 MB
+went as 256.)
 `grass.setGroundLayer(row, pixels)` puts one in, at once: it is drawn from
 the next frame on, with nothing read back from the graphics card in
 between. So a host reads the layers it baked and hands them to the next
