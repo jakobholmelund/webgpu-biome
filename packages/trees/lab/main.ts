@@ -3,7 +3,7 @@
 //
 // URL query flags remain supported for deep-linking & automation (?scene=, ?species=, ?fill=,
 // ?hour=, ?wind=, ?day=, ?eye=, ?at=, ?look=, ?prune=, ?stand=, ?far=, ?occlusion=, ?barkTile=,
-// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?growth=seasonal, ?seed=, ?fresh).
+// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?growth=seasonal|cambium, ?seed=, ?fresh).
 
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -245,12 +245,14 @@ async function start() {
   const standAsked = query.get("stand");
   const bakedPineAsked = query.get("bakedPine");
   const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
-  const initialGrowthModel = (query.get("growth") === "seasonal" ? "seasonal" : "classic") as TreeGrowthModel;
+  const growthAsked = query.get("growth");
+  const initialGrowthModel: TreeGrowthModel =
+    growthAsked === "seasonal" || growthAsked === "cambium" ? growthAsked : "classic";
 
   const state = {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
     growthModel: initialGrowthModel,
-    bakedPine: bakedPineOverride ?? (initialGrowthModel === "seasonal"),
+    bakedPine: bakedPineOverride ?? (initialGrowthModel === "seasonal" || initialGrowthModel === "cambium"),
     fill: query.get("fill") === "1",
     envelope: false,
     bones: query.get("bones") === "1",
@@ -869,24 +871,24 @@ async function start() {
 
   const galleryLink = el<HTMLAnchorElement>("open-gallery");
   const syncGalleryLink = () => {
-    galleryLink.href = state.growthModel === "seasonal" ? "./gallery.html?growth=seasonal" : "./gallery.html";
+    galleryLink.href = state.growthModel !== "classic" ? `./gallery.html?growth=${state.growthModel}` : "./gallery.html";
   };
   syncGalleryLink();
   const setGrowthModel = async (model: TreeGrowthModel) => {
     if (state.growthModel === model) return true;
     state.growthModel = model;
-    state.bakedPine = bakedPineOverride ?? (model === "seasonal");
+    state.bakedPine = bakedPineOverride ?? (model === "seasonal" || model === "cambium");
     refreshGrowthModel();
     syncGalleryLink();
     const url = new URL(location.href);
-    if (model === "seasonal") url.searchParams.set("growth", model);
+    if (model !== "classic") url.searchParams.set("growth", model);
     else url.searchParams.delete("growth");
     history.replaceState(null, "", url);
     return regrow();
   };
   const refreshGrowthModel = segment<TreeGrowthModel>(
     el("growth-model"),
-    [["Classic", "classic"], ["Seasonal", "seasonal"]],
+    [["Classic", "classic"], ["Seasonal", "seasonal"], ["Cambium", "cambium"]],
     () => state.growthModel,
     (model) => void setGrowthModel(model),
   );
@@ -2607,7 +2609,7 @@ async function start() {
   el("copy-view").addEventListener("click", () => {
     const q = new URLSearchParams();
     q.set("scene", state.scene);
-    if (state.growthModel === "seasonal") q.set("growth", "seasonal");
+    if (state.growthModel !== "classic") q.set("growth", state.growthModel);
     if (variants.seed || query.has("seed")) q.set("seed", String(variants.seed ?? 0));
     if (query.has("fresh")) q.set("fresh", "1");
     if (state.look !== "stylized") q.set("look", state.look);
@@ -2989,13 +2991,13 @@ async function start() {
       Object.assign(style, LOOK_STYLES[payload.look]);
       if (payload.look === "real") scansCfg.enabled = true;
     }
-    if (payload.growthModel === "classic" || payload.growthModel === "seasonal") {
+    if (payload.growthModel === "classic" || payload.growthModel === "seasonal" || payload.growthModel === "cambium") {
       state.growthModel = payload.growthModel;
-      state.bakedPine = bakedPineOverride ?? (payload.growthModel === "seasonal");
+      state.bakedPine = bakedPineOverride ?? (payload.growthModel === "seasonal" || payload.growthModel === "cambium");
       refreshGrowthModel();
       syncGalleryLink();
       const url = new URL(location.href);
-      if (state.growthModel === "seasonal") url.searchParams.set("growth", state.growthModel);
+      if (state.growthModel !== "classic") url.searchParams.set("growth", state.growthModel);
       else url.searchParams.delete("growth");
       history.replaceState(null, "", url);
     }

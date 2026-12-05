@@ -29,9 +29,10 @@ export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type Scatte
 export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
+export { type CambiumGrowthOptions, growCambiumTree } from "./cambium.ts";
 export { fitSeasonalSkeleton, growSeasonalSkeleton, growSeasonalTree } from "./seasonal.ts";
 export { growSeasonalPatch, type SeasonalPatchTree, type SeasonalPatchOptions, type SeasonalPatchResult } from "./seasonal/patch.ts";
-export { type TreeGrowthModel, type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./seasonal/types.ts";
+export { type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./seasonal/types.ts";
 export { ALL_SPECIES, type Architecture, type CrownShape, LEAF_KIND_ROWS, type LeafKind, MORE_SPECIES, OPTIONAL_SPECIES_FIELDS, REGION_ROWS, type Region, type SpeciesFieldKind, STARTER_SPECIES, type TreeSpecies, checkSpecies, cloneSpecies, isSpeciesFieldKind } from "./species.ts";
 export {
   BONE_RIG_VEC4_STRIDE,
@@ -52,7 +53,7 @@ export {
   stepTreeSkeletonCpu,
   transformBoneRigToWorld,
 } from "./skeletonRig.ts";
-export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
+export { TREE_GROWTH_MODELS, type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeGrowthModel, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { fitToWorld } from "./light.ts";
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, courseTrees, packTrees, planVariants } from "./variants.ts";
 export {
@@ -142,3 +143,41 @@ export {
   resizePixels,
   suggestCalibrationPatch,
 } from "./referenceCalibration.ts";
+export {
+  CAMBIUM_ARCHETYPES,
+  CAMBIUM_SUN_CARDINALS,
+  type CambiumDna,
+  type CambiumLightVolume,
+  type CambiumPhyllotaxis,
+  type CambiumRenderHandle,
+  type CambiumRenderOptions,
+  type CambiumShadowMap,
+  type CambiumTree,
+  type CambiumTwigs,
+  type CambiumWoodMesh,
+  type EnvironmentObstacle,
+  type GroveMemberSpec,
+  type SimulateGroveOptions,
+  type SimulateTreeOptions,
+  SkyGrid,
+  type SkySample,
+  TWIG_FORMS,
+  type TwigBuildOptions,
+  type TwigForm,
+  type TwigPrototype,
+  type WoodMeshOptions,
+  buildCambiumWoodMesh,
+  buildTwigPrototype,
+  buildTwigPrototypes,
+  cambiumToGrownTree,
+  clampDna,
+  createCambiumGroup,
+  crossoverCambiumDna,
+  decodeCambiumDna,
+  encodeCambiumDna,
+  growCambium,
+  mutateCambiumDna,
+  simulateCambiumGrove,
+  simulateCambiumTree,
+  speciesToCambiumDna,
+} from "./cambium/index.ts";

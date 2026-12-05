@@ -36,6 +36,8 @@ export interface BiomeOptions {
   growthModel?: TreeGrowthModel;
   /** Optional parameters forwarded to `growSeasonalTree` when `growthModel === "seasonal"`. */
   seasonal?: TreesOptions["seasonal"];
+  /** Optional parameters forwarded to `growCambiumTree` when `growthModel === "cambium"`. */
+  cambium?: TreesOptions["cambium"];
   /** Optional tree variant grower, also used when the sandbox rebuilds a stand. */
   grow?: TreesOptions["grow"];
   /** Unified LOD, culling & quality preset or per-library overrides across trees, grass, flora, and rocks. */
@@ -219,6 +221,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       tints: currentSolved.treeTints,
       growthModel: options.growthModel,
       seasonal: options.seasonal,
+      cambium: options.cambium,
       grow: options.grow,
       look,
       scans: options.scans,

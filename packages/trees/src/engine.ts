@@ -52,14 +52,15 @@ import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, blo
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed, growTree } from "./grow.ts";
+import { type CambiumGrowthOptions, growCambiumTree } from "./cambium.ts";
 import { growSeasonalTree } from "./seasonal.ts";
-import { type SeasonalGrowthOptions, type TreeGrowthModel } from "./seasonal/types.ts";
+import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
 import { OPEN_STAND, type Stand, standingOf, standsOf } from "./stand.ts";
-import { type GrownTree, type TreeSize } from "./tree.ts";
+import { type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, packTrees, planVariants, sizeOf, standOver } from "./variants.ts";
 import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, evalStumpFlutedRadius, unpackRootSegments } from "./roots.ts";
 import {
@@ -375,6 +376,8 @@ export interface TreesOptions {
   growthModel?: TreeGrowthModel;
   /** Optional parameters forwarded to `growSeasonalTree` when `growthModel === "seasonal"`. */
   seasonal?: SeasonalGrowthOptions;
+  /** Optional parameters forwarded to `growCambiumTree` when `growthModel === "cambium"`. */
+  cambium?: CambiumGrowthOptions;
   /** The look (`stylized` unless given). `style` starts as the look's (`LOOK_STYLES`). */
   look?: TreeLook;
   /**
@@ -744,7 +747,8 @@ export function createTrees(options: TreesOptions): Trees {
     workedStands ?? undefined,
   );
   // (A palm kept otherwise than its species is grown as its species with that word.)
-  const growVariant = options.growthModel === "seasonal" ? growSeasonalTree : growTree;
+  const model = options.growthModel ?? "classic";
+  const growVariant = model === "seasonal" ? growSeasonalTree : model === "cambium" ? growCambiumTree : growTree;
   const grown = plan.variants.map((v) => {
     const spSpec = v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species];
     if (options.grow) {
@@ -754,6 +758,12 @@ export function createTrees(options: TreesOptions): Trees {
       ...(v.singleStem ? { singleStem: true } : {}),
       ...(v.stemCount !== undefined && !v.singleStem ? { footStems: v.stemCount } : {}),
     };
+    if (model === "cambium") {
+      return growCambiumTree(spSpec, v.size, v.seed, v.standing === "open" ? undefined : v.stand, {
+        ...baseOpts,
+        ...options.cambium,
+      });
+    }
     const isSeasonalCrownPine = growVariant === growSeasonalTree && spSpec.architecture === "broadleaf" && spSpec.leafKind === "pine";
     const seasonalOpts: SeasonalGrowthOptions = options.seasonal
       ? { ...baseOpts, ...(isSeasonalCrownPine ? { pineBuds: "competing", pineFoliage: "boughs" } : {}), ...options.seasonal }
@@ -781,8 +791,9 @@ export function createTrees(options: TreesOptions): Trees {
   const scanned = real && scanOpts !== null;
   // (Where this set of trees fetches its pictures from, its own: another set's `base` leaves it be.)
   const source = scanSource(scanOpts?.base);
-  const seasonal = growVariant === growSeasonalTree && !options.grow;
-  const shootFoliage = scanOpts?.shootFoliage ?? seasonal;
+  const seasonal = model === "seasonal" && !options.grow;
+  const cambium = model === "cambium" && !options.grow;
+  const shootFoliage = scanOpts?.shootFoliage ?? (seasonal || cambium);
   const bakedPineConfig = scanOpts && scanOpts.bakedPineShoots ? (scanOpts.bakedPineShoots === true ? {} : scanOpts.bakedPineShoots) : null;
   const bakedPineEnabled = scanned && bakedPineConfig !== null;
   const useShootPads = (sp: TreeSpecies, sl: ScanLook) => {

@@ -43,6 +43,7 @@ import {
   type SubstrateGrid,
   TONE_MAP_MODES,
   type ToneMapMode,
+  type TreeGrowthModel,
   biomeDetailForPreset,
   createBiome,
   createBiomePostPipeline,
@@ -253,6 +254,10 @@ async function start() {
     renderer.dispose();
   });
 
+  const growthAsked = query.get("growth");
+  const initialGrowthModel: TreeGrowthModel =
+    growthAsked === "seasonal" || growthAsked === "cambium" ? growthAsked : "classic";
+
   const state = {
     studio: initialStudio,
     floraSpecies: initialFloraId,
@@ -262,7 +267,7 @@ async function start() {
     nurseryView: (query.get("view") && query.get("view")! in NURSERY_VIEW_STOPS ? query.get("view") : "overview") as NurseryViewId,
     recipe: initialRecipe,
     look: initialLook,
-    growthModel: query.get("growth") === "seasonal" ? "seasonal" as const : "classic" as const,
+    growthModel: initialGrowthModel,
     view: (query.get("view") && query.get("view")! in VIEW_STOPS ? query.get("view") : "vista") as ViewId,
     hour: initialHour,
     day: initialDay,
@@ -302,7 +307,7 @@ async function start() {
 
   const bakedPineAsked = query.get("bakedPine");
   const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
-  const bakedPineEnabled = () => bakedPineOverride ?? (state.growthModel === "seasonal");
+  const bakedPineEnabled = () => bakedPineOverride ?? (state.growthModel === "seasonal" || state.growthModel === "cambium");
   const postCtrl: BiomePostDetail = { ...detailState.post };
 
   const syncLodCtrl = () => {
@@ -1284,6 +1289,14 @@ async function start() {
   airFolder.add(state, "hazeDensity", 0, 3.5, 0.05).name("Haze density").onChange(pushClimate);
   airFolder.add(state, "look", [...TREE_LOOKS]).name("Tree look").onChange(() => {
     loadBiome(state.recipe, true);
+  });
+  airFolder.add(state, "growthModel", ["classic", "seasonal", "cambium"]).name("Tree growth").onChange((m: TreeGrowthModel) => {
+    const url = new URL(location.href);
+    if (m !== "classic") url.searchParams.set("growth", m);
+    else url.searchParams.delete("growth");
+    history.replaceState(null, "", url);
+    loadBiome(state.recipe, true);
+    if (state.studio === "nursery") rebuildStudioSpecimen(false);
   });
   airFolder.add(state, "occlusion", [...OCCLUSION_MODES]).name("Hi-Z occlusion").onChange((m: OcclusionMode) => {
     detailState = resolveBiomeDetail(detailState, { trees: { occlusion: m } });

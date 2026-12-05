@@ -162,6 +162,15 @@ test("MCP protocol + Botanical Studio tools validate, grow, capture, compose sta
     assert.ok(!(upd?.result as { isError?: boolean }).isError);
     assert.equal((pushes[pushes.length - 1] as { growthModel?: string }).growthModel, "seasonal");
 
+    const updCambium = await studio.handleMessage({
+      jsonrpc: "2.0",
+      id: 51,
+      method: "tools/call",
+      params: { name: "update_lab_scene", arguments: { selectSpecies: "Oak", growthModel: "cambium" } },
+    });
+    assert.ok(!(updCambium?.result as { isError?: boolean }).isError);
+    assert.equal((pushes[pushes.length - 1] as { growthModel?: string }).growthModel, "cambium");
+
     const stand = await studio.handleMessage({
       jsonrpc: "2.0",
       id: 6,

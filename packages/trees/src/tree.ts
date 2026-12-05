@@ -8,6 +8,10 @@
 import { type PalmCrown } from "./palm.ts";
 import { type CrownShape } from "./species.ts";
 
+export const TREE_GROWTH_MODELS = ["classic", "seasonal", "cambium"] as const;
+/** Whole-tree growth algorithm selected at construction (`"classic"` default). */
+export type TreeGrowthModel = (typeof TREE_GROWTH_MODELS)[number];
+
 /** How big one tree is (m): what a survey measures of it, and what a ball hitting it meets. */
 export interface TreeSize {
   height: number;
