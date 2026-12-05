@@ -153,6 +153,28 @@ trees.update(renderer, camera, timeSeconds);
   numbers rounded on the page's thread. `vertices: "full"` holds them as
   0.3.0 did, and draws as 0.2.4 drew, pixel for pixel (the 16-bit indices
   change nothing drawn).
+- **What the page keeps** once the graphics card has it: nothing of the
+  trees' numbers. A mesh's attributes and indices are let go of as its
+  first draws give the renderer their buffers (`onAfterRender`; three
+  makes a buffer only of what a shader reads, so one not read yet waits for
+  its first), each left an empty array of its kind with its count; a
+  texture's texels after their upload (`onUpdate`), its sizes kept; the
+  pieces they were made from (each variant's, and joined), once the meshes
+  are made. The photographs are held only while a set of trees uses them,
+  fetched again for the next. `dispose` leaves nothing of a set reachable:
+  its materials' nodes are let go of too, as three keeps the last material
+  each of its shared material nodes drew. `extractNearWoodTrianglesCpu`
+  builds a variant's near wood again when asked (the last four kept). A set
+  is drawn by one renderer: a second given the same meshes would find no
+  numbers. On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`; this
+  Mac, `lab/holes.html?mode=heap`, the garbage collected), the page's
+  JavaScript heap and ArrayBuffers held 815 MB more than an empty page with
+  0.5.0's `createTreesAsync` set drawn on its first hole (703 MB made by
+  `createTrees`); now 80 MB (98 MB), the same after 17 hole changes, and
+  18 MB once it is disposed (the palms' pictures, kept for the next set;
+  5 MB after `clearTreeCaches`), where 0.5.0 still held 813 MB. Drawn,
+  every way of making them is 0.5.0's to the pixel (six holes, two looks,
+  every view, and the course's set).
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a

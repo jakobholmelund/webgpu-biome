@@ -8,6 +8,8 @@
 //
 // The dev server is the package's own (`pnpm dev`), started with GALLERY_OUT if the bench should keep its
 // results and pictures. `--headed` opens a window instead (only when asked: never steal focus otherwise).
+// `mode=heap` has this script collect the garbage and read the page's heap at each mark the page asks for
+// (`--snapshot=<dir>`: and a heap snapshot there at each).
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -80,9 +82,37 @@ const { targetInfos } = await send("Target.getTargets");
 const target = targetInfos.find((t) => t.type === "page");
 const { sessionId } = await send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
 let finished = false;
+/** `--snapshot=<dir>`: a heap snapshot at each of the page's `heap?` marks, written there (`<mark>.heapsnapshot`). */
+const snapshotDir = args.find((a) => a.startsWith("--snapshot="))?.slice("--snapshot=".length) ?? null;
+/**
+ * The page's `heap? <mark>` (`mode=heap`): the garbage collected, then what the page's JavaScript holds (its heap,
+ * and the ArrayBuffers' memory outside it), handed back to the page (`__heapAck`), which logs it and goes on.
+ */
+const heapMark = async (mark) => {
+  await send("HeapProfiler.enable", {}, sessionId);
+  for (let i = 0; i < 3; i++) await send("HeapProfiler.collectGarbage", {}, sessionId);
+  const use = await send("Runtime.getHeapUsage", {}, sessionId);
+  if (snapshotDir) {
+    const { createWriteStream, mkdirSync } = await import("node:fs");
+    mkdirSync(snapshotDir, { recursive: true });
+    const out = createWriteStream(join(snapshotDir, `${mark.replace(/[^\w-]+/g, "-")}.heapsnapshot`));
+    const chunk = (msg) => {
+      if (msg.method === "HeapProfiler.addHeapSnapshotChunk" && msg.sessionId === sessionId) out.write(msg.params.chunk);
+    };
+    listeners.push(chunk);
+    await send("HeapProfiler.takeHeapSnapshot", { reportProgress: false, captureNumericValue: false }, sessionId);
+    listeners.splice(listeners.indexOf(chunk), 1);
+    await new Promise((r) => out.end(r));
+  }
+  await send("Runtime.evaluate", { expression: `window.__heapAck(${JSON.stringify(use)})` }, sessionId);
+};
 listeners.push((msg) => {
   if (msg.method === "Runtime.consoleAPICalled" && msg.sessionId === sessionId) {
     const text = msg.params.args.map((a) => a.value ?? a.description ?? "").join(" ");
+    if (text.startsWith("heap? ")) {
+      heapMark(text.slice(6)).catch((e) => console.log("heap mark failed:", e.message));
+      return;
+    }
     console.log(text);
     if (text === "done" || text.startsWith("failed:")) finished = true;
   }

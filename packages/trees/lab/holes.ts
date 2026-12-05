@@ -31,6 +31,12 @@
 //   async=1            pictures: this library's trees made off the page too (`createTreesAsync`), in workers,
 //                      kept between visits and taken from what was kept, and on the page; and the course's set
 //                      (`most`, by default 4) by the base and by `createTreesAsync`, against each other
+//   mode=heap          what the page's JavaScript holds (its heap and its ArrayBuffers, the garbage collected; read
+//                      by tools/holes.mjs, which this mode needs): with nothing made, once a course's set is made as
+//                      the game makes it (`createTreesAsync`, `most`, by default 4) and shows the first hole drawn
+//                      from each view, after 17 hole changes (`changes=17`, every hole saved in turn), and once it is
+//                      let go. `make=sync` (`createTrees`), `make=kept` (made twice, the second from what the first
+//                      kept), `lib=base` (the base's)
 //   mode=mask          how many trees a course's set draws of the first hole asked, tier by tier, against a set
 //                      of that hole alone, and with none and all shown
 //
@@ -200,6 +206,7 @@ async function main() {
   else if (mode === "mask") await mask();
   else if (mode === "memory") await memory();
   else if (mode === "attrs") await attrs();
+  else if (mode === "heap") await heap();
   else await pictures();
 
   /**
@@ -446,6 +453,86 @@ async function main() {
     await settle(null);
     log(`per course, after it is freed: ${JSON.stringify(held())}`);
     await save(`memory-${course}-${look}${vertices ? `-${vertices}` : ""}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
+    log("done");
+  }
+
+  /**
+   * What the page's JavaScript holds, garbage collected (tools/holes.mjs answers each mark): with nothing made, a
+   * course's set made as the game makes it and drawn on its first hole, after hole changes, and let go.
+   */
+  async function heap() {
+    const lib = await loadLib(libName);
+    const make = q.get("make") ?? "async";
+    const changes = Number(q.get("changes") ?? 17);
+    const rows: Record<string, unknown>[] = [];
+    let empty = 0;
+    const mark = async (label: string) => {
+      const use = await new Promise<{ usedSize: number; backingStorageSize: number }>((r) => {
+        (window as unknown as { __heapAck: (u: unknown) => void }).__heapAck = r as (u: unknown) => void;
+        console.log(`heap? ${label}`);
+      });
+      const mb = (n: number) => +(n / 2 ** 20).toFixed(1);
+      const total = use.usedSize + use.backingStorageSize;
+      if (!rows.length) empty = total;
+      const row = { mark: label, heapMB: mb(use.usedSize), buffersMB: mb(use.backingStorageSize), totalMB: mb(total), overEmptyMB: mb(total - empty), geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures };
+      rows.push(row);
+      log(`heap ${JSON.stringify(row)}`);
+    };
+    const drawViews = async (trees: Trees, h: Hole, n: number) => {
+      for (const v of Object.values(views(h))) {
+        look_at(v);
+        for (let i = 0; i < n; i++) {
+          await nextFrame();
+          frame(trees);
+        }
+      }
+    };
+    for (let i = 0; i < 6; i++) {
+      await nextFrame();
+      renderer.render(scene, camera);
+    }
+    await mark("empty");
+    const whole = courseOf(lib);
+    const opts: TreesOptions = { ...optionsFor(holes[0], whole.trees), variants: capped ?? { mostShapes: 4 } };
+    if (make === "kept") {
+      // (The first visit's, which keeps what it grew, let go: the measured set is the second's, from what was kept.)
+      await lib.clearStoredTrees();
+      // (Each set in a function of its own: an async function's locals live as long as it does, disposed or not.)
+      await (async () => {
+        const first = await lib.createTreesAsync(opts);
+        await first.ready;
+        first.dispose();
+      })();
+      lib.clearTreeCaches();
+    }
+    const course = allHoles.length ? allHoles : holes;
+    await (async () => {
+      const trees = make === "sync" ? lib.createTrees(opts) : await lib.createTreesAsync(opts, make === "kept" ? {} : { cache: false });
+      await trees.ready;
+      scene.add(trees.object);
+      trees.showTrees(whole.idsOf(holes[0]));
+      await drawViews(trees, holes[0], 20);
+      await mark("first load");
+      const start = course.findIndex((h) => h.hole === holes[0].hole);
+      for (let c = 1; c <= changes; c++) {
+        const h = course[(start + c) % course.length];
+        trees.showTrees(whole.idsOf(h));
+        await drawViews(trees, h, 8);
+        if ((c === 1 || c === 8) && c < changes) await mark(`after ${c} hole change${c > 1 ? "s" : ""}`);
+      }
+      await mark(`after ${changes} hole changes`);
+      scene.remove(trees.object);
+      trees.dispose();
+    })();
+    for (let i = 0; i < 6; i++) {
+      await nextFrame();
+      renderer.render(scene, camera);
+    }
+    await mark("disposed");
+    lib.clearTreeCaches();
+    await mark("caches cleared");
+    (window as unknown as { __bench: unknown }).__bench = rows;
+    await save(`heap-${course[0]?.course ?? "course"}-${libName}-${make}-${Date.now()}.json`, JSON.stringify(rows, null, 1));
     log("done");
   }
 

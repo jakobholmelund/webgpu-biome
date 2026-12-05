@@ -4,7 +4,7 @@
 // window, Node), nothing is kept and everything is made again.
 
 /** This library's version, as package.json has it (test/store.test.ts holds them together): part of every key. */
-export const TREES_VERSION = "0.5.0";
+export const TREES_VERSION = "0.5.1";
 
 const DB_NAME = "webgpu-trees";
 const STORE = "made";
