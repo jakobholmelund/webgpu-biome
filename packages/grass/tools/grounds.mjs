@@ -3,10 +3,11 @@
 // pictures (`groundLayer`) or compares them byte for byte with pictures saved before: a page that is not hidden,
 // so its frames come when they should (a hidden pane draws one every second or two).
 //
-//   node tools/grounds.mjs <dev server url> [query] [--save <dir>] [--compare <dir>] [--page relief --shots <dir>] [--headed]
+//   node tools/grounds.mjs <dev server url> [query] [--save <dir>] [--compare <dir>] [--page relief --shots <dir>] [--cpu <rate>] [--headed]
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --save /tmp/grounds-0.1.6
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --compare /tmp/grounds-0.1.6
 //
+// `--cpu 4` slows the page's processor four times (DevTools' CPU throttling), as a stand-in for a phone.
 // The dev server is the package's own (`pnpm dev`). `--headed` opens a window instead (only when asked).
 
 import { spawn } from "node:child_process";
@@ -26,6 +27,7 @@ const saveDir = flag("--save");
 const compareDir = flag("--compare");
 const page = flag("--page") ?? "grounds";
 const shotsDir = flag("--shots");
+const cpuRate = Number(flag("--cpu") ?? 1);
 const headed = args.includes("--headed");
 const [base, query = ""] = args.filter((a) => !a.startsWith("--"));
 if (!base) {
@@ -101,6 +103,10 @@ listeners.push((msg) => {
 });
 await send("Runtime.enable", {}, sessionId);
 await send("Page.enable", {}, sessionId);
+if (cpuRate > 1) {
+  await send("Emulation.setCPUThrottlingRate", { rate: cpuRate }, sessionId);
+  console.log(`cpu slowed ${cpuRate}x`);
+}
 await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${page}.html?${query}` }, sessionId);
 const started = Date.now();
 while (!finished && Date.now() - started < 10 * 60 * 1000) await new Promise((r) => setTimeout(r, 250));

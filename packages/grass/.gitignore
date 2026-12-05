@@ -6,3 +6,4 @@ lab/reference/
 lib/
 # The ground pictures bench's copy of an earlier build (lab/grounds.ts, lib=base)
 lab/grounds/base-*/
+lab/holes-base/

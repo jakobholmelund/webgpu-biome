@@ -75,7 +75,9 @@ grass.update(renderer, camera, timeSeconds, lookAt);
 
 - **Height** and **map** are sources: objects the shaders sample at any
   place. `heightGrid` and `speciesMap` make them from plain grids. A host
-  with its own terrain writes its own (`HeightSource`, `MapSource`).
+  with its own terrain writes its own (`HeightSource`, `MapSource`). Pointed
+  at other ground, they take the grass with them (`grass.moved()`: see
+  "Moving to the next hole").
 - **Species** are rows of plain data (`species.ts`): height, leaf width, how
   the tip ends, splay, stiffness, clumping, colour and so on. The shaders
   name no species; they read the row. Nor need a row be a grass: `stem`
@@ -530,10 +532,78 @@ channel is: a place belongs to the surface whose field is highest there.
 `speciesMap`, for a plain grid of species numbers, is the same thing with
 the fields made for you.
 
+### Moving to the next hole
+
+A grass made anew builds every material and compute pass again, and the
+renderer compiles their shaders again: 38 node graphs and 50 shader modules
+in the lab, 5.9 s until each of three views has been drawn once (10.8 s with
+the processor slowed four times, as a phone's is). A host that goes from one
+scene to the next (a game's next hole) keeps the grass and moves it there
+instead: nothing is built and nothing compiled, and the same three views are
+drawn in 1.5 s (2.3 s slowed four times), most of that the frames
+themselves. Measured with `lab/holes.html` (below).
+
+First point the sources the grass was made with at the new ground, then
+call `grass.moved()`:
+
+```ts
+height.set(nextGrid);            // heightGrid: the new hole's heights
+map.moveTo(nextMap);             // speciesMap: its map (or fieldMap's set, with its fields)
+grass.moved({ species });        // the new list, if it changed (as setSpecies)
+```
+
+- `heightGrid(grid, room?)` returns a source with `set(grid)`: the new
+  grid's posts go into the same buffer, so it may have no more than the
+  first grid's, or `room` if given.
+- `speciesMap(map, rows)` returns a source with `moveTo(map)`: more or fewer
+  cells and anywhere, but cells as wide as the first map's.
+- `fieldMap(fields)` returns a source with `set(fields)`: as many textures,
+  each of the same kind as the one it replaces, with the same species to
+  the same channels; where they lie and `edgePerLead` may change.
+- `mixedMap` says where its source is now (`bounds`), and `mowStripes` is
+  set as it always was (`heading`, `width`, `x`, `z`).
+
+A host's own source moves the same way: what changes from hole to hole is
+in its uniforms, its buffers and the `value` of its texture nodes (a
+texture node's copies, made by `.level()`, `.depth()` and the like, follow
+it). A JavaScript number written into a node, where a uniform would do, is
+part of the shader's code: changed, it is another shader, compiled again.
+That goes for the host's `world` functions and its ground's material too.
+A host's map whose `bounds` move says so with a getter, not a copy.
+
+`moved()` makes the grass as one made there: it forgets what went through
+it and what lies in it (as `setTrail([])`, `setThings([])`, `setStir(null)`,
+`setForces([])`), starts the wind's running totals again, and draws its
+picture of how tall it stands again, over the map's `bounds` as they are
+now. It keeps its settings (`look`, `style`, `environment`, `show`,
+`distance`, `transitions`), its leaf pictures and its ground layers: a
+row's layer is of the species in it, and needs baking again only if that
+species changed (see below). A host's ground material that reads
+`groundShade` or `groundColor` is kept too, and compiles nothing either.
+
+What cannot move, being in the grass's shaders: whether the map has
+`bounds` (`moved` throws if that changes), its `edgeReach`, whether it is a
+`mixedMap` and of which mixes, the `mow` and `world` the grass was made
+with, `layers` and `noise`. A new list of species changes nothing compiled
+unless it changes whether any species wears a cut-out leaf picture
+(`textureCutout`): then the far tufts' materials are built again.
+
+`lab/holes.html` is the bench: hole A, then hole B, either with a new grass
+for B (`?mode=fresh`) or the same grass moved (`?mode=moved`), three views of
+each, with the renderer's node builds, shader modules and pipelines counted
+while B is set up and drawn. Run it headless with
+`node tools/grounds.mjs <dev server> "mode=moved" --page holes --shots <dir>`
+(`--cpu 4` slows the processor), and compare two runs' pictures with
+`node tools/pngdiff.mjs <dir> <dir>`. A moved grass's pictures of B are the
+new grass's but for a few dozen pixels in 518,400 (the order leaves are
+drawn in, which two runs of either mode differ by as much); `&tweak=1`, one
+species a shade lighter, changes 2% to 80% of them.
+
 ### Carrying the ground over
 
-A host that makes a new grass for each scene (a game's next hole, say) need
-not bake the same ground layers again. Until a species' `bakeGround` lands,
+A host that makes a new grass for each scene (a game's next hole, say,
+where it does not move the one it has) need not bake the same ground layers
+again. Until a species' `bakeGround` lands,
 its ground is flat: the first frames show smooth ground and thin-looking
 grass, which then jumps to the relief. In the lab, a view drawn without its
 layers has 40% of its pixels off by more than 8 from the same view with
