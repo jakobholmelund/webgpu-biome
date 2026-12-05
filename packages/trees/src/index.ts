@@ -1,4 +1,4 @@
-export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, createTrees, createTreesAsync, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
 export { TREES_VERSION, clearStoredTrees } from "./store.ts";
 export {
   TREE_FOOT_HEIGHT,
