@@ -6,3 +6,4 @@ dist-file/
 .claude/
 packs/
 acceptance-out/
+*.tgz
