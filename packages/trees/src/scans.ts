@@ -12,7 +12,10 @@
 // were (arithmetic bark, drawn sprays) until they come.
 
 import manifest from "../assets/scans.json" with { type: "json" };
+import { decode } from "./decode.ts";
 import { type Pixels } from "./mips.ts";
+
+export { decode };
 import { type TreeSpecies } from "./species.ts";
 
 /** What assets/scans.json says of one bark set. */
@@ -552,20 +555,6 @@ const loaded = new Map<string, Promise<Pixels>>();
 /** Let go of the pictures fetched (engine.ts `clearTreeCaches`): the next asked for are fetched again. */
 export function clearScanCache(): void {
   loaded.clear();
-}
-
-/** A picture's texels, as they are in the file: RGBA8, no colour conversion, alpha not multiplied in. */
-export async function decode(url: string, size?: number): Promise<Pixels> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  const blob = await res.blob();
-  const bmp = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none", ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: "high" as const } : {}) });
-  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-  const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
-  ctx.drawImage(bmp, 0, 0);
-  const img = ctx.getImageData(0, 0, bmp.width, bmp.height);
-  bmp.close();
-  return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
 }
 
 function picture(source: ScanSource, kind: "bark" | "leaves", id: string, map: "albedo" | "normal", size?: number): Promise<Pixels> {

@@ -1,0 +1,230 @@
+// The work a set of trees can hand to a worker (workers.ts, growWorker.ts), or do on the page where there is no
+// worker: growing a variant and baking its box of light, and drawing or laying the palms' atlas. The same code
+// either way, so what a worker makes is what the page would have made, number for number. Each keeps what it
+// made between visits (store.ts) when asked to, and takes what was kept.
+//
+// Plain arithmetic, no three.
+
+import { decode } from "./decode.ts";
+import { type Pieces, TIER_SHAPES, aloneAt, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { growTree } from "./grow.ts";
+import { type LightVolume, bakeLight } from "./light.ts";
+import { ALPHA_CUT, type Pixels, coverageMips } from "./mips.ts";
+import { PALM_CELL } from "./palm.ts";
+import { PALM_ATLAS, PALM_ATLAS_CELL, drawnPalmAtlas, emptyPalmAtlas, finishCell, layPicture, layPictureRows, layStarburst, placeBand } from "./palmAtlas.ts";
+import { type LeafSet } from "./scans.ts";
+import { type TreeSpecies } from "./species.ts";
+import { type Stand } from "./stand.ts";
+import { keyText, storeDb, storedGet, storedGetMany, storedPut } from "./store.ts";
+import { type GrownTree, type TreeSize } from "./tree.ts";
+
+/** A variant's `growTree` arguments. */
+export interface GrowArgs {
+  species: TreeSpecies;
+  size: TreeSize;
+  seed: number;
+  stand?: Stand;
+  opts: { singleStem?: boolean; footStems?: number };
+}
+
+/** A variant's wood at each distance, built alone at its number (geometry.ts `joinPieces` lays them together). */
+export interface VariantWood {
+  upper: Pieces;
+  footClose: Pieces;
+  footFar: Pieces;
+  mid: Pieces;
+  far: Pieces;
+}
+
+/** A variant grown, its box of light (light.ts), and its wood where asked for. */
+export interface GrownVariant {
+  grown: GrownTree;
+  volume: LightVolume;
+  wood?: VariantWood;
+}
+
+/** Which variant a job's is among them all, and whether trees grow their own roots: what its wood is built for. */
+export interface WoodFor {
+  v: number;
+  ownRoots: boolean;
+}
+
+/** A palm atlas's mips (`coverageMips`) and its cells' mean colours (linear). */
+export interface PalmMips {
+  levels: Pixels[];
+  means: [number, number, number][];
+}
+
+/** One of the palms' pictures, to lay in its cell: its leaf sheet, its colour's URL, and how it is laid. */
+export interface LaidPicture {
+  set: LeafSet;
+  url: string;
+  fan?: number;
+  mirror?: boolean;
+}
+
+/** A band of a cell's rows laid (palmAtlas.ts `layPictureRows`): which cell, from which row, and the texels. */
+export interface PalmBand {
+  cell: number;
+  j0: number;
+  data: Uint8Array;
+}
+
+/**
+ * Whether to keep what a job makes between visits: `true`, and take what was kept for it if there is any; `"put"`,
+ * keep it, none having been kept (looked for beforehand, `keptAll`: a look waits for every keeping before it).
+ */
+export type Keep = boolean | "put";
+
+/**
+ * A piece of work, and whether to keep what it makes (`keep`). The palms' pictures are laid whole (`laidPalms`, on
+ * the page), or in bands side by side (`palmBand`, a worker each) put together after (`palmAtlas`), the same atlas
+ * either way. `kept`: what was kept for a job, if anything, without doing it; `keptAll`, for each of several.
+ */
+export type Job =
+  | { kind: "grow"; args: GrowArgs; lai: number; wood?: WoodFor; keep: Keep }
+  | { kind: "drawnPalms"; keep: Keep }
+  | { kind: "laidPalms"; pictures: LaidPicture[]; keep: Keep }
+  | { kind: "palmBand"; picture: LaidPicture; cell: number; j0: number; j1: number; keep: false }
+  | { kind: "palmAtlas"; pictures: LaidPicture[]; bands: PalmBand[]; keep: Keep }
+  | { kind: "kept"; of: Job; keep: false }
+  | { kind: "keptAll"; of: Job[]; keep: false };
+
+/** The bands the palms' pictures are laid in, side by side: each cell's rows in runs of `PALM_BAND_ROWS`. */
+export const PALM_BAND_ROWS = 256;
+export function palmBands(pictures: readonly LaidPicture[]): { picture: LaidPicture; cell: number; j0: number; j1: number }[] {
+  return pictures.flatMap((picture, cell) => {
+    const h = PALM_ATLAS.cells[cell].h;
+    return Array.from({ length: Math.ceil(h / PALM_BAND_ROWS) }, (_, b) => ({ picture, cell, j0: b * PALM_BAND_ROWS, j1: Math.min(h, (b + 1) * PALM_BAND_ROWS) }));
+  });
+}
+
+/** The atlas from its pictures' bands (`palmBand`): each cell's put in place and finished, then the far fans' starburst. */
+export function palmAtlasOf(pictures: readonly LaidPicture[], bands: readonly PalmBand[]): PalmMips {
+  const out = emptyPalmAtlas();
+  for (const b of bands) placeBand(out, b.cell, b.j0, b.data);
+  const means = pictures.map((_, cell) => finishCell(out, cell));
+  means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan));
+  return { levels: coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), means };
+}
+
+/** A variant grown and its light baked, as `createTrees` grows and bakes it; and its wood built, where asked for. */
+export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor): GrownVariant {
+  const grown = growTree(args.species, args.size, args.seed, args.stand, args.opts);
+  const volume = bakeLight(grown, { lai });
+  if (!wood) return { grown, volume };
+  const alone = aloneAt(grown, wood.v);
+  const near = splitNearWoodPieces(alone, TIER_SHAPES[0], wood.ownRoots);
+  return { grown, volume, wood: { ...near, mid: woodPieces(alone, TIER_SHAPES[1], wood.ownRoots, false), far: woodPieces(alone, TIER_SHAPES[2], wood.ownRoots, false) } };
+}
+
+/** The palms' atlas drawn by arithmetic (palmAtlas.ts `drawnPalmAtlas`), with its mips. */
+export function drawnPalmMipsOf(): PalmMips {
+  const d = drawnPalmAtlas();
+  return { levels: coverageMips(d.px, PALM_ATLAS_CELL, ALPHA_CUT, 0), means: d.means };
+}
+
+/**
+ * The palms' pictures laid in their atlas (`layPicture`), in their cells' order, then the far fans' starburst in
+ * the colours of the near fan's picture; with its mips. `albedoOf` fetches a picture's texels; `between`, where
+ * given, is awaited after each picture is laid (the page's turn, on the page).
+ */
+export async function laidPalmMipsOf(pictures: readonly LaidPicture[], albedoOf: (pic: LaidPicture) => Promise<Pixels>, between?: () => Promise<void>): Promise<PalmMips> {
+  // (All asked for at once: a picture's fetching need not wait for the one before it to be laid.)
+  const albedos = pictures.map((p) => albedoOf(p));
+  // (One that fails is not left unhandled while those before it are laid: the loop's await takes it up.)
+  for (const a of albedos) a.catch(() => {});
+  const out = emptyPalmAtlas();
+  const means: [number, number, number][] = [];
+  for (const [cell, pic] of pictures.entries()) {
+    means.push(layPicture(out, cell, { set: pic.set, albedo: await albedos[cell] }, pic.fan, pic.mirror));
+    if (between) await between();
+  }
+  means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan));
+  return { levels: coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), means };
+}
+
+/**
+ * The last pictures a worker decoded, by URL: the bands of a cell (and two cells laying one picture) decode it
+ * once. A couple kept, no more: each is a few megabytes, and a phone has six workers.
+ */
+const recent: [string, Promise<Pixels>][] = [];
+function decodedRecently(url: string): Promise<Pixels> {
+  const hit = recent.find(([u]) => u === url);
+  if (hit) return hit[1];
+  const p = decode(url);
+  recent.unshift([url, p]);
+  recent.length = Math.min(recent.length, 2);
+  p.catch(() => {
+    const i = recent.findIndex(([, q]) => q === p);
+    if (i >= 0) recent.splice(i, 1);
+  });
+  return p;
+}
+
+/** Each picture's texels fetched once (two cells may lay one picture), by `decode`. */
+function decodedOnce(): (pic: LaidPicture) => Promise<Pixels> {
+  const seen = new Map<string, Promise<Pixels>>();
+  return (pic) => {
+    let p = seen.get(pic.url);
+    if (!p) seen.set(pic.url, (p = decode(pic.url)));
+    return p;
+  };
+}
+
+/** What makes a job's result what it is: its key in the store, whole (store.ts `keyText`). */
+function keyOf(job: Job): string {
+  if (job.kind === "grow") return keyText({ args: job.args, lai: job.lai, wood: job.wood ?? null });
+  if (job.kind === "drawnPalms") return "drawn";
+  if (job.kind === "laidPalms" || job.kind === "palmAtlas") return keyText(job.pictures);
+  return "";
+}
+
+/** The kind a job's result is kept under: an atlas laid in bands is the atlas laid whole. */
+function keptAs(job: Job): string {
+  return job.kind === "palmAtlas" ? "laidPalms" : job.kind;
+}
+
+/**
+ * Do a job: take what was kept for it if asked to keep (`keep`) and there is any, else make it, and keep it so.
+ * `albedoOf` and `between` as `laidPalmMipsOf` takes them (by default each picture fetched and decoded here).
+ */
+export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) => Promise<Pixels>; between?: () => Promise<void> }): Promise<GrownVariant | PalmMips | PalmBand | (GrownVariant | PalmMips | null)[] | null> {
+  if (job.kind === "kept") return (await storedGet<GrownVariant | PalmMips>(keptAs(job.of), keyOf(job.of))) ?? null;
+  if (job.kind === "keptAll") return (await storedGetMany<GrownVariant | PalmMips>(job.of.map((j) => [keptAs(j), keyOf(j)] as const))).map((v) => v ?? null);
+  if (job.kind === "palmBand") {
+    const albedo = await decodedRecently(job.picture.url);
+    return { cell: job.cell, j0: job.j0, data: layPictureRows(job.cell, { set: job.picture.set, albedo }, job.picture.fan, !!job.picture.mirror, job.j0, job.j1) };
+  }
+  const key = job.keep ? keyOf(job) : null;
+  if (key !== null && job.keep === true) {
+    const kept = await storedGet<GrownVariant | PalmMips>(keptAs(job), key);
+    if (kept) return kept;
+  }
+  const value =
+    job.kind === "grow"
+      ? growVariantWith(job.args, job.lai, job.wood)
+      : job.kind === "drawnPalms"
+        ? drawnPalmMipsOf()
+        : job.kind === "palmAtlas"
+          ? palmAtlasOf(job.pictures, job.bands)
+          : await laidPalmMipsOf(job.pictures, here?.albedoOf ?? decodedOnce(), here?.between);
+  if (key !== null) {
+    const db = await storeDb();
+    // (Copied into the store as it is put, so its buffers may be handed on at once.)
+    if (db) void storedPut(keptAs(job), key, value, db);
+  }
+  return value;
+}
+
+/** Every buffer a value holds in its typed arrays, once each: what a worker hands back without copying. */
+export function buffersOf(value: unknown, into: Set<ArrayBuffer> = new Set()): ArrayBuffer[] {
+  if (ArrayBuffer.isView(value)) {
+    if (value.buffer instanceof ArrayBuffer) into.add(value.buffer);
+  } else if (Array.isArray(value)) {
+    for (const v of value) buffersOf(v, into);
+  } else if (value && typeof value === "object") {
+    for (const v of Object.values(value)) buffersOf(v, into);
+  }
+  return [...into];
+}

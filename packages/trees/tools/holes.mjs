@@ -4,17 +4,22 @@
 //
 //   node tools/holes.mjs <dev server url> [query]
 //   node tools/holes.mjs http://127.0.0.1:5711 "course=c01&holes=1-6&lib=base"
+//   node tools/holes.mjs http://127.0.0.1:5711 "course=c01&holes=1&mode=load" --throttle=4
 //
 // The dev server is the package's own (`pnpm dev`), started with GALLERY_OUT if the bench should keep its
 // results and pictures. `--headed` opens a window instead (only when asked: never steal focus otherwise).
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const headed = args.includes("--headed");
+/** `--throttle=4`: the page's CPU slowed fourfold (CDP `Emulation.setCPUThrottlingRate`), as a phone stands in for. */
+/** `--cpuprofile=<file>`: the page's whole run sampled by DevTools (every 0.5 ms), written there at the end. */
+const cpuprofile = args.find((a) => a.startsWith("--cpuprofile="))?.slice("--cpuprofile=".length) ?? null;
+const throttle = Number(args.find((a) => a.startsWith("--throttle="))?.slice("--throttle=".length) ?? 1);
 const [base, query = ""] = args.filter((a) => !a.startsWith("--"));
 if (!base) {
   console.error("usage: node tools/holes.mjs <dev server url> [query] [--headed]");
@@ -87,9 +92,32 @@ listeners.push((msg) => {
 });
 await send("Runtime.enable", {}, sessionId);
 await send("Page.enable", {}, sessionId);
+if (throttle > 1) {
+  await send("Emulation.setCPUThrottlingRate", { rate: throttle }, sessionId);
+  // (The page's workers slowed alike: a phone's cores are all slower.)
+  listeners.push((msg) => {
+    if (msg.method !== "Target.attachedToTarget" || msg.sessionId !== sessionId) return;
+    const worker = msg.params.sessionId;
+    send("Emulation.setCPUThrottlingRate", { rate: throttle }, worker)
+      // (DevTools slows pages only, not their workers: a worker's jobs run at the machine's own pace.)
+      .catch(() => {})
+      .then(() => send("Runtime.runIfWaitingForDebugger", {}, worker).catch(() => {}));
+  });
+  await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+}
+if (cpuprofile) {
+  await send("Profiler.enable", {}, sessionId);
+  await send("Profiler.setSamplingInterval", { interval: 500 }, sessionId);
+  await send("Profiler.start", {}, sessionId);
+}
 await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/holes.html?${query}` }, sessionId);
 const started = Date.now();
 while (!finished && Date.now() - started < 30 * 60 * 1000) await new Promise((r) => setTimeout(r, 250));
+if (cpuprofile) {
+  const { profile: p } = await send("Profiler.stop", {}, sessionId);
+  writeFileSync(cpuprofile, JSON.stringify(p));
+  console.log(`profile written to ${cpuprofile}`);
+}
 ws.close();
 proc.kill();
 try {
