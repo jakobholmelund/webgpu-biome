@@ -1,6 +1,6 @@
 {
   "name": "webgpu-grass",
-  "version": "0.2.3-size.0",
+  "version": "0.2.3",
   "description": "Grass for three.js on WebGPU, written in TSL, with a lab to set it in.",
   "license": "MIT",
   "repository": {
