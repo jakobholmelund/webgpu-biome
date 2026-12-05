@@ -12,6 +12,9 @@
 //   &debug=1        (with again=1: every uniform the renderer binds, compared between the two passes)
 //   &look=site:0    (settings of `grass.look` for both modes, to narrow down where a difference comes from)
 //   &plainground=1  (with holes: a ground material that reads nothing of the grass, for comparison)
+//   &gpu=1          (frame time: after hole B's pictures, each view drawn 60 frames more: the compute passes as the
+//                    graphics card times them, the whole frame from update to the card's having done it, and the
+//                    processor's time in update and render)
 //   &holes=17       (memory: after hole A, the grass moved that many times between B and A, each hole with a new
 //                    ground material of the host's that reads the grass's ground, as a game makes one; the page asks
 //                    tools/grounds.mjs to measure the heap after the first load, after the changes and after dispose)
@@ -109,7 +112,8 @@ async function start() {
   const { TURF_SPECIES, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap, mowStripes } = lib;
 
   const canvas = document.getElementById("view") as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false });
+  const gpuBench = query.get("gpu") === "1";
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false, trackTimestamp: gpuBench });
   await renderer.init();
   if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) throw new Error("no WebGPU here");
   renderer.setSize(960, 540, false);
@@ -265,6 +269,34 @@ async function start() {
         }
         if (i === FRAMES - 1 && keep) shots.push({ name: `${hole.name}-${v.name}`, png: canvas.toDataURL("image/png").split(",")[1] });
         await new Promise((r) => requestAnimationFrame(r));
+      }
+      if (keep && gpuBench) {
+        // (The view held still, the clock running: the graphics card's own time for the compute passes and the
+        // drawing, and the processor's for update and render, each the mean of 60 frames after 10 not counted.)
+        await renderer.resolveTimestampsAsync("compute");
+        await renderer.resolveTimestampsAsync("render");
+        let compute = 0;
+        let whole = 0;
+        let cpu = 0;
+        const n = 60;
+        for (let i = 0; i < n + 10; i++) {
+          const t0 = performance.now();
+          made.grass.update(renderer, camera, 1000 + clock / 60, ball ? { x: ball.x, z: ball.z, focus: false } : undefined);
+          renderer.render(scene, camera);
+          const t1 = performance.now();
+          await device.queue.onSubmittedWorkDone();
+          const t2 = performance.now();
+          clock++;
+          const c = Number(await renderer.resolveTimestampsAsync("compute")) || 0;
+          await renderer.resolveTimestampsAsync("render");
+          if (i >= 10) {
+            compute += c;
+            whole += t2 - t0;
+            cpu += t1 - t0;
+          }
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        log(`gpu ${hole.name}-${v.name}: compute ${(compute / n).toFixed(3)} ms on the card, the frame ${(whole / n).toFixed(2)} ms to done; update and render ${(cpu / n).toFixed(3)} ms of the processor`);
       }
     }
     return firsts;

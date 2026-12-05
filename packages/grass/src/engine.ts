@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Break, Fn, If, Loop, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Break, Fn, If, Loop, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, globalId, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -26,7 +26,7 @@ import { makeNoiseTexture } from "./noise.ts";
 import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerTable, packFlowers } from "./flowers.ts";
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { unwrapMixedMap } from "./mix.ts";
-import { hashCell, placeInSquare, rankStore } from "./placement.ts";
+import { hashCell, hashCellInline, placeInSquare, rankStore } from "./placement.ts";
 import { cardOnly, releaseArray, releaseOnUpload, released } from "./release.ts";
 import { COARSE_RING_US, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_PASS2_REPEATS, THING_PRESS_OUT, THING_PRESS_STEPS, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
 import { GUST_ADVECT_RATE, MAX_WIND_FORCES, type WindForce, buildEvalLocalForcesGpu, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, packWindForces } from "./wind.ts";
@@ -695,11 +695,20 @@ export interface Grass {
   dispose(): void;
 }
 
-const hash21 = Fn(([pIn]: [Vec2]) => {
-  const p = fract(pIn.mul(vec2(123.34, 456.21))).toVar();
-  p.addAssign(dot(p, p.add(45.32)));
-  return fract(p.x.mul(p.y));
-});
+const hash21 = Fn(
+  ([pIn]: [Vec2]) => {
+    const p = fract(pIn.mul(vec2(123.34, 456.21))).toVar();
+    p.addAssign(dot(p, p.add(45.32)));
+    return fract(p.x.mul(p.y));
+  },
+  { name: "grassHash21", type: "float", inputs: [{ name: "p", type: "vec2" }] },
+);
+
+/**
+ * (Internal, for the tests and the tools: a grass's compute passes, by name, as `grass[GRASS_PASSES]()` gives
+ * them. Not in the package's index.)
+ */
+export const GRASS_PASSES = Symbol("grass compute passes");
 
 export function createGrass(options: GrassOptions): Grass {
   const { height, map, mow } = options;
@@ -1031,7 +1040,7 @@ export function createGrass(options: GrassOptions): Grass {
   const uWindStep = uniform(new THREE.Vector4(0, 0, 3, 0));
   const forceData = new Float32Array(MAX_WIND_FORCES * 8);
   const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
-  const uForceRows = forceRows.map((v) => uniform(v));
+  const uForceRows = uniformArray(forceRows, "vec4");
   const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
   let gustPhase = 0;
   let forceCount = 0;
@@ -1113,8 +1122,10 @@ export function createGrass(options: GrassOptions): Grass {
    * so a stand covers its ground as far as it is drawn: thinned and not broadened, a hillside of long grass
    * twenty metres off was its bare ground with a tuft to every square metre or two.
    */
-  const tuftKept = (dist: THREE.Node<"float">, range: number, cosView: THREE.Node<"float"> = float(0.5)): THREE.Node<"float"> => {
-    const baseKept = float(1).sub(smoothstep(float(range * 0.3), float(range * 0.8), dist).mul(0.55))
+  const tuftKept = (dist: THREE.Node<"float">, range: number | Vec4, cosView: THREE.Node<"float"> = float(0.5)): THREE.Node<"float"> => {
+    // (`range` a number, or a square's row of the table with 0.3 and 0.8 of it: `makeForm`.)
+    const [from, to] = typeof range === "number" ? [float(range * 0.3), float(range * 0.8)] : [range.x, range.y];
+    const baseKept = float(1).sub(smoothstep(from, to, dist).mul(0.55))
       .mul(mix(float(1.0), float(0.45), smoothstep(float(18), float(38), dist)))
       .mul(heightShare());
     const ridgeBoost = mix(float(1), float(1.45), float(1).sub(smoothstep(float(0.08), float(0.45), cosView)));
@@ -1562,19 +1573,18 @@ export function createGrass(options: GrassOptions): Grass {
     const best = float(9).toVar();
     const id = vec2(0, 0).toVar();
     const out = vec2(0, 0).toVar();
-    for (let cj = -1; cj <= 1; cj++) {
-      for (let ci = -1; ci <= 1; ci++) {
-        const cc = clumpCell.add(vec2(ci, cj));
-        const centre = cc.add(vec2(hash21(cc.add(11.3)), hash21(cc.add(47.9))));
-        const away = clumpAt.sub(centre);
-        const d2 = dot(away, away);
-        If(d2.lessThan(best), () => {
-          best.assign(d2);
-          id.assign(cc);
-          out.assign(away);
-        });
-      }
-    }
+    // (The nine cells about the place, a row at a time: a shader loop, not nine copies of its body.)
+    namedLoop(int(9), "nearCell", (nearCell) => {
+      const cc = clumpCell.add(vec2(float(nearCell.mod(3)).sub(1), float(nearCell.div(3)).sub(1)));
+      const centre = cc.add(vec2(hash21(cc.add(11.3)), hash21(cc.add(47.9))));
+      const away = clumpAt.sub(centre);
+      const d2 = dot(away, away);
+      If(d2.lessThan(best), () => {
+        best.assign(d2);
+        id.assign(cc);
+        out.assign(away);
+      });
+    });
     return { best, id, out };
   };
   /**
@@ -1665,8 +1675,9 @@ export function createGrass(options: GrassOptions): Grass {
       const side = vec2(step(float(0.5), f.x).mul(2).sub(1), step(float(0.5), f.y).mul(2).sub(1));
       const core = float(0).toVar();
       const near = float(0).toVar();
-      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
-        const cell = home.add(vec2(side.x.mul(ox), side.y.mul(oy)));
+      // (The four squares in a shader loop, not four copies of its body: (0, 0), (1, 0), (0, 1), (1, 1).)
+      namedLoop(int(4), "colonySquare", (colonySquare) => {
+        const cell = home.add(vec2(side.x.mul(float(colonySquare.mod(2))), side.y.mul(float(colonySquare.div(2)))));
         const key = cell.add(salt);
         // (Most squares have no colony: for those none of the rest is worked out.)
         If(often1.greaterThanEqual(hashCell(key.add(73.1))), () => {
@@ -1688,7 +1699,7 @@ export function createGrass(options: GrassOptions): Grass {
           // (Its seedlings' ground: out to the furthest a square away that can still be seen from here, whatever its size.)
           near.assign(max(near, float(1).sub(smoothstep(min(reach, float(0.45)), float(0.75), length(off)))));
         });
-      }
+      });
       return vec2(core, near);
     };
     // (A species' patches are one kind or the other: only that kind is worked out.)
@@ -2221,15 +2232,19 @@ export function createGrass(options: GrassOptions): Grass {
     /** The layer's range (m), for a field. */
     range: number;
     /** The layer's plants' spacing (m), for a field: how far a plant's sward shoots stray from its root. */
-    spacing?: number;
+    spacing?: number | THREE.Node<"float">;
+    /** For a field's tufts, the square's row of 0.3 and 0.8 of its range (`makeForm`), in place of `range`. */
+    kept?: Vec4;
     /** Each plant turned its own way, where there is no eye to turn towards: a picture taken from straight above. */
     spin?: boolean;
     /** Its geometry has a rib to fold along (`bladeGeometry`): the squares nearest the eye, and a specimen. */
     folded?: boolean;
-    /** Decimated horizon ring (4 blades/tuft, slightly wider optical compensation). */
-    horizon?: boolean;
+    /** Decimated horizon ring (4 blades/tuft, slightly wider optical compensation): or 1 in a uniform for it, 0 not. */
+    horizon?: boolean | THREE.Node<"float">;
     /** Geometry ring `y` fractions from root (`0`) to tip (`1`), for exact segment-sphere collision. */
     ringYs?: readonly number[];
+    /** For a field's tufts, its square's row of four joint heights (`makeForm`), in place of `ringYs`. */
+    tuftRings?: Vec4;
   }
 
   /**
@@ -2278,7 +2293,7 @@ export function createGrass(options: GrassOptions): Grass {
     const b = gPos.z;
     const ang = r0.add(b.mul(0.381966)).mul(6.2832);
     const out2 = vec2(cos(ang), sin(ang));
-    const rb = hashCell(hcell.add(b.mul(7.3)));
+    const rb = hashCellInline(hcell.add(b.mul(7.3)));
     // A seed head, on the share of the stems that carry one (`seedShare`).
     const seedShare = row(k, 11).w;
     // (Not evenly: a grass flowers in patches, a clone or a run of good ground thick with heads and the next
@@ -2286,7 +2301,7 @@ export function createGrass(options: GrassOptions): Grass {
     // over its whole ground, some of it twice that and some a fifth: `SEED_PATCH_M`, `SEED_DRIFT_M`.)
     const seedPatch = mix(float(0.2), float(2), smoothstep(float(0.3), float(0.7), noise(xz.div(SEED_PATCH_M).add(0.37)).g))
       .mul(mix(float(0.55), float(1.3), smoothstep(float(0.25), float(0.75), noise(xz.div(SEED_DRIFT_M).add(0.83)).b)));
-    const fertile = step(hashCell(hcell.add(b.mul(5.9).add(41.0))), seedShare.mul(seedPatch));
+    const fertile = step(hashCellInline(hcell.add(b.mul(5.9).add(41.0))), seedShare.mul(seedPatch));
     // (So too its dead leaves (`Species.dry`): more where it has stood longest unthinned and on the dry
     // crowns, which burn first, fewer in the hollows; the share is the stand's over its whole ground.)
     const deadShare = clamp(tint.w.mul(mix(float(0.35), float(1.6), smoothstep(float(0.25), float(0.75), noise(xz.div(DEAD_PATCH_M).add(0.53)).r))).mul(float(1).add(dryAt(xz).mul(0.5))), float(0), float(1));
@@ -2297,9 +2312,9 @@ export function createGrass(options: GrassOptions): Grass {
     // way as another. So a mown plant's leaves stand spread over the whole of the plant's own cell, each
     // its own shoot, and not in a bunch at the cell's middle with bare ground showing round it.)
     const sward = isCut.mul(float(1).sub(smoothstep(float(SWARD_BELOW_M), float(SWARD_BELOW_M * 2), stand.x)));
-    const swardOut = vec2(hashCell(hcell.add(b.mul(4.1).add(71.0))), hashCell(hcell.add(b.mul(6.7).add(83.0)))).sub(0.5).mul(o.spacing ?? (o.range * 2) / 332).mul(sward);
+    const swardOut = vec2(hashCellInline(hcell.add(b.mul(4.1).add(71.0))), hashCellInline(hcell.add(b.mul(6.7).add(83.0)))).sub(0.5).mul(o.spacing ?? float((o.range * 2) / 332)).mul(sward);
     const foot = root.add(fine ? vec3(swardOut.x, 0, swardOut.y).mul(o.field ? 1 : 0) : vec3(out2.x, 0, out2.y).mul(min(footRadius, sh.y)));
-    const spinTo = hashCell(hcell.add(19.3)).mul(6.2832);
+    const spinTo = hashCellInline(hcell.add(19.3)).mul(6.2832);
     const toCam = o.spin ? vec2(cos(spinTo), sin(spinTo)) : normalize(vec2(seenFrom.x.sub(foot.x), seenFrom.z.sub(foot.z)).add(1e-4));
     // Mown grass has no tip: the mower took it. A cut leaf ends in a slant,
     // its top joint level and its tip moved out over one edge; close-mown
@@ -2308,11 +2323,11 @@ export function createGrass(options: GrassOptions): Grass {
     const isTip = step(float(0.99), gPos.y);
     const isTopJoint = step(float(0.7), gPos.y).mul(float(1).sub(isTip));
     const cutSide = step(float(0.5), rb).mul(2).sub(1);
-    const tear = clamp(row(k, 1).x.mul(mix(float(0.25), float(1.1), hashCell(hcell.add(b.mul(9.7).add(53.0))))).div(max(tall, float(1e-4))), float(0.006), float(0.14));
+    const tear = clamp(row(k, 1).x.mul(mix(float(0.25), float(1.1), hashCellInline(hcell.add(b.mul(9.7).add(53.0))))).div(max(tall, float(1e-4))), float(0.006), float(0.14));
     const gy = mix(mix(gPos.y, mix(gPos.y, mix(float(1).sub(tear), float(0.88), isSquare), isTopJoint), isCut), gPos.y, cutout);
     // (Half the leaf's breadth: the strip's vertices stand at -1 and 1 across it.)
     // (A dead leaf has dried and rolled in on itself: half as broad as it was.)
-    const leafWidth = blade.x.add(rb.mul(blade.y)).mul(0.5).mul(float(1).add(uStyle.x.mul(2.5))).mul(mix(float(1), mix(float(0.5), float(1), stem), step(hashCell(hcell.add(b.mul(9.7).add(63.0))), deadShare)));
+    const leafWidth = blade.x.add(rb.mul(blade.y)).mul(0.5).mul(float(1).add(uStyle.x.mul(2.5))).mul(mix(float(1), mix(float(0.5), float(1), stem), step(hashCellInline(hcell.add(b.mul(9.7).add(63.0))), deadShare)));
     // In a field a leaf is never drawn thinner than a pixel or so, or it
     // flickers in and out; and a leaf broadened for the leaves thinned out
     // about it is never broadened past a few pixels, so what is seen close,
@@ -2324,8 +2339,9 @@ export function createGrass(options: GrassOptions): Grass {
     // (As tufts were always drawn: the species' leaf times `tuftWidthScale`, never under `tuftMinWidth`, widened for
     // those thinned out about it up to `tuftWidenMax`. With the defaults, 3.1, 5.5 mm and 3, a thin-leaved rough's
     // tufts cover their ground as a stand does; narrower, the ground shows between them and the rough reads flat.)
-    const classicTuftW = max(leafWidth.mul(uTransTuftB.x), uTransTuftB.y).mul(nearTaper).mul(float(1).add(dist.mul(0.09))).mul(min(float(1).div(tuftKept(dist, o.range)), uTransTuftB.z));
-    const ownTuftW = max(leafWidth.mul(uTransTuftB.x.mul(o.horizon ? 1.33 : 1)), minHalf).mul(nearTaper).mul(min(float(1).div(tuftKept(dist, o.range).sqrt()), uTransTuftB.z));
+    const classicTuftW = max(leafWidth.mul(uTransTuftB.x), uTransTuftB.y).mul(nearTaper).mul(float(1).add(dist.mul(0.09))).mul(min(float(1).div(tuftKept(dist, o.kept ?? o.range)), uTransTuftB.z));
+    const horizonWider = typeof o.horizon === "object" ? o.horizon.greaterThan(0.5).select(float(1.33), float(1)) : o.horizon ? 1.33 : 1;
+    const ownTuftW = max(leafWidth.mul(uTransTuftB.x.mul(horizonWider)), minHalf).mul(nearTaper).mul(min(float(1).div(tuftKept(dist, o.kept ?? o.range).sqrt()), uTransTuftB.z));
     const featheredTuftW = max(ownTuftW, pixel.mul(0.62));
     // (`horizonLod`'s narrower, feathered tufts only toward the horizon, from half of `horizonStart` out: nearer,
     // they leave ground showing between them and a rough reads as a flat carpet.)
@@ -2338,7 +2354,7 @@ export function createGrass(options: GrassOptions): Grass {
         ? min(seen.mul(float(1).add(sh.y)), max(seen, fineMaxPx))
         : tuftW;
     // No two leaves of a plant the same height.
-    const rh = hashCell(hcell.add(b.mul(3.1).add(17.0)));
+    const rh = hashCellInline(hcell.add(b.mul(3.1).add(17.0)));
     // A mown leaf is not as long as the grass is tall: it grew to its own length, some well past the
     // mower's height and some not up to it, and the mower took off whatever stood above. So it is drawn
     // at its own length and only as far along as where it crosses that height (see `cutAt`): the stand
@@ -2350,7 +2366,7 @@ export function createGrass(options: GrassOptions): Grass {
     const capY = stand.x.mul(capped);
     // (A dead leaf is an old one: the plant's lowest, down in the stand under the live ones, not up among their tips.)
     // (A dead stem is last year's, and stands as tall as this year's.)
-    const oldLeaf = mix(float(1), mix(float(DEAD_LEAF_TALL), float(1), stem), step(hashCell(hcell.add(b.mul(9.7).add(63.0))), deadShare));
+    const oldLeaf = mix(float(1), mix(float(DEAD_LEAF_TALL), float(1), stem), step(hashCellInline(hcell.add(b.mul(9.7).add(63.0))), deadShare));
     // (Where only some stems are in seed, those stand a fifth over the leaves, as a flowering stem does.)
     const seedStalkRaw = mix(float(1), float(SEED_STALK_TALL), fertile.mul(step(float(1e-3), form.z)).mul(float(1).sub(step(float(0.999), seedShare))));
     const seedStalk = mix(seedStalkRaw, float(1), capped);
@@ -2365,7 +2381,8 @@ export function createGrass(options: GrassOptions): Grass {
         : float(0);
     const leanMag0 = max(length(lean0), float(1e-4));
     const bend0 = clamp(leanMag0.mul(float(1.6).add(blade.w.mul(0.4))), float(1e-3), float(2.6));
-    const peakRings = (o.ringYs ?? (o.folded ? [0, 0.19, 0.38, 0.57, 0.76, 1] : [0, 0.34, 0.76, 1])).filter((u) => u > 0);
+    // (For a field's tufts, `tuftRings`: the far square's and the horizon's have joints at other heights, and one shader.)
+    const peakRings = o.tuftRings ? [o.tuftRings.x, o.tuftRings.y, o.tuftRings.z, o.tuftRings.w] : (o.ringYs ?? (o.folded ? [0, 0.19, 0.38, 0.57, 0.76, 1] : [0, 0.34, 0.76, 1])).filter((u) => u > 0);
     const peakSin = (ang: THREE.Node<"float">): THREE.Node<"float"> => {
       let peak = sin(ang.mul(peakRings[0]));
       for (let i = 1; i < peakRings.length; i++) peak = max(peak, sin(ang.mul(peakRings[i])));
@@ -2394,17 +2411,17 @@ export function createGrass(options: GrassOptions): Grass {
     const bladeTall = mix(unmownTall, mownTall, mown).mul(oldLeaf).mul(seedStalk);
     // (A stem in flower: its strip is broader by `FLOWER_OUT`, for the tuft to be drawn on. See `leafMaterial`.)
     const stemPixels = o.field ? leafWidth.mul(2).div(max(pixel, float(1e-6))) : float(40);
-    const inFlowerBase = fine ? step(hashCell(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
+    const inFlowerBase = fine ? step(hashCellInline(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
     // (The root is sunk a little so no leaf floats on a slope: kept shallow on close rough so blades stand at their true height.)
     const sink0 = mix(min(float(0.03), bladeTall.mul(0.4)), min(float(0.004), bladeTall.mul(0.12)), max(roughLeaf, capped));
     // A fine plant has three leaves, and more the denser its species is above
     // 1: as many as its density times three, the odd leaf on some plants and
     // not on others. The leaves it has no use for are not drawn.
-    const spare = fine ? float(1).sub(step(b.add(hashCell(hcell.add(77.7))), max(stand.z, float(1)).mul(PLANT_LEAVES))) : float(0);
+    const spare = fine ? float(1).sub(step(b.add(hashCellInline(hcell.add(77.7))), max(stand.z, float(1)).mul(PLANT_LEAVES))) : float(0);
     // In a wind no leaf is still, and none only leans: each swings in a small figure of eight, the
     // swing running up the leaf a little late towards its tip, more in a wind and less for a stiff grass.
     const swingWave = dot(xz, vec2(uWind.x, uWind.y)).mul(-6.2832 / SWING_WAVE_M).add(sin(xz.x.mul(1.7).add(xz.y.mul(0.9))).mul(1.3)).add(sin(xz.y.mul(2.1).sub(xz.x.mul(0.6))).mul(1.1));
-    const swingBase = uPhase.x.add(swingWave).add(hashCell(hcell.add(b.mul(5.3).add(41.0))).sub(0.5).mul(SWING_OWN_RAD * 2));
+    const swingBase = uPhase.x.add(swingWave).add(hashCellInline(hcell.add(b.mul(5.3).add(41.0))).sub(0.5).mul(SWING_OWN_RAD * 2));
     // (Only grass long enough to swing, and leaves near a sphere in `setThings` are held still along their leaning arc.)
     const swingByBase = smoothstep(float(SWING_FROM_M), float(SWING_FULL_M), row(k, 0).x).mul(float(1).sub(row(k, 2).w.mul(0.75))).mul(smoothstep(float(0), float(1.5), uWind.z).mul(0.014).add(min(uWind.z.div(8), float(1.5)).mul(0.034)));
 
@@ -2874,7 +2891,7 @@ export function createGrass(options: GrassOptions): Grass {
     const cutTipX = mix(gPos.x, cutSide.mul(TOP_HALF_WIDTH), isTip.mul(step(float(0.98), thingCut)));
     const shapedX = mix(mix(mix(gPos.x, cutTipX, isCut), squareX, isSquare), stemX, stem).mul(seedHead);
     const leafX = mix(shapedX, edge.mul(float(1).sub(onRib)), cutout);
-    const turn = hashCell(hcell.add(b.mul(5.9).add(41.0))).sub(0.5).mul(2.1).add(sEff.mul(0.5).mul(cutSide)).mul(form.y);
+    const turn = hashCellInline(hcell.add(b.mul(5.9).add(41.0))).sub(0.5).mul(2.1).add(sEff.mul(0.5).mul(cutSide)).mul(form.y);
     const side = vec3(toCam.y.negate(), 0, toCam.x).mul(cos(turn)).add(vec3(toCam.x, 0, toCam.y).mul(sin(turn)));
 
     const lean2 = leanVecAt(sEff, addLean);
@@ -2943,7 +2960,7 @@ export function createGrass(options: GrassOptions): Grass {
       // different depth for every leaf, so each has its own line with sun above it and the others' shade
       // below. (How often the sun reaches a height is the same fall through the stand as the roots' shade.)
       const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(shownFrom(sAlong)));
-      const ownLuck = hashCell(hcell.add(b.mul(11.7).add(87.0)));
+      const ownLuck = hashCellInline(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
       const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x) : vec4(1, 0, 1, 1);
       const byDepth = mix(float(1), mix(float(0.58), float(1.14), inSun), float(1).sub(calm).mul(uLight).mul(1.4).min(1));
@@ -2984,7 +3001,7 @@ export function createGrass(options: GrassOptions): Grass {
       const footShade = mix(mix(rootShade, float(1), 0.6), rootShade, nearStand);
       const plainBase = mix(colLit.mul(footShade), colLit.mul(mix(vec3(1), tipTint, mix(float(0.6), float(0.5), nearStand))).mul(leafTone), pow(gPos.y, float(0.8)));
       const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(gPos.y));
-      const ownLuck = hashCell(hcell.add(b.mul(11.7).add(87.0)));
+      const ownLuck = hashCellInline(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
       const byDepth = mix(float(1), mix(float(0.58), float(1.14), inSun), nearStand.mul(float(1).sub(flat)).mul(uLight).mul(1.4).min(1).mul(float(1).sub(toGround)));
       const plain = plainBase.mul(byDepth);
@@ -3008,7 +3025,7 @@ export function createGrass(options: GrassOptions): Grass {
       leafCol = mix(near, colLit.mul(mix(rootIs, float(1), STAND_MEAN)).mul(mix(vec3(1), vec3(seedTint.x, seedTint.y, seedTint.z), seed.mul(0.5))), toGround);
     }
     // Some leaves are dead: straw, the lighter for standing among green.
-    const isDry = step(hashCell(hcell.add(b.mul(9.7).add(63.0))), deadShare).mul(float(1).sub(toGround)).mul(float(1).sub(flat));
+    const isDry = step(hashCellInline(hcell.add(b.mul(9.7).add(63.0))), deadShare).mul(float(1).sub(toGround)).mul(float(1).sub(flat));
     // (Straw is its own colour, not the leaf's green gone grey: a grey leaf among green ones looks pink.
     // It is lit as the leaf it was would be: by how bright that leaf is beside its species' own colour.)
     const lum = vec3(0.3, 0.5, 0.2);
@@ -3020,7 +3037,7 @@ export function createGrass(options: GrassOptions): Grass {
     // A cut end dies back: a day or two after mowing the last couple of millimetres of a leaf are straw,
     // the more of the leaves the more the mower tore them (`cutTip`). Only the end, and only on leaves the
     // mower reached: the leaf below it is as green as it was.
-    const frayed = step(hashCell(hcell.add(b.mul(13.3).add(29.0))), row(k, 11).z).mul(mown).mul(step(baseCutAt, float(0.999)).add(isSquare).min(1)).mul(step(float(0.98), thingCut));
+    const frayed = step(hashCellInline(hcell.add(b.mul(13.3).add(29.0))), row(k, 11).z).mul(mown).mul(step(baseCutAt, float(0.999)).add(isSquare).min(1)).mul(step(float(0.98), thingCut));
     // (The very end, and a little of it below: the leaf's own green gone yellow, not another colour laid on it.)
     const cutEnd = isTip.add(isTopJoint.mul(0.3)).mul(frayed).mul(float(1).sub(toGround)).mul(float(1).sub(flat));
     const cutCol = leafCol.mul(vec3(1.55, 1.32, 0.5)).mul(mix(float(0.9), float(1.15), rh));
@@ -3121,68 +3138,141 @@ export function createGrass(options: GrassOptions): Grass {
     return mat;
   };
 
-  const makeLayer = (
-    L: GrassLayer,
-    fine: boolean,
-    name: string,
-    uFocus: THREE.UniformNode<"vec2", THREE.Vector2>,
-    isHorizon = false,
-    isLieOnly = false,
-  ) => {
-    const total = L.count * L.count;
-    // (A leaf of the nearest squares is seen large: it has five joints to bend by, where three carry one further off.)
-    // (And those leaves are folded along the rib, in their geometry: far ones are too small for it to show.)
-    const foldedLayer = fine && name.startsWith("Near") && !isLieOnly;
-    const layerRings = fine ? (foldedLayer ? fineRings(FINE_RINGS, 5) : FINE_RINGS) : isHorizon ? HORIZON_RINGS : TUFT_RINGS;
-    /** How much of the layer is drawn, 0..1: a near layer comes and goes with the eye's distance (see `update`). */
-    const uGate = uniform(isLieOnly ? 0 : 1);
-    const uUseFocusDist = uniform(0);
+  // The squares of leaves are drawn in forms: the fine leaves' squares, and the tufts' (the far square and the
+  // horizon's). A form is one compute pass for all its squares, one set of buffers in which each square has its own
+  // stretch, and one shader of the leaves for each kind of geometry (the fine leaves' folded and flat). What tells
+  // one square from another (its cells, their spacing, its range, where it is centred, how much of it is drawn) is
+  // a row of a uniform table, never a number in a shader's code: on a phone a pipeline is a second or more to make,
+  // and before 0.2.5 every square had a compute pass and a shader of its own, the same code with a number changed.
+  /** A square of the field, as it is asked for. */
+  interface SquareDef {
+    L: GrassLayer;
+    name: string;
+    uFocus: THREE.UniformNode<"vec2", THREE.Vector2>;
+    /** The tufts' square toward the horizon. */
+    isHorizon?: boolean;
+    /** A square about a ball's lie: drawn only while the eye is close to a thing in the grass. */
+    isLieOnly?: boolean;
+  }
+  const lieDefs: NearLayer[] =
+    layers.near.length === 0
+      ? [
+          { count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 },
+          { count: 112, spacing: 0.0048, blades: 4, range: 0.27, within: 1.35 },
+        ]
+      : [{ count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 }];
+  const square = (L: GrassLayer, name: string, more: Partial<SquareDef> = {}): SquareDef => ({ L, name, uFocus: uniform(new THREE.Vector2()), ...more });
+  // (In the order they have always been made in, which is the order they are drawn in, and in which the leaves
+  // left at a place are taken together, `leavesLeft`: another order rounds otherwise.)
+  const squareDefs: SquareDef[] = [
+    square(layers.far, "Far"),
+    square({ count: 240, spacing: 0.36, blades: 4, range: HORIZON_RANGE }, "Horizon", { isHorizon: true }),
+    square(layers.peak, "Peak"),
+    square(layers.mid, "Mid", { uFocus: uMidFocus }),
+    ...layers.near.map((L, i) => square(L, `Near${i}`)),
+    ...lieDefs.map((L, i) => square(L, `NearLie${i}`, { isLieOnly: true })),
+    ...(layers.wide ? [square(layers.wide, "Wide")] : []),
+  ];
+  const isFine = (d: SquareDef) => d.name !== "Far" && d.name !== "Horizon";
+  /** A tuft square's joints' heights, four of them, the last again where it has fewer (see `makeForm`, row 5). */
+  const ringHeights = (d: SquareDef): [number, number, number, number] => {
+    const ys = [...(d.isHorizon ? HORIZON_RINGS : TUFT_RINGS).map((r) => r[1]), 1].filter((u) => u > 0);
+    if (ys.length > 4) throw new Error("a tuft has at most four joints above its root");
+    return [0, 1, 2, 3].map((i) => ys[Math.max(0, i - (4 - ys.length))]) as [number, number, number, number];
+  };
+  // Every draw of the grass's: one for each square, then the flowers' two (`bloomSites`). Five numbers to a draw,
+  // as an indirect draw reads them: indexCount, instanceCount, firstIndex, baseVertex, firstInstance. Each frame one
+  // pass empties every draw's instanceCount (`resetDraws`), and the compute passes count into them.
+  const DRAWS = squareDefs.length + 2;
+  const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array(DRAWS * 5), 5);
+  const drawStore = storage(drawArgs, "uint", DRAWS * 5).toAtomic();
+  const resetDraws = Fn(() => {
+    atomicStore(drawStore.element(instanceIndex.mul(5).add(1)), uint(0));
+  })().compute(DRAWS).setName("grass-reset");
+  /** How many of a square's rows the table has: see `makeForm`. */
+  const SQUARE_ROWS = 6;
+
+  /**
+   * A form of squares: its compute pass, its buffers, and its table. A square's rows of the table:
+   *  0  its cells a side, their spacing (m), its range (m), the height a stand must be under to grow in it (0: any)
+   *  1  where it is centred (x, z), how much of it is drawn (0..1), whether it thins from its own centre (1) or the eye's thick of things (0)
+   *  2  where its stretch of the buffers starts, which draw it is, its kind (fine: 0, 1 about a ball's lie, 2 that by
+   *     the ball between it and the eye; tufts: 0, 1 the horizon's), whether it casts the leaves' shadows
+   *  3  fine: how far from the eye it is worked out at all, its range over `LEAF_REACH`, 0.6 of its height limit;
+   *     tufts: its range plus 1 and plus 1.5, 0.12 and 0.88 of it
+   *  4  tufts: 0.3 and 0.8 of its range (`tuftKept`), and 31.7 less half its cells a side (`placeInSquare`'s `tuftShift`)
+   *  5  tufts: the heights of their joints above the ground (shares of the leaf), four of them: a square with
+   *     fewer has its own again, which comes to the same where only the most of them is wanted (`leaf`)
+   * Rows 0, 2, 3, 4 and 5 are set as it is made; row 1 each frame, before the pass.
+   */
+  const makeForm = (fine: boolean, defs: SquareDef[], formName: string) => {
+    const totals = defs.map((d) => d.L.count * d.L.count);
+    const bases = totals.map((_, i) => totals.slice(0, i).reduce((a, b) => a + b, 0));
+    const sum = totals.reduce((a, b) => a + b, 0);
     // What the compute pass leaves for each plant: its lean (x, z), height and gust;
     // its species and reach (a tuft) or broadening (a fine plant); its lit colour and the ground's height.
     // (The card writes them all: the processor's zeros are let go of once the buffers are made.)
-    const stateAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const shapeAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const colAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const stateStore = storage(stateAttr, "vec4", total);
-    const shapeStore = storage(shapeAttr, "vec4", total);
-    const colStore = storage(colAttr, "vec4", total);
+    const stateAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const shapeAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const colAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const stateStore = storage(stateAttr, "vec4", sum);
+    const shapeStore = storage(shapeAttr, "vec4", sum);
+    const colStore = storage(colAttr, "vec4", sum);
     // Only the plants that grow and are in view are drawn. The compute pass writes each of those into
-    // the next free place in the buffers (with which plant of the square it is, for the leaf shader to
-    // place it again) and counts them into the draw's own arguments, so the draw is of that many and
+    // the next free place in its square's stretch of the buffers (with which plant of the square it is, for the
+    // leaf shader to place it again) and counts them into the square's draw, so the draw is of that many and
     // no plant that is not seen costs a vertex.
-    const cellAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const cellStore = storage(cellAttr, "vec4", total);
-    /** indexCount, instanceCount, firstIndex, baseVertex, firstInstance. */
-    const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([L.blades * layerRings.length * (foldedLayer ? 12 : 6), 0, 0, 0, 0]), 5);
-    const drawStore = storage(drawArgs, "uint", 5).toAtomic();
-    const reset = Fn(() => {
-      atomicStore(drawStore.element(1), uint(0));
-    })().compute(1).setName(`grass-${name}-reset`);
-
-    /** Where plant `instanceIndex` grows: its cell of the square, scattered within it (placement.ts). */
-    const place = (idx: THREE.Node<"uint"> | THREE.Node<"float">) => placeInSquare(idx, L.count, L.spacing, uFocus, fine);
+    const cellAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const cellStore = storage(cellAttr, "vec4", sum);
+    const tableV = defs.flatMap((d, i) => {
+      const r = d.L.range;
+      const below = (d.L as NearLayer).below ?? 0;
+      const kind = fine ? (d.isLieOnly ? (i === defs.findIndex((e) => e.isLieOnly) && layers.near.length > 0 ? 2 : 1) : 0) : d.isHorizon ? 1 : 0;
+      const casts = fine && !d.isLieOnly && r < SHADOW_NEAR_RANGE_M ? 1 : 0;
+      return [
+        new THREE.Vector4(d.L.count, d.L.spacing, r, below),
+        new THREE.Vector4(0, 0, d.isLieOnly ? 0 : 1, 0),
+        new THREE.Vector4(bases[i], squareDefs.indexOf(d), kind, casts),
+        fine ? new THREE.Vector4(Math.min(40, r * LEAF_REACH * 1.05 + 1.5), r / LEAF_REACH, below * 0.6, 0) : new THREE.Vector4(r + 1, r + 1.5, r * 0.12, r * 0.88),
+        new THREE.Vector4(r * 0.3, r * 0.8, fine ? 0 : Math.fround(Math.fround(31.7) - d.L.count * 0.5), 0),
+        new THREE.Vector4(...ringHeights(d)),
+      ];
+    });
+    const table = uniformArray(tableV, "vec4");
+    /** A square's rows of the table, by its place in the form. */
+    const squareOf = (sq: Int) => {
+      const rowOf = (j: number) => table.element(sq.mul(SQUARE_ROWS).add(j)) as unknown as Vec4;
+      return { size: rowOf(0), focus: rowOf(1), at: rowOf(2), cut: rowOf(3), kept: rowOf(4), rings: rowOf(5) };
+    };
+    /** The squares drawn this frame, in the rows of the dispatch: each its place in the form. */
+    const runsV = defs.map(() => new THREE.Vector4());
+    const runs = uniformArray(runsV, "vec4");
 
     const compute = Fn(() => {
-      const { cell, r0, xz } = place(instanceIndex);
+      // (Which square this is: the dispatch's rows are the squares drawn this frame, `runs`.)
+      const sq = int((runs.element(globalId.y) as unknown as Vec4).x);
+      const { size, focus: sqFocus, at: sqAt, cut: sqCut, kept: sqKept } = squareOf(sq);
+      const idx = globalId.x;
+      const inSquare = float(idx).lessThan(size.x.mul(size.x));
+      const { cell, r0, xz } = placeInSquare(idx, size.x, size.y, vec2(sqFocus.x, sqFocus.y), fine, sqKept.z);
       const outState = vec4(0, 0, 0, 0).toVar();
       const outShape = vec4(0, 0, 0, 0).toVar();
       const outCol = vec4(0, 0, 0, 0).toVar();
       const toCell = xz.sub(vec2(uCamPos.x, uCamPos.z));
       const dist2d = length(toCell);
       // (The fine leaves are computed only where the picture is: within the frustum, or within some 53 degrees when `frustumCull` is off.)
+      // (A tuft square is the far one or the horizon's: `sqAt.z`.)
+      const isHorizon = sqAt.z.greaterThan(0.5);
       const coneOk = fine
         ? dist2d.lessThan(40).and(dist2d.lessThan(1.5).or(dot(toCell, uCamFwd).greaterThan(dist2d.mul(uFineCone))))
-        : isHorizon
-          ? dist2d.lessThan(L.range + 1.5).and(dist2d.greaterThan(12)).and(dot(toCell, uCamFwd).greaterThan(dist2d.mul(-0.35)))
-          : dist2d.lessThan(L.range + 1).and(dist2d.lessThan(3.5).or(dot(toCell, uCamFwd).greaterThan(dist2d.mul(-0.35))));
-      const reachOk = fine
-        ? dist2d.lessThan(Math.min(40, L.range * LEAF_REACH * 1.05 + 1.5))
-        : isHorizon
-          ? dist2d.lessThan(L.range + 1.5).and(dist2d.greaterThan(12))
-          : dist2d.lessThan(L.range + 1.5);
+        : isHorizon.select(
+            dist2d.lessThan(sqCut.y).and(dist2d.greaterThan(12)).and(dot(toCell, uCamFwd).greaterThan(dist2d.mul(-0.35))),
+            dist2d.lessThan(sqCut.x).and(dist2d.lessThan(3.5).or(dot(toCell, uCamFwd).greaterThan(dist2d.mul(-0.35)))),
+          );
+      const reachOk = fine ? dist2d.lessThan(sqCut.x) : isHorizon.select(dist2d.lessThan(sqCut.y).and(dist2d.greaterThan(12)), dist2d.lessThan(sqCut.y));
       const inView = uDistCull.x.greaterThan(0.5).select(reachOk, coneOk);
 
-      If(inView, () => {
+      If(inSquare.and(inView), () => {
         const ground = height.sample(xz);
         const gy = ground.height;
         const root = vec3(xz.x, gy, xz.y);
@@ -3200,8 +3290,8 @@ export function createGrass(options: GrassOptions): Grass {
           const stand = row(k, 0);
           const habit = row(k, 3);
           const tall0 = stand.x;
-          const castsShadow = fine && !isLieOnly && L.range < SHADOW_NEAR_RANGE_M;
-          const shadowPad = castsShadow ? uShadowOn.mul(min(tall0.div(max(uSun.y, float(0.15))), float(0.75))) : float(0);
+          // (Only the squares that cast the leaves' shadows, `sqAt.w`: fine, not the lie's, and near.)
+          const shadowPad = fine ? uShadowOn.mul(min(tall0.div(max(uSun.y, float(0.15))), float(0.75))).mul(sqAt.w) : float(0);
           // (This species' own reach, as `plantReach` works it out: its patches, its spread or its mown
           // leaves' length, and the luck of the plant, its stand and its seed.)
           const bladeMost = max(float(1).add(stand.y.mul(0.5)), step(float(0.5), row(k, 2).x).mul(1.8));
@@ -3229,38 +3319,38 @@ export function createGrass(options: GrassOptions): Grass {
             // A fine square keeps all its leaves at its centre and steadily fewer
             // outward, none at its range (no smoothstep: its flat ends would show
             // as a ring where the thinning starts and another where it ends).
-            const fadeDist = fine ? distance(xz, uFocus) : dist;
-            const fineDist = isLieOnly ? fadeDist : uUseFocusDist.greaterThan(0.5).select(fadeDist, fromThick(xz));
-            const fineRange = isLieOnly ? float(L.range / LEAF_REACH) : uUseFocusDist.greaterThan(0.5).select(float(L.range / LEAF_REACH), float(L.range));
+            const fadeDist = fine ? distance(xz, vec2(sqFocus.x, sqFocus.y)) : dist;
+            // (A square about the ball's lie, `sqAt.z`, is always thinned from its own centre.)
+            const byFocus = max(sqAt.z, sqFocus.w).greaterThan(0.5);
+            const fineDist = byFocus.select(fadeDist, fromThick(xz));
+            const fineRange = byFocus.select(sqCut.y, size.z);
             // (Most of a stand of stems is drawn however thin they are in the picture: a stem to the knee is seen as a
             // line long after it is too thin to be seen as a breadth, and from above a marsh without them is its bare floor.)
-            const viewShare0 = (fine ? leavesAt(fineDist, fineRange).mul(max(leafSeen(row(k, 1).x.add(row(k, 1).y.mul(0.5)), dist), row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(L.range * 0.12).div(L.range * 0.88)), float(0), float(1)), float(0.85)))
+            const viewShare0 = (fine ? leavesAt(fineDist, fineRange).mul(max(leafSeen(row(k, 1).x.add(row(k, 1).y.mul(0.5)), dist), row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(sqCut.z).div(sqCut.w)), float(0), float(1)), float(0.85)))
               .mul(mix(float(1), mix(float(0.74), float(1), chaosThick), disorder))
               .mul(float(1).sub(uStyle.x.mul(0.6)))
               .mul(uAmount)
               // (Fewer seen from higher up, each broader: see `HEIGHT_THIN_FROM_M`.)
               .mul(heightShare());
-            const viewShare = viewShare0.mul(uGate);
+            const viewShare = viewShare0.mul(sqFocus.z);
             // (A density up to 1 is the share of plants that grow; above it every plant grows, with more leaves: see `leaf`.)
-            const below = (L as NearLayer).below ?? 0;
-            let shortEnough: THREE.Node<"float">;
-            if (isLieOnly) {
-              if (name === "NearLie0" && layers.near.length > 0) {
-                const toCamLie = vec2(uCamPos.x.sub(uFocus.x), uCamPos.z.sub(uFocus.y));
-                const dirLie = toCamLie.div(max(length(toCamLie), float(1e-4)));
-                const relLie = xz.sub(uFocus);
-                const alongLie = dot(relLie, dirLie);
-                const asideLie = abs(relLie.x.mul(dirLie.y).sub(relLie.y.mul(dirLie.x)));
-                shortEnough = smoothstep(float(0.022), float(0.029), tall0)
-                  .mul(float(1).sub(smoothstep(float(0.0012), float(0.0022), row(k, 1).x)))
-                  .mul(step(asideLie, float(0.06)))
-                  .mul(step(float(-0.08), alongLie))
-                  .mul(step(alongLie, float(0.17)));
-              } else {
-                shortEnough = smoothstep(float(0.015), float(0.025), tall0);
-              }
-            } else {
-              shortEnough = below > 0 ? float(1).sub(smoothstep(float(below * 0.6), float(below), tall0)) : float(1);
+            // (Which stands grow in the square: those shorter than its `below`; in a square about a ball's lie,
+            // `sqAt.z`, those short enough to lie in, and in the first of those when there are near squares (2)
+            // only the strip between the ball and the eye.)
+            let shortEnough: THREE.Node<"float"> = size.w.greaterThan(0).select(float(1).sub(smoothstep(sqCut.z, size.w, tall0)), float(1));
+            if (fine) {
+              const focusLie = vec2(sqFocus.x, sqFocus.y);
+              const toCamLie = vec2(uCamPos.x.sub(focusLie.x), uCamPos.z.sub(focusLie.y));
+              const dirLie = toCamLie.div(max(length(toCamLie), float(1e-4)));
+              const relLie = xz.sub(focusLie);
+              const alongLie = dot(relLie, dirLie);
+              const asideLie = abs(relLie.x.mul(dirLie.y).sub(relLie.y.mul(dirLie.x)));
+              const byTheBall = smoothstep(float(0.022), float(0.029), tall0)
+                .mul(float(1).sub(smoothstep(float(0.0012), float(0.0022), row(k, 1).x)))
+                .mul(step(asideLie, float(0.06)))
+                .mul(step(float(-0.08), alongLie))
+                .mul(step(alongLie, float(0.17)));
+              shortEnough = sqAt.z.greaterThan(1.5).select(byTheBall, sqAt.z.greaterThan(0.5).select(smoothstep(float(0.015), float(0.025), tall0), shortEnough));
             }
             const keepShare = viewShare.mul(min(density, float(1))).mul(shortEnough);
             // (Kept by the cell's rank, not a coin of its own: whatever the share, those kept are evenly spread. A
@@ -3269,10 +3359,8 @@ export function createGrass(options: GrassOptions): Grass {
             const cosView = clamp(abs(dot(ground.normal, normalize(uCamPos.sub(root)))), float(0), float(1));
             const hStart = uTransTuftC.z;
             const hEnd = max(uTransTuftC.w, hStart.add(2));
-            const handoff = isHorizon
-              ? smoothstep(hStart, hEnd, dist)
-              : mix(float(1), float(1).sub(smoothstep(hStart, hEnd, dist)), uDistCull.w);
-            const tuftShare = tuftKept(dist, L.range, cosView).mul(min(density, float(1))).mul(handoff);
+            const handoff = isHorizon.select(smoothstep(hStart, hEnd, dist), mix(float(1), float(1).sub(smoothstep(hStart, hEnd, dist)), uDistCull.w));
+            const tuftShare = tuftKept(dist, sqKept, cosView).mul(min(density, float(1))).mul(handoff);
             const thin = step(rank, fine ? keepShare : tuftShare);
 
             // A fine leaf stands on its root, so it grows right up to the border: every place is one species'
@@ -3282,7 +3370,7 @@ export function createGrass(options: GrassOptions): Grass {
             const rooted = fine ? float(1) : step(float(EDGE_KEEP), here.edge);
             const reach = clamp(here.edge.sub(EDGE_KEEP), float(0), float(REACH_MAX));
             const fadeStart = mix(float(0.6), float(0.82), float(1).sub(smoothstep(float(0.08), float(0.4), cosView)).mul(uDistCull.z));
-            const rangeFade = fine ? float(1) : float(1).sub(smoothstep(float(L.range).mul(fadeStart), float(L.range), fadeDist));
+            const rangeFade = fine ? float(1) : float(1).sub(smoothstep(size.z.mul(fadeStart), size.z, fadeDist));
             const unmown = float(1).sub(step(float(0.5), row(k, 2).x));
             const tuftsForUnseen = max(smoothstep(float(TUFTS_FOR_UNSEEN_FROM_M), float(TUFTS_FOR_UNSEEN_FROM_M * 2.5), tall0), unmown.mul(smoothstep(float(UNMOWN_TUFTS_FROM_M), float(UNMOWN_TUFTS_FROM_M * 2), tall0))).mul(uTransTuftA.w);
             const leavesUnseen = fine ? float(0) : float(1).sub(leavesLeft(xz, row(k, 1).x.add(row(k, 1).y.mul(0.5)))).mul(tuftsForUnseen);
@@ -3300,14 +3388,17 @@ export function createGrass(options: GrassOptions): Grass {
                 const camXZ = vec2(uCamPos.x, uCamPos.z);
                 const tNear1 = clamp(float(1).sub(float(2.8).div(dist2d)), float(0.15), float(0.96));
                 const tNear2 = clamp(float(1).sub(float(6.0).div(dist2d)), float(0.15), float(0.92));
-                for (const t of [float(0.2), float(0.42), float(0.64), float(0.82), tNear2, tNear1]) {
+                // (The six points along the ray in a shader loop, not six copies of the ground's lookup.)
+                const along = array([float(0.2), float(0.42), float(0.64), float(0.82), tNear2, tNear1]).toVar();
+                namedLoop(int(6), "rayPoint", (rayPoint) => {
+                  const t = (along as unknown as { element(i: Int): THREE.Node<"float"> }).element(rayPoint);
                   const sampleXZ = mix(xz, camXZ, t);
                   const terrainY = height.sample(sampleXZ).height;
                   const rayY = mix(tipY, uCamPos.y, t);
                   If(terrainY.sub(0.02).greaterThanEqual(rayY), () => {
                     occluded.assign(float(1));
                   });
-                }
+                });
               });
               const grow = preGrow.mul(float(1).sub(occluded));
 
@@ -3406,25 +3497,74 @@ export function createGrass(options: GrassOptions): Grass {
       });
 
       If(outState.z.greaterThan(1e-4), () => {
-        const slot = atomicAdd(drawStore.element(1), uint(1));
+        // (Into the square's own stretch of the buffers, `sqAt.x` on, counted in its own draw's arguments, `sqAt.y`.)
+        const slot = uint(sqAt.x).add(atomicAdd(drawStore.element(uint(sqAt.y).mul(5).add(1)), uint(1)));
         stateStore.element(slot).assign(outState);
         shapeStore.element(slot).assign(outShape);
         colStore.element(slot).assign(outCol);
-        cellStore.element(slot).assign(vec4(float(instanceIndex), 0, 0, 0));
+        cellStore.element(slot).assign(vec4(float(idx), 0, 0, 0));
       });
-    })().compute(total).setName(`grass-${name}`);
+    })().computeKernel([64]).setName(`grass-${formName}`);
 
+    /** Writes the squares' rows that change, and works out this frame's pass: nothing when none of the form is drawn. */
+    const frame = (squares: { visible: boolean; uFocus: THREE.UniformNode<"vec2", THREE.Vector2>; uGate: THREE.UniformNode<"float", number>; uUseFocusDist: THREE.UniformNode<"float", number> }[]): [number, number, number] | null => {
+      let n = 0;
+      let most = 0;
+      squares.forEach((s, i) => {
+        tableV[i * SQUARE_ROWS + 1].set(s.uFocus.value.x, s.uFocus.value.y, s.uGate.value, s.uUseFocusDist.value);
+        if (!s.visible) return;
+        runsV[n++].x = i;
+        most = Math.max(most, totals[i]);
+      });
+      return n === 0 ? null : [Math.ceil(most / 64), n, 1];
+    };
+    /**
+     * A square's leaves, for its material: where its plant `instanceIndex` of the draw grows and what was worked
+     * out for it, from its stretch of the buffers. `uSquare` is the square's place in the form.
+     */
+    const stateRead = storage(stateAttr, "vec4", sum).toReadOnly();
+    const shapeRead = storage(shapeAttr, "vec4", sum).toReadOnly();
+    const colRead = storage(colAttr, "vec4", sum).toReadOnly();
+    const cellRead = storage(cellAttr, "vec4", sum).toReadOnly();
+    const plantOf = (uSquare: THREE.UniformNode<"float", number>): LeafPlace => {
+      const { size, focus, at, kept } = squareOf(int(uSquare));
+      const i = uint(at.x).add(instanceIndex);
+      const { hcell, r0, xz } = placeInSquare((cellRead.element(i) as unknown as Vec4).x, size.x, size.y, vec2(focus.x, focus.y), fine, kept.z);
+      return { hcell, r0, xz, plant: { st: stateRead.element(i) as unknown as Vec4, sh: shapeRead.element(i) as unknown as Vec4, col: colRead.element(i) as unknown as Vec4 } };
+    };
+    return { compute, frame, plantOf, squareOf, totals, attrs: [stateAttr, shapeAttr, colAttr, cellAttr] };
+  };
+  const fineForm = makeForm(true, squareDefs.filter(isFine), "fine");
+  const tuftForm = makeForm(false, squareDefs.filter((d) => !isFine(d)), "tufts");
+
+  /** A square's leaves: its geometry, its draw, its material. Each kind of geometry of a form is one shader. */
+  const makeLayer = (d: SquareDef) => {
+    const { L, name, uFocus } = d;
+    const fine = isFine(d);
+    const isHorizon = !!d.isHorizon;
+    const isLieOnly = !!d.isLieOnly;
+    const form = fine ? fineForm : tuftForm;
+    const inForm = squareDefs.filter((e) => isFine(e) === fine).indexOf(d);
+    const total = form.totals[inForm];
+    // (A leaf of the nearest squares is seen large: it has five joints to bend by, where three carry one further off.)
+    // (And those leaves are folded along the rib, in their geometry: far ones are too small for it to show.)
+    const foldedLayer = fine && name.startsWith("Near") && !isLieOnly;
+    const layerRings = fine ? (foldedLayer ? fineRings(FINE_RINGS, 5) : FINE_RINGS) : isHorizon ? HORIZON_RINGS : TUFT_RINGS;
+    /** How much of the layer is drawn, 0..1: a near layer comes and goes with the eye's distance (see `update`). */
+    const uGate = uniform(isLieOnly ? 0 : 1);
+    const uUseFocusDist = uniform(0);
+    const uSquare = uniform(inForm);
+    const draw = squareDefs.indexOf(d);
+    (drawArgs.array as Uint32Array)[draw * 5] = L.blades * layerRings.length * (foldedLayer ? 12 : 6);
     const geo = bladeGeometry(L.blades, layerRings, foldedLayer);
-    geo.setAttribute("aGrassState", stateAttr);
-    geo.setAttribute("aGrassShape", shapeAttr);
-    geo.setAttribute("aGrassColor", colAttr);
-    geo.setAttribute("aGrassCell", cellAttr);
     geo.instanceCount = total;
-    geo.setIndirect(drawArgs);
-    const mat = leafMaterial(() => {
-      const { hcell, r0, xz } = place(attribute("aGrassCell", "vec4").x);
-      return { hcell, r0, xz };
-    }, { fine, field: true, range: L.range, spacing: L.spacing, folded: foldedLayer, horizon: isHorizon, ringYs: [...layerRings.map((r) => r[1]), 1] }, name);
+    geo.setIndirect(drawArgs, draw * 20);
+    const { size, at: sqAt, kept, rings } = form.squareOf(int(uSquare));
+    const mat = leafMaterial(
+      () => form.plantOf(uSquare),
+      { fine, field: true, range: L.range, spacing: size.y, kept, folded: foldedLayer, horizon: fine ? false : sqAt.z, ringYs: [...layerRings.map((r) => r[1]), 1], tuftRings: fine ? undefined : rings },
+      fine ? (foldedLayer ? "Folded" : "Flat") : "Tufts",
+    );
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `grass-${name}`;
     // (Its plants are wherever the camera is; there is no box to cull it by.)
@@ -3433,24 +3573,15 @@ export function createGrass(options: GrassOptions): Grass {
     materials.push(mat);
     group.add(mesh);
     if (fine && !isLieOnly) fineSquares.push({ uFocus, uGate, range: L.range });
-    return { compute, reset, uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, drawArgs, attrs: [stateAttr, shapeAttr, colAttr, cellAttr, drawArgs], total, leaves: total * L.blades };
+    return { uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, draw, total, leaves: total * L.blades };
   };
 
-  const far = makeLayer(layers.far, false, "Far", uniform(new THREE.Vector2()));
-  const horizon = makeLayer({ count: 240, spacing: 0.36, blades: 4, range: HORIZON_RANGE }, false, "Horizon", uniform(new THREE.Vector2()), true);
-  const peak = makeLayer(layers.peak, true, "Peak", uniform(new THREE.Vector2()));
-  const mid = makeLayer(layers.mid, true, "Mid", uMidFocus);
-  const nears = layers.near.map((L, i) => ({ L, layer: makeLayer(L, true, `Near${i}`, uniform(new THREE.Vector2())) }));
-  const lieDefs: NearLayer[] =
-    layers.near.length === 0
-      ? [
-          { count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 },
-          { count: 112, spacing: 0.0048, blades: 4, range: 0.27, within: 1.35 },
-        ]
-      : [{ count: 64, spacing: 0.0028, blades: 4, range: 0.105, within: 1.35 }];
-  const lieNears = lieDefs.map((L, i) => makeLayer(L, true, `NearLie${i}`, uniform(new THREE.Vector2()), false, true));
-  const wide = layers.wide ? makeLayer(layers.wide, true, "Wide", uniform(new THREE.Vector2())) : null;
-  const all = [far, horizon, ...nears.map((n) => n.layer), ...lieNears, peak, mid, ...(wide ? [wide] : [])];
+  const squares = squareDefs.map(makeLayer);
+  const layerNamed = (name: string) => squares[squareDefs.findIndex((d) => d.name === name)];
+  const far = layerNamed("Far");
+  const horizon = layerNamed("Horizon");
+  const wide = layers.wide ? layerNamed("Wide") : null;
+  const all = [far, horizon, ...squares.filter((l) => l.isNear && !l.isLieOnly), ...squares.filter((l) => l.isLieOnly), layerNamed("Peak"), layerNamed("Mid"), ...(wide ? [wide] : [])];
   const shown = { tufts: true, leaves: true };
 
   const createSpecimen = (at: { x: number; y: number; z: number }): Specimen => {
@@ -4013,15 +4144,17 @@ export function createGrass(options: GrassOptions): Grass {
    * nearest of the colonies about it, each kept if it suits (`kept`, by the ground at its own centre),
    * its own size and its own thickness, plus the strays. Within a shader function (`Fn`).
    */
-  const colonyAt = (xz: Vec2, radius: THREE.Node<"float">, kept: (centre: Vec2) => THREE.Node<"float">, salt: number): THREE.Node<"float"> => {
+  const colonyAt = (xz: Vec2, radius: THREE.Node<"float">, kept: (centre: Vec2) => THREE.Node<"float">, salted: Vec2): THREE.Node<"float"> => {
     const cellM = radius.mul(COLONY_APART);
     const g = xz.div(cellM);
     const home = floor(g);
     const thick = float(0).toVar();
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const cell = home.add(vec2(dx, dz));
-        const hc = mod(cell, float(4096)).add(vec2(salt * 0.731, salt * 0.317));
+    // (The nine squares about the place, a row at a time: a shader loop, not nine copies of its body. `salted`: the
+    // colony's salt (`colonySalt`), as the two numbers the squares' hashes are moved by.)
+    namedLoop(int(9), "colonyCell", (colonyCell) => {
+      {
+        const cell = home.add(vec2(float(colonyCell.mod(3)).sub(1), float(colonyCell.div(3)).sub(1)));
+        const hc = mod(cell, float(4096)).add(salted);
         // (Somewhere in its square, not on its edge; most small and a few large; some thick, some thin.)
         const centre = cell.add(vec2(hash21(hc.add(1.3)), hash21(hc.add(7.9))).mul(0.7).add(0.15)).mul(cellM);
         const reach = radius.mul(exp(hash21(hc.add(4.1)).sub(0.5).mul(1.3)));
@@ -4030,43 +4163,57 @@ export function createGrass(options: GrassOptions): Grass {
         const d2 = dot(xz.sub(centre), xz.sub(centre)).div(reach.mul(reach));
         thick.assign(max(thick, heart.mul(exp(d2.mul(-1.6))).mul(there)));
       }
-    }
+    });
     return thick;
   };
   /**
-   * A square of places for flowers, and the pass that works them out. `from` and `to`: the distances from the
-   * eye (m) between which the square's flowers are drawn at all; a place outside them is not worked out.
+   * The squares of places for flowers (the near one and the far one), and the one pass that works them all out.
+   * `from` and `to`: the distances from the eye (m) between which a square's flowers are drawn at all; a place
+   * outside them is not worked out. (One pass for both, each in its own stretch of the buffers: they are always
+   * worked out together, and before 0.2.5 each was a pipeline of its own, the same code with its numbers changed.)
    */
-  const bloomSites = (L: { count: number; spacing: number; ahead: number }, from: number, to: number) => {
-    const total = L.count * L.count;
+  const bloomSites = (squares: { count: number; spacing: number; ahead: number; from: number; to: number }[]) => {
+    const totals = squares.map((L) => L.count * L.count);
+    const [nearTotal] = totals;
+    const total = totals[0] + totals[1];
     // What the pass leaves for each flower: its root and which flower it is (`BLOOM_KEY`), its head and its own
     // luck, the way its head faces and how tall it stands.
-    const rootAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const headAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
-    const upAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
+    const rootAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
+    const headAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
+    const upAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
     const rootStore = storage(rootAttr, "vec4", total);
     const headStore = storage(headAttr, "vec4", total);
     const upStore = storage(upAttr, "vec4", total);
     // Few places hold a flower (well under one in fifty). As the leaves' squares do (`makeLayer`), the pass
     // writes each flower into the next free place in the buffers and counts them into the draw's own
     // arguments, so the draw is of the flowers alone and an empty place costs no vertex. (Four storage
-    // buffers of its own, and the host's heights: a shader stage is sure of only eight.)
-    /** indexCount (set by `attach`), instanceCount, firstIndex, baseVertex, firstInstance. */
-    const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 0, 0, 0, 0]), 5);
-    const drawStore = storage(drawArgs, "uint", 5).toAtomic();
-    const reset = Fn(() => {
-      atomicStore(drawStore.element(1), uint(0));
-    })().compute(1).setName(`grass-sites${L.count}-reset`);
+    // buffers of its own, and the host's heights: a shader stage is sure of only eight.) The squares' draws are
+    // the grass's last two (`drawArgs`).
+    const firstDraw = DRAWS - 2;
     const compute = Fn(() => {
-      const idx = float(instanceIndex);
-      const gx = mod(idx, float(L.count));
-      const gz = floor(idx.div(float(L.count)));
-      const middle = vec2(uCamPos.x, uCamPos.z).add(uCamFwd.mul(L.ahead));
-      const cell = floor(middle.div(L.spacing)).add(vec2(gx, gz)).sub(L.count * 0.5);
-      const hcell = mod(cell, float(1024)).add(vec2(L.count * 0.37, L.count * 0.11));
-      const r0 = hashCell(hcell);
-      const r1 = hashCell(hcell.add(31.7));
-      const xz = cell.add(vec2(r0, r1)).mul(L.spacing);
+      // (Which square the place is of, and its numbers: the near square's places first, then the far one's.)
+      const isFar = instanceIndex.greaterThanEqual(uint(nearTotal));
+      const bySquare = (of: (L: (typeof squares)[number]) => number) => isFar.select(float(of(squares[1])), float(of(squares[0])));
+      const idx = float(instanceIndex.sub(isFar.select(uint(nearTotal), uint(0))));
+      const count = bySquare((L) => L.count);
+      const spacing = bySquare((L) => L.spacing);
+      const from = bySquare((L) => L.from);
+      const to = bySquare((L) => L.to);
+      const gx = mod(idx, count);
+      const gz = floor(idx.div(count));
+      const middle = vec2(uCamPos.x, uCamPos.z).add(uCamFwd.mul(bySquare((L) => L.ahead)));
+      const cell = floor(middle.div(spacing)).add(vec2(gx, gz)).sub(bySquare((L) => L.count * 0.5));
+      // (The place's hashes: of its cell within a repeat of 1024, moved by the square's own two numbers and by one
+      // of the hash's. Those two come added as one number, as the compiler added them while both were written
+      // into the code (before 0.2.5), so the flowers stand where they always have: `placeInSquare` says why.)
+      const hcell = mod(cell, float(1024));
+      const moved = (by: number) => {
+        const sum = (a: number) => (by === 0 ? a : Math.fround(Math.fround(a) + Math.fround(by)));
+        return hashCell(hcell.add(vec2(bySquare((L) => sum(L.count * 0.37)), bySquare((L) => sum(L.count * 0.11)))));
+      };
+      const r0 = moved(0);
+      const r1 = moved(31.7);
+      const xz = cell.add(vec2(r0, r1)).mul(spacing);
       const here = map.sample(xz);
       const k = int(min(here.species, float(MAX_SPECIES - 1)));
       const ids = row(k, 13);
@@ -4090,7 +4237,7 @@ export function createGrass(options: GrassOptions): Grass {
         const frustumOk = uDistCull.x.greaterThan(0.5).select(inFrustum(root.add(vec3(0, uBloomReach.mul(0.5), 0)), uBloomReach), backOk);
         const inSight = away.lessThan(to).and(away.greaterThan(from)).and(frustumOk);
         If(inSight, () => {
-          const luck = hashCell(hcell.add(57.1));
+          const luck = moved(57.1);
           const perM2 = row(k, 14);
           const cover = row(k, 15);
           const site = row(k, 16);
@@ -4107,34 +4254,41 @@ export function createGrass(options: GrassOptions): Grass {
           // (Its plants: the place's square, the squares a little warped so they do not line up.)
           const plantWarp = noise(xz.div(1.3).add(0.19));
           const plantCell = floor(xz.add(vec2(plantWarp.r, plantWarp.b).sub(0.5).mul(PLANT_M)).div(PLANT_M));
-          const habitat = (at: Vec2, j: number) => {
-            const n = noise(at.div(HABITAT_M).add(vec2(0.13 + j * 0.29, 0.61 - j * 0.17)));
-            return smoothstep(float(0.36), float(0.64), [n.r, n.g, n.b, n.a][j]);
+          // (Each of the flowers' own numbers, one to a bloom of the species', as they always were: `bloom` picks them.)
+          const perBloom = (of: (j: number) => [number, number]) => array(Array.from({ length: MAX_BLOOMS }, (_, j) => vec2(...of(j)))).toVar();
+          const habitatAt = perBloom((j) => [0.13 + j * 0.29, 0.61 - j * 0.17]);
+          const plantAt = perBloom((j) => [3.7 + j * 1.9, 8.3 - j * 2.3]);
+          const colonySalt = perBloom((j) => [(11 + j * 17) * 0.731, (11 + j * 17) * 0.317]);
+          const nth = <T,>(v: unknown, j: Int) => (v as { element(i: Int): T }).element(j);
+          const habitat = (at: Vec2, j: Int) => {
+            const n = noise(at.div(HABITAT_M).add(nth<Vec2>(habitatAt, j)));
+            return smoothstep(float(0.36), float(0.64), nth<THREE.Node<"float">>(n, j));
           };
           const patched = smoothstep(float(0.35), float(0.65), inPatch(xz, k));
           // (On the species' tussocks: a tussock grass's flowering stems rise from its tussocks, not the open ground.)
           const clump = nearestClump(xz, k);
           const onTussock = step(float(0.5), tussockOf(clump.best, clump.id, k, here.edge, float(0)));
-          const pick = hashCell(hcell.add(91.7));
+          const pick = moved(91.7);
           const chosen = float(-1).toVar();
           const upTo = float(0).toVar();
-          for (let j = 0; j < MAX_BLOOMS; j++) {
-            const at = (v: Vec4) => [v.x, v.y, v.z, v.w][j];
+          // (The species' blooms in a shader loop, not a copy of its body for each.)
+          namedLoop(int(MAX_BLOOMS), "bloom", (j) => {
+            const at = (v: Vec4) => nth<THREE.Node<"float">>(v, j);
             // (How many of the places for a colony hold one: its cover over the share all of them would take, twice
             // that where the ground suits it, as about half of it does; more on the ground's lie it likes.)
             const fRow = int(max(at(ids), float(0)));
             const radius = frow(fRow, 2).w;
             const least = frow(fRow, 4).x;
             const suits = (centre: Vec2) => clamp(at(cover).div(COLONY_SHARE).mul(2).mul(float(1).add(at(site).mul(dryAt(centre)).mul(1.8))), float(0), float(1)).mul(habitat(centre, j)).mul(open(centre, least));
-            const aPlant = step(hash21(mod(plantCell, float(4096)).add(vec2(3.7 + j * 1.9, 8.3 - j * 2.3))), float(PLANT_SHARE)).div(PLANT_SHARE);
-            const thick = colonyAt(xz, radius, suits, 11 + j * 17).add(habitat(xz, j).mul(STRAYS)).mul(open(xz, least)).mul(aPlant);
+            const aPlant = step(hash21(mod(plantCell, float(4096)).add(nth<Vec2>(plantAt, j))), float(PLANT_SHARE)).div(PLANT_SHARE);
+            const thick = colonyAt(xz, radius, suits, nth<Vec2>(colonySalt, j)).add(habitat(xz, j).mul(STRAYS)).mul(open(xz, least)).mul(aPlant);
             // (`where`: 0 in colonies, 1 in the patches, 2 in colonies on the tussocks.)
             const inDrifts = thick.mul(step(float(1e-3), at(cover)));
             const inDrift = mix(mix(inDrifts, patched, step(float(0.5), at(inPatches))), inDrifts.mul(onTussock), step(float(1.5), at(inPatches)));
             // (A place has one flower at most: each flower takes its own share of the places, one after another.)
-            upTo.addAssign(at(perM2).mul(L.spacing * L.spacing).mul(inDrift).mul(uAmount).mul(step(float(-0.5), at(ids))));
+            upTo.addAssign(at(perM2).mul(bySquare((L) => L.spacing * L.spacing)).mul(inDrift).mul(uAmount).mul(step(float(-0.5), at(ids))));
             chosen.assign(chosen.lessThan(0).and(pick.lessThan(upTo)).select(at(ids), chosen));
-          }
+          });
           const alive = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge)).toVar();
           const f = int(max(chosen, float(0)));
           // How tall it stands: its own height, some more and some less; and in grass as tall as it or taller,
@@ -4165,7 +4319,7 @@ export function createGrass(options: GrassOptions): Grass {
             });
           });
           // (The head faces up the stalk, each tipped a little its own way.)
-          const tip = vec2(hashCell(hcell.add(13.9)), hashCell(hcell.add(71.3))).sub(0.5).mul(0.5);
+          const tip = vec2(moved(13.9), moved(71.3)).sub(0.5).mul(0.5);
           const up = normalize(vec3(nod.x.div(tall).add(tip.x), float(1), nod.y.div(tall).add(tip.y)));
           const key = mix(float(-1), float(f).add(float(k).mul(BLOOM_KEY)), alive);
           outRoot.assign(vec4(root, key));
@@ -4174,33 +4328,34 @@ export function createGrass(options: GrassOptions): Grass {
         });
       });
       If(outRoot.w.greaterThan(-0.5), () => {
-        const slot = atomicAdd(drawStore.element(1), uint(1));
+        const slot = isFar.select(uint(nearTotal), uint(0)).add(atomicAdd(drawStore.element(isFar.select(uint(firstDraw + 1), uint(firstDraw)).mul(5).add(1)), uint(1)));
         rootStore.element(slot).assign(outRoot);
         headStore.element(slot).assign(outHead);
         upStore.element(slot).assign(outUp);
       });
-    })().compute(total).setName(`grass-sites${L.count}`);
-    /** The flower as the drawing has it, from what the pass left. */
-    const read = () => {
-      const a = attribute("aBloomRoot", "vec4") as unknown as Vec4;
-      const b = attribute("aBloomHead", "vec4") as unknown as Vec4;
-      const c = attribute("aBloomUp", "vec4") as unknown as Vec4;
+    })().compute(total).setName("grass-sites");
+    const rootRead = storage(rootAttr, "vec4", total).toReadOnly();
+    const headRead = storage(headAttr, "vec4", total).toReadOnly();
+    const upRead = storage(upAttr, "vec4", total).toReadOnly();
+    /** The flower as the drawing of square `which` has it, from what the pass left. */
+    const read = (which: number) => {
+      const i = instanceIndex.add(uint(which === 0 ? 0 : nearTotal));
+      const a = rootRead.element(i) as unknown as Vec4;
+      const b = headRead.element(i) as unknown as Vec4;
+      const c = upRead.element(i) as unknown as Vec4;
       const root = vec3(a.x, a.y, a.z);
       const kf = floor(max(a.w, float(0)).div(BLOOM_KEY));
       const k = int(kf);
       const f = int(max(a.w, float(0)).sub(kf.mul(BLOOM_KEY)));
       return { xz: vec2(a.x, a.z), root, head: vec3(b.x, b.y, b.z), up: vec3(c.x, c.y, c.z), tall: c.w, luck: b.w, k, f, alive: step(float(-0.5), a.w), away: distance(root, uCamPos) };
     };
-    /** Draw `geo` once for each flower the pass found. */
-    const attach = (geo: THREE.InstancedBufferGeometry) => {
-      geo.setAttribute("aBloomRoot", rootAttr);
-      geo.setAttribute("aBloomHead", headAttr);
-      geo.setAttribute("aBloomUp", upAttr);
-      geo.instanceCount = total;
-      (drawArgs.array as Uint32Array)[0] = geo.index!.count;
-      geo.setIndirect(drawArgs);
+    /** Draw `geo` once for each flower the pass found in square `which`. */
+    const attach = (geo: THREE.InstancedBufferGeometry, which: number) => {
+      geo.instanceCount = totals[which];
+      (drawArgs.array as Uint32Array)[(firstDraw + which) * 5] = geo.index!.count;
+      geo.setIndirect(drawArgs, (firstDraw + which) * 20);
     };
-    return { compute, reset, read, attach, drawArgs, attrs: [rootAttr, headAttr, upAttr, drawArgs] };
+    return { compute, read, attach, draws: [firstDraw, firstDraw + 1], attrs: [rootAttr, headAttr, upAttr] };
   };
   /**
    * A flower's colour as it is lit there, into the host's air, and no brighter than leaves may be. Its head
@@ -4215,8 +4370,10 @@ export function createGrass(options: GrassOptions): Grass {
   };
   const hidden = vec3(0, -9999, 0);
   // (The petals are gone by the end of their fade; the dots are not drawn before it begins, nor past theirs.)
-  const nearSites = bloomSites(BLOOM_NEAR, 0, BLOOM_PETALS_TO[1]);
-  const farSites = bloomSites(BLOOM_FAR, BLOOM_PETALS_TO[0], BLOOM_DOTS_TO[1]);
+  const sites = bloomSites([
+    { ...BLOOM_NEAR, from: 0, to: BLOOM_PETALS_TO[1] },
+    { ...BLOOM_FAR, from: BLOOM_PETALS_TO[0], to: BLOOM_DOTS_TO[1] },
+  ]);
   const makeBlooms = () => {
     // Near: `position` is (across, along, which petal), `uv.x` which part: 0 a petal, 1 the centre, 2 the stalk.
     const pos: number[] = [];
@@ -4245,10 +4402,10 @@ export function createGrass(options: GrassOptions): Grass {
     nearGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
     nearGeo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(part), 2));
     nearGeo.setIndex(index);
-    nearSites.attach(nearGeo);
+    sites.attach(nearGeo, 0);
 
     const near = (() => {
-      const site = nearSites.read();
+      const site = sites.read(0);
       const g = positionGeometry;
       const isCentre = step(float(0.5), uv().x).mul(step(uv().x, float(1.5)));
       const isStalk = step(float(1.5), uv().x);
@@ -4339,9 +4496,9 @@ export function createGrass(options: GrassOptions): Grass {
     farGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
     farGeo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
     farGeo.setIndex([0, 1, 2, 1, 3, 2]);
-    farSites.attach(farGeo);
+    sites.attach(farGeo, 1);
     const far = (() => {
-      const site = farSites.read();
+      const site = sites.read(1);
       const g = positionGeometry;
       const shape = frow(site.f, 0);
       const shows = smoothstep(float(BLOOM_PETALS_TO[0]), float(BLOOM_PETALS_TO[1]), site.away).mul(float(1).sub(smoothstep(float(BLOOM_DOTS_TO[0]), float(BLOOM_DOTS_TO[1]), site.away)));
@@ -4523,13 +4680,11 @@ export function createGrass(options: GrassOptions): Grass {
       repack();
     },
     async countDrawn(renderer) {
+      const args = new Uint32Array(await renderer.getArrayBufferAsync(drawArgs));
       let plants = 0;
-      for (const l of all) {
-        if (!l.mesh.visible) continue;
-        plants += new Uint32Array(await renderer.getArrayBufferAsync(l.drawArgs))[1];
-      }
+      for (const l of all) if (l.mesh.visible) plants += args[l.draw * 5 + 1];
       let flowers = 0;
-      if (bloomMeshes[0].visible) for (const sites of [nearSites, farSites]) flowers += new Uint32Array(await renderer.getArrayBufferAsync(sites.drawArgs))[1];
+      if (bloomMeshes[0].visible) for (const d of sites.draws) flowers += args[d * 5 + 1];
       stats.flowersDrawn = flowers;
       return plants;
     },
@@ -4797,9 +4952,14 @@ export function createGrass(options: GrassOptions): Grass {
             : shown.tufts;
       }
       stats.computed = all.reduce((n, l) => n + (l.mesh.visible ? l.total : 0), 0);
-      const passes = [trackPass, ...all.filter((l) => l.mesh.visible).flatMap((l) => [l.reset, l.compute])];
-      if (bloomMeshes[0].visible) passes.push(nearSites.reset, nearSites.compute, farSites.reset, farSites.compute);
-      if (passes.length > 0) renderer.compute(passes);
+      // (The track, every draw's count emptied, and the flowers' places; then each form's squares that are drawn,
+      // each square a row of its form's dispatch. A dispatch of its own size is a call of its own.)
+      renderer.compute(bloomMeshes[0].visible ? [trackPass, resetDraws, sites.compute] : [trackPass, resetDraws]);
+      // (Each form's squares in the form's own order, which is the order they were made in: `squares`, not `all`.)
+      for (const [form, of] of [[fineForm, squares.filter((l) => l.fine)], [tuftForm, squares.filter((l) => !l.fine)]] as const) {
+        const dispatch = form.frame(of.map((l) => ({ visible: l.mesh.visible, uFocus: l.uFocus, uGate: l.uGate, uUseFocusDist: l.uUseFocusDist })));
+        if (dispatch) renderer.compute(form.compute, dispatch);
+      }
       // (The track's pass has cleared the grid, if it was to.)
       uTrackFresh.value = 0;
       // The leaves' shadows: the squares nearest the eye, drawn from the sun.
@@ -4853,11 +5013,12 @@ export function createGrass(options: GrassOptions): Grass {
     dispose() {
       toCard.clear();
       // The compute passes own pipelines and bind groups in the renderer: none is freed unless disposed by name.
-      for (const l of all) {
-        l.compute.dispose();
-        l.reset.dispose();
+      for (const form of [fineForm, tuftForm]) {
+        form.compute.dispose();
+        for (const a of form.attrs) a.dispose();
       }
-      for (const l of all) for (const a of l.attrs) a.dispose();
+      resetDraws.dispose();
+      drawArgs.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       disposed = true;
@@ -4874,15 +5035,13 @@ export function createGrass(options: GrassOptions): Grass {
         t.depthTexture?.dispose();
         t.dispose();
       }
-      for (const sites of [nearSites, farSites]) {
-        sites.compute.dispose();
-        sites.reset.dispose();
-        for (const a of sites.attrs) a.dispose();
-      }
+      sites.compute.dispose();
+      for (const a of sites.attrs) a.dispose();
       if (canopyQuad) (canopyQuad.material as THREE.Material).dispose();
       canopyTarget?.dispose();
       canopyNear?.dispose();
     },
   };
+  (grass as unknown as Record<symbol, unknown>)[GRASS_PASSES] = () => ({ track: trackPass, reset: resetDraws, sites: sites.compute, fine: fineForm.compute, tufts: tuftForm.compute });
   return grass;
 }
