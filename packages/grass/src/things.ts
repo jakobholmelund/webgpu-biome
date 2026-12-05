@@ -1,14 +1,21 @@
 // Spherical thing avoidance helpers (`Grass.setThings`) and plain-number twins for unit testing.
 //
-// Two-stage fine-blade avoidance against spherical things (`r > 0`):
-//   1. Cheek deflection smoothly nudges a blade's lean sideways around a sphere's waist (and slightly away right
-//      at the rim) when its coarse spine comes within `THING_CHEEK_MARGIN * R`.
+// Two-stage fine-blade avoidance against spherical things (`r > 0`), as turf takes a ball resting in it:
+//   1. Contact: a blade whose coarse spine would enter a sphere (inflated by the blade's half-width) gives up
+//      as much of its lean towards the sphere as it must to touch it and no more, so it leans against it. Rooted
+//      under the sphere's overhang, where standing up still crosses it, it is pressed outward, down and out.
 //   2. Two-pass polygonal ring-segment trimming shrinks parametric length `thingCut` so no chord between consecutive
-//      geometry rings (inflated by the blade's half-width + fold + clearance margin) crosses inside sphere `r`.
+//      geometry rings (inflated by the blade's half-width + fold + a hair's clearance) crosses inside sphere `r`.
 
-export const THING_EDGE_CLEAR_M = 0.0022;
+/** A hair between a leaf's edge and what it lies against: touching, not standing off. */
+export const THING_EDGE_CLEAR_M = 0.0003;
+/** The most lean a leaf rooted under a sphere's overhang is pressed outward by, beyond losing its lean towards it. */
+export const THING_PRESS_OUT = 1.6;
+/** Halvings of the search for the least lean that keeps a leaf out of a sphere (Stage 1). */
+export const THING_PRESS_STEPS = 6;
 export const THING_PASS2_MARGIN_M = 0.0005;
-export const THING_CHEEK_MARGIN = 1.18;
+/** How many times the second trim pass is run on a leaf cut short (each on the shorter leaf's own rings). */
+export const THING_PASS2_REPEATS = 3;
 export const THING_MIN_BLADE_M = 0.0025;
 export const THING_MAX_DEFLECT = 1.85;
 export const THING_SIGHT_TIP_LIFT_M = -0.001;
@@ -299,6 +306,17 @@ export function segmentSightWindowCut(
   return uA + (uB - uA) * tLo;
 }
 
+/** Whether a blade leaning `(lx, lz)` (its crest held to `crestCap`) crosses sphere `s` grown to `R`, along the chords between its rings `ringUs`. */
+export function blocksSphere(input: BladeThingInput, lx: number, lz: number, crestCap: number | undefined, s: SphereThingInput, R: number, ringUs: readonly number[]): boolean {
+  let a = evalBladeSpine(input, ringUs[0], lx, lz, crestCap);
+  for (let j = 1; j < ringUs.length; j++) {
+    const b = evalBladeSpine(input, ringUs[j], lx, lz, crestCap);
+    if (segmentSphereEntry(a, b, s, R) < 1) return true;
+    a = b;
+  }
+  return false;
+}
+
 /** Resolve Stage 1 lean deflection, Stage 2 polygonal chord trim, and Stage 3 keepSeen parting/window trim against active spheres. */
 export function solveBladeThings(input: BladeThingInput): {
   leanX: number;
@@ -323,65 +341,15 @@ export function solveBladeThings(input: BladeThingInput): {
   const hasCam = input.camX !== undefined && input.camY !== undefined && input.camZ !== undefined;
   const jitter = input.jitter ?? 0.5;
 
-  // Stage 1: deflect leaning blades down-and-aside around nearby spheres' cheeks,
-  // and gently part tall blades outward from any active keepSeen sight corridor.
+  // Stage 1b: gently part tall blades outward from any active keepSeen sight corridor.
   const cPts = COARSE_RING_US.map((u) => evalBladeSpine(input, u, leanX, leanZ, capY));
   let addX = 0;
   let addZ = 0;
-  let maxSphereHit = 0;
-  let maxRimHit = 0;
   let maxPartHit = 0;
   let pushAwayX = 0;
   let pushAwayZ = 0;
   for (const s of input.spheres) {
     if (s.r <= 1e-5) continue;
-    const R = s.r + input.bladePad;
-    const footDist = Math.hypot(input.footX - s.x, input.footY - s.y, input.footZ - s.z);
-    if (footDist < input.bladeTall + R * 1.2 + 0.04) {
-      let qDist = Infinity;
-      for (let j = 0; j < cPts.length - 1; j++) {
-        qDist = Math.min(qDist, pointSegmentDist(cPts[j], cPts[j + 1], s));
-      }
-      const triggerR = R * THING_CHEEK_MARGIN;
-      const dXZ = Math.hypot(input.footX - s.x, input.footZ - s.z);
-      if (qDist < triggerR && dXZ > s.r * 0.85) {
-        const toX = s.x - input.footX;
-        const toZ = s.z - input.footZ;
-        const dirX = toX / dXZ;
-        const dirZ = toZ / dXZ;
-        const lMag = Math.max(Math.hypot(leanX, leanZ), 1e-4);
-        const lDirX = leanX / lMag;
-        const lDirZ = leanZ / lMag;
-        const crossVal = toX * lDirZ - toZ * lDirX;
-        const missXZ = Math.abs(crossVal);
-        const sideSign = crossVal >= 0 ? 1 : -1;
-        const cheekX = -dirZ * sideSign;
-        const cheekZ = dirX * sideSign;
-        const awayX = -dirX;
-        const awayZ = -dirZ;
-        const pen = triggerR - qDist;
-        const curAway = -(dirX * (leanX + addX) + dirZ * (leanZ + addZ));
-        const radIn = Math.max(0, dirX * leanX + dirZ * leanZ);
-        const hitShare = clampN((triggerR - qDist) / Math.max(R * (THING_CHEEK_MARGIN - 0.9), 1e-4), 0, 1);
-        const rimZone = 1 - smoothstepN(R * 0.98, R * 1.34, dXZ);
-        const rimShare = hitShare * rimZone;
-        const awayScale = 0.25 + 0.75 * rimZone;
-        const clearNeed = dXZ < R * 1.08 ? (R * 1.08 - dXZ) / Math.max(input.bladeTall * 0.55, 0.018) : 0;
-        const rimLean = rimShare * 0.48 * Math.max(0, 1 - Math.max(0, curAway) / 0.55);
-        const intoSphere = radIn > 0 ? 1 : 0;
-        const glancing = smoothstepN(s.r * 0.18, s.r * 0.52, missXZ) * intoSphere;
-        const sideGain = (pen / Math.max(dXZ, R)) * 1.45 * Math.max(glancing, 0.35 * intoSphere);
-        const awayGain = (radIn * (1.28 - 0.25 * glancing) * awayScale + clearNeed) * hitShare + rimLean;
-        const rimPush = rimShare * 0.5 + hitShare;
-        addX += cheekX * sideGain + awayX * awayGain;
-        addZ += cheekZ * sideGain + awayZ * awayGain;
-        maxSphereHit = Math.max(maxSphereHit, hitShare);
-        maxRimHit = Math.max(maxRimHit, rimShare);
-        pushAwayX += awayX * rimPush;
-        pushAwayZ += awayZ * rimPush;
-      }
-    }
-
     if (hasCam) {
       const keep = clampN(s.keepSeen ?? 0, 0, 1);
       if (keep > 1e-4 && input.footY - s.y <= input.bladeTall + s.r) {
@@ -440,17 +408,15 @@ export function solveBladeThings(input: BladeThingInput): {
     }
   }
 
-  const maxHit = Math.max(maxSphereHit, maxPartHit);
-  if (maxHit > 1e-4) {
+  if (maxPartHit > 1e-4) {
     const origMag = Math.hypot(origLeanX, origLeanZ);
     let candX = origLeanX + addX;
     let candZ = origLeanZ + addZ;
     const candMag = Math.hypot(candX, candZ);
-    const rimOrPart = Math.max(maxRimHit, maxPartHit);
-    const minMag = origMag * (1 + 0.04 * maxSphereHit + 0.08 * rimOrPart);
-    const lowMax = Math.max(origMag * (1 + 0.06 * maxSphereHit), 0.78);
-    const highMax = Math.max(origMag * (1 + 0.16 * maxHit), 1.45);
-    const maxMag = lowMax + (highMax - lowMax) * rimOrPart;
+    const minMag = origMag * (1 + 0.08 * maxPartHit);
+    const lowMax = Math.max(origMag, 0.78);
+    const highMax = Math.max(origMag * (1 + 0.16 * maxPartHit), 1.45);
+    const maxMag = lowMax + (highMax - lowMax) * maxPartHit;
     if (candMag < minMag && minMag > 1e-5) {
       const pushMag = Math.hypot(pushAwayX, pushAwayZ);
       const dirX = candMag > 1e-4 ? candX / candMag : pushMag > 1e-5 ? pushAwayX / pushMag : 1;
@@ -464,6 +430,43 @@ export function solveBladeThings(input: BladeThingInput): {
     }
     addX = candX - origLeanX;
     addZ = candZ - origLeanZ;
+  }
+
+  // Stage 1a: contact. A blade that would enter a sphere leans against it instead: it gives up its lean towards
+  // the sphere until it only touches it (t up to 1), and if it still crosses it (rooted under its overhang) it is
+  // pressed outward as well (t past 1), by the least that keeps it out, found by halving.
+  // (Against the sphere whose surface its root is nearest, as the shader does: a leaf is near two hardly ever.)
+  const pressCrest = capY !== undefined ? Math.min(unbentCrestY, capY) : unbentCrestY;
+  let nearest: SphereThingInput | undefined;
+  for (const s of input.spheres) {
+    if (s.r <= 1e-5) continue;
+    const gap = (t: SphereThingInput) => Math.hypot(input.footX - t.x, input.footY - t.y, input.footZ - t.z) - t.r;
+    if (!nearest || gap(s) < gap(nearest)) nearest = s;
+  }
+  for (const s of nearest ? [nearest] : []) {
+    const R = s.r + input.bladePad;
+    const footDist = Math.hypot(input.footX - s.x, input.footY - s.y, input.footZ - s.z);
+    if (footDist >= input.bladeTall + R + 0.04) continue;
+    const baseX = origLeanX + addX;
+    const baseZ = origLeanZ + addZ;
+    if (!blocksSphere(input, baseX, baseZ, Math.hypot(addX, addZ) > 1e-5 ? pressCrest : capY, s, R, ringUs)) continue;
+    const dXZ = Math.hypot(input.footX - s.x, input.footZ - s.z);
+    const baseMag = Math.hypot(baseX, baseZ);
+    const outX = dXZ > 1e-4 ? (input.footX - s.x) / dXZ : baseMag > 1e-4 ? baseX / baseMag : 1;
+    const outZ = dXZ > 1e-4 ? (input.footZ - s.z) / dXZ : baseMag > 1e-4 ? baseZ / baseMag : 0;
+    const radIn = Math.max(0, -(baseX * outX + baseZ * outZ));
+    const pushAt = (t: number): number => radIn * Math.min(t, 1) + Math.max(0, t - 1) * THING_PRESS_OUT;
+    let lo = 0;
+    let hi = 2;
+    if (!blocksSphere(input, baseX + outX * pushAt(hi), baseZ + outZ * pushAt(hi), pressCrest, s, R, ringUs)) {
+      for (let k = 0; k < THING_PRESS_STEPS; k++) {
+        const mid = (lo + hi) * 0.5;
+        if (blocksSphere(input, baseX + outX * pushAt(mid), baseZ + outZ * pushAt(mid), pressCrest, s, R, ringUs)) lo = mid;
+        else hi = mid;
+      }
+    }
+    addX += outX * pushAt(hi);
+    addZ += outZ * pushAt(hi);
   }
 
   const addMag = Math.hypot(addX, addZ);
@@ -543,7 +546,9 @@ export function solveBladeThings(input: BladeThingInput): {
       }
     }
   }
-  if (thingCut < 0.9999) {
+  // (Cut shorter, the leaf's rings sit at other places along its arc, and a chord between them can sag into the
+  // sphere where the longer leaf's did not: so again, until it holds.)
+  for (let pass = 0; pass < THING_PASS2_REPEATS && thingCut < 0.9999; pass++) {
     const curCut = thingCut;
     const sPts = ringUs.map((u) => evalBladeSpine(input, u * curCut, leanX, leanZ, crestCap));
     for (const s of input.spheres) {

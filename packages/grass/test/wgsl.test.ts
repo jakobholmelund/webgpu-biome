@@ -171,8 +171,10 @@ test("mixedMap groundShade compiles with O(1) colony loop, single mix resolution
   const wgsl5 = compileMixedGround(5);
   assert.deepEqual(bindings(wgsl1), GROUND_SHADE_BINDINGS);
   assert.deepEqual(bindings(wgsl5), GROUND_SHADE_BINDINGS);
-  assert.equal((wgsl1.match(/\bfor\s*\(/g) ?? []).length, 2, "expected 1 member loop + 1 colony 3x3 loop");
-  assert.equal((wgsl5.match(/\bfor\s*\(/g) ?? []).length, 2, "5-member mix must not unroll extra colony loops");
+  // (And the marched relief's: down the pile and toward the sun, for each of the ground picture's two copies.)
+  const RELIEF_LOOPS = 4;
+  assert.equal((wgsl1.match(/\bfor\s*\(/g) ?? []).length, 2 + RELIEF_LOOPS, "expected 1 member loop + 1 colony 3x3 loop + the relief's");
+  assert.equal((wgsl5.match(/\bfor\s*\(/g) ?? []).length, 2 + RELIEF_LOOPS, "5-member mix must not unroll extra colony loops");
   assert.equal((wgsl5.match(/\bexp\(/g) ?? []).length, (wgsl1.match(/\bexp\(/g) ?? []).length, "exp count must not scale with mix member count");
   assert.equal((wgsl5.match(/\bcos\(/g) ?? []).length, (wgsl1.match(/\bcos\(/g) ?? []).length, "cos count must not scale with mix member count");
 

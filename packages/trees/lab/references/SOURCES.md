@@ -3,7 +3,7 @@
 The pictures in this folder are **AI-generated**, not photographs. The owner
 dedicates them to the public domain under CC0 1.0 Universal
 (https://creativecommons.org/publicdomain/zero/1.0/). The owner made them on 2026-11-25 (the oak's under and foot pictures and the Scots pine's the same evening) with Nano Banana in the Antigravity
-app, to set the realistic look's trees against, species by species, in the
+app, and regenerated selected sets on 2026-12-02 with OpenAI ImageGen 2 (`gpt-image-1.5`), to set the realistic look's trees against, species by species, in the
 gallery's reference row. They are for the lab and the gallery only: they are
 not in the package (`package.json` `files` lists `src`, `assets`, the README
 and the licence, and nothing here).
@@ -84,10 +84,10 @@ bases trimmed into a pineapple shape".
 | ash-bare | Ash (*Fraxinus excelsior*) | winter, leafless |
 | ash-ages | Ash (*Fraxinus excelsior*) | sapling to mature lineup |
 | ash-ages-bare | Ash (*Fraxinus excelsior*) | winter, leafless sapling to mature lineup |
-| sycamore-maple | Sycamore maple (*Acer pseudoplatanus*) | |
-| sycamore-maple-bare | Sycamore maple (*Acer pseudoplatanus*) | winter, leafless |
-| sycamore-maple-ages | Sycamore maple (*Acer pseudoplatanus*) | sapling to mature lineup |
-| sycamore-maple-ages-bare | Sycamore maple (*Acer pseudoplatanus*) | winter, leafless sapling to mature lineup |
+| sycamore-maple | Sycamore maple (*Acer pseudoplatanus*) | regenerated 2026-12-02 via OpenAI ImageGen 2 |
+| sycamore-maple-bare | Sycamore maple (*Acer pseudoplatanus*) | winter, leafless (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| sycamore-maple-ages | Sycamore maple (*Acer pseudoplatanus*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| sycamore-maple-ages-bare | Sycamore maple (*Acer pseudoplatanus*) | winter, leafless sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
 | white-willow | White willow (*Salix alba*) | |
 | white-willow-bare | White willow (*Salix alba*) | winter, leafless |
 | white-willow-ages | White willow (*Salix alba*) | sapling to mature lineup |
@@ -195,23 +195,23 @@ bases trimmed into a pineapple shape".
 | shrub-ages | Shrub (*Evergreen*) | sapling to mature lineup (generated 2026-11-28 via `agy`) |
 | monterey-pine | Monterey pine (*Pinus radiata*) | mature 4 views: tee, 60m, under, foot (generated 2026-11-28 via `agy`) |
 | monterey-pine-ages | Monterey pine (*Pinus radiata*) | sapling to mature lineup (generated 2026-11-28 via `agy`) |
-| rowan | Rowan (*Sorbus aucuparia*) | generated 2026-11-29 via `agy` |
-| rowan-bare | Rowan (*Sorbus aucuparia*) | winter, leafless (generated 2026-11-29 via `agy`) |
-| rowan-ages | Rowan (*Sorbus aucuparia*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| rowan-ages-bare | Rowan (*Sorbus aucuparia*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| sweet-chestnut | Sweet chestnut (*Castanea sativa*) | generated 2026-11-29 via `agy` |
-| sweet-chestnut-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless (generated 2026-11-29 via `agy`) |
-| sweet-chestnut-ages | Sweet chestnut (*Castanea sativa*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| sweet-chestnut-ages-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| black-poplar | Black poplar (*Populus nigra*) | generated 2026-11-29 via `agy` |
-| black-poplar-bare | Black poplar (*Populus nigra*) | winter, leafless (generated 2026-11-29 via `agy`) |
-| black-poplar-ages | Black poplar (*Populus nigra*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| black-poplar-ages-bare | Black poplar (*Populus nigra*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| crack-willow | Crack willow (*Salix fragilis*) | generated 2026-11-29 via `agy` |
-| crack-willow-bare | Crack willow (*Salix fragilis*) | winter, leafless (generated 2026-11-29 via `agy`) |
-| crack-willow-ages | Crack willow (*Salix fragilis*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| crack-willow-ages-bare | Crack willow (*Salix fragilis*) | winter, leafless sapling to mature lineup (generated 2026-11-29 via `agy`) |
-| holm-oak | Holm oak (*Quercus ilex*) | evergreen 4 views: tee, 60m, under, foot (generated 2026-11-29 via `agy`) |
-| holm-oak-ages | Holm oak (*Quercus ilex*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| rowan | Rowan (*Sorbus aucuparia*) | regenerated 2026-12-02 via OpenAI ImageGen 2 |
+| rowan-bare | Rowan (*Sorbus aucuparia*) | winter, leafless (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| rowan-ages | Rowan (*Sorbus aucuparia*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| rowan-ages-bare | Rowan (*Sorbus aucuparia*) | winter, leafless sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| sweet-chestnut | Sweet chestnut (*Castanea sativa*) | regenerated 2026-12-02 via OpenAI ImageGen 2 |
+| sweet-chestnut-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| sweet-chestnut-ages | Sweet chestnut (*Castanea sativa*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| sweet-chestnut-ages-bare | Sweet chestnut (*Castanea sativa*) | winter, leafless sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| black-poplar | Black poplar (*Populus nigra*) | regenerated 2026-12-02 via OpenAI ImageGen 2 |
+| black-poplar-bare | Black poplar (*Populus nigra*) | winter, leafless (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| black-poplar-ages | Black poplar (*Populus nigra*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| black-poplar-ages-bare | Black poplar (*Populus nigra*) | winter, leafless sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| crack-willow | Crack willow (*Salix fragilis*) | regenerated 2026-12-02 via OpenAI ImageGen 2 |
+| crack-willow-bare | Crack willow (*Salix fragilis*) | winter, leafless (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| crack-willow-ages | Crack willow (*Salix fragilis*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| crack-willow-ages-bare | Crack willow (*Salix fragilis*) | winter, leafless sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| holm-oak | Holm oak (*Quercus ilex*) | evergreen 4 views: tee, 60m, under, foot (regenerated 2026-12-02 via OpenAI ImageGen 2) |
+| holm-oak-ages | Holm oak (*Quercus ilex*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
 | subalpine-fir | Subalpine fir (*Abies lasiocarpa*) | evergreen 4 views: tee, 60m, under, foot (generated 2026-11-29 via `agy`) |
 | subalpine-fir-ages | Subalpine fir (*Abies lasiocarpa*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |

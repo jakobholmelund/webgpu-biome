@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, asin, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, sign, sin, smoothstep, sqrt, step, storage, texture, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Break, Fn, If, Loop, abs, asin, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -27,7 +27,7 @@ import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerT
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { unwrapMixedMap } from "./mix.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
-import { COARSE_RING_US, THING_CHEEK_MARGIN, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
+import { COARSE_RING_US, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_PASS2_REPEATS, THING_PRESS_OUT, THING_PRESS_STEPS, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
 import { GUST_ADVECT_RATE, MAX_WIND_FORCES, type WindForce, buildEvalLocalForcesGpu, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, packWindForces } from "./wind.ts";
 
 type Int = THREE.Node<"int">;
@@ -350,6 +350,20 @@ const LEAF_TEXTURE_H = 256;
 /** The side, in texels, of a species' ground layer (`Grass.groundLayer`, `Grass.setGroundLayer`). */
 export const GROUND_LAYER_SIZE = 1024;
 const GROUND_SIZE = GROUND_LAYER_SIZE;
+/** The most plants a ground picture is made of (`bakeGround`): each drawn nine times, a tile apart. */
+const BAKE_PLANTS_MOST = 36000;
+/** Ground pictures are made for this long (ms) in one task, then the page has its turn (`bakeGround`). */
+const BAKE_STRETCH_MS = 16;
+/** A new task, soon: not a timer, which a hidden page has only every second or so. */
+const nextTask = () =>
+  new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      resolve();
+    };
+    ch.port2.postMessage(0);
+  });
 /** The procedural horizon blade layer's reach (m), centre ahead of the eye (m), and 2-segment blade outline. */
 const HORIZON_RANGE = 84;
 const HORIZON_AHEAD = 44;
@@ -518,8 +532,8 @@ export interface Grass {
   mapChanged(): void;
   /**
    * What lies in the grass (a ball, a stone): at most `MAX_THINGS` spheres. No leaf goes through one:
-   * the grass under it is pressed down beneath it, a leaf that would cross it is carried round it, and
-   * the leaves about it are held still. Give them again whenever one moves; none, to clear them.
+   * the grass under it is pressed down and out, a leaf that would cross it leans against it, touching it,
+   * and the leaves about it are held still. Give them again whenever one moves; none, to clear them.
    */
   setThings(list: readonly GrassThing[]): void;
   /**
@@ -562,6 +576,11 @@ export interface Grass {
    * with its colours and its leaf picture, laid over as a mown or trodden
    * sward's are and drawn from straight above. Do it again when the
    * species changes.
+   *
+   * The pictures asked for together (in the same task, as a host asks for all its species' at once) are made
+   * together, and on the graphics card: one shader for every species, drawn straight into the ground's
+   * texture. The promise is kept when the picture is drawn with. (On a renderer without WebGPU each is made
+   * as before 0.2.0: drawn, read back and put in by the processor, one after another.)
    */
   bakeGround(renderer: THREE.WebGPURenderer, row: number): Promise<void>;
   /**
@@ -569,8 +588,17 @@ export interface Grass {
    * green and blue and in alpha how high the pile stands there: what `bakeGround` makes and `setGroundLayer`
    * takes. A copy, read from what the grass keeps, not from the graphics card. `null` while the row has none.
    * For carrying a baked layer to another grass, so that it need not be baked again (`setGroundLayer`).
+   *
+   * A picture `bakeGround` made on the graphics card is read back from there after it is made, in the
+   * background, a few milliseconds after its promise is kept: until then this is `null` for its row
+   * (`readGroundLayer` waits for it).
    */
   groundLayer(row: number): Uint8Array | null;
+  /**
+   * `groundLayer`, once the row's picture can be had: a picture just made on the graphics card is read back
+   * for it now if it has not been yet. `null` if the row has none.
+   */
+  readGroundLayer(row: number): Promise<Uint8Array | null>;
   /**
    * Put a ground layer in a species' row at once, as `groundLayer` gave it (from this grass or another made
    * before it): drawn from the next frame on, with nothing read back from the graphics card in between.
@@ -866,6 +894,18 @@ export function createGrass(options: GrassOptions): Grass {
     const hitCut = uA.add(uB.sub(uA).mul(clamp(rawTau.mul(0.995), float(0), float(1))));
     return cc.lessThanEqual(0).select(uA, rayHit.select(hitCut, float(1)));
   };
+  /** Whether segment `a->b` starts inside or enters sphere `(c, rad)`. */
+  const segmentSphereHitNode = (a: Vec3, b: Vec3, c: Vec3, rad: THREE.Node<"float">) => {
+    const f = a.sub(c);
+    const d = b.sub(a);
+    const aa = dot(d, d);
+    const bb = dot(f, d);
+    const cc = dot(f, f).sub(rad.mul(rad));
+    const disc = bb.mul(bb).sub(aa.mul(cc));
+    const mayHit = aa.greaterThan(1e-12).and(bb.lessThan(0)).and(disc.greaterThanEqual(0));
+    const rawTau = cc.div(max(bb.negate().add(sqrt(max(disc, float(0)))), float(1e-12)));
+    return cc.lessThanEqual(0).or(mayHit.and(rawTau.lessThanEqual(1)));
+  };
   /** How free a leaf at `at` is to move, 0..1: one against a thing in the grass is held by it. */
   const freeOfThings = (at: Vec3): THREE.Node<"float"> => {
     let f = float(1) as THREE.Node<"float">;
@@ -996,6 +1036,8 @@ export function createGrass(options: GrassOptions): Grass {
   const uTransTuftC = uniform(new THREE.Vector4(transitions.tuftsToGroundStart, transitions.tuftsToGroundEnd, transitions.horizonStart, transitions.horizonEnd));
   /** groundShadeLift, groundDetailTo, groundGrainTo, edgeRamp. */
   const uTransGround = uniform(new THREE.Vector4(transitions.groundShadeLift, transitions.groundDetailTo, transitions.groundGrainTo, transitions.edgeRamp));
+  /** groundMarch, groundShadow, groundGraze. */
+  const uTransRelief = uniform(new THREE.Vector3(transitions.groundMarch, transitions.groundShadow, transitions.groundGraze));
   const uEdgeBlendScale = uniform(transitions.edgeBlendScale);
   /** x: frustumCull, y: horizonCull, z: grazingLod, w: horizonLod. */
   const uDistCull = uniform(new THREE.Vector4(distanceFlags.frustumCull ? 1 : 0, distanceFlags.horizonCull ? 1 : 0, distanceFlags.grazingLod ? 1 : 0, distanceFlags.horizonLod ? 1 : 0));
@@ -1082,6 +1124,17 @@ export function createGrass(options: GrassOptions): Grass {
     // (With the place's slopes, worked out before any branch: inside one a read cannot find its own.)
     return (slopes ? n.grad(slopes[0], slopes[1]).depth(k) : n.depth(k)) as unknown as Vec4;
   };
+  /**
+   * The rows whose picture was made on the graphics card (`bakeGround`) and is not yet read back into
+   * `groundPixels`: there the texture, not `groundPixels`, has it. While any row is, the texture is never put
+   * in whole from `groundPixels` again, only a layer at a time (`addLayerUpdate`), and it has been put in
+   * whole once already (a copy into it does that first: `Renderer.copyTextureToTexture`).
+   */
+  const onCard = new Set<number>();
+  /** Each row's picture's number, counted up whenever it changes: a read back of an older one is let go. */
+  const groundMade = new Uint32Array(MAX_SPECIES);
+  /** The renderer the pictures on the card were drawn with, for copying them into a larger texture. */
+  let cardRenderer: THREE.WebGPURenderer | null = null;
   /** Make room for the ground pictures of `rows` species. */
   const growGround = (rows: number) => {
     if (rows <= groundLayers) return;
@@ -1093,6 +1146,16 @@ export function createGrass(options: GrassOptions): Grass {
     groundLayers = layers;
     groundTex = makeGroundTex(px, layers);
     for (const n of groundNodes) n.value = groundTex;
+    // (The pictures only on the card are copied across on it: the new texture is put in whole from
+    // `groundPixels` first, and theirs over it. Its smaller copies are made again after the last.)
+    if (onCard.size > 0 && cardRenderer) {
+      const rowsOnCard = [...onCard];
+      rowsOnCard.forEach((r, i) => {
+        groundTex.mipmapsAutoUpdate = i === rowsOnCard.length - 1;
+        cardRenderer!.copyTextureToTexture(old, groundTex, new THREE.Box3(new THREE.Vector3(0, 0, r), new THREE.Vector3(GROUND_SIZE, GROUND_SIZE, r + 1)), new THREE.Vector3(0, 0, r));
+      });
+      groundTex.mipmapsAutoUpdate = true;
+    }
     old.dispose();
   };
   /** For each species' row, its ground picture's mean colour (linear), or null if it has no picture. */
@@ -1118,6 +1181,8 @@ export function createGrass(options: GrassOptions): Grass {
   };
   /** Put a picture's pixels (sRGB, and in alpha how high each stands; GROUND_SIZE square) in a species' layer, and note its mean. */
   const setGroundLayer = (rowIndex: number, px: Uint8Array | Uint8ClampedArray | null) => {
+    groundMade[rowIndex]++;
+    onCard.delete(rowIndex);
     if (px === null) groundOf[rowIndex] = null;
     else {
       growGround(rowIndex + 1);
@@ -1126,9 +1191,17 @@ export function createGrass(options: GrassOptions): Grass {
       for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += SRGB_TO_LINEAR[px[i + c]];
       const n = px.length / 4;
       groundOf[rowIndex] = { mean: [Math.max(0.004, sum[0] / n), Math.max(0.004, sum[1] / n), Math.max(0.004, sum[2] / n)] };
+      // (Only this layer, while others are on the card alone: put in whole, `groundPixels` would undo them.)
+      if (onCard.size > 0) groundTex.addLayerUpdate(rowIndex);
       groundTex.needsUpdate = true;
     }
     repack();
+  };
+  /** `Grass.groundLayer`. */
+  const groundLayerCopy = (rowIndex: number): Uint8Array | null => {
+    if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex] || onCard.has(rowIndex)) return null;
+    const n = GROUND_SIZE * GROUND_SIZE * 4;
+    return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
   };
   let current: readonly Species[] = options.species;
   /** The far tufts' materials and the mask each goes without while no species has a cut-out leaf picture. */
@@ -1678,6 +1751,7 @@ export function createGrass(options: GrassOptions): Grass {
     const thinning = float(1).sub(leavesLeft(xz, row(k, 1).x.add(row(k, 1).y.mul(0.5))));
     const lift = uTransGround.x;
     const far = max(pow(max(thinning, float(0)), mix(float(2.2), float(1.0), lift)).mul(lift), farOff);
+
     // (Not as dark as the roots themselves: the ground's picture has the dark between the leaves in it.)
     // Between the leaves it is nearly as dark as their roots; standing in for them it is their mean, root
     // to tip (`STAND_MEAN`), which is what the last leaves and the far tufts turn to as they go.
@@ -1714,21 +1788,113 @@ export function createGrass(options: GrassOptions): Grass {
     //    shades what faces from it, as a slope is lit: by its angle to the light.
     const pileTall = row(k, 0).x.mul(PILE_TALL);
     // (How far the sight line runs along the ground for each metre it drops; held, near the horizon.)
-    const sightRun = vec2(toEye.x, toEye.z).div(max(toEye.y, eyeAway.mul(0.3)));
+    const sightRun = vec2(toEye.x, toEye.z).div(max(toEye.y, eyeAway.mul(uTransRelief.z)));
     const sunAlong = normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)));
     const sunFlat = length(vec2(uSun.x, uSun.z));
     const turn = (v: Vec2) => vec2(v.x.mul(0.819).sub(v.y.mul(0.574)), v.x.mul(0.574).add(v.y.mul(0.819)));
     // (Its reads are made only where it shows, so they take the place's slopes from before that branch: the
     // flat ground's, not the moved place's, which differ by the parallax alone.)
+    // Marched (`groundMarch` steps, where the pile is tall for its picture): the line of sight is followed down
+    // through the pile, from its top to its foot, to where it first meets what stands there (with a last step
+    // between the two heights on either side of that meeting), and not taken to meet it where it meets the
+    // height at the flat place (one lookup: right only while the shift is a few of the picture's pixels; from the
+    // rough up it is many leaves wide). And from there, `groundShadow`, the same toward the sun: what stands
+    // higher than that line hides the place from it.
+    const pileMarched = (pileTall: THREE.Node<"float">, tileM: THREE.Node<"float">) =>
+      uTransRelief.x.greaterThan(0.5).and(pileTall.mul(uDetail.y).div(tileM).mul(GROUND_SIZE).greaterThan(12));
     const pileAt = (at: Vec2, slopes: Slopes, tileM: THREE.Node<"float">, run: Vec2, sunWay: Vec2) => {
+      // (How far across the picture the sight line moves for the pile's whole height.)
+      const sightUv = run.mul(pileTall).mul(uDetail.y).div(tileM);
       const tall0 = groundSample(at, k, slopes).w;
-      const seenAt = at.add(run.mul(tall0.sub(0.5)).mul(pileTall).mul(uDetail.y).div(tileM));
+      const marched = pileMarched(pileTall, tileM);
+      const hitTall = onlyWhere(marched, () =>
+        Fn(() => {
+          // (As many steps as the sight line crosses pixels' worth of the picture, a step to every two of
+          // its pixels or to every pixel of the screen, whichever is coarser: up close, `groundMarch`; further
+          // off, where a pixel of the screen covers many of the picture, fewer.)
+          const across = length(sightUv).mul(GROUND_SIZE);
+          const perPixel = max(length(slopes[0]), length(slopes[1])).mul(GROUND_SIZE);
+          // (Not rounded: a step's length, and the level read at, change smoothly with the place, where a whole
+          // number of steps would jump, a seam that slides across the ground as the eye moves. The last step is
+          // shorter, to the foot of the pile.)
+          const steps = clamp(across.div(max(perPixel, float(2))), float(3), max(uTransRelief.x, float(3)));
+          const stepTall = float(1).div(steps);
+          // (Read at the level of the picture whose pixels are a step apart: at the finest, a leaf narrower than a
+          // step is stepped over at one pixel and met at the next, a pattern of stripes over the whole pile.)
+          const coarser = max(across.div(steps).div(max(perPixel, float(1e-3))), float(1));
+          const stepping: Slopes = [slopes[0].mul(coarser), slopes[1].mul(coarser)];
+          const tall = float(1).toVar();
+          const gapBefore = float(-1e-3).toVar();
+          // (The last height over what stands there, and the first in it: the meeting is between them.)
+          const over = float(1).toVar();
+          const overGap = float(-1e-3).toVar();
+          const under = float(0).toVar();
+          const underGap = float(0).toVar();
+          Loop({ start: int(0), end: int(ceil(steps)).add(1), type: "int", condition: "<" }, () => {
+            const gap = groundSample(at.add(sightUv.mul(tall.sub(0.5))), k, stepping).w.sub(tall);
+            If(gap.greaterThanEqual(0), () => {
+              over.assign(min(tall.add(stepTall), float(1)));
+              overGap.assign(gapBefore);
+              under.assign(tall);
+              underGap.assign(gap);
+              Break();
+            });
+            gapBefore.assign(gap);
+            tall.assign(max(tall.sub(stepTall), float(0)));
+          });
+          // (Narrowed twice, each time where a straight line between the two would cross what stands there:
+          // the steps' stairs, at the leaves' edges, are gone.)
+          for (let n = 0; n < 2; n++) {
+            const at2 = over.sub(over.sub(under).mul(overGap.div(min(overGap.sub(underGap), float(-1e-5)))));
+            const gap = groundSample(at.add(sightUv.mul(at2.sub(0.5))), k, stepping).w.sub(at2);
+            If(gap.greaterThanEqual(0), () => {
+              under.assign(at2);
+              underGap.assign(gap);
+            }).Else(() => {
+              over.assign(at2);
+              overGap.assign(min(gap, float(-1e-5)));
+            });
+          }
+          return clamp(over.sub(over.sub(under).mul(overGap.div(min(overGap.sub(underGap), float(-1e-5))))), float(0), float(1));
+        })() as unknown as THREE.Node<"float">,
+      tall0);
+      const seenAt = at.add(sightUv.mul(hitTall.sub(0.5)));
       const texel = groundSample(seenAt, k, slopes);
       const sunward = groundSample(seenAt.add(sunWay.mul(RELIEF_STEP / GROUND_SIZE)), k, slopes).w;
       // (Metres risen per metre towards the sun.)
       const climb = sunward.sub(texel.w).mul(pileTall).div(tileM.mul(RELIEF_STEP / GROUND_SIZE)).mul(uDetail.y);
       const lit = clamp(uSun.y.sub(climb.mul(sunFlat)).div(max(uSun.y, float(0.15)).mul(pow(climb.mul(climb).add(1), float(0.5)))), float(0.6), float(1.15));
-      return min(vec3(texel.x, texel.y, texel.z).div(max(vec3(mean.x, mean.y, mean.z), vec3(1e-4))), vec3(3)).mul(lit);
+      const hidden = onlyWhere(marched.and(uTransRelief.y.greaterThan(0.01)).and(uSun.y.greaterThan(0.02)), () =>
+        Fn(() => {
+          // (Across the picture per height risen toward the sun, held for a low sun.)
+          const sunUv = sunWay.mul(sunFlat.div(max(uSun.y, float(0.12)))).mul(pileTall).mul(uDetail.y).div(tileM);
+          const most = float(0).toVar();
+          const SHADOW_STEPS = 6;
+          // (Read from a coarser level of the picture: a soft shadow needs no finer, and reads close together
+          // in the card's memory are quicker; a tall pile's sun line crosses much of the picture.)
+          const coarse: Slopes = [slopes[0].mul(4), slopes[1].mul(4)];
+          Loop(SHADOW_STEPS, ({ i }: { i: Int }) => {
+            const up = float(i).add(1).div(SHADOW_STEPS);
+            const tall = mix(hitTall, float(1), up);
+            const over = groundSample(seenAt.add(sunUv.mul(tall.sub(hitTall))), k, coarse).w.sub(tall);
+            // (Softer the further off what hides it is.)
+            most.assign(max(most, over.mul(float(1).sub(up.mul(0.6))).mul(9)));
+          });
+          return clamp(most, float(0), float(1));
+        })() as unknown as THREE.Node<"float">,
+      float(0));
+      const shade = float(1).sub(hidden.mul(uTransRelief.y).mul(0.45));
+      // (Where fewer plants are drawn, `look.amount`, what is seen of the pile stands in for the ones left out:
+      // where the sight line meets it high up it is a leaf's tip in the open, not the dark between leaves
+      // (`under`), and lit as one; low down it is still that dark. Nothing when every plant is drawn.)
+      // (Only the near ground's dark is lifted: further off, `far`, the ground stands in for the whole stand
+      // already. And a tip seen against the sun has the sun through it, as a tuft's has.)
+      const standIn = float(1).sub(uAmount).mul(hitTall).mul(float(1).sub(far));
+      const open = mix(float(1), float(1).div(max(under, float(0.05))), standIn);
+      const backSun = pow(max(dot(normalize(toEye).negate(), uSun), float(0)), float(3));
+      const litGate = clamp(dot(vec3(base.x, base.y, base.z), vec3(0.3, 0.5, 0.2)).mul(2.8), float(0.28), float(1));
+      const through = vec3(1).add(vec3(1.25, 1.4, 0.05).mul(backSun.mul(0.6).mul(litGate).mul(hitTall).mul(standIn)));
+      return min(vec3(texel.x, texel.y, texel.z).div(max(vec3(mean.x, mean.y, mean.z), vec3(1e-4))), vec3(3)).mul(lit).mul(shade).mul(open).mul(through);
     };
     const atOne = xz.div(picture.y);
     const atTwo = turned.div(picture.y.mul(1.31)).add(vec2(0.37, 0.61));
@@ -1736,9 +1902,10 @@ export function createGrass(options: GrassOptions): Grass {
     const slopesTwo: Slopes = [dFdx(atTwo), dFdy(atTwo)];
     const nearDelta = onlyWhere(shows.greaterThan(0), () => {
       const which = smoothstep(float(0.35), float(0.65), noise(xz.div(5.3).add(0.71)).g);
+      // (Each copy only where it has a share: both only in the band where one gives way to the other.)
       return mix(
-        pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong),
-        pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong)),
+        onlyWhere(which.lessThan(1), () => pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong), vec3(1)),
+        onlyWhere(which.greaterThan(0), () => pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong)), vec3(1)),
         which,
       ).sub(1);
     }, vec3(0));
@@ -1935,7 +2102,11 @@ export function createGrass(options: GrassOptions): Grass {
     return geo;
   };
 
-  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2 }
+  /**
+   * Where a plant grows, and (`plant`, for the ground pictures' bake) what was worked out for it when that
+   * is not in the geometry's `aGrassState`, `aGrassShape` and `aGrassColor`.
+   */
+  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2; plant?: { st: Vec4; sh: Vec4; col: Vec4 } }
   interface LeafKind {
     /** A fine single leaf, or a tuft's broad blade. */
     fine: boolean;
@@ -1966,9 +2137,9 @@ export function createGrass(options: GrassOptions): Grass {
     const { hcell, r0, xz } = at;
     const { fine } = o;
     const TOP_HALF_WIDTH = (fine ? FINE_RINGS : TUFT_RINGS).at(-1)![0];
-    const st = attribute("aGrassState", "vec4");
-    const sh = attribute("aGrassShape", "vec4");
-    const colSt = attribute("aGrassColor", "vec4");
+    const st = at.plant?.st ?? (attribute("aGrassState", "vec4") as unknown as Vec4);
+    const sh = at.plant?.sh ?? (attribute("aGrassShape", "vec4") as unknown as Vec4);
+    const colSt = at.plant?.col ?? (attribute("aGrassColor", "vec4") as unknown as Vec4);
     const edge = attribute("aSide", "float");
     // (The fold: at a rib vertex, the half-breadth it is carried back by; the angle each half is turned through.)
     const ribBack0 = o.folded ? attribute("aMid", "float") : float(0);
@@ -2198,7 +2369,7 @@ export function createGrass(options: GrassOptions): Grass {
             const bCentre = vec3(uThingsBound.x, uThingsBound.y, uThingsBound.z);
             const maxLean = length(lean0P).add(swingByBaseP.mul(1.2));
             const maxHoriz = bladeTallP.mul(min(float(1), maxLean.mul(float(0.88).add(droopP.mul(0.24)))));
-            const limXZ = uThingsBound.w.add(bladePadP).mul(THING_CHEEK_MARGIN).add(maxHoriz).add(0.015);
+            const limXZ = uThingsBound.w.add(bladePadP).mul(1.18).add(maxHoriz).add(0.015);
             const dFootXZ = vec2(footP.x.sub(bCentre.x), footP.z.sub(bCentre.z));
             const nearSphereBound = dot(dFootXZ, dFootXZ)
               .lessThan(limXZ.mul(limXZ))
@@ -2261,59 +2432,8 @@ export function createGrass(options: GrassOptions): Grass {
               });
               const cPts = COARSE_RING_US.map((u) => spineP(float(u), vec2(0, 0), capYP).toVar());
               const stageAdd = vec2(0, 0).toVar();
-              const maxSphereHit = float(0).toVar();
-              const maxRimHit = float(0).toVar();
               const maxPartHit = float(0).toVar();
               const pushAway = vec2(0, 0).toVar();
-
-              // Stage 1a: deflect leaning blades down-and-aside around nearby spheres' cheeks.
-              If(nearSphereBound, () => {
-                for (let i = 0; i < MAX_THINGS; i++) {
-                  If(float(i).lessThan(uThingCount), () => {
-                    const c = thingAt[i];
-                    const r = c.w;
-                    const cVec = vec3(c.x, c.y, c.z);
-                    const R = r.add(bladePadP);
-                    const toC3 = footP.sub(cVec);
-                    const limC = bladeTallP.add(R.mul(1.2)).add(0.04);
-                    If(r.greaterThan(1e-5).and(dot(toC3, toC3).lessThan(limC.mul(limC))), () => {
-                      let qDist = pointSegmentDistNode(cPts[0], cPts[1], cVec);
-                      for (let j = 1; j < cPts.length - 1; j++) qDist = min(qDist, pointSegmentDistNode(cPts[j], cPts[j + 1], cVec));
-                      const triggerR = R.mul(THING_CHEEK_MARGIN);
-                      const toXZ = vec2(c.x.sub(footP.x), c.z.sub(footP.z));
-                      const dXZ = length(toXZ);
-                      If(qDist.lessThan(triggerR).and(dXZ.greaterThan(r.mul(0.85))), () => {
-                        const dir = toXZ.div(dXZ);
-                        const lMag = max(length(lean0P), float(1e-4));
-                        const lDir = lean0P.div(lMag);
-                        const crossVal = toXZ.x.mul(lDir.y).sub(toXZ.y.mul(lDir.x));
-                        const missXZ = abs(crossVal);
-                        const sideSign = step(float(0), crossVal).mul(2).sub(1);
-                        const cheek = vec2(dir.y.negate().mul(sideSign), dir.x.mul(sideSign));
-                        const away = dir.negate();
-                        const pen = triggerR.sub(qDist);
-                        const curAway = dot(dir, lean0P.add(stageAdd)).negate();
-                        const radIn = max(float(0), dot(dir, lean0P));
-                        const hitShare = clamp(pen.div(max(R.mul(THING_CHEEK_MARGIN - 0.9), float(1e-4))), float(0), float(1));
-                        const rimZone = float(1).sub(smoothstep(R.mul(0.98), R.mul(1.34), dXZ));
-                        const rimShare = hitShare.mul(rimZone);
-                        const awayScale = float(0.25).add(rimZone.mul(0.75));
-                        const clearNeed = max(float(0), R.mul(1.08).sub(dXZ)).div(max(bladeTallP.mul(0.55), float(0.018)));
-                        const rimLean = rimShare.mul(0.48).mul(max(float(0), float(1).sub(max(float(0), curAway).div(0.55))));
-                        const into = step(float(0), radIn).mul(step(float(1e-6), radIn));
-                        const glancing = smoothstep(r.mul(0.18), max(r.mul(0.52), float(1e-4)), missXZ).mul(into);
-                        const sideGain = pen.div(max(dXZ, R)).mul(1.45).mul(max(glancing, into.mul(0.35)));
-                        const awayGain = radIn.mul(float(1.28).sub(glancing.mul(0.25))).mul(awayScale).add(clearNeed).mul(hitShare).add(rimLean);
-                        const rimPush = rimShare.mul(0.5).add(hitShare);
-                        stageAdd.addAssign(cheek.mul(sideGain).add(away.mul(awayGain)));
-                        maxSphereHit.assign(max(maxSphereHit, hitShare));
-                        maxRimHit.assign(max(maxRimHit, rimShare));
-                        pushAway.addAssign(away.mul(rimPush));
-                      });
-                    });
-                  });
-                }
-              });
 
               // Stage 1b: gently part tall blades outward from any active keepSeen sight corridor.
               If(inSightBound, () => {
@@ -2366,16 +2486,15 @@ export function createGrass(options: GrassOptions): Grass {
                 }
               });
 
-              const maxHit = max(maxSphereHit, maxPartHit);
-              If(maxHit.greaterThan(1e-4), () => {
+
+              If(maxPartHit.greaterThan(1e-4), () => {
                 const origMag = length(lean0P);
                 const cand = lean0P.add(stageAdd).toVar();
                 const candMag = length(cand);
-                const rimOrPart = max(maxRimHit, maxPartHit);
-                const minMag = origMag.mul(float(1).add(maxSphereHit.mul(0.04)).add(rimOrPart.mul(0.08)));
-                const lowMax = max(origMag.mul(float(1).add(maxSphereHit.mul(0.06))), float(0.78));
-                const highMax = max(origMag.mul(float(1).add(maxHit.mul(0.16))), float(1.45));
-                const maxMag = mix(lowMax, highMax, rimOrPart);
+                const minMag = origMag.mul(float(1).add(maxPartHit.mul(0.08)));
+                const lowMax = max(origMag, float(0.78));
+                const highMax = max(origMag.mul(float(1).add(maxPartHit.mul(0.16))), float(1.45));
+                const maxMag = mix(lowMax, highMax, maxPartHit);
                 If(candMag.lessThan(minMag).and(minMag.greaterThan(1e-5)), () => {
                   const pushMag = length(pushAway);
                   const fallback = pushMag.greaterThan(1e-5).select(pushAway.div(max(pushMag, float(1e-5))), vec2(1, 0));
@@ -2385,6 +2504,62 @@ export function createGrass(options: GrassOptions): Grass {
                   cand.assign(cand.mul(maxMag.div(candMag)));
                 });
                 stageAdd.assign(cand.sub(lean0P));
+              });
+
+              // Stage 1a: contact, as turf takes a ball resting in it. A leaf that would enter a sphere leans against
+              // it instead: it gives up its lean towards the sphere until it only touches it (t up to 1), and if it
+              // still crosses it (rooted under its overhang) it is pressed outward as well (t past 1), by the least
+              // that keeps it out, found by halving. Along the leaf's own rings, so it touches the sphere as drawn.
+              If(nearSphereBound, () => {
+                const pressCrest = capYP.greaterThan(1e-5).select(min(unbentCrestYP, capYP), unbentCrestYP);
+                const blocks = (addP: Vec2, capP: FNode, cVec: Vec3, R: FNode) => {
+                  const pts = ringList.map((_, j) => spineP(ringU(j, float(1)), addP, capP).toVar());
+                  let hit = segmentSphereHitNode(pts[0], pts[1], cVec, R);
+                  for (let j = 1; j < pts.length - 1; j++) hit = hit.or(segmentSphereHitNode(pts[j], pts[j + 1], cVec, R));
+                  return hit;
+                };
+                // (Against the sphere whose surface its root is nearest: a leaf is near two balls hardly ever, and
+                // the halving is done once, not once for each of `MAX_THINGS`, for the shader's sake.)
+                const best = vec4(0, -9999, 0, 0).toVar();
+                const bestGap = float(1e9).toVar();
+                for (let i = 0; i < MAX_THINGS; i++) {
+                  const c = thingAt[i];
+                  const gap = length(footP.sub(vec3(c.x, c.y, c.z))).sub(c.w);
+                  const take = float(i).lessThan(uThingCount).and(c.w.greaterThan(1e-5)).and(gap.lessThan(bestGap));
+                  best.assign(take.select(c, best));
+                  bestGap.assign(take.select(gap, bestGap));
+                }
+                const r = best.w;
+                const cVec = vec3(best.x, best.y, best.z);
+                const R = r.add(bladePadP);
+                const limC = bladeTallP.add(R).add(0.04);
+                const capNow = dot(stageAdd, stageAdd).greaterThan(1e-10).select(pressCrest, capYP);
+                If(r.greaterThan(1e-5).and(bestGap.add(r).lessThan(limC)), () => {
+                  const base = lean0P.add(stageAdd).toVar();
+                  const rel = vec2(footP.x.sub(best.x), footP.z.sub(best.z));
+                  const dXZ = length(rel);
+                  const baseMag = length(base);
+                  const byLean = baseMag.greaterThan(1e-4).select(base.div(max(baseMag, float(1e-4))), vec2(1, 0));
+                  const out = dXZ.greaterThan(1e-4).select(rel.div(max(dXZ, float(1e-4))), byLean).toVar();
+                  const radIn = max(float(0), dot(base, out).negate()).toVar();
+                  const pushAt = (t: FNode): FNode => radIn.mul(min(t, float(1))).add(max(float(0), t.sub(1)).mul(THING_PRESS_OUT));
+                  const lo = float(0).toVar();
+                  const hi = float(2).toVar();
+                  // (The leaf as it is first, t = 0: clear of the sphere, it is left as it is. Then the halving. One
+                  // test in the shader, run in a loop, keeps it small.)
+                  Loop(THING_PRESS_STEPS + 1, ({ i }: { i: THREE.Node<"int"> }) => {
+                    const first = i.equal(int(0));
+                    const mid = first.select(float(0), lo.add(hi).mul(0.5)).toVar();
+                    const blocked = blocks(stageAdd.add(out.mul(pushAt(mid))), first.select(capNow, pressCrest), cVec, R).toVar();
+                    If(first.and(blocked.not()), () => {
+                      hi.assign(0);
+                      Break();
+                    });
+                    lo.assign(blocked.select(mid, lo));
+                    hi.assign(blocked.select(hi, mid));
+                  });
+                  stageAdd.addAssign(out.mul(pushAt(hi)));
+                });
               });
 
               const addLen = length(stageAdd);
@@ -2498,8 +2673,12 @@ export function createGrass(options: GrassOptions): Grass {
                 }
               });
 
-              // Stage 2 Pass 2: run after Stage 3 so even shortened arcs keep exact polygonal clearance.
-              If(nearSphereBound.and(thingCut.lessThan(0.9999)), () => trimSpheresPass(THING_PASS2_MARGIN_M));
+              // Stage 2 Pass 2: run after Stage 3 so even shortened arcs keep exact polygonal clearance. (Cut shorter,
+              // the leaf's rings sit at other places along its arc, and a chord between them can sag into the sphere
+              // where the longer leaf's did not: so again, until it holds.)
+              Loop(THING_PASS2_REPEATS, () => {
+                If(nearSphereBound.and(thingCut.lessThan(0.9999)), () => trimSpheresPass(THING_PASS2_MARGIN_M));
+              });
 
               If(bladeTallP.mul(thingCut).lessThan(THING_MIN_BLADE_M), () => {
                 thingCut.assign(float(0));
@@ -2582,6 +2761,14 @@ export function createGrass(options: GrassOptions): Grass {
     const leafTone = float(1).sub(variation.mul(0.5)).add(rb.mul(variation));
     const rootIs = rootDark(k);
     const rootShade = mix(rootIs, float(1), flat.mul(0.7));
+    // (Where fewer plants are drawn, `look.amount`, a leaf's lower part is coloured as the whole stand's leaves
+    // are seen at the height they hide each other down to: in the whole stand the lower parts of most leaves are
+    // behind the others, and what the eye sees of it is mostly their upper parts; a few broad leaves hide little,
+    // and their dark feet, shown, are a darker stand. Its colour only: its shape is as it was. Only the field's
+    // fine leaves, about the eye, where the feet are seen: the tufts further off are as they were, and the
+    // ground's pictures, made with this material, are the same whatever the amount.)
+    const shownFrom = (h: THREE.Node<"float">): THREE.Node<"float"> =>
+      o.field ? uAmount.lessThan(1).select(float(1).sub(float(1).sub(h).mul(sqrt(uAmount))), h) : h;
     const V = normalize(cameraPosition.sub(worldPos));
     // Towards the end of their range the tufts take the ground's own flat
     // colour, root to tip, so where they stop there is nothing to see stop.
@@ -2597,7 +2784,7 @@ export function createGrass(options: GrassOptions): Grass {
       // root in the stand's shade. Low contrast between neighbours is what
       // reads as lush, and a leaf hardly lighter or darker than the ground it
       // stands on is not seen one by one where the leaves are few.
-      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), sAlong)).mul(leafTone);
+      const plain = mix(colLit.mul(rootShade), colLit.mul(mix(vec3(1), tipTint, 0.5)), smoothstep(float(0), float(0.8), shownFrom(sAlong))).mul(leafTone);
       // (Less of it the smaller the leaf is in the picture: a leaf under a pixel wide is its stand's mean, or a
       // field seen from far above glitters where its near leaves are.)
       const calm = o.field ? float(1).sub(float(1).sub(flat).mul(clamp(leafWidth.div(pixel.mul(1.2)), float(0), float(1)))) : flat;
@@ -2612,7 +2799,7 @@ export function createGrass(options: GrassOptions): Grass {
       // And each leaf is in the sun or out of it: the sun gets down between the others to some depth, a
       // different depth for every leaf, so each has its own line with sun above it and the others' shade
       // below. (How often the sun reaches a height is the same fall through the stand as the roots' shade.)
-      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(sAlong));
+      const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(shownFrom(sAlong)));
       const ownLuck = hashCell(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
       const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x) : vec4(1, 0, 1, 1);
@@ -3249,18 +3436,12 @@ export function createGrass(options: GrassOptions): Grass {
     };
   };
 
-  let baking = Promise.resolve();
-  const bakeGround = (renderer: THREE.WebGPURenderer, rowIndex: number): Promise<void> => {
-    // (One at a time: they share the renderer.)
-    baking = baking.then(() => bakeOne(renderer, rowIndex)).catch((err) => console.warn("[grass] the ground's picture was not made:", err));
-    return baking;
-  };
-  const bakeOne = async (renderer: THREE.WebGPURenderer, rowIndex: number) => {
-    // (A picture asked for before the grass was disposed waits its turn behind the others: by then it may be
-    // gone, and drawing it would take back the textures just freed.)
-    if (disposed) return;
-    const s = current[rowIndex];
-    if (!s) return;
+  /**
+   * What a ground picture is drawn of (`bakeGround`): the species' plants laid over in a tile, by the row's own
+   * luck. Each plant is drawn nine times, a tile apart, so what hangs over one edge comes in at the other.
+   * `each(i, x, z, cx, cz, lean x, lean z, tall, r, g, b, depth)` for each plant in turn.
+   */
+  const bakePlants = (s: Species, rowIndex: number) => {
     const tile = Math.max(0.05, s.groundTile);
     let seed = (rowIndex + 1) * 2654435761;
     const rnd = () => {
@@ -3272,35 +3453,312 @@ export function createGrass(options: GrassOptions): Grass {
     // Enough leaves to lie four deep over the ground, as a sward's do: by the leaf's own breadth and length.
     const lying = 1.5;
     const leafArea = Math.max(1e-6, (s.width + s.widthSpread * 0.5) * s.height * lying * 0.8);
-    const plants = Math.round(Math.min(36000, Math.max(300, ((4 * Math.min(2, Math.max(0.1, s.density)) * tile * tile) / leafArea / PLANT_LEAVES))));
+    const plants = Math.round(Math.min(BAKE_PLANTS_MOST, Math.max(300, ((4 * Math.min(2, Math.max(0.1, s.density)) * tile * tile) / leafArea / PLANT_LEAVES))));
     const base = new THREE.Color(s.color);
     const lit = [0, 1, 2].map((c) => uShadeTint.value.getComponent(c) + (uSunTint.value.getComponent(c) - uShadeTint.value.getComponent(c)) * 0.62);
-    // (Nine of each, a tile apart, so what hangs over one edge comes in at the other and the picture repeats without a seam.)
+    return {
+      tile,
+      plants,
+      // (What shows through the leaves is the bottom of the pile, in its shade.)
+      floor: new THREE.Color(base.r * lit[0] * 0.3, base.g * lit[1] * 0.3, base.b * lit[2] * 0.3),
+      each(fn: (i: number, x: number, z: number, cx: number, cz: number, lx: number, lz: number, tall: number, r: number, g: number, b: number, depth: number) => void) {
+        for (let i = 0; i < plants; i++) {
+          const x = rnd() * tile;
+          const z = rnd() * tile;
+          const cx = Math.floor(rnd() * 1000);
+          const cz = Math.floor(rnd() * 1000);
+          const turn = rnd() * Math.PI * 2;
+          // Laid over, each its own way: some nearly flat, some half up.
+          const over = (0.5 + rnd() * 1.6) * lying * 0.6;
+          const tall = s.height * (0.8 + rnd() * 0.4);
+          // (The lower in the pile, the more in the shade of the rest.)
+          const depth = rnd();
+          const tone = (0.5 + 0.6 * depth) * (0.9 + rnd() * 0.2);
+          fn(i, x, z, cx, cz, Math.cos(turn) * over, Math.sin(turn) * over, tall, base.r * lit[0] * tone, base.g * lit[1] * tone, base.b * lit[2] * tone, depth * s.height * 0.5);
+        }
+      },
+    };
+  };
+  /** A camera straight over a picture's tile. */
+  const bakeCamera = (tile: number) => {
+    const above = new THREE.OrthographicCamera(-tile / 2, tile / 2, tile / 2, -tile / 2, 0.1, 50);
+    above.position.set(tile / 2, 20, tile / 2);
+    above.up.set(0, 0, -1);
+    above.lookAt(tile / 2, 0, tile / 2);
+    return above;
+  };
+
+  /**
+   * What the ground pictures are made with on the graphics card, made once a grass and kept: one leaf
+   * shader for every species (its height and which of its two pictures as uniforms), the plants in one
+   * buffer, and the pictures drawn into, put together, measured and copied from.
+   * (The pictures are byte for byte those `bakeOneRead` makes, and so those of 0.1.6: lab/grounds.html.
+   * What the leaf shader works out must come in as `bakeOneRead`'s attributes did, a value to each plant:
+   * the species' row and shape as a uniform instead changed a pixel or so in some pictures, by a step.)
+   */
+  type BakeKit = ReturnType<typeof makeBakeKit>;
+  let bakeKit: BakeKit | null = null;
+  const makeBakeKit = () => {
+    // Each plant's five: x a tile before, at and after its place, and its cell's x; the same in z; its lean
+    // (x, z) and height; its lit colour and depth in the pile; its species' row and shape (`aGrassShape`).
+    // Worked out on the processor, as the picture drawn by `bakeOneRead` has them, nine copies of each made
+    // by the shader.
+    const plantAttr = new THREE.StorageBufferAttribute(BAKE_PLANTS_MOST * 5, 4);
+    const plantStore = storage(plantAttr, "vec4", BAKE_PLANTS_MOST * 5).toReadOnly();
+    const uPileTall = uniform(1);
+    const geo = bladeGeometry(PLANT_LEAVES, FINE_RINGS);
+    const place = () => {
+      const copy = uint(instanceIndex).mod(9);
+      const base = uint(instanceIndex).div(9).mul(5);
+      const px = plantStore.element(base) as unknown as Vec4;
+      const pz = plantStore.element(base.add(1)) as unknown as Vec4;
+      const across = copy.mod(3);
+      const along = copy.div(3);
+      const x = across.equal(uint(0)).select(px.x, across.equal(uint(1)).select(px.y, px.z));
+      const z = along.equal(uint(0)).select(pz.x, along.equal(uint(1)).select(pz.y, pz.z));
+      const hcell = vec2(px.w, pz.w);
+      return {
+        hcell,
+        r0: hashCell(hcell),
+        xz: vec2(x, z),
+        plant: { st: plantStore.element(base.add(2)) as unknown as Vec4, sh: plantStore.element(base.add(4)) as unknown as Vec4, col: plantStore.element(base.add(3)) as unknown as Vec4 },
+      };
+    };
+    const mat = leafMaterial(place, { fine: true, field: false, range: 0, spin: true }, "Bake");
+    mat.fog = false;
+    // The second picture, by the same shader: each leaf painted by how high it is there, the pile's relief.
+    const uRelief = uniform(0);
+    mat.colorNode = uRelief.greaterThan(0.5).select(vec4(vec3(clamp(positionWorld.y.div(uPileTall), float(0), float(1))), 1), mat.colorNode as Vec4);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const target = () => new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: true });
+    const colourTarget = target();
+    const reliefTarget = target();
+    // Put together: the colour, drawn in linear light, as sRGB (each byte through `LINEAR_TO_SRGB`, as the
+    // processor did it), and the relief in alpha. Into a picture of its own, which is copied into the layer.
+    const sRGB = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) sRGB[i * 4] = LINEAR_TO_SRGB(i / 255);
+    const sRGBTex = new THREE.DataTexture(sRGB, 256, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    sRGBTex.needsUpdate = true;
+    const wholeTarget = new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: false });
+    const at = ivec2(screenCoordinate.xy);
+    const lit = textureLoad(colourTarget.texture, at) as unknown as Vec4;
+    const toSRGB = (c: THREE.Node<"float">) => (textureLoad(sRGBTex, ivec2(int(round(c.mul(255))), int(0))) as unknown as Vec4).x;
+    const wholeMat = new THREE.MeshBasicNodeMaterial({ fog: false });
+    // (Not opaque: an opaque material's alpha is made 1.)
+    wholeMat.blending = THREE.NoBlending;
+    wholeMat.toneMapped = false;
+    wholeMat.colorNode = vec4(toSRGB(lit.x), toSRGB(lit.y), toSRGB(lit.z), (textureLoad(reliefTarget.texture, at) as unknown as Vec4).x);
+    const whole = new THREE.QuadMesh(wholeMat);
+    // Its mean colour (linear), for the species' table: each row of the picture summed, into the row's slot.
+    const sumAttr = new THREE.StorageBufferAttribute(MAX_SPECIES * GROUND_SIZE, 4);
+    const sumStore = storage(sumAttr, "vec4", MAX_SPECIES * GROUND_SIZE);
+    const uSumRow = uniform(0, "uint");
+    const sum = Fn(() => {
+      const y = int(instanceIndex);
+      const acc = vec3(0).toVar();
+      Loop(GROUND_SIZE, ({ i }: { i: Int }) => {
+        const c = (textureLoad(wholeTarget.texture, ivec2(i, y)) as unknown as Vec4).xyz;
+        acc.addAssign(mix(c.div(12.92), pow(c.add(0.055).div(1.055), vec3(2.4)), step(vec3(0.04045), c)));
+      });
+      sumStore.element(uSumRow.mul(GROUND_SIZE).add(uint(instanceIndex))).assign(vec4(acc, 0));
+    })().compute(GROUND_SIZE);
+    return {
+      plantAttr,
+      uPileTall,
+      uRelief,
+      geo,
+      scene,
+      colourTarget,
+      reliefTarget,
+      wholeTarget,
+      whole,
+      sumAttr,
+      uSumRow,
+      sum,
+      dispose() {
+        sum.dispose();
+        geo.dispose();
+        mat.dispose();
+        plantAttr.dispose?.();
+        sumAttr.dispose?.();
+        colourTarget.dispose();
+        reliefTarget.dispose();
+        wholeTarget.dispose();
+        wholeMat.dispose();
+        sRGBTex.dispose();
+      },
+    };
+  };
+
+  let baking = Promise.resolve();
+  /** The pictures asked for in this task, made together once it is over (`bakeGround`). */
+  let gathering: { renderer: THREE.WebGPURenderer; rows: number[]; done: Promise<void> } | null = null;
+  const bakeGround = (renderer: THREE.WebGPURenderer, rowIndex: number): Promise<void> => {
+    if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) {
+      // (One at a time: they share the renderer.)
+      baking = baking.then(() => bakeOneRead(renderer, rowIndex)).catch((err) => console.warn("[grass] the ground's picture was not made:", err));
+      return baking;
+    }
+    if (gathering && gathering.renderer === renderer) {
+      if (!gathering.rows.includes(rowIndex)) gathering.rows.push(rowIndex);
+      return gathering.done;
+    }
+    const asked = { renderer, rows: [rowIndex], done: Promise.resolve() };
+    // (After the pictures asked for before, and after this task, so every picture asked for in it is one of these.)
+    asked.done = baking
+      .then(() => {
+        if (gathering === asked) gathering = null;
+        return bakeOnCard(renderer, asked.rows);
+      })
+      .catch((err) => console.warn("[grass] the ground's pictures were not made:", err));
+    gathering = asked;
+    baking = asked.done;
+    return asked.done;
+  };
+  /** Pictures made on the graphics card, every one of them before any is waited for. */
+  const bakeOnCard = async (renderer: THREE.WebGPURenderer, rows: number[]) => {
+    // (Pictures asked for before the grass was disposed wait their turn behind the others: by then it may be
+    // gone, and drawing them would take back the textures just freed.)
+    if (disposed) return;
+    const todo = rows.filter((r) => current[r] && r < MAX_SPECIES);
+    if (todo.length === 0) return;
+    const kit = (bakeKit ??= makeBakeKit());
+    growGround(Math.max(...todo) + 1);
+    cardRenderer = renderer;
+    const plantData = kit.plantAttr.array as Float32Array;
+    const made = new Map<number, number>();
+    let stretch = performance.now();
+    let pause = false;
+    for (let n = 0; n < todo.length; n++) {
+      // (A host's frames between them, every frame or so: one task drawing many of a course's species is long.)
+      if (pause) {
+        pause = false;
+        await nextTask();
+        if (disposed) return;
+        stretch = performance.now();
+      }
+      const rowIndex = todo[n];
+      const s = current[rowIndex];
+      if (!s) continue;
+      growGround(rowIndex + 1);
+      const before = renderer.getRenderTarget();
+      try {
+        const { tile, plants, floor: pileFloor, each } = bakePlants(s, rowIndex);
+        // (In single precision as the attributes of `bakeOneRead` had them: a place a tile on is worked out first.)
+        each((i, x, z, cx, cz, lx, lz, tall, r, g, b, depth) => {
+          const k = i * 20;
+          plantData[k] = x - tile;
+          plantData[k + 1] = x;
+          plantData[k + 2] = x + tile;
+          plantData[k + 3] = cx;
+          plantData[k + 4] = z - tile;
+          plantData[k + 5] = z;
+          plantData[k + 6] = z + tile;
+          plantData[k + 7] = cz;
+          plantData[k + 8] = lx;
+          plantData[k + 9] = lz;
+          plantData[k + 10] = tall;
+          plantData[k + 11] = 0;
+          plantData[k + 12] = r;
+          plantData[k + 13] = g;
+          plantData[k + 14] = b;
+          plantData[k + 15] = depth;
+          plantData[k + 16] = rowIndex;
+          plantData[k + 17] = 0;
+          plantData[k + 18] = 1;
+          plantData[k + 19] = 1;
+        });
+        kit.plantAttr.clearUpdateRanges();
+        kit.plantAttr.addUpdateRange(0, plants * 20);
+        kit.plantAttr.needsUpdate = true;
+        kit.geo.instanceCount = plants * 9;
+        kit.uPileTall.value = s.height * PILE_TALL;
+        const above = bakeCamera(tile);
+        kit.uRelief.value = 0;
+        kit.scene.background = pileFloor;
+        renderer.setRenderTarget(kit.colourTarget);
+        renderer.render(kit.scene, above);
+        kit.uRelief.value = 1;
+        kit.scene.background = new THREE.Color(0, 0, 0);
+        renderer.setRenderTarget(kit.reliefTarget);
+        renderer.render(kit.scene, above);
+        renderer.setRenderTarget(kit.wholeTarget);
+        kit.whole.render(renderer);
+        renderer.setRenderTarget(before);
+        // (The layers' smaller copies made once, after the last of a stretch.)
+        pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
+        groundTex.mipmapsAutoUpdate = n === todo.length - 1 || pause;
+        renderer.copyTextureToTexture(kit.wholeTarget.texture, groundTex, null, new THREE.Vector3(0, 0, rowIndex));
+        groundTex.mipmapsAutoUpdate = true;
+        kit.uSumRow.value = rowIndex;
+        renderer.compute(kit.sum);
+        groundMade[rowIndex]++;
+        made.set(rowIndex, groundMade[rowIndex]);
+        onCard.add(rowIndex);
+      } finally {
+        renderer.setRenderTarget(before);
+        groundTex.mipmapsAutoUpdate = true;
+      }
+    }
+    if (made.size === 0) return;
+    const sums = new Float32Array(await renderer.getArrayBufferAsync(kit.sumAttr));
+    if (disposed) return;
+    for (const [rowIndex, number] of made) {
+      if (groundMade[rowIndex] !== number) continue;
+      const mean: [number, number, number] = [0, 0, 0];
+      for (let y = 0; y < GROUND_SIZE; y++) for (let c = 0; c < 3; c++) mean[c] += sums[(rowIndex * GROUND_SIZE + y) * 4 + c];
+      const n = GROUND_SIZE * GROUND_SIZE;
+      groundOf[rowIndex] = { mean: [Math.max(0.004, mean[0] / n), Math.max(0.004, mean[1] / n), Math.max(0.004, mean[2] / n)] };
+    }
+    repack();
+    // The pictures read back for `groundLayer`, after this: none is waited for.
+    for (const [rowIndex, number] of made) void readBack(renderer, rowIndex, number);
+  };
+  /** The reads back of pictures made on the card, by row. */
+  const readingBack = new Map<number, Promise<void>>();
+  const readBack = (renderer: THREE.WebGPURenderer, rowIndex: number, number: number): Promise<void> => {
+    const already = readingBack.get(rowIndex);
+    if (already) return already;
+    const read = (async () => {
+      try {
+        if (disposed || groundMade[rowIndex] !== number || !onCard.has(rowIndex)) return;
+        const backend = renderer.backend as unknown as { copyTextureToBuffer(t: THREE.Texture, x: number, y: number, w: number, h: number, layer: number): Promise<Uint8Array> };
+        const px = new Uint8Array((await backend.copyTextureToBuffer(groundTex, 0, 0, GROUND_SIZE, GROUND_SIZE, rowIndex)).buffer);
+        if (disposed || groundMade[rowIndex] !== number || !onCard.has(rowIndex)) return;
+        groundPixels.set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
+        onCard.delete(rowIndex);
+      } finally {
+        readingBack.delete(rowIndex);
+      }
+    })();
+    readingBack.set(rowIndex, read);
+    return read;
+  };
+  /** A picture made as before 0.2.0, for a renderer without WebGPU: drawn twice, read back and put in by the processor. */
+  const bakeOneRead = async (renderer: THREE.WebGPURenderer, rowIndex: number) => {
+    // (A picture asked for before the grass was disposed waits its turn behind the others: by then it may be
+    // gone, and drawing it would take back the textures just freed.)
+    if (disposed) return;
+    const s = current[rowIndex];
+    if (!s) return;
+    const { tile, plants, floor: pileFloor, each } = bakePlants(s, rowIndex);
     const count = plants * 9;
     const place = new Float32Array(count * 4);
     const state = new Float32Array(count * 4);
     const shape = new Float32Array(count * 4);
     const colour = new Float32Array(count * 4);
-    for (let i = 0; i < plants; i++) {
-      const x = rnd() * tile;
-      const z = rnd() * tile;
-      const cx = Math.floor(rnd() * 1000);
-      const cz = Math.floor(rnd() * 1000);
-      const turn = rnd() * Math.PI * 2;
-      // Laid over, each its own way: some nearly flat, some half up.
-      const over = (0.5 + rnd() * 1.6) * lying * 0.6;
-      const tall = s.height * (0.8 + rnd() * 0.4);
-      // (The lower in the pile, the more in the shade of the rest.)
-      const depth = rnd();
-      const tone = (0.5 + 0.6 * depth) * (0.9 + rnd() * 0.2);
+    each((i, x, z, cx, cz, lx, lz, tall, r, g, b, depth) => {
       for (let c = 0; c < 9; c++) {
         const k = (i * 9 + c) * 4;
         place.set([x + ((c % 3) - 1) * tile, z + (Math.floor(c / 3) - 1) * tile, cx, cz], k);
-        state.set([Math.cos(turn) * over, Math.sin(turn) * over, tall, 0], k);
+        state.set([lx, lz, tall, 0], k);
         shape.set([rowIndex, 0, 1, 1], k);
-        colour.set([base.r * lit[0] * tone, base.g * lit[1] * tone, base.b * lit[2] * tone, depth * s.height * 0.5], k);
+        colour.set([r, g, b, depth], k);
       }
-    }
+    });
     const geo = bladeGeometry(PLANT_LEAVES, FINE_RINGS);
     geo.setAttribute("aGrassPlace", new THREE.InstancedBufferAttribute(place, 4));
     geo.setAttribute("aGrassState", new THREE.InstancedBufferAttribute(state, 4));
@@ -3311,18 +3769,14 @@ export function createGrass(options: GrassOptions): Grass {
       const placed = attribute("aGrassPlace", "vec4");
       const hcell = vec2(placed.z, placed.w);
       return { hcell, r0: hashCell(hcell), xz: vec2(placed.x, placed.y) };
-    }, { fine: true, field: false, range: 0, spin: true }, "Bake");
+    }, { fine: true, field: false, range: 0, spin: true }, "BakeRead");
     mat.fog = false;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     const scene = new THREE.Scene();
-    // (What shows through the leaves is the bottom of the pile, in its shade.)
-    scene.background = new THREE.Color(base.r * lit[0] * 0.3, base.g * lit[1] * 0.3, base.b * lit[2] * 0.3);
+    scene.background = pileFloor;
     scene.add(mesh);
-    const above = new THREE.OrthographicCamera(-tile / 2, tile / 2, tile / 2, -tile / 2, 0.1, 50);
-    above.position.set(tile / 2, 20, tile / 2);
-    above.up.set(0, 0, -1);
-    above.lookAt(tile / 2, 0, tile / 2);
+    const above = bakeCamera(tile);
     const target = new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: true });
     try {
       const before = renderer.getRenderTarget();
@@ -3916,10 +4370,13 @@ export function createGrass(options: GrassOptions): Grass {
       setGroundLayer(rowIndex, px);
     },
     bakeGround,
-    groundLayer(rowIndex) {
-      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex]) return null;
-      const n = GROUND_SIZE * GROUND_SIZE * 4;
-      return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
+    groundLayer: groundLayerCopy,
+    async readGroundLayer(rowIndex) {
+      if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) return null;
+      // (A picture still being made is waited for, then one only on the card is read back.)
+      await baking;
+      if (onCard.has(rowIndex) && cardRenderer) await readBack(cardRenderer, rowIndex, groundMade[rowIndex]);
+      return groundLayerCopy(rowIndex);
     },
     setGroundLayer(rowIndex, pixels) {
       if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) throw new Error(`setGroundLayer: row ${rowIndex} is not a species' row (0 to ${MAX_SPECIES - 1})`);
@@ -4060,6 +4517,7 @@ export function createGrass(options: GrassOptions): Grass {
       uTransTuftB.value.set(tr.tuftWidthScale, tr.tuftMinWidth, tr.tuftWidenMax, tr.tuftShadeMatch);
       uTransTuftC.value.set(tr.tuftsToGroundStart, tgEnd, tr.horizonStart, hEnd);
       uTransGround.value.set(tr.groundShadeLift, tr.groundDetailTo, tr.groundGrainTo, tr.edgeRamp);
+      uTransRelief.value.set(Math.round(tr.groundMarch), tr.groundShadow, tr.groundGraze);
       uEdgeBlendScale.value = tr.edgeBlendScale;
       uDistCull.value.set(
         distanceFlags.frustumCull ? 1 : 0,
@@ -4207,6 +4665,8 @@ export function createGrass(options: GrassOptions): Grass {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       disposed = true;
+      bakeKit?.dispose();
+      bakeKit = null;
       if (ownNoise) noiseTex.dispose();
       leafTex.dispose();
       groundTex.dispose();

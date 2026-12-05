@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { float } from "three/tsl";
-import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees } from "../src/index.ts";
+import { clamp, float, storage, uint } from "three/tsl";
+import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees, extractNearWoodTrianglesCpu, growTree } from "../src/index.ts";
 import { makeHillTerrainTexture } from "../lab/world.ts";
 
 function makeMockRenderer() {
@@ -261,4 +261,129 @@ test("host-driven roots, Raile stump, and setRoots shaders obey 8-storage-buffer
     t.dispose();
     atm.dispose();
   }
+});
+
+test("cull with storage-backed windShelter obeys 8-storage-buffer limit and showTrees preserves ownRoots bit", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+
+  const shelterAttr = new THREE.StorageBufferAttribute(new Float32Array([0.7, 0.8, 0.9, 1.0]), 4);
+  const shelterBuf = storage(shelterAttr, "vec4", 1).toReadOnly();
+  const atm = createAtmosphere();
+  const t = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -12, species: 0 },
+      { x: 8, y: 0, z: -16, species: 0 },
+    ],
+    species: [ALL_SPECIES[0]],
+    look: "real",
+    scans: {},
+    ownRoots: true,
+    roots: [
+      {
+        tree: 0,
+        points: [
+          [0, 0, -12, 0.16],
+          [0.9, 0.02, -11.4, 0.04],
+        ],
+      },
+    ],
+    world: {
+      air: atm.air,
+      ground: (xz) => xz.x.mul(0.05),
+      sun: () => float(0.9),
+      windShelter: (xz) => clamp(shelterBuf.element(uint(0)).x.add(xz.x.mul(0)), float(0.2), float(1)),
+    },
+  });
+
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  const scene = new THREE.Scene();
+  scene.add(t.object);
+  t.detail.farMode = "hybrid";
+  t.detail.occlusion = "canopy";
+  t.update(renderer, cam, 1.0);
+  t.showTrees([0]);
+  t.detail.farMode = "splat";
+  t.detail.occlusion = "depth";
+  const dt = new THREE.DepthTexture(64, 64);
+  dt.type = THREE.FloatType;
+  t.setDepthTexture(dt);
+  t.update(renderer, cam, 1.1);
+
+  for (const [idx, comp] of [...new Set(capturedComputes)].entries()) {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    const stor = (b.computeShader.match(/var<storage/g) || []).length;
+    assert.ok(stor <= 8, `windShelter compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
+  }
+
+  for (const child of t.object.children) {
+    if (!(child as THREE.Mesh).isMesh) continue;
+    renderer.setRenderTarget(null);
+    const mesh = child as THREE.Mesh;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+    const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+    assert.ok(vStor <= 8, `windShelter ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
+    assert.ok(fStor <= 8, `windShelter ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
+  }
+
+  // Verify bit 1 (`shown`) never corrupts bit 0 (`ownRoots`) in `extractNearWoodTrianglesCpu`.
+  const tRoots = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -12, species: 0, height: 14, crownRadius: 4, crownBase: 3, trunkRadius: 0.35 },
+      { x: 8, y: 0, z: -16, species: 0, height: 14, crownRadius: 4, crownBase: 3, trunkRadius: 0.35 },
+    ],
+    species: [ALL_SPECIES[0]],
+    ownRoots: true,
+    grow: (sp, sz, seed, stand) => growTree(sp, sz, seed, stand),
+    roots: [{ tree: 0, points: [[0, 0, -12, 0.16], [0.9, 0.02, -11.4, 0.04]] }],
+  });
+  const countCollapsed = (pos: Float32Array) => {
+    let n = 0;
+    for (let i = 0; i < pos.length; i += 3) {
+      if (Math.abs(pos[i]) < 1e-5 && Math.abs(pos[i + 1] + 1) < 1e-5 && Math.abs(pos[i + 2] + 12) < 1e-5) n++;
+    }
+    return n;
+  };
+  const shownExplicit = countCollapsed(extractNearWoodTrianglesCpu(tRoots, 0).positions);
+  tRoots.showTrees([1]);
+  const hiddenExplicit = countCollapsed(extractNearWoodTrianglesCpu(tRoots, 0).positions);
+  assert.equal(hiddenExplicit, shownExplicit, "hiding tree must preserve ownRoots=0");
+  assert.ok(shownExplicit > 0, "explicit-root tree hides procedural root vertices");
+
+  tRoots.setRoots([]);
+  const hiddenOwn = countCollapsed(extractNearWoodTrianglesCpu(tRoots, 0).positions);
+  tRoots.showTrees(null);
+  const shownOwn = countCollapsed(extractNearWoodTrianglesCpu(tRoots, 0).positions);
+  assert.equal(hiddenOwn, shownOwn, "showing/hiding tree must preserve ownRoots=1");
+  assert.equal(shownOwn, 0, "clearing explicit roots restores procedural root vertices");
+  tRoots.dispose();
+
+  dt.dispose();
+  shelterAttr.dispose();
+  t.dispose();
+  atm.dispose();
 });

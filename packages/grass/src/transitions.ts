@@ -62,6 +62,18 @@ export interface GrassTransitions {
   edgeRamp: number;
   /** Global multiplier on per-species border straying (`Species.edgeBlend`). Clamped `0..3`. */
   edgeBlendScale: number;
+
+  // Ground relief, marched (experimental; off by default)
+  /**
+   * Steps down the ground picture's pile along the line of sight (parallax occlusion mapping) in place of its
+   * one height lookup; `0` keeps the one lookup. Only on species whose pile is tall for its picture (from
+   * the rough up: a green's or a fairway's keeps the one lookup). Clamped `0..48`.
+   */
+  groundMarch: number;
+  /** How dark what the pile hides from the sun is, marched from the place seen toward the sun (`0`: no such shadows). Clamped `0..1`. */
+  groundShadow: number;
+  /** The lowest the line of sight is taken to come to the ground at, as its rise per metre (`0.3`: about 17 degrees). Clamped `0.05..1`. */
+  groundGraze: number;
 }
 
 export const DEFAULT_TRANSITIONS: Readonly<GrassTransitions> = {
@@ -94,6 +106,10 @@ export const DEFAULT_TRANSITIONS: Readonly<GrassTransitions> = {
   groundGrainTo: 14,
   edgeRamp: 0.06,
   edgeBlendScale: 1,
+
+  groundMarch: 0,
+  groundShadow: 0,
+  groundGraze: 0.3,
 };
 
 const RANGES: { [K in keyof GrassTransitions]: readonly [number, number] } = {
@@ -124,6 +140,10 @@ const RANGES: { [K in keyof GrassTransitions]: readonly [number, number] } = {
   groundGrainTo: [1, 40],
   edgeRamp: [0, 1.2],
   edgeBlendScale: [0, 3],
+
+  groundMarch: [0, 48],
+  groundShadow: [0, 1],
+  groundGraze: [0.05, 1],
 };
 
 function clampVal(v: unknown, fallback: number, [lo, hi]: readonly [number, number]): number {

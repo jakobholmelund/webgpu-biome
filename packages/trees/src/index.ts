@@ -1,4 +1,4 @@
-export { DEFAULT_DETAIL, FAR_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
 export { type BakedPineShootsOptions, type BakedPineShootsStats, isBakedPineSpecies } from "./bakedPineShoots.ts";
 export {
   TREE_FOOT_HEIGHT,
@@ -54,20 +54,34 @@ export {
 } from "./skeletonRig.ts";
 export { type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { fitToWorld } from "./light.ts";
-export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, packTrees, planVariants } from "./variants.ts";
+export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, courseTrees, packTrees, planVariants } from "./variants.ts";
 export {
   GUST_ADVECT_RATE,
   GUST_WAVELENGTH_M,
+  LN_10_Z0,
+  LOG2_10_Z0,
   MAX_WIND_FORCES,
+  PROMOTED_BLEND_TAU,
+  PROMOTED_ENTER_DIST,
+  PROMOTED_EXIT_DIST,
   TREE_AMBIENT_SLOTS,
   TREE_PROMOTED_SLOTS,
+  TREE_WIND_Z0,
+  type PromotedSlotAllocator,
+  type PromotedSlotBounds,
+  type PromotedSlotUpdateInput,
   type TreeBoneSpringState,
   type VariantWindRig,
   type WindForce,
   type WindForceKind,
   computeVariantWindRig,
+  createPromotedSlotAllocator,
+  evalAeroPressureCpu,
+  evalGustDriveCpu,
   evalGustEnvelopeCpu,
+  evalGustPhaseRateCpu,
   evalLocalForcesCpu,
+  evalWindHeightProfileCpu,
   evalWorldGustPhaseCpu,
   packWindForces,
   rotateTreeArmDispCpu,

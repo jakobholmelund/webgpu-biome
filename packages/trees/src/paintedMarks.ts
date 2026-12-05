@@ -30,6 +30,11 @@ if (M.painterly.cell !== MARK_CELL || M.painterly.cols !== PAINTERLY_COLS || M.p
 /** The painted atlases fetched, by their pictures' URLs: two sets of trees fetching from two places share none. */
 const loading = new Map<string, Promise<{ painterly: Pixels; sheets: Pixels }>>();
 
+/** Let go of the painted marks fetched (engine.ts `clearTreeCaches`). */
+export function clearPaintedMarksCache(): void {
+  loading.clear();
+}
+
 /**
  * The painted atlases' texels, RGBA8, as src/marks.ts's: the painterly atlas (its unpainted rows the drawn
  * marks') and the sheet atlas, from `source`.

@@ -204,7 +204,8 @@ The new leaf fade and `fineFlatten` defaults stay. With these defaults the lab's
 | `webgpu-grass@0.1.3` | `52d840c` | `webgpu-grass@0.1.3` | `19bfb25162df5727d2ff664e49ed873f808c1ac6` |
 | `webgpu-grass@0.1.4` | `10a0a08` | `webgpu-grass@0.1.4` | `05ddab5176458a0980bb462171403d00d3659248` |
 | `webgpu-trees@0.2.1` | `10a0a08` | `webgpu-trees@0.2.1` | `7bb2b256778251c2c76fc499b94953bc2d1d8d8a` |
-| `webgpu-grass@0.1.6` | (this commit) | `webgpu-grass@0.1.6` | `d6c71222dd0bf935cb31ebf8eba672d55815767b` |
+| `webgpu-grass@0.1.6` | `3b968f8` | `webgpu-grass@0.1.6` | `d6c71222dd0bf935cb31ebf8eba672d55815767b` |
+| `webgpu-trees@0.2.2` | `5e2827d` | `webgpu-trees@0.2.2` | `c237c2820e12eb71ec7cac1c534394da6b3526ec` |
 
 Each tarball on npm matches a `pnpm pack` of its tagged commit, byte for byte. All runtime pictures are CC0 (trees: `assets/SOURCES.md`; rocks and flora: `ASSETS.md`). A game (worldgolf) installs grass and trees from npm and passes its own build and tests on them.
 
@@ -450,3 +451,10 @@ Fixed fine field leaves passing through spherical things (`Grass.setThings`) in 
   - **Smooth ground shadow borders (`packages/trees/src/engine.ts`, `packages/biome/src/shadows.ts`):** Eliminated ~1.5 m periodic wave scallops along cast tree shadow borders via angular-radius sampling in `bakeShade` and 4-tap $C^2$ cubic B-spline `sampleShadeBspline` in `sunAt`.
   - **28 new OpenAI ImageGen 2 botanical scan sets across 23 species (`packages/trees/assets/`, `src/scans.ts`, `src/sprays.ts`):** Added 13 new bark sets (`leylandCypress`, `platanusFoot`, `holmOak`, `hawthorn`, `rowan`, `sweetChestnut`, `blackPoplar`, `redCedar`, `subalpineFir`, `elder`, `gorse`, `filiferaPalm`, `queenPalm`) and 15 new leaf/shoot sets (`scotsPineShoot`, `montereyShoot`, `aleppoShoot`, `stonePineShoot`, `leylandSpray`, `redCedarSpray`, `norwaySpruceShoot`, `subalpineFirShoot`, `holmOak`, `sweetChestnut`, `sycMaple`, `rowanSprig`, `hawthornSprig`, `crackWillow`, `blackPoplar`), raising runtime `webgpu-trees` assets to `260` AVIFs (`56` bark sets, `73` leaf sets, `33.80 MB`; `274` emitted AVIFs in `webgpu-biome`).
 - **Two-tier headless verification (`tooling/acceptance.mjs`, `AGENTS.md`, `package.json`):** Switched `acceptance.mjs` and `calibrate-references.mjs` to `--headless=new` by default (zero focus stealing), served workspace packages directly via Vite for day-to-day smoke/acceptance checks (reserving packed `.tgz` consumer verification to `pnpm consumer:*` and `pnpm release`), and added `pnpm smoke` / `pnpm smoke:{trees,grass,rocks,flora,biome}`.
+
+## 2026-12-03 — `webgpu-trees@0.2.3`: two-tier wind, split near-foot LOD, and `TreeDetail` quality switches
+
+- **Two-tier GPU wind (`packages/trees/src/{engine,wind,index}.ts`):** Replaced `V × 16 + 64` ambient+promoted 256-bone dispatch (`treeWindStep`) with a compact `V × 4` loop-free `treeAmbientWindStep` spring pass and `64` promoted close slots (`34..42 m` smooth blend on Tier 0; ambient-only on `tier >= 1`), reducing `evalAmbientWindFn` to 4 `vec4` reads/vertex and precomputing Rodrigues basis/trig once per vertex (`makeRotVec3Gpu`).
+- **Split near-stem foot LOD (`packages/trees/src/{geometry,palmGeometry,engine}.ts`):** Added `splitNearWoodPieces` / `palmStemSplitInto` at `FOOT_SPLIT_Y = 2.55 m` into `upper` (`evalTreeFootFn` omitted completely), `trees-foot-close` (128-sided exact `TreeFoot` within `footDetailDist = 35 m`), and `trees-foot-far` (20-sided / 12-sided sparse feet beyond `35 m`), plus `|dθ| < σ * 3.8` ridge culling inside `evalTreeFootFn`.
+- **Quality switches (`TreeDetail`, `TreesOptions`):** Added live `detail.windMode` (`"off" | "sway" | "skeleton"`, exported `WIND_MODES` & `TreeWindMode`), `detail.footDetailDist` (`35` m default), and `TreesOptions.maxBones` (`64` default).
+- **Verification & `worldgolf` `2880×1800` benchmark (`quality=high`, alternating 12-frame blocks):** Restored frame times (`c11` `11.05 → 7.72 ms` calm / `7.74 ms` at `8 m/s` wind, `c09` `9.88 → 7.49 ms`, `c04` `9.34 → 7.48 ms`), `test/foot.test.ts` worst surface error `4.16 mm <= 5 mm`, `test/wgsl.test.ts` (`<= 8` storage buffers) and `test/bole.test.ts` passed.

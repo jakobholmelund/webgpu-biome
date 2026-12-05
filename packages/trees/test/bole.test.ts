@@ -149,7 +149,11 @@ for (const sp of trees) {
           assert.equal(below.length, 0, `${below.length} stubs on a species that prunes itself clean`);
           return;
         }
-        assert.ok(below.length >= 1, "a long clean bole with no stubs at all");
+        const boleTop = Math.min(size.crownBase, firstLivingLimb(tree, stem));
+        const boleLen = 0.96 * boleTop - Math.max(1, bh);
+        if (sp.boleStubs * 1.1 * boleLen >= 0.5) {
+          assert.ok(below.length >= 1, "a long clean bole with no stubs at all");
+        }
         for (const i of below) {
           const p = k.parent[i];
           const len = Math.hypot(k.x[i] - k.x[p], k.y[i] - k.y[p], k.z[i] - k.z[p]);

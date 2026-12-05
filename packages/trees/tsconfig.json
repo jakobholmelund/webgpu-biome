@@ -14,5 +14,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "lab", "mcp"]
+  "include": ["src", "lab", "mcp"],
+  "exclude": ["lab/holes"]
 }

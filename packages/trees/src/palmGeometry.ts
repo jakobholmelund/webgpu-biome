@@ -11,7 +11,7 @@
 //
 // Plain arithmetic, no three.
 
-import { Builder, type Pieces, type TierShape } from "./geometry.ts";
+import { Builder, FOOT_FAR_SIDES, FOOT_SPLIT_Y, type Pieces, type TierShape } from "./geometry.ts";
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES } from "./grow.ts";
 import { FAN_SPREAD, type Frond, PALM_CELL, STEM_BARK, fanPoint, leafletProfile, skirtOut, skirtWeathered } from "./palm.ts";
 import { FAN_CENTRE_V, FAN_RADIUS_UV, FAN_STALK_V, cellUv } from "./palmAtlas.ts";
@@ -326,18 +326,45 @@ function skirt(b: Builder, tree: GrownTree, T: PalmTier, v: number): void {
  * surface is (`aWood.w`: its bark, a pineapple cut's trimmed leaf bases, or old leaf bases).
  */
 export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: number, footMesh = false): void {
+  palmStemEmit(b, b, b, tree, shape, v, footMesh, false);
+}
+
+/**
+ * Split a palm stem into `bUpper` (`y >= FOOT_SPLIT_Y`), `bFootClose` (128-sided `TreeFoot` range),
+ * and `bFootFar` (sparse 20-sided `TreeFoot` range) meeting seamlessly at the first ring `>= FOOT_SPLIT_Y`.
+ */
+export function palmStemSplitInto(
+  bUpper: Builder,
+  bFootClose: Builder,
+  bFootFar: Builder,
+  tree: GrownTree,
+  shape: TierShape,
+  v: number,
+): void {
+  palmStemEmit(bUpper, bFootClose, bFootFar, tree, shape, v, true, true);
+}
+
+function palmStemEmit(
+  bUpper: Builder,
+  bFootClose: Builder,
+  bFootFar: Builder,
+  tree: GrownTree,
+  shape: TierShape,
+  v: number,
+  footMesh: boolean,
+  split: boolean,
+): void {
   const st = tree.palm!.stem;
   if (shape.woodFrom >= 1) return;
   const baseSides = tree.singleStem && shape.round ? Math.max(shape.sides[0], STUMP_FOOT_SIDES) : shape.sides[0];
   const footSidesLow =
     footMesh && shape.round ? (shape.twig.sides === 2 ? FOOT_NEAR_SIDES : Math.max(baseSides, FOOT_MID_SIDES)) : baseSides;
   const footSidesBlend = footMesh && shape.round && shape.twig.sides === 2 ? 80 : footSidesLow;
+  const farFootSides = shape.round ? FOOT_FAR_SIDES : baseSides;
   const n = st.y.length;
-  let u = [1, 0, 0];
-  let last = -1;
-  let lastSides = 0;
   const own = hash01(v, 131);
-  const stitch = (a: number, na: number, c: number, nc: number) => {
+
+  const stitchInto = (b: Builder, a: number, na: number, c: number, nc: number) => {
     let i = 0;
     let j = 0;
     while (i < na || j < nc) {
@@ -350,33 +377,119 @@ export function palmStemInto(b: Builder, tree: GrownTree, shape: TierShape, v: n
       }
     }
   };
-  const ring = (c: number[], d: number[], r: number, slope: number, along: number, surface: number) => {
-    u = norm(sub(u, scale(d, dot(u, d))));
-    const w = cross(d, u);
-    const sides = footMesh && shape.round && c[1] <= 2.65 ? (c[1] <= 1.65 ? footSidesLow : footSidesBlend) : baseSides;
+
+  interface Track {
+    b: Builder;
+    u: number[];
+    last: number;
+    lastSides: number;
+  }
+  const initTrack = (b: Builder): Track => ({ b, u: [1, 0, 0], last: -1, lastSides: 0 });
+  const pushRingTo = (
+    tr: Track,
+    c: number[],
+    d: number[],
+    r: number,
+    slope: number,
+    along: number,
+    surface: number,
+    sides: number,
+  ) => {
+    tr.u = norm(sub(tr.u, scale(d, dot(tr.u, d))));
+    const w = cross(d, tr.u);
     let first = -1;
     for (let s = 0; s < sides; s++) {
       const a = (s / sides) * Math.PI * 2;
-      const e = add(scale(u, Math.cos(a)), scale(w, Math.sin(a)));
+      const e = add(scale(tr.u, Math.cos(a)), scale(w, Math.sin(a)));
       const nrm = norm(sub(e, scale(d, slope)));
-      const k = b.vertex({ position: c, aRadial: [...e, r], aNormal: nrm, aLimb: [0, -1, 0, v], aWood: [along, 0, own, surface], aFrame: u, aAxis: d });
+      const k = tr.b.vertex({
+        position: c,
+        aRadial: [...e, r],
+        aNormal: nrm,
+        aLimb: [0, -1, 0, v],
+        aWood: [along, 0, own, surface],
+        aFrame: tr.u,
+        aAxis: d,
+      });
       if (first < 0) first = k;
     }
-    if (last >= 0) stitch(last, lastSides, first, sides);
-    last = first;
-    lastSides = sides;
+    if (tr.last >= 0) stitchInto(tr.b, tr.last, tr.lastSides, first, sides);
+    tr.last = first;
+    tr.lastSides = sides;
   };
-  const dirAt = (k: number) => norm(sub([st.x[Math.min(n - 1, k + 1)], st.y[Math.min(n - 1, k + 1)], st.z[Math.min(n - 1, k + 1)]], [st.x[Math.max(0, k - 1)], st.y[Math.max(0, k - 1)], st.z[Math.max(0, k - 1)]]));
-  // (Its foot a little into the ground, so it stands in it on a slope.)
-  ring([st.x[0], -0.15, st.z[0]], [0, 1, 0], st.radius[0] * (footMesh || tree.singleStem ? 1 : 1.05), 0, -0.15, STEM_BARK);
+  const capTrack = (tr: Track) => {
+    if (tr.last < 0) return;
+    const k = n - 1;
+    const tip = tr.b.vertex({
+      position: [st.x[k], st.y[k] + st.radius[k] * 0.3, st.z[k]],
+      aRadial: [0, 1, 0, 0],
+      aNormal: [0, 1, 0],
+      aLimb: [0, -1, 0, v],
+      aWood: [st.y[k], 0, own, st.surface[k]],
+      aFrame: tr.u,
+      aAxis: [0, 1, 0],
+    });
+    for (let s = 0; s < tr.lastSides; s++) tr.b.index.push(tr.last + s, tip, tr.last + ((s + 1) % tr.lastSides));
+  };
+
+  const dirAt = (k: number) =>
+    norm(
+      sub(
+        [st.x[Math.min(n - 1, k + 1)], st.y[Math.min(n - 1, k + 1)], st.z[Math.min(n - 1, k + 1)]],
+        [st.x[Math.max(0, k - 1)], st.y[Math.max(0, k - 1)], st.z[Math.max(0, k - 1)]],
+      ),
+    );
+
+  const rings: { c: number[]; d: number[]; r: number; slope: number; along: number; surface: number }[] = [
+    { c: [st.x[0], -0.15, st.z[0]], d: [0, 1, 0], r: st.radius[0] * (footMesh || tree.singleStem ? 1 : 1.05), slope: 0, along: -0.15, surface: STEM_BARK },
+  ];
   for (let k = 0; k < n; k++) {
     const d = dirAt(k);
     const dy = st.y[Math.min(n - 1, k + 1)] - st.y[Math.max(0, k - 1)];
     const slope = dy > 1e-4 ? (st.radius[Math.min(n - 1, k + 1)] - st.radius[Math.max(0, k - 1)]) / dy : 0;
-    ring([st.x[k], st.y[k], st.z[k]], d, st.radius[k], Math.max(-3, Math.min(3, slope)), st.y[k], st.surface[k]);
+    rings.push({ c: [st.x[k], st.y[k], st.z[k]], d, r: st.radius[k], slope: Math.max(-3, Math.min(3, slope)), along: st.y[k], surface: st.surface[k] });
   }
-  // Closed over at its top.
-  const k = n - 1;
-  const tip = b.vertex({ position: [st.x[k], st.y[k] + st.radius[k] * 0.3, st.z[k]], aRadial: [0, 1, 0, 0], aNormal: [0, 1, 0], aLimb: [0, -1, 0, v], aWood: [st.y[k], 0, own, st.surface[k]], aFrame: u, aAxis: [0, 1, 0] });
-  for (let s = 0; s < lastSides; s++) b.index.push(last + s, tip, last + ((s + 1) % lastSides));
+
+  if (!split) {
+    const tr = initTrack(bUpper);
+    for (const rg of rings) {
+      const sides = footMesh && shape.round && rg.c[1] <= 2.65 ? (rg.c[1] <= 1.65 ? footSidesLow : footSidesBlend) : baseSides;
+      pushRingTo(tr, rg.c, rg.d, rg.r, rg.slope, rg.along, rg.surface, sides);
+    }
+    capTrack(tr);
+    return;
+  }
+
+  const trUp = initTrack(bUpper);
+  const trClose = initTrack(bFootClose);
+  const trFar = initTrack(bFootFar);
+  const seamIdx = rings.findIndex((rg) => rg.c[1] >= FOOT_SPLIT_Y);
+  const footEnd = seamIdx >= 0 ? seamIdx : rings.length - 1;
+  let lastFarY = -1e9;
+  for (let i = 0; i <= footEnd; i++) {
+    const rg = rings[i];
+    const isSeam = i === seamIdx;
+    const closeSides = isSeam ? baseSides : rg.c[1] <= 2.65 ? (rg.c[1] <= 1.65 ? footSidesLow : footSidesBlend) : baseSides;
+    pushRingTo(trClose, rg.c, rg.d, rg.r, rg.slope, rg.along, rg.surface, closeSides);
+    const keepFar =
+      i === 0 ||
+      i === 1 ||
+      i === footEnd ||
+      Math.abs(rg.c[1] - 1.4) < 0.06 ||
+      rg.c[1] - lastFarY >= 0.28;
+    if (keepFar) {
+      pushRingTo(trFar, rg.c, rg.d, rg.r, rg.slope, rg.along, rg.surface, isSeam ? baseSides : farFootSides);
+      lastFarY = rg.c[1];
+    }
+  }
+  if (seamIdx < 0) {
+    capTrack(trClose);
+    capTrack(trFar);
+    return;
+  }
+  for (let i = seamIdx; i < rings.length; i++) {
+    const rg = rings[i];
+    pushRingTo(trUp, rg.c, rg.d, rg.r, rg.slope, rg.along, rg.surface, baseSides);
+  }
+  capTrack(trUp);
 }

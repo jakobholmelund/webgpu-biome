@@ -81,3 +81,12 @@ test("a layer of the wrong size, or a row that is not a species' row, is refused
   assert.throws(() => grass.setGroundLayer(1.5, pattern(0)), /not a species' row/);
   assert.throws(() => grass.setGroundLayer(999, pattern(0)), /not a species' row/);
 });
+
+test("readGroundLayer gives what groundLayer does once a layer can be had, and null for a row without one", async () => {
+  const grass = make(3);
+  grass.setGroundLayer(2, pattern(6));
+  assert.deepEqual(await grass.readGroundLayer(2), pattern(6));
+  assert.equal(await grass.readGroundLayer(0), null);
+  assert.equal(await grass.readGroundLayer(-1), null);
+  assert.equal(await grass.readGroundLayer(999), null);
+});

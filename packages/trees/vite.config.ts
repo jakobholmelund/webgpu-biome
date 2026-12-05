@@ -28,6 +28,11 @@ function gallery(): Plugin {
     name: "tree-gallery",
     apply: "serve",
     configureServer(server) {
+      // (So a lab page may sample its own scripts with the JS Self-Profiling API: lab/holes.ts.)
+      server.middlewares.use((_req, res, next) => {
+        res.setHeader("Document-Policy", "js-profiling");
+        next();
+      });
       server.middlewares.use("/__gallery/commit", (_req, res) => {
         res.setHeader("content-type", "text/plain");
         res.end(commit());
