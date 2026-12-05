@@ -549,8 +549,13 @@ export function assetUrl(path: string, here: string): string {
   return DEFAULT_SCAN_SOURCE.asset(path, here);
 }
 
-/** The pictures fetched, by URL and size: two sets of trees fetching from two places share none. */
-const loaded = new Map<string, Promise<Pixels>>();
+/**
+ * The pictures fetched, by URL and size: two sets of trees fetching from two places share none. One being fetched
+ * is shared by all that ask for it meanwhile; once it came, it is held only as long as something else holds it (a
+ * set of trees drawing its textures from it): a page drawing one course's trees keeps none of the photographs
+ * (26 of them, 4 MB each, decoded) once its textures are on the graphics card, and fetches them again for another.
+ */
+const loaded = new Map<string, Promise<Pixels> | WeakRef<Pixels>>();
 
 /** Let go of the pictures fetched (engine.ts `clearTreeCaches`): the next asked for are fetched again. */
 export function clearScanCache(): void {
@@ -560,12 +565,20 @@ export function clearScanCache(): void {
 function picture(source: ScanSource, kind: "bark" | "leaves", id: string, map: "albedo" | "normal", size?: number): Promise<Pixels> {
   const url = source.picture(kind, id, map);
   const key = `${url}@${size ?? 0}`;
-  let p = loaded.get(key);
-  if (!p) {
-    p = decode(url, size);
-    loaded.set(key, p);
-    p.catch(() => loaded.delete(key));
-  }
+  const had = loaded.get(key);
+  if (had instanceof Promise) return had;
+  const held = had?.deref();
+  if (held) return Promise.resolve(held);
+  const p = decode(url, size);
+  loaded.set(key, p);
+  p.then(
+    (px) => {
+      if (loaded.get(key) === p) loaded.set(key, new WeakRef(px));
+    },
+    () => {
+      if (loaded.get(key) === p) loaded.delete(key);
+    },
+  );
   return p;
 }
 

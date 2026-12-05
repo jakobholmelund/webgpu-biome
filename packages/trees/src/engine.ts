@@ -37,7 +37,7 @@ import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
 import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
-import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
@@ -589,6 +589,71 @@ export function barkLayers(data: Uint8Array, size: number, count: number): THREE
   return tex;
 }
 
+/**
+ * A texture whose texels the page lets go of once the graphics card has them (three's `onUpdate`, after its upload),
+ * or once it is disposed unuploaded: its image and mips left with their sizes and no data, which is all three reads
+ * of them after. Only the texture's own hold is let go: an array a cache shares with it (an atlas's mips) stays the
+ * cache's. Uploaded once: nothing of the trees asks for it again, and a lost device reloads the page.
+ */
+export function freedOnceUploaded<T extends THREE.Texture>(tex: T): T {
+  const letGo = () => {
+    const img = tex.image as { width: number; height: number; depth?: number } | null;
+    if (img) tex.image = { width: img.width, height: img.height, depth: img.depth ?? 1, data: null };
+    if (tex.mipmaps?.length) tex.mipmaps = tex.mipmaps.map((m) => ({ width: (m as { width: number }).width, height: (m as { height: number }).height, data: null })) as unknown as typeof tex.mipmaps;
+    tex.removeEventListener("dispose", letGo);
+  };
+  tex.onUpdate = () => {
+    tex.onUpdate = null;
+    letGo();
+  };
+  tex.addEventListener("dispose", letGo);
+  return tex;
+}
+
+/**
+ * Lets go of the page's copy of a mesh's vertices as the graphics card takes them (after its draws, three's
+ * `onAfterRender`): each attribute the renderer holds a buffer of, and the index, left with an empty array of the
+ * same kind, all three reads of them after (a pipeline's vertex format, the draw's index format); their counts
+ * stay. Three makes a buffer only of the attributes a shader reads, so one no shader has read yet keeps its numbers
+ * until one does. A mesh drawing the same attributes (the impostors' bake) draws them from the card's copy. A set
+ * of trees is drawn by one renderer; with no `WebGPURenderer` drawing it, nothing is let go.
+ */
+function freedOnceDrawn(mesh: THREE.Mesh): THREE.Mesh {
+  const before = mesh.onAfterRender;
+  mesh.onAfterRender = function (this: THREE.Mesh, ...args: Parameters<THREE.Object3D["onAfterRender"]>) {
+    before.apply(this, args);
+    const backend = (args[0] as unknown as { backend?: { has?(o: object): boolean } }).backend;
+    if (!backend?.has) {
+      mesh.onAfterRender = before;
+      return;
+    }
+    const g = mesh.geometry;
+    let left = 0;
+    for (const a of [...Object.values(g.attributes), ...(g.index ? [g.index] : [])]) {
+      if ((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) continue;
+      const b = a as THREE.BufferAttribute;
+      if (b.array.length === 0) continue;
+      if (backend.has(b)) b.array = new (b.array.constructor as new (n: number) => typeof b.array)(0);
+      else left++;
+    }
+    if (left === 0) mesh.onAfterRender = before;
+  };
+  return mesh;
+}
+
+/** A disposed material's nodes let go of (`Trees.dispose`): what is left of it reaches nothing of the trees. */
+function letGoOfNodes(m: THREE.Material): void {
+  const slots = m as unknown as Record<string, unknown>;
+  for (const k of Object.keys(slots)) if ((slots[k] as { isNode?: boolean } | null)?.isNode) slots[k] = null;
+}
+
+/** The page's copy of a set of pieces let go once its meshes are made (`attributesOf`): its ranges stay, for the bake's draws. */
+function letGoOfPieces(set: Pieces): void {
+  for (const a of Object.values(set.attributes)) a.array = new Float32Array(0);
+  set.index = new Uint32Array(0);
+  delete set.vertexNodes;
+}
+
 /** An atlas's texture from its mips (`coverageMips`). */
 function atlasTexture(levels: Pixels[], anisotropy: number): THREE.DataTexture {
   const tex = new THREE.DataTexture(levels[0].data, levels[0].width, levels[0].height, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -601,7 +666,7 @@ function atlasTexture(levels: Pixels[], anisotropy: number): THREE.DataTexture {
   tex.anisotropy = anisotropy;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
-  return tex;
+  return freedOnceUploaded(tex);
 }
 
 /**
@@ -1114,10 +1179,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   volumes.forEach((vol, v) => lightBoxData.set([...vol.min, 0, ...vol.size, 0], v * 8));
   const lightBoxAttr = new THREE.StorageBufferAttribute(lightBoxData, 4);
   const lightBoxR = storage(lightBoxAttr, "vec4", lightBoxData.length / 4).toReadOnly();
-  const lightPack = packLightAtlas(volumes);
+  // (Its sizes kept, which the shaders read; its cells only the texture's, let go of once the graphics card has them.)
+  const { data: lightCells, ...lightPack } = packLightAtlas(volumes);
   // (The sky is in the texture now; the ground's shade marches only the leaves.)
   for (const vol of volumes) vol.sky = new Float32Array(0);
-  const lightTex = new THREE.Data3DTexture(lightPack.data, lightPack.width, lightPack.height, lightPack.depth);
+  const lightTex = freedOnceUploaded(new THREE.Data3DTexture(lightCells, lightPack.width, lightPack.height, lightPack.depth));
   lightTex.format = THREE.RGFormat;
   lightTex.type = THREE.UnsignedByteType;
   lightTex.colorSpace = THREE.NoColorSpace;
@@ -1241,6 +1307,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const builtWood = made?.wood;
   const nearWood = builtWood ? { upper: joinPieces(builtWood.map((w) => w.upper)), footClose: joinPieces(builtWood.map((w) => w.footClose)), footFar: joinPieces(builtWood.map((w) => w.footFar)) } : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
   const woodSets: Pieces[] = TIER_SHAPES.map((s, t) => (t === 0 ? nearWood.upper : builtWood ? joinPieces(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false)));
+  // (Each variant's wood as the workers built it, laid together now: their own copies let go of.)
+  for (const w of builtWood ?? []) for (const p of [w.upper, w.footClose, w.footFar, w.mid, w.far]) letGoOfPieces(p);
   yield;
   const withBoneAttr = (sets: Pieces[], kind: "wood" | "foliage" | "sheet" | "stroke" | "palm") => {
     for (const s of sets) {
@@ -3926,6 +3994,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     }
     return got;
   };
+  /**
+   * Whether a set of pieces has meshes (it has pieces): the impostors' bake draws those sets again from their
+   * attributes, after the page has let go of its own copy of their numbers.
+   */
+  const meshed = (set: Pieces) => attributesOf.has(set);
   const geometryOf = (set: Pieces, args: THREE.IndirectStorageBufferAttribute, t: number) => {
     const g = new THREE.BufferGeometry();
     const { attributes, index } = piecesAttributes(set);
@@ -3933,6 +4006,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     g.setIndex(index);
     g.setIndirect(args, offsetsFor(t));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+    // (Its box given too: its numbers are let go once drawn, and are a variant's, not where its trees stand.)
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
     return g;
   };
   for (let t = 0; t < TIERS; t++) {
@@ -3940,7 +4015,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     if (dabSets[t].index.length > 0) {
       const g = geometryOf(dabSets[t], dabArgs, t);
       const m = dabMaterial(t, false, real && t <= 1);
-      const mesh = new THREE.Mesh(g, m);
+      const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
       mesh.frustumCulled = false;
       mesh.name = m.name;
       group.add(mesh);
@@ -3952,7 +4027,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     if (sheetSets[t].index.length > 0) {
       const g = geometryOf(sheetSets[t], sheetArgs, t);
       const m = dabMaterial(t, false, false, true);
-      const mesh = new THREE.Mesh(g, m);
+      const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
       mesh.frustumCulled = false;
       mesh.name = `trees-sheets-${t}`;
       group.add(mesh);
@@ -3964,7 +4039,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     if (frondSets[t].index.length > 0) {
       const g = geometryOf(frondSets[t], frondArgs, t);
       const m = frondMaterial(t);
-      const mesh = new THREE.Mesh(g, m);
+      const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
       mesh.frustumCulled = false;
       mesh.name = m.name;
       group.add(mesh);
@@ -3976,7 +4051,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     if (strokeSets[t].index.length > 0) {
       const g = geometryOf(strokeSets[t], strokeArgs, t);
       const m = dabMaterial(t, true);
-      const mesh = new THREE.Mesh(g, m);
+      const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
       mesh.frustumCulled = false;
       mesh.name = m.name;
       group.add(mesh);
@@ -3994,10 +4069,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           for (const [name, a] of Object.entries(shared.attributes)) g.setAttribute(name, a);
           g.setIndex(shared.index);
           g.setIndirect(woodArgs, offsetsFor(TIERS + d));
-          g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+          g.boundingSphere = shared.boundingSphere;
+          g.boundingBox = shared.boundingBox;
         }
         const m = woodMaterial(t, shared ? TIERS + d : t, false);
-        const mesh = new THREE.Mesh(g, m);
+        const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
         mesh.frustumCulled = false;
         mesh.name = `${m.name}${shared ? `-depth${d}` : ""}`;
         group.add(mesh);
@@ -4017,7 +4093,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const g = geometryOf(footSet, woodArgs, footList);
         const m = woodMaterial(0, footList, true);
         m.name = footName;
-        const mesh = new THREE.Mesh(g, m);
+        const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
         mesh.frustumCulled = false;
         mesh.name = footName;
         group.add(mesh);
@@ -4222,7 +4298,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     tex.mipmapsAutoUpdate = false;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
-    return tex;
+    // (Its texels are the bakes', drawn into it on the graphics card: the page's zeros are only its first upload.)
+    return freedOnceUploaded(tex);
   };
   const impAlbedoTex = makeImpTex();
   const impAuxTex = makeImpTex();
@@ -4383,7 +4460,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     };
 
     const addBakePiece = (set: Pieces, mat: THREE.Material) => {
-      if (set.index.length === 0) return;
+      if (!meshed(set)) return;
       const args = makeBakeArgs(set);
       const geom = new THREE.BufferGeometry();
       // (The drawn meshes' own attributes, not copies: the bake's meshes are freed with them, in `dispose`.)
@@ -4399,7 +4476,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     };
 
     // 1. Bake wood (`woodSets[0]`).
-    if (woodSets[0].index.length > 0) {
+    if (meshed(woodSets[0])) {
       const m = new THREE.MeshBasicNodeMaterial();
       const v = uBakeVariant;
       const vrow1 = variantsR.element(v.mul(3).add(1));
@@ -4439,7 +4516,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
     // 2. Bake dabs/cards (`dabSets[0]`) and sheets (`sheetSets[0]`).
     const makeBakeLeaf = (set: Pieces, isSheet: boolean) => {
-      if (set.index.length === 0) return;
+      if (!meshed(set)) return;
       const m = new THREE.MeshBasicNodeMaterial();
       const v = uBakeVariant;
       const vrow1 = variantsR.element(v.mul(3).add(1));
@@ -4500,7 +4577,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     makeBakeLeaf(sheetSets[0], true);
 
     // 3. Bake palm fronds (`frondSets[0]`).
-    if (frondSets[0].index.length > 0 && palmTex) {
+    if (meshed(frondSets[0]) && palmTex) {
       const m = new THREE.MeshBasicNodeMaterial();
       const v = uBakeVariant;
       const vrow1 = variantsR.element(v.mul(3).add(1));
@@ -5382,7 +5459,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const layers = (pick: (s: (typeof sets)[number]) => Pixels): THREE.DataArrayTexture => {
             const data = new Uint8Array(size * size * 4 * sets.length);
             sets.forEach((s, i) => data.set(pick(s).data.subarray(0, size * size * 4), i * size * size * 4));
-            return barkLayers(data, size, sets.length);
+            return freedOnceUploaded(barkLayers(data, size, sets.length));
           };
           if (sets.length > 0) {
             const albedo = layers((s) => s.albedo);
@@ -5504,6 +5581,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   let gustPhase = 0;
   let forceCount = 0;
   const pieces = TIER_SHAPES.map((_, t) => ({ dabs: dabSets[t].index.length / 6, wood: woodSets[t].index.length / 3, sheets: sheetSets[t].index.length / 3, fronds: frondSets[t].index.length / 3 }));
+  // (The pieces' numbers are their meshes' now, let go of once the graphics card has them (`freedOnceDrawn`): the
+  // page's own copies of them let go of here. Their ranges stay, for the impostors' bake; the near wood a host asks
+  // of the page is built again, a variant at a time (`extractNearWoodTrianglesCpu`).)
+  for (const set of [...dabSets, ...sheetSets, ...frondSets, ...strokeSets, ...woodSets, nearWood.footClose, nearWood.footFar]) letGoOfPieces(set);
 
   const out: Trees = {
     object: group,
@@ -5818,11 +5899,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       sheetTex = null;
       if (shadeNode.value !== shadeTex) shadeNode.value.dispose();
       shadeTex.dispose();
+      // (three keeps the last material each of its shared material nodes was drawn with (MaterialNode's
+      // `_propertyCache`), and a material's nodes reach everything these trees were made of: theirs let go of, a
+      // set disposed is not held until something else is drawn.)
+      for (const m of [...materials, rootState.mat, impMat, ...(bakeState?.entries.map((e) => e.mat) ?? []), ...(visState ? [visState.mat] : [])]) letGoOfNodes(m);
     },
   };
-  WOOD_CPU_STATES.set(out, { N, treeData, variantData, nearWood: woodSets[0], footClose: nearWood.footClose });
+  WOOD_CPU_STATES.set(out, { N, treeData, variantData, grown, ownRoots: globalOwnRoots, built: new Map() });
   return out;
 }
+
+/** How many variants' near wood `extractNearWoodTrianglesCpu` keeps built, the last asked. */
+const NEAR_WOOD_KEPT = 4;
 
 const WOOD_CPU_STATES = new WeakMap<
   Trees,
@@ -5830,10 +5918,26 @@ const WOOD_CPU_STATES = new WeakMap<
     N: number;
     treeData: Float32Array;
     variantData: Float32Array;
-    nearWood: Pieces;
-    footClose: Pieces;
+    /** The variants grown, whose near wood is built again when asked (as the workers build it, a variant alone). */
+    grown: readonly GrownTree[];
+    ownRoots: boolean;
+    /** The near wood built of the last variants asked (`NEAR_WOOD_KEPT`), by variant, last asked last. */
+    built: Map<number, { upper: Pieces; footClose: Pieces }>;
   }
 >();
+
+/** A variant's near wood (its upper wood and its close foot), built alone as the workers build it: its range the first. */
+function nearWoodOf(state: NonNullable<ReturnType<typeof WOOD_CPU_STATES.get>>, v: number): { upper: Pieces; footClose: Pieces } {
+  let got = state.built.get(v);
+  if (got) state.built.delete(v);
+  else {
+    const near = splitNearWoodPieces(aloneAt(state.grown[v], v), TIER_SHAPES[0], state.ownRoots);
+    got = { upper: near.upper, footClose: near.footClose };
+  }
+  state.built.set(v, got);
+  while (state.built.size > NEAR_WOOD_KEPT) state.built.delete(state.built.keys().next().value!);
+  return got;
+}
 
 export interface ExtractedNearWoodMesh {
   /** World-space triangle vertices `[x0, y0, z0, x1, y1, z1, x2, y2, z2, ...]` (9 floats per triangle). */
@@ -5856,7 +5960,7 @@ const cpuSmoothstep = (e0: number, e1: number, x: number) => {
 export function extractNearWoodTrianglesCpu(trees: Trees, treeIndex: number): ExtractedNearWoodMesh {
   const state = WOOD_CPU_STATES.get(trees);
   if (!state) throw new Error("extractNearWoodTrianglesCpu: unknown Trees instance");
-  const { N, treeData, variantData, nearWood, footClose } = state;
+  const { N, treeData, variantData } = state;
   if (treeIndex < 0 || treeIndex >= N) throw new RangeError(`treeIndex ${treeIndex} out of bounds [0, ${N})`);
 
   const tb = treeIndex * TREE_ROWS * 4;
@@ -5897,8 +6001,9 @@ export function extractNearWoodTrianglesCpu(trees: Trees, treeIndex: number): Ex
   const dirToWorldXZ = (dx: number, dz: number): [number, number] => [dx * yawC + dz * yawS, dz * yawC - dx * yawS];
 
   const foot = trees.feet[treeIndex];
-  const upperRange = nearWood.ranges[vIdx];
-  const footRange = footClose.ranges[vIdx];
+  const { upper: nearWood, footClose } = nearWoodOf(state, vIdx);
+  const upperRange = nearWood.ranges[0];
+  const footRange = footClose.ranges[0];
   const upperTris = upperRange ? Math.floor(upperRange.indexCount / 3) : 0;
   const footTris = footRange ? Math.floor(footRange.indexCount / 3) : 0;
   const totalTris = upperTris + footTris;
