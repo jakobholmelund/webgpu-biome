@@ -11,6 +11,10 @@
 //   &again=1        (then hole B once more, the grass moved to where it is: pictures `<view>-again`, the same as the first)
 //   &debug=1        (with again=1: every uniform the renderer binds, compared between the two passes)
 //   &look=site:0    (settings of `grass.look` for both modes, to narrow down where a difference comes from)
+//   &plainground=1  (with holes: a ground material that reads nothing of the grass, for comparison)
+//   &holes=17       (memory: after hole A, the grass moved that many times between B and A, each hole with a new
+//                    ground material of the host's that reads the grass's ground, as a game makes one; the page asks
+//                    tools/grounds.mjs to measure the heap after the first load, after the changes and after dispose)
 //
 // Run it headless through tools/grounds.mjs --page holes (add --cpu 4 for a phone's pace).
 
@@ -27,6 +31,12 @@ const log = (...parts: unknown[]) => {
 };
 const shots: { name: string; png: string }[] = [];
 (window as unknown as { __shots: typeof shots }).__shots = shots;
+/** Asks tools/grounds.mjs to measure the heap (after a collection) now, and waits until it has. */
+const measure = (label: string) =>
+  new Promise<void>((resolve) => {
+    (window as unknown as { __measured: () => void }).__measured = resolve;
+    log(`measure ${label}`);
+  });
 
 /** A hole: its ground (heights 0.5 m apart) and its map (cells 0.125 m), `side` metres square from (`x0`, `z0`). */
 interface Hole {
@@ -125,7 +135,8 @@ async function start() {
         const was = built.nodes;
         const out = own(...a);
         built.nodeMs += performance.now() - t;
-        if (out && typeof (out as Promise<unknown>).then !== "function") states.add(out as object);
+        // (Only for `debug=1`: kept, they keep every material's graph the renderer ever built, the memory bench's included.)
+        if (query.get("debug") === "1" && out && typeof (out as Promise<unknown>).then !== "function") states.add(out as object);
         // (What was built, by name: a render object's mesh, or a compute pass's own name or number.)
         if (built.nodes > was) {
           const o = a[0] as { object?: { name?: string }; name?: string; id?: number };
@@ -169,6 +180,8 @@ async function start() {
   for (let i = 0; i < 3; i++) renderer.render(scene, camera);
   await device.queue.onSubmittedWorkDone();
   const heldBefore = held();
+  const holes = Math.max(0, Number(query.get("holes") ?? 0));
+  if (holes) await measure("empty");
 
   const species = cloneSpecies(TURF_SPECIES);
   const rows = species.length;
@@ -191,6 +204,12 @@ async function start() {
     groundGeo.computeVertexNormals();
     groundGeo.computeBoundingSphere();
   };
+  const groundMatOf = (grass: Lib.Grass) => {
+    const groundMat = new THREE.MeshBasicNodeMaterial();
+    // (`plainground=1`: a ground that reads nothing of the grass, to tell what the memory bench's changes keep of the grass from what three keeps of a material.)
+    groundMat.colorNode = query.get("plainground") === "1" ? vec4(normalWorld.mul(0.5).add(0.5), 1) : vec4(grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)), 1);
+    return groundMat;
+  };
   type GrassMade = { grass: Lib.Grass; height: Lib.HeightSource & { set?(g: Lib.HeightGrid): void }; map: Lib.MapSource & { moveTo?(m: Lib.GrassMap): void }; mow: Lib.MowStripes; ground: THREE.Mesh };
   const make = (h: Hole): GrassMade => {
     const grid = heightsOf(h);
@@ -199,9 +218,7 @@ async function start() {
     const mow = mowStripes({ width: 2.5, heading: h.mowHeading });
     const grass = createGrass({ height, map, mow, species });
     putGround(h, grid);
-    const groundMat = new THREE.MeshBasicNodeMaterial();
-    groundMat.colorNode = vec4(grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)), 1);
-    const ground = new THREE.Mesh(groundGeo, groundMat);
+    const ground = new THREE.Mesh(groundGeo, groundMatOf(grass));
     ground.name = "ground";
     scene.add(ground);
     grass.look.mown = true;
@@ -259,7 +276,8 @@ async function start() {
 
   // Hole A: made, its ground layers baked, drawn from every view, a ball's track through the standing view.
   const tA = performance.now();
-  const a = make(HOLES[0]);
+  // (`let`: the memory bench lets go of it after disposing it, to see what the heap keeps of it then.)
+  let a = make(HOLES[0]);
   await bakeAll(a.grass);
   a.grass.setTrail([
     { x: 0, z: 0, radius: 0.04, at: 1000 },
@@ -279,6 +297,51 @@ async function start() {
   }
   await device.queue.onSubmittedWorkDone();
   const heldA = held();
+  if (holes) {
+    await measure("first-load");
+    // The grass moved from hole to hole, B and A in turn, each hole drawn from every view as on the first, and given
+    // a new ground material of the host's (the old one disposed), as a game makes one for each hole.
+    for (let k = 1; k <= holes; k++) {
+      const h = HOLES[k % 2];
+      const grid = heightsOf(h);
+      a.height.set!(grid);
+      putGround(h, grid);
+      a.map.moveTo!(mapOf(h, rows, NO_GRASS));
+      a.mow.heading = h.mowHeading;
+      a.grass.moved({ species });
+      const old = a.ground.material as THREE.Material;
+      a.ground.material = groundMatOf(a.grass);
+      old.dispose();
+      clock = 0;
+      const t = performance.now();
+      await play(a, h, false);
+      log(`change ${k} (to ${h.name}): ${(performance.now() - t).toFixed(0)} ms`);
+      if (k === 1 || k === 8 || k === 17 || k === holes) await measure(`after-${k}`);
+    }
+    log(`held after A ${JSON.stringify(heldA)}, after the changes ${JSON.stringify(held())}`);
+    scene.remove(a.grass.object);
+    scene.remove(a.ground);
+    (a.ground.material as THREE.Material).dispose();
+    groundGeo.dispose();
+    scene.remove(ballMesh);
+    ballMesh.geometry.dispose();
+    ballMat.dispose();
+    a.grass.dispose();
+    a.height.dispose();
+    a.map.dispose();
+    a = null as unknown as GrassMade;
+    for (let i = 0; i < 4; i++) {
+      renderer.render(scene, camera);
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    await device.queue.onSubmittedWorkDone();
+    const after = held();
+    const left = Object.keys(after).filter((k) => after[k] !== heldBefore[k]).map((k) => `${k} ${heldBefore[k]} -> ${after[k]}`);
+    log(`disposed: ${left.length === 0 ? "the renderer holds what it held before the grass" : `left over: ${left.join(", ")}`}`);
+    await measure("disposed");
+    log("done");
+    return;
+  }
 
   // Hole B.
   const hole = HOLES[query.get("b") === "A" ? 0 : 1];
@@ -294,7 +357,8 @@ async function start() {
   let b: GrassMade;
   if (mode === "fresh") {
     // As a host did: the old grass dropped, a new one made, the last hole's ground layers carried to it.
-    const carried = species.map((_, row) => a.grass.groundLayer(row));
+    // (Read back from the card: since 0.2.4 the grass keeps no copy of its own, `groundLayer` has none.)
+    const carried = await Promise.all(species.map((_, row) => a.grass.readGroundLayer(row)));
     scene.remove(a.grass.object);
     scene.remove(a.ground);
     (a.ground.material as THREE.Material).dispose();

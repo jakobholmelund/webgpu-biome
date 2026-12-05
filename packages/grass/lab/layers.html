@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Ground layers</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; background: #1b1d1f; color: #ddd; font: 12px/1.4 ui-monospace, monospace; }
+      canvas { display: block; }
+      #log { white-space: pre; padding: 6px 8px; max-height: 40vh; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" width="960" height="540"></canvas>
+    <div id="log"></div>
+    <script type="module" src="./layers.ts"></script>
+  </body>
+</html>

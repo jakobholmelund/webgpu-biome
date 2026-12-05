@@ -7,6 +7,7 @@
 // distance fields) writes a source of its own with the same `sample`.
 
 import * as THREE from "three/webgpu";
+import { releaseOnUpload } from "./release.ts";
 import { MAX_SPECIES } from "./species.ts";
 import { abs, clamp, cos, dot, float, floor, fract, int, max, min, mix, normalize, sin, smoothstep, step, storage, texture, uniform, vec2, vec3 } from "three/tsl";
 
@@ -204,7 +205,6 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
   let nx = 0;
   let nz = 0;
   let n = 0;
-  let data: Uint8Array[] = [];
   let fields: THREE.DataArrayTexture | null = null;
   /**
    * The one node of the fields that every lookup samples (three's `referenceNode`), so another map's texture is put
@@ -218,14 +218,14 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
     nx = mx;
     nz = mz;
     n = nx * nz;
-    const pixels = new Uint8Array(n * 4 * LAYERS);
-    data = Array.from({ length: LAYERS }, (_, l) => pixels.subarray(l * n * 4, (l + 1) * n * 4));
-    const tex = new THREE.DataArrayTexture(pixels, nx, nz, LAYERS);
+    const tex = new THREE.DataArrayTexture(new Uint8Array(n * 4 * LAYERS), nx, nz, LAYERS);
     tex.format = THREE.RGBAFormat;
     tex.type = THREE.UnsignedByteType;
     tex.magFilter = tex.minFilter = THREE.LinearFilter;
     tex.colorSpace = THREE.NoColorSpace;
     tex.generateMipmaps = false;
+    // (The card's pixels are not the processor's to keep: let go of once there, and made again by the next `set`.)
+    releaseOnUpload(tex);
     fields?.dispose();
     fields = tex;
     if (base) base.value = tex;
@@ -256,6 +256,10 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
   };
   const set = (ids: Uint8Array) => {
     if (ids.length !== n) throw new Error(`ids holds ${ids.length} numbers, not ${nx} x ${nz}`);
+    const image = fields!.image as { data: Uint8Array };
+    if (image.data.length === 0) image.data = new Uint8Array(n * 4 * LAYERS);
+    const pixels = image.data;
+    const data = Array.from({ length: LAYERS }, (_, l) => pixels.subarray(l * n * 4, (l + 1) * n * 4));
     for (let c = 0; c < CHANNELS; c++) {
       const out = data[c >> 2];
       const at = c & 3;
@@ -293,7 +297,7 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
       const t = xz.sub(vec2(uAt.x, uAt.y)).div(cell);
       // (Across a border the lead grows about as the distance over the blur's width does.)
       const uv = t.div(vec2(uAt.z, uAt.w));
-      const taken = data.map((_, l) => texture(base!, uv).depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">);
+      const taken = Array.from({ length: LAYERS }, (_, l) => texture(base!, uv).depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">);
       return leaderOf(taken, uv, Array.from({ length: CHANNELS }, (_, k) => (k < CHANNELS - 1 ? k : NO_GRASS)), 1.25 * SMOOTH_CELLS * cell);
     },
     dispose() {
