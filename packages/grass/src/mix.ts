@@ -173,7 +173,10 @@ export function mixedMap(source: MapSource, mixes: readonly GrassMix[]): MapSour
   };
 
   const mapped: MapSource = {
-    bounds: source.bounds,
+    // (The source's as it says now: a source pointed at another hole says where that lies, `Grass.moved`.)
+    get bounds() {
+      return source.bounds;
+    },
     edgeReach: source.edgeReach,
     sample(xz) {
       const here = source.sample(xz);

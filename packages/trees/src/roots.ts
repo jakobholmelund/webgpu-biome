@@ -36,8 +36,9 @@ export const RAILE_FOOT = 0.3048;
 export const STUMP_FLUTE_MIN_INSET = 0.0012;
 export const STUMP_FLUTE_SPAN_INSET = 0.0014;
 
-/** Side subdivisions round the trunk foot when `stump` is active (`R * (1 - cos(pi / 40))` = 1.9 mm at R = 0.63 m). */
-export const STUMP_FOOT_SIDES = 40;
+// (Side subdivisions round the trunk foot when `stump` is active: held with the wood it shapes, geometry.ts, which a
+// worker builds without three.)
+export { STUMP_FOOT_SIDES } from "./geometry.ts";
 
 /** Cross-section angular span of a host-root capsule segment: -35 deg to +215 deg (16 steps = 15.625 deg). */
 export const ROOT_SEG_ANGLE_STEPS = 20;

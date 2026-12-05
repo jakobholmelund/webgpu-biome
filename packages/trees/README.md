@@ -96,6 +96,39 @@ trees.update(renderer, camera, timeSeconds);
   `clearTreeCaches()` lets go of what is kept from one set of trees to the
   next (the palms' pictures, the marks' mips, the photographs), for a host
   done with trees; `dispose` frees the set's own, as always.
+- **Made off the page** (`createTreesAsync`): the same trees as
+  `createTrees`, number for number, made without holding the page up. The
+  variants are grown in workers side by side, each with its box of light and
+  its wood (a variant's wood built alone and laid after the others' is the
+  wood built at once: `joinPieces`, test/joined.test.ts), and the palms'
+  pictures are laid in bands across them; what is left is put together a
+  step at a time, the page given its turn between steps, so a host's
+  loading card keeps moving. What was grown is kept between visits
+  (IndexedDB, `cache`, on by default), keyed by this library's version and
+  everything each variant was grown from, so a second visit grows nothing
+  and a changed key grows again; `clearStoredTrees()` lets go of it.
+
+  ```ts
+  const trees = await createTreesAsync({ trees: course.trees, species }, { progress: (done, all) => card.set(done / all) });
+  ```
+
+  `workers` (a number, or `false` to grow on the page between turns), and
+  `cache: false`. Where no worker can be had (no `Worker`, or a bundler that
+  left the worker's module behind, as a dev server's pre-bundling may: the
+  game excludes the package from `optimizeDeps`), the page grows them
+  itself, a variant a turn. The trees start with the palms' pictures, where
+  `createTrees` draws its own until they come. A host's own `grow` is grown
+  on the page and never kept. `createTrees` lays the palms' pictures in
+  workers too, where it can.
+  On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`, 93 variants;
+  this Mac, `lab/holes.html?mode=load`), `createTrees` holds the page 3.2 s,
+  22.8 s with the page slowed fourfold; `createTreesAsync` never holds it
+  past 0.12 s while it makes the trees (0.7 s slowed), and has them in 2.7 s
+  (6.3 s slowed: DevTools slows the page, not its workers), a second visit
+  in 0.6 s (3.6 s slowed), all of it kept in some 60 MB. The trees' first
+  frame still builds their shaders on the page (2.2 s slowed), as before.
+  Drawn, every way of making them is 0.4.2's to the pixel (six holes, two
+  looks, four views, and the course's set).
 - **Vertices in 16 bits** (`vertices`, `"half"` by default): the graphics
   card holds most numbers of the trees' pieces as 16-bit floats, not
   32-bit ones, and their indices as 16-bit numbers (each run of pieces counts
@@ -120,6 +153,28 @@ trees.update(renderer, camera, timeSeconds);
   numbers rounded on the page's thread. `vertices: "full"` holds them as
   0.3.0 did, and draws as 0.2.4 drew, pixel for pixel (the 16-bit indices
   change nothing drawn).
+- **What the page keeps** once the graphics card has it: nothing of the
+  trees' numbers. A mesh's attributes and indices are let go of as its
+  first draws give the renderer their buffers (`onAfterRender`; three
+  makes a buffer only of what a shader reads, so one not read yet waits for
+  its first), each left an empty array of its kind with its count; a
+  texture's texels after their upload (`onUpdate`), its sizes kept; the
+  pieces they were made from (each variant's, and joined), once the meshes
+  are made. The photographs are held only while a set of trees uses them,
+  fetched again for the next. `dispose` leaves nothing of a set reachable:
+  its materials' nodes are let go of too, as three keeps the last material
+  each of its shared material nodes drew. `extractNearWoodTrianglesCpu`
+  builds a variant's near wood again when asked (the last four kept). A set
+  is drawn by one renderer: a second given the same meshes would find no
+  numbers. On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`; this
+  Mac, `lab/holes.html?mode=heap`, the garbage collected), the page's
+  JavaScript heap and ArrayBuffers held 815 MB more than an empty page with
+  0.5.0's `createTreesAsync` set drawn on its first hole (703 MB made by
+  `createTrees`); now 80 MB (98 MB), the same after 17 hole changes, and
+  18 MB once it is disposed (the palms' pictures, kept for the next set;
+  5 MB after `clearTreeCaches`), where 0.5.0 still held 813 MB. Drawn,
+  every way of making them is 0.5.0's to the pixel (six holes, two looks,
+  every view, and the course's set).
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a
@@ -1837,9 +1892,9 @@ pub fn foot_signed_distance(stems: &[TreeStemFoot], tree_pos: [f32; 3], p_world:
   edge's crowns to the trees behind it, and the undergrowth, which is the
   host's to plant (the lab's wood has some).
 - Phones: WebGPU only.
-- A course's set of trees (`courseTrees`, `showTrees`) is made in one piece, on the page's thread: all its
-  variants grown at once, not as a hole first needs them, nor in slices across frames or in a worker. A set
-  made for one hole still builds its own shaders, as before; only a set kept across holes builds none.
+- A course's set of trees (`courseTrees`, `showTrees`) grows all its variants at once, not as a hole first
+  needs them (`createTreesAsync` grows them in workers). A set made for one hole still builds its own shaders,
+  as before; only a set kept across holes builds none. Its first frame builds every shader, on the page.
 - Procedural surface roots (`ownRoots: true`, the default) take no account of the host: a mature near stem
   with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
   lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn

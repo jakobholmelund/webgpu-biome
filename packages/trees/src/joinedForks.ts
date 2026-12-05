@@ -1,8 +1,314 @@
 // Join the open tube rings of a mature fork with a single indexed bark surface.
-import { Vector3 } from "three";
-import { ConvexHull } from "three/addons/math/ConvexHull.js";
+// Plain arithmetic, no `three`: runs identically inside Web Workers and on the page.
 import type { Builder, WoodLines } from "./geometry.ts";
 import type { Skeleton } from "./tree.ts";
+
+class Vec3 {
+  x: number;
+  y: number;
+  z: number;
+  constructor(x = 0, y = 0, z = 0) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+  clone(): Vec3 {
+    return new Vec3(this.x, this.y, this.z);
+  }
+  copy(v: Vec3): this {
+    this.x = v.x;
+    this.y = v.y;
+    this.z = v.z;
+    return this;
+  }
+  add(v: Vec3): this {
+    this.x += v.x;
+    this.y += v.y;
+    this.z += v.z;
+    return this;
+  }
+  sub(v: Vec3): this {
+    this.x -= v.x;
+    this.y -= v.y;
+    this.z -= v.z;
+    return this;
+  }
+  addScaledVector(v: Vec3, s: number): this {
+    this.x += v.x * s;
+    this.y += v.y * s;
+    this.z += v.z * s;
+    return this;
+  }
+  multiplyScalar(s: number): this {
+    this.x *= s;
+    this.y *= s;
+    this.z *= s;
+    return this;
+  }
+  negate(): this {
+    this.x = -this.x;
+    this.y = -this.y;
+    this.z = -this.z;
+    return this;
+  }
+  dot(v: Vec3): number {
+    return this.x * v.x + this.y * v.y + this.z * v.z;
+  }
+  lengthSq(): number {
+    return this.x * this.x + this.y * this.y + this.z * this.z;
+  }
+  length(): number {
+    return Math.hypot(this.x, this.y, this.z);
+  }
+  normalize(): this {
+    const l = this.length();
+    if (l > 0) {
+      this.x /= l;
+      this.y /= l;
+      this.z /= l;
+    }
+    return this;
+  }
+  angleTo(v: Vec3): number {
+    const d = Math.sqrt(this.lengthSq() * v.lengthSq());
+    return d > 0 ? Math.acos(Math.max(-1, Math.min(1, this.dot(v) / d))) : Math.PI * 0.5;
+  }
+  fromArray(arr: ArrayLike<number>, offset = 0): this {
+    this.x = arr[offset];
+    this.y = arr[offset + 1];
+    this.z = arr[offset + 2];
+    return this;
+  }
+  toArray(target: number[] = [], offset = 0): number[] {
+    target[offset] = this.x;
+    target[offset + 1] = this.y;
+    target[offset + 2] = this.z;
+    return target;
+  }
+}
+
+interface HullFace {
+  a: number;
+  b: number;
+  c: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  d: number;
+  alive: boolean;
+}
+
+/**
+ * Pure-TS incremental 3D convex hull returning outward CCW triangles `[a, b, c]` over unit-sphere directions.
+ * Uses tiny deterministic radial perturbation (1e-10) so coplanar port rings triangulate as a manifold without
+ * ever disturbing real ring vertices (whose chord sagittas exceed 1e-4).
+ */
+function convexHullFaces(points: readonly Vec3[]): [Vec3, Vec3, Vec3][] {
+  const n = points.length;
+  if (n < 4) return [];
+
+  const px = new Float64Array(n);
+  const py = new Float64Array(n);
+  const pz = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const jitter = 1 + 1e-10 * ((((i + 1) * 2654435761) >>> 0) / 4294967296 - 0.5);
+    px[i] = points[i].x * jitter;
+    py[i] = points[i].y * jitter;
+    pz[i] = points[i].z * jitter;
+  }
+
+  // Deduplicate near-coincident directions
+  const active: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let dup = false;
+    for (let j = 0; j < active.length; j++) {
+      const k = active[j];
+      const dx = px[i] - px[k];
+      const dy = py[i] - py[k];
+      const dz = pz[i] - pz[k];
+      if (dx * dx + dy * dy + dz * dz < 1e-18) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) active.push(i);
+  }
+  if (active.length < 4) return [];
+
+  // Select 4 non-coplanar tetrahedron vertices
+  const i0 = active[0];
+  let i1 = active[1];
+  let bestD2 = -1;
+  for (const idx of active) {
+    const dx = px[idx] - px[i0];
+    const dy = py[idx] - py[i0];
+    const dz = pz[idx] - pz[i0];
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > bestD2) {
+      bestD2 = d2;
+      i1 = idx;
+    }
+  }
+  const ex = px[i1] - px[i0];
+  const ey = py[i1] - py[i0];
+  const ez = pz[i1] - pz[i0];
+  let i2 = i1;
+  let bestA2 = -1;
+  for (const idx of active) {
+    if (idx === i0 || idx === i1) continue;
+    const fx = px[idx] - px[i0];
+    const fy = py[idx] - py[i0];
+    const fz = pz[idx] - pz[i0];
+    const cx = ey * fz - ez * fy;
+    const cy = ez * fx - ex * fz;
+    const cz = ex * fy - ey * fx;
+    const a2 = cx * cx + cy * cy + cz * cz;
+    if (a2 > bestA2) {
+      bestA2 = a2;
+      i2 = idx;
+    }
+  }
+  const gx = px[i2] - px[i0];
+  const gy = py[i2] - py[i0];
+  const gz = pz[i2] - pz[i0];
+  const fnx = ey * gz - ez * gy;
+  const fny = ez * gx - ex * gz;
+  const fnz = ex * gy - ey * gx;
+  let i3 = i2;
+  let bestVol = -1;
+  for (const idx of active) {
+    if (idx === i0 || idx === i1 || idx === i2) continue;
+    const vol = Math.abs((px[idx] - px[i0]) * fnx + (py[idx] - py[i0]) * fny + (pz[idx] - pz[i0]) * fnz);
+    if (vol > bestVol) {
+      bestVol = vol;
+      i3 = idx;
+    }
+  }
+  if (bestVol <= 1e-14) return [];
+
+  const cx = 0.25 * (px[i0] + px[i1] + px[i2] + px[i3]);
+  const cy = 0.25 * (py[i0] + py[i1] + py[i2] + py[i3]);
+  const cz = 0.25 * (pz[i0] + pz[i1] + pz[i2] + pz[i3]);
+
+  const faces: HullFace[] = [];
+  const edgeToFace = new Map<number, number>();
+  const edgeKey = (u: number, v: number) => u * n + v;
+
+  const makeFace = (a: number, b: number, c: number, orient = false): number => {
+    const abx = px[b] - px[a];
+    const aby = py[b] - py[a];
+    const abz = pz[b] - pz[a];
+    const acx = px[c] - px[a];
+    const acy = py[c] - py[a];
+    const acz = pz[c] - pz[a];
+    let nx = aby * acz - abz * acy;
+    let ny = abz * acx - abx * acz;
+    let nz = abx * acy - aby * acx;
+    if (orient) {
+      const outDot = nx * (px[a] - cx) + ny * (py[a] - cy) + nz * (pz[a] - cz);
+      if (outDot < 0) {
+        const tmp = b;
+        b = c;
+        c = tmp;
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len;
+    ny /= len;
+    nz /= len;
+    const d = nx * px[a] + ny * py[a] + nz * pz[a];
+    const fi = faces.length;
+    faces.push({ a, b, c, nx, ny, nz, d, alive: true });
+    edgeToFace.set(edgeKey(a, b), fi);
+    edgeToFace.set(edgeKey(b, c), fi);
+    edgeToFace.set(edgeKey(c, a), fi);
+    return fi;
+  };
+
+  makeFace(i0, i1, i2, true);
+  makeFace(i0, i1, i3, true);
+  makeFace(i1, i2, i3, true);
+  makeFace(i2, i0, i3, true);
+
+  const seedSet = new Set([i0, i1, i2, i3]);
+  const eps = 1e-13;
+  for (const k of active) {
+    if (seedSet.has(k)) continue;
+    const kx = px[k];
+    const ky = py[k];
+    const kz = pz[k];
+
+    let bestF = -1;
+    let bestDist = eps;
+    for (let fi = 0; fi < faces.length; fi++) {
+      const f = faces[fi];
+      if (!f.alive) continue;
+      const dist = f.nx * kx + f.ny * ky + f.nz * kz - f.d;
+      if (dist > bestDist) {
+        bestDist = dist;
+        bestF = fi;
+      }
+    }
+    if (bestF < 0) continue;
+
+    // Connected visible patch via half-edge BFS
+    const visible = new Set<number>([bestF]);
+    const queue = [bestF];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const f = faces[queue[qi]];
+      const pairs: [number, number][] = [
+        [f.b, f.a],
+        [f.c, f.b],
+        [f.a, f.c],
+      ];
+      for (const [u, v] of pairs) {
+        const nf = edgeToFace.get(edgeKey(u, v));
+        if (nf === undefined || visible.has(nf) || !faces[nf].alive) continue;
+        const g = faces[nf];
+        if (g.nx * kx + g.ny * ky + g.nz * kz - g.d > eps) {
+          visible.add(nf);
+          queue.push(nf);
+        }
+      }
+    }
+
+    // Collect horizon directed edges (owned by visible faces, opposite non-visible) BEFORE mutating edgeToFace
+    const horizon: [number, number][] = [];
+    for (const fi of visible) {
+      const f = faces[fi];
+      const edges: [number, number][] = [
+        [f.a, f.b],
+        [f.b, f.c],
+        [f.c, f.a],
+      ];
+      for (const [u, v] of edges) {
+        const nf = edgeToFace.get(edgeKey(v, u));
+        if (nf !== undefined && !visible.has(nf)) horizon.push([u, v]);
+      }
+    }
+
+    for (const fi of visible) {
+      const f = faces[fi];
+      f.alive = false;
+      edgeToFace.delete(edgeKey(f.a, f.b));
+      edgeToFace.delete(edgeKey(f.b, f.c));
+      edgeToFace.delete(edgeKey(f.c, f.a));
+    }
+
+    for (const [u, v] of horizon) {
+      makeFace(u, v, k);
+    }
+  }
+
+  const out: [Vec3, Vec3, Vec3][] = [];
+  for (const f of faces) {
+    if (f.alive) out.push([points[f.a], points[f.b], points[f.c]]);
+  }
+  return out;
+}
 
 const stride = 9;
 interface Port {
@@ -10,14 +316,14 @@ interface Port {
   incoming: boolean;
   station: number;
   row: number[];
-  direction: Vector3;
+  direction: Vec3;
   aperture: number;
   first: number;
   sides: number;
 }
 interface Junction {
   node: number;
-  origin: Vector3;
+  origin: Vec3;
   ports: Port[];
 }
 interface Cut {
@@ -48,7 +354,7 @@ function sample(p: Path, station: number): number[] {
     { length: stride },
     (_, k) => p.line[(j - 1) * stride + k] * (1 - f) + p.line[j * stride + k] * f,
   );
-  new Vector3(row[3], row[4], row[5]).normalize().toArray(row, 3);
+  new Vec3(row[3], row[4], row[5]).normalize().toArray(row, 3);
   return row;
 }
 
@@ -72,7 +378,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
     .filter(([p, group]) => group.length >= 2 && group.includes(wood.main[p]))
     .sort(([a], [b]) => sk.radius[b] - sk.radius[a]);
   for (const [node, group] of candidates) {
-    const origin = new Vector3(sk.x[node], sk.y[node], sk.z[node]);
+    const origin = new Vec3(sk.x[node], sk.y[node], sk.z[node]);
     const roots = [node, ...group],
       reach = roots.map((id) => Math.max(2.3 * sk.radius[node], 3.3 * sk.radius[id]));
     let ports: Port[] = [],
@@ -111,11 +417,11 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
           const trim = Math.min(0.86 * room, remaining);
           const station = incoming ? high - trim : low + trim;
           const row = sample(p, station),
-            toward = new Vector3(...row.slice(0, 3)).sub(origin);
+            toward = new Vec3(...row.slice(0, 3)).sub(origin);
           const distance = toward.length();
           if (
             distance < row[6] * 1.25 ||
-            toward.normalize().dot(new Vector3(...row.slice(3, 6))) * (incoming ? -1 : 1) < 0.65
+            toward.normalize().dot(new Vec3(...row.slice(3, 6))) * (incoming ? -1 : 1) < 0.65
           )
             retry.add(ix);
           ports.push({
@@ -171,15 +477,15 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
   return { cuts, lines, junctions, hidden };
 }
 
-function vec(b: Builder, key: string, i: number): Vector3 {
-  return new Vector3().fromArray(b.floats[key], (b.start.vertex + i) * b.sizes[key]);
+function vec(b: Builder, key: string, i: number): Vec3 {
+  return new Vec3().fromArray(b.floats[key], (b.start.vertex + i) * b.sizes[key]);
 }
 
 // A smooth union of tapered limb segments supplies positions and shared surface normals.
 // At the ends reuse the actual tube vertices, including their bark and deformation attributes.
 export function joinForkSurface(b: Builder, junction: Junction, triangles: number[]) {
   const { ports, origin } = junction;
-  const ends = ports.map((p) => new Vector3(...p.row.slice(0, 3)).sub(origin));
+  const ends = ports.map((p) => new Vec3(...p.row.slice(0, 3)).sub(origin));
   const lengths = ends.map((v) => v.length());
   const radii = ports.map((p) => p.row[6]);
   // A negative aWood.w identifies local fork grain. Its integer encodes the
@@ -193,11 +499,11 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
   // Match the centerline tangent at each cut. A straight capsule can meet a
   // turning bough obliquely and leave a folded lip on the inside of the elbow.
   const segments = ports.map((port, i) => {
-    const tangent = new Vector3(...port.row.slice(3, 6)).multiplyScalar(port.incoming ? -1 : 1);
+    const tangent = new Vec3(...port.row.slice(3, 6)).multiplyScalar(port.incoming ? -1 : 1);
     const end = ends[i],
       control = end.clone().addScaledVector(tangent, -lengths[i] * 0.45);
     const pieces = [];
-    let start = new Vector3();
+    let start = new Vec3();
     for (let n = 1; n <= 5; n++) {
       const t = n / 5;
       const stop = control
@@ -216,7 +522,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     }
     return pieces;
   });
-  function field(point: Vector3) {
+  function field(point: Vec3) {
     let distance = Infinity;
     for (const arm of segments) {
       let closest = Infinity;
@@ -235,9 +541,9 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     }
     return distance;
   }
-  const points: Vector3[] = [],
-    ids = new Map<Vector3, number>(),
-    owners = new Map<Vector3, number>();
+  const points: Vec3[] = [],
+    ids = new Map<Vec3, number>(),
+    owners = new Map<Vec3, number>();
   ports.forEach((port, i) => {
     if (port.first < 0 || port.sides < 3) throw Error("Missing fork boundary ring");
     let outerAngle = 0;
@@ -263,7 +569,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     const y = 1 - (2 * (j + 0.5)) / directions,
       h = Math.sqrt(1 - y * y),
       a = j * 2.399963229728653;
-    const dir = new Vector3(h * Math.cos(a), y, h * Math.sin(a));
+    const dir = new Vec3(h * Math.cos(a), y, h * Math.sin(a));
     if (ports.some((p) => p.direction.dot(dir) > Math.cos(p.aperture + borderAngle))) continue;
     let lo = 0,
       hi = Math.max(...lengths) + 2 * Math.max(...radii);
@@ -274,7 +580,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     }
     const local = dir.clone().multiplyScalar((lo + hi) * 0.5);
     const step = Math.max(0.0001, core * 0.005);
-    const gradient = new Vector3();
+    const gradient = new Vec3();
     for (const axis of ["x", "y", "z"] as const) {
       const probe = local.clone();
       probe[axis] += step;
@@ -288,10 +594,10 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
       (p) => 1 / Math.max(0.065, Math.acos(Math.max(-1, Math.min(1, p.direction.dot(dir)))) - p.aperture) ** 2,
     );
     const sum = weights.reduce((s, w) => s + w, 0);
-    const frame = new Vector3(),
-      axis = new Vector3(),
-      limb = new Vector3(),
-      radial = new Vector3(),
+    const frame = new Vec3(),
+      axis = new Vec3(),
+      limb = new Vec3(),
+      radial = new Vec3(),
       wood = [0, 0, 0, 0];
     let radius = 0;
     ports.forEach((p, i) => {
@@ -335,13 +641,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     points.push(dir);
     ids.set(dir, id);
   }
-  const hull = new ConvexHull().setFromPoints(points);
-
-  for (const face of hull.faces) {
-    const edge = face.edge,
-      a = edge.head().point,
-      c = edge.next.head().point,
-      d = edge.next.next.head().point;
+  for (const [a, c, d] of convexHullFaces(points)) {
     const owner = owners.get(a);
     if (owner !== undefined && owners.get(c) === owner && owners.get(d) === owner) continue;
     // Wood ring strips wind inward, with explicit outward shading normals.

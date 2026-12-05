@@ -10,8 +10,10 @@ import {
   buildCambiumWoodMesh,
   buildTwigPrototype,
   buildTwigPrototypes,
+  clearTreeCaches,
   clampDna,
   createTrees,
+  createTreesAsync,
   crossoverCambiumDna,
   decodeCambiumDna,
   encodeCambiumDna,
@@ -21,6 +23,7 @@ import {
   formOf,
   growCambium,
   growCambiumTree,
+  growSeasonalTree,
   growTree,
   leafSet,
   mutateCambiumDna,
@@ -28,6 +31,8 @@ import {
   simulateCambiumTree,
   speciesToCambiumDna,
 } from "../src/index.ts";
+import { TIER_SHAPES, aloneAt, joinPieces, splitNearWoodPieces } from "../src/geometry.ts";
+import { type GrownVariant, runJob } from "../src/work.ts";
 
 test("Cambium simulation is bitwise deterministic for identical inputs", () => {
   const oak = CAMBIUM_ARCHETYPES[0];
@@ -1200,4 +1205,86 @@ test("All 55 species habits, growCambium backward-compat, and TreeFoot / Raile s
   } finally {
     trees.dispose();
   }
+});
+
+test("Worker runJob, joinPieces, and createTreesAsync support both cambium and seasonal growthModels", async () => {
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const pine = ALL_SPECIES.find((s) => s.name === "Scots pine")!;
+  const spruce = ALL_SPECIES.find((s) => s.name === "Spruce")!;
+  const subset = [oak, pine, spruce];
+  const oakSize = { height: oak.height, crownRadius: oak.crownRadius, crownBase: oak.crownBase, trunkRadius: oak.trunkRadius };
+
+  // 1. runJob handles cambium and seasonal growthModel deterministically with full worker wood
+  const cambiumJob = (await runJob({
+    kind: "grow",
+    args: { species: oak, size: oakSize, seed: 42, opts: {}, growthModel: "cambium" },
+    lai: 4,
+    wood: { v: 0, ownRoots: true },
+    keep: false,
+  })) as GrownVariant;
+  assert.deepEqual(cambiumJob.grown, growCambiumTree(oak, oakSize, 42, undefined, {}));
+  assert.ok(cambiumJob.wood && cambiumJob.wood.upper.index.length > 0 && cambiumJob.wood.footClose.index.length > 0);
+
+  const seasonalJob = (await runJob({
+    kind: "grow",
+    args: { species: pine, size: { height: pine.height, crownRadius: pine.crownRadius, crownBase: pine.crownBase, trunkRadius: pine.trunkRadius }, seed: 42, opts: {}, growthModel: "seasonal" },
+    lai: 3,
+    wood: { v: 0, ownRoots: true },
+    keep: false,
+  })) as GrownVariant;
+  assert.deepEqual(
+    seasonalJob.grown,
+    growSeasonalTree(pine, { height: pine.height, crownRadius: pine.crownRadius, crownBase: pine.crownBase, trunkRadius: pine.trunkRadius }, 42, undefined, {
+      pineBuds: "competing",
+      pineFoliage: "boughs",
+    }),
+  );
+  assert.ok(seasonalJob.wood && seasonalJob.wood.upper.index.length > 0);
+
+  // 2. joinPieces over per-variant worker builds matches single-pass splitNearWoodPieces for joinedForks trees
+  const grownPair = [
+    growCambiumTree(oak, oakSize, 42),
+    growSeasonalTree(oak, oakSize, 7),
+  ];
+  const whole = splitNearWoodPieces(grownPair, TIER_SHAPES[0], true);
+  const apart = grownPair.map((g, v) => splitNearWoodPieces(aloneAt(g, v), TIER_SHAPES[0], true));
+  for (const part of ["upper", "footClose", "footFar"] as const) {
+    const joined = joinPieces(apart.map((a) => a[part]));
+    assert.deepEqual(joined.index, whole[part].index, `${part} index`);
+    assert.deepEqual(joined.ranges, whole[part].ranges, `${part} ranges`);
+    assert.deepEqual(joined.vertexNodes, whole[part].vertexNodes, `${part} vertexNodes`);
+    for (const k of Object.keys(joined.attributes)) {
+      assert.deepEqual(joined.attributes[k], whole[part].attributes[k], `${part} ${k}`);
+    }
+  }
+
+  // 3. createTreesAsync matches synchronous createTrees for cambium and seasonal without touching Three in workers
+  for (const model of ["cambium", "seasonal"] as const) {
+    const placements: TreeInstance[] = [
+      { x: 0, y: 0, z: 0, species: 0, seed: 42 },
+      { x: 25, y: 0, z: 0, species: 1, seed: 42 },
+      { x: 50, y: 0, z: 0, species: 2, seed: 42 },
+    ];
+    const syncTrees = createTrees({ trees: placements, species: subset, growthModel: model, ownRoots: false, scans: false });
+    const asyncTrees = await createTreesAsync(
+      { trees: placements, species: subset, growthModel: model, ownRoots: false, scans: false },
+      { workers: false, cache: false },
+    );
+    try {
+      assert.equal(asyncTrees.grown.length, syncTrees.grown.length);
+      for (let v = 0; v < syncTrees.grown.length; v++) {
+        assert.deepEqual(asyncTrees.grown[v], syncTrees.grown[v], `${model} variant ${v}`);
+      }
+      for (let i = 0; i < placements.length; i++) {
+        const sMesh = extractNearWoodTrianglesCpu(syncTrees, i);
+        const aMesh = extractNearWoodTrianglesCpu(asyncTrees, i);
+        assert.deepEqual(aMesh.positions, sMesh.positions, `${model} near wood tree ${i}`);
+        assert.deepEqual(aMesh.footWeights, sMesh.footWeights, `${model} footWeights tree ${i}`);
+      }
+    } finally {
+      syncTrees.dispose();
+      asyncTrees.dispose();
+    }
+  }
+  clearTreeCaches();
 });

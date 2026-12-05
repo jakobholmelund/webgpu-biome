@@ -82,6 +82,30 @@ function cellMean(px: Pixels, cell: number): [number, number, number] {
  */
 export function layPicture(out: Pixels, cell: number, sheet: { set: LeafSet; albedo: Pixels }, fan?: number, mirror = false): [number, number, number] {
   const c = PALM_ATLAS.cells[cell];
+  placeBand(out, cell, 0, layPictureRows(cell, sheet, fan, mirror, 0, c.h));
+  return finishCell(out, cell);
+}
+
+/** A band of a cell's rows from `j0` (v up), laid alone (`layPictureRows`), put in its place in the atlas. */
+export function placeBand(out: Pixels, cell: number, j0: number, band: Uint8Array): void {
+  const c = PALM_ATLAS.cells[cell];
+  const row = c.w * 4;
+  for (let j = 0; j < band.length / row; j++) out.data.set(band.subarray(j * row, (j + 1) * row), ((c.y + j0 + j) * out.width + c.x) * 4);
+}
+
+/** A cell, its picture laid (`placeBand`): its colour run out past its leaves (`bleedCell`), and its mean colour (linear). */
+export function finishCell(out: Pixels, cell: number): [number, number, number] {
+  bleedCell(out, cell);
+  return cellMean(out, cell);
+}
+
+/**
+ * Rows `j0` to `j1` of a picture laid in a cell (`layPicture`), and nothing more: their texels, row after row, as
+ * wide as the cell. Each band of a cell laid alone (a worker each) and placed (`placeBand`) is the cell laid whole.
+ */
+export function layPictureRows(cell: number, sheet: { set: LeafSet; albedo: Pixels }, fan: number | undefined, mirror: boolean, j0: number, j1: number): Uint8Array {
+  const c = PALM_ATLAS.cells[cell];
+  const out = new Uint8Array(c.w * (j1 - j0) * 4);
   const sp = sheet.set.sprites[0];
   const src = sheet.albedo;
   const bx = sp.x + sp.base[0];
@@ -121,7 +145,7 @@ export function layPicture(out: Pixels, cell: number, sheet: { set: LeafSet; alb
     return w > 0 ? s / w : 0;
   };
   // (Supersampled two by two: the pictures are as big as the cells or a little bigger.)
-  for (let j = 0; j < c.h; j++)
+  for (let j = j0; j < j1; j++)
     for (let i = 0; i < c.w; i++) {
       const acc = [0, 0, 0, 0];
       for (let sy = 0; sy < 2; sy++)
@@ -145,17 +169,16 @@ export function layPicture(out: Pixels, cell: number, sheet: { set: LeafSet; alb
           acc[3] += a;
           for (let k = 0; k < 3; k++) acc[k] += sample(x, y, k) * a;
         }
-      const o = ((c.y + j) * out.width + c.x + i) * 4;
+      const o = ((j - j0) * c.w + i) * 4;
       const a = acc[3] / 4;
-      for (let k = 0; k < 3; k++) out.data[o + k] = acc[3] > 0 ? Math.round(acc[k] / acc[3]) : 0;
+      for (let k = 0; k < 3; k++) out[o + k] = acc[3] > 0 ? Math.round(acc[k] / acc[3]) : 0;
       // (What magenta is left on a leaf's rim (red and blue both over green) taken off: no leaf is pink.)
-      const spill = Math.max(0, Math.min(out.data[o], out.data[o + 2]) - out.data[o + 1]);
-      out.data[o] -= spill;
-      out.data[o + 2] -= spill;
-      out.data[o + 3] = Math.round(a);
+      const spill = Math.max(0, Math.min(out[o], out[o + 2]) - out[o + 1]);
+      out[o] -= spill;
+      out[o + 2] -= spill;
+      out[o + 3] = Math.round(a);
     }
-  bleedCell(out, cell);
-  return cellMean(out, cell);
+  return out;
 }
 
 /**

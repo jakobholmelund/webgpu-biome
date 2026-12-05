@@ -11,11 +11,10 @@
 //
 // Plain arithmetic, no three.
 
-import { Builder, FOOT_FAR_SIDES, FOOT_SPLIT_Y, type Pieces, type TierShape } from "./geometry.ts";
+import { Builder, FOOT_FAR_SIDES, FOOT_SPLIT_Y, type Pieces, STUMP_FOOT_SIDES, type TierShape } from "./geometry.ts";
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES } from "./grow.ts";
 import { FAN_SPREAD, type Frond, PALM_CELL, STEM_BARK, fanPoint, leafletProfile, skirtOut, skirtWeathered } from "./palm.ts";
 import { FAN_CENTRE_V, FAN_RADIUS_UV, FAN_STALK_V, cellUv } from "./palmAtlas.ts";
-import { STUMP_FOOT_SIDES } from "./roots.ts";
 import { type GrownTree } from "./tree.ts";
 import { hash01 } from "./variants.ts";
 

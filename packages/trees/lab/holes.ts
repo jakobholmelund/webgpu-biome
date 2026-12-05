@@ -23,6 +23,20 @@
 //                      by this library with the tree the low view looks at turned (a change it must see), and by
 //                      a course's set showing the hole; each against 0.2.4's
 //   mode=memory        the graphics card's memory a set made for each hole holds, and a course's set
+//   mode=load          a course's set made as the game makes it, each way it can be (`steps=sync,async,keep,kept,
+//                      on-page`): until made, ready and first drawn, the page's long tasks meanwhile, the longest
+//                      wait between frames, and what the graphics card holds once it is let go (`prof=1`: sampled)
+//   base=0.4.2         the base the pictures are held to: lab/holes/base-<version>, also not in git
+//                      (git archive <commit> src | tar -x -C lab/holes/base-<version>, assets linked as above)
+//   async=1            pictures: this library's trees made off the page too (`createTreesAsync`), in workers,
+//                      kept between visits and taken from what was kept, and on the page; and the course's set
+//                      (`most`, by default 4) by the base and by `createTreesAsync`, against each other
+//   mode=heap          what the page's JavaScript holds (its heap and its ArrayBuffers, the garbage collected; read
+//                      by tools/holes.mjs, which this mode needs): with nothing made, once a course's set is made as
+//                      the game makes it (`createTreesAsync`, `most`, by default 4) and shows the first hole drawn
+//                      from each view, after 17 hole changes (`changes=17`, every hole saved in turn), and once it is
+//                      let go. `make=sync` (`createTrees`), `make=kept` (made twice, the second from what the first
+//                      kept), `lib=base` (the base's)
 //   mode=mask          how many trees a course's set draws of the first hole asked, tier by tier, against a set
 //                      of that hole alone, and with none and all shown
 //
@@ -64,6 +78,8 @@ const clockAt = Number(q.get("at") ?? 0);
 const vertices = (q.get("vertices") ?? undefined) as "half" | "full" | undefined;
 /** Only this library's trees, 32-bit against 16-bit (`quick=1`): none of 0.2.4's, nor the course's. */
 const quick = q.has("quick");
+/** This library's trees made off the page too (`createTreesAsync`), in workers and kept between visits (`async=1`). */
+const madeAsync = q.has("async");
 const cappedName = capped ? Object.entries(capped).map(([k, v]) => `${k}${v}`).join("-") : "";
 const holeNumbers = (q.get("holes") ?? "1-6").split(",").flatMap((part) => {
   const [a, b] = part.split("-").map(Number);
@@ -88,8 +104,8 @@ const save = async (name: string, body: Blob | string) => {
 const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 
 async function loadLib(which: string): Promise<Lib> {
-  // (0.2.4's copy is not in git: imported by a name typescript does not follow.)
-  const basePath = "./holes/base-0.2.4/src/index.ts";
+  // (The base's copy is not in git: imported by a name typescript does not follow. `base=0.4.2`: that version's.)
+  const basePath = `./holes/base-${q.get("base") ?? "0.2.4"}/src/index.ts`;
   return which === "base" ? ((await import(/* @vite-ignore */ basePath)) as Lib) : await import("../src/index");
 }
 
@@ -186,10 +202,115 @@ async function main() {
   };
 
   if (mode === "time") await timeHoles(await loadLib(libName));
+  else if (mode === "load") await load();
   else if (mode === "mask") await mask();
   else if (mode === "memory") await memory();
   else if (mode === "attrs") await attrs();
+  else if (mode === "heap") await heap();
   else await pictures();
+
+  /**
+   * A course's set of trees made as the game makes it on a course's first hole (`most`, default 4 shapes a
+   * species), each way it can be made (`steps`, in order): `sync` (`createTrees`), `async` (`createTreesAsync`,
+   * grown in workers, nothing kept), `on-page` (`createTreesAsync` without workers), `keep` (in workers, kept for
+   * the next visit, the store emptied first) and `kept` (the next visit: from what was kept). For each: how long
+   * until the trees were made, until their pictures were in (`ready`), and until their first frame was drawn, and
+   * the page's long tasks over that time (the longest, and all of them told): what a loading card stalls for.
+   * Each starts from nothing the page keeps (`clearTreeCaches`).
+   */
+  async function load() {
+    const lib = await loadLib(libName);
+    const whole = courseOf(lib);
+    const opts: TreesOptions = { ...optionsFor(holes[0], whole.trees), variants: capped ?? { mostShapes: 4 } };
+    const steps = (q.get("steps") ?? "sync,async,keep,kept").split(",");
+    // (How many workers the page made: the trees' must be among them, or they were grown on the page.)
+    let workersMade = 0;
+    const PageWorker = globalThis.Worker;
+    globalThis.Worker = class extends PageWorker {
+      constructor(url: string | URL, o?: WorkerOptions) {
+        super(url, o);
+        workersMade++;
+      }
+    };
+    const long: { start: number; duration: number }[] = [];
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) long.push({ start: e.startTime, duration: e.duration });
+    }).observe({ type: "longtask" });
+    look_at(views(holes[0]).high);
+    const results: Record<string, unknown>[] = [];
+    log(`load: ${whole.trees.length} trees, ${JSON.stringify(opts.variants)}, steps ${steps.join(",")}`);
+    for (const step of steps) {
+      lib.clearTreeCaches();
+      if (step === "keep") await lib.clearStoredTrees();
+      await nextFrame();
+      await new Promise((r) => setTimeout(r, 500));
+      const workersBefore = workersMade;
+      const heldBefore = { ...renderer.info.memory };
+      let grown = 0;
+      const progress = (done: number) => (grown = done);
+      // (Frames the page drew meanwhile: the longest wait between two is what a loading card stalls for.)
+      let beat = performance.now();
+      let longestGap = 0;
+      let beating = true;
+      const heart = (now: number) => {
+        longestGap = Math.max(longestGap, now - beat);
+        beat = now;
+        if (beating) requestAnimationFrame(heart);
+      };
+      requestAnimationFrame(heart);
+      const profiler = q.get("prof") === "1" && typeof Profiler !== "undefined" ? new Profiler({ sampleInterval: 1, maxBufferSize: 1_000_000 }) : null;
+      const t0 = performance.now();
+      const trees =
+        step === "sync"
+          ? lib.createTrees(opts)
+          : await lib.createTreesAsync(opts, step === "async" ? { cache: false, progress } : step === "on-page" ? { cache: false, workers: false, progress } : { progress });
+      const made = performance.now();
+      if (profiler) {
+        const trace = await profiler.stop();
+        log(`${step}: ${inclusive(trace, t0, made).slice(0, 45).map(([n, ms]) => `${n} ${Math.round(ms)}`).join(", ")}`);
+      }
+      await trees.ready;
+      const ready = performance.now();
+      scene.add(trees.object);
+      trees.showTrees(whole.idsOf(holes[0]));
+      frame(trees);
+      await nextFrame();
+      const drawn = performance.now();
+      beating = false;
+      // (Long tasks are told a little after they end.)
+      await new Promise((r) => setTimeout(r, 300));
+      // (The long tasks up to the first frame; one under way when it began counts too.)
+      const mine = long.filter((e) => e.start + e.duration >= t0 && e.start <= drawn);
+      const row = {
+        step,
+        variants: trees.plan.variants.length,
+        grown,
+        workers: workersMade - workersBefore,
+        madeMs: Math.round(made - t0),
+        readyMs: Math.round(ready - t0),
+        firstFrameMs: Math.round(drawn - t0),
+        longestTaskMs: Math.round(Math.max(0, ...mine.map((e) => e.duration))),
+        // (While the trees were made, apart from their first frame's (its shaders built): the library's own.)
+        longestWhileMakingMs: Math.round(Math.max(0, ...mine.filter((e) => e.start < made).map((e) => Math.min(e.start + e.duration, made) - Math.max(e.start, t0)))),
+        longTasks: mine.length,
+        longTasksMs: Math.round(mine.reduce((sum, e) => sum + e.duration, 0)),
+        longestFrameGapMs: Math.round(longestGap),
+      };
+      results.push(row);
+      log(`load ${JSON.stringify(row)}`);
+      scene.remove(trees.object);
+      trees.dispose();
+      // (What the graphics card holds once they are let go: as it held before them, or they leak.)
+      await nextFrame();
+      renderer.render(scene, camera);
+      const heldAfter = renderer.info.memory;
+      log(`load ${step}: held before ${heldBefore.geometries} geometries, ${heldBefore.textures} textures; after dispose ${heldAfter.geometries}, ${heldAfter.textures}`);
+      long.length = 0;
+    }
+    (window as unknown as { __bench: unknown }).__bench = results;
+    await save(`load-${course}-${look}-${Date.now()}.json`, JSON.stringify(results, null, 1));
+    log("done");
+  }
 
   /**
    * What the course's meshes' attributes hold, mesh by mesh and number by number: the least, the most, the largest
@@ -332,6 +453,86 @@ async function main() {
     await settle(null);
     log(`per course, after it is freed: ${JSON.stringify(held())}`);
     await save(`memory-${course}-${look}${vertices ? `-${vertices}` : ""}${cappedName ? `-${cappedName}` : ""}-${Date.now()}.json`, JSON.stringify({ perHole: rows, perCourse: course }, null, 1));
+    log("done");
+  }
+
+  /**
+   * What the page's JavaScript holds, garbage collected (tools/holes.mjs answers each mark): with nothing made, a
+   * course's set made as the game makes it and drawn on its first hole, after hole changes, and let go.
+   */
+  async function heap() {
+    const lib = await loadLib(libName);
+    const make = q.get("make") ?? "async";
+    const changes = Number(q.get("changes") ?? 17);
+    const rows: Record<string, unknown>[] = [];
+    let empty = 0;
+    const mark = async (label: string) => {
+      const use = await new Promise<{ usedSize: number; backingStorageSize: number }>((r) => {
+        (window as unknown as { __heapAck: (u: unknown) => void }).__heapAck = r as (u: unknown) => void;
+        console.log(`heap? ${label}`);
+      });
+      const mb = (n: number) => +(n / 2 ** 20).toFixed(1);
+      const total = use.usedSize + use.backingStorageSize;
+      if (!rows.length) empty = total;
+      const row = { mark: label, heapMB: mb(use.usedSize), buffersMB: mb(use.backingStorageSize), totalMB: mb(total), overEmptyMB: mb(total - empty), geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures };
+      rows.push(row);
+      log(`heap ${JSON.stringify(row)}`);
+    };
+    const drawViews = async (trees: Trees, h: Hole, n: number) => {
+      for (const v of Object.values(views(h))) {
+        look_at(v);
+        for (let i = 0; i < n; i++) {
+          await nextFrame();
+          frame(trees);
+        }
+      }
+    };
+    for (let i = 0; i < 6; i++) {
+      await nextFrame();
+      renderer.render(scene, camera);
+    }
+    await mark("empty");
+    const whole = courseOf(lib);
+    const opts: TreesOptions = { ...optionsFor(holes[0], whole.trees), variants: capped ?? { mostShapes: 4 } };
+    if (make === "kept") {
+      // (The first visit's, which keeps what it grew, let go: the measured set is the second's, from what was kept.)
+      await lib.clearStoredTrees();
+      // (Each set in a function of its own: an async function's locals live as long as it does, disposed or not.)
+      await (async () => {
+        const first = await lib.createTreesAsync(opts);
+        await first.ready;
+        first.dispose();
+      })();
+      lib.clearTreeCaches();
+    }
+    const course = allHoles.length ? allHoles : holes;
+    await (async () => {
+      const trees = make === "sync" ? lib.createTrees(opts) : await lib.createTreesAsync(opts, make === "kept" ? {} : { cache: false });
+      await trees.ready;
+      scene.add(trees.object);
+      trees.showTrees(whole.idsOf(holes[0]));
+      await drawViews(trees, holes[0], 20);
+      await mark("first load");
+      const start = course.findIndex((h) => h.hole === holes[0].hole);
+      for (let c = 1; c <= changes; c++) {
+        const h = course[(start + c) % course.length];
+        trees.showTrees(whole.idsOf(h));
+        await drawViews(trees, h, 8);
+        if ((c === 1 || c === 8) && c < changes) await mark(`after ${c} hole change${c > 1 ? "s" : ""}`);
+      }
+      await mark(`after ${changes} hole changes`);
+      scene.remove(trees.object);
+      trees.dispose();
+    })();
+    for (let i = 0; i < 6; i++) {
+      await nextFrame();
+      renderer.render(scene, camera);
+    }
+    await mark("disposed");
+    lib.clearTreeCaches();
+    await mark("caches cleared");
+    (window as unknown as { __bench: unknown }).__bench = rows;
+    await save(`heap-${course[0]?.course ?? "course"}-${libName}-${make}-${Date.now()}.json`, JSON.stringify(rows, null, 1));
     log("done");
   }
 
@@ -510,14 +711,16 @@ async function main() {
     const whole = courseOf(now);
     let courseSet: Trees | null = null;
     let cappedSet: Trees | null = null;
+    let baseCourse: Trees | null = null;
+    let asyncCourse: Trees | null = null;
     for (const h of holes) {
       const opts = optionsFor(h);
       // (One tree turned a little, the one the low view looks at: the change the comparison must see.)
       const turned = middleOf(h);
       const moved: TreesOptions = { ...opts, trees: (opts.trees as NewLib.TreeInstance[]).map((t, i) => (i === turned ? { ...t, yaw: (t.yaw ?? 0) + 0.6 } : t)) };
       const shots: Record<string, Record<string, ImageData>> = {};
-      const run = async (name: string, make: () => Trees) => {
-        const trees = make();
+      const run = async (name: string, make: () => Trees | Promise<Trees>) => {
+        const trees = await make();
         shots[name] = await draw(trees, h);
         trees.dispose();
       };
@@ -528,14 +731,35 @@ async function main() {
       if (!quick) await run("new-full", () => now.createTrees({ ...opts, vertices: "full" }));
       if (quick) shots["new-full"] = shots.base;
       if (!quick) await run("new-one-tree-turned", () => now.createTrees(moved));
+      // (`async=1`: made off the page (`createTreesAsync`): grown in workers; and kept between visits, made twice,
+      // the second time from what the first kept.)
+      if (madeAsync) {
+        await run("async", () => now.createTreesAsync(opts, { cache: false }));
+        await now.clearStoredTrees();
+        await run("async-keep", () => now.createTreesAsync(opts));
+        now.clearTreeCaches();
+        await run("async-kept", () => now.createTreesAsync(opts));
+        await run("async-on-page", () => now.createTreesAsync(opts, { cache: false, workers: false }));
+      }
       // (And the course's set of trees showing this hole, made once for all of them.)
-      if (!quick) courseSet ??= now.createTrees(optionsFor(h, whole.trees));
+      if (!quick && !madeAsync) courseSet ??= now.createTrees(optionsFor(h, whole.trees));
       if (courseSet) {
         courseSet.showTrees(whole.idsOf(h));
         shots.course = await draw(courseSet, h);
       }
+      // (`async=1`: the course's set as the game makes it, by the base and made off the page by this library, each
+      // showing this hole: the comparison the game's first hole needs.)
+      if (madeAsync) {
+        const courseOpts = { ...optionsFor(h, whole.trees), variants: capped ?? { mostShapes: 4 } };
+        baseCourse ??= base.createTrees(courseOpts);
+        baseCourse.showTrees(whole.idsOf(h));
+        shots["base-course"] = await draw(baseCourse, h);
+        asyncCourse ??= await now.createTreesAsync(courseOpts, { cache: false });
+        asyncCourse.showTrees(whole.idsOf(h));
+        shots["async-course"] = await draw(asyncCourse, h);
+      }
       if (capped) {
-        cappedSet ??= now.createTrees({ ...optionsFor(h, whole.trees), variants: capped });
+        cappedSet ??= madeAsync ? await now.createTreesAsync({ ...optionsFor(h, whole.trees), variants: capped }, { cache: false }) : now.createTrees({ ...optionsFor(h, whole.trees), variants: capped });
         cappedSet.showTrees(whole.idsOf(h));
         shots[`course-${cappedName}`] = await draw(cappedSet, h);
       }
@@ -557,6 +781,7 @@ async function main() {
         shots["half-vs-full-diff"] = { ...(shots["half-vs-full-diff"] ?? {}), [v]: d };
       }
       // (And the course's set with fewer variants against the course's set as made.)
+      if (madeAsync) for (const v of Object.keys(shots.base)) row[`async-course-vs-base-course/${v}`] = diff(shots["base-course"][v], shots["async-course"][v]);
       if (capped) for (const v of Object.keys(shots.base)) row[`course-${cappedName}-vs-course/${v}`] = diff(shots.course[v], shots[`course-${cappedName}`][v]);
       for (const [name, s] of Object.entries(shots)) for (const [v, img] of Object.entries(s)) await save(`pic-${course}-h${h.hole}-${v}-${name}.png`, await png(img));
       results.push(row);
@@ -564,6 +789,8 @@ async function main() {
     }
     courseSet?.dispose();
     cappedSet?.dispose();
+    baseCourse?.dispose();
+    asyncCourse?.dispose();
     (window as unknown as { __bench: unknown }).__bench = results;
     await save(`pictures-${course}-${look}-${Date.now()}.json`, JSON.stringify(results, null, 1));
     log("done");

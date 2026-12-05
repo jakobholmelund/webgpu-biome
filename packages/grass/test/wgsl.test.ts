@@ -224,3 +224,38 @@ test("heightCap species compile cleanly across all field layers without duplicat
   });
   grass.dispose();
 });
+
+// Each layer's vertex shader, pinned below 100 KB: 0.2.2's near layers were 2.1 MB and its others 1.3 MB, which a
+// phone took 13-33 s to compile each. What lies in the grass (`setThings`) and the rings of a leaf are walked by
+// loops in the shader, not written out by JavaScript loops once for each slot and ring.
+const MOST_VERTEX_BYTES = 100_000;
+
+test("each grass layer's vertex shader is under 100 KB, with the things' and the rings' code in loops", () => {
+  const species = cloneSpecies(Object.values(GRASSES).slice(0, 8));
+  const ids = new Uint8Array(N * N).map((_, i) => i % species.length);
+  const grass = createGrass({ height: heightGrid(terrain), map: speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, species.length), species });
+  grass.setThings([{ x: 0, y: 0.076, z: 0, radius: 0.021335, keepSeen: 0.5 }]);
+  const scene = new THREE.Scene();
+  scene.add(grass.object);
+  const cam = new THREE.PerspectiveCamera();
+  const sizes: Record<string, number> = {};
+  grass.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.name.startsWith("grass-")) return;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; material: THREE.Material; context: Record<string, unknown>; vertexShader: string; build(): void };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    sizes[mesh.name] = b.vertexShader.length;
+    if (mesh.name === "grass-Near0") {
+      assert.match(b.vertexShader, /for \( var thing : i32 = 0; thing < 4;/, "the things are walked by a loop");
+      assert.match(b.vertexShader, /for \( var ring : i32 = 0;/, "the leaf's rings are walked by a loop");
+      assert.match(b.vertexShader, /\bfn grassSpine ?\(/, "a point of the leaf is a function of the shader's own");
+    }
+  });
+  assert.ok(sizes["grass-Near0"] && sizes["grass-Peak"], `the layers were built: ${JSON.stringify(sizes)}`);
+  for (const [name, bytes] of Object.entries(sizes)) assert.ok(bytes < MOST_VERTEX_BYTES, `${name}'s vertex shader is ${bytes} bytes`);
+  grass.dispose();
+});
