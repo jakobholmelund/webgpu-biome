@@ -316,7 +316,8 @@ async function startWorkspaceViteServer(baselineDir) {
         { find: /^webgpu-biome$/, replacement: resolve(ROOT, "packages/biome/src/index.ts") },
         { find: /^three\/webgpu$/, replacement: threeWebgpu },
         { find: /^three\/tsl$/, replacement: threeTsl },
-        { find: /^three$/, replacement: threeEntry },
+        // Three addons import named ESM exports. require.resolve("three") points to its CommonJS entry.
+        { find: /^three$/, replacement: resolve(threePkgDir, "build/three.module.js") },
         { find: /^three\/addons\/(.*)$/, replacement: resolve(threePkgDir, "examples/jsm/$1") },
       ],
     },
@@ -348,7 +349,13 @@ async function startWorkspaceViteServer(baselineDir) {
       const example = entry.example ?? DEMOS.find((d) => d.key === entry.key).example;
       return `${baseUrl}/${example}/index.html${query}`;
     },
-    close: () => vite.close(),
+    close: async () => {
+      vite.httpServer?.closeAllConnections?.();
+      await Promise.race([
+        vite.close().catch(() => {}),
+        new Promise((res) => setTimeout(res, 1500)),
+      ]);
+    },
   };
 }
 
@@ -462,6 +469,10 @@ async function launchChromeCdp(chromePath, profileDir, headed = false) {
   let nextId = 1;
   const pending = new Map();
   const listeners = new Map();
+  ws.addEventListener("close", () => {
+    for (const p of pending.values()) p.reject(new Error("DevTools WebSocket closed"));
+    pending.clear();
+  });
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(String(ev.data));
     if (msg.id) {
@@ -566,12 +577,15 @@ async function launchChromeCdp(chromePath, profileDir, headed = false) {
         proc.once("exit", () => res());
       });
       try {
-        await send("Browser.close");
+        await Promise.race([
+          send("Browser.close"),
+          new Promise((res) => setTimeout(res, 1000)),
+        ]);
       } catch {
         // Ignore if already exiting.
       }
-      ws.close();
-      proc.kill("SIGTERM");
+      try { ws.close(); } catch {}
+      try { proc.kill("SIGTERM"); } catch {}
       await Promise.race([
         exited,
         new Promise((res) => setTimeout(() => {
@@ -579,6 +593,8 @@ async function launchChromeCdp(chromePath, profileDir, headed = false) {
           res();
         }, 3000)),
       ]);
+      // Ensure Node doesn't hang on stdio handles left by child/Vite after teardown.
+      proc.stderr?.destroy();
     },
   };
 }
@@ -1362,6 +1378,7 @@ async function main() {
       // Best-effort cleanup for stray Chromium temp files on macOS.
     }
   }
+  process.exit(process.exitCode ?? 0);
 }
 
 main().catch((err) => {

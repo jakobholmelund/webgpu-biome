@@ -114,3 +114,29 @@ test("a short stone pine daughter retains bending room between consecutive bark 
     }
   }
 });
+
+test("joined bark shares oppositely wound edges at all three mouths, including a second packed variant", () => {
+  const tree: GrownTree = { ...specimen(), forkSections: "areaWeighted", joinedForks: true };
+  const render = (trees: GrownTree[]) => woodPieces(trees, TIER_SHAPES[0], false);
+  const single = render([tree]), packed = render([specimen(), tree]);
+  assert.ok(single.index.length > render([specimen()]).index.length + 100);
+  const {position, aRadial} = single.attributes, edges = new Map<string, {uses:number; balance:number; a:number; b:number}>();
+  const y = (i: number) => position.array[i*3+1]+aRadial.array[i*4+1]*aRadial.array[i*4+3];
+  const second = packed.ranges[1].baseVertex;
+  assert.deepEqual(packed.attributes.position.array.subarray(second*3),position.array);
+  for(let i=0;i<position.array.length/3;i++)if(y(i)>4.5){
+    assert.equal(packed.attributes.aLimb.array[(second+i)*4+3],1);
+    for(let k=0;k<4;k++)assert.equal(packed.attributes.aRadial.array[(second+i)*4+k],aRadial.array[i*4+k]);
+  }
+  for(let i=0;i<single.index.length;i+=3){
+    for(let j=0;j<3;j++){
+      const a=single.index[i+j],b=single.index[i+(j+1)%3], key=a<b?`${a}/${b}`:`${b}/${a}`;
+      const edge=edges.get(key)??{uses:0,balance:0,a,b};
+      edge.uses++;edge.balance+=a<b?1:-1;edges.set(key,edge);
+    }
+  }
+  const forkEdges=[...edges.values()].filter(e=>[e.a,e.b].every(i=>y(i)>4.5 && y(i)<6.55));
+  assert.ok(forkEdges.length>100);
+  assert.ok(forkEdges.every(e=>e.uses===2),"open saddle or duplicate face");
+  assert.ok(forkEdges.every(e=>e.balance===0),"saddle winding must agree with adjacent bark");
+});

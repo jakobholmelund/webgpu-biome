@@ -11,6 +11,7 @@
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
+import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
 import { closeShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto } from "./palmGeometry.ts";
@@ -870,6 +871,8 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
     }
     const sk = tree.skeleton;
     const W = woodLines(tree, shape);
+    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W) : undefined;
+    const forkFrames = joins ? new Map<number, number[]>() : undefined;
     // (Each band's triangles; a piece of tube goes in the band of the thicker of its two rings.)
     const bands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
     const bandOf = (r: number) => WOOD_BANDS.reduce((k, e) => (r < e ? k + 1 : k), 0);
@@ -916,7 +919,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       const flared = foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
       const lobe = buttSpec ? buttSpec.swell : null;
-      let u: number[] = [];
+      let u: number[] = forkFrames?.get(p) ?? [];
       let last = -1;
       let lastSides = 0;
       let lastR = 0;
@@ -1122,13 +1125,20 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
       for (let q = 0; q < chain.length; q++) {
         const i = chain[q];
         b.setNode(i);
-        const line = W.line[i]!;
+        if (joins?.hidden.has(i)) {
+          if (kidCount[i] > 1) forkFrames?.set(i, u);
+          last = -1;
+          lastKey = "";
+          continue;
+        }
+        const cut = joins?.cuts.get(i);
+        const line = joins?.lines.get(i) ?? W.line[i]!;
         const limbNode = wl.node[i];
         const limb = wl.foot(i);
         const woodOrder = foot >= 0 && sk.order[i] === 0 ? stemOrderAttr : sk.order[i];
         const key = `${limbNode},${sk.order[i]}`;
         const samples = line.length / LINE_STRIDE;
-        const profiles = W.forkRings?.get(i);
+        const profiles = cut ? undefined : W.forkRings?.get(i);
         for (let s = 0; s < samples; s++) {
           const o = s * LINE_STRIDE;
           fork = profiles?.[s];
@@ -1137,7 +1147,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
           if (s === 0) {
             // (Where one piece runs on into the next, they share a ring; where a tube runs on into wood of
             // another limb or order, which the wind moves its own way, a ring of its own starts it again.)
-            if (q > 0 && key === lastKey) continue;
+            if (q > 0 && key === lastKey && !cut?.start) continue;
             if (q > 0) last = -1;
             if (q === 0 && foot >= 0) {
               // (A stem's foot goes on a little into the ground, so it stands in it on a slope.)
@@ -1145,8 +1155,12 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
               put([c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep], d, tree.singleStem || footMesh ? line[o + 6] : line[o + 6] * 1.15, 0, limb, woodOrder, line[o + 8] - deep);
             }
           }
-          put(c, d, line[o + 6], line[o + 7], limb, woodOrder, line[o + 8], q === 0 && parentLines.length > 0);
+          put(c, d, line[o + 6], line[o + 7], limb, woodOrder, line[o + 8], q === 0 && parentLines.length > 0 && !cut?.start);
+          const boundary = s === 0 ? cut?.start : s === samples - 1 ? cut?.end : undefined;
+          if (boundary) { boundary.first = last; boundary.sides = lastSides; }
         }
+        // Carry the orientation of the bark into a lateral that leaves this stem.
+        if (forkFrames && kidCount[i] > 1) forkFrames.set(i, u);
         lastKey = key;
       }
       if (inRibbon) ribbonTip();
@@ -1273,6 +1287,7 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
         }
       }
     }
+    if (joins) for (const junction of joins.junctions) joinForkSurface(b, junction, bands[0]);
     b.endBands(bands);
   });
   return b.done();
@@ -1969,6 +1984,9 @@ export interface FixedCards {
   clothe?: number;
 }
 
+// The integer part selects a coarse card. Keep the handoff tag below the shader's half-unit cutoff.
+export const BOUGH_HANDOFF = 7 / 16;
+
 export function cardPieces(trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[], fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[], sizes?: readonly number[], cambered = false): Pieces {
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aTangent: 4, aLimb: 4 });
   const [P, DAB, NORMAL, OFFSET, TANGENT, LIMB] = ["position", "aDab", "aNormal", "aOffset", "aTangent", "aLimb"].map((k) => b.slot(k));
@@ -1997,7 +2015,8 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       // Spend the camera-distance detail budget across the whole tree. Keep more
       // shoots on the lit exterior, where a walker can see between them.
       const quota = detail ? Math.min(10, (detail.needles ? 260 : 610) / Math.max(1, cl.count)) * (1 - 0.55 * cl.depth[c]) : 0;
-      const closeCount = Math.floor(quota) + Number(hash01(c, 832) < quota % 1);
+      const sampled = Math.floor(quota) + Number(hash01(c, 832) < quota % 1);
+      const closeCount = detail?.replaceBough && cl.depth[c] <= 0.65 ? Math.max(1, sampled) : sampled;
       // (Cards of a fixed size: as many as cover the clump as the usual ones would, the leaves' spray a card
       // fills more of than a whole clump's; the deep ones fewer, as below.)
       const own = fix ? Math.round(Math.min(fix.most, Math.max(perClump, perClump * ((r * size) / fix.half) ** 2 * fix.fill))) : perClump;
@@ -2112,7 +2131,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
           b.putAt(P, at[0], at[1], at[2]);
           b.putAt(DAB, cx, cy, half, own);
           b.putAt(NORMAL, n[0], n[1], n[2], cl.depth[c]);
-          b.putAt(OFFSET, facing[0], facing[1], facing[2], (filler ? 1 : 0) + (backed ? 0.375 : detail ? 0.25 : 0));
+          b.putAt(OFFSET, facing[0], facing[1], facing[2], (filler ? 1 : 0) + (detail?.replaceBough && closeCount > 0 ? BOUGH_HANDOFF : backed ? 0.375 : detail ? 0.25 : 0));
           b.putAt(TANGENT, tangent[0], tangent[1], tangent[2], inClump);
           b.putAt(LIMB, limb[0], limb[1], limb[2], v);
           const i = b.next();

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lifeStageSizes } from "../src/age.ts";
-import { growSeasonalSkeleton, growSeasonalTree } from "../src/seasonal.ts";
+import { fitSeasonalSkeleton, growSeasonalSkeleton, growSeasonalTree } from "../src/seasonal.ts";
+import type { SeasonalSkeleton } from "../src/seasonal/types.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 
 const oaks = ALL_SPECIES.filter(s => s.latin?.startsWith("Quercus "));
@@ -41,6 +42,41 @@ test("mature oaks retain short leafy shoots on established boughs and attach ren
       for (const node of clumps.node) leafyTips += tip[node];
       assert.ok(leafyTips > 0.30 * clumps.count, sp.name);
       assert.ok(clumps.count <= Math.round(180 + 60 * (1 - sp.openness)), sp.name);
+
+      // Follow the wood back from real render sites. A large spray needs both a
+      // supporting twig and a fork in the small wood before reaching the scaffold.
+      const children = new Uint16Array(skeleton.count);
+      for (const parent of skeleton.parent) if (parent >= 0) children[parent]++;
+      let large = 0, supported = 0;
+      for (let j = 0; j < clumps.count; j++) {
+        if (clumps.radius[j] < 0.7) continue;
+        large++;
+        const node = clumps.node[j];
+        if (skeleton.radius[node] < 0.004) continue;
+        for (let i = node; i >= 0 && skeleton.radius[i] < 0.05; i = skeleton.parent[i]) {
+          if (children[i] < 2 || skeleton.radius[i] < 0.01) continue;
+          supported++;
+          break;
+        }
+      }
+      assert.ok(large > 0 && supported > 0.50 * large, sp.name);
     }
   }
+});
+
+test("fitting the live crown preserves a low oak bough to its natural tip", () => {
+  const sp = oaks.find(oak => oak.latin === "Quercus agrifolia")!;
+  const positions = [
+    // parent, order, x, height, radius, foliage
+    [-1, 0, 0, 0, 0.6, 0], [0, 0, 0, 1, 0.5, 0], [1, 0, 0, 10, 0.1, 1],
+    [1, 1, 1, 0.8, 0.16, 0], [3, 1, 2, 0.7, 0.08, 0], [4, 2, 3, 1, 0.02, 1],
+  ];
+  const growth: SeasonalSkeleton = { flushes: 1, nodes: positions.map(([parent, order, x, y, radius, foliage]) =>
+    ({ parent, order, x, y, z: 0, radius, foliage, alive: true, axis: order, born: 1 })) };
+  const { skeleton, clumps } = fitSeasonalSkeleton(sp, sp, 7, growth);
+  const tip = skeleton.order.findIndex(order => order === 2);
+  assert.ok(tip >= 0);
+  assert.equal(skeleton.order[skeleton.parent[tip]], 1);
+  assert.ok(skeleton.y[tip] < sp.crownBase);
+  assert.ok(Array.from(clumps.y).every(y => y >= sp.crownBase));
 });

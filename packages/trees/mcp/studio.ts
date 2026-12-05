@@ -658,6 +658,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
         scene: { type: "string", enum: ["one", "ages", "specimen", "grove", "woodland", "hills", "course"] },
         studioView: { type: "string", enum: ["tee", "60m", "under", "foot", "trunk", "ages"] },
         look: { type: "string", enum: TREE_LOOKS },
+        growthModel: { type: "string", enum: ["classic", "seasonal"], description: "Tree growth algorithm (`classic` or `seasonal`)." },
         distance: { type: "string", enum: ["close", "near", "mid", "far", "vista"] },
         bare: { type: "boolean", description: "Hide leaves to inspect winter branching structure." },
         hour: { type: "number", description: "Sun hour 4..20." },
@@ -692,6 +693,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
       properties: {
         speciesName: { type: "string", description: "Optional species to frame before capturing." },
         look: { type: "string", enum: TREE_LOOKS, description: "Optional look override during capture (e.g. `real`)." },
+        growthModel: { type: "string", enum: ["classic", "seasonal"], description: "Optional tree growth model (`classic` or `seasonal`) during capture." },
         views: {
           type: "array",
           items: { type: "string", enum: ["tee", "60m", "under", "foot", "trunk", "ages", "bare-tee", "current"] },
@@ -712,6 +714,7 @@ export function createBotanicalStudio(options: BotanicalStudioOptions = {}): Mcp
         if (ov) askPayload.scanLooks = { [sp.name]: ov };
       }
       if (typeof args.look === "string") askPayload.look = args.look;
+      if (args.growthModel === "classic" || args.growthModel === "seasonal") askPayload.growthModel = args.growthModel;
 
       const body = {
         views: Array.isArray(args.views) && args.views.length > 0 ? args.views : ["tee", "foot"],

@@ -82,7 +82,8 @@ trees.update(renderer, camera, timeSeconds);
   `assets/` with it: Vite does, for `new URL(..., import.meta.url)`, unless
   it pre-bundles the package (then exclude it from `optimizeDeps`, or copy
   `assets/` somewhere served and pass `scans: { base: "/where/" }`). Hosts
-  may give species photographs of their own (`scans.looks`).
+  may give species photographs of their own (`scans.looks`), or opt into
+  close-range 3D baked pine shoots (`scans: { bakedPineShoots: true }`).
 - **Light, wind and season** (`trees.environment`) are the host's to set, as the
   grass takes them: the sun's direction, the colour of sunlight and of
   shade, the wind's heading and speed; and the day of the year (`day`, 1 on
@@ -728,7 +729,9 @@ sheet into that folder and returns where.
 
 ## Seasonal growth experiment
 
-Select `growthModel: "seasonal"` in `createTrees` or `createBiome` to grow woody variants in successive flushes. In the tree lab, choose **World → Growth model → Seasonal**. The gallery, tree lab and biome lab also accept `?growth=seasonal`. Use the same species, seed, stand and camera to compare against `?growth=classic`. Omitting the option selects classic. A custom `createTrees({ grow })` callback takes precedence over the built-in selection.
+The oak, pine and willow studies document which growth rules improved the trees from overhead and walking height, where the rules failed, and how to repeat the comparisons. [Seasonal tree growth lessons](../../docs/SEASONAL_TREE_LESSONS.md)
+
+Select `growthModel: "seasonal"` in `createTrees` or `createBiome` to grow woody variants in successive flushes (`growthModel?: "classic" | "seasonal"`, default `"classic"`). Pass `seasonal?: SeasonalGrowthOptions` to tune flush count (`flushes`), crown-pine bud/foliage mode (`pineBuds`, `pineFoliage`), whorled conifers (`whorledConifers`), sculpted elliptical fork shoulders (`joinedForks`), 3D limb clearance (`branchClearance`), and fork-preserving taper (`balanceTaper`). Set `scans: { bakedPineShoots: true }` to enable 3D baked pine needle shoots for close-range crown pines (with full environment/snow/wetness/`sunTint`/`shadeTint`/per-tree tint parity and per-frame telemetry via `trees.bakedPineStats()`; enabled by default in seasonal `/lab/` and biome lab unless overridden via `?bakedPine=0|1`). In the tree lab, choose **World → Growth model → Seasonal**. The gallery, tree lab and biome lab also accept `?growth=seasonal`. Use the same species, seed, stand and camera to compare against `?growth=classic`. Omitting the option selects classic. A custom `createTrees({ grow })` callback takes precedence over the built-in selection.
 
 `growSeasonalTree(species, size, seed, stand?)` returns render-ready wood and foliage fitted to the requested specimen dimensions. The seasonal grower reuses the existing palm fronds and pruning treatments. For branching species, `growSeasonalSkeleton` exposes the individual before that fit, including when each shoot formed, its parent, its axis, its radius, and how much foliage it retains. Node indices identify the same growth units when replaying the same inputs for successive flushes.
 

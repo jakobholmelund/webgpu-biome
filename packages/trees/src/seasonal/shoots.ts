@@ -7,7 +7,7 @@ import type { TreeSpecies } from "../species.ts";
 import { closedness, type Stand } from "../stand.ts";
 import type { TreeSize } from "../tree.ts";
 import { ShootSky } from "./sky.ts";
-import { bearsLeafySpurs, standAtFlush, type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./types.ts";
+import { bearsLeafySpurs, isWhorledConifer, standAtFlush, type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./types.ts";
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const DEG = Math.PI / 180;
@@ -87,6 +87,11 @@ function hardwoodSpread(sp: TreeSpecies): number {
 /** Pines that develop spreading adult crowns in place of a single whorled leader. */
 function isCrownPine(sp: TreeSpecies): boolean {
   return sp.architecture === "broadleaf" && sp.leafKind === "pine";
+}
+
+/** Fine-twigged broadleaves with a distinct leader and moderately drooping sprays (e.g. Silver birch). */
+function isPendulousLeaderBroadleaf(sp: TreeSpecies): boolean {
+  return sp.architecture === "broadleaf" && sp.leafKind === "small" && (sp.weep ?? 0) >= 0.25 && (sp.weep ?? 0) < 0.65 && sp.leader >= 0.4;
 }
 
 function startingStems(sp: TreeSpecies, options: SeasonalGrowthOptions, rng: Random): number {
@@ -196,7 +201,7 @@ function distribute(axes: Axis[], nodes: SeasonalNode[], sky: ShootSky, leader: 
   }
 }
 
-function sideHeading(a: Axis, sp: TreeSpecies, at: SeasonalNode, size: TreeSize, slot: number, count: number, rng: Random, takeover: boolean): Axis["heading"] {
+function sideHeading(a: Axis, sp: TreeSpecies, at: SeasonalNode, size: TreeSize, slot: number, count: number, rng: Random, takeover: boolean, spiralOnReplacement = false, whorledConifer = false): Axis["heading"] {
   const [dx, dy, dz] = a.heading;
   const height = clamp(at.y / size.height, 0, 1);
   let angle = sp.branchAngle;
@@ -233,11 +238,15 @@ function sideHeading(a: Axis, sp: TreeSpecies, at: SeasonalNode, size: TreeSize,
     // The upper-side buds of a sunlit scaffold make new upright crowns.
     // Alternate sides of the limb so the daughters open fans over the gaps.
     const sign = (a.units + slot) % 2 === 0 ? 1 : -1;
-    const az = Math.atan2(dz, dx) + sign * angle * rng.range(0.75, 1.45);
-    const pitch = clamp(0.34 * dy + rng.range(0.22, 0.91) * spreading, 0.15, 0.97);
+    // A bud on a low, outward-running limb first shares some of its parent's
+    // direction. Subsequent flushes can rise as the limb clears the ground.
+    const sweep = lowBoughSweep(at, size, sp);
+    const az = Math.atan2(dz, dx) + sign * angle * rng.range(0.75, 1.45) * (1 - 0.47 * sweep);
+    const rise = clamp(0.34 * dy + rng.range(0.22, 0.91) * spreading, 0.15, 0.97);
+    const pitch = rise + 0.42 * sweep * (Math.asin(clamp(dy, -1, 1)) - rise);
     return [Math.cos(az) * Math.cos(pitch), Math.sin(pitch), Math.sin(az) * Math.cos(pitch)];
   }
-  if (!takeover && a.rank === 0 && a.order > 0) {
+  if (!takeover && !spiralOnReplacement && a.rank === 0 && a.order > 0) {
     const az = Math.atan2(dz, dx) + Math.sin(phi) * 1.8;
     return [Math.cos(az) * Math.sin(angle), Math.cos(angle), Math.sin(az) * Math.sin(angle)];
   }
@@ -245,18 +254,48 @@ function sideHeading(a: Axis, sp: TreeSpecies, at: SeasonalNode, size: TreeSize,
   // Conifer branchlets lie in sprays on either side of a bough, whereas
   // primary boughs emerge radially in whorls about the main stem.
   if (a.order > 0 && sp.architecture === "conifer") {
+    if (whorledConifer) {
+      const side = count > 1 ? (slot % 2 === 0 ? 1 : -1) : (a.units % 2 ? 1 : -1);
+      const az = Math.atan2(dz, dx) + side * clamp(angle * 0.85, 25 * DEG, 72 * DEG);
+      const hang = sp.sprayHang ?? 0;
+      return unit(Math.cos(az) * (1 - 0.35 * hang), 0.35 * dy + 0.04 - 0.58 * hang, Math.sin(az) * (1 - 0.35 * hang));
+    }
     const az = Math.atan2(dz, dx) + (a.units % 2 ? 1 : -1) * angle;
     return unit(Math.cos(az), 0.45 * dy + 0.08 - 0.23 * (sp.sprayHang ?? 0), Math.sin(az));
   }
-  if (a.order === 0 && (sp.architecture === "conifer" || dy > 0.88)) return [Math.cos(phi) * Math.sin(angle), Math.cos(angle), Math.sin(phi) * Math.sin(angle)];
+  if (a.order === 0 && (sp.architecture === "conifer" || dy > 0.88)) {
+    const fastigiate = sp.architecture === "broadleaf" && sp.leafKind !== "pine" && sp.branchAngle < 25;
+    const flare = fastigiate ? clamp(angle + 14 * DEG, 24 * DEG, 33 * DEG) : angle;
+    return [Math.cos(phi) * Math.sin(flare), Math.cos(flare), Math.sin(phi) * Math.sin(flare)];
+  }
   const horizontal = Math.hypot(dx, dz);
   const ux = horizontal > 0.02 ? -dz / horizontal : 1;
   const uz = horizontal > 0.02 ? dx / horizontal : 0;
   const vx = dy * uz, vy = dz * ux - dx * uz, vz = -dy * ux;
   const c = Math.cos(angle), s = Math.sin(angle), cp = Math.cos(phi), sn = Math.sin(phi);
+  const fastigiate = sp.architecture === "broadleaf" && sp.leafKind !== "pine" && sp.branchAngle < 25;
+  if (fastigiate && a.order > 0) {
+    // Keep narrow fastigiate side shoots fanning out away from the bole rather than crossing back through it.
+    const outDist = Math.hypot(at.x, at.z);
+    const outX = outDist > 0.02 ? at.x / outDist : dx;
+    const outZ = outDist > 0.02 ? at.z / outDist : dz;
+    const sideSign = (a.units + slot) % 2 === 0 ? 1 : -1;
+    return unit(
+      c * dx + s * (0.45 * outX + sideSign * 0.72 * -outZ),
+      Math.max(0.75, c * dy + 0.14),
+      c * dz + s * (0.45 * outZ + sideSign * 0.72 * outX),
+    );
+  }
   const outward = a.order > 0 ? 0.18 / Math.max(size.crownRadius, Math.hypot(at.x, at.z)) : 0;
   return unit(c * dx + s * (cp * ux + sn * vx) + outward * at.x,
     c * dy + s * sn * vy + (a.order > 0 ? 0.12 : 0), c * dz + s * (cp * uz + sn * vz) + outward * at.z);
+}
+
+function lowBoughSweep(at: SeasonalNode, size: TreeSize, sp: TreeSpecies): number {
+  if (!bearsLeafySpurs(sp)) return 0;
+  const low = clamp(1 - at.y / (0.20 * size.height), 0, 1);
+  const reach = clamp((Math.hypot(at.x, at.z) / size.crownRadius - 0.18) / 0.27, 0, 1);
+  return low * reach * (1 - sp.leader);
 }
 
 // A low scaffold of a wide, weakly led crown can extend sideways for many seasons.
@@ -269,7 +308,7 @@ function lateralScaffold(a: Axis, nodes: SeasonalNode[], sp: TreeSpecies, size: 
   return low * lowerAngle * (1 - sp.leader) * clamp(2.1 - 1.65 * reach, 0, 1) * (1 - (sp.weep ?? 0));
 }
 
-function extendHeading(a: Axis, nodes: SeasonalNode[], sp: TreeSpecies, size: TreeSize, lateral: number, stand: Stand | undefined, singleStem: boolean, rng: Random): Axis["heading"] {
+function extendHeading(a: Axis, nodes: SeasonalNode[], sp: TreeSpecies, size: TreeSize, lateral: number, stand: Stand | undefined, singleStem: boolean, rng: Random, competing = false, lightResponse = 1, whorledConifer = false, crownTopY = size.height): Axis["heading"] {
   const tip = nodes[a.tip];
   if (singleStem && a.order === 0 && tip.y < Math.max(size.crownBase, 1.3716)) return [0, 1, 0];
   const parent = nodes[tip.parent];
@@ -282,35 +321,106 @@ function extendHeading(a: Axis, nodes: SeasonalNode[], sp: TreeSpecies, size: Tr
   const upright = a.upright && (a.rank === 0 || a.units < 6);
   let targetY = upright ? 0.98 : 0.14 + 0.44 * sp.bend;
   if (pine && !sp.forkSplits && a.rank > 0) targetY += 0.28 * clamp((tip.y - size.crownBase) / (size.height - size.crownBase), 0, 1);
-  if (a.order === 1 && !upright && sp.limbCurveBack !== undefined) {
+  if (!whorledConifer && a.order === 1 && !upright && sp.limbCurveBack !== undefined) {
     targetY += 0.44 * Math.sin((a.units < 3 ? (sp.limbCurve ?? 0) : sp.limbCurveBack) * DEG);
   }
+  // Keep primary structural limbs of a weeping-leader birch ascending while finer shoots carry the droop.
+  if (a.order === 1 && !upright && isPendulousLeaderBroadleaf(sp)) targetY = Math.max(targetY, 0.24);
   if (sp.architecture === "shrub" && a.order === 0) targetY = 0.76;
+  const fastigiate = sp.architecture === "broadleaf" && sp.leafKind !== "pine" && sp.branchAngle < 25;
+  const trunkDist = Math.hypot(tip.x, tip.z);
+  const collarClear = Math.max(0.78, 1.95 * size.trunkRadius);
   if (!upright) targetY += spreading * (a.rank === 1 ? 0.11 : 0.46) * (1 - terminalWeep);
-  const persistence = upright ? 0.20 : 0.13;
-  const skyTurn = a.units === 0 ? 0.11 : 0.19;
-  const drift = (0.035 + 0.20 * sp.crooked) * (a.units === 0 ? 0.40 : 1);
-  const edge = (stand?.lopsided ?? 0) * (1 - 0.65 * maturity) * (a.order === 0 ? 0.05 : 0.10);
-  const flat = umbrella * Math.max(0, (maturity - 0.48) / 0.52);
+  let persistence = upright ? 0.20 : 0.13;
+  if (fastigiate && a.order >= 1 && !upright && trunkDist >= collarClear) {
+    targetY = trunkDist > 0.68 * size.crownRadius ? 0.94 : 0.84;
+    persistence = 0.28;
+  }
+  if (whorledConifer && !upright) {
+    const baseEst = size.crownBase * (crownTopY / Math.max(0.1, size.height));
+    const heightShare = clamp((tip.y - baseEst) / Math.max(0.2, crownTopY - baseEst), 0, 1);
+    if (a.order === 1) {
+      const curveUnits = Math.max(2, Math.round(0.42 * Math.max(4, (1 - heightShare) * 7)));
+      const innerDeg = sp.limbCurve ?? sp.bend * 38;
+      const outerDeg = sp.limbCurveBack ?? sp.bend * 22;
+      const curveDeg = a.units < curveUnits ? innerDeg : outerDeg;
+      targetY = clamp(0.05 + 0.72 * Math.sin(curveDeg * DEG) + 0.22 * heightShare, -0.78, 0.82);
+      persistence = 0.36;
+    } else if (a.order >= 2) {
+      const hang = sp.sprayHang ?? 0;
+      if (hang > 0.1) {
+        targetY = clamp(0.05 - 0.88 * hang * clamp((a.units + 1) / 3, 0.35, 1), -0.90, 0.20);
+        persistence = 0.28;
+      } else {
+        targetY = 0.06 + 0.20 * sp.bend;
+        persistence = 0.22;
+      }
+    }
+  }
+  const skyTurn = whorledConifer && a.order === 0 ? 0.03 : lightResponse * (a.units === 0 ? 0.11 : 0.19);
+  const drift = (whorledConifer && a.order === 0 ? 0.25 : 1) * (0.035 + 0.20 * sp.crooked) * (a.units === 0 ? 0.40 : 1);
+  const centerPull = whorledConifer && a.order === 0 ? -0.10 / Math.max(0.5, size.crownRadius) : 0;
+  let fastigiateOutX = 0, fastigiateOutZ = 0;
+  if (fastigiate && a.order === 1 && trunkDist < collarClear) {
+    const base = nodes[a.base];
+    const rx = tip.x - base.x, rz = tip.z - base.z, rLen = Math.hypot(rx, rz);
+    const [ox, oz] = rLen > 0.02 ? [rx / rLen, rz / rLen] : (() => {
+      const hLen = Math.hypot(prev[0], prev[2]);
+      return hLen > 1e-6 ? [prev[0] / hLen, prev[2] / hLen] : [Math.cos(a.phase), Math.sin(a.phase)];
+    })();
+    fastigiateOutX = 0.32 * ox;
+    fastigiateOutZ = 0.32 * oz;
+  }
+  const edge = lightResponse * (stand?.lopsided ?? 0) * (1 - 0.65 * maturity) * (a.order === 0 ? 0.05 : 0.10);
+  const flat = competing ? 0 : umbrella * Math.max(0, (maturity - 0.48) / 0.52);
   // A woody lateral near the ground develops an ascending tip. Weeping
-  // twigs and low shrubs retain the freedom to trail underneath their limbs.
-  const freeCrown = sp.architecture !== "shrub" && (sp.weep ?? 0) < 0.55;
+  // twigs, whorled conifer boughs, and low shrubs keep their natural sag.
+  const freeCrown = sp.architecture !== "shrub" && !whorledConifer && (sp.weep ?? 0) < 0.55;
   const lowReach = freeCrown && a.order > 0 ? clamp(1 - tip.y / (0.20 * size.height), 0, 1) : 0;
-  const lift = lowReach * (0.30 + 0.45 * Math.max(0, -prev[1]));
+  const sweep = lowReach && !upright && a.rank <= 2 ? lowBoughSweep(tip, size, sp) : 0;
+  const lift = lowReach * (0.30 + 0.45 * Math.max(0, -prev[1])) * (1 - 0.48 * sweep);
   const r = lateral ? Math.hypot(tip.x, tip.z) : 0;
   const outward = r > 0.01 * size.crownRadius ? 0.45 * lateral / r : 0;
   const up = persistence * (targetY - prev[1]) + lift - 0.28 * terminalWeep - 0.15 * flat - 0.23 * lateral;
   const straight = a.order === 0 ? 1 - 0.37 * sp.leader : a.rank === 0 ? 0.88 : 1;
   const vacant = a.openings ? (a.units === 0 ? 0.18 : 0.48) * (pine ? 1.2 : spreading) * (1 - 0.65 * terminalWeep) / a.openings : 0;
-  return unit(straight * prev[0] + outward * tip.x + vacant * a.spaceX + skyTurn * a.towardsX + edge * (stand?.openX ?? 0) + drift * rng.gauss(),
+  return unit(straight * prev[0] + centerPull * tip.x + fastigiateOutX + outward * tip.x + vacant * a.spaceX + skyTurn * a.towardsX + edge * (stand?.openX ?? 0) + drift * rng.gauss(),
     prev[1] + up + vacant * a.spaceY * (1 - 0.75 * lateral) + 0.4 * drift * rng.gauss(),
-    straight * prev[2] + outward * tip.z + vacant * a.spaceZ + skyTurn * a.towardsZ + edge * (stand?.openZ ?? 0) + drift * rng.gauss());
+    straight * prev[2] + centerPull * tip.z + fastigiateOutZ + outward * tip.z + vacant * a.spaceZ + skyTurn * a.towardsZ + edge * (stand?.openZ ?? 0) + drift * rng.gauss());
+}
+
+// A bud on a flexible side shoot can turn within a small forward cone.
+// Compare equal-length extensions in the sky that existed before this flush.
+function brighterExtension(sky: ShootSky, origin: SeasonalNode, heading: Axis["heading"], length: number): Axis["heading"] {
+  const [x, y, z] = heading;
+  const flat = Math.hypot(x, z);
+  const sideX = flat > 1e-6 ? -z / flat : 1;
+  const sideZ = flat > 1e-6 ? x / flat : 0;
+  const upX = y * sideZ, upY = z * sideX - x * sideZ, upZ = -y * sideX;
+  const probe = { ...origin };
+  const lightAt = (d: Axis["heading"], step: number) => {
+    probe.x = origin.x + d[0] * step;
+    probe.y = origin.y + d[1] * step;
+    probe.z = origin.z + d[2] * step;
+    return sky.sample(probe).light;
+  };
+  const exposure = (d: Axis["heading"]) => 0.65 * lightAt(d, length) + 0.35 * lightAt(d, 0.6 * length);
+  let best = heading, score = exposure(heading) + 0.025;
+  for (let i = 0; i < 6; i++) {
+    const angle = i * Math.PI / 3;
+    const side = 0.45 * Math.cos(angle), pitch = 0.45 * Math.sin(angle);
+    const d = unit(x + side * sideX + pitch * upX, y + pitch * upY, z + side * sideZ + pitch * upZ);
+    if (origin.y + length * d[1] <= 0) continue;
+    const candidate = exposure(d);
+    if (candidate > score) { best = d; score = candidate; }
+  }
+  return best;
 }
 
 // Radial growth follows living foliage and retained structural wood. Young,
 // slender internodes yield under the load they now carry; old wood retains
 // the acquired posture. The next flush starts from these displaced tips.
-function settle(nodes: SeasonalNode[], rest: GrowthUnit[], axes: Axis[], sp: TreeSpecies, flush: number, pipe: number): void {
+function settle(nodes: SeasonalNode[], rest: GrowthUnit[], axes: Axis[], sp: TreeSpecies, size: TreeSize, flush: number, pipe: number, whorledConifer = false): void {
   const leaf = new Float64Array(nodes.length);
   const leverRadius = sp.architecture === "broadleaf" && sp.leafKind !== "pine" ? 0.016 + 0.014 * (1 - sp.stiffness) : 0;
   const distal = leverRadius ? new Float64Array(nodes.length) : undefined;
@@ -356,11 +466,18 @@ function settle(nodes: SeasonalNode[], rest: GrowthUnit[], axes: Axis[], sp: Tre
     const age = flush - n.born;
     const horizontal = Math.hypot(r.dx, r.dz);
     const stiffness = 1 + 0.45 * (n.radius / pipe) ** 2;
-    const bend = n.order ? (0.025 + 0.085 * (1 - sp.stiffness)) * horizontal * Math.sqrt(leaf[i]) / stiffness : 0;
+    let bend = n.order ? (0.025 + 0.085 * (1 - sp.stiffness)) * horizontal * Math.sqrt(leaf[i]) / stiffness : 0;
+    if (whorledConifer && n.order === 1 && (sp.limbCurveBack ?? 0) > 15 && age <= 3) bend *= 0.25;
     r.set = Math.min(freeCrown ? 0.29 : 0.54, r.set + bend / (1 + age * age * 0.18));
     // At ground contact the joint supports part of the load and cannot keep
     // yielding. Constrain the rotation, preserving the internode's length.
-    const floorPitch = Math.asin(clamp(-p.y * (freeCrown ? 0.42 : 0.82) / r.length, -0.997, 0));
+    let floorPitch = Math.asin(clamp(-p.y * (freeCrown && !whorledConifer ? 0.42 : 0.82) / r.length, -0.997, 0));
+    if (freeCrown && bearsLeafySpurs(sp) && n.order > 0 && axes[n.axis].rank <= 2) {
+      // Spread the change from descending to level over several internodes.
+      // A long low bough can skim the ground without an abrupt elbow at contact.
+      const clearance = Math.max(0, p.y - 0.035 * size.height);
+      floorPitch = Math.max(floorPitch, -Math.atan(clearance / (0.20 * size.height)));
+    }
     const pitch = Math.max(floorPitch, Math.atan2(r.dy, horizontal) - r.set);
     const reach = horizontal > 1e-7 ? r.length * Math.cos(pitch) / horizontal : 0;
     n.x = p.x + r.dx * reach;
@@ -371,16 +488,32 @@ function settle(nodes: SeasonalNode[], rest: GrowthUnit[], axes: Axis[], sp: Tre
 
 export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: number, options: SeasonalGrowthOptions = {}) {
   const pine = isCrownPine(row);
+  const competing = pine && options.pineBuds !== undefined;
+  const spaceBuds = pine && options.pineBuds === "competing";
   const sp = habitAt(row, size);
+  const whorledConifer = isWhorledConifer(row) && options.whorledConifers !== false;
   const rng = new Random(seed);
   const H = Math.max(0.05, size.height), R = Math.max(0.02, size.crownRadius);
   const shrub = sp.architecture === "shrub", conifer = sp.architecture === "conifer";
   const spreading = hardwoodSpread(sp);
   const maturity = clamp(H / Math.max(0.1, sp.height), 0.08, 1.7);
-  const adultFlushes = shrub ? 15 : conifer ? 20 : pine ? 24 : 19 + 2 * spreading;
+  const adultFlushes = shrub
+    ? 15
+    : whorledConifer
+      ? clamp(Math.round(19 + 6 * clamp((sp.whorlsPerMetre - 1) / 2, 0, 1)), 20, 26)
+      : conifer
+        ? 20
+        : pine
+          ? 24
+          : 19 + 2 * spreading;
   // Young hardwoods keep a leader and have had fewer flushes in which to build branch orders.
+  // Young conifers and pines also scale down flushes and shoot budget smoothly below adult height.
   const youngHardwood = sp.architecture === "broadleaf" && !pine;
-  const stage = youngHardwood ? 0.23 + 0.77 * Math.sqrt(maturity) : 0.65 + 0.35 * Math.sqrt(maturity);
+  const stage = youngHardwood
+    ? 0.23 + 0.77 * Math.sqrt(maturity)
+    : maturity < 1
+      ? 0.30 + 0.70 * Math.sqrt(maturity)
+      : 0.65 + 0.35 * Math.sqrt(maturity);
   const typical = Math.round(adultFlushes * stage);
   const requested = options.flushes ?? typical;
   const flushes = clamp(Number.isFinite(requested) ? Math.round(requested) : typical, 1, MAX_FLUSHES);
@@ -406,14 +539,52 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
   // Resting buds compete for a bounded number of elongating shoots each
   // season. Preference is local to a bud's light, vigour and architectural
   // role, independently of when its parent's branch entered the graph.
-  const carryingCapacity = Math.round((conifer ? 190 : shrub ? 170 : 220) * (0.76 + 0.24 * sp.branchiness));
+  const fastigiate = youngHardwood && sp.branchAngle < 25;
+  const annualTips = competing ? 135 : (whorledConifer ? 260 : conifer ? 190 : shrub ? 170 : fastigiate ? 185 : 220);
+  const saplingScale = !shrub && maturity < 0.9 ? clamp(0.32 + 0.68 * Math.sqrt(maturity), 0.32, 1) : 1;
+  const carryingCapacity = Math.round(annualTips * saplingScale * (0.76 + 0.24 * sp.branchiness));
   // An implicit fork matures with the crown just like an explicit forkShare in habitAt.
   const matureShare = sp.architecture === "broadleaf" ? 1 - youthOf(row, size) : 1;
   const forkChance = sp.forkShare ?? (sp.forkSplits !== undefined ? 1 : 0.65 * (1 - sp.leader) * matureShare);
-  const fork = !conifer && !shrub && rng.chance(forkChance);
+  const fork = !conifer && !shrub && !fastigiate && rng.chance(forkChance);
   const umbrella = (sp.forkSplits ?? 0) > 0;
-  const samples = spreading > 0.45 || pine ? crownSamples(sp, axes[0].phase) : undefined;
+  // Competing pines share an envelope profile. Each retains its surveyed proportions.
+  const envelope = competing ? { ...sp, crownPeak: 0.36, crownRound: 2 } : sp;
+  const samples = spreading > 0.45 || pine ? crownSamples(envelope, axes[0].phase) : undefined;
   const forkHeight = Math.max(H * 0.16, size.crownBase * (sp.fork ?? 0.8)) * rng.range(0.80, 1.20);
+  // Each candidate sees only existing tips from the start of the season.
+  // Siblings then compete for the same openings before any are released.
+  function offerPineBuds(a: Axis, index: number, origin: number, sky: ShootSky, site: Stand | undefined,
+    tips: SeasonalNode[], offers: AxillaryBud[], year: number) {
+    const at = nodes[origin];
+    if (a.rank >= 4 || at.y < H * 0.12 || (a.order === 0 && a.units < 3)) return;
+    const primary = a.order === 0;
+    const structure = primary || (a.rank === 1 && a.units >= 3);
+    const count = primary ? 3 : 2;
+    for (let slot = 0; slot < count; slot++) {
+      const direction = sideHeading(a, sp, at, size, slot, count, rng, false);
+      const lookAhead = structure ? Math.max(step, 0.21 * R) : 0.10 * R;
+      const probe = { ...at, x: at.x + lookAhead * direction[0],
+        y: at.y + lookAhead * direction[1], z: at.z + lookAhead * direction[2] };
+      let gap = lookAhead * 1.65;
+      for (const other of tips) {
+        if (other.axis === index) continue;
+        gap = Math.min(gap, Math.hypot(probe.x - other.x, probe.y - other.y, probe.z - other.z));
+      }
+      const light = sky.sample(probe).light;
+      const shelter = site ? closedness(site, direction[0], direction[2]) * clamp(1 - at.y / H, 0, 1) : 0;
+      const room = Math.min(1, gap / lookAhead);
+      const merit = light * (0.30 + 0.70 * room) * (1 - 0.78 * shelter);
+      if (merit < 0.20 || rng.next() > (0.24 + 0.64 * sp.branchiness) * merit) continue;
+      // A vigorous lateral can build another crown beside the terminal leader.
+      // It starts by travelling out along its bearing before it turns upward.
+      const promoted = structure && year >= 5 && a.order < 3 && merit > 0.45 &&
+        rng.next() < (1 - sp.leader) * (primary ? 0.76 : 0.42);
+      const strength = (0.49 + merit * 0.65) * (promoted ? 1.18 : 0.89);
+      const shoot = newAxis(index, origin, a.order + 1, direction, strength, promoted, rng, promoted ? 1 : a.rank + 1);
+      offers.push({ shoot, priority: merit + 0.22 * Number(promoted) + 0.16 * rng.next() });
+    }
+  }
   // Upper-side buds retained on spreading scaffold wood can start a new
   // upright branch over an old limb. The gap must stay lit and clear for
   // successive flushes; another branch can occupy it before the bud opens.
@@ -450,7 +621,7 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
   // the bough each year and competes for light without claiming further growing space.
   const spurRng = new Random(seed ^ 0x41e58b);
   const leafySpurs = bearsLeafySpurs(sp);
-  function breakShortShoots(flush: number, sky: ShootSky): void {
+  function breakShortShoots(flush: number, sky: ShootSky, probeLight: boolean): void {
     const candidates: { parent: number; light: number; priority: number }[] = [];
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i];
@@ -468,8 +639,9 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       const n = nodes[parent], p = nodes[n.parent];
       const az = Math.atan2(n.z - p.z, n.x - p.x) + (spurRng.chance(0.5) ? 1 : -1) * spurRng.range(0.58, 1.38);
       const pitch = spurRng.range(-0.28, 0.46) - (sp.weep ?? 0) * 0.65;
-      const direction: Axis["heading"] = [Math.cos(az) * Math.cos(pitch), Math.sin(pitch), Math.sin(az) * Math.cos(pitch)];
+      const initial: Axis["heading"] = [Math.cos(az) * Math.cos(pitch), Math.sin(pitch), Math.sin(az) * Math.cos(pitch)];
       const length = step * (0.32 + 0.44 * light) * spurRng.range(0.7, 1.25);
+      const direction = probeLight ? brighterExtension(sky, n, initial, length) : initial;
       const shoot = newAxis(n.axis, nodes.length, n.order + 1, direction, 0.7, false, spurRng);
       shoot.shortShoot = true;
       shoot.units = 1;
@@ -482,9 +654,14 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
   }
 
   function advance(flush: number, sky: ShootSky, site?: Stand): void {
+    const edgeMode = options.birchEdgeBuds === undefined ? "probe-light" : options.birchEdgeBuds;
+    const birchEdge = edgeMode && isPendulousLeaderBroadleaf(sp) ? clamp((site?.lopsided ?? 0) / 0.64, 0, 1) : 0;
+    const probeLight = birchEdge > 0 && edgeMode === "probe-light";
     distribute(axes, nodes, sky, sp.leader);
     if (samples && flush > 4 && nodes.length < MAX_NODES) shareCrownSpace(axes, nodes, size, samples, flush, typical, site);
     const previous = axes.length;
+    const priorTips = spaceBuds ? axes.filter(a => a.active).map(a => nodes[a.tip]) : [];
+    const lateralAdvantage = competing ? (1 - sp.leader) * clamp((flush - 5) / 12, 0, 1) : 0;
     releaseScaffoldBuds(flush, sky);
     let active = axes.reduce((n, a) => n + Number(a.active && !a.shortShoot), 0);
     const candidates: AxillaryBud[] = [];
@@ -506,6 +683,7 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
         bud.light = 0.68 * bud.light + 0.32 * now.light;
       }
     }
+    const crownTopY = Math.max(H * clamp(flush / Math.max(1, typical), 0.25, 1), nodes[axes[0].tip].y);
     for (let i = 0; i < previous; i++) {
       const a = axes[i];
       if (!a.active) continue;
@@ -529,9 +707,19 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       }
       if (nodes.length >= MAX_NODES || (a.hungry && a.order > 0)) continue;
       const lateral = lateralScaffold(a, nodes, sp, size);
-      const direction = extendHeading(a, nodes, sp, size, lateral, site, !!options.singleStem, rng);
-      const freeCrown = !shrub && (sp.weep ?? 0) < 0.55;
+      // The terminal is new each year. The age of the supporting axis determines
+      // how strongly successive flushes can turn a long-lived bough toward a gap.
+      const axisAge = flush - nodes[a.base].born;
+      const scaffold = a.upright || a.rank <= 1;
+      const lightResponse = 1 - (scaffold ? 0.94 : 0.38) * birchEdge * clamp(axisAge / 4, 0, 1);
+      let direction = extendHeading(a, nodes, sp, size, lateral, site, !!options.singleStem, rng, competing, lightResponse, whorledConifer, crownTopY);
+      const freeCrown = !shrub && !whorledConifer && (sp.weep ?? 0) < 0.55;
       if (freeCrown && a.order > 0 && origin.y < 0.07 * H && direction[1] < -0.18 && active > 1) {
+        a.active = false;
+        active--;
+        continue;
+      }
+      if (whorledConifer && a.order > 0 && origin.y < 0.02 * H && direction[1] < -0.25 && active > 1) {
         a.active = false;
         active--;
         continue;
@@ -539,7 +727,7 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       // The terminal leader has a juvenile extension phase. Mature, high-order
       // shoots become shorter. Their direction still follows the light where
       // they are, so a vigorous low branch can grow far into a clearing.
-      const youth = 1 / (1 + 0.045 * Math.max(0, flush - 3));
+      const youth = 1 / (1 + (whorledConifer && a.order === 0 ? 0.040 : 0.045) * Math.max(0, flush - 3));
       const orderLength = a.rank === 0 ? 1 : Math.pow(conifer ? 0.70 : pine ? 0.90 : 0.80, Math.min(a.rank, 5));
       const lateralReach = 0.62 + 0.85 * R / H;
       const horizontalTrait = a.order === 0 ? 1 : clamp(lateralReach, 0.55, 1.55);
@@ -548,16 +736,36 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       // bole. Its upper laterals can form adjoining crowns beside the leader.
       const decurrent = a.order === 0 ? 1 / (1 + (pine ? 0.1 : spreading) * 0.19 * Math.max(0, a.units - 4)) : 1;
       // Older boughs still flush at their tips, with shorter annual extension.
-      const bough = conifer && a.order === 1 ? 1 / (1 + 0.13 * Math.max(0, a.units - 4)) : 1;
+      const bough = conifer && a.order === 1 ? 1 / (1 + (whorledConifer ? 0.14 : 0.13) * Math.max(0, a.units - 4)) : 1;
       const lateralPath = Math.hypot(origin.x, origin.z) / R;
       const upperPath = Math.max(0, (origin.y - size.crownBase) / (H - size.crownBase));
-      const pathCost = pine
+      let pathCost = pine
         ? 3 * lateralPath ** 4 + 3.6 * upperPath ** 4
         : spreading * (1.6 * lateralPath ** 4 + 1.4 * upperPath ** 4);
+      let coneFill = 1;
+      if (whorledConifer && a.order > 0) {
+        const baseEst = size.crownBase * (crownTopY / H);
+        const heightShare = clamp((origin.y - baseEst) / Math.max(0.2, crownTopY - baseEst), 0, 1);
+        const reachCap = heightShare < 0.18
+          ? 0.78 + (0.22 / 0.18) * heightShare
+          : Math.max(0.08, 1.0 - ((heightShare - 0.18) / 0.82) ** 1.35);
+        const RActual = R * (crownTopY / H);
+        const targetR = Math.max(0.10 * RActual, RActual * reachCap);
+        const coniferLateral = Math.hypot(origin.x, origin.z) / targetR;
+        pathCost = 2.2 * coniferLateral ** 4;
+        if (a.order === 1 && heightShare > 0.25 && heightShare < 0.88 && coniferLateral < 0.92) {
+          coneFill = 1.24 + 0.16 * (1 - coniferLateral);
+        }
+      }
       const hydraulic = 1 / (1 + pathCost);
       const space = spreading > 0.45 && a.rank > 0 && flush > 4 ? (a.openings ? 1.24 : 0.86) : 1;
       const scaffoldReach = 1 + 0.56 * lateral;
-      const len = step * scaffoldReach * youth * orderLength * horizontalTrait * energy * decurrent * bough * hydraulic * space * rng.range(0.83, 1.14);
+      const rivalGrowth = a.order === 0 ? 1 - 0.56 * lateralAdvantage : a.rank === 1 ? 1 + 0.46 * lateralAdvantage : 1;
+      const shadeExtension = 1 - birchEdge * (1 - a.light) * (scaffold ? 0.16 : 0.55);
+      const len = coneFill * shadeExtension * rivalGrowth * step * scaffoldReach * youth * orderLength * horizontalTrait * energy * decurrent * bough * hydraulic * space * rng.range(0.83, 1.14);
+      if (probeLight && !scaffold) {
+        direction = brighterExtension(sky, origin, direction, len);
+      }
       a.heading = direction;
       a.tip = nodes.length;
       a.units++;
@@ -565,6 +773,27 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
         order: a.order, axis: i, born: flush, alive: true, radius: pipe * 0.08, foliage: 1 });
       rest.push({ dx: direction[0], dy: direction[1], dz: direction[2], length: len, set: 0, died: 0 });
       if (nodes.length === MAX_NODES) continue;
+      if (competing) {
+        const clearBole = options.singleStem && nodes[a.tip].y < Math.max(1.3716, size.crownBase);
+        if (clearBole) continue;
+        offerPineBuds(a, i, a.tip, sky, site, priorTips, candidates, flush);
+        // A second flush elongates this same axis, leaving first-flush buds
+        // attached behind it. Both growth units retain their year of origin.
+        if (sp.shootFlushes === "multiple" && a.order > 0 && a.light > 0.42 &&
+            rng.next() < 0.62 * a.light * clamp(a.budget, 0.35, 1) && nodes.length < MAX_NODES) {
+          const first = nodes[a.tip];
+          const heading = unit(direction[0] + 0.10 * a.towardsX, direction[1] + 0.13, direction[2] + 0.10 * a.towardsZ);
+          const length = len * rng.range(0.25, 0.57);
+          const [dx, dy, dz] = heading;
+          nodes.push({ ...first, parent: a.tip, x: first.x + length * dx, y: first.y + length * dy, z: first.z + length * dz });
+          rest.push({ dx, dy, dz, length, set: 0, died: 0 });
+          a.tip = nodes.length - 1;
+          a.heading = heading;
+          a.units++;
+          offerPineBuds(a, i, a.tip, sky, site, priorTips, candidates, flush);
+        }
+        continue;
+      }
       const at = nodes[a.tip];
       if (spreading > 0.55 && a.order > 0 && a.rank <= 1 && a.units >= 2 && a.units % 2 === 0 &&
           at.y > size.crownBase && at.y < 0.68 * H && Math.hypot(at.x, at.z) < 0.74 * R && scaffoldBuds.length < 48) {
@@ -572,8 +801,14 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       }
       let heightGate = options.singleStem ? Math.max(1.3716, size.crownBase) : 0;
       if (shrub) heightGate = 0;
-      if (at.y < heightGate || a.rank >= 4 || at.y < 0.03 * H) continue;
-      const firstLateral = fork && umbrella ? forkHeight : Math.max(step * (conifer ? 1.45 : 0.74), size.crownBase * 0.53);
+      if (at.y < heightGate || a.rank >= (whorledConifer || fastigiate ? 3 : 4) || at.y < 0.03 * H) continue;
+      if (fastigiate && a.order === 1 && a.units < 2) continue;
+      const coniferLowLift = whorledConifer ? Math.max(0, -sp.bend) * Math.min(1.4, 0.32 * R) : 0;
+      const firstLateral = fork && umbrella
+        ? forkHeight
+        : whorledConifer
+          ? Math.max(step * 1.1, size.crownBase + coniferLowLift)
+          : Math.max(step * (conifer ? 1.45 : 0.74), size.crownBase * 0.53);
       const inYouth = at.y < firstLateral;
       if (a.order === 0 && inYouth && !shrub) continue;
       const mainFork = a.parent < 0 && at.y >= forkHeight && a.units >= 3;
@@ -586,10 +821,10 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       // Coarse annual units resolve an occasional vigorous terminal cluster
       // on the leader, and paired side buds on the boughs that it produced.
       const pineCluster = pine && !takeover && a.rank < 3 && (a.units % (a.rank === 0 ? 3 : 2) === 0);
-      const paired = !conifer && sp.phyllotaxis === "opposite";
+      const paired = (!conifer && sp.phyllotaxis === "opposite") || (whorledConifer && a.order === 1 && a.units % 2 === 1);
       let chance = 0.26 + 0.54 * sp.branchiness;
       if (a.order === 0) chance = 0.60 + 0.35 * sp.branchiness;
-      chance *= clamp(0.32 + 0.83 * a.light - 0.47 * woodyShade, 0.1, 1);
+      chance *= clamp(0.32 + 0.83 * a.light - 0.47 * woodyShade * (1 - birchEdge), 0.1, 1);
       // Distal growth in pines leaves bare ascending arms under the umbrella.
       // Vigorous replacement leaders reiterate before their fine shoots fill in.
       if (umbrella && a.upright && a.order > 0 && !takeover && a.units < 3) continue;
@@ -603,21 +838,28 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
       const extraLeaders = (sp.forkStemsMost ?? leaders) - leaders;
       const extra = mainFork && takeover && extraLeaders > 0 ? rng.int(1 + extraLeaders) : 0;
       const count = renew ? 1 : takeover ? (mainFork ? clamp(leaders + extra, 2, 4) : 2)
-        : whorl ? clamp(Math.round(sp.whorl), 2, 10) : pineCluster ? (a.rank === 0 ? 3 : 2) : paired ? 2 : 1;
+        : whorl ? clamp(Math.round(sp.whorl), 2, 10) : pineCluster ? (a.rank === 0 ? 3 : 2) : (paired || (fastigiate && a.order === 0 && a.units % 3 === 0)) ? 2 : 1;
       for (let b = 0; b < count; b++) {
-        const dir = sideHeading(a, sp, at, size, b, count, rng, takeover);
+        const dir = sideHeading(a, sp, at, size, b, count, rng, takeover, birchEdge > 0, whorledConifer);
         const shade = site ? closedness(site, dir[0], dir[2]) * low : 0;
-        if (!takeover && rng.chance(0.05 + 0.72 * shade + 0.15 * (1 - a.light))) continue;
+        // Keep some shaded insertions on the scaffold. Their shorter extensions
+        // compete with gap-facing buds for the same annual shoot budget.
+        const shadeLoss = 0.72 * (1 - birchEdge * (scaffold ? 0.83 : 0.32));
+        if (!takeover && rng.chance(0.05 + shadeLoss * shade + 0.15 * (1 - a.light))) continue;
         const strength = takeover ? rng.range(1.0, 1.30) : rng.range(0.80, 1.20) * (1 - 0.12 * sp.leader);
         let rank = a.rank + 1;
         if (takeover && spreading > 0.45) rank = renew ? 2 : 0;
         if (takeover && pine) rank = mainFork ? 0 : 1;
+        // After an early birch fork both replacement stems can carry a full
+        // generation of boughs. Genealogical order still records the fork.
+        if (birchEdge && mainFork && takeover) rank = 0;
         const shoot = newAxis(i, a.tip, a.order + 1, dir, strength, takeover, rng, rank);
         if (takeover || whorl || a.order === 0) {
           axes.push(shoot);
           active++;
         } else {
-          const priority = 0.52 * a.light + 0.38 * rng.next() + 0.18 / a.order + 0.12 / (1 + a.units * 0.18) + Math.min(0.32, 0.10 * a.openings);
+          const skyward = dir[0] * a.towardsX + dir[2] * a.towardsZ;
+          const priority = birchEdge * 0.35 * skyward + 0.52 * a.light + 0.38 * rng.next() + 0.18 / a.order + 0.12 / (1 + a.units * 0.18) + Math.min(0.32, 0.10 * a.openings);
           candidates.push({ shoot, priority });
         }
       }
@@ -628,9 +870,25 @@ export function startSeasonalShoots(row: TreeSpecies, size: TreeSize, seed: numb
     }
     candidates.sort((b, c) => c.priority - b.priority);
     const available = Math.max(0, Math.min(carryingCapacity - active, MAX_NODES - nodes.length));
-    for (let j = 0; j < Math.min(available, candidates.length); j++) axes.push(candidates[j].shoot);
-    if (leafySpurs && flush >= 6 && nodes.length < MAX_NODES) breakShortShoots(flush, sky);
-    settle(nodes, rest, axes, sp, flush, pipe);
+    if (spaceBuds) {
+      const accepted: Axis[] = [];
+      for (const { shoot } of candidates) {
+        if (accepted.length >= available) break;
+        const base = nodes[shoot.base];
+        const taken = accepted.some(other => {
+          const n = nodes[other.base];
+          if (Math.hypot(base.x - n.x, base.y - n.y, base.z - n.z) > 0.65 * step) return false;
+          const [dx, dy, dz] = shoot.heading;
+          return dx * other.heading[0] + dy * other.heading[1] + dz * other.heading[2] > 0.63;
+        });
+        if (!taken) accepted.push(shoot);
+      }
+      axes.push(...accepted);
+    } else {
+      for (let j = 0; j < Math.min(available, candidates.length); j++) axes.push(candidates[j].shoot);
+    }
+    if (leafySpurs && flush >= 6 && nodes.length < MAX_NODES) breakShortShoots(flush, sky, probeLight);
+    settle(nodes, rest, axes, sp, size, flush, pipe, whorledConifer);
   }
   return { nodes, flushes, advance };
 }

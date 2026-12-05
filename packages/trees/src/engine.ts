@@ -19,7 +19,16 @@
 // frame to the next.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, acos, asin, atan, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, workgroupId, Discard } from "three/tsl";
+import {
+  type BakedPineShootsOptions,
+  type BakedPineShootsStats,
+  type BakedPineShootsSystem,
+  DEFAULT_BAKED_BLEND_START,
+  DEFAULT_BAKED_BLEND_WIDTH,
+  createBakedPineShoots,
+  isBakedPineSpecies,
+} from "./bakedPineShoots.ts";
 import { makeDabAtlas } from "./dabs.ts";
 
 /** The painted look's brush marks' texels (dabs.ts makes them as a texture). */
@@ -36,14 +45,14 @@ import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTE
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
-import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, sheetPieces, woodPieces } from "./geometry.ts";
+import { BOUGH_HANDOFF, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, cardPieces, dabPieces, sheetPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed, growTree } from "./grow.ts";
 import { growSeasonalTree } from "./seasonal.ts";
-import { type TreeGrowthModel } from "./seasonal/types.ts";
+import { type SeasonalGrowthOptions, type TreeGrowthModel } from "./seasonal/types.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, PALM_PICTURES, drawnPalmAtlas, emptyPalmAtlas, layPicture, layStarburst } from "./palmAtlas.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
@@ -108,7 +117,7 @@ const STAND_SKY = 0.22;
 /** Rows (vec4) a tree has in the shaders' list of trees. */
 const TREE_ROWS = 6;
 /** Rows (vec4) a species has in the shaders' list of species. */
-const SPECIES_ROWS = 10;
+const SPECIES_ROWS = 12;
 /** A near tree's big cards: how far they turn to the eye at least (as `faceEye`), and from how many of their half widths off they start to give way to the small sprays over them, gone by the second. */
 const BIG_CARD_FACE_EYE = 0.45;
 const BIG_CARD_FULL = 8;
@@ -331,6 +340,8 @@ export interface TreesOptions {
   grow?: (species: TreeSpecies, size: TreeSize, seed: number, stand?: Stand) => GrownTree;
   /** Built-in grower for shared variants. Defaults to classic. An explicit grow callback takes precedence. */
   growthModel?: TreeGrowthModel;
+  /** Optional parameters forwarded to `growSeasonalTree` when `growthModel === "seasonal"`. */
+  seasonal?: SeasonalGrowthOptions;
   /** The look (`stylized` unless given). `style` starts as the look's (`LOOK_STYLES`). */
   look?: TreeLook;
   /**
@@ -342,7 +353,13 @@ export interface TreesOptions {
    * species, else 256). `false`: none, the drawn bark and sprays. The painterly look's painted marks
    * (paintedMarks.ts) come the same way, from the same place, and `false` leaves its drawn marks.
    */
-  scans?: false | { base?: string; looks?: Readonly<Record<string, Partial<ScanLook>>>; barkSize?: number; leafCell?: number };
+  scans?: false | {
+    base?: string; looks?: Readonly<Record<string, Partial<ScanLook>>>; barkSize?: number; leafCell?: number;
+    /** Build foliage on shoots with local three-dimensional detail, including for custom grow callbacks. Defaults on for the built-in Seasonal grower. */
+    shootFoliage?: boolean;
+    /** Replace pine foliage cards within ~`blendStart` m·tan(fov/2) with baked 3D pine needle shoots and filtered mips (desktop opt-in for all 7 pine species). */
+    bakedPineShoots?: boolean | BakedPineShootsOptions;
+  };
   /** Optional per-tree world-space lean `[leanX, leanZ]` (`2 * N` floats) in `sin(angle)`. */
   leans?: Float32Array;
   /** Optional per-tree linear leaf tint multiplier `[r, g, b]` (`3 * N` floats). */
@@ -427,6 +444,8 @@ export interface Trees {
   setForces(forces: readonly WindForce[]): void;
   /** Current accumulated world gust-advection phase (radians). */
   readonly windPhase: number;
+  /** Current frame statistics for opt-in `bakedPineShoots` (`null` when disabled). */
+  bakedPineStats(): BakedPineShootsStats | null;
   dispose(): void;
 }
 
@@ -609,25 +628,29 @@ export function createTrees(options: TreesOptions): Trees {
   );
   // (A palm kept otherwise than its species is grown as its species with that word.)
   const growVariant = options.growthModel === "seasonal" ? growSeasonalTree : growTree;
-  const grown = plan.variants.map((v) =>
-    options.grow
-      ? options.grow(
-          v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
-          v.size,
-          v.seed,
-          v.standing === "open" ? undefined : v.stand,
-        )
-      : growVariant(
-          v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
-          v.size,
-          v.seed,
-          v.standing === "open" ? undefined : v.stand,
-          {
-            ...(v.singleStem ? { singleStem: true } : {}),
-            ...(v.stemCount !== undefined && !v.singleStem ? { footStems: v.stemCount } : {}),
-          },
-        ),
-  );
+  const grown = plan.variants.map((v) => {
+    const spSpec = v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species];
+    if (options.grow) {
+      return options.grow(spSpec, v.size, v.seed, v.standing === "open" ? undefined : v.stand);
+    }
+    const baseOpts: SeasonalGrowthOptions = {
+      ...(v.singleStem ? { singleStem: true } : {}),
+      ...(v.stemCount !== undefined && !v.singleStem ? { footStems: v.stemCount } : {}),
+    };
+    const isSeasonalCrownPine = growVariant === growSeasonalTree && spSpec.architecture === "broadleaf" && spSpec.leafKind === "pine";
+    const seasonalOpts: SeasonalGrowthOptions = options.seasonal
+      ? { ...baseOpts, ...(isSeasonalCrownPine ? { pineBuds: "competing", pineFoliage: "boughs" } : {}), ...options.seasonal }
+      : isSeasonalCrownPine
+        ? { ...baseOpts, pineBuds: "competing", pineFoliage: "boughs" }
+        : baseOpts;
+    return growVariant(
+      spSpec,
+      v.size,
+      v.seed,
+      v.standing === "open" ? undefined : v.stand,
+      seasonalOpts,
+    );
+  });
   const V = plan.variants.length;
   const world = options.world ?? {};
 
@@ -642,9 +665,12 @@ export function createTrees(options: TreesOptions): Trees {
   // (Where this set of trees fetches its pictures from, its own: another set's `base` leaves it be.)
   const source = scanSource(scanOpts?.base);
   const seasonal = growVariant === growSeasonalTree && !options.grow;
+  const shootFoliage = scanOpts?.shootFoliage ?? seasonal;
+  const bakedPineConfig = scanOpts && scanOpts.bakedPineShoots ? (scanOpts.bakedPineShoots === true ? {} : scanOpts.bakedPineShoots) : null;
+  const bakedPineEnabled = scanned && bakedPineConfig !== null;
   const useShootPads = (sp: TreeSpecies, sl: ScanLook) => {
     const own = scanOpts?.looks?.[sp.name];
-    return seasonal && sl.spray === "tufts" && !!sl.cushion && !own?.cushion && !own?.cushionFar;
+    return shootFoliage && sl.spray === "tufts" && !!sl.cushion && !own?.cushion && !own?.cushionFar;
   };
   const foliageLook = (sp: TreeSpecies): ScanLook => {
     let sl = scanLookOf(sp, scanOpts?.looks);
@@ -653,17 +679,23 @@ export function createTrees(options: TreesOptions): Trees {
     if (seasonal && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
       sl = { ...sl, upper: { ...sl.upper, from: 0.27, to: 0.74, color: "#b48265" } };
     }
+    if (sl.branchSpray) return { ...sl, cushion: undefined, cushionFar: undefined };
     // Make each pad out of needle tufts. A whole canopy photograph at every shoot obscures the forks.
     return useShootPads(sp, sl) ? { ...sl, cushion: "drawn", cushionFar: undefined, cushionSize: scanOpts?.looks?.[sp.name]?.cushionSize ?? 1.5 } : sl;
   };
   let looks = species.map(foliageLook);
+  const bakedPineMask = species.map((sp, i) => bakedPineEnabled && isBakedPineSpecies(sp, looks[i]));
+  const hasBakedPines = bakedPineMask.some(Boolean) && N > 0 && V > 0;
+  const bakedBlendStart = bakedPineConfig?.blendStart ?? DEFAULT_BAKED_BLEND_START;
+  const bakedBlendWidth = bakedPineConfig?.blendWidth ?? DEFAULT_BAKED_BLEND_WIDTH;
   const detailFor = (sp: TreeSpecies, l: ScanLook): FixedCards["close"] => {
-    if (!scanned || !seasonal || l.flowers) return;
+    if (!scanned || !shootFoliage || l.flowers) return;
+    if (bakedPineEnabled && isBakedPineSpecies(sp, l)) return;
     const needles = l.spray === "tufts";
     if (!needles && !(sp.architecture === "broadleaf" && ["alternate", "opposite", "hanging", "weeping"].includes(l.spray))) return;
     const branched = l.spray === "alternate" || l.spray === "opposite"
       ? { reach: 1.44 * nearCardHalf(l), perSpray: l.perSpray } : undefined;
-    return { needles, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite",
+    return { needles, replaceBough: needles && !!l.branchSpray, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite",
       length: needles ? needleOf(l) : l.leafCm / 100, hang: l.hang ?? 0, branched };
   };
   const closeByVariant = plan.variants.map(v => detailFor(species[v.species], looks[v.species]));
@@ -819,6 +851,8 @@ export function createTrees(options: TreesOptions): Trees {
       speciesData.set([Math.max(0, lower), upper >= 0 ? upper : Math.max(0, lower), up && upper >= 0 ? up.from : 9, up && upper >= 0 ? up.to : 10, leafRowOf.get(i) ?? 0, sl.barkScale ?? 1, up?.scale ?? 1, upperColorCode(sl), foot?.r ?? 0, foot?.g ?? 0, foot?.b ?? 0, foot ? 1 : 0], (i * SPECIES_ROWS + 4) * 4);
       const ph = evalTreeSpeciesPhenology(s, bloomAt.leafDay);
       const bark = linear(s.barkColor);
+      const twig = scanned && sl.twigColor ? linear(sl.twigColor) : null;
+      speciesData.set(twig ? [twig.r, twig.g, twig.b, 1] : [0, 0, 0, 0], (i * SPECIES_ROWS + 10) * 4);
       // (Leaf area per cubic metre of crown, about 0.3 in an open crown to 1.4 in a dense one, half of it
       // facing any one way: Monsi and Saeki's extinction through a crown, with G = 0.5.)
       const k = 0.5 * (0.3 + (1 - s.openness) * 1.1);
@@ -829,13 +863,14 @@ export function createTrees(options: TreesOptions): Trees {
       // (Whether its big cards are pictures of its cushions (`ScanLook.cushion`), stood upright and turned to the eye.)
       // (And whether they are photographs, whose warmth the cards keep: sprays.ts `Layer.warm`.)
       // (And whether its cards keep its flowers (`ScanLook.flowers`), and their colour, packed as an upper bark's.)
-      speciesData.set([scanned && sl.cushion ? 1 : 0, scanned && sl.cushion && sl.cushion !== "drawn" ? 1 : 0, scanned && sl.flowers ? 1 : 0, flowerColorCode(sl)], (i * SPECIES_ROWS + 8) * 4);
+      speciesData.set([scanned && sl.cushion ? 1 : 0, scanned && (sl.branchSpray || (sl.cushion && sl.cushion !== "drawn")) ? 1 : 0, scanned && sl.flowers ? 1 : 0, flowerColorCode(sl)], (i * SPECIES_ROWS + 8) * 4);
       // (How far in flower it is, pad thickness, winter leaf retention (`0..1`), and autumn senescence (`0..1`).)
       speciesData[(i * SPECIES_ROWS + 9) * 4] = bloomShare(sl, bloomAt.day, bloomAt.bloom);
       speciesData[(i * SPECIES_ROWS + 9) * 4 + 1] = scanned && sl.cushion && sl.padThick ? 1 : 0;
       speciesData[(i * SPECIES_ROWS + 9) * 4 + 2] = ph.retention;
       speciesData[(i * SPECIES_ROWS + 9) * 4 + 3] = ph.autumn;
       speciesData.set([ph.color[0], ph.color[1], ph.color[2], s.leafVariation, bark.r, bark.g, bark.b, s.barkPale, s.throughTint[0], s.throughTint[1], s.throughTint[2], s.stiffness, k, s.foliageDepth, Math.max(0, LEAF_KIND_ROWS.indexOf(s.leafKind)), s.architecture === "palm" ? 0 : 1 - 0.6 * s.barkPale], i * SPECIES_ROWS * 4);
+      speciesData.set([bakedPineMask[i] ? 1 : 0, 0, 0, 0], (i * SPECIES_ROWS + 11) * 4);
     });
   };
   packSpecies();
@@ -865,8 +900,7 @@ export function createTrees(options: TreesOptions): Trees {
   const lightBoxAttr = new THREE.StorageBufferAttribute(lightBoxData, 4);
   const lightBoxR = storage(lightBoxAttr, "vec4", lightBoxData.length / 4).toReadOnly();
   const lightPack = packLightAtlas(volumes);
-  // (The sky is in the texture now; the ground's shade marches only the leaves.)
-  for (const vol of volumes) vol.sky = new Float32Array(0);
+  // Keep `vol.sky` alive until `createBakedPineShoots` samples it below.
   const lightTex = new THREE.Data3DTexture(lightPack.data, lightPack.width, lightPack.height, lightPack.depth);
   lightTex.format = THREE.RGFormat;
   lightTex.type = THREE.UnsignedByteType;
@@ -940,7 +974,7 @@ export function createTrees(options: TreesOptions): Trees {
           // at its rim and close to.)
           l.cushion
           ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
-          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness), most: 42, big: species[v.species].openness >= 0.45 ? 1 : 2, bigSize: 0.78, hang: 0, rise: 0.82, clothe: 5 }
+          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness), most: l.branchSpray ? 25 : 42, big: l.branchSpray ? (l.cushionCards ?? 3) : species[v.species].openness >= 0.45 ? 1 : 2, bigSize: l.branchSpray ? (l.cushionSize ?? 1) : 0.78, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: 5 }
         : l.spray === "sprays"
         ? // (Needles and scales in whole sprays leave more air between them: three big cards under them.)
           // (One with pictures of its pads (a Monterey cypress's shelves): those on its big cards, as a pine's
@@ -961,12 +995,20 @@ export function createTrees(options: TreesOptions): Trees {
   // (A palm's leaves are its fronds, drawn as they are: `frondSets`. Its clumps are only for its light.)
   const noDabs = sheeted.map((k, v) => k || isPalm[v]);
   // (A pine's mid cards stand up, its big card's cushion of tufts flat beneath and domed above.)
-  const midRises = plan.variants.map((v) => (looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
+  const midRises = plan.variants.map((v) => (looks[v.species].branchSpray ? 0.48 : looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
   // (A pine with pictures of its cushions stands its big cards upright, its mid tree's too: the shader turns them to the eye.)
   const cushioned = plan.variants.map((v) => scanned && !!looks[v.species].cushion);
   // (One with pictures of its canopy has bigger mid cards, each a strip of several cushions as wide as they are.)
   // (An open pine's mid cards smaller, as its near ones are: its clumps with air between.)
-  const midSizes = plan.variants.map((v) => (scanned && looks[v.species].cushionFar ? CANOPY_SIZE : scanned && looks[v.species].cushion ? Math.max((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * (cushionSizeOf(v.species) / cushionSizeByClosed(v.species)), looks[v.species].padThick ? cushionSizeOf(v.species) * PAD_MID : 0) : 1.06));
+  const midSizes = plan.variants.map(v => {
+    const l = looks[v.species];
+    if (!scanned) return 1.06;
+    if (l.branchSpray) return (l.cushionSize ?? 1) * 1.10;
+    if (l.cushionFar) return CANOPY_SIZE;
+    if (!l.cushion) return 1.06;
+    return Math.max((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * cushionSizeOf(v.species) / cushionSizeByClosed(v.species),
+      l.padThick ? cushionSizeOf(v.species) * PAD_MID : 0);
+  });
   const dabSets: Pieces[] = TIER_SHAPES.map((s, t) => (real && t === 0 ? cardPieces(grown, 12, 0.8, noDabs, fixedCards, undefined, cushioned, undefined, true) : real && t === 1 ? cardPieces(grown, 4, 1.06, noDabs, undefined, midRises, cushioned, midSizes) : lobed ? withLobes(dabPieces(grown, s, "leaves", t <= 1 ? noDabs : isPalm), lobes) : dabPieces(grown, s, "leaves", isPalm)));
   const frondSets: Pieces[] = TIER_SHAPES.map((_, t) => palmPieces(grown, t));
   // (Mid trees too, in longer, coarser sheets: drawn as dabs, a conifer passing from near to mid changed
@@ -1042,6 +1084,34 @@ export function createTrees(options: TreesOptions): Trees {
   const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
   const uCam = uniform(new THREE.Vector3());
   const uCamRight = uniform(new THREE.Vector3(1, 0, 0));
+  /** Host weather conditions: wetness, snow cover (`0..1`). */
+  const uWeather = uniform(new THREE.Vector4(0, 0, 0, 0));
+
+  let bakedPines: BakedPineShootsSystem | null = null;
+  if (hasBakedPines) {
+    bakedPines = createBakedPineShoots({
+      species,
+      looks,
+      bakedMask: bakedPineMask,
+      placements: plan.placements,
+      grown,
+      variants: plan.variants,
+      volumes,
+      boneRigs,
+      packedRigs,
+      uSun,
+      uSunTint,
+      uShadeTint,
+      uTime,
+      uWind,
+      uWeather,
+      air: world.air,
+      sceneFog: !world.air,
+      options: bakedPineConfig ?? undefined,
+    });
+    group.add(bakedPines.object);
+  }
+  for (const vol of volumes) vol.sky = new Float32Array(0);
   const uCamUp = uniform(new THREE.Vector3(0, 1, 0));
   const uCamFwd = uniform(new THREE.Vector3(0, 0, -1));
   /** near, far, tanHalfFovY, aspect. */
@@ -1076,8 +1146,6 @@ export function createTrees(options: TreesOptions): Trees {
   const uLichen = uniform(style.lichen);
   /** structure, density (styles.ts). */
   const uLight = uniform(new THREE.Vector4(1, 1, 0, 0));
-  /** Host weather conditions: wetness, snow cover (`0..1`). */
-  const uWeather = uniform(new THREE.Vector4(0, 0, 0, 0));
   /** Below this a dab's texel is not drawn: next to nothing with alpha to coverage, half without it. */
   const uAlphaCut = uniform(0.02);
   const uDrawClose = uniform(1);
@@ -1720,6 +1788,11 @@ export function createTrees(options: TreesOptions): Trees {
     return treeById(t, id);
   };
   type TreeRows = ReturnType<typeof treeOf>;
+  // Smooth young shoot bark gives way to fissured bark as the stem thickens.
+  // Species with their own shoot pigment keep it on the slender growth only.
+  const twigBarkShare = (radius: Float, custom: Float) =>
+    float(1).sub(smoothstep(mix(float(0.03), float(0.006), custom), mix(float(0.11), float(0.028), custom), radius));
+  const twigBarkColor = (pigment: Vec4) => mix(vec3(0.055, 0.047, 0.038), pigment.xyz, pigment.w);
 
   // Share the draw-list cutoff with the foliage and its supporting wood. A zero
   // range belongs to a variant that only draws the ordinary cards.
@@ -2499,7 +2572,8 @@ export function createTrees(options: TreesOptions): Trees {
           .mul(float(0.69).add(tip.mul(0.76)));
         albedo = select(aOffset.w.lessThanEqual(NEEDLE), albedo.mul(needleTint), albedo);
         const twig = mix(T.srow(1).xyz, vec3(0.18, 0.11, 0.055), float(0.54));
-        const twigTint = mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69));
+        const twigPigment = T.srow(10);
+        const twigTint = mix(mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69)), twigPigment.xyz, twigPigment.w);
         const budTint = mix(vec3(0.19, 0.063, 0.022), vec3(0.54, 0.29, 0.10), clamp(aDab.x.sub(1), 0, 1));
         albedo = select(aOffset.w.equal(SHOOT_WOOD), select(aDab.x.greaterThan(1), budTint, twigTint), albedo);
       }
@@ -2698,7 +2772,15 @@ export function createTrees(options: TreesOptions): Trees {
       // under a stone pine a player sees its brushes on their branches with sky between, not the cushions' dark
       // undersides, stacked plates.)
       const beneathFar = float(1).add(cushionBelow.mul(pineCard ?? float(0)).mul(PINE_BENEATH_FAR - 1));
-      const bigNear = mix(float(1), smoothstep(half.mul(BIG_CARD_GONE).mul(beneathFar), half.mul(BIG_CARD_FULL).mul(beneathFar), length(cameraPosition.sub(at))), big);
+      const fromCard = length(cameraPosition.sub(at));
+      let bigNear = mix(float(1), smoothstep(half.mul(BIG_CARD_GONE).mul(beneathFar), half.mul(BIG_CARD_FULL).mul(beneathFar), fromCard), big);
+      if (scanned && card && t === 0) {
+        // A photographed bough without a cushion is backed by small twig sprays.
+        // A large projected picture flattens them even on a distant telephoto view.
+        const bough = T.srow(8).y.mul(float(1).sub(T.srow(8).x)).mul(big);
+        const halfPx = half.mul(uPxPerM).div(max(fromCard, float(0.1)));
+        bigNear = bigNear.mul(float(1).sub(bough.mul(smoothstep(float(22), float(52), halfPx))));
+      }
       // (Realistic and painterly: a tree passing between tiers hands its leaves over piece by piece, each card
       // or dab growing in or shrinking away by a share of its own, a sheet coming or going whole: `pieceShare`.
       // Handed over pixel by pixel, a painterly crown at the fairway was a speckle of sky and lone leaves.)
@@ -2716,7 +2798,10 @@ export function createTrees(options: TreesOptions): Trees {
       // and do not show as plates in rings with sky between.)
       const closeGive = mix(mix(float(0.20), float(0.08), pineCard ?? float(0)), float(0.70), big);
       const backed = physical ? select(fract(aOffset.w).greaterThan(0.32), float(1), float(0)) : float(0);
-      const closeMass = float(1).sub(contact.mul(backed).mul(0.75));
+      // A bough card gives its space to the modeled shoot as the eye enters it.
+      const boughContact = physical ? select(fract(aOffset.w).equal(BOUGH_HANDOFF),
+        float(1).sub(smoothstep(float(1.5), float(3.5), fromShoot)).mul(uDrawClose), float(0)) : float(0);
+      const closeMass = float(1).sub(max(contact.mul(backed).mul(0.75), boughContact));
       const size = half.mul(uStyle2.x).mul(mix(float(1), float(0.7), sprig)).mul(bigNear).mul(closeMass).mul(float(1).sub(closeView.mul(closeGive))).mul(handPiece).mul(ownSize).mul(tuftsNear).mul(keepSeason).mul(float(1).add(cushionTipped.mul(CUSHION_TIP_GROW)));
       if (sheet) {
         // (A sheet's point is where it is (realistic), or turned a little about its middle line to the eye
@@ -2802,6 +2887,13 @@ export function createTrees(options: TreesOptions): Trees {
       colour = intoAir(bark.xyz.mul(barkTone(T)).mul(mix(uShadeTint.mul(C.sky), uSunTint, sunOn(C, n, float(0.3)))), position);
     }
     m.positionNode = position;
+    if (hasBakedPines && !stroke) {
+      const vBakedMask = varying(vec2(T.srow(11).x, own.mul(17.31).fract()), "vBakedMask");
+      const distFov = positionWorld.distance(cameraPosition).mul(uProjInfo.z);
+      m.maskNode = vBakedMask.x.mul(uDrawClose).lessThan(0.5).or(
+        distFov.greaterThan(vBakedMask.y.mul(bakedBlendWidth).add(bakedBlendStart)),
+      );
+    }
 
     const vShares = varying(sharesFor(t, T), "vTreeShares");
     if (!stroke) {
@@ -3196,10 +3288,11 @@ export function createTrees(options: TreesOptions): Trees {
   let barkNormal = placeholder();
   const uBarkOn = uniform(0);
   const barkNodes: { node: ReturnType<typeof texture>; normal: boolean }[] = [];
-  const barkTex = (tex: THREE.DataArrayTexture, uv: Vec2, layer: THREE.Node<"int">): Vec4 => {
+  const barkTex = (tex: THREE.DataArrayTexture, uv: Vec2, layer: THREE.Node<"int">, gradients?: [Vec2, Vec2]): Vec4 => {
     const n = texture(tex, uv);
     barkNodes.push({ node: n, normal: tex === barkNormal });
-    return n.depth(layer) as unknown as Vec4;
+    const sample = n.depth(layer);
+    return (gradients ? sample.grad(...gradients) : sample) as unknown as Vec4;
   };
 
   /** Shared fragment shader for realistic scanned bark (`trees-wood-0` and `trees-roots`). */
@@ -3217,6 +3310,7 @@ export function createTrees(options: TreesOptions): Trees {
     vAirAdd: Vec3 | null,
     vAirMul: Vec3 | null,
     vShares: Vec2 | null,
+    vFork: Vec4 | null = null,
   ) =>
     Fn(() => {
       if (vShares) handOver(vShares);
@@ -3283,7 +3377,25 @@ export function createTrees(options: TreesOptions): Trees {
       const wB = pow(abs(cw), float(4)).mul(nB.b.add(0.3));
       const kA = wA.div(max(wA.add(wB), float(1e-4)));
       const kB = float(1).sub(kA);
-      const albedo = pow(max(colA.rgb.mul(kA).add(colB.rgb.mul(kB)), vec3(0)), vec3(2.2));
+      let grain = colA.rgb.mul(kA).add(colB.rgb.mul(kB));
+      if (vFork) {
+        // A branch divides its cylindrical bark chart at the crotch. Lay the
+        // same scan in one rest-space frame across that divide, fading at the rims.
+        const p = vFork.xyz;
+        const px = dFdx(p).toVar(), py = dFdy(p).toVar();
+        const area = abs(cross(px, py)), squared = area.mul(area);
+        const weights = squared.div(max(dot(squared, vec3(1)), float(1e-20)));
+        const corrected = grain.toVar();
+        If(vFork.w.greaterThan(.001), () => {
+          const photo = (uv: Vec2, dx: Vec2, dy: Vec2) => barkTex(barkAlbedo, uv.div(tile), li, [dx.div(tile), dy.div(tile)]).rgb;
+          const front = photo(vec2(p.y, p.z.negate()), vec2(px.y, px.z.negate()), vec2(py.y, py.z.negate()));
+          const side = photo(vec2(p.x, p.z.negate()), vec2(px.x, px.z.negate()), vec2(py.x, py.z.negate()));
+          const end = photo(p.xy, px.xy, py.xy);
+          corrected.assign(mix(grain, front.mul(weights.x).add(side.mul(weights.y)).add(end.mul(weights.z)), vFork.w));
+        });
+        grain = corrected;
+      }
+      const albedo = pow(max(grain, vec3(0)), vec3(2.2));
       const bark = speciesR.element(sp.add(1)).xyz;
       const paled = mix(bark, vec3(0.42, 0.4, 0.35), vLight.w.mul(0.7));
       const upCode = S5.w.sub(1);
@@ -3309,7 +3421,8 @@ export function createTrees(options: TreesOptions): Trees {
       const sunOf = (nn: Vec3): Vec3 => uSunTint.mul(vLight.z).mul(smoothstep(float(-0.2), uStyle3.y, dot(nn, uSun)).mul(vLight.y).mul(effWoodSun));
       const wetMul = float(1).sub(uWeather.x.mul(0.3));
       let lit = tinted.mul(wetMul).mul(skyLight.add(sunOf(n)));
-      const twigCol = vec3(0.055, 0.047, 0.038).mul(vInfo.y).mul(wetMul).mul(uShadeTint.mul(vLight.x).add(sunOf(e)));
+      const twigPigment = speciesR.element(sp.add(10));
+      const twigCol = twigBarkColor(twigPigment).mul(vInfo.y).mul(wetMul).mul(uShadeTint.mul(vLight.x).add(sunOf(e)));
       lit = mix(lit, twigCol, vGeo.w.mul(0.85));
       const patch = sin(round.mul(7).add(alongW.mul(4.3))).mul(sin(round.mul(4).sub(alongW.mul(6.1)))).mul(0.22).add(sin(alongW.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(alongW.mul(27.1)))).mul(0.16)).add(0.5);
       const mossHere = smoothstep(float(1).sub(vMossRaw.w), float(1.18).sub(vMossRaw.w), patch.mul(0.55).add(float(1).sub(height).mul(0.45)));
@@ -3513,10 +3626,9 @@ export function createTrees(options: TreesOptions): Trees {
     const bark = T.srow(1);
     // (Paler up the trunk where the species' bark is: a eucalyptus's, a plane's.)
     const pale = bark.w.mul(smoothstep(float(0.05), float(0.5), surface.y.div(T.r1.x)));
-    // (Twigs are a twig's dark grey-brown whatever the trunk is: a birch is white only on its trunk and big
-    // limbs, and white sticks out of its crown read as bones.)
     const thick = rEff;
-    const twig = float(1).sub(smoothstep(float(0.03), float(0.11), thick));
+    const twigPigment = T.srow(10);
+    const twig = twigBarkShare(thick, twigPigment.w);
     // (Fresh trimmed bases #b8a27a, old boots #8a6f52: MORPHOLOGY.md.)
     const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
     // (Realistic, its foot's own colour and, up the stem, its upper bark's, where it has them, as its photographs
@@ -3538,7 +3650,7 @@ export function createTrees(options: TreesOptions): Trees {
       const footOrBark = select(S6w.w.greaterThan(0.5), footed, barkCol);
       barkCol = select(code.greaterThan(0.5), mix(footOrBark, pow(max(vec3(r, g, b), vec3(0)).div(255), vec3(2.2)), along), footOrBark);
     }
-    const albedo = mix(mix(barkCol, vec3(0.055, 0.047, 0.038), twig.mul(0.85)), basesCol, special).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    const albedo = mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
     const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
     const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
     const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
@@ -3593,7 +3705,19 @@ export function createTrees(options: TreesOptions): Trees {
       const stillFoot = dirToTree(T, atFootWorld.sub(T.r0.xyz));
       const still = mix(stillVar, stillFoot, footW);
       const vPlace = varying(vec3(still.x, still.z, still.y), "vWoodPlace");
-      m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, vShares);
+      let vFork: Vec4 | null = null;
+      if (grown.some(tree => tree.joinedForks)) {
+        const packed = max(aWood.w.negate(), float(0));
+        const code = max(floor(packed).sub(1), float(0));
+        const yaw = mod(code, 32).mul(2 * Math.PI / 32);
+        const dy = floor(code.div(32)).div(8).sub(1);
+        const horizontal = sqrt(max(float(0), float(1).sub(dy.mul(dy))));
+        const axis = vec3(cos(yaw).mul(horizontal), dy, sin(yaw).mul(horizontal));
+        const across = vec3(sin(yaw).negate(), 0, cos(yaw));
+        const rest = positionGeometry.add(aRadial.xyz.mul(aRadial.w));
+        vFork = varying(vec4(dot(rest, across), dot(rest, cross(axis, across)), dot(rest, axis), fract(packed)), "vForkGrain");
+      }
+      m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, vShares, vFork);
     } else {
       const vCol = varying(intoAir(col, at), "vWoodCol");
       const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vWoodMoss");
@@ -4105,12 +4229,13 @@ export function createTrees(options: TreesOptions): Trees {
       const S1 = speciesR.element(sp.add(1));
       const vrow0 = variantsR.element(v.mul(3));
       const pale = S1.w.mul(smoothstep(float(0.05), float(0.5), pVar.y.div(max(vrow0.x, float(0.1)))));
-      const twig = float(1).sub(smoothstep(float(0.03), float(0.11), aRadial.w));
+      const twigPigment = speciesR.element(sp.add(10));
+      const twig = twigBarkShare(aRadial.w, twigPigment.w);
       const special = step(float(1.5), aWood.w);
       const boots = step(float(2.5), aWood.w);
       const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
       const barkCol = mix(S1.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
-      const albedo = mix(mix(barkCol, vec3(0.055, 0.047, 0.038), twig.mul(0.85)), basesCol, special).mul(float(0.9).add(aWood.z.mul(0.2)));
+      const albedo = mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special).mul(float(0.9).add(aWood.z.mul(0.2)));
       const vCol = varying(albedo, "vBakeWoodCol");
       setupMrt(m, proj.vFrag, proj.vBounds, vCol, float(1), proj.vNorm, proj.vInfo);
       addBakePiece(woodSets[0], m);
@@ -5094,7 +5219,8 @@ export function createTrees(options: TreesOptions): Trees {
             if (!set) throw new Error(`no leaf set ${l.leaves}`);
             const sheet = await loadLeaves(set.id, source);
             // (A pine's cushions, where it has pictures of them: its big cards.)
-            const cushionSet = l.cushion ? leafSet(l.cushion) : undefined;
+            const coarseSpray = l.branchSpray ?? l.cushion;
+            const cushionSet = coarseSpray ? leafSet(coarseSpray) : undefined;
             const cushions = cushionSet ? { set: cushionSet, ...(await loadLeaves(cushionSet.id, source)) } : undefined;
             const farSet = l.cushionFar ? leafSet(l.cushionFar) : undefined;
             const far = farSet ? { set: farSet, ...(await loadLeaves(farSet.id, source)) } : undefined;
@@ -5138,7 +5264,7 @@ export function createTrees(options: TreesOptions): Trees {
             if (looks[sp].spray !== "tufts") return Array.from({ length: SPRAY_COLS }, () => 0);
             const near = PINE_NEAR_FILL * Math.min(1, Math.max(0, 1 - needleOf(looks[sp]) / PINE_SHORT));
             // (A photograph of a cushion is closed already.)
-            const big = looks[sp].cushion ? 0 : PINE_BIG_FILL;
+            const big = looks[sp].cushion || looks[sp].branchSpray ? 0 : PINE_BIG_FILL;
             return Array.from({ length: SPRAY_COLS }, (_, c) => (c < NEAR_CARDS ? near : big));
           });
           const drawn: DrawnMips | undefined = drawnLevels.length > 0 ? { levels: drawnLevels, cells: drawnCells } : undefined;
@@ -5227,6 +5353,7 @@ export function createTrees(options: TreesOptions): Trees {
       shadowPassActive = active;
       uDrawClose.value = active ? 0 : 1;
       if (closeMesh) closeMesh.visible = !active && show.near && show.leaves;
+      if (bakedPines) bakedPines.object.visible = !active && show.leaves && (show.near || show.mid);
       uAlphaCut.value = active ? 0.5 : lastSamples > 1 ? 0.02 : 0.5;
     },
     setForces(forces) {
@@ -5238,6 +5365,9 @@ export function createTrees(options: TreesOptions): Trees {
     },
     get windPhase() {
       return gustPhase;
+    },
+    bakedPineStats() {
+      return bakedPines ? bakedPines.stats() : null;
     },
     update(renderer, camera, timeS) {
       if (!warnedDepth && !renderer.reversedDepthBuffer) {
@@ -5334,6 +5464,18 @@ export function createTrees(options: TreesOptions): Trees {
 
       const rootsOn = activeRootSegs > 0 && show.wood && (show.near || show.mid);
       rootState.mesh.visible = rootsOn;
+      if (bakedPines) {
+        bakedPines.object.visible = !shadowPassActive && show.leaves && (show.near || show.mid);
+        if (bakedPines.object.visible) {
+          bakedPines.update(camera, size.y, {
+            timeS,
+            dtStep,
+            wind: environment.wind,
+            windPhase: gustPhase,
+            sun: environment.sun,
+          });
+        }
+      }
 
       if (N > 0 && V > 0) {
         const splatOn = !shadowPassActive && show.far && show.leaves && effMode === "splat" && !!visState;
@@ -5421,6 +5563,7 @@ export function createTrees(options: TreesOptions): Trees {
       // apart from any geometry: none of them is freed unless disposed by name.)
       disposed = true;
       cull.dispose();
+      bakedPines?.dispose();
       treePromotedReset.dispose();
       treeWindStep.dispose();
       finish.dispose();

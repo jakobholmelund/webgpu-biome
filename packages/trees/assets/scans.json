@@ -3175,6 +3175,89 @@
         "source": "ai_stonepine_cushion"
       },
       {
+        "id": "stonePineBough",
+        "size": [
+          512,
+          1472
+        ],
+        "lengthCm": 110,
+        "tone": false,
+        "meanLinear": [
+          0.203,
+          0.134,
+          0.067
+        ],
+        "meanColor": "#7c6649",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 1155,
+            "w": 434,
+            "h": 310,
+            "base": [
+              205,
+              304
+            ],
+            "tip": [
+              362,
+              7
+            ],
+            "size": 0.762
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "w": 417,
+            "h": 402,
+            "base": [
+              179,
+              396
+            ],
+            "tip": [
+              312,
+              7
+            ],
+            "size": 1
+          },
+          {
+            "x": 4,
+            "y": 410,
+            "w": 419,
+            "h": 386,
+            "base": [
+              226.5,
+              380
+            ],
+            "tip": [
+              131.5,
+              6
+            ],
+            "size": 0.958
+          },
+          {
+            "x": 4,
+            "y": 800,
+            "w": 419,
+            "h": 351,
+            "base": [
+              143.5,
+              345
+            ],
+            "tip": [
+              355,
+              8
+            ],
+            "size": 0.868
+          }
+        ],
+        "look": "asymmetric outer boughs with visible forks and separated brushes of paired olive needles",
+        "for": [
+          "Stone pine"
+        ],
+        "source": "ai_stonepine_bough"
+      },
+      {
         "id": "stonePineCanopy",
         "size": [
           1024,

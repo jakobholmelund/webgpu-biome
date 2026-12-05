@@ -86,6 +86,8 @@ export interface ScanLook {
   barkScale?: number;
   /** Its colour at its foot, where not the species' bark colour (a birch's black foot). */
   barkFoot?: string;
+  /** sRGB colour of slender twig bark, including young leaf-bearing shoots. */
+  twigColor?: string;
   /**
    * The bark it takes on up the stem: from `from` to `to` (shares of the tree's height) the one gives way to
    * the other, raggedly, in tongues up and down the furrows; and its colour (sRGB), where not the species' bark
@@ -128,6 +130,8 @@ export interface ScanLook {
    * cushions: a strip of cushions side by side (a stone pine's wide flat crown), laid one to a card.
    */
   cushionFar?: string;
+  /** A cutout of a branching shoot group. Its coarse cards follow the twig direction. */
+  branchSpray?: string;
   /**
    * How thick its cushions are for their width, where they are pads thinner in their pictures (a Monterey cypress's
    * shelves, 1–2 m deep on old coastal trees): each picture laid in layers on its card until it is so thick
@@ -414,6 +418,9 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
     out.push("needlesPerFascicle must be 2, 3 or 5");
   }
   const hex = /^#[0-9a-f]{6}$/i;
+  if (look.twigColor !== undefined && (typeof look.twigColor !== "string" || !hex.test(look.twigColor))) {
+    out.push("twigColor must be a hex colour like #ac8f42");
+  }
   if (look.bark !== undefined && (typeof look.bark !== "string" || !barkSet(look.bark))) {
     out.push(`bark "${String(look.bark)}" is not a known bark set`);
   }
@@ -474,6 +481,7 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
   if (look.tuftPicture !== undefined && typeof look.tuftPicture !== "boolean") {
     out.push("tuftPicture must be a boolean");
   }
+  if (look.branchSpray !== undefined && !leafSet(look.branchSpray)) out.push("branchSpray must be a known leaf set");
   for (const ck of ["cushion", "cushionFar"] as const) {
     const c = look[ck];
     if (c !== undefined && (typeof c !== "string" || (c !== "drawn" && !leafSet(c)))) {

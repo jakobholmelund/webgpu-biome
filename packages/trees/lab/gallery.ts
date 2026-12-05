@@ -161,6 +161,9 @@ const sizeOf = (view: ViewName) => {
   return a === cellW / cellH ? { w: cellW, h: cellH } : { w: Math.round(cellH * a), h: cellH };
 };
 const screen: Screen = { lines: Math.max(200, Number(query.get("screen")) || REFERENCE_SCREEN.lines), fov: REFERENCE_SCREEN.fov };
+const bakedPineAsked = query.get("bakedPine");
+const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
+const useBakedPine = (s: Pick<Settings, "growthModel">) => bakedPineOverride ?? (s.growthModel === "seasonal");
 const photosAt = query.get("photos");
 /** Another set of trees (`?seed`), for every species or by species: its seed for a row. */
 const seedFor = (row: number): number => {
@@ -214,12 +217,13 @@ function settingsFromQuery(): Settings {
   const only = (query.get("species") ?? "").split(",").filter(Boolean).map(rowOf).filter((r) => r >= 0);
   const region = query.get("region") as Region | null;
   const kind = query.get("kind") as Architecture | null;
+  const growthModel: TreeGrowthModel = query.get("growth") === "seasonal" ? "seasonal" : "classic";
   const hour = Number(query.get("hour"));
   const wind = Number(query.get("wind"));
   const day = Number(query.get("day"));
   return {
     look: normalizedLook === "all" ? "all" : (TREE_LOOKS.find((l) => l === normalizedLook) ?? "real"),
-    growthModel: query.get("growth") === "seasonal" ? "seasonal" : "classic",
+    growthModel,
     one: Math.max(0, rowOf(query.get("one") ?? "0")),
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
@@ -369,7 +373,7 @@ async function start() {
       look,
       growthModel: s.growthModel,
       variants,
-      scans: { barkSize: 1024, leafCell: 512 },
+      scans: { barkSize: 1024, leafCell: 512, ...(useBakedPine(s) ? { bakedPineShoots: true } : {}) },
       impostors: { grid: 12, cell: 64 },
       world: {
         ...(s.air ? { air: atmosphere.air } : {}),
@@ -515,7 +519,7 @@ async function start() {
     return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -750,7 +754,7 @@ async function start() {
     if (!settings.air) q.set("air", "0");
     if (settings.wind !== 4) q.set("wind", String(settings.wind));
     if (settings.day !== null) q.set("day", String(settings.day));
-    for (const key of ["cell", "screen", "photos", "thumbs", "seed"]) if (query.has(key)) q.set(key, query.get(key)!);
+    for (const key of ["cell", "screen", "photos", "thumbs", "seed", "bakedPine"]) if (query.has(key)) q.set(key, query.get(key)!);
     const text = q.toString();
     history.replaceState(null, "", text ? `${location.pathname}?${text}` : location.pathname);
   };

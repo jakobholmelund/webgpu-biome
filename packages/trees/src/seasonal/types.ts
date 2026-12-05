@@ -7,6 +7,11 @@ export function bearsLeafySpurs(sp: TreeSpecies): boolean {
   return sp.architecture === "broadleaf" && (sp.leafKind === "broad" || sp.leafKind === "small");
 }
 
+/** Whorled conifers with needle or scale sprays (excludes whorled pines). */
+export function isWhorledConifer(sp: TreeSpecies): boolean {
+  return sp.architecture === "conifer" && (sp.leafKind === "needle" || sp.leafKind === "small");
+}
+
 /** Whole-tree growth algorithm selected at construction. */
 export type TreeGrowthModel = "classic" | "seasonal";
 
@@ -21,6 +26,27 @@ export function seasonalSpecimenSize(species: TreeSpecies, size: TreeSize): Tree
 }
 
 export interface SeasonalGrowthOptions {
+  /** Experimental crown-pine development. The light-only control disables local tip spacing. */
+  pineBuds?: "competing" | "light-only";
+  /** Resolve crown-pine foliage into branchlets, or rebuild a repeat-flushing pine crown from nested boughs. */
+  pineFoliage?: "boughs" | "nested";
+  /** On strongly weeping, narrow-leaved broadleaves, defaults to `"outer-whips"`; `true` adds an arch with pendants.
+   * "layered" adds unequal leafy fans; "reiterated" repeats the arch from scaffold bough to spray.
+   * "overlapping" shares those buds with ascending lateral crowns on the inner wood.
+   * "sunlit" allocates foliage on that scaffold according to overhead and lateral sky exposure.
+   * "outer-whips" favours long hanging shoots on the outer boughs. Pass `false` to disable. */
+  pendulousShoots?: boolean | "layered" | "reiterated" | "overlapping" | "sunlit" | "outer-whips";
+  /** Directional-edge light probing on fine-twigged weeping-leader broadleaves (e.g. Silver birch).
+   * Defaults to `"probe-light"`; pass `false` to disable. */
+  birchEdgeBuds?: boolean | "probe-light";
+  /** Balance cross-sectional fork taper and ease tight thick-limb bends on fitted broadleaf crowns (default `true`). */
+  balanceTaper?: boolean;
+  /** Resolve 3D woody contacts and inward-roofed edge laterals on fitted broadleaf crowns (default `true`). */
+  branchClearance?: boolean;
+  /** Enable seamless SDF-stitched bark saddles on substantial near-tier broadleaf forks (default `true`). */
+  joinedForks?: boolean;
+  /** Tiered whorled conifer development (conical spire control, J-curved boughs, herringbone/hanging comb shoots, clothed spire, and taper/clearance). Defaults to `true` on whorled needle/scale conifers; pass `false` to disable. */
+  whorledConifers?: boolean;
   /** Number of growth flushes to replay. Omit to grow a specimen at the requested size. */
   flushes?: number;
   /** Keep one upright lower bole compatible with a host-supplied stump collider. */

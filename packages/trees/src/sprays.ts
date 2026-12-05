@@ -981,6 +981,33 @@ export function drawCushionCard(out: Pixels, ox: number, oy: number, n: number, 
   write(out, ox, oy, n, L, mean, false);
 }
 
+/** A distal bough gathers several small, forked sprays along one twig. Register
+ * the twig's foot to the wood pivot and keep daylight between the side shoots. */
+function drawBoughCard(out: Pixels, ox: number, oy: number, n: number, sheet: Sheet, pick: number): void {
+  const random = rng(5431 + pick * 349);
+  const L: Layer = { n, tone: new Float32Array(n * n), own: new Float32Array(n * n),
+    cover: new Float32Array(n * n), warm: new Float32Array(n * n) };
+  const sign = pick % 2 ? -1 : 1;
+  const baseX = n * 0.5, baseY = n * FOOT;
+  const stemX = baseX + sign * n * (0.025 + 0.055 * random()), stemY = baseY + n * 0.35;
+  stroke(L, baseX, baseY, stemX, stemY, n * 0.0065, n * 0.003, TWIG);
+  for (let j = 0; j < 5; j++) {
+    const t = (j + 0.3 * random()) / 4.3;
+    const x = lerp(baseX, stemX, t), y = lerp(baseY, stemY, t);
+    const turn = (j % 2 ? -sign : sign) * (1 - t) * (0.61 + 0.31 * random());
+    const s = sheet.set.sprites[(pick + j) % sheet.set.sprites.length];
+    // Preserve the photographed lean. The lower end of its stalk is the insertion.
+    const sprite: LeafSprite = { ...s, tip: [s.base[0], s.tip[1]] };
+    const scale = n * (0.51 + 0.14 * random() + 0.09 * (1 - t)) / Math.max(s.w, s.h);
+    const lay: Lay = { sprite, x, y, ang: UP + turn, len: Math.abs(sprite.base[1] - sprite.tip[1]) * scale,
+      width: 1, bend: 0, flip: random() < 0.5, tone: 0.79 + 0.23 * t + 0.12 * random(), own: random() };
+    leaf(L, sheet, lay, 0);
+  }
+  let sum = 0, cover = 0;
+  for (let i = 0; i < L.tone.length; i++) { sum += L.tone[i]; cover += L.cover[i]; }
+  write(out, ox, oy, n, L, Math.min(1, sum / (cover || 1)), false);
+}
+
 /** A pad laid in layers (`drawCushionCard`): each this much taller than its picture, at most this many, each this share of a picture's height above the one below, this much narrower, and to one side by up to this share of its width. */
 const PAD_STRETCH = 1.25;
 const PAD_LAYERS = 4;
@@ -1221,13 +1248,18 @@ export function drawSprayRow(out: Pixels, row: number, n: number, sheet: Sheet, 
   const near = 2 * nearCardHalf(look) || bigExtent * (0.8 / 1.45);
   for (let c = 0; c < FAR_CARD; c++) {
     const big = c >= BIG_CARD;
-    if (big && look.cushion && cushions && cushions.set.sprites.length > 0) drawCushionCard(out, c * n, row * n, n, cushions, c - BIG_CARD, look.padThick);
+    if (big && look.branchSpray && cushions?.set.sprites.length) drawBoughCard(out, c * n, row * n, n, cushions, c - BIG_CARD);
+    else if (big && look.cushion && cushions && cushions.set.sprites.length > 0) drawCushionCard(out, c * n, row * n, n, cushions, c - BIG_CARD, look.padThick);
     else if (big && look.cushion) drawnCushionCard(out, c * n, row * n, n, look, bigExtent, seed * 31 + c * 7 + 3, density, mip);
     else drawSprayCard(out, c * n, row * n, n, sheet, big ? look : nearLook, big && look.spray !== "whole" ? bigExtent : near, big, seed * 31 + c * 7 + 3, density, mip, !big && nearLook !== look);
   }
   for (let c = FAR_CARD; c < FAR_CARD + FAR_CARDS; c++) {
     if (far && far.set.sprites.length > 0) {
       drawCushionCard(out, c * n, row * n, n, far, c - FAR_CARD, look.padThick);
+      continue;
+    }
+    if (look.branchSpray && cushions?.set.sprites.length) {
+      drawBoughCard(out, c * n, row * n, n, cushions, BIG_CARDS + c - FAR_CARD);
       continue;
     }
     // (Its big card again, copied.)
@@ -1246,7 +1278,7 @@ export const PINE_MIPS = 4;
 export function needledCards(look: ScanLook, cushions?: Sheet, far?: Sheet): boolean[] {
   // (A pine whose tufts are each one picture of its shoot (`tuftPicture`, no fan) has no needles drawn: its mips are its pictures'.)
   if (look.spray !== "tufts" || (look.tuftPicture && (look.tuftFan ?? 1) <= 1)) return Array.from({ length: SPRAY_COLS }, () => false);
-  const bigPhoto = !!look.cushion && !!cushions && cushions.set.sprites.length > 0;
+  const bigPhoto = !!(look.branchSpray || look.cushion) && !!cushions && cushions.set.sprites.length > 0;
   const farPhoto = !!far && far.set.sprites.length > 0;
   return Array.from({ length: SPRAY_COLS }, (_, c) => (c < BIG_CARD ? true : c < FAR_CARD ? !bigPhoto : !farPhoto && !bigPhoto));
 }

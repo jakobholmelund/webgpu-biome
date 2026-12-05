@@ -243,10 +243,14 @@ async function start() {
   if (occAsked && OCCLUSION_MODES.includes(occAsked as OcclusionMode)) detail.occlusion = occAsked as OcclusionMode;
   if (query.get("barkTile") === "0") detail.stochasticBark = false;
   const standAsked = query.get("stand");
+  const bakedPineAsked = query.get("bakedPine");
+  const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
+  const initialGrowthModel = (query.get("growth") === "seasonal" ? "seasonal" : "classic") as TreeGrowthModel;
 
   const state = {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
-    growthModel: (query.get("growth") === "seasonal" ? "seasonal" : "classic") as TreeGrowthModel,
+    growthModel: initialGrowthModel,
+    bakedPine: bakedPineOverride ?? (initialGrowthModel === "seasonal"),
     fill: query.get("fill") === "1",
     envelope: false,
     bones: query.get("bones") === "1",
@@ -445,6 +449,7 @@ async function start() {
             barkSize: scansCfg.barkSize,
             ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
             ...(Object.keys(mergedLooks).length > 0 ? { looks: mergedLooks } : {}),
+            ...(state.bakedPine ? { bakedPineShoots: true } : {}),
           }
         : false,
       impostors: { ...impostors },
@@ -870,6 +875,7 @@ async function start() {
   const setGrowthModel = async (model: TreeGrowthModel) => {
     if (state.growthModel === model) return true;
     state.growthModel = model;
+    state.bakedPine = bakedPineOverride ?? (model === "seasonal");
     refreshGrowthModel();
     syncGalleryLink();
     const url = new URL(location.href);
@@ -2906,6 +2912,7 @@ async function start() {
     selectSpecies?: string;
     scene?: SceneName;
     look?: TreeLook;
+    growthModel?: TreeGrowthModel;
     bare?: boolean;
     hour?: number;
     windSpeed?: number;
@@ -2981,6 +2988,16 @@ async function start() {
       state.look = payload.look;
       Object.assign(style, LOOK_STYLES[payload.look]);
       if (payload.look === "real") scansCfg.enabled = true;
+    }
+    if (payload.growthModel === "classic" || payload.growthModel === "seasonal") {
+      state.growthModel = payload.growthModel;
+      state.bakedPine = bakedPineOverride ?? (payload.growthModel === "seasonal");
+      refreshGrowthModel();
+      syncGalleryLink();
+      const url = new URL(location.href);
+      if (state.growthModel === "seasonal") url.searchParams.set("growth", state.growthModel);
+      else url.searchParams.delete("growth");
+      history.replaceState(null, "", url);
     }
     if (Array.isArray(payload.nurseryDnaCodes) && payload.nurseryDnaCodes.length > 0) {
       const decoded = payload.nurseryDnaCodes.slice(0, 12).map((code) => decodeDna(code));

@@ -300,6 +300,9 @@ async function start() {
     rockLodDistance: detailState.rocks.lodDistance,
   };
 
+  const bakedPineAsked = query.get("bakedPine");
+  const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
+  const bakedPineEnabled = () => bakedPineOverride ?? (state.growthModel === "seasonal");
   const postCtrl: BiomePostDetail = { ...detailState.post };
 
   const syncLodCtrl = () => {
@@ -551,6 +554,7 @@ async function start() {
       species: nurseryCohort.species,
       growthModel: state.growthModel,
       look: state.look,
+      ...(bakedPineEnabled() ? { scans: { bakedPineShoots: true } } : {}),
       world: {
         ground: () => float(0),
         sun: () => float(1),
@@ -999,6 +1003,7 @@ async function start() {
       recipe: rec,
       look: state.look,
       growthModel: state.growthModel,
+      ...(bakedPineEnabled() ? { scans: { bakedPineShoots: true } } : {}),
       detail: detailState,
       occlusion: state.occlusion,
       preSolved,

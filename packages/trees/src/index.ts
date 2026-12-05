@@ -1,4 +1,5 @@
 export { DEFAULT_DETAIL, FAR_MODES, type ExtractedNearWoodMesh, type FarMode, type TreeDetail, type TreeEnvironment, type TreeWorld, type Trees, type TreesOptions, checkDetail, createTrees, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { type BakedPineShootsOptions, type BakedPineShootsStats, isBakedPineSpecies } from "./bakedPineShoots.ts";
 export {
   TREE_FOOT_HEIGHT,
   TREE_FOOT_VERSION,

@@ -9,6 +9,8 @@ export interface ShootDetail {
   /** Needle length or length of a leaf blade, in metres. */
   length: number;
   needles: boolean;
+  /** A coarse bough is represented by individual shoots within touching distance. */
+  replaceBough?: boolean;
   needlesPerFascicle?: ScanLook["needlesPerFascicle"];
   paired: boolean;
   /** The photographed sprig has a main shoot and shorter leafy laterals. */
@@ -218,7 +220,7 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
     };
     // The older wood shows between annual shoots. Its few retained fascicles
     // spread outward, while this year's terminal and lateral brushes point on.
-    fascicles(stem, direction, 7, 0.35, true, 105);
+    fascicles(stem, direction, detail.replaceBough ? 17 : 7, detail.replaceBough ? 0.16 : 0.35, true, 105);
     const brushes = rand(8) < 0.4 ? 3 : 2;
     for (let j = 0; j < brushes; j++) {
       const k = 70 + j * 7;
