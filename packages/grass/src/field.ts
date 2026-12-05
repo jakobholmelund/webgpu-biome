@@ -72,42 +72,79 @@ export function heightAt(g: HeightGrid, x: number, z: number): number {
   return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
 }
 
-/** A height source from a grid of heights. The normals are worked out here. */
-export function heightGrid(g: HeightGrid): HeightSource {
+/** A height source from a grid of heights, that can be pointed at another grid (`set`). */
+export interface HeightGridSource extends HeightSource {
+  /**
+   * Put another grid in its place (the next hole's ground), the same shaders reading it: its posts go into the
+   * same buffer, and where it lies and how fine it is into uniforms. It may have no more posts than the buffer
+   * has room for: the first grid's, or `room` if given. For `Grass.moved`.
+   */
+  set(g: HeightGrid): void;
+}
+
+/** A grid's posts as the shaders read them: each its height and its normal (worked out here), four numbers a post. */
+function gridPosts(g: HeightGrid, out: Float32Array): void {
   const { nx, nz, cell } = g;
   if (g.heights.length !== nx * nz) throw new Error(`heights holds ${g.heights.length} numbers, not ${nx} x ${nz}`);
-  const data = new Float32Array(nx * nz * 4);
   const at = (i: number, j: number) => g.heights[Math.min(nz - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i))];
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const dx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell);
       const dz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell);
       const len = Math.hypot(dx, 1, dz);
-      data.set([at(i, j), -dx / len, 1 / len, -dz / len], (j * nx + i) * 4);
+      out.set([at(i, j), -dx / len, 1 / len, -dz / len], (j * nx + i) * 4);
     }
   }
+}
+
+/**
+ * A height source from a grid of heights. The normals are worked out here. `room`: the most posts a grid given
+ * it later (`set`) may have, if more than this one's.
+ */
+export function heightGrid(g: HeightGrid, room?: number): HeightGridSource {
+  if (g.heights.length !== g.nx * g.nz) throw new Error(`heights holds ${g.heights.length} numbers, not ${g.nx} x ${g.nz}`);
+  const posts = Math.max(g.nx * g.nz, Math.floor(room ?? 0));
+  const data = new Float32Array(posts * 4);
   const attr = new THREE.StorageBufferAttribute(data, 4);
-  const posts = storage(attr, "vec4", nx * nz).toReadOnly();
+  const store = storage(attr, "vec4", posts).toReadOnly();
+  let grid = g;
+  /** x0, z0, cell; the last post's place in x and z, less a little (nx - 1.001, nz - 1.001). */
+  const uAt = uniform(new THREE.Vector3());
+  const uLast = uniform(new THREE.Vector2());
+  /** nx, and the last post's row and column (nx - 1, nz - 1). */
+  const uCount = uniform(new THREE.Vector3());
+  const set = (next: HeightGrid) => {
+    if (next.nx * next.nz > posts) throw new Error(`heightGrid: ${next.nx} x ${next.nz} posts, and room for ${posts} (give heightGrid a larger room)`);
+    gridPosts(next, data);
+    grid = next;
+    uAt.value.set(next.x0, next.z0, next.cell);
+    uLast.value.set(next.nx - 1.001, next.nz - 1.001);
+    uCount.value.set(next.nx, next.nx - 1, next.nz - 1);
+    attr.needsUpdate = true;
+  };
+  set(g);
   return {
     sample(xz) {
-      const p = clamp(xz.sub(vec2(g.x0, g.z0)).div(cell), vec2(0), vec2(nx - 1.001, nz - 1.001));
+      const p = clamp(xz.sub(vec2(uAt.x, uAt.y)).div(uAt.z), vec2(0), uLast);
       const pi = floor(p);
       const pf = fract(p);
       const i0 = int(pi.x);
       const j0 = int(pi.y);
-      const i1 = int(min(pi.x.add(1), float(nx - 1)));
-      const j1 = int(min(pi.y.add(1), float(nz - 1)));
-      const a = posts.element(j0.mul(nx).add(i0));
-      const b = posts.element(j0.mul(nx).add(i1));
-      const c = posts.element(j1.mul(nx).add(i0));
-      const d = posts.element(j1.mul(nx).add(i1));
+      const i1 = int(min(pi.x.add(1), uCount.y));
+      const j1 = int(min(pi.y.add(1), uCount.z));
+      const nx = int(uCount.x);
+      const a = store.element(j0.mul(nx).add(i0));
+      const b = store.element(j0.mul(nx).add(i1));
+      const c = store.element(j1.mul(nx).add(i0));
+      const d = store.element(j1.mul(nx).add(i1));
       const height = mix(mix(a.x, b.x, pf.x), mix(c.x, d.x, pf.x), pf.y);
       const n = mix(mix(vec3(a.y, a.z, a.w), vec3(b.y, b.z, b.w), pf.x), mix(vec3(c.y, c.z, c.w), vec3(d.y, d.z, d.w), pf.x), pf.y);
       return { height, normal: normalize(n) };
     },
     heightAt(x, z) {
-      return heightAt(g, x, z);
+      return heightAt(grid, x, z);
     },
+    set,
     dispose() {
       attr.dispose();
     },
@@ -130,6 +167,12 @@ const SMOOTH_CELLS = 1.5;
 export interface SpeciesMapSource extends MapSource {
   /** Replace the map's species numbers (the same size of map), as after painting on it. */
   set(ids: Uint8Array): void;
+  /**
+   * Put another map in its place (the next hole's), the same shaders reading it: its cells may be more or fewer,
+   * and lie elsewhere, but must be as wide (`cell`) as the first map's. Its numbers from `rows` up are ground
+   * where nothing grows, as the first map's are. `bounds` then says where it lies. For `Grass.moved`.
+   */
+  moveTo(m: GrassMap): void;
 }
 
 /**
@@ -150,23 +193,40 @@ export interface SpeciesMapSource extends MapSource {
  * away with the steps.
  */
 export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
-  const { nx, nz, cell } = m;
-  const n = nx * nz;
+  const { cell } = m;
   let highest = -1;
-  for (let k = 0; k < n; k++) if (m.ids[k] < MAX_SPECIES && m.ids[k] > highest) highest = m.ids[k];
+  for (let k = 0; k < m.nx * m.nz; k++) if (m.ids[k] < MAX_SPECIES && m.ids[k] > highest) highest = m.ids[k];
   const kept = Math.min(MAX_SPECIES, Math.max(1, rows ?? highest + 1));
   /** Channels: one to each species' row, and one for ground where nothing grows. */
   const CHANNELS = kept + 1;
   const LAYERS = Math.ceil(CHANNELS / 4);
   // (One texture of `LAYERS` layers, not a texture to a layer: every layer is then one binding.)
-  const pixels = new Uint8Array(n * 4 * LAYERS);
-  const data = Array.from({ length: LAYERS }, (_, l) => pixels.subarray(l * n * 4, (l + 1) * n * 4));
-  const fields = new THREE.DataArrayTexture(pixels, nx, nz, LAYERS);
-  fields.format = THREE.RGBAFormat;
-  fields.type = THREE.UnsignedByteType;
-  fields.magFilter = fields.minFilter = THREE.LinearFilter;
-  fields.colorSpace = THREE.NoColorSpace;
-  fields.generateMipmaps = false;
+  let nx = 0;
+  let nz = 0;
+  let n = 0;
+  let data: Uint8Array[] = [];
+  let fields: THREE.DataArrayTexture | null = null;
+  /** Every lookup of the fields, so another map's texture can be put in their place (`moveTo`). */
+  const nodes: THREE.TextureNode[] = [];
+  /** The map's first corner (x0, z0) and its size in cells (nx, nz). */
+  const uAt = uniform(new THREE.Vector4());
+  const bounds = { x0: 0, z0: 0, x1: 0, z1: 0 };
+  const makeFields = (mx: number, mz: number) => {
+    nx = mx;
+    nz = mz;
+    n = nx * nz;
+    const pixels = new Uint8Array(n * 4 * LAYERS);
+    data = Array.from({ length: LAYERS }, (_, l) => pixels.subarray(l * n * 4, (l + 1) * n * 4));
+    const tex = new THREE.DataArrayTexture(pixels, nx, nz, LAYERS);
+    tex.format = THREE.RGBAFormat;
+    tex.type = THREE.UnsignedByteType;
+    tex.magFilter = tex.minFilter = THREE.LinearFilter;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.generateMipmaps = false;
+    fields?.dispose();
+    fields = tex;
+    for (const node of nodes) node.value = tex;
+  };
   /** Three passes of a box three cells wide: near enough a bell 1.4 cells to either side. */
   const smooth = (field: Float32Array) => {
     const other = new Float32Array(n);
@@ -207,23 +267,37 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
       const share = any ? smooth(field) : field;
       for (let k = 0; k < n; k++) out[k * 4 + at] = Math.round(share[k] * 255);
     }
-    fields.needsUpdate = true;
+    fields!.needsUpdate = true;
   };
-  set(m.ids);
-  const size = vec2(nx, nz);
+  const moveTo = (next: GrassMap) => {
+    if (next.cell !== cell) throw new Error(`speciesMap.moveTo: cells of ${next.cell} m, and the map's are ${cell} m`);
+    if (next.ids.length !== next.nx * next.nz) throw new Error(`ids holds ${next.ids.length} numbers, not ${next.nx} x ${next.nz}`);
+    if (!fields || next.nx !== nx || next.nz !== nz) makeFields(next.nx, next.nz);
+    uAt.value.set(next.x0, next.z0, next.nx, next.nz);
+    Object.assign(bounds, { x0: next.x0, z0: next.z0, x1: next.x0 + next.nx * cell, z1: next.z0 + next.nz * cell });
+    set(next.ids);
+  };
+  moveTo(m);
   return {
     set,
-    bounds: { x0: m.x0, z0: m.z0, x1: m.x0 + nx * cell, z1: m.z0 + nz * cell },
+    moveTo,
+    get bounds() {
+      return { ...bounds };
+    },
     edgeReach: 1.25 * SMOOTH_CELLS * cell,
     sample(xz) {
-      const t = xz.sub(vec2(m.x0, m.z0)).div(cell);
+      const t = xz.sub(vec2(uAt.x, uAt.y)).div(cell);
       // (Across a border the lead grows about as the distance over the blur's width does.)
-      const uv = t.div(size);
-      const taken = data.map((_, l) => texture(fields, uv).depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">);
+      const uv = t.div(vec2(uAt.z, uAt.w));
+      const taken = data.map((_, l) => {
+        const node = texture(fields!, uv);
+        nodes.push(node);
+        return node.depth(int(l)).level(float(0)) as unknown as THREE.Node<"vec4">;
+      });
       return leaderOf(taken, uv, Array.from({ length: CHANNELS }, (_, k) => (k < CHANNELS - 1 ? k : NO_GRASS)), 1.25 * SMOOTH_CELLS * cell);
     },
     dispose() {
-      fields.dispose();
+      fields?.dispose();
     },
   };
 }
@@ -237,7 +311,7 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
  * in turn. The border between two surfaces is where their fields are level, and `edgePerLead` is the
  * metres to it for a lead of 1 over the next.
  */
-const leaderOf = (taken: readonly THREE.Node<"vec4">[], uv: Vec2, species: readonly number[], edgePerLead: number): { species: Float; edge: Float } => {
+const leaderOf = (taken: readonly THREE.Node<"vec4">[], uv: Vec2, species: readonly number[], edgePerLead: number | Float): { species: Float; edge: Float } => {
   const channel = (k: number) => [taken[k >> 2].r, taken[k >> 2].g, taken[k >> 2].b, taken[k >> 2].a][k & 3];
   // (Two surfaces may be one species: a species' share is its surfaces' most. The line between two surfaces of one
   // species is no edge, or every place along it is told it stands on one, and loses what grows only off edges.)
@@ -272,19 +346,58 @@ export interface FieldMap {
   edgePerLead: number;
 }
 
+/** A map source from a host's own fields, that can be pointed at another hole's (`set`). */
+export interface FieldMapSource extends MapSource {
+  /**
+   * Put another hole's fields in place of these, the same shaders reading them: as many textures, with the same
+   * species to the same channels (each texture of the same kind as the one it replaces: its format, its type,
+   * its filter), and where they lie and the metres per lead, which may change. `bounds` then says where they
+   * lie. For `Grass.moved`.
+   */
+  set(m: FieldMap): void;
+}
+
 /**
  * A map source from a host's own fields: a course that already keeps a field for each of its surfaces
  * (how much of the ground about a place is green, fairway, rough, sand) has its map already. The place
  * belongs to the surface whose field is highest there.
  */
-export function fieldMap(m: FieldMap): MapSource {
+export function fieldMap(m: FieldMap): FieldMapSource {
   if (m.species.length === 0 || m.species.length > m.fields.length * 4) throw new Error(`${m.species.length} species for ${m.fields.length} textures of four channels`);
+  const species = [...m.species];
+  let fields = [...m.fields];
+  /** Every lookup of each texture, so another hole's can be put in their place. */
+  const nodes: THREE.TextureNode[][] = fields.map(() => []);
+  /** x0, z0, width, depth; and the metres to the border for a lead of 1. */
+  const uAt = uniform(new THREE.Vector4());
+  const uPerLead = uniform(0);
+  const bounds = { x0: 0, z0: 0, x1: 0, z1: 0 };
+  const set = (next: FieldMap) => {
+    if (next.fields.length !== fields.length) throw new Error(`fieldMap.set: ${next.fields.length} textures, and the map has ${fields.length}`);
+    if (next.species.length !== species.length || next.species.some((s, k) => s !== species[k])) throw new Error(`fieldMap.set: species ${next.species.join(",")}, and the map has ${species.join(",")}`);
+    fields = [...next.fields];
+    fields.forEach((tex, i) => {
+      for (const node of nodes[i]) node.value = tex;
+    });
+    uAt.value.set(next.x0, next.z0, next.width, next.depth);
+    uPerLead.value = next.edgePerLead;
+    Object.assign(bounds, { x0: next.x0, z0: next.z0, x1: next.x0 + next.width, z1: next.z0 + next.depth });
+  };
+  set(m);
   return {
-    bounds: { x0: m.x0, z0: m.z0, x1: m.x0 + m.width, z1: m.z0 + m.depth },
-    sample(xz) {
-      const uv = xz.sub(vec2(m.x0, m.z0)).div(vec2(m.width, m.depth));
-      return leaderOf(m.fields.map((tex) => texture(tex, uv).level(float(0)) as unknown as THREE.Node<"vec4">), uv, m.species, m.edgePerLead);
+    get bounds() {
+      return { ...bounds };
     },
+    sample(xz) {
+      const uv = xz.sub(vec2(uAt.x, uAt.y)).div(vec2(uAt.z, uAt.w));
+      const taken = fields.map((tex, i) => {
+        const node = texture(tex, uv);
+        nodes[i].push(node);
+        return node.level(float(0)) as unknown as THREE.Node<"vec4">;
+      });
+      return leaderOf(taken, uv, species, uPerLead);
+    },
+    set,
     dispose() {},
   };
 }

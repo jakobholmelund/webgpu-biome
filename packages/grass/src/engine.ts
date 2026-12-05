@@ -531,6 +531,27 @@ export interface Grass {
    */
   mapChanged(): void;
   /**
+   * Say that the grass now stands on other ground (the next hole), so that it need not be made again: its
+   * materials and compute passes are kept, and with them every shader the renderer has compiled for it. A grass
+   * made anew builds all of those again, which on a phone is seconds.
+   *
+   * First point the sources it was made with at the new ground, keeping their shape: `fieldMap`'s `set`,
+   * `speciesMap`'s `moveTo`, `heightGrid`'s `set`, or, for a host's own source, new values in its uniforms,
+   * buffers and the `value` of its texture nodes. (A number written into a shader as it is, a JavaScript number
+   * where a uniform would do, is part of the shader: changed, it is another shader, compiled again.) Then call
+   * this, with the new list of species if it changed (as `setSpecies`).
+   *
+   * The grass is then as one made on that ground: what went through it and what lies in it are forgotten
+   * (`setTrail`, `setThings`, `setStir`, `setForces` as none), the wind's running totals start again, and its
+   * picture of how tall it stands is drawn again, over the map's `bounds` as they are now. Its settings
+   * (`look`, `style`, `environment`, `show`, `distance`, `transitions`), its leaf pictures and its ground layers
+   * stay as they are: a row's ground layer is of the species in it, and needs baking again only if that species changed.
+   *
+   * What stays the grass's own and cannot move: the map's having `bounds` or not, its `edgeReach`, whether it
+   * is a `mixedMap` and of which mixes, the `mow` and `world` it was given, `layers` and `noise`.
+   */
+  moved(next?: { species?: readonly Species[] }): void;
+  /**
    * What lies in the grass (a ball, a stone): at most `MAX_THINGS` spheres. No leaf goes through one:
    * the grass under it is pressed down and out, a leaf that would cross it leans against it, touching it,
    * and the leaves about it are held still. Give them again whenever one moves; none, to clear them.
@@ -725,7 +746,8 @@ export function createGrass(options: GrassOptions): Grass {
   /** `look.strains`, `look.drought`. */
   const uStrains = uniform(0.5);
   const uDrought = uniform(0);
-  const uStir = uniform(new THREE.Vector4());
+  // (None to start with: a Vector4 is made with w 1, which was a stir at the origin until the host said otherwise.)
+  const uStir = uniform(new THREE.Vector4(0, 0, 0, 0));
   // The grass's memory of what has been through it (after bevy-grass's trample buffer): a grid of cells
   // `TRACK_CELL_M` across, `TRACK_SIDE` a side, over the ground about the eye, wrapping round, so a cell
   // stands for whichever place of the world under it is nearest the eye and is cleared when that changes.
@@ -822,7 +844,7 @@ export function createGrass(options: GrassOptions): Grass {
     });
     trackStore.element(here.mul(2)).assign(kept);
     trackStore.element(here.mul(2).add(1)).assign(vec4(key, 0, 0, 0));
-  })().compute(trackCount);
+  })().compute(trackCount).setName("grass-track");
   /** What the grid keeps at a place, between its four nearest cells; nothing where it keeps another place. */
   const trackAt = (xz: Vec2): Vec4 => {
     const c = xz.div(TRACK_CELL_M).sub(0.5);
@@ -1332,7 +1354,15 @@ export function createGrass(options: GrassOptions): Grass {
   const CANOPY_SIZE = 512;
   /** The tallest a stand can be kept as (m). */
   const CANOPY_MAX = 1;
-  const reach = map.bounds;
+  /** The ground the map covers, as it says now (`moved` reads it again): the canopy's picture is drawn over it. */
+  let reach = map.bounds;
+  /** The same, for the shaders (x0, z0, width, depth): a uniform, so that ground of another size or place is not another shader. */
+  const uReach = uniform(new THREE.Vector4(0, 0, 1, 1));
+  const putReach = () => {
+    if (reach) uReach.value.set(reach.x0, reach.z0, reach.x1 - reach.x0, reach.z1 - reach.z0);
+  };
+  putReach();
+  const reachUv = (xz: Vec2): Vec2 => xz.sub(vec2(uReach.x, uReach.y)).div(vec2(uReach.z, uReach.w));
   const canopyTarget = reach ? new THREE.RenderTarget(CANOPY_SIZE, CANOPY_SIZE, { type: THREE.UnsignedByteType, depthBuffer: false }) : null;
   if (canopyTarget) canopyTarget.texture.minFilter = canopyTarget.texture.magFilter = THREE.LinearFilter;
   /**
@@ -1374,7 +1404,7 @@ export function createGrass(options: GrassOptions): Grass {
   })();
   const canopyAt = (xz: Vec2, near = true): THREE.Node<"float"> => {
     if (!reach || !canopyTarget) return float(0);
-    const at = xz.sub(vec2(reach.x0, reach.z0)).div(vec2(reach.x1 - reach.x0, reach.z1 - reach.z0));
+    const at = reachUv(xz);
     const whole = (texture(canopyTarget.texture, at).level(float(0)) as unknown as Vec4).x.mul(CANOPY_MAX);
     if (!near || !canopyNear) return whole;
     // (Within the near picture, a metre in from its edge, its finer reading; the whole ground's beyond.)
@@ -1389,7 +1419,7 @@ export function createGrass(options: GrassOptions): Grass {
    */
   const dryAt = (xz: Vec2): THREE.Node<"float"> => {
     if (!reach || !canopyTarget) return float(0);
-    const at = xz.sub(vec2(reach.x0, reach.z0)).div(vec2(reach.x1 - reach.x0, reach.z1 - reach.z0));
+    const at = reachUv(xz);
     const kept = texture(canopyTarget.texture, at).level(float(0)) as unknown as Vec4;
     return clamp(kept.y.sub(0.5).mul(1.3).sub(kept.z.sub(0.5).mul(1.5)), float(-1), float(1));
   };
@@ -3013,7 +3043,7 @@ export function createGrass(options: GrassOptions): Grass {
     const drawStore = storage(drawArgs, "uint", 5).toAtomic();
     const reset = Fn(() => {
       atomicStore(drawStore.element(1), uint(0));
-    })().compute(1);
+    })().compute(1).setName(`grass-${name}-reset`);
 
     /** Where plant `instanceIndex` grows: its cell of the square, scattered within it (placement.ts). */
     const place = (idx: THREE.Node<"uint"> | THREE.Node<"float">) => placeInSquare(idx, L.count, L.spacing, uFocus, fine);
@@ -3268,7 +3298,7 @@ export function createGrass(options: GrassOptions): Grass {
         colStore.element(slot).assign(outCol);
         cellStore.element(slot).assign(vec4(float(instanceIndex), 0, 0, 0));
       });
-    })().compute(total);
+    })().compute(total).setName(`grass-${name}`);
 
     const geo = bladeGeometry(L.blades, layerRings, foldedLayer);
     geo.setAttribute("aGrassState", stateAttr);
@@ -3908,7 +3938,7 @@ export function createGrass(options: GrassOptions): Grass {
     const drawStore = storage(drawArgs, "uint", 5).toAtomic();
     const reset = Fn(() => {
       atomicStore(drawStore.element(1), uint(0));
-    })().compute(1);
+    })().compute(1).setName(`grass-sites${L.count}-reset`);
     const compute = Fn(() => {
       const idx = float(instanceIndex);
       const gx = mod(idx, float(L.count));
@@ -4031,7 +4061,7 @@ export function createGrass(options: GrassOptions): Grass {
         headStore.element(slot).assign(outHead);
         upStore.element(slot).assign(outUp);
       });
-    })().compute(total);
+    })().compute(total).setName(`grass-sites${L.count}`);
     /** The flower as the drawing has it, from what the pass left. */
     const read = () => {
       const a = attribute("aBloomRoot", "vec4") as unknown as Vec4;
@@ -4248,7 +4278,7 @@ export function createGrass(options: GrassOptions): Grass {
   let shadowSkip = 0;
   const bufferSize = new THREE.Vector2();
 
-  return {
+  const grass: Grass = {
     object: group,
     environment: { sun: uSun.value, sunTint: uSunTint.value, shadeTint: uShadeTint.value, wind: uWind.value },
     style,
@@ -4316,6 +4346,35 @@ export function createGrass(options: GrassOptions): Grass {
     },
     mapChanged() {
       canopyDirty = 2;
+    },
+    moved(next) {
+      const bounds = map.bounds;
+      if (!bounds !== !reach) throw new Error(`moved: the map ${bounds ? "has bounds now, and had none" : "has no bounds now, and had"} when the grass was made`);
+      reach = bounds;
+      putReach();
+      if (next?.species) grass.setSpecies(next.species);
+      // (As a grass just made: nothing has gone through it, nothing lies in it, the air is still.)
+      grass.setTrail([]);
+      grass.setStir(null);
+      grass.setForces([]);
+      grass.setThings([]);
+      trackData.fill(0);
+      for (let i = 0; i < trackCount; i++) trackData[i * 8 + 4] = -1;
+      trackAttr.needsUpdate = true;
+      // (As they were made: a Vector4 is made with w 1, and the phases run on from there.)
+      for (const v of forceRows) v.set(0, 0, 0, 1);
+      lastTimeS = null;
+      gustPhase = 0;
+      uGust.value.set(0, 0, 0, 1);
+      uPhase.value.set(0, 0, 0, 1);
+      // (Its pictures of the canopy and of the leaves' shadows are drawn again before they are read.)
+      frame = 0;
+      canopyDirty = 2;
+      nearAt = null;
+      uNearRect.value.set(0, 0, -1, -1);
+      shadowTurn = 0;
+      shadowSkip = 0;
+      uShadowOn.value = 0;
     },
     setSpecies(list) {
       current = list;
@@ -4688,4 +4747,5 @@ export function createGrass(options: GrassOptions): Grass {
       canopyNear?.dispose();
     },
   };
+  return grass;
 }
