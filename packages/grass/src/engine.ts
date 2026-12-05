@@ -27,6 +27,7 @@ import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerT
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { unwrapMixedMap } from "./mix.ts";
 import { hashCell, placeInSquare, rankStore } from "./placement.ts";
+import { cardOnly, releaseArray, releaseOnUpload, released } from "./release.ts";
 import { COARSE_RING_US, THING_EDGE_CLEAR_M, THING_MAX_DEFLECT, THING_MIN_BLADE_M, THING_PASS2_MARGIN_M, THING_PASS2_REPEATS, THING_PRESS_OUT, THING_PRESS_STEPS, THING_SIGHT_PART_PAD_M, THING_SIGHT_TIP_LIFT_M, THING_SIGHT_WINDOW_PAD_M } from "./things.ts";
 import { GUST_ADVECT_RATE, MAX_WIND_FORCES, type WindForce, buildEvalLocalForcesGpu, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, packWindForces } from "./wind.ts";
 
@@ -427,6 +428,13 @@ export interface GrassOptions {
   distance?: boolean | Partial<GrassDistance>;
   /** Fine-tunable borders, falloff curves, sub-pixel thresholds, and handoff matching. */
   transitions?: Partial<GrassTransitions>;
+  /**
+   * Keep a copy of every species' ground layer on the processor, 4 MB a species, for `groundLayer` to give at
+   * once, as every grass did before 0.2.4. Without it (the default) the grass lets go of its copy once the
+   * graphics card has the layer: `groundLayer` gives `null` for it then, and `readGroundLayer` reads it back
+   * from the card.
+   */
+  keepGroundLayers?: boolean;
 }
 
 /** What the grass already knows of a place when it asks the host for its light there: the ground's height and normal, and the species growing there (its row, or `NO_GRASS`). */
@@ -610,17 +618,21 @@ export interface Grass {
   /**
    * A species' ground layer as it is now (its row): `GROUND_LAYER_SIZE` square, row by row, sRGB in red,
    * green and blue and in alpha how high the pile stands there: what `bakeGround` makes and `setGroundLayer`
-   * takes. A copy, read from what the grass keeps, not from the graphics card. `null` while the row has none.
-   * For carrying a baked layer to another grass, so that it need not be baked again (`setGroundLayer`).
+   * takes. A copy, read from what the grass keeps on the processor, not from the graphics card. `null` while
+   * the row has none. For carrying a baked layer to another grass, so that it need not be baked again
+   * (`setGroundLayer`).
    *
-   * A picture `bakeGround` made on the graphics card is read back from there after it is made, in the
-   * background, a few milliseconds after its promise is kept: until then this is `null` for its row
-   * (`readGroundLayer` waits for it).
+   * The processor keeps the layers only with `keepGroundLayers`: then a picture `bakeGround` made on the
+   * graphics card is read back from there after it is made, in the background, a few milliseconds after its
+   * promise is kept, and until then this is `null` for its row (`readGroundLayer` waits for it). Without it
+   * (since 0.2.4) the grass lets go of a layer's pixels once the card has them, and this is `null` but for a
+   * layer just put in (`setGroundLayer`) that is not on the card yet: `readGroundLayer` reads one back.
    */
   groundLayer(row: number): Uint8Array | null;
   /**
    * `groundLayer`, once the row's picture can be had: a picture just made on the graphics card is read back
-   * for it now if it has not been yet. `null` if the row has none.
+   * for it now if it has not been yet. `null` if the row has none. Without `keepGroundLayers`, a copy read from
+   * the card (after the grass has been drawn or has made a picture there) that the grass does not keep.
    */
   readGroundLayer(row: number): Promise<Uint8Array | null>;
   /**
@@ -696,6 +708,8 @@ export function createGrass(options: GrassOptions): Grass {
   const layers = options.layers ?? DEFAULT_LAYERS;
 
   const group = new THREE.Group();
+  /** Buffers whose arrays are let go of once the graphics card has them (release.ts): looked to in `update`. */
+  const toCard = cardOnly();
 
   // Leaves' shadows on each other: the leaves about the eye are drawn once more each frame, from the sun,
   // into a picture of how far from the sun the nearest leaf is along each of its rays. A leaf, or the
@@ -726,7 +740,12 @@ export function createGrass(options: GrassOptions): Grass {
     return t;
   });
   const shadowMats = [new THREE.Matrix4(), new THREE.Matrix4()];
-  const shadowNodes: THREE.TextureNode[] = [];
+  /**
+   * The one node of the sun's picture that every lookup samples (three's `referenceNode`): the picture read is
+   * swapped each frame by setting its value. (Not a list of every lookup: a lookup made in a host's material,
+   * the ground's, is let go of with that material.)
+   */
+  const shadowBase = texture(shadowTargets[0].depthTexture!);
   const uSunMat = uniform(new THREE.Matrix4());
   /** 1 when the renderer keeps depth reversed (`reversedDepthBuffer`): the sun's picture is then near 1, far 0. */
   const uReversedDepth = uniform(0);
@@ -769,15 +788,17 @@ export function createGrass(options: GrassOptions): Grass {
   // (`setThings`, `flat`). A plant reads its four cells, however many things went through.
   const trackCount = TRACK_SIDE * TRACK_SIDE;
   // (Two entries to a cell, its numbers and then which place it is of (x), in one buffer: a shader stage is
-  // sure of only eight storage buffers, and the plants' pass has six of its own.)
-  const trackData = new Float32Array(trackCount * 8);
-  for (let i = 0; i < trackCount; i++) trackData[i * 8 + 4] = -1;
-  const trackAttr = new THREE.StorageBufferAttribute(trackData, 4);
+  // sure of only eight storage buffers, and the plants' pass has six of its own. Only the card writes it: the
+  // processor's copy, 18 MB, is let go of once the buffer is made, and the grid is cleared on the card, by
+  // `uTrackFresh`.)
+  const trackAttr = toCard.add(new THREE.StorageBufferAttribute(new Float32Array(trackCount * 8), 4));
   const trackStore = storage(trackAttr, "vec4", trackCount * 2);
   const cellOf = (slot: Int) => trackStore.element(slot.mul(2)) as unknown as Vec4;
   const keyOf = (slot: Int) => (trackStore.element(slot.mul(2).add(1)) as unknown as Vec4).x;
   /** The window's first cell (in cells, whole): `TRACK_SIDE` cells either way from there are kept. */
   const uTrackOrigin = uniform(new THREE.Vector2());
+  /** 1 for the track's pass to clear every cell (as a grass just made, or moved: `moved`), and 0 once it has run. */
+  const uTrackFresh = uniform(1);
   /** What a cell keeps from one frame to the next: of its crush and push (x), and of its wiped wet (y). */
   const uTrackFade = uniform(new THREE.Vector2(1, 1));
   /** Where anything is stamped in this frame (m): least x, z, most x, z. None: least past most. */
@@ -845,7 +866,7 @@ export function createGrass(options: GrassOptions): Grass {
     const key = trackKey(cell);
     const here = int(instanceIndex);
     const was = cellOf(here);
-    const same = keyOf(here).equal(key);
+    const same = keyOf(here).equal(key).and(uTrackFresh.equal(0));
     const kept = same.select(was.mul(vec4(uTrackFade.x, uTrackFade.x, uTrackFade.x, uTrackFade.y)), vec4(0, 0, 0, 0)).toVar();
     const xz = cell.add(0.5).mul(TRACK_CELL_M);
     If(xz.x.greaterThanEqual(uTrackBox.x).and(xz.y.greaterThanEqual(uTrackBox.y)).and(xz.x.lessThanEqual(uTrackBox.z)).and(xz.y.lessThanEqual(uTrackBox.w)), () => {
@@ -960,8 +981,7 @@ export function createGrass(options: GrassOptions): Grass {
   const leafShadow = (at: Vec3, stands: THREE.Node<"float">, broad: THREE.Node<"float">): Vec4 => {
     const clip = uSunMat.mul(vec4(at, 1));
     const inPicture = vec2(clip.x.mul(0.5).add(0.5), clip.y.mul(-0.5).add(0.5));
-    const node = texture(shadowTargets[0].depthTexture!, inPicture).level(float(0));
-    shadowNodes.push(node as unknown as THREE.TextureNode);
+    const node = texture(shadowBase, inPicture).level(float(0));
     // (A renderer that keeps depth reversed draws the sun's picture with near at 1 and far at 0: turned back,
     // both are the share of the way from near to far, as below.)
     const nearest = mix((node as unknown as Vec4).x, float(1).sub((node as unknown as Vec4).x), uReversedDepth);
@@ -1145,16 +1165,50 @@ export function createGrass(options: GrassOptions): Grass {
     tex.generateMipmaps = true;
     tex.anisotropy = 8;
     tex.needsUpdate = true;
+    // (Once the card has them, the processor's pixels are let go of, unless every layer is to be kept.)
+    if (!keepGround) {
+      releaseOnUpload(tex, () => {
+        if (tex !== groundTex) return;
+        groundPixels = null;
+        groundSparse = false;
+      });
+    }
     return tex;
   };
+  /** Whether the processor keeps a copy of every ground layer (`keepGroundLayers`), as every grass did before 0.2.4. */
+  const keepGround = options.keepGroundLayers === true;
   let groundLayers = Math.max(1, Math.min(MAX_SPECIES, options.species.length));
-  let groundPixels = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers).fill(128);
+  /**
+   * The ground's pictures on the processor, as the texture's own array, or null. With `keepGroundLayers`,
+   * always: every row but those only on the card (`onCard`). Without it, only until the card has them: a
+   * texture's first pixels, and then the layers put in since (`groundSparse`), each let go of once it is put
+   * on the card (4 MB a species).
+   */
+  let groundPixels: Uint8Array | null = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers).fill(128);
+  /**
+   * Whether `groundPixels` was made after the card had the texture, to put single layers in: then only the
+   * layers waiting to go (the texture's `layerUpdates`) are the ground's, and the rest of it is zeros.
+   */
+  let groundSparse = false;
   let groundTex = makeGroundTex(groundPixels, groundLayers);
-  /** Every lookup of the ground's pictures, so a grown texture can be put in their place. */
-  const groundNodes: THREE.TextureNode[] = [];
+  /** `groundPixels`, made again (sparse) if it was let go of. */
+  const groundPixelsHere = (): Uint8Array => {
+    if (groundPixels) return groundPixels;
+    // (Zeros, which the system gives without touching: only the layers written cost memory.)
+    groundPixels = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * groundLayers);
+    groundSparse = true;
+    (groundTex.image as { data: Uint8Array }).data = groundPixels;
+    return groundPixels;
+  };
+  /**
+   * The one node of the ground's pictures that every lookup samples (three's `referenceNode`), so a grown
+   * texture is put in all their places at once. (Before 0.2.4 a list of every lookup was kept instead, and a
+   * host that made a new ground material for each hole, reading `groundShade`, added its lookups to it every
+   * hole: each held its hole's node graph, and with it that hole's textures and their pixels, for good.)
+   */
+  const groundBase = texture(groundTex);
   const groundSample = (at: Vec2, k: Int, slopes?: Slopes) => {
-    const n = texture(groundTex, at);
-    groundNodes.push(n);
+    const n = texture(groundBase, at);
     // (With the place's slopes, worked out before any branch: inside one a read cannot find its own.)
     return (slopes ? n.grad(slopes[0], slopes[1]).depth(k) : n.depth(k)) as unknown as Vec4;
   };
@@ -1169,24 +1223,32 @@ export function createGrass(options: GrassOptions): Grass {
   const groundMade = new Uint32Array(MAX_SPECIES);
   /** The renderer the pictures on the card were drawn with, for copying them into a larger texture. */
   let cardRenderer: THREE.WebGPURenderer | null = null;
+  /** The renderer the grass was last drawn with (`update`): the card it is on, for reading its pictures back from. */
+  let drawnWith: THREE.WebGPURenderer | null = null;
   /** Make room for the ground pictures of `rows` species. */
   const growGround = (rows: number) => {
     if (rows <= groundLayers) return;
     const layers = Math.min(MAX_SPECIES, rows);
     const px = new Uint8Array(GROUND_SIZE * GROUND_SIZE * 4 * layers).fill(128);
-    px.set(groundPixels);
+    // (The processor has every layer but those only on the card, unless its pixels were let go of: then the
+    // card has every layer, and those waiting to go there are put there first, by the copy.)
+    const whole = groundPixels !== null && !groundSparse;
+    if (whole) px.set(groundPixels!);
+    const oldLayers = groundLayers;
     const old = groundTex;
     groundPixels = px;
+    groundSparse = false;
     groundLayers = layers;
     groundTex = makeGroundTex(px, layers);
-    for (const n of groundNodes) n.value = groundTex;
+    groundBase.value = groundTex;
     // (The pictures only on the card are copied across on it: the new texture is put in whole from
     // `groundPixels` first, and theirs over it. Its smaller copies are made again after the last.)
-    if (onCard.size > 0 && cardRenderer) {
-      const rowsOnCard = [...onCard];
+    const renderer = cardRenderer ?? drawnWith;
+    const rowsOnCard = whole ? [...onCard] : Array.from({ length: oldLayers }, (_, r) => r).filter((r) => groundOf[r] || onCard.has(r));
+    if (rowsOnCard.length > 0 && renderer) {
       rowsOnCard.forEach((r, i) => {
         groundTex.mipmapsAutoUpdate = i === rowsOnCard.length - 1;
-        cardRenderer!.copyTextureToTexture(old, groundTex, new THREE.Box3(new THREE.Vector3(0, 0, r), new THREE.Vector3(GROUND_SIZE, GROUND_SIZE, r + 1)), new THREE.Vector3(0, 0, r));
+        renderer.copyTextureToTexture(old, groundTex, new THREE.Box3(new THREE.Vector3(0, 0, r), new THREE.Vector3(GROUND_SIZE, GROUND_SIZE, r + 1)), new THREE.Vector3(0, 0, r));
       });
       groundTex.mipmapsAutoUpdate = true;
     }
@@ -1220,13 +1282,13 @@ export function createGrass(options: GrassOptions): Grass {
     if (px === null) groundOf[rowIndex] = null;
     else {
       growGround(rowIndex + 1);
-      groundPixels.set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
+      groundPixelsHere().set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
       const sum = [0, 0, 0];
       for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += SRGB_TO_LINEAR[px[i + c]];
       const n = px.length / 4;
       groundOf[rowIndex] = { mean: [Math.max(0.004, sum[0] / n), Math.max(0.004, sum[1] / n), Math.max(0.004, sum[2] / n)] };
       // (Only this layer, while others are on the card alone: put in whole, `groundPixels` would undo them.)
-      if (onCard.size > 0) groundTex.addLayerUpdate(rowIndex);
+      if (onCard.size > 0 || groundSparse) groundTex.addLayerUpdate(rowIndex);
       groundTex.needsUpdate = true;
     }
     repack();
@@ -1234,6 +1296,8 @@ export function createGrass(options: GrassOptions): Grass {
   /** `Grass.groundLayer`. */
   const groundLayerCopy = (rowIndex: number): Uint8Array | null => {
     if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= groundLayers || !groundOf[rowIndex] || onCard.has(rowIndex)) return null;
+    // (Only what the processor has: let go of, or one of the zeros about the layers waiting to go to the card, it has none.)
+    if (!groundPixels || (groundSparse && !groundTex.layerUpdates.has(rowIndex))) return null;
     const n = GROUND_SIZE * GROUND_SIZE * 4;
     return groundPixels.slice(rowIndex * n, (rowIndex + 1) * n);
   };
@@ -3075,9 +3139,10 @@ export function createGrass(options: GrassOptions): Grass {
     const uUseFocusDist = uniform(0);
     // What the compute pass leaves for each plant: its lean (x, z), height and gust;
     // its species and reach (a tuft) or broadening (a fine plant); its lit colour and the ground's height.
-    const stateAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
-    const shapeAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
-    const colAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
+    // (The card writes them all: the processor's zeros are let go of once the buffers are made.)
+    const stateAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
+    const shapeAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
+    const colAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
     const stateStore = storage(stateAttr, "vec4", total);
     const shapeStore = storage(shapeAttr, "vec4", total);
     const colStore = storage(colAttr, "vec4", total);
@@ -3085,7 +3150,7 @@ export function createGrass(options: GrassOptions): Grass {
     // the next free place in the buffers (with which plant of the square it is, for the leaf shader to
     // place it again) and counts them into the draw's own arguments, so the draw is of that many and
     // no plant that is not seen costs a vertex.
-    const cellAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
+    const cellAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
     const cellStore = storage(cellAttr, "vec4", total);
     /** indexCount, instanceCount, firstIndex, baseVertex, firstInstance. */
     const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([L.blades * layerRings.length * (foldedLayer ? 12 : 6), 0, 0, 0, 0]), 5);
@@ -3632,7 +3697,7 @@ export function createGrass(options: GrassOptions): Grass {
     wholeMat.colorNode = vec4(toSRGB(lit.x), toSRGB(lit.y), toSRGB(lit.z), (textureLoad(reliefTarget.texture, at) as unknown as Vec4).x);
     const whole = new THREE.QuadMesh(wholeMat);
     // Its mean colour (linear), for the species' table: each row of the picture summed, into the row's slot.
-    const sumAttr = new THREE.StorageBufferAttribute(MAX_SPECIES * GROUND_SIZE, 4);
+    const sumAttr = toCard.add(new THREE.StorageBufferAttribute(MAX_SPECIES * GROUND_SIZE, 4));
     const sumStore = storage(sumAttr, "vec4", MAX_SPECIES * GROUND_SIZE);
     const uSumRow = uniform(0, "uint");
     const sum = Fn(() => {
@@ -3705,8 +3770,10 @@ export function createGrass(options: GrassOptions): Grass {
     const todo = rows.filter((r) => current[r] && r < MAX_SPECIES);
     if (todo.length === 0) return;
     const kit = (bakeKit ??= makeBakeKit());
-    growGround(Math.max(...todo) + 1);
     cardRenderer = renderer;
+    growGround(Math.max(...todo) + 1);
+    // (The plants' array is the processor's only while pictures are being made: let go of after, 2.9 MB.)
+    if (released(kit.plantAttr)) kit.plantAttr.array = new Float32Array(BAKE_PLANTS_MOST * 5 * 4);
     const plantData = kit.plantAttr.array as Float32Array;
     const made = new Map<number, number>();
     let stretch = performance.now();
@@ -3782,6 +3849,8 @@ export function createGrass(options: GrassOptions): Grass {
         groundTex.mipmapsAutoUpdate = true;
       }
     }
+    // (Every picture is drawn, and the plants' buffer put on the card for each as it was drawn.)
+    releaseArray(kit.plantAttr);
     if (made.size === 0) return;
     const sums = new Float32Array(await renderer.getArrayBufferAsync(kit.sumAttr));
     if (disposed) return;
@@ -3793,8 +3862,8 @@ export function createGrass(options: GrassOptions): Grass {
       groundOf[rowIndex] = { mean: [Math.max(0.004, mean[0] / n), Math.max(0.004, mean[1] / n), Math.max(0.004, mean[2] / n)] };
     }
     repack();
-    // The pictures read back for `groundLayer`, after this: none is waited for.
-    for (const [rowIndex, number] of made) void readBack(renderer, rowIndex, number);
+    // The pictures read back for `groundLayer`, after this, if the processor keeps them: none is waited for.
+    if (keepGround) for (const [rowIndex, number] of made) void readBack(renderer, rowIndex, number);
   };
   /** The reads back of pictures made on the card, by row. */
   const readingBack = new Map<number, Promise<void>>();
@@ -3807,7 +3876,7 @@ export function createGrass(options: GrassOptions): Grass {
         const backend = renderer.backend as unknown as { copyTextureToBuffer(t: THREE.Texture, x: number, y: number, w: number, h: number, layer: number): Promise<Uint8Array> };
         const px = new Uint8Array((await backend.copyTextureToBuffer(groundTex, 0, 0, GROUND_SIZE, GROUND_SIZE, rowIndex)).buffer);
         if (disposed || groundMade[rowIndex] !== number || !onCard.has(rowIndex)) return;
-        groundPixels.set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
+        groundPixels!.set(px, rowIndex * GROUND_SIZE * GROUND_SIZE * 4);
         onCard.delete(rowIndex);
       } finally {
         readingBack.delete(rowIndex);
@@ -3972,9 +4041,9 @@ export function createGrass(options: GrassOptions): Grass {
     const total = L.count * L.count;
     // What the pass leaves for each flower: its root and which flower it is (`BLOOM_KEY`), its head and its own
     // luck, the way its head faces and how tall it stands.
-    const rootAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
-    const headAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
-    const upAttr = new THREE.StorageInstancedBufferAttribute(total, 4);
+    const rootAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
+    const headAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
+    const upAttr = toCard.add(new THREE.StorageInstancedBufferAttribute(total, 4));
     const rootStore = storage(rootAttr, "vec4", total);
     const headStore = storage(headAttr, "vec4", total);
     const upStore = storage(upAttr, "vec4", total);
@@ -4407,9 +4476,7 @@ export function createGrass(options: GrassOptions): Grass {
       grass.setStir(null);
       grass.setForces([]);
       grass.setThings([]);
-      trackData.fill(0);
-      for (let i = 0; i < trackCount; i++) trackData[i * 8 + 4] = -1;
-      trackAttr.needsUpdate = true;
+      uTrackFresh.value = 1;
       // (As they were made: a Vector4 is made with w 1, and the phases run on from there.)
       for (const v of forceRows) v.set(0, 0, 0, 1);
       lastTimeS = null;
@@ -4483,8 +4550,21 @@ export function createGrass(options: GrassOptions): Grass {
       if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) return null;
       // (A picture still being made is waited for, then one only on the card is read back.)
       await baking;
-      if (onCard.has(rowIndex) && cardRenderer) await readBack(cardRenderer, rowIndex, groundMade[rowIndex]);
-      return groundLayerCopy(rowIndex);
+      if (keepGround) {
+        if (onCard.has(rowIndex) && cardRenderer) await readBack(cardRenderer, rowIndex, groundMade[rowIndex]);
+        return groundLayerCopy(rowIndex);
+      }
+      // (Without a copy on the processor, a copy from the card, which the grass does not keep.)
+      const here = groundLayerCopy(rowIndex);
+      const renderer = cardRenderer ?? drawnWith;
+      if (here || !groundOf[rowIndex] || rowIndex >= groundLayers || !renderer || disposed) return here;
+      const tex = groundTex;
+      const number = groundMade[rowIndex];
+      // (What waits to go to the card goes first.)
+      (renderer as unknown as { _textures: { updateTexture(t: THREE.Texture): void } })._textures.updateTexture(tex);
+      const backend = renderer.backend as unknown as { copyTextureToBuffer(t: THREE.Texture, x: number, y: number, w: number, h: number, layer: number): Promise<Uint8Array> };
+      const px = new Uint8Array((await backend.copyTextureToBuffer(tex, 0, 0, GROUND_SIZE, GROUND_SIZE, rowIndex)).buffer);
+      return disposed || groundMade[rowIndex] !== number || tex !== groundTex ? null : px;
     },
     setGroundLayer(rowIndex, pixels) {
       if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) throw new Error(`setGroundLayer: row ${rowIndex} is not a species' row (0 to ${MAX_SPECIES - 1})`);
@@ -4492,6 +4572,11 @@ export function createGrass(options: GrassOptions): Grass {
       setGroundLayer(rowIndex, pixels);
     },
     update(renderer, camera, timeS, lookAt, pictureHeight) {
+      // (What the card has had since the last frame, let go of here; and the ground's pictures put there now if
+      // any wait to go, so their pixels are let go of though nothing has drawn the ground yet.)
+      toCard.sweep(renderer);
+      drawnWith = renderer;
+      if (!keepGround && groundPixels) (renderer as unknown as { _textures: { updateTexture(t: THREE.Texture): void } })._textures.updateTexture(groundTex);
       camera.getWorldPosition(eye);
       camera.getWorldDirection(fwd);
       const hLen = Math.hypot(fwd.x, fwd.z);
@@ -4715,13 +4800,15 @@ export function createGrass(options: GrassOptions): Grass {
       const passes = [trackPass, ...all.filter((l) => l.mesh.visible).flatMap((l) => [l.reset, l.compute])];
       if (bloomMeshes[0].visible) passes.push(nearSites.reset, nearSites.compute, farSites.reset, farSites.compute);
       if (passes.length > 0) renderer.compute(passes);
+      // (The track's pass has cleared the grid, if it was to.)
+      uTrackFresh.value = 0;
       // The leaves' shadows: the squares nearest the eye, drawn from the sun.
       if (look.leafShadows && shown.leaves && uSun.value.y > 0.05 && shadowSkip++ % 2 === 1) {
         // (A frame that draws none keeps the one before: leaves move little in a sixtieth of a second.)
       } else if (look.leafShadows && shown.leaves && uSun.value.y > 0.05) {
         const write = shadowTurn % 2;
         const read = 1 - write;
-        for (const n of shadowNodes) n.value = shadowTargets[read].depthTexture!;
+        shadowBase.value = shadowTargets[read].depthTexture!;
         uSunMat.value.copy(shadowMats[read]);
         uReversedDepth.value = renderer.reversedDepthBuffer ? 1 : 0;
         uShadowOn.value = shadowTurn > 0 ? 1 : 0;
@@ -4764,6 +4851,7 @@ export function createGrass(options: GrassOptions): Grass {
     light,
     stats,
     dispose() {
+      toCard.clear();
       // The compute passes own pipelines and bind groups in the renderer: none is freed unless disposed by name.
       for (const l of all) {
         l.compute.dispose();

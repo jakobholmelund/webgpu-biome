@@ -6,6 +6,10 @@
 //   node tools/grounds.mjs <dev server url> [query] [--save <dir>] [--compare <dir>] [--page relief --shots <dir>] [--cpu <rate>] [--headed]
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --save /tmp/grounds-0.1.6
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --compare /tmp/grounds-0.1.6
+//   node tools/grounds.mjs http://127.0.0.1:5714 "holes=17" --page holes [--snap <dir>]
+//
+// A page that logs `measure <label>` is measured then: the heap after a collection, its JavaScript objects and the
+// ArrayBuffers' memory apart (`--snap <dir>`: and a heap snapshot, <label>.heapsnapshot); then `__measured()` lets it go on.
 //
 // `--cpu 4` slows the page's processor four times (DevTools' CPU throttling), as a stand-in for a phone.
 // The dev server is the package's own (`pnpm dev`). `--headed` opens a window instead (only when asked).
@@ -29,6 +33,7 @@ const page = flag("--page") ?? "grounds";
 const shotsDir = flag("--shots");
 const cpuRate = Number(flag("--cpu") ?? 1);
 const headed = args.includes("--headed");
+const snapDir = flag("--snap");
 const [base, query = ""] = args.filter((a) => !a.startsWith("--"));
 if (!base) {
   console.error("usage: node tools/grounds.mjs <dev server url> [query] [--save dir] [--compare dir] [--headed]");
@@ -89,12 +94,15 @@ const { targetInfos } = await send("Target.getTargets");
 const target = targetInfos.find((t) => t.type === "page");
 const { sessionId } = await send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
 let finished = false;
+const measuring = [];
+const heaps = [];
 let failed = false;
 listeners.push((msg) => {
   if (msg.method === "Runtime.consoleAPICalled" && msg.sessionId === sessionId) {
     const text = msg.params.args.map((a) => a.value ?? a.description ?? "").join(" ");
     console.log(text);
     if (text === "done") finished = true;
+    if (text.startsWith("measure ")) measuring.push(text.slice(8));
     if (text.startsWith("failed:")) finished = failed = true;
   }
   if (msg.method === "Runtime.exceptionThrown" && msg.sessionId === sessionId) {
@@ -109,7 +117,40 @@ if (cpuRate > 1) {
 }
 await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${page}.html?${query}` }, sessionId);
 const started = Date.now();
-while (!finished && Date.now() - started < 10 * 60 * 1000) await new Promise((r) => setTimeout(r, 250));
+const MB = (b) => (b / 1048576).toFixed(1);
+while (!finished && Date.now() - started < 20 * 60 * 1000) {
+  await new Promise((r) => setTimeout(r, 250));
+  while (measuring.length) {
+    const label = measuring.shift();
+    // (Twice, a second apart: what a first collection lets go of may free more in a second.)
+    for (let i = 0; i < 2; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      await send("HeapProfiler.collectGarbage", {}, sessionId);
+    }
+    const u = await send("Runtime.getHeapUsage", {}, sessionId);
+    const row = { label, js: u.usedSize, buffers: u.backingStorageSize ?? 0 };
+    heaps.push(row);
+    console.log(`heap ${label}: ${MB(row.js + row.buffers)} MB (objects ${MB(row.js)}, ArrayBuffers ${MB(row.buffers)})`);
+    if (snapDir) {
+      mkdirSync(snapDir, { recursive: true });
+      const chunks = [];
+      const take = (msg) => {
+        if (msg.method === "HeapProfiler.addHeapSnapshotChunk" && msg.sessionId === sessionId) chunks.push(msg.params.chunk);
+      };
+      listeners.push(take);
+      await send("HeapProfiler.enable", {}, sessionId);
+      await send("HeapProfiler.takeHeapSnapshot", { reportProgress: false, captureNumericValue: false }, sessionId);
+      listeners.splice(listeners.indexOf(take), 1);
+      writeFileSync(join(snapDir, `${label}.heapsnapshot`), chunks.join(""));
+      console.log(`snapshot ${label}: ${join(snapDir, `${label}.heapsnapshot`)}`);
+    }
+    await send("Runtime.evaluate", { expression: "window.__measured?.()" }, sessionId);
+  }
+}
+if (heaps.length > 1) {
+  const first = heaps.find((h) => h.label === "empty");
+  if (first) for (const h of heaps) if (h !== first) console.log(`heap over empty, ${h.label}: ${MB(h.js + h.buffers - first.js - first.buffers)} MB (objects ${MB(h.js - first.js)}, ArrayBuffers ${MB(h.buffers - first.buffers)})`);
+}
 
 if (finished && !failed && shotsDir) {
   mkdirSync(shotsDir, { recursive: true });
