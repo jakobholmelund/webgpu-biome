@@ -618,6 +618,14 @@ pipelines with their sizes and times their compiling one at a time, and
 `node --experimental-strip-types tools/compute-sizes.ts` gives the compute
 passes' WGSL without a GPU.
 
+The squares drawn alike are also drawn with one material: three builds a
+shader's code from a material's nodes, and knows what it has built by those
+nodes, not by the code they come to. While each square had a material of its
+own, the seven squares of fine leaves were seven builds of two shaders, some
+80 ms each on a phone's processor at every load; now each shader is built
+once. Which square a mesh draws is a uniform three sets for each mesh as it
+draws it.
+
 ### Carrying the ground over
 
 A host that makes a new grass for each scene (a game's next hole, say,

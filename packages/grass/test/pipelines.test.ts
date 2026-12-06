@@ -96,3 +96,22 @@ test("the squares drawn alike have the very same shaders: three for the leaves, 
   assert.equal(new Set(shaders.values()).size, 5, [...shaders.keys()].join(", "));
   grass.dispose();
 });
+
+test("the squares drawn alike are drawn with one material, so the renderer builds each shader's code once", () => {
+  // (three knows a built shader by the nodes it was built from, not by its code: squares with a material each
+  // were a build each, of the same code, some 80 ms apiece on a phone at every load.)
+  const grass = grassOf(GOLF());
+  const materialOf = new Map<string, THREE.Material>();
+  grass.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.name.startsWith("grass-")) materialOf.set(mesh.name.slice(6), mesh.material as THREE.Material);
+  });
+  const kinds = [["Near0", "Near1", "Near2"], ["Peak", "Mid", "NearLie0", "Wide"], ["Far", "Horizon"]];
+  for (const names of kinds) {
+    const present = names.filter((n) => materialOf.has(n));
+    assert.ok(present.length >= 2, `${names.join(", ")}: ${present.length} drawn`);
+    for (const n of present) assert.equal(materialOf.get(n), materialOf.get(present[0]), `${n} is drawn with ${present[0]}'s material`);
+  }
+  assert.equal(new Set(kinds.flat().filter((n) => materialOf.has(n)).map((n) => materialOf.get(n))).size, 3);
+  grass.dispose();
+});

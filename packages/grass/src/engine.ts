@@ -3548,6 +3548,31 @@ export function createGrass(options: GrassOptions): Grass {
   const fineForm = makeForm(true, squareDefs.filter(isFine), "fine");
   const tuftForm = makeForm(false, squareDefs.filter((d) => !isFine(d)), "tufts");
 
+  // The leaves' materials: one to each kind of geometry of a form (the fine leaves' flat and folded, the tufts'),
+  // and every square of that kind is drawn with it. The squares of a kind have always come to the same shader, but
+  // while each had a material of its own, three built that shader's code again for each of them: it knows a built
+  // shader by the nodes it was built from (each node's own id is in the key, `Node.getCacheKey`), not by the code
+  // they come to, and each material had nodes of its own. Seven squares were seven builds of two shaders, some 80 ms
+  // each on a phone, at every load. What tells a square from the others is its place in its form, and that is a
+  // uniform three sets for each mesh as it draws it (`onObjectUpdate`: a mesh's uniforms are in a buffer of its own).
+  const squareOfMesh = new Map<THREE.Object3D, number>();
+  const kindMaterials = new Map<string, THREE.MeshBasicNodeMaterial>();
+  /**
+   * The material of a kind of square, made when the first of the kind asks. `key` holds all that the leaves' shader
+   * takes from a square as it is written (which form, whether folded, the fine leaves' joints); the rest it reads
+   * from the square's rows of the form's table.
+   */
+  const kindMaterial = (key: string, make: (uSquare: THREE.UniformNode<"float", number>) => THREE.MeshBasicNodeMaterial) => {
+    let mat = kindMaterials.get(key);
+    if (!mat) {
+      const uSquare = uniform(0).onObjectUpdate(({ object }) => (object ? squareOfMesh.get(object) : undefined));
+      mat = make(uSquare);
+      kindMaterials.set(key, mat);
+      materials.push(mat);
+    }
+    return mat;
+  };
+
   /** A square's leaves: its geometry, its draw, its material. Each kind of geometry of a form is one shader. */
   const makeLayer = (d: SquareDef) => {
     const { L, name, uFocus } = d;
@@ -3564,24 +3589,29 @@ export function createGrass(options: GrassOptions): Grass {
     /** How much of the layer is drawn, 0..1: a near layer comes and goes with the eye's distance (see `update`). */
     const uGate = uniform(isLieOnly ? 0 : 1);
     const uUseFocusDist = uniform(0);
-    const uSquare = uniform(inForm);
     const draw = squareDefs.indexOf(d);
     (drawArgs.array as Uint32Array)[draw * 5] = L.blades * layerRings.length * (foldedLayer ? 12 : 6);
     const geo = bladeGeometry(L.blades, layerRings, foldedLayer);
     geo.instanceCount = total;
     geo.setIndirect(drawArgs, draw * 20);
-    const { size, at: sqAt, kept, rings } = form.squareOf(int(uSquare));
-    const mat = leafMaterial(
-      () => form.plantOf(uSquare),
-      { fine, field: true, range: L.range, spacing: size.y, kept, folded: foldedLayer, horizon: fine ? false : sqAt.z, ringYs: [...layerRings.map((r) => r[1]), 1], tuftRings: fine ? undefined : rings },
-      fine ? (foldedLayer ? "Folded" : "Flat") : "Tufts",
-    );
+    const kind = fine ? (foldedLayer ? "Folded" : "Flat") : "Tufts";
+    // (A tuft's joints are a row of the table, `tuftRings`; a fine leaf's are written into its shader, `ringYs`.
+    // `range` is the first such square's and is not read: the shader takes `spacing` and `kept`, from the table.)
+    const ringYs = [...layerRings.map((r) => r[1]), 1];
+    const mat = kindMaterial(fine ? `${kind}:${ringYs.join()}` : kind, (uSquare) => {
+      const { size, at: sqAt, kept, rings } = form.squareOf(int(uSquare));
+      return leafMaterial(
+        () => form.plantOf(uSquare),
+        { fine, field: true, range: L.range, spacing: size.y, kept, folded: foldedLayer, horizon: fine ? false : sqAt.z, ringYs, tuftRings: fine ? undefined : rings },
+        kind,
+      );
+    });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `grass-${name}`;
+    squareOfMesh.set(mesh, inForm);
     // (Its plants are wherever the camera is; there is no box to cull it by.)
     mesh.frustumCulled = false;
     geometries.push(geo);
-    materials.push(mat);
     group.add(mesh);
     if (fine && !isLieOnly) fineSquares.push({ uFocus, uGate, range: L.range });
     return { uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, draw, total, leaves: total * L.blades };
