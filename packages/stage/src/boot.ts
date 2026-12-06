@@ -16,6 +16,16 @@ export interface WebGpuBootOptions {
   antialias?: boolean;
   timestamps?: boolean;
   onDeviceLost?: (reason: string) => void;
+  /**
+   * Build render/compute pipelines asynchronously (default `true`): `makePipelinesAsync`
+   * hooks three.js so draws inside `pipelinesOf(renderer).async(...)` skip objects whose
+   * pipeline is still compiling instead of stalling the frame. If three.js's internals
+   * don't match the hook, boot logs one `console.warn` and pipelines build synchronously.
+   * Pass `false` to build every pipeline synchronously, as three.js does by default; then
+   * the hook is never installed, nothing is logged, and `pipelinesOf(renderer)` is `null`.
+   * The library never reads the URL for this — a host may map e.g. `?pipelines=sync` here.
+   */
+  asyncPipelines?: boolean;
 }
 
 /**
@@ -76,7 +86,13 @@ export async function initWebGpuRenderer(
     }
   };
 
-  makePipelinesAsync(renderer);
+  if ((options.asyncPipelines ?? true) && !makePipelinesAsync(renderer)) {
+    console.warn(
+      "[webgpu] async pipeline building is off: this three.js build's renderer internals " +
+        "(_pipelines.getForRender/getForCompute/isReady, backend.compute) don't match the hook, " +
+        "so pipelines compile synchronously and may stall frames.",
+    );
+  }
 
   const info = adapter.info;
   const chip = [info?.vendor, info?.architecture].filter(Boolean).join(" ");
