@@ -207,6 +207,10 @@ class TreeArena {
   readonly maxNodes: number;
   private reqFootStems: number | undefined;
   private singleStemClearY = 0;
+  private standEnclosed = false;
+  private activeLeanRad = 0;
+  private leanCos = 1;
+  private leanSin = 0;
 
   count = 0;
   minLiveBud = 0;
@@ -335,6 +339,7 @@ class TreeArena {
     maxNodes = 9600,
     singleStemClearY = 0,
     reqFootStems?: number,
+    standEnclosed = false,
   ) {
     this.dna = dna;
     this.seed = seed;
@@ -344,6 +349,7 @@ class TreeArena {
     this.maxNodes = maxNodes;
     this.singleStemClearY = singleStemClearY;
     this.reqFootStems = reqFootStems;
+    this.standEnclosed = standEnclosed;
     this.liveNodes = new Int32Array(maxNodes);
     this.activeNodes = new Int32Array(maxNodes);
 
@@ -436,6 +442,7 @@ class TreeArena {
     totalYears: number,
     singleStemClearY = 0,
     reqFootStems?: number,
+    standEnclosed = false,
   ): void {
     const prevCount = this.count;
     if (prevCount > 0) {
@@ -450,6 +457,7 @@ class TreeArena {
     this.flushModActive = false;
     this.singleStemClearY = singleStemClearY;
     this.reqFootStems = reqFootStems;
+    this.standEnclosed = standEnclosed;
     this.dna = dna;
     this.seed = seed;
     this.rng = new Random(hashSeed(seed) ^ 0x51a7c309);
@@ -471,23 +479,49 @@ class TreeArena {
     const root = this.addNode(origin[0], origin[1], origin[2], -1, 0, false, 0, [0, 1, 0], 0, tipR);
     this.tBud[root] = 0;
 
-    // Basal multi-stem sprouting for shrubs or probabilistic clumped trees
+    // Basal multi-stem sprouting for basitonic shrubs or clumped trees
     const multiStem =
       this.singleStemClearY > 0
         ? 1
         : this.reqFootStems !== undefined
           ? clamp(Math.round(this.reqFootStems), 1, 16)
-          : dna.basalShootRate >= 0.65
-            ? Math.round(3 + rng.range(0, 3))
-            : dna.basalShootRate > 0.05 && rng.chance(dna.basalShootRate)
-              ? rng.chance(0.55) ? 2 : 3
-              : 1;
+          : dna.basalStems >= 2
+            ? dna.basalStems
+            : dna.basalShootRate >= 0.65
+              ? Math.round(3 + rng.range(0, 3))
+              : dna.basalShootRate > 0.05 && rng.chance(dna.basalShootRate)
+                ? rng.chance(0.55) ? 2 : 3
+                : 1;
 
-    const firstStep = clamp(dna.internodeLen * 0.85, 0.14, 0.42);
+    const activeLeanDeg =
+      dna.trunkLeanDeg > 0 && this.singleStemClearY <= 0 && !this.standEnclosed && multiStem === 1
+        ? dna.trunkLeanDeg
+        : 0;
+    this.activeLeanRad = activeLeanDeg * DEG;
+    if (activeLeanDeg > 0) {
+      const LEAN_SALT = 0x6c65616e;
+      const way = new Random(hashSeed(this.seed) ^ LEAN_SALT).next() * 2 * Math.PI;
+      this.leanCos = Math.cos(way);
+      this.leanSin = Math.sin(way);
+    } else {
+      this.leanCos = 1;
+      this.leanSin = 0;
+    }
+
+    const firstStep = clamp(dna.internodeLen * 0.85, dna.basitony >= 0.45 ? 0.09 : 0.14, 0.42);
     if (multiStem === 1) {
-      const lean = this.singleStemClearY > 0 ? 0 : rng.range(0, 0.08 * dna.gnarl);
-      const a = this.singleStemClearY > 0 ? 0 : rng.range(0, Math.PI * 2);
-      const d = this.singleStemClearY > 0 ? ([0, 1, 0] as V3) : norm(lean * Math.cos(a), 1, lean * Math.sin(a));
+      let d: V3;
+      if (this.singleStemClearY > 0) {
+        d = [0, 1, 0];
+      } else if (this.activeLeanRad > 0) {
+        const j = rng.range(-0.04, 0.04) * dna.gnarl;
+        const sinL = Math.sin(this.activeLeanRad);
+        d = norm(sinL * this.leanCos + j, Math.cos(this.activeLeanRad), sinL * this.leanSin + j);
+      } else {
+        const lean = rng.range(0, 0.08 * dna.gnarl);
+        const a = rng.range(0, Math.PI * 2);
+        d = norm(lean * Math.cos(a), 1, lean * Math.sin(a));
+      }
       const n1 = this.addNode(
         origin[0] + d[0] * firstStep,
         origin[1] + d[1] * firstStep,
@@ -506,7 +540,16 @@ class TreeArena {
       const baseTurn = rng.range(0, Math.PI * 2);
       for (let s = 0; s < multiStem; s++) {
         const a = baseTurn + (s * Math.PI * 2) / multiStem + rng.range(-0.25, 0.25);
-        const tilt = dna.basalShootRate >= 0.65 ? rng.range(16, 36) * DEG : rng.range(8, 22) * DEG;
+        const tierT =
+          s % 2 === 1
+            ? 0.50 + 0.50 * (s / Math.max(1, multiStem - 1))
+            : 0.45 * (s / Math.max(1, multiStem - 1));
+        const tilt =
+          dna.basitony >= 0.45
+            ? (16 + 52 * tierT + rng.range(-5, 5)) * DEG
+            : dna.basalShootRate >= 0.65
+              ? rng.range(16, 36) * DEG
+              : rng.range(8, 22) * DEG;
         const d = norm(Math.sin(tilt) * Math.cos(a), Math.cos(tilt), Math.sin(tilt) * Math.sin(a));
         const st = this.addNode(
           origin[0] + d[0] * firstStep,
@@ -884,18 +927,29 @@ class TreeArena {
     }
 
     const topLocal = Math.max(1.5, maxTopY - this.origin[1]);
+    const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
+    const highBoleClear =
+      !isExcurrentWhorled && dna.basitony < 0.45 && dna.crownBreakFrac >= 0.42 && dna.shadeTolerance <= 0.42;
     const clearFrac =
-      dna.phyllotaxis !== "whorled" && dna.apicalDominance < 0.60
-        ? 0.10
-        : Math.max(0.48 * (1 - dna.shadeTolerance), dna.phyllotaxis === "whorled" && dna.subCrownClumping > 0.4 ? dna.crownBreakFrac * 0.86 : 0);
+      dna.basitony >= 0.45
+        ? 0.01
+        : isExcurrentWhorled
+          ? dna.shadeTolerance >= 0.74
+            ? 0.02
+            : 0.44 * Math.pow(1 - dna.shadeTolerance, 1.25)
+          : highBoleClear
+            ? clamp(dna.crownBreakFrac * 0.94, 0.28, 0.68)
+            : dna.apicalDominance < 0.60
+              ? 0.10
+              : 0.42 * (1 - dna.shadeTolerance);
     const maxLowLight =
-      dna.phyllotaxis === "whorled"
+      isExcurrentWhorled
         ? 1.8 + 1.8 * dna.shadeTolerance + (dna.subCrownClumping > 0.4 ? 3.2 : 0)
-        : 1.2 + 1.2 * dna.shadeTolerance;
+        : 1.2 + 1.2 * dna.shadeTolerance + (highBoleClear ? 2.6 : 0);
 
     // Gentle light-starvation threshold calibrated for interior bare wood segments
-    const dropRatio = 0.03 + 0.14 * Math.pow(1 - dna.shadeTolerance, 1.35);
-    const pruneExp = dna.phyllotaxis === "whorled" ? -0.78 : -0.68;
+    const dropRatio = (dna.basitony >= 0.45 ? 0.018 : 0.03) + 0.14 * Math.pow(1 - dna.shadeTolerance, 1.35);
+    const pruneExp = isExcurrentWhorled ? -0.78 : -0.68;
     const { lutPruneLc } = this;
     if (this.cachedPruneExp !== pruneExp) {
       this.cachedPruneExp = pruneExp;
@@ -930,9 +984,9 @@ class TreeArena {
     const lLen = this.liveNodeLen;
     const lNodes = this.liveNodes;
     const origY = this.origin[1];
-    const minProtY = Math.min(1.45, dna.matureHeight * 0.075);
-    const isNotWhorled = dna.phyllotaxis !== "whorled";
-    const isWhorled = !isNotWhorled;
+    const minProtY = dna.basitony >= 0.45 ? 0.02 : Math.min(1.45, dna.matureHeight * 0.075);
+    const isNotWhorled = !isExcurrentWhorled;
+    const isWhorled = isExcurrentWhorled;
     let killedAny = false;
     for (let li = 1; li < lLen; li++) {
       const c = lNodes[li];
@@ -944,9 +998,11 @@ class TreeArena {
       const skyC = this.sky[c];
       const radC = this.radius[c];
       const glC = this.gatheredLight[c];
+      const relH = (this.py[c] - origY) / topLocal;
       if (
         isNotWhorled &&
         ordC === 1 &&
+        !(highBoleClear && relH < clearFrac) &&
         (radC >= 0.015 || glC >= 0.90) &&
         skyC >= 0.20 &&
         this.py[c] - origY >= minProtY
@@ -962,25 +1018,29 @@ class TreeArena {
           : lc <= 256
             ? glC * lutPruneLc[lc]
             : glC * Math.exp(pruneExp * Math.log(lc));
-      const relH = (this.py[c] - origY) / topLocal;
-      const lowCompPoint = 0.48 - 0.34 * dna.shadeTolerance;
+      const lowCompPoint = 0.48 - 0.34 * dna.shadeTolerance + (highBoleClear ? 0.22 : 0);
       const lowerCrownSenescence =
+        dna.basitony < 0.45 &&
         ordC === 1 &&
-        age >= 6 &&
+        age >= (highBoleClear ? 4 : 6) &&
         topLocal >= 6.0 &&
         relH < clearFrac &&
         this.py[c] + 0.6 < secondOrder1Y &&
-        (isWhorled || skyC < 0.30) &&
+        (isWhorled || skyC < (highBoleClear ? 0.64 : 0.30)) &&
         (avgLight < lowCompPoint || glC < maxLowLight);
       const keepBridge =
         isNotWhorled &&
         ordC >= 2 &&
         ordC <= 3 &&
-        (skyC >= 0.20 || (ordC === 2 && radC >= 0.010)) &&
+        (skyC >= 0.20 || (ordC === 2 && radC >= 0.010 && !highBoleClear)) &&
         avgLight >= dropRatio * 0.32;
       const underLit = !keepBridge && (meanLight < dropRatio || lowerCrownSenescence);
       const interiorBare =
-        ordC >= 3 && age > dna.foliageRetentionYears + 4 && skyC < 0.16 && glC < 0.14;
+        dna.basitony < 0.45 &&
+        ordC >= 3 &&
+        age > dna.foliageRetentionYears + 4 &&
+        skyC < 0.16 &&
+        glC < 0.14;
 
       if (underLit || interiorBare) {
         const p = parent[c];
@@ -1025,7 +1085,8 @@ class TreeArena {
    */
   pruneCrowdedTips(year: number, minAge = 0): void {
     const { dna, liveNodeLen, liveNodes, alive, order, px, py, pz, radius, birthYear, limbId } = this;
-    if (liveNodeLen < 24 || dna.phyllotaxis === "whorled" || dna.matureHeight < 4.5) return;
+    const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
+    if (liveNodeLen < 24 || isExcurrentWhorled || dna.matureHeight < 4.5) return;
     const minIntraDist = clamp(0.33 - 0.04 * dna.shadeTolerance, 0.29, 0.33) * clamp(dna.internodeLen / 0.35, 0.42, 1.02);
     const crossMult = dna.subCrownClumping > 0.28 && dna.curtainLength < 0.8 ? 1 + 0.52 * dna.subCrownClumping : 1.0;
     const minInterDist = minIntraDist * crossMult;
@@ -1176,6 +1237,86 @@ class TreeArena {
     if (totalPruned > 0) this.compactNodes();
   }
 
+  /**
+   * Post-growth senescence of shaded interior `order >= 2` sub-canopy shoots inside the vaulted lower bowl
+   * driven by `undersideLift` and final 3D `SkyGrid` shading (preserves primary scaffold boughs & RNG).
+   */
+  pruneSubCanopyVault(): void {
+    const { dna, count, alive, order, px, py, pz, sky, firstChild, nextSibling, origin } = this;
+    if (dna.undersideLift <= 0.145 || dna.basitony >= 0.45 || count < 12) return;
+    const origX = origin[0];
+    const origY = origin[1];
+    const origZ = origin[2];
+    let topLocal = 0.5;
+    let rawCrownBase = 1e9;
+    let maxR = 0.25;
+    for (let i = 1; i < count; i++) {
+      if (alive[i] !== 1) continue;
+      const hy = py[i] - origY;
+      if (hy > topLocal) topLocal = hy;
+      if (order[i] >= 1 && hy < rawCrownBase) rawCrownBase = hy;
+      const rh = len2(px[i] - origX, pz[i] - origZ);
+      if (rh > maxR) maxR = rh;
+    }
+    if (rawCrownBase >= topLocal) return;
+    const subMaxY = new Float32Array(count);
+    const subMaxR = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      if (alive[i] !== 1) continue;
+      subMaxY[i] = py[i] - origY;
+      subMaxR[i] = len2(px[i] - origX, pz[i] - origZ);
+    }
+    for (let i = count - 1; i >= 1; i--) {
+      if (alive[i] !== 1) continue;
+      const p = this.parent[i];
+      if (p >= 0 && alive[p] === 1) {
+        if (subMaxY[i] > subMaxY[p]) subMaxY[p] = subMaxY[i];
+        if (subMaxR[i] > subMaxR[p]) subMaxR[p] = subMaxR[i];
+      }
+    }
+    const ulRamp = smoothstep01((dna.undersideLift - 0.145) / 0.32);
+    const vaultCeil = rawCrownBase + (0.28 + 0.34 * ulRamp) * (topLocal - rawCrownBase);
+    const vaultRad = (0.36 + 0.44 * ulRamp) * maxR;
+    const maxSky = 0.44 + 0.48 * ulRamp;
+    let killed = false;
+    for (let i = 1; i < count; i++) {
+      if (alive[i] !== 1 || order[i] < 1) continue;
+      const hy = py[i] - origY;
+      const rh = len2(px[i] - origX, pz[i] - origZ);
+      if (hy < vaultCeil && rh < vaultRad && subMaxY[i] < vaultCeil && subMaxR[i] < vaultRad * 1.10 && sky[i] < maxSky) {
+        this.markDeadSubtree(i, false);
+        killed = true;
+      }
+    }
+    // Trim any newly naked interior `order >= 1` short branch stubs inside the shaded vault while keeping reaching scaffolds intact
+    if (killed) {
+      let trimmed = true;
+      while (trimmed) {
+        trimmed = false;
+        for (let i = 1; i < count; i++) {
+          if (alive[i] !== 1 || order[i] < 1) continue;
+          let hasLiveKid = false;
+          for (let c = firstChild[i]; c !== -1; c = nextSibling[c]) {
+            if (alive[c] === 1) {
+              hasLiveKid = true;
+              break;
+            }
+          }
+          if (!hasLiveKid) {
+            const hy = py[i] - origY;
+            const rh = len2(px[i] - origX, pz[i] - origZ);
+            if (hy < vaultCeil && rh < vaultRad) {
+              alive[i] = 0;
+              this.tBud[i] = 0;
+              trimmed = true;
+            }
+          }
+        }
+      }
+      this.compactNodes();
+    }
+  }
+
   private flushYear = 1;
   private flushHeightSat = 1;
   private flushTopLocal = 1;
@@ -1240,9 +1381,10 @@ class TreeArena {
     const origZ = origin[2];
     const tipR = dna.tipRadiusMm / 1000;
     const isWhorledPhyllo = dna.phyllotaxis === "whorled";
+    const isExcurrentWhorled = isWhorledPhyllo && dna.apicalDominance >= 0.65;
     const curTopH = py[from] - origY;
     const radialHoriz = len2(px[from] - origX, pz[from] - origZ);
-    const radHydCoeff = !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72 ? 0.34 : 0.30;
+    const radHydCoeff = !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72 ? 0.34 : 0.30;
     const effHyd = hydPath[from] + radHydCoeff * radialHoriz * dna.hydraulicResistance;
     const hydFrac = order === 0 ? 0 : effHyd / maxHydPath;
     if (order >= 1 && hydFrac >= 1.04) {
@@ -1251,6 +1393,7 @@ class TreeArena {
     }
     const hydFactor = order === 0 ? 1 : clamp((1.04 - hydFrac) / 0.38, 0.08, 1);
     const overMature = order === 0 && curTopH >= dna.matureHeight * 0.88;
+    const heightCeilingStop = dna.basitony >= 0.45 && curTopH >= dna.matureHeight * 0.96 && initDy > 0.25;
     const kSteps =
       order === 0
         ? overMature
@@ -1258,14 +1401,16 @@ class TreeArena {
           : heightSaturation > 0.44 && curTopH > 1.8 && curTopH < dna.matureHeight * 0.72 && sky[from] > 0.45
             ? 2
             : 1
-        : ((order <= 3 && (isOnAxis || initDy > 0.42) && initDy > 0.30) ||
-            (!isWhorledPhyllo && order <= 2 && initDy > 0.14)) &&
-            rank[from] < (isWhorledPhyllo ? 8 : 14) &&
-            sky[from] > 0.42 &&
-            heightSaturation > 0.34 &&
-            hydFactor > 0.50
-          ? 2
-          : clamp(Math.round(vig * 0.95), 1, 2);
+        : heightCeilingStop
+          ? 1
+          : ((order <= 3 && (isOnAxis || initDy > 0.42) && initDy > 0.30) ||
+              (!isExcurrentWhorled && order <= 2 && initDy > 0.14)) &&
+              rank[from] < (isExcurrentWhorled ? 8 : 14) &&
+              sky[from] > 0.42 &&
+              heightSaturation > 0.34 &&
+              hydFactor > 0.50
+            ? 2
+            : clamp(Math.round(vig * 0.95), 1, 2);
     const rankDecay =
       order === 1
         ? Math.exp(-0.012 * rank[from])
@@ -1273,23 +1418,28 @@ class TreeArena {
           ? Math.exp(-0.022 * rank[from])
           : Math.exp(-0.042 * rank[from]);
     const extScale = order === 0 ? 1.0 : dna.lateralExtension * hydFactor;
+    const leadOrder0Len =
+      0.92 +
+      0.026 * smoothstep01((dna.shadeTolerance - 0.65) / 0.18) * (1 - smoothstep01((dna.apicalDominance - 0.65) / 0.18));
     const orderLenScale =
       order === 0
-        ? (overMature ? 0.24 : 0.92)
+        ? (overMature ? 0.24 : leadOrder0Len)
         : 0.96 * extScale * (order === 1 ? 1 : order === 2 ? 0.84 : order === 3 ? 0.7056 : 0.592704) * rankDecay;
     const apicalRelease =
       order <= 1
         ? 1 + 0.44 * (1 - dna.apicalDominance * 0.82) * clamp(1.1 - curTopH / Math.max(1, dna.matureHeight), 0.15, 1.1)
         : 1;
     const tallVault =
-      !isWhorledPhyllo && dna.curtainLength < 0.8 && order >= 1 && dna.matureHeight >= 15 && initDy > 0.14
+      !isExcurrentWhorled && dna.curtainLength < 0.8 && order >= 1 && dna.matureHeight >= 15 && initDy > 0.14
         ? 1 + (0.36 + 0.18 * dna.gnarl) * smoothstep01((initDy - 0.14) / 0.42) * clamp((0.90 - curTopH / dna.matureHeight) / 0.45, 0.28, 1.0)
         : 1;
+    const ceilingDamp = curTopH >= dna.matureHeight * 0.92 ? clamp(1 - (curTopH / dna.matureHeight - 0.92) / 0.18, 0.38, 1) : 1;
     const stepLen =
       baseStep *
       orderLenScale *
       apicalRelease *
       tallVault *
+      ceilingDamp *
       clamp(0.72 + 0.18 * vig, 0.58, 1.24) *
       clamp(0.6 + 0.45 * heightSaturation, 0.58, 1.12);
 
@@ -1304,6 +1454,10 @@ class TreeArena {
     let newLen = 0;
     let hydPause = false;
     const decurrentStrength = clamp((0.62 - dna.apicalDominance) / 0.28, 0, 1);
+    const minGroundFloor = origY + (dna.basitony >= 0.45 ? 0.04 : 0.08);
+    const hasElbowRun = dna.elbowRun > 0.1 && order >= 1;
+    const elbowTargetSteps = hasElbowRun ? clamp(Math.round(dna.elbowRun / Math.max(0.15, stepLen)), 2, 4) : 0;
+    const hydReach = clamp(0.14 + 0.46 * (dna.lateralExtension / Math.max(0.55, dna.hydraulicResistance)), 0.10, 0.98);
 
     for (let m = 0; m < kSteps && this.count < this.maxNodes - 4; m++) {
       if (order >= 1) {
@@ -1354,19 +1508,19 @@ class TreeArena {
       let obFz = 0;
       if (grid.hasObstacles) {
         const ob = grid.obstacleForce(x + d[0] * stepLen, y + d[1] * stepLen, z + d[2] * stepLen);
-        if (ob.blocked || y + d[1] * stepLen < origY + 0.08) {
+        if (ob.blocked || y + d[1] * stepLen < minGroundFloor) {
           break;
         }
         obFx = ob.fx;
         obFy = ob.fy;
         obFz = ob.fz;
-      } else if (y + d[1] * stepLen < origY + 0.08) {
+      } else if (y + d[1] * stepLen < minGroundFloor) {
         break;
       }
 
-      // Correlated organic gnarl
+      // Correlated organic gnarl (damped along straight runs between elbows when elbowRun > 0)
       const j = rng.onSphere();
-      const gnarlAmp = (order === 0 ? 0.16 : 0.28) * dna.gnarl;
+      const gnarlAmp = (order === 0 ? 0.16 : 0.28) * dna.gnarl * (hasElbowRun ? 0.15 : 1);
       wx = 0.62 * wx + gnarlAmp * j[0];
       wy = 0.62 * wy + gnarlAmp * j[1] * 0.7;
       wz = 0.62 * wz + gnarlAmp * j[2];
@@ -1377,11 +1531,18 @@ class TreeArena {
       let tz = sDz * dna.phototropism * horizPhoto;
       let ty = Math.max(0, sDy - (order === 0 ? 0.58 : 0.72)) * dna.phototropism * (order === 0 ? 0.68 : 0.18);
 
-      const hFrac = clamp((y - origY) / Math.max(1, dna.matureHeight), 0, 1);
+      const hFrac = clamp((y - origY) / Math.max(0.6, dna.matureHeight), 0, 1);
       if (order === 0) {
         const postBreak = dna.apicalDominance < 0.72 ? smoothstep01((hFrac - dna.crownBreakFrac * 0.9) / 0.25) : 0;
-        const orthoLift = dna.leaderGravitropism * (0.62 * (1 - 0.45 * postBreak));
+        const roofLeadDamp = dna.roofFlattening > 0.25 ? 1 - 0.55 * smoothstep01((hFrac - 0.70) / 0.25) * dna.roofFlattening : 1;
+        const orthoLift = dna.leaderGravitropism * (0.62 * (1 - 0.45 * postBreak)) * roofLeadDamp;
         ty += orthoLift;
+        if (this.activeLeanRad > 0) {
+          const leanFade = clamp(1 - hFrac / Math.max(0.28, dna.crownBreakFrac * 1.15), 0, 1);
+          const leanPull = Math.sin(this.activeLeanRad) * (0.42 + 0.92 * leanFade);
+          tx += this.leanCos * leanPull;
+          tz += this.leanSin * leanPull;
+        }
         if (postBreak > 0.05) {
           const dxo = x - origX;
           const dzo = z - origZ;
@@ -1396,7 +1557,7 @@ class TreeArena {
         const isCurtainShoot = dna.curtainLength > 0.15 && order >= dna.curtainOrder && rank[from] >= 1;
         const crownRelH = clamp((hFrac - dna.crownBreakFrac * 0.75) / Math.max(0.24, 0.82 - dna.crownBreakFrac * 0.75), 0, 1);
         const upperDomeMask = smoothstep01((crownRelH - 0.16) / 0.34);
-        const lowerSkirtMask = dna.apicalDominance < 0.56 && !isWhorledPhyllo && dna.curtainLength < 0.8 ? 1 - smoothstep01((hFrac - 0.10) / 0.26) : 0;
+        const lowerSkirtMask = dna.apicalDominance < 0.56 && !isExcurrentWhorled && dna.curtainLength < 0.8 ? 1 - smoothstep01((hFrac - 0.10) / 0.26) : 0;
         const proximalLowDamp = 1 - 0.80 * lowerSkirtMask * (1 - smoothstep01((rank[from] - 4.5) / 3.5));
         // Continuous height-stratified crown mechanics: sweeping lower pasture S-boughs + rounded upper dome
         const tipUpturn = dna.lateralPlagiotropism * 0.32 * smoothstep01((rank[from] - 1.8) / 5.5);
@@ -1429,28 +1590,42 @@ class TreeArena {
                 (1 - dna.apicalDominance * 0.50)
               : 0;
           ty += (1 - dna.lateralPlagiotropism) * (vaultBoost + dna.leaderGravitropism * (0.35 + 0.65 * upperDomeMask) * (order === 1 ? 0.24 : 0.11));
-          const browseMinY = dna.basalShootRate < 0.2 && !isWhorledPhyllo && dna.curtainLength < 0.8 ? Math.min(1.45, dna.matureHeight * 0.09) : 0.25;
-          if (y - origY < browseMinY + 0.6 && d[1] < 0.05) {
+          if (dna.undersideLift > 0.25 && dna.crownBreakFrac < 0.35 && !isExcurrentWhorled && order === 1 && rank[from] <= 4 && hFrac < 0.45) {
+            ty += 0.16 * dna.undersideLift * clamp(0.65 - d[1], 0, 1);
+          }
+          const roofStart = 0.88 - 0.20 * dna.roofFlattening;
+          const roofT = dna.roofFlattening > 0.20 ? smoothstep01((hFrac - roofStart) / 0.18) * dna.roofFlattening : 0;
+          if (roofT > 0.02) {
+            ty -= roofT * (0.36 + 0.42 * Math.max(0, d[1]));
+            const rOutR = len2(x - origX, z - origZ);
+            if (rOutR > 0.20) {
+              const outPush = 0.20 * roofT * sSky;
+              tx += ((x - origX) / rOutR) * outPush;
+              tz += ((z - origZ) / rOutR) * outPush;
+            }
+          }
+          const browseMinY = dna.basitony >= 0.45 ? 0 : dna.basalShootRate < 0.2 && !isExcurrentWhorled && dna.curtainLength < 0.8 ? Math.min(1.45, dna.matureHeight * 0.09) : 0.25;
+          if (browseMinY > 0 && y - origY < browseMinY + 0.6 && d[1] < 0.05) {
             ty += 0.28 * clamp((browseMinY + 0.6 - (y - origY)) / 0.6, 0, 1);
           }
           const dxo = x - origX;
           const dzo = z - origZ;
           const rOut = len2(dxo, dzo);
           const rimRefH =
-            !isWhorledPhyllo && dna.curtainLength < 0.8
+            !isExcurrentWhorled && dna.curtainLength < 0.8
               ? Math.max(topLocal, dna.matureHeight * (0.56 + 0.16 * (1 - hFrac)))
               : Math.max(2.4, topLocal);
-          const outSpreadFrac = rOut / Math.max(2.4, rimRefH);
-          if (!isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.62 && outSpreadFrac > 0.40) {
-            const rimOver = clamp((outSpreadFrac - 0.40) / 0.15, 0, 1);
+          const outSpreadFrac = rOut / Math.max(1.2, rimRefH);
+          if (!isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.68 && outSpreadFrac > hydReach) {
+            const rimOver = clamp((outSpreadFrac - hydReach) / 0.15, 0, 1);
             ty += (order === 1 ? 0.44 : 0.32) * rimOver * clamp(1 - d[1], 0.14, 1.0);
           }
           if (order === 1 && (spreadBias > 0.22 || (dna.subCrownClumping > 0.5 && hFrac >= dna.crownBreakFrac))) {
             if (rOut > 0.22) {
               const spreadRamp = neighbors && neighbors.length > 0 ? 1.0 : 0.72 + 0.28 * smoothstep01((hFrac - 0.24) / 0.28);
               const spreadDamp =
-                !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.62
-                  ? clamp(1 - (outSpreadFrac - 0.40) / 0.14, 0.03, 1.0)
+                !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.68
+                  ? clamp(1 - (outSpreadFrac - hydReach) / 0.14, 0.03, 1.0)
                   : 1.0;
               const radial = 0.11 * spreadRamp * spreadDamp * Math.max(spreadBias, dna.subCrownClumping * 0.65) * sSky * hydFactor;
               tx += (dxo / rOut) * radial;
@@ -1458,9 +1633,9 @@ class TreeArena {
             }
           }
         }
-        if (!isCurtainShoot && dna.apicalDominance < 0.72 && !isWhorledPhyllo && order >= 1 && order <= 3 && rank[from] <= 22) {
+        if (!isCurtainShoot && dna.apicalDominance < 0.72 && !isExcurrentWhorled && order >= 1 && order <= 3 && rank[from] <= 22) {
           if (m === 0 || stepLen >= grid.cell * 0.65) {
-            const colReach = clamp(Math.max(stepLen * 4.5, dna.matureHeight * 0.19), 1.6, 4.1);
+            const colReach = clamp(Math.max(stepLen * 4.5, dna.matureHeight * 0.19), 0.7, 4.1);
             grid.sampleColonizationInto(x, y, z, colReach, elColTmp);
           }
           if (elColTmp[3] > 0.16) {
@@ -1469,9 +1644,9 @@ class TreeArena {
             const rCur = len2(x - origX, z - origZ);
             const radOut = elColTmp[0] * (x - origX) + elColTmp[2] * (z - origZ) > 0;
             const radCap =
-              dna.curtainLength < 0.8 && dna.apicalDominance < 0.62 && rCur > Math.max(2.4, topLocal * 0.40) && radOut
+              dna.curtainLength < 0.8 && dna.apicalDominance < 0.68 && rCur > Math.max(1.2, topLocal * hydReach) && radOut
                 ? 0.08
-                : order === 1 && rCur > dna.matureHeight * 0.27 && radOut
+                : order === 1 && rCur > dna.matureHeight * Math.min(0.60, hydReach * 0.72) && radOut
                   ? 0.12
                   : 1.0;
             tx += elColTmp[0] * colGain * radCap;
@@ -1665,8 +1840,10 @@ class TreeArena {
       } else if (tipH >= this.singleStemClearY && tipH >= dna.matureHeight * 0.72 && contRun >= 2) {
         sympProb = clamp(dna.sympodialRate * 0.65 + 0.48, 0.60, 0.94);
       }
+    } else if (hasElbowRun && order >= 1) {
+      sympProb = contRun >= elbowTargetSteps ? 0.92 : 0.05;
     } else if (order >= 1 && dna.sympodialRate >= 0.08) {
-      const minCont = order === 1 && !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72 ? 3 : 2;
+      const minCont = order === 1 && !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72 ? 3 : 2;
       sympProb =
         contRun >= minCont
           ? clamp(
@@ -1681,9 +1858,17 @@ class TreeArena {
     this.tBud[tip] = aborted ? 0 : 1;
 
     // Spawn new axillary buds along the newly grown metamers
+    const highClearBole =
+      !isExcurrentWhorled && dna.basitony < 0.45 && dna.crownBreakFrac >= 0.42 && dna.shadeTolerance <= 0.42;
     for (let m = 0; m < newLen; m++) {
       const nd = newNodes[m];
       if (this.singleStemClearY > 0 && order === 0 && py[nd] - origY < this.singleStemClearY) continue;
+      if (highClearBole && order === 0 && !(aborted && m === newLen - 1)) {
+        const trunkLocalY = py[nd] - origY;
+        if (trunkLocalY < boleMin * 0.72 || (year >= 6 && trunkLocalY < dna.matureHeight * dna.crownBreakFrac * 0.55)) {
+          continue;
+        }
+      }
       const isLast = m === newLen - 1;
       const nodeAz = this.az[nd];
       const nodeHFrac = clamp((py[nd] - origY) / Math.max(1, dna.matureHeight), 0, 1);
@@ -1735,12 +1920,13 @@ class TreeArena {
         } else {
           // Amphitonic sympodial bifurcation on Order >= 2 shoots; keep Order 1 bough splits 3D for balanced crown dome height
           const forkCount = vig > 1.9 && order === 1 && dna.subCrownClumping > 0.45 && rng.chance(0.42) ? 3 : 2;
+          const elbowBoost = hasElbowRun ? 12 * clamp(dna.elbowRun, 0, 1) : 0;
           const baseForkAng =
             order >= 2
-              ? clamp((26 + 18 * dna.gnarl + 0.25 * dna.branchAngleDeg) * DEG, 24 * DEG, 48 * DEG)
-              : clamp((20 + 16 * dna.gnarl + 0.20 * dna.branchAngleDeg) * DEG, 18 * DEG, 40 * DEG);
+              ? clamp((26 + elbowBoost + 18 * dna.gnarl + 0.25 * dna.branchAngleDeg) * DEG, 24 * DEG, 58 * DEG)
+              : clamp((20 + elbowBoost + 16 * dna.gnarl + 0.20 * dna.branchAngleDeg) * DEG, 18 * DEG, 50 * DEG);
           const useAmphitonic = order >= 2 && dna.apicalDominance < 0.58;
-          const isDomeOrder1 = order === 1 && !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72;
+          const isDomeOrder1 = order === 1 && !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.72;
           for (let f = 0; f < forkCount; f++) {
             const flankAz = f === 0 ? -0.30 : f === 1 ? Math.PI + 0.30 : -Math.PI * 0.48;
             const coneAz = isDomeOrder1 && f === 0 ? -Math.PI * 0.46 : nodeAz + (f * Math.PI * 2) / forkCount;
@@ -1785,7 +1971,7 @@ class TreeArena {
           this.addBud(nd, budAz, insAngle);
           if (order === 0 && dna.budsPerNode >= 2 && isLast && py[nd] - origY >= boleMin) {
             this.addBud(nd, nodeAz + m * GOLDEN_ANGLE + 2.35, insAngle * 1.05);
-          } else if (order === 1 && !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance < 0.65 && isLast && py[nd] - origY >= boleMin) {
+          } else if (order === 1 && !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.65 && isLast && py[nd] - origY >= boleMin) {
             const altAz = budAz > Math.PI * 0.5 && budAz < Math.PI * 1.5 ? -0.24 : Math.PI + 0.24;
             this.addBud(nd, altAz + rng.range(-0.28, 0.28), insAngle * 0.94);
           }
@@ -1804,17 +1990,24 @@ class TreeArena {
     const { dna, count, rng, tgtKind, tgtIdx, tgtW, liveNodeLen: liveLenBefore, liveNodes } = this;
     if (count >= this.maxNodes - 240) return;
 
+    const isWhorled = dna.phyllotaxis === "whorled";
+    const isExcurrentWhorled = isWhorled && dna.apicalDominance >= 0.65;
     const boleMin =
-      dna.basalShootRate > 0.25 || dna.phyllotaxis === "whorled"
-        ? 0.35
-        : dna.apicalDominance < 0.58 && dna.curtainLength < 0.8
-          ? Math.min(1.75, dna.matureHeight * 0.095)
-          : Math.min(2.1, dna.matureHeight * 0.12);
+      dna.basitony >= 0.45
+        ? 0.08
+        : isExcurrentWhorled
+          ? dna.shadeTolerance >= 0.74
+            ? 0.14
+            : 0.35
+          : dna.basalShootRate > 0.25
+            ? 0.35
+            : dna.apicalDominance < 0.58 && dna.curtainLength < 0.8
+              ? Math.min(1.75, dna.matureHeight * 0.095)
+              : Math.min(2.1, dna.matureHeight * 0.12);
 
     const topLocal = maxTopY - this.origin[1];
     const hRatio = topLocal / Math.max(1, dna.matureHeight);
-    const isWhorled = dna.phyllotaxis === "whorled";
-    const heightSatExp = !isWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.58 ? 0.48 : 0.92;
+    const heightSatExp = !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.58 ? 0.48 : 0.92;
     const heightSaturation = clamp(1.12 * Math.exp(-heightSatExp * hRatio * hRatio), 0.14, 1.12);
     const ageProgress = clamp(year / Math.max(1, dna.matureYears), 0.05, 1.35);
     const intraLeafArea =
@@ -1831,7 +2024,11 @@ class TreeArena {
     this.flushYear = year;
     this.flushHeightSat = heightSaturation;
     this.flushTopLocal = topLocal;
-    const decurHydBoost = !isWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.58 ? 1.32 : 1.16;
+    const spreadRatio = dna.lateralExtension / Math.max(0.55, dna.hydraulicResistance);
+    const decurHydBoost =
+      !isExcurrentWhorled && dna.curtainLength < 0.8 && dna.apicalDominance < 0.58
+        ? clamp(1.32 + 0.45 * Math.max(0, spreadRatio - 0.65), 1.32, 1.72)
+        : 1.16;
     this.flushMaxHydPath = Math.max(2.6, dna.matureHeight * decurHydBoost);
     this.flushBaseStep = dna.internodeLen * (0.76 + 0.36 * clamp(dna.matureHeight / 20, 0.35, 1.45));
     this.flushSpreadBias = 1 - dna.apicalDominance;
@@ -1842,7 +2039,7 @@ class TreeArena {
     this.flushNeighbors = neighbors;
 
     // Populate lineage-aware module shyness hash for outer Order >= 1 shoots
-    this.flushModActive = year >= 7 && dna.subCrownClumping > 0.28 && !isWhorled && dna.curtainLength < 0.8 && liveLenBefore >= 40;
+    this.flushModActive = year >= 7 && dna.subCrownClumping > 0.28 && !isExcurrentWhorled && dna.curtainLength < 0.8 && liveLenBefore >= 40;
     if (this.flushModActive) {
       let mEp = ++this.modEpoch;
       if (mEp >= 1_000_000_000) {
@@ -2004,8 +2201,8 @@ class TreeArena {
     const { radius: radArr, birthYear: byArr, origin } = this;
     const origY = origin[1];
     const crownColonizeReach = clamp(dna.matureHeight * 0.19, 1.6, 4.1);
-    const isBroadCrown = dna.apicalDominance < 0.72 && dna.phyllotaxis !== "whorled";
-    const isWhorledPhyllo = dna.phyllotaxis === "whorled";
+    const isBroadCrown = dna.apicalDominance < 0.72 && !isExcurrentWhorled;
+    const isWhorledPhyllo = isExcurrentWhorled;
     for (let li = 0; li < liveLenBefore; li++) {
       const i = liveNodes[li];
       const v = vigorIn[i];
@@ -2342,6 +2539,20 @@ class TreeArena {
       }
     }
 
+    // Basitonic basal collar renewal shoots for multi-stem shrubs when single-stem mode is off
+    if (dna.basitony >= 0.50 && this.singleStemClearY <= 0 && year >= 2 && year <= 5) {
+      const collarProb = clamp(0.18 * dna.basitony, 0.08, 0.25);
+      for (let li = 0; li < liveLenBefore; li++) {
+        const i = liveNodes[li];
+        if (ordArr[i] === 0 && py[i] - origY < 0.22 && sky[i] > 0.30 && rng.chance(collarProb)) {
+          const az = rng.range(0, Math.PI * 2);
+          const ang = rng.range(28, 48) * DEG;
+          const bi = this.addBud(i, az, ang, true);
+          this.budVigor[bi] = 1.15;
+        }
+      }
+    }
+
     // Elongate active terminal & lateral buds
     const beforeBudCount = this.budCount;
     const treeScaleGate = clamp(dna.matureHeight / 8, 0.28, 1.0) / Math.sqrt(basalStems);
@@ -2540,8 +2751,9 @@ class TreeArena {
     const od4 = od3 * od;
     const od5 = od4 * od;
     const gravCoeff = 0.048;
-    const nonWeepingBroad = dna.curtainLength < 0.8 && dna.sprayHang < 0.45 && dna.phyllotaxis !== "whorled";
-    const pastureFloorEnable = dna.curtainLength < 0.8 && dna.basalShootRate < 0.25 && dna.matureHeight >= 10;
+    const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
+    const nonWeepingBroad = dna.curtainLength < 0.8 && dna.sprayHang < 0.45 && !isExcurrentWhorled;
+    const pastureFloorEnable = dna.curtainLength < 0.8 && dna.basalShootRate < 0.25 && dna.basitony < 0.45 && dna.matureHeight >= 10;
     const browseFloor = clamp(dna.matureHeight * 0.075, 1.15, 1.70);
     const origY = this.origin[1];
 
@@ -3059,9 +3271,7 @@ function extractCambiumTree(
     }
   }
 
-  if (!computeShadows) {
-    // Fast bridge path: skip extra winter filigree passes when `growCambium` exports coarse `GrownTree` clumps
-  } else if (dna.curtainOrder >= 3 && dna.curtainLength > 0.35) {
+  if (dna.curtainOrder >= 3 && dna.curtainLength > 0.35) {
     // Pendulous curtain shootlets driven continuously by `curtainLength` & `curtainOrder`
     const archChance = clamp(0.42 + 0.32 * dna.curtainLength, 0.42, 0.90);
     for (let j = 1; j < oldN && n < maxCap - 24; j++) {
@@ -3156,7 +3366,8 @@ function extractCambiumTree(
     // Terminal delicate twig network on outer tips (amphitonic horizontal dichotomy + exact Euclidean spatial hash exclusion)
     const fineBudgetEnd = Math.min(maxCap - 16, oldN + 3200);
     const twigAngle = clamp(dna.branchAngleDeg * 0.86, 32, 58) * DEG;
-    const isDecurrentFiligree = dna.phyllotaxis !== "whorled";
+    const isDecurrentFiligree = !(dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65);
+    const minFloor = dna.basitony >= 0.45 ? 0.04 : 0.25;
     let addedTipLen = 0;
 
     postBucket.fill(-1);
@@ -3231,7 +3442,7 @@ function extractCambiumTree(
         const nx = wX[j] + exDir1[0] * twigStep;
         const ny = wY[j] + exDir1[1] * twigStep;
         const nz = wZ[j] + exDir1[2] * twigStep;
-        if (ny < 0.25) continue;
+        if (ny < minFloor) continue;
         if (isDecurrentFiligree && hasNearbyTip(nx, ny, nz, postMinDist, j, wL[j])) continue;
         const c = appendChild(
           j,
@@ -3299,7 +3510,7 @@ function extractCambiumTree(
         const nx = wX[tipIdx] + exDir1[0] * subStep;
         const ny = wY[tipIdx] + exDir1[1] * subStep;
         const nz = wZ[tipIdx] + exDir1[2] * subStep;
-        if (ny < 0.25) continue;
+        if (ny < minFloor) continue;
         if (isDecurrentFiligree && hasNearbyTip(nx, ny, nz, postMinDist, tipIdx, wL[tipIdx])) continue;
         const c2 = appendChild(
           tipIdx,
@@ -3405,9 +3616,16 @@ function extractCambiumTree(
 
   // Continuous shade/density foliage placement scaled proportionally to each limb's radial reach
   let maxSkY = 1.0;
+  let rawCrownBase = 1e9;
+  let rawMaxR = 0.25;
   for (let j = 1; j < n; j++) {
-    if (nodeState[j] === 1 && skY[j] > maxSkY) maxSkY = skY[j];
+    if (nodeState[j] !== 1) continue;
+    if (skY[j] > maxSkY) maxSkY = skY[j];
+    if (skO[j] >= 1 && skY[j] < rawCrownBase) rawCrownBase = skY[j];
+    const rH = len2(skX[j], skZ[j]);
+    if (rH > rawMaxR) rawMaxR = rH;
   }
+  if (rawCrownBase > maxSkY) rawCrownBase = maxSkY * 0.35;
   const hasLateralChild = exHasLat;
   hasLateralChild.fill(0, 0, n);
   for (let j = 1; j < n; j++) {
@@ -3420,16 +3638,17 @@ function extractCambiumTree(
   const minKeepOrder = dna.apicalDominance >= 0.72 && dna.foliageRetentionYears >= 4 ? 1 : 2;
   const minSkyCut = clamp(0.44 - 0.32 * dna.shadeTolerance, 0.14, 0.40);
   const allowSubSprays = dna.foliageDensity >= 0.72;
+  const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
   const isPlagioShelf = dna.phyllotaxis === "whorled" && dna.lateralPlagiotropism > 0.65;
   const brachyYears = Math.round(
     clamp(1.4 + 0.50 * dna.foliageRetentionYears + 1.0 * dna.reiterationRate + 0.55 * dna.shadeTolerance, 2, 4),
   );
   const brachySkyMin = clamp(0.32 - 0.16 * dna.shadeTolerance, 0.16, 0.30);
   const brachySpacing = clamp(0.40 - 0.08 * dna.shadeTolerance - 0.08 * dna.reiterationRate, 0.26, 0.38);
-  const enableBrachy = dna.apicalDominance < 0.72 && dna.phyllotaxis !== "whorled" && dna.curtainLength < 0.8;
+  const enableBrachy = dna.apicalDominance < 0.72 && !isExcurrentWhorled && dna.curtainLength < 0.8;
 
   // Spatial tip-territory hash for moderate spray-breadth expansion on uncrowded outer shoots & spaced brachyblasts
-  const useTipHash = dna.apicalDominance < 0.72 && dna.phyllotaxis !== "whorled";
+  const useTipHash = dna.apicalDominance < 0.72 && !isExcurrentWhorled;
   const invTerrCell = 1 / 0.85;
   const invBrachyCell = 1 / Math.max(0.32, brachySpacing);
   const hashCoord = (ix: number, iy: number, iz: number) =>
@@ -3571,14 +3790,24 @@ function extractCambiumTree(
     const isBrachySpur =
       !isYoungLateral && enableBrachy && !isTip && skO[j] >= 1 && skO[j] <= 4 && (skO[j] >= 2 || !hasLateralChild[j]) && wAge[j] >= 1 && wAge[j] <= brachyYears && sky >= brachySkyMin && effReachScale > 0.26;
     if (!isTip && !isYoungLateral && !isBrachySpur) continue;
-    if (!isTip && !isCurtainSeg && sky < (isBrachySpur ? brachySkyMin : minSkyCut)) continue;
+    let effMinSky = isBrachySpur ? brachySkyMin : minSkyCut;
+    if (dna.undersideLift > 0.145 && dna.basitony < 0.45) {
+      const ulRamp = smoothstep01((dna.undersideLift - 0.12) / 0.36);
+      if (skY[j] < rawCrownBase + (0.26 + 0.26 * ulRamp) * (maxSkY - rawCrownBase)) {
+        const rHoriz = len2(skX[j], skZ[j]);
+        if (rHoriz < (0.30 + 0.40 * ulRamp) * rawMaxR) {
+          effMinSky = Math.max(effMinSky, 0.36 + 0.42 * ulRamp);
+        }
+      }
+    }
+    if (!isTip && !isCurtainSeg && sky < effMinSky) continue;
 
     if (isTip) {
       const nearTips = useTipHash ? countNearbyTips(j) : 3;
       const crossProx = measureCrossLimbProx(skX[j], skY[j], skZ[j], skL[j]);
       const crowdOpen = clamp(1 - nearTips / 4, 0, 1);
       const territoryBoost =
-        dna.apicalDominance < 0.72 && dna.phyllotaxis !== "whorled" && sky > 0.28
+        dna.apicalDominance < 0.72 && !isExcurrentWhorled && sky > 0.28
           ? 1 + (0.12 + 0.13 * crowdOpen) * clamp((sky - 0.24) / 0.54, 0, 1)
           : 1.0;
       const cleftTrim = 1 - 0.20 * crossProx * dna.subCrownClumping;
@@ -3656,7 +3885,7 @@ function extractCambiumTree(
       const nearTips = useTipHash ? countNearbyTips(j) : 3;
       const crossProx = measureCrossLimbProx(skX[j], skY[j], skZ[j], skL[j]);
       const territoryBoost =
-        dna.apicalDominance < 0.72 && dna.phyllotaxis !== "whorled" && sky > 0.28
+        dna.apicalDominance < 0.72 && !isExcurrentWhorled && sky > 0.28
           ? 1 + (0.10 + 0.10 * clamp(1 - nearTips / 4, 0, 1))
           : 1.0;
       const cleftTrim = 1 - 0.16 * crossProx * dna.subCrownClumping;
@@ -3768,12 +3997,12 @@ function extractCambiumTree(
       ? 0.35
       : isCurtainTwig || hang > 0.45
         ? -0.72 * Math.max(0.30, hang) * droopWeight
-        : dna.phyllotaxis === "whorled"
+        : isExcurrentWhorled
           ? 0.12
           : 0.08 * (1 - dna.leafDroop);
     let outDx = twDx;
     let outDz = twDz;
-    if (!isCurtainTwig && !isLeaderTip && dna.phyllotaxis !== "whorled") {
+    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled) {
       const rRad = len2(twX, twZ);
       if (rRad > 0.25) {
         outDx = twDx * 0.65 + (twX / rRad) * 0.35;
@@ -3790,7 +4019,7 @@ function extractCambiumTree(
         ? hang > 0.50
           ? Math.min(-0.12, twDy * 0.45 + pitch)
           : twDy + pitch
-        : dna.apicalDominance < 0.68 && dna.phyllotaxis !== "whorled"
+        : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
           : twDy + pitch;
     const rawLen = len3(outDx, dyAdj, outDz);
@@ -4022,7 +4251,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
   const estRad = Math.max(2.2, dna.matureHeight * (0.45 + 0.30 * (1 - dna.apicalDominance)));
   const gridMin: [number, number, number] = [origin[0] - estRad, origin[1], origin[2] - estRad];
   const gridMax: [number, number, number] = [origin[0] + estRad, origin[1] + estHeight + 1.5, origin[2] + estRad];
-  const targetCell = clamp(estHeight / 14.2, 0.25, 1.06);
+  const targetCell = clamp(estHeight / 14.2, 0.14, 1.06);
   let grid: SkyGrid;
   if (sharedSingleGrid) {
     sharedSingleGrid.reset(gridMin, gridMax, targetCell, 1600);
@@ -4035,12 +4264,13 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
 
   const clearY = options?.singleStem ? Math.max(1.3716, options?.targetSize?.crownBase ?? 0) : 0;
   const reqFoot = !options?.singleStem ? options?.footStems : undefined;
+  const standEnclosed = Boolean(options?.stand && options.stand.canopy >= 0.45);
   let arena: TreeArena;
   if (sharedSingleArena) {
-    sharedSingleArena.reset(dna, seed, origin, years, clearY, reqFoot);
+    sharedSingleArena.reset(dna, seed, origin, years, clearY, reqFoot, standEnclosed);
     arena = sharedSingleArena;
   } else {
-    arena = new TreeArena(dna, seed, origin, years, 9600, clearY, reqFoot);
+    arena = new TreeArena(dna, seed, origin, years, 9600, clearY, reqFoot, standEnclosed);
     sharedSingleArena = arena;
   }
   const standSize: TreeSize | undefined = options?.targetSize ?? (options?.stand
@@ -4058,12 +4288,13 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     arena.applyGravityBend();
   }
 
-  // Final light bake & terminal tip spacing pass before extracting webgpu-trees geometry
+  // Final light bake & terminal tip spacing + interior sub-canopy vault dieback before extracting webgpu-trees geometry
   arena.pruneCrowdedTips(years, 0);
   grid.clear();
   arena.splatFoliage(grid, years);
   grid.bake(options?.stand, standSize);
   arena.senseLightAndSignals(grid, years);
+  arena.pruneSubCanopyVault();
 
   const growMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
   return extractCambiumTree(arena, grid, years, growMs, options?.computeShadows !== false);
@@ -4331,7 +4562,7 @@ export function growCambium(species: TreeSpecies, size: TreeSize, seed: number, 
   if (species.architecture === "palm") {
     return growPalm(species, size, seed);
   }
-  const dna = speciesToCambiumDna(species);
+  const dna = speciesToCambiumDna(species, size, stand);
   const frac = clamp(size.height / Math.max(0.5, species.height), 0.12, 1.3);
   const years = Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 45));
   const sim = simulateCambiumTree(dna, seed, { years, stand, targetSize: size, computeShadows: false });

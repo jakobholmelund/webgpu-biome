@@ -1463,3 +1463,61 @@ test("Cambium habits: lean, canopyLift, clusters, zigzagRun, shrub stems/skirts,
   assert.ok(birchTree.clumps.count < 340, `Silver birch pendulous broadleaf clumps=${birchTree.clumps.count} < 340`);
   assert.ok(willowTree.clumps.count >= 360, `Weeping willow curtain clumps=${willowTree.clumps.count} >= 360`);
 });
+
+test("Pure DNA & isotropic bridge: zero species-name overrides, zero post-fit warps, and emergent simulateCambiumTree habits", () => {
+  const dnaSrc = readFileSync(new URL("../src/cambium/dna.ts", import.meta.url), "utf8");
+  const cambiumSrc = readFileSync(new URL("../src/cambium.ts", import.meta.url), "utf8");
+  for (const forbiddenDna of ["ARCHETYPE_BY_SPECIES_NAME", "SPECIES_DNA_OVERRIDES"]) {
+    assert.ok(!dnaSrc.includes(forbiddenDna), `dna.ts must not contain ${forbiddenDna}`);
+  }
+  for (const forbiddenWarp of ["crownProfile", "bandScale", "sectorMaxRatio", "mapY", "boleSquashX", "bowlMinY", "zigzagRun", "leanAtY"]) {
+    assert.ok(!cambiumSrc.includes(forbiddenWarp), `cambium.ts must stay strictly isotropic (no ${forbiddenWarp})`);
+  }
+
+  for (const name of ["Shrub", "Gorse", "Elder"]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!;
+    const sim = simulateCambiumTree(speciesToCambiumDna(sp), 42, { computeShadows: false });
+    let basalOrder0 = 0;
+    for (let i = 1; i < sim.skeleton.count; i++) {
+      if (sim.skeleton.parent[i] === 0 && sim.skeleton.order[i] === 0) basalOrder0++;
+    }
+    const bh = sim.crownBase / Math.max(0.1, sim.height);
+    assert.ok(basalOrder0 >= 2, `${name} direct simulateCambiumTree grows >= 2 basal stems (got ${basalOrder0})`);
+    assert.ok(bh < 0.22, `${name} direct simulateCambiumTree keeps low crown base (${bh.toFixed(3)} < 0.22)`);
+  }
+
+  const stoneSp = ALL_SPECIES.find((s) => s.name === "Stone pine")!;
+  const stoneSim = simulateCambiumTree(speciesToCambiumDna(stoneSp), 42, { computeShadows: false });
+  assert.ok(stoneSim.crownRadius / stoneSim.height > 0.46, `Stone pine emergent R/H=${(stoneSim.crownRadius / stoneSim.height).toFixed(3)} > 0.46`);
+
+  const popSp = ALL_SPECIES.find((s) => s.name === "Lombardy poplar")!;
+  const popSim = simulateCambiumTree(speciesToCambiumDna(popSp), 42, { computeShadows: false });
+  assert.ok(popSim.crownRadius / popSim.height < 0.24, `Lombardy poplar emergent R/H=${(popSim.crownRadius / popSim.height).toFixed(3)} < 0.24`);
+
+  const sycSp = ALL_SPECIES.find((s) => s.name === "California sycamore")!;
+  const sycSim = simulateCambiumTree(speciesToCambiumDna(sycSp), 42, { computeShadows: false });
+  const sycNoLean = simulateCambiumTree(speciesToCambiumDna({ ...sycSp, lean: 0 }), 42, { computeShadows: false });
+  const sycNoZig = simulateCambiumTree(speciesToCambiumDna({ ...sycSp, zigzagRun: undefined }), 42, { computeShadows: false });
+  let sumX = 0;
+  let sumZ = 0;
+  let topCount = 0;
+  for (let i = 0; i < sycSim.skeleton.count; i++) {
+    sumX += sycSim.skeleton.x[i];
+    sumZ += sycSim.skeleton.z[i];
+    topCount++;
+  }
+  let noLeanX = 0;
+  let noLeanZ = 0;
+  for (let i = 0; i < sycNoLean.skeleton.count; i++) {
+    noLeanX += sycNoLean.skeleton.x[i];
+    noLeanZ += sycNoLean.skeleton.z[i];
+  }
+  const leanDelta = Math.hypot(sumX / Math.max(1, topCount) - noLeanX / Math.max(1, sycNoLean.skeleton.count), sumZ / Math.max(1, topCount) - noLeanZ / Math.max(1, sycNoLean.skeleton.count));
+  assert.ok(leanDelta > 0.15, `California sycamore direct simulateCambiumTree leans trunk (delta=${leanDelta.toFixed(2)}m > 0.15m)`);
+
+  let zigDiff = 0;
+  for (let i = 0; i < Math.min(sycSim.skeleton.count, sycNoZig.skeleton.count); i++) {
+    zigDiff += Math.hypot(sycSim.skeleton.x[i] - sycNoZig.skeleton.x[i], sycSim.skeleton.y[i] - sycNoZig.skeleton.y[i], sycSim.skeleton.z[i] - sycNoZig.skeleton.z[i]);
+  }
+  assert.ok(zigDiff > 0.5, `California sycamore direct simulateCambiumTree alters interior runs via elbowRun (diff=${zigDiff.toFixed(2)})`);
+});

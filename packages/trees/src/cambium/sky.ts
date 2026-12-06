@@ -169,7 +169,7 @@ export class SkyGrid {
     targetCell: number,
     maxVoxels = 7200,
   ) {
-    let cell = Math.max(0.22, targetCell);
+    let cell = Math.max(0.12, targetCell);
     const spanX = Math.max(1.5, max[0] - min[0]);
     const spanY = Math.max(1.5, max[1] - min[1]);
     const spanZ = Math.max(1.5, max[2] - min[2]);
@@ -222,7 +222,7 @@ export class SkyGrid {
     targetCell: number,
     maxVoxels = 7200,
   ): void {
-    let cell = Math.max(0.22, targetCell);
+    let cell = Math.max(0.12, targetCell);
     const spanX = Math.max(1.5, max[0] - min[0]);
     const spanY = Math.max(1.5, max[1] - min[1]);
     const spanZ = Math.max(1.5, max[2] - min[2]);
@@ -538,7 +538,7 @@ export class SkyGrid {
     // Optional stand-level horizon occlusion (cached per grid+stand).
     const useStand = stand && standSize && (stand.enclosure > 0.02 || stand.lopsided > 0.02);
     if (useStand && stand && standSize) {
-      const key = `${stand.enclosure.toFixed(3)},${stand.lopsided.toFixed(3)},${stand.openX.toFixed(3)},${stand.openZ.toFixed(3)}`;
+      const key = `${stand.enclosure.toFixed(3)},${stand.lopsided.toFixed(3)},${stand.openX.toFixed(3)},${stand.openZ.toFixed(3)},${stand.canopy.toFixed(3)},${stand.gap.toFixed(3)},${standSize.height.toFixed(2)},${standSize.crownRadius.toFixed(2)},${standSize.crownBase.toFixed(2)}`;
       if (!this.standCache || this.standCache.key !== key) {
         const share = new Float32Array(this.sky.length);
         const ox = new Float32Array(this.sky.length);

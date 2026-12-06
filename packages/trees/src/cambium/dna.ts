@@ -5,6 +5,8 @@
 // Plain TypeScript + Math (no `three` dependency) so Node tests & workers run directly.
 
 import { type TreeSpecies } from "../species.ts";
+import { type Stand, closedness } from "../stand.ts";
+import { type TreeSize, crownOutline } from "../tree.ts";
 import { scanLookOf } from "../scans.ts";
 import { Random, hashSeed } from "../random.ts";
 
@@ -81,6 +83,14 @@ export interface CambiumDna {
   barkPale: number;
   throughTint: [number, number, number];
   scanSpecies?: string;
+
+  // Locus 6: Whole-Crown Developmental Patterning
+  basalStems: number;
+  basitony: number;
+  roofFlattening: number;
+  undersideLift: number;
+  trunkLeanDeg: number;
+  elbowRun: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -145,6 +155,12 @@ export function clampDna(d: CambiumDna): CambiumDna {
     leafDroop: clamp(d.leafDroop, 0, 1),
     barkPale: clamp(d.barkPale, 0, 1),
     throughTint: [clamp(d.throughTint[0], 0.1, 1.5), clamp(d.throughTint[1], 0.1, 1.5), clamp(d.throughTint[2], 0.1, 1.5)],
+    basalStems: Math.round(clamp(d.basalStems ?? 1, 1, 16)),
+    basitony: clamp(d.basitony ?? 0, 0, 1),
+    roofFlattening: clamp(d.roofFlattening ?? 0.15, 0, 1),
+    undersideLift: clamp(d.undersideLift ?? 0.10, 0, 1),
+    trunkLeanDeg: clamp(d.trunkLeanDeg ?? 0, 0, 35),
+    elbowRun: clamp(d.elbowRun ?? 0, 0, 2.5),
   };
 }
 
@@ -199,6 +215,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.78, 0.96, 0.38],
     scanSpecies: "Oak",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.12,
+    undersideLift: 0.14,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Scots Pine",
@@ -250,6 +272,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.84,
     throughTint: [0.84, 1.04, 0.44],
     scanSpecies: "Scots pine",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.68,
+    undersideLift: 0.42,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Norway Spruce",
@@ -301,6 +329,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.64, 0.90, 0.38],
     scanSpecies: "Spruce",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.04,
+    undersideLift: 0.02,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Silver Birch",
@@ -352,6 +386,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.88,
     throughTint: [0.95, 1.1, 0.48],
     scanSpecies: "Silver birch",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.08,
+    undersideLift: 0.16,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Weeping Willow",
@@ -403,6 +443,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.08,
     throughTint: [1.24, 1.32, 0.44],
     scanSpecies: "Weeping willow",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.12,
+    undersideLift: 0.06,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Stone Pine",
@@ -454,6 +500,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.28,
     throughTint: [0.76, 0.94, 0.42],
     scanSpecies: "Stone pine",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.86,
+    undersideLift: 0.68,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "European Beech",
@@ -505,6 +557,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.22,
     throughTint: [0.92, 1.08, 0.4],
     scanSpecies: "Beech",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.14,
+    undersideLift: 0.24,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Coast Live Oak",
@@ -556,6 +614,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.76, 0.92, 0.42],
     scanSpecies: "Coast live oak",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.22,
+    undersideLift: 0.42,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Plane",
@@ -607,6 +671,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.65,
     throughTint: [0.9, 1.04, 0.46],
     scanSpecies: "Plane",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.16,
+    undersideLift: 0.16,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Douglas Fir",
@@ -658,6 +728,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.64, 0.88, 0.42],
     scanSpecies: "Douglas fir",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.04,
+    undersideLift: 0.06,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Japanese Maple",
@@ -709,6 +785,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.15,
     throughTint: [0.98, 0.92, 0.44],
     scanSpecies: "Japanese maple",
+    basalStems: 2,
+    basitony: 0.36,
+    roofFlattening: 0.32,
+    undersideLift: 0.22,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Gorse",
@@ -760,6 +842,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0,
     throughTint: [0.85, 0.95, 0.35],
     scanSpecies: "Gorse",
+    basalStems: 8,
+    basitony: 0.90,
+    roofFlattening: 0.16,
+    undersideLift: 0,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Lombardy Poplar",
@@ -811,6 +899,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.1,
     throughTint: [0.85, 1.04, 0.44],
     scanSpecies: "Lombardy poplar",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.04,
+    undersideLift: 0.04,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Eucalyptus",
@@ -862,6 +956,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.7,
     throughTint: [0.82, 0.98, 0.58],
     scanSpecies: "Eucalyptus",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.18,
+    undersideLift: 0.26,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Monterey Cypress",
@@ -913,6 +1013,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.25,
     throughTint: [0.68, 0.88, 0.42],
     scanSpecies: "Monterey cypress",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.88,
+    undersideLift: 0.68,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Western Red Cedar",
@@ -964,6 +1070,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.72, 0.94, 0.38],
     scanSpecies: "Western red cedar",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.04,
+    undersideLift: 0.04,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "California Sycamore",
@@ -1015,6 +1127,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.65,
     throughTint: [0.92, 1.05, 0.46],
     scanSpecies: "California sycamore",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.14,
+    undersideLift: 0.18,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Sugar Maple",
@@ -1066,6 +1184,12 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.08,
     throughTint: [0.88, 1.06, 0.42],
     scanSpecies: "Sugar maple",
+    basalStems: 1,
+    basitony: 0,
+    roofFlattening: 0.12,
+    undersideLift: 0.14,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
   {
     name: "Hawthorn",
@@ -1117,329 +1241,36 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     barkPale: 0.05,
     throughTint: [0.84, 1.02, 0.40],
     scanSpecies: "Hawthorn",
+    basalStems: 1,
+    basitony: 0.22,
+    roofFlattening: 0.18,
+    undersideLift: 0.12,
+    trunkLeanDeg: 0,
+    elbowRun: 0,
   },
 ];
 
-const ARCHETYPE_BY_SPECIES_NAME: Record<string, string> = {
-  Oak: "Pedunculate Oak",
-  "Red oak": "Pedunculate Oak",
-  "Coast live oak": "Coast Live Oak",
-  "Holm oak": "Coast Live Oak",
-  "Scots pine": "Scots Pine",
-  "Stone pine": "Stone Pine",
-  Spruce: "Norway Spruce",
-  "Sitka spruce": "Norway Spruce",
-  "White spruce": "Norway Spruce",
-  "Douglas fir": "Douglas Fir",
-  "Silver birch": "Silver Birch",
-  "Weeping willow": "Weeping Willow",
-  Beech: "European Beech",
-  Plane: "Plane",
-  Gorse: "Gorse",
-  "Lombardy poplar": "Lombardy Poplar",
-  Eucalyptus: "Eucalyptus",
-  "Monterey cypress": "Monterey Cypress",
-  "Western red cedar": "Western Red Cedar",
-  "California sycamore": "California Sycamore",
-  "Sugar maple": "Sugar Maple",
-  "Sycamore maple": "Sugar Maple",
-  "Norway maple": "Sugar Maple",
-  Hawthorn: "Hawthorn",
-};
+function smoothstep01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
 
-const SPECIES_DNA_OVERRIDES: Record<string, Partial<CambiumDna>> = {
-  "Eastern white pine": {
-    phyllotaxis: "whorled",
-    budsPerNode: 5,
-    interwhorlRate: 0.14,
-    apicalDominance: 0.82,
-    auxinDecay: 0.28,
-    crownBreakFrac: 0.88,
-    branchAngleDeg: 78,
-    lowerLimbAngleDeg: 94,
-    lateralPlagiotropism: 0.82,
-    shadeTolerance: 0.62,
-    branchingLoss: 0.14,
-    foliageRetentionYears: 4,
-    foliageDensity: 1.02,
-    subCrownClumping: 0.62,
-    twigForm: "pine-tuft",
-  },
-  "Corsican pine": {
-    phyllotaxis: "whorled",
-    budsPerNode: 4,
-    interwhorlRate: 0.15,
-    apicalDominance: 0.54,
-    auxinDecay: 0.64,
-    crownBreakFrac: 0.46,
-    branchAngleDeg: 66,
-    lowerLimbAngleDeg: 86,
-    shadeTolerance: 0.34,
-    foliageDensity: 1.04,
-    subCrownClumping: 0.68,
-    lateralExtension: 0.84,
-    twigForm: "pine-tuft",
-  },
-  "Aleppo pine": {
-    phyllotaxis: "whorled",
-    budsPerNode: 4,
-    interwhorlRate: 0.30,
-    apicalDominance: 0.42,
-    auxinDecay: 0.70,
-    sympodialRate: 0.48,
-    reiterationRate: 0.50,
-    crownBreakFrac: 0.36,
-    lateralExtension: 1.02,
-    leaderGravitropism: 0.62,
-    gnarl: 0.60,
-    branchAngleDeg: 58,
-    shadeTolerance: 0.30,
-    foliageDensity: 0.96,
-    subCrownClumping: 0.54,
-    twigForm: "pine-tuft",
-  },
-  "Torrey pine": {
-    phyllotaxis: "whorled",
-    budsPerNode: 3,
-    interwhorlRate: 0.22,
-    apicalDominance: 0.36,
-    crownBreakFrac: 0.36,
-    lateralExtension: 0.92,
-    gnarl: 0.74,
-    foliageDensity: 0.94,
-    subCrownClumping: 0.72,
-    twigForm: "pine-tuft",
-  },
-  "Monterey pine": {
-    phyllotaxis: "whorled",
-    budsPerNode: 4,
-    interwhorlRate: 0.22,
-    apicalDominance: 0.44,
-    crownBreakFrac: 0.38,
-    lateralExtension: 0.92,
-    gnarl: 0.62,
-    foliageDensity: 1.06,
-    subCrownClumping: 0.68,
-    twigForm: "pine-tuft",
-  },
-  "Subalpine fir": {
-    phyllotaxis: "whorled",
-    budsPerNode: 5,
-    interwhorlRate: 0.12,
-    apicalDominance: 0.94,
-    auxinDecay: 0.16,
-    lateralExtension: 0.32,
-    branchAngleDeg: 82,
-    lowerLimbAngleDeg: 102,
-    shadeTolerance: 0.88,
-    crownBreakFrac: 0.94,
-    curtainOrder: 2,
-    curtainLength: 0.35,
-    foliageDensity: 1.38,
-    sprayHang: 0.56,
-    twigForm: "conifer-comb",
-  },
-  "Leyland cypress": {
-    apicalDominance: 0.92,
-    lateralExtension: 0.34,
-    branchAngleDeg: 52,
-    lowerLimbAngleDeg: 72,
-    shadeTolerance: 0.86,
-    foliageDensity: 1.42,
-    twigForm: "scale-pad",
-  },
-  "Western hemlock": {
-    apicalDominance: 0.88,
-    lateralExtension: 0.48,
-    branchAngleDeg: 78,
-    lowerLimbAngleDeg: 98,
-    curtainOrder: 2,
-    curtainLength: 0.55,
-    sprayHang: 0.76,
-    leafDroop: 0.42,
-    shadeTolerance: 0.86,
-    foliageDensity: 1.24,
-    twigForm: "conifer-comb",
-  },
-  "European larch": {
-    phyllotaxis: "whorled",
-    budsPerNode: 4,
-    apicalDominance: 0.72,
-    lateralExtension: 0.68,
-    branchAngleDeg: 76,
-    lowerLimbAngleDeg: 96,
-    curtainOrder: 2,
-    curtainLength: 0.68,
-    sprayHang: 0.64,
-    shadeTolerance: 0.56,
-    branchingLoss: 0.16,
-    foliageDensity: 1.02,
-    crownBreakFrac: 0.84,
-    twigForm: "conifer-comb",
-  },
-  "Sugar maple": {
-    apicalDominance: 0.44,
-    lateralExtension: 0.94,
-    sympodialRate: 0.44,
-    reiterationRate: 0.46,
-    crownBreakFrac: 0.28,
-    shadeTolerance: 0.68,
-  },
-  "Sycamore maple": {
-    apicalDominance: 0.44,
-    lateralExtension: 0.96,
-    sympodialRate: 0.44,
-    reiterationRate: 0.46,
-    crownBreakFrac: 0.28,
-    shadeTolerance: 0.66,
-  },
-  "Norway maple": {
-    apicalDominance: 0.44,
-    lateralExtension: 0.94,
-    sympodialRate: 0.44,
-    reiterationRate: 0.46,
-    crownBreakFrac: 0.28,
-    shadeTolerance: 0.68,
-  },
-  Aspen: {
-    budsPerNode: 2,
-    interwhorlRate: 0.56,
-    apicalDominance: 0.68,
-    lateralExtension: 0.62,
-    crownBreakFrac: 0.36,
-    branchingLoss: 0.14,
-    reiterationRate: 0.40,
-    favorBright: 0.72,
-    shadeTolerance: 0.42,
-    foliageDensity: 0.96,
-    barkPale: 0.82,
-  },
-  Rowan: {
-    matureYears: 30,
-    budsPerNode: 2,
-    internodeLen: 0.40,
-    interwhorlRate: 0.52,
-    apicalDominance: 0.46,
-    lateralExtension: 0.86,
-    crownBreakFrac: 0.28,
-    reiterationRate: 0.52,
-    branchingLoss: 0.12,
-    shadeTolerance: 0.58,
-    foliageRetentionYears: 3,
-    foliageDensity: 1.22,
-  },
-  Hornbeam: {
-    apicalDominance: 0.48,
-    lateralExtension: 0.90,
-    crownBreakFrac: 0.26,
-    shadeTolerance: 0.72,
-    foliageDensity: 1.18,
-  },
-  Ash: {
-    apicalDominance: 0.52,
-    lateralExtension: 0.88,
-    crownBreakFrac: 0.30,
-    shadeTolerance: 0.46,
-  },
-  "Black alder": {
-    apicalDominance: 0.62,
-    lateralExtension: 0.78,
-    crownBreakFrac: 0.34,
-    shadeTolerance: 0.54,
-  },
-  "Red alder": {
-    apicalDominance: 0.64,
-    lateralExtension: 0.76,
-    crownBreakFrac: 0.36,
-    shadeTolerance: 0.48,
-  },
-  "Southern magnolia": {
-    apicalDominance: 0.58,
-    lateralExtension: 0.84,
-    crownBreakFrac: 0.26,
-    shadeTolerance: 0.74,
-    foliageDensity: 1.30,
-  },
-  "American sweetgum": {
-    apicalDominance: 0.66,
-    lateralExtension: 0.78,
-    crownBreakFrac: 0.30,
-    shadeTolerance: 0.56,
-  },
-  "Sea buckthorn": {
-    budsPerNode: 3,
-    interwhorlRate: 0.72,
-    basalShootRate: 0.90,
-    branchingLoss: 0.10,
-    crownBreakFrac: 0.10,
-    shadeTolerance: 0.62,
-    foliageDensity: 1.28,
-  },
-  Elder: {
-    budsPerNode: 4,
-    interwhorlRate: 0.78,
-    basalShootRate: 0.90,
-    apicalDominance: 0.26,
-    reiterationRate: 0.65,
-    branchingLoss: 0.09,
-    crownBreakFrac: 0.10,
-    shadeTolerance: 0.72,
-    foliageDensity: 1.32,
-  },
-  "Scotch broom": {
-    budsPerNode: 3,
-    interwhorlRate: 0.80,
-    basalShootRate: 0.94,
-    branchingLoss: 0.08,
-    crownBreakFrac: 0.08,
-    shadeTolerance: 0.62,
-    foliageDensity: 1.36,
-  },
-  Blackthorn: {
-    budsPerNode: 3,
-    interwhorlRate: 0.76,
-    basalShootRate: 0.92,
-    branchingLoss: 0.09,
-    crownBreakFrac: 0.10,
-    shadeTolerance: 0.68,
-    foliageDensity: 1.34,
-  },
-  Shrub: {
-    budsPerNode: 3,
-    interwhorlRate: 0.76,
-    basalShootRate: 0.90,
-    branchingLoss: 0.09,
-    crownBreakFrac: 0.10,
-    shadeTolerance: 0.68,
-    foliageDensity: 1.32,
-  },
-};
-
-function twigFormForSpecies(sp: TreeSpecies, spray: string): TwigForm {
+function twigFormForSpecies(sp: TreeSpecies, spray: string, leafCm?: number): TwigForm {
   if (sp.leafKind === "small" && (sp.architecture === "conifer" || (sp.pads ?? 0) >= 0.7)) return "scale-pad";
   if (sp.architecture === "shrub" || (sp.leafKind === "small" && sp.height <= 8)) return "shrub-sprig";
   if (sp.leafKind === "pine") return "pine-tuft";
   if (sp.leafKind === "needle") return "conifer-comb";
   if (spray === "weeping" || sp.leafKind === "narrow") return "pendulous-lance";
-  const lower = sp.name.toLowerCase();
-  if (
-    spray === "opposite" ||
-    lower.includes("maple") ||
-    lower.includes("plane") ||
-    lower.includes("sycamore") ||
-    lower.includes("sweetgum")
-  ) {
-    return "broad-palmate";
-  }
-  if (lower.includes("oak")) return "broad-lobed";
+  if (sp.phyllotaxis === "opposite" || spray === "opposite" || (leafCm ?? 10) >= 14) return "broad-palmate";
+  if ((sp.lobes ?? 0) >= 0.25 || sp.crooked >= 0.65) return "broad-lobed";
   return "broad-ovate";
 }
 
 /**
- * Compile any `TreeSpecies` row into a developmental `CambiumDna` blueprint.
- * Uses tuned biological archetypes for major guilds and morphological scaling for all 55+ species.
+ * Compile any `TreeSpecies` row continuously into a developmental `CambiumDna` blueprint
+ * directly from morphological traits and optional site context (zero name lookup tables).
  */
-export function speciesToCambiumDna(sp: TreeSpecies): CambiumDna {
+export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
   const look = scanLookOf(sp);
   if (sp.architecture === "palm") {
     return {
@@ -1447,7 +1278,7 @@ export function speciesToCambiumDna(sp: TreeSpecies): CambiumDna {
       name: sp.name,
       latin: sp.latin,
       isMonocotPalm: true,
-      matureHeight: sp.height,
+      matureHeight: targetSize?.height ?? sp.height,
       matureYears: 24,
       leafColor: sp.leafColor,
       barkColor: sp.barkColor,
@@ -1457,193 +1288,251 @@ export function speciesToCambiumDna(sp: TreeSpecies): CambiumDna {
     };
   }
 
-  const aspect = sp.crownRadius / Math.max(0.5, sp.height);
-  const mappedName = ARCHETYPE_BY_SPECIES_NAME[sp.name];
-  const baseArch = mappedName ? CAMBIUM_ARCHETYPES.find((a) => a.name === mappedName) : undefined;
-  if (baseArch) {
-    const isPine = sp.leafKind === "pine";
-    const isSpruceLike = sp.architecture === "conifer" && sp.leafKind === "needle";
-    const isCongener = sp.name !== baseArch.scanSpecies;
-    const estArchRH = clamp(
-      0.18 + 0.68 * (1 - baseArch.apicalDominance) * (baseArch.lateralExtension / 0.85),
-      0.14,
-      0.78,
-    );
-    const archAspect = isCongener
-      ? clamp(Math.pow(aspect / estArchRH, 1.35), 0.42, 1.30)
-      : 1.0;
-    const apicalDominance = isCongener
-      ? clamp(0.50 * baseArch.apicalDominance + 0.50 * (0.28 + 0.68 * sp.leader), 0.18, 0.96)
-      : baseArch.apicalDominance;
-    const crownBreakFrac = isCongener
-      ? clamp(Math.max(baseArch.crownBreakFrac, sp.crownBase / Math.max(1, sp.height)), 0.08, 0.94)
-      : baseArch.crownBreakFrac;
-    const shadeTolerance = isCongener
-      ? clamp(
-          isSpruceLike
-            ? Math.max(0.55, 1 - sp.openness)
-            : isPine
-              ? Math.min(0.45, 1 - sp.openness)
-              : 0.55 * baseArch.shadeTolerance + 0.45 * (1 - sp.openness),
-          0.1,
-          0.92,
-        )
-      : baseArch.shadeTolerance;
-    const override = SPECIES_DNA_OVERRIDES[sp.name];
-    return clampDna({
-      ...baseArch,
-      name: sp.name,
-      latin: sp.latin,
-      matureHeight: sp.height,
-      leafColor: sp.leafColor,
-      barkColor: sp.barkColor,
-      barkPale: sp.barkPale,
-      throughTint: [...sp.throughTint] as [number, number, number],
-      leafScaleCm: clamp(look.needleCm ?? look.leafCm ?? baseArch.leafScaleCm, 2, 30),
-      sprayHang: clamp(sp.sprayHang ?? look.hang ?? baseArch.sprayHang, 0, 1),
-      gnarl: clamp(0.65 * baseArch.gnarl + 0.35 * sp.crooked, 0.04, 0.95),
-      apicalDominance,
-      crownBreakFrac,
-      shadeTolerance,
-      basalShootRate: clamp(Math.max(baseArch.basalShootRate, sp.stemShare ?? 0), 0, 1),
-      lateralExtension: clamp(baseArch.lateralExtension * archAspect, 0.18, 1.4),
-      branchAngleDeg: sp.limbAngle ? clamp(0.6 * baseArch.branchAngleDeg + 0.4 * sp.limbAngle[0], 16, 108) : baseArch.branchAngleDeg,
-      lowerLimbAngleDeg: sp.limbAngle ? clamp(0.6 * baseArch.lowerLimbAngleDeg + 0.4 * sp.limbAngle[1], 20, 118) : baseArch.lowerLimbAngleDeg,
-      twigForm: twigFormForSpecies(sp, look.spray),
-      scanSpecies: sp.name,
-      ...override,
-    });
-  }
+  const effH = targetSize ? Math.max(0.1, targetSize.height) : sp.height;
+  const effR = targetSize ? Math.max(0.05, targetSize.crownRadius) : sp.crownRadius;
+  const effB = targetSize ? Math.max(0, Math.min(0.95 * effH, targetSize.crownBase)) : sp.crownBase;
+  const rOverH = effR / Math.max(0.5, effH);
+  const bOverH = clamp(effB / Math.max(0.5, effH), 0, 0.88);
+  const outline = crownOutline(sp.shape, sp);
+  const enclosure = stand ? clamp(closedness(stand, 0, 0), 0, 1) : 0;
 
-  const isWhorledConifer = sp.architecture === "conifer";
-  const isBroadleafPine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
+  const isConifer = sp.architecture === "conifer";
+  const isCrownPine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
   const isShrub = sp.architecture === "shrub";
+  const isSmallTree = !isShrub && effH <= 12;
   const isColumnar =
     !isShrub &&
-    (aspect < 0.20 ||
+    (rOverH < 0.20 ||
       sp.shape === "flame" ||
-      (sp.shape === "tendFlame" && aspect < 0.25) ||
+      (sp.shape === "tendFlame" && rOverH < 0.23) ||
       (sp.limbAngle !== undefined && sp.limbAngle[1] <= 35));
 
-  const phyllo: CambiumPhyllotaxis = isWhorledConifer
-    ? "whorled"
-    : isBroadleafPine
-      ? "spiral"
+  const weep = sp.weep ?? 0;
+  const clusters = clamp(sp.clusters ?? 0, 0, 1);
+  const pads = clamp(sp.pads ?? 0, 0, 1);
+  const sprayHang = clamp(sp.sprayHang ?? look.hang ?? weep * 0.85, 0, 1);
+  const isSpruceLike = isConifer && (sp.leafKind === "needle" || sp.leafKind === "small") && (sprayHang > 0.22 || sp.bend <= -0.18);
+
+  const curtainOrder =
+    weep >= 0.65
+      ? 3
+      : weep >= 0.35
+        ? 4
+        : isSpruceLike
+          ? 2
+          : clusters >= 0.5 && sp.leafKind === "narrow"
+            ? 3
+            : 9;
+  const curtainLength =
+    weep >= 0.65
+      ? clamp(0.85 + 1.15 * weep, 1.25, 1.95)
+      : weep >= 0.35
+        ? clamp(0.45 + 0.95 * weep, 0.65, 1.05)
+        : isSpruceLike
+          ? clamp(0.25 + 0.60 * Math.max(sprayHang, Math.abs(sp.bend)), 0.22, 0.85)
+          : clusters >= 0.5 && sp.leafKind === "narrow"
+            ? 0.48
+            : 0;
+
+  const phyllo: CambiumPhyllotaxis =
+    isConifer || isCrownPine
+      ? "whorled"
       : sp.phyllotaxis === "opposite"
         ? "opposite"
         : sp.phyllotaxis === "distichous"
           ? "distichous"
           : "spiral";
 
-  const weep = sp.weep ?? 0;
-  const sprayHang = clamp(sp.sprayHang ?? look.hang ?? weep * 0.85, 0, 1);
-  const isSpruceLike = isWhorledConifer && (sp.leafKind === "needle" || sp.leafKind === "small") && sprayHang > 0.25;
-  const curtainOrder = weep >= 0.42 ? 3 : isSpruceLike ? 2 : 9;
-  const curtainLength =
-    weep >= 0.42 ? clamp(0.48 + 1.05 * weep, 0.3, 1.8) : isSpruceLike ? clamp(0.25 + 0.65 * sprayHang, 0.2, 0.9) : 0;
-  const isSmallTree = !isShrub && sp.height <= 12;
-  const matureYears = isShrub
-    ? sp.height >= 3.0
-      ? 22
-      : 18
-    : isSmallTree
-      ? clamp(Math.round(24 + Math.log2(Math.max(2, sp.height))), 24, 28)
-      : clamp(Math.round(22 + Math.log2(Math.max(2, sp.height)) * 2.4), 22, 32);
+  const divergenceDeg = phyllo === "opposite" ? 90 : phyllo === "distichous" ? 180 : 137.5;
+  const budsPerNode = isConifer
+    ? Math.round(clamp(sp.whorl || 4, 3, 7))
+    : isCrownPine
+      ? 4
+      : isShrub
+        ? 3
+        : phyllo === "opposite"
+          ? 2
+          : sp.leader < 0.30 && sp.branchiness > 0.55
+            ? 2
+            : 1;
+  const interwhorlRate = isConifer
+    ? clamp(0.06 + ((sp.whorlsPerMetre || 1.2) - 0.8) * 0.24, 0.05, 0.62)
+    : isCrownPine
+      ? sp.shootFlushes === "multiple"
+        ? 0.34
+        : 0.22
+      : isShrub
+        ? clamp(0.68 + 0.14 * sp.branchiness, 0.66, 0.86)
+        : clamp(0.26 + 0.20 * sp.branchiness, 0.24, 0.48);
 
-  const apical = isColumnar
+  const basalStems = isShrub
+    ? Math.round(clamp(sp.stems || 5, 2, 12))
+    : Math.max(1, Math.round(sp.stems || 1));
+  const basitony = isShrub
+    ? clamp(0.70 + 0.24 * sp.foliageDepth, 0.72, 0.96)
+    : clamp((sp.stemShare ?? 0) * 0.45, 0, 0.35);
+  const basalShootRate = isShrub
+    ? clamp(0.72 + 0.02 * basalStems, 0.74, 0.96)
+    : sp.stems > 1
+      ? clamp(0.45 + 0.08 * sp.stems, 0.5, 0.92)
+      : clamp(
+          Math.max(
+            (sp.stemShare ?? 0) * 0.85,
+            0.18 * (1 - sp.leader) * clamp((0.22 - bOverH) / 0.22, 0, 1),
+          ),
+          0,
+          0.80,
+        );
+
+  const narrowApicalBoost = clamp(0.48 - rOverH, -0.06, 0.30) * 0.34;
+  const apicalDominance = isColumnar
     ? clamp(0.86 + 0.12 * sp.leader, 0.86, 0.98)
-    : isWhorledConifer
-      ? clamp(0.74 + 0.23 * sp.leader, 0.58, 0.98)
-      : isBroadleafPine
-        ? clamp(0.30 + 0.42 * sp.leader, 0.28, 0.68)
-        : isShrub
-          ? 0.34
-          : clamp(0.32 + 0.54 * sp.leader, 0.24, 0.94);
+    : isConifer
+      ? clamp(0.68 + 0.28 * sp.leader + (sp.leafKind === "pine" ? -0.06 : 0), 0.70, 0.97)
+      : isShrub
+        ? clamp(0.24 + 0.20 * Math.max(0, sp.bend), 0.22, 0.44)
+        : isCrownPine
+          ? clamp(0.32 + 0.47 * sp.leader + 0.16 * enclosure, 0.32, 0.86)
+          : clamp(0.43 + 0.38 * sp.leader + narrowApicalBoost + 0.16 * enclosure, 0.34, 0.90);
 
-  const latExtBase = isColumnar
-    ? clamp(aspect * 1.95, 0.18, 0.46)
-    : isWhorledConifer
-      ? clamp(0.26 + 0.52 * (1 - sp.leader) + 0.55 * aspect, 0.22, 0.88)
-      : isBroadleafPine
-        ? clamp(0.72 + 0.28 * (1 - sp.leader), 0.65, 0.98)
-        : clamp(0.68 + 0.28 * (1 - sp.leader), 0.56, 1.02);
+  const matureHeight = isShrub
+    ? effH * 0.85
+    : isColumnar
+      ? effH * 1.0
+      : isConifer
+        ? effH * 1.12
+        : isCrownPine
+          ? effH * clamp(1.10 + 0.10 * (0.65 - apicalDominance), 1.08, 1.18)
+          : effH * clamp(1.10 + 0.06 * (0.65 - apicalDominance), 1.08, 1.14);
+
+  const juvenileApical = isColumnar
+    ? 0.96
+    : isConifer
+      ? clamp(0.82 + 0.16 * sp.leader, 0.78, 0.98)
+      : isShrub
+        ? 0.36
+        : clamp(0.76 + 0.18 * sp.leader + 0.10 * bOverH + 0.12 * enclosure, 0.72, 0.96);
+
+  const flatUmbrellaMin = outline.round >= 3.4 && !isShrub && !isConifer ? 0.40 : 0;
+  const crownBreakFrac = isShrub
+    ? 0.08
+    : isColumnar
+      ? clamp(Math.max(0.84, bOverH + 0.35), 0.82, 0.95)
+      : isConifer
+        ? clamp(Math.max(0.74, bOverH + 0.42), 0.74, 0.95)
+        : isCrownPine
+          ? clamp(Math.max(flatUmbrellaMin, 0.16 + 0.26 * sp.leader + 0.68 * bOverH) + 0.18 * enclosure, 0.18, 0.76)
+          : clamp(
+              Math.max(flatUmbrellaMin, 0.11 + 0.28 * sp.leader + 0.68 * bOverH) + 0.18 * enclosure,
+              0.14,
+              0.76,
+            );
+
+  const standSpread = 1 - 0.26 * enclosure;
+  const lateralExtension = isColumnar
+    ? clamp(rOverH * 2.65, 0.28, 0.56) * standSpread
+    : isConifer
+      ? clamp(0.22 + 1.55 * rOverH, 0.28, 0.84) * standSpread
+      : isShrub
+        ? clamp(0.46 + 0.46 * rOverH, 0.52, 0.94)
+        : isCrownPine
+          ? clamp(0.06 + 1.08 * rOverH - 0.22 * sp.leader, 0.34, 1.08) * standSpread
+          : clamp(0.06 + 1.54 * rOverH + 0.07 * (1 - sp.leader), 0.36, 1.38) * standSpread;
+
+  const hydraulicResistance = isColumnar
+    ? 1.92
+    : isConifer
+      ? clamp(1.05 + 0.85 * sp.leader + 2.2 * clamp(0.25 - rOverH, 0, 0.16), 1.05, 2.55)
+      : isShrub
+        ? clamp(0.84 + 0.22 * (1 - sp.branchiness), 0.78, 1.10)
+        : isCrownPine
+          ? clamp(1.62 - 0.80 * rOverH + 0.70 * sp.leader, 0.92, 1.85)
+          : clamp(1.56 - 1.08 * rOverH + 0.18 * sp.leader, 0.80, 1.65);
+
+  const roofFlattening =
+    isShrub || (isConifer && sp.leader >= 0.85)
+      ? 0.04
+      : clamp(
+          smoothstep01((outline.round - 2.05) / 2.1) * 0.78 +
+            (sp.shape === "inverseConical" ? 0.35 : 0) +
+            0.22 * pads * clamp(1 - sp.leader * 2.2, 0, 1) +
+            (isCrownPine ? 0.12 * clamp(1 - sp.leader * 1.4, 0, 1) + 0.10 * smoothstep01((outline.round - 1.8) / 1.8) * clamp(1 - sp.leader * 1.5, 0, 1) : 0),
+          0,
+          0.95,
+        );
+
+  const undersideLift = isShrub ? 0 : clamp(sp.canopyLift ?? 0, 0, 0.95);
+
+  const trunkLeanDeg = !isShrub && enclosure <= 0.05 ? clamp(sp.lean ?? 0, 0, 35) : 0;
+  const elbowRun = clamp(sp.zigzagRun ?? 0, 0, 2.5);
+
+  const matureYears = isShrub
+    ? clamp(Math.round(14 + effH * 2.2), 15, 24)
+    : isSmallTree
+      ? clamp(Math.round(24 + Math.log2(Math.max(2, effH)) * 1.4), 24, 30)
+      : clamp(Math.round(24 + Math.log2(Math.max(2, effH)) * 2.4), 26, 36);
 
   const branchAngleDeg = sp.limbAngle
-    ? clamp(0.55 * sp.limbAngle[0] + 0.45 * sp.branchAngle, 16, 102)
+    ? clamp(0.75 * sp.limbAngle[0] + 0.25 * sp.branchAngle, 16, 98)
     : clamp(sp.branchAngle, 16, 96);
   const lowerLimbAngleDeg = sp.limbAngle
-    ? clamp(sp.limbAngle[1], 20, 116)
-    : clamp(branchAngleDeg + (isWhorledConifer ? 18 : 24), 20, 114);
+    ? clamp(sp.limbAngle[1], 20, 86)
+    : clamp(branchAngleDeg + (isConifer ? 18 : 24), 20, 86);
 
   const curveUp = Math.max(0, sp.limbCurveBack ?? sp.limbCurve ?? 0) / 60;
-  const crownBaseFrac = sp.crownBase / Math.max(1, sp.height);
-  const crownBreakFrac = isShrub
-    ? 0.14
-    : isColumnar
-      ? clamp(Math.max(0.82, crownBaseFrac), 0.78, 0.94)
-      : isWhorledConifer && sp.leafKind === "pine"
-        ? clamp(Math.max(crownBaseFrac < 0.24 ? 0.56 : 0.38, crownBaseFrac), 0.30, 0.90)
-        : isWhorledConifer
-          ? clamp(Math.max(sp.leader >= 0.85 ? 0.86 : 0.62, crownBaseFrac), 0.48, 0.94)
-          : isBroadleafPine
-            ? clamp(Math.max(crownBaseFrac, 0.24 + 0.26 * (sp.canopyLift ?? 0)), 0.22, 0.50)
-            : clamp(0.22 + 0.24 * sp.leader + 0.30 * (sp.canopyLift ?? 0), 0.18, 0.64);
-
-  const basalShootRate =
-    isShrub || sp.stems > 1
-      ? clamp(0.45 + 0.08 * sp.stems, 0.5, 0.92)
-      : clamp((sp.stemShare ?? 0) * 0.85, 0, 0.8);
-
-  const extraGnarl = (sp.zigzagRun ? 0.14 : 0) + Math.max(0, (sp.zigzag ?? 15) - 18) * 0.01;
+  const extraGnarl = (elbowRun > 0 ? 0.12 : 0) + Math.max(0, (sp.zigzag ?? 15) - 18) * 0.008;
   const shedBoost = sp.shed !== undefined ? 0.25 * (1 - sp.shed) : 0;
+  const foliageRet = isConifer || isCrownPine || isShrub
+    ? 4
+    : Math.max(1, Math.round((isSmallTree || weep > 0.4 ? 3 : 2.6) - 1.5 * clusters));
 
   return clampDna({
     name: sp.name,
     latin: sp.latin,
-    matureHeight: sp.height,
+    matureHeight,
     matureYears,
     phyllotaxis: phyllo,
-    divergenceDeg: phyllo === "opposite" ? 90 : phyllo === "distichous" ? 180 : 137.5,
-    budsPerNode: isWhorledConifer ? Math.round(clamp(sp.whorl || 4, 3, 7)) : isShrub ? 3 : phyllo === "opposite" ? 2 : 1,
-    interwhorlRate: isWhorledConifer ? (sp.leafKind === "pine" ? 0.18 : 0.56) : 0.42,
+    divergenceDeg,
+    budsPerNode,
+    interwhorlRate,
     internodeLen: isShrub
-      ? clamp(0.18 + 0.026 * sp.height, 0.18, 0.32)
+      ? clamp(0.12 + 0.025 * effH, 0.13, 0.25)
       : isSmallTree
-        ? clamp(0.25 + 0.008 * sp.height, 0.25, 0.36)
-        : clamp(0.14 + 0.011 * sp.height, 0.15, 0.52),
+        ? clamp(0.24 + 0.013 * matureHeight, 0.26, 0.44)
+        : clamp(0.22 + 0.014 * matureHeight, 0.28, 0.56),
     basalShootRate,
-    apicalDominance: apical,
+    apicalDominance,
     auxinDecay: isColumnar
-      ? 0.24
-      : isWhorledConifer
+      ? 0.22
+      : isConifer
         ? clamp(0.85 - 0.65 * sp.leader, 0.15, 0.86)
-        : clamp(0.75 - 0.45 * sp.leader, 0.2, 0.88),
-    favorBright: clamp(0.45 + 0.38 * sp.openness, 0.35, 0.85),
+        : clamp(0.82 - 0.55 * sp.leader, 0.18, 0.90),
+    favorBright: clamp(0.45 + 0.38 * sp.openness + 0.10 * clusters, 0.35, 0.88),
     branchingLoss:
       isShrub || isSmallTree
-        ? clamp(0.08 + 0.12 * (1 - sp.branchiness), 0.08, 0.20)
-        : clamp(0.18 + 0.22 * (1 - sp.branchiness), 0.1, 0.55),
-    sympodialRate: isWhorledConifer
-      ? clamp((1 - sp.leader) * 0.40, 0.03, 0.45)
-      : clamp(0.22 + 0.36 * (1 - sp.leader) + extraGnarl * 0.4, 0.10, 0.64),
-    reiterationRate: isWhorledConifer ? 0.12 : clamp(0.18 + 0.38 * (1 - sp.leader), 0.1, 0.62),
-    lateralExtension: latExtBase,
-    hydraulicResistance: isColumnar
-      ? 2.05
-      : isWhorledConifer
-        ? clamp(1.30 + 1.35 * sp.leader, 1.15, 2.6)
-        : clamp(1.14 + 0.38 * sp.leader, 1.10, 1.75),
-    phototropism: isWhorledConifer ? 0.38 : clamp(0.44 + 0.28 * (1 - sp.leader), 0.3, 0.78),
-    leaderGravitropism: clamp(0.42 + 0.54 * sp.leader + 0.18 * Math.max(0, sp.bend), 0.2, 0.98),
+        ? clamp(0.08 + 0.12 * (1 - sp.branchiness), 0.08, 0.22)
+        : clamp(0.14 + 0.22 * (1 - sp.branchiness) + 0.08 * clusters, 0.10, 0.55),
+    sympodialRate: isConifer
+      ? clamp((1 - sp.leader) * 0.35, 0.03, 0.40)
+      : clamp(0.24 + 0.40 * (1 - sp.leader) + extraGnarl * 0.35 + (elbowRun > 0 ? 0.16 : 0), 0.10, 0.72),
+    reiterationRate: isConifer ? 0.12 : clamp(0.18 + 0.38 * (1 - sp.leader) + 0.16 * pads, 0.10, 0.64),
+    lateralExtension,
+    hydraulicResistance,
+    phototropism: isConifer ? 0.36 : clamp(0.48 + 0.24 * (1 - sp.leader), 0.32, 0.76),
+    leaderGravitropism: clamp(0.64 + 0.34 * sp.leader + 0.14 * Math.max(0, sp.bend), 0.48, 0.98),
     lateralPlagiotropism: isColumnar
       ? 0.08
-      : isWhorledConifer
+      : isConifer
         ? 0.78
-        : clamp(0.18 + 0.55 * (sp.pads ?? 0) + (phyllo === "distichous" ? 0.25 : 0), 0.08, 0.86),
+        : clamp(
+            0.28 + 0.32 * Math.max(0, rOverH - 0.35) + (isCrownPine ? 0.14 : 0.26) * pads + (isCrownPine ? 0.08 : 0) + (phyllo === "distichous" ? 0.22 : 0),
+            0.14,
+            0.84,
+          ),
     branchAngleDeg,
     branchAngleSpread: clamp(sp.branchAngleSpread, 4, 24),
-    gnarl: clamp(sp.crooked + extraGnarl, 0.06, 0.88),
-    pipeExponent: clamp(2.38 - 0.22 * (1 - sp.leader), 2.12, 2.45),
+    gnarl: clamp(sp.crooked * 0.82 + extraGnarl, 0.06, 0.84),
+    pipeExponent: clamp(2.36 - 0.34 * (1 - sp.leader), 2.06, 2.45),
     tipRadiusMm: sp.leafKind === "pine" ? 5.2 : isShrub ? 2.4 : clamp(2.8 + 1.8 * (1 - sp.leader), 2.6, 5.2),
     woodStiffness:
       curtainOrder <= 3
@@ -1652,47 +1541,45 @@ export function speciesToCambiumDna(sp: TreeSpecies): CambiumDna {
     orderStiffnessDecay:
       weep >= 0.4
         ? clamp(0.58 - 0.30 * weep, 0.28, 0.65)
-        : isWhorledConifer
+        : isConifer
           ? 0.86
           : clamp(0.60 + 0.22 * sp.stiffness, 0.45, 0.85),
     reactionWood:
       curtainOrder <= 3
-        ? clamp(0.36 + 0.3 * sp.stiffness + 0.25 * curveUp, 0.2, 0.82)
-        : clamp(0.28 + 0.35 * (0.5 + 0.5 * sp.bend) * (1 - 0.5 * weep) + 0.25 * curveUp, 0.12, 0.82),
+        ? clamp(0.36 + 0.30 * sp.stiffness + 0.25 * curveUp, 0.20, 0.82)
+        : clamp(0.28 + 0.30 * (0.5 + 0.5 * sp.bend) * (1 - 0.5 * weep) + 0.20 * curveUp, 0.16, 0.78),
     rootFlare: clamp(sp.buttress ?? (isShrub ? 0.1 : 0.38), 0.05, 0.95),
-    juvenileApical: isShrub
-      ? 0.38
-      : isWhorledConifer
-        ? clamp(0.82 + 0.16 * sp.leader, 0.72, 0.98)
-        : clamp(0.55 + 0.35 * sp.leader, 0.42, 0.96),
+    juvenileApical,
     crownBreakFrac,
     lowerLimbAngleDeg,
     curtainOrder,
     curtainLength,
     subCrownClumping: clamp(
-      0.65 * (sp.pads ?? 0) +
-        0.60 * (sp.clusters ?? 0) +
-        0.25 * (sp.lobes ?? 0) +
-        (sp.leafKind === "pine" ? 0.42 : isWhorledConifer ? 0.22 : 0.30),
-      0.1,
-      0.88,
+      0.68 +
+        0.26 * pads +
+        0.28 * clusters +
+        0.26 * (sp.lobes ?? 0) -
+        0.18 * sp.leader,
+      0.20,
+      0.92,
     ),
     shadeTolerance: clamp(
       isShrub
-        ? 0.62 + 0.26 * (1 - sp.openness) + shedBoost
-        : isBroadleafPine
-          ? Math.max(0.44, 0.36 + 0.34 * (1 - sp.openness) + shedBoost)
-          : isWhorledConifer && crownBaseFrac < 0.24
-            ? Math.max(0.56, 0.65 * (1 - sp.openness) + 0.2 * sp.foliageDepth + shedBoost)
-            : 0.65 * (1 - sp.openness) + 0.2 * sp.foliageDepth + shedBoost,
+        ? clamp(0.68 + 0.22 * (1 - sp.openness) + shedBoost, 0.55, 0.92)
+        : isConifer
+          ? bOverH <= 0.08
+            ? Math.max(0.78, 0.65 * (1 - sp.openness) + 0.22 * sp.foliageDepth + shedBoost)
+            : clamp(0.62 * (1 - sp.openness) + 0.20 * sp.foliageDepth + shedBoost - 0.55 * Math.max(0, bOverH - 0.22), 0.14, 0.88)
+          : isCrownPine && bOverH <= 0.25
+            ? clamp(0.42 + 0.28 * (1 - sp.openness) + shedBoost, 0.36, 0.78)
+            : clamp(0.62 * (1 - sp.openness) + 0.18 * sp.foliageDepth + shedBoost - 0.72 * Math.max(0, bOverH - 0.26), 0.14, 0.88),
       0.12,
-      0.90,
+      0.92,
     ),
     stubRetentionYears: Math.round(clamp((sp.boleStubs ?? 0.2) * 5, 0, 7)),
-    foliageRetentionYears:
-      isBroadleafPine || isWhorledConifer || isShrub ? 4 : isSmallTree || weep > 0.4 ? 3 : 2,
-    foliageDensity: clamp(0.58 + 0.72 * (1 - sp.openness) + 0.12 * sp.foliageDepth, 0.55, 1.40),
-    twigForm: twigFormForSpecies(sp, look.spray),
+    foliageRetentionYears: foliageRet,
+    foliageDensity: clamp(0.84 + 0.78 * (1 - sp.openness) + 0.24 * sp.foliageDepth + 0.16 * pads, 0.60, 1.48),
+    twigForm: twigFormForSpecies(sp, look.spray, look.leafCm),
     sprayHang,
     leafScaleCm: isShrub
       ? clamp(look.needleCm ?? look.leafCm ?? 8, 2, 10)
@@ -1703,7 +1590,12 @@ export function speciesToCambiumDna(sp: TreeSpecies): CambiumDna {
     barkPale: sp.barkPale,
     throughTint: [...sp.throughTint] as [number, number, number],
     scanSpecies: sp.name,
-    ...SPECIES_DNA_OVERRIDES[sp.name],
+    basalStems,
+    basitony,
+    roofFlattening,
+    undersideLift,
+    trunkLeanDeg,
+    elbowRun,
   });
 }
 
@@ -1767,6 +1659,12 @@ const NUMERIC_GENES = [
   "hydraulicResistance",
   "orderStiffnessDecay",
   "foliageDensity",
+  "basalStems",
+  "basitony",
+  "roofFlattening",
+  "undersideLift",
+  "trunkLeanDeg",
+  "elbowRun",
 ] as const;
 
 export function encodeCambiumDna(dna: CambiumDna): string {
@@ -1802,7 +1700,7 @@ export function decodeCambiumDna(code: string): CambiumDna {
   if (
     raw.v !== 1 ||
     !Array.isArray(raw.g) ||
-    (raw.g.length !== 31 && raw.g.length !== 37 && raw.g.length !== NUMERIC_GENES.length)
+    (raw.g.length !== 31 && raw.g.length !== 37 && raw.g.length !== 41 && raw.g.length !== NUMERIC_GENES.length)
   ) {
     throw new Error("Malformed Cambium DNA payload");
   }
@@ -1863,6 +1761,12 @@ const GENE_SPAN: Record<(typeof NUMERIC_GENES)[number], [number, number]> = {
   hydraulicResistance: [0.55, 4.0],
   orderStiffnessDecay: [0.15, 1.0],
   foliageDensity: [0.25, 1.8],
+  basalStems: [1, 16],
+  basitony: [0, 1],
+  roofFlattening: [0, 1],
+  undersideLift: [0, 1],
+  trunkLeanDeg: [0, 35],
+  elbowRun: [0, 2.5],
 };
 
 function hexToRgb(hex: string): [number, number, number] {
