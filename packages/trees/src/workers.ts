@@ -27,6 +27,8 @@ interface Waiting {
   posted?: () => void;
   /** How long it is likely to take, in any unit (the same for every job): how the jobs are dealt. */
   cost: number;
+  /** How many workers its asker would have at work, at most: the pool is no larger than its askers at work want. */
+  most: number;
   transfer?: Transferable[];
   resolve(value: unknown): void;
   reject(err: unknown): void;
@@ -37,6 +39,8 @@ interface Slot {
   ready: boolean;
   /** The cost of the jobs dealt to it and not yet answered by it (less, where it took others' too). */
   load: number;
+  /** The timer that takes it for one that never loads. */
+  loading: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -74,7 +78,6 @@ let slots: Slot[] = [];
 const queue: Waiting[] = [];
 /** Dealt and not yet answered, by id: whichever worker answers (it may have taken the job from another). */
 const doing = new Map<number, Waiting & { slot: Slot }>();
-let most = 1;
 let broken = false;
 let nextId = 1;
 let dealing = false;
@@ -125,15 +128,15 @@ function spawn(): Slot | null {
     breakDown();
     return null;
   }
-  const slot: Slot = { worker, ready: false, load: 0 };
-  const loading = setTimeout(() => {
-    if (!slot.ready) breakDown();
+  const slot: Slot = { worker, ready: false, load: 0, loading: 0 as unknown as ReturnType<typeof setTimeout> };
+  slot.loading = setTimeout(() => {
+    if (!slot.ready && slots.includes(slot)) breakDown();
   }, LOAD_MS);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const d = e.data;
     if (!slot.ready) {
       slot.ready = true;
-      clearTimeout(loading);
+      clearTimeout(slot.loading);
       // (Jobs kept for want of the workers up are dealt now: in a later task, not this one, see `deal`.)
       if (queue.length > 0) setTimeout(soon, 0);
     }
@@ -163,6 +166,23 @@ function spawn(): Slot | null {
   return slot;
 }
 
+/**
+ * As many workers as the askers waiting or at work want, at most (`Waiting.most`), or `atLeast`: the largest of
+ * them. Only ever lowered while none is at work (nothing dealt and unanswered), so no worker let go holds a job,
+ * its own or one it took from another; those made last are let go.
+ */
+function mostWanted(atLeast = 0): number {
+  let m = atLeast;
+  for (const w of queue) m = Math.max(m, w.most);
+  for (const w of doing.values()) m = Math.max(m, w.most);
+  if (doing.size === 0 && m > 0)
+    for (const s of slots.splice(m)) {
+      clearTimeout(s.loading);
+      s.worker.terminate();
+    }
+  return m;
+}
+
 /** Let the workers go a while after none has anything to do. */
 function idleCheck(): void {
   if (idle !== null) {
@@ -180,7 +200,8 @@ function soon(): void {
 }
 
 /**
- * Deal out the jobs asked for this turn: as many workers made as there are jobs being done, up to `most`; the
+ * Deal out the jobs asked for this turn: as many workers made as there are jobs being done, up to the most their
+ * askers want (`mostWanted`); the
  * jobs that go first dealt first, then the rest from the costliest down, each to the worker with least to do then
  * (so the costly ones are spread, and each worker's list ends with its cheapest: those another may take).
  *
@@ -193,7 +214,7 @@ function soon(): void {
 function deal(): void {
   dealing = false;
   if (queue.length === 0 || broken) return idleCheck();
-  const want = Math.min(most, doing.size + queue.length);
+  const want = Math.min(mostWanted(), doing.size + queue.length);
   while (slots.length < want && !broken) spawn();
   const up = slots.filter((s) => s.ready);
   if (broken || up.length === 0) return;
@@ -238,7 +259,7 @@ function deal(): void {
 export function makeWorkersAhead(workers: number): void {
   const n = Math.floor(workers);
   if (!canUseWorkers() || n < 1) return;
-  most = Math.max(most, n);
+  mostWanted(n);
   while (slots.length < n && !broken) spawn();
   if (queue.length === 0 && doing.size === 0) idleCheck();
 }
@@ -266,11 +287,11 @@ export function letWorkersGo(): void {
  */
 export function inWorker<T>(job: Job, workers: number, how: InWorker = {}): Promise<T> {
   if (!canUseWorkers()) return Promise.reject(new WorkerGone("webgpu-trees: no worker could be had"));
-  most = Math.max(most, Math.floor(workers));
   return new Promise<T>((resolve, reject) => {
     queue.push({
       job,
       cost: how.cost ?? 1,
+      most: Math.max(1, Math.floor(workers)),
       resolve: resolve as (v: unknown) => void,
       reject,
       ...(how.first ? { first: true } : {}),

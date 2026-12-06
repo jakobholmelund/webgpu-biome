@@ -406,15 +406,26 @@ async function main() {
     let handed: { t: number; n: number }[] = [];
     const sizes = new Map<number, NewLib.TreeSize & { species: string }>();
     let onHanded: (() => void) | null = null;
+    /** The library's workers alive, and the most alive at once this step (its pool's size, as a host sees it). */
+    const treeWorkers = new Set<Worker>();
+    let mostAlive = 0;
     const PageWorker = globalThis.Worker;
     globalThis.Worker = class extends PageWorker {
       constructor(url: string | URL, o?: WorkerOptions) {
         super(url, o);
+        if (o?.name === "webgpu-trees") {
+          treeWorkers.add(this);
+          mostAlive = Math.max(mostAlive, treeWorkers.size);
+        }
         this.addEventListener("message", (e: MessageEvent) => {
           const d = e.data as { id?: number; at?: number; ms?: number; by?: number; value?: { grown?: unknown } };
           if (typeof d?.id !== "number") return;
           answers.push({ id: d.id, at: d.at !== undefined ? d.at - performance.timeOrigin : NaN, ms: d.ms ?? NaN, delivered: performance.now(), grow: !!d.value?.grown, by: d.by ?? 0 });
         });
+      }
+      terminate(): void {
+        treeWorkers.delete(this);
+        super.terminate();
       }
       postMessage(m: unknown, t?: Transferable[] | StructuredSerializeOptions): void {
         const d = m as { jobs?: { id: number; job: { kind: string; args?: { size: NewLib.TreeSize; species: { name?: string } } } }[]; job?: { kind: string } };
@@ -437,6 +448,7 @@ async function main() {
       await nextFrame();
       await new Promise((r) => setTimeout(r, 800));
       answers = [];
+      mostAlive = treeWorkers.size;
       handed = [];
       sizes.clear();
       // (The turn after the grow jobs are first handed out: held there, or only marked.)
@@ -479,7 +491,7 @@ async function main() {
       };
       // (`standin=1`: a stand-in asked for after the set, as the README has it, and waited on with it.)
       const making = lib.createTreesAsync(opts, make);
-      const standIn = q.has("standin") ? await lib.createTreesStandIn(opts, { cache: make.cache, ...(make.dealt ? { dealt: make.dealt } : {}) }) : null;
+      const standIn = q.has("standin") ? await lib.createTreesStandIn(opts, { cache: make.cache, ...(make.workers !== undefined ? { workers: make.workers } : {}), ...(make.dealt ? { dealt: make.dealt } : {}) }) : null;
       const set = await making;
       const made = performance.now();
       standIn?.dispose();
@@ -502,6 +514,8 @@ async function main() {
         madeMs: Math.round(made - t0),
         puttingTogetherMs: Math.round(made - lastDelivered),
         workerMsSum: Math.round(grows.reduce((s, a) => s + (Number.isFinite(a.ms) ? a.ms : 0), 0)),
+        workersMostAlive: mostAlive,
+        workersAnswering: new Set(answers.map((a) => a.by)).size,
       };
       rows.push(row);
       log(`hold ${JSON.stringify(row)}`);

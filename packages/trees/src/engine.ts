@@ -504,14 +504,15 @@ function drawnPalmMips(): PalmMips {
  * Laid in a worker where there is one (work.ts), fetching the pictures itself, so the page draws on meanwhile;
  * else on the page, a picture at a turn. `keep`: kept between visits (store.ts), and taken from there; kept if any
  * who asks for them wants them kept, whoever asked first (`MadeOnce`). `dealt`: once their jobs are with the
- * workers (or laid, or taken from what was kept).
+ * workers (or laid, or taken from what was kept). `workers`: how many its first asker would have at work (none: laid
+ * on the page).
  */
 interface LaidPalms {
   made: MadeOnce<PalmMips>;
   dealt: Promise<void>;
 }
 const laidPalms = new Map<string, LaidPalms>();
-function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false): LaidPalms {
+function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false, workers = defaultWorkers()): LaidPalms {
   const pics = PALM_PICTURES[kind];
   const key = `${kind}|${source.picture("leaves", pics[0].set, "albedo")}`;
   let entry = laidPalms.get(key);
@@ -531,14 +532,13 @@ function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false
     async (keepNow) => {
       try {
         let mips: PalmMips | null = null;
-        if (canUseWorkers()) {
+        if (workers > 0 && canUseWorkers()) {
           // (In workers: what was kept, if asked to keep (looked for at once); else the pictures laid in bands side
           // by side, ahead of any growing, and put together in one.)
           try {
             if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, 1, { now: true });
             if (mips) dealt();
             else {
-              const workers = defaultWorkers();
               const bands = palmBands(pictures);
               let posted = 0;
               const laid = await Promise.all(bands.map((b) => inWorker<PalmBand>({ kind: "palmBand", ...b, keep: false }, workers, { first: true, posted: () => ++posted === bands.length && dealt() })));
@@ -868,7 +868,8 @@ export function createTrees(options: TreesOptions): Trees {
 export interface MakeTreesOptions {
   /**
    * How many workers grow the variants side by side (each with its box of light), and lay the palms' pictures: by
-   * default the cores less two, one to six. `false`: grown on the page, a variant at a turn, so it still draws
+   * default the cores less two, one to six: at most (several sets at work together share the largest of theirs).
+   * `false`: grown on the page, the palms' pictures laid there too, a variant at a turn, so it still draws
    * between them. Where no worker can be had (no `Worker`, a bundler that did not carry the worker's module), the
    * page grows them so too.
    */
@@ -956,7 +957,7 @@ async function grownAndPut(options: TreesOptions, make: MakeTreesOptions, pre: T
     ? (async () => {
         if (scanOpts !== null) {
           const look: TreeLook = options.look ?? "stylized";
-          const laid = laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep);
+          const laid = laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep, most);
           void laid.dealt.then(palmDealt);
           try {
             await laid.made.promise;

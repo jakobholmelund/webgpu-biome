@@ -113,7 +113,9 @@ trees.update(renderer, camera, timeSeconds);
   ```
 
   `workers` (a number, or `false` to grow on the page between turns), and
-  `cache: false`. Where no worker can be had (no `Worker`, or a bundler that
+  `cache: false`. `workers` is the most at work for that set, the palms'
+  pictures included (pass it to a stand-in too); several sets at work
+  together share the largest of theirs. Where no worker can be had (no `Worker`, or a bundler that
   left the worker's module behind, as a dev server's pre-bundling may: the
   game excludes the package from `optimizeDeps`), the page grows them
   itself, a variant a turn. The trees start with the palms' pictures, where
