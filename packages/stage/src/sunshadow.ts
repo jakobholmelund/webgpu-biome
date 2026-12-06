@@ -34,6 +34,15 @@ const _snapLightPos = new THREE.Vector3();
 const _snapRight = new THREE.Vector3();
 const _snapUp = new THREE.Vector3();
 const _snapFwd = new THREE.Vector3();
+const _snapCross = new THREE.Vector3();
+
+/**
+ * `|up × sunDir|²` below which world +Y is too close to the sun direction to orient the
+ * shadow camera: sin(0.57°)² ≈ 1e-4, so only a sun within ~0.57° of the zenith switches
+ * the camera's up to -Z. A wider cone (e.g. "sun above 74°") would rotate the shadow
+ * texel grid by 90° in one frame while a real sun climbs through that elevation.
+ */
+const SHADOW_UP_DEGENERATE_SQ = 1e-4;
 
 /**
  * Position an orthographic sun shadow camera around `focus`, snapping its light-space XY
@@ -47,7 +56,7 @@ export function snapOrthoShadowCamera(opts: SnapOrthoShadowCameraOptions): void 
 
   camera.position.copy(_snapLightPos);
   camera.up.set(0, 1, 0);
-  if (Math.abs(_snapSun.y) > 0.96) camera.up.set(0, 0, -1);
+  if (_snapCross.crossVectors(camera.up, _snapSun).lengthSq() < SHADOW_UP_DEGENERATE_SQ) camera.up.set(0, 0, -1);
   camera.lookAt(_snapFocus);
   camera.updateMatrixWorld(true);
   camera.matrixWorld.extractBasis(_snapRight, _snapUp, _snapFwd);
