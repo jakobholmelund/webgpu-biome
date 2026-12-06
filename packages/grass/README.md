@@ -636,6 +636,12 @@ shadow still held one target, 32 MB). And what the ground pictures are made
 with keeps its shader and lets go of the pictures it draws into, 20 MB, once
 those asked for are made; three makes them again for the next.
 
+The buffers only the card writes (each plant's lean, shape, colour and place,
+and the track grid) are made on the page with no array of their own. Before,
+each was made with its whole array of zeros, which was dropped unread at once
+for the zeros three is handed when it puts the buffer on the card: 66 MB made
+for nothing at every load of two forms and the grid.
+
 ### Carrying the ground over
 
 A host that makes a new grass for each scene (a game's next hole, say,

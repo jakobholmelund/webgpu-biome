@@ -815,7 +815,7 @@ export function createGrass(options: GrassOptions): Grass {
   // sure of only eight storage buffers, and the plants' pass has six of its own. Only the card writes it: the
   // processor's copy, 18 MB, is let go of once the buffer is made, and the grid is cleared on the card, by
   // `uTrackFresh`.)
-  const trackAttr = toCard.add(new THREE.StorageBufferAttribute(new Float32Array(trackCount * 8), 4));
+  const trackAttr = toCard.make(trackCount * 2, 4);
   const trackStore = storage(trackAttr, "vec4", trackCount * 2);
   const cellOf = (slot: Int) => trackStore.element(slot.mul(2)) as unknown as Vec4;
   const keyOf = (slot: Int) => (trackStore.element(slot.mul(2).add(1)) as unknown as Vec4).x;
@@ -3238,9 +3238,9 @@ export function createGrass(options: GrassOptions): Grass {
     // What the compute pass leaves for each plant: its lean (x, z), height and gust;
     // its species and reach (a tuft) or broadening (a fine plant); its lit colour and the ground's height.
     // (The card writes them all: the processor's zeros are let go of once the buffers are made.)
-    const stateAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
-    const shapeAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
-    const colAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const stateAttr = toCard.make(sum, 4);
+    const shapeAttr = toCard.make(sum, 4);
+    const colAttr = toCard.make(sum, 4);
     const stateStore = storage(stateAttr, "vec4", sum);
     const shapeStore = storage(shapeAttr, "vec4", sum);
     const colStore = storage(colAttr, "vec4", sum);
@@ -3248,7 +3248,7 @@ export function createGrass(options: GrassOptions): Grass {
     // the next free place in its square's stretch of the buffers (with which plant of the square it is, for the
     // leaf shader to place it again) and counts them into the square's draw, so the draw is of that many and
     // no plant that is not seen costs a vertex.
-    const cellAttr = toCard.add(new THREE.StorageBufferAttribute(sum, 4));
+    const cellAttr = toCard.make(sum, 4);
     const cellStore = storage(cellAttr, "vec4", sum);
     const tableV = defs.flatMap((d, i) => {
       const r = d.L.range;
@@ -3886,7 +3886,7 @@ export function createGrass(options: GrassOptions): Grass {
     wholeMat.colorNode = vec4(toSRGB(lit.x), toSRGB(lit.y), toSRGB(lit.z), (textureLoad(reliefTarget.texture, at) as unknown as Vec4).x);
     const whole = new THREE.QuadMesh(wholeMat);
     // Its mean colour (linear), for the species' table: each row of the picture summed, into the row's slot.
-    const sumAttr = toCard.add(new THREE.StorageBufferAttribute(MAX_SPECIES * GROUND_SIZE, 4));
+    const sumAttr = toCard.make(MAX_SPECIES * GROUND_SIZE, 4);
     const sumStore = storage(sumAttr, "vec4", MAX_SPECIES * GROUND_SIZE);
     const uSumRow = uniform(0, "uint");
     const sum = Fn(() => {
@@ -4248,9 +4248,9 @@ export function createGrass(options: GrassOptions): Grass {
     const total = totals[0] + totals[1];
     // What the pass leaves for each flower: its root and which flower it is (`BLOOM_KEY`), its head and its own
     // luck, the way its head faces and how tall it stands.
-    const rootAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
-    const headAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
-    const upAttr = toCard.add(new THREE.StorageBufferAttribute(total, 4));
+    const rootAttr = toCard.make(total, 4);
+    const headAttr = toCard.make(total, 4);
+    const upAttr = toCard.make(total, 4);
     const rootStore = storage(rootAttr, "vec4", total);
     const headStore = storage(headAttr, "vec4", total);
     const upStore = storage(upAttr, "vec4", total);

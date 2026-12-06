@@ -8,6 +8,7 @@
 // reload for the host.
 
 import type * as THREE from "three/webgpu";
+import { StorageBufferAttribute } from "three/webgpu";
 
 type Typed = THREE.TypedArray;
 
@@ -36,10 +37,10 @@ export function released(attr: THREE.BufferAttribute): boolean {
 
 /**
  * Make `attr`'s array (zeros, as it was made) only when it is first asked for: when three makes its buffer on
- * the card, or a pipeline that reads it. A layer never shown never has one.
+ * the card, or a pipeline that reads it. A layer never shown never has one. `length` is how many numbers it
+ * has, for an attribute made with none yet (`cardOnly().make`); left out, it is the array's own.
  */
-export function zerosWhenAsked<T extends THREE.BufferAttribute>(attr: T): T {
-  const length = attr.array.length;
+export function zerosWhenAsked<T extends THREE.BufferAttribute>(attr: T, length = attr.array.length): T {
   const Kind = attr.array.constructor as new (n: number) => Typed;
   let array: Typed | null = null;
   Object.defineProperty(attr, "array", {
@@ -61,8 +62,17 @@ export function zerosWhenAsked<T extends THREE.BufferAttribute>(attr: T): T {
 export function cardOnly() {
   const waiting = new Set<THREE.BufferAttribute>();
   return {
-    add<T extends THREE.BufferAttribute>(attr: T): T {
-      waiting.add(zerosWhenAsked(attr));
+    /**
+     * A storage buffer of `count` items, `itemSize` floats each. It is made from an empty array and told its
+     * count by hand: given a count, three's constructor makes the whole array of zeros there and then, which
+     * would be dropped unread for the one made when asked (18 MB for the track grid, 10 MB for each of a
+     * fine form's four, at every load).
+     */
+    make(count: number, itemSize: number): THREE.StorageBufferAttribute {
+      const attr = new StorageBufferAttribute(new Float32Array(0), itemSize);
+      // (three works the count out from the array, once, in the constructor; its types call it read-only.)
+      (attr as { count: number }).count = count;
+      waiting.add(zerosWhenAsked(attr, count * itemSize));
       return attr;
     },
     sweep(renderer: THREE.Renderer) {

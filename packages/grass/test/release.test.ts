@@ -39,7 +39,7 @@ test("a buffer only the card writes makes its zeros when three first asks for th
 test("a buffer is let go of only once the card has it as it is, and keeps its kind and count", () => {
   const { renderer, upload } = fakeRenderer();
   const toCard = cardOnly();
-  const attr = toCard.add(new THREE.StorageInstancedBufferAttribute(256, 4));
+  const attr = toCard.make(256, 4);
   toCard.sweep(renderer);
   assert.equal(attributeOnCard(renderer, attr), false);
   upload(attr);
@@ -59,12 +59,43 @@ test("a buffer is let go of only once the card has it as it is, and keeps its ki
 test("a buffer never put on the card never has its array made", () => {
   const { renderer } = fakeRenderer();
   const toCard = cardOnly();
-  const attr = toCard.add(new THREE.StorageInstancedBufferAttribute(1 << 20, 4));
+  const attr = toCard.make(1 << 20, 4);
   // (A layer never shown: its buffer is never asked for, and the sweep does not ask for it either.)
   for (let i = 0; i < 3; i++) toCard.sweep(renderer);
   const own = Object.getOwnPropertyDescriptor(attr, "array")!;
   assert.equal(typeof own.get, "function");
   assert.equal(attributeOnCard(renderer, attr), false);
+});
+
+test("a buffer only the card writes is made with no array at all, and is told its count", () => {
+  // (Given a count, three's constructor makes the whole array at once: 18 MB of zeros for the track grid,
+  // dropped unread for the ones made when asked. Every Float32Array made by length is counted here.)
+  const Real = globalThis.Float32Array;
+  const made: number[] = [];
+  globalThis.Float32Array = new Proxy(Real, {
+    construct(target, args) {
+      if (typeof args[0] === "number") made.push(args[0]);
+      return Reflect.construct(target, args);
+    },
+  });
+  try {
+    const { renderer, upload } = fakeRenderer();
+    const toCard = cardOnly();
+    const attr = toCard.make(1 << 20, 4);
+    assert.ok(attr.isStorageBufferAttribute);
+    assert.equal(attr.count, 1 << 20);
+    assert.equal(attr.itemSize, 4);
+    toCard.sweep(renderer);
+    assert.deepEqual(made, [0], "nothing but the empty array it is made from");
+    // (three asks for it when it makes the buffer: the zeros, once, of the whole length.)
+    upload(attr);
+    assert.equal((renderer.backend as unknown as { get(o: object): { buffer: { size: number } } }).get(attr).buffer.size, 16 << 20);
+    toCard.sweep(renderer);
+    assert.equal(attr.array.length, 0);
+    assert.equal(attr.count, 1 << 20);
+  } finally {
+    globalThis.Float32Array = Real;
+  }
 });
 
 test("a data texture lets go of its pixels once they are put on the card, and its size stays", () => {
