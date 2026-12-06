@@ -27,11 +27,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLISH = process.argv.includes("--publish");
 
 const PACKAGES = [
+  { name: "webgpu-stage", dir: "packages/stage", check: "stage", provenance: null },
   { name: "webgpu-grass", dir: "packages/grass", check: "grass", provenance: null },
   { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", provenance: "ASSETS.md" },
   { name: "webgpu-flora", dir: "packages/flora", check: "flora", provenance: "ASSETS.md" },
   { name: "webgpu-trees", dir: "packages/trees", check: "trees", provenance: "assets/SOURCES.md" },
-  // Last: it depends on the four above. It ships no pictures of its own.
+  // Last: it depends on the five above. It ships no pictures of its own.
   { name: "webgpu-biome", dir: "packages/biome", check: "biome", provenance: null, dependsOnPublished: true },
 ];
 

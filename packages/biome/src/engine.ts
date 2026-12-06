@@ -16,6 +16,7 @@ import { type BiomeParticles, createBiomeParticles } from "./particles.ts";
 import { DEFAULT_SOLVE_SETTINGS } from "./recipe-specs.ts";
 import { BIOME_RECIPES, type BiomeRecipe, type BiomeRecipeId } from "./recipes.ts";
 import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
+import { VisibilityGuard } from "webgpu-stage";
 import { type BiomeSandbox, type SandboxActionResult, createBiomeSandbox } from "./sandbox.ts";
 import { type BiomeShadows, createBiomeShadows } from "./shadows.ts";
 import { type BiomeSky, createBiomeSky } from "./sky.ts";
@@ -718,10 +719,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
           // Everything the pass changes is put back in `finally`, so a pass that throws leaves the host's
           // scene, render target, and detail settings as they were.
-          const prevWaterVis = water.mesh.visible;
-          const prevGrassVis = grass.object.visible;
-          const prevFloraVis = flora.object.visible;
-          const prevParticlesVis = particles.object.visible;
+          const visGuard = new VisibilityGuard();
           const prevOcc = trees.detail.occlusion;
           const prevFarMode = trees.detail.farMode;
           const prevNearPx = trees.detail.nearPx;
@@ -732,10 +730,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevRt = renderer.getRenderTarget();
           reflValid = false;
           try {
-            water.mesh.visible = false;
-            grass.object.visible = false;
-            flora.object.visible = false;
-            particles.object.visible = false;
+            visGuard.hideAll([water.mesh, grass.object, flora.object, particles.object]);
             trees.detail.occlusion = "off";
             trees.detail.farMode = prevFarMode === "splat" ? "impostor" : prevFarMode;
             trees.detail.nearPx = 680;
@@ -762,10 +757,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             trees.detail.impostorPx = prevImpPx;
             trees.detail.range = prevTreeRange;
             rocks.detail.rangeScale = prevRockRange;
-            water.mesh.visible = prevWaterVis;
-            grass.object.visible = prevGrassVis;
-            flora.object.visible = prevFloraVis;
-            particles.object.visible = prevParticlesVis;
+            visGuard.restore();
           }
         }
         water.setReflection(reflRt.texture, reflVP, true);
@@ -780,13 +772,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           camMoved || sunMoved || !cascadeSampleInit ? (frameTick & 1) === 1 || !cascadeSampleInit : (frameTick & 3) === 2;
         if (cascadeDue) {
           shadows.updateCascadeCamera(camera, sunVec, Boolean(renderer.reversedDepthBuffer));
-          const prevSkyVis = sky.mesh.visible;
-          const prevHorizVis = horizon.object.visible;
-          const prevGroundVis = ground.mesh.visible;
-          const prevWaterVis = water ? water.mesh.visible : false;
-          const prevFloraVis = flora.object.visible;
-          const prevGrassVis = grass.object.visible;
-          const prevParticlesVis = particles.object.visible;
+          const visGuard = new VisibilityGuard();
           const prevOcc = trees.detail.occlusion;
           const prevFarMode = trees.detail.farMode;
           const prevNearPx = trees.detail.nearPx;
@@ -796,13 +782,15 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevRockRange = rocks.detail.rangeScale;
           const prevRt = renderer.getRenderTarget();
           try {
-            sky.mesh.visible = false;
-            horizon.object.visible = false;
-            ground.mesh.visible = false;
-            if (water) water.mesh.visible = false;
-            flora.object.visible = false;
-            grass.object.visible = false;
-            particles.object.visible = false;
+            visGuard.hideAll([
+              sky.mesh,
+              horizon.object,
+              ground.mesh,
+              water?.mesh,
+              flora.object,
+              grass.object,
+              particles.object,
+            ]);
             trees.detail.occlusion = "off";
             trees.detail.farMode = "dabs";
             trees.detail.nearPx = 460;
@@ -837,13 +825,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             trees.detail.impostorPx = prevImpPx;
             trees.detail.range = prevTreeRange;
             rocks.detail.rangeScale = prevRockRange;
-            sky.mesh.visible = prevSkyVis;
-            horizon.object.visible = prevHorizVis;
-            ground.mesh.visible = prevGroundVis;
-            if (water) water.mesh.visible = prevWaterVis;
-            flora.object.visible = prevFloraVis;
-            grass.object.visible = prevGrassVis;
-            particles.object.visible = prevParticlesVis;
+            visGuard.restore();
           }
         }
       } else {

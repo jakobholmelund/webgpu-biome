@@ -30,7 +30,13 @@ const sources = (dir) =>
     .map((f) => join(dir, f));
 
 const isAllowedExternalInSrc = (spec) =>
-  spec === "three" || spec.startsWith("three/") || spec === "webgpu-trees" || spec === "webgpu-grass" || spec === "webgpu-rocks" || spec === "webgpu-flora";
+  spec === "three" ||
+  spec.startsWith("three/") ||
+  spec === "webgpu-stage" ||
+  spec === "webgpu-trees" ||
+  spec === "webgpu-grass" ||
+  spec === "webgpu-rocks" ||
+  spec === "webgpu-flora";
 
 const isThree = (spec) => spec === "three" || spec.startsWith("three/");
 
@@ -73,7 +79,7 @@ test("lab reaches webgpu-biome only through src/index.ts (and the libraries as t
 // so biome's API changes only when biome changes. It does name the library types its own API uses.
 test("webgpu-biome exports no value of a library", async () => {
   const biome = await import("../src/index.ts");
-  for (const pkg of ["webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"]) {
+  for (const pkg of ["webgpu-stage", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"]) {
     const lib = await import(pkg);
     const shared = Object.keys(lib).filter((name) => name in biome && biome[name] === lib[name]);
     assert.deepEqual(shared, [], `webgpu-biome re-exports ${pkg}'s ${shared.join(", ")}`);

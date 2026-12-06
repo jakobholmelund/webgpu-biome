@@ -48,7 +48,7 @@ Options:
 
 Targets:
   all, demos, biomes, cycles
-  grass, trees, rocks, flora, biome (or webgpu-*)
+  stage, grass, trees, rocks, flora, biome (or webgpu-*)
   demo:<pkg>, cycle:<pkg>, <demo-id> (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
   <recipe>, <recipe>/floor, <recipe>/vista
 `);
@@ -161,7 +161,7 @@ const CYCLES = [
   { key: "flora", pkg: "webgpu-flora", query: "?cycle=6", cycles: 6 },
   { key: "trees", pkg: "webgpu-trees", query: "?cycle=6", cycles: 6 },
   { key: "grass", pkg: "webgpu-grass", query: "?cycle=6", cycles: 6 },
-  { key: "biome", pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", query: "?side=120&edit=0&cycle=4", cycles: 4, uses: ["grass", "trees", "rocks", "flora"] },
+  { key: "biome", pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", query: "?side=120&edit=0&cycle=4", cycles: 4, uses: ["stage", "grass", "trees", "rocks", "flora"] },
 ];
 
 const CHROME_CANDIDATES = [
@@ -204,7 +204,7 @@ function sha256(buf) {
 function packAndBuildConsumers(tmpDir, selectedKeys) {
   const packsDir = join(tmpDir, "packs");
   mkdirSync(packsDir, { recursive: true });
-  const allTargets = [...DEMOS, CYCLES.find((c) => c.key === "biome")];
+  const allTargets = [...DEMOS, { key: "stage", pkg: "webgpu-stage", dir: "packages/stage" }, CYCLES.find((c) => c.key === "biome")];
   const needPacks = new Set();
   for (const key of selectedKeys) {
     const t = allTargets.find((x) => x.key === key);
@@ -309,6 +309,7 @@ async function startWorkspaceViteServer(baselineDir) {
     resolve: {
       dedupe: ["three"],
       alias: [
+        { find: /^webgpu-stage$/, replacement: resolve(ROOT, "packages/stage/src/index.ts") },
         { find: /^webgpu-trees$/, replacement: resolve(ROOT, "packages/trees/src/index.ts") },
         { find: /^webgpu-grass$/, replacement: resolve(ROOT, "packages/grass/src/index.ts") },
         { find: /^webgpu-rocks$/, replacement: resolve(ROOT, "packages/rocks/src/index.ts") },
@@ -849,7 +850,7 @@ function detectChangedTargets() {
       else if (p.startsWith("packages/trees/") || p.startsWith("examples/one-tree/")) out.add("trees");
       else if (p.startsWith("packages/rocks/") || p.startsWith("examples/rock-on-slope/")) out.add("rocks");
       else if (p.startsWith("packages/flora/") || p.startsWith("examples/ferns-on-a-bank/")) out.add("flora");
-      else if (p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
+      else if (p.startsWith("packages/stage/") || p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
       else if (p.startsWith("examples/grass-under-trees/")) {
         out.add("grass");
         out.add("trees");
@@ -939,7 +940,7 @@ function resolveSelection(tokens) {
       for (const c of CYCLES) cycleKeys.add(c.key);
       continue;
     }
-    if (shortPkg === "biome") {
+    if (shortPkg === "biome" || shortPkg === "stage") {
       for (const b of BIOMES) addBiomeView(b);
       cycleKeys.add("biome");
       continue;
