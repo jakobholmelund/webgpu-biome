@@ -626,6 +626,16 @@ own, the seven squares of fine leaves were seven builds of two shaders, some
 once. Which square a mesh draws is a uniform three sets for each mesh as it
 draws it.
 
+On the graphics card the grass keeps what it draws with and no more. The
+sun's picture for the leaves' shadows is depth alone: the colour picture
+three makes beside one unless told not to was 16 MB to each of its two
+targets, and nothing read it. Both are there only while shadows are drawn:
+with `look.leafShadows` off, or no sun, the lookup reads a picture of one
+pixel and the targets' own are let go (before, a grass that never drew a
+shadow still held one target, 32 MB). And what the ground pictures are made
+with keeps its shader and lets go of the pictures it draws into, 20 MB, once
+those asked for are made; three makes them again for the next.
+
 ### Carrying the ground over
 
 A host that makes a new grass for each scene (a game's next hole, say,

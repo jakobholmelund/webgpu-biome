@@ -743,18 +743,33 @@ export function createGrass(options: GrassOptions): Grass {
   const SHADOW_CAST_RANGE_M = Math.max(0.05, ...layers.near.map((l) => l.range).filter((r) => r < SHADOW_NEAR_RANGE_M));
   /** A point goes from lit to shadowed over this much depth (m) behind what shadows it. */
   const SHADOW_SOFT_M = 0.012;
+  // (Depth alone, `count: 0`: the lookup reads how far the nearest leaf is, and a colour picture beside it,
+  // which three makes unless told not to, was 16 MB to each target that nothing read.)
   const shadowTargets = [0, 1].map(() => {
-    const t = new THREE.RenderTarget(SHADOW_SIZE, SHADOW_SIZE, { depthBuffer: true });
+    const t = new THREE.RenderTarget(SHADOW_SIZE, SHADOW_SIZE, { depthBuffer: true, count: 0 });
     t.depthTexture = new THREE.DepthTexture(SHADOW_SIZE, SHADOW_SIZE);
     return t;
   });
   const shadowMats = [new THREE.Matrix4(), new THREE.Matrix4()];
   /**
+   * What the lookup samples while no shadows are drawn (`look.leafShadows` off, or no sun): one pixel. A
+   * target's picture is made on the card when it is first drawn into or first sampled, so with the lookup left
+   * on a target, a grass that never drew a shadow still held one of them whole.
+   * (A target's depth picture as the others are, not a depth texture by itself: that one three takes for the
+   * drawn picture's own depth, with as many samples to a pixel as the picture has, and a shader built while
+   * it was read would not take a target's picture after.)
+   */
+  const noShadowTarget = new THREE.RenderTarget(1, 1, { depthBuffer: true, count: 0 });
+  noShadowTarget.depthTexture = new THREE.DepthTexture(1, 1);
+  const noShadow = noShadowTarget.depthTexture;
+  /**
    * The one node of the sun's picture that every lookup samples (three's `referenceNode`): the picture read is
    * swapped each frame by setting its value. (Not a list of every lookup: a lookup made in a host's material,
    * the ground's, is let go of with that material.)
    */
-  const shadowBase = texture(shadowTargets[0].depthTexture!);
+  const shadowBase = texture(noShadow);
+  /** Whether the targets have been drawn into since they were last let go of. */
+  let shadowsMade = false;
   const uSunMat = uniform(new THREE.Matrix4());
   /** 1 when the renderer keeps depth reversed (`reversedDepthBuffer`): the sun's picture is then near 1, far 0. */
   const uReversedDepth = uniform(0);
@@ -3807,7 +3822,9 @@ export function createGrass(options: GrassOptions): Grass {
   /**
    * What the ground pictures are made with on the graphics card, made once a grass and kept: one leaf
    * shader for every species (its height and which of its two pictures as uniforms), the plants in one
-   * buffer, and the pictures drawn into, put together, measured and copied from.
+   * buffer, and the pictures drawn into, put together, measured and copied from. (Those pictures, 20 MB of
+   * the card, are its only while pictures are being made: `letGo`. The shader and its pipeline are kept,
+   * which are what takes time to make again.)
    * (The pictures are byte for byte those `bakeOneRead` makes, and so those of 0.1.6: lab/grounds.html.
    * What the leaf shader works out must come in as `bakeOneRead`'s attributes did, a value to each plant:
    * the species' row and shape as a uniform instead changed a pixel or so in some pictures, by a step.)
@@ -3894,6 +3911,15 @@ export function createGrass(options: GrassOptions): Grass {
       sumAttr,
       uSumRow,
       sum,
+      /**
+       * Let go of the pictures drawn into, once what was drawn has been copied out of them: three makes a
+       * target's pictures again when it is next drawn into, as it does for one whose size is changed.
+       */
+      letGo() {
+        colourTarget.dispose();
+        reliefTarget.dispose();
+        wholeTarget.dispose();
+      },
       dispose() {
         sum.dispose();
         geo.dispose();
@@ -4023,6 +4049,9 @@ export function createGrass(options: GrassOptions): Grass {
     }
     // (Every picture is drawn, and the plants' buffer put on the card for each as it was drawn.)
     releaseArray(kit.plantAttr);
+    // (And copied into its layer and summed, by commands the card already has: unless more are asked for
+    // and waiting their turn, the kit's own pictures go, to be made again for the next.)
+    if (!gathering) kit.letGo();
     if (made.size === 0) return;
     const sums = new Float32Array(await renderer.getArrayBufferAsync(kit.sumAttr));
     if (disposed) return;
@@ -5031,6 +5060,7 @@ export function createGrass(options: GrassOptions): Grass {
         for (const l of all) l.mesh.visible = l.mesh.visible && l.fine && !l.isLieOnly && l.range < SHADOW_NEAR_RANGE_M;
         const before = renderer.getRenderTarget();
         renderer.setRenderTarget(shadowTargets[write]);
+        shadowsMade = true;
         uFromSun.value = 1;
         renderer.render(group, sunCam);
         uFromSun.value = 0;
@@ -5042,6 +5072,15 @@ export function createGrass(options: GrassOptions): Grass {
       } else {
         uShadowOn.value = 0;
         shadowTurn = 0;
+        // (And the pictures go, 16 MB each, until shadows are drawn again: three makes a target's anew then.)
+        shadowBase.value = noShadow;
+        if (shadowsMade) {
+          shadowsMade = false;
+          for (const t of shadowTargets) {
+            t.depthTexture?.dispose();
+            t.dispose();
+          }
+        }
       }
     },
     show: shown,
@@ -5076,6 +5115,8 @@ export function createGrass(options: GrassOptions): Grass {
         t.depthTexture?.dispose();
         t.dispose();
       }
+      noShadow.dispose();
+      noShadowTarget.dispose();
       sites.compute.dispose();
       for (const a of sites.attrs) a.dispose();
       if (canopyQuad) (canopyQuad.material as THREE.Material).dispose();
