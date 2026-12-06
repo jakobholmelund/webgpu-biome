@@ -2,7 +2,7 @@
 // Bit-exact gust phase and force semantics with `webgpu-flora` and `webgpu-trees`.
 
 import type * as THREE from "three/webgpu";
-import { Fn, If, clamp, float, length, max, select, sin, smoothstep, vec2, vec3 } from "three/tsl";
+import { Fn, If, Loop, clamp, float, int, length, max, select, sin, smoothstep, vec2, vec3 } from "three/tsl";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -119,16 +119,17 @@ export const evalWorldGustPhaseGpu = Fn(([wx, wz, windDir, gustPhase]: [Float, F
   return along.mul(0.24).add(sin(cross.mul(0.13)).mul(0.38)).sub(gustPhase);
 });
 
-export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: readonly unknown[]) {
+export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: { element(i: THREE.Node<"int">): unknown }) {
   return Fn(([wx, wz]: [Float, Float]) => {
     const fx = float(0).toVar();
     const fz = float(0).toVar();
     const maxW = float(0).toVar();
     If(uForceCount.greaterThan(0.5), () => {
-      for (let i = 0; i < MAX_WIND_FORCES; i++) {
+      // (A shader loop over the slots, two rows of a uniform array to each: not eight copies of its body.)
+      (Loop as unknown as (p: object, f: (inputs: { windForce: THREE.Node<"int"> }) => void) => void)({ start: int(0), end: int(MAX_WIND_FORCES), type: "int", condition: "<", name: "windForce" }, ({ windForce: i }) => {
         If(float(i).lessThan(uForceCount), () => {
-          const r0 = uForceRows[i * 2] as Vec4;
-          const r1 = uForceRows[i * 2 + 1] as Vec4;
+          const r0 = uForceRows.element(i.mul(2)) as Vec4;
+          const r1 = uForceRows.element(i.mul(2).add(1)) as Vec4;
           const radius = r0.w;
           const strength = r1.z;
           const dx = wx.sub(r0.x);
@@ -152,7 +153,7 @@ export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: readonly
             maxW.assign(max(maxW, falloff));
           });
         });
-      }
+      });
     });
     return vec3(fx, fz, maxW);
   });

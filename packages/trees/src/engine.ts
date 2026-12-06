@@ -56,8 +56,8 @@ import { type CambiumGrowthOptions } from "./cambium.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
 import { pruneStored } from "./store.ts";
-import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmBand, type PalmMips, drawnPalmMipsOf, growByModel, palmBands, runJob } from "./work.ts";
-import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo } from "./workers.ts";
+import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, growByModel, keepMade, palmBands, runJob, starRowsOf } from "./work.ts";
+import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead, newGather } from "./workers.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
@@ -532,47 +532,71 @@ function drawnPalmMips(): PalmMips {
  * The palms' pictures laid in their atlas (`layPicture`), with its mips: once a page for each kind of look and
  * each place the pictures come from, so a later set of trees shows them from its first frame. `done` once laid.
  * Laid in a worker where there is one (work.ts), fetching the pictures itself, so the page draws on meanwhile;
- * else on the page, a picture at a turn. `keep`: kept between visits (store.ts), and taken from there.
+ * else on the page, a picture at a turn. `keep`: kept between visits (store.ts), and taken from there; kept if any
+ * who asks for them wants them kept, whoever asked first (`MadeOnce`). `dealt`: once their jobs are with the
+ * workers (or laid, or taken from what was kept). `workers`: how many its first asker would have at work (none: laid
+ * on the page).
  */
-const laidPalms = new Map<string, { promise: Promise<PalmMips>; done?: PalmMips }>();
-function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false): { promise: Promise<PalmMips>; done?: PalmMips } {
+interface LaidPalms {
+  made: MadeOnce<PalmMips>;
+  dealt: Promise<void>;
+}
+const laidPalms = new Map<string, LaidPalms>();
+function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false, workers = defaultWorkers()): LaidPalms {
   const pics = PALM_PICTURES[kind];
   const key = `${kind}|${source.picture("leaves", pics[0].set, "albedo")}`;
   let entry = laidPalms.get(key);
-  if (!entry) {
-    const made: { promise: Promise<PalmMips>; done?: PalmMips } = { promise: Promise.resolve({ levels: [], means: [] }) };
-    made.promise = (async () => {
-      const pictures: LaidPicture[] = pics.map((pic) => {
-        const set = leafSet(pic.set);
-        if (!set) throw new Error(`no leaf set ${pic.set}`);
-        return { set, url: source.picture("leaves", set.id, "albedo"), ...(pic.fan !== undefined ? { fan: pic.fan } : {}), ...(pic.mirror ? { mirror: true } : {}) };
-      });
-      const job: Job = { kind: "laidPalms", pictures, keep };
-      let mips: PalmMips | null = null;
-      if (canUseWorkers()) {
-        // (In workers: what was kept, if asked to keep; else the pictures laid in bands side by side, ahead of
-        // any growing, and put together in one.)
-        try {
-          if (keep) mips = await inWorker<PalmMips | null>({ kind: "kept", of: job, keep: false }, 1, { first: true });
-          if (!mips) {
-            const workers = defaultWorkers();
-            const bands = await Promise.all(palmBands(pictures).map((b) => inWorker<PalmBand>({ kind: "palmBand", ...b, keep: false }, workers, { first: true })));
-            mips = await inWorker<PalmMips>({ kind: "palmAtlas", pictures, bands, keep }, workers, { first: true, transfer: bands.map((b) => b.data.buffer as ArrayBuffer) });
-          }
-        } catch (err) {
-          if (!(err instanceof WorkerGone)) throw err;
-        }
-      }
-      mips ??= (await runJob(job, { albedoOf: (pic) => loadLeaves(pic.set.id, source).then((s) => s.albedo), between: yieldToPage })) as PalmMips;
-      made.done = mips;
-      return mips;
-    })();
-    // (Not kept if they could not be had: the next set of trees asks again.)
-    made.promise.catch(() => {
-      if (laidPalms.get(key) === made) laidPalms.delete(key);
-    });
-    laidPalms.set(key, (entry = made));
+  if (entry) {
+    entry.made.want(keep);
+    return entry;
   }
+  let dealt!: () => void;
+  const dealing = new Promise<void>((r) => (dealt = r));
+  const pictures: LaidPicture[] = pics.map((pic) => {
+    const set = leafSet(pic.set);
+    if (!set) throw new Error(`no leaf set ${pic.set}`);
+    return { set, url: source.picture("leaves", set.id, "albedo"), ...(pic.fan !== undefined ? { fan: pic.fan } : {}), ...(pic.mirror ? { mirror: true } : {}) };
+  });
+  const made = new MadeOnce<PalmMips>(
+    keep,
+    async (keepNow) => {
+      try {
+        let mips: PalmMips | null = null;
+        if (workers > 0 && canUseWorkers()) {
+          // (In workers: what was kept, if asked to keep (looked for at once); else the pictures laid in bands side
+          // by side, ahead of any growing, and put together in one.)
+          try {
+            if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, 1, { now: true });
+            if (mips) dealt();
+            else {
+              // (The far fans' starburst worked out in rows beside the bands, and all of them handed, worker to
+              // worker, to the one putting the atlas together: made while the page is held too.)
+              const key = newGather();
+              const pieces: Job[] = [...palmBands(pictures).map((b): Job => ({ kind: "palmBand", ...b, keep: false })), ...starRowsOf().map((r): Job => ({ kind: "starRows", ...r, keep: false }))];
+              let posted = 0;
+              const atlas = inWorker<PalmMips>({ kind: "palmAtlas", pictures, pieces: [], keep: keepNow() }, workers, { first: true, gather: { key, count: pieces.length } });
+              const done = pieces.map((job) => inWorker<null>(job, workers, { first: true, piece: key, posted: () => ++posted === pieces.length && dealt() }));
+              [mips] = await Promise.all([atlas, Promise.all(done)]);
+            }
+          } catch (err) {
+            if (!(err instanceof WorkerGone)) throw err;
+          }
+        }
+        dealt();
+        mips ??= (await runJob({ kind: "laidPalms", pictures, keep: keepNow() }, { albedoOf: (pic) => loadLeaves(pic.set.id, source).then((s) => s.albedo), between: yieldToPage })) as PalmMips;
+        return mips;
+      } finally {
+        dealt();
+      }
+    },
+    // (Wanted kept only once they were being laid without: kept from here.)
+    (mips) => keepMade({ kind: "laidPalms", pictures, keep: true }, mips),
+  );
+  // (Not kept if they could not be had: the next set of trees asks again.)
+  made.promise.catch(() => {
+    if (laidPalms.get(key) === entry) laidPalms.delete(key);
+  });
+  laidPalms.set(key, (entry = { made, dealt: dealing }));
   return entry;
 }
 
@@ -862,6 +886,14 @@ function laiOf(sp: TreeSpecies): number {
   return leafAreaIndex(sp.openness) * (sp.leafKind === "pine" ? PINE_CLUMPING : 1);
 }
 
+/**
+ * How long a variant is likely to take to grow (and bake, and build its wood), beside the others: by its size.
+ * (Only how the workers' shares are dealt: a poor guess costs a little time, never a different tree.)
+ */
+function growCost(size: TreeSize): number {
+  return size.height * size.crownRadius * size.crownRadius;
+}
+
 /** A variant grown as `createTrees` grows it: by the host's `grow` where it gives one, else `growByModel`. */
 function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
   return options.grow ? options.grow(a.species, a.size, a.seed, a.stand) : growByModel(a);
@@ -875,7 +907,8 @@ export function createTrees(options: TreesOptions): Trees {
 export interface MakeTreesOptions {
   /**
    * How many workers grow the variants side by side (each with its box of light), and lay the palms' pictures: by
-   * default the cores less two, one to six. `false`: grown on the page, a variant at a turn, so it still draws
+   * default the cores less two, one to six: at most (several sets at work together share the largest of theirs).
+   * `false`: grown on the page, the palms' pictures laid there too, a variant at a turn, so it still draws
    * between them. Where no worker can be had (no `Worker`, a bundler that did not carry the worker's module), the
    * page grows them so too.
    */
@@ -888,6 +921,14 @@ export interface MakeTreesOptions {
   cache?: boolean;
   /** Told as each variant is grown (or taken from what was kept): how many are, of how many. */
   progress?: (done: number, all: number) => void;
+  /**
+   * Told once, as soon as the workers have all the growing and the palms' pictures to do (what was kept looked
+   * for first): from then on they need nothing of the page until they are done, so a host may hold it (build its
+   * scene) and they grow meanwhile. Told at once where there is nothing for them (all kept, or no workers: then
+   * the page grows them, in its turns). Told in the turn the last job is handed over: a host may hold the page
+   * from right there.
+   */
+  dealt?: () => void;
 }
 
 /**
@@ -897,27 +938,54 @@ export interface MakeTreesOptions {
  * draws its own until they come. The page keeps its turns while they grow: a host's loading card goes on moving.
  */
 export async function createTreesAsync(options: TreesOptions, make: MakeTreesOptions = {}): Promise<Trees> {
-  const pre = treesPlan(options);
-  await yieldToPage();
-  const species = options.species;
-  const variants = pre.plan.variants;
   // (A host's own growing is its own: never kept, and never in a worker, which cannot be handed a function.)
   const keep = make.cache !== false && !options.grow;
   const most = make.workers === false || options.grow ? 0 : Math.max(1, Math.floor(make.workers ?? defaultWorkers()));
+  // (The workers made first, to start in the page's next turn: made with their jobs, they would wait out whatever
+  // holds the page then (a host building its scene) before they could begin.)
+  if (most > 0) makeWorkersAhead(Math.min(most, options.trees instanceof Float32Array ? Math.floor(options.trees.length / TREE_STRIDE) : options.trees.length));
+  const pre = treesPlan(options);
+  // (The host told once the growing and the palms' jobs are with the workers: `dealt`.)
+  let growDealt!: () => void;
+  const growHanded = new Promise<void>((r) => (growDealt = r));
+  let palmDealt!: () => void;
+  const palmHanded = new Promise<void>((r) => (palmDealt = r));
+  let told = false;
+  const tellDealt = () => {
+    if (told) return;
+    told = true;
+    make.dealt?.();
+  };
+  void Promise.all([growHanded, palmHanded]).then(tellDealt);
+  try {
+    return await grownAndPut(options, make, pre, keep, most, growDealt, palmDealt);
+  } finally {
+    growDealt();
+    palmDealt();
+  }
+}
+
+/** `createTreesAsync`, once it has its plan: the variants grown, the palms' pictures laid, the trees put together. */
+async function grownAndPut(options: TreesOptions, make: MakeTreesOptions, pre: TreesPlan, keep: boolean, most: number, growDealt: () => void, palmDealt: () => void): Promise<Trees> {
+  await yieldToPage();
+  const species = options.species;
+  const variants = pre.plan.variants;
   if (keep) await pruneStored();
   let done = 0;
   const told = <T>(v: T): T => {
     make.progress?.(++done, variants.length);
     return v;
   };
-  const run = async (job: Job): Promise<GrownVariant | PalmMips> => {
+  /** A job in a worker, or on the page where none can be had; `posted`, once it is with a worker or begun here. */
+  const run = async (job: Job, how: { cost?: number; now?: boolean; posted?: () => void } = {}): Promise<GrownVariant | PalmMips> => {
     if (most > 0 && canUseWorkers()) {
       try {
-        return await inWorker<GrownVariant | PalmMips>(job, most);
+        return await inWorker<GrownVariant | PalmMips>(job, most, how);
       } catch (err) {
         if (!(err instanceof WorkerGone)) throw err;
       }
     }
+    how.posted?.();
     await yieldToPage();
     return runJob(job) as Promise<GrownVariant | PalmMips>;
   };
@@ -928,21 +996,25 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
     ? (async () => {
         if (scanOpts !== null) {
           const look: TreeLook = options.look ?? "stylized";
+          const laid = laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep, most);
+          void laid.dealt.then(palmDealt);
           try {
-            await laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep).promise;
+            await laid.made.promise;
             return;
           } catch {
             // (As `createTrees` does: drawn until they can be had.)
           }
         }
         if (!drawnPalms) {
-          const drawn = (await run({ kind: "drawnPalms", keep })) as PalmMips;
+          const drawn = (await run({ kind: "drawnPalms", keep }, { posted: palmDealt })) as PalmMips;
           drawnPalms ??= drawn;
         }
+        palmDealt();
       })()
-    : Promise.resolve();
+    : (palmDealt(), Promise.resolve());
   const growing: Promise<GrownVariant[]> = options.grow
     ? (async () => {
+        growDealt();
         const out: GrownVariant[] = [];
         for (const v of variants) {
           await yieldToPage();
@@ -954,13 +1026,19 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
     : (async () => {
         const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots }, keep }));
         // (What was kept, looked for all at once, before any is kept: a look waits for every keeping before it.)
-        // (In as many looks as there are workers, side by side: each reads and hands over its own share.)
+        // (In as many looks as there are workers, side by side: each reads and hands over its own share. Begun by
+        // the workers as they come, beside whatever they are doing (another set's growing, the palms' pictures):
+        // the growing is dealt only once they are answered.)
         const looks = Math.max(1, Math.min(most, jobs.length));
         const share = Math.ceil(jobs.length / looks);
         const kept: (GrownVariant | null)[] = keep
-          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: jobs.slice(k * share, (k + 1) * share), keep: false }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
+          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: jobs.slice(k * share, (k + 1) * share), keep: false }, { now: true }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
           : jobs.map(() => null);
-        return Promise.all(jobs.map((job, i) => (kept[i] ? Promise.resolve(kept[i]) : run({ ...job, keep: keep ? "put" : false } as Job)).then((r) => told(r as GrownVariant))));
+        // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
+        let left = kept.filter((k) => !k).length;
+        if (left === 0) growDealt();
+        const posted = () => --left === 0 && growDealt();
+        return Promise.all(jobs.map((job, i) => (kept[i] ? Promise.resolve(kept[i]) : run({ ...job, keep: keep ? "put" : false } as Job, { cost: growCost(variants[i].size), posted })).then((r) => told(r as GrownVariant))));
       })();
   const [made] = await Promise.all([growing, palming]);
   const wood = made.every((m) => m.wood) ? made.map((m) => m.wood!) : undefined;
@@ -975,6 +1053,81 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
       if (performance.now() >= until) break;
     }
   }
+}
+
+/** How many near trees a set gives bones of their own (promoted), at most. */
+const TREE_BONE_PROMOTED = 64;
+/**
+ * How many trees a stand-in has (`createTreesStandIn`): more than `TREE_BONE_PROMOTED`, for a set with as many
+ * or fewer draws its trees without the fade by distance a larger set's shaders have.
+ */
+const STAND_IN_TREES = TREE_BONE_PROMOTED + 1;
+
+/**
+ * A stand-in for the set `createTreesAsync(options)` makes, to make its render pipelines before it is grown: a
+ * few trees, the first of each species the set has (each kind of piece the set draws, its feet, fronds and
+ * sheets among them), one shape each, grown as `createTreesAsync` grows them, and kept as its shapes are (`cache`). Its meshes draw with
+ * the same shaders as the whole set's, whatever its number of trees and shapes: compiled, three keeps their
+ * pipelines for the set while the stand-in holds them.
+ *
+ *   const growing = createTreesAsync(options);
+ *   const standIn = await createTreesStandIn(options);
+ *   scene.add(standIn.object);
+ *   await renderer.compileAsync(scene, camera); // the trees' render pipelines, while the set grows
+ *   const trees = await growing;
+ *   scene.remove(standIn.object);
+ *   scene.add(trees.object);
+ *   // ... and once the set has been drawn:
+ *   standIn.dispose();
+ *
+ * Disposed before the set has been drawn, three lets go of the pipelines with it. Compile with the render target
+ * the set will be drawn into (its formats and samples are a pipeline's too). The trees' compute passes are made
+ * as before, when the set is first updated.
+ */
+export async function createTreesStandIn(options: TreesOptions, make: MakeTreesOptions = {}): Promise<Trees> {
+  const packed = options.trees instanceof Float32Array ? options.trees : null;
+  const list = packed ? null : (options.trees as readonly TreeInstance[]);
+  const n = packed ? Math.floor(packed.length / TREE_STRIDE) : list!.length;
+  const speciesOf = (i: number) => (packed ? Math.round(packed[i * TREE_STRIDE + 3]) : list![i].species);
+  // The first tree of each species, each again in a row a few metres on from the first, so that each is a tree of its own.
+  const firsts = new Map<number, number>();
+  for (let i = 0; i < n; i++) if (!firsts.has(speciesOf(i))) firsts.set(speciesOf(i), i);
+  const kinds = [...firsts.values()];
+  const from = kinds.length === 0 ? [] : Array.from({ length: Math.max(STAND_IN_TREES, kinds.length) }, (_, i) => kinds[i % kinds.length]);
+  /** A per-tree list or packed array of the set's, for the stand-in's trees (`from`). */
+  const pick = <A extends ArrayLike<unknown>>(a: A | undefined): A | undefined => {
+    if (!a || typeof a !== "object" || n === 0) return a;
+    const stride = Math.max(1, Math.floor(a.length / n));
+    const out: unknown[] = [];
+    for (const i of from) for (let k = 0; k < stride; k++) out.push(a[i * stride + k]);
+    const Typed = (a as unknown as { constructor: new (x: unknown[]) => A }).constructor;
+    return Array.isArray(a) ? (out as unknown as A) : new Typed(out);
+  };
+  const x0 = packed ? packed[0] : (list![0]?.x ?? 0);
+  const trees = packed
+    ? (() => {
+        const out = pick(packed)!;
+        from.forEach((_, i) => (out[i * TREE_STRIDE] = x0 + 4 * i));
+        return out;
+      })()
+    : from.map((i, k) => ({ ...list![i], x: x0 + 4 * k, z: list![kinds[0]].z }));
+  const roots = options.roots instanceof Float32Array ? new Float32Array(0) : options.roots?.filter((r) => kinds.includes(r.tree)).map((r) => ({ ...r, tree: from.indexOf(r.tree) }));
+  return createTreesAsync(
+    {
+      ...options,
+      trees,
+      stands: pick(options.stands),
+      prunings: pick(options.prunings),
+      leans: pick(options.leans),
+      tints: pick(options.tints),
+      ownRoots: typeof options.ownRoots === "boolean" ? options.ownRoots : pick(options.ownRoots),
+      roots,
+      stump: typeof options.stump === "number" ? options.stump : pick(options.stump),
+      feet: pick(options.feet),
+      variants: { ...options.variants, mostShapes: 1 },
+    },
+    make,
+  );
 }
 
 /** The variants grown and their boxes of light, when made beforehand (`createTreesAsync`). */
@@ -1260,6 +1413,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const { data: lightCells, ...lightPack } = packLightAtlas(volumes);
   // Keep `vol.sky` alive until `createBakedPineShoots` samples it below, where `vol.sky` is zeroed.
   const lightTex = freedOnceUploaded(new THREE.Data3DTexture(lightCells, lightPack.width, lightPack.height, lightPack.depth));
+  /** The light boxes' slots in their texture, for the render shaders (`uRigsAt`): how many to a column, and the texture's size. */
+  const uLightPack = uniform(new THREE.Vector4(lightPack.perColumn, lightPack.width, lightPack.height, lightPack.depth));
   lightTex.format = THREE.RGFormat;
   lightTex.type = THREE.UnsignedByteType;
   lightTex.colorSpace = THREE.NoColorSpace;
@@ -1284,7 +1439,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const N1 = Math.max(1, N);
   const TREE_FRAME_ROWS = 3;
   const TREE_BONE_PHASE_BINS = 4;
-  const TREE_BONE_PROMOTED = 64;
   const TREE_AMB_SLOT_STRIDE = 3;
   const TREE_AMB_TOTAL = V1 * TREE_BONE_PHASE_BINS;
   const TREE_PROM_SLOT_STRIDE = 1 + engineMaxBones * 3;
@@ -1293,6 +1447,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const TREE_BONE_OFFSET = TREE_AMB_OFFSET + TREE_AMB_TOTAL * TREE_AMB_SLOT_STRIDE;
   const TREE_BONE_TOTAL = TREE_BONE_PROMOTED;
   const TREE_FRAME_TOTAL = TREE_BONE_OFFSET + TREE_BONE_TOTAL * TREE_PROM_SLOT_STRIDE;
+  /**
+   * Where a set's layout puts things, for its render shaders: as uniforms, not numbers written into the shaders,
+   * so that a set's shaders are the same whatever its number of trees and of shapes, and a few trees made
+   * beforehand (`createTreesStandIn`) make the pipelines the whole set will draw with. The variants' bone rig
+   * directory (after their rows), the trees' spring states and promoted bones (after their frame rows), the far
+   * list (after the lists), and the light boxes' slots in their texture (`perColumn`, and its size).
+   */
+  const uRigsAt = uniform(V1 * 3, "uint");
+  const uAmbAt = uniform(TREE_AMB_OFFSET, "uint");
+  const uBonesAt = uniform(TREE_BONE_OFFSET, "uint");
+  const uFarAt = uniform(N * TOTAL_LISTS, "uint");
+  const uCloseAt = uniform(V1 * 5, "uint");
   const treeFrameAttr = new THREE.StorageBufferAttribute(new Float32Array(TREE_FRAME_TOTAL * 4), 4);
   const treeFrameW = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL);
   const treeFrameR = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL).toReadOnly();
@@ -2318,26 +2484,50 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // ---- What every tree's shaders share: which tree, its fit, its wind, its light. ----
 
   /** The tree this instance of variant `v` in tier `t` is (drawn from list `list`, the tier's own by default), and its rows. */
+  // (Each row read once, into a constant of the shader: a buffer's element is not kept by three as other
+  // expressions are, and was written out again wherever it was used, the tree's own number inside each, so that
+  // the near feet's vertex shader came to 3,000 lines. A species' rows are made constants when first asked for.)
   const treeById = (t: number, id: UInt) => {
-    const r0 = treesR.element(id.mul(TREE_ROWS));
-    const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
-    const r2 = treesR.element(id.mul(TREE_ROWS).add(2));
-    const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
-    const r4 = treesR.element(id.mul(TREE_ROWS).add(4));
-    const r5 = treesR.element(id.mul(TREE_ROWS).add(5));
+    const row = (k: number) => treesR.element(id.mul(TREE_ROWS).add(k)).toConst();
+    const r0 = row(0);
+    const r1 = row(1);
+    const r2 = row(2);
+    const r3 = row(3);
+    const r4 = row(4);
+    const r5 = row(5);
     const v = uint(r3.w);
-    const vrow0 = variantsR.element(v.mul(3));
-    const vrow1 = variantsR.element(v.mul(3).add(1));
-    const rows = Array.from({ length: SPECIES_ROWS }, (_, k) => speciesR.element(uint(vrow1.z).mul(SPECIES_ROWS).add(k)));
+    const vrow0 = variantsR.element(v.mul(3)).toConst();
+    const vrow1 = variantsR.element(v.mul(3).add(1)).toConst();
+    const speciesAt = uint(vrow1.z).mul(SPECIES_ROWS).toConst();
+    const rows = Array.from({ length: SPECIES_ROWS }, (_, k) => speciesR.element(speciesAt.add(k)).toConst());
     const srow = (k: number) => rows[k];
     // (Its yaw's cosine and sine, once: every turn into and out of the tree's frame uses them.)
-    const yawC = cos(r0.w);
-    const yawS = sin(r0.w);
-    return { id, vrow0, vrow1, r0, r1, r2, r3, r4, r5, srow, yawC, yawS, tier: t };
+    const yawC = cos(r0.w).toConst();
+    const yawS = sin(r0.w).toConst();
+    /** What `hoisted` puts first in a vertex shader. */
+    const early: THREE.Node[] = [id, r0, r1, r2, r3, r4, r5, vrow0, vrow1, speciesAt, ...rows, yawC, yawS];
+    return { id, vrow0, vrow1, r0, r1, r2, r3, r4, r5, srow, yawC, yawS, tier: t, early };
   };
+  /**
+   * A vertex shader's position `at`, with the tree's rows (and `more`) read first, where the whole of the shader
+   * sees them: a constant three first meets inside one side of an `if` (a `select`, as often as not) it writes
+   * out again on the other, and a near foot's shape, met so, was written out six times.
+   */
+  const hoisted = (T: TreeRows, at: Vec3, more: THREE.Node[] = []): Vec3 =>
+    Fn(() => {
+      for (const n of [...T.early, ...more]) n.toStack();
+      return at;
+    })() as unknown as Vec3;
+  /**
+   * The list a mesh draws its trees from, as the mesh says (`userData.treesList`), for a material drawn by meshes
+   * alike but for their lists: the near wood's depths, the near feet close and far, and the mid and far tiers'
+   * fronds share one material each, and so one pipeline, where each list's number written into the shader made
+   * a pipeline of each.
+   */
+  const uList = uniform(0, "uint").onObjectUpdate(({ object }) => (object?.userData.treesList as number | undefined) ?? 0);
   const treeOf = (t: number, v: Float, list: number | UInt = t) => {
-    const vrow1 = variantsR.element(uint(v).mul(3).add(1));
-    const id = visibleR.element(uint(vrow1.x).add(uint(vrow1.y).mul(list)).add(instanceIndex));
+    const vrow1 = variantsR.element(uint(v).mul(3).add(1)).toConst();
+    const id = visibleR.element(uint(vrow1.x).add(uint(vrow1.y).mul(list)).add(instanceIndex)).toConst();
     return treeById(t, id);
   };
   type TreeRows = ReturnType<typeof treeOf>;
@@ -2350,7 +2540,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // Share the draw-list cutoff with the foliage and its supporting wood. A zero
   // range belongs to a variant that only draws the ordinary cards.
   const shootFade = (variant: Float, distance: Float) => {
-    const range = variantsR.element(uint(V1 * 5).add(uint(variant))).w;
+    const range = variantsR.element(uCloseAt.add(uint(variant))).w;
     const end = max(range, float(0.01));
     return select(range.greaterThan(0), smoothstep(end.div(3), end, distance), float(1));
   };
@@ -2419,7 +2609,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const outOmega = vec3(0, 0, 0).toVar();
       If(aBone.x.greaterThanEqual(-0.5), () => {
         const vIdx = uint(vIdxF);
-        const dirRow = variantsR.element(uint(V1 * 3).add(vIdx));
+        const dirRow = variantsR.element(uRigsAt.add(vIdx));
         const rigOff = uint(dirRow.x);
         const boneCount = uint(clamp(floor(dirRow.y), float(0), float(engineMaxBones)));
         If(boneCount.greaterThan(uint(0)), () => {
@@ -2431,7 +2621,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const hasP = br0.w.greaterThanEqual(-0.5);
           const pIdx = uint(max(br0.w, float(0)));
 
-          const sBase = uint(TREE_BONE_OFFSET).add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE))).add(uint(1));
+          const sBase = uBonesAt.add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE))).add(uint(1));
           const bOff = sBase.add(bIdx.mul(uint(3)));
           const b0 = treeFrameR.element(bOff);
           const b2 = treeFrameR.element(bOff.add(uint(2)));
@@ -2464,8 +2654,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const ap = fract(pF);
 
         const baseAmb = vIdx.mul(uint(TREE_BONE_PHASE_BINS));
-        const off0 = uint(TREE_AMB_OFFSET).add(baseAmb.add(p0).mul(uint(TREE_AMB_SLOT_STRIDE)));
-        const off1 = uint(TREE_AMB_OFFSET).add(baseAmb.add(p1).mul(uint(TREE_AMB_SLOT_STRIDE)));
+        const off0 = uAmbAt.add(baseAmb.add(p0).mul(uint(TREE_AMB_SLOT_STRIDE)));
+        const off1 = uAmbAt.add(baseAmb.add(p1).mul(uint(TREE_AMB_SLOT_STRIDE)));
         const a0 = treeFrameR.element(off0);
         const a1 = treeFrameR.element(off1);
         const l0 = treeFrameR.element(off0.add(uint(1)));
@@ -2510,7 +2700,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const f2 = treeFrameR.element(tid.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
         const hasPromSlot = uWindCfg.x.greaterThan(1.5).and(f2.z.greaterThan(0.5));
         const pSlot = uint(max(f2.z.sub(1.0), float(0)));
-        const pHdr = treeFrameR.element(uint(TREE_BONE_OFFSET).add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE))));
+        const pHdr = treeFrameR.element(uBonesAt.add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE))));
         const isOwner = hasPromSlot.and(abs(pHdr.w.sub(tidF.add(1.0))).lessThan(0.5));
         const distFade = N <= TREE_BONE_PROMOTED ? float(1) : smoothstep(float(42.0), float(34.0), f0.w);
         const promW = select(isOwner, distFade.mul(clamp(f2.w, float(0), float(1))), float(0));
@@ -2540,17 +2730,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * Tier `>= 1` uses the cheap phase-interpolated ambient spring (`evalAmbientWindFn`);
    * Tier `0` promotes trees within `42 m` (when `windMode === "skeleton"`) with a smooth `34..42 m` blend.
    */
-  const boneWindVariant = (T: TreeRows, pVar: Vec3, aBone: Vec2): { dispVar: Vec3; omegaHere: Vec3 } => {
-    const res = (
+  const boneWindVariant = (T: TreeRows, pVar: Vec3, aBone: Vec2): { dispVar: Vec3; omegaHere: Vec3; early: THREE.Node } => {
+    const call = (
       T.tier >= 1
         ? evalAmbientWindFn(float(T.id), T.r3.w, T.yawC, T.yawS, T.r3.z, pVar)
         : evalNearBoneWindFn(float(T.id), T.r3.w, T.yawC, T.yawS, T.r3.z, pVar, aBone)
-    ) as unknown as {
-      element: (col: number) => Vec3;
-    };
+    ) as unknown as THREE.Node<"mat3">;
+    const res = call.toConst() as unknown as { element: (col: number) => Vec3 };
     return {
       dispVar: vec3(res.element(0)),
       omegaHere: vec3(res.element(1)),
+      early: res as unknown as THREE.Node,
     };
   };
 
@@ -2721,9 +2911,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const steps = stepsOver ?? LIGHT_STEPS[T.tier];
     const dt = max(t1.sub(t0), float(0)).div(steps);
     // (Its variant's slot in the texture.)
-    const col = floor(T.r3.w.div(lightPack.perColumn).add(1e-3));
-    const offset = vec3(col.mul(cx), 0, T.r3.w.sub(col.mul(lightPack.perColumn)).mul(cz));
-    const dims = vec3(lightPack.width, lightPack.height, lightPack.depth);
+    const col = floor(T.r3.w.div(uLightPack.x).add(1e-3));
+    const offset = vec3(col.mul(cx), 0, T.r3.w.sub(col.mul(uLightPack.x)).mul(cz));
+    const dims = uLightPack.yzw;
     const read = (q: Vec3): Vec4 => {
       const texel = clamp(q.sub(lo).div(span).mul(vec3(cx, cy, cz)), vec3(0.5), vec3(cx - 0.5, cy - 0.5, cz - 0.5)).add(offset);
       return texture3D(lightTex, texel.div(dims), float(0));
@@ -2842,9 +3032,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const sceneFog = !world.air;
 
   /** How much of a tree a tier draws, by its size in the picture: from and to, in the pattern's shares (cached by `cull`). */
-  const sharesFor = (t: number, T: TreeRows): Vec2 => {
-    const f1 = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
+  // (`t` the mesh's list (`uList`) for a material the mid and far tiers share: their lists are their tiers.)
+  const sharesFor = (t: number | UInt, T: TreeRows): Vec2 => {
+    const f1 = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS)).add(uint(1))).toConst();
     const stay = float(1).sub(f1.w);
+    if (typeof t !== "number") {
+      const mid = t.equal(uint(1));
+      return vec2(select(mid, f1.x, f1.y), select(mid, f1.y, f1.z).mul(stay));
+    }
     const from = t === 0 ? float(0) : t === 1 ? f1.x : t === 2 ? f1.y : f1.z;
     const to = t === 0 ? f1.x : t === 1 ? f1.y : t === 2 ? f1.z : float(1);
     return vec2(from, to.mul(stay));
@@ -2942,7 +3137,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * realistic look's leaf cards; `sheet`, a conifer's boughs as sheets lying along them (geometry.ts
    * `sheetPieces`): each vertex where it is, the sheet's top and underside lit and drawn each as itself.
    */
-  const dabMaterial = (t: number, stroke: boolean, card = false, sheet = false) => {
+  /**
+   * `byList`: the painted look's dabs drawn by the mid and the far tier's meshes both, each its own list
+   * (`uList`), with `t` 1: where the far tier's light differs (where it is lit from, and the sun through its
+   * leaves laid once a dab, not pixel by pixel), the list says which, in a branch the whole draw takes alike.
+   */
+  const dabMaterial = (t: number, stroke: boolean, card = false, sheet = false, byList = false) => {
+    /** Whether a mesh of the shared material is the far tier's. */
+    const far = byList ? uList.equal(uint(2)) : null;
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
     const marks = sheet && sheetAtlas ? sheetAtlas : atlas;
     m.alphaToCoverage = !stroke;
@@ -2958,7 +3160,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const aDab = needleArc ? vec4(select(needleArc, float(0), organProfile.x), organProfile.y,
       select(needleArc, float(0), organProfile.z), organProfile.w) : organProfile;
     // The two index ranges share the shader and GPU attributes. A physical vertex reads its own compact list.
-    const T = treeOf(t, aLimb.w, physical ? select(physical, uint(CLOSE_LIST), uint(t)) : t);
+    const T = treeOf(t, aLimb.w, physical ? select(physical, uint(CLOSE_LIST), byList ? uList : uint(t)) : (byList ? uList : t));
+    /** Shared results `hoisted` reads first (the wind's). */
+    const early: THREE.Node[] = [];
+    /**
+     * A value both sides of the mid/far branch read (`byList`), worked out once before it: met first inside one
+     * side, three would write it out again inside the other.
+     */
+    const keep = <N extends THREE.Node>(n: N): N => {
+      if (!far) return n;
+      const c = (n as unknown as { toConst(): N }).toConst();
+      early.push(c);
+      return c;
+    };
     const fit = fitOf(T);
     const own = aDab.w;
     let colour: Vec3 = vec3(0);
@@ -2996,6 +3210,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const bindCard = aTanCard ? positionGeometry.sub(aTanCard.xyz.mul(aDab.z.mul(SPRAY_FOOT))) : positionGeometry;
       const bindVar = physical && aTanCard ? select(physical, aTanCard.xyz, bindCard) : bindCard;
       const bw = boneWindVariant(T, bindVar, aBone);
+      early.push(bw.early);
       const rotLeaf = makeRotVec3Gpu(bw.omegaHere);
       const blown = aTanCard
         ? fit.point(bindVar.add(rotLeaf(aTanCard.xyz).mul(aDab.z.mul(SPRAY_FOOT))).add(bw.dispVar)).sub(centre).add(bob)
@@ -3034,7 +3249,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           .mul(clamp(uWind.z.div(8.0), float(0), float(1.4)))
           .mul(weepCardK),
       );
-      const at = toWorld(T, centre.add(blown).add(tuftSway)).add(streamerWave);
+      const at = keep(toWorld(T, centre.add(blown).add(tuftSway)).add(streamerWave));
       const footAt = toWorld(T, fit.point(bindVar.add(bw.dispVar))).add(tuftSway.mul(0.35)).add(streamerWave);
       // (The lobe it is lit by: the one whose ball the eye's ray through it meets first, as solid masses hide
       // one another; its own, nearest, where the ray meets none (a leaf standing out of the crown's outline).
@@ -3088,7 +3303,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // Which way it faces: the crown's outside here, turned towards its clump's face and its own place on
       // the clump as far as `round` says (the crown's form first, then its clumps'); lit as one stroke of
       // paint, in steps.
-      const toEye = normalize(cameraPosition.sub(at));
+      const toEye = keep(normalize(cameraPosition.sub(at)));
       // Blend on the distance to this bough. A walker may be beside one
       // branch even though the trunk and the opposite crown are a dozen metres away.
       const fromShoot = physical ? length(cameraPosition.sub(toWorld(T, fit.point(bindVar)))) : float(CLOSE_DISTANCE);
@@ -3101,7 +3316,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // clump, the light box's shade darkened a picture already dark beneath.)
       const cushionCardEarly = scanned && card ? cushionEarly : float(0);
       if (scanned && !sheet && !stroke) photoBig = T.srow(8).y.mul(t === 0 ? bigEarly : float(1));
-      const litAt = t === 2 ? at.add(dirToWorld(T, fit.normal(aNormal.xyz)).mul(aDab.z.mul(fit.size).mul(0.5))) : at.add(vec3(0, aDab.z.mul(fit.size).mul(CUSHION_LIGHT_UP), 0).mul(cushionCardEarly));
+      const litFar = () => at.add(dirToWorld(T, fit.normal(aNormal.xyz)).mul(aDab.z.mul(fit.size).mul(0.5)));
+      const litNear = () => at.add(vec3(0, aDab.z.mul(fit.size).mul(CUSHION_LIGHT_UP), 0).mul(cushionCardEarly));
+      const litAt = far ? select(far, litFar(), litNear()) : t === 2 ? litFar() : litNear();
       // (The photographs' near cards are many and small: four steps each, as a shoot's light hardly differs from
       // its neighbour's.)
       const C = crownAt(T, litAt, undefined, sheet ? own.add(aDab.x.mul(0.37)).add(aDab.y.mul(0.61)) : own, scanned && card && t === 0 ? 4 : undefined);
@@ -3147,7 +3364,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const sheetN = face0;
       const clumpN = dirToWorld(T, fit.normal(rotLeaf(aNormal.xyz)));
       const nClump = card ? normalize(mix(seen, clumpN, uStyle.z)) : sheet ? clumpN : dirToWorld(T, fit.normal(normalize(aNormal.xyz.add(aOffset.xyz.mul(0.6)))));
-      const nLit = physical ? normalize(mix(nClump, seen, closeView.mul(0.60))) : card ? nClump : normalize(mix(C.form, nClump, uStyle.z));
+      const nLit = keep(physical ? normalize(mix(nClump, seen, closeView.mul(0.60))) : card ? nClump : normalize(mix(C.form, nClump, uStyle.z)));
       const jit = own.sub(0.5).mul(uStyle.w);
       const leaf = T.srow(0);
       const tone = float(1).add(jit.mul(leaf.w).mul(0.6));
@@ -3220,7 +3437,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         .mul(float(1).sub(foliageSnow.mul(0.85)));
       // (The sun through the leaves, to an eye looking towards it: its colour, and how thin the crown is here.
       // The rest is the leaf's, worked out pixel by pixel: `throughView`.)
-      const thin = crownThin(C, aNormal.w, own);
+      const thin = keep(crownThin(C, aNormal.w, own));
       const throughCol = (a: Vec3): Vec3 => a.mul(T.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.9).mul(C.cloud));
       if (physical) {
         const under = smoothstep(float(0.05), float(0.70), dot(face0, toEye).negate());
@@ -3322,13 +3539,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const own = float(0.25).add(uStyle.z.mul(0.5));
           sheetCols = { top: litBy(normalize(mix(nClump, sheetN, own))), under: litBy(normalize(mix(nClump, sheetN.negate(), own))).mul(0.82) };
         }
-        colour = litBy(nLit);
-        if (t === 2) colour = colour.add(intoAir(throughCol(albedo), at).sub(intoAir(vec3(0), at)).mul(thin).mul(throughView(nLit, toEye, float(0.5))));
+        colour = keep(litBy(nLit));
+        const albedoNow = keep(albedo);
+        const farThrough = () => intoAir(throughCol(albedoNow), at).sub(intoAir(vec3(0), at)).mul(thin).mul(throughView(nLit, toEye, float(0.5)));
+        if (t === 2) colour = colour.add(farThrough());
         else {
           // (The view term once a corner, as the leaf faces (a sheet's side towards the eye): across a card it
           // hardly changes. The leaf's own thickness is the pixel's.)
           const nSeen = sheet ? sheetN.mul(select(dot(sheetN, toEye).lessThan(0), float(-1), float(1))) : nLit;
-          thruV = { col: vec4(intoAir(throughCol(albedo), at).sub(intoAir(vec3(0), at)).mul(thin), throughBent(nSeen, toEye)), n: nLit, eye: toEye };
+          const midThrough = () => vec4(intoAir(throughCol(albedoNow), at).sub(intoAir(vec3(0), at)).mul(thin), throughBent(nSeen, toEye));
+          // (Shared by the mid and far tiers: the far one's laid here, the mid one's handed on, none for the far.)
+          if (far) colour = select(far, colour.add(farThrough()), colour);
+          thruV = { col: far ? select(far, vec4(0), midThrough()) : midThrough(), n: nLit, eye: toEye };
         }
       }
 
@@ -3375,7 +3597,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // or dab growing in or shrinking away by a share of its own, a sheet coming or going whole: `pieceShare`.
       // Handed over pixel by pixel, a painterly crown at the fairway was a speckle of sky and lone leaves.)
       const pieceWise = real || look === "painterly";
-      const handPiece = pieceWise ? pieceShare(sharesFor(t, T), own) : float(1);
+      const handPiece = pieceWise ? pieceShare(sharesFor(byList ? uList : t, T), own) : float(1);
       // (Painterly: each cluster a size of its own, give or take an eighth, so the same picture does not repeat at one size.)
       const ownSize = look === "painterly" && !sheet ? own.mul(5.13).fract().mul(0.26).add(0.87) : float(1);
       // (A pine with cushion cards keeps its tufts' cards close to the eye only: further off its cushions are its
@@ -3467,6 +3689,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // eye, and is lit as a cylinder seen side-on.
       const yVar = positionGeometry.y.mul(2).mul(aDab.y.mul(0.5).add(0.5));
       const bwS = boneWindVariant(T, vec3(0, yVar, 0), aBone);
+      early.push(bwS.early);
       const axis = toWorld(T, fit.point(vec3(0, yVar, 0).add(bwS.dispVar)));
       const toEye = normalize(cameraPosition.sub(axis));
       const side = normalize(cross(vec3(0, 1, 0), toEye).add(vec3(1e-4, 0, 0)));
@@ -3476,7 +3699,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const bark = T.srow(1);
       colour = intoAir(bark.xyz.mul(barkTone(T)).mul(mix(uShadeTint.mul(C.sky), uSunTint, sunOn(C, n, float(0.3)))), position);
     }
-    m.positionNode = position;
+    m.positionNode = hoisted(T, position, early);
     if (hasBakedPines && !stroke) {
       const vBakedMask = varying(vec2(T.srow(11).x, own.mul(17.31).fract()), "vBakedMask");
       const distFov = positionWorld.distance(cameraPosition).mul(uProjInfo.z);
@@ -3485,7 +3708,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       );
     }
 
-    const vShares = varying(sharesFor(t, T), "vTreeShares");
+    const vShares = varying(sharesFor(byList ? uList : t, T), "vTreeShares");
     if (!stroke) {
       // (Which picture in the atlas: one of four brush marks; for the realistic look, one of the two sprays of
       // the species' kind of leaf, four columns by two rows, `leafCell` in leaves.ts; for the painterly look,
@@ -3696,7 +3919,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           // Light passing through a close blade is filtered by the same pigment
           // as reflected light. A uniform additive term washes its veins away.
           const pigment = tissue ? select(tissue.equal(BLADE), clamp(mark.r.mul(PHOTO_TONE), 0.52, 1.55), float(1)) : float(1);
-          if (vThru) base = base.add(vThru.xyz.mul(vThru.w).mul(leafThin(ownLeaf ? mark.g : float(0.5))).mul(pigment));
+          if (vThru) {
+            const thru = base.add(vThru.xyz.mul(vThru.w).mul(leafThin(ownLeaf ? mark.g : float(0.5))).mul(pigment));
+            base = far ? select(far, base, thru) : thru;
+          }
           if (vTissue) {
             const lamina = mark.b;
             const midrib = float(1).sub(smoothstep(float(0.20), float(0.66), lamina));
@@ -3714,7 +3940,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         return vec4(vCol, 1);
       })();
     }
-    m.name = `trees-${stroke ? "strokes" : "dabs"}-${t}`;
+    m.name = byList ? "trees-dabs-1-2" : `trees-${stroke ? "strokes" : "dabs"}-${t}`;
     return m;
   };
 
@@ -3725,7 +3951,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // light and shade.)
   // (Both kept a page long: the drawn atlas drawn once, the pictures laid once for each look. A set of trees
   // made after the pictures were laid starts with them.)
-  const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source) : null;
+  const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source).made : null;
   const palmsAtFirst = palms ? (palmPictures?.done ?? drawnPalmMips()) : null;
   let palmTex: THREE.DataTexture | null = palmsAtFirst ? atlasTexture(palmsAtFirst.levels, 4) : null;
   const palmNodes: ReturnType<typeof texture>[] = [];
@@ -3738,7 +3964,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * hardly), its leaflets shimmering. Lit as a leaf is, from the side the eye sees, the sun through it from
    * behind; its picture's light and shade over its own colour.
    */
-  const frondMaterial = (t: number) => {
+  /** `byList`: drawn by the mid and the far tier's meshes both, each its own list (`uList`). */
+  const frondMaterial = (t: number, byList = false) => {
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
     m.alphaToCoverage = true;
     const aNormal = attribute<"vec4">("aNormal", "vec4");
@@ -3747,7 +3974,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const aFrond = attribute<"vec4">("aFrond", "vec4");
     const aAxis = attribute<"vec4">("aAxis", "vec4");
     const aBone = attribute<"vec2">("aBone", "vec2");
-    const T = treeOf(t, aLimb.w);
+    const T = treeOf(t, aLimb.w, byList ? uList : t);
     const fit = fitOf(T);
     const own = aFrond.x;
     const flex = aFrond.w;
@@ -3825,14 +4052,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     colour = colour
       .add(uSunTint.mul(glint.mul(frondGloss).mul(C.sunIn).mul(C.cloud).mul(float(1).sub(uStyle4.z))))
       .add(uShadeTint.mul(frondSkySheen));
-    m.positionNode = at;
+    m.positionNode = hoisted(T, at, [bw.early]);
     // (Into the air as a scale and an offset, so the pixel's picture can scale the colour first.)
     const airAdd = intoAir(vec3(0), at);
     const vCol = varying(intoAir(colour, at).sub(airAdd), "vPalmCol");
     const vAir = varying(airAdd, "vPalmAir");
     const vUv = varying(aUv.xy, "vPalmUv");
     const vCell = varying(aUv.z, "vPalmCell");
-    const vShares = varying(sharesFor(t, T), "vPalmShares");
+    const vShares = varying(sharesFor(byList ? uList : t, T), "vPalmShares");
     // (A near fan small in the picture is drawn as its starburst, as the mid and far tiers draw it: its photograph
     // mipped down to a few pixels is a disc. The whole fan goes over together, by its own blade's size in the
     // picture, and each fan at a size of its own (its own number): gone over pixel by pixel through a fixed pattern,
@@ -3868,7 +4095,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const kept = mix(vec3(1), ratio, mix(float(1), float(0.6), uStyle.x));
       return vec4(vCol.mul(kept).add(vAir), a);
     })();
-    m.name = `trees-fronds-${t}`;
+    m.name = byList ? "trees-fronds-1-2" : `trees-fronds-${t}`;
     return m;
   };
 
@@ -4066,7 +4293,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     })();
 
   /** The wood of tier `t`, drawn for the trees on list `list` (or split foot lists with `withFoot = true`). */
-  const woodMaterial = (t: number, list = t, withFoot = false) => {
+  const woodMaterial = (t: number, list: number | UInt = t, withFoot = false) => {
     const m = new THREE.MeshBasicNodeMaterial({ side: t === 0 ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
     const aRadial = attribute<"vec4">("aRadial", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
@@ -4156,7 +4383,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const uHoriz = hasFoot ? normalize(vec2(radWorldXZ.x, radWorldXZ.z).add(vec2(1e-6, 0))) : vec2(1, 0);
     const wantStem = hasFoot ? uint(clamp(floor(aWood.y.negate().add(0.5)), float(0), float(15))) : uint(0);
     const footRes = hasFoot
-      ? (evalTreeFootFn(select(footActive, footOff, uint(0)), wantStem, radWorldXZ.x, radWorldXZ.z, hRaw) as unknown as {
+      ? ((evalTreeFootFn(select(footActive, footOff, uint(0)), wantStem, radWorldXZ.x, radWorldXZ.z, hRaw) as unknown as THREE.Node<"mat3">).toConst() as unknown as {
           element: (c: number) => Vec3;
         })
       : null;
@@ -4268,7 +4495,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       .mul(uThrough.w.mul(T.srow(3).w).mul(1.6));
     // (A painter's moss a soft yellow-green; a real one darker, olive.)
     const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
-    m.positionNode = at;
+    m.positionNode = hoisted(T, at, [bw.early, ...(footRes ? [footRes as unknown as THREE.Node] : [])]);
     const vShares = varying(sharesFor(t, T), "vWoodShares");
     // (The photographs' bark, close to: wrapped round the wood and lit pixel by pixel. Further off, and until
     // the photographs come, the bark is drawn as without them.)
@@ -4373,17 +4600,36 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
     return g;
   };
+  /**
+   * A material drawn by several meshes (`uList`), made for the first that asks: its node graph put together
+   * once, and one pipeline for all of them.
+   */
+  const sharedMaterials = new Map<string, THREE.Material>();
+  const sharedMaterial = (key: string, make: () => THREE.Material) => {
+    let m = sharedMaterials.get(key);
+    if (!m) {
+      m = make();
+      sharedMaterials.set(key, m);
+      materials.push(m);
+    }
+    return m;
+  };
   for (let t = 0; t < TIERS; t++) {
     if (V === 0) break;
     if (dabSets[t].index.length > 0) {
       const g = geometryOf(dabSets[t], dabArgs, t);
-      const m = dabMaterial(t, false, real && t <= 1);
+      // (The painted look's mid and far dabs one material, each mesh drawing its own tier's list. The other
+      // looks' differ more between the two: the realistic look's mid tier's are cards, the lobed looks' far ones
+      // lit by their own lobe.)
+      const byList = t > 0 && look === "stylized";
+      const m = byList ? sharedMaterial("dabs", () => dabMaterial(1, false, false, false, true)) : dabMaterial(t, false, real && t <= 1);
+      if (!byList) materials.push(m);
       const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
+      mesh.userData.treesList = t;
       mesh.frustumCulled = false;
-      mesh.name = m.name;
+      mesh.name = `trees-dabs-${t}`;
       group.add(mesh);
       geometries.push(g);
-      materials.push(m);
       meshes.push({ mesh, tier: t, wood: false });
       if (t === 0 && closeOffsets.length > 0) {
         nearCards = g;
@@ -4412,13 +4658,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     }
     if (frondSets[t].index.length > 0) {
       const g = geometryOf(frondSets[t], frondArgs, t);
-      const m = frondMaterial(t);
+      // (The mid and far tiers' fronds one material, each mesh drawing its own tier's list.)
+      const m = t === 0 ? frondMaterial(t) : sharedMaterial("fronds", () => frondMaterial(1, true));
+      if (t === 0) materials.push(m);
       const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
+      mesh.userData.treesList = t;
       mesh.frustumCulled = false;
-      mesh.name = m.name;
+      mesh.name = `trees-fronds-${t}`;
       group.add(mesh);
       geometries.push(g);
-      materials.push(m);
       meshes.push({ mesh, tier: t, wood: false });
       yield;
     }
@@ -4446,13 +4694,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           g.boundingSphere = shared.boundingSphere;
           g.boundingBox = shared.boundingBox;
         }
-        const m = woodMaterial(t, shared ? TIERS + d : t, false);
+        // (The near wood's depths one material, each mesh drawing its depth's list.)
+        const m = shared ? sharedMaterial("wood-0", () => woodMaterial(t, uList, false)) : woodMaterial(t, t, false);
+        if (!shared) materials.push(m);
         const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
+        mesh.userData.treesList = shared ? TIERS + d : t;
         mesh.frustumCulled = false;
         mesh.name = `${m.name}${shared ? `-depth${d}` : ""}`;
         group.add(mesh);
         geometries.push(g);
-        materials.push(m);
         meshes.push({ mesh, tier: t, wood: true });
         yield;
       }
@@ -4465,14 +4715,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       ] as const) {
         if (footSet.index.length === 0) continue;
         const g = geometryOf(footSet, woodArgs, footList);
-        const m = woodMaterial(0, footList, true);
-        m.name = footName;
+        // (The near feet close and far one material, each mesh drawing its own list.)
+        const m = sharedMaterial("foot", () => {
+          const made = woodMaterial(0, uList, true);
+          made.name = "trees-foot";
+          return made;
+        });
         const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
+        mesh.userData.treesList = footList;
         mesh.frustumCulled = false;
         mesh.name = footName;
         group.add(mesh);
         geometries.push(g);
-        materials.push(m);
         meshes.push({ mesh, tier: 0, wood: true });
         yield;
       }
@@ -4617,7 +4871,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       .mul(uThrough.w.mul(T.srow(3).w).mul(1.6));
     const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
 
-    mat.positionNode = at;
+    mat.positionNode = hoisted(T, at);
     if (scanned) {
       const localAt = dirToTree(T, at.sub(T.r0.xyz));
       const vE = varying(nWorld, "vRootE");
@@ -5024,13 +5278,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
 
   // Shared hemi-octahedral G-buffer sampling and shading helpers for both `impMat` and `trees-splats`.
+  // (The atlas's layout, which its number of variants chooses, as uniforms: the impostors' and splats' shaders
+  // are a stand-in's too, `createTreesStandIn`.)
   const impPadShare = IMPOSTOR_GUTTER / impLayout.cell;
   const impUsableShare = 1 - 2 * impPadShare;
-  const impSheetScale = float(impLayout.sheetSize / impLayout.atlasSize);
+  /** The gutter's share of a cell, the rest's, and the bounds a place in a cell is held to. */
+  const uImpPad = uniform(new THREE.Vector4(impPadShare, impUsableShare, impPadShare * 0.5, 1 - impPadShare * 0.5));
+  /** Sheets to a layer and to a row, a sheet's texels, and the atlas's. */
+  const uImpSlots = uniform(new THREE.Vector4(impLayout.perLayer, impLayout.perRow, impLayout.sheetSize, impLayout.atlasSize));
+  const uImpSheetScale = uniform(impLayout.sheetSize / impLayout.atlasSize);
   const impCellUv = (ci: Float, cj: Float, sx: Float, sy: Float, slotOff: Vec2): Vec2 => {
-    const cu = clamp(float(impPadShare).add(sx.mul(0.5).add(0.5).mul(impUsableShare)), impPadShare * 0.5, 1 - impPadShare * 0.5);
-    const cv = clamp(float(impPadShare).add(float(0.5).sub(sy.mul(0.5)).mul(impUsableShare)), impPadShare * 0.5, 1 - impPadShare * 0.5);
-    return slotOff.add(vec2(ci.add(cu), cj.add(cv)).div(impLayout.grid).mul(impSheetScale));
+    const cu = clamp(uImpPad.x.add(sx.mul(0.5).add(0.5).mul(uImpPad.y)), uImpPad.z, uImpPad.w);
+    const cv = clamp(uImpPad.x.add(float(0.5).sub(sy.mul(0.5)).mul(uImpPad.y)), uImpPad.z, uImpPad.w);
+    return slotOff.add(vec2(ci.add(cu), cj.add(cv)).div(impLayout.grid).mul(uImpSheetScale));
   };
   const impHemiSimplex = (oct: Vec2) => {
     const maxC = impLayout.grid - 1;
@@ -5097,7 +5357,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const impMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
   impMat.alphaToCoverage = true;
   {
-    const id = visibleR.element(uint(N * TOTAL_LISTS).add(instanceIndex));
+    const id = visibleR.element(uFarAt.add(instanceIndex));
     const T = treeById(2, id);
     const fit = fitOf(T);
     const b = variantsR.element(uint(T.r3.w).mul(3).add(2));
@@ -5129,11 +5389,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const Tf = treeById(2, vid);
       const fitF = fitOf(Tf);
       const varIdx = uint(Tf.r3.w);
-      const layer = varIdx.div(uint(impLayout.perLayer));
-      const inLayer = varIdx.sub(layer.mul(uint(impLayout.perLayer)));
-      const slotX = inLayer.mod(uint(impLayout.perRow));
-      const slotY = inLayer.div(uint(impLayout.perRow));
-      const slotOff = vec2(float(slotX).mul(impLayout.sheetSize), float(slotY).mul(impLayout.sheetSize)).div(impLayout.atlasSize);
+      const perLayer = uint(uImpSlots.x);
+      const perRow = uint(uImpSlots.y);
+      const layer = varIdx.div(perLayer);
+      const inLayer = varIdx.sub(layer.mul(perLayer));
+      const slotX = inLayer.mod(perRow);
+      const slotY = inLayer.div(perRow);
+      const slotOff = vec2(float(slotX).mul(uImpSlots.z), float(slotY).mul(uImpSlots.z)).div(uImpSlots.w);
 
       const fwd = normalize(vDirVar);
       const { right, up } = tslViewBasis(fwd);

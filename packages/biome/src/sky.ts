@@ -23,6 +23,7 @@ import {
   vec4,
 } from "three/tsl";
 import { type Atmosphere } from "webgpu-trees";
+import { createSkyDomeMesh } from "webgpu-stage";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -100,13 +101,7 @@ export function createBiomeSky(opts: {
     return smoothstep(threshLo, threshHi, fbm).mul(step(float(0.01), cov));
   };
 
-  const mat = new THREE.MeshBasicNodeMaterial({
-    side: THREE.BackSide,
-    fog: false,
-    depthWrite: false,
-  });
-
-  mat.colorNode = Fn(() => {
+  const colorNode = Fn(() => {
     const d = normalize(positionGeometry);
     const cosTheta = dot(d, uSun);
     const lowSunLift = smoothstep(float(0.22), float(-0.02), uSun.y);
@@ -169,11 +164,14 @@ export function createBiomeSky(opts: {
     return vec4(finalSky, 1);
   })();
 
-  const geo = new THREE.SphereGeometry(radius, 48, 28);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = "biome-sky";
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -2;
+  const mesh = createSkyDomeMesh(colorNode, {
+    radius,
+    widthSegments: 48,
+    heightSegments: 28,
+    name: "biome-sky",
+    frustumCulled: false,
+    renderOrder: -2,
+  });
 
   return {
     mesh,
@@ -186,8 +184,8 @@ export function createBiomeSky(opts: {
       mesh.position.set(camPos.x, 0, camPos.z);
     },
     dispose() {
-      geo.dispose();
-      mat.dispose();
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
     },
   };
 }

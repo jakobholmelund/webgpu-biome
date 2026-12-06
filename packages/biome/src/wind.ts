@@ -69,9 +69,9 @@ export function createBiomeWind(opts: {
   const { canopy, substrate, windDirNode } = opts;
 
   const topoShelterAt = (xz: Vec2): Float => {
-    const n = substrate.sample(xz).normal;
+    const nXZ = substrate.sampleNormalXZTex(xz);
     const wDir = normalize(windDirNode.add(vec2(1e-4, 0)));
-    const slopeProj = n.x.mul(wDir.x).add(n.z.mul(wDir.y));
+    const slopeProj = nXZ.x.mul(wDir.x).add(nXZ.y.mul(wDir.y));
     return clamp(float(1).sub(smoothstep(float(0.04), float(0.42), slopeProj).mul(0.52)), float(0.48), float(1));
   };
 

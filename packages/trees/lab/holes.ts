@@ -37,6 +37,25 @@
 //                      from each view, after 17 hole changes (`changes=17`, every hole saved in turn), and once it is
 //                      let go. `make=sync` (`createTrees`), `make=kept` (made twice, the second from what the first
 //                      kept), `lib=base` (the base's)
+//   mode=hold          a course's set made off the page (`createTreesAsync`, nothing kept), the page's thread held
+//                      `hold=3000` ms from when it says its jobs are with the workers (`dealt`; the base, which does
+//                      not say: from the turn after its grow jobs are handed out; `from=handed`: so too), as a host building
+//                      its scene holds it (`steps=free,hold,...`: free, not held): how many variants the workers had
+//                      grown by the time it was let go (by their own clocks), and how long until the trees were made
+//                      (`trees=1000`: only the course's first so many trees; `workers=2`: so many workers;
+//                      `cores=4`: the page told it has so many cores, so the library makes cores - 2 workers;
+//                      `keep=1`: kept for the next visit, as the game makes it, the store emptied first; `keep=reload`:
+//                      not emptied, so a step after the first is a second visit; `standin=1`: a stand-in asked for
+//                      after the set, as the README has it, the hold from when both have said `dealt`)
+//   mode=same          a set made each way it can be (`createTrees`, and `createTreesAsync` in workers, kept, taken
+//                      from what was kept, on the page; `base=0.5.2`: and the base's, each way), every typed array
+//                      it holds (geometry, textures, uniforms) compared byte for byte with `createTrees`'s, once its
+//                      pictures are in (`ready`), before it is drawn: the course's set (`most`, default 4) and the
+//                      first hole's alone; and one tree turned (`createTrees`), which must differ
+//   mode=fallback      `createTreesAsync` where its workers fail (`case=throw`: no Worker can be made, `404`: its
+//                      module is not there, `never`: it never says it loaded, waited out (30 s), `letgo`: the
+//                      workers let go while it grows (`after=250` ms)): the page grows the trees instead, the same
+//                      bytes as `createTrees`'s. A page of its own each (a page whose workers failed keeps none)
 //   mode=mask          how many trees a course's set draws of the first hole asked, tier by tier, against a set
 //                      of that hole alone, and with none and all shown
 //
@@ -201,13 +220,366 @@ async function main() {
     renderer.render(scene, camera);
   };
 
+  /** Every typed array reachable from `root`, by the path it was first reached by, in a stable order. */
+  const arrays = (root: unknown): Map<string, ArrayBufferView> => {
+    const out = new Map<string, ArrayBufferView>();
+    const seen = new Set<unknown>();
+    const walk = (v: unknown, path: string, depth: number) => {
+      if (!v || typeof v !== "object" || seen.has(v) || depth > 40) return;
+      seen.add(v);
+      if (ArrayBuffer.isView(v)) {
+        out.set(path, v);
+        return;
+      }
+      if (v instanceof ArrayBuffer || v instanceof THREE.WebGPURenderer || v instanceof THREE.Camera) return;
+      if (Array.isArray(v)) {
+        v.forEach((x, i) => walk(x, `${path}[${i}]`, depth + 1));
+        return;
+      }
+      if (v instanceof Map) {
+        [...v.entries()].forEach(([k, x], i) => walk(x, `${path}<${typeof k === "object" ? i : String(k)}>`, depth + 1));
+        return;
+      }
+      for (const k of Object.keys(v).sort()) {
+        // (Ids and names three hands out as it makes things, and what it caches once something is drawn.)
+        if (k === "parent" || k === "uuid" || k === "id" || k === "version" || k.startsWith("_")) continue;
+        walk((v as Record<string, unknown>)[k], `${path}.${k}`, depth + 1);
+      }
+    };
+    walk(root, "trees", 0);
+    return out;
+  };
+  const bytes = (a: ArrayBufferView) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  const compare = (a: Map<string, ArrayBufferView>, b: Map<string, ArrayBufferView>) => {
+    let differ = 0;
+    let missing = 0;
+    const first: string[] = [];
+    const bs = [...b.values()];
+    const keys = [...a.keys()];
+    // (By order found, not path: a path names three's own nodes' properties, the same either way.)
+    if (a.size !== b.size) missing = Math.abs(a.size - b.size);
+    keys.forEach((k, i) => {
+      const x = bytes(a.get(k)!);
+      const y = bs[i] ? bytes(bs[i]) : null;
+      let same = !!y && x.length === y.length;
+      for (let j = 0; same && j < x.length; j++) if (x[j] !== y![j]) same = false;
+      if (!same) {
+        differ++;
+        if (first.length < 5) first.push(`${k} (${x.length} bytes vs ${y?.length ?? "none"})`);
+      }
+    });
+    return { differ, missing, first };
+  };
   if (mode === "time") await timeHoles(await loadLib(libName));
   else if (mode === "load") await load();
+  else if (mode === "hold") await holdBench();
+  else if (mode === "same") await same();
+  else if (mode === "fallback") await fallback();
   else if (mode === "mask") await mask();
   else if (mode === "memory") await memory();
   else if (mode === "attrs") await attrs();
   else if (mode === "heap") await heap();
   else await pictures();
+
+  /**
+   * `mode=same`: every typed array a set holds, reached from it (its object, meshes, geometries, materials and
+   * their nodes, textures), found in the same order each way it is made, and compared byte for byte.
+   */
+  async function same() {
+    const now = await loadLib("new");
+    const base = q.has("base") ? await loadLib("base") : null;
+    const whole = courseOf(now);
+    const sets: [string, TreesOptions][] = [
+      ["course", { ...optionsFor(holes[0], whole.trees), variants: capped ?? { mostShapes: 4 } }],
+      ["hole", optionsFor(holes[0])],
+    ];
+    for (const [setName, opts] of sets) {
+      const made: [string, () => Promise<Trees>][] = [
+        ["sync", async () => now.createTrees(opts)],
+        ["async", () => now.createTreesAsync(opts, { cache: false })],
+        ["keep", async () => (await now.clearStoredTrees(), now.createTreesAsync(opts))],
+        ["kept", () => now.createTreesAsync(opts)],
+        ["on-page", () => now.createTreesAsync(opts, { cache: false, workers: false })],
+        // (A change it must see: one tree turned.)
+        ["one-turned", async () => now.createTrees({ ...opts, trees: (opts.trees as NewLib.TreeInstance[]).map((t, i) => (i === 0 ? { ...t, yaw: (t.yaw ?? 0) + 0.5 } : t)) })],
+        ...(base
+          ? ([
+              ["base-sync", async () => base.createTrees(opts)],
+              ["base-async", () => base.createTreesAsync(opts, { cache: false })],
+            ] as [string, () => Promise<Trees>][])
+          : []),
+      ];
+      let ref: Map<string, ArrayBufferView> | null = null;
+      for (const [way, make] of made) {
+        now.clearTreeCaches();
+        base?.clearTreeCaches();
+        const set = await make();
+        await set.ready;
+        const got = arrays(set);
+        const total = [...got.values()].reduce((n, a) => n + a.byteLength, 0);
+        if (!ref) {
+          ref = got;
+          // (The palms' atlas among them, laid from its pictures: its first level, 2560 × 1024 texels.)
+          const atlases = [...got.values()].filter((x) => x.byteLength === 2560 * 1024 * 4).length;
+          log(`same ${setName} ${way}: ${got.size} arrays, ${(total / 1e6).toFixed(1)} MB, ${set.plan.variants.length} variants, ${atlases} palms' atlas level 0 (the reference)`);
+        } else {
+          const c = compare(ref, got);
+          log(`same ${setName} ${way}: ${got.size} arrays, ${(total / 1e6).toFixed(1)} MB: ${c.differ === 0 && c.missing === 0 ? "identical" : `${c.differ} differ, ${c.missing} more or fewer: ${c.first.join("; ")}`}`);
+        }
+        // (The reference's arrays are kept; a later set's let go with it.)
+        if (way !== "sync") set.dispose();
+      }
+    }
+    log("done");
+  }
+
+  /** `mode=fallback`: the first hole's set (2 shapes a species) made by `createTreesAsync` with its workers failing. */
+  async function fallback() {
+    const lib = await loadLib("new");
+    const which = q.get("case") ?? "throw";
+    const opts: TreesOptions = { ...optionsFor(holes[0]), variants: capped ?? { mostShapes: 2 } };
+    const ref = lib.createTrees(opts);
+    await ref.ready;
+    const want = arrays(ref);
+    // (Its palms' pictures were laid in workers: let go, so the set below makes its own.)
+    lib.clearTreeCaches();
+    const PageWorker = globalThis.Worker;
+    let made = 0;
+    const failing: Record<string, typeof Worker> = {
+      throw: class {
+        constructor() {
+          throw new Error("no workers here");
+        }
+      } as unknown as typeof Worker,
+      "404": class extends PageWorker {
+        constructor(_url: string | URL, o?: WorkerOptions) {
+          super(new URL("./holes/out/no-such-worker.js", location.href), o);
+          made++;
+        }
+      },
+      never: class extends PageWorker {
+        constructor(_url: string | URL, o?: WorkerOptions) {
+          super(URL.createObjectURL(new Blob(["/* never says it loaded */"], { type: "text/javascript" })), o);
+          made++;
+        }
+      },
+      letgo: class extends PageWorker {
+        constructor(url: string | URL, o?: WorkerOptions) {
+          super(url, o);
+          made++;
+        }
+      },
+    };
+    globalThis.Worker = failing[which];
+    let told = 0;
+    const t0 = performance.now();
+    const making = lib.createTreesAsync(opts, { cache: false, progress: () => told++ });
+    if (which === "letgo") setTimeout(() => lib.clearTreeCaches(), Number(q.get("after") ?? 250));
+    const set = await making;
+    await set.ready;
+    const c = compare(want, arrays(set));
+    log(`fallback ${which}: made in ${Math.round(performance.now() - t0)} ms, ${made} workers made, progress told ${told} of ${set.plan.variants.length}: ${c.differ === 0 && c.missing === 0 ? "identical to createTrees" : `${c.differ} arrays differ, ${c.missing} more or fewer: ${c.first.join("; ")}`}`);
+    globalThis.Worker = PageWorker;
+    set.dispose();
+    ref.dispose();
+    log("done");
+  }
+
+  /**
+   * `mode=hold`: a course's set made by `createTreesAsync` (nothing kept, or `keep`: kept, none kept before), and the page's thread held for `hold` ms
+   * from the turn after the first grow jobs are handed to a worker (`steps`: `hold`; `free` not held). Each worker's
+   * answers carry when it made them (`at`, its clock) and how long it took (`ms`); a base's (0.5.2) carry neither,
+   * so what it had dealt out before the hold is the most it can have grown in it. Each starts from nothing the page
+   * keeps (`clearTreeCaches`: the workers made again).
+   */
+  async function holdBench() {
+    const lib = await loadLib(libName);
+    const whole = courseOf(lib);
+    const cap = Number(q.get("trees") ?? 0);
+    const trees = cap > 0 ? whole.trees.slice(0, cap) : whole.trees;
+    const opts: TreesOptions = { ...optionsFor(holes[0], trees), variants: capped ?? { mostShapes: 4 } };
+    const holdMs = Number(q.get("hold") ?? 3000);
+    // (`cores=4`: the page told it has so many cores, as a phone with fewer: the library's workers are cores - 2.)
+    if (q.has("cores")) Object.defineProperty(navigator, "hardwareConcurrency", { get: () => Number(q.get("cores")) });
+    const steps = (q.get("steps") ?? "free,hold,free,hold").split(",");
+    type Answer = { at: number; ms: number; delivered: number; grow: boolean; atlas: boolean; id: number; by: number };
+    let answers: Answer[] = [];
+    /** Grow jobs handed to workers: when, and each one's size (by id, the new pool's; the base's has none). */
+    let handed: { t: number; n: number }[] = [];
+    const sizes = new Map<number, NewLib.TreeSize & { species: string }>();
+    let onHanded: (() => void) | null = null;
+    /** The palms' atlas this step, hashed (`atlashash=1`): FNV-1a over every level's texels, and its cells' means. */
+    let atlasHash: string | null = null;
+    const hashLevels = (m: { levels: { data: Uint8Array }[]; means: number[][] }): string => {
+      let h = 0x811c9dc5;
+      for (const l of m.levels) for (let i = 0; i < l.data.length; i++) h = Math.imul(h ^ l.data[i], 0x01000193);
+      return `${(h >>> 0).toString(16)}/${m.levels.length}/${JSON.stringify(m.means)}`;
+    };
+    /** The library's workers alive, and the most alive at once this step (its pool's size, as a host sees it). */
+    const treeWorkers = new Set<Worker>();
+    let mostAlive = 0;
+    const PageWorker = globalThis.Worker;
+    globalThis.Worker = class extends PageWorker {
+      constructor(url: string | URL, o?: WorkerOptions) {
+        super(url, o);
+        if (o?.name === "webgpu-trees") {
+          treeWorkers.add(this);
+          mostAlive = Math.max(mostAlive, treeWorkers.size);
+        }
+        this.addEventListener("message", (e: MessageEvent) => {
+          const d = e.data as { id?: number; at?: number; ms?: number; by?: number; value?: { grown?: unknown; levels?: unknown } };
+          if (typeof d?.id !== "number") return;
+          // (`atlashash=1`: the palms' atlas, every level, hashed as its worker hands it over, before it is used.)
+          if (q.has("atlashash") && d.value?.levels) atlasHash = hashLevels(d.value as unknown as { levels: { data: Uint8Array }[]; means: number[][] });
+          answers.push({ id: d.id, at: d.at !== undefined ? d.at - performance.timeOrigin : NaN, ms: d.ms ?? NaN, delivered: performance.now(), grow: !!d.value?.grown, atlas: !!d.value?.levels, by: d.by ?? 0 });
+        });
+      }
+      terminate(): void {
+        treeWorkers.delete(this);
+        super.terminate();
+      }
+      postMessage(m: unknown, t?: Transferable[] | StructuredSerializeOptions): void {
+        const d = m as { jobs?: { id: number; job: { kind: string; args?: { size: NewLib.TreeSize; species: { name?: string } } } }[]; job?: { kind: string } };
+        const grows = d?.jobs ? d.jobs.filter((j) => j.job.kind === "grow") : [];
+        for (const j of grows) sizes.set(j.id, { ...j.job.args!.size, species: j.job.args!.species.name ?? "?" });
+        const n = grows.length + (d?.job?.kind === "grow" ? 1 : 0);
+        if (n > 0) {
+          handed.push({ t: performance.now(), n });
+          onHanded?.();
+        }
+        super.postMessage(m, t as Transferable[]);
+      }
+    };
+    log(`hold: ${trees.length} trees, ${JSON.stringify(opts.variants)}, hold ${holdMs} ms, steps ${steps.join(",")}, lib ${libName}, workers ${q.get("workers") ?? "default"}, cores ${navigator.hardwareConcurrency}`);
+    const rows: Record<string, unknown>[] = [];
+    for (const step of steps) {
+      lib.clearTreeCaches();
+      // (`keep=reload`: what the step before kept is left, as a second visit finds it.)
+      if (q.has("keep") && q.get("keep") !== "reload") await lib.clearStoredTrees();
+      await nextFrame();
+      await new Promise((r) => setTimeout(r, 800));
+      answers = [];
+      mostAlive = treeWorkers.size;
+      atlasHash = null;
+      handed = [];
+      sizes.clear();
+      // (The turn after the grow jobs are first handed out: held there, or only marked.)
+      let from = NaN;
+      let released = NaN;
+      let dealtAt = NaN;
+      const holdNow = () => {
+        from = performance.now();
+        if (step === "hold") {
+          while (performance.now() - from < holdMs) {
+            // (The page's thread held, as a host building its scene holds it.)
+          }
+        }
+        released = performance.now();
+      };
+      // (The new library says when its jobs are with the workers (`dealt`): held from right there, in that turn.
+      // The base says nothing: held in the turn after the grow jobs are first handed out.)
+      const fromDealt = libName !== "base" && q.get("from") !== "handed";
+      onHanded = fromDealt
+        ? null
+        : () => {
+            onHanded = null;
+            setTimeout(holdNow, 0);
+          };
+      // (With a stand-in, held once both have said so, as a host would.)
+      let toldLeft = q.has("standin") ? 2 : 1;
+      const t0 = performance.now();
+      const make = {
+        cache: q.has("keep"),
+        ...(q.has("workers") ? { workers: Number(q.get("workers")) } : {}),
+        ...(fromDealt
+          ? {
+              dealt: () => {
+                if (--toldLeft > 0) return;
+                dealtAt = performance.now();
+                holdNow();
+              },
+            }
+          : {}),
+      };
+      // (`standin=1`: a stand-in asked for after the set, as the README has it, and waited on with it.)
+      const making = lib.createTreesAsync(opts, make);
+      const standIn = q.has("standin") ? await lib.createTreesStandIn(opts, { cache: make.cache, ...(make.workers !== undefined ? { workers: make.workers } : {}), ...(make.dealt ? { dealt: make.dealt } : {}) }) : null;
+      const set = await making;
+      const made = performance.now();
+      standIn?.dispose();
+      const until = step === "hold" ? released : from + holdMs;
+      const grows = answers.filter((a) => a.grow);
+      const lastDelivered = Math.max(...grows.map((a) => a.delivered));
+      const handedBefore = handed.filter((h) => h.t <= from).reduce((n, h) => n + h.n, 0);
+      const row = {
+        step,
+        variants: set.plan.variants.length,
+        grownInWorkers: grows.length,
+        handedBeforeHold: handedBefore,
+        // (By their own clocks: what the workers had made by the time the page was let go, or would have been.)
+        grownByThen: grows.length === 0 ? 0 : grows.every((a) => Number.isFinite(a.at)) ? grows.filter((a) => a.at <= until).length : `<= ${handedBefore}`,
+        handedMs: Math.round(handed[0]?.t - t0),
+        dealtMs: Math.round(dealtAt - t0),
+        heldMs: Math.round(released - from),
+        lastGrownMs: grows.every((a) => Number.isFinite(a.at)) ? Math.round(Math.max(...grows.map((a) => a.at)) - t0) : null,
+        lastHeardMs: Math.round(lastDelivered - t0),
+        madeMs: Math.round(made - t0),
+        puttingTogetherMs: Math.round(made - lastDelivered),
+        workerMsSum: Math.round(grows.reduce((s, a) => s + (Number.isFinite(a.ms) ? a.ms : 0), 0)),
+        // (The palms' atlas: when it was made, by its worker's clock, and when the page heard it.)
+        atlasMadeMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a && Number.isFinite(a.at) ? Math.round(a.at - t0) : null;
+        })(),
+        atlasHeardMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a ? Math.round(a.delivered - t0) : null;
+        })(),
+        // (How long its job took in its worker, from when it was begun: a look in the store first, where kept.)
+        atlasJobMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a && Number.isFinite(a.ms) ? Math.round(a.ms) : null;
+        })(),
+        releasedMs: Number.isFinite(released) ? Math.round(released - t0) : null,
+        ...(q.has("atlashash") ? { atlasHash } : {}),
+        workersMostAlive: mostAlive,
+        workersAnswering: new Set(answers.map((a) => a.by)).size,
+      };
+      rows.push(row);
+      log(`hold ${JSON.stringify(row)}`);
+      if (q.has("answers")) {
+        // (Each worker's answers, grown (g) or other (o), in ms from the hold's start by its own clock.)
+        const workers = [...new Set(answers.map((a) => a.by))];
+        for (const [k, w] of workers.entries()) log(`hold answers of worker ${k}: ${answers.filter((a) => a.by === w).sort((a, b) => a.at - b.at).map((a) => `${a.grow ? "g" : "o"}${Math.round(a.at - from)}`).join(" ")}`);
+      }
+      if (q.has("costs") && sizes.size > 0) {
+        const pairs = grows.filter((a) => sizes.has(a.id)).map((a) => ({ ms: a.ms, ...sizes.get(a.id)! }));
+        const corr = (f: (p: (typeof pairs)[number]) => number) => {
+          const xs = pairs.map(f);
+          const ys = pairs.map((p) => p.ms);
+          const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+          const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+          let sxy = 0;
+          let sxx = 0;
+          let syy = 0;
+          for (let i = 0; i < xs.length; i++) {
+            sxy += (xs[i] - mx) * (ys[i] - my);
+            sxx += (xs[i] - mx) ** 2;
+            syy += (ys[i] - my) ** 2;
+          }
+          return Math.round((sxy / Math.sqrt(sxx * syy)) * 100) / 100;
+        };
+        log(`hold costs: r(h*r^2) ${corr((p) => p.height * p.crownRadius ** 2)}, r(h) ${corr((p) => p.height)}, r(r^2) ${corr((p) => p.crownRadius ** 2)}, r(h*r) ${corr((p) => p.height * p.crownRadius)}, r((h-base)*r^2) ${corr((p) => (p.height - p.crownBase) * p.crownRadius ** 2)}`);
+        const ms = pairs.map((p) => p.ms).sort((a, b) => a - b);
+        log(`hold job ms: min ${Math.round(ms[0])}, median ${Math.round(ms[ms.length >> 1])}, max ${Math.round(ms[ms.length - 1])}; ${pairs.sort((a, b) => b.ms - a.ms).slice(0, 12).map((p) => `${p.species} ${p.height.toFixed(0)}x${p.crownRadius.toFixed(1)} ${Math.round(p.ms)}`).join(", ")}`);
+      }
+      set.dispose();
+    }
+    globalThis.Worker = PageWorker;
+    (window as unknown as { __bench: unknown }).__bench = rows;
+    await save(`hold-${course}-${libName}-${Date.now()}.json`, JSON.stringify(rows, null, 1));
+    log("done");
+  }
 
   /**
    * A course's set of trees made as the game makes it on a course's first hole (`most`, default 4 shapes a

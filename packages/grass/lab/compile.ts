@@ -44,7 +44,8 @@ async function start() {
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
   // Each module: its own unused variable (so no cache has it), and its size.
-  const moduleBytes = new Map<GPUShaderModule, { label: string; bytes: number }>();
+  const moduleBytes = new Map<GPUShaderModule, { label: string; bytes: number; counted: boolean }>();
+  let counting = false;
   const ownModule = device.createShaderModule.bind(device);
   device.createShaderModule = (d: GPUShaderModuleDescriptor) => {
     const main = d.code.indexOf("fn main(");
@@ -52,7 +53,7 @@ async function start() {
     const bytes = d.code.length;
     const code = at > 0 ? `${d.code.slice(0, at + 1)}\n\tvar grassNoCache : f32 = ${Math.random()};${d.code.slice(at + 1)}` : d.code;
     const m = ownModule({ ...d, code });
-    moduleBytes.set(m, { label: d.label ?? "", bytes });
+    moduleBytes.set(m, { label: d.label ?? "", bytes, counted: counting });
     // (`dump=<label>`: that module's code, to the console.)
     if (query.get("dump") && d.label === query.get("dump")) console.log(`dump ${d.code}`);
     return m;
@@ -69,6 +70,35 @@ async function start() {
       const p = await ownAsync(desc);
       const ms = performance.now() - t;
       if (timing) made.push({ label: desc.label ?? "", vertex: moduleBytes.get(desc.vertex.module)?.bytes ?? 0, fragment: desc.fragment ? (moduleBytes.get(desc.fragment.module)?.bytes ?? 0) : 0, ms });
+      return p;
+    };
+    if (together) return go();
+    const next = queue.then(go);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+
+  // Every pipeline the page asks for, render and compute, sync or not: its kind, its label, its modules' bytes, and
+  // (once `census` is on) how long it took to be made. A sync one is made when the card gets to it, so it is not timed.
+  const census: { kind: string; label: string; vertex: number; fragment: number; ms: number | null; async: boolean }[] = [];
+  const bytesOf = (m: GPUShaderModule | undefined) => (m ? (moduleBytes.get(m)?.bytes ?? 0) : 0);
+  const ownRender = device.createRenderPipeline.bind(device);
+  device.createRenderPipeline = (d: GPURenderPipelineDescriptor) => {
+    if (counting) census.push({ kind: "render", label: d.label ?? "", vertex: bytesOf(d.vertex.module), fragment: bytesOf(d.fragment?.module), ms: null, async: false });
+    return ownRender(d);
+  };
+  const ownCompute = device.createComputePipeline.bind(device);
+  device.createComputePipeline = (d: GPUComputePipelineDescriptor) => {
+    if (counting) census.push({ kind: "compute", label: d.label ?? "", vertex: bytesOf(d.compute.module), fragment: 0, ms: null, async: false });
+    return ownCompute(d);
+  };
+  const ownComputeAsync = device.createComputePipelineAsync.bind(device);
+  device.createComputePipelineAsync = (d: GPUComputePipelineDescriptor) => {
+    const desc = copy(d) as GPUComputePipelineDescriptor;
+    const go = async () => {
+      const t = performance.now();
+      const p = await ownComputeAsync(desc);
+      if (counting) census.push({ kind: "compute", label: desc.label ?? "", vertex: bytesOf(desc.compute.module), fragment: 0, ms: performance.now() - t, async: true });
       return p;
     };
     if (together) return go();
@@ -118,12 +148,22 @@ async function start() {
   camera.lookAt(ball.x, y, ball.z);
   camera.updateMatrixWorld();
 
-  // (The grass's own passes first, which it makes as it is first updated, and then quiet: nothing else on the card.)
+  // The grass's own passes first, as it is first updated: caught on their way to the card and made with
+  // `compileComputeAsync` (so `createComputePipelineAsync`, as the game's load makes them), timed; then run. Then quiet.
+  log(`lib ${libName}, ${together ? "all at once" : "one at a time"}`);
+  const passes: unknown[] = [];
+  const ownComputeCall = renderer.compute.bind(renderer);
+  (renderer as unknown as { compute: (n: unknown) => void }).compute = (n: unknown) => void passes.push(...(Array.isArray(n) ? n : [n]));
+  grass.update(renderer, camera, 1000, { x: ball.x, z: ball.z, focus: false });
+  (renderer as unknown as { compute: typeof ownComputeCall }).compute = ownComputeCall;
+  counting = true;
+  const c0 = performance.now();
+  await renderer.compileComputeAsync(passes as THREE.ComputeNode[]);
+  const computeTotal = performance.now() - c0;
   grass.update(renderer, camera, 1000, { x: ball.x, z: ball.z, focus: false });
   await device.queue.onSubmittedWorkDone();
   await new Promise((r) => setTimeout(r, 1500));
 
-  log(`lib ${libName}, ${together ? "all at once" : "one at a time"}`);
   timing = true;
   const t0 = performance.now();
   await renderer.compileAsync(scene, camera);
@@ -140,7 +180,25 @@ async function start() {
   log(`${made.length} render pipelines in ${total.toFixed(0)} ms`);
   // (And every shader module over 50 KB that was made, the computes' too, by size.)
   for (const { label, bytes } of [...moduleBytes.values()].filter((x) => x.bytes > 50000).sort((a, b) => b.bytes - a.bytes)) log(`module ${label.padEnd(30)} ${String(bytes).padStart(9)} B`);
-  (window as unknown as { __compile: unknown }).__compile = { lib: libName, together, made, total };
+  // The census: every pipeline asked for since the grass was made (its computes, then its render pipelines, with
+  // the sun's picture of the leaves if `shadows=1`), and the modules they are made of, each counted once.
+  for (const p of made) census.push({ kind: "render", label: p.label, vertex: p.vertex, fragment: p.fragment, ms: p.ms, async: true });
+  if (query.get("shadows") === "1") {
+    grass.look.leafShadows = true;
+    grass.update(renderer, camera, 1000, { x: ball.x, z: ball.z, focus: false });
+    grass.update(renderer, camera, 1000, { x: ball.x, z: ball.z, focus: false });
+    await device.queue.onSubmittedWorkDone();
+  }
+  counting = false;
+  const kb = (b: number) => `${(b / 1024).toFixed(1)} KB`;
+  log("census:");
+  for (const p of census) log(`  ${p.kind.padEnd(7)} ${p.label.replace(/^(computePipeline_compute_|renderPipeline_)/, "").padEnd(30)} ${kb(p.vertex).padStart(10)} ${p.fragment ? kb(p.fragment).padStart(9) : "".padStart(9)}  ${p.ms === null ? "  (sync)" : `${p.ms.toFixed(0).padStart(6)} ms`}`);
+  const pipeBytes = census.reduce((n, p) => n + p.vertex + p.fragment, 0);
+  const modules = [...moduleBytes.values()].filter((m) => m.counted);
+  const modBytes = modules.reduce((n, m) => n + m.bytes, 0);
+  log(`census: ${census.filter((p) => p.kind === "compute").length} compute + ${census.filter((p) => p.kind === "render").length} render pipelines, ${kb(pipeBytes)} of WGSL counted per pipeline; ${modules.length} modules made, ${kb(modBytes)}`);
+  log(`computes made in ${computeTotal.toFixed(0)} ms`);
+  (window as unknown as { __compile: unknown }).__compile = { lib: libName, together, made, total, computeTotal, census, modules: modules.length, modBytes };
   // (And a frame, to see it draws.)
   renderer.render(scene, camera);
   await device.queue.onSubmittedWorkDone();

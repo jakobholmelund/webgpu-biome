@@ -98,10 +98,11 @@ export interface BiomeSubstrate extends HeightSource {
   readonly grid: SubstrateGrid;
   readonly bounds: SubstrateBounds;
   readonly edaphicTex: THREE.DataTexture;
-  /** Filterable `RGBA16F` heightmap texture (`r = world height m`) for zero-SSBO vertex sampling. */
+  /** Filterable `RGBA16F` heightmap texture (`r = world height m`, `gb = normal.xz`) for zero-SSBO sampling. */
   readonly heightTex: THREE.DataTexture;
   sampleCpu(x: number, z: number): EdaphicSample;
   sampleHeightTex(xz: Vec2): Float;
+  sampleNormalXZTex(xz: Vec2): Vec2;
   sampleEdaphic(xz: Vec2): {
     moisture: Float;
     soilPh: Float;
@@ -1107,10 +1108,12 @@ export function createSubstrate(grid: SubstrateGrid): BiomeSubstrate {
   edaphicTex.wrapS = edaphicTex.wrapT = THREE.ClampToEdgeWrapping;
   edaphicTex.generateMipmaps = false;
 
-  // Filterable HalfFloat heightmap (`r = height m`) so `trees` `world.ground` costs 0 storage buffers.
+  // Filterable HalfFloat heightmap (`r = height m`, `gb = normal.xz`) so `trees` `world.ground` and `windShelter` cost 0 storage buffers.
   const halfData = new Uint16Array(n * 4);
   for (let k = 0; k < n; k++) {
     halfData[k * 4] = THREE.DataUtils.toHalfFloat(grid.heights[k]);
+    halfData[k * 4 + 1] = THREE.DataUtils.toHalfFloat(grid.normals[k * 3]);
+    halfData[k * 4 + 2] = THREE.DataUtils.toHalfFloat(grid.normals[k * 3 + 2]);
     halfData[k * 4 + 3] = THREE.DataUtils.toHalfFloat(1);
   }
   const heightTex = new THREE.DataTexture(halfData, nx, nz, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -1153,6 +1156,11 @@ export function createSubstrate(grid: SubstrateGrid): BiomeSubstrate {
       const u = clamp(xz.x.sub(uOrigin.x).div(uOrigin.z).add(0.5).div(nx), float(0.5 / nx), float(1 - 0.5 / nx));
       const v = clamp(xz.y.sub(uOrigin.y).div(uOrigin.z).add(0.5).div(nz), float(0.5 / nz), float(1 - 0.5 / nz));
       return texture(heightTex, vec2(u, v)).level(float(0)).r;
+    },
+    sampleNormalXZTex(xz: Vec2) {
+      const u = clamp(xz.x.sub(uOrigin.x).div(uOrigin.z).add(0.5).div(nx), float(0.5 / nx), float(1 - 0.5 / nx));
+      const v = clamp(xz.y.sub(uOrigin.y).div(uOrigin.z).add(0.5).div(nz), float(0.5 / nz), float(1 - 0.5 / nz));
+      return texture(heightTex, vec2(u, v)).level(float(0)).gb;
     },
     sample(xz: Vec2) {
       const p = clamp(xz.sub(vec2(uOrigin.x, uOrigin.y)).div(uOrigin.z), vec2(0), vec2(nx - 1.001, nz - 1.001));

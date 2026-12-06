@@ -1,6 +1,6 @@
 {
   "name": "webgpu-biome",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Unified ecosystems for three.js on WebGPU, written in TSL: soil, climate, canopy light, trees, undergrowth, and grass, with a lab to set them in.",
   "license": "MIT",
   "repository": {
@@ -58,6 +58,7 @@
     "webgpu-flora": "workspace:^",
     "webgpu-grass": "workspace:^",
     "webgpu-rocks": "workspace:^",
+    "webgpu-stage": "workspace:^",
     "webgpu-trees": "workspace:^"
   },
   "devDependencies": {

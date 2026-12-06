@@ -16,3 +16,20 @@ export async function decode(url: string, size?: number): Promise<Pixels> {
   bmp.close();
   return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
 }
+
+/**
+ * A worker's first picture read back (a canvas's `drawImage`) waits, holding the worker, until the page's thread is
+ * free (Chrome: what reads it back is set up through the page); later ones do not. So a worker reads back one
+ * texel as it starts, while the page is free (growWorker.ts): its pictures then come whatever holds the page.
+ */
+export async function readBackOnce(): Promise<void> {
+  try {
+    const bmp = await createImageBitmap(new ImageData(1, 1));
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+    ctx.drawImage(bmp, 0, 0);
+    ctx.getImageData(0, 0, 1, 1);
+    bmp.close();
+  } catch {
+    // (Nothing to set up where there is no canvas: `decode` will say so itself.)
+  }
+}

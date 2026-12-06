@@ -101,10 +101,14 @@ trees.update(renderer, camera, timeSeconds);
   variants are grown in workers side by side, each with its box of light and
   its wood (a variant's wood built alone and laid after the others' is the
   wood built at once: `joinPieces`, test/joined.test.ts), and the palms'
-  pictures are laid in bands across them; what is left is put together a
+  pictures are laid in bands across them, the far fans' starburst worked out
+  in rows beside them, and all handed worker to worker to the one that puts
+  their atlas together (the atlas laid whole, test/store.test.ts); what is
+  left is put together a
   step at a time, the page given its turn between steps, so a host's
   loading card keeps moving. What was grown is kept between visits
-  (IndexedDB, `cache`, on by default), keyed by this library's version and
+  (IndexedDB, `cache`, on by default), keyed by the version of what it
+  makes (`TREES_VERSION`: 0.5.2 still, as 0.5.3 makes the same trees) and
   everything each variant was grown from, so a second visit grows nothing
   and a changed key grows again; `clearStoredTrees()` lets go of it.
 
@@ -113,13 +117,31 @@ trees.update(renderer, camera, timeSeconds);
   ```
 
   `workers` (a number, or `false` to grow on the page between turns), and
-  `cache: false`. Where no worker can be had (no `Worker`, or a bundler that
+  `cache: false`. `workers` is the most at work for that set, the palms'
+  pictures included (pass it to a stand-in too); several sets at work
+  together share the largest of theirs. Where no worker can be had (no `Worker`, or a bundler that
   left the worker's module behind, as a dev server's pre-bundling may: the
   game excludes the package from `optimizeDeps`), the page grows them
   itself, a variant a turn. The trees start with the palms' pictures, where
   `createTrees` draws its own until they come. A host's own `grow` is grown
   on the page and never kept. `createTrees` lays the palms' pictures in
   workers too, where it can.
+  Once dealt their jobs, the workers need nothing of the page until they
+  are done: each keeps its own list, and one that runs out takes half of
+  another's, worker to worker, so they keep growing while the page is held.
+  `dealt` says when that is (told once, as soon as the growing and the
+  palms' pictures are with the workers, what was kept looked for first; at
+  once if there is nothing for them), for a host that holds the page (builds
+  its scene) to start right then and not a turn before:
+
+  ```ts
+  const growing = createTreesAsync(options, { dealt: () => buildTheHole() });
+  ```
+
+  On c01 (this Mac, six workers), the page held 3 s from `dealt`: every
+  variant grown by 1.0 s into the hold, and the palms' atlas, the trees in
+  about 1.0 s after it (four workers, held 2.3 s: 1.0 s; it was 1.4 s while
+  the atlas waited for the page to be let go).
   On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`, 93 variants;
   this Mac, `lab/holes.html?mode=load`), `createTrees` holds the page 3.2 s,
   22.8 s with the page slowed fourfold; `createTreesAsync` never holds it
@@ -175,6 +197,47 @@ trees.update(renderer, camera, timeSeconds);
   5 MB after `clearTreeCaches`), where 0.5.0 still held 813 MB. Drawn,
   every way of making them is 0.5.0's to the pixel (six holes, two looks,
   every view, and the course's set).
+- **Fewer, smaller shaders**: a set's render pipelines take their strides,
+  depths and lists from uniforms, so the near wood's three depths share one
+  pipeline, the foot's close and far trees one, and the middle and far
+  tiers' dabs (the painted looks) and fronds one each; and a tree's rows,
+  its variant's and its species' are read once in a shader, not wherever
+  they are used. On Riviera's course set (c01, `mostShapes: 4`, the
+  painted look, as the game draws it) 16 pipelines of 1,330 KB of WGSL
+  became 11 of 503 KB (the foot's vertex shader 178 to 73 KB); the
+  realistic look's 16 of 1,862 KB, 12 of 674 KB. Made one at a time
+  (`lab/compile.html`, headless on this Mac), the 14 pipelines the
+  painted set draws from over the first hole took 6.0 to 9.0 s, its 9 now
+  3.2 to 3.7 s. Drawn, the trees are 0.5.1's but for single pixels at the
+  edges of near trunks, where Metal rounds a place a little otherwise now
+  that a row is read once: at most 84 pixels of a view's 518,400 in the
+  painted look and 142 in the realistic one (six holes, four views, every
+  way of making them; one tree turned changes up to 174,000 and 203,000).
+- **Pipelines before the trees** (`createTreesStandIn`): a set's render
+  shaders are the same whatever its number of trees and variants, so a
+  few trees made first, the first of each species the set has, make the
+  pipelines the whole set draws with, while the set grows:
+
+  ```ts
+  const growing = createTreesAsync(options);
+  const standIn = await createTreesStandIn(options); // the same options
+  scene.add(standIn.object);
+  await renderer.compileAsync(scene, camera); // with the render target the trees are drawn into
+  const trees = await growing;
+  scene.remove(standIn.object);
+  scene.add(trees.object);
+  // once the set has drawn a frame:
+  standIn.dispose();
+  ```
+
+  The stand-in's shapes are kept between visits as the set's are (`cache`).
+  Three lets go of a pipeline nothing draws with, so the stand-in is kept
+  until the set has drawn. Its pipelines are the set's render pipelines
+  only; the trees' compute passes are made when the set is first updated,
+  as before. On c01 the stand-in grows in 1.4 to 1.6 s and its pipelines
+  take 3.0 to 3.5 s; the set then makes none (0.12 to 0.14 s). Its meshes'
+  shaders are the set's letter for letter (test/wgsl.test.ts, and
+  `tools/shader-sizes.ts --stand-in` for the hole bench's course).
 - **Where it stands** (alone, at a wood's edge, inside a wood) is worked
   out from the list itself, from each tree's neighbours (see *Where a tree
   stands*). A host that knows better says so, of any tree: `stand` on a
@@ -1894,7 +1957,8 @@ pub fn foot_signed_distance(stems: &[TreeStemFoot], tree_pos: [f32; 3], p_world:
 - Phones: WebGPU only.
 - A course's set of trees (`courseTrees`, `showTrees`) grows all its variants at once, not as a hole first
   needs them (`createTreesAsync` grows them in workers). A set made for one hole still builds its own shaders,
-  as before; only a set kept across holes builds none. Its first frame builds every shader, on the page.
+  as before; only a set kept across holes builds none. Its first frame builds every shader, on the page, unless
+  a stand-in made them first (`createTreesStandIn`, render pipelines only).
 - Procedural surface roots (`ownRoots: true`, the default) take no account of the host: a mature near stem
   with a flared foot grows three to six roots along its strongest buttress ridges (`geometry.ts`), and can
   lie across a path without reading ground masks. Hosts with their own root colliders or paths can turn

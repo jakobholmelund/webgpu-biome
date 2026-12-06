@@ -8,6 +8,7 @@ import * as THREE from "three/webgpu";
 import { abs, clamp, cos, floor, float, fract, int, ivec2, length, max, mix, select, sin, smoothstep, step, texture, textureLoad, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { TREE_STRIDE, type TreeSpecies, type Trees } from "webgpu-trees";
 import { ROCK_STRIDE, type RockSpecies } from "webgpu-rocks";
+import { snapOrthoShadowCamera } from "webgpu-stage";
 import { type BiomeSubstrate, type SubstrateGrid, type TerrainShape, evalHorizonTerrainHeight } from "./substrate.ts";
 
 type Float = THREE.Node<"float">;
@@ -184,6 +185,7 @@ export function createBiomeShadows(opts: {
   cascadeRenderDepthTex.type = THREE.FloatType;
   cascadeRenderDepthTex.generateMipmaps = false;
   const cascadeRt = new THREE.RenderTarget(CASCADE_RES, CASCADE_RES, {
+    count: 0,
     samples: 0,
     depthBuffer: true,
     depthTexture: cascadeRenderDepthTex,
@@ -192,6 +194,7 @@ export function createBiomeShadows(opts: {
   cascadeSampleDepthTex.type = THREE.FloatType;
   cascadeSampleDepthTex.generateMipmaps = false;
   const cascadeSampleRt = new THREE.RenderTarget(CASCADE_RES, CASCADE_RES, {
+    count: 0,
     samples: 0,
     depthBuffer: true,
     depthTexture: cascadeSampleDepthTex,
@@ -219,9 +222,6 @@ export function createBiomeShadows(opts: {
   const _camPosTmp = new THREE.Vector3();
   const _fwdTmp = new THREE.Vector3();
   const _focusTmp = new THREE.Vector3();
-  const _lightPosTmp = new THREE.Vector3();
-  const _rightTmp = new THREE.Vector3();
-  const _upTmp = new THREE.Vector3();
   const _sunTmp = new THREE.Vector3();
 
   let curTrees = opts.trees;
@@ -569,8 +569,6 @@ export function createBiomeShadows(opts: {
 
   const obstacleAt = (xz: Vec2): Float => sampleShadowTex(xz).a;
 
-  const worldPerTexel = (CASCADE_HALF_M * 2) / CASCADE_RES;
-
   return {
     shadowTex,
     cascadeRt,
@@ -597,28 +595,17 @@ export function createBiomeShadows(opts: {
       const groundH = fastBilinearHeight(grid, clampedX, clampedZ);
       _focusTmp.set(clampedX, groundH + 4, clampedZ);
 
-      // Build light basis and snap focus to exact texel increments to prevent shadow swimming.
-      _lightPosTmp.copy(_focusTmp).addScaledVector(_sunTmp, 92);
-      cascadeCamera.position.copy(_lightPosTmp);
-      cascadeCamera.up.set(0, 1, 0);
-      if (Math.abs(_sunTmp.y) > 0.96) cascadeCamera.up.set(0, 0, -1);
-      cascadeCamera.lookAt(_focusTmp);
-      cascadeCamera.updateMatrixWorld(true);
-      cascadeCamera.matrixWorld.extractBasis(_rightTmp, _upTmp, _fwdTmp);
-
-      const projX = _focusTmp.dot(_rightTmp);
-      const projY = _focusTmp.dot(_upTmp);
-      const snapX = Math.round(projX / worldPerTexel) * worldPerTexel - projX;
-      const snapY = Math.round(projY / worldPerTexel) * worldPerTexel - projY;
-      _focusTmp.addScaledVector(_rightTmp, snapX).addScaledVector(_upTmp, snapY);
-      _lightPosTmp.copy(_focusTmp).addScaledVector(_sunTmp, 92);
-
-      cascadeCamera.position.copy(_lightPosTmp);
-      cascadeCamera.lookAt(_focusTmp);
-      cascadeCamera.coordinateSystem = THREE.WebGPUCoordinateSystem;
-      (cascadeCamera as unknown as { _reversedDepth: boolean })._reversedDepth = reversedDepth;
-      cascadeCamera.updateProjectionMatrix();
-      cascadeCamera.updateMatrixWorld(true);
+      snapOrthoShadowCamera({
+        camera: cascadeCamera,
+        sunDir: _sunTmp,
+        focus: _focusTmp,
+        halfExtent: CASCADE_HALF_M,
+        resolution: CASCADE_RES,
+        distance: 92,
+        reversedDepth,
+        outViewProj: uCascadeVP.value,
+        outSnappedFocus: _focusTmp,
+      });
 
       cascadeCullCamera.position.copy(_focusTmp).addScaledVector(_sunTmp, 96);
       cascadeCullCamera.up.copy(cascadeCamera.up);
@@ -626,7 +613,6 @@ export function createBiomeShadows(opts: {
       cascadeCullCamera.updateMatrixWorld(true);
       cascadeCullCamera.updateProjectionMatrix();
 
-      uCascadeVP.value.multiplyMatrices(cascadeCamera.projectionMatrix, cascadeCamera.matrixWorldInverse);
       uCascadeInfo.value.set(1, reversedDepth ? 1 : 0, 1 / CASCADE_RES, CASCADE_HALF_M);
       uSunY.value = _sunTmp.y;
     },

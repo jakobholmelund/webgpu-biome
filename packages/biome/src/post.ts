@@ -29,6 +29,7 @@ import {
   vec4,
 } from "three/tsl";
 import * as THREE from "three/webgpu";
+import { benchGate, pipelinesOf } from "webgpu-stage";
 import { type BiomePostDetail, type ToneMapMode, biomeDetailForPreset, resolvePostDetail } from "./detail.ts";
 
 export interface BiomePostUpdateParams {
@@ -122,11 +123,13 @@ export function createBiomePostPipeline(
     // 2. 5-tap clip-interpolated contact shadows along the sun direction near continuous ground/roots/boulders.
     const contactShadow = float(1.0).toVar();
     If(
-      isSky
-        .not()
-        .and(uContactStrength.greaterThan(0.01))
-        .and(solidSurface.greaterThan(0.05))
-        .and(centerLinearDepth.lessThan(0.25)),
+      benchGate(
+        isSky
+          .not()
+          .and(uContactStrength.greaterThan(0.01))
+          .and(solidSurface.greaterThan(0.05))
+          .and(centerLinearDepth.lessThan(0.25)),
+      ),
       () => {
         const viewPos = getViewPosition(uvNode, centerLinearDepth, uProjInv).toConst();
         const distMeters = viewPos.z.negate().toConst();
@@ -222,6 +225,8 @@ export function createBiomePostPipeline(
 
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputNode = compositeNode.add(bloomPass);
+  const asyncHooks = pipelinesOf(renderer);
+  let pipelineReady = false;
 
   let currentExposure = 1.0;
 
@@ -230,6 +235,7 @@ export function createBiomePostPipeline(
     if (renderer.toneMapping !== targetTm) {
       renderer.toneMapping = targetTm;
       pipeline.needsUpdate = true;
+      pipelineReady = false;
     }
     renderer.toneMappingExposure = 1.0;
     uAoStrength.value = settings.ao ? settings.aoStrength : 0.0;
@@ -294,8 +300,15 @@ export function createBiomePostPipeline(
       if (renderer.toneMapping !== targetTm) {
         renderer.toneMapping = targetTm;
         pipeline.needsUpdate = true;
+        pipelineReady = false;
       }
-      pipeline.render();
+      if (!asyncHooks || pipelineReady) {
+        pipeline.render();
+        return;
+      }
+      const quad = (pipeline as unknown as { _quadMesh?: object })._quadMesh;
+      const missed = asyncHooks.async(() => pipeline.render(), quad);
+      if (missed === 0) pipelineReady = true;
     },
 
     dispose(): void {
