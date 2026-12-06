@@ -3,6 +3,9 @@
 // workers: one whose list has run out (or that came up after the jobs were dealt) is given half of this one's, the
 // half it would come to last. So the workers keep at it, and even each other out,
 // without the page: it may be busy for seconds.
+//
+// A job made of others' pieces (`gather`, the palms' atlas from its bands) is held here until they have all come,
+// from this worker or the others that did them, worker to worker, then done ahead of the rest.
 
 import { readBackOnce } from "./decode.ts";
 import { type Job, buffersOf, runJob } from "./work.ts";
@@ -13,12 +16,20 @@ const scope = self as unknown as {
   postMessage(message: FromWorker, transfer?: Transferable[]): void;
 };
 
-/** Another worker: asking for a job, giving one (or none), or saying it has jobs to give (`has`). */
-type FromPeer = { ask: true } | { give: Dealt[] } | { has: true };
+/**
+ * Another worker: asking for a job, giving one (or none), saying it has jobs to give (`has`), or handing over a
+ * piece it made of a job gathering here (`piece`: its key), or that it failed.
+ */
+type FromPeer = { ask: true } | { give: Dealt[] } | { has: true } | { piece: number; ok: true; value: unknown } | { piece: number; ok: false; error: string };
 
 /** This worker's list: those that go first ahead (in the order they came), the rest after, the costliest first. */
 const list: Dealt[] = [];
 const peers: MessagePort[] = [];
+/** The other workers by which they are (`Dealt.piece.to`), and which this one is. */
+const peerById = new Map<number, MessagePort>();
+let me = -1;
+/** Jobs gathering here, by key, with the pieces come for them (some may come before the job). */
+const gathering = new Map<number, { dealt?: Dealt; pieces: unknown[]; error?: string }>();
 /** The workers asked for a job and not yet answered. */
 const asking = new Set<MessagePort>();
 /** The workers that had none to give since this one last had jobs come: not asked again until then. */
@@ -87,6 +98,10 @@ function fromPeer(port: MessagePort, e: MessageEvent<FromPeer>): void {
     if (list.length === 0 && !working) ask();
     return;
   }
+  if ("piece" in d) {
+    pieceCame(d.piece, d.ok ? { value: d.value } : { error: d.error });
+    return;
+  }
   asking.delete(port);
   if (d.give.length > 0) {
     for (const g of d.give) add(g);
@@ -98,17 +113,64 @@ function fromPeer(port: MessagePort, e: MessageEvent<FromPeer>): void {
   }
 }
 
-/** Do a job and answer the page with what it made, whenever that is. */
-async function answer({ id, job }: Dealt): Promise<void> {
+/** A piece of a job gathering here come (or failed): the job, once all have come and it has been dealt, begun. */
+function pieceCame(key: number, piece: { value: unknown } | { error: string }): void {
+  let g = gathering.get(key);
+  if (!g) gathering.set(key, (g = { pieces: [] }));
+  if ("error" in piece) g.error ??= piece.error;
+  else g.pieces.push(piece.value);
+  gathered(key);
+}
+
+/** A job gathering here, if it has been dealt and all its pieces have come: added ahead of those waiting, or failed. */
+function gathered(key: number): void {
+  const g = gathering.get(key);
+  const d = g?.dealt;
+  if (!g || !d?.gather) return;
+  if (g.error !== undefined) {
+    gathering.delete(key);
+    scope.postMessage({ id: d.id, ok: false, error: g.error, at: performance.timeOrigin + performance.now(), ms: 0, by });
+    return;
+  }
+  if (g.pieces.length < d.gather.count) return;
+  gathering.delete(key);
+  (d.job as { pieces?: unknown[] }).pieces = g.pieces;
+  add({ id: d.id, job: d.job, first: true });
+  came();
+}
+
+/** What a piece made, handed to the worker gathering it (this one, or another). */
+function handOn(to: number, message: FromPeer, transfer: Transferable[]): boolean {
+  if (to === me) {
+    if ("piece" in message) pieceCame(message.piece, message.ok ? { value: message.value } : { error: message.error });
+    return true;
+  }
+  const port = peerById.get(to);
+  if (!port) return false;
+  port.postMessage(message, transfer);
+  return true;
+}
+
+/**
+ * Do a job and answer the page with what it made, whenever that is; a piece's, the worker gathering it (the page
+ * told only that it is done).
+ */
+async function answer({ id, job, piece }: Dealt): Promise<void> {
   const t0 = performance.now();
   let message: FromWorker;
   let transfer: Transferable[] = [];
   try {
-    const value = await runJob(job as Job);
+    let value = await runJob(job as Job);
+    if (piece) {
+      if (!handOn(piece.to, { piece: piece.key, ok: true, value }, buffersOf(value))) throw new Error("webgpu-trees: the worker gathering a piece is gone");
+      value = null;
+    }
     message = { id, ok: true, value, at: performance.timeOrigin + performance.now(), ms: performance.now() - t0, by };
     transfer = buffersOf(value);
   } catch (err) {
-    message = { id, ok: false, error: err instanceof Error ? (err.stack ?? err.message) : String(err), at: performance.timeOrigin + performance.now(), ms: performance.now() - t0, by };
+    const error = err instanceof Error ? (err.stack ?? err.message) : String(err);
+    if (piece) handOn(piece.to, { piece: piece.key, ok: false, error }, []);
+    message = { id, ok: false, error, at: performance.timeOrigin + performance.now(), ms: performance.now() - t0, by };
   }
   scope.postMessage(message, transfer);
 }
@@ -150,8 +212,13 @@ async function work(): Promise<void> {
 
 scope.onmessage = (e) => {
   const d = e.data;
+  if ("you" in d) {
+    me = d.you;
+    return;
+  }
   if ("peer" in d) {
     const port = d.peer;
+    peerById.set(d.id, port);
     port.onmessage = (m: MessageEvent<FromPeer>) => fromPeer(port, m);
     peers.push(port);
     // (Made, or up, after the jobs were dealt to those up before it: it takes its share from them.)
@@ -159,8 +226,15 @@ scope.onmessage = (e) => {
     return;
   }
   // (A look in the store is begun at once, beside whatever this one is doing: the page waits on it to deal more.)
-  for (const j of d.jobs) if (j.now) void answer(j);
-  else add(j);
+  for (const j of d.jobs)
+    if (j.now) void answer(j);
+    else if (j.gather) {
+      // (Held until its pieces have come: meanwhile this one grows.)
+      const g = gathering.get(j.gather.key);
+      if (g) g.dealt = j;
+      else gathering.set(j.gather.key, { dealt: j, pieces: [] });
+      gathered(j.gather.key);
+    } else add(j);
   if (list.length > 0) came();
 };
 // (Its modules are in, and its pictures' reading back set up (decode.ts `readBackOnce`): the page may count on it.

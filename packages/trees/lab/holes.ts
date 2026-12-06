@@ -319,7 +319,9 @@ async function main() {
         const total = [...got.values()].reduce((n, a) => n + a.byteLength, 0);
         if (!ref) {
           ref = got;
-          log(`same ${setName} ${way}: ${got.size} arrays, ${(total / 1e6).toFixed(1)} MB, ${set.plan.variants.length} variants (the reference)`);
+          // (The palms' atlas among them, laid from its pictures: its first level, 2560 × 1024 texels.)
+          const atlases = [...got.values()].filter((x) => x.byteLength === 2560 * 1024 * 4).length;
+          log(`same ${setName} ${way}: ${got.size} arrays, ${(total / 1e6).toFixed(1)} MB, ${set.plan.variants.length} variants, ${atlases} palms' atlas level 0 (the reference)`);
         } else {
           const c = compare(ref, got);
           log(`same ${setName} ${way}: ${got.size} arrays, ${(total / 1e6).toFixed(1)} MB: ${c.differ === 0 && c.missing === 0 ? "identical" : `${c.differ} differ, ${c.missing} more or fewer: ${c.first.join("; ")}`}`);
@@ -400,12 +402,19 @@ async function main() {
     // (`cores=4`: the page told it has so many cores, as a phone with fewer: the library's workers are cores - 2.)
     if (q.has("cores")) Object.defineProperty(navigator, "hardwareConcurrency", { get: () => Number(q.get("cores")) });
     const steps = (q.get("steps") ?? "free,hold,free,hold").split(",");
-    type Answer = { at: number; ms: number; delivered: number; grow: boolean; id: number; by: number };
+    type Answer = { at: number; ms: number; delivered: number; grow: boolean; atlas: boolean; id: number; by: number };
     let answers: Answer[] = [];
     /** Grow jobs handed to workers: when, and each one's size (by id, the new pool's; the base's has none). */
     let handed: { t: number; n: number }[] = [];
     const sizes = new Map<number, NewLib.TreeSize & { species: string }>();
     let onHanded: (() => void) | null = null;
+    /** The palms' atlas this step, hashed (`atlashash=1`): FNV-1a over every level's texels, and its cells' means. */
+    let atlasHash: string | null = null;
+    const hashLevels = (m: { levels: { data: Uint8Array }[]; means: number[][] }): string => {
+      let h = 0x811c9dc5;
+      for (const l of m.levels) for (let i = 0; i < l.data.length; i++) h = Math.imul(h ^ l.data[i], 0x01000193);
+      return `${(h >>> 0).toString(16)}/${m.levels.length}/${JSON.stringify(m.means)}`;
+    };
     /** The library's workers alive, and the most alive at once this step (its pool's size, as a host sees it). */
     const treeWorkers = new Set<Worker>();
     let mostAlive = 0;
@@ -418,9 +427,11 @@ async function main() {
           mostAlive = Math.max(mostAlive, treeWorkers.size);
         }
         this.addEventListener("message", (e: MessageEvent) => {
-          const d = e.data as { id?: number; at?: number; ms?: number; by?: number; value?: { grown?: unknown } };
+          const d = e.data as { id?: number; at?: number; ms?: number; by?: number; value?: { grown?: unknown; levels?: unknown } };
           if (typeof d?.id !== "number") return;
-          answers.push({ id: d.id, at: d.at !== undefined ? d.at - performance.timeOrigin : NaN, ms: d.ms ?? NaN, delivered: performance.now(), grow: !!d.value?.grown, by: d.by ?? 0 });
+          // (`atlashash=1`: the palms' atlas, every level, hashed as its worker hands it over, before it is used.)
+          if (q.has("atlashash") && d.value?.levels) atlasHash = hashLevels(d.value as unknown as { levels: { data: Uint8Array }[]; means: number[][] });
+          answers.push({ id: d.id, at: d.at !== undefined ? d.at - performance.timeOrigin : NaN, ms: d.ms ?? NaN, delivered: performance.now(), grow: !!d.value?.grown, atlas: !!d.value?.levels, by: d.by ?? 0 });
         });
       }
       terminate(): void {
@@ -449,6 +460,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 800));
       answers = [];
       mostAlive = treeWorkers.size;
+      atlasHash = null;
       handed = [];
       sizes.clear();
       // (The turn after the grow jobs are first handed out: held there, or only marked.)
@@ -514,6 +526,17 @@ async function main() {
         madeMs: Math.round(made - t0),
         puttingTogetherMs: Math.round(made - lastDelivered),
         workerMsSum: Math.round(grows.reduce((s, a) => s + (Number.isFinite(a.ms) ? a.ms : 0), 0)),
+        // (The palms' atlas: when it was made, by its worker's clock, and when the page heard it.)
+        atlasMadeMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a && Number.isFinite(a.at) ? Math.round(a.at - t0) : null;
+        })(),
+        atlasHeardMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a ? Math.round(a.delivered - t0) : null;
+        })(),
+        releasedMs: Number.isFinite(released) ? Math.round(released - t0) : null,
+        ...(q.has("atlashash") ? { atlasHash } : {}),
         workersMostAlive: mostAlive,
         workersAnswering: new Set(answers.map((a) => a.by)).size,
       };

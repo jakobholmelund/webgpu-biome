@@ -13,6 +13,10 @@
 // just before the page is held starts after the hold, and what is posted to one that has not quite started (or in
 // the very task the page heard it was up) waits for the page's next turn. So the workers are made ahead of their
 // jobs (`makeWorkersAhead`), and their jobs dealt once all are up, in a later task (`deal`).
+//
+// A job may be made of others' (`gather`: the palms' atlas from its bands): it is dealt to a worker of its own, and
+// each of its pieces (`piece`), whichever worker does it, is handed to that worker, not to the page; the page hears
+// only that each is done. So the whole is made while the page is held too.
 
 import { type Job } from "./work.ts";
 
@@ -25,6 +29,10 @@ interface Waiting {
   now?: boolean;
   /** Told once the job has been posted to a worker. */
   posted?: () => void;
+  /** Made of so many pieces (`piece`, of the same key), handed to it by the workers that do them. */
+  gather?: { key: number; count: number };
+  /** A piece of the job gathering by this key: what it makes goes to that job's worker; the page is told `null`. */
+  piece?: number;
   /** How long it is likely to take, in any unit (the same for every job): how the jobs are dealt. */
   cost: number;
   /** How many workers its asker would have at work, at most: the pool is no larger than its askers at work want. */
@@ -35,6 +43,8 @@ interface Waiting {
 }
 
 interface Slot {
+  /** Which worker it is, to the others (`Dealt.piece.to`). */
+  id: number;
   worker: Worker;
   ready: boolean;
   /** The cost of the jobs dealt to it and not yet answered by it (less, where it took others' too). */
@@ -52,10 +62,14 @@ export interface Dealt {
   job: Job;
   first?: true;
   now?: true;
+  /** Held until its pieces have come (from this worker or others), then done ahead of those waiting. */
+  gather?: { key: number; count: number };
+  /** What it makes handed to the worker `to`, for the job gathering by `key`. */
+  piece?: { key: number; to: number };
 }
 
 /** What the page tells a worker: jobs to add to its list, or another worker to take jobs from (and give them to). */
-export type ToWorker = { jobs: Dealt[] } | { peer: MessagePort };
+export type ToWorker = { jobs: Dealt[] } | { peer: MessagePort; id: number } | { you: number };
 
 /**
  * What a worker tells the page: that its modules are in, or what a job made; `at`: when (its clock, from the time
@@ -80,6 +94,10 @@ const queue: Waiting[] = [];
 const doing = new Map<number, Waiting & { slot: Slot }>();
 let broken = false;
 let nextId = 1;
+let nextSlot = 1;
+let nextGather = 1;
+/** The worker each gathering job was dealt to, by its key, until it is answered. */
+const gatherAt = new Map<number, number>();
 let dealing = false;
 let idle: ReturnType<typeof setTimeout> | null = null;
 /** When the first worker came up, waiting for the rest (`deal`), and the timer that deals without them. */
@@ -107,6 +125,7 @@ function refuseAll(why: string): void {
     grace = null;
   }
   firstUp = NaN;
+  gatherAt.clear();
   const refused = [...queue.splice(0), ...doing.values()];
   doing.clear();
   for (const s of slots) s.worker.terminate();
@@ -128,7 +147,7 @@ function spawn(): Slot | null {
     breakDown();
     return null;
   }
-  const slot: Slot = { worker, ready: false, load: 0, loading: 0 as unknown as ReturnType<typeof setTimeout> };
+  const slot: Slot = { id: nextSlot++, worker, ready: false, load: 0, loading: 0 as unknown as ReturnType<typeof setTimeout> };
   slot.loading = setTimeout(() => {
     if (!slot.ready && slots.includes(slot)) breakDown();
   }, LOAD_MS);
@@ -144,6 +163,7 @@ function spawn(): Slot | null {
     const w = doing.get(d.id);
     if (!w) return;
     doing.delete(d.id);
+    if (w.gather) gatherAt.delete(w.gather.key);
     // (Off the share of the worker it was dealt to, whichever did it.)
     w.slot.load -= w.cost;
     if (d.ok) w.resolve(d.value);
@@ -156,11 +176,13 @@ function spawn(): Slot | null {
     breakDown();
   };
   worker.onmessageerror = () => breakDown();
-  // (Each worker can take jobs from every other, and they from it: a channel between it and each made before.)
+  // (Each worker can take jobs from every other, and they from it, and hand each other pieces: a channel between it
+  // and each made before, each told which the other is.)
+  worker.postMessage({ you: slot.id } satisfies ToWorker);
   for (const other of slots) {
     const ch = new MessageChannel();
-    other.worker.postMessage({ peer: ch.port1 } satisfies ToWorker, [ch.port1]);
-    worker.postMessage({ peer: ch.port2 } satisfies ToWorker, [ch.port2]);
+    other.worker.postMessage({ peer: ch.port1, id: slot.id } satisfies ToWorker, [ch.port1]);
+    worker.postMessage({ peer: ch.port2, id: other.id } satisfies ToWorker, [ch.port2]);
   }
   slots.push(slot);
   return slot;
@@ -231,10 +253,16 @@ function deal(): void {
   }
   const jobs = queue.splice(0);
   const now = jobs.filter((w) => w.now);
-  const ahead = jobs.filter((w) => !w.now && w.first);
+  // (Those gathering first among those that go first: their pieces, dealt after them, are told where they go.)
+  const ahead = jobs.filter((w) => !w.now && w.first).sort((a, b) => Number(!!b.gather) - Number(!!a.gather));
   const rest = jobs.filter((w) => !w.now && !w.first).sort((a, b) => b.cost - a.cost);
   const lists = new Map<Slot, { dealt: Dealt[]; transfer: Transferable[]; posted: (() => void)[] }>();
   for (const w of [...now, ...ahead, ...rest]) {
+    const to = w.piece === undefined ? undefined : gatherAt.get(w.piece);
+    if (w.piece !== undefined && to === undefined) {
+      w.reject(new Error("webgpu-trees: a piece of a job no worker is gathering"));
+      continue;
+    }
     let slot = up[0];
     for (const s of up) if (s.load < slot.load) slot = s;
     slot.load += w.cost;
@@ -242,7 +270,14 @@ function deal(): void {
     doing.set(id, { ...w, slot });
     let list = lists.get(slot);
     if (!list) lists.set(slot, (list = { dealt: [], transfer: [], posted: [] }));
-    list.dealt.push({ id, job: w.job, ...(w.now ? { now: true as const } : w.first ? { first: true as const } : {}) });
+    if (w.gather) gatherAt.set(w.gather.key, slot.id);
+    list.dealt.push({
+      id,
+      job: w.job,
+      ...(w.now ? { now: true as const } : w.first ? { first: true as const } : {}),
+      ...(w.gather ? { gather: w.gather } : {}),
+      ...(to !== undefined ? { piece: { key: w.piece!, to } } : {}),
+    });
     if (w.transfer) list.transfer.push(...w.transfer);
     if (w.posted) list.posted.push(w.posted);
   }
@@ -271,6 +306,13 @@ export interface InWorker {
   cost?: number;
   transfer?: Transferable[];
   posted?: () => void;
+  gather?: { key: number; count: number };
+  piece?: number;
+}
+
+/** A key for a job made of others (`InWorker.gather`), and its pieces (`InWorker.piece`): asked for in the same turn. */
+export function newGather(): number {
+  return nextGather++;
 }
 
 /** Let the workers go now (a later job makes them again). Jobs waiting or being done are refused. */
@@ -284,6 +326,8 @@ export function letWorkersGo(): void {
  * whatever it is doing (a look in the store: what the jobs dealt after it wait on). `cost`: how long it is likely
  * to take, beside the others asked for in the same turn (by default 1): the costliest are dealt first, and spread.
  * `transfer`: the job's buffers, handed over. `posted`: told once it has been posted to a worker (not if refused).
+ * `gather`: made of `count` pieces (`piece`, the same `key`, asked for in the same turn), handed to it worker to
+ * worker; what each piece makes goes there, and the page is answered `null` for it.
  */
 export function inWorker<T>(job: Job, workers: number, how: InWorker = {}): Promise<T> {
   if (!canUseWorkers()) return Promise.reject(new WorkerGone("webgpu-trees: no worker could be had"));
@@ -297,6 +341,8 @@ export function inWorker<T>(job: Job, workers: number, how: InWorker = {}): Prom
       ...(how.first ? { first: true } : {}),
       ...(how.now ? { now: true } : {}),
       ...(how.posted ? { posted: how.posted } : {}),
+      ...(how.gather ? { gather: how.gather } : {}),
+      ...(how.piece !== undefined ? { piece: how.piece } : {}),
       ...(how.transfer ? { transfer: how.transfer } : {}),
     });
     if (idle !== null) {

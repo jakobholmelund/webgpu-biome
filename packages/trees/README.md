@@ -101,7 +101,10 @@ trees.update(renderer, camera, timeSeconds);
   variants are grown in workers side by side, each with its box of light and
   its wood (a variant's wood built alone and laid after the others' is the
   wood built at once: `joinPieces`, test/joined.test.ts), and the palms'
-  pictures are laid in bands across them; what is left is put together a
+  pictures are laid in bands across them, the far fans' starburst worked out
+  in rows beside them, and all handed worker to worker to the one that puts
+  their atlas together (the atlas laid whole, test/store.test.ts); what is
+  left is put together a
   step at a time, the page given its turn between steps, so a host's
   loading card keeps moving. What was grown is kept between visits
   (IndexedDB, `cache`, on by default), keyed by this library's version and
@@ -135,7 +138,9 @@ trees.update(renderer, camera, timeSeconds);
   ```
 
   On c01 (this Mac, six workers), the page held 3 s from `dealt`: every
-  variant grown by 1.0 s into the hold, the trees in 0.7 to 0.8 s after it.
+  variant grown by 1.0 s into the hold, and the palms' atlas, the trees in
+  about 1.0 s after it (four workers, held 2.3 s: 1.0 s; it was 1.4 s while
+  the atlas waited for the page to be let go).
   On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`, 93 variants;
   this Mac, `lab/holes.html?mode=load`), `createTrees` holds the page 3.2 s,
   22.8 s with the page slowed fourfold; `createTreesAsync` never holds it

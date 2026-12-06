@@ -7,11 +7,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { type Pixels } from "../src/mips.ts";
-import { PALM_ATLAS, PALM_PICTURES, emptyPalmAtlas, layPicture, layPictureRows, layStarburst } from "../src/palmAtlas.ts";
+import { PALM_ATLAS, PALM_PICTURES, emptyPalmAtlas, layPicture, layPictureRows, layStarburst, starburstRows } from "../src/palmAtlas.ts";
 import { PALM_CELL } from "../src/palm.ts";
 import { leafSet } from "../src/scans.ts";
 import { TREES_VERSION, keyText, storedName } from "../src/store.ts";
-import { type LaidPicture, MadeOnce, buffersOf, palmAtlasOf, palmBands, runJob } from "../src/work.ts";
+import { type LaidPicture, type PalmPiece, MadeOnce, buffersOf, laidPalmMipsOf, palmAtlasOf, palmBands, runJob, starRowsOf } from "../src/work.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { growTree } from "../src/grow.ts";
 import { bakeLight } from "../src/light.ts";
@@ -51,7 +51,7 @@ function madeUp(w: number, h: number, seed: number): Pixels {
   return { data, width: w, height: h };
 }
 
-test("the palms' pictures laid in bands and put together are the pictures laid whole", () => {
+test("the palms' pictures laid in bands and put together are the pictures laid whole", async () => {
   for (const kind of ["real", "painted"] as const) {
     const albedo = new Map<string, Pixels>();
     const pictures: LaidPicture[] = PALM_PICTURES[kind].map((p, i) => {
@@ -71,6 +71,21 @@ test("the palms' pictures laid in bands and put together are the pictures laid w
     const together = palmAtlasOf(pictures, laid);
     assert.deepEqual(together.means, means, `${kind}: the cells' mean colours`);
     assert.ok(Buffer.from(together.levels[0].data).equals(Buffer.from(whole.data)), `${kind}: the atlas`);
+    // (With the far fans' starburst worked out in rows beside the bands, all handed over in any order, as the
+    // workers hand them to the one putting the atlas together: the atlas laid whole, every level of it.)
+    const stars = starRowsOf();
+    assert.ok(stars.length > 1, "the starburst in more rows than one");
+    const pieces: PalmPiece[] = [...laid, ...stars.map((r) => ({ j0: r.j0, alpha: starburstRows(PALM_CELL.fanFar, r.j0, r.j1) }))];
+    let x = 7;
+    for (let i = pieces.length - 1; i > 0; i--) {
+      const k = (x = (Math.imul(x, 1103515245) + 12345) >>> 0) % (i + 1);
+      [pieces[i], pieces[k]] = [pieces[k], pieces[i]];
+    }
+    const gathered = palmAtlasOf(pictures, pieces);
+    const onPage = await laidPalmMipsOf(pictures, async (p) => albedo.get(p.set.id)!);
+    assert.deepEqual(gathered.means, onPage.means, `${kind}: the cells' mean colours, gathered`);
+    assert.equal(gathered.levels.length, onPage.levels.length);
+    for (const [l, level] of gathered.levels.entries()) assert.ok(Buffer.from(level.data).equals(Buffer.from(onPage.levels[l].data)), `${kind}: level ${l}, gathered`);
   }
 });
 

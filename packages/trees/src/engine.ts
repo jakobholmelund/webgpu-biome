@@ -44,8 +44,8 @@ import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS
 import { clothed, growTree } from "./grow.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
 import { pruneStored } from "./store.ts";
-import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmBand, type PalmMips, MadeOnce, drawnPalmMipsOf, keepMade, palmBands, runJob } from "./work.ts";
-import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead } from "./workers.ts";
+import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, keepMade, palmBands, runJob, starRowsOf } from "./work.ts";
+import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead, newGather } from "./workers.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
@@ -539,10 +539,14 @@ function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false
             if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, 1, { now: true });
             if (mips) dealt();
             else {
-              const bands = palmBands(pictures);
+              // (The far fans' starburst worked out in rows beside the bands, and all of them handed, worker to
+              // worker, to the one putting the atlas together: made while the page is held too.)
+              const key = newGather();
+              const pieces: Job[] = [...palmBands(pictures).map((b): Job => ({ kind: "palmBand", ...b, keep: false })), ...starRowsOf().map((r): Job => ({ kind: "starRows", ...r, keep: false }))];
               let posted = 0;
-              const laid = await Promise.all(bands.map((b) => inWorker<PalmBand>({ kind: "palmBand", ...b, keep: false }, workers, { first: true, posted: () => ++posted === bands.length && dealt() })));
-              mips = await inWorker<PalmMips>({ kind: "palmAtlas", pictures, bands: laid, keep: keepNow() }, workers, { first: true, transfer: laid.map((b) => b.data.buffer as ArrayBuffer) });
+              const atlas = inWorker<PalmMips>({ kind: "palmAtlas", pictures, pieces: [], keep: keepNow() }, workers, { first: true, gather: { key, count: pieces.length } });
+              const done = pieces.map((job) => inWorker<null>(job, workers, { first: true, piece: key, posted: () => ++posted === pieces.length && dealt() }));
+              [mips] = await Promise.all([atlas, Promise.all(done)]);
             }
           } catch (err) {
             if (!(err instanceof WorkerGone)) throw err;

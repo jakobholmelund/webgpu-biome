@@ -11,7 +11,7 @@ import { growTree } from "./grow.ts";
 import { type LightVolume, bakeLight } from "./light.ts";
 import { ALPHA_CUT, type Pixels, coverageMips } from "./mips.ts";
 import { PALM_CELL } from "./palm.ts";
-import { PALM_ATLAS, PALM_ATLAS_CELL, drawnPalmAtlas, emptyPalmAtlas, finishCell, layPicture, layPictureRows, layStarburst, placeBand } from "./palmAtlas.ts";
+import { PALM_ATLAS, PALM_ATLAS_CELL, drawnPalmAtlas, emptyPalmAtlas, finishCell, layPicture, layPictureRows, layStarburst, placeBand, starburstRows } from "./palmAtlas.ts";
 import { type LeafSet } from "./scans.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
@@ -70,6 +70,15 @@ export interface PalmBand {
   data: Uint8Array;
 }
 
+/** Rows of the far fans' starburst worked out (palmAtlas.ts `starburstRows`): from which row, and their alpha. */
+export interface StarRows {
+  j0: number;
+  alpha: Uint8Array;
+}
+
+/** What the palms' atlas is put together from (`palmAtlas`): its pictures' bands, and its starburst's rows. */
+export type PalmPiece = PalmBand | StarRows;
+
 /**
  * Whether to keep what a job makes between visits: `true`, and take what was kept for it if there is any; `"put"`,
  * keep it, none having been kept (looked for beforehand, `keptAll`: a look waits for every keeping before it).
@@ -78,15 +87,16 @@ export type Keep = boolean | "put";
 
 /**
  * A piece of work, and whether to keep what it makes (`keep`). The palms' pictures are laid whole (`laidPalms`, on
- * the page), or in bands side by side (`palmBand`, a worker each) put together after (`palmAtlas`), the same atlas
- * either way. `kept`: what was kept for a job, if anything, without doing it; `keptAll`, for each of several.
+ * the page), or in bands side by side (`palmBand`, a worker each), the far fans' starburst in rows beside them
+ * (`starRows`), all put together after (`palmAtlas`, in the worker they are handed to), the same atlas either way. `kept`: what was kept for a job, if anything, without doing it; `keptAll`, for each of several.
  */
 export type Job =
   | { kind: "grow"; args: GrowArgs; lai: number; wood?: WoodFor; keep: Keep }
   | { kind: "drawnPalms"; keep: Keep }
   | { kind: "laidPalms"; pictures: LaidPicture[]; keep: Keep }
   | { kind: "palmBand"; picture: LaidPicture; cell: number; j0: number; j1: number; keep: false }
-  | { kind: "palmAtlas"; pictures: LaidPicture[]; bands: PalmBand[]; keep: Keep }
+  | { kind: "starRows"; j0: number; j1: number; keep: false }
+  | { kind: "palmAtlas"; pictures: LaidPicture[]; pieces: PalmPiece[]; keep: Keep }
   | { kind: "kept"; of: Job; keep: false }
   | { kind: "keptAll"; of: Job[]; keep: false };
 
@@ -99,12 +109,27 @@ export function palmBands(pictures: readonly LaidPicture[]): { picture: LaidPict
   });
 }
 
-/** The atlas from its pictures' bands (`palmBand`): each cell's put in place and finished, then the far fans' starburst. */
-export function palmAtlasOf(pictures: readonly LaidPicture[], bands: readonly PalmBand[]): PalmMips {
+/** The rows the far fans' starburst is worked out in, side by side (`starRows`). */
+export const STAR_ROWS = 128;
+export function starRowsOf(): { j0: number; j1: number }[] {
+  const h = PALM_ATLAS.cells[PALM_CELL.fanFar].h;
+  return Array.from({ length: Math.ceil(h / STAR_ROWS) }, (_, k) => ({ j0: k * STAR_ROWS, j1: Math.min(h, (k + 1) * STAR_ROWS) }));
+}
+
+/**
+ * The atlas from its pictures' bands (`palmBand`), in any order: each cell's put in place and finished, then the far
+ * fans' starburst, from its rows (`starRows`) where they are among the pieces, else worked out here.
+ */
+export function palmAtlasOf(pictures: readonly LaidPicture[], pieces: readonly PalmPiece[]): PalmMips {
   const out = emptyPalmAtlas();
-  for (const b of bands) placeBand(out, b.cell, b.j0, b.data);
+  const far = PALM_ATLAS.cells[PALM_CELL.fanFar];
+  let alpha: Uint8Array | undefined;
+  for (const p of pieces) {
+    if ("data" in p) placeBand(out, p.cell, p.j0, p.data);
+    else (alpha ??= new Uint8Array(far.w * far.h)).set(p.alpha, p.j0 * far.w);
+  }
   const means = pictures.map((_, cell) => finishCell(out, cell));
-  means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan));
+  means.push(layStarburst(out, PALM_CELL.fanFar, PALM_CELL.fan, alpha));
   return { levels: coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), means };
 }
 
@@ -189,13 +214,14 @@ function keptAs(job: Job): string {
  * Do a job: take what was kept for it if asked to keep (`keep`) and there is any, else make it, and keep it so.
  * `albedoOf` and `between` as `laidPalmMipsOf` takes them (by default each picture fetched and decoded here).
  */
-export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) => Promise<Pixels>; between?: () => Promise<void> }): Promise<GrownVariant | PalmMips | PalmBand | (GrownVariant | PalmMips | null)[] | null> {
+export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) => Promise<Pixels>; between?: () => Promise<void> }): Promise<GrownVariant | PalmMips | PalmPiece | (GrownVariant | PalmMips | null)[] | null> {
   if (job.kind === "kept") return (await storedGet<GrownVariant | PalmMips>(keptAs(job.of), keyOf(job.of))) ?? null;
   if (job.kind === "keptAll") return (await storedGetMany<GrownVariant | PalmMips>(job.of.map((j) => [keptAs(j), keyOf(j)] as const))).map((v) => v ?? null);
   if (job.kind === "palmBand") {
     const albedo = await decodedRecently(job.picture.url);
     return { cell: job.cell, j0: job.j0, data: layPictureRows(job.cell, { set: job.picture.set, albedo }, job.picture.fan, !!job.picture.mirror, job.j0, job.j1) };
   }
+  if (job.kind === "starRows") return { j0: job.j0, alpha: starburstRows(PALM_CELL.fanFar, job.j0, job.j1) };
   const key = job.keep ? keyOf(job) : null;
   if (key !== null && job.keep === true) {
     const kept = await storedGet<GrownVariant | PalmMips>(keptAs(job), key);
@@ -207,7 +233,7 @@ export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) =>
       : job.kind === "drawnPalms"
         ? drawnPalmMipsOf()
         : job.kind === "palmAtlas"
-          ? palmAtlasOf(job.pictures, job.bands)
+          ? palmAtlasOf(job.pictures, job.pieces)
           : await laidPalmMipsOf(job.pictures, here?.albedoOf ?? decodedOnce(), here?.between);
   if (key !== null) {
     const db = await storeDb();

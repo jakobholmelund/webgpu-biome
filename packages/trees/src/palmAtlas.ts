@@ -182,14 +182,12 @@ export function layPictureRows(cell: number, sheet: { set: LeafSet; albedo: Pixe
 }
 
 /**
- * A fan far off, as a starburst of its segments: a small solid hub, then narrow segments radiating over its
- * spread, opening apart past where they split and each tapering to its own tip, so its outline stays a burst
- * of points however small it is drawn (a fan's photograph, mipped down, is a disc). Its colour is the fan
- * picture's in `from` at the same place. Its mean colour (linear).
+ * Rows `j0` to `j1` of a cell's starburst (`layStarburst`), its alpha alone, row after row as wide as the cell: it
+ * takes nothing but the cell's size, so it can be worked out anywhere (a worker each), beside the pictures.
  */
-export function layStarburst(px: Pixels, cell: number, from: number): [number, number, number] {
+export function starburstRows(cell: number, j0: number, j1: number): Uint8Array {
   const c = PALM_ATLAS.cells[cell];
-  const f = PALM_ATLAS.cells[from];
+  const out = new Uint8Array(c.w * (j1 - j0));
   // (Few and broad: a fan a few pixels across is drawn from a small mip of this, where narrow segments and
   // the gaps between them average into a disc.)
   const segs = 15;
@@ -198,7 +196,7 @@ export function layStarburst(px: Pixels, cell: number, from: number): [number, n
     const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
     return x - Math.floor(x);
   };
-  for (let j = 0; j < c.h; j++)
+  for (let j = j0; j < j1; j++)
     for (let i = 0; i < c.w; i++) {
       let acc = 0;
       // (Supersampled three by three: the segments are a few texels wide at their tips.)
@@ -226,10 +224,27 @@ export function layStarburst(px: Pixels, cell: number, from: number): [number, n
           if (v < FAN_CENTRE_V && v > FAN_STALK_V && Math.abs(u - 0.5) < 0.02) a = 1;
           acc += a;
         }
+      out[(j - j0) * c.w + i] = Math.round((acc / 9) * 255);
+    }
+  return out;
+}
+
+/**
+ * A fan far off, as a starburst of its segments: a small solid hub, then narrow segments radiating over its
+ * spread, opening apart past where they split and each tapering to its own tip, so its outline stays a burst
+ * of points however small it is drawn (a fan's photograph, mipped down, is a disc). Its colour is the fan
+ * picture's in `from` at the same place. Its mean colour (linear). `alpha`: its rows worked out beforehand
+ * (`starburstRows`), else here.
+ */
+export function layStarburst(px: Pixels, cell: number, from: number, alpha: Uint8Array = starburstRows(cell, 0, PALM_ATLAS.cells[cell].h)): [number, number, number] {
+  const c = PALM_ATLAS.cells[cell];
+  const f = PALM_ATLAS.cells[from];
+  for (let j = 0; j < c.h; j++)
+    for (let i = 0; i < c.w; i++) {
       const o = ((c.y + j) * px.width + c.x + i) * 4;
       const q = ((f.y + Math.round((j / c.h) * (f.h - 1))) * px.width + f.x + Math.round((i / c.w) * (f.w - 1))) * 4;
       for (let k = 0; k < 3; k++) px.data[o + k] = px.data[q + k];
-      px.data[o + 3] = Math.round((acc / 9) * 255);
+      px.data[o + 3] = alpha[j * c.w + i];
     }
   bleedCell(px, cell);
   return cellMean(px, cell);
