@@ -8,10 +8,10 @@ You are taking over as the orchestrator for the WebGPU landscape libraries: five
 
 ## Where things are
 
-- **The workspace:** `/Users/jakob/Dev/webgpu-biome-workspace`. GitHub `jakobholmelund/webgpu-biome`, branch `main`. Tooling is pnpm 12.14 and Node 22.20.
+- **The workspace:** `/Users/jakob/Dev/webgpu-biome`. GitHub `jakobholmelund/webgpu-biome`, branch `main`. Tooling is pnpm 12.14 and Node 22.20.
   - Work is committed and pushed to `main` directly. Every commit message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- **Old checkouts:** `/Users/jakob/Dev/webgpu-biome`, `/Users/jakob/Dev/trees` and `/Users/jakob/Dev/grass` are the pre-migration checkouts. Don't develop there, with two exceptions:
-  - The Claude Code launch configs live in `/Users/jakob/Dev/webgpu-biome/.claude/launch.json`. They are named `ws-trees-lab`, `ws-grass-lab`, `ws-biome-lab`, `ws-rocks-lab`, `ws-flora-lab`, the `ex-*` examples and `npm-woodland-by-recipe`.
+- **Old checkouts:** `/Users/jakob/Dev/trees` and `/Users/jakob/Dev/grass` are the pre-migration checkouts. Don't develop there, with two exceptions:
+  - The Claude Code launch configs live in `.claude/launch.json`. They are named `ws-trees-lab`, `ws-grass-lab`, `ws-biome-lab`, `ws-rocks-lab`, `ws-flora-lab`, the `ex-*` examples and `npm-woodland-by-recipe`.
   - Raw AI-generated tree pictures go in `/Users/jakob/Dev/trees/tools/ai-textures/raw/<sourceKey>/`.
 - **Read these first:**
   1. `README.md`: commands, the reading order of the examples, and how releasing works.
@@ -51,7 +51,7 @@ In Node tests, trees warns that "the realistic look's photographs could not be h
 2. Give Jakob the command, in its own bash block:
 
    ```bash
-   cd /Users/jakob/Dev/webgpu-biome-workspace && pnpm release --only <names> --publish
+   cd /Users/jakob/Dev/webgpu-biome && pnpm release --only <names> --publish
    ```
 
    Jakob signs in to npm at a QR code in their terminal. Tell Jakob to press Enter straight away, because the sign-in times out. Know the usual failures:
