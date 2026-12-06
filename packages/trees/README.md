@@ -101,10 +101,14 @@ trees.update(renderer, camera, timeSeconds);
   variants are grown in workers side by side, each with its box of light and
   its wood (a variant's wood built alone and laid after the others' is the
   wood built at once: `joinPieces`, test/joined.test.ts), and the palms'
-  pictures are laid in bands across them; what is left is put together a
+  pictures are laid in bands across them, the far fans' starburst worked out
+  in rows beside them, and all handed worker to worker to the one that puts
+  their atlas together (the atlas laid whole, test/store.test.ts); what is
+  left is put together a
   step at a time, the page given its turn between steps, so a host's
   loading card keeps moving. What was grown is kept between visits
-  (IndexedDB, `cache`, on by default), keyed by this library's version and
+  (IndexedDB, `cache`, on by default), keyed by the version of what it
+  makes (`TREES_VERSION`: 0.5.2 still, as 0.5.3 makes the same trees) and
   everything each variant was grown from, so a second visit grows nothing
   and a changed key grows again; `clearStoredTrees()` lets go of it.
 
@@ -113,13 +117,31 @@ trees.update(renderer, camera, timeSeconds);
   ```
 
   `workers` (a number, or `false` to grow on the page between turns), and
-  `cache: false`. Where no worker can be had (no `Worker`, or a bundler that
+  `cache: false`. `workers` is the most at work for that set, the palms'
+  pictures included (pass it to a stand-in too); several sets at work
+  together share the largest of theirs. Where no worker can be had (no `Worker`, or a bundler that
   left the worker's module behind, as a dev server's pre-bundling may: the
   game excludes the package from `optimizeDeps`), the page grows them
   itself, a variant a turn. The trees start with the palms' pictures, where
   `createTrees` draws its own until they come. A host's own `grow` is grown
   on the page and never kept. `createTrees` lays the palms' pictures in
   workers too, where it can.
+  Once dealt their jobs, the workers need nothing of the page until they
+  are done: each keeps its own list, and one that runs out takes half of
+  another's, worker to worker, so they keep growing while the page is held.
+  `dealt` says when that is (told once, as soon as the growing and the
+  palms' pictures are with the workers, what was kept looked for first; at
+  once if there is nothing for them), for a host that holds the page (builds
+  its scene) to start right then and not a turn before:
+
+  ```ts
+  const growing = createTreesAsync(options, { dealt: () => buildTheHole() });
+  ```
+
+  On c01 (this Mac, six workers), the page held 3 s from `dealt`: every
+  variant grown by 1.0 s into the hold, and the palms' atlas, the trees in
+  about 1.0 s after it (four workers, held 2.3 s: 1.0 s; it was 1.4 s while
+  the atlas waited for the page to be let go).
   On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`, 93 variants;
   this Mac, `lab/holes.html?mode=load`), `createTrees` holds the page 3.2 s,
   22.8 s with the page slowed fourfold; `createTreesAsync` never holds it
@@ -208,6 +230,7 @@ trees.update(renderer, camera, timeSeconds);
   standIn.dispose();
   ```
 
+  The stand-in's shapes are kept between visits as the set's are (`cache`).
   Three lets go of a pipeline nothing draws with, so the stand-in is kept
   until the set has drawn. Its pipelines are the set's render pipelines
   only; the trees' compute passes are made when the set is first updated,
