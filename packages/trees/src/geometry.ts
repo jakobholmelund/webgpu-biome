@@ -1165,7 +1165,7 @@ function buildWoodPieces(
           lastSides = sides;
           lastR = r;
           end = { c, d, r, attrs: { limb, order, along } };
-          if (boundary) {
+          if (boundary && b === bUpper) {
             boundary.first = first;
             boundary.sides = sides;
           }
@@ -1232,7 +1232,7 @@ function buildWoodPieces(
           if (idx > startIdx && smp.breakBefore) last = -1;
           const h = foot >= 0 ? smp.c[1] - sk.y[foot] : 0;
           const keepRound = (useFootClose || useFootFar) && foot >= 0 && h <= 2.65;
-          if (!keepRound && idx !== forceSeamIdx && shape.twig.sides === 2 && (inRibbon || smp.r < TWIG)) {
+          if (!keepRound && idx !== forceSeamIdx && !smp.boundary && shape.twig.sides === 2 && (inRibbon || smp.r < TWIG)) {
             if (!inRibbon) {
               inRibbon = true;
               if (last >= 0) {

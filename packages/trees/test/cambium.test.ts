@@ -32,6 +32,7 @@ import {
   speciesToCambiumDna,
 } from "../src/index.ts";
 import { TIER_SHAPES, aloneAt, joinPieces, splitNearWoodPieces } from "../src/geometry.ts";
+import { Random, hashSeed } from "../src/random.ts";
 import { type GrownVariant, runJob } from "../src/work.ts";
 
 test("Cambium simulation is bitwise deterministic for identical inputs", () => {
@@ -1287,4 +1288,178 @@ test("Worker runJob, joinPieces, and createTreesAsync support both cambium and s
     }
   }
   clearTreeCaches();
+});
+
+test("Cambium outlines match photographed open-grown silhouettes in test/outlines.json", () => {
+  interface PhotoOutline {
+    name: string;
+    bands: number;
+    left: number[];
+    right: number[];
+    crownBase: number;
+    crownRadius: number;
+  }
+  const outlines: PhotoOutline[] = JSON.parse(readFileSync(new URL("./outlines.json", import.meta.url), "utf8")).trees;
+  const cambiumGrownOutline = (tree: ReturnType<typeof growCambiumTree>, bands: number): number[] => {
+    const h = tree.size.height;
+    const out = new Array<number>(bands).fill(0);
+    const views = 8;
+    const sk = tree.skeleton;
+    const cl = tree.clumps;
+    for (let v = 0; v < views; v++) {
+      const a = (v / views) * Math.PI;
+      const cx = Math.cos(a);
+      const cz = Math.sin(a);
+      const left = new Array<number>(bands).fill(0);
+      const right = new Array<number>(bands).fill(0);
+      const mark = (x: number, z: number, y0: number, y1: number, r: number) => {
+        const across = x * cx + z * cz;
+        const b0 = Math.max(0, Math.floor((y0 / h) * bands));
+        const b1 = Math.min(bands - 1, Math.floor((y1 / h) * bands));
+        for (let b = b0; b <= b1; b++) {
+          left[b] = Math.max(left[b], -across + r);
+          right[b] = Math.max(right[b], across + r);
+        }
+      };
+      for (let i = 0; i < cl.count; i++) {
+        mark(cl.x[i], cl.z[i], cl.y[i] - cl.radius[i] * 0.7, cl.y[i] + cl.radius[i] * 0.7, cl.radius[i] * 0.85);
+      }
+      for (let i = 0; i < sk.count; i++) mark(sk.x[i], sk.z[i], sk.y[i], sk.y[i], sk.radius[i]);
+      for (let b = 0; b < bands; b++) out[b] += (left[b] + right[b]) / 2 / h / views;
+    }
+    return out;
+  };
+  const cambiumOutlineError = (grown: number[], photo: PhotoOutline): number => {
+    const half = photo.left.map((l, i) => (l + photo.right[i]) / 2);
+    const widest = Math.max(...half);
+    let sum = 0;
+    for (let i = 0; i < half.length; i++) sum += Math.abs(grown[i] - half[i]);
+    return sum / half.length / widest;
+  };
+
+  for (const photo of outlines) {
+    const sp = ALL_SPECIES.find((s) => s.name === photo.name)!;
+    const h = sp.height;
+    const sz = { height: h, crownRadius: photo.crownRadius * h, crownBase: photo.crownBase * h, trunkRadius: sp.trunkRadius };
+    const errs3 = [1, 2, 77].map((seed) => cambiumOutlineError(cambiumGrownOutline(growCambiumTree(sp, sz, seed), photo.bands), photo));
+    const errs8 = [2, 7, 19, 31, 53, 69, 101, 503].map((seed) =>
+      cambiumOutlineError(cambiumGrownOutline(growCambiumTree(sp, sz, seed), photo.bands), photo),
+    );
+    const mean3 = errs3.reduce((a, b) => a + b, 0) / errs3.length;
+    const mean8 = errs8.reduce((a, b) => a + b, 0) / errs8.length;
+    assert.ok(mean3 < 0.145, `${photo.name} 3-seed mean outline error ${(mean3 * 100).toFixed(1)}% < 14.5%`);
+    assert.ok(mean8 < 0.145, `${photo.name} 8-seed mean outline error ${(mean8 * 100).toFixed(1)}% < 14.5%`);
+  }
+});
+
+test("Cambium habits: lean, canopyLift, clusters, zigzagRun, shrub stems/skirts, and birch vs weeping willow", () => {
+  const LEAN_SALT = 0x6c65616e;
+  const closedStand = { enclosure: 0.85, lopsided: 0, openX: 1, openZ: 0, canopy: 1, gap: 0.08 };
+  const topCrownOffset = (t: ReturnType<typeof growCambiumTree>): [number, number] => {
+    let sx = 0;
+    let sz = 0;
+    for (let i = 0; i < t.clumps.count; i++) {
+      sx += t.clumps.x[i];
+      sz += t.clumps.z[i];
+    }
+    const inv = 1 / Math.max(1, t.clumps.count);
+    return [sx * inv, sz * inv];
+  };
+
+  for (const name of ["California sycamore", "Torrey pine", "Aleppo pine", "White willow"]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!;
+    const sz = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+    const noLean = growCambiumTree({ ...sp, lean: undefined }, sz, 42);
+    const zeroLean = growCambiumTree({ ...sp, lean: 0 }, sz, 42);
+    assert.deepEqual(zeroLean, noLean, `${name}: lean: 0 is bit-identical to lean: undefined`);
+
+    const way = new Random(hashSeed(42) ^ LEAN_SALT).next() * 2 * Math.PI;
+    const wx = Math.cos(way);
+    const wz = Math.sin(way);
+    const open = growCambiumTree(sp, sz, 42);
+    const single = growCambiumTree(sp, sz, 42, undefined, { singleStem: true });
+    const inStand = growCambiumTree(sp, sz, 42, closedStand);
+    const inStandNoLean = growCambiumTree({ ...sp, lean: 0 }, sz, 42, closedStand);
+    const [ox, oz] = topCrownOffset(open);
+    const [nx, nz] = topCrownOffset(noLean);
+    const openProj = (ox - nx) * wx + (oz - nz) * wz;
+    const maxSingleBoleOffset = (() => {
+      let m = 0;
+      const clearY = Math.max(sz.crownBase, 1.3716);
+      for (let i = 0; i < single.skeleton.count; i++) {
+        if (single.skeleton.order[i] === 0 && single.skeleton.y[i] <= clearY + 1e-4) {
+          m = Math.max(m, Math.hypot(single.skeleton.x[i], single.skeleton.z[i]));
+        }
+      }
+      return m;
+    })();
+    assert.ok(openProj > 0.15, `${name}: leans along leanWay(42) by ${openProj.toFixed(2)}m > 0.15m`);
+    assert.deepEqual(inStand, inStandNoLean, `${name}: stand suppresses trunk lean`);
+    assert.ok(maxSingleBoleOffset < 1e-4, `${name}: singleStem keeps lower bole upright (offset=${maxSingleBoleOffset.toFixed(5)}m)`);
+  }
+
+  for (const name of ["Stone pine", "Monterey cypress", "Coast live oak", "Oak"]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!;
+    const sz = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+    const lifted = growCambiumTree(sp, sz, 42);
+    const unlifted = growCambiumTree({ ...sp, canopyLift: 0 }, sz, 42);
+    const innerLowCount = (t: ReturnType<typeof growCambiumTree>) => {
+      let c = 0;
+      const midY = sz.crownBase + 0.44 * (sz.height - sz.crownBase);
+      for (let i = 0; i < t.clumps.count; i++) {
+        if (t.clumps.y[i] < midY && Math.hypot(t.clumps.x[i], t.clumps.z[i]) < 0.60 * sz.crownRadius) c++;
+      }
+      return c;
+    };
+    assert.ok(
+      innerLowCount(lifted) < innerLowCount(unlifted),
+      `${name}: canopyLift clears inner lower-bowl clumps (${innerLowCount(lifted)} < ${innerLowCount(unlifted)})`,
+    );
+  }
+
+  const euc = ALL_SPECIES.find((s) => s.name === "Eucalyptus")!;
+  const eucSz = { height: euc.height, crownRadius: euc.crownRadius, crownBase: euc.crownBase, trunkRadius: euc.trunkRadius };
+  const eucClust = growCambiumTree(euc, eucSz, 42);
+  const eucNoClust = growCambiumTree({ ...euc, clusters: 0 }, eucSz, 42);
+  const meanR = (t: ReturnType<typeof growCambiumTree>) => {
+    let s = 0;
+    for (let i = 0; i < t.clumps.count; i++) s += t.clumps.radius[i];
+    return s / Math.max(1, t.clumps.count);
+  };
+  assert.ok(
+    meanR(eucClust) > meanR(eucNoClust) && eucClust.clumps.count < eucNoClust.clumps.count,
+    `Eucalyptus clusters (${meanR(eucClust).toFixed(2)}m, ${eucClust.clumps.count}) vs unclustered (${meanR(eucNoClust).toFixed(2)}m, ${eucNoClust.clumps.count})`,
+  );
+
+  const calSyc = ALL_SPECIES.find((s) => s.name === "California sycamore")!;
+  const sycSz = { height: calSyc.height, crownRadius: calSyc.crownRadius, crownBase: calSyc.crownBase, trunkRadius: calSyc.trunkRadius };
+  const sycZig = growCambiumTree(calSyc, sycSz, 42);
+  const sycNoZig = growCambiumTree({ ...calSyc, zigzagRun: undefined }, sycSz, 42);
+  let skelDiff = 0;
+  for (let i = 0; i < Math.min(sycZig.skeleton.count, sycNoZig.skeleton.count); i++) {
+    skelDiff += Math.hypot(
+      sycZig.skeleton.x[i] - sycNoZig.skeleton.x[i],
+      sycZig.skeleton.y[i] - sycNoZig.skeleton.y[i],
+      sycZig.skeleton.z[i] - sycNoZig.skeleton.z[i],
+    );
+  }
+  assert.ok(skelDiff > 0.5, `California sycamore zigzagRun alters interior limb geometry (diff=${skelDiff.toFixed(2)})`);
+
+  for (const sp of ALL_SPECIES.filter((s) => s.architecture === "shrub")) {
+    const sz = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+    const shrub = growCambiumTree(sp, sz, 42);
+    let rootCount = 0;
+    for (let i = 0; i < shrub.skeleton.count; i++) if (shrub.skeleton.parent[i] < 0) rootCount++;
+    assert.equal(rootCount, Math.max(2, Math.min(12, Math.round(sp.stems))), `${sp.name}: expected ${sp.stems} stems, got ${rootCount}`);
+    let minBottom = Infinity;
+    for (let i = 0; i < shrub.clumps.count; i++) minBottom = Math.min(minBottom, shrub.clumps.y[i] - shrub.clumps.radius[i]);
+    assert.ok(minBottom >= -0.02, `${sp.name}: grounded clump bottom ${minBottom.toFixed(3)} >= -0.02`);
+  }
+
+  const birchSp = ALL_SPECIES.find((s) => s.name === "Silver birch")!;
+  const willowSp = ALL_SPECIES.find((s) => s.name === "Weeping willow")!;
+  const birchTree = growCambiumTree(birchSp, { height: birchSp.height, crownRadius: birchSp.crownRadius, crownBase: birchSp.crownBase, trunkRadius: birchSp.trunkRadius }, 42);
+  const willowTree = growCambiumTree(willowSp, { height: willowSp.height, crownRadius: willowSp.crownRadius, crownBase: willowSp.crownBase, trunkRadius: willowSp.trunkRadius }, 42);
+  assert.ok(birchTree.clumps.count < 340, `Silver birch pendulous broadleaf clumps=${birchTree.clumps.count} < 340`);
+  assert.ok(willowTree.clumps.count >= 360, `Weeping willow curtain clumps=${willowTree.clumps.count} >= 360`);
 });

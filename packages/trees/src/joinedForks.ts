@@ -424,6 +424,10 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
             toward.normalize().dot(new Vec3(...row.slice(3, 6))) * (incoming ? -1 : 1) < 0.65
           )
             retry.add(ix);
+          if ((incoming && row[1] < 2.65) || row[6] < 0.021) {
+            ports = [];
+            break;
+          }
           ports.push({
             node: id,
             incoming,

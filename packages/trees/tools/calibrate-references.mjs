@@ -45,6 +45,7 @@ function parseArgs(argv) {
   let species = null;
   let wind = 0;
   let growthModel = "classic";
+  let bare = false;
   let jsonOut = null;
   let sheetOut = null;
   let all = false;
@@ -61,7 +62,11 @@ function parseArgs(argv) {
       species = species ? [...species, ...list] : list;
     } else if (a === "--growth") {
       growthModel = argv[++i];
-      if (!["classic", "seasonal"].includes(growthModel)) throw new Error("--growth requires classic or seasonal");
+      if (!["classic", "seasonal", "cambium"].includes(growthModel)) {
+        throw new Error("--growth requires classic, seasonal, or cambium");
+      }
+    } else if (a === "--bare") {
+      bare = true;
     } else if (a === "--wind" && argv[i + 1]) {
       wind = Number(argv[++i]);
     } else if (a === "--json" && argv[i + 1]) {
@@ -78,7 +83,7 @@ function parseArgs(argv) {
       timeoutMs = Number(argv[++i]);
     }
   }
-  return { species, wind, growthModel, jsonOut, sheetOut, all, priority, headed, timeoutMs };
+  return { species, wind, growthModel, bare, jsonOut, sheetOut, all, priority, headed, timeoutMs };
 }
 
 function findChrome() {
@@ -197,15 +202,16 @@ function batchSheetPath(basePath, batchIndex, totalBatches) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const manifest = readManifest(readFileSync(resolve(TREES_DIR, "lab/references/manifest.json"), "utf8"));
-  const allLeafSpecies = [];
+  const allModeSpecies = [];
   for (const r of Object.values(manifest.sets)) {
-    if (!r.bare && !r.ages && !allLeafSpecies.includes(r.species)) allLeafSpecies.push(r.species);
+    if (Boolean(r.bare) === opts.bare && !r.ages && !allModeSpecies.includes(r.species)) allModeSpecies.push(r.species);
   }
-  const targetSpecies = opts.species ?? (opts.all ? allLeafSpecies : opts.priority ? PRIORITY_SPECIES : PRIORITY_SPECIES);
+  const targetSpecies = opts.species ?? (opts.all ? allModeSpecies : opts.priority ? PRIORITY_SPECIES : PRIORITY_SPECIES);
 
+  const refMode = opts.bare ? "bare" : "leaf";
   const refBySpecies = {};
   for (const name of targetSpecies) {
-    const sets = setsFor(manifest, name, "leaf");
+    const sets = setsFor(manifest, name, refMode);
     if (sets.length > 0) {
       const pic = sets[0].pictures;
       refBySpecies[name] = {
@@ -236,7 +242,7 @@ async function main() {
     chrome = await launchChromeCdp(chromePath, profileDir, opts.headed);
 
     const firstSp = targetSpecies[0] ?? "Oak";
-    const startUrl = `${baseUrl}/lab/gallery.html?refs=1&species=${encodeURIComponent(firstSp)}&wind=${opts.wind}&growth=${opts.growthModel}`;
+    const startUrl = `${baseUrl}/lab/gallery.html?refs=1&species=${encodeURIComponent(firstSp)}&wind=${opts.wind}&growth=${opts.growthModel}${opts.bare ? "&bare=1" : ""}`;
     const loadPromise = new Promise((resLoad) => {
       const off = chrome.on("Page.loadEventFired", () => {
         off();
@@ -263,6 +269,7 @@ async function main() {
       refBySpecies,
       wind: opts.wind,
       growthModel: opts.growthModel,
+      bare: opts.bare,
       wantSheets: Boolean(opts.sheetOut),
     });
 
@@ -294,7 +301,7 @@ async function main() {
         if (!sp) throw new Error("Unknown species: " + spName);
         const look = scMod.SCAN_LOOKS[spName];
         window.__gallery.forget();
-        const out = await window.__gallery.render({ refs: true, look: "real", growthModel: cfg.growthModel, wind: cfg.wind, species: [spName] });
+        const out = await window.__gallery.render({ refs: true, bare: cfg.bare, look: "real", growthModel: cfg.growthModel, wind: cfg.wind, species: [spName] });
         const byView = new Map(out.cells.map((c) => [c.view, c]));
 
         const liveDecoded = {};
@@ -409,8 +416,9 @@ async function main() {
           };
 
           drawRow(headH, "REFERENCE (" + (refSpec?.set ?? "none") + ")", refDecoded);
-          const modelLabel = cfg.growthModel === "seasonal" ? "seasonal, " : "";
-          drawRow(headH + rowLabels + rowH + gap, "LIVE WebGPU (" + modelLabel + "wind=" + cfg.wind + " m/s)", liveDecoded);
+          const modelLabel = cfg.growthModel !== "classic" ? cfg.growthModel + ", " : "";
+          const bareLabel = cfg.bare ? "bare, " : "";
+          drawRow(headH + rowLabels + rowH + gap, "LIVE WebGPU (" + modelLabel + bareLabel + "wind=" + cfg.wind + " m/s)", liveDecoded);
           rowCanvases.push(c);
         }
       }
@@ -444,8 +452,8 @@ async function main() {
 
     if (opts.jsonOut) {
       mkdirSync(dirname(opts.jsonOut), { recursive: true });
-      const model = opts.growthModel === "seasonal" ? { growthModel: opts.growthModel } : {};
-      writeFileSync(opts.jsonOut, JSON.stringify({ ...model, wind: opts.wind, species: out.results }, null, 2) + "\n");
+      const model = opts.growthModel !== "classic" ? { growthModel: opts.growthModel } : {};
+      writeFileSync(opts.jsonOut, JSON.stringify({ ...model, ...(opts.bare ? { bare: true } : {}), wind: opts.wind, species: out.results }, null, 2) + "\n");
       process.stdout.write(`Wrote JSON metrics: ${opts.jsonOut}\n`);
     }
 
