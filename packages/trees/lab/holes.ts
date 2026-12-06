@@ -535,6 +535,11 @@ async function main() {
           const a = answers.find((x) => x.atlas);
           return a ? Math.round(a.delivered - t0) : null;
         })(),
+        // (How long its job took in its worker, from when it was begun: a look in the store first, where kept.)
+        atlasJobMs: (() => {
+          const a = answers.find((x) => x.atlas);
+          return a && Number.isFinite(a.ms) ? Math.round(a.ms) : null;
+        })(),
         releasedMs: Number.isFinite(released) ? Math.round(released - t0) : null,
         ...(q.has("atlashash") ? { atlasHash } : {}),
         workersMostAlive: mostAlive,
