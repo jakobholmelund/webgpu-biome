@@ -7,6 +7,8 @@ import {
   PARK_DEFAULT_LOOK,
   PLEIN_AIR,
   REVERSED_DEPTH,
+  SceneAdopter,
+  TreeShade,
   VisibilityGuard,
   bakeGroundHeightsAndCanopy,
   colour,
@@ -26,6 +28,7 @@ import {
   resolveLook,
   resolveVenueLooks,
   seeded,
+  smoothMask,
   snapOrthoShadowCamera,
   textureKind,
   tileNoise,
@@ -277,5 +280,68 @@ describe("webgpu-stage shadow camera, visibility guard, tsl, and async pipelines
       },
     } as unknown as THREE.WebGPURenderer;
     assert.equal(await gpuSettled(settledRenderer, 50), true);
+  });
+
+  it("smoothMask blurs RGBA masks, TreeShade updates region uniforms, and external sky textures are preserved", () => {
+    const mask = new Uint8Array(4 * 4 * 4);
+    mask[(1 * 4 + 1) * 4] = 255;
+    mask[(1 * 4 + 1) * 4 + 3] = 255;
+    const smoothed = smoothMask(mask, 4, 4);
+    assert.equal(smoothed.length, mask.length);
+    assert.ok(smoothed[(1 * 4 + 1) * 4] < 255 && smoothed[(1 * 4 + 2) * 4] > 0);
+
+    const shade = new TreeShade();
+    assert.equal(shade.ready, false);
+    const dummy = makeDummyRgbaTex();
+    shade.setHole(dummy, { x0: 10, z0: 20, width: 100, depth: 50 });
+    assert.equal(shade.ready, true);
+    assert.equal(shade.map.value, dummy);
+    assert.deepEqual(shade.region.value.toArray(), [10, 20, 0.01, 0.02]);
+    shade.dispose();
+    dummy.dispose();
+
+    const cloud = makeCloudTexture(0.5, 0.5, 32);
+    const ridge = makeRidgeTexture(resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT));
+    const extAtmo = createTslAtmosphere({
+      look: resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT),
+      cloudTex: cloud,
+      ridgeTex: ridge,
+      camNear: 0.25,
+      camFar: 4500,
+    });
+    assert.equal(extAtmo.uCloudTex, cloud);
+    assert.equal(extAtmo.uRidgeTex, ridge);
+    assert.equal(extAtmo.uCamNear.value, 0.25);
+    assert.equal(extAtmo.uCamFar.value, 4500);
+    let disposedCloud = false;
+    let disposedRidge = false;
+    cloud.dispose = () => {
+      disposedCloud = true;
+    };
+    ridge.dispose = () => {
+      disposedRidge = true;
+    };
+    extAtmo.dispose();
+    assert.equal(disposedCloud, false);
+    assert.equal(disposedRidge, false);
+    THREE.DataTexture.prototype.dispose.call(cloud);
+    THREE.DataTexture.prototype.dispose.call(ridge);
+  });
+
+  it("SceneAdopter upgrades Points objects with Sprite twins and UV attributes", () => {
+    const root = new THREE.Group();
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 1, 2, 3, 4, 5]), 3));
+    const mat = new THREE.PointsMaterial({ size: 6, color: 0xffaa00 });
+    const pts = new THREE.Points(geom, mat);
+    root.add(pts);
+
+    new SceneAdopter(root);
+    assert.ok(geom.getAttribute("uv"), "ensurePointUvs adds missing uv attribute");
+    assert.equal(mat.visible, false);
+    assert.equal(pts.children.length, 1);
+    assert.ok((pts.children[0] as THREE.Sprite).isSprite);
+    geom.dispose();
+    mat.dispose();
   });
 });

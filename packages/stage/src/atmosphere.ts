@@ -87,6 +87,10 @@ export interface AtmosphereInit {
   air?: [number, number, number, number];
   shadowSize?: number;
   shadowHalfM?: number;
+  camNear?: number;
+  camFar?: number;
+  cloudTex?: THREE.DataTexture;
+  ridgeTex?: THREE.DataTexture;
 }
 
 export interface AtmosphereFrameSync {
@@ -160,8 +164,8 @@ export function createTslAtmosphere(init: AtmosphereInit) {
   const uSunView = uniform(new THREE.Vector3(0.4, 0.3, -0.8));
   const uCamProj = uniform(new THREE.Matrix4());
   const uCamProjInv = uniform(new THREE.Matrix4());
-  const uCamNear = uniform(0.1);
-  const uCamFar = uniform(2000);
+  const uCamNear = uniform(init.camNear ?? 0.1);
+  const uCamFar = uniform(init.camFar ?? 2000);
   const uContactShadowStrength = uniform(1);
   const uRainMm = uniform(0);
   const uWaterSplash0 = uniform(new THREE.Vector4(0, 0, -999, 0));
@@ -195,8 +199,10 @@ export function createTslAtmosphere(init: AtmosphereInit) {
   const shadowFocusOut = new THREE.Vector3();
 
   const noiseTex = noiseTexture();
-  const uCloudTex = makeCloudTexture(sunVec.x, sunVec.z);
-  const uRidgeTex = makeRidgeTexture(look);
+  const ownsCloudTex = !init.cloudTex;
+  const ownsRidgeTex = !init.ridgeTex;
+  const uCloudTex = init.cloudTex ?? makeCloudTexture(sunVec.x, sunVec.z);
+  const uRidgeTex = init.ridgeTex ?? makeRidgeTexture(look);
 
   const uSky = uniform(new THREE.Vector4(look.sky.cloud, look.sky.cloudSoft, look.sky.hills * 1.5, look.sky.disc));
   const uCloudLit = uniform(colour(look.sky.cloudLit));
@@ -231,7 +237,7 @@ export function createTslAtmosphere(init: AtmosphereInit) {
     uHillNear.value.copy(colour(next.sky.hillNear));
     uSunColor.value.copy(colour(next.sky.sunColor));
     uGlow.value = next.sky.glow;
-    relightCloudTexture(uCloudTex, s.x, s.z);
+    if (ownsCloudTex) relightCloudTexture(uCloudTex, s.x, s.z);
     for (let i = 0; i < Math.min(uColors.length, next.palette.length); i++) {
       const c = colour(next.palette[i]);
       uColors[i].value.set(c.r, c.g, c.b);
@@ -457,8 +463,8 @@ export function createTslAtmosphere(init: AtmosphereInit) {
     applyLook,
     syncFrame,
     dispose: () => {
-      uCloudTex.dispose();
-      uRidgeTex.dispose();
+      if (ownsCloudTex) uCloudTex.dispose();
+      if (ownsRidgeTex) uRidgeTex.dispose();
       sunShadowRT.dispose();
       sunShadowDepthTex.dispose();
     },
@@ -490,4 +496,61 @@ export function buildTslSky(atmo: {
     heightSegments: 12,
     renderOrder: 1,
   });
+}
+
+function makeWhiteShadeFallback(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(
+    new Uint8Array([255, 255, 255, 255]),
+    1,
+    1,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Shared swappable baked tree-shade map so actors keep their compiled shader materials across
+ * region/hole switches when the incoming shade texture matches format and filters.
+ */
+export class TreeShade {
+  private readonly fallback = makeWhiteShadeFallback();
+  readonly map = texture(this.fallback);
+  readonly region = uniform(new THREE.Vector4(0, 0, 1, 1));
+  ready = false;
+
+  setRegion(tex: THREE.Texture, r: { x0: number; z0: number; width: number; depth: number }): void {
+    this.map.value = tex;
+    this.region.value.set(r.x0, r.z0, 1 / r.width, 1 / r.depth);
+    this.ready = true;
+  }
+
+  setHole(tex: THREE.Texture, r: { x0: number; z0: number; width: number; depth: number }): void {
+    this.setRegion(tex, r);
+  }
+
+  open(
+    atmo: { uSun: THREE.Node<"vec3">; uWind: THREE.Node<"vec3">; uTime: THREE.Node<"float"> },
+    wp: THREE.Node<"vec2">,
+  ): THREE.Node<"float"> {
+    const pWarped = wgslTreeShadowUvFn(wp, atmo.uSun, atmo.uWind, atmo.uTime);
+    const uvSh = clamp(
+      pWarped.sub(vec2(this.region.x, this.region.y)).mul(vec2(this.region.z, this.region.w)),
+      float(0.001),
+      float(0.999),
+    );
+    const rawOpen = this.map.sample(uvSh).level(float(0)).r;
+    return wgslCanopyDappleFn(wp, rawOpen, atmo.uWind, atmo.uTime);
+  }
+
+  dispose(): void {
+    this.fallback.dispose();
+  }
 }

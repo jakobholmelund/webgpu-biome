@@ -46,15 +46,17 @@ const libsOf = (t) => (t.pkgs ? t.pkgs.map((k) => TARGETS[k]) : [t]);
 /** The libraries a target's packages bring in as their own dependencies. */
 const usedOf = (t) => (t.uses ?? []).map((k) => TARGETS[k]);
 const LIBS_FROM_NPM = process.argv.includes("--libs-from-npm");
+const KEEP_OUT = process.argv.includes("--keep");
 
 const name = process.argv[2];
 const target = TARGETS[name];
 if (!target) {
-  process.stderr.write(`usage: consumer-check.mjs <${Object.keys(TARGETS).join("|")}> [--out <dir>]\n`);
+  process.stderr.write(`usage: consumer-check.mjs <${Object.keys(TARGETS).join("|")}> [--out <dir>] [--keep]\n`);
   process.exit(2);
 }
 const outFlag = process.argv.indexOf("--out");
-const out = outFlag > 0 ? resolve(process.argv[outFlag + 1]) : mkdtempSync(join(tmpdir(), `consumer-${name}-`));
+const explicitOut = outFlag > 0;
+const out = explicitOut ? resolve(process.argv[outFlag + 1]) : mkdtempSync(join(tmpdir(), `consumer-${name}-`));
 if (out.startsWith(ROOT + "/")) {
   process.stderr.write(`--out must be outside the workspace (${ROOT})\n`);
   process.exit(2);
@@ -210,5 +212,9 @@ const html = readFileSync(join(app, "dist", "index.html"), "utf8");
 check(html.includes(`${base}assets/`), `the build loads its assets from ${base}`);
 
 process.stdout.write(`\n${failures.length ? `${failures.length} check(s) failed` : "all checks passed"}\n`);
-process.stdout.write(`app: ${app}\nserve: cd ${app} && BASE=${base} pnpm preview --port 5180 --strictPort  →  http://localhost:5180${base}\n`);
+if (failures.length > 0 || explicitOut || KEEP_OUT) {
+  process.stdout.write(`app: ${app}\nserve: cd ${app} && BASE=${base} pnpm preview --port 5180 --strictPort  →  http://localhost:5180${base}\n`);
+} else {
+  rmSync(out, { recursive: true, force: true });
+}
 process.exit(failures.length ? 1 : 0);

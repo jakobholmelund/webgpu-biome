@@ -38,6 +38,8 @@ export {
   resolveLook,
   resolveVenueLooks,
   seeded,
+  smoothMask,
+  softLayer,
   tileNoise,
   type CourseLook,
   type Grade,
@@ -49,7 +51,9 @@ export {
   type Tint,
   type VenueLook,
 } from "./look.ts";
+export { SceneAdopter, buildLine2Material } from "./adopt.ts";
 export {
+  TreeShade,
   buildTslSky,
   createSkyDomeMesh,
   createTslAtmosphere,

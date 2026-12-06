@@ -574,3 +574,63 @@ export function installPaperGrain(
   }
   return () => grain.remove();
 }
+
+/**
+ * Draw sharp shapes onto a padded offscreen 2D canvas, then composite once through `ctx.filter`
+ * so Chrome/Adreno allocates one blur layer instead of blurring hundreds of shapes individually.
+ */
+export function softLayer(ctx: CanvasRenderingContext2D, blurPx: number): {
+  soft: CanvasRenderingContext2D;
+  lay: () => void;
+} {
+  const pad = Math.ceil(3 * blurPx);
+  const layer = document.createElement("canvas");
+  layer.width = ctx.canvas.width + 2 * pad;
+  layer.height = ctx.canvas.height + 2 * pad;
+  const soft = layer.getContext("2d")!;
+  soft.translate(pad, pad);
+  return {
+    soft,
+    lay: () => {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : "none";
+      ctx.drawImage(layer, -pad, -pad);
+      ctx.restore();
+      layer.width = layer.height = 0;
+    },
+  };
+}
+
+/**
+ * Smooth a 4-channel RGBA byte mask with three separable 3x3 box-filter passes so bilinear lookups
+ * cross 0.5 along clean interpolated edges rather than cell steps.
+ */
+export function smoothMask(mask: Uint8Array, w: number, h: number): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(mask.length);
+  const a = new Float32Array(w * h);
+  const b = new Float32Array(w * h);
+  for (let c = 0; c < 4; c++) {
+    for (let k = 0; k < w * h; k++) a[k] = mask[k * 4 + c];
+    for (let pass = 0; pass < 3; pass++) {
+      for (let j = 0; j < h; j++) {
+        const row = j * w;
+        for (let i = 0; i < w; i++) {
+          b[row + i] = (a[row + Math.max(0, i - 1)] + a[row + i] + a[row + Math.min(w - 1, i + 1)]) / 3;
+        }
+      }
+      for (let j = 0; j < h; j++) {
+        const r0 = Math.max(0, j - 1) * w;
+        const r1 = j * w;
+        const r2 = Math.min(h - 1, j + 1) * w;
+        for (let i = 0; i < w; i++) {
+          a[r1 + i] = (b[r0 + i] + b[r1 + i] + b[r2 + i]) / 3;
+        }
+      }
+    }
+    for (let k = 0; k < w * h; k++) out[k * 4 + c] = Math.round(a[k]);
+  }
+  return out;
+}
