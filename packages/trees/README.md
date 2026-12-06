@@ -120,6 +120,20 @@ trees.update(renderer, camera, timeSeconds);
   `createTrees` draws its own until they come. A host's own `grow` is grown
   on the page and never kept. `createTrees` lays the palms' pictures in
   workers too, where it can.
+  Once dealt their jobs, the workers need nothing of the page until they
+  are done: each keeps its own list, and one that runs out takes half of
+  another's, worker to worker, so they keep growing while the page is held.
+  `dealt` says when that is (told once, as soon as the growing and the
+  palms' pictures are with the workers, what was kept looked for first; at
+  once if there is nothing for them), for a host that holds the page (builds
+  its scene) to start right then and not a turn before:
+
+  ```ts
+  const growing = createTreesAsync(options, { dealt: () => buildTheHole() });
+  ```
+
+  On c01 (this Mac, six workers), the page held 3 s from `dealt`: every
+  variant grown by 1.0 s into the hold, the trees in 0.7 to 0.8 s after it.
   On Riviera's course set (c01, 8,632 trees, `mostShapes: 4`, 93 variants;
   this Mac, `lab/holes.html?mode=load`), `createTrees` holds the page 3.2 s,
   22.8 s with the page slowed fourfold; `createTreesAsync` never holds it
@@ -208,6 +222,7 @@ trees.update(renderer, camera, timeSeconds);
   standIn.dispose();
   ```
 
+  The stand-in's shapes are kept between visits as the set's are (`cache`).
   Three lets go of a pipeline nothing draws with, so the stand-in is kept
   until the set has drawn. Its pipelines are the set's render pipelines
   only; the trees' compute passes are made when the set is first updated,

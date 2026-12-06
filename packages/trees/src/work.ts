@@ -217,6 +217,50 @@ export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) =>
   return value;
 }
 
+/** Keep what a job made, from wherever it was made (here): as `runJob` keeps it, with `keep`. */
+export async function keepMade(job: Job, value: unknown): Promise<void> {
+  const db = await storeDb();
+  if (db) await storedPut(keptAs(job), keyOf(job), value, db);
+}
+
+/**
+ * Something made once a page for whoever asks for it (the palms' pictures laid), and kept between visits if any of
+ * them wants it kept. Whether to keep it is asked as late as it can be (`keepNow`, as the job that would keep it is
+ * asked for: a later asker's wish still counts); wished after that, or after it was made, it is kept here
+ * (`keepLater`), once.
+ */
+export class MadeOnce<T> {
+  readonly promise: Promise<T>;
+  done?: T;
+  private wanted: boolean;
+  /** Whether the job that makes it was asked to keep it (as `keepNow` last answered). */
+  private keeping = false;
+  private keptLater = false;
+  private readonly keepLater: (made: T) => unknown;
+  constructor(keep: boolean, make: (keepNow: () => boolean) => Promise<T>, keepLater: (made: T) => unknown) {
+    this.wanted = keep;
+    this.keepLater = keepLater;
+    this.promise = make(() => (this.keeping = this.wanted)).then((v) => {
+      this.done = v;
+      this.keepIfLate();
+      return v;
+    });
+  }
+  /** Another asker: kept too if it wants it kept. */
+  want(keep: boolean): void {
+    if (!keep || this.wanted) return;
+    this.wanted = true;
+    if (this.done !== undefined) this.keepIfLate();
+  }
+  private keepIfLate(): void {
+    if (!this.wanted || this.keeping || this.keptLater) return;
+    this.keptLater = true;
+    void Promise.resolve()
+      .then(() => this.keepLater(this.done as T))
+      .catch(() => {});
+  }
+}
+
 /** Every buffer a value holds in its typed arrays, once each: what a worker hands back without copying. */
 export function buffersOf(value: unknown, into: Set<ArrayBuffer> = new Set()): ArrayBuffer[] {
   if (ArrayBuffer.isView(value)) {

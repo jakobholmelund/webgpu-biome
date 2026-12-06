@@ -11,7 +11,7 @@ import { PALM_ATLAS, PALM_PICTURES, emptyPalmAtlas, layPicture, layPictureRows, 
 import { PALM_CELL } from "../src/palm.ts";
 import { leafSet } from "../src/scans.ts";
 import { TREES_VERSION, keyText, storedName } from "../src/store.ts";
-import { type LaidPicture, buffersOf, palmAtlasOf, palmBands, runJob } from "../src/work.ts";
+import { type LaidPicture, MadeOnce, buffersOf, palmAtlasOf, palmBands, runJob } from "../src/work.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { growTree } from "../src/grow.ts";
 import { bakeLight } from "../src/light.ts";
@@ -91,4 +91,72 @@ test("a worker's modules hold no three: a phone's six workers each load only ari
   walk(new URL("../src/growWorker.ts", import.meta.url));
   assert.ok(seen.size > 5, "the worker has its modules");
   assert.deepEqual([...outside], []);
+});
+
+test("what is made once a page is kept if any who asks for it wants it kept, whoever asked first", async () => {
+  // (As the palms' pictures are, `laidPalmMips`: the job that lays them asks `keepNow` as it is asked for.)
+  const once = (keep: boolean) => {
+    let finish!: (v: string) => void;
+    let askNow!: () => boolean;
+    const askedWith: boolean[] = [];
+    const keptLater: string[] = [];
+    const made = new MadeOnce<string>(
+      keep,
+      (keepNow) => {
+        askNow = () => {
+          const k = keepNow();
+          askedWith.push(k);
+          return k;
+        };
+        return new Promise<string>((r) => (finish = r));
+      },
+      (v) => keptLater.push(v),
+    );
+    return { made, finish: (v: string) => finish(v), ask: () => askNow(), askedWith, keptLater };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  // Wanted kept before the job that keeps it is asked for: that job keeps it, nothing is kept later.
+  const a = once(false);
+  a.made.want(true);
+  a.ask();
+  a.finish("a");
+  await a.made.promise;
+  await settle();
+  assert.deepEqual(a.askedWith, [true]);
+  assert.deepEqual(a.keptLater, []);
+
+  // Wanted kept after the job was asked for without: kept once it is made, once.
+  const b = once(false);
+  b.ask();
+  b.made.want(true);
+  b.made.want(true);
+  b.finish("b");
+  await b.made.promise;
+  await settle();
+  assert.deepEqual(b.askedWith, [false]);
+  assert.deepEqual(b.keptLater, ["b"]);
+
+  // Wanted kept after it was made: kept then, once.
+  const c = once(false);
+  c.ask();
+  c.finish("c");
+  await c.made.promise;
+  await settle();
+  assert.deepEqual(c.keptLater, []);
+  c.made.want(false);
+  c.made.want(true);
+  c.made.want(true);
+  await settle();
+  assert.deepEqual(c.keptLater, ["c"]);
+
+  // Asked first to keep it: the job keeps it; nobody's wish to the contrary undoes that.
+  const d = once(true);
+  d.made.want(false);
+  d.ask();
+  d.finish("d");
+  await d.made.promise;
+  await settle();
+  assert.deepEqual(d.askedWith, [true]);
+  assert.deepEqual(d.keptLater, []);
 });

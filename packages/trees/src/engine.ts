@@ -44,8 +44,8 @@ import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS
 import { clothed, growTree } from "./grow.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
 import { pruneStored } from "./store.ts";
-import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmBand, type PalmMips, drawnPalmMipsOf, palmBands, runJob } from "./work.ts";
-import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo } from "./workers.ts";
+import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmBand, type PalmMips, MadeOnce, drawnPalmMipsOf, keepMade, palmBands, runJob } from "./work.ts";
+import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead } from "./workers.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
@@ -502,47 +502,67 @@ function drawnPalmMips(): PalmMips {
  * The palms' pictures laid in their atlas (`layPicture`), with its mips: once a page for each kind of look and
  * each place the pictures come from, so a later set of trees shows them from its first frame. `done` once laid.
  * Laid in a worker where there is one (work.ts), fetching the pictures itself, so the page draws on meanwhile;
- * else on the page, a picture at a turn. `keep`: kept between visits (store.ts), and taken from there.
+ * else on the page, a picture at a turn. `keep`: kept between visits (store.ts), and taken from there; kept if any
+ * who asks for them wants them kept, whoever asked first (`MadeOnce`). `dealt`: once their jobs are with the
+ * workers (or laid, or taken from what was kept).
  */
-const laidPalms = new Map<string, { promise: Promise<PalmMips>; done?: PalmMips }>();
-function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false): { promise: Promise<PalmMips>; done?: PalmMips } {
+interface LaidPalms {
+  made: MadeOnce<PalmMips>;
+  dealt: Promise<void>;
+}
+const laidPalms = new Map<string, LaidPalms>();
+function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false): LaidPalms {
   const pics = PALM_PICTURES[kind];
   const key = `${kind}|${source.picture("leaves", pics[0].set, "albedo")}`;
   let entry = laidPalms.get(key);
-  if (!entry) {
-    const made: { promise: Promise<PalmMips>; done?: PalmMips } = { promise: Promise.resolve({ levels: [], means: [] }) };
-    made.promise = (async () => {
-      const pictures: LaidPicture[] = pics.map((pic) => {
-        const set = leafSet(pic.set);
-        if (!set) throw new Error(`no leaf set ${pic.set}`);
-        return { set, url: source.picture("leaves", set.id, "albedo"), ...(pic.fan !== undefined ? { fan: pic.fan } : {}), ...(pic.mirror ? { mirror: true } : {}) };
-      });
-      const job: Job = { kind: "laidPalms", pictures, keep };
-      let mips: PalmMips | null = null;
-      if (canUseWorkers()) {
-        // (In workers: what was kept, if asked to keep; else the pictures laid in bands side by side, ahead of
-        // any growing, and put together in one.)
-        try {
-          if (keep) mips = await inWorker<PalmMips | null>({ kind: "kept", of: job, keep: false }, 1, { first: true });
-          if (!mips) {
-            const workers = defaultWorkers();
-            const bands = await Promise.all(palmBands(pictures).map((b) => inWorker<PalmBand>({ kind: "palmBand", ...b, keep: false }, workers, { first: true })));
-            mips = await inWorker<PalmMips>({ kind: "palmAtlas", pictures, bands, keep }, workers, { first: true, transfer: bands.map((b) => b.data.buffer as ArrayBuffer) });
-          }
-        } catch (err) {
-          if (!(err instanceof WorkerGone)) throw err;
-        }
-      }
-      mips ??= (await runJob(job, { albedoOf: (pic) => loadLeaves(pic.set.id, source).then((s) => s.albedo), between: yieldToPage })) as PalmMips;
-      made.done = mips;
-      return mips;
-    })();
-    // (Not kept if they could not be had: the next set of trees asks again.)
-    made.promise.catch(() => {
-      if (laidPalms.get(key) === made) laidPalms.delete(key);
-    });
-    laidPalms.set(key, (entry = made));
+  if (entry) {
+    entry.made.want(keep);
+    return entry;
   }
+  let dealt!: () => void;
+  const dealing = new Promise<void>((r) => (dealt = r));
+  const pictures: LaidPicture[] = pics.map((pic) => {
+    const set = leafSet(pic.set);
+    if (!set) throw new Error(`no leaf set ${pic.set}`);
+    return { set, url: source.picture("leaves", set.id, "albedo"), ...(pic.fan !== undefined ? { fan: pic.fan } : {}), ...(pic.mirror ? { mirror: true } : {}) };
+  });
+  const made = new MadeOnce<PalmMips>(
+    keep,
+    async (keepNow) => {
+      try {
+        let mips: PalmMips | null = null;
+        if (canUseWorkers()) {
+          // (In workers: what was kept, if asked to keep (looked for at once); else the pictures laid in bands side
+          // by side, ahead of any growing, and put together in one.)
+          try {
+            if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, 1, { now: true });
+            if (mips) dealt();
+            else {
+              const workers = defaultWorkers();
+              const bands = palmBands(pictures);
+              let posted = 0;
+              const laid = await Promise.all(bands.map((b) => inWorker<PalmBand>({ kind: "palmBand", ...b, keep: false }, workers, { first: true, posted: () => ++posted === bands.length && dealt() })));
+              mips = await inWorker<PalmMips>({ kind: "palmAtlas", pictures, bands: laid, keep: keepNow() }, workers, { first: true, transfer: laid.map((b) => b.data.buffer as ArrayBuffer) });
+            }
+          } catch (err) {
+            if (!(err instanceof WorkerGone)) throw err;
+          }
+        }
+        dealt();
+        mips ??= (await runJob({ kind: "laidPalms", pictures, keep: keepNow() }, { albedoOf: (pic) => loadLeaves(pic.set.id, source).then((s) => s.albedo), between: yieldToPage })) as PalmMips;
+        return mips;
+      } finally {
+        dealt();
+      }
+    },
+    // (Wanted kept only once they were being laid without: kept from here.)
+    (mips) => keepMade({ kind: "laidPalms", pictures, keep: true }, mips),
+  );
+  // (Not kept if they could not be had: the next set of trees asks again.)
+  made.promise.catch(() => {
+    if (laidPalms.get(key) === entry) laidPalms.delete(key);
+  });
+  laidPalms.set(key, (entry = { made, dealt: dealing }));
   return entry;
 }
 
@@ -827,6 +847,14 @@ function laiOf(sp: TreeSpecies): number {
   return leafAreaIndex(sp.openness) * (sp.leafKind === "pine" ? PINE_CLUMPING : 1);
 }
 
+/**
+ * How long a variant is likely to take to grow (and bake, and build its wood), beside the others: by its size.
+ * (Only how the workers' shares are dealt: a poor guess costs a little time, never a different tree.)
+ */
+function growCost(size: TreeSize): number {
+  return size.height * size.crownRadius * size.crownRadius;
+}
+
 /** A variant grown as `createTrees` grows it: by the host's `grow` where it gives one, else `growTree`. */
 function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
   return options.grow ? options.grow(a.species, a.size, a.seed, a.stand) : growTree(a.species, a.size, a.seed, a.stand, a.opts);
@@ -853,6 +881,14 @@ export interface MakeTreesOptions {
   cache?: boolean;
   /** Told as each variant is grown (or taken from what was kept): how many are, of how many. */
   progress?: (done: number, all: number) => void;
+  /**
+   * Told once, as soon as the workers have all the growing and the palms' pictures to do (what was kept looked
+   * for first): from then on they need nothing of the page until they are done, so a host may hold it (build its
+   * scene) and they grow meanwhile. Told at once where there is nothing for them (all kept, or no workers: then
+   * the page grows them, in its turns). Told in the turn the last job is handed over: a host may hold the page
+   * from right there.
+   */
+  dealt?: () => void;
 }
 
 /**
@@ -862,27 +898,54 @@ export interface MakeTreesOptions {
  * draws its own until they come. The page keeps its turns while they grow: a host's loading card goes on moving.
  */
 export async function createTreesAsync(options: TreesOptions, make: MakeTreesOptions = {}): Promise<Trees> {
-  const pre = treesPlan(options);
-  await yieldToPage();
-  const species = options.species;
-  const variants = pre.plan.variants;
   // (A host's own growing is its own: never kept, and never in a worker, which cannot be handed a function.)
   const keep = make.cache !== false && !options.grow;
   const most = make.workers === false || options.grow ? 0 : Math.max(1, Math.floor(make.workers ?? defaultWorkers()));
+  // (The workers made first, to start in the page's next turn: made with their jobs, they would wait out whatever
+  // holds the page then (a host building its scene) before they could begin.)
+  if (most > 0) makeWorkersAhead(Math.min(most, options.trees instanceof Float32Array ? Math.floor(options.trees.length / TREE_STRIDE) : options.trees.length));
+  const pre = treesPlan(options);
+  // (The host told once the growing and the palms' jobs are with the workers: `dealt`.)
+  let growDealt!: () => void;
+  const growHanded = new Promise<void>((r) => (growDealt = r));
+  let palmDealt!: () => void;
+  const palmHanded = new Promise<void>((r) => (palmDealt = r));
+  let told = false;
+  const tellDealt = () => {
+    if (told) return;
+    told = true;
+    make.dealt?.();
+  };
+  void Promise.all([growHanded, palmHanded]).then(tellDealt);
+  try {
+    return await grownAndPut(options, make, pre, keep, most, growDealt, palmDealt);
+  } finally {
+    growDealt();
+    palmDealt();
+  }
+}
+
+/** `createTreesAsync`, once it has its plan: the variants grown, the palms' pictures laid, the trees put together. */
+async function grownAndPut(options: TreesOptions, make: MakeTreesOptions, pre: TreesPlan, keep: boolean, most: number, growDealt: () => void, palmDealt: () => void): Promise<Trees> {
+  await yieldToPage();
+  const species = options.species;
+  const variants = pre.plan.variants;
   if (keep) await pruneStored();
   let done = 0;
   const told = <T>(v: T): T => {
     make.progress?.(++done, variants.length);
     return v;
   };
-  const run = async (job: Job): Promise<GrownVariant | PalmMips> => {
+  /** A job in a worker, or on the page where none can be had; `posted`, once it is with a worker or begun here. */
+  const run = async (job: Job, how: { cost?: number; now?: boolean; posted?: () => void } = {}): Promise<GrownVariant | PalmMips> => {
     if (most > 0 && canUseWorkers()) {
       try {
-        return await inWorker<GrownVariant | PalmMips>(job, most);
+        return await inWorker<GrownVariant | PalmMips>(job, most, how);
       } catch (err) {
         if (!(err instanceof WorkerGone)) throw err;
       }
     }
+    how.posted?.();
     await yieldToPage();
     return runJob(job) as Promise<GrownVariant | PalmMips>;
   };
@@ -893,21 +956,25 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
     ? (async () => {
         if (scanOpts !== null) {
           const look: TreeLook = options.look ?? "stylized";
+          const laid = laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep);
+          void laid.dealt.then(palmDealt);
           try {
-            await laidPalmMips(look === "real" ? "real" : "painted", scanSource(scanOpts.base), keep).promise;
+            await laid.made.promise;
             return;
           } catch {
             // (As `createTrees` does: drawn until they can be had.)
           }
         }
         if (!drawnPalms) {
-          const drawn = (await run({ kind: "drawnPalms", keep })) as PalmMips;
+          const drawn = (await run({ kind: "drawnPalms", keep }, { posted: palmDealt })) as PalmMips;
           drawnPalms ??= drawn;
         }
+        palmDealt();
       })()
-    : Promise.resolve();
+    : (palmDealt(), Promise.resolve());
   const growing: Promise<GrownVariant[]> = options.grow
     ? (async () => {
+        growDealt();
         const out: GrownVariant[] = [];
         for (const v of variants) {
           await yieldToPage();
@@ -919,13 +986,19 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
     : (async () => {
         const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(species, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots }, keep }));
         // (What was kept, looked for all at once, before any is kept: a look waits for every keeping before it.)
-        // (In as many looks as there are workers, side by side: each reads and hands over its own share.)
+        // (In as many looks as there are workers, side by side: each reads and hands over its own share. Begun by
+        // the workers as they come, beside whatever they are doing (another set's growing, the palms' pictures):
+        // the growing is dealt only once they are answered.)
         const looks = Math.max(1, Math.min(most, jobs.length));
         const share = Math.ceil(jobs.length / looks);
         const kept: (GrownVariant | null)[] = keep
-          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: jobs.slice(k * share, (k + 1) * share), keep: false }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
+          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: jobs.slice(k * share, (k + 1) * share), keep: false }, { now: true }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
           : jobs.map(() => null);
-        return Promise.all(jobs.map((job, i) => (kept[i] ? Promise.resolve(kept[i]) : run({ ...job, keep: keep ? "put" : false } as Job)).then((r) => told(r as GrownVariant))));
+        // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
+        let left = kept.filter((k) => !k).length;
+        if (left === 0) growDealt();
+        const posted = () => --left === 0 && growDealt();
+        return Promise.all(jobs.map((job, i) => (kept[i] ? Promise.resolve(kept[i]) : run({ ...job, keep: keep ? "put" : false } as Job, { cost: growCost(variants[i].size), posted })).then((r) => told(r as GrownVariant))));
       })();
   const [made] = await Promise.all([growing, palming]);
   const wood = made.every((m) => m.wood) ? made.map((m) => m.wood!) : undefined;
@@ -953,7 +1026,7 @@ const STAND_IN_TREES = TREE_BONE_PROMOTED + 1;
 /**
  * A stand-in for the set `createTreesAsync(options)` makes, to make its render pipelines before it is grown: a
  * few trees, the first of each species the set has (each kind of piece the set draws, its feet, fronds and
- * sheets among them), one shape each, grown as `createTreesAsync` grows them and never kept. Its meshes draw with
+ * sheets among them), one shape each, grown as `createTreesAsync` grows them, and kept as its shapes are (`cache`). Its meshes draw with
  * the same shaders as the whole set's, whatever its number of trees and shapes: compiled, three keeps their
  * pipelines for the set while the stand-in holds them.
  *
@@ -1013,7 +1086,7 @@ export async function createTreesStandIn(options: TreesOptions, make: MakeTreesO
       feet: pick(options.feet),
       variants: { ...options.variants, mostShapes: 1 },
     },
-    { ...make, cache: false },
+    make,
   );
 }
 
@@ -3557,7 +3630,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // light and shade.)
   // (Both kept a page long: the drawn atlas drawn once, the pictures laid once for each look. A set of trees
   // made after the pictures were laid starts with them.)
-  const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source) : null;
+  const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source).made : null;
   const palmsAtFirst = palms ? (palmPictures?.done ?? drawnPalmMips()) : null;
   let palmTex: THREE.DataTexture | null = palmsAtFirst ? atlasTexture(palmsAtFirst.levels, 4) : null;
   const palmNodes: ReturnType<typeof texture>[] = [];
