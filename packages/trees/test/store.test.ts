@@ -16,10 +16,14 @@ import { ALL_SPECIES } from "../src/species.ts";
 import { growTree } from "../src/grow.ts";
 import { bakeLight } from "../src/light.ts";
 
-test("the store's keys carry this library's version, as package.json has it", () => {
+test("the store's keys carry the version of what is made: a release's, no newer than package.json's", () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-  assert.equal(TREES_VERSION, pkg.version);
-  assert.ok(storedName("grow", "x").startsWith(`${pkg.version}|grow|`));
+  const parts = (v: string) => v.split(/[.-]/).slice(0, 3).map(Number);
+  const [a, b] = [parts(TREES_VERSION), parts(pkg.version)];
+  assert.ok(a.every(Number.isFinite), TREES_VERSION);
+  const cmp = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  assert.ok(cmp < 0 || (cmp === 0 && (TREES_VERSION === pkg.version || TREES_VERSION.includes("-"))), `${TREES_VERSION} newer than ${pkg.version}`);
+  assert.ok(storedName("grow", "x").startsWith(`${TREES_VERSION}|grow|`));
 });
 
 test("a key's text tells apart what JSON writes alike", () => {

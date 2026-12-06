@@ -1,9 +1,13 @@
 // What a page keeps between visits (IndexedDB): the variants grown and their boxes of light, and the palms'
-// atlases, each under a key made of this library's version and everything that went into it. A newer version
-// keys everything afresh, and lets go of what an older one kept. Where IndexedDB cannot be had (a private
+// atlases, each under a key made of the version of what it makes (`TREES_VERSION`) and everything that went into it.
+// A version that makes them differently keys everything afresh, and lets go of what an older one kept. Where IndexedDB cannot be had (a private
 // window, Node), nothing is kept and everything is made again.
 
-/** This library's version, as package.json has it (test/store.test.ts holds them together): part of every key. */
+/**
+ * The version of what this library makes, part of every key: package.json's version at the release that last
+ * changed a byte of it (0.5.3 makes every tree and atlas as 0.5.2 did, so what 0.5.2 kept is still taken).
+ * Never newer than package.json's (test/store.test.ts).
+ */
 export const TREES_VERSION = "0.5.2";
 
 const DB_NAME = "webgpu-trees";

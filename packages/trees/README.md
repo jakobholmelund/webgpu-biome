@@ -107,7 +107,8 @@ trees.update(renderer, camera, timeSeconds);
   left is put together a
   step at a time, the page given its turn between steps, so a host's
   loading card keeps moving. What was grown is kept between visits
-  (IndexedDB, `cache`, on by default), keyed by this library's version and
+  (IndexedDB, `cache`, on by default), keyed by the version of what it
+  makes (`TREES_VERSION`: 0.5.2 still, as 0.5.3 makes the same trees) and
   everything each variant was grown from, so a second visit grows nothing
   and a changed key grows again; `clearStoredTrees()` lets go of it.
 
