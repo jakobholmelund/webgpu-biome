@@ -1646,12 +1646,12 @@ export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSi
     curtainOrder,
     curtainLength,
     subCrownClumping: clamp(
-      0.68 +
-        0.26 * pads +
-        0.28 * clusters +
-        0.26 * (sp.lobes ?? 0) -
-        0.18 * sp.leader,
-      0.20,
+      0.12 +
+        0.54 * pads +
+        0.50 * clusters +
+        0.58 * (sp.lobes ?? 0) -
+        0.08 * sp.leader,
+      0.06,
       0.92,
     ),
     shadeTolerance: clamp(

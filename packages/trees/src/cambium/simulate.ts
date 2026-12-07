@@ -1508,6 +1508,20 @@ class TreeArena {
       !isExcurrentWhorled && dna.curtainLength < 0.8 && order >= 1 && dna.matureHeight >= 15 && initDy > 0.14
         ? 1 + (0.36 + 0.18 * dna.gnarl) * smoothstep01((initDy - 0.14) / 0.42) * clamp((0.90 - curTopH / dna.matureHeight) / 0.45, 0.28, 1.0)
         : 1;
+    const umbrellaRibVault =
+      dna.roofFlattening >= 0.70 && dna.apicalDominance <= 0.42 && dna.trunkLeanDeg < 4 && order >= 1 && order <= 2
+        ? 1 +
+          (order === 1 ? 0.30 : 0.18) *
+            clamp((dna.roofFlattening - 0.55) / 0.35, 0.3, 1.0) *
+            clamp(dna.lateralExtension / 0.95, 0.7, 1.35)
+        : 1;
+    const weepingArchVault =
+      dna.curtainLength >= 1.25 && dna.curtainOrder >= 2 && order >= 1 && order < dna.curtainOrder
+        ? 1 +
+          0.26 *
+            clamp(dna.lateralExtension / 0.85, 0.5, 1.35) *
+            clamp(1.0 - order * 0.22, 0.35, 0.85)
+        : 1;
     const ceilingDamp = curTopH >= dna.matureHeight * 0.92 ? clamp(1 - (curTopH / dna.matureHeight - 0.92) / 0.18, 0.38, 1) : 1;
     const thigmoStunt = 1 / (1 + 0.65 * dna.thigmoThickening * windEth);
     const stepLen =
@@ -1515,6 +1529,8 @@ class TreeArena {
       orderLenScale *
       apicalRelease *
       tallVault *
+      umbrellaRibVault *
+      weepingArchVault *
       ceilingDamp *
       thigmoStunt *
       clamp(0.72 + 0.18 * vig, 0.58, 1.24) *
@@ -1968,10 +1984,11 @@ class TreeArena {
           const sTipDz = colTmp[3];
           const hasNb = Boolean(neighbors && neighbors.length > 0);
           const isTrueDecurrent = decurrentStrength > 0.25 && tipH >= dna.matureHeight * Math.max(0.22, dna.crownBreakFrac * 0.9);
+          const isUmbrellaBreak = isTrueDecurrent && dna.roofFlattening >= 0.70 && dna.apicalDominance <= 0.42 && dna.trunkLeanDeg < 4;
           const forks = isTrueDecurrent ? (rng.chance(0.55) ? 5 : 4) : rng.chance(0.65) ? 4 : 3;
           const testAng = clamp(dna.branchAngleDeg * 0.55, 22, 42) * DEG;
           for (let b = 0; b < forks; b++) {
-            const ba = nodeAz + (b * Math.PI * 2) / forks + rng.range(-0.22, 0.22);
+            const ba = nodeAz + (b * Math.PI * 2) / forks + (isUmbrellaBreak ? rng.range(-0.15, 0.15) : rng.range(-0.22, 0.22));
             coneDirInto(d[0], d[1], d[2], testAng, ba, this.budDirTmp);
             candBa[b] = ba;
             candAlign[b] = this.budDirTmp[0] * sTipDx + this.budDirTmp[2] * sTipDz;
@@ -1986,8 +2003,10 @@ class TreeArena {
             const isVault = hasNb ? b === bestIdx || (hasLightBias && candAlign[b] > 0.15) : isTrueDecurrent ? true : b < 3;
             const fAng = isCentralLeader
               ? clamp(dna.branchAngleDeg * 0.28, 12, 22)
-              : isTrueDecurrent
-                ? clamp(dna.branchAngleDeg * (0.48 + 0.10 * b) + rng.range(-4, 4), 22, 62)
+              : isUmbrellaBreak
+                ? clamp(dna.branchAngleDeg * (0.64 + 0.08 * b) + rng.range(-3.5, 3.5), 34, 64)
+                : isTrueDecurrent
+                  ? clamp(dna.branchAngleDeg * (0.48 + 0.10 * b) + rng.range(-4, 4), 22, 62)
                 : b === 0
                   ? clamp(dna.branchAngleDeg * 0.44, 18, 30)
                   : b === 1

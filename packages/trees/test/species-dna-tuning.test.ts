@@ -5,6 +5,8 @@ import {
   checkSpecies,
   compileCambiumDnaFromTraits,
   decodeCambiumDna,
+  growCambiumTree,
+  growTree,
   simulateCambiumTree,
   speciesToCambiumDna,
 } from "../src/index.ts";
@@ -93,4 +95,36 @@ test("Contextual plasticity and explicit trait overrides modulate calibrated sp.
   const syc = ALL_SPECIES.find((s) => s.name === "California sycamore")!;
   assert.equal(speciesToCambiumDna({ ...syc, lean: 0 }).trunkLeanDeg, 0, "lean: 0 zeroes trunkLeanDeg");
   assert.equal(speciesToCambiumDna({ ...syc, zigzagRun: undefined }).elbowRun, 0, "zigzagRun: undefined zeroes elbowRun");
+});
+
+test("Cambium v2 foliage clumps maintain radius gradation, balanced LAI, and smooth broadleaf domes", () => {
+  for (const name of ["Beech", "Sugar maple", "Hornbeam", "Plane", "Ash"]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!;
+    assert.ok(compileCambiumDnaFromTraits(sp).subCrownClumping <= 0.28, `${name} trait subCrownClumping <= 0.28`);
+    assert.ok(speciesToCambiumDna(sp).subCrownClumping <= 0.28, `${name} DNA subCrownClumping <= 0.28`);
+  }
+
+  for (const sp of ALL_SPECIES) {
+    if (sp.architecture === "palm") continue;
+    const dna = speciesToCambiumDna(sp);
+    assert.ok(dna.matureYears <= 36, `${sp.name} matureYears=${dna.matureYears} <= 36`);
+    const sz = { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius };
+    const cls = growTree(sp, sz, 42);
+    const cam = growCambiumTree(sp, sz, 42);
+    let clsSumR2 = 0;
+    for (let i = 0; i < cls.clumps.count; i++) clsSumR2 += cls.clumps.radius[i] ** 2;
+    let camSumR2 = 0;
+    let minR = Infinity;
+    let maxR = 0;
+    for (let i = 0; i < cam.clumps.count; i++) {
+      const r = cam.clumps.radius[i];
+      camSumR2 += r * r;
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+    }
+    const laiRatio = camSumR2 / Math.max(1e-3, clsSumR2);
+    const rGrad = maxR / Math.max(1e-3, minR);
+    assert.ok(laiRatio >= 0.70 && laiRatio <= 2.65, `${sp.name} LAI ratio ${laiRatio.toFixed(2)} in [0.70, 2.65]`);
+    assert.ok(rGrad >= 1.30, `${sp.name} clump radius gradation ${rGrad.toFixed(2)} >= 1.30`);
+  }
 });

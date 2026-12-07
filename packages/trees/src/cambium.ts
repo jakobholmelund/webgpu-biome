@@ -80,7 +80,7 @@ function fitCambiumToGrownTree(
   sp: TreeSpecies,
   size: TreeSize,
   _stand: Stand | undefined,
-  options: { singleStem: boolean; footStems?: number; joinedForks?: boolean; seed?: number },
+  options: { singleStem: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna },
 ): GrownTree {
   const src = sim.skeleton;
   const srcN = src.count;
@@ -103,7 +103,7 @@ function fitCambiumToGrownTree(
   const pads = clamp(sp.pads ?? 0, 0, 1);
   const clScale = clusters > 0 ? 1 + 0.32 * clusters : 1;
   const baseClumpR = clamp(
-    (isCurtainWeep ? 0.38 : isShrub ? 0.56 : size.height <= 7.5 ? 0.68 : isSmallTree ? 0.52 : 0.42) *
+    (isCurtainWeep ? 0.36 : isPendulous ? 0.34 : isShrub ? 0.56 : size.height <= 7.5 ? 0.68 : isSmallTree ? 0.52 : 0.42) *
       sp.clumpSize *
       clScale *
       Math.sqrt(size.height / Math.max(0.5, sp.height)),
@@ -517,7 +517,8 @@ function fitCambiumToGrownTree(
         });
       }
 
-      const rk = clamp(baseClumpR * (0.74 + 0.40 * tw.sky[k]) * clamp(tw.scale[k], 0.78, 1.24), 0.08, maxInitClumpR);
+      const shellFine = 1.04 - 0.30 * clamp(tw.sky[k], 0, 1);
+      const rk = clamp(baseClumpR * shellFine * clamp(tw.scale[k], 0.76, 1.22), 0.08, maxInitClumpR);
       const tipAdvance = dstNode >= 0 && !skKids[attach] && !isCurtainWeep ? 0.22 * rk : 0;
       const cx = (dstNode >= 0 ? (1 - wTw) * sk.x[attach] + wTw * txIso : txIso) + twigDir[0] * tipAdvance;
       const cyRaw = (dstNode >= 0 ? (1 - wTw) * sk.y[attach] + wTw * tyIso : tyIso) + twigDir[1] * tipAdvance;
@@ -741,7 +742,7 @@ function fitCambiumToGrownTree(
         ? Math.round((sp.shootFlushes === "multiple" ? 390 : pads >= 0.6 ? 340 : 290) * openScale * clusterThin)
         : isWhorledConifer
           ? Math.round((pads >= 0.6 ? 310 : 270) * openScale)
-          : Math.round((isPendulous ? 215 : 250) * openScale * clusterThin);
+          : Math.round((isPendulous ? 305 : sp.openness < 0.25 && !isWhorledConifer && !isPine ? 295 : 255) * openScale * clusterThin);
   const gap = isCurtainWeep
     ? 0.22
     : isWhorledConifer
@@ -752,7 +753,7 @@ function fitCambiumToGrownTree(
           ? (pads >= 0.6 ? 0.20 : 0.28) + 0.14 * sp.openness + 0.12 * clusters
           : isSmallTree
             ? 0.22 + 0.14 * sp.openness + 0.12 * clusters
-            : 0.34 + 0.18 * sp.openness + 0.16 * clusters;
+            : (isPendulous ? 0.25 : 0.34) + 0.16 * sp.openness + 0.16 * clusters;
 
   const rest = pool.filter((c) => !preferred.has(c)).sort((a, b) => b.sky - a.sky);
   const span = 1.28 * Math.cbrt(Math.max(0.2, size.crownRadius ** 2 * Math.max(0.5, depth)) / Math.max(1, budget));
@@ -830,10 +831,35 @@ function fitCambiumToGrownTree(
     }
   }
 
-  const maxExpand = isCurtainWeep ? 1.35 : isWhorledConifer ? (pads >= 0.6 ? 2.0 : 1.60) : isPine ? 1.60 : isShrub || size.height <= 7.5 ? 2.25 : isSmallTree ? 1.85 : 1.55;
+  const maxExpand = isCurtainWeep ? 1.48 : isWhorledConifer ? (pads >= 0.6 ? 1.85 : 1.55) : isPine ? 1.52 : isShrub || size.height <= 7.5 ? 2.15 : isSmallTree ? 1.75 : 1.55;
+  let rawSumR2 = 0;
   for (let g = 0; g < kept.length; g++) {
     const c = kept[g];
-    c.r = clamp(Math.max(c.baseR, Math.min(maxExpand * c.baseR, maxClumpR, Math.sqrt(accumArea[g]))), 0.09, maxClumpR);
+    const mult = accumArea[g] / Math.max(1e-4, c.initArea);
+    const shellCap = isShrub || size.height <= 7.5 || isCurtainWeep ? maxExpand : 1.46 - 0.34 * clamp(c.sky, 0, 1);
+    const growMult = Math.min(maxExpand, shellCap, 1 + 0.24 * Math.log1p(Math.max(0, mult - 1)));
+    c.r = clamp(Math.max(c.baseR, c.baseR * growMult), 0.09, maxClumpR);
+    rawSumR2 += c.r * c.r;
+  }
+  const baseEnvelopeArea = size.crownRadius ** 2 + 0.55 * size.crownRadius * depth;
+  const dnaDens = options.dna ? clamp(options.dna.foliageDensity, 0.45, 1.75) : 1.0;
+  const openFactor = isCurtainWeep
+    ? clamp(1.22 + 0.35 * (1 - sp.openness), 1.05, 1.55)
+    : clamp(0.62 + 0.50 * (1 - sp.openness) + 0.16 * clusters, 0.52, 1.42);
+  const targetCrownArea = baseEnvelopeArea * openFactor * (0.76 + 0.24 * dnaDens);
+  const maxSumR2 = (isCurtainWeep ? 1.55 : 1.36) * targetCrownArea;
+  const minSumR2 = (isCurtainWeep ? 1.05 : 0.88) * targetCrownArea;
+  const laiScale =
+    rawSumR2 > 1e-4
+      ? rawSumR2 > maxSumR2
+        ? clamp(Math.sqrt(maxSumR2 / rawSumR2), 0.54, 1.0)
+        : rawSumR2 < minSumR2
+          ? clamp(Math.sqrt(minSumR2 / rawSumR2), 1.0, 1.32)
+          : 1.0
+      : 1.0;
+  for (let g = 0; g < kept.length; g++) {
+    const c = kept[g];
+    c.r = clamp(c.r * laiScale, 0.09, maxClumpR * 1.15);
     c.y = Math.max(c.y, isCurtainWeep ? Math.max(0.38, c.r + 0.02) : c.r * 0.96 + 0.01);
   }
 
@@ -997,6 +1023,7 @@ export function growCambiumGrove(
       footStems: m.footStems,
       joinedForks: m.joinedForks,
       seed: m.seed,
+      dna: prep[idx].dna,
     });
     return m.naturalSize ? { ...fitted, size: target } : fitted;
   });
@@ -1093,6 +1120,7 @@ export function growCambiumTree(
     footStems: reqStems,
     joinedForks: options.joinedForks,
     seed,
+    dna,
   });
   return options.naturalSize ? { ...fitted, size: target } : fitted;
 }
