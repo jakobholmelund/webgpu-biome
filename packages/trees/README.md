@@ -108,7 +108,7 @@ trees.update(renderer, camera, timeSeconds);
   step at a time, the page given its turn between steps, so a host's
   loading card keeps moving. What was grown is kept between visits
   (IndexedDB, `cache`, on by default), keyed by the version of what it
-  makes (`TREES_VERSION`: 0.5.2 still, as 0.5.3 makes the same trees) and
+  makes (`TREES_VERSION`: 0.5.2 still, as 0.5.3 and 0.5.4 make the same trees) and
   everything each variant was grown from, so a second visit grows nothing
   and a changed key grows again; `clearStoredTrees()` lets go of it.
 
@@ -213,7 +213,7 @@ trees.update(renderer, camera, timeSeconds);
   buffers of 1 MB or more one load makes went from 344 MB (81) to 97 MB
   (34), a first visit and a reload alike; the realistic look's from
   1,154 MB to 699 MB. The trees are byte for byte what they were, so what
-  0.5.3 kept is still taken.
+  0.5.2 and 0.5.3 kept is still taken.
 - **Fewer, smaller shaders**: a set's render pipelines take their strides,
   depths and lists from uniforms, so the near wood's three depths share one
   pipeline, the foot's close and far trees one, and the middle and far
