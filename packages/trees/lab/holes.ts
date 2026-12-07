@@ -279,6 +279,7 @@ async function main() {
   else if (mode === "memory") await memory();
   else if (mode === "attrs") await attrs();
   else if (mode === "heap") await heap();
+  else if (mode === "loadmem") await loadmem();
   else await pictures();
 
   /**
@@ -832,6 +833,94 @@ async function main() {
    * What the page's JavaScript holds, garbage collected (tools/holes.mjs answers each mark): with nothing made, a
    * course's set made as the game makes it and drawn on its first hole, after hole changes, and let go.
    */
+  /**
+   * `mode=loadmem`: one load of a course's set as the game makes it (`createTreesAsync`, kept between visits, `workers`
+   * (default 4) at work, `most` (default 4) shapes a species), on a page of its own: `step=first` with the store
+   * emptied first (the trees grown), `step=kept` with what the step before kept (a reload). Run by tools/loadmem.mjs,
+   * which notes every typed array and ArrayBuffer of 1 MB or more the page makes during the load (its stack, and
+   * whether it is alive once the garbage is collected) and reads the tab's and the graphics process's `footprint`
+   * meanwhile. `hash=1`: instead, each mesh's attributes and index hashed (SHA-256) once the set is `ready`, before it
+   * is drawn (once drawn, the page lets go of them), and the textures' arrays too: a version's trees against another's.
+   */
+  async function loadmem() {
+    const lib = await loadLib(libName);
+    const whole = courseOf(lib);
+    const opts: TreesOptions = { ...optionsFor(holes[0], whole.trees), variants: capped ?? { mostShapes: 4 } };
+    const step = q.get("step") ?? "first";
+    const workers = Number(q.get("workers") ?? 4);
+    const rec = window as unknown as { __rec?: boolean; __allocSummary?: () => unknown };
+    if (step === "first") await lib.clearStoredTrees();
+    for (let i = 0; i < 6; i++) {
+      await nextFrame();
+      renderer.render(scene, camera);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+    console.log("loadmem start");
+    rec.__rec = true;
+    const t0 = performance.now();
+    let dealtAt = NaN;
+    const set = await lib.createTreesAsync(opts, {
+      workers,
+      dealt: () => {
+        dealtAt = performance.now() - t0;
+        console.log("loadmem dealt");
+      },
+    });
+    const madeAt = performance.now() - t0;
+    console.log("loadmem made");
+    await set.ready;
+    if (q.has("hash")) {
+      rec.__rec = false;
+      const hex = async (a: ArrayBufferView) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(a.buffer, a.byteOffset, a.byteLength).slice()))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+      const out: Record<string, string> = {};
+      const names = new Map<string, number>();
+      const meshes: THREE.Mesh[] = [];
+      set.object.traverse((o) => {
+        if ((o as THREE.Mesh).geometry) meshes.push(o as THREE.Mesh);
+      });
+      for (const m of meshes) {
+        const g = m.geometry as THREE.BufferGeometry;
+        const n = names.get(m.name) ?? 0;
+        names.set(m.name, n + 1);
+        const kind = `${m.name}#${n}`;
+        const all: [string, THREE.BufferAttribute][] = Object.entries(g.attributes) as [string, THREE.BufferAttribute][];
+        if (g.index) all.push(["(index)", g.index]);
+        for (const [name, a] of all) out[`${kind} ${name} ${(a.array as ArrayBufferView).constructor.name}×${a.itemSize}`] = await hex(a.array as ArrayBufferView);
+      }
+      const geometry = Object.keys(out).length;
+      // (Every other array the set holds: its textures' (but the far trees' two, drawn on the card) and uniforms.)
+      let k = 0;
+      for (const [path, a] of arrays(set)) if (!/geometry/.test(path)) out[`other ${k++} ${path.replace(/<\d+>|\[\d+\]/g, "")} ${a.constructor.name}`] = await hex(a);
+      let all = "";
+      for (const v of Object.values(out)) all += v;
+      log(`loadmem hash ${step} ${look}: ${geometry} geometry arrays, ${Object.keys(out).length - geometry} others, all ${await hex(new TextEncoder().encode(all))}, made ${madeAt.toFixed(0)} ms`);
+      await save(`loadmem-hash-${course}-${look}-${step}-${q.get("tag") ?? "x"}.json`, JSON.stringify(out, null, 1));
+      set.dispose();
+      log("done");
+      return;
+    }
+    scene.add(set.object);
+    look_at(views(holes[0]).high);
+    for (let i = 0; i < 30; i++) {
+      await nextFrame();
+      frame(set);
+    }
+    const drawnAt = performance.now() - t0;
+    rec.__rec = false;
+    console.log("loadmem end");
+    // (The workers let go once idle, and the footprint left to settle.)
+    await new Promise((r) => setTimeout(r, 4000));
+    await new Promise<unknown>((r) => {
+      (window as unknown as { __heapAck: (u: unknown) => void }).__heapAck = r;
+      console.log("heap? end");
+    });
+    log(`loadmem ${step} ${look}: dealt ${dealtAt.toFixed(0)} ms, made ${madeAt.toFixed(0)} ms, drawn ${drawnAt.toFixed(0)} ms, ${set.plan.variants.length} variants`);
+    if (rec.__allocSummary) log(`loadmem allocs ${JSON.stringify(rec.__allocSummary())}`);
+    scene.remove(set.object);
+    set.dispose();
+    log("done");
+  }
+
   async function heap() {
     const lib = await loadLib(libName);
     const make = q.get("make") ?? "async";
