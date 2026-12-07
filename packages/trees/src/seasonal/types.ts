@@ -55,6 +55,8 @@ export interface SeasonalGrowthOptions {
   footStems?: number;
   /** Site changes effective at the start of a one-based flush. Use OPEN_STAND to open a clearing. */
   siteHistory?: readonly { fromFlush: number; stand: Stand }[];
+  /** Keep developmental flush dimensions instead of stretching early flushes to full adult survey size. */
+  naturalSize?: boolean;
 }
 
 /** Most recent site change effective at this flush. On a tie the last entry wins. */

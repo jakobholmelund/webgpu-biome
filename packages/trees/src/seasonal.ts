@@ -23,5 +23,21 @@ export function growSeasonalTree(species: TreeSpecies, size: TreeSize, seed: num
   const target = seasonalSpecimenSize(species, size);
   if (species.architecture === "palm") return growPalm(species, target, seed, undefined, false, options.singleStem, options.footStems !== undefined);
   const skeleton = growSeasonalShoots(species, target, seed, stand, options);
-  return seasonalTreeOutput(species, target, seed, skeleton, options, standAtFlush(stand, options.siteHistory, skeleton.flushes));
+  const activeStand = standAtFlush(stand, options.siteHistory, skeleton.flushes);
+  if (!options.naturalSize) {
+    return seasonalTreeOutput(species, target, seed, skeleton, options, activeStand);
+  }
+  let rawTop = 0.3;
+  for (const n of skeleton.nodes) {
+    if (n.alive && !n.shed && n.y > rawTop) rawTop = n.y;
+  }
+  const scale = Math.min(1.45, Math.max(0.08, rawTop / Math.max(0.5, target.height)));
+  const emergentTarget: TreeSize = {
+    height: Math.max(0.3, target.height * scale),
+    crownRadius: Math.max(0.15, target.crownRadius * Math.pow(scale, 0.9)),
+    crownBase: target.crownBase * scale,
+    trunkRadius: Math.max(0.005, target.trunkRadius * Math.pow(scale, 1.25)),
+  };
+  const out = seasonalTreeOutput(species, emergentTarget, seed, skeleton, options, activeStand);
+  return { ...out, size: target };
 }

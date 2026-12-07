@@ -18,6 +18,8 @@ export interface CambiumGrowthOptions {
   joinedForks?: boolean;
   /** Optional `CambiumDna` parameter overrides merged over `speciesToCambiumDna(species)`. */
   dna?: Partial<CambiumDna>;
+  /** Keep emergent metric dimensions from simulation instead of fitting to survey target height. */
+  naturalSize?: boolean;
 }
 
 interface WoodPt {
@@ -808,15 +810,21 @@ export function growCambiumTree(
   const dna = options.dna ? clampDna({ ...compiled, ...options.dna }) : compiled;
   const singleStem = Boolean(options.singleStem) && sp.architecture !== "shrub";
   const form = formOf(sp, seed, stand);
+  const dnaStems =
+    options.dna?.basalStems !== undefined && Number.isFinite(options.dna.basalStems)
+      ? Math.max(1, Math.min(16, Math.round(options.dna.basalStems)))
+      : undefined;
   const reqStems = singleStem
     ? 1
     : options.footStems !== undefined
       ? Math.max(1, Math.min(16, Math.round(options.footStems)))
-      : sp.architecture === "shrub"
-        ? Math.max(2, Math.min(12, Math.round(sp.stems ?? 5)))
-        : form.clump && form.stems >= 2
-          ? Math.max(2, Math.min(4, form.stems))
-          : undefined;
+      : dnaStems !== undefined
+        ? dnaStems
+        : sp.architecture === "shrub"
+          ? Math.max(2, Math.min(12, Math.round(sp.stems ?? 5)))
+          : form.clump && form.stems >= 2
+            ? Math.max(2, Math.min(4, form.stems))
+            : undefined;
   const frac = clamp(target.height / Math.max(0.5, species.height), 0.12, 1.3);
   const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
   const sim = simulateCambiumTree(dna, seed, {
@@ -827,10 +835,19 @@ export function growCambiumTree(
     singleStem,
     footStems: reqStems,
   });
-  return fitCambiumToGrownTree(sim, sp, target, stand, {
+  const fitTarget: TreeSize = options.naturalSize
+    ? {
+        height: Math.max(0.3, sim.height),
+        crownRadius: Math.max(0.15, sim.crownRadius),
+        crownBase: Math.min(Math.max(0.3, sim.height) * 0.9, Math.max(0, sim.crownBase)),
+        trunkRadius: Math.max(0.005, sim.trunkRadius),
+      }
+    : target;
+  const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, stand, {
     singleStem,
     footStems: reqStems,
     joinedForks: options.joinedForks,
     seed,
   });
+  return options.naturalSize ? { ...fitted, size: target } : fitted;
 }
