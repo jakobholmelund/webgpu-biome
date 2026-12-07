@@ -1,6 +1,8 @@
 // The trees' workers: a few module workers (growWorker.ts) the page hands its growing and its palms' pictures to
-// (work.ts), so it keeps drawing while they work, and they work side by side. Made when first wanted, let go a
-// little after the last job is done. Where a worker cannot be had (no Worker, a bundler that left its module
+// (work.ts), so it keeps drawing while they work, and they work side by side. Made when first wanted, let go as
+// soon as the last job they were dealt is answered (in the page's next task; each closes itself once what it was
+// keeping in the store is kept): what a worker grew it no longer holds, nor its garbage, while the page puts the trees
+// together. A later job makes them again. Where a worker cannot be had (no Worker, a bundler that left its module
 // behind, a page that forbids it), the jobs come back refused (`WorkerGone`) and the page does them itself.
 //
 // The jobs asked for in one turn of the page are dealt out together, in the microtask after it, once the workers
@@ -51,6 +53,8 @@ interface Slot {
   load: number;
   /** The timer that takes it for one that never loads. */
   loading: ReturnType<typeof setTimeout>;
+  /** Whether it has been dealt a job: then let go as soon as none is waiting or at work (else after `IDLE_MS`). */
+  worked: boolean;
 }
 
 /**
@@ -69,7 +73,7 @@ export interface Dealt {
 }
 
 /** What the page tells a worker: jobs to add to its list, or another worker to take jobs from (and give them to). */
-export type ToWorker = { jobs: Dealt[] } | { peer: MessagePort; id: number } | { you: number };
+export type ToWorker = { jobs: Dealt[] } | { peer: MessagePort; id: number } | { you: number } | { close: true };
 
 /**
  * What a worker tells the page: that its modules are in, or what a job made; `at`: when (its clock, from the time
@@ -77,8 +81,10 @@ export type ToWorker = { jobs: Dealt[] } | { peer: MessagePort; id: number } | {
  */
 export type FromWorker = { ready: true } | { id: number; ok: true; value: unknown; at: number; ms: number; by: number } | { id: number; ok: false; error: string; at: number; ms: number; by: number };
 
-/** How long after its last job the workers are let go (ms). */
+/** How long workers made ahead (`makeWorkersAhead`) wait for a job before they are let go (ms). */
 const IDLE_MS = 3000;
+/** How long a worker told to close may take to keep what it was keeping before it is ended all the same (ms). */
+const CLOSE_MS = 60000;
 /** How long a worker may take to load its modules before it is taken for one that never will (ms). */
 const LOAD_MS = 30000;
 /**
@@ -98,6 +104,8 @@ let nextSlot = 1;
 let nextGather = 1;
 /** The worker each gathering job was dealt to, by its key, until it is answered. */
 const gatherAt = new Map<number, number>();
+/** Workers told to close and not yet ended for sure: ended at once if the workers are let go (`letWorkersGo`). */
+const closing = new Set<Worker>();
 let dealing = false;
 let idle: ReturnType<typeof setTimeout> | null = null;
 /** When the first worker came up, waiting for the rest (`deal`), and the timer that deals without them. */
@@ -130,6 +138,8 @@ function refuseAll(why: string): void {
   doing.clear();
   for (const s of slots) s.worker.terminate();
   slots = [];
+  for (const w of closing) w.terminate();
+  closing.clear();
   for (const w of refused) w.reject(new WorkerGone(why));
 }
 
@@ -147,7 +157,7 @@ function spawn(): Slot | null {
     breakDown();
     return null;
   }
-  const slot: Slot = { id: nextSlot++, worker, ready: false, load: 0, loading: 0 as unknown as ReturnType<typeof setTimeout> };
+  const slot: Slot = { id: nextSlot++, worker, ready: false, load: 0, loading: 0 as unknown as ReturnType<typeof setTimeout>, worked: false };
   slot.loading = setTimeout(() => {
     if (!slot.ready && slots.includes(slot)) breakDown();
   }, LOAD_MS);
@@ -197,21 +207,54 @@ function mostWanted(atLeast = 0): number {
   let m = atLeast;
   for (const w of queue) m = Math.max(m, w.most);
   for (const w of doing.values()) m = Math.max(m, w.most);
-  if (doing.size === 0 && m > 0)
-    for (const s of slots.splice(m)) {
-      clearTimeout(s.loading);
-      s.worker.terminate();
-    }
+  if (doing.size === 0 && m > 0) for (const s of slots.splice(m)) closeSlot(s);
   return m;
 }
 
-/** Let the workers go a while after none has anything to do. */
+/**
+ * Let the workers go once none has anything to do: in the page's next task once they have done jobs (a job asked for
+ * in this one, or in the microtasks after it, as a set's growing is asked for once its looks in the store are
+ * answered, keeps them), or a while after they were made ahead with none yet.
+ */
 function idleCheck(): void {
   if (idle !== null) {
     clearTimeout(idle);
     idle = null;
   }
-  if (slots.length > 0 && queue.length === 0 && doing.size === 0) idle = setTimeout(letWorkersGo, IDLE_MS);
+  if (slots.length > 0 && queue.length === 0 && doing.size === 0) idle = setTimeout(closeIdle, slots.some((s) => s.worked) ? 0 : IDLE_MS);
+}
+
+/**
+ * The workers let go, none having anything to do: each told to close, which it does once what it was keeping in
+ * the store is kept (growWorker.ts), so nothing kept is cut short; ended all the same if it has not after
+ * `CLOSE_MS`. Gone from the pool at once: a job asked for after makes new ones.
+ */
+function closeIdle(): void {
+  idle = null;
+  if (queue.length > 0 || doing.size > 0) return;
+  if (grace !== null) {
+    clearTimeout(grace);
+    grace = null;
+  }
+  firstUp = NaN;
+  for (const s of slots.splice(0)) closeSlot(s);
+}
+
+/** A worker with nothing to do told to close (see `closeIdle`), out of the pool. */
+function closeSlot(s: Slot): void {
+  clearTimeout(s.loading);
+  const w = s.worker;
+  w.onmessage = null;
+  w.onerror = (e) => e.preventDefault();
+  w.onmessageerror = null;
+  w.postMessage({ close: true } satisfies ToWorker);
+  closing.add(w);
+  const end = setTimeout(() => {
+    closing.delete(w);
+    w.terminate();
+  }, CLOSE_MS);
+  // (In node, as the tests run it, the timer does not keep the process alive.)
+  (end as unknown as { unref?: () => void }).unref?.();
 }
 
 /** Deal in the microtask after this one (the jobs asked for in the same turn together). */
@@ -266,6 +309,7 @@ function deal(): void {
     let slot = up[0];
     for (const s of up) if (s.load < slot.load) slot = s;
     slot.load += w.cost;
+    slot.worked = true;
     const id = nextId++;
     doing.set(id, { ...w, slot });
     let list = lists.get(slot);

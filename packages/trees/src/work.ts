@@ -238,9 +238,21 @@ export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) =>
   if (key !== null) {
     const db = await storeDb();
     // (Copied into the store as it is put, so its buffers may be handed on at once.)
-    if (db) void storedPut(keptAs(job), key, value, db);
+    if (db) {
+      const put = storedPut(keptAs(job), key, value, db).catch(() => {});
+      keeping.add(put);
+      void put.finally(() => keeping.delete(put));
+    }
   }
   return value;
+}
+
+/** What `runJob` is keeping in the store and has not yet kept. */
+const keeping = new Set<Promise<unknown>>();
+
+/** Once what `runJob` was keeping in the store, when this was asked, is kept (or failed): a worker closes then. */
+export async function keptAllMade(): Promise<void> {
+  await Promise.allSettled([...keeping]);
 }
 
 /** Keep what a job made, from wherever it was made (here): as `runJob` keeps it, with `keep`. */

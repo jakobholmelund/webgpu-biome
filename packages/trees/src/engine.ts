@@ -36,8 +36,8 @@ import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTE
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
-import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
-import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { halfAttribute, halfAttributeJoined, halfLaid, heldHalf, indexAttribute, indexAttributeJoined } from "./half.ts";
+import { type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
@@ -63,7 +63,7 @@ import {
   packFootInto,
   unpackFeet,
 } from "./foot.ts";
-import { BONE_RIG_VEC4_STRIDE, DEFAULT_MAX_TREE_BONES, bindPiecesToBoneRig, buildTreeBoneRig, packVariantBoneRig } from "./skeletonRig.ts";
+import { BONE_RIG_VEC4_STRIDE, DEFAULT_MAX_TREE_BONES, type TreeBoneRig, type VariantLookup, bindPiecesToBoneRig, boneRigLookups, buildTreeBoneRig, packVariantBoneRig } from "./skeletonRig.ts";
 import { IMPOSTOR_COLLAR, IMPOSTOR_GUTTER, type ImpostorOptions, impostorBounds, impostorLayout } from "./impostor.ts";
 import { HIZ_BASE_H, HIZ_BASE_W, HIZ_MAX_UINT, type OcclusionMode, OCCLUSION_MODES, hizLayout } from "./hiz.ts";
 import { VIS_DEPTH_MAX, VIS_ID_BITS, VIS_ID_MAX, VIS_MICRO_MAX, VIS_PATCH_SIZE, VIS_TILE_SIZE } from "./visibility.ts";
@@ -478,8 +478,9 @@ export interface Trees {
  * (mips.ts): worked out once a page, then shared.
  */
 const atlasMips: Partial<Record<"painterly" | "sculpted" | "sheets" | "leaves" | "dabs", Pixels[]>> = {};
-function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs", cell = MARK_CELL, from?: Pixels, fill = 0): THREE.DataTexture {
-  const levels = (atlasMips[which] ??= coverageMips(from ?? (which === "painterly" ? painterlyAtlasPixels() : which === "sculpted" ? sculptedAtlasPixels() : which === "sheets" ? sheetAtlasPixels() : leafAtlasPixels()), cell, ALPHA_CUT, fill));
+function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs", cell = MARK_CELL, from?: Pixels | (() => Pixels), fill = 0): THREE.DataTexture {
+  // (`from` worked out only where its mips are not had yet: the dabs' are drawn once a page, not for every set.)
+  const levels = (atlasMips[which] ??= coverageMips((typeof from === "function" ? from() : from) ?? (which === "painterly" ? painterlyAtlasPixels() : which === "sculpted" ? sculptedAtlasPixels() : which === "sheets" ? sheetAtlasPixels() : leafAtlasPixels()), cell, ALPHA_CUT, fill));
   return atlasTexture(levels, which === "sheets" ? 4 : 1);
 }
 
@@ -672,6 +673,70 @@ function letGoOfNodes(m: THREE.Material): void {
 }
 
 /** The page's copy of a set of pieces let go once its meshes are made (`attributesOf`): its ranges stay, for the bake's draws. */
+/** A set of pieces' vertex buffers and indices as its meshes draw them. */
+interface Drawn {
+  attributes: [string, THREE.BufferAttribute][];
+  index: THREE.BufferAttribute;
+}
+
+/**
+ * Variants' pieces (the workers' wood) laid together for drawing, as `joinPieces` lays them and the meshes then make
+ * their buffers of them (16-bit where `half` and `heldHalf`, the bones bound, `bindPiecesToBoneRig`), the same numbers,
+ * without an array of them all in 32 bits in between: each buffer made straight from the variants' own, each variant
+ * bound alone (each vertex is bound by its own variant), into one array kept for the largest. Each variant's pieces
+ * let go of once laid. The pieces handed back keep their runs (`ranges`) and nothing else; `drawn`, their buffers.
+ */
+function joinedForDrawing(parts: Pieces[], rigs: readonly TreeBoneRig[], lookups: VariantLookup[], half: boolean): { pieces: Pieces; drawn: Drawn } {
+  const ranges: Pieces["ranges"] = [];
+  let indexAt = 0;
+  let vertexAt = 0;
+  for (const p of parts) {
+    for (const r of p.ranges) ranges.push({ ...r, firstIndex: r.firstIndex + indexAt, baseVertex: r.baseVertex + vertexAt });
+    indexAt += p.index.length;
+    vertexAt += p.attributes.position.array.length / p.attributes.position.size;
+  }
+  const attributes: [string, THREE.BufferAttribute][] = [];
+  const first = parts[0]?.attributes ?? {};
+  for (const [name, a] of Object.entries(first)) {
+    const arrays = parts.map((p) => p.attributes[name].array);
+    if (half && heldHalf(name)) attributes.push([name, halfAttributeJoined(arrays, a.size)]);
+    else {
+      const array = new Float32Array(arrays.reduce((n, x) => n + x.length, 0));
+      let at = 0;
+      for (const x of arrays) {
+        array.set(x, at);
+        at += x.length;
+      }
+      attributes.push([name, new THREE.BufferAttribute(array, a.size)]);
+    }
+  }
+  // (Bound as `withBoneAttr` binds a set that has pieces: each variant into one array kept for the largest, its numbers
+  // then laid in their place.)
+  if (indexAt > 0) {
+    const halfBones = half && heldHalf("aBone");
+    if (!first.position || !first.aLimb) attributes.push(["aBone", halfBones ? halfAttribute(new Float32Array(0), 2) : new THREE.BufferAttribute(new Float32Array(0), 2)]);
+    else {
+      const nodes = parts.every((p) => p.vertexNodes);
+      let most = 0;
+      for (const p of parts) most = Math.max(most, p.attributes.position.array.length / 3);
+      const scratch = new Float32Array(most * 2);
+      const laid = halfBones ? halfLaid(vertexAt, 2) : null;
+      const full = halfBones ? null : new Float32Array(vertexAt * 2);
+      let at = 0;
+      for (const p of parts) {
+        const b = bindPiecesToBoneRig(p.attributes, rigs, "wood", nodes ? p.vertexNodes : undefined, { lookups, out: scratch });
+        if (laid) laid.put(b);
+        else full!.set(b, at);
+        at += b.length;
+      }
+      attributes.push(["aBone", laid ? laid.attribute() : new THREE.BufferAttribute(full!, 2)]);
+    }
+  }
+  const index = indexAttributeJoined(parts.map((p) => p.index));
+  for (const p of parts) letGoOfPieces(p);
+  return { pieces: { attributes: {}, index: new Uint32Array(0), ranges }, drawn: { attributes, index } };
+}
+
 function letGoOfPieces(set: Pieces): void {
   for (const a of Object.values(set.attributes)) a.array = new Float32Array(0);
   set.index = new Uint32Array(0);
@@ -1470,14 +1535,46 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
   yield;
   const builtWood = made?.wood;
-  const nearWood = builtWood ? { upper: joinPieces(builtWood.map((w) => w.upper)), footClose: joinPieces(builtWood.map((w) => w.footClose)), footFar: joinPieces(builtWood.map((w) => w.footFar)) } : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
-  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) => (t === 0 ? nearWood.upper : builtWood ? joinPieces(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false)));
-  // (Each variant's wood as the workers built it, laid together now: their own copies let go of.)
-  for (const w of builtWood ?? []) for (const p of [w.upper, w.footClose, w.footFar, w.mid, w.far]) letGoOfPieces(p);
+  const halfVertices = (options.vertices ?? "half") === "half";
+  /**
+   * Each variant's wood as the workers built it, laid together for drawing (`joinedForDrawing`): its vertex buffers
+   * made straight from the variants' pieces, its bones bound variant by variant, and no array of them all laid
+   * together on the page; each variant's own let go of as it is laid. The sets' pieces keep only their runs.
+   */
+  const joinedDrawn = new Map<Pieces, Drawn>();
+  /** The bone rigs' lookups, worked out once for every binding of this set (`bindPiecesToBoneRig`). */
+  const rigLookups = boneRigLookups(boneRigs);
+  const joinWood = (parts: Pieces[]): Pieces => {
+    const { pieces, drawn } = joinedForDrawing(parts, boneRigs, rigLookups, halfVertices);
+    joinedDrawn.set(pieces, drawn);
+    return pieces;
+  };
+  const nearWood = builtWood ? { upper: joinWood(builtWood.map((w) => w.upper)), footClose: joinWood(builtWood.map((w) => w.footClose)), footFar: joinWood(builtWood.map((w) => w.footFar)) } : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
+  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) => (t === 0 ? nearWood.upper : builtWood ? joinWood(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false)));
+  /** How many indices a set of pieces draws (one laid for drawing keeps none of its own). */
+  const indicesOf = (s: Pieces) => joinedDrawn.get(s)?.index.count ?? s.index.length;
   yield;
+  /**
+   * The sets' bones in 16 bits, made as they are bound (`withBoneAttr`): each set bound into one array kept for the
+   * largest, then laid 16-bit, as `piecesAttributes` would lay its 32-bit `aBone`.
+   */
+  const halfBones = new Map<Pieces, THREE.BufferAttribute>();
+  let boneScratch = new Float32Array(0);
   const withBoneAttr = (sets: Pieces[], kind: "wood" | "foliage" | "sheet" | "stroke" | "palm") => {
     for (const s of sets) {
-      if (s.index.length > 0) s.attributes.aBone = { array: bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes), size: 2 };
+      // (Those laid for drawing were bound as they were laid.)
+      if (s.index.length === 0 || joinedDrawn.has(s)) continue;
+      if (!(halfVertices && heldHalf("aBone", frondSets.includes(s))) || !s.attributes.position || !s.attributes.aLimb) {
+        s.attributes.aBone = { array: bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes, { lookups: rigLookups }), size: 2 };
+        continue;
+      }
+      const n = (s.attributes.position.array.length / 3) * 2;
+      if (boneScratch.length < n) boneScratch = new Float32Array(n);
+      const laid = halfLaid(n / 2, 2);
+      laid.put(bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes, { lookups: rigLookups, out: boneScratch }));
+      halfBones.set(s, laid.attribute());
+      // (Its place among the attributes kept, for their order; its numbers are in `halfBones`.)
+      s.attributes.aBone = { array: new Float32Array(0), size: 2 };
     }
   };
   withBoneAttr(dabSets, "foliage");
@@ -2913,7 +3010,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     });
     return atlasTexture(coverageMips(px, C, ALPHA_CUT, 0), 1);
   };
-  const atlas = scanned ? drawnCards() : real ? markAtlas("leaves") : look === "painterly" ? markAtlas("painterly") : look === "sculpted" ? markAtlas("sculpted") : markAtlas("dabs", 128, makeDabPixels());
+  const atlas = scanned ? drawnCards() : real ? markAtlas("leaves") : look === "painterly" ? markAtlas("painterly") : look === "sculpted" ? markAtlas("sculpted") : markAtlas("dabs", 128, makeDabPixels);
   // (A painterly conifer's sheets carry boughs of needles of their own; a realistic one's, its needle sprays.)
   const sheetAtlas = look === "painterly" && sheeted.some((k) => k) ? markAtlas("sheets", SHEET_CELL, undefined, 0.3) : null;
 
@@ -4207,13 +4304,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * Each set of pieces' attributes as made for its first mesh: a mesh drawing the same pieces again (the impostors'
    * bake) takes these, so the graphics card holds them once (three.js keeps a buffer for each attribute object).
    */
-  const halfVertices = (options.vertices ?? "half") === "half";
-  const attributesOf = new Map<Pieces, { attributes: [string, THREE.BufferAttribute][]; index: THREE.BufferAttribute }>();
+  const attributesOf = new Map<Pieces, Drawn>();
   const piecesAttributes = (set: Pieces) => {
     let got = attributesOf.get(set);
     if (!got) {
-      got = {
-        attributes: Object.entries(set.attributes).map(([name, a]) => [name, halfVertices && heldHalf(name, frondSets.includes(set)) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
+      got = joinedDrawn.get(set) ?? {
+        attributes: Object.entries(set.attributes).map(([name, a]) => [name, name === "aBone" && halfBones.has(set) ? halfBones.get(set)! : halfVertices && heldHalf(name, frondSets.includes(set)) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
         index: indexAttribute(set.index),
       };
       attributesOf.set(set, got);
@@ -4307,7 +4403,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       meshes.push({ mesh, tier: t, wood: true });
       yield;
     }
-    if (woodSets[t].index.length > 0) {
+    if (indicesOf(woodSets[t]) > 0) {
       // (Near, one mesh a depth of its bands, each drawing its trees' first bands from the same buffers.)
       const shared = t === 0 ? geometryOf(woodSets[t], woodArgs, TIERS) : null;
       for (let d = 0; d < (t === 0 ? WOOD_DEPTHS : 1); d++) {
@@ -4338,7 +4434,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         [nearWood.footClose, FOOT_CLOSE_LIST, "trees-foot-close"],
         [nearWood.footFar, FOOT_FAR_LIST, "trees-foot-far"],
       ] as const) {
-        if (footSet.index.length === 0) continue;
+        if (indicesOf(footSet) === 0) continue;
         const g = geometryOf(footSet, woodArgs, footList);
         // (The near feet close and far one material, each mesh drawing its own list.)
         const m = sharedMaterial("foot", () => {
@@ -4536,12 +4632,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // ---- Distant Octahedral Impostors & Software Visibility Splatting. ----
 
   const makeImpTex = () => {
-    const tex = new THREE.DataArrayTexture(
-      new Uint8Array(impLayout.atlasSize * impLayout.atlasSize * 4 * impLayout.layers),
-      impLayout.atlasSize,
-      impLayout.atlasSize,
-      impLayout.layers,
-    );
+    // (No texels of the page's: the graphics card makes a texture cleared to nought, as the page's zeros were, and
+    // the bakes draw into it there. Made with no data (`dataReady` false), three makes it on the card and uploads
+    // nothing: some 24 MB of zeros a texture the page no longer makes, nor the graphics process stages.)
+    const tex = new THREE.DataArrayTexture(null, impLayout.atlasSize, impLayout.atlasSize, impLayout.layers);
+    tex.source.dataReady = false;
     tex.format = THREE.RGBAFormat;
     tex.type = THREE.UnsignedByteType;
     tex.colorSpace = THREE.NoColorSpace;
@@ -4551,7 +4646,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     tex.mipmapsAutoUpdate = false;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
-    // (Its texels are the bakes', drawn into it on the graphics card: the page's zeros are only its first upload.)
     return freedOnceUploaded(tex);
   };
   const impAlbedoTex = makeImpTex();
@@ -5841,7 +5935,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   let lastTimeS = Number.NaN;
   let gustPhase = 0;
   let forceCount = 0;
-  const pieces = TIER_SHAPES.map((_, t) => ({ dabs: dabSets[t].index.length / 6, wood: woodSets[t].index.length / 3, sheets: sheetSets[t].index.length / 3, fronds: frondSets[t].index.length / 3 }));
+  const pieces = TIER_SHAPES.map((_, t) => ({ dabs: dabSets[t].index.length / 6, wood: indicesOf(woodSets[t]) / 3, sheets: sheetSets[t].index.length / 3, fronds: frondSets[t].index.length / 3 }));
   // (The pieces' numbers are their meshes' now, let go of once the graphics card has them (`freedOnceDrawn`): the
   // page's own copies of them let go of here. Their ranges stay, for the impostors' bake; the near wood a host asks
   // of the page is built again, a variant at a time (`extractNearWoodTrianglesCpu`).)

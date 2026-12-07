@@ -78,11 +78,13 @@ export interface Pieces {
 
 export class Builder {
   /**
-   * Each attribute's numbers so far, as doubles (rounded to floats only by `done`), in typed arrays that grow as
-   * they fill: the near wood lays some millions of numbers a course, and as arrays of numbers, each vertex an object
-   * of arrays, laying them was half its time. `filled[k]` is how many of `floats[k]` are laid.
+   * Each attribute's numbers so far, in typed arrays that grow as they fill: the near wood lays some millions of
+   * numbers a course, and as arrays of numbers, each vertex an object of arrays, laying them was half its time.
+   * `filled[k]` is how many of `floats[k]` are laid. As 32-bit floats, each number rounded as it is laid, as `done`
+   * would round it; as doubles (`exact`), rounded only by `done`, for a builder that reads its numbers back as it
+   * goes (the sheets', `coverEnds`): half the memory where they are not.
    */
-  readonly floats: Record<string, Float64Array> = {};
+  readonly floats: Record<string, Float64Array | Float32Array> = {};
   readonly filled: Record<string, number> = {};
   readonly index: number[] = [];
   readonly ranges: Range[] = [];
@@ -93,14 +95,16 @@ export class Builder {
   readonly sizes: Record<string, number>;
   /** The attributes by number (`slot`), for laying numbers without looking them up by name. */
   private readonly names: string[];
-  private readonly data: Float64Array[];
+  private readonly data: (Float64Array | Float32Array)[];
+  private readonly Store: Float64ArrayConstructor | Float32ArrayConstructor;
   private readonly at: number[];
   private nodeBuf = new Int32Array(1024).fill(-1);
   private curNode = -1;
-  constructor(sizes: Record<string, number>) {
+  constructor(sizes: Record<string, number>, how: { exact?: boolean } = {}) {
     this.sizes = sizes;
     this.names = Object.keys(sizes);
-    this.data = this.names.map((k) => new Float64Array(1024 * sizes[k]));
+    this.Store = how.exact ? Float64Array : Float32Array;
+    this.data = this.names.map((k) => new this.Store(1024 * sizes[k]));
     this.at = this.names.map(() => 0);
     this.names.forEach((k, i) => {
       Object.defineProperty(this.floats, k, { get: () => this.data[i], enumerable: true });
@@ -125,11 +129,11 @@ export class Builder {
     return this.names.indexOf(k);
   }
   /** Room in an attribute's numbers for `more` of them. */
-  private room(i: number, more: number): Float64Array {
+  private room(i: number, more: number): Float64Array | Float32Array {
     let a = this.data[i];
     const need = this.at[i] + more;
     if (need > a.length) {
-      const b = new Float64Array(Math.max(need, 2 * a.length));
+      const b = new this.Store(Math.max(need, 2 * a.length));
       b.set(a.subarray(0, this.at[i]));
       this.data[i] = a = b;
     }
@@ -208,7 +212,10 @@ export class Builder {
   }
   done(): Pieces {
     const attributes: Pieces["attributes"] = {};
-    this.names.forEach((k, i) => (attributes[k] = { array: Float32Array.from(this.data[i].subarray(0, this.at[i])), size: this.sizes[k] }));
+    this.names.forEach((k, i) => {
+      const a = this.data[i];
+      attributes[k] = { array: a instanceof Float32Array ? a.slice(0, this.at[i]) : Float32Array.from(a.subarray(0, this.at[i])), size: this.sizes[k] };
+    });
     return {
       attributes,
       index: new Uint32Array(this.index),
@@ -1625,7 +1632,8 @@ const BOUGH_STEP = 0.62;
  * limb and its variant; `aSpine` from it to the sheet's middle line, across.
  */
 export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[], coarse = false): Pieces {
-  const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aLimb: 4, aSpine: 3 });
+  // (Doubles: `coverEnds` reads the sheets laid so far back, as they were worked out.)
+  const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aLimb: 4, aSpine: 3 }, { exact: true });
   trees.forEach((tree, v) => {
     b.begin();
     const kind = kinds[v] ?? -1;
