@@ -48,6 +48,27 @@ test("halfAttribute lays three at a vertex as four, the fourth nought, and two o
   assert.ok(Math.abs(two.getX(0) - 0.1) < 1e-4);
 });
 
+test("halfAttribute rounds as the widened copy it no longer makes did: every bit the same", () => {
+  let s = 11;
+  const src = new Float32Array(3 * 5000);
+  for (let i = 0; i < src.length; i++) {
+    s = (s * 16807) % 2147483647;
+    src[i] = ((s / 2147483647) * 2 - 1) * 10 ** ((i % 14) - 7);
+  }
+  src.set([0, -0, 65504, 65520, 2049, 1e-9, Infinity, -Infinity, NaN], 0);
+  // (The old way: three widened to four in a Float32Array, then rounded whole.)
+  const wide = new Float32Array((src.length / 3) * 4);
+  for (let i = 0, j = 0; i < src.length; i += 3, j += 4) wide.set(src.subarray(i, i + 3), j);
+  const want = Uint16Array.from(wide, (v) => toHalf(v));
+  const got = halfAttribute(src, 3).array as ArrayBufferView;
+  assert.deepEqual(new Uint16Array(got.buffer, got.byteOffset, got.byteLength / 2), want);
+  const F16 = (globalThis as { Float16Array?: new (a: ArrayLike<number>) => ArrayBufferView }).Float16Array;
+  if (F16) {
+    const native = new F16(wide);
+    assert.deepEqual(new Uint16Array(got.buffer, got.byteOffset, got.byteLength / 2), new Uint16Array(native.buffer));
+  }
+});
+
 test("indexAttribute is 16-bit where every index fits, else 32-bit as given", () => {
   assert.ok(indexAttribute(new Uint32Array([0, 1, 65535])).array instanceof Uint16Array);
   const big = new Uint32Array([0, 65536]);

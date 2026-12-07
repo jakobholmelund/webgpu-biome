@@ -197,6 +197,23 @@ trees.update(renderer, camera, timeSeconds);
   5 MB after `clearTreeCaches`), where 0.5.0 still held 813 MB. Drawn,
   every way of making them is 0.5.0's to the pixel (six holes, two looks,
   every view, and the course's set).
+- **What a load makes on the page** while the trees are put together: the
+  workers' wood is laid straight into the vertex buffers (16-bit where they
+  are), each variant's bones bound as it is laid, with no array of it all
+  in 32 bits in between; three numbers at a vertex are rounded straight
+  into four 16-bit ones; the far trees' two textures are made on the
+  graphics card, cleared there, with no page of zeros uploaded; the
+  builders lay their numbers in 32 bits where they never read them back;
+  and the painted look's brush marks are drawn once a page, when first
+  wanted. The workers are let go as soon as their last job is answered
+  (each closes once what it was keeping is kept), not 3 s later, so they
+  hold nothing while the page puts the trees together; a later set makes
+  them again. On Riviera's course set (c01, `mostShapes: 4`, the painted
+  look, four workers; this Mac, headless, `tools/loadmem.mjs`), the
+  buffers of 1 MB or more one load makes went from 344 MB (81) to 97 MB
+  (34), a first visit and a reload alike; the realistic look's from
+  1,154 MB to 699 MB. The trees are byte for byte what they were, so what
+  0.5.3 kept is still taken.
 - **Fewer, smaller shaders**: a set's render pipelines take their strides,
   depths and lists from uniforms, so the near wood's three depths share one
   pipeline, the foot's close and far trees one, and the middle and far

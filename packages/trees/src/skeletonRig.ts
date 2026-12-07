@@ -888,43 +888,19 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
   return out;
 }
 
-/**
- * Bind vertex buffers (`wood`, `foliage` dabs/cards, `sheet`, `stroke`, or `palm`) to each variant's
- * `TreeBoneRig`, returning a `Float32Array` of `[boneIndex, boneT]` pairs (`size = 2`) for attribute `aBone`.
- * When `vertexNodes` (from `Pieces.vertexNodes`) is provided, vertices bind strictly within their own
- * topological limb/frond/stem bone chain so sibling arms or neighboring boughs can never tear a leaf/sheet.
- */
-export function bindPiecesToBoneRig(
-  attributes: Record<string, { array: Float32Array; size: number }>,
-  rigs: readonly TreeBoneRig[],
-  kind: "wood" | "foliage" | "sheet" | "stroke" | "palm",
-  vertexNodes?: Int32Array,
-): Float32Array {
-  const posAttr = attributes.position;
-  const limbAttr = attributes.aLimb;
-  if (!posAttr || !limbAttr) return new Float32Array(0);
-  const pos = posAttr.array;
-  const limb = limbAttr.array;
-  const vCount = pos.length / 3;
-  const out = new Float32Array(vCount * 2);
-  if (vCount === 0) return out;
+/** What `bindPiecesToBoneRig` looks bones up by, for each variant's rig: worked out once for several bindings. */
+export interface VariantLookup {
+  stemBones: number[];
+  branchBones: number[];
+  mainChild: Int32Array;
+  collarX: Float32Array;
+  collarY: Float32Array;
+  collarZ: Float32Array;
+  collarBuckets: Map<string, number[]>;
+}
 
-  const wood = attributes.aWood?.array ?? null;
-  const uv = attributes.aUv?.array ?? null;
-  const dab = attributes.aDab?.array ?? null;
-  const tangent = attributes.aTangent?.array ?? null;
-  const spine = attributes.aSpine?.array ?? null;
-
-  interface VariantLookup {
-    stemBones: number[];
-    branchBones: number[];
-    mainChild: Int32Array;
-    collarX: Float32Array;
-    collarY: Float32Array;
-    collarZ: Float32Array;
-    collarBuckets: Map<string, number[]>;
-  }
-  const lookups: VariantLookup[] = rigs.map((rig) => {
+export function boneRigLookups(rigs: readonly TreeBoneRig[]): VariantLookup[] {
+  return rigs.map((rig) => {
     const stemBones: number[] = [];
     const branchBones: number[] = [];
     const mainChild = new Int32Array(rig.count).fill(-1);
@@ -959,7 +935,40 @@ export function bindPiecesToBoneRig(
     }
     return { stemBones, branchBones, mainChild, collarX, collarY, collarZ, collarBuckets };
   });
+}
 
+/**
+ * Bind vertex buffers (`wood`, `foliage` dabs/cards, `sheet`, `stroke`, or `palm`) to each variant's
+ * `TreeBoneRig`, returning a `Float32Array` of `[boneIndex, boneT]` pairs (`size = 2`) for attribute `aBone`.
+ * When `vertexNodes` (from `Pieces.vertexNodes`) is provided, vertices bind strictly within their own
+ * topological limb/frond/stem bone chain so sibling arms or neighboring boughs can never tear a leaf/sheet.
+ * `how.lookups`: the rigs' lookups (`boneRigLookups`), worked out once for several calls; `how.out`: written into.
+ * Each vertex is bound by its own variant (`aLimb.w`), so variants' pieces bound apart are bound as laid together.
+ */
+export function bindPiecesToBoneRig(
+  attributes: Record<string, { array: Float32Array; size: number }>,
+  rigs: readonly TreeBoneRig[],
+  kind: "wood" | "foliage" | "sheet" | "stroke" | "palm",
+  vertexNodes?: Int32Array,
+  how: { lookups?: VariantLookup[]; out?: Float32Array } = {},
+): Float32Array {
+  const posAttr = attributes.position;
+  const limbAttr = attributes.aLimb;
+  if (!posAttr || !limbAttr) return new Float32Array(0);
+  const pos = posAttr.array;
+  const limb = limbAttr.array;
+  const vCount = pos.length / 3;
+  // (Into `out` where given (its first `vCount` pairs: every one written), else a new array.)
+  const out = how.out ? how.out.subarray(0, vCount * 2) : new Float32Array(vCount * 2);
+  if (vCount === 0) return out;
+
+  const wood = attributes.aWood?.array ?? null;
+  const uv = attributes.aUv?.array ?? null;
+  const dab = attributes.aDab?.array ?? null;
+  const tangent = attributes.aTangent?.array ?? null;
+  const spine = attributes.aSpine?.array ?? null;
+
+  const lookups = how.lookups ?? boneRigLookups(rigs);
   const project = (
     rig: TreeBoneRig,
     px: number,

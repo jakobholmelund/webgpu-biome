@@ -69,22 +69,57 @@ const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array
  * four is given them.
  */
 export function halfAttribute(array: Float32Array, size: number): THREE.BufferAttribute {
-  const width = size === 3 ? 4 : size;
-  let from: Float32Array = array;
-  if (width !== size) {
-    const n = array.length / size;
-    from = new Float32Array(n * width);
-    for (let i = 0, j = 0; i < array.length; i += size, j += width) {
-      from[j] = array[i];
-      from[j + 1] = array[i + 1];
-      from[j + 2] = array[i + 2];
-    }
-  }
   // (Where the browser has 16-bit float arrays, its own rounding, much the faster; else the same by hand.)
-  if (Float16) return new THREE.BufferAttribute(new Float16(from) as unknown as THREE.TypedArray, width);
-  const bits = new Uint16Array(from.length);
-  for (let i = 0; i < from.length; i++) bits[i] = toHalf(from[i]);
-  return new THREE.Float16BufferAttribute(bits, width);
+  if (size !== 3 && Float16) return new THREE.BufferAttribute(new Float16(array) as unknown as THREE.TypedArray, size);
+  return halfAttributeJoined([array], size);
+}
+
+/**
+ * `halfAttribute` of several arrays laid one after another (variants' pieces, `joinPieces`), as of the one array they
+ * would make, without making it: each number rounded straight into its place.
+ */
+export function halfAttributeJoined(arrays: readonly Float32Array[], size: number): THREE.BufferAttribute {
+  let count = 0;
+  for (const a of arrays) count += a.length / size;
+  const out = halfLaid(count, size);
+  for (const a of arrays) out.put(a);
+  return out.attribute();
+}
+
+/**
+ * A 16-bit attribute of `count` vertices laid a run at a time (`put`, each run's numbers `size` at a vertex), each
+ * number rounded as `halfAttribute` rounds it; then the attribute (`attribute`).
+ */
+export function halfLaid(count: number, size: number): { put(a: ArrayLike<number>): void; attribute(): THREE.BufferAttribute } {
+  const width = size === 3 ? 4 : size;
+  let j = 0;
+  if (Float16) {
+    // (Each number rounded as the browser's own array rounds one it is given: as it rounds a whole array it is made of.)
+    const out = new Float16(count * width) as unknown as Float32Array;
+    return {
+      put(a) {
+        if (width === size) {
+          out.set(a, j);
+          j += a.length;
+          return;
+        }
+        // (Three laid as four, the fourth left nought: no widened copy of 32-bit numbers in between.)
+        for (let i = 0; i < a.length; i += 3, j += 4) {
+          out[j] = a[i];
+          out[j + 1] = a[i + 1];
+          out[j + 2] = a[i + 2];
+        }
+      },
+      attribute: () => new THREE.BufferAttribute(out as unknown as THREE.TypedArray, width),
+    };
+  }
+  const bits = new Uint16Array(count * width);
+  return {
+    put(a) {
+      for (let i = 0; i < a.length; i += size, j += width) for (let c = 0; c < size; c++) bits[j + c] = toHalf(a[i + c]);
+    },
+    attribute: () => new THREE.Float16BufferAttribute(bits, width),
+  };
 }
 
 /** Indices, 16-bit if every one fits (each counts from its run's first vertex), else as they are. */
@@ -92,4 +127,21 @@ export function indexAttribute(index: Uint32Array): THREE.BufferAttribute {
   let most = 0;
   for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
   return new THREE.BufferAttribute(most < 0x10000 ? new Uint16Array(index) : index, 1);
+}
+
+/** `indexAttribute` of several runs of indices laid one after another (`joinPieces`), without laying them in 32 bits first where they fit in 16. */
+export function indexAttributeJoined(indices: readonly Uint32Array[]): THREE.BufferAttribute {
+  let most = 0;
+  let total = 0;
+  for (const index of indices) {
+    total += index.length;
+    for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
+  }
+  const out = most < 0x10000 ? new Uint16Array(total) : new Uint32Array(total);
+  let at = 0;
+  for (const index of indices) {
+    out.set(index, at);
+    at += index.length;
+  }
+  return new THREE.BufferAttribute(out, 1);
 }

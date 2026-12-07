@@ -8,7 +8,7 @@
 // from this worker or the others that did them, worker to worker, then done ahead of the rest.
 
 import { readBackOnce } from "./decode.ts";
-import { type Job, buffersOf, runJob } from "./work.ts";
+import { type Job, buffersOf, keptAllMade, runJob } from "./work.ts";
 import type { Dealt, FromWorker, ToWorker } from "./workers.ts";
 
 const scope = self as unknown as {
@@ -212,6 +212,12 @@ async function work(): Promise<void> {
 
 scope.onmessage = (e) => {
   const d = e.data;
+  if ("close" in d) {
+    // (The page has nothing more for it: closed once what it was keeping in the store is kept, so nothing it grew,
+    // nor its garbage, is held a moment longer.)
+    void keptAllMade().finally(() => (self as unknown as { close(): void }).close());
+    return;
+  }
   if ("you" in d) {
     me = d.you;
     return;
