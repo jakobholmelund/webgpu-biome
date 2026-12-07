@@ -626,6 +626,30 @@ two shaders, some 80 ms each on a phone's processor at every load; now each
 shader is built once. Which square a mesh draws is a uniform three sets for
 each mesh as it draws it.
 
+Since 0.2.7 the shaders are shorter, and the picture the same (but for a
+level or two of colour on one pixel in ten thousand of the ground under the
+leaves, from the ground pictures' leaves). What a shader did over a few cells
+or steps (the strains' nine cells, the colonies' three sizes, the five steps
+towards the sun through the canopy, the sky's four sides, the canopy's two
+rings of heights) is a loop in it, not written out once for each; and the
+values a branch needs are worked out before it, not again inside each branch.
+For a golf hole's six grasses: the shading's share of a host's ground
+(`groundShade`) is 63 KB of WGSL where it was 81, the tufts' and the fine
+leaves' compute passes 59 and 63 KB where they were 90 and 92, the flowers'
+places 31 where 38, the canopy's picture 11 where 24, the ground pictures'
+leaves 43 where 64 and the far tufts' 48 where 71. On a phone a shader takes
+some 12 ms a kilobyte to compile, so this should be a second or more of
+loading.
+
+A host can also have the compute passes made while it loads, not at the first
+frame: `grass.prepare(renderer)` asks the renderer for all five
+(`compileComputeAsync`), and runs none. Called again, or never, nothing
+changes but when they are made; after `dispose` it does nothing.
+
+```ts
+await Promise.all([renderer.compileAsync(scene, camera), grass.prepare(renderer), ...rows.map((row) => grass.bakeGround(renderer, row))]);
+```
+
 On the graphics card the grass keeps what it draws with and no more, also
 since 0.2.6. The sun's picture for the leaves' shadows is depth alone: the
 colour picture three makes beside one unless told not to was 16 MB to each of

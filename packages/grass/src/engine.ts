@@ -18,7 +18,7 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Break, Fn, If, Loop, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, globalId, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Break, Fn, If, Loop, nodeObject, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, globalId, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
 import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
@@ -38,6 +38,36 @@ type Vec4 = THREE.Node<"vec4">;
 /** A loop in the shader from 0 up to `end`, its counter called `name` (apart from the counter of any loop it is in). */
 const namedLoop = (end: Int, name: string, body: (i: Int) => void) =>
   (Loop as unknown as (p: object, f: (inputs: Record<string, Int>) => void) => void)({ start: int(0), end, type: "int", condition: "<", name }, (inputs) => body(inputs[name]));
+/**
+ * WGSL's `select(b, a, cond)`: `a` where `cond`, else `b`, both worked out and no branch. TSL's own `select` is an
+ * `if`, and whatever goes into it that is first needed there is written out again inside each branch: the
+ * bake's leaf was written out six times over. (Its `uniformFlow()` gives a `select`, but in r187 it reaches every
+ * `select` inside it as well and leaves those an empty variable where they are used again outside.)
+ */
+class PickNode extends THREE.Node {
+  readonly cond: THREE.Node;
+  readonly a: THREE.Node;
+  readonly b: THREE.Node;
+  constructor(cond: THREE.Node, a: THREE.Node, b: THREE.Node) {
+    super();
+    this.cond = cond;
+    this.a = a;
+    this.b = b;
+  }
+  override getNodeType(builder: THREE.NodeBuilder) {
+    return this.a.getNodeType(builder);
+  }
+  override generate(builder: THREE.NodeBuilder, output?: string | null) {
+    const type = this.getNodeType(builder);
+    const c = this.cond.build(builder, "bool") as string;
+    const a = this.a.build(builder, type) as string;
+    const b = this.b.build(builder, type) as string;
+    // (Both in three's builders, the WebGPU one's and the WebGL one's, if not in its types.)
+    const b2 = builder as unknown as { getTernary(c: string, a: string, b: string): string; format(snippet: string, from: string, to?: string | null): string };
+    return b2.format(b2.getTernary(c, a, b), type, output);
+  }
+}
+const pick = <T extends THREE.Node>(cond: THREE.Node<"bool">, a: T, b: T | THREE.Node): T => nodeObject(new PickNode(cond, a, b)) as unknown as T;
 /** A place's slopes across the picture (d/dx, d/dy), for a texture read inside a branch. */
 type Slopes = [Vec2, Vec2];
 
@@ -662,6 +692,16 @@ export interface Grass {
    * canvas (a small inset): how wide a leaf is in pixels goes by it.
    */
   update(renderer: THREE.WebGPURenderer, camera: THREE.Camera, timeS: number, lookAt?: { x: number; y?: number; z: number; focus?: boolean }, pictureHeight?: number): void;
+  /**
+   * (Since 0.2.7.) Has the renderer make the grass's compute pipelines now (the trample track's, the draws'
+   * emptying, the flowers' places, the fine leaves' and the tufts'), with nothing run: the first `update`
+   * otherwise asks for them all at once, and the graphics card compiles them while the frame waits. For a
+   * host's loading screen, alongside its own `compileAsync`. The promise is kept when all are made. Called
+   * again, or for a renderer that has them, it makes nothing more; never called, `update` makes them as before.
+   * After `dispose` it does nothing, and a `prepare` still under way when the grass is disposed lets go of
+   * what it made as it ends.
+   */
+  prepare(renderer: THREE.WebGPURenderer): Promise<void>;
   /** Which of it is drawn: the far tufts, the fine leaves. */
   show: { tufts: boolean; leaves: boolean };
   /** Distance rendering switches, toggleable at any time. */
@@ -709,6 +749,8 @@ const hash21 = Fn(
  * them. Not in the package's index.)
  */
 export const GRASS_PASSES = Symbol("grass compute passes");
+/** (Internal, for the tools: a grass's own materials for its ground's pictures, by name: the canopy's, and the bake's leaves and its putting together.) */
+export const GRASS_PICTURES = Symbol("grass picture materials");
 
 export function createGrass(options: GrassOptions): Grass {
   const { height, map, mow } = options;
@@ -1503,14 +1545,20 @@ export function createGrass(options: GrassOptions): Grass {
     // which is wanted at the same places: whether it stands above the ground about it, a few strides
     // round (a crown or a knoll: it sheds water and dries first), and whether it lies below the ground
     // further round (a hollow: water comes to it and stays). Each -1..1, kept as 0..1.
-    const ringMean = (r: number) => {
-      let sum = float(0) as THREE.Node<"float">;
-      for (let i = 0; i < 8; i++) sum = sum.add(height.sample(at.add(vec2(Math.cos((i * Math.PI) / 4) * r, Math.sin((i * Math.PI) / 4) * r))).height);
-      return sum.div(8);
-    };
+    // (Each ring's eight a loop in the shader, their ways off constants in it: written out, the height's reading
+    // was the most of this shader, sixteen times over.)
+    const ringMean = (r: number, name: string) =>
+      Fn(() => {
+        const offs = array(Array.from({ length: 8 }, (_, i) => vec2(Math.cos((i * Math.PI) / 4) * r, Math.sin((i * Math.PI) / 4) * r))).toVar();
+        const sum = float(0).toVar();
+        namedLoop(int(8), name, (i) => {
+          sum.addAssign(height.sample(at.add((offs as unknown as { element(i: Int): Vec2 }).element(i))).height);
+        });
+        return sum.div(8);
+      })();
     const own = height.sample(at).height;
-    const crown = clamp(own.sub(ringMean(SITE_NEAR_M)).div(SITE_NEAR_RISE), float(-1), float(1));
-    const basin = clamp(ringMean(SITE_FAR_M).sub(own).div(SITE_FAR_DROP), float(-1), float(1));
+    const crown = clamp(own.sub(ringMean(SITE_NEAR_M, "nearRing")).div(SITE_NEAR_RISE), float(-1), float(1));
+    const basin = clamp(ringMean(SITE_FAR_M, "farRing").sub(own).div(SITE_FAR_DROP), float(-1), float(1));
     const mat = new THREE.MeshBasicNodeMaterial({ fog: false });
     mat.colorNode = vec4(min(tall.div(CANOPY_MAX), float(1)), crown.mul(0.5).add(0.5), basin.mul(0.5).add(0.5), 1);
     return new THREE.QuadMesh(mat);
@@ -1542,6 +1590,15 @@ export function createGrass(options: GrassOptions): Grass {
       const dry = dryAt(xz);
       return mix(vec3(1), mix(vec3(0.88, 0.97, 0.86), vec3(1.12, 1.05, 0.84), dry.mul(0.5).add(0.5)), uSite.mul(abs(dry)));
     }, vec3(1));
+  /** The steps towards the sun a shadow is looked for in, in a shader loop: each its way off (m) and its edge's softness. */
+  const SUN_STEPS = [0.05, 0.12, 0.28, 0.6, 1.2];
+  const sunSteps = (body: (far: THREE.Node<"float">, edge: THREE.Node<"float">) => void) => {
+    const fars = array(SUN_STEPS.map((far) => float(far))).toVar();
+    const edges = array(SUN_STEPS.map((far) => float(0.015 + far * 0.1))).toVar();
+    namedLoop(int(SUN_STEPS.length), "sunStep", (sunStep) =>
+      body((fars as unknown as { element(i: Int): THREE.Node<"float"> }).element(sunStep), (edges as unknown as { element(i: Int): THREE.Node<"float"> }).element(sunStep)),
+    );
+  };
   /**
    * How much of the sun reaches a point `up` metres above the ground at a
    * place, 0..1: a few steps towards the sun, each asking whether the grass
@@ -1553,11 +1610,15 @@ export function createGrass(options: GrassOptions): Grass {
     const across = max(length(flat), float(0.05));
     const to = flat.div(across);
     const rise = uSun.y.div(across);
-    let lit = float(1) as THREE.Node<"float">;
-    for (const far of [0.05, 0.12, 0.28, 0.6, 1.2]) {
-      const over = canopyAt(xz.add(to.mul(far)), world).sub(up.add(rise.mul(far)));
-      lit = min(lit, float(1).sub(smoothstep(float(0), float(0.015 + far * 0.1), over)));
-    }
+    // (The steps in a shader loop, not five copies of the canopy's lookup.)
+    const lit = Fn(() => {
+      const least = float(1).toVar();
+      sunSteps((far, edge) => {
+        const over = canopyAt(xz.add(to.mul(far)), world).sub(up.add(rise.mul(far)));
+        least.assign(min(least, float(1).sub(smoothstep(float(0), edge, over))));
+      });
+      return least;
+    })() as unknown as THREE.Node<"float">;
     return mix(float(1), lit, uShade.x).mul(world && options.world?.sun ? clamp(options.world.sun(xz), float(0), float(1)) : float(1));
   };
   /**
@@ -1569,20 +1630,28 @@ export function createGrass(options: GrassOptions): Grass {
     const across = max(length(flat), float(0.05));
     const to = flat.div(across);
     const rise = uSun.y.div(across);
-    let litLow = float(1) as THREE.Node<"float">;
-    let litHigh = float(1) as THREE.Node<"float">;
-    for (const far of [0.05, 0.12, 0.28, 0.6, 1.2]) {
+    const litLow = float(1).toVar();
+    const litHigh = float(1).toVar();
+    sunSteps((far, edge) => {
       const there = canopyAt(xz.add(to.mul(far))).sub(rise.mul(far)).toVar();
-      litLow = min(litLow, float(1).sub(smoothstep(float(0), float(0.015 + far * 0.1), there.sub(low))));
-      litHigh = min(litHigh, float(1).sub(smoothstep(float(0), float(0.015 + far * 0.1), there.sub(high))));
-    }
+      litLow.assign(min(litLow, float(1).sub(smoothstep(float(0), edge, there.sub(low)))));
+      litHigh.assign(min(litHigh, float(1).sub(smoothstep(float(0), edge, there.sub(high)))));
+    });
     const sun = options.world?.sun ? clamp(options.world.sun(xz), float(0), float(1)) : float(1);
     return vec2(mix(float(1), litLow, uShade.x), mix(float(1), litHigh, uShade.x)).mul(sun);
   };
   /** How much of the sky a point sees, 0..1: less beside taller grass, whichever way the sun is. */
   const skyOpen = (xz: Vec2, up: THREE.Node<"float">, world = true): THREE.Node<"float"> => {
-    let shut = float(0) as THREE.Node<"float">;
-    for (const [dx, dz] of [[0.18, 0], [-0.18, 0], [0, 0.18], [0, -0.18]]) shut = shut.add(clamp(canopyAt(xz.add(vec2(dx, dz)), world).sub(up).div(0.27), float(0), float(1)));
+    // (The four places about it in a shader loop: east, west, south, north.)
+    const shut = Fn(() => {
+      const sum = float(0).toVar();
+      namedLoop(int(4), "skySide", (skySide) => {
+        const along = skySide.lessThan(int(2));
+        const way = skySide.mod(2).equal(int(0)).select(float(0.18), float(-0.18));
+        sum.addAssign(clamp(canopyAt(xz.add(along.select(vec2(way, 0), vec2(0, way))), world).sub(up).div(0.27), float(0), float(1)));
+      });
+      return sum;
+    })() as unknown as THREE.Node<"float">;
     return float(1).sub(shut.mul(0.25).mul(uShade.y)).mul(world && options.world?.sky ? clamp(options.world.sky(xz), float(0), float(1)) : float(1));
   };
   /** What a leaf or the ground is lit by where the sun does not reach it: the sky's light alone. */
@@ -1673,13 +1742,13 @@ export function createGrass(options: GrassOptions): Grass {
     const drift = smoothstep(float(0.36), float(0.62), driftRaw);
     // (The fraying: a place is measured from a little to one side of where it is, by a finer noise.)
     const fray = noise(turn(xz, 0.921, 0.391).div(size.mul(3.1)).add(0.81));
-    const at = xz.add(vec2(fray.g, fray.a).sub(0.5).mul(size).mul(0.5));
+    let at = xz.add(vec2(fray.g, fray.a).sub(0.5).mul(size).mul(0.5));
     // (All the colonies there could be cover about a quarter of the ground: for a larger share they are wider.)
-    const often = clamp(share.div(0.24), float(0), float(1)).mul(drift.mul(1.5).add(0.15));
-    const wider = max(float(1), pow(share.div(0.24), float(0.5)));
+    let often = clamp(share.div(0.24), float(0), float(1)).mul(drift.mul(1.5).add(0.15));
+    let wider = max(float(1), pow(share.div(0.24), float(0.5)));
     // (The plants at a colony's edge: a grain a few runners wide, by which the edge is ragged and not drawn.
     // Not broader: a grain half a colony wide broke its edge into islands and a colony read as a stain.)
-    const grain = noise(xz.div(size.mul(0.16)).add(0.23)).b;
+    let grain = noise(xz.div(size.mul(0.16)).add(0.23)).b;
     // (`patchKind`: 0 colonies with seedlings about them, 1 blotches, 2 runners, colonies without.)
     const kindCode = row(k, 9).w;
     const isBlotches = float(1).sub(step(float(0.5), abs(kindCode.sub(1))));
@@ -1688,38 +1757,38 @@ export function createGrass(options: GrassOptions): Grass {
      * The colonies of one size of square: how much the place is in one (x), and how near it is to one,
      * out to twice its breadth (y), which is where its seedlings come up.
      */
-    const colonies = (cellM: THREE.Node<"float">, salt: number, often1: THREE.Node<"float">, least: number, most1: number): Vec2 => {
+    const colonies = (cellM: THREE.Node<"float">, salted: (c: number) => THREE.Node<"float">, saltLobes: THREE.Node<"float">, often1: THREE.Node<"float">, least: THREE.Node<"float">, most1: THREE.Node<"float">): Vec2 => {
       // (No colony is round: it got on better one way than another. The place is measured from where a
       // noise as wide as the colonies puts it, so each has its own bays and lobes.)
-      const lobes = noise(turn(xz, 0.719, 0.695).div(cellM.mul(2.6)).add(salt * 0.01));
-      const g = at.add(vec2(lobes.r, lobes.a).sub(0.5).mul(cellM).mul(0.42)).div(cellM);
-      const home = floor(g);
+      const lobes = noise(turn(xz, 0.719, 0.695).div(cellM.mul(2.6)).add(saltLobes));
+      const g = at.add(vec2(lobes.r, lobes.a).sub(0.5).mul(cellM).mul(0.42)).div(cellM).toVar();
+      const home = floor(g).toVar();
       const f = g.sub(home);
       // (Only the four squares nearest the place are looked at: a colony in any other has its centre at least
       // three quarters of a square away, so none reaches further than that from its centre, its ragged edge and
       // its long way and all, or it is cut off along the squares' lines: `REACH_MOST`.)
-      const side = vec2(step(float(0.5), f.x).mul(2).sub(1), step(float(0.5), f.y).mul(2).sub(1));
+      const side = vec2(step(float(0.5), f.x).mul(2).sub(1), step(float(0.5), f.y).mul(2).sub(1)).toVar();
       const core = float(0).toVar();
       const near = float(0).toVar();
       // (The four squares in a shader loop, not four copies of its body: (0, 0), (1, 0), (0, 1), (1, 1).)
       namedLoop(int(4), "colonySquare", (colonySquare) => {
         const cell = home.add(vec2(side.x.mul(float(colonySquare.mod(2))), side.y.mul(float(colonySquare.div(2)))));
-        const key = cell.add(salt);
+        const key = (c: number) => cell.add(salted(c));
         // (Most squares have no colony: for those none of the rest is worked out.)
-        If(often1.greaterThanEqual(hashCell(key.add(73.1))), () => {
-          const centre = cell.add(vec2(hashCell(key), hashCell(key.add(17.3))).mul(0.5).add(0.25));
-          const small = hashCell(key.add(41.7));
+        If(often1.greaterThanEqual(hashCell(key(73.1))), () => {
+          const centre = cell.add(vec2(hashCell(key(0)), hashCell(key(17.3))).mul(0.5).add(0.25));
+          const small = hashCell(key(41.7));
           // (And longer one way than the other, each its own way: up to half as long again.)
-          const longer = mix(float(1), float(1.5), hashCell(key.add(197.9)));
-          const reach = min(mix(float(least), float(most1), small.mul(small)).mul(wider), float(REACH_MOST).div(longer));
-          const lie = hashCell(key.add(151.3)).mul(3.1416);
+          const longer = mix(float(1), float(1.5), hashCell(key(197.9)));
+          const reach = min(mix(least, most1, small.mul(small)).mul(wider), float(REACH_MOST).div(longer));
+          const lie = hashCell(key(151.3)).mul(3.1416);
           const off = g.sub(centre);
           const along = off.x.mul(cos(lie)).add(off.y.mul(sin(lie)));
           const across = off.y.mul(cos(lie)).sub(off.x.mul(sin(lie)));
           const away = length(vec2(along.div(longer), across)).div(reach);
           // (A colony is one plant's offspring: alike all through, each a little more or less unlike the
           // stand than the next. Its edge is its outermost plants: in or out by the grain, over a tenth of its breadth.)
-          const unlike = mix(float(0.45), float(1), hashCell(key.add(113.9)));
+          const unlike = mix(float(0.45), float(1), hashCell(key(113.9)));
           const inside = smoothstep(float(-0.06), float(0.06), float(0.9).sub(away).add(grain.sub(0.5).mul(0.24)));
           core.assign(max(core, unlike.mul(inside)));
           // (Its seedlings' ground: out to the furthest a square away that can still be seen from here, whatever its size.)
@@ -1740,13 +1809,38 @@ export function createGrass(options: GrassOptions): Grass {
       const cut = mix(float(0.62), float(0.34), share);
       out.assign(smoothstep(cut.sub(0.07), cut.add(0.1), lumps).mul(mix(float(0.55), float(1), smoothstep(float(0.3), float(0.7), fray.r))));
     }).Else(() => {
-      const large = colonies(size.mul(6.3), 91.3, often, 0.1, 0.45);
-      const middling = colonies(size.mul(2.2), 3.7, often, 0.1, 0.45);
+      // (Worked out once here, before the loops that read them: or each loop works them out again, in its own text.)
+      at = at.toVar();
+      often = often.toVar();
+      wider = wider.toVar();
+      grain = grain.toVar();
+      const large = vec2(0, 0).toVar();
+      const middling = vec2(0, 0).toVar();
+      const seedlings = vec2(0, 0).toVar();
+      // The colonies in three sizes, large, middling and seedlings, one loop over the sizes in the shader: each
+      // size its own cells, salt, rarity and reach, read from small constant arrays by the loop's counter.
       // (Seedlings: small ones, a hand or two across, thick about the colonies they came from and few elsewhere.
       // None for runners, whose colonies have none: `seeds`.)
-      const seedlings = vec2(0, 0).toVar();
-      If(seeds.greaterThan(0.5), () => {
-        seedlings.assign(colonies(size.mul(0.7), 47.1, often.mul(float(0.12).add(max(large.y, middling.y).mul(1.1))), 0.12, 0.34));
+      // (The salts are added to the hashes' own offsets here, in single precision, as the shader's compiler
+      // added them when both were written as numbers in it: with the salt a number read at run time, the sums
+      // would round otherwise, and the colonies sit a hash apart from where they were.)
+      const SALTS = [91.3, 3.7, 47.1];
+      namedLoop(int(3), "colonySize", (colonySize) => {
+        const big = colonySize.equal(int(0));
+        const mid = colonySize.equal(int(1));
+        const bySize = (a: number, b: number, c: number): THREE.Node<"float"> => (array([float(a), float(b), float(c)]) as unknown as { element(i: Int): THREE.Node<"float"> }).element(colonySize);
+        const salted = (c: number) => (c === 0 ? bySize(SALTS[0], SALTS[1], SALTS[2]) : bySize(...(SALTS.map((salt) => Math.fround(Math.fround(salt) + Math.fround(c))) as [number, number, number])));
+        If(colonySize.lessThan(int(2)).or(seeds.greaterThan(0.5)), () => {
+          const often1 = colonySize.lessThan(int(2)).select(often, often.mul(float(0.12).add(max(large.y, middling.y).mul(1.1))));
+          const found = colonies(size.mul(bySize(6.3, 2.2, 0.7)), salted, bySize(91.3 * 0.01, 3.7 * 0.01, 47.1 * 0.01), often1, bySize(0.1, 0.1, 0.12), bySize(0.45, 0.45, 0.34)).toVar();
+          If(big, () => {
+            large.assign(found);
+          }).ElseIf(mid, () => {
+            middling.assign(found);
+          }).Else(() => {
+            seedlings.assign(found);
+          });
+        });
       });
       out.assign(max(max(large.x, middling.x), seedlings.x.mul(0.85)).mul(mix(float(0.82), float(1), fray.r)));
     });
@@ -1775,20 +1869,19 @@ export function createGrass(options: GrassOptions): Grass {
     const next = float(1e3).toVar();
     const id = vec2(0, 0).toVar();
     const id2 = vec2(0, 0).toVar();
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const cell = home.add(vec2(dx, dz));
-        const hc = mod(cell, float(4096));
-        const centre = cell.add(vec2(hash21(hc.add(5.1)), hash21(hc.add(9.3))).mul(0.8).add(0.1));
-        const d = dot(g.sub(centre), g.sub(centre)).sub(hash21(hc.add(2.7)).mul(0.45));
-        const nearer = d.lessThan(best);
-        const second = d.lessThan(next);
-        id2.assign(nearer.select(id, second.select(cell, id2)));
-        next.assign(nearer.select(best, min(next, d)));
-        id.assign(nearer.select(cell, id));
-        best.assign(min(best, d));
-      }
-    }
+    // (The nine cells about the place, a row at a time: a shader loop, not nine copies of its body.)
+    namedLoop(int(9), "strainCell", (strainCell) => {
+      const cell = home.add(vec2(float(strainCell.mod(3)).sub(1), float(strainCell.div(3)).sub(1)));
+      const hc = mod(cell, float(4096));
+      const centre = cell.add(vec2(hash21(hc.add(5.1)), hash21(hc.add(9.3))).mul(0.8).add(0.1));
+      const d = dot(g.sub(centre), g.sub(centre)).sub(hash21(hc.add(2.7)).mul(0.45));
+      const nearer = d.lessThan(best);
+      const second = d.lessThan(next);
+      id2.assign(nearer.select(id, second.select(cell, id2)));
+      next.assign(nearer.select(best, min(next, d)));
+      id.assign(nearer.select(cell, id));
+      best.assign(min(best, d));
+    });
     // (Each patch's colour, and its neighbour's: where two strains meet they grow in among each other over a
     // hand or so, so the line between them is soft, not drawn.)
     const toneOf = (c: Vec2): Vec3 => {
@@ -2902,7 +2995,9 @@ export function createGrass(options: GrassOptions): Grass {
     const thingCut = thingAdj.z;
     const swingBy = swingByBase.mul(thingAdj.w);
     const deflected = dot(addLean, addLean).greaterThan(1e-10);
-    const activeCrestCap = capY.greaterThan(1e-5).select(deflected.select(min(unbentCrestY, capY), capY), deflected.select(unbentCrestY, float(0)));
+    // (The crest's cap and what it makes of the leaf as WGSL's `select`, `pick`: as `if`s, the whole leaf up to
+    // them was written out again in each branch, six times in the bake's shader.)
+    const activeCrestCap = pick(capY.greaterThan(1e-5), pick(deflected, min(unbentCrestY, capY), capY), pick(deflected, unbentCrestY, float(0)));
     const leanVecAt = (s: THREE.Node<"float">, addL: Vec2): Vec2 => {
       const sw = swingBase.sub(s.mul(1.4));
       return (o.spin ? lean0 : lean0.add(vec2(sin(sw), sin(sw.mul(2)).mul(0.5)).mul(swingBy))).add(addL);
@@ -2929,7 +3024,7 @@ export function createGrass(options: GrassOptions): Grass {
     const bendHere = bendAll.mul(sEff).mul(baseCutAt);
     const tiltBy = clamp(leanBy.mul(STEM_TILT), float(0), float(1.2));
     const maxUp = mix(peakSin(bendAll.mul(baseCutAt)).div(bendAll), cos(tiltBy), stem);
-    const effBladeTall = activeCrestCap.greaterThan(1e-5).select(min(bladeTall, activeCrestCap.div(max(maxUp, float(1e-4)))), bladeTall);
+    const effBladeTall = pick(activeCrestCap.greaterThan(1e-5), min(bladeTall, activeCrestCap.div(max(maxUp, float(1e-4)))), bladeTall);
     const goesOut = mix(float(1).sub(cos(bendHere)).div(bendAll), sin(tiltBy).mul(sEff), stem);
     const goesUp = mix(sin(bendHere).div(bendAll), cos(tiltBy).mul(sEff), stem);
     const runAll = normalize(mix(vec3(leanTo.x.mul(sin(bendHere)), cos(bendHere), leanTo.y.mul(sin(bendHere))), vec3(leanTo.x.mul(sin(tiltBy)), cos(tiltBy), leanTo.y.mul(sin(tiltBy))), stem));
@@ -2938,7 +3033,7 @@ export function createGrass(options: GrassOptions): Grass {
     const stripBroader = mix(float(1), float(FLOWER_OUT), inFlower);
     const rawPos = foot.add(side.mul(leafX).mul(width).mul(stripBroader)).add(vec3(0, effBladeTall.mul(goesUp), 0)).add(vec3(leanTo.x, 0, leanTo.y).mul(effBladeTall).mul(goesOut)).sub(faceAll.mul(ribBack.mul(width).mul(sin(foldBy).div(cos(foldBy)))));
     const rawY0 = rawPos.y.sub(sink0.mul(float(1).sub(sEff)));
-    const rawY = activeCrestCap.greaterThan(1e-5).select(min(rawY0, foot.y.add(activeCrestCap)), rawY0);
+    const rawY = pick(activeCrestCap.greaterThan(1e-5), min(rawY0, foot.y.add(activeCrestCap)), rawY0);
     const worldPos = tall.lessThanEqual(1e-4).or(thingCut.lessThanEqual(1e-4)).or(spare.greaterThan(0.5)).select(vec3(0, -9999, 0), vec3(rawPos.x, rawY, rawPos.z));
 
     const colLit = vec3(colSt.x, colSt.y, colSt.z);
@@ -3280,7 +3375,11 @@ export function createGrass(options: GrassOptions): Grass {
       const { size, focus: sqFocus, at: sqAt, cut: sqCut, kept: sqKept } = squareOf(sq);
       const idx = globalId.x;
       const inSquare = float(idx).lessThan(size.x.mul(size.x));
-      const { cell, r0, xz } = placeInSquare(idx, size.x, size.y, vec2(sqFocus.x, sqFocus.y), fine, sqKept.z);
+      // (Into vars here, and what else the nested branches read: or each branch writes them out again, in its own text.)
+      const placed = placeInSquare(idx, size.x, size.y, vec2(sqFocus.x, sqFocus.y), fine, sqKept.z);
+      const cell = placed.cell.toVar();
+      const r0 = placed.r0.toVar();
+      const xz = placed.xz.toVar();
       const outState = vec4(0, 0, 0, 0).toVar();
       const outShape = vec4(0, 0, 0, 0).toVar();
       const outCol = vec4(0, 0, 0, 0).toVar();
@@ -4623,6 +4722,24 @@ export function createGrass(options: GrassOptions): Grass {
   let shadowSkip = 0;
   const bufferSize = new THREE.Vector2();
 
+  // The compute passes, which own pipelines and bind groups in the renderer: none is freed unless disposed by
+  // name. (Once more after `dispose` if a `prepare` made them after it.)
+  const computePasses = () => [trackPass, resetDraws, sites.compute, fineForm.compute, tuftForm.compute];
+  const disposePasses = () => {
+    for (const form of [fineForm, tuftForm]) {
+      form.compute.dispose();
+      for (const a of form.attrs) a.dispose();
+    }
+    resetDraws.dispose();
+    drawArgs.dispose();
+    // (The trample grid's buffer is the renderer's until disposed: emptying its array frees nothing on the card.)
+    trackPass.dispose();
+    trackAttr.dispose();
+    sites.compute.dispose();
+    for (const a of sites.attrs) a.dispose();
+  };
+  const prepared = new WeakMap<THREE.WebGPURenderer, Promise<void>>();
+
   const grass: Grass = {
     object: group,
     environment: { sun: uSun.value, sunTint: uSunTint.value, shadeTint: uShadeTint.value, wind: uWind.value },
@@ -5090,15 +5207,21 @@ export function createGrass(options: GrassOptions): Grass {
     groundShade,
     light,
     stats,
+    prepare(renderer) {
+      if (disposed) return Promise.resolve();
+      let made = prepared.get(renderer);
+      if (!made) {
+        made = renderer.compileComputeAsync(computePasses()).then(() => {
+          // (Disposed while they were being made: what was made after is let go of now.)
+          if (disposed) disposePasses();
+        });
+        prepared.set(renderer, made);
+      }
+      return made;
+    },
     dispose() {
       toCard.clear();
-      // The compute passes own pipelines and bind groups in the renderer: none is freed unless disposed by name.
-      for (const form of [fineForm, tuftForm]) {
-        form.compute.dispose();
-        for (const a of form.attrs) a.dispose();
-      }
-      resetDraws.dispose();
-      drawArgs.dispose();
+      disposePasses();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       disposed = true;
@@ -5108,22 +5231,21 @@ export function createGrass(options: GrassOptions): Grass {
       leafTex.dispose();
       groundTex.dispose();
       ranks.dispose();
-      // (The trample grid's buffer is the renderer's until disposed: emptying its array frees nothing on the card.)
-      trackPass.dispose();
-      trackAttr.dispose();
       for (const t of shadowTargets) {
         t.depthTexture?.dispose();
         t.dispose();
       }
       noShadow.dispose();
       noShadowTarget.dispose();
-      sites.compute.dispose();
-      for (const a of sites.attrs) a.dispose();
       if (canopyQuad) (canopyQuad.material as THREE.Material).dispose();
       canopyTarget?.dispose();
       canopyNear?.dispose();
     },
   };
   (grass as unknown as Record<symbol, unknown>)[GRASS_PASSES] = () => ({ track: trackPass, reset: resetDraws, sites: sites.compute, fine: fineForm.compute, tufts: tuftForm.compute });
+  (grass as unknown as Record<symbol, unknown>)[GRASS_PICTURES] = () => {
+    const kit = (bakeKit ??= makeBakeKit());
+    return { canopy: canopyQuad, bake: kit.scene.children[0] as THREE.Mesh, bakeWhole: kit.whole };
+  };
   return grass;
 }

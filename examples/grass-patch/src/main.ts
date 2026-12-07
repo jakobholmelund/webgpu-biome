@@ -80,7 +80,8 @@ async function main(): Promise<void> {
     groundMat.colorNode = vec4(grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)), 1);
     (ground.material as THREE.Material).dispose();
     ground.material = groundMat;
-    const ready = Promise.all([grass.bakeGround(renderer, FAIRWAY), grass.bakeGround(renderer, ROUGH)]).then(() => true);
+    // (The grass's compute pipelines made while the ground's pictures are, not at the first frame: `prepare`.)
+    const ready = Promise.all([grass.prepare(renderer), grass.bakeGround(renderer, FAIRWAY), grass.bakeGround(renderer, ROUGH)]).then(() => true);
     return {
       grass,
       ready,
