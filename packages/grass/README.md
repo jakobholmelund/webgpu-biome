@@ -618,29 +618,29 @@ pipelines with their sizes and times their compiling one at a time, and
 `node --experimental-strip-types tools/compute-sizes.ts` gives the compute
 passes' WGSL without a GPU.
 
-The squares drawn alike are also drawn with one material: three builds a
-shader's code from a material's nodes, and knows what it has built by those
-nodes, not by the code they come to. While each square had a material of its
-own, the seven squares of fine leaves were seven builds of two shaders, some
-80 ms each on a phone's processor at every load; now each shader is built
-once. Which square a mesh draws is a uniform three sets for each mesh as it
-draws it.
+Since 0.2.6 the squares drawn alike are also drawn with one material: three
+builds a shader's code from a material's nodes, and knows what it has built
+by those nodes, not by the code they come to. While each square had a
+material of its own, the seven squares of fine leaves were seven builds of
+two shaders, some 80 ms each on a phone's processor at every load; now each
+shader is built once. Which square a mesh draws is a uniform three sets for
+each mesh as it draws it.
 
-On the graphics card the grass keeps what it draws with and no more. The
-sun's picture for the leaves' shadows is depth alone: the colour picture
-three makes beside one unless told not to was 16 MB to each of its two
-targets, and nothing read it. Both are there only while shadows are drawn:
-with `look.leafShadows` off, or no sun, the lookup reads a picture of one
-pixel and the targets' own are let go (before, a grass that never drew a
+On the graphics card the grass keeps what it draws with and no more, also
+since 0.2.6. The sun's picture for the leaves' shadows is depth alone: the
+colour picture three makes beside one unless told not to was 16 MB to each of
+its two targets, and nothing read it. Both are there only while shadows are
+drawn: with `look.leafShadows` off, or no sun, the lookup reads a picture of
+one pixel and the targets' own are let go (before, a grass that never drew a
 shadow still held one target, 32 MB). And what the ground pictures are made
 with keeps its shader and lets go of the pictures it draws into, 20 MB, once
 those asked for are made; three makes them again for the next.
 
 The buffers only the card writes (each plant's lean, shape, colour and place,
-and the track grid) are made on the page with no array of their own. Before,
-each was made with its whole array of zeros, which was dropped unread at once
-for the zeros three is handed when it puts the buffer on the card: 66 MB made
-for nothing at every load of two forms and the grid.
+and the track grid) are made on the page with no array of their own. Before
+0.2.6 each was made with its whole array of zeros, which was dropped unread
+at once for the zeros three is handed when it puts the buffer on the card:
+66 MB made for nothing at every load of two forms and the grid.
 
 ### Carrying the ground over
 
