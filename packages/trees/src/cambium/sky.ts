@@ -1404,6 +1404,49 @@ export class SkyGrid {
     };
   }
 
+  /** Fast trilinear lookup from the last `bakeCanopyLightVolume` 4-cardinal solar sweep. */
+  sampleSunSweep4Into(x: number, y: number, z: number, out: Float32Array, offset: number): void {
+    const { nx, ny, nz, invCell, sunSweep4 } = this;
+    const total = nx * ny * nz;
+    if (sunSweep4.length < total * 4) {
+      out[offset] = out[offset + 1] = out[offset + 2] = out[offset + 3] = 1;
+      return;
+    }
+    const cx = Math.min(nx - 1, Math.max(0, (x - this.minX) * invCell - 0.5));
+    const cy = Math.min(ny - 1, Math.max(0, (y - this.minY) * invCell - 0.5));
+    const cz = Math.min(nz - 1, Math.max(0, (z - this.minZ) * invCell - 0.5));
+    const i0 = Math.min(nx - 2, Math.floor(cx));
+    const j0 = Math.min(ny - 2, Math.floor(cy));
+    const k0 = Math.min(nz - 2, Math.floor(cz));
+    const tx = cx - i0;
+    const ty = cy - j0;
+    const tz = cz - k0;
+    const omtx = 1 - tx;
+    const omty = 1 - ty;
+    const omtz = 1 - tz;
+    const w000 = omty * omtz * omtx;
+    const w001 = omty * omtz * tx;
+    const w010 = omty * tz * omtx;
+    const w011 = omty * tz * tx;
+    const w100 = ty * omtz * omtx;
+    const w101 = ty * omtz * tx;
+    const w110 = ty * tz * omtx;
+    const w111 = ty * tz * tx;
+
+    const layer = nx * nz;
+    const b00 = ((j0 * nz + k0) * nx + i0) * 4;
+    const b01 = b00 + nx * 4;
+    const b10 = b00 + layer * 4;
+    const b11 = b10 + nx * 4;
+    for (let c = 0; c < 4; c++) {
+      out[offset + c] =
+        sunSweep4[b00 + c] * w000 + sunSweep4[b00 + 4 + c] * w001 +
+        sunSweep4[b01 + c] * w010 + sunSweep4[b01 + 4 + c] * w011 +
+        sunSweep4[b10 + c] * w100 + sunSweep4[b10 + 4 + c] * w101 +
+        sunSweep4[b11 + c] * w110 + sunSweep4[b11 + 4 + c] * w111;
+    }
+  }
+
   /** Evaluate obstacle blocking, deflection, and topiary attraction at `(x, y, z)`. */
   obstacleForce(x: number, y: number, z: number): { blocked: boolean; fx: number; fy: number; fz: number } {
     if (this.obstacles.length === 0) return { blocked: false, fx: 0, fy: 0, fz: 0 };

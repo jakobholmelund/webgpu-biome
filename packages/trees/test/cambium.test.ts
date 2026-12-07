@@ -10,8 +10,11 @@ import {
   buildCambiumWoodMesh,
   buildTwigPrototype,
   buildTwigPrototypes,
+  buildTwigPrototypesLod,
+  cambiumFootOf,
   clearTreeCaches,
   clampDna,
+  cookTrees,
   createTrees,
   createTreesAsync,
   crossoverCambiumDna,
@@ -27,9 +30,11 @@ import {
   growTree,
   leafSet,
   mutateCambiumDna,
+  packCookedTrees,
   simulateCambiumGrove,
   simulateCambiumTree,
   speciesToCambiumDna,
+  unpackCookedTrees,
 } from "../src/index.ts";
 import { TIER_SHAPES, aloneAt, joinPieces, splitNearWoodPieces } from "../src/geometry.ts";
 import { Random, hashSeed } from "../src/random.ts";
@@ -1149,6 +1154,13 @@ test("All 55 species habits, growCambium backward-compat, and TreeFoot / Raile s
       }
       const pos: readonly [number, number, number] = [inst.x, inst.y, inst.z];
       const mesh = extractNearWoodTrianglesCpu(trees, i);
+      if (sp.architecture !== "palm") {
+        let maxFw = 0;
+        for (let k = 0; k < mesh.footWeights.length; k++) {
+          if (mesh.footWeights[k] > maxFw) maxFw = mesh.footWeights[k];
+        }
+        assert.equal(maxFw, 0, `${sp.name} inst=${i} should have zero prosthetic footWeights`);
+      }
       const lowStemTrisList: { a: [number, number, number]; b: [number, number, number]; c: [number, number, number] }[] = [];
       for (let t = 0; t < mesh.stemIndices.length; t++) {
         const s = mesh.stemIndices[t];
@@ -1520,4 +1532,181 @@ test("Pure DNA & isotropic bridge: zero species-name overrides, zero post-fit wa
     zigDiff += Math.hypot(sycSim.skeleton.x[i] - sycNoZig.skeleton.x[i], sycSim.skeleton.y[i] - sycNoZig.skeleton.y[i], sycSim.skeleton.z[i] - sycNoZig.skeleton.z[i]);
   }
   assert.ok(zigDiff > 0.5, `California sycamore direct simulateCambiumTree alters interior runs via elbowRun (diff=${zigDiff.toFixed(2)})`);
+});
+
+test("buildTwigPrototypesLod reduces triangle count across LOD 0 -> 1 -> 2 for every TwigForm", () => {
+  for (const form of TWIG_FORMS) {
+    const lod0 = buildTwigPrototypesLod(form, 0);
+    const lod1 = buildTwigPrototypesLod(form, 1);
+    const lod2 = buildTwigPrototypesLod(form, 2);
+    assert.equal(lod0.length, 3, `${form} LOD0 returns 3 variants`);
+    assert.equal(lod1.length, 3, `${form} LOD1 returns 3 variants`);
+    assert.equal(lod2.length, 3, `${form} LOD2 returns 3 variants`);
+    for (let v = 0; v < 3; v++) {
+      const p0 = lod0[v];
+      const p1 = lod1[v];
+      const p2 = lod2[v];
+      assert.ok(p0.triangleCount > p1.triangleCount, `${form}[${v}] lod0 (${p0.triangleCount}) > lod1 (${p1.triangleCount})`);
+      assert.ok(p1.triangleCount > p2.triangleCount, `${form}[${v}] lod1 (${p1.triangleCount}) > lod2 (${p2.triangleCount})`);
+      assert.ok(p2.triangleCount > 0, `${form}[${v}] lod2 (${p2.triangleCount}) > 0`);
+      for (const proto of [p0, p1, p2]) {
+        assert.ok(proto.baseStemRadius > 0, `${form} positive stem radius`);
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (let i = 0; i < proto.position.length; i++) {
+          assert.ok(Number.isFinite(proto.position[i]), `${form} finite position`);
+          assert.ok(Number.isFinite(proto.normal[i]), `${form} finite normal`);
+        }
+        for (let i = 0; i < proto.vertexCount; i++) {
+          const x = proto.position[i * 3];
+          const y = proto.position[i * 3 + 1];
+          const z = proto.position[i * 3 + 2];
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+          assert.ok(Number.isFinite(proto.uv[i * 2]) && Number.isFinite(proto.uv[i * 2 + 1]), `${form} finite UV`);
+        }
+        assert.ok(maxX - minX > 0.01 && maxY - minY > 0.01 && maxZ - minZ > 0.005, `${form} non-degenerate bounds`);
+        for (let i = 0; i < proto.index.length; i++) {
+          assert.ok(proto.index[i] < proto.vertexCount, `${form} index in bounds`);
+        }
+      }
+    }
+  }
+});
+
+test("Cambium real .ctrees round-trip preserves cambiumReal, zero footWeights, cambiumFootOf parity, and <40ms 11,341-tree cold load", async () => {
+  const heroNames = ["Oak", "Scots pine", "Weeping willow", "Silver birch"];
+  const heroSpecies = heroNames.map((n) => ALL_SPECIES.find((s) => s.name === n)!);
+  const smallTrees: TreeInstance[] = [];
+  for (let i = 0; i < 12; i++) {
+    const sIdx = i % heroSpecies.length;
+    const sp = heroSpecies[sIdx];
+    const scale = 0.85 + (i % 3) * 0.15;
+    smallTrees.push({
+      x: (i % 4) * 18,
+      y: 0,
+      z: Math.floor(i / 4) * 18,
+      species: sIdx,
+      seed: 200 + i,
+      height: sp.height * scale,
+      crownRadius: sp.crownRadius * scale,
+      crownBase: sp.crownBase * scale,
+      trunkRadius: sp.trunkRadius * scale,
+    });
+  }
+  const smallOpts = {
+    growthModel: "cambium" as const,
+    look: "real" as const,
+    species: heroSpecies,
+    trees: smallTrees,
+    variants: { mostShapes: 2, seed: 7 },
+    scans: true as const,
+  };
+  const pack = cookTrees(smallOpts, { includeGeometry: true });
+  const bytes = packCookedTrees(pack);
+  const unpacked = unpackCookedTrees(bytes);
+
+  assert.equal(unpacked.growthModel, "cambium");
+  assert.ok(unpacked.geometry?.cambiumReal, "unpacked geometry includes cambiumReal");
+  const cr = unpacked.geometry.cambiumReal!;
+  const nv = unpacked.variants.length;
+  assert.ok(cr.totalTwigs > 0, `totalTwigs=${cr.totalTwigs} > 0`);
+  assert.ok(cr.volSun.length > 0, `volSun.length=${cr.volSun.length} > 0`);
+  assert.ok(cr.volMeta.length > 0, `volMeta.length=${cr.volMeta.length} > 0`);
+  assert.equal(cr.volBox.length, Math.max(1, nv) * 8);
+  assert.equal(cr.varTwigs.length, Math.max(1, nv) * 4);
+
+  for (let v = 0; v < nv; v++) {
+    const pStub = { size: pack.variants[v].grown.size, yaw: 0.4, mirror: 1, leanX: 0, leanZ: 0 };
+    const preFoot = cambiumFootOf(pack.variants[v].grown, pStub);
+    const postFoot = cambiumFootOf(unpacked.variants[v].grown, pStub);
+    assert.equal(postFoot.stems.length, preFoot.stems.length, `variant ${v} stem count matches`);
+    for (let s = 0; s < preFoot.stems.length; s++) {
+      assert.ok(Math.abs(postFoot.stems[s].radius - preFoot.stems[s].radius) <= 1e-4, `variant ${v} stem ${s} radius matches`);
+      assert.ok(Math.abs(postFoot.stems[s].flare - preFoot.stems[s].flare) <= 1e-4, `variant ${v} stem ${s} flare matches`);
+    }
+  }
+
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = (() => Promise.reject(new Error("offline"))) as typeof fetch;
+  try {
+    const loaded = createTrees({ ...smallOpts, cooked: unpacked });
+    try {
+      for (let i = 0; i < smallTrees.length; i++) {
+        const mesh = extractNearWoodTrianglesCpu(loaded, i);
+        let maxFw = 0;
+        for (let k = 0; k < mesh.footWeights.length; k++) {
+          if (mesh.footWeights[k] > maxFw) maxFw = mesh.footWeights[k];
+        }
+        assert.equal(maxFw, 0, `cooked Cambium tree ${i} has zero prosthetic footWeights`);
+      }
+    } finally {
+      loaded.dispose();
+    }
+
+    // Benchmark 11,341-placement cold load across 15 woody species (`mostShapes: 4`).
+    const courseSpecies = ALL_SPECIES.filter((s) => s.architecture !== "palm").slice(0, 15);
+    const coursePlacements: TreeInstance[] = new Array(11341);
+    for (let i = 0; i < 11341; i++) {
+      const sIdx = i % courseSpecies.length;
+      const sp = courseSpecies[sIdx];
+      const u = ((i * 2654435761) >>> 0) / 4294967296;
+      const scale = 0.78 + u * 0.44;
+      coursePlacements[i] = {
+        x: (i % 120) * 14 - 840,
+        y: 0,
+        z: Math.floor(i / 120) * 14 - 660,
+        species: sIdx,
+        height: sp.height * scale,
+        crownRadius: sp.crownRadius * scale,
+        crownBase: sp.crownBase * scale,
+        trunkRadius: sp.trunkRadius * scale,
+      };
+    }
+    const courseOpts = {
+      growthModel: "cambium" as const,
+      look: "real" as const,
+      species: courseSpecies,
+      trees: coursePlacements,
+      variants: { mostShapes: 4, seed: 11 },
+      scans: true as const,
+    };
+    const coursePack = cookTrees(courseOpts, { includeGeometry: true });
+    const courseBytes = packCookedTrees(coursePack);
+
+    // One-time V8 JIT warmup on the cooked load path before timing cold load.
+    const tinyOpts = {
+      growthModel: "cambium" as const,
+      look: "real" as const,
+      species: [courseSpecies[0]],
+      trees: [coursePlacements[0]],
+      scans: true as const,
+    };
+    const tiny = createTrees({
+      ...tinyOpts,
+      cooked: packCookedTrees(cookTrees(tinyOpts, { includeGeometry: true })),
+    });
+    tiny.dispose();
+
+    let bestColdMs = Infinity;
+    for (let r = 0; r < 3; r++) {
+      clearTreeCaches();
+      const t0 = performance.now();
+      const courseUnpacked = unpackCookedTrees(courseBytes);
+      const loadedCourse = createTrees({ ...courseOpts, cooked: courseUnpacked });
+      bestColdMs = Math.min(bestColdMs, performance.now() - t0);
+      loadedCourse.dispose();
+    }
+    assert.ok(bestColdMs < 40, `11,341-tree Cambium real .ctrees cold load took ${bestColdMs.toFixed(1)} ms (expected < 40 ms)`);
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
 });

@@ -15,6 +15,7 @@ import {
   type BredCohort,
   CAMBIUM_ARCHETYPES,
   type CambiumDna,
+  type CambiumRenderHandle,
   DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
   DEFAULT_MAX_TREE_BONES,
@@ -59,6 +60,7 @@ import {
   cloneSpecies,
   cookTrees,
   createAtmosphere,
+  createCambiumGroup,
   createGpuScatter,
   createTrees,
   decodeCambiumDna,
@@ -74,6 +76,7 @@ import {
   measureSkeletonQsm,
   mutateCambiumDna,
   packCookedTrees,
+  simulateCambiumTree,
   speciesToCambiumDna,
   speciesToGenome,
   unpackCookedTrees,
@@ -332,6 +335,7 @@ async function start() {
     windBias: 0,
     obstacle: "none" as LabObstaclePreset,
     shyGrove: false,
+    standaloneRef: query.get("ref") === "1",
     fitNote: "",
   };
   const seasonalCfg: SeasonalLabConfig = { ...DEFAULT_SEASONAL_LAB_CONFIG };
@@ -526,7 +530,95 @@ async function start() {
     compareSet?: Record<TreeGrowthModel, CompareModelEntry>;
   }
 
+  let standaloneRefHandle: CambiumRenderHandle | null = null;
+  const disposeStandaloneRef = () => {
+    if (!standaloneRefHandle) return;
+    scene.remove(standaloneRefHandle.group);
+    standaloneRefHandle.dispose();
+    standaloneRefHandle = null;
+  };
+  const syncStandaloneRef = () => {
+    const active =
+      dnaLab.standaloneRef &&
+      state.scene === "one" &&
+      !dnaLab.shyGrove &&
+      state.growthModel === "cambium" &&
+      !compareSet;
+    if (!active) {
+      disposeStandaloneRef();
+      if (!compareSet && trees) trees.object.visible = true;
+      return;
+    }
+    disposeStandaloneRef();
+    const spActive = species[chosen.row];
+    const target = {
+      height: spActive.height,
+      crownRadius: spActive.crownRadius,
+      crownBase: spActive.crownBase,
+      trunkRadius: spActive.trunkRadius,
+    };
+    const v0 = trees.plan.variants[0];
+    const p0 = trees.plan.placements[0];
+    const stand =
+      state.standMode !== "auto"
+        ? STAND_PRESETS[state.standMode as Exclude<StandMode, "auto">]
+        : (v0?.stand ?? OPEN_STAND);
+    const compiled = speciesToCambiumDna(spActive, target, stand);
+    const dna = dnaLab.customDna ? clampDna({ ...compiled, ...dnaLab.workingDna }) : compiled;
+    const vSeed = trees.grown[0]?.cambium?.seed ?? v0?.seed ?? 1;
+    const effYears =
+      dnaLab.sharedAgeStep > 0
+        ? dnaLab.sharedAgeStep
+        : dnaLab.cambiumYears > 0
+          ? dnaLab.cambiumYears
+          : Math.round(
+              Math.max(
+                5,
+                Math.min(
+                  42,
+                  5 + (dna.matureYears - 5) * Math.pow(Math.max(0.12, Math.min(1.3, target.height / Math.max(0.5, spActive.height))), 0.72),
+                ),
+              ),
+            );
+    const builtObs = buildLabObstacles(dnaLab.obstacle, spActive);
+    const reqStems =
+      dnaLab.customDna && dnaLab.workingDna.basalStems !== undefined
+        ? Math.max(1, Math.min(16, Math.round(dnaLab.workingDna.basalStems)))
+        : spActive.architecture === "shrub"
+          ? Math.max(2, Math.min(12, Math.round(spActive.stems ?? 5)))
+          : v0?.stemCount;
+    const sim = simulateCambiumTree(dna, vSeed, {
+      years: effYears,
+      stand,
+      targetSize: target,
+      obstacles: builtObs.obstacles,
+      ...(dnaLab.windBias > 1e-4 ? { windBias: [dnaLab.windBias, 0] as const } : {}),
+      computeShadows: true,
+      computeLightVolume: true,
+      ...(reqStems !== undefined ? { footStems: reqStems } : {}),
+    });
+    standaloneRefHandle = createCambiumGroup(sim, {
+      bare: !show.leaves,
+      useScannedBark: scansCfg.enabled,
+      useScannedLeaves: scansCfg.enabled,
+      groundShadow: true,
+      seed: vSeed,
+    });
+    if (!dnaLab.naturalSize && sim.height > 1e-3 && sim.crownRadius > 1e-3) {
+      const sy = target.height / sim.height;
+      const sx = target.crownRadius / sim.crownRadius;
+      standaloneRefHandle.group.scale.set(sx, sy, sx);
+    }
+    if (p0) {
+      standaloneRefHandle.group.rotation.y = p0.yaw;
+      if (p0.mirror < 0) standaloneRefHandle.group.scale.x *= -1;
+    }
+    scene.add(standaloneRefHandle.group);
+    trees.object.visible = false;
+  };
+
   const disposeGrowResult = (res: GrowResult | null | undefined) => {
+    disposeStandaloneRef();
     if (!res) return;
     if (res.compareSet) {
       for (const m of TREE_GROWTH_MODELS) {
@@ -793,6 +885,7 @@ async function start() {
     } else {
       scene.add(res.made.object);
     }
+    syncStandaloneRef();
   };
   mountGrowResult(grownAt);
 
@@ -3163,6 +3256,32 @@ async function start() {
     void regrow();
   });
 
+  el("dna-ref-render").addEventListener("click", () => {
+    dnaLab.standaloneRef = !dnaLab.standaloneRef;
+    let needRegrow = false;
+    if (dnaLab.standaloneRef) {
+      if (state.scene !== "one") {
+        state.scene = "one";
+        setFog();
+        refreshScene();
+        needRegrow = true;
+      }
+      if (state.growthModel !== "cambium") {
+        state.growthModel = "cambium";
+        state.bakedPine = bakedPineOverride ?? true;
+        refreshGrowthModel();
+        needRegrow = true;
+      }
+      if (dnaLab.shyGrove) {
+        dnaLab.shyGrove = false;
+        needRegrow = true;
+      }
+    }
+    refreshDnaUi();
+    if (needRegrow) void regrow();
+    else syncStandaloneRef();
+  });
+
   const stepGrowthAge = async (age: number) => {
     const next = Math.max(0, Math.min(40, Math.round(age)));
     dnaLab.sharedAgeStep = next;
@@ -3329,6 +3448,7 @@ async function start() {
     dnaLab.windBias = 0;
     dnaLab.obstacle = "none";
     dnaLab.shyGrove = false;
+    dnaLab.standaloneRef = false;
     dnaLab.fitNote = "";
     Object.assign(seasonalCfg, DEFAULT_SEASONAL_LAB_CONFIG);
     syncWorkingDnaFromSpecies();
@@ -3573,6 +3693,7 @@ async function start() {
     if (dnaSpeciesSelect.value !== String(chosen.row)) dnaSpeciesSelect.value = String(chosen.row);
     if (dnaArchetypeSelect.value !== String(dnaLab.archetypeIdx)) dnaArchetypeSelect.value = String(dnaLab.archetypeIdx);
     setSwitch("dna-natural-size", dnaLab.naturalSize);
+    setSwitch("dna-ref-render", dnaLab.standaloneRef);
     dnaAgeInput.value = String(dnaLab.sharedAgeStep);
     dnaAgeVal.textContent = dnaLab.sharedAgeStep > 0 ? `${dnaLab.sharedAgeStep} yr` : "Auto";
     dnaPlayBtn.textContent = dnaLab.playing ? "Pause" : "Play";
@@ -4409,6 +4530,10 @@ async function start() {
       for (const t of loopTrees) t.setForces([]);
     }
     for (const t of loopTrees) t.update(renderer, camera, elapsed);
+    if (standaloneRefHandle) {
+      standaloneRefHandle.setBare(!show.leaves);
+      standaloneRefHandle.update(elapsed, sunNow, uSunTint.value, uShadeTint.value, new THREE.Vector3(wx, wz, light.windSpeed));
+    }
     if (boneOverlay && state.bones) {
       const primaryTree = loopTrees[0] ?? trees;
       const stepDt = Number.isFinite(prevBoneElapsed) ? Math.max(0, Math.min(0.05, elapsed - prevBoneElapsed)) : 0;

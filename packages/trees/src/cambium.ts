@@ -2,9 +2,10 @@ import { habitAt } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
 import { growPalm } from "./palm.ts";
 import { hashSeed } from "./random.ts";
+import { hash01 } from "./variants.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
-import { type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
+import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, speciesToCambiumDna } from "./cambium/dna.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { type CambiumTree, type GroveMemberSpec, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
@@ -372,8 +373,12 @@ function fitCambiumToGrownTree(
     subWood.push({ ...pt, parent: pIdx });
   }
 
-  // 4. Build final `Skeleton`, apply basal flare & normalize cross-sectional area at breast height to `size.trunkRadius`
+  // 4. Build final `Skeleton`, apply basal flare (only when hostFoot asks for it) & normalize cross-sectional area at breast height
   const skCount = subWood.length;
+  const srcOfSub = new Int32Array(skCount).fill(-1);
+  for (let i = 0; i < srcN; i++) {
+    if (remap[i] >= 0) srcOfSub[subMap[remap[i]]] = i;
+  }
   const nodeState = new Uint8Array(skCount);
   const sk: Skeleton = {
     count: skCount,
@@ -391,7 +396,7 @@ function fitCambiumToGrownTree(
   for (let i = 0; i < skCount; i++) {
     const n = subWood[i];
     const p = n.parent;
-    const flareMul = n.order === 0 && !options.singleStem ? 1 + (0.30 + 0.35 * (sp.buttress ?? 0)) * Math.exp(-n.y / Math.max(0.05, hf)) : 1;
+    const flareMul = 1;
     nodeState[i] = n.state;
     sk.x[i] = n.x;
     sk.y[i] = n.y;
@@ -921,9 +926,180 @@ function fitCambiumToGrownTree(
     clumps.tz[k] = c.tz;
   }
 
-  const hardwood = sp.architecture === "broadleaf" && sp.leafKind !== "pine";
-  const crownPine = sp.architecture === "broadleaf" && sp.leafKind === "pine";
-  const useJoinedForks = options.joinedForks ?? ((hardwood && weep < 0.65) || crownPine);
+  const useJoinedForks = options.joinedForks ?? true;
+
+  // 6. Preserve standalone Cambium structural & optical data (3D twigs, 3D light volume, vascular buttresses)
+  const dna = options.dna ?? sim.dna;
+  const cbSeed = options.seed ?? sim.seed;
+  const nodeSunVis4 = new Float32Array(skCount * 4);
+  const hasSimSv = Boolean(sim.nodeSunVis4 && sim.nodeSunVis4.length >= srcN * 4);
+  for (let i = 0; i < skCount; i++) {
+    const o4 = i * 4;
+    const sIdx = srcOfSub[i];
+    if (hasSimSv && sIdx >= 0) {
+      const s4 = sIdx * 4;
+      nodeSunVis4[o4] = sim.nodeSunVis4[s4];
+      nodeSunVis4[o4 + 1] = sim.nodeSunVis4[s4 + 1];
+      nodeSunVis4[o4 + 2] = sim.nodeSunVis4[s4 + 2];
+      nodeSunVis4[o4 + 3] = sim.nodeSunVis4[s4 + 3];
+    } else if (sk.parent[i] >= 0) {
+      const p4 = sk.parent[i] * 4;
+      nodeSunVis4[o4] = nodeSunVis4[p4];
+      nodeSunVis4[o4 + 1] = nodeSunVis4[p4 + 1];
+      nodeSunVis4[o4 + 2] = nodeSunVis4[p4 + 2];
+      nodeSunVis4[o4 + 3] = nodeSunVis4[p4 + 3];
+    } else {
+      nodeSunVis4[o4] = nodeSunVis4[o4 + 1] = nodeSunVis4[o4 + 2] = nodeSunVis4[o4 + 3] = 1;
+    }
+  }
+
+  const rBole = Math.max(0.02, size.trunkRadius);
+  const rootFlare = dna.rootFlare;
+  const flareH = clamp(0.16 + 0.65 * rBole, 0.18, 0.50);
+  const lowPrimaries: { ang: number; y: number; r: number }[] = [];
+  for (let i = 1; i < skCount; i++) {
+    const p = sk.parent[i];
+    if (p >= 0 && sk.order[p] === 0 && sk.order[i] === 1 && nodeState[i] === 1) {
+      lowPrimaries.push({ ang: Math.atan2(sk.z[i], sk.x[i]), y: sk.y[i], r: sk.radius[i] });
+    }
+  }
+  lowPrimaries.sort((a, b) => a.y - b.y || b.r - a.r);
+  const buttCount = 4 + Math.floor(hash01(cbSeed, 19) * 3) + Math.round(2 * rootFlare);
+  const buttLobes: { angle: number; amp: number }[] = [];
+  const usedAngles: number[] = [];
+  for (const lp of lowPrimaries) {
+    if (buttLobes.length >= Math.min(4, buttCount)) break;
+    const tooClose = usedAngles.some((ua) => Math.abs(Math.atan2(Math.sin(lp.ang - ua), Math.cos(lp.ang - ua))) < 0.55);
+    if (!tooClose) {
+      usedAngles.push(lp.ang);
+      buttLobes.push({
+        angle: lp.ang + (hash01(cbSeed + buttLobes.length, 23) - 0.5) * 0.22,
+        amp: 0.65 + 0.35 * hash01(cbSeed + buttLobes.length, 47),
+      });
+    }
+  }
+  for (let b = buttLobes.length; b < buttCount; b++) {
+    let bestAng = ((b + (hash01(cbSeed + b, 31) - 0.5) * 0.5) * Math.PI * 2) / buttCount;
+    let bestSep = -1;
+    for (let cand = 0; cand < 8; cand++) {
+      const a = ((cand + hash01(cbSeed + b * 7 + cand, 37) * 0.7) * Math.PI * 2) / 8;
+      const minSep =
+        usedAngles.length === 0
+          ? 2
+          : Math.min(...usedAngles.map((ua) => Math.abs(Math.atan2(Math.sin(a - ua), Math.cos(a - ua)))));
+      if (minSep > bestSep) {
+        bestSep = minSep;
+        bestAng = a;
+      }
+    }
+    usedAngles.push(bestAng);
+    buttLobes.push({
+      angle: bestAng,
+      amp: 0.42 + 0.52 * hash01(cbSeed + b, 47),
+    });
+  }
+  const buttSigma = Math.max(0.22, ((Math.PI * 2) / buttCount) * 0.22);
+
+  const tc = tw.count;
+  const twigs: CambiumNativeData["twigs"] = {
+    count: tc,
+    nodeIndex: new Int32Array(tc),
+    boneT: new Float32Array(tc),
+    x: new Float32Array(tc),
+    y: new Float32Array(tc),
+    z: new Float32Array(tc),
+    dx: new Float32Array(tc),
+    dy: new Float32Array(tc),
+    dz: new Float32Array(tc),
+    upx: new Float32Array(tc),
+    upy: new Float32Array(tc),
+    upz: new Float32Array(tc),
+    lobeNx: new Float32Array(tc),
+    lobeNy: new Float32Array(tc),
+    lobeNz: new Float32Array(tc),
+    scale: new Float32Array(tc),
+    sky: new Float32Array(tc),
+    crownShell: new Float32Array(tc),
+    variant: new Uint8Array(tc),
+    sunVis4: new Float32Array(tc * 4),
+  };
+  for (let k = 0; k < tc; k++) {
+    const twNode = tw.nodeIndex[k];
+    const dstNode = twNode >= 0 && twNode < srcN ? remap[twNode] : -1;
+    const attach = dstNode >= 0 ? dstNode : 0;
+    const offX = dstNode >= 0 ? sk.x[attach] - src.x[twNode] * iso : 0;
+    const offZ = dstNode >= 0 ? sk.z[attach] - src.z[twNode] * iso : 0;
+    const px = tw.x[k] * iso + offX;
+    const py = Math.max(0.02, tw.y[k] * iso);
+    const pz = tw.z[k] * iso + offZ;
+    twigs.nodeIndex[k] = attach;
+    const pNode = sk.parent[attach];
+    if (pNode >= 0) {
+      const sx = sk.x[attach] - sk.x[pNode];
+      const sy = sk.y[attach] - sk.y[pNode];
+      const sz = sk.z[attach] - sk.z[pNode];
+      const sl2 = sx * sx + sy * sy + sz * sz;
+      twigs.boneT[k] =
+        sl2 > 1e-8
+          ? clamp(((px - sk.x[pNode]) * sx + (py - sk.y[pNode]) * sy + (pz - sk.z[pNode]) * sz) / sl2, 0, 1)
+          : 1;
+    } else {
+      twigs.boneT[k] = 1;
+    }
+    twigs.x[k] = px;
+    twigs.y[k] = py;
+    twigs.z[k] = pz;
+    const td = norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
+    const tu = norm3(tw.ux[k], tw.uy[k], tw.uz[k]);
+    const ln = norm3(tw.lobeNx[k], tw.lobeNy[k], tw.lobeNz[k]);
+    twigs.dx[k] = td[0];
+    twigs.dy[k] = td[1];
+    twigs.dz[k] = td[2];
+    twigs.upx[k] = tu[0];
+    twigs.upy[k] = tu[1];
+    twigs.upz[k] = tu[2];
+    twigs.lobeNx[k] = ln[0];
+    twigs.lobeNy[k] = ln[1];
+    twigs.lobeNz[k] = ln[2];
+    twigs.scale[k] = tw.scale[k] * iso;
+    twigs.sky[k] = tw.sky[k];
+    twigs.crownShell[k] = tw.crownShell ? tw.crownShell[k] : 0.7;
+    twigs.variant[k] = Math.min(2, Math.floor((tw.seedVar[k] ?? 0) * 3)) & 3;
+    const k4 = k * 4;
+    if (tw.sunVis4 && k4 + 3 < tw.sunVis4.length) {
+      twigs.sunVis4[k4] = tw.sunVis4[k4];
+      twigs.sunVis4[k4 + 1] = tw.sunVis4[k4 + 1];
+      twigs.sunVis4[k4 + 2] = tw.sunVis4[k4 + 2];
+      twigs.sunVis4[k4 + 3] = tw.sunVis4[k4 + 3];
+    } else {
+      twigs.sunVis4[k4] = twigs.sunVis4[k4 + 1] = twigs.sunVis4[k4 + 2] = twigs.sunVis4[k4 + 3] = tw.sky[k];
+    }
+  }
+
+  const lv = sim.lightVolume;
+  const cambium: CambiumNativeData = {
+    seed: cbSeed,
+    rootFlare,
+    tipRadiusM: dna.tipRadiusMm * 0.001,
+    twigForm: dna.twigForm,
+    leafScaleCm: dna.leafScaleCm,
+    leafDroop: dna.leafDroop,
+    flareH,
+    buttSigma,
+    buttLobes,
+    nodeSunVis4,
+    twigs,
+    lightVolume: {
+      nx: lv.nx,
+      ny: lv.ny,
+      nz: lv.nz,
+      min: [lv.min[0] * iso, lv.min[1] * iso, lv.min[2] * iso],
+      size: [Math.max(0.2, lv.size[0] * iso), Math.max(0.2, lv.size[1] * iso), Math.max(0.2, lv.size[2] * iso)],
+      atlasWidth: lv.atlasWidth,
+      atlasHeight: lv.atlasHeight,
+      data: new Uint8Array(lv.data),
+    },
+  };
 
   return {
     size,
@@ -939,6 +1115,7 @@ function fitCambiumToGrownTree(
       ? { habit: { pads: sp.pads, clusters: sp.clusters, sprayHang: sp.sprayHang } }
       : {}),
     ...(options.singleStem ? { singleStem: true } : {}),
+    cambium,
   };
 }
 
@@ -1104,6 +1281,7 @@ export function growCambiumTree(
     obstacles: options.obstacles,
     windBias: options.windBias,
     computeShadows: false,
+    computeLightVolume: true,
     singleStem,
     footStems: reqStems,
   });

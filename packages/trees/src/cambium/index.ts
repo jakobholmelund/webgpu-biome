@@ -30,7 +30,7 @@ export {
   simulateCambiumTree,
 } from "./simulate.ts";
 
-export { type TwigBuildOptions, type TwigPrototype, buildTwigPrototype, buildTwigPrototypes } from "./twigs.ts";
+export { type TwigBuildOptions, type TwigPrototype, buildTwigPrototype, buildTwigPrototypes, buildTwigPrototypesLod } from "./twigs.ts";
 export { type CambiumWoodMesh, type WoodMeshOptions, buildCambiumWoodMesh } from "./mesh.ts";
 export { type CambiumRenderHandle, type CambiumRenderOptions, createCambiumGroup } from "./render.ts";
 export {

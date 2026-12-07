@@ -271,6 +271,136 @@ function addNeedle3D(
 }
 
 /**
+ * Add a 2-triangle (4-vertex) V-cambered sprite quad mapped cleanly onto an exact `LeafSprite` sub-rect
+ * for near-mid and mid-distance 3D twig LODs (`lod = 1 | 2`), preserving exact UVs & orientation.
+ */
+function addScannedLeafQuadSimple(
+  acc: MeshAcc,
+  origin: V3,
+  dir: V3,
+  upHint: V3,
+  sprite: LeafSprite,
+  sheetW: number,
+  sheetH: number,
+  lengthM: number,
+  arch: number,
+  foldV: number,
+  flip: boolean,
+  varId: number,
+  flutter: number,
+  translucency = 0.72,
+): void {
+  const f = norm(dir[0], dir[1], dir[2]);
+  const sd = cross(f, upHint);
+  const sl3 = Math.hypot(sd[0], sd[1], sd[2]);
+  const side: V3 = sl3 > 1e-5 ? [sd[0] / sl3, sd[1] / sl3, sd[2] / sl3] : norm(...cross(f, [1, 0, 0]));
+  const up = norm(...cross(side, f));
+
+  const ax = sprite.tip[0] - sprite.base[0];
+  const ay = sprite.tip[1] - sprite.base[1];
+  const sl = Math.hypot(ax, ay) || 1;
+  const ux = ax / sl;
+  const uy = ay / sl;
+  const rx = -uy;
+  const ry = ux;
+  const flipSign = flip ? -1 : 1;
+
+  const verts: number[] = [];
+  for (const vBox of [0, 1]) {
+    const py = vBox * sprite.h;
+    const pyClamped = 0.35 + vBox * Math.max(0.5, sprite.h - 0.7);
+    const vv = (sprite.y + pyClamped) / sheetH;
+    for (const uBox of [0, 1]) {
+      const px = uBox * sprite.w;
+      const pxClamped = 0.35 + uBox * Math.max(0.5, sprite.w - 0.7);
+      const uu = (sprite.x + pxClamped) / sheetW;
+
+      const dx = px - sprite.base[0];
+      const dy = py - sprite.base[1];
+      const alongN = (dx * ux + dy * uy) / sl;
+      const acrossN = ((dx * rx + dy * ry) / sl) * flipSign;
+      const tC = clamp(alongN, 0, 1.15);
+
+      const dispAlong = alongN * lengthM;
+      const dispSide = acrossN * lengthM;
+      const dispUp = (-arch * tC * tC + foldV * Math.abs(acrossN)) * lengthM;
+
+      const p: V3 = [
+        origin[0] + f[0] * dispAlong + side[0] * dispSide + up[0] * dispUp,
+        origin[1] + f[1] * dispAlong + side[1] * dispSide + up[1] * dispUp,
+        origin[2] + f[2] * dispAlong + side[2] * dispSide + up[2] * dispUp,
+      ];
+      const tiltAlong = -arch * 1.4 * tC;
+      const tiltSide = (acrossN >= 0 ? -1 : 1) * foldV * 0.65;
+      const n = norm(
+        up[0] + f[0] * tiltAlong + side[0] * tiltSide,
+        up[1] + f[1] * tiltAlong + side[1] * tiltSide,
+        up[2] + f[2] * tiltAlong + side[2] * tiltSide,
+      );
+      const fl = clamp(flutter * (0.25 + 0.75 * tC), 0, 1);
+      verts.push(acc.addVertex(p, n, uu, vv, 1, translucency * (0.65 + 0.35 * tC), varId, fl));
+    }
+  }
+  acc.addTri(verts[0], verts[1], verts[3]);
+  acc.addTri(verts[0], verts[3], verts[2]);
+}
+
+/** Add a simple 2-triangle procedural leaf blade for `!leafSet` LOD 1/2 prototypes. */
+function addSimpleProceduralBlade(
+  acc: MeshAcc,
+  origin: V3,
+  dirIn: V3,
+  upIn: V3,
+  lengthM: number,
+  widthM: number,
+  arch: number,
+  varId: number,
+  flutter: number,
+): void {
+  const f = norm(dirIn[0], dirIn[1], dirIn[2]);
+  const sd = cross(f, upIn);
+  const side: V3 = Math.hypot(sd[0], sd[1], sd[2]) > 1e-6 ? norm(...sd) : norm(...cross(f, [0, 1, 0]));
+  const up = norm(...cross(side, f));
+  const hw = widthM * 0.5;
+  const midOff = lengthM * 0.52;
+  const droopMid = -arch * 0.25 * lengthM;
+  const droopTip = -arch * 0.75 * lengthM;
+  const b = acc.addVertex(origin, up, 0.5, 0, 1, 0.72, varId, flutter * 0.2);
+  const l = acc.addVertex(
+    [origin[0] + f[0] * midOff - side[0] * hw + up[0] * droopMid, origin[1] + f[1] * midOff - side[1] * hw + up[1] * droopMid, origin[2] + f[2] * midOff - side[2] * hw + up[2] * droopMid],
+    norm(up[0] - side[0] * 0.3, up[1] - side[1] * 0.3, up[2] - side[2] * 0.3),
+    0,
+    0.5,
+    1,
+    0.76,
+    varId,
+    flutter * 0.65,
+  );
+  const r = acc.addVertex(
+    [origin[0] + f[0] * midOff + side[0] * hw + up[0] * droopMid, origin[1] + f[1] * midOff + side[1] * hw + up[1] * droopMid, origin[2] + f[2] * midOff + side[2] * hw + up[2] * droopMid],
+    norm(up[0] + side[0] * 0.3, up[1] + side[1] * 0.3, up[2] + side[2] * 0.3),
+    1,
+    0.5,
+    1,
+    0.76,
+    varId,
+    flutter * 0.65,
+  );
+  const t = acc.addVertex(
+    [origin[0] + f[0] * lengthM + up[0] * droopTip, origin[1] + f[1] * lengthM + up[1] * droopTip, origin[2] + f[2] * lengthM + up[2] * droopTip],
+    up,
+    0.5,
+    1,
+    1,
+    0.85,
+    varId,
+    flutter,
+  );
+  acc.addTri(b, t, l);
+  acc.addTri(b, r, t);
+}
+
+/**
  * Add a 3x3 cambered, V-folded 3D sprite blade mapped cleanly onto an exact `LeafSprite` sub-rect
  * in a `LeafSet` atlas (`u, v` clamped strictly inside the sprite bounds `[s.x, s.x+s.w] x [s.y, s.y+s.h]`).
  */
@@ -957,6 +1087,178 @@ export function buildTwigPrototypes(
         seed: (options?.seed ?? 713) + v * 197,
       }),
     );
+  }
+  return out;
+}
+
+/**
+ * Build distance-banded 3D twig prototypes matching the exact `TwigForm` & `LeafSet` atlas UVs:
+ * - `lod = 0` (`0..24 m`): full standalone Cambium hero 3D twig (`buildTwigPrototypes`)
+ * - `lod = 1` (`20..72 m`): compact ~22-30 triangle 3D shoot + cambered sprite blades (area-compensated ~1.34x)
+ * - `lod = 2` (`64 m+`): minimal 8-triangle crossed cluster quads (area-compensated ~1.70x)
+ */
+export function buildTwigPrototypesLod(
+  form: TwigForm,
+  lod: 0 | 1 | 2,
+  variantCount = 3,
+  options?: TwigBuildOptions,
+): TwigPrototype[] {
+  if (lod === 0) return buildTwigPrototypes(form, variantCount, options);
+  const count = Math.max(1, Math.min(8, Math.round(variantCount)));
+  const leafCm = options?.leafScaleCm ?? 9;
+  const rBase = options?.tipRadiusM ?? 0.004;
+  const droop = options?.leafDroop ?? 0.2;
+  const leafSet = options?.leafSet;
+  const hasSprites = Boolean(leafSet && leafSet.sprites.length > 0);
+  const leafLen = Math.max(0.08, Math.min(0.42, (leafCm / 100) * 2.4));
+
+  const out: TwigPrototype[] = [];
+  for (let vIdx = 0; vIdx < count; vIdx++) {
+    const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197 + lod * 4099) ^ form.length * 97);
+    const acc = new MeshAcc();
+    const sheetW = leafSet?.size[0] ?? 1;
+    const sheetH = leafSet?.size[1] ?? 1;
+    const sprites = leafSet?.sprites ?? [];
+    const pickSprite = (idx: number): LeafSprite => sprites[(idx + vIdx * 3) % sprites.length];
+
+    const isWeep = form === "pendulous-lance";
+    const isBirchWeep = form === "broad-ovate" && droop >= 0.40;
+    const isPine = form === "pine-tuft";
+    const isConifer = form === "conifer-comb" || form === "scale-pad";
+    const isShrub = form === "shrub-sprig";
+    const scaleComp = lod === 1 ? 1.36 : 1.72;
+
+    if (lod === 1) {
+      // Single tapered 3-sided central shootlet + 9-10 crossed/cambered LeafSprite blades
+      const shootLen = isWeep ? 1.36 : isBirchWeep ? 1.02 : isShrub ? 0.52 : isPine ? 0.60 : 0.88;
+      const mid: V3 = [0, isWeep ? -0.02 : isPine ? 0.05 : 0.02, shootLen * 0.5];
+      const tipStem: V3 = [0, isWeep ? -0.04 : isPine ? 0.12 : 0.03, shootLen * 0.85];
+      addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.68, 3, 0.18, 0.05, 0.35);
+      addStemSegment(acc, mid, tipStem, rBase * 0.68, rBase * 0.34, 3, 0.18, 0.35, 0.65);
+
+      const slots: { p: V3; d: V3; up: V3; sc: number; f: number }[] = isPine
+        ? [
+            { p: [0, 0.03, shootLen * 0.36], d: [0, 0.28, 0.96], up: [0, 1, 0], sc: 1.05, f: 0.45 },
+            { p: [0, 0.03, shootLen * 0.38], d: [-0.62, 0.25, 0.74], up: [-0.3, 1, 0.1], sc: 1.0, f: 0.5 },
+            { p: [0, 0.03, shootLen * 0.40], d: [0.62, 0.25, 0.74], up: [0.3, 1, 0.1], sc: 1.0, f: 0.5 },
+            { p: mid, d: [-0.36, 0.45, 0.81], up: [-0.2, 0.9, 0.2], sc: 0.98, f: 0.55 },
+            { p: mid, d: [0.36, 0.45, 0.81], up: [0.2, 0.9, 0.2], sc: 0.98, f: 0.55 },
+            { p: mid, d: [0, 0.72, 0.69], up: [0, 0.7, -0.7], sc: 0.94, f: 0.58 },
+            { p: tipStem, d: [0, 0.38, 0.92], up: [0, 1, 0], sc: 1.02, f: 0.65 },
+            { p: tipStem, d: [-0.42, 0.16, 0.89], up: [-0.35, 0.92, 0.1], sc: 0.95, f: 0.65 },
+            { p: tipStem, d: [0.42, 0.16, 0.89], up: [0.35, 0.92, 0.1], sc: 0.95, f: 0.65 },
+          ]
+        : isConifer
+          ? [
+              { p: [0, 0.01, shootLen * 0.18], d: [-0.58, 0.02, 0.81], up: [-0.2, 0.98, 0], sc: 1.02, f: 0.35 },
+              { p: [0, 0.01, shootLen * 0.20], d: [0.58, 0.02, 0.81], up: [0.2, 0.98, 0], sc: 1.02, f: 0.35 },
+              { p: mid, d: [-0.66, -0.05, 0.75], up: [-0.32, 0.94, 0.1], sc: 1.04, f: 0.45 },
+              { p: mid, d: [0.66, -0.05, 0.75], up: [0.32, 0.94, 0.1], sc: 1.04, f: 0.45 },
+              { p: mid, d: [0, 0.14, 0.99], up: [0, 1, 0], sc: 1.05, f: 0.48 },
+              { p: mid, d: [-0.36, -0.45, 0.81], up: [-0.5, 0.75, 0.3], sc: 0.96, f: 0.42 },
+              { p: mid, d: [0.36, -0.45, 0.81], up: [0.5, 0.75, 0.3], sc: 0.96, f: 0.42 },
+              { p: tipStem, d: [0, 0.22, 0.97], up: [0, 1, 0], sc: 0.96, f: 0.55 },
+              { p: tipStem, d: [-0.38, 0.16, 0.91], up: [-0.25, 0.96, 0], sc: 0.90, f: 0.55 },
+              { p: tipStem, d: [0.38, 0.16, 0.91], up: [0.25, 0.96, 0], sc: 0.90, f: 0.55 },
+            ]
+          : isWeep || isBirchWeep
+            ? [
+                { p: [0, 0, shootLen * 0.16], d: [-0.42, -0.08, 0.90], up: [-0.2, 0.98, 0], sc: 1.02, f: 0.55 },
+                { p: [0, 0, shootLen * 0.24], d: [0.42, -0.10, 0.90], up: [0.2, 0.98, 0], sc: 1.02, f: 0.58 },
+                { p: [0, -0.01, shootLen * 0.40], d: [-0.36, -0.14, 0.92], up: [-0.22, 0.96, 0.1], sc: 1.04, f: 0.65 },
+                { p: [0, -0.02, shootLen * 0.48], d: [0.36, -0.14, 0.92], up: [0.22, 0.96, 0.1], sc: 1.04, f: 0.68 },
+                { p: [0, -0.02, shootLen * 0.66], d: [-0.30, -0.18, 0.94], up: [-0.18, 0.96, 0.15], sc: 1.0, f: 0.78 },
+                { p: [0, -0.03, shootLen * 0.72], d: [0.30, -0.18, 0.94], up: [0.18, 0.96, 0.15], sc: 1.0, f: 0.80 },
+                { p: [0, -0.03, shootLen * 0.88], d: [-0.16, -0.20, 0.96], up: [-0.1, 0.94, 0.2], sc: 0.96, f: 0.90 },
+                { p: [0, -0.04, shootLen * 0.94], d: [0.16, -0.22, 0.96], up: [0.1, 0.94, 0.2], sc: 0.96, f: 0.92 },
+              ]
+            : [
+                { p: [0, 0.01, shootLen * 0.25], d: [-0.88, -0.04, 0.44], up: [-0.45, 0.86, 0.16], sc: 1.02, f: 0.62 },
+                { p: [0, 0.01, shootLen * 0.28], d: [0.88, -0.04, 0.44], up: [0.45, 0.86, 0.16], sc: 1.02, f: 0.62 },
+                { p: mid, d: [-0.56, 0.20, 0.80], up: [-0.36, 0.88, 0.2], sc: 1.05, f: 0.72 },
+                { p: mid, d: [0.56, 0.20, 0.80], up: [0.36, 0.88, 0.2], sc: 1.05, f: 0.72 },
+                { p: mid, d: [-0.74, -0.26, 0.62], up: [-0.46, 0.78, 0.3], sc: 0.96, f: 0.68 },
+                { p: mid, d: [0.74, -0.26, 0.62], up: [0.46, 0.78, 0.3], sc: 0.96, f: 0.68 },
+                { p: tipStem, d: [-0.48, 0.12, 0.86], up: [-0.28, 0.92, 0.2], sc: 1.04, f: 0.84 },
+                { p: tipStem, d: [0.48, 0.12, 0.86], up: [0.28, 0.92, 0.2], sc: 1.04, f: 0.84 },
+                { p: tipStem, d: [0, 0.06, 1.0], up: [0, 0.94, 0.25], sc: 1.06, f: 0.90 },
+                { p: tipStem, d: [0, -0.32, 0.90], up: [0, 0.72, 0.60], sc: 0.96, f: 0.78 },
+              ];
+
+      for (let i = 0; i < slots.length; i++) {
+        const sSpec = slots[i];
+        if (hasSprites && leafSet) {
+          const sp = pickSprite(i);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.44 * scaleComp * sSpec.sc, 0.15, 0.56);
+          addScannedLeafQuadSimple(
+            acc,
+            sSpec.p,
+            sSpec.d,
+            sSpec.up,
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.22 + 0.20 * droop,
+            0.20,
+            (i + vIdx) % 2 === 1,
+            rng.next(),
+            sSpec.f,
+            isPine ? 0.52 : isConifer ? 0.46 : isWeep || isBirchWeep ? 0.78 : 0.68,
+          );
+        } else {
+          const bLen = clamp(leafLen * 1.35 * scaleComp * sSpec.sc, 0.16, 0.52);
+          addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * (isWeep ? 0.34 : 0.76), 0.22, rng.next(), sSpec.f);
+        }
+      }
+    } else {
+      // lod === 2: 4 crossed cambered sprites (8 tris, 0 stem tris) preserving silhouette volume at ~64-150 m
+      const slots: { p: V3; d: V3; up: V3; sc: number }[] = [
+        { p: [0, 0, 0.12], d: [-0.62, 0.08, 0.78], up: [-0.36, 0.90, 0.16], sc: 1.02 },
+        { p: [0, 0, 0.14], d: [0.62, 0.08, 0.78], up: [0.36, 0.90, 0.16], sc: 1.02 },
+        { p: [0, 0.02, 0.34], d: [0, 0.26, 0.96], up: [0, 0.94, -0.24], sc: 1.06 },
+        { p: [0, -0.02, 0.36], d: [0, -0.28, 0.94], up: [0, 0.78, 0.56], sc: 0.98 },
+      ];
+      for (let i = 0; i < slots.length; i++) {
+        const sSpec = slots[i];
+        if (hasSprites && leafSet) {
+          const sp = pickSprite(i * 2);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.46 * scaleComp * sSpec.sc, 0.22, 0.72);
+          addScannedLeafQuadSimple(
+            acc,
+            sSpec.p,
+            sSpec.d,
+            sSpec.up,
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.20,
+            0.20,
+            (i + vIdx) % 2 === 1,
+            rng.next(),
+            0.55,
+            isPine ? 0.52 : isConifer ? 0.46 : 0.68,
+          );
+        } else {
+          const bLen = clamp(leafLen * 1.38 * scaleComp * sSpec.sc, 0.22, 0.68);
+          addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * 0.78, 0.20, rng.next(), 0.55);
+        }
+      }
+    }
+
+    out.push({
+      form,
+      spriteMapped: hasSprites,
+      position: new Float32Array(acc.pos),
+      normal: new Float32Array(acc.nrm),
+      uv: new Float32Array(acc.uv),
+      aLeafMeta: new Float32Array(acc.meta),
+      index: new Uint16Array(acc.idx),
+      vertexCount: acc.pos.length / 3,
+      triangleCount: acc.idx.length / 3,
+      baseStemRadius: rBase,
+    });
   }
   return out;
 }

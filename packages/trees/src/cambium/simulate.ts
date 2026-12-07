@@ -178,6 +178,8 @@ export interface SimulateTreeOptions {
   obstacles?: readonly EnvironmentObstacle[];
   windBias?: readonly [number, number];
   computeShadows?: boolean;
+  /** Bake the 3D `32x16x32` canopy light volume & directional `sunVis4` without building the `128x128` ground shadow map. */
+  computeLightVolume?: boolean;
   /** Keep one upright lower bole below `max(crownBase, 1.3716)` compatible with a host Raile stump collider. */
   singleStem?: boolean;
   /** Override exact root-collar stem count (`1..16`, ignored when `singleStem` is true). */
@@ -3201,6 +3203,7 @@ function extractCambiumTree(
   years: number,
   growMs: number,
   computeShadows = true,
+  computeLightVolume = computeShadows,
 ): CambiumTree {
   const { count, dna } = arena;
   const origin = arena.origin;
@@ -3675,13 +3678,19 @@ function extractCambiumTree(
     }
   }
 
+  const lightVolume = grid.bakeCanopyLightVolume(origin[0], origin[1], origin[2], computeShadows || computeLightVolume);
+
   // Evaluate 4-direction solar transmittance on primary nodes (`0..oldN-1`) and inherit onto micro-twigs
   const nodeSunVis4 = new Float32Array(n * 4);
-  if (computeShadows) {
+  if (computeShadows || computeLightVolume) {
     for (let j = 0; j < n; j++) {
       const o4 = j * 4;
       if (j < oldN && (skO[j] <= 1 || skKids[j] === 0 || (j & 7) === 0 || skP[j] < 0)) {
-        grid.sampleSun4Into(origin[0] + skX[j], origin[1] + skY[j], origin[2] + skZ[j], nodeSunVis4, o4);
+        if (computeShadows) {
+          grid.sampleSun4Into(origin[0] + skX[j], origin[1] + skY[j], origin[2] + skZ[j], nodeSunVis4, o4);
+        } else {
+          grid.sampleSunSweep4Into(origin[0] + skX[j], origin[1] + skY[j], origin[2] + skZ[j], nodeSunVis4, o4);
+        }
       } else {
         const p4 = Math.max(0, skP[j]) * 4;
         nodeSunVis4[o4] = nodeSunVis4[p4];
@@ -4332,7 +4341,6 @@ function extractCambiumTree(
       ? grid.bakeCanopyShadowMap(shadowRadiusM, shadowSize, CAMBIUM_SUN_CARDINALS[0], origin[0], origin[2])
       : new Uint8Array(shadowSize * shadowSize * 4),
   };
-  const lightVolume = grid.bakeCanopyLightVolume(origin[0], origin[1], origin[2], computeShadows);
 
   return {
     dna,
@@ -4424,7 +4432,14 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
   arena.pruneSubCanopyVault();
 
   const growMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-  return extractCambiumTree(arena, grid, years, growMs, options?.computeShadows !== false);
+  return extractCambiumTree(
+    arena,
+    grid,
+    years,
+    growMs,
+    options?.computeShadows !== false,
+    options?.computeLightVolume ?? options?.computeShadows !== false,
+  );
 }
 
 /**

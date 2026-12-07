@@ -16,7 +16,7 @@ import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection
 import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
-import { type GrownTree } from "./tree.ts";
+import { type CambiumNativeData, type GrownTree } from "./tree.ts";
 
 /** How each distance draws a tree. */
 export interface TierShape {
@@ -825,6 +825,60 @@ function buttresses(seed: number, hf: number, foot = 0): {
 }
 
 /**
+ * Cambium vascular root-collar buttress evaluator in variant XZ azimuth `theta = atan2(z, x)` (m delta
+ * relative to local centerline radius `r`). Matches the exact quadratic falloff & Gaussian lobe basis
+ * of `evalStemRadiusAndGrad` (`foot.ts`) so natural Cambium trunks match `cambiumFootOf` within < 1 mm.
+ */
+function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
+  evalDeltaTheta: (theta: number, h: number) => [rDelta: number, drDth: number, drDh: number];
+  lobes: { angle: number; size: number }[];
+  hf: number;
+} {
+  const hol = rBase0 * (0.02 + 0.05 * cb.rootFlare);
+  const hHol = cb.flareH * 1.25;
+  const sig = Math.max(0.22, cb.buttSigma);
+  const ridges = cb.buttLobes.map((lb) => ({
+    angle: lb.angle,
+    out: rBase0 * (0.10 + 0.24 * cb.rootFlare) * lb.amp,
+    height: cb.flareH * 2.1 * (0.82 + 0.28 * lb.amp),
+    amp: lb.amp,
+  }));
+  const evalDeltaTheta = (theta: number, h: number): [number, number, number] => {
+    const hc = Math.max(0, h);
+    let holVal = 0;
+    let dholDh = 0;
+    if (hc < hHol && hHol > 1e-4) {
+      const uH = 1 - hc / hHol;
+      holVal = hol * uH * uH;
+      dholDh = (-2 * hol * uH) / hHol;
+    }
+    let rSum = 0;
+    let drDhSum = 0;
+    let drDthSum = 0;
+    for (let k = 0; k < ridges.length; k++) {
+      const rd = ridges[k];
+      if (hc >= rd.height || rd.height <= 1e-4 || rd.out <= 0) continue;
+      const u = 1 - hc / rd.height;
+      const v = u * u;
+      const dvDh = (-2 * u) / rd.height;
+      let dth = theta - rd.angle;
+      dth -= Math.round(dth / (Math.PI * 2)) * Math.PI * 2;
+      const z = dth / sig;
+      const g = Math.exp(-0.5 * z * z);
+      rSum += rd.out * v * g;
+      drDhSum += rd.out * dvDh * g;
+      drDthSum += (rd.out * v * -g * dth) / (sig * sig);
+    }
+    return [rSum - holVal, drDthSum, drDhSum - dholDh];
+  };
+  return {
+    evalDeltaTheta,
+    lobes: ridges.map((r) => ({ angle: r.angle, size: r.amp })),
+    hf: cb.flareH,
+  };
+}
+
+/**
  * How a stem's bark is laid over its root flare, from its centre lines (its first pieces, from its foot at
  * `y0`), the flare's height `hf` and its buttresses (`swell`, as `buttresses`): `along(a, angle)`, how far along
  * the wood a point is over its surface (not up its centre line: where the flare widens, and more on a
@@ -1003,12 +1057,24 @@ function buildWoodPieces(
       const foot = p < 0 ? j : -1;
       const stemOrderAttr = foot >= 0 && footMesh ? -rootStemIdx : 0;
       if (foot >= 0) rootStemIdx++;
-      const flared = foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
+      const cambiumCollar = Boolean(tree.cambium && !tree.singleStem && foot >= 0 && shape.round && sk.radius[foot] >= 0.04);
+      const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04)) : null;
+      const flared = !cambiumCollar && foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
+      const collarHf = cbSpec ? cbSpec.hf : hf;
       const lobe = buttSpec ? buttSpec.swell : null;
       const startAlong = W.line[chain[0]]![8];
-      const parts = flared ? chain.findIndex((i) => (kidCount[i] ?? 0) > 1) : -1;
-      const bark = flared ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], hf, lobe ?? undefined) : null;
+      const parts = flared || cambiumCollar ? chain.findIndex((i) => (kidCount[i] ?? 0) > 1) : -1;
+      const cbBarkSwell = cbSpec
+        ? (angle: number, h: number): [number, number, number] => {
+            const [rd, dth, dh] = cbSpec.evalDeltaTheta(angle, h);
+            const rRef = Math.max(0.04, sk.radius[foot]);
+            return [Math.max(0.84, 1 + rd / rRef), dth / rRef, dh / rRef];
+          }
+        : undefined;
+      const bark = flared || cambiumCollar
+        ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], collarHf, lobe ?? cbBarkSwell)
+        : null;
       const ownAt = (along: number) => {
         const f = Math.min(1, Math.max(0, (along - startAlong) / blend));
         return ownFrom + (own - ownFrom) * f * f * (3 - 2 * f);
@@ -1083,7 +1149,7 @@ function buildWoodPieces(
           }
           const w = cross(d, u);
           const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
-          const swells = lobe !== null && h < 2.5 * hf;
+          const swells = (lobe !== null || cbSpec !== null) && h < 2.5 * collarHf;
           const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
           const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
           let footRingSides = baseSides;
@@ -1112,20 +1178,69 @@ function buildWoodPieces(
           const projected = fork ? Math.hypot(fu, fw) : 0;
           const logStretch = fork ? fork.stretch * projected * projected : 0;
           const axisSquared = fork ? Math.exp(2 * logStretch) : 1;
+          const levelCollar = Boolean(tree.cambium && !tree.singleStem && foot >= 0 && shape.round && h < 0.95);
+          const tLvl = levelCollar ? Math.min(1, Math.max(0, (h - 0.30) / 0.65)) : 1;
+          const levelW = levelCollar ? 1 - tLvl * tLvl * (3 - 2 * tLvl) : 0;
           for (let s = 0; s < sides; s++) {
             const a = (s / sides) * Math.PI * 2;
             const cs = Math.cos(a);
             const sn = Math.sin(a);
-            const e0 = u[0] * cs + w[0] * sn;
-            const e1 = u[1] * cs + w[1] * sn;
-            const e2 = u[2] * cs + w[2] * sn;
-            const r0 = -u[0] * sn + w[0] * cs;
-            const r1 = -u[1] * sn + w[1] * cs;
-            const r2 = -u[2] * sn + w[2] * cs;
+            let e0 = u[0] * cs + w[0] * sn;
+            let e1 = u[1] * cs + w[1] * sn;
+            let e2 = u[2] * cs + w[2] * sn;
+            let r0 = -u[0] * sn + w[0] * cs;
+            let r1 = -u[1] * sn + w[1] * cs;
+            let r2 = -u[2] * sn + w[2] * cs;
+            if (levelW > 0) {
+              const ehL = Math.hypot(e0, e2) || 1;
+              const eh0 = e0 / ehL;
+              const eh2 = e2 / ehL;
+              if (levelW >= 0.9999) {
+                e0 = eh0;
+                e1 = 0;
+                e2 = eh2;
+                r0 = -eh2;
+                r1 = 0;
+                r2 = eh0;
+              } else {
+                const bx = e0 + (eh0 - e0) * levelW;
+                const by = e1 * (1 - levelW);
+                const bz = e2 + (eh2 - e2) * levelW;
+                const bl = Math.hypot(bx, by, bz) || 1;
+                e0 = bx / bl;
+                e1 = by / bl;
+                e2 = bz / bl;
+                const tx = r0 + (-eh2 - r0) * levelW;
+                const ty = r1 * (1 - levelW);
+                const tz = r2 + (eh0 - r2) * levelW;
+                const tl = Math.hypot(tx, ty, tz) || 1;
+                r0 = tx / tl;
+                r1 = ty / tl;
+                r2 = tz / tl;
+              }
+            }
             let m = 1;
             let mA = 0;
             let mH = 0;
-            if (swells) [m, mA, mH] = lobe(a, h);
+            if (swells) {
+              if (cbSpec) {
+                const theta = Math.atan2(e2, e0);
+                const h2 = e0 * e0 + e2 * e2;
+                const dthetaDa = h2 > 1e-6 ? (e0 * r2 - e2 * r0) / h2 : 0;
+                const [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                const rSafe = Math.max(1e-4, r);
+                const mRaw = 1 + rDelta / rSafe;
+                if (mRaw >= 0.84) {
+                  m = mRaw;
+                  mA = (drDth / rSafe) * dthetaDa;
+                  mH = drDh / rSafe;
+                } else {
+                  m = 0.84;
+                }
+              } else if (lobe) {
+                [m, mA, mH] = lobe(a, h);
+              }
+            }
             let forkSlope = 0;
             if (fork && projected > 1e-5) {
               const ca = (fu * cs + fw * sn) / projected;
@@ -1287,10 +1402,11 @@ function buildWoodPieces(
             if (q > 0 && key === lastKey && !cut?.start && !brokeChain) continue;
             if (q === 0 && foot >= 0) {
               const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6];
+              const straightSkirt = Boolean(tree.cambium && !tree.singleStem);
               chainSamples.push({
                 node: i,
                 breakBefore: false,
-                c: [c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep],
+                c: straightSkirt ? [c[0], c[1] - deep, c[2]] : [c[0] - d[0] * deep, c[1] - d[1] * deep, c[2] - d[2] * deep],
                 d,
                 r: tree.singleStem || footMesh ? line[o + 6] : line[o + 6] * 1.15,
                 g: 0,
@@ -1369,11 +1485,12 @@ function buildWoodPieces(
         emitChainTo(bUpper, upperBands, chainSamples, null, footMesh && foot >= 0, false, -1, 0, chainSamples.length - 1, true, forkFrames?.get(p));
       }
 
-      if (ownRoots && buttSpec && sk.radius[foot] >= 0.12) {
+      const rootSpec = buttSpec ?? cbSpec;
+      if (ownRoots && rootSpec && sk.radius[foot] >= 0.12) {
         bUpper.setNode(-2);
         const rFoot = sk.radius[foot];
-        const butt = tree.buttress ?? 0.25;
-        const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
+        const butt = cbSpec ? tree.cambium!.rootFlare * 0.45 : (tree.buttress ?? 0.25);
+        const sorted = [...rootSpec.lobes].sort((a, b) => b.size - a.size);
         const strong = sorted.filter((l) => l.size >= 0.48);
         const pool = strong.length >= 3 ? strong : sorted;
         const rootCount = Math.min(pool.length, Math.max(3, Math.round(3 + 3 * butt)));
@@ -1383,13 +1500,16 @@ function buildWoodPieces(
         const cz0 = sk.z[foot];
         const ROOT_STATIONS = [0, 0.24, 0.52, 0.80, 1.0] as const;
         const ROOT_SIDES = 10;
-        const rMaxCap = 0.44 * trunk;
+        const rMaxCap = (cbSpec ? 0.26 : 0.44) * trunk;
         for (let ri = 0; ri < rootCount; ri++) {
           const lb = pool[ri];
-          const rBase = Math.max(0.022, Math.min(rMaxCap, rFoot * (0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)));
+          const rBase = Math.max(
+            0.022,
+            Math.min(rMaxCap, rFoot * (cbSpec ? 0.14 + 0.08 * lb.size : 0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)),
+          );
           const rTip = Math.max(0.018, Math.min(0.35 * rBase, 0.045 * rFoot));
-          const reach = rFoot * (1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
-          const rStart = 0.22 * rFoot;
+          const reach = rFoot * (cbSpec ? 1.15 + 1.10 * butt : 1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
+          const rStart = (cbSpec ? 0.42 : 0.22) * rFoot;
           const wiggle = (hash01(foot * 31 + v * 977 + ri, 71) - 0.5) * 0.28;
           const hook = (hash01(foot * 31 + v * 977 + ri, 72) - 0.5) * 0.16;
           const rads = ROOT_STATIONS.map((t) => (t >= 1 ? rTip : Math.max(rTip, Math.min(rMaxCap, rBase * (1 - 0.62 * t) ** 1.15))));
@@ -1399,7 +1519,7 @@ function buildWoodPieces(
             const rk = rads[k];
             const yOff =
               k === 0
-                ? Math.min(0.18 * hf, 0.28 * rFoot)
+                ? Math.min(0.18 * collarHf, (cbSpec ? 0.16 : 0.28) * rFoot)
                 : k === 1
                   ? 0.14 * rk
                   : k === 2

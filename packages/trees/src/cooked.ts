@@ -19,7 +19,8 @@ import { type PalmCrown } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
-import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize } from "./tree.ts";
+import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData } from "./tree.ts";
+import { type TwigForm } from "./cambium/dna.ts";
 import { type TreeLook } from "./styles.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, packTrees } from "./variants.ts";
 import { type VariantWindRig } from "./wind.ts";
@@ -65,6 +66,22 @@ export interface CookedInstancesData {
   baseOwnRoots: Uint8Array;
 }
 
+export interface CookedCambiumRealData {
+  volSun: Uint8Array;
+  volMeta: Uint8Array;
+  volDims: [number, number, number];
+  volPerColumn: number;
+  volBox: Float32Array;
+  twigs: Float32Array;
+  varTwigs: Float32Array;
+  totalTwigs: number;
+  maxTwigsPerVariant: number;
+  protoVerts?: Float32Array;
+  protoOffsets?: Int32Array;
+  bucketMaxVerts?: [number, number, number][];
+  bucketHasSpecies?: Uint8Array;
+}
+
 export interface CookedGeometryData {
   look: TreeLook;
   ownRoots: boolean;
@@ -88,6 +105,7 @@ export interface CookedGeometryData {
   lightAtlas?: { data: Uint8Array; width: number; height: number; depth: number; perColumn: number };
   placeholderMips?: Pixels[];
   placeholderPalmMips?: PalmMips;
+  cambiumReal?: CookedCambiumRealData;
   instances?: CookedInstancesData;
 }
 
@@ -104,6 +122,41 @@ const SIGMA_FROM_BYTE = Float32Array.from({ length: 256 }, (_, b) => {
   return u * u * SIGMA_MAX;
 });
 const SKY_FROM_BYTE = Float32Array.from({ length: 256 }, (_, b) => b / 255);
+const EMPTY_F32 = new Float32Array(0);
+const EMPTY_I32 = new Int32Array(0);
+const EMPTY_U8 = new Uint8Array(0);
+const EMPTY_CAMBIUM_TWIGS: CambiumNativeTwigData = {
+  count: 0,
+  nodeIndex: EMPTY_I32,
+  boneT: EMPTY_F32,
+  x: EMPTY_F32,
+  y: EMPTY_F32,
+  z: EMPTY_F32,
+  dx: EMPTY_F32,
+  dy: EMPTY_F32,
+  dz: EMPTY_F32,
+  upx: EMPTY_F32,
+  upy: EMPTY_F32,
+  upz: EMPTY_F32,
+  lobeNx: EMPTY_F32,
+  lobeNy: EMPTY_F32,
+  lobeNz: EMPTY_F32,
+  scale: EMPTY_F32,
+  sky: EMPTY_F32,
+  crownShell: EMPTY_F32,
+  variant: EMPTY_U8,
+  sunVis4: EMPTY_F32,
+};
+const EMPTY_CAMBIUM_LIGHT_VOLUME: CambiumLightVolumeData = {
+  nx: 0,
+  ny: 0,
+  nz: 0,
+  min: [0, 0, 0],
+  size: [1, 1, 1],
+  atlasWidth: 0,
+  atlasHeight: 0,
+  data: EMPTY_U8,
+};
 
 /** Check whether a byte buffer starts with the `CTR1` binary `.ctrees` header. */
 export function isCookedTrees(input: ArrayBuffer | ArrayBufferView): boolean {
@@ -571,6 +624,17 @@ interface ManifestVariant {
     leafArea?: number;
     clumpShare?: number;
     singleStem?: boolean;
+    cambiumMeta?: {
+      seed: number;
+      rootFlare: number;
+      tipRadiusM: number;
+      twigForm: TwigForm;
+      leafScaleCm: number;
+      leafDroop: number;
+      flareH: number;
+      buttSigma: number;
+      buttLobes: CambiumButtressLobe[];
+    };
   };
   volume: {
     nx: number;
@@ -663,6 +727,21 @@ interface ManifestGeometry {
   placeholderPalmMips?: {
     means: [number, number, number][];
     levels: { width: number; height: number; data: SliceRef }[];
+  };
+  cambiumReal?: {
+    volSun: SliceRef;
+    volMeta: SliceRef;
+    volDims: [number, number, number];
+    volPerColumn: number;
+    volBox: SliceRef;
+    twigs: SliceRef;
+    varTwigs: SliceRef;
+    totalTwigs: number;
+    maxTwigsPerVariant: number;
+    protoVerts?: SliceRef;
+    protoOffsets?: SliceRef;
+    bucketMaxVerts?: [number, number, number][];
+    bucketHasSpecies?: SliceRef;
   };
   instances?: ManifestInstances;
 }
@@ -882,6 +961,21 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
         ...(g.leafArea !== undefined ? { leafArea: g.leafArea } : {}),
         ...(g.clumpShare !== undefined ? { clumpShare: g.clumpShare } : {}),
         ...(g.singleStem !== undefined ? { singleStem: g.singleStem } : {}),
+        ...(g.cambium
+          ? {
+              cambiumMeta: {
+                seed: g.cambium.seed,
+                rootFlare: g.cambium.rootFlare,
+                tipRadiusM: g.cambium.tipRadiusM,
+                twigForm: g.cambium.twigForm,
+                leafScaleCm: g.cambium.leafScaleCm,
+                leafDroop: g.cambium.leafDroop,
+                flareH: g.cambium.flareH,
+                buttSigma: g.cambium.buttSigma,
+                buttLobes: g.cambium.buttLobes,
+              },
+            }
+          : {}),
       },
       volume: {
         nx: vol.nx ?? LIGHT_CELLS[0],
@@ -969,6 +1063,25 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
             placeholderPalmMips: {
               means: geom.placeholderPalmMips.means,
               levels: geom.placeholderPalmMips.levels.map((m) => ({ width: m.width, height: m.height, data: w.push(m.data) })),
+            },
+          }
+        : {}),
+      ...(geom.cambiumReal
+        ? {
+            cambiumReal: {
+              volSun: w.push(geom.cambiumReal.volSun),
+              volMeta: w.push(geom.cambiumReal.volMeta),
+              volDims: geom.cambiumReal.volDims,
+              volPerColumn: geom.cambiumReal.volPerColumn,
+              volBox: w.push(geom.cambiumReal.volBox),
+              twigs: w.push(geom.cambiumReal.twigs),
+              varTwigs: w.push(geom.cambiumReal.varTwigs),
+              totalTwigs: geom.cambiumReal.totalTwigs,
+              maxTwigsPerVariant: geom.cambiumReal.maxTwigsPerVariant,
+              ...(geom.cambiumReal.protoVerts ? { protoVerts: w.push(geom.cambiumReal.protoVerts) } : {}),
+              ...(geom.cambiumReal.protoOffsets ? { protoOffsets: w.push(geom.cambiumReal.protoOffsets) } : {}),
+              ...(geom.cambiumReal.bucketMaxVerts ? { bucketMaxVerts: geom.cambiumReal.bucketMaxVerts } : {}),
+              ...(geom.cambiumReal.bucketHasSpecies ? { bucketHasSpecies: w.push(geom.cambiumReal.bucketHasSpecies) } : {}),
             },
           }
         : {}),
@@ -1133,6 +1246,16 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
       ...(mg.leafArea !== undefined ? { leafArea: mg.leafArea } : {}),
       ...(mg.clumpShare !== undefined ? { clumpShare: mg.clumpShare } : {}),
       ...(mg.singleStem !== undefined ? { singleStem: mg.singleStem } : {}),
+      ...(mg.cambiumMeta
+        ? {
+            cambium: {
+              ...mg.cambiumMeta,
+              nodeSunVis4: EMPTY_F32,
+              twigs: EMPTY_CAMBIUM_TWIGS,
+              lightVolume: EMPTY_CAMBIUM_LIGHT_VOLUME,
+            },
+          }
+        : {}),
     };
 
     const mvol = mv.volume;
@@ -1245,6 +1368,25 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
             placeholderPalmMips: {
               means: mg.placeholderPalmMips.means,
               levels: mg.placeholderPalmMips.levels.map((m) => ({ width: m.width, height: m.height, data: u8(m.data) })),
+            },
+          }
+        : {}),
+      ...(mg.cambiumReal
+        ? {
+            cambiumReal: {
+              volSun: u8(mg.cambiumReal.volSun),
+              volMeta: u8(mg.cambiumReal.volMeta),
+              volDims: mg.cambiumReal.volDims,
+              volPerColumn: mg.cambiumReal.volPerColumn,
+              volBox: f32(mg.cambiumReal.volBox),
+              twigs: f32(mg.cambiumReal.twigs),
+              varTwigs: f32(mg.cambiumReal.varTwigs),
+              totalTwigs: mg.cambiumReal.totalTwigs,
+              maxTwigsPerVariant: mg.cambiumReal.maxTwigsPerVariant,
+              ...(mg.cambiumReal.protoVerts ? { protoVerts: f32(mg.cambiumReal.protoVerts) } : {}),
+              ...(mg.cambiumReal.protoOffsets ? { protoOffsets: i32(mg.cambiumReal.protoOffsets) } : {}),
+              ...(mg.cambiumReal.bucketMaxVerts ? { bucketMaxVerts: mg.cambiumReal.bucketMaxVerts } : {}),
+              ...(mg.cambiumReal.bucketHasSpecies ? { bucketHasSpecies: u8(mg.cambiumReal.bucketHasSpecies) } : {}),
             },
           }
         : {}),

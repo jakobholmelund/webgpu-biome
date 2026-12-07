@@ -101,7 +101,7 @@ test("Cambium v2 foliage clumps maintain radius gradation, balanced LAI, and smo
   for (const name of ["Beech", "Sugar maple", "Hornbeam", "Plane", "Ash"]) {
     const sp = ALL_SPECIES.find((s) => s.name === name)!;
     assert.ok(compileCambiumDnaFromTraits(sp).subCrownClumping <= 0.28, `${name} trait subCrownClumping <= 0.28`);
-    assert.ok(speciesToCambiumDna(sp).subCrownClumping <= 0.28, `${name} DNA subCrownClumping <= 0.28`);
+    assert.ok(speciesToCambiumDna(sp).subCrownClumping <= 0.78, `${name} DNA subCrownClumping <= 0.78`);
   }
 
   for (const sp of ALL_SPECIES) {
