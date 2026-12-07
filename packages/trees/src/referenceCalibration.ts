@@ -957,3 +957,39 @@ export function suggestCalibrationPatch(
 
   return { speciesPatch, scanLookPatch, notes };
 }
+
+/**
+ * Pure structural conversion from a 4-view `ReferenceProfile` into Cambium QSM target fields
+ * (avoids circular imports with `cambium/calibrate.ts`).
+ */
+export function profileToCambiumTargets(profile: ReferenceProfile, targetHeightM = 18): {
+  height: number;
+  crownRadius: number;
+  crownBase: number;
+  trunkRadius: number;
+  rOverH: number;
+  baseOverH: number;
+  trunkGirthOverH: number;
+  trunkLeanDeg: number;
+  skyPorosity: number;
+  crownBreakFrac?: number;
+} {
+  const height = Math.max(0.8, targetHeightM);
+  const rOverH = clamp(profile.rOverH, 0.05, 1.4);
+  const baseOverH = clamp(profile.baseOverH, 0, 0.85);
+  const trunkGirthOverH = clamp(profile.trunkGirthOverH, 0.004, 0.16);
+  return {
+    height,
+    crownRadius: rOverH * height,
+    crownBase: baseOverH * height,
+    trunkRadius: trunkGirthOverH * height,
+    rOverH,
+    baseOverH,
+    trunkGirthOverH,
+    trunkLeanDeg: clamp(profile.trunkLeanDeg, 0, 35),
+    skyPorosity: clamp01(profile.skyPorosity),
+    ...(profile.lowForkOverH !== null && Number.isFinite(profile.lowForkOverH)
+      ? { crownBreakFrac: clamp(profile.lowForkOverH, 0.05, 0.96) }
+      : {}),
+  };
+}

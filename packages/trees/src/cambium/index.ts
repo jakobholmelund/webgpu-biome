@@ -32,3 +32,11 @@ export {
 export { type TwigBuildOptions, type TwigPrototype, buildTwigPrototype, buildTwigPrototypes } from "./twigs.ts";
 export { type CambiumWoodMesh, type WoodMeshOptions, buildCambiumWoodMesh } from "./mesh.ts";
 export { type CambiumRenderHandle, type CambiumRenderOptions, createCambiumGroup } from "./render.ts";
+export {
+  type CambiumQsmMetrics,
+  type FitCambiumDnaOptions,
+  type FitCambiumDnaResult,
+  fitCambiumDnaToTargets,
+  measureSkeletonQsm,
+  referenceProfileToQsmTargets,
+} from "./calibrate.ts";

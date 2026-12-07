@@ -2251,7 +2251,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           // Stage 1: Outward -> Inward 3D leaf-sail drag & cross-product moment cascade (`boneCount - 1 .. 0`).
           namedLoop("br", boneCount, (br) => {
             const b = boneCount.sub(uint(1)).sub(br);
-            const rOff = rigOff.add(b.mul(uint(3)));
+            const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
             const row0 = variantsR.element(rOff);
             const row1 = variantsR.element(rOff.add(uint(1)));
             const row2 = variantsR.element(rOff.add(uint(2)));
@@ -2332,7 +2332,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const deflectSum = float(0).toVar();
           namedLoop("bf", boneCount, (bf) => {
             const b = bf;
-            const rOff = rigOff.add(b.mul(uint(3)));
+            const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
             const row0 = variantsR.element(rOff);
             const row1 = variantsR.element(rOff.add(uint(1)));
             const row2 = variantsR.element(rOff.add(uint(2)));
@@ -2615,7 +2615,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         If(boneCount.greaterThan(uint(0)), () => {
           const bIdx = uint(clamp(floor(aBone.x.add(0.5)), float(0), max(dirRow.y.sub(1.0), float(0))));
           const bT = clamp(aBone.y, float(0), float(1));
-          const rOff = rigOff.add(bIdx.mul(uint(3)));
+          const rOff = rigOff.add(bIdx.mul(uint(BONE_RIG_VEC4_STRIDE)));
           const br0 = variantsR.element(rOff);
           const br1 = variantsR.element(rOff.add(uint(1)));
           const hasP = br0.w.greaterThanEqual(-0.5);

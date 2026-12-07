@@ -138,6 +138,8 @@ export interface CambiumTwigs {
   lobeNy: Float32Array;
   lobeNz: Float32Array;
   crownShell: Float32Array;
+  /** Endogenous ethylene hormone concentration (`0..1`) at the parent node. */
+  ethylene: Float32Array;
 }
 
 export interface CambiumShadowMap {
@@ -160,6 +162,8 @@ export interface CambiumTree {
   nodeState: Uint8Array;
   /** Four canonical solar transmittances per skeleton node (`skeleton.count * 4`). */
   nodeSunVis4: Float32Array;
+  /** Endogenous ethylene hormone concentration (`0..1`) per skeleton node. */
+  nodeEthylene: Float32Array;
   twigs: CambiumTwigs;
   shadowMap: CambiumShadowMap;
   lightVolume: CambiumLightVolume;
@@ -264,6 +268,9 @@ class TreeArena {
   cmZ: Float64Array;
   vigorIn: Float64Array;
   tVigor: Float64Array;
+  ethylene: Float64Array;
+  mechEthylene: Float64Array;
+  private lastEthyleneYear = 0;
 
   // Flat typed bud pool + per-node intrusive linked list
   budCount = 0;
@@ -398,6 +405,8 @@ class TreeArena {
     this.cmZ = new Float64Array(maxNodes);
     this.vigorIn = new Float64Array(maxNodes);
     this.tVigor = new Float64Array(maxNodes);
+    this.ethylene = new Float64Array(maxNodes);
+    this.mechEthylene = new Float64Array(maxNodes);
 
     this.budCap = maxNodes * 2;
     this.liveBudList = new Int32Array(this.budCap);
@@ -453,7 +462,10 @@ class TreeArena {
       this.qy.fill(0, 0, prevCount);
       this.qz.fill(0, 0, prevCount);
       this.qw.fill(1, 0, prevCount);
+      this.ethylene.fill(0, 0, prevCount);
+      this.mechEthylene.fill(0, 0, prevCount);
     }
+    this.lastEthyleneYear = 0;
     this.flushModActive = false;
     this.singleStemClearY = singleStemClearY;
     this.reqFootStems = reqFootStems;
@@ -655,6 +667,9 @@ class TreeArena {
     this.skyDx[i] = 0;
     this.skyDy[i] = 1;
     this.skyDz[i] = 0;
+    const parentMechEth = parent >= 0 ? this.mechEthylene[parent] * 0.72 : 0;
+    this.ethylene[i] = parentMechEth;
+    this.mechEthylene[i] = parentMechEth;
     this.segLen[i] = len;
     const trunkCond = 0.62 + 0.38 * this.dna.apicalDominance;
     const latRes = this.dna.hydraulicResistance * (1 + 0.08 * Math.max(0, order - 1));
@@ -781,7 +796,12 @@ class TreeArena {
     }
   }
 
-  senseLightAndSignals(grid: SkyGrid, year: number): { maxTopY: number; totalLive: number } {
+  senseLightAndSignals(
+    grid: SkyGrid,
+    year: number,
+    windBias?: readonly [number, number],
+  ): { maxTopY: number; totalLive: number } {
+    this.flushWindBias = windBias;
     const {
       liveNodeLen,
       liveNodes,
@@ -897,6 +917,57 @@ class TreeArena {
       mass[i] = mSum;
       cmX[i] = mSum > 1e-9 ? mxSum / mSum : px[i];
       cmZ[i] = mSum > 1e-9 ? mzSum / mSum : pz[i];
+    }
+
+    if (year > this.lastEthyleneYear) {
+      const wMag = windBias ? clamp(len2(windBias[0], windBias[1]), 0, 2) : 0;
+      const wDirX = wMag > 1e-4 ? windBias![0] / wMag : 0;
+      const wDirZ = wMag > 1e-4 ? windBias![1] / wMag : 0;
+      const origX = this.origin[0];
+      const origZ = this.origin[2];
+      const matH = Math.max(1, dna.matureHeight);
+      const shadeTol = Math.max(0.15, dna.shadeTolerance);
+      const shadeScale = 0.28 - 0.10 * dna.shadeTolerance;
+      const invCrownSpan = 1 / Math.max(1, matH * 0.28);
+      const ethSens = dna.ethyleneSensitivity;
+      const senSens = 0.42 + 0.58 * ethSens;
+      const ethArr = this.ethylene;
+      const mechArr = this.mechEthylene;
+      const dyArr = this.dy;
+      const hydArr = this.hydPath;
+
+      for (let li = 0; li < liveNodeLen; li++) {
+        const i = liveNodes[li];
+        const ordI = order[i];
+        const skyI = sky[i];
+        const hFrac = clamp((py[i] - originY) / matH, 0, 1.2);
+        const lever = len2(cmX[i] - px[i], cmZ[i] - pz[i]);
+        const horizSin = Math.sqrt(Math.max(0, 1 - dyArr[i] * dyArr[i]));
+        const rMm = Math.max(2, radius[i] * 1000);
+        const cantileverStrain =
+          ordI === 0
+            ? lever * 0.04
+            : clamp((lever * horizSin * 0.05) / Math.max(0.25, rMm * 0.025 + 0.35), 0, 0.16);
+
+        let windTerm = 0;
+        if (wMag > 1e-4) {
+          const windwardDot = clamp(-((px[i] - origX) * wDirX + (pz[i] - origZ) * wDirZ) * invCrownSpan, -1, 1);
+          const windwardFactor = 1 + 0.30 * windwardDot;
+          const trunkMoment = ordI === 0 ? 0.28 * wMag * (1 - 0.45 * hFrac) : 0;
+          windTerm = wMag * (0.35 + 0.65 * skyI) * (0.50 + 0.50 * hFrac) * windwardFactor * 0.72 + trunkMoment;
+        }
+        const mechSyn = ethSens * (windTerm + cantileverStrain);
+        mechArr[i] = clamp(0.45 * mechArr[i] + mechSyn, 0, 1);
+
+        const shadeDeficit = skyI < dna.shadeTolerance ? ((dna.shadeTolerance - skyI) / shadeTol) * shadeScale : 0;
+        const lowSky = ordI >= 1 && skyI < 0.26 ? 0.18 * ((0.26 - skyI) / 0.26) : 0;
+        const hydMetric = (hydArr[i] * dna.hydraulicResistance) / matH;
+        const hydSenescence = clamp((hydMetric - 1.75) * 0.08, 0, 0.28) * (ordI === 0 ? 0.20 : 1.0);
+        const senSyn = senSens * (shadeDeficit + lowSky + hydSenescence);
+
+        ethArr[i] = clamp(0.45 * ethArr[i] + mechSyn + senSyn, 0, 1);
+      }
+      this.lastEthyleneYear = year;
     }
 
     return { maxTopY, totalLive };
@@ -1394,9 +1465,12 @@ class TreeArena {
     const hydFactor = order === 0 ? 1 : clamp((1.04 - hydFrac) / 0.38, 0.08, 1);
     const overMature = order === 0 && curTopH >= dna.matureHeight * 0.88;
     const heightCeilingStop = dna.basitony >= 0.45 && curTopH >= dna.matureHeight * 0.96 && initDy > 0.25;
+    const windMag = windBias ? len2(windBias[0], windBias[1]) : 0;
+    const windEth = windMag > 1e-4 ? this.mechEthylene[from] : 0;
+    const windSuppressDouble = windEth * dna.thigmoThickening > 0.10;
     const kSteps =
       order === 0
-        ? overMature
+        ? overMature || windSuppressDouble
           ? 1
           : heightSaturation > 0.44 && curTopH > 1.8 && curTopH < dna.matureHeight * 0.72 && sky[from] > 0.45
             ? 2
@@ -1408,7 +1482,8 @@ class TreeArena {
               rank[from] < (isExcurrentWhorled ? 8 : 14) &&
               sky[from] > 0.42 &&
               heightSaturation > 0.34 &&
-              hydFactor > 0.50
+              hydFactor > 0.50 &&
+              !windSuppressDouble
             ? 2
             : clamp(Math.round(vig * 0.95), 1, 2);
     const rankDecay =
@@ -1434,12 +1509,14 @@ class TreeArena {
         ? 1 + (0.36 + 0.18 * dna.gnarl) * smoothstep01((initDy - 0.14) / 0.42) * clamp((0.90 - curTopH / dna.matureHeight) / 0.45, 0.28, 1.0)
         : 1;
     const ceilingDamp = curTopH >= dna.matureHeight * 0.92 ? clamp(1 - (curTopH / dna.matureHeight - 0.92) / 0.18, 0.38, 1) : 1;
+    const thigmoStunt = 1 / (1 + 0.65 * dna.thigmoThickening * windEth);
     const stepLen =
       baseStep *
       orderLenScale *
       apicalRelease *
       tallVault *
       ceilingDamp *
+      thigmoStunt *
       clamp(0.72 + 0.18 * vig, 0.58, 1.24) *
       clamp(0.6 + 0.45 * heightSaturation, 0.58, 1.12);
 
@@ -1535,7 +1612,8 @@ class TreeArena {
       if (order === 0) {
         const postBreak = dna.apicalDominance < 0.72 ? smoothstep01((hFrac - dna.crownBreakFrac * 0.9) / 0.25) : 0;
         const roofLeadDamp = dna.roofFlattening > 0.25 ? 1 - 0.55 * smoothstep01((hFrac - 0.70) / 0.25) * dna.roofFlattening : 1;
-        const orthoLift = dna.leaderGravitropism * (0.62 * (1 - 0.45 * postBreak)) * roofLeadDamp;
+        const windLeanDamp = windMag > 1e-4 ? 1 / (1 + 0.45 * dna.thigmoThickening * windEth) : 1;
+        const orthoLift = dna.leaderGravitropism * (0.62 * (1 - 0.45 * postBreak)) * roofLeadDamp * windLeanDamp;
         ty += orthoLift;
         if (this.activeLeanRad > 0) {
           const leanFade = clamp(1 - hFrac / Math.max(0.28, dna.crownBreakFrac * 1.15), 0, 1);
@@ -1731,9 +1809,11 @@ class TreeArena {
         }
       }
 
-      if (windBias) {
-        tx += windBias[0] * 0.16;
-        tz += windBias[1] * 0.16;
+      if (windBias && windMag > 1e-4) {
+        const expMask = (0.30 + 0.70 * sSky) * (0.45 + 0.55 * hFrac);
+        const flagGain = 0.16 + 0.36 * windEth * expMask;
+        tx += windBias[0] * flagGain;
+        tz += windBias[1] * flagGain;
       }
       tx += obFx * 0.35;
       ty += obFy * 0.35;
@@ -2693,12 +2773,18 @@ class TreeArena {
       } else if (ordI >= 1 && age <= keepYears) {
         area += tipArea25;
       }
+      const mechEth = this.mechEthylene[i];
+      const thigmoBoost = 1 + 0.50 * dna.thigmoThickening * mechEth;
       pipeArea[i] = area;
+      const localArea = area * thigmoBoost;
       const pipeR =
         liveKids === 0 && area === tipAreaBase
           ? tipLeafR
-          : Math.exp(invP * Math.log(Math.max(tipArea, area)));
-      const annualRing = ordI === 0 && age >= 2 && liveCount[i] > 2 ? annualRingBase / (1 + 0.03 * age) : 0;
+          : Math.exp(invP * Math.log(Math.max(tipArea, localArea)));
+      const annualRing =
+        ordI === 0 && age >= 2 && liveCount[i] > 2
+          ? (annualRingBase * thigmoBoost) / (1 + 0.03 * age)
+          : 0;
       const curR = radius[i];
       const rRing = curR + annualRing;
       const newR = pipeR > rRing ? pipeR : rRing;
@@ -2973,6 +3059,7 @@ let wA = new Float32Array(0);
 let wState = new Uint8Array(0);
 let wKids = new Int32Array(0);
 let wSky = new Float32Array(0);
+let wEth = new Float32Array(0);
 let wAz = new Float32Array(0);
 let wYoung = new Uint8Array(0);
 let wAge = new Uint16Array(0);
@@ -3016,6 +3103,7 @@ function ensureExtractScratch(cap: number): void {
   wState = new Uint8Array(cap);
   wKids = new Int32Array(cap);
   wSky = new Float32Array(cap);
+  wEth = new Float32Array(cap);
   wAz = new Float32Array(cap);
   wYoung = new Uint8Array(cap);
   wAge = new Uint16Array(cap);
@@ -3197,6 +3285,7 @@ function extractCambiumTree(
       }
     }
     wSky[j] = clamp(arena.sky[i], 0.1, 1);
+    wEth[j] = clamp(arena.ethylene[i], 0, 1);
     wAz[j] = arena.az[i];
     const age = years - arena.birthYear[i];
     wAge[j] = age < 0 ? 0 : age;
@@ -3244,6 +3333,7 @@ function extractCambiumTree(
     wKids[idx] = 0;
     wKids[p]++;
     wSky[idx] = sky;
+    wEth[idx] = wEth[p];
     wAz[idx] = az;
     wYoung[idx] = young;
     wAge[idx] = 0;
@@ -3537,17 +3627,19 @@ function extractCambiumTree(
   const skL = wL.slice(0, n);
   const skA = wA.slice(0, n);
   const nodeState = wState.slice(0, n);
+  const nodeEthylene = wEth.slice(0, n);
   const skKids = wKids.slice(0, n);
 
   // Apply modest basal root-collar swell once on primary trunk near ground (mesh.ts adds buttress flutes separately)
   if (n > 0) {
     const baseR = skR[0];
     const flareH = clamp(0.16 + 0.48 * baseR, 0.16, 0.44);
+    const rootWindBoost = 0.28 * dna.thigmoThickening * arena.mechEthylene[0];
     for (let j = 0; j < n; j++) {
       if (skO[j] !== 0) continue;
       const h = Math.max(0, skY[j]);
       if (h > 2.5 * flareH) continue;
-      skR[j] *= 1 + (0.06 + 0.18 * dna.rootFlare) * Math.exp(-h / flareH);
+      skR[j] *= 1 + (0.06 + 0.18 * dna.rootFlare + rootWindBoost) * Math.exp(-h / flareH);
     }
     for (let j = n - 1; j >= 1; j--) {
       const p = skP[j];
@@ -3620,6 +3712,7 @@ function extractCambiumTree(
   let rawMaxR = 0.25;
   for (let j = 1; j < n; j++) {
     if (nodeState[j] !== 1) continue;
+    if (nodeEthylene[j] > 0.88) continue;
     if (skY[j] > maxSkY) maxSkY = skY[j];
     if (skO[j] >= 1 && skY[j] < rawCrownBase) rawCrownBase = skY[j];
     const rH = len2(skX[j], skZ[j]);
@@ -3751,6 +3844,7 @@ function extractCambiumTree(
 
   for (let j = 1; j < n; j++) {
     if (nodeState[j] !== 1) continue;
+    if (nodeEthylene[j] > 0.88) continue;
     const isTip = skKids[j] === 0;
     const p = skP[j];
     if (p >= 0) normInto(skX[j] - skX[p], skY[j] - skY[p], skZ[j] - skZ[p], exDir0);
@@ -3970,6 +4064,7 @@ function extractCambiumTree(
     lobeNy: new Float32Array(tc),
     lobeNz: new Float32Array(tc),
     crownShell: new Float32Array(tc),
+    ethylene: new Float32Array(tc),
   };
 
   for (let k = 0; k < tc; k++) {
@@ -4074,9 +4169,12 @@ function extractCambiumTree(
       const maxHangScale = Math.max(0.22, (twY - 0.62) / Math.max(0.35, -dyv * 1.52));
       if (finalScale > maxHangScale) finalScale = maxHangScale;
     }
+    const twEth = nodeEthylene[twSkIdx];
+    finalScale *= 1 - 0.48 * twEth;
     twigs.scale[k] = finalScale;
     twigs.baseRadius[k] = twR;
     twigs.sky[k] = twSky;
+    twigs.ethylene[k] = twEth;
     const lNode = skL[twSkIdx];
     twigs.limbX[k] = skX[lNode];
     twigs.limbY[k] = skY[lNode];
@@ -4230,6 +4328,7 @@ function extractCambiumTree(
     },
     nodeState,
     nodeSunVis4,
+    nodeEthylene,
     twigs,
     shadowMap,
     lightVolume,
@@ -4281,7 +4380,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     grid.clear();
     arena.splatFoliage(grid, year);
     grid.bake(options?.stand, standSize);
-    const { maxTopY } = arena.senseLightAndSignals(grid, year);
+    const { maxTopY } = arena.senseLightAndSignals(grid, year, options?.windBias);
     arena.selfPrune(year, maxTopY);
     arena.allocateAndGrow(year, maxTopY, grid, options?.windBias);
     arena.thicken(year);
@@ -4293,7 +4392,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
   grid.clear();
   arena.splatFoliage(grid, years);
   grid.bake(options?.stand, standSize);
-  arena.senseLightAndSignals(grid, years);
+  arena.senseLightAndSignals(grid, years, options?.windBias);
   arena.pruneSubCanopyVault();
 
   const growMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
@@ -4361,7 +4460,7 @@ export function simulateCambiumGrove(
     for (let ai = 0; ai < arenas.length; ai++) {
       const a = arenas[ai];
       if (year > a.totalYears) continue;
-      const { maxTopY } = a.senseLightAndSignals(grid, year);
+      const { maxTopY } = a.senseLightAndSignals(grid, year, options?.windBias);
       a.selfPrune(year, maxTopY);
       a.allocateAndGrow(year, maxTopY, grid, options?.windBias, neighborLists[ai]);
       a.thicken(year);
@@ -4375,7 +4474,7 @@ export function simulateCambiumGrove(
     a.splatFoliage(grid, a.totalYears);
   }
   grid.bake();
-  for (const a of arenas) a.senseLightAndSignals(grid, a.totalYears);
+  for (const a of arenas) a.senseLightAndSignals(grid, a.totalYears, options?.windBias);
 
   const totalMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
   const perMs = totalMs / arenas.length;

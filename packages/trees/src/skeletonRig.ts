@@ -11,9 +11,11 @@ import { RAILE_BH } from "./roots.ts";
 import { type Architecture } from "./species.ts";
 import { type GrownTree, type Skeleton } from "./tree.ts";
 import {
+  type WindForce,
   boneSwingBasisCpu,
   composeRotVecCpu,
   evalAeroPressureCpu,
+  evalBoneContactForcesCpu,
   evalGustDriveCpu,
   evalGustEnvelopeCpu,
   evalWindHeightProfileCpu,
@@ -25,7 +27,7 @@ export const DEFAULT_MAX_TREE_BONES = 256;
 export const WORKGROUP_BYTES_PER_BONE = 32;
 export const WEBGPU_WORKGROUP_SHARED_LIMIT = 16384;
 /** Packed `vec4` rows per bone inside `variantsR`. */
-export const BONE_RIG_VEC4_STRIDE = 3;
+export const BONE_RIG_VEC4_STRIDE = 4;
 
 export type BonePlacementFit = Fit;
 
@@ -60,6 +62,9 @@ export interface TreeBoneRig {
   exposedSailArea: Float32Array;
   clumpCount: Uint16Array;
   isTip: Uint8Array;
+  cpOffX: Float32Array;
+  cpOffY: Float32Array;
+  cpOffZ: Float32Array;
   nodeBone: Int32Array;
   nodeT: Float32Array;
   clumpBone: Int32Array;
@@ -127,6 +132,9 @@ function emptyRig(skCount: number, clCount: number): TreeBoneRig {
     exposedSailArea: new Float32Array(0),
     clumpCount: new Uint16Array(0),
     isTip: new Uint8Array(0),
+    cpOffX: new Float32Array(0),
+    cpOffY: new Float32Array(0),
+    cpOffZ: new Float32Array(0),
     nodeBone: new Int32Array(skCount).fill(-1),
     nodeT: new Float32Array(skCount),
     clumpBone: new Int32Array(clCount).fill(-1),
@@ -136,6 +144,11 @@ function emptyRig(skCount: number, clCount: number): TreeBoneRig {
 
 function populateClumps(rig: TreeBoneRig, tree: GrownTree): void {
   const { clumps: cl } = tree;
+  const n = rig.count;
+  const sumCpX = new Float64Array(n);
+  const sumCpY = new Float64Array(n);
+  const sumCpZ = new Float64Array(n);
+  const sumArea = new Float64Array(n);
   let totalSail = 0;
   for (let c = 0; c < cl.count; c++) {
     const rawNode = clamp(cl.node[c] | 0, 0, Math.max(0, tree.skeleton.count - 1));
@@ -149,9 +162,73 @@ function populateClumps(rig: TreeBoneRig, tree: GrownTree): void {
       rig.sailArea[b] += area;
       rig.exposedSailArea[b] += area * exposure;
       rig.clumpCount[b] = Math.min(65535, rig.clumpCount[b] + 1);
+
+      const bx = rig.tailX[b] - rig.headX[b];
+      const by = rig.tailY[b] - rig.headY[b];
+      const bz = rig.tailZ[b] - rig.headZ[b];
+      const l2 = bx * bx + by * by + bz * bz;
+      let ox = cl.x[c] - rig.headX[b];
+      let oy = cl.y[c] - rig.headY[b];
+      let oz = cl.z[c] - rig.headZ[b];
+      if (l2 > 1e-8) {
+        const along = (ox * bx + oy * by + oz * bz) / l2;
+        const parX = along * bx;
+        const parY = along * by;
+        const parZ = along * bz;
+        const perpX = ox - parX;
+        const perpY = oy - parY;
+        const perpZ = oz - parZ;
+        const perpLen = Math.hypot(perpX, perpY, perpZ);
+        if (perpLen > 1.8) {
+          const s = 1.8 / perpLen;
+          ox = parX + perpX * s;
+          oy = parY + perpY * s;
+          oz = parZ + perpZ * s;
+        }
+      } else {
+        const d = Math.hypot(ox, oy, oz);
+        if (d > 1.8) {
+          const s = 1.8 / d;
+          ox *= s;
+          oy *= s;
+          oz *= s;
+        }
+      }
+      sumCpX[b] += ox * area;
+      sumCpY[b] += oy * area;
+      sumCpZ[b] += oz * area;
+      sumArea[b] += area;
     }
   }
   rig.totalSailArea = totalSail;
+
+  for (let b = 0; b < n; b++) {
+    const midX = 0.5 * (rig.tailX[b] - rig.headX[b]);
+    const midY = 0.5 * (rig.tailY[b] - rig.headY[b]);
+    const midZ = 0.5 * (rig.tailZ[b] - rig.headZ[b]);
+    if (sumArea[b] > 1e-8) {
+      const fx = sumCpX[b] / sumArea[b];
+      const fy = sumCpY[b] / sumArea[b];
+      const fz = sumCpZ[b] / sumArea[b];
+      const rMean = Math.max(0.008, 0.5 * (rig.radiusHead[b] + rig.radiusTail[b]));
+      const woodArea = 0.08 * rMean * rig.length[b];
+      const fArea = rig.exposedSailArea[b];
+      const totArea = fArea + woodArea;
+      if (totArea > 1e-8) {
+        rig.cpOffX[b] = (fArea * fx + woodArea * midX) / totArea;
+        rig.cpOffY[b] = (fArea * fy + woodArea * midY) / totArea;
+        rig.cpOffZ[b] = (fArea * fz + woodArea * midZ) / totArea;
+      } else {
+        rig.cpOffX[b] = midX;
+        rig.cpOffY[b] = midY;
+        rig.cpOffZ[b] = midZ;
+      }
+    } else {
+      rig.cpOffX[b] = midX;
+      rig.cpOffY[b] = midY;
+      rig.cpOffZ[b] = midZ;
+    }
+  }
 }
 
 function finalizeTopologyFlags(rig: TreeBoneRig): void {
@@ -216,6 +293,9 @@ function buildRawRig(tree: GrownTree): TreeBoneRig {
     exposedSailArea: new Float32Array(count),
     clumpCount: new Uint16Array(count),
     isTip: new Uint8Array(count),
+    cpOffX: new Float32Array(count),
+    cpOffY: new Float32Array(count),
+    cpOffZ: new Float32Array(count),
     nodeBone: new Int32Array(sk.count).fill(-1),
     nodeT: new Float32Array(sk.count),
     clumpBone: new Int32Array(cl.count).fill(-1),
@@ -610,6 +690,9 @@ export function buildTreeBoneRig(tree: GrownTree, options?: BoneRigOptions): Tre
     exposedSailArea: new Float32Array(count),
     clumpCount: new Uint16Array(count),
     isTip: new Uint8Array(count),
+    cpOffX: new Float32Array(count),
+    cpOffY: new Float32Array(count),
+    cpOffZ: new Float32Array(count),
     nodeBone: new Int32Array(sk.count).fill(-1),
     nodeT: new Float32Array(sk.count),
     clumpBone: new Int32Array(cl.count).fill(-1),
@@ -695,10 +778,11 @@ export function buildTreeBoneRig(tree: GrownTree, options?: BoneRigOptions): Tre
 }
 
 /**
- * Pack a `TreeBoneRig` into GPU `vec4` triplets (`BONE_RIG_VEC4_STRIDE = 3` per bone):
+ * Pack a `TreeBoneRig` into GPU `vec4` quadruplets (`BONE_RIG_VEC4_STRIDE = 4` per bone):
  *   row0: [headX, headY, headZ, parent]
  *   row1: [tailX, tailY, tailZ, exposedSailArea]
  *   row2: [woodArea, omega, compliance, maxRad + ordClass * 8 + hashCode * 32]
+ *   row3: [cpOffX, cpOffY, cpOffZ, torsionCompliance]
  * Calibrates stiffness-normalized compliance via a unit-pressure reference pass (`q = 1, retention = 1`)
  * so winter defoliation or uneven leaf loading naturally modulates every branch and trunk torque.
  */
@@ -788,7 +872,8 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
   for (let b = n - 1; b >= 0; b--) {
     const ownF = rig.exposedSailArea[b] + woodArea[b];
     const totF = ownF + childF[b];
-    const mHere = childM[b] * 0.9 + rig.length[b] * (0.5 * ownF + childF[b]);
+    const cpArm = rig.cpOffX ? Math.hypot(rig.cpOffX[b], rig.cpOffY[b], rig.cpOffZ[b]) : 0.5 * rig.length[b];
+    const mHere = childM[b] * 0.9 + cpArm * ownF + rig.length[b] * childF[b];
     refM[b] = mHere;
     const p = rig.parent[b];
     if (p >= 0) {
@@ -870,7 +955,7 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
     const hashCode = Math.floor(clamp(hash01, 0, 0.9999) * 255);
     const packedMeta = hashCode * 32.0 + ord * 8.0 + maxRad;
 
-    const o = b * 12;
+    const o = b * BONE_RIG_VEC4_STRIDE * 4;
     out[o + 0] = rig.headX[b];
     out[o + 1] = rig.headY[b];
     out[o + 2] = rig.headZ[b];
@@ -883,6 +968,10 @@ export function packVariantBoneRig(rig: TreeBoneRig, tree: GrownTree, isPalm: bo
     out[o + 9] = omega;
     out[o + 10] = compliance;
     out[o + 11] = packedMeta;
+    out[o + 12] = rig.cpOffX ? rig.cpOffX[b] : 0.5 * (rig.tailX[b] - rig.headX[b]);
+    out[o + 13] = rig.cpOffY ? rig.cpOffY[b] : 0.5 * (rig.tailY[b] - rig.headY[b]);
+    out[o + 14] = rig.cpOffZ ? rig.cpOffZ[b] : 0.5 * (rig.tailZ[b] - rig.headZ[b]);
+    out[o + 15] = compliance * (rig.order[b] === 0 ? 0.22 : 0.65);
   }
 
   return out;
@@ -1142,6 +1231,7 @@ export interface SkeletonWindState {
   boneCount: number;
   thetaX: Float32Array;
   thetaZ: Float32Array;
+  thTwist: Float32Array;
   velX: Float32Array;
   velZ: Float32Array;
   cumThetaX: Float32Array;
@@ -1169,6 +1259,8 @@ export interface SkeletonWindStepInput {
   shelter?: number;
   localFX?: number;
   localFZ?: number;
+  forces?: readonly WindForce[];
+  treeOrigin?: readonly [number, number, number];
   hasStump?: boolean;
   heightScale?: number;
   architecture?: Architecture;
@@ -1180,6 +1272,7 @@ export function createSkeletonWindState(boneCount: number): SkeletonWindState {
     boneCount,
     thetaX: new Float32Array(boneCount),
     thetaZ: new Float32Array(boneCount),
+    thTwist: new Float32Array(boneCount),
     velX: new Float32Array(boneCount),
     velZ: new Float32Array(boneCount),
     cumThetaX: new Float32Array(boneCount),
@@ -1223,11 +1316,18 @@ export function stepTreeSkeletonCpu(
     shelter = 1,
     localFX = 0,
     localFZ = 0,
+    forces,
+    treeOrigin,
     hasStump = false,
     heightScale = 1,
     architecture,
     dt,
   } = input;
+
+  const origX = treeOrigin ? treeOrigin[0] : 0;
+  const origY = treeOrigin ? treeOrigin[1] : 0;
+  const origZ = treeOrigin ? treeOrigin[2] : 0;
+  const stride = packedRig.length >= n * BONE_RIG_VEC4_STRIDE * 4 ? BONE_RIG_VEC4_STRIDE * 4 : 12;
 
   const wLen = Math.hypot(windDirX, windDirZ) || 1;
   const wx = windDirX / wLen;
@@ -1251,10 +1351,11 @@ export function stepTreeSkeletonCpu(
   const childMZ = new Float64Array(n);
   const totM1 = new Float64Array(n);
   const totM2 = new Float64Array(n);
+  const totMTwist = new Float64Array(n);
 
   // Stage 1: Outward -> Inward 3D force & cross-product moment cascade.
   for (let b = n - 1; b >= 0; b--) {
-    const o = b * 12;
+    const o = b * stride;
     const hx = packedRig[o + 0];
     const hy = packedRig[o + 1];
     const hz = packedRig[o + 2];
@@ -1306,20 +1407,34 @@ export function stepTreeSkeletonCpu(
     const tipVy = (wvz * bx - wvx * bz) * 0.35;
     const tipVz = (wvx * by - wvy * bx) * 0.35;
 
-    const ownFx = effArea * ((wx * driveB + perpX * swayCross) * qDyn + localFX * 0.12 - tipVx * dampMul);
-    const ownFy = effArea * (liftY - tipVy * dampMul);
-    const ownFz = effArea * ((wz * driveB + perpZ * swayCross) * qDyn + localFZ * 0.12 - tipVz * dampMul);
+    let cfX = 0;
+    let cfY = 0;
+    let cfZ = 0;
+    if (forces && forces.length > 0) {
+      const cf = evalBoneContactForcesCpu(origX + mx, origY + my * hScale, origZ + mz, forces);
+      cfX = cf.fx;
+      cfY = cf.fy;
+      cfZ = cf.fz;
+    }
 
-    const effFx = 0.5 * ownFx + childFX[b];
-    const effFy = 0.5 * ownFy + childFY[b];
-    const effFz = 0.5 * ownFz + childFZ[b];
+    const ownFx = effArea * ((wx * driveB + perpX * swayCross) * qDyn + localFX * 0.12 - tipVx * dampMul) + cfX;
+    const ownFy = effArea * (liftY - tipVy * dampMul) + cfY;
+    const ownFz = effArea * ((wz * driveB + perpZ * swayCross) * qDyn + localFZ * 0.12 - tipVz * dampMul) + cfZ;
 
-    const mHereX = childMX[b] * 0.9 + (by * effFz - bz * effFy);
-    const mHereY = childMY[b] * 0.9 + (bz * effFx - bx * effFz);
-    const mHereZ = childMZ[b] * 0.9 + (bx * effFy - by * effFx);
+    const cpOffX = stride >= 16 ? packedRig[o + 12] : 0.5 * bx;
+    const cpOffY = stride >= 16 ? packedRig[o + 13] : 0.5 * by;
+    const cpOffZ = stride >= 16 ? packedRig[o + 14] : 0.5 * bz;
+    const cpX = 0.5 * bx + (cpOffX - 0.5 * bx) * ret;
+    const cpY = 0.5 * by + (cpOffY - 0.5 * by) * ret;
+    const cpZ = 0.5 * bz + (cpOffZ - 0.5 * bz) * ret;
+
+    const mHereX = childMX[b] * 0.9 + (cpY * ownFz - cpZ * ownFy) + (by * childFZ[b] - bz * childFY[b]);
+    const mHereY = childMY[b] * 0.9 + (cpZ * ownFx - cpX * ownFz) + (bz * childFX[b] - bx * childFZ[b]);
+    const mHereZ = childMZ[b] * 0.9 + (cpX * ownFy - cpY * ownFx) + (bx * childFY[b] - by * childFX[b]);
 
     totM1[b] = mHereX * e1x + mHereY * e1y + mHereZ * e1z;
     totM2[b] = mHereX * e2x + mHereY * e2y + mHereZ * e2z;
+    totMTwist[b] = mHereX * ux + mHereY * uy + mHereZ * uz;
 
     if (parent >= 0 && parent < n) {
       childFX[parent] += ownFx + childFX[b];
@@ -1336,7 +1451,7 @@ export function stepTreeSkeletonCpu(
   const hStep = 0.5 * cDt;
 
   for (let b = 0; b < n; b++) {
-    const o = b * 12;
+    const o = b * stride;
     const hx = packedRig[o + 0];
     const hy = packedRig[o + 1];
     const hz = packedRig[o + 2];
@@ -1352,11 +1467,16 @@ export function stepTreeSkeletonCpu(
     const by = ty - hy;
     const bz = tz - hz;
     const [e1x, e1y, e1z, e2x, e2y, e2z, lenB] = boneSwingBasisCpu(bx, by, bz);
+    const invL = lenB > 1e-6 ? 1 / lenB : 0;
+    const ux = bx * invL;
+    const uy = by * invL;
+    const uz = bz * invL;
 
     const hashCode = Math.floor(meta / 32.0);
     const rem = meta - hashCode * 32.0;
     const ordClass = Math.floor(rem / 8.0);
     const maxRad = Math.max(0.004, rem - ordClass * 8.0);
+    const torsionCompliance = stride >= 16 ? packedRig[o + 15] : compliance * (ordClass === 0 ? 0.22 : 0.65);
 
     const pinnedStump = hasStump && ordClass === 0 && ty <= RAILE_BH + 0.02;
     const rawEq1 = totM1[b] * compliance * flexMul;
@@ -1366,9 +1486,14 @@ export function stepTreeSkeletonCpu(
     const eq1 = pinnedStump ? 0 : rawEq1 * softScale;
     const eq2 = pinnedStump ? 0 : rawEq2 * softScale;
 
+    const rawTwist = totMTwist[b] * torsionCompliance * flexMul;
+    const maxTwist = maxRad * 0.65;
+    const targetTwist = rawTwist / (1 + Math.abs(rawTwist) / maxTwist);
+
     if (pinnedStump) {
       state.thetaX[b] = 0;
       state.thetaZ[b] = 0;
+      state.thTwist[b] = 0;
       state.velX[b] = 0;
       state.velZ[b] = 0;
       state.alphaX[b] = 0;
@@ -1376,6 +1501,7 @@ export function stepTreeSkeletonCpu(
     } else if (cDt <= 1e-5) {
       state.thetaX[b] = eq1;
       state.thetaZ[b] = eq2;
+      state.thTwist[b] = targetTwist;
       state.velX[b] = 0;
       state.velZ[b] = 0;
       state.alphaX[b] = 0;
@@ -1430,13 +1556,17 @@ export function stepTreeSkeletonCpu(
       state.velZ[b] = v2;
       state.alphaX[b] = ax;
       state.alphaZ[b] = az;
+
+      const twistAlpha = 1 - Math.exp(-Math.min(omega, 24) * 0.65 * cDt);
+      state.thTwist[b] = clamp(state.thTwist[b] + (targetTwist - state.thTwist[b]) * twistAlpha, -maxTwist, maxTwist);
     }
 
     const th1 = state.thetaX[b];
     const th2 = state.thetaZ[b];
-    const dOx = e1x * th1 + e2x * th2;
-    const dOy = e1y * th1 + e2y * th2;
-    const dOz = e1z * th1 + e2z * th2;
+    const thTwist = state.thTwist[b];
+    const dOx = e1x * th1 + e2x * th2 + ux * thTwist;
+    const dOy = e1y * th1 + e2y * th2 + uy * thTwist;
+    const dOz = e1z * th1 + e2z * th2 + uz * thTwist;
 
     const [cx, cy, cz] =
       parent >= 0

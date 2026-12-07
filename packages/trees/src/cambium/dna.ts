@@ -91,6 +91,8 @@ export interface CambiumDna {
   undersideLift: number;
   trunkLeanDeg: number;
   elbowRun: number;
+  ethyleneSensitivity: number;
+  thigmoThickening: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -161,6 +163,8 @@ export function clampDna(d: CambiumDna): CambiumDna {
     undersideLift: clamp(d.undersideLift ?? 0.10, 0, 1),
     trunkLeanDeg: clamp(d.trunkLeanDeg ?? 0, 0, 35),
     elbowRun: clamp(d.elbowRun ?? 0, 0, 2.5),
+    ethyleneSensitivity: clamp(d.ethyleneSensitivity ?? 0.45, 0, 1),
+    thigmoThickening: clamp(d.thigmoThickening ?? 0.42, 0, 1),
   };
 }
 
@@ -221,6 +225,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.14,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.48,
+    thigmoThickening: 0.52,
   },
   {
     name: "Scots Pine",
@@ -278,6 +284,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.42,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.72,
+    thigmoThickening: 0.74,
   },
   {
     name: "Norway Spruce",
@@ -335,6 +343,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.02,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.52,
+    thigmoThickening: 0.58,
   },
   {
     name: "Silver Birch",
@@ -392,6 +402,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.16,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.50,
+    thigmoThickening: 0.44,
   },
   {
     name: "Weeping Willow",
@@ -449,6 +461,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.06,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.34,
+    thigmoThickening: 0.30,
   },
   {
     name: "Stone Pine",
@@ -506,6 +520,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.68,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.74,
+    thigmoThickening: 0.76,
   },
   {
     name: "European Beech",
@@ -563,6 +579,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.24,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.44,
+    thigmoThickening: 0.48,
   },
   {
     name: "Coast Live Oak",
@@ -620,6 +638,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.42,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.70,
+    thigmoThickening: 0.74,
   },
   {
     name: "Plane",
@@ -677,6 +697,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.16,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.46,
+    thigmoThickening: 0.50,
   },
   {
     name: "Douglas Fir",
@@ -734,6 +756,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.06,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.56,
+    thigmoThickening: 0.62,
   },
   {
     name: "Japanese Maple",
@@ -791,6 +815,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.22,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.46,
+    thigmoThickening: 0.44,
   },
   {
     name: "Gorse",
@@ -848,6 +874,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.66,
+    thigmoThickening: 0.68,
   },
   {
     name: "Lombardy Poplar",
@@ -905,6 +933,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.04,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.32,
+    thigmoThickening: 0.34,
   },
   {
     name: "Eucalyptus",
@@ -962,6 +992,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.26,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.42,
+    thigmoThickening: 0.40,
   },
   {
     name: "Monterey Cypress",
@@ -1019,6 +1051,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.68,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.82,
+    thigmoThickening: 0.84,
   },
   {
     name: "Western Red Cedar",
@@ -1076,6 +1110,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.04,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.54,
+    thigmoThickening: 0.60,
   },
   {
     name: "California Sycamore",
@@ -1133,6 +1169,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.18,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.48,
+    thigmoThickening: 0.46,
   },
   {
     name: "Sugar Maple",
@@ -1190,6 +1228,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.14,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.45,
+    thigmoThickening: 0.48,
   },
   {
     name: "Hawthorn",
@@ -1247,6 +1287,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
     undersideLift: 0.12,
     trunkLeanDeg: 0,
     elbowRun: 0,
+    ethyleneSensitivity: 0.64,
+    thigmoThickening: 0.66,
   },
 ];
 
@@ -1486,6 +1528,45 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     ? 4
     : Math.max(1, Math.round((isSmallTree || weep > 0.4 ? 3 : 2.6) - 1.5 * clusters));
 
+  const isWeepingOrNarrow = weep >= 0.35 || sp.leafKind === "narrow";
+  const isWindSculpted = sp.leafKind === "pine" || pads >= 0.35 || (sp.crooked >= 0.65 && sp.stiffness >= 0.5 && sp.leader < 0.4);
+  const leafStressTrait =
+    sp.leafKind === "pine"
+      ? 0.24
+      : sp.leafKind === "needle"
+        ? 0.08
+        : sp.leafKind === "small"
+          ? 0.14
+          : sp.leafKind === "narrow"
+            ? -0.14
+            : 0;
+  const ethyleneSensitivity = clamp(
+    0.38 +
+      leafStressTrait +
+      0.18 * pads +
+      0.12 * sp.openness * (1 - sp.leader * 0.5) +
+      0.10 * sp.stiffness +
+      0.08 * (1 - enclosure) -
+      0.18 * weep -
+      (isColumnar && sp.leafKind === "broad" ? 0.12 : 0) +
+      (sp.shed !== undefined ? 0.08 * sp.shed : 0),
+    0.22,
+    0.86,
+  );
+  const thigmoThickening = clamp(
+    0.36 +
+      (isWindSculpted ? 0.18 : 0) +
+      0.16 * pads +
+      0.14 * sp.stiffness +
+      0.10 * (sp.buttress ?? 0) +
+      0.10 * (1 - enclosure) -
+      0.18 * weep -
+      (isWeepingOrNarrow ? 0.08 : 0) -
+      (isColumnar && sp.leafKind === "broad" ? 0.10 : 0),
+    0.24,
+    0.86,
+  );
+
   return clampDna({
     name: sp.name,
     latin: sp.latin,
@@ -1596,6 +1677,8 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     undersideLift,
     trunkLeanDeg,
     elbowRun,
+    ethyleneSensitivity,
+    thigmoThickening,
   });
 }
 
@@ -1665,6 +1748,8 @@ const NUMERIC_GENES = [
   "undersideLift",
   "trunkLeanDeg",
   "elbowRun",
+  "ethyleneSensitivity",
+  "thigmoThickening",
 ] as const;
 
 export function encodeCambiumDna(dna: CambiumDna): string {
@@ -1700,7 +1785,7 @@ export function decodeCambiumDna(code: string): CambiumDna {
   if (
     raw.v !== 1 ||
     !Array.isArray(raw.g) ||
-    (raw.g.length !== 31 && raw.g.length !== 37 && raw.g.length !== 41 && raw.g.length !== NUMERIC_GENES.length)
+    (raw.g.length !== 31 && raw.g.length !== 37 && raw.g.length !== 41 && raw.g.length !== 47 && raw.g.length !== NUMERIC_GENES.length)
   ) {
     throw new Error("Malformed Cambium DNA payload");
   }
@@ -1767,6 +1852,8 @@ const GENE_SPAN: Record<(typeof NUMERIC_GENES)[number], [number, number]> = {
   undersideLift: [0, 1],
   trunkLeanDeg: [0, 35],
   elbowRun: [0, 2.5],
+  ethyleneSensitivity: [0.15, 0.92],
+  thigmoThickening: [0.15, 0.92],
 };
 
 function hexToRgb(hex: string): [number, number, number] {

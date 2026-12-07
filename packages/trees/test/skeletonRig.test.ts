@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ALL_SPECIES,
+  BONE_RIG_VEC4_STRIDE,
   DEFAULT_MAX_TREE_BONES,
   WEBGPU_WORKGROUP_SHARED_LIMIT,
   bindPiecesToBoneRig,
@@ -233,8 +234,9 @@ test("bottom-up leaf-to-trunk cascade preserves winter dormancy, inward phase la
 
   // 4. Asymmetric crown load: removing leaves on -X makes +X boughs deflect more strongly under crosswind.
   const asymPacked = new Float32Array(packed);
+  const rigFloatStride = BONE_RIG_VEC4_STRIDE * 4;
   for (let b = 0; b < rig.count; b++) {
-    if (rig.tailX[b] < 0) asymPacked[b * 12 + 7] = 0;
+    if (rig.tailX[b] < 0) asymPacked[b * rigFloatStride + 7] = 0;
   }
   const asymState = createSkeletonWindState(rig.count);
   stepTreeSkeletonCpu(asymState, asymPacked, {
@@ -367,8 +369,9 @@ test("3D SO(3) torque cascade yaws crosswind boughs, blows weeping whips downwin
       if (o0Fork >= 0) break;
     }
     if (o0Fork >= 0 && o1Fork >= 0) {
-      const cls0 = Math.floor((packed[o0Fork * 12 + 11] % 32) / 8);
-      const cls1 = Math.floor((packed[o1Fork * 12 + 11] % 32) / 8);
+      const rigFloatStride = BONE_RIG_VEC4_STRIDE * 4;
+      const cls0 = Math.floor((packed[o0Fork * rigFloatStride + 11] % 32) / 8);
+      const cls1 = Math.floor((packed[o1Fork * rigFloatStride + 11] % 32) / 8);
       assert.equal(cls0, 1, `${name} V-fork O0 arm should classify as ordClass=1, got ${cls0}`);
       assert.equal(cls1, 1, `${name} V-fork O1 arm should classify as ordClass=1, got ${cls1}`);
     }
