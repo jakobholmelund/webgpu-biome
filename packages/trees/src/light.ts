@@ -151,6 +151,7 @@ export function bakeLight(tree: GrownTree, options: LightBakeOptions): LightVolu
   const [nx, ny, nz] = options.cells ?? LIGHT_CELLS;
   const cl = tree.clumps;
   const sk = tree.skeleton;
+  const gr = tree.grafts && tree.grafts.count >= 32 && !tree.palm ? tree.grafts : null;
   let x0 = -tree.size.crownRadius * 0.5;
   let x1 = -x0;
   let z0 = x0;
@@ -163,6 +164,15 @@ export function bakeLight(tree: GrownTree, options: LightBakeOptions): LightVolu
     z0 = Math.min(z0, cl.z[c] - r);
     z1 = Math.max(z1, cl.z[c] + r);
     y1 = Math.max(y1, cl.y[c] + r);
+  }
+  if (gr) {
+    for (let g = 0; g < gr.count; g++) {
+      x0 = Math.min(x0, gr.x[g] - 0.35);
+      x1 = Math.max(x1, gr.x[g] + 0.35);
+      z0 = Math.min(z0, gr.z[g] - 0.35);
+      z1 = Math.max(z1, gr.z[g] + 0.35);
+      y1 = Math.max(y1, gr.y[g] + 0.35);
+    }
   }
   for (let n = 0; n < sk.count; n++) {
     x0 = Math.min(x0, sk.x[n]);
@@ -179,16 +189,39 @@ export function bakeLight(tree: GrownTree, options: LightBakeOptions): LightVolu
   const size: [number, number, number] = [x1 - x0 + 2 * padX, y1 + padY, z1 - z0 + 2 * padZ];
   const v: LightVolume = { nx, ny, nz, min, size, sigma: new Float32Array(nx * ny * nz), sky: new Float32Array(nx * ny * nz), leafArea: 0, woodShadow: 0 };
 
-  // The leaves: each clump's share of the crown's leaf area by its cross-section, spread over its ball.
+  // The leaves: concentrate extinction on actual oriented 3D shoots when present, preserving exact total `0.5 * leafArea`.
   let cross = 0;
   for (let c = 0; c < cl.count; c++) cross += cl.radius[c] ** 2;
   // (A palm's, as its fronds measure: a crown of a few huge leaves is not a crown's worth of leaf area index.)
   const leafArea = tree.leafArea ?? options.lai * Math.PI * tree.size.crownRadius ** 2;
   if (cross > 0) {
+    const clumpShare = gr ? 0.28 : 1;
     for (let c = 0; c < cl.count; c++) {
-      const a = (leafArea * cl.radius[c] ** 2) / cross;
+      const a = (leafArea * clumpShare * cl.radius[c] ** 2) / cross;
       const r = cl.radius[c] * SPREAD;
       for (const [bx, by, bz, w] of BALL) splat(v, cl.x[c] + bx * r, cl.y[c] + by * r, cl.z[c] + bz * r, 0.5 * a * w);
+    }
+    if (gr) {
+      let grWeightSum = 0;
+      for (let g = 0; g < gr.count; g++) {
+        const sc = Math.max(0.15, gr.scale[g]);
+        grWeightSum += sc * sc;
+      }
+      if (grWeightSum > 0) {
+        const rosette: readonly [number, number, number, number][] = [
+          [0, 0, 0, 0.4],
+          [0.24, 0, 0, 0.15],
+          [-0.24, 0, 0, 0.15],
+          [0, 0, 0.24, 0.15],
+          [0, 0, -0.24, 0.15],
+        ];
+        const shootHalfArea = 0.5 * leafArea * (1 - clumpShare);
+        for (let g = 0; g < gr.count; g++) {
+          const sc = Math.max(0.15, gr.scale[g]);
+          const ga = (shootHalfArea * sc * sc) / grWeightSum;
+          for (const [rx, ry, rz, w] of rosette) splat(v, gr.x[g] + rx, Math.max(0.02, gr.y[g] + ry), gr.z[g] + rz, ga * w);
+        }
+      }
     }
     v.leafArea = leafArea;
   }

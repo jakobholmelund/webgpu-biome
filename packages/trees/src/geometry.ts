@@ -1701,8 +1701,9 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
   trees.forEach((tree, v) => {
     b.begin();
     const kind = kinds[v] ?? -1;
+    const { clumps: cl, skeleton: sk, grafts } = tree;
+    const hasGrafts = Boolean(grafts && grafts.count > 0);
     if (kind >= 0) {
-      const { clumps: cl, skeleton: sk } = tree;
       const lines = woodLines(tree, TIER_SHAPES[0]);
       const covered = new Uint8Array(cl.count);
       boughSheets(b, tree, lines, kind, v, covered, coarse);
@@ -1739,7 +1740,7 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
           }
           continue;
         }
-        const most = cl.depth[c] > 0.65 || coarse ? 1 : SHEETS_PER_CLUMP;
+        const most = cl.depth[c] > (hasGrafts ? 0.48 : 0.65) || coarse ? 1 : hasGrafts ? Math.min(2, SHEETS_PER_CLUMP) : SHEETS_PER_CLUMP;
         const order = [...twigs[c]].sort((p, q) => (p === cl.node[c] ? -1 : q === cl.node[c] ? 1 : 0));
         for (const t of order) {
           if (laid.length >= most) break;
@@ -1748,20 +1749,39 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
           const k = c * 53 + laid.length;
           const shoot = shootOf(sk, lines, t, r * SHEET_BACK * 1.5);
           const foot = shoot.at(Math.min(shoot.length, r * SHEET_BACK)).p;
-          // (Along its limb more than along its own twig, out from the trunk, and nearer level than either:
-          // sprays lie flat and turn up only a little.)
-          const d0 = shoot.at(0).d;
-          const l = sk.limb[t];
-          const limb = sk.order[t] === 0 ? d0 : norm([tip[0] - sk.x[l], tip[1] - sk.y[l], tip[2] - sk.z[l]]);
-          const out = norm([tip[0], 0, tip[2]]);
-          const run = add(add(scale(limb, 0.6), scale(d0, 0.4)), scale(out, 0.2));
-          // (On the leader, upright: a conifer's top is a spire, not a flag.)
-          const dir = sk.order[t] === 0 ? norm([d0[0] * 0.3, 1, d0[2] * 0.3]) : norm([run[0], run[1] * 0.45 + 0.03, run[2]]);
-          const length = r * SHEET_LENGTH * (0.85 + 0.3 * hash01(k, 12)) * (coarse ? 1.2 : 1);
-          const half = r * SHEET_HALF * (0.85 + 0.3 * hash01(k, 13)) * (coarse ? 1.15 : 1) * (sk.order[t] === 0 ? 0.3 : 1);
+          let dir: number[];
+          let length: number;
+          let half: number;
+          if (hasGrafts && !coarse && grafts && grafts.count > 0) {
+            let bestG = -1;
+            let bestD2 = Infinity;
+            for (let gi = 0; gi < grafts.count; gi++) {
+              const d2 = (grafts.x[gi] - tip[0]) ** 2 + (grafts.y[gi] - tip[1]) ** 2 + (grafts.z[gi] - tip[2]) ** 2;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestG = gi;
+              }
+            }
+            const gDir = bestG >= 0 ? [grafts.dx[bestG], grafts.dy[bestG] * 0.18 + 0.01, grafts.dz[bestG]] : [tip[0], 0.03, tip[2]];
+            dir = norm(gDir);
+            length = r * 1.92 * (0.9 + 0.2 * hash01(k, 12));
+            half = r * 0.76 * (0.9 + 0.2 * hash01(k, 13));
+          } else {
+            // (Along its limb more than along its own twig, out from the trunk, and nearer level than either:
+            // sprays lie flat and turn up only a little.)
+            const d0 = shoot.at(0).d;
+            const l = sk.limb[t];
+            const limb = sk.order[t] === 0 ? d0 : norm([tip[0] - sk.x[l], tip[1] - sk.y[l], tip[2] - sk.z[l]]);
+            const out = norm([tip[0], 0, tip[2]]);
+            const run = add(add(scale(limb, 0.6), scale(d0, 0.4)), scale(out, 0.2));
+            // (On the leader, upright: a conifer's top is a spire, not a flag.)
+            dir = sk.order[t] === 0 ? norm([d0[0] * 0.3, 1, d0[2] * 0.3]) : norm([run[0], run[1] * 0.45 + 0.03, run[2]]);
+            length = r * SHEET_LENGTH * (0.85 + 0.3 * hash01(k, 12)) * (coarse ? 1.2 : 1);
+            half = r * SHEET_HALF * (0.85 + 0.3 * hash01(k, 13)) * (coarse ? 1.15 : 1) * (sk.order[t] === 0 ? 0.3 : 1);
+          }
           laid.push({ foot, dir, length });
           const a = hash01(k, 14);
-          sheet(b, foot, dir, length, half, { lift: 0.1 + 0.08 * a, droop: 0.26 + 0.22 * a, arch: 0.55 + 0.35 * hash01(k, 15) + curtainOf(tree, foot[1]), twist: (hash01(k, 16) - 0.5) * 0.7 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, t), v, coarse ? 2 : SHEET_ALONG, t);
+          sheet(b, foot, dir, length, half, { lift: 0.1 + 0.08 * a, droop: (0.26 + 0.22 * a) * (hasGrafts && !coarse ? 0.72 : 1), arch: (hasGrafts && !coarse ? 0.36 + 0.22 * hash01(k, 15) : 0.55 + 0.35 * hash01(k, 15)) + curtainOf(tree, foot[1]) * (hasGrafts && !coarse ? 0.55 : 1), twist: (hash01(k, 16) - 0.5) * 0.7 }, hash01(k, v * 389 + 11), n, cl.depth[c], kind, limbOf(sk, t), v, coarse ? 2 : SHEET_ALONG, t);
         }
       }
       // (Any twig's end the sheets leave out, a sheet of its own along that twig, over its end: a twig poking out
@@ -1804,7 +1824,8 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
  * clumps it covers are marked in `covered`; one off its line is left to a sheet of its own.
  */
 function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, v: number, covered: Uint8Array, coarse: boolean): void {
-  const { clumps: cl, skeleton: sk } = tree;
+  const { clumps: cl, skeleton: sk, grafts } = tree;
+  const hasGrafts = Boolean(grafts && grafts.count > 0);
   const byLimb = new Map<number, number[]>();
   for (let c = 0; c < cl.count; c++) {
     const node = cl.node[c];
@@ -1865,11 +1886,14 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
     }
     const rMean = on.reduce((sum, o) => sum + cl.radius[o.c], 0) / on.length;
     // (A clump far off the bough's line is a side shoot of its own: its own sheet.)
-    const near = on.filter((o) => o.off < cl.radius[o.c] * 2.2 + rMean * (coarse ? 1.5 : 0.5));
+    const near = on.filter((o) =>
+      hasGrafts && !coarse ? o.off < cl.radius[o.c] * 1.25 + rMean * 0.35 : o.off < cl.radius[o.c] * 2.2 + rMean * (coarse ? 1.5 : 0.5),
+    );
     if (near.length === 0) continue;
     // (From its first clump, or from a third of the way out if that is nearer the trunk: a bough is leafy
     // along most of its length, and the grower's clumps keep to its outer part.)
-    const s0 = Math.max(0, Math.min(total * 0.3, ...near.map((o) => o.s - cl.radius[o.c] * 1.2)));
+    const innerFrac = hasGrafts && !coarse ? 0.44 : 0.3;
+    const s0 = Math.max(0, Math.min(total * innerFrac, ...near.map((o) => o.s - cl.radius[o.c] * (hasGrafts && !coarse ? 0.85 : 1.2))));
     const s1 = Math.min(total + rMean, Math.max(...near.map((o) => o.s + cl.radius[o.c] * 1.4)));
     // (Mid, longer pieces, fewer of them: a bough or two to a sheet.)
     const length = rMean * BOUGH_PIECE * (coarse ? 2.8 : 1);
@@ -1883,17 +1907,21 @@ function boughSheets(b: Builder, tree: GrownTree, lines: WoodLines, kind: number
       // (Its clumps: those it lies over, for how wide it is, which way they face, how deep they are.)
       const mine = near.filter((o) => o.s > sa - cl.radius[o.c] && o.s < sb + cl.radius[o.c]);
       const use = mine.length ? mine : near;
-      const half = Math.max(rMean * 1.3, Math.max(...use.map((o) => o.off + cl.radius[o.c])) * 1.15) * (coarse ? 1.15 : 1);
+      const rawHalf = Math.max(rMean * 1.3, Math.max(...use.map((o) => o.off + cl.radius[o.c])) * 1.15) * (coarse ? 1.15 : 1);
+      const half =
+        hasGrafts && !coarse
+          ? Math.min(rMean * 1.18, Math.max(rMean * 0.68, Math.max(...use.map((o) => o.off * 0.42 + cl.radius[o.c] * 0.76))))
+          : rawHalf;
       const nn = norm(use.reduce((m, o) => [m[0] + cl.nx[o.c], m[1] + cl.ny[o.c], m[2] + cl.nz[o.c]], [0, 0, 0]));
       const depth = use.reduce((m, o) => m + cl.depth[o.c], 0) / use.length;
       // (Along the bough's chord over its length, nearer level: past the bough's tip, on as it ran.)
       const end = sb <= total ? at(sb) : add(at(total), scale(norm(sub(at(total), at(Math.max(0, total - length * 0.5)))), sb - total));
       const chord = norm(sub(end, foot));
-      const dir = norm([chord[0], chord[1] * 0.5 + 0.02, chord[2]]);
+      const dir = hasGrafts && !coarse ? norm([chord[0], chord[1] * 0.28 + 0.01, chord[2]]) : norm([chord[0], chord[1] * 0.5 + 0.02, chord[2]]);
       // (The last of a bough's sheets hangs most, as its tip does; those along it lie as the wood does.)
       const tipward = sb >= s1 - 1e-6 ? 1 : 0.35;
       const h = piece * 31 + v * 7;
-      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : 1), arch: 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1]), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, limbOf(sk, l), v, coarse ? 2 : SHEET_ALONG, (u) => nodeAt(sa + (sb - sa) * u));
+      sheet(b, foot, dir, length * (0.95 + 0.1 * hash01(h, 21)), half, { lift: 0.06, droop: (0.12 + 0.12 * hash01(h, 22)) * (0.5 + tipward) * (coarse ? 0.7 : hasGrafts ? 0.5 : 1), arch: (hasGrafts && !coarse ? 0.22 + 0.14 * hash01(h, 23) + 0.42 * curtainOf(tree, foot[1]) : 0.55 + 0.3 * hash01(h, 23) + curtainOf(tree, foot[1])), twist: (hash01(h, 24) - 0.5) * 0.4 }, hash01(h, v * 389 + 11), nn, depth, kind, limbOf(sk, l), v, coarse ? 2 : SHEET_ALONG, (u) => nodeAt(sa + (sb - sa) * u));
       piece++;
     }
   }
@@ -1907,8 +1935,9 @@ const END_UNDER = [0.18, 0.4];
  * `END_UNDER` of a clump's radius from them: a short sheet along its twig, over its end.
  */
 function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, v: number, coarse: boolean): void {
-  const { clumps: cl, skeleton: sk } = tree;
+  const { clumps: cl, skeleton: sk, grafts } = tree;
   if (cl.count === 0) return;
+  const hasGrafts = Boolean(grafts && grafts.count > 0);
   const pos = b.floats.position;
   // (This variant's triangles, as corner positions.)
   const start = b.start;
@@ -1924,7 +1953,7 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
   // (Each end's clump: the nearest whose ball it is in, for the size of what covers it.)
   let rMean = 0;
   for (let c = 0; c < cl.count; c++) rMean += cl.radius[c] / cl.count;
-  const reach = END_UNDER[coarse ? 1 : 0];
+  const reach = hasGrafts && !coarse ? 0.52 : END_UNDER[coarse ? 1 : 0];
   const off = (p: number[], most: number): number => {
     let best = most;
     for (let t = 0; t < tris.length; t += 9) {
@@ -1951,10 +1980,10 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
     const shoot = shootOf(sk, lines, i, r * 1.2);
     const foot = shoot.at(Math.min(shoot.length, r * 0.9)).p;
     const along = norm(sub(tip, foot));
-    const dir = along;
+    const dir = hasGrafts && !coarse ? norm([along[0], along[1] * 0.35, along[2]]) : along;
     const k = i * 37 + 5;
-    const length = Math.max(r * 1.7, Math.hypot(...sub(tip, foot)) * 1.6);
-    sheet(b, foot, dir, length, r * (coarse ? 0.9 : 0.75), { lift: 0, droop: 0.02 + 0.04 * hash01(k, 22), arch: 0.35, twist: (hash01(k, 24) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), norm([tip[0], 0.4, tip[2]]), 0.3, kind, limbOf(sk, i), v, coarse ? 2 : SHEET_ALONG, i);
+    const length = hasGrafts && !coarse ? Math.max(r * 1.25, Math.hypot(...sub(tip, foot)) * 1.25) : Math.max(r * 1.7, Math.hypot(...sub(tip, foot)) * 1.6);
+    sheet(b, foot, dir, length, r * (coarse ? 0.9 : hasGrafts ? 0.52 : 0.75), { lift: 0, droop: 0.02 + 0.04 * hash01(k, 22), arch: 0.35, twist: (hash01(k, 24) - 0.5) * 0.4 }, hash01(k, v * 389 + 11), norm([tip[0], 0.4, tip[2]]), 0.3, kind, limbOf(sk, i), v, coarse ? 2 : SHEET_ALONG, i);
     // (Its triangles count for the ends after it.)
     const vtx = b.vertices - (coarse ? 2 : SHEET_ALONG) * SHEET_ACROSS;
     const rows = coarse ? 2 : SHEET_ALONG;
@@ -2232,6 +2261,23 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       }
     }
     const useGrafts = pickedGrafts.length > 0;
+    const directShootCards = Boolean(fixed?.[v] && perClump >= 8 && tree.grafts && tree.grafts.count > 0);
+    const graftsByClump: number[][] | null = directShootCards && tree.grafts ? Array.from({ length: cl.count }, () => []) : null;
+    if (graftsByClump && tree.grafts) {
+      const gr = tree.grafts;
+      for (let gi = 0; gi < gr.count; gi++) {
+        let bestC = -1;
+        let bestF = Infinity;
+        for (let c = 0; c < cl.count; c++) {
+          const f = Math.hypot(gr.x[gi] - cl.x[c], gr.y[gi] - cl.y[c], gr.z[gi] - cl.z[c]) / Math.max(0.08, cl.radius[c]);
+          if (f < bestF) {
+            bestF = f;
+            bestC = c;
+          }
+        }
+        if (bestC >= 0) graftsByClump[bestC].push(gi);
+      }
+    }
     for (let c = 0; c < cl.count; c++) {
       const n = [cl.nx[c], cl.ny[c], cl.nz[c]];
       const r = cl.radius[c];
@@ -2260,7 +2306,10 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       for (let d = 0; d < count + big + clothes; d++) {
         const clothing = d >= count + big;
         const filler = d >= count && !clothing;
-        const twig = twigs[c][d % shoots.length];
+        const clumpGrafts = graftsByClump?.[c];
+        const useDirectShoot = Boolean(!filler && !clothing && clumpGrafts && clumpGrafts.length > 0);
+        const gi = useDirectShoot ? clumpGrafts![d % clumpGrafts!.length] : -1;
+        const twig = gi >= 0 && tree.grafts ? tree.grafts.node[gi] : twigs[c][d % shoots.length];
         const shoot = clothing && unders.length > 0 ? unders[d % unders.length] : shoots[d % shoots.length];
         const reach = shoot.length;
         const limb = wl.foot(twig);
@@ -2274,12 +2323,25 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         // primary terminal spray roots right at the twig tip (`shoot.at(0)`), and additional sprays track the wood.)
         const near0 = Math.min(reach, r * SHOOT);
         const primaryTip = d < shoots.length && !clothing && !filler;
-        const at0 = clothing ? shoot.at(near0 + (reach - near0) * ((d - count - big + hash01(k, 25)) / clothes)) : primaryTip ? shoot.at(0) : shoot.at(reach * hash01(k, 25) ** 1.6);
+        const at0 = gi >= 0 && tree.grafts
+          ? { p: [tree.grafts.x[gi], tree.grafts.y[gi], tree.grafts.z[gi]], d: norm([tree.grafts.dx[gi], tree.grafts.dy[gi], tree.grafts.dz[gi]]), node: tree.grafts.node[gi] }
+          : clothing
+            ? shoot.at(near0 + (reach - near0) * ((d - count - big + hash01(k, 25)) / clothes))
+            : primaryTip
+              ? shoot.at(0)
+              : shoot.at(reach * hash01(k, 25) ** 1.6);
         if (detail && d < closeCount) {
           closeSites.push({ node: at0.node, root: at0.p, tangent: at0.d, canopy: n, depth: cl.depth[c], limb, key: k });
         }
         // (Small cards stay tightly bound to their shoots (`0.32 r`, or `0.48 r` on layered pads) so wind bends wood & foliage as one.)
-        const spread = fix && !filler && !primaryTip ? r * (clothing ? 0.16 : pads > 0.5 ? 0.48 : 0.32) * Math.sqrt(hash01(k, 26)) : 0;
+        const spread =
+          gi >= 0 && clumpGrafts
+            ? d >= clumpGrafts.length && fix
+              ? fix.half * 0.14 * Math.sqrt(hash01(k, 26))
+              : 0
+            : fix && !filler && !primaryTip
+              ? r * (clothing ? 0.16 : pads > 0.5 ? 0.48 : 0.32) * Math.sqrt(hash01(k, 26))
+              : 0;
         const pineShelf = fix && (fix.rise ?? 0) >= 0.7 ? 1 : 0;
         const wide = Math.max(1 + PAD_WIDE * pads, 1 + 0.28 * pineShelf);
         const flatV = Math.min(1 - PAD_FLAT * pads, 1 - 0.55 * pineShelf);

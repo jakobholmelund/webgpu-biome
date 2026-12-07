@@ -527,9 +527,17 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
     }
     return pieces;
   });
+  const maxPortR = Math.max(...radii);
+  const armMeta = ends.map((end, i) => ({
+    invLen2: 1 / Math.max(1e-12, end.lengthSq()),
+    isSubordinateCollar: origin.y > 0.65 && !ports[i].incoming && radii[i] < 0.82 * maxPortR,
+    collarAmp: 0.085 * radii[i],
+    end,
+  }));
   function field(point: Vec3) {
     let distance = Infinity;
-    for (const arm of segments) {
+    for (let ai = 0; ai < segments.length; ai++) {
+      const arm = segments[ai];
       let closest = Infinity;
       for (const { start, delta, inverseLengthSq, r0, dr } of arm) {
         const x = point.x - start.x,
@@ -540,6 +548,12 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
           closest,
           Math.sqrt((x - t * delta.x) ** 2 + (y - t * delta.y) ** 2 + (z - t * delta.z) ** 2) - r0 - t * dr,
         );
+      }
+      const meta = armMeta[ai];
+      if (meta.isSubordinateCollar) {
+        const proj = Math.max(0, Math.min(1, point.dot(meta.end) * meta.invLen2));
+        const tOff = (proj - 0.24) / 0.22;
+        closest -= meta.collarAmp * Math.exp(-tOff * tOff);
       }
       const overlap = Math.max(0, k - Math.abs(distance - closest));
       distance = Math.min(distance, closest) - (overlap * overlap) / (4 * k);

@@ -361,6 +361,8 @@ async function runCpuWorker(task) {
     const isCurtain = (sp.weep ?? 0) >= 0.65;
     const isPendulous = (sp.weep ?? 0) >= 0.35 && !isCurtain;
     const photo = outlineByName.get(name);
+    const currentDna = speciesToCambiumDna(sp);
+    const currentCode = sp.dna ?? encodeCambiumDna(currentDna);
     const baseTrait = compileCambiumDnaFromTraits(sp);
 
     const rawArch = CAMBIUM_ARCHETYPES.find((a) => a.scanSpecies === sp.name);
@@ -385,14 +387,14 @@ async function runCpuWorker(task) {
         }
       : null;
 
-    const anchors = archSeed ? [baseTrait, archSeed] : [baseTrait];
-    const wideGenes = new Set(["matureHeight", "lateralExtension", "crownBreakFrac", "roofFlattening"]);
+    const anchors = archSeed ? [currentDna, baseTrait, archSeed] : [currentDna, baseTrait];
+    const wideGenes = new Set(["matureHeight", "lateralExtension", "crownBreakFrac", "roofFlattening", "branchAngleDeg", "lowerLimbAngleDeg", "apicalDominance", "foliageDensity"]);
     const localBounds = {};
     for (const k of TUNABLE_GENES) {
       const aMin = Math.min(...anchors.map((a) => a[k]));
       const aMax = Math.max(...anchors.map((a) => a[k]));
       const [gLo, gHi] = GENE_LO_HI[k];
-      const margin = (gHi - gLo) * (wideGenes.has(k) ? 0.18 : 0.12);
+      const margin = (gHi - gLo) * (wideGenes.has(k) ? 0.24 : 0.14);
       localBounds[k] = [clamp(aMin - margin, gLo, gHi), clamp(aMax + margin, gLo, gHi)];
     }
     const yrMin = Math.min(...anchors.map((a) => a.matureYears));
@@ -422,6 +424,9 @@ async function runCpuWorker(task) {
         d.lowerLimbAngleDeg = clamp(d.lowerLimbAngleDeg, 96, 118);
         d.lateralPlagiotropism = clamp(d.lateralPlagiotropism, 0.72, 0.95);
       }
+      if (sp.name === "Beech") {
+        d.lateralExtension = clamp(d.lateralExtension, 0.96, 1.48);
+      }
       if (sp.name === "Stone pine" || sp.name === "Coast live oak" || sp.name === "Monterey cypress") {
         d.lateralExtension = clamp(d.lateralExtension, 0.92, 1.5);
       }
@@ -432,6 +437,8 @@ async function runCpuWorker(task) {
         d.roofFlattening = clamp(d.roofFlattening, 0.78, 0.96);
         d.undersideLift = clamp(d.undersideLift, 0.58, 0.95);
         d.apicalDominance = clamp(d.apicalDominance, 0.22, 0.40);
+        d.branchAngleDeg = clamp(d.branchAngleDeg, 36, 68);
+        d.lowerLimbAngleDeg = clamp(d.lowerLimbAngleDeg, 48, 88);
       }
       if (sp.name === "Lombardy poplar") {
         d.lateralExtension = clamp(d.lateralExtension, 0.15, 0.36);
@@ -561,7 +568,8 @@ async function runCpuWorker(task) {
         rErr += Math.abs(sr - specR);
         bErr += Math.abs(sb - specB);
 
-        const grown = growCambiumTree(spCand, specSize, sd);
+        const growOpts = sp.architecture === "shrub" ? {} : { footStems: Math.max(1, Math.round(sp.stems || 1)) };
+        const grown = growCambiumTree(spCand, specSize, sd, undefined, growOpts);
         let sR2 = 0;
         let mnR = Infinity;
         let mxR = 0;
@@ -577,7 +585,7 @@ async function runCpuWorker(task) {
           if (sp.name === "Silver birch" && grown.clumps.count >= 332) return null;
           if (sp.name === "Weeping willow" && grown.clumps.count < 372) return null;
           if (["Stone pine", "Monterey cypress", "Coast live oak", "Oak"].includes(sp.name)) {
-            const unlifted = growCambiumTree({ ...spCand, canopyLift: 0 }, specSize, 42);
+            const unlifted = growCambiumTree({ ...spCand, canopyLift: 0 }, specSize, 42, undefined, growOpts);
             const innerLow = (t) => {
               let cnt = 0;
               const midY = specSize.crownBase + 0.44 * (specSize.height - specSize.crownBase);
@@ -654,7 +662,7 @@ async function runCpuWorker(task) {
       };
     };
 
-    const seedsList = archSeed ? [archSeed, baseTrait] : [baseTrait];
+    const seedsList = archSeed ? [currentDna, archSeed, baseTrait] : [currentDna, baseTrait];
     const rng = new Random(hashSeed(sp.name.length * 101 + 7) ^ 0x517cc1b7);
     const pool = [];
     for (const sDna of seedsList) {
@@ -706,18 +714,35 @@ async function runCpuWorker(task) {
       }
     }
     if (diverse.length === 0) {
-      const fallback = enforceBounds({ ...(archSeed ?? baseTrait), throughTint: [...sp.throughTint] });
+      const curDeep = validateFinalist(currentDna);
+      diverse.push(
+        curDeep ?? {
+          dna: currentDna,
+          code: currentCode,
+          score: 65,
+          loss: 0.4,
+          meanH: 0.08,
+          meanR: 0.06,
+          meanB: 0.06,
+          meanSumR2: 1,
+          meanAz: 0.75,
+          meanGrad: 1.6,
+          photoScore: 0,
+        },
+      );
+    }
+    if (diverse.every((d) => d.code !== currentCode)) {
       diverse.push({
-        dna: fallback,
-        code: encodeCambiumDna(fallback),
-        score: 20,
-        loss: 3,
-        meanH: 0.15,
-        meanR: 0.1,
-        meanB: 0.1,
+        dna: currentDna,
+        code: currentCode,
+        score: 65,
+        loss: 0.4,
+        meanH: 0.08,
+        meanR: 0.06,
+        meanB: 0.06,
         meanSumR2: 1,
-        meanAz: 0.7,
-        meanGrad: 1.5,
+        meanAz: 0.75,
+        meanGrad: 1.6,
         photoScore: 0,
       });
     }

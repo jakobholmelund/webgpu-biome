@@ -382,11 +382,14 @@ export class SkyGrid {
       dirAccumY.fill(0, 0, activeLen);
       dirAccumZ.fill(0, 0, activeLen);
     }
+    const useStand = Boolean(stand && standSize && (stand.enclosure > 0.02 || stand.lopsided > 0.02));
     if (activeLen < total) {
       sky.fill(1, activeLen, total);
-      dirAccumX.fill(0, activeLen, total);
-      dirAccumY.fill(SKY_SUM_WY, activeLen, total);
-      dirAccumZ.fill(0, activeLen, total);
+      if (useStand) {
+        dirAccumX.fill(0, activeLen, total);
+        dirAccumY.fill(SKY_SUM_WY, activeLen, total);
+        dirAccumZ.fill(0, activeLen, total);
+      }
     }
 
     const { i0s, tis, iIn, k0s, tks, kIn } = this;
@@ -537,7 +540,6 @@ export class SkyGrid {
     }
 
     // Optional stand-level horizon occlusion (cached per grid+stand).
-    const useStand = stand && standSize && (stand.enclosure > 0.02 || stand.lopsided > 0.02);
     if (useStand && stand && standSize) {
       const key = `${stand.enclosure.toFixed(3)},${stand.lopsided.toFixed(3)},${stand.openX.toFixed(3)},${stand.openZ.toFixed(3)},${stand.canopy.toFixed(3)},${stand.gap.toFixed(3)},${standSize.height.toFixed(2)},${standSize.crownRadius.toFixed(2)},${standSize.crownBase.toFixed(2)}`;
       if (!this.standCache || this.standCache.key !== key) {
@@ -1130,13 +1132,9 @@ export class SkyGrid {
 
     const topJ = Math.min(ny - 1, Math.max(0, this.maxDirtyJ));
     const activeLen = (topJ + 1) * layer;
-    for (let idx = activeLen; idx < total; idx++) {
-      const o4 = idx * 4;
-      sunArr[o4] = 1;
-      sunArr[o4 + 1] = 1;
-      sunArr[o4 + 2] = 1;
-      sunArr[o4 + 3] = 1;
-      depthArr[idx] = 0;
+    if (activeLen < total) {
+      sunArr.fill(1, activeLen * 4, total * 4);
+      depthArr.fill(0, activeLen, total);
     }
 
     const { i0s, tis, iIn, k0s, tks, kIn } = this;

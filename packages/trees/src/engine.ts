@@ -1505,10 +1505,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const cushionCardsOf = (sp: number) => looks[sp].cushionCards ?? Math.round(1 + (CUSHION_CARDS - 1) * closedOf(sp));
   const cushionSizeByClosed = (sp: number) => CUSHION_SIZE_OPEN + (CUSHION_SIZE - CUSHION_SIZE_OPEN) * closedOf(sp);
   const cushionSizeOf = (sp: number) => looks[sp].cushionSize ?? cushionSizeByClosed(sp);
-  const fixedCards: (FixedCards | null)[] = plan.variants.map((v) => {
+  const fixedCards: (FixedCards | null)[] = plan.variants.map((v, vIdx) => {
     const l = looks[v.species];
     const half = scanned ? nearCardHalf(l) : 0;
     if (half <= 0) return null;
+    const sp = species[v.species];
+    const hasGrafts = Boolean(grown[vIdx]?.grafts && grown[vIdx]!.grafts!.count > 0);
     // (A palm's: two of its leaves (or long stretches of one) a clump, and no big cards under them.)
     return l.spray === "whole" || l.spray === "fan" ? { half, fill: 1, most: 2, big: 0, bigSize: 1, hang: 0 } : l.spray === "tufts"
         ? // (A pine's shoots, each a few tufts with air between: as many to a clump as it is dense, and no big
@@ -1518,8 +1520,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           // (One with pictures of its cushions: those on its big cards, a few a clump, and fewer tufts over them,
           // at its rim and close to.)
           l.cushion
-          ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
-          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - species[v.species].openness), most: l.branchSpray ? 25 : 42, big: l.branchSpray ? (l.cushionCards ?? 3) : species[v.species].openness >= 0.45 ? 1 : 2, bigSize: l.branchSpray ? (l.cushionSize ?? 1) : 0.78, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: 5 }
+          ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
+          : hasGrafts && sp.openness >= 0.38
+            ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * (sp.openness >= 0.55 ? 0.92 : 1.12), most: l.branchSpray ? 28 : 44, big: sp.openness >= 0.52 ? 0 : 1, bigSize: 0.62, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: sp.openness >= 0.52 ? 2 : 4 }
+            : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness), most: l.branchSpray ? 25 : 42, big: l.branchSpray ? (l.cushionCards ?? 3) : sp.openness >= 0.45 ? 1 : 2, bigSize: l.branchSpray ? (l.cushionSize ?? 1) : 0.78, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: 5 }
         : l.spray === "sprays"
         ? // (Needles and scales in whole sprays leave more air between them: three big cards under them.)
           // (One with pictures of its pads (a Monterey cypress's shelves): those on its big cards, as a pine's
@@ -1531,7 +1535,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             { half, fill: 0.5 * (l.padThick ? 1 : CUSHION_SPRAYS), most: 24, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: l.padThick ? PAD_SPRAY_HANG : 0, clothe: l.padThick ? PAD_CLOTHE : 0 }
           : { half, fill: 0.58, most: 40, big: 1, bigSize: 0.82, hang: l.hang ?? 0, clothe: 2 }
         : // (A weeping tree's sprays hang less over its crown's top, over the arches of its limbs.)
-          { half, fill: 0.62, most: 42, big: species[v.species].openness >= 0.35 ? 1 : 2, bigSize: 0.76, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(species[v.species]), clothe: 3 };
+          hasGrafts && sp.openness >= 0.34
+          ? { half, fill: 0.68, most: 44, big: sp.openness >= 0.40 ? 0 : 1, bigSize: 0.64, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 }
+          : { half, fill: 0.62, most: 42, big: sp.openness >= 0.35 ? 1 : 2, bigSize: 0.76, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 };
   });
   for (let i = 0; i < fixedCards.length; i++) {
     const cards = fixedCards[i];
@@ -3000,7 +3006,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // amends for a crown with no gaps. The sky a piece sees past them: never less than what the leaves pass on
     // to one another.)
     const sunIn = mix(exp(k.negate().mul(leafy(uSun))), exp(vol.tau.mul(retMul).mul(uLight.y).negate()), uLight.x);
-    const sky = mix(mix(float(0.4), float(1), exp(k.negate().mul(0.6).mul(leafy(vec3(0, 1, 0))))), mix(float(0.3), float(1), pow(vol.sky, uLight.y)), uLight.x);
+    const skyFloor = real ? 0.11 : 0.3;
+    const skyPow = real ? uLight.y.mul(1.18) : uLight.y;
+    const sky = mix(mix(float(0.4), float(1), exp(k.negate().mul(0.6).mul(leafy(vec3(0, 1, 0))))), mix(float(skyFloor), float(1), pow(vol.sky, skyPow)), uLight.x);
     const cloud = world.sun3d ? world.sun3d(at) : world.sun ? world.sun(vec2(at.x, at.z)) : float(1);
     // (Which way the crown as a whole faces here: its ellipsoid's normal. The shape a painter lights first.)
     const form = normalize(p.div(scale));
@@ -3514,6 +3522,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const bands = max(uStyle.y, float(1));
           const lit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x).mul(pocketSunAo);
           let c = albedo.mul(mix(uShadeTint.mul(sky), uSunTint, lit));
+          if (real && (card || sheet)) {
+            const deepBounce = albedo.mul(T.srow(2).xyz).mul(uSunTint).mul(float(1).sub(clamp(sky, 0, 1)).mul(C.sunIn.mul(0.032).add(sky.mul(0.018))));
+            c = c.add(deepBounce);
+          }
           if (card || sheet) {
             // (A leaf seen from the side away from the sun is lit through: a thin leaf passes on about as much
             // light as it sends back, greener and warmer (throughTint), by how squarely the sun is behind it.)
@@ -3567,8 +3579,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         if (sheet) {
           // (Its top and its underside each lit as itself, as far as `round` turns it from its clump's facing; the
           // underside a shade darker, its needles' backs. Which shows is the pixel's to say.)
-          const own = float(0.25).add(uStyle.z.mul(0.5));
-          sheetCols = { top: litBy(normalize(mix(nClump, sheetN, own))), under: litBy(normalize(mix(nClump, sheetN.negate(), own))).mul(0.82) };
+          const own = real ? float(0.68).add(uStyle.z.mul(0.22)) : float(0.25).add(uStyle.z.mul(0.5));
+          sheetCols = { top: litBy(normalize(mix(nClump, sheetN, own))), under: litBy(normalize(mix(nClump, sheetN.negate(), own))).mul(real ? 0.54 : 0.82) };
         }
         colour = keep(litBy(nLit));
         const albedoNow = keep(albedo);
@@ -4231,22 +4243,32 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const kA = wA.div(max(wA.add(wB), float(1e-4)));
       const kB = float(1).sub(kA);
       let grain = colA.rgb.mul(kA).add(colB.rgb.mul(kB));
+      let forkNormHeight: Float | null = null;
       if (vFork) {
         // A branch divides its cylindrical bark chart at the crotch. Lay the
-        // same scan in one rest-space frame across that divide, fading at the rims.
+        // same scan in one rest-space frame across that divide, fading at the rims,
+        // and add a subtle compressed axillary bark-ridge crease across the saddle.
         const p = vFork.xyz;
         const px = dFdx(p).toVar(), py = dFdy(p).toVar();
         const area = abs(cross(px, py)), squared = area.mul(area);
         const weights = squared.div(max(dot(squared, vec3(1)), float(1e-20)));
         const corrected = grain.toVar();
+        const forkH = float(0).toVar();
         If(vFork.w.greaterThan(.001), () => {
           const photo = (uv: Vec2, dx: Vec2, dy: Vec2) => barkTex(barkAlbedo, uv.div(tile), li, [dx.div(tile), dy.div(tile)]).rgb;
+          const photoN = (uv: Vec2, dx: Vec2, dy: Vec2) => barkTex(barkNormal, uv.div(tile), li, [dx.div(tile), dy.div(tile)]).b;
           const front = photo(vec2(p.y, p.z.negate()), vec2(px.y, px.z.negate()), vec2(py.y, py.z.negate()));
           const side = photo(vec2(p.x, p.z.negate()), vec2(px.x, px.z.negate()), vec2(py.x, py.z.negate()));
           const end = photo(p.xy, px.xy, py.xy);
-          corrected.assign(mix(grain, front.mul(weights.x).add(side.mul(weights.y)).add(end.mul(weights.z)), vFork.w));
+          const nF = photoN(vec2(p.y, p.z.negate()), vec2(px.y, px.z.negate()), vec2(py.y, py.z.negate()));
+          const nS = photoN(vec2(p.x, p.z.negate()), vec2(px.x, px.z.negate()), vec2(py.x, py.z.negate()));
+          const nE = photoN(p.xy, px.xy, py.xy);
+          const crease = float(1).sub(smoothstep(float(0.45), float(0.92), vFork.w).mul(0.22));
+          corrected.assign(mix(grain, front.mul(weights.x).add(side.mul(weights.y)).add(end.mul(weights.z)).mul(crease), vFork.w));
+          forkH.assign(nF.mul(weights.x).add(nS.mul(weights.y)).add(nE.mul(weights.z)));
         });
         grain = corrected;
+        forkNormHeight = forkH;
       }
       const albedo = pow(max(grain, vec3(0)), vec3(2.2));
       const bark = speciesR.element(sp.add(1)).xyz;
@@ -4267,7 +4289,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         return across.mul(x).add(d.mul(y)).add(e.mul(z));
       };
       const n = normalize(mix(e, relief(nA, w.mul(sa)).mul(kA).add(relief(nB, u.mul(sb).negate()).mul(kB)), uStyle3.z.mul(uBarkOn)));
-      const height = mix(float(0.6), nA.b.mul(kA).add(nB.b.mul(kB)), uBarkOn);
+      const cylHeight = nA.b.mul(kA).add(nB.b.mul(kB));
+      const height = mix(float(0.6), forkNormHeight && vFork ? mix(cylHeight, forkNormHeight, vFork.w) : cylHeight, uBarkOn);
       const groundBounce = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(e.y.negate(), float(0), float(1)).mul(0.12))).mul(vLight.z);
       const skyLight = uShadeTint.mul(vLight.x).mul(mix(float(0.68), float(1), height)).add(groundBounce);
       const woodShadow = world.woodSun ? world.woodSun(vWoodAt, e) : float(1);
@@ -4513,8 +4536,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const groove = mix(mix(grooveOld, grooveStump, stumpRegion), grooveFoot, footW);
     // (Darker at its foot, in the grass and its own shade, with warm sky/ground-bounce fill so shaded bark keeps grain relief.)
     const collar = mix(float(0.68), float(1), smoothstep(float(0), float(0.28), aboveGround));
-    const foot = mix(float(0.72), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.22)));
-    const woodSky = max(C.sky, float(0.45));
+    const foot = mix(float(0.72), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.36)));
+    const woodSky = max(C.sky, float(real ? 0.28 : 0.45));
     const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
@@ -4892,7 +4915,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const albedo = barkCol.mul(barkTone(T));
     const collar = mix(float(0.86), float(1), smoothstep(float(0), float(0.22), aboveGround));
     const foot = mix(float(0.78), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar);
-    const woodSky = max(C.sky, float(0.45));
+    const woodSky = max(C.sky, float(real ? 0.28 : 0.45));
     const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(0.85);

@@ -1522,6 +1522,10 @@ class TreeArena {
             clamp(dna.lateralExtension / 0.85, 0.5, 1.35) *
             clamp(1.0 - order * 0.22, 0.35, 0.85)
         : 1;
+    const isWidePastureBroad =
+      !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance <= 0.50 && dna.lateralExtension >= 0.96 && dna.basitony < 0.40;
+    const pastureBoughReach =
+      isWidePastureBroad && order === 1 && curTopH < dna.matureHeight * 0.72 && Math.abs(initDy) < 0.62 ? 1.10 : 1;
     const ceilingDamp = curTopH >= dna.matureHeight * 0.92 ? clamp(1 - (curTopH / dna.matureHeight - 0.92) / 0.18, 0.38, 1) : 1;
     const thigmoStunt = 1 / (1 + 0.65 * dna.thigmoThickening * windEth);
     const stepLen =
@@ -1531,6 +1535,7 @@ class TreeArena {
       tallVault *
       umbrellaRibVault *
       weepingArchVault *
+      pastureBoughReach *
       ceilingDamp *
       thigmoStunt *
       clamp(0.72 + 0.18 * vig, 0.58, 1.24) *
@@ -2557,9 +2562,13 @@ class TreeArena {
       !isWhorledPhyllo &&
       dna.curtainLength < 0.8
     ) {
-      const dorsalProb = dna.reiterationRate * 0.38;
+      const isWidePastureBroad =
+        !isWhorledPhyllo && dna.curtainLength < 0.8 && dna.apicalDominance <= 0.50 && dna.lateralExtension >= 0.96 && dna.basitony < 0.40;
+      const dorsalProb = dna.reiterationRate * (isWidePastureBroad ? 0.44 : 0.38);
       const legacyEpiProb = dna.reiterationRate * 0.075;
       const sigHeight = Math.max(1.2, grid.cell * 1.25);
+      const maxDorsalAbsDy = isWidePastureBroad ? 0.65 : 0.60;
+      const maxDorsalSigAbove = isWidePastureBroad ? 0.76 : 0.70;
       for (let li = 1; li < liveLenBefore; li++) {
         const i = liveNodes[li];
         const ord = ordArr[i];
@@ -2568,7 +2577,7 @@ class TreeArena {
         const absDy = Math.abs(dy[i]);
         if (absDy >= 0.80) continue;
 
-        if (absDy < 0.60 && py[i] - origY >= boleMin) {
+        if (absDy < maxDorsalAbsDy && py[i] - origY >= boleMin) {
           let hasLiveEpiBud = false;
           for (let b0 = firstBud[i]; b0 !== -1; b0 = nextBud[b0]) {
             if (budAlive[b0] === 1 && this.budEpi[b0] === 1) {
@@ -2579,7 +2588,7 @@ class TreeArena {
           if (hasLiveEpiBud) continue;
 
           const sigAbove = grid.sampleSigma(px[i], py[i] + sigHeight, pz[i]);
-          if (sigAbove > 0.70) continue;
+          if (sigAbove > maxDorsalSigAbove) continue;
 
           grid.sampleColonizationInto(px[i], py[i], pz[i], crownColonizeReach, colTmp);
           const colPull = colTmp[3];
@@ -2596,7 +2605,7 @@ class TreeArena {
           }
           if (hasColChild) continue;
 
-          const openSkyBonus = (1 - clamp(sigAbove / 0.70, 0, 1)) * (0.65 + 0.75 * colPull);
+          const openSkyBonus = (1 - clamp(sigAbove / maxDorsalSigAbove, 0, 1)) * (0.65 + 0.75 * colPull);
           if (rng.chance(clamp(dorsalProb * (0.95 + 1.25 * openSkyBonus), 0, 0.66))) {
             const pDx = dx[i];
             const pDy = dy[i];
