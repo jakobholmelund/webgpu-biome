@@ -30,7 +30,14 @@ export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type Scatte
 export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
-export { type CambiumGrowthOptions, growCambiumTree } from "./cambium.ts";
+export {
+  type CambiumGroveMember,
+  type CambiumGroveOptions,
+  type CambiumGrowthOptions,
+  growCambiumGrove,
+  growCambiumTree,
+  rockCollidersToObstacles,
+} from "./cambium.ts";
 export { fitSeasonalSkeleton, growSeasonalSkeleton, growSeasonalTree } from "./seasonal.ts";
 export { growSeasonalPatch, type SeasonalPatchTree, type SeasonalPatchOptions, type SeasonalPatchResult } from "./seasonal/patch.ts";
 export { type SeasonalGrowthOptions, type SeasonalNode, type SeasonalSkeleton } from "./seasonal/types.ts";
@@ -54,7 +61,7 @@ export {
   stepTreeSkeletonCpu,
   transformBoneRigToWorld,
 } from "./skeletonRig.ts";
-export { TREE_GROWTH_MODELS, type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeGrowthModel, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
+export { TREE_GROWTH_MODELS, type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { fitToWorld } from "./light.ts";
 export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, courseTrees, packTrees, planVariants } from "./variants.ts";
 export {
@@ -76,6 +83,9 @@ export {
   type VariantWindRig,
   type WindForce,
   type WindForceKind,
+  boneSwingBasisGpu,
+  buildEvalBoneContactForcesGpu,
+  buildEvalLocalForcesGpu,
   computeVariantWindRig,
   createPromotedSlotAllocator,
   evalAeroPressureCpu,
@@ -190,3 +200,11 @@ export {
   simulateCambiumTree,
   speciesToCambiumDna,
 } from "./cambium/index.ts";
+export { CONE_ORGAN, type GraftShootTarget, graftShoot } from "./closeShoots.ts";
+export {
+  type SggxFoliageParams,
+  evalSggxMicroflakeSheen,
+  evalSggxNdf,
+  evalSggxProjectedArea,
+  speciesSggxParams,
+} from "./sggx.ts";

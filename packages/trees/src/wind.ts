@@ -839,6 +839,41 @@ export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: readonly
   });
 }
 
+/** TSL 3D per-bone contact push (`"capsule"`) and directional limb strike (`"impulse"`) force evaluator. */
+export function buildEvalBoneContactForcesGpu(uForceCount: Float, uForceRows: readonly unknown[]) {
+  return Fn(([wx, wy, wz]: [Float, Float, Float]) => {
+    const outF = vec3(0, 0, 0).toVar();
+    If(uForceCount.greaterThan(0.5), () => {
+      for (let i = 0; i < MAX_WIND_FORCES; i++) {
+        If(float(i).lessThan(uForceCount), () => {
+          const r0 = uForceRows[i * 2] as Vec4;
+          const r1 = uForceRows[i * 2 + 1] as Vec4;
+          const radius = r0.w;
+          const strength = r1.z;
+          If(radius.greaterThan(1e-4).and(r1.w.greaterThan(2.5)), () => {
+            const isCap = r1.w.lessThan(3.5);
+            const capH = max(r1.x, float(0.01));
+            const cy = select(isCap, clamp(wy, r0.y, r0.y.add(capH)), r0.y);
+            const dVec = vec3(wx.sub(r0.x), wy.sub(cy), wz.sub(r0.z));
+            const dist = length(dVec);
+            If(dist.lessThan(radius), () => {
+              const t = clamp(float(1).sub(dist.div(radius)), float(0), float(1));
+              const falloff = smoothstep(float(0), float(1), t);
+              const invD = float(1).div(max(dist, float(0.06)));
+              const pushDir = dVec.mul(invD);
+              const uy = clamp(r1.w.sub(4.0).div(0.4), float(-1), float(1));
+              const impDir = vec3(r1.x, uy, r1.y).div(max(length(vec3(r1.x, uy, r1.y)), float(1e-5)));
+              const dir = select(isCap, pushDir, impDir);
+              outF.addAssign(dir.mul(strength.mul(falloff)));
+            });
+          });
+        });
+      }
+    });
+    return outF;
+  });
+}
+
 /** Rotate vector `r` around horizontal axis perpendicular to `bVec` and return displacement `(r' - r)`. */
 export const rotateTreeArmDispGpu = Fn(([r, bVec]: [Vec3, Vec2]) => {
   const ang = length(bVec);

@@ -1,11 +1,13 @@
 import { habitAt } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
 import { growPalm } from "./palm.ts";
+import { hashSeed } from "./random.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
-import { type Clumps, type GrownTree, type Skeleton, type TreeSize } from "./tree.ts";
+import { type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, speciesToCambiumDna } from "./cambium/dna.ts";
-import { type CambiumTree, simulateCambiumTree } from "./cambium/simulate.ts";
+import { type EnvironmentObstacle } from "./cambium/sky.ts";
+import { type CambiumTree, type GroveMemberSpec, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
 
 export interface CambiumGrowthOptions {
   /** Optional annual flush count override. Omit to scale automatically from target size. */
@@ -20,6 +22,10 @@ export interface CambiumGrowthOptions {
   dna?: Partial<CambiumDna>;
   /** Keep emergent metric dimensions from simulation instead of fitting to survey target height. */
   naturalSize?: boolean;
+  /** Tree-local spatial obstacles (`"block" | "deflect" | "attract"`) sensed inside `SkyGrid`. */
+  obstacles?: readonly EnvironmentObstacle[];
+  /** Chronic directional wind bias `[wx, wz]` (`m/s`-scaled) driving ethylene flagging & thigmomorphogenesis. */
+  windBias?: readonly [number, number];
 }
 
 interface WoodPt {
@@ -29,6 +35,7 @@ interface WoodPt {
   y: number;
   z: number;
   radius: number;
+  state: number;
 }
 
 interface RawClump {
@@ -46,6 +53,7 @@ interface RawClump {
   ny: number;
   nz: number;
   sky: number;
+  ethylene: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -196,6 +204,7 @@ function fitCambiumToGrownTree(
           y: 0,
           z: rPlate * Math.sin(baseAz),
           radius: Math.max(src.radius[ch], src.radius[0] / Math.sqrt(K)),
+          state: 1,
         });
 
         const stemSet = promoteStemChain(ch);
@@ -216,6 +225,7 @@ function fitCambiumToGrownTree(
             y,
             z,
             radius: src.radius[srcIdx],
+            state: sim.nodeState?.[srcIdx] ?? 1,
           });
           if (remap[srcIdx] < 0) remap[srcIdx] = dstIdx;
           if (isStemAxis && y > wood[highestStemIdx].y) highestStemIdx = dstIdx;
@@ -234,6 +244,7 @@ function fitCambiumToGrownTree(
             y: stemMinTop,
             z: prev.z + (stemMinTop - prev.y) * 0.14 * Math.sin(baseAz),
             radius: Math.max(0.004, prev.radius * 0.72),
+            state: 1,
           });
           remap[ch] = remap[ch] >= 0 ? remap[ch] : ext;
         }
@@ -252,6 +263,7 @@ function fitCambiumToGrownTree(
           y: 0,
           z: rPlate * Math.sin(az),
           radius: Math.max(0.006, src.radius[0] / Math.sqrt(K)),
+          state: 1,
         });
         wood.push({
           parent: footIdx,
@@ -260,6 +272,7 @@ function fitCambiumToGrownTree(
           y: stemMinTop,
           z: rPlate * Math.sin(az) + stemMinTop * 0.14 * Math.sin(az),
           radius: Math.max(0.004, (src.radius[0] / Math.sqrt(K)) * 0.72),
+          state: 1,
         });
       }
     }
@@ -275,6 +288,7 @@ function fitCambiumToGrownTree(
       y: 0,
       z: 0,
       radius: src.radius[0],
+      state: 1,
     });
     remap[0] = 0;
 
@@ -306,6 +320,7 @@ function fitCambiumToGrownTree(
         y,
         z,
         radius: src.radius[i],
+        state: sim.nodeState?.[i] ?? 1,
       });
       remap[i] = dstIdx;
       if (ord === 0 && y > wood[highestStemIdx].y) highestStemIdx = dstIdx;
@@ -323,6 +338,7 @@ function fitCambiumToGrownTree(
         y: stemMinTop,
         z: options.singleStem ? 0 : prev.z,
         radius: Math.max(0.004, prev.radius * 0.72),
+        state: 1,
       });
     }
   }
@@ -347,6 +363,7 @@ function fitCambiumToGrownTree(
           y: cut,
           z: upright ? 0 : start.z + t * (pt.z - start.z),
           radius: start.radius + t * (pt.radius - start.radius),
+          state: pt.state,
         });
         pIdx = subWood.length - 1;
       }
@@ -357,6 +374,7 @@ function fitCambiumToGrownTree(
 
   // 4. Build final `Skeleton`, apply basal flare & normalize cross-sectional area at breast height to `size.trunkRadius`
   const skCount = subWood.length;
+  const nodeState = new Uint8Array(skCount);
   const sk: Skeleton = {
     count: skCount,
     x: new Float32Array(skCount),
@@ -374,6 +392,7 @@ function fitCambiumToGrownTree(
     const n = subWood[i];
     const p = n.parent;
     const flareMul = n.order === 0 && !options.singleStem ? 1 + (0.30 + 0.35 * (sp.buttress ?? 0)) * Math.exp(-n.y / Math.max(0.05, hf)) : 1;
+    nodeState[i] = n.state;
     sk.x[i] = n.x;
     sk.y[i] = n.y;
     sk.z[i] = n.z;
@@ -430,11 +449,30 @@ function fitCambiumToGrownTree(
   // 5. Build foliage `Clumps` aligned isotropically to grown skeleton nodes & twig rays
   const pool: RawClump[] = [];
   const coveredNodes = new Set<number>();
+  const graftRows: {
+    node: number;
+    x: number;
+    y: number;
+    z: number;
+    dx: number;
+    dy: number;
+    dz: number;
+    ux: number;
+    uy: number;
+    uz: number;
+    scale: number;
+    ethylene: number;
+    sunVis: number;
+    kind: number;
+  }[] = [];
 
   if (tw.count > 0) {
     const wTw = isCurtainWeep ? 0.65 : isShrub || size.height <= 7.5 ? 0.52 : 0.44;
     const nodeSpots = new Map<number, number[]>();
     const minDup2 = (0.10 * baseClumpR) ** 2;
+    const seedKey = hashSeed(options.seed ?? 1);
+    const coniferTree = isPine || isWhorledConifer;
+    const matureEnough = sim.years >= 10 || size.height >= 4.0;
     for (let k = 0; k < tw.count; k++) {
       const twNode = tw.nodeIndex[k];
       const dstNode = twNode >= 0 && twNode < srcN ? remap[twNode] : -1;
@@ -445,6 +483,40 @@ function fitCambiumToGrownTree(
       const tyIso = tw.y[k] * iso;
       const tzIso = tw.z[k] * iso + offZ;
       const twigDir = norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
+      const twigUp = norm3(tw.ux[k], tw.uy[k], tw.uz[k]);
+      const eth = tw.ethylene ? clamp(tw.ethylene[k], 0, 1) : 0;
+      const sunBase = k * 4;
+      const sunMean = tw.sunVis4
+        ? clamp(0.25 * (tw.sunVis4[sunBase] + tw.sunVis4[sunBase + 1] + tw.sunVis4[sunBase + 2] + tw.sunVis4[sunBase + 3]), 0, 1)
+        : clamp(tw.sky[k], 0, 1);
+
+      if (dstNode >= 0 && nodeState[attach] !== 2) {
+        const gY = Math.max(0.02, dstNode > 0 ? sk.y[attach] : tyIso);
+        const hShare = gY / Math.max(0.5, size.height);
+        const reproHash = (((k * 2654435761) ^ seedKey) >>> 0) / 4294967296;
+        let gKind = 0;
+        if (matureEnough && tw.sky[k] >= 0.45 && eth < 0.65) {
+          if (coniferTree && hShare >= 0.42 && reproHash < 0.15) gKind = 1;
+          else if (!coniferTree && hShare >= 0.35 && reproHash < 0.10) gKind = 2;
+        }
+        graftRows.push({
+          node: attach,
+          x: txIso,
+          y: Math.max(0.02, tyIso),
+          z: tzIso,
+          dx: twigDir[0],
+          dy: twigDir[1],
+          dz: twigDir[2],
+          ux: twigUp[0],
+          uy: twigUp[1],
+          uz: twigUp[2],
+          scale: clamp(tw.scale[k], 0.45, 1.45),
+          ethylene: eth,
+          sunVis: sunMean,
+          kind: gKind,
+        });
+      }
+
       const rk = clamp(baseClumpR * (0.74 + 0.40 * tw.sky[k]) * clamp(tw.scale[k], 0.78, 1.24), 0.08, maxInitClumpR);
       const tipAdvance = dstNode >= 0 && !skKids[attach] && !isCurtainWeep ? 0.22 * rk : 0;
       const cx = (dstNode >= 0 ? (1 - wTw) * sk.x[attach] + wTw * txIso : txIso) + twigDir[0] * tipAdvance;
@@ -486,16 +558,17 @@ function fitCambiumToGrownTree(
         ny: tw.lobeNy[k],
         nz: tw.lobeNz[k],
         sky: tw.sky[k],
+        ethylene: eth,
       });
       coveredNodes.add(attach);
     }
   }
 
-  // Guarantee zero naked terminal branches: every living terminal branch tip carries a clump
+  // Guarantee zero naked terminal branches: every living terminal branch tip carries a clump (dead snag stubs stay bare!)
   const terminalClumps = new Set<RawClump>();
   const midY = 0.5 * (size.crownBase + size.height);
   for (let i = 1; i < skCount; i++) {
-    if (skKids[i] || sk.order[i] < 1) continue;
+    if (skKids[i] || sk.order[i] < 1 || nodeState[i] === 2) continue;
     if (coveredNodes.has(i)) continue;
     const p = sk.parent[i];
     if (p >= 0 && coveredNodes.has(p)) {
@@ -520,16 +593,60 @@ function fitCambiumToGrownTree(
       ny: out[1],
       nz: out[2],
       sky: 0.72,
+      ethylene: 0,
     };
     pool.push(tc);
     terminalClumps.add(tc);
     coveredNodes.add(i);
   }
 
+  const buildGrafts = (): TreeGrafts | undefined => {
+    const gc = graftRows.length;
+    if (gc === 0) return undefined;
+    const grafts: TreeGrafts = {
+      count: gc,
+      node: new Int32Array(gc),
+      x: new Float32Array(gc),
+      y: new Float32Array(gc),
+      z: new Float32Array(gc),
+      dx: new Float32Array(gc),
+      dy: new Float32Array(gc),
+      dz: new Float32Array(gc),
+      ux: new Float32Array(gc),
+      uy: new Float32Array(gc),
+      uz: new Float32Array(gc),
+      scale: new Float32Array(gc),
+      ethylene: new Float32Array(gc),
+      sunVis: new Float32Array(gc),
+      kind: new Uint8Array(gc),
+    };
+    for (let i = 0; i < gc; i++) {
+      const g = graftRows[i];
+      grafts.node[i] = g.node;
+      grafts.x[i] = g.x;
+      grafts.y[i] = g.y;
+      grafts.z[i] = g.z;
+      grafts.dx[i] = g.dx;
+      grafts.dy[i] = g.dy;
+      grafts.dz[i] = g.dz;
+      grafts.ux[i] = g.ux;
+      grafts.uy[i] = g.uy;
+      grafts.uz[i] = g.uz;
+      grafts.scale[i] = g.scale;
+      grafts.ethylene[i] = g.ethylene;
+      grafts.sunVis[i] = g.sunVis;
+      grafts.kind[i] = g.kind;
+    }
+    return grafts;
+  };
+  const grafts = buildGrafts();
+
   if (pool.length === 0) {
     return {
       size,
       skeleton: sk,
+      nodeState,
+      ...(grafts ? { grafts } : {}),
       clumps: {
         count: 0,
         x: new Float32Array(0),
@@ -681,7 +798,7 @@ function fitCambiumToGrownTree(
   const maxSafeGap = Math.max(1.10, 0.165 * size.height);
   const maxSafeGap2 = maxSafeGap * maxSafeGap;
   for (let i = 1; i < skCount; i++) {
-    if (skKids[i] || sk.order[i] < 1) continue;
+    if (skKids[i] || sk.order[i] < 1 || nodeState[i] === 2) continue;
     let nearestD2 = Infinity;
     for (let g = 0; g < kept.length; g++) {
       const d2 = (sk.x[i] - kept[g].x) ** 2 + (sk.y[i] - kept[g].y) ** 2 + (sk.z[i] - kept[g].z) ** 2;
@@ -707,6 +824,7 @@ function fitCambiumToGrownTree(
         ny: out[1],
         nz: out[2],
         sky: 0.72,
+        ethylene: 0,
       });
       accumArea.push(rk * rk);
     }
@@ -720,6 +838,7 @@ function fitCambiumToGrownTree(
   }
 
   const m = kept.length;
+  const clumpEthylene = new Float32Array(m);
   const clumps: Clumps = {
     count: m,
     x: new Float32Array(m),
@@ -743,6 +862,7 @@ function fitCambiumToGrownTree(
     clumps.z[k] = c.z;
     clumps.radius[k] = c.r;
     clumps.node[k] = c.node;
+    clumpEthylene[k] = c.ethylene;
     let gx = c.x / Math.max(0.2, size.crownRadius) + 0.30 * c.tx;
     let gy = 0.48 + clamp((c.y - size.crownBase) / Math.max(0.2, depth), 0, 1) * 0.42;
     let gz = c.z / Math.max(0.2, size.crownRadius) + 0.30 * c.tz;
@@ -783,6 +903,9 @@ function fitCambiumToGrownTree(
     size,
     skeleton: sk,
     clumps,
+    nodeState,
+    clumpEthylene,
+    ...(grafts ? { grafts } : {}),
     forkSections: "areaWeighted",
     ...(useJoinedForks ? { joinedForks: true } : {}),
     ...(sp.buttress ? { buttress: sp.buttress } : {}),
@@ -791,6 +914,126 @@ function fitCambiumToGrownTree(
       : {}),
     ...(options.singleStem ? { singleStem: true } : {}),
   };
+}
+
+/** Member specification for co-grown Cambium groves sharing one 3D SkyGrid. */
+export interface CambiumGroveMember {
+  species: TreeSpecies;
+  size?: TreeSize;
+  seed: number;
+  x: number;
+  z: number;
+  y?: number;
+  years?: number;
+  dna?: Partial<CambiumDna>;
+  singleStem?: boolean;
+  footStems?: number;
+  joinedForks?: boolean;
+  naturalSize?: boolean;
+}
+
+export interface CambiumGroveOptions {
+  obstacles?: readonly EnvironmentObstacle[];
+  windBias?: readonly [number, number];
+  cellSize?: number;
+}
+
+/**
+ * Co-grow multiple trees simultaneously in one shared 3D hemispherical `SkyGrid`.
+ * Produces emergent crown shyness canyons, edge phototropism, and mutual self-pruning,
+ * returning one `GrownTree` per member ready for `createTrees` (`grow` / variant packing).
+ */
+export function growCambiumGrove(
+  members: readonly CambiumGroveMember[],
+  options: CambiumGroveOptions = {},
+): GrownTree[] {
+  if (members.length === 0) return [];
+  const prep = members.map((m) => {
+    const rawSize: TreeSize = m.size ?? {
+      height: m.species.height,
+      crownRadius: m.species.crownRadius,
+      crownBase: m.species.crownBase,
+      trunkRadius: m.species.trunkRadius,
+    };
+    const target = cambiumSpecimenSize(m.species, rawSize);
+    const sp = habitAt(m.species, target);
+    const compiled = speciesToCambiumDna(sp, target);
+    const dna = m.dna ? clampDna({ ...compiled, ...m.dna }) : compiled;
+    const frac = clamp(target.height / Math.max(0.5, m.species.height), 0.12, 1.3);
+    const years = m.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
+    return { m, target, sp, dna, years };
+  });
+
+  const groveSpecs: GroveMemberSpec[] = prep.map(({ m, dna, years }) => ({
+    dna,
+    seed: m.seed,
+    x: m.x,
+    z: m.z,
+    y: m.y ?? 0,
+    years,
+  }));
+
+  const sims = simulateCambiumGrove(groveSpecs, {
+    obstacles: options.obstacles,
+    windBias: options.windBias,
+    cellSize: options.cellSize,
+  });
+
+  return prep.map(({ m, target, sp }, idx) => {
+    if (m.species.architecture === "palm") {
+      return growPalm(m.species, target, m.seed, undefined, false, m.singleStem, m.footStems !== undefined);
+    }
+    const sim = sims[idx];
+    const fitTarget: TreeSize = m.naturalSize
+      ? {
+          height: Math.max(0.3, sim.height),
+          crownRadius: Math.max(0.15, sim.crownRadius),
+          crownBase: Math.min(Math.max(0.3, sim.height) * 0.9, Math.max(0, sim.crownBase)),
+          trunkRadius: Math.max(0.005, sim.trunkRadius),
+        }
+      : target;
+    const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, undefined, {
+      singleStem: Boolean(m.singleStem) && sp.architecture !== "shrub",
+      footStems: m.footStems,
+      joinedForks: m.joinedForks,
+      seed: m.seed,
+    });
+    return m.naturalSize ? { ...fitted, size: target } : fitted;
+  });
+}
+
+/**
+ * Pure helper converting world rock/boulder/cliff colliders into tree-local `EnvironmentObstacle`s
+ * for `Cambium` growth (`obstacles` option).
+ */
+export function rockCollidersToObstacles(
+  rocks: readonly { x: number; y: number; z: number; radius: number; height?: number }[],
+  treeOrigin: readonly [number, number, number] = [0, 0, 0],
+  kind: "deflect" | "block" = "deflect",
+): EnvironmentObstacle[] {
+  const ox = treeOrigin[0];
+  const oy = treeOrigin[1];
+  const oz = treeOrigin[2];
+  return rocks.map((r) => {
+    const rad = Math.max(0.2, r.radius);
+    if (r.height !== undefined && r.height > rad * 1.4) {
+      const hy = Math.max(0.2, r.height * 0.5);
+      return {
+        kind,
+        shape: "box",
+        center: [r.x - ox, r.y - oy + hy, r.z - oz],
+        halfSize: [rad, hy, rad],
+        strength: 1,
+      };
+    }
+    return {
+      kind,
+      shape: "sphere",
+      center: [r.x - ox, r.y - oy + rad * 0.65, r.z - oz],
+      halfSize: [rad, rad, rad],
+      strength: 1,
+    };
+  });
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
@@ -831,6 +1074,8 @@ export function growCambiumTree(
     years,
     stand,
     targetSize: target,
+    obstacles: options.obstacles,
+    windBias: options.windBias,
     computeShadows: false,
     singleStem,
     footStems: reqStems,

@@ -149,6 +149,30 @@ export interface Clumps {
   tz: Float32Array;
 }
 
+/**
+ * Oriented 3D shoot/reproductive graft assemblies anchored on terminal/sub-terminal skeleton nodes.
+ * Preserves exact phyllotactic shoot axis `(dx, dy, dz)` and lateral normal `(ux, uy, uz)` plus
+ * localized `ethylene` senescence (`0..1`) and canopy solar transmittance `sunVis` (`0..1`).
+ */
+export interface TreeGrafts {
+  count: number;
+  node: Int32Array;
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  dx: Float32Array;
+  dy: Float32Array;
+  dz: Float32Array;
+  ux: Float32Array;
+  uy: Float32Array;
+  uz: Float32Array;
+  scale: Float32Array;
+  ethylene: Float32Array;
+  sunVis: Float32Array;
+  /** `0` vegetative shoot, `1` conifer cone / strobilus, `2` broadleaf catkin / seed cluster, `3` epicormic sprig. */
+  kind: Uint8Array;
+}
+
 /** A tree, grown. */
 export interface GrownTree {
   /**
@@ -158,6 +182,12 @@ export interface GrownTree {
   size: TreeSize;
   skeleton: Skeleton;
   clumps: Clumps;
+  /** Optional node state matching `skeleton` indices (`1` = living wood, `2` = barkless dead snag stub). */
+  nodeState?: Uint8Array;
+  /** Optional per-clump senescence ethylene signal (`0..1`) matching `clumps` indices. */
+  clumpEthylene?: Float32Array;
+  /** Optional 3D oriented botanical graft assemblies (vegetative shoots + reproductive cones/catkins). */
+  grafts?: TreeGrafts;
   /** Area-weighted near-wood sections at large two-way forks. Unset uses the usual round tubes. */
   forkSections?: "areaWeighted";
   /** Share the near bark mesh across mature junctions with room for distinct limb openings. */

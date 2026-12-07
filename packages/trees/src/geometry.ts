@@ -13,7 +13,7 @@
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
 import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
-import { closeShoot, type ShootDetail } from "./closeShoots.ts";
+import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
 import { type GrownTree } from "./tree.ts";
@@ -1048,6 +1048,7 @@ function buildWoodPieces(
         order: number;
         along: number;
         doBlend: boolean;
+        dead: boolean;
         fork?: ForkRing;
         boundary?: { first: number; sides: number };
       }
@@ -1069,11 +1070,11 @@ function buildWoodPieces(
         let last = -1;
         let lastSides = 0;
         let lastR = 0;
-        let end = { c: [0, 1, 0], d: [0, 1, 0], r: 0, attrs: { limb: [0, 0, 0], order: 0, along: 0 } };
+        let end = { c: [0, 1, 0], d: [0, 1, 0], r: 0, attrs: { limb: [0, 0, 0], order: 0, along: 0 }, dead: false };
         let inRibbon = false;
 
         const emitRing = (idx: number, smp: ChainSample): number => {
-          const { c, d, r, g, limb, order, along, doBlend, fork, boundary } = smp;
+          const { c, d, r, g, limb, order, along, doBlend, dead, fork, boundary } = smp;
           if (precomputedU) {
             u = precomputedU[idx];
           } else {
@@ -1154,7 +1155,7 @@ function buildWoodPieces(
             b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r);
             b.putAt(NORMAL, n0, n1, n2);
             b.putAt(LIMB, limb[0], limb[1], limb[2], v);
-            b.putAt(WOOD, barkAlong, order, ownV, barkShare);
+            b.putAt(WOOD, barkAlong, order, ownV, dead ? 4 : barkShare);
             b.putAt(FRAME, u[0], u[1], u[2]);
             b.putAt(AXIS, d[0], d[1], d[2]);
             const k = b.next();
@@ -1164,7 +1165,7 @@ function buildWoodPieces(
           last = first;
           lastSides = sides;
           lastR = r;
-          end = { c, d, r, attrs: { limb, order, along } };
+          end = { c, d, r, attrs: { limb, order, along }, dead };
           if (boundary && b === bUpper) {
             boundary.first = first;
             boundary.sides = sides;
@@ -1178,6 +1179,8 @@ function buildWoodPieces(
           const w = cross(d, u);
           let rim = last;
           let rimSides = lastSides;
+          const deadEnd = end.dead;
+          const capWoodW = deadEnd ? 4 : 1;
           if (lastSides >= CAP_RING_SIDES) {
             const cs = Math.cos(CAP_RING);
             const sn = Math.sin(CAP_RING);
@@ -1186,27 +1189,28 @@ function buildWoodPieces(
               const a = (s / lastSides) * Math.PI * 2;
               const e = [u[0] * Math.cos(a) + w[0] * Math.sin(a), u[1] * Math.cos(a) + w[1] * Math.sin(a), u[2] * Math.cos(a) + w[2] * Math.sin(a)];
               const dir = [e[0] * cs + d[0] * sn, e[1] * cs + d[1] * sn, e[2] * cs + d[2] * sn];
-              const k = b.vertex({ position: c, aRadial: [...dir, r], aNormal: dir, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+              const k = b.vertex({ position: c, aRadial: [...dir, r], aNormal: dir, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), capWoodW], aFrame: u, aAxis: d });
               if (first < 0) first = k;
             }
             stitchInto(into, rim, rimSides, first, lastSides);
             rim = first;
           }
-          const tip = b.vertex({ position: c, aRadial: [...d, r], aNormal: d, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+          const tip = b.vertex({ position: c, aRadial: [...d, r], aNormal: d, aLimb: [...attrs.limb, v], aWood: [attrs.along, attrs.order, ownAt(attrs.along), capWoodW], aFrame: u, aAxis: d });
           for (let s = 0; s < rimSides; s++) into.push(rim + s, tip, rim + ((s + 1) % rimSides));
         };
 
-        const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number) => {
+        const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number, dead: boolean) => {
           u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
           if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
           const ownV = ownAt(along);
+          const woodW = dead ? 4 : 1;
           let k = -1;
           for (const side of [-RIBBON_WIDE, RIBBON_WIDE]) {
             b.putAt(P, c[0], c[1], c[2]);
             b.putAt(RADIAL, side, 0, 0, r);
             b.putAt(NORMAL, 0, 0, 0);
             b.putAt(LIMB, limb[0], limb[1], limb[2], v);
-            b.putAt(WOOD, along, order, ownV, 1);
+            b.putAt(WOOD, along, order, ownV, woodW);
             b.putAt(FRAME, u[0], u[1], u[2]);
             b.putAt(AXIS, d[0], d[1], d[2]);
             const atIdx = b.next();
@@ -1216,13 +1220,13 @@ function buildWoodPieces(
           last = k;
           lastSides = 2;
           lastR = r;
-          end = { c, d, r, attrs: { limb, order, along } };
+          end = { c, d, r, attrs: { limb, order, along }, dead };
         };
 
         const ribbonTip = () => {
-          const { c, d, r, attrs } = end;
+          const { c, d, r, attrs, dead } = end;
           if (last < 0) return;
-          const tip = b.vertex({ position: [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r], aRadial: [0, 0, 0, r], aNormal: [0, 0, 0], aLimb: [...attrs.limb, v], aWood: [attrs.along + r, attrs.order, ownAt(attrs.along), 1], aFrame: u, aAxis: d });
+          const tip = b.vertex({ position: [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r], aRadial: [0, 0, 0, r], aNormal: [0, 0, 0], aLimb: [...attrs.limb, v], aWood: [attrs.along + r, attrs.order, ownAt(attrs.along), dead ? 4 : 1], aFrame: u, aAxis: d });
           bands[bands.length === 1 ? 0 : bandOf(r)].push(last, last + 1, tip);
         };
 
@@ -1238,10 +1242,10 @@ function buildWoodPieces(
               if (last >= 0) {
                 capTube();
                 last = -1;
-                ribbonRing(end.c, end.d, smp.r, end.attrs.limb, end.attrs.order, end.attrs.along);
+                ribbonRing(end.c, end.d, smp.r, end.attrs.limb, end.attrs.order, end.attrs.along, end.dead);
               }
             }
-            ribbonRing(smp.c, smp.d, smp.r, smp.limb, smp.order, smp.along);
+            ribbonRing(smp.c, smp.d, smp.r, smp.limb, smp.order, smp.along, smp.dead);
           } else {
             emitRing(idx, smp);
           }
@@ -1260,19 +1264,20 @@ function buildWoodPieces(
       let brokeChain = false;
       for (let q = 0; q < chain.length; q++) {
         const i = chain[q];
-        if (joins?.hidden.has(i)) {
+        const isDead = tree.nodeState?.[i] === 2;
+        if (!isDead && joins?.hidden.has(i)) {
           brokeChain = true;
           lastKey = "";
           continue;
         }
-        const cut = joins?.cuts.get(i);
-        const line = joins?.lines.get(i) ?? W.line[i]!;
+        const cut = isDead ? undefined : joins?.cuts.get(i);
+        const line = (isDead ? undefined : joins?.lines.get(i)) ?? W.line[i]!;
         const limbNode = wl.node[i];
         const limb = wl.foot(i);
         const woodOrder = foot >= 0 && sk.order[i] === 0 ? stemOrderAttr : sk.order[i];
         const key = `${limbNode},${sk.order[i]}`;
         const samples = line.length / LINE_STRIDE;
-        const profiles = cut ? undefined : W.forkRings?.get(i);
+        const profiles = cut || isDead ? undefined : W.forkRings?.get(i);
         for (let s = 0; s < samples; s++) {
           const o = s * LINE_STRIDE;
           const fork = profiles?.[s];
@@ -1293,6 +1298,7 @@ function buildWoodPieces(
                 order: woodOrder,
                 along: line[o + 8] - deep,
                 doBlend: false,
+                dead: false,
               });
             }
           }
@@ -1308,6 +1314,7 @@ function buildWoodPieces(
             order: woodOrder,
             along: line[o + 8],
             doBlend: q === 0 && parentLines.length > 0 && !cut?.start,
+            dead: isDead,
             fork,
             boundary,
           });
@@ -2209,6 +2216,22 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
     const pads = Math.min(1, Math.max(0, tree.habit?.pads ?? 0));
     const detail = fixed?.[v]?.close;
     const closeSites: { node: number; root: number[]; tangent: number[]; canopy: number[]; depth: number; limb: number[]; key: number }[] = [];
+    const pickedGrafts: number[] = [];
+    if (detail && tree.grafts && tree.grafts.count > 0) {
+      const gr = tree.grafts;
+      const budget = detail.needles ? 260 : 520;
+      for (let i = 0; i < gr.count && pickedGrafts.length < budget; i++) {
+        if (gr.kind[i] === 1 || gr.kind[i] === 2) pickedGrafts.push(i);
+      }
+      const rem = budget - pickedGrafts.length;
+      if (rem > 0) {
+        const step = Math.max(1, Math.ceil(gr.count / rem));
+        for (let i = 0; i < gr.count && pickedGrafts.length < budget; i += step) {
+          if (gr.kind[i] !== 1 && gr.kind[i] !== 2) pickedGrafts.push(i);
+        }
+      }
+    }
+    const useGrafts = pickedGrafts.length > 0;
     for (let c = 0; c < cl.count; c++) {
       const n = [cl.nx[c], cl.ny[c], cl.nz[c]];
       const r = cl.radius[c];
@@ -2219,7 +2242,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       const fix = fixed?.[v] ?? null;
       // Spend the camera-distance detail budget across the whole tree. Keep more
       // shoots on the lit exterior, where a walker can see between them.
-      const quota = detail ? Math.min(10, (detail.needles ? 260 : 610) / Math.max(1, cl.count)) * (1 - 0.55 * cl.depth[c]) : 0;
+      const quota = detail && !useGrafts ? Math.min(10, (detail.needles ? 260 : 610) / Math.max(1, cl.count)) * (1 - 0.55 * cl.depth[c]) : 0;
       const sampled = Math.floor(quota) + Number(hash01(c, 832) < quota % 1);
       const closeCount = detail?.replaceBough && cl.depth[c] <= 0.65 ? Math.max(1, sampled) : sampled;
       // (Cards of a fixed size: as many as cover the clump as the usual ones would, the leaves' spray a card
@@ -2272,11 +2295,21 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         let backed = false;
         if (detail && !filler) {
           const radius = Math.max(0.08, detail.length * 1.25);
-          for (let j = firstSite; j < closeSites.length; j++) {
-            const p = closeSites[j].root;
-            if (Math.hypot(from.p[0] - p[0], from.p[1] - p[1], from.p[2] - p[2]) <= radius) {
-              backed = true;
-              break;
+          if (useGrafts && tree.grafts) {
+            const gr = tree.grafts;
+            for (const gi of pickedGrafts) {
+              if (Math.hypot(from.p[0] - gr.x[gi], from.p[1] - gr.y[gi], from.p[2] - gr.z[gi]) <= radius) {
+                backed = true;
+                break;
+              }
+            }
+          } else {
+            for (let j = firstSite; j < closeSites.length; j++) {
+              const p = closeSites[j].root;
+              if (Math.hypot(from.p[0] - p[0], from.p[1] - p[1], from.p[2] - p[2]) <= radius) {
+                backed = true;
+                break;
+              }
             }
           }
         }
@@ -2348,15 +2381,50 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
     }
     const cardIndexCount = b.index.length - b.start.index;
     let radius = 0, minY = Infinity, maxY = -Infinity;
-    if (detail) for (const { node, root, tangent, canopy, depth, limb, key } of closeSites) {
-      b.setNode(node);
-      closeShoot(b, detail, root, tangent, canopy, depth, limb, v, key);
-      radius = Math.max(radius, Math.hypot(root[0], root[2]));
-      minY = Math.min(minY, root[1]);
-      maxY = Math.max(maxY, root[1]);
+    if (detail) {
+      if (useGrafts && tree.grafts) {
+        const gr = tree.grafts;
+        for (const gi of pickedGrafts) {
+          const node = gr.node[gi];
+          const root = [gr.x[gi], gr.y[gi], gr.z[gi]];
+          const canopy = norm([gr.x[gi], gr.y[gi] - 0.5 * (tree.size.crownBase + tree.size.height), gr.z[gi]]);
+          const limb = wl.foot(node);
+          b.setNode(node);
+          graftShoot(
+            b,
+            detail,
+            {
+              node,
+              root,
+              axis: [gr.dx[gi], gr.dy[gi], gr.dz[gi]],
+              up: [gr.ux[gi], gr.uy[gi], gr.uz[gi]],
+              canopy,
+              depth: 1 - gr.sunVis[gi],
+              scale: gr.scale[gi],
+              ethylene: gr.ethylene[gi],
+              sunVis: gr.sunVis[gi],
+              kind: gr.kind[gi],
+            },
+            limb,
+            v,
+            gi + v * 4099,
+          );
+          radius = Math.max(radius, Math.hypot(root[0], root[2]));
+          minY = Math.min(minY, root[1]);
+          maxY = Math.max(maxY, root[1]);
+        }
+      } else {
+        for (const { node, root, tangent, canopy, depth, limb, key } of closeSites) {
+          b.setNode(node);
+          closeShoot(b, detail, root, tangent, canopy, depth, limb, v, key);
+          radius = Math.max(radius, Math.hypot(root[0], root[2]));
+          minY = Math.min(minY, root[1]);
+          maxY = Math.max(maxY, root[1]);
+        }
+      }
     }
     b.end();
-    if (closeSites.length) b.ranges[v].close = { cardIndexCount, radius, minY, maxY };
+    if (useGrafts || closeSites.length) b.ranges[v].close = { cardIndexCount, radius, minY, maxY };
   });
   return b.done();
 }

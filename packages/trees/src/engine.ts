@@ -50,10 +50,11 @@ import { BOUGH_HANDOFF, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, W
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
-import { BLADE, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
+import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
+import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
 import { pruneStored } from "./store.ts";
 import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, growByModel, keepMade, palmBands, runJob, starRowsOf } from "./work.ts";
@@ -83,6 +84,7 @@ import {
   MAX_WIND_FORCES,
   type WindForce,
   boneSwingBasisGpu,
+  buildEvalBoneContactForcesGpu,
   buildEvalLocalForcesGpu,
   composeRotVecGpu,
   computeVariantWindRig,
@@ -1379,7 +1381,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       speciesData[(i * SPECIES_ROWS + 9) * 4 + 2] = ph.retention;
       speciesData[(i * SPECIES_ROWS + 9) * 4 + 3] = ph.autumn;
       speciesData.set([ph.color[0], ph.color[1], ph.color[2], s.leafVariation, bark.r, bark.g, bark.b, s.barkPale, s.throughTint[0], s.throughTint[1], s.throughTint[2], s.stiffness, k, s.foliageDepth, Math.max(0, LEAF_KIND_ROWS.indexOf(s.leafKind)), s.architecture === "palm" ? 0 : 1 - 0.6 * s.barkPale], i * SPECIES_ROWS * 4);
-      speciesData.set([bakedPineMask[i] ? 1 : 0, 0, 0, 0], (i * SPECIES_ROWS + 11) * 4);
+      const sggx = speciesSggxParams(s);
+      speciesData.set([bakedPineMask[i] ? 1 : 0, sggx.sigmaVert, sggx.gloss, sggx.undersideFlash], (i * SPECIES_ROWS + 11) * 4);
     });
   };
   packSpecies();
@@ -1653,6 +1656,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
   const uForceRows = forceRows.map((v) => uniform(v));
   const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
+  const evalBoneContactForcesGpu = buildEvalBoneContactForcesGpu(uWindStep.w, uForceRows);
   const uCam = uniform(new THREE.Vector3());
   const uCamRight = uniform(new THREE.Vector3(1, 0, 0));
   /** Host weather conditions: wetness, snow cover (`0..1`). */
@@ -2255,6 +2259,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const row0 = variantsR.element(rOff);
             const row1 = variantsR.element(rOff.add(uint(1)));
             const row2 = variantsR.element(rOff.add(uint(2)));
+            const row3 = variantsR.element(rOff.add(uint(3)));
             const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
 
             const childF = treeFrameW.element(bOff).xyz.toVar();
@@ -2303,6 +2308,21 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const liftY = float(0.11).mul(gustB).add(float(0.2).mul(intoWind).mul(float(1).sub(weepK))).mul(qDyn).mul(driveB);
 
             const effArea = retention.mul(exposedSail).add(woodArea);
+            const acrossScale = ownerR1.z.div(max(vr0.z, float(0.05)));
+            const upScale = ownerR1.x.div(max(vr0.x, float(0.1)));
+            const midSx = midB.x.mul(acrossScale).mul(mirror);
+            const midSz = midB.z.mul(acrossScale);
+            const midWorld = vec3(
+              ownerR0.x.add(midSx.mul(yawC).add(midSz.mul(yawS))),
+              ownerR0.y.add(midB.y.mul(upScale)),
+              ownerR0.z.add(midSz.mul(yawC).sub(midSx.mul(yawS))),
+            );
+            const contactW = evalBoneContactForcesGpu(midWorld.x, midWorld.y, midWorld.z);
+            const contactVar = vec3(
+              contactW.x.mul(yawC).sub(contactW.z.mul(yawS)).mul(mirror),
+              contactW.y,
+              contactW.z.mul(yawC).add(contactW.x.mul(yawS)),
+            );
             const wVelVec = e1.mul(velPrev.x).add(e2.mul(velPrev.y));
             const tipVel = cross(wVelVec, bVec).mul(0.35);
             const windVec3 = vec3(
@@ -2310,11 +2330,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               liftY,
               wDirVar.y.mul(driveB).add(perpVar.y.mul(swayCross)).mul(qDyn).add(locFVar.y.mul(0.12)),
             );
-            const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea);
+            const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea).add(contactVar.mul(max(effArea, float(0.18))));
 
-            const mHere = childM.mul(0.9).add(cross(bVec, ownF.mul(0.5).add(childF)));
-            const m1 = dot(mHere, e1);
-            const m2 = dot(mHere, e2);
+            const cpVec = mix(bVec.mul(0.5), row3.xyz, retention);
+            const mHere = childM.mul(0.9).add(cross(cpVec, ownF)).add(cross(bVec, childF));
 
             If(parentF.greaterThanEqual(-0.5), () => {
               const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
@@ -2325,7 +2344,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               treeFrameW.element(pOff.add(uint(2))).assign(vec4(curPM.xyz.add(mHere), curPM.w));
             });
 
-            treeFrameW.element(bOff).assign(vec4(m1, m2, 0, 0));
+            treeFrameW.element(bOff).assign(vec4(dot(mHere, e1), dot(mHere, e2), dot(mHere, uB), 0));
           });
 
           // Stage 2 + 3: Root -> Tip symplectic springs + 3D SO(3) quaternion FK (`0 .. boneCount - 1`).
@@ -2336,9 +2355,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const row0 = variantsR.element(rOff);
             const row1 = variantsR.element(rOff.add(uint(1)));
             const row2 = variantsR.element(rOff.add(uint(2)));
+            const row3 = variantsR.element(rOff.add(uint(3)));
             const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
 
-            const m12 = treeFrameW.element(bOff).xy.toVar();
+            const m123 = treeFrameW.element(bOff).xyz.toVar();
+            const m12 = m123.xy;
             const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
             const parentF = row0.w;
             const ty = row1.y;
@@ -2431,7 +2452,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               });
             });
 
-            const dOmega = e1.mul(th1).add(e2.mul(th2));
+            const bLenInv = float(1).div(max(lenB, float(1e-5)));
+            const uBf = bVec.mul(bLenInv);
+            const rawTwist = m123.z.mul(row3.w.mul(flexMul)).mul(retention);
+            const maxTwist = max(float(0.003), maxRad.mul(0.65));
+            const thTwist = select(pinned.or(dtEff.lessThanEqual(1e-5)), float(0), rawTwist.div(float(1).add(abs(rawTwist).div(maxTwist))));
+            const dOmega = e1.mul(th1).add(e2.mul(th2)).add(uBf.mul(thTwist));
             const cumOmega = select(hasP, composeRotVecGpu(pCum, dOmega), dOmega);
             const armDisp = rotateVec3DispGpu(bVec, cumOmega);
             const tailDisp = headDisp.add(armDisp);
@@ -3372,12 +3398,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (physical) {
         const underside = physical.and(dot(face0, toEye).lessThan(0)).and(aOffset.w.equal(BLADE));
         albedo = select(underside, albedo.mul(vec3(1.18, 1.12, 1.02)), albedo);
+        const bladeEth = clamp(attribute<"vec4">("aTangent", "vec4").w, float(0), float(1));
+        const bladeAged = mix(albedo, albedo.mul(vec3(1.42, 1.04, 0.42)), smoothstep(float(0.42), float(0.92), bladeEth).mul(0.75));
+        albedo = select(aOffset.w.equal(BLADE), bladeAged, albedo);
         // A needle's waxy outer face catches light toward its tip. Young distal
         // fascicles are paler; the older, shaded needles retain a deeper green.
         const fresh = attribute<"vec4">("aTangent", "vec4").w, tip = aDab.y;
         const needleTint = mix(vec3(0.73, 0.84, 0.85), vec3(2.35, 1.67, 0.75), fresh)
           .mul(float(0.69).add(tip.mul(0.76)));
-        albedo = select(aOffset.w.lessThanEqual(NEEDLE), albedo.mul(needleTint), albedo);
+        albedo = select(aOffset.w.lessThanEqual(NEEDLE).and(aOffset.w.greaterThan(float(-4.5))), albedo.mul(needleTint), albedo);
+        const coneTint = mix(vec3(0.32, 0.20, 0.10), vec3(0.46, 0.34, 0.16), clamp(aDab.y, float(0), float(1)));
+        albedo = select(aOffset.w.equal(CONE_ORGAN), coneTint, albedo);
         const twig = mix(T.srow(1).xyz, vec3(0.18, 0.11, 0.055), float(0.54));
         const twigPigment = T.srow(10);
         const twigTint = mix(mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69)), twigPigment.xyz, twigPigment.w);
@@ -3670,7 +3701,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             : vec3(0);
         position = footPivot.add(across.mul(sway.x.mul(size))).add(twig.mul(yFromFoot.mul(size).mul(padRound))).add(dihedral);
         if (physical && aTanCard) {
-          const tissueKept = select(aOffset.w.equal(SHOOT_WOOD), float(1), keepSeason);
+          const tissueKept = select(aOffset.w.equal(SHOOT_WOOD).or(aOffset.w.equal(CONE_ORGAN)), float(1), keepSeason);
           const part = rotLeaf(positionGeometry.sub(bindVar)).mul(closeView.mul(handPiece).mul(tissueKept));
           const point = toWorld(T, fit.point(bindVar.add(bw.dispVar).add(part)));
           position = select(physical, point, position);
@@ -4161,7 +4192,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const up = step(tongue, upper);
       const S5 = speciesR.element(sp.add(5));
       const S6 = speciesR.element(sp.add(6));
-      const layer = mix(mix(S4f.x, S4f.y, up), mix(float(ballLayer), float(bootsLayer), vInfo.w), vInfo.z);
+      const isDeadStub = step(float(1.5), vInfo.w);
+      const isBoots = step(float(0.5), vInfo.w).mul(float(1).sub(isDeadStub));
+      const layer = mix(mix(S4f.x, S4f.y, up), mix(float(ballLayer), float(bootsLayer), isBoots), vInfo.z);
       const L0 = layersR.element(uint(layer).mul(2));
       const L1 = layersR.element(uint(layer).mul(2).add(1));
       const tile = vec2(L0.w, L1.x).mul(mix(mix(S5.y, S5.z, up), float(1), vInfo.z));
@@ -4224,8 +4257,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const upB = upCode.sub(upR.mul(65536)).sub(upG.mul(256));
       const upperCol = select(S5.w.greaterThan(0.5), pow(vec3(upR, upG, upB).div(255), vec3(2.2)), paled);
       const footCol = mix(S6.xyz, mix(S6.xyz, paled, 0.45), upper);
-      const target = mix(mix(select(S6.w.greaterThan(0.5), footCol, paled), upperCol, up), mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), vInfo.w), vInfo.z);
-      const tinted = mix(albedo.mul(target).div(max(L0.xyz, vec3(0.005))), target, float(1).sub(uBarkOn)).mul(vInfo.y);
+      const target = mix(mix(select(S6.w.greaterThan(0.5), footCol, paled), upperCol, up), mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), isBoots), vInfo.z);
+      const tintedLive = mix(albedo.mul(target).div(max(L0.xyz, vec3(0.005))), target, float(1).sub(uBarkOn)).mul(vInfo.y);
+      const tinted = mix(tintedLive, vec3(0.45, 0.43, 0.39).mul(vInfo.y), isDeadStub);
       const relief = (nt: Vec4, across: Vec3): Vec3 => {
         const x = nt.r.mul(2).sub(1);
         const y = nt.g.mul(2).sub(1);
@@ -4343,9 +4377,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const rotNormal = fit.radial(rotVec(aNormal));
     const facingBase = t === 0 ? mix(rotNormal, normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : rotNormal;
 
-    // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots.)
-    const special = step(float(1.5), aWood.w);
-    const boots = step(float(2.5), aWood.w);
+    // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots; `4` = bleached dead stub.)
+    const deadStub = step(float(3.5), aWood.w);
+    const special = step(float(1.5), aWood.w).mul(float(1).sub(deadStub));
+    const boots = step(float(2.5), aWood.w).mul(float(1).sub(deadStub));
 
     // Raile (1982) trunk-foot envelope when `stump` is set on this tree (`T.r5.z` in `(0.5, 1.5)`).
     const r0 = aRadial.w.mul(fit.wood);
@@ -4470,7 +4505,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const footOrBark = select(S6w.w.greaterThan(0.5), footed, barkCol);
       barkCol = select(code.greaterThan(0.5), mix(footOrBark, pow(max(vec3(r, g, b), vec3(0)).div(255), vec3(2.2)), along), footOrBark);
     }
-    const albedo = mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
     const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
     const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
     const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
@@ -4492,7 +4527,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const collarMoss = float(1).sub(smoothstep(float(0.05), float(0.35), aboveGround)).mul(0.22).mul(float(1).sub(ribbon));
     const mossAmount = clamp(facesUp.mul(mix(float(0.45), float(1), away)).add(low.mul(mix(float(0.3), float(1), away)).mul(0.75)).add(groove.mul(0.8)).add(collarMoss), 0, 1)
       .mul(smoothstep(float(0.025), float(0.07), thick))
-      .mul(uThrough.w.mul(T.srow(3).w).mul(1.6));
+      .mul(uThrough.w.mul(T.srow(3).w).mul(1.6))
+      .mul(float(1).sub(deadStub.mul(0.85)));
     // (A painter's moss a soft yellow-green; a real one darker, olive.)
     const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
     m.positionNode = hoisted(T, at, [bw.early, ...(footRes ? [footRes as unknown as THREE.Node] : [])]);
@@ -4514,7 +4550,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, pale), "vWoodLight");
       const vWoodAt = varying(at, "vWoodWorldAt");
       const vInfo = varying(
-        vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T).mul(float(0.9).add(aWood.z.mul(0.2))), special, boots),
+        vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T).mul(float(0.9).add(aWood.z.mul(0.2))), special, mix(boots, float(2), deadStub)),
         "vWoodInfo",
       );
       const airAdd = world.air ? intoAir(vec3(0), at) : null;
@@ -5137,11 +5173,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const pale = S1.w.mul(smoothstep(float(0.05), float(0.5), pVar.y.div(max(vrow0.x, float(0.1)))));
       const twigPigment = speciesR.element(sp.add(10));
       const twig = twigBarkShare(aRadial.w, twigPigment.w);
-      const special = step(float(1.5), aWood.w);
-      const boots = step(float(2.5), aWood.w);
+      const deadStub = step(float(3.5), aWood.w);
+      const special = step(float(1.5), aWood.w).mul(float(1).sub(deadStub));
+      const boots = step(float(2.5), aWood.w).mul(float(1).sub(deadStub));
       const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
       const barkCol = mix(S1.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
-      const albedo = mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special).mul(float(0.9).add(aWood.z.mul(0.2)));
+      const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(float(0.9).add(aWood.z.mul(0.2)));
       const vCol = varying(albedo, "vBakeWoodCol");
       setupMrt(m, proj.vFrag, proj.vBounds, vCol, float(1), proj.vNorm, proj.vInfo);
       addBakePiece(woodSets[0], m);
@@ -5341,8 +5378,24 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud), 0, 1);
       const bands = max(uStyle.y, float(1));
       const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
-      const thru = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      litCol = albedo.mul(mix(uShadeTint.mul(sky.mul(stand.sky)), uSunTint, kLit)).add(thru);
+      const sggxRow = Tf.srow(11);
+      const sv = clamp(sggxRow.y, float(0.35), float(2.0));
+      const hVec = normalize(uSun.add(toEye).add(vec3(0, 1e-5, 0)));
+      const cosH = dot(hVec, nWorld);
+      const qSggx = max(float(1e-3), float(1).sub(cosH.mul(cosH)).add(cosH.mul(cosH).div(sv.mul(sv))));
+      const dSggx = float(1 / Math.PI).div(sv.mul(qSggx).mul(qSggx));
+      const ndl = dot(uSun, nWorld);
+      const ndv = dot(toEye, nWorld);
+      const sigL = sqrt(max(float(0.04), float(1).sub(ndl.mul(ndl)).add(ndl.mul(ndl).mul(sv.mul(sv)))));
+      const sigV = sqrt(max(float(0.04), float(1).sub(ndv.mul(ndv)).add(ndv.mul(ndv).mul(sv.mul(sv)))));
+      const sggxSpec = min(float(0.65), dSggx.div(max(float(0.25), sigL.add(sigV).mul(4))).mul(sggxRow.z).mul(2.0)).mul(kLit).mul(cloud);
+      const windAct = clamp(uWind.z.div(11.0), float(0), float(1))
+        .mul(float(0.55).add(float(0.45).mul(sin(uTime.mul(3.4).add(Tf.r0.x.mul(0.19)).add(Tf.r0.z.mul(0.17)).add(Tf.r2.w.mul(6.283))))));
+      const graze = pow(clamp(float(1).sub(abs(ndv)), float(0), float(1)), float(1.4));
+      const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.55));
+      const flashedAlbedo = mix(albedo, mix(albedo, vec3(0.68, 0.72, 0.64), float(0.55)), underFlash);
+      const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
+      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(sky.mul(stand.sky)), uSunTint, kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
     }
     return intoAir(litCol, worldAt);
   };
