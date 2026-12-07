@@ -282,3 +282,70 @@ test("64-tree 8-species Cambium forest meets < 40 ms cold load SLA", async () =>
     console.warn = savedWarn;
   }
 });
+
+test("11,000-tree multi-species forest with palms and feet meets < 40 ms cold load SLA", async () => {
+  const names = ["Oak", "Beech", "Silver birch", "Stone pine", "Scots pine", "Douglas fir", "Weeping willow", "Canary date palm"];
+  const { species, trees: baseTrees } = buildForest(names, 11000, 4);
+  const sampleFoot = {
+    version: 1 as const,
+    stems: [
+      {
+        x: 0,
+        z: 0,
+        radius: 0.25,
+        leanX: 0,
+        leanZ: 0,
+        bendX: 0,
+        bendZ: 0,
+        top: 1.2,
+        taper: 0.15,
+        flare: 0.3,
+        flareHeight: 0.45,
+        hollow: 0.02,
+        ridges: [{ angle: 0.5, out: 0.08, width: 0.4, height: 0.9 }],
+      },
+    ],
+  };
+  const trees = baseTrees.map((t, i) =>
+    i % 17 === 0 ? { ...t, foot: sampleFoot } : i % 11 === 0 ? { ...t, stump: 0.14 } : t,
+  );
+  const opts: TreesOptions = {
+    species,
+    trees,
+    variants: { mostShapes: 4 },
+    growthModel: "cambium",
+    look: "stylized",
+  };
+  const bytes = packCookedTrees(cookTrees(opts));
+
+  // Warm V8 JIT on one tiny call so one-time compilation is not billed to forest load timing, then clear caches.
+  const tinyOpts: TreesOptions = { species: [species[0]], trees: [{ x: 0, y: 0, z: 0, species: 0 }], growthModel: "cambium", look: "stylized" };
+  createTrees({ ...tinyOpts, cooked: unpackCookedTrees(packCookedTrees(cookTrees(tinyOpts))) }).dispose();
+  clearTreeCaches();
+
+  const savedWarn = console.warn;
+  const savedFetch = globalThis.fetch;
+  console.warn = () => {};
+  globalThis.fetch = (() => Promise.reject(new Error("offline"))) as typeof fetch;
+  let loaded: ReturnType<typeof createTrees> | null = null;
+  try {
+    const t0 = performance.now();
+    const unpacked = unpackCookedTrees(bytes);
+    loaded = createTrees({ ...opts, cooked: unpacked });
+    const coldMs = performance.now() - t0;
+
+    assert.ok(coldMs < 40, `Expected cold 11k-tree CTR1 load < 40 ms, got ${coldMs.toFixed(2)} ms`);
+    loaded.bakeShade({ x0: -20, z0: -20, width: 200, depth: 200, cell: 2 });
+    const shadeImg = loaded.shadeTexture.image as { data: Uint8Array };
+    assert.ok(shadeImg.data.some((v) => v < 255), "bakeShade from pre-packed treeData should cast shadows");
+    const palmIdx = loaded.plan.variants.findIndex((v) => species[v.species].name === "Canary date palm");
+    assert.ok(palmIdx >= 0);
+    assert.ok((loaded.grown[palmIdx].palm?.fronds.length ?? 0) > 0, "lazy palm.fronds should decode cleanly on demand");
+    assert.equal(loaded.feet.length, 11000, "lazy .feet getter should resolve cleanly on demand");
+    await loaded.ready;
+  } finally {
+    loaded?.dispose();
+    globalThis.fetch = savedFetch;
+    console.warn = savedWarn;
+  }
+});

@@ -49,10 +49,15 @@ import { encodeHalfBits, halfAttribute, halfAttributeFromBits, heldHalf, indexAt
 import {
   type CookTreesOptions,
   type CookedGeometryData,
+  type CookedInstancesData,
   type CookedTreesPack,
   type CookedVariantEntry,
+  cambiumSigOf,
   cloneCookedPieces,
+  instancesSigOf,
   scansSigOf,
+  seasonalSigOf,
+  tintSigOf,
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
@@ -74,7 +79,7 @@ import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
 import { OPEN_STAND, type Stand, standingOf, standsOf } from "./stand.ts";
 import { type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
-import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, packTrees, planVariants, sizeOf, standOver } from "./variants.ts";
+import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, hash01, linearRgb, packTrees, planVariants, seedOfPlace, sizeOf, standOver } from "./variants.ts";
 import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, evalStumpFlutedRadius, unpackRootSegments } from "./roots.ts";
 import {
   type TreeFoot,
@@ -801,7 +806,7 @@ function treesPlan(options: TreesOptions) {
   const stumpB = new Float32Array(N);
   const hasStump = new Uint8Array(N);
   const explicitFootFlag = new Uint8Array(N);
-  const baseOwnRoots = new Uint8Array(N).fill(1);
+  const baseOwnRoots: Uint8Array = new Uint8Array(N).fill(1);
   const globalOwnRoots = options.ownRoots !== false;
   const speciesOfTree = (i: number) => Math.min(species.length - 1, Math.max(0, Math.round(packed[i * TREE_STRIDE + 3])));
   const optFeet = options.feet instanceof Float32Array ? unpackFeet(options.feet, N) : options.feet;
@@ -945,9 +950,10 @@ function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
 function matchCookedOptions(
   options: TreesOptions,
   pre: TreesPlan,
+  preUnpacked?: CookedTreesPack,
 ): { pack: CookedTreesPack; exactGeometry: boolean; byKey: Map<string, CookedVariantEntry> } | null {
   if (!options.cooked) return null;
-  const pack = unpackCookedTrees(options.cooked);
+  const pack = preUnpacked ?? unpackCookedTrees(options.cooked);
   const species = options.species;
   const keys = pre.plan.variants.map((v) => variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
   const byKey = new Map<string, CookedVariantEntry>();
@@ -971,9 +977,88 @@ function matchCookedOptions(
   return { pack, exactGeometry, byKey };
 }
 
+/**
+ * Fast-path matcher when `pack.geometry.instances` covers the full forest: skips `treesPlan` (`standsOf`,
+ * `footOf`, `planVariants`) and `treeData` serialization altogether while keeping lazy accessors for `.feet`
+ * and `.plan.placements`.
+ */
+function matchCookedInstancesFast(
+  options: TreesOptions,
+  pack: CookedTreesPack,
+): { pre: TreesPlan; made: Made } | null {
+  const geom = pack.geometry;
+  const inst = geom?.instances;
+  if (!geom || !inst || options.grow) return null;
+  const model = options.growthModel ?? "classic";
+  if (pack.growthModel !== model) return null;
+  const look: TreeLook = options.look ?? "stylized";
+  const globalOwnRoots = options.ownRoots !== false;
+  const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
+  const vertices: "half" | "full" = options.vertices ?? "half";
+  if (
+    geom.look !== look ||
+    geom.ownRoots !== globalOwnRoots ||
+    geom.maxBones !== engineMaxBones ||
+    geom.vertices !== vertices ||
+    geom.scansSig !== scansSigOf(options.scans, look, model) ||
+    (geom.seasonalSig ?? "") !== seasonalSigOf(model === "seasonal" ? options.seasonal : undefined) ||
+    (geom.cambiumSig ?? "") !== cambiumSigOf(model === "cambium" ? options.cambium : undefined) ||
+    inst.variants.length !== pack.variants.length
+  ) {
+    return null;
+  }
+  const { sig, packed } = instancesSigOf(options);
+  if (inst.sig !== sig) return null;
+
+  const varOpts = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants, leans: options.leans, tints: options.tints };
+  let fullPre: TreesPlan | null = null;
+  const ensureFull = () => (fullPre ??= treesPlan(options));
+  const lazyPlan: Plan = {
+    variants: inst.variants,
+    get placements() {
+      return ensureFull().plan.placements;
+    },
+  };
+  const pre: TreesPlan = {
+    packed,
+    N: inst.N,
+    get stumpB() {
+      return ensureFull().stumpB;
+    },
+    get hasStump() {
+      return ensureFull().hasStump;
+    },
+    get explicitFootFlag() {
+      return ensureFull().explicitFootFlag;
+    },
+    baseOwnRoots: inst.baseOwnRoots,
+    globalOwnRoots,
+    varOpts,
+    get effectiveFeet() {
+      return ensureFull().effectiveFeet;
+    },
+    plan: lazyPlan,
+  };
+  return {
+    pre,
+    made: {
+      grown: pack.variants.map((v) => v.grown),
+      volumes: pack.variants.map((v) => v.volume),
+      geometry: geom,
+      instances: inst,
+    },
+  };
+}
+
 export function createTrees(options: TreesOptions): Trees {
+  let preUnpacked: CookedTreesPack | undefined;
+  if (options.cooked && !options.grow) {
+    preUnpacked = unpackCookedTrees(options.cooked);
+    const fast = matchCookedInstancesFast(options, preUnpacked);
+    if (fast) return buildTrees(options, fast.pre, fast.made);
+  }
   const pre = treesPlan(options);
-  const matched = matchCookedOptions(options, pre);
+  const matched = matchCookedOptions(options, pre, preUnpacked);
   if (matched?.exactGeometry && matched.pack.geometry) {
     return buildTrees(options, pre, {
       grown: matched.pack.variants.map((v) => v.grown),
@@ -1038,8 +1123,19 @@ export interface MakeTreesOptions {
  * draws its own until they come. The page keeps its turns while they grow: a host's loading card goes on moving.
  */
 export async function createTreesAsync(options: TreesOptions, make: MakeTreesOptions = {}): Promise<Trees> {
+  let preUnpacked: CookedTreesPack | undefined;
+  if (options.cooked && !options.grow) {
+    preUnpacked = unpackCookedTrees(options.cooked);
+    const fast = matchCookedInstancesFast(options, preUnpacked);
+    if (fast) {
+      const V = fast.pre.plan.variants.length;
+      make.progress?.(V, V);
+      make.dealt?.();
+      return buildTrees(options, fast.pre, fast.made);
+    }
+  }
   const pre = treesPlan(options);
-  const matched = matchCookedOptions(options, pre);
+  const matched = matchCookedOptions(options, pre, preUnpacked);
   // Instant fast path: 100% cooked geometry match needs zero Web Workers and zero IndexedDB queries.
   if (matched?.exactGeometry && matched.pack.geometry) {
     const V = pre.plan.variants.length;
@@ -1265,6 +1361,8 @@ interface Made {
   wood?: VariantWood[];
   /** Pre-meshed, bone-rigged, FP16-encoded GPU asset pack (`cookTrees`). */
   geometry?: CookedGeometryData;
+  /** Pre-packed placement & foot storage buffer (`cookTrees`) bypassing `treesPlan`. */
+  instances?: CookedInstancesData;
 }
 
 /** Resolve look/scan configuration shared between live tree building and `cookTrees`. */
@@ -1511,6 +1609,20 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
       });
       placeholderMips = coverageMips(px, C, ALPHA_CUT, 0);
     }
+    const seasonalSig = seasonalSigOf(model === "seasonal" ? options.seasonal : undefined);
+    const cambiumSig = cambiumSigOf(model === "cambium" ? options.cambium : undefined);
+    const placeholderPalmMips = grown.some((g) => g.palm)
+      ? { levels: drawnPalmMips().levels.slice(3), means: drawnPalmMips().means }
+      : undefined;
+    const { sig: instSig } = instancesSigOf(options);
+    const instances: CookedInstancesData = {
+      sig: instSig,
+      tintSig: tintSigOf(species, options.tints),
+      N: pre.N,
+      variants: pre.plan.variants,
+      treeData: buildPackedTreeData(pre),
+      baseOwnRoots: pre.baseOwnRoots,
+    };
     const lightAtlas = packLightAtlas(volumes);
     geometry = {
       look: setup.look,
@@ -1518,6 +1630,8 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
       maxBones,
       scansSig: scansSigOf(options.scans, setup.look, model),
       vertices,
+      seasonalSig,
+      cambiumSig,
       lobes,
       boneRigs,
       windRigs,
@@ -1532,6 +1646,8 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
       footFar: finalizePieces(built.nearWood.footFar, false),
       lightAtlas,
       ...(placeholderMips ? { placeholderMips } : {}),
+      ...(placeholderPalmMips ? { placeholderPalmMips } : {}),
+      instances,
     };
   }
 
@@ -1570,6 +1686,108 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
   };
 }
 
+function buildPackedTreeData(
+  pre: Pick<TreesPlan, "N" | "stumpB" | "hasStump" | "explicitFootFlag" | "baseOwnRoots" | "effectiveFeet" | "plan">,
+  treesWithRoots?: ReadonlySet<number>,
+): Float32Array {
+  const { N, stumpB, hasStump, explicitFootFlag, baseOwnRoots, effectiveFeet, plan } = pre;
+  const baseTreeVec4s = Math.max(1, N) * TREE_ROWS;
+  let totalFootVec4s = 0;
+  const treeFootOffsets = new Uint32Array(N);
+  for (let i = 0; i < N; i++) {
+    if (!hasStump[i] && effectiveFeet[i].raileB === undefined) {
+      treeFootOffsets[i] = baseTreeVec4s + totalFootVec4s;
+      totalFootVec4s += footVec4Count(effectiveFeet[i]);
+    }
+  }
+  const treeData = new Float32Array((baseTreeVec4s + totalFootVec4s) * 4);
+  plan.placements.forEach((p, i) => {
+    const st = p.stand;
+    const most = st.enclosure + st.lopsided;
+    // (A shrub in a wood is grown as in the open but lit as where it stands.)
+    const by = p.standing !== "open" || standingOf(st) !== "open" ? 1 : Math.min(1, Math.max(0, (most - 0.3) / 0.2));
+    const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
+    const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
+    const ownRootsFlag = baseOwnRoots[i] && !(treesWithRoots && treesWithRoots.has(i)) ? 1 : 0;
+    const footOff = treeFootOffsets[i];
+    const mode = hasStump[i] ? 1 : explicitFootFlag[i] ? 2 : 0;
+    treeData.set(
+      [
+        p.x,
+        p.y,
+        p.z,
+        p.yaw,
+        p.size.height,
+        p.size.crownBase,
+        p.size.crownRadius,
+        p.size.trunkRadius,
+        p.tint[0],
+        p.tint[1],
+        p.tint[2],
+        p.own,
+        p.leanX,
+        p.leanZ,
+        p.mirror,
+        p.variant,
+        st.enclosure * by,
+        st.lopsided * st.openX * by,
+        st.lopsided * st.openZ * by,
+        top * 1024 + off,
+        hasStump[i] ? stumpB[i] : 0,
+        ownRootsFlag + 2,
+        mode,
+        footOff,
+      ],
+      i * TREE_ROWS * 4,
+    );
+    if (footOff > 0) packFootInto(effectiveFeet[i], treeData, footOff);
+  });
+  return treeData;
+}
+
+function reapplyTreeDataTints(
+  treeData: Float32Array,
+  packed: Float32Array,
+  variants: Plan["variants"],
+  species: readonly TreeSpecies[],
+  tints?: Float32Array,
+): void {
+  const N = Math.floor(packed.length / TREE_STRIDE);
+  const bases = species.map((sp) => linearRgb(sp.leafColor));
+  const palettes = species.map((sp) => (sp.leafColors && sp.leafColors.length > 0 ? sp.leafColors.map(linearRgb) : null));
+  for (let i = 0; i < N; i++) {
+    const o = i * TREE_STRIDE;
+    const rawSeed = packed[o + 9];
+    const seed = Number.isFinite(rawSeed) ? rawSeed >>> 0 : seedOfPlace(packed[o], packed[o + 2]);
+    const tb = i * TREE_ROWS * 4;
+    const vIdx = Math.round(treeData[tb + 15]);
+    const spIdx = variants[vIdx]?.species ?? 0;
+    const sp = species[spIdx];
+    const tv = sp.treeVariation;
+    const tone = 1 + (hash01(seed, 5) - 0.5) * 0.3 * tv;
+    const warm = (hash01(seed, 6) - 0.5) * 0.2 * tv;
+    const base = bases[spIdx];
+    const pal = palettes[spIdx];
+    const pick = pal ? pal[Math.floor(hash01(seed, 9) * pal.length)] : base;
+    let tintR = (pick[0] / Math.max(base[0], 1e-4)) * tone * (1 + warm);
+    let tintG = (pick[1] / Math.max(base[1], 1e-4)) * tone;
+    let tintB = (pick[2] / Math.max(base[2], 1e-4)) * tone * (1 - warm);
+    if (tints && i * 3 + 2 < tints.length) {
+      const hr = tints[i * 3];
+      const hg = tints[i * 3 + 1];
+      const hb = tints[i * 3 + 2];
+      if (Number.isFinite(hr) && Number.isFinite(hg) && Number.isFinite(hb)) {
+        tintR *= Math.min(1.8, Math.max(0.35, hr));
+        tintG *= Math.min(1.8, Math.max(0.35, hg));
+        tintB *= Math.min(1.8, Math.max(0.35, hb));
+      }
+    }
+    treeData[tb + 8] = tintR;
+    treeData[tb + 9] = tintG;
+    treeData[tb + 10] = tintB;
+  }
+}
+
 /** `buildSteps` run through at once. */
 function buildTrees(options: TreesOptions, pre: TreesPlan, made?: Made): Trees {
   const steps = buildSteps(options, pre, made);
@@ -1585,7 +1803,7 @@ function buildTrees(options: TreesOptions, pre: TreesPlan, made?: Made): Trees {
  */
 function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Generator<undefined, Trees, undefined> {
   let species = options.species;
-  const { N, stumpB, hasStump, explicitFootFlag, baseOwnRoots, globalOwnRoots, effectiveFeet, plan } = pre;
+  const { N, baseOwnRoots, globalOwnRoots, plan } = pre;
   let unpackedRoots = unpackRootSegments(options.roots, N);
   const grown = made?.grown ?? plan.variants.map((v) => growVariant(options, growArgs(options, v)));
   const V = plan.variants.length;
@@ -1636,57 +1854,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // ---- What the shaders read: the trees, the variants, the species. ----
 
   // Six rows a tree (`T.r5.y` packs `ownRoots` in bit 0 and `shown * 2` in bit 1), followed at the tail by packed `TreeFoot` vec4 records (`T.r5.z` mode, `T.r5.w` vec4Offset).
-  const baseTreeVec4s = Math.max(1, N) * TREE_ROWS;
-  let totalFootVec4s = 0;
-  const treeFootOffsets = new Uint32Array(N);
-  for (let i = 0; i < N; i++) {
-    if (!hasStump[i] && effectiveFeet[i].raileB === undefined) {
-      treeFootOffsets[i] = baseTreeVec4s + totalFootVec4s;
-      totalFootVec4s += footVec4Count(effectiveFeet[i]);
+  let treeData: Float32Array;
+  if (made?.instances) {
+    treeData = made.instances.treeData.slice();
+    if (tintSigOf(species, options.tints) !== made.instances.tintSig) {
+      reapplyTreeDataTints(treeData, pre.packed, plan.variants, species, options.tints);
     }
+    if (unpackedRoots.treesWithRoots.size > 0) {
+      for (const i of unpackedRoots.treesWithRoots) {
+        if (i >= 0 && i < N) {
+          treeData[(i * TREE_ROWS + 5) * 4 + 1] = 2;
+        }
+      }
+    }
+  } else {
+    treeData = buildPackedTreeData(pre, unpackedRoots.treesWithRoots);
   }
-  const treeData = new Float32Array((baseTreeVec4s + totalFootVec4s) * 4);
-  plan.placements.forEach((p, i) => {
-    const st = p.stand;
-    const most = st.enclosure + st.lopsided;
-    // (A shrub in a wood is grown as in the open but lit as where it stands.)
-    const by = p.standing !== "open" || standingOf(st) !== "open" ? 1 : Math.min(1, Math.max(0, (most - 0.3) / 0.2));
-    const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
-    const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
-    const ownRootsFlag = baseOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
-    const footOff = treeFootOffsets[i];
-    const mode = hasStump[i] ? 1 : explicitFootFlag[i] ? 2 : 0;
-    treeData.set(
-      [
-        p.x,
-        p.y,
-        p.z,
-        p.yaw,
-        p.size.height,
-        p.size.crownBase,
-        p.size.crownRadius,
-        p.size.trunkRadius,
-        p.tint[0],
-        p.tint[1],
-        p.tint[2],
-        p.own,
-        p.leanX,
-        p.leanZ,
-        p.mirror,
-        p.variant,
-        st.enclosure * by,
-        st.lopsided * st.openX * by,
-        st.lopsided * st.openZ * by,
-        top * 1024 + off,
-        hasStump[i] ? stumpB[i] : 0,
-        ownRootsFlag + 2,
-        mode,
-        footOff,
-      ],
-      i * TREE_ROWS * 4,
-    );
-    if (footOff > 0) packFootInto(effectiveFeet[i], treeData, footOff);
-  });
   // Three rows a variant: its size as grown; where its lists start, how long each is, its species, and how many
   // lobes its crown has (a lobed look's); its impostor bounding sphere (centre xyz, radius w).
   const counts = plan.variants.map((v) => v.trees);
@@ -2021,14 +2204,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const cz = new Float32Array(N0);
     const radius = new Float32Array(N0);
     const heightScale = new Float32Array(N0).fill(1);
-    plan.placements.forEach((p, i) => {
-      cx[i] = p.x;
-      cy[i] = p.y + p.size.height * 0.5;
-      cz[i] = p.z;
-      radius[i] = Math.max(p.size.height * 0.55, p.size.crownRadius) + p.size.height * 0.06;
-      const gH = grown[p.variant]?.size.height ?? p.size.height;
-      heightScale[i] = p.size.height / Math.max(gH, 0.5);
-    });
+    for (let i = 0; i < N; i++) {
+      const tb = i * TREE_ROWS * 4;
+      const h = treeData[tb + 4];
+      const cr = treeData[tb + 6];
+      const v = Math.round(treeData[tb + 15]);
+      cx[i] = treeData[tb];
+      cy[i] = treeData[tb + 1] + h * 0.5;
+      cz[i] = treeData[tb + 2];
+      radius[i] = Math.max(h * 0.55, cr) + h * 0.06;
+      const gH = grown[v]?.size.height ?? h;
+      heightScale[i] = h / Math.max(gH, 0.5);
+    }
     return { cx, cy, cz, radius, heightScale, shown: shownData };
   })();
   let lastCamX = Number.NaN;
@@ -4327,7 +4514,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // (Both kept a page long: the drawn atlas drawn once, the pictures laid once for each look. A set of trees
   // made after the pictures were laid starts with them.)
   const palmPictures = palms && scanOpts !== null ? laidPalmMips(real ? "real" : "painted", source).made : null;
-  const palmsAtFirst = palms ? (palmPictures?.done ?? drawnPalmMips()) : null;
+  const palmsAtFirst = palms ? (palmPictures?.done ?? cookedGeom?.placeholderPalmMips ?? drawnPalmMips()) : null;
   let palmTex: THREE.DataTexture | null = palmsAtFirst ? atlasTexture(palmsAtFirst.levels, 4) : null;
   const palmNodes: ReturnType<typeof texture>[] = [];
   const uPalmMeans = uniformArray((palmsAtFirst?.means ?? [[0.2, 0.3, 0.1]]).map((m) => new THREE.Vector3(...m)), "vec3");
@@ -6313,14 +6500,28 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const structure = Math.min(1, Math.max(0, style.structure));
       const density = style.density;
       const sunArr = [sun.x, sun.y, sun.z];
-      for (const [i, p] of plan.placements.entries()) {
+      for (let tIdx = 0; tIdx < N; tIdx++) {
         // (A tree `showTrees` leaves out casts no shade.)
-        if (!shownData[i]) continue;
-        const s = p.size;
+        if (!shownData[tIdx]) continue;
+        const tb = tIdx * TREE_ROWS * 4;
+        const tx = treeData[tb];
+        const ty = treeData[tb + 1];
+        const tz = treeData[tb + 2];
+        const yaw = treeData[tb + 3];
+        const s: TreeSize = {
+          height: treeData[tb + 4],
+          crownBase: treeData[tb + 5],
+          crownRadius: treeData[tb + 6],
+          trunkRadius: treeData[tb + 7],
+        };
+        const leanX = treeData[tb + 12];
+        const leanZ = treeData[tb + 13];
+        const mirror = treeData[tb + 14];
+        const pVariant = Math.round(treeData[tb + 15]);
         const ry = Math.max(0.05, (s.height - s.crownBase) / 2);
         const rx = Math.max(0.05, s.crownRadius);
         const cy = s.crownBase + ry;
-        const spIdx = plan.variants[p.variant].species;
+        const spIdx = plan.variants[pVariant].species;
         const sp = species[spIdx];
         const k = ks[spIdx];
         const retFactor = rets[spIdx];
@@ -6328,16 +6529,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const air = Math.min(rx, ry) * 0.18;
         // (Where the crown's shadow may fall: its box of light's corners carried down the sun's ray to the
         // ground at its foot, and its ellipsoid's.)
-        const vol = volumes[p.variant];
-        const fit = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, leanX: p.leanX, leanZ: p.leanZ, mirror: p.mirror, size: s, grown: grown[p.variant].size };
-        let sx0 = p.x - (sun.x * cy) / sun.y - rx - Math.max(rx, ry) / Math.max(sun.y, 0.15);
-        let sx1 = p.x - (sun.x * cy) / sun.y + rx + Math.max(rx, ry) / Math.max(sun.y, 0.15);
-        let sz0 = p.z - (sun.z * cy) / sun.y - rx - Math.max(rx, ry) / Math.max(sun.y, 0.15);
-        let sz1 = p.z - (sun.z * cy) / sun.y + rx + Math.max(rx, ry) / Math.max(sun.y, 0.15);
+        const vol = volumes[pVariant];
+        const fit = { x: tx, y: ty, z: tz, yaw, leanX, leanZ, mirror, size: s, grown: grown[pVariant].size };
+        let sx0 = tx - (sun.x * cy) / sun.y - rx - Math.max(rx, ry) / Math.max(sun.y, 0.15);
+        let sx1 = tx - (sun.x * cy) / sun.y + rx + Math.max(rx, ry) / Math.max(sun.y, 0.15);
+        let sz0 = tz - (sun.z * cy) / sun.y - rx - Math.max(rx, ry) / Math.max(sun.y, 0.15);
+        let sz1 = tz - (sun.z * cy) / sun.y + rx + Math.max(rx, ry) / Math.max(sun.y, 0.15);
         if (structure > 0) {
           for (let c = 0; c < 8; c++) {
             const w = fitToWorld(fit, [vol.min[0] + (c & 1 ? vol.size[0] : 0), vol.min[1] + (c & 2 ? vol.size[1] : 0), vol.min[2] + (c & 4 ? vol.size[2] : 0)]);
-            const down = (w[1] - p.y) / sun.y;
+            const down = (w[1] - ty) / sun.y;
             sx0 = Math.min(sx0, w[0] - sun.x * down);
             sx1 = Math.max(sx1, w[0] - sun.x * down);
             sz0 = Math.min(sz0, w[2] - sun.z * down);
@@ -6362,9 +6563,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             let shade = 1;
             if (structure < 1) {
               // (The ray from this place on the ground towards the sun, in the crown's own unit sphere.)
-              const px = (gx - p.x) / rx;
+              const px = (gx - tx) / rx;
               const py = -cy / ry;
-              const pz = (gz - p.z) / rx;
+              const pz = (gz - tz) / rx;
               const b = px * dx + py * dy + pz * dz;
               const c = px * px + py * py + pz * pz - 1;
               const disc = b * b - a * c;
@@ -6374,22 +6575,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               }
             }
             // (Its own leaves and wood: the same box the shaders march, from the ground up the sun's ray.)
-            const through = structure > 0 ? sunThrough(vol, worldToCrownFit(fit, [gx, p.y, gz]), ray.dir, density * retFactor * 1.45) : 1;
+            const through = structure > 0 ? sunThrough(vol, worldToCrownFit(fit, [gx, ty, gz]), ray.dir, density * retFactor * 1.45) : 1;
             const cap = 0.35 + 0.65 * shade;
             const hSmooth = Math.max(0, 0.14 - Math.abs(through - cap)) / 0.14;
             const boundedThrough = Math.min(through, cap) - hSmooth * hSmooth * (0.14 * 0.25);
             const canopyTrans = shade + (boundedThrough - shade) * structure;
             // Root-collar ambient occlusion & bandlimited analytic ray-cylinder trunk cast shadow.
-            const dFoot = Math.hypot(gx - p.x, gz - p.z);
+            const dFoot = Math.hypot(gx - tx, gz - tz);
             const collarAo = 1 - 0.52 * Math.exp(-((dFoot / Math.max(0.22, s.trunkRadius * 2.2)) ** 2));
             let trunkTrans = 1;
             if (sh2 > 1e-6) {
-              const tClosest = ((p.x - gx) * sun.x + (p.z - gz) * sun.z) / sh2;
+              const tClosest = ((tx - gx) * sun.x + (tz - gz) * sun.z) / sh2;
               if (tClosest > 0) {
                 const yHit = tClosest * sun.y;
                 if (yHit >= 0 && yHit <= boleTop) {
                   const rBole = s.trunkRadius * (1 + 0.55 * Math.exp(-yHit / 0.45));
-                  const dPerp = Math.hypot(gx + sun.x * tClosest - p.x, gz + sun.z * tClosest - p.z);
+                  const dPerp = Math.hypot(gx + sun.x * tClosest - tx, gz + sun.z * tClosest - tz);
                   const rEff = Math.max(rBole, area.cell * 0.55);
                   const halfEdge = Math.max(rBole * 0.45, area.cell * 0.65);
                   const inner = rEff - halfEdge * 0.5;
@@ -6674,7 +6875,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     detail,
     plan,
     grown,
-    feet: effectiveFeet,
+    get feet() {
+      return pre.effectiveFeet;
+    },
     pieces,
     show,
     setDepthTexture(depthTexture) {

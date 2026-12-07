@@ -9,6 +9,8 @@
 // unpack views directly over fetched ArrayBuffers with zero-copy slicing.
 
 import { encodeHalfBits, heldHalf } from "./half.ts";
+import { type TreesOptions } from "./engine.ts";
+import { type TreeFoot } from "./foot.ts";
 import { type Pieces, type Range } from "./geometry.ts";
 import { LIGHT_CELLS, type LightVolume, SIGMA_MAX, setQuantizedLight } from "./light.ts";
 import { type Lobe } from "./lobes.ts";
@@ -16,10 +18,12 @@ import { type Pixels } from "./mips.ts";
 import { type PalmCrown } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
+import { type Stand } from "./stand.ts";
 import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize } from "./tree.ts";
 import { type TreeLook } from "./styles.ts";
+import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, packTrees } from "./variants.ts";
 import { type VariantWindRig } from "./wind.ts";
-import { type GrowArgs } from "./work.ts";
+import { type GrowArgs, type PalmMips } from "./work.ts";
 
 export const COOKED_TREES_MAGIC = "CTR1";
 export const COOKED_TREES_VERSION = 1;
@@ -52,12 +56,23 @@ export interface CookedVariantEntry {
   volume: LightVolume;
 }
 
+export interface CookedInstancesData {
+  sig: string;
+  tintSig: string;
+  N: number;
+  variants: Plan["variants"];
+  treeData: Float32Array;
+  baseOwnRoots: Uint8Array;
+}
+
 export interface CookedGeometryData {
   look: TreeLook;
   ownRoots: boolean;
   maxBones: number;
   scansSig: string;
   vertices: "half" | "full";
+  seasonalSig?: string;
+  cambiumSig?: string;
   lobes: Lobe[][];
   boneRigs: TreeBoneRig[];
   windRigs: VariantWindRig[];
@@ -72,6 +87,8 @@ export interface CookedGeometryData {
   footFar: Pieces;
   lightAtlas?: { data: Uint8Array; width: number; height: number; depth: number; perColumn: number };
   placeholderMips?: Pixels[];
+  placeholderPalmMips?: PalmMips;
+  instances?: CookedInstancesData;
 }
 
 export interface CookedTreesPack {
@@ -215,6 +232,254 @@ export function scansSigOf(
   return JSON.stringify({ real: true, shootFoliage, baked, looks });
 }
 
+export function seasonalSigOf(seasonal: unknown): string {
+  return seasonal ? JSON.stringify(cleanValue(seasonal)) : "";
+}
+
+export function cambiumSigOf(cambium: unknown): string {
+  return cambium ? JSON.stringify(cleanValue(cambium)) : "";
+}
+
+const F32_SCRATCH = new Float32Array(1);
+const U32_SCRATCH = new Uint32Array(F32_SCRATCH.buffer);
+
+class Hasher64 {
+  private h1 = 0x811c9dc5;
+  private h2 = 0x9e3779b9;
+  private idx = 0;
+
+  u32(v: number): void {
+    const x = v >>> 0;
+    this.h1 ^= x & 0xffff;
+    this.h1 = Math.imul(this.h1, 0x01000193);
+    this.h2 ^= ((x + this.idx++) >>> 0) & 0xffff;
+    this.h2 = Math.imul(this.h2, 0x85ebca6b);
+    const hi = x >>> 16;
+    this.h1 ^= hi;
+    this.h1 = Math.imul(this.h1, 0x01000193);
+    this.h2 ^= ((hi + this.idx++) >>> 0) & 0xffff;
+    this.h2 = Math.imul(this.h2, 0x85ebca6b);
+  }
+
+  f32(v: number): void {
+    if (Number.isNaN(v)) {
+      this.u32(0x7fc00000);
+      return;
+    }
+    F32_SCRATCH[0] = v === 0 ? 0 : v;
+    this.u32(U32_SCRATCH[0]);
+  }
+
+  optF32(v: number | undefined): void {
+    if (v === undefined) {
+      this.u32(0x10);
+    } else {
+      this.u32(0x11);
+      this.f32(v);
+    }
+  }
+
+  optBool(v: boolean | undefined): void {
+    this.u32(v === undefined ? 0 : v ? 2 : 1);
+  }
+
+  str(s: string): void {
+    this.u32(s.length);
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      this.h1 ^= c;
+      this.h1 = Math.imul(this.h1, 0x01000193);
+      this.h2 ^= (c + this.idx++) & 0xffff;
+      this.h2 = Math.imul(this.h2, 0x85ebca6b);
+    }
+  }
+
+  hex(): string {
+    return (this.h1 >>> 0).toString(16).padStart(8, "0") + (this.h2 >>> 0).toString(16).padStart(8, "0");
+  }
+}
+
+function hashStand(h: Hasher64, st: Partial<Stand> | null | undefined): void {
+  if (!st) {
+    h.u32(0);
+    return;
+  }
+  h.u32(1);
+  h.optF32(st.enclosure);
+  h.optF32(st.lopsided);
+  h.optF32(st.openX);
+  h.optF32(st.openZ);
+  h.optF32(st.canopy);
+  h.optF32(st.gap);
+}
+
+function hashFoot(h: Hasher64, f: TreeFoot | null | undefined): void {
+  if (!f) {
+    h.u32(0);
+    return;
+  }
+  h.u32(1);
+  h.optF32(f.raileB);
+  h.u32(f.stems.length);
+  for (let i = 0; i < f.stems.length; i++) {
+    const s = f.stems[i];
+    h.f32(s.x);
+    h.f32(s.z);
+    h.f32(s.radius);
+    h.f32(s.leanX);
+    h.f32(s.leanZ);
+    h.f32(s.bendX);
+    h.f32(s.bendZ);
+    h.f32(s.top);
+    h.f32(s.taper);
+    h.f32(s.flare);
+    h.f32(s.flareHeight);
+    h.f32(s.hollow);
+    h.u32(s.ridges.length);
+    for (let j = 0; j < s.ridges.length; j++) {
+      const r = s.ridges[j];
+      h.f32(r.angle);
+      h.f32(r.out);
+      h.f32(r.width);
+      h.f32(r.height);
+    }
+  }
+}
+
+/**
+ * Fast, streaming 64-bit signature of all placement, variant-planning, and foot inputs (`treesPlan`).
+ * Excludes cosmetic leaf/bark colors and `options.tints` so look-graded courses still skip `treesPlan`.
+ */
+export function instancesSigOf(options: TreesOptions): { sig: string; packed: Float32Array } {
+  const packed = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
+  const N = Math.floor(packed.length / TREE_STRIDE);
+  const h = new Hasher64();
+  h.u32(COOKED_TREES_VERSION);
+  h.str(JSON.stringify(options.species.map(structuralSpeciesKey)));
+
+  const vOpts = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants };
+  h.f32(vOpts.shapes);
+  h.optF32(vOpts.stretch);
+  h.optF32(vOpts.mostShapes);
+  h.f32(vOpts.seeds);
+  h.f32(vOpts.lean);
+  h.optBool(vOpts.mirror);
+  h.optBool(vOpts.stands);
+  h.optF32(vOpts.seed);
+
+  h.u32(N);
+  for (let i = 0; i < N * TREE_STRIDE; i++) h.f32(packed[i]);
+
+  if (!(options.trees instanceof Float32Array)) {
+    h.u32(1);
+    const list = options.trees;
+    for (let i = 0; i < N; i++) {
+      const t = list[i];
+      h.u32(t.trunkRadius === undefined ? 0 : 1);
+      h.optF32(t.stump);
+      h.optBool(t.ownRoots);
+      if (t.pruning) {
+        h.u32(1);
+        h.str(t.pruning);
+      } else {
+        h.u32(0);
+      }
+      hashStand(h, t.stand);
+      hashFoot(h, t.foot);
+    }
+  } else {
+    h.u32(2);
+  }
+
+  if (options.stands) {
+    h.u32(options.stands.length);
+    for (let i = 0; i < options.stands.length; i++) hashStand(h, options.stands[i]);
+  } else {
+    h.u32(0);
+  }
+
+  if (options.prunings) {
+    h.u32(options.prunings.length);
+    for (let i = 0; i < options.prunings.length; i++) {
+      const p = options.prunings[i];
+      if (p) {
+        h.u32(1);
+        h.str(p);
+      } else {
+        h.u32(0);
+      }
+    }
+  } else {
+    h.u32(0);
+  }
+
+  if (options.leans) {
+    h.u32(options.leans.length);
+    for (let i = 0; i < options.leans.length; i++) h.f32(options.leans[i]);
+  } else {
+    h.u32(0);
+  }
+
+  if (options.ownRoots === undefined) {
+    h.u32(0);
+  } else if (typeof options.ownRoots === "boolean") {
+    h.u32(options.ownRoots ? 2 : 1);
+  } else {
+    h.u32(3);
+    h.u32(options.ownRoots.length);
+    for (let i = 0; i < options.ownRoots.length; i++) h.u32(options.ownRoots[i] ? 1 : 0);
+  }
+
+  if (options.stump === undefined) {
+    h.u32(0);
+  } else if (typeof options.stump === "number") {
+    h.u32(1);
+    h.f32(options.stump);
+  } else {
+    h.u32(2);
+    h.u32(options.stump.length);
+    for (let i = 0; i < options.stump.length; i++) h.f32(options.stump[i]);
+  }
+
+  if (!options.feet) {
+    h.u32(0);
+  } else if (options.feet instanceof Float32Array) {
+    h.u32(1);
+    h.u32(options.feet.length);
+    for (let i = 0; i < options.feet.length; i++) h.f32(options.feet[i]);
+  } else {
+    h.u32(2);
+    h.u32(options.feet.length);
+    for (let i = 0; i < options.feet.length; i++) hashFoot(h, options.feet[i]);
+  }
+
+  return { sig: h.hex(), packed };
+}
+
+/** Fast 64-bit signature of per-tree cosmetic leaf colors (`species` leaf palettes + `options.tints`). */
+export function tintSigOf(species: readonly TreeSpecies[], tints?: Float32Array): string {
+  const h = new Hasher64();
+  h.u32(species.length);
+  for (let i = 0; i < species.length; i++) {
+    const sp = species[i];
+    h.str(sp.leafColor);
+    if (sp.leafColors && sp.leafColors.length > 0) {
+      h.u32(sp.leafColors.length);
+      for (let j = 0; j < sp.leafColors.length; j++) h.str(sp.leafColors[j]);
+    } else {
+      h.u32(0);
+    }
+    h.f32(sp.treeVariation);
+  }
+  if (tints) {
+    h.u32(tints.length);
+    for (let i = 0; i < tints.length; i++) h.f32(tints[i]);
+  } else {
+    h.u32(0);
+  }
+  return h.hex();
+}
+
 /** Shallow-clone a `Pieces` wrapper so `letGoOfPieces` never mutates a cached `CookedTreesPack`. */
 export function cloneCookedPieces(p: Pieces): Pieces {
   const attributes: Pieces["attributes"] = {};
@@ -302,7 +567,7 @@ interface ManifestVariant {
     joinedForks?: boolean;
     buttress?: number;
     habit?: { sprayHang?: number; pads?: number; clusters?: number };
-    palm?: PalmCrown;
+    palm?: Omit<PalmCrown, "fronds"> & { fronds?: PalmCrown["fronds"]; frondsJson?: SliceRef };
     leafArea?: number;
     clumpShare?: number;
     singleStem?: boolean;
@@ -364,12 +629,23 @@ interface ManifestBoneRig {
   clumpT: SliceRef;
 }
 
+interface ManifestInstances {
+  sig: string;
+  tintSig: string;
+  N: number;
+  variants: Plan["variants"];
+  treeData: SliceRef;
+  baseOwnRoots: SliceRef;
+}
+
 interface ManifestGeometry {
   look: TreeLook;
   ownRoots: boolean;
   maxBones: number;
   scansSig: string;
   vertices: "half" | "full";
+  seasonalSig?: string;
+  cambiumSig?: string;
   lobes: Lobe[][];
   windRigs: VariantWindRig[];
   packedRigs: SliceRef[];
@@ -384,6 +660,11 @@ interface ManifestGeometry {
   footFar: ManifestPieces;
   lightAtlas?: { width: number; height: number; depth: number; perColumn: number; data: SliceRef };
   placeholderMips?: { width: number; height: number; data: SliceRef }[];
+  placeholderPalmMips?: {
+    means: [number, number, number][];
+    levels: { width: number; height: number; data: SliceRef }[];
+  };
+  instances?: ManifestInstances;
 }
 
 interface CtrManifest {
@@ -583,7 +864,21 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
         ...(g.joinedForks !== undefined ? { joinedForks: g.joinedForks } : {}),
         ...(g.buttress !== undefined ? { buttress: g.buttress } : {}),
         ...(g.habit ? { habit: g.habit } : {}),
-        ...(g.palm ? { palm: g.palm } : {}),
+        ...(g.palm
+          ? {
+              palm: {
+                leaf: g.palm.leaf,
+                pruning: g.palm.pruning,
+                heart: g.palm.heart,
+                stem: g.palm.stem,
+                ball: g.palm.ball,
+                boots: g.palm.boots,
+                skirt: g.palm.skirt,
+                leafArea: g.palm.leafArea,
+                frondsJson: w.push(textEncoder.encode(JSON.stringify(g.palm.fronds))),
+              },
+            }
+          : {}),
         ...(g.leafArea !== undefined ? { leafArea: g.leafArea } : {}),
         ...(g.clumpShare !== undefined ? { clumpShare: g.clumpShare } : {}),
         ...(g.singleStem !== undefined ? { singleStem: g.singleStem } : {}),
@@ -612,6 +907,8 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
       maxBones: geom.maxBones,
       scansSig: geom.scansSig,
       vertices: geom.vertices,
+      ...(geom.seasonalSig !== undefined ? { seasonalSig: geom.seasonalSig } : {}),
+      ...(geom.cambiumSig !== undefined ? { cambiumSig: geom.cambiumSig } : {}),
       lobes: geom.lobes,
       windRigs: geom.windRigs,
       packedRigs: geom.packedRigs.map((pr) => w.push(pr)),
@@ -666,6 +963,26 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
         : {}),
       ...(geom.placeholderMips
         ? { placeholderMips: geom.placeholderMips.map((m) => ({ width: m.width, height: m.height, data: w.push(m.data) })) }
+        : {}),
+      ...(geom.placeholderPalmMips
+        ? {
+            placeholderPalmMips: {
+              means: geom.placeholderPalmMips.means,
+              levels: geom.placeholderPalmMips.levels.map((m) => ({ width: m.width, height: m.height, data: w.push(m.data) })),
+            },
+          }
+        : {}),
+      ...(geom.instances
+        ? {
+            instances: {
+              sig: geom.instances.sig,
+              tintSig: geom.instances.tintSig,
+              N: geom.instances.N,
+              variants: geom.instances.variants,
+              treeData: w.push(geom.instances.treeData),
+              baseOwnRoots: w.push(geom.instances.baseOwnRoots),
+            },
+          }
         : {}),
     };
   }
@@ -776,6 +1093,31 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
         kind: u8(mgr.kind),
       };
     }
+    let palm: PalmCrown | undefined;
+    if (mg.palm) {
+      const mp = mg.palm;
+      const rawFronds = mp.frondsJson ? u8(mp.frondsJson) : null;
+      let decodedFronds: PalmCrown["fronds"] | null = mp.fronds ?? null;
+      palm = {
+        leaf: mp.leaf,
+        pruning: mp.pruning,
+        heart: mp.heart,
+        stem: mp.stem,
+        ball: mp.ball,
+        boots: mp.boots,
+        skirt: mp.skirt,
+        leafArea: mp.leafArea,
+        get fronds() {
+          if (!decodedFronds) {
+            decodedFronds = rawFronds && rawFronds.byteLength > 0 ? (JSON.parse(textDecoder.decode(rawFronds)) as PalmCrown["fronds"]) : [];
+          }
+          return decodedFronds;
+        },
+        set fronds(v) {
+          decodedFronds = v;
+        },
+      };
+    }
     const grown: GrownTree = {
       size: mg.size,
       skeleton,
@@ -787,7 +1129,7 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
       ...(mg.joinedForks !== undefined ? { joinedForks: mg.joinedForks } : {}),
       ...(mg.buttress !== undefined ? { buttress: mg.buttress } : {}),
       ...(mg.habit ? { habit: mg.habit } : {}),
-      ...(mg.palm ? { palm: mg.palm } : {}),
+      ...(palm ? { palm } : {}),
       ...(mg.leafArea !== undefined ? { leafArea: mg.leafArea } : {}),
       ...(mg.clumpShare !== undefined ? { clumpShare: mg.clumpShare } : {}),
       ...(mg.singleStem !== undefined ? { singleStem: mg.singleStem } : {}),
@@ -841,6 +1183,8 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
       maxBones: mg.maxBones,
       scansSig: mg.scansSig,
       vertices: mg.vertices,
+      ...(mg.seasonalSig !== undefined ? { seasonalSig: mg.seasonalSig } : {}),
+      ...(mg.cambiumSig !== undefined ? { cambiumSig: mg.cambiumSig } : {}),
       lobes: mg.lobes,
       windRigs: mg.windRigs,
       packedRigs: mg.packedRigs.map(f32),
@@ -895,6 +1239,26 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
         : {}),
       ...(mg.placeholderMips
         ? { placeholderMips: mg.placeholderMips.map((m) => ({ width: m.width, height: m.height, data: u8(m.data) })) }
+        : {}),
+      ...(mg.placeholderPalmMips
+        ? {
+            placeholderPalmMips: {
+              means: mg.placeholderPalmMips.means,
+              levels: mg.placeholderPalmMips.levels.map((m) => ({ width: m.width, height: m.height, data: u8(m.data) })),
+            },
+          }
+        : {}),
+      ...(mg.instances
+        ? {
+            instances: {
+              sig: mg.instances.sig,
+              tintSig: mg.instances.tintSig,
+              N: mg.instances.N,
+              variants: mg.instances.variants,
+              treeData: f32(mg.instances.treeData),
+              baseOwnRoots: u8(mg.instances.baseOwnRoots),
+            },
+          }
         : {}),
     };
   }
