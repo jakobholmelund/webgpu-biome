@@ -7,11 +7,13 @@
 //   lab/compile.html                (this build's sources)
 //   &lib=base                       (another build's: git archive <commit> src | tar -x -C lab/holes-base, as for lab/holes.html)
 //   &all=1                          (every pipeline at once, as three asks for them, instead of one at a time)
+//   &ground=1                       (and a host's ground under it, coloured with `groundShade` as a game's is)
 //
 // It logs one line for each render pipeline (its name, its vertex and fragment shaders' bytes, how long it took),
 // then "done". Run it headless through tools/grounds.mjs --page compile, or open it in a window.
 
 import * as THREE from "three/webgpu";
+import { normalWorld, positionWorld, vec2, vec3, vec4 } from "three/tsl";
 import type * as Lib from "../src/index";
 
 const query = new URLSearchParams(location.search);
@@ -141,6 +143,15 @@ async function start() {
   // (Not the sun's picture of the leaves: it would draw the near layers before they are timed, and make their shaders then.)
   grass.look.leafShadows = false;
   scene.add(grass.object);
+  if (query.get("ground") === "1") {
+    // (The host's ground, its colour the grass's shading of it: its shader is timed with the grass's.)
+    const geo = new THREE.PlaneGeometry(side, side, 64, 64).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicNodeMaterial();
+    mat.colorNode = vec4(grass.groundShade(vec2(positionWorld.x, positionWorld.z)).mul(vec3(0.16, 0.3, 0.08)).mul(grass.light(normalWorld)), 1);
+    const ground = new THREE.Mesh(geo, mat);
+    ground.name = "host-ground";
+    scene.add(ground);
+  }
   const ball = { x: 14.5, z: 1 };
   const y = lib.heightAt(grid, ball.x, ball.z) + thingMiddleFor(species[4].height, 0.021335, 0.6);
   grass.setThings([{ x: ball.x, y, z: ball.z, radius: 0.021335, keepSeen: 0.6 }]);

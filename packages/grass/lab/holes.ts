@@ -11,6 +11,8 @@
 //   &again=1        (then hole B once more, the grass moved to where it is: pictures `<view>-again`, the same as the first)
 //   &debug=1        (with again=1: every uniform the renderer binds, compared between the two passes)
 //   &look=site:0    (settings of `grass.look` for both modes, to narrow down where a difference comes from)
+//   &ground=shade   (the ground is the host's own colour under `groundShade`, as a game draws it, not `groundColor`)
+//   &only=ground    (the ground alone: no leaves, tufts or flowers)
 //   &plainground=1  (with holes: a ground material that reads nothing of the grass, for comparison)
 //   &gpu=1          (frame time: after hole B's pictures, each view drawn 60 frames more: the compute passes as the
 //                    graphics card times them, the whole frame from update to the card's having done it, and the
@@ -27,7 +29,7 @@
 // Run it headless through tools/grounds.mjs --page holes (add --cpu 4 for a phone's pace).
 
 import * as THREE from "three/webgpu";
-import { normalWorld, positionWorld, vec2, vec4 } from "three/tsl";
+import { normalWorld, positionWorld, vec2, vec3, vec4 } from "three/tsl";
 import type * as Lib from "../src/index";
 
 const query = new URLSearchParams(location.search);
@@ -236,7 +238,14 @@ async function start() {
   const groundMatOf = (grass: Lib.Grass) => {
     const groundMat = new THREE.MeshBasicNodeMaterial();
     // (`plainground=1`: a ground that reads nothing of the grass, to tell what the memory bench's changes keep of the grass from what three keeps of a material.)
-    groundMat.colorNode = query.get("plainground") === "1" ? vec4(normalWorld.mul(0.5).add(0.5), 1) : vec4(grass.groundColor(vec2(positionWorld.x, positionWorld.z)).mul(grass.light(normalWorld)), 1);
+    // (`ground=shade`: the host's own ground under the grass's shade, `groundShade`, as a game draws it: here a flat green.)
+    const xz = vec2(positionWorld.x, positionWorld.z);
+    groundMat.colorNode =
+      query.get("plainground") === "1"
+        ? vec4(normalWorld.mul(0.5).add(0.5), 1)
+        : query.get("ground") === "shade"
+          ? vec4(grass.groundShade(xz).mul(vec3(0.16, 0.3, 0.08)).mul(grass.light(normalWorld)), 1)
+          : vec4(grass.groundColor(xz).mul(grass.light(normalWorld)), 1);
     return groundMat;
   };
   type GrassMade = { grass: Lib.Grass; height: Lib.HeightSource & { set?(g: Lib.HeightGrid): void }; map: Lib.MapSource & { moveTo?(m: Lib.GrassMap): void }; mow: Lib.MowStripes; ground: THREE.Mesh };
@@ -256,6 +265,12 @@ async function start() {
     for (const kv of (query.get("look") ?? "").split(",").filter(Boolean)) {
       const [k, v] = kv.split(":");
       (grass.look as unknown as Record<string, unknown>)[k] = v === "true" ? true : v === "false" ? false : Number(v);
+    }
+    // (`only=ground`: no leaves, tufts or flowers, so the ground's pictures can be compared bit for bit: the leaves' order on the card is not fixed.)
+    if (query.get("only") === "ground") {
+      grass.show.leaves = false;
+      grass.show.tufts = false;
+      grass.look.blooms = false;
     }
     scene.add(grass.object);
     return { grass, height, map, mow, ground };
