@@ -1081,7 +1081,7 @@ test("All 55 species habits, growCambium backward-compat, and TreeFoot / Raile s
     for (let i = 1; i < sk.count; i++) if (sk.parent[i] >= 0) hasChild[sk.parent[i]] = 1;
     const maxTipGap = Math.max(1.2, 0.18 * specSize.height);
     for (let i = 1; i < sk.count; i++) {
-      if (hasChild[i] || sk.order[i] < 1) continue;
+      if (hasChild[i] || sk.order[i] < 1 || cambiumGrown.nodeState?.[i] === 2) continue;
       let minDist = Infinity;
       for (let c = 0; c < cl.count; c++) {
         const d = Math.hypot(sk.x[i] - cl.x[c], sk.y[i] - cl.y[c], sk.z[i] - cl.z[c]);

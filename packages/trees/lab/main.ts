@@ -51,6 +51,7 @@ import {
   type TreeStyle,
   type Trees,
   type VariantOptions,
+  type WindForce,
   breedCohort,
   checkSpecies,
   clampDna,
@@ -61,10 +62,14 @@ import {
   decodeCambiumDna,
   decodeDna,
   encodeCambiumDna,
+  fitCambiumDnaToTargets,
   forkHeight,
   formOf,
   genomeToScanLook,
+  growCambiumGrove,
+  growTree,
   leafDayOf,
+  measureSkeletonQsm,
   mutateCambiumDna,
   speciesToCambiumDna,
   speciesToGenome,
@@ -93,10 +98,14 @@ import {
   type CompareLayout,
   type ComparePlan,
   DEFAULT_SEASONAL_LAB_CONFIG,
+  LAB_OBSTACLE_PRESETS,
+  type LabObstacleGeometryBox,
+  type LabObstaclePreset,
   type ModelAnatomyStats,
   type SeasonalLabConfig,
   type SiteHistoryPreset,
   buildCambiumGrowthOptions,
+  buildLabObstacles,
   buildSeasonalGrowthOptions,
   formatCompactCount,
   planCompareLayout,
@@ -316,6 +325,10 @@ async function start() {
     naturalSize: false,
     playing: false,
     mutationSeed: 1,
+    windBias: 0,
+    obstacle: "none" as LabObstaclePreset,
+    shyGrove: false,
+    fitNote: "",
   };
   const seasonalCfg: SeasonalLabConfig = { ...DEFAULT_SEASONAL_LAB_CONFIG };
 
@@ -397,8 +410,33 @@ async function start() {
     atmSky.visible = state.aerial;
   };
   syncAir();
-  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor, setTerrain } = makeGround();
+  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor, setTerrain, makeObstacleMaterial } = makeGround();
   scene.add(ground);
+  const obstacleGroup = new THREE.Group();
+  obstacleGroup.name = "lab-obstacles";
+  scene.add(obstacleGroup);
+  const syncObstacleMeshes = (boxes: readonly LabObstacleGeometryBox[], offsetX = 0) => {
+    while (obstacleGroup.children.length > 0) {
+      const ch = obstacleGroup.children[0] as THREE.Mesh;
+      obstacleGroup.remove(ch);
+      ch.geometry.dispose();
+      const mat = ch.material;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else mat.dispose();
+    }
+    if (boxes.length === 0) return;
+    for (const bx of boxes) {
+      const geom = bx.sphere
+        ? new THREE.DodecahedronGeometry(bx.radius ?? bx.sx * 0.5, 1)
+        : new THREE.BoxGeometry(bx.sx, bx.sy, bx.sz);
+      const mat = makeObstacleMaterial();
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.set(bx.x + offsetX, bx.y, bx.z);
+      obstacleGroup.add(mesh);
+    }
+  };
+  let limbImpulse: { startedAt: number; force: WindForce } | null = null;
+  let hadLimbImpulse = false;
 
   let depthRt: THREE.RenderTarget | null = null;
   const depthScene = new THREE.Scene();
@@ -497,16 +535,26 @@ async function start() {
     }
   };
 
+  let activeGroveSpecies: TreeSpecies[] | null = null;
+
   const growNow = async (): Promise<GrowResult> => {
+    activeGroveSpecies = null;
     setTerrain(state.scene === "hills" ? hillHeight : null, scatterCfg.side);
     const t0 = performance.now();
 
+    const spActive = species[chosen.row];
+    const builtObs =
+      state.scene === "one" || state.scene === "compare"
+        ? buildLabObstacles(dnaLab.obstacle, spActive)
+        : { obstacles: [], boxes: [] };
     const cambiumOpts = buildCambiumGrowthOptions(dnaLab.workingDna, {
       customDna: dnaLab.customDna,
       years: dnaLab.cambiumYears,
       sharedAgeStep: dnaLab.sharedAgeStep,
       naturalSize: dnaLab.naturalSize,
       joinedForks: dnaLab.cambiumJoinedForks,
+      windBias: dnaLab.windBias > 1e-4 ? ([dnaLab.windBias, 0] as const) : undefined,
+      obstacles: builtObs.obstacles,
     });
     const seasonalOpts = buildSeasonalGrowthOptions(seasonalCfg, {
       sharedAgeStep: dnaLab.sharedAgeStep,
@@ -521,6 +569,7 @@ async function start() {
         gapScale: compareCfg.gapScale,
         standMode: state.standMode,
       });
+      syncObstacleMeshes(builtObs.boxes, plan.perModel.cambium.anchor.x);
       const built = {} as Record<TreeGrowthModel, CompareModelEntry>;
       let totalCount = 0;
       let totalMs = 0;
@@ -591,6 +640,65 @@ async function start() {
       };
     }
 
+    if (state.scene === "one" && dnaLab.shyGrove && state.growthModel === "cambium") {
+      syncObstacleMeshes(builtObs.boxes, 0);
+      const targetSp = species[chosen.row];
+      const d = Math.max(1.3, targetSp.crownRadius * 0.56);
+      const coords = [
+        [-d, -d],
+        [d, -d],
+        [-d, d],
+        [d, d],
+      ] as const;
+      const baseDna = dnaLab.customDna ? clampDna(dnaLab.workingDna) : undefined;
+      const effYears =
+        dnaLab.sharedAgeStep > 0
+          ? dnaLab.sharedAgeStep
+          : dnaLab.cambiumYears > 0
+            ? dnaLab.cambiumYears
+            : undefined;
+      const groveMembers = coords.map(([gx, gz], idx) => ({
+        species: cloneSpecies(targetSp),
+        x: gx,
+        z: gz,
+        seed: 7000 + idx + (variants.seed ?? 0) * 17,
+        ...(effYears !== undefined ? { years: effYears } : {}),
+        ...(baseDna ? { dna: baseDna } : {}),
+        naturalSize: dnaLab.naturalSize,
+        joinedForks: dnaLab.cambiumJoinedForks,
+      }));
+      const groveTrees = growCambiumGrove(groveMembers, {
+        obstacles: builtObs.obstacles,
+        ...(dnaLab.windBias > 1e-4 ? { windBias: [dnaLab.windBias, 0] as const } : {}),
+      });
+      const groveSpecies = groveMembers.map((gm) => gm.species);
+      activeGroveSpecies = groveSpecies;
+      const groveBySpecies = new WeakMap<TreeSpecies, GrownTree>();
+      groveSpecies.forEach((spObj, idx) => groveBySpecies.set(spObj, groveTrees[idx]));
+      let fallbackIdx = 0;
+      const groveInstances: TreeInstance[] = groveMembers.map((gm, idx) => ({
+        x: gm.x,
+        y: 0,
+        z: gm.z,
+        species: idx,
+        seed: gm.seed,
+        yaw: 0,
+      }));
+      const made = createTrees({
+        growthModel: "cambium",
+        grow: (spArg) => groveBySpecies.get(spArg) ?? groveTrees[fallbackIdx++ % groveTrees.length],
+        trees: groveInstances,
+        species: groveSpecies,
+        variants: { ...variants, shapes: 1, seeds: 1, lean: 0, mirror: false, stands: false },
+        look: state.look,
+        scans: { ...makeScanOpts("cambium", scanLooks), shootFoliage: true },
+        impostors: { ...impostors },
+        world: state.aerial ? { air: atmosphere.air } : undefined,
+      });
+      return { made, count: groveInstances.length, ms: performance.now() - t0 };
+    }
+
+    syncObstacleMeshes(state.scene === "one" ? builtObs.boxes : [], 0);
     const applyStand = state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen");
     const vOpts: VariantOptions =
       state.scene === "ages" || state.scene === "nursery"
@@ -1011,14 +1119,17 @@ async function start() {
               over: spActive,
             })),
           )
-        : trees.plan.placements.map((p) => ({
-            x: p.x,
-            y: p.y,
-            z: p.z,
-            size: p.size,
-            shape: species[trees.plan.variants[p.variant].species].shape,
-            over: species[trees.plan.variants[p.variant].species],
-          }));
+        : trees.plan.placements.map((p) => {
+            const spRow = activeGroveSpecies ? chosen.row : trees.plan.variants[p.variant].species;
+            return {
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              size: p.size,
+              shape: species[spRow].shape,
+              over: species[spRow],
+            };
+          });
     envelopes = makeEnvelopes(standing);
     scene.add(envelopes);
   };
@@ -1916,7 +2027,7 @@ async function start() {
     }
     let bonePlacements = trees.plan.placements;
     let boneGrown = trees.grown;
-    let boneSpeciesIndices = trees.plan.variants.map((v) => v.species);
+    let boneSpeciesIndices = trees.plan.variants.map((v) => (activeGroveSpecies ? chosen.row : v.species));
     if (state.scene === "compare" && compareSet) {
       const mergedPlacements: typeof trees.plan.placements = [];
       const mergedGrown: GrownTree[] = [];
@@ -2197,6 +2308,9 @@ async function start() {
           entry.speciesList = entry.speciesList.map(() => cloneSpecies(species[chosen.row]));
           entry.trees.setSpecies(entry.speciesList);
         }
+      } else if (activeGroveSpecies) {
+        activeGroveSpecies = activeGroveSpecies.map(() => cloneSpecies(species[chosen.row]));
+        trees.setSpecies(activeGroveSpecies);
       } else {
         trees.setSpecies(species);
       }
@@ -2875,12 +2989,15 @@ async function start() {
 
   // ---- DNA & Seasonal Growth Sandbox tab ----
 
-  type DnaSandboxStage = "cambium" | "seasonal" | "compare";
+  type DnaSandboxStage = "cambium" | "seasonal" | "compare" | "shy-grove";
   const dnaSpeciesSelect = el<HTMLSelectElement>("dna-species");
   const dnaArchetypeSelect = el<HTMLSelectElement>("dna-archetype");
   const dnaAgeInput = el<HTMLInputElement>("dna-age");
   const dnaAgeVal = el("dna-age-val");
   const dnaPlayBtn = el<HTMLButtonElement>("dna-play");
+  const dnaWindBiasInput = el<HTMLInputElement>("dna-wind-bias");
+  const dnaWindBiasVal = el("dna-wind-bias-val");
+  const dnaObstacleSelect = el<HTMLSelectElement>("dna-obstacle");
   const dnaStatusEl = el("dna-status");
   const cambiumDnaCodeInput = el<HTMLInputElement>("cambium-dna-code");
 
@@ -2891,6 +3008,9 @@ async function start() {
     Object.assign(document.createElement("option"), { value: "-1", textContent: "Archetype: from species" }),
     ...CAMBIUM_ARCHETYPES.map((a, idx) => Object.assign(document.createElement("option"), { value: String(idx), textContent: a.name })),
   );
+  for (const [k, label] of LAB_OBSTACLE_PRESETS) {
+    dnaObstacleSelect.append(Object.assign(document.createElement("option"), { value: k, textContent: label }));
+  }
 
   let dnaRegrowTimer = 0;
   const regrowDnaSoon = () => {
@@ -2934,6 +3054,7 @@ async function start() {
   const setSandboxStage = async (stage: DnaSandboxStage) => {
     dnaLab.playing = false;
     dnaPlayBtn.textContent = "Play";
+    dnaLab.shyGrove = stage === "shy-grove";
     if (stage === "compare") {
       if (state.scene !== "compare") {
         state.scene = "compare";
@@ -2947,8 +3068,9 @@ async function start() {
       refreshDnaUi();
       return;
     }
+    const targetModel: TreeGrowthModel = stage === "seasonal" ? "seasonal" : "cambium";
     const needScene = state.scene !== "one";
-    const needModel = state.growthModel !== stage;
+    const needModel = state.growthModel !== targetModel;
     if (needScene) {
       state.scene = "one";
       setFog();
@@ -2958,23 +3080,31 @@ async function start() {
       refreshEye();
     }
     if (needModel) {
-      state.growthModel = stage;
-      state.bakedPine = bakedPineOverride ?? (stage === "seasonal" || stage === "cambium");
+      state.growthModel = targetModel;
+      state.bakedPine = bakedPineOverride ?? (targetModel === "seasonal" || targetModel === "cambium");
       refreshGrowthModel();
       syncGalleryLink();
     }
-    if (needScene || needModel) await regrow();
+    if (needScene || needModel || stage === "shy-grove" || stage === "cambium") await regrow();
     refreshDnaUi();
   };
 
   const refreshDnaStageUi = segment<DnaSandboxStage>(
     el("dna-stage"),
     [
-      ["Cambium solo", "cambium"],
-      ["Seasonal solo", "seasonal"],
-      ["Compare all 3", "compare"],
+      ["Cambium", "cambium"],
+      ["Seasonal", "seasonal"],
+      ["Compare 3", "compare"],
+      ["Shy grove", "shy-grove"],
     ],
-    () => (state.scene === "compare" ? "compare" : state.growthModel === "seasonal" ? "seasonal" : "cambium"),
+    () =>
+      state.scene === "compare"
+        ? "compare"
+        : dnaLab.shyGrove && state.scene === "one"
+          ? "shy-grove"
+          : state.growthModel === "seasonal"
+            ? "seasonal"
+            : "cambium",
     (stage) => void setSandboxStage(stage),
   );
 
@@ -3071,8 +3201,89 @@ async function start() {
     })();
   });
 
+  dnaWindBiasInput.addEventListener("input", () => {
+    dnaLab.windBias = Number(dnaWindBiasInput.value);
+    dnaLab.fitNote = "";
+    if (dnaLab.windBias > 0 && state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    regrowDnaSoon();
+  });
+
+  dnaObstacleSelect.addEventListener("change", () => {
+    dnaLab.obstacle = (dnaObstacleSelect.value as LabObstaclePreset) || "none";
+    dnaLab.fitNote = "";
+    if (dnaLab.obstacle !== "none" && state.scene !== "compare" && state.scene !== "one") {
+      state.scene = "one";
+      setFog();
+      refreshScene();
+    }
+    if (dnaLab.obstacle !== "none" && state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    void regrow();
+  });
+
+  el("dna-impulse").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const anchorX = state.scene === "compare" && compareSet ? compareSet.cambium.anchor.x : 0;
+    limbImpulse = {
+      startedAt: performance.now(),
+      force: {
+        x: anchorX + spActive.crownRadius * 0.55,
+        y: spActive.height * 0.62,
+        z: 0,
+        radius: Math.max(2.6, spActive.crownRadius * 0.9),
+        strength: 42,
+        kind: "impulse",
+        dirX: 0.72,
+        dirY: 0.52,
+        dirZ: 0.45,
+      },
+    };
+    hadLimbImpulse = true;
+    said(`Triggered 3D limb aerodynamic impulse on ${spActive.name}.`);
+  });
+
+  el("dna-fit-species").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const targetSize = {
+      height: spActive.height,
+      crownRadius: spActive.crownRadius,
+      crownBase: spActive.crownBase,
+      trunkRadius: spActive.trunkRadius,
+    };
+    const classicRef = growTree(spActive, targetSize, variants.seed ?? 1);
+    const qsmTargets = measureSkeletonQsm(classicRef);
+    const fitted = fitCambiumDnaToTargets(qsmTargets, {
+      baseDna: dnaLab.workingDna,
+      iterations: 12,
+      seed: (variants.seed ?? 1) + 7,
+    });
+    Object.assign(dnaLab.workingDna, fitted.dna);
+    dnaLab.customDna = true;
+    dnaLab.archetypeIdx = -1;
+    dnaLab.fitNote = `Fitted (${fitted.initialLoss.toFixed(2)}→${fitted.finalLoss.toFixed(2)})`;
+    if (state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said(`Fitted Cambium CDNA1 to ${spActive.name} QSM metrics (loss ${fitted.initialLoss.toFixed(2)} -> ${fitted.finalLoss.toFixed(2)}).`);
+  });
+
   el("dna-mutate").addEventListener("click", () => {
     dnaLab.mutationSeed++;
+    dnaLab.fitNote = "";
     const mutated = mutateCambiumDna(dnaLab.workingDna, 0.28, chosen.row * 97 + dnaLab.mutationSeed * 131);
     Object.assign(dnaLab.workingDna, mutated);
     dnaLab.customDna = true;
@@ -3107,6 +3318,10 @@ async function start() {
     dnaLab.cambiumJoinedForks = true;
     dnaLab.sharedAgeStep = 0;
     dnaLab.naturalSize = false;
+    dnaLab.windBias = 0;
+    dnaLab.obstacle = "none";
+    dnaLab.shyGrove = false;
+    dnaLab.fitNote = "";
     Object.assign(seasonalCfg, DEFAULT_SEASONAL_LAB_CONFIG);
     syncWorkingDnaFromSpecies();
     refreshNumbers();
@@ -3192,6 +3407,7 @@ async function start() {
           f.add(dnaLab.workingDna, "reiterationRate", 0, 1, 0.01).name("reiteration rate").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "lateralExtension", 0.15, 1.5, 0.02).name("lateral extension").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "hydraulicResistance", 0.55, 4.0, 0.05).name("hydraulic resist").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "ethyleneSensitivity", 0, 1, 0.01).name("ethylene sensitivity").onChange(() => applyDnaEdit());
         },
       },
       {
@@ -3228,6 +3444,7 @@ async function start() {
           f.add(dnaLab.workingDna, "orderStiffnessDecay", 0.15, 1.0, 0.01).name("order stiff decay").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "reactionWood", 0, 1, 0.01).name("reaction wood").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "rootFlare", 0, 1, 0.01).name("root flare").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "thigmoThickening", 0, 1, 0.01).name("thigmo thickening").onChange(() => applyDnaEdit());
           f.add(dnaLab, "cambiumJoinedForks").name("joined fork saddles").onChange(() => {
             refreshDnaUi();
             regrowDnaSoon();
@@ -3305,6 +3522,9 @@ async function start() {
     dnaAgeInput.value = String(dnaLab.sharedAgeStep);
     dnaAgeVal.textContent = dnaLab.sharedAgeStep > 0 ? `${dnaLab.sharedAgeStep} yr` : "Auto";
     dnaPlayBtn.textContent = dnaLab.playing ? "Pause" : "Play";
+    dnaWindBiasInput.value = String(dnaLab.windBias);
+    dnaWindBiasVal.textContent = dnaLab.windBias > 1e-4 ? dnaLab.windBias.toFixed(2) : "Off";
+    dnaObstacleSelect.value = dnaLab.obstacle;
     refreshDnaStageUi();
 
     const activeStats =
@@ -3314,9 +3534,10 @@ async function start() {
             const st = summarizeModelStats(state.growthModel, grownAt.made.grown, grownAt.made.pieces, grownAt.ms, "trio");
             return `${st.height.toFixed(1)} m / ${formatCompactCount(st.skeletonNodes)}n`;
           })();
+    const fitBadge = dnaLab.fitNote ? ` · ${dnaLab.fitNote}` : "";
     dnaStatusEl.textContent = dnaLab.customDna
-      ? `Custom ${dnaLab.workingDna.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st) · ${activeStats}`
-      : `Compiled from ${sp.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st) · ${activeStats}`;
+      ? `Custom ${dnaLab.workingDna.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st)${fitBadge} · ${activeStats}`
+      : `Compiled from ${sp.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st)${fitBadge} · ${activeStats}`;
     if (document.activeElement !== cambiumDnaCodeInput) {
       cambiumDnaCodeInput.value = encodeCambiumDna(dnaLab.workingDna);
     }
@@ -4116,6 +4337,23 @@ async function start() {
     }
 
     const elapsed = clock.getElapsed();
+    if (limbImpulse) {
+      const ageS = (performance.now() - limbImpulse.startedAt) / 1000;
+      if (ageS < 1.35) {
+        const env =
+          Math.sin(Math.min(1, ageS / 0.16) * Math.PI * 0.5) *
+          Math.exp(-Math.max(0, ageS - 0.16) * 3.0);
+        const fNow: WindForce = { ...limbImpulse.force, strength: limbImpulse.force.strength * env };
+        for (const t of loopTrees) t.setForces([fNow]);
+      } else {
+        limbImpulse = null;
+        hadLimbImpulse = false;
+        for (const t of loopTrees) t.setForces([]);
+      }
+    } else if (hadLimbImpulse) {
+      hadLimbImpulse = false;
+      for (const t of loopTrees) t.setForces([]);
+    }
     for (const t of loopTrees) t.update(renderer, camera, elapsed);
     if (boneOverlay && state.bones) {
       const primaryTree = loopTrees[0] ?? trees;

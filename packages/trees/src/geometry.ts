@@ -959,7 +959,7 @@ function buildWoodPieces(
 
     const sk = tree.skeleton;
     const W = woodLines(tree, shape);
-    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W) : undefined;
+    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState) : undefined;
     const forkFrames = joins ? new Map<number, number[]>() : undefined;
     const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
     const trunk = sk.radius[0] || tree.size.trunkRadius;

@@ -12,7 +12,9 @@ import {
 import {
   COMPARE_LAYOUTS,
   DEFAULT_SEASONAL_LAB_CONFIG,
+  LAB_OBSTACLE_PRESETS,
   buildCambiumGrowthOptions,
+  buildLabObstacles,
   buildSeasonalGrowthOptions,
   formatCompactCount,
   planCompareLayout,
@@ -202,4 +204,27 @@ test("growSeasonalTree supports naturalSize flush stepping and siteHistory prese
   assert.equal(builtCambium?.naturalSize, true);
   assert.equal(builtCambium?.joinedForks, false);
   assert.ok(builtCambium?.dna);
+});
+
+test("buildLabObstacles constructs boulder/cliff obstacles and visual meshes cleanly", () => {
+  const oak = findSpecies("Oak");
+  assert.ok(LAB_OBSTACLE_PRESETS.length >= 4);
+  const none = buildLabObstacles("none", oak);
+  assert.equal(none.obstacles.length, 0);
+  const boulder = buildLabObstacles("boulder", oak);
+  assert.equal(boulder.obstacles.length, 1);
+  assert.equal(boulder.boxes.length, 1);
+  const cliff = buildLabObstacles("cliff", oak);
+  assert.equal(cliff.obstacles[0].shape, "box");
+  assert.equal(cliff.obstacles[0].kind, "block");
+  const cambium = buildCambiumGrowthOptions(null, {
+    customDna: false,
+    years: 20,
+    sharedAgeStep: 0,
+    naturalSize: false,
+    joinedForks: true,
+    windBias: [0.7, 0],
+    obstacles: boulder.obstacles,
+  });
+  assert.ok(cambium?.windBias && cambium.obstacles?.length === 1);
 });

@@ -180,13 +180,23 @@
             <input id="dna-age" type="range" min="0" max="40" step="1" value="0" />
             <span id="dna-age-val">Auto</span>
           </div>
+          <div class="dna-age-row">
+            <label class="compare-field-label" for="dna-wind-bias" title="Chronic wind bias driving ethylene thigmomorphogenesis (krummholz)">Wind stress</label>
+            <input id="dna-wind-bias" type="range" min="0" max="1" step="0.05" value="0" />
+            <span id="dna-wind-bias-val">Off</span>
+          </div>
+          <div class="dna-env-row">
+            <select id="dna-obstacle" aria-label="Growth obstacle preset"></select>
+            <button class="plain compact" id="dna-impulse" type="button" title="Strike an upper limb with a 3D aerodynamic impulse">Limb impulse</button>
+          </div>
         </section>
 
         <section class="studio-section">
           <div class="sec-head">
             <h3>Cambium DNA</h3>
             <div class="compare-nav-btns">
-              <button class="link-btn" id="dna-mutate" type="button" title="Mutate the active 47-gene genome">Mutate</button>
+              <button class="link-btn" id="dna-fit-species" type="button" title="Fit Cambium CDNA1 genome inversely from active species QSM metrics">Fit DNA</button>
+              <button class="link-btn" id="dna-mutate" type="button" title="Mutate the active 49-gene genome">Mutate</button>
               <button class="link-btn" id="dna-from-species" type="button" title="Recompile DNA from active species traits">From species</button>
             </div>
           </div>

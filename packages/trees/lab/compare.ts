@@ -4,6 +4,7 @@
 import {
   type CambiumDna,
   type CambiumGrowthOptions,
+  type EnvironmentObstacle,
   LIFE_STAGE_KEYS,
   OPEN_STAND,
   type SeasonalGrowthOptions,
@@ -15,6 +16,7 @@ import {
   type TreeSize,
   type TreeSpecies,
   lifeStageSizes,
+  rockCollidersToObstacles,
 } from "../src/index.ts";
 
 export type CompareLayout = "trio" | "stack" | "seeds" | "ages" | "stands";
@@ -435,6 +437,8 @@ export function buildCambiumGrowthOptions(
     sharedAgeStep: number;
     naturalSize: boolean;
     joinedForks: boolean;
+    windBias?: readonly [number, number];
+    obstacles?: readonly EnvironmentObstacle[];
   },
 ): CambiumGrowthOptions | undefined {
   const effYears =
@@ -444,11 +448,85 @@ export function buildCambiumGrowthOptions(
         ? Math.max(1, Math.min(42, Math.round(opts.years)))
         : undefined;
 
+  const hasWind =
+    opts.windBias !== undefined && Math.hypot(opts.windBias[0], opts.windBias[1]) > 1e-4;
+  const hasObs = opts.obstacles !== undefined && opts.obstacles.length > 0;
+
   const out: CambiumGrowthOptions = {
     ...(opts.customDna && dna !== null ? { dna: clampDna(dna) } : {}),
     ...(effYears !== undefined ? { years: effYears } : {}),
     ...(opts.naturalSize ? { naturalSize: true } : {}),
     ...(!opts.joinedForks ? { joinedForks: false } : {}),
+    ...(hasWind ? { windBias: [opts.windBias![0], opts.windBias![1]] as const } : {}),
+    ...(hasObs ? { obstacles: opts.obstacles } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export type LabObstaclePreset = "none" | "boulder" | "cliff" | "wall" | "arch";
+
+export const LAB_OBSTACLE_PRESETS: readonly (readonly [LabObstaclePreset, string])[] = [
+  ["none", "Obstacle: None"],
+  ["boulder", "Obstacle: Boulder (+X)"],
+  ["cliff", "Obstacle: Cliff wall (-Z)"],
+  ["wall", "Obstacle: Low stone wall (+X)"],
+  ["arch", "Obstacle: Overhead overhang"],
+];
+
+export interface LabObstacleGeometryBox {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  sphere?: boolean;
+  radius?: number;
+}
+
+/** Build matching `EnvironmentObstacle[]` and simple stone visualization boxes scaled to the active species. */
+export function buildLabObstacles(
+  preset: LabObstaclePreset,
+  sp: Pick<TreeSpecies, "height" | "crownRadius">,
+): { obstacles: EnvironmentObstacle[]; boxes: LabObstacleGeometryBox[] } {
+  if (preset === "none") return { obstacles: [], boxes: [] };
+  const h = Math.max(3, sp.height);
+  const r = Math.max(1.5, sp.crownRadius);
+  if (preset === "boulder") {
+    const rad = Math.max(1.2, r * 0.58);
+    const x = Math.max(1.6, r * 0.62);
+    const rocks = [{ x, y: 0, z: 0, radius: rad }];
+    return {
+      obstacles: rockCollidersToObstacles(rocks, [0, 0, 0], "block"),
+      boxes: [{ x, y: rad * 0.65, z: 0, sx: rad * 2, sy: rad * 1.4, sz: rad * 2, sphere: true, radius: rad }],
+    };
+  }
+  if (preset === "cliff") {
+    const cz = -Math.max(1.4, r * 0.52);
+    const halfX = Math.max(4, r * 1.35);
+    const halfY = h * 0.62;
+    const halfZ = 1.2;
+    return {
+      obstacles: [{ kind: "block", shape: "box", center: [0, halfY, cz], halfSize: [halfX, halfY, halfZ], strength: 1 }],
+      boxes: [{ x: 0, y: halfY, z: cz, sx: halfX * 2, sy: halfY * 2, sz: halfZ * 2 }],
+    };
+  }
+  if (preset === "wall") {
+    const cx = Math.max(1.2, r * 0.45);
+    const halfX = 0.7;
+    const halfY = Math.max(1.8, h * 0.28);
+    const halfZ = Math.max(3.5, r * 1.15);
+    return {
+      obstacles: [{ kind: "block", shape: "box", center: [cx, halfY, 0], halfSize: [halfX, halfY, halfZ], strength: 1 }],
+      boxes: [{ x: cx, y: halfY, z: 0, sx: halfX * 2, sy: halfY * 2, sz: halfZ * 2 }],
+    };
+  }
+  const cy = h * 0.72;
+  const halfX = Math.max(2.0, r * 0.85);
+  const halfY = Math.max(0.7, h * 0.10);
+  const halfZ = Math.max(2.0, r * 0.85);
+  return {
+    obstacles: [{ kind: "deflect", shape: "box", center: [halfX * 0.35, cy, 0], halfSize: [halfX, halfY, halfZ], strength: 1 }],
+    boxes: [{ x: halfX * 0.35, y: cy, z: 0, sx: halfX * 2, sy: halfY * 2, sz: halfZ * 2 }],
+  };
 }

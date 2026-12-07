@@ -358,7 +358,7 @@ function sample(p: Path, station: number): number[] {
   return row;
 }
 
-export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
+export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8Array) {
   const cuts = new Map<number, Cut>(),
     lines = new Map<number, Float64Array>(),
     junctions: Junction[] = [];
@@ -368,7 +368,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
   for (let i = 1; i < sk.count; i++) {
     const p = sk.parent[i];
     if (p >= 0) degree[p]++;
-    if (p < 0 || sk.radius[i] < 0.044 || sk.radius[p] < 0.085 || sk.parent[p] < 0 || sk.y[p] < 2.8) continue;
+    if (p < 0 || nodeState?.[i] === 2 || nodeState?.[p] === 2 || sk.radius[i] < 0.044 || sk.radius[p] < 0.085 || sk.parent[p] < 0 || sk.y[p] < 2.8) continue;
     const group = children.get(p);
     if (group) group.push(i);
     else children.set(p, [i]);
@@ -407,6 +407,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines) {
             !reserved &&
             next >= 0 &&
             !hidden.has(next) &&
+            nodeState?.[next] !== 2 &&
             (incoming ? degree[next] === 1 && sk.parent[next] >= 0 && sk.y[next] > 2.65 : degree[id] === 1);
           if (remaining > room * 0.9 && canExtend) {
             swallowed.push(id);

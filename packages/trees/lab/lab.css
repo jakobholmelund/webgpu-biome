@@ -879,13 +879,32 @@ body.bare #compare-plinths { display: none; }
   margin-top: 4px;
 }
 .dna-age-row input[type="range"] { flex: 1; accent-color: var(--green); }
-#dna-age-val {
+#dna-age-val,
+#dna-wind-bias-val {
   min-width: 42px;
   text-align: right;
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+.dna-env-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin-top: 6px;
+}
+.dna-env-row select {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper-warm);
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 11.5px;
 }
 .dna-code-actions {
   display: flex;
