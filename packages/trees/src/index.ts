@@ -1,4 +1,5 @@
-export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, cookTrees, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { COOKED_TREES_MAGIC, COOKED_TREES_VERSION, type CookTreesOptions, type CookedGeometryData, type CookedTreesPack, type CookedVariantEntry, isCookedTrees, packCookedTrees, unpackCookedTrees } from "./cooked.ts";
 export { TREES_VERSION, clearStoredTrees } from "./store.ts";
 export { type BakedPineShootsOptions, type BakedPineShootsStats, isBakedPineSpecies } from "./bakedPineShoots.ts";
 export {

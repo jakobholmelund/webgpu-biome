@@ -45,7 +45,17 @@ import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTE
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
 import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
-import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
+import { encodeHalfBits, halfAttribute, halfAttributeFromBits, heldHalf, indexAttribute } from "./half.ts";
+import {
+  type CookTreesOptions,
+  type CookedGeometryData,
+  type CookedTreesPack,
+  type CookedVariantEntry,
+  cloneCookedPieces,
+  scansSigOf,
+  unpackCookedTrees,
+  variantShapeKeyOf,
+} from "./cooked.ts";
 import { BOUGH_HANDOFF, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
@@ -433,6 +443,13 @@ export interface TreesOptions {
    * drawn as the eye sees 32-bit ones drawn; `"full"`, 32-bit floats, as 0.3.0 held them. The indices are 16-bit either way where they fit, which changes nothing drawn.
    */
   vertices?: "half" | "full";
+  /**
+   * Pre-cooked `.ctrees` binary asset pack (or unpacked `CookedTreesPack`). When matched on variants, growth model,
+   * `look`, `ownRoots`, `maxBones`, and `scans`, `createTrees` / `createTreesAsync` skips procedural tree growth,
+   * `bakeLight`, meshing, bone rigging, and FP16 conversion for < 40 ms cold loads. Any variant missing from the pack
+   * falls back seamlessly to live generation.
+   */
+  cooked?: Uint8Array | ArrayBuffer | CookedTreesPack;
 }
 
 export interface Trees {
@@ -510,10 +527,28 @@ export interface Trees {
  * (mips.ts): worked out once a page, then shared.
  */
 const atlasMips: Partial<Record<"painterly" | "sculpted" | "sheets" | "leaves" | "dabs", Pixels[]>> = {};
-function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs", cell = MARK_CELL, from?: Pixels, fill = 0): THREE.DataTexture {
-  const levels = (atlasMips[which] ??= coverageMips(from ?? (which === "painterly" ? painterlyAtlasPixels() : which === "sculpted" ? sculptedAtlasPixels() : which === "sheets" ? sheetAtlasPixels() : leafAtlasPixels()), cell, ALPHA_CUT, fill));
+function markAtlas(which: "painterly" | "sculpted" | "sheets" | "leaves" | "dabs", cell = MARK_CELL, from?: () => Pixels, fill = 0): THREE.DataTexture {
+  const levels = (atlasMips[which] ??= coverageMips(
+    from
+      ? from()
+      : which === "painterly"
+        ? painterlyAtlasPixels()
+        : which === "sculpted"
+          ? sculptedAtlasPixels()
+          : which === "sheets"
+            ? sheetAtlasPixels()
+            : getLeafAtlasPixels(),
+    cell,
+    ALPHA_CUT,
+    fill,
+  ));
   return atlasTexture(levels, which === "sheets" ? 4 : 1);
 }
+let cachedLeafAtlasPixels: Pixels | null = null;
+function getLeafAtlasPixels(): Pixels {
+  return (cachedLeafAtlasPixels ??= leafAtlasPixels());
+}
+const drawnCardsCache = new Map<string, Pixels[]>();
 
 /**
  * The painterly look's painted marks' mips (paintedMarks.ts), once they came: worked out once a page for each
@@ -617,6 +652,8 @@ function yieldToPage(): Promise<void> {
  */
 export function clearTreeCaches(): void {
   drawnPalms = null;
+  cachedLeafAtlasPixels = null;
+  drawnCardsCache.clear();
   letWorkersGo();
   laidPalms.clear();
   for (const k of Object.keys(atlasMips) as (keyof typeof atlasMips)[]) delete atlasMips[k];
@@ -705,7 +742,10 @@ function letGoOfNodes(m: THREE.Material): void {
 
 /** The page's copy of a set of pieces let go once its meshes are made (`attributesOf`): its ranges stay, for the bake's draws. */
 function letGoOfPieces(set: Pieces): void {
-  for (const a of Object.values(set.attributes)) a.array = new Float32Array(0);
+  for (const a of Object.values(set.attributes)) {
+    a.array = new Float32Array(0);
+    a.halfBits = undefined;
+  }
   set.index = new Uint32Array(0);
   delete set.vertexNodes;
 }
@@ -901,8 +941,66 @@ function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
   return options.grow ? options.grow(a.species, a.size, a.seed, a.stand) : growByModel(a);
 }
 
+/** Match an optional `options.cooked` binary pack against `pre`: instant pre-baked geometry or partial variant cache. */
+function matchCookedOptions(
+  options: TreesOptions,
+  pre: TreesPlan,
+): { pack: CookedTreesPack; exactGeometry: boolean; byKey: Map<string, CookedVariantEntry> } | null {
+  if (!options.cooked) return null;
+  const pack = unpackCookedTrees(options.cooked);
+  const species = options.species;
+  const keys = pre.plan.variants.map((v) => variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
+  const byKey = new Map<string, CookedVariantEntry>();
+  for (const v of pack.variants) byKey.set(v.key, v);
+  const look: TreeLook = options.look ?? "stylized";
+  const model = options.growthModel ?? "classic";
+  const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
+  const vertices: "half" | "full" = options.vertices ?? "half";
+  const geom = pack.geometry;
+  const exactGeometry = Boolean(
+    geom &&
+      !options.grow &&
+      geom.look === look &&
+      geom.ownRoots === pre.globalOwnRoots &&
+      geom.maxBones === engineMaxBones &&
+      geom.vertices === vertices &&
+      geom.scansSig === scansSigOf(options.scans, look, model) &&
+      pack.variants.length === keys.length &&
+      keys.every((k, i) => pack.variants[i].key === k),
+  );
+  return { pack, exactGeometry, byKey };
+}
+
 export function createTrees(options: TreesOptions): Trees {
-  return buildTrees(options, treesPlan(options));
+  const pre = treesPlan(options);
+  const matched = matchCookedOptions(options, pre);
+  if (matched?.exactGeometry && matched.pack.geometry) {
+    return buildTrees(options, pre, {
+      grown: matched.pack.variants.map((v) => v.grown),
+      volumes: matched.pack.variants.map((v) => v.volume),
+      geometry: matched.pack.geometry,
+    });
+  }
+  if (matched) {
+    const species = options.species;
+    const grown: GrownTree[] = [];
+    const volumes: LightVolume[] = [];
+    for (const v of pre.plan.variants) {
+      const ga = growArgs(options, v);
+      const lai = laiOf(species[v.species]);
+      const hit = matched.byKey.get(variantShapeKeyOf(ga, lai));
+      if (hit) {
+        grown.push(hit.grown);
+        volumes.push(hit.volume);
+      } else {
+        const g = growVariant(options, ga);
+        grown.push(g);
+        volumes.push(bakeLight(g, { lai }));
+      }
+    }
+    return buildTrees(options, pre, { grown, volumes });
+  }
+  return buildTrees(options, pre);
 }
 
 /** How `createTreesAsync` makes a set of trees. */
@@ -940,13 +1038,25 @@ export interface MakeTreesOptions {
  * draws its own until they come. The page keeps its turns while they grow: a host's loading card goes on moving.
  */
 export async function createTreesAsync(options: TreesOptions, make: MakeTreesOptions = {}): Promise<Trees> {
+  const pre = treesPlan(options);
+  const matched = matchCookedOptions(options, pre);
+  // Instant fast path: 100% cooked geometry match needs zero Web Workers and zero IndexedDB queries.
+  if (matched?.exactGeometry && matched.pack.geometry) {
+    const V = pre.plan.variants.length;
+    make.progress?.(V, V);
+    make.dealt?.();
+    return buildTrees(options, pre, {
+      grown: matched.pack.variants.map((v) => v.grown),
+      volumes: matched.pack.variants.map((v) => v.volume),
+      geometry: matched.pack.geometry,
+    });
+  }
   // (A host's own growing is its own: never kept, and never in a worker, which cannot be handed a function.)
   const keep = make.cache !== false && !options.grow;
   const most = make.workers === false || options.grow ? 0 : Math.max(1, Math.floor(make.workers ?? defaultWorkers()));
   // (The workers made first, to start in the page's next turn: made with their jobs, they would wait out whatever
   // holds the page then (a host building its scene) before they could begin.)
   if (most > 0) makeWorkersAhead(Math.min(most, options.trees instanceof Float32Array ? Math.floor(options.trees.length / TREE_STRIDE) : options.trees.length));
-  const pre = treesPlan(options);
   // (The host told once the growing and the palms' jobs are with the workers: `dealt`.)
   let growDealt!: () => void;
   const growHanded = new Promise<void>((r) => (growDealt = r));
@@ -960,7 +1070,7 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
   };
   void Promise.all([growHanded, palmHanded]).then(tellDealt);
   try {
-    return await grownAndPut(options, make, pre, keep, most, growDealt, palmDealt);
+    return await grownAndPut(options, make, pre, keep, most, growDealt, palmDealt, matched?.byKey);
   } finally {
     growDealt();
     palmDealt();
@@ -968,7 +1078,16 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
 }
 
 /** `createTreesAsync`, once it has its plan: the variants grown, the palms' pictures laid, the trees put together. */
-async function grownAndPut(options: TreesOptions, make: MakeTreesOptions, pre: TreesPlan, keep: boolean, most: number, growDealt: () => void, palmDealt: () => void): Promise<Trees> {
+async function grownAndPut(
+  options: TreesOptions,
+  make: MakeTreesOptions,
+  pre: TreesPlan,
+  keep: boolean,
+  most: number,
+  growDealt: () => void,
+  palmDealt: () => void,
+  cookedByKey?: Map<string, CookedVariantEntry>,
+): Promise<Trees> {
   await yieldToPage();
   const species = options.species;
   const variants = pre.plan.variants;
@@ -1027,15 +1146,21 @@ async function grownAndPut(options: TreesOptions, make: MakeTreesOptions, pre: T
       })()
     : (async () => {
         const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots }, keep }));
-        // (What was kept, looked for all at once, before any is kept: a look waits for every keeping before it.)
-        // (In as many looks as there are workers, side by side: each reads and hands over its own share. Begun by
-        // the workers as they come, beside whatever they are doing (another set's growing, the palms' pictures):
-        // the growing is dealt only once they are answered.)
-        const looks = Math.max(1, Math.min(most, jobs.length));
-        const share = Math.ceil(jobs.length / looks);
-        const kept: (GrownVariant | null)[] = keep
-          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: jobs.slice(k * share, (k + 1) * share), keep: false }, { now: true }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
-          : jobs.map(() => null);
+        const cookedHits: (GrownVariant | null)[] = cookedByKey
+          ? variants.map((v) => {
+              const hit = cookedByKey.get(variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
+              return hit ? { grown: hit.grown, volume: hit.volume } : null;
+            })
+          : variants.map(() => null);
+        // Look up in IndexedDB only the variants not already served by `cooked`.
+        const needKeep = jobs.filter((_, i) => !cookedHits[i]);
+        const looks = Math.max(1, Math.min(most, Math.max(1, needKeep.length)));
+        const share = Math.ceil(needKeep.length / looks);
+        const keptNeed: (GrownVariant | null)[] = keep && needKeep.length > 0
+          ? (await Promise.all(Array.from({ length: looks }, (_, k) => run({ kind: "keptAll", of: needKeep.slice(k * share, (k + 1) * share), keep: false }, { now: true }) as unknown as Promise<(GrownVariant | null)[]>))).flat()
+          : needKeep.map(() => null);
+        let needAt = 0;
+        const kept: (GrownVariant | null)[] = jobs.map((_, i) => cookedHits[i] ?? keptNeed[needAt++]);
         // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
         let left = kept.filter((k) => !k).length;
         if (left === 0) growDealt();
@@ -1132,45 +1257,23 @@ export async function createTreesStandIn(options: TreesOptions, make: MakeTreesO
   );
 }
 
-/** The variants grown and their boxes of light, when made beforehand (`createTreesAsync`). */
+/** The variants grown and their boxes of light, when made beforehand (`createTreesAsync` or `cooked`). */
 interface Made {
   grown: GrownTree[];
   volumes: LightVolume[];
   /** Each variant's wood, built alone (work.ts): laid together (`joinPieces`), it is the wood built at once. */
   wood?: VariantWood[];
+  /** Pre-meshed, bone-rigged, FP16-encoded GPU asset pack (`cookTrees`). */
+  geometry?: CookedGeometryData;
 }
 
-/** `buildSteps` run through at once. */
-function buildTrees(options: TreesOptions, pre: TreesPlan, made?: Made): Trees {
-  const steps = buildSteps(options, pre, made);
-  for (;;) {
-    const r = steps.next();
-    if (r.done) return r.value;
-  }
-}
-
-/**
- * A set of trees put together from its plan (and what was made beforehand, `made`), a step at a time: each `yield`
- * between two steps is where `createTreesAsync` gives the page its turn. `createTrees` runs it through at once.
- */
-function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Generator<undefined, Trees, undefined> {
-  let species = options.species;
-  const { N, stumpB, hasStump, explicitFootFlag, baseOwnRoots, globalOwnRoots, effectiveFeet, plan } = pre;
-  let unpackedRoots = unpackRootSegments(options.roots, N);
+/** Resolve look/scan configuration shared between live tree building and `cookTrees`. */
+function resolveFoliageSetup(options: TreesOptions) {
   const model = options.growthModel ?? "classic";
-  const grown = made?.grown ?? plan.variants.map((v) => growVariant(options, growArgs(options, v)));
-  const V = plan.variants.length;
-  const world = options.world ?? {};
-
-  const group = new THREE.Group();
-  group.name = "trees";
   const look: TreeLook = options.look ?? "stylized";
   const real = look === "real";
-  // (The realistic look's photographs: which each species wears, and the bark sets the trees here need, each
-  // a layer of the bark texture (scans.ts).)
   const scanOpts = options.scans === false ? null : (options.scans ?? {});
   const scanned = real && scanOpts !== null;
-  // (Where this set of trees fetches its pictures from, its own: another set's `base` leaves it be.)
   const source = scanSource(scanOpts?.base);
   const seasonal = model === "seasonal" && !options.grow;
   const cambium = model === "cambium" && !options.grow;
@@ -1192,11 +1295,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // Make each pad out of needle tufts. A whole canopy photograph at every shoot obscures the forks.
     return useShootPads(sp, sl) ? { ...sl, cushion: "drawn", cushionFar: undefined, cushionSize: scanOpts?.looks?.[sp.name]?.cushionSize ?? 1.5 } : sl;
   };
-  let looks = species.map(foliageLook);
-  const bakedPineMask = species.map((sp, i) => bakedPineEnabled && isBakedPineSpecies(sp, looks[i]));
-  const hasBakedPines = bakedPineMask.some(Boolean) && N > 0 && V > 0;
-  const bakedBlendStart = bakedPineConfig?.blendStart ?? DEFAULT_BAKED_BLEND_START;
-  const bakedBlendWidth = bakedPineConfig?.blendWidth ?? DEFAULT_BAKED_BLEND_WIDTH;
   const detailFor = (sp: TreeSpecies, l: ScanLook): FixedCards["close"] => {
     if (!scanned || !shootFoliage || l.flowers) return;
     if (bakedPineEnabled && isBakedPineSpecies(sp, l)) return;
@@ -1207,6 +1305,302 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return { needles, replaceBough: needles && !!l.branchSpray, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite",
       length: needles ? needleOf(l) : l.leafCm / 100, hang: l.hang ?? 0, branched };
   };
+  return {
+    look,
+    real,
+    scanOpts,
+    scanned,
+    source,
+    seasonal,
+    cambium,
+    shootFoliage,
+    bakedPineConfig,
+    bakedPineEnabled,
+    useShootPads,
+    foliageLook,
+    detailFor,
+    lobed: !real && look !== "stylized",
+  };
+}
+
+/** Build bone rigs, wind rigs, foliage cards/sheets/dabs/fronds, wood pieces, and bind `aBone`. */
+function buildVariantFoliageAndWood(params: {
+  options: TreesOptions;
+  pre: TreesPlan;
+  grown: GrownTree[];
+  looks: ScanLook[];
+  setup: ReturnType<typeof resolveFoliageSetup>;
+  closeByVariant: FixedCards["close"][];
+  builtWood?: VariantWood[];
+  lobes?: ReturnType<typeof crownLobes>[];
+  boneRigs?: ReturnType<typeof buildTreeBoneRig>[];
+}) {
+  const { options, pre, grown, looks, setup, closeByVariant, builtWood } = params;
+  const { look, real, scanned, lobed } = setup;
+  const species = options.species;
+  const { plan, globalOwnRoots } = pre;
+  const isPalm = grown.map((g) => !!g.palm);
+  const lobeShape = LOOK_LOBES[look];
+  const lobes = params.lobes ?? (lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
+  const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
+  const boneRigs = params.boneRigs ?? grown.map((g) => buildTreeBoneRig(g, { maxBones: engineMaxBones }));
+  const sheetKinds = look === "painterly" || real ? plan.variants.map((v) => sheetKindOf(species[v.species])) : plan.variants.map(() => -1);
+  const sheeted = sheetKinds.map((k) => k >= 0);
+  const closedOf = (sp: number) => Math.min(1, Math.max(0, (CUSHION_OPEN - species[sp].openness) / (CUSHION_OPEN - CUSHION_CLOSED))) ** 2;
+  const cushionCardsOf = (sp: number) => looks[sp].cushionCards ?? Math.round(1 + (CUSHION_CARDS - 1) * closedOf(sp));
+  const cushionSizeByClosed = (sp: number) => CUSHION_SIZE_OPEN + (CUSHION_SIZE - CUSHION_SIZE_OPEN) * closedOf(sp);
+  const cushionSizeOf = (sp: number) => looks[sp].cushionSize ?? cushionSizeByClosed(sp);
+  const fixedCards: (FixedCards | null)[] = plan.variants.map((v, vIdx) => {
+    const l = looks[v.species];
+    const half = scanned ? nearCardHalf(l) : 0;
+    if (half <= 0) return null;
+    const sp = species[v.species];
+    const hasGrafts = Boolean(grown[vIdx]?.grafts && grown[vIdx]!.grafts!.count > 0);
+    return l.spray === "whole" || l.spray === "fan" ? { half, fill: 1, most: 2, big: 0, bigSize: 1, hang: 0 } : l.spray === "tufts"
+      ? l.cushion
+        ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
+        : hasGrafts && sp.openness >= 0.38
+          ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * (sp.openness >= 0.55 ? 0.92 : 1.12), most: l.branchSpray ? 28 : 44, big: sp.openness >= 0.52 ? 0 : 1, bigSize: 0.62, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: sp.openness >= 0.52 ? 2 : 4 }
+          : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness), most: l.branchSpray ? 25 : 42, big: l.branchSpray ? (l.cushionCards ?? 3) : sp.openness >= 0.45 ? 1 : 2, bigSize: l.branchSpray ? (l.cushionSize ?? 1) : 0.78, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: 5 }
+      : l.spray === "sprays"
+        ? l.cushion
+          ? { half, fill: 0.5 * (l.padThick ? 1 : CUSHION_SPRAYS), most: 24, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: l.padThick ? PAD_SPRAY_HANG : 0, clothe: l.padThick ? PAD_CLOTHE : 0 }
+          : { half, fill: 0.58, most: 40, big: 1, bigSize: 0.82, hang: l.hang ?? 0, clothe: 2 }
+        : hasGrafts && sp.openness >= 0.34
+          ? { half, fill: 0.68, most: 44, big: sp.openness >= 0.40 ? 0 : 1, bigSize: 0.64, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 }
+          : { half, fill: 0.62, most: 42, big: sp.openness >= 0.35 ? 1 : 2, bigSize: 0.76, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 };
+  });
+  for (let i = 0; i < fixedCards.length; i++) {
+    const cards = fixedCards[i];
+    if (cards) cards.close = closeByVariant[i];
+  }
+  const noDabs = sheeted.map((k, v) => k || isPalm[v]);
+  const midRises = plan.variants.map((v) => (looks[v.species].branchSpray ? 0.48 : looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
+  const cushioned = plan.variants.map((v) => scanned && !!looks[v.species].cushion);
+  const midSizes = plan.variants.map((v) => {
+    const l = looks[v.species];
+    if (!scanned) return 1.06;
+    if (l.branchSpray) return (l.cushionSize ?? 1) * 1.10;
+    if (l.cushionFar) return CANOPY_SIZE;
+    if (!l.cushion) return 1.06;
+    return Math.max(
+      ((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * cushionSizeOf(v.species)) / cushionSizeByClosed(v.species),
+      l.padThick ? cushionSizeOf(v.species) * PAD_MID : 0,
+    );
+  });
+  const dabSets: Pieces[] = TIER_SHAPES.map((s, t) =>
+    real && t === 0
+      ? cardPieces(grown, 12, 0.8, noDabs, fixedCards, undefined, cushioned, undefined, true)
+      : real && t === 1
+        ? cardPieces(grown, 4, 1.06, noDabs, undefined, midRises, cushioned, midSizes)
+        : lobed
+          ? withLobes(dabPieces(grown, s, "leaves", t <= 1 ? noDabs : isPalm), lobes)
+          : dabPieces(grown, s, "leaves", isPalm),
+  );
+  const frondSets: Pieces[] = TIER_SHAPES.map((_, t) => palmPieces(grown, t));
+  const sheetSets: Pieces[] = TIER_SHAPES.map((_, t) => {
+    const p = sheetPieces(grown, t <= 1 ? sheetKinds : sheetKinds.map(() => -1), t === 1);
+    return lobed ? withLobes(p, lobes) : p;
+  });
+  const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
+  const nearWood = builtWood
+    ? { upper: joinPieces(builtWood.map((w) => w.upper)), footClose: joinPieces(builtWood.map((w) => w.footClose)), footFar: joinPieces(builtWood.map((w) => w.footFar)) }
+    : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
+  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) =>
+    t === 0 ? nearWood.upper : builtWood ? joinPieces(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false),
+  );
+  for (const w of builtWood ?? []) for (const p of [w.upper, w.footClose, w.footFar, w.mid, w.far]) letGoOfPieces(p);
+  const withBoneAttr = (sets: Pieces[], kind: "wood" | "foliage" | "sheet" | "stroke" | "palm") => {
+    for (const s of sets) {
+      if (s.index.length > 0) s.attributes.aBone = { array: bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes), size: 2 };
+    }
+  };
+  withBoneAttr(dabSets, "foliage");
+  withBoneAttr(sheetSets, "sheet");
+  withBoneAttr(strokeSets, "stroke");
+  withBoneAttr(frondSets, "palm");
+  withBoneAttr(woodSets, "wood");
+  withBoneAttr([nearWood.footClose, nearWood.footFar], "wood");
+  return { sheeted, lobes, boneRigs, dabSets, frondSets, sheetSets, strokeSets, woodSets, nearWood };
+}
+
+/**
+ * Pre-cook all variants, radiative light volumes, bone rigs, wind rigs, and FP16-quantized meshes for a forest
+ * into a `CookedTreesPack` (serialize via `packCookedTrees`). Eliminates runtime tree growth and meshing.
+ */
+export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}): CookedTreesPack {
+  const pre = treesPlan(options);
+  const species = options.species;
+  const setup = resolveFoliageSetup(options);
+  const grown = pre.plan.variants.map((v) => growVariant(options, growArgs(options, v)));
+  const volumes = grown.map((g, i) => bakeLight(g, { lai: laiOf(species[pre.plan.variants[i].species]) }));
+  const includeGeometry = cookOpts.includeGeometry !== false;
+  const keepGrafts = cookOpts.keepGrafts ?? !includeGeometry;
+  const maxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(cookOpts.maxBones ?? options.maxBones ?? ENGINE_MAX_BONES)));
+  const vertices: "half" | "full" = options.vertices ?? "half";
+
+  let geometry: CookedGeometryData | undefined;
+  if (includeGeometry) {
+    const looks = species.map(setup.foliageLook);
+    const closeByVariant = pre.plan.variants.map((v) => setup.detailFor(species[v.species], looks[v.species]));
+    const isPalm = grown.map((g) => !!g.palm);
+    const impBounds = grown.map((g) => impostorBounds(g));
+    const windRigs = pre.plan.variants.map((v, i) => computeVariantWindRig(grown[i], species[v.species]));
+    const lobeShape = LOOK_LOBES[setup.look];
+    const lobes = setup.lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : [];
+    const boneRigs = grown.map((g) => buildTreeBoneRig(g, { maxBones }));
+    const packedRigs = boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[pre.plan.variants[i].species].architecture));
+    const built = buildVariantFoliageAndWood({
+      options: { ...options, maxBones },
+      pre,
+      grown,
+      looks,
+      setup,
+      closeByVariant,
+      lobes,
+      boneRigs,
+    });
+    const finalizePieces = (p: Pieces, isFrondSet: boolean): Pieces => {
+      const attrs: Pieces["attributes"] = {};
+      for (const [name, a] of Object.entries(p.attributes)) {
+        if (vertices === "half" && heldHalf(name, isFrondSet)) {
+          attrs[name] = { array: new Float32Array(0), size: a.size, halfBits: encodeHalfBits(a.array, a.size) };
+        } else {
+          attrs[name] = { array: a.array, size: a.size };
+        }
+      }
+      let idx: Uint32Array | Uint16Array = p.index;
+      if (idx instanceof Uint32Array) {
+        let most = 0;
+        for (let i = 0; i < idx.length; i++) if (idx[i] > most) most = idx[i];
+        if (most < 0x10000) idx = new Uint16Array(idx);
+      }
+      return { attributes: attrs, index: idx, ranges: p.ranges };
+    };
+    const model = options.growthModel ?? "classic";
+    const usedSpecies = [...new Set(pre.plan.variants.map((v) => v.species))].sort((a, b) => a - b);
+    let placeholderMips: Pixels[] | undefined;
+    if (setup.look === "stylized") {
+      placeholderMips = (atlasMips.dabs ??= coverageMips(makeDabPixels(), 128, ALPHA_CUT, 0));
+    } else if (setup.scanned) {
+      const cardRows = Math.max(1, usedSpecies.length);
+      const C = 32;
+      const drawn = getLeafAtlasPixels();
+      const px: Pixels = { data: new Uint8Array(SPRAY_COLS * C * cardRows * C * 4), width: SPRAY_COLS * C, height: cardRows * C };
+      usedSpecies.forEach((sp, row) => {
+        const kind = Math.max(0, LEAF_KIND_ROWS.indexOf(species[sp].leafKind));
+        for (let c = 0; c < SPRAY_COLS; c++) {
+          const { u0, v0 } = leafCell(kind, c % 2);
+          const sx = Math.round(u0 * drawn.width);
+          const sy = Math.round(v0 * drawn.height);
+          const step = Math.max(1, Math.floor(256 / C));
+          for (let j = 0; j < C; j++) {
+            const srcRow = (sy + j * step) * drawn.width + sx;
+            const dstRow = (row * C + j) * px.width + c * C;
+            for (let i = 0; i < C; i++) {
+              const si = (srcRow + i * step) * 4;
+              const di = (dstRow + i) * 4;
+              px.data[di] = drawn.data[si];
+              px.data[di + 1] = drawn.data[si + 1];
+              px.data[di + 2] = drawn.data[si + 2];
+              px.data[di + 3] = drawn.data[si + 3];
+            }
+          }
+        }
+        if (setup.detailFor(species[sp], looks[sp])) drawCloseOrgans(px, row, C, undefined, looks[sp]);
+      });
+      placeholderMips = coverageMips(px, C, ALPHA_CUT, 0);
+    }
+    const lightAtlas = packLightAtlas(volumes);
+    geometry = {
+      look: setup.look,
+      ownRoots: pre.globalOwnRoots,
+      maxBones,
+      scansSig: scansSigOf(options.scans, setup.look, model),
+      vertices,
+      lobes,
+      boneRigs,
+      windRigs,
+      packedRigs,
+      impBounds,
+      dabSets: built.dabSets.map((s) => finalizePieces(s, false)),
+      sheetSets: built.sheetSets.map((s) => finalizePieces(s, false)),
+      strokeSets: built.strokeSets.map((s) => finalizePieces(s, false)),
+      frondSets: built.frondSets.map((s) => finalizePieces(s, true)),
+      woodSets: built.woodSets.map((s) => finalizePieces(s, false)),
+      footClose: finalizePieces(built.nearWood.footClose, false),
+      footFar: finalizePieces(built.nearWood.footFar, false),
+      lightAtlas,
+      ...(placeholderMips ? { placeholderMips } : {}),
+    };
+  }
+
+  const variants: CookedVariantEntry[] = pre.plan.variants.map((v, i) => {
+    const g = grown[i];
+    const storedGrown: GrownTree = keepGrafts || !g.grafts
+      ? g
+      : {
+          size: g.size,
+          skeleton: g.skeleton,
+          clumps: g.clumps,
+          ...(g.nodeState ? { nodeState: g.nodeState } : {}),
+          ...(g.clumpEthylene ? { clumpEthylene: g.clumpEthylene } : {}),
+          ...(g.forkSections ? { forkSections: g.forkSections } : {}),
+          ...(g.joinedForks !== undefined ? { joinedForks: g.joinedForks } : {}),
+          ...(g.buttress !== undefined ? { buttress: g.buttress } : {}),
+          ...(g.habit ? { habit: g.habit } : {}),
+          ...(g.palm ? { palm: g.palm } : {}),
+          ...(g.leafArea !== undefined ? { leafArea: g.leafArea } : {}),
+          ...(g.clumpShare !== undefined ? { clumpShare: g.clumpShare } : {}),
+          ...(g.singleStem !== undefined ? { singleStem: g.singleStem } : {}),
+        };
+    return {
+      key: variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])),
+      speciesName: species[v.species].name,
+      grown: storedGrown,
+      volume: volumes[i],
+    };
+  });
+
+  return {
+    version: 1,
+    growthModel: options.growthModel ?? "classic",
+    variants,
+    ...(geometry ? { geometry } : {}),
+  };
+}
+
+/** `buildSteps` run through at once. */
+function buildTrees(options: TreesOptions, pre: TreesPlan, made?: Made): Trees {
+  const steps = buildSteps(options, pre, made);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * A set of trees put together from its plan (and what was made beforehand, `made`), a step at a time: each `yield`
+ * between two steps is where `createTreesAsync` gives the page its turn. `createTrees` runs it through at once.
+ */
+function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Generator<undefined, Trees, undefined> {
+  let species = options.species;
+  const { N, stumpB, hasStump, explicitFootFlag, baseOwnRoots, globalOwnRoots, effectiveFeet, plan } = pre;
+  let unpackedRoots = unpackRootSegments(options.roots, N);
+  const grown = made?.grown ?? plan.variants.map((v) => growVariant(options, growArgs(options, v)));
+  const V = plan.variants.length;
+  const world = options.world ?? {};
+  const cookedGeom = made?.geometry;
+
+  const group = new THREE.Group();
+  group.name = "trees";
+  const setup = resolveFoliageSetup(options);
+  const { look, real, scanOpts, scanned, source, useShootPads, foliageLook, detailFor, bakedPineConfig, bakedPineEnabled, lobed } = setup;
+  let looks = species.map(foliageLook);
+  const bakedPineMask = species.map((sp, i) => bakedPineEnabled && isBakedPineSpecies(sp, looks[i]));
+  const hasBakedPines = bakedPineMask.some(Boolean) && N > 0 && V > 0;
+  const bakedBlendStart = bakedPineConfig?.blendStart ?? DEFAULT_BAKED_BLEND_START;
+  const bakedBlendWidth = bakedPineConfig?.blendWidth ?? DEFAULT_BAKED_BLEND_WIDTH;
   const closeByVariant = plan.variants.map(v => detailFor(species[v.species], looks[v.species]));
   const closeFoliage = closeByVariant.some(Boolean);
   const TOTAL_LISTS = LISTS + 2 + Number(closeFoliage);
@@ -1227,18 +1621,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const palms = grown.some((g) => g.palm);
   const ballLayer = scanned && palms ? layerOf("palmPineapple") : 0;
   const bootsLayer = scanned && palms ? layerOf("palmLattice") : 0;
-  // (Every look but the realistic one lays its leaves as dabs lit over the crown's lobes, as far as its style's
-  // `lobe` says: the painted look's says not at all.)
-  const lobed = !real && look !== "stylized";
   // (Whether any species here keeps its flowers on its cards (`ScanLook.flowers`): the shaders colour them only then.)
   const flowered = scanned && usedSpecies.some((s) => !!looks[s].flowers);
   const style: TreeStyle = { ...LOOK_STYLES[look] };
   // (A lobed look's crowns gathered into lobes, which their dabs are lit over: lobes.ts.)
   const lobeShape = LOOK_LOBES[look];
-  const lobes = lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : [];
+  const lobes = cookedGeom?.lobes ?? (lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
   // (Each variant's box of light: its own leaves and wood, and the sky they leave it. light.ts, `laiOf`.)
   const volumes: LightVolume[] = made?.volumes ?? grown.map((g, i) => bakeLight(g, { lai: laiOf(species[plan.variants[i].species]) }));
-  yield;
+  if (!cookedGeom) yield;
   const detail: TreeDetail = { ...DEFAULT_DETAIL };
   const show = { near: true, mid: true, far: true, wood: true, leaves: true };
 
@@ -1302,16 +1693,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const starts: number[] = [];
   counts.reduce((sum, n, v) => ((starts[v] = sum), sum + n), 0);
   const impLayout = impostorLayout(V, options.impostors);
-  const impBounds = grown.map((g) => impostorBounds(g));
+  const impBounds = cookedGeom?.impBounds ?? grown.map((g) => impostorBounds(g));
   const V1 = Math.max(1, V);
   const isPalm = grown.map((g) => !!g.palm);
   const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
-  const boneRigs = grown.map((g) => buildTreeBoneRig(g, { maxBones: engineMaxBones }));
-  yield;
-  const windRigs = plan.variants.map((v, i) => computeVariantWindRig(grown[i], species[v.species]));
-  yield;
-  const packedRigs = boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[plan.variants[i].species].architecture));
-  yield;
+  const boneRigs = cookedGeom?.boneRigs ?? grown.map((g) => buildTreeBoneRig(g, { maxBones: engineMaxBones }));
+  if (!cookedGeom) yield;
+  const windRigs = cookedGeom?.windRigs ?? plan.variants.map((v, i) => computeVariantWindRig(grown[i], species[v.species]));
+  if (!cookedGeom) yield;
+  const packedRigs = cookedGeom?.packedRigs ?? boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[plan.variants[i].species].architecture));
+  if (!cookedGeom) yield;
   const totalRigVec4s = packedRigs.reduce((acc, p) => acc + p.length / 4, 0);
   // Extra directory row (V1 * 5) only for scenes with physical foliage. Rigs follow the directory.
   let rigVec4Cursor = V1 * (closeFoliage ? 6 : 5);
@@ -1413,7 +1804,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const lightBoxAttr = new THREE.StorageBufferAttribute(lightBoxData, 4);
   const lightBoxR = storage(lightBoxAttr, "vec4", lightBoxData.length / 4).toReadOnly();
   // (Its sizes kept, which the shaders read; its cells only the texture's, let go of once the graphics card has them.)
-  const { data: lightCells, ...lightPack } = packLightAtlas(volumes);
+  const { data: lightCells, ...lightPack } = cookedGeom?.lightAtlas ?? packLightAtlas(volumes);
   // Keep `vol.sky` alive until `createBakedPineShoots` samples it below, where `vol.sky` is zeroed.
   const lightTex = freedOnceUploaded(new THREE.Data3DTexture(lightCells, lightPack.width, lightPack.height, lightPack.depth));
   /** The light boxes' slots in their texture, for the render shaders (`uRigsAt`): how many to a column, and the texture's size. */
@@ -1493,116 +1884,33 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // clump keep a crown of leaves at a cost the mid tier can carry.)
   // (A conifer's near boughs, in the painterly and the realistic looks, are sheets lying along them, and not
   // dabs or cards: `sheetPieces`.)
-  const sheetKinds = look === "painterly" || real ? plan.variants.map((v) => sheetKindOf(species[v.species])) : plan.variants.map(() => -1);
-  const sheeted = sheetKinds.map((k) => k >= 0);
-  // (With the photographs, the near cards are a species' own sprays at their size, a third of a metre or so,
-  // many to a clump; a palm's, its whole leaves, as before.)
-  /** How closed a pine's crown is, for its cushions: 1 a stone pine's or a Monterey pine's (openness 0.25), 0 an Aleppo pine's (0.6). */
-  // (Squared: a crown half way (a Scots pine's, 0.4) is more open than half way, its heavy limbs showing between its clumps.)
-  const closedOf = (sp: number) => Math.min(1, Math.max(0, (CUSHION_OPEN - species[sp].openness) / (CUSHION_OPEN - CUSHION_CLOSED))) ** 2;
-  // (How many cushion cards to a clump near to, and how big (half width over the clump's radius): as closed as the
-  // crown is, or as its look says (`ScanLook.cushionCards`, `cushionSize`); a mid card as much bigger as its big card is.)
-  const cushionCardsOf = (sp: number) => looks[sp].cushionCards ?? Math.round(1 + (CUSHION_CARDS - 1) * closedOf(sp));
-  const cushionSizeByClosed = (sp: number) => CUSHION_SIZE_OPEN + (CUSHION_SIZE - CUSHION_SIZE_OPEN) * closedOf(sp);
-  const cushionSizeOf = (sp: number) => looks[sp].cushionSize ?? cushionSizeByClosed(sp);
-  const fixedCards: (FixedCards | null)[] = plan.variants.map((v, vIdx) => {
-    const l = looks[v.species];
-    const half = scanned ? nearCardHalf(l) : 0;
-    if (half <= 0) return null;
-    const sp = species[v.species];
-    const hasGrafts = Boolean(grown[vIdx]?.grafts && grown[vIdx]!.grafts!.count > 0);
-    // (A palm's: two of its leaves (or long stretches of one) a clump, and no big cards under them.)
-    return l.spray === "whole" || l.spray === "fan" ? { half, fill: 1, most: 2, big: 0, bigSize: 1, hang: 0 } : l.spray === "tufts"
-        ? // (A pine's shoots, each a few tufts with air between: as many to a clump as it is dense, and no big
-          // card under them, whose picture a clump wide, close to, was a lump, a broad leaf's.)
-          // (A dense pine's clump is a cushion, nearly opaque: under its tufts one big card a clump wide, its
-          // branch's tufts at their size (`pineBranch`), the mass the near ones lay their spikes over.)
-          // (One with pictures of its cushions: those on its big cards, a few a clump, and fewer tufts over them,
-          // at its rim and close to.)
-          l.cushion
-          ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
-          : hasGrafts && sp.openness >= 0.38
-            ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * (sp.openness >= 0.55 ? 0.92 : 1.12), most: l.branchSpray ? 28 : 44, big: sp.openness >= 0.52 ? 0 : 1, bigSize: 0.62, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: sp.openness >= 0.52 ? 2 : 4 }
-            : { half, fill: PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness), most: l.branchSpray ? 25 : 42, big: l.branchSpray ? (l.cushionCards ?? 3) : sp.openness >= 0.45 ? 1 : 2, bigSize: l.branchSpray ? (l.cushionSize ?? 1) : 0.78, hang: 0, rise: l.branchSpray ? 0.48 : 0.82, clothe: 5 }
-        : l.spray === "sprays"
-        ? // (Needles and scales in whole sprays leave more air between them: three big cards under them.)
-          // (One with pictures of its pads (a Monterey cypress's shelves): those on its big cards, as a pine's
-          // cushions, and its sprays fewer over them.)
-          l.cushion
-          ? // (A pad thickened in layers (`padThick`, a coastal cypress's) has as many sprays as a crown without pads, some
-            // hanging from its underside: the wood leading into a shelf clothed near it, not bare sticks up to a disc.)
-            // (And its limbs clothed in short sprays below each shelf, `clothe`.)
-            { half, fill: 0.5 * (l.padThick ? 1 : CUSHION_SPRAYS), most: 24, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: l.padThick ? PAD_SPRAY_HANG : 0, clothe: l.padThick ? PAD_CLOTHE : 0 }
-          : { half, fill: 0.58, most: 40, big: 1, bigSize: 0.82, hang: l.hang ?? 0, clothe: 2 }
-        : // (A weeping tree's sprays hang less over its crown's top, over the arches of its limbs.)
-          hasGrafts && sp.openness >= 0.34
-          ? { half, fill: 0.68, most: 44, big: sp.openness >= 0.40 ? 0 : 1, bigSize: 0.64, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 }
-          : { half, fill: 0.62, most: 42, big: sp.openness >= 0.35 ? 1 : 2, bigSize: 0.76, hang: l.hang ?? 0, hangTop: l.spray === "weeping" ? WEEPING_HANG_TOP : 0, lift: clothed(sp), clothe: 3 };
-  });
-  for (let i = 0; i < fixedCards.length; i++) {
-    const cards = fixedCards[i];
-    if (cards) cards.close = closeByVariant[i];
-  }
-  // (A palm's leaves are its fronds, drawn as they are: `frondSets`. Its clumps are only for its light.)
-  const noDabs = sheeted.map((k, v) => k || isPalm[v]);
-  // (A pine's mid cards stand up, its big card's cushion of tufts flat beneath and domed above.)
-  const midRises = plan.variants.map((v) => (looks[v.species].branchSpray ? 0.48 : looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
-  // (A pine with pictures of its cushions stands its big cards upright, its mid tree's too: the shader turns them to the eye.)
-  const cushioned = plan.variants.map((v) => scanned && !!looks[v.species].cushion);
-  // (One with pictures of its canopy has bigger mid cards, each a strip of several cushions as wide as they are.)
-  // (An open pine's mid cards smaller, as its near ones are: its clumps with air between.)
-  const midSizes = plan.variants.map((v) => {
-    const l = looks[v.species];
-    if (!scanned) return 1.06;
-    if (l.branchSpray) return (l.cushionSize ?? 1) * 1.10;
-    if (l.cushionFar) return CANOPY_SIZE;
-    if (!l.cushion) return 1.06;
-    return Math.max(
-      ((1.45 - CUSHION_MID_OPEN * (1 - closedOf(v.species))) * cushionSizeOf(v.species)) / cushionSizeByClosed(v.species),
-      l.padThick ? cushionSizeOf(v.species) * PAD_MID : 0,
-    );
-  });
-  yield;
-  const dabSets: Pieces[] = [];
-  for (const [t, s] of TIER_SHAPES.entries()) {
-    dabSets.push(real && t === 0 ? cardPieces(grown, 12, 0.8, noDabs, fixedCards, undefined, cushioned, undefined, true) : real && t === 1 ? cardPieces(grown, 4, 1.06, noDabs, undefined, midRises, cushioned, midSizes) : lobed ? withLobes(dabPieces(grown, s, "leaves", t <= 1 ? noDabs : isPalm), lobes) : dabPieces(grown, s, "leaves", isPalm));
-    yield;
-  }
-  yield;
-  const frondSets: Pieces[] = TIER_SHAPES.map((_, t) => palmPieces(grown, t));
-  yield;
-  // (Mid trees too, in longer, coarser sheets: drawn as dabs, a conifer passing from near to mid changed
-  // from boughs to blots, pixel by pixel, a speckle over the whole hand-over.)
-  const sheetSets: Pieces[] = TIER_SHAPES.map((_, t) => {
-    const p = sheetPieces(grown, t <= 1 ? sheetKinds : sheetKinds.map(() => -1), t === 1);
-    return lobed ? withLobes(p, lobes) : p;
-  });
-  yield;
-  const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
-  yield;
-  const builtWood = made?.wood;
-  const nearWood = builtWood ? { upper: joinPieces(builtWood.map((w) => w.upper)), footClose: joinPieces(builtWood.map((w) => w.footClose)), footFar: joinPieces(builtWood.map((w) => w.footFar)) } : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
-  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) => (t === 0 ? nearWood.upper : builtWood ? joinPieces(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false)));
-  // (Each variant's wood as the workers built it, laid together now: their own copies let go of.)
-  for (const w of builtWood ?? []) for (const p of [w.upper, w.footClose, w.footFar, w.mid, w.far]) letGoOfPieces(p);
-  yield;
-  const withBoneAttr = (sets: Pieces[], kind: "wood" | "foliage" | "sheet" | "stroke" | "palm") => {
-    for (const s of sets) {
-      if (s.index.length > 0) s.attributes.aBone = { array: bindPiecesToBoneRig(s.attributes, boneRigs, kind, s.vertexNodes), size: 2 };
-    }
-  };
-  withBoneAttr(dabSets, "foliage");
-  yield;
-  withBoneAttr(sheetSets, "sheet");
-  yield;
-  withBoneAttr(strokeSets, "stroke");
-  yield;
-  withBoneAttr(frondSets, "palm");
-  yield;
-  withBoneAttr(woodSets, "wood");
-  yield;
-  withBoneAttr([nearWood.footClose, nearWood.footFar], "wood");
-  yield;
+  const built = cookedGeom
+    ? {
+        sheeted: (look === "painterly" || real ? plan.variants.map((v) => sheetKindOf(species[v.species])) : plan.variants.map(() => -1)).map((k) => k >= 0),
+        dabSets: cookedGeom.dabSets.map(cloneCookedPieces),
+        frondSets: cookedGeom.frondSets.map(cloneCookedPieces),
+        sheetSets: cookedGeom.sheetSets.map(cloneCookedPieces),
+        strokeSets: cookedGeom.strokeSets.map(cloneCookedPieces),
+        woodSets: cookedGeom.woodSets.map(cloneCookedPieces),
+        nearWood: {
+          upper: cloneCookedPieces(cookedGeom.woodSets[0]),
+          footClose: cloneCookedPieces(cookedGeom.footClose),
+          footFar: cloneCookedPieces(cookedGeom.footFar),
+        },
+      }
+    : buildVariantFoliageAndWood({
+        options,
+        pre,
+        grown,
+        looks,
+        setup,
+        closeByVariant,
+        builtWood: made?.wood,
+        lobes,
+        boneRigs,
+      });
+  const { sheeted, dabSets, frondSets, sheetSets, strokeSets, woodSets, nearWood } = built;
+  if (!cookedGeom) yield;
   const makeArgs = (sets: Pieces[], lists = TIERS) => {
     const a = new Uint32Array(Math.max(1, lists * V) * 5);
     sets.forEach((set, t) =>
@@ -3113,22 +3421,46 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const cardCell = scanOpts?.leafCell ?? (cardRows <= 6 ? 512 : 256);
   const uCardGrid = uniform(new THREE.Vector2(SPRAY_COLS, cardRows));
   const drawnCards = (): THREE.DataTexture => {
-    const drawn = leafAtlasPixels();
-    const C = 256;
-    const px: Pixels = { data: new Uint8Array(SPRAY_COLS * C * cardRows * C * 4), width: SPRAY_COLS * C, height: cardRows * C };
-    usedSpecies.forEach((sp, row) => {
-      const kind = Math.max(0, LEAF_KIND_ROWS.indexOf(species[sp].leafKind));
-      for (let c = 0; c < SPRAY_COLS; c++) {
-        const { u0, v0 } = leafCell(kind, c % 2);
-        const sx = Math.round(u0 * drawn.width);
-        const sy = Math.round(v0 * drawn.height);
-        for (let j = 0; j < C; j++) px.data.set(drawn.data.subarray(((sy + j) * drawn.width + sx) * 4, ((sy + j) * drawn.width + sx + C) * 4), ((row * C + j) * px.width + c * C) * 4);
-      }
-      if (detailFor(species[sp], looks[sp])) drawCloseOrgans(px, row, C, undefined, looks[sp]);
-    });
-    return atlasTexture(coverageMips(px, C, ALPHA_CUT, 0), closeFoliage ? 4 : 1);
+    const key = usedSpecies
+      .map((sp) => {
+        const d = detailFor(species[sp], looks[sp]);
+        return `${species[sp].leafKind}:${d ? `${looks[sp].spray}_${looks[sp].leafWidth ?? 1}_${looks[sp].twigColor ?? ""}` : ""}`;
+      })
+      .join("|");
+    let mips = drawnCardsCache.get(key);
+    if (!mips) {
+      const drawn = getLeafAtlasPixels();
+      const C = 256;
+      const px: Pixels = { data: new Uint8Array(SPRAY_COLS * C * cardRows * C * 4), width: SPRAY_COLS * C, height: cardRows * C };
+      usedSpecies.forEach((sp, row) => {
+        const kind = Math.max(0, LEAF_KIND_ROWS.indexOf(species[sp].leafKind));
+        for (let c = 0; c < SPRAY_COLS; c++) {
+          const { u0, v0 } = leafCell(kind, c % 2);
+          const sx = Math.round(u0 * drawn.width);
+          const sy = Math.round(v0 * drawn.height);
+          for (let j = 0; j < C; j++) px.data.set(drawn.data.subarray(((sy + j) * drawn.width + sx) * 4, ((sy + j) * drawn.width + sx + C) * 4), ((row * C + j) * px.width + c * C) * 4);
+        }
+        if (detailFor(species[sp], looks[sp])) drawCloseOrgans(px, row, C, undefined, looks[sp]);
+      });
+      mips = coverageMips(px, C, ALPHA_CUT, 0);
+      drawnCardsCache.set(key, mips);
+    }
+    return atlasTexture(mips, closeFoliage ? 4 : 1);
   };
-  const atlas = scanned ? drawnCards() : real ? markAtlas("leaves") : look === "painterly" ? markAtlas("painterly") : look === "sculpted" ? markAtlas("sculpted") : markAtlas("dabs", 128, makeDabPixels());
+  if (cookedGeom?.placeholderMips && look === "stylized") {
+    atlasMips.dabs ??= cookedGeom.placeholderMips;
+  }
+  const atlas = cookedGeom?.placeholderMips
+    ? atlasTexture(cookedGeom.placeholderMips, scanned && closeFoliage ? 4 : 1)
+    : scanned
+      ? drawnCards()
+      : real
+        ? markAtlas("leaves")
+        : look === "painterly"
+          ? markAtlas("painterly")
+          : look === "sculpted"
+            ? markAtlas("sculpted")
+            : markAtlas("dabs", 128, makeDabPixels);
   // (A painterly conifer's sheets carry boughs of needles of their own; a realistic one's, its needle sprays.)
   const sheetAtlas = look === "painterly" && sheeted.some((k) => k) ? markAtlas("sheets", SHEET_CELL, undefined, 0.3) : null;
 
@@ -4635,8 +4967,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const piecesAttributes = (set: Pieces) => {
     let got = attributesOf.get(set);
     if (!got) {
+      const frondSet = frondSets.includes(set);
       got = {
-        attributes: Object.entries(set.attributes).map(([name, a]) => [name, halfVertices && heldHalf(name, frondSets.includes(set)) ? halfAttribute(a.array, a.size) : new THREE.BufferAttribute(a.array, a.size)]),
+        attributes: Object.entries(set.attributes).map(([name, a]) => [
+          name,
+          halfVertices && heldHalf(name, frondSet)
+            ? a.halfBits
+              ? halfAttributeFromBits(a.halfBits, a.size)
+              : halfAttribute(a.array, a.size)
+            : new THREE.BufferAttribute(a.array, a.size),
+        ]),
         index: indexAttribute(set.index),
       };
       attributesOf.set(set, got);

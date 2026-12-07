@@ -50,12 +50,14 @@ import {
   type TreeSpecies,
   type TreeStyle,
   type Trees,
+  type TreesOptions,
   type VariantOptions,
   type WindForce,
   breedCohort,
   checkSpecies,
   clampDna,
   cloneSpecies,
+  cookTrees,
   createAtmosphere,
   createGpuScatter,
   createTrees,
@@ -71,8 +73,10 @@ import {
   leafDayOf,
   measureSkeletonQsm,
   mutateCambiumDna,
+  packCookedTrees,
   speciesToCambiumDna,
   speciesToGenome,
+  unpackCookedTrees,
 } from "../src/index";
 import {
   DEFAULT_HILLS_SCATTER,
@@ -537,7 +541,9 @@ async function start() {
 
   let activeGroveSpecies: TreeSpecies[] | null = null;
 
+  let lastCookOptions: TreesOptions | null = null;
   const growNow = async (): Promise<GrowResult> => {
+    lastCookOptions = null;
     activeGroveSpecies = null;
     setTerrain(state.scene === "hills" ? hillHeight : null, scatterCfg.side);
     const t0 = performance.now();
@@ -757,7 +763,7 @@ async function start() {
     const activeSpecies = state.scene === "nursery" ? nurseryCohort.species : species;
     const mergedLooks =
       state.scene === "nursery" ? { ...scanLooks, ...nurseryCohort.scanLooks } : scanLooks;
-    const made = createTrees({
+    const cookOpts: TreesOptions = {
       growthModel: state.growthModel,
       ...(state.growthModel === "cambium" && cambiumOpts ? { cambium: cambiumOpts } : {}),
       ...(state.growthModel === "seasonal" && seasonalOpts ? { seasonal: seasonalOpts } : {}),
@@ -770,7 +776,9 @@ async function start() {
       scans: makeScanOpts(state.growthModel, mergedLooks),
       impostors: { ...impostors },
       world: state.aerial ? { air: atmosphere.air } : undefined,
-    });
+    };
+    lastCookOptions = cookOpts;
+    const made = createTrees(cookOpts);
     return { made, count, ms: performance.now() - t0 };
   };
 
@@ -3368,6 +3376,52 @@ async function start() {
   el("cambium-dna-json").addEventListener("click", () => {
     void navigator.clipboard?.writeText(JSON.stringify(dnaLab.workingDna, null, 2));
     said(`Copied ${dnaLab.workingDna.name} CambiumDna JSON.`);
+  });
+
+  el("cambium-cook-ctrees").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const slug = spActive.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trees";
+    const opts: TreesOptions = lastCookOptions ?? {
+      growthModel: "cambium",
+      cambium: buildCambiumGrowthOptions(dnaLab.workingDna, {
+        customDna: dnaLab.customDna,
+        years: dnaLab.cambiumYears,
+        sharedAgeStep: dnaLab.sharedAgeStep,
+        naturalSize: dnaLab.naturalSize,
+        joinedForks: dnaLab.cambiumJoinedForks,
+        windBias: dnaLab.windBias > 1e-4 ? ([dnaLab.windBias, 0] as const) : undefined,
+      }),
+      trees: [{ x: 0, y: 0, z: 0, species: 0, seed: compareCfg.seed }],
+      species: [spActive],
+      look: state.look,
+      scans: makeScanOpts("cambium", scanLooks),
+      impostors: { ...impostors },
+    };
+    const tCook0 = performance.now();
+    const pack = cookTrees(opts);
+    const bytes = packCookedTrees(pack);
+    const cookMs = performance.now() - tCook0;
+
+    const tLoad0 = performance.now();
+    const unpacked = unpackCookedTrees(bytes);
+    const bench = createTrees({ ...opts, cooked: unpacked });
+    const coldMs = performance.now() - tLoad0;
+    bench.dispose();
+
+    const kb = (bytes.byteLength / 1024).toFixed(1);
+    const msg = `Cooked ${slug}.ctrees (${pack.variants.length} var, ${kb} KB · cook ${cookMs.toFixed(0)} ms · cold load ${coldMs.toFixed(1)} ms)`;
+    dnaStatusEl.textContent = msg;
+    said(msg);
+
+    const blob = new Blob([bytes as BlobPart], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}.ctrees`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   // Build 6 Locus folders inside #cambium-dna-gui

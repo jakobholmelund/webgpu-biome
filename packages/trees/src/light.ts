@@ -487,6 +487,13 @@ export function dirToFit(f: Fit, d: readonly number[]): { dir: [number, number, 
  * `floor(v / perColumn)` across. Two bytes a cell: the square root of its extinction's share of SIGMA_MAX, and
  * its sky.
  */
+const QUANTIZED_VOLUMES = new WeakMap<LightVolume, { sigmaQ: Uint8Array; skyQ: Uint8Array }>();
+
+/** Attach pre-quantized byte light channels onto an unpacked cooked `LightVolume` so `packLightAtlas` skips `sqrt` + rounding. */
+export function setQuantizedLight(volume: LightVolume, sigmaQ: Uint8Array, skyQ: Uint8Array): void {
+  QUANTIZED_VOLUMES.set(volume, { sigmaQ, skyQ });
+}
+
 export function packLightAtlas(volumes: readonly LightVolume[], cells: readonly [number, number, number] = LIGHT_CELLS, maxDepth = 2048): { data: Uint8Array; width: number; height: number; depth: number; perColumn: number } {
   const [nx, ny, nz] = cells;
   const count = Math.max(1, volumes.length);
@@ -499,6 +506,21 @@ export function packLightAtlas(volumes: readonly LightVolume[], cells: readonly 
   volumes.forEach((v, n) => {
     const ox = Math.floor(n / perColumn) * nx;
     const oz = (n % perColumn) * nz;
+    const preQ = QUANTIZED_VOLUMES.get(v);
+    if (preQ && v.nx === nx && v.ny === ny && v.nz === nz) {
+      const { sigmaQ, skyQ } = preQ;
+      for (let j = 0; j < ny; j++) {
+        for (let k = 0; k < nz; k++) {
+          const rowQ = (j * nz + k) * nx;
+          let o = ((oz + k) * height * width + j * width + ox) * 2;
+          for (let i = 0; i < nx; i++, o += 2) {
+            data[o] = sigmaQ[rowQ + i];
+            data[o + 1] = skyQ[rowQ + i];
+          }
+        }
+      }
+      return;
+    }
     for (let j = 0; j < ny; j++)
       for (let k = 0; k < nz; k++)
         for (let i = 0; i < nx; i++) {

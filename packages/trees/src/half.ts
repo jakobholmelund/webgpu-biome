@@ -60,15 +60,18 @@ export function fromHalf(h: number): number {
  */
 export const heldHalf = (name: string, fronds = false) => !fronds && name !== "aDab" && name !== "position";
 
-type Float16ArrayCtor = new (from: ArrayLike<number> | number) => ArrayLike<number> & ArrayBufferView;
+type Float16ArrayCtor = {
+  new (from: ArrayLike<number> | number): ArrayLike<number> & ArrayBufferView;
+  new (buffer: ArrayBufferLike, byteOffset?: number, length?: number): ArrayLike<number> & ArrayBufferView;
+};
 const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array;
 
 /**
- * An attribute's numbers as 16-bit floats, for a vertex buffer. Three at a vertex are laid as four (the fourth
- * nought): the graphics card reads vertices whole 4-byte words at a time, and a shader asking for three of the
- * four is given them.
+ * Pre-encode an attribute's numbers into padded 16-bit half-float bit patterns (`Uint16Array`).
+ * Three-component attributes are padded to four words per vertex (`width = 4`, fourth word `0`) so GPU
+ * uploads match `halfAttribute` byte-for-byte.
  */
-export function halfAttribute(array: Float32Array, size: number): THREE.BufferAttribute {
+export function encodeHalfBits(array: Float32Array, size: number): Uint16Array {
   const width = size === 3 ? 4 : size;
   let from: Float32Array = array;
   if (width !== size) {
@@ -80,15 +83,42 @@ export function halfAttribute(array: Float32Array, size: number): THREE.BufferAt
       from[j + 2] = array[i + 2];
     }
   }
-  // (Where the browser has 16-bit float arrays, its own rounding, much the faster; else the same by hand.)
-  if (Float16) return new THREE.BufferAttribute(new Float16(from) as unknown as THREE.TypedArray, width);
+  if (Float16) {
+    const f16 = new Float16(from);
+    return new Uint16Array(f16.buffer, f16.byteOffset, f16.length);
+  }
   const bits = new Uint16Array(from.length);
   for (let i = 0; i < from.length; i++) bits[i] = toHalf(from[i]);
-  return new THREE.Float16BufferAttribute(bits, width);
+  return bits;
+}
+
+const EMPTY_U16 = new Uint16Array(0);
+
+/** Zero-copy Three.js 16-bit float `BufferAttribute` directly viewing pre-encoded half-float bits. */
+export function halfAttributeFromBits(bits: Uint16Array, size: number): THREE.BufferAttribute {
+  const width = size === 3 ? 4 : size;
+  if (Float16) {
+    return new THREE.BufferAttribute(new Float16(bits.buffer, bits.byteOffset, bits.length) as unknown as THREE.TypedArray, width);
+  }
+  // Avoid `new THREE.Float16BufferAttribute(bits, width)` copying `bits` via `new Uint16Array(array)`.
+  const attr = new THREE.Float16BufferAttribute(EMPTY_U16, width);
+  attr.array = bits;
+  (attr as { count: number }).count = bits.length / width;
+  return attr;
+}
+
+/**
+ * An attribute's numbers as 16-bit floats, for a vertex buffer. Three at a vertex are laid as four (the fourth
+ * nought): the graphics card reads vertices whole 4-byte words at a time, and a shader asking for three of the
+ * four is given them.
+ */
+export function halfAttribute(array: Float32Array, size: number): THREE.BufferAttribute {
+  return halfAttributeFromBits(encodeHalfBits(array, size), size);
 }
 
 /** Indices, 16-bit if every one fits (each counts from its run's first vertex), else as they are. */
-export function indexAttribute(index: Uint32Array): THREE.BufferAttribute {
+export function indexAttribute(index: Uint32Array | Uint16Array): THREE.BufferAttribute {
+  if (index instanceof Uint16Array) return new THREE.BufferAttribute(index, 1);
   let most = 0;
   for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
   return new THREE.BufferAttribute(most < 0x10000 ? new Uint16Array(index) : index, 1);

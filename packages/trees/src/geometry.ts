@@ -74,8 +74,8 @@ export interface Range {
 
 /** Plain arrays for a buffer of pieces, and where each variant's run of them is. */
 export interface Pieces {
-  attributes: Record<string, { array: Float32Array; size: number }>;
-  index: Uint32Array;
+  attributes: Record<string, { array: Float32Array; size: number; halfBits?: Uint16Array }>;
+  index: Uint32Array | Uint16Array;
   ranges: Range[];
   /** Optional CPU-only skeleton node index per vertex (`-1` none, `-2` procedural root) for exact bone binding. */
   vertexNodes?: Int32Array;
@@ -1572,14 +1572,19 @@ function twigsOf(tree: GrownTree): number[][] {
   }
   const kids = new Uint8Array(sk.count);
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0) kids[sk.parent[i]] = 1;
+  const invR2 = new Float64Array(cl.count);
+  for (let c = 0; c < cl.count; c++) invR2[c] = 1 / (cl.radius[c] * cl.radius[c]);
+  const inClump2 = IN_CLUMP * IN_CLUMP;
   for (let i = 0; i < sk.count; i++) {
     if (kids[i] || hung[i] || sk.parent[i] < 0) continue;
     let best = -1;
-    let bestF = IN_CLUMP;
+    let bestF2 = inClump2;
+    const sx = sk.x[i], sy = sk.y[i], sz = sk.z[i];
     for (let c = 0; c < cl.count; c++) {
-      const f = Math.hypot(sk.x[i] - cl.x[c], sk.y[i] - cl.y[c], sk.z[i] - cl.z[c]) / cl.radius[c];
-      if (f < bestF) {
-        bestF = f;
+      const dx = sx - cl.x[c], dy = sy - cl.y[c], dz = sz - cl.z[c];
+      const f2 = (dx * dx + dy * dy + dz * dz) * invR2[c];
+      if (f2 < bestF2) {
+        bestF2 = f2;
         best = c;
       }
     }
@@ -1942,11 +1947,23 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
   // (This variant's triangles, as corner positions.)
   const start = b.start;
   const tris: number[] = [];
-  for (let t = start.index; t < b.index.length; t += 3) {
-    for (let c = 0; c < 3; c++) {
-      const vtx = (b.index[t + c] + start.vertex) * 3;
-      tris.push(pos[vtx], pos[vtx + 1], pos[vtx + 2]);
-    }
+  const triBounds: number[] = [];
+  const pushTri = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) => {
+    tris.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+    triBounds.push(
+      x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2),
+      x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2),
+      y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2),
+      y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2),
+      z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2),
+      z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2),
+    );
+  };
+  for (let idx = start.index; idx + 2 < b.index.length; idx += 3) {
+    const v0 = (b.index[idx] + start.vertex) * 3;
+    const v1 = (b.index[idx + 1] + start.vertex) * 3;
+    const v2 = (b.index[idx + 2] + start.vertex) * 3;
+    pushTri(pos[v0], pos[v0 + 1], pos[v0 + 2], pos[v1], pos[v1 + 1], pos[v1 + 2], pos[v2], pos[v2 + 1], pos[v2 + 2]);
   }
   const has = new Uint8Array(sk.count);
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0) has[sk.parent[i]] = 1;
@@ -1955,11 +1972,19 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
   for (let c = 0; c < cl.count; c++) rMean += cl.radius[c] / cl.count;
   const reach = hasGrafts && !coarse ? 0.52 : END_UNDER[coarse ? 1 : 0];
   const off = (p: number[], most: number): number => {
+    const px = p[0], py = p[1], pz = p[2];
+    const triCount = tris.length / 9;
     let best = most;
-    for (let t = 0; t < tris.length; t += 9) {
-      const lo = Math.max(Math.min(tris[t], tris[t + 3], tris[t + 6]) - p[0], p[0] - Math.max(tris[t], tris[t + 3], tris[t + 6]), Math.min(tris[t + 1], tris[t + 4], tris[t + 7]) - p[1], p[1] - Math.max(tris[t + 1], tris[t + 4], tris[t + 7]), Math.min(tris[t + 2], tris[t + 5], tris[t + 8]) - p[2], p[2] - Math.max(tris[t + 2], tris[t + 5], tris[t + 8]));
-      if (lo >= best) continue;
-      best = Math.min(best, triangleDistance(p, tris, t));
+    for (let ti = 0, bo = 0; ti < triCount; ti++, bo += 6) {
+      if (
+        triBounds[bo] - px >= best ||
+        px - triBounds[bo + 1] >= best ||
+        triBounds[bo + 2] - py >= best ||
+        py - triBounds[bo + 3] >= best ||
+        triBounds[bo + 4] - pz >= best ||
+        pz - triBounds[bo + 5] >= best
+      ) continue;
+      best = Math.min(best, triangleDistance(p, tris, ti * 9));
     }
     return best;
   };
@@ -1967,11 +1992,12 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
     if (has[i] || sk.parent[i] < 0 || sk.order[i] === 0 || sk.y[i] < tree.size.crownBase) continue;
     const tip = [sk.x[i], sk.y[i], sk.z[i]];
     let r = rMean;
-    let nearest = Infinity;
+    let nearest2 = Infinity;
     for (let c = 0; c < cl.count; c++) {
-      const d = Math.hypot(cl.x[c] - tip[0], cl.y[c] - tip[1], cl.z[c] - tip[2]);
-      if (d < nearest) {
-        nearest = d;
+      const dx = cl.x[c] - tip[0], dy = cl.y[c] - tip[1], dz = cl.z[c] - tip[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < nearest2) {
+        nearest2 = d2;
         r = cl.radius[c];
       }
     }
@@ -1995,7 +2021,7 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
           [a, a + 3, c2],
           [a + 3, c2 + 3, c2],
         ])
-          tris.push(pos[x], pos[x + 1], pos[x + 2], pos[y], pos[y + 1], pos[y + 2], pos[z], pos[z + 1], pos[z + 2]);
+          pushTri(pos[x], pos[x + 1], pos[x + 2], pos[y], pos[y + 1], pos[y + 2], pos[z], pos[z + 1], pos[z + 2]);
       }
   }
 }
@@ -2265,13 +2291,20 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
     const graftsByClump: number[][] | null = directShootCards && tree.grafts ? Array.from({ length: cl.count }, () => []) : null;
     if (graftsByClump && tree.grafts) {
       const gr = tree.grafts;
+      const clInvR2 = new Float64Array(cl.count);
+      for (let c = 0; c < cl.count; c++) {
+        const cr = Math.max(0.08, cl.radius[c]);
+        clInvR2[c] = 1 / (cr * cr);
+      }
       for (let gi = 0; gi < gr.count; gi++) {
         let bestC = -1;
-        let bestF = Infinity;
+        let bestF2 = Infinity;
+        const gx = gr.x[gi], gy = gr.y[gi], gz = gr.z[gi];
         for (let c = 0; c < cl.count; c++) {
-          const f = Math.hypot(gr.x[gi] - cl.x[c], gr.y[gi] - cl.y[c], gr.z[gi] - cl.z[c]) / Math.max(0.08, cl.radius[c]);
-          if (f < bestF) {
-            bestF = f;
+          const dx = gx - cl.x[c], dy = gy - cl.y[c], dz = gz - cl.z[c];
+          const f2 = (dx * dx + dy * dy + dz * dz) * clInvR2[c];
+          if (f2 < bestF2) {
+            bestF2 = f2;
             bestC = c;
           }
         }
@@ -2357,10 +2390,13 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         let backed = false;
         if (detail && !filler) {
           const radius = Math.max(0.08, detail.length * 1.25);
+          const r2 = radius * radius;
+          const fx = from.p[0], fy = from.p[1], fz = from.p[2];
           if (useGrafts && tree.grafts) {
             const gr = tree.grafts;
             for (const gi of pickedGrafts) {
-              if (Math.hypot(from.p[0] - gr.x[gi], from.p[1] - gr.y[gi], from.p[2] - gr.z[gi]) <= radius) {
+              const dx = fx - gr.x[gi], dy = fy - gr.y[gi], dz = fz - gr.z[gi];
+              if (dx * dx + dy * dy + dz * dz <= r2) {
                 backed = true;
                 break;
               }
@@ -2368,7 +2404,8 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
           } else {
             for (let j = firstSite; j < closeSites.length; j++) {
               const p = closeSites[j].root;
-              if (Math.hypot(from.p[0] - p[0], from.p[1] - p[1], from.p[2] - p[2]) <= radius) {
+              const dx = fx - p[0], dy = fy - p[1], dz = fz - p[2];
+              if (dx * dx + dy * dy + dz * dz <= r2) {
                 backed = true;
                 break;
               }
