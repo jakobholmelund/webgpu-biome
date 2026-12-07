@@ -4,6 +4,7 @@
 //
 // Plain TypeScript + Math (no `three` dependency) so Node tests & workers run directly.
 
+import { habitAt } from "../age.ts";
 import { type TreeSpecies } from "../species.ts";
 import { type Stand, closedness } from "../stand.ts";
 import { type TreeSize, crownOutline } from "../tree.ts";
@@ -1309,10 +1310,10 @@ function twigFormForSpecies(sp: TreeSpecies, spray: string, leafCm?: number): Tw
 }
 
 /**
- * Compile any `TreeSpecies` row continuously into a developmental `CambiumDna` blueprint
- * directly from morphological traits and optional site context (zero name lookup tables).
+ * Compile a `TreeSpecies` row continuously into a developmental `CambiumDna` blueprint
+ * purely from morphological traits and optional site context (ignoring any stored `sp.dna`).
  */
-export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
+export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
   const look = scanLookOf(sp);
   if (sp.architecture === "palm") {
     return {
@@ -1343,6 +1344,7 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
   const isShrub = sp.architecture === "shrub";
   const isSmallTree = !isShrub && effH <= 12;
   const isColumnar =
+    !isConifer &&
     !isShrub &&
     (rOverH < 0.20 ||
       sp.shape === "flame" ||
@@ -1444,8 +1446,8 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
       : isConifer
         ? effH * 1.12
         : isCrownPine
-          ? effH * clamp(1.10 + 0.10 * (0.65 - apicalDominance), 1.08, 1.18)
-          : effH * clamp(1.10 + 0.06 * (0.65 - apicalDominance), 1.08, 1.14);
+          ? effH * clamp(1.10 + 0.14 * Math.max(0, 0.65 - apicalDominance), 1.08, 1.24)
+          : effH * clamp(1.10 + 0.22 * (1 - apicalDominance) + 0.34 * weep, 1.08, 1.56);
 
   const juvenileApical = isColumnar
     ? 0.96
@@ -1465,8 +1467,12 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
         : isCrownPine
           ? clamp(Math.max(flatUmbrellaMin, 0.16 + 0.26 * sp.leader + 0.68 * bOverH) + 0.18 * enclosure, 0.18, 0.76)
           : clamp(
-              Math.max(flatUmbrellaMin, 0.11 + 0.28 * sp.leader + 0.68 * bOverH) + 0.18 * enclosure,
-              0.14,
+              Math.max(
+                flatUmbrellaMin,
+                (bOverH < 0.20 ? 0.08 + 0.26 * sp.leader + 0.72 * bOverH : 0.11 + 0.28 * sp.leader + 0.68 * bOverH),
+              ) +
+                0.18 * enclosure,
+              0.12,
               0.76,
             );
 
@@ -1478,8 +1484,12 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
       : isShrub
         ? clamp(0.46 + 0.46 * rOverH, 0.52, 0.94)
         : isCrownPine
-          ? clamp(0.06 + 1.08 * rOverH - 0.22 * sp.leader, 0.34, 1.08) * standSpread
-          : clamp(0.06 + 1.54 * rOverH + 0.07 * (1 - sp.leader), 0.36, 1.38) * standSpread;
+          ? clamp(0.10 + 1.14 * rOverH + 0.95 * Math.max(0, rOverH - 0.66) - 0.20 * sp.leader, 0.34, 1.44) * standSpread
+          : clamp(
+              0.12 + 1.52 * rOverH + 0.08 * (1 - sp.leader) + 0.22 * weep * clamp(rOverH - 0.24, 0, 0.35),
+              0.36,
+              1.48,
+            ) * standSpread;
 
   const hydraulicResistance = isColumnar
     ? 1.92
@@ -1518,8 +1528,8 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     ? clamp(0.75 * sp.limbAngle[0] + 0.25 * sp.branchAngle, 16, 98)
     : clamp(sp.branchAngle, 16, 96);
   const lowerLimbAngleDeg = sp.limbAngle
-    ? clamp(sp.limbAngle[1], 20, 86)
-    : clamp(branchAngleDeg + (isConifer ? 18 : 24), 20, 86);
+    ? clamp(sp.limbAngle[1], 20, 114)
+    : clamp(branchAngleDeg + (isConifer ? 18 : 24), 20, 104);
 
   const curveUp = Math.max(0, sp.limbCurveBack ?? sp.limbCurve ?? 0) / 60;
   const extraGnarl = (elbowRun > 0 ? 0.12 : 0) + Math.max(0, (sp.zigzag ?? 15) - 18) * 0.008;
@@ -1653,7 +1663,15 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
             : clamp(0.62 * (1 - sp.openness) + 0.20 * sp.foliageDepth + shedBoost - 0.55 * Math.max(0, bOverH - 0.22), 0.14, 0.88)
           : isCrownPine && bOverH <= 0.25
             ? clamp(0.42 + 0.28 * (1 - sp.openness) + shedBoost, 0.36, 0.78)
-            : clamp(0.62 * (1 - sp.openness) + 0.18 * sp.foliageDepth + shedBoost - 0.72 * Math.max(0, bOverH - 0.26), 0.14, 0.88),
+            : clamp(
+                0.62 * (1 - sp.openness) +
+                  0.18 * sp.foliageDepth +
+                  shedBoost +
+                  0.16 * clamp((0.18 - bOverH) / 0.18, 0, 1) -
+                  0.72 * Math.max(0, bOverH - 0.26),
+                0.14,
+                0.90,
+              ),
       0.12,
       0.92,
     ),
@@ -1679,6 +1697,50 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     elbowRun,
     ethyleneSensitivity,
     thigmoThickening,
+  });
+}
+
+/**
+ * Compile any `TreeSpecies` row into its developmental `CambiumDna` blueprint: uses any
+ * calibrated `sp.dna` (`CDNA1-...`) modulated smoothly by ontogeny (`habitAt`) and site context
+ * (`targetSize`, `stand`), or falls back directly to continuous trait compilation (`compileCambiumDnaFromTraits`).
+ */
+export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
+  if (sp.architecture === "palm") return compileCambiumDnaFromTraits(sp, targetSize, stand);
+  const spEff = targetSize ? habitAt(sp, targetSize) : sp;
+  const traitCtx = compileCambiumDnaFromTraits(spEff, targetSize, stand);
+  if (!sp.dna) return traitCtx;
+
+  const cal = decodeCambiumDna(sp.dna);
+  const traitBase = compileCambiumDnaFromTraits(sp);
+  return clampDna({
+    ...cal,
+    name: sp.name,
+    latin: sp.latin,
+    scanSpecies: sp.name,
+    leafColor: sp.leafColor,
+    barkColor: sp.barkColor,
+    barkPale: sp.barkPale,
+    throughTint: [...sp.throughTint] as [number, number, number],
+    phyllotaxis: traitCtx.phyllotaxis,
+    divergenceDeg: traitCtx.divergenceDeg,
+    basalStems: traitCtx.basalStems,
+    trunkLeanDeg: traitCtx.trunkLeanDeg,
+    elbowRun: traitCtx.elbowRun,
+    undersideLift: traitCtx.undersideLift,
+    matureHeight: cal.matureHeight * (traitCtx.matureHeight / Math.max(0.5, traitBase.matureHeight)),
+    matureYears: Math.round(cal.matureYears + (traitCtx.matureYears - traitBase.matureYears)),
+    internodeLen: cal.internodeLen * (traitCtx.internodeLen / Math.max(0.08, traitBase.internodeLen)),
+    lateralExtension: cal.lateralExtension * (traitCtx.lateralExtension / Math.max(0.15, traitBase.lateralExtension)),
+    apicalDominance: cal.apicalDominance + (traitCtx.apicalDominance - traitBase.apicalDominance),
+    juvenileApical: cal.juvenileApical + (traitCtx.juvenileApical - traitBase.juvenileApical),
+    crownBreakFrac: cal.crownBreakFrac + (traitCtx.crownBreakFrac - traitBase.crownBreakFrac),
+    hydraulicResistance: cal.hydraulicResistance + (traitCtx.hydraulicResistance - traitBase.hydraulicResistance),
+    roofFlattening: cal.roofFlattening + (traitCtx.roofFlattening - traitBase.roofFlattening),
+    shadeTolerance: cal.shadeTolerance + (traitCtx.shadeTolerance - traitBase.shadeTolerance),
+    subCrownClumping: cal.subCrownClumping + (traitCtx.subCrownClumping - traitBase.subCrownClumping),
+    ethyleneSensitivity: cal.ethyleneSensitivity + (traitCtx.ethyleneSensitivity - traitBase.ethyleneSensitivity),
+    thigmoThickening: cal.thigmoThickening + (traitCtx.thigmoThickening - traitBase.thigmoThickening),
   });
 }
 

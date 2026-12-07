@@ -7,6 +7,7 @@ export {
   TWIG_FORMS,
   type TwigForm,
   clampDna,
+  compileCambiumDnaFromTraits,
   crossoverCambiumDna,
   decodeCambiumDna,
   encodeCambiumDna,

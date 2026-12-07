@@ -298,6 +298,7 @@ export class SkyGrid {
         const z = minZ + (k + 0.5) * cell;
         for (let i = 0; i < nx; i++) {
           const x = minX + (i + 0.5) * cell;
+          if (x * x + z * z < 0.45 * 0.45 && y < 2.2) continue;
           for (const ob of obstacles) {
             if (ob.kind !== "block") continue;
             if (isInsideObstacle(x, y, z, ob, 0)) {
@@ -1412,8 +1413,29 @@ export class SkyGrid {
     let fy = 0;
     let fz = 0;
     for (const ob of this.obstacles) {
-      if (ob.kind === "block" && isInsideObstacle(x, y, z, ob, 0.08)) {
-        return { blocked: true, fx: 0, fy: 0, fz: 0 };
+      if (ob.kind === "block") {
+        if (isInsideObstacle(x, y, z, ob, 0.08)) {
+          if (x * x + z * z < 0.45 * 0.45 && y < 2.2) {
+            const ux = x - ob.center[0];
+            const uz = z - ob.center[2];
+            const l = Math.hypot(ux, uz) || 1;
+            fx += (ux / l) * 1.4;
+            fz += (uz / l) * 1.4;
+            continue;
+          }
+          return { blocked: true, fx: 0, fy: 0, fz: 0 };
+        }
+        if (isInsideObstacle(x, y, z, ob, 0.65)) {
+          const ux = x - ob.center[0];
+          const uy = y - ob.center[1];
+          const uz = z - ob.center[2];
+          const l = Math.hypot(ux, uy, uz) || 1;
+          const str = (ob.strength ?? 1.0) * 0.55;
+          fx += (ux / l) * str;
+          fy += (uy / l) * str * 0.35;
+          fz += (uz / l) * str;
+        }
+        continue;
       }
       if (ob.kind === "deflect") {
         const margin = 0.75;

@@ -957,7 +957,7 @@ export function growCambiumGrove(
     };
     const target = cambiumSpecimenSize(m.species, rawSize);
     const sp = habitAt(m.species, target);
-    const compiled = speciesToCambiumDna(sp, target);
+    const compiled = speciesToCambiumDna(m.species, target);
     const dna = m.dna ? clampDna({ ...compiled, ...m.dna }) : compiled;
     const frac = clamp(target.height / Math.max(0.5, m.species.height), 0.12, 1.3);
     const years = m.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
@@ -1049,7 +1049,7 @@ export function growCambiumTree(
     return growPalm(species, target, seed, undefined, false, options.singleStem, options.footStems !== undefined);
   }
   const sp = habitAt(species, target);
-  const compiled = speciesToCambiumDna(sp, target, stand);
+  const compiled = speciesToCambiumDna(species, target, stand);
   const dna = options.dna ? clampDna({ ...compiled, ...options.dna }) : compiled;
   const singleStem = Boolean(options.singleStem) && sp.architecture !== "shrub";
   const form = formOf(sp, seed, stand);

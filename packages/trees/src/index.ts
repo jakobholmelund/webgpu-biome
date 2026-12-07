@@ -187,6 +187,7 @@ export {
   buildTwigPrototypes,
   cambiumToGrownTree,
   clampDna,
+  compileCambiumDnaFromTraits,
   createCambiumGroup,
   crossoverCambiumDna,
   decodeCambiumDna,
