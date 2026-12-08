@@ -12,7 +12,7 @@ type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 
-export type WindForceKind = "radial" | "vortex" | "directional";
+export type WindForceKind = "radial" | "vortex" | "directional" | "capsule" | "impulse";
 
 export interface WindForce {
   id?: number;
@@ -23,7 +23,10 @@ export interface WindForce {
   strength: number;
   kind?: WindForceKind;
   dirX?: number;
+  dirY?: number;
   dirZ?: number;
+  /** Vertical capsule span above `y` in metres for `"capsule"` (default `radius * 1.5`). */
+  height?: number;
 }
 
 export const MAX_WIND_FORCES = 8;
@@ -181,17 +184,36 @@ export function packWindForces(forces: readonly WindForce[] | null | undefined, 
   outVec4s.fill(0);
   for (let i = 0; i < count; i++) {
     const f = list[i];
-    const kindCode = f.kind === "vortex" ? 1 : f.kind === "directional" ? 2 : 0;
-    const dl = Math.hypot(f.dirX ?? 0, f.dirZ ?? 0);
-    const dx = dl > 1e-5 ? (f.dirX ?? 0) / dl : 1;
-    const dz = dl > 1e-5 ? (f.dirZ ?? 0) / dl : 0;
+    let kindCode = f.kind === "vortex" ? 1 : f.kind === "directional" ? 2 : 0;
+    let p4 = 1;
+    let p5 = 0;
+    if (f.kind === "capsule") {
+      kindCode = 3;
+      p4 = Math.max(0.01, f.height ?? f.radius * 1.5);
+      p5 = 0;
+    } else if (f.kind === "impulse") {
+      const dx = f.dirX ?? 0;
+      const dy = f.dirY ?? 0;
+      const dz = f.dirZ ?? 1;
+      const dl = Math.hypot(dx, dy, dz);
+      const ux = dl > 1e-5 ? dx / dl : 0;
+      const uy = dl > 1e-5 ? dy / dl : 0;
+      const uz = dl > 1e-5 ? dz / dl : 1;
+      kindCode = 4 + clampCpu(uy, -0.95, 0.95) * 0.4;
+      p4 = ux;
+      p5 = uz;
+    } else {
+      const dl = Math.hypot(f.dirX ?? 0, f.dirZ ?? 0);
+      p4 = dl > 1e-5 ? (f.dirX ?? 0) / dl : 1;
+      p5 = dl > 1e-5 ? (f.dirZ ?? 0) / dl : 0;
+    }
     const base = i * 8;
     outVec4s[base + 0] = f.x;
     outVec4s[base + 1] = f.y;
     outVec4s[base + 2] = f.z;
     outVec4s[base + 3] = Math.max(f.radius, 0);
-    outVec4s[base + 4] = dx;
-    outVec4s[base + 5] = dz;
+    outVec4s[base + 4] = p4;
+    outVec4s[base + 5] = p5;
     outVec4s[base + 6] = f.strength;
     outVec4s[base + 7] = kindCode;
   }
@@ -204,6 +226,7 @@ export function evalLocalForcesCpu(x: number, z: number, forces: readonly WindFo
   let maxW = 0;
   for (let i = 0; i < Math.min(forces.length, MAX_WIND_FORCES); i++) {
     const f = forces[i];
+    if (f.kind === "capsule" || f.kind === "impulse") continue;
     if (!(f.radius > 1e-4) || Math.abs(f.strength) < 1e-6) continue;
     const dx = x - f.x;
     const dz = z - f.z;
@@ -230,6 +253,61 @@ export function evalLocalForcesCpu(x: number, z: number, forces: readonly WindFo
     if (falloff > maxW) maxW = falloff;
   }
   return { fx, fz, weight: maxW };
+}
+
+/**
+ * Evaluate 3D bone-level contact push-capsules (`"capsule"`) and directional 3D impulses (`"impulse"`)
+ * at world point `(px, py, pz)`.
+ */
+export function evalBoneContactForcesCpu(
+  px: number,
+  py: number,
+  pz: number,
+  forces: readonly WindForce[],
+): { fx: number; fy: number; fz: number } {
+  let fx = 0;
+  let fy = 0;
+  let fz = 0;
+  for (let i = 0; i < Math.min(forces.length, MAX_WIND_FORCES); i++) {
+    const f = forces[i];
+    if (!(f.radius > 1e-4) || Math.abs(f.strength) < 1e-6) continue;
+    if (f.kind === "capsule") {
+      const h = Math.max(0.01, f.height ?? f.radius * 1.5);
+      const cy = clampCpu(py, f.y, f.y + h);
+      const dx = px - f.x;
+      const dy = py - cy;
+      const dz = pz - f.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d >= f.radius) continue;
+      const t = 1 - d / f.radius;
+      const falloff = t * t * (3 - 2 * t);
+      const invD = 1 / Math.max(d, 0.08);
+      const amp = f.strength * falloff;
+      fx += dx * invD * amp;
+      fy += dy * invD * amp;
+      fz += dz * invD * amp;
+    } else if (f.kind === "impulse") {
+      const dx = px - f.x;
+      const dy = py - f.y;
+      const dz = pz - f.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d >= f.radius) continue;
+      const t = 1 - d / f.radius;
+      const falloff = t * t * (3 - 2 * t);
+      const dirX = f.dirX ?? 0;
+      const dirY = f.dirY ?? 0;
+      const dirZ = f.dirZ ?? 1;
+      const dl = Math.hypot(dirX, dirY, dirZ);
+      const ux = dl > 1e-5 ? dirX / dl : 0;
+      const uy = dl > 1e-5 ? dirY / dl : 0;
+      const uz = dl > 1e-5 ? dirZ / dl : 1;
+      const amp = f.strength * falloff;
+      fx += ux * amp;
+      fy += uy * amp;
+      fz += uz * amp;
+    }
+  }
+  return { fx, fy, fz };
 }
 
 export interface TreeBoneSpringState {
@@ -737,7 +815,7 @@ export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: readonly
           const dx = wx.sub(r0.x);
           const dz = wz.sub(r0.z);
           const dist = length(vec2(dx, dz));
-          If(radius.greaterThan(1e-4).and(dist.lessThan(radius)), () => {
+          If(radius.greaterThan(1e-4).and(dist.lessThan(radius)).and(r1.w.lessThan(2.5)), () => {
             const t = clamp(float(1).sub(dist.div(radius)), float(0), float(1));
             const falloff = smoothstep(float(0), float(1), t);
             const invD = float(1).div(max(dist, float(0.08)));
@@ -758,6 +836,41 @@ export function buildEvalLocalForcesGpu(uForceCount: Float, uForceRows: readonly
       }
     });
     return vec3(fx, fz, maxW);
+  });
+}
+
+/** TSL 3D per-bone contact push (`"capsule"`) and directional limb strike (`"impulse"`) force evaluator. */
+export function buildEvalBoneContactForcesGpu(uForceCount: Float, uForceRows: readonly unknown[]) {
+  return Fn(([wx, wy, wz]: [Float, Float, Float]) => {
+    const outF = vec3(0, 0, 0).toVar();
+    If(uForceCount.greaterThan(0.5), () => {
+      for (let i = 0; i < MAX_WIND_FORCES; i++) {
+        If(float(i).lessThan(uForceCount), () => {
+          const r0 = uForceRows[i * 2] as Vec4;
+          const r1 = uForceRows[i * 2 + 1] as Vec4;
+          const radius = r0.w;
+          const strength = r1.z;
+          If(radius.greaterThan(1e-4).and(r1.w.greaterThan(2.5)), () => {
+            const isCap = r1.w.lessThan(3.5);
+            const capH = max(r1.x, float(0.01));
+            const cy = select(isCap, clamp(wy, r0.y, r0.y.add(capH)), r0.y);
+            const dVec = vec3(wx.sub(r0.x), wy.sub(cy), wz.sub(r0.z));
+            const dist = length(dVec);
+            If(dist.lessThan(radius), () => {
+              const t = clamp(float(1).sub(dist.div(radius)), float(0), float(1));
+              const falloff = smoothstep(float(0), float(1), t);
+              const invD = float(1).div(max(dist, float(0.06)));
+              const pushDir = dVec.mul(invD);
+              const uy = clamp(r1.w.sub(4.0).div(0.4), float(-1), float(1));
+              const impDir = vec3(r1.x, uy, r1.y).div(max(length(vec3(r1.x, uy, r1.y)), float(1e-5)));
+              const dir = select(isCap, pushDir, impDir);
+              outF.addAssign(dir.mul(strength.mul(falloff)));
+            });
+          });
+        });
+      }
+    });
+    return outF;
   });
 }
 

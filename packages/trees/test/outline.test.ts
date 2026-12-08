@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALL_SPECIES } from "../src/species.ts";
 import { growTree } from "../src/grow.ts";
+import { growSeasonalTree } from "../src/seasonal.ts";
 import { type GrownTree } from "../src/tree.ts";
 
 interface Outline {
@@ -83,5 +84,19 @@ for (const photo of outlines) {
     const mean = errors.reduce((a, e) => a + e, 0) / errors.length;
     console.log(`outline ${photo.name}: ${(mean * 100).toFixed(1)}% off the photograph (seeds ${errors.map((e) => (e * 100).toFixed(0)).join(", ")})`);
     assert.ok(mean < ALLOWED, `${photo.name} is ${(mean * 100).toFixed(1)}% off its photograph's outline`);
+  });
+}
+
+// An isolated leader can satisfy the surveyed height and radius while leaving most
+// of the real crown empty. Check its width at intermediate heights across individuals.
+for (const [name, maxError] of [["Oak", 0.16], ["Spruce", 0.18], ["Aleppo pine", 0.14], ["Scots pine", 0.14], ["Stone pine", 0.12]] as const) {
+  test(`seasonal ${name} occupies the photographed crown at intermediate heights`, () => {
+    const photo = outlines.find(row => row.name === name)!;
+    const species = ALL_SPECIES.find(s => s.name === name)!;
+    const size = { ...species, crownBase: photo.crownBase * species.height, crownRadius: photo.crownRadius * species.height };
+    const seeds = [2, 7, 19, 31, 53, 69, 101, 503];
+    const errors = seeds.map(seed => outlineError(grownOutline(growSeasonalTree(species, size, seed), photo.bands), photo));
+    const mean = errors.reduce((sum, error) => sum + error, 0) / errors.length;
+    assert.ok(mean < maxError, `${name} mean outline error ${(100 * mean).toFixed(1)}%`);
   });
 }

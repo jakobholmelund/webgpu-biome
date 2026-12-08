@@ -24,7 +24,7 @@ import { GOLDEN_ANGLE, leafOf, palmGirth } from "./palm.ts";
 import { RAILE_BH, RAILE_FOOT, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, evalStumpFlutedRadius } from "./roots.ts";
 import { ALL_SPECIES, type TreeSpecies } from "./species.ts";
 import { OPEN_STAND } from "./stand.ts";
-import { type TreeSize } from "./tree.ts";
+import { type GrownTree, type TreeSize } from "./tree.ts";
 import {
   DEFAULT_VARIANT_OPTIONS,
   type TreeInstance,
@@ -468,6 +468,220 @@ export function footOf(species: TreeSpecies, instance?: Partial<TreeInstance>, o
     };
   }
   return { version: 1, stems };
+}
+
+/**
+ * Derive a world-space `TreeFoot` directly from an un-warped Cambium `GrownTree`'s actual basal
+ * stem(s) and primary-bough-aligned vascular buttresses (zero Classic `footOf` prosthesis).
+ */
+export function cambiumFootOf(
+  grown: GrownTree,
+  placement: {
+    size: TreeSize;
+    yaw: number;
+    mirror: number;
+    leanX: number;
+    leanZ: number;
+  },
+  raileB?: number,
+): TreeFoot {
+  const sk = grown.skeleton;
+  const n = sk.count;
+  const gSz = grown.size;
+  const pSz = placement.size;
+  const across = pSz.crownRadius / Math.max(0.05, gSz.crownRadius);
+  const trunkUp = pSz.height <= gSz.height ? pSz.crownBase / Math.max(gSz.crownBase, 0.01) : pSz.crownBase / Math.max(gSz.crownBase, 0.01);
+  const crownUp = (pSz.height - pSz.crownBase) / Math.max(gSz.height - gSz.crownBase, 0.01);
+  const woodScale = pSz.trunkRadius / Math.max(1e-4, gSz.trunkRadius);
+  const cosY = Math.cos(placement.yaw);
+  const sinY = Math.sin(placement.yaw);
+  const bLean = Math.max(pSz.crownBase, 0.05);
+
+  const fitY = (py: number): number =>
+    py < 0 ? py * Math.max(trunkUp, 0.75) : py < gSz.crownBase ? py * trunkUp : pSz.crownBase + (py - gSz.crownBase) * crownUp;
+
+  const evalWorldPt = (vx: number, vy: number, vz: number): [number, number, number] => {
+    const cy = fitY(vy);
+    const lx0 = vx * placement.mirror * across;
+    const lz0 = vz * across;
+    const ly =
+      cy <= 0
+        ? cy
+        : cy < bLean
+          ? cy - (cy * cy * ((1 - LEAN_CROWN_SLOPE) * 0.5)) / bLean
+          : bLean * ((1 - LEAN_CROWN_SLOPE) * 0.5) + cy * LEAN_CROWN_SLOPE;
+    const qx = lx0 + placement.leanX * ly;
+    const qz = lz0 + placement.leanZ * ly;
+    return [qx * cosY + qz * sinY, cy, qz * cosY - qx * sinY];
+  };
+
+  // Pick main child per node identically to geometry.ts `woodLines`
+  const mainChild = new Int32Array(n).fill(-1);
+  for (let i = 1; i < n; i++) {
+    const p = sk.parent[i];
+    if (p < 0) continue;
+    const cur = mainChild[p];
+    if (cur < 0 || (sk.order[i] === sk.order[p] && sk.order[cur] !== sk.order[p]) || (sk.order[i] === sk.order[cur] && sk.radius[i] > sk.radius[cur])) {
+      mainChild[p] = i;
+    }
+  }
+
+  const rootIds: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (sk.parent[i] < 0) rootIds.push(i);
+  }
+  if (rootIds.length === 0) rootIds.push(0);
+
+  const cb = grown.cambium;
+  const hfBase = cb ? Math.max(0.05, cb.flareH * Math.max(0.25, trunkUp)) : 0.32;
+
+  const stems: TreeStemFoot[] = rootIds.slice(0, 16).map((rootIdx) => {
+    const pts: { wx: number; wz: number; h: number; r: number }[] = [];
+    let cur = rootIdx;
+    while (cur >= 0) {
+      const [wx, h, wz] = evalWorldPt(sk.x[cur], sk.y[cur], sk.z[cur]);
+      pts.push({ wx, wz, h, r: sk.radius[cur] * woodScale });
+      if (h > TREE_FOOT_HEIGHT + 0.6) break;
+      const mc = mainChild[cur];
+      cur = mc >= 0 && sk.order[mc] === 0 ? mc : -1;
+    }
+
+    const lastH = pts[pts.length - 1]?.h ?? TREE_FOOT_HEIGHT;
+    // Cap top before any sharp low collar kink (e.g. multi-stem shrubs flaring into a crown)
+    // or major fork radius drop so the quadratic spline stays true through the 0..0.45 m ball zone.
+    let baseSlope = 0;
+    for (let k = 1; k < pts.length; k++) {
+      const dh = pts[k].h - pts[0].h;
+      if (dh > 0.02) {
+        baseSlope = Math.hypot(pts[k].wx - pts[0].wx, pts[k].wz - pts[0].wz) / dh;
+        if (pts[k].h >= 0.08) break;
+      }
+    }
+    const r0Collar = pts[0]?.r ?? pSz.trunkRadius;
+    let rawTop = lastH;
+    for (let k = 1; k < pts.length; k++) {
+      if (pts[k].h < 0.12) continue;
+      const dh = Math.max(1e-4, pts[k].h - pts[k - 1].h);
+      const segSlope = Math.hypot(pts[k].wx - pts[k - 1].wx, pts[k].wz - pts[k - 1].wz) / dh;
+      if (segSlope > baseSlope + 0.18 || (rootIds.length > 1 && pts[k].r < 0.65 * r0Collar)) {
+        rawTop = pts[k - 1].h >= 0.12 ? pts[k - 1].h : pts[k].h;
+        break;
+      }
+    }
+    const top = Math.min(TREE_FOOT_HEIGHT, Math.max(0.16, rawTop));
+
+    const sampleAtH = (hTarget: number): { wx: number; wz: number; r: number } => {
+      if (pts.length === 0) return { wx: 0, wz: 0, r: pSz.trunkRadius };
+      if (pts.length === 1 || hTarget <= pts[0].h) return pts[0];
+      for (let k = 1; k < pts.length; k++) {
+        if (pts[k].h >= hTarget) {
+          const span = Math.max(1e-5, pts[k].h - pts[k - 1].h);
+          const f = (hTarget - pts[k - 1].h) / span;
+          return {
+            wx: pts[k - 1].wx + (pts[k].wx - pts[k - 1].wx) * f,
+            wz: pts[k - 1].wz + (pts[k].wz - pts[k - 1].wz) * f,
+            r: pts[k - 1].r + (pts[k].r - pts[k - 1].r) * f,
+          };
+        }
+      }
+      return pts[pts.length - 1];
+    };
+
+    const p0 = sampleAtH(0);
+    const h1 = Math.min(0.08, top * 0.35);
+    const p1 = sampleAtH(h1);
+    const p2 = sampleAtH(top);
+    const lx0 = (p2.wx - p0.wx) / Math.max(0.05, top);
+    const lz0 = (p2.wz - p0.wz) / Math.max(0.05, top);
+    const midDx = p1.wx - (p0.wx + lx0 * h1);
+    const midDz = p1.wz - (p0.wz + lz0 * h1);
+    const bendDen = h1 * (h1 - top);
+    const bendX = Math.abs(bendDen) > 1e-6 ? midDx / bendDen : 0;
+    const bendZ = Math.abs(bendDen) > 1e-6 ? midDz / bendDen : 0;
+    const leanX = lx0 - bendX * top;
+    const leanZ = lz0 - bendZ * top;
+
+    // Fit (radius, taper, flare) so evalStemRadiusAndGrad matches both the ground collar and upper stem.
+    const r0 = Math.max(0.004, p0.r);
+    const rCollar = Math.max(0.004, p1.r);
+    const hF = Math.min(top * 0.55, hfBase);
+    const rF = Math.max(0.004, sampleAtH(hF).r);
+    const rT = Math.max(0.004, p2.r);
+    let bestTaper = Math.max(0, Math.min(0.45, (rF - rT) / Math.max(rF * Math.max(0.05, top - hF), 1e-4)));
+    let bestFlare = 0;
+    let bestRadius = r0;
+    if (r0 <= rCollar * 1.008) {
+      // Non-flared cylindrical collar: never impose exponential decay that shrinks r at h = 0.0213 m.
+      bestFlare = 0;
+      bestRadius = r0;
+      bestTaper = Math.max(0, Math.min(0.45, (r0 - rT) / Math.max(r0 * Math.max(0.05, top), 1e-4)));
+    } else {
+      let bestErr = Infinity;
+      const eCol = Math.exp(-h1 / hfBase);
+      const e1 = Math.exp(-hF / hfBase);
+      const e2 = Math.exp(-top / hfBase);
+      const kCol = (tp: number) => Math.max(0.2, 1 - tp * h1);
+      for (let ti = 0; ti <= 18; ti++) {
+        const tp = (ti / 18) * 0.45;
+        const k1 = Math.max(0.2, 1 - tp * hF);
+        const k2 = Math.max(0.2, 1 - tp * top);
+        const ratio02 = (r0 * k2) / Math.max(1e-5, rT);
+        const denomF = ratio02 * e2 - 1;
+        const fl = denomF < -1e-4 ? Math.max(0, Math.min(1.5, (1 - ratio02) / denomF)) : 0;
+        const rad = r0 / (1 + fl);
+        const predCol = rad * kCol(tp) * (1 + fl * eCol);
+        const pred1 = rad * k1 * (1 + fl * e1);
+        const pred2 = rad * k2 * (1 + fl * e2);
+        const err = Math.abs(predCol - rCollar) * 2 + Math.abs(pred1 - rF) + Math.abs(pred2 - rT);
+        if (err < bestErr) {
+          bestErr = err;
+          bestTaper = tp;
+          bestFlare = fl;
+          bestRadius = rad;
+        }
+      }
+    }
+
+    const rSkFoot = sk.radius[rootIdx];
+    const hasCbRidges = Boolean(cb && !grown.singleStem && rSkFoot >= 0.04);
+    const rBaseWorld = Math.max(0.04, rSkFoot) * woodScale;
+    const hollow = hasCbRidges ? rBaseWorld * (0.02 + 0.05 * cb!.rootFlare) : 0;
+    const ridges: TreeFootRidge[] = hasCbRidges
+      ? cb!.buttLobes.map((lb) => {
+          const [wxDir, wzDir] = localToWorldXZ(Math.cos(lb.angle), Math.sin(lb.angle), placement.mirror, cosY, sinY);
+          const worldAngle = wrapAnglePi(Math.atan2(wzDir, wxDir));
+          const maxOut = Math.min(2.1 * cb!.flareH * Math.max(0.25, trunkUp) * (0.82 + 0.28 * lb.amp), Math.max(TREE_FOOT_HEIGHT, top));
+          return {
+            angle: worldAngle,
+            out: rBaseWorld * (0.10 + 0.24 * cb!.rootFlare) * lb.amp,
+            width: Math.max(0.22, cb!.buttSigma),
+            height: Math.max(0.05, maxOut),
+          };
+        })
+      : [];
+
+    return {
+      x: p0.wx,
+      z: p0.wz,
+      radius: Math.max(0.002, bestRadius),
+      leanX,
+      leanZ,
+      bendX,
+      bendZ,
+      top,
+      taper: bestTaper,
+      flare: bestFlare,
+      flareHeight: hfBase,
+      hollow: Math.min(0.49, Math.max(0, hollow)),
+      ridges,
+    };
+  });
+
+  return {
+    version: 1,
+    ...(raileB !== undefined && Number.isFinite(raileB) ? { raileB } : {}),
+    stems,
+  };
 }
 
 /** Deep-clone and validate a `TreeFoot`. */

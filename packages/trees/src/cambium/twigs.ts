@@ -1,0 +1,1272 @@
+// Procedural 3D Botanical Twig Prototypes (`twigs.ts`) for Cambium.
+//
+// Builds real 3D woody shootlets + cambered, V-folded 3D leaf blades and 3D needle
+// fascicles/combs for each `TwigForm`. Pure typed arrays (no `three` dependency).
+
+import { type TwigForm } from "./dna.ts";
+import { type LeafSet, type LeafSprite } from "../scans.ts";
+import { Random, hashSeed } from "../random.ts";
+
+export interface TwigPrototype {
+  form: TwigForm;
+  spriteMapped: boolean;
+  position: Float32Array;
+  normal: Float32Array;
+  uv: Float32Array;
+  /** `[isLeaf (0 wood / 1 leaf), translucency, leafVariation, flutterWeight]` */
+  aLeafMeta: Float32Array;
+  index: Uint16Array;
+  vertexCount: number;
+  triangleCount: number;
+  baseStemRadius: number;
+}
+
+export interface TwigBuildOptions {
+  leafScaleCm?: number;
+  tipRadiusM?: number;
+  leafDroop?: number;
+  seed?: number;
+  leafSet?: LeafSet;
+  variantIndex?: number;
+}
+
+type V3 = [number, number, number];
+
+function norm(x: number, y: number, z: number): V3 {
+  const l = Math.hypot(x, y, z);
+  return l > 1e-9 ? [x / l, y / l, z / l] : [0, 1, 0];
+}
+
+function cross(a: V3, b: V3): V3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+class MeshAcc {
+  pos: number[] = [];
+  nrm: number[] = [];
+  uv: number[] = [];
+  meta: number[] = [];
+  idx: number[] = [];
+
+  addVertex(p: V3, n: V3, u: number, v: number, isLeaf: number, trans: number, varId: number, flutter: number): number {
+    const k = this.pos.length / 3;
+    const un = norm(n[0], n[1], n[2]);
+    this.pos.push(p[0], p[1], p[2]);
+    this.nrm.push(un[0], un[1], un[2]);
+    this.uv.push(u, v);
+    this.meta.push(isLeaf, trans, varId, flutter);
+    return k;
+  }
+
+  addTri(a: number, b: number, c: number): void {
+    this.idx.push(a, b, c);
+  }
+}
+
+/** Add a tapered 3D woody shootlet segment from `p0` to `p1` with `sides` sides. */
+function addStemSegment(
+  acc: MeshAcc,
+  p0: V3,
+  p1: V3,
+  r0: number,
+  r1: number,
+  sides: number,
+  varId: number,
+  flutter0: number,
+  flutter1: number,
+): void {
+  const dir = norm(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+  const ref: V3 = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const u = norm(...cross(ref, dir));
+  const w = cross(dir, u);
+
+  const ring0: number[] = [];
+  const ring1: number[] = [];
+  for (let s = 0; s < sides; s++) {
+    const a = (s / sides) * Math.PI * 2;
+    const cs = Math.cos(a);
+    const sn = Math.sin(a);
+    const n: V3 = [u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn];
+    ring0.push(
+      acc.addVertex([p0[0] + n[0] * r0, p0[1] + n[1] * r0, p0[2] + n[2] * r0], n, s / sides, 0, 0, 0, varId, flutter0),
+    );
+    ring1.push(
+      acc.addVertex([p1[0] + n[0] * r1, p1[1] + n[1] * r1, p1[2] + n[2] * r1], n, s / sides, 1, 0, 0, varId, flutter1),
+    );
+  }
+  for (let s = 0; s < sides; s++) {
+    const sn = (s + 1) % sides;
+    acc.addTri(ring0[s], ring1[s], ring1[sn]);
+    acc.addTri(ring0[s], ring1[sn], ring0[sn]);
+  }
+}
+
+interface BladeStyle {
+  length: number;
+  width: number;
+  arch: number;
+  foldV: number;
+  lobed?: boolean;
+  palmate?: boolean;
+}
+
+/**
+ * Add a 3D cambered, V-folded leaf blade rooted at `origin` pointing along `dir` with dorsal `up`.
+ * Each blade has 3 stations along length x 3 across (left edge, midrib, right edge) -> 8 crisp 3D triangles.
+ */
+function addLeafBlade(
+  acc: MeshAcc,
+  origin: V3,
+  dirIn: V3,
+  upIn: V3,
+  style: BladeStyle,
+  varId: number,
+  flutterBase: number,
+): void {
+  const dir = norm(dirIn[0], dirIn[1], dirIn[2]);
+  const sideRaw = cross(dir, upIn);
+  const side = Math.hypot(sideRaw[0], sideRaw[1], sideRaw[2]) > 1e-6 ? norm(...sideRaw) : norm(...cross(dir, [0, 1, 0]));
+  const up = norm(...cross(side, dir));
+
+  const L = style.length;
+  const W = style.width * 0.5;
+  const rows = style.lobed ? 7 : style.palmate ? 4 : 3;
+  const cols = 3; // left (-1), midrib (0), right (+1)
+
+  const verts: number[][] = [];
+  for (let r = 0; r < rows; r++) {
+    const t = r / (rows - 1); // 0 petiole base -> 1 apex
+    // Width profile along leaf
+    let wShape: number;
+    if (style.palmate) {
+      wShape = t < 0.12 ? t * 3.5 : Math.sin(Math.PI * Math.pow(t, 0.72)) * (t > 0.35 && t < 0.75 ? 1.15 : 0.92);
+    } else if (style.lobed) {
+      const base = Math.sin(Math.PI * Math.pow(t, 0.85));
+      const lobeWave = 0.70 + 0.42 * Math.abs(Math.sin(t * Math.PI * 3.5));
+      wShape = t === 0 ? 0.08 : t === 1 ? 0.04 : base * lobeWave;
+    } else {
+      wShape = t === 0 ? 0.08 : t === 1 ? 0.02 : Math.sin(Math.PI * Math.pow(t, 0.78));
+    }
+
+    const droopY = style.arch * L * (t * 0.35 - t * t * 1.15);
+    const rowIds: number[] = [];
+    for (let c = 0; c < cols; c++) {
+      const s = c - 1; // -1, 0, +1
+      const lateral = s * W * wShape;
+      const vLift = Math.abs(s) * style.foldV * W * wShape;
+      const px = origin[0] + dir[0] * (t * L) + side[0] * lateral + up[0] * (droopY + vLift);
+      const py = origin[1] + dir[1] * (t * L) + side[1] * lateral + up[1] * (droopY + vLift);
+      const pz = origin[2] + dir[2] * (t * L) + side[2] * lateral + up[2] * (droopY + vLift);
+
+      // Tilted 3D leaf normal reflecting midrib V-fold & camber
+      const tiltSide = -s * style.foldV * 0.55;
+      const tiltFwd = -style.arch * (0.35 - 2.3 * t) * 0.5;
+      const n = norm(
+        up[0] + side[0] * tiltSide + dir[0] * tiltFwd,
+        up[1] + side[1] * tiltSide + dir[1] * tiltFwd,
+        up[2] + side[2] * tiltSide + dir[2] * tiltFwd,
+      );
+      const trans = 0.45 + 0.4 * t + 0.1 * Math.abs(s);
+      const flutter = flutterBase * (0.2 + 0.8 * t);
+      rowIds.push(acc.addVertex([px, py, pz], n, 0.5 + 0.5 * s, t, 1, trans, varId, flutter));
+    }
+    verts.push(rowIds);
+  }
+
+  for (let r = 0; r < rows - 1; r++) {
+    // Left half
+    acc.addTri(verts[r][0], verts[r + 1][0], verts[r + 1][1]);
+    acc.addTri(verts[r][0], verts[r + 1][1], verts[r][1]);
+    // Right half
+    acc.addTri(verts[r][1], verts[r + 1][1], verts[r + 1][2]);
+    acc.addTri(verts[r][1], verts[r + 1][2], verts[r][2]);
+  }
+}
+
+/** Add a 3D V-section needle (two angled faces so it catches light from every view, 4 triangles). */
+function addNeedle3D(
+  acc: MeshAcc,
+  origin: V3,
+  dirIn: V3,
+  upIn: V3,
+  length: number,
+  halfWidth: number,
+  varId: number,
+  flutter: number,
+): void {
+  const dir = norm(dirIn[0], dirIn[1], dirIn[2]);
+  const sideRaw = cross(dir, upIn);
+  const side = Math.hypot(sideRaw[0], sideRaw[1], sideRaw[2]) > 1e-6 ? norm(...sideRaw) : norm(...cross(dir, [0, 1, 0]));
+  const up = norm(...cross(side, dir));
+
+  const mid: V3 = [
+    origin[0] + dir[0] * length * 0.52 + up[0] * length * 0.04,
+    origin[1] + dir[1] * length * 0.52 + up[1] * length * 0.04,
+    origin[2] + dir[2] * length * 0.52 + up[2] * length * 0.04,
+  ];
+  const tip: V3 = [
+    origin[0] + dir[0] * length,
+    origin[1] + dir[1] * length,
+    origin[2] + dir[2] * length,
+  ];
+  const ridge = halfWidth * 0.7;
+
+  const bL = acc.addVertex(
+    [origin[0] - side[0] * halfWidth, origin[1] - side[1] * halfWidth, origin[2] - side[2] * halfWidth],
+    norm(up[0] - side[0] * 0.5, up[1] - side[1] * 0.5, up[2] - side[2] * 0.5),
+    0,
+    0,
+    1,
+    0.55,
+    varId,
+    flutter * 0.2,
+  );
+  const bR = acc.addVertex(
+    [origin[0] + side[0] * halfWidth, origin[1] + side[1] * halfWidth, origin[2] + side[2] * halfWidth],
+    norm(up[0] + side[0] * 0.5, up[1] + side[1] * 0.5, up[2] + side[2] * 0.5),
+    1,
+    0,
+    1,
+    0.55,
+    varId,
+    flutter * 0.2,
+  );
+  const mL = acc.addVertex(
+    [mid[0] - side[0] * halfWidth * 0.85, mid[1] - side[1] * halfWidth * 0.85, mid[2] - side[2] * halfWidth * 0.85],
+    norm(up[0] - side[0] * 0.5, up[1] - side[1] * 0.5, up[2] - side[2] * 0.5),
+    0,
+    0.5,
+    1,
+    0.72,
+    varId,
+    flutter * 0.6,
+  );
+  const mC = acc.addVertex(
+    [mid[0] + up[0] * ridge, mid[1] + up[1] * ridge, mid[2] + up[2] * ridge],
+    up,
+    0.5,
+    0.5,
+    1,
+    0.72,
+    varId,
+    flutter * 0.6,
+  );
+  const mR = acc.addVertex(
+    [mid[0] + side[0] * halfWidth * 0.85, mid[1] + side[1] * halfWidth * 0.85, mid[2] + side[2] * halfWidth * 0.85],
+    norm(up[0] + side[0] * 0.5, up[1] + side[1] * 0.5, up[2] + side[2] * 0.5),
+    1,
+    0.5,
+    1,
+    0.72,
+    varId,
+    flutter * 0.6,
+  );
+  const tp = acc.addVertex(tip, up, 0.5, 1, 1, 0.9, varId, flutter);
+
+  acc.addTri(bL, mL, mC);
+  acc.addTri(bL, mC, bR);
+  acc.addTri(bR, mC, mR);
+  acc.addTri(mL, tp, mC);
+  acc.addTri(mC, tp, mR);
+}
+
+/**
+ * Add a 2-triangle (4-vertex) V-cambered sprite quad mapped cleanly onto an exact `LeafSprite` sub-rect
+ * for near-mid and mid-distance 3D twig LODs (`lod = 1 | 2`), preserving exact UVs & orientation.
+ */
+function addScannedLeafQuadSimple(
+  acc: MeshAcc,
+  origin: V3,
+  dir: V3,
+  upHint: V3,
+  sprite: LeafSprite,
+  sheetW: number,
+  sheetH: number,
+  lengthM: number,
+  arch: number,
+  foldV: number,
+  flip: boolean,
+  varId: number,
+  flutter: number,
+  translucency = 0.72,
+): void {
+  const f = norm(dir[0], dir[1], dir[2]);
+  const sd = cross(f, upHint);
+  const sl3 = Math.hypot(sd[0], sd[1], sd[2]);
+  const side: V3 = sl3 > 1e-5 ? [sd[0] / sl3, sd[1] / sl3, sd[2] / sl3] : norm(...cross(f, [1, 0, 0]));
+  const up = norm(...cross(side, f));
+
+  const ax = sprite.tip[0] - sprite.base[0];
+  const ay = sprite.tip[1] - sprite.base[1];
+  const sl = Math.hypot(ax, ay) || 1;
+  const ux = ax / sl;
+  const uy = ay / sl;
+  const rx = -uy;
+  const ry = ux;
+  const flipSign = flip ? -1 : 1;
+
+  const verts: number[] = [];
+  for (const vBox of [0, 1]) {
+    const py = vBox * sprite.h;
+    const pyClamped = 0.35 + vBox * Math.max(0.5, sprite.h - 0.7);
+    const vv = (sprite.y + pyClamped) / sheetH;
+    for (const uBox of [0, 1]) {
+      const px = uBox * sprite.w;
+      const pxClamped = 0.35 + uBox * Math.max(0.5, sprite.w - 0.7);
+      const uu = (sprite.x + pxClamped) / sheetW;
+
+      const dx = px - sprite.base[0];
+      const dy = py - sprite.base[1];
+      const alongN = (dx * ux + dy * uy) / sl;
+      const acrossN = ((dx * rx + dy * ry) / sl) * flipSign;
+      const tC = clamp(alongN, 0, 1.15);
+
+      const dispAlong = alongN * lengthM;
+      const dispSide = acrossN * lengthM;
+      const dispUp = (-arch * tC * tC + foldV * Math.abs(acrossN)) * lengthM;
+
+      const p: V3 = [
+        origin[0] + f[0] * dispAlong + side[0] * dispSide + up[0] * dispUp,
+        origin[1] + f[1] * dispAlong + side[1] * dispSide + up[1] * dispUp,
+        origin[2] + f[2] * dispAlong + side[2] * dispSide + up[2] * dispUp,
+      ];
+      const tiltAlong = -arch * 1.4 * tC;
+      const tiltSide = (acrossN >= 0 ? -1 : 1) * foldV * 0.65;
+      const n = norm(
+        up[0] + f[0] * tiltAlong + side[0] * tiltSide,
+        up[1] + f[1] * tiltAlong + side[1] * tiltSide,
+        up[2] + f[2] * tiltAlong + side[2] * tiltSide,
+      );
+      const fl = clamp(flutter * (0.25 + 0.75 * tC), 0, 1);
+      verts.push(acc.addVertex(p, n, uu, vv, 1, translucency * (0.65 + 0.35 * tC), varId, fl));
+    }
+  }
+  acc.addTri(verts[0], verts[1], verts[3]);
+  acc.addTri(verts[0], verts[3], verts[2]);
+}
+
+/** Add a simple 2-triangle procedural leaf blade for `!leafSet` LOD 1/2 prototypes. */
+function addSimpleProceduralBlade(
+  acc: MeshAcc,
+  origin: V3,
+  dirIn: V3,
+  upIn: V3,
+  lengthM: number,
+  widthM: number,
+  arch: number,
+  varId: number,
+  flutter: number,
+): void {
+  const f = norm(dirIn[0], dirIn[1], dirIn[2]);
+  const sd = cross(f, upIn);
+  const side: V3 = Math.hypot(sd[0], sd[1], sd[2]) > 1e-6 ? norm(...sd) : norm(...cross(f, [0, 1, 0]));
+  const up = norm(...cross(side, f));
+  const hw = widthM * 0.5;
+  const midOff = lengthM * 0.52;
+  const droopMid = -arch * 0.25 * lengthM;
+  const droopTip = -arch * 0.75 * lengthM;
+  const b = acc.addVertex(origin, up, 0.5, 0, 1, 0.72, varId, flutter * 0.2);
+  const l = acc.addVertex(
+    [origin[0] + f[0] * midOff - side[0] * hw + up[0] * droopMid, origin[1] + f[1] * midOff - side[1] * hw + up[1] * droopMid, origin[2] + f[2] * midOff - side[2] * hw + up[2] * droopMid],
+    norm(up[0] - side[0] * 0.3, up[1] - side[1] * 0.3, up[2] - side[2] * 0.3),
+    0,
+    0.5,
+    1,
+    0.76,
+    varId,
+    flutter * 0.65,
+  );
+  const r = acc.addVertex(
+    [origin[0] + f[0] * midOff + side[0] * hw + up[0] * droopMid, origin[1] + f[1] * midOff + side[1] * hw + up[1] * droopMid, origin[2] + f[2] * midOff + side[2] * hw + up[2] * droopMid],
+    norm(up[0] + side[0] * 0.3, up[1] + side[1] * 0.3, up[2] + side[2] * 0.3),
+    1,
+    0.5,
+    1,
+    0.76,
+    varId,
+    flutter * 0.65,
+  );
+  const t = acc.addVertex(
+    [origin[0] + f[0] * lengthM + up[0] * droopTip, origin[1] + f[1] * lengthM + up[1] * droopTip, origin[2] + f[2] * lengthM + up[2] * droopTip],
+    up,
+    0.5,
+    1,
+    1,
+    0.85,
+    varId,
+    flutter,
+  );
+  acc.addTri(b, t, l);
+  acc.addTri(b, r, t);
+}
+
+/**
+ * Add a 3x3 cambered, V-folded 3D sprite blade mapped cleanly onto an exact `LeafSprite` sub-rect
+ * in a `LeafSet` atlas (`u, v` clamped strictly inside the sprite bounds `[s.x, s.x+s.w] x [s.y, s.y+s.h]`).
+ */
+function addScannedLeafQuad3D(
+  acc: MeshAcc,
+  origin: V3,
+  dir: V3,
+  upHint: V3,
+  sprite: LeafSprite,
+  sheetW: number,
+  sheetH: number,
+  lengthM: number,
+  arch: number,
+  foldV: number,
+  flip: boolean,
+  varId: number,
+  flutter: number,
+  translucency = 0.72,
+): void {
+  const f = norm(dir[0], dir[1], dir[2]);
+  const sd = cross(f, upHint);
+  const sl3 = Math.hypot(sd[0], sd[1], sd[2]);
+  const side: V3 = sl3 > 1e-5 ? [sd[0] / sl3, sd[1] / sl3, sd[2] / sl3] : norm(...cross(f, [1, 0, 0]));
+  const up = norm(...cross(side, f));
+
+  const ax = sprite.tip[0] - sprite.base[0];
+  const ay = sprite.tip[1] - sprite.base[1];
+  const sl = Math.hypot(ax, ay) || 1;
+  const ux = ax / sl;
+  const uy = ay / sl;
+  const rx = -uy;
+  const ry = ux;
+  const flipSign = flip ? -1 : 1;
+
+  const verts: number[] = [];
+  for (let iv = 0; iv <= 2; iv++) {
+    const vBox = iv * 0.5;
+    const py = vBox * sprite.h;
+    const pyClamped = 0.35 + vBox * Math.max(0.5, sprite.h - 0.7);
+    const vv = (sprite.y + pyClamped) / sheetH;
+    for (let iu = 0; iu <= 2; iu++) {
+      const uBox = iu * 0.5;
+      const px = uBox * sprite.w;
+      const pxClamped = 0.35 + uBox * Math.max(0.5, sprite.w - 0.7);
+      const uu = (sprite.x + pxClamped) / sheetW;
+
+      const dx = px - sprite.base[0];
+      const dy = py - sprite.base[1];
+      const alongN = (dx * ux + dy * uy) / sl;
+      const acrossN = ((dx * rx + dy * ry) / sl) * flipSign;
+      const tC = clamp(alongN, 0, 1.15);
+
+      const dispAlong = alongN * lengthM;
+      const dispSide = acrossN * lengthM;
+      const dispUp = (-arch * tC * tC + foldV * Math.abs(acrossN)) * lengthM;
+
+      const p: V3 = [
+        origin[0] + f[0] * dispAlong + side[0] * dispSide + up[0] * dispUp,
+        origin[1] + f[1] * dispAlong + side[1] * dispSide + up[1] * dispUp,
+        origin[2] + f[2] * dispAlong + side[2] * dispSide + up[2] * dispUp,
+      ];
+      const tiltAlong = -arch * 1.4 * tC;
+      const tiltSide = (acrossN >= 0 ? -1 : 1) * foldV * 0.85;
+      const n = norm(
+        up[0] + f[0] * tiltAlong + side[0] * tiltSide,
+        up[1] + f[1] * tiltAlong + side[1] * tiltSide,
+        up[2] + f[2] * tiltAlong + side[2] * tiltSide,
+      );
+      const fl = clamp(flutter * (0.25 + 0.75 * tC), 0, 1);
+      verts.push(acc.addVertex(p, n, uu, vv, 1, translucency * (0.65 + 0.35 * tC), varId, fl));
+    }
+  }
+
+  for (let iv = 0; iv < 2; iv++) {
+    for (let iu = 0; iu < 2; iu++) {
+      const i00 = verts[iv * 3 + iu];
+      const i10 = verts[iv * 3 + iu + 1];
+      const i01 = verts[(iv + 1) * 3 + iu];
+      const i11 = verts[(iv + 1) * 3 + iu + 1];
+      acc.addTri(i00, i10, i11);
+      acc.addTri(i00, i11, i01);
+    }
+  }
+}
+
+/** Rotate `v` around unit `axis` by `angle` radians (Rodrigues). */
+function rotateAroundAxis(v: V3, axis: V3, angle: number): V3 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+  const cr = cross(axis, v);
+  return norm(
+    v[0] * c + cr[0] * s + axis[0] * dot * (1 - c),
+    v[1] * c + cr[1] * s + axis[1] * dot * (1 - c),
+    v[2] * c + cr[2] * s + axis[2] * dot * (1 - c),
+  );
+}
+
+/**
+ * Build an indexed 3D twig prototype mesh in local twig space:
+ * root attaches at `(0, 0, 0)` pointing along `+Z`, with dorsal sky side along `+Y`.
+ */
+export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): TwigPrototype {
+  const leafCm = options?.leafScaleCm ?? 9;
+  const rBase = options?.tipRadiusM ?? 0.004;
+  const droop = options?.leafDroop ?? 0.2;
+  const leafSet = options?.leafSet;
+  const vIdx = options?.variantIndex ?? 0;
+  const hasSprites = Boolean(leafSet && leafSet.sprites.length > 0);
+  const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197) ^ form.length * 97);
+  const acc = new MeshAcc();
+
+  const leafLen = Math.max(0.08, Math.min(0.42, (leafCm / 100) * 2.4));
+
+  if (hasSprites && leafSet) {
+    const sprites = leafSet.sprites;
+    const sheetW = leafSet.size[0];
+    const sheetH = leafSet.size[1];
+    const spriteOff = vIdx * 3;
+    const pickSprite = (idx: number): LeafSprite => sprites[(idx + spriteOff) % sprites.length];
+
+    if (form === "pine-tuft") {
+      // Wide organic cloud-cushion (0.84 m wide) with 7 upturned candle shoots across variants
+      const shootLen = 0.62 * (0.95 + 0.08 * (vIdx % 2));
+      const skew = vIdx === 1 ? -0.05 : vIdx === 2 ? 0.05 : 0;
+      const mid: V3 = [skew * 0.4, 0.04, shootLen * 0.50];
+      const tip: V3 = [skew, 0.14, shootLen];
+      const sideLW: V3 = [-0.42 - skew * 0.4, 0.10, shootLen * 0.72];
+      const sideRW: V3 = [0.42 - skew * 0.4, 0.10, shootLen * 0.70];
+      const sideLM: V3 = [-0.22 + skew * 0.3, 0.16, shootLen * 0.94];
+      const sideRM: V3 = [0.22 + skew * 0.3, 0.16, shootLen * 0.92];
+      const crownU: V3 = [skew * 0.6, 0.22, shootLen * 0.68];
+      addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.8, 4, 0.2, 0.05, 0.25);
+      addStemSegment(acc, mid, lerpV3(mid, tip, 0.55), rBase * 0.8, rBase * 0.5, 4, 0.2, 0.25, 0.45);
+      addStemSegment(acc, [0, 0.02, shootLen * 0.28], lerpV3([0, 0.02, shootLen * 0.28], sideLW, 0.62), rBase * 0.65, rBase * 0.40, 3, 0.2, 0.15, 0.38);
+      addStemSegment(acc, [0, 0.02, shootLen * 0.30], lerpV3([0, 0.02, shootLen * 0.30], sideRW, 0.62), rBase * 0.65, rBase * 0.40, 3, 0.2, 0.15, 0.38);
+      addStemSegment(acc, mid, lerpV3(mid, sideLM, 0.56), rBase * 0.60, rBase * 0.38, 3, 0.2, 0.22, 0.42);
+      addStemSegment(acc, mid, lerpV3(mid, sideRM, 0.56), rBase * 0.60, rBase * 0.38, 3, 0.2, 0.22, 0.42);
+      addStemSegment(acc, mid, lerpV3(mid, crownU, 0.58), rBase * 0.55, rBase * 0.35, 3, 0.2, 0.24, 0.45);
+
+      // Mount crossed 3D scanned pine shoot clusters around all 7 candles (24 shoot sprites total)
+      const mountShootSpray = (org: V3, axisIn: V3, rollCount: number, scaleMult: number) => {
+        const axis = norm(axisIn[0], axisIn[1], axisIn[2]);
+        const baseUp: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+        for (let rIdx = 0; rIdx < rollCount; rIdx++) {
+          const sp = pickSprite(rIdx + Math.floor(rng.next() * sprites.length));
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.48 * scaleMult, 0.22, 0.38);
+          const ang = (rIdx * Math.PI) / rollCount + rng.range(-0.18, 0.18);
+          const up = rotateAroundAxis(baseUp, axis, ang);
+          const dir = norm(axis[0] + up[0] * 0.20, axis[1] + up[1] * 0.20 + 0.12, axis[2] + up[2] * 0.20);
+          addScannedLeafQuad3D(acc, org, dir, up, sp, sheetW, sheetH, lenM, 0.14, 0.22, rIdx % 2 === 1, rng.next(), 0.55, 0.52);
+        }
+      };
+      mountShootSpray([0, 0.04, shootLen * 0.38], [0, 0.22, 0.97], 4, 1.08);
+      mountShootSpray(tip, [skew * 0.5, 0.42, 0.91], 4, 1.02);
+      mountShootSpray(sideLW, [-0.66, 0.28, 0.70], 3, 1.0);
+      mountShootSpray(sideRW, [0.66, 0.28, 0.70], 3, 1.0);
+      mountShootSpray(sideLM, [-0.34, 0.38, 0.86], 3, 0.94);
+      mountShootSpray(sideRM, [0.34, 0.38, 0.86], 3, 0.94);
+      mountShootSpray(crownU, [skew * 0.4, 0.62, 0.78], 4, 0.92);
+    } else if (form === "conifer-comb" || form === "scale-pad") {
+      // Crisp 0.78m flat-shingled spruce bough wedge (12 dorsal shingles + 8 shallow side combs with subtle tip J-lift)
+      const shootLen = 0.78;
+      const latSplay = 1 + (vIdx === 1 ? 0.08 : vIdx === 2 ? -0.07 : 0);
+      const mid: V3 = [vIdx === 1 ? -0.015 : vIdx === 2 ? 0.015 : 0, 0.014, shootLen * 0.50];
+      const tip: V3 = [0, 0.036, shootLen];
+      const sideL1: V3 = [-0.26 * latSplay, -0.01, shootLen * 0.54];
+      const sideR1: V3 = [0.26 * latSplay, -0.01, shootLen * 0.56];
+      const sideL2: V3 = [-0.18 * latSplay, 0.015, shootLen * 0.82];
+      const sideR2: V3 = [0.18 * latSplay, 0.015, shootLen * 0.84];
+      addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.72, 4, 0.2, 0.05, 0.25);
+      addStemSegment(acc, mid, lerpV3(mid, tip, 0.55), rBase * 0.72, rBase * 0.40, 4, 0.2, 0.25, 0.45);
+      addStemSegment(acc, [0, 0.008, shootLen * 0.20], lerpV3([0, 0.008, shootLen * 0.20], sideL1, 0.62), rBase * 0.62, rBase * 0.34, 3, 0.2, 0.18, 0.42);
+      addStemSegment(acc, [0, 0.008, shootLen * 0.22], lerpV3([0, 0.008, shootLen * 0.22], sideR1, 0.62), rBase * 0.62, rBase * 0.34, 3, 0.2, 0.18, 0.42);
+      addStemSegment(acc, mid, lerpV3(mid, sideL2, 0.56), rBase * 0.50, rBase * 0.30, 3, 0.2, 0.24, 0.46);
+      addStemSegment(acc, mid, lerpV3(mid, sideR2, 0.56), rBase * 0.50, rBase * 0.30, 3, 0.2, 0.24, 0.46);
+
+      const sprays: { p: V3; d: V3; up: V3; roll: number; sc: number }[] = [
+        // 12 flat shingled dorsal/lateral top sprays + outer J-lift
+        { p: [0, 0.008, 0.08], d: [-0.54, 0.04, 0.84], up: [0, 1, 0], roll: 0.18, sc: 0.96 },
+        { p: [0, 0.008, 0.10], d: [0.54, 0.04, 0.84], up: [0, 1, 0], roll: -0.18, sc: 0.96 },
+        { p: [0, 0.012, shootLen * 0.34], d: [-0.62, 0.02, 0.78], up: [0, 1, 0], roll: 0.28, sc: 1.0 },
+        { p: [0, 0.012, shootLen * 0.36], d: [0.62, 0.02, 0.78], up: [0, 1, 0], roll: -0.28, sc: 1.0 },
+        { p: mid, d: [0, 0.12, 0.99], up: [0, 1, 0], roll: 0.08, sc: 1.04 },
+        { p: sideL1, d: [-0.58, 0.05, 0.81], up: [0, 1, 0], roll: 0.26, sc: 0.90 },
+        { p: sideR1, d: [0.58, 0.05, 0.81], up: [0, 1, 0], roll: -0.26, sc: 0.90 },
+        { p: sideL2, d: [-0.44, 0.10, 0.89], up: [0, 1, 0], roll: 0.20, sc: 0.88 },
+        { p: sideR2, d: [0.44, 0.10, 0.89], up: [0, 1, 0], roll: -0.20, sc: 0.88 },
+        { p: tip, d: [0, 0.20, 0.98], up: [0, 1, 0], roll: 0.0, sc: 0.92 },
+        { p: tip, d: [-0.36, 0.22, 0.91], up: [0, 1, 0], roll: 0.22, sc: 0.82 },
+        { p: tip, d: [0.36, 0.22, 0.91], up: [0, 1, 0], roll: -0.22, sc: 0.82 },
+        // 8 shallow (~30 deg) outer comb sprigs along underside flanks
+        { p: [0, 0.0, shootLen * 0.24], d: [-0.42, -0.42, 0.80], up: [0.35, 0.72, 0.48], roll: 0.36, sc: 0.94 },
+        { p: [0, 0.0, shootLen * 0.26], d: [0.42, -0.42, 0.80], up: [-0.35, 0.72, 0.48], roll: -0.36, sc: 0.94 },
+        { p: [-0.14, 0.0, shootLen * 0.46], d: [-0.46, -0.46, 0.76], up: [0.40, 0.68, 0.45], roll: 0.42, sc: 0.96 },
+        { p: [0.14, 0.0, shootLen * 0.48], d: [0.46, -0.46, 0.76], up: [-0.40, 0.68, 0.45], roll: -0.42, sc: 0.96 },
+        { p: sideL1, d: [-0.38, -0.44, 0.81], up: [0.32, 0.74, 0.42], roll: 0.34, sc: 0.90 },
+        { p: sideR1, d: [0.38, -0.44, 0.81], up: [-0.32, 0.74, 0.42], roll: -0.34, sc: 0.90 },
+        { p: sideL2, d: [-0.30, -0.36, 0.88], up: [0.28, 0.78, 0.42], roll: 0.24, sc: 0.86 },
+        { p: sideR2, d: [0.30, -0.36, 0.88], up: [-0.28, 0.78, 0.42], roll: -0.24, sc: 0.86 },
+      ];
+      for (let i = 0; i < sprays.length; i++) {
+        const sp = pickSprite(i);
+        const sSpec = sprays[i];
+        const axis = norm(sSpec.d[0], sSpec.d[1], sSpec.d[2]);
+        const up = rotateAroundAxis(norm(sSpec.up[0], sSpec.up[1], sSpec.up[2]), axis, sSpec.roll);
+        const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.42 * sSpec.sc, 0.24, 0.42);
+        addScannedLeafQuad3D(acc, sSpec.p, axis, up, sp, sheetW, sheetH, lenM, 0.16, 0.18, i % 2 === 1, rng.next(), 0.40, 0.46);
+      }
+    } else if (form === "pendulous-lance") {
+      // 3-strand cascading willow veil (1.52 m) aligned along local +Z with distal wood ending behind terminal foliage
+      const waveSign = vIdx === 1 ? -1 : 1;
+      const latSplay = 0.22 + 0.04 * (vIdx % 2);
+      const c1: V3 = [0.02 * waveSign, 0.02, 0.44];
+      const c2: V3 = [-0.02 * waveSign, 0.0, 0.96];
+      const c3: V3 = [0.01 * waveSign, -0.02, 1.52];
+      const c3Stem: V3 = [0.01 * waveSign, -0.015, 1.20];
+      const l0: V3 = [-0.04, 0.01, 0.14];
+      const l1: V3 = [-latSplay, 0.02, 0.52];
+      const l2: V3 = [-latSplay * 1.06, 0.0, 0.94];
+      const l3: V3 = [-latSplay * 0.88, -0.03, 1.32];
+      const l3Stem: V3 = [-latSplay * 0.88, -0.02, 1.04];
+      const r0: V3 = [0.04, 0.0, 0.18];
+      const r1: V3 = [latSplay, -0.01, 0.54];
+      const r2: V3 = [latSplay * 1.04, -0.02, 0.90];
+      const r3: V3 = [latSplay * 0.85, -0.04, 1.20];
+      const r3Stem: V3 = [latSplay * 0.85, -0.03, 0.94];
+
+      addStemSegment(acc, [0, 0, 0], c1, rBase, rBase * 0.78, 4, 0.2, 0.1, 0.35);
+      addStemSegment(acc, c1, c2, rBase * 0.78, rBase * 0.56, 3, 0.2, 0.35, 0.65);
+      addStemSegment(acc, c2, c3Stem, rBase * 0.56, rBase * 0.32, 3, 0.2, 0.65, 0.95);
+      addStemSegment(acc, l0, l1, rBase * 0.64, rBase * 0.48, 3, 0.2, 0.2, 0.45);
+      addStemSegment(acc, l1, l2, rBase * 0.48, rBase * 0.36, 3, 0.2, 0.45, 0.72);
+      addStemSegment(acc, l2, l3Stem, rBase * 0.36, rBase * 0.26, 3, 0.2, 0.72, 0.92);
+      addStemSegment(acc, r0, r1, rBase * 0.62, rBase * 0.46, 3, 0.2, 0.2, 0.45);
+      addStemSegment(acc, r1, r2, rBase * 0.46, rBase * 0.34, 3, 0.2, 0.45, 0.70);
+      addStemSegment(acc, r2, r3Stem, rBase * 0.34, rBase * 0.24, 3, 0.2, 0.70, 0.88);
+
+      const populateStrand = (pts: V3[], count: number, idxOff: number, upTilt: V3) => {
+        for (let i = 0; i < count; i++) {
+          const sp = pickSprite(i + idxOff);
+          const f = (i + 0.5) / count;
+          const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)));
+          const lf = f * (pts.length - 1) - seg;
+          const a = pts[seg];
+          const b = pts[seg + 1];
+          const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
+          const sideSign = i % 2 === 0 ? 1 : -1;
+          const d = norm(sideSign * 0.36 + rng.range(-0.10, 0.10), 0.10 - 0.18 * f, 0.92);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.44 * (0.86 + 0.28 * rng.next()), 0.19, 0.32);
+          addScannedLeafQuad3D(
+            acc,
+            org,
+            d,
+            [sideSign * 0.25 + upTilt[0], upTilt[1], upTilt[2]],
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.18,
+            0.18,
+            (i + idxOff) % 2 === 1,
+            rng.next(),
+            0.52 + 0.45 * f,
+            0.80,
+          );
+        }
+      };
+      populateStrand([[0, 0, 0], c1, c2, c3], 26, 0, [0, 0.94, -0.1]);
+      populateStrand([l0, l1, l2, l3], 15, 7, [-0.18, 0.92, -0.1]);
+      populateStrand([r0, r1, r2, r3], 15, 15, [0.18, 0.92, -0.1]);
+    } else if (form === "broad-ovate" && droop >= 0.40) {
+      // Airy 3-strand pendulous birch branchlet veil cascading off ascending white boughs
+      const shootLen = 1.08;
+      const waveSign = vIdx === 1 ? -1 : 1;
+      const lat = 0.22 + 0.04 * (vIdx % 2);
+      const c1: V3 = [0.02 * waveSign, -0.04, 0.36];
+      const c2: V3 = [-0.02 * waveSign, -0.14, 0.72];
+      const c3: V3 = [0.01 * waveSign, -0.26, shootLen];
+      const cStemEnd = lerpV3(c2, c3, 0.35);
+      const l0: V3 = [-0.03, -0.01, 0.16];
+      const l1: V3 = [-lat, -0.08, 0.50];
+      const l2: V3 = [-lat * 1.05, -0.22, 0.86];
+      const lStemEnd = lerpV3(l1, l2, 0.72);
+      const r0: V3 = [0.03, -0.01, 0.18];
+      const r1: V3 = [lat, -0.10, 0.52];
+      const r2: V3 = [lat * 1.02, -0.24, 0.84];
+      const rStemEnd = lerpV3(r1, r2, 0.70);
+
+      const twigR = rBase * 0.60;
+      addStemSegment(acc, [0, 0, 0], c1, twigR, twigR * 0.74, 4, 0.15, 0.1, 0.35);
+      addStemSegment(acc, c1, c2, twigR * 0.74, twigR * 0.52, 3, 0.15, 0.35, 0.65);
+      addStemSegment(acc, c2, cStemEnd, twigR * 0.52, twigR * 0.32, 3, 0.15, 0.65, 0.90);
+      addStemSegment(acc, l0, l1, twigR * 0.58, twigR * 0.40, 3, 0.15, 0.2, 0.45);
+      addStemSegment(acc, l1, lStemEnd, twigR * 0.40, twigR * 0.26, 3, 0.15, 0.45, 0.78);
+      addStemSegment(acc, r0, r1, twigR * 0.56, twigR * 0.38, 3, 0.15, 0.2, 0.45);
+      addStemSegment(acc, r1, rStemEnd, twigR * 0.38, twigR * 0.25, 3, 0.15, 0.45, 0.76);
+
+      const populateBirch = (pts: V3[], count: number, idxOff: number) => {
+        for (let i = 0; i < count; i++) {
+          const sp = pickSprite(i + idxOff);
+          const f = (i + 0.5) / count;
+          const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)));
+          const lf = f * (pts.length - 1) - seg;
+          const a = pts[seg];
+          const b = pts[seg + 1];
+          const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
+          const sSign = i % 2 === 0 ? 1 : -1;
+          const d = norm(sSign * 0.52 + rng.range(-0.14, 0.14), -0.18 - 0.24 * f, 0.80);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.24 * (0.86 + 0.28 * rng.next()), 0.11, 0.19);
+          addScannedLeafQuad3D(
+            acc,
+            org,
+            d,
+            [sSign * 0.22, 0.92, 0.12],
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.22,
+            0.20,
+            (i + idxOff) % 2 === 1,
+            rng.next(),
+            0.52 + 0.42 * f,
+            0.76,
+          );
+        }
+      };
+      populateBirch([[0, 0, 0], c1, c2, c3], 20, 0);
+      populateBirch([l0, l1, l2], 12, 5);
+      populateBirch([r0, r1, r2], 12, 11);
+    } else {
+      // Shingled plagiotropic solar monolayer: flatter leaf pads with 10-15% crisp sky pinholes
+      const isPalmate = form === "broad-palmate";
+      const isShrub = form === "shrub-sprig";
+      const shootLen = isShrub ? 0.54 : isPalmate ? 1.04 : 0.96;
+      const skewX = vIdx === 1 ? -0.05 : vIdx === 2 ? 0.05 : 0;
+      const liftY = vIdx === 2 ? 0.015 : 0;
+
+      const mid: V3 = [skewX * 0.4, 0.012 + liftY * 0.5, shootLen * 0.48];
+      const tip: V3 = [0.02 + skewX, 0.022 + liftY, shootLen];
+      const forkA: V3 = [-0.40 + skewX * 0.4, 0.03, shootLen * 0.66];
+      const forkB: V3 = [0.40 + skewX * 0.4, -0.01 + liftY, shootLen * 0.64];
+      const forkC: V3 = [-0.25 + skewX * 0.5, 0.07 + liftY, shootLen * 0.90];
+      const forkD: V3 = [0.25 + skewX * 0.5, 0.06 + liftY, shootLen * 0.88];
+      const forkE: V3 = [-0.28, -0.01, shootLen * 0.36];
+      const forkF: V3 = [0.26, 0.03, shootLen * 0.40];
+      const twigR = rBase * 0.68;
+
+      addStemSegment(acc, [0, 0, 0], mid, twigR, twigR * 0.72, 4, 0.15, 0.05, 0.25);
+      addStemSegment(acc, mid, lerpV3(mid, tip, 0.48), twigR * 0.72, twigR * 0.42, 4, 0.15, 0.25, 0.5);
+      addStemSegment(acc, [0, 0.008, shootLen * 0.26], lerpV3([0, 0.008, shootLen * 0.26], forkA, 0.58), twigR * 0.58, twigR * 0.34, 3, 0.15, 0.2, 0.48);
+      addStemSegment(acc, [0, 0.008, shootLen * 0.30], lerpV3([0, 0.008, shootLen * 0.30], forkB, 0.58), twigR * 0.58, twigR * 0.34, 3, 0.15, 0.22, 0.48);
+      addStemSegment(acc, mid, lerpV3(mid, forkC, 0.52), twigR * 0.48, twigR * 0.28, 3, 0.15, 0.28, 0.52);
+      addStemSegment(acc, mid, lerpV3(mid, forkD, 0.52), twigR * 0.48, twigR * 0.28, 3, 0.15, 0.28, 0.52);
+      addStemSegment(acc, [0, 0.006, shootLen * 0.16], lerpV3([0, 0.006, shootLen * 0.16], forkE, 0.65), twigR * 0.46, twigR * 0.26, 3, 0.15, 0.12, 0.38);
+      addStemSegment(acc, [0, 0.008, shootLen * 0.20], lerpV3([0, 0.008, shootLen * 0.20], forkF, 0.65), twigR * 0.44, twigR * 0.25, 3, 0.15, 0.14, 0.40);
+
+      const mounts: { p: V3; d: V3; up: V3; f: number; sc: number }[] = [
+        // Terminal convex crown dome + forward skirt
+        { p: tip, d: [0, 0.06 - 0.20 * droop, 1], up: [0, 0.94, 0.24], f: 0.94, sc: 1.06 },
+        { p: tip, d: [-0.74, 0.04 - 0.20 * droop, 0.62], up: [-0.36, 0.88, 0.22], f: 0.90, sc: 1.04 },
+        { p: tip, d: [0.76, 0.02 - 0.20 * droop, 0.60], up: [0.36, 0.88, 0.22], f: 0.90, sc: 1.04 },
+        { p: tip, d: [0.06, 0.24 - 0.14 * droop, 0.88], up: [0, 0.92, -0.22], f: 0.84, sc: 0.98 },
+        { p: tip, d: [-0.52, -0.22 - 0.22 * droop, 0.80], up: [-0.42, 0.78, 0.36], f: 0.78, sc: 0.96 },
+        { p: tip, d: [0.50, -0.24 - 0.22 * droop, 0.80], up: [0.42, 0.78, 0.36], f: 0.78, sc: 0.96 },
+        { p: [tip[0], tip[1] - 0.05, tip[2] - 0.04], d: [-0.08, -0.28 - 0.20 * droop, 0.88], up: [0, 0.74, 0.56], f: 0.74, sc: 0.94 },
+        // Rosette C (left upper-outer cupped dome lobe)
+        { p: forkC, d: [-0.82, 0.04 - 0.18 * droop, 0.52], up: [-0.44, 0.84, 0.20], f: 0.86, sc: 1.04 },
+        { p: forkC, d: [-0.25, 0.14 - 0.18 * droop, 0.92], up: [-0.14, 0.92, 0.28], f: 0.88, sc: 1.02 },
+        { p: forkC, d: [-0.56, 0.22 - 0.14 * droop, 0.72], up: [-0.28, 0.90, -0.18], f: 0.82, sc: 0.96 },
+        { p: forkC, d: [0.22, 0.12 - 0.18 * droop, 0.92], up: [0.16, 0.92, 0.26], f: 0.80, sc: 0.96 },
+        { p: [forkC[0], forkC[1] - 0.05, forkC[2]], d: [-0.66, -0.26 - 0.18 * droop, 0.62], up: [-0.48, 0.76, 0.32], f: 0.70, sc: 0.92 },
+        // Rosette D (right upper-outer cupped dome lobe)
+        { p: forkD, d: [0.82, 0.02 - 0.18 * droop, 0.52], up: [0.44, 0.84, 0.20], f: 0.86, sc: 1.04 },
+        { p: forkD, d: [0.28, 0.12 - 0.18 * droop, 0.90], up: [0.14, 0.92, 0.28], f: 0.88, sc: 1.02 },
+        { p: forkD, d: [0.56, 0.20 - 0.14 * droop, 0.72], up: [0.28, 0.90, -0.18], f: 0.82, sc: 0.96 },
+        { p: forkD, d: [-0.22, 0.12 - 0.18 * droop, 0.92], up: [-0.16, 0.92, 0.26], f: 0.80, sc: 0.96 },
+        { p: [forkD[0], forkD[1] - 0.05, forkD[2]], d: [0.66, -0.26 - 0.18 * droop, 0.62], up: [0.48, 0.76, 0.32], f: 0.70, sc: 0.92 },
+        // Rosette A (left flanking billowing skirt)
+        { p: forkA, d: [-0.92, -0.06 - 0.18 * droop, 0.36], up: [-0.50, 0.82, 0.18], f: 0.78, sc: 1.04 },
+        { p: forkA, d: [-0.46, 0.08 - 0.18 * droop, 0.86], up: [-0.24, 0.88, 0.30], f: 0.80, sc: 0.98 },
+        { p: forkA, d: [-0.66, 0.20 - 0.14 * droop, 0.52], up: [-0.36, 0.90, 0.08], f: 0.76, sc: 0.94 },
+        { p: [forkA[0], forkA[1] - 0.05, forkA[2]], d: [-0.74, -0.28 - 0.18 * droop, 0.56], up: [-0.48, 0.74, 0.32], f: 0.68, sc: 0.92 },
+        { p: [-0.20, 0.02, shootLen * 0.48], d: [-0.90, -0.04 - 0.16 * droop, 0.22], up: [-0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
+        { p: [-0.20, -0.04, shootLen * 0.48], d: [-0.84, -0.28 - 0.16 * droop, 0.32], up: [-0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
+        // Rosette B (right flanking billowing skirt)
+        { p: forkB, d: [0.92, -0.08 - 0.18 * droop, 0.36], up: [0.50, 0.82, 0.18], f: 0.78, sc: 1.04 },
+        { p: forkB, d: [0.46, 0.08 - 0.18 * droop, 0.86], up: [0.24, 0.88, 0.30], f: 0.80, sc: 0.98 },
+        { p: forkB, d: [0.66, 0.18 - 0.14 * droop, 0.52], up: [0.36, 0.90, 0.08], f: 0.76, sc: 0.94 },
+        { p: [forkB[0], forkB[1] - 0.05, forkB[2]], d: [0.74, -0.28 - 0.18 * droop, 0.56], up: [0.48, 0.74, 0.32], f: 0.68, sc: 0.92 },
+        { p: [0.20, -0.01, shootLen * 0.46], d: [0.90, -0.04 - 0.16 * droop, 0.24], up: [0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
+        { p: [0.20, -0.06, shootLen * 0.46], d: [0.84, -0.28 - 0.16 * droop, 0.32], up: [0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
+        // Inner dome bridge & cross-rolled volume cards (eliminates horizontal see-through cutouts)
+        { p: mid, d: [-0.52, 0.20 - 0.16 * droop, 0.74], up: [-0.46, 0.82, 0.24], f: 0.70, sc: 1.00 },
+        { p: mid, d: [0.54, 0.18 - 0.16 * droop, 0.72], up: [0.46, 0.82, 0.24], f: 0.70, sc: 1.00 },
+        { p: forkE, d: [-0.88, -0.04 - 0.16 * droop, 0.36], up: [-0.48, 0.82, 0.18], f: 0.60, sc: 0.96 },
+        { p: forkE, d: [-0.54, 0.14 - 0.16 * droop, 0.74], up: [-0.34, 0.88, 0.24], f: 0.62, sc: 0.94 },
+        { p: forkF, d: [0.88, -0.02 - 0.16 * droop, 0.38], up: [0.48, 0.82, 0.18], f: 0.60, sc: 0.96 },
+        { p: forkF, d: [0.54, 0.14 - 0.16 * droop, 0.72], up: [0.34, 0.88, 0.24], f: 0.62, sc: 0.94 },
+        { p: [0, 0.03, shootLen * 0.84], d: [0.02, 0.18 - 0.14 * droop, 0.92], up: [0, 0.76, 0.58], f: 0.82, sc: 0.96 },
+        { p: [0, 0.02, shootLen * 0.58], d: [-0.28, -0.22 - 0.14 * droop, 0.86], up: [-0.48, 0.82, 0.22], f: 0.72, sc: 0.98 },
+        { p: [0, 0.02, shootLen * 0.60], d: [0.28, -0.22 - 0.14 * droop, 0.86], up: [0.48, 0.82, 0.22], f: 0.72, sc: 0.98 },
+        { p: [0, 0.01, shootLen * 0.34], d: [0.04, 0.26 - 0.12 * droop, 0.88], up: [0, 0.80, -0.52], f: 0.62, sc: 0.92 },
+        { p: [0, -0.03, shootLen * 0.70], d: [0, -0.32 - 0.16 * droop, 0.84], up: [0, 0.66, 0.68], f: 0.74, sc: 0.96 },
+      ];
+      const count = isPalmate ? 36 : isShrub ? 28 : Math.min(40, mounts.length);
+      const baseScaleMult = isPalmate ? 1.54 : isShrub ? 1.24 : 1.46;
+      const minCardM = isShrub ? 0.12 : 0.16;
+      const maxCardM = isPalmate ? 0.35 : isShrub ? 0.20 : 0.29;
+      for (let i = 0; i < count; i++) {
+        const sp = pickSprite(i);
+        const m = mounts[i];
+        const lenM = clamp((leafSet.lengthCm * sp.size / 100) * baseScaleMult * m.sc * (0.86 + 0.28 * rng.next()), minCardM, maxCardM);
+        addScannedLeafQuad3D(
+          acc,
+          m.p,
+          m.d,
+          m.up,
+          sp,
+          sheetW,
+          sheetH,
+          lenM,
+          0.24 + 0.24 * droop,
+          0.22,
+          (i + vIdx) % 2 === 1,
+          rng.next(),
+          m.f,
+          0.68,
+        );
+      }
+    }
+
+    return {
+      form,
+      spriteMapped: true,
+      position: new Float32Array(acc.pos),
+      normal: new Float32Array(acc.nrm),
+      uv: new Float32Array(acc.uv),
+      aLeafMeta: new Float32Array(acc.meta),
+      index: new Uint16Array(acc.idx),
+      vertexCount: acc.pos.length / 3,
+      triangleCount: acc.idx.length / 3,
+      baseStemRadius: rBase,
+    };
+  }
+
+  if (form === "pine-tuft") {
+    const shootLen = Math.max(0.52, leafLen * 2.5);
+    const mid: V3 = [0, 0.035, shootLen * 0.52];
+    const tip: V3 = [0, 0.075, shootLen];
+    const sideL: V3 = [-0.22, 0.04, shootLen * 0.85];
+    const sideR: V3 = [0.23, 0.045, shootLen * 0.82];
+    const sideU: V3 = [0.02, 0.16, shootLen * 0.86];
+    addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.82, 5, 0.2, 0.05, 0.25);
+    addStemSegment(acc, mid, lerpV3(mid, tip, 0.48), rBase * 0.82, rBase * 0.55, 4, 0.2, 0.25, 0.45);
+    addStemSegment(acc, [0, 0.02, shootLen * 0.38], lerpV3([0, 0.02, shootLen * 0.38], sideL, 0.55), rBase * 0.68, rBase * 0.45, 4, 0.2, 0.15, 0.4);
+    addStemSegment(acc, [0, 0.02, shootLen * 0.42], lerpV3([0, 0.02, shootLen * 0.42], sideR, 0.55), rBase * 0.68, rBase * 0.45, 4, 0.2, 0.15, 0.4);
+    addStemSegment(acc, mid, lerpV3(mid, sideU, 0.52), rBase * 0.62, rBase * 0.42, 4, 0.2, 0.2, 0.42);
+
+    // 4-candle cluster of readable 3D pine needle fascicles
+    const nLen = Math.max(0.16, leafLen * 1.15);
+    const nHalfW = Math.max(0.014, nLen * 0.11);
+    const addCandle = (org: V3, dirAxis: V3, count: number, radScale: number) => {
+      const axis = norm(dirAxis[0], dirAxis[1], dirAxis[2]);
+      const sd = norm(...cross(axis, [0, 1, 0]));
+      const up = norm(...cross(sd, axis));
+      for (let i = 0; i < count; i++) {
+        const f = i / Math.max(1, count - 1);
+        const p: V3 = [org[0] + axis[0] * (0.06 + 0.22 * f), org[1] + axis[1] * (0.06 + 0.22 * f), org[2] + axis[2] * (0.06 + 0.22 * f)];
+        const phi = i * 2.39996 + rng.range(-0.18, 0.18);
+        const cone = (0.44 + 0.86 * (1 - f)) * (0.86 + 0.24 * rng.next());
+        const dLocal = [Math.sin(cone) * Math.cos(phi), Math.sin(cone) * Math.sin(phi) + 0.12, Math.cos(cone)];
+        const dWorld = norm(
+          sd[0] * dLocal[0] + up[0] * dLocal[1] + axis[0] * dLocal[2],
+          sd[1] * dLocal[0] + up[1] * dLocal[1] + axis[1] * dLocal[2],
+          sd[2] * dLocal[0] + up[2] * dLocal[1] + axis[2] * dLocal[2],
+        );
+        addNeedle3D(acc, p, dWorld, up, nLen * radScale * (0.85 + 0.25 * rng.next()), nHalfW, rng.next(), 0.55);
+      }
+    };
+    addCandle([0, 0.035, shootLen * 0.52], [0, 0.08, 1], 20, 1.05);
+    addCandle([0, 0.02, shootLen * 0.38], [-0.58, 0.16, 0.80], 14, 0.90);
+    addCandle([0, 0.02, shootLen * 0.42], [0.60, 0.14, 0.78], 14, 0.90);
+    addCandle(mid, [0.05, 0.42, 0.90], 12, 0.88);
+    addCandle(lerpV3(mid, tip, 0.72), [0, 0.12, 0.99], 14, 1.0);
+  } else if (form === "conifer-comb") {
+    const shootLen = 0.76;
+    const mid: V3 = [0, 0.016, shootLen * 0.5];
+    const tip: V3 = [0, 0.024, shootLen];
+    addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.72, 4, 0.2, 0.05, 0.3);
+    addStemSegment(acc, mid, lerpV3(mid, tip, 0.52), rBase * 0.72, rBase * 0.42, 4, 0.2, 0.3, 0.5);
+
+    const sideL1: V3 = [-0.32, -0.01, shootLen * 0.62];
+    const sideR1: V3 = [0.32, -0.01, shootLen * 0.66];
+    const sideL2: V3 = [-0.22, 0.008, shootLen * 0.86];
+    const sideR2: V3 = [0.22, 0.008, shootLen * 0.88];
+    addStemSegment(acc, [0, 0.010, shootLen * 0.26], lerpV3([0, 0.010, shootLen * 0.26], sideL1, 0.56), rBase * 0.62, rBase * 0.35, 3, 0.2, 0.2, 0.45);
+    addStemSegment(acc, [0, 0.010, shootLen * 0.30], lerpV3([0, 0.010, shootLen * 0.30], sideR1, 0.56), rBase * 0.62, rBase * 0.35, 3, 0.2, 0.2, 0.45);
+    addStemSegment(acc, [0, 0.016, shootLen * 0.54], lerpV3([0, 0.016, shootLen * 0.54], sideL2, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.2, 0.25, 0.48);
+    addStemSegment(acc, [0, 0.016, shootLen * 0.56], lerpV3([0, 0.016, shootLen * 0.56], sideR2, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.2, 0.25, 0.48);
+
+    const nLen = Math.max(0.075, leafLen * 1.35);
+    const nHalfW = Math.max(0.012, nLen * 0.18);
+    const placeComb = (a: V3, b: V3, pairs: number, scale: number) => {
+      const axis = norm(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const side = norm(...cross(axis, [0, 1, 0]));
+      for (let i = 0; i < pairs; i++) {
+        const f = (i + 0.5) / pairs;
+        const p: V3 = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+        for (const s of [-1, 1]) {
+          const dir = norm(
+            axis[0] * 0.58 + side[0] * s * 0.82,
+            axis[1] * 0.58 + 0.22 * rng.range(-0.3, 1.0),
+            axis[2] * 0.58 + side[2] * s * 0.82,
+          );
+          addNeedle3D(acc, p, dir, [0, 1, 0], nLen * scale * (0.85 + 0.25 * (1 - f * 0.4)), nHalfW, rng.next(), 0.35);
+        }
+      }
+    };
+    placeComb([0, 0, 0.05], tip, 14, 1.05);
+    placeComb([0, 0.010, shootLen * 0.26], sideL1, 8, 0.90);
+    placeComb([0, 0.010, shootLen * 0.30], sideR1, 8, 0.90);
+    placeComb([0, 0.016, shootLen * 0.54], sideL2, 6, 0.82);
+    placeComb([0, 0.016, shootLen * 0.56], sideR2, 6, 0.82);
+    for (const sx of [-0.28, 0, 0.28]) {
+      addNeedle3D(acc, tip, norm(sx, 0.08, 0.96), [0, 1, 0], Math.max(0.10, nLen * 1.15), nHalfW, rng.next(), 0.42);
+    }
+  } else if (form === "scale-pad") {
+    const shootLen = 0.72;
+    const mid: V3 = [0, 0.016, shootLen * 0.5];
+    const tip: V3 = [0, 0.008, shootLen];
+    addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.65, 4, 0.2, 0.05, 0.25);
+    addStemSegment(acc, mid, lerpV3(mid, tip, 0.48), rBase * 0.65, rBase * 0.38, 4, 0.2, 0.25, 0.45);
+    const fans: [V3, V3, number][] = [
+      [[0, 0.006, 0.10], [-0.32, 0.015, 0.34], 0.32],
+      [[0, 0.008, 0.15], [0.34, 0.015, 0.38], 0.32],
+      [[0, 0.010, 0.30], [-0.28, 0.015, 0.58], 0.30],
+      [[0, 0.010, 0.32], [0.28, 0.015, 0.60], 0.30],
+      [[0, 0.010, 0.54], [0, 0.018, 0.88], 0.34],
+    ];
+    for (const [org, target, len] of fans) {
+      const d = norm(target[0] - org[0], target[1] - org[1], target[2] - org[2]);
+      addLeafBlade(acc, org, d, [0, 1, 0], { length: len, width: len * 0.74, arch: 0.22, foldV: 0.15 }, rng.next(), 0.35);
+    }
+  } else if (form === "pendulous-lance") {
+    const p1: V3 = [0.02, -0.14, 0.34];
+    const p2: V3 = [-0.02, -0.45, 0.68];
+    const p3: V3 = [0.01, -0.88, 1.05];
+    const p3Stem = lerpV3(p2, p3, 0.45);
+    addStemSegment(acc, [0, 0, 0], p1, rBase, rBase * 0.78, 4, 0.2, 0.1, 0.35);
+    addStemSegment(acc, p1, p2, rBase * 0.78, rBase * 0.58, 3, 0.2, 0.35, 0.65);
+    addStemSegment(acc, p2, p3Stem, rBase * 0.58, rBase * 0.35, 3, 0.2, 0.65, 0.95);
+
+    const pts: V3[] = [[0, 0, 0], p1, p2, p3];
+    const lLen = clamp(leafLen * 1.25, 0.20, 0.36);
+    const leaves = 28;
+    for (let i = 0; i < leaves; i++) {
+      const f = (i + 0.5) / leaves;
+      const seg = Math.min(2, Math.floor(f * 3));
+      const lf = f * 3 - seg;
+      const a = pts[seg];
+      const b = pts[seg + 1];
+      const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
+      const side = i % 2 === 0 ? 1 : -1;
+      const d = norm(side * 0.55 + rng.range(-0.12, 0.12), -0.68 - 0.25 * f, 0.45);
+      addLeafBlade(
+        acc,
+        org,
+        d,
+        [side * 0.3, 0.85, 0.3],
+        { length: lLen, width: lLen * 0.30, arch: 0.28, foldV: 0.22 },
+        rng.next(),
+        0.55 + 0.45 * f,
+      );
+    }
+  } else {
+    // Broadleaves & Shrubs: volumetric 3D forked compound spray (~0.94m) + 24 readable 3D leaf blades
+    const isLobed = form === "broad-lobed";
+    const isPalmate = form === "broad-palmate";
+    const isShrub = form === "shrub-sprig";
+    const shootLen = isShrub ? 0.50 : isPalmate ? 1.02 : 0.94;
+
+    const mid: V3 = [0, 0.03, shootLen * 0.48];
+    const tip: V3 = [0.02, 0.05, shootLen];
+    const forkA: V3 = [-0.38, 0.08, shootLen * 0.72];
+    const forkB: V3 = [0.38, -0.04, shootLen * 0.68];
+    const forkC: V3 = [-0.24, 0.18, shootLen * 0.90];
+    const forkD: V3 = [0.24, 0.14, shootLen * 0.88];
+
+    addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.74, 4, 0.15, 0.05, 0.25);
+    addStemSegment(acc, mid, lerpV3(mid, tip, 0.46), rBase * 0.74, rBase * 0.45, 4, 0.15, 0.25, 0.5);
+    addStemSegment(acc, [0, 0.015, shootLen * 0.26], lerpV3([0, 0.015, shootLen * 0.26], forkA, 0.55), rBase * 0.62, rBase * 0.36, 3, 0.15, 0.2, 0.48);
+    addStemSegment(acc, [0, 0.016, shootLen * 0.32], lerpV3([0, 0.016, shootLen * 0.32], forkB, 0.55), rBase * 0.62, rBase * 0.36, 3, 0.15, 0.22, 0.48);
+    addStemSegment(acc, mid, lerpV3(mid, forkC, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.15, 0.28, 0.52);
+    addStemSegment(acc, mid, lerpV3(mid, forkD, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.15, 0.28, 0.52);
+
+    const bLen = isShrub ? 0.13 : clamp(leafLen * 1.42, 0.20, 0.42);
+    const bWidth = isPalmate ? bLen * 0.96 : isLobed ? bLen * 0.84 : isShrub ? bLen * 0.58 : bLen * 0.76;
+    const style: BladeStyle = {
+      length: bLen,
+      width: bWidth,
+      arch: 0.22 + 0.22 * droop,
+      foldV: isPalmate ? 0.18 : 0.26,
+      lobed: isLobed,
+      palmate: isPalmate,
+    };
+
+    const mounts: { p: V3; d: V3; up: V3; f: number }[] = [
+      // Terminal rosette around tip
+      { p: tip, d: [0, 0.14 - 0.30 * droop, 1], up: [0, 1, 0.15], f: 0.92 },
+      { p: tip, d: [-0.74, 0.24 - 0.28 * droop, 0.62], up: [-0.2, 1, 0.1], f: 0.88 },
+      { p: tip, d: [0.76, 0.20 - 0.28 * droop, 0.60], up: [0.2, 1, 0.1], f: 0.88 },
+      { p: tip, d: [0.08, 0.52 - 0.20 * droop, 0.62], up: [0, 0.9, -0.3], f: 0.82 },
+      { p: tip, d: [-0.15, -0.22 - 0.25 * droop, 0.88], up: [0, 0.95, 0.25], f: 0.80 },
+      // Sub-shootlet C & D (upper crown fullness)
+      { p: forkC, d: [-0.80, 0.24 - 0.25 * droop, 0.54], up: [-0.2, 1, 0.1], f: 0.85 },
+      { p: forkC, d: [-0.25, 0.36 - 0.25 * droop, 0.88], up: [0, 1, 0.2], f: 0.86 },
+      { p: forkC, d: [-0.52, 0.58 - 0.20 * droop, 0.44], up: [-0.15, 0.9, -0.2], f: 0.82 },
+      { p: forkD, d: [0.80, 0.22 - 0.25 * droop, 0.54], up: [0.2, 1, 0.1], f: 0.85 },
+      { p: forkD, d: [0.28, 0.34 - 0.25 * droop, 0.86], up: [0, 1, 0.2], f: 0.86 },
+      { p: forkD, d: [0.54, 0.54 - 0.20 * droop, 0.44], up: [0.15, 0.9, -0.2], f: 0.82 },
+      // Lateral fork A (left wing)
+      { p: forkA, d: [-0.92, 0.14 - 0.24 * droop, 0.36], up: [-0.22, 1, 0], f: 0.78 },
+      { p: forkA, d: [-0.46, 0.28 - 0.24 * droop, 0.84], up: [0, 1, 0.2], f: 0.80 },
+      { p: forkA, d: [-0.72, -0.26 - 0.22 * droop, 0.58], up: [-0.15, 0.95, 0.1], f: 0.72 },
+      { p: [-0.18, 0.04, shootLen * 0.50], d: [-0.90, 0.12 - 0.20 * droop, 0.16], up: [-0.25, 1, 0], f: 0.68 },
+      // Lateral fork B (right wing & lower skirt)
+      { p: forkB, d: [0.92, 0.10 - 0.24 * droop, 0.36], up: [0.22, 1, 0], f: 0.78 },
+      { p: forkB, d: [0.46, 0.26 - 0.24 * droop, 0.84], up: [0, 1, 0.2], f: 0.80 },
+      { p: forkB, d: [0.72, -0.28 - 0.22 * droop, 0.58], up: [0.15, 0.95, 0.1], f: 0.72 },
+      { p: [0.18, -0.01, shootLen * 0.48], d: [0.90, 0.12 - 0.20 * droop, 0.18], up: [0.25, 1, 0], f: 0.68 },
+      // Basal & mid 3D canopy dome/skirt pairs
+      { p: [0, 0.01, shootLen * 0.18], d: [-0.86, 0.14 - 0.20 * droop, 0.38], up: [-0.15, 1, 0.1], f: 0.52 },
+      { p: [0, 0.01, shootLen * 0.22], d: [0.86, 0.14 - 0.20 * droop, 0.38], up: [0.15, 1, 0.1], f: 0.52 },
+      { p: mid, d: [-0.48, 0.48 - 0.22 * droop, 0.68], up: [-0.1, 0.95, 0.2], f: 0.68 },
+      { p: mid, d: [0.50, 0.44 - 0.22 * droop, 0.66], up: [0.1, 0.95, 0.2], f: 0.68 },
+      { p: mid, d: [0.04, -0.34 - 0.22 * droop, 0.82], up: [0, 0.9, 0.35], f: 0.62 },
+    ];
+
+    const count = isPalmate ? 18 : isShrub ? 20 : mounts.length;
+    for (let i = 0; i < count; i++) {
+      const m = mounts[i];
+      const sc = 0.88 + 0.28 * rng.next();
+      addLeafBlade(
+        acc,
+        m.p,
+        m.d,
+        m.up,
+        { ...style, length: style.length * sc, width: style.width * sc },
+        rng.next(),
+        m.f,
+      );
+    }
+  }
+
+  return {
+    form,
+    spriteMapped: false,
+    position: new Float32Array(acc.pos),
+    normal: new Float32Array(acc.nrm),
+    uv: new Float32Array(acc.uv),
+    aLeafMeta: new Float32Array(acc.meta),
+    index: new Uint16Array(acc.idx),
+    vertexCount: acc.pos.length / 3,
+    triangleCount: acc.idx.length / 3,
+    baseStemRadius: rBase,
+  };
+}
+
+/** Build `variantCount` organically distinct 3D twig prototypes so instanced crowns show zero stamp repetition. */
+export function buildTwigPrototypes(
+  form: TwigForm,
+  variantCount = 3,
+  options?: TwigBuildOptions,
+): TwigPrototype[] {
+  const count = Math.max(1, Math.min(8, Math.round(variantCount)));
+  const out: TwigPrototype[] = [];
+  for (let v = 0; v < count; v++) {
+    out.push(
+      buildTwigPrototype(form, {
+        ...options,
+        variantIndex: v,
+        seed: (options?.seed ?? 713) + v * 197,
+      }),
+    );
+  }
+  return out;
+}
+
+/**
+ * Build distance-banded 3D twig prototypes matching the exact `TwigForm` & `LeafSet` atlas UVs:
+ * - `lod = 0` (`0..24 m`): full standalone Cambium hero 3D twig (`buildTwigPrototypes`)
+ * - `lod = 1` (`20..72 m`): compact ~22-30 triangle 3D shoot + cambered sprite blades (area-compensated ~1.34x)
+ * - `lod = 2` (`64 m+`): minimal 8-triangle crossed cluster quads (area-compensated ~1.70x)
+ */
+export function buildTwigPrototypesLod(
+  form: TwigForm,
+  lod: 0 | 1 | 2,
+  variantCount = 3,
+  options?: TwigBuildOptions,
+): TwigPrototype[] {
+  if (lod === 0) return buildTwigPrototypes(form, variantCount, options);
+  const count = Math.max(1, Math.min(8, Math.round(variantCount)));
+  const leafCm = options?.leafScaleCm ?? 9;
+  const rBase = options?.tipRadiusM ?? 0.004;
+  const droop = options?.leafDroop ?? 0.2;
+  const leafSet = options?.leafSet;
+  const hasSprites = Boolean(leafSet && leafSet.sprites.length > 0);
+  const leafLen = Math.max(0.08, Math.min(0.42, (leafCm / 100) * 2.4));
+
+  const out: TwigPrototype[] = [];
+  for (let vIdx = 0; vIdx < count; vIdx++) {
+    const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197 + lod * 4099) ^ form.length * 97);
+    const acc = new MeshAcc();
+    const sheetW = leafSet?.size[0] ?? 1;
+    const sheetH = leafSet?.size[1] ?? 1;
+    const sprites = leafSet?.sprites ?? [];
+    const pickSprite = (idx: number): LeafSprite => sprites[(idx + vIdx * 3) % sprites.length];
+
+    const isWeep = form === "pendulous-lance";
+    const isBirchWeep = form === "broad-ovate" && droop >= 0.40;
+    const isPine = form === "pine-tuft";
+    const isConifer = form === "conifer-comb" || form === "scale-pad";
+    const isShrub = form === "shrub-sprig";
+    const scaleComp = lod === 1 ? 1.36 : 1.72;
+
+    if (lod === 1) {
+      // Single tapered 3-sided central shootlet + 9-10 crossed/cambered LeafSprite blades
+      const shootLen = isWeep ? 1.36 : isBirchWeep ? 1.02 : isShrub ? 0.52 : isPine ? 0.60 : 0.88;
+      const mid: V3 = [0, isWeep ? -0.02 : isPine ? 0.05 : 0.02, shootLen * 0.5];
+      const tipStem: V3 = [0, isWeep ? -0.04 : isPine ? 0.12 : 0.03, shootLen * 0.85];
+      addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.68, 3, 0.18, 0.05, 0.35);
+      addStemSegment(acc, mid, tipStem, rBase * 0.68, rBase * 0.34, 3, 0.18, 0.35, 0.65);
+
+      const slots: { p: V3; d: V3; up: V3; sc: number; f: number }[] = isPine
+        ? [
+            { p: [0, 0.03, shootLen * 0.36], d: [0, 0.28, 0.96], up: [0, 1, 0], sc: 1.05, f: 0.45 },
+            { p: [0, 0.03, shootLen * 0.38], d: [-0.62, 0.25, 0.74], up: [-0.3, 1, 0.1], sc: 1.0, f: 0.5 },
+            { p: [0, 0.03, shootLen * 0.40], d: [0.62, 0.25, 0.74], up: [0.3, 1, 0.1], sc: 1.0, f: 0.5 },
+            { p: mid, d: [-0.36, 0.45, 0.81], up: [-0.2, 0.9, 0.2], sc: 0.98, f: 0.55 },
+            { p: mid, d: [0.36, 0.45, 0.81], up: [0.2, 0.9, 0.2], sc: 0.98, f: 0.55 },
+            { p: mid, d: [0, 0.72, 0.69], up: [0, 0.7, -0.7], sc: 0.94, f: 0.58 },
+            { p: tipStem, d: [0, 0.38, 0.92], up: [0, 1, 0], sc: 1.02, f: 0.65 },
+            { p: tipStem, d: [-0.42, 0.16, 0.89], up: [-0.35, 0.92, 0.1], sc: 0.95, f: 0.65 },
+            { p: tipStem, d: [0.42, 0.16, 0.89], up: [0.35, 0.92, 0.1], sc: 0.95, f: 0.65 },
+          ]
+        : isConifer
+          ? [
+              { p: [0, 0.01, shootLen * 0.18], d: [-0.58, 0.02, 0.81], up: [-0.2, 0.98, 0], sc: 1.02, f: 0.35 },
+              { p: [0, 0.01, shootLen * 0.20], d: [0.58, 0.02, 0.81], up: [0.2, 0.98, 0], sc: 1.02, f: 0.35 },
+              { p: mid, d: [-0.66, -0.05, 0.75], up: [-0.32, 0.94, 0.1], sc: 1.04, f: 0.45 },
+              { p: mid, d: [0.66, -0.05, 0.75], up: [0.32, 0.94, 0.1], sc: 1.04, f: 0.45 },
+              { p: mid, d: [0, 0.14, 0.99], up: [0, 1, 0], sc: 1.05, f: 0.48 },
+              { p: mid, d: [-0.36, -0.45, 0.81], up: [-0.5, 0.75, 0.3], sc: 0.96, f: 0.42 },
+              { p: mid, d: [0.36, -0.45, 0.81], up: [0.5, 0.75, 0.3], sc: 0.96, f: 0.42 },
+              { p: tipStem, d: [0, 0.22, 0.97], up: [0, 1, 0], sc: 0.96, f: 0.55 },
+              { p: tipStem, d: [-0.38, 0.16, 0.91], up: [-0.25, 0.96, 0], sc: 0.90, f: 0.55 },
+              { p: tipStem, d: [0.38, 0.16, 0.91], up: [0.25, 0.96, 0], sc: 0.90, f: 0.55 },
+            ]
+          : isWeep || isBirchWeep
+            ? [
+                { p: [0, 0, shootLen * 0.16], d: [-0.42, -0.08, 0.90], up: [-0.2, 0.98, 0], sc: 1.02, f: 0.55 },
+                { p: [0, 0, shootLen * 0.24], d: [0.42, -0.10, 0.90], up: [0.2, 0.98, 0], sc: 1.02, f: 0.58 },
+                { p: [0, -0.01, shootLen * 0.40], d: [-0.36, -0.14, 0.92], up: [-0.22, 0.96, 0.1], sc: 1.04, f: 0.65 },
+                { p: [0, -0.02, shootLen * 0.48], d: [0.36, -0.14, 0.92], up: [0.22, 0.96, 0.1], sc: 1.04, f: 0.68 },
+                { p: [0, -0.02, shootLen * 0.66], d: [-0.30, -0.18, 0.94], up: [-0.18, 0.96, 0.15], sc: 1.0, f: 0.78 },
+                { p: [0, -0.03, shootLen * 0.72], d: [0.30, -0.18, 0.94], up: [0.18, 0.96, 0.15], sc: 1.0, f: 0.80 },
+                { p: [0, -0.03, shootLen * 0.88], d: [-0.16, -0.20, 0.96], up: [-0.1, 0.94, 0.2], sc: 0.96, f: 0.90 },
+                { p: [0, -0.04, shootLen * 0.94], d: [0.16, -0.22, 0.96], up: [0.1, 0.94, 0.2], sc: 0.96, f: 0.92 },
+              ]
+            : [
+                { p: [0, 0.01, shootLen * 0.25], d: [-0.88, -0.04, 0.44], up: [-0.45, 0.86, 0.16], sc: 1.02, f: 0.62 },
+                { p: [0, 0.01, shootLen * 0.28], d: [0.88, -0.04, 0.44], up: [0.45, 0.86, 0.16], sc: 1.02, f: 0.62 },
+                { p: mid, d: [-0.56, 0.20, 0.80], up: [-0.36, 0.88, 0.2], sc: 1.05, f: 0.72 },
+                { p: mid, d: [0.56, 0.20, 0.80], up: [0.36, 0.88, 0.2], sc: 1.05, f: 0.72 },
+                { p: mid, d: [-0.74, -0.26, 0.62], up: [-0.46, 0.78, 0.3], sc: 0.96, f: 0.68 },
+                { p: mid, d: [0.74, -0.26, 0.62], up: [0.46, 0.78, 0.3], sc: 0.96, f: 0.68 },
+                { p: tipStem, d: [-0.48, 0.12, 0.86], up: [-0.28, 0.92, 0.2], sc: 1.04, f: 0.84 },
+                { p: tipStem, d: [0.48, 0.12, 0.86], up: [0.28, 0.92, 0.2], sc: 1.04, f: 0.84 },
+                { p: tipStem, d: [0, 0.06, 1.0], up: [0, 0.94, 0.25], sc: 1.06, f: 0.90 },
+                { p: tipStem, d: [0, -0.32, 0.90], up: [0, 0.72, 0.60], sc: 0.96, f: 0.78 },
+              ];
+
+      for (let i = 0; i < slots.length; i++) {
+        const sSpec = slots[i];
+        if (hasSprites && leafSet) {
+          const sp = pickSprite(i);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.44 * scaleComp * sSpec.sc, 0.15, 0.56);
+          addScannedLeafQuadSimple(
+            acc,
+            sSpec.p,
+            sSpec.d,
+            sSpec.up,
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.22 + 0.20 * droop,
+            0.20,
+            (i + vIdx) % 2 === 1,
+            rng.next(),
+            sSpec.f,
+            isPine ? 0.52 : isConifer ? 0.46 : isWeep || isBirchWeep ? 0.78 : 0.68,
+          );
+        } else {
+          const bLen = clamp(leafLen * 1.35 * scaleComp * sSpec.sc, 0.16, 0.52);
+          addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * (isWeep ? 0.34 : 0.76), 0.22, rng.next(), sSpec.f);
+        }
+      }
+    } else {
+      // lod === 2: 4 crossed cambered sprites (8 tris, 0 stem tris) preserving silhouette volume at ~64-150 m
+      const slots: { p: V3; d: V3; up: V3; sc: number }[] = [
+        { p: [0, 0, 0.12], d: [-0.62, 0.08, 0.78], up: [-0.36, 0.90, 0.16], sc: 1.02 },
+        { p: [0, 0, 0.14], d: [0.62, 0.08, 0.78], up: [0.36, 0.90, 0.16], sc: 1.02 },
+        { p: [0, 0.02, 0.34], d: [0, 0.26, 0.96], up: [0, 0.94, -0.24], sc: 1.06 },
+        { p: [0, -0.02, 0.36], d: [0, -0.28, 0.94], up: [0, 0.78, 0.56], sc: 0.98 },
+      ];
+      for (let i = 0; i < slots.length; i++) {
+        const sSpec = slots[i];
+        if (hasSprites && leafSet) {
+          const sp = pickSprite(i * 2);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.46 * scaleComp * sSpec.sc, 0.22, 0.72);
+          addScannedLeafQuadSimple(
+            acc,
+            sSpec.p,
+            sSpec.d,
+            sSpec.up,
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.20,
+            0.20,
+            (i + vIdx) % 2 === 1,
+            rng.next(),
+            0.55,
+            isPine ? 0.52 : isConifer ? 0.46 : 0.68,
+          );
+        } else {
+          const bLen = clamp(leafLen * 1.38 * scaleComp * sSpec.sc, 0.22, 0.68);
+          addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * 0.78, 0.20, rng.next(), 0.55);
+        }
+      }
+    }
+
+    out.push({
+      form,
+      spriteMapped: hasSprites,
+      position: new Float32Array(acc.pos),
+      normal: new Float32Array(acc.nrm),
+      uv: new Float32Array(acc.uv),
+      aLeafMeta: new Float32Array(acc.meta),
+      index: new Uint16Array(acc.idx),
+      vertexCount: acc.pos.length / 3,
+      triangleCount: acc.idx.length / 3,
+      baseStemRadius: rBase,
+    });
+  }
+  return out;
+}
+
+function lerpV3(a: V3, b: V3, t: number): V3 {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}

@@ -7,6 +7,11 @@
 
 import { type PalmCrown } from "./palm.ts";
 import { type CrownShape } from "./species.ts";
+import { type TwigForm } from "./cambium/dna.ts";
+
+export const TREE_GROWTH_MODELS = ["classic", "seasonal", "cambium"] as const;
+/** Whole-tree growth algorithm selected at construction (`"classic"` default). */
+export type TreeGrowthModel = (typeof TREE_GROWTH_MODELS)[number];
 
 /** How big one tree is (m): what a survey measures of it, and what a ball hitting it meets. */
 export interface TreeSize {
@@ -145,6 +150,88 @@ export interface Clumps {
   tz: Float32Array;
 }
 
+/**
+ * Oriented 3D shoot/reproductive graft assemblies anchored on terminal/sub-terminal skeleton nodes.
+ * Preserves exact phyllotactic shoot axis `(dx, dy, dz)` and lateral normal `(ux, uy, uz)` plus
+ * localized `ethylene` senescence (`0..1`) and canopy solar transmittance `sunVis` (`0..1`).
+ */
+export interface TreeGrafts {
+  count: number;
+  node: Int32Array;
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  dx: Float32Array;
+  dy: Float32Array;
+  dz: Float32Array;
+  ux: Float32Array;
+  uy: Float32Array;
+  uz: Float32Array;
+  scale: Float32Array;
+  ethylene: Float32Array;
+  sunVis: Float32Array;
+  /** `0` vegetative shoot, `1` conifer cone / strobilus, `2` broadleaf catkin / seed cluster, `3` epicormic sprig. */
+  kind: Uint8Array;
+}
+
+/** One vascular root-collar buttress lobe aligned under primary lower boughs. */
+export interface CambiumButtressLobe {
+  angle: number;
+  amp: number;
+}
+
+/** Per-twig native 3D shoot placement & light data carried on Cambium `GrownTree`. */
+export interface CambiumNativeTwigData {
+  count: number;
+  nodeIndex: Int32Array;
+  boneT: Float32Array;
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  dx: Float32Array;
+  dy: Float32Array;
+  dz: Float32Array;
+  upx: Float32Array;
+  upy: Float32Array;
+  upz: Float32Array;
+  lobeNx: Float32Array;
+  lobeNy: Float32Array;
+  lobeNz: Float32Array;
+  scale: Float32Array;
+  sky: Float32Array;
+  crownShell: Float32Array;
+  variant: Uint8Array;
+  sunVis4: Float32Array;
+}
+
+/** 3D voxelized canopy radiative light volume baked during Cambium growth. */
+export interface CambiumLightVolumeData {
+  nx: number;
+  ny: number;
+  nz: number;
+  min: readonly [number, number, number];
+  size: readonly [number, number, number];
+  atlasWidth: number;
+  atlasHeight: number;
+  data: Uint8Array;
+}
+
+/** Full standalone Cambium data preserved on `GrownTree` for native bark, collars, and 3D twigs. */
+export interface CambiumNativeData {
+  seed: number;
+  rootFlare: number;
+  tipRadiusM: number;
+  twigForm: TwigForm;
+  leafScaleCm: number;
+  leafDroop: number;
+  flareH: number;
+  buttSigma: number;
+  buttLobes: CambiumButtressLobe[];
+  nodeSunVis4: Float32Array;
+  twigs: CambiumNativeTwigData;
+  lightVolume: CambiumLightVolumeData;
+}
+
 /** A tree, grown. */
 export interface GrownTree {
   /**
@@ -154,6 +241,16 @@ export interface GrownTree {
   size: TreeSize;
   skeleton: Skeleton;
   clumps: Clumps;
+  /** Optional node state matching `skeleton` indices (`1` = living wood, `2` = barkless dead snag stub). */
+  nodeState?: Uint8Array;
+  /** Optional per-clump senescence ethylene signal (`0..1`) matching `clumps` indices. */
+  clumpEthylene?: Float32Array;
+  /** Optional 3D oriented botanical graft assemblies (vegetative shoots + reproductive cones/catkins). */
+  grafts?: TreeGrafts;
+  /** Area-weighted near-wood sections at large two-way forks. Unset uses the usual round tubes. */
+  forkSections?: "areaWeighted";
+  /** Share the near bark mesh across mature junctions with room for distinct limb openings. */
+  joinedForks?: boolean;
   /** How much its trunk's foot spreads into buttresses, 0..1 (its species' `buttress`; left out, 0). */
   buttress?: number;
   /**
@@ -174,4 +271,6 @@ export interface GrownTree {
   clumpShare?: number;
   /** Grown with a single upright lower bole below 1.3716 m / crownBase so a host Raile `stump` collider fits it. */
   singleStem?: boolean;
+  /** Native Cambium developmental data (3D twig placements, light volume, directional sunVis4, vascular buttresses). */
+  cambium?: CambiumNativeData;
 }

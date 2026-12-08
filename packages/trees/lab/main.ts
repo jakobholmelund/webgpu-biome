@@ -3,7 +3,7 @@
 //
 // URL query flags remain supported for deep-linking & automation (?scene=, ?species=, ?fill=,
 // ?hour=, ?wind=, ?day=, ?eye=, ?at=, ?look=, ?prune=, ?stand=, ?far=, ?occlusion=, ?barkTile=,
-// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?fresh).
+// ?air=, ?scatter=, ?tier=, ?leaves=, ?scans=, ?showcase=, ?growth=seasonal|cambium, ?seed=, ?fresh).
 
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -13,6 +13,9 @@ import {
   ATMOSPHERE_RANGES,
   type AtmosphereOptions,
   type BredCohort,
+  CAMBIUM_ARCHETYPES,
+  type CambiumDna,
+  type CambiumRenderHandle,
   DEFAULT_ATMOSPHERE,
   DEFAULT_DETAIL,
   DEFAULT_MAX_TREE_BONES,
@@ -20,6 +23,7 @@ import {
   DEFAULT_VARIANT_OPTIONS,
   FAR_MODES,
   type FarMode,
+  type GrownTree,
   type ImpostorOptions,
   LEAF_KIND_ROWS,
   LOCUS_NAMES,
@@ -36,27 +40,46 @@ import {
   STARTER_SPECIES,
   STYLE_RANGES,
   type Stand,
+  TREE_GROWTH_MODELS,
   TREE_LOOKS,
   TREE_STRIDE,
+  TWIG_FORMS,
   type TreeDetail,
+  type TreeGrowthModel,
   type TreeInstance,
   type TreeLook,
   type TreeSpecies,
   type TreeStyle,
   type Trees,
+  type TreesOptions,
   type VariantOptions,
+  type WindForce,
   breedCohort,
   checkSpecies,
+  clampDna,
   cloneSpecies,
+  cookTrees,
   createAtmosphere,
+  createCambiumGroup,
   createGpuScatter,
   createTrees,
+  decodeCambiumDna,
   decodeDna,
+  encodeCambiumDna,
+  fitCambiumDnaToTargets,
   forkHeight,
   formOf,
   genomeToScanLook,
+  growCambiumGrove,
+  growTree,
   leafDayOf,
+  measureSkeletonQsm,
+  mutateCambiumDna,
+  packCookedTrees,
+  simulateCambiumTree,
+  speciesToCambiumDna,
   speciesToGenome,
+  unpackCookedTrees,
 } from "../src/index";
 import {
   DEFAULT_HILLS_SCATTER,
@@ -76,6 +99,25 @@ import { type Standing, disposeEnvelopes, makeEnvelopes } from "./envelope";
 import { type BoneColorMode, type BoneOverlayController, type BoneOverlayMode, disposeBoneOverlay, makeBoneOverlay } from "./bones";
 import { SKY as SKY_HEX, makeGround, makeSky, sunAt, tintsFor } from "./stage";
 import { ARCHITECTURES, type Preset, SHAPES, readPreset, upToDate } from "./presets";
+import {
+  COMPARE_LAYOUTS,
+  COMPARE_MODEL_META,
+  type CompareLayout,
+  type ComparePlan,
+  DEFAULT_SEASONAL_LAB_CONFIG,
+  LAB_OBSTACLE_PRESETS,
+  type LabObstacleGeometryBox,
+  type LabObstaclePreset,
+  type ModelAnatomyStats,
+  type SeasonalLabConfig,
+  type SiteHistoryPreset,
+  buildCambiumGrowthOptions,
+  buildLabObstacles,
+  buildSeasonalGrowthOptions,
+  formatCompactCount,
+  planCompareLayout,
+  summarizeModelStats,
+} from "./compare";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 import { type ViewName, aspectOf, shotFor } from "./views";
 
@@ -83,12 +125,13 @@ const STORE_KEY = "tree-lab-preset-v3";
 const INPUT_STORE_KEY = "tree-lab-input-mode";
 const query = new URLSearchParams(location.search);
 
-type SceneName = "one" | "ages" | "specimen" | "grove" | "woodland" | "hills" | "course" | "nursery";
+type SceneName = "one" | "ages" | "compare" | "specimen" | "grove" | "woodland" | "hills" | "course" | "nursery";
 type StandMode = "auto" | "open" | "edge" | "interior";
 type EyeName = "standing" | "tree" | "overhead" | "course";
-type StudioTab = "world" | "tech" | "species" | "style" | "breed";
+type StudioTab = "world" | "compare" | "dna" | "tech" | "species" | "style" | "breed";
 type DistanceStop = "close" | "near" | "mid" | "far" | "vista";
 type InputMode = "trackpad" | "mouse";
+type CompareFocus = "lineup" | TreeGrowthModel | "under" | "foot";
 
 const DISTANCE_STOPS: [string, DistanceStop][] = [
   ["1 Close", "close"],
@@ -101,6 +144,7 @@ const DISTANCE_STOPS: [string, DistanceStop][] = [
 const SCENES: [string, SceneName][] = [
   ["One", "one"],
   ["Ages", "ages"],
+  ["Compare", "compare"],
   ["Specimen", "specimen"],
   ["Grove", "grove"],
   ["Wood edge", "woodland"],
@@ -242,9 +286,64 @@ async function start() {
   if (occAsked && OCCLUSION_MODES.includes(occAsked as OcclusionMode)) detail.occlusion = occAsked as OcclusionMode;
   if (query.get("barkTile") === "0") detail.stochasticBark = false;
   const standAsked = query.get("stand");
+  const bakedPineAsked = query.get("bakedPine");
+  const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
+  const growthAsked = query.get("growth");
+  const initialGrowthModel: TreeGrowthModel =
+    growthAsked === "seasonal" || growthAsked === "cambium" ? growthAsked : "classic";
+
+  const compareLayoutAsked = query.get("compareLayout");
+  const initialCompareLayout: CompareLayout =
+    COMPARE_LAYOUTS.some(([, k]) => k === compareLayoutAsked) ? (compareLayoutAsked as CompareLayout) : "trio";
+  const compareCfg = {
+    layout: initialCompareLayout,
+    seed: Number.isFinite(Number(query.get("seed"))) ? Math.max(0, Math.round(Number(query.get("seed")))) : 0,
+    gapScale: 1,
+    visible: {
+      classic: initialCompareLayout !== "stack",
+      seasonal: initialCompareLayout !== "stack",
+      cambium: true,
+    } as Record<TreeGrowthModel, boolean>,
+    soloBeforeStack: null as Record<TreeGrowthModel, boolean> | null,
+    lastSolo: "cambium" as TreeGrowthModel,
+    focused: "lineup" as CompareFocus,
+    plinths: true,
+  };
+
+  interface CompareModelEntry {
+    model: TreeGrowthModel;
+    trees: Trees;
+    ms: number;
+    anchor: { x: number; z: number };
+    speciesList: TreeSpecies[];
+    stats: ModelAnatomyStats;
+    gpuMs: number | null;
+  }
+  let comparePlan: ComparePlan | null = null;
+  let compareSet: Record<TreeGrowthModel, CompareModelEntry> | null = null;
+
+  const dnaLab = {
+    workingDna: speciesToCambiumDna(species[0]),
+    customDna: false,
+    archetypeIdx: -1,
+    cambiumYears: 0,
+    cambiumJoinedForks: true,
+    sharedAgeStep: 0,
+    naturalSize: false,
+    playing: false,
+    mutationSeed: 1,
+    windBias: 0,
+    obstacle: "none" as LabObstaclePreset,
+    shyGrove: false,
+    standaloneRef: query.get("ref") === "1",
+    fitNote: "",
+  };
+  const seasonalCfg: SeasonalLabConfig = { ...DEFAULT_SEASONAL_LAB_CONFIG };
 
   const state = {
     scene: (SCENES.find(([, name]) => name === sceneAsked)?.[1] ?? "grove") as SceneName,
+    growthModel: initialGrowthModel,
+    bakedPine: bakedPineOverride ?? (initialGrowthModel === "seasonal" || initialGrowthModel === "cambium"),
     fill: query.get("fill") === "1",
     envelope: false,
     bones: query.get("bones") === "1",
@@ -290,7 +389,10 @@ async function start() {
     }
   }
   const rowAsked = Number(query.get("species"));
+  const seedAsked = Number(query.get("seed"));
+  if (query.has("seed") && Number.isSafeInteger(seedAsked)) variants.seed = seedAsked;
   const chosen = { row: Number.isInteger(rowAsked) ? Math.max(0, Math.min(species.length - 1, rowAsked)) : 0 };
+  dnaLab.workingDna = speciesToCambiumDna(species[chosen.row]);
 
   // ---- World: sky, atmosphere & ground ----
 
@@ -316,8 +418,33 @@ async function start() {
     atmSky.visible = state.aerial;
   };
   syncAir();
-  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor, setTerrain } = makeGround();
+  const { mesh: ground, uSun, uSunTint, uShadeTint, materialFor: groundFor, setTerrain, makeObstacleMaterial } = makeGround();
   scene.add(ground);
+  const obstacleGroup = new THREE.Group();
+  obstacleGroup.name = "lab-obstacles";
+  scene.add(obstacleGroup);
+  const syncObstacleMeshes = (boxes: readonly LabObstacleGeometryBox[], offsetX = 0) => {
+    while (obstacleGroup.children.length > 0) {
+      const ch = obstacleGroup.children[0] as THREE.Mesh;
+      obstacleGroup.remove(ch);
+      ch.geometry.dispose();
+      const mat = ch.material;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else mat.dispose();
+    }
+    if (boxes.length === 0) return;
+    for (const bx of boxes) {
+      const geom = bx.sphere
+        ? new THREE.DodecahedronGeometry(bx.radius ?? bx.sx * 0.5, 1)
+        : new THREE.BoxGeometry(bx.sx, bx.sy, bx.sz);
+      const mat = makeObstacleMaterial();
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.set(bx.x + offsetX, bx.y, bx.z);
+      obstacleGroup.add(mesh);
+    }
+  };
+  let limbImpulse: { startedAt: number; force: WindForce } | null = null;
+  let hadLimbImpulse = false;
 
   let depthRt: THREE.RenderTarget | null = null;
   const depthScene = new THREE.Scene();
@@ -332,8 +459,15 @@ async function start() {
     return depthRt;
   };
 
-  let shadeFor: { trees: Trees | null; hour: number; structure: number; density: number; leaves: boolean; aerial: boolean } = {
-    trees: null,
+  let shadeFor: {
+    key: unknown;
+    hour: number;
+    structure: number;
+    density: number;
+    leaves: boolean;
+    aerial: boolean;
+  } = {
+    key: null,
     hour: NaN,
     structure: NaN,
     density: NaN,
@@ -343,6 +477,25 @@ async function start() {
 
   // ---- Growing trees ----
 
+  const compareEntries = (): CompareModelEntry[] =>
+    compareSet ? TREE_GROWTH_MODELS.map((m) => compareSet![m]) : [];
+  const visibleCompareEntries = (): CompareModelEntry[] =>
+    compareSet ? compareEntries().filter((e) => compareCfg.visible[e.model]) : [];
+  const activeTreesList = (): Trees[] => {
+    if (state.scene !== "compare" || !compareSet) return [trees];
+    const vis = visibleCompareEntries();
+    return vis.length > 0 ? vis.map((e) => e.trees) : [compareSet.cambium.trees];
+  };
+  const makeScanOpts = (model: TreeGrowthModel, looksMap: Record<string, Partial<ScanLook>>) =>
+    scansCfg.enabled
+      ? {
+          barkSize: scansCfg.barkSize,
+          ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
+          ...(Object.keys(looksMap).length > 0 ? { looks: looksMap } : {}),
+          ...((bakedPineOverride ?? (model === "seasonal" || model === "cambium")) ? { bakedPineShoots: true } : {}),
+        }
+      : false;
+
   const treesFor = (): TreeInstance[] => {
     const row = chosen.row;
     const only = (list: TreeInstance[]) => list.map((t) => ({ ...t, species: row }));
@@ -351,6 +504,8 @@ async function start() {
         return oneTree(row);
       case "ages":
         return agesRow(species[row], row);
+      case "compare":
+        return [];
       case "specimen":
         return state.fill ? specimenRow(species[row], row) : specimens(species);
       case "grove":
@@ -367,8 +522,281 @@ async function start() {
     }
   };
 
-  const growNow = async () => {
+  interface GrowResult {
+    made: Trees;
+    count: number;
+    ms: number;
+    comparePlan?: ComparePlan;
+    compareSet?: Record<TreeGrowthModel, CompareModelEntry>;
+  }
+
+  let standaloneRefHandle: CambiumRenderHandle | null = null;
+  const disposeStandaloneRef = () => {
+    if (!standaloneRefHandle) return;
+    scene.remove(standaloneRefHandle.group);
+    standaloneRefHandle.dispose();
+    standaloneRefHandle = null;
+  };
+  const syncStandaloneRef = () => {
+    const active =
+      dnaLab.standaloneRef &&
+      state.scene === "one" &&
+      !dnaLab.shyGrove &&
+      state.growthModel === "cambium" &&
+      !compareSet;
+    if (!active) {
+      disposeStandaloneRef();
+      if (!compareSet && trees) trees.object.visible = true;
+      return;
+    }
+    disposeStandaloneRef();
+    const spActive = species[chosen.row];
+    const target = {
+      height: spActive.height,
+      crownRadius: spActive.crownRadius,
+      crownBase: spActive.crownBase,
+      trunkRadius: spActive.trunkRadius,
+    };
+    const v0 = trees.plan.variants[0];
+    const p0 = trees.plan.placements[0];
+    const stand =
+      state.standMode !== "auto"
+        ? STAND_PRESETS[state.standMode as Exclude<StandMode, "auto">]
+        : (v0?.stand ?? OPEN_STAND);
+    const compiled = speciesToCambiumDna(spActive, target, stand);
+    const dna = dnaLab.customDna ? clampDna({ ...compiled, ...dnaLab.workingDna }) : compiled;
+    const vSeed = trees.grown[0]?.cambium?.seed ?? v0?.seed ?? 1;
+    const effYears =
+      dnaLab.sharedAgeStep > 0
+        ? dnaLab.sharedAgeStep
+        : dnaLab.cambiumYears > 0
+          ? dnaLab.cambiumYears
+          : Math.round(
+              Math.max(
+                5,
+                Math.min(
+                  42,
+                  5 + (dna.matureYears - 5) * Math.pow(Math.max(0.12, Math.min(1.3, target.height / Math.max(0.5, spActive.height))), 0.72),
+                ),
+              ),
+            );
+    const builtObs = buildLabObstacles(dnaLab.obstacle, spActive);
+    const reqStems =
+      dnaLab.customDna && dnaLab.workingDna.basalStems !== undefined
+        ? Math.max(1, Math.min(16, Math.round(dnaLab.workingDna.basalStems)))
+        : spActive.architecture === "shrub"
+          ? Math.max(2, Math.min(12, Math.round(spActive.stems ?? 5)))
+          : v0?.stemCount;
+    const sim = simulateCambiumTree(dna, vSeed, {
+      years: effYears,
+      stand,
+      targetSize: target,
+      obstacles: builtObs.obstacles,
+      ...(dnaLab.windBias > 1e-4 ? { windBias: [dnaLab.windBias, 0] as const } : {}),
+      computeShadows: true,
+      computeLightVolume: true,
+      ...(reqStems !== undefined ? { footStems: reqStems } : {}),
+    });
+    standaloneRefHandle = createCambiumGroup(sim, {
+      bare: !show.leaves,
+      useScannedBark: scansCfg.enabled,
+      useScannedLeaves: scansCfg.enabled,
+      groundShadow: true,
+      seed: vSeed,
+    });
+    if (!dnaLab.naturalSize && sim.height > 1e-3 && sim.crownRadius > 1e-3) {
+      const sy = target.height / sim.height;
+      const sx = target.crownRadius / sim.crownRadius;
+      standaloneRefHandle.group.scale.set(sx, sy, sx);
+    }
+    if (p0) {
+      standaloneRefHandle.group.rotation.y = p0.yaw;
+      if (p0.mirror < 0) standaloneRefHandle.group.scale.x *= -1;
+    }
+    scene.add(standaloneRefHandle.group);
+    trees.object.visible = false;
+  };
+
+  const disposeGrowResult = (res: GrowResult | null | undefined) => {
+    disposeStandaloneRef();
+    if (!res) return;
+    if (res.compareSet) {
+      for (const m of TREE_GROWTH_MODELS) {
+        scene.remove(res.compareSet[m].trees.object);
+        res.compareSet[m].trees.dispose();
+      }
+    } else {
+      scene.remove(res.made.object);
+      res.made.dispose();
+    }
+  };
+
+  let activeGroveSpecies: TreeSpecies[] | null = null;
+
+  let lastCookOptions: TreesOptions | null = null;
+  const growNow = async (): Promise<GrowResult> => {
+    lastCookOptions = null;
+    activeGroveSpecies = null;
     setTerrain(state.scene === "hills" ? hillHeight : null, scatterCfg.side);
+    const t0 = performance.now();
+
+    const spActive = species[chosen.row];
+    const builtObs =
+      state.scene === "one" || state.scene === "compare"
+        ? buildLabObstacles(dnaLab.obstacle, spActive)
+        : { obstacles: [], boxes: [] };
+    const cambiumOpts = buildCambiumGrowthOptions(dnaLab.workingDna, {
+      customDna: dnaLab.customDna,
+      years: dnaLab.cambiumYears,
+      sharedAgeStep: dnaLab.sharedAgeStep,
+      naturalSize: dnaLab.naturalSize,
+      joinedForks: dnaLab.cambiumJoinedForks,
+      windBias: dnaLab.windBias > 1e-4 ? ([dnaLab.windBias, 0] as const) : undefined,
+      obstacles: builtObs.obstacles,
+    });
+    const seasonalOpts = buildSeasonalGrowthOptions(seasonalCfg, {
+      sharedAgeStep: dnaLab.sharedAgeStep,
+      naturalSize: dnaLab.naturalSize,
+    });
+
+    if (state.scene === "compare") {
+      const targetSp = species[chosen.row];
+      const plan = planCompareLayout(targetSp, {
+        layout: compareCfg.layout,
+        seed: compareCfg.seed,
+        gapScale: compareCfg.gapScale,
+        standMode: state.standMode,
+      });
+      syncObstacleMeshes(builtObs.boxes, plan.perModel.cambium.anchor.x);
+      const built = {} as Record<TreeGrowthModel, CompareModelEntry>;
+      let totalCount = 0;
+      let totalMs = 0;
+      try {
+        for (const model of TREE_GROWTH_MODELS) {
+          const slotSpecies = Array.from({ length: plan.slotsPerModel }, () => cloneSpecies(targetSp));
+          const slots = plan.perModel[model].slots;
+          const instances: TreeInstance[] = slots.map((slot, k) => ({
+            x: slot.x,
+            y: 0,
+            z: slot.z,
+            species: k,
+            seed: slot.seed,
+            ...(slot.yaw !== undefined ? { yaw: slot.yaw } : {}),
+            ...(slot.size ?? {}),
+            ...(state.prune !== "species" ? { pruning: state.prune as Pruning } : {}),
+          }));
+          const hasExplicitStands = slots.some((s) => s.stand !== undefined);
+          const stands = hasExplicitStands ? slots.map((s) => s.stand ?? OPEN_STAND) : undefined;
+          const m0 = performance.now();
+          const made = createTrees({
+            growthModel: model,
+            ...(model === "cambium" && cambiumOpts ? { cambium: cambiumOpts } : {}),
+            ...(model === "seasonal" && seasonalOpts ? { seasonal: seasonalOpts } : {}),
+            trees: instances,
+            species: slotSpecies,
+            stands,
+            variants: {
+              ...variants,
+              shapes: 1,
+              seeds: 1,
+              lean: 0,
+              mirror: false,
+              stands: hasExplicitStands,
+              seed: compareCfg.seed,
+            },
+            look: state.look,
+            scans: makeScanOpts(model, scanLooks),
+            impostors: { ...impostors },
+            world: state.aerial ? { air: atmosphere.air } : undefined,
+          });
+          const ms = performance.now() - m0;
+          made.object.visible = compareCfg.visible[model];
+          built[model] = {
+            model,
+            trees: made,
+            ms,
+            anchor: { ...plan.perModel[model].anchor },
+            speciesList: slotSpecies,
+            stats: summarizeModelStats(model, made.grown, made.pieces, ms, compareCfg.layout),
+            gpuMs: null,
+          };
+          totalCount += instances.length;
+          totalMs += ms;
+        }
+      } catch (err) {
+        for (const m of TREE_GROWTH_MODELS) {
+          if (built[m]) built[m].trees.dispose();
+        }
+        throw err;
+      }
+      return {
+        made: built.cambium.trees,
+        count: totalCount,
+        ms: totalMs,
+        comparePlan: plan,
+        compareSet: built,
+      };
+    }
+
+    if (state.scene === "one" && dnaLab.shyGrove && state.growthModel === "cambium") {
+      syncObstacleMeshes(builtObs.boxes, 0);
+      const targetSp = species[chosen.row];
+      const d = Math.max(1.3, targetSp.crownRadius * 0.56);
+      const coords = [
+        [-d, -d],
+        [d, -d],
+        [-d, d],
+        [d, d],
+      ] as const;
+      const baseDna = dnaLab.customDna ? clampDna(dnaLab.workingDna) : undefined;
+      const effYears =
+        dnaLab.sharedAgeStep > 0
+          ? dnaLab.sharedAgeStep
+          : dnaLab.cambiumYears > 0
+            ? dnaLab.cambiumYears
+            : undefined;
+      const groveMembers = coords.map(([gx, gz], idx) => ({
+        species: cloneSpecies(targetSp),
+        x: gx,
+        z: gz,
+        seed: 7000 + idx + (variants.seed ?? 0) * 17,
+        ...(effYears !== undefined ? { years: effYears } : {}),
+        ...(baseDna ? { dna: baseDna } : {}),
+        naturalSize: dnaLab.naturalSize,
+        joinedForks: dnaLab.cambiumJoinedForks,
+      }));
+      const groveTrees = growCambiumGrove(groveMembers, {
+        obstacles: builtObs.obstacles,
+        ...(dnaLab.windBias > 1e-4 ? { windBias: [dnaLab.windBias, 0] as const } : {}),
+      });
+      const groveSpecies = groveMembers.map((gm) => gm.species);
+      activeGroveSpecies = groveSpecies;
+      const groveBySpecies = new WeakMap<TreeSpecies, GrownTree>();
+      groveSpecies.forEach((spObj, idx) => groveBySpecies.set(spObj, groveTrees[idx]));
+      let fallbackIdx = 0;
+      const groveInstances: TreeInstance[] = groveMembers.map((gm, idx) => ({
+        x: gm.x,
+        y: 0,
+        z: gm.z,
+        species: idx,
+        seed: gm.seed,
+        yaw: 0,
+      }));
+      const made = createTrees({
+        growthModel: "cambium",
+        grow: (spArg) => groveBySpecies.get(spArg) ?? groveTrees[fallbackIdx++ % groveTrees.length],
+        trees: groveInstances,
+        species: groveSpecies,
+        variants: { ...variants, shapes: 1, seeds: 1, lean: 0, mirror: false, stands: false },
+        look: state.look,
+        scans: { ...makeScanOpts("cambium", scanLooks), shootFoliage: true },
+        impostors: { ...impostors },
+        world: state.aerial ? { air: atmosphere.air } : undefined,
+      });
+      return { made, count: groveInstances.length, ms: performance.now() - t0 };
+    }
+
+    syncObstacleMeshes(state.scene === "one" ? builtObs.boxes : [], 0);
     const applyStand = state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen");
     const vOpts: VariantOptions =
       state.scene === "ages" || state.scene === "nursery"
@@ -376,7 +804,6 @@ async function start() {
         : applyStand
           ? { ...variants, stands: true }
           : { ...variants };
-    const t0 = performance.now();
 
     let treeInput: readonly TreeInstance[] | Float32Array;
     let count: number;
@@ -428,29 +855,39 @@ async function start() {
     const activeSpecies = state.scene === "nursery" ? nurseryCohort.species : species;
     const mergedLooks =
       state.scene === "nursery" ? { ...scanLooks, ...nurseryCohort.scanLooks } : scanLooks;
-    const made = createTrees({
+    const cookOpts: TreesOptions = {
+      growthModel: state.growthModel,
+      ...(state.growthModel === "cambium" && cambiumOpts ? { cambium: cambiumOpts } : {}),
+      ...(state.growthModel === "seasonal" && seasonalOpts ? { seasonal: seasonalOpts } : {}),
       trees: treeInput,
       species: activeSpecies,
       stands,
       prunings,
       variants: vOpts,
       look: state.look,
-      scans: scansCfg.enabled
-        ? {
-            barkSize: scansCfg.barkSize,
-            ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
-            ...(Object.keys(mergedLooks).length > 0 ? { looks: mergedLooks } : {}),
-          }
-        : false,
+      scans: makeScanOpts(state.growthModel, mergedLooks),
       impostors: { ...impostors },
       world: state.aerial ? { air: atmosphere.air } : undefined,
-    });
+    };
+    lastCookOptions = cookOpts;
+    const made = createTrees(cookOpts);
     return { made, count, ms: performance.now() - t0 };
   };
 
-  let grownAt = await growNow();
+  let grownAt: GrowResult = await growNow();
   let trees: Trees = grownAt.made;
-  scene.add(trees.object);
+  const mountGrowResult = (res: GrowResult) => {
+    comparePlan = res.comparePlan ?? null;
+    compareSet = res.compareSet ?? null;
+    trees = res.made;
+    if (res.compareSet) {
+      for (const m of TREE_GROWTH_MODELS) scene.add(res.compareSet[m].trees.object);
+    } else {
+      scene.add(res.made.object);
+    }
+    syncStandaloneRef();
+  };
+  mountGrowResult(grownAt);
 
   // ---- Camera & navigation state ----
 
@@ -571,6 +1008,42 @@ async function start() {
       if (eye === "overhead") return { at: [0, 60, d * 0.6 + 6], look: [0, h * 0.3, 0] };
       return { at: [0, 30, d * 2.2], look: [0, h * 0.4, 0] };
     }
+    if (name === "compare") {
+      const sp = species[chosen.row];
+      const plan =
+        comparePlan ??
+        planCompareLayout(sp, {
+          layout: compareCfg.layout,
+          seed: compareCfg.seed,
+          gapScale: compareCfg.gapScale,
+          standMode: state.standMode,
+        });
+      const halfX = plan.bounds.spanX * 0.5;
+      const halfZ = plan.bounds.spanZ * 0.5;
+      const maxH = plan.bounds.maxHeight;
+      const drawerOpen = typeof document !== "undefined" && !document.body.classList.contains("studio-closed") && innerWidth > 900;
+      const fovDeg = typeof camera !== "undefined" ? camera.fov : 50;
+      const aspect = typeof camera !== "undefined" ? camera.aspect : 16 / 9;
+      const tanV = Math.tan((fovDeg * Math.PI) / 360);
+      const effAspect = drawerOpen ? Math.max(0.9, (innerWidth - 380) / Math.max(1, innerHeight)) : aspect;
+      const tanH = tanV * effAspect;
+      const d = Math.max((halfX * 1.18) / Math.max(0.25, tanH), (maxH * 0.72) / Math.max(0.2, tanV), 8) + halfZ * 0.75;
+      const shiftX = drawerOpen ? d * tanV * aspect * (380 / Math.max(800, innerWidth)) * 0.42 : 0;
+      const midZ = (plan.bounds.minZ + plan.bounds.maxZ) * 0.5;
+      if (eye === "overhead") {
+        return { at: [shiftX, Math.max(26, d * 0.9), midZ + d * 0.52], look: [shiftX, maxH * 0.25, midZ] };
+      }
+      if (eye === "course") {
+        return { at: [shiftX, Math.max(18, maxH * 1.3), midZ + d * 1.4], look: [shiftX, maxH * 0.4, midZ] };
+      }
+      if (eye === "tree") {
+        return { at: [shiftX, Math.max(6, maxH * 0.52), midZ + d], look: [shiftX, maxH * 0.48, midZ] };
+      }
+      return {
+        at: [shiftX, Math.max(1.7, maxH * 0.26), midZ + d],
+        look: [shiftX, maxH * 0.44, midZ],
+      };
+    }
     if (name === "specimen") {
       if (eye === "standing") return { at: [0, 1.7, 80], look: [0, 9, 0] };
       if (eye === "tree") return { at: [0, 8, 60], look: [0, 8, 0] };
@@ -646,7 +1119,43 @@ async function start() {
 
   let envelopes: THREE.Group | null = null;
   let nurseryRings: THREE.Group | null = null;
-  const envelopeScene = () => state.scene === "one" || state.scene === "ages" || state.scene === "specimen";
+  let compareRings: THREE.Group | null = null;
+  const envelopeScene = () => state.scene === "one" || state.scene === "ages" || state.scene === "specimen" || state.scene === "compare";
+  const refreshCompareRings = () => {
+    if (compareRings) {
+      scene.remove(compareRings);
+      compareRings.traverse((c) => {
+        if (c instanceof THREE.Mesh) {
+          c.geometry.dispose();
+          (c.material as THREE.Material).dispose();
+        }
+      });
+      compareRings = null;
+    }
+    if (state.scene !== "compare" || !comparePlan || comparePlan.layout === "stack") return;
+    const g = new THREE.Group();
+    const sp = species[chosen.row];
+    for (const model of TREE_GROWTH_MODELS) {
+      if (!compareCfg.visible[model]) continue;
+      const meta = COMPARE_MODEL_META[model];
+      for (const slot of comparePlan.perModel[model].slots) {
+        const baseR = Math.max(0.65, Math.min(2.6, (slot.size?.crownRadius ?? sp.crownRadius) * 0.38));
+        const geo = new THREE.RingGeometry(baseR, baseR + 0.14, 36);
+        const mat = new THREE.MeshBasicNodeMaterial({
+          color: meta.hex,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.72,
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(slot.x, 0.04, slot.z);
+        g.add(m);
+      }
+    }
+    compareRings = g;
+    scene.add(g);
+  };
   const refreshNurseryRings = () => {
     if (nurseryRings) {
       scene.remove(nurseryRings);
@@ -684,8 +1193,10 @@ async function start() {
   let prevBoneElapsed = Number.NaN;
   let refreshBones = () => {};
 
+  let refreshCompareOverlaysUi = () => {};
   const refreshEnvelope = () => {
     refreshNurseryRings();
+    refreshCompareRings();
     if (envelopes) {
       scene.remove(envelopes);
       disposeEnvelopes(envelopes);
@@ -693,16 +1204,33 @@ async function start() {
     }
     el("envelope").hidden = !envelopeScene();
     el("envelope").setAttribute("aria-pressed", String(state.envelope));
+    refreshCompareOverlaysUi();
     refreshBones();
     if (!state.envelope || !envelopeScene()) return;
-    const standing: Standing[] = trees.plan.placements.map((p) => ({
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      size: p.size,
-      shape: species[trees.plan.variants[p.variant].species].shape,
-      over: species[trees.plan.variants[p.variant].species],
-    }));
+    const spActive = species[chosen.row];
+    const standing: Standing[] =
+      state.scene === "compare" && compareSet
+        ? visibleCompareEntries().flatMap((entry) =>
+            entry.trees.plan.placements.map((p) => ({
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              size: p.size,
+              shape: spActive.shape,
+              over: spActive,
+            })),
+          )
+        : trees.plan.placements.map((p) => {
+            const spRow = activeGroveSpecies ? chosen.row : trees.plan.variants[p.variant].species;
+            return {
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              size: p.size,
+              shape: species[spRow].shape,
+              over: species[spRow],
+            };
+          });
     envelopes = makeEnvelopes(standing);
     scene.add(envelopes);
   };
@@ -728,7 +1256,9 @@ async function start() {
   const variantsGui = new GUI({ container: el("variants-gui"), title: "" });
   const speciesGui = new GUI({ container: el("species-gui"), title: "" });
   const styleGui = new GUI({ container: el("style-gui"), title: "" });
-  const allGuis = [camGui, worldGui, hillsGui, farGui, atmGui, scansGui, bonesGui, variantsGui, speciesGui, styleGui];
+  const cambiumDnaGui = new GUI({ container: el("cambium-dna-gui"), title: "" });
+  const seasonalGui = new GUI({ container: el("seasonal-gui"), title: "" });
+  const allGuis = [camGui, worldGui, hillsGui, farGui, atmGui, scansGui, bonesGui, variantsGui, speciesGui, styleGui, cambiumDnaGui, seasonalGui];
   const refreshNumbers = () => allGuis.forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
 
   let saidUntil = 0;
@@ -761,8 +1291,17 @@ async function start() {
   let growing = false;
   let growToken = 0;
   let growTimer = 0;
+  let drawn = [0, 0, 0];
+  let counting = false;
+  let frames = 0;
+  let fpsSince = performance.now();
+  let fps = 0;
+  const farTelemetry = el("far-telemetry");
   const problemsOfAll = () =>
     (state.scene === "nursery" ? nurseryCohort.species : species).flatMap((s) => checkSpecies(s).map((p) => `${s.name}: ${p}`));
+  let refreshCompareUi = () => {};
+  let refreshDnaUi = () => {};
+  let syncWorkingDnaFromSpecies = () => {};
   const regrow = async (): Promise<boolean> => {
     clearTimeout(growTimer);
     const problems = problemsOfAll();
@@ -775,7 +1314,7 @@ async function start() {
     readout();
     await new Promise((done) => setTimeout(done, 30));
     if (token !== growToken) return false;
-    let next: Awaited<ReturnType<typeof growNow>>;
+    let next: GrowResult;
     try {
       next = await growNow();
     } catch (err) {
@@ -784,17 +1323,17 @@ async function start() {
       return false;
     }
     if (token !== growToken) {
-      next.made.dispose();
+      disposeGrowResult(next);
       return false;
     }
-    scene.remove(trees.object);
-    trees.dispose();
+    disposeGrowResult(grownAt);
     grownAt = next;
-    trees = next.made;
-    scene.add(trees.object);
+    mountGrowResult(next);
     drawn = [0, 0, 0];
     growing = false;
     refreshEnvelope();
+    refreshCompareUi();
+    refreshDnaUi();
     readout();
     return true;
   };
@@ -826,6 +1365,26 @@ async function start() {
       btn.setAttribute("aria-pressed", String(active));
       el(`tab-${btn.dataset.tab}`).hidden = !active;
     }
+    if (tab === "compare" && state.scene !== "compare") {
+      setScene("compare");
+      refreshScene();
+    } else if (tab === "dna") {
+      if (state.scene !== "compare" && state.scene !== "one") {
+        state.scene = "one";
+        setFog();
+        if (state.growthModel === "classic") {
+          state.growthModel = "cambium";
+          state.bakedPine = bakedPineOverride ?? true;
+          refreshGrowthModel();
+        }
+        const v = viewFor("one", "standing");
+        lookFrom(v.at, v.look);
+        refreshScene();
+        refreshEye();
+        void regrow();
+      }
+      refreshDnaUi();
+    }
   };
   for (const b of el("tabs").querySelectorAll("button")) {
     b.addEventListener("click", () => switchTab(b.dataset.tab as StudioTab));
@@ -842,7 +1401,12 @@ async function start() {
       const v = viewFor(name, eye);
       lookFrom(v.at, v.look);
     }
+    if (name === "compare") {
+      const activeBtn = el("tabs").querySelector('button[aria-pressed="true"]') as HTMLButtonElement | null;
+      if (activeBtn?.dataset.tab !== "compare") switchTab("compare");
+    }
     refreshEye();
+    refreshCompareUi();
     void regrow();
   };
   const refreshScene = segment(
@@ -856,6 +1420,30 @@ async function start() {
     setScene(SCENES[(i + by + SCENES.length) % SCENES.length][1]);
     refreshScene();
   };
+
+  const galleryLink = el<HTMLAnchorElement>("open-gallery");
+  const syncGalleryLink = () => {
+    galleryLink.href = state.growthModel !== "classic" ? `./gallery.html?growth=${state.growthModel}` : "./gallery.html";
+  };
+  syncGalleryLink();
+  const setGrowthModel = async (model: TreeGrowthModel) => {
+    if (state.growthModel === model) return true;
+    state.growthModel = model;
+    state.bakedPine = bakedPineOverride ?? (model === "seasonal" || model === "cambium");
+    refreshGrowthModel();
+    syncGalleryLink();
+    const url = new URL(location.href);
+    if (model !== "classic") url.searchParams.set("growth", model);
+    else url.searchParams.delete("growth");
+    history.replaceState(null, "", url);
+    return regrow();
+  };
+  const refreshGrowthModel = segment<TreeGrowthModel>(
+    el("growth-model"),
+    [["Classic", "classic"], ["Seasonal", "seasonal"], ["Cambium", "cambium"]],
+    () => state.growthModel,
+    (model) => void setGrowthModel(model),
+  );
 
   const setLook = (look: TreeLook) => {
     state.look = look;
@@ -907,6 +1495,7 @@ async function start() {
   const refreshNaked = () => {
     el("naked").setAttribute("aria-pressed", String(!show.leaves));
     refreshShowChips();
+    refreshCompareOverlaysUi();
   };
   el("naked").addEventListener("click", () => {
     show.leaves = !show.leaves;
@@ -915,7 +1504,7 @@ async function start() {
 
   // ---- Distance viewing stops, MacBook trackpad gestures & keyboard navigation ----
 
-  const refTreeHeight = () => (state.scene === "one" || state.scene === "ages" || state.fill ? species[chosen.row].height : 18);
+  const refTreeHeight = () => (state.scene === "one" || state.scene === "ages" || state.scene === "compare" || state.fill ? species[chosen.row].height : 18);
   const pxPerMetre = () => {
     const h = Math.max(200, innerHeight * Math.min(devicePixelRatio, 2));
     return (h * camera.zoom) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
@@ -1530,16 +2119,39 @@ async function start() {
     prevBoneElapsed = Number.NaN;
     el("bones").setAttribute("aria-pressed", String(state.bones));
     setSwitch("bones-toggle", state.bones);
+    refreshCompareOverlaysUi();
     refreshBoneMode();
     refreshBoneColor();
     if (!state.bones) {
       el("bones-telemetry").textContent = "Bones overlay off";
       return;
     }
+    let bonePlacements = trees.plan.placements;
+    let boneGrown = trees.grown;
+    let boneSpeciesIndices = trees.plan.variants.map((v) => (activeGroveSpecies ? chosen.row : v.species));
+    if (state.scene === "compare" && compareSet) {
+      const mergedPlacements: typeof trees.plan.placements = [];
+      const mergedGrown: GrownTree[] = [];
+      const mergedSpeciesIdx: number[] = [];
+      let vOff = 0;
+      for (const entry of visibleCompareEntries()) {
+        for (const p of entry.trees.plan.placements) {
+          mergedPlacements.push({ ...p, variant: p.variant + vOff });
+        }
+        mergedGrown.push(...entry.trees.grown);
+        for (let k = 0; k < entry.trees.plan.variants.length; k++) {
+          mergedSpeciesIdx.push(chosen.row);
+        }
+        vOff += entry.trees.grown.length;
+      }
+      bonePlacements = mergedPlacements;
+      boneGrown = mergedGrown;
+      boneSpeciesIndices = mergedSpeciesIdx;
+    }
     const ctrl = makeBoneOverlay({
-      placements: trees.plan.placements,
-      grown: trees.grown,
-      speciesIndices: trees.plan.variants.map((v) => v.species),
+      placements: bonePlacements,
+      grown: boneGrown,
+      speciesIndices: boneSpeciesIndices,
       species,
       mode: state.boneMode,
       colorMode: state.boneColor,
@@ -1745,7 +2357,7 @@ async function start() {
         if (i === chosen.row) return;
         chosen.row = i;
         rebuildSpecies();
-        if (state.scene === "one" || state.scene === "ages" || state.fill) void regrow();
+        if (state.scene === "one" || state.scene === "ages" || state.scene === "compare" || state.fill) void regrow();
       });
       li.append(b);
       rows.push(li);
@@ -1792,9 +2404,20 @@ async function start() {
     const s = species[chosen.row];
 
     const live = () => {
-      trees.setSpecies(species);
+      if (state.scene === "compare" && compareSet) {
+        for (const entry of compareEntries()) {
+          entry.speciesList = entry.speciesList.map(() => cloneSpecies(species[chosen.row]));
+          entry.trees.setSpecies(entry.speciesList);
+        }
+      } else if (activeGroveSpecies) {
+        activeGroveSpecies = activeGroveSpecies.map(() => cloneSpecies(species[chosen.row]));
+        trees.setSpecies(activeGroveSpecies);
+      } else {
+        trees.setSpecies(species);
+      }
       refreshRail();
       refreshProblems();
+      refreshCompareUi();
       save();
     };
     const grows = () => {
@@ -2043,8 +2666,1058 @@ async function start() {
 
     refreshRail();
     refreshProblems();
+    syncWorkingDnaFromSpecies();
+    refreshCompareUi();
+    refreshDnaUi();
   }
   rebuildSpecies();
+
+  // ---- Compare tab controls ----
+
+  const compareSpeciesSelect = el<HTMLSelectElement>("compare-species");
+  const compareSpMetaEl = el("compare-sp-meta");
+  const compareSeedInput = el<HTMLInputElement>("compare-seed");
+  const compareGapInput = el<HTMLInputElement>("compare-gap");
+  const compareGapVal = el("compare-gap-val");
+  const compareTbody = el("compare-tbody");
+  const compareModelsHost = el("compare-models");
+  const compareModeHint = el("compare-mode-hint");
+  const compareShowAllBtn = el<HTMLButtonElement>("compare-show-all");
+  const compareMeasureNote = el("compare-measure-note");
+  const comparePlinthsHost = el("compare-plinths");
+
+  species.forEach((sp, i) => {
+    compareSpeciesSelect.append(Object.assign(document.createElement("option"), { value: String(i), textContent: `${sp.name} (${sp.architecture})` }));
+  });
+
+  const selectCompareSpecies = (nextRow: number) => {
+    const wrapped = ((nextRow % species.length) + species.length) % species.length;
+    if (wrapped === chosen.row && state.scene === "compare") return;
+    chosen.row = wrapped;
+    rebuildSpecies();
+    if (state.scene === "compare") {
+      if (!activeGlide) {
+        const v = viewFor("compare", defaultEye("compare"));
+        glideTo(v.at, v.look, 260);
+      }
+      void regrow();
+    } else {
+      setScene("compare");
+      refreshScene();
+    }
+  };
+  compareSpeciesSelect.addEventListener("change", () => selectCompareSpecies(Number(compareSpeciesSelect.value)));
+  el("compare-prev-sp").addEventListener("click", () => selectCompareSpecies(chosen.row - 1));
+  el("compare-next-sp").addEventListener("click", () => selectCompareSpecies(chosen.row + 1));
+
+  const syncCompareVisibility = () => {
+    if (compareSet) {
+      for (const m of TREE_GROWTH_MODELS) compareSet[m].trees.object.visible = compareCfg.visible[m];
+    }
+    shadeFor.key = null;
+    refreshCompareRings();
+    refreshEnvelope();
+    refreshCompareUi();
+    readout();
+  };
+
+  const focusCompareTarget = (focus: CompareFocus) => {
+    compareCfg.focused = focus;
+    refreshCompareFocusUi();
+    const sp = species[chosen.row];
+    if (focus === "lineup") {
+      const v = viewFor("compare", defaultEye("compare"));
+      glideTo(v.at, v.look);
+      return;
+    }
+    if (state.scene !== "compare") return;
+    const plan =
+      comparePlan ??
+      planCompareLayout(sp, {
+        layout: compareCfg.layout,
+        seed: compareCfg.seed,
+        gapScale: compareCfg.gapScale,
+        standMode: state.standMode,
+      });
+    const drawerOpen = !document.body.classList.contains("studio-closed") && innerWidth > 900;
+    const targetModel: TreeGrowthModel =
+      focus === "classic" || focus === "seasonal" || focus === "cambium" ? focus : compareCfg.lastSolo;
+    const anchor = compareSet?.[targetModel]?.anchor ?? plan.perModel[targetModel].anchor;
+    const h = sp.height;
+    if (focus === "under") {
+      const dz = Math.max(2.2, sp.crownRadius * 0.65);
+      glideTo([anchor.x, 1.35, anchor.z + dz], [anchor.x, h * 0.65, anchor.z]);
+      return;
+    }
+    if (focus === "foot") {
+      const dz = Math.max(3.2, sp.crownRadius * 0.9);
+      glideTo([anchor.x + 1.8, 1.1, anchor.z + dz], [anchor.x, Math.min(2.2, h * 0.25), anchor.z]);
+      return;
+    }
+    compareCfg.lastSolo = focus;
+    if (compareCfg.layout === "stack") {
+      compareCfg.visible = { classic: focus === "classic", seasonal: focus === "seasonal", cambium: focus === "cambium" };
+      syncCompareVisibility();
+    } else if (!compareCfg.visible[focus]) {
+      compareCfg.visible[focus] = true;
+      syncCompareVisibility();
+    }
+    const d = Math.max(h * 1.5, sp.crownRadius * 3.4, 6);
+    const shiftX = drawerOpen ? d * 0.22 : 0;
+    glideTo([anchor.x + shiftX, Math.max(1.7, h * 0.28), anchor.z + d], [anchor.x + shiftX, h * 0.48, anchor.z]);
+  };
+
+  const applyCompareLayout = async (nextLayout: CompareLayout) => {
+    const prev = compareCfg.layout;
+    if (prev === nextLayout) return;
+    compareCfg.layout = nextLayout;
+    if (nextLayout === "stack" && prev !== "stack") {
+      compareCfg.soloBeforeStack = { ...compareCfg.visible };
+      const solo = compareCfg.lastSolo;
+      compareCfg.visible = { classic: solo === "classic", seasonal: solo === "seasonal", cambium: solo === "cambium" };
+    } else if (nextLayout !== "stack" && prev === "stack") {
+      compareCfg.visible = compareCfg.soloBeforeStack ? { ...compareCfg.soloBeforeStack } : { classic: true, seasonal: true, cambium: true };
+      compareCfg.soloBeforeStack = null;
+    }
+    refreshCompareLayoutUi();
+    compareMeasureNote.textContent = "";
+    const v = viewFor("compare", defaultEye("compare"));
+    glideTo(v.at, v.look, 260);
+    await regrow();
+  };
+
+  const refreshCompareLayoutUi = segment(
+    el("compare-layout"),
+    COMPARE_LAYOUTS.map(([label, k]) => [label, k] as [string, CompareLayout]),
+    () => compareCfg.layout,
+    (k) => void applyCompareLayout(k),
+  );
+
+  const refreshCompareFocusUi = segment(
+    el("compare-focus"),
+    [
+      ["Lineup", "lineup"],
+      ["Classic", "classic"],
+      ["Seasonal", "seasonal"],
+      ["Cambium", "cambium"],
+      ["Under", "under"],
+      ["Foot", "foot"],
+    ] as [string, CompareFocus][],
+    () => compareCfg.focused,
+    (f) => focusCompareTarget(f),
+  );
+
+  const compareOverlayHost = el("compare-overlays");
+  const makeOverlayChip = (label: string, getOn: () => boolean, toggle: () => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill-toggle";
+    b.textContent = label;
+    b.addEventListener("click", toggle);
+    compareOverlayHost.append(b);
+    return [b, getOn] as const;
+  };
+  const compareOverlayChips = [
+    makeOverlayChip("Bare wood", () => !show.leaves, () => {
+      show.leaves = !show.leaves;
+      refreshNaked();
+    }),
+    makeOverlayChip("Envelope", () => state.envelope, () => {
+      state.envelope = !state.envelope;
+      refreshEnvelope();
+    }),
+    makeOverlayChip("Bones", () => state.bones, () => {
+      state.bones = !state.bones;
+      refreshBones();
+    }),
+    makeOverlayChip("Plinths", () => compareCfg.plinths, () => {
+      compareCfg.plinths = !compareCfg.plinths;
+      refreshCompareOverlaysUi();
+    }),
+  ];
+  refreshCompareOverlaysUi = () => {
+    compareOverlayChips.forEach(([b, getOn]) => b.setAttribute("aria-pressed", String(getOn())));
+  };
+  refreshCompareOverlaysUi();
+
+  el("compare-reset-view").addEventListener("click", () => focusCompareTarget("lineup"));
+  const setCompareSeed = (next: number) => {
+    compareCfg.seed = Math.max(0, Math.min(999, Math.round(next)));
+    compareSeedInput.value = String(compareCfg.seed);
+    if (state.scene === "compare") void regrow();
+  };
+  compareSeedInput.addEventListener("change", () => setCompareSeed(Number(compareSeedInput.value)));
+  el("compare-seed-prev").addEventListener("click", () => setCompareSeed(compareCfg.seed - 1));
+  el("compare-seed-next").addEventListener("click", () => setCompareSeed(compareCfg.seed + 1));
+  compareGapInput.addEventListener("input", () => {
+    compareCfg.gapScale = Number(compareGapInput.value) / 100;
+    compareGapVal.textContent = `${compareCfg.gapScale.toFixed(1)}×`;
+    if (state.scene === "compare") regrowSoon();
+  });
+
+  const compareModelButtons = new Map<TreeGrowthModel, HTMLButtonElement>();
+  for (const model of TREE_GROWTH_MODELS) {
+    const meta = COMPARE_MODEL_META[model];
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "compare-model-btn";
+    b.innerHTML = `<span class="compare-dot" data-model="${model}"></span><span>${meta.label}</span>`;
+    b.title = meta.subtitle;
+    b.addEventListener("click", () => {
+      if (compareCfg.layout === "stack") {
+        compareCfg.lastSolo = model;
+        compareCfg.visible = { classic: model === "classic", seasonal: model === "seasonal", cambium: model === "cambium" };
+      } else {
+        const nextVal = !compareCfg.visible[model];
+        const visibleCount = TREE_GROWTH_MODELS.filter((m) => compareCfg.visible[m]).length;
+        if (!nextVal && visibleCount <= 1) {
+          said("Keep at least one algorithm visible.");
+          return;
+        }
+        compareCfg.visible[model] = nextVal;
+        if (nextVal) compareCfg.lastSolo = model;
+      }
+      syncCompareVisibility();
+    });
+    compareModelsHost.append(b);
+    compareModelButtons.set(model, b);
+  }
+
+  compareShowAllBtn.addEventListener("click", () => {
+    if (compareCfg.layout === "stack") {
+      void applyCompareLayout("trio");
+      return;
+    }
+    compareCfg.visible = { classic: true, seasonal: true, cambium: true };
+    syncCompareVisibility();
+  });
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>("#compare-table .compare-col-btn")) {
+    const model = btn.dataset.model as TreeGrowthModel | undefined;
+    if (model) {
+      btn.addEventListener("click", () => focusCompareTarget(model));
+    }
+  }
+
+  const comparePlinthBtns = new Map<TreeGrowthModel, { btn: HTMLButtonElement; sub: HTMLSpanElement }>();
+  for (const model of TREE_GROWTH_MODELS) {
+    const meta = COMPARE_MODEL_META[model];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "compare-plinth";
+    btn.dataset.model = model;
+    btn.title = `${meta.label} (${meta.subtitle}) — click to focus`;
+    const title = document.createElement("span");
+    title.className = "compare-plinth-title";
+    title.textContent = meta.label;
+    const sub = document.createElement("span");
+    sub.className = "compare-plinth-sub";
+    sub.textContent = meta.subtitle;
+    btn.append(title, sub);
+    btn.addEventListener("click", () => focusCompareTarget(model));
+    comparePlinthsHost.append(btn);
+    comparePlinthBtns.set(model, { btn, sub });
+  }
+
+  const renderCompareTable = () => {
+    if (!compareSet) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td colspan="4">Switch to the Compare scene to inspect Classic, Seasonal, and Cambium side by side.</td>`;
+      compareTbody.replaceChildren(tr);
+      return;
+    }
+    const entries = TREE_GROWTH_MODELS.map((m) => compareSet![m]);
+    for (const btn of document.querySelectorAll<HTMLButtonElement>("#compare-table .compare-col-btn")) {
+      const m = btn.dataset.model as TreeGrowthModel | undefined;
+      btn.closest("th")?.classList.toggle("col-off", m ? !compareCfg.visible[m] : false);
+    }
+    const sp = species[chosen.row];
+    type RowDef = {
+      label: string;
+      cells: string[];
+      bestIdx?: number;
+    };
+    const minIdx = (vals: number[]) => {
+      let bi = -1;
+      let bv = Infinity;
+      vals.forEach((v, idx) => {
+        if (Number.isFinite(v) && v < bv) {
+          bv = v;
+          bi = idx;
+        }
+      });
+      return bi;
+    };
+    const rows: RowDef[] = [
+      {
+        label: "Grow CPU",
+        cells: entries.map((e) => `${e.ms.toFixed(1)} ms`),
+        bestIdx: minIdx(entries.map((e) => e.ms)),
+      },
+      {
+        label: "GPU frame",
+        cells: entries.map((e) => (e.gpuMs !== null ? `${e.gpuMs.toFixed(2)} ms` : "—")),
+        bestIdx: entries.every((e) => e.gpuMs !== null) ? minIdx(entries.map((e) => e.gpuMs ?? Infinity)) : undefined,
+      },
+      {
+        label: `Height (doc ${sp.height.toFixed(1)}m)`,
+        cells: entries.map((e) => `${e.stats.height.toFixed(1)} m`),
+      },
+      {
+        label: `Radius (doc ${sp.crownRadius.toFixed(1)}m)`,
+        cells: entries.map((e) => `${e.stats.crownRadius.toFixed(1)} m`),
+      },
+      {
+        label: `Crown base (doc ${sp.crownBase.toFixed(1)}m)`,
+        cells: entries.map((e) => `${e.stats.crownBase.toFixed(1)} m`),
+      },
+      {
+        label: "Skeleton nodes",
+        cells: entries.map((e) => `${formatCompactCount(e.stats.skeletonNodes)} (O${e.stats.maxOrder})`),
+      },
+      {
+        label: entries[0]?.stats.foliageKind === "fronds" ? "Palm fronds" : "Foliage clumps",
+        cells: entries.map((e) => formatCompactCount(e.stats.foliageCount)),
+      },
+      {
+        label: "Near pieces (W/L)",
+        cells: entries.map((e) => `${formatCompactCount(e.stats.nearWood)} / ${formatCompactCount(e.stats.nearLeaves)}`),
+      },
+      ...(entries.some((e) => e.stats.closeTriangles > 0)
+        ? [
+            {
+              label: "Close tris",
+              cells: entries.map((e) => formatCompactCount(e.stats.closeTriangles)),
+            },
+          ]
+        : []),
+    ];
+
+    const trs: HTMLTableRowElement[] = [];
+    for (const row of rows) {
+      const tr = document.createElement("tr");
+      const thLabel = document.createElement("td");
+      thLabel.textContent = row.label;
+      tr.append(thLabel);
+      entries.forEach((e, idx) => {
+        const td = document.createElement("td");
+        td.textContent = row.cells[idx];
+        if (!compareCfg.visible[e.model]) td.classList.add("col-off");
+        if (row.bestIdx === idx) td.classList.add("col-lead");
+        tr.append(td);
+      });
+      trs.push(tr);
+    }
+    compareTbody.replaceChildren(...trs);
+  };
+
+  refreshCompareUi = () => {
+    const sp = species[chosen.row];
+    if (compareSpeciesSelect.value !== String(chosen.row)) compareSpeciesSelect.value = String(chosen.row);
+    const factParts: string[] = [sp.architecture];
+    if (sp.heightRange) factParts.push(`${sp.heightRange[0]}–${sp.heightRange[1]} m`);
+    else factParts.push(`${sp.height.toFixed(1)} m`);
+    factParts.push(`r ${sp.crownRadius.toFixed(1)} m`);
+    factParts.push(`base ${sp.crownBase.toFixed(1)} m`);
+    compareSpMetaEl.textContent = factParts.join(" · ");
+
+    compareSeedInput.value = String(compareCfg.seed);
+    compareGapInput.value = String(Math.round(compareCfg.gapScale * 100));
+    compareGapVal.textContent = `${compareCfg.gapScale.toFixed(1)}×`;
+    el("compare-gap-row").hidden = compareCfg.layout === "stack";
+
+    refreshCompareLayoutUi();
+    refreshCompareFocusUi();
+    refreshCompareOverlaysUi();
+
+    for (const model of TREE_GROWTH_MODELS) {
+      const btn = compareModelButtons.get(model);
+      if (btn) btn.setAttribute("aria-pressed", String(compareCfg.visible[model]));
+      const p = comparePlinthBtns.get(model);
+      if (p) {
+        p.btn.setAttribute("aria-pressed", String(compareCfg.visible[model]));
+        if (compareSet) {
+          const st = compareSet[model].stats;
+          p.sub.textContent = `${st.height.toFixed(1)}m · ${st.ms.toFixed(0)}ms · ${formatCompactCount(st.skeletonNodes)}n`;
+        }
+      }
+    }
+    compareShowAllBtn.textContent = compareCfg.layout === "stack" ? "Exit Flicker" : "Show all 3";
+    compareModeHint.textContent =
+      compareCfg.layout === "stack"
+        ? "Flicker solos one algorithm at (0, 0) in 0 ms — tap buttons above to snap between models."
+        : "Tap an algorithm button to toggle visibility (0 ms) or click a column/plinth badge to focus the camera.";
+
+    renderCompareTable();
+  };
+
+  let measuringCompare = false;
+  const measureCompareModels = async () => {
+    if (measuringCompare || measuring || state.scene !== "compare" || !compareSet) return;
+    measuringCompare = true;
+    compareMeasureNote.textContent = "Timing GPU passes…";
+    const wasVis = { ...compareCfg.visible };
+    renderer.setAnimationLoop(null);
+    try {
+      for (const model of TREE_GROWTH_MODELS) {
+        compareCfg.visible = { classic: model === "classic", seasonal: model === "seasonal", cambium: model === "cambium" };
+        for (const m of TREE_GROWTH_MODELS) compareSet[m].trees.object.visible = compareCfg.visible[m];
+        shadeFor.key = null;
+        for (let i = 0; i < 8; i++) frame();
+        await renderer.resolveTimestampsAsync("compute");
+        await renderer.resolveTimestampsAsync("render");
+        let total = 0;
+        const count = 24;
+        for (let i = 0; i < count; i++) {
+          frame();
+          total += (Number(await renderer.resolveTimestampsAsync("compute")) || 0) + (Number(await renderer.resolveTimestampsAsync("render")) || 0);
+        }
+        compareSet[model].gpuMs = total / count;
+      }
+      compareMeasureNote.textContent = "Updated 24-frame GPU averages.";
+    } finally {
+      compareCfg.visible = wasVis;
+      for (const m of TREE_GROWTH_MODELS) compareSet[m].trees.object.visible = compareCfg.visible[m];
+      shadeFor.key = null;
+      measuringCompare = false;
+      renderer.setAnimationLoop(frame);
+      refreshCompareUi();
+    }
+  };
+  el("compare-measure").addEventListener("click", () => void measureCompareModels());
+  el("compare-open-dna").addEventListener("click", () => switchTab("dna"));
+  refreshCompareUi();
+
+  // ---- DNA & Seasonal Growth Sandbox tab ----
+
+  type DnaSandboxStage = "cambium" | "seasonal" | "compare" | "shy-grove";
+  const dnaSpeciesSelect = el<HTMLSelectElement>("dna-species");
+  const dnaArchetypeSelect = el<HTMLSelectElement>("dna-archetype");
+  const dnaAgeInput = el<HTMLInputElement>("dna-age");
+  const dnaAgeVal = el("dna-age-val");
+  const dnaPlayBtn = el<HTMLButtonElement>("dna-play");
+  const dnaWindBiasInput = el<HTMLInputElement>("dna-wind-bias");
+  const dnaWindBiasVal = el("dna-wind-bias-val");
+  const dnaObstacleSelect = el<HTMLSelectElement>("dna-obstacle");
+  const dnaStatusEl = el("dna-status");
+  const cambiumDnaCodeInput = el<HTMLInputElement>("cambium-dna-code");
+
+  species.forEach((sp, i) => {
+    dnaSpeciesSelect.append(Object.assign(document.createElement("option"), { value: String(i), textContent: `${sp.name} (${sp.architecture})` }));
+  });
+  dnaArchetypeSelect.append(
+    Object.assign(document.createElement("option"), { value: "-1", textContent: "Archetype: from species" }),
+    ...CAMBIUM_ARCHETYPES.map((a, idx) => Object.assign(document.createElement("option"), { value: String(idx), textContent: a.name })),
+  );
+  for (const [k, label] of LAB_OBSTACLE_PRESETS) {
+    dnaObstacleSelect.append(Object.assign(document.createElement("option"), { value: k, textContent: label }));
+  }
+
+  let dnaRegrowTimer = 0;
+  const regrowDnaSoon = () => {
+    clearTimeout(dnaRegrowTimer);
+    const delay = state.scene === "one" ? 110 : 220;
+    dnaRegrowTimer = window.setTimeout(() => void regrow(), delay);
+  };
+
+  syncWorkingDnaFromSpecies = () => {
+    if (dnaLab.customDna) return;
+    Object.assign(dnaLab.workingDna, speciesToCambiumDna(species[chosen.row]));
+    dnaLab.archetypeIdx = -1;
+  };
+
+  const applyDnaEdit = (fromField?: keyof CambiumDna) => {
+    dnaLab.customDna = true;
+    const clamped = clampDna(dnaLab.workingDna);
+    Object.assign(dnaLab.workingDna, clamped);
+    if (fromField === "leafColor" || fromField === "barkColor") {
+      dnaLab.archetypeIdx = -1;
+    }
+    if (state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    regrowDnaSoon();
+  };
+
+  const applySeasonalEdit = () => {
+    if (state.scene !== "compare" && state.growthModel !== "seasonal") {
+      state.growthModel = "seasonal";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    regrowDnaSoon();
+  };
+
+  const setSandboxStage = async (stage: DnaSandboxStage) => {
+    dnaLab.playing = false;
+    dnaPlayBtn.textContent = "Play";
+    dnaLab.shyGrove = stage === "shy-grove";
+    if (stage === "compare") {
+      if (state.scene !== "compare") {
+        state.scene = "compare";
+        setFog();
+        const v = viewFor("compare", defaultEye("compare"));
+        lookFrom(v.at, v.look);
+        refreshScene();
+        refreshEye();
+        await regrow();
+      }
+      refreshDnaUi();
+      return;
+    }
+    const targetModel: TreeGrowthModel = stage === "seasonal" ? "seasonal" : "cambium";
+    const needScene = state.scene !== "one";
+    const needModel = state.growthModel !== targetModel;
+    if (needScene) {
+      state.scene = "one";
+      setFog();
+      const v = viewFor("one", defaultEye("one"));
+      lookFrom(v.at, v.look);
+      refreshScene();
+      refreshEye();
+    }
+    if (needModel) {
+      state.growthModel = targetModel;
+      state.bakedPine = bakedPineOverride ?? (targetModel === "seasonal" || targetModel === "cambium");
+      refreshGrowthModel();
+      syncGalleryLink();
+    }
+    if (needScene || needModel || stage === "shy-grove" || stage === "cambium") await regrow();
+    refreshDnaUi();
+  };
+
+  const refreshDnaStageUi = segment<DnaSandboxStage>(
+    el("dna-stage"),
+    [
+      ["Cambium", "cambium"],
+      ["Seasonal", "seasonal"],
+      ["Compare 3", "compare"],
+      ["Shy grove", "shy-grove"],
+    ],
+    () =>
+      state.scene === "compare"
+        ? "compare"
+        : dnaLab.shyGrove && state.scene === "one"
+          ? "shy-grove"
+          : state.growthModel === "seasonal"
+            ? "seasonal"
+            : "cambium",
+    (stage) => void setSandboxStage(stage),
+  );
+
+  dnaSpeciesSelect.addEventListener("change", () => {
+    const nextRow = Number(dnaSpeciesSelect.value);
+    if (!Number.isInteger(nextRow) || nextRow === chosen.row) return;
+    chosen.row = Math.max(0, Math.min(species.length - 1, nextRow));
+    dnaLab.customDna = false;
+    dnaLab.archetypeIdx = -1;
+    rebuildSpecies();
+    if (state.scene !== "compare" && state.scene !== "one") {
+      state.scene = "one";
+      setFog();
+      refreshScene();
+    }
+    const v = viewFor(state.scene, defaultEye(state.scene));
+    glideTo(v.at, v.look, 240);
+    void regrow();
+  });
+
+  dnaArchetypeSelect.addEventListener("change", () => {
+    const idx = Number(dnaArchetypeSelect.value);
+    if (idx < 0 || idx >= CAMBIUM_ARCHETYPES.length) {
+      dnaLab.customDna = false;
+      syncWorkingDnaFromSpecies();
+      refreshDnaUi();
+      void regrow();
+      return;
+    }
+    dnaLab.archetypeIdx = idx;
+    dnaLab.customDna = true;
+    const arch = CAMBIUM_ARCHETYPES[idx];
+    Object.assign(dnaLab.workingDna, clampDna({ ...arch, throughTint: [...arch.throughTint] as [number, number, number] }));
+    if (state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said(`Loaded ${arch.name} DNA into Cambium.`);
+  });
+
+  el("dna-natural-size").addEventListener("click", () => {
+    dnaLab.naturalSize = !dnaLab.naturalSize;
+    refreshDnaUi();
+    void regrow();
+  });
+
+  el("dna-ref-render").addEventListener("click", () => {
+    dnaLab.standaloneRef = !dnaLab.standaloneRef;
+    let needRegrow = false;
+    if (dnaLab.standaloneRef) {
+      if (state.scene !== "one") {
+        state.scene = "one";
+        setFog();
+        refreshScene();
+        needRegrow = true;
+      }
+      if (state.growthModel !== "cambium") {
+        state.growthModel = "cambium";
+        state.bakedPine = bakedPineOverride ?? true;
+        refreshGrowthModel();
+        needRegrow = true;
+      }
+      if (dnaLab.shyGrove) {
+        dnaLab.shyGrove = false;
+        needRegrow = true;
+      }
+    }
+    refreshDnaUi();
+    if (needRegrow) void regrow();
+    else syncStandaloneRef();
+  });
+
+  const stepGrowthAge = async (age: number) => {
+    const next = Math.max(0, Math.min(40, Math.round(age)));
+    dnaLab.sharedAgeStep = next;
+    if (next > 0 && !dnaLab.naturalSize) dnaLab.naturalSize = true;
+    refreshDnaUi();
+    return regrow();
+  };
+
+  dnaAgeInput.addEventListener("input", () => {
+    dnaLab.playing = false;
+    dnaPlayBtn.textContent = "Play";
+    dnaLab.sharedAgeStep = Number(dnaAgeInput.value);
+    if (dnaLab.sharedAgeStep > 0 && !dnaLab.naturalSize) dnaLab.naturalSize = true;
+    refreshDnaUi();
+    regrowDnaSoon();
+  });
+
+  dnaPlayBtn.addEventListener("click", () => {
+    if (dnaLab.playing) {
+      dnaLab.playing = false;
+      dnaPlayBtn.textContent = "Play";
+      return;
+    }
+    dnaLab.playing = true;
+    dnaLab.naturalSize = true;
+    dnaPlayBtn.textContent = "Pause";
+    const maxAge = Math.min(36, Math.max(16, Math.round(dnaLab.workingDna.matureYears)));
+    let cur = dnaLab.sharedAgeStep >= 2 && dnaLab.sharedAgeStep < maxAge ? dnaLab.sharedAgeStep : 2;
+    void (async () => {
+      while (dnaLab.playing && cur <= maxAge) {
+        dnaLab.sharedAgeStep = cur;
+        refreshDnaUi();
+        await regrow();
+        await yieldToPage();
+        await new Promise((r) => setTimeout(r, 140));
+        if (!dnaLab.playing) break;
+        cur += 2;
+      }
+      if (dnaLab.playing) {
+        dnaLab.playing = false;
+        dnaPlayBtn.textContent = "Play";
+        refreshDnaUi();
+      }
+    })();
+  });
+
+  dnaWindBiasInput.addEventListener("input", () => {
+    dnaLab.windBias = Number(dnaWindBiasInput.value);
+    dnaLab.fitNote = "";
+    if (dnaLab.windBias > 0 && state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    regrowDnaSoon();
+  });
+
+  dnaObstacleSelect.addEventListener("change", () => {
+    dnaLab.obstacle = (dnaObstacleSelect.value as LabObstaclePreset) || "none";
+    dnaLab.fitNote = "";
+    if (dnaLab.obstacle !== "none" && state.scene !== "compare" && state.scene !== "one") {
+      state.scene = "one";
+      setFog();
+      refreshScene();
+    }
+    if (dnaLab.obstacle !== "none" && state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshDnaUi();
+    void regrow();
+  });
+
+  el("dna-impulse").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const anchorX = state.scene === "compare" && compareSet ? compareSet.cambium.anchor.x : 0;
+    limbImpulse = {
+      startedAt: performance.now(),
+      force: {
+        x: anchorX + spActive.crownRadius * 0.55,
+        y: spActive.height * 0.62,
+        z: 0,
+        radius: Math.max(2.6, spActive.crownRadius * 0.9),
+        strength: 42,
+        kind: "impulse",
+        dirX: 0.72,
+        dirY: 0.52,
+        dirZ: 0.45,
+      },
+    };
+    hadLimbImpulse = true;
+    said(`Triggered 3D limb aerodynamic impulse on ${spActive.name}.`);
+  });
+
+  el("dna-fit-species").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const targetSize = {
+      height: spActive.height,
+      crownRadius: spActive.crownRadius,
+      crownBase: spActive.crownBase,
+      trunkRadius: spActive.trunkRadius,
+    };
+    const classicRef = growTree(spActive, targetSize, variants.seed ?? 1);
+    const qsmTargets = measureSkeletonQsm(classicRef);
+    const fitted = fitCambiumDnaToTargets(qsmTargets, {
+      baseDna: dnaLab.workingDna,
+      iterations: 12,
+      seed: (variants.seed ?? 1) + 7,
+    });
+    Object.assign(dnaLab.workingDna, fitted.dna);
+    dnaLab.customDna = true;
+    dnaLab.archetypeIdx = -1;
+    dnaLab.fitNote = `Fitted (${fitted.initialLoss.toFixed(2)}→${fitted.finalLoss.toFixed(2)})`;
+    if (state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said(`Fitted Cambium CDNA1 to ${spActive.name} QSM metrics (loss ${fitted.initialLoss.toFixed(2)} -> ${fitted.finalLoss.toFixed(2)}).`);
+  });
+
+  el("dna-mutate").addEventListener("click", () => {
+    dnaLab.mutationSeed++;
+    dnaLab.fitNote = "";
+    const mutated = mutateCambiumDna(dnaLab.workingDna, 0.28, chosen.row * 97 + dnaLab.mutationSeed * 131);
+    Object.assign(dnaLab.workingDna, mutated);
+    dnaLab.customDna = true;
+    dnaLab.archetypeIdx = -1;
+    if (state.scene !== "compare" && state.growthModel !== "cambium") {
+      state.growthModel = "cambium";
+      state.bakedPine = bakedPineOverride ?? true;
+      refreshGrowthModel();
+    }
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said(`Mutated Cambium DNA (#${dnaLab.mutationSeed}).`);
+  });
+
+  el("dna-from-species").addEventListener("click", () => {
+    dnaLab.customDna = false;
+    dnaLab.archetypeIdx = -1;
+    syncWorkingDnaFromSpecies();
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said(`Reset Cambium DNA to compiled ${species[chosen.row].name} traits.`);
+  });
+
+  el("dna-reset-all").addEventListener("click", () => {
+    dnaLab.playing = false;
+    dnaPlayBtn.textContent = "Play";
+    dnaLab.customDna = false;
+    dnaLab.archetypeIdx = -1;
+    dnaLab.cambiumYears = 0;
+    dnaLab.cambiumJoinedForks = true;
+    dnaLab.sharedAgeStep = 0;
+    dnaLab.naturalSize = false;
+    dnaLab.windBias = 0;
+    dnaLab.obstacle = "none";
+    dnaLab.shyGrove = false;
+    dnaLab.standaloneRef = false;
+    dnaLab.fitNote = "";
+    Object.assign(seasonalCfg, DEFAULT_SEASONAL_LAB_CONFIG);
+    syncWorkingDnaFromSpecies();
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said("Reset Cambium DNA & Seasonal growth overrides.");
+  });
+
+  el("seasonal-reset").addEventListener("click", () => {
+    Object.assign(seasonalCfg, DEFAULT_SEASONAL_LAB_CONFIG);
+    refreshNumbers();
+    refreshDnaUi();
+    void regrow();
+    said("Reset Seasonal growth options.");
+  });
+
+  el("cambium-dna-apply").addEventListener("click", () => {
+    try {
+      const decoded = decodeCambiumDna(cambiumDnaCodeInput.value.trim());
+      Object.assign(dnaLab.workingDna, decoded);
+      dnaLab.customDna = true;
+      dnaLab.archetypeIdx = -1;
+      if (state.scene !== "compare" && state.growthModel !== "cambium") {
+        state.growthModel = "cambium";
+        state.bakedPine = bakedPineOverride ?? true;
+        refreshGrowthModel();
+      }
+      refreshNumbers();
+      refreshDnaUi();
+      void regrow();
+      said(`Applied Cambium CDNA1 genome (${decoded.name}).`);
+    } catch (err) {
+      said(`Invalid Cambium DNA: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  el("cambium-dna-copy").addEventListener("click", () => {
+    const code = encodeCambiumDna(dnaLab.workingDna);
+    cambiumDnaCodeInput.value = code;
+    void navigator.clipboard?.writeText(code);
+    said(`Copied ${dnaLab.workingDna.name} CDNA1 genome.`);
+  });
+
+  el("cambium-dna-json").addEventListener("click", () => {
+    void navigator.clipboard?.writeText(JSON.stringify(dnaLab.workingDna, null, 2));
+    said(`Copied ${dnaLab.workingDna.name} CambiumDna JSON.`);
+  });
+
+  el("cambium-cook-ctrees").addEventListener("click", () => {
+    const spActive = species[chosen.row];
+    const slug = spActive.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trees";
+    const opts: TreesOptions = lastCookOptions ?? {
+      growthModel: "cambium",
+      cambium: buildCambiumGrowthOptions(dnaLab.workingDna, {
+        customDna: dnaLab.customDna,
+        years: dnaLab.cambiumYears,
+        sharedAgeStep: dnaLab.sharedAgeStep,
+        naturalSize: dnaLab.naturalSize,
+        joinedForks: dnaLab.cambiumJoinedForks,
+        windBias: dnaLab.windBias > 1e-4 ? ([dnaLab.windBias, 0] as const) : undefined,
+      }),
+      trees: [{ x: 0, y: 0, z: 0, species: 0, seed: compareCfg.seed }],
+      species: [spActive],
+      look: state.look,
+      scans: makeScanOpts("cambium", scanLooks),
+      impostors: { ...impostors },
+    };
+    const tCook0 = performance.now();
+    const pack = cookTrees(opts);
+    const bytes = packCookedTrees(pack);
+    const cookMs = performance.now() - tCook0;
+
+    const tLoad0 = performance.now();
+    const unpacked = unpackCookedTrees(bytes);
+    const bench = createTrees({ ...opts, cooked: unpacked });
+    const coldMs = performance.now() - tLoad0;
+    bench.dispose();
+
+    const kb = (bytes.byteLength / 1024).toFixed(1);
+    const msg = `Cooked ${slug}.ctrees (${pack.variants.length} var, ${kb} KB · cook ${cookMs.toFixed(0)} ms · cold load ${coldMs.toFixed(1)} ms)`;
+    dnaStatusEl.textContent = msg;
+    said(msg);
+
+    const blob = new Blob([bytes as BlobPart], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}.ctrees`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  // Build 6 Locus folders inside #cambium-dna-gui
+  const buildCambiumDnaGui = () => {
+    const locusDefs: {
+      title: string;
+      open: boolean;
+      items: (f: GUI) => void;
+    }[] = [
+      {
+        title: "Locus 1 · Meristem & phyllotaxis",
+        open: false,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "matureHeight", 1.5, 45, 0.5).name("mature height (m)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "matureYears", 6, 44, 1).name("mature years").onChange(() => applyDnaEdit());
+          f.add(dnaLab, "cambiumYears", 0, 42, 1).name("override years (0: auto)").onChange(() => {
+            refreshDnaUi();
+            regrowDnaSoon();
+          });
+          f.add(dnaLab.workingDna, "phyllotaxis", ["spiral", "opposite", "distichous", "whorled"]).name("phyllotaxis").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "divergenceDeg", 60, 180, 0.5).name("divergence (°)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "budsPerNode", 1, 8, 1).name("buds / node").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "interwhorlRate", 0, 1, 0.02).name("interwhorl rate").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "internodeLen", 0.12, 0.72, 0.01).name("internode len (m)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "basalShootRate", 0, 1, 0.02).name("basal shoot rate").onChange(() => applyDnaEdit());
+        },
+      },
+      {
+        title: "Locus 2 · Hormones & resources",
+        open: true,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "apicalDominance", 0.05, 0.99, 0.01).name("apical dominance").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "auxinDecay", 0, 1, 0.01).name("auxin decay").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "favorBright", 0, 1, 0.01).name("favor bright buds").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "branchingLoss", 0, 0.95, 0.01).name("branching loss").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "sympodialRate", 0, 0.95, 0.01).name("sympodial rate").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "reiterationRate", 0, 1, 0.01).name("reiteration rate").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "lateralExtension", 0.15, 1.5, 0.02).name("lateral extension").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "hydraulicResistance", 0.55, 4.0, 0.05).name("hydraulic resist").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "ethyleneSensitivity", 0, 1, 0.01).name("ethylene sensitivity").onChange(() => applyDnaEdit());
+        },
+      },
+      {
+        title: "Locus 3 · Tropisms & angles",
+        open: true,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "phototropism", 0, 1, 0.01).name("phototropism").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "leaderGravitropism", -0.4, 1, 0.01).name("leader gravitropism").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "lateralPlagiotropism", 0, 1, 0.01).name("lateral flat-hold").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "branchAngleDeg", 16, 112, 1).name("branch angle (°)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "branchAngleSpread", 2, 28, 0.5).name("angle spread (°)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "gnarl", 0, 1, 0.01).name("gnarl & sweep").onChange(() => applyDnaEdit());
+        },
+      },
+      {
+        title: "Locus 6 · Crown habit & stems",
+        open: true,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "basalStems", 1, 16, 1).name("basal stems").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "basitony", 0, 1, 0.01).name("basitony (shrubs)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "roofFlattening", 0, 1, 0.01).name("roof flattening").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "undersideLift", 0, 1, 0.01).name("underside lift").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "trunkLeanDeg", 0, 35, 0.5).name("trunk lean (°)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "elbowRun", 0, 2.5, 0.05).name("elbow run (m)").onChange(() => applyDnaEdit());
+        },
+      },
+      {
+        title: "Locus 4 · Pipe model & wood",
+        open: false,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "pipeExponent", 1.92, 2.65, 0.01).name("pipe exponent").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "tipRadiusMm", 2.0, 8.5, 0.1).name("tip radius (mm)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "woodStiffness", 0.03, 1.0, 0.01).name("wood stiffness").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "orderStiffnessDecay", 0.15, 1.0, 0.01).name("order stiff decay").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "reactionWood", 0, 1, 0.01).name("reaction wood").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "rootFlare", 0, 1, 0.01).name("root flare").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "thigmoThickening", 0, 1, 0.01).name("thigmo thickening").onChange(() => applyDnaEdit());
+          f.add(dnaLab, "cambiumJoinedForks").name("joined fork saddles").onChange(() => {
+            refreshDnaUi();
+            regrowDnaSoon();
+          });
+        },
+      },
+      {
+        title: "Locus 5 · Ontogeny, curtains & look",
+        open: false,
+        items: (f) => {
+          f.add(dnaLab.workingDna, "juvenileApical", 0.08, 0.99, 0.01).name("juvenile apical").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "crownBreakFrac", 0.08, 0.96, 0.01).name("crown break frac").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "lowerLimbAngleDeg", 20, 118, 1).name("lower limb angle (°)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "curtainOrder", 1, 9, 1).name("curtain order").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "curtainLength", 0, 2.0, 0.02).name("curtain length").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "subCrownClumping", 0, 1, 0.01).name("sub-crown clumping").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "shadeTolerance", 0.05, 0.95, 0.01).name("shade tolerance").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "stubRetentionYears", 0, 10, 1).name("stub retention (yr)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "foliageRetentionYears", 1, 7, 1).name("leaf retention (yr)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "foliageDensity", 0.25, 1.8, 0.02).name("foliage density").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "twigForm", [...TWIG_FORMS]).name("twig form").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "sprayHang", 0, 1, 0.01).name("conifer spray hang").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "leafScaleCm", 1.5, 36, 0.5).name("leaf scale (cm)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "leafDroop", 0, 1, 0.01).name("leaf droop").onChange(() => applyDnaEdit());
+          f.addColor(dnaLab.workingDna, "leafColor").name("leaf color").onChange(() => applyDnaEdit("leafColor"));
+          f.addColor(dnaLab.workingDna, "barkColor").name("bark color").onChange(() => applyDnaEdit("barkColor"));
+          f.add(dnaLab.workingDna, "barkPale", 0, 1, 0.01).name("bark pale up").onChange(() => applyDnaEdit());
+        },
+      },
+    ];
+    for (const def of locusDefs) {
+      const f = cambiumDnaGui.addFolder(def.title);
+      def.items(f);
+      if (!def.open) f.close();
+    }
+  };
+  buildCambiumDnaGui();
+
+  // Build Seasonal growth rule controls in #seasonal-gui
+  const buildSeasonalGui = () => {
+    const fCohort = seasonalGui.addFolder("Flushes & canopy release");
+    fCohort.add(seasonalCfg, "flushes", 0, 40, 1).name("flushes (0: auto)").onChange(applySeasonalEdit);
+    fCohort
+      .add(seasonalCfg, "siteHistoryPreset", {
+        "None (steady site)": "none",
+        "Deep wood → Open clearing": "interior-to-open",
+        "Deep wood → Wood edge": "interior-to-edge",
+        "Open ground → Closed canopy": "open-to-interior",
+      } as Record<string, SiteHistoryPreset>)
+      .name("site history")
+      .onChange(applySeasonalEdit);
+    fCohort.add(seasonalCfg, "releaseFlush", 2, 36, 1).name("change at flush").onChange(applySeasonalEdit);
+
+    const fRules = seasonalGui.addFolder("Morphology & pine rules");
+    fRules.add(seasonalCfg, "pineBuds", ["auto", "competing", "light-only"]).name("pine buds").onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "pineFoliage", ["auto", "boughs", "nested"]).name("pine foliage").onChange(applySeasonalEdit);
+    fRules
+      .add(seasonalCfg, "pendulousShoots", ["auto", "outer-whips", "sunlit", "layered", "reiterated", "overlapping", "arch", "off"])
+      .name("pendulous shoots")
+      .onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "birchEdgeBuds", ["auto", "probe-light", "off"]).name("birch edge buds").onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "whorledConifers").name("whorled conifers").onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "balanceTaper").name("balance fork taper").onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "branchClearance").name("branch clearance").onChange(applySeasonalEdit);
+    fRules.add(seasonalCfg, "joinedForks").name("joined fork saddles").onChange(applySeasonalEdit);
+    fRules.close();
+  };
+  buildSeasonalGui();
+
+  refreshDnaUi = () => {
+    const sp = species[chosen.row];
+    if (dnaSpeciesSelect.value !== String(chosen.row)) dnaSpeciesSelect.value = String(chosen.row);
+    if (dnaArchetypeSelect.value !== String(dnaLab.archetypeIdx)) dnaArchetypeSelect.value = String(dnaLab.archetypeIdx);
+    setSwitch("dna-natural-size", dnaLab.naturalSize);
+    setSwitch("dna-ref-render", dnaLab.standaloneRef);
+    dnaAgeInput.value = String(dnaLab.sharedAgeStep);
+    dnaAgeVal.textContent = dnaLab.sharedAgeStep > 0 ? `${dnaLab.sharedAgeStep} yr` : "Auto";
+    dnaPlayBtn.textContent = dnaLab.playing ? "Pause" : "Play";
+    dnaWindBiasInput.value = String(dnaLab.windBias);
+    dnaWindBiasVal.textContent = dnaLab.windBias > 1e-4 ? dnaLab.windBias.toFixed(2) : "Off";
+    dnaObstacleSelect.value = dnaLab.obstacle;
+    refreshDnaStageUi();
+
+    const activeStats =
+      state.scene === "compare" && compareSet
+        ? `${compareSet.cambium.stats.height.toFixed(1)} m / ${compareSet.cambium.stats.skeletonNodes}n`
+        : (() => {
+            const st = summarizeModelStats(state.growthModel, grownAt.made.grown, grownAt.made.pieces, grownAt.ms, "trio");
+            return `${st.height.toFixed(1)} m / ${formatCompactCount(st.skeletonNodes)}n`;
+          })();
+    const fitBadge = dnaLab.fitNote ? ` · ${dnaLab.fitNote}` : "";
+    dnaStatusEl.textContent = dnaLab.customDna
+      ? `Custom ${dnaLab.workingDna.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st)${fitBadge} · ${activeStats}`
+      : `Compiled from ${sp.name} (${dnaLab.workingDna.phyllotaxis}, ${dnaLab.workingDna.basalStems}st)${fitBadge} · ${activeStats}`;
+    if (document.activeElement !== cambiumDnaCodeInput) {
+      cambiumDnaCodeInput.value = encodeCambiumDna(dnaLab.workingDna);
+    }
+  };
+  refreshDnaUi();
 
   // ---- Style tab (grouped into 4 folders) ----
 
@@ -2516,6 +4189,34 @@ async function start() {
         await regrow();
       },
     },
+    {
+      id: "growth-compare",
+      label: "Growth algorithms: Classic vs Seasonal vs Cambium",
+      tab: "compare",
+      async apply() {
+        chosen.row = findRow("Oak");
+        state.scene = "compare";
+        state.look = "real";
+        state.standMode = "auto";
+        state.aerial = false;
+        compareCfg.layout = "trio";
+        compareCfg.seed = 0;
+        compareCfg.gapScale = 1;
+        compareCfg.visible = { classic: true, seasonal: true, cambium: true };
+        Object.assign(style, LOOK_STYLES.real);
+        scansCfg.enabled = true;
+        light.hour = 9.5;
+        light.windSpeed = 3;
+        light.day = 0;
+        Object.assign(show, { near: true, mid: true, far: true, wood: true, leaves: true });
+        setFog();
+        syncAir();
+        rebuildSpecies();
+        const v = viewFor("compare", "standing");
+        lookFrom(v.at, v.look);
+        await regrow();
+      },
+    },
   ];
 
   const showcaseSelect = el<HTMLSelectElement>("showcase");
@@ -2546,6 +4247,8 @@ async function start() {
     refreshRail();
     refreshDistanceUi();
     refreshInputModeUi();
+    refreshCompareUi();
+    refreshDnaUi();
   };
 
   const applyShowcase = async (id: string): Promise<boolean> => {
@@ -2566,6 +4269,13 @@ async function start() {
 
   if (query.get("showcase")) {
     await applyShowcase(query.get("showcase")!);
+  } else if (state.scene === "compare") {
+    switchTab("compare");
+  } else {
+    const tabAsked = query.get("tab") as StudioTab | null;
+    if (tabAsked && ["world", "compare", "dna", "tech", "species", "style", "breed"].includes(tabAsked)) {
+      switchTab(tabAsked);
+    }
   }
 
   // ---- Share link ----
@@ -2573,6 +4283,10 @@ async function start() {
   el("copy-view").addEventListener("click", () => {
     const q = new URLSearchParams();
     q.set("scene", state.scene);
+    if (state.scene === "compare" && compareCfg.layout !== "trio") q.set("compareLayout", compareCfg.layout);
+    if (state.growthModel !== "classic") q.set("growth", state.growthModel);
+    if (variants.seed || query.has("seed")) q.set("seed", String(variants.seed ?? 0));
+    if (query.has("fresh")) q.set("fresh", "1");
     if (state.look !== "stylized") q.set("look", state.look);
     if (state.prune !== "species") q.set("prune", state.prune);
     if (state.standMode !== "auto") q.set("stand", state.standMode);
@@ -2654,18 +4368,47 @@ async function start() {
 
   // ---- Render loop & telemetry ----
 
-  let drawn = [0, 0, 0];
-  let counting = false;
-  let frames = 0;
-  let fpsSince = performance.now();
-  let fps = 0;
-  const farTelemetry = el("far-telemetry");
   const sceneLabel = () => {
     const base = SCENES.find(([, name]) => name === state.scene)![0];
     const parts = [base];
     if (state.fill && state.scene !== "one") parts.push(`all ${species[chosen.row].name}`);
     if (state.standMode !== "auto" && (state.scene === "one" || state.scene === "specimen")) parts.push(`${state.standMode} stand`);
     return parts.join(", ");
+  };
+
+  const projVec = new THREE.Vector3();
+  const updateComparePlinths = () => {
+    const showHost =
+      state.scene === "compare" &&
+      compareCfg.plinths &&
+      compareSet !== null &&
+      !document.body.classList.contains("bare");
+    comparePlinthsHost.hidden = !showHost;
+    if (!showHost || !compareSet) return;
+    const drawerOpen = !document.body.classList.contains("studio-closed") && innerWidth > 900;
+    const maxScreenX = drawerOpen ? innerWidth - 375 : innerWidth - 16;
+    for (const model of TREE_GROWTH_MODELS) {
+      const p = comparePlinthBtns.get(model);
+      if (!p) continue;
+      if (compareCfg.layout === "stack" && !compareCfg.visible[model]) {
+        p.btn.hidden = true;
+        continue;
+      }
+      const entry = compareSet[model];
+      projVec.set(entry.anchor.x, 0, entry.anchor.z).project(camera);
+      if (projVec.z < -1 || projVec.z > 1) {
+        p.btn.hidden = true;
+        continue;
+      }
+      const px = (projVec.x * 0.5 + 0.5) * innerWidth;
+      const py = (-projVec.y * 0.5 + 0.5) * innerHeight;
+      if (px < 16 || px > maxScreenX || py < 56 || py > innerHeight - 36) {
+        p.btn.hidden = true;
+        continue;
+      }
+      p.btn.hidden = false;
+      p.btn.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, 6px)`;
+    }
   };
 
   function readout() {
@@ -2683,6 +4426,11 @@ async function start() {
     const tags = [`far:${detail.farMode}`, `hiz:${detail.occlusion}`];
     if (state.aerial) tags.push("air");
     if (!scansCfg.enabled) tags.push("no-scans");
+    if (state.scene === "compare" && compareSet) {
+      const visNames = visibleCompareEntries().map((e) => COMPARE_MODEL_META[e.model].short).join("+");
+      hud.textContent = `Compare (${species[chosen.row].name}, ${compareCfg.layout}) [${visNames}] · ${grownAt.ms.toFixed(0)} ms CPU · near ${drawn[0]}, mid ${drawn[1]}, far ${drawn[2]} · ${fps.toFixed(0)} fps · eye ${eye.toFixed(eye < 10 ? 1 : 0)} m`;
+      return;
+    }
     hud.textContent = `${sceneLabel()} · ${grownAt.count.toLocaleString("en")} trees · ${trees.plan.variants.length} variants (${grownAt.ms.toFixed(0)} ms) · near ${drawn[0]}, mid ${drawn[1]}, far ${drawn[2]} [${tags.join(" · ")}] · ${fps.toFixed(0)} fps · eye ${eye.toFixed(eye < 10 ? 1 : 0)} m`;
   }
 
@@ -2691,39 +4439,63 @@ async function start() {
   const frame = () => {
     clock.update();
     const dt = Math.min(0.05, Math.max(1 / 240, clock.getDelta()));
-    if (!measuring) updateCameraMotion(dt);
+    if (!measuring && !measuringCompare) updateCameraMotion(dt);
     sunNow.copy(sunAt(light.hour));
     if (state.aerial) atmosphere.update(sunNow);
     tintsFor(sunNow, uSunTint.value, uShadeTint.value);
     uSun.value.copy(sunNow);
-    trees.environment.sun.copy(sunNow);
-    trees.environment.sunTint.copy(uSunTint.value);
-    trees.environment.shadeTint.copy(uShadeTint.value);
-    const heading = THREE.MathUtils.degToRad(light.windHeading);
-    trees.environment.wind.set(Math.cos(heading), Math.sin(heading), light.windSpeed);
-    trees.environment.day = light.day > 0 ? light.day : null;
-    Object.assign(trees.style, style);
-    Object.assign(trees.detail, show.leaves ? detail : { ...detail, nearPx: 1, farPx: 0.5 });
-    Object.assign(trees.show, show);
 
+    const loopTrees = activeTreesList();
+    const heading = THREE.MathUtils.degToRad(light.windHeading);
+    const wx = Math.cos(heading);
+    const wz = Math.sin(heading);
+    const dayVal = light.day > 0 ? light.day : null;
+    const detUse = show.leaves ? detail : { ...detail, nearPx: 1, farPx: 0.5 };
+    for (const t of loopTrees) {
+      t.environment.sun.copy(sunNow);
+      t.environment.sunTint.copy(uSunTint.value);
+      t.environment.shadeTint.copy(uShadeTint.value);
+      t.environment.wind.set(wx, wz, light.windSpeed);
+      t.environment.day = dayVal;
+      Object.assign(t.style, style);
+      Object.assign(t.detail, detUse);
+      Object.assign(t.show, show);
+    }
+
+    const shadeKey =
+      state.scene === "compare" && compareSet
+        ? `${grownAt.ms}|${visibleCompareEntries().map((e) => e.model).join(",")}`
+        : trees;
     if (
-      shadeFor.trees !== trees ||
+      shadeFor.key !== shadeKey ||
       shadeFor.hour !== light.hour ||
       shadeFor.structure !== style.structure ||
       shadeFor.density !== style.density ||
       shadeFor.leaves !== show.leaves ||
       shadeFor.aerial !== state.aerial
     ) {
-      if (shadeFor.trees !== trees || shadeFor.aerial !== state.aerial) {
+      if (shadeFor.key !== shadeKey || shadeFor.aerial !== state.aerial) {
         (ground.material as THREE.Material).dispose();
-        ground.material = groundFor(trees, state.aerial ? atmosphere.air : undefined);
+        ground.material = groundFor(loopTrees, state.aerial ? atmosphere.air : undefined);
       }
-      const prevDensity = trees.style.density;
-      if (!show.leaves) trees.style.density = prevDensity * 0.18;
-      const side = state.scene === "course" ? 2600 : state.scene === "hills" ? scatterCfg.side + 100 : state.scene === "grove" || state.scene === "woodland" ? 400 : 200;
-      trees.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: state.scene === "course" ? 1.0 : state.scene === "hills" ? 0.5 : 0.35 });
-      trees.style.density = prevDensity;
-      shadeFor = { trees, hour: light.hour, structure: style.structure, density: style.density, leaves: show.leaves, aerial: state.aerial };
+      const side =
+        state.scene === "compare" && comparePlan
+          ? Math.max(120, Math.ceil(Math.max(comparePlan.bounds.spanX, comparePlan.bounds.spanZ) * 2.4))
+          : state.scene === "course"
+            ? 2600
+            : state.scene === "hills"
+              ? scatterCfg.side + 100
+              : state.scene === "grove" || state.scene === "woodland"
+                ? 400
+                : 200;
+      const cell = state.scene === "course" ? 1.0 : state.scene === "hills" ? 0.5 : 0.35;
+      for (const t of loopTrees) {
+        const prevDensity = t.style.density;
+        if (!show.leaves) t.style.density = prevDensity * 0.18;
+        t.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell });
+        t.style.density = prevDensity;
+      }
+      shadeFor = { key: shadeKey, hour: light.hour, structure: style.structure, density: style.density, leaves: show.leaves, aerial: state.aerial };
     }
 
     if (detail.occlusion === "depth" && show.leaves) {
@@ -2734,27 +4506,50 @@ async function start() {
       renderer.clear();
       renderer.render(depthScene, camera);
       renderer.setRenderTarget(prevTarget);
-      trees.setDepthTexture(rt.depthTexture);
+      for (const t of loopTrees) t.setDepthTexture(rt.depthTexture);
     } else {
-      trees.setDepthTexture(null);
+      for (const t of loopTrees) t.setDepthTexture(null);
     }
 
     const elapsed = clock.getElapsed();
-    trees.update(renderer, camera, elapsed);
+    if (limbImpulse) {
+      const ageS = (performance.now() - limbImpulse.startedAt) / 1000;
+      if (ageS < 1.35) {
+        const env =
+          Math.sin(Math.min(1, ageS / 0.16) * Math.PI * 0.5) *
+          Math.exp(-Math.max(0, ageS - 0.16) * 3.0);
+        const fNow: WindForce = { ...limbImpulse.force, strength: limbImpulse.force.strength * env };
+        for (const t of loopTrees) t.setForces([fNow]);
+      } else {
+        limbImpulse = null;
+        hadLimbImpulse = false;
+        for (const t of loopTrees) t.setForces([]);
+      }
+    } else if (hadLimbImpulse) {
+      hadLimbImpulse = false;
+      for (const t of loopTrees) t.setForces([]);
+    }
+    for (const t of loopTrees) t.update(renderer, camera, elapsed);
+    if (standaloneRefHandle) {
+      standaloneRefHandle.setBare(!show.leaves);
+      standaloneRefHandle.update(elapsed, sunNow, uSunTint.value, uShadeTint.value, new THREE.Vector3(wx, wz, light.windSpeed));
+    }
     if (boneOverlay && state.bones) {
+      const primaryTree = loopTrees[0] ?? trees;
       const stepDt = Number.isFinite(prevBoneElapsed) ? Math.max(0, Math.min(0.05, elapsed - prevBoneElapsed)) : 0;
       prevBoneElapsed = elapsed;
       boneOverlay.update({
         dt: stepDt,
-        windX: trees.environment.wind.x,
-        windZ: trees.environment.wind.y,
-        windSpeed: trees.environment.wind.z,
-        gustPhase: trees.windPhase,
-        leafDay: leafDayOf(trees.environment),
+        windX: primaryTree.environment.wind.x,
+        windZ: primaryTree.environment.wind.y,
+        windSpeed: primaryTree.environment.wind.z,
+        gustPhase: primaryTree.windPhase,
+        leafDay: leafDayOf(primaryTree.environment),
         species,
       });
     }
     renderer.render(scene, camera);
+    updateComparePlinths();
     frames++;
     const now = performance.now();
     if (now - fpsSince > 1000) {
@@ -2763,11 +4558,19 @@ async function start() {
       fpsSince = now;
       if (!counting) {
         counting = true;
-        const asked = trees;
-        asked
-          .countDrawn(renderer)
-          .then((d) => {
-            if (asked === trees) drawn = d;
+        const tokenSnapshot = grownAt;
+        const countTargets = [...loopTrees];
+        Promise.all(countTargets.map((t) => t.countDrawn(renderer)))
+          .then((list) => {
+            if (tokenSnapshot === grownAt) {
+              const sum = [0, 0, 0];
+              for (const d of list) {
+                sum[0] += d[0] ?? 0;
+                sum[1] += d[1] ?? 0;
+                sum[2] += d[2] ?? 0;
+              }
+              drawn = sum;
+            }
           })
           .catch(() => undefined)
           .finally(() => (counting = false));
@@ -2875,6 +4678,7 @@ async function start() {
     selectSpecies?: string;
     scene?: SceneName;
     look?: TreeLook;
+    growthModel?: TreeGrowthModel;
     bare?: boolean;
     hour?: number;
     windSpeed?: number;
@@ -2950,6 +4754,16 @@ async function start() {
       state.look = payload.look;
       Object.assign(style, LOOK_STYLES[payload.look]);
       if (payload.look === "real") scansCfg.enabled = true;
+    }
+    if (payload.growthModel === "classic" || payload.growthModel === "seasonal" || payload.growthModel === "cambium") {
+      state.growthModel = payload.growthModel;
+      state.bakedPine = bakedPineOverride ?? (payload.growthModel === "seasonal" || payload.growthModel === "cambium");
+      refreshGrowthModel();
+      syncGalleryLink();
+      const url = new URL(location.href);
+      if (state.growthModel !== "classic") url.searchParams.set("growth", state.growthModel);
+      else url.searchParams.delete("growth");
+      history.replaceState(null, "", url);
     }
     if (Array.isArray(payload.nurseryDnaCodes) && payload.nurseryDnaCodes.length > 0) {
       const decoded = payload.nurseryDnaCodes.slice(0, 12).map((code) => decodeDna(code));
@@ -3098,6 +4912,12 @@ async function start() {
     get trees() {
       return trees;
     },
+    get compareSet() {
+      return compareSet;
+    },
+    get comparePlan() {
+      return comparePlan;
+    },
     get species() {
       return species;
     },
@@ -3107,6 +4927,21 @@ async function start() {
     scene,
     frame,
     measure,
+    measureCompareModels,
+    dnaLab,
+    seasonalCfg,
+    setCambiumDna: (patch: Partial<CambiumDna>) => {
+      Object.assign(dnaLab.workingDna, clampDna({ ...dnaLab.workingDna, ...patch }));
+      dnaLab.customDna = true;
+      refreshNumbers();
+      refreshDnaUi();
+      return regrow();
+    },
+    stepGrowthAge,
+    setSandboxStage,
+    setCompareLayout: applyCompareLayout,
+    focusCompareTarget,
+    switchTab,
     style,
     detail,
     variants,
@@ -3128,6 +4963,7 @@ async function start() {
     resetView,
     setBare,
     setLook,
+    setGrowthModel,
     setScene: (name: SceneName) => {
       setScene(name);
       refreshScene();

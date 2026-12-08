@@ -89,6 +89,8 @@ export interface ScanLook {
   barkScale?: number;
   /** Its colour at its foot, where not the species' bark colour (a birch's black foot). */
   barkFoot?: string;
+  /** sRGB colour of slender twig bark, including young leaf-bearing shoots. */
+  twigColor?: string;
   /**
    * The bark it takes on up the stem: from `from` to `to` (shares of the tree's height) the one gives way to
    * the other, raggedly, in tongues up and down the furrows; and its colour (sRGB), where not the species' bark
@@ -109,6 +111,8 @@ export interface ScanLook {
   perSpray?: number;
   /** A pine's needles, how long (cm): its tufts are as big (else a share of `leafCm`, `sprays.ts` `needleOf`). */
   needleCm?: number;
+  /** Needles sharing a single sheath at a node on a close pine shoot. Defaults to two. */
+  needlesPerFascicle?: 2 | 3 | 5;
   /**
    * How long a pine's brush of needles is along its shoot's end, in its needles' lengths (else `TUFT_STRETCH`,
    * a starburst at the tip): a pine keeps its needles two to four years, so a dense one's shoots are clothed
@@ -129,6 +133,8 @@ export interface ScanLook {
    * cushions: a strip of cushions side by side (a stone pine's wide flat crown), laid one to a card.
    */
   cushionFar?: string;
+  /** A cutout of a branching shoot group. Its coarse cards follow the twig direction. */
+  branchSpray?: string;
   /**
    * How thick its cushions are for their width, where they are pads thinner in their pictures (a Monterey cypress's
    * shelves, 1–2 m deep on old coastal trees): each picture laid in layers on its card until it is so thick
@@ -310,10 +316,10 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own bark of long fibrous strips, lichened.)
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 26, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionCards: 2, cushionSize: 2.25 },
   // (Its own very thick dark ridged bark, reddish in the furrows.)
-  "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
+  "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needlesPerFascicle: 3, needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
   // shoot pictures, `tuftPicture`, the brush two thirds of the picture.)
-  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
+  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needlesPerFascicle: 5, needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
   // (Its own bark of broad flat plates.)
   "Aleppo pine": { bark: "aleppoPine", leaves: "aleppoShoot", leafCm: 24, spray: "tufts", needleCm: 8.5, brush: 1.25, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.32, tuftFan: 2 },
   "Stone pine": { bark: "stonePine", barkScale: 1, leaves: "stonePineShoot", leafCm: 30, spray: "tufts", needleCm: 14, brush: 2, cushion: "stonePineCushion", cushionFar: "stonePineCanopy", cushionCards: 3, cushionSize: 1.28, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.34, tuftFan: 3 },
@@ -326,7 +332,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Sugar maple": { bark: "maple", leaves: "maple", leafCm: 12, spray: "opposite" },
   "Red oak": { bark: "redOak", leaves: "redOak", leafCm: 17, spray: "alternate" },
   // (Its own shoots, soft feathery brushes of fine needles 8–12 cm in fives: its tufts laid from them, `tuftPicture`.)
-  "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needleCm: 10, tuftPicture: true },
+  "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needlesPerFascicle: 5, needleCm: 10, tuftPicture: true },
   // (Its own pale flaky scales; its own branch tips, short stiff needles crowded on the twig's upper side.)
   "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays" },
   // (Fourteen European and Pacific Northwest trees and shrubs added 2026-11-25.)
@@ -403,10 +409,21 @@ export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Parti
   return own ? { ...base, ...own } : base;
 }
 
+/** Resolve a host or preset's count before using it as the size of a needle bundle. */
+export function fascicleSize(count?: number): 2 | 3 | 5 {
+  return count === 3 || count === 5 ? count : 2;
+}
+
 /** Validate a partial or complete `ScanLook` against known bark/leaf sets and parameter ranges. */
 export function checkScanLook(look: Partial<ScanLook>): string[] {
   const out: string[] = [];
+  if (look.needlesPerFascicle !== undefined && look.needlesPerFascicle !== fascicleSize(look.needlesPerFascicle)) {
+    out.push("needlesPerFascicle must be 2, 3 or 5");
+  }
   const hex = /^#[0-9a-f]{6}$/i;
+  if (look.twigColor !== undefined && (typeof look.twigColor !== "string" || !hex.test(look.twigColor))) {
+    out.push("twigColor must be a hex colour like #ac8f42");
+  }
   if (look.bark !== undefined && (typeof look.bark !== "string" || !barkSet(look.bark))) {
     out.push(`bark "${String(look.bark)}" is not a known bark set`);
   }
@@ -467,6 +484,7 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
   if (look.tuftPicture !== undefined && typeof look.tuftPicture !== "boolean") {
     out.push("tuftPicture must be a boolean");
   }
+  if (look.branchSpray !== undefined && !leafSet(look.branchSpray)) out.push("branchSpray must be a known leaf set");
   for (const ck of ["cushion", "cushionFar"] as const) {
     const c = look[ck];
     if (c !== undefined && (typeof c !== "string" || (c !== "drawn" && !leafSet(c)))) {

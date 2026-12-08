@@ -69,7 +69,7 @@ export function makeGround() {
   const uSun = uniform(new THREE.Vector3(0, 1, 0));
   const uSunTint = uniform(new THREE.Vector3(1.14, 1.04, 0.86));
   const uShadeTint = uniform(new THREE.Vector3(0.6, 0.7, 0.88));
-  const materialFor = (t: Trees | null, air?: (colour: Vec3Node, at: Vec3Node) => Vec3Node) => {
+  const materialFor = (t: Trees | readonly Trees[] | null, air?: (colour: Vec3Node, at: Vec3Node) => Vec3Node) => {
     const mat = new THREE.MeshBasicNodeMaterial({ fog: !air });
     const baseN = normalize(normalWorld);
     const xz = positionWorld.xz;
@@ -83,7 +83,9 @@ export function makeGround() {
     const flatWeight = smoothstep(float(0.76), float(0.95), baseN.y);
     const n = normalize(baseN.add(vec3(bladeDx.negate(), float(0), bladeDz.negate()).mul(0.85).mul(microFade).mul(flatWeight)));
     const lit = max(dot(n, uSun), float(0));
-    const sunLeft = t ? t.sunAt(xz) : float(1);
+    const treeList: readonly Trees[] = Array.isArray(t) ? t : t ? [t] : [];
+    let sunLeft: THREE.Node<"float"> = float(1);
+    for (const item of treeList) sunLeft = sunLeft.mul(item.sunAt(xz));
     const steep = float(1).sub(smoothstep(float(0.76), float(0.9), baseN.y));
     const greenMix = mix(vec3(0.12, 0.21, 0.065), vec3(0.19, 0.28, 0.105), turfMacro.mul(0.55).add(turfPatch.mul(0.45)));
     const thatchAmt = smoothstep(float(0.52), float(0.88), turfPatch).mul(0.28).add(turfBlade.sub(0.5).mul(0.14).mul(microFade));
@@ -119,7 +121,17 @@ export function makeGround() {
     customGeom?.dispose();
     customGeom = geom;
   };
-  return { mesh, uSun, uSunTint, uShadeTint, materialFor, setTerrain };
+  const makeObstacleMaterial = () => {
+    const mat = new THREE.MeshBasicNodeMaterial({ fog: true });
+    const n = normalize(normalWorld);
+    const grain = vnoise2(positionWorld.xz.mul(0.8).add(vec2(positionWorld.y.mul(0.35), float(0))));
+    const albedo = mix(vec3(0.30, 0.31, 0.29), vec3(0.44, 0.45, 0.42), grain);
+    const ndl = max(dot(n, uSun), float(0));
+    const hemi = mix(float(0.38), float(0.85), n.y.mul(0.5).add(0.5));
+    mat.colorNode = albedo.mul(uShadeTint.mul(hemi).add(uSunTint.mul(pow(ndl, float(0.85)).mul(1.1))));
+    return mat;
+  };
+  return { mesh, uSun, uSunTint, uShadeTint, materialFor, setTerrain, makeObstacleMaterial };
 }
 
 /**

@@ -47,6 +47,8 @@
   "scripts": {
     "dev": "vite --open /lab/",
     "build": "vite build",
+    "cambium:loop": "node tools/cambium-loop.mjs",
+    "cook": "node tools/cook-trees.mjs",
     "mcp": "node mcp/server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",

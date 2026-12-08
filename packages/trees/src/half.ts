@@ -60,8 +60,54 @@ export function fromHalf(h: number): number {
  */
 export const heldHalf = (name: string, fronds = false) => !fronds && name !== "aDab" && name !== "position";
 
-type Float16ArrayCtor = new (from: ArrayLike<number> | number) => ArrayLike<number> & ArrayBufferView;
+type Float16ArrayCtor = {
+  new (from: ArrayLike<number> | number): ArrayLike<number> & ArrayBufferView;
+  new (buffer: ArrayBufferLike, byteOffset?: number, length?: number): ArrayLike<number> & ArrayBufferView;
+};
 const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array;
+
+/**
+ * Pre-encode an attribute's numbers into padded 16-bit half-float bit patterns (`Uint16Array`).
+ * Three-component attributes are padded to four words per vertex (`width = 4`, fourth word `0`) so GPU
+ * uploads match `halfAttribute` byte-for-byte.
+ */
+export function encodeHalfBits(array: Float32Array, size: number): Uint16Array {
+  const width = size === 3 ? 4 : size;
+  const count = array.length / size;
+  if (Float16) {
+    if (width === size) {
+      const f16 = new Float16(array);
+      return new Uint16Array(f16.buffer, f16.byteOffset, f16.length);
+    }
+    const out = new Float16(count * width) as unknown as Float32Array;
+    for (let i = 0, j = 0; i < array.length; i += 3, j += 4) {
+      out[j] = array[i];
+      out[j + 1] = array[i + 1];
+      out[j + 2] = array[i + 2];
+    }
+    return new Uint16Array(out.buffer, out.byteOffset, out.length);
+  }
+  const bits = new Uint16Array(count * width);
+  for (let i = 0, j = 0; i < array.length; i += size, j += width) {
+    for (let c = 0; c < size; c++) bits[j + c] = toHalf(array[i + c]);
+  }
+  return bits;
+}
+
+const EMPTY_U16 = new Uint16Array(0);
+
+/** Zero-copy Three.js 16-bit float `BufferAttribute` directly viewing pre-encoded half-float bits. */
+export function halfAttributeFromBits(bits: Uint16Array, size: number): THREE.BufferAttribute {
+  const width = size === 3 ? 4 : size;
+  if (Float16) {
+    return new THREE.BufferAttribute(new Float16(bits.buffer, bits.byteOffset, bits.length) as unknown as THREE.TypedArray, width);
+  }
+  // Avoid `new THREE.Float16BufferAttribute(bits, width)` copying `bits` via `new Uint16Array(array)`.
+  const attr = new THREE.Float16BufferAttribute(EMPTY_U16, width);
+  attr.array = bits;
+  (attr as { count: number }).count = bits.length / width;
+  return attr;
+}
 
 /**
  * An attribute's numbers as 16-bit floats, for a vertex buffer. Three at a vertex are laid as four (the fourth
@@ -123,14 +169,15 @@ export function halfLaid(count: number, size: number): { put(a: ArrayLike<number
 }
 
 /** Indices, 16-bit if every one fits (each counts from its run's first vertex), else as they are. */
-export function indexAttribute(index: Uint32Array): THREE.BufferAttribute {
+export function indexAttribute(index: Uint32Array | Uint16Array): THREE.BufferAttribute {
+  if (index instanceof Uint16Array) return new THREE.BufferAttribute(index, 1);
   let most = 0;
   for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
   return new THREE.BufferAttribute(most < 0x10000 ? new Uint16Array(index) : index, 1);
 }
 
 /** `indexAttribute` of several runs of indices laid one after another (`joinPieces`), without laying them in 32 bits first where they fit in 16. */
-export function indexAttributeJoined(indices: readonly Uint32Array[]): THREE.BufferAttribute {
+export function indexAttributeJoined(indices: readonly (Uint32Array | Uint16Array)[]): THREE.BufferAttribute {
   let most = 0;
   let total = 0;
   for (const index of indices) {

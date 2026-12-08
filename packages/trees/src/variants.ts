@@ -612,7 +612,7 @@ export function planVariants(
     const own = species[s].architecture === "palm" ? (prunings?.[i] ?? undefined) : undefined;
     const pruning = own && own !== species[s].pruning ? own : undefined;
     const single = Boolean(singleStems?.[i]) && species[s].architecture !== "shrub";
-    const stemCount = useFootStems ? Math.max(1, Math.round(stemCounts[i] || 1)) : undefined;
+    const stemCount = useFootStems && stemCounts[i] > 0 ? Math.max(1, Math.round(stemCounts[i])) : undefined;
     const key = useFootStems ? `${s}|${pruning ?? ""}|${single ? 1 : 0}|${stemCount}` : `${s}|${pruning ?? ""}|${single ? 1 : 0}`;
     let g = bySpecies.get(key);
     if (!g) bySpecies.set(key, (g = { s, pruning, single, stemCount, members: [] }));

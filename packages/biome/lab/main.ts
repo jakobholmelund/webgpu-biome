@@ -43,6 +43,7 @@ import {
   type SubstrateGrid,
   TONE_MAP_MODES,
   type ToneMapMode,
+  type TreeGrowthModel,
   biomeDetailForPreset,
   createBiome,
   createBiomePostPipeline,
@@ -86,10 +87,11 @@ import {
   createFlora,
 } from "webgpu-flora";
 import { type BridgeView, createLabReplayer } from "./bridge-state.ts";
+import { boughPose } from "./bough.ts";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
 type StudioMode = "biome" | "flora" | "rocks" | "nursery";
-type ViewId = "vista" | "edge" | "under" | "floor";
+type ViewId = "vista" | "edge" | "under" | "floor" | "bough";
 type FloraViewId = "specimen" | "grazing" | "crown" | "far";
 type RockViewId = "outcrop" | "cleavage" | "cliffWall" | "shoreline" | "far";
 type NurseryViewId = "overview" | "front" | "crown" | "low";
@@ -100,13 +102,6 @@ const STUDIO_REFS = import.meta.glob(["../../rocks/lab/references/*.jpg", "../..
 function camelToKebab(id: string): string {
   return id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
-
-const VIEW_STOPS: Record<ViewId, { label: string; pose: (b: Biome) => readonly [number, number, number, number, number] }> = {
-  vista: { label: "Vista", pose: (b) => b.recipe.vista },
-  edge: { label: "Wood Edge", pose: (b) => b.recipe.views?.edge ?? [-12, 22, 1.75, 0.25, -0.06] },
-  under: { label: "Under Canopy", pose: (b) => b.recipe.views?.under ?? [-6, -24, 1.7, -0.3, 0.08] },
-  floor: { label: "Forest Floor", pose: (b) => b.recipe.views?.floor ?? [8, 18, 0.35, 0.4, -0.18] },
-};
 
 const FLORA_VIEW_STOPS: Record<FloraViewId, { label: string; pose: readonly [number, number, number, number, number] }> = {
   specimen: { label: "Specimen", pose: [0, 1.85, 0.72, 0, -0.3] },
@@ -197,6 +192,15 @@ async function start() {
   });
 
   const query = new URLSearchParams(location.search);
+  const treeName = query.get("boughSpecies")?.trim().toLowerCase();
+  const boughSpecies = treeName ? ALL_SPECIES.find((sp) => sp.name.toLowerCase() === treeName || sp.latin?.toLowerCase() === treeName)?.name : undefined;
+  const VIEW_STOPS: Record<ViewId, { label: string; pose: (b: Biome) => readonly [number, number, number, number, number] }> = {
+    vista: { label: "Vista", pose: (b) => b.recipe.vista },
+    edge: { label: "Wood Edge", pose: (b) => b.recipe.views?.edge ?? [-12, 22, 1.75, 0.25, -0.06] },
+    under: { label: "Under Canopy", pose: (b) => b.recipe.views?.under ?? [-6, -24, 1.7, -0.3, 0.08] },
+    bough: { label: `${boughSpecies ?? "Pine"} Bough`, pose: (b) => boughPose(b, boughSpecies) },
+    floor: { label: "Forest Floor", pose: (b) => b.recipe.views?.floor ?? [8, 18, 0.35, 0.4, -0.18] },
+  };
   const studioParam = query.get("studio");
   const initialStudio = (
     studioParam === "flora" || studioParam === "rocks" || studioParam === "nursery" ? studioParam : "biome"
@@ -250,6 +254,10 @@ async function start() {
     renderer.dispose();
   });
 
+  const growthAsked = query.get("growth");
+  const initialGrowthModel: TreeGrowthModel =
+    growthAsked === "seasonal" || growthAsked === "cambium" ? growthAsked : "classic";
+
   const state = {
     studio: initialStudio,
     floraSpecies: initialFloraId,
@@ -259,6 +267,7 @@ async function start() {
     nurseryView: (query.get("view") && query.get("view")! in NURSERY_VIEW_STOPS ? query.get("view") : "overview") as NurseryViewId,
     recipe: initialRecipe,
     look: initialLook,
+    growthModel: initialGrowthModel,
     view: (query.get("view") && query.get("view")! in VIEW_STOPS ? query.get("view") : "vista") as ViewId,
     hour: initialHour,
     day: initialDay,
@@ -296,6 +305,9 @@ async function start() {
     rockLodDistance: detailState.rocks.lodDistance,
   };
 
+  const bakedPineAsked = query.get("bakedPine");
+  const bakedPineOverride = bakedPineAsked === "1" ? true : bakedPineAsked === "0" ? false : null;
+  const bakedPineEnabled = () => bakedPineOverride ?? (state.growthModel === "seasonal");
   const postCtrl: BiomePostDetail = { ...detailState.post };
 
   const syncLodCtrl = () => {
@@ -545,7 +557,9 @@ async function start() {
     studioNursery = createTrees({
       trees: arr,
       species: nurseryCohort.species,
+      growthModel: state.growthModel,
       look: state.look,
+      ...(bakedPineEnabled() ? { scans: { bakedPineShoots: true } } : {}),
       world: {
         ground: () => float(0),
         sun: () => float(1),
@@ -993,6 +1007,8 @@ async function start() {
     biome = createBiome({
       recipe: rec,
       look: state.look,
+      growthModel: state.growthModel,
+      ...(bakedPineEnabled() ? { scans: { bakedPineShoots: true } } : {}),
       detail: detailState,
       occlusion: state.occlusion,
       preSolved,
@@ -1273,6 +1289,14 @@ async function start() {
   airFolder.add(state, "hazeDensity", 0, 3.5, 0.05).name("Haze density").onChange(pushClimate);
   airFolder.add(state, "look", [...TREE_LOOKS]).name("Tree look").onChange(() => {
     loadBiome(state.recipe, true);
+  });
+  airFolder.add(state, "growthModel", ["classic", "seasonal", "cambium"]).name("Tree growth").onChange((m: TreeGrowthModel) => {
+    const url = new URL(location.href);
+    if (m !== "classic") url.searchParams.set("growth", m);
+    else url.searchParams.delete("growth");
+    history.replaceState(null, "", url);
+    loadBiome(state.recipe, true);
+    if (state.studio === "nursery") rebuildStudioSpecimen(false);
   });
   airFolder.add(state, "occlusion", [...OCCLUSION_MODES]).name("Hi-Z occlusion").onChange((m: OcclusionMode) => {
     detailState = resolveBiomeDetail(detailState, { trees: { occlusion: m } });

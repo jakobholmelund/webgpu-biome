@@ -16,15 +16,21 @@ import { type LeafSet } from "./scans.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
 import { keyText, storeDb, storedGet, storedGetMany, storedPut } from "./store.ts";
-import { type GrownTree, type TreeSize } from "./tree.ts";
+import { type CambiumGrowthOptions, growCambiumTree } from "./cambium.ts";
+import { growSeasonalTree } from "./seasonal.ts";
+import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
+import { type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
 
-/** A variant's `growTree` arguments. */
+/** A variant's growth arguments. */
 export interface GrowArgs {
   species: TreeSpecies;
   size: TreeSize;
   seed: number;
   stand?: Stand;
   opts: { singleStem?: boolean; footStems?: number };
+  growthModel?: TreeGrowthModel;
+  seasonal?: SeasonalGrowthOptions;
+  cambium?: CambiumGrowthOptions;
 }
 
 /** A variant's wood at each distance, built alone at its number (geometry.ts `joinPieces` lays them together). */
@@ -133,9 +139,30 @@ export function palmAtlasOf(pictures: readonly LaidPicture[], pieces: readonly P
   return { levels: coverageMips(out, PALM_ATLAS_CELL, ALPHA_CUT, 0), means };
 }
 
+/** Dispatch a variant's growth across `classic`, `seasonal`, and `cambium` models without touching `three`. */
+export function growByModel(args: GrowArgs): GrownTree {
+  const model = args.growthModel ?? "classic";
+  if (model === "cambium") {
+    return growCambiumTree(args.species, args.size, args.seed, args.stand, {
+      ...args.opts,
+      ...args.cambium,
+    });
+  }
+  if (model === "seasonal") {
+    const isSeasonalCrownPine = args.species.architecture === "broadleaf" && args.species.leafKind === "pine";
+    const seasonalOpts: SeasonalGrowthOptions = args.seasonal
+      ? { ...args.opts, ...(isSeasonalCrownPine ? { pineBuds: "competing", pineFoliage: "boughs" } : {}), ...args.seasonal }
+      : isSeasonalCrownPine
+        ? { ...args.opts, pineBuds: "competing", pineFoliage: "boughs" }
+        : args.opts;
+    return growSeasonalTree(args.species, args.size, args.seed, args.stand, seasonalOpts);
+  }
+  return growTree(args.species, args.size, args.seed, args.stand, args.opts);
+}
+
 /** A variant grown and its light baked, as `createTrees` grows and bakes it; and its wood built, where asked for. */
 export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor): GrownVariant {
-  const grown = growTree(args.species, args.size, args.seed, args.stand, args.opts);
+  const grown = growByModel(args);
   const volume = bakeLight(grown, { lai });
   if (!wood) return { grown, volume };
   const alone = aloneAt(grown, wood.v);

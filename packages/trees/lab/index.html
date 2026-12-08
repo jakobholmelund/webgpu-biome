@@ -36,7 +36,9 @@
       <div class="tabs">
         <div class="seg" id="tabs" role="group" aria-label="Studio sections">
           <button type="button" data-tab="world" aria-pressed="true">World</button>
-          <button type="button" data-tab="tech" aria-pressed="false">Techniques</button>
+          <button type="button" data-tab="compare" aria-pressed="false">Compare</button>
+          <button type="button" data-tab="dna" aria-pressed="false">DNA</button>
+          <button type="button" data-tab="tech" aria-pressed="false">Tech</button>
           <button type="button" data-tab="species" aria-pressed="false">Species</button>
           <button type="button" data-tab="style" aria-pressed="false">Style</button>
           <button type="button" data-tab="breed" aria-pressed="false">Breed</button>
@@ -54,6 +56,11 @@
           <div class="seg wrap-seg sub-seg" id="world-input-mode" role="group" aria-label="Trackpad or mouse gestures"></div>
           <div id="cam-gui" class="gui-slot"></div>
           <p class="sec-note nav-help" id="nav-help"></p>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head"><h3>Growth model</h3></div>
+          <div class="seg wrap-seg" id="growth-model" role="group" aria-label="Growth model"></div>
         </section>
 
         <section class="studio-section">
@@ -83,6 +90,138 @@
           <p class="sec-note">Elevation, moisture, and slope placement driven by CPU or a WebGPU compute scatter pass.</p>
           <div class="seg wrap-seg" id="scatter-engine" role="group" aria-label="Hills scatter engine"></div>
           <div id="hills-gui" class="gui-slot"></div>
+        </section>
+      </div>
+
+      <div class="body" id="tab-compare" hidden>
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Species under study</h3>
+            <div class="compare-nav-btns">
+              <button class="plain compact" id="compare-prev-sp" type="button" title="Previous species">&#8249;</button>
+              <button class="plain compact" id="compare-next-sp" type="button" title="Next species">&#8250;</button>
+            </div>
+          </div>
+          <select id="compare-species" class="compare-select" aria-label="Species to compare"></select>
+          <div id="compare-sp-meta" class="who-facts"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Arrangement</h3>
+            <button class="link-btn" id="compare-reset-view" type="button" title="Frame the active comparison lineup">Frame lineup</button>
+          </div>
+          <div class="seg wrap-seg" id="compare-layout" role="group" aria-label="Comparison layout"></div>
+          <div class="compare-controls-grid">
+            <div class="compare-seed-row">
+              <span class="compare-field-label">Seed</span>
+              <button class="plain compact" id="compare-seed-prev" type="button" title="Previous seed">&#8722;</button>
+              <input id="compare-seed" type="number" min="0" max="999" step="1" value="0" aria-label="Comparison seed" />
+              <button class="plain compact" id="compare-seed-next" type="button" title="Next seed">+</button>
+            </div>
+            <div class="compare-gap-row" id="compare-gap-row">
+              <label class="compare-field-label" for="compare-gap">Spacing</label>
+              <input id="compare-gap" type="range" min="65" max="185" value="100" />
+              <span id="compare-gap-val">1.0&times;</span>
+            </div>
+          </div>
+          <div class="seg wrap-seg sub-seg" id="compare-focus" role="group" aria-label="Camera focus"></div>
+          <div class="chip-row compare-chip-row" id="compare-overlays"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Algorithms</h3>
+            <div class="compare-nav-btns">
+              <button class="link-btn" id="compare-open-dna" type="button" title="Tune Cambium DNA and Seasonal growth rules">Tune DNA</button>
+              <button class="link-btn" id="compare-show-all" type="button">Show all 3</button>
+            </div>
+          </div>
+          <div class="compare-model-bar" id="compare-models" role="group" aria-label="Toggle or solo growth algorithms"></div>
+          <p class="sec-note" id="compare-mode-hint"></p>
+          <table class="compare-ledger" id="compare-table" aria-label="Growth algorithm comparison metrics">
+            <thead>
+              <tr>
+                <th scope="col">Metric</th>
+                <th scope="col"><button class="compare-col-btn" data-model="classic" type="button"><span class="compare-dot" data-model="classic"></span>Classic</button></th>
+                <th scope="col"><button class="compare-col-btn" data-model="seasonal" type="button"><span class="compare-dot" data-model="seasonal"></span>Seasonal</button></th>
+                <th scope="col"><button class="compare-col-btn" data-model="cambium" type="button"><span class="compare-dot" data-model="cambium"></span>Cambium</button></th>
+              </tr>
+            </thead>
+            <tbody id="compare-tbody"></tbody>
+          </table>
+          <div class="compare-bench-row">
+            <button class="plain" id="compare-measure" type="button">Measure GPU per algorithm</button>
+            <span class="sec-note" id="compare-measure-note"></span>
+          </div>
+        </section>
+      </div>
+
+      <div class="body" id="tab-dna" hidden>
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Growth sandbox</h3>
+            <button class="link-btn" id="dna-reset-all" type="button">Reset all</button>
+          </div>
+          <div class="seg wrap-seg" id="dna-stage" role="group" aria-label="Growth sandbox stage"></div>
+          <div class="filter-selects">
+            <select id="dna-species" aria-label="Active species"></select>
+            <select id="dna-archetype" aria-label="Load Cambium archetype"></select>
+          </div>
+          <div class="toggle-stack dna-toggle-stack">
+            <button class="pill-toggle wide switch" id="dna-natural-size" type="button" aria-pressed="false" title="Display raw emergent metres instead of stretching early flushes to full adult height">
+              <span class="toggle-label">Emergent metric size (1:1 m)</span>
+              <span class="toggle-right"><span class="toggle-state">Off</span><span class="toggle-track"><span class="toggle-thumb"></span></span></span>
+            </button>
+            <button class="pill-toggle wide switch" id="dna-ref-render" type="button" aria-pressed="false" title="Render standalone createCambiumGroup(...) reference in One-tree Cambium mode">
+              <span class="toggle-label">Standalone ref (createCambiumGroup)</span>
+              <span class="toggle-right"><span class="toggle-state">Off</span><span class="toggle-track"><span class="toggle-thumb"></span></span></span>
+            </button>
+          </div>
+          <div class="dna-age-row">
+            <button class="go compact" id="dna-play" type="button">Play</button>
+            <label class="compare-field-label" for="dna-age">Age / flush</label>
+            <input id="dna-age" type="range" min="0" max="40" step="1" value="0" />
+            <span id="dna-age-val">Auto</span>
+          </div>
+          <div class="dna-age-row">
+            <label class="compare-field-label" for="dna-wind-bias" title="Chronic wind bias driving ethylene thigmomorphogenesis (krummholz)">Wind stress</label>
+            <input id="dna-wind-bias" type="range" min="0" max="1" step="0.05" value="0" />
+            <span id="dna-wind-bias-val">Off</span>
+          </div>
+          <div class="dna-env-row">
+            <select id="dna-obstacle" aria-label="Growth obstacle preset"></select>
+            <button class="plain compact" id="dna-impulse" type="button" title="Strike an upper limb with a 3D aerodynamic impulse">Limb impulse</button>
+          </div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Cambium DNA</h3>
+            <div class="compare-nav-btns">
+              <button class="link-btn" id="dna-fit-species" type="button" title="Fit Cambium CDNA1 genome inversely from active species QSM metrics">Fit DNA</button>
+              <button class="link-btn" id="dna-mutate" type="button" title="Mutate the active 49-gene genome">Mutate</button>
+              <button class="link-btn" id="dna-from-species" type="button" title="Recompile DNA from active species traits">From species</button>
+            </div>
+          </div>
+          <div class="mini-telemetry" id="dna-status">Synced to Oak (compiled from species traits)</div>
+          <input id="cambium-dna-code" class="dna-input" type="text" spellcheck="false" aria-label="Cambium CDNA1 genome string" />
+          <div class="dna-code-actions">
+            <button class="plain compact" id="cambium-dna-apply" type="button">Apply code</button>
+            <button class="plain compact" id="cambium-dna-copy" type="button">Copy CDNA1</button>
+            <button class="plain compact" id="cambium-dna-json" type="button">Copy JSON</button>
+            <button class="plain compact" id="cambium-cook-ctrees" type="button" title="Cook binary .ctrees asset pack and benchmark cold game load">Cook .ctrees</button>
+          </div>
+          <div id="cambium-dna-gui" class="gui-slot"></div>
+        </section>
+
+        <section class="studio-section">
+          <div class="sec-head">
+            <h3>Seasonal growth</h3>
+            <button class="link-btn" id="seasonal-reset" type="button">Reset</button>
+          </div>
+          <p class="sec-note">Flush-by-flush bud cohort competition, stand-release history, and crown rules.</p>
+          <div id="seasonal-gui" class="gui-slot"></div>
         </section>
       </div>
 
@@ -238,6 +377,8 @@
         </section>
       </div>
     </aside>
+
+    <div id="compare-plinths" hidden></div>
 
     <div id="hud-stack">
       <div id="cam-dock" class="paper" role="toolbar" aria-label="Viewing distance and trackpad mode">

@@ -282,7 +282,8 @@ trees.update(renderer, camera, timeSeconds);
   `assets/` with it: Vite does, for `new URL(..., import.meta.url)`, unless
   it pre-bundles the package (then exclude it from `optimizeDeps`, or copy
   `assets/` somewhere served and pass `scans: { base: "/where/" }`). Hosts
-  may give species photographs of their own (`scans.looks`).
+  may give species photographs of their own (`scans.looks`), or opt into
+  close-range 3D baked pine shoots (`scans: { bakedPineShoots: true }`).
 - **Light, wind and season** (`trees.environment`) are the host's to set, as the
   grass takes them: the sun's direction, the colour of sunlight and of
   shade, the wind's heading and speed; and the day of the year (`day`, 1 on
@@ -925,6 +926,38 @@ cell as a PNG data URL with the tiers drawn; `await __gallery.sheet({...})`
 the contact sheet; and with the dev server started as
 `GALLERY_OUT=<folder> pnpm dev`, `await __gallery.save({...})` writes the
 sheet into that folder and returns where.
+
+## Seasonal growth experiment
+
+The oak, pine and willow studies document which growth rules improved the trees from overhead and walking height, where the rules failed, and how to repeat the comparisons. [Seasonal tree growth lessons](../../docs/SEASONAL_TREE_LESSONS.md)
+
+Select `growthModel: "seasonal"` in `createTrees` or `createBiome` to grow woody variants in successive flushes (`growthModel?: "classic" | "seasonal"`, default `"classic"`). Pass `seasonal?: SeasonalGrowthOptions` to tune flush count (`flushes`), crown-pine bud/foliage mode (`pineBuds`, `pineFoliage`), whorled conifers (`whorledConifers`), sculpted elliptical fork shoulders (`joinedForks`), 3D limb clearance (`branchClearance`), and fork-preserving taper (`balanceTaper`). Set `scans: { bakedPineShoots: true }` to enable 3D baked pine needle shoots for close-range crown pines (with full environment/snow/wetness/`sunTint`/`shadeTint`/per-tree tint parity and per-frame telemetry via `trees.bakedPineStats()`; enabled by default in seasonal `/lab/` and biome lab unless overridden via `?bakedPine=0|1`). In the tree lab, choose **World → Growth model → Seasonal**. The gallery, tree lab and biome lab also accept `?growth=seasonal`. Use the same species, seed, stand and camera to compare against `?growth=classic`. Omitting the option selects classic. A custom `createTrees({ grow })` callback takes precedence over the built-in selection.
+
+`growSeasonalTree(species, size, seed, stand?)` returns render-ready wood and foliage fitted to the requested specimen dimensions. The seasonal grower reuses the existing palm fronds and pruning treatments. For branching species, `growSeasonalSkeleton` exposes the individual before that fit, including when each shoot formed, its parent, its axis, its radius, and how much foliage it retains. Node indices identify the same growth units when replaying the same inputs for successive flushes.
+
+```ts
+import { ALL_SPECIES, OPEN_STAND, fitSeasonalSkeleton, growSeasonalPatch, growSeasonalSkeleton } from "webgpu-trees";
+
+const oak = ALL_SPECIES.find(s => s.name === "Oak")!;
+const woodland = { ...OPEN_STAND, enclosure: 0.9, canopy: 1.1, gap: 0.25 };
+const history = [{ fromFlush: 12, stand: OPEN_STAND }];
+const young = growSeasonalSkeleton(oak, oak, 7, woodland, { flushes: 8, siteHistory: history });
+const older = growSeasonalSkeleton(oak, oak, 7, woodland, { flushes: 20, siteHistory: history });
+```
+
+This example follows one oak from shade into a clearing. Keep the target size fixed across calls so the two outputs share the same physical growth parameters. A flush is a shoot-growth interval. Calendar time and sandbox succession remain under the biome's control. Multiple trees can still share a render variant, its wind rig and its levels of detail.
+
+For a group of up to 24 woody trees or shrubs, `growSeasonalPatch` advances neighbours together. Each flush uses the foliage that all participants held at the end of the previous one. Positions are in world metres and the returned skeletons are local to their roots. Supply distinct IDs and the same seeds and positions to replay the patch. Use `fitSeasonalSkeleton` to build wood and foliage from one of those skeletons without growing it again. The seasonal biome renderer uses the existing stand and shared-variant system at landscape scale.
+
+```ts
+const patch = growSeasonalPatch([
+  { id: "west", x: 0, z: 0, species: oak, seed: 7 },
+  { id: "east", x: 5, z: 0, species: oak, seed: 19 },
+], { flushes: 18 });
+const west = fitSeasonalSkeleton(oak, oak, 7, patch[0].skeleton);
+```
+
+The single-tree and patch solvers use bud competition and growth allocation described by [Pałubicki et al. (2009)](https://algorithmicbotany.org/papers/selforg.sig2009.html). The seasonal near-wood mesh gives large forks an elliptical shoulder aligned with both daughter branches. This is a local approximation within the existing wood renderer. A full volumetric strand representation is described by [Li et al. (2024)](https://www.cs.purdue.edu/homes/bbenes/papers/Li24ToG.pdf).
 
 ## How a tree grows
 

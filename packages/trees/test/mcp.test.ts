@@ -25,6 +25,8 @@ test("checkScanLook accepts all built-in SCAN_LOOKS and rejects invalid entries"
   assert.ok(checkScanLook({ bark: "nonexistent-bark" }).length > 0);
   assert.ok(checkScanLook({ leaves: "nonexistent-leaves" }).length > 0);
   assert.ok(checkScanLook({ barkFoot: "not-a-hex" }).length > 0);
+  assert.deepEqual(checkScanLook({ twigColor: "#b5a348" }), []);
+  assert.ok(checkScanLook({ twigColor: "ochre" }).length > 0);
   assert.ok(checkScanLook({ upper: { set: "oak", from: 0.7, to: 0.3 } }).length > 0);
   assert.ok(checkScanLook({ cushion: "nonexistent-cushion" }).length > 0);
   assert.deepEqual(checkScanLook({ cushion: "drawn" }), []);
@@ -144,12 +146,30 @@ test("MCP protocol + Botanical Studio tools validate, grow, capture, compose sta
       jsonrpc: "2.0",
       id: 5,
       method: "tools/call",
-      params: { name: "capture_lab_views", arguments: { speciesName: "Japanese black pine", views: ["tee"] } },
+      params: { name: "capture_lab_views", arguments: { speciesName: "Japanese black pine", growthModel: "seasonal", views: ["tee"] } },
     });
     const capContent = (cap?.result as { content: { type: string; mimeType?: string; data?: string }[] }).content;
     assert.equal(capContent[1].type, "image");
     assert.equal(capContent[1].mimeType, "image/png");
     assert.equal(capContent[1].data, fakePngBase64);
+
+    const upd = await studio.handleMessage({
+      jsonrpc: "2.0",
+      id: 50,
+      method: "tools/call",
+      params: { name: "update_lab_scene", arguments: { selectSpecies: "Corsican pine", growthModel: "seasonal" } },
+    });
+    assert.ok(!(upd?.result as { isError?: boolean }).isError);
+    assert.equal((pushes[pushes.length - 1] as { growthModel?: string }).growthModel, "seasonal");
+
+    const updCambium = await studio.handleMessage({
+      jsonrpc: "2.0",
+      id: 51,
+      method: "tools/call",
+      params: { name: "update_lab_scene", arguments: { selectSpecies: "Oak", growthModel: "cambium" } },
+    });
+    assert.ok(!(updCambium?.result as { isError?: boolean }).isError);
+    assert.equal((pushes[pushes.length - 1] as { growthModel?: string }).growthModel, "cambium");
 
     const stand = await studio.handleMessage({
       jsonrpc: "2.0",
