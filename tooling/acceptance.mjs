@@ -437,6 +437,8 @@ async function launchChromeCdp(chromePath, profileDir, headed = false) {
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
       "--no-default-browser-check",
+      // No run makes a sound: Jakob works beside them.
+      "--mute-audio",
       "--window-size=1280,1040",
       "--enable-unsafe-webgpu",
       "--disable-background-timer-throttling",
