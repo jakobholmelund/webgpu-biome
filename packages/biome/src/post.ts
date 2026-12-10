@@ -1,5 +1,5 @@
-// HDR WebGPU post-processing pipeline: half-res GTAO, screen-space contact shadows,
-// radial crepuscular god-rays, eye-adaptation auto-exposure, selective HDR bloom,
+// HDR WebGPU post-processing pipeline: half-res GTAO, surface-normal-aware contact shadows,
+// half-res cascade Beer-Lambert volumetric sunbeams, eye-adaptation auto-exposure, selective HDR bloom,
 // and AgX / Neutral / ACES Filmic tone mapping.
 
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
@@ -8,20 +8,41 @@ import {
   Fn,
   If,
   Loop,
+  abs,
   clamp,
+  cross,
+  dFdx,
+  dFdy,
+  dot,
+  exp,
   float,
+  floor,
   fwidth,
   getScreenPositionFromClip,
   getViewPosition,
   int,
   interleavedGradientNoise,
   isBackgroundDepth,
+  ivec2,
+  length,
+  log2,
   max,
+  min,
   mix,
+  normalize,
   pass,
+  pow,
   projectionDepth,
+  round,
+  rtt,
   screenCoordinate,
+  screenSize,
+  select,
   smoothstep,
+  step,
+  texture,
+  textureLoad,
+  uint,
   uniform,
   uv,
   vec2,
@@ -31,6 +52,8 @@ import {
 import * as THREE from "three/webgpu";
 import { benchGate, pipelinesOf } from "webgpu-stage";
 import { type BiomePostDetail, type ToneMapMode, biomeDetailForPreset, resolvePostDetail } from "./detail.ts";
+import { type BiomeShadows } from "./shadows.ts";
+import { VSM_HALF_EXTENTS, VSM_PAGE_RES, VSM_PAGE_SIZES_M, VSM_VIRTUAL_PAGES } from "./vsmShadows.ts";
 
 export interface BiomePostUpdateParams {
   sun: THREE.Vector3;
@@ -39,11 +62,15 @@ export interface BiomePostUpdateParams {
   shelterAtCam: number;
   snow: number;
   dt: number;
+  shadows?: BiomeShadows | null;
+  reversedDepth?: boolean;
+  haze?: number;
 }
 
 export interface BiomePostPipeline {
   readonly settings: BiomePostDetail;
   setSettings(patch: Partial<BiomePostDetail>): void;
+  setShadows(shadows: BiomeShadows | null): void;
   update(params: BiomePostUpdateParams): void;
   render(): void;
   dispose(): void;
@@ -92,160 +119,427 @@ export function createBiomePostPipeline(
   const uProjInv = uniform(camera.projectionMatrixInverse.clone());
   const uNear = uniform(camera.near);
   const uFar = uniform(camera.far);
+  const uCamMatrixWorld = uniform(new THREE.Matrix4());
+  const uCamWorld = uniform(new THREE.Vector3());
+  const uSunWorld = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
+  const uCascadeVP = uniform(new THREE.Matrix4());
+  const uCascadeRes = uniform(1536);
+  const uVolCascadeEnabled = uniform(0);
+  const uReversedDepth = uniform(0);
+  const uShadowArea = uniform(new THREE.Vector4(-160, -160, 1 / 320, 1 / 320));
+  const uSunAbove = uniform(1);
+  const uShelter = uniform(0);
+  const uHaze = uniform(0);
+  const uVsmEnabled = uniform(0);
+  const uVsmBasisU = uniform(new THREE.Vector3(1, 0, 0));
+  const uVsmBasisV = uniform(new THREE.Vector3(0, 0, 1));
+  const uVsmDepth = uniform(new THREE.Vector4(160, 1 / 320, 0, 0));
+  const uVsmOrigins = VSM_HALF_EXTENTS.map((_, i) =>
+    uniform(new THREE.Vector4(-64, -64, VSM_PAGE_SIZES_M[i], 1 / VSM_PAGE_SIZES_M[i])),
+  );
 
-  const scenePass = pass(scene, camera);
-  const sceneColor = scenePass.getTextureNode("output");
-  const sceneDepth = scenePass.getTextureNode("depth");
+  const placeholderDepth = new THREE.DepthTexture(1, 1);
+  placeholderDepth.type = THREE.FloatType;
+  placeholderDepth.generateMipmaps = false;
+  const placeholderShadow = new THREE.DataTexture(new Uint8Array([255, 255, 0, 0]), 1, 1, THREE.RGBAFormat);
+  placeholderShadow.minFilter = placeholderShadow.magFilter = THREE.LinearFilter;
+  placeholderShadow.needsUpdate = true;
+  const placeholderPageTable = new THREE.DataTexture(new Uint8Array([255, 255, 0, 0]), 1, 1, THREE.RGBAFormat);
+  placeholderPageTable.minFilter = placeholderPageTable.magFilter = THREE.NearestFilter;
+  placeholderPageTable.generateMipmaps = false;
+  placeholderPageTable.needsUpdate = true;
+  const cascadeDepthNode = texture(placeholderDepth);
+  const shadowMapNode = texture(placeholderShadow);
+  const vsmPageTableNode = texture(placeholderPageTable);
 
-  const aoPass = ao(sceneDepth, null as unknown as THREE.Node, camera);
-  aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 0.55;
-  aoPass.samples.value = 6;
-  aoPass.scale.value = 0.95;
-  const aoTex = aoPass.getTextureNode();
+  const needsPostPipeline = (): boolean =>
+    settings.enabled && (settings.ao || settings.contactShadows || settings.godRays > 0.01 || settings.bloom > 0.001);
 
-  const compositeNode = Fn(() => {
-    const uvNode = uv();
-    const base = sceneColor.sample(uvNode).toVar();
-    const rawDepth = sceneDepth.sample(uvNode).r;
-    const centerLinearDepth = projectionDepth(rawDepth, uNear, uFar).toConst();
-    const isSky = isBackgroundDepth(centerLinearDepth).toConst();
-    const depthJumpM = fwidth(centerLinearDepth).mul(uFar).toConst();
-    const solidSurface = isSky.select(float(0.0), float(1.0).sub(smoothstep(0.04, 0.22, depthJumpM))).toConst();
+  type PassNode = ReturnType<typeof pass>;
+  type AoNode = ReturnType<typeof ao>;
+  type RttNode = ReturnType<typeof rtt>;
+  type BloomNode = ReturnType<typeof bloom>;
 
-    // 1. Half-resolution GTAO darkened softly on geometry (skip sky dome and dampen on cutout silhouette edges).
-    const aoRaw = max(aoTex.sample(uvNode).r, float(0.48));
-    const aoFactor = isSky.select(
-      float(1.0),
-      mix(float(1.0), aoRaw, clamp(uAoStrength, 0.0, 1.0).mul(mix(float(0.35), float(1.0), solidSurface))),
-    ).toConst();
-
-    // 2. 5-tap clip-interpolated contact shadows along the sun direction near continuous ground/roots/boulders.
-    const contactShadow = float(1.0).toVar();
-    If(
-      benchGate(
-        isSky
-          .not()
-          .and(uContactStrength.greaterThan(0.01))
-          .and(solidSurface.greaterThan(0.05))
-          .and(centerLinearDepth.lessThan(0.25)),
-      ),
-      () => {
-        const viewPos = getViewPosition(uvNode, centerLinearDepth, uProjInv).toConst();
-        const distMeters = viewPos.z.negate().toConst();
-        If(distMeters.greaterThan(0.25).and(distMeters.lessThan(15.0)), () => {
-          const jitter = interleavedGradientNoise(screenCoordinate);
-          const marchDist = mix(0.14, 0.28, smoothstep(1.5, 14.0, distMeters));
-          const endView = viewPos.add(uSunView.normalize().mul(marchDist)).toConst();
-          const endClip = uProj.mul(vec4(endView, 1.0)).toConst();
-          If(endClip.w.greaterThan(0.01), () => {
-            const endUv = getScreenPositionFromClip(endClip).toConst();
-            const endLinDepth = projectionDepth(endClip.z.div(endClip.w), uNear, uFar).toConst();
-            const duv = endUv.sub(uvNode).mul(1.0 / 5.0).toConst();
-            const dLin = endLinDepth.sub(centerLinearDepth).mul(1.0 / 5.0).toConst();
-            const occ = float(0.0).toVar();
-            const startFrac = jitter.add(0.45).toConst();
-            const sUv = uvNode.add(duv.mul(startFrac)).toVar();
-            const rayLinDepth = centerLinearDepth.add(dLin.mul(startFrac)).toVar();
-
-            Loop({ start: int(0), end: int(5), type: "int", condition: "<" }, () => {
-              sUv.addAssign(duv);
-              rayLinDepth.addAssign(dLin);
-              If(
-                sUv.x
-                  .greaterThan(0.002)
-                  .and(sUv.x.lessThan(0.998))
-                  .and(sUv.y.greaterThan(0.002))
-                  .and(sUv.y.lessThan(0.998)),
-                () => {
-                  const sd = projectionDepth(sceneDepth.sample(sUv).r, uNear, uFar).toConst();
-                  If(isBackgroundDepth(sd).not(), () => {
-                    // Smaller linear depth = closer to camera = potential occluder between ray and camera.
-                    const dzMeters = rayLinDepth.sub(sd).mul(uFar);
-                    If(dzMeters.greaterThan(0.02).and(dzMeters.lessThan(0.32)), () => {
-                      occ.assign(max(occ, smoothstep(0.32, 0.08, dzMeters)));
-                    });
-                  });
-                },
-              );
-            });
-
-            const distFade = float(1.0).sub(smoothstep(10.0, 15.0, distMeters));
-            contactShadow.assign(float(1.0).sub(occ.mul(0.24).mul(uContactStrength).mul(distFade).mul(solidSurface)));
-          });
-        });
-      },
-    );
-
-    const shadedRgb = base.rgb.mul(mix(vec3(0.76, 0.8, 0.85), vec3(1.0), aoFactor)).mul(
-      mix(float(1.0), contactShadow, float(0.85)),
-    );
-
-    // 3. 16-tap radial crepuscular god-rays through tree crowns when facing low/mid sun.
-    const godRayRgb = vec3(0.0).toVar();
-    If(uGodRayStrength.greaterThan(0.01).and(uSunForward.greaterThan(0.02)), () => {
-      const sunClip = uProj.mul(vec4(uSunView.mul(500.0), 1.0)).toConst();
-      If(sunClip.w.greaterThan(0.1), () => {
-        const sunUv = getScreenPositionFromClip(sunClip).toConst();
-        const toSun = sunUv.sub(uvNode).toConst();
-        const jitterR = interleavedGradientNoise(screenCoordinate.add(vec2(17.0, 31.0)));
-        const delta = toSun.mul(0.68 / 8.0).toConst();
-        const sampleUv = uvNode.add(delta.mul(jitterR)).toVar();
-        const rayAccum = float(0.0).toVar();
-        const weight = float(1.0).toVar();
-
-        Loop({ start: int(0), end: int(8), type: "int", condition: "<" }, () => {
-          sampleUv.addAssign(delta);
-          const clampedUv = clamp(sampleUv, vec2(0.001), vec2(0.999));
-          const tapDepth = projectionDepth(sceneDepth.sample(clampedUv).r, uNear, uFar);
-          const skyMask = isBackgroundDepth(tapDepth).select(float(1.0), float(0.0));
-          const inScreen = sampleUv.x
-            .greaterThan(0.0)
-            .and(sampleUv.x.lessThan(1.0))
-            .and(sampleUv.y.greaterThan(0.0))
-            .and(sampleUv.y.lessThan(1.0))
-            .select(float(1.0), float(0.0));
-          rayAccum.addAssign(skyMask.mul(inScreen).mul(weight));
-          weight.mulAssign(0.84);
-        });
-
-        const angularFalloff = smoothstep(0.82, 0.04, toSun.length());
-        const shaft = rayAccum.div(8.0).mul(angularFalloff).mul(uGodRayStrength).mul(uSunForward);
-        godRayRgb.assign(uSunTint.mul(shaft.mul(0.46)));
-      });
-    });
-
-    const exposed = shadedRgb.mul(uExposure).add(godRayRgb.mul(mix(float(1.0), uExposure, 0.35)));
-    return vec4(exposed, base.a);
-  })();
-
-  const bloomSource = sceneColor.mul(uExposure);
-  const bloomPass = bloom(bloomSource, uBloomStrength, 0.42, 1.08);
-  bloomPass.setResolutionScale(0.5);
-
-  const pipeline = new THREE.RenderPipeline(renderer);
-  pipeline.outputNode = compositeNode.add(bloomPass);
+  let scenePass: PassNode | null = null;
+  let aoPass: AoNode | null = null;
+  let volRtt: RttNode | null = null;
+  let bloomPass: BloomNode | null = null;
+  let pipeline: THREE.RenderPipeline | null = null;
+  let lastGraphKey = "";
   const asyncHooks = pipelinesOf(renderer);
   let pipelineReady = false;
 
+  const ensurePipeline = (): THREE.RenderPipeline => {
+    const useAo = Boolean(settings.ao);
+    const useVol = settings.godRays > 0.01;
+    const useBloom = settings.bloom > 0.001;
+    const useContact = Boolean(settings.contactShadows);
+    const graphKey = `${useAo ? 1 : 0}|${useVol ? 1 : 0}|${useBloom ? 1 : 0}|${useContact ? 1 : 0}`;
+
+    if (pipeline && graphKey === lastGraphKey) return pipeline;
+
+    if (!scenePass) {
+      scenePass = pass(scene, camera);
+    }
+    const sceneColor = scenePass.getTextureNode("output");
+    const sceneDepth = scenePass.getTextureNode("depth");
+
+    if (useAo && !aoPass) {
+      aoPass = ao(sceneDepth, null as unknown as THREE.Node, camera);
+      aoPass.resolutionScale = 0.5;
+      aoPass.radius.value = 0.40;
+      aoPass.samples.value = 6;
+      aoPass.scale.value = 1.16;
+    }
+
+    if (useVol && !volRtt) {
+      const volumetricNode = Fn(() => {
+        const uvNode = uv();
+        const rawDepth = sceneDepth.sample(uvNode).r;
+        const centerLinDepth = projectionDepth(rawDepth, uNear, uFar).toConst();
+        const result = vec4(0.0, 0.0, 0.0, 1.0).toVar();
+
+        If(uVolCascadeEnabled.greaterThan(0.5).and(uGodRayStrength.greaterThan(0.01)).and(uSunAbove.greaterThan(0.01)), () => {
+          const isSky = isBackgroundDepth(centerLinDepth).toConst();
+          const rev = uReversedDepth.greaterThan(0.5);
+          const skyClipZ = select(rev, float(0.001), float(0.999));
+          const sampleDepthLin = isSky.select(projectionDepth(skyClipZ, uNear, uFar), centerLinDepth);
+          const viewPosRaw = getViewPosition(uvNode, sampleDepthLin, uProjInv).toConst();
+          const rawViewDist = length(viewPosRaw).toConst();
+          const distMeters = isSky.select(float(46.0), min(rawViewDist, float(46.0))).toConst();
+          const viewRayEnd = viewPosRaw.div(max(rawViewDist, float(0.001))).mul(distMeters).toConst();
+
+          const jitter = interleavedGradientNoise(screenCoordinate);
+          const maxRay = min(distMeters, float(46.0)).toConst();
+          const ds = maxRay.div(24.0).toConst();
+          const camDirWorld = normalize(uCamMatrixWorld.mul(vec4(viewRayEnd, 0.0)).xyz);
+          const cosTheta = dot(camDirWorld, uSunWorld);
+          const gVal = 0.72;
+          const gHg = float(gVal);
+          const hgDenom = pow(max(float(0.06), float(1 + gVal * gVal).sub(gHg.mul(2.0).mul(cosTheta))), float(1.5));
+          const phaseAniso = min(float(0.05).add(float(0.95).mul(float(1 - gVal * gVal).div(hgDenom)).mul(0.30)), float(1.15)).toConst();
+
+          const transmittance = float(1.0).toVar();
+          const inScatter = vec3(0.0, 0.0, 0.0).toVar();
+          const ambientAir = vec3(0.0045, 0.0118, 0.0175).toConst();
+          const mistDensity = float(0.0022).add(uShelter.mul(0.0085)).add(uHaze.mul(0.0045)).toConst();
+          const shaftScale = float(0.0052).add(uShelter.mul(0.0115)).add(uHaze.mul(0.0055)).toConst();
+          const godStr = clamp(uGodRayStrength, float(0.0), float(1.2)).toConst();
+
+          Loop({ start: int(0), end: int(24), type: "int", condition: "<" }, ({ i }) => {
+            const tTap = float(i).add(jitter).div(24.0);
+            const fracDist = tTap.mul(maxRay.div(max(distMeters, float(0.001))));
+            const tapViewPos = viewRayEnd.mul(fracDist);
+            const tapWorld = uCamMatrixWorld.mul(vec4(tapViewPos, 1.0)).xyz;
+            const uvS = clamp(
+              vec2(tapWorld.x.sub(uShadowArea.x).mul(uShadowArea.z), tapWorld.z.sub(uShadowArea.y).mul(uShadowArea.w)),
+              vec2(0.001),
+              vec2(0.999),
+            );
+            const farTex = shadowMapNode.sample(uvS).level(float(0));
+            const farSun = farTex.r.mul(farTex.g).mul(0.65);
+
+            // Cascade shadow lookup
+            const clip = uCascadeVP.mul(vec4(tapWorld, 1.0));
+            const uvC = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5)));
+            const inBoxC = smoothstep(float(0.02), float(0.16), uvC.x)
+              .mul(smoothstep(float(0.98), float(0.84), uvC.x))
+              .mul(smoothstep(float(0.02), float(0.16), uvC.y))
+              .mul(smoothstep(float(0.98), float(0.84), uvC.y))
+              .mul(smoothstep(float(0.005), float(0.06), clip.z))
+              .mul(smoothstep(float(0.995), float(0.92), clip.z));
+            const pxC = clamp(floor(uvC.mul(uCascadeRes)), vec2(0), vec2(uCascadeRes.sub(1)));
+            const zTexC = textureLoad(cascadeDepthNode, ivec2(pxC), int(0)).r;
+            const shadowSunC = select(rev, step(zTexC, clip.z.add(0.0028)), step(clip.z.sub(0.0028), zTexC));
+            const cascSun = mix(farSun, shadowSunC, inBoxC);
+
+            // VSM shadow lookup for rays across clipmaps 0..4
+            const cVsm = clamp(floor(log2(max(distMeters.mul(fracDist).mul(0.2), float(1.0)))), float(0), float(4)).toConst();
+            const orgV = select(
+              cVsm.lessThan(0.5),
+              uVsmOrigins[0],
+              select(
+                cVsm.lessThan(1.5),
+                uVsmOrigins[1],
+                select(cVsm.lessThan(2.5), uVsmOrigins[2], select(cVsm.lessThan(3.5), uVsmOrigins[3], uVsmOrigins[4])),
+              ),
+            ).toConst();
+            const puV = dot(tapWorld, uVsmBasisU).mul(orgV.w).toConst();
+            const pvV = dot(tapWorld, uVsmBasisV).mul(orgV.w).toConst();
+            const wuV = floor(puV).toConst();
+            const wvV = floor(pvV).toConst();
+            const inVsmWin = wuV
+              .greaterThanEqual(orgV.x)
+              .and(wuV.lessThan(orgV.x.add(float(VSM_VIRTUAL_PAGES))))
+              .and(wvV.greaterThanEqual(orgV.y))
+              .and(wvV.lessThan(orgV.y.add(float(VSM_VIRTUAL_PAGES))))
+              .toConst();
+            const wrapUV = int(uint(int(wuV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
+            const wrapVV = int(uint(int(wvV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
+            const ptCoord = select(inVsmWin, ivec2(wrapUV, int(cVsm).mul(VSM_VIRTUAL_PAGES).add(wrapVV)), ivec2(0, 0));
+            const ptV = textureLoad(vsmPageTableNode, ptCoord, int(0)).toConst();
+            const physXV = round(ptV.r.mul(255.0));
+            const physYV = round(ptV.g.mul(255.0));
+            const resVsm = inVsmWin.and(physXV.lessThan(31.5)).toConst();
+            const stVsm = vec2(physXV.mul(VSM_PAGE_RES), physYV.mul(VSM_PAGE_RES))
+              .add(vec2(clamp(puV.sub(wuV), float(0.001), float(0.999)), clamp(pvV.sub(wvV), float(0.001), float(0.999))).mul(VSM_PAGE_RES));
+            const pxV = clamp(floor(stVsm), vec2(0), vec2(4095, 2047));
+            const zTexV = textureLoad(cascadeDepthNode, ivec2(pxV), int(0)).r;
+            const zStdV = uVsmDepth.x.sub(dot(tapWorld, uSunWorld)).mul(uVsmDepth.y);
+            const zRecV = select(rev, float(1).sub(zStdV), zStdV);
+            const shadowSunV = select(rev, step(zTexV, zRecV.add(0.0012)), step(zRecV.sub(0.0012), zTexV));
+            const vsmSun = select(resVsm, shadowSunV, farSun);
+
+            const inSun = select(uVsmEnabled.greaterThan(0.5), vsmSun, cascSun);
+            const heightAtt = exp(max(float(0), tapWorld.y.sub(uCamWorld.y).add(4.0)).negate().mul(0.048));
+
+            const sigmaT = mistDensity.mul(heightAtt).mul(godStr);
+            const stepTrans = exp(sigmaT.mul(ds).negate());
+            inScatter.addAssign(ambientAir.mul(float(1.0).sub(stepTrans)).mul(transmittance));
+            inScatter.addAssign(uSunTint.mul(inSun).mul(phaseAniso).mul(uGodRayStrength).mul(uSunAbove).mul(shaftScale).mul(ds).mul(transmittance));
+            transmittance.mulAssign(stepTrans);
+          });
+
+          result.assign(vec4(inScatter, transmittance));
+        });
+
+        return result;
+      });
+      volRtt = rtt(volumetricNode(), null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType });
+    }
+
+    const aoTex = useAo && aoPass ? aoPass.getTextureNode() : null;
+    const compositeNode = Fn(() => {
+      const uvNode = uv();
+      const base = sceneColor.sample(uvNode).toVar();
+      const rawDepth = sceneDepth.sample(uvNode).r;
+      const centerLinDepth = projectionDepth(rawDepth, uNear, uFar).toConst();
+      const isSky = isBackgroundDepth(centerLinDepth).toConst();
+      const depthJumpM = fwidth(centerLinDepth).mul(uFar).toConst();
+      const solidSurface = isSky.select(float(0.0), float(1.0).sub(smoothstep(0.04, 0.22, depthJumpM))).toConst();
+
+      const aoFactor =
+        useAo && aoTex
+          ? isSky
+              .select(
+                float(1.0),
+                mix(float(1.0), max(aoTex.sample(uvNode).r, float(0.34)), clamp(uAoStrength, 0.0, 1.0).mul(mix(float(0.35), float(1.0), solidSurface))),
+              )
+              .toConst()
+          : float(1.0).toConst();
+
+      const rev = uReversedDepth.greaterThan(0.5);
+      const skyClipZ = select(rev, float(0.001), float(0.999));
+      const sampleDepthLin = isSky.select(projectionDepth(skyClipZ, uNear, uFar), centerLinDepth);
+      const viewPosRaw = getViewPosition(uvNode, sampleDepthLin, uProjInv).toConst();
+      const rawViewDist = length(viewPosRaw).toConst();
+
+      const contactShadow = float(1.0).toVar();
+      if (useContact) {
+        const dPdx = dFdx(viewPosRaw);
+        const dPdy = dFdy(viewPosRaw);
+        const rawCross = cross(dPdx, dPdy);
+        const unitN = rawCross.div(max(length(rawCross), float(1e-6)));
+        const surfNView = select(dot(unitN, viewPosRaw).greaterThan(0.0), unitN.negate(), unitN).toConst();
+        const jitter = interleavedGradientNoise(screenCoordinate);
+        If(
+          benchGate(
+            isSky
+              .not()
+              .and(uContactStrength.greaterThan(0.01))
+              .and(solidSurface.greaterThan(0.05))
+              .and(rawViewDist.greaterThan(0.25))
+              .and(rawViewDist.lessThan(16.0)),
+          ),
+          () => {
+            const sunFacing = smoothstep(float(0.14), float(0.44), dot(surfNView, uSunView));
+            const marchDist = mix(float(0.14), float(0.34), smoothstep(float(0.8), float(13.0), rawViewDist)).toConst();
+            const startView = viewPosRaw.add(surfNView.mul(0.038)).toConst();
+            const endView = startView.add(uSunView.normalize().mul(marchDist)).toConst();
+            const startClip = uProj.mul(vec4(startView, 1.0)).toConst();
+            const endClip = uProj.mul(vec4(endView, 1.0)).toConst();
+            If(startClip.w.greaterThan(0.01).and(endClip.w.greaterThan(0.01)), () => {
+              const startUv = getScreenPositionFromClip(startClip).toConst();
+              const startLin = projectionDepth(startClip.z.div(startClip.w), uNear, uFar).toConst();
+              const endUv = getScreenPositionFromClip(endClip).toConst();
+              const endLin = projectionDepth(endClip.z.div(endClip.w), uNear, uFar).toConst();
+              const duv = endUv.sub(startUv).mul(1.0 / 12.0).toConst();
+              const dLin = endLin.sub(startLin).mul(1.0 / 12.0).toConst();
+              const occ = float(0.0).toVar();
+              const startFrac = jitter.add(0.45).toConst();
+              const sUv = startUv.add(duv.mul(startFrac)).toVar();
+              const rayLinDepth = startLin.add(dLin.mul(startFrac)).toVar();
+
+              Loop({ start: int(0), end: int(12), type: "int", condition: "<" }, () => {
+                sUv.addAssign(duv);
+                rayLinDepth.addAssign(dLin);
+                If(
+                  sUv.x
+                    .greaterThan(0.002)
+                    .and(sUv.x.lessThan(0.998))
+                    .and(sUv.y.greaterThan(0.002))
+                    .and(sUv.y.lessThan(0.998)),
+                  () => {
+                    const sd = projectionDepth(sceneDepth.sample(sUv).r, uNear, uFar).toConst();
+                    If(isBackgroundDepth(sd).not(), () => {
+                      const dzMeters = rayLinDepth.sub(sd).mul(uFar);
+                      If(dzMeters.greaterThan(float(0.020).add(rawViewDist.mul(0.0025))).and(dzMeters.lessThan(0.22)), () => {
+                        const borderFade = smoothstep(
+                          float(0.004),
+                          float(0.065),
+                          min(min(sUv.x, float(1).sub(sUv.x)), min(sUv.y, float(1).sub(sUv.y))),
+                        );
+                        occ.assign(max(occ, smoothstep(float(0.22), float(0.04), dzMeters).mul(borderFade)));
+                      });
+                    });
+                  },
+                );
+              });
+
+              const distFade = float(1.0).sub(smoothstep(float(10.5), float(16.0), rawViewDist));
+              contactShadow.assign(float(1.0).sub(occ.mul(0.48).mul(uContactStrength).mul(sunFacing).mul(distFade).mul(solidSurface)));
+            });
+          },
+        );
+      }
+
+      const litShaded = base.rgb
+        .mul(mix(vec3(0.50, 0.57, 0.66), vec3(1.0), aoFactor))
+        .mul(contactShadow)
+        .toConst();
+
+      const volRgb = litShaded.toVar();
+      if (useVol && volRtt) {
+        const activeVol = volRtt;
+        If(uVolCascadeEnabled.greaterThan(0.5).and(uGodRayStrength.greaterThan(0.01)).and(uSunAbove.greaterThan(0.01)), () => {
+          const texelHalf = vec2(2.0).div(screenSize);
+          const volSum = vec4(0.0, 0.0, 0.0, 0.0).toVar();
+          const wSum = float(0.0).toVar();
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const tapUv = clamp(uvNode.add(vec2(ox, oy).mul(texelHalf)), vec2(0.001), vec2(0.999));
+              const wSpatial = (ox === 0 ? 2 : 1) * (oy === 0 ? 2 : 1);
+              const tapLin = projectionDepth(sceneDepth.sample(tapUv).r, uNear, uFar);
+              const wDepth = exp(abs(tapLin.sub(centerLinDepth)).mul(uFar).mul(-1.2)).add(1e-3);
+              const w = wDepth.mul(wSpatial);
+              volSum.addAssign(activeVol.sample(tapUv).mul(w));
+              wSum.addAssign(w);
+            }
+          }
+          const vol = volSum.div(max(wSum, float(1e-4)));
+          volRgb.assign(litShaded.mul(vol.a).add(vol.rgb));
+        }).Else(() => {
+          If(uGodRayStrength.greaterThan(0.01).and(uSunForward.greaterThan(0.02)), () => {
+            const sunClip = uProj.mul(vec4(uSunView.mul(500.0), 1.0)).toConst();
+            If(sunClip.w.greaterThan(0.1), () => {
+              const sunUv = getScreenPositionFromClip(sunClip).toConst();
+              const toSun = sunUv.sub(uvNode).toConst();
+              const jitterR = interleavedGradientNoise(screenCoordinate.add(vec2(17.0, 31.0)));
+              const delta = toSun.mul(0.68 / 8.0).toConst();
+              const sampleUv = uvNode.add(delta.mul(jitterR)).toVar();
+              const rayAccum = float(0.0).toVar();
+              const weight = float(1.0).toVar();
+
+              Loop({ start: int(0), end: int(8), type: "int", condition: "<" }, () => {
+                sampleUv.addAssign(delta);
+                const clampedUv = clamp(sampleUv, vec2(0.001), vec2(0.999));
+                const tapDepth = projectionDepth(sceneDepth.sample(clampedUv).r, uNear, uFar);
+                const skyMask = isBackgroundDepth(tapDepth).select(float(1.0), float(0.0));
+                const inScreen = sampleUv.x
+                  .greaterThan(0.0)
+                  .and(sampleUv.x.lessThan(1.0))
+                  .and(sampleUv.y.greaterThan(0.0))
+                  .and(sampleUv.y.lessThan(1.0))
+                  .select(float(1.0), float(0.0));
+                rayAccum.addAssign(skyMask.mul(inScreen).mul(weight));
+                weight.mulAssign(0.84);
+              });
+
+              const angularFalloff = smoothstep(0.82, 0.04, toSun.length());
+              const shaft = rayAccum.div(8.0).mul(angularFalloff).mul(uGodRayStrength).mul(uSunForward);
+              volRgb.addAssign(uSunTint.mul(shaft.mul(0.46)));
+            });
+          });
+        });
+      }
+
+      const rawFinal = volRgb.mul(uExposure).toConst();
+      const finLum = dot(rawFinal, vec3(0.2126, 0.7152, 0.0722));
+      const toeCurve = mix(float(0.88), float(1.04), smoothstep(float(0.0), float(0.24), finLum));
+      return vec4(rawFinal.mul(toeCurve), base.a);
+    })();
+
+    if (!pipeline) pipeline = new THREE.RenderPipeline(renderer);
+    if (useBloom) {
+      bloomPass?.dispose();
+      bloomPass = bloom(compositeNode, uBloomStrength, 0.42, 1.15);
+      bloomPass.setResolutionScale(0.5);
+      pipeline.outputNode = compositeNode.add(bloomPass);
+    } else {
+      bloomPass?.dispose();
+      bloomPass = null;
+      pipeline.outputNode = compositeNode;
+    }
+    pipeline.needsUpdate = true;
+    pipelineReady = false;
+    lastGraphKey = graphKey;
+    return pipeline;
+  };
+
   let currentExposure = 1.0;
+  let boundShadows: BiomeShadows | null = null;
+
+  function applyShadows(shadows: BiomeShadows | null): void {
+    boundShadows = shadows;
+    if (shadows) {
+      cascadeDepthNode.value = shadows.vsmEnabled ? shadows.vsmPhysicalDepthTex : shadows.cascadeSampleDepthTex;
+      shadowMapNode.value = shadows.shadowTex;
+      vsmPageTableNode.value = shadows.vsmEnabled ? shadows.vsmPageTableTex : placeholderPageTable;
+      uCascadeVP.value.copy(shadows.cascadeViewProj);
+      uCascadeRes.value = shadows.cascadeResolution;
+      uShadowArea.value.set(
+        shadows.bounds.x0,
+        shadows.bounds.z0,
+        1 / Math.max(1e-3, shadows.bounds.width),
+        1 / Math.max(1e-3, shadows.bounds.depth),
+      );
+      uReversedDepth.value = shadows.cascadeReversedDepth ? 1 : 0;
+      uVolCascadeEnabled.value = shadows.cascadeEnabled && settings.nearShadows ? 1 : 0;
+      uVsmEnabled.value = shadows.vsmEnabled ? 1 : 0;
+      uVsmBasisU.value.copy(shadows.vsmBasisU);
+      uVsmBasisV.value.copy(shadows.vsmBasisV);
+      uVsmDepth.value.copy(shadows.vsmDepthInfo);
+      for (let c = 0; c < uVsmOrigins.length && c < shadows.vsmOrigins.length; c++) {
+        uVsmOrigins[c].value.copy(shadows.vsmOrigins[c]);
+      }
+    } else {
+      cascadeDepthNode.value = placeholderDepth;
+      shadowMapNode.value = placeholderShadow;
+      vsmPageTableNode.value = placeholderPageTable;
+      uVolCascadeEnabled.value = 0;
+      uVsmEnabled.value = 0;
+    }
+  }
 
   function applySettings(): void {
-    const targetTm = toneMappingConstant(settings.toneMapping);
+    const targetTm = settings.enabled ? toneMappingConstant(settings.toneMapping) : THREE.NoToneMapping;
     if (renderer.toneMapping !== targetTm) {
       renderer.toneMapping = targetTm;
-      pipeline.needsUpdate = true;
-      pipelineReady = false;
+      if (pipeline) {
+        pipeline.needsUpdate = true;
+        pipelineReady = false;
+      }
     }
-    renderer.toneMappingExposure = 1.0;
     uAoStrength.value = settings.ao ? settings.aoStrength : 0.0;
     uContactStrength.value = settings.contactShadows ? 1.0 : 0.0;
     uGodRayStrength.value = settings.godRays;
     uBloomStrength.value = settings.bloom;
-    if (!settings.autoExposure) {
+    uVolCascadeEnabled.value = boundShadows && boundShadows.cascadeEnabled && settings.nearShadows ? 1 : 0;
+    if (!settings.enabled || !settings.autoExposure) {
       currentExposure = 1.0;
       uExposure.value = 1.0;
     }
+    renderer.toneMappingExposure = needsPostPipeline() ? 1.0 : currentExposure;
   }
 
   applySettings();
@@ -258,8 +552,14 @@ export function createBiomePostPipeline(
       applySettings();
     },
 
-    update({ sun, sunTint, sunElevDeg, shelterAtCam, snow, dt }: BiomePostUpdateParams): void {
+    setShadows(shadows: BiomeShadows | null): void {
+      applyShadows(shadows);
+    },
+
+    update({ sun, sunTint, sunElevDeg, shelterAtCam, snow, dt, shadows, reversedDepth, haze }: BiomePostUpdateParams): void {
       camera.updateWorldMatrix(true, false);
+      uCamMatrixWorld.value.copy(camera.matrixWorld);
+      camera.getWorldPosition(uCamWorld.value);
       uProj.value.copy(camera.projectionMatrix);
       uProjInv.value.copy(camera.projectionMatrixInverse);
       uNear.value = camera.near;
@@ -269,15 +569,22 @@ export function createBiomePostPipeline(
       const lookSun = dotSun(_camFwd, sun);
       const sunAbove = smooth01(-4, 6, sunElevDeg);
       uSunForward.value = smooth01(0.28, 0.92, lookSun) * sunAbove;
+      uSunAbove.value = smooth01(-2, 8, sunElevDeg);
+      uShelter.value = clamp01(shelterAtCam);
+      if (haze !== undefined) uHaze.value = clamp01(haze);
 
+      uSunWorld.value.copy(sun).normalize();
       _sunView.copy(sun).transformDirection(camera.matrixWorldInverse).normalize();
       uSunView.value.copy(_sunView);
       uSunTint.value.copy(sunTint);
 
-      if (settings.autoExposure) {
+      if (shadows !== undefined) applyShadows(shadows);
+      if (reversedDepth !== undefined) uReversedDepth.value = reversedDepth ? 1 : 0;
+
+      if (settings.enabled && settings.autoExposure) {
         const dayLift = 0.9 + 0.1 * smooth01(-2, 18, sunElevDeg);
         const lowSunLift = 1.0 + (1.0 - smooth01(4, 22, sunElevDeg)) * 0.14;
-        const canopyLift = 1.0 + clamp01(shelterAtCam) * 0.36;
+        const canopyLift = 1.0 + clamp01(shelterAtCam) * 0.44;
         const snowClamp = 1.0 - clamp01(snow) * 0.16;
         const targetExp = Math.max(
           0.78,
@@ -287,35 +594,59 @@ export function createBiomePostPipeline(
         currentExposure += (targetExp - currentExposure) * alpha;
         uExposure.value = currentExposure;
       } else {
+        currentExposure = 1.0;
         uExposure.value = 1.0;
       }
+      renderer.toneMappingExposure = needsPostPipeline() ? 1.0 : currentExposure;
     },
 
     render(): void {
       if (!settings.enabled) {
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.toneMappingExposure = 1.0;
         renderer.render(scene, camera);
         return;
       }
       const targetTm = toneMappingConstant(settings.toneMapping);
-      if (renderer.toneMapping !== targetTm) {
+      if (!needsPostPipeline()) {
         renderer.toneMapping = targetTm;
-        pipeline.needsUpdate = true;
-        pipelineReady = false;
-      }
-      if (!asyncHooks || pipelineReady) {
-        pipeline.render();
+        renderer.toneMappingExposure = currentExposure;
+        renderer.render(scene, camera);
         return;
       }
-      const quad = (pipeline as unknown as { _quadMesh?: object })._quadMesh;
-      const missed = asyncHooks.async(() => pipeline.render(), quad);
+      if (renderer.toneMapping !== targetTm) {
+        renderer.toneMapping = targetTm;
+        if (pipeline) {
+          pipeline.needsUpdate = true;
+          pipelineReady = false;
+        }
+      }
+      renderer.toneMappingExposure = 1.0;
+      const activePipeline = ensurePipeline();
+      if (!asyncHooks || pipelineReady) {
+        activePipeline.render();
+        return;
+      }
+      const quad = (activePipeline as unknown as { _quadMesh?: object })._quadMesh;
+      const missed = asyncHooks.async(() => activePipeline.render(), quad);
       if (missed === 0) pipelineReady = true;
     },
 
     dispose(): void {
-      aoPass.dispose();
-      bloomPass.dispose();
-      scenePass.dispose();
-      pipeline.dispose();
+      volRtt?.dispose();
+      volRtt = null;
+      placeholderDepth.dispose();
+      placeholderShadow.dispose();
+      placeholderPageTable.dispose();
+      aoPass?.dispose();
+      aoPass = null;
+      bloomPass?.dispose();
+      bloomPass = null;
+      scenePass?.dispose();
+      scenePass = null;
+      pipeline?.dispose();
+      pipeline = null;
+      lastGraphKey = "";
     },
   };
 }

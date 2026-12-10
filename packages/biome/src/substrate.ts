@@ -26,6 +26,7 @@ export const TERRAIN_SHAPES = [
   "karst-gorge",
   "glacial-tarn",
   "palm-lagoon",
+  "redwood-ravine",
 ] as const;
 export type TerrainShape = (typeof TERRAIN_SHAPES)[number];
 
@@ -656,8 +657,75 @@ function smoothstepNum(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Continuous analytical height function for all 6 preset terrain shapes (with slope-aligned micro-erosion). */
+export interface FootpathSpec {
+  centerXAt: (z: number) => number;
+  halfWidth?: number;
+  rutDepth?: number;
+  rutSpacing?: number;
+  shoulderHeight?: number;
+  fadeHalf?: number;
+}
+
+export interface FootpathSample {
+  /** Signed lateral distance from trail centerline (`x - centerXAt(z)`). */
+  lateralDist: number;
+  /** True inside the compacted bare tread (`|lateralDist| <= hw`). */
+  inTread: boolean;
+  /** Smooth `[0..1]` compacted tread factor (`1` at ruts, `0` outside tread). */
+  treadFactor: number;
+  /** Vertical terrain carving delta in metres (`< 0` in ruts, `> 0` on mossy shoulders). */
+  heightDelta: number;
+}
+
+export const REDWOOD_TRAIL_SPEC: FootpathSpec = {
+  centerXAt: (z) => 3.5 * Math.sin(z * 0.048 + 0.35) + 1.4 * Math.cos(z * 0.11 - 0.4),
+  halfWidth: 1.45,
+  rutDepth: 0.075,
+  rutSpacing: 0.48,
+  shoulderHeight: 0.045,
+  fadeHalf: 148,
+};
+
+/**
+ * Evaluate a continuous curving forest footpath / double-rut wheel & boot trail profile at `(x, z)`.
+ */
+export function evalFootpathProfile(x: number, z: number, spec: FootpathSpec = REDWOOD_TRAIL_SPEC): FootpathSample {
+  const halfWidth = spec.halfWidth ?? 1.45;
+  const rutDepth = spec.rutDepth ?? 0.075;
+  const rutSpacing = spec.rutSpacing ?? 0.48;
+  const shoulderHeight = spec.shoulderHeight ?? 0.045;
+  const fadeHalf = spec.fadeHalf ?? 148;
+
+  const lateralDist = x - spec.centerXAt(z);
+  const absD = Math.abs(lateralDist);
+  const hw = halfWidth + 0.22 * Math.sin(z * 0.21) + 0.12 * Math.cos(z * 0.47);
+  const edgeFade = smoothstepNum(fadeHalf, fadeHalf - 22, Math.max(Math.abs(x), Math.abs(z)));
+  const treadRaw = smoothstepNum(hw + 0.24, hw * 0.42, absD);
+  const treadFactor = treadRaw * edgeFade;
+  const inTread = absD <= hw * 0.85 && edgeFade > 0.15;
+
+  const rutL = Math.exp(-Math.pow((lateralDist + rutSpacing) / 0.26, 2));
+  const rutR = Math.exp(-Math.pow((lateralDist - rutSpacing) / 0.26, 2));
+  const dish = Math.exp(-Math.pow(absD / Math.max(0.25, hw * 0.85), 2.4)) * 0.28;
+  const shoulder = Math.exp(-Math.pow((absD - hw * 1.15) / 0.55, 2));
+  const heightDelta = (-rutDepth * (rutL + rutR + dish) + shoulderHeight * shoulder) * edgeFade;
+
+  return { lateralDist, inTread, treadFactor, heightDelta };
+}
+
+/** Continuous analytical height function for all 7 preset terrain shapes (with slope-aligned micro-erosion). */
 export function evalTerrainShapeHeight(shape: TerrainShape, x: number, z: number): number {
+  if (shape === "redwood-ravine") {
+    const cx = REDWOOD_TRAIL_SPEC.centerXAt(z);
+    const lat = Math.abs(x - cx);
+    const valleyFloor = 0.65 + 0.45 * Math.sin(z * 0.032 + 0.5) + 0.35 * Math.cos(x * 0.028 - 0.3);
+    const ridgeFlanks = 8.4 * smoothstepNum(12, 84, lat) + 2.2 * Math.pow(clamp01((lat - 48) / 110), 1.4);
+    const northSlope = 5.6 * smoothstepNum(18, -110, z) * smoothstepNum(6, 26, lat);
+    const stepBenches = 0.72 * Math.sin(lat * 0.14 + z * 0.05) * smoothstepNum(10, 42, lat);
+    const hummocks = 0.34 * Math.sin(x * 0.11 + z * 0.09) + 0.18 * Math.cos(x * 0.21 - z * 0.17);
+    const trail = evalFootpathProfile(x, z, REDWOOD_TRAIL_SPEC).heightDelta;
+    return valleyFloor + ridgeFlanks + northSlope + stepBenches + hummocks + trail;
+  }
   if (shape === "coastal-dunes") {
     const coastSlope = Math.max(0, (z + 80) * 0.018);
     const ridge1 = 6.2 * Math.exp(-Math.pow((z + 32 - 18 * Math.sin(x / 46)) / 24, 2));
@@ -778,6 +846,10 @@ export function evalHorizonTerrainHeight(
   } else if (shape === "glacial-tarn") {
     const shieldHills = 8 + 26 * (0.45 + 0.55 * macroNoise) + 8 * ridgeDetail;
     outerH = shieldHills;
+  } else if (shape === "redwood-ravine") {
+    const coastRidges = 14 + 34 * (0.45 + 0.55 * macroNoise) + 12 * ridgeDetail;
+    const northBluff = smoothstepNum(-80, -950, z) * 14;
+    outerH = coastRidges + northBluff;
   } else {
     // "woodland-meadow"
     const downs = 5 + 22 * (0.5 + 0.5 * macroNoise) + 6 * ridgeDetail;
@@ -949,6 +1021,42 @@ export function makePresetTerrain(shape: TerrainShape, side = 320, cell = 1): Su
       },
       exposureAt(x, _z, h) {
         return clamp01(0.34 + 0.32 * clamp01(h / 8) + 0.12 * Math.sin(x / 40));
+      },
+    });
+  }
+
+  if (shape === "redwood-ravine") {
+    return bakeSubstrateGrid({
+      x0: -half,
+      z0: -half,
+      nx,
+      nz,
+      cell,
+      waterTableY: -2.2,
+      heightAt,
+      geomorphology: {
+        seed: 707,
+        erosionStrength: 0.85,
+        channelIncise: 0.075,
+        talusDeg: 32,
+        bankScarpAmp: 0.18,
+        terracetteAmp: 0.07,
+        hummockAmp: 0.11,
+      },
+      basePhAt(x, z, h) {
+        return clamp01(0.42 - 0.04 * clamp01(h / 12) + 0.06 * Math.sin(x * 0.035 + z * 0.04));
+      },
+      baseFertilityAt(x, z, h) {
+        const ravineBoost = smoothstepNum(28, 6, Math.abs(x - REDWOOD_TRAIL_SPEC.centerXAt(z)));
+        return clamp01(0.64 + 0.18 * ravineBoost + 0.06 * clamp01(1 - h / 14));
+      },
+      moistureBias(x, z, _h, conc, slopeDeg) {
+        const ravineFloor = smoothstepNum(32, 8, Math.abs(x - REDWOOD_TRAIL_SPEC.centerXAt(z)));
+        return 0.18 * ravineFloor + 0.06 * clamp01(conc * 2) - Math.max(0, slopeDeg - 18) * 0.01;
+      },
+      exposureAt(x, z, h) {
+        const ridgeOpen = smoothstepNum(18, 85, Math.abs(x - REDWOOD_TRAIL_SPEC.centerXAt(z)));
+        return clamp01(0.12 + 0.22 * ridgeOpen + 0.06 * clamp01(h / 14));
       },
     });
   }

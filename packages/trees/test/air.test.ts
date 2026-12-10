@@ -3,6 +3,8 @@
 // gives none has the scene's fog on every one of them. In every look, the palms' fronds and the wood as well.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { float } from "three/tsl";
 import { ALL_SPECIES, TREE_LOOKS, createTrees, type TreeInstance } from "../src/index.ts";
@@ -40,3 +42,26 @@ for (const look of TREE_LOOKS) {
     for (const [name, fog] of fogOf(look, false)) assert.equal(fog, true, `${name} takes the scene's fog`);
   });
 }
+
+test("scanned real cambium wood evaluates world.air in fragment shader within 16-varying WebGPU budget", () => {
+  const src = readFileSync(resolve("src/engine.ts"), "utf8");
+  assert.doesNotMatch(src, /vWoodAirAdd|vWoodAirMul|vRootAirAdd|vRootAirMul/);
+  assert.match(src, /const seen = world\.air \? intoAir\(lit, vWoodAt\) : lit;/);
+
+  const made = createTrees({
+    trees,
+    species: pick,
+    look: "real",
+    growthModel: "cambium",
+    scans: false,
+    world: { air: (c, at) => c.mul(float(0.5)).add(at.mul(0)) },
+  });
+  const woodMats: { name: string; fog: boolean }[] = [];
+  made.object.traverse((o) => {
+    const m = (o as { material?: { name: string; fog: boolean } }).material;
+    if (m && (m.name.startsWith("trees-wood") || m.name === "trees-roots")) woodMats.push({ name: m.name, fog: m.fog });
+  });
+  made.dispose();
+  assert.ok(woodMats.some((m) => m.name === "trees-wood-0" && !m.fog));
+  assert.ok(woodMats.some((m) => m.name === "trees-roots" && !m.fog));
+});

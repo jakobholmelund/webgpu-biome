@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  REDWOOD_TRAIL_SPEC,
   TERRAIN_SHAPES,
   applyLitterEdaphics,
   applyRootHeaveMounds,
   bakeSubstrateGrid,
+  evalFootpathProfile,
   evalTerrainShapeHeight,
   makePresetTerrain,
   sampleSubstrateCpu,
@@ -79,7 +81,7 @@ test("applyLitterEdaphics acidifies conifer ground and enriches broadleaf humus"
 });
 
 test("preset terrains stay finite and cover expected elevation relief", () => {
-  assert.equal(TERRAIN_SHAPES.length, 6);
+  assert.equal(TERRAIN_SHAPES.length, 7);
   for (const shape of TERRAIN_SHAPES) {
     const g = makePresetTerrain(shape, 120, 2);
     let minH = Infinity;
@@ -92,6 +94,19 @@ test("preset terrains stay finite and cover expected elevation relief", () => {
     }
     assert.ok(maxH - minH > 2, `${shape} should have > 2 m elevation relief`);
   }
+
+  // Footpath spline profile depresses twin ruts, raises mossy shoulders, and fades to 0 on perimeter.
+  const zMid = 12;
+  const cx = REDWOOD_TRAIL_SPEC.centerXAt(zMid);
+  const rutSample = evalFootpathProfile(cx - (REDWOOD_TRAIL_SPEC.rutSpacing ?? 0.48), zMid, REDWOOD_TRAIL_SPEC);
+  const hw = REDWOOD_TRAIL_SPEC.halfWidth ?? 1.45;
+  const shoulderSample = evalFootpathProfile(cx + hw * 1.15, zMid, REDWOOD_TRAIL_SPEC);
+  const rimSample = evalFootpathProfile(158, 158, REDWOOD_TRAIL_SPEC);
+  assert.equal(rutSample.inTread, true);
+  assert.ok(rutSample.heightDelta < -0.04, `expected depressed rut delta < -0.04, got ${rutSample.heightDelta}`);
+  assert.ok(shoulderSample.heightDelta > 0.01, `expected raised shoulder delta > 0.01, got ${shoulderSample.heightDelta}`);
+  assert.equal(rimSample.inTread, false);
+  assert.equal(rimSample.heightDelta, 0);
 });
 
 test("preset erosion preserves exact C0 perimeter heights and applyRootHeaveMounds lifts veteran tree plates", () => {

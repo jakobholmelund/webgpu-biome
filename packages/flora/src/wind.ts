@@ -78,46 +78,46 @@ export interface FloraWindPreset {
 export const FLORA_WIND_PRESETS: Record<FloraArchetype, FloraWindPreset> = {
   cushion: {
     omega0: 22.0,
-    zeta: 0.28,
-    drag: 0.18,
-    maxBendRad: 0.22,
-    flutterBaseHz: 3.4,
-    flutterSlopeHz: 0.48,
-    flutterAmp: 0.028,
-    maxBendScale: 0.36,
+    zeta: 0.34,
+    drag: 0.14,
+    maxBendRad: 0.18,
+    flutterBaseHz: 1.4,
+    flutterSlopeHz: 0.18,
+    flutterAmp: 0.012,
+    maxBendScale: 0.3,
     bellPendulumGain: 0.0,
   },
   rosette: {
     omega0: 7.4,
-    zeta: 0.18,
-    drag: 0.68,
-    maxBendRad: 0.46,
-    flutterBaseHz: 2.6,
-    flutterSlopeHz: 0.52,
-    flutterAmp: 0.062,
-    maxBendScale: 0.85,
+    zeta: 0.22,
+    drag: 0.6,
+    maxBendRad: 0.44,
+    flutterBaseHz: 1.15,
+    flutterSlopeHz: 0.2,
+    flutterAmp: 0.028,
+    maxBendScale: 0.8,
     bellPendulumGain: 0.0,
   },
   forb: {
     omega0: 10.5,
-    zeta: 0.2,
-    drag: 0.62,
-    maxBendRad: 0.44,
-    flutterBaseHz: 2.4,
-    flutterSlopeHz: 0.45,
-    flutterAmp: 0.048,
-    maxBendScale: 0.78,
-    bellPendulumGain: 0.48,
+    zeta: 0.24,
+    drag: 0.55,
+    maxBendRad: 0.4,
+    flutterBaseHz: 1.1,
+    flutterSlopeHz: 0.18,
+    flutterAmp: 0.022,
+    maxBendScale: 0.72,
+    bellPendulumGain: 0.45,
   },
   fungi: {
     omega0: 19.0,
-    zeta: 0.34,
-    drag: 0.24,
-    maxBendRad: 0.16,
-    flutterBaseHz: 4.2,
-    flutterSlopeHz: 0.38,
-    flutterAmp: 0.016,
-    maxBendScale: 0.24,
+    zeta: 0.48,
+    drag: 0.06,
+    maxBendRad: 0.06,
+    flutterBaseHz: 1.0,
+    flutterSlopeHz: 0.08,
+    flutterAmp: 0.002,
+    maxBendScale: 0.14,
     bellPendulumGain: 0.0,
   },
   deadwood: {
@@ -143,14 +143,14 @@ export const FLORA_WIND_PRESETS: Record<FloraArchetype, FloraWindPreset> = {
     bellPendulumGain: 0,
   },
   epiphyte: {
-    omega0: 13.5,
-    zeta: 0.22,
-    drag: 0.78,
-    maxBendRad: 0.54,
-    flutterBaseHz: 3.1,
-    flutterSlopeHz: 0.56,
-    flutterAmp: 0.058,
-    maxBendScale: 0.65,
+    omega0: 12.5,
+    zeta: 0.25,
+    drag: 0.68,
+    maxBendRad: 0.5,
+    flutterBaseHz: 1.3,
+    flutterSlopeHz: 0.22,
+    flutterAmp: 0.028,
+    maxBendScale: 0.6,
     bellPendulumGain: 0.0,
   },
 };
@@ -272,6 +272,7 @@ export interface BoneSpringState {
   velZ: number;
   flutterVal: number;
   flutterPhase: number;
+  flutterAmp?: number;
 }
 
 /** Step one chain slot by `dt` seconds with 2 symplectic substeps (exact mirror of GPU `windStepPass`). */
@@ -283,9 +284,10 @@ export function stepBoneSpringCpu(
   windSpeed: number,
   dt: number,
   phaseSeed = 0,
+  isPromoted = false,
 ): BoneSpringState {
   if (preset.omega0 <= 0 || preset.maxBendScale <= 0) {
-    return { bendX: 0, bendZ: 0, velX: 0, velZ: 0, flutterVal: 0, flutterPhase: 0 };
+    return { bendX: 0, bendZ: 0, velX: 0, velZ: 0, flutterVal: 0, flutterPhase: 0, flutterAmp: 0 };
   }
   const maxR = preset.maxBendRad;
   const tLen = Math.hypot(targetX, targetZ);
@@ -301,6 +303,7 @@ export function stepBoneSpringCpu(
       velZ: 0,
       flutterVal: 0,
       flutterPhase: phaseSeed,
+      flutterAmp: 0,
     };
   }
 
@@ -333,7 +336,8 @@ export function stepBoneSpringCpu(
   }
 
   const speedEff = Math.min(Math.hypot(vx, vz) * 1.4 + windSpeed, 20);
-  const freqHz = preset.flutterBaseHz + preset.flutterSlopeHz * speedEff;
+  const phaseSpeed = isPromoted ? speedEff : Math.min(Math.max(windSpeed, 0), 20);
+  const freqHz = preset.flutterBaseHz + preset.flutterSlopeHz * phaseSpeed;
   const nextPhase = (state.flutterPhase + Math.PI * 2 * freqHz * clampedDt) % (Math.PI * 200);
   const flutterAmp = preset.flutterAmp * Math.min(1.4, speedEff / 7.5);
   const flutterVal = Math.sin(nextPhase + phaseSeed) * flutterAmp;
@@ -345,6 +349,7 @@ export function stepBoneSpringCpu(
     velZ: vz,
     flutterVal,
     flutterPhase: nextPhase,
+    flutterAmp,
   };
 }
 

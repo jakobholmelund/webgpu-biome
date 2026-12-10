@@ -48,7 +48,7 @@ Options:
 
 Targets:
   all, demos, biomes, cycles
-  stage, grass, trees, rocks, flora, biome (or webgpu-*)
+  stage, grass, trees, rocks, flora, biome, clusters (or webgpu-*)
   demo:<pkg>, cycle:<pkg>, <demo-id> (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
   <recipe>, <recipe>/floor, <recipe>/vista
 `);
@@ -162,6 +162,8 @@ const CYCLES = [
   { key: "trees", pkg: "webgpu-trees", query: "?cycle=6", cycles: 6 },
   { key: "grass", pkg: "webgpu-grass", query: "?cycle=6", cycles: 6 },
   { key: "biome", pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", query: "?side=120&edit=0&cycle=4", cycles: 4, uses: ["stage", "grass", "trees", "rocks", "flora"] },
+  { key: "clusters", pkg: "webgpu-clusters", dir: "packages/clusters", example: "packages/clusters/lab", query: "?instances=512&cycle=2", cycles: 2, uses: ["stage"] },
+  { key: "clusters-forest", pkg: "webgpu-clusters", dir: "packages/clusters", example: "packages/clusters/lab", query: "?scene=forest&trees=64&cycle=2", cycles: 2, uses: ["stage"] },
 ];
 
 const CHROME_CANDIDATES = [
@@ -185,6 +187,7 @@ const MIME = {
   ".svg": "image/svg+xml",
   ".wasm": "application/wasm",
   ".ktx2": "application/octet-stream",
+  ".cmesh": "application/octet-stream",
 };
 
 const runSync = (cmd, argv, cwd = ROOT, env = {}) => {
@@ -315,6 +318,7 @@ async function startWorkspaceViteServer(baselineDir) {
         { find: /^webgpu-rocks$/, replacement: resolve(ROOT, "packages/rocks/src/index.ts") },
         { find: /^webgpu-flora$/, replacement: resolve(ROOT, "packages/flora/src/index.ts") },
         { find: /^webgpu-biome$/, replacement: resolve(ROOT, "packages/biome/src/index.ts") },
+        { find: /^webgpu-clusters$/, replacement: resolve(ROOT, "packages/clusters/src/index.ts") },
         { find: /^three\/webgpu$/, replacement: threeWebgpu },
         { find: /^three\/tsl$/, replacement: threeTsl },
         // Three addons import named ESM exports. require.resolve("three") points to its CommonJS entry.
@@ -866,6 +870,7 @@ function detectChangedTargets() {
       else if (p.startsWith("packages/trees/") || p.startsWith("examples/one-tree/")) out.add("trees");
       else if (p.startsWith("packages/rocks/") || p.startsWith("examples/rock-on-slope/")) out.add("rocks");
       else if (p.startsWith("packages/flora/") || p.startsWith("examples/ferns-on-a-bank/")) out.add("flora");
+      else if (p.startsWith("packages/clusters/") || p.startsWith("tooling/cluster-baker/")) out.add("clusters");
       else if (p.startsWith("packages/stage/") || p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
       else if (p.startsWith("examples/grass-under-trees/")) {
         out.add("grass");
@@ -931,12 +936,15 @@ function resolveSelection(tokens) {
   if (hasAll) {
     for (const d of DEMOS) demoKeys.add(d.key);
     for (const b of BIOMES) addBiomeView(b);
-    for (const c of CYCLES) cycleKeys.add(c.key);
+    for (const c of CYCLES) {
+      if (PACKED && (c.key === "clusters" || c.key === "clusters-forest")) continue;
+      cycleKeys.add(c.key);
+    }
     return {
       selectedDemos: DEMOS,
       selectedBiomes: BIOMES,
       selectedBiomeViews: new Map(BIOMES.map((b) => [b, [...BIOME_VIEWS]])),
-      selectedCycles: CYCLES,
+      selectedCycles: CYCLES.filter((c) => cycleKeys.has(c.key)),
     };
   }
 
@@ -953,12 +961,20 @@ function resolveSelection(tokens) {
       continue;
     }
     if (t === "cycles") {
-      for (const c of CYCLES) cycleKeys.add(c.key);
+      for (const c of CYCLES) {
+        if (PACKED && (c.key === "clusters" || c.key === "clusters-forest")) continue;
+        cycleKeys.add(c.key);
+      }
       continue;
     }
     if (shortPkg === "biome" || shortPkg === "stage") {
       for (const b of BIOMES) addBiomeView(b);
       cycleKeys.add("biome");
+      continue;
+    }
+    if (shortPkg === "clusters") {
+      cycleKeys.add("clusters");
+      cycleKeys.add("clusters-forest");
       continue;
     }
     const demoMatch = DEMOS.find((d) => d.key === shortPkg || d.id === t || `demo:${d.key}` === t);
@@ -986,7 +1002,7 @@ function resolveSelection(tokens) {
       continue;
     }
     throw new Error(
-      `Unknown acceptance target ${JSON.stringify(t)}. Valid targets: all, demos, biomes, cycles, grass, trees, rocks, flora, biome, demo:<pkg>, cycle:<pkg>, <recipe>[/floor|/vista]`,
+      `Unknown acceptance target ${JSON.stringify(t)}. Valid targets: all, demos, biomes, cycles, stage, grass, trees, rocks, flora, biome, clusters, demo:<pkg>, cycle:<pkg>, <recipe>[/floor|/vista]`,
     );
   }
 
@@ -1232,10 +1248,21 @@ async function main() {
       if (out.gpuErrors.length > 0 || out.consoleErrors.length > 0) {
         failures.push(`cycle ${c.key}: errors (${[...out.gpuErrors, ...out.consoleErrors].join("; ")})`);
       }
-      const leaked = out.final.geometries > out.warmup.geometries || out.final.textures > out.warmup.textures;
+      const leakedThree = out.final.geometries > out.warmup.geometries || out.final.textures > out.warmup.textures;
+      const leakedRaw =
+        (typeof out.final.rawBuffers === "number" && typeof out.warmup.rawBuffers === "number" && out.final.rawBuffers > out.warmup.rawBuffers) ||
+        (typeof out.final.rawTextures === "number" && typeof out.warmup.rawTextures === "number" && out.final.rawTextures > out.warmup.rawTextures) ||
+        (typeof out.final.rawQuerySets === "number" && typeof out.warmup.rawQuerySets === "number" && out.final.rawQuerySets > out.warmup.rawQuerySets) ||
+        out.report.some(
+          (r) =>
+            (r.afterDisposeRawBuffers ?? 0) > 0 ||
+            (r.afterDisposeRawTextures ?? 0) > 0 ||
+            (r.afterDisposeRawQuerySets ?? 0) > 0,
+        );
+      const leaked = leakedThree || leakedRaw;
       if (leaked) {
         failures.push(
-          `cycle ${c.key}: leaked GPU resources (warmup ${out.warmup.geometries} geo / ${out.warmup.textures} tex -> final ${out.final.geometries} geo / ${out.final.textures} tex)`,
+          `cycle ${c.key}: leaked GPU resources (warmup ${out.warmup.geometries} geo / ${out.warmup.textures} tex -> final ${out.final.geometries} geo / ${out.final.textures} tex; raw bufs ${out.warmup.rawBuffers ?? "-"}->${out.final.rawBuffers ?? "-"}, raw tex ${out.warmup.rawTextures ?? "-"}->${out.final.rawTextures ?? "-"})`,
         );
       }
       results.cycles[c.key] = {
@@ -1244,8 +1271,12 @@ async function main() {
         final: out.final,
         leaked,
       };
+      const rawNote =
+        typeof out.final.rawBuffers === "number"
+          ? `, raw ${out.warmup.rawBuffers}->${out.final.rawBuffers} bufs, ${out.warmup.rawTextures}->${out.final.rawTextures} tex`
+          : "";
       process.stdout.write(
-        `  ${leaked ? "FAIL" : "ok  "} ${c.key}: warmup (${out.warmup.geometries} geo, ${out.warmup.textures} tex) -> final (${out.final.geometries} geo, ${out.final.textures} tex)\n`,
+        `  ${leaked ? "FAIL" : "ok  "} ${c.key}: warmup (${out.warmup.geometries} geo, ${out.warmup.textures} tex) -> final (${out.final.geometries} geo, ${out.final.textures} tex${rawNote})\n`,
       );
     }
 

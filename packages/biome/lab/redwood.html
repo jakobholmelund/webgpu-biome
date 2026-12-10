@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>Old-Growth Redwood Grove — WebGPU Biome</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0b1416;
+      }
+      #view {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      body.hud-hidden #bar,
+      body.hud-hidden #status {
+        display: none !important;
+      }
+      #bar {
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        right: 10px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        pointer-events: none;
+      }
+      #bar .group {
+        pointer-events: auto;
+      }
+      #status {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        z-index: 20;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <header id="bar">
+      <div class="group paper">
+        <span id="mark">Old-Growth Redwood</span>
+        <div class="seg" id="shots" role="group" aria-label="Camera stops">
+          <button type="button" data-shot="1" aria-pressed="true">1 · Trail &amp; Conks</button>
+          <button type="button" data-shot="2" aria-pressed="false">2 · Boulder Ledge</button>
+          <button type="button" data-shot="3" aria-pressed="false">3 · Cathedral Trunks</button>
+          <button type="button" data-shot="4" aria-pressed="false">4 · Sorrel Carpet</button>
+          <button type="button" data-shot="5" aria-pressed="false">5 · Bark Bracket</button>
+          <button type="button" data-shot="6" aria-pressed="false">6 · Sunbeams</button>
+          <button type="button" data-shot="7" aria-pressed="false">7 · Sapling Path</button>
+          <button type="button" data-shot="8" aria-pressed="false">8 · Nurse Log</button>
+        </div>
+      </div>
+      <span class="spacer"></span>
+      <div class="group paper">
+        <button class="plain" id="toggle-hud" type="button" title="Hide panels (H)">Hide UI</button>
+      </div>
+    </header>
+
+    <div id="status" class="paper" role="status">
+      <div id="status-line">Initializing WebGPU Redwood grove…</div>
+      <div class="keys">Keys 1–8 switch views · Drag look · WASD walk · H toggles HUD</div>
+    </div>
+
+    <script type="module" src="./redwood.ts"></script>
+  </body>
+</html>

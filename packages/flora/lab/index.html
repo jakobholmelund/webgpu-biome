@@ -29,6 +29,7 @@
           <button type="button" data-view="plant">One plant</button>
           <button type="button" data-view="patch">A patch</button>
           <button type="button" data-view="seasons">Four seasons</button>
+          <button type="button" data-view="pool">Variant pool</button>
         </div>
         <div class="seg" id="light-seg" role="group" aria-label="Light">
           <button type="button" data-light="morning">Low sun</button>
@@ -36,8 +37,40 @@
           <button type="button" data-light="backlit">Backlit</button>
           <button type="button" data-light="overcast">Overcast</button>
         </div>
+        <div class="seg" id="look-seg" role="group" aria-label="Look">
+          <button type="button" data-look="real">Real</button>
+          <button type="button" data-look="stylized">Stylized</button>
+          <button type="button" data-look="painterly">Painterly</button>
+          <button type="button" data-look="sculpted">Sculpted</button>
+        </div>
+        <div class="seg" id="preset-seg" role="group" aria-label="Quality">
+          <button type="button" data-preset="hero">Hero</button>
+          <button type="button" data-preset="high">High</button>
+          <button type="button" data-preset="medium">Medium</button>
+          <button type="button" data-preset="low">Low</button>
+        </div>
         <label class="check"><input type="checkbox" id="scale-ref" checked /> Scale reference (1 m rule in 10 cm bands, 1.75 m figure)</label>
         <label class="check"><input type="checkbox" id="plate" checked /> Reference plate</label>
+      </section>
+
+      <section id="pool-sec">
+        <h2>Variant pool (DNA)</h2>
+        <div class="row wrap">
+          <button id="pool-grow" type="button">Grow pool (8)</button>
+          <button id="pool-breed" type="button">Breed picked</button>
+          <button id="pool-clear" type="button">Reset mesh</button>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <label for="pool-spread">Mutation / spread <span id="pool-spread-val">24%</span></label>
+          <input id="pool-spread" type="range" min="0" max="60" value="24" />
+        </div>
+        <div class="seg" id="pool-locks" role="group" aria-label="Locked loci"></div>
+        <div class="seg" id="pool-chips" role="group" aria-label="Picked pool variants"></div>
+        <div class="row wrap">
+          <button id="pool-copy" type="button">Copy pool JSON</button>
+          <button id="pool-export" type="button">Export pool</button>
+        </div>
+        <p id="pool-summary" class="note">Not grown yet — using default species template.</p>
       </section>
 
       <section>

@@ -5,7 +5,7 @@
 import { ALL_SPECIES } from "webgpu-trees";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, evalPhenology } from "./climate.ts";
 import { type EcotoneRules, type SolvedBiome, solveBiomeStrata } from "./ecotone.ts";
-import { type SubstrateGrid, type TerrainShape, makePresetTerrain } from "./substrate.ts";
+import { REDWOOD_TRAIL_SPEC, type SubstrateGrid, type TerrainShape, evalFootpathProfile, makePresetTerrain } from "./substrate.ts";
 import { type WaterConfig } from "./water.ts";
 
 export type BiomeRecipeId =
@@ -14,7 +14,8 @@ export type BiomeRecipeId =
   | "montaneValley"
   | "mediterraneanKarst"
   | "borealTaiga"
-  | "palmLagoon";
+  | "palmLagoon"
+  | "coastRedwood";
 
 export type BiomePose = readonly [number, number, number, number, number];
 export type BiomeCameraStops = Partial<Record<"edge" | "under" | "floor", BiomePose>>;
@@ -598,6 +599,83 @@ export const BIOME_ECOLOGY_SPECS: Record<BiomeRecipeId, BiomeEcologySpec> = {
         { row: 2, weight: 1.6, niche: { light: [0.35, 1.0], moisture: [0.54, 0.78], elevation: [0.25, 6.0] } },
         { row: 3, weight: 2.1, niche: { light: [0.38, 1.0], moisture: [0.74, 1.0], elevation: [-0.8, 1.4] } },
         { row: 4, weight: 1.9, niche: { light: [0.35, 0.95], moisture: [0.76, 1.0], elevation: [-0.8, 1.2] } },
+      ],
+    },
+  },
+  coastRedwood: {
+    id: "coastRedwood",
+    title: "Coast Redwood Grove",
+    shortTitle: "Redwood",
+    subtitle: "Cathedral Western red cedar, Douglas fir & hemlock over a double-rut duff footpath, mossy granite terraces, hollow nurse logs, sword ferns & wood sorrel.",
+    terrain: "redwood-ravine",
+    defaultSide: 320,
+    climate: {
+      ...DEFAULT_CLIMATE,
+      latitude: 41.4,
+      day: 172,
+      hour: 6.95,
+      windHeading: 260,
+      windSpeed: 2.2,
+      wetness: 0.24,
+      lichen: 0.14,
+      atmosphere: { ...DEFAULT_CLIMATE.atmosphere, turbidity: 2.35, hazeDensity: 1.75, hazeScaleHeight: 165 },
+    },
+    vista: [1.76, 40, 3.0, -0.10, -0.06],
+    views: {
+      edge: [-3.78, 28, 1.72, -0.45, -0.09],
+      under: [-0.4, 25.5, 1.75, -0.34, 0.11],
+      floor: [2.22, 28, 0.84, 0.08, -0.10],
+    },
+    rules: {
+      continuousCanopy: true,
+      treeSpacing: 4.2,
+      maxTrees: 2600,
+      rockSlopeDeg: 28,
+      maxCanopyShelterForGrass: 0.28,
+      maxLitterForGrass: 0.30,
+      allowDryBareGround: true,
+      pathFn(x, z) {
+        return evalFootpathProfile(x, z, REDWOOD_TRAIL_SPEC).inTread ? "bare" : null;
+      },
+      maxRocks: 1050,
+      rocks: [
+        { speciesId: "mossyWoodlandBoulder", mode: "outcrop", spacing: 6.4, colonyRadius: 9, weight: 1.35, niche: { moisture: [0.35, 0.98], maxSlopeDeg: 28 }, scaleRange: [0.85, 1.65] },
+        { speciesId: "graniteErratic", mode: "outcrop", spacing: 11.5, colonyRadius: 10, weight: 0.9, niche: { maxSlopeDeg: 26 }, scaleRange: [0.85, 1.55] },
+        { speciesId: "screeTalus", mode: "talus-foot", spacing: 4.4, colonyRadius: 7, weight: 0.95, suppressesTurf: false, niche: { minSlopeDeg: 14, maxSlopeDeg: 36 }, scaleRange: [0.7, 1.25] },
+      ],
+      overstory: [
+        { speciesName: "Western red cedar", weight: 4.8, role: "canopy", scaleRange: [1.3, 1.75], niche: { moisture: [0.30, 0.98], soilPh: [0.20, 0.72], maxSlopeDeg: 30 } },
+        { speciesName: "Douglas fir", weight: 2.8, role: "canopy", scaleRange: [1.15, 1.55], niche: { moisture: [0.22, 0.92], maxSlopeDeg: 30 } },
+        { speciesName: "Western hemlock", weight: 2.6, role: "canopy", scaleRange: [1.0, 1.38], niche: { moisture: [0.34, 0.98], maxSlopeDeg: 30 } },
+        { speciesName: "Sitka spruce", weight: 1.3, role: "canopy", scaleRange: [1.05, 1.38], niche: { moisture: [0.40, 0.98], maxSlopeDeg: 28 } },
+        { speciesName: "Red alder", weight: 0.55, role: "pioneer", niche: { moisture: [0.45, 0.98], maxSlopeDeg: 25 } },
+        { speciesName: "Elder", weight: 0.25, role: "mantle", scaleRange: [0.50, 0.85], niche: { moisture: [0.32, 0.95], maxSlopeDeg: 28 } },
+      ],
+      maxFlora: 40000,
+      maxEpiphytes: 3400,
+      flora: [
+        { speciesId: "swordFern", spacing: 0.65, colonyRadius: 15.0, weight: 4.2, minShelter: 0.03, niche: { moisture: [0.30, 0.98], maxSlopeDeg: 30 }, scaleRange: [1.15, 1.85] },
+        { speciesId: "ladyFern", spacing: 0.88, colonyRadius: 12.0, weight: 2.3, minShelter: 0.05, niche: { moisture: [0.36, 0.98], maxSlopeDeg: 28 }, scaleRange: [1.0, 1.55] },
+        { speciesId: "woodSorrel", spacing: 0.30, colonyRadius: 24.0, weight: 5.4, minShelter: 0.04, clonal: true, suppressesTurf: true, niche: { moisture: [0.32, 0.98], maxSlopeDeg: 28 }, scaleRange: [1.45, 2.20] },
+        { speciesId: "nurseLog", spacing: 4.0, colonyRadius: 10.0, weight: 1.7, minShelter: 0.06, suppressesTurf: true, niche: { moisture: [0.32, 0.98], maxSlopeDeg: 22 }, scaleRange: [1.15, 1.65] },
+        { speciesId: "bilberry", spacing: 2.0, colonyRadius: 5.5, weight: 0.35, minShelter: 0.12, niche: { soilPh: [0.15, 0.58], moisture: [0.28, 0.88], maxSlopeDeg: 28 } },
+        { speciesId: "chanterelle", spacing: 3.4, colonyRadius: 3.0, weight: 0.45, minMycorrhiza: 0.22, niche: { moisture: [0.40, 0.92], maxSlopeDeg: 22 } },
+        { speciesId: "boletus", spacing: 3.6, colonyRadius: 3.0, weight: 0.40, minMycorrhiza: 0.22, niche: { maxSlopeDeg: 22 } },
+        { speciesId: "flyAgaric", spacing: 3.5, colonyRadius: 2.8, weight: 0.40, minMycorrhiza: 0.22, niche: { soilPh: [0.15, 0.60], maxSlopeDeg: 22 } },
+      ],
+      epiphytes: [
+        { speciesId: "tinderConk", hostSpecies: ["Western red cedar", "Douglas fir", "Western hemlock", "Sitka spruce"], attachment: "trunk-shelf", chance: 0.42, minShelter: 0.20, scaleRange: [0.95, 1.45] },
+        { speciesId: "turkeyTail", hostSpecies: ["Western red cedar", "Douglas fir", "Red alder"], attachment: "trunk-shelf", chance: 0.32, minMoisture: 0.38, scaleRange: [0.9, 1.35] },
+        { speciesId: "beardLichen", hostSpecies: ["Western hemlock", "Douglas fir", "Sitka spruce"], attachment: "bough-curtain", chance: 0.55, minShelter: 0.22 },
+        { speciesId: "swordFern", hostSpecies: ["mossyWoodlandBoulder", "graniteErratic"], attachment: "rock-crest", chance: 0.62, minMoisture: 0.36, scaleRange: [0.42, 0.72] },
+        { speciesId: "swordFern", hostSpecies: ["nurseLog"], attachment: "log-crest", chance: 0.78, minShelter: 0.22, scaleRange: [0.38, 0.65] },
+        { speciesId: "woodSorrel", hostSpecies: ["nurseLog"], attachment: "log-crest", chance: 0.72, minShelter: 0.24, scaleRange: [0.7, 1.05] },
+      ],
+      turf: [
+        { row: 0, weight: 0.62, niche: { light: [0.76, 1.0], elevation: [6.0, 24], moisture: [0.42, 0.92] } },
+        { row: 1, weight: 0.56, niche: { light: [0.78, 1.0], elevation: [6.0, 24], moisture: [0.22, 0.65] } },
+        { row: 2, weight: 0.58, niche: { light: [0.76, 1.0], elevation: [6.0, 24], moisture: [0.38, 0.85] } },
+        { row: 3, weight: 0.56, niche: { light: [0.76, 1.0], elevation: [6.0, 24], soilPh: [0.15, 0.56] } },
       ],
     },
   },

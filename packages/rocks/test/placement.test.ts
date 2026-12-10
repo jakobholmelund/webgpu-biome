@@ -54,6 +54,13 @@ test("sink lowers a stone; y given outright is used as it is", () => {
   assert.equal(r.y, 2.75);
 });
 
+test("packRocks aligns cliffs downslope when yaw is omitted on sloped ground", () => {
+  const dropPlusZ = readRock(packRocks([{ x: 0, z: 0, species: 1 }], species, (_x, z) => -0.4 * z), 0);
+  const dropPlusX = readRock(packRocks([{ x: 0, z: 0, species: 1 }], species, (x) => -0.4 * x), 0);
+  assert.ok(Math.abs(dropPlusZ.yaw - 0) < 1e-4 || Math.abs(dropPlusZ.yaw - Math.PI * 2) < 1e-4, `expected ~0, got ${dropPlusZ.yaw}`);
+  assert.ok(Math.abs(dropPlusX.yaw - Math.PI / 2) < 1e-4, `expected ~PI/2, got ${dropPlusX.yaw}`);
+});
+
 test("a species not in the list, or a number that is no number, is refused with what is wrong", () => {
   assert.throws(() => packRocks([{ x: 0, z: 0, species: 2 }], species), /species 2 is not in the species list/);
   assert.throws(() => packRocks([{ x: 0, z: 0, species: ROCK_SPECIES.limestoneKarstLedge }], species), /is not in the species list/);

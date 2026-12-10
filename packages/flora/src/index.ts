@@ -14,14 +14,26 @@ export {
   FLORA_ATLAS_ROWS,
   FLORA_ATLAS_WIDTH,
   FLORA_SCAN_CELL,
+  FLORA_SCAN_CELL_COUNT,
+  FLORA_SCAN_CELL_IDS,
+  FLORA_SCAN_HALF_CELL,
+  FLORA_SCAN_HALF_HEIGHT,
+  FLORA_SCAN_HALF_WIDTH,
   FLORA_SCAN_HEIGHT,
   FLORA_SCAN_WIDTH,
   type FloraAtlasCell,
   type FloraScanAtlases,
+  type FloraScanCellId,
+  type FloraScanResolution,
+  clearFloraCaches,
+  floraCellsForSpecies,
   loadFloraScanAtlases,
+  makeFloraAtlasArray,
   makeFloraAtlasTexture,
+  makePlaceholderFloraNormalArray,
   makePlaceholderFloraNormalTexture,
 } from "./atlas.ts";
+export { type BakeFloraVertexAoParams, bakeFloraVertexAo } from "./ao.ts";
 export {
   FLORA_ALPHA_CUT,
   type FloraPixels,
@@ -32,8 +44,10 @@ export {
   type Flora,
   type FloraEnvironment,
   type FloraOptions,
+  type FloraStandIn,
   type FloraWorld,
   createFlora,
+  createFloraStandIn,
 } from "./engine.ts";
 export {
   ALL_FLORA_SPECIES,
@@ -47,6 +61,26 @@ export {
   evalFloraSeason,
 } from "./species.ts";
 export {
+  FLORA_PRESETS,
+  FLORA_QUALITY_TIERS,
+  type FloraPreset,
+  type FloraQualityTier,
+  applyFloraPreset,
+  resolveFloraQualityScan,
+} from "./presets.ts";
+export {
+  DEFAULT_FLORA_STYLE,
+  FLORA_LOOKS,
+  FLORA_LOOK_STYLES,
+  FLORA_STYLE_RANGES,
+  type FloraLook,
+  type FloraStyle,
+  PAINTERLY_FLORA_STYLE,
+  REAL_FLORA_STYLE,
+  SCULPTED_FLORA_STYLE,
+  checkFloraStyle,
+} from "./styles.ts";
+export {
   FLORA_STRIDE,
   type FloraScatterRule,
   type FloraSiteSample,
@@ -58,7 +92,9 @@ export {
   stampTurfSuppression,
 } from "./scatter.ts";
 export {
+  type FloraGeometryOptions,
   makeArchetypeGeometry,
+  makeArtistConkGeometry,
   makeBracketGeometry,
   makeCushionGeometry,
   makeDeadwoodGeometry,
@@ -67,8 +103,68 @@ export {
   makeFungiGeometry,
   makeRosetteGeometry,
 } from "./geometry.ts";
-export { type FloraPlacement, type PackedFlora, packFlora, readFlora } from "./placement.ts";
+export { type FloraPlacement, type PackedFlora, courseFlora, packFlora, readFlora } from "./placement.ts";
 export { FLORA_SPECIES_RULES, type FloraPresetResult, type FloraSpeciesRule, checkFloraSpecies, parseFloraSpecies } from "./preset.ts";
+export {
+  FLORA_STIR_REACH_M,
+  FLORA_TRAIL_GAP_M,
+  FLORA_TRAIL_UP_DRY_S,
+  FLORA_TRAIL_UP_WET_S,
+  type FloraStir,
+  type FloraThing,
+  type FloraThingResponse,
+  type FloraThingSampleInput,
+  type FloraTrailPoint,
+  MAX_FLORA_THINGS,
+  MAX_FLORA_TRAIL,
+  evalFloraThingResponseCpu,
+  isFloraFlexibleForThings,
+} from "./things.ts";
+export {
+  type BreedFloraOptions,
+  FLORA_INFLORESCENCES,
+  FLORA_LOCUS_NAMES,
+  type FloraDna,
+  type FloraEcopheneLocus,
+  type FloraInflorescence,
+  type FloraLaminaLocus,
+  type FloraLocusName,
+  type FloraMechanicsLocus,
+  type FloraPhyllotaxisLocus,
+  type FloraReproductiveLocus,
+  breedFloraCohort,
+  clampFloraDna,
+  crossoverFloraDna,
+  decodeFloraDna,
+  encodeFloraDna,
+  floraDnaToSpecies,
+  mutateFloraDna,
+  speciesToFloraDna,
+} from "./dna.ts";
+export {
+  type CantileverAxisOptions,
+  type CantileverAxisResult,
+  type CircinateCrozierOptions,
+  evalCircinateCrozierCurve,
+  FLORA_ECOPHENES,
+  type FloraEcophene,
+  type FloraPoolEntryRecipe,
+  type FloraPoolRecipe,
+  type FloraVariantMetrics,
+  type FloraVariantPool,
+  type FloraVariantSet,
+  type GrowFloraPoolAsyncOptions,
+  type GrowFloraPoolOptions,
+  type GrowFloraVariantOptions,
+  type GrownFloraVariant,
+  floraPoolFromRecipe,
+  growFloraPool,
+  growFloraPoolAsync,
+  growFloraVariant,
+  parseFloraPoolRecipe,
+  pickFloraVariants,
+  solveCantileverAxis,
+} from "./grow.ts";
 export {
   FLORA_WIND_PRESETS,
   MAX_WIND_FORCES,

@@ -5,11 +5,26 @@
 //   A: solid rock & root-collar proximity mask for waterline intersection foam
 
 import * as THREE from "three/webgpu";
-import { abs, clamp, cos, floor, float, fract, int, ivec2, length, max, mix, select, sin, smoothstep, step, texture, textureLoad, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, abs, bitXor, clamp, cos, dot, floor, float, fract, int, ivec2, length, log2, max, min, mix, select, shiftRight, sin, smoothstep, step, storage, texture, textureLoad, uint, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { TREE_STRIDE, type TreeSpecies, type Trees } from "webgpu-trees";
 import { ROCK_STRIDE, type RockSpecies } from "webgpu-rocks";
 import { snapOrthoShadowCamera } from "webgpu-stage";
-import { type BiomeSubstrate, type SubstrateGrid, type TerrainShape, evalHorizonTerrainHeight } from "./substrate.ts";
+import { type BiomeSubstrate, type SubstrateBounds, type SubstrateGrid, type TerrainShape, evalHorizonTerrainHeight } from "./substrate.ts";
+import {
+  VSM_CLIP_PAGE_COUNT,
+  VSM_DEPTH_HALF,
+  VSM_FLAG_DIRTY_RECENT,
+  VSM_FLAG_RESIDENT,
+  VSM_HALF_EXTENTS,
+  VSM_PAGE_RES,
+  VSM_PAGE_SIZES_M,
+  VSM_PAGE_TABLE_WORDS,
+  VSM_PHYS_TEX_H,
+  VSM_PHYS_TEX_W,
+  VSM_STATE_WORDS,
+  VSM_VIRTUAL_PAGES,
+  type VsmLightBasis,
+} from "./vsmShadows.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -33,18 +48,51 @@ export interface BiomeShadows {
   readonly cascadeSampleDepthTex: THREE.DepthTexture;
   readonly cascadeCamera: THREE.OrthographicCamera;
   readonly cascadeCullCamera: THREE.PerspectiveCamera;
+  readonly cascadeViewProj: THREE.Matrix4;
+  readonly cascadeResolution: number;
+  readonly cascadeEnabled: boolean;
+  readonly cascadeReversedDepth: boolean;
+  readonly vsmEnabled: boolean;
+  readonly vsmPhysicalDepthTex: THREE.DepthTexture;
+  readonly vsmPhysicalRt: THREE.RenderTarget;
+  readonly vsmStateAttr: THREE.StorageBufferAttribute;
+  readonly vsmStateData: Uint32Array;
+  readonly vsmPageTableTex: THREE.DataTexture;
+  readonly vsmBasisU: THREE.Vector3;
+  readonly vsmBasisV: THREE.Vector3;
+  readonly vsmOrigins: readonly THREE.Vector4[];
+  readonly vsmDepthInfo: THREE.Vector4;
+  readonly vsmCamPos: THREE.Vector3;
+  readonly vsmCanopyTransmittance: boolean;
+  readonly vsmDebugMode: number;
+  readonly bounds: SubstrateBounds;
   readonly resolution: number;
-  /** Ground-level sun visibility `(R * G)` blended with the real-time 2048x2048 near shadow cascade (`0..50 m`). */
+  /** Ground-level sun visibility `(R * G)` blended with the active real-time shadow map (VSM 16K or 1536 near cascade). */
   groundSunAt(xz: Vec2, yWorld?: Float): Float;
-  /** 3D world-space sun visibility `0..1` for trees (`ridge/gorge/cliff` + real-time near cascade). */
+  /** 3D world-space sun visibility `0..1` for trees (`ridge/gorge/cliff` + real-time shadow). */
   treeSunAt3d(at: Vec3): Float;
-  /** Per-fragment direct-sun shadow factor (`0..1`) on near-tier bark & limbs (`0..48 m` near cascade only). */
+  /** Tight-bias real-time shadow + far canopy/ridge shadows for understory flora, logs & trunk brackets. */
+  floraSunAt3d(at: Vec3, normal: Vec3): Float;
+  /** Per-fragment direct-sun shadow factor (`0..1`) on near-tier bark & limbs. */
   woodSunAt3d(at: Vec3, normal: Vec3): Float;
+  /** Branchless VSM debug overlay color (`vec4(rgb, alpha)`; alpha == 0 when debug mode is shaded). */
+  vsmDebugColorAt(posW: Vec3): THREE.Node<"vec4">;
   /** Solid boulder, cliff, and root-collar proximity mask `[0..1]` for shoreline foam. */
   obstacleAt(xz: Vec2): Float;
   /** Update texel-snapped near cascade orthographic camera & view-projection uniforms for this frame. */
   updateCascadeCamera(camera: THREE.PerspectiveCamera, sun: THREE.Vector3, reversedDepth: boolean): void;
-  /** Disable near cascade sampling (falls back cleanly to `shadowTex`). */
+  /** Activate or update Stage 2 VSM shader uniforms & texture binding (`cascadeDepthNode` swaps to `vsmPhysicalDepthTex`). */
+  setVsmActive(opts: {
+    active: boolean;
+    camPos: readonly [number, number, number];
+    basis: VsmLightBasis;
+    originsU: Int32Array;
+    originsV: Int32Array;
+    reversedDepth: boolean;
+    canopyTransmittance: boolean;
+    debugMode: number;
+  }): void;
+  /** Disable near cascade & VSM sampling (falls back cleanly to `shadowTex`). */
   disableCascade(): void;
   /** Update dynamic tree/rock obstacles after sandbox mutations. */
   setObjects(trees: Float32Array, rocks: Float32Array): void;
@@ -200,6 +248,47 @@ export function createBiomeShadows(opts: {
     depthTexture: cascadeSampleDepthTex,
   });
   const cascadeDepthNode = texture(cascadeSampleDepthTex);
+
+  // Stage 2 Paged 16K x 16K VSM Physical Pool + Consolidated `vsmState` Storage Buffer (`+0` textures on BiomeGround!).
+  const vsmPhysicalDepthTex = new THREE.DepthTexture(VSM_PHYS_TEX_W, VSM_PHYS_TEX_H);
+  vsmPhysicalDepthTex.type = THREE.FloatType;
+  vsmPhysicalDepthTex.generateMipmaps = false;
+  const vsmPhysicalRt = new THREE.RenderTarget(VSM_PHYS_TEX_W, VSM_PHYS_TEX_H, {
+    count: 0,
+    samples: 0,
+    depthBuffer: true,
+    depthTexture: vsmPhysicalDepthTex,
+  });
+  const vsmStateData = new Uint32Array(VSM_STATE_WORDS);
+  const vsmStateAttr = new THREE.StorageBufferAttribute(vsmStateData, 1);
+  const vsmStateNode = storage(vsmStateAttr, "uint", VSM_STATE_WORDS).toReadOnly();
+  const vsmPageTableBytes = new Uint8Array(VSM_PAGE_TABLE_WORDS * 4);
+  for (let k = 0; k < VSM_PAGE_TABLE_WORDS; k++) vsmPageTableBytes[k * 4] = 255;
+  const vsmPageTableTex = new THREE.DataTexture(
+    vsmPageTableBytes,
+    VSM_VIRTUAL_PAGES,
+    VSM_CLIP_PAGE_COUNT / VSM_VIRTUAL_PAGES * 5,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  vsmPageTableTex.colorSpace = THREE.NoColorSpace;
+  vsmPageTableTex.magFilter = THREE.NearestFilter;
+  vsmPageTableTex.minFilter = THREE.NearestFilter;
+  vsmPageTableTex.generateMipmaps = false;
+  vsmPageTableTex.needsUpdate = true;
+
+  const uVsmBasisU = uniform(new THREE.Vector3(1, 0, 0));
+  const uVsmBasisV = uniform(new THREE.Vector3(0, 0, 1));
+  const uVsmCamPos = uniform(new THREE.Vector3(0, 0, 0));
+  /** `(zAnchor + depthHalf, 1 / (2 * depthHalf), vsmMode + revFlag, debugMode + canopyFlag)` */
+  const uVsmDepth = uniform(new THREE.Vector4(VSM_DEPTH_HALF, 1 / (2 * VSM_DEPTH_HALF), 0, 0));
+  const uVsmMode = uniform(0); // 0 = cascade/off, 1 = vsm active
+  const uVsmCanopy = uniform(1); // 0 | 1
+  const uVsmDebug = uniform(0); // 0..4
+  const uVsmOrigins = VSM_HALF_EXTENTS.map((_, i) =>
+    uniform(new THREE.Vector4(-64, -64, VSM_PAGE_SIZES_M[i], 1 / VSM_PAGE_SIZES_M[i])),
+  );
+
   const cascadeCamera = new THREE.OrthographicCamera(
     -CASCADE_HALF_M,
     CASCADE_HALF_M,
@@ -213,6 +302,7 @@ export function createBiomeShadows(opts: {
   /** `(enabled, reversedDepth, invRes, halfExtent)` */
   const uCascadeInfo = uniform(new THREE.Vector4(0, 1, 1 / CASCADE_RES, CASCADE_HALF_M));
   const uSunY = uniform(0.5);
+  const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
 
   const uArea = uniform(new THREE.Vector4(bounds.x0, bounds.z0, 1 / Math.max(1e-4, bounds.width), 1 / Math.max(1e-4, bounds.depth)));
   const uHeightRange = uniform(new THREE.Vector2(hMin, hSpan));
@@ -489,43 +579,221 @@ export function createBiomeShadows(opts: {
     lastRetention = foliageRetention;
   };
 
+  const selectVsmOrigin = Fn(([clipF]: [Float]) =>
+    select(
+      clipF.lessThan(0.5),
+      uVsmOrigins[0],
+      select(
+        clipF.lessThan(1.5),
+        uVsmOrigins[1],
+        select(clipF.lessThan(2.5), uVsmOrigins[2], select(clipF.lessThan(3.5), uVsmOrigins[3], uVsmOrigins[4])),
+      ),
+    ),
+  );
+
+  // Returns vec4(wordF32_bits_as_uint_via_data, residentF, lu, lv) — wait: return packed via two Fn calls or single vec4 + uint lookup!
+  const evalVsmLookupFn = Fn(([posW, clipOffset]: [Vec3, Float]) => {
+    const distV = length(posW.sub(uVsmCamPos)).toConst();
+    const baseC = clamp(floor(log2(max(distV.mul(0.2), float(1.0)))), float(0), float(4)).toConst();
+    const c = min(baseC.add(clipOffset), float(4.0)).toConst();
+    const org = selectVsmOrigin(c).toConst();
+    const pu = dot(posW, uVsmBasisU).mul(org.w).toConst();
+    const pv = dot(posW, uVsmBasisV).mul(org.w).toConst();
+    const wu = floor(pu).toConst();
+    const wv = floor(pv).toConst();
+    const inWin = wu
+      .greaterThanEqual(org.x)
+      .and(wu.lessThan(org.x.add(float(VSM_VIRTUAL_PAGES))))
+      .and(wv.greaterThanEqual(org.y))
+      .and(wv.lessThan(org.y.add(float(VSM_VIRTUAL_PAGES))))
+      .toConst();
+    const wrapU = uint(int(wu)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)).toConst();
+    const wrapV = uint(int(wv)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)).toConst();
+    const idx = uint(c).mul(uint(VSM_CLIP_PAGE_COUNT)).add(wrapV.mul(uint(VSM_VIRTUAL_PAGES))).add(wrapU).toConst();
+    const word = vsmStateNode.element(select(inWin, idx, uint(0))).toConst();
+    const resident = select(inWin.and(word.bitAnd(uint(VSM_FLAG_RESIDENT)).notEqual(uint(0))), float(1.0), float(0.0));
+    // Encode idx if resident else 0, wait: we can return vec4(float(idx), resident, pu - wu, pv - wv) — idx <= 81919 is exact in f32!
+    // Even better: encode (physY * 32 + physX) in x (< 512 exact!), (resident + ageAndDirty) in y!
+    const physSlot = word.shiftRight(uint(5)).bitAnd(uint(15)).mul(uint(32)).add(word.bitAnd(uint(31)));
+    return vec4(float(physSlot), resident, pu.sub(wu), pv.sub(wv));
+  });
+
   const sampleCascadeTap = (posW: Vec3, extraBias: Float): Vec2 => {
-    const clip = uCascadeVP.mul(vec4(posW, 1));
-    const uvC = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5)));
-    const zRec = clip.z;
-    const boxDist = max(abs(clip.x), abs(clip.y)).mul(uCascadeInfo.w);
-    const inRange = float(1)
+    // Shared loop-free cascade + Stage 2 Paged 16K VSM receiver evaluation (exact 9 textureLoad calls, compact WGSL).
+    const useVsm = uVsmMode.greaterThan(0.5).toConst();
+    const rev = uCascadeInfo.y.greaterThan(0.5).toConst();
+
+    // 1. Legacy 1536x1536 cascade coordinates
+    const clipC = uCascadeVP.mul(vec4(posW, 1)).toConst();
+    const uvC = vec2(clipC.x.mul(0.5).add(0.5), float(0.5).sub(clipC.y.mul(0.5))).toConst();
+    const zRecC = clipC.z.toConst();
+    const boxDist = max(abs(clipC.x), abs(clipC.y)).mul(uCascadeInfo.w);
+    const inRangeC = float(1)
       .sub(smoothstep(float(38.0), float(46.5), boxDist))
       .mul(uCascadeInfo.x)
-      .mul(step(float(0.002), zRec))
-      .mul(step(zRec, float(0.998)));
-    const bias = extraBias.add(float(0.0028).mul(float(1).sub(clamp(uSunY, float(0.1), float(1)))));
+      .mul(step(float(0.002), zRecC))
+      .mul(step(zRecC, float(0.998)))
+      .toConst();
+    const biasC = extraBias.add(float(0.0028).mul(float(1).sub(clamp(uSunY, float(0.1), float(1))))).toConst();
+    const stC = uvC.mul(float(CASCADE_RES)).toConst();
 
-    // Deterministic, zero-noise C1 quadratic B-spline 3x3 PCF filter using textureLoad on the 2048x2048 DepthTexture.
-    const st = uvC.mul(float(CASCADE_RES));
-    const ic = floor(st);
-    const f = fract(st);
-    const wx0 = float(1).sub(f.x).mul(float(1).sub(f.x)).mul(0.5);
-    const wx1 = float(0.5).add(f.x.mul(float(1).sub(f.x)));
-    const wx2 = f.x.mul(f.x).mul(0.5);
-    const wy0 = float(1).sub(f.y).mul(float(1).sub(f.y)).mul(0.5);
-    const wy1 = float(0.5).add(f.y.mul(float(1).sub(f.y)));
-    const wy2 = f.y.mul(f.y).mul(0.5);
-    const rev = uCascadeInfo.y.greaterThan(0.5);
+    // 2. Stage 2 VSM primary + 1-level fallback clipmap lookup (2 Fn calls, branchless)
+    const l0 = evalVsmLookupFn(posW, float(0.0)).toConst();
+    const l1 = evalVsmLookupFn(posW, float(1.0)).toConst();
+    const use0 = l0.y.greaterThan(0.5).toConst();
+    const hasWin = use0.or(l1.y.greaterThan(0.5)).toConst();
+    const winSlotF = select(use0, l0.x, l1.x).toConst();
+    const lu = clamp(select(use0, l0.z, l1.z), float(0.001), float(0.999)).toConst();
+    const lv = clamp(select(use0, l0.w, l1.w), float(0.001), float(0.999)).toConst();
+    const physSlotU = uint(winSlotF).toConst();
+    const physX = physSlotU.bitAnd(uint(31)).toConst();
+    const physY = physSlotU.shiftRight(uint(5)).toConst();
+    const minPxV = vec2(float(physX.mul(uint(VSM_PAGE_RES))), float(physY.mul(uint(VSM_PAGE_RES)))).toConst();
+    const maxPxV = minPxV.add(float(VSM_PAGE_RES - 1)).toConst();
+    const stV = minPxV.add(vec2(lu, lv).mul(float(VSM_PAGE_RES))).toConst();
+    const zStdV = uVsmDepth.x.sub(dot(posW, uSunDir)).mul(uVsmDepth.y).toConst();
+    const zRecV = select(rev, float(1).sub(zStdV), zStdV).toConst();
+    const inRangeV = select(hasWin, float(1), float(0))
+      .mul(step(float(0.002), zRecV))
+      .mul(step(zRecV, float(0.998)))
+      .toConst();
+    const distV = length(posW.sub(uVsmCamPos)).toConst();
+    const c0 = clamp(floor(log2(max(distV.mul(0.2), float(1.0)))), float(0), float(4)).toConst();
+    const winC = select(use0, c0, min(c0.add(1.0), float(4.0))).toConst();
+    const pageSizeV = float(1.0).mul(select(winC.lessThan(0.5), float(1), select(winC.lessThan(1.5), float(2), select(winC.lessThan(2.5), float(4), select(winC.lessThan(3.5), float(8), float(16)))))).toConst();
+    const biasV = extraBias
+      .mul(0.26)
+      .add(float(0.00018).mul(pageSizeV).mul(float(2.0).sub(clamp(uSunY, float(0.15), float(1)))))
+      .toConst();
+
+    // 3. Mux coordinates ONCE into `let` consts before the 9 textureLoad calls
+    const st = select(useVsm, stV, stC).toConst();
+    const minPx = select(useVsm, minPxV, vec2(0.0)).toConst();
+    const maxPx = select(useVsm, maxPxV, vec2(CASCADE_RES - 1)).toConst();
+    const zRec = select(useVsm, zRecV, zRecC).toConst();
+    const bias = select(useVsm, biasV, biasC).toConst();
+    const inRange = select(useVsm, inRangeV, inRangeC).toConst();
+
+    const ic = floor(st).toConst();
+    const f = fract(st).toConst();
+    const wx0 = float(1).sub(f.x).mul(float(1).sub(f.x)).mul(0.5).toConst();
+    const wx1 = float(0.5).add(f.x.mul(float(1).sub(f.x))).toConst();
+    const wx2 = f.x.mul(f.x).mul(0.5).toConst();
+    const wy0 = float(1).sub(f.y).mul(float(1).sub(f.y)).mul(0.5).toConst();
+    const wy1 = float(0.5).add(f.y.mul(float(1).sub(f.y))).toConst();
+    const wy2 = f.y.mul(f.y).mul(0.5).toConst();
 
     const tapAt = (ox: number, oy: number): Float => {
-      const clampedPx = clamp(ic.add(vec2(ox, oy)), vec2(0), vec2(CASCADE_RES - 1));
-      const zTex = textureLoad(cascadeDepthNode, ivec2(clampedPx), int(0)).r;
+      const clampedPx = clamp(ic.add(vec2(ox, oy)), minPx, maxPx);
+      const zTex = textureLoad(cascadeDepthNode, ivec2(clampedPx), int(0)).r.toConst();
       return select(rev, step(zTex, zRec.add(bias)), step(zRec.sub(bias), zTex));
     };
 
     const row0 = tapAt(-1, -1).mul(wx0).add(tapAt(0, -1).mul(wx1)).add(tapAt(1, -1).mul(wx2));
     const row1 = tapAt(-1, 0).mul(wx0).add(tapAt(0, 0).mul(wx1)).add(tapAt(1, 0).mul(wx2));
     const row2 = tapAt(-1, 1).mul(wx0).add(tapAt(0, 1).mul(wx1)).add(tapAt(1, 1).mul(wx2));
-    const pcf = row0.mul(wy0).add(row1.mul(wy1)).add(row2.mul(wy2));
+    const pcf = row0.mul(wy0).add(row1.mul(wy1)).add(row2.mul(wy2)).toConst();
 
-    return vec2(pcf, inRange);
+    // 4. Porous-canopy Beer-Lambert transmittance from consolidated `vsmState` (0 textures, 0 loops)
+    const tx = uint(clamp(floor(lu.mul(64.0)), float(0), float(63))).toConst();
+    const ty = uint(clamp(floor(lv.mul(64.0)), float(0), float(63))).toConst();
+    const tWordIdx = select(
+      useVsm.and(uVsmCanopy.greaterThan(0.5)).and(hasWin),
+      uint(VSM_PAGE_TABLE_WORDS).add(physSlotU.mul(uint(1024))).add(ty.mul(uint(16))).add(tx.shiftRight(uint(2))),
+      uint(0),
+    );
+    const tWord = vsmStateNode.element(tWordIdx);
+    const byteShift = tx.bitAnd(uint(3)).mul(uint(8));
+    const canTrans = select(
+      useVsm.and(uVsmCanopy.greaterThan(0.5)).and(hasWin),
+      float(tWord.shiftRight(byteShift).bitAnd(uint(255))).div(255.0),
+      float(0.0),
+    );
+    const vis = pcf.add(float(1.0).sub(pcf).mul(canTrans));
+
+    return vec2(vis, inRange);
   };
+
+  const vsmDebugColorFn = Fn(([posW]: [Vec3]) => {
+    const active = uVsmMode.greaterThan(0.5).and(uVsmDebug.greaterThan(0.5)).toConst();
+    const distV = length(posW.sub(uVsmCamPos)).toConst();
+    const c0 = clamp(floor(log2(max(distV.mul(0.2), float(1.0)))), float(0), float(4)).toConst();
+    const org = selectVsmOrigin(c0).toConst();
+    const pu = dot(posW, uVsmBasisU).mul(org.w).toConst();
+    const pv = dot(posW, uVsmBasisV).mul(org.w).toConst();
+    const wuF = floor(pu).toConst();
+    const wvF = floor(pv).toConst();
+    const lu = pu.sub(wuF).toConst();
+    const lv = pv.sub(wvF).toConst();
+    const inWin = wuF
+      .greaterThanEqual(org.x)
+      .and(wuF.lessThan(org.x.add(float(VSM_VIRTUAL_PAGES))))
+      .and(wvF.greaterThanEqual(org.y))
+      .and(wvF.lessThan(org.y.add(float(VSM_VIRTUAL_PAGES))))
+      .toConst();
+    const wrapU = uint(int(wuF)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)).toConst();
+    const wrapV = uint(int(wvF)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)).toConst();
+    const idx = uint(c0).mul(uint(VSM_CLIP_PAGE_COUNT)).add(wrapV.mul(uint(VSM_VIRTUAL_PAGES))).add(wrapU).toConst();
+    const word = vsmStateNode.element(select(active.and(inWin), idx, uint(0))).toConst();
+    const hasWin = inWin.and(word.bitAnd(uint(VSM_FLAG_RESIDENT)).notEqual(uint(0))).toConst();
+
+    const clipCol = select(
+      c0.lessThan(0.5),
+      vec3(0.15, 0.85, 0.95),
+      select(
+        c0.lessThan(1.5),
+        vec3(0.22, 0.92, 0.34),
+        select(
+          c0.lessThan(2.5),
+          vec3(0.96, 0.84, 0.16),
+          select(c0.lessThan(3.5), vec3(0.98, 0.44, 0.14), vec3(0.86, 0.22, 0.92)),
+        ),
+      ),
+    ).toConst();
+    const h = bitXor(uint(int(wuF)).mul(uint(73856093)), uint(int(wvF)).mul(uint(19349663)).bitXor(uint(c0).mul(uint(83492791))));
+    const h2 = bitXor(h, shiftRight(h, uint(15))).mul(uint(0x7feb352d)).toConst();
+    const pageColRaw = vec3(
+      float(h2.bitAnd(uint(255))).div(255.0).mul(0.75).add(0.18),
+      float(shiftRight(h2, uint(8)).bitAnd(uint(255))).div(255.0).mul(0.75).add(0.18),
+      float(shiftRight(h2, uint(16)).bitAnd(uint(255))).div(255.0).mul(0.75).add(0.18),
+    );
+    const borderDist = min(min(lu, float(1).sub(lu)), min(lv, float(1).sub(lv))).toConst();
+    const gridLine = float(1.0).sub(smoothstep(float(0.0), float(0.025), borderDist)).toConst();
+    const pageCol = select(hasWin, mix(pageColRaw, vec3(0.04, 0.04, 0.05), gridLine.mul(0.7)), vec3(0.16, 0.06, 0.08));
+
+    const heat = float(word.shiftRight(uint(12)).bitAnd(uint(255))).div(255.0);
+    const dirtyNow = word.bitAnd(uint(VSM_FLAG_DIRTY_RECENT)).notEqual(uint(0));
+    const heatCol = select(
+      hasWin,
+      select(dirtyNow, vec3(1.0, 0.25, 0.12), mix(vec3(0.08, 0.22, 0.65), vec3(0.15, 0.92, 0.45), heat)),
+      vec3(0.08, 0.08, 0.1),
+    );
+
+    const physSlotT = word.shiftRight(uint(5)).bitAnd(uint(15)).mul(uint(32)).add(word.bitAnd(uint(31))).toConst();
+    const txT = uint(clamp(floor(lu.mul(64.0)), float(0), float(63))).toConst();
+    const tyT = uint(clamp(floor(lv.mul(64.0)), float(0), float(63))).toConst();
+    const transVal = float(
+      vsmStateNode
+        .element(
+          select(
+            active.and(hasWin),
+            uint(VSM_PAGE_TABLE_WORDS).add(physSlotT.mul(uint(1024))).add(tyT.mul(uint(16))).add(txT.shiftRight(uint(2))),
+            uint(0),
+          ),
+        )
+        .shiftRight(txT.bitAnd(uint(3)).mul(uint(8)))
+        .bitAnd(uint(255)),
+    ).div(255.0);
+    const transCol = mix(vec3(0.06, 0.08, 0.18), vec3(0.95, 0.92, 0.25), transVal);
+
+    const chosen = select(
+      uVsmDebug.lessThan(1.5),
+      mix(clipCol, vec3(0.05), gridLine.mul(0.35)),
+      select(uVsmDebug.lessThan(2.5), pageCol, select(uVsmDebug.lessThan(3.5), heatCol, transCol)),
+    );
+    return select(active, vec4(chosen, float(0.88)), vec4(0, 0, 0, 0));
+  });
+  const vsmDebugColorAt = (posW: Vec3): THREE.Node<"vec4"> => vsmDebugColorFn(posW);
 
   const sampleShadowTex = (xz: Vec2) => {
     const uv = clamp(vec2(xz.x.sub(uArea.x).mul(uArea.z), xz.y.sub(uArea.y).mul(uArea.w)), vec2(0.001), vec2(0.999));
@@ -562,6 +830,19 @@ export function createBiomeShadows(opts: {
     return mix(float(1), ridgeVis, inside);
   };
 
+  const floraSunAt3d = (at: Vec3, normal: Vec3): Float => {
+    const xz = vec2(at.x, at.z);
+    const uv = clamp(vec2(xz.x.sub(uArea.x).mul(uArea.z), xz.y.sub(uArea.y).mul(uArea.w)), vec2(0.001), vec2(0.999));
+    const inside = step(float(0), uv.x).mul(step(float(0), uv.y)).mul(step(uv.x, float(1))).mul(step(uv.y, float(1)));
+    const s = sampleShadowTex(xz);
+    const farSun = s.r.mul(s.g);
+    const hBlocker = uHeightRange.x.add(s.b.mul(uHeightRange.y));
+    const ridgeVis = smoothstep(hBlocker.sub(2.2), hBlocker.add(1.8), at.y);
+    const pBiased = at.add(normal.mul(0.05)).add(uSunDir.mul(0.025));
+    const casc = sampleCascadeTap(pBiased, float(0.0018));
+    return mix(float(1), mix(farSun, casc.x.mul(ridgeVis), casc.y), inside);
+  };
+
   const woodSunAt3d = (at: Vec3, normal: Vec3): Float => {
     const casc = sampleCascadeTap(at.add(normal.mul(0.14)), float(0.0022));
     return mix(float(1), casc.x, casc.y);
@@ -577,13 +858,47 @@ export function createBiomeShadows(opts: {
     cascadeSampleDepthTex,
     cascadeCamera,
     cascadeCullCamera,
+    cascadeViewProj: uCascadeVP.value,
+    cascadeResolution: CASCADE_RES,
+    get cascadeEnabled() {
+      return uCascadeInfo.value.x > 0.5 || uVsmMode.value > 0.5;
+    },
+    get cascadeReversedDepth() {
+      return uCascadeInfo.value.y > 0.5;
+    },
+    get vsmEnabled() {
+      return uVsmMode.value > 0.5;
+    },
+    vsmPhysicalDepthTex,
+    vsmPhysicalRt,
+    vsmStateAttr,
+    vsmStateData,
+    vsmPageTableTex,
+    vsmBasisU: uVsmBasisU.value,
+    vsmBasisV: uVsmBasisV.value,
+    vsmOrigins: uVsmOrigins.map((u) => u.value),
+    vsmDepthInfo: uVsmDepth.value,
+    vsmCamPos: uVsmCamPos.value,
+    get vsmCanopyTransmittance() {
+      return uVsmCanopy.value > 0.5;
+    },
+    get vsmDebugMode() {
+      return uVsmDebug.value;
+    },
+    bounds,
     resolution: res,
     groundSunAt,
     treeSunAt3d,
+    floraSunAt3d,
     woodSunAt3d,
+    vsmDebugColorAt,
     obstacleAt,
     updateCascadeCamera(camera, sun, reversedDepth) {
+      cascadeDepthNode.value = cascadeSampleDepthTex;
+      uVsmMode.value = 0;
+      uVsmDebug.value = 0;
       _sunTmp.copy(sun).normalize();
+      uSunDir.value.copy(_sunTmp);
       camera.getWorldDirection(_fwdTmp);
       // World position: the camera may sit inside a host's moving rig.
       camera.getWorldPosition(_camPosTmp);
@@ -616,8 +931,38 @@ export function createBiomeShadows(opts: {
       uCascadeInfo.value.set(1, reversedDepth ? 1 : 0, 1 / CASCADE_RES, CASCADE_HALF_M);
       uSunY.value = _sunTmp.y;
     },
+    setVsmActive({ active, camPos, basis, originsU, originsV, reversedDepth, canopyTransmittance, debugMode }) {
+      if (!active) {
+        uVsmMode.value = 0;
+        uVsmDebug.value = 0;
+        cascadeDepthNode.value = cascadeSampleDepthTex;
+        return;
+      }
+      cascadeDepthNode.value = vsmPhysicalDepthTex;
+      uVsmMode.value = 1;
+      uVsmCanopy.value = canopyTransmittance ? 1 : 0;
+      uVsmDebug.value = debugMode;
+      uVsmCamPos.value.set(camPos[0], camPos[1], camPos[2]);
+      uSunDir.value.set(basis.sunDir[0], basis.sunDir[1], basis.sunDir[2]).normalize();
+      uSunY.value = uSunDir.value.y;
+      uVsmBasisU.value.set(basis.basisU[0], basis.basisU[1], basis.basisU[2]);
+      uVsmBasisV.value.set(basis.basisV[0], basis.basisV[1], basis.basisV[2]);
+      uVsmDepth.value.set(
+        basis.zAnchor + VSM_DEPTH_HALF,
+        1 / (2 * VSM_DEPTH_HALF),
+        canopyTransmittance ? 1 : 0,
+        debugMode,
+      );
+      for (let c = 0; c < uVsmOrigins.length; c++) {
+        uVsmOrigins[c].value.set(originsU[c], originsV[c], VSM_PAGE_SIZES_M[c], 1 / VSM_PAGE_SIZES_M[c]);
+      }
+      uCascadeInfo.value.set(1, reversedDepth ? 1 : 0, 1 / CASCADE_RES, CASCADE_HALF_M);
+    },
     disableCascade() {
       uCascadeInfo.value.x = 0;
+      uVsmMode.value = 0;
+      uVsmDebug.value = 0;
+      cascadeDepthNode.value = cascadeSampleDepthTex;
     },
     setObjects(treesArr, rocksArr) {
       curTrees = treesArr;
@@ -626,6 +971,7 @@ export function createBiomeShadows(opts: {
       lastSun.set(0, -1, 0);
     },
     update(sun, treesObj, foliageRetention, wind, timeS) {
+      uSunDir.value.copy(sun).normalize();
       uWind.value.set(wind[0], wind[1], wind[2]);
       uTime.value = timeS;
       if (
@@ -637,6 +983,10 @@ export function createBiomeShadows(opts: {
       }
     },
     dispose() {
+      vsmPhysicalRt.dispose();
+      vsmPhysicalDepthTex.dispose();
+      vsmStateAttr.dispose();
+      vsmPageTableTex.dispose();
       cascadeRt.dispose();
       cascadeSampleRt.dispose();
       cascadeRenderDepthTex.dispose();

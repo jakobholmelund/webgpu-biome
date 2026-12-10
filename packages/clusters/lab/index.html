@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cluster-LOD lab · webgpu-clusters</title>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <aside id="panel">
+      <header>
+        <h1>Cluster-LOD lab <small>webgpu-clusters</small></h1>
+        <p id="status">Starting WebGPU…</p>
+      </header>
+
+      <section>
+        <h2>Debug View</h2>
+        <div class="seg" id="debug-seg" role="group" aria-label="Debug view">
+          <button type="button" data-mode="shaded">Shaded</button>
+          <button type="button" data-mode="clusters">Cluster Rainbow</button>
+          <button type="button" data-mode="triangles">Triangle Rainbow</button>
+          <button type="button" data-mode="dagLevel">DAG Level</button>
+          <button type="button" data-mode="screenError">Screen Error</button>
+          <button type="button" data-mode="hwVsSw">HW vs SW</button>
+          <button type="button" data-mode="voxels">Voxels vs Tris</button>
+        </div>
+        <label class="check"><input type="checkbox" id="freeze-cull" /> Freeze Culling Camera (F)</label>
+        <label class="check"><input type="checkbox" id="cone-cull" checked /> Backface Cone Culling</label>
+        <label class="check"><input type="checkbox" id="frustum-cull" checked /> Frustum Culling</label>
+        <label class="check"><input type="checkbox" id="hiz-cull" checked /> 2-Pass Hi-Z Occlusion</label>
+        <label class="check"><input type="checkbox" id="force-hw" /> Force Tier B (HW Only)</label>
+        <div class="field">
+          <label for="sw-slider">SW Raster Threshold: <strong id="sw-val">32 px</strong></label>
+          <input id="sw-slider" type="range" min="0" max="64" step="2" value="32" />
+        </div>
+      </section>
+
+      <section>
+        <h2>LOD &amp; Scene</h2>
+        <div class="seg" id="scene-seg" role="group" aria-label="Scene">
+          <button type="button" data-scene="canyon">Canyon Cliffs</button>
+          <button type="button" data-scene="forest">Forest Assembly</button>
+        </div>
+        <div class="seg" id="view-seg" role="group" aria-label="Camera preset">
+          <button type="button" data-view="near">Hero Near</button>
+          <button type="button" data-view="canyon">Canyon Rim</button>
+          <button type="button" data-view="vista">Valley Vista</button>
+        </div>
+        <div class="seg" id="count-seg" role="group" aria-label="Instance count">
+          <button type="button" data-count="1">1</button>
+          <button type="button" data-count="64">64</button>
+          <button type="button" data-count="512">512</button>
+          <button type="button" data-count="1024">1024</button>
+        </div>
+        <div class="field">
+          <label for="wind-slider">Skeletal Wind: <strong id="wind-val">10.0 m/s</strong></label>
+          <input id="wind-slider" type="range" min="0" max="22" step="0.5" value="10" />
+        </div>
+        <div class="field">
+          <label for="tau-slider">Target Error &tau;: <strong id="tau-val">1.0 px</strong></label>
+          <input id="tau-slider" type="range" min="0.25" max="8" step="0.05" value="1.0" />
+        </div>
+        <div class="row wrap">
+          <label class="button">Load .cmesh<input id="cmesh-file" type="file" accept=".cmesh" hidden /></label>
+          <button id="use-procedural" type="button">TS Procedural</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Telemetry</h2>
+        <pre id="metrics" class="note" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.45; margin: 0;">Waiting for frames…</pre>
+      </section>
+    </aside>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

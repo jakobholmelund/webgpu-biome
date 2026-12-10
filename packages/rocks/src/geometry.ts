@@ -1,8 +1,23 @@
-// Procedural fractured rock, cliff, talus, and river-cobble geometry generator for `webgpu-rocks` v3.
-// Uses 3D hash-lattice FBM, geological joint planes, and crease-grouped normals (`three` only).
+// Procedural fractured rock, cliff, talus, and river-cobble geometry generator for `webgpu-rocks` v4.
+// Uses 3D hash-lattice FBM, lithology-specific cliff forms, 2-tier LOD, and crease-grouped normals (`three` only).
 
 import * as THREE from "three/webgpu";
 import { type RockArchetype } from "./species.ts";
+
+export type RockCliffForm = "bedded" | "foliated" | "columnar" | "massive";
+
+export interface RockGeometryOptions {
+  variant?: number;
+  tier?: 0 | 1;
+  cliffForm?: RockCliffForm;
+}
+
+export function cliffFormForScanLayer(scanLayer: number): RockCliffForm {
+  if (scanLayer === 4) return "columnar";
+  if (scanLayer === 1) return "foliated";
+  if (scanLayer === 0) return "massive";
+  return "bedded";
+}
 
 function hash1(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -156,6 +171,37 @@ function applyPlanarCuts(
   return [px, py, pz, crease];
 }
 
+/** Voronoi nearest-cell metric in XZ used to carve stepped polygonal basalt columns. */
+function basaltColumnCell(x: number, z: number, seed: number): { edgeDist: number; topStep: number; idHash: number } {
+  const scale = 2.1;
+  const px = x * scale + hash1(seed + 3) * 4;
+  const pz = z * scale + hash1(seed + 11) * 4;
+  const cx = Math.floor(px);
+  const cz = Math.floor(pz);
+  const fx = px - cx;
+  const fz = pz - cz;
+  let d1 = 9;
+  let d2 = 9;
+  let idHash = 0.5;
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      const qx = cx + i;
+      const qz = cz + j;
+      const sx = i + 0.15 + hash3(qx, qz, 0, seed + 7) * 0.7;
+      const sz = j + 0.15 + hash3(qx, qz, 1, seed + 23) * 0.7;
+      const d = Math.hypot(sx - fx, sz - fz);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+        idHash = hash3(qx, qz, 2, seed + 41);
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  return { edgeDist: d2 - d1, topStep: (idHash - 0.5) * 0.16, idHash };
+}
+
 /**
  * Split hard crease edges where adjacent face normals diverge (`dot < creaseCos`) while
  * keeping smooth curvature continuous inside planar rock faces. Strictly normalizes all outputs.
@@ -249,35 +295,43 @@ function buildCreasedBuffers(
 
 /**
  * Create normalized fractured polyhedral geometry (`[-1..1]` XZ footprint, sunk base below `y = 0`)
- * for each of the four `RockArchetype` categories (`erratic`, `cliff`, `talus`, `cobble`).
+ * for each of the four `RockArchetype` categories (`erratic`, `cliff`, `talus`, `cobble`),
+ * supporting seeded variants (`0..2`), 2-tier LOD (`0` near, `1` far), and lithology-driven cliff shapes.
  */
-export function makeRockGeometry(archetype: RockArchetype): THREE.BufferGeometry {
+export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOptions): THREE.BufferGeometry {
+  const variant = Math.max(0, Math.floor(opts?.variant ?? 0));
+  const tier = opts?.tier ?? 0;
+  const cliffForm: RockCliffForm = opts?.cliffForm ?? "bedded";
   const allPositions: number[] = [];
   const allIndices: number[] = [];
   const allUvs: number[] = [];
   const allParts: number[] = [];
 
   if (archetype === "erratic") {
-    const base = buildIcosphere(4);
+    const base = buildIcosphere(tier === 1 ? 2 : 4);
+    const seedBase = 101 + variant * 137;
     const planes = [
-      ...makeJointPlanes(18, 101, 0.54, 0.86),
-      ...makeJointPlanes(2, 317, 0.58, 0.72),
+      ...makeJointPlanes(variant === 1 ? 12 : 18, seedBase, 0.54, 0.86),
+      ...makeJointPlanes(2, 317 + variant * 61, 0.58, 0.72),
     ];
+    const softness = variant === 1 ? 0.14 : 0.032; // variant 1: glacially abraded whaleback; 0/2: angular/cleft
+    const aspectX = variant === 0 ? 1.06 : variant === 1 ? 1.18 : 0.94;
+    const aspectZ = variant === 0 ? 0.94 : variant === 1 ? 0.84 : 1.04;
     const count = base.positions.length / 3;
     for (let i = 0; i < count; i++) {
       let x = base.positions[i * 3];
       let y = base.positions[i * 3 + 1];
       let z = base.positions[i * 3 + 2];
 
-      const nMacro = fbm3Cpu(x * 1.1, y * 1.1, z * 1.1, 17) - 0.5;
-      const nSpall = vnoise3Cpu(x * 4.2, y * 4.2, z * 4.2, 53) - 0.5;
-      const radial = 1.0 + nMacro * 0.48 + nSpall * 0.14;
-      x *= radial * 1.02;
-      y *= 0.88 + nMacro * 0.34 + nSpall * 0.08;
-      z *= radial * 0.96;
+      const nMacro = fbm3Cpu(x * 1.1 + variant * 2.1, y * 1.1, z * 1.1 - variant * 1.7, 17 + variant * 31) - 0.5;
+      const nSpall = vnoise3Cpu(x * 4.2, y * 4.2, z * 4.2, 53 + variant * 19) - 0.5;
+      const cleftNotch = variant === 2 ? Math.max(0, 1 - Math.abs(x * 0.8 + z * 0.6) * 5.2) * Math.max(0, y) * 0.28 : 0;
+      const radial = 1.0 + nMacro * 0.48 + nSpall * 0.14 - cleftNotch;
+      x *= radial * aspectX;
+      y *= (variant === 1 ? 0.8 : 0.88) + nMacro * 0.34 + nSpall * 0.08 - cleftNotch * 0.6;
+      z *= radial * aspectZ;
 
-      // Glacial erratic flat bottom sole + crisp faceted angular cleavage cuts.
-      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, 0.032);
+      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, softness);
       const ny = cy >= 0 ? cy * 0.98 + 0.02 : cy * 0.36;
       const skirt = cy < 0 ? 1.16 : 1.0 - cy * 0.06;
       const fx = cx * skirt;
@@ -288,24 +342,23 @@ export function makeRockGeometry(archetype: RockArchetype): THREE.BufferGeometry
       allUvs.push(Math.atan2(fz, fx) / (Math.PI * 2) + 0.5, (ny + 0.36) / 1.36);
       const h01 = Math.max(0, Math.min(1, (ny + 0.36) / 1.36));
       const ao = Math.max(0.24, (0.38 + 0.62 * Math.pow(h01, 0.62)) * (1 - hollow * 0.42));
-      allParts.push(ao, Math.min(1, crease * 1.2), 0.37, h01);
+      allParts.push(ao, Math.min(1, crease * 1.2 + cleftNotch * 2), 0.37, h01);
     }
     for (const idx of base.indices) allIndices.push(idx);
     return buildCreasedBuffers(allPositions, allUvs, allParts, allIndices, 0.84);
   }
 
   if (archetype === "cliff") {
-    // A crag: a steep-sided block (a superellipsoid, boxy in plan and nearly flat-sided in elevation) rather
-    // than a rounded dome, stepped back in bedding benches, split by vertical clefts, its corners and crest
-    // broken by steep joint planes. The face is towards +z (thinner than the back, as a crag is a slab).
-    const base = buildIcosphere(4);
-    const PLAN = 3.2; // boxiness in plan
-    const ELEV = 7; // steepness of the sides
-    const planes = makeJointPlanes(16, 223, 0.8, 1.02).map((pl) => {
-      // Mostly steep joints: they cut the faces into facets instead of rounding the top.
-      const ny = pl.ny * 0.12;
-      const l = Math.hypot(pl.nx, ny, pl.nz) || 1;
-      return { nx: pl.nx / l, ny: ny / l, nz: pl.nz / l, d: pl.d };
+    // A crag anchored into the hillside (`-Z` rear skirt tapers back and down to bury into the slope;
+    // `+Z` face stands steep with lithology-specific bedding, foliation, columnar prisms, or massive joints).
+    const base = buildIcosphere(tier === 1 ? 2 : 4);
+    const PLAN = cliffForm === "massive" ? 2.6 : 3.2;
+    const ELEV = cliffForm === "massive" ? 5.2 : 7;
+    const seedBase = 223 + variant * 149;
+    const planes = makeJointPlanes(cliffForm === "massive" ? 12 : 16, seedBase, 0.8, 1.02).map((pl) => {
+      const nySlope = cliffForm === "foliated" ? pl.ny * 0.42 + 0.25 : pl.ny * 0.12;
+      const l = Math.hypot(pl.nx, nySlope, pl.nz) || 1;
+      return { nx: pl.nx / l, ny: nySlope / l, nz: pl.nz / l, d: pl.d };
     });
     const count = base.positions.length / 3;
     for (let i = 0; i < count; i++) {
@@ -318,60 +371,94 @@ export function makeRockGeometry(archetype: RockArchetype): THREE.BufferGeometry
       let y = dy * f;
       let z = dz * f;
 
-      // A ragged crest: the top rises and falls along the crag.
-      if (y > 0) y *= 1 + (fbm3Cpu(x * 2.6, 0.3, z * 2.6, 29) - 0.5) * 0.2 * y;
-      // Bedding benches: each band of the face steps back at its top, leaving a ledge under the next.
-      const bandPos = (y + 1) * 3.4 + (vnoise3Cpu(x * 1.1, 0.7, z * 1.1, 19) - 0.5) * 0.7;
-      const inBand = bandPos - Math.floor(bandPos);
-      const inset = Math.pow(inBand, 3) * 0.085;
-      // Vertical clefts: narrow bands round the crag where the face is cut back.
-      const cleftNoise = Math.abs(vnoise3Cpu(Math.atan2(z, x) * 2.6, y * 0.35, 0.5, 67) - 0.5) * 2;
-      const cleft = Math.max(0, 1 - cleftNoise * 2.2) * 0.16;
-      const side = Math.min(1, Math.max(0, (0.92 - Math.abs(y)) * 4)); // the faces, not the crest or the sole
-      const r = Math.hypot(x, z) || 1;
-      const pull = (inset + cleft) * side;
-      x -= (x / r) * pull;
-      z -= (z / r) * pull;
+      let ledge = 0;
+      let cleft = 0;
+      const side = Math.min(1, Math.max(0, (0.92 - Math.abs(y)) * 4));
 
-      // The slab: deeper at the back than at the face.
-      z *= z < 0 ? 0.86 : 0.7 + 0.1 * (vnoise3Cpu(x * 1.2, y * 1.5, 0.4, 81) - 0.5);
-      x *= 1.04;
+      if (cliffForm === "columnar") {
+        const col = basaltColumnCell(x, z, 307 + variant * 59);
+        if (y > 0) y = Math.min(1.04, y * (0.94 + col.topStep * 0.55) + 0.04);
+        const colNotch = Math.max(0, 1 - col.edgeDist * 4.5) * 0.11 * side;
+        const r = Math.hypot(x, z) || 1;
+        x -= (x / r) * colNotch;
+        z -= (z / r) * colNotch;
+        cleft = colNotch * 1.4;
+      } else if (cliffForm === "foliated") {
+        if (y > 0) y *= 1 + (fbm3Cpu(x * 2.4 + variant, 0.4, z * 2.4, 41 + variant * 17) - 0.5) * 0.18 * y;
+        const dipCoord = y * 3.8 + x * 1.45 + (vnoise3Cpu(x * 1.3, y * 0.6, z * 1.3, 73 + variant) - 0.5) * 0.55;
+        const inSlab = dipCoord - Math.floor(dipCoord);
+        const inset = Math.pow(inSlab, 2.2) * 0.105;
+        const shearCleft = Math.max(0, 1 - Math.abs(vnoise3Cpu(x * 2.2 + y * 0.4, z * 1.8, 0.5, 97 + variant) - 0.5) * 4.2) * 0.14;
+        const r = Math.hypot(x, z) || 1;
+        const pull = (inset + shearCleft) * side;
+        x -= (x / r) * pull;
+        z -= (z / r) * pull;
+        ledge = inSlab > 0.8 ? (inSlab - 0.8) * 5 * side : 0;
+        cleft = shearCleft;
+      } else if (cliffForm === "massive") {
+        if (y > 0) y *= 1 + (fbm3Cpu(x * 1.9 + variant, 0.3, z * 1.9, 53 + variant * 23) - 0.5) * 0.14 * y;
+        const masterCleft = Math.max(0, 1 - Math.abs(vnoise3Cpu(Math.atan2(z, x) * 1.8, y * 0.25, 0.5, 131 + variant) - 0.5) * 5.2) * 0.18;
+        const r = Math.hypot(x, z) || 1;
+        x -= (x / r) * masterCleft * side;
+        z -= (z / r) * masterCleft * side;
+        cleft = masterCleft;
+      } else {
+        // bedded (sandstone / limestone)
+        if (y > 0) y *= 1 + (fbm3Cpu(x * 2.6 + variant * 1.3, 0.3, z * 2.6, 29 + variant * 23) - 0.5) * 0.2 * y;
+        const bandPos = (y + 1) * 3.4 + (vnoise3Cpu(x * 1.1, 0.7, z * 1.1, 19 + variant * 11) - 0.5) * 0.7;
+        const inBand = bandPos - Math.floor(bandPos);
+        const inset = Math.pow(inBand, 3) * 0.085;
+        const cleftNoise = Math.abs(vnoise3Cpu(Math.atan2(z, x) * 2.6, y * 0.35, 0.5, 67 + variant * 13) - 0.5) * 2;
+        cleft = Math.max(0, 1 - cleftNoise * 2.2) * 0.16;
+        const r = Math.hypot(x, z) || 1;
+        const pull = (inset + cleft) * side;
+        x -= (x / r) * pull;
+        z -= (z / r) * pull;
+        ledge = inBand > 0.82 ? (inBand - 0.82) * 5 * side : 0;
+      }
 
-      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, 0.02);
+      // Hillside-embedded rear (`z < -0.25`): broaden and socket the uphill rear flank into the slope
+      // while keeping the front (`+Z`) face steep and proud.
+      const rearBlend = Math.max(0, Math.min(1, (-z - 0.25) / 0.75));
+      const rearFlank = rearBlend * Math.max(0, 0.72 - Math.max(0, y)) * 0.35;
+      z *= z < 0 ? 0.9 + rearFlank * 0.65 : 0.7 + 0.1 * (vnoise3Cpu(x * 1.2, y * 1.5, 0.4, 81 + variant) - 0.5);
+      x *= 1.04 + rearFlank * 0.28;
+
+      const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, cliffForm === "massive" ? 0.08 : 0.02);
       const ny = cy >= 0 ? cy : cy * 0.45;
-      const fx = Math.max(-1.05, Math.min(1.05, cx));
-      const fz = Math.max(-0.92, Math.min(0.88, cz));
-      const ledge = inBand > 0.82 ? (inBand - 0.82) * 5 * side : 0;
+      const fx = Math.max(-1.14, Math.min(1.14, cx));
+      const fz = Math.max(-1.08, Math.min(0.88, cz));
 
       allPositions.push(fx, ny, fz);
-      allUvs.push((fx + 1.05) / 2.1, (ny + 0.45) / 1.45);
+      allUvs.push((fx + 1.14) / 2.28, (ny + 0.45) / 1.45);
       const h01 = Math.max(0, Math.min(1, (ny + 0.45) / 1.45));
       const ao = 0.3 + 0.7 * Math.pow(h01, 0.55) * (1 - cleft * 2.4) * (1 - ledge * 0.25);
       allParts.push(Math.max(0.22, ao), Math.min(1, crease + cleft * 3 + ledge * 0.6), 0.71, h01);
     }
     for (const idx of base.indices) allIndices.push(idx);
-    return buildCreasedBuffers(allPositions, allUvs, allParts, allIndices, 0.8);
+    return buildCreasedBuffers(allPositions, allUvs, allParts, allIndices, cliffForm === "massive" ? 0.76 : 0.8);
   }
 
-  // Compound scatter clusters (`talus` = 9 angular cleavage wedges, `cobble` = 10 water-worn ellipsoids).
+  // Compound scatter clusters (`talus` = angular cleavage wedges, `cobble` = water-worn ellipsoids).
   const isTalus = archetype === "talus";
-  const subCount = isTalus ? 9 : 10;
+  const subCount = tier === 1 ? 5 : isTalus ? 9 : 10;
   const softness = isTalus ? 0.04 : 0.78;
-  const basePoly = buildIcosphere(3);
+  const basePoly = buildIcosphere(tier === 1 ? 1 : 3);
   const vPerSub = basePoly.positions.length / 3;
+  const vSeed = variant * 173;
 
   for (let k = 0; k < subCount; k++) {
-    const ang = (k / subCount) * Math.PI * 2 + hash1(k * 19.1 + (isTalus ? 3 : 9)) * 0.52;
-    const dist = k === 0 ? 0.05 : 0.28 + hash1(k * 41.3) * 0.46;
+    const ang = (k / subCount) * Math.PI * 2 + hash1(k * 19.1 + vSeed + (isTalus ? 3 : 9)) * 0.52;
+    const dist = k === 0 ? 0.05 : 0.28 + hash1(k * 41.3 + vSeed) * 0.46;
     const ox = Math.cos(ang) * dist;
     const oz = Math.sin(ang) * dist;
-    const scaleXZ = (isTalus ? 0.28 : 0.24) + hash1(k * 23.7 + 5) * 0.16;
-    const scaleY = (isTalus ? 0.48 : 0.34) + hash1(k * 61.9 + 7) * 0.38;
-    const planes = makeJointPlanes(isTalus ? 10 : 5, 400 + k * 79, 0.54, 0.85);
-    const yaw = hash1(k * 97.1) * Math.PI * 2;
+    const scaleXZ = (isTalus ? 0.28 : 0.24) + hash1(k * 23.7 + 5 + vSeed) * 0.16;
+    const scaleY = (isTalus ? 0.48 : 0.34) + hash1(k * 61.9 + 7 + vSeed) * 0.38;
+    const planes = makeJointPlanes(isTalus ? 10 : 5, 400 + k * 79 + vSeed, 0.54, 0.85);
+    const yaw = hash1(k * 97.1 + vSeed) * Math.PI * 2;
     const cyaw = Math.cos(yaw);
     const syaw = Math.sin(yaw);
-    const dip = (hash1(k * 73.3 + 11) - 0.5) * (isTalus ? 0.38 : 0.16);
+    const dip = (hash1(k * 73.3 + 11 + vSeed) - 0.5) * (isTalus ? 0.38 : 0.16);
     const cdip = Math.cos(dip);
     const sdip = Math.sin(dip);
     const stoneHash = (k + 0.5) / subCount;
@@ -381,7 +468,9 @@ export function makeRockGeometry(archetype: RockArchetype): THREE.BufferGeometry
       const px = basePoly.positions[i * 3];
       const py = basePoly.positions[i * 3 + 1];
       const pz = basePoly.positions[i * 3 + 2];
-      const warp = isTalus ? 1 + (vnoise3Cpu(px * 2.2, py * 2.2, pz * 2.2, 300 + k) - 0.5) * 0.26 : 1 + (vnoise3Cpu(px * 1.4, py * 1.4, pz * 1.4, 500 + k) - 0.5) * 0.14;
+      const warp = isTalus
+        ? 1 + (vnoise3Cpu(px * 2.2, py * 2.2, pz * 2.2, 300 + k + vSeed) - 0.5) * 0.26
+        : 1 + (vnoise3Cpu(px * 1.4, py * 1.4, pz * 1.4, 500 + k + vSeed) - 0.5) * 0.14;
 
       const [cx, cy, cz, crease] = applyPlanarCuts(px * warp, py * (isTalus ? 0.86 : 0.54) * warp, pz * warp, planes, softness);
       const dy = cy * cdip - cz * sdip;

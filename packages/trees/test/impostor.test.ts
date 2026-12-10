@@ -13,6 +13,7 @@ import {
   sampleImpostorCpu,
 } from "../src/impostor.ts";
 import { growTree } from "../src/grow.ts";
+import { growCambiumTree } from "../src/cambium.ts";
 import { bakeLight, leafAreaIndex } from "../src/light.ts";
 import { ALL_SPECIES, STARTER_SPECIES } from "../src/species.ts";
 import { linearRgb } from "../src/variants.ts";
@@ -141,5 +142,24 @@ test("bakeImpostorCpu + sampleImpostorCpu produce valid silhouettes, sky AO, and
     }
     assert.ok(hits > 10, `${name}: expected >= 10 crown hits, got ${hits}`);
     assert.ok(edgeChecked >= 1, `${name}: expected boundary samples`);
+  }
+});
+
+test("impostorBounds strictly encloses every Cambium twig origin and reach", () => {
+  for (const name of ["Oak", "Scots pine", "Silver birch", "Spruce"]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!;
+    const tree = growCambiumTree(
+      sp,
+      { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius },
+      42,
+    );
+    const tw = tree.cambium?.twigs;
+    assert.ok(tw && tw.count > 0, `${name}: expected Cambium twigs`);
+    const b = impostorBounds(tree);
+    for (let i = 0; i < tw.count; i++) {
+      const pad = Math.max(0.25, tw.scale[i] * 0.58);
+      const d = Math.hypot(tw.x[i] - b.cx, tw.y[i] - b.cy, tw.z[i] - b.cz) + pad;
+      assert.ok(d <= b.radius + 1e-4, `${name} twig ${i}: ${d} > ${b.radius}`);
+    }
   }
 });

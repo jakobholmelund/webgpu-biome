@@ -2,6 +2,7 @@
 // Strict zero external dependencies (`three` only).
 
 import * as THREE from "three/webgpu";
+import { freedOnceUploaded } from "./release.ts";
 
 export const ROCK_SCAN_IDS = ["granite", "slate_schist", "sandstone", "limestone", "basalt", "bryophyte_moss"] as const;
 export type RockScanId = (typeof ROCK_SCAN_IDS)[number];
@@ -101,8 +102,8 @@ export function makePlaceholderRockArrays(): RockScanArrays {
     nrmData[i * 4 + 3] = 255;
   }
   return {
-    albedo: configureRockArray(albData, S, L),
-    normal: configureRockArray(nrmData, S, L),
+    albedo: freedOnceUploaded(configureRockArray(albData, S, L)),
+    normal: freedOnceUploaded(configureRockArray(nrmData, S, L)),
     meanLuminance: scanMeanLuminance(albData, S, L),
   };
 }
@@ -163,8 +164,8 @@ function loadRockScanPixels(): Promise<{ albedo: Uint8Array; normal: Uint8Array 
 }
 
 const arraysOf = (px: { albedo: Uint8Array; normal: Uint8Array }): RockScanArrays => ({
-  albedo: configureRockArray(px.albedo, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
-  normal: configureRockArray(px.normal, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
+  albedo: freedOnceUploaded(configureRockArray(px.albedo.slice(), ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length)),
+  normal: freedOnceUploaded(configureRockArray(px.normal.slice(), ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length)),
   meanLuminance: scanMeanLuminance(px.albedo, ROCK_SCAN_SIZE, ROCK_SCAN_IDS.length),
 });
 
@@ -212,4 +213,10 @@ export async function acquireRockScanArrays(): Promise<{ arrays: RockScanArrays;
 /** How many rock sets hold the shared scan arrays now (0 when none are on the GPU). For tests. */
 export function rockScanArraysInUse(): number {
   return shared?.users ?? 0;
+}
+
+/** Drop decoded scan pixels kept across rock sets so a host done with rocks frees all CPU memory. */
+export function clearRockCaches(): void {
+  pixelsPromise = null;
+  cachedPromise = null;
 }

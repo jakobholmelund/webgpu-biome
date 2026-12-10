@@ -1,29 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { ALL_SPECIES, createTrees } from "webgpu-trees";
+import { ALL_SPECIES, TREE_STRIDE, createTrees } from "webgpu-trees";
 import {
   BARE_GROUND,
   BIOME_RECIPES,
+  REDWOOD_TRAIL_SPEC,
   TERRAIN_SHAPES,
   biomeDetailForPreset,
   createBiome,
   createBiomeHorizon,
+  createBiomeLitter,
   createBiomeShadows,
+  createCanopyMap,
   createSubstrate,
+  bakeCanopyCpu,
+  biomeFloorScansInUse,
   evalCloudCoverageSample,
+  evalFootpathProfile,
   evalHeightfieldRayShadow,
   evalHorizonTerrainHeight,
   evalSolarDirection,
   evalTerrainShapeHeight,
+  makePlaceholderBiomeFloorScans,
   makePresetTerrain,
   makeSharedNoiseTexture,
   resolvePostDetail,
   sampleSubstrateCpu,
   solveRecipeBiome,
 } from "../src/index.ts";
+import { placeEpiphytes } from "../src/epiphytes.ts";
 import { createAtmosphere } from "webgpu-trees";
-import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE, createRockCollider } from "webgpu-rocks";
 import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 
 test("5.5 km horizon terrain height stitches C0 cleanly at +/- half across all 6 terrain shapes", () => {
@@ -234,11 +242,23 @@ test("slope-socket embedding sinks steep boulders below center height and coasta
 
 test("resolvePostDetail and quality presets preserve and clamp BiomePostDetail controls", () => {
   const ultra = biomeDetailForPreset("ultra");
+  const balanced = biomeDetailForPreset("balanced");
   const fast = biomeDetailForPreset("fast");
   assert.equal(ultra.post.toneMapping, "neutral");
   assert.equal(ultra.post.planarReflections, true);
+  assert.equal(ultra.post.groundPom, false);
+  assert.equal(ultra.modes.terrain, "cbt");
+  assert.equal(ultra.modes.post, "cinematic");
+  assert.equal(balanced.post.groundPom, false);
+  assert.equal(balanced.modes.terrain, "cbt");
+  assert.equal(balanced.modes.post, "filmic");
   assert.equal(fast.post.ao, false);
   assert.equal(fast.post.planarReflections, false);
+  assert.equal(fast.post.groundPom, false);
+  assert.equal(fast.modes.terrain, "standard");
+  assert.equal(fast.modes.rocks, "instanced");
+  assert.equal(fast.modes.shadows, "baked");
+  assert.equal(fast.modes.post, "filmic");
 
   const clamped = resolvePostDetail(ultra.post, {
     toneMapping: "agx",
@@ -246,12 +266,14 @@ test("resolvePostDetail and quality presets preserve and clamp BiomePostDetail c
     bloom: -2,
     godRays: 5,
     particles: 3,
+    groundPom: false,
   });
   assert.equal(clamped.toneMapping, "agx");
   assert.equal(clamped.aoStrength, 1.5);
   assert.equal(clamped.bloom, 0);
   assert.equal(clamped.godRays, 1.2);
   assert.equal(clamped.particles, 1);
+  assert.equal(clamped.groundPom, false);
   assert.equal(ultra.post.nearShadows, true);
   assert.equal(fast.post.nearShadows, false);
 });
@@ -352,4 +374,212 @@ test("hierarchical groves, shoreline palm lean, and authentic non-lawn ground id
     if (cushionIds.has(Math.round(heath.solved.flora[i * FLORA_STRIDE + 3]))) heatherCount++;
   }
   assert.ok(heatherCount > 2000, `expected coalescing heather/crowberry carpet > 2000, got ${heatherCount}`);
+});
+
+test("placeEpiphytes places deterministic surface-seated rock-crest and log-crest epiphytes", () => {
+  const grid = makePresetTerrain("woodland-meadow", 80, 2);
+  const oakIdx = Math.max(0, ALL_SPECIES.findIndex((s) => s.name.includes("Oak")));
+  const rockIdx = Math.max(0, ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "erratic"));
+  const logSpIdx = ALL_FLORA_SPECIES.findIndex((s) => s.id === "nurseLog");
+  const fernSpIdx = ALL_FLORA_SPECIES.findIndex((s) => s.id === "swordFern");
+  assert.ok(logSpIdx >= 0 && fernSpIdx >= 0);
+
+  const rx = 4;
+  const rz = 4;
+  const ry = sampleSubstrateCpu(grid, rx, rz).height;
+  const rocks = new Float32Array([rx, ry, rz, rockIdx, 1.4, 1.6, 0.4, 7]);
+  const lx = -6;
+  const lz = -4;
+  const ly = sampleSubstrateCpu(grid, lx, lz).height;
+  const groundFlora = new Float32Array([lx, ly, lz, logSpIdx, 0.3, 1.45, 0.25, 11]);
+  const trees = new Float32Array([12, sampleSubstrateCpu(grid, 12, 12).height, 12, oakIdx, 10, 3.2, 2.8, 0.35, 0, 5]);
+  const treeLeans = new Float32Array([0, 0]);
+  const canopy = bakeCanopyCpu({ bounds: { x0: grid.x0, z0: grid.z0, width: grid.width, depth: grid.depth }, cell: 4, trees, species: ALL_SPECIES });
+
+  const rules = {
+    treeSpacing: 8,
+    maxTrees: 40,
+    rockSlopeDeg: 28,
+    maxCanopyShelterForGrass: 0.75,
+    maxLitterForGrass: 0.8,
+    overstory: [],
+    turf: [],
+    epiphytes: [
+      { speciesId: "swordFern", hostSpecies: ["*"], attachment: "rock-crest" as const, chance: 1.0, scaleRange: [0.4, 0.6] as const },
+      { speciesId: "swordFern", hostSpecies: ["nurseLog"], attachment: "log-crest" as const, chance: 1.0, scaleRange: [0.4, 0.55] as const },
+    ],
+  };
+
+  const a = placeEpiphytes({
+    rules,
+    trees,
+    treeCount: 1,
+    treeLeans,
+    treeSpecies: ALL_SPECIES,
+    rocks,
+    rockCount: 1,
+    groundFlora,
+    groundFloraCount: 1,
+    substrate: grid,
+    canopy,
+    seed: 1337,
+  });
+  const b = placeEpiphytes({
+    rules,
+    trees,
+    treeCount: 1,
+    treeLeans,
+    treeSpecies: ALL_SPECIES,
+    rocks,
+    rockCount: 1,
+    groundFlora,
+    groundFloraCount: 1,
+    substrate: grid,
+    canopy,
+    seed: 1337,
+  });
+  assert.deepEqual(a, b);
+  assert.ok(a.length >= FLORA_STRIDE * 2, `expected both rock-crest and log-crest epiphytes, got ${a.length / FLORA_STRIDE}`);
+
+  const collider = createRockCollider({ instances: rocks, species: ALL_ROCK_SPECIES })!;
+  let sawRockHost = false;
+  let sawLogHost = false;
+  for (let i = 0; i < a.length; i += FLORA_STRIDE) {
+    const px = a[i];
+    const py = a[i + 1];
+    const pz = a[i + 2];
+    assert.ok(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz));
+    if (Math.hypot(px - rx, pz - rz) < 2.2) {
+      const hit = collider.heightAt(px, pz);
+      assert.ok(hit && Math.abs(py - (hit.y - 0.012)) < 0.05, `rock-crest epiphyte seated on boulder (${py} vs ${hit?.y})`);
+      sawRockHost = true;
+    } else if (Math.hypot(px - lx, pz - lz) < 2.5) {
+      assert.ok(py > ly, `log-crest epiphyte seated above log base (${py} vs ${ly})`);
+      sawLogHost = true;
+    }
+  }
+  assert.ok(sawRockHost && sawLogHost, "expected both rock-crest and log-crest placements");
+});
+
+test("createBiomeLitter populates twigs, bark slabs, pebbles, snags, moss tufts, and bracket shadows deterministically", () => {
+  const { grid, solved } = solveRecipeBiome(BIOME_RECIPES.woodlandMeadow, { side: 120, day: 172, seed: 1337 });
+  const atm = createAtmosphere();
+  const canopy = createCanopyMap(solved.canopy);
+  const noiseTex = makeSharedNoiseTexture(32);
+
+  const litterA = createBiomeLitter({
+    grid,
+    solved,
+    canopy,
+    atmosphere: atm,
+    noiseTex,
+    sunAt: () => null as unknown as THREE.Node<"float">,
+    waterLevel: BIOME_RECIPES.woodlandMeadow.water?.level,
+    scans: false,
+    seed: 1337,
+    treeSpecies: ALL_SPECIES,
+  });
+  const litterB = createBiomeLitter({
+    grid,
+    solved,
+    canopy,
+    atmosphere: atm,
+    noiseTex,
+    sunAt: () => null as unknown as THREE.Node<"float">,
+    waterLevel: BIOME_RECIPES.woodlandMeadow.water?.level,
+    scans: false,
+    seed: 1337,
+    treeSpecies: ALL_SPECIES,
+  });
+
+  assert.deepEqual(litterA.counts, litterB.counts);
+  assert.ok(litterA.counts.twigs > 0, "expected twigs");
+  assert.ok(litterA.counts.barkSlabs > 0, "expected barkSlabs");
+  assert.ok(litterA.counts.pebbles > 0, "expected pebbles");
+  assert.ok(litterA.counts.mossTufts > 0, "expected mossTufts");
+  assert.ok(litterA.counts.surfaceRoots >= 0, "expected finite surfaceRoots count");
+
+  litterA.setQuality(0.4);
+  const twigsMesh = litterA.object.getObjectByName("biome-litter-twigs") as THREE.InstancedMesh;
+  assert.ok(twigsMesh.count < litterA.counts.twigs && twigsMesh.count > 0);
+
+  litterA.setQuality(1.0);
+  litterA.updateCamera(18, -14);
+  litterA.updateCamera(0, 0);
+  assert.deepEqual(litterA.counts, litterB.counts);
+
+  litterA.rebuild(solved);
+  assert.equal(litterA.counts.twigs, litterB.counts.twigs);
+
+  const pebblesMesh = litterA.object.getObjectByName("biome-litter-pebbles") as THREE.InstancedMesh;
+  const mossMesh = litterA.object.getObjectByName("biome-litter-moss-fuzz") as THREE.InstancedMesh;
+  litterA.setShadowPass(true);
+  assert.equal(twigsMesh.visible, true);
+  assert.equal(pebblesMesh.visible, false);
+  assert.equal(mossMesh.visible, false);
+  litterA.setShadowPass(false);
+  assert.equal(pebblesMesh.visible, true);
+  assert.equal(mossMesh.visible, true);
+
+  const floorPlaceholders = makePlaceholderBiomeFloorScans();
+  assert.equal((floorPlaceholders.albedo.image as { depth?: number }).depth, 2);
+  assert.equal((floorPlaceholders.normal.image as { depth?: number }).depth, 2);
+  floorPlaceholders.albedo.dispose();
+  floorPlaceholders.normal.dispose();
+
+  litterA.dispose();
+  litterB.dispose();
+  assert.equal(biomeFloorScansInUse(), 0);
+  noiseTex.dispose();
+  canopy.dispose();
+  atm.dispose();
+});
+
+test("coastRedwood recipe solves cathedral conifers, ferns, sorrel, rock/log epiphytes, bare trail tread, and litter", () => {
+  const { solved } = solveRecipeBiome(BIOME_RECIPES.coastRedwood, { side: 120, day: 172, seed: 1337 });
+  assert.ok(solved.treeCount > 40, `expected > 40 trees in coastRedwood, got ${solved.treeCount}`);
+  assert.ok(solved.rockCount > 20, `expected > 20 rocks in coastRedwood, got ${solved.rockCount}`);
+  assert.ok(solved.groundFloraCount > 200, `expected > 200 ground flora in coastRedwood, got ${solved.groundFloraCount}`);
+  assert.ok(solved.epiphyteCount > 15, `expected > 15 epiphytes in coastRedwood, got ${solved.epiphyteCount}`);
+
+  // Trail tread remains cleared of trees and stamped BARE_GROUND in turf map.
+  for (let t = 0; t < solved.treeCount; t++) {
+    const tx = solved.trees[t * TREE_STRIDE];
+    const tz = solved.trees[t * TREE_STRIDE + 2];
+    const fp = evalFootpathProfile(tx, tz, REDWOOD_TRAIL_SPEC);
+    assert.equal(fp.inTread, false, `tree at (${tx.toFixed(2)}, ${tz.toFixed(2)}) landed inside trail tread`);
+  }
+  const { ids, nx, nz, x0, z0, cell } = solved.grassMap;
+  let treadChecked = 0;
+  for (let j = 0; j < nz; j++) {
+    const gz = z0 + (j + 0.5) * cell;
+    for (let i = 0; i < nx; i++) {
+      const gx = x0 + (i + 0.5) * cell;
+      if (evalFootpathProfile(gx, gz, REDWOOD_TRAIL_SPEC).inTread) {
+        assert.equal(ids[j * nx + i], BARE_GROUND, `trail tread (${gx}, ${gz}) must stay BARE_GROUND`);
+        treadChecked++;
+      }
+    }
+  }
+  assert.ok(treadChecked > 40, `expected > 40 trail tread cells checked, got ${treadChecked}`);
+
+  const floraIds = new Set<string>();
+  for (let i = 0; i < solved.floraCount; i++) {
+    const sp = ALL_FLORA_SPECIES[Math.round(solved.flora[i * FLORA_STRIDE + 3])];
+    if (sp) floraIds.add(sp.id);
+  }
+  assert.ok(floraIds.has("swordFern") && floraIds.has("woodSorrel"), "coastRedwood should include swordFern and woodSorrel");
+
+  const biome = createBiome({ recipe: "coastRedwood", side: 120, scans: false });
+  try {
+    assert.equal(biome.stats.recipeId, "coastRedwood");
+    assert.ok(biome.litter.counts.twigs > 0, "expected coastRedwood twigs");
+    assert.ok(biome.litter.counts.barkSlabs > 0, "expected coastRedwood barkSlabs");
+    assert.ok(biome.litter.counts.pebbles > 0, "expected coastRedwood pebbles");
+    assert.ok(biome.litter.counts.mossTufts > 0, "expected coastRedwood mossTufts");
+    assert.ok(biome.litter.counts.bracketShadows > 0, "expected coastRedwood bracketShadows");
+    assert.ok(biome.litter.counts.surfaceRoots > 0, "expected coastRedwood surfaceRoots");
+  } finally {
+    biome.dispose();
+  }
 });

@@ -1,6 +1,7 @@
 export {
   REVERSED_DEPTH,
   bootWebGpu,
+  buildWebGpuDeviceDescriptor,
   initWebGpuRenderer,
   type WebGpuBoot,
   type WebGpuBootOptions,

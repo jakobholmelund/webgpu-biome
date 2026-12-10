@@ -89,7 +89,7 @@ export function createBiomeParticles(opts: { recipeId: BiomeRecipeId }): BiomePa
       0,
       0.22,
       recipeId === "danishCoastalHeath" || recipeId === "palmLagoon" ? 1 : 0,
-      recipeId === "woodlandMeadow" ? 1 : 0,
+      recipeId === "woodlandMeadow" || recipeId === "coastRedwood" ? 1 : 0,
     ),
   );
   const uCamRight = uniform(new THREE.Vector3(1, 0, 0));

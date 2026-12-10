@@ -32,7 +32,12 @@ function stubRenderer(failAt = Infinity) {
 }
 
 function lagoon(): Biome {
-  const biome = createBiome({ recipe: "palmLagoon", preSolved: { baseGrid: pre.grid, solved: pre.solved }, scans: false });
+  const biome = createBiome({
+    recipe: "palmLagoon",
+    preSolved: { baseGrid: pre.grid, solved: pre.solved },
+    detail: { modes: { post: "cinematic" } },
+    scans: false,
+  });
   new THREE.Scene().add(biome.object);
   return biome;
 }

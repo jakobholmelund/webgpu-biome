@@ -23,7 +23,7 @@ export const IMPOSTOR_GUTTER = 2;
 export interface ImpostorOptions {
   /** Views per axis in the hemi-octahedral grid (default 8 -> 64 views). */
   grid?: number;
-  /** Texels per view cell (default 64 up to 64 variants, 32 beyond). */
+  /** Texels per view cell (default 64 up to 128 variants, 32 beyond). */
   cell?: number;
 }
 
@@ -44,7 +44,7 @@ export interface ImpostorLayout {
 export function impostorLayout(variants: number, options?: ImpostorOptions): ImpostorLayout {
   const n = Math.max(1, variants);
   const grid = Math.max(2, Math.min(16, Math.round(options?.grid ?? IMPOSTOR_GRID)));
-  let cell = Math.max(16, Math.min(128, Math.round(options?.cell ?? (n <= 64 ? 64 : 32))));
+  let cell = Math.max(16, Math.min(128, Math.round(options?.cell ?? (n <= 128 ? 64 : 32))));
   let sheetSize = grid * cell;
   let atlasSize = Math.max(IMPOSTOR_ATLAS_SIZE, sheetSize);
   // Round atlasSize up to a power of two >= sheetSize.
@@ -105,6 +105,12 @@ export function impostorBounds(tree: GrownTree): ImpostorBounds {
       for (const p of f.points) include(p[0], p[1], p[2], pad);
     }
   }
+  const tw = tree.cambium?.twigs;
+  if (tw) {
+    for (let i = 0; i < tw.count; i++) {
+      include(tw.x[i], tw.y[i], tw.z[i], Math.max(0.25, tw.scale[i] * 0.58));
+    }
+  }
 
   if (!Number.isFinite(minX)) {
     const r = Math.max(0.25, tree.size.height * 0.5, tree.size.crownRadius);
@@ -125,6 +131,11 @@ export function impostorBounds(tree: GrownTree): ImpostorBounds {
     for (const f of tree.palm.fronds) {
       const pad = Math.max(0.2, f.width);
       for (const p of f.points) expand(p[0], p[1], p[2], pad);
+    }
+  }
+  if (tw) {
+    for (let i = 0; i < tw.count; i++) {
+      expand(tw.x[i], tw.y[i], tw.z[i], Math.max(0.25, tw.scale[i] * 0.58));
     }
   }
   return { cx, cy, cz, radius: Math.max(0.25, r2 + 1e-3) };

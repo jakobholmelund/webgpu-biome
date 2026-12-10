@@ -16,7 +16,12 @@ export {
   type RockArchetype,
   type RockSpecies,
 } from "./species.ts";
-export { makeRockGeometry } from "./geometry.ts";
+export {
+  type RockCliffForm,
+  type RockGeometryOptions,
+  cliffFormForScanLayer,
+  makeRockGeometry,
+} from "./geometry.ts";
 export {
   MOSS_SCAN_LAYER,
   ROCK_SCAN_IDS,
@@ -24,6 +29,7 @@ export {
   type RockScanArrays,
   type RockScanId,
   acquireRockScanArrays,
+  clearRockCaches,
   loadRockScanArrays,
   makePlaceholderRockArrays,
 } from "./scans.ts";
@@ -37,16 +43,44 @@ export {
   scatterRocks,
 } from "./scatter.ts";
 export {
+  type RockCollider,
+  type RockColliderOptions,
+  type RockRayHit,
+  type RockSphereHit,
+  type RockSurfaceHit,
+  createRockCollider,
+  extractRockTrianglesCpu,
+} from "./collide.ts";
+export {
+  ROCK_PRESETS,
+  type RockPreset,
+  applyRockPreset,
+} from "./presets.ts";
+export {
+  DEFAULT_ROCK_STYLE,
+  PAINTERLY_ROCK_STYLE,
+  REAL_ROCK_STYLE,
+  ROCK_LOOKS,
+  ROCK_LOOK_STYLES,
+  ROCK_STYLE_RANGES,
+  type RockLook,
+  type RockStyle,
+  SCULPTED_ROCK_STYLE,
+  checkRockStyle,
+} from "./styles.ts";
+export {
   type RockEnvironment,
   type RockOptions,
   type RockWorld,
   type Rocks,
+  type RocksStandIn,
   createRocks,
+  createRocksStandIn,
   evalRockAspect,
   evalRockDistanceScale,
   evalRockVertexWorld,
 } from "./engine.ts";
-export { type PackedRock, type RockPlacement, packRocks, readRock } from "./placement.ts";
+export { type PackedRock, type RockPlacement, courseRocks, packRocks, readRock } from "./placement.ts";
 export {
   ROCK_LITHOLOGY_LAYERS,
   ROCK_SPECIES_RULES,

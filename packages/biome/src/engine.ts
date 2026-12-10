@@ -2,23 +2,42 @@
 // `SolvedBiome`, `BiomeCanopy`, `Trees`, `Grass`, and `BiomeGround` under one API.
 
 import * as THREE from "three/webgpu";
-import { clamp, float, mix, sin, smoothstep, uniform, vec2, vec3 } from "three/tsl";
+import { clamp, cos, float, mix, sin, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import { type Grass, type GrassThing, type MapSource, cloneSpecies, createGrass, mixedMap, mowStripes, speciesMap } from "webgpu-grass";
 import { ALL_SPECIES, type Atmosphere, type OcclusionMode, type TreeGrowthModel, type TreeLook, type Trees, type TreesOptions, createAtmosphere, createTrees } from "webgpu-trees";
 import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "./canopy.ts";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, effectiveSnow, evalDaylightTints, evalPhenology, evalSolarDirection, windVectorFrom } from "./climate.ts";
 import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, resolveBiomeDetail } from "./detail.ts";
 import { type SolvedBiome, solveBiomeStrata } from "./ecotone.ts";
-import { ALL_FLORA_SPECIES, type Flora, createFlora } from "webgpu-flora";
+import { ALL_FLORA_SPECIES, type Flora, createFlora, makeArtistConkGeometry } from "webgpu-flora";
 import { type BiomeGround, createBiomeGround, makeSharedNoiseTexture } from "./ground.ts";
 import { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
+import { type BiomeLitter, createBiomeLitter } from "./litter.ts";
 import { type BiomeParticles, createBiomeParticles } from "./particles.ts";
 import { DEFAULT_SOLVE_SETTINGS } from "./recipe-specs.ts";
 import { BIOME_RECIPES, type BiomeRecipe, type BiomeRecipeId } from "./recipes.ts";
+import { type ClusterFrameStats } from "webgpu-clusters";
 import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
 import { VisibilityGuard } from "webgpu-stage";
+import { type BiomeClusterBridge, createBiomeClusterBridge } from "./cluster-bridge.ts";
+import { partitionBiomeRocks } from "./cluster-rocks.ts";
+import {
+  type BiomeCbtBridge,
+  type CbtFrameStats,
+  type CbtGpuResourceCounts,
+  type DeformationStampInput,
+  createBiomeCbtBridge,
+} from "./cbtTerrain.ts";
 import { type BiomeSandbox, type SandboxActionResult, createBiomeSandbox } from "./sandbox.ts";
 import { type BiomeShadows, createBiomeShadows } from "./shadows.ts";
+import {
+  BiomeVsmRenderer,
+  VSM_SCRATCH_RES,
+  type VsmFrameStats,
+  type VsmGpuResourceCounts,
+  configureVsmBatchOrthoCamera,
+  vsmDebugModeIndex,
+} from "./vsmShadows.ts";
 import { type BiomeSky, createBiomeSky } from "./sky.ts";
 import { type BiomeSubstrate, type SubstrateGrid, createSubstrate, makePresetTerrain } from "./substrate.ts";
 import { type BiomeWater, createBiomeWater } from "./water.ts";
@@ -33,7 +52,7 @@ export interface BiomeOptions {
   climate?: Partial<ClimateOptions>;
   /** Tree look (`"real" | "painterly" | "sculpted" | "stylized"`, default `"real"`). */
   look?: TreeLook;
-  /** Woody growth model for initial trees and subsequent sandbox rebuilds. Defaults to classic. */
+  /** Woody growth model for initial trees and subsequent sandbox rebuilds. Defaults to `"cambium"`. */
   growthModel?: TreeGrowthModel;
   /** Optional parameters forwarded to `growSeasonalTree` when `growthModel === "seasonal"`. */
   seasonal?: TreesOptions["seasonal"];
@@ -70,6 +89,40 @@ export interface BiomeStats {
   phenology: PhenologyState;
 }
 
+export interface BiomeClustersView {
+  readonly enabled: boolean;
+  readonly instanceCount: number;
+  readonly stats: ClusterFrameStats | null;
+  readonly mesh: THREE.Mesh;
+}
+
+export interface BiomeCbtView {
+  readonly enabled: boolean;
+  readonly stats: CbtFrameStats | null;
+  readonly mesh: THREE.Mesh;
+  getGpuResourceCounts(): CbtGpuResourceCounts;
+}
+
+export interface BiomeVsmView {
+  readonly enabled: boolean;
+  readonly stats: VsmFrameStats | null;
+  getGpuResourceCounts(): VsmGpuResourceCounts;
+  invalidateAll(): void;
+}
+
+export interface BiomeFrameTimings {
+  updateCpuMs: number;
+  shadowCpuMs: number;
+  reflectionCpuMs: number;
+  depthCpuMs: number;
+  treesCpuMs: number;
+  grassCpuMs: number;
+  floraCpuMs: number;
+  cbtGpuMs: number;
+  clustersGpuMs: number;
+  vsmGpuMs: number;
+}
+
 export interface Biome {
   readonly object: THREE.Group;
   readonly recipe: BiomeRecipe;
@@ -81,10 +134,14 @@ export interface Biome {
   readonly substrate: BiomeSubstrate;
   readonly canopy: BiomeCanopy;
   readonly rocks: Rocks;
+  readonly clusters: BiomeClustersView;
+  readonly cbt: BiomeCbtView;
+  readonly vsm: BiomeVsmView;
   readonly trees: Trees;
   readonly flora: Flora;
   readonly grass: Grass;
   readonly ground: BiomeGround;
+  readonly litter: BiomeLitter;
   readonly water: BiomeWater | null;
   readonly wind: BiomeWind;
   readonly sandbox: BiomeSandbox;
@@ -93,12 +150,19 @@ export interface Biome {
   readonly detail: BiomeDetail;
   readonly occlusion: OcclusionMode;
   readonly ready: Promise<boolean>;
+  /** Resolves once the frame-1 `grass.bakeGround` pass for all grass species has settled (or immediately if none). */
+  readonly groundBaked: Promise<void>;
   readonly stats: BiomeStats;
+  readonly timings: BiomeFrameTimings;
   setClimate(partial: Partial<ClimateOptions>): void;
   setDetail(patch: BiomeQualityPreset | BiomeDetailPatch): void;
   setOcclusion(mode: OcclusionMode): void;
   /** Inject up to 8 external radial/vortex/directional wind forces across trees, grass, and flora. */
   setForces(forces: readonly WindForce[]): void;
+  /** Stamp a persistent 3D terrain deformation (volume-conserving sand/mud/loam crater or compressible snow pit). */
+  stampDeformation(stamp: DeformationStampInput): void;
+  /** Clear all active deformations in the sliding 32 m x 32 m clipmap. */
+  clearDeformations(): void;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, lookAt?: { x: number; y?: number; z: number; focus?: boolean }): void;
   dispose(): void;
 }
@@ -191,6 +255,17 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     const shade = smoothstep(float(0.66).sub(cov.mul(0.45)), float(0.95).sub(cov.mul(0.28)), fbm).mul(0.68);
     return mix(float(1), float(1).sub(shade), smoothstep(float(0.01), float(0.14), cov));
   };
+  // Shelter-gated organic canopy gobo dapple (`1.0` in open meadow/sky; dappled sun flecks under forest cover).
+  const canopyDappleAt = (xz: THREE.Node<"vec2">) => {
+    const sh = canopy.shelterAt(xz);
+    const gate = smoothstep(float(0.18), float(0.58), sh);
+    const p = xz.sub(uCloud.xy.mul(0.08));
+    const raw = float(0.56)
+      .add(sin(p.x.mul(0.34).add(p.y.mul(0.29))).mul(0.26))
+      .add(cos(p.x.mul(0.71).sub(p.y.mul(0.63))).mul(0.20));
+    const dapple = mix(float(0.56), float(1.08), smoothstep(float(0.24), float(0.76), raw));
+    return mix(float(1.0), dapple, gate);
+  };
 
   const sandbox = createBiomeSandbox({
     baseSubstrate: baseGrid,
@@ -203,6 +278,131 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     seed: options.seed ?? DEFAULT_SOLVE_SETTINGS.seed,
   });
 
+  const rockSpecies =
+    recipe.id === "coastRedwood"
+      ? ALL_ROCK_SPECIES.map((sp) => {
+          if (sp.id === "mossyWoodlandBoulder") {
+            return { ...sp, scanLayer: 4, baseColor: "#3b3a35", veinColor: "#4f4d46", mossAffinity: 1.0, lichenAffinity: 0.12, roughness: 0.84 };
+          }
+          if (sp.id === "graniteErratic") {
+            return { ...sp, scanLayer: 1, baseColor: "#3e3d38", veinColor: "#535048", mossAffinity: 1.0, lichenAffinity: 0.12, roughness: 0.82 };
+          }
+          return sp;
+        })
+      : ALL_ROCK_SPECIES;
+
+  const floraSpecies =
+    recipe.id === "coastRedwood"
+      ? ALL_FLORA_SPECIES.map((sp) => {
+          if (sp.id === "woodSorrel") {
+            return {
+              ...sp,
+              season: "evergreen" as const,
+              foliageColor: "#234a13",
+              baseColor: "#0e1d08",
+              accentShare: 0,
+              maxRange: 54,
+            };
+          }
+          if (sp.id === "swordFern") {
+            return { ...sp, foliageColor: "#356124", baseColor: "#1f3a15", accentColor: "#855924", accentShare: 0.26, maxRange: 75 };
+          }
+          if (sp.id === "nurseLog") {
+            return { ...sp, foliageColor: "#4a3322", baseColor: "#2a1b12", accentColor: "#3b6820", accentShare: 0.88, maxRange: 95 };
+          }
+          if (sp.id === "tinderConk") {
+            return { ...sp, foliageColor: "#8c6742", baseColor: "#ecd6a8", accentColor: "#dfc184", accentShare: 0.9, maxRange: 44 };
+          }
+          if (sp.id === "turkeyTail") {
+            return { ...sp, foliageColor: "#2c190c", baseColor: "#6d553b", accentColor: "#d6b884", accentShare: 0.92, maxRange: 44 };
+          }
+          return sp;
+        })
+      : ALL_FLORA_SPECIES;
+
+  const artistConkSp = floraSpecies.find((sp) => sp.id === "turkeyTail") ?? ALL_FLORA_SPECIES[0];
+  const artistConkGeos =
+    recipe.id === "coastRedwood"
+      ? [0, 1, 2].map((v) => ({
+          tier0: makeArtistConkGeometry({ variant: v, tier: 0, quality: "high" }),
+          tier1: makeArtistConkGeometry({ variant: v, tier: 1, quality: "high" }),
+        }))
+      : null;
+  const artistConkPool = artistConkGeos
+    ? {
+        species: artistConkSp,
+        variants: artistConkGeos.map((g, idx) => ({
+          index: idx,
+          code: `FDNA1-CONK-${idx}`,
+          dna: null as never,
+          ecophene: "shaded" as const,
+          seed: 700 + idx,
+          tier0: g.tier0,
+          tier1: g.tier1,
+          metrics: { vertexCount: 0, triangleCount: 0, lodTriangleCount: 0, maxHeight: 0.16, maxRadius: 0.32 },
+        })),
+        toRecipe: () => ({
+          version: 1 as const,
+          species: artistConkSp,
+          picked: artistConkGeos.map((_, idx) => ({ index: idx, ecophene: "shaded" as const, seed: 700 + idx, dna: `FDNA1-CONK-${idx}` })),
+        }),
+        dispose: () => {
+          for (const g of artistConkGeos) {
+            g.tier0.dispose();
+            g.tier1.dispose();
+          }
+        },
+      }
+    : null;
+
+  const renderTreeSpecies = () =>
+    recipe.id === "coastRedwood"
+      ? sandbox.species.map((sp) => {
+          if (sp.name === "Western red cedar") {
+            return {
+              ...sp,
+              barkColor: "#5c3d2c",
+              barkPale: 0.04,
+              buttress: 0.3,
+              sprayHang: 0.58,
+              leafColor: "#22441c",
+              leafColors: ["#21431e", "#2b5222", "#345e25", "#1c381a"],
+              leafVariation: 0.24,
+            };
+          }
+          if (sp.name === "Western hemlock") {
+            return { ...sp, barkColor: "#51392b", barkPale: 0.04, leafColor: "#274c20" };
+          }
+          if (sp.name === "Douglas fir") {
+            return { ...sp, barkColor: "#5a3d2d", barkPale: 0.04, leafColor: "#24471f" };
+          }
+          if (sp.name === "Elder") {
+            return {
+              ...sp,
+              barkColor: "#3a2b20",
+              barkPale: 0.02,
+              leafColor: "#669e26",
+              leafColors: ["#74af2c", "#598d21", "#82be32", "#4c7a1c"],
+              throughTint: [1.42, 1.54, 0.45] as [number, number, number],
+              leafVariation: 0.26,
+            };
+          }
+          return sp;
+        })
+      : sandbox.species;
+
+  const treeScans: TreesOptions["scans"] =
+    options.scans === false || recipe.id !== "coastRedwood"
+      ? options.scans
+      : {
+          ...(typeof options.scans === "object" && options.scans !== null ? options.scans : {}),
+          looks: {
+            "Western red cedar": { bark: "redCedar", barkScale: 1.55, leaves: "redCedarSpray", leafCm: 28, spray: "sprays", hang: 0.42 },
+            Elder: { bark: "hornbeam", barkScale: 0.55, leaves: "sycMaple", leafCm: 7.0, spray: "opposite" },
+            ...(typeof options.scans === "object" && options.scans !== null ? options.scans.looks : undefined),
+          },
+        };
+
   const shadows = createBiomeShadows({
     grid,
     substrate,
@@ -211,21 +411,22 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     trees: currentSolved.trees,
     treeSpecies: sandbox.species,
     rocks: currentSolved.rocks,
-    rockSpecies: ALL_ROCK_SPECIES,
+    rockSpecies,
   });
 
+  const growthModel: TreeGrowthModel = options.growthModel ?? "cambium";
   const makeTreesInstance = () =>
     createTrees({
       trees: currentSolved.trees,
-      species: sandbox.species,
+      species: renderTreeSpecies(),
       leans: currentSolved.treeLeans,
       tints: currentSolved.treeTints,
-      growthModel: options.growthModel,
+      growthModel,
       seasonal: options.seasonal,
       cambium: options.cambium,
       grow: options.grow,
       look,
-      scans: options.scans,
+      scans: treeScans,
       world: {
         sun: (xz) => cloudSunAt(xz),
         sun3d: (at) => shadows.treeSunAt3d(at).mul(cloudSunAt(vec2(at.x, at.z))),
@@ -240,7 +441,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   group.add(trees.object);
 
   const sunBelowCanopy = (xz: THREE.Node<"vec2">, yWorld?: THREE.Node<"float">) =>
-    shadows.groundSunAt(xz, yWorld).mul(cloudSunAt(xz));
+    shadows.groundSunAt(xz, yWorld).mul(cloudSunAt(xz)).mul(canopyDappleAt(xz));
 
   const grassSpecies = cloneSpecies(recipe.grassSpecies);
   const baseMap = speciesMap(currentSolved.grassMap, grassSpecies.length);
@@ -300,12 +501,15 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   const makeFloraInstance = () =>
     createFlora({
       instances: currentSolved.flora,
-      species: ALL_FLORA_SPECIES,
+      species: floraSpecies,
+      ...(artistConkPool ? { variantPools: { turkeyTail: artistConkPool } } : {}),
       detail: detail.flora,
       scans: options.scans !== false,
+      capacity: Math.max(2048, Math.floor(currentSolved.flora.length / 8) + 512),
       world: {
         height: (xz) => substrate.sample(xz),
-        sun: sunBelowCanopy,
+        sun: (xz) => cloudSunAt(xz).mul(canopyDappleAt(xz)),
+        sun3d: (at, normal) => shadows.floraSunAt3d(at, normal),
         sky: (xz) => canopy.skyAt(xz),
         tint: (xz) => canopy.tintAt(xz).mul(edaphicFoliarTint(xz)),
         windShelter: (xz) => biomeWind.understoryShelterAt(xz),
@@ -316,23 +520,53 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   let flora = makeFloraInstance();
   group.add(flora.object);
 
-  const rocks = createRocks({
-    instances: currentSolved.rocks,
-    species: ALL_ROCK_SPECIES,
-    detail: detail.rocks,
-    scans: options.scans !== false,
-    world: {
-      ground: (xz) => substrate.sampleHeightTex(xz),
-      sun: sunBelowCanopy,
-      sky: (xz) => canopy.skyAt(xz),
-      tint: (xz) => canopy.tintAt(xz),
-      air: (colour, at) => atmosphere.air(colour, at),
-    },
-  });
+  const partitionedRocks = partitionBiomeRocks(currentSolved.rocks, rockSpecies);
+  const makeRocksInstance = (rockInstances: Float32Array) =>
+    createRocks({
+      instances: rockInstances,
+      species: rockSpecies,
+      detail: detail.rocks,
+      scans: options.scans !== false,
+      world: {
+        ground: (xz) => substrate.sampleHeightTex(xz),
+        sun: sunBelowCanopy,
+        sky: (xz) => canopy.skyAt(xz),
+        tint: (xz) => canopy.tintAt(xz),
+        air: (colour, at) => atmosphere.air(colour, at),
+      },
+    });
+
+  let rocksUsingClusters = detail.clusters.enabled;
+  let rocks = makeRocksInstance(rocksUsingClusters ? partitionedRocks.legacyRocks : currentSolved.rocks);
   group.add(rocks.object);
 
+  const clusterBridge: BiomeClusterBridge = createBiomeClusterBridge({
+    species: rockSpecies,
+    instances: partitionedRocks.clusterInstances,
+    lodDistance: detail.rocks.lodDistance,
+    scans: options.scans !== false,
+  });
+  clusterBridge.setEnabled(detail.clusters.enabled);
+  group.add(clusterBridge.mesh);
+
   const primaryRockId = recipe.rules.rocks?.[0]?.speciesId;
-  const bedrockLayer = primaryRockId ? (ROCK_SPECIES[primaryRockId]?.scanLayer ?? 0) : 0;
+  const bedrockLayer =
+    recipe.id === "coastRedwood" ? 4 : primaryRockId ? (ROCK_SPECIES[primaryRockId]?.scanLayer ?? 0) : 0;
+
+  const cbtBridge: BiomeCbtBridge = createBiomeCbtBridge({
+    grid,
+    substrate,
+    canopy,
+    shadows,
+    noiseTex,
+    skyLut: atmosphere.skyLut,
+    grassMap: currentSolved.grassMap,
+    grassSpecies,
+    recipeId: recipe.id,
+    bedrockLayer,
+    scans: options.scans !== false,
+  });
+  cbtBridge.setEnabled(detail.cbt.enabled);
 
   const ground = createBiomeGround({
     grid,
@@ -343,7 +577,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     map: finalMap,
     atmosphere,
     noiseTex,
+    grassTintTex: cbtBridge.grassTintTex,
+    grassMapBounds: cbtBridge.grassMapBounds,
     sunAt: sunBelowCanopy,
+    vsmDebugAt: (posW) => shadows.vsmDebugColorAt(posW),
     obstacleAt: (xz) => shadows.obstacleAt(xz),
     recipeId: recipe.id,
     windHeading: climate.windHeading,
@@ -352,6 +589,35 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     scans: options.scans !== false,
   });
   group.add(ground.mesh);
+  group.add(cbtBridge.mesh);
+
+  const initialMoss =
+    recipe.id === "mediterraneanKarst"
+      ? 0.24
+      : recipe.id === "montaneValley"
+        ? 0.42
+        : recipe.id === "palmLagoon"
+          ? 0.45
+          : recipe.id === "coastRedwood"
+            ? Math.min(1.45, 1.25 + climate.wetness * 0.45)
+            : Math.min(1, 0.55 + climate.wetness * 0.45);
+
+  const litter = createBiomeLitter({
+    grid,
+    solved: currentSolved,
+    canopy,
+    atmosphere,
+    noiseTex,
+    sunAt: sunBelowCanopy,
+    recipeId: recipe.id,
+    waterLevel: recipe.water?.level,
+    bedrockLayer,
+    mossAmount: initialMoss,
+    scans: options.scans !== false,
+    seed: options.seed ?? DEFAULT_SOLVE_SETTINGS.seed,
+    treeSpecies: sandbox.species,
+  });
+  group.add(litter.object);
 
   const water = recipe.water
     ? createBiomeWater({
@@ -378,7 +644,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
   const depthMesh = new THREE.Mesh(ground.mesh.geometry, depthMat);
   depthScene.add(depthMesh);
-  depthScene.add(rocks.depthGroup);
+  if (!rocksUsingClusters) depthScene.add(rocks.depthGroup);
 
   // Half-resolution MSAA=4 planar reflection target for Water v3 (so alphaToCoverage tree foliage stays crisp).
   const reflRt = water
@@ -410,8 +676,60 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   let lastClearCellX = 1e9;
   let lastClearCellZ = 1e9;
   let grassBaked = false;
+  let resolveGroundBaked!: () => void;
+  const groundBakedPromise = new Promise<void>((resolve) => {
+    resolveGroundBaked = resolve;
+  });
+  if (grassSpecies.length === 0) resolveGroundBaked();
   let cascadeSampleInit = false;
+  let vsmRenderer: BiomeVsmRenderer | null = null;
+  let vsmSawCbtActive = false;
+  let deformShadowTicks = 0;
   let disposed = false;
+
+  const ensureVsmGpu = (renderer: THREE.WebGPURenderer): BiomeVsmRenderer | null => {
+    if (disposed || detail.modes.shadows !== "vsm") return null;
+    if (!vsmRenderer) {
+      const backend = renderer.backend as unknown as { device?: GPUDevice } | undefined;
+      if (!backend?.device) return null;
+      vsmRenderer = new BiomeVsmRenderer(backend.device);
+    }
+    return vsmRenderer;
+  };
+
+  const frameTimings: BiomeFrameTimings = {
+    updateCpuMs: 0,
+    shadowCpuMs: 0,
+    reflectionCpuMs: 0,
+    depthCpuMs: 0,
+    treesCpuMs: 0,
+    grassCpuMs: 0,
+    floraCpuMs: 0,
+    cbtGpuMs: 0,
+    clustersGpuMs: 0,
+    vsmGpuMs: 0,
+  };
+  const smoothTiming = (prev: number, sample: number) => (prev === 0 ? sample : prev * 0.8 + sample * 0.2);
+
+  const applyRocksClimate = (targetRocks: Rocks) => {
+    targetRocks.environment.sun.copy(sunVec);
+    targetRocks.environment.sunTint.copy(sunTintVec);
+    targetRocks.environment.shadeTint.copy(shadeTintVec);
+    targetRocks.environment.wetness = climate.wetness;
+    targetRocks.environment.lichen = recipe.id === "coastRedwood" ? Math.min(climate.lichen, 0.14) : climate.lichen;
+    targetRocks.environment.snow = snowCover;
+    targetRocks.environment.moss =
+      recipe.id === "mediterraneanKarst"
+        ? 0.24
+        : recipe.id === "montaneValley"
+          ? 0.42
+          : recipe.id === "palmLagoon"
+            ? 0.45
+            : recipe.id === "coastRedwood"
+              ? Math.min(1.45, 1.25 + climate.wetness * 0.45)
+              : Math.min(1, 0.55 + climate.wetness * 0.45);
+    targetRocks.environment.waterLevel = recipe.water ? recipe.water.level : -999;
+  };
 
   const syncClimate = () => {
     const dir = evalSolarDirection(climate.latitude, climate.day, climate.hour);
@@ -424,6 +742,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     const { sunTint, shadeTint } = evalDaylightTints(dir, climate.atmosphere);
     sunTintVec.set(sunTint[0], sunTint[1], sunTint[2]);
     shadeTintVec.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+    if (recipe.id === "coastRedwood") {
+      sunTintVec.multiplyScalar(1.48);
+      shadeTintVec.multiplyScalar(0.62);
+    }
 
     const wind = windVectorFrom(climate.windHeading, climate.windSpeed);
     uWindDir.value.set(wind[0], wind[1]);
@@ -438,8 +760,18 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     trees.environment.day = climate.day;
     trees.environment.wetness = climate.wetness;
     trees.environment.snow = snowCover;
-    trees.style.lichen = climate.lichen;
-    trees.style.moss = Math.min(1, 0.36 + climate.wetness * 0.45);
+    trees.style.lichen = recipe.id === "coastRedwood" ? Math.min(climate.lichen, 0.14) : climate.lichen;
+    trees.style.moss =
+      recipe.id === "coastRedwood"
+        ? Math.min(1, 0.45 + climate.wetness * 0.45)
+        : Math.min(1, 0.36 + climate.wetness * 0.45);
+    if (recipe.id === "coastRedwood") {
+      trees.style.bark = 1.55;
+      trees.style.through = 0.88;
+      trees.style.throughPower = 2.2;
+      trees.style.throughVary = 0.85;
+      trees.style.selfShade = 0.86;
+    }
     uCloud.value.z = climate.cloudCover;
 
     grass.environment.sun.copy(sunVec);
@@ -459,21 +791,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     flora.environment.wetness = climate.wetness;
     flora.environment.snow = snowCover;
 
-    rocks.environment.sun.copy(sunVec);
-    rocks.environment.sunTint.copy(sunTintVec);
-    rocks.environment.shadeTint.copy(shadeTintVec);
-    rocks.environment.wetness = climate.wetness;
-    rocks.environment.lichen = climate.lichen;
-    rocks.environment.snow = snowCover;
-    rocks.environment.moss =
-      recipe.id === "mediterraneanKarst"
-        ? 0.24
-        : recipe.id === "montaneValley"
-          ? 0.42
-          : recipe.id === "palmLagoon"
-            ? 0.45
-            : Math.min(1, 0.55 + climate.wetness * 0.45);
-    rocks.environment.waterLevel = recipe.water ? recipe.water.level : -999;
+    applyRocksClimate(rocks);
 
     uGrassSnow.value = snowCover;
     grass.look.wet = climate.wetness;
@@ -503,6 +821,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     }
 
     ground.updateLights(sunVec, sunTintVec, shadeTintVec, climate.wetness, snowCover, phenology.autumnTurn, lastTimeS);
+    litter.updateLights(sunVec, sunTintVec, shadeTintVec, climate.wetness, snowCover, rocks.environment.moss);
     horizon.update(sunVec, sunTintVec, shadeTintVec, snowCover, phenology.autumnTurn);
   };
 
@@ -521,13 +840,53 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     Object.assign(detail.post, resolved.post);
 
     horizon.object.visible = detail.post.horizon;
+    ground.setPomStrength(detail.post.groundPom ? (detail.preset === "ultra" ? 1.0 : 0.85) : 0);
+    litter.setQuality(detail.preset === "fast" ? 0.35 : detail.preset === "ultra" ? 1.0 : 0.85);
 
     Object.assign(trees.detail, detail.trees);
     occlusionMode = detail.trees.occlusion;
     if (occlusionMode !== "depth") trees.setDepthTexture(null);
 
     Object.assign(flora.detail, detail.flora);
+    Object.assign(detail.clusters, resolved.clusters);
+    Object.assign(detail.cbt, resolved.cbt);
+    Object.assign(detail.vsm, resolved.vsm);
+    if (detail.modes.shadows !== "vsm" && vsmRenderer) {
+      vsmRenderer.dispose();
+      vsmRenderer = null;
+      vsmSawCbtActive = false;
+      shadows.setVsmActive({
+        active: false,
+        camPos: [0, 0, 0],
+        basis: { sunDir: [0, 1, 0], basisU: [1, 0, 0], basisV: [0, 0, 1], zAnchor: 0 },
+        originsU: new Int32Array(5),
+        originsV: new Int32Array(5),
+        reversedDepth: true,
+        canopyTransmittance: false,
+        debugMode: 0,
+      });
+    }
+
+    if (detail.clusters.enabled !== rocksUsingClusters) {
+      const prevShow = { ...rocks.show };
+      group.remove(rocks.object);
+      depthScene.remove(rocks.depthGroup);
+      rocks.dispose();
+
+      rocksUsingClusters = detail.clusters.enabled;
+      rocks = makeRocksInstance(rocksUsingClusters ? partitionedRocks.legacyRocks : currentSolved.rocks);
+      applyRocksClimate(rocks);
+      Object.assign(rocks.show, prevShow);
+      group.add(rocks.object);
+      if (!rocksUsingClusters) depthScene.add(rocks.depthGroup);
+    }
+
     Object.assign(rocks.detail, detail.rocks);
+    clusterBridge.setEnabled(detail.clusters.enabled);
+    cbtBridge.setEnabled(detail.cbt.enabled);
+    if (!detail.cbt.enabled) {
+      ground.setCbtBounds(0, 0, 32, false);
+    }
 
     uGrassSnow.value = snowCover;
     grass.look.amount = detail.grass.amount * (1 - snowCover * 0.45);
@@ -553,15 +912,13 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     });
     baseMap.set(currentSolved.grassMap.ids);
     grass.mapChanged();
+    cbtBridge.refreshGrassMap(currentSolved.grassMap);
 
     if (res.changedFlora) {
       const prevFloraShow = { ...flora.show };
-      group.remove(flora.object);
-      flora.dispose();
-      flora = makeFloraInstance();
+      flora.setInstances(currentSolved.flora);
       flora.setForces(activeForces);
       Object.assign(flora.show, prevFloraShow);
-      group.add(flora.object);
     }
 
     if (res.changedTrees) {
@@ -572,8 +929,13 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       group.add(trees.object);
     }
 
+    if (res.changedTrees || res.changedFlora) {
+      litter.rebuild(currentSolved);
+    }
+
     shadows.setObjects(currentSolved.trees, currentSolved.rocks);
     cascadeSampleInit = false;
+    vsmRenderer?.invalidateAll();
     reflValid = false;
     syncClimate();
     syncDetail();
@@ -589,7 +951,51 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     shadows,
     substrate,
     canopy,
-    rocks,
+    get rocks() {
+      return rocks;
+    },
+    clusters: {
+      get enabled() {
+        return detail.clusters.enabled;
+      },
+      get instanceCount() {
+        return clusterBridge.getInstanceCount();
+      },
+      get stats() {
+        return clusterBridge.getStats();
+      },
+      get mesh() {
+        return clusterBridge.mesh;
+      },
+    },
+    cbt: {
+      get enabled() {
+        return detail.cbt.enabled;
+      },
+      get stats() {
+        return cbtBridge.getStats();
+      },
+      get mesh() {
+        return cbtBridge.mesh;
+      },
+      getGpuResourceCounts() {
+        return cbtBridge.getGpuResourceCounts();
+      },
+    },
+    vsm: {
+      get enabled() {
+        return detail.modes.shadows === "vsm";
+      },
+      get stats() {
+        return detail.modes.shadows === "vsm" && vsmRenderer ? vsmRenderer.getStats(true) : null;
+      },
+      getGpuResourceCounts() {
+        return vsmRenderer ? vsmRenderer.getGpuResourceCounts() : { buffers: 0, textures: 0, querySets: 0 };
+      },
+      invalidateAll() {
+        vsmRenderer?.invalidateAll();
+      },
+    },
     get trees() {
       return trees;
     },
@@ -598,6 +1004,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     },
     grass,
     ground,
+    litter,
     water,
     wind: biomeWind,
     sandbox,
@@ -608,7 +1015,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       return occlusionMode;
     },
     get ready() {
-      return Promise.all([trees.ready, rocks.ready, flora.ready, ground.ready]).then(([t, r, f, g]) => Boolean(t || r || f || g));
+      return Promise.all([trees.ready, rocks.ready, clusterBridge.ready, cbtBridge.ready, flora.ready, ground.ready, litter.ready]).then(
+        ([t, r, c, cb, f, g, l]) => Boolean(t || r || c || cb || f || g || l),
+      );
+    },
+    get groundBaked() {
+      return groundBakedPromise;
     },
     get stats(): BiomeStats {
       return {
@@ -628,6 +1040,14 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         phenology,
       };
     },
+    get timings(): BiomeFrameTimings {
+      return {
+        ...frameTimings,
+        cbtGpuMs: cbtBridge.getStats()?.totalGpuMs ?? 0,
+        clustersGpuMs: clusterBridge.getStats()?.totalGpuMs ?? 0,
+        vsmGpuMs: detail.modes.shadows === "vsm" && vsmRenderer ? vsmRenderer.getStats(true).totalGpuMs : 0,
+      };
+    },
     setClimate(partial) {
       if (partial.atmosphere) Object.assign(climate.atmosphere, partial.atmosphere);
       const { atmosphere: _atm, ...rest } = partial;
@@ -637,6 +1057,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     setDetail(patch) {
       const next = resolveBiomeDetail(detail, patch);
       detail.preset = next.preset;
+      detail.modes = next.modes;
       Object.assign(detail.trees, next.trees);
       Object.assign(detail.grass.distance, next.grass.distance);
       Object.assign(detail.grass.transitions, next.grass.transitions);
@@ -646,12 +1067,16 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       detail.grass.leafShadows = next.grass.leafShadows;
       Object.assign(detail.flora, next.flora);
       Object.assign(detail.rocks, next.rocks);
+      Object.assign(detail.clusters, next.clusters);
+      Object.assign(detail.cbt, next.cbt);
+      Object.assign(detail.vsm, next.vsm);
       Object.assign(detail.post, next.post);
       syncDetail();
     },
     setOcclusion(mode) {
       const next = resolveBiomeDetail(detail, { trees: { occlusion: mode } });
       detail.preset = next.preset;
+      detail.modes = next.modes;
       Object.assign(detail.trees, next.trees);
       syncDetail();
     },
@@ -661,12 +1086,31 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       grass.setForces(activeForces);
       flora.setForces(activeForces);
     },
+    stampDeformation(stamp) {
+      cbtBridge.stampDeformation(stamp, lastTimeS);
+      deformShadowTicks = 2;
+      if (vsmRenderer) {
+        const gy = substrate.sampleCpu(stamp.x, stamp.z).height;
+        const r = stamp.radius * 2.15;
+        vsmRenderer.invalidateWorldBox(stamp.x - r, gy - 1.5, stamp.z - r, stamp.x + r, gy + 1.5, stamp.z + r);
+      }
+    },
+    clearDeformations() {
+      cbtBridge.clearDeformations();
+      deformShadowTicks = 2;
+      vsmRenderer?.invalidateAll();
+    },
     update(renderer, camera, timeS, lookAt) {
       if (disposed) return;
+      const tUpdateStart = performance.now();
+      let tShadowMs = 0;
+      let tReflMs = 0;
+      let tDepthMs = 0;
       lastTimeS = timeS;
       frameTick++;
       camera.updateWorldMatrix(true, false);
       camera.matrixWorld.decompose(_camPos, _camQuat, _camScale);
+      litter.updateCamera(_camPos.x, _camPos.z);
       _camVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _camFrustum.setFromProjectionMatrix(_camVP, THREE.WebGPUCoordinateSystem);
 
@@ -683,14 +1127,24 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
       shadows.update(sunVec, trees, phenology.foliageRetention, wind, timeS);
       ground.updateLights(sunVec, sunTintVec, shadeTintVec, climate.wetness, snowCover, phenology.autumnTurn, timeS);
+      ground.updateCamera(_camPos.x, _camPos.y, _camPos.z);
       sky.update(sunVec, sunTintVec, shadeTintVec, uCloud.value.x, uCloud.value.y, climate.cloudCover, _camPos);
       horizon.update(sunVec, sunTintVec, shadeTintVec, snowCover, phenology.autumnTurn);
       particles.update(camera, sunVec, sunTintVec, shadeTintVec, wind, timeS, snowCover, detail.post.particles);
 
       if (!grassBaked) {
         grassBaked = true;
-        for (let r = 0; r < grassSpecies.length; r++) {
-          void grass.bakeGround(renderer, r);
+        if (grassSpecies.length === 0) {
+          resolveGroundBaked();
+        } else {
+          const jobs: Promise<unknown>[] = [];
+          for (let r = 0; r < grassSpecies.length; r++) {
+            jobs.push(grass.bakeGround(renderer, r));
+          }
+          void Promise.all(jobs).then(
+            () => resolveGroundBaked(),
+            () => resolveGroundBaked(),
+          );
         }
       }
 
@@ -706,6 +1160,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       );
       if (water && waterInView && reflRt && targetScene) {
         if (camMoved || sunMoved || !reflValid || (frameTick & 3) === 0) {
+          const tRefl0 = performance.now();
           renderer.getDrawingBufferSize(_drawSize);
           const rw = Math.min(640, Math.max(256, Math.round(_drawSize.x * 0.35)));
           const rh = Math.min(400, Math.max(144, Math.round(_drawSize.y * 0.35)));
@@ -742,7 +1197,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevRt = renderer.getRenderTarget();
           reflValid = false;
           try {
-            visGuard.hideAll([water.mesh, grass.object, flora.object, particles.object]);
+            visGuard.hideAll([water.mesh, grass.object, flora.object, litter.object, particles.object, clusterBridge.mesh, cbtBridge.mesh]);
             trees.detail.occlusion = "off";
             trees.detail.farMode = prevFarMode === "splat" ? "impostor" : prevFarMode;
             trees.detail.nearPx = 680;
@@ -770,6 +1225,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             trees.detail.range = prevTreeRange;
             rocks.detail.rangeScale = prevRockRange;
             visGuard.restore();
+            tReflMs = performance.now() - tRefl0;
           }
         }
         water.setReflection(reflRt.texture, reflVP, true);
@@ -778,12 +1234,235 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         water.setReflection(null, reflVP, false);
       }
 
-      // Real-time 1536x1536 near-cascade depth shadow map (0-50 m around camera focus).
-      if (detail.post.nearShadows && sunVec.y > 0.02) {
+      // Compact visible/depth rocks & render 256x128 Hi-Z depth prepass BEFORE shadows so VSM page-marking sees current depth.
+      rocks.update(renderer, camera);
+      trees.detail.occlusion = occlusionMode;
+      let treeDepthForFold: THREE.DepthTexture | null = null;
+      if (occlusionMode === "depth") {
+        const tDep0 = performance.now();
+        const prevRt = renderer.getRenderTarget();
+        try {
+          renderer.setRenderTarget(depthRt);
+          renderer.clear();
+          renderer.render(depthScene, camera);
+        } finally {
+          renderer.setRenderTarget(prevRt);
+        }
+        treeDepthForFold = depthTex;
+        tDepthMs = performance.now() - tDep0;
+      }
+
+      // Real-time shadows: Stage 2 Paged 16K VSM or legacy 1536x1536 near-cascade.
+      const reversedDepth = Boolean(renderer.reversedDepthBuffer);
+      if (detail.modes.shadows === "vsm" && sunVec.y > 0.02) {
+        const tSh0 = performance.now();
+        const vsm = ensureVsmGpu(renderer);
+        if (vsm) {
+          const backend = renderer.backend as unknown as {
+            get?: (obj: unknown) => { texture?: GPUTexture; buffer?: GPUBuffer } | undefined;
+          } | undefined;
+          if (vsm.needPhysInit) {
+            const prevRt = renderer.getRenderTarget();
+            renderer.setRenderTarget(shadows.vsmPhysicalRt);
+            renderer.clear();
+            renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+            renderer.clear();
+            renderer.setRenderTarget(prevRt);
+            vsm.markPhysInitialized();
+            vsm.markScratchInitialized();
+          }
+
+          const cbtShadowDirty = cbtBridge.consumeShadowDirty();
+          if (detail.cbt.enabled && !vsmSawCbtActive && cbtBridge.getActiveBounds().active) {
+            vsmSawCbtActive = true;
+            vsm.invalidateAll();
+          } else if (cbtShadowDirty) {
+            const cb = cbtBridge.getActiveBounds();
+            if (cb.active) {
+              vsm.invalidateWorldBox(cb.cx - cb.half, -200, cb.cz - cb.half, cb.cx + cb.half, 200, cb.cz + cb.half, 2);
+            }
+          }
+
+          const prep = vsm.beginFrame(
+            camera,
+            sunVec,
+            (x, z) => substrate.sampleCpu(x, z).height,
+            detail.vsm,
+          );
+
+          if (prep.batches.length > 0) {
+            const visGuard = new VisibilityGuard();
+            const prevOcc = trees.detail.occlusion;
+            const prevFarMode = trees.detail.farMode;
+            const prevNearPx = trees.detail.nearPx;
+            const prevFarPx = trees.detail.farPx;
+            const prevImpPx = trees.detail.impostorPx;
+            const prevTreeRange = trees.detail.range;
+            const prevRockRange = rocks.detail.rangeScale;
+            const prevRockMinPx = rocks.detail.minScreenPx;
+            const prevFloraRange = flora.detail.rangeScale;
+            const prevFloraMinPx = flora.detail.minScreenPx;
+            const prevRt = renderer.getRenderTarget();
+            try {
+              visGuard.hideAll([
+                sky.mesh,
+                horizon.object,
+                ground.mesh,
+                water?.mesh,
+                grass.object,
+                particles.object,
+                clusterBridge.mesh,
+                cbtBridge.mesh,
+              ]);
+              trees.detail.occlusion = "off";
+              trees.detail.farMode = "dabs";
+              trees.detail.nearPx = 140;
+              trees.detail.farPx = 65;
+              trees.detail.impostorPx = 45;
+              trees.detail.range = Math.max(480, Math.min(820, side * 1.5));
+              rocks.detail.rangeScale = 4.0;
+              rocks.detail.minScreenPx = 0;
+              flora.detail.rangeScale = 6.0;
+              flora.detail.minScreenPx = 0;
+              trees.setShadowPass(true);
+              flora.setShadowPass(true);
+              litter.setShadowPass(true);
+
+              const cullCam = vsm.vsmCullCamera;
+              cullCam.fov = 88;
+              cullCam.position.copy(_camPos).addScaledVector(sunVec, 160);
+              cullCam.up.set(0, 1, 0);
+              if (Math.hypot(sunVec.x, sunVec.z) < 0.01) cullCam.up.set(0, 0, -1);
+              cullCam.lookAt(_camPos);
+              cullCam.far = 900;
+              cullCam.updateMatrixWorld(true);
+              cullCam.updateProjectionMatrix();
+
+              rocks.update(renderer, cullCam);
+              trees.update(renderer, cullCam, timeS);
+              flora.update(renderer, cullCam, timeS);
+
+              (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(canopy.canopyTex);
+              const physGpu = backend?.get?.(shadows.vsmPhysicalDepthTex)?.texture ?? null;
+              const scratchGpu = backend?.get?.(vsm.vsmScratchDepthTex)?.texture ?? null;
+              const canopyGpu = backend?.get?.(canopy.canopyTex)?.texture ?? null;
+              const batchVP = new THREE.Matrix4();
+              const anchorGroundY = substrate.sampleCpu(_camPos.x, _camPos.z).height;
+
+              for (let bIdx = 0; bIdx < prep.batches.length; bIdx++) {
+                const batch = prep.batches[bIdx];
+                configureVsmBatchOrthoCamera({
+                  camera: vsm.vsmOrthoCamera,
+                  basis: vsm.manager.basis,
+                  batchCenter: batch.batchCenter,
+                  halfBatchWidth: 4 * batch.pageSize,
+                  reversedDepth,
+                  outViewProj: batchVP,
+                });
+                renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+                renderer.clear();
+                renderer.render(group, vsm.vsmOrthoCamera);
+                renderer.setRenderTarget(prevRt);
+
+                clusterBridge.renderShadowBatch(
+                  renderer,
+                  vsm.vsmScratchDepthTex,
+                  vsm.vsmOrthoCamera,
+                  reversedDepth,
+                  detail.clusters,
+                  VSM_SCRATCH_RES,
+                );
+                if (batch.clip <= 2) {
+                  cbtBridge.renderShadowBatch(
+                    renderer,
+                    vsm.vsmScratchDepthTex,
+                    batchVP.elements,
+                    reversedDepth,
+                    detail.cbt,
+                    camera,
+                    timeS,
+                  );
+                }
+
+                if (physGpu && scratchGpu && canopyGpu) {
+                  vsm.commitBatchTiles({
+                    scratchGpuTex: scratchGpu,
+                    physGpuTex: physGpu,
+                    canopyGpuTex: canopyGpu,
+                    batch,
+                    reversedDepth,
+                    canopyBounds: {
+                      x0: canopy.fields.x0,
+                      z0: canopy.fields.z0,
+                      width: canopy.fields.width,
+                      depth: canopy.fields.depth,
+                    },
+                    anchorGroundY,
+                    canopyTransmittance: detail.vsm.canopyTransmittance,
+                    sampleCanopyShelter: (wx, wz) => canopy.sampleCpu(wx, wz).shelter,
+                  });
+                } else {
+                  for (let tIdx = 0; tIdx < batch.tiles.length; tIdx++) {
+                    const sl = vsm.manager.slots[batch.tiles[tIdx].slotIndex];
+                    if (sl) sl.dirty = true;
+                  }
+                }
+              }
+            } finally {
+              renderer.setRenderTarget(prevRt);
+              trees.setShadowPass(false);
+              flora.setShadowPass(false);
+              litter.setShadowPass(false);
+              trees.detail.occlusion = prevOcc;
+              trees.detail.farMode = prevFarMode;
+              trees.detail.nearPx = prevNearPx;
+              trees.detail.farPx = prevFarPx;
+              trees.detail.impostorPx = prevImpPx;
+              trees.detail.range = prevTreeRange;
+              rocks.detail.rangeScale = prevRockRange;
+              rocks.detail.minScreenPx = prevRockMinPx;
+              flora.detail.rangeScale = prevFloraRange;
+              flora.detail.minScreenPx = prevFloraMinPx;
+              visGuard.restore();
+            }
+          }
+
+          tShadowMs = performance.now() - tSh0;
+          const threeStateGpuBuf = backend?.get?.(shadows.vsmStateAttr)?.buffer ?? null;
+          vsm.syncBuffersToThree(
+            threeStateGpuBuf,
+            shadows.vsmStateData,
+            shadows.vsmStateAttr,
+            shadows.vsmPageTableTex,
+            tShadowMs,
+          );
+          shadows.setVsmActive({
+            active: true,
+            camPos: [_camPos.x, _camPos.y, _camPos.z],
+            basis: vsm.manager.basis,
+            originsU: vsm.manager.originsU,
+            originsV: vsm.manager.originsV,
+            reversedDepth,
+            canopyTransmittance: detail.vsm.canopyTransmittance,
+            debugMode: vsmDebugModeIndex(detail.vsm.debugMode),
+          });
+          if (treeDepthForFold) {
+            const depthGpu = backend?.get?.(treeDepthForFold)?.texture ?? null;
+            vsm.dispatchMarkPages(depthGpu, camera, reversedDepth, detail.vsm.forceTierB);
+          }
+          // Restore main camera visibility for rocks after wide shadow culling.
+          rocks.update(renderer, camera);
+        }
+      } else if (detail.modes.shadows === "cascade" && detail.post.nearShadows && sunVec.y > 0.02) {
+        const cbtShadowDirty = cbtBridge.consumeShadowDirty();
         const cascadeDue =
-          camMoved || sunMoved || !cascadeSampleInit ? (frameTick & 1) === 1 || !cascadeSampleInit : (frameTick & 3) === 2;
+          deformShadowTicks > 0 ||
+          cbtShadowDirty ||
+          (camMoved || sunMoved || !cascadeSampleInit ? (frameTick & 1) === 1 || !cascadeSampleInit : (frameTick & 7) === 2);
         if (cascadeDue) {
-          shadows.updateCascadeCamera(camera, sunVec, Boolean(renderer.reversedDepthBuffer));
+          const tSh0 = performance.now();
+          if (deformShadowTicks > 0) deformShadowTicks--;
+          shadows.updateCascadeCamera(camera, sunVec, reversedDepth);
           const visGuard = new VisibilityGuard();
           const prevOcc = trees.detail.occlusion;
           const prevFarMode = trees.detail.farMode;
@@ -792,6 +1471,9 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const prevImpPx = trees.detail.impostorPx;
           const prevTreeRange = trees.detail.range;
           const prevRockRange = rocks.detail.rangeScale;
+          const prevRockMinPx = rocks.detail.minScreenPx;
+          const prevFloraRange = flora.detail.rangeScale;
+          const prevFloraMinPx = flora.detail.minScreenPx;
           const prevRt = renderer.getRenderTarget();
           try {
             visGuard.hideAll([
@@ -799,22 +1481,29 @@ export function createBiome(options: BiomeOptions = {}): Biome {
               horizon.object,
               ground.mesh,
               water?.mesh,
-              flora.object,
               grass.object,
               particles.object,
+              clusterBridge.mesh,
+              cbtBridge.mesh,
             ]);
             trees.detail.occlusion = "off";
             trees.detail.farMode = "dabs";
             trees.detail.nearPx = 460;
             trees.detail.farPx = 210;
             trees.detail.impostorPx = 160;
-            trees.detail.range = 165;
-            rocks.detail.rangeScale = 0.55;
+            trees.detail.range = 175;
+            rocks.detail.rangeScale = 2.5;
+            rocks.detail.minScreenPx = 0;
+            flora.detail.rangeScale = 6.0;
+            flora.detail.minScreenPx = 0;
             trees.setShadowPass(true);
+            flora.setShadowPass(true);
+            litter.setShadowPass(true);
 
             const cullCam = shadows.cascadeCullCamera;
             rocks.update(renderer, cullCam);
             trees.update(renderer, cullCam, timeS);
+            flora.update(renderer, cullCam, timeS);
 
             // Initialize sample depth target once on GPU with identical Depth32Float format, then copy from write-only cascadeRt.
             if (!cascadeSampleInit) {
@@ -826,10 +1515,15 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             renderer.clear();
             renderer.render(group, shadows.cascadeCamera);
             renderer.setRenderTarget(prevRt);
+            clusterBridge.renderShadowCascade(renderer, shadows, detail.clusters);
+            cbtBridge.renderShadowCascade(renderer, shadows, detail.cbt, camera, timeS);
             renderer.copyTextureToTexture(shadows.cascadeRenderDepthTex, shadows.cascadeSampleDepthTex);
+            rocks.update(renderer, camera);
           } finally {
             renderer.setRenderTarget(prevRt);
             trees.setShadowPass(false);
+            flora.setShadowPass(false);
+            litter.setShadowPass(false);
             trees.detail.occlusion = prevOcc;
             trees.detail.farMode = prevFarMode;
             trees.detail.nearPx = prevNearPx;
@@ -837,33 +1531,124 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             trees.detail.impostorPx = prevImpPx;
             trees.detail.range = prevTreeRange;
             rocks.detail.rangeScale = prevRockRange;
+            rocks.detail.minScreenPx = prevRockMinPx;
+            flora.detail.rangeScale = prevFloraRange;
+            flora.detail.minScreenPx = prevFloraMinPx;
             visGuard.restore();
+            tShadowMs = performance.now() - tSh0;
           }
         }
       } else {
         shadows.disableCascade();
       }
 
-      // Compact visible/depth rocks before rendering the terrain + rock Hi-Z prepass.
-      rocks.update(renderer, camera);
+      {
+        const atmo = climate.atmosphere;
+        const mieExt = 5.5e-5 * atmo.mie * atmo.turbidity * atmo.hazeDensity;
+        const betaExt: [number, number, number] = [
+          5.8e-6 * atmo.rayleigh * 2.2 + mieExt,
+          13.5e-6 * atmo.rayleigh * 2.2 + mieExt,
+          33.1e-6 * atmo.rayleigh * 2.2 + mieExt,
+        ];
+        clusterBridge.renderMainAndFoldHiZ(
+          renderer,
+          camera,
+          {
+            sunDir: [sunVec.x, sunVec.y, sunVec.z],
+            skyLut: atmosphere.skyLut,
+            shadowMap: shadows.shadowTex,
+            cascadeDepthTex: shadows.vsmEnabled
+              ? shadows.vsmPhysicalDepthTex
+              : shadows.cascadeEnabled
+                ? shadows.cascadeSampleDepthTex
+                : null,
+            vsmPageTableTex: shadows.vsmEnabled ? shadows.vsmPageTableTex : null,
+            biomeEnv: {
+              sunTint: [sunTintVec.x, sunTintVec.y, sunTintVec.z],
+              shadeTint: [shadeTintVec.x, shadeTintVec.y, shadeTintVec.z],
+              waterLevel: rocks.environment.waterLevel,
+              moss: rocks.environment.moss,
+              lichen: rocks.environment.lichen,
+              wetness: climate.wetness,
+              snow: snowCover,
+              hazeScaleHeight: atmo.hazeScaleHeight,
+              groundElevation: atmo.groundElevation,
+              aerialStrength: atmo.aerialStrength,
+              sunIntensity: atmo.sunIntensity,
+              betaExt,
+              mieAnisotropy: atmo.mieAnisotropy,
+              cascadeViewProj: shadows.cascadeViewProj.elements,
+              cascadeResolution: shadows.cascadeResolution,
+              cascadeHalfMeters: 48,
+              cascadeReversedDepth: shadows.cascadeReversedDepth,
+              useCascade: shadows.cascadeEnabled,
+              useVsm: shadows.vsmEnabled,
+              vsmCanopyTransmittance: shadows.vsmCanopyTransmittance,
+              vsmBasisU: [shadows.vsmBasisU.x, shadows.vsmBasisU.y, shadows.vsmBasisU.z],
+              vsmBasisV: [shadows.vsmBasisV.x, shadows.vsmBasisV.y, shadows.vsmBasisV.z],
+              vsmDepthX: shadows.vsmDepthInfo.x,
+              vsmDepthY: shadows.vsmDepthInfo.y,
+              vsmOrigins: shadows.vsmOrigins.map((v) => [v.x, v.y, v.z, v.w] as const),
+              shadowArea: [
+                shadows.bounds.x0,
+                shadows.bounds.z0,
+                1 / Math.max(1e-4, shadows.bounds.width),
+                1 / Math.max(1e-4, shadows.bounds.depth),
+              ],
+            },
+          },
+          detail.clusters,
+          treeDepthForFold,
+        );
 
-      trees.detail.occlusion = occlusionMode;
+        cbtBridge.renderMainAndFoldHiZ(
+          renderer,
+          camera,
+          {
+            sunDir: [sunVec.x, sunVec.y, sunVec.z],
+            sunTint: [sunTintVec.x, sunTintVec.y, sunTintVec.z],
+            shadeTint: [shadeTintVec.x, shadeTintVec.y, shadeTintVec.z],
+            wetness: climate.wetness,
+            snow: snowCover,
+            autumnTurn: phenology.autumnTurn,
+            foliageRetention: phenology.foliageRetention,
+            waterLevel: recipe.water ? recipe.water.level : -999,
+            cloudOffX: uCloud.value.x,
+            cloudOffZ: uCloud.value.y,
+            cloudCover: climate.cloudCover,
+            windDirX: wind[0],
+            windDirZ: wind[1],
+            windSpeed: wind[2],
+            windHeadingRad: (climate.windHeading * Math.PI) / 180,
+            hazeScaleHeight: atmo.hazeScaleHeight,
+            groundElevation: atmo.groundElevation,
+            aerialStrength: atmo.aerialStrength,
+            sunIntensity: atmo.sunIntensity,
+            betaExt,
+            mieAnisotropy: atmo.mieAnisotropy,
+            timeS,
+          },
+          detail.cbt,
+          treeDepthForFold,
+          vsmRenderer?.stateBuffer ?? null,
+        );
+        const cbtBounds = cbtBridge.getActiveBounds();
+        ground.setCbtBounds(cbtBounds.cx, cbtBounds.cz, cbtBounds.half, cbtBounds.active);
+      }
+
       if (occlusionMode === "depth") {
-        const prevRt = renderer.getRenderTarget();
-        try {
-          renderer.setRenderTarget(depthRt);
-          renderer.clear();
-          renderer.render(depthScene, camera);
-        } finally {
-          renderer.setRenderTarget(prevRt);
-        }
         trees.setDepthTexture(depthTex);
       } else {
         trees.setDepthTexture(null);
       }
 
+      const tTrees0 = performance.now();
       trees.update(renderer, camera, timeS);
+      const tTreesMs = performance.now() - tTrees0;
+
+      const tFlora0 = performance.now();
       flora.update(renderer, camera, timeS);
+      const tFloraMs = performance.now() - tFlora0;
 
       // Gentle camera clear-sphere parting tall blades right around Forest Floor lenses without mowing a bald circle.
       const eyeSite = substrate.sampleCpu(_camPos.x, _camPos.z);
@@ -888,27 +1673,46 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         grass.setThings([]);
       }
 
+      const tGrass0 = performance.now();
       grass.update(renderer, camera, timeS, lookAt);
+      const tGrassMs = performance.now() - tGrass0;
+
       water?.update(sunVec, sunTintVec, shadeTintVec, wind, timeS, snowCover);
       _lastCamPos.copy(_camPos);
       _lastCamQuat.copy(_camQuat);
       _lastAuxSun.copy(sunVec);
+
+      const tUpdateTotal = performance.now() - tUpdateStart;
+      frameTimings.updateCpuMs = smoothTiming(frameTimings.updateCpuMs, tUpdateTotal);
+      frameTimings.shadowCpuMs = smoothTiming(frameTimings.shadowCpuMs, tShadowMs);
+      frameTimings.reflectionCpuMs = smoothTiming(frameTimings.reflectionCpuMs, tReflMs);
+      frameTimings.depthCpuMs = smoothTiming(frameTimings.depthCpuMs, tDepthMs);
+      frameTimings.treesCpuMs = smoothTiming(frameTimings.treesCpuMs, tTreesMs);
+      frameTimings.grassCpuMs = smoothTiming(frameTimings.grassCpuMs, tGrassMs);
+      frameTimings.floraCpuMs = smoothTiming(frameTimings.floraCpuMs, tFloraMs);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      resolveGroundBaked();
       unsubscribeSync();
       reflRt?.dispose();
+      vsmRenderer?.dispose();
+      vsmRenderer = null;
       shadows.dispose();
       depthRt.dispose();
       depthTex.dispose();
       depthMat.dispose();
       water?.dispose();
       ground.dispose();
+      litter.dispose();
       horizon.dispose();
       particles.dispose();
       rocks.dispose();
+      clusterBridge.dispose();
+      cbtBridge.dispose();
       flora.dispose();
+      artistConkPool?.dispose();
       grass.dispose();
       finalMap.dispose();
       trees.dispose();

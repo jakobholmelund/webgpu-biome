@@ -1,0 +1,190 @@
+// Pipeline count, WGSL byte size, WebGPU resource limit, stand-in parity, half-precision,
+// CPU memory release, and course reuse tests for `webgpu-flora`.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three/webgpu";
+import { float, vec3 } from "three/tsl";
+import {
+  ALL_FLORA_SPECIES,
+  FLORA_SPECIES,
+  FLORA_STRIDE,
+  courseFlora,
+  createFlora,
+  createFloraStandIn,
+  packFlora,
+} from "../src/index.ts";
+import { FLORA_PASSES } from "../src/engine.ts";
+import { fromHalf, toHalf } from "../src/half.ts";
+
+function makeMockRenderer() {
+  Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
+  (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
+  const renderer = new THREE.WebGPURenderer() as THREE.WebGPURenderer & Record<string, unknown>;
+  renderer._initialized = true;
+  renderer.hasFeature = () => false;
+  renderer._bindings = { getSharedBindGroup: (b: unknown) => b };
+  const backend = renderer.backend as unknown as Record<string, unknown>;
+  backend.renderer = renderer;
+  backend.isWebGPUBackend = true;
+  backend.hasFeature = () => false;
+  backend.isStandardDerivatives = () => true;
+  backend.getMaxAnisotropy = () => 1;
+  renderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 720);
+  return renderer;
+}
+
+function computeWgsl(node: THREE.Node, renderer: THREE.WebGPURenderer): string {
+  const b = new THREE.WGSLNodeBuilder(null as unknown as THREE.Object3D, renderer) as unknown as {
+    compute: THREE.Node;
+    computeShader: string;
+    build(): void;
+  };
+  b.compute = node;
+  b.build();
+  return b.computeShader;
+}
+
+function meshWgsl(group: THREE.Group, renderer: THREE.WebGPURenderer): Map<string, { vert: string; frag: string; vAttrs: number; vStor: number; fStor: number; fTex: number }> {
+  const scene = new THREE.Scene();
+  scene.add(group);
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
+  const out = new Map<string, { vert: string; frag: string; vAttrs: number; vStor: number; fStor: number; fTex: number }>();
+  for (const child of group.children) {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) continue;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    out.set(mesh.name, {
+      vert: b.vertexShader,
+      frag: b.fragmentShader,
+      vAttrs: Object.keys(mesh.geometry.attributes).length,
+      vStor: (b.vertexShader.match(/var<storage/g) || []).length,
+      fStor: (b.fragmentShader.match(/var<storage/g) || []).length,
+      fTex: (b.fragmentShader.match(/texture_2d/g) || []).length,
+    });
+  }
+  return out;
+}
+
+test("flora uses 3 unified compute passes and 2 render meshes within WebGPU limits", () => {
+  const renderer = makeMockRenderer();
+  const instances = packFlora(
+    ALL_FLORA_SPECIES.map((s, i) => ({ x: i * 2, z: -10, species: s })),
+    ALL_FLORA_SPECIES,
+  );
+  const flora = createFlora({
+    instances,
+    species: ALL_FLORA_SPECIES,
+    scans: false,
+    world: {
+      height: () => ({ height: float(0), normal: vec3(0, 1, 0) }),
+      sun: () => float(0.85),
+    },
+  });
+
+  const passes = (flora as unknown as Record<symbol, () => Record<string, THREE.Node>>)[FLORA_PASSES]();
+  assert.deepEqual(Object.keys(passes).sort(), ["cull", "reset", "wind"]);
+  for (const [name, node] of Object.entries(passes)) {
+    const wgsl = computeWgsl(node, renderer);
+    const stor = (wgsl.match(/var<storage/g) || []).length;
+    assert.ok(stor <= 8, `${name} compute binds ${stor} storage buffers (> 8)`);
+    assert.ok(wgsl.length < 105_000, `${name} WGSL size ${wgsl.length} too large`);
+  }
+
+  const meshes = meshWgsl(flora.object, renderer);
+  assert.deepEqual([...meshes.keys()].sort(), ["flora-cutout", "flora-solid"]);
+  for (const [name, info] of meshes) {
+    assert.ok(info.vAttrs <= 8, `${name} binds ${info.vAttrs} vertex attributes`);
+    assert.ok(info.vStor <= 8 && info.fStor <= 8, `${name} exceeds 8 storage buffers`);
+    assert.ok(info.fTex <= 16, `${name} exceeds 16 textures`);
+  }
+  flora.dispose();
+});
+
+test("createFloraStandIn produces byte-identical render WGSL to a multi-species set", async () => {
+  const renderer = makeMockRenderer();
+  const species = ALL_FLORA_SPECIES;
+  const instances = packFlora(
+    species.flatMap((s, i) => Array.from({ length: 4 }, (_, k) => ({ x: i * 4 + k, z: -15, species: i, seed: 5 + k }))),
+    species,
+  );
+  const opts = {
+    instances,
+    species,
+    scans: false as const,
+    world: {
+      height: () => ({ height: float(0), normal: vec3(0, 1, 0) }),
+      sun: () => float(0.85),
+    },
+  };
+  const set = createFlora(opts);
+  const stand = await createFloraStandIn(opts);
+
+  const want = meshWgsl(set.object, renderer);
+  const got = meshWgsl(stand.object, renderer);
+  assert.deepEqual([...got.keys()].sort(), [...want.keys()].sort());
+  for (const [k, info] of got) {
+    assert.equal(info.vert, want.get(k)!.vert, `stand-in ${k} vertex WGSL differs`);
+    assert.equal(info.frag, want.get(k)!.frag, `stand-in ${k} fragment WGSL differs`);
+  }
+
+  set.dispose();
+  stand.dispose();
+});
+
+test("half-float vertex packing, freedOnceDrawn CPU release, courseFlora, showFlora, and setInstances", () => {
+  assert.ok(Math.abs(fromHalf(toHalf(0.625)) - 0.625) < 1e-4);
+
+  const h0 = packFlora([{ x: 0, z: 0, species: 0 }], [FLORA_SPECIES.ladyFern]);
+  const h1 = packFlora([{ x: 3, z: 1, species: 0 }, { x: 5, z: 2, species: 0 }], [FLORA_SPECIES.ladyFern]);
+  const course = courseFlora([h0, h1]);
+  assert.equal(course.instances.length, 3 * FLORA_STRIDE);
+  assert.deepEqual(Array.from(course.holes[0]), [0]);
+  assert.deepEqual(Array.from(course.holes[1]), [1, 2]);
+
+  const halfSet = createFlora({ instances: course.instances, species: [FLORA_SPECIES.ladyFern], scans: false, capacity: 8 });
+  const meshCut = halfSet.object.children[0] as THREE.Mesh;
+  assert.equal(meshCut.geometry.getAttribute("position").array.constructor, Float32Array);
+  assert.notEqual(meshCut.geometry.getAttribute("normal").array.constructor, Float32Array);
+  assert.equal(meshCut.geometry.getIndex()!.array.constructor, Uint16Array);
+
+  const matBefore = meshCut.material;
+  halfSet.showFlora(course.holes[1]);
+  halfSet.setInstances(h1);
+  assert.equal(halfSet.totalCount, 2);
+  assert.equal(halfSet.counts.rosette, 2);
+  halfSet.moved();
+  assert.equal((halfSet.object.children[0] as THREE.Mesh).material, matBefore, "setInstances within capacity keeps material");
+
+  const uploaded = new Set<object>(Object.values(meshCut.geometry.attributes));
+  uploaded.add(meshCut.geometry.getIndex()!);
+  meshCut.onAfterRender(
+    { backend: { has: (o: object) => uploaded.has(o) } } as unknown as THREE.WebGPURenderer,
+    new THREE.Scene(),
+    new THREE.PerspectiveCamera(),
+    meshCut.geometry,
+    meshCut.material as THREE.Material,
+    null as unknown as THREE.Group,
+  );
+  assert.equal(meshCut.geometry.getAttribute("position").array.length, 0);
+  assert.equal(meshCut.geometry.getIndex()!.array.length, 0);
+  halfSet.dispose();
+
+  const fullSet = createFlora({ instances: h0, species: [FLORA_SPECIES.ladyFern], scans: false, vertices: "full" });
+  const meshFull = fullSet.object.children[0] as THREE.Mesh;
+  assert.equal(meshFull.geometry.getAttribute("normal").array.constructor, Float32Array);
+  fullSet.dispose();
+});

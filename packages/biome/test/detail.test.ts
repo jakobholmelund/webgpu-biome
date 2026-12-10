@@ -102,4 +102,40 @@ test("biomeDetailForPreset and resolveBiomeDetail validate all presets and neste
   assert.equal(patched.grass.transitions.reachScale, 0.6);
   assert.equal(patched.flora.frustumCull, false);
   assert.equal(patched.rocks.depthPrepass, false);
+
+  // Mutual exclusion across pipeline modes (`modes.*` and legacy nested overrides)
+  const pomMode = resolveBiomeDetail(biomeDetailForPreset("balanced"), { modes: { terrain: "standard+pom" } });
+  assert.equal(pomMode.modes.terrain, "standard+pom");
+  assert.equal(pomMode.cbt.enabled, false);
+  assert.equal(pomMode.post.groundPom, true);
+
+  const cbtLegacy = resolveBiomeDetail(pomMode, { cbt: { enabled: true } });
+  assert.equal(cbtLegacy.modes.terrain, "cbt");
+  assert.equal(cbtLegacy.cbt.enabled, true);
+  assert.equal(cbtLegacy.post.groundPom, false);
+
+  const pomLegacy = resolveBiomeDetail(cbtLegacy, { post: { groundPom: true } });
+  assert.equal(pomLegacy.modes.terrain, "standard+pom");
+  assert.equal(pomLegacy.cbt.enabled, false);
+  assert.equal(pomLegacy.post.groundPom, true);
+
+  const postModes = resolveBiomeDetail(biomeDetailForPreset("ultra"), { modes: { rocks: "instanced", shadows: "baked", post: "filmic" } });
+  assert.equal(postModes.modes.rocks, "instanced");
+  assert.equal(postModes.clusters.enabled, false);
+  assert.equal(postModes.modes.shadows, "baked");
+  assert.equal(postModes.post.nearShadows, false);
+  assert.equal(postModes.modes.post, "filmic");
+  assert.equal(postModes.post.enabled, true);
+  assert.equal(postModes.post.ao, false);
+  assert.equal(postModes.post.godRays, 0);
+
+  const noPost = resolveBiomeDetail(postModes, { modes: { post: "none" } });
+  assert.equal(noPost.modes.post, "none");
+  assert.equal(noPost.post.enabled, false);
+
+  const fast = biomeDetailForPreset("fast");
+  assert.equal(fast.trees.farMode, "hybrid");
+  assert.ok(fast.trees.impostorPx <= 64);
+  assert.equal(resolveBiomeDetail(biomeDetailForPreset("balanced"), fast).preset, "fast");
+  assert.equal(resolveBiomeDetail(biomeDetailForPreset("balanced"), { preset: "fast", trees: { farMode: "splat" } }).preset, "custom");
 });

@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
   stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null, assets: 0 },
+  clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, assets: 0, uses: ["stage"] },
   grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch", assets: 0 },
   // Rocks ships 12 scan pictures (6 lithologies and moss, albedo and normal) that the build must emit.
   rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
@@ -38,7 +39,7 @@ const TARGETS = {
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
   // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships no
   // pictures of its own; the build carries its libraries' (trees 260, rocks 12, flora 2).
-  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 274, uses: ["stage", "grass", "trees", "rocks", "flora"] },
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 274, uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */
@@ -138,7 +139,9 @@ if (target.example) {
   writeFileSync(join(app, "index.html"), '<!doctype html><meta charset="utf-8"><script type="module" src="/src/main.ts"></script>\n');
   writeFileSync(
     join(app, "src", "main.ts"),
-    `import * as THREE from "three/webgpu";\nimport { EARLY_LIGHT, PARK_DEFAULT_LOOK, buildTslSky, createTslAtmosphere, resolveLook } from "${target.pkg}";\nconst atmo = createTslAtmosphere({ look: resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT) });\nconst sky = buildTslSky(atmo);\nconsole.log(THREE.REVISION, sky.name);\n`,
+    name === "clusters"
+      ? `import * as THREE from "three/webgpu";\nimport { ClusterRenderer, buildProceduralUnitRockCmesh } from "${target.pkg}";\nconst cmesh = buildProceduralUnitRockCmesh();\nconst cam = new THREE.PerspectiveCamera();\nconsole.log(THREE.REVISION, cam.isPerspectiveCamera, ClusterRenderer.name, cmesh.header.clusterCount);\n`
+      : `import * as THREE from "three/webgpu";\nimport { EARLY_LIGHT, PARK_DEFAULT_LOOK, buildTslSky, createTslAtmosphere, resolveLook } from "${target.pkg}";\nconst atmo = createTslAtmosphere({ look: resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT) });\nconst sky = buildTslSky(atmo);\nconsole.log(THREE.REVISION, sky.name);\n`,
   );
 }
 const manifestPath = join(app, "package.json");

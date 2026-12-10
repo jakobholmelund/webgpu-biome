@@ -316,6 +316,27 @@ function makePalmLagoon(): BiomeRecipe {
   };
 }
 
+function makeCoastRedwood(): BiomeRecipe {
+  const base = cloneSpecies([
+    GRASSES.pendulousSedge, // 0: damp ravine sedge
+    GRASSES.redFescueRough, // 1: dry ridge fescue
+    GRASSES.commonBent,     // 2: open clearing bent
+    GRASSES.wavyHairGrass,  // 3: acid duff margin grass
+  ]);
+  for (let i = 0; i < base.length; i++) {
+    base[i] = withBlooms(base[i], [], {
+      height: 0.22,
+      density: 0.42,
+      color: "#385226",
+      soil: [0.16, 0.1, 0.06],
+    });
+  }
+  return {
+    ...BIOME_ECOLOGY_SPECS.coastRedwood,
+    grassSpecies: base,
+  };
+}
+
 export const BIOME_RECIPES: Record<BiomeRecipeId, BiomeRecipe> = {
   woodlandMeadow: makeWoodlandMeadow(),
   danishCoastalHeath: makeDanishCoastalHeath(),
@@ -323,4 +344,5 @@ export const BIOME_RECIPES: Record<BiomeRecipeId, BiomeRecipe> = {
   mediterraneanKarst: makeMediterraneanKarst(),
   borealTaiga: makeBorealTaiga(),
   palmLagoon: makePalmLagoon(),
+  coastRedwood: makeCoastRedwood(),
 };

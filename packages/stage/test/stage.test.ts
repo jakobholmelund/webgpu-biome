@@ -11,6 +11,7 @@ import {
   TreeShade,
   VisibilityGuard,
   bakeGroundHeightsAndCanopy,
+  buildWebGpuDeviceDescriptor,
   colour,
   createTslAtmosphere,
   createWebGpuPipeline,
@@ -343,5 +344,77 @@ describe("webgpu-stage shadow camera, visibility guard, tsl, and async pipelines
     assert.ok((pts.children[0] as THREE.Sprite).isSprite);
     geom.dispose();
     mat.dispose();
+  });
+
+  it("buildWebGpuDeviceDescriptor selects supported features and clamps high-memory limits", () => {
+    const m3Adapter = {
+      features: new Set([
+        "core-features-and-limits",
+        "atomic-vec2u-min-max",
+        "subgroups",
+        "indirect-first-instance",
+        "shader-f16",
+        "timestamp-query",
+        "texture-compression-bc",
+        "texture-compression-astc",
+        "chromium-experimental-unknown",
+      ]),
+      limits: {
+        maxSampledTexturesPerShaderStage: 48,
+        maxSamplersPerShaderStage: 16,
+        maxStorageBuffersPerShaderStage: 16,
+        maxStorageBufferBindingSize: 4294967292,
+        maxBufferSize: 4294967292,
+      },
+    } as unknown as GPUAdapter;
+
+    const desc = buildWebGpuDeviceDescriptor(m3Adapter);
+    const req = new Set(desc.requiredFeatures as string[]);
+    assert.equal(req.has("atomic-vec2u-min-max"), true);
+    assert.equal(req.has("subgroups"), true);
+    assert.equal(req.has("indirect-first-instance"), true);
+    assert.equal(req.has("shader-f16"), true);
+    assert.equal(req.has("timestamp-query"), true);
+    assert.equal(req.has("texture-compression-bc"), true);
+    assert.equal(req.has("texture-compression-astc"), true);
+    assert.equal(req.has("core-features-and-limits"), true);
+    assert.equal(req.has("chromium-experimental-unknown"), false);
+    assert.equal(req.has("texture-compression-etc2"), false);
+
+    assert.equal(desc.requiredLimits?.maxSampledTexturesPerShaderStage, 48);
+    assert.equal(desc.requiredLimits?.maxSamplersPerShaderStage, 16);
+    assert.equal(desc.requiredLimits?.maxStorageBuffersPerShaderStage, 10);
+    assert.equal(desc.requiredLimits?.maxStorageBufferBindingSize, 1024 * 1024 * 1024);
+    assert.equal(desc.requiredLimits?.maxBufferSize, 2 * 1024 * 1024 * 1024);
+
+    // Lower-tier adapter (e.g., Apple7/M1 without atomic-vec2u-min-max and smaller buffer cap)
+    const m1Adapter = {
+      features: new Set(["core-features-and-limits", "shader-f16", "texture-compression-etc2"]),
+      limits: {
+        maxSampledTexturesPerShaderStage: 16,
+        maxSamplersPerShaderStage: 16,
+        maxStorageBuffersPerShaderStage: 8,
+        maxStorageBufferBindingSize: 256 * 1024 * 1024,
+        maxBufferSize: 256 * 1024 * 1024,
+      },
+    } as unknown as GPUAdapter;
+    const m1Desc = buildWebGpuDeviceDescriptor(m1Adapter);
+    const m1Req = new Set(m1Desc.requiredFeatures as string[]);
+    assert.equal(m1Req.has("atomic-vec2u-min-max"), false);
+    assert.equal(m1Req.has("subgroups"), false);
+    assert.equal(m1Req.has("texture-compression-etc2"), true);
+    assert.equal(m1Desc.requiredLimits?.maxStorageBufferBindingSize, 256 * 1024 * 1024);
+    assert.equal(m1Desc.requiredLimits?.maxBufferSize, 256 * 1024 * 1024);
+
+    // Defensive 4-byte alignment when maxBufferSize caps maxStorageBufferBindingSize
+    const oddAdapter = {
+      features: new Set(["core-features-and-limits"]),
+      limits: {
+        maxStorageBufferBindingSize: 512 * 1024 * 1024,
+        maxBufferSize: 256 * 1024 * 1024 - 1,
+      },
+    } as unknown as GPUAdapter;
+    const oddDesc = buildWebGpuDeviceDescriptor(oddAdapter);
+    assert.equal(oddDesc.requiredLimits?.maxStorageBufferBindingSize, 256 * 1024 * 1024 - 4);
   });
 });

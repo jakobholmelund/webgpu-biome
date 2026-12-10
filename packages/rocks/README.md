@@ -72,8 +72,10 @@ The lab's MCP server (`webgpu-rocks` in the workspace's `.mcp.json`) lets an ass
 
 ## The contract
 
-- **Placements** are packed rows of `ROCK_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packRocks` writes them from named fields; `scatterRocks` writes them for large scenes. `speciesIndex` points into the `species` list you pass. The base sinks `species.embed` of its height below `y`.
-- **Species** are plain data (`ROCK_SPECIES`, `ALL_ROCK_SPECIES`): size, embed, colours, which scan layer, and how far away each one is drawn.
+- **Placements** are packed rows of `ROCK_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packRocks` writes them from named fields (aligning cliffs downslope when `yaw` is omitted on a slope); `scatterRocks` writes them for large scenes; `courseRocks` builds a hole index table for multi-hole courses alongside `rocks.showRocks(which)`, `rocks.setInstances(instances, species?)`, and `rocks.moved()`.
+- **Unified pipelines & memory.** `createRocks` runs 2 compute passes (`rocks-reset`, `rocks-cull`) and 2 unified indirect multi-draw render meshes (`rocks-mesh`, `rocks-depth`) across 2 LOD tiers, 4 lithology cliff shapes (`bedded`, `foliated`, `columnar`, `massive`), and seeded variants (`variants?: number`). Vertex attributes (`normal`, `uv`, `aRockPart`, 16-bit indices) use half precision by default (`vertices?: "half" | "full"`), and CPU staging arrays/pixels are released on GPU upload. Call `createRocksStandIn(options)` to precompile identical render shaders ahead of scene population.
+- **Looks, runtime styles & presets.** `look?: "stylized" | "painterly" | "sculpted" | "real"` (default `"real"`) selects initial shading constants in `rocks.style`, which can be mutated each frame and checked with `checkRockStyle`. `ROCK_PRESETS` (`desktop`, `phone`) and `applyRockPreset(rocks, preset)` tune `detail` (`rangeScale`, `densityScale`, `minScreenPx`, `lodDistance`). The lab exposes `#look-seg` (`?look=`) and `#preset-seg` (`?preset=`).
+- **CPU collision.** `extractRockTrianglesCpu` and `createRockCollider` provide deterministic `heightAt`, `querySphere`, and `raycast` queries over placed outcrops, cliffs, and talus matching the GPU vertex placement.
 - **World** hooks are TSL functions of a place, and each one is optional. `ground(xz)` is the terrain height, which gives each stone a soil-and-moss collar where it meets the ground. `sun`, `sky`, and `tint` let a host's shade and canopy darken the rock. `air` applies the host's haze.
 - **Environment** (`rocks.environment`) holds the sun direction and tints, moss, lichen, wetness, snow, and water level.
 - **Scatter.** `scatterRocks({ ... })` places outcrops, cliff contours, talus feet, or streambeds on a site sampler you provide. It returns the packed `instances` and two 1 m grids: `rockCoverGrid`, where rock covers the ground, and `haloGrid`, the moisture and shelter around boulders and cliffs. The rendering library does nothing with either grid. A host decides what they mean: [webgpu-biome](../biome) keeps grass off covered cells and favours ferns in the halo.
@@ -107,7 +109,7 @@ Found comparing species with their reference plates in the lab (December 2026), 
 
 Fixed in 0.3.1: basalt drew near black. Its scan was generated charcoal-black (mean linear luminance 0.020, where basalt reflects about 0.08) and very contrasty; the build now tones it (`ASSETS.md`), the columnar basalt crag's colour is a realistic dark grey (`#5b5a56`), and a scan darker on average than its species' colour is lifted to it when drawn (each layer's mean is measured from the decoded pixels: `RockScanArrays.meanLuminance`).
 
-Still to do: the crag form is one shape for every cliff species (foliated schist and bedded limestone differ only in their strata bands and scans), and a cliff is still a free-standing block rather than a face set into the hillside.
+Resolved: the crag generator now differentiates all 4 lithology cliff shapes (`bedded`, `foliated`, `columnar`, `massive`) with hillside-anchored rear flanks, slope-aligned downslope `packRocks` yaw, 3 seeded variants per form, and 2-tier LOD meshes.
 
 ## Licence
 

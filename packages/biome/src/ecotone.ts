@@ -71,7 +71,7 @@ export interface FloraGuild {
   scaleRange?: Range2;
 }
 
-export type EpiphyteAttachment = "trunk-shelf" | "trunk-vine" | "bough-curtain";
+export type EpiphyteAttachment = "trunk-shelf" | "trunk-vine" | "bough-curtain" | "rock-crest" | "log-crest";
 
 export interface EpiphyteGuild {
   /** Exact id in `ALL_FLORA_SPECIES` (`"tinderConk"`, `"sulphurShelf"`, `"climbingIvy"`, `"beardLichen"`). */
@@ -110,6 +110,8 @@ export interface EcotoneRules {
   waterLevel?: number;
   /** Keep pixels where no turf guild scores above threshold bare (coral sandspits, limestone pavement, heath blowouts). */
   allowDryBareGround?: boolean;
+  /** Disable meadow-glade clearing so closed-canopy old-growth forests span the full terrain (default `false`). */
+  continuousCanopy?: boolean;
   rocks?: readonly RockGuild[];
   maxRocks?: number;
   overstory: readonly OverstoryGuild[];
@@ -391,7 +393,7 @@ export function solveBiomeStrata(opts: {
 
   // ---- Stage 1: Hierarchical Multi-Age Groves, Mantle Skirts & Swept Glades ----
   const domainMinSide = Math.min(substrate.width, substrate.depth);
-  const gladeBlend = smoothstepNum(140, 230, domainMinSide);
+  const gladeBlend = rules.continuousCanopy ? 0 : smoothstepNum(140, 230, domainMinSide);
   // Larger domains space primary founder checks wider while nucleating multi-age cohorts around mother trees.
   const spacing = Math.max(1.5, rules.treeSpacing * (1 + 0.35 * gladeBlend));
   const cols = Math.max(1, Math.floor(substrate.width / spacing));
@@ -1219,8 +1221,22 @@ export function solveBiomeStrata(opts: {
     applyRootHeaveMounds(substrate, trees, treeCount, flora, groundFloraCount, rules.waterLevel);
   }
 
-  // ---- Stage 2.6: Tree-hosted epiphytes (epiphytes.ts, shared with the sandbox) on the trees as they stand ----
-  const epiRaw = placeEpiphytes({ rules, trees, treeCount, treeLeans, treeSpecies, substrate: effectiveSubstrate, canopy, seed });
+  // ---- Stage 2.6: Tree-, rock-, and log-hosted epiphytes (epiphytes.ts, shared with the sandbox) ----
+  const epiRaw = placeEpiphytes({
+    rules,
+    trees,
+    treeCount,
+    treeLeans,
+    treeSpecies,
+    rocks,
+    rockCount,
+    groundFlora: flora,
+    groundFloraCount,
+    substrate: effectiveSubstrate,
+    canopy,
+    waterLevel: rules.waterLevel,
+    seed,
+  });
   if (epiRaw.length > 0) {
     epiphyteCount = Math.floor(epiRaw.length / FLORA_STRIDE);
     const merged = new Float32Array(flora.length + epiRaw.length);

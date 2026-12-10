@@ -26,6 +26,7 @@ import {
   BIOME_QUALITY_PRESETS,
   BIOME_RECIPES,
   type Biome,
+  type BiomeCbtDetail,
   type BiomeDetail,
   type BiomeDetailPatch,
   type BiomePostDetail,
@@ -34,17 +35,34 @@ import {
   type BiomeRecipe,
   type BiomeRecipeId,
   type BiomeSandboxSnapshot,
+  CBT_DEBUG_MODES,
+  CBT_QUALITY_TIERS,
+  type CbtDebugMode,
+  type CbtQualityTier,
   DEFAULT_CLIMATE,
+  type DeformationStampInput,
   type PlantStage,
   type SandboxCommand,
   applySandboxCommand,
   type SandboxTreeInspection,
   type SolvedBiome,
   type SubstrateGrid,
+  POST_MODES,
+  type PostMode,
+  ROCK_MODES,
+  type RockMode,
+  SHADOW_MODES,
+  type ShadowMode,
+  TERRAIN_MODES,
+  type TerrainMode,
   TONE_MAP_MODES,
   type ToneMapMode,
+  VSM_DEBUG_MODES,
+  type VsmDebugMode,
+  type BiomeVsmDetail,
   type TreeGrowthModel,
   biomeDetailForPreset,
+  cbtDetailForTier,
   createBiome,
   createBiomePostPipeline,
   evalDaylightTints,
@@ -70,6 +88,7 @@ import {
   type TreeLook,
   type TreeSpecies,
   type Trees,
+  WIND_MODES,
   breedCohort,
   createAtmosphere,
   createTrees,
@@ -77,6 +96,8 @@ import {
   speciesToGenome,
 } from "webgpu-trees";
 import { ROCK_ARCHETYPES, ROCK_SPECIES, ROCK_STRIDE, type RockArchetype, type Rocks, createRocks } from "webgpu-rocks";
+import { initWebGpuRenderer } from "webgpu-stage";
+import { CLUSTER_DEBUG_MODES, type ClusterDebugMode } from "webgpu-clusters";
 import {
   ALL_FLORA_SPECIES,
   FLORA_ARCHETYPES,
@@ -169,17 +190,15 @@ async function start() {
   const canvas = document.getElementById("view") as HTMLCanvasElement;
   if (!("gpu" in navigator)) fail("This page needs WebGPU, which this browser does not have.");
 
-  const renderer = new THREE.WebGPURenderer({
-    canvas,
+  const boot = await initWebGpuRenderer(canvas, {
     antialias: true,
     alpha: false,
-    reversedDepthBuffer: true,
+    timestamps: true,
   });
-  try {
-    await renderer.init();
-  } catch (err) {
-    fail(`WebGPU could not be started here: ${err instanceof Error ? err.message : String(err)}`);
+  if (!boot) {
+    fail("WebGPU could not be started here.");
   }
+  const { renderer, device: gpuDevice, hasAtomicVec2uMinMax, hasSubgroups } = boot;
   if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) {
     fail("This page needs WebGPU; only WebGL is available here.");
   }
@@ -187,7 +206,7 @@ async function start() {
 
   const gpuErrors: string[] = [];
   (window as unknown as Record<string, unknown>).__gpuErrors = gpuErrors;
-  (renderer.backend as unknown as { device?: GPUDevice }).device?.addEventListener("uncapturederror", (e) => {
+  gpuDevice.addEventListener("uncapturederror", (e) => {
     if (gpuErrors.length < 5) gpuErrors.push((e as GPUUncapturedErrorEvent).error.message);
   });
 
@@ -209,8 +228,10 @@ async function start() {
   const queryRock = query.get("rock") ?? query.get("species") ?? "";
   const initialFloraId = queryFlora in FLORA_SPECIES ? queryFlora : "heather";
   const initialRockId = queryRock in ROCK_SPECIES ? queryRock : "graniteErratic";
+  const rawBiomeParam = query.get("biome");
+  const normalizedBiomeParam = rawBiomeParam === "coastalDunes" ? "danishCoastalHeath" : rawBiomeParam;
   const initialRecipe = (
-    query.get("biome") && query.get("biome")! in BIOME_RECIPES ? query.get("biome") : "woodlandMeadow"
+    normalizedBiomeParam && normalizedBiomeParam in BIOME_RECIPES ? normalizedBiomeParam : "woodlandMeadow"
   ) as BiomeRecipeId;
   const initialLook = (
     TREE_LOOKS.includes(query.get("look") as TreeLook) ? query.get("look") : "real"
@@ -228,18 +249,51 @@ async function start() {
   const initialOcclusion = query.get("occlusion") && OCCLUSION_MODES.includes(query.get("occlusion") as OcclusionMode)
     ? (query.get("occlusion") as OcclusionMode)
     : undefined;
-  let detailState: BiomeDetail = resolveBiomeDetail(biomeDetailForPreset(initialQuality), {
-    ...(initialFarMode ? { trees: { farMode: initialFarMode } } : {}),
-    ...(initialOcclusion ? { trees: { occlusion: initialOcclusion } } : {}),
-  });
+  const rawCbtTier = query.get("cbtTier");
+  const initialCbtTier =
+    rawCbtTier && CBT_QUALITY_TIERS.includes(rawCbtTier as CbtQualityTier) ? (rawCbtTier as CbtQualityTier) : undefined;
+  const rawCbtDebug = query.get("cbtDebug");
+  const initialCbtDebug =
+    rawCbtDebug && CBT_DEBUG_MODES.includes(rawCbtDebug as CbtDebugMode) ? (rawCbtDebug as CbtDebugMode) : undefined;
+  const rawShadows = query.get("shadows");
+  const initialShadows =
+    rawShadows && SHADOW_MODES.includes(rawShadows as ShadowMode) ? (rawShadows as ShadowMode) : undefined;
+  const rawVsmDebug = query.get("vsmDebug");
+  const initialVsmDebug =
+    rawVsmDebug && VSM_DEBUG_MODES.includes(rawVsmDebug as VsmDebugMode) ? (rawVsmDebug as VsmDebugMode) : undefined;
+  const initialVsmTierB = query.get("vsmTierB") === "1";
+  const hasQueryDetailOverrides = Boolean(
+    initialFarMode || initialOcclusion || initialCbtTier || initialCbtDebug || initialShadows || initialVsmDebug || initialVsmTierB,
+  );
+  let detailState: BiomeDetail = hasQueryDetailOverrides
+    ? resolveBiomeDetail(biomeDetailForPreset(initialQuality), {
+        ...(initialFarMode ? { trees: { farMode: initialFarMode } } : {}),
+        ...(initialOcclusion ? { trees: { occlusion: initialOcclusion } } : {}),
+        ...(initialShadows ? { modes: { shadows: initialShadows } } : {}),
+        ...(initialCbtTier || initialCbtDebug
+          ? {
+              cbt: {
+                ...(initialCbtTier ? cbtDetailForTier(initialCbtTier) : {}),
+                ...(initialCbtDebug ? { debugMode: initialCbtDebug } : {}),
+              },
+            }
+          : {}),
+        ...(initialVsmDebug || initialVsmTierB
+          ? {
+              vsm: {
+                ...(initialVsmDebug ? { debugMode: initialVsmDebug } : {}),
+                ...(initialVsmTierB ? { forceTierB: true } : {}),
+              },
+            }
+          : {}),
+      })
+    : biomeDetailForPreset(initialQuality);
 
   const applyPixelRatio = () => {
     const dpr =
       detailState.preset === "ultra"
-        ? Math.min(devicePixelRatio, 2)
-        : detailState.preset === "fast"
-          ? 1
-          : Math.min(devicePixelRatio, 1.25);
+        ? Math.min(devicePixelRatio, 1.5)
+        : 1;
     if (renderer.getPixelRatio() !== dpr) {
       renderer.setPixelRatio(dpr);
       renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -256,7 +310,7 @@ async function start() {
 
   const growthAsked = query.get("growth");
   const initialGrowthModel: TreeGrowthModel =
-    growthAsked === "seasonal" || growthAsked === "cambium" ? growthAsked : "classic";
+    growthAsked === "classic" || growthAsked === "seasonal" ? growthAsked : "cambium";
 
   const state = {
     studio: initialStudio,
@@ -287,14 +341,26 @@ async function start() {
 
   const lodCtrl = {
     preset: detailState.preset as string,
+    terrainMode: detailState.modes.terrain,
+    rockMode: detailState.modes.rocks,
+    shadowMode: detailState.modes.shadows,
+    postMode: detailState.modes.post,
     treeFarMode: detailState.trees.farMode,
     treeNearPx: detailState.trees.nearPx,
     treeFarPx: detailState.trees.farPx,
     treeImpostorPx: detailState.trees.impostorPx,
     treeRange: detailState.trees.range,
+    treeWindMode: detailState.trees.windMode,
+    treeStochasticBark: detailState.trees.stochasticBark,
+    treeFootDetailDist: detailState.trees.footDetailDist,
     grassAmount: detailState.grass.amount,
+    grassTufts: detailState.grass.tufts,
+    grassFineLeaves: detailState.grass.fineLeaves,
+    grassLeafShadows: detailState.grass.leafShadows,
     grassHorizonCull: detailState.grass.distance.horizonCull,
     grassHorizonLod: detailState.grass.distance.horizonLod,
+    grassHexGround: detailState.grass.distance.hexGround,
+    grassWindSheen: detailState.grass.distance.windSheen,
     grassReachScale: detailState.grass.transitions.reachScale,
     floraRangeScale: detailState.flora.rangeScale,
     floraDensityScale: detailState.flora.densityScale,
@@ -303,6 +369,28 @@ async function start() {
     rockRangeScale: detailState.rocks.rangeScale,
     rockDepthPrepass: detailState.rocks.depthPrepass,
     rockLodDistance: detailState.rocks.lodDistance,
+    clusterEnabled: detailState.clusters.enabled,
+    clusterDebugMode: detailState.clusters.debugMode,
+    clusterTau: detailState.clusters.tau,
+    clusterShadowErrorTexels: detailState.clusters.shadowErrorTexels,
+    clusterEnableHiZ: detailState.clusters.enableHiZ,
+    clusterSwThresholdPx: detailState.clusters.swThresholdPx,
+    clusterForceHwOnly: detailState.clusters.forceHwOnly,
+    clusterFreezeCulling: detailState.clusters.freezeCulling,
+    cbtEnabled: detailState.cbt.enabled,
+    cbtDebugMode: detailState.cbt.debugMode,
+    cbtTargetEdgePx: detailState.cbt.targetEdgePx,
+    cbtMaxDepth: detailState.cbt.maxDepth,
+    cbtEnableHiZ: detailState.cbt.enableHiZ,
+    cbtForceTierB: detailState.cbt.forceTierB,
+    cbtFreezeSubdivision: detailState.cbt.freezeSubdivision,
+    cbtDisplacementScale: detailState.cbt.displacementScale,
+    vsmEnabled: detailState.vsm.enabled,
+    vsmDebugMode: detailState.vsm.debugMode,
+    vsmCanopyTransmittance: detailState.vsm.canopyTransmittance,
+    vsmFreezePages: detailState.vsm.freezePages,
+    vsmForceTierB: detailState.vsm.forceTierB,
+    vsmMaxDirtyPagesPerFrame: detailState.vsm.maxDirtyPagesPerFrame,
   };
 
   const bakedPineAsked = query.get("bakedPine");
@@ -312,14 +400,26 @@ async function start() {
 
   const syncLodCtrl = () => {
     lodCtrl.preset = detailState.preset;
+    lodCtrl.terrainMode = detailState.modes.terrain;
+    lodCtrl.rockMode = detailState.modes.rocks;
+    lodCtrl.shadowMode = detailState.modes.shadows;
+    lodCtrl.postMode = detailState.modes.post;
     lodCtrl.treeFarMode = detailState.trees.farMode;
     lodCtrl.treeNearPx = detailState.trees.nearPx;
     lodCtrl.treeFarPx = detailState.trees.farPx;
     lodCtrl.treeImpostorPx = detailState.trees.impostorPx;
     lodCtrl.treeRange = detailState.trees.range;
+    lodCtrl.treeWindMode = detailState.trees.windMode;
+    lodCtrl.treeStochasticBark = detailState.trees.stochasticBark;
+    lodCtrl.treeFootDetailDist = detailState.trees.footDetailDist;
     lodCtrl.grassAmount = detailState.grass.amount;
+    lodCtrl.grassTufts = detailState.grass.tufts;
+    lodCtrl.grassFineLeaves = detailState.grass.fineLeaves;
+    lodCtrl.grassLeafShadows = detailState.grass.leafShadows;
     lodCtrl.grassHorizonCull = detailState.grass.distance.horizonCull;
     lodCtrl.grassHorizonLod = detailState.grass.distance.horizonLod;
+    lodCtrl.grassHexGround = detailState.grass.distance.hexGround;
+    lodCtrl.grassWindSheen = detailState.grass.distance.windSheen;
     lodCtrl.grassReachScale = detailState.grass.transitions.reachScale;
     lodCtrl.floraRangeScale = detailState.flora.rangeScale;
     lodCtrl.floraDensityScale = detailState.flora.densityScale;
@@ -328,6 +428,28 @@ async function start() {
     lodCtrl.rockRangeScale = detailState.rocks.rangeScale;
     lodCtrl.rockDepthPrepass = detailState.rocks.depthPrepass;
     lodCtrl.rockLodDistance = detailState.rocks.lodDistance;
+    lodCtrl.clusterEnabled = detailState.clusters.enabled;
+    lodCtrl.clusterDebugMode = detailState.clusters.debugMode;
+    lodCtrl.clusterTau = detailState.clusters.tau;
+    lodCtrl.clusterShadowErrorTexels = detailState.clusters.shadowErrorTexels;
+    lodCtrl.clusterEnableHiZ = detailState.clusters.enableHiZ;
+    lodCtrl.clusterSwThresholdPx = detailState.clusters.swThresholdPx;
+    lodCtrl.clusterForceHwOnly = detailState.clusters.forceHwOnly;
+    lodCtrl.clusterFreezeCulling = detailState.clusters.freezeCulling;
+    lodCtrl.cbtEnabled = detailState.cbt.enabled;
+    lodCtrl.cbtDebugMode = detailState.cbt.debugMode;
+    lodCtrl.cbtTargetEdgePx = detailState.cbt.targetEdgePx;
+    lodCtrl.cbtMaxDepth = detailState.cbt.maxDepth;
+    lodCtrl.cbtEnableHiZ = detailState.cbt.enableHiZ;
+    lodCtrl.cbtForceTierB = detailState.cbt.forceTierB;
+    lodCtrl.cbtFreezeSubdivision = detailState.cbt.freezeSubdivision;
+    lodCtrl.cbtDisplacementScale = detailState.cbt.displacementScale;
+    lodCtrl.vsmEnabled = detailState.vsm.enabled;
+    lodCtrl.vsmDebugMode = detailState.vsm.debugMode;
+    lodCtrl.vsmCanopyTransmittance = detailState.vsm.canopyTransmittance;
+    lodCtrl.vsmFreezePages = detailState.vsm.freezePages;
+    lodCtrl.vsmForceTierB = detailState.vsm.forceTierB;
+    lodCtrl.vsmMaxDirtyPagesPerFrame = detailState.vsm.maxDirtyPagesPerFrame;
     state.occlusion = detailState.trees.occlusion;
     Object.assign(postCtrl, detailState.post);
     postPipeline.setSettings(detailState.post);
@@ -994,6 +1116,7 @@ async function start() {
     preSolved?: { baseGrid: SubstrateGrid; solved: SolvedBiome },
   ) => {
     if (biome) {
+      postPipeline.setShadows(null);
       scene.remove(biome.object);
       biome.dispose();
     }
@@ -1002,6 +1125,16 @@ async function start() {
     if (!keepView && !query.has("day") && rec.climate.day !== undefined) state.day = rec.climate.day;
     if (!keepView && !query.has("hour") && rec.climate.hour !== undefined) state.hour = rec.climate.hour;
     if (!keepView && !query.has("snow")) state.snow = rec.climate.snow ?? DEFAULT_CLIMATE.snow;
+    if (!keepView) {
+      state.wetness = rec.climate.wetness ?? DEFAULT_CLIMATE.wetness;
+      state.drought = rec.climate.drought ?? DEFAULT_CLIMATE.drought;
+      state.cloudCover = rec.climate.cloudCover ?? DEFAULT_CLIMATE.cloudCover;
+      state.lichen = rec.climate.lichen ?? DEFAULT_CLIMATE.lichen;
+      state.windSpeed = rec.climate.windSpeed ?? DEFAULT_CLIMATE.windSpeed;
+      state.windHeading = rec.climate.windHeading ?? DEFAULT_CLIMATE.windHeading;
+      state.turbidity = rec.climate.atmosphere?.turbidity ?? DEFAULT_CLIMATE.atmosphere.turbidity;
+      state.hazeDensity = rec.climate.atmosphere?.hazeDensity ?? DEFAULT_CLIMATE.atmosphere.hazeDensity;
+    }
     state.season = seasonPresetForDay(state.day);
 
     biome = createBiome({
@@ -1024,6 +1157,7 @@ async function start() {
         lichen: state.lichen,
         atmosphere: {
           ...DEFAULT_CLIMATE.atmosphere,
+          ...(rec.climate.atmosphere ?? {}),
           turbidity: state.turbidity,
           hazeDensity: state.hazeDensity,
         },
@@ -1284,50 +1418,98 @@ async function start() {
   envFolder.add(state, "cloudCover", 0, 1, 0.02).name("Cloud shadows").onChange(pushClimate);
   envFolder.add(state, "lichen", 0, 1, 0.02).name("Bark lichen").onChange(pushClimate);
 
-  const airFolder = gui.addFolder("Atmosphere & Style");
-  airFolder.add(state, "turbidity", 1, 10, 0.1).name("Turbidity").onChange(pushClimate);
-  airFolder.add(state, "hazeDensity", 0, 3.5, 0.05).name("Haze density").onChange(pushClimate);
-  airFolder.add(state, "look", [...TREE_LOOKS]).name("Tree look").onChange(() => {
-    loadBiome(state.recipe, true);
-  });
-  airFolder.add(state, "growthModel", ["classic", "seasonal", "cambium"]).name("Tree growth").onChange((m: TreeGrowthModel) => {
-    const url = new URL(location.href);
-    if (m !== "classic") url.searchParams.set("growth", m);
-    else url.searchParams.delete("growth");
-    history.replaceState(null, "", url);
-    loadBiome(state.recipe, true);
-    if (state.studio === "nursery") rebuildStudioSpecimen(false);
-  });
-  airFolder.add(state, "occlusion", [...OCCLUSION_MODES]).name("Hi-Z occlusion").onChange((m: OcclusionMode) => {
-    detailState = resolveBiomeDetail(detailState, { trees: { occlusion: m } });
-    biome?.setDetail(detailState);
-    syncLodCtrl();
-    gui.controllersRecursive().forEach((c) => c.updateDisplay());
-  });
-  airFolder.add(state, "showWater").name("Water surface").onChange((v: boolean) => {
-    if (biome?.water) biome.water.mesh.visible = v;
-  });
+  const cbtActions = {
+    brushKind: "auto" as "auto" | NonNullable<DeformationStampInput["kind"]>,
+    stampAhead: () => {
+      if (!biome) return;
+      const fx = cam.x - Math.sin(cam.yaw) * 3.2;
+      const fz = cam.z - Math.cos(cam.yaw) * 3.2;
+      const autoKind =
+        biome.stats.snow > 0.35
+          ? "snow"
+          : biome.recipe.terrain === "coastal-dunes" || biome.recipe.terrain === "palm-lagoon"
+            ? "sand"
+            : "mud";
+      biome.stampDeformation({
+        x: fx,
+        z: fz,
+        radius: 0.55,
+        depth: 0.14,
+        dirX: -Math.sin(cam.yaw),
+        dirZ: -Math.cos(cam.yaw),
+        kind: cbtActions.brushKind === "auto" ? autoKind : cbtActions.brushKind,
+      });
+    },
+    clearDeformations: () => {
+      biome?.clearDeformations();
+    },
+  };
 
-  const lodFolder = gui.addFolder("Culling & Distant LOD");
   const pushLod = (patch: BiomeQualityPreset | BiomeDetailPatch) => {
     detailState = resolveBiomeDetail(detailState, patch);
-    biome?.setDetail(detailState);
+    biome?.setDetail(patch);
     if (studioFlora) Object.assign(studioFlora.detail, detailState.flora);
     if (studioRocks) Object.assign(studioRocks.detail, detailState.rocks);
     syncLodCtrl();
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
   };
-  lodFolder.add(lodCtrl, "preset", [...BIOME_QUALITY_PRESETS, "custom"]).name("Quality preset").onChange((v: string) => {
+
+  const pipelineFolder = gui.addFolder("Quality & Pipeline");
+  pipelineFolder.add(lodCtrl, "preset", [...BIOME_QUALITY_PRESETS, "custom"]).name("Preset").onChange((v: string) => {
     if (v !== "custom") pushLod(v as BiomeQualityPreset);
   });
-  lodFolder.add(lodCtrl, "treeFarMode", [...FAR_MODES]).name("Tree far mode").onChange((v: FarMode) => pushLod({ trees: { farMode: v } }));
-  lodFolder.add(lodCtrl, "treeNearPx", 80, 500, 5).name("Tree near (px)").onChange((v: number) => pushLod({ trees: { nearPx: v } }));
-  lodFolder.add(lodCtrl, "treeFarPx", 24, 220, 2).name("Tree far (px)").onChange((v: number) => pushLod({ trees: { farPx: v } }));
-  lodFolder.add(lodCtrl, "treeImpostorPx", 8, 140, 2).name("Impostor (px)").onChange((v: number) => pushLod({ trees: { impostorPx: v } }));
-  lodFolder.add(lodCtrl, "treeRange", 400, 5000, 100).name("Tree max range (m)").onChange((v: number) => pushLod({ trees: { range: v } }));
+  pipelineFolder.add(lodCtrl, "terrainMode", [...TERRAIN_MODES]).name("Terrain").onChange((v: TerrainMode) => pushLod({ modes: { terrain: v } }));
+  pipelineFolder.add(lodCtrl, "rockMode", [...ROCK_MODES]).name("Rocks").onChange((v: RockMode) => pushLod({ modes: { rocks: v } }));
+  pipelineFolder.add(lodCtrl, "shadowMode", [...SHADOW_MODES]).name("Shadows").onChange((v: ShadowMode) => pushLod({ modes: { shadows: v } }));
+  pipelineFolder.add(lodCtrl, "postMode", [...POST_MODES]).name("Post").onChange((v: PostMode) => pushLod({ modes: { post: v } }));
+  pipelineFolder.add(cbtActions, "stampAhead").name("Stamp crater ahead");
+  pipelineFolder.add(cbtActions, "clearDeformations").name("Clear deformations");
+
+  const airFolder = gui.addFolder("Atmosphere");
+  airFolder.add(state, "turbidity", 1, 10, 0.1).name("Turbidity").onChange(pushClimate);
+  airFolder.add(state, "hazeDensity", 0, 3.5, 0.05).name("Haze density").onChange(pushClimate);
+  airFolder.add(state, "showWater").name("Water surface").onChange((v: boolean) => {
+    if (biome?.water) biome.water.mesh.visible = v;
+  });
+  airFolder.close();
+
+  const advFolder = gui.addFolder("Advanced & Debug");
+  advFolder.close();
+
+  const treesAdvFolder = advFolder.addFolder("Trees & Legacy Growers");
+  treesAdvFolder.add(state, "look", [...TREE_LOOKS]).name("Tree look").onChange(() => {
+    loadBiome(state.recipe, true);
+  });
+  treesAdvFolder.add(state, "growthModel", ["cambium", "classic", "seasonal"]).name("Tree growth").onChange((m: TreeGrowthModel) => {
+    const url = new URL(location.href);
+    if (m !== "cambium") url.searchParams.set("growth", m);
+    else url.searchParams.delete("growth");
+    history.replaceState(null, "", url);
+    loadBiome(state.recipe, true);
+    if (state.studio === "nursery") rebuildStudioSpecimen(false);
+  });
+  treesAdvFolder.add(state, "occlusion", [...OCCLUSION_MODES]).name("Hi-Z occlusion").onChange((m: OcclusionMode) => {
+    pushLod({ trees: { occlusion: m } });
+  });
+  treesAdvFolder.add(lodCtrl, "treeFarMode", [...FAR_MODES]).name("Tree far mode").onChange((v: FarMode) => pushLod({ trees: { farMode: v } }));
+  treesAdvFolder.add(lodCtrl, "treeNearPx", 80, 500, 5).name("Tree near (px)").onChange((v: number) => pushLod({ trees: { nearPx: v } }));
+  treesAdvFolder.add(lodCtrl, "treeFarPx", 24, 220, 2).name("Tree far (px)").onChange((v: number) => pushLod({ trees: { farPx: v } }));
+  treesAdvFolder.add(lodCtrl, "treeImpostorPx", 8, 140, 2).name("Impostor (px)").onChange((v: number) => pushLod({ trees: { impostorPx: v } }));
+  treesAdvFolder.add(lodCtrl, "treeRange", 400, 5000, 100).name("Tree max range (m)").onChange((v: number) => pushLod({ trees: { range: v } }));
+  treesAdvFolder.add(lodCtrl, "treeWindMode", [...WIND_MODES]).name("Tree wind").onChange((v: (typeof WIND_MODES)[number]) => pushLod({ trees: { windMode: v } }));
+  treesAdvFolder.add(lodCtrl, "treeStochasticBark").name("Stochastic bark").onChange((v: boolean) => pushLod({ trees: { stochasticBark: v } }));
+  treesAdvFolder.add(lodCtrl, "treeFootDetailDist", 0, 200, 5).name("Root flare dist (m)").onChange((v: number) => pushLod({ trees: { footDetailDist: v } }));
+  treesAdvFolder.close();
+
+  const lodFolder = advFolder.addFolder("Grass, Flora & Rocks LOD");
   lodFolder.add(lodCtrl, "grassAmount", 0.1, 1.0, 0.05).name("Grass density").onChange((v: number) => pushLod({ grass: { amount: v } }));
+  lodFolder.add(lodCtrl, "grassTufts").name("Grass tufts").onChange((v: boolean) => pushLod({ grass: { tufts: v } }));
+  lodFolder.add(lodCtrl, "grassFineLeaves").name("Grass fine leaves").onChange((v: boolean) => pushLod({ grass: { fineLeaves: v } }));
+  lodFolder.add(lodCtrl, "grassLeafShadows").name("Grass leaf shadows").onChange((v: boolean) => pushLod({ grass: { leafShadows: v } }));
   lodFolder.add(lodCtrl, "grassHorizonCull").name("Grass horizon cull").onChange((v: boolean) => pushLod({ grass: { distance: { horizonCull: v } } }));
   lodFolder.add(lodCtrl, "grassHorizonLod").name("Grass 84m horizon").onChange((v: boolean) => pushLod({ grass: { distance: { horizonLod: v } } }));
+  lodFolder.add(lodCtrl, "grassHexGround").name("Grass hex ground").onChange((v: boolean) => pushLod({ grass: { distance: { hexGround: v } } }));
+  lodFolder.add(lodCtrl, "grassWindSheen").name("Grass wind sheen").onChange((v: boolean) => pushLod({ grass: { distance: { windSheen: v } } }));
   lodFolder.add(lodCtrl, "grassReachScale", 0.35, 1.05, 0.02).name("Grass reach scale").onChange((v: number) => pushLod({ grass: { transitions: { reachScale: v } } }));
   lodFolder.add(lodCtrl, "floraRangeScale", 0.2, 2.5, 0.05).name("Flora range x").onChange((v: number) => pushLod({ flora: { rangeScale: v } }));
   lodFolder.add(lodCtrl, "floraDensityScale", 0.1, 1.0, 0.05).name("Flora density").onChange((v: number) => pushLod({ flora: { densityScale: v } }));
@@ -1338,8 +1520,37 @@ async function start() {
   lodFolder.add(lodCtrl, "rockLodDistance", 15, 160, 2).name("Rock LOD dist (m)").onChange((v: number) => pushLod({ rocks: { lodDistance: v } }));
   lodFolder.close();
 
-  const postFolder = gui.addFolder("AAA Lighting & Post");
-  postFolder.add(postCtrl, "enabled").name("Post pipeline").onChange((v: boolean) => pushLod({ post: { enabled: v } }));
+  const clusterFolder = advFolder.addFolder("Cluster Debug & Tuning");
+  clusterFolder.add(lodCtrl, "clusterDebugMode", [...CLUSTER_DEBUG_MODES]).name("Debug view").onChange((v: ClusterDebugMode) => pushLod({ clusters: { debugMode: v } }));
+  clusterFolder.add(lodCtrl, "clusterTau", 0.25, 4.0, 0.05).name("LOD threshold (px)").onChange((v: number) => pushLod({ clusters: { tau: v } }));
+  clusterFolder.add(lodCtrl, "clusterShadowErrorTexels", 0.5, 4.0, 0.1).name("Shadow error (texels)").onChange((v: number) => pushLod({ clusters: { shadowErrorTexels: v } }));
+  clusterFolder.add(lodCtrl, "clusterEnableHiZ").name("2-pass Hi-Z").onChange((v: boolean) => pushLod({ clusters: { enableHiZ: v } }));
+  clusterFolder.add(lodCtrl, "clusterSwThresholdPx", 0, 96, 4).name("SW threshold (px)").onChange((v: number) => pushLod({ clusters: { swThresholdPx: v } }));
+  clusterFolder.add(lodCtrl, "clusterForceHwOnly").name("Force Tier-B HW").onChange((v: boolean) => pushLod({ clusters: { forceHwOnly: v } }));
+  clusterFolder.add(lodCtrl, "clusterFreezeCulling").name("Freeze culling cam").onChange((v: boolean) => pushLod({ clusters: { freezeCulling: v } }));
+  clusterFolder.close();
+
+  const cbtFolder = advFolder.addFolder("CBT Debug & Tuning");
+  cbtFolder.add(lodCtrl, "cbtDebugMode", [...CBT_DEBUG_MODES]).name("Debug view").onChange((v: CbtDebugMode) => pushLod({ cbt: { debugMode: v } }));
+  cbtFolder.add(lodCtrl, "cbtTargetEdgePx", 1.0, 16.0, 0.25).name("Target edge (px)").onChange((v: number) => pushLod({ cbt: { targetEdgePx: v } }));
+  cbtFolder.add(lodCtrl, "cbtMaxDepth", 10, 24, 1).name("Max LEB depth").onChange((v: number) => pushLod({ cbt: { maxDepth: v } }));
+  cbtFolder.add(lodCtrl, "cbtDisplacementScale", 0.0, 1.5, 0.05).name("Micro-displacement").onChange((v: number) => pushLod({ cbt: { displacementScale: v } }));
+  cbtFolder.add(lodCtrl, "cbtEnableHiZ").name("Hi-Z pruning").onChange((v: boolean) => pushLod({ cbt: { enableHiZ: v } }));
+  cbtFolder.add(lodCtrl, "cbtForceTierB").name("Force Tier-B reduce").onChange((v: boolean) => pushLod({ cbt: { forceTierB: v } }));
+  cbtFolder.add(lodCtrl, "cbtFreezeSubdivision").name("Freeze subdivision").onChange((v: boolean) => pushLod({ cbt: { freezeSubdivision: v } }));
+  cbtFolder.add(cbtActions, "brushKind", ["auto", "sand", "mud", "loam", "snow"]).name("Stamp brush");
+  cbtFolder.close();
+
+  const vsmFolder = advFolder.addFolder("VSM 16K Virtual Shadows");
+  vsmFolder.add(lodCtrl, "vsmDebugMode", [...VSM_DEBUG_MODES]).name("Debug view").onChange((v: VsmDebugMode) => pushLod({ vsm: { debugMode: v } }));
+  vsmFolder.add(lodCtrl, "vsmCanopyTransmittance").name("Canopy transmittance").onChange((v: boolean) => pushLod({ vsm: { canopyTransmittance: v } }));
+  vsmFolder.add(lodCtrl, "vsmFreezePages").name("Freeze pages").onChange((v: boolean) => pushLod({ vsm: { freezePages: v } }));
+  vsmFolder.add(lodCtrl, "vsmForceTierB").name("Force Tier-B mark").onChange((v: boolean) => pushLod({ vsm: { forceTierB: v } }));
+  vsmFolder.add(lodCtrl, "vsmMaxDirtyPagesPerFrame", 4, 192, 4).name("Max dirty pages").onChange((v: number) => pushLod({ vsm: { maxDirtyPagesPerFrame: v } }));
+  vsmFolder.add({ invalidate: () => biome?.vsm.invalidateAll() }, "invalidate").name("Invalidate VSM cache");
+  vsmFolder.close();
+
+  const postFolder = advFolder.addFolder("Post Fine-Tuning");
   postFolder.add(postCtrl, "toneMapping", [...TONE_MAP_MODES]).name("Tone mapping").onChange((v: ToneMapMode) => pushLod({ post: { toneMapping: v } }));
   postFolder.add(postCtrl, "autoExposure").name("Auto-exposure").onChange((v: boolean) => pushLod({ post: { autoExposure: v } }));
   postFolder.add(postCtrl, "ao").name("Half-res GTAO").onChange((v: boolean) => pushLod({ post: { ao: v } }));
@@ -1348,7 +1559,6 @@ async function start() {
   postFolder.add(postCtrl, "bloom", 0, 0.6, 0.02).name("HDR bloom").onChange((v: number) => pushLod({ post: { bloom: v } }));
   postFolder.add(postCtrl, "godRays", 0, 1.0, 0.05).name("Crepuscular rays").onChange((v: number) => pushLod({ post: { godRays: v } }));
   postFolder.add(postCtrl, "planarReflections").name("Water reflections").onChange((v: boolean) => pushLod({ post: { planarReflections: v } }));
-  postFolder.add(postCtrl, "nearShadows").name("Near cascade shadows").onChange((v: boolean) => pushLod({ post: { nearShadows: v } }));
   postFolder.add(postCtrl, "horizon").name("5.5 km horizon").onChange((v: boolean) => pushLod({ post: { horizon: v } }));
   postFolder.add(postCtrl, "particles", 0, 1.0, 0.05).name("Ambient life").onChange((v: number) => pushLod({ post: { particles: v } }));
   postFolder.close();
@@ -1632,6 +1842,7 @@ async function start() {
   let fpsAccum = 0;
   let fpsFrames = 0;
   let fpsDisplay = 0;
+  let renderCpuEmaMs = 0;
 
   const renderOnce = (nowMs: number, fixedDt?: number) => {
     if (!biome) return;
@@ -1653,6 +1864,7 @@ async function start() {
       biome.update(renderer, camera, nowMs * 0.001, { x: lookX, y: lookY, z: lookZ });
       const shelterAtCam = sampleCanopyCpu(biome.canopy.fields, cam.x, cam.z).shelter;
       const st = biome.stats;
+      const tRender0 = performance.now();
       postPipeline.update({
         sun: biome.trees.environment.sun,
         sunTint: biome.trees.environment.sunTint,
@@ -1660,8 +1872,13 @@ async function start() {
         shelterAtCam,
         snow: st.snow,
         dt: renderDt,
+        shadows: biome.shadows,
+        reversedDepth: Boolean(renderer.reversedDepthBuffer),
+        haze: Math.min(1, state.wetness * 0.45 + Math.max(0, state.hazeDensity - 0.65) * 0.48),
       });
       postPipeline.render();
+      const rMs = performance.now() - tRender0;
+      renderCpuEmaMs = renderCpuEmaMs === 0 ? rMs : renderCpuEmaMs * 0.8 + rMs * 0.2;
       return;
     } else if (state.studio === "flora" && studioFlora) {
       studioFlora.update(renderer, camera, nowMs * 0.001);
@@ -1836,6 +2053,7 @@ async function start() {
         view: state.studio === "flora" ? state.floraView : state.studio === "rocks" ? state.rockView : state.view,
       };
       if (msg.payload) await applyMcpPayload(msg.payload);
+      renderOnce(performance.now(), 0.016);
       await biome.ready;
       const defaultViews = state.studio === "flora" ? ["specimen", "grazing", "far"] : state.studio === "rocks" ? ["outcrop", "cleavage", "shoreline"] : ["vista", "under", "floor"];
       const reqViews = Array.isArray(msg.views) && msg.views.length > 0 ? msg.views : defaultViews;
@@ -1972,7 +2190,12 @@ async function start() {
         } else {
           const genTag = st.wildHybridCount > 0 ? ` · gen F${st.maxGeneration} (${st.wildHybridCount} hybrids)` : ` · gen F${st.maxGeneration}`;
           const solveTag = solvingTitle ? ` · solving ${solvingTitle}…` : "";
-          statusLine.textContent = `${biome.recipe.title} · yr ${st.year}${genTag} · ${st.rockCount} rocks · ${st.treeCount} trees · ${st.floraCount} flora · far:${biome.detail.trees.farMode} · hiz:${biome.occlusion} · shelter ${Math.round(st.meanShelter * 100)}% · day ${Math.round(state.day)}${snowTag} · sun ${st.sunElevationDeg.toFixed(1)}° · eye ${cam.eye.toFixed(2)} m · ${fpsDisplay} fps${solveTag}`;
+          const tm = biome.timings;
+          const m = biome.detail.modes;
+          const vs = biome.vsm.stats;
+          const vsmTag = vs ? ` vsm ${tm.vsmGpuMs.toFixed(1)} (${Math.round(vs.cacheHitRate * 100)}% hit, ${vs.residentPages}/512p)` : "";
+          const frameMs = fpsDisplay > 0 ? (1000 / fpsDisplay).toFixed(1) : "—";
+          statusLine.textContent = `${biome.recipe.title} · yr ${st.year}${genTag} · ${biome.detail.preset} (${m.terrain}/${m.rocks}/${m.shadows}/${m.post}) · upd ${tm.updateCpuMs.toFixed(1)} ren ${renderCpuEmaMs.toFixed(1)} cbt ${tm.cbtGpuMs.toFixed(1)} clus ${tm.clustersGpuMs.toFixed(1)}${vsmTag} ms · ${fpsDisplay} fps (${frameMs} ms)${snowTag}${solveTag}`;
         }
       }
     }
@@ -1988,6 +2211,47 @@ async function start() {
   (window as unknown as Record<string, unknown>).__biomeLab = {
     get biome() {
       return biome;
+    },
+    hasAtomicVec2uMinMax,
+    hasSubgroups,
+    get timings() {
+      return biome ? { ...biome.timings, renderCpuMs: Number(renderCpuEmaMs.toFixed(2)) } : null;
+    },
+    get clusterStats() {
+      return biome?.clusters.stats ?? null;
+    },
+    get cbtStats() {
+      return biome?.cbt.stats ?? null;
+    },
+    get vsmStats() {
+      return biome?.vsm.stats ?? null;
+    },
+    stampDeformation(stamp: DeformationStampInput) {
+      biome?.stampDeformation(stamp);
+    },
+    clearDeformations() {
+      biome?.clearDeformations();
+    },
+    setShadowMode(mode: ShadowMode) {
+      pushLod({ modes: { shadows: mode } });
+    },
+    setVsmDebugMode(mode: VsmDebugMode) {
+      pushLod({ vsm: { debugMode: mode } });
+    },
+    setVsmDetail(patch: Partial<BiomeVsmDetail>) {
+      pushLod({ vsm: patch });
+    },
+    invalidateVsm() {
+      biome?.vsm.invalidateAll();
+    },
+    setCbtDebugMode(mode: CbtDebugMode) {
+      pushLod({ cbt: { debugMode: mode } });
+    },
+    setCbtTier(tier: CbtQualityTier) {
+      pushLod({ cbt: cbtDetailForTier(tier) });
+    },
+    setCbtDetail(patch: Partial<BiomeCbtDetail>) {
+      pushLod({ cbt: patch });
     },
     state,
     cam,
@@ -2011,16 +2275,11 @@ async function start() {
       try {
         if (!sctx || !biome) return { ok: false, error: "Canvas or biome unavailable" };
         applyViewPose(viewKey);
+        renderOnce(timeMs, 0.016);
         await biome.ready;
         renderOnce(timeMs, 10);
-        if (biome.recipe.grassSpecies.length > 0) {
-          const lastRow = biome.recipe.grassSpecies.length - 1;
-          const deadline = performance.now() + 15000;
-          while (biome.grass.groundLayer(lastRow) === null && performance.now() < deadline) {
-            await yieldToPage();
-            await new Promise((r) => setTimeout(r, 25));
-          }
-        }
+        await Promise.race([biome.groundBaked, new Promise((r) => setTimeout(r, 15000))]);
+        await yieldToPage();
         for (let i = 0; i < 6; i++) {
           renderOnce(timeMs, 10);
           await waitGpu();

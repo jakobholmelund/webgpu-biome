@@ -19,7 +19,7 @@
 // frame to the next.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, context, cos, cross, dot, exp, exp2, float, floor, fract, frontFacing, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, frontFacing, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
 import {
   type BakedPineShootsOptions,
   type BakedPineShootsStats,
@@ -863,7 +863,7 @@ const TWIG_LEAF_TEX_SIZE = 256;
 const PROC_TWIG_LEAF_TEX_SIZE = 32;
 const TWIG_FORM_BUCKET_COUNT = 4;
 const TWIG_CHUNK_SIZE = 64;
-const MAX_ACTIVE_TWIG_CHUNKS = 4096;
+const MAX_ACTIVE_TWIG_CHUNKS = 16384;
 
 function twigFormBucketOf(form: TwigForm): number {
   if (form === "pine-tuft") return 3;
@@ -2567,6 +2567,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   });
   const layerAttr = new THREE.StorageBufferAttribute(layerData, 4);
   const layersR = storage(layerAttr, "vec4", layerData.length / 4).toReadOnly();
+  const uLayerTiles = uniformArray(
+    barkIds.length > 0
+      ? barkIds.map((id) => {
+          const b = barkSet(id)!;
+          return new THREE.Vector4(b.tileCm[0] / 100, b.tileCm[1] / 100, 0, 0);
+        })
+      : [new THREE.Vector4(1, 1, 0, 0)],
+    "vec4",
+  );
   // (Each variant's box of light: its corner and size in its own frame, two rows; its cells in one 3D texture.)
   const lightBoxData = new Float32Array(Math.max(1, V) * 8);
   volumes.forEach((vol, v) => lightBoxData.set([...vol.min, 0, ...vol.size, 0], v * 8));
@@ -2844,6 +2853,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const uProjInfo = uniform(new THREE.Vector4(0.1, 20000, Math.tan(THREE.MathUtils.degToRad(25)), 1));
   /** farMode (0 dabs, 1 impostor, 2 hybrid, 3 splat), occlusion (0 off, 1 canopy, 2 depth), impostorPx, reversedDepth (0|1). */
   const uDetailMode = uniform(new THREE.Vector4(2, 1, DEFAULT_DETAIL.impostorPx, 1));
+  const uShadowPass = uniform(0);
   /** windMode (0 off, 1 sway, 2 skeleton), footDetailDist (m). */
   const uWindCfg = uniform(new THREE.Vector4(2, DEFAULT_DETAIL.footDetailDist, 0, 0));
   const uStochasticBark = uniform(DEFAULT_DETAIL.stochasticBark ? 1 : 0);
@@ -2922,7 +2932,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    */
   const tierSize = (r1: Vec4, species: UInt): Float => {
     const palm = speciesR.element(species.mul(SPECIES_ROWS).add(7)).w;
-    const span = max(r1.x, r1.z.mul(2.4));
+    const crownDiam = r1.z.mul(2.4);
+    const span = max(min(r1.x, r1.z.mul(3.6)), crownDiam);
     const crown = max(r1.z.mul(2), r1.x.sub(r1.y)).mul(2);
     return select(palm.greaterThan(0.5), min(r1.x, crown), span);
   };
@@ -2941,6 +2952,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     });
   })().compute(hiz.total);
 
+  const namedUIntLoop = (name: string, end: THREE.Node<"uint">, body: (idx: THREE.Node<"uint">) => void) =>
+    (
+      Loop as unknown as (
+        p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
+        f: (inputs: Record<string, THREE.Node<"uint">>) => void,
+      ) => void
+    )({ start: uint(0), end, type: "uint", condition: "<", name }, (inputs) => body(inputs[name]));
+
+  const toHizMetric = (z: Float): UInt => {
+    const safeZ = max(z, uProjInfo.x);
+    const canopyD = uProjInfo.x.div(safeZ);
+    const ndcDepth = select(
+      uDetailMode.w.greaterThan(0.5),
+      uProjInfo.x.mul(uProjInfo.y.sub(safeZ)).div(safeZ.mul(max(float(1e-6), uProjInfo.y.sub(uProjInfo.x)))),
+      float(1).sub(uProjInfo.y.mul(safeZ.sub(uProjInfo.x)).div(safeZ.mul(max(float(1e-6), uProjInfo.y.sub(uProjInfo.x))))),
+    );
+    const metricF = select(uDetailMode.y.lessThan(1.5), canopyD, ndcDepth);
+    return uint(clamp(metricF, 0, 1).mul(HIZ_MAX_UINT));
+  };
+
   const hizCanopySplat = Fn(() => {
     const id = instanceIndex;
     If(id.lessThan(uint(N)), () => {
@@ -2952,24 +2983,28 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const vrow = variantsR.element(v.mul(3).add(1));
         const sp = uint(vrow.z);
         const kExt = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).x;
-        // Only fairly dense crowns act as conservative occluders (`k >= 0.45`, openness < ~0.58).
-        If(kExt.greaterThanEqual(float(0.45)), () => {
-          const cy = r0.y.add(r1.y).add(r1.x.sub(r1.y).mul(0.5));
+        const retention = speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z;
+        const tanY = uProjInfo.z;
+        const tanX = tanY.mul(uProjInfo.w);
+
+        // Conservative dense evergreen crown core occluders (`k >= 0.45`, retained foliage >= 0.75).
+        If(kExt.greaterThanEqual(float(0.45)).and(retention.greaterThanEqual(float(0.75))), () => {
+          const cy = r0.y.add(r1.y).add(r1.x.sub(r1.y).mul(0.42));
           const crownHalf = r1.x.sub(r1.y).mul(0.5);
-          const rCore = min(r1.z, crownHalf).mul(0.52);
+          const halfW = r1.z.mul(0.44);
+          const halfH = min(crownHalf.mul(0.46), r1.z.mul(1.15));
+          const rDepth = r1.z.mul(0.65);
           const d = vec3(r0.x, cy, r0.z).sub(uCam);
           const dist = length(d);
           const zc = dot(d, uCamFwd);
-          If(rCore.greaterThan(0.2).and(dist.lessThan(uDetail.w)).and(zc.sub(rCore).greaterThan(uProjInfo.x)), () => {
+          If(halfW.greaterThan(0.2).and(halfH.greaterThan(0.2)).and(dist.lessThan(uDetail.w)).and(zc.sub(rDepth).greaterThan(uProjInfo.x)), () => {
             const xc = dot(d, uCamRight);
             const yc = dot(d, uCamUp);
-            const tanY = uProjInfo.z;
-            const tanX = tanY.mul(uProjInfo.w);
-            const nearZ = max(uProjInfo.x, zc.sub(rCore));
+            const zFar = zc.add(rDepth);
             const uCenter = float(0.5).add(xc.div(zc.mul(tanX).mul(2)));
             const vCenter = float(0.5).sub(yc.div(zc.mul(tanY).mul(2)));
-            const halfU = rCore.div(nearZ.mul(tanX).mul(2));
-            const halfV = rCore.div(nearZ.mul(tanY).mul(2));
+            const halfU = halfW.div(zFar.mul(tanX).mul(2));
+            const halfV = halfH.div(zFar.mul(tanY).mul(2));
             const u0 = clamp(uCenter.sub(halfU), 0, 1);
             const u1 = clamp(uCenter.add(halfU), 0, 1);
             const v0 = clamp(vCenter.sub(halfV), 0, 1);
@@ -2980,17 +3015,62 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const y0 = uint(clamp(floor(v0.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
               const y1 = uint(clamp(floor(v1.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
               const spanW = x1.sub(x0).add(uint(1)).toVar();
-              const spanH = y1.sub(y0).add(uint(1)).toVar();
-              If(spanW.lessThanEqual(uint(65)).and(spanH.lessThanEqual(uint(65))), () => {
-                const zFar = zc.add(rCore);
-                const metric = uint(clamp(uProjInfo.x.div(max(zFar, uProjInfo.x)), 0, 1).mul(HIZ_MAX_UINT)).toVar();
-                const totalCells = spanW.mul(spanH).toVar();
-                Loop({ start: uint(0), end: totalCells, type: "uint", condition: "<" }, ({ i }) => {
-                  const dy = i.div(spanW);
-                  const dx = i.sub(dy.mul(spanW));
+              const totalCells = spanW.mul(y1.sub(y0).add(uint(1))).toVar();
+              If(totalCells.lessThanEqual(uint(4096)), () => {
+                const metric = toHizMetric(zFar).toVar();
+                namedUIntLoop("ci", totalCells, (ci) => {
+                  const dy = ci.div(spanW);
+                  const dx = ci.sub(dy.mul(spanW));
                   const px = x0.add(dx);
                   const py = y0.add(dy);
                   atomicMax(hizStore.element(py.mul(uint(HIZ_BASE_W)).add(px)), metric);
+                });
+              });
+            });
+          });
+        });
+
+        // Thick upright foreground trunks (`trunkRadius >= 0.35 m`, minimal lean).
+        If(r1.w.greaterThanEqual(float(0.35)).and(length(r3.xy).lessThan(float(0.08))), () => {
+          const yBot = r0.y.add(0.4);
+          const yTop = r0.y.add(min(r1.y, r1.x.mul(0.48)));
+          const rT = r1.w.mul(0.42);
+          If(yTop.greaterThan(yBot.add(1.5)), () => {
+            const dBot = vec3(r0.x, yBot, r0.z).sub(uCam);
+            const dTop = vec3(r0.x, yTop, r0.z).sub(uCam);
+            const zb = dot(dBot, uCamFwd);
+            const zt = dot(dTop, uCamFwd);
+            If(zb.greaterThan(uProjInfo.x.add(rT)).and(zt.greaterThan(uProjInfo.x.add(rT))).and(zb.lessThan(float(90.0))), () => {
+              const xb = dot(dBot, uCamRight);
+              const xt = dot(dTop, uCamRight);
+              const yb = dot(dBot, uCamUp);
+              const yt = dot(dTop, uCamUp);
+              const zFarT = max(zb, zt).add(rT);
+              const uBot = float(0.5).add(xb.div(zb.mul(tanX).mul(2)));
+              const vBot = float(0.5).sub(yb.div(zb.mul(tanY).mul(2)));
+              const uTop = float(0.5).add(xt.div(zt.mul(tanX).mul(2)));
+              const vTop = float(0.5).sub(yt.div(zt.mul(tanY).mul(2)));
+              const halfUT = rT.div(zFarT.mul(tanX).mul(2));
+              const rxSpan = uint(floor(halfUT.mul(2.0).mul(HIZ_BASE_W))).toVar();
+              If(rxSpan.greaterThanEqual(uint(2)), () => {
+                const y0 = uint(clamp(floor(min(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
+                const y1 = uint(clamp(floor(max(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
+                const vTopPx = vTop.mul(HIZ_BASE_H);
+                const vBotPx = vBot.mul(HIZ_BASE_H);
+                const totalCellsT = y1.sub(y0).add(uint(1)).mul(rxSpan).toVar();
+                If(totalCellsT.lessThanEqual(uint(4096)), () => {
+                  const metricT = toHizMetric(zFarT).toVar();
+                  namedUIntLoop("ti", totalCellsT, (ti) => {
+                    const row = ti.div(rxSpan);
+                    const col = ti.sub(row.mul(rxSpan));
+                    const py = y0.add(row);
+                    const t = clamp(float(py).add(0.5).sub(vTopPx).div(max(float(1.0), vBotPx.sub(vTopPx))), 0, 1);
+                    const uCenterRow = mix(uTop, uBot, t);
+                    const pxF = floor(uCenterRow.sub(halfUT).mul(HIZ_BASE_W)).add(float(col));
+                    If(pxF.greaterThanEqual(0).and(pxF.lessThan(float(HIZ_BASE_W))), () => {
+                      atomicMax(hizStore.element(py.mul(uint(HIZ_BASE_W)).add(uint(pxF))), metricT);
+                    });
+                  });
                 });
               });
             });
@@ -3118,14 +3198,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 occMin.assign(umin(umin(getH(x0, y0), getH(x1, y0)), umin(getH(x0, y1), getH(x1, y1))));
               });
             });
-            const treeNearCanopy = uint(clamp(uProjInfo.x.div(max(nearZ, uProjInfo.x)), 0, 1).mul(HIZ_MAX_UINT));
-            const ndcNear = select(
-              uDetailMode.w.greaterThan(0.5),
-              uProjInfo.x.mul(uProjInfo.y.sub(nearZ)).div(nearZ.mul(max(float(1e-6), uProjInfo.y.sub(uProjInfo.x)))),
-              float(1).sub(uProjInfo.y.mul(nearZ.sub(uProjInfo.x)).div(nearZ.mul(max(float(1e-6), uProjInfo.y.sub(uProjInfo.x))))),
-            );
-            const treeNearDepth = uint(clamp(ndcNear, 0, 1).mul(HIZ_MAX_UINT));
-            const treeNear = select(uDetailMode.y.lessThan(1.5), treeNearCanopy, treeNearDepth);
+            const treeNear = toHizMetric(nearZ);
             If(occMin.greaterThan(uint(0)).and(treeNear.add(uint(2)).lessThan(occMin)), () => {
               occluded.assign(uint(1));
             });
@@ -3138,12 +3211,33 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const px = tierSize(r1, sp).mul(uPxPerM).div(max(dist, float(0.1)));
           const { near, far, imp } = tierShares(px);
           const gone = smoothstep(uDetail.w.mul(0.9), uDetail.w, dist);
-          // Effective impostor cutoff: 1 in `dabs`, `imp` in `hybrid`, `far` in `impostor`/`splat`.
-          const impEff = select(
+          // Effective impostor cutoff: 1 in `dabs`, `imp` in `hybrid`, `far` in `impostor`/`splat`; Cambium caps 3D twigs by distance.
+          const impRaw = select(
             uDetailMode.x.lessThan(0.5),
             float(1),
             select(uDetailMode.x.greaterThan(1.5).and(uDetailMode.x.lessThan(2.5)), imp, far),
           );
+          const cbScale = clamp(float(36.0).div(max(uDetailMode.z, float(8.0))), float(0.5), float(2.5));
+          const cbDistRaw = smoothstep(float(175.0).mul(cbScale), float(135.0).mul(cbScale), dist);
+          const cbPxGuard = smoothstep(max(uDetailMode.z.mul(1.25), float(72.0)), max(uDetailMode.z.mul(1.85), float(108.0)), px);
+          const cbDistImp = activeCambiumTwigs
+            ? select(
+                uDetailMode.x.lessThan(0.5).or(uShadowPass.greaterThan(0.5)),
+                float(1),
+                max(cbDistRaw, cbPxGuard),
+              )
+            : float(1);
+          const impEff = min(impRaw, cbDistImp);
+          const farEff = min(far, impEff);
+          const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.0));
+          const cbDistNear = activeCambiumTwigs
+            ? select(
+                uShadowPass.greaterThan(0.5),
+                float(1),
+                smoothstep(float(42.0).mul(cbNearScale), float(30.0).mul(cbNearScale), dist),
+              )
+            : float(1);
+          const nearEff = min(min(near, farEff), cbDistNear);
 
           // Hoist per-tree wind gust, height-profile shelter, and ambient phase bin.
           const h = r1.x;
@@ -3168,7 +3262,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const rawPush = evalAeroPressureGpu(speed.mul(profInst));
           const push = rawPush.mul(float(1).sub(stiffTrunk.mul(0.55))).mul(shelterC);
           treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS))).assign(vec4(gust, push, px, dist));
-          treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1))).assign(vec4(near, far, impEff, gone));
+          treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1))).assign(vec4(nearEff, farEff, impEff, gone));
           treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
             vec4(binFC, shelterH, float(0), float(0)),
           );
@@ -3179,7 +3273,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const slot = atomicAdd(countStore.element(uint(t * V).add(v)), uint(1));
             visibleW.element(base.add(n.mul(t)).add(slot)).assign(id);
           };
-          If(near.greaterThan(0), () => {
+          If(nearEff.greaterThan(0), () => {
             put(0);
             if (closeFoliage) {
               const envelope = variantsR.element(uint(V1 * 5).add(v));
@@ -3200,8 +3294,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             visibleW.element(base.add(n.mul(uint(TIERS).add(d))).add(slot)).assign(id);
             If(dist.lessThanEqual(uWindCfg.y), () => put(FOOT_CLOSE_LIST)).Else(() => put(FOOT_FAR_LIST));
           });
-          If(near.lessThan(1).and(far.greaterThan(0)), () => put(1));
-          If(far.lessThan(impEff), () => put(2));
+          If(nearEff.lessThan(1).and(farEff.greaterThan(0)), () => put(1));
+          If(farEff.lessThan(impEff), () => put(2));
           If(impEff.lessThan(1), () => {
             const slot = atomicAdd(countStore.element(uint(TOTAL_LISTS * V)), uint(1));
             visibleW.element(uint(N * TOTAL_LISTS).add(slot)).assign(id);
@@ -5334,6 +5428,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const sample = n.depth(layer);
     return (gradients ? sample.grad(...gradients) : sample) as unknown as Vec4;
   };
+  const barkTexLod = (tex: THREE.DataArrayTexture, uv: Vec2, layer: THREE.Node<"int">, lod: Float): Vec4 => {
+    const n = texture(tex, uv);
+    barkNodes.push({ node: n, normal: tex === barkNormal });
+    return n.depth(layer).level(lod) as unknown as Vec4;
+  };
 
   /** Shared fragment shader for realistic scanned bark (`trees-wood-0` and `trees-roots`). */
   const shadeScannedWood = (
@@ -5347,8 +5446,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     vInfo: Vec4,
     vMossRaw: Vec4,
     vPlace: Vec3,
-    vAirAdd: Vec3 | null,
-    vAirMul: Vec3 | null,
     vShares: Vec2 | null,
     vFork: Vec4 | null = null,
     vCbVol: Vec4 | null = null,
@@ -5513,7 +5610,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       lit = mix(lit, lichenLit, lichenHere.mul(0.78));
       const snowHere = smoothstep(float(0.35), float(0.82), e.y).mul(uWeather.y).mul(float(0.78).add(onRidge.mul(0.22))).mul(float(1).sub(vGeo.w.mul(0.35)));
       lit = mix(lit, vec3(0.88, 0.91, 0.96).mul(skyLight.add(sunOf(e))), clamp(snowHere, 0, 0.9));
-      const seen = vAirAdd && vAirMul ? lit.mul(vAirMul).add(vAirAdd) : lit;
+      const seen = world.air ? intoAir(lit, vWoodAt) : lit;
       return vec4(seen, 1);
     })();
 
@@ -5749,31 +5846,114 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       .mul(float(1).sub(deadStub.mul(0.85)));
     // (A painter's moss a soft yellow-green; a real one darker, olive.)
     const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
-    m.positionNode = hoisted(T, at, [bw.early, ...(footRes ? [footRes as unknown as THREE.Node] : [])]);
-    const vShares = varying(sharesFor(t, T), "vWoodShares");
-    // (The photographs' bark, close to: wrapped round the wood and lit pixel by pixel. Further off, and until
-    // the photographs come, the bark is drawn as without them.)
+    // Seam-free bark-furrow radial vertex displacement on close scanned trunks & buttressed feet (`t === 0`),
+    // using the exact dual-axis wrap UVs & stochastic band hashing as `shadeScannedWood`.
+    let scannedFrame: {
+      uDir: Vec3;
+      dDir: Vec3;
+      upper: Float;
+      barkShare: Float;
+      rBark: Float;
+      alongW: Float;
+    } | null = null;
+    let atOut = at;
+    let dispEarly: THREE.Node | null = null;
     if (scanned && t === 0) {
       const aFrame = attribute<"vec3">("aFrame", "vec3");
       // (Directions out of the tree's frame, fitted as its normals are.)
       const toW = (v: Vec3): Vec3 => dirToWorld(T, normalize(fit.radial(v)));
+      const uDir = toW(rotVec(aFrame));
+      const dDir = toW(rotVec(aAxis));
       const upper = surface.y.div(max(T.r1.x, float(0.01)));
-      const vE = varying(nWorld, "vWoodE");
-      const vR = varying(radialDirWorld, "vWoodR");
-      const vU = varying(toW(rotVec(aFrame)), "vWoodU");
-      const vD = varying(toW(rotVec(aAxis)), "vWoodD");
       const barkShareRaw = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
       const barkShare = mix(barkShareRaw, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), max(stumpRegion, footW));
-      const vGeo = varying(vec4(rEff.mul(keepThin).mul(barkShare), aWood.x.mul(fit.trunkUp), upper, twig), "vWoodGeo");
+      const rBark = rEff.mul(keepThin).mul(barkShare);
+      const alongW = aWood.x.mul(fit.trunkUp);
+      scannedFrame = { uDir, dDir, upper, barkShare, rBark, alongW };
+
+      const S4v = T.srow(4);
+      const S5v = T.srow(5);
+      const upV = smoothstep(S4v.z, S4v.w, upper);
+      const layerSeamFade = select(
+        abs(S4v.y.sub(S4v.x)).greaterThan(0.5),
+        smoothstep(float(0.0), float(0.18), abs(upV.sub(0.5))),
+        float(1),
+      );
+      const dispMask = uBarkOn
+        .mul(select(uShadowPass.greaterThan(0.5), float(0), float(1)))
+        .mul(smoothstep(float(0.12), float(0.32), rEff))
+        .mul(float(1).sub(ribbon))
+        .mul(float(1).sub(special))
+        .mul(float(1).sub(deadStub))
+        .mul(float(1).sub(hideProcRoot))
+        .mul(smoothstep(float(-0.02), float(0.01), aWood.w))
+        .mul(float(1).sub(smoothstep(float(14.0), float(26.0), length(cameraPosition.sub(at)))))
+        .mul(mix(float(0.35), float(1.0), T.srow(3).w))
+        .mul(clamp(uStyle3.z, float(0), float(1.5)))
+        .mul(layerSeamFade)
+        .mul(mix(float(1.0), float(0.60), smoothstep(float(2.55), float(4.0), positionGeometry.y)));
+
+      const dispOffset = (
+        Fn(() => {
+          const off = float(0).toVar();
+          If(dispMask.greaterThan(0.001), () => {
+            const dV = normalize(dDir);
+            const uV = normalize(uDir.sub(dV.mul(dot(uDir, dV))));
+            const wV = cross(dV, uV);
+            const cuV = dot(radialDirWorld, uV);
+            const cwV = dot(radialDirWorld, wV);
+            const saV = select(cuV.lessThan(0), float(-1), float(1));
+            const sbV = select(cwV.lessThan(0), float(-1), float(1));
+            const layerV = select(upV.greaterThan(0.5), S4v.y, S4v.x);
+            const tileBaseV = (uLayerTiles.element(uint(layerV)) as unknown as Vec4).xy;
+            const tileV = tileBaseV.mul(mix(S5v.y, S5v.z, upV));
+            const baseAV = vec2(rBark.mul(cwV).mul(saV), alongW.negate()).div(tileV);
+            const baseBV = vec2(rBark.mul(cuV).mul(sbV).negate(), alongW.negate()).div(tileV);
+            const treeSeedV = clamp(T.r2.w, float(0.01), float(0.99));
+            const halfYV = baseAV.y.mul(0.5);
+            const band0V = floor(halfYV).mul(2);
+            const band1V = floor(halfYV.add(0.5)).mul(2).sub(1);
+            const hashV = (k: Float): Float => sin(k.mul(127.1).add(treeSeedV.mul(311.7))).mul(43758.5453).fract();
+            const off0V = vec2(hashV(band0V).mul(0.75).mul(uStochasticBark), float(0));
+            const off1V = vec2(hashV(band1V).mul(0.75).mul(uStochasticBark), float(0));
+            const tBlendV = abs(halfYV.fract().mul(2).sub(1));
+            const seamBlendV = smoothstep(float(0.28), float(0.72), tBlendV).mul(uStochasticBark);
+            const liV = int(layerV);
+            const mipV = mix(float(0.45), float(1.35), smoothstep(float(2.2), float(3.2), positionGeometry.y));
+            const hA0 = barkTexLod(barkNormal, baseAV.add(off0V), liV, mipV).b;
+            const hA1 = barkTexLod(barkNormal, baseAV.add(off1V), liV, mipV).b;
+            const hB0 = barkTexLod(barkNormal, baseBV.add(off0V), liV, mipV).b;
+            const hB1 = barkTexLod(barkNormal, baseBV.add(off1V), liV, mipV).b;
+            const hAV = mix(hA0, hA1, seamBlendV);
+            const hBV = mix(hB0, hB1, seamBlendV);
+            const wAV = pow(abs(cuV), float(4));
+            const wBV = pow(abs(cwV), float(4));
+            const barkHV = hAV.mul(wAV).add(hBV.mul(wBV)).div(max(wAV.add(wBV), float(1e-4)));
+            const dispAmp = min(rEff.mul(0.095), float(0.052)).mul(dispMask);
+            off.assign(barkHV.sub(0.5).mul(dispAmp));
+          });
+          return off;
+        })() as Float
+      ).toConst();
+      dispEarly = dispOffset as unknown as THREE.Node;
+      atOut = at.add(radialDirWorld.mul(dispOffset));
+    }
+    m.positionNode = hoisted(T, atOut, [bw.early, ...(footRes ? [footRes as unknown as THREE.Node] : []), ...(dispEarly ? [dispEarly] : [])]);
+    const vShares = varying(sharesFor(t, T), "vWoodShares");
+    // (The photographs' bark, close to: wrapped round the wood and lit pixel by pixel. Further off, and until
+    // the photographs come, the bark is drawn as without them.)
+    if (scanned && t === 0 && scannedFrame) {
+      const vE = varying(nWorld, "vWoodE");
+      const vR = varying(radialDirWorld, "vWoodR");
+      const vU = varying(scannedFrame.uDir, "vWoodU");
+      const vD = varying(scannedFrame.dDir, "vWoodD");
+      const vGeo = varying(vec4(scannedFrame.rBark, scannedFrame.alongW, scannedFrame.upper, twig), "vWoodGeo");
       const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, pale), "vWoodLight");
-      const vWoodAt = varying(at, "vWoodWorldAt");
+      const vWoodAt = varying(atOut, "vWoodWorldAt");
       const vInfo = varying(
         vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T).mul(float(0.9).add(aWood.z.mul(0.2))), special, mix(boots, float(2), deadStub)),
         "vWoodInfo",
       );
-      const airAdd = world.air ? intoAir(vec3(0), at) : null;
-      const vAirAdd = airAdd ? varying(airAdd, "vWoodAirAdd") : null;
-      const vAirMul = airAdd ? varying(intoAir(vec3(1), at).sub(airAdd), "vWoodAirMul") : null;
       const vMossRaw = varying(vec4(mossAlbedo, mossAmount), "vWoodMoss");
       const stillVar = moved.add(radial.mul(rVar.mul(keepThin)));
       const stillFoot = dirToTree(T, atFootWorld.sub(T.r0.xyz));
@@ -5800,7 +5980,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         vCbVol = varying(vec4(pGrown.x, pGrown.y, pGrown.z, T.r3.w), "vWoodCbVol");
         vCbSunW = varying(cbSunWeightsNode(sunGrown), "vWoodCbSunW");
       }
-      m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, vShares, vFork, vCbVol, vCbSunW);
+      m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vShares, vFork, vCbVol, vCbSunW);
     } else {
       const vCol = varying(intoAir(col, at), "vWoodCol");
       const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vWoodMoss");
@@ -6154,12 +6334,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const vLight = varying(vec4(woodSky.mul(foot), C.sunIn.mul(C.cloud), foot, float(0)), "vRootLight");
       const vWoodAt = varying(at, "vRootWorldAt");
       const vInfo = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), barkTone(T), float(0), float(0)), "vRootInfo");
-      const airAdd = world.air ? intoAir(vec3(0), at) : null;
-      const vAirAdd = airAdd ? varying(airAdd, "vRootAirAdd") : null;
-      const vAirMul = airAdd ? varying(intoAir(vec3(1), at).sub(airAdd), "vRootAirMul") : null;
       const vMossRaw = varying(vec4(mossAlbedo, mossAmount), "vRootMoss");
       const vPlace = varying(vec3(localAt.x, localAt.z, float(0)), "vRootPlace");
-      mat.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vAirAdd, vAirMul, null);
+      mat.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, null);
     } else {
       const vCol = varying(intoAir(col, at), "vRootCol");
       const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vRootMoss");
@@ -6183,7 +6360,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   // ---- Cambium GPU-Instanced Multi-LOD 3D Twig Foliage (`growthModel: "cambium"`, `look: "real"`). ----
 
-  const uShadowPass = uniform(0);
   const cambiumTwigState = (() => {
     if (!activeCambiumTwigs || !cambiumReal || !twigProtoBank) return null;
 
@@ -6210,9 +6386,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       tex.needsUpdate = true;
       return freedOnceUploaded(tex);
     };
-    const twigLeafAlbedo = makeTwigLeafArrayTex(initAlbData);
-    const twigLeafNormal = makeTwigLeafArrayTex(initNrmData);
+    let activeTwigLeafAlbedo = makeTwigLeafArrayTex(initAlbData);
+    let activeTwigLeafNormal = makeTwigLeafArrayTex(initNrmData);
     const twigLeafNodes: { node: ReturnType<typeof texture>; normal: boolean }[] = [];
+    const swapLeafTextures = (nextAlb: THREE.DataArrayTexture, nextNrm: THREE.DataArrayTexture) => {
+      const prevAlb = activeTwigLeafAlbedo;
+      const prevNrm = activeTwigLeafNormal;
+      activeTwigLeafAlbedo = nextAlb;
+      activeTwigLeafNormal = nextNrm;
+      for (const entry of twigLeafNodes) {
+        entry.node.value = entry.normal ? nextNrm : nextAlb;
+      }
+      prevAlb.dispose();
+      prevNrm.dispose();
+    };
 
     const twigsAttr = new THREE.StorageBufferAttribute(cambiumReal.twigs, 4);
     const varTwigsAttr = new THREE.StorageBufferAttribute(cambiumReal.varTwigs, 4);
@@ -6233,7 +6420,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       for (const lod of [0, 1, 2] as const) {
         const mv = twigProtoBank.bucketMaxVerts[b][lod];
         if (mv <= 0) continue;
-        const maxLimit = lod === 0 ? 40_000 : lod === 1 ? 72_000 : 56_000;
+        const maxLimit = lod === 0 ? 140_000 : lod === 1 ? 260_000 : 260_000;
         const cap = Math.max(256, Math.min(maxLimit, N * perTreeEst));
         const sliceIdx = activeSlices.length;
         const entry = { bucket: b, lod, baseOffset: instCursor, cap, maxVerts: mv };
@@ -6253,16 +6440,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const twigArgs = new THREE.IndirectStorageBufferAttribute(twigArgsArr, 5);
     const twigArgsStore = storage(twigArgs, "uint", M * 5);
 
-    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(1), 1);
-    const expandStateStore = storage(expandStateAttr, "uint", 1).toAtomic();
-    const expandStateR = storage(expandStateAttr, "uint", 1).toReadOnly();
+    const expandDispatchAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 1]), 3);
+    const expandDispatchStore = storage(expandDispatchAttr, "uint", 3);
+
+    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(2), 1);
+    const expandStateStore = storage(expandStateAttr, "uint", 2).toAtomic();
+    const expandStateR = storage(expandStateAttr, "uint", 2).toReadOnly();
     const bucketCountsAttr = new THREE.StorageBufferAttribute(new Uint32Array(M), 1);
     const bucketCountsStore = storage(bucketCountsAttr, "uint", M).toAtomic();
 
-    const maxChunks = Math.min(
-      MAX_ACTIVE_TWIG_CHUNKS,
-      Math.max(16, Math.ceil((N * perTreeEst) / TWIG_CHUNK_SIZE)),
-    );
+    const rawChunks = Math.max(16, Math.ceil((N * perTreeEst) / TWIG_CHUNK_SIZE));
+    const nearMaxChunks = Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, rawChunks);
+    const farMaxChunks = Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, Math.max(16, Math.ceil(rawChunks / 2)));
+    const maxChunks = nearMaxChunks + farMaxChunks;
     const twigChunksAttr = new THREE.StorageBufferAttribute(new Float32Array(maxChunks * 4), 4);
     const twigChunksW = storage(twigChunksAttr, "vec4", maxChunks);
     const twigChunksR = storage(twigChunksAttr, "vec4", maxChunks).toReadOnly();
@@ -6280,12 +6470,24 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const m = instanceIndex;
       If(m.equal(uint(0)), () => {
         atomicStore(expandStateStore.element(uint(0)), uint(0));
+        atomicStore(expandStateStore.element(uint(1)), uint(0));
       });
       If(m.lessThan(uint(M)), () => {
         atomicStore(bucketCountsStore.element(m), uint(0));
         twigArgsStore.element(m.mul(uint(5)).add(uint(1))).assign(uint(0));
       });
     })().compute(M);
+
+    const twigStrideFor = (dist: Float) =>
+      select(
+        uShadowPass.greaterThan(0.5),
+        select(dist.lessThan(28.0), uint(1), uint(2)),
+        select(
+          dist.lessThan(26.0),
+          uint(1),
+          select(dist.lessThan(44.0), uint(2), select(dist.lessThan(72.0), uint(4), select(dist.lessThan(120.0), uint(8), uint(12)))),
+        ),
+      ).toConst();
 
     const treeGather = Fn(() => {
       const id = instanceIndex;
@@ -6303,63 +6505,105 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           f1.z.mul(stay).greaterThan(0.005),
         );
         If(active.and(tc.greaterThan(uint(0))), () => {
-          const chunksNeeded = tc.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
-          const baseSlot = atomicAdd(expandStateStore.element(uint(0)), chunksNeeded);
-          Loop({ start: uint(0), end: chunksNeeded, type: "uint", condition: "<" }, ({ i }) => {
-            const dst = baseSlot.add(i);
-            If(dst.lessThan(uint(maxChunks)), () => {
-              twigChunksW.element(dst).assign(vec4(float(id), float(vIdx), dist, float(i.mul(uint(TWIG_CHUNK_SIZE)))));
+          const isNear = dist.lessThan(32.0);
+          const stride = twigStrideFor(dist);
+          const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
+          const chunksNeeded = effTwigs.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
+          If(isNear, () => {
+            const baseSlot = atomicAdd(expandStateStore.element(uint(0)), chunksNeeded);
+            namedUIntLoop("cn", chunksNeeded, (cn) => {
+              const dst = baseSlot.add(cn);
+              If(dst.lessThan(uint(nearMaxChunks)), () => {
+                twigChunksW.element(dst).assign(vec4(float(id), float(vIdx), dist, float(cn.mul(uint(TWIG_CHUNK_SIZE)))));
+              });
+            });
+          }).Else(() => {
+            const baseSlot = atomicAdd(expandStateStore.element(uint(1)), chunksNeeded);
+            namedUIntLoop("cf", chunksNeeded, (cf) => {
+              If(baseSlot.add(cf).lessThan(uint(farMaxChunks)), () => {
+                const dst = uint(nearMaxChunks).add(baseSlot).add(cf);
+                twigChunksW.element(dst).assign(vec4(float(id), float(vIdx), dist, float(cf.mul(uint(TWIG_CHUNK_SIZE)))));
+              });
             });
           });
         });
       });
     })().compute(Math.max(1, N));
 
-    const twigExpand = Fn(() => {
-      const chunkIdx = instanceIndex.div(uint(TWIG_CHUNK_SIZE));
-      const inChunk = instanceIndex.mod(uint(TWIG_CHUNK_SIZE));
-      const numChunks = umin(expandStateR.element(uint(0)), uint(maxChunks));
-      If(chunkIdx.lessThan(numChunks), () => {
-        const ch = twigChunksR.element(chunkIdx);
-        const vIdx = uint(ch.y);
-        const vw = cambiumVarTwigsR.element(vIdx);
-        const localTwig = uint(ch.w).add(inChunk);
-        If(localTwig.lessThan(uint(vw.y)), () => {
-          const globalTwig = uint(vw.x).add(localTwig);
-          const seedVar = cambiumTwigsR.element(globalTwig.mul(uint(5)).add(uint(2))).w;
-          const dist = ch.z;
-          const fade0 = smoothstep(float(24.0), float(20.0), dist);
-          const fade1 = smoothstep(float(72.0), float(64.0), dist);
-          const spIdx = uint(vw.w);
-          const S14 = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(14)));
-          const bucket = uint(vw.z);
-          const pv = umin(uint(floor(clamp(seedVar, 0, 0.9999).mul(3.0))), uint(2));
+    const twigPrepDispatch = Fn(() => {
+      const nearCount = umin(atomicLoad(expandStateStore.element(uint(0))), uint(nearMaxChunks));
+      const farCount = umin(atomicLoad(expandStateStore.element(uint(1))), uint(farMaxChunks));
+      expandDispatchStore.element(uint(0)).assign(nearCount.add(farCount));
+      expandDispatchStore.element(uint(1)).assign(uint(1));
+      expandDispatchStore.element(uint(2)).assign(uint(1));
+    })().compute(1);
 
-          const emitLod = (lod: 0 | 1 | 2, scaleComp: number, protoOff: Float) => {
-            const meta = uSliceLut.element(bucket.mul(uint(3)).add(uint(lod))) as unknown as Vec4;
-            const mIdx = uint(meta.x);
-            const cap = uint(meta.z);
-            If(cap.greaterThan(uint(0)), () => {
-              const slot = atomicAdd(bucketCountsStore.element(mIdx), uint(1));
-              If(slot.lessThan(cap), () => {
-                const pBase = uint(protoOff).add(pv.mul(uint(meta.w)));
-                twigInstW.element(uint(meta.y).add(slot)).assign(vec4(ch.x, float(globalTwig), float(scaleComp), float(pBase)));
+    const twigExpand = computeKernel(
+      Fn(() => {
+        const chunkSlot = instanceIndex.div(uint(TWIG_CHUNK_SIZE));
+        const inChunk = instanceIndex.mod(uint(TWIG_CHUNK_SIZE));
+        const nearCount = umin(expandStateR.element(uint(0)), uint(nearMaxChunks));
+        const farCount = umin(expandStateR.element(uint(1)), uint(farMaxChunks));
+        If(chunkSlot.lessThan(nearCount.add(farCount)), () => {
+          const isFar = chunkSlot.greaterThanEqual(nearCount);
+          const chunkIdx = select(isFar, uint(nearMaxChunks).add(chunkSlot.sub(nearCount)), chunkSlot);
+          const ch = twigChunksR.element(chunkIdx);
+          const vIdx = uint(ch.y);
+          const vw = cambiumVarTwigsR.element(vIdx);
+          const dist = ch.z;
+          const stride = twigStrideFor(dist);
+          const localTwig = uint(ch.w).add(inChunk).mul(stride);
+          If(localTwig.lessThan(uint(vw.y)), () => {
+            const globalTwig = uint(vw.x).add(localTwig);
+            const seedVar = cambiumTwigsR.element(globalTwig.mul(uint(5)).add(uint(2))).w;
+            const fade0 = smoothstep(float(13.0), float(9.5), dist);
+            const fade1 = smoothstep(float(42.0), float(34.0), dist);
+            const spIdx = uint(vw.w);
+            const S14 = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(14)));
+            const bucket = uint(vw.z);
+            const pv = umin(uint(floor(clamp(seedVar, 0, 0.9999).mul(3.0))), uint(2));
+
+            const emitLod = (lod: 0 | 1 | 2, scaleComp: Float, protoOff: Float) => {
+              const meta = uSliceLut.element(bucket.mul(uint(3)).add(uint(lod))) as unknown as Vec4;
+              const mIdx = uint(meta.x);
+              const cap = uint(meta.z);
+              If(cap.greaterThan(uint(0)), () => {
+                const slot = atomicAdd(bucketCountsStore.element(mIdx), uint(1));
+                If(slot.lessThan(cap), () => {
+                  const pBase = uint(protoOff).add(pv.mul(uint(meta.w)));
+                  twigInstW.element(uint(meta.y).add(slot)).assign(vec4(ch.x, float(globalTwig), scaleComp, float(pBase)));
+                });
+              });
+            };
+
+            If(uShadowPass.greaterThan(0.5), () => {
+              If(dist.lessThan(28.0), () => {
+                emitLod(1, float(1.0), S14.y);
+              }).Else(() => {
+                emitLod(2, float(1.32), S14.z);
+              });
+            }).Else(() => {
+              If(dist.lessThan(13.0).and(seedVar.lessThan(fade0)), () => {
+                emitLod(0, float(1.0), S14.x);
+              });
+              If(dist.lessThan(42.0).and(seedVar.greaterThanEqual(fade0)).and(seedVar.lessThan(fade1)), () => {
+                emitLod(1, select(dist.lessThan(26.0), float(1.0), float(1.24)), S14.y);
+              });
+              If(dist.greaterThanEqual(34.0).and(seedVar.greaterThanEqual(fade1)), () => {
+                const lod2Scale = select(
+                  dist.lessThan(44.0),
+                  float(1.28),
+                  select(dist.lessThan(72.0), float(1.56), select(dist.lessThan(120.0), float(1.98), float(2.30))),
+                );
+                emitLod(2, lod2Scale, S14.z);
               });
             });
-          };
-
-          If(dist.lessThan(24.0).and(seedVar.lessThan(fade0)), () => {
-            emitLod(0, 1.0, S14.x);
-          });
-          If(dist.lessThan(72.0).and(seedVar.greaterThanEqual(fade0)).and(seedVar.lessThan(fade1)), () => {
-            emitLod(1, 1.0, S14.y);
-          });
-          If(uShadowPass.lessThan(0.5).and(dist.greaterThanEqual(64.0)).and(seedVar.greaterThanEqual(fade1)).and(localTwig.bitAnd(uint(1)).equal(uint(0))), () => {
-            emitLod(2, 1.38, S14.z);
           });
         });
-      });
-    })().compute(maxChunks * TWIG_CHUNK_SIZE);
+      })(),
+      [TWIG_CHUNK_SIZE, 1, 1],
+    );
+    (twigExpand as unknown as { dispatchSize: THREE.IndirectStorageBufferAttribute }).dispatchSize = expandDispatchAttr;
 
     const twigFinish = Fn(() => {
       const m = instanceIndex;
@@ -6371,10 +6615,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     })().compute(M);
 
     const uTwigSliceBase = uniform(0, "uint").onObjectUpdate(({ object }) => (object?.userData.twigSliceBase as number | undefined) ?? 0);
-    const twigMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
-    {
+
+    const makeTwigMaterial = (tierMode: 0 | 1) => {
+      const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
       const inst = twigInstR.element(uTwigSliceBase.add(instanceIndex)).toConst();
-      const T = treeById(0, uint(inst.x));
+      const T = treeById(tierMode, uint(inst.x));
       const gTwig = uint(inst.y).mul(uint(5));
       const tw0 = cambiumTwigsR.element(gTwig).toConst();
       const tw1 = cambiumTwigsR.element(gTwig.add(uint(1))).toConst();
@@ -6414,8 +6659,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
       const localN = side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z));
       const rotN = normalize(dirToWorld(T, fit.normal(rotTwig(localN))));
-      const rotSide = normalize(dirToWorld(T, fit.radial(rotTwig(side))));
-      const rotFwd = normalize(dirToWorld(T, fit.radial(rotTwig(fwd))));
       const rotLobeN = normalize(dirToWorld(T, fit.normal(rotTwig(tw4.xyz))));
 
       const flutterAmp = clamp(uWind.z.div(9.0), 0.05, 1.3).mul(pv2.w).mul(pv2.x);
@@ -6427,95 +6670,149 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
       const sunT = dirToTree(T, uSun);
       const sunGrown = normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z));
-
-      twigMat.positionNode = hoisted(T, displaced, [bw.early]);
-
-      const vUvShares = varying(vec4(pv0.w, pv1.w, twigShares.x, twigShares.y), "vCbTwigUvShares");
-      const vWorldSky = varying(vec4(displaced.x, displaced.y, displaced.z, tw1.w), "vCbTwigWorldSky");
-      const vBaseVar = varying(vec4(tw0.x, tw0.y, tw0.z, T.r3.w), "vCbTwigBaseVar");
-      const vNrmVar = varying(vec4(rotN.x, rotN.y, rotN.z, tw2.w), "vCbTwigNrmVar");
+      const sunW = cbSunWeightsNode(sunGrown);
+      const vol = sampleCambiumVol(uint(T.r3.w.add(0.5)), tw0.xyz, sunW);
+      const skyAoV = clamp(mix(tw1.w, vol.volSky, float(0.52)).mul(float(1.0).sub(vol.crownDepth.mul(0.18))), 0.02, 1.0);
+      const instSunV = clamp(dot(tw3, sunW), float(0.03), float(1.0));
+      const baseSunVisV = clamp(mix(instSunV, vol.volSun, float(0.62)), float(0.02), float(1.0));
+      const scatterTermV = pow(shell, float(1.20)).mul(0.20).add(vol.volScatter.mul(0.14));
       const clumpShade = clamp(rotatedP.y.mul(fit.crownUp).mul(2.1).add(0.78), 0.36, 1.14);
-      const vSideClump = varying(vec4(rotSide.x, rotSide.y, rotSide.z, clumpShade), "vCbTwigSideClump");
-      const vFwdSp = varying(vec4(rotFwd.x, rotFwd.y, rotFwd.z, T.vrow1.z), "vCbTwigFwdSp");
-      const vMeta = varying(pv2, "vCbTwigMeta");
-      const vLobeShell = varying(vec4(rotLobeN.x, rotLobeN.y, rotLobeN.z, shell), "vCbTwigLobeShell");
-      const vSunVis = varying(tw3, "vCbTwigSunVis");
-      const vSunW = varying(cbSunWeightsNode(sunGrown), "vCbTwigSunW");
-      const vTint = varying(T.r2, "vCbTwigTint");
+
+      const varShift = tw2.w.sub(0.5).mul(0.16).add(pv2.z.sub(0.5).mul(0.18));
+      const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));
+      const S0v = T.srow(0);
+      const S1v = T.srow(1);
+      const S12v = T.srow(12);
+      const S13v = T.srow(13);
+      const leafColV = S0v.xyz.mul(T.r2.xyz);
+      const leafGainV = mix(vec3(1.14), leafColV.mul(1.12).div(max(S12v.xyz, vec3(0.04))), S13v.w).mul(varMul);
+      const twigWoodColV = mix(S1v.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
+      const auxColV = select(pv2.x.greaterThan(0.5), S13v.xyz, twigWoodColV);
+      const leafLayerV = S12v.w;
+
+      mat.positionNode = hoisted(T, displaced, [bw.early]);
+
+      const tag = tierMode === 0 ? "Near" : "Far";
+      const vUvShares = varying(vec4(pv0.w, pv1.w, twigShares.x, twigShares.y), `vCbTwig${tag}UvShares`);
+      const vWorldMask = varying(vec4(displaced.x, displaced.y, displaced.z, pv2.x), `vCbTwig${tag}WorldMask`);
       const airAdd = world.air ? intoAir(vec3(0), displaced) : null;
-      const vAirAdd = airAdd ? varying(airAdd, "vCbTwigAirAdd") : null;
-      const vAirMul = airAdd ? varying(intoAir(vec3(1), displaced).sub(airAdd), "vCbTwigAirMul") : null;
+      const vAirAdd = airAdd ? varying(airAdd, `vCbTwig${tag}AirAdd`) : null;
+      const vAirMul = airAdd ? varying(intoAir(vec3(1), displaced).sub(airAdd), `vCbTwig${tag}AirMul`) : null;
 
-      twigMat.colorNode = Fn(() => {
-        handOver(vUvShares.zw);
-        const spIdx = uint(vFwdSp.w.add(0.5));
-        const sp = spIdx.mul(SPECIES_ROWS);
-        const S0 = speciesR.element(sp);
-        const S1 = speciesR.element(sp.add(1));
-        const S12 = speciesR.element(sp.add(12));
-        const S13 = speciesR.element(sp.add(13));
+      if (tierMode === 0) {
+        const rotSide = normalize(dirToWorld(T, fit.radial(rotTwig(side))));
+        const rotFwd = normalize(dirToWorld(T, fit.radial(rotTwig(fwd))));
+        const vLight = varying(vec4(skyAoV, baseSunVisV, scatterTermV, clumpShade), "vCbTwigNearLight");
+        const vNrmTrans = varying(vec4(rotN.x, rotN.y, rotN.z, pv2.y), "vCbTwigNearNrmTrans");
+        const vSideLayer = varying(vec4(rotSide.x, rotSide.y, rotSide.z, leafLayerV), "vCbTwigNearSideLayer");
+        const vFwd = varying(rotFwd, "vCbTwigNearFwd");
+        const vLobe = varying(rotLobeN, "vCbTwigNearLobe");
+        const vLeafGain = varying(leafGainV, "vCbTwigNearLeafGain");
+        const vAuxCol = varying(auxColV, "vCbTwigNearAuxCol");
 
-        const leafLayer = int(S12.w.add(0.5));
-        const leafAlbNode = texture(twigLeafAlbedo, vUvShares.xy);
-        const leafNrmNode = texture(twigLeafNormal, vUvShares.xy);
+        const leafAlbNode = texture(activeTwigLeafAlbedo, vUvShares.xy);
+        const leafNrmNode = texture(activeTwigLeafNormal, vUvShares.xy);
         twigLeafNodes.push({ node: leafAlbNode, normal: false }, { node: leafNrmNode, normal: true });
-        const leafAlbSample = leafAlbNode.depth(leafLayer) as unknown as Vec4;
-        const leafNrmSample = leafNrmNode.depth(leafLayer) as unknown as Vec4;
 
-        const isLeaf = vMeta.x;
-        const trans = vMeta.y;
-        const leafSeed = vMeta.z;
-        Discard(isLeaf.greaterThan(0.5).and(leafAlbSample.a.lessThan(0.22)));
+        mat.colorNode = Fn(() => {
+          handOver(vUvShares.zw);
+          const leafLayer = int(vSideLayer.w.add(0.5));
+          const leafAlbSample = leafAlbNode.depth(leafLayer) as unknown as Vec4;
+          const leafNrmSample = leafNrmNode.depth(leafLayer) as unknown as Vec4;
 
-        const geomN = normalize(select(frontFacing, vNrmVar.xyz, vNrmVar.xyz.negate()));
-        const leafTexN = leafNrmSample.xy.mul(2.0).sub(1.0).mul(isLeaf);
-        const n = normalize(geomN.add(vSideClump.xyz.mul(leafTexN.x).add(vFwdSp.xyz.mul(leafTexN.y)).mul(0.45)));
-        const macroN = normalize(mix(n, normalize(vLobeShell.xyz), float(0.68)));
-        const toEye = normalize(cameraPosition.sub(vWorldSky.xyz));
+          const isLeaf = vWorldMask.w;
+          const trans = vNrmTrans.w;
+          Discard(isLeaf.greaterThan(0.5).and(leafAlbSample.a.lessThan(0.22)));
 
-        const varShift = vNrmVar.w.sub(0.5).mul(0.16).add(leafSeed.sub(0.5).mul(0.18));
-        const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));
-        const leafCol = S0.xyz.mul(vTint.xyz);
-        const leafTexLin = pow(max(leafAlbSample.rgb, vec3(0)), vec3(2.2));
-        const retonedLeaf = leafTexLin.div(max(S12.xyz, vec3(0.04))).mul(leafCol).mul(1.12);
-        const leafAlb = mix(leafTexLin.mul(1.14), retonedLeaf, S13.w).mul(varMul);
-        const twigWoodCol = mix(S1.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
-        let albedo = mix(twigWoodCol, leafAlb, isLeaf);
-        const snowHere = clamp(smoothstep(float(0.22), float(0.78), n.y).mul(uWeather.y).mul(0.82), 0, 0.88);
-        albedo = mix(albedo, vec3(0.86, 0.9, 0.96), snowHere);
+          const geomN = normalize(select(frontFacing, vNrmTrans.xyz, vNrmTrans.xyz.negate()));
+          const leafTexN = leafNrmSample.xy.mul(2.0).sub(1.0).mul(isLeaf);
+          const n = normalize(geomN.add(vSideLayer.xyz.mul(leafTexN.x).add(vFwd.xyz.mul(leafTexN.y)).mul(0.45)));
+          const macroN = normalize(mix(n, normalize(vLobe), float(0.68)));
+          const toEye = normalize(cameraPosition.sub(vWorldMask.xyz));
 
-        const vol = sampleCambiumVol(uint(vBaseVar.w.add(0.5)), vBaseVar.xyz, vSunW);
-        const skyAo = clamp(mix(vWorldSky.w, vol.volSky, float(0.52)).mul(float(1.0).sub(vol.crownDepth.mul(0.18))), 0.02, 1.0);
-        const instSun = clamp(dot(vSunVis, vSunW), float(0.03), float(1.0));
-        const sunCloud = world.sun3d ? world.sun3d(vWorldSky.xyz) : world.sun ? world.sun(vWorldSky.xyz.xz) : float(1);
-        const sunVis = clamp(mix(instSun, vol.volSun, float(0.62)), float(0.02), float(1.0)).mul(sunCloud);
-        const deepSky = pow(skyAo, float(1.60)).mul(vSideClump.w);
-        const skyFactor = mix(float(0.055), float(1.02), clamp(deepSky, 0.0, 1.0));
-        const ndl = clamp(dot(macroN, uSun).mul(0.64).add(dot(n, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
-        const directLit = ndl.mul(mix(float(0.03), float(1.16), pow(sunVis, float(1.12)))).mul(clamp(vSideClump.w, 0.44, 1.12));
-        const groundFill = clamp(macroN.y.negate().mul(0.45).add(0.35), 0, 1).mul(0.10).mul(vec3(0.46, 0.56, 0.34));
+          const leafTexLin = pow(max(leafAlbSample.rgb, vec3(0)), vec3(2.2));
+          let albedo = mix(vAuxCol, leafTexLin.mul(vLeafGain), isLeaf);
+          const snowHere = clamp(smoothstep(float(0.22), float(0.78), n.y).mul(uWeather.y).mul(0.82), 0, 0.88);
+          albedo = mix(albedo, vec3(0.86, 0.9, 0.96), snowHere);
 
-        let col = albedo.mul(mix(uShadeTint.mul(skyFactor), uSunTint, directLit).add(groundFill));
-        const skySheen = clamp(macroN.y.mul(0.65).add(0.35), 0, 1).mul(0.11).mul(skyAo).mul(uShadeTint);
-        col = col.add(albedo.mul(skySheen));
+          const skyAo = vLight.x;
+          const sunCloud = world.sun3d ? world.sun3d(vWorldMask.xyz) : world.sun ? world.sun(vWorldMask.xyz.xz) : float(1);
+          const sunVis = vLight.y.mul(sunCloud);
+          const deepSky = pow(skyAo, float(1.60)).mul(vLight.w);
+          const skyFactor = mix(float(0.055), float(1.02), clamp(deepSky, 0.0, 1.0));
+          const ndl = clamp(dot(macroN, uSun).mul(0.64).add(dot(n, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
+          const directLit = ndl.mul(mix(float(0.03), float(1.16), pow(sunVis, float(1.12)))).mul(clamp(vLight.w, 0.44, 1.12));
+          const groundFill = clamp(macroN.y.negate().mul(0.45).add(0.35), 0, 1).mul(0.10).mul(vec3(0.46, 0.56, 0.34));
 
-        const scatterTerm = pow(vLobeShell.w, float(1.20)).mul(0.20).add(vol.volScatter.mul(0.14));
-        col = col.add(albedo.mul(S13.xyz).mul(uSunTint).mul(pow(sunVis, float(0.80))).mul(scatterTerm).mul(isLeaf));
+          let col = albedo.mul(mix(uShadeTint.mul(skyFactor), uSunTint, directLit).add(groundFill));
+          const skySheen = clamp(macroN.y.mul(0.65).add(0.35), 0, 1).mul(0.11).mul(skyAo).mul(uShadeTint);
+          col = col.add(albedo.mul(skySheen));
 
-        const backAlign = pow(clamp(dot(toEye.negate(), uSun), 0, 1), float(3.0));
-        const thru = max(dot(n, uSun).negate(), float(0)).mul(0.45).add(backAlign.mul(0.85));
-        const transFactor = mix(trans, clamp(leafNrmSample.z.mul(1.15), 0.1, 1.0), float(0.72));
-        col = col.add(albedo.mul(S13.xyz).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.16), float(1.0), sunVis)).mul(isLeaf).mul(0.46));
+          col = col.add(albedo.mul(vAuxCol).mul(uSunTint).mul(pow(sunVis, float(0.80))).mul(vLight.z).mul(isLeaf));
 
-        const halfV = normalize(uSun.add(toEye));
-        const gloss = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHere.mul(0.85)));
-        col = col.add(uSunTint.mul(pow(max(dot(n, halfV), float(0)), float(20.0)).mul(gloss).mul(sunVis).mul(isLeaf)));
-        const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
-        return vec4(seenCol, 1.0);
-      })();
-    }
-    twigMat.name = "trees-cambium-twigs";
-    materials.push(twigMat);
+          const backAlign = pow(clamp(dot(toEye.negate(), uSun), 0, 1), float(3.0));
+          const thru = max(dot(n, uSun).negate(), float(0)).mul(0.45).add(backAlign.mul(0.85));
+          const transFactor = mix(trans, clamp(leafNrmSample.z.mul(1.15), 0.1, 1.0), float(0.72));
+          col = col.add(albedo.mul(vAuxCol).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.16), float(1.0), sunVis)).mul(isLeaf).mul(0.46));
+
+          const halfV = normalize(uSun.add(toEye));
+          const gloss = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHere.mul(0.85)));
+          col = col.add(uSunTint.mul(pow(max(dot(n, halfV), float(0)), float(20.0)).mul(gloss).mul(sunVis).mul(isLeaf)));
+          const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
+          return vec4(seenCol, 1.0);
+        })();
+        mat.name = "trees-cambium-twigs-near";
+      } else {
+        const toEyeV = normalize(cameraPosition.sub(displaced));
+        const geomNV = select(dot(rotN, toEyeV).greaterThanEqual(0), rotN, rotN.negate());
+        const macroNV = normalize(mix(geomNV, rotLobeN, float(0.68)));
+        const snowHereV = clamp(smoothstep(float(0.22), float(0.78), geomNV.y).mul(uWeather.y).mul(0.82), 0, 0.88);
+        const deepSkyV = pow(skyAoV, float(1.60)).mul(clumpShade);
+        const skyFactorV = mix(float(0.055), float(1.02), clamp(deepSkyV, 0.0, 1.0));
+        const ndlV = clamp(dot(macroNV, uSun).mul(0.64).add(dot(geomNV, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
+        const directLitBaseV = ndlV.mul(mix(float(0.03), float(1.16), pow(baseSunVisV, float(1.12)))).mul(clamp(clumpShade, 0.44, 1.12));
+        const skySheenFacV = clamp(macroNV.y.mul(0.65).add(0.35), 0, 1).mul(0.11).mul(skyAoV);
+        const backAlignV = pow(clamp(dot(toEyeV.negate(), uSun), 0, 1), float(3.0));
+        const thruV = max(dot(geomNV, uSun).negate(), float(0)).mul(0.45).add(backAlignV.mul(0.85));
+        const extraSunTermV = pow(baseSunVisV, float(0.80))
+          .mul(scatterTermV)
+          .add(thruV.mul(pv2.y).mul(mix(float(0.16), float(1.0), baseSunVisV)).mul(0.46));
+
+        const vLeafGainLayer = varying(vec4(leafGainV, leafLayerV), "vCbTwigFarLeafGainLayer");
+        const vLightFar = varying(vec4(skyFactorV, directLitBaseV, snowHereV, extraSunTermV), "vCbTwigFarLight");
+        const vAuxSheen = varying(vec4(auxColV, skySheenFacV), "vCbTwigFarAuxSheen");
+
+        const leafAlbNode = texture(activeTwigLeafAlbedo, vUvShares.xy);
+        twigLeafNodes.push({ node: leafAlbNode, normal: false });
+
+        mat.colorNode = Fn(() => {
+          handOver(vUvShares.zw);
+          const leafLayer = int(vLeafGainLayer.w.add(0.5));
+          const leafAlbSample = leafAlbNode.depth(leafLayer) as unknown as Vec4;
+
+          const isLeaf = vWorldMask.w;
+          Discard(isLeaf.greaterThan(0.5).and(leafAlbSample.a.lessThan(0.22)));
+
+          const leafTexLin = pow(max(leafAlbSample.rgb, vec3(0)), vec3(2.2));
+          const albedo = mix(mix(vAuxSheen.xyz, leafTexLin.mul(vLeafGainLayer.xyz), isLeaf), vec3(0.86, 0.9, 0.96), vLightFar.z);
+          const sunCloud = world.sun3d ? world.sun3d(vWorldMask.xyz) : world.sun ? world.sun(vWorldMask.xyz.xz) : float(1);
+          let col = albedo.mul(
+            mix(uShadeTint.mul(vLightFar.x), uSunTint, vLightFar.y.mul(sunCloud))
+              .add(vec3(0.0207, 0.0252, 0.0153))
+              .add(uShadeTint.mul(vAuxSheen.w)),
+          );
+          col = col.add(albedo.mul(vAuxSheen.xyz).mul(uSunTint).mul(vLightFar.w.mul(sunCloud)).mul(isLeaf));
+          const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
+          return vec4(seenCol, 1.0);
+        })();
+        mat.name = "trees-cambium-twigs-far";
+      }
+      return mat;
+    };
+
+    const twigMatNear = makeTwigMaterial(0);
+    const twigMatFar = makeTwigMaterial(1);
+    materials.push(twigMatNear, twigMatFar);
 
     const twigMeshes: { mesh: THREE.Mesh; lod: 0 | 1 | 2; bucket: number; sliceBase: number; cap: number; maxVerts: number }[] = [];
     activeSlices.forEach((s, m) => {
@@ -6527,7 +6824,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       g.setIndirect(twigArgs, m * 20);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
       g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
-      const mesh = new THREE.Mesh(g, twigMat);
+      const mesh = new THREE.Mesh(g, s.lod === 0 ? twigMatNear : twigMatFar);
       mesh.userData.twigSliceBase = s.baseOffset;
       mesh.frustumCulled = false;
       mesh.name = `trees-cambium-twig-b${s.bucket}-l${s.lod}`;
@@ -6537,14 +6834,21 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     });
 
     return {
-      twigLeafAlbedo,
-      twigLeafNormal,
+      get twigLeafAlbedo() {
+        return activeTwigLeafAlbedo;
+      },
+      get twigLeafNormal() {
+        return activeTwigLeafNormal;
+      },
+      swapLeafTextures,
       twigLeafNodes,
       meshes: twigMeshes,
-      twigMat,
+      twigMatNear,
+      twigMatFar,
       twigArgs,
+      expandDispatchAttr,
       attrs: [twigsAttr, varTwigsAttr, protoVertsAttr, twigInstAttr, expandStateAttr, bucketCountsAttr, twigChunksAttr],
-      passes: [twigClear, treeGather, twigExpand, twigFinish],
+      passes: [twigClear, treeGather, twigPrepDispatch, twigExpand, twigFinish],
       sliceLutByBucketLod,
       cambiumTwigsR,
       cambiumVarTwigsR,
@@ -6714,12 +7018,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       return texture3D(lightTex, texel.div(dims), float(0)).g;
     };
 
-    const setupMrt = (m: THREE.MeshBasicNodeMaterial, vFrag: Vec2, vBounds: Vec4, albedo: Vec3, alpha: Float, vNorm: Vec3, vInfo: Vec2) => {
+    const setupMrt = (m: THREE.MeshBasicNodeMaterial, vFrag: Vec2, vBounds: Vec4, albedo: Vec3, alpha: Float, vNorm: Vec3, vInfo: Vec2, alphaCut = ALPHA_CUT) => {
       m.side = THREE.DoubleSide;
       m.blending = THREE.NoBlending;
       const insideCell = vFrag.x.greaterThanEqual(vBounds.x).and(vFrag.x.lessThanEqual(vBounds.z)).and(vFrag.y.greaterThanEqual(vBounds.y)).and(vFrag.y.lessThanEqual(vBounds.w));
       const keep = Fn(() => {
-        Discard(insideCell.not().or(alpha.lessThan(ALPHA_CUT)));
+        Discard(insideCell.not().or(alpha.lessThan(alphaCut)));
         return vec4(sqrt(clamp(albedo, 0, 1)), float(1));
       })();
       m.colorNode = keep;
@@ -6766,15 +7070,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const side = normalize(cross(aAxis, fwd).add(vec3(1e-6, 0, 0)));
       const radial = mix(aRadial.xyz, side.mul(aRadial.x), ribbon);
       const b = variantsR.element(v.mul(3).add(2));
+      const vrow0 = variantsR.element(v.mul(3));
       const isMainStem = float(1).sub(step(float(0.5), aWood.y));
-      const minStemR = b.w.mul(2.3 / (impLayout.cell * usableShare)).mul(isMainStem);
+      const belowCrown = smoothstep(vrow0.y.mul(1.05), vrow0.y.mul(0.65), positionGeometry.y);
+      const minStemR = min(b.w.mul(1.15 / (impLayout.cell * usableShare)), aRadial.w.mul(1.75)).mul(isMainStem).mul(belowCrown);
       const rBake = max(aRadial.w, minStemR);
       const pVar = positionGeometry.add(radial.mul(rBake));
       const nVar = normalize(mix(aNormal, normalize(side.mul(sign(aRadial.x)).add(fwd)), ribbon));
       const proj = projectBake(pVar, nVar, readVariantSky(v, pVar));
       m.vertexNode = proj.clipPos;
       const S1 = speciesR.element(sp.add(1));
-      const vrow0 = variantsR.element(v.mul(3));
       const pale = S1.w.mul(smoothstep(float(0.05), float(0.5), pVar.y.div(max(vrow0.x, float(0.1)))));
       const twigPigment = speciesR.element(sp.add(10));
       const twig = twigBarkShare(aRadial.w, twigPigment.w);
@@ -6897,7 +7202,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const upVec = cross(fwd, side);
         const keepBake = smoothstep(float(1).sub(S9.z).sub(0.05), float(1).sub(S9.z).add(0.05), tw2.w.mul(0.88).add(0.04));
         const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepBake), step(float(0.001), S9.z));
-        const localP = pv0.xyz.mul(tw0.w.mul(keepVert));
+        const localP = pv0.xyz.mul(tw0.w.mul(1.12).mul(keepVert));
         const pVar = tw0.xyz.add(side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z)));
         const nVar = normalize(side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z)));
         const skyVol = sampleCambiumVol(v, tw0.xyz, vec4(0.25, 0.25, 0.25, 0.25));
@@ -6920,7 +7225,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const twigCol = mix(S1.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
         const albedo = mix(twigCol, leafCol, vLeafMask);
         const alpha = select(vLeafMask.greaterThan(0.5), leafAlbSample.a, float(1));
-        setupMrt(m, proj.vFrag, proj.vBounds, albedo, alpha, proj.vNorm, proj.vInfo);
+        setupMrt(m, proj.vFrag, proj.vBounds, albedo, alpha, proj.vNorm, proj.vInfo, 0.18);
 
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(maxVerts1 * 3), 3));
@@ -7188,7 +7493,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const tilesY = Math.ceil(th / VIS_TILE_SIZE);
     const numTiles = Math.max(1, tilesX * tilesY);
     const maxSplats = Math.min(Math.max(1, N), VIS_ID_MAX + 1);
-    const maxPatches = Math.max(8192, Math.min(524_288, maxSplats * 36));
+    const screenPatches = Math.ceil(tw / VIS_PATCH_SIZE) * Math.ceil(th / VIS_PATCH_SIZE);
+    const maxPatches = Math.max(131_072, Math.min(524_288, Math.max(maxSplats * 128, screenPatches * 6)));
 
     const visAttr = new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1);
     const visStore = storage(visAttr, "uint", pixels).toAtomic();
@@ -7305,7 +7611,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const inLayer = varIdx.sub(layer.mul(uint(impLayout.perLayer)));
             const slotOff = vec2(float(inLayer.mod(uint(impLayout.perRow))).mul(impLayout.sheetSize), float(inLayer.div(uint(impLayout.perRow))).mul(impLayout.sheetSize)).div(impLayout.atlasSize);
             const base = idx.mul(uint(4));
-            splatDataW.element(base).assign(vec4(cxPx, cyPx, float(1).div(halfPxX), float(1).div(halfPxY)));
+            splatDataW.element(base).assign(vec4(cxPx, cyPx, T.r3.z.div(halfPxX), float(1).div(halfPxY)));
             splatDataW.element(base.add(uint(1))).assign(vec4(shares.x, shares.y, d14Center, d14Dome));
             splatDataW.element(base.add(uint(2))).assign(vec4(oct.x, oct.y, mip, float(id)));
             splatDataW.element(base.add(uint(3))).assign(vec4(slotOff.x, slotOff.y, float(layer), maxHalfPx));
@@ -7383,8 +7689,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const aB = (texture(impAlbedoTex, uvB).depth(layer).level(mipAlpha) as unknown as Vec4).a;
               alpha.assign(aA.mul(wA).add(aB.mul(wB)).div(wA.add(wB)));
             });
-            const alphaBoost = float(1).add(mipAlpha.mul(0.85));
-            If(alpha.mul(alphaBoost).greaterThanEqual(float(0.22)), () => {
+            const alphaBoost = float(1).add(mipAlpha.mul(0.55));
+            If(alpha.mul(alphaBoost).greaterThanEqual(float(0.28)), () => {
               const prev = atomicMax(visStore.element(pixIdx), packed).toVar();
               If(prev.equal(uint(0)), () => {
                 const tileIdx = uint(y).shiftRight(uint(4)).mul(uint(tilesX)).add(uint(x).shiftRight(uint(4)));
@@ -7442,8 +7748,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const r1 = splatDataR.element(sBase.add(uint(1)));
         const r2 = splatDataR.element(sBase.add(uint(2)));
         const r3 = splatDataR.element(sBase.add(uint(3)));
-        const halfPxX = float(1).div(r0.z);
-        const halfPxY = float(1).div(r0.w);
+        const halfPxX = float(1).div(max(abs(r0.z), float(1e-6)));
+        const halfPxY = float(1).div(max(abs(r0.w), float(1e-6)));
         const sx0 = int(max(floor(r0.x.sub(halfPxX).sub(1e-4)), float(0))).toVar();
         const sx1 = int(min(floor(r0.x.add(halfPxX).add(1e-4)), float(tw - 1))).toVar();
         const sy0 = int(max(floor(r0.y.sub(halfPxY).sub(1e-4)), float(0))).toVar();
@@ -7899,13 +8205,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             };
             const loadedAlb = makeLoadedArrayTex(albBuf);
             const loadedNrm = makeLoadedArrayTex(nrmBuf);
-            for (const entry of cambiumTwigState.twigLeafNodes) {
-              entry.node.value = entry.normal ? loadedNrm : loadedAlb;
-            }
-            cambiumTwigState.twigLeafAlbedo.dispose();
-            cambiumTwigState.twigLeafNormal.dispose();
-            cambiumTwigState.twigLeafAlbedo = loadedAlb;
-            cambiumTwigState.twigLeafNormal = loadedNrm;
+            cambiumTwigState.swapLeafTextures(loadedAlb, loadedNrm);
+            impDirty = true;
           }
           if (!hasAnyCardOrSheet) return true;
           // The cards: each species' row drawn from its leaves' photographs (sprays.ts).
@@ -8252,7 +8553,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (cambiumTwigState) {
         uShadowPass.value = shadowPassActive ? 1 : 0;
         for (const tm of cambiumTwigState.meshes) {
-          tm.mesh.visible = twigsOn && (tm.lod < 2 ? show.near || show.mid : !shadowPassActive && (show.mid || show.far));
+          tm.mesh.visible =
+            twigsOn &&
+            (tm.lod === 0
+              ? !shadowPassActive && (show.near || show.mid)
+              : tm.lod === 1
+                ? show.near || show.mid
+                : shadowPassActive
+                  ? show.near || show.mid
+                  : show.mid || show.far);
         }
       }
 
@@ -8341,7 +8650,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // (A tier counts only as drawn when its meshes are shown: `show`.)
       const shown = [show.near, show.mid, show.far].map((on) => on && (show.wood || show.leaves));
       if (readFromWood) {
-        if (shown[0]) for (let v = 0; v < V; v++) out[0] += buf[(TIERS * V + v) * 5 + 1];
+        if (shown[0]) {
+          for (let d = 0; d < WOOD_DEPTHS; d++) {
+            for (let v = 0; v < V; v++) out[0] += buf[((TIERS + d) * V + v) * 5 + 1];
+          }
+        }
         for (let t = 1; t < TIERS; t++) if (shown[t]) for (let v = 0; v < V; v++) out[t] += buf[(t * V + v) * 5 + 1];
       } else {
         for (let t = 0; t < TIERS; t++) if (shown[t]) for (let v = 0; v < V; v++) out[t] += buf[(t * V + v) * 5 + 1];
@@ -8400,6 +8713,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         for (const p of cambiumTwigState.passes) p.dispose();
         for (const a of cambiumTwigState.attrs) a.dispose();
         cambiumTwigState.twigArgs.dispose();
+        cambiumTwigState.expandDispatchAttr.dispose();
         cambiumTwigState.twigLeafAlbedo.dispose();
         cambiumTwigState.twigLeafNormal.dispose();
       }

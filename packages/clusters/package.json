@@ -1,0 +1,75 @@
+{
+  "name": "webgpu-clusters",
+  "version": "0.1.0",
+  "description": "Virtualized Cluster-LOD meshlet DAG renderer for WebGPU: BVH4 indirect traversal, hardware VisBuffer, analytic barycentric resolve, and debug visualizers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/clusters"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/clusters#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "wgsl",
+    "clusters",
+    "meshlets",
+    "lod",
+    "visbuffer"
+  ],
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "main": "./lib/index.js",
+    "types": "./lib/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "import": "./lib/index.js"
+      }
+    },
+    "access": "public"
+  },
+  "files": [
+    "lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite --port 5178 --strictPort --open /lab/",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs test/*.test.ts",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && cp -R src/assets lib/assets",
+    "bake:cliff": "cargo run --manifest-path ../../tooling/cluster-baker/Cargo.toml --release -- procedural --output lab/assets/cliff.cmesh --subdiv 88 --seed 42 --verify-cuts 100",
+    "bake:cliff:500k": "cargo run --manifest-path ../../tooling/cluster-baker/Cargo.toml --release -- procedural --output lab/assets/cliff.cmesh --subdiv 206 --seed 42 --verify-cuts 100",
+    "bake:rock": "cargo run --manifest-path ../../tooling/cluster-baker/Cargo.toml --release -- procedural --shape unit-rock --output src/assets/rock-crag.cmesh --subdiv 60 --seed 77 --verify-cuts 100",
+    "prepack": "pnpm run build:lib"
+  },
+  "dependencies": {
+    "webgpu-stage": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0",
+    "@types/three": "^0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
+  }
+}

@@ -435,3 +435,121 @@ test("a stand-in (createTreesStandIn) draws with its set's own render shaders, w
     atm.dispose();
   }
 });
+
+test("Cambium compute, split twig near/far, and bake WGSL shaders compile within WebGPU 8-storage-buffer limit", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  const capturedRenders: { sc: THREE.Scene; cm: THREE.Camera; rt: THREE.RenderTarget | null }[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = ((sc: THREE.Scene, cm: THREE.Camera) => {
+    capturedRenders.push({ sc, cm, rt: renderer.getRenderTarget() });
+  }) as unknown as THREE.WebGPURenderer["render"];
+
+  const atm = createAtmosphere();
+  const t = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -16, species: 0 },
+      { x: 14, y: 0, z: -56, species: 1 },
+    ],
+    species: [ALL_SPECIES[0], ALL_SPECIES[5]],
+    growthModel: "cambium",
+    look: "real",
+    scans: false,
+    world: {
+      air: atm.air,
+      ground: (xz) => xz.x.mul(0.05),
+      sun: () => float(0.85),
+      sun3d: () => float(0.85),
+    },
+  });
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  const scene = new THREE.Scene();
+  scene.add(t.object);
+  t.detail.farMode = "hybrid";
+  t.detail.occlusion = "canopy";
+  t.update(renderer, cam, 1.0);
+  t.detail.occlusion = "depth";
+  const dt = new THREE.DepthTexture(256, 128);
+  dt.type = THREE.FloatType;
+  t.setDepthTexture(dt);
+  t.update(renderer, cam, 1.1);
+
+  const uniqueComputes = [...new Set(capturedComputes)];
+  assert.ok(uniqueComputes.length > 0, "Cambium compute passes executed");
+  for (const [idx, comp] of uniqueComputes.entries()) {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    const stor = (b.computeShader.match(/var<storage/g) || []).length;
+    assert.ok(stor <= 8, `cambium compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
+    assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `cambium compute[${idx}] has shadowed nested loop variable i`);
+  }
+
+  let sawNearTwigMat = false;
+  let sawFarTwigMat = false;
+  for (const child of t.object.children) {
+    if (!(child as THREE.Mesh).isMesh) continue;
+    renderer.setRenderTarget(null);
+    const mesh = child as THREE.Mesh;
+    const matName = (mesh.material as THREE.Material).name;
+    if (matName === "trees-cambium-twigs-near") sawNearTwigMat = true;
+    if (matName === "trees-cambium-twigs-far") sawFarTwigMat = true;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    const vAttrs = Object.keys(mesh.geometry.attributes).length;
+    assert.ok(vAttrs <= 8, `cambium ${mesh.name} binds ${vAttrs} vertex buffers (> 8 limit)`);
+    const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+    const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+    assert.ok(vStor <= 8, `cambium ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
+    assert.ok(fStor <= 8, `cambium ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
+  }
+  assert.ok(sawNearTwigMat, "cambium near twig material compiled");
+  assert.ok(sawFarTwigMat, "cambium far twig material compiled");
+
+  assert.ok(capturedRenders.length > 0, "cambium baked impostor render pass executed");
+  const { sc, cm, rt } = capturedRenders[0];
+  renderer.setRenderTarget(rt);
+  for (const child of sc.children) {
+    const mesh = child as THREE.Mesh;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    b.scene = sc;
+    b.camera = cm;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
+    const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
+    assert.ok(vStor <= 8 && fStor <= 8, `cambium bake ${mesh.name} exceeds 8 storage buffers`);
+  }
+  renderer.setRenderTarget(null);
+
+  dt.dispose();
+  t.dispose();
+  atm.dispose();
+});

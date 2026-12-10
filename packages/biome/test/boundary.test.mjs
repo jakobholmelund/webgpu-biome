@@ -1,6 +1,6 @@
 // Two-wall package boundary check:
-//   1. `src/` imports only `three` (`three/*`), `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself.
-//   2. `lab/` imports only `three` (`three/*`), the four libraries, `../src/index.ts`, and itself.
+//   1. `src/` imports only `three` (`three/*`), `webgpu-stage`, `webgpu-clusters`, `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself.
+//   2. `lab/` imports only `three` (`three/*`), the sister libraries, `../src/index.ts`, and itself.
 //   3. webgpu-biome's public face offers its own API, and of the libraries only the types that API names.
 
 import assert from "node:assert/strict";
@@ -33,6 +33,7 @@ const isAllowedExternalInSrc = (spec) =>
   spec === "three" ||
   spec.startsWith("three/") ||
   spec === "webgpu-stage" ||
+  spec === "webgpu-clusters" ||
   spec === "webgpu-trees" ||
   spec === "webgpu-grass" ||
   spec === "webgpu-rocks" ||
@@ -79,7 +80,7 @@ test("lab reaches webgpu-biome only through src/index.ts (and the libraries as t
 // so biome's API changes only when biome changes. It does name the library types its own API uses.
 test("webgpu-biome exports no value of a library", async () => {
   const biome = await import("../src/index.ts");
-  for (const pkg of ["webgpu-stage", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"]) {
+  for (const pkg of ["webgpu-stage", "webgpu-clusters", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"]) {
     const lib = await import(pkg);
     const shared = Object.keys(lib).filter((name) => name in biome && biome[name] === lib[name]);
     assert.deepEqual(shared, [], `webgpu-biome re-exports ${pkg}'s ${shared.join(", ")}`);

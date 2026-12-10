@@ -11,12 +11,11 @@ const RECIPES: readonly BiomeRecipeId[] = [
   "palmLagoon",
 ];
 
-test("createBiome supports Cambium growthModel, native 3D twigs, and CambiumGrowthOptions across all 6 recipes", () => {
+test("createBiome defaults to Cambium growthModel, native 3D twigs, and CambiumGrowthOptions across all 6 recipes", () => {
   for (const recipe of RECIPES) {
     const biome = createBiome({
       recipe,
       side: 120,
-      growthModel: "cambium",
       cambium: { joinedForks: true },
       scans: { bakedPineShoots: { cell: 128 } },
     });
@@ -24,6 +23,7 @@ test("createBiome supports Cambium growthModel, native 3D twigs, and CambiumGrow
       assert.ok(biome.stats.treeCount > 0, `${recipe} should scatter trees`);
       assert.equal(biome.trees.plan.placements.length, biome.stats.treeCount);
 
+      assert.ok(biome.trees.grown.length > 0, `${recipe} should grow variants`);
       const hasWoodyCambium = biome.trees.grown.some((g) => !g.palm && Boolean(g.cambium && g.cambium.twigs.count > 0));
       const hasCambiumTwigMeshes = biome.trees.object.children.some((c) => c.name.startsWith("trees-cambium-twig-"));
       assert.equal(hasCambiumTwigMeshes, hasWoodyCambium, `${recipe} should expose native Cambium 3D twig meshes whenever non-palm species exist`);

@@ -405,6 +405,7 @@ export function createBiomeHorizon(opts: {
   const isDunes = shape === "coastal-dunes";
   const isPalm = shape === "palm-lagoon";
   const isTaiga = shape === "glacial-tarn";
+  const isRedwood = shape === "redwood-ravine";
 
   const grassBase = isDunes
     ? new THREE.Vector3(0.11, 0.135, 0.065)
@@ -412,23 +413,29 @@ export function createBiomeHorizon(opts: {
       ? new THREE.Vector3(0.13, 0.145, 0.075)
       : isPalm
         ? new THREE.Vector3(0.1, 0.175, 0.065)
-        : isTaiga
-          ? new THREE.Vector3(0.065, 0.105, 0.048)
-          : new THREE.Vector3(0.085, 0.145, 0.052);
+        : isRedwood
+          ? new THREE.Vector3(0.048, 0.088, 0.036)
+          : isTaiga
+            ? new THREE.Vector3(0.065, 0.105, 0.048)
+            : new THREE.Vector3(0.085, 0.145, 0.052);
   const canopyBase = isMontane
     ? new THREE.Vector3(0.048, 0.088, 0.042)
-    : isTaiga
-      ? new THREE.Vector3(0.036, 0.072, 0.038)
-      : isKarst
-        ? new THREE.Vector3(0.065, 0.105, 0.05)
-        : new THREE.Vector3(0.055, 0.11, 0.042);
+    : isRedwood
+      ? new THREE.Vector3(0.028, 0.062, 0.030)
+      : isTaiga
+        ? new THREE.Vector3(0.036, 0.072, 0.038)
+        : isKarst
+          ? new THREE.Vector3(0.065, 0.105, 0.05)
+          : new THREE.Vector3(0.055, 0.11, 0.042);
   const rockBase = isKarst
     ? new THREE.Vector3(0.32, 0.3, 0.26)
-    : isMontane
-      ? new THREE.Vector3(0.17, 0.175, 0.185)
-      : isDunes
-        ? new THREE.Vector3(0.38, 0.33, 0.22)
-        : new THREE.Vector3(0.16, 0.155, 0.145);
+    : isRedwood
+      ? new THREE.Vector3(0.14, 0.145, 0.135)
+      : isMontane
+        ? new THREE.Vector3(0.17, 0.175, 0.185)
+        : isDunes
+          ? new THREE.Vector3(0.38, 0.33, 0.22)
+          : new THREE.Vector3(0.16, 0.155, 0.145);
 
   const uGrassCol = uniform(grassBase);
   const uForestCol = uniform(canopyBase);
@@ -443,7 +450,7 @@ export function createBiomeHorizon(opts: {
     const nDetail = texture(noiseTex, posW.xz.mul(0.0045)).g;
 
     // Distant woodland canopy belts below alpine treeline + rock crags on steep mountain slopes.
-    const autumnMix = isMontane || isTaiga ? uEnv.y.mul(0.32) : uEnv.y.mul(0.14);
+    const autumnMix = isRedwood ? uEnv.y.mul(0.06) : isMontane || isTaiga ? uEnv.y.mul(0.32) : uEnv.y.mul(0.14);
     const forestSeasonal = mix(uForestCol, vec3(0.24, 0.14, 0.045), autumnMix);
     const coverPattern = smoothstep(float(0.32), float(0.68), nMacro.mul(0.7).add(nDetail.mul(0.3)));
     let alb = mix(uGrassCol, forestSeasonal, coverPattern.mul(isDunes ? 0.55 : 0.85));
@@ -548,6 +555,11 @@ export function createBiomeHorizon(opts: {
       autumnW = 0.0;
       height = colIdx === 3 ? 12 + hashH(i * 37 + 7) * 10 : 10 + hashH(i * 37 + 7) * 9;
       width = colIdx === 3 ? height * 0.86 : height * 1.12;
+    } else if (isRedwood) {
+      colIdx = spU < 0.88 ? 0 : 2;
+      autumnW = colIdx === 2 ? 0.35 : 0.02;
+      height = 16 + hashH(i * 37 + 7) * 16;
+      width = colIdx === 0 ? height * 0.44 : height * 0.72;
     } else {
       // woodlandMeadow: broad oak/beech woods + scattered Scots pine
       colIdx = spU < 0.74 ? 2 : spU < 0.9 ? 1 : 0;

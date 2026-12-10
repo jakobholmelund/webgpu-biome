@@ -5,6 +5,8 @@ import { test } from "node:test";
 import {
   ALL_FLORA_SPECIES,
   FLORA_ARCHETYPES,
+  FLORA_QUALITY_TIERS,
+  FLORA_SCAN_CELL_IDS,
   FLORA_SPECIES,
   FLORA_STRIDE,
   SEASON_CODE,
@@ -107,12 +109,17 @@ test("herbaceous ferns die back to the crown and lie brown until they unfurl aga
   assert.equal(evalFloraSeason("deciduous", 340).scale, evalFloraSeason("deciduous", 20).scale);
 });
 
-test("flora .avif scan atlases exist and buildFloraCoverageMips preserves cutout coverage", () => {
+test("all 64 per-cell flora .avif scan files exist under budget and buildFloraCoverageMips preserves cutout coverage", () => {
   const assetsDir = resolve(import.meta.dirname, "../src/assets");
-  for (const file of ["flora.albedo.avif", "flora.normal.avif"]) {
-    const st = statSync(resolve(assetsDir, file));
-    assert.ok(st.size > 50_000, `${file} should exceed 50 KB, got ${st.size}`);
+  let totalBytes = 0;
+  for (const id of FLORA_SCAN_CELL_IDS) {
+    for (const kind of ["albedo", "normal"] as const) {
+      const st = statSync(resolve(assetsDir, `${id}.${kind}.avif`));
+      assert.ok(st.size > 1_500, `${id}.${kind}.avif should exceed 1.5 KB, got ${st.size}`);
+      totalBytes += st.size;
+    }
   }
+  assert.ok(totalBytes < 1_800_000, `total 64-file .avif bundle ${totalBytes} B should stay under 1.8 MB`);
 
   // Synthetic 512x256 (4x2 grid of 128x128 cells): thin branching stems in cell 0, opaque in cell 7.
   const cell = 128;
@@ -181,4 +188,119 @@ test("scatterFlora's turf-suppression grid can be rebuilt from its packed rows a
   assert.ok(flagged > 20, `expected a heather colony core to suppress turf, got ${flagged}`);
   assert.deepEqual([rebuilt.nx, rebuilt.nz, rebuilt.cell], [r.gridNx, r.gridNz, r.gridCell]);
   assert.deepEqual(rebuilt.cells, r.turfSuppressGrid);
+});
+
+test("all 7 flora archetypes support seeded variants, form shapes, and low-poly tier-1 LODs", () => {
+  for (const arch of FLORA_ARCHETYPES) {
+    const hi0 = makeArchetypeGeometry(arch, { variant: 0, tier: 0, form: 0 });
+    const hi1 = makeArchetypeGeometry(arch, { variant: 1, tier: 0, form: 0 });
+    const lo = makeArchetypeGeometry(arch, { variant: 0, tier: 1, form: 0 });
+    assert.ok((lo.getIndex()?.count ?? 0) < (hi0.getIndex()?.count ?? 0) * 0.45, `${arch} tier 1 reduces triangles substantially`);
+    const p0 = hi0.getAttribute("position").array as Float32Array;
+    const p1 = hi1.getAttribute("position").array as Float32Array;
+    let diff = 0;
+    for (let i = 0; i < Math.min(p0.length, p1.length); i++) diff += Math.abs(p0[i] - p1[i]);
+    assert.ok(diff > 0.5, `${arch} variant 0 vs 1 differ`);
+    const loNorm = lo.getAttribute("normal");
+    for (let i = 0; i < loNorm.count; i++) {
+      const nLen = Math.hypot(loNorm.getX(i), loNorm.getY(i), loNorm.getZ(i));
+      assert.ok(Math.abs(nLen - 1) < 1e-4, `${arch} tier 1 unit normal`);
+    }
+    hi0.dispose();
+    hi1.dispose();
+    lo.dispose();
+  }
+
+  for (const [arch, forms] of [
+    ["cushion", [0, 1, 2]],
+    ["rosette", [0, 1, 2, 3, 4, 5, 6]],
+    ["forb", [0, 1, 2, 3, 4, 5]],
+    ["fungi", [0, 1, 2, 3]],
+    ["deadwood", [0]],
+    ["bracket", [0, 1, 2]],
+    ["epiphyte", [0, 1]],
+  ] as const) {
+    const posArrays: Float32Array[] = [];
+    for (const form of forms) {
+      const hi = makeArchetypeGeometry(arch, { variant: 0, tier: 0, form });
+      const lo = makeArchetypeGeometry(arch, { variant: 0, tier: 1, form });
+      const hiIdx = hi.getIndex()!;
+      const loIdx = lo.getIndex()!;
+      assert.ok(hi.getAttribute("position").count < 65536, `${arch} form ${form} uint16 range`);
+      assert.ok(loIdx.count < hiIdx.count * 0.45, `${arch} form ${form} tier 1 reduces triangles substantially`);
+      for (const geo of [hi, lo]) {
+        const pos = geo.getAttribute("position");
+        const norm = geo.getAttribute("normal");
+        const idx = geo.getIndex()!;
+        for (let i = 0; i < pos.count; i++) {
+          assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)));
+          const nLen = Math.hypot(norm.getX(i), norm.getY(i), norm.getZ(i));
+          assert.ok(Math.abs(nLen - 1) < 1e-4, `${arch} form ${form} unit normal`);
+        }
+        for (let i = 0; i < idx.count; i++) {
+          const vi = idx.getX(i);
+          assert.ok(vi >= 0 && vi < pos.count, `${arch} form ${form} index out of range`);
+        }
+      }
+      posArrays.push(hi.getAttribute("position").array as Float32Array);
+      hi.dispose();
+      lo.dispose();
+    }
+    for (let i = 0; i < posArrays.length; i++) {
+      for (let j = i + 1; j < posArrays.length; j++) {
+        let fDiff = 0;
+        for (let k = 0; k < Math.min(posArrays[i].length, posArrays[j].length); k++) {
+          fDiff += Math.abs(posArrays[i][k] - posArrays[j][k]);
+        }
+        assert.ok(fDiff > 1 || posArrays[i].length !== posArrays[j].length, `${arch} form ${forms[i]} vs ${forms[j]} differ`);
+      }
+    }
+  }
+});
+
+test("all 4 quality tiers scale triangles monotonically and bake valid aFloraAo + bent normals", () => {
+  const formSpecs = [
+    ["cushion", [0, 1, 2]],
+    ["rosette", [0, 1, 2, 3, 4, 5, 6]],
+    ["forb", [0, 1, 2, 3, 4, 5]],
+    ["fungi", [0, 1, 2, 3]],
+    ["deadwood", [0]],
+    ["bracket", [0, 1, 2]],
+    ["epiphyte", [0, 1]],
+  ] as const;
+  const tierSums: number[] = [];
+  for (const q of FLORA_QUALITY_TIERS) {
+    let sumTris = 0;
+    for (const [arch, forms] of formSpecs) {
+      for (const form of forms) {
+        const g0 = makeArchetypeGeometry(arch, { variant: 0, tier: 0, form, quality: q });
+        const g1 = makeArchetypeGeometry(arch, { variant: 0, tier: 1, form, quality: q });
+        const t0 = (g0.getIndex()?.count ?? 0) / 3;
+        const t1 = (g1.getIndex()?.count ?? 0) / 3;
+        assert.ok(t1 < t0 * 0.45, `${q} ${arch}:${form} tier1 (${t1}) >= 45% of tier0 (${t0})`);
+        assert.ok(g0.getAttribute("position").count < 65536, `${q} ${arch}:${form} uint16 range`);
+        const ao = g0.getAttribute("aFloraAo");
+        assert.ok(ao && ao.itemSize === 4 && ao.count === g0.getAttribute("position").count, `${q} ${arch}:${form} missing aFloraAo`);
+        for (let i = 0; i < ao.count; i++) {
+          const v = ao.getX(i);
+          const bx = ao.getY(i);
+          const by = ao.getZ(i);
+          const bz = ao.getW(i);
+          assert.ok(Number.isFinite(v) && v >= 0.05 && v <= 1.0001, `${q} ${arch}:${form} skyAo ${v}`);
+          const bLen = Math.hypot(bx, by, bz);
+          assert.ok(Math.abs(bLen - 1) < 1e-3, `${q} ${arch}:${form} bent normal not unit: ${bLen}`);
+        }
+        sumTris += t0;
+        g0.dispose();
+        g1.dispose();
+      }
+    }
+    tierSums.push(sumTris);
+  }
+  for (let i = 1; i < tierSums.length; i++) {
+    assert.ok(
+      tierSums[i] > tierSums[i - 1],
+      `expected ${FLORA_QUALITY_TIERS[i]} (${tierSums[i]}) > ${FLORA_QUALITY_TIERS[i - 1]} (${tierSums[i - 1]})`,
+    );
+  }
 });

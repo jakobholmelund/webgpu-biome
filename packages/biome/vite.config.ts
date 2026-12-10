@@ -41,7 +41,7 @@ export default defineConfig({
     dedupe: ["three"],
   },
   optimizeDeps: {
-    exclude: ["webgpu-stage", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"],
+    exclude: ["webgpu-stage", "webgpu-clusters", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"],
   },
   worker: {
     format: "es",
@@ -58,6 +58,7 @@ export default defineConfig({
       input: {
         lab: resolve(import.meta.dirname, "lab/index.html"),
         gallery: resolve(import.meta.dirname, "lab/gallery.html"),
+        redwood: resolve(import.meta.dirname, "lab/redwood.html"),
       },
     },
     target: "es2022",

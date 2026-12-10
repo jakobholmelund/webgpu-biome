@@ -1,4 +1,4 @@
-// GPU compute compaction and TSL geological renderer for `webgpu-rocks`.
+// GPU compute compaction and unified TSL geological renderer for `webgpu-rocks`.
 // Imports only `three/webgpu`, `three/tsl`, and its own modules.
 
 import * as THREE from "three/webgpu";
@@ -7,6 +7,7 @@ import {
   If,
   abs,
   atomicAdd,
+  atomicLoad,
   atomicStore,
   attribute,
   clamp,
@@ -40,16 +41,33 @@ import {
   vec4,
 } from "three/tsl";
 import { type RockDetail, evalRockVisibility, resolveRockDetail } from "./detail.ts";
-import { makeRockGeometry } from "./geometry.ts";
+import { type RockCliffForm, cliffFormForScanLayer, makeRockGeometry } from "./geometry.ts";
+import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
+import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { MOSS_SCAN_LAYER, acquireRockScanArrays, makePlaceholderRockArrays } from "./scans.ts";
 import { ROCK_STRIDE } from "./scatter.ts";
-import { MAX_ROCK_SPECIES, ROCK_ARCHETYPES, type RockArchetype, type RockSpecies } from "./species.ts";
+import { ARCHETYPE_ROCK_ID, MAX_ROCK_SPECIES, type RockArchetype, type RockSpecies } from "./species.ts";
+import { ROCK_LOOK_STYLES, ROCK_STYLE_RANGES, type RockLook, type RockStyle } from "./styles.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 type ComputePass = THREE.ComputeNode;
+
+export const ROCK_PASSES = Symbol("rock-passes");
+
+const ROCK_FORMS: readonly { archetype: RockArchetype; cliffForm?: RockCliffForm }[] = [
+  { archetype: "erratic" },
+  { archetype: "cliff", cliffForm: "bedded" },
+  { archetype: "cliff", cliffForm: "foliated" },
+  { archetype: "cliff", cliffForm: "columnar" },
+  { archetype: "cliff", cliffForm: "massive" },
+  { archetype: "talus" },
+  { archetype: "cobble" },
+];
+const OCCLUDER_FORMS = 5; // erratic + 4 cliff lithology forms
+const ROCK_TIERS = 2;
 
 export interface RockWorld {
   ground?(xz: Vec2): Float;
@@ -77,35 +95,44 @@ export interface RockOptions {
   detail?: Partial<RockDetail>;
   /** Load `.avif` PBR rock & moss scan arrays (`true` by default; `false` disables async fetch in headless tests). */
   scans?: boolean;
+  /** Vertex precision: `"half"` (default, 16-bit normals/UVs/parts & 16-bit indices) or `"full"` (32-bit). */
+  vertices?: "half" | "full";
+  /** Preallocated instance capacity so `setInstances` can swap rock sets without reallocating GPU buffers. */
+  capacity?: number;
+  /** Number of geometric variants per form (`1..4`, default `3`). */
+  variants?: number;
+  /** Rendering look preset (`"stylized" | "painterly" | "sculpted" | "real"`, default `"real"`). */
+  look?: RockLook;
 }
 
 export interface Rocks {
   readonly object: THREE.Group;
-  /** Pre-populated `InstancedMesh` hulls for `"cliff"` and `"erratic"` rocks (for terrain Hi-Z depth prepasses). */
+  /** Pre-populated indirect `Mesh` hulls for `"cliff"` and `"erratic"` rocks (for terrain Hi-Z depth prepasses). */
   readonly depthGroup: THREE.Group;
   readonly environment: RockEnvironment;
   readonly detail: RockDetail;
+  readonly look: RockLook;
+  /** Mutable runtime shading controls read each frame in `update()`. */
+  readonly style: RockStyle;
   readonly show: Record<RockArchetype, boolean>;
   readonly counts: Record<RockArchetype, number>;
   readonly totalCount: number;
   /** Settles to `true` once `.avif` PBR rock & moss scan arrays are uploaded (`false` when unavailable or disabled). */
   readonly ready: Promise<boolean>;
+  /** Replace packed rock instances (and optionally species table) in-place without recompiling shaders when within capacity. */
+  setInstances(instances: Float32Array, species?: readonly RockSpecies[]): void;
+  /** Show only the rock indices in `which` (e.g. a hole from `courseRocks`), or `null` to show all rocks. */
+  showRocks(which: ArrayLike<number> | null): void;
+  /** Reset per-scene transient state after moving/re-showing rocks on new ground. */
+  moved(): void;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera): void;
   dispose(): void;
 }
 
-interface RockBucket {
-  archetype: RockArchetype;
-  count: number;
-  mesh: THREE.Mesh;
-  depthMesh: THREE.Mesh | null;
-  geo: THREE.InstancedBufferGeometry;
-  baseGeo: THREE.BufferGeometry;
-  mat: THREE.MeshBasicNodeMaterial;
-  depthMat: THREE.MeshBasicNodeMaterial | null;
-  resetPass: ComputePass;
-  cullPass: ComputePass;
-  attrs: THREE.BufferAttribute[];
+export interface RocksStandIn {
+  readonly object: THREE.Group;
+  readonly depthGroup: THREE.Group;
+  dispose(): void;
 }
 
 /** What the culler needs from a camera, all in world space. */
@@ -193,45 +220,84 @@ export function evalRockVertexWorld(
   return [inst.x + rx, inst.y + syH, inst.z + rz];
 }
 
-function buildRockTransformNodes(uBase: ReturnType<typeof uniformArray>) {
-  const aPos = attribute("aRockPos", "vec4") as unknown as Vec4;
-  const aMeta = attribute("aRockMeta", "vec4") as unknown as Vec4;
-  const aPart = attribute("aRockPart", "vec4") as unknown as Vec4;
-  const spIdx = int(aPos.w.add(0.5));
-  const baseNode = uBase.element(spIdx) as unknown as Vec4;
-
-  const localP = positionGeometry;
-  const localN = attribute("normal", "vec3") as unknown as Vec3;
-  const yaw = aMeta.z;
-  const cy = cos(yaw);
-  const sy = sin(yaw);
-  const hEff = aMeta.x;
-  const rEff = aMeta.y;
-  const seed01 = aMeta.w;
-  const ax = float(0.86).add(fract(seed01.mul(7.13)).mul(0.28));
-  const az = float(0.86).add(fract(seed01.mul(13.37)).mul(0.28));
-
-  const sx = localP.x.mul(rEff).mul(ax);
-  const syH = localP.y.sub(baseNode.w).mul(hEff);
-  const sz = localP.z.mul(rEff).mul(az);
-
-  const rx = sx.mul(cy).sub(sz.mul(sy));
-  const rz = sx.mul(sy).add(sz.mul(cy));
-  const worldPos = vec3(aPos.x, aPos.y, aPos.z).add(vec3(rx, syH, rz));
-
-  const nrx = localN.x.div(ax).mul(cy).sub(localN.z.div(az).mul(sy));
-  const nrz = localN.x.div(ax).mul(sy).add(localN.z.div(az).mul(cy));
-  const worldNorm = normalize(vec3(nrx, localN.y.mul(rEff).div(max(hEff, float(0.1))), nrz));
-
-  return { aPos, aMeta, aPart, spIdx, baseNode, worldPos, worldNorm };
+function rockFormIndex(sp: RockSpecies): number {
+  if (sp.archetype === "erratic") return 0;
+  if (sp.archetype === "cliff") {
+    const form = cliffFormForScanLayer(sp.scanLayer);
+    return form === "bedded" ? 1 : form === "foliated" ? 2 : form === "columnar" ? 3 : 4;
+  }
+  return sp.archetype === "talus" ? 5 : 6;
 }
 
 function linearColor(hex: string): THREE.Color {
   return new THREE.Color(hex).convertSRGBToLinear();
 }
 
+interface DrawRange {
+  firstIndex: number;
+  indexCount: number;
+  baseVertex: number;
+}
+
+function buildConcatenatedRockGeometry(variantsPerForm: number, halfVertices: boolean) {
+  const posList: number[] = [];
+  const normList: number[] = [];
+  const uvList: number[] = [];
+  const partList: number[] = [];
+  const idxList: number[] = [];
+  const ranges: DrawRange[] = [];
+
+  let vertexCursor = 0;
+  let indexCursor = 0;
+
+  for (let t = 0; t < ROCK_TIERS; t++) {
+    for (let f = 0; f < ROCK_FORMS.length; f++) {
+      const form = ROCK_FORMS[f];
+      for (let v = 0; v < variantsPerForm; v++) {
+        const g = makeRockGeometry(form.archetype, {
+          variant: v,
+          tier: t as 0 | 1,
+          cliffForm: form.cliffForm,
+        });
+        const pos = g.getAttribute("position") as THREE.BufferAttribute;
+        const norm = g.getAttribute("normal") as THREE.BufferAttribute;
+        const uvAttr = g.getAttribute("uv") as THREE.BufferAttribute;
+        const part = g.getAttribute("aRockPart") as THREE.BufferAttribute;
+        const idx = g.getIndex()!;
+
+        for (let i = 0; i < pos.array.length; i++) posList.push(pos.array[i]);
+        for (let i = 0; i < norm.array.length; i++) normList.push(norm.array[i]);
+        for (let i = 0; i < uvAttr.array.length; i++) uvList.push(uvAttr.array[i]);
+        for (let i = 0; i < part.array.length; i++) partList.push(part.array[i]);
+        for (let i = 0; i < idx.array.length; i++) idxList.push(idx.array[i]);
+
+        ranges.push({
+          firstIndex: indexCursor,
+          indexCount: idx.count,
+          baseVertex: vertexCursor,
+        });
+        vertexCursor += pos.count;
+        indexCursor += idx.count;
+        g.dispose();
+      }
+    }
+  }
+
+  const makeAttr = (name: string, data: Float32Array, size: number) =>
+    halfVertices && heldHalf(name) ? halfAttribute(data, size) : new THREE.BufferAttribute(data, size);
+
+  const posAttr = makeAttr("position", Float32Array.from(posList), 3);
+  const normAttr = makeAttr("normal", Float32Array.from(normList), 3);
+  const uvAttr = makeAttr("uv", Float32Array.from(uvList), 2);
+  const partAttr = makeAttr("aRockPart", Float32Array.from(partList), 4);
+  const indexAttr = indexAttribute(Uint32Array.from(idxList));
+
+  return { posAttr, normAttr, uvAttr, partAttr, indexAttr, ranges };
+}
+
 /**
- * Create a GPU-compacted geological outcrop renderer (`erratic`, `cliff`, `talus`, `cobble`).
+ * Create a GPU-compacted geological outcrop renderer (`erratic`, `cliff`, `talus`, `cobble`)
+ * with unified compute/render pipelines, 2-tier LOD, 16-bit vertex packing, and zero retained CPU buffers.
  */
 export function createRocks(options: RockOptions): Rocks {
   if (options.species.length > MAX_ROCK_SPECIES) {
@@ -261,34 +327,46 @@ export function createRocks(options: RockOptions): Rocks {
     cobble: true,
   };
 
+  const counts: Record<RockArchetype, number> = {
+    erratic: 0,
+    cliff: 0,
+    talus: 0,
+    cobble: 0,
+  };
+  let activeSpecies = options.species;
+  let totalCount = 0;
+
   // Pack species uniform tables (`MAX_ROCK_SPECIES` slots).
   const baseArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector4(0.25, 0.24, 0.22, 0.3));
   const veinArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector4(0.42, 0.4, 0.37, 1.5));
   const lichenArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector4(0.45, 0.45, 0.25, 0.1));
   const traitsArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector4(0.7, 0.5, 0.6, 250));
-  const scanArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector2(0, 0.55));
+  // `(scanLayer, texScale, archId, formIndex)`
+  const scanArr = Array.from({ length: MAX_ROCK_SPECIES }, () => new THREE.Vector4(0, 0.55, 0, 0));
 
-  for (let i = 0; i < options.species.length; i++) {
-    const sp = options.species[i];
-    const bc = linearColor(sp.baseColor);
-    const vc = linearColor(sp.veinColor);
-    const lc = linearColor(sp.lichenColor);
-    baseArr[i].set(bc.r, bc.g, bc.b, sp.embed);
-    veinArr[i].set(vc.r, vc.g, vc.b, sp.strataFreq);
-    lichenArr[i].set(lc.r, lc.g, lc.b, sp.strataTilt);
-    traitsArr[i].set(sp.roughness, sp.mossAffinity, sp.lichenAffinity, sp.maxRange);
-    scanArr[i].set(sp.scanLayer ?? 0, sp.texScale ?? 0.55);
-  }
+  const packSpeciesTable = (speciesList: readonly RockSpecies[]) => {
+    for (let i = 0; i < speciesList.length; i++) {
+      const sp = speciesList[i];
+      const bc = linearColor(sp.baseColor);
+      const vc = linearColor(sp.veinColor);
+      const lc = linearColor(sp.lichenColor);
+      baseArr[i].set(bc.r, bc.g, bc.b, sp.embed);
+      veinArr[i].set(vc.r, vc.g, vc.b, sp.strataFreq);
+      lichenArr[i].set(lc.r, lc.g, lc.b, sp.strataTilt);
+      traitsArr[i].set(sp.roughness, sp.mossAffinity, sp.lichenAffinity, sp.maxRange);
+      scanArr[i].set(sp.scanLayer ?? 0, sp.texScale ?? 0.55, ARCHETYPE_ROCK_ID[sp.archetype], rockFormIndex(sp));
+    }
+  };
+  packSpeciesTable(activeSpecies);
 
   const uBase = uniformArray(baseArr, "vec4");
   const uVein = uniformArray(veinArr, "vec4");
   const uLichen = uniformArray(lichenArr, "vec4");
   const uTraits = uniformArray(traitsArr, "vec4");
-  const uScanSpec = uniformArray(scanArr, "vec2");
+  const uScanSpec = uniformArray(scanArr, "vec4");
 
   const placeholders = makePlaceholderRockArrays();
   const uScanOn = uniform(0);
-  /** Each scan layer's mean linear luminance (layers 0..3, then 4..5), from the scans once they are in. */
   const uScanMeanA = uniform(new THREE.Vector4(...placeholders.meanLuminance.slice(0, 4)));
   const uScanMeanB = uniform(new THREE.Vector2(...placeholders.meanLuminance.slice(4, 6)));
   let activeAlbedo: THREE.DataArrayTexture = placeholders.albedo;
@@ -300,7 +378,6 @@ export function createRocks(options: RockOptions): Rocks {
     return n.depth(layerNode) as unknown as Vec4;
   };
   let disposed = false;
-  // (The placeholders are this set's own until the scans replace them; the scans are shared, held until `dispose`.)
   let placeholdersOwned = true;
   let scanLease: { release(): void } | null = null;
   const ready: Promise<boolean> =
@@ -343,30 +420,36 @@ export function createRocks(options: RockOptions): Rocks {
   const uEnv = uniform(new THREE.Vector4(environment.moss, environment.lichen, environment.wetness, environment.snow));
   /** `(lodDistance, waterLevel)` */
   const uLodWater = uniform(new THREE.Vector2(detail.lodDistance, environment.waterLevel));
+  /** `(activeCount, showMask, 0, 0)` */
+  const uCtrl = uniform(new THREE.Vector4(0, 0b1111, 0, 0));
+  const look: RockLook = options.look ?? "real";
+  const style: RockStyle = { ...ROCK_LOOK_STYLES[look] };
+  const uStyleA = uniform(new THREE.Vector4(style.steps, style.bands, style.wrap, style.relief));
+  const uStyleB = uniform(new THREE.Vector4(style.grain, style.crease, style.moss, style.lichen));
+  const uStyleC = uniform(new THREE.Vector4(style.warm, style.cool, style.chroma, style.rim));
+  const uStyleD = uniform(new THREE.Vector4(style.bright, 0, 0, 0));
 
-  const perArch: Record<RockArchetype, number[]> = {
-    erratic: [],
-    cliff: [],
-    talus: [],
-    cobble: [],
-  };
-  const totalInput = Math.floor(options.instances.length / ROCK_STRIDE);
-  for (let i = 0; i < totalInput; i++) {
-    const o = i * ROCK_STRIDE;
-    const spIdx = Math.round(options.instances[o + 3]);
-    const sp = options.species[spIdx];
-    if (!sp) continue;
-    const dst = perArch[sp.archetype];
-    for (let k = 0; k < ROCK_STRIDE; k++) dst.push(options.instances[o + k]);
+  const variantsPerForm = Math.max(1, Math.min(4, Math.round(options.variants ?? 3)));
+  const V = ROCK_FORMS.length * variantsPerForm;
+  const OCCLUDER_V = OCCLUDER_FORMS * variantsPerForm;
+  const DRAWS = ROCK_TIERS * V;
+
+  const halfVertices = (options.vertices ?? "half") === "half";
+  const meshData = buildConcatenatedRockGeometry(variantsPerForm, halfVertices);
+
+  const drawArr = new Uint32Array(DRAWS * 5);
+  for (let d = 0; d < DRAWS; d++) {
+    const r = meshData.ranges[d];
+    drawArr[d * 5] = r.indexCount;
+    drawArr[d * 5 + 1] = 0;
+    drawArr[d * 5 + 2] = r.firstIndex;
+    drawArr[d * 5 + 3] = r.baseVertex;
+    drawArr[d * 5 + 4] = 0;
   }
+  const drawArgs = new THREE.IndirectStorageBufferAttribute(drawArr, 5);
+  const drawStore = storage(drawArgs, "uint", DRAWS * 5).toAtomic();
 
-  const counts: Record<RockArchetype, number> = {
-    erratic: perArch.erratic.length / ROCK_STRIDE,
-    cliff: perArch.cliff.length / ROCK_STRIDE,
-    talus: perArch.talus.length / ROCK_STRIDE,
-    cobble: perArch.cobble.length / ROCK_STRIDE,
-  };
-  const totalCount = ROCK_ARCHETYPES.reduce((acc, a) => acc + counts[a], 0);
+  const toCard = cardOnly();
 
   // True 3D hash-lattice value noise FBM (`0` extra texture slots, zero periodic sine waves).
   const hash3Node = (ip: Vec3) => fract(sin(dot(ip, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
@@ -395,103 +478,171 @@ export function createRocks(options: RockOptions): Rocks {
     return n1.add(n2).add(n3);
   };
 
-  const buckets: RockBucket[] = [];
+  const resetPass = Fn(() => {
+    atomicStore(drawStore.element(instanceIndex.mul(uint(5)).add(uint(1))), uint(0));
+  })().compute(DRAWS).setName("rocks-reset");
 
-  for (const arch of ROCK_ARCHETYPES) {
-    const count = counts[arch];
-    if (count === 0) continue;
+  const visOffsets = Array.from({ length: DRAWS }, (_, d) => d * 20);
+  const occOffsets: number[] = [];
+  for (let t = 0; t < ROCK_TIERS; t++) {
+    for (let v = 0; v < OCCLUDER_V; v++) occOffsets.push((t * V + v) * 20);
+  }
 
-    const inData = Float32Array.from(perArch[arch]);
-    const inAttr = new THREE.StorageBufferAttribute(inData, 4);
-    const inStore = storage(inAttr, "vec4", count * 2).toReadOnly();
+  let capacity = 0;
+  let inAttr!: THREE.StorageBufferAttribute;
+  let shownAttr!: THREE.StorageBufferAttribute;
+  let outInstAttr!: THREE.StorageBufferAttribute;
+  let outInstR!: THREE.StorageBufferNode<"vec4">;
+  let cullPass!: ComputePass;
+  let geo!: THREE.BufferGeometry;
+  let depthGeo!: THREE.BufferGeometry;
+  let visMat!: THREE.MeshBasicNodeMaterial;
+  let depthMat!: THREE.MeshBasicNodeMaterial;
+  let visMesh!: THREE.Mesh;
+  let depthMesh!: THREE.Mesh;
 
-    const outPosAttr = new THREE.StorageInstancedBufferAttribute(count, 4);
-    const outMetaAttr = new THREE.StorageInstancedBufferAttribute(count, 4);
-    const outPosStore = storage(outPosAttr, "vec4", count);
-    const outMetaStore = storage(outMetaAttr, "vec4", count);
+  const world = options.world;
 
-    const baseGeo = makeRockGeometry(arch);
-    const indexCount = baseGeo.index!.count;
-    const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([indexCount, 0, 0, 0, 0]), 5);
-    const drawStore = storage(drawArgs, "uint", 5).toAtomic();
+  const buildTransformNodes = (instRead: THREE.StorageBufferNode<"vec4">) => {
+    const row0 = instRead.element(instanceIndex.mul(uint(2))).toConst();
+    const row1 = instRead.element(instanceIndex.mul(uint(2)).add(uint(1))).toConst();
+    const spIdx = int(row0.w.add(0.5)).toConst();
+    const baseNode = (uBase.element(spIdx) as unknown as Vec4).toConst();
 
-    const resetPass = Fn(() => {
-      atomicStore(drawStore.element(uint(1)), uint(0));
-    })().compute(1);
+    const localP = positionGeometry as unknown as Vec3;
+    const localN = attribute("normal", "vec3") as unknown as Vec3;
+    const aPart = attribute("aRockPart", "vec4") as unknown as Vec4;
+    const yaw = row1.z.toConst();
+    const cy = cos(yaw).toConst();
+    const sy = sin(yaw).toConst();
+    const hEff = row1.x.toConst();
+    const rEff = row1.y.toConst();
+    const seed01 = row1.w.toConst();
+    const ax = float(0.86).add(fract(seed01.mul(7.13)).mul(0.28)).toConst();
+    const az = float(0.86).add(fract(seed01.mul(13.37)).mul(0.28)).toConst();
 
-    const cullPass = Fn(() => {
+    const sx = localP.x.mul(rEff).mul(ax);
+    const syH = localP.y.sub(baseNode.w).mul(hEff);
+    const sz = localP.z.mul(rEff).mul(az);
+
+    const rx = sx.mul(cy).sub(sz.mul(sy));
+    const rz = sx.mul(sy).add(sz.mul(cy));
+    const worldPos = vec3(row0.x, row0.y, row0.z).add(vec3(rx, syH, rz));
+
+    const nrx = localN.x.div(ax).mul(cy).sub(localN.z.div(az).mul(sy));
+    const nrz = localN.x.div(ax).mul(sy).add(localN.z.div(az).mul(cy));
+    const worldNorm = normalize(vec3(nrx, localN.y.mul(rEff).div(max(hEff, float(0.1))), nrz));
+
+    const hoistedPos = Fn(() => {
+      for (const n of [row0, row1, spIdx, baseNode, yaw, cy, sy, hEff, rEff, seed01, ax, az]) n.toStack();
+      return worldPos;
+    })() as unknown as Vec3;
+
+    return { row0, row1, aPart, spIdx, baseNode, worldPos: hoistedPos, worldNorm };
+  };
+
+  const buildBuffersAndMeshes = (cap: number) => {
+    capacity = Math.max(1, cap);
+    const inData = new Float32Array(capacity * ROCK_STRIDE);
+    const shownWords = Math.max(1, Math.ceil(capacity / 32));
+    const shownData = new Uint32Array(shownWords).fill(0xffffffff);
+
+    inAttr = new THREE.StorageBufferAttribute(inData, 4);
+    shownAttr = new THREE.StorageBufferAttribute(shownData, 1);
+    outInstAttr = toCard.add(new THREE.StorageBufferAttribute(capacity * 4, 4));
+
+    const inStore = storage(inAttr, "vec4", capacity * 2).toReadOnly();
+    const shownStore = storage(shownAttr, "uint", shownWords).toReadOnly();
+    const outInstStore = storage(outInstAttr, "vec4", capacity * 4);
+    outInstR = storage(outInstAttr, "vec4", capacity * 4).toReadOnly();
+
+    cullPass = Fn(() => {
       const idx = instanceIndex;
-      If(idx.lessThan(uint(count)), () => {
-        const p0 = inStore.element(idx.mul(uint(2)));
-        const p1 = inStore.element(idx.mul(uint(2)).add(uint(1)));
-        const pos = vec3(p0.x, p0.y, p0.z);
-        const spIdx = int(p0.w.add(0.5));
-        const traits = uTraits.element(spIdx) as unknown as Vec4;
-        const maxRange = traits.w.mul(uDetail.x);
+      const activeN = uint(uCtrl.x);
+      If(idx.lessThan(activeN), () => {
+        const word = shownStore.element(idx.div(uint(32)));
+        const isShown = word.bitAnd(uint(1).shiftLeft(idx.mod(uint(32)))).notEqual(uint(0));
+        If(isShown, () => {
+          const p0 = inStore.element(idx.mul(uint(2))).toConst();
+          const p1 = inStore.element(idx.mul(uint(2)).add(uint(1))).toConst();
+          const pos = vec3(p0.x, p0.y, p0.z);
+          const spIdx = int(p0.w.add(0.5)).toConst();
+          const traits = (uTraits.element(spIdx) as unknown as Vec4).toConst();
+          const scSpec = (uScanSpec.element(spIdx) as unknown as Vec4).toConst();
+          const archU = uint(scSpec.z.add(0.5));
+          const showMask = uint(uCtrl.y);
+          const archVis = showMask.bitAnd(uint(1).shiftLeft(archU)).notEqual(uint(0));
 
-        const delta = pos.sub(uCamPos);
-        const away = length(delta);
-        const fwd = dot(delta, uCamFwd);
-        const boundR = max(p1.y, p1.x).mul(1.65);
-        const seed01 = fract(p1.w.mul(0.00137));
-        const keepRank = fract(p1.w.mul(0.61803398875)).lessThanEqual(uDetail.y);
-        const projPx = p1.x.mul(uFrustum.z).div(max(away, float(0.25)));
-        const bigEnough = projPx.greaterThanEqual(uDetail.w);
+          const maxRange = traits.w.mul(uDetail.x);
+          const delta = pos.sub(uCamPos);
+          const away = length(delta);
+          const fwd = dot(delta, uCamFwd);
+          const boundR = max(p1.y, p1.x).mul(1.65);
+          const seed01 = fract(p1.w.mul(0.00137));
+          const keepRank = fract(p1.w.mul(0.61803398875)).lessThanEqual(uDetail.y);
+          const projPx = p1.x.mul(uFrustum.z).div(max(away, float(0.25)));
+          const bigEnough = projPx.greaterThanEqual(uDetail.w);
 
-        const zClamped = max(fwd, float(0.5));
-        const sideX = abs(dot(delta, uCamRight));
-        const sideY = abs(dot(delta, uCamUp));
-        const inFront = fwd.greaterThan(boundR.negate());
-        const inConeX = sideX.lessThan(zClamped.mul(uFrustum.x).add(boundR.mul(1.8)));
-        const inConeY = sideY.lessThan(zClamped.mul(uFrustum.y).add(boundR.mul(1.8)));
-        const inFrust = select(uDetail.z.greaterThan(0.5), inFront.and(inConeX).and(inConeY), float(1).greaterThan(0.5));
+          const zClamped = max(fwd, float(0.5));
+          const sideX = abs(dot(delta, uCamRight));
+          const sideY = abs(dot(delta, uCamUp));
+          const inFront = fwd.greaterThan(boundR.negate());
+          const inConeX = sideX.lessThan(zClamped.mul(uFrustum.x).add(boundR.mul(1.8)));
+          const inConeY = sideY.lessThan(zClamped.mul(uFrustum.y).add(boundR.mul(1.8)));
+          const inFrust = select(uDetail.z.greaterThan(0.5), inFront.and(inConeX).and(inConeY), float(1).greaterThan(0.5));
 
-        If(away.lessThan(maxRange).and(keepRank).and(bigEnough).and(inFrust), () => {
-          const fade = float(1).sub(smoothstep(maxRange.mul(0.88), maxRange, away));
-          const hEff = p1.x.mul(float(0.6).add(fade.mul(0.4)));
-          const rEff = p1.y.mul(float(0.6).add(fade.mul(0.4)));
-          const slot = atomicAdd(drawStore.element(uint(1)), uint(1));
-          outPosStore.element(slot).assign(vec4(pos, p0.w));
-          outMetaStore.element(slot).assign(vec4(hEff, rEff, p1.z, seed01));
+          If(archVis.and(away.lessThan(maxRange)).and(keepRank).and(bigEnough).and(inFrust), () => {
+            const fade = float(1).sub(smoothstep(maxRange.mul(0.88), maxRange, away));
+            const hEff = p1.x.mul(float(0.6).add(fade.mul(0.4)));
+            const rEff = p1.y.mul(float(0.6).add(fade.mul(0.4)));
+            const formIdx = uint(scSpec.w.add(0.5));
+            const localVar = uint(floor(abs(p1.w).add(0.5))).mod(uint(variantsPerForm));
+            const variantIdx = formIdx.mul(uint(variantsPerForm)).add(localVar);
+            const tierIdx = select(away.greaterThanEqual(uLodWater.x), uint(1), uint(0));
+            const drawIdx = tierIdx.mul(uint(V)).add(variantIdx);
+            const firstInst = atomicLoad(drawStore.element(drawIdx.mul(uint(5)).add(uint(4))));
+            const slot = atomicAdd(drawStore.element(drawIdx.mul(uint(5)).add(uint(1))), uint(1));
+            const outIdx = firstInst.add(slot);
+            outInstStore.element(outIdx.mul(uint(2))).assign(vec4(pos, p0.w));
+            outInstStore.element(outIdx.mul(uint(2)).add(uint(1))).assign(vec4(hEff, rEff, p1.z, seed01));
+          });
         });
       });
-    })().compute(count);
+    })().compute(1).setName("rocks-cull");
 
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.setAttribute("position", baseGeo.attributes.position);
-    geo.setAttribute("normal", baseGeo.attributes.normal);
-    geo.setAttribute("uv", baseGeo.attributes.uv);
-    geo.setAttribute("aRockPart", baseGeo.attributes.aRockPart);
-    geo.setIndex(baseGeo.index);
-    geo.setAttribute("aRockPos", outPosAttr);
-    geo.setAttribute("aRockMeta", outMetaAttr);
-    geo.instanceCount = count;
-    geo.setIndirect(drawArgs);
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", meshData.posAttr);
+    geo.setAttribute("normal", meshData.normAttr);
+    geo.setAttribute("uv", meshData.uvAttr);
+    geo.setAttribute("aRockPart", meshData.partAttr);
+    geo.setIndex(meshData.indexAttr);
+    geo.setIndirect(drawArgs, visOffsets);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
 
-    const world = options.world;
-    const mat = new THREE.MeshBasicNodeMaterial({
+    visMat = new THREE.MeshBasicNodeMaterial({
       side: THREE.FrontSide,
       fog: !world?.air,
     });
+    visMat.name = "rocks-mesh";
 
-    const { aMeta, aPart, spIdx, baseNode, worldPos, worldNorm } = buildRockTransformNodes(uBase);
-    const veinNode = uVein.element(spIdx) as unknown as Vec4;
-    const lichNode = uLichen.element(spIdx) as unknown as Vec4;
-    const trNode = uTraits.element(spIdx) as unknown as Vec4;
-    const scNode = uScanSpec.element(spIdx) as unknown as Vec2;
+    const { row1, aPart, spIdx, baseNode, worldPos, worldNorm } = buildTransformNodes(outInstR);
+    const veinNode = (uVein.element(spIdx) as unknown as Vec4).toConst();
+    const lichNode = (uLichen.element(spIdx) as unknown as Vec4).toConst();
+    const trNode = (uTraits.element(spIdx) as unknown as Vec4).toConst();
+    const scNode = (uScanSpec.element(spIdx) as unknown as Vec4).toConst();
 
-    mat.positionNode = worldPos;
+    visMat.positionNode = worldPos;
 
     // Keep varyings compact (`6` vectors).
-    // (The normal's w carries the stone's drawn height, for the ground collar.)
-    const vNorm = varying(vec4(worldNorm, aMeta.x), `vRockNorm_${arch}`) as unknown as Vec4;
-    const vPart = varying(vec4(aPart.x, aPart.y, aMeta.w, trNode.x), `vRockPart_${arch}`) as unknown as Vec4;
-    const vBase = varying(vec4(baseNode.x, baseNode.y, baseNode.z, trNode.y), `vRockBase_${arch}`) as unknown as Vec4;
-    const vVein = varying(vec4(veinNode.x, veinNode.y, veinNode.z, veinNode.w), `vRockVein_${arch}`) as unknown as Vec4;
-    const vLichen = varying(vec4(lichNode.x, lichNode.y, lichNode.z, trNode.z), `vRockLich_${arch}`) as unknown as Vec4;
-    const vScan = varying(vec4(lichNode.w, aPart.z, scNode.x, scNode.y), `vRockScan_${arch}`) as unknown as Vec4;
+    const vNorm = varying(vec4(worldNorm, row1.x), "vRockNorm") as unknown as Vec4;
+    const vPart = varying(vec4(aPart.x, aPart.y, row1.w, trNode.x), "vRockPart") as unknown as Vec4;
+    const vBase = varying(vec4(baseNode.x, baseNode.y, baseNode.z, trNode.y), "vRockBase") as unknown as Vec4;
+    const vVein = varying(vec4(veinNode.x, veinNode.y, veinNode.z, veinNode.w), "vRockVein") as unknown as Vec4;
+    const vLichen = varying(vec4(lichNode.x, lichNode.y, lichNode.z, trNode.z), "vRockLich") as unknown as Vec4;
+    const vScan = varying(vec4(lichNode.w, scNode.z, scNode.x, scNode.y), "vRockScan") as unknown as Vec4;
 
-    mat.colorNode = Fn(() => {
+    visMat.colorNode = Fn(() => {
       const posW = positionWorld;
       const gNorm = normalize(vNorm.xyz);
       const stoneHeight = vNorm.w;
@@ -503,9 +654,10 @@ export function createRocks(options: RockOptions): Rocks {
       const strataFreq = vVein.w;
       const lichAff = vLichen.w;
       const strataTilt = vScan.x;
-      const stoneVar = vScan.y;
+      const archId = vScan.y;
       const scanLayer = int(vScan.z.add(0.5));
       const texScale = vScan.w;
+      const stoneVar = float(0.5);
 
       const baseCol = vec3(vBase.x, vBase.y, vBase.z);
       const veinCol = vec3(vVein.x, vVein.y, vVein.z);
@@ -536,6 +688,10 @@ export function createRocks(options: RockOptions): Rocks {
       const scanCavity = nrmX.a.mul(triW.x).add(nrmY.a.mul(triW.y)).add(nrmZ.a.mul(triW.z));
 
       // Tangentless triplanar normal perturbation from OpenGL normal maps.
+      const stRelief = uStyleA.w;
+      const stGrain = uStyleB.x;
+      const stCrease = uStyleB.y;
+      const effScan = uScanOn.mul(stGrain);
       const nxOff = nrmX.rg.mul(2).sub(1);
       const nyOff = nrmY.rg.mul(2).sub(1);
       const nzOff = nrmZ.rg.mul(2).sub(1);
@@ -543,17 +699,14 @@ export function createRocks(options: RockOptions): Rocks {
         .mul(triW.x)
         .add(vec3(nyOff.x, float(0), nyOff.y).mul(triW.y))
         .add(vec3(nzOff.x, nzOff.y, float(0)).mul(triW.z))
-        .mul(roughSpec.mul(1.55).mul(microFade).mul(uScanOn));
+        .mul(roughSpec.mul(1.55).mul(microFade).mul(effScan).mul(stRelief));
       const nRock = normalize(gNorm.add(bumpWorld));
 
       // Low-frequency hash weathering + quartz/mica speckle + mineral vein accents (`0` periodic waves).
       const gMacro = fbm3(pSeed.mul(0.85));
       const gGrain = vnoise3Node(pSeed.mul(19.5));
-      const tone = float(0.88).add(seedF.mul(0.2)).add(stoneVar.mul(0.12)).add(gMacro.sub(0.5).mul(0.24));
+      const tone = float(0.88).add(seedF.mul(0.2).add(stoneVar.mul(0.12)).add(gMacro.sub(0.5).mul(0.24)).mul(float(0.35).add(stGrain.mul(0.65))));
 
-      // Blend photographed mineral texture (sRGB -> linear) with each species' lithological hue, de-blueing cool slate scans.
-      // A scan darker on average than the species' own colour is first lifted to it: the basalt scan's mean is about
-      // 0.02, its species about 0.05, and without this a basalt crag drew near black in any shade.
       const layerF = vScan.z;
       const isLayer = (k: number) => float(1).sub(step(float(0.5), abs(layerF.sub(k))));
       const layerMean = dot(uScanMeanA, vec4(isLayer(0), isLayer(1), isLayer(2), isLayer(3))).add(dot(uScanMeanB, vec2(isLayer(4), isLayer(5))));
@@ -565,28 +718,28 @@ export function createRocks(options: RockOptions): Rocks {
       const debluedB = mix(scanAlbRaw.z, min(scanAlbRaw.z, neutralRG.mul(1.03)), float(0.68));
       const scanAlbLin = mix(vec3(scanLum, scanLum, scanLum), vec3(scanAlbRaw.x, scanAlbRaw.y, debluedB), float(0.72));
       const matchedScanAlb = scanAlbLin.mul(mix(vec3(1, 1, 1), baseCol.div(scanLum), float(0.55))).mul(1.06);
-      const fallAlb = mix(baseCol.mul(0.84), baseCol.mul(1.22), gMacro);
-      let rockAlb = mix(fallAlb, matchedScanAlb, uScanOn).mul(tone) as Vec3;
+      const fallAlb = mix(baseCol, mix(baseCol.mul(0.84), baseCol.mul(1.22), gMacro), float(0.35).add(stGrain.mul(0.65)));
+      const rockAlbVar = mix(fallAlb, matchedScanAlb, effScan).mul(tone).toVar();
 
       // Subtle mineral vein fractures, geological bedding/foliation bands & exposed crystalline ridge wear.
       const strataCoord = posW.y.mul(strataFreq).add(posW.x.add(posW.z).mul(0.5).mul(strataTilt)).add(gMacro.mul(0.55));
-      const strataBand = sin(strataCoord.mul(6.2832)).mul(0.07);
-      rockAlb = rockAlb.mul(float(1).add(strataBand));
+      const strataBand = sin(strataCoord.mul(6.2832)).mul(0.07).mul(stRelief);
+      rockAlbVar.mulAssign(float(1).add(strataBand));
       const veinField = abs(fbm3(pSeed.mul(2.9)).sub(0.5));
-      const veinMask = smoothstep(float(0.04), float(0.008), veinField).mul(0.45);
-      rockAlb = mix(rockAlb, veinCol, veinMask);
-      rockAlb = mix(rockAlb, veinCol.mul(1.18), edgeCrease.mul(0.42));
-      if (arch === "cliff") {
-        // Columnar jointing on basalt crags (lithology layer 4): vertical prisms about half a metre across,
-        // drawn as the edges of a cellular pattern in plan, so they run up the faces and pave the tops.
-        const isBasalt = step(float(3.5), vScan.z).mul(step(vScan.z, float(4.5)));
+      const veinMask = smoothstep(float(0.04), float(0.008), veinField).mul(0.45).mul(stGrain);
+      rockAlbVar.assign(mix(rockAlbVar, veinCol, veinMask));
+      rockAlbVar.assign(mix(rockAlbVar, veinCol.mul(1.18), clamp(edgeCrease.mul(0.42).mul(stCrease), float(0), float(0.85))));
+
+      // Columnar jointing on basalt crags (archetype "cliff" = 1 && lithology layer 4).
+      const isBasaltCliff = step(float(3.5), vScan.z).mul(step(vScan.z, float(4.5))).mul(step(float(0.5), archId)).mul(step(archId, float(1.5)));
+      If(isBasaltCliff.greaterThan(0.5), () => {
         const cp = vec2(posW.x, posW.z).div(0.55).add(vec2(seedF.mul(13.1), seedF.mul(7.7)));
         const cell = floor(cp);
         const f = fract(cp);
         const hashOf = (q: Vec2, k: number) => fract(sin(dot(q, vec2(127.1 + k, 311.7 - k))).mul(43758.5453));
-        let d1: Float = float(9);
-        let d2: Float = float(9);
-        let tone1: Float = float(0.5);
+        const d1 = float(9).toVar();
+        const d2 = float(9).toVar();
+        const tone1 = float(0.5).toVar();
         for (let j = -1; j <= 1; j++) {
           for (let i = -1; i <= 1; i++) {
             const o = vec2(i, j);
@@ -594,17 +747,18 @@ export function createRocks(options: RockOptions): Rocks {
             const site = o.add(vec2(hashOf(q, 0), hashOf(q, 19)).mul(0.7).add(0.15));
             const d = length(site.sub(f));
             const nearer = d.lessThan(d1);
-            d2 = min(d2, max(d1, d));
-            tone1 = select(nearer, hashOf(q, 41), tone1);
-            d1 = min(d1, d);
+            d2.assign(min(d2, max(d1, d)));
+            tone1.assign(select(nearer, hashOf(q, 41), tone1));
+            d1.assign(min(d1, d));
           }
         }
         const jointDist = d2.sub(d1).mul(0.5 * 0.55);
-        const joint = smoothstep(float(0.04), float(0.008), jointDist).mul(isBasalt);
-        rockAlb = rockAlb.mul(mix(float(1), float(0.84).add(tone1.mul(0.3)), isBasalt)).mul(float(1).sub(joint.mul(0.62)));
-      }
-      const microAO = mix(float(1), float(0.78).add(scanCavity.mul(0.36)), uScanOn);
-      rockAlb = rockAlb.mul(float(0.58).add(ao.mul(0.42))).mul(microAO);
+        const joint = smoothstep(float(0.04), float(0.008), jointDist);
+        rockAlbVar.mulAssign(float(0.84).add(tone1.mul(0.3)).mul(float(1).sub(joint.mul(0.62).mul(clamp(stRelief, float(0.35), float(1.2))))));
+      });
+
+      const microAO = mix(float(1), float(0.78).add(scanCavity.mul(0.36)), effScan);
+      rockAlbVar.mulAssign(mix(float(1), float(0.58).add(ao.mul(0.42)).mul(microAO), clamp(stCrease, float(0.25), float(1.35))));
 
       // Crisp cellular crustose map-lichen thallus rosettes with dark prothallus margin rings.
       const lichCluster = fbm3(posW.mul(2.3).add(vec3(seedF.mul(6), 1.7, stoneVar.mul(8))));
@@ -613,11 +767,12 @@ export function createRocks(options: RockOptions): Rocks {
       const lichFill = smoothstep(float(0.66), float(0.71), lichField);
       const lichRim = smoothstep(float(0.62), float(0.66), lichField).mul(float(1).sub(lichFill));
       const lichUp = smoothstep(float(-0.15), float(0.45), gNorm.y);
-      const lichMask = lichFill.mul(lichAff).mul(clamp(uEnv.y, float(0), float(1))).mul(lichUp).mul(0.82);
-      rockAlb = rockAlb.mul(float(1).sub(lichRim.mul(lichAff).mul(clamp(uEnv.y, float(0), float(1))).mul(lichUp).mul(0.45)));
-      rockAlb = mix(rockAlb, lichCol.mul(float(0.85).add(lichThallus.mul(0.32))).mul(tone), clamp(lichMask, float(0), float(0.85)));
+      const lichAmt = clamp(uEnv.y.mul(uStyleB.w), float(0), float(2));
+      const lichMask = lichFill.mul(lichAff).mul(clamp(lichAmt, float(0), float(1))).mul(lichUp).mul(0.82);
+      rockAlbVar.mulAssign(float(1).sub(lichRim.mul(lichAff).mul(clamp(lichAmt, float(0), float(1))).mul(lichUp).mul(0.45)));
+      rockAlbVar.assign(mix(rockAlbVar, lichCol.mul(float(0.85).add(lichThallus.mul(0.32))).mul(tone), clamp(lichMask, float(0), float(0.85))));
 
-      // Crevice-thick 3D bryophyte moss cushions (`MOSS_SCAN_LAYER = 5`) in concave pockets & north ledges, stripped off sharp fracture ridges.
+      // Crevice-thick 3D bryophyte moss cushions (`MOSS_SCAN_LAYER = 5`).
       const xz = vec2(posW.x, posW.z);
       const mossLayer = int(MOSS_SCAN_LAYER);
       const mossUvA = posW.xz.mul(1.55).add(vec2(seedF.mul(4.1), stoneVar.mul(2.7)));
@@ -626,37 +781,37 @@ export function createRocks(options: RockOptions): Rocks {
         .rgb.mul(0.65)
         .add(sampleRockArray(false, mossUvB, mossLayer).rgb.mul(0.35));
       const mossNrmSample = sampleRockArray(true, mossUvA, mossLayer);
-      const mossAlbScan = pow(max(mossScanSrgb, vec3(0.015)), vec3(2.2)).mul(float(1.15).add(mossNrmSample.b.mul(0.55)));
-      const mossAlbVelvet = mix(vec3(0.042, 0.105, 0.024), vec3(0.115, 0.205, 0.048), clamp(mossNrmSample.b, float(0), float(1)));
-      // (The scan's moss, a little desaturated and darker: in full sun the raw scan reads lime.)
+      const mossCavity = mix(float(0.62), float(1.10), clamp(mossNrmSample.a, float(0), float(1)));
+      const mossAlbScan = pow(max(mossScanSrgb, vec3(0.015)), vec3(2.2))
+        .mul(float(1.12).add(mossNrmSample.b.mul(0.58)))
+        .mul(mossCavity);
+      const mossAlbVelvet = mix(vec3(0.036, 0.098, 0.020), vec3(0.118, 0.225, 0.048), clamp(mossNrmSample.b, float(0), float(1)));
       const mossScanLum = dot(mossAlbScan, vec3(0.2126, 0.7152, 0.0722));
-      const mossAlbLin = mix(mossAlbVelvet, mix(vec3(mossScanLum, mossScanLum, mossScanLum), mossAlbScan.mul(vec3(0.86, 1.08, 0.72)), float(0.72)).mul(0.82), uScanOn);
+      const mossAlbLin = mix(
+        mossAlbVelvet,
+        mix(vec3(mossScanLum, mossScanLum, mossScanLum), mossAlbScan.mul(vec3(0.82, 1.16, 0.54)), float(0.78)).mul(0.86),
+        effScan,
+      );
 
       const mossPatchNoise = fbm3(posW.mul(1.75).add(vec3(1.1, 3.7, 2.5)));
       const northShade = float(0.76).add(clamp(gNorm.z.negate(), float(0), float(1)).mul(0.38));
-      // (Broad pockets and patches decide where moss grows; the scans' fine relief only roughens its edge, so
-      // partial cover reads as patches, not specks.)
-      const cavityDrive = float(1).sub(ao).mul(0.62).add(float(1).sub(rockHeight).mul(0.16).mul(uScanOn)).add(0.14);
+      const cavityDrive = float(1).sub(ao).mul(0.62).add(float(1).sub(rockHeight).mul(0.16).mul(effScan)).add(0.14);
       const ridgeStrip = float(1).sub(edgeCrease.mul(0.78));
-      const mossPriority = mossPatchNoise.mul(0.8).add(cavityDrive).add(mossNrmSample.b.mul(0.1).mul(uScanOn)).mul(ridgeStrip);
-      const mossSlope = smoothstep(float(0.32), float(0.78), gNorm.y);
-      // How much of the stone moss takes: the species' affinity times the scene's moss sets the threshold the
-      // pockets and shaded ledges must reach, so a low affinity leaves moss in the deepest pockets only.
-      const mossCover = clamp(mossAff.mul(clamp(uEnv.x, float(0), float(2))), float(0), float(1.2));
+      const mossPriority = mossPatchNoise.mul(0.8).add(cavityDrive).add(mossNrmSample.b.mul(0.1).mul(effScan)).mul(ridgeStrip);
+      const mossSlope = smoothstep(float(0.18), float(0.66), gNorm.y);
+      const mossCover = clamp(mossAff.mul(clamp(uEnv.x.mul(uStyleB.z), float(0), float(2.5))), float(0), float(1.2));
       const mossThreshold = float(1.3).sub(mossCover.mul(0.75));
       const mossGate = mossSlope.mul(northShade).mul(smoothstep(float(0), float(0.15), mossCover));
       const mossFill = smoothstep(mossThreshold, mossThreshold.add(0.12), mossPriority);
       const mossRim = smoothstep(mossThreshold.sub(0.05), mossThreshold.add(0.01), mossPriority).mul(float(1).sub(mossFill));
-      const mossWeight = clamp(mossFill.mul(mossGate), float(0), float(0.86));
+      const mossWeight = clamp(mossFill.mul(mossGate), float(0), float(0.97));
 
       const mOff = mossNrmSample.rg.mul(2).sub(1);
-      const nMoss = normalize(gNorm.add(vec3(mOff.x, float(0), mOff.y).mul(1.65).mul(microFade).mul(uScanOn)));
+      const nMoss = normalize(gNorm.add(vec3(mOff.x, float(0), mOff.y).mul(1.65).mul(microFade).mul(effScan).mul(stRelief)));
       let n = normalize(mix(nRock, nMoss, mossWeight));
-      rockAlb = rockAlb.mul(float(1).sub(mossRim.mul(mossGate).mul(0.32)));
-      rockAlb = mix(rockAlb, mossAlbLin.mul(float(0.86).add(gMacro.mul(0.26))), mossWeight);
+      rockAlbVar.mulAssign(float(1).sub(mossRim.mul(mossGate).mul(0.32)));
+      rockAlbVar.assign(mix(rockAlbVar, mossAlbLin.mul(float(0.86).add(gMacro.mul(0.26))), mossWeight));
 
-      // A soil (or moss) collar and contact shade where the stone meets the ground, hiding the cut. It is up to
-      // 0.38 m tall, but no more than a fifth of the stone, so a low cobble bed is not all collar.
       const rockContactAo = float(1).toVar();
       if (world?.ground) {
         const gH = world.ground(xz);
@@ -668,40 +823,50 @@ export function createRocks(options: RockOptions): Rocks {
         const hasWaterHere = step(float(-900), uLodWater.y);
         const nearShore = smoothstep(float(0.85), float(0.0), posW.y.sub(uLodWater.y)).mul(hasWaterHere);
         const skirtCol = mix(skirtMoss, vec3(0.22, 0.19, 0.13), nearShore.mul(0.68));
-        rockAlb = mix(rockAlb, skirtCol, collar.mul(0.78));
-        rockAlb = rockAlb.mul(mix(float(0.64), float(1.0), smoothstep(float(-0.02), collarK.mul(0.18), above)));
+        rockAlbVar.assign(mix(rockAlbVar, skirtCol, collar.mul(0.78)));
+        rockAlbVar.mulAssign(mix(float(0.64), float(1.0), smoothstep(float(-0.02), collarK.mul(0.18), above)));
         rockContactAo.assign(mix(float(0.42), float(1.0), smoothstep(float(-0.02), collarK.mul(0.32), above)));
         n = normalize(mix(n, vec3(0, 1, 0), collar.mul(0.58)));
       }
 
-      // Snow accumulation on horizontal upward-facing ledges when snow > 0.
+      // Snow accumulation on upward-facing ledges when snow > 0.
       const snowMask = smoothstep(float(0.52), float(0.86), gNorm.y).mul(clamp(uEnv.w, float(0), float(1))).mul(smoothstep(float(0.32), float(0.68), mossPatchNoise.add(0.2)));
-      rockAlb = mix(rockAlb, vec3(0.88, 0.91, 0.96), clamp(snowMask, float(0), float(0.92)));
+      rockAlbVar.assign(mix(rockAlbVar, vec3(0.88, 0.91, 0.96), clamp(snowMask, float(0), float(0.92))));
+
+      const rockLum = dot(rockAlbVar, vec3(0.2126, 0.7152, 0.0722));
+      const rockAlb = max(vec3(0, 0, 0), mix(vec3(rockLum, rockLum, rockLum), rockAlbVar, uStyleC.z));
 
       // Shoreline capillary waterline wetness + rain wetness + subtle quartz/mica crystalline sun glint.
       const hasWater = step(float(-900), uLodWater.y);
       const shoreWet = smoothstep(float(0.24), float(-0.04), posW.y.sub(uLodWater.y)).mul(hasWater);
       const rainWet = clamp(uEnv.z, float(0), float(1));
       const effWet = max(rainWet, shoreWet);
-      const effRough = mix(mix(roughSpec, scanRough, uScanOn), float(0.16), effWet);
+      const effRough = mix(mix(roughSpec, scanRough, effScan), float(0.16), effWet);
 
-      const ndl = max(dot(n, uSun), float(0));
+      const ndlRaw = dot(n, uSun);
+      const ndlWrap = clamp(ndlRaw.add(uStyleA.z).div(float(1).add(uStyleA.z)), float(0), float(1));
+      const bandsN = max(float(1), floor(uStyleA.y.add(0.5)));
+      const ndlCel = floor(ndlWrap.mul(bandsN).add(0.5)).div(bandsN);
+      const ndl = mix(ndlWrap, ndlCel, uStyleA.x);
+
       const viewDir = normalize(uCamPos.sub(posW));
       const halfVec = normalize(uSun.add(viewDir));
       const specPow = mix(float(64), float(18), effRough);
       const glintMask = smoothstep(float(0.86), float(0.98), gGrain).mul(float(1).sub(mossWeight));
-      const specAmt = pow(max(dot(n, halfVec), float(0)), specPow).mul(effWet.mul(0.36).add(glintMask.mul(0.12))).mul(microFade);
+      const specAmt = pow(max(dot(n, halfVec), float(0)), specPow).mul(effWet.mul(0.36).add(glintMask.mul(0.12))).mul(microFade).mul(effScan);
 
       const posBiased = posW.add(n.mul(0.24));
       const sunLeft = world?.sun ? world.sun(vec2(posBiased.x, posBiased.z), posBiased.y) : float(1);
       const skyVis = world?.sky ? world.sky(xz) : float(1);
       const canopyTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
 
-      const direct = uSunTint.mul(ndl.mul(sunLeft));
+      const warmSunTint = uSunTint.mul(mix(vec3(1, 1, 1), vec3(1.16, 1.04, 0.84), uStyleC.x)).mul(uStyleD.x);
+      const direct = warmSunTint.mul(ndl.mul(sunLeft));
       const sunHoriz = normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)));
       const antiSun = clamp(dot(vec2(n.x, n.z), sunHoriz.negate()), float(-1), float(1));
       const shadeLum = dot(uShadeTint, vec3(0.2126, 0.7152, 0.0722));
-      const rockShadeTint = mix(uShadeTint, vec3(shadeLum.mul(1.04), shadeLum.mul(1.02), shadeLum.mul(0.95)), float(0.54));
+      const coolShade = uShadeTint.mul(mix(vec3(1, 1, 1), vec3(0.82, 0.96, 1.18), uStyleC.y));
+      const rockShadeTint = mix(coolShade, vec3(shadeLum.mul(1.04), shadeLum.mul(1.02), shadeLum.mul(0.95)), float(0.54));
       const hemiSky = rockShadeTint
         .mul(float(0.74).add(n.y.mul(0.36)).add(antiSun.mul(0.22)))
         .mul(mix(float(0.78), float(1.08), skyVis));
@@ -714,72 +879,199 @@ export function createRocks(options: RockOptions): Rocks {
         .mul(uSunTint.mul(0.36).add(rockShadeTint.mul(0.64)))
         .mul(clamp(float(0.62).sub(n.y.mul(0.65)), float(0), float(1)))
         .mul(0.88);
+      const fres = clamp(float(1).sub(max(dot(n, viewDir), float(0))), float(0), float(1));
       const cleavageSheen = rockShadeTint
         .mul(rockAlb.mul(1.75))
-        .mul(pow(clamp(float(1).sub(max(dot(n, viewDir), float(0))), float(0), float(1)), float(2.5)))
+        .mul(pow(fres, float(2.5)))
         .mul(float(1).sub(effRough.mul(0.58)))
         .mul(float(1).sub(mossWeight.mul(0.85)))
         .mul(0.11)
         .mul(microFade);
+      const rimGlow = rockAlb
+        .mul(warmSunTint.add(rockShadeTint).mul(0.5))
+        .mul(pow(fres, float(2.2)))
+        .mul(uStyleC.w)
+        .mul(0.45);
+      const fwdSun = pow(max(dot(viewDir, uSun.negate()), float(0)), float(2.4)).mul(sunLeft);
+      const mossVelvet = mossAlbLin
+        .mul(vec3(1.28, 1.46, 0.56))
+        .mul(warmSunTint.mul(sunLeft.mul(0.72)).add(hemiSky.mul(0.36)))
+        .mul(pow(fres, float(2.1)).mul(0.52).add(fwdSun.mul(0.46)))
+        .mul(mossWeight)
+        .mul(rockContactAo);
+      const wetDarken = float(1).sub(effWet.mul(0.36).mul(float(1).sub(mossWeight.mul(0.68))));
       let lit = rockAlb
-        .mul(float(1).sub(effWet.mul(0.36)))
+        .mul(wetDarken)
         .mul(canopyTint)
         .mul(direct.add(hemiSky.add(groundBounce).mul(rockContactAo)))
         .add(uSunTint.mul(specAmt).mul(sunLeft))
-        .add(cleavageSheen) as Vec3;
+        .add(cleavageSheen)
+        .add(rimGlow)
+        .add(mossVelvet) as Vec3;
 
       if (world?.air) lit = world.air(lit, posW);
       return vec4(lit, 1);
     })() as unknown as Vec4;
 
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = `rocks-${arch}`;
-    mesh.frustumCulled = false;
-    group.add(mesh);
+    visMesh = freedOnceDrawn(new THREE.Mesh(geo, visMat));
+    visMesh.name = "rocks-mesh";
+    visMesh.frustumCulled = false;
+    group.add(visMesh);
 
-    let depthMesh: THREE.Mesh | null = null;
-    let depthNodeMat: THREE.MeshBasicNodeMaterial | null = null;
-    if (arch === "cliff" || arch === "erratic") {
-      depthNodeMat = new THREE.MeshBasicNodeMaterial({
-        colorWrite: false,
-        side: THREE.FrontSide,
-        fog: false,
-      });
-      depthNodeMat.positionNode = buildRockTransformNodes(uBase).worldPos;
-      depthMesh = new THREE.Mesh(geo, depthNodeMat);
-      depthMesh.name = `rocks-depth-${arch}`;
-      depthMesh.frustumCulled = false;
-      depthGroup.add(depthMesh);
+    depthGeo = new THREE.BufferGeometry();
+    depthGeo.setAttribute("position", meshData.posAttr);
+    depthGeo.setAttribute("normal", meshData.normAttr);
+    depthGeo.setAttribute("aRockPart", meshData.partAttr);
+    depthGeo.setIndex(meshData.indexAttr);
+    depthGeo.setIndirect(drawArgs, occOffsets);
+    depthGeo.boundingSphere = geo.boundingSphere;
+    depthGeo.boundingBox = geo.boundingBox;
+
+    depthMat = new THREE.MeshBasicNodeMaterial({
+      colorWrite: false,
+      side: THREE.FrontSide,
+      fog: false,
+    });
+    depthMat.name = "rocks-depth";
+    depthMat.positionNode = buildTransformNodes(outInstR).worldPos;
+
+    depthMesh = new THREE.Mesh(depthGeo, depthMat);
+    depthMesh.name = "rocks-depth";
+    depthMesh.frustumCulled = false;
+    depthGroup.add(depthMesh);
+  };
+
+  const disposeBuffersAndMeshes = () => {
+    group.remove(visMesh);
+    depthGroup.remove(depthMesh);
+    cullPass.dispose();
+    geo.dispose();
+    depthGeo.dispose();
+    visMat.dispose();
+    depthMat.dispose();
+    letGoOfNodes(visMat);
+    letGoOfNodes(depthMat);
+    inAttr.dispose();
+    shownAttr.dispose();
+    outInstAttr.dispose();
+  };
+
+  const loadIntoBuffers = (instances: Float32Array, nextSpecies?: readonly RockSpecies[]) => {
+    if (nextSpecies) {
+      if (nextSpecies.length > MAX_ROCK_SPECIES) {
+        throw new Error(`At most ${MAX_ROCK_SPECIES} rock species supported, got ${nextSpecies.length}`);
+      }
+      activeSpecies = nextSpecies;
+      packSpeciesTable(activeSpecies);
+      uBase.needsUpdate = true;
+      uVein.needsUpdate = true;
+      uLichen.needsUpdate = true;
+      uTraits.needsUpdate = true;
+      uScanSpec.needsUpdate = true;
     }
 
-    buckets.push({
-      archetype: arch,
-      count,
-      mesh,
-      depthMesh,
-      geo,
-      baseGeo,
-      mat,
-      depthMat: depthNodeMat,
-      resetPass,
-      cullPass,
-      attrs: [inAttr, outPosAttr, outMetaAttr, drawArgs],
-    });
-  }
+    const rawCount = Math.floor(instances.length / ROCK_STRIDE);
+    const valid: number[] = [];
+    const varCounts = new Uint32Array(V);
+    counts.erratic = 0;
+    counts.cliff = 0;
+    counts.talus = 0;
+    counts.cobble = 0;
+
+    for (let i = 0; i < rawCount; i++) {
+      const o = i * ROCK_STRIDE;
+      const spIdx = Math.round(instances[o + 3]);
+      const sp = activeSpecies[spIdx];
+      if (!sp) continue;
+      counts[sp.archetype]++;
+      const formIdx = rockFormIndex(sp);
+      const localVar = Math.abs(Math.round(instances[o + 7])) % variantsPerForm;
+      varCounts[formIdx * variantsPerForm + localVar]++;
+      valid.push(i);
+    }
+
+    const nextCount = valid.length;
+    totalCount = nextCount;
+    if (nextCount > capacity) {
+      disposeBuffersAndMeshes();
+      buildBuffersAndMeshes(Math.max(nextCount, capacity * 2));
+    }
+
+    const inArr = inAttr.array as Float32Array;
+    for (let k = 0; k < nextCount; k++) {
+      const src = valid[k] * ROCK_STRIDE;
+      const dst = k * ROCK_STRIDE;
+      for (let m = 0; m < ROCK_STRIDE; m++) inArr[dst + m] = instances[src + m];
+    }
+    inAttr.needsUpdate = true;
+
+    const shownArr = shownAttr.array as Uint32Array;
+    shownArr.fill(0xffffffff);
+    shownAttr.needsUpdate = true;
+
+    let prefix = 0;
+    const drawU32 = drawArgs.array as Uint32Array;
+    for (let v = 0; v < V; v++) {
+      drawU32[v * 5 + 4] = prefix;
+      drawU32[(V + v) * 5 + 4] = nextCount + prefix;
+      prefix += varCounts[v];
+    }
+    drawArgs.needsUpdate = true;
+
+    uCtrl.value.x = nextCount;
+    cullPass.count = Math.max(1, nextCount);
+  };
+
+  const initCount = Math.floor(options.instances.length / ROCK_STRIDE);
+  buildBuffersAndMeshes(Math.max(1, options.capacity ?? initCount));
+  loadIntoBuffers(options.instances);
 
   const cullView = cameraCullView(new THREE.PerspectiveCamera(), 0);
   const sizeVec = new THREE.Vector2();
 
-  return {
+  const clampS = (k: keyof RockStyle, v: number) => {
+    const r = ROCK_STYLE_RANGES[k];
+    return Math.min(r.max, Math.max(r.min, Number.isFinite(v) ? v : ROCK_LOOK_STYLES[look][k]));
+  };
+
+  const api: Rocks & { [ROCK_PASSES]?: () => { reset: ComputePass; cull: ComputePass } } = {
     object: group,
     depthGroup,
     environment,
     detail,
+    look,
+    style,
     show,
     counts,
-    totalCount,
+    get totalCount() {
+      return totalCount;
+    },
     ready,
+    setInstances(instances, species) {
+      if (disposed) return;
+      loadIntoBuffers(instances, species);
+    },
+    showRocks(which) {
+      const arr = shownAttr.array as Uint32Array;
+      if (which === null) {
+        arr.fill(0xffffffff);
+      } else {
+        arr.fill(0);
+        for (let i = 0; i < which.length; i++) {
+          const idx = Math.floor(which[i]);
+          if (idx >= 0 && idx < totalCount) arr[idx >>> 5] |= 1 << (idx & 31);
+        }
+      }
+      shownAttr.needsUpdate = true;
+    },
+    moved() {
+      const drawU32 = drawArgs.array as Uint32Array;
+      for (let d = 0; d < DRAWS; d++) drawU32[d * 5 + 1] = 0;
+      drawArgs.needsUpdate = true;
+    },
     update(renderer, camera) {
+      if (disposed) return;
+      toCard.sweep(renderer);
       Object.assign(detail, resolveRockDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
 
@@ -795,19 +1087,31 @@ export function createRocks(options: RockOptions): Rocks {
       uShadeTint.value.copy(environment.shadeTint);
       uEnv.value.set(environment.moss, environment.lichen, environment.wetness, environment.snow);
       uLodWater.value.set(detail.lodDistance, environment.waterLevel);
+      uStyleA.value.set(clampS("steps", style.steps), clampS("bands", style.bands), clampS("wrap", style.wrap), clampS("relief", style.relief));
+      uStyleB.value.set(clampS("grain", style.grain), clampS("crease", style.crease), clampS("moss", style.moss), clampS("lichen", style.lichen));
+      uStyleC.value.set(clampS("warm", style.warm), clampS("cool", style.cool), clampS("chroma", style.chroma), clampS("rim", style.rim));
+      uStyleD.value.set(clampS("bright", style.bright), 0, 0, 0);
 
-      const passes: ComputePass[] = [];
-      for (const b of buckets) {
-        const vis = show[b.archetype];
-        b.mesh.visible = vis;
-        if (b.depthMesh) b.depthMesh.visible = vis && detail.depthPrepass;
-        if (vis) passes.push(b.resetPass, b.cullPass);
+      let mask = 0;
+      if (show.erratic) mask |= 1 << ARCHETYPE_ROCK_ID.erratic;
+      if (show.cliff) mask |= 1 << ARCHETYPE_ROCK_ID.cliff;
+      if (show.talus) mask |= 1 << ARCHETYPE_ROCK_ID.talus;
+      if (show.cobble) mask |= 1 << ARCHETYPE_ROCK_ID.cobble;
+      uCtrl.value.y = mask;
+
+      const anyVis = mask !== 0 && totalCount > 0;
+      visMesh.visible = anyVis;
+      depthMesh.visible = (show.erratic || show.cliff) && totalCount > 0 && detail.depthPrepass;
+
+      if (anyVis) {
+        cullPass.count = Math.max(1, totalCount);
+        renderer.compute([resetPass, cullPass]);
       }
-      if (passes.length > 0) renderer.compute(passes);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      toCard.clear();
       if (placeholdersOwned) {
         placeholders.albedo.dispose();
         placeholders.normal.dispose();
@@ -815,15 +1119,47 @@ export function createRocks(options: RockOptions): Rocks {
       }
       scanLease?.release();
       scanLease = null;
-      for (const b of buckets) {
-        b.resetPass.dispose();
-        b.cullPass.dispose();
-        b.geo.dispose();
-        b.baseGeo.dispose();
-        b.mat.dispose();
-        b.depthMat?.dispose();
-        for (const a of b.attrs) a.dispose();
-      }
+      resetPass.dispose();
+      drawArgs.dispose();
+      disposeBuffersAndMeshes();
+      meshData.posAttr.dispose();
+      meshData.normAttr.dispose();
+      meshData.uvAttr.dispose();
+      meshData.partAttr.dispose();
+      meshData.indexAttr.dispose();
+    },
+    [ROCK_PASSES]() {
+      return { reset: resetPass, cull: cullPass };
+    },
+  };
+
+  return api;
+}
+
+/**
+ * Create a tiny 1-instance rock stand-in using the exact same render shaders as `createRocks`,
+ * so a host can precompile pipelines via `renderer.compileAsync` ahead of populating a full scene.
+ */
+export async function createRocksStandIn(options: RockOptions): Promise<RocksStandIn> {
+  const sp = options.species[0];
+  const row = new Float32Array(ROCK_STRIDE);
+  if (sp) {
+    row[3] = 0;
+    row[4] = sp.height;
+    row[5] = sp.radius;
+    row[7] = 1;
+  }
+  const stand = createRocks({
+    ...options,
+    instances: sp ? row : new Float32Array(0),
+    capacity: 1,
+    scans: false,
+  });
+  return {
+    object: stand.object,
+    depthGroup: stand.depthGroup,
+    dispose() {
+      stand.dispose();
     },
   };
 }

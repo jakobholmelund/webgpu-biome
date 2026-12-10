@@ -527,15 +527,20 @@ export function createBiomeSandbox(opts: CreateBiomeSandboxOptions): BiomeSandbo
       treeCollars[t] = trees[t].collar ? 1 : 0;
     }
 
-    // Tree-hosted epiphytes, placed as the initial solve places them (epiphytes.ts).
+    // Tree-, rock-, and log-hosted epiphytes, placed as the initial solve places them (epiphytes.ts).
     const epiRaw = placeEpiphytes({
       rules,
       trees: packedTrees,
       treeCount,
       treeLeans: nextLeans,
       treeSpecies: speciesList,
+      rocks: initialSolved.rocks,
+      rockCount: initialSolved.rockCount,
+      groundFlora: Float32Array.from(keptGround),
+      groundFloraCount,
       substrate: effectiveSubstrate,
       canopy,
+      waterLevel: rules.waterLevel,
       seed,
     });
     const epiphyteCount = Math.floor(epiRaw.length / FLORA_STRIDE);

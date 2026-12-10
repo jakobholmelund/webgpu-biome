@@ -99,22 +99,44 @@ async function main(): Promise<void> {
 
   let cycled = 0;
   let cycling = false;
-  const countsLog: { cycle: number; geometries: number; textures: number }[] = [];
+  const countsLog: {
+    cycle: number;
+    geometries: number;
+    textures: number;
+    rawBuffers: number;
+    rawTextures: number;
+    rawQuerySets: number;
+    afterDisposeRawBuffers?: number;
+    afterDisposeRawTextures?: number;
+    afterDisposeRawQuerySets?: number;
+  }[] = [];
   const memory = () => (renderer.info as unknown as { memory: { geometries: number; textures: number } }).memory;
   const cycleOnce = async () => {
     cycling = true;
     await biome.ready;
-    const lastRow = Math.max(0, biome.recipe.grassSpecies.length - 1);
-    const deadline = performance.now() + 15000;
-    while (biome.grass.groundLayer(lastRow) === null && performance.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    await Promise.race([biome.groundBaked, new Promise((r) => setTimeout(r, 15000))]);
     await new Promise((r) => setTimeout(r, 250));
     const m = memory();
-    countsLog.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
+    const rawCbtBefore = biome.cbt.getGpuResourceCounts();
+    const rawVsmBefore = biome.vsm.getGpuResourceCounts();
+    const entry: (typeof countsLog)[number] = {
+      cycle: cycled,
+      geometries: m.geometries,
+      textures: m.textures,
+      rawBuffers: rawCbtBefore.buffers + rawVsmBefore.buffers,
+      rawTextures: rawCbtBefore.textures + rawVsmBefore.textures,
+      rawQuerySets: rawCbtBefore.querySets + rawVsmBefore.querySets,
+    };
+    countsLog.push(entry);
     if (cycled < cycles) {
-      scene.remove(biome.object);
-      biome.dispose();
+      const disposedBiome = biome;
+      scene.remove(disposedBiome.object);
+      disposedBiome.dispose();
+      const rawCbtAfter = disposedBiome.cbt.getGpuResourceCounts();
+      const rawVsmAfter = disposedBiome.vsm.getGpuResourceCounts();
+      entry.afterDisposeRawBuffers = rawCbtAfter.buffers + rawVsmAfter.buffers;
+      entry.afterDisposeRawTextures = rawCbtAfter.textures + rawVsmAfter.textures;
+      entry.afterDisposeRawQuerySets = rawCbtAfter.querySets + rawVsmAfter.querySets;
       biome = makeBiome();
       cycled++;
       cycling = false;

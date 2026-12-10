@@ -80,10 +80,54 @@ const flora = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], s
 
 The lab's MCP server (`webgpu-flora` in the workspace's `.mcp.json`) lets an assistant do the same: `list_flora_species`, `get_flora_species`, `validate_flora_preset` (which also gives the species' growth, bloom and autumn turn month by month), `preview_flora_preset` and `capture_flora_views`. It checks a preset with the same `parseFloraSpecies` before sending it, and the lab's dev server checks it again.
 
+## Growing a variant pool (DNA)
+
+Just like tree variants, flora can be grown as a curated candidate pool from developmental morphology DNA (`FloraDna`, serialized as checksummed `FDNA1-...` strings) using an Euler–Bernoulli cantilever solver (`solveCantileverAxis`), logarithmic circinate vernation (`evalCircinateCrozierCurve`), sympodial shrub mounds, and acropetal flowering, then picked down to the variants your scene wants:
+
+```ts
+import {
+  FLORA_SPECIES,
+  breedFloraCohort,
+  createFlora,
+  evalCircinateCrozierCurve,
+  floraPoolFromRecipe,
+  growFloraPool,
+  growFloraPoolAsync,
+  packFlora,
+  parseFloraPoolRecipe,
+} from "webgpu-flora";
+
+// Grow 8 biomechanically varied candidates across ecophenes (open, dappled, shaded, windswept, juvenile, veteran).
+// Use `growFloraPoolAsync` for non-blocking batched growth with `onProgress` and `AbortSignal`.
+const pool = await growFloraPoolAsync(FLORA_SPECIES.ladyFern, {
+  count: 8,
+  seed: 7,
+  spread: 0.24,
+  batchSize: 2,
+});
+
+// Curate your favourite variants (and optionally export a compact JSON recipe with FDNA1 codes).
+const curated = pool.pick([0, 2, 5]);
+const recipe = curated.toRecipe(); // -> validatable via parseFloraPoolRecipe + floraPoolFromRecipe
+
+// Render your curated pool in two draw calls alongside default species:
+const species = [FLORA_SPECIES.ladyFern];
+const flora = createFlora({
+  instances: packFlora([{ x: 0, z: 0, species: 0, seed: 2 }], species),
+  species,
+  variantPools: { ladyFern: curated }, // or { ladyFern: recipe }
+});
+```
+
+You can also grow, cross-breed (`breedFloraCohort` with optional `FLORA_LOCUS_NAMES` locks), pick candidates, and export `.flora-pool.json` recipes visually inside Flora Lab under **Variant pool**.
+
 ## The contract
 
-- **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes. `speciesIndex` points into the `species` list you pass.
-- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are six season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, and `herbaceous` (new in 0.4.0: dies back to the crown, its dead fronds lying brown and low through winter, as lady fern, royal fern and bracken do). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
+- **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes; `courseFlora` builds a hole index table for multi-hole courses alongside `flora.showFlora(which)`, `flora.setInstances(instances, species?)`, and `flora.moved()`.
+- **Unified pipelines, LOD & two-sided optics.** `createFlora` runs 3 compute passes (`flora-reset`, `flora-cull`, `flora-wind`) and 2 unified indirect multi-draw render meshes (`flora-cutout`, `flora-solid`) spanning 26 specialized botanical/mycological forms (`0..17` cutout, `18..25` solid) and seeded variants (`variants?: number`). Tier 0 and Tier 1 transition via screen-space stochastic alpha dithering across `[0.84, 1.16] * lodDistance`, while cutout laminae apply `frontFacing` normal orientation with adaxial/abaxial reflectance differentiation (abaxial-only fern sori), true two-sided backlit chlorophyll transmission, pubescent trichome grazing sheen, and rain/dew micro-glints. Half precision (`vertices?: "half" | "full"`) is the default, CPU geometry/pixel arrays release on GPU upload, and `createFloraStandIn(options)` precompiles matching render shaders ahead of population.
+- **Looks, runtime styles & presets.** `look?: "stylized" | "painterly" | "sculpted" | "real"` (default `"real"`) seeds mutable `flora.style` (`checkFloraStyle`), supporting cel-banding, lobe/bulge massing, warm/cool shifts, and subsurface through-light scaling. `FLORA_PRESETS` (`desktop`, `phone`) and `applyFloraPreset(flora, preset)` configure `detail`. The lab exposes `#look-seg` (`?look=`) and `#preset-seg` (`?preset=`).
+- **Things, trails & stir.** `flora.setThings`, `flora.setTrail`, and `flora.setStir` part flexible ground flora (`cushion`, `rosette`, `forb`, `fungi`) around balls, flatten footprints (`flat: true`), clear camera-to-ball sight corridors (`keepSeen`), depress recent tracks (recovering faster when dry than wet), and leave `deadwood`, `bracket`, and `epiphyte` strictly rigid (`evalFloraThingResponseCpu` is the CPU twin).
+- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are six season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, and `herbaceous` (dies back to the crown in winter, as lady fern, royal fern and bracken do). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
 - **World** hooks are TSL functions of a place, and each one is optional. `height(xz)` returns the terrain's height and normal, which plants stand on and lean with. `sun`, `sky`, and `tint` let a host's shade and canopy reach the plants. `air` applies the host's haze.
 - **Environment** (`flora.environment`) holds the sun direction and tints, wind, day of the year, wetness, and snow.
 - **Scatter.** `scatterFlora({ ..., sampleAt, rules })` asks the host what each spot is like and how well each species likes it. A spot is a `FloraSiteSample`: moisture, soil pH, shelter, litter, and so on. The result is packed `instances`, plus a 1 m `turfSuppressGrid` that marks where rules with `suppressesTurf` grow. The library draws no grass and does nothing with that grid. A host decides what it means. [webgpu-biome](../biome) clears turf there.
@@ -91,11 +135,11 @@ The lab's MCP server (`webgpu-flora` in the workspace's `.mcp.json`) lets an ass
 
 ## Assets
 
-The botanical atlas in `assets/` (one albedo and one normal picture) ships with the package; `ASSETS.md` says where each part came from. It is fetched and decoded once per page, and every `createFlora` instance shares the textures made from it. The last instance to be disposed disposes them, and an instance made after that has them made again from the decoded pixels, with no second fetch. Until it arrives, plants draw with a procedural atlas. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them. `buildFloraCoverageMips` builds the atlas's mipmaps so that cut-out leaves keep their coverage with distance instead of thinning away.
+The 64 botanical and mycological scan pictures in `assets/` (32 cells, each `256×256` with an albedo and normal `.avif`; `ASSETS.md` says where each came from) ship with the package. Only the cells needed by the active `species` list are fetched and decoded (once per cell per page) into shared `DataArrayTexture`s (`256×256×K` on `"full"`, `128×128×K` on `"half"`). Sets sharing the same resolution and cell subset share those GPU textures, the last instance to be disposed disposes them, and an instance made after that rebuilds them from the cached pixels with no second fetch. Until they arrive, plants draw with procedural `128×128×K` array layers. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them.
 
-The atlas is located with `new URL("./assets/…", import.meta.url)`, which a bundler's production build follows. In Vite's dev server, exclude the package from dependency pre-bundling (`optimizeDeps: { exclude: ["webgpu-flora"] }`) so the module stays beside its assets.
+The scan layers are located with `new URL("./assets/…", import.meta.url)`, which a bundler's production build follows. In Vite's dev server, exclude the package from dependency pre-bundling (`optimizeDeps: { exclude: ["webgpu-flora"] }`) so the module stays beside its assets.
 
-To rebuild the atlas from its raw inputs, run `node packages/biome/tools/scans/build.mjs --only flora`, which writes it here.
+To rebuild the scan pictures from their raw inputs, run `node packages/biome/tools/scans/build.mjs --only flora`, which writes them here.
 
 ## Install
 

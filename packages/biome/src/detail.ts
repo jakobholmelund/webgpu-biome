@@ -18,9 +18,152 @@ import {
 } from "webgpu-trees";
 import { DEFAULT_FLORA_DETAIL, type FloraDetail, resolveFloraDetail } from "webgpu-flora";
 import { DEFAULT_ROCK_DETAIL, type RockDetail, resolveRockDetail } from "webgpu-rocks";
+import { CLUSTER_DEBUG_MODES, type ClusterDebugMode } from "webgpu-clusters";
+
+export interface BiomeClusterDetail {
+  enabled: boolean;
+  tau: number;
+  shadowErrorTexels: number;
+  enableHiZ: boolean;
+  swThresholdPx: number;
+  forceHwOnly: boolean;
+  debugMode: ClusterDebugMode;
+  freezeCulling: boolean;
+}
+
+export const DEFAULT_CLUSTER_DETAIL: BiomeClusterDetail = {
+  enabled: true,
+  tau: 1.0,
+  shadowErrorTexels: 1.5,
+  enableHiZ: true,
+  swThresholdPx: 32,
+  forceHwOnly: false,
+  debugMode: "shaded",
+  freezeCulling: false,
+};
+
+export const CBT_DEBUG_MODES = ["shaded", "cbtWireframe", "cbtEdgePx", "deformationHeatmap"] as const;
+export type CbtDebugMode = (typeof CBT_DEBUG_MODES)[number];
+
+export const CBT_QUALITY_TIERS = ["low", "medium", "high", "ultra"] as const;
+export type CbtQualityTier = (typeof CBT_QUALITY_TIERS)[number];
+
+export interface BiomeCbtDetail {
+  enabled: boolean;
+  /** Target longest triangle edge length in screen pixels (`~2.0` ultra, `~3.5` high, `~5.5` medium, `~10.0` low). */
+  targetEdgePx: number;
+  /** Maximum LEB subdivision depth (`6..24`; allocated heap supports up to `24`). */
+  maxDepth: number;
+  /** Enable conservative previous-frame Hi-Z pruning of occluded CBT triangles. */
+  enableHiZ: boolean;
+  /** Force Tier-B workgroup shared-memory reduction fallback even on `subgroups` devices. */
+  forceTierB: boolean;
+  /** Freeze split/merge updates so active LEB tessellation can be inspected from other angles. */
+  freezeSubdivision: boolean;
+  /** Vertical micro-displacement amplitude multiplier (`0..1.5`). */
+  displacementScale: number;
+  /** Debug visualization mode (`"shaded" | "cbtWireframe" | "cbtEdgePx" | "deformationHeatmap"`). */
+  debugMode: CbtDebugMode;
+}
+
+export function cbtDetailForTier(tier: CbtQualityTier): BiomeCbtDetail {
+  if (tier === "ultra") {
+    return {
+      enabled: true,
+      targetEdgePx: 2.0,
+      maxDepth: 22,
+      enableHiZ: true,
+      forceTierB: false,
+      freezeSubdivision: false,
+      displacementScale: 1.0,
+      debugMode: "shaded",
+    };
+  }
+  if (tier === "high") {
+    return {
+      enabled: true,
+      targetEdgePx: 3.5,
+      maxDepth: 20,
+      enableHiZ: true,
+      forceTierB: false,
+      freezeSubdivision: false,
+      displacementScale: 1.0,
+      debugMode: "shaded",
+    };
+  }
+  if (tier === "medium") {
+    return {
+      enabled: true,
+      targetEdgePx: 5.5,
+      maxDepth: 18,
+      enableHiZ: true,
+      forceTierB: false,
+      freezeSubdivision: false,
+      displacementScale: 0.9,
+      debugMode: "shaded",
+    };
+  }
+  return {
+    enabled: true,
+    targetEdgePx: 10.0,
+    maxDepth: 14,
+    enableHiZ: true,
+    forceTierB: false,
+    freezeSubdivision: false,
+    displacementScale: 0.75,
+    debugMode: "shaded",
+  };
+}
+
+export const DEFAULT_CBT_DETAIL: BiomeCbtDetail = cbtDetailForTier("high");
 
 export const BIOME_QUALITY_PRESETS = ["ultra", "balanced", "fast"] as const;
 export type BiomeQualityPreset = (typeof BIOME_QUALITY_PRESETS)[number];
+
+export const TERRAIN_MODES = ["standard", "standard+pom", "cbt"] as const;
+export type TerrainMode = (typeof TERRAIN_MODES)[number];
+
+export const ROCK_MODES = ["instanced", "clusters"] as const;
+export type RockMode = (typeof ROCK_MODES)[number];
+
+export const SHADOW_MODES = ["baked", "cascade", "vsm"] as const;
+export type ShadowMode = (typeof SHADOW_MODES)[number];
+
+export const VSM_DEBUG_MODES = ["shaded", "vsmClipmap", "vsmPages", "vsmCacheHeat", "vsmTransmittance"] as const;
+export type VsmDebugMode = (typeof VSM_DEBUG_MODES)[number];
+
+export interface BiomeVsmDetail {
+  enabled: boolean;
+  /** Force Tier-B non-subgroup compute fallback for page marking. */
+  forceTierB: boolean;
+  /** Freeze virtual shadow page allocation/eviction so page layout & fallback can be inspected while moving. */
+  freezePages: boolean;
+  /** Enable porous-canopy Beer-Lambert transmittance modulation inside VSM penumbras. */
+  canopyTransmittance: boolean;
+  /** Max dirty `128x128` virtual shadow pages rendered per frame (`4..192`). */
+  maxDirtyPagesPerFrame: number;
+  /** VSM debug visualization mode (`"shaded" | "vsmClipmap" | "vsmPages" | "vsmCacheHeat" | "vsmTransmittance"`). */
+  debugMode: VsmDebugMode;
+}
+
+export const DEFAULT_VSM_DETAIL: BiomeVsmDetail = {
+  enabled: true,
+  forceTierB: false,
+  freezePages: false,
+  canopyTransmittance: true,
+  maxDirtyPagesPerFrame: 32,
+  debugMode: "shaded",
+};
+
+export const POST_MODES = ["none", "filmic", "cinematic"] as const;
+export type PostMode = (typeof POST_MODES)[number];
+
+export interface BiomePipelineModes {
+  terrain: TerrainMode;
+  rocks: RockMode;
+  shadows: ShadowMode;
+  post: PostMode;
+}
 
 export const TONE_MAP_MODES = ["neutral", "agx", "aces", "none"] as const;
 export type ToneMapMode = (typeof TONE_MAP_MODES)[number];
@@ -36,6 +179,7 @@ export interface BiomePostDetail {
   godRays: number;
   planarReflections: boolean;
   nearShadows: boolean;
+  groundPom: boolean;
   horizon: boolean;
   particles: number;
 }
@@ -51,15 +195,20 @@ export interface BiomeGrassDetail {
 
 export interface BiomeDetail {
   preset: BiomeQualityPreset | "custom";
+  modes: BiomePipelineModes;
   trees: TreeDetail;
   grass: BiomeGrassDetail;
   flora: FloraDetail;
   rocks: RockDetail;
+  clusters: BiomeClusterDetail;
+  cbt: BiomeCbtDetail;
+  vsm: BiomeVsmDetail;
   post: BiomePostDetail;
 }
 
 export interface BiomeDetailPatch {
   preset?: BiomeQualityPreset | "custom";
+  modes?: Partial<BiomePipelineModes>;
   trees?: Partial<TreeDetail>;
   grass?: Partial<Omit<BiomeGrassDetail, "distance" | "transitions">> & {
     distance?: boolean | Partial<GrassDistance>;
@@ -67,6 +216,9 @@ export interface BiomeDetailPatch {
   };
   flora?: Partial<FloraDetail>;
   rocks?: Partial<RockDetail>;
+  clusters?: Partial<BiomeClusterDetail>;
+  cbt?: Partial<BiomeCbtDetail>;
+  vsm?: Partial<BiomeVsmDetail>;
   post?: Partial<BiomePostDetail>;
 }
 
@@ -76,11 +228,37 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
   return n < min ? min : n > max ? max : n;
 }
 
+function equalPlain(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
+  const oa = a as Record<string, unknown>;
+  const ob = b as Record<string, unknown>;
+  const ka = Object.keys(oa);
+  const kb = Object.keys(ob);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(ob, k) || !equalPlain(oa[k], ob[k])) return false;
+  }
+  return true;
+}
+
+function derivePipelineModes(cbt: BiomeCbtDetail, clusters: BiomeClusterDetail, vsm: BiomeVsmDetail, post: BiomePostDetail): BiomePipelineModes {
+  const terrain: TerrainMode = cbt.enabled ? "cbt" : post.groundPom ? "standard+pom" : "standard";
+  const rocks: RockMode = clusters.enabled ? "clusters" : "instanced";
+  const shadows: ShadowMode = !post.nearShadows ? "baked" : vsm.enabled ? "vsm" : "cascade";
+  const hasCinematic =
+    post.enabled &&
+    (post.ao || post.contactShadows || post.godRays > 0.01 || post.bloom > 0.001 || post.planarReflections);
+  const postMode: PostMode = !post.enabled ? "none" : hasCinematic ? "cinematic" : "filmic";
+  return { terrain, rocks, shadows, post: postMode };
+}
+
 /** Canonical preset defaults for `ultra`, `balanced`, and `fast` LOD, culling & post tiers. */
 export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
   if (preset === "ultra") {
     return {
       preset: "ultra",
+      modes: { terrain: "cbt", rocks: "clusters", shadows: "vsm", post: "cinematic" },
       trees: {
         ...DEFAULT_DETAIL,
         nearPx: 220,
@@ -102,6 +280,9 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       },
       flora: { rangeScale: 1.35, densityScale: 1, frustumCull: true, minScreenPx: 0.45, lodDistance: 32 },
       rocks: { rangeScale: 1.3, densityScale: 1, frustumCull: true, minScreenPx: 0.5, depthPrepass: true, lodDistance: 85 },
+      clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: true, tau: 0.75, shadowErrorTexels: 1.0 },
+      cbt: cbtDetailForTier("ultra"),
+      vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, maxDirtyPagesPerFrame: 48 },
       post: {
         enabled: true,
         toneMapping: "neutral",
@@ -113,6 +294,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         godRays: 0.5,
         planarReflections: true,
         nearShadows: true,
+        groundPom: false,
         horizon: true,
         particles: 0.32,
       },
@@ -121,14 +303,15 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
   if (preset === "fast") {
     return {
       preset: "fast",
+      modes: { terrain: "standard", rocks: "instanced", shadows: "baked", post: "filmic" },
       trees: {
         ...DEFAULT_DETAIL,
-        nearPx: 340,
-        farPx: 105,
+        nearPx: 360,
+        farPx: 96,
         impostorPx: 52,
         band: 0.16,
         range: 2000,
-        farMode: "splat",
+        farMode: "hybrid",
         occlusion: "canopy",
         stochasticBark: false,
         windMode: "sway",
@@ -144,8 +327,11 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       },
       flora: { rangeScale: 0.62, densityScale: 0.6, frustumCull: true, minScreenPx: 1.6, lodDistance: 14 },
       rocks: { rangeScale: 0.7, densityScale: 0.75, frustumCull: true, minScreenPx: 1.8, depthPrepass: false, lodDistance: 34 },
+      clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: false, tau: 1.5, shadowErrorTexels: 2.0 },
+      cbt: { ...cbtDetailForTier("low"), enabled: false },
+      vsm: { ...DEFAULT_VSM_DETAIL, enabled: false },
       post: {
-        enabled: false,
+        enabled: true,
         toneMapping: "neutral",
         autoExposure: false,
         ao: false,
@@ -155,6 +341,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         godRays: 0,
         planarReflections: false,
         nearShadows: false,
+        groundPom: false,
         horizon: true,
         particles: 0,
       },
@@ -162,11 +349,12 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
   }
   return {
     preset: "balanced",
+    modes: { terrain: "cbt", rocks: "instanced", shadows: "vsm", post: "filmic" },
     trees: {
       ...DEFAULT_DETAIL,
-      nearPx: 255,
-      farPx: 78,
-      impostorPx: 36,
+      nearPx: 290,
+      farPx: 88,
+      impostorPx: 40,
       band: 0.2,
       occlusion: "depth",
     },
@@ -185,19 +373,23 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
     },
     flora: { ...DEFAULT_FLORA_DETAIL },
     rocks: { ...DEFAULT_ROCK_DETAIL },
+    clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: false, tau: 1.25, shadowErrorTexels: 1.75 },
+    cbt: cbtDetailForTier("medium"),
+    vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, maxDirtyPagesPerFrame: 32 },
     post: {
       enabled: true,
       toneMapping: "neutral",
       autoExposure: true,
-      ao: true,
-      aoStrength: 0.82,
-      contactShadows: true,
-      bloom: 0.15,
-      godRays: 0.4,
-      planarReflections: true,
+      ao: false,
+      aoStrength: 0,
+      contactShadows: false,
+      bloom: 0,
+      godRays: 0,
+      planarReflections: false,
       nearShadows: true,
+      groundPom: false,
       horizon: true,
-      particles: 0.22,
+      particles: 0.18,
     },
   };
 }
@@ -221,6 +413,52 @@ function resolveTreeDetail(base: TreeDetail, patch?: Partial<TreeDetail>): TreeD
   return merged;
 }
 
+export function resolveClusterDetail(
+  base: BiomeClusterDetail = DEFAULT_CLUSTER_DETAIL,
+  patch?: Partial<BiomeClusterDetail>,
+): BiomeClusterDetail {
+  return {
+    enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
+    tau: clampNum(patch?.tau, base.tau, 0.25, 8.0),
+    shadowErrorTexels: clampNum(patch?.shadowErrorTexels, base.shadowErrorTexels, 0.5, 6.0),
+    enableHiZ: patch?.enableHiZ !== undefined ? Boolean(patch.enableHiZ) : Boolean(base.enableHiZ),
+    swThresholdPx: clampNum(patch?.swThresholdPx, base.swThresholdPx, 0, 128),
+    forceHwOnly: patch?.forceHwOnly !== undefined ? Boolean(patch.forceHwOnly) : Boolean(base.forceHwOnly),
+    debugMode: patch?.debugMode && CLUSTER_DEBUG_MODES.includes(patch.debugMode) ? patch.debugMode : base.debugMode,
+    freezeCulling: patch?.freezeCulling !== undefined ? Boolean(patch.freezeCulling) : Boolean(base.freezeCulling),
+  };
+}
+
+export function resolveCbtDetail(
+  base: BiomeCbtDetail = DEFAULT_CBT_DETAIL,
+  patch?: Partial<BiomeCbtDetail>,
+): BiomeCbtDetail {
+  return {
+    enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
+    targetEdgePx: clampNum(patch?.targetEdgePx, base.targetEdgePx, 1.0, 24.0),
+    maxDepth: Math.round(clampNum(patch?.maxDepth, base.maxDepth, 6, 24)),
+    enableHiZ: patch?.enableHiZ !== undefined ? Boolean(patch.enableHiZ) : Boolean(base.enableHiZ),
+    forceTierB: patch?.forceTierB !== undefined ? Boolean(patch.forceTierB) : Boolean(base.forceTierB),
+    freezeSubdivision: patch?.freezeSubdivision !== undefined ? Boolean(patch.freezeSubdivision) : Boolean(base.freezeSubdivision),
+    displacementScale: clampNum(patch?.displacementScale, base.displacementScale, 0.0, 1.5),
+    debugMode: patch?.debugMode && CBT_DEBUG_MODES.includes(patch.debugMode) ? patch.debugMode : base.debugMode,
+  };
+}
+
+export function resolveVsmDetail(
+  base: BiomeVsmDetail = DEFAULT_VSM_DETAIL,
+  patch?: Partial<BiomeVsmDetail>,
+): BiomeVsmDetail {
+  return {
+    enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
+    forceTierB: patch?.forceTierB !== undefined ? Boolean(patch.forceTierB) : Boolean(base.forceTierB),
+    freezePages: patch?.freezePages !== undefined ? Boolean(patch.freezePages) : Boolean(base.freezePages),
+    canopyTransmittance: patch?.canopyTransmittance !== undefined ? Boolean(patch.canopyTransmittance) : Boolean(base.canopyTransmittance),
+    maxDirtyPagesPerFrame: Math.round(clampNum(patch?.maxDirtyPagesPerFrame, base.maxDirtyPagesPerFrame, 4, 192)),
+    debugMode: patch?.debugMode && VSM_DEBUG_MODES.includes(patch.debugMode) ? patch.debugMode : base.debugMode,
+  };
+}
+
 export function resolvePostDetail(
   base: BiomePostDetail = biomeDetailForPreset("balanced").post,
   patch?: Partial<BiomePostDetail>,
@@ -236,6 +474,7 @@ export function resolvePostDetail(
     godRays: clampNum(patch?.godRays, base.godRays, 0, 1.2),
     planarReflections: patch?.planarReflections !== undefined ? Boolean(patch.planarReflections) : Boolean(base.planarReflections),
     nearShadows: patch?.nearShadows !== undefined ? Boolean(patch.nearShadows) : Boolean(base.nearShadows),
+    groundPom: patch?.groundPom !== undefined ? Boolean(patch.groundPom) : Boolean(base.groundPom),
     horizon: patch?.horizon !== undefined ? Boolean(patch.horizon) : Boolean(base.horizon),
     particles: clampNum(patch?.particles, base.particles, 0, 1),
   };
@@ -247,8 +486,14 @@ export function resolveBiomeDetail(
   patch?: BiomeQualityPreset | BiomeDetailPatch,
 ): BiomeDetail {
   if (!patch) {
+    const cbt = resolveCbtDetail(base.cbt);
+    const clusters = resolveClusterDetail(base.clusters);
+    const vsm = resolveVsmDetail(base.vsm);
+    const post = resolvePostDetail(base.post);
+    if (cbt.enabled && post.groundPom) post.groundPom = false;
     return {
       preset: base.preset,
+      modes: derivePipelineModes(cbt, clusters, vsm, post),
       trees: resolveTreeDetail(base.trees),
       grass: {
         amount: clampNum(base.grass.amount, 1, 0.05, 1),
@@ -260,7 +505,10 @@ export function resolveBiomeDetail(
       },
       flora: resolveFloraDetail(base.flora),
       rocks: resolveRockDetail(base.rocks),
-      post: resolvePostDetail(base.post),
+      clusters,
+      cbt,
+      vsm,
+      post,
     };
   }
 
@@ -268,20 +516,12 @@ export function resolveBiomeDetail(
     return biomeDetailForPreset(BIOME_QUALITY_PRESETS.includes(patch) ? patch : "balanced");
   }
 
-  const start =
-    patch.preset && patch.preset !== "custom" && BIOME_QUALITY_PRESETS.includes(patch.preset)
-      ? biomeDetailForPreset(patch.preset)
-      : resolveBiomeDetail(base);
-
-  const hasSubPatch = Boolean(patch.trees || patch.grass || patch.flora || patch.rocks || patch.post);
-  const preset: BiomeDetail["preset"] =
-    patch.preset && (patch.preset === "custom" || BIOME_QUALITY_PRESETS.includes(patch.preset))
-      ? hasSubPatch && patch.preset !== "custom"
-        ? "custom"
-        : patch.preset
-      : hasSubPatch
-        ? "custom"
-        : start.preset;
+  const isExplicitPreset = Boolean(
+    patch.preset && patch.preset !== "custom" && BIOME_QUALITY_PRESETS.includes(patch.preset),
+  );
+  const start = isExplicitPreset
+    ? biomeDetailForPreset(patch.preset as BiomeQualityPreset)
+    : resolveBiomeDetail(base);
 
   const grassPatch = patch.grass;
   const distArg =
@@ -291,8 +531,90 @@ export function resolveBiomeDetail(
         ? grassPatch.distance
         : { ...start.grass.distance, ...grassPatch.distance };
 
-  return {
-    preset,
+  const clusters = resolveClusterDetail(start.clusters, patch.clusters);
+  const cbt = resolveCbtDetail(start.cbt, patch.cbt);
+  const vsm = resolveVsmDetail(start.vsm, patch.vsm);
+  const post = resolvePostDetail(start.post, patch.post);
+
+  // Enforce mutually exclusive pipeline modes: `patch.modes` wins if provided, else legacy nested flags sync cleanly.
+  const m = patch.modes;
+  if (m?.terrain && TERRAIN_MODES.includes(m.terrain)) {
+    if (m.terrain === "cbt") {
+      cbt.enabled = true;
+      post.groundPom = false;
+    } else if (m.terrain === "standard+pom") {
+      cbt.enabled = false;
+      post.groundPom = true;
+    } else {
+      cbt.enabled = false;
+      post.groundPom = false;
+    }
+  } else if (patch.cbt?.enabled === true) {
+    post.groundPom = false;
+  } else if (patch.post?.groundPom === true) {
+    cbt.enabled = false;
+  } else if (cbt.enabled && post.groundPom) {
+    post.groundPom = false;
+  }
+
+  if (m?.rocks && ROCK_MODES.includes(m.rocks)) {
+    clusters.enabled = m.rocks === "clusters";
+  }
+
+  if (m?.shadows && SHADOW_MODES.includes(m.shadows)) {
+    if (m.shadows === "vsm") {
+      post.nearShadows = true;
+      vsm.enabled = true;
+    } else if (m.shadows === "cascade") {
+      post.nearShadows = true;
+      vsm.enabled = false;
+    } else {
+      post.nearShadows = false;
+      vsm.enabled = false;
+      post.contactShadows = false;
+    }
+  } else if (patch.vsm?.enabled === true) {
+    post.nearShadows = true;
+  } else if (patch.post?.nearShadows === false) {
+    vsm.enabled = false;
+  }
+
+  if (m?.post && POST_MODES.includes(m.post)) {
+    if (m.post === "none") {
+      post.enabled = false;
+      post.toneMapping = "none";
+      post.autoExposure = false;
+      post.ao = false;
+      post.aoStrength = 0;
+      post.contactShadows = false;
+      post.bloom = 0;
+      post.godRays = 0;
+      post.planarReflections = false;
+    } else if (m.post === "filmic") {
+      post.enabled = true;
+      if (post.toneMapping === "none") post.toneMapping = "neutral";
+      if (patch.post?.autoExposure === undefined) post.autoExposure = true;
+      post.ao = false;
+      post.aoStrength = 0;
+      post.contactShadows = false;
+      post.bloom = 0;
+      post.godRays = 0;
+      post.planarReflections = false;
+    } else {
+      post.enabled = true;
+      if (post.toneMapping === "none") post.toneMapping = "neutral";
+      post.autoExposure = true;
+      post.ao = true;
+      post.aoStrength = Math.max(0.85, post.aoStrength);
+      post.contactShadows = true;
+      post.bloom = Math.max(0.15, post.bloom);
+      post.godRays = Math.max(0.4, post.godRays);
+      post.planarReflections = true;
+    }
+  }
+
+  const body = {
+    modes: derivePipelineModes(cbt, clusters, vsm, post),
     trees: resolveTreeDetail(start.trees, patch.trees),
     grass: {
       amount: clampNum(grassPatch?.amount, start.grass.amount, 0.05, 1),
@@ -304,6 +626,27 @@ export function resolveBiomeDetail(
     },
     flora: resolveFloraDetail({ ...start.flora, ...(patch.flora ?? {}) }),
     rocks: resolveRockDetail({ ...start.rocks, ...(patch.rocks ?? {}) }),
-    post: resolvePostDetail(start.post, patch.post),
+    clusters,
+    cbt,
+    vsm,
+    post,
+  };
+
+  let preset: BiomeDetail["preset"];
+  if (patch.preset === "custom") {
+    preset = "custom";
+  } else if (isExplicitPreset) {
+    const { preset: _sp, ...startBody } = start;
+    preset = equalPlain(body, startBody) ? start.preset : "custom";
+  } else if (start.preset !== "custom") {
+    const { preset: _sp, ...startBody } = biomeDetailForPreset(start.preset);
+    preset = equalPlain(body, startBody) ? start.preset : "custom";
+  } else {
+    preset = "custom";
+  }
+
+  return {
+    preset,
+    ...body,
   };
 }

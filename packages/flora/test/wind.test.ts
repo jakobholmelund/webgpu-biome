@@ -15,31 +15,33 @@ import {
   stepBoneSpringCpu,
   wrapUnitPhaseCpu,
 } from "../src/index.ts";
-import { packWindForces } from "../src/wind.ts";
+import { FLORA_AMBIENT_SLOTS, packWindForces } from "../src/wind.ts";
 
 test("all 7 archetypes emit finite aFloraPivot and aFloraSkin attributes within [0, 1]", () => {
   for (const arch of FLORA_ARCHETYPES) {
-    const geo = makeArchetypeGeometry(arch);
-    const pivot = geo.getAttribute("aFloraPivot");
-    const skin = geo.getAttribute("aFloraSkin");
-    const pos = geo.getAttribute("position");
-    assert.ok(pivot && pivot.itemSize === 3 && pivot.count === pos.count, `${arch} aFloraPivot`);
-    assert.ok(skin && skin.itemSize === 4 && skin.count === pos.count, `${arch} aFloraSkin`);
-    let nonZeroS = 0;
-    for (let i = 0; i < pos.count; i++) {
-      assert.ok(Number.isFinite(pivot.getX(i)) && Number.isFinite(pivot.getY(i)) && Number.isFinite(pivot.getZ(i)));
-      const s = skin.getY(i);
-      const edge = skin.getZ(i);
-      assert.ok(s >= 0 && s <= 1, `${arch} sParam ${s} out of bounds`);
-      assert.ok(edge >= 0 && edge <= 1, `${arch} flutterEdge ${edge} out of bounds`);
-      if (s > 0) nonZeroS++;
+    for (const tier of [0, 1] as const) {
+      const geo = makeArchetypeGeometry(arch, { tier });
+      const pivot = geo.getAttribute("aFloraPivot");
+      const skin = geo.getAttribute("aFloraSkin");
+      const pos = geo.getAttribute("position");
+      assert.ok(pivot && pivot.itemSize === 3 && pivot.count === pos.count, `${arch} tier ${tier} aFloraPivot`);
+      assert.ok(skin && skin.itemSize === 4 && skin.count === pos.count, `${arch} tier ${tier} aFloraSkin`);
+      let nonZeroS = 0;
+      for (let i = 0; i < pos.count; i++) {
+        assert.ok(Number.isFinite(pivot.getX(i)) && Number.isFinite(pivot.getY(i)) && Number.isFinite(pivot.getZ(i)));
+        const s = skin.getY(i);
+        const edge = skin.getZ(i);
+        assert.ok(s >= 0 && s <= 1, `${arch} tier ${tier} sParam ${s} out of bounds`);
+        assert.ok(edge >= 0 && edge <= 1, `${arch} tier ${tier} flutterEdge ${edge} out of bounds`);
+        if (s > 0) nonZeroS++;
+      }
+      if (arch === "deadwood" || arch === "bracket") {
+        assert.equal(nonZeroS, 0, `${arch} tier ${tier} must remain strictly rigid (sParam === 0)`);
+      } else {
+        assert.ok(nonZeroS > 0, `${arch} tier ${tier} should have non-zero skeletal bend weights`);
+      }
+      geo.dispose();
     }
-    if (arch === "deadwood" || arch === "bracket") {
-      assert.equal(nonZeroS, 0, `${arch} must remain strictly rigid (sParam === 0)`);
-    } else {
-      assert.ok(nonZeroS > 0, `${arch} should have non-zero skeletal bend weights`);
-    }
-    geo.dispose();
   }
 });
 
@@ -124,4 +126,59 @@ test("flora engine keeps storage buffers within WebGPU ceiling and sets up windS
   assert.ok(vertStorageReads.length >= 2, "expected boneStateR lookups");
   assert.match(src, /outWindR\.element\(instanceIndex\)/);
   assert.ok(ALL_FLORA_SPECIES.length === 28);
+});
+
+test("ambient bin phase lock, spatial-only cull lookup, and calm single-sin flutter prevent flora shaking", () => {
+  for (const windSpd of [4, 10]) {
+    for (const arch of ["rosette", "fungi"] as const) {
+      const preset = FLORA_WIND_PRESETS[arch];
+      const bins = Array.from({ length: FLORA_AMBIENT_SLOTS }, () => ({
+        bendX: 0,
+        bendZ: 0,
+        velX: 0,
+        velZ: 0,
+        flutterVal: 0,
+        flutterPhase: 0,
+        flutterAmp: 0,
+      }));
+      let gustAdv = 0;
+      const dt = 1 / 60;
+      for (let step = 0; step < 2100; step++) {
+        gustAdv = (gustAdv + dt * Math.max(windSpd, 0.5) * 0.32) % (Math.PI * 2 * 1024);
+        let minPhase = Infinity;
+        let maxPhase = -Infinity;
+        for (let b = 0; b < FLORA_AMBIENT_SLOTS; b++) {
+          const theta = (b / FLORA_AMBIENT_SLOTS) * Math.PI * 2 - gustAdv;
+          const gust = evalGustEnvelopeCpu(theta, 0);
+          const amp = Math.min(1.4, windSpd / 10) * (0.28 + gust * 0.72) * preset.drag;
+          bins[b] = stepBoneSpringCpu(bins[b], preset, amp, 0, windSpd, dt, 0, false) as (typeof bins)[number];
+          if (bins[b].flutterPhase < minPhase) minPhase = bins[b].flutterPhase;
+          if (bins[b].flutterPhase > maxPhase) maxPhase = bins[b].flutterPhase;
+        }
+        assert.ok(
+          maxPhase - minPhase < 1e-6,
+          `${arch} at ${windSpd} m/s step ${step} drifted across ambient bins: gap=${maxPhase - minPhase}`,
+        );
+      }
+    }
+  }
+
+  const rosetteHz4 = FLORA_WIND_PRESETS.rosette.flutterBaseHz + FLORA_WIND_PRESETS.rosette.flutterSlopeHz * 4;
+  assert.ok(rosetteHz4 <= 2.5, `expected calm rosette flutter <= 2.5 Hz at 4 m/s, got ${rosetteHz4}`);
+  assert.ok(FLORA_WIND_PRESETS.fungi.flutterAmp <= 0.003, "mushrooms should have minimal flutterAmp");
+
+  const src = readFileSync(resolve("src/engine.ts"), "utf8");
+  assert.match(
+    src,
+    /const gustCoordC = evalWorldGustPhaseGpu\(pos\.x, pos\.z, wDirC, float\(0\)\)/,
+    "cullPass ambient lookup must stay purely spatial (no double advection)",
+  );
+  assert.match(
+    src,
+    /boneStateRW\.element\(slot\.mul\(uint\(2\)\)\.add\(uint\(1\)\)\)\.assign\(vec4\(fVal, nextPhase, ownerVal, fAmp\)\)/,
+    "windStepPass must store fAmp in st1.w",
+  );
+  assert.match(src, /const st1a = boneStateR\.element\(s0\.mul\(uint\(2\)\)\.add\(uint\(1\)\)\)/);
+  assert.match(src, /const flutterPhaseOff = st1a\.y\.add/);
+  assert.match(src, /sin\(flutterPhaseOff\)\.mul\(flutterAmpW\)/, "vertex shader must avoid sin*sin doubling");
 });

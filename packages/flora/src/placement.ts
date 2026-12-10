@@ -90,3 +90,24 @@ export function readFlora(instances: Float32Array, i: number): PackedFlora {
   const r = instances;
   return { x: r[o], y: r[o + 1], z: r[o + 2], species: r[o + 3], height: r[o + 4], radius: r[o + 5], yaw: r[o + 6], seed: r[o + 7] };
 }
+
+/**
+ * Pack a sequence of holes' flora arrays into one combined `instances` buffer and return each hole's
+ * index list for `flora.showFlora(course.holes[h])` so hole switches build zero shaders.
+ */
+export function courseFlora(holes: readonly Float32Array[]): { instances: Float32Array; holes: Uint32Array[] } {
+  let total = 0;
+  for (const h of holes) total += Math.floor(h.length / FLORA_STRIDE);
+  const instances = new Float32Array(total * FLORA_STRIDE);
+  const holeIndices: Uint32Array[] = [];
+  let cursor = 0;
+  for (const h of holes) {
+    const count = Math.floor(h.length / FLORA_STRIDE);
+    if (count > 0) instances.set(h.subarray(0, count * FLORA_STRIDE), cursor * FLORA_STRIDE);
+    const list = new Uint32Array(count);
+    for (let i = 0; i < count; i++) list[i] = cursor + i;
+    holeIndices.push(list);
+    cursor += count;
+  }
+  return { instances, holes: holeIndices };
+}

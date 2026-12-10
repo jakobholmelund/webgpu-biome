@@ -6,9 +6,10 @@ import { createGrass, speciesMap } from "webgpu-grass";
 import { ALL_SPECIES, createAtmosphere, createTrees } from "webgpu-trees";
 import { createBiomeStudio } from "../mcp/studio.ts";
 import { bakeCanopyCpu, createCanopyMap } from "../src/canopy.ts";
-import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_STRIDE, createFlora } from "webgpu-flora";
+import { ALL_FLORA_SPECIES, FLORA_ARCHETYPES, FLORA_SPECIES, FLORA_STRIDE, createFlora, makeArtistConkGeometry } from "webgpu-flora";
 import { createBiomeGround, makeSharedNoiseTexture } from "../src/ground.ts";
 import { createBiomeHorizon } from "../src/horizon.ts";
+import { createBiomeLitter } from "../src/litter.ts";
 import { createBiomeParticles } from "../src/particles.ts";
 import { BIOME_RECIPES } from "../src/recipes.ts";
 import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_STRIDE, createRocks } from "webgpu-rocks";
@@ -91,13 +92,13 @@ test("Biome Studio MCP server handles initialize, tools/list, guide, inspect, de
     params: { name: "get_biome_guide", arguments: {} },
   });
   const guidePayload = (guideRes?.result as { structuredContent: { recipes: unknown[]; floraArchetypes: string[]; floraSpecies: unknown[]; rockArchetypes: string[]; rockSpecies: unknown[] } }).structuredContent;
-  assert.equal(guidePayload.recipes.length, 6);
+  assert.equal(guidePayload.recipes.length, 7);
   assert.equal(guidePayload.floraSpecies.length, ALL_FLORA_SPECIES.length);
   assert.equal(guidePayload.floraArchetypes.length, 7);
   assert.equal(guidePayload.rockSpecies.length, ALL_ROCK_SPECIES.length);
   assert.equal(guidePayload.rockArchetypes.length, 4);
 
-  for (const recipe of ["woodlandMeadow", "danishCoastalHeath", "montaneValley", "mediterraneanKarst", "borealTaiga", "palmLagoon"]) {
+  for (const recipe of ["woodlandMeadow", "danishCoastalHeath", "montaneValley", "mediterraneanKarst", "borealTaiga", "palmLagoon", "coastRedwood"]) {
     const inspectRes = await server.handleMessage({
       jsonrpc: "2.0",
       id: 4,
@@ -213,7 +214,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
   flora.update(renderer, cam, 1.25);
 
-  assert.equal(capturedComputes.length, FLORA_ARCHETYPES.length * 2 + 2, "expected promotedReset + reset/cull per archetype + windStepPass");
+  assert.equal(capturedComputes.length, 3, "expected unified flora-reset, flora-cull, and flora-wind compute passes");
   for (const [idx, comp] of capturedComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -226,7 +227,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
     assert.ok(stor <= 8, `flora compute[${idx}] binds ${stor} storage buffers (> 8)`);
   }
 
-  assert.equal(flora.object.children.length, FLORA_ARCHETYPES.length);
+  assert.equal(flora.object.children.length, 2, "expected unified flora-cutout and flora-solid meshes");
   for (const child of flora.object.children) {
     const mesh = child as THREE.Mesh;
     const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
@@ -351,7 +352,7 @@ test("all 4 createRocks archetype compute & render WGSL shaders compile and obey
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
   rocks.update(renderer, cam);
 
-  assert.equal(capturedComputes.length, ROCK_ARCHETYPES.length * 2, "expected reset + cull compute pass per rock archetype");
+  assert.equal(capturedComputes.length, 2, "expected unified rocks-reset and rocks-cull compute passes");
   for (const [idx, comp] of capturedComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -364,7 +365,7 @@ test("all 4 createRocks archetype compute & render WGSL shaders compile and obey
     assert.ok(stor <= 8, `rocks compute[${idx}] binds ${stor} storage buffers (> 8)`);
   }
 
-  assert.equal(rocks.object.children.length, ROCK_ARCHETYPES.length);
+  assert.equal(rocks.object.children.length, 1, "expected unified rocks-mesh");
   for (const child of rocks.object.children) {
     const mesh = child as THREE.Mesh;
     const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
@@ -390,15 +391,15 @@ test("all 4 createRocks archetype compute & render WGSL shaders compile and obey
   }
 
   // Verify rocks.depthGroup shares GPU-compacted indirect geometry and matching rotation/fade WGSL shaders.
-  assert.equal(rocks.depthGroup.children.length, 2, "expected depth meshes for erratic and cliff");
+  assert.equal(rocks.depthGroup.children.length, 1, "expected unified depth mesh rocks-depth");
   const depthScene = new THREE.Scene();
   depthScene.add(rocks.depthGroup);
   for (const child of rocks.depthGroup.children) {
     const dMesh = child as THREE.Mesh;
-    const archName = dMesh.name.replace("rocks-depth-", "");
-    const visMesh = rocks.object.children.find((c) => c.name === `rocks-${archName}`) as THREE.Mesh | undefined;
+    const visMesh = rocks.object.children.find((c) => c.name === "rocks-mesh") as THREE.Mesh | undefined;
     assert.ok(visMesh, `missing visible mesh for ${dMesh.name}`);
-    assert.equal(dMesh.geometry, visMesh.geometry, `${dMesh.name} must share compacted indirect geometry`);
+    assert.equal(dMesh.geometry.getAttribute("position"), visMesh.geometry.getAttribute("position"), `${dMesh.name} must share vertex buffers`);
+    assert.equal(dMesh.geometry.indirect, visMesh.geometry.indirect, `${dMesh.name} must share indirect drawArgs`);
     assert.ok(Boolean((dMesh.geometry as THREE.InstancedBufferGeometry).indirect), `${dMesh.name} uses indirect draw`);
 
     const b = new THREE.WGSLNodeBuilder(dMesh, renderer) as unknown as {
@@ -646,6 +647,112 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   });
   scene.add(ground.mesh);
   checkMesh(ground.mesh, "biome-ground-cascade");
+  checkMesh(ground.nearMesh, "biome-ground-near");
+
+  const redwoodGround = createBiomeGround({
+    grid,
+    substrate,
+    canopy,
+    trees,
+    grass,
+    map: gMap,
+    atmosphere: atm,
+    noiseTex,
+    sunAt: (xz, yW) => shadows.groundSunAt(xz, yW),
+    obstacleAt: (xz) => shadows.obstacleAt(xz),
+    recipeId: "coastRedwood",
+    windHeading: 260,
+    bedrockLayer: 4,
+    scans: false,
+  });
+  scene.add(redwoodGround.mesh);
+  checkMesh(redwoodGround.mesh, "biome-ground-redwood-pom");
+  checkMesh(redwoodGround.nearMesh, "biome-ground-redwood-near");
+  redwoodGround.dispose();
+
+  const conkGeo0 = makeArtistConkGeometry({ variant: 0, tier: 0, quality: "high" });
+  const conkGeo1 = makeArtistConkGeometry({ variant: 0, tier: 1, quality: "high" });
+  const conkSp = FLORA_SPECIES.turkeyTail;
+  const conkIdx = ALL_FLORA_SPECIES.indexOf(conkSp);
+  const conkInst = new Float32Array([0.4, 1.4, -12, conkIdx, conkSp.height, conkSp.radius, 0.5, 11]);
+  const conkPool = {
+    species: conkSp,
+    variants: [
+      {
+        index: 0,
+        code: "FDNA1-CONK-0",
+        dna: null as never,
+        ecophene: "shaded" as const,
+        seed: 700,
+        tier0: conkGeo0,
+        tier1: conkGeo1,
+        metrics: { vertexCount: 0, triangleCount: 0, lodTriangleCount: 0, maxHeight: 0.16, maxRadius: 0.32 },
+      },
+    ],
+    toRecipe: () => ({ version: 1 as const, species: conkSp, picked: [] }),
+    dispose: () => {
+      conkGeo0.dispose();
+      conkGeo1.dispose();
+    },
+  };
+  const conkFlora = createFlora({
+    instances: conkInst,
+    species: ALL_FLORA_SPECIES,
+    variantPools: { turkeyTail: conkPool },
+    scans: false,
+    world: {
+      height: (xz) => substrate.sample(xz),
+      sun: () => float(0.85),
+      sun3d: (at, normal) => shadows.floraSunAt3d(at, normal),
+      sky: (xz) => canopy.skyAt(xz),
+      tint: () => vec3(0.45, 0.42, 0.3),
+      air: atm.air,
+    },
+  });
+  scene.add(conkFlora.object);
+  for (const child of conkFlora.object.children) {
+    if ((child as THREE.Mesh).isMesh) checkMesh(child as THREE.Mesh, `flora-conk(${child.name})`);
+  }
+  conkFlora.dispose();
+  conkPool.dispose();
+
+  const bracketSpIdx = Math.max(0, ALL_FLORA_SPECIES.findIndex((s) => s.archetype === "bracket"));
+  const oakSpIdx = Math.max(0, ALL_SPECIES.findIndex((s) => !/palm/i.test(s.name)));
+  const rockSpIdx = Math.max(0, ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "erratic"));
+  const litterSolved = {
+    rocks: new Float32Array([4, 0, -8, rockSpIdx, 1.8, 1.4, 0.2, 1]),
+    rockCount: 1,
+    trees: new Float32Array([0, 0, -12, oakSpIdx, 12, 3.5, 3.2, 0.45, 0, 1]),
+    treeCount: 1,
+    treeLeans: new Float32Array([0, 0]),
+    treeTints: new Float32Array([1, 1, 1]),
+    canopy: canopy.fields,
+    meanShelter: 0.5,
+    soil: { soilPh: grid.soilPh, fertility: grid.fertility },
+    flora: new Float32Array([0.4, 1.2, -12, bracketSpIdx, 0.25, 0.3, 0.8, 7]),
+    groundFloraCount: 0,
+    epiphyteCount: 1,
+    floraCount: 1,
+    grassMap: { x0: grid.x0, z0: grid.z0, nx: gmNx, nz: gmNz, cell: 4, ids: new Uint8Array(gmNx * gmNz) },
+  };
+  const litter = createBiomeLitter({
+    grid,
+    solved: litterSolved,
+    canopy,
+    atmosphere: atm,
+    noiseTex,
+    sunAt: (xz, yW) => shadows.groundSunAt(xz, yW),
+    bedrockLayer: 0,
+    mossAmount: 0.65,
+    scans: false,
+    treeSpecies: ALL_SPECIES,
+  });
+  scene.add(litter.object);
+  for (const child of litter.object.children) {
+    if ((child as THREE.Mesh).isMesh) checkMesh(child as THREE.Mesh, child.name);
+  }
+  litter.dispose();
+
   for (const child of grass.object.children) {
     if ((child as THREE.Mesh).isMesh) checkMesh(child as THREE.Mesh, `grass(${child.name})`);
   }

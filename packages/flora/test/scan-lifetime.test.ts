@@ -6,7 +6,15 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import * as THREE from "three/webgpu";
-import { FLORA_ATLAS_WIDTH, FLORA_SCAN_WIDTH, FLORA_SPECIES, createFlora, packFlora } from "../src/index.ts";
+import {
+  FLORA_ATLAS_CELL,
+  FLORA_SCAN_CELL,
+  FLORA_SCAN_HALF_CELL,
+  FLORA_SPECIES,
+  createFlora,
+  floraCellsForSpecies,
+  packFlora,
+} from "../src/index.ts";
 import { floraScanAtlasesInUse } from "../src/atlas.ts";
 
 let fetches = 0;
@@ -33,38 +41,42 @@ THREE.Texture.prototype.dispose = function (this: THREE.Texture) {
   disposals.set(this, (disposals.get(this) ?? 0) + 1);
   return realDispose.call(this);
 };
-/** The scan atlases (not the drawn atlas or the small normal placeholder) disposed so far, and how often each. */
-const scanDisposals = () => [...disposals.entries()].filter(([t]) => t.image?.width === FLORA_SCAN_WIDTH);
+/** The scan DataArrayTextures (not procedural arrays or normal placeholders) disposed so far. */
+const scanDisposals = (size = FLORA_SCAN_CELL) =>
+  [...disposals.entries()].filter(([t]) => t.name.startsWith("flora-scan-") && (t.image as { width?: number })?.width === size);
 
 const species = [FLORA_SPECIES.ladyFern];
+const fernCells = floraCellsForSpecies(species);
+const expectedFetches = fernCells.length * 2;
 const make = () => createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species });
 
-test("two flora sets share one pair of scan atlases, disposed once, with the last", async () => {
-  assert.notEqual(FLORA_SCAN_WIDTH, FLORA_ATLAS_WIDTH, "the scans and the drawn atlas can be told apart by size");
+test("two flora sets share one pair of scan DataArrayTextures, disposed once, with the last", async () => {
+  assert.notEqual(FLORA_SCAN_CELL, FLORA_ATLAS_CELL, "full scan layers and procedural layers differ in size");
   const a = make();
   const b = make();
   assert.equal(await a.ready, true);
   assert.equal(await b.ready, true);
-  assert.equal(fetches, 2, "the two atlas pictures are fetched once for both");
+  assert.equal(fetches, expectedFetches, `only the ${fernCells.length} needed cell pairs are fetched once for both`);
   assert.equal(floraScanAtlasesInUse(), 2);
   a.dispose();
   assert.equal(floraScanAtlasesInUse(), 1);
-  assert.equal(scanDisposals().length, 0, "the shared atlases stay while another set holds them");
+  assert.equal(scanDisposals().length, 0, "the shared arrays stay while another set holds them");
   b.dispose();
   assert.equal(floraScanAtlasesInUse(), 0);
   const shared = scanDisposals();
-  assert.equal(shared.length, 2, "both atlases disposed with the last set");
+  assert.equal(shared.length, 2, "both scan arrays disposed with the last set");
+  assert.equal((shared[0][0].image as { depth?: number }).depth, fernCells.length);
   // No texture, placeholders included, is disposed twice.
   for (const [t, n] of disposals) assert.equal(n, 1, `${t.constructor.name} ${t.image?.width}x${t.image?.height} disposed ${n} times`);
   b.dispose(); // twice is harmless
   for (const [, n] of disposals) assert.equal(n, 1);
 });
 
-test("a set made after all were disposed has its atlases made again, without fetching again", async () => {
+test("a set made after all were disposed has its scan arrays made again, without fetching again", async () => {
   disposals.clear();
   const c = make();
   assert.equal(await c.ready, true);
-  assert.equal(fetches, 2, "the texels were kept");
+  assert.equal(fetches, expectedFetches, "the cell blobs & texels were kept");
   c.dispose();
   assert.equal(scanDisposals().length, 2, "its own pair, disposed with it");
   assert.equal(floraScanAtlasesInUse(), 0);
@@ -82,5 +94,61 @@ test("a set disposed before its scans arrive holds nothing afterwards, beside a 
   kept.dispose();
   assert.equal(floraScanAtlasesInUse(), 0);
   assert.equal(scanDisposals().length, 2);
+  for (const [, n] of disposals) assert.equal(n, 1);
+});
+
+test("scans: \"half\" shares 128x128 DataArrayTextures without extra fetches and disposes cleanly", async () => {
+  disposals.clear();
+  const h1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, scans: "half" });
+  const h2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, scans: "half" });
+  assert.equal(await h1.ready, true);
+  assert.equal(await h2.ready, true);
+  assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");
+  assert.equal(floraScanAtlasesInUse(), 2);
+  h1.dispose();
+  assert.equal(floraScanAtlasesInUse(), 1);
+  assert.equal(scanDisposals(FLORA_SCAN_HALF_CELL).length, 0);
+  h2.dispose();
+  assert.equal(floraScanAtlasesInUse(), 0);
+  const half = scanDisposals(FLORA_SCAN_HALF_CELL);
+  assert.equal(half.length, 2, "both 128x128 half-res arrays disposed on last holder");
+  assert.equal((half[0][0].image as { depth?: number }).depth, fernCells.length);
+  for (const [, n] of disposals) assert.equal(n, 1);
+});
+
+test("quality: \"hero\" and quality: \"high\" share \"full\" 256x256 DataArrayTextures without extra fetches and dispose cleanly", async () => {
+  disposals.clear();
+  const k1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, quality: "high" });
+  const k2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, quality: "hero" });
+  assert.equal(await k1.ready, true);
+  assert.equal(await k2.ready, true);
+  assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");
+  assert.equal(floraScanAtlasesInUse(), 2);
+  k1.dispose();
+  assert.equal(floraScanAtlasesInUse(), 1);
+  assert.equal(scanDisposals(FLORA_SCAN_CELL).length, 0);
+  k2.dispose();
+  assert.equal(floraScanAtlasesInUse(), 0);
+  assert.equal(scanDisposals(FLORA_SCAN_CELL).length, 2, "both 256x256 full-res arrays disposed on last holder");
+  for (const [, n] of disposals) assert.equal(n, 1);
+});
+
+test("incremental subsetting only fetches newly added cells and packs exact layer count", async () => {
+  disposals.clear();
+  const combo = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.heather];
+  const comboCells = floraCellsForSpecies(combo);
+  const newCells = comboCells.filter((c) => !fernCells.includes(c));
+  const f = createFlora({
+    instances: packFlora([{ x: 0, z: 0, species: 0 }, { x: 1, z: 0, species: 1 }], combo),
+    species: combo,
+  });
+  assert.equal(await f.ready, true);
+  assert.equal(fetches, expectedFetches + newCells.length * 2, "reuses already cached ladyFern cells and fetches only new heather cells");
+  assert.equal(floraScanAtlasesInUse(), 1);
+  f.dispose();
+  assert.equal(floraScanAtlasesInUse(), 0);
+  const disp = scanDisposals(FLORA_SCAN_CELL);
+  assert.equal(disp.length, 2);
+  assert.equal((disp[0][0].image as { depth?: number }).depth, comboCells.length);
   for (const [, n] of disposals) assert.equal(n, 1);
 });

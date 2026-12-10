@@ -15,10 +15,14 @@ import { type StudioCaptureReply, type StudioShot, canvasShot, connectStudio, yi
 import {
   ALL_ROCK_SPECIES,
   ROCK_ARCHETYPES,
+  ROCK_LOOKS,
+  ROCK_PRESETS,
   ROCK_SPECIES_RULES,
+  type RockLook,
   type RockPlacement,
   type RockSpecies,
   type Rocks,
+  applyRockPreset,
   createRocks,
   packRocks,
   parseRockSpecies,
@@ -30,10 +34,12 @@ const VIEWS = ["near", "distant", "telephoto"] as const;
 const LIGHTS = ["morning", "noon", "backlit", "overcast"] as const;
 const GROUNDS = ["flat", "slope"] as const;
 const LAYOUTS = ["group", "single"] as const;
+const PRESETS = ["desktop", "phone"] as const;
 type View = (typeof VIEWS)[number];
 type Light = (typeof LIGHTS)[number];
 type Ground = (typeof GROUNDS)[number];
 type Layout = (typeof LAYOUTS)[number];
+type PresetName = (typeof PRESETS)[number];
 
 const q = new URLSearchParams(location.search);
 const pick = <T extends string>(k: string, all: readonly T[], d: T): T => (all as readonly string[]).includes(q.get(k) ?? "") ? (q.get(k) as T) : d;
@@ -42,6 +48,8 @@ const state = {
   light: pick("light", LIGHTS, "morning"),
   ground: pick("ground", GROUNDS, "flat"),
   layout: pick("layout", LAYOUTS, "group"),
+  look: pick("look", ROCK_LOOKS, "real"),
+  preset: pick("preset", PRESETS, "desktop"),
   scaleRef: q.get("scaleRef") !== "0",
   plate: q.get("plate") !== "0",
   wetness: 0.1,
@@ -191,8 +199,10 @@ async function start(status: HTMLElement): Promise<void> {
     rocks = createRocks({
       instances: packRocks(placements, [working], groundAt),
       species: [working],
+      look: state.look,
       world: { ground: (xz) => xz.x.mul(k) },
     });
+    applyRockPreset(rocks, ROCK_PRESETS[state.preset]);
     const made = rocks;
     void made.ready.then((ok) => {
       if (made === rocks) scans = ok ? "scans loaded" : "scans unavailable (placeholder look)";
@@ -274,7 +284,7 @@ async function start(status: HTMLElement): Promise<void> {
   };
 
   const syncUrl = () => {
-    const u = new URLSearchParams({ species: base.id, view: state.view, light: state.light, ground: state.ground, layout: state.layout });
+    const u = new URLSearchParams({ species: base.id, view: state.view, light: state.light, ground: state.ground, layout: state.layout, look: state.look, preset: state.preset });
     history.replaceState(null, "", `?${u}`);
   };
 
@@ -283,6 +293,8 @@ async function start(status: HTMLElement): Promise<void> {
     ["light-seg", "light", () => state.light, (v) => ((state.light = v as Light), applyLight())],
     ["ground-seg", "ground", () => state.ground, (v) => ((state.ground = v as Ground), placeGround(), (dirty = true), setView(state.view))],
     ["layout-seg", "layout", () => state.layout, (v) => ((state.layout = v as Layout), (dirty = true))],
+    ["look-seg", "look", () => state.look, (v) => ((state.look = v as RockLook), (dirty = true))],
+    ["preset-seg", "preset", () => state.preset, (v) => ((state.preset = v as PresetName), rocks && applyRockPreset(rocks, ROCK_PRESETS[state.preset]))],
   ];
   const syncSegs = () => {
     for (const [id, attr, get] of segs) {
@@ -417,7 +429,7 @@ async function start(status: HTMLElement): Promise<void> {
   };
 
   // --- The studio: pushes and captures from the MCP server, through the same validator as the panel. ---
-  type Push = { speciesId?: string; species?: unknown; view?: View; light?: Light; ground?: Ground; layout?: Layout; wetness?: number; snow?: number; moss?: number; lichen?: number };
+  type Push = { speciesId?: string; species?: unknown; view?: View; light?: Light; ground?: Ground; layout?: Layout; look?: RockLook; preset?: PresetName; wetness?: number; snow?: number; moss?: number; lichen?: number };
   const applyPush = (s: Push): string | null => {
     if (s.species !== undefined) {
       const why = importPreset(s.species);
@@ -430,6 +442,8 @@ async function start(status: HTMLElement): Promise<void> {
     if (s.light && LIGHTS.includes(s.light)) state.light = s.light;
     if (s.ground && GROUNDS.includes(s.ground) && s.ground !== state.ground) ((state.ground = s.ground), placeGround(), (dirty = true));
     if (s.layout && LAYOUTS.includes(s.layout) && s.layout !== state.layout) ((state.layout = s.layout), (dirty = true));
+    if (s.look && ROCK_LOOKS.includes(s.look) && s.look !== state.look) ((state.look = s.look), (dirty = true));
+    if (s.preset && PRESETS.includes(s.preset)) ((state.preset = s.preset), rocks && applyRockPreset(rocks, ROCK_PRESETS[state.preset]));
     for (const k of ["wetness", "snow", "moss", "lichen"] as const) if (typeof s[k] === "number" && Number.isFinite(s[k])) state[k] = s[k]!;
     applyLight();
     setView(s.view && VIEWS.includes(s.view) ? s.view : state.view);

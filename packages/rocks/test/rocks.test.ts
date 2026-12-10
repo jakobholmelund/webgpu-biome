@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_SCAN_IDS, ROCK_SPECIES, evalRockDistanceScale, evalRockVertexWorld, makeRockGeometry } from "../src/index.ts";
+import { ALL_ROCK_SPECIES, ROCK_ARCHETYPES, ROCK_SCAN_IDS, ROCK_SPECIES, cliffFormForScanLayer, evalRockDistanceScale, evalRockVertexWorld, makeRockGeometry, type RockCliffForm } from "../src/index.ts";
 
 test("all 14 ROCK_SPECIES have valid positive dimensions, embed fractions, and hex colors", () => {
   assert.equal(ALL_ROCK_SPECIES.length, 14);
@@ -106,4 +106,48 @@ test("a crag is a steep-sided block with a level crest, not a dome", () => {
   assert.ok(Math.max(...inner) - Math.min(...inner) < 0.25, `crest ${inner.map((v) => v.toFixed(2)).join(" ")}`);
   assert.ok(Math.min(...inner) > 0.8, "the crest stays high along the crag");
   assert.ok(steep / mid > 0.5, `most of the mid-height surface is near-vertical (${(steep / mid).toFixed(2)})`);
+});
+
+test("rock geometry supports 3 variants per form, tier-1 low-poly LODs, and all 4 lithology cliff forms", () => {
+  const cliffForms: RockCliffForm[] = ["bedded", "foliated", "columnar", "massive"];
+  assert.equal(cliffFormForScanLayer(0), "massive");
+  assert.equal(cliffFormForScanLayer(1), "foliated");
+  assert.equal(cliffFormForScanLayer(2), "bedded");
+  assert.equal(cliffFormForScanLayer(4), "columnar");
+
+  for (const arch of ROCK_ARCHETYPES) {
+    const hi = makeRockGeometry(arch, { variant: 0, tier: 0 });
+    const lo = makeRockGeometry(arch, { variant: 0, tier: 1 });
+    assert.ok((lo.index?.count ?? 0) < (hi.index?.count ?? 0) * 0.45, `${arch} tier 1 reduces triangles substantially`);
+    const v0 = hi.getAttribute("position").array as Float32Array;
+    const v1 = makeRockGeometry(arch, { variant: 1, tier: 0 }).getAttribute("position").array as Float32Array;
+    const v2 = makeRockGeometry(arch, { variant: 2, tier: 0 }).getAttribute("position").array as Float32Array;
+    let diff01 = 0;
+    let diff12 = 0;
+    for (let i = 0; i < Math.min(v0.length, v1.length, v2.length); i++) {
+      diff01 += Math.abs(v0[i] - v1[i]);
+      diff12 += Math.abs(v1[i] - v2[i]);
+    }
+    assert.ok(diff01 > 1, `${arch} variant 0 vs 1 differ`);
+    assert.ok(diff12 > 1, `${arch} variant 1 vs 2 differ`);
+  }
+
+  for (const cliffForm of cliffForms) {
+    const g = makeRockGeometry("cliff", { cliffForm, variant: 1, tier: 0 });
+    const p = g.attributes.position.array as Float32Array;
+    const n = g.attributes.normal.array as Float32Array;
+    let maxY = -Infinity;
+    let frontZ = 0;
+    let rearZ = 0;
+    for (let i = 0; i < p.length; i += 3) {
+      assert.ok(Number.isFinite(p[i]) && Number.isFinite(p[i + 1]) && Number.isFinite(p[i + 2]));
+      const nLen = Math.hypot(n[i], n[i + 1], n[i + 2]);
+      assert.ok(Math.abs(nLen - 1) < 1e-4, `${cliffForm} unit normal`);
+      if (p[i + 1] > maxY) maxY = p[i + 1];
+      if (p[i + 2] > 0.2) frontZ++;
+      if (p[i + 2] < -0.2) rearZ++;
+    }
+    assert.ok(maxY > 0.85, `${cliffForm} keeps crest height`);
+    assert.ok(frontZ > 0 && rearZ > 0, `${cliffForm} spans front face and rear hillside skirt`);
+  }
 });
