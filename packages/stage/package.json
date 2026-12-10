@@ -1,6 +1,6 @@
 {
   "name": "webgpu-stage",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared Three.js WebGPU stage kernel: renderer boot, async pipelines, TSL helpers, sun shadows, atmosphere/sky dome, post-processing pipeline, and procedural look textures.",
   "license": "MIT",
   "repository": {
