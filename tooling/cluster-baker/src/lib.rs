@@ -2,6 +2,7 @@ pub mod dag;
 pub mod format;
 pub mod gltf_load;
 pub mod procedural;
+pub mod raw_mesh;
 pub mod voxel;
 
 use std::collections::{HashMap, HashSet};
@@ -1953,5 +1954,195 @@ mod tests {
         let (mut bad_flag, _) = bake_cmesh(&cliff, &BakeConfig::default()).expect("bake cliff");
         bad_flag.clusters[0].prim_flags_and_bone |= CLUSTER_FLAG_VOXEL;
         assert!(CmeshData::from_bytes(&bad_flag.to_bytes()).is_err());
+    }
+
+    #[test]
+    fn four_rock_archetypes_bake_crack_free_and_remain_distinct() {
+        let crag = crate::procedural::generate_procedural_unit_rock(24, 77);
+        let erratic = crate::procedural::generate_procedural_unit_erratic(24, 101);
+        let karst = crate::procedural::generate_procedural_unit_karst(24, 202);
+        let basalt = crate::procedural::generate_procedural_unit_basalt(24, 303);
+
+        let stats = [
+            ("crag", &crag),
+            ("erratic", &erratic),
+            ("karst", &karst),
+            ("basalt", &basalt),
+        ];
+
+        let mut mean_r = Vec::new();
+        for (idx, (name, mesh)) in stats.iter().enumerate() {
+            // Check unit coordinate space bounds
+            for p in &mesh.positions {
+                assert!(
+                    p[0].is_finite() && p[1].is_finite() && p[2].is_finite(),
+                    "{name}: non-finite vertex"
+                );
+                assert!(p[0].abs() <= 1.09 && p[1] >= -0.43 && p[1] <= 1.03 && p[2] >= -1.06 && p[2] <= 0.91,
+                    "{name}: vertex out of unit rock bounds: {p:?}");
+            }
+            let r_avg = mesh
+                .positions
+                .iter()
+                .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+                .sum::<f32>()
+                / (mesh.positions.len() as f32);
+            mean_r.push(r_avg);
+
+            let (cmesh, bake_stats) =
+                bake_cmesh(mesh, &BakeConfig::default()).expect("rock archetype bake");
+            assert!(bake_stats.dag_levels >= 2, "{name}: expected multi-level DAG");
+            let parsed = CmeshData::from_bytes(&cmesh.to_bytes()).expect("roundtrip rock cmesh");
+            let summary = verify_random_cuts(&parsed, 75, 25, true, 0xABCD_0000 + (idx as u64))
+                .expect("100 random cuts must have 0 cracks");
+            assert_eq!(summary.total_cuts, 100);
+            assert!(summary.distinct_dag_levels_seen >= 2);
+        }
+
+        // Compare pairwise vertex displacement RMS to verify the 4 shapes are genuinely distinct
+        for a in 0..stats.len() {
+            for b in (a + 1)..stats.len() {
+                let pa = &stats[a].1.positions;
+                let pb = &stats[b].1.positions;
+                assert_eq!(pa.len(), pb.len());
+                let rms = (pa
+                    .iter()
+                    .zip(pb.iter())
+                    .map(|(x, y)| {
+                        let dx = x[0] - y[0];
+                        let dy = x[1] - y[1];
+                        let dz = x[2] - y[2];
+                        dx * dx + dy * dy + dz * dz
+                    })
+                    .sum::<f32>()
+                    / (pa.len() as f32))
+                    .sqrt();
+                assert!(
+                    rms > 0.08,
+                    "{} and {} shapes too similar (rms={rms:.4})",
+                    stats[a].0,
+                    stats[b].0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn voxel_only_foliage_and_raw_mesh_round_trip_zero_missing_volume() {
+        use crate::format::{FLAG_HAS_BONES, FLAG_HAS_VOXELS};
+        use crate::procedural::generate_procedural_broadleaf_bough;
+        use crate::raw_mesh::{
+            RMESH_FLAG_HAS_TRI_META, RMESH_FLAG_HAS_UVS, RMESH_MAGIC, RMESH_VERSION,
+            load_raw_mesh_bytes,
+        };
+
+        let mut bough = generate_procedural_broadleaf_bough(18, 42, false);
+        // Strip wood triangles to test pure voxel-only crown .cmesh (0 vertices, 0 index bytes)
+        let mut pure_foliage = SourceMesh {
+            positions: bough.positions.clone(),
+            normals: bough.normals.clone(),
+            uvs: bough.uvs.iter().map(|_| [0.45f32, 0.5f32]).collect(),
+            indices: Vec::new(),
+            has_uvs: true,
+            tri_materials: Vec::new(),
+            tri_is_foliage: Vec::new(),
+            tri_bones: Vec::new(),
+            tri_colors: Vec::new(),
+        };
+        for (ti, tri) in bough.indices.chunks_exact(3).enumerate() {
+            if !bough.tri_is_foliage[ti] {
+                continue;
+            }
+            pure_foliage.indices.extend_from_slice(tri);
+            pure_foliage.tri_materials.push(bough.tri_materials[ti]);
+            pure_foliage.tri_is_foliage.push(true);
+            pure_foliage.tri_bones.push((ti % 3 + 1) as u16);
+            pure_foliage.tri_colors.push(bough.tri_colors[ti]);
+        }
+        bough = pure_foliage;
+
+        // Serialize to .rmesh binary and parse back
+        let vc = bough.positions.len() as u32;
+        let tc = (bough.indices.len() / 3) as u32;
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&RMESH_MAGIC.to_le_bytes());
+        raw.extend_from_slice(&RMESH_VERSION.to_le_bytes());
+        raw.extend_from_slice(&vc.to_le_bytes());
+        raw.extend_from_slice(&tc.to_le_bytes());
+        raw.extend_from_slice(&(RMESH_FLAG_HAS_UVS | RMESH_FLAG_HAS_TRI_META).to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        for p in &bough.positions {
+            for c in p {
+                raw.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for n in &bough.normals {
+            for c in n {
+                raw.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for u in &bough.uvs {
+            for c in u {
+                raw.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for i in &bough.indices {
+            raw.extend_from_slice(&i.to_le_bytes());
+        }
+        for m in &bough.tri_materials {
+            raw.extend_from_slice(&m.to_le_bytes());
+        }
+        while raw.len() % 4 != 0 {
+            raw.push(0);
+        }
+        for &f in &bough.tri_is_foliage {
+            raw.push(if f { 1 } else { 0 });
+        }
+        while raw.len() % 4 != 0 {
+            raw.push(0);
+        }
+        for b in &bough.tri_bones {
+            raw.extend_from_slice(&b.to_le_bytes());
+        }
+        while raw.len() % 4 != 0 {
+            raw.push(0);
+        }
+        for col in &bough.tri_colors {
+            for c in col {
+                raw.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+
+        let loaded = load_raw_mesh_bytes(&raw).expect("parse .rmesh");
+        assert_eq!(loaded.indices.len(), bough.indices.len());
+        assert_eq!(loaded.tri_bones.len(), tc as usize);
+
+        let cfg = BakeConfig {
+            voxelize_foliage: true,
+            voxel_only_foliage: true,
+            voxel_group_size: 4,
+            voxel_leaf_group_size: 2,
+            voxel_error_scale: 0.48,
+            foliage_uv_crown_ao: true,
+            ..Default::default()
+        };
+        let (baked, stats) = bake_cmesh(&loaded, &cfg).expect("bake voxel-only crown");
+        assert_eq!(stats.vertex_count, 0, "voxel-only crown should emit 0 vertices");
+        assert_eq!(stats.index_byte_count, 0, "voxel-only crown should emit 0 index bytes");
+        assert_eq!(stats.foliage_tri_cluster_count, 0);
+        assert!(stats.voxel_brick_count >= 6);
+        assert_ne!(baked.header.flags & FLAG_HAS_VOXELS, 0);
+        assert_ne!(baked.header.flags & FLAG_HAS_BONES, 0);
+
+        let bytes = baked.to_bytes();
+        let parsed = CmeshData::from_bytes(&bytes).expect("round-trip voxel-only .cmesh");
+        assert_eq!(parsed.voxel_bricks.len(), stats.voxel_brick_count);
+
+        let summary = verify_foliage_voxel_cuts(&parsed, &loaded, 75, 25, 0xC80A_1234)
+            .expect("voxel-only crown 100 cuts must have 0 missing volume");
+        assert_eq!(summary.missing_volume_triangles, 0);
+        assert_eq!(summary.cuts_with_foliage_tris, 0);
+        assert_eq!(summary.cuts_with_voxels, 100);
+        assert!(summary.distinct_dag_levels_seen >= 2);
     }
 }

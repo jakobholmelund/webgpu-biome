@@ -38,6 +38,7 @@ pub struct BuiltVoxelBrick {
     pub sum_albedo: [f32; 3],  // area-weighted sum of albedo RGB
     pub sum_tint: [f32; 3],    // area-weighted sum of seasonal tint RGB
     pub avg_normal: [f32; 3],  // brick-wide outward-consistent macro normal
+    pub octant_crown_ao: [f32; 8], // macro crown sky visibility (0..1) per octant
 }
 
 #[inline]
@@ -153,10 +154,11 @@ pub fn fit_sggx_sigma_vert(moment_diag: [f32; 3], total_area: f32) -> f32 {
     ((v_xz + eps) / (v_y + eps)).sqrt().clamp(SGGX_SIGMA_MIN, SGGX_SIGMA_MAX)
 }
 
-/// Compute per-octant volumetric self-shadowing AO inside the 4x4x4 occupancy mask.
+/// Compute per-octant volumetric self-shadowing AO inside the 4x4x4 occupancy mask,
+/// modulated by optional macro crown sky-visibility per octant (`oct_crown_ao` in `0..1`).
 /// Cells on the exterior/upper canopy receive high AO (~0.85..1.0), while interior
-/// cells surrounded by occupied neighbors or shaded from above darken realistically (~0.28..0.65).
-fn compute_octant_ao(occ: u64) -> [u32; 2] {
+/// cells surrounded by occupied neighbors or shaded from above darken realistically (~0.18..0.65).
+fn compute_octant_ao(occ: u64, oct_crown_ao: Option<&[f32; 8]>) -> [u32; 2] {
     let is_occ = |x: i32, y: i32, z: i32| -> bool {
         if !(0..4).contains(&x) || !(0..4).contains(&y) || !(0..4).contains(&z) {
             return false;
@@ -198,7 +200,12 @@ fn compute_octant_ao(occ: u64) -> [u32; 2] {
                     }
                 }
                 if cnt > 0.0 {
-                    oct_ao[oct] = sum / cnt;
+                    let local_ao = sum / cnt;
+                    oct_ao[oct] = if let Some(crown_ao) = oct_crown_ao {
+                        (local_ao * 0.30 + crown_ao[oct].clamp(0.0, 1.0) * 0.70).clamp(0.24, 1.0)
+                    } else {
+                        local_ao
+                    };
                 }
             }
         }
@@ -216,12 +223,16 @@ fn default_foliage_optics(material_id: u16, sigma_vert: f32) -> (f32, f32, f32, 
     // Returns (gloss, underside_flash, transmittance, seasonal_tint)
     match material_id {
         2 => {
-            // Pine needles: moderate cuticle wax, low underside flash, moderate light transmission
+            // Pine/conifer needles: moderate cuticle wax, low underside flash, moderate light transmission
             (0.14f32.clamp(SGGX_GLOSS_MIN, SGGX_GLOSS_MAX), 0.05, 0.34, [0.16, 0.25, 0.08])
         }
         4 => {
             // Weeping curtains: slender hanging blades catch bright pale-silver flashes in gusts
             (0.20, 0.36, 0.56, [0.34, 0.42, 0.14])
+        }
+        5 => {
+            // Palm fronds: waxy glossy pinnate/fan leaflets with moderate translucency
+            (0.24, 0.14, 0.42, [0.42, 0.56, 0.16])
         }
         _ => {
             // Broadleaf pads: glossy cuticle, wind-flipped silver-pale underside flash, warm autumn tint
@@ -268,6 +279,16 @@ fn compute_occupied_cull_sphere(origin: [f32; 3], step: f32, occ: u64) -> [f32; 
 /// Conservatively voxelize a set of foliage triangles into a `4x4x4` SGGX `VoxelBrick`.
 /// Every triangle is tested against every candidate cell via exact 13-axis SAT overlap.
 pub fn voxelize_triangles_into_brick(tris: &[FoliageTriangle]) -> Option<BuiltVoxelBrick> {
+    voxelize_triangles_into_brick_ex(tris, None, None)
+}
+
+/// Extended conservative `4x4x4` SGGX voxelizer accepting optional per-triangle macro crown AO
+/// (`0..1`, e.g. from Cambium `LightVolume`/`tw.sky`) and authored outward macro normals (`lobeN`).
+pub fn voxelize_triangles_into_brick_ex(
+    tris: &[FoliageTriangle],
+    tri_crown_ao: Option<&[f32]>,
+    tri_macro_normals: Option<&[[f32; 3]]>,
+) -> Option<BuiltVoxelBrick> {
     if tris.is_empty() {
         return None;
     }
@@ -309,12 +330,25 @@ pub fn voxelize_triangles_into_brick(tris: &[FoliageTriangle]) -> Option<BuiltVo
     let mut sum_albedo = [0.0f32; 3];
     let mut oct_norm_acc = [[0.0f32; 3]; 8];
     let mut oct_luma_acc = [0.0f32; 8];
+    let mut oct_ao_acc = [0.0f32; 8];
     let mut oct_area_acc = [0.0f32; 8];
     let mut mat_area: BTreeMap<u16, f32> = BTreeMap::new();
+    let has_crown_ao = tri_crown_ao.is_some_and(|s| s.len() == tris.len());
+    let has_macro_n = tri_macro_normals.is_some_and(|s| s.len() == tris.len());
 
-    for t in tris {
+    for (ti, t) in tris.iter().enumerate() {
         let area = t.area.max(1e-8);
         let n = normalize3(t.normal, [0.0, 1.0, 0.0]);
+        let tri_ao = if has_crown_ao {
+            tri_crown_ao.unwrap()[ti].clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
+        let authored_outward = if has_macro_n {
+            Some(normalize3(tri_macro_normals.unwrap()[ti], [0.0, 1.0, 0.0]))
+        } else {
+            None
+        };
         total_area += area;
         moment_diag[0] += area * n[0] * n[0];
         moment_diag[1] += area * n[1] * n[1];
@@ -357,26 +391,41 @@ pub fn voxelize_triangles_into_brick(tris: &[FoliageTriangle]) -> Option<BuiltVo
                         hit_any = true;
 
                         let oct = (x >> 1) | ((y >> 1) << 1) | ((z >> 1) << 2);
-                        let outward = normalize3(
-                            [
-                                cell_c[0] - center[0],
-                                cell_c[1] - center[1] + brick_size * 0.25,
-                                cell_c[2] - center[2],
-                            ],
-                            [0.0, 1.0, 0.0],
-                        );
+                        let outward = authored_outward.unwrap_or_else(|| {
+                            normalize3(
+                                [
+                                    cell_c[0] - center[0],
+                                    cell_c[1] - center[1] + brick_size * 0.25,
+                                    cell_c[2] - center[2],
+                                ],
+                                [0.0, 1.0, 0.0],
+                            )
+                        });
                         // Orient double-sided/back-facing leaf normals into outward crown hemisphere
                         let oriented_n = if dot3(n, outward) < 0.0 {
                             [-n[0], -n[1], -n[2]]
                         } else {
                             n
                         };
+                        let blended_n = if let Some(mn) = authored_outward {
+                            normalize3(
+                                [
+                                    oriented_n[0] * 0.35 + mn[0] * 0.65,
+                                    oriented_n[1] * 0.35 + mn[1] * 0.65,
+                                    oriented_n[2] * 0.35 + mn[2] * 0.65,
+                                ],
+                                mn,
+                            )
+                        } else {
+                            oriented_n
+                        };
                         let w = area;
-                        oct_norm_acc[oct][0] += oriented_n[0] * w;
-                        oct_norm_acc[oct][1] += oriented_n[1] * w;
-                        oct_norm_acc[oct][2] += oriented_n[2] * w;
+                        oct_norm_acc[oct][0] += blended_n[0] * w;
+                        oct_norm_acc[oct][1] += blended_n[1] * w;
+                        oct_norm_acc[oct][2] += blended_n[2] * w;
                         let lum = 0.2126 * t.albedo[0] + 0.7152 * t.albedo[1] + 0.0722 * t.albedo[2];
                         oct_luma_acc[oct] += lum * w;
+                        oct_ao_acc[oct] += tri_ao * w;
                         oct_area_acc[oct] += w;
                     }
                 }
@@ -466,7 +515,13 @@ pub fn voxelize_triangles_into_brick(tris: &[FoliageTriangle]) -> Option<BuiltVo
         octant_luma_var[oct >> 2] |= byte_val << ((oct & 3) * 8);
     }
 
-    let octant_ao = compute_octant_ao(occ);
+    let mut octant_crown_ao = [1.0f32; 8];
+    for oct in 0..8 {
+        if has_crown_ao && oct_area_acc[oct] > 1e-10 {
+            octant_crown_ao[oct] = (oct_ao_acc[oct] / oct_area_acc[oct]).clamp(0.05, 1.0);
+        }
+    }
+    let octant_ao = compute_octant_ao(occ, if has_crown_ao { Some(&octant_crown_ao) } else { None });
     let flash_norm = (underside_flash / SGGX_FLASH_MAX).clamp(0.0, 1.0);
     let brick = VoxelBrick {
         occupancy_lo: (occ & 0xFFFF_FFFF) as u32,
@@ -507,6 +562,7 @@ pub fn voxelize_triangles_into_brick(tris: &[FoliageTriangle]) -> Option<BuiltVo
         sum_albedo,
         sum_tint,
         avg_normal,
+        octant_crown_ao,
     })
 }
 
@@ -578,7 +634,9 @@ pub fn merge_child_bricks_into_parent(children: &[&BuiltVoxelBrick]) -> Option<B
     let mut sum_dens = 0.0f32;
     let mut oct_norm_acc = [[0.0f32; 3]; 8];
     let mut oct_luma_acc = [0.0f32; 8];
+    let mut oct_ao_acc = [0.0f32; 8];
     let mut oct_area_acc = [0.0f32; 8];
+    let mut any_crown_ao = false;
     let mut mat_area: BTreeMap<u16, f32> = BTreeMap::new();
 
     for ch in children {
@@ -615,6 +673,10 @@ pub fn merge_child_bricks_into_parent(children: &[&BuiltVoxelBrick]) -> Option<B
                     }
                     let c_oct = (cx >> 1) | ((cy >> 1) << 1) | ((cz >> 1) << 2);
                     let cn = ch.brick.octant_normal(c_oct);
+                    let c_ao = ch.octant_crown_ao[c_oct];
+                    if c_ao < 0.999 {
+                        any_crown_ao = true;
+                    }
 
                     let vx0 = o[0] + (cx as f32) * st;
                     let vy0 = o[1] + (cy as f32) * st;
@@ -640,6 +702,7 @@ pub fn merge_child_bricks_into_parent(children: &[&BuiltVoxelBrick]) -> Option<B
                                 oct_norm_acc[p_oct][1] += cn[1] * per_vox_w;
                                 oct_norm_acc[p_oct][2] += cn[2] * per_vox_w;
                                 oct_luma_acc[p_oct] += ch_luma * per_vox_w;
+                                oct_ao_acc[p_oct] += c_ao * per_vox_w;
                                 oct_area_acc[p_oct] += per_vox_w;
                             }
                         }
@@ -712,7 +775,13 @@ pub fn merge_child_bricks_into_parent(children: &[&BuiltVoxelBrick]) -> Option<B
         octant_luma_var[oct >> 2] |= (q_bright | (q_warm << 4)) << ((oct & 3) * 8);
     }
 
-    let octant_ao = compute_octant_ao(occ);
+    let mut octant_crown_ao = [1.0f32; 8];
+    for oct in 0..8 {
+        if any_crown_ao && oct_area_acc[oct] > 1e-10 {
+            octant_crown_ao[oct] = (oct_ao_acc[oct] / oct_area_acc[oct]).clamp(0.05, 1.0);
+        }
+    }
+    let octant_ao = compute_octant_ao(occ, if any_crown_ao { Some(&octant_crown_ao) } else { None });
     let occupied_count = occ.count_ones() as u8;
     let flash_norm = (underside_flash / SGGX_FLASH_MAX).clamp(0.0, 1.0);
     let brick = VoxelBrick {
@@ -742,5 +811,457 @@ pub fn merge_child_bricks_into_parent(children: &[&BuiltVoxelBrick]) -> Option<B
         sum_albedo,
         sum_tint,
         avg_normal: normalize3(brick_norm_sum, [0.0, 1.0, 0.0]),
+        octant_crown_ao,
+    })
+}
+
+struct SparseBrickAccum {
+    occ: u64,
+    total_area: f32,
+    moment_diag: [f32; 3],
+    sum_albedo: [f32; 3],
+    oct_norm_acc: [[f32; 3]; 8],
+    oct_luma_acc: [f32; 8],
+    oct_ao_acc: [f32; 8],
+    oct_area_acc: [f32; 8],
+    mat_area: BTreeMap<u16, f32>,
+}
+
+impl SparseBrickAccum {
+    fn new() -> Self {
+        Self {
+            occ: 0,
+            total_area: 0.0,
+            moment_diag: [0.0; 3],
+            sum_albedo: [0.0; 3],
+            oct_norm_acc: [[0.0; 3]; 8],
+            oct_luma_acc: [0.0; 8],
+            oct_ao_acc: [0.0; 8],
+            oct_area_acc: [0.0; 8],
+            mat_area: BTreeMap::new(),
+        }
+    }
+}
+
+/// Build strictly disjoint, uniform-step `4x4x4` SGGX leaf `VoxelBrick`s aligned on an integer
+/// sparse voxel grid anchored at `grid_origin` with uniform voxel cell width `step`.
+///
+/// Unlike meshlet-AABB voxelization (which creates overlapping variable-step bricks), every brick
+/// `(bx, by, bz)` covers the exact disjoint cube `[grid_origin + 4*step*(bx,by,bz) .. +4*step]`,
+/// stamping every triangle centroid (plus edge midpoints for wide leaves/fronds) for 100% centroid
+/// coverage without conservative-SAT silhouette bloat.
+pub fn build_sparse_octree_leaf_bricks(
+    tris: &[FoliageTriangle],
+    tri_crown_ao: Option<&[f32]>,
+    tri_macro_normals: Option<&[[f32; 3]]>,
+    grid_origin: [f32; 3],
+    step: f32,
+) -> BTreeMap<(i32, i32, i32), BuiltVoxelBrick> {
+    let mut accum: BTreeMap<(i32, i32, i32), SparseBrickAccum> = BTreeMap::new();
+    if tris.is_empty() || step <= 1e-8 {
+        return BTreeMap::new();
+    }
+    let inv_step = 1.0 / step;
+    let has_crown_ao = tri_crown_ao.is_some_and(|s| s.len() == tris.len());
+    let has_macro_n = tri_macro_normals.is_some_and(|s| s.len() == tris.len());
+
+    for (ti, t) in tris.iter().enumerate() {
+        let area = t.area.max(1e-8);
+        let n = normalize3(t.normal, [0.0, 1.0, 0.0]);
+        let tri_ao = if has_crown_ao {
+            tri_crown_ao.unwrap()[ti].clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
+        let authored_outward = if has_macro_n {
+            Some(normalize3(tri_macro_normals.unwrap()[ti], [0.0, 1.0, 0.0]))
+        } else {
+            None
+        };
+        let oriented_n = if let Some(mn) = authored_outward {
+            let on = if dot3(n, mn) < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
+            normalize3(
+                [
+                    on[0] * 0.35 + mn[0] * 0.65,
+                    on[1] * 0.35 + mn[1] * 0.65,
+                    on[2] * 0.35 + mn[2] * 0.65,
+                ],
+                mn,
+            )
+        } else {
+            n
+        };
+        let lum = 0.2126 * t.albedo[0] + 0.7152 * t.albedo[1] + 0.0722 * t.albedo[2];
+
+        let centroid = [
+            (t.p0[0] + t.p1[0] + t.p2[0]) / 3.0,
+            (t.p0[1] + t.p1[1] + t.p2[1]) / 3.0,
+            (t.p0[2] + t.p1[2] + t.p2[2]) / 3.0,
+        ];
+        // Sample centroid always (guarantees 100% coverage in verify_foliage_voxel_cuts);
+        // for long ribbons/fronds (> 0.75 * step), also stamp edge midpoints so thin fronds never stipple.
+        let mut samples = [centroid; 4];
+        let mut sample_count = 1usize;
+        let e01 = sub3(t.p1, t.p0);
+        let e12 = sub3(t.p2, t.p1);
+        let e20 = sub3(t.p0, t.p2);
+        let max_edge2 = dot3(e01, e01).max(dot3(e12, e12)).max(dot3(e20, e20));
+        if max_edge2 > (step * 0.75) * (step * 0.75) {
+            samples[1] = [
+                0.5 * (t.p0[0] + t.p1[0]),
+                0.5 * (t.p0[1] + t.p1[1]),
+                0.5 * (t.p0[2] + t.p1[2]),
+            ];
+            samples[2] = [
+                0.5 * (t.p1[0] + t.p2[0]),
+                0.5 * (t.p1[1] + t.p2[1]),
+                0.5 * (t.p1[2] + t.p2[2]),
+            ];
+            samples[3] = [
+                0.5 * (t.p2[0] + t.p0[0]),
+                0.5 * (t.p2[1] + t.p0[1]),
+                0.5 * (t.p2[2] + t.p0[2]),
+            ];
+            sample_count = 4;
+        }
+        let sample_w = area / (sample_count as f32);
+
+        for sp in &samples[..sample_count] {
+            let gx = (((sp[0] - grid_origin[0]) * inv_step).floor() as i32).max(0);
+            let gy = (((sp[1] - grid_origin[1]) * inv_step).floor() as i32).max(0);
+            let gz = (((sp[2] - grid_origin[2]) * inv_step).floor() as i32).max(0);
+            let bcoord = (gx.div_euclid(4), gy.div_euclid(4), gz.div_euclid(4));
+            let lx = gx.rem_euclid(4) as usize;
+            let ly = gy.rem_euclid(4) as usize;
+            let lz = gz.rem_euclid(4) as usize;
+            let bit = lx + (ly << 2) + (lz << 4);
+            let oct = (lx >> 1) | ((ly >> 1) << 1) | ((lz >> 1) << 2);
+
+            let entry = accum.entry(bcoord).or_insert_with(SparseBrickAccum::new);
+            entry.occ |= 1u64 << bit;
+            entry.total_area += sample_w;
+            entry.moment_diag[0] += sample_w * n[0] * n[0];
+            entry.moment_diag[1] += sample_w * n[1] * n[1];
+            entry.moment_diag[2] += sample_w * n[2] * n[2];
+            entry.sum_albedo[0] += sample_w * t.albedo[0];
+            entry.sum_albedo[1] += sample_w * t.albedo[1];
+            entry.sum_albedo[2] += sample_w * t.albedo[2];
+            *entry.mat_area.entry(t.material_id).or_insert(0.0) += sample_w;
+            entry.oct_norm_acc[oct][0] += oriented_n[0] * sample_w;
+            entry.oct_norm_acc[oct][1] += oriented_n[1] * sample_w;
+            entry.oct_norm_acc[oct][2] += oriented_n[2] * sample_w;
+            entry.oct_luma_acc[oct] += lum * sample_w;
+            entry.oct_ao_acc[oct] += tri_ao * sample_w;
+            entry.oct_area_acc[oct] += sample_w;
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    let cell_face = step * step;
+    for (bcoord, acc) in accum {
+        if acc.occ == 0 {
+            continue;
+        }
+        let origin = [
+            grid_origin[0] + (bcoord.0 * 4) as f32 * step,
+            grid_origin[1] + (bcoord.1 * 4) as f32 * step,
+            grid_origin[2] + (bcoord.2 * 4) as f32 * step,
+        ];
+        let dominant_mat = acc
+            .mat_area
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(&m, _)| m)
+            .unwrap_or(2);
+        let sigma_vert = fit_sggx_sigma_vert(acc.moment_diag, acc.total_area);
+        let (gloss, underside_flash, transmittance, seasonal_tint) =
+            default_foliage_optics(dominant_mat, sigma_vert);
+        let inv_area = 1.0 / acc.total_area.max(1e-10);
+        let avg_albedo = [
+            (acc.sum_albedo[0] * inv_area).clamp(0.02, 0.98),
+            (acc.sum_albedo[1] * inv_area).clamp(0.02, 0.98),
+            (acc.sum_albedo[2] * inv_area).clamp(0.02, 0.98),
+        ];
+        let avg_luma = (0.2126 * avg_albedo[0] + 0.7152 * avg_albedo[1] + 0.0722 * avg_albedo[2]).max(1e-4);
+        let occupied_count = acc.occ.count_ones() as u8;
+        let density = (acc.total_area / (cell_face * (occupied_count as f32).max(1.0) * 1.4)).clamp(0.25, 1.0);
+
+        let mut octant_normals = [0u32; 4];
+        let mut octant_luma_var = [0u32; 2];
+        let mut brick_norm_sum = [0.0f32; 3];
+        for oct in 0..8 {
+            let ox = (oct & 1) as f32 * 2.0 - 1.0;
+            let oy = ((oct >> 1) & 1) as f32 * 2.0 - 1.0;
+            let oz = ((oct >> 2) & 1) as f32 * 2.0 - 1.0;
+            let radial_fallback = normalize3([ox * 0.55, oy * 0.55 + 0.65, oz * 0.55], [0.0, 1.0, 0.0]);
+            let n_oct = if acc.oct_area_acc[oct] > 1e-10 {
+                normalize3(acc.oct_norm_acc[oct], radial_fallback)
+            } else {
+                radial_fallback
+            };
+            brick_norm_sum[0] += n_oct[0] * acc.oct_area_acc[oct].max(1e-6);
+            brick_norm_sum[1] += n_oct[1] * acc.oct_area_acc[oct].max(1e-6);
+            brick_norm_sum[2] += n_oct[2] * acc.oct_area_acc[oct].max(1e-6);
+
+            let p16 = pack_oct_normal_8(n_oct) as u32;
+            if (oct & 1) == 0 {
+                octant_normals[oct >> 1] |= p16;
+            } else {
+                octant_normals[oct >> 1] |= p16 << 16;
+            }
+            let oct_luma = if acc.oct_area_acc[oct] > 1e-10 {
+                acc.oct_luma_acc[oct] / acc.oct_area_acc[oct]
+            } else {
+                avg_luma
+            };
+            let bright = (oct_luma / avg_luma).clamp(0.65, 1.35);
+            let q_bright = (((bright - 0.65) / 0.70).clamp(0.0, 1.0) * 15.0).round() as u32 & 0xF;
+            let warmth = (0.25 + 0.45 * ((oct >> 1) & 1) as f32 + 0.15 * (oct & 1) as f32).clamp(0.0, 1.0);
+            let q_warm = (warmth * 15.0).round() as u32 & 0xF;
+            octant_luma_var[oct >> 2] |= (q_bright | (q_warm << 4)) << ((oct & 3) * 8);
+        }
+
+        let mut octant_crown_ao = [1.0f32; 8];
+        for oct in 0..8 {
+            if has_crown_ao && acc.oct_area_acc[oct] > 1e-10 {
+                octant_crown_ao[oct] = (acc.oct_ao_acc[oct] / acc.oct_area_acc[oct]).clamp(0.05, 1.0);
+            }
+        }
+        let octant_ao = compute_octant_ao(acc.occ, if has_crown_ao { Some(&octant_crown_ao) } else { None });
+        let flash_norm = (underside_flash / SGGX_FLASH_MAX).clamp(0.0, 1.0);
+        let brick = VoxelBrick {
+            occupancy_lo: (acc.occ & 0xFFFF_FFFF) as u32,
+            occupancy_hi: ((acc.occ >> 32) & 0xFFFF_FFFF) as u32,
+            albedo_and_flash: pack_rgba8(avg_albedo[0], avg_albedo[1], avg_albedo[2], flash_norm),
+            tint_and_transmittance: pack_rgba8(
+                seasonal_tint[0],
+                seasonal_tint[1],
+                seasonal_tint[2],
+                transmittance,
+            ),
+            origin_and_step: [origin[0], origin[1], origin[2], step],
+            octant_normals,
+            octant_ao,
+            octant_luma_var,
+        };
+        let cull_sphere = compute_occupied_cull_sphere(origin, step, acc.occ);
+        let sum_tint = [
+            seasonal_tint[0] * acc.total_area,
+            seasonal_tint[1] * acc.total_area,
+            seasonal_tint[2] * acc.total_area,
+        ];
+        out.insert(
+            bcoord,
+            BuiltVoxelBrick {
+                brick,
+                cull_sphere,
+                occupied_count,
+                sigma_vert,
+                density,
+                gloss,
+                underside_flash,
+                transmittance,
+                material_id: dominant_mat,
+                total_area: acc.total_area,
+                moment_diag: acc.moment_diag,
+                sum_albedo: acc.sum_albedo,
+                sum_tint,
+                avg_normal: normalize3(brick_norm_sum, [0.0, 1.0, 0.0]),
+                octant_crown_ao,
+            },
+        );
+    }
+
+    out
+}
+
+/// Exact 2x2x2 sparse-octree brick merge: every occupied child voxel `(cx, cy, cz)` in brick
+/// `(bx, by, bz)` maps to its single exact parent voxel `(((bx&1)*4 + cx) >> 1, ...)` with
+/// `parent_step = 2 * child_step` — zero cross-cell dilation and zero brick overlap across LODs.
+pub fn merge_octree_child_bricks(
+    children: &[((i32, i32, i32), &BuiltVoxelBrick)],
+    grid_origin: [f32; 3],
+    parent_coord: (i32, i32, i32),
+    parent_step: f32,
+) -> Option<BuiltVoxelBrick> {
+    if children.is_empty() {
+        return None;
+    }
+    let origin = [
+        grid_origin[0] + (parent_coord.0 * 4) as f32 * parent_step,
+        grid_origin[1] + (parent_coord.1 * 4) as f32 * parent_step,
+        grid_origin[2] + (parent_coord.2 * 4) as f32 * parent_step,
+    ];
+
+    let mut occ: u64 = 0;
+    let mut total_area = 0.0f32;
+    let mut moment_diag = [0.0f32; 3];
+    let mut sum_albedo = [0.0f32; 3];
+    let mut sum_tint = [0.0f32; 3];
+    let mut sum_gloss = 0.0f32;
+    let mut sum_flash = 0.0f32;
+    let mut sum_trans = 0.0f32;
+    let mut sum_dens = 0.0f32;
+    let mut oct_norm_acc = [[0.0f32; 3]; 8];
+    let mut oct_luma_acc = [0.0f32; 8];
+    let mut oct_ao_acc = [0.0f32; 8];
+    let mut oct_area_acc = [0.0f32; 8];
+    let mut any_crown_ao = false;
+    let mut mat_area: BTreeMap<u16, f32> = BTreeMap::new();
+
+    for &(ccoord, ch) in children {
+        let ch_area = ch.total_area.max(1e-8);
+        total_area += ch_area;
+        for k in 0..3 {
+            moment_diag[k] += ch.moment_diag[k];
+            sum_albedo[k] += ch.sum_albedo[k];
+            sum_tint[k] += ch.sum_tint[k];
+        }
+        sum_gloss += ch.gloss * ch_area;
+        sum_flash += ch.underside_flash * ch_area;
+        sum_trans += ch.transmittance * ch_area;
+        sum_dens += ch.density * ch_area;
+        *mat_area.entry(ch.material_id).or_insert(0.0) += ch_area;
+
+        let ch_albedo = [
+            ch.sum_albedo[0] / ch_area,
+            ch.sum_albedo[1] / ch_area,
+            ch.sum_albedo[2] / ch_area,
+        ];
+        let ch_luma = 0.2126 * ch_albedo[0] + 0.7152 * ch_albedo[1] + 0.0722 * ch_albedo[2];
+        let ch_occ = ch.brick.occupancy();
+        let per_vox_w = ch_area / (ch.occupied_count as f32).max(1.0);
+
+        let ox_sub = ((ccoord.0 - parent_coord.0 * 2).clamp(0, 1) as usize) * 4;
+        let oy_sub = ((ccoord.1 - parent_coord.1 * 2).clamp(0, 1) as usize) * 4;
+        let oz_sub = ((ccoord.2 - parent_coord.2 * 2).clamp(0, 1) as usize) * 4;
+
+        for cz in 0..4 {
+            for cy in 0..4 {
+                for cx in 0..4 {
+                    if ((ch_occ >> (cx + (cy << 2) + (cz << 4))) & 1) == 0 {
+                        continue;
+                    }
+                    let c_oct = (cx >> 1) | ((cy >> 1) << 1) | ((cz >> 1) << 2);
+                    let cn = ch.brick.octant_normal(c_oct);
+                    let c_ao = ch.octant_crown_ao[c_oct];
+                    if c_ao < 0.999 {
+                        any_crown_ao = true;
+                    }
+                    let px = ((ox_sub + cx) >> 1).min(3);
+                    let py = ((oy_sub + cy) >> 1).min(3);
+                    let pz = ((oz_sub + cz) >> 1).min(3);
+                    let bit = px + (py << 2) + (pz << 4);
+                    occ |= 1u64 << bit;
+                    let p_oct = (px >> 1) | ((py >> 1) << 1) | ((pz >> 1) << 2);
+                    oct_norm_acc[p_oct][0] += cn[0] * per_vox_w;
+                    oct_norm_acc[p_oct][1] += cn[1] * per_vox_w;
+                    oct_norm_acc[p_oct][2] += cn[2] * per_vox_w;
+                    oct_luma_acc[p_oct] += ch_luma * per_vox_w;
+                    oct_ao_acc[p_oct] += c_ao * per_vox_w;
+                    oct_area_acc[p_oct] += per_vox_w;
+                }
+            }
+        }
+    }
+
+    if occ == 0 {
+        return None;
+    }
+
+    let inv_area = 1.0 / total_area.max(1e-10);
+    let dominant_mat = mat_area
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(&m, _)| m)
+        .unwrap_or(2);
+    let sigma_vert = fit_sggx_sigma_vert(moment_diag, total_area);
+    let gloss = (sum_gloss * inv_area).clamp(SGGX_GLOSS_MIN, SGGX_GLOSS_MAX);
+    let underside_flash = (sum_flash * inv_area).clamp(0.0, SGGX_FLASH_MAX);
+    let transmittance = (sum_trans * inv_area).clamp(0.05, 0.95);
+    let density = (sum_dens * inv_area).clamp(0.25, 1.0);
+    let avg_albedo = [
+        (sum_albedo[0] * inv_area).clamp(0.02, 0.98),
+        (sum_albedo[1] * inv_area).clamp(0.02, 0.98),
+        (sum_albedo[2] * inv_area).clamp(0.02, 0.98),
+    ];
+    let avg_tint = [
+        (sum_tint[0] * inv_area).clamp(0.02, 0.98),
+        (sum_tint[1] * inv_area).clamp(0.02, 0.98),
+        (sum_tint[2] * inv_area).clamp(0.02, 0.98),
+    ];
+    let avg_luma = (0.2126 * avg_albedo[0] + 0.7152 * avg_albedo[1] + 0.0722 * avg_albedo[2]).max(1e-4);
+
+    let mut octant_normals = [0u32; 4];
+    let mut octant_luma_var = [0u32; 2];
+    let mut brick_norm_sum = [0.0f32; 3];
+    for oct in 0..8 {
+        let ox = (oct & 1) as f32 * 2.0 - 1.0;
+        let oy = ((oct >> 1) & 1) as f32 * 2.0 - 1.0;
+        let oz = ((oct >> 2) & 1) as f32 * 2.0 - 1.0;
+        let radial_fallback = normalize3([ox * 0.55, oy * 0.55 + 0.65, oz * 0.55], [0.0, 1.0, 0.0]);
+        let n_oct = if oct_area_acc[oct] > 1e-10 {
+            normalize3(oct_norm_acc[oct], radial_fallback)
+        } else {
+            radial_fallback
+        };
+        brick_norm_sum[0] += n_oct[0] * oct_area_acc[oct].max(1e-6);
+        brick_norm_sum[1] += n_oct[1] * oct_area_acc[oct].max(1e-6);
+        brick_norm_sum[2] += n_oct[2] * oct_area_acc[oct].max(1e-6);
+
+        let p16 = pack_oct_normal_8(n_oct) as u32;
+        if (oct & 1) == 0 {
+            octant_normals[oct >> 1] |= p16;
+        } else {
+            octant_normals[oct >> 1] |= p16 << 16;
+        }
+        let oct_luma = if oct_area_acc[oct] > 1e-10 {
+            oct_luma_acc[oct] / oct_area_acc[oct]
+        } else {
+            avg_luma
+        };
+        let bright = (oct_luma / avg_luma).clamp(0.65, 1.35);
+        let q_bright = (((bright - 0.65) / 0.70).clamp(0.0, 1.0) * 15.0).round() as u32 & 0xF;
+        let warmth = (0.25 + 0.45 * ((oct >> 1) & 1) as f32 + 0.15 * (oct & 1) as f32).clamp(0.0, 1.0);
+        let q_warm = (warmth * 15.0).round() as u32 & 0xF;
+        octant_luma_var[oct >> 2] |= (q_bright | (q_warm << 4)) << ((oct & 3) * 8);
+    }
+
+    let mut octant_crown_ao = [1.0f32; 8];
+    for oct in 0..8 {
+        if any_crown_ao && oct_area_acc[oct] > 1e-10 {
+            octant_crown_ao[oct] = (oct_ao_acc[oct] / oct_area_acc[oct]).clamp(0.05, 1.0);
+        }
+    }
+    let octant_ao = compute_octant_ao(occ, if any_crown_ao { Some(&octant_crown_ao) } else { None });
+    let occupied_count = occ.count_ones() as u8;
+    let flash_norm = (underside_flash / SGGX_FLASH_MAX).clamp(0.0, 1.0);
+    let brick = VoxelBrick {
+        occupancy_lo: (occ & 0xFFFF_FFFF) as u32,
+        occupancy_hi: ((occ >> 32) & 0xFFFF_FFFF) as u32,
+        albedo_and_flash: pack_rgba8(avg_albedo[0], avg_albedo[1], avg_albedo[2], flash_norm),
+        tint_and_transmittance: pack_rgba8(avg_tint[0], avg_tint[1], avg_tint[2], transmittance),
+        origin_and_step: [origin[0], origin[1], origin[2], parent_step],
+        octant_normals,
+        octant_ao,
+        octant_luma_var,
+    };
+    let cull_sphere = compute_occupied_cull_sphere(origin, parent_step, occ);
+    Some(BuiltVoxelBrick {
+        brick,
+        cull_sphere,
+        occupied_count,
+        sigma_vert,
+        density,
+        gloss,
+        underside_flash,
+        transmittance,
+        material_id: dominant_mat,
+        total_area,
+        moment_diag,
+        sum_albedo,
+        sum_tint,
+        avg_normal: normalize3(brick_norm_sum, [0.0, 1.0, 0.0]),
+        octant_crown_ao,
     })
 }

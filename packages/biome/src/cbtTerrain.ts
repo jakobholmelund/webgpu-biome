@@ -1719,20 +1719,34 @@ fn evalTriangleEdgePx(tri: LebTri) -> f32 {
   // Scale bounding-sphere vertical safety margin with triangle size so coarse triangles over tall ridges never falsely cull.
   let rad = max(length(p0 - center), max(length(p1 - center), length(p2 - center))) + max(0.65, edgeLen * 0.35);
 
-  if (!sphereInFrustumCbt(center, rad)) {
-    return 0.0;
+  let hypMid = 0.5 * (p1 + p2);
+  let dist = max(length(hypMid - u.camPosAndNear.xyz), u.camPosAndNear.w);
+  let centerXz = (xz0 + xz1 + xz2) * (1.0 / 3.0);
+  var hasDeform = false;
+  var deformBoost: f32 = 1.0;
+  if ((u.cbtParams.z & FLAG_HAS_DEFORM) != 0u) {
+    let defMax = max(
+      max(abs(sampleDeformFast(xz0)), max(abs(sampleDeformFast(xz1)), abs(sampleDeformFast(xz2)))),
+      max(abs(sampleDeformFast(hypMid.xz)), abs(sampleDeformFast(centerXz))),
+    );
+    hasDeform = defMax > 0.008;
+    deformBoost = select(1.0, 1.35, hasDeform);
   }
-  if (tri.depth >= 8u && isOccludedHiZCbt(center, rad)) {
+
+  // Keep off-frustum & Hi-Z-occluded nearby shadow-casters and deformation craters subdivided
+  // so ridges (< 42 m) and divots/craters (< 44 m) behind or beside the view still cast crisp VSM/cascade shadows.
+  if (!sphereInFrustumCbt(center, rad) || (tri.depth >= 8u && isOccludedHiZCbt(center, rad))) {
+    let targetEdge = max(1.0, u.viewportAndEdge.w);
+    let maxDepth = clamp(u.cbtParams.x, 6u, CBT_DEPTH);
+    if (hasDeform && dist < 44.0) {
+      return select(0.0, targetEdge * 1.25, tri.depth < min(maxDepth, 14u));
+    }
+    if (dist < 42.0) {
+      return select(0.0, targetEdge * 1.25, tri.depth < min(maxDepth, 10u));
+    }
     return 0.0;
   }
 
-  let hypMid = 0.5 * (p1 + p2);
-  let dist = max(length(hypMid - u.camPosAndNear.xyz), u.camPosAndNear.w);
-  var deformBoost: f32 = 1.0;
-  if ((u.cbtParams.z & FLAG_HAS_DEFORM) != 0u) {
-    let defMag = max(abs(sampleDeformFast(0.5 * (xz1 + xz2))), abs(sampleDeformFast((xz0 + xz1 + xz2) * (1.0 / 3.0))));
-    deformBoost = select(1.0, 1.35, defMag > 0.008);
-  }
   return (edgeLen / dist) * u.viewportAndEdge.z * deformBoost;
 }
 
@@ -2399,8 +2413,8 @@ fn sampleVsmShadow(worldPos: vec3f) -> vec2f {
         found = true;
         winC = c;
         winWord = w;
-        lu = clamp(pu - wu, 0.001, 0.999);
-        lv = clamp(pv - wv, 0.001, 0.999);
+        lu = clamp(pu - wu, 0.0, 1.0);
+        lv = clamp(pv - wv, 0.0, 1.0);
         pageSize = org.z;
         break;
       }
@@ -2414,7 +2428,7 @@ fn sampleVsmShadow(worldPos: vec3f) -> vec2f {
   let physY = (winWord >> 5u) & 15u;
   let minPx = vec2f(f32(physX * 128u), f32(physY * 128u));
   let maxPx = minPx + vec2f(127.0, 127.0);
-  let st = minPx + vec2f(lu, lv) * 128.0;
+  let st = minPx + vec2f(1.0) + vec2f(lu, lv) * 126.0;
 
   let sunDir = normalize(u.sunDirAndIntensity.xyz);
   let sunY = clamp(u.sunDirAndIntensity.y, 0.15, 1.0);
@@ -3631,6 +3645,7 @@ export class CbtTerrainRenderer {
 
   // Frame state
   private cbtInitialized = false;
+  private recenterWarmupRemaining = 0;
   private patchOriginX = 0;
   private patchOriginZ = 0;
   private patchSize = CBT_DEFAULT_PATCH_SIZE;
@@ -4260,6 +4275,8 @@ export class CbtTerrainRenderer {
       Math.abs(nextOriginZ - this.patchOriginZ) > 1e-3 ||
       Math.abs(patchSize - this.patchSize) > 1e-3;
 
+    const wasInitialized = this.cbtInitialized;
+
     if (patchShifted) {
       this.patchOriginX = nextOriginX;
       this.patchOriginZ = nextOriginZ;
@@ -4491,7 +4508,8 @@ export class CbtTerrainRenderer {
 
     const ts = this.hasTimestamps && this.tsQuerySet && !this.tsReadPending ? this.tsQuerySet : null;
 
-    // 2. Initialize CBT heap on frame 0 or patch recenter (fast warm-up splits so terrain adapts immediately).
+    // 2. Initialize CBT heap on frame 0 (full warm-up) or patch recenter (amortized across subsequent frames).
+    const totalWarmupIters = Math.min(16, Math.max(4, detail.maxDepth - 6));
     if (patchShifted) {
       const pInit = enc.beginComputePass({ label: "cbt-init" });
       pInit.setPipeline(this.initPipeline);
@@ -4508,9 +4526,10 @@ export class CbtTerrainRenderer {
       pRed0.dispatchWorkgroups(1, 1, 1);
       pRed0.end();
 
-      // Warm-up split+reduce iterations inside the same encoder so patch reaches target LOD immediately.
-      const warmupIters = Math.min(16, Math.max(4, detail.maxDepth - 6));
-      for (let w = 0; w < warmupIters; w++) {
+      const immediateIters = !wasInitialized
+        ? totalWarmupIters
+        : Math.min(totalWarmupIters, Math.max(4, minBoundaryDepth - 6));
+      for (let w = 0; w < immediateIters; w++) {
         const pW = enc.beginComputePass({ label: `cbt-warmup-${w}` });
         pW.setPipeline(this.updatePipeline);
         pW.setBindGroup(0, this.updateSplitBG);
@@ -4524,19 +4543,56 @@ export class CbtTerrainRenderer {
         pW.end();
       }
       this.cbtInitialized = true;
+      this.recenterWarmupRemaining = Math.max(0, totalWarmupIters - immediateIters);
     }
 
-    // 3. Steady-state alternating Split / Merge while camera settles; skip compute when static >= 20 frames.
-    const skipSubdiv = Boolean(detail.freezeSubdivision) || this.settledFrames >= 20;
-    const runSplit = !skipSubdiv && (patchShifted || (this.frameCounter & 1) === 0);
-    const runMerge = !skipSubdiv && !patchShifted && (this.frameCounter & 1) === 1;
+    if (detail.freezeSubdivision) {
+      this.recenterWarmupRemaining = 0;
+    } else if (this.recenterWarmupRemaining > 0) {
+      this.settledFrames = 0;
+    }
+
+    // 3. Steady-state alternating Split / Merge (or amortized recenter refinement, max 2 passes/frame); skip when static >= 20 frames.
+    const skipSubdiv = Boolean(detail.freezeSubdivision) || (this.settledFrames >= 20 && this.recenterWarmupRemaining === 0);
+    const warmupBurst = !patchShifted && !skipSubdiv && this.recenterWarmupRemaining > 0 ? Math.min(2, this.recenterWarmupRemaining) : 0;
+    if (warmupBurst > 0) {
+      this.recenterWarmupRemaining -= warmupBurst;
+    }
+    const runSplit = !skipSubdiv && warmupBurst === 0 && (patchShifted || (this.frameCounter & 1) === 0);
+    const runMerge = !skipSubdiv && warmupBurst === 0 && !patchShifted && (this.frameCounter & 1) === 1;
     if (ts) {
       this.pendingTsMeta = {
-        ranSplit: runSplit,
-        ranReduce1: runSplit,
+        ranSplit: runSplit || warmupBurst > 0,
+        ranReduce1: runSplit || warmupBurst > 0,
         ranMerge: runMerge,
         ranReduce2: runMerge,
       };
+    }
+
+    if (warmupBurst > 0) {
+      for (let w = 0; w < warmupBurst; w++) {
+        const isLast = w === warmupBurst - 1;
+        const pSplitW = enc.beginComputePass({
+          label: `cbt-recenter-split-${w}`,
+          ...(isLast && ts ? { timestampWrites: { querySet: ts, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {}),
+        });
+        pSplitW.setPipeline(this.updatePipeline);
+        pSplitW.setBindGroup(0, this.updateSplitBG);
+        pSplitW.dispatchWorkgroupsIndirect(this.indirectBuf, 16);
+        pSplitW.end();
+
+        const pReduceW = enc.beginComputePass({
+          label: `cbt-recenter-reduce-${w}`,
+          ...(isLast && ts ? { timestampWrites: { querySet: ts, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } } : {}),
+        });
+        pReduceW.setPipeline(reduceLeafPipe);
+        pReduceW.setBindGroup(0, this.reduceLeafBG);
+        pReduceW.dispatchWorkgroups(1024, 1, 1);
+        pReduceW.setPipeline(reduceTopPipe);
+        pReduceW.setBindGroup(0, this.reduceTopBG);
+        pReduceW.dispatchWorkgroups(1, 1, 1);
+        pReduceW.end();
+      }
     }
 
     if (runSplit) {

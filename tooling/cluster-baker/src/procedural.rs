@@ -332,6 +332,179 @@ pub fn generate_procedural_unit_rock(subdiv: u32, seed: u64) -> SourceMesh {
     })
 }
 
+/// Deterministic watertight genus-0 glacial-rounded erratic boulder in `webgpu-rocks` unit space.
+/// Features smooth triaxial rounding, subtle exfoliation spalls, and a gently seated base (no sharp cliff shear).
+pub fn generate_procedural_unit_erratic(subdiv: u32, seed: u64) -> SourceMesh {
+    build_cube_sphere_mesh(subdiv, |dir| {
+        // Rounded triaxial ellipsoid slightly elongated horizontally with a flatter base
+        let rx = 1.0 + 0.14 * hash3(3, 11, 17, seed ^ 0xE11A);
+        let rz = 0.88 + 0.16 * hash3(7, 23, 31, seed ^ 0xE11B);
+        let bx = dir[0] * rx;
+        let by = dir[1] * 0.86;
+        let bz = dir[2] * rz;
+
+        // Soft macro swell + subtle glacial exfoliation plates + fine grain
+        let macro_swell = fbm3(dir[0] * 1.45, dir[1] * 1.55, dir[2] * 1.45, 3, seed ^ 0x1011) * 0.18;
+        let exfoliate = (fbm3(dir[0] * 3.8, dir[1] * 3.2, dir[2] * 3.8, 3, seed ^ 0x2022) - 0.05) * 0.06;
+        let fine_grain = fbm3(dir[0] * 10.0, dir[1] * 10.0, dir[2] * 10.0, 3, seed ^ 0x3033) * 0.022;
+        let disp = (1.0 + macro_swell + exfoliate + fine_grain).clamp(0.62, 1.25);
+
+        let mut x = bx * disp;
+        let mut y = by * disp;
+        let z = bz * disp;
+
+        // Gentle flat bottom seating so erratic rests naturally on soil/turf/sand
+        if y < -0.18 {
+            y = -0.18 + (y + 0.18) * 0.42;
+        }
+        // Subtle top dome asymmetry
+        if y > 0.25 {
+            x += 0.06 * smoothstep(((y - 0.25) / 0.7).clamp(0.0, 1.0));
+        }
+
+        let px = x.clamp(-1.08, 1.08);
+        let py = y.clamp(-0.42, 1.02);
+        let pz = z.clamp(-1.05, 0.90);
+
+        let u = (dir[2].atan2(dir[0]) / std::f32::consts::TAU) + 0.5;
+        let h01 = ((py + 0.42) / 1.44).clamp(0.0, 1.0);
+        ([px, py, pz], [u, h01])
+    })
+}
+
+/// Deterministic watertight genus-0 bedded sedimentary karst outcrop in `webgpu-rocks` unit space.
+/// Emphasizes crisp horizontal bedding ledges, stepped overhanging caps, and vertical solution fissures.
+pub fn generate_procedural_unit_karst(subdiv: u32, seed: u64) -> SourceMesh {
+    build_cube_sphere_mesh(subdiv, |dir| {
+        // Horizontally elongated blocky karst table
+        let plan = (dir[0].abs().powf(4.2) + dir[2].abs().powf(4.2)).powf(1.0 / 4.2);
+        let sq = (plan.powf(6.0) + dir[1].abs().powf(6.0)).max(1e-6).powf(-1.0 / 6.0);
+        let bx = dir[0] * sq * 1.04;
+        let by = dir[1] * sq * 0.96;
+        let bz = dir[2] * sq * 0.92;
+
+        // Prominent stepped sedimentary strata shelves (undercuts + projecting beds)
+        let dip = bx * 0.12 - bz * 0.08;
+        let strata_coord = (by + dip) * 4.8 + fbm3(dir[0] * 1.4, dir[1] * 0.8, dir[2] * 1.4, 2, seed ^ 0x4100) * 0.35;
+        let bed_frac = strata_coord - strata_coord.floor();
+        // Terraced profile: sharp outward shelf near bed top, undercut recess at bed base
+        let bed_step = smoothstep((bed_frac / 0.28).clamp(0.0, 1.0)) * 0.16
+            - smoothstep(((bed_frac - 0.72) / 0.28).clamp(0.0, 1.0)) * 0.10;
+
+        // Vertical karst solution fissures along XZ joints
+        let joint_x = ((bx * 2.3 + fbm3(dir[0] * 2.0, dir[1] * 1.5, dir[2] * 2.0, 2, seed ^ 0x4200) * 0.25) * std::f32::consts::PI).cos().abs();
+        let joint_z = ((bz * 2.1 + 0.6) * std::f32::consts::PI).cos().abs();
+        let joint_t = ((joint_x.min(joint_z) - 0.08) / (0.36 - 0.08)).clamp(0.0, 1.0);
+        let fissure = (1.0 - smoothstep(joint_t)) * 0.18;
+
+        let fine = fbm3(dir[0] * 11.0, dir[1] * 7.5, dir[2] * 11.0, 3, seed ^ 0x4300) * 0.038;
+        let radial_xz = (1.0 + bed_step - fissure + fine).clamp(0.42, 1.24);
+
+        let x = bx * radial_xz;
+        let mut y = by * (0.94 + fine * 0.45);
+        let mut z = bz * radial_xz;
+
+        // Broaden -Z hillside anchor and flatten top table bed slightly
+        if dir[2] < -0.15 {
+            let rear = ((-dir[2] - 0.15) / 0.85).clamp(0.0, 1.0);
+            z *= 1.0 + rear * 0.22;
+        }
+        if y > 0.72 {
+            y = 0.72 + (y - 0.72) * 0.35;
+        }
+        let ny = if y >= 0.0 { y * 0.94 } else { y * 0.40 };
+
+        let px = x.clamp(-1.08, 1.08);
+        let py = ny.clamp(-0.42, 1.02);
+        let pz = z.clamp(-1.05, 0.90);
+
+        let u = (dir[2].atan2(dir[0]) / std::f32::consts::TAU) + 0.5;
+        let h01 = ((py + 0.42) / 1.44).clamp(0.0, 1.0);
+        ([px, py, pz], [u, h01])
+    })
+}
+
+/// Deterministic watertight genus-0 clustered hexagonal columnar basalt outcrop in `webgpu-rocks` unit space.
+/// Builds 9 organ-pipe hexagonal columns of staggered heights welded into a single closed manifold.
+pub fn generate_procedural_unit_basalt(subdiv: u32, seed: u64) -> SourceMesh {
+    // 9 column centers in XZ plus staggered column top heights & hex orientation
+    let mut cols: [(f32, f32, f32, f32); 9] = [(0.0, 0.0, 0.96, 0.0); 9];
+    for idx in 0..9usize {
+        if idx == 0 {
+            cols[0] = (0.04, -0.04, 0.98, 0.15);
+        } else {
+            let i = idx as i32;
+            let a = ((idx - 1) as f32) * (std::f32::consts::TAU / 8.0)
+                + hash3(i * 13, 5, 7, seed ^ 0xB501) * 0.24;
+            let rad = 0.52 + (hash3(i * 29, 11, 3, seed ^ 0xB502) * 0.5 + 0.5) * 0.20;
+            let h = 0.44 + (hash3(i * 41, 17, 9, seed ^ 0xB503) * 0.5 + 0.5) * 0.46;
+            let rot = hash3(i * 53, 19, 23, seed ^ 0xB504) * 0.5;
+            cols[idx] = (a.cos() * rad, a.sin() * rad - 0.05, h, rot);
+        }
+    }
+
+    build_cube_sphere_mesh(subdiv, |dir| {
+        // Horizontal radial direction aligned to nearest basalt column Voronoi sector
+        let h_len = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt();
+        let ux = if h_len > 1e-4 { dir[0] / h_len } else { 1.0 };
+        let uz = if h_len > 1e-4 { dir[2] / h_len } else { 0.0 };
+
+        // Project onto equatorial prism direction to evaluate clustered hex column profile
+        let probe_x = ux * 0.56;
+        let probe_z = uz * 0.56;
+        let mut best_d2 = 1e9f32;
+        let mut second_d2 = 1e9f32;
+        let mut best_col = cols[0];
+        for &c in &cols {
+            let dx = probe_x - c.0;
+            let dz = probe_z - c.1;
+            let d2 = dx * dx + dz * dz;
+            if d2 < best_d2 {
+                second_d2 = best_d2;
+                best_d2 = d2;
+                best_col = c;
+            } else if d2 < second_d2 {
+                second_d2 = d2;
+            }
+        }
+
+        // Crisp column-to-column groove where Voronoi cells meet + hexagonal 6-facet side walls
+        let border_gap = (second_d2.sqrt() - best_d2.sqrt()).clamp(0.0, 0.35);
+        let seam_groove = (1.0 - smoothstep((border_gap / 0.085).clamp(0.0, 1.0))) * 0.16;
+        let rel_angle = (probe_z - best_col.1).atan2(probe_x - best_col.0) + best_col.3;
+        let hex_angle = ((rel_angle / (std::f32::consts::TAU / 6.0)).fract() - 0.5) * (std::f32::consts::TAU / 6.0);
+        let hex_wall = (1.0 / hex_angle.cos().max(0.76)).min(1.16);
+
+        // Stepped organ-pipe top height controlled by sector's column height + horizontal cooling joints
+        let col_top = best_col.2;
+        let cooling_joints = ((dir[1] * 5.5 + best_col.0 * 1.3).sin().abs().powf(8.0)) * 0.032;
+        let fine = fbm3(dir[0] * 12.0, dir[1] * 9.0, dir[2] * 12.0, 3, seed ^ 0xB505) * 0.022;
+
+        // Vertical prism side profile: full radius below column top, bevelled crisp prism cap above
+        let wall_profile = (1.0 - dir[1].abs().powf(8.0)).max(0.0).sqrt().max(h_len);
+        let base_r = (wall_profile * hex_wall * (1.0 - seam_groove + cooling_joints + fine)).clamp(0.42, 1.12);
+
+        let x = (dir[0] / h_len.max(1e-4)) * base_r * (1.0 - dir[1].max(0.0).powf(10.0) * 0.38).max(0.25) * h_len.min(1.0)
+            + dir[0] * 0.36 * (1.0 - h_len);
+        let z = (dir[2] / h_len.max(1e-4)) * base_r * (1.0 - dir[1].max(0.0).powf(10.0) * 0.38).max(0.25) * h_len.min(1.0)
+            + dir[2] * 0.34 * (1.0 - h_len)
+            - 0.04;
+        let y_raw = if dir[1] >= 0.0 {
+            smoothstep(dir[1]) * col_top
+        } else {
+            dir[1] * 0.40
+        };
+
+        let px = x.clamp(-1.08, 1.08);
+        let py = (y_raw + fine * 0.4).clamp(-0.42, 1.02);
+        let pz = z.clamp(-1.05, 0.90);
+
+        let u = (dir[2].atan2(dir[0]) / std::f32::consts::TAU) + 0.5;
+        let h01 = ((py + 0.42) / 1.44).clamp(0.0, 1.0);
+        ([px, py, pz], [u, h01])
+    })
+}
+
 /// Deterministic open-boundary cliff wall patch for open-mesh crack verification tests.
 pub fn generate_procedural_open_cliff_wall(grid_x: u32, grid_y: u32, seed: u64) -> SourceMesh {
     assert!(grid_x >= 2 && grid_y >= 2);

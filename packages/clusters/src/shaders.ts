@@ -60,6 +60,7 @@ struct FrameUniforms {
   hizAndSwParams: vec4f,         // x = swThresholdPx, y = prevNear, z = viewNear, w = f32(hizMipCount)
   extraLimits: vec4u,            // x = maxSwClusters, y = maxRetryClusters, z = hizW, w = hizH
   voxelAndBoneLimits: vec4u,     // x = maxVoxClusters, y = voxSwBase, z = voxHwBase, w = boneTransformCount
+  voxelHandoff: vec4f,           // x = startM, y = endM, z = handoffActive (0|1), w = shadowFilter (0=all, 1=static, 2=dynamic)
   meshes: array<MeshDesc, 16>,
 }
 
@@ -354,6 +355,32 @@ fn resolveBoneIndex(inst: InstanceDesc, desc: ClusterDesc, meshFlags: u32) -> u3
   return BONE_UNSKINNED;
 }
 
+fn isTreeAssembly(inst: InstanceDesc, meshFlags: u32) -> bool {
+  return inst.assemblyInfo.z != BONE_UNSKINNED || ((meshFlags & FLAG_HAS_BONES) != 0u);
+}
+
+fn unpackHandoffImp(packedW: f32, handoffActive: f32) -> f32 {
+  if (handoffActive < 0.5) {
+    return 0.0;
+  }
+  return clamp(floor(max(packedW, 0.0)) * (1.0 / 4095.0), 0.0, 1.0);
+}
+
+fn unpackGustActivity(packedW: f32, handoffActive: f32) -> f32 {
+  if (handoffActive < 0.5) {
+    return clamp(packedW, 0.0, 1.0);
+  }
+  return clamp(fract(max(packedW, 0.0)) * (1.0 / 0.99), 0.0, 1.0);
+}
+
+// Bit-exact screen-space dither hash matching webgpu-trees pixelShare() for zero-double-render handoff.
+fn pixelShareCluster(px: u32, py: u32) -> f32 {
+  var h: u32 = (px * 0x27d4eb2du) ^ (py * 0x165667b1u);
+  h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+  h = h ^ (h >> 12u);
+  return f32(h & 0xFFFFu) * (1.0 / 65536.0);
+}
+
 fn transformPoint(inst: InstanceDesc, p: vec3f) -> vec3f {
   return vec3f(
     dot(inst.row0.xyz, p) + inst.row0.w,
@@ -603,6 +630,27 @@ fn voxelCellHash3(cell: vec3i, seed: u32) -> vec3f {
   return vec3f(f32(h0 & 0xFFFFu), f32(h1 & 0xFFFFu), f32(h2 & 0xFFFFu)) * (1.0 / 65535.0);
 }
 
+// Fast 3D local-space value noise for porous sub-voxel leaf-tuft silhouettes (100% locked to tree local space -> zero wind swimming).
+fn voxelTuftNoise3(p: vec3f, seed: u32) -> f32 {
+  let fl = floor(p);
+  let i = vec3i(fl);
+  let f = p - fl;
+  let u = f * f * (3.0 - 2.0 * f);
+  let c000 = voxelCellHash1(i, seed);
+  let c100 = voxelCellHash1(i + vec3i(1, 0, 0), seed);
+  let c010 = voxelCellHash1(i + vec3i(0, 1, 0), seed);
+  let c110 = voxelCellHash1(i + vec3i(1, 1, 0), seed);
+  let c001 = voxelCellHash1(i + vec3i(0, 0, 1), seed);
+  let c101 = voxelCellHash1(i + vec3i(1, 0, 1), seed);
+  let c011 = voxelCellHash1(i + vec3i(0, 1, 1), seed);
+  let c111 = voxelCellHash1(i + vec3i(1, 1, 1), seed);
+  let x00 = mix(c000, c100, u.x);
+  let x10 = mix(c010, c110, u.x);
+  let x01 = mix(c001, c101, u.x);
+  let x11 = mix(c011, c111, u.x);
+  return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+
 // Organic sub-voxel sphere/puff DDA inside 4x4x4 VoxelBrick to eliminate crisp cube faces & 90-degree corners.
 fn raycastVoxelBrickOrganic(
   oGrid: vec3f,
@@ -685,26 +733,56 @@ fn raycastVoxelBrickOrganic(
     if (testOccupancy64(occLo, occHi, vIdx)) {
       let h3 = voxelCellHash3(cell, instSeed);
       let h1 = voxelCellHash1(cell, instSeed ^ 0x517cc1b7u);
-      let jitterScale = select(0.22, 0.06, isBark);
+      let jitterScale = select(0.24, 0.06, isBark);
       let center = vec3f(cell) + 0.5 + (h3 - 0.5) * jitterScale;
-      let radius = select(0.58 + h1 * 0.10, 0.58, isBark);
+      let maxRad = select(0.56 + h1 * 0.04, 0.54, isBark);
 
       let ro = oGrid - center;
       let b = dot(ro, dGrid);
-      let c = dot(ro, ro) - radius * radius;
+      let c = dot(ro, ro) - maxRad * maxRad;
       let disc = b * b - rayA * c;
       if (disc >= 0.0) {
         let sq = sqrt(disc);
         let s0 = (-b - sq) * invRayA;
         let s1 = (-b + sq) * invRayA;
         if (s1 >= tCur && s0 <= tNext) {
-          let tHit = max(tCur, s0);
-          let hitP = oGrid + dGrid * tHit;
-          res.hit = true;
-          res.t = tHit;
-          res.voxelIdx = vIdx;
-          res.faceNormalLocal = safeNormalize(hitP - center, faceN);
-          return res;
+          let tEnterCell = max(tCur, s0);
+          let tExitCell = min(tNext, s1);
+          if (isBark) {
+            let hitP = oGrid + dGrid * tEnterCell;
+            res.hit = true;
+            res.t = tEnterCell;
+            res.voxelIdx = vIdx;
+            res.faceNormalLocal = safeNormalize(hitP - center, faceN);
+            return res;
+          }
+          // Feathery local-space organic leaf-spray silhouette:
+          // evaluate closest point on ray inside cell against a 2-octave perturbed puff radius
+          // so outer cell walls break into natural leaf clusters (never flat cube faces).
+          let tClosest = clamp(-b * invRayA, tEnterCell, tExitCell);
+          let pClosest = oGrid + dGrid * tClosest;
+          let rDist = length(pClosest - center);
+          var orgR = maxRad;
+          if (rDist > 0.25) {
+            let seedOff = vec3f(
+              f32(instSeed & 31u) * 1.37,
+              f32((instSeed >> 5u) & 31u) * 1.13,
+              f32((instSeed >> 10u) & 15u) * 0.79,
+            );
+            let n1 = voxelTuftNoise3(pClosest * 3.4 + seedOff, instSeed ^ 0x27d4eb2du);
+            let n2 = voxelTuftNoise3(pClosest * 7.6 + seedOff * 1.7, instSeed ^ 0x9e3779b9u);
+            orgR = 0.28 + n1 * 0.21 + n2 * 0.11;
+          }
+          if (rDist <= orgR) {
+            let halfChord = sqrt(max(0.0, orgR * orgR - rDist * rDist)) * sqrt(invRayA);
+            let tHit = clamp(tClosest - halfChord, tCur, tNext);
+            let hitP = oGrid + dGrid * tHit;
+            res.hit = true;
+            res.t = tHit;
+            res.voxelIdx = vIdx;
+            res.faceNormalLocal = safeNormalize(hitP - center, faceN);
+            return res;
+          }
         }
       }
     }
@@ -915,6 +993,24 @@ fn projectSphereScreen(
   return ProjectedSphere(vec2f(u0, v0), vec2f(u1, v1), nearDepth, diamPx, 0u, offscreen);
 }
 
+fn canRouteSw(
+  proj: ProjectedSphere,
+  maxDiamPx: f32,
+  maxAreaPx: f32,
+  vpW: f32,
+  vpH: f32,
+) -> bool {
+  if (proj.crossesNear != 0u || proj.offscreen != 0u) {
+    return false;
+  }
+  if (proj.diamPx <= 0.0 || proj.diamPx > maxDiamPx || proj.nearDepth >= 0.992) {
+    return false;
+  }
+  let spanW = max(0.0, (proj.uvMax.x - proj.uvMin.x) * vpW) + 2.0;
+  let spanH = max(0.0, (proj.uvMax.y - proj.uvMin.y) * vpH) + 2.0;
+  return spanW * spanH <= maxAreaPx;
+}
+
 fn isOccludedHiZ(
   hizTex: texture_2d<f32>,
   proj: ProjectedSphere,
@@ -1085,23 +1181,50 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let meshIdx = min(inst.assemblyInfo.x, 15u);
   let mesh = uFrame.meshes[meshIdx];
   let rootBvhNode = mesh.meshInfo.x;
+  let meshFlags = mesh.meshInfo.z;
+  let treeAsm = isTreeAssembly(inst, meshFlags);
+
+  // Shadow pass static/dynamic split filter: 0 = all, 1 = static rocks only, 2 = dynamic tree assemblies only.
+  let shadowFilter = uFrame.voxelHandoff.w;
+  if (shadowFilter > 0.5 && shadowFilter < 1.5 && treeAsm) {
+    return;
+  }
+  if (shadowFilter > 1.5 && !treeAsm) {
+    return;
+  }
+
+  let flags = uFrame.countsAndFlags.w;
+  let isOrtho = (flags & FLAG_ORTHO_CUT) != 0u;
+  let handoffActive = uFrame.voxelHandoff.z;
 
   var worldCenter = transformPoint(inst, mesh.rootSphere.xyz);
   var worldRadius = mesh.rootSphere.w * inst.scaleInfo.x;
 
   let sockBone = inst.assemblyInfo.z;
+  var handoffImp = 0.0;
   if (sockBone != BONE_UNSKINNED) {
     let bIdx = inst.assemblyInfo.y + sockBone;
     if (bIdx < uFrame.voxelAndBoneLimits.w) {
       let bt = boneTransforms[bIdx];
       worldCenter = quatRotate(bt.quat, worldCenter) + bt.transAndGust.xyz;
+      handoffImp = unpackHandoffImp(bt.transAndGust.w, handoffActive);
     }
   } else {
     worldRadius = worldRadius + bitcast<f32>(inst.assemblyInfo.w);
+    if (treeAsm && handoffActive > 0.5) {
+      let crownBoneIdx = inst.assemblyInfo.y + 1u;
+      if (crownBoneIdx < uFrame.voxelAndBoneLimits.w) {
+        handoffImp = unpackHandoffImp(boneTransforms[crownBoneIdx].transAndGust.w, handoffActive);
+      }
+    }
   }
 
-  let flags = uFrame.countsAndFlags.w;
-  let isOrtho = (flags & FLAG_ORTHO_CUT) != 0u;
+  if (treeAsm && handoffActive > 0.5) {
+    if ((!isOrtho && handoffImp >= 0.998) || (isOrtho && handoffImp > 0.5)) {
+      return;
+    }
+  }
+
   let enableFrustum = (flags & 2u) != 0u;
   let enableHiZ = ((flags & 16u) != 0u) && !isOrtho;
   let hasPrevHiZ = ((flags & 32u) != 0u) && !isOrtho;
@@ -1399,9 +1522,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             continue;
           }
           atomicAdd(&drawAndStats.disoccludedClusters, 1u);
-          let smallOk = useSwRaster && liveProj.crossesNear == 0u && liveProj.offscreen == 0u && liveProj.diamPx > 0.0;
-          routeSw = !isVoxel && smallOk && liveProj.diamPx <= swThresh;
-          routeVoxSw = isVoxel && smallOk && liveProj.diamPx <= VOXEL_SW_THRESH_PX;
+          if (useSwRaster) {
+            let swProj = projectSphereScreen(
+              cullWorld,
+              cullRadius * 1.15,
+              uFrame.viewMat,
+              uFrame.viewProjParams,
+              uFrame.hizAndSwParams.z,
+              vpW,
+              vpH,
+            );
+            routeSw = !isVoxel && canRouteSw(swProj, min(swThresh, 112.0), 12544.0, vpW, vpH);
+            routeVoxSw = isVoxel && canRouteSw(swProj, VOXEL_SW_THRESH_PX, 49152.0, vpW, vpH);
+          }
         } else {
           if (enableHiZ && hasPrevHiZ) {
             let prevProj = projectSphereScreen(
@@ -1426,18 +1559,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             }
           }
           if (useSwRaster) {
-            let liveProj = projectSphereScreen(
+            let swProj = projectSphereScreen(
               cullWorld,
-              cullRadius,
+              cullRadius * 1.15,
               uFrame.viewMat,
               uFrame.viewProjParams,
               uFrame.hizAndSwParams.z,
               vpW,
               vpH,
             );
-            let smallOk = liveProj.crossesNear == 0u && liveProj.offscreen == 0u && liveProj.diamPx > 0.0;
-            routeSw = !isVoxel && smallOk && liveProj.diamPx <= swThresh;
-            routeVoxSw = isVoxel && smallOk && liveProj.diamPx <= VOXEL_SW_THRESH_PX;
+            routeSw = !isVoxel && canRouteSw(swProj, min(swThresh, 112.0), 12544.0, vpW, vpH);
+            routeVoxSw = isVoxel && canRouteSw(swProj, VOXEL_SW_THRESH_PX, 49152.0, vpW, vpH);
           }
         }
 
@@ -1613,10 +1745,24 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let swThresh = uFrame.hizAndSwParams.x;
   let primCount = (desc.countsAndMat >> 8u) & 0xFFu;
   let isVoxel = (desc.primFlagsAndBone & CLUSTER_FLAG_VOXEL) != 0u;
-  let smallOk = useSwRaster && liveProj.crossesNear == 0u && liveProj.offscreen == 0u && liveProj.diamPx > 0.0;
+  var routeSw = false;
+  var routeVoxSw = false;
+  if (useSwRaster) {
+    let swProj = projectSphereScreen(
+      cullWorld,
+      cullRadius * 1.15,
+      uFrame.viewMat,
+      uFrame.viewProjParams,
+      uFrame.hizAndSwParams.z,
+      vpW,
+      vpH,
+    );
+    routeSw = !isVoxel && canRouteSw(swProj, min(swThresh, 112.0), 12544.0, vpW, vpH);
+    routeVoxSw = isVoxel && canRouteSw(swProj, VOXEL_SW_THRESH_PX, 49152.0, vpW, vpH);
+  }
 
   if (isVoxel) {
-    if (smallOk && liveProj.diamPx <= VOXEL_SW_THRESH_PX) {
+    if (routeVoxSw) {
       let vIdx = atomicAdd(&drawAndStats.p2VoxCount, 1u);
       let totalV = drawAndStats.pass1VoxCount + vIdx;
       if (totalV < maxVoxClusters) {
@@ -1639,7 +1785,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         atomicAdd(&drawAndStats.clusterOverflow, 1u);
       }
     }
-  } else if (smallOk && liveProj.diamPx <= swThresh) {
+  } else if (routeSw) {
     let swIdx = atomicAdd(&drawAndStats.p2SwCount, 1u);
     let totalSw = drawAndStats.pass1SwCount + swIdx;
     if (totalSw < maxSwClusters) {
@@ -1765,6 +1911,7 @@ ${CLUSTER_WGSL_COMMON}
 struct VsOut {
   @builtin(position) clipPos: vec4f,
   @location(0) @interpolate(flat) visId: u32,
+  @location(1) @interpolate(flat) handoffImp: f32,
 }
 
 @vertex
@@ -1784,6 +1931,7 @@ fn vsMain(
   if (triIdx >= triCount) {
     out.clipPos = vec4f(2.0, 2.0, 2.0, 1.0);
     out.visId = 0u;
+    out.handoffImp = 0.0;
     return out;
   }
 
@@ -1796,19 +1944,29 @@ fn vsMain(
 
   let localPos = dequantizeVertexPos(pv, mesh.aabbMinAndScale.xyz, mesh.aabbMinAndScale.w);
   var worldPos = transformPoint(inst, localPos);
+  var handoffImp = 0.0;
   let bIdx = resolveBoneIndex(inst, desc, mesh.meshInfo.z);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
     worldPos = quatRotate(bt.quat, worldPos) + bt.transAndGust.xyz;
+    handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
 
   out.clipPos = uFrame.viewProj * vec4f(worldPos, 1.0);
   out.visId = ((globalSlot + 1u) << 7u) | (triIdx & 0x7Fu);
+  out.handoffImp = handoffImp;
   return out;
 }
 
 @fragment
-fn fsMain(@location(0) @interpolate(flat) visId: u32) -> @location(0) u32 {
+fn fsMain(
+  @builtin(position) fragPos: vec4f,
+  @location(0) @interpolate(flat) visId: u32,
+  @location(1) @interpolate(flat) handoffImp: f32,
+) -> @location(0) u32 {
+  if (handoffImp > 0.001 && pixelShareCluster(u32(fragPos.x), u32(fragPos.y)) < handoffImp) {
+    discard;
+  }
   return visId;
 }
 `;
@@ -1863,6 +2021,7 @@ fn main(
   var meshAabb: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);
   var hasBone = false;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
+  var handoffImp = 0.0;
 
   if (validCluster) {
     let swBase = uFrame.countsAndFlags.z;
@@ -1877,6 +2036,7 @@ fn main(
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
       hasBone = true;
       bt = boneTransforms[bIdx];
+      handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
     vertCount = desc.countsAndMat & 0xFFu;
     triCount = (desc.countsAndMat >> 8u) & 0xFFu;
@@ -1970,6 +2130,9 @@ fn main(
       if (!(pass0 && pass1 && pass2)) {
         continue;
       }
+      if (handoffImp > 0.001 && pixelShareCluster(u32(x), u32(y)) < handoffImp) {
+        continue;
+      }
 
       let w0 = e0 * invArea;
       let w1 = e1 * invArea;
@@ -2021,6 +2184,7 @@ fn main(
   var brick: VoxelBrick;
   var hasBone = false;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
+  var handoffImp = 0.0;
 
   if (validBrick) {
     let voxSwBase = uFrame.voxelAndBoneLimits.y;
@@ -2036,6 +2200,7 @@ fn main(
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
       hasBone = true;
       bt = boneTransforms[bIdx];
+      handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
   }
 
@@ -2127,6 +2292,9 @@ fn main(
     let lx = pIdx - ly * spanW;
     let px = rect.x + i32(lx);
     let py = rect.y + i32(ly);
+    if (handoffImp > 0.001 && pixelShareCluster(u32(px), u32(py)) < handoffImp) {
+      continue;
+    }
 
     let ndc = vec2f((2.0 * (f32(px) + 0.5)) / vpW - 1.0, 1.0 - (2.0 * (f32(py) + 0.5)) / vpH);
     let pMidH = uFrame.invViewProj * vec4f(ndc, 0.5, 1.0);
@@ -2287,15 +2455,16 @@ struct HiZPassUniforms {
   dstW: u32,
   dstH: u32,
   useSw: u32,
-  pad0: u32,
-  pad1: u32,
-  pad2: u32,
+  extW: u32,
+  extH: u32,
+  extRevZ: u32,
 }
 
 @group(0) @binding(0) var<uniform> uHiZ: HiZPassUniforms;
 @group(0) @binding(1) var depthHwTex: texture_depth_2d;
 @group(0) @binding(2) var<storage, read> swVisBuf: array<vec2u>;
 @group(0) @binding(3) var hizDst: texture_storage_2d<r32float, write>;
+@group(0) @binding(4) var extDepthTex: texture_depth_2d;
 
 fn loadMergedDepth(sx: i32, sy: i32) -> f32 {
   var d = textureLoad(depthHwTex, vec2i(sx, sy), 0);
@@ -2336,6 +2505,27 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       minD = min(minD, loadMergedDepth(xs[i], ys[j]));
     }
   }
+
+  // Optional conservative fold of external opaque occluder depth (e.g. current-frame 256x128 terrain prepass).
+  // Uses a 3x3 minimum footprint in reversed-Z so silhouettes/ridges can never falsely occlude clusters.
+  if (uHiZ.extW > 0u && uHiZ.extH > 0u) {
+    let eMaxX = i32(uHiZ.extW) - 1;
+    let eMaxY = i32(uHiZ.extH) - 1;
+    let ex = clamp(i32(floor((f32(gid.x) + 0.5) / f32(max(1u, uHiZ.dstW)) * f32(uHiZ.extW))), 0, eMaxX);
+    let ey = clamp(i32(floor((f32(gid.y) + 0.5) / f32(max(1u, uHiZ.dstH)) * f32(uHiZ.extH))), 0, eMaxY);
+    var extMin = 1.0;
+    for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+      let cy = clamp(ey + oy, 0, eMaxY);
+      for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+        let cx = clamp(ex + ox, 0, eMaxX);
+        let raw = textureLoad(extDepthTex, vec2i(cx, cy), 0);
+        let rev = select(1.0 - raw, raw, uHiZ.extRevZ != 0u);
+        extMin = min(extMin, rev);
+      }
+    }
+    minD = max(minD, extMin * 0.96);
+  }
+
   textureStore(hizDst, vec2i(gid.xy), vec4f(minD, 0.0, 0.0, 1.0));
 }
 `;
@@ -2641,6 +2831,12 @@ struct RockMaterialDesc {
   affAndScan: vec4f,
 }
 
+struct TreeMaterialDesc {
+  leafColorAndSigma: vec4f,      // xyz = linear seasonal leaf albedo, w = SGGX sigmaVert
+  barkColorAndFlash: vec4f,      // xyz = linear species bark albedo, w = SGGX undersideFlash
+  throughAndTrans: vec4f,        // xyz = linear foliage through-light tint, w = SGGX transmittance
+}
+
 @group(0) @binding(0) var<uniform> uFrame: FrameUniforms;
 @group(0) @binding(1) var<storage, read> instances: array<InstanceDesc>;
 @group(0) @binding(2) var<storage, read> clusters: array<ClusterDesc>;
@@ -2664,6 +2860,7 @@ struct RockMaterialDesc {
 @group(1) @binding(6) var cascadeDepthTex: texture_depth_2d;
 @group(1) @binding(7) var clampSampler: sampler;
 @group(1) @binding(8) var vsmPageTableTex: texture_2d<f32>;
+@group(1) @binding(9) var<uniform> uTreeMaterials: array<TreeMaterialDesc, 32>;
 
 ${resolveOutStruct}
 
@@ -2732,6 +2929,22 @@ fn fbm3f(p: vec3f) -> f32 {
     + vnoise3f(p * 4.87 + vec3f(9.1, 3.7, 2.3)) * 0.15;
 }
 
+fn sampleBiomeMacroSun(worldPos: vec3f, biomeFlags: u32) -> f32 {
+  if ((biomeFlags & 8u) == 0u) {
+    return 1.0;
+  }
+  let uvS = clamp(
+    vec2f(
+      (worldPos.x - uBiomeEnv.shadowArea.x) * uBiomeEnv.shadowArea.z,
+      (worldPos.z - uBiomeEnv.shadowArea.y) * uBiomeEnv.shadowArea.w,
+    ),
+    vec2f(0.001),
+    vec2f(0.999),
+  );
+  let sTex = textureSampleLevel(shadowMapTex, clampSampler, uvS, 0.0);
+  return sTex.r * sTex.g;
+}
+
 fn sampleBiomeSunShadow(worldPos: vec3f, litN: vec3f, biomeFlags: u32) -> f32 {
   if ((biomeFlags & 8u) == 0u) {
     return 1.0;
@@ -2777,7 +2990,7 @@ fn sampleBiomeSunShadow(worldPos: vec3f, litN: vec3f, biomeFlags: u32) -> f32 {
     let physY = u32(round(pt.g * 255.0));
     let minPi = vec2i(i32(physX * 128u), i32(physY * 128u));
     let maxPi = minPi + vec2i(127, 127);
-    let st = vec2f(minPi) + vec2f(clamp(pu - wu, 0.001, 0.999), clamp(pv - wv, 0.001, 0.999)) * 128.0;
+    let st = vec2f(minPi) + vec2f(1.0) + vec2f(clamp(pu - wu, 0.0, 1.0), clamp(pv - wv, 0.0, 1.0)) * 126.0;
     let sunDir = normalize(uFrame.sunDirAndIntensity.xyz);
     let isRev = (biomeFlags & 32u) != 0u;
     let zStd = (uBiomeEnv.vsmBasisU.w - dot(posBiased, sunDir)) * uBiomeEnv.vsmBasisV.w;
@@ -2787,16 +3000,28 @@ fn sampleBiomeSunShadow(worldPos: vec3f, litN: vec3f, biomeFlags: u32) -> f32 {
     }
     let sunY = clamp(sunDir.y, 0.15, 1.0);
     let bias = 0.00024 + 0.00018 * org.z * (2.0 - sunY);
-    let pBase = vec2i(floor(st));
-    let d0 = textureLoad(cascadeDepthTex, clamp(pBase, minPi, maxPi), 0);
-    let d1 = textureLoad(cascadeDepthTex, clamp(pBase + vec2i(1, 0), minPi, maxPi), 0);
-    let d2 = textureLoad(cascadeDepthTex, clamp(pBase + vec2i(0, 1), minPi, maxPi), 0);
-    let d3 = textureLoad(cascadeDepthTex, clamp(pBase + vec2i(-1, 0), minPi, maxPi), 0);
-    let l0 = select(step(zRec - bias, d0), step(d0, zRec + bias), isRev);
-    let l1 = select(step(zRec - bias, d1), step(d1, zRec + bias), isRev);
-    let l2 = select(step(zRec - bias, d2), step(d2, zRec + bias), isRev);
-    let l3 = select(step(zRec - bias, d3), step(d3, zRec + bias), isRev);
-    var pcf = (l0 + l1 + l2 + l3) * 0.25;
+    let ic = floor(st);
+    let f = fract(st);
+    let wx0 = (1.0 - f.x) * (1.0 - f.x) * 0.5;
+    let wx1 = 0.5 + f.x * (1.0 - f.x);
+    let wx2 = f.x * f.x * 0.5;
+    let wy0 = (1.0 - f.y) * (1.0 - f.y) * 0.5;
+    let wy1 = 0.5 + f.y * (1.0 - f.y);
+    let wy2 = f.y * f.y * 0.5;
+
+    var pcf: f32 = 0.0;
+    for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+      let wy = select(select(wy2, wy1, oy == 0), wy0, oy == -1);
+      var row: f32 = 0.0;
+      for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+        let wx = select(select(wx2, wx1, ox == 0), wx0, ox == -1);
+        let px = clamp(vec2i(ic) + vec2i(ox, oy), minPi, maxPi);
+        let zTex = textureLoad(cascadeDepthTex, px, 0);
+        let lit = select(step(zRec - bias, zTex), step(zTex, zRec + bias), isRev);
+        row = row + lit * wx;
+      }
+      pcf = pcf + row * wy;
+    }
     if ((biomeFlags & 128u) != 0u) {
       pcf = pcf + (1.0 - pcf) * pt.a * 0.45;
     }
@@ -2899,17 +3124,48 @@ fn shadeFoliageSggx(
 
   // Leaf-underside silver/pale wind gust flash
   let paleUnder = mix(albedoIn * 1.45 + vec3f(0.07, 0.09, 0.06), vec3f(0.55, 0.62, 0.48), 0.35);
-  let leafAlbedo = mix(albedoIn, paleUnder, clamp(sheen.y, 0.0, 0.55));
+  var leafAlbedo = mix(albedoIn, paleUnder, clamp(sheen.y, 0.0, 0.55));
 
   // Volumetric crown subsurface transmittance when backlit
   let backLight = pow(max(0.0, dot(-sunDir, viewDir)), 3.0);
   let sssWeight = backLight * transmittance * (0.40 + 0.60 * (1.0 - density * 0.45));
-  let sssTint = mix(leafAlbedo * vec3f(1.35, 1.55, 0.65), tintRgb, 0.25);
 
-  let sunLeft = sampleBiomeSunShadow(worldPos, macroN, biomeFlags);
   let useBiome = (biomeFlags & 1u) != 0u;
-  let sunCol = select(vec3f(1.24, 1.10, 0.90) * uFrame.sunDirAndIntensity.w, uBiomeEnv.sunTintAndPad.xyz, useBiome);
-  let skyCol = select(vec3f(0.24, 0.34, 0.48), uBiomeEnv.shadeTintAndWater.xyz, useBiome);
+  if (useBiome) {
+    let snowHere = clamp(smoothstep(0.22, 0.78, macroN.y) * uBiomeEnv.envWeather.w * 0.82, 0.0, 0.88);
+    leafAlbedo = mix(leafAlbedo, vec3f(0.86, 0.90, 0.96), snowHere);
+
+    let sunCloud = sampleBiomeMacroSun(worldPos, biomeFlags);
+    let sunCol = uBiomeEnv.sunTintAndPad.xyz;
+    let skyCol = uBiomeEnv.shadeTintAndWater.xyz;
+
+    // Photometrically calibrated to webgpu-trees Cambium twigs:
+    // preserves shaded canopy sky fill and backlit leaf translucency without quadruple-AO crushing.
+    let deepSky = pow(clamp(crownAo, 0.14, 1.0), 1.35);
+    let skyFactor = mix(0.16, 1.02, clamp(deepSky, 0.0, 1.0));
+    let sunHem = clamp(dot(macroN, sunDir) * 0.58 + 0.42, 0.0, 1.0);
+    let sunVis = clamp(mix(0.28, 1.0, crownAo) * mix(0.22, 1.0, sunHem) * sunCloud, 0.06, 1.0);
+    let ndlCambium = clamp(dot(macroN, sunDir) * 0.84 + 0.16, 0.0, 1.0);
+    let anisoRatio = clamp(sigmaL / max(sigmaV, 0.35), 0.68, 1.35);
+    let directLit = clamp(ndlCambium * (0.74 + 0.26 * anisoRatio) * mix(0.06, 1.06, pow(sunVis, 1.08)), 0.0, 1.08);
+    let groundFill = clamp(-macroN.y * 0.45 + 0.35, 0.0, 1.0) * 0.095 * vec3f(0.46, 0.56, 0.34);
+    let skySheen = clamp(macroN.y * 0.65 + 0.35, 0.0, 1.0) * 0.105 * crownAo * skyCol;
+    let scatterCol = leafAlbedo * tintRgb * sunCol * (pow(sunVis, 0.80) * (0.11 + 0.10 * crownAo) * (1.0 - snowHere));
+    // Broad backlit leaf translucency (fires when sun is behind canopy, matching Cambium thru term)
+    let thruBroad = max(-dot(macroN, sunDir), 0.0) * 0.42 + backLight * 0.85;
+    let backSunVis = clamp(mix(0.32, 1.0, crownAo) * sunCloud, 0.08, 1.0);
+    let transCol = leafAlbedo * tintRgb * sunCol * (thruBroad * transmittance * (0.45 + 0.55 * (1.0 - density * 0.35)) * backSunVis * 0.44 * (1.0 - snowHere));
+    let specCol = sunCol * (sheen.x * sunVis * (0.28 + 0.72 * crownAo) * (1.0 - snowHere * 0.85) * 0.34);
+
+    var linear = leafAlbedo * (mix(skyCol * skyFactor, sunCol, directLit) + groundFill + skySheen) + scatterCol + transCol + specCol;
+    linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
+    return linear;
+  }
+
+  let sssTint = mix(leafAlbedo * vec3f(1.35, 1.55, 0.65), tintRgb, 0.25);
+  let sunLeft = sampleBiomeSunShadow(worldPos, macroN, biomeFlags);
+  let sunCol = vec3f(1.24, 1.10, 0.90) * uFrame.sunDirAndIntensity.w;
+  let skyCol = vec3f(0.24, 0.34, 0.48);
 
   let direct = sunCol * (anisoDiff * sunLeft * (0.45 + 0.55 * crownAo));
   let hemiSky = skyCol * (0.55 + 0.45 * macroN.y) * (0.35 + 0.65 * crownAo);
@@ -2996,7 +3252,15 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
     let puffN = safeNormalize(localGridP - cellCenterGrid, vec3f(0.0, 1.0, 0.0));
 
     let localMacroN = decodeOctNormal8(brick.octantNormals, oct);
-    let localShadedN = safeNormalize(mix(localMacroN, puffN, select(0.22, 0.34, isBark)), localMacroN);
+    // High-frequency local-space 3D leaf-tuft bump & cavity variation (locked to tree frame -> zero wind swim)
+    let tuftSeed = vec3f(f32(slot.instanceId & 63u) * 1.91, f32((slot.instanceId >> 6u) & 63u) * 1.37, 0.0);
+    let tuftPos = hitLocal * 5.8 + tuftSeed;
+    let tuftFine = fbm3f(tuftPos);
+    let tuftNx = fbm3f(tuftPos + vec3f(0.18, 0.0, 0.0)) - tuftFine;
+    let tuftNy = fbm3f(tuftPos + vec3f(0.0, 0.18, 0.0)) - tuftFine;
+    let tuftNz = fbm3f(tuftPos + vec3f(0.0, 0.0, 0.18)) - tuftFine;
+    let microBump = vec3f(tuftNx, tuftNy, tuftNz) * select(2.6, 0.4, isBark);
+    let localShadedN = safeNormalize(mix(localMacroN, puffN, select(0.14, 0.34, isBark)) + microBump, localMacroN);
     var macroN = transformNormal(inst, localShadedN);
     if (hasBone) {
       macroN = safeNormalize(quatRotate(bt.quat, macroN), macroN);
@@ -3064,37 +3328,72 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       let ihA = hash3f(vec3f(f32(slot.instanceId & 255u), f32((slot.instanceId >> 8u) & 255u), 17.3));
       let ihB = hash3f(vec3f(f32(slot.instanceId & 255u), 31.7, f32((slot.instanceId >> 8u) & 255u)));
       let instLuma = 0.88 + 0.24 * ihA;
+      let hasTreeMats = (biomeFlags & 256u) != 0u;
+      let treePacked = u32(max(0.0, inst.scaleInfo.w) + 0.5);
+      let treeSpIdx = min(treePacked & 31u, 31u);
+      let treeTint = vec3f(
+        0.5 + f32((treePacked >> 5u) & 63u) * (1.0 / 63.0),
+        0.5 + f32((treePacked >> 11u) & 63u) * (1.0 / 63.0),
+        0.5 + f32((treePacked >> 17u) & 63u) * (1.0 / 63.0),
+      );
+      let tMat = uTreeMaterials[treeSpIdx];
+      let gustAct = select(0.0, unpackGustActivity(bt.transAndGust.w, uFrame.voxelHandoff.z), hasBone);
 
       if (isBark) {
         let barkGrain = 0.86 + 0.28 * fbm3f(vec3f(worldPos.x * 2.2, worldPos.y * 0.55, worldPos.z * 2.2));
-        let barkAlb = alb4.rgb * octBright * instLuma * barkGrain * 0.72;
-        let sunLeft = sampleBiomeSunShadow(worldPos, macroN, biomeFlags);
+        let baseBark = select(alb4.rgb * 0.72, tMat.barkColorAndFlash.rgb * mix(vec3f(1.0), treeTint, 0.35), hasTreeMats);
+        var barkAlb = baseBark * octBright * instLuma * barkGrain;
         let useBiome = (biomeFlags & 1u) != 0u;
-        let sunCol = select(vec3f(1.24, 1.10, 0.90) * uFrame.sunDirAndIntensity.w, uBiomeEnv.sunTintAndPad.xyz, useBiome);
-        let skyCol = select(vec3f(0.24, 0.34, 0.48), uBiomeEnv.shadeTintAndWater.xyz, useBiome);
-        let barkAo = 0.45 + 0.55 * octAo;
-        let direct = sunCol * (max(dot(macroN, sunDir), 0.0) * sunLeft * barkAo);
-        let hemiSky = skyCol * (0.50 + 0.50 * macroN.y) * barkAo;
-        let groundBounce = vec3f(0.14, 0.14, 0.11) * clamp(0.60 - macroN.y * 0.60, 0.0, 1.0) * barkAo;
-        var linear = barkAlb * (direct + hemiSky + groundBounce);
-        linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
-        outRgb = toneMapOut(linear, linearOut);
+        if (useBiome) {
+          let snowBark = clamp(smoothstep(0.32, 0.82, macroN.y) * uBiomeEnv.envWeather.w * 0.75, 0.0, 0.82);
+          barkAlb = mix(barkAlb, vec3f(0.86, 0.90, 0.96), snowBark);
+          let sunLeft = sampleBiomeSunShadow(worldPos, macroN, biomeFlags);
+          let sunCol = uBiomeEnv.sunTintAndPad.xyz;
+          let skyCol = uBiomeEnv.shadeTintAndWater.xyz;
+          let skyFac = (0.35 + 0.65 * octAo) * (0.55 + 0.45 * macroN.y);
+          let directLit = clamp(max(dot(macroN, sunDir), 0.0) * sunLeft * (0.45 + 0.55 * octAo), 0.0, 1.0);
+          var linear = barkAlb * mix(skyCol * skyFac, sunCol, directLit);
+          linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
+          outRgb = toneMapOut(linear, linearOut);
+        } else {
+          let sunLeft = sampleBiomeSunShadow(worldPos, macroN, biomeFlags);
+          let sunCol = vec3f(1.24, 1.10, 0.90) * uFrame.sunDirAndIntensity.w;
+          let skyCol = vec3f(0.24, 0.34, 0.48);
+          let barkAo = 0.45 + 0.55 * octAo;
+          let direct = sunCol * (max(dot(macroN, sunDir), 0.0) * sunLeft * barkAo);
+          let hemiSky = skyCol * (0.50 + 0.50 * macroN.y) * barkAo;
+          let groundBounce = vec3f(0.14, 0.14, 0.11) * clamp(0.60 - macroN.y * 0.60, 0.0, 1.0) * barkAo;
+          var linear = barkAlb * (direct + hemiSky + groundBounce);
+          linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
+          outRgb = toneMapOut(linear, linearOut);
+        }
       } else {
-        let sigmaVert = SGGX_SIGMA_MIN + (f32((desc.primFlagsAndBone >> 1u) & 0x7Fu) / 127.0) * (SGGX_SIGMA_MAX - SGGX_SIGMA_MIN);
+        let brickSigmaVert = SGGX_SIGMA_MIN + (f32((desc.primFlagsAndBone >> 1u) & 0x7Fu) / 127.0) * (SGGX_SIGMA_MAX - SGGX_SIGMA_MIN);
         let density = f32((desc.primFlagsAndBone >> 8u) & 0xFu) / 15.0;
         let gloss = SGGX_GLOSS_MIN + (f32((desc.primFlagsAndBone >> 12u) & 0xFu) / 15.0) * (SGGX_GLOSS_MAX - SGGX_GLOSS_MIN);
-        let undersideFlash = alb4.a * SGGX_FLASH_MAX;
-        let transmittance = tint4.a;
+        let sigmaVert = select(brickSigmaVert, tMat.leafColorAndSigma.w, hasTreeMats);
+        let undersideFlash = select(alb4.a * SGGX_FLASH_MAX * 0.65, tMat.barkColorAndFlash.w, hasTreeMats);
+        let transmittance = select(tint4.a, tMat.throughAndTrans.w, hasTreeMats);
+        let throughTint = select(tint4.rgb, tMat.throughAndTrans.rgb, hasTreeMats);
 
         let wShift = (ihB - 0.5) * 0.14;
         let instTint = vec3f(1.0 + wShift, 1.0 + 0.35 * wShift, 1.0 - 0.9 * wShift);
-        let foliageDapple = 0.90 + 0.20 * fbm3f(worldPos * 1.35);
-        let vNoise = 0.92 + 0.16 * hash3f(vec3f(f32(vx), f32(vy), f32(vz)) + vec3f(f32(slot.instanceId & 63u)));
-        let volCrownAo = clamp(octAo * (0.90 + 0.10 * (f32(vy) / 3.0)) * (0.96 - 0.10 * density), 0.18, 0.96);
-        let vAlb = mix(alb4.rgb * octBright, tint4.rgb, octWarmth * 0.08) * instLuma * instTint * foliageDapple * vNoise;
+        let clumpAo = mix(0.82, 1.08, tuftFine);
+        let foliageDapple = 0.86 + 0.28 * tuftFine;
+        let vNoise = 0.93 + 0.14 * hash3f(vec3f(f32(vx), f32(vy), f32(vz)) + vec3f(f32(slot.instanceId & 63u)));
+        let heightLift = clamp(0.82 + 0.22 * clamp((hitLocal.y - mesh.aabbMinAndScale.y) / max(mesh.aabbMinAndScale.w * 0.85, 0.4), 0.0, 1.0), 0.80, 1.04);
+        let volCrownAo = clamp(octAo * heightLift * clumpAo, 0.20, 0.99);
+        let octMod = select(octBright, 0.88 + (f32(lvByte & 0xFu) / 15.0) * 0.24, hasTreeMats);
+        // Subtle woody interior branchlet undertone in shadowed crown cavities (matching Cambium twig wood fraction)
+        let interiorWood = clamp((1.0 - volCrownAo) * (1.0 - tuftFine) * 0.34, 0.0, 0.16);
+        let baseLeafAlb = select(
+          mix(alb4.rgb * octMod, tint4.rgb, octWarmth * 0.08) * instLuma * instTint * foliageDapple * vNoise,
+          mix(tMat.leafColorAndSigma.rgb * treeTint * 1.02, tMat.barkColorAndFlash.rgb * 0.85, interiorWood) * octMod * foliageDapple * vNoise,
+          hasTreeMats,
+        );
         let linear = shadeFoliageSggx(
-          vAlb,
-          tint4.rgb,
+          baseLeafAlb,
+          throughTint,
           macroN,
           worldPos,
           camPos,
@@ -3102,10 +3401,10 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
           sigmaVert,
           density,
           gloss,
-          undersideFlash * 0.65,
+          undersideFlash,
           transmittance,
           volCrownAo,
-          bt.transAndGust.w,
+          gustAct,
           biomeFlags,
         );
         outRgb = toneMapOut(linear, linearOut);
@@ -3243,17 +3542,41 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
     // Solid manifold bark / wood shading (using analytic derivatives)
     let barkTex = textureSampleGrad(rockDetailTex, rockSampler, vec2f(uv.x * 4.0, uv.y * 8.0), vec2f(dUvDx.x * 4.0, dUvDx.y * 8.0), vec2f(dUvDy.x * 4.0, dUvDy.y * 8.0));
     let furrow = sin(uv.x * 38.0 + barkTex.r * 5.2) * 0.5 + 0.5;
-    let barkDark = vec3f(0.12, 0.085, 0.060);
-    let barkRidge = vec3f(0.28, 0.21, 0.15);
-    var albedo = mix(barkDark, barkRidge, furrow * 0.65 + barkTex.r * 0.35);
+    let hasTreeMats = (biomeFlags & 256u) != 0u;
+    var albedo: vec3f;
+    if (hasTreeMats) {
+      let treePacked = u32(max(0.0, inst.scaleInfo.w) + 0.5);
+      let treeSpIdx = min(treePacked & 31u, 31u);
+      let treeTint = vec3f(
+        0.5 + f32((treePacked >> 5u) & 63u) * (1.0 / 63.0),
+        0.5 + f32((treePacked >> 11u) & 63u) * (1.0 / 63.0),
+        0.5 + f32((treePacked >> 17u) & 63u) * (1.0 / 63.0),
+      );
+      let spBark = uTreeMaterials[treeSpIdx].barkColorAndFlash.rgb * mix(vec3f(1.0), treeTint, 0.35);
+      albedo = spBark * (0.76 + 0.44 * (furrow * 0.65 + barkTex.r * 0.35));
+    } else {
+      let barkDark = vec3f(0.12, 0.085, 0.060);
+      let barkRidge = vec3f(0.28, 0.21, 0.15);
+      albedo = mix(barkDark, barkRidge, furrow * 0.65 + barkTex.r * 0.35);
+    }
     let northMoss = smoothstep(0.15, 0.72, -smoothN.z) * smoothstep(0.42, 0.78, barkTex.g) * smoothstep(5.5, 0.5, worldPos.y);
     albedo = mix(albedo, vec3f(0.12, 0.21, 0.07), northMoss * 0.55);
     let litN = safeNormalize(smoothN + vec3f((barkTex.b - 0.5) * 0.24, 0.0, (furrow - 0.5) * 0.18), smoothN);
     let sunDiff = clamp((dot(litN, sunDir) + 0.15) / 1.15, 0.0, 1.0);
     let sunLeft = sampleBiomeSunShadow(worldPos, litN, biomeFlags);
-    let sunTint = vec3f(1.22, 1.08, 0.90) * uFrame.sunDirAndIntensity.w;
-    let skyAmb = mix(vec3f(0.16, 0.17, 0.19), vec3f(0.32, 0.42, 0.55), litN.y * 0.5 + 0.5);
-    var linear = albedo * (skyAmb * (0.55 + 0.45 * barkTex.a) + sunTint * (sunDiff * sunLeft));
+    let useBiome = (biomeFlags & 1u) != 0u;
+    var linear: vec3f;
+    if (useBiome) {
+      let snowBark = clamp(smoothstep(0.32, 0.82, litN.y) * uBiomeEnv.envWeather.w * 0.75, 0.0, 0.82);
+      albedo = mix(albedo, vec3f(0.86, 0.90, 0.96), snowBark);
+      let skyFac = (0.55 + 0.45 * barkTex.a) * (0.50 + 0.50 * litN.y);
+      let directLit = clamp(sunDiff * sunLeft * (0.55 + 0.45 * barkTex.a), 0.0, 1.0);
+      linear = albedo * mix(uBiomeEnv.shadeTintAndWater.xyz * skyFac, uBiomeEnv.sunTintAndPad.xyz, directLit);
+    } else {
+      let sunTint = vec3f(1.22, 1.08, 0.90) * uFrame.sunDirAndIntensity.w;
+      let skyAmb = mix(vec3f(0.16, 0.17, 0.19), vec3f(0.32, 0.42, 0.55), litN.y * 0.5 + 0.5);
+      linear = albedo * (skyAmb * (0.55 + 0.45 * barkTex.a) + sunTint * (sunDiff * sunLeft));
+    }
     linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
     outRgb = toneMapOut(linear, linearOut);
   } else if (clusterMatId >= 2u) {
@@ -3290,6 +3613,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       trans = 0.48;
     }
     let crownAo = clamp(0.52 + 0.48 * tipFade, 0.35, 1.0);
+    let triGustAct = select(0.0, unpackGustActivity(bt.transAndGust.w, uFrame.voxelHandoff.z), hasBone);
     let linear = shadeFoliageSggx(
       baseFoliage,
       tintFoliage,
@@ -3303,7 +3627,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       flash,
       trans,
       crownAo,
-      bt.transAndGust.w,
+      triGustAct,
       biomeFlags,
     );
     outRgb = toneMapOut(linear, linearOut);

@@ -59,6 +59,8 @@ import {
   type ToneMapMode,
   VSM_DEBUG_MODES,
   type VsmDebugMode,
+  VSM_DYNAMIC_MODES,
+  type VsmDynamicMode,
   type BiomeVsmDetail,
   type TreeGrowthModel,
   biomeDetailForPreset,
@@ -261,15 +263,54 @@ async function start() {
   const rawVsmDebug = query.get("vsmDebug");
   const initialVsmDebug =
     rawVsmDebug && VSM_DEBUG_MODES.includes(rawVsmDebug as VsmDebugMode) ? (rawVsmDebug as VsmDebugMode) : undefined;
+  const rawVsmDynamic = query.get("vsmDynamic");
+  const initialVsmDynamic =
+    rawVsmDynamic && VSM_DYNAMIC_MODES.includes(rawVsmDynamic as VsmDynamicMode) ? (rawVsmDynamic as VsmDynamicMode) : undefined;
   const initialVsmTierB = query.get("vsmTierB") === "1";
+  const initialVoxelTrees = query.get("voxelTrees") === "1" ? true : query.get("voxelTrees") === "0" ? false : undefined;
+  const rawVoxelHandoff = query.get("voxelHandoff");
+  const initialVoxelHandoff = rawVoxelHandoff && Number.isFinite(Number(rawVoxelHandoff)) ? Number(rawVoxelHandoff) : undefined;
+  const rawClusterDebug = query.get("clusterDebug");
+  const initialClusterDebug =
+    rawClusterDebug && CLUSTER_DEBUG_MODES.includes(rawClusterDebug as ClusterDebugMode)
+      ? (rawClusterDebug as ClusterDebugMode)
+      : undefined;
+  const initialClusterHwOnly = query.get("clusterHwOnly") === "1";
   const hasQueryDetailOverrides = Boolean(
-    initialFarMode || initialOcclusion || initialCbtTier || initialCbtDebug || initialShadows || initialVsmDebug || initialVsmTierB,
+    initialFarMode ||
+    initialOcclusion ||
+    initialCbtTier ||
+    initialCbtDebug ||
+    initialShadows ||
+    initialVsmDebug ||
+    initialVsmDynamic ||
+    initialVsmTierB ||
+    initialVoxelTrees !== undefined ||
+    initialVoxelHandoff !== undefined ||
+    initialClusterDebug ||
+    initialClusterHwOnly,
   );
   let detailState: BiomeDetail = hasQueryDetailOverrides
     ? resolveBiomeDetail(biomeDetailForPreset(initialQuality), {
-        ...(initialFarMode ? { trees: { farMode: initialFarMode } } : {}),
-        ...(initialOcclusion ? { trees: { occlusion: initialOcclusion } } : {}),
+        ...(initialFarMode || initialOcclusion
+          ? {
+              trees: {
+                ...(initialFarMode ? { farMode: initialFarMode } : {}),
+                ...(initialOcclusion ? { occlusion: initialOcclusion } : {}),
+              },
+            }
+          : {}),
         ...(initialShadows ? { modes: { shadows: initialShadows } } : {}),
+        ...(initialVoxelTrees !== undefined || initialVoxelHandoff !== undefined || initialClusterDebug || initialClusterHwOnly
+          ? {
+              clusters: {
+                ...(initialVoxelTrees !== undefined ? { voxelTrees: initialVoxelTrees } : {}),
+                ...(initialVoxelHandoff !== undefined ? { voxelHandoffDist: initialVoxelHandoff } : {}),
+                ...(initialClusterDebug ? { debugMode: initialClusterDebug } : {}),
+                ...(initialClusterHwOnly ? { forceHwOnly: true } : {}),
+              },
+            }
+          : {}),
         ...(initialCbtTier || initialCbtDebug
           ? {
               cbt: {
@@ -278,10 +319,11 @@ async function start() {
               },
             }
           : {}),
-        ...(initialVsmDebug || initialVsmTierB
+        ...(initialVsmDebug || initialVsmDynamic || initialVsmTierB
           ? {
               vsm: {
                 ...(initialVsmDebug ? { debugMode: initialVsmDebug } : {}),
+                ...(initialVsmDynamic ? { dynamicMode: initialVsmDynamic } : {}),
                 ...(initialVsmTierB ? { forceTierB: true } : {}),
               },
             }
@@ -326,7 +368,7 @@ async function start() {
     hour: initialHour,
     day: initialDay,
     season: seasonPresetForDay(initialDay) as string,
-    windSpeed: DEFAULT_CLIMATE.windSpeed,
+    windSpeed: Number.isFinite(Number(query.get("wind"))) && query.has("wind") ? Number(query.get("wind")) : DEFAULT_CLIMATE.windSpeed,
     windHeading: DEFAULT_CLIMATE.windHeading,
     wetness: DEFAULT_CLIMATE.wetness,
     snow: Number.isFinite(Number(query.get("snow"))) && query.has("snow") ? Number(query.get("snow")) : DEFAULT_CLIMATE.snow,
@@ -370,6 +412,8 @@ async function start() {
     rockDepthPrepass: detailState.rocks.depthPrepass,
     rockLodDistance: detailState.rocks.lodDistance,
     clusterEnabled: detailState.clusters.enabled,
+    clusterVoxelTrees: detailState.clusters.voxelTrees,
+    clusterVoxelHandoffDist: detailState.clusters.voxelHandoffDist,
     clusterDebugMode: detailState.clusters.debugMode,
     clusterTau: detailState.clusters.tau,
     clusterShadowErrorTexels: detailState.clusters.shadowErrorTexels,
@@ -386,6 +430,7 @@ async function start() {
     cbtFreezeSubdivision: detailState.cbt.freezeSubdivision,
     cbtDisplacementScale: detailState.cbt.displacementScale,
     vsmEnabled: detailState.vsm.enabled,
+    vsmDynamicMode: detailState.vsm.dynamicMode,
     vsmDebugMode: detailState.vsm.debugMode,
     vsmCanopyTransmittance: detailState.vsm.canopyTransmittance,
     vsmFreezePages: detailState.vsm.freezePages,
@@ -429,6 +474,8 @@ async function start() {
     lodCtrl.rockDepthPrepass = detailState.rocks.depthPrepass;
     lodCtrl.rockLodDistance = detailState.rocks.lodDistance;
     lodCtrl.clusterEnabled = detailState.clusters.enabled;
+    lodCtrl.clusterVoxelTrees = detailState.clusters.voxelTrees;
+    lodCtrl.clusterVoxelHandoffDist = detailState.clusters.voxelHandoffDist;
     lodCtrl.clusterDebugMode = detailState.clusters.debugMode;
     lodCtrl.clusterTau = detailState.clusters.tau;
     lodCtrl.clusterShadowErrorTexels = detailState.clusters.shadowErrorTexels;
@@ -445,6 +492,7 @@ async function start() {
     lodCtrl.cbtFreezeSubdivision = detailState.cbt.freezeSubdivision;
     lodCtrl.cbtDisplacementScale = detailState.cbt.displacementScale;
     lodCtrl.vsmEnabled = detailState.vsm.enabled;
+    lodCtrl.vsmDynamicMode = detailState.vsm.dynamicMode;
     lodCtrl.vsmDebugMode = detailState.vsm.debugMode;
     lodCtrl.vsmCanopyTransmittance = detailState.vsm.canopyTransmittance;
     lodCtrl.vsmFreezePages = detailState.vsm.freezePages;
@@ -1130,7 +1178,7 @@ async function start() {
       state.drought = rec.climate.drought ?? DEFAULT_CLIMATE.drought;
       state.cloudCover = rec.climate.cloudCover ?? DEFAULT_CLIMATE.cloudCover;
       state.lichen = rec.climate.lichen ?? DEFAULT_CLIMATE.lichen;
-      state.windSpeed = rec.climate.windSpeed ?? DEFAULT_CLIMATE.windSpeed;
+      if (!query.has("wind")) state.windSpeed = rec.climate.windSpeed ?? DEFAULT_CLIMATE.windSpeed;
       state.windHeading = rec.climate.windHeading ?? DEFAULT_CLIMATE.windHeading;
       state.turbidity = rec.climate.atmosphere?.turbidity ?? DEFAULT_CLIMATE.atmosphere.turbidity;
       state.hazeDensity = rec.climate.atmosphere?.hazeDensity ?? DEFAULT_CLIMATE.atmosphere.hazeDensity;
@@ -1521,6 +1569,8 @@ async function start() {
   lodFolder.close();
 
   const clusterFolder = advFolder.addFolder("Cluster Debug & Tuning");
+  clusterFolder.add(lodCtrl, "clusterVoxelTrees").name("Nanite voxel far trees").onChange((v: boolean) => pushLod({ clusters: { voxelTrees: v } }));
+  clusterFolder.add(lodCtrl, "clusterVoxelHandoffDist", 28, 220, 2).name("Voxel handoff (m)").onChange((v: number) => pushLod({ clusters: { voxelHandoffDist: v } }));
   clusterFolder.add(lodCtrl, "clusterDebugMode", [...CLUSTER_DEBUG_MODES]).name("Debug view").onChange((v: ClusterDebugMode) => pushLod({ clusters: { debugMode: v } }));
   clusterFolder.add(lodCtrl, "clusterTau", 0.25, 4.0, 0.05).name("LOD threshold (px)").onChange((v: number) => pushLod({ clusters: { tau: v } }));
   clusterFolder.add(lodCtrl, "clusterShadowErrorTexels", 0.5, 4.0, 0.1).name("Shadow error (texels)").onChange((v: number) => pushLod({ clusters: { shadowErrorTexels: v } }));
@@ -1542,6 +1592,7 @@ async function start() {
   cbtFolder.close();
 
   const vsmFolder = advFolder.addFolder("VSM 16K Virtual Shadows");
+  vsmFolder.add(lodCtrl, "vsmDynamicMode", [...VSM_DYNAMIC_MODES]).name("Dynamic foliage").onChange((v: VsmDynamicMode) => pushLod({ vsm: { dynamicMode: v } }));
   vsmFolder.add(lodCtrl, "vsmDebugMode", [...VSM_DEBUG_MODES]).name("Debug view").onChange((v: VsmDebugMode) => pushLod({ vsm: { debugMode: v } }));
   vsmFolder.add(lodCtrl, "vsmCanopyTransmittance").name("Canopy transmittance").onChange((v: boolean) => pushLod({ vsm: { canopyTransmittance: v } }));
   vsmFolder.add(lodCtrl, "vsmFreezePages").name("Freeze pages").onChange((v: boolean) => pushLod({ vsm: { freezePages: v } }));
@@ -2193,7 +2244,7 @@ async function start() {
           const tm = biome.timings;
           const m = biome.detail.modes;
           const vs = biome.vsm.stats;
-          const vsmTag = vs ? ` vsm ${tm.vsmGpuMs.toFixed(1)} (${Math.round(vs.cacheHitRate * 100)}% hit, ${vs.residentPages}/512p)` : "";
+          const vsmTag = vs ? ` vsm ${tm.vsmGpuMs.toFixed(1)} (${Math.round(vs.cacheHitRate * 100)}% hit, ${vs.residentPages}/512p, dyn=${vs.dynamicMode}:${vs.dynamicPagesThisFrame})` : "";
           const frameMs = fpsDisplay > 0 ? (1000 / fpsDisplay).toFixed(1) : "—";
           statusLine.textContent = `${biome.recipe.title} · yr ${st.year}${genTag} · ${biome.detail.preset} (${m.terrain}/${m.rocks}/${m.shadows}/${m.post}) · upd ${tm.updateCpuMs.toFixed(1)} ren ${renderCpuEmaMs.toFixed(1)} cbt ${tm.cbtGpuMs.toFixed(1)} clus ${tm.clustersGpuMs.toFixed(1)}${vsmTag} ms · ${fpsDisplay} fps (${frameMs} ms)${snowTag}${solveTag}`;
         }
@@ -2220,6 +2271,12 @@ async function start() {
     get clusterStats() {
       return biome?.clusters.stats ?? null;
     },
+    get clusterAssetMetrics() {
+      return biome?.clusters.assetMetrics ?? null;
+    },
+    get clusterGpuResources() {
+      return biome?.clusters.getGpuResourceCounts() ?? null;
+    },
     get cbtStats() {
       return biome?.cbt.stats ?? null;
     },
@@ -2237,6 +2294,9 @@ async function start() {
     },
     setVsmDebugMode(mode: VsmDebugMode) {
       pushLod({ vsm: { debugMode: mode } });
+    },
+    setVsmDynamicMode(mode: VsmDynamicMode) {
+      pushLod({ vsm: { dynamicMode: mode } });
     },
     setVsmDetail(patch: Partial<BiomeVsmDetail>) {
       pushLod({ vsm: patch });

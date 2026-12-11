@@ -10,7 +10,7 @@
 //     GPU-only `copyTextureToTexture` blitting and `VSM_CANOPY_TRANSMIT_WGSL` porosity analysis.
 
 import * as THREE from "three/webgpu";
-import { type BiomeVsmDetail, DEFAULT_VSM_DETAIL, type VsmDebugMode } from "./detail.ts";
+import { type BiomeVsmDetail, DEFAULT_VSM_DETAIL, type VsmDebugMode, type VsmDynamicMode } from "./detail.ts";
 
 const GPU_BUF = {
   MAP_READ: 0x0001,
@@ -28,16 +28,18 @@ const GPU_MAP_READ = 0x0001;
 export const VSM_CLIPMAP_COUNT = 5;
 export const VSM_VIRTUAL_PAGES = 128;
 export const VSM_PAGE_RES = 128;
+export const VSM_PAGE_BORDER = 1;
+export const VSM_PAGE_ACTIVE_RES = VSM_PAGE_RES - VSM_PAGE_BORDER * 2; // 126 active texels + 1-texel gutter per side
 export const VSM_VIRTUAL_RES = VSM_VIRTUAL_PAGES * VSM_PAGE_RES; // 16,384
 export const VSM_CLIP_PAGE_COUNT = VSM_VIRTUAL_PAGES * VSM_VIRTUAL_PAGES; // 16,384
 export const VSM_HALF_EXTENTS = [64, 128, 256, 512, 1024] as const;
 export const VSM_PAGE_SIZES_M = [1.0, 2.0, 4.0, 8.0, 16.0] as const;
 export const VSM_TEXEL_SIZES_M = [
-  1.0 / 128,
-  2.0 / 128,
-  4.0 / 128,
-  8.0 / 128,
-  16.0 / 128,
+  1.0 / VSM_PAGE_ACTIVE_RES,
+  2.0 / VSM_PAGE_ACTIVE_RES,
+  4.0 / VSM_PAGE_ACTIVE_RES,
+  8.0 / VSM_PAGE_ACTIVE_RES,
+  16.0 / VSM_PAGE_ACTIVE_RES,
 ] as const;
 
 export const VSM_PHYS_PAGES_X = 32;
@@ -78,7 +80,9 @@ export interface VsmPhysicalSlot {
   worldV: number;
   lastUsedFrame: number;
   renderedFrame: number;
+  lastDynamicFrame: number;
   dirty: boolean;
+  staticValid: boolean;
   hasCanopy: boolean;
   meanTransmittance: number;
 }
@@ -125,6 +129,10 @@ export interface VsmFrameStats {
   evictions: number;
   activeClipmapMin: number;
   activeClipmapMax: number;
+  dynamicMode: VsmDynamicMode;
+  dynamicPagesThisFrame: number;
+  staticBatchesThisFrame: number;
+  dynamicBatchesThisFrame: number;
   markGpuMs: number;
   transmitGpuMs: number;
   renderCpuMs: number;
@@ -294,10 +302,15 @@ export function configureVsmBatchOrthoCamera(opts: {
   if (crossUpSq < 1e-4) camera.up.set(0, 0, -1);
   else camera.up.set(0, 1, 0);
 
-  camera.left = -halfBatchWidth;
-  camera.right = halfBatchWidth;
-  camera.top = halfBatchWidth;
-  camera.bottom = -halfBatchWidth;
+  const pageSize = halfBatchWidth / (VSM_SCRATCH_PAGES * 0.5);
+  const texelM = pageSize / VSM_PAGE_ACTIVE_RES;
+  const halfActiveTexels = (VSM_SCRATCH_PAGES * 0.5) * VSM_PAGE_ACTIVE_RES; // 4 * 126 = 504
+  const minTexels = -(halfActiveTexels + VSM_PAGE_BORDER); // -505
+  const maxTexels = minTexels + VSM_SCRATCH_RES; // +519 (covers 8x126 + 2-texel shared borders within 1024x1024 scratch)
+  camera.left = minTexels * texelM;
+  camera.right = maxTexels * texelM;
+  camera.top = -minTexels * texelM;
+  camera.bottom = -maxTexels * texelM;
   camera.near = 1;
   camera.far = 1 + 2 * VSM_DEPTH_HALF;
 
@@ -447,8 +460,8 @@ export function coalesceDirtyBatches(
             physY: p.physY,
             localTileX: localX,
             localTileY: localY,
-            srcX: localX * VSM_PAGE_RES,
-            srcY: localY * VSM_PAGE_RES,
+            srcX: localX * VSM_PAGE_ACTIVE_RES,
+            srcY: localY * VSM_PAGE_ACTIVE_RES,
             dstX: p.physX * VSM_PAGE_RES,
             dstY: p.physY * VSM_PAGE_RES,
           });
@@ -495,6 +508,13 @@ export class VsmPageManagerCpu {
   frameIndex = 0;
   basis: VsmLightBasis = computeVsmLightBasis([0.4, 0.7, 0.4], [0, 0, 0]);
   private lastSunDir: [number, number, number] = [0, -1, 0];
+  private focusWorld: [number, number, number] = [0, 0, 0];
+
+  // Dynamic wind-caster world footprints (`x, y, z, padM, height`) + cached light-space AABBs (`minU, maxU, minV, maxV`)
+  private dynamicCasterWorld = new Float32Array(0);
+  private dynamicCasterCount = 0;
+  private dynamicCasterUvBounds = new Float32Array(0);
+  private dynamicCasterBasisKey = "";
 
   lastStats = {
     residentPages: 0,
@@ -521,12 +541,86 @@ export class VsmPageManagerCpu {
         worldV: 0,
         lastUsedFrame: 0,
         renderedFrame: 0,
+        lastDynamicFrame: 0,
         dirty: false,
+        staticValid: false,
         hasCanopy: false,
         meanTransmittance: 0,
       };
     }
     this.syncPageTableBuffers();
+  }
+
+  /** Register dynamic swaying tree casters (`TREE_STRIDE` floats per tree) to tighten `"split"` batch selection. */
+  setDynamicCasters(trees: ArrayLike<number>, treeStride = 10): void {
+    const stride = Math.max(7, Math.floor(treeStride));
+    const count = Math.floor((trees?.length ?? 0) / stride);
+    if (count <= 0) {
+      this.dynamicCasterWorld = new Float32Array(0);
+      this.dynamicCasterUvBounds = new Float32Array(0);
+      this.dynamicCasterCount = 0;
+      this.dynamicCasterBasisKey = "";
+      return;
+    }
+    this.dynamicCasterWorld = new Float32Array(count * 5);
+    this.dynamicCasterUvBounds = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      const src = i * stride;
+      const dst = i * 5;
+      const h = Math.max(0.5, Number(trees[src + 4]) || 6);
+      const crownR = Math.max(0.4, Number(trees[src + 5]) || 1.5);
+      this.dynamicCasterWorld[dst + 0] = Number(trees[src + 0]) || 0;
+      this.dynamicCasterWorld[dst + 1] = Number(trees[src + 1]) || 0;
+      this.dynamicCasterWorld[dst + 2] = Number(trees[src + 2]) || 0;
+      this.dynamicCasterWorld[dst + 3] = Math.max(crownR * 1.35 + 1.25, 2.0);
+      this.dynamicCasterWorld[dst + 4] = h;
+    }
+    this.dynamicCasterCount = count;
+    this.dynamicCasterBasisKey = "";
+  }
+
+  private ensureDynamicCasterUvBounds(): void {
+    if (this.dynamicCasterCount <= 0) return;
+    const bu = this.basis.basisU;
+    const bv = this.basis.basisV;
+    const key = `${bu[0].toFixed(4)},${bu[1].toFixed(4)},${bu[2].toFixed(4)},${bv[0].toFixed(4)},${bv[1].toFixed(4)},${bv[2].toFixed(4)}`;
+    if (this.dynamicCasterBasisKey === key) return;
+    this.dynamicCasterBasisKey = key;
+    for (let i = 0; i < this.dynamicCasterCount; i++) {
+      const s = i * 5;
+      const d = i * 4;
+      const x = this.dynamicCasterWorld[s + 0];
+      const y = this.dynamicCasterWorld[s + 1];
+      const z = this.dynamicCasterWorld[s + 2];
+      const pad = this.dynamicCasterWorld[s + 3];
+      const h = this.dynamicCasterWorld[s + 4];
+      const u0 = x * bu[0] + y * bu[1] + z * bu[2];
+      const v0 = x * bv[0] + y * bv[1] + z * bv[2];
+      const u1 = u0 + h * bu[1];
+      const v1 = v0 + h * bv[1];
+      this.dynamicCasterUvBounds[d + 0] = Math.min(u0, u1) - pad;
+      this.dynamicCasterUvBounds[d + 1] = Math.max(u0, u1) + pad;
+      this.dynamicCasterUvBounds[d + 2] = Math.min(v0, v1) - pad;
+      this.dynamicCasterUvBounds[d + 3] = Math.max(v0, v1) + pad;
+    }
+  }
+
+  private tileIntersectsDynamicCaster(clip: number, wu: number, wv: number): boolean {
+    if (this.dynamicCasterCount <= 0) return false;
+    this.ensureDynamicCasterUvBounds();
+    const ps = VSM_PAGE_SIZES_M[clip];
+    const minU = wu * ps;
+    const maxU = (wu + 1) * ps;
+    const minV = wv * ps;
+    const maxV = (wv + 1) * ps;
+    const b = this.dynamicCasterUvBounds;
+    for (let i = 0; i < this.dynamicCasterCount; i++) {
+      const o = i * 4;
+      if (maxU >= b[o + 0] && minU <= b[o + 1] && maxV >= b[o + 2] && minV <= b[o + 3]) {
+        return true;
+      }
+    }
+    return false;
   }
 
   invalidateAll(): void {
@@ -537,10 +631,27 @@ export class VsmPageManagerCpu {
       s.allocated = false;
       s.clip = -1;
       s.dirty = false;
+      s.staticValid = false;
       s.hasCanopy = false;
       s.meanTransmittance = 0;
     }
     this.syncPageTableBuffers();
+  }
+
+  /**
+   * Mark every resident physical slot dirty without evicting it, enabling progressive
+   * budgeted re-rendering during continuous time-of-day sun sweeps without popping.
+   */
+  markAllDirty(): number {
+    let count = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (!s.allocated) continue;
+      if (!s.dirty) count++;
+      s.dirty = true;
+      s.staticValid = false;
+    }
+    return count;
   }
 
   private clearPageEntry(clip: number, wu: number, wv: number): void {
@@ -557,6 +668,7 @@ export class VsmPageManagerCpu {
         slot.allocated = false;
         slot.clip = -1;
         slot.dirty = false;
+        slot.staticValid = false;
       }
     }
     this.pageTableU32[idx] = 0;
@@ -569,25 +681,31 @@ export class VsmPageManagerCpu {
   updateCameraAndSun(
     sunDir: readonly [number, number, number],
     focusWorld: readonly [number, number, number],
-  ): { fullReset: boolean; scrolledPagesCleared: number } {
+  ): { fullReset: boolean; progressiveReset: boolean; scrolledPagesCleared: number } {
     const len = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
     const sx = sunDir[0] / len;
     const sy = sunDir[1] / len;
     const sz = sunDir[2] / len;
+    this.focusWorld = [focusWorld[0], focusWorld[1], focusWorld[2]];
 
     const sunDelta = Math.hypot(sx - this.lastSunDir[0], sy - this.lastSunDir[1], sz - this.lastSunDir[2]);
     const prevZ = this.initializedClips[0] ? this.basis.zAnchor : undefined;
     const nextBasis = computeVsmLightBasis([sx, sy, sz], focusWorld, prevZ);
 
     let fullReset = false;
-    if (this.lastSunDir[1] < -0.5 || sunDelta > 0.0025 || (prevZ !== undefined && nextBasis.zAnchor !== prevZ)) {
+    let progressiveReset = false;
+    if (this.lastSunDir[1] < -0.5 || sunDelta > 0.12 || (prevZ !== undefined && nextBasis.zAnchor !== prevZ)) {
       this.basis = nextBasis;
       this.lastSunDir = [sx, sy, sz];
       this.invalidateAll();
       fullReset = true;
-    } else {
+    } else if (sunDelta > 0.0025) {
       this.basis = nextBasis;
       this.lastSunDir = [sx, sy, sz];
+      progressiveReset = this.markAllDirty() > 0;
+    } else {
+      // Keep lastSunDir at the last invalidated orientation so slow sweeps accumulate sunDelta cleanly.
+      this.basis = nextBasis;
     }
 
     const uProj =
@@ -679,7 +797,7 @@ export class VsmPageManagerCpu {
       }
     }
 
-    return { fullReset, scrolledPagesCleared: cleared };
+    return { fullReset, progressiveReset, scrolledPagesCleared: cleared };
   }
 
   /** Surgically mark only the resident virtual pages intersecting a world AABB dirty (e.g. `stampDeformation`). */
@@ -735,6 +853,7 @@ export class VsmPageManagerCpu {
             const slot = this.slots[slotIdx];
             if (slot && slot.allocated && slot.clip === c && slot.worldU === wu && slot.worldV === wv && !slot.dirty) {
               slot.dirty = true;
+              slot.staticValid = false;
               invalidated++;
             }
           }
@@ -939,7 +1058,9 @@ export class VsmPageManagerCpu {
         chosen.worldV = m.wv;
         chosen.lastUsedFrame = frame;
         chosen.renderedFrame = frame;
+        chosen.lastDynamicFrame = frame;
         chosen.dirty = true;
+        chosen.staticValid = false;
         chosen.hasCanopy = false;
         chosen.meanTransmittance = 0;
 
@@ -956,6 +1077,13 @@ export class VsmPageManagerCpu {
         dirtyCandidates.push(chosen);
         budgetLeft--;
       }
+    }
+
+    // Prioritize near clips & oldest rendered slots first when progressive invalidation overflows budget.
+    if (dirtyCandidates.length > maxDirtyPagesPerFrame) {
+      dirtyCandidates.sort((a, b) =>
+        a.clip !== b.clip ? a.clip - b.clip : a.renderedFrame - b.renderedFrame,
+      );
     }
 
     // Trim dirtyCandidates if pre-existing dirty pages exceeded budget
@@ -1002,6 +1130,125 @@ export class VsmPageManagerCpu {
       activeClipmapMin: clipMin,
       activeClipmapMax: clipMax,
     };
+  }
+
+  /**
+   * Select near-field (`Clip 0..1`) resident slots needing wind-animated foliage updates.
+   * - `"static"`: returns `[]`.
+   * - `"refresh"`: call BEFORE `processRequests`; dirties oldest visible `Clip 0` & canopy `Clip 1` slots.
+   * - `"split"`: call AFTER `processRequests`; coalesces visible non-dirty `Clip 0` (every frame) +
+   *   `Clip 1` (even frames) slots with valid cached static depth into `VsmDirtyBatch[]`.
+   */
+  collectDynamicWindPages(opts: {
+    dynamicMode: VsmDynamicMode;
+    windSpeed: number;
+    freezePages: boolean;
+    maxDirtyPagesPerFrame: number;
+  }): { batches: VsmDirtyBatch[]; tileCount: number } {
+    const { dynamicMode, windSpeed, freezePages, maxDirtyPagesPerFrame } = opts;
+    if (dynamicMode === "static" || freezePages || windSpeed <= 0.15) {
+      return { batches: [], tileCount: 0 };
+    }
+
+    const fNow = this.frameIndex;
+    const recentCutoff = Math.max(0, fNow - 1);
+    const selected: VsmPhysicalSlot[] = [];
+
+    if (dynamicMode === "refresh") {
+      for (let i = 0; i < this.slots.length; i++) {
+        const s = this.slots[i];
+        if (!s.allocated || s.dirty || s.lastUsedFrame < recentCutoff) continue;
+        if (s.clip === 0 || (s.clip === 1 && s.hasCanopy)) {
+          selected.push(s);
+        }
+      }
+      if (selected.length === 0) return { batches: [], tileCount: 0 };
+      selected.sort((a, b) =>
+        a.clip !== b.clip ? a.clip - b.clip : a.lastDynamicFrame - b.lastDynamicFrame,
+      );
+      const cap = Math.min(16, Math.max(6, maxDirtyPagesPerFrame >>> 2));
+      const picked = selected.length > cap ? selected.slice(0, cap) : selected;
+      for (let i = 0; i < picked.length; i++) {
+        picked[i].dirty = true;
+        picked[i].lastDynamicFrame = fNow;
+      }
+      return { batches: [], tileCount: picked.length };
+    }
+
+    const includeClip1 = (fNow & 1) === 0;
+    const hasTreeCasters = this.dynamicCasterCount > 0;
+    const clip0Slots: VsmPhysicalSlot[] = [];
+    const clip1Slots: VsmPhysicalSlot[] = [];
+    const clip2Slots: VsmPhysicalSlot[] = [];
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (!s.allocated || s.dirty || !s.staticValid || s.lastUsedFrame < recentCutoff) continue;
+      if (s.clip === 0) {
+        if (!hasTreeCasters || this.tileIntersectsDynamicCaster(0, s.worldU, s.worldV)) {
+          clip0Slots.push(s);
+        }
+      } else if (includeClip1 && s.clip === 1) {
+        if (!hasTreeCasters || this.tileIntersectsDynamicCaster(1, s.worldU, s.worldV)) {
+          clip1Slots.push(s);
+        }
+      } else if (includeClip1 && s.clip === 2) {
+        if (hasTreeCasters && this.tileIntersectsDynamicCaster(2, s.worldU, s.worldV)) {
+          clip2Slots.push(s);
+        }
+      }
+    }
+
+    // Also include close foreground Clip 0 pages near focus for near swaying flora when trees didn't fill Clip 0.
+    if (clip0Slots.length === 0 && hasTreeCasters) {
+      const bu = this.basis.basisU;
+      const bv = this.basis.basisV;
+      const fu = this.focusWorld[0] * bu[0] + this.focusWorld[1] * bu[1] + this.focusWorld[2] * bu[2];
+      const fv = this.focusWorld[0] * bv[0] + this.focusWorld[1] * bv[1] + this.focusWorld[2] * bv[2];
+      for (let i = 0; i < this.slots.length; i++) {
+        const s = this.slots[i];
+        if (!s.allocated || s.dirty || !s.staticValid || s.lastUsedFrame < recentCutoff || s.clip !== 0) continue;
+        const dx = s.worldU + 0.5 - fu;
+        const dy = s.worldV + 0.5 - fv;
+        if (dx * dx + dy * dy <= 100) {
+          clip0Slots.push(s);
+        }
+      }
+    }
+
+    const batches: VsmDirtyBatch[] = [];
+    const pickedTiles: VsmPhysicalSlot[] = [];
+    const capPerClip = Math.min(64, Math.max(16, maxDirtyPagesPerFrame));
+
+    const pickDensestBatch = (pool: VsmPhysicalSlot[]) => {
+      if (pool.length === 0) return;
+      const sorted =
+        pool.length > capPerClip
+          ? [...pool].sort((a, b) => a.lastDynamicFrame - b.lastDynamicFrame).slice(0, capPerClip)
+          : pool;
+      const coalesced = coalesceDirtyBatches(sorted, this.basis);
+      if (coalesced.length === 0) return;
+      coalesced.sort((a, b) => b.tiles.length - a.tiles.length);
+      const best = coalesced[0];
+      batches.push(best);
+      for (let i = 0; i < best.tiles.length; i++) {
+        const slot = this.slots[best.tiles[i].slotIndex];
+        if (slot) {
+          slot.lastDynamicFrame = fNow;
+          slot.renderedFrame = fNow;
+          pickedTiles.push(slot);
+        }
+      }
+    };
+
+    pickDensestBatch(clip0Slots);
+    pickDensestBatch(clip1Slots);
+    // Fallback to 1 Clip 2 batch on even frames only when neither Clip 0 nor Clip 1 hit any dynamic caster (e.g. overlook vista).
+    if (batches.length === 0 && includeClip1 && clip2Slots.length > 0) {
+      pickDensestBatch(clip2Slots);
+    }
+
+    if (batches.length === 0) return { batches: [], tileCount: 0 };
+    return { batches, tileCount: pickedTiles.length };
   }
 
   /** Sync CPU slot state + ageHeat into `pageTableU32` and `pageTableRgba8` (`128x640`). Returns true if any entry changed. */
@@ -1109,8 +1356,8 @@ export class VsmPageManagerCpu {
         physY: entry.physY,
         localU,
         localV,
-        texelX: entry.physX * VSM_PAGE_RES + localU * VSM_PAGE_RES,
-        texelY: entry.physY * VSM_PAGE_RES + localV * VSM_PAGE_RES,
+        texelX: entry.physX * VSM_PAGE_RES + VSM_PAGE_BORDER + localU * VSM_PAGE_ACTIVE_RES,
+        texelY: entry.physY * VSM_PAGE_RES + VSM_PAGE_BORDER + localV * VSM_PAGE_ACTIVE_RES,
         worldU: wu,
         worldV: wv,
       };
@@ -1298,8 +1545,8 @@ fn vsCopy(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) ->
   let tile = dirtyTiles[iid];
   let dstX = f32(tile.info.y * 128u);
   let dstY = f32(tile.info.z * 128u);
-  let srcX = i32((tile.info.w & 0xffffu) * 128u);
-  let srcY = i32((tile.info.w >> 16u) * 128u);
+  let srcX = i32((tile.info.w & 0xffffu) * 126u);
+  let srcY = i32((tile.info.w >> 16u) * 126u);
 
   let px = dstX + uv.x * 128.0;
   let py = dstY + uv.y * 128.0;
@@ -1316,6 +1563,51 @@ fn vsCopy(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) ->
 fn fsCopy(in: VsCopyOut) -> @builtin(frag_depth) f32 {
   let srcPx = clamp(vec2i(in.clipPos.xy) + in.tileDelta, vec2i(0), vec2i(1023, 1023));
   return textureLoad(scratchDepthTex, srcPx, 0);
+}
+`;
+
+export const VSM_LOAD_STATIC_TILES_WGSL = /* wgsl */ `
+struct CopyTileDesc {
+  info: vec4u, // x = slotIndex, y = physX, z = physY, w = localTileY << 16 | localTileX
+  worldUV: vec4f,
+}
+
+@group(0) @binding(0) var<storage, read> dirtyTiles: array<CopyTileDesc>;
+@group(0) @binding(1) var staticPhysDepthTex: texture_depth_2d;
+
+struct VsLoadOut {
+  @builtin(position) clipPos: vec4f,
+  @location(0) @interpolate(flat) tileDelta: vec2i,
+}
+
+@vertex
+fn vsLoadStatic(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VsLoadOut {
+  let corners = array<vec2f, 6>(
+    vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
+    vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0),
+  );
+  let uv = corners[vid];
+  let tile = dirtyTiles[iid];
+  let srcX = i32((tile.info.w & 0xffffu) * 126u);
+  let srcY = i32((tile.info.w >> 16u) * 126u);
+  let dstX = i32(tile.info.y * 128u);
+  let dstY = i32(tile.info.z * 128u);
+
+  let px = f32(srcX) + uv.x * 128.0;
+  let py = f32(srcY) + uv.y * 128.0;
+  let ndcX = (px / 1024.0) * 2.0 - 1.0;
+  let ndcY = 1.0 - (py / 1024.0) * 2.0;
+
+  var out: VsLoadOut;
+  out.clipPos = vec4f(ndcX, ndcY, 0.0, 1.0);
+  out.tileDelta = vec2i(dstX - srcX, dstY - srcY);
+  return out;
+}
+
+@fragment
+fn fsLoadStatic(in: VsLoadOut) -> @builtin(frag_depth) f32 {
+  let physPx = clamp(vec2i(in.clipPos.xy) + in.tileDelta, vec2i(0), vec2i(4095, 2047));
+  return textureLoad(staticPhysDepthTex, physPx, 0);
 }
 `;
 
@@ -1345,9 +1637,12 @@ fn computeSingleTexelTransmittance(tile: DirtyTileDesc, tx: u32, ty: u32) -> u32
   if (u.tileInfo.z == 0u) {
     return 0u;
   }
-  let basePx = vec2i(i32(tile.info.y * 128u + tx * 2u), i32(tile.info.z * 128u + ty * 2u));
-  let minPx = vec2i(i32(tile.info.y * 128u), i32(tile.info.z * 128u));
-  let maxPx = minPx + vec2i(127, 127);
+  let basePx = vec2i(
+    i32(tile.info.y * 128u + 1u + ((tx * 126u) >> 6u)),
+    i32(tile.info.z * 128u + 1u + ((ty * 126u) >> 6u)),
+  );
+  let minPx = vec2i(i32(tile.info.y * 128u + 1u), i32(tile.info.z * 128u + 1u));
+  let maxPx = minPx + vec2i(125, 125);
   let rev = u.sunAndFlags.w > 0.5;
   let depthSpan = u.basisV.w;
 
@@ -1450,7 +1745,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
 export interface VsmBatchPrepResult {
   batches: VsmDirtyBatch[];
+  dynamicBatches: VsmDirtyBatch[];
   dirtyTilesCount: number;
+  dynamicTilesCount: number;
   maxPageSize: number;
 }
 
@@ -1462,6 +1759,10 @@ export class BiomeVsmRenderer {
 
   readonly vsmScratchDepthTex: THREE.DepthTexture;
   readonly vsmScratchDepthRt: THREE.RenderTarget;
+  readonly vsmMarkDepthTex: THREE.DepthTexture;
+  readonly vsmMarkDepthRt: THREE.RenderTarget;
+  vsmStaticPhysicalDepthTex: THREE.DepthTexture | null = null;
+  vsmStaticPhysicalRt: THREE.RenderTarget | null = null;
   readonly vsmOrthoCamera: THREE.OrthographicCamera;
   readonly vsmCullCamera: THREE.PerspectiveCamera;
 
@@ -1512,6 +1813,8 @@ export class BiomeVsmRenderer {
   private readonly transmitPipe: GPUComputePipeline;
   private readonly copyTilesBgl: GPUBindGroupLayout;
   private readonly copyTilesPipe: GPURenderPipeline;
+  private readonly loadStaticBgl: GPUBindGroupLayout;
+  private readonly loadStaticPipe: GPURenderPipeline;
   private readonly linClampSampler: GPUSampler;
   private transmitPhysView: GPUTextureView | null = null;
   private transmitCanopyView: GPUTextureView | null = null;
@@ -1521,12 +1824,23 @@ export class BiomeVsmRenderer {
   private copyScratchTexRef: GPUTexture | null = null;
   private copyScratchView: GPUTextureView | null = null;
   private copyTilesBg: GPUBindGroup | null = null;
+  private staticPhysTexRef: GPUTexture | null = null;
+  private staticPhysView: GPUTextureView | null = null;
+  private loadStaticBg: GPUBindGroup | null = null;
+  private scratchTargetTexRef: GPUTexture | null = null;
+  private scratchTargetView: GPUTextureView | null = null;
 
   private readonly _invVP = new THREE.Matrix4();
   private readonly _camPos = new THREE.Vector3();
   private readonly _sunTmp = new THREE.Vector3();
   private scratchInitialized = false;
+  private markDepthInitialized = false;
   private physInitialized = false;
+  private staticPhysInitialized = false;
+  private activeDynamicMode: VsmDynamicMode = "static";
+  private lastDynamicTilesCount = 0;
+  private lastStaticBatchesCount = 0;
+  private lastDynamicBatchesCount = 0;
   private disposed = false;
 
   constructor(device: GPUDevice) {
@@ -1542,6 +1856,15 @@ export class BiomeVsmRenderer {
       samples: 0,
       depthBuffer: true,
       depthTexture: this.vsmScratchDepthTex,
+    });
+    this.vsmMarkDepthTex = new THREE.DepthTexture(256, 128);
+    this.vsmMarkDepthTex.type = THREE.FloatType;
+    this.vsmMarkDepthTex.generateMipmaps = false;
+    this.vsmMarkDepthRt = new THREE.RenderTarget(256, 128, {
+      count: 0,
+      samples: 0,
+      depthBuffer: true,
+      depthTexture: this.vsmMarkDepthTex,
     });
     this.vsmOrthoCamera = new THREE.OrthographicCamera(-64, 64, 64, -64, 1, 1 + 2 * VSM_DEPTH_HALF);
     this.vsmCullCamera = new THREE.PerspectiveCamera(78, 1, 1, 620);
@@ -1673,6 +1996,95 @@ export class BiomeVsmRenderer {
         depthCompare: "always",
       },
     });
+
+    this.loadStaticBgl = device.createBindGroupLayout({
+      label: "vsm-load-static-bgl",
+      entries: [
+        { binding: 0, visibility: GPU_STAGE_VERTEX, buffer: { type: "read-only-storage" } },
+        { binding: 1, visibility: GPU_STAGE_FRAGMENT, texture: { sampleType: "depth" } },
+      ],
+    });
+    const loadStaticMod = device.createShaderModule({ label: "vsm-load-static-mod", code: VSM_LOAD_STATIC_TILES_WGSL });
+    this.loadStaticPipe = device.createRenderPipeline({
+      label: "vsm-load-static-pipe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.loadStaticBgl] }),
+      vertex: { module: loadStaticMod, entryPoint: "vsLoadStatic" },
+      fragment: { module: loadStaticMod, entryPoint: "fsLoadStatic", targets: [] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: {
+        format: "depth32float",
+        depthWriteEnabled: true,
+        depthCompare: "always",
+      },
+    });
+  }
+
+  get needMarkDepthInit(): boolean {
+    return !this.disposed && !this.markDepthInitialized;
+  }
+
+  markMarkDepthInitialized(): void {
+    this.markDepthInitialized = true;
+  }
+
+  setDynamicCasters(trees: ArrayLike<number>, treeStride = 10): void {
+    this.manager.setDynamicCasters(trees, treeStride);
+  }
+
+  get needStaticPhysInit(): boolean {
+    return this.vsmStaticPhysicalRt !== null && !this.staticPhysInitialized;
+  }
+
+  markStaticPhysInitialized(): void {
+    this.staticPhysInitialized = true;
+  }
+
+  private disposeStaticPool(): void {
+    if (this.vsmStaticPhysicalRt) {
+      this.vsmStaticPhysicalRt.dispose();
+      this.vsmStaticPhysicalRt = null;
+    }
+    if (this.vsmStaticPhysicalDepthTex) {
+      this.vsmStaticPhysicalDepthTex.dispose();
+      this.vsmStaticPhysicalDepthTex = null;
+    }
+    this.staticPhysInitialized = false;
+    this.staticPhysTexRef = null;
+    this.staticPhysView = null;
+    this.loadStaticBg = null;
+    for (let i = 0; i < this.manager.slots.length; i++) {
+      this.manager.slots[i].staticValid = false;
+    }
+  }
+
+  /** Allocate or free the `+32 MiB` static-only physical pool when switching `VsmDynamicMode`. */
+  syncDynamicMode(mode: VsmDynamicMode): { allocatedStatic: boolean; disposedStatic: boolean } {
+    this.activeDynamicMode = mode;
+    if (this.disposed) return { allocatedStatic: false, disposedStatic: false };
+    if (mode === "split" && !this.vsmStaticPhysicalRt) {
+      const tex = new THREE.DepthTexture(VSM_PHYS_TEX_W, VSM_PHYS_TEX_H);
+      tex.type = THREE.FloatType;
+      tex.generateMipmaps = false;
+      const rt = new THREE.RenderTarget(VSM_PHYS_TEX_W, VSM_PHYS_TEX_H, {
+        count: 0,
+        samples: 0,
+        depthBuffer: true,
+        depthTexture: tex,
+      });
+      this.vsmStaticPhysicalDepthTex = tex;
+      this.vsmStaticPhysicalRt = rt;
+      this.staticPhysInitialized = false;
+      this.staticPhysTexRef = null;
+      this.staticPhysView = null;
+      this.loadStaticBg = null;
+      this.invalidateAll();
+      return { allocatedStatic: true, disposedStatic: false };
+    }
+    if (mode !== "split" && this.vsmStaticPhysicalRt) {
+      this.disposeStaticPool();
+      return { allocatedStatic: false, disposedStatic: true };
+    }
+    return { allocatedStatic: false, disposedStatic: false };
   }
 
   get stateBuffer(): GPUBuffer {
@@ -1873,8 +2285,10 @@ export class BiomeVsmRenderer {
     sunVec: THREE.Vector3,
     sampleGroundY: (x: number, z: number) => number,
     detail: BiomeVsmDetail,
+    windSpeed = 0,
   ): VsmBatchPrepResult {
     this.pollTimestamps();
+    this.activeDynamicMode = detail.dynamicMode;
     camera.updateMatrixWorld(false);
     camera.getWorldPosition(this._camPos);
     this._sunTmp.copy(sunVec).normalize();
@@ -1883,12 +2297,22 @@ export class BiomeVsmRenderer {
       [this._sunTmp.x, this._sunTmp.y, this._sunTmp.z],
       [this._camPos.x, this._camPos.y, this._camPos.z],
     );
-    if (scrollRes.fullReset || scrollRes.scrolledPagesCleared > 0) {
+    if (scrollRes.fullReset || scrollRes.progressiveReset || scrollRes.scrolledPagesCleared > 0) {
       this.pageTableDirty = true;
     }
 
     this.combinedRequestMask.set(this.latestGpuRequestMask);
     this.manager.collectFrustumSeedPages(camera, sampleGroundY, this.combinedRequestMask);
+
+    let dynamicRefreshCount = 0;
+    if (detail.dynamicMode === "refresh") {
+      dynamicRefreshCount = this.manager.collectDynamicWindPages({
+        dynamicMode: "refresh",
+        windSpeed,
+        freezePages: detail.freezePages,
+        maxDirtyPagesPerFrame: detail.maxDirtyPagesPerFrame,
+      }).tileCount;
+    }
 
     const effectiveBudget =
       this.manager.lastStats.residentPages < 64
@@ -1903,16 +2327,168 @@ export class BiomeVsmRenderer {
       this.pageTableDirty = true;
     }
 
+    let dynamicBatches: VsmDirtyBatch[] = [];
+    let dynamicTilesCount = dynamicRefreshCount;
+    if (detail.dynamicMode === "split") {
+      const dynRes = this.manager.collectDynamicWindPages({
+        dynamicMode: "split",
+        windSpeed,
+        freezePages: detail.freezePages,
+        maxDirtyPagesPerFrame: detail.maxDirtyPagesPerFrame,
+      });
+      dynamicBatches = dynRes.batches;
+      dynamicTilesCount = dynRes.tileCount;
+      if (dynamicTilesCount > 0) this.pageTableDirty = true;
+    }
+
+    this.lastDynamicTilesCount = dynamicTilesCount;
+    this.lastStaticBatchesCount = res.batches.length;
+    this.lastDynamicBatchesCount = dynamicBatches.length;
+
     let maxPageSize = 0.5;
     for (let i = 0; i < res.batches.length; i++) {
       if (res.batches[i].pageSize > maxPageSize) maxPageSize = res.batches[i].pageSize;
     }
+    for (let i = 0; i < dynamicBatches.length; i++) {
+      if (dynamicBatches[i].pageSize > maxPageSize) maxPageSize = dynamicBatches[i].pageSize;
+    }
 
     return {
       batches: res.batches,
+      dynamicBatches,
       dirtyTilesCount: res.dirtyTilesCount,
+      dynamicTilesCount,
       maxPageSize,
     };
+  }
+
+  /** Save clean static depth tiles (`CBT` + `ClusterRenderer` + `rocks` + `litter`) from scratch into static physical pool. */
+  commitStaticBatchTiles(opts: {
+    scratchGpuTex: GPUTexture;
+    staticPhysGpuTex: GPUTexture;
+    batch: VsmDirtyBatch;
+  }): void {
+    const { scratchGpuTex, staticPhysGpuTex, batch } = opts;
+    if (this.disposed || batch.tiles.length === 0) return;
+
+    for (let i = 0; i < batch.tiles.length; i++) {
+      const t = batch.tiles[i];
+      const uBase = i * 8;
+      this.dirtyTilesU32[uBase + 0] = t.slotIndex;
+      this.dirtyTilesU32[uBase + 1] = t.physX;
+      this.dirtyTilesU32[uBase + 2] = t.physY;
+      this.dirtyTilesU32[uBase + 3] = ((t.localTileY & 0xffff) << 16) | (t.localTileX & 0xffff);
+      this.dirtyTilesF32[uBase + 4] = t.worldU;
+      this.dirtyTilesF32[uBase + 5] = t.worldV;
+      this.dirtyTilesF32[uBase + 6] = batch.pageSize;
+      this.dirtyTilesF32[uBase + 7] = 0;
+    }
+    this.device.queue.writeBuffer(this.dirtyTilesBuf, 0, this.dirtyTilesStaging, 0, batch.tiles.length * 32);
+
+    if (this.copyScratchTexRef !== scratchGpuTex || !this.copyTilesBg) {
+      this.copyScratchTexRef = scratchGpuTex;
+      this.copyScratchView = scratchGpuTex.createView();
+      this.copyTilesBg = this.device.createBindGroup({
+        label: "vsm-copy-tiles-bg",
+        layout: this.copyTilesBgl,
+        entries: [
+          { binding: 0, resource: { buffer: this.dirtyTilesBuf } },
+          { binding: 1, resource: this.copyScratchView },
+        ],
+      });
+    }
+    if (this.staticPhysTexRef !== staticPhysGpuTex || !this.staticPhysView || !this.loadStaticBg) {
+      this.staticPhysTexRef = staticPhysGpuTex;
+      this.staticPhysView = staticPhysGpuTex.createView();
+      this.loadStaticBg = this.device.createBindGroup({
+        label: "vsm-load-static-bg",
+        layout: this.loadStaticBgl,
+        entries: [
+          { binding: 0, resource: { buffer: this.dirtyTilesBuf } },
+          { binding: 1, resource: this.staticPhysView },
+        ],
+      });
+    }
+
+    const enc = this.device.createCommandEncoder({ label: "vsm-commit-static" });
+    const pass = enc.beginRenderPass({
+      label: "vsm-copy-static-pass",
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: this.staticPhysView,
+        depthLoadOp: "load",
+        depthStoreOp: "store",
+      },
+    });
+    pass.setPipeline(this.copyTilesPipe);
+    pass.setBindGroup(0, this.copyTilesBg);
+    pass.draw(6, batch.tiles.length, 0, 0);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+
+    for (let i = 0; i < batch.tiles.length; i++) {
+      const slot = this.manager.slots[batch.tiles[i].slotIndex];
+      if (slot) slot.staticValid = true;
+    }
+  }
+
+  /** Pre-seed `1024x1024` scratch depth with cached static tiles before rendering dynamic wind-animated foliage on top. */
+  loadStaticBatchToScratch(opts: {
+    staticPhysGpuTex: GPUTexture;
+    scratchGpuTex: GPUTexture;
+    batch: VsmDirtyBatch;
+    reversedDepth: boolean;
+  }): void {
+    const { staticPhysGpuTex, scratchGpuTex, batch, reversedDepth } = opts;
+    if (this.disposed || batch.tiles.length === 0) return;
+
+    for (let i = 0; i < batch.tiles.length; i++) {
+      const t = batch.tiles[i];
+      const uBase = i * 8;
+      this.dirtyTilesU32[uBase + 0] = t.slotIndex;
+      this.dirtyTilesU32[uBase + 1] = t.physX;
+      this.dirtyTilesU32[uBase + 2] = t.physY;
+      this.dirtyTilesU32[uBase + 3] = ((t.localTileY & 0xffff) << 16) | (t.localTileX & 0xffff);
+      this.dirtyTilesF32[uBase + 4] = t.worldU;
+      this.dirtyTilesF32[uBase + 5] = t.worldV;
+      this.dirtyTilesF32[uBase + 6] = batch.pageSize;
+      this.dirtyTilesF32[uBase + 7] = 0;
+    }
+    this.device.queue.writeBuffer(this.dirtyTilesBuf, 0, this.dirtyTilesStaging, 0, batch.tiles.length * 32);
+
+    if (this.staticPhysTexRef !== staticPhysGpuTex || !this.staticPhysView || !this.loadStaticBg) {
+      this.staticPhysTexRef = staticPhysGpuTex;
+      this.staticPhysView = staticPhysGpuTex.createView();
+      this.loadStaticBg = this.device.createBindGroup({
+        label: "vsm-load-static-bg",
+        layout: this.loadStaticBgl,
+        entries: [
+          { binding: 0, resource: { buffer: this.dirtyTilesBuf } },
+          { binding: 1, resource: this.staticPhysView },
+        ],
+      });
+    }
+    if (this.scratchTargetTexRef !== scratchGpuTex || !this.scratchTargetView) {
+      this.scratchTargetTexRef = scratchGpuTex;
+      this.scratchTargetView = scratchGpuTex.createView();
+    }
+
+    const enc = this.device.createCommandEncoder({ label: "vsm-load-static-enc" });
+    const pass = enc.beginRenderPass({
+      label: "vsm-load-static-pass",
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: this.scratchTargetView,
+        depthLoadOp: "clear",
+        depthClearValue: reversedDepth ? 0.0 : 1.0,
+        depthStoreOp: "store",
+      },
+    });
+    pass.setPipeline(this.loadStaticPipe);
+    pass.setBindGroup(0, this.loadStaticBg);
+    pass.draw(6, batch.tiles.length, 0, 0);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
   }
 
   /** Blit `128x128` tiles from `scratchGpu` to `physGpu` and compute porous canopy transmittance. */
@@ -2133,6 +2709,10 @@ export class BiomeVsmRenderer {
       evictions: s.evictions,
       activeClipmapMin: s.activeClipmapMin,
       activeClipmapMax: s.activeClipmapMax,
+      dynamicMode: this.activeDynamicMode,
+      dynamicPagesThisFrame: this.lastDynamicTilesCount,
+      staticBatchesThisFrame: this.lastStaticBatchesCount,
+      dynamicBatchesThisFrame: this.lastDynamicBatchesCount,
       markGpuMs: this.lastMarkGpuMs,
       transmitGpuMs: this.lastTransmitGpuMs,
       renderCpuMs: this.lastRenderCpuMs,
@@ -2145,8 +2725,8 @@ export class BiomeVsmRenderer {
     // Raw GPUBuffers: stateGpuBuf, requestMaskBuf, dirtyTilesBuf, markUniformBuf, transmitUniformBuf,
     // readbackRing[0..1], plus queryResolveBuf & queryReadBuf when timestamp-query enabled.
     const buffers = 7 + (this.querySet ? 2 : 0);
-    // Raw GPUTexture wrapper: vsmScratchDepthTex (physical pool lives on BiomeShadows for sharing).
-    const textures = 1;
+    // Raw GPUTexture wrappers: vsmScratchDepthTex + vsmMarkDepthTex + optional split-mode vsmStaticPhysicalDepthTex.
+    const textures = 2 + (this.vsmStaticPhysicalRt ? 1 : 0);
     const querySets = this.querySet ? 1 : 0;
     return { buffers, textures, querySets };
   }
@@ -2154,8 +2734,11 @@ export class BiomeVsmRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.disposeStaticPool();
     this.vsmScratchDepthRt.dispose();
     this.vsmScratchDepthTex.dispose();
+    this.vsmMarkDepthRt.dispose();
+    this.vsmMarkDepthTex.dispose();
     this.stateGpuBuf.destroy();
     this.requestMaskBuf.destroy();
     this.dirtyTilesBuf.destroy();
@@ -2171,6 +2754,11 @@ export class BiomeVsmRenderer {
     this.copyTilesBg = null;
     this.copyScratchView = null;
     this.copyScratchTexRef = null;
+    this.loadStaticBg = null;
+    this.staticPhysView = null;
+    this.staticPhysTexRef = null;
+    this.scratchTargetView = null;
+    this.scratchTargetTexRef = null;
     this.transmitPhysView = null;
     this.transmitCanopyView = null;
     this.transmitPhysTexRef = null;

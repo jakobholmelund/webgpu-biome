@@ -196,6 +196,7 @@ const FAR_MODE_INFO: Record<FarMode, string> = {
   impostor: "Single-draw-call GPU-baked hemi-octahedral impostor billboards with dynamic sun lighting.",
   splat: "Tile-culled deferred visibility buffer (8×8 compute patches + 16×16 active-tile hardware resolve, 1× shading).",
   dabs: "Classic coarse foliage dabs and upright trunk strokes without billboard impostors.",
+  voxels: "Hands off mid/far crowns beyond the handoff band to external webgpu-clusters 4x4x4 SGGX voxel assemblies.",
 };
 
 function fail(text: string): never {

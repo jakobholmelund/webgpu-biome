@@ -6,6 +6,7 @@ import {
   BVH4_NODE_BYTES,
   BVH_EMPTY_CHILD,
   CLUSTER_DESC_BYTES,
+  CLUSTER_FLAG_VOXEL,
   CMESH_HEADER_BYTES,
   CMESH_MAGIC,
   CMESH_VERSION,
@@ -30,6 +31,8 @@ import {
   packUvF16,
   parseCmesh,
   quantizePos21,
+  unpackOctNormal,
+  unpackPos21Bits,
 } from "./format.ts";
 
 function rockPos(dx: number, dy: number, dz: number, radius: number, seed: number): [number, number, number] {
@@ -627,7 +630,47 @@ export function buildProceduralFoliageCmesh(opts?: {
   return out;
 }
 
+const ROCK_ARCHETYPE_ASSET_FILES = [
+  "rock-crag.cmesh",
+  "rock-erratic.cmesh",
+  "rock-karst.cmesh",
+  "rock-basalt.cmesh",
+] as const;
+
+export const TREE_ARCHETYPE_ASSET_FILES = [
+  "tree-trunk-spire.cmesh",
+  "tree-trunk-fork.cmesh",
+  "tree-trunk-palm.cmesh",
+  "crown-conifer-spire.cmesh",
+  "crown-pine-umbrella.cmesh",
+  "crown-broadleaf-dome.cmesh",
+  "crown-weeping-birch.cmesh",
+  "crown-shrub-mantle.cmesh",
+  "crown-palm-fronds.cmesh",
+  "crown-larch-open.cmesh",
+] as const;
+
+/** Reference `crownHeight / crownRadius` baked into each of the 7 voxel crown prototypes (indices 3..9). */
+export const TREE_CROWN_REF_ASPECTS = [
+  3.2, // crown-conifer-spire
+  1.4, // crown-pine-umbrella
+  1.4, // crown-broadleaf-dome
+  2.0, // crown-weeping-birch
+  1.2, // crown-shrub-mantle
+  1.1, // crown-palm-fronds
+  2.6, // crown-larch-open
+] as const;
+
+export interface TreeArchetypeLoadResult {
+  meshes: ParsedCmesh[];
+  totalBytes: number;
+  loadMs: number;
+}
+
 let cachedDefaultRockCmeshPromise: Promise<ParsedCmesh | null> | null = null;
+let cachedRockArchetypesPromise: Promise<ParsedCmesh[] | null> | null = null;
+let cachedTreeArchetypesPromise: Promise<TreeArchetypeLoadResult | null> | null = null;
+let cachedRockArchetypesBytes = 0;
 
 /**
  * Fetch and parse the Rust-baked 43k-tri `rock-crag.cmesh` asset (module-cached).
@@ -651,4 +694,191 @@ export function acquireDefaultRockCmesh(): Promise<ParsedCmesh | null> {
     }
   })();
   return cachedDefaultRockCmeshPromise;
+}
+
+/**
+ * Fetch and parse all 4 Rust-baked unit-rock archetype `.cmesh` assets
+ * (`rock-crag`, `rock-erratic`, `rock-karst`, `rock-basalt`, module-cached).
+ * Returns `null` cleanly when running offline, in Node without `fetch`, or if any asset is unavailable.
+ */
+export function acquireRockArchetypeCmeshes(): Promise<ParsedCmesh[] | null> {
+  if (cachedRockArchetypesPromise) return cachedRockArchetypesPromise;
+  if (typeof fetch !== "function") {
+    cachedRockArchetypesPromise = Promise.resolve(null);
+    return cachedRockArchetypesPromise;
+  }
+  cachedRockArchetypesPromise = (async () => {
+    try {
+      let bytes = 0;
+      const loaded = await Promise.all(
+        ROCK_ARCHETYPE_ASSET_FILES.map(async (file) => {
+          const url = new URL(`./assets/${file}`, import.meta.url);
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          bytes += buf.byteLength;
+          return parseCmesh(new Uint8Array(buf));
+        }),
+      );
+      if (loaded.every((m): m is ParsedCmesh => m !== null)) {
+        cachedRockArchetypesBytes = bytes;
+        return loaded;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })();
+  return cachedRockArchetypesPromise;
+}
+
+/** Return total compressed `.cmesh` bytes loaded by `acquireRockArchetypeCmeshes()` (0 before load). */
+export function getRockArchetypeAssetBytes(): number {
+  return cachedRockArchetypesBytes;
+}
+
+/** Build 4 deterministic procedural fallback rock `.cmesh` archetypes for asset-free/Node execution. */
+export function buildProceduralRockArchetypeCmeshes(): ParsedCmesh[] {
+  return [77, 101, 202, 303].map((seed) => buildProceduralUnitRockCmesh({ seed }));
+}
+
+/**
+ * Fetch and parse all 9 Rust-baked Cambium/Palm tree archetype `.cmesh` assets
+ * (3 watertight wood trunks + 6 species-matched `4x4x4` SGGX voxel-only crowns, module-cached).
+ * Returns `null` cleanly when running offline, in Node without `fetch`, or if any asset is unavailable.
+ */
+export function acquireTreeArchetypeCmeshes(): Promise<TreeArchetypeLoadResult | null> {
+  if (cachedTreeArchetypesPromise) return cachedTreeArchetypesPromise;
+  if (typeof fetch !== "function") {
+    cachedTreeArchetypesPromise = Promise.resolve(null);
+    return cachedTreeArchetypesPromise;
+  }
+  cachedTreeArchetypesPromise = (async () => {
+    try {
+      const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let totalBytes = 0;
+      const loaded = await Promise.all(
+        TREE_ARCHETYPE_ASSET_FILES.map(async (file) => {
+          const url = new URL(`./assets/${file}`, import.meta.url);
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          totalBytes += buf.byteLength;
+          return parseCmesh(new Uint8Array(buf));
+        }),
+      );
+      if (!loaded.every((m): m is ParsedCmesh => m !== null)) return null;
+      const loadMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      return { meshes: loaded, totalBytes, loadMs };
+    } catch {
+      return null;
+    }
+  })();
+  return cachedTreeArchetypesPromise;
+}
+
+/** Build 10 deterministic procedural fallback tree `.cmesh` archetypes (3 trunks + 7 voxel crowns) for asset-free/Node tests. */
+export function buildProceduralTreeArchetypeCmeshes(): ParsedCmesh[] {
+  const trunks = [11, 22, 33].map((seed) => parseCmesh(buildProceduralCmesh(0.5, seed, true)));
+  const crowns = [0.95, 0.90, 0.58, 1.48, 0.72, 0.68, 0.98].map((sigmaVert) =>
+    parseCmesh(buildProceduralFoliageCmesh({ radius: 0.95, sigmaVert })),
+  );
+  return [...trunks, ...crowns];
+}
+
+export interface CoarsestCmeshGeometry {
+  positions: Float32Array;
+  normals: Float32Array;
+  indices: Uint32Array;
+  triangleCount: number;
+  clusterCount: number;
+}
+
+/**
+ * Extract the coarsest watertight root cut (`parentError >= 1e15`, or highest DAG level)
+ * from a parsed `.cmesh` asset for ultra-low-poly proxy uses such as water planar reflections.
+ */
+export function extractCoarsestCmeshGeometry(cmesh: ParsedCmesh): CoarsestCmeshGeometry {
+  const cDv = new DataView(cmesh.clusterBytes.buffer, cmesh.clusterBytes.byteOffset, cmesh.clusterBytes.byteLength);
+  const vDv = new DataView(cmesh.vertexBytes.buffer, cmesh.vertexBytes.byteOffset, cmesh.vertexBytes.byteLength);
+  const iBytes = cmesh.indexBytes;
+
+  const rootClusters: number[] = [];
+  let maxLevel = 0;
+  for (let cid = 0; cid < cmesh.header.clusterCount; cid++) {
+    const off = cid * CLUSTER_DESC_BYTES;
+    const primFlags = cDv.getUint32(off + 76, true);
+    if ((primFlags & CLUSTER_FLAG_VOXEL) !== 0) continue;
+    const parentErr = cDv.getFloat32(off + 52, true);
+    const dagLevel = cDv.getUint32(off + 72, true) & 0xff;
+    if (dagLevel > maxLevel) maxLevel = dagLevel;
+    if (parentErr >= ROOT_PARENT_ERROR * 0.5 || !Number.isFinite(parentErr)) {
+      rootClusters.push(cid);
+    }
+  }
+  if (rootClusters.length === 0) {
+    for (let cid = 0; cid < cmesh.header.clusterCount; cid++) {
+      const off = cid * CLUSTER_DESC_BYTES;
+      const primFlags = cDv.getUint32(off + 76, true);
+      if ((primFlags & CLUSTER_FLAG_VOXEL) !== 0) continue;
+      const dagLevel = cDv.getUint32(off + 72, true) & 0xff;
+      if (dagLevel === maxLevel) rootClusters.push(cid);
+    }
+  }
+
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (const cid of rootClusters) {
+    const counts = cDv.getUint32(cid * CLUSTER_DESC_BYTES + 68, true);
+    totalVerts += counts & 0xff;
+    totalIndices += ((counts >>> 8) & 0xff) * 3;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const indices = new Uint32Array(totalIndices);
+  const aabbMin = cmesh.header.aabbMin;
+  const extentScale = cmesh.header.extentScale;
+
+  let vCursor = 0;
+  let iCursor = 0;
+  for (const cid of rootClusters) {
+    const off = cid * CLUSTER_DESC_BYTES;
+    const vertexOffset = cDv.getUint32(off + 56, true);
+    const triByteOffset = cDv.getUint32(off + 60, true);
+    const counts = cDv.getUint32(off + 68, true);
+    const vertCount = counts & 0xff;
+    const triCount = (counts >>> 8) & 0xff;
+    const baseVertex = vCursor;
+
+    for (let v = 0; v < vertCount; v++) {
+      const vo = (vertexOffset + v) * PACKED_VERTEX_BYTES;
+      const p0 = vDv.getUint32(vo + 0, true);
+      const p1 = vDv.getUint32(vo + 4, true);
+      const nPacked = vDv.getUint32(vo + 8, true);
+      const { q } = unpackPos21Bits(p0, p1);
+      const pos = dequantizePos21(q[0], q[1], q[2], aabbMin, extentScale);
+      const nrm = unpackOctNormal(nPacked);
+      positions[vCursor * 3 + 0] = pos[0];
+      positions[vCursor * 3 + 1] = pos[1];
+      positions[vCursor * 3 + 2] = pos[2];
+      normals[vCursor * 3 + 0] = nrm[0];
+      normals[vCursor * 3 + 1] = nrm[1];
+      normals[vCursor * 3 + 2] = nrm[2];
+      vCursor++;
+    }
+
+    const triIdxCount = triCount * 3;
+    for (let t = 0; t < triIdxCount; t++) {
+      indices[iCursor++] = baseVertex + iBytes[triByteOffset + t];
+    }
+  }
+
+  return {
+    positions,
+    normals,
+    indices,
+    triangleCount: Math.floor(totalIndices / 3),
+    clusterCount: rootClusters.length,
+  };
 }

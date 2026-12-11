@@ -65,6 +65,7 @@ export {
   BONE_TRANSFORM_BYTES,
   INSTANCE_DESC_BYTES,
   INSTANCE_GPU_DESC_BYTES,
+  canRouteClusterSw,
   captureClusterOrthoCamera,
   composeTrsColMajor,
   computeAnalyticBarycentrics,
@@ -115,10 +116,20 @@ export {
   type VoxelBrickDdaHit,
 } from "./math.ts";
 export {
+  TREE_ARCHETYPE_ASSET_FILES,
+  TREE_CROWN_REF_ASPECTS,
   acquireDefaultRockCmesh,
+  acquireRockArchetypeCmeshes,
+  acquireTreeArchetypeCmeshes,
   buildProceduralCmesh,
   buildProceduralFoliageCmesh,
+  buildProceduralRockArchetypeCmeshes,
+  buildProceduralTreeArchetypeCmeshes,
   buildProceduralUnitRockCmesh,
+  extractCoarsestCmeshGeometry,
+  getRockArchetypeAssetBytes,
+  type CoarsestCmeshGeometry,
+  type TreeArchetypeLoadResult,
 } from "./procedural.ts";
 export {
   BVH_TRAVERSE_WGSL,
@@ -159,4 +170,6 @@ export {
   type ClusterRockMaterial,
   type ClusterShadowCutOptions,
   type ClusterShadowCutTarget,
+  type ClusterShadowFilter,
+  type ClusterTreeMaterial,
 } from "./renderer.ts";

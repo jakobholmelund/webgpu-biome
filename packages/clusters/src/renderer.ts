@@ -99,6 +99,7 @@ export interface ClusterCameraLike {
   near: number;
   fov: number;
   zoom?: number;
+  coordinateSystem?: number;
 }
 
 export interface ClusterCameraSnapshot {
@@ -143,6 +144,8 @@ export interface ClusterFrameOptions {
   fogDensity?: number;
   /** `"srgb"` (default, for direct `bgra8unorm`/`rgba8unorm` canvas) or `"linear"` (for HDR `rgba16float` RenderTarget). */
   outputColorSpace?: "srgb" | "linear";
+  /** Near-Cambium -> far-Nanite-Voxel screen-door handoff parameters (matches `webgpu-trees` `setVoxelHandoff`). */
+  voxelHandoff?: { start: number; end: number; active: boolean };
 }
 
 export interface ClusterFrameStats {
@@ -200,6 +203,17 @@ export interface ClusterRockMaterial {
   texScale: number;
 }
 
+export interface ClusterTreeMaterial {
+  leafColor: readonly [number, number, number];
+  barkColor: readonly [number, number, number];
+  throughTint: readonly [number, number, number];
+  sigmaVert: number;
+  undersideFlash: number;
+  transmittance: number;
+}
+
+export type ClusterShadowFilter = "all" | "static" | "dynamic";
+
 export interface ClusterBiomeEnvironment {
   useBiomePbr?: boolean;
   useScans?: boolean;
@@ -247,6 +261,10 @@ export interface ClusterBiomeTextures {
 export interface ClusterShadowCutOptions {
   errorTexels?: number;
   enableFrustumCull?: boolean;
+  /** Filter shadow cut to all instances (`"all"`), static rocks only (`"static"`), or dynamic tree assemblies only (`"dynamic"`). */
+  shadowFilter?: ClusterShadowFilter;
+  /** When true, tree assemblies honor GPU handoff weights packed in `BoneTransform.transAndGust.w` (`impEff <= 0.5`). */
+  voxelHandoffActive?: boolean;
 }
 
 export interface ClusterShadowCutTarget {
@@ -278,12 +296,13 @@ interface MergedMeshMeta {
 }
 
 const MAX_MESH_PROTOTYPES = 16;
-const FRAME_UNIFORM_SLICE_BYTES = 1328; // 560 B base + 16 * 48 B MeshDesc
+const FRAME_UNIFORM_SLICE_BYTES = 1344; // 576 B base + 16 * 48 B MeshDesc
 const FRAME_UNIFORM_STRIDE = 1536; // 256-byte aligned slice 0 (Pass 1) & slice 1 (Pass 2)
 const FRAME_UNIFORM_TOTAL_BYTES = 3072;
 const BIOME_ENV_UNIFORM_BYTES = 384;
 const BIOME_ENV_STRUCT_BYTES = 352;
 const BIOME_MATERIALS_UNIFORM_BYTES = 1024;
+const BIOME_TREE_MATERIALS_UNIFORM_BYTES = 32 * 48; // 32 * TreeMaterialDesc (1536 B)
 const HIZ_FOLD_UNIFORM_BYTES = 32;
 const FLAG_ORTHO_CUT = 128;
 const FLAG_SHADOW_REV_Z = 256;
@@ -328,13 +347,15 @@ export function captureClusterCamera(
   const rawP = camera.projectionMatrix.elements;
   let p: ArrayLike<number> = rawP;
   if (rawP[10] < 0) {
-    // Convert plain WebGPU/OpenGL [0, w] or [-w, w] perspective projection into reversed-Z [1, 0].
+    // Convert plain WebGL [-w, w] (coordinateSystem === 2000 -> zScale = 0.5) or WebGPU [0, w] (zScale = 1.0)
+    // perspective projection into WebGPU reversed-Z [1, 0], matching `cbtTerrain.ts` and Three.js WebGPURenderer.
+    const zScale = camera.coordinateSystem === 2000 ? 0.5 : 1.0;
     const pRev = new Float32Array(16);
     for (let i = 0; i < 16; i++) pRev[i] = rawP[i];
-    pRev[2] = rawP[3] - rawP[2];
-    pRev[6] = rawP[7] - rawP[6];
-    pRev[10] = rawP[11] - rawP[10];
-    pRev[14] = rawP[15] - rawP[14];
+    pRev[2] = (rawP[3] - rawP[2]) * zScale;
+    pRev[6] = (rawP[7] - rawP[6]) * zScale;
+    pRev[10] = (rawP[11] - rawP[10]) * zScale;
+    pRev[14] = (rawP[15] - rawP[14]) * zScale;
     p = pRev;
   }
   multiplyMat4ColMajor(p, vm, viewProj);
@@ -503,6 +524,9 @@ export class ClusterRenderer {
   private biomeEnvU32 = new Uint32Array(this.biomeEnvData);
   private biomeMaterialsBuf: GPUBuffer;
   private biomeMaterialsF32 = new Float32Array(BIOME_MATERIALS_UNIFORM_BYTES / 4);
+  private biomeTreeMaterialsBuf: GPUBuffer;
+  private biomeTreeMaterialsF32 = new Float32Array(BIOME_TREE_MATERIALS_UNIFORM_BYTES / 4);
+  private hasTreeMaterials = false;
   private hizFoldUniformBuf: GPUBuffer;
   private queueBufA: GPUBuffer;
   private queueBufB: GPUBuffer;
@@ -624,6 +648,11 @@ export class ClusterRenderer {
   private hizPrevMip0BG: GPUBindGroup | null = null;
   private hizPrevDownBGs: GPUBindGroup[] = [];
   private hizPrevFoldBGs: GPUBindGroup[] = [];
+  private extOccluderTex: GPUTexture | null = null;
+  private extOccluderView: GPUTextureView | null = null;
+  private extOccluderW = 0;
+  private extOccluderH = 0;
+  private extOccluderRevZ = true;
   private resolveBG: GPUBindGroup | null = null;
   private biomeEnvBG: GPUBindGroup;
 
@@ -781,6 +810,7 @@ export class ClusterRenderer {
         { binding: 1, visibility: GPU_STAGE_COMPUTE, texture: { sampleType: "depth" } },
         { binding: 2, visibility: GPU_STAGE_COMPUTE, buffer: { type: "read-only-storage" } },
         { binding: 3, visibility: GPU_STAGE_COMPUTE, storageTexture: { access: "write-only", format: "r32float" } },
+        { binding: 4, visibility: GPU_STAGE_COMPUTE, texture: { sampleType: "depth" } },
       ],
     });
     this.hizMip0Pipeline = device.createComputePipeline({
@@ -835,6 +865,7 @@ export class ClusterRenderer {
         { binding: 6, visibility: GPU_STAGE_FRAGMENT, texture: { sampleType: "depth" } },
         { binding: 7, visibility: GPU_STAGE_FRAGMENT, sampler: { type: "filtering" } },
         { binding: 8, visibility: GPU_STAGE_FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 9, visibility: GPU_STAGE_FRAGMENT, buffer: { type: "uniform" } },
       ],
     });
     this.resolvePipelineLayout = device.createPipelineLayout({
@@ -926,6 +957,13 @@ export class ClusterRenderer {
       device.createBuffer({
         label: "clusters-biome-materials",
         size: BIOME_MATERIALS_UNIFORM_BYTES,
+        usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST,
+      }),
+    );
+    this.biomeTreeMaterialsBuf = this.trackBuffer(
+      device.createBuffer({
+        label: "clusters-biome-tree-materials",
+        size: BIOME_TREE_MATERIALS_UNIFORM_BYTES,
         usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST,
       }),
     );
@@ -1401,6 +1439,33 @@ export class ClusterRenderer {
     this.device.queue.writeBuffer(this.biomeMaterialsBuf, 0, this.biomeMaterialsF32);
   }
 
+  /** Upload per-species seasonal foliage/bark SGGX material descriptors (`uTreeMaterials`, up to 32 entries). */
+  setTreeMaterials(materials: readonly ClusterTreeMaterial[]): void {
+    if (this.disposed) return;
+    this.biomeTreeMaterialsF32.fill(0);
+    const count = Math.min(32, materials.length);
+    for (let i = 0; i < count; i++) {
+      const m = materials[i];
+      const o = i * 12;
+      this.biomeTreeMaterialsF32[o + 0] = m.leafColor[0];
+      this.biomeTreeMaterialsF32[o + 1] = m.leafColor[1];
+      this.biomeTreeMaterialsF32[o + 2] = m.leafColor[2];
+      this.biomeTreeMaterialsF32[o + 3] = m.sigmaVert;
+
+      this.biomeTreeMaterialsF32[o + 4] = m.barkColor[0];
+      this.biomeTreeMaterialsF32[o + 5] = m.barkColor[1];
+      this.biomeTreeMaterialsF32[o + 6] = m.barkColor[2];
+      this.biomeTreeMaterialsF32[o + 7] = m.undersideFlash;
+
+      this.biomeTreeMaterialsF32[o + 8] = m.throughTint[0];
+      this.biomeTreeMaterialsF32[o + 9] = m.throughTint[1];
+      this.biomeTreeMaterialsF32[o + 10] = m.throughTint[2];
+      this.biomeTreeMaterialsF32[o + 11] = m.transmittance;
+    }
+    this.hasTreeMaterials = count > 0;
+    this.device.queue.writeBuffer(this.biomeTreeMaterialsBuf, 0, this.biomeTreeMaterialsF32);
+  }
+
   /** Update Biome PBR lighting, atmosphere, weather, and shadow cascade uniforms (`uBiomeEnv`). */
   setBiomeEnvironment(env: ClusterBiomeEnvironment): void {
     if (this.disposed) return;
@@ -1450,7 +1515,8 @@ export class ClusterRenderer {
       (env.useCascade ? 16 : 0) |
       (env.cascadeReversedDepth ? 32 : 0) |
       (env.useVsm ? 64 : 0) |
-      (env.vsmCanopyTransmittance ? 128 : 0);
+      (env.vsmCanopyTransmittance ? 128 : 0) |
+      (this.hasTreeMaterials ? 256 : 0);
     u[52] = flags >>> 0;
     u[53] = 0; u[54] = 0; u[55] = 0;
 
@@ -1485,6 +1551,7 @@ export class ClusterRenderer {
         { binding: 6, resource: refs.cascadeDepth ? refs.cascadeDepth.createView() : this.placeholderDepth2dView },
         { binding: 7, resource: this.clampSampler },
         { binding: 8, resource: refs.vsmPageTable ? refs.vsmPageTable.createView() : this.placeholderFloat2dView },
+        { binding: 9, resource: { buffer: this.biomeTreeMaterialsBuf, offset: 0, size: BIOME_TREE_MATERIALS_UNIFORM_BYTES } },
       ],
     });
   }
@@ -1516,6 +1583,41 @@ export class ClusterRenderer {
     prev.cascadeDepth = nextCascade;
     prev.vsmPageTable = nextVsmPt;
     this.biomeEnvBG = this.buildBiomeEnvBindGroup();
+  }
+
+  /**
+   * Bind an optional external opaque depth texture (e.g. a coarse terrain depth prepass) to be
+   * conservatively folded into Hi-Z mip 0 so distant rocks and voxel trees hidden behind ridges
+   * are occluded in Pass 1 & Pass 2. Pass `null` to disable.
+   */
+  setExternalOccluderDepth(
+    tex: GPUTexture | null,
+    width = 0,
+    height = 0,
+    reversedDepth = true,
+  ): void {
+    if (this.disposed) return;
+    const nextW = tex ? Math.max(1, Math.floor(width || tex.width)) : 0;
+    const nextH = tex ? Math.max(1, Math.floor(height || tex.height)) : 0;
+    const nextRev = Boolean(reversedDepth);
+    if (
+      tex === this.extOccluderTex &&
+      nextW === this.extOccluderW &&
+      nextH === this.extOccluderH &&
+      nextRev === this.extOccluderRevZ
+    ) {
+      return;
+    }
+    const texChanged = tex !== this.extOccluderTex;
+    this.extOccluderTex = tex;
+    this.extOccluderView = tex ? tex.createView() : null;
+    this.extOccluderW = nextW;
+    this.extOccluderH = nextH;
+    this.extOccluderRevZ = nextRev;
+    this.hizUniformCachedKey = "";
+    if (texChanged && this.hizLevels.length > 0 && this.depthHwView) {
+      this.rebuildHiZBindGroups();
+    }
   }
 
   getOffscreenTextures(): ClusterOffscreenResult | null {
@@ -1833,7 +1935,7 @@ export class ClusterRenderer {
   }
 
   private ensureHiZUniforms(useSw: boolean): void {
-    const key = `${this.visWidth}x${this.visHeight}:${useSw ? 1 : 0}`;
+    const key = `${this.visWidth}x${this.visHeight}:${useSw ? 1 : 0}:${this.extOccluderW}x${this.extOccluderH}:${this.extOccluderRevZ ? 1 : 0}`;
     if (key === this.hizUniformCachedKey || this.hizLevels.length === 0) return;
     this.hizUniformCachedKey = key;
 
@@ -1848,6 +1950,9 @@ export class ClusterRenderer {
       data[o + 2] = dst.width;
       data[o + 3] = dst.height;
       data[o + 4] = useSw ? 1 : 0;
+      data[o + 5] = m === 0 ? this.extOccluderW : 0;
+      data[o + 6] = m === 0 ? this.extOccluderH : 0;
+      data[o + 7] = m === 0 && this.extOccluderRevZ ? 1 : 0;
     }
     this.device.queue.writeBuffer(
       this.hizUniformBuf,
@@ -1868,6 +1973,7 @@ export class ClusterRenderer {
       return;
     }
 
+    const extView = this.extOccluderView ?? this.placeholderDepth2dView;
     this.hizCurrMip0BG = this.device.createBindGroup({
       layout: this.hizMip0BGL,
       entries: [
@@ -1875,6 +1981,7 @@ export class ClusterRenderer {
         { binding: 1, resource: this.depthHwView },
         { binding: 2, resource: { buffer: this.swVisBuf } },
         { binding: 3, resource: this.currHiZMipWriteViews[0] },
+        { binding: 4, resource: extView },
       ],
     });
     this.hizPrevMip0BG = this.device.createBindGroup({
@@ -1884,6 +1991,7 @@ export class ClusterRenderer {
         { binding: 1, resource: this.depthHwView },
         { binding: 2, resource: { buffer: this.swVisBuf } },
         { binding: 3, resource: this.prevHiZMipWriteViews[0] },
+        { binding: 4, resource: extView },
       ],
     });
 
@@ -2308,6 +2416,7 @@ export class ClusterRenderer {
     options: ClusterFrameOptions,
     flags: number,
     swThresholdPx: number,
+    shadowFilter: ClusterShadowFilter = "all",
   ): void {
     const mesh = this.mesh!;
     const hizBase = this.hizLevels[0] ?? { width: 1, height: 1, offset: 0 };
@@ -2388,10 +2497,16 @@ export class ClusterRenderer {
     u[floatOffset + 138] = voxHwBase;
     u[floatOffset + 139] = this.boneTransformCount;
 
+    const vh = options.voxelHandoff;
+    f[floatOffset + 140] = vh ? vh.start : 0;
+    f[floatOffset + 141] = vh ? vh.end : 0;
+    f[floatOffset + 142] = vh?.active ? 1 : 0;
+    f[floatOffset + 143] = shadowFilter === "static" ? 1 : shadowFilter === "dynamic" ? 2 : 0;
+
     const fallbackMeta = this.mergedMeshMetas[0];
     for (let m = 0; m < MAX_MESH_PROTOTYPES; m++) {
       const meta = this.mergedMeshMetas[m] ?? fallbackMeta;
-      const base = floatOffset + 140 + m * 12;
+      const base = floatOffset + 144 + m * 12;
       if (meta) {
         f[base + 0] = meta.aabbMin[0];
         f[base + 1] = meta.aabbMin[1];
@@ -3079,6 +3194,7 @@ export class ClusterRenderer {
       0, 0, 1, 0,
       0, 0, 0, 1,
     ]);
+    const shadowFilter: ClusterShadowFilter = options.shadowFilter ?? "all";
     const flags =
       FLAG_ORTHO_CUT |
       ((options.enableFrustumCull ?? true) ? 2 : 0) |
@@ -3107,9 +3223,13 @@ export class ClusterRenderer {
       1,
       target.width,
       target.height,
-      { tau: Math.max(0.1, options.errorTexels ?? 1.5) },
+      {
+        tau: Math.max(0.1, options.errorTexels ?? 1.5),
+        voxelHandoff: options.voxelHandoffActive ? { start: 0, end: 0, active: true } : undefined,
+      },
       flags,
       0,
+      shadowFilter,
     );
     this.device.queue.writeBuffer(this.shadowFrameUniformBuf, 0, this.shadowFrameUniformData, 0, FRAME_UNIFORM_SLICE_BYTES);
 
@@ -3157,7 +3277,7 @@ export class ClusterRenderer {
       pass.setPipeline(shadowPipe);
       pass.setBindGroup(0, this.shadowDepthBG);
       pass.drawIndirect(this.drawAndStatsBuf, 0);
-      if (this.hasAnyVoxels && this.shadowVoxelDepthBG) {
+      if (this.hasAnyVoxels && this.shadowVoxelDepthBG && shadowFilter !== "static") {
         const shadowVoxPipe = this.getShadowVoxelDepthPipeline(depthFormat, reversedDepth);
         pass.setPipeline(shadowVoxPipe);
         pass.setBindGroup(0, this.shadowVoxelDepthBG);
@@ -3309,6 +3429,10 @@ export class ClusterRenderer {
     this.hizCurrDownBGs = [];
     this.hizPrevDownBGs = [];
     this.hizPrevFoldBGs = [];
+    this.extOccluderTex = null;
+    this.extOccluderView = null;
+    this.extOccluderW = 0;
+    this.extOccluderH = 0;
     this.resolveBG = null;
     this.resolvePipelines.clear();
     this.shadowDepthPipelines.clear();

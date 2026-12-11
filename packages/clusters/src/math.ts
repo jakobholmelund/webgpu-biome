@@ -1526,3 +1526,29 @@ export function evalSggxMicroflakeSheenCpu(
   const underside = undersideFlash * (0.25 + 0.75 * gust) * (0.35 + 0.65 * Math.max(grazing, forwardScatter));
   return { specular, underside };
 }
+
+/**
+ * Exact CPU parity mirror of WGSL `canRouteSw`: routes any cluster crossing the near plane,
+ * clipping off-screen, or whose padded screen bbox exceeds SW/voxel caps safely to HW VisBuffer.
+ */
+export function canRouteClusterSw(
+  proj: {
+    crossesNear: boolean | number;
+    offscreen: boolean | number;
+    diamPx: number;
+    nearDepth: number;
+    uvMin: readonly [number, number];
+    uvMax: readonly [number, number];
+  },
+  maxDiamPx: number,
+  maxAreaPx: number,
+  vpW: number,
+  vpH: number,
+): boolean {
+  if (Number(proj.crossesNear) !== 0 || Number(proj.offscreen) !== 0) return false;
+  if (!(proj.diamPx > 0 && proj.diamPx <= maxDiamPx)) return false;
+  if (proj.nearDepth >= 0.992) return false;
+  const spanW = Math.max(0, (proj.uvMax[0] - proj.uvMin[0]) * vpW) + 2;
+  const spanH = Math.max(0, (proj.uvMax[1] - proj.uvMin[1]) * vpH) + 2;
+  return spanW * spanH <= maxAreaPx;
+}

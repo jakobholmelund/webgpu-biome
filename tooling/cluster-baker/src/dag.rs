@@ -15,8 +15,9 @@ use crate::format::{
 };
 use crate::procedural::SourceMesh;
 use crate::voxel::{
-    BuiltVoxelBrick, FoliageTriangle, merge_child_bricks_into_parent,
-    voxelize_triangles_into_brick,
+    BuiltVoxelBrick, FoliageTriangle, build_sparse_octree_leaf_bricks,
+    merge_child_bricks_into_parent, merge_octree_child_bricks,
+    voxelize_triangles_into_brick_ex,
 };
 
 const BVH_LEAF_MAX_CLUSTERS: usize = 16;
@@ -29,10 +30,19 @@ pub struct BakeConfig {
     /// Enable separable foliage voxelization: solid manifold wood stays locked-border triangles,
     /// while porous/disconnected foliage transitions into `4x4x4` SGGX `VoxelBrick` clusters at coarse DAG levels.
     pub voxelize_foliage: bool,
+    /// Emit foliage sub-DAGs starting directly at fine `4x4x4` SGGX `VoxelBrick` leaves (`self_error = 0`),
+    /// skipping Level-0 leaf triangles for compact mid/far-field crown prototypes.
+    pub voxel_only_foliage: bool,
     /// Target number of foliage clusters/bricks merged into each `4x4x4` parent brick (default `6`).
     pub voxel_group_size: usize,
+    /// Optional group size for Level-0 foliage meshlets entering leaf voxel bricks (`0` => auto: `2` when `voxel_only_foliage` else `voxel_group_size`).
+    pub voxel_leaf_group_size: usize,
     /// Scale multiplier converting `voxel_step` into geometric transition error (default `0.55` -> ~1.8 px voxels at tau=1).
     pub voxel_error_scale: f32,
+    /// Target sparse-octree voxel grid resolution along the longest crown axis when `voxel_only_foliage` is set (`0` => default `24`).
+    pub voxel_grid_res: usize,
+    /// Read Cambium crown sky-AO (`uv.x`) and outward crown-lobe normals from foliage vertex attributes.
+    pub foliage_uv_crown_ao: bool,
 }
 
 impl Default for BakeConfig {
@@ -42,8 +52,12 @@ impl Default for BakeConfig {
             simplify_ratio: 0.5,
             simplify_threshold: 0.85,
             voxelize_foliage: false,
+            voxel_only_foliage: false,
             voxel_group_size: 6,
+            voxel_leaf_group_size: 0,
             voxel_error_scale: 0.55,
+            voxel_grid_res: 0,
+            foliage_uv_crown_ao: false,
         }
     }
 }
@@ -823,6 +837,7 @@ fn build_foliage_voxel_subdag(
     clean_colors: &[[f32; 3]],
     local_pos_adapter: &VertexDataAdapter<'_>,
     welded_quant: &[[u32; 3]],
+    attrs: &[f32],
     aabb_min: [f32; 3],
     extent_scale: f32,
     bone_idx: u16,
@@ -831,6 +846,204 @@ fn build_foliage_voxel_subdag(
     raw_clusters: &mut Vec<RawCluster>,
 ) -> Result<(), String> {
     if foliage_tri_indices.is_empty() {
+        return Ok(());
+    }
+
+    let voxel_err_scale = bake_cfg.voxel_error_scale.max(0.05);
+    let err_eps = 1e-6 * extent_scale;
+    let degenerate_cone = pack_cone([0, 0, 0], 127);
+
+    // Fast path for `--voxel-only-foliage`: build a strictly disjoint, uniform-step Sparse Voxel Octree
+    // of `4x4x4` SGGX bricks anchored on `aabb_min`, with exact 2x2x2 parent merges (zero brick overlap,
+    // zero giant outlier cells, and 100% centroid coverage across every LOD cut).
+    if bake_cfg.voxel_only_foliage {
+        let mut all_tris: Vec<FoliageTriangle> = Vec::with_capacity(foliage_tri_indices.len());
+        let mut all_crown_ao: Vec<f32> = Vec::new();
+        let mut all_macro_n: Vec<[f32; 3]> = Vec::new();
+        for &ti in foliage_tri_indices {
+            let i0 = clean_indices[ti * 3];
+            let i1 = clean_indices[ti * 3 + 1];
+            let i2 = clean_indices[ti * 3 + 2];
+            let p0 = dequantize_pos(welded_quant[i0 as usize], aabb_min, extent_scale);
+            let p1 = dequantize_pos(welded_quant[i1 as usize], aabb_min, extent_scale);
+            let p2 = dequantize_pos(welded_quant[i2 as usize], aabb_min, extent_scale);
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let cr = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+            let area = 0.5 * len;
+            let normal = if len > 1e-10 {
+                [cr[0] / len, cr[1] / len, cr[2] / len]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            if bake_cfg.foliage_uv_crown_ao {
+                let a0 = (i0 as usize) * 5;
+                let a1 = (i1 as usize) * 5;
+                let a2 = (i2 as usize) * 5;
+                let ao = ((attrs[a0 + 3] + attrs[a1 + 3] + attrs[a2 + 3]) / 3.0).clamp(0.05, 1.0);
+                let mn = [
+                    attrs[a0] + attrs[a1] + attrs[a2],
+                    attrs[a0 + 1] + attrs[a1 + 1] + attrs[a2 + 1],
+                    attrs[a0 + 2] + attrs[a1 + 2] + attrs[a2 + 2],
+                ];
+                all_crown_ao.push(ao);
+                all_macro_n.push(mn);
+            }
+            all_tris.push(FoliageTriangle {
+                p0,
+                p1,
+                p2,
+                normal,
+                area,
+                albedo: clean_colors[ti],
+                material_id: clean_mats[ti],
+            });
+        }
+
+        let grid_res = if bake_cfg.voxel_grid_res > 0 {
+            bake_cfg.voxel_grid_res.max(8)
+        } else {
+            24
+        };
+        let mut cur_step = (extent_scale * 1.005 / (grid_res as f32)).max(1e-5);
+        let leaf_map = build_sparse_octree_leaf_bricks(
+            &all_tris,
+            if bake_cfg.foliage_uv_crown_ao { Some(&all_crown_ao) } else { None },
+            if bake_cfg.foliage_uv_crown_ao { Some(&all_macro_n) } else { None },
+            aabb_min,
+            cur_step,
+        );
+        if leaf_map.is_empty() {
+            return Ok(());
+        }
+
+        let mut active: BTreeMap<(i32, i32, i32), WorkingVoxelCluster> = BTreeMap::new();
+        for (coord, brick) in leaf_map {
+            let sph = brick.cull_sphere;
+            active.insert(
+                coord,
+                WorkingVoxelCluster {
+                    refined: -1,
+                    brick,
+                    bounds_sphere: sph,
+                    bounds_error: 0.0,
+                },
+            );
+        }
+
+        let mut depth: u32 = 0;
+        while active.len() > 1 {
+            let parent_step = cur_step * 2.0;
+            let mut by_parent: BTreeMap<(i32, i32, i32), Vec<((i32, i32, i32), WorkingVoxelCluster)>> =
+                BTreeMap::new();
+            for (coord, wc) in active {
+                let pcoord = (coord.0.div_euclid(2), coord.1.div_euclid(2), coord.2.div_euclid(2));
+                by_parent.entry(pcoord).or_default().push((coord, wc));
+            }
+
+            let depth_u8 = depth.min(255) as u8;
+            let mut next_active: BTreeMap<(i32, i32, i32), WorkingVoxelCluster> = BTreeMap::new();
+            for (pcoord, children) in by_parent {
+                let child_refs: Vec<((i32, i32, i32), &BuiltVoxelBrick)> = children
+                    .iter()
+                    .map(|(c, wc)| (*c, &wc.brick))
+                    .collect();
+                let Some(parent_brick) =
+                    merge_octree_child_bricks(&child_refs, aabb_min, pcoord, parent_step)
+                else {
+                    continue;
+                };
+                let mut g_spheres: Vec<[f32; 4]> = Vec::with_capacity(children.len() + 1);
+                let mut prev_err = 0.0f32;
+                for (_, ch) in &children {
+                    g_spheres.push(ch.bounds_sphere);
+                    prev_err = prev_err.max(ch.bounds_error);
+                }
+                g_spheres.push(parent_brick.cull_sphere);
+                let merged_sphere = compute_enclosing_sphere(&g_spheres);
+                let step_err = parent_step * voxel_err_scale;
+                let parent_err = prev_err.max(step_err).max(prev_err * (1.0 + 1e-4) + err_eps);
+
+                let group_id = groups.len();
+                let start = raw_clusters.len();
+                for (_, ch) in children {
+                    let mat_id = ch.brick.material_id;
+                    let cull_sphere = ch.brick.cull_sphere;
+                    raw_clusters.push(RawCluster {
+                        group_id,
+                        refined: ch.refined,
+                        dag_level: depth_u8,
+                        indices: Vec::new(),
+                        cull_sphere,
+                        packed_cone: degenerate_cone,
+                        self_group_sphere: [0.0; 4],
+                        parent_group_sphere: [0.0; 4],
+                        self_error: 0.0,
+                        parent_error: 0.0,
+                        material_id: mat_id,
+                        bone_idx,
+                        is_foliage_tri: false,
+                        voxel_brick: Some(ch.brick),
+                    });
+                }
+                let end = raw_clusters.len();
+                groups.push(GroupRecord {
+                    raw_sphere: merged_sphere,
+                    raw_error: parent_err,
+                    is_terminal: false,
+                    cluster_range: start..end,
+                });
+
+                next_active.insert(
+                    pcoord,
+                    WorkingVoxelCluster {
+                        refined: group_id as i32,
+                        brick: parent_brick,
+                        bounds_sphere: merged_sphere,
+                        bounds_error: parent_err,
+                    },
+                );
+            }
+            active = next_active;
+            cur_step = parent_step;
+            depth += 1;
+        }
+
+        if let Some((_, root_v)) = active.into_iter().next() {
+            let depth_u8 = depth.min(255) as u8;
+            let group_id = groups.len();
+            let start = raw_clusters.len();
+            let mat_id = root_v.brick.material_id;
+            let cull_sphere = root_v.brick.cull_sphere;
+            raw_clusters.push(RawCluster {
+                group_id,
+                refined: root_v.refined,
+                dag_level: depth_u8,
+                indices: Vec::new(),
+                cull_sphere,
+                packed_cone: degenerate_cone,
+                self_group_sphere: [0.0; 4],
+                parent_group_sphere: [0.0; 4],
+                self_error: 0.0,
+                parent_error: 0.0,
+                material_id: mat_id,
+                bone_idx,
+                is_foliage_tri: false,
+                voxel_brick: Some(root_v.brick),
+            });
+            let end = raw_clusters.len();
+            groups.push(GroupRecord {
+                raw_sphere: root_v.bounds_sphere,
+                raw_error: ROOT_PARENT_ERROR,
+                is_terminal: true,
+                cluster_range: start..end,
+            });
+        }
         return Ok(());
     }
 
@@ -880,12 +1093,21 @@ fn build_foliage_voxel_subdag(
         .collect();
 
     let group_sz = bake_cfg.voxel_group_size.max(2);
+    let leaf_group_sz = if bake_cfg.voxel_leaf_group_size > 0 {
+        bake_cfg.voxel_leaf_group_size
+    } else if bake_cfg.voxel_only_foliage {
+        2
+    } else {
+        group_sz
+    };
     let voxel_err_scale = bake_cfg.voxel_error_scale.max(0.05);
     let err_eps = 1e-6 * extent_scale;
 
     let mut active_voxels: Vec<WorkingVoxelCluster> = Vec::new();
-    for chunk in ordered_l0.chunks(group_sz) {
+    for chunk in ordered_l0.chunks(leaf_group_sz) {
         let mut group_tris: Vec<FoliageTriangle> = Vec::new();
+        let mut group_crown_ao: Vec<f32> = Vec::new();
+        let mut group_macro_n: Vec<[f32; 3]> = Vec::new();
         let mut group_spheres: Vec<[f32; 4]> = Vec::with_capacity(chunk.len() + 1);
         let mut wc_dominant_mats: Vec<u16> = Vec::with_capacity(chunk.len());
 
@@ -915,6 +1137,19 @@ fn build_foliage_voxel_subdag(
                     .copied()
                     .unwrap_or((2, [0.12, 0.25, 0.07]));
                 *wc_mat_counts.entry(mat_id).or_insert(0) += 1;
+                if bake_cfg.foliage_uv_crown_ao {
+                    let a0 = (tri[0] as usize) * 5;
+                    let a1 = (tri[1] as usize) * 5;
+                    let a2 = (tri[2] as usize) * 5;
+                    let ao = ((attrs[a0 + 3] + attrs[a1 + 3] + attrs[a2 + 3]) / 3.0).clamp(0.05, 1.0);
+                    let mn = [
+                        attrs[a0] + attrs[a1] + attrs[a2],
+                        attrs[a0 + 1] + attrs[a1 + 1] + attrs[a2 + 1],
+                        attrs[a0 + 2] + attrs[a1 + 2] + attrs[a2 + 2],
+                    ];
+                    group_crown_ao.push(ao);
+                    group_macro_n.push(mn);
+                }
                 group_tris.push(FoliageTriangle {
                     p0,
                     p1,
@@ -933,60 +1168,74 @@ fn build_foliage_voxel_subdag(
             wc_dominant_mats.push(wc_dom);
         }
 
-        let Some(built) = voxelize_triangles_into_brick(&group_tris) else {
+        let Some(built) = voxelize_triangles_into_brick_ex(
+            &group_tris,
+            if bake_cfg.foliage_uv_crown_ao { Some(&group_crown_ao) } else { None },
+            if bake_cfg.foliage_uv_crown_ao { Some(&group_macro_n) } else { None },
+        ) else {
             continue;
         };
 
-        group_spheres.push(built.cull_sphere);
-        let merged_sphere = compute_enclosing_sphere(&group_spheres);
-        let voxel_err = (built.brick.origin_and_step[3] * voxel_err_scale).max(err_eps);
-
-        // Emit Level-0 foliage triangle group pointing upward to this VoxelBrick
-        let group_id = groups.len();
-        let start = raw_clusters.len();
-        for (wc, &wc_mat) in chunk.iter().zip(wc_dominant_mats.iter()) {
-            let (cull_sphere, packed_cone) = compute_mesh_cluster_bounds(
-                &wc.indices,
-                local_pos_adapter,
-                welded_quant,
-                aabb_min,
-                extent_scale,
-            );
-            raw_clusters.push(RawCluster {
-                group_id,
+        if bake_cfg.voxel_only_foliage {
+            // Voxel-only foliage DAG: fine 4x4x4 bricks ARE the DAG leaves (`refined = -1, self_error = 0`).
+            active_voxels.push(WorkingVoxelCluster {
                 refined: -1,
-                dag_level: 0,
-                indices: wc.indices.clone(),
-                cull_sphere,
-                packed_cone,
-                self_group_sphere: [0.0; 4],
-                parent_group_sphere: [0.0; 4],
-                self_error: 0.0,
-                parent_error: 0.0,
-                material_id: wc_mat,
-                bone_idx,
-                is_foliage_tri: true,
-                voxel_brick: None,
+                bounds_sphere: built.cull_sphere,
+                bounds_error: 0.0,
+                brick: built,
+            });
+        } else {
+            group_spheres.push(built.cull_sphere);
+            let merged_sphere = compute_enclosing_sphere(&group_spheres);
+            let voxel_err = (built.brick.origin_and_step[3] * voxel_err_scale).max(err_eps);
+
+            // Emit Level-0 foliage triangle group pointing upward to this VoxelBrick
+            let group_id = groups.len();
+            let start = raw_clusters.len();
+            for (wc, &wc_mat) in chunk.iter().zip(wc_dominant_mats.iter()) {
+                let (cull_sphere, packed_cone) = compute_mesh_cluster_bounds(
+                    &wc.indices,
+                    local_pos_adapter,
+                    welded_quant,
+                    aabb_min,
+                    extent_scale,
+                );
+                raw_clusters.push(RawCluster {
+                    group_id,
+                    refined: -1,
+                    dag_level: 0,
+                    indices: wc.indices.clone(),
+                    cull_sphere,
+                    packed_cone,
+                    self_group_sphere: [0.0; 4],
+                    parent_group_sphere: [0.0; 4],
+                    self_error: 0.0,
+                    parent_error: 0.0,
+                    material_id: wc_mat,
+                    bone_idx,
+                    is_foliage_tri: true,
+                    voxel_brick: None,
+                });
+            }
+            let end = raw_clusters.len();
+            groups.push(GroupRecord {
+                raw_sphere: merged_sphere,
+                raw_error: voxel_err,
+                is_terminal: false,
+                cluster_range: start..end,
+            });
+
+            active_voxels.push(WorkingVoxelCluster {
+                refined: group_id as i32,
+                brick: built,
+                bounds_sphere: merged_sphere,
+                bounds_error: voxel_err,
             });
         }
-        let end = raw_clusters.len();
-        groups.push(GroupRecord {
-            raw_sphere: merged_sphere,
-            raw_error: voxel_err,
-            is_terminal: false,
-            cluster_range: start..end,
-        });
-
-        active_voxels.push(WorkingVoxelCluster {
-            refined: group_id as i32,
-            brick: built,
-            bounds_sphere: merged_sphere,
-            bounds_error: voxel_err,
-        });
     }
 
     // Coarser Voxel-to-Voxel hierarchy: merge spatial groups of 4x4x4 bricks up to 1 root brick!
-    let mut depth: u32 = 1;
+    let mut depth: u32 = if bake_cfg.voxel_only_foliage { 0 } else { 1 };
     let degenerate_cone = pack_cone([0, 0, 0], 127);
 
     while active_voxels.len() > 1 {
@@ -1610,6 +1859,7 @@ pub fn bake_cmesh(source: &SourceMesh, bake_cfg: &BakeConfig) -> Result<(CmeshDa
             &clean_colors,
             &local_pos_adapter,
             &welded_quant,
+            &attrs,
             aabb_min,
             extent_scale,
             bone_idx,

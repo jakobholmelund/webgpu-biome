@@ -6,28 +6,42 @@
 
 import * as THREE from "three/webgpu";
 import {
+  attribute,
   clamp,
+  dot,
   float,
   floor,
   int,
   ivec2,
+  max,
+  mix,
+  normalWorld,
   positionLocal,
+  positionWorld,
   screenCoordinate,
   select,
   texture,
   textureLoad,
   uniform,
   vec2,
+  vec3,
   vec4,
 } from "three/tsl";
 import {
   type ClusterBiomeEnvironment,
   type ClusterFrameStats,
+  type ClusterGpuResourceCounts,
   type ClusterInstanceTransform,
   ClusterRenderer,
+  type ClusterShadowFilter,
+  type ClusterTreeMaterial,
   type ParsedCmesh,
-  acquireDefaultRockCmesh,
-  buildProceduralUnitRockCmesh,
+  acquireRockArchetypeCmeshes,
+  acquireTreeArchetypeCmeshes,
+  buildProceduralRockArchetypeCmeshes,
+  buildProceduralTreeArchetypeCmeshes,
+  extractCoarsestCmeshGeometry,
+  getRockArchetypeAssetBytes,
 } from "webgpu-clusters";
 import { type RockScanArrays, type RockSpecies, acquireRockScanArrays } from "webgpu-rocks";
 import { type BiomeClusterDetail } from "./detail.ts";
@@ -46,22 +60,53 @@ export interface ClusterBridgeRenderEnv {
 export interface BiomeClusterBridgeOptions {
   species: readonly RockSpecies[];
   instances: readonly ClusterInstanceTransform[];
+  treeInstances?: readonly ClusterInstanceTransform[];
+  treeMaterials?: readonly ClusterTreeMaterial[];
+  voxelTreesEnabled?: boolean;
   lodDistance: number;
   scans?: boolean;
 }
 
+export interface ClusterBridgeAssetMetrics {
+  rockBytes: number;
+  treeBytes: number;
+  treeLoadMs: number;
+  meshUploadMs: number;
+  rockInstanceCount: number;
+  treeInstanceCount: number;
+}
+
 export interface BiomeClusterBridge {
   readonly mesh: THREE.Mesh;
+  readonly reflectionGroup: THREE.Group;
   readonly ready: Promise<boolean>;
   setEnabled(enabled: boolean): void;
+  setVoxelTreesEnabled(enabled: boolean): void;
   getEnabled(): boolean;
+  getVoxelTreesEnabled(): boolean;
   setInstances(instances: readonly ClusterInstanceTransform[]): void;
+  setTreeInstances(instances: readonly ClusterInstanceTransform[]): void;
+  setTreeMaterials(materials: readonly ClusterTreeMaterial[]): void;
+  setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void;
+  setVoxelHandoff(start: number, end: number, active: boolean): void;
+  setReflectionClip(
+    enabledForPass: boolean,
+    clipY: number,
+    sunDir?: THREE.Vector3,
+    sunTint?: THREE.Vector3,
+    shadeTint?: THREE.Vector3,
+  ): void;
   getInstanceCount(): number;
   getStats(): ClusterFrameStats | null;
+  getAssetMetrics(): ClusterBridgeAssetMetrics;
+  getGpuResourceCounts(): ClusterGpuResourceCounts;
+  /** Returns `true` once after lazy tree `.cmesh` assets finish loading so VSM/cascade shadows can refresh. */
+  consumeTreeAssetsDirty(): boolean;
   renderShadowCascade(
     renderer: THREE.WebGPURenderer,
     shadows: BiomeShadows,
     detail: BiomeClusterDetail,
+    shadowFilter?: ClusterShadowFilter,
   ): void;
   renderShadowBatch(
     renderer: THREE.WebGPURenderer,
@@ -70,6 +115,7 @@ export interface BiomeClusterBridge {
     reversedDepth: boolean,
     detail: BiomeClusterDetail,
     resolution?: number,
+    shadowFilter?: ClusterShadowFilter,
   ): void;
   renderMainAndFoldHiZ(
     renderer: THREE.WebGPURenderer,
@@ -101,7 +147,9 @@ function gpuTexOf(renderer: THREE.WebGPURenderer, tex: THREE.Texture | null | un
  * Create the WebGPU bridge integrating `ClusterRenderer` (`cliff` & `erratic` rocks) into `webgpu-biome`.
  */
 export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): BiomeClusterBridge {
-  let instances = opts.instances.slice();
+  let rockInstances = opts.instances.slice();
+  let treeInstances = opts.treeInstances ? opts.treeInstances.slice() : [];
+  let treeMaterials: ClusterTreeMaterial[] = opts.treeMaterials ? opts.treeMaterials.slice() : [];
   const materials = buildClusterRockMaterials(opts.species);
   const useScans = opts.scans !== false;
 
@@ -150,13 +198,65 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   mesh.renderOrder = 5;
   mesh.visible = false;
 
-  let enabled = true;
+  // Coarsest-LOD planar water reflection proxies for all 4 rock archetypes.
+  const reflectionGroup = new THREE.Group();
+  reflectionGroup.name = "biome-cluster-rocks-reflection";
+  reflectionGroup.visible = false;
+  const uReflClipY = uniform(-1e6);
+  const uReflSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4));
+  const uReflSunTint = uniform(new THREE.Vector3(1.1, 1.0, 0.9));
+  const uReflShadeTint = uniform(new THREE.Vector3(0.32, 0.36, 0.42));
+  const reflMat = new THREE.MeshBasicNodeMaterial();
+  reflMat.side = THREE.FrontSide;
+  reflMat.depthTest = true;
+  reflMat.depthWrite = true;
+  reflMat.toneMapped = true;
+  reflMat.maskNode = positionWorld.y.greaterThanEqual(uReflClipY);
+  {
+    const aCol = attribute("aReflColor", "vec3");
+    const nDotL = clamp(dot(normalWorld, uReflSunDir).mul(0.7).add(0.3), float(0.0), float(1.0));
+    const skyFill = mix(float(0.45), float(0.95), clamp(normalWorld.y.mul(0.5).add(0.5), float(0.0), float(1.0)));
+    const lit = aCol.mul(uReflShadeTint.mul(skyFill).add(uReflSunTint.mul(nDotL.mul(0.85))));
+    reflMat.colorNode = vec4(max(lit, vec3(0.0)), float(1.0));
+  }
+
+  let rocksEnabled = true;
+  let voxelTreesEnabled = Boolean(opts.voxelTreesEnabled);
   let disposed = false;
   let clusterRenderer: ClusterRenderer | null = null;
-  let loadedMesh: ParsedCmesh | null = null;
-  let fallbackMesh: ParsedCmesh | null = null;
-  let activeMeshUploaded: ParsedCmesh | null = null;
+  let loadedRockMeshes: readonly ParsedCmesh[] | null = null;
+  let fallbackRockMeshes: readonly ParsedCmesh[] | null = null;
+  let loadedTreeMeshes: readonly ParsedCmesh[] | null = null;
+  let fallbackTreeMeshes: readonly ParsedCmesh[] | null = null;
+  let treeAssetBytes = 0;
+  let treeAssetLoadMs = 0;
+  let meshUploadMs = 0;
+  let treeAssetLoadStarted = false;
+  let treeAssetLoadSettled = false;
+  let treeAssetsShadowDirty = false;
+  let treeMaterialsDirty = treeMaterials.length > 0;
+  let pendingBoneBuf: GPUBuffer | null = null;
+  let pendingBoneCount = 0;
+  let voxelHandoff = { start: 58, end: 80, active: false };
+  let activeMeshSig = "";
   let instancesDirty = true;
+  let reflectionDirty = true;
+  let reflectionGeos: THREE.BufferGeometry[] = [];
+  const _reflPos = new THREE.Vector3();
+  const _reflQuat = new THREE.Quaternion();
+  const _reflScale = new THREE.Vector3();
+  const _reflMat4 = new THREE.Matrix4();
+  const _yAxis = new THREE.Vector3(0, 1, 0);
+
+  const clearReflectionProxies = () => {
+    while (reflectionGroup.children.length > 0) {
+      reflectionGroup.remove(reflectionGroup.children[0]);
+    }
+    for (let i = 0; i < reflectionGeos.length; i++) {
+      reflectionGeos[i].dispose();
+    }
+    reflectionGeos = [];
+  };
 
   let scanHandle: { arrays: RockScanArrays; release(): void } | null = null;
   let boundExtColorGpu: GPUTexture | null = null;
@@ -170,13 +270,37 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   let lastAlbedoVersion = -1;
   let lastNormalVersion = -1;
 
-  const cmeshPromise = acquireDefaultRockCmesh().then((cm) => {
-    if (disposed || !cm) return false;
-    loadedMesh = cm;
-    if (clusterRenderer && activeMeshUploaded !== cm) {
-      clusterRenderer.uploadMesh(cm);
-      activeMeshUploaded = cm;
-    }
+  const ensureTreeAssetsLoading = (): Promise<boolean> => {
+    if (treeAssetLoadStarted) return treeCmeshPromise;
+    treeAssetLoadStarted = true;
+    treeCmeshPromise = acquireTreeArchetypeCmeshes().then((res) => {
+      treeAssetLoadSettled = true;
+      if (disposed || !res || res.meshes.length === 0) {
+        activeMeshSig = "";
+        instancesDirty = true;
+        treeAssetsShadowDirty = true;
+        return false;
+      }
+      loadedTreeMeshes = res.meshes;
+      treeAssetBytes = res.totalBytes;
+      treeAssetLoadMs = res.loadMs;
+      activeMeshSig = "";
+      instancesDirty = true;
+      treeAssetsShadowDirty = true;
+      return true;
+    });
+    return treeCmeshPromise;
+  };
+  let treeCmeshPromise: Promise<boolean> = Promise.resolve(false);
+  if (voxelTreesEnabled) {
+    ensureTreeAssetsLoading();
+  }
+
+  const cmeshPromise = acquireRockArchetypeCmeshes().then((cms) => {
+    if (disposed || !cms || cms.length === 0) return false;
+    loadedRockMeshes = cms;
+    reflectionDirty = true;
+    activeMeshSig = "";
     return true;
   });
 
@@ -191,10 +315,36 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       })
     : Promise.resolve(true);
 
-  const ready = Promise.all([cmeshPromise, scanPromise]).then(() => !disposed);
+  const ready = Promise.all([cmeshPromise, scanPromise, treeCmeshPromise]).then(() => !disposed);
+
+  const treesReadyForGpu = (): boolean =>
+    voxelTreesEnabled && (loadedTreeMeshes !== null || treeAssetLoadSettled);
+
+  const activeInstanceCount = (): number =>
+    (rocksEnabled ? rockInstances.length : 0) + (voxelTreesEnabled ? treeInstances.length : 0);
+
+  const gpuActiveInstanceCount = (): number =>
+    (rocksEnabled ? rockInstances.length : 0) + (treesReadyForGpu() ? treeInstances.length : 0);
+
+  const releaseClusterGpu = () => {
+    mesh.visible = false;
+    colorTexNode.value = placeholderColor;
+    depthTexNode.value = placeholderDepth;
+    extColorTex?.dispose();
+    extColorTex = null;
+    extDepthTex?.dispose();
+    extDepthTex = null;
+    boundExtColorGpu = null;
+    boundExtDepthGpu = null;
+    clusterRenderer?.dispose();
+    clusterRenderer = null;
+    activeMeshSig = "";
+    instancesDirty = true;
+    treeMaterialsDirty = treeMaterials.length > 0;
+  };
 
   const ensureGpu = (renderer: THREE.WebGPURenderer): ClusterRenderer | null => {
-    if (disposed || !enabled || instances.length === 0) return null;
+    if (disposed || (!rocksEnabled && !voxelTreesEnabled) || gpuActiveInstanceCount() === 0) return null;
     const dev = (renderer.backend as unknown as BackendAccess | undefined)?.device;
     if (!dev) return null;
 
@@ -203,18 +353,46 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         maxQueueItems: 262_144,
         maxVisibleClusters: 262_144,
         maxSwClusters: 196_608,
+        maxVoxelClusters: 262_144,
         enableTimestamps: true,
       });
       clusterRenderer.setMaterials(materials);
+      treeMaterialsDirty = true;
+      if (pendingBoneBuf) {
+        clusterRenderer.setBoneTransformsBuffer(pendingBoneBuf, pendingBoneCount);
+      }
     }
 
-    const desiredMesh = loadedMesh ?? (fallbackMesh ??= buildProceduralUnitRockCmesh({ seed: 77 }));
-    if (activeMeshUploaded !== desiredMesh) {
-      clusterRenderer.uploadMesh(desiredMesh);
-      activeMeshUploaded = desiredMesh;
+    const rockSet = loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes());
+    const includeTrees = treesReadyForGpu();
+    const treeSet = includeTrees
+      ? (loadedTreeMeshes ?? (fallbackTreeMeshes ??= buildProceduralTreeArchetypeCmeshes()))
+      : null;
+    const desiredSig = `${loadedRockMeshes ? "R" : "r"}:${treeSet ? (loadedTreeMeshes ? "T" : "t") : "0"}`;
+    if (activeMeshSig !== desiredSig) {
+      const tUp0 = performance.now();
+      const merged = treeSet ? [...rockSet, ...treeSet] : [...rockSet];
+      clusterRenderer.uploadMeshes(merged);
+      meshUploadMs = performance.now() - tUp0;
+      activeMeshSig = desiredSig;
+      instancesDirty = true;
+      treeMaterialsDirty = true;
     }
+
+    if (treeMaterialsDirty) {
+      clusterRenderer.setTreeMaterials(includeTrees ? treeMaterials : []);
+      treeMaterialsDirty = false;
+    }
+
     if (instancesDirty) {
-      clusterRenderer.setInstances(instances);
+      const combined: ClusterInstanceTransform[] = [];
+      if (rocksEnabled) {
+        for (let i = 0; i < rockInstances.length; i++) combined.push(rockInstances[i]);
+      }
+      if (includeTrees) {
+        for (let i = 0; i < treeInstances.length; i++) combined.push(treeInstances[i]);
+      }
+      clusterRenderer.setInstances(combined);
       instancesDirty = false;
     }
     return clusterRenderer;
@@ -222,49 +400,189 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
 
   return {
     mesh,
-    ready,
+    reflectionGroup,
+    get ready() {
+      return voxelTreesEnabled ? Promise.all([ready, ensureTreeAssetsLoading()]).then(() => !disposed) : ready;
+    },
 
     setEnabled(next: boolean): void {
-      enabled = Boolean(next);
-      if (!enabled) {
+      const nextBool = Boolean(next);
+      if (nextBool === rocksEnabled) return;
+      rocksEnabled = nextBool;
+      instancesDirty = true;
+      if (!rocksEnabled) {
+        reflectionGroup.visible = false;
+        clearReflectionProxies();
+        reflectionDirty = true;
+      }
+      if (!rocksEnabled && !voxelTreesEnabled) {
+        releaseClusterGpu();
+      } else if (activeInstanceCount() === 0) {
         mesh.visible = false;
-        colorTexNode.value = placeholderColor;
-        depthTexNode.value = placeholderDepth;
-        extColorTex?.dispose();
-        extColorTex = null;
-        extDepthTex?.dispose();
-        extDepthTex = null;
-        boundExtColorGpu = null;
-        boundExtDepthGpu = null;
-        clusterRenderer?.dispose();
-        clusterRenderer = null;
-        activeMeshUploaded = null;
-        instancesDirty = true;
-      } else if (instances.length === 0) {
+      }
+    },
+
+    setVoxelTreesEnabled(next: boolean): void {
+      const nextBool = Boolean(next);
+      if (nextBool === voxelTreesEnabled) return;
+      voxelTreesEnabled = nextBool;
+      instancesDirty = true;
+      treeMaterialsDirty = true;
+      if (voxelTreesEnabled) {
+        ensureTreeAssetsLoading();
+      } else {
+        voxelHandoff.active = false;
+      }
+      if (!rocksEnabled && !voxelTreesEnabled) {
+        releaseClusterGpu();
+      } else if (activeInstanceCount() === 0) {
         mesh.visible = false;
       }
     },
 
     getEnabled(): boolean {
-      return enabled;
+      return rocksEnabled;
+    },
+
+    getVoxelTreesEnabled(): boolean {
+      return voxelTreesEnabled;
     },
 
     setInstances(next: readonly ClusterInstanceTransform[]): void {
-      instances = next.slice();
+      rockInstances = next.slice();
       instancesDirty = true;
-      if (instances.length === 0) mesh.visible = false;
+      reflectionDirty = true;
+      if (activeInstanceCount() === 0) {
+        mesh.visible = false;
+      }
+      if (rockInstances.length === 0) {
+        reflectionGroup.visible = false;
+      }
+    },
+
+    setTreeInstances(next: readonly ClusterInstanceTransform[]): void {
+      treeInstances = next.slice();
+      instancesDirty = true;
+      if (activeInstanceCount() === 0) {
+        mesh.visible = false;
+      }
+    },
+
+    setTreeMaterials(next: readonly ClusterTreeMaterial[]): void {
+      treeMaterials = next.slice();
+      treeMaterialsDirty = true;
+    },
+
+    setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void {
+      pendingBoneBuf = buffer;
+      pendingBoneCount = buffer ? Math.max(0, Math.floor(boneCount)) : 0;
+      if (clusterRenderer) {
+        clusterRenderer.setBoneTransformsBuffer(pendingBoneBuf, pendingBoneCount);
+      }
+    },
+
+    setVoxelHandoff(start: number, end: number, active: boolean): void {
+      voxelHandoff.start = start;
+      voxelHandoff.end = end;
+      voxelHandoff.active = active;
+    },
+
+    setReflectionClip(enabledForPass, clipY, sunDir, sunTint, shadeTint): void {
+      if (!enabledForPass || disposed || !rocksEnabled || rockInstances.length === 0) {
+        reflectionGroup.visible = false;
+        return;
+      }
+      uReflClipY.value = clipY;
+      if (sunDir) uReflSunDir.value.copy(sunDir).normalize();
+      if (sunTint) uReflSunTint.value.copy(sunTint);
+      if (shadeTint) uReflShadeTint.value.copy(shadeTint);
+
+      if (reflectionDirty) {
+        clearReflectionProxies();
+        const meshes = loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes());
+        const buckets: ClusterInstanceTransform[][] = Array.from({ length: meshes.length }, () => []);
+        for (let i = 0; i < rockInstances.length; i++) {
+          const inst = rockInstances[i];
+          const mid = inst.meshId !== undefined && inst.meshId >= 0 && inst.meshId < buckets.length ? inst.meshId : 0;
+          buckets[mid].push(inst);
+        }
+        for (let mid = 0; mid < buckets.length; mid++) {
+          const list = buckets[mid];
+          if (list.length === 0) continue;
+          const raw = extractCoarsestCmeshGeometry(meshes[mid]);
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.BufferAttribute(raw.positions, 3));
+          geo.setAttribute("normal", new THREE.BufferAttribute(raw.normals, 3));
+          geo.setIndex(new THREE.BufferAttribute(raw.indices, 1));
+          const colArr = new Float32Array(list.length * 3);
+          const im = new THREE.InstancedMesh(geo, reflMat, list.length);
+          im.frustumCulled = false;
+          for (let k = 0; k < list.length; k++) {
+            const inst = list[k];
+            const sx = Array.isArray(inst.scale) ? inst.scale[0] : (typeof inst.scale === "number" ? inst.scale : 1);
+            const sy = Array.isArray(inst.scale) ? inst.scale[1] : (typeof inst.scale === "number" ? inst.scale : 1);
+            const sz = Array.isArray(inst.scale) ? inst.scale[2] : (typeof inst.scale === "number" ? inst.scale : 1);
+            _reflPos.set(inst.x, inst.y, inst.z);
+            _reflQuat.setFromAxisAngle(_yAxis, inst.yaw ?? 0);
+            _reflScale.set(sx, sy, sz);
+            _reflMat4.compose(_reflPos, _reflQuat, _reflScale);
+            im.setMatrixAt(k, _reflMat4);
+
+            const matWord = inst.materialId ?? 0;
+            const spIdx = matWord & 0xff;
+            const seed01 = ((matWord >>> 8) & 0xff) / 255;
+            const mat = materials[spIdx] ?? materials[0];
+            const shadeVar = 0.86 + 0.28 * seed01;
+            colArr[k * 3 + 0] = (mat ? mat.baseColor[0] : 0.22) * shadeVar;
+            colArr[k * 3 + 1] = (mat ? mat.baseColor[1] : 0.22) * shadeVar;
+            colArr[k * 3 + 2] = (mat ? mat.baseColor[2] : 0.22) * shadeVar;
+          }
+          geo.setAttribute("aReflColor", new THREE.InstancedBufferAttribute(colArr, 3));
+          im.instanceMatrix.needsUpdate = true;
+          geo.computeBoundingSphere();
+          reflectionGroup.add(im);
+          reflectionGeos.push(geo);
+        }
+        reflectionDirty = false;
+      }
+      reflectionGroup.visible = reflectionGroup.children.length > 0;
     },
 
     getInstanceCount(): number {
-      return instances.length;
+      return rocksEnabled || voxelTreesEnabled ? activeInstanceCount() : rockInstances.length;
     },
 
     getStats(): ClusterFrameStats | null {
-      return enabled && instances.length > 0 && clusterRenderer ? clusterRenderer.getStats() : null;
+      return (rocksEnabled || voxelTreesEnabled) && activeInstanceCount() > 0 && clusterRenderer
+        ? clusterRenderer.getStats()
+        : null;
     },
 
-    renderShadowCascade(renderer, shadows, detail): void {
-      if (!enabled || instances.length === 0) return;
+    getAssetMetrics(): ClusterBridgeAssetMetrics {
+      return {
+        rockBytes: getRockArchetypeAssetBytes(),
+        treeBytes: treeAssetBytes,
+        treeLoadMs: treeAssetLoadMs,
+        meshUploadMs,
+        rockInstanceCount: rocksEnabled ? rockInstances.length : 0,
+        treeInstanceCount: voxelTreesEnabled ? treeInstances.length : 0,
+      };
+    },
+
+    getGpuResourceCounts(): ClusterGpuResourceCounts {
+      return clusterRenderer ? clusterRenderer.getGpuResourceCounts() : { buffers: 0, textures: 0, querySets: 0 };
+    },
+
+    consumeTreeAssetsDirty(): boolean {
+      if (!treeAssetsShadowDirty) return false;
+      treeAssetsShadowDirty = false;
+      return true;
+    },
+
+    renderShadowCascade(renderer, shadows, detail, shadowFilter = "all"): void {
+      if (shadowFilter === "static" && (!rocksEnabled || rockInstances.length === 0)) return;
+      if (shadowFilter === "dynamic" && (!treesReadyForGpu() || treeInstances.length === 0)) return;
+      if ((!rocksEnabled && !voxelTreesEnabled) || gpuActiveInstanceCount() === 0) return;
       const cr = ensureGpu(renderer);
       if (!cr) return;
       const cascGpu = gpuTexOf(renderer, shadows.cascadeRenderDepthTex, false);
@@ -282,12 +600,16 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         {
           errorTexels: detail.shadowErrorTexels,
           enableFrustumCull: true,
+          shadowFilter,
+          voxelHandoffActive: voxelTreesEnabled && voxelHandoff.active,
         },
       );
     },
 
-    renderShadowBatch(renderer, targetDepthTex, orthoCamera, reversedDepth, detail, resolution = 1024): void {
-      if (!enabled || instances.length === 0) return;
+    renderShadowBatch(renderer, targetDepthTex, orthoCamera, reversedDepth, detail, resolution = 1024, shadowFilter = "all"): void {
+      if (shadowFilter === "static" && (!rocksEnabled || rockInstances.length === 0)) return;
+      if (shadowFilter === "dynamic" && (!treesReadyForGpu() || treeInstances.length === 0)) return;
+      if ((!rocksEnabled && !voxelTreesEnabled) || gpuActiveInstanceCount() === 0) return;
       const cr = ensureGpu(renderer);
       if (!cr) return;
       const tgtGpu = gpuTexOf(renderer, targetDepthTex, false);
@@ -305,12 +627,14 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         {
           errorTexels: detail.shadowErrorTexels,
           enableFrustumCull: true,
+          shadowFilter,
+          voxelHandoffActive: voxelTreesEnabled && voxelHandoff.active,
         },
       );
     },
 
     renderMainAndFoldHiZ(renderer, camera, env, detail, depthTexForTrees): void {
-      if (!enabled || instances.length === 0) {
+      if ((!rocksEnabled && !voxelTreesEnabled) || gpuActiveInstanceCount() === 0) {
         mesh.visible = false;
         return;
       }
@@ -389,6 +713,17 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
 
       cr.setFreezeCullingCamera(detail.freezeCulling);
 
+      // Conservatives-only fold of current-frame terrain depth prepass into Hi-Z mip 0 so distant rocks
+      // and voxel trees behind hills/ridges are occluded in Pass 1 & Pass 2.
+      const extDepthGpu = depthTexForTrees ? gpuTexOf(renderer, depthTexForTrees, false) : null;
+      if (extDepthGpu) {
+        const dw = (depthTexForTrees!.image as { width?: number })?.width ?? extDepthGpu.width ?? 256;
+        const dh = (depthTexForTrees!.image as { height?: number })?.height ?? extDepthGpu.height ?? 128;
+        cr.setExternalOccluderDepth(extDepthGpu, dw, dh, Boolean(renderer.reversedDepthBuffer));
+      } else {
+        cr.setExternalOccluderDepth(null);
+      }
+
       const out = cr.renderOffscreen(camera, drawW, drawH, {
         tau: detail.tau,
         debugMode: detail.debugMode,
@@ -398,6 +733,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         sunDir: env.sunDir,
         sunIntensity: env.biomeEnv.sunIntensity ?? 1.0,
         buildHiZ: Boolean(depthTexForTrees),
+        voxelHandoff: voxelTreesEnabled ? voxelHandoff : undefined,
       });
 
       if (!out) {
@@ -455,6 +791,9 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       if (disposed) return;
       disposed = true;
       mesh.visible = false;
+      reflectionGroup.visible = false;
+      clearReflectionProxies();
+      reflMat.dispose();
       extColorTex?.dispose();
       extColorTex = null;
       extDepthTex?.dispose();

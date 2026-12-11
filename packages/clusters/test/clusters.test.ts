@@ -31,12 +31,17 @@ import {
   SHADOW_DEPTH_WGSL,
   SHADOW_VOXEL_DEPTH_WGSL,
   SW_RASTER_WGSL,
+  TREE_ARCHETYPE_ASSET_FILES,
+  TREE_CROWN_REF_ASPECTS,
   VOXEL_BRICK_BYTES,
   VOXEL_HW_VISBUFFER_WGSL,
   VOXEL_RASTER_WGSL,
   buildProceduralCmesh,
   buildProceduralFoliageCmesh,
+  buildProceduralRockArchetypeCmeshes,
+  buildProceduralTreeArchetypeCmeshes,
   buildProceduralUnitRockCmesh,
+  canRouteClusterSw,
   captureClusterCamera,
   captureClusterOrthoCamera,
   composeTrsColMajor,
@@ -55,6 +60,7 @@ import {
   evaluateCutCpuBvh4,
   evaluateOrthoCutCpuBvh4,
   expandClusterAssemblies,
+  extractCoarsestCmeshGeometry,
   extractWebGpuFrustumPlanes,
   float32ToHalfBits,
   floatDepthToSortableU32,
@@ -736,6 +742,23 @@ describe("webgpu-clusters frustum, cone culling, analytic derivatives, and Hi-Z 
     );
     assert.ok(Math.abs(nearClip.z / nearClip.w - 1) < 1e-4, `expected near flipped to reversed-Z ~1, got ${nearClip.z / nearClip.w}`);
     assert.ok(Math.abs(farClip.z / farClip.w) < 1e-4, `expected far flipped to reversed-Z ~0, got ${farClip.z / farClip.w}`);
+
+    // WebGLCoordinateSystem (default PerspectiveCamera [-1, 1]) must match WebGPUCoordinateSystem [0, 1] bit-for-bit!
+    const glCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.2, 500);
+    glCam.coordinateSystem = THREE.WebGLCoordinateSystem;
+    glCam.position.set(0, 2, 10);
+    glCam.lookAt(0, 2, 0);
+    glCam.updateMatrixWorld();
+    glCam.updateProjectionMatrix();
+    const glSnap = captureClusterCamera(glCam, 720);
+    for (const d of [0.2, 10, 100, 500]) {
+      const a = new THREE.Vector4(0, 2, 10 - d, 1).applyMatrix4(new THREE.Matrix4().fromArray(camSnap.viewProj));
+      const b = new THREE.Vector4(0, 2, 10 - d, 1).applyMatrix4(new THREE.Matrix4().fromArray(glSnap.viewProj));
+      assert.ok(
+        Math.abs(a.z / a.w - b.z / b.w) < 1e-5,
+        `WebGL vs WebGPU reversed-Z depth mismatch at d=${d}m: ${b.z / b.w} vs ${a.z / a.w}`,
+      );
+    }
   });
 });
 
@@ -1237,6 +1260,8 @@ describe("Frontier Pillar 1 — Nanite Voxels, Hierarchical Assemblies & Skeleta
     for (const [name, code] of allShaders) {
       const storageCount = (code.match(/var<storage,/g) ?? []).length;
       assert.ok(storageCount <= 8, `${name} uses ${storageCount} storage buffers (> universal 8 limit)`);
+      const sampledTexCount = (code.match(/\btexture_(?:2d|2d_array|depth_2d|3d|cube)\b/g) ?? []).length;
+      assert.ok(sampledTexCount <= 16, `${name} uses ${sampledTexCount} sampled textures (> universal 16 limit)`);
 
       const codeOnly = code.replace(/\/\/[^\n]*/g, "");
       assert.equal(
@@ -1259,5 +1284,135 @@ describe("Frontier Pillar 1 — Nanite Voxels, Hierarchical Assemblies & Skeleta
     assert.match(RESOLVE_VISBUFFER_WGSL, /evalSggxProjectedArea/);
     assert.match(RESOLVE_VISBUFFER_WGSL, /evalSggxNdf/);
     assert.match(RESOLVE_VISBUFFER_WGSL, /shadeFoliageSggx/);
+    assert.match(BVH_TRAVERSE_WGSL, /\bcanRouteSw\s*\(/);
+    assert.match(RETRY_CLUSTERS_WGSL, /\bcanRouteSw\s*\(/);
+  });
+
+  it("extracts coarsest geometry from all 4 rock archetype .cmesh assets and enforces SW->HW safety gates", () => {
+    const fallback4 = buildProceduralRockArchetypeCmeshes();
+    assert.equal(fallback4.length, 4);
+
+    for (const file of ["rock-crag.cmesh", "rock-erratic.cmesh", "rock-karst.cmesh", "rock-basalt.cmesh"]) {
+      const path = resolve(import.meta.dirname, "../src/assets", file);
+      const parsed = parseCmesh(readFileSync(path));
+      assert.ok(parsed.dagLevelCount >= 8, `${file}: expected deep DAG`);
+      const coarsest = extractCoarsestCmeshGeometry(parsed);
+      assert.ok(coarsest.clusterCount >= 1 && coarsest.triangleCount > 0, `${file}: empty coarsest cut`);
+      assert.equal(coarsest.positions.length % 3, 0);
+      assert.equal(coarsest.positions.length, coarsest.normals.length);
+      assert.equal(coarsest.indices.length, coarsest.triangleCount * 3);
+      for (let i = 0; i < coarsest.positions.length; i++) {
+        assert.ok(Number.isFinite(coarsest.positions[i]), `${file}: non-finite coarsest pos`);
+        assert.ok(Number.isFinite(coarsest.normals[i]), `${file}: non-finite coarsest norm`);
+      }
+      const vertCount = coarsest.positions.length / 3;
+      for (let i = 0; i < coarsest.indices.length; i++) {
+        assert.ok(coarsest.indices[i] < vertCount, `${file}: index out of bounds`);
+      }
+    }
+
+    assert.equal(
+      canRouteClusterSw(
+        { crossesNear: 0, offscreen: 0, diamPx: 24, nearDepth: 0.4, uvMin: [0.4, 0.4], uvMax: [0.42, 0.42] },
+        112,
+        12544,
+        1280,
+        960,
+      ),
+      true,
+    );
+    assert.equal(
+      canRouteClusterSw(
+        { crossesNear: 1, offscreen: 0, diamPx: 24, nearDepth: 0.999, uvMin: [0.0, 0.0], uvMax: [1.0, 1.0] },
+        112,
+        12544,
+        1280,
+        960,
+      ),
+      false,
+    );
+    assert.equal(
+      canRouteClusterSw(
+        { crossesNear: 0, offscreen: 0, diamPx: 40, nearDepth: 0.995, uvMin: [0.45, 0.45], uvMax: [0.48, 0.48] },
+        112,
+        12544,
+        1280,
+        960,
+      ),
+      false,
+    );
+    assert.equal(
+      canRouteClusterSw(
+        { crossesNear: 0, offscreen: 0, diamPx: 110, nearDepth: 0.5, uvMin: [0.1, 0.1], uvMax: [0.25, 0.25] },
+        112,
+        12544,
+        1280,
+        960,
+      ),
+      false,
+    );
+  });
+
+  it("parses all 10 Cambium/Palm tree archetype .cmesh assets within <= 512 KB budget and validates voxel/bone cuts", () => {
+    const fallback10 = buildProceduralTreeArchetypeCmeshes();
+    assert.equal(fallback10.length, 10);
+    assert.equal(TREE_ARCHETYPE_ASSET_FILES.length, 10);
+    assert.equal(TREE_CROWN_REF_ASPECTS.length, 7);
+
+    let totalBytes = 0;
+    for (let idx = 0; idx < TREE_ARCHETYPE_ASSET_FILES.length; idx++) {
+      const file = TREE_ARCHETYPE_ASSET_FILES[idx];
+      const bytes = readFileSync(resolve(import.meta.dirname, "../src/assets", file));
+      totalBytes += bytes.byteLength;
+      const parsed = parseCmesh(bytes);
+      assert.ok(parsed.header.clusterCount >= 1, `${file}: empty cluster list`);
+
+      if (idx < 3) {
+        // Watertight wood trunks: triangle clusters, valid coarsest geometry, base anchored near y = 0
+        const coarsest = extractCoarsestCmeshGeometry(parsed);
+        assert.ok(coarsest.triangleCount > 0, `${file}: empty trunk geometry`);
+        assert.ok(parsed.header.aabbMin[1] >= -0.25, `${file}: trunk base dips too far below ground (${parsed.header.aabbMin[1]})`);
+      } else {
+        // Voxel-only Cambium/Palm crowns: 0 leaf vertices, FLAG_HAS_VOXELS + FLAG_HAS_BONES, non-empty voxel bricks
+        assert.notEqual((parsed.header.flags & FLAG_HAS_VOXELS), 0, `${file}: missing FLAG_HAS_VOXELS`);
+        assert.notEqual((parsed.header.flags & FLAG_HAS_BONES), 0, `${file}: missing FLAG_HAS_BONES`);
+        assert.equal(parsed.header.vertexCount, 0, `${file}: voxel-only crown should store 0 vertices`);
+        assert.ok(parsed.voxelBrickCount >= 60, `${file}: too few voxel bricks (${parsed.voxelBrickCount})`);
+        assert.ok(parsed.dagLevelCount >= 4, `${file}: expected >= 4 voxel DAG levels`);
+      }
+
+      // Verify BVH4 cut equals brute-force cut across near/mid/far distances
+      for (const dist of [12, 65, 220, 900]) {
+        const cam: CpuCutCamera = {
+          mode: "perspective",
+          camPos: [0, 2, dist],
+          zNear: 0.2,
+          projScale: 900,
+          tau: 1.0,
+        };
+        const bf = evaluateCutCpuBruteforce(parsed, cam);
+        const bvh = evaluateCutCpuBvh4(parsed, cam);
+        assert.ok(bvh.length > 0, `${file} @ ${dist}m: empty cut`);
+        assert.deepEqual(
+          [...bvh].sort((a, b) => a - b),
+          [...bf].sort((a, b) => a - b),
+          `${file} @ ${dist}m: BVH4 cut diverged from brute-force`,
+        );
+      }
+    }
+
+    assert.ok(totalBytes <= 512 * 1024, `Tree archetype .cmesh bundle exceeded 512 KB (${totalBytes} B)`);
+
+    // Verify handoff + tree material + external Hi-Z occluder WGSL invariants
+    assert.match(INSTANCE_CULL_WGSL, /\bunpackHandoffImp\s*\(/);
+    assert.match(HW_VISBUFFER_WGSL, /\bpixelShareCluster\s*\(/);
+    assert.match(SW_RASTER_WGSL, /\bpixelShareCluster\s*\(/);
+    assert.match(VOXEL_RASTER_WGSL, /\bpixelShareCluster\s*\(/);
+    assert.match(VOXEL_HW_VISBUFFER_WGSL, /\bpixelShareCluster\s*\(/);
+    const shadowVoxelFsBody = SHADOW_VOXEL_DEPTH_WGSL.slice(SHADOW_VOXEL_DEPTH_WGSL.indexOf("fn fsShadowVoxel"));
+    assert.doesNotMatch(shadowVoxelFsBody, /\bpixelShareCluster\s*\(/);
+    assert.match(HIZ_BUILD_MIP0_WGSL, /\bextDepthTex\b/);
+    assert.match(RESOLVE_VISBUFFER_WGSL, /\buTreeMaterials\b/);
+    assert.match(RESOLVE_VISBUFFER_OFFSCREEN_WGSL, /\buTreeMaterials\b/);
   });
 });

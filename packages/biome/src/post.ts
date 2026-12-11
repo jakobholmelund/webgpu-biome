@@ -53,7 +53,7 @@ import * as THREE from "three/webgpu";
 import { benchGate, pipelinesOf } from "webgpu-stage";
 import { type BiomePostDetail, type ToneMapMode, biomeDetailForPreset, resolvePostDetail } from "./detail.ts";
 import { type BiomeShadows } from "./shadows.ts";
-import { VSM_HALF_EXTENTS, VSM_PAGE_RES, VSM_PAGE_SIZES_M, VSM_VIRTUAL_PAGES } from "./vsmShadows.ts";
+import { VSM_HALF_EXTENTS, VSM_PAGE_ACTIVE_RES, VSM_PAGE_BORDER, VSM_PAGE_RES, VSM_PAGE_SIZES_M, VSM_VIRTUAL_PAGES } from "./vsmShadows.ts";
 
 export interface BiomePostUpdateParams {
   sun: THREE.Vector3;
@@ -282,7 +282,8 @@ export function createBiomePostPipeline(
             const physYV = round(ptV.g.mul(255.0));
             const resVsm = inVsmWin.and(physXV.lessThan(31.5)).toConst();
             const stVsm = vec2(physXV.mul(VSM_PAGE_RES), physYV.mul(VSM_PAGE_RES))
-              .add(vec2(clamp(puV.sub(wuV), float(0.001), float(0.999)), clamp(pvV.sub(wvV), float(0.001), float(0.999))).mul(VSM_PAGE_RES));
+              .add(float(VSM_PAGE_BORDER))
+              .add(vec2(clamp(puV.sub(wuV), float(0.0), float(1.0)), clamp(pvV.sub(wvV), float(0.0), float(1.0))).mul(VSM_PAGE_ACTIVE_RES));
             const pxV = clamp(floor(stVsm), vec2(0), vec2(4095, 2047));
             const zTexV = textureLoad(cascadeDepthNode, ivec2(pxV), int(0)).r;
             const zStdV = uVsmDepth.x.sub(dot(tapWorld, uSunWorld)).mul(uVsmDepth.y);

@@ -6,9 +6,12 @@ use clap::{Parser, Subcommand};
 use cluster_baker::dag::{BakeConfig, bake_cmesh, build_collision_proxy};
 use cluster_baker::format::{CmeshData, write_coll_bytes};
 use cluster_baker::gltf_load::load_gltf_mesh;
+use cluster_baker::raw_mesh::load_raw_mesh;
 use cluster_baker::procedural::{
     generate_procedural_broadleaf_bough, generate_procedural_cliff,
-    generate_procedural_pine_shoot, generate_procedural_tree_trunk, generate_procedural_unit_rock,
+    generate_procedural_pine_shoot, generate_procedural_tree_trunk,
+    generate_procedural_unit_basalt, generate_procedural_unit_erratic,
+    generate_procedural_unit_karst, generate_procedural_unit_rock,
 };
 use cluster_baker::{verify_foliage_voxel_cuts, verify_random_cuts};
 
@@ -47,12 +50,24 @@ enum Command {
         /// Enable separable foliage voxelization (solid wood stays triangles; foliage becomes 4x4x4 SGGX voxel bricks)
         #[arg(long, default_value_t = false)]
         voxelize_foliage: bool,
+        /// Skip Level-0 foliage triangles and start foliage DAG leaves directly at fine 4x4x4 voxel bricks
+        #[arg(long, default_value_t = false)]
+        voxel_only_foliage: bool,
         /// Target child clusters/bricks merged into each 4x4x4 voxel brick
         #[arg(long, default_value_t = 6)]
         voxel_group_size: usize,
+        /// Optional leaf group size for fine voxel bricks (0 = auto)
+        #[arg(long, default_value_t = 0)]
+        voxel_leaf_group_size: usize,
         /// Scale converting voxel step into geometric handoff error
         #[arg(long, default_value_t = 0.55)]
         voxel_error_scale: f32,
+        /// Target sparse-octree voxel grid resolution along longest crown axis (0 = default 24)
+        #[arg(long, default_value_t = 0)]
+        voxel_grid_res: usize,
+        /// Read Cambium crown sky-AO from uv.x and outward crown-lobe normals from vertex normals
+        #[arg(long, default_value_t = false)]
+        foliage_uv_crown_ao: bool,
     },
     /// Generate a deterministic high-poly procedural cliff, rock, or foliage assembly and bake it to .cmesh v1
     Procedural {
@@ -62,7 +77,7 @@ enum Command {
         /// Subdivision or foliage detail level (cliff: 206 => 509k tris; pine-shoot/broadleaf: 24..64)
         #[arg(long, default_value_t = 206)]
         subdiv: u32,
-        /// Procedural shape preset (`cliff`, `unit-rock`, `pine-shoot`, `broadleaf-bough`, `weeping-bough`, `tree-trunk`)
+        /// Procedural shape preset (`cliff`, `unit-rock`, `unit-erratic`, `unit-karst`, `unit-basalt`, `pine-shoot`, `broadleaf-bough`, `weeping-bough`, `tree-trunk`)
         #[arg(long, default_value = "cliff")]
         shape: String,
         /// Deterministic RNG seed
@@ -102,17 +117,34 @@ fn main() {
             verify_cuts,
             closed,
             voxelize_foliage,
+            voxel_only_foliage,
             voxel_group_size,
+            voxel_leaf_group_size,
             voxel_error_scale,
+            voxel_grid_res,
+            foliage_uv_crown_ao,
         } => {
-            let mesh = load_gltf_mesh(&input).unwrap_or_else(|e| {
+            let is_rmesh = input
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("rmesh"));
+            let mesh = if is_rmesh {
+                load_raw_mesh(&input)
+            } else {
+                load_gltf_mesh(&input)
+            }
+            .unwrap_or_else(|e| {
                 eprintln!("error: {e}");
                 std::process::exit(1);
             });
             let cfg = BakeConfig {
-                voxelize_foliage,
+                voxelize_foliage: voxelize_foliage || voxel_only_foliage,
+                voxel_only_foliage,
                 voxel_group_size,
+                voxel_leaf_group_size,
                 voxel_error_scale,
+                voxel_grid_res,
+                foliage_uv_crown_ao,
                 ..Default::default()
             };
             (mesh, output, coll, coll_tris, verify_cuts, closed, cfg)
@@ -132,13 +164,16 @@ fn main() {
             let (mesh, auto_vox) = match shape.as_str() {
                 "cliff" => (generate_procedural_cliff(subdiv, seed), false),
                 "unit-rock" => (generate_procedural_unit_rock(subdiv, seed), false),
+                "unit-erratic" => (generate_procedural_unit_erratic(subdiv, seed), false),
+                "unit-karst" => (generate_procedural_unit_karst(subdiv, seed), false),
+                "unit-basalt" => (generate_procedural_unit_basalt(subdiv, seed), false),
                 "pine-shoot" => (generate_procedural_pine_shoot(subdiv, seed), true),
                 "broadleaf-bough" => (generate_procedural_broadleaf_bough(subdiv, seed, false), true),
                 "weeping-bough" => (generate_procedural_broadleaf_bough(subdiv, seed, true), true),
                 "tree-trunk" => (generate_procedural_tree_trunk(subdiv, seed), false),
                 other => {
                     eprintln!(
-                        "error: unknown --shape \"{other}\" (expected \"cliff\", \"unit-rock\", \"pine-shoot\", \"broadleaf-bough\", \"weeping-bough\", or \"tree-trunk\")"
+                        "error: unknown --shape \"{other}\" (expected \"cliff\", \"unit-rock\", \"unit-erratic\", \"unit-karst\", \"unit-basalt\", \"pine-shoot\", \"broadleaf-bough\", \"weeping-bough\", or \"tree-trunk\")"
                     );
                     std::process::exit(1);
                 }

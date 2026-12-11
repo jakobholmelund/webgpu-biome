@@ -4,7 +4,7 @@
 import * as THREE from "three/webgpu";
 import { clamp, cos, float, mix, sin, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import { type Grass, type GrassThing, type MapSource, cloneSpecies, createGrass, mixedMap, mowStripes, speciesMap } from "webgpu-grass";
-import { ALL_SPECIES, type Atmosphere, type OcclusionMode, type TreeGrowthModel, type TreeLook, type Trees, type TreesOptions, createAtmosphere, createTrees } from "webgpu-trees";
+import { ALL_SPECIES, type Atmosphere, type OcclusionMode, TREE_STRIDE, type TreeGrowthModel, type TreeLook, type Trees, type TreesOptions, createAtmosphere, createTrees, leafDayOf } from "webgpu-trees";
 import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "./canopy.ts";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, effectiveSnow, evalDaylightTints, evalPhenology, evalSolarDirection, windVectorFrom } from "./climate.ts";
 import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, resolveBiomeDetail } from "./detail.ts";
@@ -16,11 +16,12 @@ import { type BiomeLitter, createBiomeLitter } from "./litter.ts";
 import { type BiomeParticles, createBiomeParticles } from "./particles.ts";
 import { DEFAULT_SOLVE_SETTINGS } from "./recipe-specs.ts";
 import { BIOME_RECIPES, type BiomeRecipe, type BiomeRecipeId } from "./recipes.ts";
-import { type ClusterFrameStats } from "webgpu-clusters";
+import { type ClusterFrameStats, type ClusterGpuResourceCounts } from "webgpu-clusters";
 import { ALL_ROCK_SPECIES, ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
 import { VisibilityGuard } from "webgpu-stage";
-import { type BiomeClusterBridge, createBiomeClusterBridge } from "./cluster-bridge.ts";
+import { type BiomeClusterBridge, type ClusterBridgeAssetMetrics, createBiomeClusterBridge } from "./cluster-bridge.ts";
 import { partitionBiomeRocks } from "./cluster-rocks.ts";
+import { buildClusterTreeAssemblies, buildClusterTreeMaterials } from "./cluster-trees.ts";
 import {
   type BiomeCbtBridge,
   type CbtFrameStats,
@@ -91,9 +92,12 @@ export interface BiomeStats {
 
 export interface BiomeClustersView {
   readonly enabled: boolean;
+  readonly voxelTreesEnabled: boolean;
   readonly instanceCount: number;
   readonly stats: ClusterFrameStats | null;
+  readonly assetMetrics: ClusterBridgeAssetMetrics;
   readonly mesh: THREE.Mesh;
+  getGpuResourceCounts(): ClusterGpuResourceCounts;
 }
 
 export interface BiomeCbtView {
@@ -540,14 +544,21 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   let rocks = makeRocksInstance(rocksUsingClusters ? partitionedRocks.legacyRocks : currentSolved.rocks);
   group.add(rocks.object);
 
+  let clusterTreeBuild = buildClusterTreeAssemblies(trees.plan, renderTreeSpecies(), 4);
+  let lastClusterTreeLeafDay: number | null | undefined = undefined;
   const clusterBridge: BiomeClusterBridge = createBiomeClusterBridge({
     species: rockSpecies,
     instances: partitionedRocks.clusterInstances,
+    treeInstances: clusterTreeBuild.instances,
+    treeMaterials: buildClusterTreeMaterials(renderTreeSpecies(), clusterTreeBuild.usedSpecies, leafDayOf(trees.environment)),
+    voxelTreesEnabled: detail.clusters.voxelTrees,
     lodDistance: detail.rocks.lodDistance,
     scans: options.scans !== false,
   });
   clusterBridge.setEnabled(detail.clusters.enabled);
+  clusterBridge.setVoxelTreesEnabled(detail.clusters.voxelTrees);
   group.add(clusterBridge.mesh);
+  group.add(clusterBridge.reflectionGroup);
 
   const primaryRockId = recipe.rules.rocks?.[0]?.speciesId;
   const bedrockLayer =
@@ -693,6 +704,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       const backend = renderer.backend as unknown as { device?: GPUDevice } | undefined;
       if (!backend?.device) return null;
       vsmRenderer = new BiomeVsmRenderer(backend.device);
+      vsmRenderer.setDynamicCasters(currentSolved.trees, TREE_STRIDE);
     }
     return vsmRenderer;
   };
@@ -760,6 +772,13 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     trees.environment.day = climate.day;
     trees.environment.wetness = climate.wetness;
     trees.environment.snow = snowCover;
+    const nextTreeLeafDay = leafDayOf(trees.environment);
+    if (nextTreeLeafDay !== lastClusterTreeLeafDay) {
+      lastClusterTreeLeafDay = nextTreeLeafDay;
+      clusterBridge.setTreeMaterials(
+        buildClusterTreeMaterials(renderTreeSpecies(), clusterTreeBuild.usedSpecies, nextTreeLeafDay),
+      );
+    }
     trees.style.lichen = recipe.id === "coastRedwood" ? Math.min(climate.lichen, 0.14) : climate.lichen;
     trees.style.moss =
       recipe.id === "coastRedwood"
@@ -825,6 +844,9 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     horizon.update(sunVec, sunTintVec, shadeTintVec, snowCover, phenology.autumnTurn);
   };
 
+  let lastSyncedVoxelTrees = detail.clusters.voxelTrees;
+  let lastSyncedVoxelHandoff = detail.clusters.voxelHandoffDist;
+
   const syncDetail = () => {
     const resolved = resolveBiomeDetail(detail);
     detail.preset = resolved.preset;
@@ -882,7 +904,23 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     }
 
     Object.assign(rocks.detail, detail.rocks);
+    const handoffMid = detail.clusters.voxelHandoffDist;
+    const handoffStart = Math.max(24, handoffMid - 11);
+    const handoffEnd = handoffMid + 11;
+    trees.setVoxelHandoff(handoffStart, handoffEnd);
     clusterBridge.setEnabled(detail.clusters.enabled);
+    clusterBridge.setVoxelTreesEnabled(detail.clusters.voxelTrees);
+    clusterBridge.setVoxelHandoff(handoffStart, handoffEnd, detail.clusters.voxelTrees);
+    if (!detail.clusters.voxelTrees) {
+      clusterBridge.setBoneTransformsBuffer(null, 0);
+    }
+    if (detail.clusters.voxelTrees !== lastSyncedVoxelTrees || handoffMid !== lastSyncedVoxelHandoff) {
+      lastSyncedVoxelTrees = detail.clusters.voxelTrees;
+      lastSyncedVoxelHandoff = handoffMid;
+      vsmRenderer?.invalidateAll();
+      cascadeSampleInit = false;
+      reflValid = false;
+    }
     cbtBridge.setEnabled(detail.cbt.enabled);
     if (!detail.cbt.enabled) {
       ground.setCbtBounds(0, 0, 32, false);
@@ -922,11 +960,15 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     }
 
     if (res.changedTrees) {
+      clusterBridge.setBoneTransformsBuffer(null, 0);
       group.remove(trees.object);
       trees.dispose();
       trees = makeTreesInstance();
       trees.setForces(activeForces);
       group.add(trees.object);
+      clusterTreeBuild = buildClusterTreeAssemblies(trees.plan, renderTreeSpecies(), 4);
+      clusterBridge.setTreeInstances(clusterTreeBuild.instances);
+      lastClusterTreeLeafDay = undefined;
     }
 
     if (res.changedTrees || res.changedFlora) {
@@ -935,6 +977,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
     shadows.setObjects(currentSolved.trees, currentSolved.rocks);
     cascadeSampleInit = false;
+    vsmRenderer?.setDynamicCasters(currentSolved.trees, TREE_STRIDE);
     vsmRenderer?.invalidateAll();
     reflValid = false;
     syncClimate();
@@ -958,14 +1001,23 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       get enabled() {
         return detail.clusters.enabled;
       },
+      get voxelTreesEnabled() {
+        return detail.clusters.voxelTrees;
+      },
       get instanceCount() {
         return clusterBridge.getInstanceCount();
       },
       get stats() {
         return clusterBridge.getStats();
       },
+      get assetMetrics() {
+        return clusterBridge.getAssetMetrics();
+      },
       get mesh() {
         return clusterBridge.mesh;
+      },
+      getGpuResourceCounts() {
+        return clusterBridge.getGpuResourceCounts();
       },
     },
     cbt: {
@@ -1148,6 +1200,30 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         }
       }
 
+      // Zero-readback GPU SO(3) skeletal wind handoff from `webgpu-trees` -> `webgpu-clusters`
+      // before planar reflections, shadows, and main VisBuffer passes so main-camera wind & promoted
+      // slots step once per frame and voxel crowns/shadows sway in exact lockstep with near Cambium trees.
+      const voxelTreesActive =
+        detail.clusters.voxelTrees && trees.detail.farMode === "voxels" && trees.object.visible;
+      const voxelHandoffMid = detail.clusters.voxelHandoffDist;
+      const voxelHandoffStart = Math.max(24, voxelHandoffMid - 11);
+      const voxelHandoffEnd = voxelHandoffMid + 11;
+      // Near shadow range keeps `0.9 * range >= voxelHandoffMid` so Cambium `gone` never creates a shadow gap.
+      const voxelNearShadowRange = Math.round(voxelHandoffMid * 1.12) + 4;
+      if (voxelTreesActive) {
+        trees.setVoxelHandoff(voxelHandoffStart, voxelHandoffEnd);
+        const windBridge = trees.syncClusterWind(renderer, camera, timeS);
+        clusterBridge.setBoneTransformsBuffer(windBridge?.buffer ?? null, windBridge?.boneCount ?? 0);
+        clusterBridge.setVoxelHandoff(voxelHandoffStart, voxelHandoffEnd, Boolean(windBridge));
+      } else {
+        clusterBridge.setVoxelHandoff(voxelHandoffStart, voxelHandoffEnd, false);
+      }
+
+      if (clusterBridge.consumeTreeAssetsDirty()) {
+        vsmRenderer?.invalidateAll();
+        cascadeSampleInit = false;
+      }
+
       // Frustum-culled half-res MSAA=4 planar reflection pass across visible lakes, tarns, coves, and lagoons.
       const targetScene = (group.parent as THREE.Scene | null)?.isScene ? (group.parent as THREE.Scene) : null;
       const waterInView = Boolean(
@@ -1199,16 +1275,17 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           try {
             visGuard.hideAll([water.mesh, grass.object, flora.object, litter.object, particles.object, clusterBridge.mesh, cbtBridge.mesh]);
             trees.detail.occlusion = "off";
-            trees.detail.farMode = prevFarMode === "splat" ? "impostor" : prevFarMode;
+            trees.detail.farMode = prevFarMode === "splat" || prevFarMode === "voxels" ? "impostor" : prevFarMode;
             trees.detail.nearPx = 680;
             trees.detail.farPx = 260;
             trees.detail.impostorPx = 200;
             trees.detail.range = 420;
             rocks.detail.rangeScale = 0.55;
             ground.setReflectionClipY(water.level - 0.05);
+            clusterBridge.setReflectionClip(true, water.level - 0.05, sunVec, sunTintVec, shadeTintVec);
 
             rocks.update(renderer, reflCam);
-            trees.update(renderer, reflCam, timeS);
+            trees.update(renderer, reflCam, timeS, true);
 
             renderer.setRenderTarget(reflRt);
             renderer.clear();
@@ -1217,6 +1294,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           } finally {
             renderer.setRenderTarget(prevRt);
             ground.setReflectionClipY(-9999);
+            clusterBridge.setReflectionClip(false, -9999);
             trees.detail.occlusion = prevOcc;
             trees.detail.farMode = prevFarMode;
             trees.detail.nearPx = prevNearPx;
@@ -1234,11 +1312,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         water.setReflection(null, reflVP, false);
       }
 
-      // Compact visible/depth rocks & render 256x128 Hi-Z depth prepass BEFORE shadows so VSM page-marking sees current depth.
+      // Compact visible/depth rocks & render 256x128 Hi-Z depth prepass (needed both for tree depth occlusion and VSM page marking).
       rocks.update(renderer, camera);
       trees.detail.occlusion = occlusionMode;
-      let treeDepthForFold: THREE.DepthTexture | null = null;
-      if (occlusionMode === "depth") {
+      const wantVsm = detail.modes.shadows === "vsm" && sunVec.y > 0.02;
+      let depthForHiZFold: THREE.DepthTexture | null = null;
+      if (occlusionMode === "depth" || wantVsm) {
         const tDep0 = performance.now();
         const prevRt = renderer.getRenderTarget();
         try {
@@ -1248,7 +1327,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
         } finally {
           renderer.setRenderTarget(prevRt);
         }
-        treeDepthForFold = depthTex;
+        depthForHiZFold = depthTex;
         tDepthMs = performance.now() - tDep0;
       }
 
@@ -1261,6 +1340,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           const backend = renderer.backend as unknown as {
             get?: (obj: unknown) => { texture?: GPUTexture; buffer?: GPUBuffer } | undefined;
           } | undefined;
+          vsm.syncDynamicMode(detail.vsm.dynamicMode);
           if (vsm.needPhysInit) {
             const prevRt = renderer.getRenderTarget();
             renderer.setRenderTarget(shadows.vsmPhysicalRt);
@@ -1270,6 +1350,13 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             renderer.setRenderTarget(prevRt);
             vsm.markPhysInitialized();
             vsm.markScratchInitialized();
+          }
+          if (vsm.vsmStaticPhysicalRt && vsm.needStaticPhysInit) {
+            const prevRt = renderer.getRenderTarget();
+            renderer.setRenderTarget(vsm.vsmStaticPhysicalRt);
+            renderer.clear();
+            renderer.setRenderTarget(prevRt);
+            vsm.markStaticPhysInitialized();
           }
 
           const cbtShadowDirty = cbtBridge.consumeShadowDirty();
@@ -1288,9 +1375,11 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             sunVec,
             (x, z) => substrate.sampleCpu(x, z).height,
             detail.vsm,
+            wind[2],
           );
+          let needRocksMainUpdate = false;
 
-          if (prep.batches.length > 0) {
+          if (prep.batches.length > 0 || prep.dynamicBatches.length > 0) {
             const visGuard = new VisibilityGuard();
             const prevOcc = trees.detail.occlusion;
             const prevFarMode = trees.detail.farMode;
@@ -1303,6 +1392,11 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             const prevFloraRange = flora.detail.rangeScale;
             const prevFloraMinPx = flora.detail.minScreenPx;
             const prevRt = renderer.getRenderTarget();
+            const prevAutoClear = renderer.autoClear;
+            const prevTreesVis = trees.object.visible;
+            const prevFloraVis = flora.object.visible;
+            const prevRocksVis = rocks.object.visible;
+            const prevLitterVis = litter.object.visible;
             try {
               visGuard.hideAll([
                 sky.mesh,
@@ -1317,37 +1411,48 @@ export function createBiome(options: BiomeOptions = {}): Biome {
               trees.detail.occlusion = "off";
               trees.detail.farMode = "dabs";
               trees.detail.nearPx = 140;
-              trees.detail.farPx = 65;
-              trees.detail.impostorPx = 45;
-              trees.detail.range = Math.max(480, Math.min(820, side * 1.5));
+              trees.detail.farPx = 28;
+              trees.detail.impostorPx = 20;
+              const fullShadowTreeRange = Math.max(480, Math.min(820, side * 1.5));
+              trees.detail.range = voxelTreesActive ? Math.min(fullShadowTreeRange, voxelNearShadowRange) : fullShadowTreeRange;
               rocks.detail.rangeScale = 4.0;
               rocks.detail.minScreenPx = 0;
               flora.detail.rangeScale = 6.0;
               flora.detail.minScreenPx = 0;
-              trees.setShadowPass(true);
+              trees.setShadowPass(true, _camPos);
               flora.setShadowPass(true);
               litter.setShadowPass(true);
 
               const cullCam = vsm.vsmCullCamera;
-              cullCam.fov = 88;
-              cullCam.position.copy(_camPos).addScaledVector(sunVec, 160);
-              cullCam.up.set(0, 1, 0);
-              if (Math.hypot(sunVec.x, sunVec.z) < 0.01) cullCam.up.set(0, 0, -1);
-              cullCam.lookAt(_camPos);
-              cullCam.far = 900;
-              cullCam.updateMatrixWorld(true);
-              cullCam.updateProjectionMatrix();
-
-              rocks.update(renderer, cullCam);
-              trees.update(renderer, cullCam, timeS);
-              flora.update(renderer, cullCam, timeS);
-
-              (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(canopy.canopyTex);
               const physGpu = backend?.get?.(shadows.vsmPhysicalDepthTex)?.texture ?? null;
+              const staticPhysGpu = vsm.vsmStaticPhysicalDepthTex
+                ? (backend?.get?.(vsm.vsmStaticPhysicalDepthTex)?.texture ?? null)
+                : null;
               const scratchGpu = backend?.get?.(vsm.vsmScratchDepthTex)?.texture ?? null;
               const canopyGpu = backend?.get?.(canopy.canopyTex)?.texture ?? null;
               const batchVP = new THREE.Matrix4();
               const anchorGroundY = substrate.sampleCpu(_camPos.x, _camPos.z).height;
+              const useSplit = detail.vsm.dynamicMode === "split" && staticPhysGpu !== null;
+
+              if (prep.batches.length > 0) {
+                cullCam.fov = 88;
+                cullCam.aspect = 1;
+                cullCam.near = 1;
+                cullCam.far = 900;
+                cullCam.position.copy(_camPos).addScaledVector(sunVec, 160);
+                cullCam.up.set(0, 1, 0);
+                if (Math.hypot(sunVec.x, sunVec.z) < 0.01) cullCam.up.set(0, 0, -1);
+                cullCam.lookAt(_camPos);
+                cullCam.updateMatrixWorld(true);
+                cullCam.updateProjectionMatrix();
+
+                rocks.update(renderer, cullCam);
+                needRocksMainUpdate = true;
+                trees.update(renderer, cullCam, timeS, true);
+                flora.update(renderer, cullCam, timeS);
+              }
+
+              (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(canopy.canopyTex);
 
               for (let bIdx = 0; bIdx < prep.batches.length; bIdx++) {
                 const batch = prep.batches[bIdx];
@@ -1359,32 +1464,68 @@ export function createBiome(options: BiomeOptions = {}): Biome {
                   reversedDepth,
                   outViewProj: batchVP,
                 });
-                renderer.setRenderTarget(vsm.vsmScratchDepthRt);
-                renderer.clear();
-                renderer.render(group, vsm.vsmOrthoCamera);
-                renderer.setRenderTarget(prevRt);
 
-                clusterBridge.renderShadowBatch(
-                  renderer,
-                  vsm.vsmScratchDepthTex,
-                  vsm.vsmOrthoCamera,
-                  reversedDepth,
-                  detail.clusters,
-                  VSM_SCRATCH_RES,
-                );
-                if (batch.clip <= 2) {
-                  cbtBridge.renderShadowBatch(
+                if (useSplit && physGpu && scratchGpu && canopyGpu && staticPhysGpu) {
+                  // 1. Render static-only geometry (rocks, litter, ClusterRenderer, CBT) and save into static pool.
+                  trees.object.visible = false;
+                  flora.object.visible = false;
+                  rocks.object.visible = prevRocksVis;
+                  litter.object.visible = prevLitterVis;
+                  renderer.autoClear = true;
+                  renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+                  renderer.clear();
+                  renderer.render(group, vsm.vsmOrthoCamera);
+                  renderer.setRenderTarget(prevRt);
+
+                  clusterBridge.renderShadowBatch(
                     renderer,
                     vsm.vsmScratchDepthTex,
-                    batchVP.elements,
+                    vsm.vsmOrthoCamera,
                     reversedDepth,
-                    detail.cbt,
-                    camera,
-                    timeS,
+                    detail.clusters,
+                    VSM_SCRATCH_RES,
+                    "static",
                   );
-                }
+                  if (batch.clip <= 2) {
+                    cbtBridge.renderShadowBatch(
+                      renderer,
+                      vsm.vsmScratchDepthTex,
+                      batchVP.elements,
+                      reversedDepth,
+                      detail.cbt,
+                      camera,
+                      timeS,
+                    );
+                  }
+                  vsm.commitStaticBatchTiles({
+                    scratchGpuTex: scratchGpu,
+                    staticPhysGpuTex: staticPhysGpu,
+                    batch,
+                  });
 
-                if (physGpu && scratchGpu && canopyGpu) {
+                  // 2. Overlay swaying trees + flora without clearing scratch depth, then blit merged tiles + transmittance.
+                  rocks.object.visible = false;
+                  litter.object.visible = false;
+                  trees.object.visible = prevTreesVis;
+                  flora.object.visible = prevFloraVis;
+                  renderer.autoClear = false;
+                  renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+                  renderer.render(group, vsm.vsmOrthoCamera);
+                  renderer.setRenderTarget(prevRt);
+                  renderer.autoClear = prevAutoClear;
+
+                  if (voxelTreesActive) {
+                    clusterBridge.renderShadowBatch(
+                      renderer,
+                      vsm.vsmScratchDepthTex,
+                      vsm.vsmOrthoCamera,
+                      reversedDepth,
+                      detail.clusters,
+                      VSM_SCRATCH_RES,
+                      "dynamic",
+                    );
+                  }
+
                   vsm.commitBatchTiles({
                     scratchGpuTex: scratchGpu,
                     physGpuTex: physGpu,
@@ -1402,13 +1543,149 @@ export function createBiome(options: BiomeOptions = {}): Biome {
                     sampleCanopyShelter: (wx, wz) => canopy.sampleCpu(wx, wz).shelter,
                   });
                 } else {
-                  for (let tIdx = 0; tIdx < batch.tiles.length; tIdx++) {
-                    const sl = vsm.manager.slots[batch.tiles[tIdx].slotIndex];
-                    if (sl) sl.dirty = true;
+                  renderer.autoClear = true;
+                  renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+                  renderer.clear();
+                  renderer.render(group, vsm.vsmOrthoCamera);
+                  renderer.setRenderTarget(prevRt);
+
+                  clusterBridge.renderShadowBatch(
+                    renderer,
+                    vsm.vsmScratchDepthTex,
+                    vsm.vsmOrthoCamera,
+                    reversedDepth,
+                    detail.clusters,
+                    VSM_SCRATCH_RES,
+                  );
+                  if (batch.clip <= 2) {
+                    cbtBridge.renderShadowBatch(
+                      renderer,
+                      vsm.vsmScratchDepthTex,
+                      batchVP.elements,
+                      reversedDepth,
+                      detail.cbt,
+                      camera,
+                      timeS,
+                    );
+                  }
+
+                  if (physGpu && scratchGpu && canopyGpu) {
+                    vsm.commitBatchTiles({
+                      scratchGpuTex: scratchGpu,
+                      physGpuTex: physGpu,
+                      canopyGpuTex: canopyGpu,
+                      batch,
+                      reversedDepth,
+                      canopyBounds: {
+                        x0: canopy.fields.x0,
+                        z0: canopy.fields.z0,
+                        width: canopy.fields.width,
+                        depth: canopy.fields.depth,
+                      },
+                      anchorGroundY,
+                      canopyTransmittance: detail.vsm.canopyTransmittance,
+                      sampleCanopyShelter: (wx, wz) => canopy.sampleCpu(wx, wz).shelter,
+                    });
+                  } else {
+                    for (let tIdx = 0; tIdx < batch.tiles.length; tIdx++) {
+                      const sl = vsm.manager.slots[batch.tiles[tIdx].slotIndex];
+                      if (sl) sl.dirty = true;
+                    }
                   }
                 }
               }
+
+              // Dynamic-only wind overlay batches (split mode): tight per-batch light-cone cull over <= 2 batches.
+              if (useSplit && physGpu && scratchGpu && canopyGpu && staticPhysGpu && prep.dynamicBatches.length > 0) {
+                rocks.object.visible = false;
+                litter.object.visible = false;
+                trees.detail.nearPx = 240;
+                trees.detail.farPx = 68;
+                trees.detail.impostorPx = 40;
+
+                const camDistToBatch = new THREE.Vector3();
+                for (let bIdx = 0; bIdx < prep.dynamicBatches.length; bIdx++) {
+                  const batch = prep.dynamicBatches[bIdx];
+                  const halfW = 4 * batch.pageSize;
+                  const bc = batch.batchCenter;
+                  camDistToBatch.set(bc[0] - _camPos.x, bc[1] - _camPos.y, bc[2] - _camPos.z);
+                  const maxTreeDist = Math.max(85, camDistToBatch.length() + halfW * 2.0 + 48);
+                  const dynTreeRange = Math.min(Math.max(480, Math.min(820, side * 1.5)), maxTreeDist);
+                  trees.detail.range = voxelTreesActive ? Math.min(dynTreeRange, voxelNearShadowRange) : dynTreeRange;
+
+                  // Tight cone from sun-side matching this single dynamic batch's ortho box.
+                  cullCam.fov = Math.min(78, Math.max(16, (Math.atan((halfW * 1.35) / 40) * 360) / Math.PI));
+                  cullCam.aspect = 1;
+                  cullCam.near = 10;
+                  cullCam.far = 250;
+                  cullCam.position.set(bc[0] + sunVec.x * 110, bc[1] + sunVec.y * 110, bc[2] + sunVec.z * 110);
+                  cullCam.up.set(0, 1, 0);
+                  if (Math.hypot(sunVec.x, sunVec.z) < 0.01) cullCam.up.set(0, 0, -1);
+                  cullCam.lookAt(bc[0], bc[1], bc[2]);
+                  cullCam.updateMatrixWorld(true);
+                  cullCam.updateProjectionMatrix();
+
+                  const drawFloraInBatch = prevFloraVis && batch.clip === 0;
+                  trees.object.visible = prevTreesVis;
+                  flora.object.visible = drawFloraInBatch;
+                  if (prevTreesVis) trees.update(renderer, cullCam, timeS, true);
+                  if (drawFloraInBatch) flora.update(renderer, cullCam, timeS);
+
+                  configureVsmBatchOrthoCamera({
+                    camera: vsm.vsmOrthoCamera,
+                    basis: vsm.manager.basis,
+                    batchCenter: bc,
+                    halfBatchWidth: halfW,
+                    reversedDepth,
+                  });
+                  vsm.loadStaticBatchToScratch({
+                    staticPhysGpuTex: staticPhysGpu,
+                    scratchGpuTex: scratchGpu,
+                    batch,
+                    reversedDepth,
+                  });
+                  renderer.autoClear = false;
+                  renderer.setRenderTarget(vsm.vsmScratchDepthRt);
+                  renderer.render(group, vsm.vsmOrthoCamera);
+                  renderer.setRenderTarget(prevRt);
+                  renderer.autoClear = prevAutoClear;
+
+                  if (voxelTreesActive) {
+                    clusterBridge.renderShadowBatch(
+                      renderer,
+                      vsm.vsmScratchDepthTex,
+                      vsm.vsmOrthoCamera,
+                      reversedDepth,
+                      detail.clusters,
+                      VSM_SCRATCH_RES,
+                      "dynamic",
+                    );
+                  }
+
+                  vsm.commitBatchTiles({
+                    scratchGpuTex: scratchGpu,
+                    physGpuTex: physGpu,
+                    canopyGpuTex: canopyGpu,
+                    batch,
+                    reversedDepth,
+                    canopyBounds: {
+                      x0: canopy.fields.x0,
+                      z0: canopy.fields.z0,
+                      width: canopy.fields.width,
+                      depth: canopy.fields.depth,
+                    },
+                    anchorGroundY,
+                    canopyTransmittance: detail.vsm.canopyTransmittance,
+                    sampleCanopyShelter: (wx, wz) => canopy.sampleCpu(wx, wz).shelter,
+                  });
+                }
+              }
             } finally {
+              renderer.autoClear = prevAutoClear;
+              trees.object.visible = prevTreesVis;
+              flora.object.visible = prevFloraVis;
+              rocks.object.visible = prevRocksVis;
+              litter.object.visible = prevLitterVis;
               renderer.setRenderTarget(prevRt);
               trees.setShadowPass(false);
               flora.setShadowPass(false);
@@ -1446,12 +1723,8 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             canopyTransmittance: detail.vsm.canopyTransmittance,
             debugMode: vsmDebugModeIndex(detail.vsm.debugMode),
           });
-          if (treeDepthForFold) {
-            const depthGpu = backend?.get?.(treeDepthForFold)?.texture ?? null;
-            vsm.dispatchMarkPages(depthGpu, camera, reversedDepth, detail.vsm.forceTierB);
-          }
-          // Restore main camera visibility for rocks after wide shadow culling.
-          rocks.update(renderer, camera);
+          // Restore main camera visibility for rocks when updated for static shadow batches.
+          if (needRocksMainUpdate) rocks.update(renderer, camera);
         }
       } else if (detail.modes.shadows === "cascade" && detail.post.nearShadows && sunVec.y > 0.02) {
         const cbtShadowDirty = cbtBridge.consumeShadowDirty();
@@ -1491,18 +1764,18 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             trees.detail.nearPx = 460;
             trees.detail.farPx = 210;
             trees.detail.impostorPx = 160;
-            trees.detail.range = 175;
+            trees.detail.range = voxelTreesActive ? Math.min(175, voxelNearShadowRange) : 175;
             rocks.detail.rangeScale = 2.5;
             rocks.detail.minScreenPx = 0;
             flora.detail.rangeScale = 6.0;
             flora.detail.minScreenPx = 0;
-            trees.setShadowPass(true);
+            trees.setShadowPass(true, _camPos);
             flora.setShadowPass(true);
             litter.setShadowPass(true);
 
             const cullCam = shadows.cascadeCullCamera;
             rocks.update(renderer, cullCam);
-            trees.update(renderer, cullCam, timeS);
+            trees.update(renderer, cullCam, timeS, true);
             flora.update(renderer, cullCam, timeS);
 
             // Initialize sample depth target once on GPU with identical Depth32Float format, then copy from write-only cascadeRt.
@@ -1598,7 +1871,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             },
           },
           detail.clusters,
-          treeDepthForFold,
+          depthForHiZFold,
         );
 
         cbtBridge.renderMainAndFoldHiZ(
@@ -1629,7 +1902,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             timeS,
           },
           detail.cbt,
-          treeDepthForFold,
+          depthForHiZFold,
           vsmRenderer?.stateBuffer ?? null,
         );
         const cbtBounds = cbtBridge.getActiveBounds();
@@ -1649,6 +1922,52 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       const tFlora0 = performance.now();
       flora.update(renderer, camera, timeS);
       const tFloraMs = performance.now() - tFlora0;
+
+      // Decoupled VSM GPU page marking: runs after terrain+cluster+CBT Hi-Z fold AND main-camera trees/flora update
+      // so tall tree crowns, canopies, and boulders mark their own VSM pages regardless of `trees.detail.occlusion`.
+      if (wantVsm && vsmRenderer && depthForHiZFold) {
+        const backend = renderer.backend as unknown as {
+          get?: (obj: unknown) => { texture?: GPUTexture } | undefined;
+        } | undefined;
+        if (vsmRenderer.needMarkDepthInit) {
+          const prevRt = renderer.getRenderTarget();
+          renderer.setRenderTarget(vsmRenderer.vsmMarkDepthRt);
+          renderer.clear();
+          renderer.setRenderTarget(prevRt);
+          vsmRenderer.markMarkDepthInitialized();
+        }
+        renderer.copyTextureToTexture(depthForHiZFold, vsmRenderer.vsmMarkDepthTex);
+        const visGuardMark = new VisibilityGuard();
+        const prevRtMark = renderer.getRenderTarget();
+        const prevAutoClearMark = renderer.autoClear;
+        try {
+          visGuardMark.hideAll([
+            sky.mesh,
+            horizon.object,
+            ground.mesh,
+            water?.mesh,
+            grass.object,
+            litter.object,
+            particles.object,
+            rocks.object,
+            clusterBridge.mesh,
+            cbtBridge.mesh,
+          ]);
+          trees.setShadowPass(true, _camPos);
+          flora.setShadowPass(true);
+          renderer.autoClear = false;
+          renderer.setRenderTarget(vsmRenderer.vsmMarkDepthRt);
+          renderer.render(group, camera);
+        } finally {
+          trees.setShadowPass(false);
+          flora.setShadowPass(false);
+          renderer.setRenderTarget(prevRtMark);
+          renderer.autoClear = prevAutoClearMark;
+          visGuardMark.restore();
+        }
+        const vsmMarkGpu = backend?.get?.(vsmRenderer.vsmMarkDepthTex)?.texture ?? null;
+        vsmRenderer.dispatchMarkPages(vsmMarkGpu, camera, reversedDepth, detail.vsm.forceTierB);
+      }
 
       // Gentle camera clear-sphere parting tall blades right around Forest Floor lenses without mowing a bald circle.
       const eyeSite = substrate.sampleCpu(_camPos.x, _camPos.z);

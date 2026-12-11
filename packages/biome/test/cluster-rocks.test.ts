@@ -14,6 +14,7 @@ import {
   partitionBiomeRocks,
   resolveBiomeDetail,
   resolveClusterDetail,
+  rockArchetypeMeshId,
   solveRecipeBiome,
 } from "../src/index.ts";
 
@@ -34,6 +35,14 @@ test("partitionBiomeRocks splits cliff/erratic vs talus/cobble and matches evalR
   // Exact vertex-position parity check across varied cliff & erratic instances
   const cliffIdx = ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "cliff");
   const erraticIdx = ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "erratic");
+  const karstIdx = ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "cliff" && (s.scanLayer === 2 || s.scanLayer === 3));
+  const basaltIdx = ALL_ROCK_SPECIES.findIndex((s) => s.archetype === "cliff" && s.scanLayer === 4);
+  assert.equal(rockArchetypeMeshId({ archetype: "cliff", scanLayer: 0 }), 0);
+  assert.equal(rockArchetypeMeshId({ archetype: "erratic", scanLayer: 0 }), 1);
+  assert.equal(rockArchetypeMeshId({ archetype: "cliff", scanLayer: 2 }), 2);
+  assert.equal(rockArchetypeMeshId({ archetype: "cliff", scanLayer: 4 }), 3);
+  if (karstIdx >= 0) assert.equal(rockArchetypeMeshId(ALL_ROCK_SPECIES[karstIdx]), 2);
+  if (basaltIdx >= 0) assert.equal(rockArchetypeMeshId(ALL_ROCK_SPECIES[basaltIdx]), 3);
   const sampleBuf = new Float32Array([
     12.5, 4.2, -9.8, cliffIdx, 5.4, 3.8, 1.37, 421,
     -24.0, 1.1, 18.4, erraticIdx, 2.7, 3.1, -0.92, 9913,
@@ -41,6 +50,8 @@ test("partitionBiomeRocks splits cliff/erratic vs talus/cobble and matches evalR
   const testPart = partitionBiomeRocks(sampleBuf, ALL_ROCK_SPECIES);
   assert.equal(testPart.clusterCount, 2);
   assert.equal(testPart.legacyCount, 0);
+  assert.equal(testPart.clusterInstances[0].meshId, rockArchetypeMeshId(ALL_ROCK_SPECIES[cliffIdx]));
+  assert.equal(testPart.clusterInstances[1].meshId, 1);
 
   const packed = packClusterInstances(testPart.clusterInstances);
   const localSamples: [number, number, number][] = [

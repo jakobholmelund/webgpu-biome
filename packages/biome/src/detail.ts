@@ -22,6 +22,10 @@ import { CLUSTER_DEBUG_MODES, type ClusterDebugMode } from "webgpu-clusters";
 
 export interface BiomeClusterDetail {
   enabled: boolean;
+  /** Route mid/far-field trees (`R..horizon`) through Pillar 1 Nanite `4x4x4` SGGX voxel assemblies (synced with `trees.farMode = "voxels"`). */
+  voxelTrees: boolean;
+  /** Midpoint distance (m) for smooth screen-door handoff from near Cambium 3D twigs to far Nanite voxel crowns (`24..260`). */
+  voxelHandoffDist: number;
   tau: number;
   shadowErrorTexels: number;
   enableHiZ: boolean;
@@ -33,6 +37,8 @@ export interface BiomeClusterDetail {
 
 export const DEFAULT_CLUSTER_DETAIL: BiomeClusterDetail = {
   enabled: true,
+  voxelTrees: false,
+  voxelHandoffDist: 86,
   tau: 1.0,
   shadowErrorTexels: 1.5,
   enableHiZ: true,
@@ -132,6 +138,9 @@ export type ShadowMode = (typeof SHADOW_MODES)[number];
 export const VSM_DEBUG_MODES = ["shaded", "vsmClipmap", "vsmPages", "vsmCacheHeat", "vsmTransmittance"] as const;
 export type VsmDebugMode = (typeof VSM_DEBUG_MODES)[number];
 
+export const VSM_DYNAMIC_MODES = ["static", "refresh", "split"] as const;
+export type VsmDynamicMode = (typeof VSM_DYNAMIC_MODES)[number];
+
 export interface BiomeVsmDetail {
   enabled: boolean;
   /** Force Tier-B non-subgroup compute fallback for page marking. */
@@ -142,6 +151,8 @@ export interface BiomeVsmDetail {
   canopyTransmittance: boolean;
   /** Max dirty `128x128` virtual shadow pages rendered per frame (`4..192`). */
   maxDirtyPagesPerFrame: number;
+  /** Wind-animated foliage mode (`"static" | "refresh" | "split"`). */
+  dynamicMode: VsmDynamicMode;
   /** VSM debug visualization mode (`"shaded" | "vsmClipmap" | "vsmPages" | "vsmCacheHeat" | "vsmTransmittance"`). */
   debugMode: VsmDebugMode;
 }
@@ -152,6 +163,7 @@ export const DEFAULT_VSM_DETAIL: BiomeVsmDetail = {
   freezePages: false,
   canopyTransmittance: true,
   maxDirtyPagesPerFrame: 32,
+  dynamicMode: "refresh",
   debugMode: "shaded",
 };
 
@@ -282,7 +294,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       rocks: { rangeScale: 1.3, densityScale: 1, frustumCull: true, minScreenPx: 0.5, depthPrepass: true, lodDistance: 85 },
       clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: true, tau: 0.75, shadowErrorTexels: 1.0 },
       cbt: cbtDetailForTier("ultra"),
-      vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, maxDirtyPagesPerFrame: 48 },
+      vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, dynamicMode: "split", maxDirtyPagesPerFrame: 48 },
       post: {
         enabled: true,
         toneMapping: "neutral",
@@ -329,7 +341,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       rocks: { rangeScale: 0.7, densityScale: 0.75, frustumCull: true, minScreenPx: 1.8, depthPrepass: false, lodDistance: 34 },
       clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: false, tau: 1.5, shadowErrorTexels: 2.0 },
       cbt: { ...cbtDetailForTier("low"), enabled: false },
-      vsm: { ...DEFAULT_VSM_DETAIL, enabled: false },
+      vsm: { ...DEFAULT_VSM_DETAIL, enabled: false, dynamicMode: "static" },
       post: {
         enabled: true,
         toneMapping: "neutral",
@@ -375,7 +387,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
     rocks: { ...DEFAULT_ROCK_DETAIL },
     clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: false, tau: 1.25, shadowErrorTexels: 1.75 },
     cbt: cbtDetailForTier("medium"),
-    vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, maxDirtyPagesPerFrame: 32 },
+    vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, dynamicMode: "refresh", maxDirtyPagesPerFrame: 32 },
     post: {
       enabled: true,
       toneMapping: "neutral",
@@ -419,6 +431,8 @@ export function resolveClusterDetail(
 ): BiomeClusterDetail {
   return {
     enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
+    voxelTrees: patch?.voxelTrees !== undefined ? Boolean(patch.voxelTrees) : Boolean(base.voxelTrees),
+    voxelHandoffDist: clampNum(patch?.voxelHandoffDist, base.voxelHandoffDist, 24, 260),
     tau: clampNum(patch?.tau, base.tau, 0.25, 8.0),
     shadowErrorTexels: clampNum(patch?.shadowErrorTexels, base.shadowErrorTexels, 0.5, 6.0),
     enableHiZ: patch?.enableHiZ !== undefined ? Boolean(patch.enableHiZ) : Boolean(base.enableHiZ),
@@ -455,6 +469,7 @@ export function resolveVsmDetail(
     freezePages: patch?.freezePages !== undefined ? Boolean(patch.freezePages) : Boolean(base.freezePages),
     canopyTransmittance: patch?.canopyTransmittance !== undefined ? Boolean(patch.canopyTransmittance) : Boolean(base.canopyTransmittance),
     maxDirtyPagesPerFrame: Math.round(clampNum(patch?.maxDirtyPagesPerFrame, base.maxDirtyPagesPerFrame, 4, 192)),
+    dynamicMode: patch?.dynamicMode && VSM_DYNAMIC_MODES.includes(patch.dynamicMode) ? patch.dynamicMode : base.dynamicMode,
     debugMode: patch?.debugMode && VSM_DEBUG_MODES.includes(patch.debugMode) ? patch.debugMode : base.debugMode,
   };
 }
@@ -490,11 +505,14 @@ export function resolveBiomeDetail(
     const clusters = resolveClusterDetail(base.clusters);
     const vsm = resolveVsmDetail(base.vsm);
     const post = resolvePostDetail(base.post);
+    const trees = resolveTreeDetail(base.trees);
+    if (trees.farMode === "voxels") clusters.voxelTrees = true;
+    else if (clusters.voxelTrees) trees.farMode = "voxels";
     if (cbt.enabled && post.groundPom) post.groundPom = false;
     return {
       preset: base.preset,
       modes: derivePipelineModes(cbt, clusters, vsm, post),
-      trees: resolveTreeDetail(base.trees),
+      trees,
       grass: {
         amount: clampNum(base.grass.amount, 1, 0.05, 1),
         tufts: Boolean(base.grass.tufts),
@@ -613,9 +631,24 @@ export function resolveBiomeDetail(
     }
   }
 
+  const trees = resolveTreeDetail(start.trees, patch.trees);
+  if (patch.trees?.farMode !== undefined) {
+    clusters.voxelTrees = trees.farMode === "voxels";
+  } else if (patch.clusters?.voxelTrees !== undefined) {
+    if (clusters.voxelTrees) {
+      trees.farMode = "voxels";
+    } else if (trees.farMode === "voxels") {
+      trees.farMode = "hybrid";
+    }
+  } else if (trees.farMode === "voxels") {
+    clusters.voxelTrees = true;
+  } else if (clusters.voxelTrees) {
+    trees.farMode = "voxels";
+  }
+
   const body = {
     modes: derivePipelineModes(cbt, clusters, vsm, post),
-    trees: resolveTreeDetail(start.trees, patch.trees),
+    trees,
     grass: {
       amount: clampNum(grassPatch?.amount, start.grass.amount, 0.05, 1),
       tufts: grassPatch?.tufts !== undefined ? Boolean(grassPatch.tufts) : start.grass.tufts,

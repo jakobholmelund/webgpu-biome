@@ -30,6 +30,8 @@ export {
   type ToneMapMode,
   VSM_DEBUG_MODES,
   type VsmDebugMode,
+  VSM_DYNAMIC_MODES,
+  type VsmDynamicMode,
   biomeDetailForPreset,
   cbtDetailForTier,
   resolveBiomeDetail,
@@ -46,6 +48,9 @@ export {
   VSM_FLAG_HAS_CANOPY,
   VSM_FLAG_RESIDENT,
   VSM_HALF_EXTENTS,
+  VSM_LOAD_STATIC_TILES_WGSL,
+  VSM_PAGE_ACTIVE_RES,
+  VSM_PAGE_BORDER,
   VSM_PAGE_RES,
   VSM_PAGE_SIZES_M,
   VSM_PAGE_TABLE_WORDS,
@@ -121,7 +126,30 @@ export {
   buildClusterRockMaterials,
   isClusterRockArchetype,
   partitionBiomeRocks,
+  rockArchetypeMeshId,
 } from "./cluster-rocks.ts";
+export {
+  TREE_ARCHETYPE_COUNT,
+  TREE_CROWN_BROADLEAF_DOME_SLOT,
+  TREE_CROWN_CONIFER_SPIRE_SLOT,
+  TREE_CROWN_LARCH_OPEN_SLOT,
+  TREE_CROWN_PALM_FRONDS_SLOT,
+  TREE_CROWN_PINE_UMBRELLA_SLOT,
+  TREE_CROWN_SHRUB_MANTLE_SLOT,
+  TREE_CROWN_WEEPING_BIRCH_SLOT,
+  TREE_TRUNK_FORK_SLOT,
+  TREE_TRUNK_PALM_SLOT,
+  TREE_TRUNK_SPIRE_SLOT,
+  type BuiltClusterTreeAssemblies,
+  type TreeArchetypeAssignment,
+  buildClusterTreeAssemblies,
+  buildClusterTreeMaterials,
+  evalTreeLeanBend,
+  packTreeMaterialWord,
+  treeArchetypeForSpecies,
+  unpackTreeMaterialWord,
+} from "./cluster-trees.ts";
+export { type ClusterBridgeAssetMetrics } from "./cluster-bridge.ts";
 export {
   type BiomeSandbox,
   type BiomeSandboxSnapshot,
@@ -232,8 +260,8 @@ export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type 
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, OcclusionMode, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
+export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
 export type { Grass, GrassDistance, GrassMix, GrassTransitions, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, TurfSuppressionGrid } from "webgpu-flora";
-export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterInstanceTransform, ClusterRockMaterial } from "webgpu-clusters";
+export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterGpuResourceCounts, ClusterInstanceTransform, ClusterRockMaterial, ClusterShadowFilter, ClusterTreeMaterial } from "webgpu-clusters";

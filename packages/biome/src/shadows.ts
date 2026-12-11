@@ -16,6 +16,8 @@ import {
   VSM_FLAG_DIRTY_RECENT,
   VSM_FLAG_RESIDENT,
   VSM_HALF_EXTENTS,
+  VSM_PAGE_ACTIVE_RES,
+  VSM_PAGE_BORDER,
   VSM_PAGE_RES,
   VSM_PAGE_SIZES_M,
   VSM_PAGE_TABLE_WORDS,
@@ -643,14 +645,14 @@ export function createBiomeShadows(opts: {
     const use0 = l0.y.greaterThan(0.5).toConst();
     const hasWin = use0.or(l1.y.greaterThan(0.5)).toConst();
     const winSlotF = select(use0, l0.x, l1.x).toConst();
-    const lu = clamp(select(use0, l0.z, l1.z), float(0.001), float(0.999)).toConst();
-    const lv = clamp(select(use0, l0.w, l1.w), float(0.001), float(0.999)).toConst();
+    const lu = clamp(select(use0, l0.z, l1.z), float(0.0), float(1.0)).toConst();
+    const lv = clamp(select(use0, l0.w, l1.w), float(0.0), float(1.0)).toConst();
     const physSlotU = uint(winSlotF).toConst();
     const physX = physSlotU.bitAnd(uint(31)).toConst();
     const physY = physSlotU.shiftRight(uint(5)).toConst();
     const minPxV = vec2(float(physX.mul(uint(VSM_PAGE_RES))), float(physY.mul(uint(VSM_PAGE_RES)))).toConst();
     const maxPxV = minPxV.add(float(VSM_PAGE_RES - 1)).toConst();
-    const stV = minPxV.add(vec2(lu, lv).mul(float(VSM_PAGE_RES))).toConst();
+    const stV = minPxV.add(float(VSM_PAGE_BORDER)).add(vec2(lu, lv).mul(float(VSM_PAGE_ACTIVE_RES))).toConst();
     const zStdV = uVsmDepth.x.sub(dot(posW, uSunDir)).mul(uVsmDepth.y).toConst();
     const zRecV = select(rev, float(1).sub(zStdV), zStdV).toConst();
     const inRangeV = select(hasWin, float(1), float(0))

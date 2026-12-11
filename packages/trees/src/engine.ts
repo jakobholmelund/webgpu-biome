@@ -266,10 +266,24 @@ const MAX_LOBES = 32;
  * - `dabs`: gathered far dabs + trunk stroke (classic 3-tier pipeline);
  * - `impostor`: GPU-baked hemi-octahedral G-buffer impostors in a single indirect draw;
  * - `hybrid`: 4-tier transition (`near` -> `mid` -> `far` dabs -> `impostor` below `impostorPx`);
- * - `splat`: compute-driven `atomicMax` software visibility buffer resolved with hardware depth.
+ * - `splat`: compute-driven `atomicMax` software visibility buffer resolved with hardware depth;
+ * - `voxels`: near Cambium 3D twigs (`0..R m`) handing off seamlessly to external `webgpu-clusters`
+ *   4x4x4 SGGX Nanite voxel assemblies (`R..horizon`) driven by live zero-readback GPU `SO(3)` bones.
  */
-export type FarMode = "dabs" | "impostor" | "hybrid" | "splat";
-export const FAR_MODES: readonly FarMode[] = ["dabs", "impostor", "hybrid", "splat"];
+export type FarMode = "dabs" | "impostor" | "hybrid" | "splat" | "voxels";
+export const FAR_MODES: readonly FarMode[] = ["dabs", "impostor", "hybrid", "splat", "voxels"];
+
+/** Hierarchical `SO(3)` wind bones exported per tree into `webgpu-clusters` (`0`: trunk, `1..3`: lower/mid/upper crown). */
+export const CLUSTER_BONES_PER_TREE = 4;
+
+/** Zero-readback GPU bone-transform buffer handoff for `webgpu-clusters` voxel tree assemblies. */
+export interface ClusterWindBridge {
+  readonly buffer: GPUBuffer;
+  readonly boneCount: number;
+  readonly bonesPerTree: number;
+  readonly handoffStart: number;
+  readonly handoffEnd: number;
+}
 
 /** How tree wind animation is evaluated per frame (`off`, `sway`, `skeleton`). */
 export type TreeWindMode = "off" | "sway" | "skeleton";
@@ -475,8 +489,8 @@ export interface Trees {
   readonly feet: readonly TreeFoot[];
   /** Each tier's totals over all variants. Near physical foliage, where present, is counted separately in triangles. */
   readonly pieces: { dabs: number; wood: number; sheets: number; fronds: number; closeTriangles?: number }[];
-  /** Once a frame, before rendering. */
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number): void;
+  /** Once a frame, before rendering. Pass `auxiliaryPass = true` for reflection/probe cameras so main wind & slot state are untouched. */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, auxiliaryPass?: boolean): void;
   /** How many trees each tier drew last frame (none for a tier `show` hides, or with no trees): read back from the graphics card, so not every frame. */
   countDrawn(renderer: THREE.WebGPURenderer): Promise<number[]>;
   /**
@@ -509,8 +523,8 @@ export interface Trees {
   show: { near: boolean; mid: boolean; far: boolean; wood: boolean; leaves: boolean };
   /** Provide an external scene `DepthTexture` for Hi-Z occlusion culling when `detail.occlusion === "depth"`. */
   setDepthTexture(depthTexture: THREE.Texture | null): void;
-  /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades. */
-  setShadowPass(active: boolean): void;
+  /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades; optionally override LOD origin (e.g. player camera). */
+  setShadowPass(active: boolean, lodOrigin?: THREE.Vector3 | null): void;
   /**
    * Draw only these trees (by number, as in `trees`), and keep the rest as they are, undrawn: they cast no
    * shade, hide nothing and are not promoted for the wind. `null`: all of them (as made). For one set of trees
@@ -525,6 +539,17 @@ export interface Trees {
   setForces(forces: readonly WindForce[]): void;
   /** Current accumulated world gust-advection phase (radians). */
   readonly windPhase: number;
+  /** Configure the `[startM, endM]` distance handoff band used when `detail.farMode === "voxels"`. */
+  setVoxelHandoff(startM: number, endM: number): void;
+  /**
+   * Advance live GPU tree wind springs (at most once per `timeS`) and populate a zero-readback
+   * `BoneTransform[]` storage buffer (`4` hierarchical `SO(3)` bones/tree) for `webgpu-clusters`.
+   */
+  syncClusterWind(
+    renderer: THREE.WebGPURenderer,
+    camera: THREE.PerspectiveCamera,
+    timeS: number,
+  ): ClusterWindBridge | null;
   /** Current frame statistics for opt-in `bakedPineShoots` (`null` when disabled). */
   bakedPineStats(): BakedPineShootsStats | null;
   dispose(): void;
@@ -2854,7 +2879,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** farMode (0 dabs, 1 impostor, 2 hybrid, 3 splat), occlusion (0 off, 1 canopy, 2 depth), impostorPx, reversedDepth (0|1). */
   const uDetailMode = uniform(new THREE.Vector4(2, 1, DEFAULT_DETAIL.impostorPx, 1));
   const uShadowPass = uniform(0);
-  /** windMode (0 off, 1 sway, 2 skeleton), footDetailDist (m). */
+  /** windMode (0 off, 1 sway, 2 skeleton), footDetailDist (m), skipWindStep (0|1). */
   const uWindCfg = uniform(new THREE.Vector4(2, DEFAULT_DETAIL.footDetailDist, 0, 0));
   const uStochasticBark = uniform(DEFAULT_DETAIL.stochasticBark ? 1 : 0);
   const uPlanes = uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4()), "vec4");
@@ -2914,6 +2939,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** Below this a dab's texel is not drawn: next to nothing with alpha to coverage, half without it. */
   const uAlphaCut = uniform(0.02);
   const uDrawClose = uniform(1);
+  /** `[startM, endM, voxelModeActive, 0]` for near Cambium -> far `webgpu-clusters` voxel handoff. */
+  const uVoxelHandoff = uniform(new THREE.Vector4(58, 80, 0, 0));
+  /** Main-camera world position used by `clusterWindBridge` to compute exact per-tree handoff weight. */
+  const uClusterCam = uniform(new THREE.Vector3());
 
   // ---- The pass that finds the trees in view. ----
 
@@ -3146,8 +3175,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const cull = Fn(() => {
     const id = instanceIndex;
     If(id.lessThan(uint(N)), () => {
+      const prevF2 = treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).toConst();
+      const keepSlot = uWindCfg.z.greaterThan(0.5);
       treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1))).assign(vec4(0, 0, 0, 0));
-      treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(vec4(0, 0, 0, 0));
+      treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
+        vec4(float(0), float(0), select(keepSlot, prevF2.z, float(0)), select(keepSlot, prevF2.w, float(0))),
+      );
       const r0 = treesR.element(id.mul(TREE_ROWS));
       const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
       const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
@@ -3211,18 +3244,24 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const px = tierSize(r1, sp).mul(uPxPerM).div(max(dist, float(0.1)));
           const { near, far, imp } = tierShares(px);
           const gone = smoothstep(uDetail.w.mul(0.9), uDetail.w, dist);
-          // Effective impostor cutoff: 1 in `dabs`, `imp` in `hybrid`, `far` in `impostor`/`splat`; Cambium caps 3D twigs by distance.
+          // Effective impostor/voxel cutoff: 1 in `dabs`, `imp` in `hybrid`, `far` in `impostor`/`splat`,
+          // or exact distance handoff `smoothstep(endM, startM, dist)` in `voxels`.
+          const voxHandoffImp = float(1.0).sub(smoothstep(uVoxelHandoff.x, uVoxelHandoff.y, dist));
           const impRaw = select(
             uDetailMode.x.lessThan(0.5),
             float(1),
-            select(uDetailMode.x.greaterThan(1.5).and(uDetailMode.x.lessThan(2.5)), imp, far),
+            select(
+              uDetailMode.x.greaterThan(3.5),
+              voxHandoffImp,
+              select(uDetailMode.x.greaterThan(1.5).and(uDetailMode.x.lessThan(2.5)), imp, far),
+            ),
           );
           const cbScale = clamp(float(36.0).div(max(uDetailMode.z, float(8.0))), float(0.5), float(2.5));
           const cbDistRaw = smoothstep(float(175.0).mul(cbScale), float(135.0).mul(cbScale), dist);
           const cbPxGuard = smoothstep(max(uDetailMode.z.mul(1.25), float(72.0)), max(uDetailMode.z.mul(1.85), float(108.0)), px);
           const cbDistImp = activeCambiumTwigs
             ? select(
-                uDetailMode.x.lessThan(0.5).or(uShadowPass.greaterThan(0.5)),
+                uDetailMode.x.lessThan(0.5).or(uDetailMode.x.greaterThan(3.5)).or(uShadowPass.greaterThan(0.5)),
                 float(1),
                 max(cbDistRaw, cbPxGuard),
               )
@@ -3264,7 +3303,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS))).assign(vec4(gust, push, px, dist));
           treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1))).assign(vec4(nearEff, farEff, impEff, gone));
           treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
-            vec4(binFC, shelterH, float(0), float(0)),
+            vec4(binFC, shelterH, select(keepSlot, prevF2.z, float(0)), select(keepSlot, prevF2.w, float(0))),
           );
 
           const base = uint(vrow.x);
@@ -3296,7 +3335,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           });
           If(nearEff.lessThan(1).and(farEff.greaterThan(0)), () => put(1));
           If(farEff.lessThan(impEff), () => put(2));
-          If(impEff.lessThan(1), () => {
+          If(impEff.lessThan(1).and(uDetailMode.x.lessThan(3.5)), () => {
             const slot = atomicAdd(countStore.element(uint(TOTAL_LISTS * V)), uint(1));
             visibleW.element(uint(N * TOTAL_LISTS).add(slot)).assign(id);
           });
@@ -8325,6 +8364,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const environment: TreeEnvironment = { sun: uSun.value, sunTint: uSunTint.value, shadeTint: uShadeTint.value, wind: uWind.value, day: null, wetness: 0, snow: 0 };
   let lastImpPhenoSig = "";
   let shadowPassActive = false;
+  let windInitialized = false;
+  const shadowLodOrigin = new THREE.Vector3();
+  let hasShadowLodOrigin = false;
+  const lastMainCamPos = new THREE.Vector3();
+  let hasMainCamPos = false;
   let lastSamples = 0;
   let lastTimeS = Number.NaN;
   let gustPhase = 0;
@@ -8362,6 +8406,252 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return resolvedFeet;
   };
 
+  const syncPhenology = () => {
+    const day = finiteDay(environment.day);
+    const leafDay = leafDayOf(environment);
+    if (day !== bloomAt.day || leafDay !== bloomAt.leafDay || style.bloom !== bloomAt.bloom) {
+      const dayChanged = leafDay !== bloomAt.leafDay;
+      bloomAt.day = day;
+      bloomAt.leafDay = leafDay;
+      bloomAt.bloom = style.bloom;
+      species.forEach((s, i) => {
+        speciesData[(i * SPECIES_ROWS + 9) * 4] = bloomShare(looks[i], day, style.bloom);
+        if (dayChanged) {
+          const ph = evalTreeSpeciesPhenology(s, leafDay);
+          speciesData[i * SPECIES_ROWS * 4] = ph.color[0];
+          speciesData[i * SPECIES_ROWS * 4 + 1] = ph.color[1];
+          speciesData[i * SPECIES_ROWS * 4 + 2] = ph.color[2];
+          speciesData[(i * SPECIES_ROWS + 9) * 4 + 2] = ph.retention;
+          speciesData[(i * SPECIES_ROWS + 9) * 4 + 3] = ph.autumn;
+        }
+      });
+      speciesAttr.needsUpdate = true;
+      if (dayChanged) {
+        const sig = usedSpecies.map((si) => {
+          const r = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 2] * 16);
+          const a = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 3] * 16);
+          return `${r}_${a}`;
+        }).join(",");
+        if (sig !== lastImpPhenoSig) impDirty = true;
+        lastImpPhenoSig = sig;
+      }
+    }
+  };
+
+  let clusterWindState: {
+    boneAttr: THREE.StorageBufferAttribute;
+    bridgePass: THREE.ComputeNode;
+    boneCount: number;
+  } | null = null;
+
+  const ensureClusterWind = () => {
+    if (clusterWindState) return clusterWindState;
+    const boneCount = Math.max(1, N * CLUSTER_BONES_PER_TREE);
+    const initArr = new Float32Array(boneCount * 8);
+    // Initialize every BoneTransform.quat to identity (0, 0, 0, 1).
+    for (let i = 0; i < boneCount; i++) {
+      initArr[i * 8 + 3] = 1;
+    }
+    const boneAttr = new THREE.StorageBufferAttribute(initArr, 4);
+    const boneW = storage(boneAttr, "vec4", boneCount * 2);
+
+    const bridgePass = Fn(() => {
+      const id = instanceIndex;
+      If(id.lessThan(uint(N)), () => {
+        const r0 = treesR.element(id.mul(uint(TREE_ROWS)));
+        const r1 = treesR.element(id.mul(uint(TREE_ROWS)).add(uint(1)));
+        const r2 = treesR.element(id.mul(uint(TREE_ROWS)).add(uint(2)));
+        const r3 = treesR.element(id.mul(uint(TREE_ROWS)).add(uint(3)));
+        const r5 = treesR.element(id.mul(uint(TREE_ROWS)).add(uint(5)));
+
+        const h = max(r1.x, float(0.5));
+        const crownBase = clamp(r1.y, float(0), h.mul(0.95));
+        const crownH = max(h.sub(crownBase), float(0.5));
+        const centre = vec3(r0.x, r0.y.add(r1.x.mul(0.5)), r0.z);
+        const dist = length(centre.sub(uClusterCam));
+        const shown = step(float(1.5), r5.y);
+        const inRange = dist.lessThan(uDetail.w);
+        const rangeFade = smoothstep(uDetail.w.mul(0.9), uDetail.w, dist);
+        const rawImp = max(float(1.0).sub(smoothstep(uVoxelHandoff.x, uVoxelHandoff.y, dist)), rangeFade);
+        const impEff = select(
+          uVoxelHandoff.z.greaterThan(0.5),
+          select(shown.greaterThan(0.5).and(inRange), rawImp, float(1.0)),
+          float(0.0),
+        );
+
+        const gustAct = clamp(uWind.z.div(11.0), float(0), float(1)).mul(
+          float(0.55).add(
+            float(0.45).mul(
+              sin(uTime.mul(3.4).add(r0.x.mul(0.19)).add(r0.z.mul(0.17)).add(r2.w.mul(6.283))),
+            ),
+          ),
+        );
+        const vIdx = uint(clamp(floor(r3.w), float(0), float(Math.max(0, V1 - 1))));
+        const vr0 = variantsR.element(vIdx.mul(3));
+        const sp = uint(variantsR.element(vIdx.mul(3).add(uint(1))).z);
+        const retention = clamp(speciesR.element(sp.mul(uint(SPECIES_ROWS)).add(uint(9))).z, float(0), float(1));
+        const crownImpEff = select(
+          uVoxelHandoff.z.greaterThan(0.5),
+          select(retention.lessThan(0.05), float(1.0), impEff),
+          float(0.0),
+        );
+        const gustFrac = clamp(gustAct, float(0), float(0.99)).mul(0.99);
+        const packedWTrunk = select(
+          uVoxelHandoff.z.greaterThan(0.5),
+          floor(clamp(impEff, float(0), float(1)).mul(4095.0)).add(gustFrac),
+          gustAct,
+        );
+        const packedWCrown = select(
+          uVoxelHandoff.z.greaterThan(0.5),
+          floor(clamp(crownImpEff, float(0), float(1)).mul(4095.0)).add(gustFrac),
+          gustAct,
+        );
+        const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
+        const perpW = vec2(wDirW.y.negate(), wDirW.x);
+
+        const lag = sqrt(h).mul(0.15);
+        const ambSpatialCoord = evalWorldGustPhaseGpu(r0.x, r0.z, wDirW, lag.mul(0.32));
+        const pF = fract(ambSpatialCoord.div(Math.PI * 2)).mul(TREE_BONE_PHASE_BINS);
+        const p0 = uint(floor(pF)).mod(uint(TREE_BONE_PHASE_BINS));
+        const p1 = p0.add(uint(1)).mod(uint(TREE_BONE_PHASE_BINS));
+        const ap = fract(pF);
+
+        const baseAmb = vIdx.mul(uint(TREE_BONE_PHASE_BINS));
+        const off0 = uAmbAt.add(baseAmb.add(p0).mul(uint(TREE_AMB_SLOT_STRIDE)));
+        const off1 = uAmbAt.add(baseAmb.add(p1).mul(uint(TREE_AMB_SLOT_STRIDE)));
+        const a0 = treeFrameR.element(off0);
+        const a1 = treeFrameR.element(off1);
+        const l0 = treeFrameR.element(off0.add(uint(1)));
+        const l1 = treeFrameR.element(off1.add(uint(1)));
+
+        const shelterC = world.windShelter ? clamp(world.windShelter(vec2(r0.x, r0.z)), float(0), float(1)) : float(1);
+        const varH = max(vr0.x, float(0.5));
+        const profInst = evalWindHeightProfileGpu(h.mul(0.65));
+        const profVar = evalWindHeightProfileGpu(varH.mul(0.65));
+        const shelterH = shelterC.mul(pow(profInst.div(max(profVar, float(0.2))), float(1.7)));
+        const windOn = select(uWindCfg.x.greaterThan(0.5), float(1), float(0));
+
+        const thT = mix(a0.x, a1.x, ap).mul(shelterH).mul(windOn);
+        // Cross-wind flips sign on mirrored instances (`r3.z == -1`) in `evalAmbientWindFn` + `fitOf`.
+        const thC = mix(a0.y, a1.y, ap).mul(shelterH).mul(windOn).mul(r3.z);
+        const thL = mix(l0.x, l1.x, ap).mul(shelterH).mul(windOn);
+        const bWindW = wDirW.mul(thT).add(perpW.mul(thC));
+
+        const varCrownBase = clamp(vr0.y, float(0), varH.mul(0.95));
+        const varCrownH = max(varH.sub(varCrownBase), float(0.5));
+        const across = r1.z.div(max(vr0.z, float(0.05)));
+        const trunkUp = crownBase.div(max(varCrownBase, float(0.05)));
+        const crownUp = crownH.div(varCrownH);
+        const attachY = mix(varCrownBase, varH, float(0.52));
+
+        const yawC = cos(r0.w);
+        const yawS = sin(r0.w);
+        const baseOut = id.mul(uint(CLUSTER_BONES_PER_TREE * 2));
+
+        // Exact C1 gravitropic J-curve lean matching `leanBendNode` in Cambium wood/twigs.
+        const evalLean = (y: Float): Float => {
+          const b = max(crownBase, float(0.05));
+          const quad = select(y.lessThanEqual(0), y, y.sub(y.mul(y).mul((1 - LEAN_CROWN_SLOPE) * 0.5).div(b)));
+          const lin = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
+          const regular = select(y.lessThan(b), quad, lin);
+          const yHold = max(float(RAILE_BH), crownBase);
+          const ySub = max(y.sub(yHold), float(0));
+          const bSub = max(h.sub(yHold).mul(0.5), float(0.25));
+          const stumpQuad = ySub.mul(ySub).mul(LEAN_CROWN_SLOPE * 0.5).div(bSub);
+          const stumpLin = ySub.sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
+          const stumpBend = select(y.lessThanEqual(yHold), float(0), select(ySub.lessThan(bSub), stumpQuad, stumpLin));
+          return select(r5.z.greaterThan(0.5).and(r5.z.lessThan(1.5)), stumpBend, regular);
+        };
+
+        const restPos = (y: Float): Vec3 => {
+          const ly = evalLean(y);
+          const lx = r3.x.mul(ly);
+          const lz = r3.y.mul(ly);
+          return vec3(
+            r0.x.add(lx.mul(yawC).add(lz.mul(yawS))),
+            r0.y.add(y),
+            r0.z.add(lz.mul(yawC).sub(lx.mul(yawS))),
+          );
+        };
+
+        // Exact world-space wind displacement of centerline knot `(0, yVar, 0)` matching `evalAmbientWindFn` + `fitOf`.
+        const knotDisp = (yVar: Float, yScale: Float, limbGain: Float): Vec3 => {
+          const hf = clamp(yVar.div(varH), float(0), float(1));
+          const cw = hf.mul(float(0.42).add(hf.mul(0.58)));
+          const dT = rotateTreeArmDispGpu(vec3(float(0), yVar, float(0)), bWindW.mul(cw));
+          const limbW = smoothstep(varCrownBase.mul(0.75), varH, yVar).mul(limbGain);
+          const dL = rotateTreeArmDispGpu(vec3(float(0), yVar.sub(attachY).mul(0.45), float(0)), wDirW.mul(thL.mul(limbW)));
+          const dV = dT.add(dL);
+          return vec3(dV.x.mul(across), dV.y.mul(yScale), dV.z.mul(across));
+        };
+
+        // C0-continuous 5-knot secant-chord SO(3) bone chain across trunk (0) + 3 crown bands (1..3).
+        const y1 = crownBase;
+        const y2 = crownBase.add(crownH.mul(0.35));
+        const y3 = crownBase.add(crownH.mul(0.70));
+        const y4 = h;
+        const yv1 = varCrownBase;
+        const yv2 = varCrownBase.add(varCrownH.mul(0.35));
+        const yv3 = varCrownBase.add(varCrownH.mul(0.70));
+        const yv4 = varH;
+
+        const kp0 = vec3(r0.x, r0.y, r0.z);
+        const d0 = vec3(float(0), float(0), float(0));
+        const kp1 = restPos(y1);
+        const d1 = knotDisp(yv1, select(crownBase.greaterThan(0.05), trunkUp, crownUp), float(0));
+        const kp2 = restPos(y2);
+        const d2 = knotDisp(yv2, crownUp, float(0.28));
+        const kp3 = restPos(y3);
+        const d3 = knotDisp(yv3, crownUp, float(0.36));
+        const kp4 = restPos(y4);
+        const d4 = knotDisp(yv4, crownUp, float(0.42));
+
+        // Guard short-trunk shrubs (crownBase < 0.25m) so trunk chord vector is never degenerate.
+        const useFallbackTrunkEnd = crownBase.lessThan(0.25);
+        const yTrunkEnd = max(crownBase, h.mul(0.25));
+        const yvTrunkEnd = max(varCrownBase, varH.mul(0.25));
+        const pTrunkEnd = select(useFallbackTrunkEnd, restPos(yTrunkEnd), kp1);
+        const dTrunkEnd = select(useFallbackTrunkEnd, knotDisp(yvTrunkEnd, crownUp, float(0)), d1);
+
+        const emitSegmentBone = (
+          slotK: number,
+          pStart: Vec3,
+          dispStart: Vec3,
+          pEnd: Vec3,
+          dispEnd: Vec3,
+          packedW: Float,
+        ) => {
+          const vRest = pEnd.sub(pStart);
+          const vDef = vRest.add(dispEnd.sub(dispStart));
+          const u0 = normalize(vRest.add(vec3(float(0), float(1e-5), float(0))));
+          const u1 = normalize(vDef.add(vec3(float(0), float(1e-5), float(0))));
+          // Shortest-arc right-handed SO(3) swing quaternion mapping u0 -> u1 (identity when wind == 0).
+          const qAxis = cross(u0, u1);
+          const qW = float(1.0).add(dot(u0, u1));
+          const qRaw = vec4(qAxis.x, qAxis.y, qAxis.z, qW);
+          const q = qRaw.div(max(length(qRaw), float(1e-6)));
+          const qVec = vec3(q.x, q.y, q.z);
+
+          // Pivot-compensated translation so `quatRotate(q, pStart) + transW == pStart + dispStart`.
+          const tq = cross(qVec, pStart).mul(2.0);
+          const qPivot = pStart.add(tq.mul(q.w)).add(cross(qVec, tq));
+          const transW = pStart.add(dispStart).sub(qPivot);
+
+          boneW.element(baseOut.add(uint(slotK * 2))).assign(q);
+          boneW.element(baseOut.add(uint(slotK * 2 + 1))).assign(vec4(transW.x, transW.y, transW.z, packedW));
+        };
+
+        emitSegmentBone(0, kp0, d0, pTrunkEnd, dTrunkEnd, packedWTrunk);
+        emitSegmentBone(1, kp1, d1, kp2, d2, packedWCrown);
+        emitSegmentBone(2, kp2, d2, kp3, d3, packedWCrown);
+        emitSegmentBone(3, kp3, d3, kp4, d4, packedWCrown);
+      });
+    })().compute(Math.max(1, N));
+
+    clusterWindState = { boneAttr, bridgePass, boneCount };
+    return clusterWindState;
+  };
+
   const out: Trees = {
     object: group,
     environment,
@@ -8378,8 +8668,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       extDepthTex = depthTexture;
       extDepthNode.value = depthTexture ?? placeholderDepth;
     },
-    setShadowPass(active) {
+    setShadowPass(active, lodOrigin) {
       shadowPassActive = active;
+      if (active && lodOrigin) {
+        shadowLodOrigin.copy(lodOrigin);
+        hasShadowLodOrigin = true;
+      } else {
+        hasShadowLodOrigin = false;
+      }
       uDrawClose.value = active ? 0 : 1;
       uShadowPass.value = active ? 1 : 0;
       if (closeMesh) closeMesh.visible = !active && show.near && show.leaves;
@@ -8401,32 +8697,126 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     get windPhase() {
       return gustPhase;
     },
+    setVoxelHandoff(startM, endM) {
+      const s = Number.isFinite(startM) ? Math.max(4, startM) : 58;
+      const e = Number.isFinite(endM) ? Math.max(s + 2, endM) : s + 22;
+      uVoxelHandoff.value.x = s;
+      uVoxelHandoff.value.y = e;
+    },
+    syncClusterWind(renderer, camera, timeS) {
+      if (disposed || N === 0 || V === 0) return null;
+      syncPhenology();
+      const cw = ensureClusterWind();
+      camera.updateWorldMatrix(true, false);
+      uClusterCam.value.setFromMatrixPosition(camera.matrixWorld);
+      uTime.value = timeS;
+      uDetail.value.w = detail.range;
+      uVoxelHandoff.value.z = detail.farMode === "voxels" ? 1 : 0;
+
+      const windSpd = Math.max(0, environment.wind.z);
+      const windIdx = WIND_MODES.indexOf(detail.windMode);
+      const effWindIdx = windIdx >= 0 ? windIdx : 2;
+      const rawDt = Number.isFinite(lastTimeS) ? timeS - lastTimeS : 0;
+      const windChanged = Math.abs(windSpd - uWindStep.value.z) > 1e-4;
+      const needStep = !windInitialized || windChanged || Math.abs(rawDt) > 1e-6;
+      const passes: THREE.ComputeNode[] = [];
+
+      if (needStep) {
+        const dtStep = Number.isFinite(lastTimeS) && rawDt >= 0 ? Math.max(0, Math.min(0.05, rawDt)) : 0;
+        const firstFrame = !windInitialized || rawDt < -1e-6;
+        lastTimeS = timeS;
+        windInitialized = true;
+        if (dtStep > 0) {
+          gustPhase = (gustPhase + dtStep * evalGustPhaseRateCpu(windSpd)) % (Math.PI * 2 * 1024);
+        }
+        uWindStep.value.set(dtStep, gustPhase, windSpd, forceCount);
+        uCam.value.copy(uClusterCam.value);
+        lastMainCamPos.copy(uClusterCam.value);
+        hasMainCamPos = true;
+        pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(pv, THREE.WebGPUCoordinateSystem);
+        frustum.planes.forEach((p, i) => {
+          slotPlaneBuf[i * 4] = p.normal.x;
+          slotPlaneBuf[i * 4 + 1] = p.normal.y;
+          slotPlaneBuf[i * 4 + 2] = p.normal.z;
+          slotPlaneBuf[i * 4 + 3] = p.constant;
+        });
+        const camJump = Number.isFinite(lastCamX)
+          ? Math.hypot(uClusterCam.value.x - lastCamX, uClusterCam.value.y - lastCamY, uClusterCam.value.z - lastCamZ) > 12.0
+          : true;
+        lastCamX = uClusterCam.value.x;
+        lastCamY = uClusterCam.value.y;
+        lastCamZ = uClusterCam.value.z;
+        if (effWindIdx === 2) {
+          slotAllocator.update(slotBounds, {
+            camX: uClusterCam.value.x,
+            camY: uClusterCam.value.y,
+            camZ: uClusterCam.value.z,
+            planes: slotPlaneBuf,
+            forceData,
+            forceCount,
+            dt: dtStep,
+            instant: firstFrame || camJump,
+          });
+          for (let s = 0; s < TREE_BONE_PROMOTED; s++) {
+            const owner = slotAllocator.slotOwner[s];
+            (uPromotedSlots.array[s] as THREE.Vector4).set(
+              owner >= 0 ? owner + 1 : 0,
+              slotAllocator.slotSmoothBlend[s],
+              slotAllocator.slotHeightScale[s],
+              0,
+            );
+          }
+        }
+        uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 0, 0);
+        if (effWindIdx >= 1) passes.push(treeAmbientWindStep);
+        if (effWindIdx === 2) passes.push(treeWindStep);
+      } else {
+        uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 1, 0);
+      }
+
+      passes.push(cw.bridgePass);
+      renderer.compute(passes);
+
+      const backend = renderer.backend as unknown as {
+        get?: (obj: unknown) => { buffer?: GPUBuffer } | undefined;
+      } | undefined;
+      const gpuBuf = backend?.get?.(cw.boneAttr)?.buffer ?? null;
+      if (!gpuBuf) return null;
+      return {
+        buffer: gpuBuf,
+        boneCount: cw.boneCount,
+        bonesPerTree: CLUSTER_BONES_PER_TREE,
+        handoffStart: uVoxelHandoff.value.x,
+        handoffEnd: uVoxelHandoff.value.y,
+      };
+    },
     bakedPineStats() {
       return bakedPines ? bakedPines.stats() : null;
     },
-    update(renderer, camera, timeS) {
+    update(renderer, camera, timeS, auxiliaryPass = false) {
       if (!warnedDepth && !renderer.reversedDepthBuffer) {
         warnedDepth = true;
         console.warn("webgpu-trees: the renderer's depth is not reversed (reversedDepthBuffer: true): neighbouring crowns' leaves will flicker, their dabs lying closer in depth than it can tell apart.");
       }
-      const dtStep = Number.isFinite(lastTimeS) ? Math.max(0, Math.min(0.05, timeS - lastTimeS)) : 0;
-      const firstFrame = !Number.isFinite(lastTimeS);
-      lastTimeS = timeS;
+      const isAux = shadowPassActive || auxiliaryPass;
       const windSpd = Math.max(0, environment.wind.z);
-      if (dtStep > 0) {
-        gustPhase = (gustPhase + dtStep * evalGustPhaseRateCpu(windSpd)) % (Math.PI * 2 * 1024);
-      }
-      uWindStep.value.set(dtStep, gustPhase, windSpd, forceCount);
+      const rawDt = Number.isFinite(lastTimeS) ? timeS - lastTimeS : 0;
+      const skipWindStep = windInitialized && (isAux || Math.abs(rawDt) <= 1e-6);
       uTime.value = timeS;
       // (Its parents too: a host's rig may have moved since the scene's matrices were last brought up to date.)
       camera.updateWorldMatrix(true, false);
-      uCam.value.setFromMatrixPosition(camera.matrixWorld);
-      const camJump = Number.isFinite(lastCamX)
-        ? Math.hypot(uCam.value.x - lastCamX, uCam.value.y - lastCamY, uCam.value.z - lastCamZ) > 12.0
-        : true;
-      lastCamX = uCam.value.x;
-      lastCamY = uCam.value.y;
-      lastCamZ = uCam.value.z;
+      if (!isAux) {
+        uCam.value.setFromMatrixPosition(camera.matrixWorld);
+        lastMainCamPos.copy(uCam.value);
+        hasMainCamPos = true;
+      } else if (shadowPassActive && hasShadowLodOrigin) {
+        uCam.value.copy(shadowLodOrigin);
+      } else if (shadowPassActive && hasMainCamPos) {
+        uCam.value.copy(lastMainCamPos);
+      } else {
+        uCam.value.setFromMatrixPosition(camera.matrixWorld);
+      }
       camera.matrixWorld.extractBasis(camRightTmp, camUpTmp, camFwdTmp);
       uCamRight.value.copy(camRightTmp).normalize();
       uCamUp.value.copy(camUpTmp).normalize();
@@ -8453,30 +8843,48 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const occIdx = OCCLUSION_MODES.indexOf(occMode);
       const windIdx = WIND_MODES.indexOf(detail.windMode);
       const effWindIdx = windIdx >= 0 ? windIdx : 2;
-      if (effWindIdx === 2 && N > 0) {
-        slotAllocator.update(slotBounds, {
-          camX: uCam.value.x,
-          camY: uCam.value.y,
-          camZ: uCam.value.z,
-          planes: slotPlaneBuf,
-          forceData,
-          forceCount,
-          dt: dtStep,
-          instant: firstFrame || camJump,
-        });
-        for (let s = 0; s < TREE_BONE_PROMOTED; s++) {
-          const owner = slotAllocator.slotOwner[s];
-          (uPromotedSlots.array[s] as THREE.Vector4).set(
-            owner >= 0 ? owner + 1 : 0,
-            slotAllocator.slotSmoothBlend[s],
-            slotAllocator.slotHeightScale[s],
-            0,
-          );
+      if (!isAux && !skipWindStep) {
+        const dtStep = Number.isFinite(lastTimeS) && rawDt >= 0 ? Math.max(0, Math.min(0.05, rawDt)) : 0;
+        const firstFrame = !windInitialized || rawDt < -1e-6;
+        lastTimeS = timeS;
+        windInitialized = true;
+        if (dtStep > 0) {
+          gustPhase = (gustPhase + dtStep * evalGustPhaseRateCpu(windSpd)) % (Math.PI * 2 * 1024);
         }
+        uWindStep.value.set(dtStep, gustPhase, windSpd, forceCount);
+        const camJump = Number.isFinite(lastCamX)
+          ? Math.hypot(uCam.value.x - lastCamX, uCam.value.y - lastCamY, uCam.value.z - lastCamZ) > 12.0
+          : true;
+        lastCamX = uCam.value.x;
+        lastCamY = uCam.value.y;
+        lastCamZ = uCam.value.z;
+        if (effWindIdx === 2 && N > 0) {
+          slotAllocator.update(slotBounds, {
+            camX: uCam.value.x,
+            camY: uCam.value.y,
+            camZ: uCam.value.z,
+            planes: slotPlaneBuf,
+            forceData,
+            forceCount,
+            dt: dtStep,
+            instant: firstFrame || camJump,
+          });
+          for (let s = 0; s < TREE_BONE_PROMOTED; s++) {
+            const owner = slotAllocator.slotOwner[s];
+            (uPromotedSlots.array[s] as THREE.Vector4).set(
+              owner >= 0 ? owner + 1 : 0,
+              slotAllocator.slotSmoothBlend[s],
+              slotAllocator.slotHeightScale[s],
+              0,
+            );
+          }
+        }
+      } else if (!windInitialized) {
+        uWindStep.value.set(0, gustPhase, windSpd, forceCount);
       }
       uDetail.value.set(detail.nearPx, detail.farPx, detail.band, detail.range);
       uDetailMode.value.set(modeIdx >= 0 ? modeIdx : 2, occIdx >= 0 ? occIdx : 0, effImpPx, renderer.reversedDepthBuffer ? 1 : 0);
-      uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 0, 0);
+      uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), skipWindStep ? 1 : 0, 0);
       uStochasticBark.value = detail.stochasticBark ? 1 : 0;
 
       uStyle.value.set(style.steps, style.bands, style.round, style.jitter);
@@ -8490,36 +8898,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uLight.value.set(style.structure, style.density, style.bloom, 0);
       uWeather.value.set(Math.min(1, Math.max(0, environment.wetness ?? 0)), Math.min(1, Math.max(0, environment.snow ?? 0)), 0, 0);
       // (Flowering & 365-day seasonal leaf phenology: updates bloom, leaf colour, winter leaf retention, and re-bakes impostors across seasons.)
-      const day = finiteDay(environment.day);
-      const leafDay = leafDayOf(environment);
-      if (day !== bloomAt.day || leafDay !== bloomAt.leafDay || style.bloom !== bloomAt.bloom) {
-        const dayChanged = leafDay !== bloomAt.leafDay;
-        bloomAt.day = day;
-        bloomAt.leafDay = leafDay;
-        bloomAt.bloom = style.bloom;
-        species.forEach((s, i) => {
-          speciesData[(i * SPECIES_ROWS + 9) * 4] = bloomShare(looks[i], day, style.bloom);
-          if (dayChanged) {
-            const ph = evalTreeSpeciesPhenology(s, leafDay);
-            speciesData[i * SPECIES_ROWS * 4] = ph.color[0];
-            speciesData[i * SPECIES_ROWS * 4 + 1] = ph.color[1];
-            speciesData[i * SPECIES_ROWS * 4 + 2] = ph.color[2];
-            speciesData[(i * SPECIES_ROWS + 9) * 4 + 2] = ph.retention;
-            speciesData[(i * SPECIES_ROWS + 9) * 4 + 3] = ph.autumn;
-          }
-        });
-        speciesAttr.needsUpdate = true;
-        if (dayChanged) {
-          const sig = usedSpecies.map((si) => {
-            const r = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 2] * 16);
-            const a = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 3] * 16);
-            return `${r}_${a}`;
-          }).join(",");
-          if (sig !== lastImpPhenoSig) impDirty = true;
-          lastImpPhenoSig = sig;
-        }
-      }
-      if (impDirty && V > 0 && N > 0) bakeImpostors(renderer);
+      syncPhenology();
+      if (impDirty && V > 0 && N > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat")) bakeImpostors(renderer);
       lastSamples = renderer.samples ?? 0;
       uAlphaCut.value = shadowPassActive ? 0.5 : lastSamples > 1 ? 0.02 : 0.5;
       for (const { mesh, tier, wood } of meshes) {
@@ -8538,10 +8918,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       rootState.mesh.visible = rootsOn;
       if (bakedPines) {
         bakedPines.object.visible = !shadowPassActive && show.leaves && (show.near || show.mid);
+        const dtStepBaked = Number.isFinite(lastTimeS) && rawDt >= 0 ? Math.max(0, Math.min(0.05, rawDt)) : 0;
         if (bakedPines.object.visible) {
           bakedPines.update(camera, size.y, {
             timeS,
-            dtStep,
+            dtStep: dtStepBaked,
             wind: environment.wind,
             windPhase: gustPhase,
             sun: environment.sun,
@@ -8567,7 +8948,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
       if (N > 0 && V > 0) {
         const splatOn = !shadowPassActive && show.far && show.leaves && effMode === "splat" && !!visState;
-        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${shadowPassActive ? 1 : 0}`;
+        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${shadowPassActive ? 1 : 0}:${skipWindStep ? 1 : 0}`;
         let passes = passCache.get(key);
         if (!passes) {
           passes = [];
@@ -8576,9 +8957,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           } else if (occMode === "depth") {
             passes.push(hizDepthSeed, ...hizDownsamplePasses);
           }
-          if (effWindIdx === 0) {
+          if (effWindIdx === 0 || skipWindStep) {
             passes.push(cull, finish);
-          } else if (effWindIdx === 1) {
+          } else if (effWindIdx === 1 || shadowPassActive) {
             passes.push(cull, treeAmbientWindStep, finish);
           } else {
             passes.push(cull, treeAmbientWindStep, treeWindStep, finish);
@@ -8659,7 +9040,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       } else {
         for (let t = 0; t < TIERS; t++) if (shown[t]) for (let v = 0; v < V; v++) out[t] += buf[(t * V + v) * 5 + 1];
       }
-      if (show.far && show.leaves && detail.farMode !== "dabs") out[2] += impBuf[1] ?? 0;
+      if (show.far && show.leaves && detail.farMode !== "dabs" && detail.farMode !== "voxels") out[2] += impBuf[1] ?? 0;
       return out;
     },
     dispose() {
@@ -8708,6 +9089,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         visState.tileDrawArgs.dispose();
         visState.geom.dispose();
         visState.mat.dispose();
+      }
+      if (clusterWindState) {
+        clusterWindState.bridgePass.dispose();
+        clusterWindState.boneAttr.dispose();
+        clusterWindState = null;
       }
       if (cambiumTwigState) {
         for (const p of cambiumTwigState.passes) p.dispose();

@@ -10,11 +10,16 @@ import {
   DEFAULT_VSM_DETAIL,
   SHADOW_MODES,
   VSM_DEPTH_HALF,
+  VSM_DYNAMIC_MODES,
+  VSM_LOAD_STATIC_TILES_WGSL,
+  VSM_PAGE_ACTIVE_RES,
+  VSM_PAGE_BORDER,
   VSM_PAGE_RES,
   VSM_PAGE_SIZES_M,
   VSM_PHYS_PAGE_COUNT,
   VSM_REQUEST_WORDS,
   VSM_SCRATCH_PAGES,
+  VSM_SCRATCH_RES,
   VSM_STATE_WORDS,
   VSM_VIRTUAL_PAGES,
   VsmPageManagerCpu,
@@ -129,8 +134,8 @@ test("computeVsmLightBasis and configureVsmBatchOrthoCamera match WebGPU Ortho p
 
         const pu = (px * basis.basisU[0] + py * basis.basisU[1] + pz * basis.basisU[2]) / pageSize;
         const pv = (px * basis.basisV[0] + py * basis.basisV[1] + pz * basis.basisV[2]) / pageSize;
-        const texUAnalytic = (pu - minVx) / VSM_SCRATCH_PAGES;
-        const texVAnalytic = (pv - minVy) / VSM_SCRATCH_PAGES;
+        const texUAnalytic = (VSM_PAGE_BORDER + (pu - minVx) * VSM_PAGE_ACTIVE_RES) / VSM_SCRATCH_RES;
+        const texVAnalytic = (VSM_PAGE_BORDER + (pv - minVy) * VSM_PAGE_ACTIVE_RES) / VSM_SCRATCH_RES;
         const zStdAnalytic =
           (basis.zAnchor + VSM_DEPTH_HALF - (px * basis.sunDir[0] + py * basis.sunDir[1] + pz * basis.sunDir[2])) /
           (2 * VSM_DEPTH_HALF);
@@ -249,8 +254,10 @@ test("Surgical invalidateWorldBox and coalesceDirtyBatches isolate crater update
     for (const t of b.tiles) {
       assert.ok(t.localTileX >= 0 && t.localTileX < VSM_SCRATCH_PAGES);
       assert.ok(t.localTileY >= 0 && t.localTileY < VSM_SCRATCH_PAGES);
-      assert.equal(t.srcX, t.localTileX * VSM_PAGE_RES);
-      assert.equal(t.srcY, t.localTileY * VSM_PAGE_RES);
+      assert.equal(t.srcX, t.localTileX * VSM_PAGE_ACTIVE_RES);
+      assert.equal(t.srcY, t.localTileY * VSM_PAGE_ACTIVE_RES);
+      assert.equal(t.dstX, t.physX * VSM_PAGE_RES);
+      assert.equal(t.dstY, t.physY * VSM_PAGE_RES);
     }
   }
 
@@ -332,6 +339,12 @@ test("Clipmap lookup fallback, pack/unpack, and Canopy Transmittance physics beh
   const lk = mgr.lookupVsmPage(target, [0, 0, 0]);
   assert.equal(lk.found, true);
   assert.equal(lk.clip, 1);
+  assert.ok(
+    Math.abs(lk.texelX - (lk.physX * VSM_PAGE_RES + VSM_PAGE_BORDER + lk.localU * VSM_PAGE_ACTIVE_RES)) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(lk.texelY - (lk.physY * VSM_PAGE_RES + VSM_PAGE_BORDER + lk.localV * VSM_PAGE_ACTIVE_RES)) < 1e-6,
+  );
 
   const batches = coalesceDirtyBatches([], mgr.basis);
   assert.equal(batches.length, 0);
@@ -367,12 +380,150 @@ test("Stage 2 SHADOW_MODES presets and resolution transitions are mutually exclu
   assert.equal(baked.post.nearShadows, false);
   assert.equal(baked.post.contactShadows, false);
   assert.equal(DEFAULT_VSM_DETAIL.canopyTransmittance, true);
+
+  assert.deepEqual([...VSM_DYNAMIC_MODES], ["static", "refresh", "split"]);
+  assert.equal(biomeDetailForPreset("ultra").vsm.dynamicMode, "split");
+  assert.equal(biomeDetailForPreset("balanced").vsm.dynamicMode, "refresh");
+  assert.equal(biomeDetailForPreset("fast").vsm.dynamicMode, "static");
+  assert.equal(resolveBiomeDetail(biomeDetailForPreset("ultra"), { vsm: { dynamicMode: "static" } }).vsm.dynamicMode, "static");
+});
+
+test("VsmPageManagerCpu dynamic foliage scheduling handles static, refresh, and split modes cleanly", () => {
+  const mgr = new VsmPageManagerCpu();
+  mgr.updateCameraAndSun([0.45, 0.78, 0.43], [0, 0, 0]);
+  const mask = new Uint32Array(VSM_REQUEST_WORDS);
+  // Seed Clip 0 (4x4), Clip 1 (4x4), Clip 2 (4x4)
+  for (let c = 0; c < 3; c++) {
+    for (let v = -2; v < 2; v++) {
+      for (let u = -2; u < 2; u++) {
+        const idx = c * VSM_CLIP_PAGE_COUNT + posMod(v, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(u, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+  }
+  const initRes = mgr.processRequests(mask, 64, false);
+  assert.equal(initRes.dirtyTilesCount, 48);
+
+  // Mark Clip 1 slots hasCanopy=true and mark all resident slots staticValid=true
+  for (const s of mgr.slots) {
+    if (s.allocated) {
+      s.staticValid = true;
+      if (s.clip === 1) s.hasCanopy = true;
+    }
+  }
+
+  // Static mode & zero-wind produce 0 dynamic updates
+  assert.equal(mgr.collectDynamicWindPages({ dynamicMode: "static", windSpeed: 8, freezePages: false, maxDirtyPagesPerFrame: 32 }).tileCount, 0);
+  assert.equal(mgr.collectDynamicWindPages({ dynamicMode: "split", windSpeed: 0, freezePages: false, maxDirtyPagesPerFrame: 32 }).tileCount, 0);
+  assert.equal(mgr.collectDynamicWindPages({ dynamicMode: "refresh", windSpeed: 0.1, freezePages: false, maxDirtyPagesPerFrame: 32 }).tileCount, 0);
+
+  // Refresh mode dirties capped oldest Clip 0 / canopy Clip 1 slots cleanly before processRequests
+  const refA = mgr.collectDynamicWindPages({ dynamicMode: "refresh", windSpeed: 6, freezePages: false, maxDirtyPagesPerFrame: 32 });
+  assert.ok(refA.tileCount >= 6 && refA.tileCount <= 16);
+  const afterRef = mgr.processRequests(mask, 32, false);
+  assert.equal(afterRef.dirtyTilesCount, refA.tileCount);
+
+  // Split mode keeps Clip 2..4 untouched, refreshes Clip 0 every frame and Clip 1 on even frames
+  if ((mgr.frameIndex & 1) !== 0) mgr.processRequests(mask, 32, false); // align to even frame
+  const splitEven = mgr.collectDynamicWindPages({ dynamicMode: "split", windSpeed: 6, freezePages: false, maxDirtyPagesPerFrame: 48 });
+  assert.equal(splitEven.tileCount, 32); // 16 Clip 0 + 16 Clip 1 (0 from Clip 2)
+  assert.ok(splitEven.batches.every((b) => b.clip <= 1));
+
+  mgr.processRequests(mask, 32, false); // odd frame -> only Clip 0
+  const splitOdd = mgr.collectDynamicWindPages({ dynamicMode: "split", windSpeed: 6, freezePages: false, maxDirtyPagesPerFrame: 48 });
+  assert.equal(splitOdd.tileCount, 16);
+  assert.ok(splitOdd.batches.every((b) => b.clip === 0));
+
+  // Surgical invalidation clears staticValid on touched tiles so they re-bake static depth
+  const inv = mgr.invalidateWorldBox(-1, -1, -1, 1, 1, 1, 1);
+  assert.ok(inv > 0);
+  const dirtyStaticCount = mgr.slots.filter((s) => s.allocated && !s.staticValid).length;
+  assert.equal(dirtyStaticCount, inv);
+});
+
+test("Progressive sun-move invalidation accumulates tiny sun deltas and never wipes resident slots mid-sweep", () => {
+  const mgr = new VsmPageManagerCpu();
+  let az = 0.7;
+  const sunAt = (a: number): [number, number, number] => [Math.cos(a) * 0.7, 0.7, Math.sin(a) * 0.7];
+  const first = mgr.updateCameraAndSun(sunAt(az), [0, 0, 0]);
+  assert.equal(first.fullReset, true);
+
+  const mask = new Uint32Array(VSM_REQUEST_WORDS);
+  for (let c = 0; c < 4; c++) {
+    for (let v = -4; v < 4; v++) {
+      for (let u = -4; u < 4; u++) {
+        const idx = c * VSM_CLIP_PAGE_COUNT + posMod(v, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(u, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+  }
+  const seeded = mgr.processRequests(mask, 256, false);
+  assert.equal(seeded.residentCount, 256);
+
+  // Tiny 0.08 deg increments accumulate without triggering fullReset until cumulative delta > 0.0025
+  let sawProgressive = false;
+  for (let step = 0; step < 10; step++) {
+    az += 0.0014;
+    const res = mgr.updateCameraAndSun(sunAt(az), [0, 0, 0]);
+    assert.equal(res.fullReset, false, `step ${step} unexpectedly triggered fullReset`);
+    if (res.progressiveReset) sawProgressive = true;
+    // Resident pages stay resident during progressive sweep (zero black shadow strobe)
+    const allocCount = mgr.slots.filter((s) => s.allocated).length;
+    assert.equal(allocCount, 256);
+  }
+  assert.equal(sawProgressive, true, "expected cumulative sun movement to trigger progressiveReset");
+
+  // Budgeted processing prioritizes coarse/near Clip 0 first while leaving overflow dirty for future frames
+  const progStep = mgr.processRequests(mask, 24, false);
+  assert.equal(progStep.dirtyTilesCount, 24);
+  assert.ok(progStep.batches.some((b) => b.clip === 0));
+  assert.ok(mgr.slots.some((s) => s.allocated && s.dirty), "expected remaining dirty slots queued for next frames");
+
+  // Large sun jump (> 0.12) still performs clean fullReset
+  const jump = mgr.updateCameraAndSun(sunAt(az + 0.45), [0, 0, 0]);
+  assert.equal(jump.fullReset, true);
+  assert.equal(mgr.slots.filter((s) => s.allocated).length, 0);
+});
+
+test("setDynamicCasters filters split pages to light-space tree footprints and caps dynamic batches <= 2", () => {
+  const mgr = new VsmPageManagerCpu();
+  mgr.updateCameraAndSun([0.45, 0.78, 0.43], [0, 0, 0]);
+  const mask = new Uint32Array(VSM_REQUEST_WORDS);
+  for (let c = 0; c < 3; c++) {
+    for (let v = -8; v < 8; v++) {
+      for (let u = -8; u < 8; u++) {
+        const idx = c * VSM_CLIP_PAGE_COUNT + posMod(v, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(u, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+  }
+  mgr.processRequests(mask, 512, false);
+  for (const s of mgr.slots) {
+    if (s.allocated) s.staticValid = true;
+  }
+
+  // Place 2 trees (`TREE_STRIDE = 10` floats each): one at origin, one 24m out
+  const trees = new Float32Array([
+    0.5, 0, -0.5, 0, 9.0, 2.5, 2.0, 0.3, 0, 1,
+    18.0, 0, 14.0, 0, 11.0, 3.0, 2.5, 0.35, 0.7, 2,
+  ]);
+  mgr.setDynamicCasters(trees, 10);
+  if ((mgr.frameIndex & 1) !== 0) mgr.processRequests(mask, 32, false);
+  const splitEven = mgr.collectDynamicWindPages({
+    dynamicMode: "split",
+    windSpeed: 6,
+    freezePages: false,
+    maxDirtyPagesPerFrame: 64,
+  });
+  assert.ok(splitEven.batches.length >= 1 && splitEven.batches.length <= 2, `got ${splitEven.batches.length} batches`);
+  assert.ok(splitEven.tileCount > 0 && splitEven.tileCount < 256, `expected tight tree-filtered count, got ${splitEven.tileCount}`);
 });
 
 test("All VSM WGSL compute/render shaders and Three.js receivers stay within WebGPU binding, loop, load & size caps", () => {
   const wgslAudits: [string, string][] = [
     ["VSM_MARK_PAGES_TIER_A_WGSL", VSM_MARK_PAGES_TIER_A_WGSL],
     ["VSM_MARK_PAGES_TIER_B_WGSL", VSM_MARK_PAGES_TIER_B_WGSL],
+    ["VSM_LOAD_STATIC_TILES_WGSL", VSM_LOAD_STATIC_TILES_WGSL],
     ["VSM_CANOPY_TRANSMIT_WGSL", VSM_CANOPY_TRANSMIT_WGSL],
     ["CBT_RENDER_WGSL", CBT_RENDER_WGSL],
     ["RESOLVE_VISBUFFER_WGSL", RESOLVE_VISBUFFER_WGSL],

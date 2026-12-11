@@ -22,6 +22,20 @@ export function isClusterRockArchetype(archetype: RockArchetype): boolean {
 }
 
 /**
+ * Map a biome `RockSpecies` onto one of the 4 baked `.cmesh` rock archetypes:
+ *   0 = jagged granite/gneiss crag (`rock-crag.cmesh`)
+ *   1 = glacial rounded erratic (`rock-erratic.cmesh`)
+ *   2 = terraced striated limestone karst (`rock-karst.cmesh`)
+ *   3 = polygonal columnar basalt (`rock-basalt.cmesh`)
+ */
+export function rockArchetypeMeshId(sp: Pick<RockSpecies, "archetype" | "scanLayer">): number {
+  if (sp.archetype === "erratic") return 1;
+  if (sp.scanLayer === 4) return 3;
+  if (sp.scanLayer === 2 || sp.scanLayer === 3) return 2;
+  return 0;
+}
+
+/**
  * Split a packed `ROCK_STRIDE`-float rock array into:
  *   - `clusterInstances` for `cliff` & `erratic` with exact `evalRockVertexWorld` transform parity
  *     (`embed`, `evalRockAspect`, and `yaw: -rockYaw`), and
@@ -63,6 +77,7 @@ export function partitionBiomeRocks(
       z,
       scale: [radius * ax, height, radius * az],
       yaw: -rockYaw,
+      meshId: rockArchetypeMeshId(sp),
       materialId: ((spIdx & 0xff) | (seedByte << 8)) >>> 0,
     });
   }
