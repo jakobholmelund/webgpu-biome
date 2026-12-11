@@ -1314,7 +1314,7 @@ function twigFormForSpecies(sp: TreeSpecies, spray: string, leafCm?: number): Tw
  * purely from morphological traits and optional site context (ignoring any stored `sp.dna`).
  */
 export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
-  const look = scanLookOf(sp);
+  const look = scanLookOf(sp, undefined, true);
   if (sp.architecture === "palm") {
     return {
       ...CAMBIUM_ARCHETYPES[0],

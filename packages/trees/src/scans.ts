@@ -399,13 +399,24 @@ const BY_KIND: Readonly<Record<TreeSpecies["leafKind"], ScanLook>> = {
   pine: SCAN_LOOKS["Scots pine"],
 };
 
+// Unnamed cultivars keep their growth habit when choosing a substitute scan.
+function morphologyScanLook(s: TreeSpecies): ScanLook {
+  if (s.architecture === "palm") return SCAN_LOOKS[s.palmLeaf === "fan" ? "Mexican fan palm" : "Canary date palm"];
+  if (s.leafKind === "small") {
+    if (s.architecture === "conifer") return SCAN_LOOKS["Western red cedar"];
+    if ((s.pads ?? 0) >= 0.7) return SCAN_LOOKS["Monterey cypress"];
+  }
+  if (s.architecture === "broadleaf" && s.leafKind === "narrow" && (s.weep ?? 0) < 0.35) return SCAN_LOOKS.Eucalyptus;
+  return BY_KIND[s.leafKind] ?? SCAN_LOOKS.Oak;
+}
+
 /**
- * The photographs a species wears: a host's (`looks`, by the species' name) over its name's here, else its kind
- * of leaf's.
+ * A named or host-provided scan set takes priority. Cambium can also choose an unnamed
+ * cultivar's substitute by its growth habit, keeping older growers' recipes stable.
  */
-export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Partial<ScanLook>>>): ScanLook {
+export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Partial<ScanLook>>>, byHabit = false): ScanLook {
   const own = looks?.[s.name];
-  const base = SCAN_LOOKS[s.name] ?? BY_KIND[s.leafKind] ?? SCAN_LOOKS.Oak;
+  const base = SCAN_LOOKS[s.name] ?? (byHabit ? morphologyScanLook(s) : BY_KIND[s.leafKind]) ?? SCAN_LOOKS.Oak;
   return own ? { ...base, ...own } : base;
 }
 

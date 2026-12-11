@@ -7,6 +7,8 @@ them. Open a photograph beside the lab's *One tree* (the species, *Standing*)
 and compare: the outline, how high the crown starts, how open it is, how the
 leaves gather, the colours in daylight.
 
+For a repeatable comparison against five traced specimens, see [Checking Cambium against photographs](../docs/CAMBIUM_PHOTOS.md).
+
 The Seasonal pine comparisons also use AI-generated images for art direction.
 The December 2026 ImageGen studies show the weight of a full [Aleppo crown](seasonal-studies/aleppo-crown.avif),
 branch visibility [beneath a stone pine](seasonal-studies/stone-bough.avif) at a requested eye height of 1.65 m,

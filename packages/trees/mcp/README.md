@@ -55,7 +55,7 @@ Set `"env": { "TREES_LAB_URL": "http://localhost:5174" }` if your Vite server ru
 
 ## Reference Calibration CLI
 
-For automated 4-view headless Chrome WebGPU comparison against `lab/references/` photographs:
+Cambium uses [credited photograph outlines](../docs/CAMBIUM_PHOTOS.md) for crown calibration. For a separate four-view comparison with the generated studio artwork in `lab/references/`, run the following command.
 ```sh
 node tools/calibrate-references.mjs --species "Oak,Plane" --wind 0 --json /tmp/calib.json --contact-sheet /tmp/calib.png
 ```

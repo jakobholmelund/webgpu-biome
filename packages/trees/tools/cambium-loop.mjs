@@ -2,17 +2,20 @@
 // Persistent hot-WebGPU + parallel-CPU Cambium iteration loop & perceptual tuner.
 // Keeps one headless Chrome WebGPU session (`lab/gallery.html?refs=1`) and one Vite server
 // warm in the background so `CDNA1` mutations render all 4 views in ~150-300 ms/species,
-// and coordinates multi-worker CPU + live WebGPU perceptual calibration across all 51 woody species.
+// and tunes species with credited photograph outlines using CPU geometry and WebGPU renders.
 //
 // Usage:
 //   node tools/cambium-loop.mjs serve [--port 4799] [--cell 256]
 //   node tools/cambium-loop.mjs status [--port 4799]
 //   node tools/cambium-loop.mjs reload [--port 4799] [--keep-classic]
-//   node tools/cambium-loop.mjs eval --species "Stone pine,Beech" [--dna CDNA1-...] [--sheet /tmp/out.png] [--with-classic]
+//   node tools/cambium-loop.mjs eval --species "Stone pine,Beech" [--dna CDNA1-...] [--sheet /tmp/out.png] [--with-classic] [--with-studio]
+//   node tools/cambium-loop.mjs measure [--species "Spruce"] [--json /tmp/errors.json]
 //   node tools/cambium-loop.mjs tune [--species "Stone pine" | --all] [--workers 10] [--iters 48] [--gpu-top 5] [--write]
+// Tune defaults to all species with photo outlines; --gpu-top 0 uses CPU scoring.
 //   node tools/cambium-loop.mjs stop [--port 4799]
 
 import assert from "node:assert/strict";
+import { grownOutline8Az, photoOutlineErr } from "./photo-outline.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -88,6 +91,7 @@ async function launchChromeCdp(chromePath, profileDir) {
     chromePath,
     [
       "--headless=new",
+      "--mute-audio",
       "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
@@ -182,49 +186,11 @@ async function launchChromeCdp(chromePath, profileDir) {
   return { proc, ws, send, on, sessionId, evalInPage };
 }
 
-function perceptualScore100({ sp, live, ref, classic }) {
-  const specR = sp.crownRadius / Math.max(0.2, sp.height);
-  const specB = sp.crownBase / Math.max(0.2, sp.height);
-  const baseAnchorR = classic?.rOverH ?? specR;
-  const clampedRefR = ref ? clamp(ref.rOverH, 0.72 * baseAnchorR, 1.38 * baseAnchorR) : baseAnchorR;
-  const targetR = classic && ref ? 0.68 * classic.rOverH + 0.32 * clampedRefR : (classic?.rOverH ?? ref?.rOverH ?? specR);
-  const targetB = classic && ref ? 0.72 * classic.baseOverH + 0.28 * clamp(ref.baseOverH, 0, Math.min(0.85, baseAnchorR + 0.35)) : (classic?.baseOverH ?? ref?.baseOverH ?? specB);
-
-  const rLoss = Math.abs(live.rOverH - targetR) / Math.max(0.14, targetR);
-  const bLoss = Math.abs(live.baseOverH - targetB) / Math.max(0.14, targetB + 0.12);
-
-  // Porosity: strongly penalize opaque cauliflower under-porosity (< 55% of reference sky porosity)
-  const poroTarget = ref
-    ? (ref.skyPorosity >= 0.08 && classic ? 0.72 * ref.skyPorosity + 0.28 * classic.skyPorosity : ref.skyPorosity)
-    : (classic?.skyPorosity ?? sp.openness * 0.28);
-  let poroLoss = Math.abs(live.skyPorosity - poroTarget) / Math.max(0.08, poroTarget + 0.06);
-  if (ref && ref.skyPorosity > 0.10 && live.skyPorosity < ref.skyPorosity * 0.55) {
-    poroLoss *= 1.45;
-  }
-
-  const ctrTarget = ref ? 0.75 * ref.canopyContrastRatio + 0.25 * (classic?.canopyContrastRatio ?? ref.canopyContrastRatio) : (classic?.canopyContrastRatio ?? 2.8);
-  const ctrLoss = Math.abs(live.canopyContrastRatio - ctrTarget) / Math.max(0.8, ctrTarget);
-
-  const wireTarget = ref ? ref.perimeterWireShare : (classic?.perimeterWireShare ?? 0.08);
-  const wireLoss = Math.abs(live.perimeterWireShare - wireTarget) / Math.max(0.06, wireTarget + 0.04);
-
-  const girthTarget = classic?.trunkGirthOverH ?? ref?.trunkGirthOverH ?? (sp.trunkRadius / sp.height);
-  const girthLoss = Math.abs(live.trunkGirthOverH - girthTarget) / Math.max(0.012, girthTarget);
-
-  const peakTarget = classic?.crownPeak ?? ref?.crownPeak ?? 0.35;
-  const peakLoss = Math.abs(live.crownPeak - peakTarget) / 0.45;
-
-  const weighted =
-    0.34 * rLoss +
-    0.18 * bLoss +
-    0.22 * poroLoss +
-    0.12 * ctrLoss +
-    0.06 * wireLoss +
-    0.04 * girthLoss +
-    0.04 * peakLoss;
-
-  return Math.round(1000 * Math.exp(-weighted * 1.45)) / 10;
-}
+// These traces come from credited real photographs. The optional studio and
+// classic rows can be displayed alongside a render but never enter its score.
+const photoOutlines = JSON.parse(readFileSync(resolve(TREES_DIR, "test/outlines.json"), "utf8")).trees;
+const PHOTO_METRIC = "photo-outline-v1";
+const outlineByName = new Map(photoOutlines.map((o) => [o.name, o]));
 
 // ---------------------------------------------------------------------------
 // Parallel CPU Tuner Worker
@@ -236,15 +202,10 @@ async function runCpuWorker(task) {
     compileCambiumDnaFromTraits,
     encodeCambiumDna,
     growCambiumTree,
-    growTree,
     simulateCambiumTree,
     speciesToCambiumDna,
   } = await import("../src/index.ts");
   const { Random, hashSeed } = await import("../src/random.ts");
-
-  const outlinesPath = resolve(TREES_DIR, "test/outlines.json");
-  const outlinesList = existsSync(outlinesPath) ? JSON.parse(readFileSync(outlinesPath, "utf8")).trees : [];
-  const outlineByName = new Map(outlinesList.map((o) => [o.name, o]));
 
   const GENE_LO_HI = {
     matureHeight: [1.5, 45],
@@ -280,60 +241,6 @@ async function runCpuWorker(task) {
     budsPerNode: [1, 7],
   };
 
-  function grownOutline8Az(tree, bands) {
-    const h = tree.size.height;
-    const out = new Array(bands).fill(0);
-    const views = 8;
-    const sk = tree.skeleton;
-    const cl = tree.clumps;
-    const azWide = new Float64Array(views);
-    for (let v = 0; v < views; v++) {
-      const a = (v / views) * Math.PI;
-      const cx = Math.cos(a);
-      const cz = Math.sin(a);
-      const left = new Float64Array(bands);
-      const right = new Float64Array(bands);
-      for (let i = 0; i < cl.count; i++) {
-        const across = cl.x[i] * cx + cl.z[i] * cz;
-        const r = cl.radius[i] * 0.85;
-        const b0 = Math.max(0, Math.floor(((cl.y[i] - cl.radius[i] * 0.7) / h) * bands));
-        const b1 = Math.min(bands - 1, Math.floor(((cl.y[i] + cl.radius[i] * 0.7) / h) * bands));
-        for (let b = b0; b <= b1; b++) {
-          if (-across + r > left[b]) left[b] = -across + r;
-          if (across + r > right[b]) right[b] = across + r;
-        }
-      }
-      for (let i = 0; i < sk.count; i++) {
-        const across = sk.x[i] * cx + sk.z[i] * cz;
-        const b = clamp(Math.floor((sk.y[i] / h) * bands), 0, bands - 1);
-        if (-across + sk.radius[i] > left[b]) left[b] = -across + sk.radius[i];
-        if (across + sk.radius[i] > right[b]) right[b] = across + sk.radius[i];
-      }
-      let wMax = 0;
-      for (let b = 0; b < bands; b++) {
-        const hw = (left[b] + right[b]) / 2;
-        out[b] += hw / h / views;
-        if (hw > wMax) wMax = hw;
-      }
-      azWide[v] = wMax;
-    }
-    let minAz = Infinity;
-    let maxAz = 0;
-    for (let v = 0; v < views; v++) {
-      if (azWide[v] < minAz) minAz = azWide[v];
-      if (azWide[v] > maxAz) maxAz = azWide[v];
-    }
-    return { bands: out, azBalance: maxAz > 1e-4 ? minAz / maxAz : 1 };
-  }
-
-  function photoOutlineErr(grownBands, photo) {
-    const half = photo.left.map((l, i) => (l + photo.right[i]) / 2);
-    const widest = Math.max(...half);
-    let sum = 0;
-    for (let i = 0; i < half.length; i++) sum += Math.abs(grownBands[i] - half[i]);
-    return sum / half.length / widest;
-  }
-
   const spCache = new Map();
   for (const sp of ALL_SPECIES) {
     if (sp.architecture !== "palm") spCache.set(sp.name, sp);
@@ -344,7 +251,8 @@ async function runCpuWorker(task) {
 
   for (const name of speciesNames) {
     const sp = spCache.get(name);
-    if (!sp) continue;
+    const photo = outlineByName.get(name);
+    assert.ok(sp && photo, `No Cambium photo target for "${name}"`);
 
     const specSize = {
       height: sp.height,
@@ -352,15 +260,9 @@ async function runCpuWorker(task) {
       crownBase: sp.crownBase,
       trunkRadius: sp.trunkRadius,
     };
-    const classic42 = growTree(sp, specSize, 42);
-    let classicSumR2 = 0;
-    for (let i = 0; i < classic42.clumps.count; i++) classicSumR2 += classic42.clumps.radius[i] ** 2;
-
-    const classicBands = grownOutline8Az(classic42, 12).bands;
     const strictSmoothBroad = sp.leafKind !== "pine" && (sp.pads ?? 0) === 0 && (sp.clusters ?? 0) === 0 && (sp.lobes ?? 0) === 0;
     const isCurtain = (sp.weep ?? 0) >= 0.65;
     const isPendulous = (sp.weep ?? 0) >= 0.35 && !isCurtain;
-    const photo = outlineByName.get(name);
     const currentDna = speciesToCambiumDna(sp);
     const currentCode = sp.dna ?? encodeCambiumDna(currentDna);
     const baseTrait = compileCambiumDnaFromTraits(sp);
@@ -513,7 +415,14 @@ async function runCpuWorker(task) {
       return true;
     };
 
-    // Stage 1: Fast 1-simulation screen (no double growCambiumTree inside evolutionary loop)
+    const growOpts = sp.architecture === "shrub" ? {} : { footStems: Math.max(1, Math.round(sp.stems || 1)) };
+    const measurePhoto = (tree) => photoOutlineErr(grownOutline8Az(tree, photo.bands).bands, photo);
+    const h = sp.height;
+    const traceSize = { height: h, crownRadius: photo.crownRadius * h, crownBase: photo.crownBase * h, trunkRadius: sp.trunkRadius };
+    const photoAt = (species, seed) =>
+      measurePhoto(growCambiumTree(species, traceSize, seed, undefined, growOpts));
+
+    // Search with one seed using the traced dimensions for the photo score.
     const screenSimOnly = (dna) => {
       const cand = enforceBounds({ ...dna, throughTint: [...dna.throughTint] });
       const code = encodeCambiumDna(cand);
@@ -521,12 +430,6 @@ async function runCpuWorker(task) {
       const effDna = speciesToCambiumDna(spCand);
       const sim = simulateCambiumTree(effDna, 42, { years: effDna.matureYears, computeShadows: false });
       if (!passesSeed42SimGuards(sim)) return null;
-      const sr = sim.crownRadius / Math.max(0.1, sim.height);
-      const sb = sim.crownBase / Math.max(0.1, sim.height);
-      const relHErr = Math.abs(sim.height - sp.height) / sp.height;
-      const rErr = Math.abs(sr - specR);
-      const bErr = Math.abs(sb - specB);
-
       const q = [0, 0, 0, 0];
       const tw = sim.twigs;
       for (let i = 0; i < tw.count; i++) {
@@ -538,11 +441,10 @@ async function runCpuWorker(task) {
       const quadBal = qMin / qMax;
       if ((sp.lean ?? 0) === 0 && quadBal < 0.32) return null;
 
-      const fastLoss = 2.0 * relHErr + 3.0 * rErr + 2.7 * bErr + 1.4 * (1 - quadBal);
-      return { dna: effDna, code, loss: fastLoss, relHErr, rErr, bErr, quadBal };
+      return { dna: effDna, code, loss: photoAt(spCand, 42) };
     };
 
-    // Stage 2: Full multi-seed + outlines.json + Classic 12-band validation for finalists
+    // Stage 2: Validate species dimensions and the measured photo outline across seeds.
     const validateFinalist = (dna) => {
       const cand = enforceBounds({ ...dna, throughTint: [...dna.throughTint] });
       const code = encodeCambiumDna(cand);
@@ -554,8 +456,7 @@ async function runCpuWorker(task) {
       let bErr = 0;
       let minTwigs = Infinity;
       let azBalSum = 0;
-      let bandErrSum = 0;
-      let sumR2Ratio = 0;
+      let clumpAreaSum = 0;
       let rGrad = 0;
 
       for (const sd of seeds) {
@@ -568,7 +469,6 @@ async function runCpuWorker(task) {
         rErr += Math.abs(sr - specR);
         bErr += Math.abs(sb - specB);
 
-        const growOpts = sp.architecture === "shrub" ? {} : { footStems: Math.max(1, Math.round(sp.stems || 1)) };
         const grown = growCambiumTree(spCand, specSize, sd, undefined, growOpts);
         let sR2 = 0;
         let mnR = Infinity;
@@ -579,8 +479,7 @@ async function runCpuWorker(task) {
           if (cr < mnR) mnR = cr;
           if (cr > mxR) mxR = cr;
         }
-        const ratio = sR2 / Math.max(1e-3, classicSumR2);
-        if (ratio < 0.70) return null;
+        if (grown.clumps.count === 0) return null;
         if (sd === 42) {
           if (sp.name === "Silver birch" && grown.clumps.count >= 332) return null;
           if (sp.name === "Weeping willow" && grown.clumps.count < 372) return null;
@@ -597,14 +496,11 @@ async function runCpuWorker(task) {
             if (innerLow(grown) >= innerLow(unlifted)) return null;
           }
         }
-        sumR2Ratio += ratio;
+        clumpAreaSum += sR2 / (specSize.crownRadius ** 2);
         rGrad += mnR > 1e-3 ? mxR / mnR : 1;
 
-        const { bands, azBalance } = grownOutline8Az(grown, 12);
+        const { azBalance } = grownOutline8Az(grown, 12);
         azBalSum += azBalance;
-        let bDiff = 0;
-        for (let b = 0; b < 12; b++) bDiff += Math.abs(bands[b] - classicBands[b]);
-        bandErrSum += bDiff / 12 / Math.max(0.08, specR);
       }
 
       if (minTwigs < 200) return null;
@@ -612,46 +508,23 @@ async function runCpuWorker(task) {
       const meanH = relHErr / n;
       const meanR = rErr / n;
       const meanB = bErr / n;
-      const meanSumR2 = sumR2Ratio / n;
+      const meanSumR2 = clumpAreaSum / n;
       const meanAz = azBalSum / n;
-      const meanBand = bandErrSum / n;
       const meanGrad = rGrad / n;
       if (meanH > 0.20 || meanR > 0.18 || meanB > 0.16) return null;
       if ((sp.lean ?? 0) === 0 && !isCurtain && meanAz < 0.45) return null;
 
-      let photoScore = 0;
-      if (photo) {
-        const h = sp.height;
-        const pSz = { height: h, crownRadius: photo.crownRadius * h, crownBase: photo.crownBase * h, trunkRadius: sp.trunkRadius };
-        const errs3 = [1, 2, 77].map((s) => photoOutlineErr(grownOutline8Az(growCambiumTree(spCand, pSz, s), photo.bands).bands, photo));
-        const m3 = errs3.reduce((a, b) => a + b, 0) / errs3.length;
-        if (m3 >= 0.138) return null;
-        const errs8 = [2, 7, 19, 31, 53, 69, 101, 503].map((s) => photoOutlineErr(grownOutline8Az(growCambiumTree(spCand, pSz, s), photo.bands).bands, photo));
-        const m8 = errs8.reduce((a, b) => a + b, 0) / errs8.length;
-        if (m8 >= 0.138) return null;
-        photoScore = (m3 + m8) * 0.5;
+      // Preserve the existing regression checks at the traced tree's dimensions.
+      for (const traceSeeds of [[1, 2, 77], [2, 7, 19, 31, 53, 69, 101, 503]]) {
+        const traceError = traceSeeds.reduce((sum, seed) => sum + photoAt(spCand, seed), 0) / traceSeeds.length;
+        if (traceError >= 0.138) return null;
       }
 
-      const targetLai = isCurtain ? 1.22 : sp.openness >= 0.40 ? 0.92 : 1.15;
-      const laiPenalty = Math.abs(meanSumR2 - targetLai) + (meanSumR2 > 1.55 ? (meanSumR2 - 1.55) * 1.4 : 0);
-      const gradBonus = Math.min(0.45, Math.max(0, meanGrad - 1.3) * 0.25);
-
-      const loss =
-        1.9 * meanH +
-        2.9 * meanR +
-        2.7 * meanB +
-        1.25 * meanBand +
-        2.25 * (1 - meanAz) +
-        0.95 * laiPenalty +
-        2.5 * photoScore -
-        0.35 * gradBonus;
-
-      const score100 = Math.round(1000 * Math.exp(-loss * 1.1)) / 10;
+      const photoScore = (photoAt(spCand, 11) + photoAt(spCand, 42)) / 2;
       return {
         dna: effDna,
         code,
-        score: score100,
-        loss,
+        loss: photoScore,
         meanH,
         meanR,
         meanB,
@@ -671,12 +544,11 @@ async function runCpuWorker(task) {
     }
     if (pool.length === 0) {
       const fallback = enforceBounds({ ...(archSeed ?? baseTrait), throughTint: [...sp.throughTint] });
-      pool.push({ dna: fallback, code: encodeCambiumDna(fallback), loss: 5, relHErr: 0.2, rErr: 0.2, bErr: 0.2, quadBal: 0.7 });
+      pool.push({ dna: fallback, code: encodeCambiumDna(fallback), loss: Infinity });
     }
     pool.sort((a, b) => a.loss - b.loss);
 
-    let best = pool[0];
-    const topPool = [best];
+    const topPool = pool;
 
     for (let it = 0; it < iters; it++) {
       const parent = topPool[rng.int(Math.min(topPool.length, 3))].dna;
@@ -690,76 +562,35 @@ async function runCpuWorker(task) {
       }
       const ev = screenSimOnly(cand);
       if (!ev) continue;
-      if (ev.loss < best.loss) best = ev;
+      if (topPool.some((entry) => entry.code === ev.code)) continue;
       topPool.push(ev);
       topPool.sort((a, b) => a.loss - b.loss);
       if (topPool.length > 8) topPool.length = 8;
     }
 
-    // Validate top diverse finalists with full growCambiumTree + outlines.json
-    const diverse = [];
-    for (const entry of topPool) {
-      if (diverse.every((d) => d.code !== entry.code)) {
-        const deep = validateFinalist(entry.dna);
-        if (deep) diverse.push(deep);
-      }
-      if (diverse.length >= topK) break;
+    const finalists = new Map();
+    for (const dna of [...topPool.map((entry) => entry.dna), ...seedsList]) {
+      const code = encodeCambiumDna(enforceBounds({ ...dna, throughTint: [...dna.throughTint] }));
+      if (!finalists.has(code)) finalists.set(code, validateFinalist(dna));
     }
-    for (const fallbackDna of seedsList) {
-      if (diverse.length >= topK) break;
-      const c = encodeCambiumDna(enforceBounds({ ...fallbackDna, throughTint: [...sp.throughTint] }));
-      if (diverse.every((d) => d.code !== c)) {
-        const deep = validateFinalist(fallbackDna);
-        if (deep) diverse.push(deep);
-      }
-    }
-    if (diverse.length === 0) {
-      const curDeep = validateFinalist(currentDna);
-      diverse.push(
-        curDeep ?? {
-          dna: currentDna,
-          code: currentCode,
-          score: 65,
-          loss: 0.4,
-          meanH: 0.08,
-          meanR: 0.06,
-          meanB: 0.06,
-          meanSumR2: 1,
-          meanAz: 0.75,
-          meanGrad: 1.6,
-          photoScore: 0,
-        },
-      );
-    }
-    if (diverse.every((d) => d.code !== currentCode)) {
-      diverse.push({
-        dna: currentDna,
-        code: currentCode,
-        score: 65,
-        loss: 0.4,
-        meanH: 0.08,
-        meanR: 0.06,
-        meanB: 0.06,
-        meanSumR2: 1,
-        meanAz: 0.75,
-        meanGrad: 1.6,
-        photoScore: 0,
-      });
-    }
-    diverse.sort((a, b) => a.loss - b.loss);
+    const currentPhotoError = (photoAt(sp, 11) + photoAt(sp, 42)) / 2;
+    const candidates = [...finalists.values()]
+      .filter((d) => d && d.code !== currentCode)
+      .sort((a, b) => a.loss - b.loss)
+      .slice(0, topK);
     results.push({
       species: sp.name,
-      classicSumR2,
-      candidates: diverse.map((d) => ({
+      currentCode,
+      currentPhotoError,
+      candidates: candidates.map((d) => ({
         code: d.code,
-        cpuScore: d.score,
         relHErr: Number((d.meanH * 100).toFixed(1)),
         rErr: Number(d.meanR.toFixed(3)),
         bErr: Number(d.meanB.toFixed(3)),
-        sumR2Ratio: Number(d.meanSumR2.toFixed(2)),
+        clumpAreaRatio: Number(d.meanSumR2.toFixed(2)),
         azBalance: Number(d.meanAz.toFixed(2)),
         rGrad: Number(d.meanGrad.toFixed(2)),
-        photoErr: Number((d.photoScore * 100).toFixed(1)),
+        cpuPhotoError: d.photoScore,
       })),
     });
   }
@@ -838,7 +669,7 @@ async function startServer(port, cell) {
     })()`);
   };
 
-  const navUrl = `${viteUrl}/lab/gallery.html?refs=1&species=Oak&wind=0&growth=cambium&cell=${cell}`;
+  const navUrl = `${viteUrl}/lab/gallery.html?refs=1&species=Oak&thumbs=0&wind=0&growth=cambium&cell=${cell}`;
   const loadDone = new Promise((r) => {
     const off = chrome.on("Page.loadEventFired", () => {
       off();
@@ -878,10 +709,10 @@ async function startServer(port, cell) {
     return Date.now() - t0;
   };
 
-  const ensureRefAndClassic = async (spName, bare, wind, needClassicImgs) => {
-    const key = `${spName}|${bare ? "bare" : "leaf"}|${wind}`;
+  const ensureRefAndClassic = async (spName, bare, wind, seed, specimenRatios, needClassicImgs, withStudio) => {
+    const key = `${spName}|${bare ? "bare" : "leaf"}|${wind}|${seed}`;
     const refKey = `${spName}|${bare ? "bare" : "leaf"}`;
-    const refSpec = getRefSpec(spName, bare);
+    const refSpec = withStudio ? getRefSpec(spName, bare) : null;
 
     if (!refCache.has(refKey) && refSpec) {
       const refData = await chrome.evalInPage(`(async () => {
@@ -913,12 +744,12 @@ async function startServer(port, cell) {
       })()`);
     }
 
-    if (!classicCache.has(key) || needClassicImgs) {
+    if (needClassicImgs) {
       const hasInPage = await chrome.evalInPage(`Boolean(window.__loopImgs.classic.has(${JSON.stringify(key)}))`);
       if (!classicCache.has(key) || (needClassicImgs && !hasInPage)) {
         const clsProfile = await chrome.evalInPage(`(async () => {
           window.__gallery.forget();
-          const out = await window.__gallery.render({ refs: true, bare: ${JSON.stringify(bare)}, look: "real", growthModel: "classic", wind: ${wind}, species: [${JSON.stringify(spName)}] });
+          const out = await window.__gallery.render({ refs: true, bare: ${JSON.stringify(bare)}, look: "real", growthModel: "classic", wind: ${wind}, seed: ${seed}, specimenRatios: ${JSON.stringify(specimenRatios ?? undefined)}, species: [${JSON.stringify(spName)}] });
           const byView = new Map(out.cells.map((c) => [c.view, c]));
           const dec = {};
           for (const [gv, k] of [["tee25", "tee"], ["fairway60", "fairway60"], ["up", "under"], ["foot", "foot"]]) {
@@ -939,8 +770,8 @@ async function startServer(port, cell) {
     }
 
     return {
-      refEntry: refCache.get(refKey) ?? { refSet: refSpec?.set ?? null, refProfile: null },
-      classicProfile: classicCache.get(key) ?? null,
+      refEntry: (withStudio ? refCache.get(refKey) : null) ?? { refSet: null, refProfile: null },
+      classicProfile: (needClassicImgs ? classicCache.get(key) : null) ?? null,
     };
   };
 
@@ -950,16 +781,21 @@ async function startServer(port, cell) {
     const apply = Boolean(body.apply);
     const bare = Boolean(body.bare);
     const wind = Number(body.wind ?? 0);
+    const seed = Number(body.seed ?? 7);
+    assert.ok(Number.isSafeInteger(seed) && Number.isFinite(wind), "Invalid render seed or wind");
     const withSheet = Boolean(body.withSheet);
     const withClassic = Boolean(body.withClassic);
+    const withStudio = Boolean(body.withStudio);
 
     const results = [];
     for (const spName of speciesList) {
       if (rendersSinceReload >= RELOAD_EVERY_RENDERS) {
         await reloadPage(false);
       }
-      const { refEntry, classicProfile } = await ensureRefAndClassic(spName, bare, wind, withSheet && withClassic);
       const overrideDna = dnaBySpecies[spName] ?? null;
+      const photo = bare ? null : outlineByName.get(spName);
+      const specimenRatios = photo ? { crownRadius: photo.crownRadius, crownBase: photo.crownBase } : null;
+      const { refEntry, classicProfile } = await ensureRefAndClassic(spName, bare, wind, seed, specimenRatios, withClassic, withStudio);
 
       const t0 = Date.now();
       const pageOut = await chrome.evalInPage(`(async () => {
@@ -970,7 +806,11 @@ async function startServer(port, cell) {
         if (override !== null) sp.dna = override;
         try {
           window.__gallery.forget();
-          const out = await window.__gallery.render({ refs: true, bare: ${JSON.stringify(bare)}, look: "real", growthModel: "cambium", wind: ${wind}, species: [${JSON.stringify(spName)}] });
+          const out = await window.__gallery.render({
+            refs: true, bare: ${JSON.stringify(bare)}, look: "real", growthModel: "cambium",
+            wind: ${wind}, seed: ${seed}, species: [${JSON.stringify(spName)}],
+            measureOutline: ${Boolean(photo)}, specimenRatios: ${JSON.stringify(specimenRatios ?? undefined)},
+          });
           const byView = new Map(out.cells.map((c) => [c.view, c]));
           const dec = {};
           for (const [gv, k] of [["tee25", "tee"], ["fairway60", "fairway60"], ["up", "under"], ["foot", "foot"]]) {
@@ -989,14 +829,7 @@ async function startServer(port, cell) {
           }
           return {
             liveProfile,
-            spec: {
-              name: sp.name,
-              height: sp.height,
-              crownRadius: sp.crownRadius,
-              crownBase: sp.crownBase,
-              trunkRadius: sp.trunkRadius,
-              openness: sp.openness,
-            },
+            photoBands: byView.get("fairway60")?.outlineBands ?? null,
           };
         } finally {
           if (!${JSON.stringify(apply)}) sp.dna = origDna;
@@ -1006,16 +839,16 @@ async function startServer(port, cell) {
       totalRenders++;
       rendersSinceReload++;
 
-      const score100 = perceptualScore100({
-        sp: pageOut.spec,
-        live: pageOut.liveProfile,
-        ref: refEntry.refProfile,
-        classic: classicProfile,
-      });
+      const error = photo && pageOut.photoBands ? photoOutlineErr(pageOut.photoBands, photo) : null;
+      const score100 = error === null ? null : 100 * Math.exp(-error);
       results.push({
         species: spName,
+        seed,
         ms,
         score100,
+        photoUrl: photo?.photo ?? null,
+        photoStatus: bare ? "bare" : !photo ? "missing-photo" : error === null ? "unmeasurable" : "scored",
+        photoErrorPercent: error === null ? null : 100 * error,
         refSet: refEntry.refSet,
         refProfile: refEntry.refProfile,
         classicProfile,
@@ -1028,6 +861,7 @@ async function startServer(port, cell) {
       sheets = await chrome.evalInPage(`(() => {
         const res = ${JSON.stringify(results)};
         const withClassic = ${JSON.stringify(withClassic)};
+        const withStudio = ${JSON.stringify(withStudio)};
         const bare = ${JSON.stringify(bare)};
         const wind = ${wind};
         const colW = [540, 540, 200, 200];
@@ -1036,11 +870,11 @@ async function startServer(port, cell) {
         const rowH = 304;
         const headH = 44;
         const rowLabels = 20;
-        const rowsPerSp = withClassic ? 3 : 2;
+        const rowsPerSp = 1 + Number(withClassic) + Number(withStudio);
         const sheetW = pad * 2 + colW.reduce((a, b) => a + b, 0) + gap * 3;
         const rowCanvases = [];
         const refKey = (n) => n + "|" + (bare ? "bare" : "leaf");
-        const clsKey = (n) => refKey(n) + "|" + wind;
+        const clsKey = (n) => refKey(n) + "|" + wind + "|" + ${seed};
 
         for (const r of res) {
           const sheetH = headH + rowH * rowsPerSp + rowLabels * rowsPerSp + gap * (rowsPerSp + 1);
@@ -1056,17 +890,17 @@ async function startServer(port, cell) {
           const l = r.liveProfile;
           const rp = r.refProfile;
           const cp = r.classicProfile;
-          const topLine = r.species + "  |  PScore=" + r.score100.toFixed(1)
-            + "  |  r/H=" + l.rOverH.toFixed(2) + (cp ? (" (cls " + cp.rOverH.toFixed(2) + (rp ? ", ref " + rp.rOverH.toFixed(2) : "") + ")") : "")
+          const topLine = r.species + "  |  photo outline error " + (r.photoErrorPercent === null ? "n/a" : r.photoErrorPercent.toFixed(1) + "%")
+            + "  |  r/H=" + l.rOverH.toFixed(2) + (cp ? (" (cls " + cp.rOverH.toFixed(2) + (rp ? ", studio " + rp.rOverH.toFixed(2) : "") + ")") : "")
             + "  base/H=" + l.baseOverH.toFixed(2) + (cp ? (" (cls " + cp.baseOverH.toFixed(2) + ")") : "")
-            + "  poro=" + l.skyPorosity.toFixed(2) + (rp ? (" (ref " + rp.skyPorosity.toFixed(2) + ")") : "");
+            + "  poro=" + l.skyPorosity.toFixed(2) + (rp ? (" (studio " + rp.skyPorosity.toFixed(2) + ")") : "");
           ctx.fillText(topLine, pad, 20);
 
           ctx.fillStyle = "#485144";
           ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
           const subLine = "wire=" + (l.perimeterWireShare * 100).toFixed(1) + "%"
             + (rp ? (" (ref " + (rp.perimeterWireShare * 100).toFixed(1) + "%)") : "")
-            + "  canopyCtr=" + l.canopyContrastRatio.toFixed(2) + (rp ? (" (ref " + rp.canopyContrastRatio.toFixed(2) + ")") : "")
+            + "  canopyCtr=" + l.canopyContrastRatio.toFixed(2) + (rp ? (" (studio " + rp.canopyContrastRatio.toFixed(2) + ")") : "")
             + "  girth/H=" + l.trunkGirthOverH.toFixed(3)
             + "  " + r.ms + "ms";
           ctx.fillText(subLine, pad, 38);
@@ -1098,13 +932,15 @@ async function startServer(port, cell) {
           };
 
           let y = headH;
-          drawRow(y, "REFERENCE (" + (r.refSet ?? "none") + ")", window.__loopImgs.ref.get(refKey(r.species)));
-          y += rowLabels + rowH + gap;
-          if (withClassic) {
-            drawRow(y, "CLASSIC (WebGPU baseline, wind=" + wind + " m/s)", window.__loopImgs.classic.get(clsKey(r.species)));
+          if (withStudio) {
+            drawRow(y, "STUDIO ART (" + (r.refSet ?? "none") + ")", window.__loopImgs.ref.get(refKey(r.species)));
             y += rowLabels + rowH + gap;
           }
-          drawRow(y, "CAMBIUM (pure emergent, wind=" + wind + " m/s)", window.__loopImgs.lastLive?.get(r.species));
+          if (withClassic) {
+            drawRow(y, "CLASSIC (comparison, wind=" + wind + " m/s)", window.__loopImgs.classic.get(clsKey(r.species)));
+            y += rowLabels + rowH + gap;
+          }
+          drawRow(y, "CAMBIUM (wind=" + wind + " m/s)", window.__loopImgs.lastLive?.get(r.species));
           rowCanvases.push(c);
         }
 
@@ -1129,7 +965,7 @@ async function startServer(port, cell) {
       })()`);
     }
 
-    return { results, sheets };
+    return { photoMetric: PHOTO_METRIC, results, sheets };
   };
 
   let closing = false;
@@ -1170,6 +1006,7 @@ async function startServer(port, cell) {
         res.end(
           JSON.stringify({
             ok: true,
+            photoMetric: PHOTO_METRIC,
             pid: process.pid,
             port,
             viteUrl,
@@ -1261,13 +1098,14 @@ function parseCli(argv) {
     port: DEFAULT_PORT,
     cell: DEFAULT_CELL,
     species: null,
-    all: false,
     dna: null,
     apply: false,
     bare: false,
     wind: 0,
     sheet: null,
+    seed: 7,
     withClassic: false,
+    withStudio: false,
     json: null,
     keepClassic: false,
     workers: Math.min(10, Math.max(2, os.cpus().length - 2)),
@@ -1282,13 +1120,15 @@ function parseCli(argv) {
     else if (a === "--species" && argv[i + 1]) {
       const list = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
       opts.species = opts.species ? [...opts.species, ...list] : list;
-    } else if (a === "--all") opts.all = true;
+    } else if (a === "--all") opts.species = null;
+    else if (a === "--seed" && argv[i + 1]) opts.seed = Number(argv[++i]);
     else if (a === "--dna" && argv[i + 1]) opts.dna = argv[++i];
     else if (a === "--apply") opts.apply = true;
     else if (a === "--bare") opts.bare = true;
     else if (a === "--wind" && argv[i + 1]) opts.wind = Number(argv[++i]);
     else if (a === "--sheet" && argv[i + 1]) opts.sheet = resolve(process.cwd(), argv[++i]);
     else if (a === "--with-classic") opts.withClassic = true;
+    else if (a === "--with-studio") opts.withStudio = true;
     else if (a === "--json" && argv[i + 1]) opts.json = resolve(process.cwd(), argv[++i]);
     else if (a === "--keep-classic") opts.keepClassic = true;
     else if (a === "--workers" && argv[i + 1]) opts.workers = Number(argv[++i]);
@@ -1301,8 +1141,7 @@ function parseCli(argv) {
 
 async function isDaemonUp(port) {
   try {
-    await postJson(port, "/status");
-    return true;
+    return (await postJson(port, "/status")).photoMetric === PHOTO_METRIC;
   } catch {
     return false;
   }
@@ -1310,7 +1149,7 @@ async function isDaemonUp(port) {
 
 async function runEval(opts) {
   const { ALL_SPECIES } = await import("../src/species.ts");
-  const list = opts.species ?? ["Oak", "Stone pine", "Scots pine", "Beech", "Silver birch", "Weeping willow"];
+  const list = opts.species ?? photoOutlines.map((photo) => photo.name);
   const dnaBySpecies = {};
   if (opts.dna && list.length === 1) dnaBySpecies[list[0]] = opts.dna;
   for (const n of list) {
@@ -1322,19 +1161,22 @@ async function runEval(opts) {
     apply: opts.apply,
     bare: opts.bare,
     wind: opts.wind,
+    seed: opts.seed,
     withSheet: Boolean(opts.sheet),
     withClassic: opts.withClassic,
+    withStudio: opts.withStudio,
   });
 
+  assert.equal(out.photoMetric, PHOTO_METRIC, "Restart the Cambium daemon for photo outline scoring");
   for (const r of out.results) {
     const l = r.liveProfile;
     const c = r.classicProfile;
     const rp = r.refProfile;
     process.stdout.write(
-      `${r.species.padEnd(20)} ${String(r.ms).padStart(4)}ms  PScore=${r.score100.toFixed(1).padStart(5)}`
-        + `  r/H=${l.rOverH.toFixed(2)}(cls ${c ? c.rOverH.toFixed(2) : "n/a"})`
-        + `  base/H=${l.baseOverH.toFixed(2)}(cls ${c ? c.baseOverH.toFixed(2) : "n/a"})`
-        + `  poro=${l.skyPorosity.toFixed(2)}(ref ${rp ? rp.skyPorosity.toFixed(2) : "n/a"})`
+      `${r.species.padEnd(20)} ${String(r.ms).padStart(4)}ms  photo outline error=${r.photoErrorPercent === null ? "n/a" : r.photoErrorPercent.toFixed(1) + "%"}`
+        + `  r/H=${l.rOverH.toFixed(2)}${c ? ` (Classic ${c.rOverH.toFixed(2)})` : ""}`
+        + `  base/H=${l.baseOverH.toFixed(2)}${c ? ` (Classic ${c.baseOverH.toFixed(2)})` : ""}`
+        + `  poro=${l.skyPorosity.toFixed(2)}${rp ? ` (studio ${rp.skyPorosity.toFixed(2)})` : ""}`
         + `  ctr=${l.canopyContrastRatio.toFixed(2)}`
         + `  wire=${(l.perimeterWireShare * 100).toFixed(1)}%\n`,
     );
@@ -1353,10 +1195,36 @@ async function runEval(opts) {
   }
 }
 
+// Replay the geometry benchmark independently of both the tuner and the WebGPU camera.
+async function measurePhotoSeeds(opts) {
+  const { ALL_SPECIES } = await import("../src/species.ts");
+  const { growCambiumTree } = await import("../src/cambium.ts");
+  const seeds = [5, 37, 71, 113, 271, 457, 821, 1217];
+  const names = opts.species ?? photoOutlines.map(p => p.name);
+  const results = names.map(name => {
+    const sp = ALL_SPECIES.find(sp => sp.name === name);
+    const photo = outlineByName.get(name);
+    assert.ok(sp && photo, `No traced photograph for "${name}"`);
+    const size = { height: sp.height, crownRadius: sp.height * photo.crownRadius, crownBase: sp.height * photo.crownBase, trunkRadius: sp.trunkRadius };
+    const errors = seeds.map(seed => photoOutlineErr(grownOutline8Az(growCambiumTree(sp, size, seed), photo.bands).bands, photo));
+    const photoErrorPercent = errors.reduce((a, b) => a + b, 0) * 100 / seeds.length;
+    process.stdout.write(`${name.padEnd(14)} ${photoErrorPercent.toFixed(2)}% outline error\n`);
+    return { name, photo: photo.photo, seeds, errors, photoErrorPercent };
+  });
+  if (opts.json) {
+    mkdirSync(dirname(opts.json), { recursive: true });
+    writeFileSync(opts.json, JSON.stringify(results, null, 2) + "\n");
+  }
+}
+
 async function runTune(opts) {
   const { ALL_SPECIES } = await import("../src/species.ts");
-  const woody = ALL_SPECIES.filter((s) => s.architecture !== "palm").map((s) => s.name);
-  const targetNames = opts.species ?? (opts.all ? woody : ["Stone pine", "Scots pine", "Beech", "Silver birch", "Weeping willow"]);
+  const targetNames = [...new Set(opts.species ?? photoOutlines.map((photo) => photo.name))];
+  assert.ok(targetNames.length > 0, "Select at least one species with a photograph outline");
+  for (const name of targetNames) {
+    assert.ok(ALL_SPECIES.some((sp) => sp.name === name && sp.architecture !== "palm"), `Unknown Cambium species: "${name}"`);
+    assert.ok(outlineByName.has(name), `No photograph outline for "${name}"`);
+  }
 
   const t0 = Date.now();
   const nWorkers = Math.min(opts.workers, targetNames.length);
@@ -1369,7 +1237,7 @@ async function runTune(opts) {
       (speciesNames) =>
         new Promise((resolveW, rejectW) => {
           const w = new Worker(new URL(import.meta.url), {
-            workerData: { mode: "cpu-tune", speciesNames, iters: opts.iters, topK: opts.gpuTop },
+            workerData: { mode: "cpu-tune", speciesNames, iters: opts.iters, topK: Math.max(1, opts.gpuTop) },
           });
           w.on("message", resolveW);
           w.on("error", rejectW);
@@ -1382,73 +1250,68 @@ async function runTune(opts) {
 
   const gpuAvailable = opts.gpuTop > 0 && (await isDaemonUp(opts.port));
   if (opts.gpuTop > 0 && !gpuAvailable) {
-    process.stdout.write(`Warning: cambium-loop daemon not running on :${opts.port}; selecting purely by CPU score.\n`);
+    assert.ok(!opts.write, "Start the photo-scoring daemon, or select --gpu-top 0 to write using CPU outlines only");
+    process.stdout.write(`Photo-scoring daemon unavailable on :${opts.port}; using CPU outline error.\n`);
   } else if (gpuAvailable) {
-    process.stdout.write(`Phase B: Hot-WebGPU perceptual tournament (top ${opts.gpuTop}/species)...\n`);
+    process.stdout.write(`Phase B: WebGPU photo outline scoring (up to ${opts.gpuTop} finalists plus the current tree per species).\n`);
   }
+
+  // One plausible seed is insufficient to accept a crown. Compare each candidate
+  // to the same current tree on every seed and keep the mean in the report.
+  const renderSeeds = [7, 13, 29];
+  const gpuPhotoError = async (species, code) => {
+    let sum = 0;
+    for (const seed of renderSeeds) {
+      const res = await postJson(opts.port, "/eval", { species: [species], dnaBySpecies: { [species]: code }, apply: false, wind: 0, seed });
+      assert.equal(res.photoMetric, PHOTO_METRIC, "Restart the Cambium daemon for photo outline scoring");
+      const error = res.results[0]?.photoErrorPercent;
+      if (!Number.isFinite(error)) return null;
+      sum += error / 100;
+    }
+    return sum / renderSeeds.length;
+  };
 
   const chosen = [];
   for (const row of cpuRows) {
-    let bestCand = row.candidates[0];
-    let bestCombined = bestCand.cpuScore;
-    let bestGpuScore = null;
-    let bestMetrics = null;
-
-    if (gpuAvailable) {
-      for (const cand of row.candidates) {
-        const res = await postJson(opts.port, "/eval", {
-          species: [row.species],
-          dnaBySpecies: { [row.species]: cand.code },
-          apply: false,
-          wind: 0,
-        });
-        const r = res.results[0];
-        const combined = 0.45 * cand.cpuScore + 0.55 * r.score100;
-        if (bestGpuScore === null || combined > bestCombined) {
-          bestCombined = combined;
-          bestCand = cand;
-          bestGpuScore = r.score100;
-          bestMetrics = r.liveProfile;
-        }
+    const baseline = gpuAvailable ? await gpuPhotoError(row.species, row.currentCode) : row.currentPhotoError;
+    let best = { code: row.currentCode, cpuPhotoError: row.currentPhotoError };
+    let bestError = baseline;
+    for (const candidate of baseline === null ? [] : row.candidates) {
+      const error = gpuAvailable ? await gpuPhotoError(row.species, candidate.code) : candidate.cpuPhotoError;
+      if (error !== null && bestError !== null && error < bestError) {
+        best = candidate;
+        bestError = error;
       }
     }
-
+    const improved = best.code !== row.currentCode;
     chosen.push({
       species: row.species,
-      code: bestCand.code,
-      cpuScore: bestCand.cpuScore,
-      gpuScore: bestGpuScore,
-      combined: Number(bestCombined.toFixed(1)),
-      relHErr: bestCand.relHErr,
-      rErr: bestCand.rErr,
-      bErr: bestCand.bErr,
-      sumR2Ratio: bestCand.sumR2Ratio,
-      rGrad: bestCand.rGrad,
-      photoErr: bestCand.photoErr,
-      poro: bestMetrics ? Number(bestMetrics.skyPorosity.toFixed(2)) : null,
-      liveRH: bestMetrics ? Number(bestMetrics.rOverH.toFixed(2)) : null,
+      ...best,
+      photoUrl: outlineByName.get(row.species).photo,
+      metric: gpuAvailable ? "webgpu" : "cpu",
+      seeds: gpuAvailable ? renderSeeds : [11, 42],
+      photoErrorPercent: bestError === null ? null : bestError * 100,
+      baselinePhotoErrorPercent: baseline === null ? null : baseline * 100,
+      improved,
     });
-
+    const summary = baseline === null ? "unscored" : `${(baseline * 100).toFixed(2)}% → ${(bestError * 100).toFixed(2)}%`;
     process.stdout.write(
-      `  ${row.species.padEnd(20)} cpu=${bestCand.cpuScore.toFixed(1)}`
-        + (bestGpuScore !== null ? ` gpu=${bestGpuScore.toFixed(1)}` : "")
-        + ` R2x=${bestCand.sumR2Ratio.toFixed(2)} grad=${bestCand.rGrad.toFixed(2)}`
-        + ` err=(H ${bestCand.relHErr}%, R ${bestCand.rErr.toFixed(2)}, B ${bestCand.bErr.toFixed(2)})`
-        + (bestMetrics ? ` poro=${bestMetrics.skyPorosity.toFixed(2)}` : "")
-        + "\n",
+      `  ${row.species.padEnd(20)} photo outline error ${summary}`
+        + (improved ? "" : " (kept current DNA)") + "\n",
     );
   }
 
-  if (opts.write) {
+  const improved = chosen.filter((row) => row.improved);
+  if (opts.write && improved.length > 0) {
     const speciesFile = resolve(TREES_DIR, "src/species.ts");
     let src = readFileSync(speciesFile, "utf8");
-    for (const row of chosen) {
+    for (const row of improved) {
       const re = new RegExp(`(name:\\s*"${escapeRegExp(row.species)}",[\\s\\S]{0,180}?\\bdna:\\s*")CDNA1-[A-Za-z0-9_-]+(")`);
       assert.ok(re.test(src), `Failed to locate dna field for species "${row.species}" in src/species.ts`);
       src = src.replace(re, `$1${row.code}$2`);
     }
     writeFileSync(speciesFile, src, "utf8");
-    process.stdout.write(`Updated ${chosen.length} CDNA1 genotypes in ${speciesFile}\n`);
+    process.stdout.write(`Updated ${improved.length} CDNA1 genotypes in ${speciesFile}\n`);
     if (gpuAvailable) {
       const rel = await postJson(opts.port, "/reload", { clearClassic: false });
       process.stdout.write(`Reloaded live gallery daemon (${rel.reloadMs} ms)\n`);
@@ -1473,6 +1336,8 @@ if (isMainThread) {
     process.stdout.write(`Reloaded in ${out.reloadMs} ms\n`);
   } else if (opts.cmd === "eval") {
     await runEval(opts);
+  } else if (opts.cmd === "measure") {
+    await measurePhotoSeeds(opts);
   } else if (opts.cmd === "tune") {
     await runTune(opts);
   } else if (opts.cmd === "stop") {
@@ -1480,7 +1345,7 @@ if (isMainThread) {
     process.stdout.write("Stopped cambium-loop daemon.\n");
   } else {
     process.stderr.write(
-      "Usage: node tools/cambium-loop.mjs <serve|status|reload|eval|tune|stop> [options]\n",
+      "Usage: node tools/cambium-loop.mjs <serve|status|reload|eval|measure|tune|stop> [options]\n",
     );
     process.exit(1);
   }

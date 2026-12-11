@@ -409,7 +409,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Oak",
     latin: "Quercus robur",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiT2FrIiwicCI6MCwidGYiOjAsImxjIjoiIzQ3NjUyZSIsImJjIjoiIzYzNWM1MiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik9hayIsImciOlsxOC40MDgsMzQsMTM3LjUsMiwwLjQyLDAuNTIsMC4wNTYsMC40NjcsMC42OCwwLjY0LDAuMTYsMC41NiwwLjU2LDAuNjQsMC42OTEsMC4zMiw1Mi41LDE1LDAuNjYsMi4wOCw0LjksMC42NCwwLjYyLDAuNzgsMC40NTksNCwzLDAuMDgsMTIuNSwwLjE4LDAsMC44MDEsMC4yMTksOTUsOSwwLDAuNzQsMS4zNzQsMC44MiwwLjcyLDEuMzgsMSwwLDAuMTIsMC4xNSwwLDAsMC42MDksMC44MjldfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiT2FrIiwicCI6MCwidGYiOjAsImxjIjoiIzQ3NjUyZSIsImJjIjoiIzYzNWM1MiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik9hayIsImciOlsxOC40MDgsMzQsMTM3LjUsMiwwLjQyLDAuNTIsMC4wNTYsMC40NjcsMC42OCwwLjY0LDAuMTYsMC41NiwwLjU2LDAuNjQsMC42OTEsMC4zMiw1Mi41LDE1LDAuNjYsMi4wOCw0LjksMC42NCwwLjYyLDAuNzgsMC40NTksNCwzLDAuMDgsMTIuNSwwLjE4LDAsMC44MDEsMC4yNDcsOTUsOSwwLDAuNzQsMS4zNzQsMC44MiwwLjcyLDEuMzgsMSwwLDAuMTIsMC4xNSwwLDAsMC42MDksMC44MjldfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; TSO's
     // open-grown 20–30 m across on 18–24 m, wider than high (the photographed one in test/outlines.json,
@@ -626,7 +626,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Scots pine",
     latin: "Pinus sylvestris",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdHMgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM1NDZiNDgiLCJiYyI6IiNhODY0M2MiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU2NvdHMgcGluZSIsImciOlsyMSwzNCwxMzcuNSw0LDAuMTYsMC40OCwwLDAuMzQ4LDAuNzgsMC43NiwwLjIsMC41NiwwLjMyLDAuNTYsMC43MiwwLjY4LDY1LjQsMTUsMC42OCwyLjE2LDUuMiwwLjY2LDAuMzQsMC4zNSwwLjE2LDUsMywwLjA0LDcuNSwwLjA4LDAuNSwwLjg3NCwwLjQ4LDg0LDksMCwwLjY4LDAuODgsMS4yOCwwLjc4LDAuOTYsMSwwLDAuNjgsMCw1LDAsMC43MiwwLjc0XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdHMgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM1NDZiNDgiLCJiYyI6IiNhODY0M2MiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU2NvdHMgcGluZSIsImciOlsyMSwzNCwxMzcuNSw0LDAuMTYsMC40OCwwLDAuMzQ4LDAuNzgsMC43NiwwLjIsMC41NiwwLjMyLDAuNTYsMC43MiwwLjY4LDY1LjQsMTUsMC42OCwyLjE2LDUuMiwwLjY2LDAuMzQsMC4zNSwwLjE2LDUsMywwLjA0LDcuNSwwLjA4LDAuNSwwLjg3NCwwLjQ1Miw4NCw5LDAsMC42OCwwLjkyNSwxLjI4LDAuNzgsMC45NiwxLDAsMC42OCwwLDUsMCwwLjcyLDAuNzRdfQ",
     regions: ["great-britain", "denmark", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
     // photographed open-grown one (test/outlines.json), 0.43. Base: live crown 0.5–0.8 open-grown

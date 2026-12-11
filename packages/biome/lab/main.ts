@@ -352,7 +352,7 @@ async function start() {
 
   const growthAsked = query.get("growth");
   const initialGrowthModel: TreeGrowthModel =
-    growthAsked === "classic" || growthAsked === "seasonal" ? growthAsked : "cambium";
+    growthAsked === "classical" ? "classic" : growthAsked === "classic" || growthAsked === "seasonal" ? growthAsked : "cambium";
 
   const state = {
     studio: initialStudio,

@@ -278,11 +278,14 @@ export function scansSigOf(
   model: TreeGrowthModel,
 ): string {
   if (look !== "real") return look;
-  if (scans === false) return "real:none";
+  // Cambium packs include the reduced foliage meshes. An older pack may still
+  // supply grown variants, but its prototype geometry must be rebuilt.
+  const twigRecipe = model === "cambium" ? 2 : undefined;
+  if (scans === false) return twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
   const shootFoliage = scans?.shootFoliage ?? (model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
   const looks = scans?.looks ? cleanValue(scans.looks) : null;
-  return JSON.stringify({ real: true, shootFoliage, baked, looks });
+  return JSON.stringify({ real: true, shootFoliage, baked, looks, twigRecipe });
 }
 
 export function seasonalSigOf(seasonal: unknown): string {

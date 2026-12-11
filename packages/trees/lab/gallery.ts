@@ -49,6 +49,7 @@ import { SKY, makeGround, makeSky, sunAt, sunFromLeft, tintsFor } from "./stage"
 import { AGES_VIEW, ALL_VIEWS, GROUP, REFERENCE_SCREEN, REF_VIEWS, REF_VIEW_NAMES, type Screen, type Shot, type Standing, VIEWS, VIEW_NAMES, type ViewName, aspectOf, detailScale, groupSpacing, shotFor } from "./views";
 import { type FitSize, fitSizesFor, surveyTrunk } from "./courseSizes";
 import { agesRow, measured } from "./world";
+import { measureGalleryOutline } from "./outline";
 
 declare const __COMMIT__: string;
 
@@ -76,6 +77,10 @@ const WIND_HEADING = 37;
 type LookChoice = TreeLook | "all";
 
 interface Settings {
+  /** Extra fairway frame with only the tree visible, for comparison with a traced photograph. */
+  measureOutline?: boolean;
+  specimenRatios?: { crownRadius: number; crownBase: number };
+  seed?: number;
   look: LookChoice;
   growthModel: TreeGrowthModel;
   /** The species all the looks are drawn for. */
@@ -107,6 +112,7 @@ interface Settings {
 
 /** One picture: a species in a look from a view. */
 interface Cell {
+  outlineBands?: number[] | null;
   key: string;
   row: number;
   look: TreeLook;
@@ -122,6 +128,10 @@ interface Cell {
 
 /** What the script asks for (all of it may be left out: the page's own settings). */
 interface RenderAsk {
+  /** Extra fairway frame with only the tree visible, for comparison with a traced photograph. */
+  measureOutline?: boolean;
+  specimenRatios?: { crownRadius: number; crownBase: number };
+  seed?: number;
   look?: LookChoice;
   growthModel?: TreeGrowthModel;
   views?: ViewName[];
@@ -366,8 +376,14 @@ async function start() {
     // (At a course's size, its trunk as its species' for its height, as the game's survey leaves it; a palm's
     // the survey's own, 3 % of its height.)
     const one: TreeInstance = fit ? { x: 0, y: 0, z: 0, species: row, height: fit.height, crownRadius: fit.crownRadius, crownBase: fit.crownBase, ...(sp.architecture === "palm" ? { trunkRadius: surveyTrunk(fit.height) } : {}), ...(fit.stand ? { stand: fit.stand } : {}) } : { x: 0, y: 0, z: 0, species: row };
+    if (kind === "one" && s.specimenRatios && !fit) {
+      one.height = sp.height;
+      one.crownRadius = s.specimenRatios.crownRadius * sp.height;
+      one.crownBase = s.specimenRatios.crownBase * sp.height;
+      one.trunkRadius = sp.trunkRadius;
+    }
     const list: TreeInstance[] = kind === "group" ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : kind === "ages" ? agesRow(sp, row) : [one];
-    const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: seedFor(row) };
+    const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: s.seed ?? seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: s.seed ?? seedFor(row) };
     const trees = createTrees({
       trees: list,
       species,
@@ -489,6 +505,24 @@ async function start() {
     grabCtx.imageSmoothingEnabled = true;
     grabCtx.imageSmoothingQuality = "high";
     grabCtx.drawImage(renderer.domElement, 0, 0, w, h);
+    let outlineBands: number[] | null | undefined;
+    if (s.measureOutline && view === "fairway60") {
+      // Preserve the normal photo in grab. Measure a second, identical frame without its stage.
+      const background = scene.background;
+      try {
+        ground.mesh.visible = atmSky.visible = plainSky.visible = false;
+        scene.background = new THREE.Color(0xff00ff);
+        renderer.render(scene, camera);
+        const mask = make("canvas", { width: rw, height: rh }).getContext("2d")!;
+        mask.drawImage(renderer.domElement, 0, 0);
+        outlineBands = measureGalleryOutline(mask.getImageData(0, 0, rw, rh));
+      } finally {
+        ground.mesh.visible = true;
+        atmSky.visible = s.air;
+        plainSky.visible = !s.air;
+        scene.background = background;
+      }
+    }
     scene.remove(t.object);
     ground.mesh.material = plainGround;
     const readback = await Promise.race([
@@ -517,10 +551,10 @@ async function start() {
         }
       }, "image/png");
     });
-    return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit };
+    return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit, outlineBands };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${s.specimenRatios.crownRadius},${s.specimenRatios.crownBase}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -1230,6 +1264,9 @@ async function start() {
     if (ask.wind !== undefined) s.wind = ask.wind;
     if (ask.day !== undefined) s.day = ask.day;
     if (ask.style) s.style = ask.style;
+    s.measureOutline = ask.measureOutline;
+    s.seed = ask.seed;
+    s.specimenRatios = ask.specimenRatios;
     return s;
   };
   const dataUrl = (blob: Blob) =>
@@ -1253,7 +1290,7 @@ async function start() {
       const list = await renderSet(s, () => undefined);
       return {
         commit: await commitNow(),
-        cells: await Promise.all(list.map(async (c) => ({ species: species[c.row].name, row: c.row, look: c.look, view: c.view, tiers: c.tiers, shot: c.shot, dataURL: await dataUrl(c.blob) }))),
+        cells: await Promise.all(list.map(async (c) => ({ species: species[c.row].name, row: c.row, look: c.look, view: c.view, tiers: c.tiers, shot: c.shot, outlineBands: c.outlineBands, dataURL: await dataUrl(c.blob) }))),
       };
     },
     /** The contact sheet, as a PNG data URL, and the name Save set gives it. */

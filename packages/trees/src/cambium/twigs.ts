@@ -1091,6 +1091,18 @@ export function buildTwigPrototypes(
   return out;
 }
 
+function leafTriangleArea(position: ArrayLike<number>, indices: ArrayLike<number>, meta: ArrayLike<number>): number {
+  let sum = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    if (meta[indices[i] * 4] < 0.5) continue;
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2];
+    const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];
+    sum += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) * 0.5;
+  }
+  return sum;
+}
+
 /**
  * Build distance-banded 3D twig prototypes matching the exact `TwigForm` & `LeafSet` atlas UVs:
  * - `lod = 0` (`0..24 m`): full standalone Cambium hero 3D twig (`buildTwigPrototypes`)
@@ -1102,8 +1114,12 @@ export function buildTwigPrototypesLod(
   lod: 0 | 1 | 2,
   variantCount = 3,
   options?: TwigBuildOptions,
+  nearPrototypes?: readonly TwigPrototype[],
 ): TwigPrototype[] {
   if (lod === 0) return buildTwigPrototypes(form, variantCount, options);
+  // Comb conifers already carry complete needle sprays at distance. Increasing their
+  // area widened the photographed spruce silhouette at all four tested seeds.
+  const near = form === "conifer-comb" ? [] : nearPrototypes ?? buildTwigPrototypes(form, variantCount, options);
   const count = Math.max(1, Math.min(8, Math.round(variantCount)));
   const leafCm = options?.leafScaleCm ?? 9;
   const rBase = options?.tipRadiusM ?? 0.004;
@@ -1116,6 +1132,7 @@ export function buildTwigPrototypesLod(
   for (let vIdx = 0; vIdx < count; vIdx++) {
     const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197 + lod * 4099) ^ form.length * 97);
     const acc = new MeshAcc();
+    const blades: { start: number; origin: V3 }[] = [];
     const sheetW = leafSet?.size[0] ?? 1;
     const sheetH = leafSet?.size[1] ?? 1;
     const sprites = leafSet?.sprites ?? [];
@@ -1187,6 +1204,7 @@ export function buildTwigPrototypesLod(
 
       for (let i = 0; i < slots.length; i++) {
         const sSpec = slots[i];
+        blades.push({ start: acc.pos.length / 3, origin: sSpec.p });
         if (hasSprites && leafSet) {
           const sp = pickSprite(i);
           const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.44 * scaleComp * sSpec.sc, 0.15, 0.56);
@@ -1221,6 +1239,7 @@ export function buildTwigPrototypesLod(
       ];
       for (let i = 0; i < slots.length; i++) {
         const sSpec = slots[i];
+        blades.push({ start: acc.pos.length / 3, origin: sSpec.p });
         if (hasSprites && leafSet) {
           const sp = pickSprite(i * 2);
           const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.46 * scaleComp * sSpec.sc, 0.22, 0.72);
@@ -1247,6 +1266,20 @@ export function buildTwigPrototypesLod(
       }
     }
 
+    // A leaf scan and a whole conifer spray cover very different areas. Reducing
+    // both to the same number of cards thins oak and eucalyptus disproportionately.
+    // Recover the missing area at each blade's petiole, leaving the shoot attached.
+    const detailed = near[vIdx];
+    if (detailed) {
+      const referenceArea = leafTriangleArea(detailed.position, detailed.index, detailed.aLeafMeta);
+      const reducedArea = leafTriangleArea(acc.pos, acc.idx, acc.meta);
+      const gain = clamp(Math.sqrt(referenceArea * (lod === 1 ? 0.90 : 0.80) / Math.max(1e-8, reducedArea)), 1, 1.9);
+      for (let b = 0; b < blades.length; b++) {
+        const { start, origin } = blades[b];
+        const end = blades[b + 1]?.start ?? acc.pos.length / 3;
+        for (let k = start * 3; k < end * 3; k++) acc.pos[k] = origin[k % 3] + (acc.pos[k] - origin[k % 3]) * gain;
+      }
+    }
     out.push({
       form,
       spriteMapped: hasSprites,

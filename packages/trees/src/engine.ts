@@ -69,7 +69,7 @@ import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
-import { CAMBIUM_SUN_CARDINALS, type TwigForm, buildTwigPrototypesLod, speciesToCambiumDna } from "./cambium/index.ts";
+import { CAMBIUM_SUN_CARDINALS, type TwigForm, buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
@@ -1192,12 +1192,16 @@ function buildTwigPrototypeBank(
   usedSpecies: readonly number[],
   looks: readonly ScanLook[],
   scanned: boolean,
+  overrides: CambiumGrowthOptions["dna"],
   cookedReal?: CookedCambiumRealData | null,
 ) {
   const leafIds: string[] = [];
   const leafIdRepSpecies: number[] = [];
   const leafLayerOfSpecies = new Int32Array(Math.max(1, species.length));
-  const speciesDna = species.map((sp) => speciesToCambiumDna(sp));
+  const speciesDna = species.map((sp) => {
+    const compiled = speciesToCambiumDna(sp);
+    return overrides ? clampDna({ ...compiled, ...overrides }) : compiled;
+  });
   const speciesBucket = speciesDna.map((dna) => twigFormBucketOf(dna.twigForm));
   const bucketHasSpecies = new Uint8Array(TWIG_FORM_BUCKET_COUNT);
   const usedSet = new Set(usedSpecies);
@@ -1254,15 +1258,15 @@ function buildTwigPrototypeBank(
     const lSet = leafSet(sl.leaves);
     const b = speciesBucket[si];
     const opts = {
-      leafScaleCm: sl.leafCm || dna.leafScaleCm,
+      leafScaleCm: overrides?.leafScaleCm !== undefined ? dna.leafScaleCm : (sl.leafCm || dna.leafScaleCm),
       tipRadiusM: dna.tipRadiusMm * 0.001,
       leafDroop: dna.leafDroop,
       seed: 713 + si * 31,
       leafSet: scanned ? lSet : undefined,
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
-    const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts);
-    const lod2 = buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts);
+    const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
+    const lod2 = buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts, lod0);
     builtPerSpecies.set(si, [lod0, lod1, lod2]);
     for (let l = 0; l < 3; l++) {
       const list = l === 0 ? lod0 : l === 1 ? lod1 : lod2;
@@ -1929,7 +1933,7 @@ function resolveFoliageSetup(options: TreesOptions) {
     return shootFoliage && sl.spray === "tufts" && !!sl.cushion && !own?.cushion && !own?.cushionFar;
   };
   const foliageLook = (sp: TreeSpecies): ScanLook => {
-    let sl = scanLookOf(sp, scanOpts?.looks);
+    let sl = scanLookOf(sp, scanOpts?.looks, model === "cambium");
     // Mature Scots pine keeps greyer plates up its main limbs. The copper flakes are most
     // apparent toward the upper branches; don't wash an entire fork in the same orange.
     if ((seasonal || cambium) && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
@@ -2208,7 +2212,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
     let cambiumReal: CookedCambiumRealData | undefined;
     if (setup.useCambiumTwigs && grown.some((g) => !g.palm && (g.cambium?.twigs.count ?? 0) > 0)) {
       const packedReal = packCambiumRealAssets(grown, pre.plan.variants, boneRigs);
-      const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned);
+      const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned, options.cambium?.dna);
       cambiumReal = {
         ...packedReal,
         protoVerts: protoBank.protoVerts,
@@ -2520,7 +2524,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const cambiumReal: CookedCambiumRealData | null = activeCambiumTwigs
     ? (cookedGeom?.cambiumReal ?? packCambiumRealAssets(grown, plan.variants, boneRigs))
     : null;
-  const twigProtoBank = activeCambiumTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned, cambiumReal) : null;
+  const twigProtoBank = activeCambiumTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned, options.cambium?.dna, cambiumReal) : null;
   const speciesData = new Float32Array(Math.max(1, species.length) * SPECIES_ROWS * 4);
   /** The day and the style's bloom the species' bloom was last worked out for. */
   const bloomAt = { day: null as number | null, leafDay: null as number | null, bloom: style.bloom };
@@ -2529,7 +2533,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // (Its photographs: its bark's layers, the share of its height the lower gives way to the upper over,
       // its leaves' row of cards, its bark's scale on each, the upper's own colour where it has one (packed:
       // scans.ts), and its foot's colour where not its bark's.)
-      const sl = looks[i] ?? scanLookOf(s, scanOpts?.looks);
+      const sl = looks[i] ?? scanLookOf(s, scanOpts?.looks, useCambiumTwigs);
       const up = sl.upper;
       const foot = sl.barkFoot ? linear(sl.barkFoot) : null;
       const lower = barkIds.indexOf(sl.bark);
