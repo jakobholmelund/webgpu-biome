@@ -79,6 +79,7 @@ test("resolveBiomeDetail keeps trees.farMode === 'voxels' and clusters.voxelTree
     const d = biomeDetailForPreset(preset);
     assert.equal(d.clusters.voxelTrees, false, `${preset} keeps voxelTrees opt-in before A/B gate`);
   }
+  assert.equal(biomeDetailForPreset("ultra").clusters.voxelHandoffDist, 122);
 
   const viaFar = resolveBiomeDetail(biomeDetailForPreset("ultra"), { trees: { farMode: "voxels" } });
   assert.equal(viaFar.trees.farMode, "voxels");

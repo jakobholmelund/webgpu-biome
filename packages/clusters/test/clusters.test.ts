@@ -639,6 +639,49 @@ describe("webgpu-clusters frustum, cone culling, analytic derivatives, and Hi-Z 
       isSphereOccludedHiZCpu(hiz, levels, { u0: 0.7, v0: 0.7, u1: 0.99, v1: 0.99, nearDepth: 0.2, diamPx: 40, crossesNear: false, offscreen: false }),
       false,
     );
+
+    // Tight 4x4 mip tap check on 64x64 Hi-Z with an opaque wall in [4..36] x [4..36] and sky (0.0) outside:
+    // Old coarse 2x2 tap at mip=5 leaked into sky; <= 4x4 tap at mip=3 stays inside the wall and occludes!
+    const wLevels = computeHiZMipLevels(64, 64);
+    const wTotal = wLevels.reduce((s, l) => s + l.width * l.height, 0);
+    const wHiz = new Float32Array(wTotal);
+    for (let y = 4; y <= 36; y++) {
+      for (let x = 4; x <= 36; x++) {
+        wHiz[y * 64 + x] = 0.65;
+      }
+    }
+    downsampleHiZMinCpu(wHiz, wLevels);
+    assert.equal(
+      isSphereOccludedHiZCpu(wHiz, wLevels, {
+        u0: 8 / 64,
+        v0: 8 / 64,
+        u1: 31 / 64,
+        v1: 31 / 64,
+        nearDepth: 0.25,
+        diamPx: 48,
+        crossesNear: false,
+        offscreen: false,
+      }),
+      true,
+    );
+
+    // Punch a single 1-texel sky pinhole at (18, 18) inside the wall -> conservative Hi-Z must NOT occlude
+    wHiz.fill(0, 64 * 64);
+    wHiz[18 * 64 + 18] = 0.0;
+    downsampleHiZMinCpu(wHiz, wLevels);
+    assert.equal(
+      isSphereOccludedHiZCpu(wHiz, wLevels, {
+        u0: 8 / 64,
+        v0: 8 / 64,
+        u1: 31 / 64,
+        v1: 31 / 64,
+        nearDepth: 0.25,
+        diamPx: 48,
+        crossesNear: false,
+        offscreen: false,
+      }),
+      false,
+    );
   });
 
   it("rasterizes adjacent triangles in SW with zero gaps/overlaps via strict top-left rule", () => {

@@ -36,6 +36,15 @@ const MAT_BROADLEAF = 3;
 const MAT_WEEPING = 4;
 const MAT_PALM = 5;
 
+function parseOnlyFilter(argv) {
+  const idx = argv.indexOf("--only");
+  if (idx < 0) return null;
+  const val = argv[idx + 1] ?? "";
+  return new Set(val.split(",").map((s) => s.trim()).filter(Boolean));
+}
+
+const ONLY_FILTER = parseOnlyFilter(process.argv.slice(2));
+
 function hexToLinear(hex) {
   const clean = hex.replace("#", "");
   const r = parseInt(clean.slice(0, 2), 16) / 255;
@@ -145,8 +154,9 @@ function writeRmesh(mesh, filePath) {
   return { vertCount, triCount, bytes: total };
 }
 
-/** Add a closed, watertight tapered tube along a 3D spine for trunk/limb prototypes. */
-function addWatertightTube(mb, spine, radii, sides, bone, barkCol) {
+/** Add a closed, watertight tapered tube along a 3D spine for trunk/limb prototypes.
+ * `aspect > 1` builds circular branch cross-sections in scaled world space (`y * aspect`). */
+function addWatertightTube(mb, spine, radii, sides, bone, barkCol, aspect = 1.0, flute = true) {
   const nRings = spine.length;
   const ringStarts = [];
   let prevU = [1, 0, 0];
@@ -155,8 +165,8 @@ function addWatertightTube(mb, spine, radii, sides, bone, barkCol) {
     const p = spine[r];
     const pPrev = spine[Math.max(0, r - 1)];
     const pNext = spine[Math.min(nRings - 1, r + 1)];
-    const t = norm3(pNext[0] - pPrev[0], pNext[1] - pPrev[1], pNext[2] - pPrev[2]);
-    // Parallel-transport frame to prevent twisting
+    const t = norm3(pNext[0] - pPrev[0], (pNext[1] - pPrev[1]) * aspect, pNext[2] - pPrev[2]);
+    // Parallel-transport frame in isotropic world space to prevent twisting and oval flattening
     let ux = prevU[0] - t[0] * (prevU[0] * t[0] + prevU[1] * t[1] + prevU[2] * t[2]);
     let uy = prevU[1] - t[1] * (prevU[0] * t[0] + prevU[1] * t[1] + prevU[2] * t[2]);
     let uz = prevU[2] - t[2] * (prevU[0] * t[0] + prevU[1] * t[1] + prevU[2] * t[2]);
@@ -174,13 +184,14 @@ function addWatertightTube(mb, spine, radii, sides, bone, barkCol) {
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       // Slight natural root buttress fluting near ground (`r <= 2`)
-      const flare = r <= 2 ? 1 + (1 - r / 2) * 0.14 * Math.cos(a * 5 + 0.4) : 1;
-      const nx = u[0] * ca + v[0] * sa;
-      const ny = u[1] * ca + v[1] * sa;
-      const nz = u[2] * ca + v[2] * sa;
+      const flare = flute && r <= 2 ? 1 + (1 - r / 2) * 0.14 * Math.cos(a * 5 + 0.4) : 1;
+      const nxW = u[0] * ca + v[0] * sa;
+      const nyW = u[1] * ca + v[1] * sa;
+      const nzW = u[2] * ca + v[2] * sa;
+      const nLocal = norm3(nxW, nyW * aspect, nzW);
       mb.addVertex(
-        [p[0] + nx * rad * flare, p[1] + ny * rad * flare, p[2] + nz * rad * flare],
-        [nx, ny, nz],
+        [p[0] + nxW * rad * flare, p[1] + (nyW * rad * flare) / aspect, p[2] + nzW * rad * flare],
+        nLocal,
         [s / sides, vCoord],
       );
     }
@@ -196,7 +207,7 @@ function addWatertightTube(mb, spine, radii, sides, bone, barkCol) {
     }
   }
 
-  // Bottom cap (outward normal pointing -t)
+  // Bottom cap
   const botCenter = mb.addVertex(spine[0], [0, -1, 0], [0.5, 0]);
   for (let s = 0; s < sides; s++) {
     const sn = (s + 1) % sides;
@@ -234,39 +245,88 @@ function buildTrunkSpire() {
 function buildTrunkFork() {
   const mb = createMeshBuilder();
   const barkCol = [0.22, 0.17, 0.12];
-  // Slender tapered main bole up to fork (`y = -0.05 .. 0.56`)
+  // Normalized trunk scaling has `yScale / xzScale ~ 18`; build branch cross-sections in aspect-compensated space.
+  const ASPECT = 18.0;
+
+  // 1. Tapering main bole up to primary crown fork (`y = -0.05 .. 0.62`)
   const mainSpine = [];
   const mainRadii = [];
   const steps = 12;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const y = -0.05 + t * 0.61;
-    const x = Math.sin(t * 1.9) * 0.05 * t * t;
-    const z = Math.sin(t * 1.3 + 0.7) * 0.04 * t * t;
+    const y = -0.05 + t * 0.67;
+    const x = Math.sin(t * 1.8) * 0.08 * t * t;
+    const z = Math.sin(t * 1.4 + 0.6) * 0.06 * t * t;
     mainSpine.push([x, y, z]);
-    const flare = Math.exp(-Math.max(0, y) * 10.0) * 0.26;
-    mainRadii.push(Math.max(0.28, 0.96 - t * 0.54 + flare));
+    const flare = Math.exp(-Math.max(0, y) * 10.0) * 0.28;
+    mainRadii.push(Math.max(0.32, 0.96 - t * 0.60 + flare));
   }
-  addWatertightTube(mb, mainSpine, mainRadii, 12, 0, barkCol);
+  addWatertightTube(mb, mainSpine, mainRadii, 12, 0, barkCol, ASPECT, true);
 
-  // 4 gracefully tapering primary scaffold limbs arching outward into the lower/mid crown
-  const limbAngles = [0.35, 1.95, 3.55, 5.10];
+  // 2. Central ascending leader (`y = 0.56 .. 1.24`) + 2 upper crown forks so center never reads empty in winter
+  const leaderSpine = [];
+  const leaderRadii = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const y = 0.56 + t * 0.68;
+    const x = 0.04 + Math.sin(t * 2.6 + 0.4) * 0.72 * t;
+    const z = -0.03 + Math.cos(t * 2.2) * 0.55 * t;
+    leaderSpine.push([x, y, z]);
+    leaderRadii.push(Math.max(0.065, 0.34 * Math.pow(1 - t * 0.85, 1.35)));
+  }
+  addWatertightTube(mb, leaderSpine, leaderRadii, 8, 0, barkCol, ASPECT, false);
+
+  const buildBranchSegment = (p0, dirAzimuth, dReach, yRise, rStart, rEnd, stepsCount, sides, curveSign = 1) => {
+    const bSpine = [];
+    const bRadii = [];
+    for (let i = 0; i <= stepsCount; i++) {
+      const t = i / stepsCount;
+      const bend = Math.sin(t * Math.PI) * 0.22 * curveSign;
+      const a = dirAzimuth + bend;
+      const rOut = Math.pow(t, 0.92) * dReach;
+      const y = p0[1] + yRise * (0.65 * Math.sin(t * Math.PI * 0.52) + 0.35 * t);
+      const pt = [p0[0] + Math.cos(a) * rOut, y, p0[2] + Math.sin(a) * rOut];
+      bSpine.push(pt);
+      bRadii.push(Math.max(0.04, rStart + (rEnd - rStart) * Math.pow(t, 0.85)));
+    }
+    addWatertightTube(mb, bSpine, bRadii, sides, 0, barkCol, ASPECT, false);
+    return bSpine;
+  };
+
+  // Two upper forks off the central leader reaching high into the bare winter dome (`y ~ 1.30`)
+  buildBranchSegment(leaderSpine[5], 1.15, 2.5, 0.36, 0.14, 0.06, 6, 6, 1);
+  buildBranchSegment(leaderSpine[7], 4.25, 2.2, 0.28, 0.11, 0.055, 6, 6, -1);
+
+  // 3. Five staggered primary scaffold limbs -> 10 secondary boughs -> 12 fine tapering winter twigs
+  const limbAngles = [0.28, 1.52, 2.74, 3.98, 5.18];
   for (let li = 0; li < limbAngles.length; li++) {
     const ang = limbAngles[li];
-    const startY = 0.42 + (li % 2) * 0.08;
-    const endY = 0.86 + (li % 3) * 0.04;
-    const reach = 2.6 + (li % 2) * 0.85;
-    const lSpine = [];
-    const lRadii = [];
-    const lSteps = 8;
-    for (let i = 0; i <= lSteps; i++) {
-      const t = i / lSteps;
-      const rOut = Math.pow(t, 0.9) * reach;
-      const y = startY + (endY - startY) * Math.sin(t * Math.PI * 0.52);
-      lSpine.push([Math.cos(ang) * rOut, y, Math.sin(ang) * rOut]);
-      lRadii.push(Math.max(0.045, 0.28 * Math.pow(1 - t, 1.35)));
+    const startY = 0.42 + (li % 3) * 0.065;
+    const reach = 4.2 + (li % 2) * 1.1;
+    const yRise = 0.44 + (li % 2) * 0.08;
+    const pStart = [
+      Math.cos(ang) * 0.16,
+      startY,
+      Math.sin(ang) * 0.16,
+    ];
+    const primary = buildBranchSegment(pStart, ang, reach, yRise, 0.30, 0.115, 8, 8, li % 2 === 0 ? 1 : -1);
+
+    // Secondary fork A (mid-limb, ascending into upper mid-crown)
+    const secAOrigin = primary[4];
+    const secAAng = ang + (li % 2 === 0 ? 0.58 : -0.54);
+    const secA = buildBranchSegment(secAOrigin, secAAng, 2.9, 0.34, 0.15, 0.075, 6, 6, -1);
+
+    // Secondary fork B (outer-limb continuation sweeping upward toward outer dome)
+    const secBOrigin = primary[7];
+    const secBAng = ang + (li % 2 === 0 ? -0.46 : 0.48);
+    const secB = buildBranchSegment(secBOrigin, secBAng, 2.6, 0.28, 0.125, 0.065, 6, 6, 1);
+
+    // Fine outer winter twigs splitting from secondary tips (`y <= 1.31`, radius >= 0.052)
+    buildBranchSegment(secA[3], secAAng - 0.52, 1.75, 0.20, 0.09, 0.052, 4, 5, 1);
+    buildBranchSegment(secB[4], secBAng + 0.48, 1.65, 0.17, 0.085, 0.052, 4, 5, -1);
+    if (li < 2) {
+      buildBranchSegment(secA[5], secAAng + 0.38, 1.45, 0.16, 0.078, 0.050, 4, 5, -1);
     }
-    addWatertightTube(mb, lSpine, lRadii, 8, 0, barkCol);
   }
   return mb;
 }
@@ -582,6 +642,7 @@ try {
 
   let totalBytes = 0;
   for (const spec of specs) {
+    if (ONLY_FILTER && !ONLY_FILTER.has(spec.name)) continue;
     const t0 = performance.now();
     const res = spec.build();
     const mb = spec.kind === "trunk" ? res : res.mb;

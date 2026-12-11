@@ -1774,8 +1774,10 @@ export class ClusterRenderer {
 
   /** Toggle freezing the culling camera & prev-frame Hi-Z (for inspecting the frozen frustum/occlusion cut). */
   setFreezeCullingCamera(frozen: boolean): void {
-    this.freezeCullingCamera = frozen;
-    if (frozen) {
+    const next = Boolean(frozen);
+    if (next === this.freezeCullingCamera) return;
+    this.freezeCullingCamera = next;
+    if (next) {
       if (!this.frozenCullCamera && this.lastViewCamera) {
         this.frozenCullCamera = {
           viewProj: this.lastViewCamera.viewProj.slice(),

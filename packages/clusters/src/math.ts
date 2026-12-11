@@ -793,7 +793,7 @@ export function projectSphereScreenBoundsExact(
 }
 
 /**
- * Conservative reversed-Z Hi-Z occlusion test (`true` if sphere is strictly behind all 2x2 mip texels).
+ * Conservative reversed-Z Hi-Z occlusion test (`true` if sphere is strictly behind all <= 4x4 mip texels).
  * Matches WGSL `isOccludedHiZ`.
  */
 export function isSphereOccludedHiZCpu(
@@ -812,19 +812,29 @@ export function isSphereOccludedHiZCpu(
   const py0 = clamp(Math.floor(proj.v0 * hizH), 0, hizH - 1);
   const py1 = clamp(Math.floor(proj.v1 * hizH), 0, hizH - 1);
   const span = Math.max(px1 - px0 + 1, py1 - py0 + 1);
-  const mip = Math.min(levels.length - 1, Math.max(0, Math.ceil(Math.log2(Math.max(1, span)))));
-  const lv = levels[mip];
+  let mip = Math.min(levels.length - 1, Math.max(0, Math.ceil(Math.log2(Math.max(1, span))) - 2));
+  let lv = levels[mip];
 
-  const tx0 = Math.min(lv.width - 1, px0 >> mip);
-  const tx1 = Math.min(lv.width - 1, px1 >> mip);
-  const ty0 = Math.min(lv.height - 1, py0 >> mip);
-  const ty1 = Math.min(lv.height - 1, py1 >> mip);
+  let tx0 = Math.min(lv.width - 1, px0 >> mip);
+  let tx1 = Math.min(lv.width - 1, px1 >> mip);
+  let ty0 = Math.min(lv.height - 1, py0 >> mip);
+  let ty1 = Math.min(lv.height - 1, py1 >> mip);
+  if ((tx1 - tx0 > 3 || ty1 - ty0 > 3) && mip + 1 < levels.length) {
+    mip += 1;
+    lv = levels[mip];
+    tx0 = Math.min(lv.width - 1, px0 >> mip);
+    tx1 = Math.min(lv.width - 1, px1 >> mip);
+    ty0 = Math.min(lv.height - 1, py0 >> mip);
+    ty1 = Math.min(lv.height - 1, py1 >> mip);
+  }
 
-  const d00 = hizBuf[lv.offset + ty0 * lv.width + tx0];
-  const d10 = hizBuf[lv.offset + ty0 * lv.width + tx1];
-  const d01 = hizBuf[lv.offset + ty1 * lv.width + tx0];
-  const d11 = hizBuf[lv.offset + ty1 * lv.width + tx1];
-  const occMin = Math.min(d00, d10, d01, d11);
+  let occMin = 1.0;
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const d = hizBuf[lv.offset + ty * lv.width + tx];
+      if (d < occMin) occMin = d;
+    }
+  }
 
   return proj.nearDepth + 1e-5 < occMin;
 }

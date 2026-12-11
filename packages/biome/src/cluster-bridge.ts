@@ -123,6 +123,7 @@ export interface BiomeClusterBridge {
     env: ClusterBridgeRenderEnv,
     detail: BiomeClusterDetail,
     depthTexForTrees: THREE.DepthTexture | null,
+    occluderDepthTex?: THREE.DepthTexture | null,
   ): void;
   dispose(): void;
 }
@@ -237,7 +238,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   let treeMaterialsDirty = treeMaterials.length > 0;
   let pendingBoneBuf: GPUBuffer | null = null;
   let pendingBoneCount = 0;
-  let voxelHandoff = { start: 58, end: 80, active: false };
+  let voxelHandoff = { start: 111, end: 133, active: false };
   let activeMeshSig = "";
   let instancesDirty = true;
   let reflectionDirty = true;
@@ -633,7 +634,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       );
     },
 
-    renderMainAndFoldHiZ(renderer, camera, env, detail, depthTexForTrees): void {
+    renderMainAndFoldHiZ(renderer, camera, env, detail, depthTexForTrees, occluderDepthTex): void {
       if ((!rocksEnabled && !voxelTreesEnabled) || gpuActiveInstanceCount() === 0) {
         mesh.visible = false;
         return;
@@ -713,12 +714,13 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
 
       cr.setFreezeCullingCamera(detail.freezeCulling);
 
-      // Conservatives-only fold of current-frame terrain depth prepass into Hi-Z mip 0 so distant rocks
-      // and voxel trees behind hills/ridges are occluded in Pass 1 & Pass 2.
-      const extDepthGpu = depthTexForTrees ? gpuTexOf(renderer, depthTexForTrees, false) : null;
+      // Conservatives-only fold of current-frame opaque occluder depth prepass into Hi-Z mip 0 so distant rocks
+      // and voxel trees behind ridges or near Cambium trunks/foliage are occluded in Pass 1 & Pass 2.
+      const occSource = occluderDepthTex ?? depthTexForTrees;
+      const extDepthGpu = occSource ? gpuTexOf(renderer, occSource, false) : null;
       if (extDepthGpu) {
-        const dw = (depthTexForTrees!.image as { width?: number })?.width ?? extDepthGpu.width ?? 256;
-        const dh = (depthTexForTrees!.image as { height?: number })?.height ?? extDepthGpu.height ?? 128;
+        const dw = (occSource!.image as { width?: number })?.width ?? extDepthGpu.width ?? 256;
+        const dh = (occSource!.image as { height?: number })?.height ?? extDepthGpu.height ?? 128;
         cr.setExternalOccluderDepth(extDepthGpu, dw, dh, Boolean(renderer.reversedDepthBuffer));
       } else {
         cr.setExternalOccluderDepth(null);
@@ -732,7 +734,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         forceHwOnly: detail.forceHwOnly,
         sunDir: env.sunDir,
         sunIntensity: env.biomeEnv.sunIntensity ?? 1.0,
-        buildHiZ: Boolean(depthTexForTrees),
+        buildHiZ: Boolean(depthTexForTrees || occluderDepthTex),
         voxelHandoff: voxelTreesEnabled ? voxelHandoff : undefined,
       });
 

@@ -1029,20 +1029,29 @@ fn isOccludedHiZ(
   let py1 = clamp(i32(floor(proj.uvMax.y * f32(hizH))), 0, maxY);
 
   let span = max(px1 - px0 + 1, py1 - py0 + 1);
-  let rawMip = i32(ceil(log2(f32(max(1, span)))));
-  let mip = u32(clamp(rawMip, 0, i32(mipCount) - 1));
+  let rawMip = max(0, i32(ceil(log2(f32(max(1, span))))) - 2);
+  var mip = u32(clamp(rawMip, 0, i32(mipCount) - 1));
 
-  let mipDims = vec2i(textureDimensions(hizTex, i32(mip)));
-  let tx0 = min(mipDims.x - 1, px0 >> mip);
-  let tx1 = min(mipDims.x - 1, px1 >> mip);
-  let ty0 = min(mipDims.y - 1, py0 >> mip);
-  let ty1 = min(mipDims.y - 1, py1 >> mip);
+  var mipDims = vec2i(textureDimensions(hizTex, i32(mip)));
+  var tx0 = min(mipDims.x - 1, px0 >> mip);
+  var tx1 = min(mipDims.x - 1, px1 >> mip);
+  var ty0 = min(mipDims.y - 1, py0 >> mip);
+  var ty1 = min(mipDims.y - 1, py1 >> mip);
+  if (((tx1 - tx0) > 3 || (ty1 - ty0) > 3) && (mip + 1u) < mipCount) {
+    mip = mip + 1u;
+    mipDims = vec2i(textureDimensions(hizTex, i32(mip)));
+    tx0 = min(mipDims.x - 1, px0 >> mip);
+    tx1 = min(mipDims.x - 1, px1 >> mip);
+    ty0 = min(mipDims.y - 1, py0 >> mip);
+    ty1 = min(mipDims.y - 1, py1 >> mip);
+  }
 
-  let d00 = textureLoad(hizTex, vec2i(tx0, ty0), i32(mip)).x;
-  let d10 = textureLoad(hizTex, vec2i(tx1, ty0), i32(mip)).x;
-  let d01 = textureLoad(hizTex, vec2i(tx0, ty1), i32(mip)).x;
-  let d11 = textureLoad(hizTex, vec2i(tx1, ty1), i32(mip)).x;
-  let occMin = min(min(d00, d10), min(d01, d11));
+  var occMin = 1.0;
+  for (var ty = ty0; ty <= ty1; ty = ty + 1) {
+    for (var tx = tx0; tx <= tx1; tx = tx + 1) {
+      occMin = min(occMin, textureLoad(hizTex, vec2i(tx, ty), i32(mip)).x);
+    }
+  }
 
   return proj.nearDepth + 1e-5 < occMin;
 }
@@ -2506,21 +2515,38 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
 
-  // Optional conservative fold of external opaque occluder depth (e.g. current-frame 256x128 terrain prepass).
-  // Uses a 3x3 minimum footprint in reversed-Z so silhouettes/ridges can never falsely occlude clusters.
+  // Optional conservative fold of external opaque occluder depth (e.g. 256x128 terrain prepass or
+  // 512x256 terrain + near Cambium tree prepass). Uses crisp 2x2 min when extW >= 384 so near trunks
+  // stay sharp without eroding into adjacent sky pixels, and 3x3 min on coarser targets.
   if (uHiZ.extW > 0u && uHiZ.extH > 0u) {
     let eMaxX = i32(uHiZ.extW) - 1;
     let eMaxY = i32(uHiZ.extH) - 1;
-    let ex = clamp(i32(floor((f32(gid.x) + 0.5) / f32(max(1u, uHiZ.dstW)) * f32(uHiZ.extW))), 0, eMaxX);
-    let ey = clamp(i32(floor((f32(gid.y) + 0.5) / f32(max(1u, uHiZ.dstH)) * f32(uHiZ.extH))), 0, eMaxY);
     var extMin = 1.0;
-    for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
-      let cy = clamp(ey + oy, 0, eMaxY);
-      for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
-        let cx = clamp(ex + ox, 0, eMaxX);
-        let raw = textureLoad(extDepthTex, vec2i(cx, cy), 0);
-        let rev = select(1.0 - raw, raw, uHiZ.extRevZ != 0u);
-        extMin = min(extMin, rev);
+    if (uHiZ.extW >= 384u) {
+      let fx = (f32(gid.x) + 0.5) / f32(max(1u, uHiZ.dstW)) * f32(uHiZ.extW) - 0.5;
+      let fy = (f32(gid.y) + 0.5) / f32(max(1u, uHiZ.dstH)) * f32(uHiZ.extH) - 0.5;
+      let ex0 = clamp(i32(floor(fx)), 0, eMaxX);
+      let ey0 = clamp(i32(floor(fy)), 0, eMaxY);
+      let ex1 = min(eMaxX, ex0 + 1);
+      let ey1 = min(eMaxY, ey0 + 1);
+      for (var cy: i32 = ey0; cy <= ey1; cy = cy + 1) {
+        for (var cx: i32 = ex0; cx <= ex1; cx = cx + 1) {
+          let raw = textureLoad(extDepthTex, vec2i(cx, cy), 0);
+          let rev = select(1.0 - raw, raw, uHiZ.extRevZ != 0u);
+          extMin = min(extMin, rev);
+        }
+      }
+    } else {
+      let ex = clamp(i32(floor((f32(gid.x) + 0.5) / f32(max(1u, uHiZ.dstW)) * f32(uHiZ.extW))), 0, eMaxX);
+      let ey = clamp(i32(floor((f32(gid.y) + 0.5) / f32(max(1u, uHiZ.dstH)) * f32(uHiZ.extH))), 0, eMaxY);
+      for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+        let cy = clamp(ey + oy, 0, eMaxY);
+        for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+          let cx = clamp(ex + ox, 0, eMaxX);
+          let raw = textureLoad(extDepthTex, vec2i(cx, cy), 0);
+          let rev = select(1.0 - raw, raw, uHiZ.extRevZ != 0u);
+          extMin = min(extMin, rev);
+        }
       }
     }
     minD = max(minD, extMin * 0.96);

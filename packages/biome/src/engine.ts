@@ -657,6 +657,19 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   depthScene.add(depthMesh);
   if (!rocksUsingClusters) depthScene.add(rocks.depthGroup);
 
+  // Lazy 512x256 terrain + near Cambium tree occluder depth target for `ClusterRenderer` Hi-Z culling
+  // when `voxelTrees` is active (allocated on demand and never shared with `trees.setDepthTexture`).
+  let treeOccluderTex: THREE.DepthTexture | null = null;
+  let treeOccluderRt: THREE.RenderTarget | null = null;
+  const ensureTreeOccluderRt = (): THREE.RenderTarget => {
+    if (!treeOccluderTex || !treeOccluderRt) {
+      treeOccluderTex = new THREE.DepthTexture(512, 256);
+      treeOccluderTex.type = THREE.FloatType;
+      treeOccluderRt = new THREE.RenderTarget(512, 256, { depthBuffer: true, depthTexture: treeOccluderTex });
+    }
+    return treeOccluderRt;
+  };
+
   // Half-resolution MSAA=4 planar reflection target for Water v3 (so alphaToCoverage tree foliage stays crisp).
   const reflRt = water
     ? new THREE.RenderTarget(512, 320, { samples: 4, type: THREE.HalfFloatType, depthBuffer: true })
@@ -1816,6 +1829,56 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       }
 
       {
+        const tOcc0 = performance.now();
+        let clusterOccluderDepth: THREE.DepthTexture | null = depthForHiZFold;
+        if (voxelTreesActive && detail.clusters.enableHiZ) {
+          const occRt = ensureTreeOccluderRt();
+          const visGuardOcc = new VisibilityGuard();
+          const prevRtOcc = renderer.getRenderTarget();
+          const prevAutoClearOcc = renderer.autoClear;
+          const prevOccMode = trees.detail.occlusion;
+          const prevTreeRange = trees.detail.range;
+          try {
+            // Restrict near occluder depth strictly in front of the handoff band so handoff trees
+            // never write depth that could self-occlude their voxel counterparts.
+            trees.detail.occlusion = occlusionMode;
+            trees.setDepthTexture(occlusionMode === "depth" ? depthTex : null);
+            trees.detail.range = Math.max(20, voxelHandoffStart - 2);
+            trees.setShadowPass(true, _camPos);
+            trees.update(renderer, camera, timeS, true);
+
+            renderer.autoClear = true;
+            renderer.setRenderTarget(occRt);
+            renderer.clear();
+            renderer.render(depthScene, camera);
+
+            visGuardOcc.hideAll([
+              sky.mesh,
+              horizon.object,
+              ground.mesh,
+              water?.mesh,
+              grass.object,
+              flora.object,
+              litter.object,
+              particles.object,
+              rocks.object,
+              clusterBridge.mesh,
+              cbtBridge.mesh,
+            ]);
+            renderer.autoClear = false;
+            renderer.render(group, camera);
+            clusterOccluderDepth = treeOccluderTex;
+          } finally {
+            trees.setShadowPass(false);
+            trees.detail.occlusion = prevOccMode;
+            trees.detail.range = prevTreeRange;
+            renderer.autoClear = prevAutoClearOcc;
+            renderer.setRenderTarget(prevRtOcc);
+            visGuardOcc.restore();
+          }
+          tDepthMs += performance.now() - tOcc0;
+        }
+
         const atmo = climate.atmosphere;
         const mieExt = 5.5e-5 * atmo.mie * atmo.turbidity * atmo.hazeDensity;
         const betaExt: [number, number, number] = [
@@ -1872,6 +1935,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
           },
           detail.clusters,
           depthForHiZFold,
+          clusterOccluderDepth,
         );
 
         cbtBridge.renderMainAndFoldHiZ(
@@ -2019,6 +2083,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
       vsmRenderer?.dispose();
       vsmRenderer = null;
       shadows.dispose();
+      treeOccluderRt?.dispose();
+      treeOccluderTex?.dispose();
+      treeOccluderRt = null;
+      treeOccluderTex = null;
       depthRt.dispose();
       depthTex.dispose();
       depthMat.dispose();

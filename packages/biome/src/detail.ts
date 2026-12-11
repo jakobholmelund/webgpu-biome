@@ -38,7 +38,7 @@ export interface BiomeClusterDetail {
 export const DEFAULT_CLUSTER_DETAIL: BiomeClusterDetail = {
   enabled: true,
   voxelTrees: false,
-  voxelHandoffDist: 86,
+  voxelHandoffDist: 122,
   tau: 1.0,
   shadowErrorTexels: 1.5,
   enableHiZ: true,
