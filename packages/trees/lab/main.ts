@@ -1303,6 +1303,7 @@ async function start() {
   let refreshCompareUi = () => {};
   let refreshDnaUi = () => {};
   let syncWorkingDnaFromSpecies = () => {};
+  let refreshBranchPattern = () => {};
   const regrow = async (): Promise<boolean> => {
     clearTimeout(growTimer);
     const problems = problemsOfAll();
@@ -1439,12 +1440,14 @@ async function start() {
     history.replaceState(null, "", url);
     return regrow();
   };
-  const refreshGrowthModel = segment<TreeGrowthModel>(
+  const refreshGrowthButtons = segment<TreeGrowthModel>(
     el("growth-model"),
     [["Classic", "classic"], ["Seasonal", "seasonal"], ["Cambium", "cambium"]],
     () => state.growthModel,
     (model) => void setGrowthModel(model),
   );
+
+  const refreshGrowthModel = () => { refreshGrowthButtons(); refreshBranchPattern(); };
 
   const setLook = (look: TreeLook) => {
     state.look = look;
@@ -2574,22 +2577,31 @@ async function start() {
     branches.add(s, "crooked", 0, 1, 0.01).name("crookedness").onChange(grows);
     branches.add(optNum("zigzag", 15), "v", 0, 60, 1).name("twig zigzag (°)").onChange(grows);
     branches.add(optNum("zigzagRun", 0), "v", 0, 5, 0.1).name("elbow run (m)").onChange(grows);
-    branches
-      .add(
-        {
-          get v() {
-            return s.phyllotaxis ?? "default";
-          },
-          set v(x: string) {
-            if (x === "default") delete s.phyllotaxis;
-            else s.phyllotaxis = x as "spiral" | "opposite" | "distichous";
-          },
-        },
-        "v",
-        ["default", "spiral", "opposite", "distichous"],
-      )
-      .name("bud phyllotaxis")
-      .onChange(grows);
+    const traitPattern = branches.add({
+      get v() { return s.phyllotaxis ?? "default"; },
+      set v(x: "default" | NonNullable<TreeSpecies["phyllotaxis"]>) {
+        if (x === "default") delete s.phyllotaxis;
+        else s.phyllotaxis = x;
+      },
+    }, "v", ["default", "spiral", "opposite", "distichous"]).name("bud phyllotaxis").onChange(grows);
+    const dnaPattern = branches.add({
+      get v() { return dnaLab.customDna ? dnaLab.workingDna.phyllotaxis : speciesToCambiumDna(s).phyllotaxis; },
+      set v(pattern: CambiumDna["phyllotaxis"]) {
+        if (dnaLab.customDna) dnaLab.workingDna.phyllotaxis = pattern;
+        else {
+          const dna = s.dna ? decodeCambiumDna(s.dna) : speciesToCambiumDna(s);
+          s.dna = encodeCambiumDna({ ...dna, phyllotaxis: pattern });
+          syncWorkingDnaFromSpecies();
+        }
+      },
+    }, "v", ["whorled", "spiral", "opposite", "distichous"]).name("bud phyllotaxis (DNA)").onChange(grows);
+    refreshBranchPattern = () => {
+      const usesDna = state.growthModel === "cambium" && s.architecture !== "palm";
+      traitPattern.show(!usesDna);
+      dnaPattern.show(usesDna);
+      if (usesDna) dnaPattern.updateDisplay();
+    };
+    refreshBranchPattern();
     branches.add(s, "whorl", 0, 60, 1).name("to a whorl").onChange(grows);
     branches.add(s, "whorlsPerMetre", 0, 4, 0.05).name("whorls a metre").onChange(grows);
     branches.add(s, "branchiness", 0, 1, 0.01).name("branchiness").onChange(grows);
@@ -3601,7 +3613,26 @@ async function start() {
         title: "Locus 6 · Crown habit & stems",
         open: true,
         items: (f) => {
+          f.add(dnaLab.workingDna, "stemDiameterRatio", 0, 0.18, 0.001).name("stem diameter / height").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "dorsalBranching", 0, 1, 0.01).name("rising laterals").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "fineBranching", 0, 1, 0.01).name("fine branching").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "woodCrook", 0, 1, 0.01).name("mature wood bends").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "basalStems", 1, 16, 1).name("basal stems").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldSpacing", 0, 0.10, 0.001).name("scaffold spacing / height").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldForkRun", 0, 0.24, 0.001).name("preferred first fork run / height").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldDaughterRatio", 0, 0.96, 0.01).name("smaller / larger daughter radius").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldSideBranching", 0, 1, 0.01).name("earlier crownward side branches").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldDaughterRise", 0, 1, 0.01).name("rise of early crownward daughters").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "crownSupportRetention", 0, 1, 0.01).name("retain boughs that feed the crown").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldPlanForks", 0, 84, 1).name("planned woody forks").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldSweep", 0, 1, 0.01).name("planned outward sweep").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldLeaderRise", 0, 1, 0.01).name("planned leader rise").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldLoadResponse", 0, 1, 0.01).name("limb load response").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldCrownLimit", 0, 60, 0.1).name("crown scale limit (m)").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "scaffoldPlanBoughs", 0, 10, 1).name("primary boughs / leader buds").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "clearStemFraction", 0, 0.70, 0.01).name("clear stem / height").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "axisPersistence", 0, 1, 0.01).name("branch axis persistence").onChange(() => applyDnaEdit());
+          f.add(dnaLab.workingDna, "gapColonization", 0, 1, 0.01).name("bud release into crown gaps").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "basitony", 0, 1, 0.01).name("basitony (shrubs)").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "roofFlattening", 0, 1, 0.01).name("roof flattening").onChange(() => applyDnaEdit());
           f.add(dnaLab.workingDna, "undersideLift", 0, 1, 0.01).name("underside lift").onChange(() => applyDnaEdit());

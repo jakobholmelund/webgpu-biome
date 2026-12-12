@@ -8,6 +8,7 @@
 //   node tools/cambium-loop.mjs serve [--port 4799] [--cell 256]
 //   node tools/cambium-loop.mjs status [--port 4799]
 //   node tools/cambium-loop.mjs reload [--port 4799] [--keep-classic]
+//   node tools/cambium-loop.mjs compare --species "Stone pine" [--set stone-pine-2] [--parts foliage] --sheet /tmp/study.png
 //   node tools/cambium-loop.mjs eval --species "Stone pine,Beech" [--dna CDNA1-...] [--sheet /tmp/out.png] [--with-classic] [--with-studio]
 //   node tools/cambium-loop.mjs measure [--species "Spruce"] [--json /tmp/errors.json]
 //   node tools/cambium-loop.mjs tune [--species "Stone pine" | --all] [--workers 10] [--iters 48] [--gpu-top 5] [--write]
@@ -80,12 +81,12 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function findChrome() {
+export function findChrome() {
   for (const p of CHROME_CANDIDATES) if (existsSync(p)) return p;
   throw new Error(`No Chrome/Chromium binary found (tried: ${CHROME_CANDIDATES.join(", ")}). Set CHROME_PATH.`);
 }
 
-async function launchChromeCdp(chromePath, profileDir) {
+export async function launchChromeCdp(chromePath, profileDir) {
   mkdirSync(profileDir, { recursive: true });
   const proc = spawn(
     chromePath,
@@ -613,12 +614,13 @@ async function startServer(port, cell) {
   ]);
 
   const manifest = readManifest(readFileSync(resolve(TREES_DIR, "lab/references/manifest.json"), "utf8"));
-  const getRefSpec = (name, bare) => {
+  const getRefSpec = (name, bare, requestedSet) => {
     const sets = setsFor(manifest, name, bare ? "bare" : "leaf");
-    if (!sets.length) return null;
-    const pic = sets[0].pictures;
+    const chosen = requestedSet ? sets.find(s => s.set === requestedSet) : sets[0];
+    if (!chosen) return null;
+    const pic = chosen.pictures;
     return {
-      set: sets[0].set,
+      set: chosen.set,
       tee: pic.get("tee")?.file ? `/lab/references/${pic.get("tee").file}` : null,
       fairway60: pic.get("60m")?.file ? `/lab/references/${pic.get("60m").file}` : null,
       under: pic.get("under")?.file ? `/lab/references/${pic.get("under").file}` : null,
@@ -709,10 +711,10 @@ async function startServer(port, cell) {
     return Date.now() - t0;
   };
 
-  const ensureRefAndClassic = async (spName, bare, wind, seed, specimenRatios, needClassicImgs, withStudio) => {
-    const key = `${spName}|${bare ? "bare" : "leaf"}|${wind}|${seed}`;
-    const refKey = `${spName}|${bare ? "bare" : "leaf"}`;
-    const refSpec = withStudio ? getRefSpec(spName, bare) : null;
+  const ensureRefAndClassic = async (spName, bare, wind, seed, specimenRatios, needClassicImgs, withStudio, studioSet) => {
+    const key = `${spName}|${bare ? "bare" : "leaf"}|${wind}|${seed}|${specimenRatios ? "fit" : "default"}`;
+    const refSpec = withStudio ? getRefSpec(spName, bare, studioSet) : null;
+    const refKey = `${spName}|${bare ? "bare" : "leaf"}|${refSpec?.set ?? ""}`;
 
     if (!refCache.has(refKey) && refSpec) {
       const refData = await chrome.evalInPage(`(async () => {
@@ -784,8 +786,11 @@ async function startServer(port, cell) {
     const seed = Number(body.seed ?? 7);
     assert.ok(Number.isSafeInteger(seed) && Number.isFinite(wind), "Invalid render seed or wind");
     const withSheet = Boolean(body.withSheet);
+    const parts = body.parts ?? "all";
+    assert.ok(["all", "wood", "foliage"].includes(parts), "Expected --parts all, wood or foliage");
     const withClassic = Boolean(body.withClassic);
-    const withStudio = Boolean(body.withStudio);
+    const study = body.reference === "studio";
+    const withStudio = study || Boolean(body.withStudio);
 
     const results = [];
     for (const spName of speciesList) {
@@ -793,9 +798,10 @@ async function startServer(port, cell) {
         await reloadPage(false);
       }
       const overrideDna = dnaBySpecies[spName] ?? null;
-      const photo = bare ? null : outlineByName.get(spName);
+      const photo = bare || study ? null : outlineByName.get(spName);
       const specimenRatios = photo ? { crownRadius: photo.crownRadius, crownBase: photo.crownBase } : null;
-      const { refEntry, classicProfile } = await ensureRefAndClassic(spName, bare, wind, seed, specimenRatios, withClassic, withStudio);
+      const { refEntry, classicProfile } = await ensureRefAndClassic(spName, bare, wind, seed, specimenRatios, withClassic, withStudio, body.studioSet);
+      if (study && !refEntry.refProfile) throw new Error(`No AI reference ${body.studioSet ?? "set"} for ${spName}`);
 
       const t0 = Date.now();
       const pageOut = await chrome.evalInPage(`(async () => {
@@ -809,7 +815,7 @@ async function startServer(port, cell) {
           const out = await window.__gallery.render({
             refs: true, bare: ${JSON.stringify(bare)}, look: "real", growthModel: "cambium",
             wind: ${wind}, seed: ${seed}, species: [${JSON.stringify(spName)}],
-            measureOutline: ${Boolean(photo)}, specimenRatios: ${JSON.stringify(specimenRatios ?? undefined)},
+            parts: ${JSON.stringify(parts)}, measureOutline: ${Boolean(photo && parts === "all")}, specimenRatios: ${JSON.stringify(specimenRatios ?? undefined)},
           });
           const byView = new Map(out.cells.map((c) => [c.view, c]));
           const dec = {};
@@ -847,10 +853,14 @@ async function startServer(port, cell) {
         ms,
         score100,
         photoUrl: photo?.photo ?? null,
-        photoStatus: bare ? "bare" : !photo ? "missing-photo" : error === null ? "unmeasurable" : "scored",
+        parts,
+        reference: study ? "studio" : "photograph",
+        photoStatus: study ? "not-applicable" : parts !== "all" ? "partial-tree" : bare ? "bare" : !photo ? "missing-photo" : error === null ? "unmeasurable" : "scored",
         photoErrorPercent: error === null ? null : 100 * error,
         refSet: refEntry.refSet,
-        refProfile: refEntry.refProfile,
+        // Studio scenes include background trees and turf that defeat the generic
+        // foreground heuristic. Keep the images for direct visual comparison.
+        refProfile: study ? null : refEntry.refProfile,
         classicProfile,
         liveProfile: pageOut.liveProfile,
       });
@@ -874,7 +884,7 @@ async function startServer(port, cell) {
         const sheetW = pad * 2 + colW.reduce((a, b) => a + b, 0) + gap * 3;
         const rowCanvases = [];
         const refKey = (n) => n + "|" + (bare ? "bare" : "leaf");
-        const clsKey = (n) => refKey(n) + "|" + wind + "|" + ${seed};
+        const clsKey = (r) => refKey(r.species) + "|" + wind + "|" + ${seed} + "|" + (r.photoUrl ? "fit" : "default");
 
         for (const r of res) {
           const sheetH = headH + rowH * rowsPerSp + rowLabels * rowsPerSp + gap * (rowsPerSp + 1);
@@ -890,11 +900,11 @@ async function startServer(port, cell) {
           const l = r.liveProfile;
           const rp = r.refProfile;
           const cp = r.classicProfile;
-          const topLine = r.species + "  |  photo outline error " + (r.photoErrorPercent === null ? "n/a" : r.photoErrorPercent.toFixed(1) + "%")
+          const topLine = r.species + (r.reference === "studio" ? "  |  AI reference: " + r.refSet : "  |  photo outline error " + (r.photoErrorPercent === null ? "n/a" : r.photoErrorPercent.toFixed(1) + "%"))
             + "  |  r/H=" + l.rOverH.toFixed(2) + (cp ? (" (cls " + cp.rOverH.toFixed(2) + (rp ? ", studio " + rp.rOverH.toFixed(2) : "") + ")") : "")
             + "  base/H=" + l.baseOverH.toFixed(2) + (cp ? (" (cls " + cp.baseOverH.toFixed(2) + ")") : "")
             + "  poro=" + l.skyPorosity.toFixed(2) + (rp ? (" (studio " + rp.skyPorosity.toFixed(2) + ")") : "");
-          ctx.fillText(topLine, pad, 20);
+          ctx.fillText(r.reference === "studio" ? r.species + "  |  AI reference: " + r.refSet : topLine, pad, 20);
 
           ctx.fillStyle = "#485144";
           ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
@@ -903,7 +913,7 @@ async function startServer(port, cell) {
             + "  canopyCtr=" + l.canopyContrastRatio.toFixed(2) + (rp ? (" (studio " + rp.canopyContrastRatio.toFixed(2) + ")") : "")
             + "  girth/H=" + l.trunkGirthOverH.toFixed(3)
             + "  " + r.ms + "ms";
-          ctx.fillText(subLine, pad, 38);
+          ctx.fillText(r.reference === "studio" ? "25 m · 60 m · underside · trunk foot  |  seed " + r.seed + "  |  " + r.parts : subLine, pad, 38);
 
           const drawRow = (yTop, title, imgsByKey) => {
             ctx.fillStyle = "#3c4338";
@@ -920,12 +930,9 @@ async function startServer(port, cell) {
               if (entry) {
                 const iw = entry.img.naturalWidth;
                 const ih = entry.img.naturalHeight;
-                const scale = Math.max(w / iw, rowH / ih);
-                const sw = w / scale;
-                const sh = rowH / scale;
-                const sx = (iw - sw) * 0.5;
-                const sy = (ih - sh) * 0.5;
-                ctx.drawImage(entry.img, sx, sy, sw, sh, x, yImg, w, rowH);
+                const scale = Math.min(w / iw, rowH / ih);
+                const dw = iw * scale, dh = ih * scale;
+                ctx.drawImage(entry.img, x + (w - dw) / 2, yImg + (rowH - dh) / 2, dw, dh);
               }
               x += w + gap;
             }
@@ -933,14 +940,14 @@ async function startServer(port, cell) {
 
           let y = headH;
           if (withStudio) {
-            drawRow(y, "STUDIO ART (" + (r.refSet ?? "none") + ")", window.__loopImgs.ref.get(refKey(r.species)));
+            drawRow(y, "STUDIO ART (" + (r.refSet ?? "none") + ")", window.__loopImgs.ref.get(refKey(r.species) + "|" + (r.refSet ?? "")));
             y += rowLabels + rowH + gap;
           }
           if (withClassic) {
-            drawRow(y, "CLASSIC (comparison, wind=" + wind + " m/s)", window.__loopImgs.classic.get(clsKey(r.species)));
+            drawRow(y, "CLASSIC (comparison, wind=" + wind + " m/s)", window.__loopImgs.classic.get(clsKey(r)));
             y += rowLabels + rowH + gap;
           }
-          drawRow(y, "CAMBIUM (wind=" + wind + " m/s)", window.__loopImgs.lastLive?.get(r.species));
+          drawRow(y, "CAMBIUM (" + r.parts + ", wind=" + wind + " m/s)", window.__loopImgs.lastLive?.get(r.species));
           rowCanvases.push(c);
         }
 
@@ -1106,6 +1113,7 @@ function parseCli(argv) {
     seed: 7,
     withClassic: false,
     withStudio: false,
+    parts: "all",
     json: null,
     keepClassic: false,
     workers: Math.min(10, Math.max(2, os.cpus().length - 2)),
@@ -1121,6 +1129,8 @@ function parseCli(argv) {
       const list = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
       opts.species = opts.species ? [...opts.species, ...list] : list;
     } else if (a === "--all") opts.species = null;
+    else if (a === "--set" && argv[i + 1]) opts.studioSet = argv[++i];
+    else if (a === "--parts" && argv[i + 1]) opts.parts = argv[++i];
     else if (a === "--seed" && argv[i + 1]) opts.seed = Number(argv[++i]);
     else if (a === "--dna" && argv[i + 1]) opts.dna = argv[++i];
     else if (a === "--apply") opts.apply = true;
@@ -1149,7 +1159,8 @@ async function isDaemonUp(port) {
 
 async function runEval(opts) {
   const { ALL_SPECIES } = await import("../src/species.ts");
-  const list = opts.species ?? photoOutlines.map((photo) => photo.name);
+  const study = opts.cmd === "compare";
+  const list = opts.species ?? (study ? ["Stone pine"] : photoOutlines.map((photo) => photo.name));
   const dnaBySpecies = {};
   if (opts.dna && list.length === 1) dnaBySpecies[list[0]] = opts.dna;
   for (const n of list) {
@@ -1161,14 +1172,22 @@ async function runEval(opts) {
     apply: opts.apply,
     bare: opts.bare,
     wind: opts.wind,
+    parts: opts.parts,
     seed: opts.seed,
     withSheet: Boolean(opts.sheet),
     withClassic: opts.withClassic,
     withStudio: opts.withStudio,
+    reference: study ? "studio" : "photograph",
+    studioSet: opts.studioSet,
   });
 
   assert.equal(out.photoMetric, PHOTO_METRIC, "Restart the Cambium daemon for photo outline scoring");
   for (const r of out.results) {
+    if (study) {
+      assert.equal(r.reference, "studio", "Restart the gallery daemon for AI reference comparisons");
+      process.stdout.write(`${r.species} · AI reference ${r.refSet} · seed ${r.seed} · ${r.parts}\n`);
+      continue;
+    }
     const l = r.liveProfile;
     const c = r.classicProfile;
     const rp = r.refProfile;
@@ -1324,7 +1343,7 @@ async function runTune(opts) {
   }
 }
 
-if (isMainThread) {
+if (isMainThread && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const opts = parseCli(process.argv.slice(2));
   if (opts.cmd === "serve") {
     await startServer(opts.port, opts.cell);
@@ -1334,7 +1353,7 @@ if (isMainThread) {
   } else if (opts.cmd === "reload") {
     const out = await postJson(opts.port, "/reload", { clearClassic: !opts.keepClassic });
     process.stdout.write(`Reloaded in ${out.reloadMs} ms\n`);
-  } else if (opts.cmd === "eval") {
+  } else if (opts.cmd === "eval" || opts.cmd === "compare") {
     await runEval(opts);
   } else if (opts.cmd === "measure") {
     await measurePhotoSeeds(opts);
@@ -1345,7 +1364,7 @@ if (isMainThread) {
     process.stdout.write("Stopped cambium-loop daemon.\n");
   } else {
     process.stderr.write(
-      "Usage: node tools/cambium-loop.mjs <serve|status|reload|eval|measure|tune|stop> [options]\n",
+      "Usage: node tools/cambium-loop.mjs <serve|status|reload|compare|eval|measure|tune|stop> [options]\n",
     );
     process.exit(1);
   }

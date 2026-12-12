@@ -7,6 +7,7 @@
 // 3. Soft baked ground canopy + root-collar contact shadow disc
 
 import * as THREE from "three/webgpu";
+import { facingNormal, shootSky, transmittedSky } from "./shootLight.ts";
 import {
   Discard,
   Fn,
@@ -608,11 +609,11 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
       // Alpha cutout for scanned leaf & conifer shoot sprites
       Discard(isLeaf.greaterThan(0.5).and(uLeafTexOn.greaterThan(0.5)).and(leafAlbSample.a.lessThan(0.20)));
 
-      const geomN = normalize(select(frontFacing, vTwigNrm, vTwigNrm.negate()));
+      const toEye = normalize(cameraPosition.sub(vTwigWorld));
+      const geomN = facingNormal(vTwigNrm, toEye);
       const leafTexN = leafNrmSample.xy.mul(2.0).sub(1.0).mul(isLeaf).mul(uLeafTexOn);
       const n = normalize(geomN.add(vTwigSide.mul(leafTexN.x).add(vTwigFwd.mul(leafTexN.y)).mul(0.45)));
       const macroN = normalize(mix(n, vLobeN, float(0.68)));
-      const toEye = normalize(cameraPosition.sub(vTwigWorld));
 
       // Per-twig + per-leaf biological color variation
       const varShift = vInstVar.sub(0.5).mul(0.16).add(leafSeed.sub(0.5).mul(0.18));
@@ -631,8 +632,7 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
       const skyAo = clamp(mix(vInstSky, vol.volSky, float(0.52)).mul(float(1.0).sub(vol.crownDepth.mul(0.18))), 0.02, 1.0);
       const instSun = clamp(dot(vInstSunVis, uSunWeights), float(0.03), float(1.0));
       const sunVis = clamp(mix(instSun, vol.volSun, float(0.62)), float(0.02), float(1.0));
-      const deepSky = pow(skyAo, float(1.60)).mul(vClumpShade);
-      const skyFactor = mix(float(0.055), float(1.02), clamp(deepSky, 0.0, 1.0));
+      const skyFactor = shootSky(skyAo, vClumpShade, isLeaf);
       const ndl = clamp(dot(macroN, uSun).mul(0.64).add(dot(n, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
       const directLit = ndl.mul(mix(float(0.03), float(1.16), pow(sunVis, float(1.12)))).mul(clamp(vClumpShade, 0.44, 1.12));
       const groundFill = clamp(macroN.y.negate().mul(0.45).add(0.35), 0, 1).mul(0.10).mul(vec3(0.46, 0.56, 0.34));
@@ -650,6 +650,8 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
       const backAlign = pow(clamp(dot(toEye.negate(), uSun), 0, 1), float(3.0));
       const thru = max(dot(n, uSun).negate(), float(0)).mul(0.45).add(backAlign.mul(0.85));
       const transFactor = mix(trans, clamp(leafNrmSample.z.mul(1.15), 0.1, 1.0), uLeafTexOn.mul(0.72));
+      const skyThrough = transmittedSky(skyAo, n.y, transFactor, float(0), float(1));
+      col = col.add(albedo.mul(uThroughTint).mul(uShadeTint).mul(skyThrough).mul(isLeaf));
       const subsurf = albedo.mul(uThroughTint).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.16), float(1.0), sunVis)).mul(isLeaf).mul(0.46);
       col = col.add(subsurf);
 

@@ -1531,7 +1531,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   stonePine: {
     name: "Stone pine",
     latin: "Pinus pinea",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3RvbmUgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM0MjYzMmIiLCJiYyI6IiM3ZTUyMzgiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU3RvbmUgcGluZSIsImciOlsxNS4zNzEsMzQsMTM3LjUsNCwwLjMsMC40NCwwLDAuMywwLjgyLDAuOCwwLjA4LDAuNjgsMC41LDAuNjIsMC42NCwwLjUyLDU0LDEyLDAuNDIsMi4yMiw1LjgsMC42NiwwLjYyLDAuMzgsMC4zNCwxLDQsMCwxMSwwLjA2LDAuMywwLjg4LDAuNDIsNzIsOSwwLDAuNTQsMS41LDEuMTgsMC44LDEuMzYsMSwwLDAuODYsMC42OCwwLDAsMC43NCwwLjc2XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3RvbmUgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM0MjYzMmIiLCJiYyI6IiM3ZTUyMzgiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU3RvbmUgcGluZSIsImciOlsxNS4zNzEsMzQsMTM3LjUsMywwLjMsMC40NCwwLDAuMywwLjgyLDAuOCwwLjA4LDAuNDgsMC42OCwwLjYyLDAuNjQsMC42Niw1MywxMiwwLjQyLDIuNDgsNy40LDAuNjYsMC42MiwwLjM4LDAuNTQsMSw3LDAsMTEsMC4wNiwwLjMsMC43NywwLjI0LDg5LDksMCwwLjU0LDEuNSwxLjA1LDAuOCwxLjU4LDEsMCwwLjk1LDAuNjgsMCwwLDAuNzQsMC43NiwwLjA1LDAuMjgsMC42NSwwLjhdfQ",
     regions: ["california", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
     // photographed open-grown one (test/outlines.json), 0.74. Base: no low branches (EUAT), live crown

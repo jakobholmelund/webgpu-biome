@@ -48,6 +48,7 @@
     "dev": "vite --open /lab/",
     "build": "vite build",
     "cambium:loop": "node tools/cambium-loop.mjs",
+    "cambium:calibrate": "node tools/cambium-calibrate.mjs",
     "cook": "node tools/cook-trees.mjs",
     "mcp": "node mcp/server.mjs",
     "typecheck": "tsc --noEmit",

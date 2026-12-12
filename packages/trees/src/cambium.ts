@@ -1,3 +1,4 @@
+import { fillSprays } from "./cambium/sprayFill.ts";
 import { habitAt } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
 import { growPalm } from "./palm.ts";
@@ -81,7 +82,7 @@ function fitCambiumToGrownTree(
   sp: TreeSpecies,
   size: TreeSize,
   _stand: Stand | undefined,
-  options: { singleStem: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna },
+  options: { singleStem: boolean; naturalSize?: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna },
 ): GrownTree {
   const src = sim.skeleton;
   const srcN = src.count;
@@ -373,7 +374,7 @@ function fitCambiumToGrownTree(
     subWood.push({ ...pt, parent: pIdx });
   }
 
-  // 4. Build final `Skeleton`, apply basal flare (only when hostFoot asks for it) & normalize cross-sectional area at breast height
+  // 4. Build the skeleton and normalize its cross-sectional area at breast height.
   const skCount = subWood.length;
   const srcOfSub = new Int32Array(skCount).fill(-1);
   for (let i = 0; i < srcN; i++) {
@@ -392,11 +393,17 @@ function fitCambiumToGrownTree(
     along: new Float32Array(skCount),
   };
 
+  // Free-standing specimens can specify their diameter in DNA. Host feet
+  // retain the fitted dimensions used by their ground and collision geometry.
+  const diameterRatio = hostFoot || options.naturalSize ? 0 : sim.dna.stemDiameterRatio ?? 0;
   let areaAtBreast = 0;
   for (let i = 0; i < skCount; i++) {
     const n = subWood[i];
     const p = n.parent;
-    const flareMul = 1;
+    // Keep the extra buttress wood below the diameter measurement.
+    const flareMul = diameterRatio && n.order === 0 && n.y < bh
+      ? 1 + 0.24 * sim.dna.rootFlare * (1 - Math.max(0, n.y) / bh) ** 3
+      : 1;
     nodeState[i] = n.state;
     sk.x[i] = n.x;
     sk.y[i] = n.y;
@@ -411,7 +418,9 @@ function fitCambiumToGrownTree(
     } else {
       sk.along[i] = sk.along[p] + Math.hypot(n.x - subWood[p].x, n.y - subWood[p].y, n.z - subWood[p].z);
       sk.limb[i] = n.order > 0 && subWood[p].order === 0 ? i : sk.limb[p];
-      if (n.order === 0 && subWood[p].y <= bh && n.y >= bh) {
+      // At an exact cut, count the entering segment once. Keep the legacy
+      // inclusive fit for existing specimens and externally specified feet.
+      if (n.order === 0 && (diameterRatio ? subWood[p].y < bh : subWood[p].y <= bh) && n.y >= bh) {
         const span = Math.max(1e-5, n.y - subWood[p].y);
         const t = clamp((bh - subWood[p].y) / span, 0, 1);
         const rb = sk.radius[p] + t * (sk.radius[i] - sk.radius[p]);
@@ -427,7 +436,10 @@ function fitCambiumToGrownTree(
   const skKids = new Uint8Array(skCount);
   for (let i = 1; i < skCount; i++) if (sk.parent[i] >= 0) skKids[sk.parent[i]] = 1;
 
-  const rScale = clamp(size.trunkRadius / Math.sqrt(areaAtBreast), 0.25, 3.2);
+  const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 : size.trunkRadius;
+  const rScale = clamp(targetRadius / Math.sqrt(areaAtBreast), 0.25, 3.2);
+  // Primary boughs share part of the extra girth, tapering toward tip scale.
+  const limbScale = diameterRatio ? Math.pow(rScale, 0.72) * Math.pow(iso, 0.28) : rScale;
   const tipScale = clamp(Math.pow(rScale, 0.35), 0.60, 1.15);
   const maxTerminalR = isPine ? 0.0052 : 0.0042;
   for (let i = 0; i < skCount; i++) {
@@ -435,7 +447,7 @@ function fitCambiumToGrownTree(
       sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale);
     } else {
       const ordBlend = clamp((sk.order[i] - 1) / 2.2, 0, 1);
-      const s = rScale * (1 - ordBlend) + tipScale * ordBlend;
+      const s = limbScale * (1 - ordBlend) + tipScale * ordBlend;
       let r = Math.max(0.0015, sk.radius[i] * s);
       if (!skKids[i] && sk.order[i] >= 2) r = Math.min(r, maxTerminalR);
       sk.radius[i] = r;
@@ -1076,8 +1088,10 @@ function fitCambiumToGrownTree(
     }
   }
 
+  if (dna.sprayFill) fillSprays(twigs, sk, size.height, dna.sprayFill);
   const lv = sim.lightVolume;
   const cambium: CambiumNativeData = {
+    ...(sim.scaffold ? { scaffold: sim.scaffold } : {}),
     seed: cbSeed,
     rootFlare,
     tipRadiusM: dna.tipRadiusMm * 0.001,
@@ -1198,6 +1212,7 @@ export function growCambiumGrove(
     const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, undefined, {
       singleStem: Boolean(m.singleStem) && sp.architecture !== "shrub",
       footStems: m.footStems,
+      naturalSize: m.naturalSize,
       joinedForks: m.joinedForks,
       seed: m.seed,
       dna: prep[idx].dna,
@@ -1296,6 +1311,7 @@ export function growCambiumTree(
   const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, stand, {
     singleStem,
     footStems: reqStems,
+    naturalSize: options.naturalSize,
     joinedForks: options.joinedForks,
     seed,
     dna,

@@ -94,6 +94,58 @@ export interface CambiumDna {
   elbowRun: number;
   ethyleneSensitivity: number;
   thigmoThickening: number;
+  /** Target spacing between primary lateral buds, as a fraction of mature height. Defaults to zero. */
+  scaffoldSpacing?: number;
+  /** Clear lower stem length as a fraction of mature height; zero preserves legacy growth. */
+  clearStemFraction?: number;
+  /** Preference for a continuing axis and a subordinate daughter at a fork; zero preserves legacy growth. */
+  axisPersistence?: number;
+  /** Degree of light-driven lateral bud release into unoccupied crown volume. */
+  gapColonization?: number;
+  /** Preferred arc length to the first fork of a primary side axis, as a fraction of mature height. Zero retains the usual schedule. */
+  scaffoldForkRun?: number;
+  /** Target minimum smaller/larger radius at mature bough junctions. Zero disables reinforcement. */
+  scaffoldDaughterRatio?: number;
+  /** Earlier crownward side buds. On planned scaffolds this sets the density of laterals along open boughs. */
+  scaffoldSideBranching?: number;
+  /** Retention of low boughs whose daughters carry live foliage into the lower crown. Zero uses ordinary vault pruning. */
+  crownSupportRetention?: number;
+  /** How strongly early scaffold daughters rise into open space on their side of the crown. */
+  scaffoldDaughterRise?: number;
+  /** Number of woody forks to reserve across the crown. Zero uses ordinary scaffold growth. */
+  scaffoldPlanForks?: number;
+  /** Primary boughs in a plan, or competing leader buds at a shared crown break. Zero uses natural counts. */
+  scaffoldPlanBoughs?: number;
+  /** Fractional bias toward outward extension before the planned boughs turn upward. */
+  scaffoldSweep?: number;
+  /** Pitch of co-dominant leaders from a shared fork. Zero retains staggered primary boughs. */
+  scaffoldLeaderRise?: number;
+  /** Reinforcement and bending of major boughs under the crown they carry. */
+  scaffoldLoadResponse?: number;
+  /** Upper limit in metres on the height used to size a planned crown. Zero follows total height. */
+  scaffoldCrownLimit?: number;
+  /** Breast-height diameter as a fraction of fitted height. Zero keeps the original size fit. */
+  stemDiameterRatio?: number;
+  /** Strength of local changes of direction in established wood, from zero to one. */
+  woodCrook?: number;
+  /** Extra terminal bud branching on non-curtain shoots, from zero to one. */
+  fineBranching?: number;
+  /** Release of upward shoots from exposed lower boughs, from zero to one. */
+  dorsalBranching?: number;
+  /** Extra reach of native foliage sprays in unoccupied space. Zero preserves the original shoots. */
+  sprayFill?: number;
+  /** Budget for buds competing for lit openings within the live crown. Zero disables the flush. */
+  crownRecruitment?: number;
+  /** Directional response of nearby sprays to a common light opening, from zero to one. */
+  shootCohesion?: number;
+  /** Turn lateral shoots into open space above and below crowded branches. */
+  shootGapResponse?: number;
+  /** Shorten sheltered interior shoots while preserving the lit crown edge. */
+  innerShootReduction?: number;
+  /** Coordinate related shoots around light openings across annual flushes (0..1). */
+  boughCoordination?: number;
+  /** Accumulate and recover from multi-season shade before shedding laterals (0..1). */
+  shadeResponse?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -113,7 +165,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-export function clampDna(d: CambiumDna): CambiumDna {
+type ResolvedCambiumDna = CambiumDna & Required<Pick<CambiumDna,
+  "scaffoldSpacing" | "clearStemFraction" | "axisPersistence" | "gapColonization" | "scaffoldForkRun" | "scaffoldDaughterRatio" |
+  "scaffoldSideBranching" | "crownSupportRetention" | "scaffoldDaughterRise" | "scaffoldPlanForks" | "scaffoldPlanBoughs" | "scaffoldSweep" | "scaffoldLeaderRise" | "scaffoldLoadResponse" | "scaffoldCrownLimit" |
+  "stemDiameterRatio" | "woodCrook" | "fineBranching" | "dorsalBranching" | "sprayFill" | "crownRecruitment" | "shootCohesion" | "shootGapResponse" | "innerShootReduction" | "boughCoordination" | "shadeResponse"
+>>;
+
+export function clampDna(d: CambiumDna): ResolvedCambiumDna {
   return {
     ...d,
     matureHeight: clamp(d.matureHeight, 0.8, 60),
@@ -166,10 +224,42 @@ export function clampDna(d: CambiumDna): CambiumDna {
     elbowRun: clamp(d.elbowRun ?? 0, 0, 2.5),
     ethyleneSensitivity: clamp(d.ethyleneSensitivity ?? 0.45, 0, 1),
     thigmoThickening: clamp(d.thigmoThickening ?? 0.42, 0, 1),
+    scaffoldSpacing: clamp(d.scaffoldSpacing ?? 0, 0, 0.10),
+    clearStemFraction: clamp(d.clearStemFraction ?? 0, 0, 0.70),
+    axisPersistence: clamp(d.axisPersistence ?? 0, 0, 1),
+    gapColonization: clamp(d.gapColonization ?? 0, 0, 1),
+    scaffoldForkRun: clamp(d.scaffoldForkRun ?? 0, 0, 0.24),
+    scaffoldDaughterRatio: clamp(d.scaffoldDaughterRatio ?? 0, 0, 0.96),
+    scaffoldSideBranching: clamp(d.scaffoldSideBranching ?? 0, 0, 1),
+    crownSupportRetention: clamp(d.crownSupportRetention ?? 0, 0, 1),
+    scaffoldDaughterRise: clamp(d.scaffoldDaughterRise ?? 0, 0, 1),
+    stemDiameterRatio: Number.isFinite(d.stemDiameterRatio) ? clamp(d.stemDiameterRatio!, 0, 0.18) : 0,
+    boughCoordination: Number.isFinite(d.boughCoordination) ? clamp(d.boughCoordination!, 0, 1) : 0,
+    shadeResponse: Number.isFinite(d.shadeResponse) ? clamp(d.shadeResponse!, 0, 1) : 0,
+    innerShootReduction: Number.isFinite(d.innerShootReduction) ? clamp(d.innerShootReduction!, 0, 1) : 0,
+    shootGapResponse: Number.isFinite(d.shootGapResponse) ? clamp(d.shootGapResponse!, 0, 1) : 0,
+    shootCohesion: Number.isFinite(d.shootCohesion) ? clamp(d.shootCohesion!, 0, 1) : 0,
+    crownRecruitment: Number.isFinite(d.crownRecruitment) ? clamp(d.crownRecruitment!, 0, 1) : 0,
+    sprayFill: Number.isFinite(d.sprayFill) ? clamp(d.sprayFill!, 0, 1) : 0,
+    dorsalBranching: Number.isFinite(d.dorsalBranching) ? clamp(d.dorsalBranching!, 0, 1) : 0,
+    fineBranching: Number.isFinite(d.fineBranching) ? clamp(d.fineBranching!, 0, 1) : 0,
+    woodCrook: Number.isFinite(d.woodCrook) ? clamp(d.woodCrook!, 0, 1) : 0,
+    scaffoldCrownLimit: Number.isFinite(d.scaffoldCrownLimit) && d.scaffoldCrownLimit! > 0 ? clamp(d.scaffoldCrownLimit!, 0.8, 60) : 0,
+    scaffoldLoadResponse: Number.isFinite(d.scaffoldLoadResponse) ? clamp(d.scaffoldLoadResponse!, 0, 1) : 0,
+    scaffoldLeaderRise: Number.isFinite(d.scaffoldLeaderRise) ? clamp(d.scaffoldLeaderRise!, 0, 1) : 0,
+    scaffoldSweep: Number.isFinite(d.scaffoldSweep) ? clamp(d.scaffoldSweep!, 0, 1) : 0,
+    scaffoldPlanForks: Number.isFinite(d.scaffoldPlanForks) ? Math.round(clamp(d.scaffoldPlanForks!, 0, 84)) : 0,
+    scaffoldPlanBoughs: Number.isFinite(d.scaffoldPlanBoughs) && d.scaffoldPlanBoughs! > 0 ? Math.round(clamp(d.scaffoldPlanBoughs!, 2, 10)) : 0,
   };
 }
 
-export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
+const STEM_DEFAULTS = {
+  scaffoldSpacing: 0, clearStemFraction: 0, axisPersistence: 0, gapColonization: 0,
+  scaffoldForkRun: 0, scaffoldDaughterRatio: 0, scaffoldSideBranching: 0, crownSupportRetention: 0, scaffoldDaughterRise: 0,
+  scaffoldPlanForks: 0, scaffoldPlanBoughs: 0, scaffoldSweep: 0, scaffoldLeaderRise: 0, scaffoldLoadResponse: 0, scaffoldCrownLimit: 0,
+  stemDiameterRatio: 0, woodCrook: 0, fineBranching: 0, dorsalBranching: 0, sprayFill: 0, crownRecruitment: 0, shootCohesion: 0, shootGapResponse: 0, innerShootReduction: 0, boughCoordination: 0, shadeResponse: 0,
+};
+const ARCHETYPE_BASES: readonly Omit<CambiumDna, keyof typeof STEM_DEFAULTS>[] = [
   {
     name: "Pedunculate Oak",
     latin: "Quercus robur",
@@ -1293,6 +1383,8 @@ export const CAMBIUM_ARCHETYPES: readonly CambiumDna[] = [
   },
 ];
 
+export const CAMBIUM_ARCHETYPES: readonly ResolvedCambiumDna[] = ARCHETYPE_BASES.map((dna) => ({ ...dna, ...STEM_DEFAULTS }));
+
 function smoothstep01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
   return c * c * (3 - 2 * c);
@@ -1313,7 +1405,7 @@ function twigFormForSpecies(sp: TreeSpecies, spray: string, leafCm?: number): Tw
  * Compile a `TreeSpecies` row continuously into a developmental `CambiumDna` blueprint
  * purely from morphological traits and optional site context (ignoring any stored `sp.dna`).
  */
-export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
+export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): ResolvedCambiumDna {
   const look = scanLookOf(sp, undefined, true);
   if (sp.architecture === "palm") {
     return {
@@ -1697,6 +1789,7 @@ export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSi
     elbowRun,
     ethyleneSensitivity,
     thigmoThickening,
+    ...STEM_DEFAULTS,
   });
 }
 
@@ -1705,7 +1798,7 @@ export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSi
  * calibrated `sp.dna` (`CDNA1-...`) modulated smoothly by ontogeny (`habitAt`) and site context
  * (`targetSize`, `stand`), or falls back directly to continuous trait compilation (`compileCambiumDnaFromTraits`).
  */
-export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): CambiumDna {
+export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): ResolvedCambiumDna {
   if (sp.architecture === "palm") return compileCambiumDnaFromTraits(sp, targetSize, stand);
   const spEff = targetSize ? habitAt(sp, targetSize) : sp;
   const traitCtx = compileCambiumDnaFromTraits(spEff, targetSize, stand);
@@ -1722,8 +1815,6 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     barkColor: sp.barkColor,
     barkPale: sp.barkPale,
     throughTint: [...sp.throughTint] as [number, number, number],
-    phyllotaxis: traitCtx.phyllotaxis,
-    divergenceDeg: traitCtx.divergenceDeg,
     basalStems: traitCtx.basalStems,
     trunkLeanDeg: traitCtx.trunkLeanDeg,
     elbowRun: traitCtx.elbowRun,
@@ -1734,6 +1825,11 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     lateralExtension: cal.lateralExtension * (traitCtx.lateralExtension / Math.max(0.15, traitBase.lateralExtension)),
     apicalDominance: cal.apicalDominance + (traitCtx.apicalDominance - traitBase.apicalDominance),
     juvenileApical: cal.juvenileApical + (traitCtx.juvenileApical - traitBase.juvenileApical),
+    // A measured lower living crown leaves less clear trunk, in the same units
+    // (fraction of total height). Zero keeps the original pruning model.
+    clearStemFraction: cal.clearStemFraction > 0 && targetSize
+      ? Math.max(0, cal.clearStemFraction + targetSize.crownBase / Math.max(0.1, targetSize.height) - sp.crownBase / Math.max(0.1, sp.height))
+      : cal.clearStemFraction,
     crownBreakFrac: cal.crownBreakFrac + (traitCtx.crownBreakFrac - traitBase.crownBreakFrac),
     hydraulicResistance: cal.hydraulicResistance + (traitCtx.hydraulicResistance - traitBase.hydraulicResistance),
     roofFlattening: cal.roofFlattening + (traitCtx.roofFlattening - traitBase.roofFlattening),
@@ -1762,7 +1858,7 @@ function fromBase64Url(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-const NUMERIC_GENES = [
+const CORE_NUMERIC_GENES = [
   "matureHeight",
   "matureYears",
   "divergenceDeg",
@@ -1813,9 +1909,53 @@ const NUMERIC_GENES = [
   "ethyleneSensitivity",
   "thigmoThickening",
 ] as const;
+const STEM_GENES = ["scaffoldSpacing", "clearStemFraction"] as const;
+const STEM_NUMERIC_GENES = [...CORE_NUMERIC_GENES, ...STEM_GENES] as const;
+const AXIS_NUMERIC_GENES = [...STEM_NUMERIC_GENES, "axisPersistence"] as const;
+const GAP_NUMERIC_GENES = [...AXIS_NUMERIC_GENES, "gapColonization"] as const;
+const FORK_GENES = ["scaffoldForkRun", "scaffoldDaughterRatio"] as const;
+const FORK_NUMERIC_GENES = [...GAP_NUMERIC_GENES, ...FORK_GENES] as const;
+const SIDE_NUMERIC_GENES = [...FORK_NUMERIC_GENES, "scaffoldSideBranching"] as const;
+const RETENTION_NUMERIC_GENES = [...SIDE_NUMERIC_GENES, "crownSupportRetention"] as const;
+const RISE_NUMERIC_GENES = [...RETENTION_NUMERIC_GENES, "scaffoldDaughterRise"] as const;
+const PLAN_GENES = ["scaffoldPlanForks", "scaffoldPlanBoughs"] as const;
+const PLAN_NUMERIC_GENES = [...RISE_NUMERIC_GENES, ...PLAN_GENES] as const;
+const SWEEP_NUMERIC_GENES = [...PLAN_NUMERIC_GENES, "scaffoldSweep"] as const;
+const LEADER_NUMERIC_GENES = [...SWEEP_NUMERIC_GENES, "scaffoldLeaderRise"] as const;
+const LOAD_NUMERIC_GENES = [...LEADER_NUMERIC_GENES, "scaffoldLoadResponse"] as const;
+const LIMIT_NUMERIC_GENES = [...LOAD_NUMERIC_GENES, "scaffoldCrownLimit"] as const;
+const WOOD_NUMERIC_GENES = [...LIMIT_NUMERIC_GENES, "stemDiameterRatio", "woodCrook"] as const;
+const FINE_NUMERIC_GENES = [...WOOD_NUMERIC_GENES, "fineBranching"] as const;
+const DORSAL_NUMERIC_GENES = [...FINE_NUMERIC_GENES, "dorsalBranching"] as const;
+const FILL_NUMERIC_GENES = [...DORSAL_NUMERIC_GENES, "sprayFill"] as const;
+const COMPETITION_NUMERIC_GENES = [...FILL_NUMERIC_GENES, "crownRecruitment", "shootCohesion"] as const;
+const SPREAD_NUMERIC_GENES = [...COMPETITION_NUMERIC_GENES, "shootGapResponse", "innerShootReduction"] as const;
+const NUMERIC_GENES = [...SPREAD_NUMERIC_GENES, "boughCoordination", "shadeResponse"] as const;
 
 export function encodeCambiumDna(dna: CambiumDna): string {
   const c = clampDna(dna);
+  const genes = NUMERIC_GENES.map((k) => Math.round(c[k] * 1000) / 1000);
+  if (genes.slice(SPREAD_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = SPREAD_NUMERIC_GENES.length;
+  if (genes.slice(COMPETITION_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = COMPETITION_NUMERIC_GENES.length;
+  if (genes.slice(FILL_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = FILL_NUMERIC_GENES.length;
+  if (genes.length === FILL_NUMERIC_GENES.length && genes[DORSAL_NUMERIC_GENES.length] === 0) genes.length = DORSAL_NUMERIC_GENES.length;
+  if (genes.length === DORSAL_NUMERIC_GENES.length && genes[FINE_NUMERIC_GENES.length] === 0) genes.length = FINE_NUMERIC_GENES.length;
+  if (genes.length === FINE_NUMERIC_GENES.length && genes[WOOD_NUMERIC_GENES.length] === 0) genes.length = WOOD_NUMERIC_GENES.length;
+  if (genes.slice(LIMIT_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = LIMIT_NUMERIC_GENES.length;
+  if (genes.length === LIMIT_NUMERIC_GENES.length && genes[LOAD_NUMERIC_GENES.length] === 0) genes.length = LOAD_NUMERIC_GENES.length;
+  if (genes.length === LOAD_NUMERIC_GENES.length && genes[LEADER_NUMERIC_GENES.length] === 0) genes.length = LEADER_NUMERIC_GENES.length;
+  if (genes.length === LEADER_NUMERIC_GENES.length && genes[SWEEP_NUMERIC_GENES.length] === 0) genes.length = SWEEP_NUMERIC_GENES.length;
+  if (genes.length === SWEEP_NUMERIC_GENES.length && genes[PLAN_NUMERIC_GENES.length] === 0) genes.length = PLAN_NUMERIC_GENES.length;
+  if (genes.slice(RISE_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = RISE_NUMERIC_GENES.length;
+  if (genes.length === RISE_NUMERIC_GENES.length && genes[RETENTION_NUMERIC_GENES.length] === 0) genes.length = RETENTION_NUMERIC_GENES.length;
+  if (genes.length === RETENTION_NUMERIC_GENES.length && genes[SIDE_NUMERIC_GENES.length] === 0) genes.length = SIDE_NUMERIC_GENES.length;
+  if (genes.length === SIDE_NUMERIC_GENES.length && genes[FORK_NUMERIC_GENES.length] === 0) genes.length = FORK_NUMERIC_GENES.length;
+  if (genes.length === FORK_NUMERIC_GENES.length && genes.slice(GAP_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = GAP_NUMERIC_GENES.length;
+  if (genes.length === GAP_NUMERIC_GENES.length && genes[AXIS_NUMERIC_GENES.length] === 0) genes.length = AXIS_NUMERIC_GENES.length;
+  if (genes.length === AXIS_NUMERIC_GENES.length && genes[STEM_NUMERIC_GENES.length] === 0) {
+    const hasStemGenes = genes.slice(CORE_NUMERIC_GENES.length, STEM_NUMERIC_GENES.length).some((gene) => gene !== 0);
+    genes.length = hasStemGenes ? STEM_NUMERIC_GENES.length : CORE_NUMERIC_GENES.length;
+  }
   const payload = {
     v: 1,
     n: c.name,
@@ -1825,12 +1965,12 @@ export function encodeCambiumDna(dna: CambiumDna): string {
     bc: c.barkColor,
     tt: c.throughTint.map((v) => Math.round(v * 1000) / 1000),
     ss: c.scanSpecies,
-    g: NUMERIC_GENES.map((k) => Math.round(c[k] * 1000) / 1000),
+    g: genes,
   };
   return `CDNA1-${toBase64Url(JSON.stringify(payload))}`;
 }
 
-export function decodeCambiumDna(code: string): CambiumDna {
+export function decodeCambiumDna(code: string): ResolvedCambiumDna {
   const trimmed = code.trim();
   if (!trimmed.startsWith("CDNA1-")) throw new Error("Invalid Cambium DNA prefix (expected CDNA1-)");
   const raw = JSON.parse(fromBase64Url(trimmed.slice(6))) as {
@@ -1847,7 +1987,7 @@ export function decodeCambiumDna(code: string): CambiumDna {
   if (
     raw.v !== 1 ||
     !Array.isArray(raw.g) ||
-    (raw.g.length !== 31 && raw.g.length !== 37 && raw.g.length !== 41 && raw.g.length !== 47 && raw.g.length !== NUMERIC_GENES.length)
+    ![31, 37, 41, 47, CORE_NUMERIC_GENES.length, STEM_NUMERIC_GENES.length, AXIS_NUMERIC_GENES.length, GAP_NUMERIC_GENES.length, FORK_NUMERIC_GENES.length, SIDE_NUMERIC_GENES.length, RETENTION_NUMERIC_GENES.length, RISE_NUMERIC_GENES.length, PLAN_NUMERIC_GENES.length, SWEEP_NUMERIC_GENES.length, LEADER_NUMERIC_GENES.length, LOAD_NUMERIC_GENES.length, LIMIT_NUMERIC_GENES.length, WOOD_NUMERIC_GENES.length, FINE_NUMERIC_GENES.length, DORSAL_NUMERIC_GENES.length, FILL_NUMERIC_GENES.length, COMPETITION_NUMERIC_GENES.length, SPREAD_NUMERIC_GENES.length, NUMERIC_GENES.length].includes(raw.g.length)
   ) {
     throw new Error("Malformed Cambium DNA payload");
   }
@@ -1916,6 +2056,32 @@ const GENE_SPAN: Record<(typeof NUMERIC_GENES)[number], [number, number]> = {
   elbowRun: [0, 2.5],
   ethyleneSensitivity: [0.15, 0.92],
   thigmoThickening: [0.15, 0.92],
+  scaffoldSpacing: [0, 0.10],
+  clearStemFraction: [0, 0.70],
+  axisPersistence: [0, 1],
+  gapColonization: [0, 1],
+  scaffoldForkRun: [0, 0.24],
+  scaffoldDaughterRatio: [0, 0.96],
+  scaffoldSideBranching: [0, 1],
+  crownSupportRetention: [0, 1],
+  scaffoldDaughterRise: [0, 1],
+  scaffoldPlanForks: [1, 84],
+  scaffoldPlanBoughs: [2, 10],
+  scaffoldSweep: [0, 1],
+  scaffoldLeaderRise: [0, 1],
+  scaffoldLoadResponse: [0, 1],
+  scaffoldCrownLimit: [0.8, 60],
+  stemDiameterRatio: [0, 0.18],
+  woodCrook: [0, 1],
+  fineBranching: [0, 1],
+  dorsalBranching: [0, 1],
+  sprayFill: [0, 1],
+  crownRecruitment: [0, 1],
+  shootCohesion: [0, 1],
+  shootGapResponse: [0, 1],
+  innerShootReduction: [0, 1],
+  boughCoordination: [0, 1],
+  shadeResponse: [0, 1],
 };
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -1935,12 +2101,13 @@ export function mutateCambiumDna(dna: CambiumDna, rate: number, seed: number): C
   const rng = new Random(hashSeed(seed) ^ 0x41a3c91f);
   const out: CambiumDna = { ...dna, throughTint: [...dna.throughTint] as [number, number, number] };
   const r = clamp(rate, 0, 1);
-  for (const k of NUMERIC_GENES) {
-    if (!rng.chance(0.35 + 0.65 * r)) continue;
+  const mutateGene = (k: (typeof NUMERIC_GENES)[number]) => {
+    if (!rng.chance(0.35 + 0.65 * r)) return;
     const [lo, hi] = GENE_SPAN[k];
     const delta = rng.gauss() * (hi - lo) * 0.16 * r;
-    (out as unknown as Record<string, number>)[k] = clamp(dna[k] + delta, lo, hi);
-  }
+    (out as unknown as Record<string, number>)[k] = clamp((dna[k] ?? 0) + delta, lo, hi);
+  };
+  CORE_NUMERIC_GENES.forEach(mutateGene);
   const lc = hexToRgb(dna.leafColor);
   out.leafColor = rgbToHex(
     lc[0] + rng.gauss() * 0.06 * r,
@@ -1950,7 +2117,33 @@ export function mutateCambiumDna(dna: CambiumDna, rate: number, seed: number): C
   if (rng.chance(0.08 * r)) {
     out.phyllotaxis = PHYLLO_LIST[rng.int(PHYLLO_LIST.length)];
   }
+  STEM_GENES.forEach(mutateGene);
+  mutateGene("axisPersistence");
+  mutateGene("gapColonization");
+  FORK_GENES.forEach(mutateGene);
+  mutateGene("scaffoldSideBranching");
+  mutateGene("crownSupportRetention");
+  mutateGene("scaffoldDaughterRise");
+  if ((dna.scaffoldPlanForks ?? 0) > 0) {
+    mutateGene("scaffoldPlanForks");
+    if (dna.scaffoldPlanBoughs) mutateGene("scaffoldPlanBoughs");
+    mutateGene("scaffoldSweep");
+    if (dna.scaffoldLeaderRise) mutateGene("scaffoldLeaderRise");
+  } else if (dna.scaffoldPlanBoughs) mutateGene("scaffoldPlanBoughs");
+  if (dna.scaffoldLoadResponse) mutateGene("scaffoldLoadResponse");
+  if (dna.scaffoldPlanForks && dna.scaffoldCrownLimit) mutateGene("scaffoldCrownLimit");
+  if (dna.stemDiameterRatio) mutateGene("stemDiameterRatio");
+  if (dna.woodCrook) mutateGene("woodCrook");
+  if (dna.fineBranching) mutateGene("fineBranching");
+  if (dna.dorsalBranching) mutateGene("dorsalBranching");
+  if (dna.shootCohesion) mutateGene("shootCohesion");
+  if (dna.crownRecruitment) mutateGene("crownRecruitment");
+  if (dna.sprayFill) mutateGene("sprayFill");
   out.name = `${dna.name.replace(/\s+#\d+$/, "")} #${Math.abs(seed) % 1000}`;
+  if (dna.shootGapResponse) mutateGene("shootGapResponse");
+  if (dna.innerShootReduction) mutateGene("innerShootReduction");
+  if (dna.boughCoordination) mutateGene("boughCoordination");
+  if (dna.shadeResponse) mutateGene("shadeResponse");
   return clampDna(out);
 }
 
@@ -1959,14 +2152,15 @@ export function crossoverCambiumDna(a: CambiumDna, b: CambiumDna, seed: number):
   const rng = new Random(hashSeed(seed) ^ 0x7bc291d3);
   const out: CambiumDna = { ...a, throughTint: [...a.throughTint] as [number, number, number] };
   const alpha = 0.25;
-  for (const k of NUMERIC_GENES) {
-    const va = a[k];
-    const vb = b[k];
+  const mixGene = (k: (typeof NUMERIC_GENES)[number]) => {
+    const va = a[k] ?? 0;
+    const vb = b[k] ?? 0;
     const lo = Math.min(va, vb);
     const hi = Math.max(va, vb);
     const pad = (hi - lo) * alpha;
     (out as unknown as Record<string, number>)[k] = rng.range(lo - pad, hi + pad);
-  }
+  };
+  CORE_NUMERIC_GENES.forEach(mixGene);
   out.phyllotaxis = rng.chance(0.5) ? a.phyllotaxis : b.phyllotaxis;
   out.twigForm = rng.chance(0.5) ? a.twigForm : b.twigForm;
   const la = hexToRgb(a.leafColor);
@@ -1980,6 +2174,33 @@ export function crossoverCambiumDna(a: CambiumDna, b: CambiumDna, seed: number):
   for (let i = 0; i < 3; i++) {
     out.throughTint[i] = a.throughTint[i] + (b.throughTint[i] - a.throughTint[i]) * tl;
   }
+  STEM_GENES.forEach(mixGene);
+  mixGene("axisPersistence");
+  mixGene("gapColonization");
+  FORK_GENES.forEach(mixGene);
+  mixGene("scaffoldSideBranching");
+  mixGene("crownSupportRetention");
+  mixGene("scaffoldDaughterRise");
+  const scaffoldParent = rng.chance(0.5) ? a : b;
+  out.scaffoldPlanForks = scaffoldParent.scaffoldPlanForks;
+  out.scaffoldPlanBoughs = scaffoldParent.scaffoldPlanBoughs;
+  out.scaffoldSweep = scaffoldParent.scaffoldSweep;
+  out.scaffoldLeaderRise = scaffoldParent.scaffoldLeaderRise;
+  out.scaffoldLoadResponse = scaffoldParent.scaffoldLoadResponse;
+  out.scaffoldCrownLimit = scaffoldParent.scaffoldCrownLimit;
+  // Zero selects the host size, so only interpolate between explicit diameter ratios.
+  if (a.stemDiameterRatio && b.stemDiameterRatio) mixGene("stemDiameterRatio");
+  else out.stemDiameterRatio = scaffoldParent.stemDiameterRatio;
+  mixGene("woodCrook");
+  mixGene("fineBranching");
+  mixGene("dorsalBranching");
+  if (a.shootCohesion || b.shootCohesion) mixGene("shootCohesion");
+  if (a.crownRecruitment || b.crownRecruitment) mixGene("crownRecruitment");
+  if (a.sprayFill || b.sprayFill) mixGene("sprayFill");
+  if (a.shootGapResponse || b.shootGapResponse) mixGene("shootGapResponse");
+  if (a.innerShootReduction || b.innerShootReduction) mixGene("innerShootReduction");
+  if (a.boughCoordination || b.boughCoordination) mixGene("boughCoordination");
+  if (a.shadeResponse || b.shadeResponse) mixGene("shadeResponse");
   out.name = `${a.name.split(" ")[0]} × ${b.name.split(" ")[0]}`;
   return clampDna(out);
 }

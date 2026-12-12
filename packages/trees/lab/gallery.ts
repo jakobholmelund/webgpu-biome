@@ -46,9 +46,10 @@ import { type RefMode, type RefSet, isDeciduous, readManifest, setsFor, speciesW
 import { type Reference, readReferences } from "./references";
 import manifestText from "./references/manifest.json?raw";
 import { SKY, makeGround, makeSky, sunAt, sunFromLeft, tintsFor } from "./stage";
-import { AGES_VIEW, ALL_VIEWS, GROUP, REFERENCE_SCREEN, REF_VIEWS, REF_VIEW_NAMES, type Screen, type Shot, type Standing, VIEWS, VIEW_NAMES, type ViewName, aspectOf, detailScale, groupSpacing, shotFor } from "./views";
+import { AGES_VIEW, ALL_VIEWS, BOUGH_VIEWS, GROUP, PICTURE_VIEWS, REFERENCE_SCREEN, REF_VIEW_NAMES, type Screen, type Shot, type Standing, VIEWS, VIEW_NAMES, type ViewName, aspectOf, detailScale, groupSpacing, shotFor } from "./views";
 import { type FitSize, fitSizesFor, surveyTrunk } from "./courseSizes";
 import { agesRow, measured } from "./world";
+import { foliageMask, foliageProfile } from "./foliage";
 import { measureGalleryOutline } from "./outline";
 
 declare const __COMMIT__: string;
@@ -77,8 +78,12 @@ const WIND_HEADING = 37;
 type LookChoice = TreeLook | "all";
 
 interface Settings {
+  /** Optional fixed camera or field of view for paired comparisons. */
+  shots?: Partial<Record<ViewName, Partial<Shot>>>;
   /** Extra fairway frame with only the tree visible, for comparison with a traced photograph. */
   measureOutline?: boolean;
+  /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
+  parts?: "all" | "wood" | "foliage";
   specimenRatios?: { crownRadius: number; crownBase: number };
   seed?: number;
   look: LookChoice;
@@ -113,6 +118,8 @@ interface Settings {
 /** One picture: a species in a look from a view. */
 interface Cell {
   outlineBands?: number[] | null;
+  foliageCoverage?: ReturnType<typeof foliageMask>;
+  foliageLight?: ReturnType<typeof foliageProfile>;
   key: string;
   row: number;
   look: TreeLook;
@@ -128,8 +135,12 @@ interface Cell {
 
 /** What the script asks for (all of it may be left out: the page's own settings). */
 interface RenderAsk {
+  /** Optional fixed camera or field of view for paired comparisons. */
+  shots?: Partial<Record<ViewName, Partial<Shot>>>;
   /** Extra fairway frame with only the tree visible, for comparison with a traced photograph. */
   measureOutline?: boolean;
+  /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
+  parts?: "all" | "wood" | "foliage";
   specimenRatios?: { crownRadius: number; crownBase: number };
   seed?: number;
   look?: LookChoice;
@@ -165,7 +176,7 @@ const refUrls = new Map(Object.entries(import.meta.glob("./references/*.avif", {
 const cellW = Math.max(120, Math.min(1200, Number(query.get("cell")) || 400));
 const cellH = Math.round(cellW * 1.25);
 /** A cell's size for a view: a reference view's as wide as its picture is for the cell's height. */
-const isRef = (view: ViewName) => (REF_VIEW_NAMES as readonly string[]).includes(view);
+const isRef = (view: ViewName) => PICTURE_VIEWS.some((v) => v.name === view);
 const sizeOf = (view: ViewName) => {
   const a = aspectOf(view, cellW / cellH);
   return a === cellW / cellH ? { w: cellW, h: cellH } : { w: Math.round(cellH * a), h: cellH };
@@ -220,6 +231,7 @@ function settingsFromQuery(): Settings {
   const rawLook = query.get("look");
   const normalizedLook = rawLook === "painted" ? "stylized" : rawLook;
   const bare = query.get("bare") === "1";
+  const parts = query.get("parts");
   const ages = query.get("ages") === "1";
   const fitted = !ages && query.get("fitted") === "1";
   const refs = fitted || query.get("refs") === "1";
@@ -245,6 +257,7 @@ function settingsFromQuery(): Settings {
     day: query.has("day") && Number.isFinite(day) ? day : null,
     refs,
     bare,
+    parts: parts === "wood" || parts === "foliage" ? parts : undefined,
     ages,
     sunLeft: query.has("sun") ? query.get("sun") === "left" : refs,
     air: query.get("air") !== "0",
@@ -263,7 +276,7 @@ const defaultViews = (s: { refs: boolean; fitted: boolean; bare: boolean; ages: 
   s.ages ? [AGES_VIEW.name] : s.fitted ? FITTED_VIEWS : s.refs && s.bare ? BARE_REF_VIEWS : s.refs ? REF_VIEW_NAMES : VIEW_NAMES;
 /** The views a setting may draw. */
 const viewsFor = (s: { refs: boolean; fitted: boolean; ages?: boolean }): readonly ViewName[] =>
-  s.fitted ? [...REF_VIEW_NAMES, ...VIEW_NAMES, AGES_VIEW.name] : s.refs ? [...REF_VIEW_NAMES, AGES_VIEW.name] : [...VIEW_NAMES, AGES_VIEW.name];
+  [...(s.fitted ? [...REF_VIEW_NAMES, ...VIEW_NAMES] : s.refs ? REF_VIEW_NAMES : VIEW_NAMES), ...BOUGH_VIEWS.map(v => v.name), AGES_VIEW.name];
 
 /** A row of cells: a species in a look, at its specimen's size or at a course's (`fit`). */
 interface Row {
@@ -308,6 +321,9 @@ function setName(s: Settings, commit: string): string {
       if (s.kind !== "all") parts.push(s.kind);
     }
   }
+  if (s.parts && s.parts !== "all") parts.push(s.parts);
+  const seed = s.seed === undefined ? query.get("seed") : String(s.seed);
+  if (seed) parts.push(`seed-${slug(seed)}`);
   if (s.views.join() !== defaultViews(s).join()) parts.push(s.views.join("+"));
   if (cellW !== 400) parts.push(`c${cellW}`);
   if (screen.lines !== REFERENCE_SCREEN.lines) parts.push(`s${screen.lines}`);
@@ -441,7 +457,7 @@ async function start() {
   /** Draw one cell. Nothing else may draw meanwhile (see `exclusive`). */
   const drawCell = async (stand: Stand, row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize): Promise<Cell> => {
     const { w, h } = sizeOf(view);
-    const shot = shotFor({ view, trees: stand.standing, forkY: stand.forkY, aspect: w / h, cellLines: h, screen });
+    const shot = { ...shotFor({ view, trees: stand.standing, forkY: stand.forkY, aspect: w / h, cellLines: h, screen }), ...s.shots?.[view] };
     // (A reference view, through a phone's wide lens, drawn at the screen's own pixels for its field and shrunk
     // into the cell, as a screenshot of the game would be: drawn at the cell's few pixels, a pine's needles
     // were mipped down into a broad leaf's blot a player never sees. The tiers as on the screen.)
@@ -478,25 +494,26 @@ async function start() {
     const heading = THREE.MathUtils.degToRad(WIND_HEADING);
     t.environment.wind.set(Math.cos(heading), Math.sin(heading), s.wind);
     t.environment.day = s.day;
-    t.show.wood = true;
-    t.show.leaves = !s.bare;
+    t.show.wood = s.parts !== "foliage";
+    t.show.leaves = !s.bare && s.parts !== "wood";
     t.detail.stochasticBark = true;
     t.detail.farMode = "hybrid";
     t.detail.occlusion = "canopy";
-    const shadeKey = (s.sunLeft ? -s.hour : s.hour) + (s.bare ? 1000 : 0);
+    const bareWood = s.bare || (s.parts === "wood" && BOUGH_VIEWS.some(v => v.name === view));
+    const shadeKey = (s.sunLeft ? -s.hour : s.hour) + (bareWood ? 1000 : 0);
     if (stand.shadeHour !== shadeKey) {
       const side = stand.shadeSide;
       const prevDensity = t.style.density;
-      if (s.bare) t.style.density = prevDensity * 0.18;
+      if (bareWood) t.style.density = prevDensity * 0.18;
       t.bakeShade({ x0: -side / 2, z0: -side / 2, width: side, depth: side, cell: 0.4 });
       t.style.density = prevDensity;
       stand.shadeHour = shadeKey;
     }
     // (The tiers by the tree's size on the screen the cell is a piece of, not on the cell.)
     const k = detailScale(rh, shot.fov, screen);
-    t.detail.nearPx = s.bare ? 1 : DEFAULT_DETAIL.nearPx * k;
-    t.detail.farPx = s.bare ? 0.5 : DEFAULT_DETAIL.farPx * k;
-    t.detail.impostorPx = s.bare ? 0.2 : DEFAULT_DETAIL.impostorPx * k;
+    t.detail.nearPx = bareWood ? 1 : DEFAULT_DETAIL.nearPx * k;
+    t.detail.farPx = bareWood ? 0.5 : DEFAULT_DETAIL.farPx * k;
+    t.detail.impostorPx = bareWood ? 0.2 : DEFAULT_DETAIL.impostorPx * k;
     // (Twice: whatever the first frame of new trees has still to set up, the second has.)
     for (let i = 0; i < 2; i++) {
       t.update(renderer, camera, TIME_S);
@@ -506,7 +523,9 @@ async function start() {
     grabCtx.imageSmoothingQuality = "high";
     grabCtx.drawImage(renderer.domElement, 0, 0, w, h);
     let outlineBands: number[] | null | undefined;
-    if (s.measureOutline && view === "fairway60") {
+    let foliageCoverage: ReturnType<typeof foliageMask> | undefined;
+    let foliageLight: ReturnType<typeof foliageProfile> | undefined;
+    if (s.measureOutline && (view === "fairway60" || ((view === "tee25" || view === "up") && s.parts === "foliage"))) {
       // Preserve the normal photo in grab. Measure a second, identical frame without its stage.
       const background = scene.background;
       try {
@@ -515,7 +534,12 @@ async function start() {
         renderer.render(scene, camera);
         const mask = make("canvas", { width: rw, height: rh }).getContext("2d")!;
         mask.drawImage(renderer.domElement, 0, 0);
-        outlineBands = measureGalleryOutline(mask.getImageData(0, 0, rw, rh));
+        const pixels = mask.getImageData(0, 0, rw, rh);
+        if (s.parts === "foliage") {
+          if (view !== "up") foliageCoverage = foliageMask(pixels);
+          foliageLight = foliageProfile(pixels);
+        }
+        if (view === "fairway60") outlineBands = measureGalleryOutline(pixels);
       } finally {
         ground.mesh.visible = true;
         atmSky.visible = s.air;
@@ -551,10 +575,10 @@ async function start() {
         }
       }, "image/png");
     });
-    return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit, outlineBands };
+    return { key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit, outlineBands, foliageCoverage, foliageLight };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${s.specimenRatios.crownRadius},${s.specimenRatios.crownBase}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.shots?.[view] ? JSON.stringify(s.shots[view]) : ""}${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.parts && s.parts !== "all" ? `|parts:${s.parts}` : ""}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${s.specimenRatios.crownRadius},${s.specimenRatios.crownBase}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -652,7 +676,7 @@ async function start() {
   /** A species' reference sets, when the setting shows the reference row. */
   const refSetsOf = (s: Settings, row: number): RefSet[] => (s.refs && s.look !== "all" ? setsFor(refManifest, species[row].name, refModeOf(s)) : []);
   /** The reference picture a reference view's cell sits under. */
-  const refPicture = (set: RefSet, view: ViewName) => set.pictures.get(view === AGES_VIEW.name ? AGES_VIEW.ref : (REF_VIEWS.find((v) => v.name === view)?.ref ?? ""));
+  const refPicture = (set: RefSet, view: ViewName) => set.pictures.get(view === AGES_VIEW.name ? AGES_VIEW.ref : (PICTURE_VIEWS.find((v) => v.name === view)?.ref ?? ""));
 
   const makeSheet = async (s: Settings, list: Cell[], commit: string): Promise<Blob> => {
     const rows = rowsOf(s);
@@ -781,6 +805,7 @@ async function start() {
     if (settings.region !== "all") q.set("region", settings.region);
     if (settings.kind !== "all") q.set("kind", settings.kind);
     if (settings.views.join() !== defaultViews(settings).join()) q.set("views", settings.views.join(","));
+    if (settings.parts && settings.parts !== "all") q.set("parts", settings.parts);
     if (settings.bare) q.set("bare", "1");
     if (settings.ages) q.set("ages", "1");
     if (settings.fitted) q.set("fitted", "1");
@@ -1257,6 +1282,7 @@ async function start() {
     if (ask.sunLeft !== undefined) s.sunLeft = ask.sunLeft;
     if (ask.air !== undefined) s.air = ask.air;
     if (ask.one !== undefined) s.one = Math.max(0, rowOf(ask.one));
+    s.shots = ask.shots;
     if (ask.species) s.only = ask.species.map(rowOf).filter((r) => r >= 0);
     if (ask.region) ((s.region = ask.region), ask.species || (s.only = null));
     if (ask.kind) ((s.kind = ask.kind), ask.species || (s.only = null));
@@ -1264,6 +1290,7 @@ async function start() {
     if (ask.wind !== undefined) s.wind = ask.wind;
     if (ask.day !== undefined) s.day = ask.day;
     if (ask.style) s.style = ask.style;
+    if (ask.parts !== undefined) s.parts = ask.parts;
     s.measureOutline = ask.measureOutline;
     s.seed = ask.seed;
     s.specimenRatios = ask.specimenRatios;
@@ -1290,7 +1317,7 @@ async function start() {
       const list = await renderSet(s, () => undefined);
       return {
         commit: await commitNow(),
-        cells: await Promise.all(list.map(async (c) => ({ species: species[c.row].name, row: c.row, look: c.look, view: c.view, tiers: c.tiers, shot: c.shot, outlineBands: c.outlineBands, dataURL: await dataUrl(c.blob) }))),
+        cells: await Promise.all(list.map(async (c) => ({ species: species[c.row].name, row: c.row, look: c.look, view: c.view, tiers: c.tiers, shot: c.shot, outlineBands: c.outlineBands, foliageCoverage: c.foliageCoverage, foliageLight: c.foliageLight, dataURL: await dataUrl(c.blob) }))),
       };
     },
     /** The contact sheet, as a PNG data URL, and the name Save set gives it. */

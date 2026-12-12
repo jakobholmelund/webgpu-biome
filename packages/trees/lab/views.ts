@@ -8,7 +8,7 @@
 // screen's own pixels. The trees choose their tier by their size on that screen (`detailScale`), so a cell
 // shows the tier a player at that spot would see.
 
-export type ViewName = "tee" | "fairway" | "far" | "under" | "trunk" | RefViewName | "ages";
+export type ViewName = "tee" | "fairway" | "far" | "under" | "trunk" | RefViewName | BoughViewName | "ages";
 /** The reference pictures' views (lab/references): framed as the owner asked for them, with a phone's lens. */
 export type RefViewName = "tee25" | "fairway60" | "up" | "foot";
 
@@ -39,15 +39,22 @@ export const REF_VIEWS: readonly (ViewInfo & { name: RefViewName; ref: string; a
   { name: "up", label: "Straight up", note: "beside the trunk, looking straight up into the crown, portrait", ref: "under", aspect: 9 / 16 },
   { name: "foot", label: "Trunk foot", note: "the lower 2 m of the trunk and its flare from 3 m, portrait", ref: "foot", aspect: 9 / 16 },
 ];
+type BoughViewName = "boughSide" | "boughUnder";
+/** Optional wood-study views. Both use fixed offsets for a given tree size across seeds. */
+export const BOUGH_VIEWS: readonly (ViewInfo & { name: BoughViewName; ref: string; aspect: number })[] = [
+  { name: "boughSide", label: "Branch structure from the side", note: "the whole crown in three-quarter view", ref: "tee", aspect: 16 / 9 },
+  { name: "boughUnder", label: "Branch structure from below", note: "looking up from inside the drip line", ref: "under", aspect: 9 / 16 },
+];
+export const PICTURE_VIEWS = [...REF_VIEWS, ...BOUGH_VIEWS];
 export const REF_VIEW_NAMES: readonly RefViewName[] = REF_VIEWS.map((v) => v.name);
 /** A 16:9 side-by-side lineup of four life stages from sapling to mature specimen. */
 export const AGES_VIEW = { name: "ages" as const, label: "Life stages", note: "sapling, young, mid-age and mature side by side, 16:9", ref: "ages", aspect: 16 / 9 };
 /** Every view, the gallery's and the reference row's. */
-export const ALL_VIEWS: readonly ViewInfo[] = [...VIEWS, ...REF_VIEWS, AGES_VIEW];
+export const ALL_VIEWS: readonly ViewInfo[] = [...VIEWS, ...PICTURE_VIEWS, AGES_VIEW];
 /** The phone's field of view from top to bottom (degrees): a 16:9 picture held level, or upright. */
 export const PHONE_FOV = { landscape: 42.6, portrait: 69.4 };
 /** The width over the height of a view's picture: a reference view's own, else the cell's. */
-export const aspectOf = (view: ViewName, cellAspect: number) => (view === "ages" ? AGES_VIEW.aspect : (REF_VIEWS.find((v) => v.name === view)?.aspect ?? cellAspect));
+export const aspectOf = (view: ViewName, cellAspect: number) => (view === "ages" ? AGES_VIEW.aspect : (PICTURE_VIEWS.find((v) => v.name === view)?.aspect ?? cellAspect));
 
 /** The screen a cell is a piece of: how many lines it has and its field of view from top to bottom (degrees). */
 export interface Screen {
@@ -215,6 +222,16 @@ export function shotFor(input: ShotInput): Shot {
       if (t.crownBase < 0.5) return { eye: [t.x + r * 0.15, 0.3, t.z + r * 1.15 + 0.3], target: [t.x, t.height * 0.75, t.z - r * 0.2], fov: 70 };
       const eyeY = Math.min(1.6, Math.max(0.4, t.crownBase * 0.75));
       return { eye: [t.x + r * 0.12, eyeY, t.z + Math.max(r * 0.5, t.trunkRadius + 1.2)], target: [t.x, up, t.z - r * 0.2], fov: 70 };
+    }
+    case "boughSide": {
+      const distance = Math.max(t.height * 22 / 15, 1.7 * t.crownRadius);
+      const yaw = rad(32);
+      return { eye: [t.x + distance * Math.sin(yaw), (3.1 / 15) * t.height, t.z + distance * Math.cos(yaw)], target: [t.x, t.height * 0.62, t.z], fov: 65 };
+    }
+    case "boughUnder": {
+      const eyeY = Math.min(1.6, 0.20 * t.height);
+      const x = t.x + 0.01 * t.height;
+      return { eye: [x, eyeY, t.z + t.trunkRadius + 0.19 * t.height], target: [x, eyeY + Math.sin(rad(74)) * (2 / 3) * t.height, t.z + t.trunkRadius + (1 / 15 - Math.cos(rad(74)) * 2 / 3) * t.height], fov: PHONE_FOV.portrait };
     }
     case "tee25": {
       // (From 25 m, the phone's field, pitched so the tree stands in the middle; further back only for a

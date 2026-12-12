@@ -216,8 +216,14 @@ export interface CambiumLightVolumeData {
   data: Uint8Array;
 }
 
+export interface CambiumScaffoldStats {
+  plannedForks: number;
+  establishedForks: number;
+}
+
 /** Full standalone Cambium data preserved on `GrownTree` for native bark, collars, and 3D twigs. */
 export interface CambiumNativeData {
+  scaffold?: CambiumScaffoldStats;
   seed: number;
   rootFlare: number;
   tipRadiusM: number;

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cambium · Field trials</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172f2b;--fern:#08644f;--line:#d4dfdc;--muted:#526a65;--paper:#f4f6f3;--amber:#915114}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.45 "Avenir Next",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#123d36;color:white}
+.wrap,main{width:min(1560px,93%);margin:auto}
+.row,.actions,nav,.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row{justify-content:space-between}
+header .row{min-height:72px;padding:12px 0}
+.brand{font:26px Georgia,serif;letter-spacing:-.5px}
+.brand svg{width:40px;color:#cce9b6}
+small,.label,.pill,figcaption span,th{font:600 11px/1.35 system-ui;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted)}
+header small{color:#c0d5cb;border-left:1px solid #51776f;padding-left:16px;margin-left:4px}
+header .actions{color:#d9e9e5;font-size:13px}
+button,select{line-height:1.45;font-family:inherit;font-weight:600;font-size:14px;cursor:pointer;color:inherit;border:1px solid #c7d6d0;border-radius:7px;background:white;padding:9px 14px}
+button:hover,select:hover{background:#e4ede8}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #e9953d;outline-offset:2px}
+header button{background:#d4e9c1;border:0;color:#133a32}
+nav{border-bottom:1px solid var(--line);gap:22px}
+nav button{padding:16px 3px 13px;background:none;border:none;border-bottom:3px solid transparent;border-radius:0;color:var(--muted)}
+nav button[aria-pressed=true]{border-color:var(--fern);color:var(--fern)}
+nav select{margin:12px 0}
+nav b{font-size:11px;color:var(--fern);margin-left:5px}
+h1,h2,p,figure{margin:0}
+h1{font:normal clamp(36px,3.6vw,58px)/1.2 Georgia,serif;letter-spacing:-1.4px}
+h2{font:normal 25px/1.3 Georgia,serif}
+.intro{padding:26px 0 23px}
+.intro p{margin-top:5px;color:var(--muted);max-width:720px}
+.intro .label{color:var(--fern)}
+.actions{gap:8px}
+#choices button[aria-pressed=true],#views button[aria-pressed=true]{color:white;background:var(--fern);border-color:var(--fern)}
+#views{display:flex;flex-wrap:wrap;gap:3px}
+#views button{color:var(--muted);border-color:transparent;background:transparent;padding:8px 12px}
+#views button:hover{background:#e2ebe4}
+#seed{color:var(--muted);font-size:13px}
+#seed select{margin-left:7px}
+#board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+figure{background:#fff;border:1px solid var(--line);border-radius:11px;overflow:hidden}
+figcaption{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:13px 15px;font-weight:600}
+figcaption span{font-size:10px;letter-spacing:1px}
+.photo{border:0;border-radius:0;padding:0;background:#e2ebe8;display:grid;place-items:center;width:100%;aspect-ratio:16/9;position:relative;cursor:zoom-in}
+.photo img{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
+.photo:after{content:"⤢";position:absolute;bottom:9px;right:9px;border-radius:6px;padding:3px 8px;font-size:18px;background:#112925b0;color:white}
+.portrait .photo{aspect-ratio:auto;height:min(56vh,620px)}
+.missing{aspect-ratio:16/9;display:grid;place-items:center;color:var(--muted)}
+.reading{padding:12px 15px;display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.reading strong{color:var(--fern);font-weight:650;margin-left:4px}
+.reading .bar{height:5px;flex-basis:100%;border-radius:4px;background:var(--line)}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--fern)}
+#note{color:var(--muted);font-size:13px;margin:11px 0 22px}
+.panel{border-block:1px solid var(--line);padding:20px 0;display:grid;grid-template-columns:1.25fr 1.3fr .95fr 1.15fr;gap:14px}
+.panel>div+div{border-left:1px solid var(--line);padding-left:24px}
+.big{font-size:clamp(21px,1.8vw,29px);font-weight:500;letter-spacing:-.7px;margin:3px 0}
+.pill{display:inline-block;color:var(--amber);background:#fae9cf;border-radius:5px;padding:5px 9px;letter-spacing:.9px}
+.good{color:var(--fern);background:#dceddf}
+.mini,.panel p,details p,footer{font-size:13px;color:var(--muted)}
+.panel p{margin-top:5px}
+#strip{display:flex;gap:3px;margin:8px 0}
+#strip i{display:block;width:13px;height:6px;border-radius:2px;background:#cdd8d2}
+#strip .win{background:var(--fern)}
+details{border-bottom:1px solid var(--line);padding:16px 0}
+summary{font-weight:600;cursor:pointer}
+details p{margin:10px 0;max-width:88ch}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px}
+th,td{padding:7px 12px;border-bottom:1px solid #e4ebe6}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+.inside{color:var(--fern);font-weight:600}
+.scroll{overflow:auto}
+footer{padding:26px 0 45px}
+a{color:var(--fern)}
+dialog{background:#0e2522;color:white;border:none;padding:14px;max-width:96vw;border-radius:12px}
+dialog::backdrop{background:#081815da}
+dialog img{display:block;max-height:78vh;max-width:88vw;margin:14px auto 0}
+dialog button{color:var(--ink)}
+@media(max-width:960px){
+ #board{gap:7px} figcaption{padding:9px;font-size:13px} figcaption span{display:block;width:100%}
+ .panel{grid-template-columns:1fr 1fr}.panel>div:nth-child(3){border:0;padding-left:0}
+ nav{gap:12px}#views button{font-size:13px;padding:7px 9px}
+}
+@media(max-width:670px){
+ header small{font-size:10px}header .row{gap:8px}header .actions{justify-content:space-between;width:100%}
+ nav{flex-wrap:nowrap;overflow:auto;white-space:nowrap}nav select{max-width:100%}
+ .intro{padding:18px 0}.intro p{font-size:14px}
+ #board{grid-template-columns:1fr;gap:14px}figcaption{padding:10px 13px;font-size:14px}figcaption span{width:auto}
+ button,select{padding:8px 11px;font-size:13px}
+ .panel{gap:18px 8px}.panel>div+div{padding-left:12px}.big{font-size:18px}
+ #strip{gap:2px}.label{letter-spacing:.8px}th,td{padding:6px;font-size:12px}
+}
+</style>
+<header><div class="wrap row">
+ <div class="brand"><svg viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+ <path d="M4 18C8-1 31-3 39 13S34 40 20 41 0 30 4 18ZM9 18C12 5 28 3 34 14S32 35 21 36 6 29 9 18ZM14 19C16 10 26 9 29 16S29 30 22 31 12 27 14 19ZM19 21C19 16 25 15 25 21S19 28 19 21Z"/><path d="m25 24 13 12"/></svg>
+ Cambium <small>Field trials</small></div>
+ <div class="actions"><span id="progress"></span><button id="export">↓ &nbsp; Export decisions</button></div>
+</div></header>
+<main>
+<nav id="species" aria-label="Species"></nav>
+<section class="row intro">
+ <div><div id="group" class="label"></div><h1 id="name"></h1><p id="goal"></p></div>
+ <div id="choices" class="actions" aria-label="Review decision"></div>
+</section>
+<div class="row"><div id="views" aria-label="View"></div><label id="seed"></label></div>
+<div id="board"></div>
+<p id="note"></p>
+<section id="stats" class="panel" aria-label="Independent checks"></section>
+<details><summary>Rendered foliage by seed</summary>
+ <p>Cover is the fraction of the crown filled with visible shoots when the trunk, sky and ground are hidden. The weakest band is the least filled slice spanning a tenth of crown depth. Both include gaps between layers. A dash marks a missing or edge-clipped mask.</p>
+ <div class="scroll" id="means"></div>
+ <div class="scroll" id="masks"></div>
+ <p id="load"></p>
+</details>
+<details><summary>Measurements and target ranges</summary>
+ <p>Means across the held-out trees. Green values fall inside the working ranges. Lengths are relative to tree height unless marked. Targets are estimates from the growth habit and catalogue dimensions. Shoot estimates use four simplified projections. See Rendered foliage for direct pixel measurements.</p>
+ <div class="scroll" id="metrics"></div><p id="source"></p>
+</details>
+<details><summary>Individual seeds and growth stages</summary><p>Each pair uses the same placement seed. Lower loss is better. The four life stages are separate growth checks and do not affect selection.</p>
+ <div class="scroll" id="seeds"></div><div class="scroll" id="ages"></div>
+</details>
+<details><summary>DNA differences</summary><div class="scroll" id="genes"></div><br>
+ <div class="actions"><button id="baseDNA">Download starting DNA</button><button id="newDNA">Download trial DNA</button></div>
+</details>
+<details><summary>How to read this trial</summary>
+ <p id="method"></p>
+ <p>The search favours target ranges, small traced silhouette errors where available, and economical geometry. The fixed-branch experiment varies only sprayFill. Its outline check uses the unchanged clumps and wood. The light competition experiment lets buds compete for openings and varies the alignment of neighbouring shoots. With new branches, a sample from each height band stays visible as distance increases. Both experiments measure rendered foliage directly. Loss combines 80% mean with 20% worst seed. A trial must win selection, reduce held-out loss, win a strict majority of pairs and meet the retention, outline, fork and cost limits.</p>
+ <p>The AI profile compares rendered crown, bark and lighting features against available leafy studio views. Backgrounds and framing affect it. It is a separate diagnostic, excluded from fitting and the automated check. Neither score measures a percentage of realism.</p>
+ <p>Review the whole tree, then inspect the bare scaffold and the underside. Export your choices to carry selected DNA into a future run. The catalogue stays unchanged.</p>
+</details>
+<footer class="row"><span id="storage">Decisions stay in this browser until exported.</span><a href="review.json" download>Download full measurements ↓</a></footer>
+</main>
+<dialog id="zoom"><div class="row"><strong id="caption"></strong><div class="actions"><button id="prev" aria-label="Previous image">←</button><button id="next" aria-label="Next image">→</button><button id="close">Close</button></div></div><img id="large" alt=""></dialog>
+<script>
+const data=/*REPORT*/;
+const $ = id => document.getElementById(id);
+const views = {tee25:"Full tree",sprays:"Shoots",wood:"Bare side",below:"Bare underside",up:"Canopy",fairway60:"60 m",distantSprays:"Shoots at 60 m",foot:"Trunk",ages:"Life stages"};
+const labels = {cover:"Shoot cover estimate",bridge:"Weakest band estimate",footprint:"Projected shoot area / H²",sprayArea:"Sum of squared shoot scales / H²",shoots:"Shoots",spread:"Crown width",shoulder:"Upper width / peak",balance:"Directional balance",dbh:"Stem diameter",stem:"Leader height",start:"First large branch",angle:"Primary angle (°)",bend:"Bend (°)",daughter:"Daughter / parent radius",lowReach:"Low limb reach",mid:"Middle branch length",tips:"Live tips",down:"Drooping tip fraction",forks:"Big forks",base:"Foliage base",gap:"Projected gap fraction",clump:"Clump radius",clumps:"Clump count",nodes:"Node count",outline:"Photo outline error"};
+const pct = n => n==null?"—":(100*n).toFixed(1)+"%";
+const fmt = n => n == null ? "—" : Number.isInteger(n) ? n : n.toFixed(3);
+const table = (headers,rows) => '<table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const buttons = (el,items,selected,click) => {
+ el.replaceChildren();
+ for(const [key,label] of Object.entries(items)){
+   const button=document.createElement("button");
+   button.textContent=label;
+   button.setAttribute("aria-pressed",String(key===selected));
+   button.onclick=()=>click(key);
+   el.append(button);
+ }
+};
+const save = (name,content) => {
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}));
+ a.download=name+".json"; a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+let current=0, view="tee25", seed=0, zoomIndex=0;
+const storageKey=r=>["cambium",r.name,r.seed,r.before.code,r.after.code].join("/");
+const noStorage=()=> $("storage").textContent="Browser storage unavailable. Export decisions before closing.";
+const choices=data.map(r=>{
+ try {return localStorage.getItem(storageKey(r)) || ""} catch {noStorage();return ""}
+});
+$("export").onclick=()=>{
+ const decisions={},baseline={};
+ data.forEach((r,i)=>{
+  decisions[r.name]=choices[i]||"pending";
+  if(choices[i])baseline[r.name]=r[choices[i]].code;
+ });
+ save("cambium-decisions",{seed:data[0].seed,decisions,baseline});
+};
+function choose(action){
+ choices[current]=action===choices[current]?"":action;
+ try {localStorage.setItem(storageKey(data[current]),choices[current])}catch{noStorage()}
+ navigation();
+}
+function navigation(){
+ $("progress").textContent=choices.filter(Boolean).length+" of "+data.length+" reviewed";
+ const names=data.map((r,i)=> r.name+(choices[i]?" ✓":""));
+ const change=i=>{current=Number(i);show()};
+ if(names.length<=10) buttons($("species"),names,String(current),change);
+ else {
+  const select=document.createElement("select");
+  select.setAttribute("aria-label","Choose a species");
+  names.forEach((name,i)=>select.add(new Option(name,i,false,i===current)));
+  select.onchange=()=>change(select.value);
+  $("species").replaceChildren(select);
+ }
+ const options={before:"Keep baseline"};
+ if(data[current].before.code!==data[current].after.code) options.after="Approve trial";
+ buttons($("choices"),options,choices[current],choose);
+}
+function pictures(){
+ const r=data[current],pairs=r.review.pairs,ref=r.review.reference;
+ const age=view==="ages", pair=pairs[age?0:seed];
+ buttons($("views"),views,view,key=>{view=key;pictures()});
+ $("seed").replaceChildren();
+ if(!age){
+  const select=document.createElement("select");
+  pairs.forEach((p,i)=>select.add(new Option((i+1)+" / "+pairs.length+"   ·   "+p.seed,i,false,i===seed)));
+  select.onchange=()=>{seed=select.selectedIndex;pictures()};
+  $("seed").append("Held-out seed ",select);
+ } else $("seed").textContent="Sapling through maturity";
+ const fallback=ref[view]?null:({wood:"tee25",below:"up",sprays:"tee25",distantSprays:"fairway60"})[view];
+ const layer=view==="sprays"||view==="distantSprays";
+ const maskKey=({tee25:"sprays",sprays:"sprays",fairway60:"distantSprays",distantSprays:"distantSprays"})[view];
+ const panels=[
+  ["AI reference",layer?"Full tree":fallback?"With foliage":"Studio",ref[view]||ref[fallback]],
+  ["Baseline",r.baselineSource,pair.before.images[view]],
+  ["Trial",r.before.code===r.after.code?"Unchanged":Object.keys(r.changed).length+" gene change"+(Object.keys(r.changed).length===1?"":"s"),pair.after.images[view]]
+ ];
+ const board=$("board");
+ board.className=["up","below","foot"].includes(view)?"portrait":"";
+ board.replaceChildren();
+ for(const [i,[title,type,file]] of panels.entries()){
+  const fig=document.createElement("figure");
+  fig.innerHTML='<figcaption>'+title+'<span>'+type+'</span></figcaption>';
+  if(file){
+   const b=document.createElement("button"),img=new Image();
+   b.className="photo"; img.src="images/"+file;
+   img.alt=[r.name,views[view],title,type].join(" · ");
+   b.onclick=()=>enlarge([...board.querySelectorAll("img")].indexOf(img));
+   b.append(img);fig.append(b);
+  } else fig.innerHTML+='<div class="missing">No reference for this view</div>';
+  if(maskKey) {
+   const info=document.createElement("div");
+   info.className="reading";
+   const result=(i===1?pair.before:pair.after).shots[maskKey]?.coverage;
+   if(i===0)info.textContent="Visual reference · no measured mask";
+   else if(!result)info.textContent="Mask unavailable";
+   else info.innerHTML='<span>Cover <strong>'+pct(result.cover)+'</strong></span><span>Weakest band <strong>'+pct(result.bridge)+'</strong></span><span class="bar"><i style="width:'+100*result.cover+'%"></i></span>';
+   fig.append(info);
+  }
+  board.append(fig);
+ }
+ $("note").textContent=(age?"Separate growth samples at four sizes. ":maskKey?"Foliage measured on this seed with the wood and background hidden. ":fallback&&ref[fallback]?"No bare study available. The reference shows foliage. ":"Matched camera and lighting for both renders. ")+"Select an image to enlarge it.";
+}
+function enlarge(index){
+ const images=$("board").querySelectorAll("img");
+ zoomIndex=(index+images.length)%images.length;
+ const img=images[zoomIndex];
+ $("large").src=img.src; $("large").alt=$("caption").textContent=img.alt;
+ if(!$("zoom").open)$("zoom").showModal();
+}
+$("prev").onclick=()=>enlarge(zoomIndex-1);
+$("next").onclick=()=>enlarge(zoomIndex+1);
+$("close").onclick=()=>$("zoom").close();
+$("zoom").onkeydown=e=>{
+ if(e.key==="ArrowLeft")enlarge(zoomIndex-1);
+ if(e.key==="ArrowRight")enlarge(zoomIndex+1);
+};
+function show(){
+ const r=data[current],{before:a,after:b,target:t,seeds:s}=r;
+ navigation();
+ $("group").textContent=[t.group,r.height+" m",r.competition?"Light competition":r.fillOnly?"Fixed branches":"",t.provisional?"Provisional targets":""].filter(Boolean).join("  ·  ");
+ $("name").textContent=r.name;
+ const focus=r.changed.crownRecruitment
+  ? "Look for new branches between tiers and check the lower crown at 60 m."
+  : "The wood is unchanged. Check how neighbouring sprays group together and where gaps open.";
+ $("goal").textContent=r.competition?(a.code===b.code?"The search retained the starting tree.":focus):r.fillOnly?(a.code===b.code?"The search retained the starting foliage.":"Compare foliage on the same branches. Shoot count and wood are unchanged."):t.goal;
+ pictures();
+ const reasons=[];
+ if(a.code===b.code)reasons.push(r.fillOnly?"Baseline retained":"No eligible alternative");
+ else {
+  if(!r.wonSelection)reasons.push("Baseline won selection");
+  if(b.loss>=a.loss)reasons.push("No reduction in loss");
+  if(r.wins<=s.test.length/2)reasons.push("No majority on fresh seeds");
+  reasons.push(...b.warnings);
+ }
+ const profile=key=>{
+  const scores=r.review.pairs.map(p=>p[key].comparison?.score).filter(Number.isFinite);
+  return scores.length?fmt(scores.reduce((a,b)=>a+b,0)/scores.length):"—";
+ };
+ const strip=b.losses.map((x,i)=>'<i class="'+(x<a.losses[i]?"win":"")+'"></i>').join("");
+ $("stats").innerHTML=
+  '<div><span class="pill '+(r.passes?"good":"")+'">'+(r.passes?"Passed checks":"Hold")+'</span><p>'+(reasons.join(" · ")||"Ready for visual review")+'</p></div>'+
+  '<div><div class="label">Held-out loss</div><div class="big">'+fmt(a.loss)+' → '+fmt(b.loss)+'</div><p>Lower is better · '+s.test.length+' seeds</p></div>'+
+  '<div><div class="label">Trial wins</div><div class="big">'+r.wins+' / '+s.test.length+'</div><div id="strip">'+strip+'</div></div>'+
+  '<div><div class="label">AI profile match</div><div class="big">'+profile("before")+' → '+profile("after")+'</div><p>Higher is closer · '+r.review.pairs.length+' renders per version</p></div>';
+ const metric=(x,range)=>range&&x>=range[0]&&x<=range[1]?'<span class="inside">'+fmt(x)+'</span>':fmt(x);
+ $("metrics").innerHTML=table(["Metric","Baseline","Trial","Target"],Object.entries(a.metrics).map(([k,x])=>{
+  const range=t.ranges[k];
+  return [labels[k]||k,metric(x,range),metric(b.metrics[k],range),range?range.join(" – "):"—"];
+ }));
+ $("source").innerHTML=r.trace?'<a target="_blank" rel="noopener" href="'+r.trace+'">View original photograph for the measured outline ↗</a>':"No traced photograph available. The loss uses working ranges and complexity only.";
+ $("means").innerHTML=table(["View","Matched pairs","Mean cover","Mean weakest band"],["sprays","distantSprays"].map(k=>{
+  const pairs=r.review.pairs.filter(p=>p.before.shots[k]?.coverage && p.after.shots[k]?.coverage);
+  const change=metric=>pairs.length?["before","after"].map(key=>{
+   const total=pairs.reduce((sum,p)=>sum+p[key].shots[k].coverage[metric],0);
+   return pct(total/pairs.length);
+  }).join(" → "):"—";
+  return [k==="sprays"?"Side":"60 m",pairs.length,change("cover"),change("bridge")];
+ }));
+ $("masks").innerHTML=table(["Seed","View","Baseline cover","Trial cover","Weakest before","Weakest after"],r.review.pairs.flatMap(p=>
+   ["sprays","distantSprays"].map(k=>{
+    const x=p.before.shots[k]?.coverage, y=p.after.shots[k]?.coverage;
+    return [p.seed,k==="sprays"?"Side":"60 m",pct(x?.cover),pct(y?.cover),pct(x?.bridge),pct(y?.bridge)];
+   })));
+ $("load").textContent=a.metrics.sprayArea?"Shoot count "+fmt(a.metrics.shoots)+" → "+fmt(b.metrics.shoots)+". Summed squared scales changed by a factor of "+(b.metrics.sprayArea/a.metrics.sprayArea).toFixed(2)+". Larger sprays can increase pixel cost. Frame time was not measured.":"";
+ $("seeds").innerHTML=table(["Placement","Variant","Baseline loss","Trial loss"],a.rows.map((row,i)=>[row.seed,row.variant,fmt(a.losses[i]),fmt(b.losses[i])]));
+ $("ages").innerHTML=table(["Stage","Height (m)","Baseline width / H","Trial width / H"],a.ages.map((v,i)=>[v.key,fmt(v.height),fmt(v.spread),fmt(b.ages[i].spread)]));
+ $("genes").innerHTML=table(["Gene","Baseline","Trial"],Object.entries(r.changed).map(([k,[x,y]])=>[k,x,y]));
+ $("baseDNA").onclick=()=>save(r.name+"-baseline",{[r.name]:a.code});
+ $("newDNA").onclick=()=>save(r.name+"-trial",{[r.name]:b.code});
+ $("method").textContent="Run "+r.seed+" evaluated "+r.evaluations+" distinct DNA and seed pairs, with "+s.train.length+" seeds for fitting, "+s.selection.length+" for selection and "+s.test.length+" for independent checks. This gallery shows the first "+r.review.pairs.length+" independent seeds.";
+}
+show();
+</script>
+</html>

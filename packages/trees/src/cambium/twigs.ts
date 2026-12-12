@@ -3,6 +3,7 @@
 // Builds real 3D woody shootlets + cambered, V-folded 3D leaf blades and 3D needle
 // fascicles/combs for each `TwigForm`. Pure typed arrays (no `three` dependency).
 
+import { planShoot } from "./shoot.ts";
 import { type TwigForm } from "./dna.ts";
 import { type LeafSet, type LeafSprite } from "../scans.ts";
 import { Random, hashSeed } from "../random.ts";
@@ -499,11 +500,118 @@ function rotateAroundAxis(v: V3, axis: V3, angle: number): V3 {
   );
 }
 
+// Represent the same tapered internodes by ribbons in the middle tier.
+// Each pair straddles the centreline, so a leaf can still root on the wood.
+function stemRibbon(acc: MeshAcc, a: V3, b: V3, base: number, tip: number): void {
+  const axis = norm(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
+  const side = norm(...cross(axis, [0, 1, 0]));
+  const up = cross(side, axis);
+  const start = acc.pos.length / 3;
+  for (const end of [0, 1]) {
+    const p = end ? b : a, r = end ? tip : base;
+    for (const sign of [-1, 1]) {
+      const q: V3 = [p[0]+sign*r*side[0], p[1]+sign*r*side[1], p[2]+sign*r*side[2]];
+      acc.addVertex(q, up, (sign+1)/2, end, 0, 0, 0.2, 0.05 + 0.45*p[2]);
+    }
+  }
+  acc.addTri(start, start+1, start+3);
+  acc.addTri(start, start+3, start+2);
+}
+
+// Camber moves the surface under the scanned petiole, especially on
+// coarse meshes. Evaluate the containing UV triangle at the base pixel
+// and translate that blade so the petiole lands exactly on the bud.
+function pinPetiole(acc: MeshAcc, start: number, sprite: LeafSprite, origin: V3, cells: 1 | 2): void {
+  const u = cells * clamp((sprite.base[0]-0.35) / (sprite.w-0.7), 0, 1);
+  const v = cells * clamp((sprite.base[1]-0.35) / (sprite.h-0.7), 0, 1);
+  const i = Math.min(cells-1, Math.floor(u)), j = Math.min(cells-1, Math.floor(v));
+  const x = u-i, y = v-j;
+  const a = start + j*(cells+1) + i, b = a + (x > y ? 1 : cells+1), c = a+cells+2;
+  // Suppress wind displacement on the row supporting the petiole.
+  const row = Math.round(v);
+  for (let p = 0; p <= cells; p++) acc.meta[(start + row*(cells+1) + p)*4+3] = 0;
+  for (let k = 0; k < 3; k++) {
+    const anchor = (1-Math.max(x,y))*acc.pos[3*a+k] + Math.abs(x-y)*acc.pos[3*b+k] + Math.min(x,y)*acc.pos[3*c+k];
+    for (let p = 3*start+k; p < acc.pos.length; p += 3) acc.pos[p] += origin[k] - anchor;
+  }
+}
+
+function branchedShoot(
+  form: "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
+): TwigPrototype {
+  const comb = form === "conifer-comb";
+  const v = options.variantIndex ?? 0, seed = (options.seed ?? 713) + 197*v;
+  const droop = options.leafDroop ?? 0.2;
+  const shoot = planShoot(form, seed, droop, lod);
+  const rng = new Random(hashSeed(seed) ^ 0xa8701c2);
+  const acc = new MeshAcc();
+  const baseStemRadius = options.tipRadiusM ?? 0.004;
+  const r = baseStemRadius * (comb ? 1 : 0.68);
+  const sheet = options.leafSet?.sprites.length ? options.leafSet : undefined;
+  for (const {a, b, r0, r1} of shoot.stems) {
+    if (lod === 0) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
+    else stemRibbon(acc, a, b, r*r0, r*r1);
+  }
+
+  const blades: {start: number; origin: V3}[] = [];
+  const length = clamp((options.leafScaleCm ?? 9) * 0.024, 0.08, 0.42);
+  if (!sheet && comb && lod === 0) {
+    // Untextured combs grow opposite pairs along every woody axis.
+    const n = Math.max(0.075, length * 1.35);
+    for (const {a, b, r0} of shoot.stems) {
+      const axis = norm(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
+      const side = norm(...cross(axis, [0, 1, 0]));
+      const pairs = Math.max(2, Math.round(4*r0 + 1));
+      for (let i = 0; i < pairs; i++) {
+        const p = lerpV3(a, b, (i+0.65)/pairs);
+        for (const sign of [-1, 1]) {
+          const d = norm(0.58*axis[0]+0.82*sign*side[0], 0.58*axis[1]+rng.range(-0.07,0.22), 0.58*axis[2]+0.82*sign*side[2]);
+          addNeedle3D(acc, p, d, [0,1,0], n*rng.range(0.78,1.02), 0.18*n, rng.next(), 0.35);
+        }
+      }
+    }
+  } else {
+    for (const [i, bud] of shoot.buds.entries()) {
+      const {origin, axis, size} = bud;
+      const up = rotateAroundAxis([0, 1, 0], axis, bud.roll);
+      const start = acc.pos.length / 3;
+      const flutter = 0.35 + 0.50 * origin[2];
+      if (lod !== 0) blades.push({start, origin});
+      if (sheet) {
+        const sprite = sheet.sprites[(i + 3*v) % sheet.sprites.length];
+        const metres = sheet.lengthCm * sprite.size / 100;
+        // Shorten the fully modelled needle sprays to balance the spread of the new side forks.
+        const span = lod === 0
+          ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.20))
+          : lod === 1 ? clamp(metres*1.44*1.36, 0.15, 0.56) : clamp(metres*1.46*1.72, 0.22, 0.72);
+        const folded = lod === 0 && bud.folded;
+        const blade = folded ? addScannedLeafQuad3D : addScannedLeafQuadSimple;
+        blade(acc, origin, axis, up, sprite, sheet.size[0], sheet.size[1], span * size,
+          comb ? 0.14 : 0.2 + 0.24*droop, folded ? 0.2 : 0.10, (i+v)%2 === 1, rng.next(), flutter, comb ? 0.46 : 0.68);
+        pinPetiole(acc, start, sprite, origin, folded ? 2 : 1);
+      } else if (lod === 0) {
+        const span = 0.13 * size;
+        addLeafBlade(acc, origin, axis, up, {length:span, width:0.58*span, arch:0.22+0.22*droop, foldV:0.26}, rng.next(), flutter);
+      } else {
+        const span = (lod === 1 ? clamp(length*1.8, 0.15, 0.54) : clamp(length*2.37, 0.22, 0.68)) * size;
+        addSimpleProceduralBlade(acc, origin, axis, up, span, 0.78*span, 0.2, rng.next(), flutter);
+      }
+    }
+  }
+  if (near && lod) preserveBladeArea(acc, blades, near, lod);
+  return {
+    form, spriteMapped: !!sheet, position: new Float32Array(acc.pos), normal: new Float32Array(acc.nrm),
+    uv: new Float32Array(acc.uv), aLeafMeta: new Float32Array(acc.meta), index: new Uint16Array(acc.idx),
+    vertexCount: acc.pos.length/3, triangleCount: acc.idx.length/3, baseStemRadius,
+  };
+}
+
 /**
  * Build an indexed 3D twig prototype mesh in local twig space:
  * root attaches at `(0, 0, 0)` pointing along `+Z`, with dorsal sky side along `+Y`.
  */
 export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): TwigPrototype {
+  if (form === "conifer-comb" || form === "shrub-sprig") return branchedShoot(form, 0, options ?? {});
   const leafCm = options?.leafScaleCm ?? 9;
   const rBase = options?.tipRadiusM ?? 0.004;
   const droop = options?.leafDroop ?? 0.2;
@@ -561,7 +669,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       mountShootSpray(sideLM, [-0.34, 0.38, 0.86], 3, 0.94);
       mountShootSpray(sideRM, [0.34, 0.38, 0.86], 3, 0.94);
       mountShootSpray(crownU, [skew * 0.4, 0.62, 0.78], 4, 0.92);
-    } else if (form === "conifer-comb" || form === "scale-pad") {
+    } else if (form === "scale-pad") {
       // Crisp 0.78m flat-shingled spruce bough wedge (12 dorsal shingles + 8 shallow side combs with subtle tip J-lift)
       const shootLen = 0.78;
       const latSplay = 1 + (vIdx === 1 ? 0.08 : vIdx === 2 ? -0.07 : 0);
@@ -735,8 +843,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     } else {
       // Shingled plagiotropic solar monolayer: flatter leaf pads with 10-15% crisp sky pinholes
       const isPalmate = form === "broad-palmate";
-      const isShrub = form === "shrub-sprig";
-      const shootLen = isShrub ? 0.54 : isPalmate ? 1.04 : 0.96;
+      const shootLen = isPalmate ? 1.04 : 0.96;
       const skewX = vIdx === 1 ? -0.05 : vIdx === 2 ? 0.05 : 0;
       const liftY = vIdx === 2 ? 0.015 : 0;
 
@@ -807,10 +914,10 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
         { p: [0, 0.01, shootLen * 0.34], d: [0.04, 0.26 - 0.12 * droop, 0.88], up: [0, 0.80, -0.52], f: 0.62, sc: 0.92 },
         { p: [0, -0.03, shootLen * 0.70], d: [0, -0.32 - 0.16 * droop, 0.84], up: [0, 0.66, 0.68], f: 0.74, sc: 0.96 },
       ];
-      const count = isPalmate ? 36 : isShrub ? 28 : Math.min(40, mounts.length);
-      const baseScaleMult = isPalmate ? 1.54 : isShrub ? 1.24 : 1.46;
-      const minCardM = isShrub ? 0.12 : 0.16;
-      const maxCardM = isPalmate ? 0.35 : isShrub ? 0.20 : 0.29;
+      const count = isPalmate ? 36 : Math.min(40, mounts.length);
+      const baseScaleMult = isPalmate ? 1.54 : 1.46;
+      const minCardM = 0.16;
+      const maxCardM = isPalmate ? 0.35 : 0.29;
       for (let i = 0; i < count; i++) {
         const sp = pickSprite(i);
         const m = mounts[i];
@@ -887,48 +994,6 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     addCandle([0, 0.02, shootLen * 0.42], [0.60, 0.14, 0.78], 14, 0.90);
     addCandle(mid, [0.05, 0.42, 0.90], 12, 0.88);
     addCandle(lerpV3(mid, tip, 0.72), [0, 0.12, 0.99], 14, 1.0);
-  } else if (form === "conifer-comb") {
-    const shootLen = 0.76;
-    const mid: V3 = [0, 0.016, shootLen * 0.5];
-    const tip: V3 = [0, 0.024, shootLen];
-    addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.72, 4, 0.2, 0.05, 0.3);
-    addStemSegment(acc, mid, lerpV3(mid, tip, 0.52), rBase * 0.72, rBase * 0.42, 4, 0.2, 0.3, 0.5);
-
-    const sideL1: V3 = [-0.32, -0.01, shootLen * 0.62];
-    const sideR1: V3 = [0.32, -0.01, shootLen * 0.66];
-    const sideL2: V3 = [-0.22, 0.008, shootLen * 0.86];
-    const sideR2: V3 = [0.22, 0.008, shootLen * 0.88];
-    addStemSegment(acc, [0, 0.010, shootLen * 0.26], lerpV3([0, 0.010, shootLen * 0.26], sideL1, 0.56), rBase * 0.62, rBase * 0.35, 3, 0.2, 0.2, 0.45);
-    addStemSegment(acc, [0, 0.010, shootLen * 0.30], lerpV3([0, 0.010, shootLen * 0.30], sideR1, 0.56), rBase * 0.62, rBase * 0.35, 3, 0.2, 0.2, 0.45);
-    addStemSegment(acc, [0, 0.016, shootLen * 0.54], lerpV3([0, 0.016, shootLen * 0.54], sideL2, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.2, 0.25, 0.48);
-    addStemSegment(acc, [0, 0.016, shootLen * 0.56], lerpV3([0, 0.016, shootLen * 0.56], sideR2, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.2, 0.25, 0.48);
-
-    const nLen = Math.max(0.075, leafLen * 1.35);
-    const nHalfW = Math.max(0.012, nLen * 0.18);
-    const placeComb = (a: V3, b: V3, pairs: number, scale: number) => {
-      const axis = norm(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-      const side = norm(...cross(axis, [0, 1, 0]));
-      for (let i = 0; i < pairs; i++) {
-        const f = (i + 0.5) / pairs;
-        const p: V3 = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-        for (const s of [-1, 1]) {
-          const dir = norm(
-            axis[0] * 0.58 + side[0] * s * 0.82,
-            axis[1] * 0.58 + 0.22 * rng.range(-0.3, 1.0),
-            axis[2] * 0.58 + side[2] * s * 0.82,
-          );
-          addNeedle3D(acc, p, dir, [0, 1, 0], nLen * scale * (0.85 + 0.25 * (1 - f * 0.4)), nHalfW, rng.next(), 0.35);
-        }
-      }
-    };
-    placeComb([0, 0, 0.05], tip, 14, 1.05);
-    placeComb([0, 0.010, shootLen * 0.26], sideL1, 8, 0.90);
-    placeComb([0, 0.010, shootLen * 0.30], sideR1, 8, 0.90);
-    placeComb([0, 0.016, shootLen * 0.54], sideL2, 6, 0.82);
-    placeComb([0, 0.016, shootLen * 0.56], sideR2, 6, 0.82);
-    for (const sx of [-0.28, 0, 0.28]) {
-      addNeedle3D(acc, tip, norm(sx, 0.08, 0.96), [0, 1, 0], Math.max(0.10, nLen * 1.15), nHalfW, rng.next(), 0.42);
-    }
   } else if (form === "scale-pad") {
     const shootLen = 0.72;
     const mid: V3 = [0, 0.016, shootLen * 0.5];
@@ -981,8 +1046,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     // Broadleaves & Shrubs: volumetric 3D forked compound spray (~0.94m) + 24 readable 3D leaf blades
     const isLobed = form === "broad-lobed";
     const isPalmate = form === "broad-palmate";
-    const isShrub = form === "shrub-sprig";
-    const shootLen = isShrub ? 0.50 : isPalmate ? 1.02 : 0.94;
+    const shootLen = isPalmate ? 1.02 : 0.94;
 
     const mid: V3 = [0, 0.03, shootLen * 0.48];
     const tip: V3 = [0.02, 0.05, shootLen];
@@ -998,8 +1062,8 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     addStemSegment(acc, mid, lerpV3(mid, forkC, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.15, 0.28, 0.52);
     addStemSegment(acc, mid, lerpV3(mid, forkD, 0.50), rBase * 0.52, rBase * 0.32, 3, 0.15, 0.28, 0.52);
 
-    const bLen = isShrub ? 0.13 : clamp(leafLen * 1.42, 0.20, 0.42);
-    const bWidth = isPalmate ? bLen * 0.96 : isLobed ? bLen * 0.84 : isShrub ? bLen * 0.58 : bLen * 0.76;
+    const bLen = clamp(leafLen * 1.42, 0.20, 0.42);
+    const bWidth = isPalmate ? bLen * 0.96 : isLobed ? bLen * 0.84 : bLen * 0.76;
     const style: BladeStyle = {
       length: bLen,
       width: bWidth,
@@ -1041,7 +1105,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       { p: mid, d: [0.04, -0.34 - 0.22 * droop, 0.82], up: [0, 0.9, 0.35], f: 0.62 },
     ];
 
-    const count = isPalmate ? 18 : isShrub ? 20 : mounts.length;
+    const count = isPalmate ? 18 : mounts.length;
     for (let i = 0; i < count; i++) {
       const m = mounts[i];
       const sc = 0.88 + 0.28 * rng.next();
@@ -1080,15 +1144,14 @@ export function buildTwigPrototypes(
   const count = Math.max(1, Math.min(8, Math.round(variantCount)));
   const out: TwigPrototype[] = [];
   for (let v = 0; v < count; v++) {
-    out.push(
-      buildTwigPrototype(form, {
-        ...options,
-        variantIndex: v,
-        seed: (options?.seed ?? 713) + v * 197,
-      }),
-    );
+    out.push(buildTwigPrototype(form, variantOptions(options, v)));
   }
   return out;
+}
+
+// Share the variant seed with every distance tier of the same shoot.
+function variantOptions(options: TwigBuildOptions | undefined, variantIndex: number): TwigBuildOptions {
+  return { ...options, variantIndex, seed: (options?.seed ?? 713) + variantIndex * 197 };
 }
 
 function leafTriangleArea(position: ArrayLike<number>, indices: ArrayLike<number>, meta: ArrayLike<number>): number {
@@ -1103,11 +1166,24 @@ function leafTriangleArea(position: ArrayLike<number>, indices: ArrayLike<number
   return sum;
 }
 
+function preserveBladeArea(
+  acc: MeshAcc, blades: {start: number; origin: V3}[], detailed: TwigPrototype, lod: 1 | 2,
+): void {
+  const referenceArea = leafTriangleArea(detailed.position, detailed.index, detailed.aLeafMeta);
+  const reducedArea = leafTriangleArea(acc.pos, acc.idx, acc.meta);
+  const gain = clamp(Math.sqrt(referenceArea * (lod === 1 ? 0.90 : 0.80) / Math.max(1e-8, reducedArea)), 1, 1.9);
+  for (let b = 0; b < blades.length; b++) {
+    const { start, origin } = blades[b];
+    const end = blades[b + 1]?.start ?? acc.pos.length / 3;
+    for (let k = start * 3; k < end * 3; k++) acc.pos[k] = origin[k % 3] + (acc.pos[k] - origin[k % 3]) * gain;
+  }
+}
+
 /**
  * Build distance-banded 3D twig prototypes matching the exact `TwigForm` & `LeafSet` atlas UVs:
- * - `lod = 0` (`0..24 m`): full standalone Cambium hero 3D twig (`buildTwigPrototypes`)
- * - `lod = 1` (`20..72 m`): compact ~22-30 triangle 3D shoot + cambered sprite blades (area-compensated ~1.34x)
- * - `lod = 2` (`64 m+`): minimal 8-triangle crossed cluster quads (area-compensated ~1.70x)
+ * - LOD 0 uses detailed branches and cambered blades.
+ * - LOD 1 uses simplified wood and up to ten sprays.
+ * - LOD 2 uses four aggregate sprays without wood.
  */
 export function buildTwigPrototypesLod(
   form: TwigForm,
@@ -1130,6 +1206,11 @@ export function buildTwigPrototypesLod(
 
   const out: TwigPrototype[] = [];
   for (let vIdx = 0; vIdx < count; vIdx++) {
+    if (form === "conifer-comb" || form === "shrub-sprig") {
+      const settings = variantOptions(options, vIdx);
+      out.push(branchedShoot(form, lod, settings, near[vIdx]));
+      continue;
+    }
     const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197 + lod * 4099) ^ form.length * 97);
     const acc = new MeshAcc();
     const blades: { start: number; origin: V3 }[] = [];
@@ -1141,13 +1222,12 @@ export function buildTwigPrototypesLod(
     const isWeep = form === "pendulous-lance";
     const isBirchWeep = form === "broad-ovate" && droop >= 0.40;
     const isPine = form === "pine-tuft";
-    const isConifer = form === "conifer-comb" || form === "scale-pad";
-    const isShrub = form === "shrub-sprig";
+    const isConifer = form === "scale-pad";
     const scaleComp = lod === 1 ? 1.36 : 1.72;
 
     if (lod === 1) {
       // Single tapered 3-sided central shootlet + 9-10 crossed/cambered LeafSprite blades
-      const shootLen = isWeep ? 1.36 : isBirchWeep ? 1.02 : isShrub ? 0.52 : isPine ? 0.60 : 0.88;
+      const shootLen = isWeep ? 1.36 : isBirchWeep ? 1.02 : isPine ? 0.60 : 0.88;
       const mid: V3 = [0, isWeep ? -0.02 : isPine ? 0.05 : 0.02, shootLen * 0.5];
       const tipStem: V3 = [0, isWeep ? -0.04 : isPine ? 0.12 : 0.03, shootLen * 0.85];
       addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.68, 3, 0.18, 0.05, 0.35);
@@ -1271,14 +1351,7 @@ export function buildTwigPrototypesLod(
     // Recover the missing area at each blade's petiole, leaving the shoot attached.
     const detailed = near[vIdx];
     if (detailed) {
-      const referenceArea = leafTriangleArea(detailed.position, detailed.index, detailed.aLeafMeta);
-      const reducedArea = leafTriangleArea(acc.pos, acc.idx, acc.meta);
-      const gain = clamp(Math.sqrt(referenceArea * (lod === 1 ? 0.90 : 0.80) / Math.max(1e-8, reducedArea)), 1, 1.9);
-      for (let b = 0; b < blades.length; b++) {
-        const { start, origin } = blades[b];
-        const end = blades[b + 1]?.start ?? acc.pos.length / 3;
-        for (let k = start * 3; k < end * 3; k++) acc.pos[k] = origin[k % 3] + (acc.pos[k] - origin[k % 3]) * gain;
-      }
+      preserveBladeArea(acc, blades, detailed, lod);
     }
     out.push({
       form,

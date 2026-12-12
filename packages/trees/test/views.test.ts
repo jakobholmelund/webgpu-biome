@@ -115,3 +115,20 @@ test("the ages lineup view holds all four life stages side by side in 16:9", () 
     }
   }
 });
+
+test("branch inspection keeps the wood study cameras fixed when a seed changes its fork height", () => {
+  const t = { x: 0, z: 0, height: 15, crownRadius: 11.5, crownBase: 8, trunkRadius: 0.7 };
+  for (const view of ["boughSide", "boughUnder"] as const) {
+    const aspect = aspectOf(view, ASPECT);
+    const input = { view, trees: [t], forkY: 3, aspect, cellLines: LINES };
+    const shot = shotFor(input);
+    assert.deepEqual(shot, shotFor({ ...input, forkY: 6 }));
+    if (view === "boughSide") {
+      assert.ok(Math.abs(Math.hypot(shot.eye[0], shot.eye[2]) - 22) < 1e-9);
+      for (const p of treePoints(t)) assert.ok(inside(project(shot, aspect, p)));
+    } else {
+      assert.ok(Math.abs(shot.eye[2] - 3.55) < 1e-9);
+      assert.ok(shot.target[1] > shot.eye[1] && shot.target[2] < 0);
+    }
+  }
+});

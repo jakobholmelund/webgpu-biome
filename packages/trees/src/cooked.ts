@@ -280,7 +280,7 @@ export function scansSigOf(
   if (look !== "real") return look;
   // Cambium packs include the reduced foliage meshes. An older pack may still
   // supply grown variants, but its prototype geometry must be rebuilt.
-  const twigRecipe = model === "cambium" ? 2 : undefined;
+  const twigRecipe = model === "cambium" ? 3 : undefined;
   if (scans === false) return twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
   const shootFoliage = scans?.shootFoliage ?? (model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
