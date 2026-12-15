@@ -5,9 +5,31 @@
 //   pnpm test
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { inflateSync } from "node:zlib";
 import * as THREE from "three/webgpu";
 import { GROUND_LAYER_SIZE, STARTER_SPECIES, createGrass, heightGrid, speciesMap } from "../src/index.ts";
+
+test("Golf Turf surface layers have two centred normal axes, roughness and open-space occlusion", () => {
+  const raw = inflateSync(readFileSync(new URL("../lab/golf-turf/surface.bin", import.meta.url)));
+  const pixels = 512 * 512;
+  assert.equal(raw.length, 7 * pixels * 4);
+  for (let row = 0; row < 7; row++) {
+    const sum = [0, 0, 0, 0];
+    const ranges = [new Set(), new Set(), new Set(), new Set()];
+    for (let i = row * pixels * 4; i < (row + 1) * pixels * 4; i += 4 * 97) {
+      for (let c = 0; c < 4; c++) {
+        sum[c] += raw[i + c];
+        ranges[c].add(raw[i + c]);
+      }
+    }
+    const [x, y, roughness, ao] = sum.map(total => total / Math.ceil(pixels / 97) / 255);
+    assert.ok(ranges.every(values => values.size > 1), "constant channel in layer " + row);
+    assert.ok(Math.abs(x - 0.5) < 0.02 && Math.abs(y - 0.5) < 0.02);
+    assert.ok(roughness > 0.5 && roughness < 1 && ao > 0.8 && ao < 1);
+  }
+});
 
 Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
 (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
@@ -89,4 +111,24 @@ test("readGroundLayer gives what groundLayer does once a layer can be had, and n
   assert.equal(await grass.readGroundLayer(0), null);
   assert.equal(await grass.readGroundLayer(-1), null);
   assert.equal(await grass.readGroundLayer(999), null);
+});
+
+test("Living Rough keeps a neutral tint and a continuous wrap on both axes", () => {
+  const bytes = inflateSync(readFileSync(new URL("../src/rough.bin", import.meta.url)));
+  const n = 512, pixels = n * n;
+  assert.equal(bytes.length, pixels * 8);
+  for (let c = 0; c < 8; c++) {
+    const at = (x: number, y: number) => bytes[(x + y * n) * 4 + (c % 4) + (c >= 4 ? pixels * 4 : 0)];
+    let mean = 0, seam = 0, delta = 0;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const a = at(x, y);
+      mean += a;
+      const dx = Math.abs(a - at((x + 1) % n, y)), dy = Math.abs(a - at(x, (y + 1) % n));
+      delta += dx + dy;
+      if (x === n - 1) seam += dx;
+      if (y === n - 1) seam += dy;
+    }
+    assert.ok(delta > pixels && seam * n < delta * 1.5, "wrap in channel " + c);
+    if (c < 3 || c === 4 || c === 5) assert.ok(Math.abs(mean / pixels - 128) < 5);
+  }
 });

@@ -10,14 +10,38 @@
   <body>
     <canvas id="view"></canvas>
 
+    <dialog id="green-study" aria-labelledby="study-title">
+      <header>
+        <h1 id="study-title">Putting green</h1>
+        <div class="seg" id="study-angle" role="group" aria-label="Camera angle"></div>
+        <button type="button" id="study-zoom" class="plain" aria-pressed="false">2× at ball</button>
+        <button type="button" id="study-exit" class="go">Back to lab</button>
+      </header>
+      <div class="study-pair">
+        <figure>
+          <figcaption>Generated reference</figcaption>
+          <div><img id="study-image" alt="White ball on a closely mown putting green" /></div>
+        </figure>
+        <figure>
+          <figcaption>Live WebGPU <span id="study-state"></span></figcaption>
+          <div id="study-live"></div>
+        </figure>
+      </div>
+      <footer>
+        <div class="seg" id="study-detail" role="group" aria-label="Live turf detail"></div>
+        <span>Press D to switch · Esc to return</span>
+      </footer>
+    </dialog>
+
     <header id="bar">
       <div class="group paper">
         <span id="mark">Grass lab</span>
-        <button class="go" id="open-gallery" type="button" title="Fourteen scenes to start from (G)">Gallery</button>
+        <button class="go" id="open-gallery" type="button" title="Choose a scene (G)">Gallery</button>
         <div class="seg" id="show" role="group" aria-label="What to look at"></div>
       </div>
       <div class="group paper" id="eye-group">
         <div class="seg" id="eye" role="group" aria-label="Eye height"></div>
+        <div class="seg" id="turf-views" role="group" aria-label="View of the ball" hidden></div>
       </div>
       <div class="group paper" id="hour-group">
         <div class="seg" id="hour" role="group" aria-label="Time of day"></div>
@@ -64,8 +88,75 @@
 
     <section id="caption" class="paper" aria-label="The scene" hidden>
       <div class="words">
-        <h2 id="caption-title"></h2>
+        <div class="scene-title">
+          <h2 id="caption-title"></h2>
+          <select id="turf-condition" aria-label="Turf condition" hidden></select>
+          <select id="turf-inspect" aria-label="Inspect turf" title="Inspect a cut line or return to the ball" hidden>
+            <option value="">Ball view</option>
+          </select>
+        </div>
         <p id="caption-blurb"></p>
+        <div id="turf-options" hidden>
+          <div id="turf-materials" class="seg" role="group" aria-label="Turf materials" title="Full adds normal, roughness and occlusion maps. Cycle with M or Shift+M."></div>
+          <button type="button" class="plain" id="compare-green" hidden>Compare references</button>
+          <select id="turf-pattern" aria-label="Mowing pattern" hidden>
+            <option value="stripes">Stripes</option>
+            <option value="diamond">Diamond</option>
+            <option value="checkerboard">Checkerboard</option>
+            <option value="concentric">Concentric</option>
+          </select>
+          <div id="turf-effects" role="group" aria-label="Turf rendering">
+            <label title="Directional light and subpixel filtering (C)"><input type="checkbox" id="turf-canopy" aria-keyshortcuts="C"> Canopy</label>
+            <label title="Temporal reconstruction and adaptive blades (T)"><input type="checkbox" id="turf-stillwater" aria-keyshortcuts="T"> Stillwater</label>
+            <label title="Virtual canopy, mowing, microclimate and lighting (V)"><input type="checkbox" id="turf-truth" aria-keyshortcuts="V"> Ground Truth</label>
+            <label title="Scrolling turf cache, mowing, cut transitions and filtering (B)"><input type="checkbox" id="turf-course" aria-keyshortcuts="B"> Course Scale</label>
+            <label title="Close-up detail on cut blades (R)"><input type="checkbox" id="turf-macro" aria-keyshortcuts="R"> Macro Realism</label>
+            <label title="Interlocking leaves, wet highlights and layered rough"><input type="checkbox" id="turf-rough"> Living Rough</label>
+            <label title="Compare light and texture at mowing lines (X). Uses Course Scale."><input type="checkbox" id="turf-edges" aria-keyshortcuts="X"> Mowing Edges</label>
+          </div>
+          <details id="edge-controls">
+            <summary>Compare mowing edges</summary>
+            <div class="edge-row">
+              <button type="button" class="plain" id="edge-line">Along the cut</button>
+              <button type="button" class="plain" id="edge-high">Above the cut</button>
+              <span>Press X to compare</span>
+            </div>
+            <div class="edge-row" role="group" aria-label="Sun position">
+              <span>Sun</span>
+              <button type="button" class="plain" data-edge-light="98,19">From right</button>
+              <button type="button" class="plain" data-edge-light="278,19">From left</button>
+              <button type="button" class="plain" data-edge-light="98,82">Overhead</button>
+            </div>
+            <fieldset id="edge-parts" aria-label="Mowing Edges features">
+              <label><input type="checkbox" id="edgeShadows"> Cast shadows</label>
+              <label><input type="checkbox" id="edgeHighlights"> Lit tips</label>
+              <label><input type="checkbox" id="edgeOverhang"> Overhang</label>
+              <label><input type="checkbox" id="cutTexture"> Cut texture</label>
+              <label><input type="checkbox" id="edgeFilter"> Distance filtering</label>
+            </fieldset>
+          </details>
+          <details id="macro-controls">
+            <summary>Blade controls &amp; reference photos</summary>
+            <fieldset id="macro-parts" aria-label="Macro Realism features">
+              <label><input type="checkbox" id="turfDetail"> Turf detail</label>
+              <label><input type="checkbox" id="bladeProfile"> Blade shape</label>
+              <label><input type="checkbox" id="transmission"> Translucency</label>
+              <label><input type="checkbox" id="microShadows"> Micro-shadows</label>
+              <label><input type="checkbox" id="motionFilter"> Motion filter</label>
+            </fieldset>
+            <div class="ref-row"><button class="plain" id="ref-green">Green · side light</button>
+              <a target="_blank" rel="noopener noreferrer" href="https://my-golfdigest.jp/course/p77473/">Golf Digest photo ↗</a></div>
+            <div class="ref-row"><button class="plain" id="ref-cut">First cut · low sun</button>
+              <a target="_blank" rel="noopener noreferrer" href="https://www.golfdigest-minna.jp/_ct/17106529">Rough photo ↗</a></div>
+            <p>Compare blade width, lit edges and shadow at the ball. Grass species and cut heights differ.</p>
+          </details>
+          <div id="turf-contacts" hidden role="group" aria-label="Turf interactions">
+            <button class="plain" data-contact="roll" title="Roll across the lie. Try Dew to see the wiped trail.">Roll ball</button>
+            <button class="plain" data-contact="step">Footprints</button>
+            <button class="plain" data-contact="divot">Divot</button>
+            <button class="plain" data-contact="clear">Clear marks</button>
+          </div>
+        </div>
       </div>
       <div class="turn">
         <button class="plain" id="caption-prev" type="button" title="The scene before ([)" aria-label="The scene before">‹</button>
@@ -100,7 +191,7 @@
       <header>
         <div>
           <h1 id="gallery-title">What grass can be</h1>
-          <p>Fifteen scenes, drawn live in this window from the same few numbers. Pick one, then walk about in it and change anything.</p>
+          <p>Pick a scene, walk around and change the grass or the light.</p>
         </div>
         <button class="plain" id="gallery-close" type="button">Close</button>
       </header>

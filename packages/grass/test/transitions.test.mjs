@@ -6,14 +6,70 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_TRANSITIONS,
+  ROUGH_FADE,
   clampTransitions,
   groundUnderFar,
   leafSeenShare,
   leavesAtShare,
   resolveTransitions,
+  turfShadowFocus,
   tuftHalfWidth,
   tuftWidth,
 } from "../src/transitions.ts";
+
+test("rough shifts the fade between patches without growing a second ring or extending a grid", () => {
+  const { start, full, fine, mean, inner, slope } = ROUGH_FADE;
+  const share = (away, range, r, g) => {
+    const q = Math.min(1, away / (1.4 * range));
+    const a = Math.max(0, Math.min(1, (away - start) / (full - start)));
+    const drift = r * (1 - fine) + g * fine - mean;
+    const t = q + q * (1 - q) * a * a * (3 - 2 * a) * (drift + inner - slope * q);
+    return (1 - t * t) ** 2;
+  };
+  for (const range of [0.845, 1.69, 3.38, 6.4, 12.8]) {
+    for (const [r, g] of [[0, 0], [1, 1], [0, 1], [1, 0]]) {
+      assert.equal(share(0.25, range, r, g), leavesAtShare(0.25, range));
+      let previous = 1;
+      for (let i = 1; i <= 1500; i++) {
+        const current = share(i * range / 1000, range, r, g);
+        assert.ok(current <= previous && previous - current < 0.003);
+        previous = current;
+      }
+      assert.equal(previous, 0);
+    }
+    // The mean patch keeps extra shoots in the overlap, paid for closer in.
+    assert.ok(share(range, range, mean, mean) > leavesAtShare(range, range));
+    assert.ok(share(0.5 * range, range, mean, mean) < leavesAtShare(0.5 * range, range));
+    assert.ok(share(range, range, 0, 0) > share(range, range, 1, 1));
+    let before = 0, after = 0;
+    for (let i = 1; i <= 1400; i++) {
+      const d = i * range / 1000;
+      before += d * leavesAtShare(d, range);
+      after += d * share(d, range, mean, mean);
+    }
+    assert.ok(Math.abs(after / before - 1) < 0.025);
+  }
+});
+
+test("the shadow projection stays fixed at ball height and overhead, easing through the flight in both directions", () => {
+  assert.equal(turfShadowFocus(0.055, 0.32, 0.4), 1);
+  assert.equal(turfShadowFocus(0.13, 0.23, 0.4), 1);
+  assert.equal(turfShadowFocus(0.13, 0.9, 0.4), 0);
+  assert.equal(turfShadowFocus(0.5, 0.2, 0.4), 0);
+  assert.equal(turfShadowFocus(0.13, 0.23, 0.1), 0);
+  assert.ok(Math.abs(turfShadowFocus(0.13, 0.23, 0.235) - 0.5) < 1e-6);
+  for (const sample of [x => turfShadowFocus(x, 0.25, 0.4), x => turfShadowFocus(0.1, x, 0.4)]) {
+    let prev = 1;
+    for (let i = 0; i <= 1000; i++) {
+      const focus = sample(i / 1000);
+      // One millimetre of rise or 0.001 of the down vector changes the
+      // weight by less than half a percentage point.
+      assert.ok(focus <= prev && prev - focus < 0.005);
+      prev = focus;
+    }
+    assert.equal(prev, 0);
+  }
+});
 
 test("resolveTransitions handles undefined, partial overrides, non-finite inputs, and clamping", () => {
   assert.deepEqual(resolveTransitions(undefined), DEFAULT_TRANSITIONS);

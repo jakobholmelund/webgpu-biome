@@ -5,8 +5,8 @@
 //
 // The first eight are a golf course's surfaces, short to tall, one to a scene.
 
-import { GRASSES, MORE_PLANTS, MORE_TURF, type Species, TURF_SPECIES, cloneSpecies } from "../src/index";
-import { type PlotLayout } from "./world";
+import { GRASSES, MORE_PLANTS, MORE_TURF, type Species, TURF_SPECIES, cloneSpecies } from "../src/index.ts";
+import type { PlotLayout } from "./world.ts";
 
 export interface Scene {
   id: string;
@@ -32,7 +32,8 @@ export interface Scene {
   style?: { broad: number; flat: number };
   /** A golf ball in the grass, `ahead` metres in front of the eye: its lie (the share of it, 0..1, standing above the grass), and the share of it the grass before it is kept clear of. */
   ball?: { ahead: number; showing: number; uncover: number };
-  look?: Partial<{ clumpSize: number; macro: number; edgeWobble: number; groundShade: number; shadow: number; occlusion: number }>;
+  turfView?: TurfView;
+  look?: Partial<{ clumpSize: number; macro: number; edgeWobble: number; groundShade: number; shadow: number; occlusion: number; stripes: number }>;
 }
 
 const turf = (change?: (list: Species[]) => void): Species[] => {
@@ -51,6 +52,75 @@ const MEADOW = 7;
 /** Looking across the plot's bands from the green outward, towards the meadow (+x) or the fescue (-x). */
 const TO_MEADOW = -Math.PI / 2;
 const TO_FESCUE = Math.PI / 2;
+
+// One approach, from the fairway to an oval green. Keep the ball in the same
+// place as the camera backs out, including when it crosses another cut.
+export const TURF_VIEWS = {
+  macro: { label: "10 cm", ahead: 0.1, eye: 0.055, fov: 44 },
+  putt: { label: "Putt", ahead: 0.46, eye: 0.13, fov: 36 },
+  address: { label: "Address", ahead: 0.72, eye: 1.5, fov: 40 },
+  approach: { label: "12 m", ahead: 12, eye: 3.8, fov: 50 },
+  flight: { label: "50 m", ahead: 50, eye: 15, fov: 49 },
+};
+export type TurfView = keyof typeof TURF_VIEWS;
+// Fixed inspection points on the positive-x side of the approach. Leave
+// the active ball, marks and standard five ball cameras where they are.
+const edgeZ = 4;
+const rimX = (r: number) => 0.14 * edgeZ + Math.sqrt(r * r - (edgeZ * 0.83) ** 2);
+const sideX = 14 + 2 * Math.sin(edgeZ / 9);
+export const TURF_INSPECTIONS = {
+  graze: { label: "Grazing view", x: rimX(10.5), z: edgeZ, yaw: -0.13, ahead: 5, eye: 0.75, focus: 0.008, fov: 36 },
+  // Look down the tangent to the green, with the taller cut on the right.
+  "mowing-line": { label: "Along the cut", cuts: [0, 1], x: 10, z: 0, yaw: Math.atan(0.14), ahead: 0.42, eye: 0.26, focus: 0.005, fov: 47 },
+  "mowing-high": { label: "Above the cut", cuts: [0, 1], x: 10, z: 0, yaw: Math.atan(0.14), ahead: 2.5, eye: 1.55, focus: 0.005, fov: 47 },
+  "green-collar": { label: "Green / collar", cuts: [0, 1], x: rimX(10), z: edgeZ, yaw: -0.46, ahead: 0.16, eye: 0.071, focus: 0.005, fov: 43 },
+  "collar-fairway": { label: "Collar / fairway", cuts: [1, 2], x: rimX(11), z: edgeZ, yaw: -0.45, ahead: 0.21, eye: 0.096, focus: 0.009, fov: 42 },
+  "fairway-first-cut": { label: "Fairway / first cut", cuts: [2, 3], x: sideX, z: edgeZ, yaw: -0.41, ahead: 0.29, eye: 0.129, focus: 0.018, fov: 41 },
+  "fairway-rough": { label: "Fairway / rough", cuts: [4, 2], x: -14, z: 0, yaw: Math.PI + Math.atan(2 / 9), ahead: 0.72, eye: 0.33, focus: 0.025, fov: 48 },
+  "first-cut-rough": { label: "First cut / rough", cuts: [3, 4], x: sideX + 1.9, z: edgeZ, yaw: -0.42, ahead: 0.42, eye: 0.205, focus: 0.036, fov: 43 },
+};
+export type TurfInspection = keyof typeof TURF_INSPECTIONS;
+
+const approach = {
+  surfaceAt(x, z) {
+    const rim = Math.hypot(x - 0.14 * z, z * 0.83) - 10;
+    if (rim < 0) return GREEN;
+    if (rim < 1) return COLLAR;
+    const side = Math.abs(x - 2 * Math.sin(z / 9)) - 14;
+    const edge = Math.min(rim - 1, Math.max(side, -z - 2));
+    return edge < 0 ? FAIRWAY : edge < 1.9 ? FIRST_CUT : ROUGH;
+  },
+} satisfies PlotLayout;
+
+function golfScene(id: string, title: string, blurb: string, row: number, x: number, z: number, yaw: number, turfView: TurfView, showing: number): Scene {
+  const { ahead, eye, fov } = TURF_VIEWS[turfView];
+  // The west side of the rough study has a direct step up from the
+  // fairway. The east side retains the usual intervening first cut.
+  const layout = row === ROUGH ? { surfaceAt(x: number, z: number) {
+    const surface = approach.surfaceAt(x, z);
+    return x < 0 && surface === FIRST_CUT ? ROUGH : surface;
+  } } : approach;
+  return {
+    id: "golf-" + id, title, blurb, turfView, row, layout, plot: -1,
+    // Keep the collar distinct from both neighbouring cuts even when
+    // the sun flattens their grain. Shared by the blades and clipmaps.
+    species: turf(list => {
+      list[GREEN].color = "#76964f";
+      list[COLLAR].color = "#517747";
+      list[FAIRWAY].color = "#678950";
+      list[FIRST_CUT].color = "#56784a";
+      if (row === ROUGH) {
+        list[ROUGH].height = 0.06;
+        list[ROUGH].heightCap = true;
+      }
+    }),
+    view: { x: x + Math.sin(yaw) * ahead, z: z + Math.cos(yaw) * ahead, yaw, eye, pitch: -Math.atan2(eye, ahead), fov },
+    ball: { ahead, showing, uncover: 0 },
+    sun: row === ROUGH ? [225, 42] : row === FAIRWAY ? [215, 36] : row === COLLAR ? [278, 19] : [115, 26], wind: [72, 1.2],
+    mow: row <= COLLAR ? [1.55, 32] : [2.65, -14],
+    look: { edgeWobble: 0, stripes: row <= COLLAR ? 0.4 : 0.76, macro: 0.16 },
+  };
+}
 
 export const SCENES: Scene[] = [
   {
@@ -302,4 +372,9 @@ export const SCENES: Scene[] = [
     view: { x: 10.6, z: 21, eye: 0.5, yaw: 0.36, pitch: -0.13, fov: 50 },
     sun: [300, 32], wind: [70, 2],
   },
+  golfScene("green", "Putting green · 3.2 mm", "Creeping bent. Follow the grain under the ball as the light changes.", GREEN, 1, 0, 0.38, "macro", 0.97),
+  golfScene("collar", "Collar · 8 mm", "The step from the putting surface to the collar, just beside the ball.", COLLAR, 10.035, 0, -0.44, "putt", 0.9),
+  golfScene("fairway", "Fairway · 11 mm", "Alternating mower passes on ryegrass. Look back towards the green.", FAIRWAY, 0, 13.75, 0.08, "approach", 0.84),
+  golfScene("first-cut", "First cut · 32 mm", "A ball nestled in the longer rye at the edge of the fairway.", FIRST_CUT, 14.12, 0, -0.46, "putt", 0.56),
+  golfScene("rough", "Living Rough · 60 mm", "See how the rye folds around the ball. Try dew and the fairway edge.", ROUGH, 16.55, 0, -0.32, "putt", 0.58),
 ];

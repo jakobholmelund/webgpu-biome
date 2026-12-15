@@ -1,7 +1,7 @@
 // The lab's plot: 128 m of rolling ground and a map of what grows where.
 // Plain numbers, made here; the package is handed them as any host's would be.
 
-import { type GrassMap, type HeightGrid, NO_GRASS } from "../src/index";
+import { type GrassMap, type HeightGrid, NO_GRASS } from "../src/index.ts";
 
 const SIDE_M = 128;
 const HEIGHT_CELL_M = 0.5;
@@ -25,10 +25,10 @@ export function makeHeights(): HeightGrid {
  * many metres from it (`bands[0]` is row 0's, out to its edge), and beyond the last band one row on the
  * one side and another on the other.
  */
-export interface PlotLayout {
+export type PlotLayout = {
   bands: number[];
   beyond: [number, number];
-}
+} | { surfaceAt: (x: number, z: number) => number };
 
 /** A golf course's surfaces: a winding green (0) with its collar (1), fairway (2), first cut (3), rough (4) and deep rough (5) either side, fescue (6) beyond on one side and meadow (7) on the other. */
 export const TURF_LAYOUT: PlotLayout = { bands: [5, 6.2, 11, 13, 19, 25], beyond: [6, 7] };
@@ -41,8 +41,15 @@ export const TURF_LAYOUT: PlotLayout = { bands: [5, 6.2, 11, 13, 19, 25], beyond
 export function makeMap(only: number | null, rows = 6, layout: PlotLayout = TURF_LAYOUT): GrassMap {
   const n = SIDE_M / MAP_CELL_M;
   const ids = new Uint8Array(n * n);
+  let surfaceAt: GrassMap["surfaceAt"];
   if (only !== null) ids.fill(only);
-  else {
+  else if ("surfaceAt" in layout) {
+    surfaceAt = (x, z) => Math.min(layout.surfaceAt(x, z), rows - 1);
+    for (let j = 0; j < n; j++) {
+      const z = -SIDE_M / 2 + (j + 0.5) * MAP_CELL_M;
+      for (let i = 0; i < n; i++) ids[j * n + i] = surfaceAt(-SIDE_M / 2 + (i + 0.5) * MAP_CELL_M, z);
+    }
+  } else {
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const x = -SIDE_M / 2 + (i + 0.5) * MAP_CELL_M;
@@ -58,5 +65,5 @@ export function makeMap(only: number | null, rows = 6, layout: PlotLayout = TURF
       }
     }
   }
-  return { ids, nx: n, nz: n, x0: -SIDE_M / 2, z0: -SIDE_M / 2, cell: MAP_CELL_M };
+  return { ids, surfaceAt, nx: n, nz: n, x0: -SIDE_M / 2, z0: -SIDE_M / 2, cell: MAP_CELL_M };
 }

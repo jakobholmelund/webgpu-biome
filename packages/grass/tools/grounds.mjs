@@ -7,6 +7,24 @@
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --save /tmp/grounds-0.1.6
 //   node tools/grounds.mjs http://127.0.0.1:5714 "rows=15&runs=3" --compare /tmp/grounds-0.1.6
 //   node tools/grounds.mjs http://127.0.0.1:5714 "holes=17" --page holes [--snap <dir>]
+//   node tools/grounds.mjs http://127.0.0.1:5714 "turf=on" --page turf --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 "materials=generated" --page turf --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page canopy --plain   (regenerate src/canopyTable.ts)
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 "compare=stillwater&canopy=on" --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page contacts --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page stillwater --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=truth --page stillwater --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 "compare=truth&canopy=on&stillwater=on" --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=course --page stillwater --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=course --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page course --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=macro --page stillwater --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=macro --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=macro-filter --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 compare=turf-detail --page turf-motion --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page green-study --plain
+//   node tools/grounds.mjs http://127.0.0.1:5714 --page mowing-edges --plain
 //
 // A page that logs `measure <label>` is measured then: the heap after a collection, its JavaScript objects and the
 // ArrayBuffers' memory apart (`--snap <dir>`: and a heap snapshot, <label>.heapsnapshot); then `__measured()` lets it go on.
@@ -20,6 +38,9 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkCourse, checkMowingEdges } from "./course.mjs";
+import { checkContacts, timeTurfStudy, timeStillwater } from "./stillwater.mjs";
+import { canopyTable, sampleCanopy, turfMotion } from "./canopy.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -49,6 +70,7 @@ const proc = spawn(
   chrome,
   [
     ...(headed ? [] : ["--headless=new"]),
+    "--mute-audio",
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--no-first-run",
@@ -119,8 +141,69 @@ if (cpuRate > 1) {
   await send("Emulation.setCPUThrottlingRate", { rate: cpuRate }, sessionId);
   console.log(`cpu slowed ${cpuRate}x`);
 }
-await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${page}.html?${query}` }, sessionId);
+const calibrate = page === "canopy";
+const motion = page === "turf-motion";
+const contacts = page === "contacts";
+const paired = page === "stillwater";
+const course = page === "course";
+const mowing = page === "mowing-edges";
+const study = page === "green-study" || page === "collar-study";
+const turf = page === "turf" || study || motion || contacts || paired || course || mowing;
+const targetPage = calibrate ? "index.html?scene=golf-green&fresh&quiet&canopy=off"
+  : turf ? `index.html?scene=${page === "collar-study" ? "golf-collar" : "golf-green"}&fresh&quiet&` + query : page + ".html?" + query;
+if (calibrate) {
+  await send("Emulation.setDeviceMetricsOverride", { width: 384, height: 256, deviceScaleFactor: 1, mobile: false }, sessionId);
+}
+if (turf) {
+  await send("Emulation.setDeviceMetricsOverride", { width: paired || course || mowing ? 1920 : 1280, height: paired || course || mowing ? 1080 : 720, deviceScaleFactor: 1, mobile: false }, sessionId);
+}
+await send("Page.navigate", { url: `${base.replace(/\/$/, "")}/lab/${targetPage}` }, sessionId);
 const started = Date.now();
+if (turf || calibrate) {
+  // The turf page uses the lab's Measure button. Calibration and
+  // motion use their own camera paths in the same lab.
+  const run = async () => {
+    const lab = window.__grassLab;
+    const cuts = lab.scenes.filter(sc => sc.turfView);
+    if (cuts.length !== 4) throw new Error("Expected four golf cuts");
+    for (const sc of cuts) {
+      lab.applyScene(lab.scenes.indexOf(sc));
+      const report = await lab.measure();
+      const params = new URLSearchParams(location.search);
+      const mode = params.get("materials");
+      if (params.has("course") && !report.text.includes("Course Scale " + params.get("course") + " ·")) {
+        throw new Error("Wrong Course Scale setting for " + sc.id);
+      }
+      if (params.has("truth") && !report.text.includes("Ground Truth " + params.get("truth") + " ·")) {
+        throw new Error("Wrong Ground Truth setting for " + sc.id);
+      }
+      if (params.has("stillwater") && !report.text.includes("Stillwater " + params.get("stillwater") + " ·")) {
+        throw new Error("Wrong Stillwater setting for " + sc.id);
+      }
+      if (params.has("canopy") && !report.text.includes("Canopy " + params.get("canopy") + " ·")) {
+        throw new Error("Wrong Canopy setting for " + sc.id);
+      }
+      if (mode && !report.text.includes("· " + mode + " ·")) {
+        throw new Error(mode + " turf did not load for " + sc.id);
+      }
+      console.log(sc.id, report.text);
+      if (window.__gpuErrors.length) throw new Error(window.__gpuErrors.join("\n"));
+    }
+  };
+  while (Date.now() - started < 90000 && !(await send("Runtime.evaluate", { expression: "!!window.__grassLab" }, sessionId)).result.value) {
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const measure = mowing ? checkMowingEdges : study ? timeTurfStudy : course ? checkCourse : calibrate ? sampleCanopy : motion ? turfMotion : contacts ? checkContacts : paired ? timeStillwater : run;
+  const result = await send("Runtime.evaluate", { expression: `(${measure.toString()})()`, awaitPromise: true, returnByValue: true }, sessionId);
+  if (result.exceptionDetails) {
+    console.error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    failed = true;
+  }
+  if (calibrate && !failed) {
+    writeFileSync(new URL("../src/canopyTable.ts", import.meta.url), canopyTable(result.result.value));
+  }
+  finished = true;
+}
 const MB = (b) => (b / 1048576).toFixed(1);
 while (!finished && Date.now() - started < 20 * 60 * 1000) {
   await new Promise((r) => setTimeout(r, 250));

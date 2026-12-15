@@ -58,7 +58,7 @@ export interface GrassTransitions {
   groundDetailTo: number;
   /** Distance (m) where procedural `0.5 m` tip grain fades out. Clamped `1..40`. */
   groundGrainTo: number;
-  /** Minimum border width (m) over which taller grass steps height down toward shorter grass. Clamped `0..1.2`. */
+  /** Minimum border width (m) for the canopy height taper. With Course Scale, pairs of mown stands skip it. Clamped `0..1.2`. */
   edgeRamp: number;
   /** Global multiplier on per-species border straying (`Species.edgeBlend`). Clamped `0..3`. */
   edgeBlendScale: number;
@@ -173,6 +173,21 @@ const smoothstepN = (a: number, b: number, x: number) => {
   const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return u * u * (3 - 2 * u);
 };
+
+/** Hold the fine grid at ball height. Ease back to the field grid on
+ * ascent, looking down or with long shadows under a low sun. */
+export function turfShadowFocus(eyeHeight: number, downward: number, sunY: number): number {
+  const near = 1 - smoothstepN(0.16, 0.5, eyeHeight);
+  const grazing = 1 - smoothstepN(0.36, 0.76, downward);
+  return near * grazing * smoothstepN(0.15, 0.32, sunY);
+}
+
+// Living Rough uses the same world-space sample in placement and on the
+// ground. Centre the two channels on their approximate mean in the course
+// texture. Shift density from the inner part of each grid towards its edge.
+export const ROUGH_FADE = {
+  start: 0.32, full: 0.85, fine: 0.58, mean: 0.46, inner: 0.26, slope: 0.44,
+} as const;
 
 /** Plain-number twin of `leavesAt(away, range)` using `LEAF_REACH = 1.4`, `reachScale`, and `falloffPower`. */
 export function leavesAtShare(away: number, range: number, reachScale = 1, falloffPower = 2): number {

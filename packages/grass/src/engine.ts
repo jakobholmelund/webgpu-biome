@@ -18,13 +18,20 @@
 // only chooses which plants are drawn.
 
 import * as THREE from "three/webgpu";
-import { Break, Fn, If, Loop, nodeObject, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, globalId, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { TILE, appendTiles, groundPlanes } from "./viewTiles.ts";
+import { roughSurface } from "./rough.ts";
+import { Break, Fn, If, Loop, nodeObject, abs, array, asin, bool, ceil, atomicAdd, atomicStore, attribute, cross, cameraPosition, clamp, cos, dFdx, dFdy, distance, dot, exp, float, floor, fract, globalId, instanceIndex, int, ivec2, length, max, min, mix, mod, normalize, normalWorld, positionGeometry, positionWorld, pow, round, screenCoordinate, sign, sin, smoothstep, sqrt, step, storage, texture, textureLoad, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, resolveDistance } from "./distance.ts";
-import { type GrassTransitions, clampTransitions, resolveTransitions } from "./transitions.ts";
+import { ROUGH_FADE, type GrassTransitions, clampTransitions, resolveTransitions, turfShadowFocus } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
 import { makeNoiseTexture } from "./noise.ts";
+import { createImprints, type TurfImprint } from "./imprints.ts";
+import { courseClipmaps } from "./courseScale.ts";
+import { virtualCanopy } from "./groundTruth.ts";
+import { canopyLighting } from "./canopy.ts";
 import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerTable, packFlowers } from "./flowers.ts";
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
+import { HEADS, paintSeedHeads } from "./seedHeads.ts";
 import { unwrapMixedMap } from "./mix.ts";
 import { hashCell, hashCellInline, placeInSquare, rankStore } from "./placement.ts";
 import { cardOnly, releaseArray, releaseOnUpload, released } from "./release.ts";
@@ -120,7 +127,6 @@ const FOOT_CRUSH = 0.8;
  * across (m) and how many a side. 30 m about the eye: a track further off than that is let go.
  */
 const TRACK_CELL_M = 0.04;
-const TRACK_SIDE = 768;
 /** How far over the grass in a track is laid, the way the thing went (as a lean: 1 is nearly flat). */
 const TRAIL_LAY = 0.85;
 /** A stir of the air moves the grass within this far (m) of it. */
@@ -294,7 +300,7 @@ const STAND_SUN = 0.65;
 /**
  * A square of fine leaves is thinned by distance from the eye, not from its own middle: all of it near the
  * eye, none at `LEAF_REACH` times its `range`, by a curve that is level at both ends (`leavesAt`). So the
- * grass is thick at the eye and thins away from it the same in every direction, and where one square's
+ * grass is thick at the eye and thins out from there. Living Rough varies that curve by patch. Where one square's
  * leaves run out the next's are still there: there is no ring on the ground for the eye to find, only
  * less and less. The square itself stands `LEAF_AHEAD` of its range in front of the eye, so that all
  * of what the eye sees within the reach is inside it.
@@ -432,6 +438,38 @@ export interface Specimen {
   dispose(): void;
 }
 
+/** Living Fields enables the standard features. Canopy, Stillwater, Ground Truth, Course Scale and Macro Realism require explicit opt-in. */
+export interface LivingFieldsOptions {
+  /** Give near plants either folded or flat blades according to their projected width. */
+  adaptiveBlades?: boolean;
+  /** Coordinate colour, lean and dry leaves across a stand. */
+  growth?: boolean;
+  /** Draw the species' seed head silhouette where it is large enough to resolve. */
+  seedHeads?: boolean;
+  /** Keep fine leaves visible from above and fade blade coverage at distance boundaries. */
+  smoothTransitions?: boolean;
+  /** Give short, cut blades a groomed crown, roller tracks, close shadows and a matching filtered ground. */
+  cutTurf?: boolean;
+  /** Opt in to the measured response and subpixel filtering of short cut turf. */
+  canopy?: boolean;
+  /** Enable screen-space budgeting and directional contact marks with smooth transitions. */
+  stillwater?: boolean;
+  /** Bake blade relief separately and use it to replace unresolved plants. */
+  groundTruth?: boolean;
+  /** Cache distant turf in scrolling world-space rings. Requires smooth transitions and cut turf. */
+  courseScale?: boolean;
+  /** Directional mowing lines, filtered coverage and cut texture. Requires Course Scale. */
+  mowingEdges?: boolean;
+  /** Detail on resolved, folded, cut grass. Requires cutTurf. */
+  macroRealism?: boolean;
+  /** Fine turf overlap, thatch and lighting through the folded-to-flat transition. Requires macroRealism. */
+  turfDetail?: boolean;
+  /** Interlocking taller cuts and wet blades. Call loadRoughMaterial for the optional ground maps. */
+  livingRough?: boolean;
+  /** Vary the phase of repeating ground layers across the course. Requires courseScale. */
+  stochasticGround?: boolean;
+}
+
 export interface GrassOptions {
   height: HeightSource;
   /** How the field was mown, for the species the mower lays over (`Species.lay`). Without it nothing is laid. */
@@ -439,6 +477,8 @@ export interface GrassOptions {
   map: MapSource;
   species: readonly Species[];
   layers?: GrassLayers;
+  /** Opt into Living Fields. Omit for the original geometry, colour and seed strips. */
+  livingFields?: boolean | LivingFieldsOptions;
   /**
    * The light at a place, from what the host has standing over the grass and the grass knows nothing
    * of: clouds, trees, buildings, rain. Each is a function of a place (x, z) the shaders call, in the
@@ -456,6 +496,11 @@ export interface GrassOptions {
   noise?: THREE.Texture;
   /** Which distance grass techniques are active (all on by default; `false` disables all). */
   distance?: boolean | Partial<GrassDistance>;
+  /** Skip entire offscreen placement tiles before compute. Set false to compare the original full grids. */
+  viewTiles?: boolean;
+  /** Cells per side of the rolling footprint and trail grid, at 4 cm per cell.
+   * 768 keeps a 30.72 m square, 512 keeps 20.48 m, 384 keeps 15.36 m. */
+  trackSide?: 384 | 512 | 768;
   /** Fine-tunable borders, falloff curves, sub-pixel thresholds, and handoff matching. */
   transitions?: Partial<GrassTransitions>;
   /**
@@ -472,10 +517,25 @@ export interface PlaceKnown {
   height: THREE.Node<"float">;
   normal: Vec3;
   species: THREE.Node<"float">;
+  /** Pixel width in metres at this root, weighted by the Canopy setting
+   * and the stand's cut weight. Zero when filtering is switched off. */
+  canopyPixel?: THREE.Node<"float">;
 }
 
 /** See `GrassOptions.world`. Any of them may be left out. */
 export interface WorldLight {
+  /** Loss of cut turf at this place. 0 is intact, 1 exposes the soil.
+   * Sampled by Living Fields for the blades and their ground, in world metres. */
+  wear?(xz: Vec2): THREE.Node<"float">;
+  /** Linear colour of the surface exposed by wear, before shade and light.
+   * Inside a branch, so use the supplied world gradients for texture reads. */
+  wearColor?(xz: Vec2, wear: THREE.Node<"float">, soil: Vec3, dx: Vec2, dy: Vec2): Vec3;
+  /** Lighting multiplier for a ground picture, after parallax. The UV,
+   * gradients and U axis in world XZ follow each rotated copy of the tile.
+   * Return the supplied slope light unchanged to keep the height-only result. */
+  groundLight?(row: Int, uv: Vec2, dx: Vec2, dy: Vec2, axis: Vec2, toEye: Vec3, slope: THREE.Node<"float">): THREE.Node<"float">;
+  /** Living Fields patch maturity, 0 lush to 1 dry. Sampled for plants and ground, in world metres. */
+  maturity?(xz: Vec2): THREE.Node<"float">;
   /** How much of the sun reaches the place, 0..1: a cloud's shadow, a tree's. The sky still lights it. */
   sun?(xz: Vec2): THREE.Node<"float">;
   /** How much of the sky the place sees, 0..1: under a tree's crown, in a hollow, against a wall. */
@@ -538,8 +598,17 @@ export interface Grass {
    * `strains`: how unlike its strains a mown stand shows itself (`Species.mosaic`), 0..1: most in early
    * spring and late autumn, when the strains wake and sleep at their own times, hardly at all in summer.
    * `drought`: how dry the ground has been, 0..1: the mown grass browns in spots (`Species.scorch`).
+   * `growth` scales Living Fields growth patterns from 0 to 1, with 1 the default.
+   * `canopy` toggles directional lighting and filtering when compiled with `livingFields.canopy`.
+   * `stillwater` toggles adaptive density and imprints. Render history belongs to createStillwater().
+   * `macroRealism` enables close detail on folded cut blades when compiled with `livingFields.macroRealism`.
+   * `turfDetail` adds overlapping shoots and thatch to resolved short cuts.
+   * The other four switches default to true. `bladeProfile` varies the fold, bevel and veins, `transmission`
+   * adjusts backlighting, `microShadows` refines leaf shadows and `motionFilter` softens detail in motion.
+   * `mowingEdges` controls the optional Course Scale treatment for adjacent cuts.
+   * Toggle edgeShadows, edgeHighlights, edgeOverhang, cutTexture and edgeFilter separately.
    * `wet`: how wet the leaves are, 0 (dry) to 1 (dew, or rain): what a trail through them leaves
-   * (`setTrail`). The colour of wet grass is the host's to give (`world.tint`).
+   * (`setTrail`). With cut turf it also controls the sheen on the mown surface.
    * `site`: how far the grass's colour follows the lie of the ground, lusher in the hollows
    * and paler on the crowns (it needs the map's `bounds`; patches follow it by each species' `patchSite`).
    * `mown`: whether the field is mown in stripes at all (`GrassOptions.mow` says how): off, no
@@ -562,7 +631,7 @@ export interface Grass {
    * drifts and hummock relief from about 8 m out, on species that are not mown) is laid over the ground, 0..1:
    * 1 as drawn, 0 none, for a host whose ground already carries its own drift of colour.
    */
-  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes: number; shadow: number; occlusion: number; fold: number; relief: number; leafPixels: number; depth: number; mown: boolean; site: number; leafShadows: boolean; brightest: number; wet: number; blooms: boolean; amount: number; strains: number; drought: number; wild: number; bare: THREE.Color };
+  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes: number; shadow: number; occlusion: number; fold: number; relief: number; leafPixels: number; depth: number; mown: boolean; site: number; leafShadows: boolean; brightest: number; wet: number; blooms: boolean; amount: number; strains: number; drought: number; wild: number; growth: number; canopy: boolean; stillwater: boolean; groundTruth: boolean; courseScale: boolean; mowingEdges: boolean; edgeShadows: boolean; edgeHighlights: boolean; edgeOverhang: boolean; cutTexture: boolean; edgeFilter: boolean; macroRealism: boolean; bladeProfile: boolean; transmission: boolean; microShadows: boolean; motionFilter: boolean; turfDetail: boolean; livingRough: boolean; stochasticGround: boolean; bare: THREE.Color };
   /** Read the species again after changing them (or give another list). */
   setSpecies(list: readonly Species[]): void;
   /**
@@ -609,6 +678,9 @@ export interface Grass {
    * its points are gone, within 15 m or so of the eye. None, to clear it (what it left stays, and fades).
    */
   setTrail(points: readonly { x: number; z: number; radius: number; at: number }[]): void;
+  /** Replace the latest short pressure and wear strokes. Empty clears them.
+   * Requires livingFields.stillwater. See TurfImprint for units and timing. */
+  setImprints(strokes: readonly TurfImprint[]): void;
   /** A stir of the air at a place: the grass within a stride of it is pushed out from it and along (`dx`, `dz`: which way, and how hard, 1 being a club's swing). None, for still. */
   setStir(stir: { x: number; z: number; dx: number; dz: number } | null): void;
   /** Inject up to `MAX_WIND_FORCES` shared radial/vortex/directional wind forces across the turf. */
@@ -645,6 +717,10 @@ export interface Grass {
    * as before 0.2.0: drawn, read back and put in by the processor, one after another.)
    */
   bakeGround(renderer: THREE.WebGPURenderer, row: number): Promise<void>;
+  /** Prewarm Ground Truth for the current species without changing any ground materials. */
+  bakeCanopy(renderer: THREE.WebGPURenderer): Promise<void>;
+  /** Load the optional taller-cut texture once, keeping procedural ground until ready. */
+  loadRoughMaterial(): Promise<void>;
   /**
    * A species' ground layer as it is now (its row): `GROUND_LAYER_SIZE` square, row by row, sRGB in red,
    * green and blue and in alpha how high the pile stands there: what `bakeGround` makes and `setGroundLayer`
@@ -727,11 +803,13 @@ export interface Grass {
   light(normal: Vec3): Vec3;
   /**
    * The plants there are in all, the most leaves they can stand up as, and `computed`: how many plants
-   * the last frame worked out (the squares whose leaves could be in the picture; the rest were left alone).
+   * in the active squares. `dispatched` counts fine and tuft shader invocations, including padding.
+   * `trackCells` counts footprint and trail cells updated this frame, zero for an idle grid.
    * `flowers`: the places there are for a flower, near and far; `flowersDrawn`: how many flowers stood on them
    * and were drawn, as `countDrawn` last found (none while flowers are not drawn).
+   * `bladeTriangles` counts submitted triangles for leaves and tufts in the camera pass at that readback.
    */
-  stats: { plants: number; leaves: number; computed: number; flowers: number; flowersDrawn: number };
+  stats: { plants: number; leaves: number; computed: number; dispatched: number; trackCells: number; flowers: number; flowersDrawn: number; bladeTriangles: number; courseTexels: number; courseDraws: number };
   dispose(): void;
 }
 
@@ -757,20 +835,42 @@ export function createGrass(options: GrassOptions): Grass {
   /** How broad the fringe of a tussocked stand is (m): see `TUSSOCK_FRINGE_M`. */
   const fringeM = Math.min(TUSSOCK_FRINGE_M, (map.edgeReach ?? Infinity) * 0.5);
   const layers = options.layers ?? DEFAULT_LAYERS;
+  const living = options.livingFields === true ? {} : options.livingFields || null;
+  const adaptive = living !== null && living.adaptiveBlades !== false && layers.near.length > 0;
+  const growth = living !== null && living.growth !== false;
+  const seedHeads = living !== null && living.seedHeads !== false;
+  const softLod = living !== null && living.smoothTransitions !== false;
+  const cutTurf = living !== null && living.cutTurf !== false;
+  const livingRough = cutTurf && living?.livingRough ? roughSurface() : null;
+  const canopy = cutTurf && living?.canopy ? canopyLighting() : null;
+  const filtering = softLod ? canopy : null;
+  const clips = softLod && cutTurf && living?.courseScale ? courseClipmaps() : null;
+  const stochastic = clips && living?.stochasticGround ? uniform(1).setName("grassStochasticGround") : null;
+  const edges = clips && living?.mowingEdges ? uniform(new THREE.Vector4()).setName("grassMowingEdges") : null;
+  const cutTexture = edges ? uniform(0).setName("grassCutTexture") : null;
+  const pileAtlas = softLod && (living?.groundTruth || clips) ? virtualCanopy(!!living?.groundTruth, !!clips) : null;
+  const truth = living?.groundTruth ? pileAtlas : null;
+  const macro = cutTurf && living?.macroRealism ? uniform(new THREE.Vector4()).setName("grassMacro") : null;
+  const turfDetail = macro && living?.turfDetail ? uniform(new THREE.Vector3()).setName("grassTurfDetail") : null;
+  const motion = clips || macro ? { travel: uniform(new THREE.Vector3()), turn: uniform(new THREE.Vector3()), amount: 0, strength: uniform(0) } : null;
+  const stillwater = softLod && living?.stillwater ? uniform(1).setName("grassStillwater") : null;
+  const imprints = stillwater && cutTurf ? createImprints() : null;
+  const uGrowth = uniform(1);
 
   const group = new THREE.Group();
   /** Buffers whose arrays are let go of once the graphics card has them (release.ts): looked to in `update`. */
   const toCard = cardOnly();
 
-  // Leaves' shadows on each other: the leaves about the eye are drawn once more each frame, from the sun,
-  // into a picture of how far from the sun the nearest leaf is along each of its rays. A leaf, or the
-  // ground, is in shadow where it is further than that. (Two pictures, turn about: a frame reads the one
-  // the frame before drew, since a picture cannot be read while it is drawn into.)
+  // The leaves about the eye are drawn again from the sun every other frame
+  // at steady scale, and on each appreciable change of the shadow projection.
+  // Keep two depth pictures so the sun pass never samples its own target.
   const SHADOW_SIZE = 2048;
-  /** The ground the shadow's picture covers reaches this far (m) each way from where the eye looks: 3 mm to the pixel. */
+  /** Half-widths in metres. A texel spans 2.34 mm in the field, 0.625 mm at ball height. */
   const SHADOW_HALF_M = 2.4;
+  const TURF_HALF_M = 0.64;
   /** A leaf is not in its own shadow: what is this much (m) nearer the sun than it does not count. */
   const SHADOW_BIAS_M = 0.006;
+  const TURF_BIAS_M = 0.0007;
   /** How many of the picture's pixels apart, along the sun's ray over level ground, two leaves must be for one to shadow the other. */
   const SHADOW_PIXELS_APART = 1.5;
   /** A stand's leaves shadow each other by the picture in full once the stand is this many of its pixels tall, measured along the ground under the sun; at one, not at all. */
@@ -785,6 +885,11 @@ export function createGrass(options: GrassOptions): Grass {
   const SHADOW_CAST_RANGE_M = Math.max(0.05, ...layers.near.map((l) => l.range).filter((r) => r < SHADOW_NEAR_RANGE_M));
   /** A point goes from lit to shadowed over this much depth (m) behind what shadows it. */
   const SHADOW_SOFT_M = 0.012;
+  const TURF_SOFT_M = 0.002;
+  // World metres per texel, depth bias in metres, softness in projection depth.
+  // The three change together with the projection of the sampled picture.
+  const uShadowScale = cutTurf ? uniform(new THREE.Vector3(2 * SHADOW_HALF_M / SHADOW_SIZE, SHADOW_BIAS_M, SHADOW_SOFT_M / SHADOW_DEEP_M)) : null;
+  let turfWeight = 0;
   // (Depth alone, `count: 0`: the lookup reads how far the nearest leaf is, and a colour picture beside it,
   // which three makes unless told not to, was 16 MB to each target that nothing read.)
   const shadowTargets = [0, 1].map(() => {
@@ -852,10 +957,14 @@ export function createGrass(options: GrassOptions): Grass {
   // of its wet was wiped off (0..1). Each frame a pass fades every cell, at the grass's own pace, and
   // stamps in what is going through it now: the trail (`setTrail`) and anything that stands on the grass
   // (`setThings`, `flat`). A plant reads its four cells, however many things went through.
+  const TRACK_SIDE = options.trackSide === 384 || options.trackSide === 512 ? options.trackSide : 768;
   const trackCount = TRACK_SIDE * TRACK_SIDE;
+  // A clear grid stays empty until a pair of trail points or a footprint
+  // writes to it. Once stamped it keeps fading, even after the source leaves.
+  let trackStamped = false;
   // (Two entries to a cell, its numbers and then which place it is of (x), in one buffer: a shader stage is
   // sure of only eight storage buffers, and the plants' pass has six of its own. Only the card writes it: the
-  // processor's copy, 18 MB, is let go of once the buffer is made, and the grid is cleared on the card, by
+  // processor's copy, up to 18 MB, is let go of once the buffer is made, and the grid is cleared on the card, by
   // `uTrackFresh`.)
   const trackAttr = toCard.make(trackCount * 2, 4);
   const trackStore = storage(trackAttr, "vec4", trackCount * 2);
@@ -1044,7 +1153,7 @@ export function createGrass(options: GrassOptions): Grass {
    * is known (y: 0 outside the picture), how far the picture can tell the leaves of a stand `stands` tall
    * apart (z), and whether the sun reaches the point past everything taller than that stand (w).
    */
-  const leafShadow = (at: Vec3, stands: THREE.Node<"float">, broad: THREE.Node<"float">): Vec4 => {
+  const leafShadow = (at: Vec3, stands: THREE.Node<"float">, broad: THREE.Node<"float">, micro?: THREE.Node<"float">): Vec4 => {
     const clip = uSunMat.mul(vec4(at, 1));
     const inPicture = vec2(clip.x.mul(0.5).add(0.5), clip.y.mul(-0.5).add(0.5));
     const node = texture(shadowBase, inPicture).level(float(0));
@@ -1058,21 +1167,32 @@ export function createGrass(options: GrassOptions): Grass {
     const known = float(1).sub(smoothstep(float(0.8), float(0.98), max(abs(clip.x), abs(clip.y)))).mul(uShadowOn).mul(casters);
     // (In shadow by degrees over a little depth, not all at once: a leaf swaying across a shadow's edge
     // darkens as it goes in, where one that is either lit or not twinkles.)
-    const sunPast = (gap: THREE.Node<"float">) => clamp(nearest.sub(sunDepth.sub(gap.div(SHADOW_DEEP_M))).div(SHADOW_SOFT_M / SHADOW_DEEP_M).add(1), float(0), float(1));
+    const texel = uShadowScale ? uShadowScale.x : float(2 * SHADOW_HALF_M / SHADOW_SIZE);
+    const bias = uShadowScale ? uShadowScale.y : float(SHADOW_BIAS_M);
+    const soft = uShadowScale ? uShadowScale.z : float(SHADOW_SOFT_M / SHADOW_DEEP_M);
+    const sunPast = (gap: THREE.Node<"float">) => clamp(nearest.sub(sunDepth.sub(gap.div(SHADOW_DEEP_M))).div(soft).add(1), float(0), float(1));
     // (The picture cannot tell apart what lies within one of its pixels, and under a low sun a pixel is a
     // long way along the ground: a pixel's breadth over the sun's slope. Leaves nearer each other than that
     // are not in each other's shadow by it, or a short sward comes out in blocks the size of the pixels.)
     const along = pow(max(float(1).sub(uSun.y.mul(uSun.y)), float(0)), float(0.5)).div(max(uSun.y, float(0.05)));
-    const apart = along.mul(SHADOW_PIXELS_APART * 2 * SHADOW_HALF_M / SHADOW_SIZE).add(SHADOW_BIAS_M);
+    const apart = along.mul(SHADOW_PIXELS_APART).mul(texel).add(bias);
     // (And a stand no taller than that reach is leaves the picture cannot tell apart at all: there the
     // picture says nothing, and each leaf is in the sun or out of it by how deep in the stand it is.)
     // (Nor can it tell apart leaves narrower than its pixels: such a leaf is in the picture or not by where
     // it happens to lie across a pixel, and as it sways its shadow comes and goes.)
-    const toldApart = smoothstep(float(1), float(SHADOW_PIXELS_TALL), stands.div(along.mul(2 * SHADOW_HALF_M / SHADOW_SIZE))).mul(smoothstep(float(0.5), float(1.1), broad.div(2 * SHADOW_HALF_M / SHADOW_SIZE)));
+    const toldApart = smoothstep(float(1), float(SHADOW_PIXELS_TALL), stands.div(along.mul(texel))).mul(smoothstep(float(0.5), float(1.1), broad.div(texel)));
     // (What such a stand still takes from the picture is the shadow of anything taller beside it: whatever
     // is further up the sun's ray than the stand's own leaves could be.)
     const ownReach = stands.mul(SHADOW_OWN_REACH).div(max(uSun.y, float(0.05)));
-    return vec4(sunPast(apart), known, toldApart, sunPast(apart.add(ownReach)));
+    const distant = sunPast(apart.add(ownReach));
+    if (!micro) return vec4(sunPast(apart), known, toldApart, distant);
+    // Reuse this blade's sun-depth sample. In the focused map a small
+    // blocker can lie inside the usual stand bias. Only trust it when
+    // the blade spans at least one shadow texel.
+    const trust = micro.mul(smoothstep(float(0.95), float(1.8), broad.div(texel)));
+    const gap = min(apart, bias.add(texel.mul(0.56)));
+    const visibility = mix(sunPast(apart), sunPast(gap), trust);
+    return vec4(visibility, known, max(toldApart, trust.mul(0.8)), distant);
   };
   const noiseTex = options.noise ?? makeNoiseTexture();
   /** Whether the noise is ours to dispose: a host's own is the host's, and may be sampled by everything else it draws. */
@@ -1207,9 +1327,20 @@ export function createGrass(options: GrassOptions): Grass {
   /** How far from the eye the fine leaves go (m): `mid`'s reach, or `wide`'s as far as it is drawn. The tufts grow in towards it. */
   const uLeafReach = uniform(layers.mid.range * LEAF_REACH);
 
+  // Angular travel of the point projected onto the image plane. Forward
+  // flight barely moves the centre. A tracking pan can cancel a strafe.
+  const imageSpeed = (toEye: Vec3, metres: THREE.Node<"float">) => {
+    if (!motion) return float(0);
+    const change = motion.travel.div(max(metres, float(0.15))).add(motion.turn);
+    return length(cross(toEye, change)).div(max(uPixel, float(1e-6)));
+  };
+
   // The leaves' pictures: one layer to a picture, all one size.
-  const leafPixels = new Uint8Array(LEAF_TEXTURE_W * LEAF_TEXTURE_H * 4 * MAX_LEAF_TEXTURES).fill(255);
-  const leafTex = new THREE.DataArrayTexture(leafPixels, LEAF_TEXTURE_W, LEAF_TEXTURE_H, MAX_LEAF_TEXTURES);
+  const leafDepth = MAX_LEAF_TEXTURES + (seedHeads ? HEADS.length : 0);
+  const layerBytes = LEAF_TEXTURE_W * LEAF_TEXTURE_H * 4;
+  const leafPixels = new Uint8Array(layerBytes * leafDepth).fill(255);
+  if (seedHeads) paintSeedHeads(leafPixels.subarray(layerBytes * MAX_LEAF_TEXTURES), LEAF_TEXTURE_W, LEAF_TEXTURE_H);
+  const leafTex = new THREE.DataArrayTexture(leafPixels, LEAF_TEXTURE_W, LEAF_TEXTURE_H, leafDepth);
   leafTex.format = THREE.RGBAFormat;
   leafTex.type = THREE.UnsignedByteType;
   leafTex.colorSpace = THREE.SRGBColorSpace;
@@ -1353,6 +1484,7 @@ export function createGrass(options: GrassOptions): Grass {
     // (The furthest any plant of these species reaches from its root, for the frustum cull's first test.)
     uDistGround.value.w = Math.max(0.05, ...current.map((s) => plantReach(s)));
     packSpecies(current, table, leafLayers, groundOf, flowerAt);
+    if (cutTurf) turfWeight = current.reduce((weight, _, k) => Math.max(weight, table[k * SPECIES_SLOTS + 20].z), 0);
   };
   /** Put a picture's pixels (sRGB, and in alpha how high each stands; GROUND_SIZE square) in a species' layer, and note its mean. */
   const setGroundLayer = (rowIndex: number, px: Uint8Array | Uint8ClampedArray | null) => {
@@ -1401,18 +1533,28 @@ export function createGrass(options: GrassOptions): Grass {
     })() as unknown as T;
 
   const mixed = unwrapMixedMap(map);
+  const borderNoise = clamp(uLook.z.div(0.03), float(0), float(1));
 
   /** The species and the border distance at a place, the place wobbled so a border is not the map's steps. */
-  const lookup = (xz: Vec2) => {
+  const lookup = (xz: Vec2, straight = false) => {
     // (Over a metre or so: a finer wobble is a saw's edge, not a line that strays.)
     const w = noise(xz.div(16).add(0.17));
-    const strayed = xz.add(vec2(w.g, w.a).sub(0.5).mul(uLook.z.mul(2)));
+    const drift = xz.add(vec2(w.g, w.a).sub(0.5).mul(uLook.z.mul(2)));
+    // Keep the mower scallops and root noise under the same control as
+    // the broad drift. Zero wobble must preserve the supplied contour.
+    const strayed = straight ? xz : truth && mow ? drift.add(vec2(
+      abs(sin(xz.y.mul(4.9).add(xz.x.mul(0.65)))),
+      abs(sin(xz.x.mul(4.6).sub(xz.y.mul(0.82)))),
+    ).sub(0.64).mul(0.028).mul(truth.enabled).mul(uMown).mul(borderNoise)) : drift;
     // An edge nobody keeps (`edgeBlend`): the place is asked for a little way off, by three noises, one a
     // few strides wide (the neighbour's tongues), one a stride (its drifts), one a hand (its single
     // plants), each as far as the species here lets its edge stray. So the neighbour comes in among it, and
     // a mown species, which lets nothing stray, keeps its line on its own side.
     const baseMap = mixed ? mixed.base : map;
-    const own = baseMap.sample(strayed);
+    // A slow drift along each pass and smaller misses at the roots.
+    const wander = clips && !straight ? noise(xz.div(0.32).add(0.73)).ra.sub(0.5).mul(0.023)
+      .add(w.rb.sub(0.5).mul(0.054)).mul(clips.enabled).mul(borderNoise) : null;
+    const own = baseMap.sample(wander ? strayed.add(wander) : strayed);
     // (Nothing strays from where nothing grows: a sand's or a path's place would otherwise read a species' row
     // that is not its own, the last, and stray as that one does.)
     const growsHere = step(own.species, float(MAX_SPECIES - 0.5));
@@ -1436,19 +1578,116 @@ export function createGrass(options: GrassOptions): Grass {
     const intoBare = growsHere.mul(step(float(MAX_SPECIES - 0.5), went.species));
     const baseSpecies = mix(went.species, own.species, intoBare);
     const baseEdge = mix(went.edge, own.edge, intoBare);
-    if (!mixed) return { species: baseSpecies, edge: baseEdge };
+    if (!mixed) return { species: baseSpecies, edge: baseEdge, neighbour: own.neighbour };
     const mixPos = mix(went.pos, strayed, intoBare);
     return { species: mixed.resolve(mixPos, baseSpecies), edge: baseEdge };
   };
 
+  // The same edge distance drives material filtering and blade lean.
+  const cutLine = (m: ReturnType<typeof lookup>, k: Int, pixel?: THREE.Node<"float">) => {
+    if (!clips || !m.neighbour) return null;
+    const other = int(min(m.neighbour, float(MAX_SPECIES - 1)));
+    const a = row(k, 0).x, b = row(other, 0).x;
+    const allowed = step(max(m.neighbour, m.species), float(MAX_SPECIES - 0.5))
+      .mul(float(1).sub(smoothstep(float(0.085), float(0.15), max(a, b))))
+      .mul(step(float(0.5), abs(m.species.sub(m.neighbour)))).mul(clips.enabled);
+    // Both rows must have cut or square tips. The short-turf lighting
+    // weight goes to zero on mown rough, so it cannot identify this pair.
+    const maintained = max(m.species, m.neighbour).lessThan(MAX_SPECIES)
+      .and(min(row(k, 2).x, row(other, 2).x).greaterThan(0)).and(clips.enabled.greaterThan(0));
+    // Keep the existing sloping fringe where a stand meets wild grass.
+    const width = clamp(max(a, b).mul(2.25).add(0.052), float(0.064), float(0.18));
+    const across = m.edge.div(width);
+    const blend = float(1).sub(smoothstep(float(0), float(1), across)).mul(allowed);
+    const lip = min(a, b).mul(1.14);
+    const fringe = smoothstep(float(0.26), float(0.78), across)
+      .mul(float(1).sub(smoothstep(float(0.78), float(1.32), across)))
+      .mul(allowed).mul(step(b.add(0.0001), a));
+    const wildHeight = mix(a, lip, blend).mul(fringe.mul(0.11).add(1));
+    // The root determines the cut height right up to the mower line.
+    // Only leaves within reach of the line need extra outward lean.
+    const height = maintained.select(a, wildHeight);
+    const reach = maintained.select(min(width, max(a, b)), width);
+    const overhang = float(1).sub(smoothstep(float(0), max(reach, float(1e-5)), m.edge)).mul(allowed).mul(0.5);
+    const tipWidth = width.mul(mix(float(0.09), float(0.32), borderNoise));
+    const footprint = pixel && edges ? mix(tipWidth, min(a, b).mul(0.27).max(0.00055),
+      maintained.select(edges.w, float(0))) : tipWidth;
+    const radius = pixel ? max(footprint, min(pixel, float(0.18))) : footprint;
+    const amount = float(1).sub(smoothstep(radius.negate(), radius, m.edge)).mul(allowed);
+    return { other, maintained, height, amount, overhang, allowed, delta: b.sub(a) };
+  };
+  // A narrow strip in world metres. Positive distance points into the
+  // shorter cut. The projected height difference determines its shadow.
+  // Evaluate at surviving roots and on the live ground, never in the cache.
+  const edgeLimit = Math.min(0.16, (map.edgeReach ?? 0.32) * 0.65);
+  const probe = Math.min(0.035, edgeLimit * 0.4);
+  const edgeLight = (xz: Vec2, m: ReturnType<typeof lookup>, seam: ReturnType<typeof cutLine>,
+    pixel: THREE.Node<"float">, sun: THREE.Node<"float">) => {
+    if (!edges || !seam || !probe) return null;
+    const delta = seam.delta;
+    const rise = abs(delta);
+    const reach = min(rise.div(max(uSun.y, float(0.12))), float(edgeLimit * 0.72));
+    const across = m.edge.mul(sign(delta));
+    const radius = pixel.mul(edges.w).mul(0.7).add(reach.mul(0.24)).add(0.00035).min(edgeLimit * 0.25);
+    const active = seam.maintained.and(seam.allowed.greaterThan(0)).and(rise.greaterThan(0.0001))
+      .and(m.edge.lessThan(reach.add(radius))).and(edges.x.add(edges.y).greaterThan(0));
+    return onlyWhere<Vec3>(active, () => {
+      // One directional difference of the signed field supplies n dot L.
+      // A sample across the cut has the opposite sign. A third surface
+      // shouldn't project its height across this pair.
+      const there = map.sample(xz.add(uSun.xz.mul(probe)));
+      const signed = there.species.equal(m.species).select(there.edge,
+        int(there.species).equal(seam.other).select(there.edge.negate(), m.edge));
+      const incidence = clamp(m.edge.sub(signed).mul(sign(delta)).div(probe), float(-1), float(1));
+      // Integrate each strip over the pixel. As it gets smaller than a
+      // pixel it loses contrast in proportion to coverage, not in one step.
+      const cover = (d: THREE.Node<"float">, width: THREE.Node<"float">) =>
+        max(float(0), min(d.add(radius), width).sub(max(d.sub(radius), float(0)))).div(radius.mul(2));
+      // Sparse, taller cuts admit more light between leaves. Let the
+      // shadow taper with the fraction of the stand still above the ray.
+      // Break the projected shadow into overlapping tips on the tall bank.
+      // Sample the same world positions on the receiving blades and ground.
+      const ragged = livingRough ? max(tallCut(int(min(m.species, float(MAX_SPECIES - 1)))), tallCut(seam.other)).mul(livingRough.enabled)
+        .mul(noise(xz.div(0.67)).g.sub(0.5)) : null;
+      const width = reach.mul(incidence.max(0)).mul(ragged ? ragged.mul(0.84).add(1) : 1);
+      const opacity = float(1).sub(smoothstep(float(0.006), float(0.038), rise).mul(0.52));
+      const depth = smoothstep(float(0), width.add(radius), across);
+      const block = cover(across, width).mul(edges.x).mul(uShade.x).mul(opacity).mul(float(1).sub(depth.mul(0.55)));
+      const exposed = cover(across.negate(), min(reach, rise.mul(0.84))).mul(edges.y)
+        .mul(incidence.negate().max(0).add(incidence.max(0).mul(0.25)));
+      const direct = smoothstep(float(0), float(0.14), uSun.y).mul(sun)
+        .mul(float(1).sub(smoothstep(float(edgeLimit * 0.45), float(edgeLimit), pixel)));
+      return vec3(1).add(uSunTint.mul(exposed.mul(0.92)).sub(vec3(1.02, 0.96, 0.79).mul(block)).mul(direct));
+    }, vec3(1));
+  };
+
+  // At playing distance the short cut resolves as clipped tips, the
+  // taller one as a mix of bright and shaded shoots. Use the same blade
+  // width in the plant and substrate fades.
+  const pileDetail = (k: Int, pixel: THREE.Node<"float">) => {
+    if (!cutTexture) return null;
+    const tall = row(k, 0).x;
+    const coarse = smoothstep(float(0.003), float(0.012), tall);
+    const width = row(k, 1).x.add(row(k, 1).y.mul(0.5));
+    const resolved = float(1).sub(smoothstep(width.mul(0.9), width.mul(4), pixel));
+    const velvet = vec3(0.18, 0.26, 0.48).mul(float(1).sub(coarse));
+    return { coarse, velvet, amount: cutTexture.mul(shortCut(k)).mul(resolved) };
+  };
+
+  const standColour = (k: Int, seam: ReturnType<typeof cutLine>) =>
+    seam ? mix(row(k, 4).xyz, row(seam.other, 4).xyz, seam.amount) : row(k, 4).xyz;
+
   /** A stand's colour at a place: its species' colour, drifting a little over tens of metres and over a few. */
-  const tone = (xz: Vec2, base: Vec3, at?: PlaceKnown) => {
+  const tone = (xz: Vec2, base: Vec3, at?: PlaceKnown, staticOnly = false) => {
     const ga = noise(xz.div(208.0));
-    const gb = noise(xz.div(36.0).add(0.37));
+    // The 208 m field has smooth 52 m and 13 m cells. Shift the smaller
+    // patches with both, reusing the same sample in the cache and on leaves.
+    const atPatch = clips ? xz.add(ga.rg.sub(0.5).mul(vec2(14, 5.5))) : xz;
+    const gb = noise(atPatch.div(36).add(0.37));
     const broad = ga.r.mul(0.6).add(ga.g.mul(0.4));
     const mid = gb.r.mul(0.65).add(gb.a.mul(0.35));
     const drifted = base.mul(float(1).add(broad.sub(0.5).mul(uLook.y))).mul(float(1).add(mid.sub(0.5).mul(0.14)));
-    return options.world?.tint ? drifted.mul(options.world.tint(xz, at)) : drifted;
+    return !staticOnly && options.world?.tint ? drifted.mul(options.world.tint(xz, at)) : drifted;
   };
 
   /** Lit as the ground is lit, slope and all: a bank facing the sun is lighter, and its grass with it. */
@@ -1467,7 +1706,107 @@ export function createGrass(options: GrassOptions): Grass {
    */
   const mownRow = (k: Int): THREE.Node<"float"> => max(step(float(0.5), row(k, 2).x), step(float(1e-3), row(k, 6).w).mul(uMown));
   /** The way a species' leaves were laid over at a place (x, z), by how far the mower lays that species. */
-  const layAt = (xz: Vec2, k: Int): Vec2 => (mow ? mow.sample(xz).mul(row(k, 6).w).mul(uMown) : vec2(0, 0));
+  const layAt = (xz: Vec2, k: Int): Vec2 => (mow ? mow.sample(xz, k).mul(row(k, 6).w).mul(uMown) : vec2(0, 0));
+  const shortCut = (k: Int) => row(k, 20).z;
+  const tallCut = (k: Int) => row(k, 20).w.sub(shortCut(k));
+  const foldThreshold = (k: Int, luck: THREE.Node<"float">) => {
+    const limit = luck.mul(3).add(3);
+    return cutTurf ? limit.add(shortCut(k).mul(3)) : limit;
+  };
+  const pressedLay = (xz: Vec2, k: Int, elevation: THREE.Node<"float">, mark?: Vec4) => {
+    const original = layAt(xz, k);
+    const styled = clips && mow?.course ? clips.enabled : null;
+    const groomed = truth && mow?.groom ? truth.enabled : null;
+    const active = styled && groomed ? max(styled, groomed) : styled ?? groomed;
+    const pass = active && mow ? onlyWhere<Vec3>(active.mul(uMown).greaterThan(0), () => {
+      if (!styled) return mow.groom!(xz, k, elevation);
+      if (!groomed) return mow.course!(xz, k, elevation);
+      return Fn(() => {
+        const result = vec3(0).toVar();
+        If(styled.greaterThan(0), () => { result.assign(mow.course!(xz, k, elevation)); })
+          .Else(() => { result.assign(mow.groom!(xz, k, elevation)); });
+        return result;
+      })();
+    }, vec3(0)) : null;
+    const lay = pass && active ? mix(original, pass.xy.mul(row(k, 6).w).mul(uMown), active) : original;
+    const direction = mark ? lay.mul(float(1).sub(length(mark.xy))).add(mark.xy) : lay;
+    const roll = cutTurf && mow ? roller(k, direction) : float(0);
+    return { direction, pressure: pass ? roll.add(pass.z.mul(0.137)) : roll };
+  };
+  // Keep the rim of a worn patch consistent on both surfaces.
+  const wearAt = (xz: Vec2, cut: THREE.Node<"float">, grain: Vec4, mark?: Vec4) => {
+    if (!options.world?.wear && !mark) return null;
+    const host = options.world?.wear?.(xz) ?? float(0);
+    const lost = clamp(mark ? max(host, mark.w) : host, float(0), float(1));
+    const edge = min(lost, float(1).sub(lost));
+    return cut.mul(lost.add(edge.mul(grain.b.sub(0.5)).mul(1.45)));
+  };
+  // The lay reverses where successive roller passes overlap. Measure
+  // that loss relative to the species' own lay so weakly laid grass
+  // doesn't look pressed everywhere.
+  const roller = (k: Int, lay: Vec2) => {
+    const strength = row(k, 6).w.mul(uMown);
+    return max(float(0), strength.sub(length(lay))).mul(0.085);
+  };
+  // A small shared change in value at the scale of a few shoots. Wet
+  // blades darken except where the reflected sky or sun catches the grain.
+  // One climate for the virtual stand and the shoots. The canopy map already
+  // measures local convexity and drainage. Add slope exposure and fine-scale
+  // variation without sampling the terrain again at every root and fragment.
+  // x: drying, y: patch damage, z: regrowth, w: contact occlusion.
+  const climateAt = (xz: Vec2, y: THREE.Node<"float">, normal: Vec3, k: Int, staticOnly = false) => {
+    if (!truth) return undefined;
+    return onlyWhere<Vec4>(truth.enabled.greaterThan(0), () => {
+      const moisture = noise(xz.div(32).add(0.17));
+      const local = noise(xz.div(4.3).add(0.31));
+      const exposed = dot(normal, uSun).sub(uSun.y);
+      const dry = clamp(dryAt(xz).mul(0.85).add(exposed.mul(2.2)).add(moisture.g.sub(0.5).mul(0.82))
+        .add(uDrought.mul(0.5)), float(-1), float(1));
+      // Straw collects on dry spots. Sparse pale patches in sheltered damp
+      // areas have a ragged edge at the scale of individual shoots.
+      const straw = smoothstep(float(0.51), float(1.06), dry.add(local.g.sub(0.5).mul(0.72)));
+      const patch = smoothstep(float(0.69), float(0.85), local.r.mul(0.8).add(local.b.mul(0.2)))
+        .mul(smoothstep(float(0.52), float(0.78), moisture.r.sub(dry.mul(0.2))));
+      const damage = straw.mul(uDrought.mul(0.48).add(0.22)).add(patch.mul(0.72));
+      const growth = local.g.sub(0.5).mul(0.07).sub(dry.mul(0.055)).sub(damage.mul(0.12));
+      // Restrict the per-object work to the vicinity of actual contacts.
+      if (staticOnly) return vec4(dry, damage, growth, 0);
+      const contact = onlyWhere<THREE.Node<"float">>(uThingCount.greaterThan(0).and(distance(xz, uThingsBound.xz).lessThan(uThingsBound.w.mul(2.4))), () => {
+        const shade = float(0).toVar();
+        eachThing(i => {
+          const c = thingAt(i);
+          const radius = max(c.w, float(1e-5));
+          const gap = abs(c.y.sub(y)).sub(row(k, 0).x);
+          const proximity = float(1).sub(smoothstep(radius, radius.mul(2.1), gap));
+          const falloff = float(1).sub(smoothstep(radius.mul(0.35), radius.mul(1.85), distance(c.xz, xz)));
+          shade.assign(max(shade, proximity.mul(falloff).mul(step(float(1e-5), c.w))));
+        }, "contact");
+        return shade;
+      }, float(0));
+      return vec4(dry, damage, growth, contact);
+    }, vec4(0));
+  };
+  const climateTint = (site: Vec4) => vec3(1).add(vec3(0.098, 0.036, -0.068).mul(site.x))
+    .add(vec3(0.44, 0.035, -0.19).mul(site.y)).mul(float(1).sub(site.w.mul(0.38)));
+
+  const turfLight = (xz: Vec2, lay: Vec2, pressed: THREE.Node<"float">, grain: Vec4, mark?: Vec4, site?: Vec4) => {
+    const eye = normalize(vec3(uCamPos.x.sub(xz.x), max(uEyeUp, float(0.02)), uCamPos.z.sub(xz.y)));
+    const up = normalize(vec3(lay.x.mul(-0.23), 1, lay.y.mul(-0.23)));
+    const glint = pow(max(dot(up, normalize(eye.add(uSun))), float(0)), float(12));
+    const grazing = float(1).sub(eye.y);
+    const wet = mark ? uWet.sub(mark.z) : uWet;
+    const film = site ? wet.mul(float(1).sub(site.x.mul(0.65))) : wet;
+    const reflection = glint.mul(0.48).add(grazing.mul(grazing).mul(0.4)).sub(0.12);
+    // The tight lobe breaks into small highlights and filters to the
+    // mean with the same mip footprint as the turf grain.
+    const beads = truth ? smoothstep(float(0.55), float(0.85), grain.b)
+      .mul(glint.mul(glint)).mul(max(film, float(0))).mul(truth.enabled).mul(0.68) : null;
+    const dew = beads ? film.mul(reflection).add(beads) : film.mul(reflection);
+    // Pressed shoots expose the darker base of the stand. Their changed
+    // face still catches a directional highlight, even on dry turf.
+    const light = grain.g.sub(0.5).mul(0.13).add(grain.b.sub(0.5).mul(0.17)).add(dew).sub(pressed.mul(0.58));
+    return mark ? light.add(length(mark.xy).mul(glint.mul(0.17).sub(0.26))) : light;
+  };
   /**
    * What laying grass over does to how bright it is: nothing is painted. A mown stripe is leaves that all
    * lean one way, so they all turn their faces one way, and a stand of leaves that face one way sends back
@@ -1483,8 +1822,9 @@ export function createGrass(options: GrassOptions): Grass {
    * that grass not laid over is as it was. From the place, the eye and the sun alone, so the ground and the
    * leaves on it take exactly the same.
    */
-  const laidShade = (xz: Vec2, lay: Vec2): THREE.Node<"float"> => {
-    const toEye = normalize(vec3(uCamPos.x.sub(xz.x), max(uEyeUp, float(0.02)), uCamPos.z.sub(xz.y)));
+  const laidShade = (xz: Vec2, lay: Vec2, k: Int): THREE.Node<"float"> => {
+    const eyeVector = vec3(uCamPos.x.sub(xz.x), max(uEyeUp, float(0.02)), uCamPos.z.sub(xz.y));
+    const toEye = normalize(eyeVector);
     const laid = min(length(lay), float(1));
     const way = lay.div(max(length(lay), float(1e-4)));
     // (A leaf laid over shows its upper face: the further over, the more that face looks up, and the less back the way it came.)
@@ -1501,7 +1841,15 @@ export function createGrass(options: GrassOptions): Grass {
     };
     const here = sent(1);
     const mean = here.add(sent(-1)).mul(0.5);
-    return float(1).add(clamp(here.div(mean).sub(1), float(-0.3), float(0.3)).mul(laid).mul(uStripes));
+    const analytic = float(1).add(clamp(here.div(mean).sub(1), float(-0.3), float(0.3)).mul(laid).mul(uStripes));
+    if (!canopy) return analytic;
+    // At ball height the blades already scatter light individually. Transfer
+    // to the measured aggregate with projected width, on both surfaces.
+    const width = row(k, 1).x.add(row(k, 1).y.mul(0.5));
+    const pixels = width.div(max(length(eyeVector).mul(uPixel), float(1e-6)));
+    const strength = shortCut(k).mul(canopy.enabled).mul(float(1).sub(smoothstep(float(2), float(7), pixels))).mul(0.8);
+    return onlyWhere(strength.greaterThan(0), () =>
+      mix(analytic, canopy.response(toEye, uSun, lay, uStripes), strength), analytic);
   };
 
   // The canopy: how tall the grass stands at each place, kept as a picture over the map's ground and
@@ -1584,6 +1932,29 @@ export function createGrass(options: GrassOptions): Grass {
     const kept = texture(canopyTarget.texture, at).level(float(0)) as unknown as Vec4;
     return clamp(kept.y.sub(0.5).mul(1.3).sub(kept.z.sub(0.5).mul(1.5)), float(-1), float(1));
   };
+  // Anchor the same patch under blades, tufts and cached ground. Blending
+  // in a slower colour alone left the 6.1 m outlines in rows. Use that
+  // existing read to shift the outlines too, at a different heading.
+  const growthAt = (xz: Vec2, k: Int) => {
+    const uv = vec2(xz.x.mul(0.94).sub(xz.y.mul(0.342)), xz.y.mul(0.94).add(xz.x.mul(0.342)));
+    const broad = noise(uv.div(71.3).add(0.37));
+    const shift = vec2(broad.r.sub(0.5).mul(8).add(broad.a.sub(0.5).mul(0.72)), broad.g.sub(0.5).mul(2.55));
+    const p = noise((options.world?.maturity ? xz : xz.add(shift)).div(DEAD_PATCH_M).add(0.53));
+    const m = options.world?.maturity
+      ? clamp(options.world.maturity(xz), float(0), float(1))
+      : smoothstep(float(0.29), float(0.76), p.r.mul(0.38).add(p.g.mul(0.29)).add(p.a.mul(0.13)).add(broad.g.mul(0.2)));
+    const height = row(k, 0).x;
+    const amount = smoothstep(float(0.02), float(0.064), height).mul(uGrowth)
+      .mul(float(1).sub(smoothstep(float(0.1), float(0.3), height).mul(0.4)));
+    const tint = mix(vec3(1), mix(vec3(0.65, 0.81, 0.93), vec3(1.53, 1.14, 0.7), m), amount);
+    // Capped stands retain their calibrated profile. On a mown stand the cut fixes the height.
+    const free = amount.mul(float(1).sub(row(k, 19).w));
+    const lean = vec2(p.g, p.a).sub(0.5).mul(free).mul(row(k, 3).x).mul(0.85);
+    const scale = float(1).sub(free.mul(m).mul(0.08).mul(float(1).sub(mownRow(k))));
+    return { tint, lean, scale, straw: amount.mul(m.mul(2).sub(1)), patch: p.r };
+  };
+  const deadAt = (xz: Vec2, share: THREE.Node<"float">, patch: THREE.Node<"float">) =>
+    clamp(share.mul(mix(float(0.35), float(1.6), smoothstep(float(0.25), float(0.75), patch))).mul(float(1).add(dryAt(xz).mul(0.5))), float(0), float(1));
   /** The grass's colour for where it lies: lusher and deeper in the hollows, paler and yellower on the crowns (`look.site`). */
   const siteTint = (xz: Vec2): Vec3 =>
     onlyWhere(uSite.greaterThan(0), () => {
@@ -1931,12 +2302,29 @@ export function createGrass(options: GrassOptions): Grass {
     return mix(own, clamp(reaches, float(0.06), float(1)), uLight);
   };
 
+  const standNoise = (xz: Vec2) => noise(xz.div(1.3).add(0.61));
+
+  // A fixed patch of rough loses detail at a slightly different rate from its
+  // neighbours. Reuse the placement sample (32 cm and 8 cm features). Never
+  // perturb the cell, its rank, the true pixel footprint or the culling bounds.
+  const patchFade = (k: Int, field: Vec4, away: THREE.Node<"float">, focus?: THREE.Node<"bool">) => {
+    if (!livingRough) return null;
+    const weight = tallCut(k).mul(livingRough.enabled).mul(smoothstep(float(ROUGH_FADE.start), float(ROUGH_FADE.full), away));
+    const drift = mix(field.r, field.g, ROUGH_FADE.fine).sub(ROUGH_FADE.mean);
+    return { weight: focus ? focus.select(float(0), weight) : weight, drift };
+  };
+
   /** The share of a square's leaves that stand at `away` metres from the eye, 1 at the eye to 0 at its reach, level at both. */
-  const leavesAt = (away: THREE.Node<"float">, range: number | THREE.Node<"float">): THREE.Node<"float"> => {
+  const leavesAt = (away: THREE.Node<"float">, range: number | THREE.Node<"float">,
+    patch?: ReturnType<typeof patchFade>): THREE.Node<"float"> => {
     const rangeNode = typeof range === "number" ? float(range) : range;
     const reach = max(rangeNode.mul(LEAF_REACH).mul(uTransLeafA.x), float(0.05));
     const q = clamp(away.div(reach), float(0), float(1));
-    return pow(max(float(1).sub(q.mul(q)), float(0)), uTransLeafA.y);
+    // Ease the next layer in before the previous one runs out. The correction
+    // vanishes at both ends, so even the last plants fade inside their grid.
+    const t = patch ? q.add(q.mul(float(1).sub(q)).mul(patch.weight)
+      .mul(patch.drift.add(ROUGH_FADE.inner).sub(q.mul(ROUGH_FADE.slope)))) : q;
+    return pow(max(float(1).sub(t.mul(t)), float(0)), uTransLeafA.y);
   };
   /** The squares of fine leaves, once they are made: where each is centred, how far it goes, how much of it is drawn. */
   const fineSquares: { uFocus: THREE.UniformNode<"vec2", THREE.Vector2>; uGate: THREE.UniformNode<"float", number>; range: number }[] = [];
@@ -1954,27 +2342,81 @@ export function createGrass(options: GrassOptions): Grass {
     return mix(float(1), smoothstep(endPx, startPx, inPicture), step(float(0.01), uDetail.z).mul(step(float(0.005), uTransLeafA.z)));
   };
 
-  const leavesLeft = (xz: Vec2, wide: THREE.Node<"float">): THREE.Node<"float"> => {
+  // Keep the original plant rank and fade interval. Only the share changes.
+  // Preserve ridges, nearby objects, wind-exposed tall grass and resolved blades.
+  const savings = (xz: Vec2, dist: THREE.Node<"float">, width: THREE.Node<"float">,
+    cosine: THREE.Node<"float">, tall: THREE.Node<"float">) => {
+    if (!stillwater) return null;
+    const pixels = width.div(max(dist.mul(uPixel), float(1e-6)));
+    const small = float(1).sub(smoothstep(float(0.8), float(4.5), pixels));
+    const silhouette = smoothstep(float(0.02), float(0.125), cosine);
+    const free = uThingsBound.w.lessThan(1e-5).select(float(1),
+      smoothstep(float(0.09), float(0.26), distance(xz, uThingsBound.xz).sub(uThingsBound.w)));
+    const moving = smoothstep(float(0.065), float(0.25), tall).mul(smoothstep(float(1), float(7), uWind.z));
+    const share = mix(float(0.32), float(0.39), smoothstep(float(3), float(6), dist));
+    return stillwater.mul(share).mul(small).mul(silhouette).mul(free).mul(smoothstep(float(0.3), float(1.05), dist))
+      .mul(float(1).sub(moving.mul(0.75)));
+  };
+
+  // Keep a few more silhouettes across the fine-to-tuft overlap.
+  // Use the same canopy transfer for placement and the ground beneath it.
+  // Leave the lie, short cuts, wild grass and distant budget unchanged.
+  const roughBand = (k: Int, dist: THREE.Node<"float">) => livingRough
+    ? tallCut(k).mul(livingRough.enabled).mul(smoothstep(float(1.8), float(4.8), dist))
+    : null;
+  const canopyTransfer = (k: Int, dist: THREE.Node<"float">, cosine: THREE.Node<"float">, width: THREE.Node<"float">,
+    tall: THREE.Node<"float">, band: THREE.Node<"float"> | null) => {
+    const transfer = truth?.transfer(k, dist, cosine, width, dist.mul(uPixel), tall);
+    if (!transfer || !band) return transfer;
+    const overlap = float(1).sub(smoothstep(float(12), float(24), dist));
+    return transfer.mul(float(1).sub(band.mul(overlap).mul(0.37)));
+  };
+  const leavesLeft = (xz: Vec2, wide: THREE.Node<"float">, k: Int, field?: Vec4): THREE.Node<"float"> => {
     // (None beyond the furthest square's reach: `leavesAt` is nothing there for every square.)
     const reach = Math.max(0, ...fineSquares.map((sq) => sq.range * LEAF_REACH * 1.05));
     return onlyWhere(fromThick(xz).lessThan(reach), () => {
       const away = length(vec3(xz.x.sub(uCamPos.x), uEyeUp, xz.y.sub(uCamPos.z)));
+      const radius = fromThick(xz);
+      const patch = livingRough ? patchFade(k, field ?? standNoise(xz), radius) : null;
       let gone = float(1) as THREE.Node<"float">;
       for (const sq of fineSquares) {
-        const share = leavesAt(fromThick(xz), sq.range).mul(sq.uGate);
+        const share = leavesAt(radius, sq.range, patch).mul(sq.uGate);
         gone = gone.mul(float(1).sub(share));
       }
       return float(1).sub(gone).mul(leafSeen(wide, away));
     }, float(0));
   };
 
-  const ground = (xz: Vec2, forHost: boolean): Vec3 => {
-    const baseDx = dFdx(xz);
-    const baseDy = dFdy(xz);
+  // Keep the medium grain locked to the plant pass (chB) through the
+  // clipmap handoff. Explicit gradients are valid inside both branches.
+  const turfSample = (xz: Vec2, dx: Vec2, dy: Vec2) =>
+    texture(noiseTex, xz.div(0.41).add(0.19)).grad(dx.div(0.41), dy.div(0.41)) as unknown as Vec4;
+
+  // The course cache stores mean colour. Restore the same filtered
+  // clumps on both sides of its crossfade. Two rotated scales break
+  // up the lattice, and the longer pixel axis filters grazing views.
+  const roughGrain = (k: Int, xz: Vec2, dx: Vec2, dy: Vec2, dist: THREE.Node<"float">) => {
+    const band = roughBand(k, dist);
+    if (!band) return float(1);
+    const weight = band.mul(float(1).sub(smoothstep(float(19), float(44), dist)));
+    return onlyWhere(weight.greaterThan(0), () => {
+      const turn = (p: Vec2) => vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8))).div(2.37);
+      const clump = texture(noiseTex, turn(xz)).grad(turn(dx), turn(dy));
+      const tilt = (p: Vec2) => vec2(p.x.add(p.y.mul(0.36)), p.y.sub(p.x.mul(0.36))).div(1.21);
+      const tips = texture(noiseTex, tilt(xz).add(clump.rg.mul(0.027))).grad(tilt(dx), tilt(dy));
+      const grain = clump.b.sub(0.5).mul(0.46).add(clump.a.sub(0.5).mul(0.21))
+        .add(tips.b.sub(0.5).mul(0.39)).add(tips.g.sub(0.5).mul(0.17));
+      return float(1).add(grain.mul(weight));
+    }, float(1));
+  };
+  const ground = (xz: Vec2, forHost: boolean, baseDx: Vec2 = dFdx(xz), baseDy: Vec2 = dFdy(xz),
+    grainAt: Vec2 = xz, grainDx: Vec2 = baseDx, grainDy: Vec2 = baseDy): Vec3 => {
     const m = lookup(xz);
     const alive = step(m.species, float(MAX_SPECIES - 0.5));
     const k = int(min(m.species, float(MAX_SPECIES - 1)));
     const base = row(k, 4);
+    const pixel = distance(positionWorld, uCamPos).mul(uPixel);
+    const seam = cutLine(m, k, pixel);
     // Near the eye the ground is what shows between the leaves, in the stand's
     // shade: as dark as the leaves' roots. Far off it stands in for the whole
     // stand, where the tufts have taken its colour and stopped (see `toGround`).
@@ -1984,18 +2426,48 @@ export function createGrass(options: GrassOptions): Grass {
     const farOff = smoothstep(tgStart, tgEnd, length(vec3(xz.x.sub(uCamPos.x), uEyeUp, xz.y.sub(uCamPos.z))));
     // Where the leaves stand the ground is what shows between them; where they have thinned out it stands
     // in for them. `groundShadeLift` shapes how quickly the cavity shade lifts toward `STAND_MEAN`.
-    const thinning = float(1).sub(leavesLeft(xz, row(k, 1).x.add(row(k, 1).y.mul(0.5))));
+    const wide = row(k, 1).x.add(row(k, 1).y.mul(0.5));
+    const left = leavesLeft(xz, wide, k);
+    const toEye = vec3(uCamPos.x.sub(xz.x), uEyeUp, uCamPos.z.sub(xz.y));
+    const eyeAway = length(toEye);
+    const transfer = filtering?.transfer(wide, eyeAway.mul(uPixel), shortCut(k));
+    const budget = savings(xz, eyeAway, wide, abs(uEyeUp).div(max(eyeAway, float(1e-5))), row(k, 0).x);
+    const kept = transfer ? left.mul(float(1).sub(transfer)) : left;
+    const physical = budget ? kept.mul(float(1).sub(budget)) : kept;
+    const exchange = canopyTransfer(k, eyeAway, abs(dot(normalWorld, normalize(toEye))), wide, row(k, 0).x, roughBand(k, eyeAway));
+    const remaining = exchange ? physical.mul(float(1).sub(exchange)) : physical;
+    // Lower quality exposes more of the mat between the surviving blades.
+    const coverage = livingRough ? remaining.mul(mix(float(1), uAmount, tallCut(k).mul(livingRough.enabled))) : remaining;
+    const thinning = float(1).sub(coverage);
     const lift = uTransGround.x;
     const far = max(pow(max(thinning, float(0)), mix(float(2.2), float(1.0), lift)).mul(lift), farOff);
 
     // (Not as dark as the roots themselves: the ground's picture has the dark between the leaves in it.)
     // Between the leaves it is nearly as dark as their roots; standing in for them it is their mean, root
     // to tip (`STAND_MEAN`), which is what the last leaves and the far tufts turn to as they go.
-    const under = mix(mix(rootDark(k), float(1), 0.4), mix(rootDark(k), float(1), STAND_MEAN), far).mul(uLook.w);
+    const rootShade = seam ? mix(rootDark(k), rootDark(seam.other), seam.amount) : rootDark(k);
+    // Where a solid cut is still made of individually resolved shoots,
+    // the spaces between them show the dark base of the mat. Relinquish
+    // this shade as the ground begins to represent the tops instead.
+    const cavity = turfDetail ? smoothstep(float(3), float(9), wide.div(max(eyeAway.mul(uPixel), float(1e-6))))
+      .mul(shortCut(k)).mul(turfDetail.x).mul(float(1).sub(far)).mul(0.68) : null;
+    const baseShade = cavity ? mix(rootShade, float(1), 0.4).mul(float(1).sub(cavity)) : mix(rootShade, float(1), 0.4);
+    const under = mix(baseShade, mix(rootShade, float(1), STAND_MEAN), far).mul(uLook.w);
     // A fine grain, for the leaves' tips where the eye is too far off for leaves: gone by `groundGrainTo`.
     const flatAway = distance(xz, vec2(uCamPos.x, uCamPos.z));
     const grainTo = max(uTransGround.z, float(0.5));
-    const grain = onlyWhere(flatAway.lessThan(grainTo), () => noise(xz.div(0.5)).b.sub(0.5).mul(0.1).mul(float(1).sub(smoothstep(grainTo.mul(0.22), grainTo, flatAway))), float(0));
+    const cut = cutTurf ? shortCut(k) : null;
+    const mark = imprints?.sample(xz);
+    const { direction: groundLay, pressure } = pressedLay(xz, k, positionWorld.y, mark);
+    const grain = onlyWhere(flatAway.lessThan(grainTo), () => noise(grainAt.div(0.5)).b.sub(0.5).mul(0.1).mul(float(1).sub(smoothstep(grainTo.mul(0.22), grainTo, flatAway))), float(0));
+    // chB from the plant pass, filtered across the pixel footprint. Use
+    // explicit slopes so a long view along the turf doesn't sparkle.
+    const turfGrain = cut ? onlyWhere(cut.greaterThan(0), () =>
+      turfSample(grainAt, grainDx, grainDy), vec4(0.5)) : null;
+    const site = climateAt(xz, positionWorld.y, normalWorld, k);
+    const detail = cut && turfGrain ? mix(grain, turfLight(xz, groundLay, pressure, turfGrain, mark, site), cut) : grain;
+    const wear = cut && turfGrain ? wearAt(xz, cut, turfGrain, mark) : null;
+    const cover = wear ? alive.mul(float(1).sub(wear)) : alive;
     // The ground's picture: what lies on it, as lighter and darker than the picture's own mean, so
     // the species' colour stands and, far off where the picture is its mean, nothing is left of it.
     // (Never from the very foot of its own stand: that dark is in `under` and in its picture already, and three
@@ -2006,15 +2478,16 @@ export function createGrass(options: GrassOptions): Grass {
     // (Looked up twice, the second time turned and at another size, and the two mixed by a slow noise: one
     // copy repeated every tile is a pattern of dots from above. And gone by `groundDetailTo`, where its
     // smaller copies are down to the few blobs every tile has in the same places.)
-    const turned = vec2(xz.x.mul(0.819).sub(xz.y.mul(0.574)), xz.x.mul(0.574).add(xz.y.mul(0.819)));
-    const toEye = vec3(uCamPos.x.sub(xz.x), uEyeUp, uCamPos.z.sub(xz.y));
-    const eyeAway = length(toEye);
+    const turned = vec2(grainAt.x.mul(0.819).sub(grainAt.y.mul(0.574)), grainAt.x.mul(0.574).add(grainAt.y.mul(0.819)));
     // (And not before the picture is made: until then its mean is nothing, and a colour over nothing is not a number.)
     const hasPic = picture.x.mul(step(float(1e-4), mean.y));
     const detailTo = max(uTransGround.y, float(2));
     const nearFade = mix(float(1).sub(smoothstep(detailTo.mul(0.35), detailTo.mul(1.25), eyeAway)), float(1).sub(smoothstep(detailTo.mul(0.45), detailTo, eyeAway)), uDistGround.x);
     const shows = hasPic.mul(nearFade);
-    const hexFade = smoothstep(detailTo.mul(0.45), detailTo, eyeAway).mul(float(1).sub(smoothstep(uDistGround.z.mul(0.68), uDistGround.z.mul(0.96), eyeAway)));
+    // The ground can match the tufts' mean colour early and still carry leaf
+    // detail all the way through the horizon ring.
+    const hexReach = softLod ? mix(uDistGround.z, float(HORIZON_RANGE), uDistCull.w) : uDistGround.z;
+    const hexFade = smoothstep(detailTo.mul(0.45), detailTo, eyeAway).mul(float(1).sub(smoothstep(hexReach.mul(0.68), hexReach.mul(0.96), eyeAway)));
     const hexShows = hasPic.mul(hexFade).mul(uDistGround.x);
     // Relief. The picture carries, beside its colour, how high what is in it stands (0..1 of `PILE_TALL`
     // leaf heights: its alpha). Two things are made of that, both scaled by `relief`:
@@ -2022,7 +2495,18 @@ export function createGrass(options: GrassOptions): Grass {
     //    flat ground, so what stands high moves across what lies low as the eye moves (parallax);
     //  - the slope towards the sun, from the height a little that way, lights what faces the sun and
     //    shades what faces from it, as a slope is lit: by its angle to the light.
-    const pileTall = row(k, 0).x.mul(PILE_TALL);
+    const standHeight = seam?.height ?? row(k, 0).x;
+    const wildHere = float(1).sub(mownRow(k));
+    const tallCover = smoothstep(float(0.035), float(0.15), standHeight).mul(wildHere);
+    // A single height lookup can displace a point by an entire tile in tall
+    // grass. Keep the baked leaves in place there unless the ray is marched.
+    // A putting surface's blade tips are almost level. Its height map
+    // describes the gaps under them, not full-height bumps to light.
+    // In taller mown turf the baked layer shows between the live shoots.
+    // A full-height displacement scrambles neighbouring tips into speckles.
+    const rough = cut ? tallCut(k) : null;
+    const pile = standHeight.mul(PILE_TALL).mul(cut && rough ? float(1).sub(cut.mul(0.84)).sub(rough.mul(0.65)) : 1);
+    const pileTall = softLod ? pile.mul(mix(float(1).sub(tallCover), float(1), step(float(0.5), uTransRelief.x))) : pile;
     // (How far the sight line runs along the ground for each metre it drops; held, near the horizon.)
     const sightRun = vec2(toEye.x, toEye.z).div(max(toEye.y, eyeAway.mul(uTransRelief.z)));
     const sunAlong = normalize(vec2(uSun.x, uSun.z).add(vec2(1e-4, 0)));
@@ -2038,7 +2522,7 @@ export function createGrass(options: GrassOptions): Grass {
     // higher than that line hides the place from it.
     const pileMarched = (pileTall: THREE.Node<"float">, tileM: THREE.Node<"float">) =>
       uTransRelief.x.greaterThan(0.5).and(pileTall.mul(uDetail.y).div(tileM).mul(GROUND_SIZE).greaterThan(12));
-    const pileAt = (at: Vec2, slopes: Slopes, tileM: THREE.Node<"float">, run: Vec2, sunWay: Vec2) => {
+    const pileAt = (at: Vec2, slopes: Slopes, tileM: THREE.Node<"float">, run: Vec2, sunWay: Vec2, axis: Vec2) => {
       // (How far across the picture the sight line moves for the pile's whole height.)
       const sightUv = run.mul(pileTall).mul(uDetail.y).div(tileM);
       const tall0 = groundSample(at, k, slopes).w;
@@ -2095,11 +2579,26 @@ export function createGrass(options: GrassOptions): Grass {
         })() as unknown as THREE.Node<"float">,
       tall0);
       const seenAt = at.add(sightUv.mul(hitTall.sub(0.5)));
-      const texel = groundSample(seenAt, k, slopes);
-      const sunward = groundSample(seenAt.add(sunWay.mul(RELIEF_STEP / GROUND_SIZE)), k, slopes).w;
-      // (Metres risen per metre towards the sun.)
-      const climb = sunward.sub(texel.w).mul(pileTall).div(tileM.mul(RELIEF_STEP / GROUND_SIZE)).mul(uDetail.y);
-      const lit = clamp(uSun.y.sub(climb.mul(sunFlat)).div(max(uSun.y, float(0.15)).mul(pow(climb.mul(climb).add(1), float(0.5)))), float(0.6), float(1.15));
+      // Each surface has its own height datum, texel size and normal.
+      // Mixing heights before taking a slope makes a false ridge at a cut.
+      const surface = (layer: Int, uv: Vec2, grad: Slopes, tile: THREE.Node<"float">, ratio: Vec3) => {
+        const sample = groundSample(uv, layer, grad);
+        const sunward = groundSample(uv.add(sunWay.mul(RELIEF_STEP / GROUND_SIZE)), layer, grad).w;
+        const climb = sunward.sub(sample.w).mul(pileTall).div(tile.mul(RELIEF_STEP / GROUND_SIZE)).mul(uDetail.y);
+        const slope = clamp(uSun.y.sub(climb.mul(sunFlat)).div(max(uSun.y, float(0.15)).mul(pow(climb.mul(climb).add(1), float(0.5)))), float(0.6), float(1.15));
+        const light = options.world?.groundLight?.(layer, uv, grad[0], grad[1], axis, toEye, slope) ?? slope;
+        return vec4(sample.rgb.mul(ratio), light);
+      };
+      const primary = surface(k, seenAt, slopes, tileM, vec3(1));
+      const texel = seam ? onlyWhere<Vec4>(seam.amount.greaterThan(0).and(row(seam.other, 8).x.greaterThan(0)), () => {
+        const tile = max(float(0.001), row(seam.other, 8).y);
+        // Preserve the 1.31x repeat on the rotated copy on both banks.
+        const scale = picture.y.div(tile);
+        const ratio = mean.rgb.div(max(row(seam.other, 9).rgb, vec3(0.001)));
+        const adjacent = surface(seam.other, seenAt.mul(scale), [slopes[0].mul(scale), slopes[1].mul(scale)], tileM.div(scale), ratio);
+        return mix(primary, adjacent, seam.amount);
+      }, primary) : primary;
+      const lit = texel.w;
       const hidden = onlyWhere(marched.and(uTransRelief.y.greaterThan(0.01)).and(uSun.y.greaterThan(0.02)), () =>
         Fn(() => {
           // (Across the picture per height risen toward the sun, held for a low sun.)
@@ -2132,16 +2631,24 @@ export function createGrass(options: GrassOptions): Grass {
       const through = vec3(1).add(vec3(1.25, 1.4, 0.05).mul(backSun.mul(0.6).mul(litGate).mul(hitTall).mul(standIn)));
       return min(vec3(texel.x, texel.y, texel.z).div(max(vec3(mean.x, mean.y, mean.z), vec3(1e-4))), vec3(3)).mul(lit).mul(shade).mul(open).mul(through);
     };
-    const atOne = xz.div(picture.y);
+    const atOne = grainAt.div(picture.y);
     const atTwo = turned.div(picture.y.mul(1.31)).add(vec2(0.37, 0.61));
-    const slopesOne: Slopes = [dFdx(atOne), dFdy(atOne)];
-    const slopesTwo: Slopes = [dFdx(atTwo), dFdy(atTwo)];
+    // Integrate the tips under each pixel as their ground layer comes
+    // into view. Use the same footprint for relief and material maps.
+    const sweep = motion && clips ? smoothstep(float(0.45), float(10), imageSpeed(normalize(toEye), eyeAway)).mul(motion.strength) : null;
+    const spread = sweep ? sweep.mul(edges && cut ? edges.w.mul(cut).mul(0.68).add(0.78) : 0.78).add(1) : null;
+    const footprint = transfer ? transfer.mul(4).add(1).mul(spread ?? 1) : spread;
+    const slopesAt = (uv: Vec2): Slopes => footprint
+      ? [dFdx(uv).mul(footprint), dFdy(uv).mul(footprint)] : [dFdx(uv), dFdy(uv)];
+    const tiled = (v: Vec2) => v.mul(footprint ?? 1).div(picture.y);
+    const slopesOne: Slopes = clips ? [tiled(grainDx), tiled(grainDy)] : slopesAt(atOne);
+    const slopesTwo: Slopes = clips ? [turn(tiled(grainDx)).div(1.31), turn(tiled(grainDy)).div(1.31)] : slopesAt(atTwo);
     const nearDelta = onlyWhere(shows.greaterThan(0), () => {
       const which = smoothstep(float(0.35), float(0.65), noise(xz.div(5.3).add(0.71)).g);
       // (Each copy only where it has a share: both only in the band where one gives way to the other.)
       return mix(
-        onlyWhere(which.lessThan(1), () => pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong), vec3(1)),
-        onlyWhere(which.greaterThan(0), () => pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong)), vec3(1)),
+        onlyWhere(which.lessThan(1), () => pileAt(atOne, slopesOne, picture.y, sightRun, sunAlong, vec2(1, 0)), vec3(1)),
+        onlyWhere(which.greaterThan(0), () => pileAt(atTwo, slopesTwo, picture.y.mul(1.31), turn(sightRun), turn(sunAlong), vec2(0.819, -0.574)), vec3(1)),
         which,
       ).sub(1);
     }, vec3(0));
@@ -2150,7 +2657,8 @@ export function createGrass(options: GrassOptions): Grass {
     const hexDelta = onlyWhere(hexShows.greaterThan(0), () => {
       const SQRT3 = 1.7320508;
       const F2 = (SQRT3 - 1) / 2;
-      const hexTileM = picture.y.mul(1.8);
+      // Preserve leaf texture after mip filtering when the ground stands for tall grass.
+      const hexTileM = picture.y.mul(softLod ? mix(float(1.8), float(3.6), tallCover) : 1.8);
       const uvHex = xz.div(hexTileM);
       const s = uvHex.x.add(uvHex.y).mul(F2);
       const ci = floor(uvHex.x.add(s));
@@ -2186,21 +2694,53 @@ export function createGrass(options: GrassOptions): Grass {
       const v2 = vec2(ci.add(upper), cj.add(float(1).sub(upper)));
       const v3 = vec2(ci.add(1), cj.add(1));
       const blended = hexTap(v1).mul(w1).add(hexTap(v2).mul(w2)).add(hexTap(v3).mul(w3)).div(normW);
-      const hexCol = max(vec3(0.25), vec3(1).add(blended));
+      const detail = softLod ? blended.mul(tallCover.mul(0.45).add(1)) : blended;
+      const hexCol = max(vec3(0.25), vec3(1).add(detail));
       const clumpScale = max(row(k, 12).w, float(0.25));
       const mottle = noise(xz.div(uLook.x.mul(clumpScale).mul(2.1)).add(0.41)).g.sub(0.5).mul(0.14).mul(row(k, 3).x);
       return hexCol.mul(float(1).add(mottle)).sub(1);
     }, vec3(0));
-    const lying = max(vec3(0.25), vec3(1).add(nearDelta.mul(shows)).add(hexDelta.mul(hexShows)));
+    const pileContrast = cut && rough ? float(1).sub(cut.mul(smoothstep(float(0.0003), float(0.003), max(length(baseDx), length(baseDy))).mul(0.36).add(0.37)))
+      .sub(rough.mul(0.48)) : null;
+    const surface = max(vec3(0.25), vec3(1).add(nearDelta.mul(shows).mul(pileContrast ?? 1)).add(hexDelta.mul(hexShows)));
+    const reliefLight = truth && exchange ? onlyWhere(exchange.greaterThan(0.001), () =>
+      truth.shade(k, grainAt, grainDx, grainDy, normalize(toEye), uSun, standHeight, groundLay, eyeAway.mul(uPixel)), float(0)) : null;
+    const reliefSurface = reliefLight && exchange ? surface.mul(float(1).add(reliefLight.mul(exchange))) : surface;
+    const occupancy = clips && pileAtlas ? onlyWhere<THREE.Node<"float">>(clips.enabled.greaterThan(0), () => {
+      const dx = grainDx.mul(spread ?? 1), dy = grainDy.mul(spread ?? 1);
+      return pileAtlas.coverage(k, grainAt, dx, dy).mul(smoothstep(float(0.31), float(1.5), eyeAway));
+    }, float(0)) : null;
+    const baked = occupancy ? reliefSurface.mul(occupancy.add(1)) : reliefSurface;
+    // Resolve the interwoven lower leaves even when the host thins the
+    // geometric layer. Leave the baked stand in charge of distant colour.
+    const lying = rough && livingRough ? (() => {
+      const share = rough.mul(livingRough.enabled).mul(livingRough.ready)
+        .mul(float(1).sub(smoothstep(float(2.2), float(8), eyeAway)));
+      return onlyWhere<Vec3>(share.greaterThan(0), () => {
+        const shifted = grainAt.add(noise(xz.div(5.7)).rg.sub(0.5).mul(0.093));
+        const detail = livingRough.shade(shifted, grainDx, grainDy, normalize(toEye), uSun, uWet,
+          options.world?.sun?.(xz) ?? float(1));
+        return mix(baked, detail.mul(mix(vec3(1), baked, float(0.18))), share);
+      }, baked);
+    })() : baked;
     // Wild meso-scale turf (10-180 m): multi-scale tussock clumping, dry thatch/senescence drifts,
     // and sunward hummock normal relief so mid/far meadows never flatten into uniform park lawn (`0` new textures).
     // (Only where the species here is not mown (`mownRow`): a green or a fairway beside the rough has no
     // tussocks or thatch, and the rough keeps them.)
-    const wildHere = float(1).sub(mownRow(k));
     const mesoFade = smoothstep(float(8), float(22), eyeAway).mul(wildHere).mul(uWild);
     const mesoBaseCol = vec3(base.x, base.y, base.z);
     const wildMesoCol = onlyWhere(mesoFade.greaterThan(0.02), () => {
       const mCoarse = noise(xz.div(34.0).add(vec2(0.19, 0.43)));
+      if (softLod) {
+        // Vary shade and straw independently, without warping the coordinates
+        // of the smaller patches into streaks or giving them artificial slopes.
+        const mid = noise(turned.div(11.3).add(vec2(0.61, 0.17)));
+        const fine = noise(xz.div(3.7).add(vec2(0.37, 0.79)));
+        const shade = mCoarse.g.mul(0.23).add(mid.g.mul(0.32)).add(mid.a.mul(0.22)).add(fine.g.mul(0.23)).sub(0.5);
+        const dry = smoothstep(float(0.5), float(0.85), mCoarse.a.mul(0.48).add(mid.r.mul(0.34)).add(fine.a.mul(0.18)));
+        const tint = vec3(0.36, 0.12, -0.18).mul(dry).mul(float(0.6).add(uDrought));
+        return vec3(1).add(vec3(shade.mul(0.58)).add(tint).mul(mesoFade));
+      }
       const warpXz = xz.add(vec2(mCoarse.r, mCoarse.g).sub(0.5).mul(4.5));
       const mMid = noise(warpXz.div(13.5).add(vec2(0.61, 0.17)));
       const mFine = noise(warpXz.div(4.2).add(vec2(0.37, 0.79)));
@@ -2252,22 +2792,193 @@ export function createGrass(options: GrassOptions): Grass {
     // (Not for a host's own ground: its shader has its own textures to look up, a stage may have sixteen in all on any
     // machine, and the leaves' shadow picture is the one of ours the ground can best do without.)
     const onGround = forHost ? vec4(1, 0, 1, 1) : leafShadow(positionWorld, row(k, 0).x, row(k, 1).x);
-    const leavesShade = mix(float(1), mix(float(LEAF_IN_SHADE), float(1), mix(onGround.w, onGround.x, onGround.z)), onGround.y);
+    const leafShade = filtering && cut ? onGround.z.mul(float(1).sub(
+      smoothstep(float(0.12), float(0.68), eyeAway.mul(uPixel).div(max(wide, float(1e-5)))).mul(cut).mul(filtering.enabled))) : onGround.z;
+    const leavesShade = mix(float(1), mix(float(LEAF_IN_SHADE), float(1), mix(onGround.w, onGround.x, leafShade)), onGround.y);
     // What the stand does to the ground's colour, apart from what colour that is.
     // (And the ground's own colour there, which the stand says: sand, peat, mud. `Species.soil`. Not far off,
     // where the ground stands in for the stand seen from there, or a meadow a hundred metres off was the colour
     // of its mud. By distance only: a thin stand's ground stands in for its few leaves near the eye too, and
     // that is just where its soil shows.)
-    const soil = mix(row(k, 19).xyz, vec3(1), farOff);
-    const stand = soil.mul(leavesShade).mul(siteTint(xz)).mul(patchTint(xz, k, m.edge)).mul(strainTint(xz, k)).mul(scorchTint(xz, k, m.edge)).mul(under).mul(mow ? laidShade(xz, layAt(xz, k)) : float(1)).mul(float(1).add(grain)).mul(lying).mul(wildMesoCol).mul(inSeed).mul(blown).mul(glow);
+    const soilTint = mix(row(k, 19).xyz, vec3(1), farOff);
+    const soil = growth ? soilTint.mul(growthAt(xz, k).tint) : soilTint;
+    const tracked = mark ? soil.mul(mix(float(1), float(TRAIL_WIPED_TINT), mark.z)) : soil;
+    const substrate = site ? tracked.mul(climateTint(site)) : tracked;
+    const edge = edges ? edgeLight(xz, m, seam, pixel, options.world?.sun?.(xz) ?? float(1)) : null;
+    const tips = pileDetail(k, pixel);
+    const stipple = tips ? onlyWhere<Vec3>(tips.amount.greaterThan(0), () => {
+      // A repeating lattice viewed along a fairway reads as rows. Turn
+      // the fine tips off-axis, then break their phase with the smoother
+      // channels of the grain already sampled above. The warp is in metres.
+      const scale = float(12).sub(tips.coarse.mul(6));
+      const jitter = turfGrain ? turfGrain.rg.sub(0.5).mul(0.018) : vec2(0);
+      const uv = turn(grainAt.add(jitter)).mul(scale);
+      const n = texture(noiseTex, uv).grad(turn(grainDx).mul(scale), turn(grainDy).mul(scale));
+      const calm = sweep && edges ? float(1).sub(sweep.mul(edges.w)) : float(1);
+      const flecks = n.b.sub(0.5).add(n.a.sub(0.5).mul(0.45)).mul(calm);
+      // Long, grazing pixels cover many shoots even while their short
+      // axis resolves one. Fade just the contrast, keeping the cut's tone.
+      const run = max(length(baseDx), length(baseDy)).mul(scale);
+      const contrast = float(1).sub(smoothstep(float(0.025), float(0.21), run).mul(0.92));
+      return vec3(1).add(tips.velvet.add(flecks.mul(contrast).mul(tips.coarse.mul(0.42).add(0.64))).mul(tips.amount));
+    }, vec3(1)) : null;
+    const shaded = edge && stipple ? substrate.mul(edge).mul(stipple) : substrate;
+    const stand = shaded.mul(leavesShade).mul(siteTint(xz)).mul(patchTint(xz, k, m.edge)).mul(strainTint(xz, k)).mul(scorchTint(xz, k, m.edge)).mul(under).mul(mow || canopy || imprints ? laidShade(xz, groundLay, k) : float(1)).mul(float(1).add(detail)).mul(lying).mul(roughGrain(k, grainAt, grainDx, grainDy, eyeAway)).mul(wildMesoCol).mul(inSeed).mul(blown).mul(glow);
     // (For a host with its own ground: that alone, with the grass's own shade and none of the world's, which is the host's to put on its ground itself.)
     // (As a share of the stand's own mean: the host's colour is the stand's as a whole, so far off, where the
     // ground stands in for the stand, this is 1 and the host's colour is what is seen. See `standTone`.)
-    if (forHost) return mix(vec3(1), stand.div(mix(rootDark(k), float(1), STAND_MEAN).mul(uLook.w).max(0.05)), alive).mul(mix(inShade(), vec3(1), sunReach(xz, standsFor, false))).mul(skyOpen(xz, standsFor, false));
-    return mix(uBare, tone(xz, vec3(base.x, base.y, base.z)).mul(stand), alive).mul(mix(inShade(), vec3(1), sunReach(xz, standsFor))).mul(skyOpen(xz, standsFor));
+    if (forHost) return mix(vec3(1), stand.div(mix(rootDark(k), float(1), STAND_MEAN).mul(uLook.w).max(0.05)), cover).mul(mix(inShade(), vec3(1), sunReach(xz, standsFor, false))).mul(skyOpen(xz, standsFor, false));
+    // Crumbs of soil and the shadow of the surrounding grass. Only
+    // exposed patches pay for this read. Ordinary paths keep their colour.
+    const earth = wear && turfGrain ? onlyWhere(wear.greaterThan(0), () => {
+      const grit = texture(noiseTex, xz.div(0.092)).grad(baseDx.div(0.092), baseDy.div(0.092)) as unknown as Vec4;
+      const value = grit.b.mul(0.46).add(grit.a.mul(0.32)).add(turfGrain.b.mul(0.4)).add(0.17);
+      const bare = uBare.mul(value);
+      const exposed = options.world?.wearColor?.(xz, wear, bare, baseDx, baseDy) ?? bare;
+      return exposed.mul(wear.mul(0.4).add(0.6)).mul(leavesShade);
+    }, vec3(uBare)) : uBare;
+    return mix(earth, tone(xz, standColour(k, seam)).mul(stand), cover).mul(mix(inShade(), vec3(1), sunReach(xz, standsFor))).mul(skyOpen(xz, standsFor));
   };
-  const groundColor = (xz: Vec2): Vec3 => ground(xz, false);
-  const groundShade = (xz: Vec2): Vec3 => ground(xz, true);
+  // A clean cut is too narrow to rasterise into the coarse rings.
+  // Cache the light on neutral turf and restore the species colour at
+  // screen resolution. Leave mixed and deliberately irregular maps baked.
+  const cleanCut = mow && !mixed ? uLook.z.equal(0).and(uMown.greaterThan(0)) : null;
+  // Reserve headroom for highlights in the RGBA8 cache.
+  const neutralTurf = vec3(0.25);
+
+  // The cache contains only world-locked responses. Re-evaluate the
+  // viewer-dependent grain, wet film, cloud and object shadows every frame.
+  clips?.prepare((xz, shape) => {
+    const m = lookup(xz);
+    const k = int(min(m.species, float(MAX_SPECIES - 1)));
+    const alive = step(m.species, float(MAX_SPECIES - 0.5));
+    const terrain = height.sample(xz);
+    if (shape) {
+      const pass = pressedLay(xz, k, terrain.height);
+      return vec4(pass.direction.mul(0.5).add(0.5), pass.pressure, shortCut(k));
+    }
+    const site = climateAt(xz, terrain.height, terrain.normal, k, true);
+    const tint = site ? climateTint(site) : vec3(1);
+    const up = canopyAt(xz, false).mul(STAND_SUN);
+    const shade = mix(inShade(), vec3(1), sunReach(xz, up, false)).mul(skyOpen(xz, up, false));
+    const seam = cutLine(m, k);
+    const shadeAtRoot = seam ? mix(rootDark(k), rootDark(seam.other), seam.amount) : rootDark(k);
+    const mean = mix(shadeAtRoot, float(1), STAND_MEAN).mul(uLook.w);
+    const growthTint = growth ? growthAt(xz, k).tint : vec3(1);
+    const colour = standColour(k, seam);
+    const pigment = tone(xz, cleanCut ? cleanCut.select(neutralTurf, colour) : colour, undefined, true)
+      .mul(tint).mul(siteTint(xz)).mul(growthTint).mul(patchTint(xz, k, m.edge))
+      .mul(strainTint(xz, k)).mul(scorchTint(xz, k, m.edge));
+    // Premultiply the coverage before filtering. A bare neighbour must
+    // not contribute the colour of an unrelated species.
+    return vec4(sqrt(max(vec3(0), pigment.mul(mean).mul(shade))).mul(alive), alive);
+  });
+
+  const courseGround = (xz: Vec2, forHost: boolean): Vec3 => {
+    if (!clips || !motion) return ground(xz, forHost);
+    return Fn(() => {
+      const dx = dFdx(xz).toVar(), dy = dFdy(xz).toVar();
+      const away = distance(positionWorld, uCamPos);
+      const weight = smoothstep(float(6), float(11), away).mul(clips.enabled)
+        .mul(float(1).sub(smoothstep(float(350), float(400), away)));
+      // The repeated pictures of the pile, its relief and the cached cut
+      // must agree on the same point. Leave species, mowing, wear positions
+      // and the actual roots in world coordinates. Take slopes before the
+      // near/far branch so filtering follows the offset on both sides.
+      // Keep the phase fixed in world space. The last affected layer
+      // (rough grain) fades out at 44 m, before we skip the lookup.
+      const phase = stochastic ? onlyWhere<Vec2>(stochastic.greaterThan(0).and(away.lessThan(46)), () => {
+        const uv = vec2(xz.x.mul(0.8).sub(xz.y.mul(0.6)), xz.x.mul(0.6).add(xz.y.mul(0.8))).div(14.9);
+        return noise(uv).ba.sub(0.5).mul(vec2(0.048, 0.069));
+      }, vec2(0)) : null;
+      const grainAt = phase ? xz.add(phase) : xz;
+      const grainDx = phase ? dx.add(dFdx(phase)).toVar() : dx;
+      const grainDy = phase ? dy.add(dFdy(phase)).toVar() : dy;
+      const near = onlyWhere<Vec3>(weight.lessThan(1), () => ground(xz, forHost, dx, dy, grainAt, grainDx, grainDy), vec3(0));
+      const far = onlyWhere<Vec3>(weight.greaterThan(0), () => {
+        const offset = abs(xz.sub(uCamPos.xz));
+        const eye = normalize(uCamPos.sub(positionWorld));
+        const sweep = smoothstep(float(0.5), float(10), imageSpeed(eye, away)).mul(motion.strength);
+        const { base, shape } = clips.sample(xz, max(offset.x, offset.y), dx, dy, sweep);
+        const lay = shape.xy.mul(2).sub(1);
+        const gain = dot(eye.xz, lay).mul(0.18).sub(dot(uSun.xz, lay).mul(0.11)).mul(uStripes);
+        const analytic = float(1).add(gain);
+        const grain = canopy ? mix(analytic, canopy.response(eye, uSun, lay, uStripes), shape.w.mul(canopy.enabled).mul(0.8)) : analytic;
+        const sun = options.world?.sun?.(xz) ?? float(1);
+        const sky = options.world?.sky?.(xz) ?? float(1);
+        const lighting = mix(inShade(), vec3(1), sun).mul(sky);
+        // The low sun illuminates the tips against the grain. Use the
+        // cached lay for a broad response and a filtered tilt for fibres.
+        const low = float(1).sub(smoothstep(float(0.1), float(0.58), uSun.y));
+        const back = max(float(0), dot(eye, uSun).negate());
+        const rim = back.mul(back).mul(back).mul(low).mul(float(1).sub(eye.y.max(0)));
+        const nap = dot(lay, uSun.xz).mul(dot(lay, eye.xz)).mul(0.056);
+        const sheen = rim.mul(shape.w.mul(0.14).add(0.04)).add(nap.mul(low));
+        // Hosts supply their own lighting and skip the standalone fibre
+        // pass below. Carry the same turf sample past the cache boundary
+        // until its coarsest variation is lost at playing distance.
+        const grainWeight = cutTexture && forHost ? float(1).sub(smoothstep(float(11), float(28), away)).mul(cutTexture) : null;
+        const midGrain = grainWeight ? onlyWhere<Vec4>(grainWeight.mul(shape.w).greaterThan(0),
+          () => mix(vec4(0.5), turfSample(grainAt, grainDx, grainDy), grainWeight), vec4(0.5)) : vec4(0.5);
+        const detail = turfLight(xz, lay, shape.z, midGrain).mul(shape.w).add(1).add(sheen);
+        // Integrate the line over a pixel, with a cap at grazing angles
+        // so a long footprint along the cut cannot smear it sideways.
+        const pixel = min(max(length(dx), length(dy)), away.mul(uPixel).mul(2));
+        // Low-frequency colour survives when individual leaves are subpixel.
+        const drift = stochastic ? onlyWhere(stochastic.greaterThan(0), () => {
+          const uv = (v: Vec2) => vec2(v.x.mul(0.96).add(v.y.mul(0.28)), v.y.mul(0.96).sub(v.x.mul(0.28))).div(173);
+          const patch = texture(noiseTex, uv(xz)).grad(uv(dx), uv(dy));
+          return dot(patch.rgb.sub(0.5), vec3(0.035, 0.055, 0.044)).mul(smoothstep(float(8), float(28), away));
+        }, float(0)) : null;
+        const tint = (v: Vec3) => drift ? v.mul(vec3(1).add(vec3(1.24, 1, 0.61).mul(drift))) : v;
+        if (forHost) {
+          // The host already supplies the mean stand colour and all of
+          // the world's lighting. Return only our relative turf response.
+          const m = lookup(xz);
+          const k = int(min(m.species, float(MAX_SPECIES - 1)));
+          const mean = mix(rootDark(k), float(1), STAND_MEAN).mul(uLook.w);
+          const seam = cutLine(m, k, pixel);
+          const edge = edgeLight(xz, m, seam, pixel, sun);
+          const colour = standColour(k, seam);
+          const pigment = tone(xz, cleanCut ? cleanCut.select(neutralTurf, colour) : colour, undefined, true).mul(mean);
+          const relative = base.rgb.div(max(base.a, float(0.01)));
+          const value = relative.mul(relative).div(max(pigment, vec3(0.001))).mul(grain).mul(detail).mul(roughGrain(k, grainAt, grainDx, grainDy, away));
+          const tinted = tint(value);
+          return mix(vec3(1), clamp(edge ? tinted.mul(edge) : tinted, vec3(0.12), vec3(2.5)), base.a);
+        }
+        const paintLine = cleanCut ?? (edges && !mixed ? edges.x.add(edges.y).greaterThan(0) : null);
+        const paint = paintLine ? onlyWhere<Vec3>(paintLine, () => {
+          const m = lookup(xz, !!cleanCut);
+          // At a bare edge the filtered coverage belongs to the living
+          // neighbour, even if the pixel centre falls outside the turf.
+          const id = m.neighbour ? m.species.lessThan(MAX_SPECIES).select(m.species, m.neighbour) : m.species;
+          const k = int(min(id, float(MAX_SPECIES - 1)));
+          const seam = cutLine(m, k, pixel);
+          const edge = edgeLight(xz, m, seam, pixel, sun);
+          const colour = cleanCut ? standColour(k, seam).div(neutralTurf) : vec3(1);
+          return edge ? colour.mul(edge) : colour;
+        }, vec3(1)) : vec3(1);
+        const dye = options.world?.tint?.(xz) ?? vec3(1);
+        // Integrate a short stroke along the local lay. The stroke stays
+        // anchored to the terrain even as the camera pans across a lane.
+        const footprint = sweep.mul(0.38).add(1).div(2.7);
+        const sample = (p: Vec2) => texture(noiseTex, p.div(2.7)).grad(dx.mul(footprint), dy.mul(footprint));
+        const stroke = lay.mul(0.027);
+        const a = sample(xz.sub(stroke)), b = sample(xz.add(stroke));
+        const fibres = a.b.add(b.b).sub(1).mul(mix(float(0.108), float(0.064),
+          smoothstep(float(0.008), float(0.038), away.mul(uPixel)).mul(sweep)));
+        const rake = b.a.sub(a.a).mul(dot(lay, uSun.xz)).mul(low).mul(0.22);
+        const fibre = float(1).add(fibres).add(rake);
+        const clumps = livingRough ? roughGrain(int(min(lookup(xz).species, float(MAX_SPECIES - 1))), grainAt, grainDx, grainDy, away) : float(1);
+        const turf = base.rgb.mul(base.rgb).mul(paint).div(max(base.a, float(0.001))).mul(grain).mul(detail).mul(dye).mul(fibre).mul(clumps);
+        const wear = options.world?.wear?.(xz) ?? float(0);
+        return mix(tint(turf).add(uBare.mul(float(1).sub(base.a))), uBare, wear).mul(lighting);
+      }, vec3(0));
+      return mix(near, far, weight);
+    })() as unknown as Vec3;
+  };
+  const groundColor = (xz: Vec2): Vec3 => courseGround(xz, false);
+  const groundShade = (xz: Vec2): Vec3 => courseGround(xz, true);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -2317,7 +3028,9 @@ export function createGrass(options: GrassOptions): Grass {
         if (folded) {
           pos.set([-w, y, b, 0, y, b, 0, y, b, w, y, b], at * 3);
           sideOf.set([-1, -1, 1, 1], at);
-          mid.set([0, w, w, 0], at);
+          // Even where the leaf comes to a point the head can spread. Mark its two rib vertices.
+          const rib = seedHeads && w === 0 ? -1 : w;
+          mid.set([0, rib, rib, 0], at);
         } else {
           pos.set([-w, y, b, w, y, b], at * 3);
           sideOf.set([-1, 1], at);
@@ -2342,7 +3055,7 @@ export function createGrass(options: GrassOptions): Grass {
    * Where a plant grows, and (`plant`, for the ground pictures' bake) what was worked out for it when that
    * is not in the geometry's `aGrassState`, `aGrassShape` and `aGrassColor`.
    */
-  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2; plant?: { st: Vec4; sh: Vec4; col: Vec4 } }
+  interface LeafPlace { hcell: Vec2; r0: THREE.Node<"float">; xz: Vec2; plant?: { st: Vec4; sh: Vec4; col: Vec4; dead?: THREE.Node<"float">; fade?: THREE.Node<"float">; overhang?: THREE.Node<"float"> } }
   interface LeafKind {
     /** A fine single leaf, or a tuft's broad blade. */
     fine: boolean;
@@ -2352,6 +3065,8 @@ export function createGrass(options: GrassOptions): Grass {
     range: number;
     /** The layer's plants' spacing (m), for a field: how far a plant's sward shoots stray from its root. */
     spacing?: number | THREE.Node<"float">;
+    /** Close layers dedicated to a ball keep their own shading. */
+    lieOnly?: THREE.Node<"bool">;
     /** For a field's tufts, the square's row of 0.3 and 0.8 of its range (`makeForm`), in place of `range`. */
     kept?: Vec4;
     /** Each plant turned its own way, where there is no eye to turn towards: a picture taken from straight above. */
@@ -2382,9 +3097,9 @@ export function createGrass(options: GrassOptions): Grass {
     const colSt = at.plant?.col ?? (attribute("aGrassColor", "vec4") as unknown as Vec4);
     const edge = attribute("aSide", "float");
     // (The fold: at a rib vertex, the half-breadth it is carried back by; the angle each half is turned through.)
-    const ribBack0 = o.folded ? attribute("aMid", "float") : float(0);
+    const ribMarker = o.folded ? attribute("aMid", "float") : float(0);
+    const ribBack0 = seedHeads ? max(ribMarker, float(0)) : ribMarker;
     const onRib = step(float(1e-6), ribBack0);
-    const foldBy = uDetail.x.mul(FOLD_ANGLE);
     const tall = st.z;
     const k = int(sh.x.add(0.5));
     const stand = row(k, 0);
@@ -2423,7 +3138,7 @@ export function createGrass(options: GrassOptions): Grass {
     const fertile = step(hashCellInline(hcell.add(b.mul(5.9).add(41.0))), seedShare.mul(seedPatch));
     // (So too its dead leaves (`Species.dry`): more where it has stood longest unthinned and on the dry
     // crowns, which burn first, fewer in the hollows; the share is the stand's over its whole ground.)
-    const deadShare = clamp(tint.w.mul(mix(float(0.35), float(1.6), smoothstep(float(0.25), float(0.75), noise(xz.div(DEAD_PATCH_M).add(0.53)).r))).mul(float(1).add(dryAt(xz).mul(0.5))), float(0), float(1));
+    const deadShare = at.plant?.dead ?? deadAt(xz, tint.w, noise(xz.div(DEAD_PATCH_M).add(0.53)).r);
     const seed = form.z.mul(fertile);
     // A tuft's blades stand about its root, a mown sward's over its whole cell; none over the border.
     const footRadius = mix(float(0.02).add(rb.mul(0.16)), float(0.03).add(pow(rb, float(0.5)).mul(0.17)), isCut);
@@ -2431,7 +3146,15 @@ export function createGrass(options: GrassOptions): Grass {
     // way as another. So a mown plant's leaves stand spread over the whole of the plant's own cell, each
     // its own shoot, and not in a bunch at the cell's middle with bare ground showing round it.)
     const sward = isCut.mul(float(1).sub(smoothstep(float(SWARD_BELOW_M), float(SWARD_BELOW_M * 2), stand.x)));
-    const swardOut = vec2(hashCellInline(hcell.add(b.mul(4.1).add(71.0))), hashCellInline(hcell.add(b.mul(6.7).add(83.0)))).sub(0.5).mul(o.spacing ?? float((o.range * 2) / 332)).mul(sward);
+    // Taller cuts used to collapse all surviving shoots onto one root.
+    // Keep a spread even at reduced density, bounded on coarse grids so
+    // roots stay close to their sampled height on banks and cut lines.
+    const rough = cutTurf && o.field && fine ? tallCut(k) : null;
+    const weave = livingRough && rough ? rough.mul(livingRough.enabled)
+      .mul(float(1).sub(smoothstep(float(3.2), float(8), dist))) : null;
+    const spacing = typeof o.spacing === "number" ? float(o.spacing) : o.spacing ?? float((o.range * 2) / 332);
+    const spreadM = rough ? max(spacing.mul(sward), min(spacing, stand.x.mul(0.46)).mul(rough)) : spacing.mul(sward);
+    const swardOut = vec2(hashCellInline(hcell.add(b.mul(4.1).add(71.0))), hashCellInline(hcell.add(b.mul(6.7).add(83.0)))).sub(0.5).mul(spreadM);
     const foot = root.add(fine ? vec3(swardOut.x, 0, swardOut.y).mul(o.field ? 1 : 0) : vec3(out2.x, 0, out2.y).mul(min(footRadius, sh.y)));
     const spinTo = hashCellInline(hcell.add(19.3)).mul(6.2832);
     const toCam = o.spin ? vec2(cos(spinTo), sin(spinTo)) : normalize(vec2(seenFrom.x.sub(foot.x), seenFrom.z.sub(foot.z)).add(1e-4));
@@ -2442,8 +3165,8 @@ export function createGrass(options: GrassOptions): Grass {
     const isTip = step(float(0.99), gPos.y);
     const isTopJoint = step(float(0.7), gPos.y).mul(float(1).sub(isTip));
     const cutSide = step(float(0.5), rb).mul(2).sub(1);
-    const tear = clamp(row(k, 1).x.mul(mix(float(0.25), float(1.1), hashCellInline(hcell.add(b.mul(9.7).add(53.0))))).div(max(tall, float(1e-4))), float(0.006), float(0.14));
-    const gy = mix(mix(gPos.y, mix(gPos.y, mix(float(1).sub(tear), float(0.88), isSquare), isTopJoint), isCut), gPos.y, cutout);
+    const cutLuck = hashCellInline(hcell.add(b.mul(9.7).add(53.0)));
+    const tear = clamp(row(k, 1).x.mul(mix(float(0.25), float(1.1), cutLuck)).div(max(tall, float(1e-4))), float(0.006), float(0.14));
     // (Half the leaf's breadth: the strip's vertices stand at -1 and 1 across it.)
     // (A dead leaf has dried and rolled in on itself: half as broad as it was.)
     const leafWidth = blade.x.add(rb.mul(blade.y)).mul(0.5).mul(float(1).add(uStyle.x.mul(2.5))).mul(mix(float(1), mix(float(0.5), float(1), stem), step(hashCellInline(hcell.add(b.mul(9.7).add(63.0))), deadShare)));
@@ -2452,7 +3175,47 @@ export function createGrass(options: GrassOptions): Grass {
     // about it is never broadened past a few pixels, so what is seen close,
     // or through a long lens, is the leaf at its own breadth.
     const pixel = dist.mul(uPixel);
-    const seen = max(leafWidth, pixel.mul(0.6));
+    // Only the folded field shader sees these operations. Fade to the
+    // normal profile at each plant's own adaptive handoff to flat blades.
+    const close = macro && fine && o.field && o.folded ? (() => {
+      const breadth = blade.x.add(blade.y.mul(0.5)).mul(float(1).add(uStyle.x.mul(2.5)));
+      const limit = foldThreshold(k, r0);
+      const resolved = smoothstep(limit, limit.add(4), breadth.div(max(pixel, float(1e-6))));
+      const weight = resolved.mul(row(k, 20).w).mul(float(1).sub(smoothstep(float(0.45), float(1.1), dist)));
+      // Wider rye curls more than fine bent. Let the fold relax near
+      // the cut end. Width, rib and the two normals share this profile.
+      const broad = smoothstep(float(0.0009), float(0.0021), blade.x);
+      return { amount: macro.mul(weight), broad };
+    })() : null;
+    // Different generations of shoots share the same mower plane. Reuse
+    // the leaf's stable length rank for age, so the oldest lie underneath
+    // and the same arc is used by the contact solver and the shadow pass.
+    const rh = hashCellInline(hcell.add(b.mul(3.1).add(17.0)));
+    // Preserve the centreline and mean light across the fold threshold.
+    // Fade the entire mat only when a blade starts to cover too few pixels.
+    const detail = turfDetail && fine && o.field ? smoothstep(float(2.2), float(7),
+      blade.x.add(blade.y.mul(0.5)).div(max(pixel, float(1e-6))))
+      .mul(shortCut(k)).mul(turfDetail.x).mul(float(1).sub(smoothstep(float(0.42), float(1.05), dist))) : null;
+    const mat = detail ? detail.mul(float(1).sub(smoothstep(float(0.0009), float(0.0021), blade.x).mul(0.58))) : null;
+    const litter = mat ? mat.mul(float(1).sub(smoothstep(float(0.025), float(0.085), rh))) : null;
+    const foldBy = uDetail.x.mul(FOLD_ANGLE);
+    const curl = close ? float(1).add(close.amount.x.mul(
+      close.broad.mul(0.28).add(rb.mul(0.28)).sub(gPos.y.mul(0.56)).sub(0.18))) : float(1);
+    // Use the existing top joint to give both halves a bevel. The
+    // duplicated rib vertices share one height, so the blade stays closed.
+    const bevel = close ? tear.mul(float(1).add(close.amount.x.mul(
+      gPos.x.mul(cutSide).mul(-0.32).sub(0.45).add(onRib.mul(rb).mul(0.23))))) : tear;
+    // Vary the slope of the snip. Only the rib's top joint carries
+    // the little notch left by a torn edge.
+    const trimmed = mat ? bevel.add(mat.mul(cutLuck).mul(float(0.095).add(onRib.mul(rb).mul(0.085)))) : bevel;
+    const snip = weave ? trimmed.add(weave.mul(cutLuck).mul(rb.mul(0.045).add(onRib.mul(0.025)))) : trimmed;
+    const gy = mix(mix(gPos.y, mix(gPos.y, mix(float(1).sub(snip), float(0.88), isSquare), isTopJoint), isCut), gPos.y, cutout);
+    // Looking down shortens the projected arc. A subpixel leaf that also loses
+    // half its samples to alpha-to-coverage leaves the soil visible through the stand.
+    const overhead = softLod && o.field && fine
+      ? smoothstep(float(0.4), float(0.88), abs(seenFrom.y.sub(root.y)).div(max(dist, float(1e-6)))).mul(float(1).sub(isCut))
+      : null;
+    const seen = max(leafWidth, pixel.mul(overhead ? overhead.mul(0.22).add(0.6) : 0.6));
     const minHalf = mix(uTransTuftB.y.mul(0.5), uTransTuftB.y.mul(0.95), smoothstep(float(4), float(22), dist));
     const nearTaper = mix(float(0.55), float(1), clamp(dist.div(max(uLeafReach, float(0.5))), float(0), float(1)));
     // (As tufts were always drawn: the species' leaf times `tuftWidthScale`, never under `tuftMinWidth`, widened for
@@ -2462,25 +3225,67 @@ export function createGrass(options: GrassOptions): Grass {
     const horizonWider = typeof o.horizon === "object" ? o.horizon.greaterThan(0.5).select(float(1.33), float(1)) : o.horizon ? 1.33 : 1;
     const ownTuftW = max(leafWidth.mul(uTransTuftB.x.mul(horizonWider)), minHalf).mul(nearTaper).mul(min(float(1).div(tuftKept(dist, o.kept ?? o.range).sqrt()), uTransTuftB.z));
     const featheredTuftW = max(ownTuftW, pixel.mul(0.62));
-    // (`horizonLod`'s narrower, feathered tufts only toward the horizon, from half of `horizonStart` out: nearer,
-    // they leave ground showing between them and a rough reads as a flat carpet.)
-    const featherShare = uDistCull.w.mul(smoothstep(uTransTuftC.z.mul(0.5), uTransTuftC.z, dist));
-    const tuftW = mix(classicTuftW, featheredTuftW, featherShare);
-    const fineMaxPx = pixel.mul(float(1.15).add(uTransLeafB.x.mul(0.4)));
-    const width = !o.field
-      ? leafWidth.mul(fine ? float(1) : uTransTuftB.x)
+    // The two rings already exchange plants in the handoff. Keep the nearer
+    // ring at its original width until each tuft fades, even with the horizon on.
+    const featherShare = softLod && typeof o.horizon === "object"
+      ? o.horizon : uDistCull.w.mul(smoothstep(uTransTuftC.z.mul(0.5), uTransTuftC.z, dist));
+    const tuftWidth = mix(classicTuftW, featheredTuftW, featherShare);
+    // A compensating tuft in a sparse stand can otherwise grow centimetres
+    // wide. Match the last fine leaves at the handoff, then approach one pixel.
+    // Only cap the extra width, never the species' own blade or a round stem.
+    const fieldLeaf = softLod && o.field ? float(1).sub(isCut).mul(float(1).sub(stem)) : null;
+    const wildTuft = !fine ? fieldLeaf : null;
+    const halfPixels = mix(float(1.05), float(0.54), smoothstep(float(6), float(16), dist));
+    const tuftW = wildTuft ? mix(tuftWidth, min(tuftWidth, max(leafWidth, pixel.mul(halfPixels))), wildTuft) : tuftWidth;
+    const fineLimit = float(1.15).add(uTransLeafB.x.mul(0.4));
+    const fineMaxPx = pixel.mul(fieldLeaf ? mix(fineLimit, float(1.15), fieldLeaf) : fineLimit);
+    const fade = at.plant?.fade;
+    // The bench has no ground picture to fill gaps between fine leaves. Keep
+    // the widest joint at least 1.6 pixels across. Leave the ground bake alone.
+    const specimen = softLod && fine && !o.field && !o.spin;
+    const fullWidth = !o.field
+      ? specimen ? max(leafWidth, pixel.mul(0.8)) : leafWidth.mul(fine ? float(1) : uTransTuftB.x)
       : fine
         ? min(seen.mul(float(1).add(sh.y)), max(seen, fineMaxPx))
         : tuftW;
-    // No two leaves of a plant the same height.
-    const rh = hashCellInline(hcell.add(b.mul(3.1).add(17.0)));
+    const cut = cutTurf && fine && o.field ? shortCut(k) : null;
+    // Let a cut end narrow a little as the blade unfurls. The last
+    // joint still has a cut edge, even on a three-millimetre leaf.
+    const envelope = fade ? fullWidth.mul(fade) : fullWidth;
+    const bladeWidth = cut ? envelope.mul(float(1).sub(cut.mul(gy).mul(0.19))) : envelope;
+    // Overlapping mown blades at the same opacity can all write the same
+    // MSAA samples, leaving sky visible through an entire ridge of rough.
+    // Put the second half of the fade into width instead, even above the
+    // height limit for short-turf shading.
+    const solid = cut ? row(k, 20).w : null;
+    // Keep the rough's pixel-width floor for silhouettes. Only narrow
+    // to the subpixel share on short turf with a filtered ground layer.
+    const subpixel = cut ? mix(float(1), clamp(leafWidth.div(seen), float(0.5), float(1)), cut) : null;
+    const taper = solid && subpixel ? mix(float(1), subpixel.mul(fade ?? 1), solid) : null;
+    const span = taper ? bladeWidth.mul(taper) : bladeWidth;
+    const profiled = close ? span.mul(float(1).sub(close.amount.x.mul(gPos.y)
+      .mul(close.broad.mul(0.14).add(0.04)).mul(rb.mul(0.7).add(0.65)))) : span;
+    const width = mat && litter ? profiled.mul(float(1).sub(mat.mul(rb.mul(0.17).add(0.18))).sub(litter.mul(0.34))) : profiled;
     // A mown leaf is not as long as the grass is tall: it grew to its own length, some well past the
     // mower's height and some not up to it, and the mower took off whatever stood above. So it is drawn
     // at its own length and only as far along as where it crosses that height (see `cutAt`): the stand
     // has a level top of cut ends, with the shorter leaves' own tips below it.
     const mown = max(isCut, isSquare);
     // The leaf arches: upright at the root, bending over more and more towards the tip.
-    const lean0 = vec2(st.x, st.y).add(out2.mul(fine ? float(0.2).add(rb.mul(0.42)) : float(0.25).add(rb.mul(0.3))).mul(blade.z));
+    const spread = fine ? float(0.2).add(rb.mul(0.42)) : float(0.25).add(rb.mul(0.3));
+    const fan = rough ? spread.add(rough.mul(rb.mul(0.31).add(0.08))) : spread;
+    const outward = (cut ? fan.add(cut.mul(0.34)) : fan).mul(blade.z);
+    // At green height many tips run across neighbouring shoots. Give
+    // individual leaves their own reach before clipping them to the cut.
+    const reachOut = mat ? outward.add(mat.mul(float(1.06).sub(rh.mul(0.51)).add(rb.sub(0.5).mul(0.22)))) : outward;
+    // The plant carries the local lay. Younger leaves cross it while
+    // older leaves curl sideways and settle into the layer below.
+    const spreadOut = weave ? reachOut.add(weave.mul(float(0.59).sub(rh.mul(0.50)).sub(uWet.mul(0.1)))) : reachOut;
+    const naturalLean = vec2(st.x, st.y).add(out2.mul(spreadOut));
+    const packed = at.plant?.overhang;
+    const zLean = packed ? round(packed.div(256)) : null;
+    const lean0 = packed && zLean ? naturalLean.add(vec2(packed.sub(zLean.mul(256)), zLean)
+      .mul(smoothstep(float(0.22), float(0.92), rb).mul(1 / 128))) : naturalLean;
     const capped = row(k, 19).w;
     const capY = stand.x.mul(capped);
     // (A dead leaf is an old one: the plant's lowest, down in the stand under the live ones, not up among their tips.)
@@ -2527,12 +3332,18 @@ export function createGrass(options: GrassOptions): Grass {
     const mownUncapped = tall.mul(mix(float(0.85).add(rh.mul(0.95)), archLift.mul(float(1.06).add(rh.mul(0.85))), roughLeaf));
     const mownCapped = max(min(tall, stand.x).mul(archLiftCap).mul(float(1.06).add(rh.mul(0.85))), cutCapped.mul(archLiftCap));
     const mownTall = mix(mownUncapped, mownCapped, capped);
-    const bladeTall = mix(unmownTall, mownTall, mown).mul(oldLeaf).mul(seedStalk);
+    const live = mat && litter ? mownTall.mul(float(1).add(mat.mul(0.16)).sub(litter.mul(0.28))) : mownTall;
+    // A fraction of low, arching leaves never met the mower. Keep
+    // their whole arc, including the descending part beyond the crest.
+    const bent = weave ? weave.mul(float(1).sub(smoothstep(float(0.18), float(0.72), rh))) : null;
+    const arc = bent ? mix(live, cutTall.mul(archLift).mul(rh.mul(0.52).add(0.66).sub(uWet.mul(0.09))), bent) : live;
+    const bladeTall = mix(unmownTall, arc, mown).mul(oldLeaf).mul(seedStalk);
     // (A stem in flower: its strip is broader by `FLOWER_OUT`, for the tuft to be drawn on. See `leafMaterial`.)
     const stemPixels = o.field ? leafWidth.mul(2).div(max(pixel, float(1e-6))) : float(40);
     const inFlowerBase = fine ? step(hashCellInline(hcell.add(b.mul(15.1).add(37.0))), row(k, 12).z).mul(stem).mul(smoothstep(float(FLOWER_FROM_PX), float(FLOWER_FROM_PX * 2), stemPixels)).mul(float(1).sub(uFromSun)) : float(0);
     // (The root is sunk a little so no leaf floats on a slope: kept shallow on close rough so blades stand at their true height.)
-    const sink0 = mix(min(float(0.03), bladeTall.mul(0.4)), min(float(0.004), bladeTall.mul(0.12)), max(roughLeaf, capped));
+    const shallow = max(roughLeaf, capped);
+    const sink0 = mix(min(float(0.03), bladeTall.mul(0.4)), min(float(0.004), bladeTall.mul(0.12)), cut ? max(shallow, cut) : shallow);
     // A fine plant has three leaves, and more the denser its species is above
     // 1: as many as its density times three, the odd leaf on some plants and
     // not on others. The leaves it has no use for are not drawn.
@@ -2544,7 +3355,8 @@ export function createGrass(options: GrassOptions): Grass {
     // (Only grass long enough to swing, and leaves near a sphere in `setThings` are held still along their leaning arc.)
     const swingByBase = smoothstep(float(SWING_FROM_M), float(SWING_FULL_M), row(k, 0).x).mul(float(1).sub(row(k, 2).w.mul(0.75))).mul(smoothstep(float(0), float(1.5), uWind.z).mul(0.014).add(min(uWind.z.div(8), float(1.5)).mul(0.034)));
 
-    const unbentCutAt = mix(float(1), asin(clamp(cutTall.mul(bend0).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bend0), mown);
+    const snipped = mix(float(1), asin(clamp(cutTall.mul(bend0).div(max(bladeTall, float(1e-5))), float(0), float(1))).div(bend0), mown);
+    const unbentCutAt = bent ? mix(snipped, float(1), bent) : snipped;
     const tilt0 = clamp(leanMag0.mul(STEM_TILT), float(0), float(1.2));
     const unbentMaxUp = mix(peakSin(bend0.mul(unbentCutAt)).div(bend0), cos(tilt0), stem);
     const unbentCrestY = bladeTall.mul(unbentMaxUp);
@@ -2601,6 +3413,19 @@ export function createGrass(options: GrassOptions): Grass {
     const spineWith = (...args: THREE.Node[]): Vec3 => (spineFn as unknown as (...a: THREE.Node[]) => Vec3)(...args);
 
     type FNode = THREE.Node<"float">;
+    // Grow the final segment into a fan only where the head can be resolved. Keep the
+    // original pointed tip in the distance, on mown grass and on user-painted leaves.
+    const headData = seedHeads && fine && !o.spin ? row(k, 20) : null;
+    const halfHead = headData ? (() => {
+      const breadth = min(min(stand.x.mul(headData.y), tall.mul(0.15)), float(0.045)).mul(rb.mul(0.4).add(0.8));
+      // Only the taller flowering shoots carry open heads above the leaves.
+      // Shorter shoots retain the tinted, closed tip. Specimens show the ripe form.
+      const open = o.field
+        ? smoothstep(float(10), float(22), breadth.div(max(pixel, float(1e-6)))).mul(smoothstep(float(0.72), float(0.94), rh))
+        : float(1);
+      const plainLeaf = picture.x.lessThan(0).and(mownRow(k).lessThan(0.5)).and(stem.lessThan(0.5)).and(seedShare.greaterThan(0));
+      return pick(plainLeaf, breadth.mul(0.5).mul(open).mul(seed).mul(fade ?? 1), float(0));
+    })() : null;
     const thingAdj = o.field && fine
       ? Fn(
           ([footP, lean0P, swingBaseP, swingByBaseP, tallP, bladeTallP, sink0P, droopP, cutAtP, stemP, spareP, mownTopUP, mownMaskP, bladePadP, camPosP, rbP, fromSunP, capYP, unbentCrestYP]: [
@@ -2981,8 +3806,9 @@ export function createGrass(options: GrassOptions): Grass {
           mown.mul(float(1).sub(cutout)),
           (() => {
             const maxWidthMult = mix(float(1).add(seed.mul(0.9)), float(FLOWER_OUT * 0.5), inFlowerBase);
-            const ribExt = o.folded ? width.mul(sin(foldBy).div(cos(foldBy))).mul(float(1).sub(stem)) : float(0);
-            return sqrt(width.mul(maxWidthMult).mul(width.mul(maxWidthMult)).add(ribExt.mul(ribExt))).add(THING_EDGE_CLEAR_M);
+            const ribExt = o.folded ? envelope.mul(sin(foldBy).div(cos(foldBy))).mul(float(1).sub(stem)) : float(0);
+            const pad = sqrt(envelope.mul(maxWidthMult).mul(envelope.mul(maxWidthMult)).add(ribExt.mul(ribExt)));
+            return (halfHead ? max(pad, halfHead) : pad).add(THING_EDGE_CLEAR_M);
           })(),
           uCamPos,
           rb,
@@ -3006,13 +3832,22 @@ export function createGrass(options: GrassOptions): Grass {
     const sEff = gy.mul(thingCut);
     const sAlong = gPos.y.mul(thingCut);
     // A seed head, on the share of the stems that carry one, at the shortened blade's true position.
-    const seedHead = mix(float(1), mix(float(0.32), float(1.9), smoothstep(float(0.3), float(0.78), sAlong)), seed);
+    const stalk = specimen ? clamp(pixel.mul(0.66).div(max(width, float(1e-6))), float(0.32), float(1)) : float(0.32);
+    const seedHead = mix(float(1), mix(stalk, wildTuft ? mix(float(1.9), float(1), wildTuft) : float(1.9), smoothstep(float(0.3), float(0.78), sAlong)), seed);
     const squareX = mix(sign(gPos.x).mul(0.85), float(0), isTip);
     const stemX = mix(sign(gPos.x).mul(mix(float(1), float(STEM_TAPER), sAlong)), float(0), isTip);
-    const cutTipX = mix(gPos.x, cutSide.mul(TOP_HALF_WIDTH), isTip.mul(step(float(0.98), thingCut)));
+    // A folded strip already has two outer vertices and a doubled rib
+    // at the tip. Spread the outer pair across part of the snip, keeping
+    // both copies of the rib together. Leave unmarked tips collapsed.
+    const endX = cutSide.mul(TOP_HALF_WIDTH);
+    const snippedX = mat && seedHeads && o.folded ? mix(endX,
+      edge.mul(step(float(0), ribMarker)).mul(0.7), mat.mul(float(1).sub(cutLuck.mul(0.62)))) : endX;
+    const cutTipX = mix(gPos.x, snippedX, isTip.mul(step(float(0.98), thingCut)));
     const shapedX = mix(mix(mix(gPos.x, cutTipX, isCut), squareX, isSquare), stemX, stem).mul(seedHead);
     const leafX = mix(shapedX, edge.mul(float(1).sub(onRib)), cutout);
-    const turn = hashCellInline(hcell.add(b.mul(5.9).add(41.0))).sub(0.5).mul(2.1).add(sEff.mul(0.5).mul(cutSide)).mul(form.y);
+    const twist = hashCellInline(hcell.add(b.mul(5.9).add(41.0))).sub(0.5);
+    const originalTurn = twist.mul(2.1).add(sEff.mul(0.5).mul(cutSide)).mul(form.y);
+    const turn = mat ? originalTurn.add(mat.mul(twist.mul(2.1).add(sEff.mul(rb.sub(0.5))))) : originalTurn;
     const side = vec3(toCam.y.negate(), 0, toCam.x).mul(cos(turn)).add(vec3(toCam.x, 0, toCam.y).mul(sin(turn)));
 
     const lean2 = leanVecAt(sEff, addLean);
@@ -3031,7 +3866,12 @@ export function createGrass(options: GrassOptions): Grass {
     const faceAll = normalize(cross(side, runAll));
     const inFlower = inFlowerBase.mul(step(float(0.85), thingCut));
     const stripBroader = mix(float(1), float(FLOWER_OUT), inFlower);
-    const rawPos = foot.add(side.mul(leafX).mul(width).mul(stripBroader)).add(vec3(0, effBladeTall.mul(goesUp), 0)).add(vec3(leanTo.x, 0, leanTo.y).mul(effBladeTall).mul(goesOut)).sub(faceAll.mul(ribBack.mul(width).mul(sin(foldBy).div(cos(foldBy)))));
+    const opened = halfHead ? halfHead.mul(step(float(0.999), thingCut)).mul(step(float(0.0001), halfHead)) : null;
+    const across = opened ? leafX.mul(width).add(edge.mul(float(1).sub(step(float(1e-6), abs(ribMarker)))).mul(isTip).mul(opened)) : null;
+    const offset = across ? side.mul(across) : side.mul(leafX).mul(width);
+    // Vary the depth of the existing rib along the curved blade.
+    const depth = ribBack.mul(width).mul(sin(foldBy).div(cos(foldBy)));
+    const rawPos = foot.add(offset.mul(stripBroader)).add(vec3(0, effBladeTall.mul(goesUp), 0)).add(vec3(leanTo.x, 0, leanTo.y).mul(effBladeTall).mul(goesOut)).sub(faceAll.mul(close ? depth.mul(curl) : depth));
     const rawY0 = rawPos.y.sub(sink0.mul(float(1).sub(sEff)));
     const rawY = pick(activeCrestCap.greaterThan(1e-5), min(rawY0, foot.y.add(activeCrestCap)), rawY0);
     const worldPos = tall.lessThanEqual(1e-4).or(thingCut.lessThanEqual(1e-4)).or(spare.greaterThan(0.5)).select(vec3(0, -9999, 0), vec3(rawPos.x, rawY, rawPos.z));
@@ -3048,9 +3888,24 @@ export function createGrass(options: GrassOptions): Grass {
     // and their dark feet, shown, are a darker stand. Its colour only: its shape is as it was. Only the field's
     // fine leaves, about the eye, where the feet are seen: the tufts further off are as they were, and the
     // ground's pictures, made with this material, are the same whatever the amount.)
-    const shownFrom = (h: THREE.Node<"float">): THREE.Node<"float"> =>
-      o.field ? uAmount.lessThan(1).select(float(1).sub(float(1).sub(h).mul(sqrt(uAmount))), h) : h;
+    // The coarse layers expose more of the roots even at full quality. As the
+    // gap between plants grows, shade the exposed part like the
+    // upper foliage it represents. Follow the cell's compensated spacing,
+    // so adjacent layers blend according to coverage at this patch.
+    const exposed = weave && o.lieOnly ? smoothstep(float(0.009), float(0.025), o.lieOnly.select(float(0), spacing.mul(sh.y.add(1))))
+      .mul(weave).mul(0.60).mul(sqrt(uAmount)) : null;
+    const shownFrom = (h: THREE.Node<"float">): THREE.Node<"float"> => {
+      const shown = o.field ? uAmount.lessThan(1).select(float(1).sub(float(1).sub(h).mul(sqrt(uAmount))), h) : h;
+      return exposed ? mix(shown, float(1), exposed) : shown;
+    };
     const V = normalize(cameraPosition.sub(worldPos));
+    const speed = motion && cut && (clips || close || detail) ? imageSpeed(V, dist) : null;
+    // Project the travel in blade widths, including a pan that holds
+    // the subject in place. No history samples or silhouette changes.
+    const travel = speed && (close || detail) ? smoothstep(float(0.045), float(0.85),
+      speed.mul(pixel).div(max(leafWidth.mul(2), float(1e-6)))) : null;
+    const blur = close && travel ? travel.mul(close.amount.w) : null;
+    const moving = detail && travel && turfDetail ? travel.mul(turfDetail.z) : null;
     // Towards the end of their range the tufts take the ground's own flat
     // colour, root to tip, so where they stop there is nothing to see stop.
     const overheadToGround = uDistCull.z.mul(smoothstep(float(0.76), float(0.94), abs(V.y))).mul(smoothstep(float(7), float(18), dist));
@@ -3072,7 +3927,8 @@ export function createGrass(options: GrassOptions): Grass {
       // And each leaf takes the light its own way (none of this where the style is calm):
       // the face it turns to the sun or from it, either side of it alike;
       // (Each half of a folded leaf faces its own way: turned about the leaf's length, in towards the rib.)
-      const faceLeaf = o.folded ? normalize(faceAll.mul(cos(foldBy)).sub(side.mul(edge).mul(sin(foldBy)))) : normalize(faceAll.add(side.mul(edge).mul(0.3)));
+      const slope = close ? sin(foldBy).mul(curl).mul(float(1).sub(onRib.mul(close.amount.x).mul(0.58))) : sin(foldBy);
+      const faceLeaf = o.folded ? normalize(faceAll.mul(cos(foldBy)).sub(side.mul(edge).mul(slope))) : normalize(faceAll.add(side.mul(edge).mul(0.3)));
       // (A stem's face turns away to either side, as a cylinder's does.)
       const face = normalize(mix(faceLeaf, faceAll.add(side.mul(edge).mul(0.9)), stem));
       // (And down in the fold less of the sky is seen than out at the edges: the deeper the fold, the darker its rib.)
@@ -3083,10 +3939,19 @@ export function createGrass(options: GrassOptions): Grass {
       const sunGetsTo = pow(max(rootIs, float(0.02)), float(1).sub(shownFrom(sAlong)));
       const ownLuck = hashCellInline(hcell.add(b.mul(11.7).add(87.0)));
       const inSun = smoothstep(ownLuck.mul(0.9).sub(0.06), ownLuck.mul(0.9).add(0.06), sunGetsTo);
-      const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x) : vec4(1, 0, 1, 1);
+      const shadowed = o.field ? leafShadow(worldPos, max(tall, stand.x), row(k, 1).x, close?.amount.z) : vec4(1, 0, 1, 1);
       const byDepth = mix(float(1), mix(float(0.58), float(1.14), inSun), float(1).sub(calm).mul(uLight).mul(1.4).min(1));
       const dapple = mix(byDepth, mix(byDepth.mul(mix(float(LEAF_IN_SHADE), float(1), shadowed.w)), mix(float(LEAF_IN_SHADE), float(1.1), shadowed.x), shadowed.z), shadowed.y);
-      const turned = mix(mix(float(0.8), float(1.18), abs(dot(face, uSun))), float(1), calm).mul(inFold).mul(dapple);
+      // Light through the upper leaves falls off with the depth of
+      // overlapping foliage. Keep the exposed cut face and the rib distinct.
+      const occlusion = close ? (() => {
+        const depth = float(1).sub(sAlong.mul(sAlong));
+        const density = clamp(stand.z.mul(0.5), float(0), float(1));
+        const shade = depth.mul(density).mul(float(0.39).add(onRib.mul(0.11)))
+          .add(float(1).sub(shadowed.x).mul(shadowed.y).mul(shadowed.z).mul(0.14));
+        return float(1).sub(shade.mul(close.amount.z).mul(uShadowOn));
+      })() : float(1);
+      const turned = mix(mix(float(0.8), float(1.18), abs(dot(face, uSun))), float(1), calm).mul(inFold).mul(dapple).mul(occlusion);
       // its own green, a little to the yellow or to the blue of its neighbours';
       const own = vec3(1).add(vec3(0.16, 0.04, -0.2).mul(rh.sub(0.5)).mul(min(habit.w.mul(4), float(1))).mul(float(1).sub(calm)));
       // the sun through it, seen from the far side, strongest towards its tip;
@@ -3104,18 +3969,73 @@ export function createGrass(options: GrassOptions): Grass {
       // face turns across that pixel, and from one frame to the next as it sways, are in the one pixel, so
       // the shine there is the same light spread over them all: broader and as much fainter. A narrow
       // shine on such a leaf is a white spark that comes and goes: a field of them twinkles.)
-      const broadInPicture = clamp(leafWidth.mul(2).div(max(dist.mul(uPixel), float(1e-6))).div(SHINE_FULL_PIXELS), float(0), float(1));
+      const resolvedWidth = clamp(leafWidth.mul(2).div(max(pixel, float(1e-6))).div(SHINE_FULL_PIXELS), float(0), float(1));
+      const broadInPicture = blur ? resolvedWidth.mul(float(1).sub(blur.mul(0.66))) : resolvedWidth;
       const roughAlong = mix(float(0.6), float(0.18), broadInPicture);
       const roughAcross = mix(float(0.8), float(0.46), broadInPicture);
       const along = dot(runAll, halfway).div(roughAlong);
       const across = dot(side, halfway).div(roughAcross);
       const lobe = exp(along.mul(along).add(across.mul(across)).div(offFace.mul(offFace)).negate()).mul(float(0.18 * 0.46).div(roughAlong.mul(roughAcross)));
       const glance = float(0.04).add(float(0.96).mul(pow(clamp(float(1).sub(dot(V, halfway)), float(0), float(1)), float(5))));
-      const gloss = min(lobe.mul(glance).mul(1.6), float(LEAF_SHINE_MOST)).mul(sheenAmt).mul(sAlong).mul(float(1).sub(calm));
+      // A few exposed leaf backs catch a narrow reflection. Reuse the
+      // filtered lobe and visibility, so no random spark follows the eye.
+      const wax = detail && moving ? sheenAmt.add(detail.mul(smoothstep(float(0.72), float(0.98), ownLuck))
+        .mul(float(1).sub(moving)).mul(shadowed.x).mul(inSun).mul(sh.w).mul(2.45)) : sheenAmt;
+      const gloss = min(lobe.mul(glance).mul(1.6), float(LEAF_SHINE_MOST)).mul(wax).mul(sAlong).mul(float(1).sub(calm));
       // (In place of the sun off its face, not on top of it: a leaf seen from its far side shows the light
       // through it and not the light it sends back the other way. Added together a back-lit leaf was twice
       // as bright as any leaf is, and a picture that blooms what is bright made a lamp of it.)
-      leafCol = mix(plain.mul(turned).mul(own), colLit.mul(vec3(1.25, 1.4, 0.05)), through.mul(0.7)).add(vec3(1, 1, 1).mul(dot(uSunTint, vec3(0.3, 0.5, 0.2))).mul(gloss));
+      const diffuse = plain.mul(turned).mul(own);
+      const transmitted = colLit.mul(vec3(1.25, 1.4, 0.05));
+      const baseLight = mix(diffuse, transmitted, through.mul(0.7));
+      const lit = close ? (() => {
+        // The thick rib absorbs more light than the thin margin. Use
+        // opposite sides of the leaf and the optical path through it.
+        const incidence = dot(face, uSun);
+        const opposite = max(float(0), incidence.mul(dot(face, V)).negate());
+        const path = float(1).sub(abs(incidence));
+        const thickness = onRib.mul(0.54).add(close.broad.mul(0.14)).add(path.mul(0.32)).add(rb.mul(0.12));
+        const transmittance = float(1).div(float(1).add(thickness.mul(2.2)));
+        const glow = opposite.mul(0.64).add(through.mul(0.7)).mul(transmittance).mul(sAlong)
+          .mul(mix(inSun, shadowed.x, shadowed.y.mul(shadowed.z))).mul(float(1).sub(calm));
+        const thin = mix(diffuse, transmitted.mul(vec3(1.07, 1.12, 0.85)), min(glow, float(0.85)));
+        return mix(baseLight, thin, close.amount.y);
+      })() : baseLight;
+      // Recent shoots are cooler. Older leaves are olive, with a few
+      // spent fibres in the lower canopy. Keep colour tied to leaf age.
+      const pigment = mat && moving && turfDetail ? (() => {
+        const tint = vec3(0.85, 0.93, 0.78).add(vec3(0.57, 0.09, -0.18).mul(float(1).sub(rh)));
+        const variety = tint.mul(cutLuck.mul(cutLuck).mul(2.70).add(0.65));
+        const depth = float(1).sub(sAlong.mul(sAlong).mul(0.94));
+        const blocked = float(1).sub(sh.w.mul(0.32).add(ownLuck.mul(0.68)));
+        const shade = depth.mul(0.64).add(blocked.mul(0.76)).min(0.84)
+          .mul(mat).mul(uShadowOn).mul(turfDetail.y);
+        const amount = mat.mul(float(1).sub(moving.mul(0.65)));
+        return lit.mul(mix(vec3(1), variety, amount)).mul(float(1).sub(shade));
+      })() : lit;
+      // A clipped end catches a narrow glint. Tie it to the actual leaf
+      // normal and fade it before the blade falls below a pixel.
+      const fibre = cutTexture && cut && speed && motion && edges ? (() => {
+        const clear = smoothstep(float(0.8), float(2.4), leafWidth.div(max(pixel, float(1e-6))));
+        const sweep = smoothstep(float(0.45), float(6), speed).mul(motion.strength).mul(edges.w);
+        const show = clear.mul(cutTexture).mul(cut).mul(smoothstep(float(0.10), float(0.34), dist))
+          .mul(float(1).sub(sweep));
+        const tilt = abs(dot(face, uSun));
+        const glint = tilt.mul(tilt).mul(sAlong).mul(sAlong).mul(inSun);
+        return pigment.mul(float(1).add(glint.mul(1.68).sub(0.21).mul(show)));
+      })() : pigment;
+      // Tie hue, rib and wet glints to the leaf, with no screen-space
+      // noise. Attenuate highlights before the face becomes subpixel.
+      const roughFibre = weave ? (() => {
+        const show = weave.mul(smoothstep(float(0.34), float(1.6), leafWidth.div(max(pixel, float(1e-6)))));
+        const hue = vec3(0.60, 0.83, 1.19).add(vec3(0.46, 0.20, -0.26).mul(cutLuck));
+        const rib = onRib.mul(0.18).add(sAlong.mul(0.54)).add(0.57);
+        const film = vec3(1).sub(vec3(0.18, 0.11, 0.04).mul(uWet));
+        const sky = float(1).sub(abs(dot(face, V))).mul(sAlong).mul(smoothstep(float(0.75), float(1), ownLuck));
+        const shine = gloss.mul(inSun).mul(ownLuck).mul(1.65).add(sky.mul(sky).mul(0.09)).mul(uWet);
+        return mix(fibre, fibre.mul(hue).mul(rib).mul(film).add(shine), show);
+      })() : fibre;
+      leafCol = roughFibre.add(vec3(1, 1, 1).mul(dot(uSunTint, vec3(0.3, 0.5, 0.2))).mul(gloss));
     } else {
       // Near the fine-to-tuft handoff (`nearStand`), match fine-leaf root darkness and canopy depth
       // self-shadowing so tufts seamlessly continue the fine stand without a pale band; lift further out.
@@ -3161,8 +4081,12 @@ export function createGrass(options: GrassOptions): Grass {
     const frayed = step(hashCellInline(hcell.add(b.mul(13.3).add(29.0))), row(k, 11).z).mul(mown).mul(step(baseCutAt, float(0.999)).add(isSquare).min(1)).mul(step(float(0.98), thingCut));
     // (The very end, and a little of it below: the leaf's own green gone yellow, not another colour laid on it.)
     const cutEnd = isTip.add(isTopJoint.mul(0.3)).mul(frayed).mul(float(1).sub(toGround)).mul(float(1).sub(flat));
-    const cutCol = leafCol.mul(vec3(1.55, 1.32, 0.5)).mul(mix(float(0.9), float(1.15), rh));
-    const sunlit = mix(mix(mix(leafCol, cutCol, cutEnd.mul(0.85)), straw, isDry), colLit.mul(vec3(seedTint.x, seedTint.y, seedTint.z)), head.mul(fine ? 0.85 : 0.4));
+    const pale = weave ? vec3(1.55, 1.32, 0.5).add(vec3(0.62, 0.28, 0.83).mul(weave).mul(cutLuck)) : vec3(1.55, 1.32, 0.5);
+    const cutCol = leafCol.mul(pale).mul(mix(float(0.9), float(1.15), rh));
+    // Reuse the dry-leaf colour for the oldest, flattened leaves.
+    const dried = litter && moving ? max(isDry, litter.mul(float(1).sub(moving.mul(0.62))).mul(0.87)) : isDry;
+    const thatch = bent ? max(dried, bent.mul(smoothstep(float(0.952), float(1), cutLuck)).mul(0.54)) : dried;
+    const sunlit = mix(mix(mix(leafCol, cutCol, cutEnd.mul(0.85)), straw, thatch), colLit.mul(vec3(seedTint.x, seedTint.y, seedTint.z)), head.mul(fine ? 0.85 : 0.4));
     // The sun reaches its tip more than its root, by what stands between each and the sun (`sunReach`).
     // (A far tuft is lit root to tip as its top is, because the ground it gives way to is: a tuft with its
     // foot in its stand's shade is a dark blot on ground that stands for the whole stand in the sun.)
@@ -3176,7 +4100,51 @@ export function createGrass(options: GrassOptions): Grass {
     const flatHi = uTransLeafB.y;
     const flatLo = flatHi.mul(0.25);
     const keepOwn = mix(float(1), smoothstep(flatLo, max(flatHi, flatLo.add(1e-3)), left), step(float(0.01), flatHi));
-    const col = mix(asGround, own, keepOwn);
+    const detailKept = cut ? keepOwn.mul(mix(float(1), smoothstep(float(0.4), float(2.1), leafWidth.div(max(pixel, float(1e-6)))), cut)) : keepOwn;
+    // As the broad blade breaks into subpixel edges its sunlit and shaded
+    // parts contribute to the same sample. Keep its silhouette at full size.
+    const filter = filtering && cut ? cut.mul(filtering.enabled).mul(float(1).sub(
+      smoothstep(float(0.65), float(4.5), leafWidth.div(max(pixel, float(1e-6)))))).mul(0.72) : null;
+    // With many leaves overlapping, the tops contribute more than the
+    // shaded roots. Restore their share of the light as contrast falls.
+    const tip = smoothstep(float(0), float(0.78), sAlong).mul(0.98).sub(0.42);
+    const resolved = filter ? mix(own, asGround.mul(float(1).add(float(1).sub(rootIs).mul(tip))), filter) : own;
+    // A blade spanning several pixels can still pass completely through
+    // a pixel between frames when skimming the first cut.
+    const swept = clips && motion && cut && speed ? smoothstep(float(0.55), float(11), speed).mul(motion.strength)
+      .mul(float(1).sub(smoothstep(float(1.2), float(6.5).add(min(speed.mul(0.18), float(8))), leafWidth.div(max(pixel, float(1e-6))))))
+      .mul(cut).mul(smoothstep(float(0.04), float(0.14), dist)) : null;
+    // A moving blade loses high-frequency contrast first. Its shaded
+    // base and brighter tip still contribute to the integrated colour.
+    const integrated = swept ? mix(resolved, asGround.mul(float(1).add(
+      float(1).sub(rootIs).mul(tip).mul(0.38))), swept.mul(edges ? edges.w.mul(0.19).add(0.56) : 0.56)) : resolved;
+    const still = blur ? mix(integrated, asGround, blur.mul(0.48)) : integrated;
+    // Filter the additional crossing silhouettes in the moving pixel's
+    // footprint. Retain the darker mean and never move the vertices or
+    // sample a previous frame. The stable geometry also casts the shadow.
+    const tracked = detail && mat && moving ? mix(still, asGround.mul(0.64),
+      moving.mul(detail.mul(0.55).add(mat.mul(0.31)))) : still;
+    // Blend sparse survivors into the stand before their last few
+    // dark roots turn into isolated dots. No extra instance attributes.
+    const contrast = livingRough && o.field && at.plant
+      ? min(detailKept, float(1).sub(fract(sh.x).mul(4))) : detailKept;
+    const detailed = mix(asGround, tracked, contrast);
+    // Deep shoots receive green bounce from their neighbours, exposed
+    // tips transmit warm sunlight. Fade to the shared stand colour.
+    const col = truth && cut ? (() => {
+      const root = float(1).sub(sAlong);
+      const contact = root.mul(root).mul(float(1).sub(rootIs)).mul(0.34);
+      const bounce = vec3(0.034, 0.092, 0.017).mul(root);
+      const back = max(float(0), dot(V, uSun).negate());
+      const through = vec3(0.44, 0.32, 0.07).mul(back.mul(back).mul(back)).mul(sAlong).mul(sh.w);
+      const response = bounce.add(through).sub(vec3(contact));
+      // As coverage falls, integrate some neighbouring shoot colour.
+      // Preserve the contrast of wide leaves at the camera and the ball.
+      const narrow = float(1).sub(smoothstep(float(1.4), float(6), leafWidth.div(max(pixel, float(1e-6)))));
+      const optics = truth.enabled.mul(cut);
+      const filtered = mix(detailed, asGround, narrow.mul(0.34).mul(optics));
+      return filtered.mul(vec3(1).add(response.mul(optics).mul(detailKept)));
+    })() : detailed;
 
     // The picture on the leaf: across it and up it, its layer and how much of
     // it shows. In a field its detail fades out with distance (it has no
@@ -3187,17 +4155,33 @@ export function createGrass(options: GrassOptions): Grass {
     // What the picture's colour is set against: mid grey (a picture of detail) or the species' own colour (a picture of the leaf).
     // (A dead leaf has lost the species' colour: its picture is set against that colour's grey, and stays straw.)
     const ownCol = vec3(baseCol.x, baseCol.y, baseCol.z);
-    const against = mix(vec3(0.2140), mix(ownCol, vec3(dot(ownCol, vec3(0.3, 0.5, 0.2))), isDry), picture.z);
+    const against = mix(vec3(0.2140), mix(ownCol, vec3(dot(ownCol, vec3(0.3, 0.5, 0.2))), isDry), headData ? picture.z.mul(step(float(0), picture.x)) : picture.z);
     // How much of the strip drawn is leaf: a leaf thinner than the pixel it was widened to is that much see-through.
     const tuftCover = mix(float(1), clamp(ownTuftW.div(max(featheredTuftW, float(1e-6))), float(0.48), float(1)), featherShare);
-    const cover = o.field ? (fine ? clamp(leafWidth.div(seen), float(0.5), float(1)) : tuftCover) : float(1);
+    const fineCover = clamp(leafWidth.div(seen), fieldLeaf ? mix(float(0.5), float(1), fieldLeaf) : float(0.5), float(1));
+    const cover = o.field ? (fine ? fineCover : tuftCover) : float(1);
     // What is drawn on the leaf itself, pixel by pixel, when it is broad enough in the picture to show it
     // (see `leafMaterial`): how many pixels broad it is there, and how far its face is turned side-on to the sun.
-    const pixelsBroad = o.field ? width.mul(2).div(max(dist.mul(uPixel), float(1e-6))).mul(float(1).sub(flat)).mul(float(1).sub(uFromSun)) : float(40).mul(float(1).sub(flat));
+    const apparent = blur ? width.mul(float(1).sub(blur.mul(0.8))) : width;
+    const pixelsBroad = o.field || specimen ? apparent.mul(2).div(max(pixel, float(1e-6))).mul(float(1).sub(flat)).mul(float(1).sub(uFromSun)) : float(40).mul(float(1).sub(flat));
     // (Nothing brighter than light itself, and never not a number: one such leaf in a picture that blooms what is bright is a lamp.)
     const inAir = o.field && options.world?.air ? options.world.air(col, worldPos) : col;
     const colSafe = min(max(inAir, vec3(0)), vec3(LEAF_BRIGHT_MOST));
-    return { pos: worldPos, col: colSafe, cover, uv: vec4(u, gPos.y, max(picture.x, float(0)), shows), against: vec4(against, cutout), surface: vec4(pixelsBroad, dot(side, uSun), stem, stripBroader) };
+    let uv: Vec4 = vec4(u, gPos.y, max(picture.x, float(0)), shows);
+    let mask = cutout;
+    if (headData && opened && across) {
+      // The array's bottom row is solid all the way down the stalk. One layer per
+      // blade, including the rib. Reuse the leaf sample and the existing cutout mask.
+      const joint = FINE_RINGS.at(-1)![1];
+      const x = clamp(across.div(max(opened, float(1e-6))), float(-1), float(1)).mul(cutSide).mul(0.5).add(0.5);
+      const headUv = vec4(x, gPos.y.sub(joint).div(1 - joint), headData.x.add(MAX_LEAF_TEXTURES), 1);
+      const visible = step(float(0.0001), opened);
+      uv = mix(uv, headUv, visible);
+      // Let the solid point fill in as the open head shrinks to a few pixels.
+      mask = max(mask, o.field ? smoothstep(pixel.mul(0.5), max(pixel.mul(3), float(1e-6)), opened) : visible);
+    }
+    const coverage = fade ? cover.mul(fade) : cover;
+    return { profile: close ? close.amount.x : null, pos: worldPos, col: colSafe, cover: solid ? mix(coverage, float(1), solid) : coverage, uv, against: vec4(against, mask), surface: vec4(pixelsBroad, dot(side, uSun), stem, stripBroader) };
   };
 
   /** The leaves' material: unlit (the colour is worked out in `leaf`), the scene's fog applied. */
@@ -3234,8 +4218,11 @@ export function createGrass(options: GrassOptions): Grass {
     const halves = sign(across).mul(vSurface.y).mul(smoothstep(float(0.02), float(0.12), abs(across))).mul(LEAF_HALVES);
     const rib = exp(across.mul(across).div(LEAF_RIB_WIDE * LEAF_RIB_WIDE).negate()).mul(LEAF_RIB);
     const rim = outTo.mul(outTo).mul(outTo).mul(LEAF_RIM);
-    const veins = cos(vUv.x.mul(6.2832 * LEAF_VEINS)).mul(0.5).add(0.5).mul(LEAF_VEIN);
-    const leafSurface = float(1).add(halves.sub(rib).sub(rim).mul(shown)).sub(veins.mul(veinsShown));
+    const profile = out.profile ? varying(out.profile, "vGrassProfile") : null;
+    const veinWidth = profile ? mix(veinsShown, smoothstep(float(10), float(24), vSurface.x), profile) : veinsShown;
+    const phase = vUv.x.mul(6.2832 * LEAF_VEINS);
+    const veins = cos(profile ? phase.sub(across.mul(6.2832 * 3).mul(profile)) : phase).mul(0.5).add(0.5).mul(LEAF_VEIN);
+    const leafSurface = float(1).add(halves.sub(rib).sub(rim).mul(shown)).sub(veins.mul(veinWidth));
     // (A stem is a cylinder: lighter on the side the sun is, and darker out at both edges, which are turned away.)
     const stemSurface = float(1).add(across.mul(2).mul(vSurface.y).mul(STEM_ROUND).sub(outTo.mul(outTo).mul(STEM_ROUND)).mul(shown));
     const surface = mix(leafSurface, stemSurface, vSurface.z);
@@ -3243,7 +4230,10 @@ export function createGrass(options: GrassOptions): Grass {
     const flowerCol = vec3(0.95, 0.55, 0.3).mul(float(1).add(lumps.mul(0.9)));
     const drawn = vCol.mul(mix(vec3(surface), flowerCol, inTuft)).mul(mix(vec3(1), min(vec3(texel.x, texel.y, texel.z).div(vec3(vAgainst.x, vAgainst.y, vAgainst.z)), vec3(4)), vUv.w));
     mat.colorNode = vec4(drawn.mul(min(float(1), uBrightest.div(max(max(drawn.x, drawn.y), max(drawn.z, float(1e-4)))))), 1);
-    const mask = vAgainst.w.lessThan(0.5).or(texel.w.greaterThan(0.5)).and(onTheStem.add(inTuft).greaterThan(0.5));
+    const onHead = seedHeads && !o.spin && o.fine ? vUv.z.greaterThan(MAX_LEAF_TEXTURES - 0.5) : null;
+    const alpha = onHead ? mix(float(1), texel.w, vAgainst.w) : texel.w;
+    const threshold = onHead ? pick(onHead, float(0.25), float(0.5)) : float(0.5);
+    const mask = vAgainst.w.lessThan(0.5).or(alpha.greaterThan(threshold)).and(onTheStem.add(inTuft).greaterThan(0.5));
     // (A far tuft's strip is never broadened for flowers, so all it could cut away is a cut-out leaf picture's
     // outline: with none in use it goes without the mask. A mask that might drop a pixel keeps a tiled GPU from
     // hiding what lies behind the tufts before it is shaded, and the tufts cover much of a picture.)
@@ -3251,9 +4241,10 @@ export function createGrass(options: GrassOptions): Grass {
       tuftMasks.push({ mat, mask });
       mat.maskNode = anyCutout(current) ? mask : null;
     } else mat.maskNode = mask;
-    if (o.field) {
+    if (o.field || (softLod && o.fine && !o.spin)) {
       // (Where the picture has several samples to a pixel, a share of them is the leaf: a far leaf thins out and does not fatten.)
-      mat.opacityNode = varying(out.cover, `vGrassCover${name}`);
+      const opacity = varying(out.cover, `vGrassCover${name}`);
+      mat.opacityNode = onHead ? opacity.mul(pick(onHead, alpha, float(1))) : opacity;
       mat.alphaToCoverage = true;
     }
     return mat;
@@ -3301,10 +4292,13 @@ export function createGrass(options: GrassOptions): Grass {
     if (ys.length > 4) throw new Error("a tuft has at most four joints above its root");
     return [0, 1, 2, 3].map((i) => ys[Math.max(0, i - (4 - ys.length))]) as [number, number, number, number];
   };
-  // Every draw of the grass's: one for each square, then the flowers' two (`bloomSites`). Five numbers to a draw,
+  // One draw per square, a second for each adaptive square, then the flowers' two. Five numbers to a draw,
   // as an indirect draw reads them: indexCount, instanceCount, firstIndex, baseVertex, firstInstance. Each frame one
   // pass empties every draw's instanceCount (`resetDraws`), and the compute passes count into them.
-  const DRAWS = squareDefs.length + 2;
+  const folded = (d: SquareDef) => d.name.startsWith("Near") && !d.isLieOnly;
+  const flatDraws = new Map<SquareDef, number>();
+  if (adaptive) for (const d of squareDefs) if (folded(d)) flatDraws.set(d, squareDefs.length + flatDraws.size);
+  const DRAWS = squareDefs.length + flatDraws.size + 2;
   const drawArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array(DRAWS * 5), 5);
   const drawStore = storage(drawArgs, "uint", DRAWS * 5).toAtomic();
   const resetDraws = Fn(() => {
@@ -3321,7 +4315,8 @@ export function createGrass(options: GrassOptions): Grass {
    *     the ball between it and the eye; tufts: 0, 1 the horizon's), whether it casts the leaves' shadows
    *  3  fine: how far from the eye it is worked out at all, its range over `LEAF_REACH`, 0.6 of its height limit;
    *     tufts: its range plus 1 and plus 1.5, 0.12 and 0.88 of it
-   *  4  tufts: 0.3 and 0.8 of its range (`tuftKept`), and 31.7 less half its cells a side (`placeInSquare`'s `tuftShift`)
+   *  4  tufts: 0.3 and 0.8 of its range (`tuftKept`), and 31.7 less half its cells a side (`placeInSquare`'s `tuftShift`).
+   *     w: the flat draw of a square with adaptive folds, -1 otherwise
    *  5  tufts: the heights of their joints above the ground (shares of the leaf), four of them: a square with
    *     fewer has its own again, which comes to the same where only the most of them is wanted (`leaf`)
    * Rows 0, 2, 3, 4 and 5 are set as it is made; row 1 each frame, before the pass.
@@ -3355,7 +4350,7 @@ export function createGrass(options: GrassOptions): Grass {
         new THREE.Vector4(0, 0, d.isLieOnly ? 0 : 1, 0),
         new THREE.Vector4(bases[i], squareDefs.indexOf(d), kind, casts),
         fine ? new THREE.Vector4(Math.min(40, r * LEAF_REACH * 1.05 + 1.5), r / LEAF_REACH, below * 0.6, 0) : new THREE.Vector4(r + 1, r + 1.5, r * 0.12, r * 0.88),
-        new THREE.Vector4(r * 0.3, r * 0.8, fine ? 0 : Math.fround(Math.fround(31.7) - d.L.count * 0.5), 0),
+        new THREE.Vector4(r * 0.3, r * 0.8, fine ? 0 : Math.fround(Math.fround(31.7) - d.L.count * 0.5), flatDraws.get(d) ?? -1),
         new THREE.Vector4(...ringHeights(d)),
       ];
     });
@@ -3365,16 +4360,25 @@ export function createGrass(options: GrassOptions): Grass {
       const rowOf = (j: number) => table.element(sq.mul(SQUARE_ROWS).add(j)) as unknown as Vec4;
       return { size: rowOf(0), focus: rowOf(1), at: rowOf(2), cut: rowOf(3), kept: rowOf(4), rings: rowOf(5) };
     };
-    /** The squares drawn this frame, in the rows of the dispatch: each its place in the form. */
-    const runsV = defs.map(() => new THREE.Vector4());
+    // Stay within the 16 KiB uniform minimum, including with custom grids.
+    // The same shader can use a whole square per row (run.z == 0).
+    const tiles = defs.reduce((n, d) => n + Math.ceil(d.L.count / TILE) ** 2, 0);
+    const tiled = options.viewTiles !== false && tiles <= 1024;
+    const runsV = Array.from({ length: tiled ? tiles : defs.length }, () => new THREE.Vector4());
     const runs = uniformArray(runsV, "vec4");
 
     const compute = Fn(() => {
-      // (Which square this is: the dispatch's rows are the squares drawn this frame, `runs`.)
-      const sq = int((runs.element(globalId.y) as unknown as Vec4).x);
-      const { size, focus: sqFocus, at: sqAt, cut: sqCut, kept: sqKept } = squareOf(sq);
-      const idx = globalId.x;
-      const inSquare = float(idx).lessThan(size.x.mul(size.x));
+      // Keep table loads shared across the cull, placement and output branches.
+      const run = (runs.element(globalId.y) as unknown as Vec4).toVar();
+      const sq = squareOf(int(run.x));
+      const size = sq.size.toVar(), sqFocus = sq.focus.toVar(), sqAt = sq.at.toVar();
+      const sqCut = sq.cut.toVar(), sqKept = sq.kept.toVar();
+      const lane = globalId.x;
+      const col = lane.mod(uint(TILE)), rowInTile = lane.div(uint(TILE));
+      const subgrid = run.z.greaterThan(0);
+      const idx = tiled ? subgrid.select(uint(run.y).add(rowInTile.mul(uint(size.x))).add(col), lane).toVar() : lane;
+      const valid = float(idx).lessThan(size.x.mul(size.x));
+      const inSquare = tiled ? subgrid.select(float(col).lessThan(run.z).and(float(rowInTile).lessThan(run.w)), valid) : valid;
       // (Into vars here, and what else the nested branches read: or each branch writes them out again, in its own text.)
       const placed = placeInSquare(idx, size.x, size.y, vec2(sqFocus.x, sqFocus.y), fine, sqKept.z);
       const cell = placed.cell.toVar();
@@ -3383,6 +4387,9 @@ export function createGrass(options: GrassOptions): Grass {
       const outState = vec4(0, 0, 0, 0).toVar();
       const outShape = vec4(0, 0, 0, 0).toVar();
       const outCol = vec4(0, 0, 0, 0).toVar();
+      const dead = growth ? float(0).toVar() : null;
+      const fade = softLod ? float(0).toVar() : null;
+      const overhang = clips && fine ? float(0).toVar() : null;
       const toCell = xz.sub(vec2(uCamPos.x, uCamPos.z));
       const dist2d = length(toCell);
       // (The fine leaves are computed only where the picture is: within the frustum, or within some 53 degrees when `frustumCull` is off.)
@@ -3421,8 +4428,15 @@ export function createGrass(options: GrassOptions): Grass {
           // leaves' length, and the luck of the plant, its stand and its seed.)
           const bladeMost = max(float(1).add(stand.y.mul(0.5)), step(float(0.5), row(k, 2).x).mul(1.8));
           const reach = tall0.mul(max(row(k, 8).w, float(1))).mul(bladeMost).mul(PLANT_REACH_LUCK);
-          const tightRad = reach.add(fine ? 0.06 : 0.34).add(shadowPad);
-          const tightOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.35)).or(inFrustum(root, tightRad));
+          // On the millimetre grids the blanket 35 cm exemption alone can keep
+          // more plants behind the lens than in front. A clipped crown needs
+          // only the plant's full reach, its shadow and room for blade width.
+          const clipped = cutTurf && fine ? size.y.lessThan(0.012).and(shortCut(k).greaterThan(0.99)) : null;
+          const margin = clipped ? clipped.select(float(0.014), float(0.06)) : float(fine ? 0.06 : 0.34);
+          const near = dist2d.lessThan(0.35);
+          const keepNear = clipped ? near.and(clipped.not()) : near;
+          const tightRad = reach.add(margin).add(shadowPad);
+          const tightOk = uDistCull.x.lessThan(0.5).or(keepNear).or(inFrustum(root, tightRad));
 
           If(tightOk, () => {
             const density = stand.z;
@@ -3430,20 +4444,19 @@ export function createGrass(options: GrassOptions): Grass {
             const stiffness = row(k, 2).w;
             const clumpAmt = habit.x;
             const disorder = habit.y;
-            const baseCol = row(k, 4);
+            const seam = cutLine(here, k);
+            const baseCol = standColour(k, seam);
 
             // Disorder: grass is not combed. Over a stride or so the leaves stand a
             // little taller or shorter, lean together one way and then another, and
             // grow thicker here and thinner there.
-            const chA = noise(xz.div(1.3).add(0.61));
+            const chA = standNoise(xz);
             const chB = noise(xz.div(0.41).add(0.19));
             const chaosTall = chA.r.mul(0.6).add(chB.g.mul(0.4));
             const chaosTurn = chA.g.mul(0.7).add(chB.r.mul(0.3)).mul(12.566);
             const chaosThick = chA.b.mul(0.5).add(chB.b.mul(0.5));
 
-            // A fine square keeps all its leaves at its centre and steadily fewer
-            // outward, none at its range (no smoothstep: its flat ends would show
-            // as a ring where the thinning starts and another where it ends).
+            // Thin around the camera or focus, keeping the close lie grids independent.
             const fadeDist = fine ? distance(xz, vec2(sqFocus.x, sqFocus.y)) : dist;
             // (A square about the ball's lie, `sqAt.z`, is always thinned from its own centre.)
             const byFocus = max(sqAt.z, sqFocus.w).greaterThan(0.5);
@@ -3451,7 +4464,14 @@ export function createGrass(options: GrassOptions): Grass {
             const fineRange = byFocus.select(sqCut.y, size.z);
             // (Most of a stand of stems is drawn however thin they are in the picture: a stem to the knee is seen as a
             // line long after it is too thin to be seen as a breadth, and from above a marsh without them is its bare floor.)
-            const viewShare0 = (fine ? leavesAt(fineDist, fineRange).mul(max(leafSeen(row(k, 1).x.add(row(k, 1).y.mul(0.5)), dist), row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(sqCut.z).div(sqCut.w)), float(0), float(1)), float(0.85)))
+            // Let the coarser fine-leaf grids overlap the tufts for tall,
+            // thread-like leaves. Keep the dense close grids at their usual reach.
+            const meanWidth = row(k, 1).x.add(row(k, 1).y.mul(0.5));
+            const wisps = softLod && fine ? smoothstep(float(0.07), float(0.2), tall0).mul(float(1).sub(mownRow(k)))
+              .mul(smoothstep(float(0.021), float(0.036), size.y)).mul(float(1).sub(smoothstep(float(0.001), float(0.002), meanWidth))) : null;
+            const keptLeaves = leafSeen(wisps ? meanWidth.mul(wisps.mul(0.65).add(1)) : meanWidth, dist);
+            const falloff = fine ? patchFade(k, chA, fineDist, byFocus) : null;
+            const viewShare0 = (fine ? leavesAt(fineDist, fineRange, falloff).mul(max(keptLeaves, row(k, 12).y.mul(STEMS_SEEN_LEAST))) : pow(clamp(float(1).sub(fadeDist.sub(sqCut.z).div(sqCut.w)), float(0), float(1)), float(0.85)))
               .mul(mix(float(1), mix(float(0.74), float(1), chaosThick), disorder))
               .mul(float(1).sub(uStyle.x.mul(0.6)))
               .mul(uAmount)
@@ -3486,7 +4506,21 @@ export function createGrass(options: GrassOptions): Grass {
             const hEnd = max(uTransTuftC.w, hStart.add(2));
             const handoff = isHorizon.select(smoothstep(hStart, hEnd, dist), mix(float(1), float(1).sub(smoothstep(hStart, hEnd, dist)), uDistCull.w));
             const tuftShare = tuftKept(dist, sqKept, cosView).mul(min(density, float(1))).mul(handoff);
-            const thin = step(rank, fine ? keepShare : tuftShare);
+            const rawShare = fine ? keepShare : tuftShare;
+            // Keep the original viewShare for width and height. Lost coverage
+            // goes to the filtered ground. A lie-only square protects the ball.
+            const transfer = filtering?.transfer(meanWidth, dist.mul(uPixel), shortCut(k));
+            const weight = transfer && fine ? sqAt.z.lessThan(0.5).select(transfer, float(0)) : transfer;
+            const normalShare = weight ? rawShare.mul(float(1).sub(weight)) : rawShare;
+            const budget = savings(xz, dist, meanWidth, cosView, tall0);
+            const saving = budget && fine ? sqAt.z.lessThan(0.5).select(budget, float(0)) : budget;
+            const physical = saving ? normalShare.mul(float(1).sub(saving)) : normalShare;
+            const activeRough = roughBand(k, dist);
+            const bandRough = activeRough && fine ? sqAt.z.lessThan(0.5).select(activeRough, float(0)) : activeRough;
+            const exchange = canopyTransfer(k, dist, cosView, meanWidth, tall0, bandRough);
+            const visibleShare = exchange && fine ? sqAt.z.lessThan(0.5).select(exchange, float(0)) : exchange;
+            const share = visibleShare ? physical.mul(float(1).sub(visibleShare)) : physical;
+            const thin = step(rank, share);
 
             // A fine leaf stands on its root, so it grows right up to the border: every place is one species'
             // or the other's, and kept back from the line on both sides the leaves leave a bare strip along it, a
@@ -3498,11 +4532,18 @@ export function createGrass(options: GrassOptions): Grass {
             const rangeFade = fine ? float(1) : float(1).sub(smoothstep(size.z.mul(fadeStart), size.z, fadeDist));
             const unmown = float(1).sub(step(float(0.5), row(k, 2).x));
             const tuftsForUnseen = max(smoothstep(float(TUFTS_FOR_UNSEEN_FROM_M), float(TUFTS_FOR_UNSEEN_FROM_M * 2.5), tall0), unmown.mul(smoothstep(float(UNMOWN_TUFTS_FROM_M), float(UNMOWN_TUFTS_FROM_M * 2), tall0))).mul(uTransTuftA.w);
-            const leavesUnseen = fine ? float(0) : float(1).sub(leavesLeft(xz, row(k, 1).x.add(row(k, 1).y.mul(0.5)))).mul(tuftsForUnseen);
+            const left = fine ? float(1) : leavesLeft(xz, meanWidth, k, chA);
+            const leavesUnseen = float(1).sub(left).mul(tuftsForUnseen);
             const tStart = uLeafReach.mul(uTransTuftA.x);
             const tFull = max(uLeafReach.mul(uTransTuftA.y), tStart.add(0.25));
             const minD = uTransTuftA.z;
-            const layerOn = fine ? float(1) : tufted.mul(max(smoothstep(tStart, tFull, dist), leavesUnseen)).mul(smoothstep(minD.mul(0.6), max(minD, float(0.2)), dist));
+            // The 60 mm cut is too short for the wild-grass fallback above.
+            // Bring tufts in as its projected blades disappear, including
+            // at reduced quality. Reuse the existing tuft cells and ranks.
+            const bridge = !fine && bandRough ? bandRough.mul(uTransTuftA.w)
+              .mul(smoothstep(float(3.5), float(7), dist))
+              .mul(float(1).sub(left.mul(uAmount))).mul(0.86) : null;
+            const layerOn = fine ? float(1) : tufted.mul(max(smoothstep(tStart, tFull, dist), bridge ? max(leavesUnseen, bridge) : leavesUnseen)).mul(smoothstep(minD.mul(0.6), max(minD, float(0.2)), dist));
             const preGrow = alive.mul(rooted).mul(rangeFade).mul(thin).mul(layerOn);
 
             If(preGrow.greaterThan(1e-4), () => {
@@ -3525,20 +4566,71 @@ export function createGrass(options: GrassOptions): Grass {
                   });
                 });
               });
-              const grow = preGrow.mul(float(1).sub(occluded));
+              // Once admitted, a tall plant keeps its height as the eye approaches.
+              const grow = fade ? float(1).sub(occluded) : preGrow.mul(float(1).sub(occluded));
 
               If(grow.greaterThan(1e-4), () => {
-                const tallNode = tall0.toVar();
+                const tallNode = (seam?.height ?? tall0).toVar();
+                if (overhang && seam) {
+                  // Only roots on the tall bank need the outward direction.
+                  // Difference the signed distance on the underlying map so
+                  // neighbouring leaves follow the curve, not the root jitter.
+                  If(seam.overhang.greaterThan(0.005).and(row(seam.other, 0).x.lessThan(tall0)), () => {
+                    const inset = (dx: number, dz: number) => {
+                      const s = map.sample(xz.add(vec2(dx, dz)));
+                      return s.species.equal(here.species).select(s.edge, s.edge.negate());
+                    };
+                    const outward = vec2(inset(-0.035, 0).sub(inset(0.035, 0)), inset(0, -0.035).sub(inset(0, 0.035)));
+                    const lean = outward.div(max(length(outward), float(1e-4))).mul(seam.overhang).mul(r0.mul(0.5).add(0.6));
+                    // Two signed components in the unused cell lane, shared
+                    // by the colour and shadow draws.
+                    // Let occasional shoots arch over the shorter cut.
+                    // Keep both signed bytes in range even at maximum lean.
+                    const curl = edges ? seam.maintained.select(edges.z.mul(
+                      smoothstep(float(0.08), float(0.7), seam.delta.negate().div(max(tall0, float(1e-5))))
+                        .mul(chB.b.mul(1.4).add(r0.mul(0.65)).sub(0.55))), float(0)) : null;
+                    const lip = livingRough && edges ? tallCut(k).mul(livingRough.enabled).mul(edges.z)
+                      .mul(chB.g.mul(1.2).sub(0.98)) : null;
+                    const q = round(curl ? clamp(lean.mul(curl.add(1).add(lip ?? 0)), vec2(-0.98), vec2(0.98)).mul(128) : lean.mul(128));
+                    overhang.assign(q.x.add(q.y.mul(256)));
+                  });
+                }
+                if (fade) {
+                  // Fade on the kept side of the same rank threshold. A sparse ring
+                  // needs a narrower band so even its last few tufts reach full width.
+                  // Width and sample coverage each take the square root of the fade.
+                  const limit = min(density, float(1)).mul(fine ? shortEnough.mul(uAmount) : 1);
+                  const band = clamp(limit.sub(rank), float(0.001), min(float(0.18), rank.mul(0.6).add(0.012)));
+                  // Keep the same blue-noise order in world cells while
+                  // lengthening the fade of barely resolved shoots.
+                  const width = clips ? band.mul(clips.enabled.mul(0.32).mul(
+                    float(1).sub(smoothstep(float(0.5), float(2), meanWidth.div(max(dist.mul(uPixel), float(1e-6)))))).add(1)) : band;
+                  const visible = smoothstep(float(0), width, share.sub(rank));
+                  fade.assign(sqrt(visible.mul(layerOn).mul(rangeFade)));
+                }
+                const patch = growth ? growthAt(xz, k) : null;
+                if (patch && dead) {
+                  tallNode.mulAssign(patch.scale);
+                  // Carry this in the unused second component of the cell record. Both lookups
+                  // for the dead share now happen once per plant, instead of once per vertex.
+                  const dry = row(k, 5).w;
+                  const added = patch.straw.mul(min(dry.mul(0.8), float(0.07)));
+                  dead.assign(deadAt(xz, dry.add(added), patch.patch));
+                }
                 const capped = row(k, 19).w;
                 // (The grass in a patch is its own height; capped stands never grow taller in patches.)
                 const patchHere = inPatch(xz, k, here.edge).toVar();
                 const patchTall = mix(row(k, 8).w, min(row(k, 8).w, float(1)), capped);
                 tallNode.mulAssign(mix(float(1), patchTall, patchHere));
-                // Beside shorter grass, or bare ground, a stand comes down to meet it over a stride (by the canopy's
-                // picture, which is the mean of the two at their line): never up, so mown turf beside rough stays
-                // mown to its edge, and what is left at the line is a step half the height it was.
-                // (Not stems: a rush at its stand's edge is as tall as any other, and stands over the grass beside it.)
-                tallNode.mulAssign(mix(clamp(canopyAt(xz).div(max(tall0, float(1e-4))), float(0.3), float(1)), float(1), max(smoothstep(float(0), row(k, 11).y.mul(uEdgeBlendScale).mul(0.9).add(uTransGround.w), here.edge), row(k, 12).y)));
+                const cut = cutTurf ? shortCut(k) : null;
+                const mark = imprints?.sample(xz);
+                const { direction: lay, pressure: roll } = pressedLay(xz, k, gy, mark);
+                // The canopy texture averages heights across an edge. Use it
+                // to taper wild banks, never to shorten a neighbouring cut.
+                const edge = max(smoothstep(float(0), row(k, 11).y.mul(uEdgeBlendScale).mul(0.9).add(uTransGround.w), here.edge), row(k, 12).y);
+                const keep = cut ? max(cut, edge) : edge;
+                const bank = clamp(canopyAt(xz).div(max(tall0, float(1e-4))), float(0.3), float(1));
+                tallNode.mulAssign(mix(bank, float(1), seam ? seam.maintained.select(float(1), keep) : keep));
                 const isMown = step(float(0.5), row(k, 2).x);
                 const roughScale = fine
                   ? smoothstep(float(0.015), float(0.026), tall0)
@@ -3550,7 +4642,8 @@ export function createGrass(options: GrassOptions): Grass {
                 if (fine) {
                   // (A pile is a pile only while it is thick. Where the square thins out, lone leaves a centimetre tall on close-mown turf are dark specks on it, so there they sink away and leave the turf to the ground.)
                   const closeMown = float(1).sub(smoothstep(float(0.015), float(0.03), tall0));
-                  tallNode.mulAssign(mix(smoothstep(float(0), float(0.5), viewShare), smoothstep(float(0), float(0.35), viewShare), closeMown));
+                  const shrink = mix(smoothstep(float(0), float(0.5), viewShare), smoothstep(float(0), float(0.35), viewShare), closeMown);
+                  tallNode.mulAssign(fade ? mix(float(1), shrink, closeMown) : shrink);
                   const chaosRaw = mix(float(0.74), float(1.26), chaosTall);
                   const chaosRough = mix(float(0.88), float(1.16), chaosTall);
                   const chaosCapped = mix(float(0.96), float(1.06), chaosTall);
@@ -3580,11 +4673,17 @@ export function createGrass(options: GrassOptions): Grass {
                 const inTussock = tussockOf(clumpBest, clumpId, k, here.edge.add(chA.b.sub(0.5).mul(fringeM * 0.3)), chB.r.sub(0.5).mul(0.05));
                 tallNode.mulAssign(inTussock);
 
-                const lodKeep = float(1);
+                const site = climateAt(xz, gy, ground.normal, k);
+                if (site) tallNode.mulAssign(float(1).add(site.z));
+                const wear = cut ? wearAt(xz, cut, chB, mark) : null;
+                if (wear) tallNode.mulAssign(float(1).sub(wear));
+                if (mark) tallNode.mulAssign(float(1).sub(length(mark.xy).mul(0.46)));
+                const rolled = cut ? float(1).sub(roll.mul(cut)) : float(1);
                 const pressed = fine ? pressedAt(xz) : vec4(0, 0, 1, 0);
                 const plantCapped = mix(float(0.96).add(r0.mul(0.09)), float(0.98).add(r0.mul(0.08)), isMown);
-                const plantFactor = mix(mix(float(0.78).add(r0.mul(0.3)), mix(float(0.92).add(r0.mul(0.22)), float(0.98).add(r0.mul(0.2)), isMown), heightScale), plantCapped, capped);
-                const tall = (fine ? amongThings(tallNode.mul(plantFactor).mul(grow).mul(lodKeep), xz, gy) : tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(lodKeep)).mul(pressed.z);
+                const varied = mix(mix(float(0.78).add(r0.mul(0.3)), mix(float(0.92).add(r0.mul(0.22)), float(0.98).add(r0.mul(0.2)), isMown), heightScale), plantCapped, capped);
+                const plantFactor = cut ? mix(varied, float(1).add(r0.sub(0.5).mul(stand.y)), cut) : varied;
+                const tall = (fine ? amongThings(tallNode.mul(plantFactor).mul(grow).mul(rolled), xz, gy) : tallNode.mul(float(0.78).add(r0.mul(0.3))).mul(grow).mul(rolled)).mul(pressed.z);
 
                 // Gusts: canonical harmonic travelling wave phase-locked with flora & trees, blended with fine noise patches + windShelter + local WindForces.
                 const wDir = normalize(vec2(uEffWind.x, uEffWind.y).add(vec2(1e-4, 0)));
@@ -3598,10 +4697,11 @@ export function createGrass(options: GrassOptions): Grass {
                 const noiseGust = clamp(smoothstep(float(0.3), float(0.72), gustBroad.mul(0.68).add(gustSmall.mul(0.32))).add(flutter), float(0), float(1));
                 const gust = clamp(mix(noiseGust, canonGust, float(0.55)).add(flutter.mul(0.5)), float(0), float(1));
                 const swirl = vec2(cos(uPhase.w.add(xz.x.mul(0.28))), sin(uGust.z.add(xz.y.mul(0.25)))).mul(0.06).mul(smoothstep(float(0), float(1.5), uEffWind.z));
-                const windTakes = smoothstep(float(0.075), float(0.17), tall0).mul(float(1).sub(stiffness)).mul(1.4);
+                const flexibility = float(1).sub(stiffness);
+                const windTakes = smoothstep(float(0.075), float(0.17), tall0)
+                  .mul(site ? flexibility.mul(float(1).sub(site.x.mul(0.24))) : flexibility).mul(1.4);
                 const windShelterMul = options.world?.windShelter ? clamp(options.world.windShelter(xz), float(0), float(1)) : float(1);
                 const localF = evalLocalForcesGpu(xz.x, xz.y);
-                const lay = layAt(xz, k);
                 const lean = wDir.mul(windy.mul(float(0.1).add(gust.mul(0.42)))).add(swirl).mul(windTakes).mul(windShelterMul)
                   .add(vec2(localF.x, localF.y).mul(windTakes).mul(0.42))
                   .add(clumpOut.mul(0.22).mul(clumped))
@@ -3609,12 +4709,47 @@ export function createGrass(options: GrassOptions): Grass {
                   .add(lay.mul(LAY_LEAN))
                   .add(vec2(pressed.x, pressed.y));
 
-                const colLit = tone(xz, base, { height: ground.height, normal: ground.normal, species: here.species }).mul(mix(float(1), float(TRAIL_WIPED_TINT), pressed.w)).mul(siteTint(xz)).mul(mix(vec3(1), vec3(row(k, 10).x, row(k, 10).y, row(k, 10).z), patchHere)).mul(strainTint(xz, k)).mul(scorchTint(xz, k, here.edge)).mul(light(ground.normal)).mul(laidShade(xz, lay)).mul(skyOpen(xz, tall0.mul(STAND_SUN)));
+                const canopyPixel = filtering && cut ? dist.mul(uPixel).mul(cut).mul(filtering.enabled) : undefined;
+                const colLit = tone(xz, base, { height: ground.height, normal: ground.normal, species: here.species, canopyPixel }).mul(mix(float(1), float(TRAIL_WIPED_TINT), mark ? max(pressed.w, mark.z) : pressed.w)).mul(siteTint(xz)).mul(mix(vec3(1), vec3(row(k, 10).x, row(k, 10).y, row(k, 10).z), patchHere)).mul(strainTint(xz, k)).mul(scorchTint(xz, k, here.edge)).mul(light(ground.normal)).mul(laidShade(xz, lay, k)).mul(skyOpen(xz, tall0.mul(STAND_SUN)));
                 const broaden = clamp(float(1).div(pow(max(viewShare, float(0.08)), float(0.5))).sub(1), float(0), uTransLeafB.x);
-                outState.assign(vec4(lean.x, lean.y, tall, gust.sub(0.5).mul(min(windTakes, float(1)))));
+                // Nearby shoots share grain in patches. Reuse the two
+                // filtered noise channels already read by placement.
+                const flow = livingRough && fine ? chB.rg.sub(0.5)
+                  .mul(tallCut(k)).mul(livingRough.enabled).mul(uWet.mul(0.72).add(0.91))
+                  .mul(float(1).sub(smoothstep(float(3.2), float(8), dist))).mul(pressed.z) : null;
+                const drift = flow ? lean.add(flow) : lean;
+                const laid = patch ? drift.add(patch.lean.mul(pressed.z)) : drift;
+                outState.assign(vec4(laid.x, laid.y, tall, gust.sub(0.5).mul(min(windTakes, float(1)))));
                 const reaches = sunReachPair(xz, float(0), tall0);
-                outShape.assign(vec4(float(k), fine ? broaden : reach, reaches.x, reaches.y));
-                outCol.assign(vec4(colLit.x, colLit.y, colLit.z, gy));
+                // Width compensation is capped and precedes canopy thinning.
+                // Pass the actual loss of contrast in the fractional part of
+                // the species lane. Both int(x) and int(x + .5) still read k.
+                const speciesLane = bandRough ? (() => {
+                  // At lower quality shownFrom() already conceals the dark
+                  // bases. Preserve more variation on those lighter blades.
+                  const hi = fine ? uTransLeafB.y.mul(sqrt(uAmount)) : float(0.52);
+                  const lo = hi.mul(0.25);
+                  const remaining = share.mul(layerOn).mul(rangeFade);
+                  const loss = float(1).sub(smoothstep(lo, max(hi, lo.add(0.001)), remaining));
+                  const strength = fine ? step(float(0.01), uTransLeafB.y) : float(0.78);
+                  return float(k).add(bandRough.mul(loss).mul(strength).mul(0.25));
+                })() : float(k);
+                outShape.assign(vec4(speciesLane, fine ? broaden : reach, reaches.x, reaches.y));
+                const grassLight = site ? colLit.mul(climateTint(site)) : colLit;
+                const lit = cut ? grassLight.mul(float(1).add(cut.mul(turfLight(xz, lay, roll, chB, mark, site)))) : grassLight;
+                const lineLight = edgeLight(xz, here, seam, dist.mul(uPixel), reaches.y);
+                const tips = fine ? pileDetail(k, dist.mul(uPixel)) : null;
+                const clipped = tips && edges && motion ? (() => {
+                  // Preserve the close-up Turf detail treatment. Break up
+                  // the flat mid-distance blades with stable plant tones.
+                  const weight = tips.amount.mul(smoothstep(float(0.10), float(0.36), dist));
+                  const speed = imageSpeed(normalize(uCamPos.sub(root)), dist);
+                  const calm = float(1).sub(smoothstep(float(0.45), float(6), speed).mul(motion.strength).mul(edges.w));
+                  const variation = r0.sub(0.5).mul(tips.coarse.mul(0.54).add(0.33)).mul(calm);
+                  return lit.mul(vec3(1).add(tips.velvet.add(variation).mul(weight)));
+                })() : lit;
+                const shaded = lineLight ? clipped.mul(lineLight) : clipped;
+                outCol.assign(vec4(patch ? shaded.mul(patch.tint) : shaded, gy));
               });
             });
           });
@@ -3623,25 +4758,61 @@ export function createGrass(options: GrassOptions): Grass {
 
       If(outState.z.greaterThan(1e-4), () => {
         // (Into the square's own stretch of the buffers, `sqAt.x` on, counted in its own draw's arguments, `sqAt.y`.)
-        const slot = uint(sqAt.x).add(atomicAdd(drawStore.element(uint(sqAt.y).mul(5).add(1)), uint(1)));
+        // Two ends of the same allocation. Each survivor increments exactly one counter, so the
+        // lists cannot meet until the very last cell. No second placement pass or instance buffer.
+        // Stagger the change over 3–6 pixels by the plant's stable luck, independent of its rank.
+        const useFlat = fine && adaptive ? (() => {
+          const widths = row(int(outShape.x), 1);
+          const breadth = widths.x.add(widths.y.mul(0.5)).mul(float(1).add(uStyle.x.mul(2.5)));
+          const away = distance(vec3(xz.x, outCol.w, xz.y), uCamPos);
+          // The short arc of a cut blade needs fewer joints. Save folds
+          // for the foreground where the rib resolves as a separate line.
+          const pixels = foldThreshold(int(outShape.x), r0);
+          return sqKept.w.greaterThanEqual(0).and(breadth.lessThan(away.mul(uPixel).mul(pixels))).toVar();
+        })() : null;
+        const draw = uint(useFlat ? useFlat.select(sqKept.w, sqAt.y) : sqAt.y);
+        const offset = atomicAdd(drawStore.element(draw.mul(5).add(1)), uint(1)).toVar();
+        const slot = uint(sqAt.x).add(useFlat ? useFlat.select(uint(size.x.mul(size.x)).sub(1).sub(offset), offset) : offset);
         stateStore.element(slot).assign(outState);
         shapeStore.element(slot).assign(outShape);
         colStore.element(slot).assign(outCol);
-        cellStore.element(slot).assign(vec4(float(idx), 0, 0, 0));
+        // The existing cell record has room for both the dry share and the coverage fade.
+        cellStore.element(slot).assign(vec4(float(idx), dead ?? 0, fade ?? 0, overhang ?? 0));
       });
     })().computeKernel([64]).setName(`grass-${formName}`);
 
-    /** Writes the squares' rows that change, and works out this frame's pass: nothing when none of the form is drawn. */
-    const frame = (squares: { visible: boolean; uFocus: THREE.UniformNode<"vec2", THREE.Vector2>; uGate: THREE.UniformNode<"float", number>; uUseFocusDist: THREE.UniformNode<"float", number> }[]): [number, number, number] | null => {
-      let n = 0;
-      let most = 0;
-      squares.forEach((s, i) => {
-        tableV[i * SQUARE_ROWS + 1].set(s.uFocus.value.x, s.uFocus.value.y, s.uGate.value, s.uUseFocusDist.value);
-        if (!s.visible) return;
-        runsV[n++].x = i;
+    /** Compact visible tiles into rows of the existing dispatch. */
+    const frame = (squares: { mesh: { visible: boolean }; uFocus: THREE.UniformNode<"vec2", THREE.Vector2>; uGate: THREE.UniformNode<"float", number>; uUseFocusDist: THREE.UniformNode<"float", number> }[]): [number, number, number] | null => {
+      const useTiles = tiled && distanceFlags.frustumCull;
+      const planes = useTiles ? groundPlanes(uProjView.value.elements, uFrustumPad.value.x, uFrustumPad.value.y,
+        uDistGround.value.w + (fine ? 0.2 : 0.45)) : [];
+      let n = 0, active = 0, most = 0;
+      for (let i = 0; i < squares.length; i++) {
+        const s = squares[i], focus = s.uFocus.value;
+        tableV[i * SQUARE_ROWS + 1].set(focus.x, focus.y, s.uGate.value, s.uUseFocusDist.value);
+        if (!s.mesh.visible) continue;
+        active++;
         most = Math.max(most, totals[i]);
-      });
-      return n === 0 ? null : [Math.ceil(most / 64), n, 1];
+        if (!useTiles) continue;
+        const { L, isLieOnly } = defs[i];
+        const local = fine && (isLieOnly || s.uUseFocusDist.value > 0.5);
+        // fromThick includes the eye height. A lie uses horizontal distance alone.
+        const radius = Math.max(0.05, L.range * (local ? 1 : LEAF_REACH) * uTransLeafA.value.x);
+        const reach = !fine ? L.range + 1.5 : local ? radius
+          : Math.sqrt(Math.max(0, radius * radius - uThickAt.value.w ** 2));
+        n = appendTiles(runsV, n, i, L.count, L.spacing, focus.x, focus.y, {
+          planes, eyeX: eye.x, eyeZ: eye.z,
+          centerX: local ? focus.x : fine ? uThickAt.value.x : eye.x,
+          centerZ: local ? focus.y : fine ? uThickAt.value.z : eye.z, reach,
+        });
+      }
+      const full = Math.ceil(most / 64);
+      const groups = TILE * TILE / 64;
+      // Looking straight down, a whole grid can be cheaper than padded edge tiles.
+      if (useTiles && n * groups < active * full) return n ? [groups, n, 1] : null;
+      n = 0;
+      for (let i = 0; i < squares.length; i++) if (squares[i].mesh.visible) runsV[n++].set(i, 0, 0, 0);
+      return n ? [full, n, 1] : null;
     };
     /**
      * A square's leaves, for its material: where its plant `instanceIndex` of the draw grows and what was worked
@@ -3651,11 +4822,15 @@ export function createGrass(options: GrassOptions): Grass {
     const shapeRead = storage(shapeAttr, "vec4", sum).toReadOnly();
     const colRead = storage(colAttr, "vec4", sum).toReadOnly();
     const cellRead = storage(cellAttr, "vec4", sum).toReadOnly();
-    const plantOf = (uSquare: THREE.UniformNode<"float", number>): LeafPlace => {
+    const plantOf = (uSquare: THREE.UniformNode<"float", number>, foldedBlade: boolean): LeafPlace => {
       const { size, focus, at, kept } = squareOf(int(uSquare));
-      const i = uint(at.x).add(instanceIndex);
-      const { hcell, r0, xz } = placeInSquare((cellRead.element(i) as unknown as Vec4).x, size.x, size.y, vec2(focus.x, focus.y), fine, kept.z);
-      return { hcell, r0, xz, plant: { st: stateRead.element(i) as unknown as Vec4, sh: shapeRead.element(i) as unknown as Vec4, col: colRead.element(i) as unknown as Vec4 } };
+      const offset = fine && adaptive && !foldedBlade
+        ? kept.w.greaterThanEqual(0).select(uint(size.x.mul(size.x)).sub(1).sub(instanceIndex), instanceIndex)
+        : instanceIndex;
+      const i = uint(at.x).add(offset);
+      const cell = cellRead.element(i) as unknown as Vec4;
+      const { hcell, r0, xz } = placeInSquare(cell.x, size.x, size.y, vec2(focus.x, focus.y), fine, kept.z);
+      return { hcell, r0, xz, plant: { st: stateRead.element(i) as unknown as Vec4, sh: shapeRead.element(i) as unknown as Vec4, col: colRead.element(i) as unknown as Vec4, dead: growth ? cell.y : undefined, fade: softLod ? cell.z : undefined, overhang: clips && fine ? cell.w : undefined } };
     };
     return { compute, frame, plantOf, squareOf, totals, attrs: [stateAttr, shapeAttr, colAttr, cellAttr] };
   };
@@ -3687,23 +4862,17 @@ export function createGrass(options: GrassOptions): Grass {
     return mat;
   };
 
-  /** A square's leaves: its geometry, its draw, its material. Each kind of geometry of a form is one shader. */
-  const makeLayer = (d: SquareDef) => {
-    const { L, name, uFocus } = d;
+  /** A square's leaves: one shader per kind of geometry, including the flat part of a near square. */
+  const makeDraw = (d: SquareDef, draw: number, foldedLayer: boolean) => {
+    const { L } = d;
     const fine = isFine(d);
     const isHorizon = !!d.isHorizon;
-    const isLieOnly = !!d.isLieOnly;
     const form = fine ? fineForm : tuftForm;
     const inForm = squareDefs.filter((e) => isFine(e) === fine).indexOf(d);
     const total = form.totals[inForm];
     // (A leaf of the nearest squares is seen large: it has five joints to bend by, where three carry one further off.)
     // (And those leaves are folded along the rib, in their geometry: far ones are too small for it to show.)
-    const foldedLayer = fine && name.startsWith("Near") && !isLieOnly;
     const layerRings = fine ? (foldedLayer ? fineRings(FINE_RINGS, 5) : FINE_RINGS) : isHorizon ? HORIZON_RINGS : TUFT_RINGS;
-    /** How much of the layer is drawn, 0..1: a near layer comes and goes with the eye's distance (see `update`). */
-    const uGate = uniform(isLieOnly ? 0 : 1);
-    const uUseFocusDist = uniform(0);
-    const draw = squareDefs.indexOf(d);
     (drawArgs.array as Uint32Array)[draw * 5] = L.blades * layerRings.length * (foldedLayer ? 12 : 6);
     const geo = bladeGeometry(L.blades, layerRings, foldedLayer);
     geo.instanceCount = total;
@@ -3715,23 +4884,40 @@ export function createGrass(options: GrassOptions): Grass {
     const mat = kindMaterial(fine ? `${kind}:${ringYs.join()}` : kind, (uSquare) => {
       const { size, at: sqAt, kept, rings } = form.squareOf(int(uSquare));
       return leafMaterial(
-        () => form.plantOf(uSquare),
-        { fine, field: true, range: L.range, spacing: size.y, kept, folded: foldedLayer, horizon: fine ? false : sqAt.z, ringYs, tuftRings: fine ? undefined : rings },
+        () => form.plantOf(uSquare, foldedLayer),
+        { fine, field: true, range: L.range, spacing: size.y, lieOnly: fine ? sqAt.z.greaterThan(0.5) : undefined, kept, folded: foldedLayer, horizon: fine ? false : sqAt.z, ringYs, tuftRings: fine ? undefined : rings },
         kind,
       );
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = `grass-${name}`;
+    mesh.name = `grass-${d.name}${draw === flatDraws.get(d) ? "Flat" : ""}`;
     squareOfMesh.set(mesh, inForm);
     // (Its plants are wherever the camera is; there is no box to cull it by.)
     mesh.frustumCulled = false;
     geometries.push(geo);
+    return mesh;
+  };
+
+  const makeLayer = (d: SquareDef) => {
+    const { L, name, uFocus } = d;
+    const fine = isFine(d);
+    const isHorizon = !!d.isHorizon;
+    const isLieOnly = !!d.isLieOnly;
+    const total = L.count * L.count;
+    const uGate = uniform(isLieOnly ? 0 : 1);
+    const uUseFocusDist = uniform(0);
+    const draw = squareDefs.indexOf(d);
+    const mesh = makeDraw(d, draw, folded(d));
+    const flatDraw = flatDraws.get(d);
+    // As a child it follows the same visibility gates, including in the sun's pass.
+    if (flatDraw !== undefined) mesh.add(makeDraw(d, flatDraw, false));
     group.add(mesh);
     if (fine && !isLieOnly) fineSquares.push({ uFocus, uGate, range: L.range });
-    return { uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, draw, total, leaves: total * L.blades };
+    return { uFocus, uGate, uUseFocusDist, mesh, name, fine, isHorizon, isNear: fine && name.startsWith("Near"), isLieOnly, range: L.range, draw, flatDraw, total, leaves: total * L.blades };
   };
 
   const squares = squareDefs.map(makeLayer);
+  const forms = [[fineForm, squares.filter(l => l.fine)], [tuftForm, squares.filter(l => !l.fine)]] as const;
   const layerNamed = (name: string) => squares[squareDefs.findIndex((d) => d.name === name)];
   const far = layerNamed("Far");
   const horizon = layerNamed("Horizon");
@@ -3968,6 +5154,7 @@ export function createGrass(options: GrassOptions): Grass {
     const target = () => new THREE.RenderTarget(GROUND_SIZE, GROUND_SIZE, { type: THREE.UnsignedByteType, depthBuffer: true });
     const colourTarget = target();
     const reliefTarget = target();
+    const virtual = pileAtlas?.baker(reliefTarget.texture);
     // Put together: the colour, drawn in linear light, as sRGB (each byte through `LINEAR_TO_SRGB`, as the
     // processor did it), and the relief in alpha. Into a picture of its own, which is copied into the layer.
     const sRGB = new Uint8Array(256 * 4);
@@ -4006,6 +5193,7 @@ export function createGrass(options: GrassOptions): Grass {
       colourTarget,
       reliefTarget,
       wholeTarget,
+      virtual,
       whole,
       sumAttr,
       uSumRow,
@@ -4015,6 +5203,7 @@ export function createGrass(options: GrassOptions): Grass {
        * target's pictures again when it is next drawn into, as it does for one whose size is changed.
        */
       letGo() {
+        virtual?.release();
         colourTarget.dispose();
         reliefTarget.dispose();
         wholeTarget.dispose();
@@ -4028,6 +5217,7 @@ export function createGrass(options: GrassOptions): Grass {
         colourTarget.dispose();
         reliefTarget.dispose();
         wholeTarget.dispose();
+        virtual?.dispose();
         wholeMat.dispose();
         sRGBTex.dispose();
       },
@@ -4059,8 +5249,21 @@ export function createGrass(options: GrassOptions): Grass {
     baking = asked.done;
     return asked.done;
   };
-  /** Pictures made on the graphics card, every one of them before any is waited for. */
-  const bakeOnCard = async (renderer: THREE.WebGPURenderer, rows: number[]) => {
+  // Species parameters used for each completed virtual layer.
+  const cached: string[] = [];
+  let canopyDirtyRows = !!pileAtlas;
+  const bakeCanopy = (renderer: THREE.WebGPURenderer) => {
+    if (!pileAtlas || !canopyDirtyRows || disposed) return baking;
+    if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) return baking;
+    canopyDirtyRows = false;
+    const rows = current.map((_, i) => i).filter(i => cached[i] !== JSON.stringify(current[i]));
+    if (!rows.length) return baking;
+    baking = baking.then(() => bakeOnCard(renderer, rows, true)).catch(error => {
+      console.warn("[grass] virtual canopy bake failed", error);
+    });
+    return baking;
+  };
+  const bakeOnCard = async (renderer: THREE.WebGPURenderer, rows: number[], virtualOnly = false) => {
     // (Pictures asked for before the grass was disposed wait their turn behind the others: by then it may be
     // gone, and drawing them would take back the textures just freed.)
     if (disposed) return;
@@ -4068,7 +5271,7 @@ export function createGrass(options: GrassOptions): Grass {
     if (todo.length === 0) return;
     const kit = (bakeKit ??= makeBakeKit());
     cardRenderer = renderer;
-    growGround(Math.max(...todo) + 1);
+    if (!virtualOnly) growGround(Math.max(...todo) + 1);
     // (The plants' array is the processor's only while pictures are being made: let go of after, 2.9 MB.)
     if (released(kit.plantAttr)) kit.plantAttr.array = new Float32Array(BAKE_PLANTS_MOST * 5 * 4);
     const plantData = kit.plantAttr.array as Float32Array;
@@ -4086,7 +5289,7 @@ export function createGrass(options: GrassOptions): Grass {
       const rowIndex = todo[n];
       const s = current[rowIndex];
       if (!s) continue;
-      growGround(rowIndex + 1);
+      if (!virtualOnly) growGround(rowIndex + 1);
       const before = renderer.getRenderTarget();
       try {
         const { tile, plants, floor: pileFloor, each } = bakePlants(s, rowIndex);
@@ -4120,14 +5323,22 @@ export function createGrass(options: GrassOptions): Grass {
         kit.geo.instanceCount = plants * 9;
         kit.uPileTall.value = s.height * PILE_TALL;
         const above = bakeCamera(tile);
-        kit.uRelief.value = 0;
-        kit.scene.background = pileFloor;
-        renderer.setRenderTarget(kit.colourTarget);
-        renderer.render(kit.scene, above);
+        if (!virtualOnly) {
+          kit.uRelief.value = 0;
+          kit.scene.background = pileFloor;
+          renderer.setRenderTarget(kit.colourTarget);
+          renderer.render(kit.scene, above);
+        }
         kit.uRelief.value = 1;
         kit.scene.background = new THREE.Color(0, 0, 0);
         renderer.setRenderTarget(kit.reliefTarget);
         renderer.render(kit.scene, above);
+        if (virtualOnly && kit.virtual) {
+          pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
+          kit.virtual.write(renderer, rowIndex, tile, n === todo.length - 1 || pause);
+          cached[rowIndex] = JSON.stringify(s);
+          continue;
+        }
         renderer.setRenderTarget(kit.wholeTarget);
         kit.whole.render(renderer);
         renderer.setRenderTarget(before);
@@ -4711,8 +5922,8 @@ export function createGrass(options: GrassOptions): Grass {
   };
   const bloomMeshes = makeBlooms();
   const baseLayers = all.filter((l) => !l.isLieOnly);
-  const stats = { plants: baseLayers.reduce((n, l) => n + l.total, 0), leaves: baseLayers.reduce((n, l) => n + l.leaves, 0), computed: 0, flowers: BLOOM_NEAR.count * BLOOM_NEAR.count + BLOOM_FAR.count * BLOOM_FAR.count, flowersDrawn: 0 };
-  const look = { clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, fold: 1, relief: 1, leafPixels: 1, depth: 0.5, mown: false, site: 0.5, leafShadows: true, brightest: 4, wet: 0, blooms: true, amount: 1, strains: 0.5, drought: 0, wild: 1, bare };
+  const stats = { plants: baseLayers.reduce((n, l) => n + l.total, 0), leaves: baseLayers.reduce((n, l) => n + l.leaves, 0), computed: 0, dispatched: 0, trackCells: 0, flowers: BLOOM_NEAR.count * BLOOM_NEAR.count + BLOOM_FAR.count * BLOOM_FAR.count, flowersDrawn: 0, bladeTriangles: 0, courseTexels: 0, courseDraws: 0 };
+  const look = { clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, fold: 1, relief: 1, leafPixels: 1, depth: 0.5, mown: false, site: 0.5, leafShadows: true, brightest: 4, wet: 0, blooms: true, amount: 1, strains: 0.5, drought: 0, wild: 1, growth: 1, canopy: !!canopy, stillwater: !!stillwater, groundTruth: !!truth, courseScale: !!clips, mowingEdges: !!edges, edgeShadows: true, edgeHighlights: true, edgeOverhang: true, cutTexture: true, edgeFilter: true, macroRealism: !!macro, bladeProfile: true, transmission: true, microShadows: true, motionFilter: true, turfDetail: !!turfDetail, livingRough: !!livingRough, stochasticGround: !!stochastic, bare };
   const fwd = new THREE.Vector3();
   const eye = new THREE.Vector3();
   const shadowAt = new THREE.Vector3();
@@ -4745,6 +5956,7 @@ export function createGrass(options: GrassOptions): Grass {
     environment: { sun: uSun.value, sunTint: uSunTint.value, shadeTint: uShadeTint.value, wind: uWind.value },
     style,
     look,
+    setImprints(strokes) { imprints?.set(strokes); },
     setTrail(points) {
       const n = Math.min(points.length, MAX_TRAIL);
       for (let i = 0; i < n; i++) (trail.array[i] as THREE.Vector4).set(points[i].x, points[i].z, points[i].radius, points[i].at);
@@ -4807,9 +6019,11 @@ export function createGrass(options: GrassOptions): Grass {
       }
     },
     mapChanged() {
+      clips?.invalidate();
       canopyDirty = 2;
     },
     moved(next) {
+      clips?.invalidate();
       const bounds = map.bounds;
       if (!bounds !== !reach) throw new Error(`moved: the map ${bounds ? "has bounds now, and had none" : "has no bounds now, and had"} when the grass was made`);
       reach = bounds;
@@ -4817,10 +6031,12 @@ export function createGrass(options: GrassOptions): Grass {
       if (next?.species) grass.setSpecies(next.species);
       // (As a grass just made: nothing has gone through it, nothing lies in it, the air is still.)
       grass.setTrail([]);
+      grass.setImprints([]);
       grass.setStir(null);
       grass.setForces([]);
       grass.setThings([]);
       uTrackFresh.value = 1;
+      trackStamped = false;
       // (As they were made: a Vector4 is made with w 1, and the phases run on from there.)
       for (const v of forceRows) v.set(0, 0, 0, 1);
       lastTimeS = null;
@@ -4837,6 +6053,15 @@ export function createGrass(options: GrassOptions): Grass {
       uShadowOn.value = 0;
     },
     setSpecies(list) {
+      clips?.invalidate();
+      if (pileAtlas) {
+        canopyDirtyRows = true;
+        for (let i = 0; i < list.length; i++) {
+          if (cached[i] === JSON.stringify(list[i])) continue;
+          pileAtlas.invalidate(i);
+          cached[i] = "";
+        }
+      }
       current = list;
       repack();
       const cut = anyCutout(list);
@@ -4869,7 +6094,17 @@ export function createGrass(options: GrassOptions): Grass {
     async countDrawn(renderer) {
       const args = new Uint32Array(await renderer.getArrayBufferAsync(drawArgs));
       let plants = 0;
-      for (const l of all) if (l.mesh.visible) plants += args[l.draw * 5 + 1];
+      let triangles = 0;
+      const count = (draw: number) => {
+        const instances = args[draw * 5 + 1];
+        plants += instances;
+        triangles += (args[draw * 5] / 3) * instances;
+      };
+      for (const l of all) if (l.mesh.visible) {
+        count(l.draw);
+        if (l.flatDraw !== undefined) count(l.flatDraw);
+      }
+      stats.bladeTriangles = triangles;
       let flowers = 0;
       if (bloomMeshes[0].visible) for (const d of sites.draws) flowers += args[d * 5 + 1];
       stats.flowersDrawn = flowers;
@@ -4887,6 +6122,8 @@ export function createGrass(options: GrassOptions): Grass {
       setGroundLayer(rowIndex, px);
     },
     bakeGround,
+    bakeCanopy,
+    loadRoughMaterial: () => livingRough?.load() ?? Promise.resolve(),
     groundLayer: groundLayerCopy,
     async readGroundLayer(rowIndex) {
       if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= MAX_SPECIES) return null;
@@ -4921,6 +6158,28 @@ export function createGrass(options: GrassOptions): Grass {
       if (!keepGround && groundPixels) (renderer as unknown as { _textures: { updateTexture(t: THREE.Texture): void } })._textures.updateTexture(groundTex);
       camera.getWorldPosition(eye);
       camera.getWorldDirection(fwd);
+      // Translation in metres and rotation in radians per rendered frame.
+      // Filter detail, never the rank or position of the plant.
+      if (motion) {
+        const shift = eye.distanceTo(uCamPos.value), turn = fwd.distanceTo(uCamLook.value);
+        if ((!look.courseScale && !look.macroRealism) || !frame || shift >= 2 || turn >= 0.35) {
+          motion.amount = 0;
+        } else if (shift > 1e-6 || turn > 1e-6) {
+          motion.travel.value.subVectors(eye, uCamPos.value);
+          motion.turn.value.subVectors(fwd, uCamLook.value);
+          motion.amount += (1 - motion.amount) * 0.33;
+        } else {
+          // Ease out using the last footprint. No frame history is sampled.
+          motion.amount = motion.amount < 0.005 ? 0 : motion.amount * 0.55;
+        }
+        // Share the camera footprint, gate the two effects once per frame.
+        motion.strength.value = look.courseScale ? motion.amount : 0;
+        if (macro) {
+          turfDetail?.value.set(Number(look.macroRealism && look.turfDetail), +look.microShadows, look.motionFilter ? motion.amount : 0);
+          if (look.macroRealism) macro.value.set(+look.bladeProfile, +look.transmission, +look.microShadows, look.motionFilter ? motion.amount : 0);
+          else macro.value.set(0, 0, 0, 0);
+        }
+      }
       const hLen = Math.hypot(fwd.x, fwd.z);
       // (Looking straight down there is no heading: the last one stands.)
       if (hLen > 1e-3) uCamFwd.value.set(fwd.x / hLen, fwd.z / hLen);
@@ -4970,6 +6229,7 @@ export function createGrass(options: GrassOptions): Grass {
       // anything can be stamped in this one.
       uTrackOrigin.value.set(Math.floor(eye.x / TRACK_CELL_M) - TRACK_SIDE / 2, Math.floor(eye.z / TRACK_CELL_M) - TRACK_SIDE / 2);
       const wetNow = Math.min(1, Math.max(0, look.wet));
+      imprints?.update(timeS, wetNow, look.stillwater);
       const upAfterS = TRAIL_UP_DRY_S + (TRAIL_UP_WET_S - TRAIL_UP_DRY_S) * wetNow;
       // (Mostly back by `upAfterS`, as the trail's own spring is; the wiped wet over `TRAIL_WIPED_S`.)
       uTrackFade.value.set(Math.exp((-3 * dt) / upAfterS), Math.exp((-3 * dt) / TRAIL_WIPED_S));
@@ -4981,7 +6241,7 @@ export function createGrass(options: GrassOptions): Grass {
         box[3] = Math.max(box[3], z + r);
       };
       const n = uTrailCount.value;
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; n > 1 && i < n; i++) {
         const q = trail.array[i] as THREE.Vector4;
         if (timeS - q.w <= TRAIL_WIPED_S && q.z > 0) take(q.x, q.y, Math.max(q.z, 0.038) * 2 + TRACK_CELL_M);
       }
@@ -4990,6 +6250,22 @@ export function createGrass(options: GrassOptions): Grass {
       if (box[0] <= box[2]) uTrackBox.value.set(box[0], box[1], box[2], box[3]);
       else uTrackBox.value.set(1, 1, 0, 0);
       uSun.value.normalize();
+      canopy?.update(look.canopy, uSun.value.y);
+      if (clips) clips.enabled.value = Number(look.courseScale);
+      if (edges && cutTexture) {
+        const use = look.courseScale && look.mowingEdges;
+        edges.value.set(+(use && look.edgeShadows), +(use && look.edgeHighlights), +(use && look.edgeOverhang), +(use && look.edgeFilter));
+        cutTexture.value = +(use && look.cutTexture);
+      }
+      if (truth) {
+        if (truth.enabled.value !== Number(look.groundTruth)) canopyDirty = 2;
+        truth.enabled.value = Number(look.groundTruth);
+      }
+      if (pileAtlas) {
+        if ((look.groundTruth || look.courseScale) && canopyDirtyRows) void bakeCanopy(renderer);
+        pileAtlas.advance();
+      }
+      if (stillwater) stillwater.value = Number(look.stillwater);
       uStyle.value.set(style.broad, style.flat);
       uLook.value.set(Math.max(0.05, look.clumpSize), look.macro, look.edgeWobble, look.groundShade);
       uStripes.value = look.stripes;
@@ -4997,6 +6273,8 @@ export function createGrass(options: GrassOptions): Grass {
       uSite.value = look.site;
       uBrightest.value = look.brightest;
       uWet.value = Math.min(1, Math.max(0, look.wet));
+      if (stochastic) stochastic.value = +look.stochasticGround;
+      if (livingRough) livingRough.enabled.value = +look.livingRough;
       uStrains.value = Math.min(1, Math.max(0, look.strains));
       uDrought.value = Math.min(1, Math.max(0, look.drought));
       uWild.value = Math.min(1, Math.max(0, Number.isFinite(look.wild) ? look.wild : 1));
@@ -5004,6 +6282,7 @@ export function createGrass(options: GrassOptions): Grass {
       uAmount.value = Math.min(1, Math.max(0.05, look.amount));
       uShade.value.set(look.shadow, look.occlusion);
       uDetail.value.set(look.fold, look.relief, look.leafPixels);
+      uGrowth.value = Math.max(0, Math.min(1, look.growth));
       uLight.value = look.depth;
       // (The canopy's picture, again every so often: a species may have grown, or the map been painted on.)
       // (Drawn when the species or the map have changed, and every ten seconds or so besides, for a host whose map
@@ -5062,7 +6341,17 @@ export function createGrass(options: GrassOptions): Grass {
       );
       uDistGround.value.x = distanceFlags.hexGround ? 1 : 0;
       uDistGround.value.y = distanceFlags.windSheen ? 1 : 0;
-      uDistGround.value.z = horizonOn ? HORIZON_RANGE : layers.far.range;
+      uDistGround.value.z = horizonOn && !softLod ? HORIZON_RANGE : layers.far.range;
+      if (clips) {
+        const sun = uSun.value;
+        const key = [sun.x.toFixed(4), sun.y.toFixed(4), sun.z.toFixed(4), look.mown, look.groundTruth,
+          uSunTint.value.toArray().join(","), uShadeTint.value.toArray().join(","),
+          look.site, look.drought, look.macro, look.growth, look.strains, look.edgeWobble, look.shadow,
+          look.occlusion, look.depth, look.groundShade, tr.edgeBlendScale, mow?.cacheKey?.()].join("/");
+        clips.update(renderer, eye, key);
+        stats.courseTexels = clips.stats.texels;
+        stats.courseDraws = clips.stats.draws;
+      }
       far.uFocus.value.set(eye.x + f.x * layers.farAhead, eye.z + f.y * layers.farAhead);
       horizon.uFocus.value.set(eye.x + f.x * HORIZON_AHEAD, eye.z + f.y * HORIZON_AHEAD);
       let nearThing: { x: number; y: number; z: number; r: number; dist: number } | null = null;
@@ -5131,39 +6420,66 @@ export function createGrass(options: GrassOptions): Grass {
         wide.uGate.value *= share;
         uLeafReach.value = midReach + (wideReach - midReach) * wide.uGate.value;
       }
+      let casterGate = 0;
       for (const l of all) {
         l.mesh.visible = l.fine
           ? shown.leaves && l.uGate.value > 0
           : l.isHorizon
             ? shown.tufts && horizonOn
             : shown.tufts;
+        if (l.fine && !l.isLieOnly && l.range < SHADOW_NEAR_RANGE_M) casterGate = Math.max(casterGate, l.uGate.value);
       }
+      const shadows = look.leafShadows && shown.leaves && uSun.value.y > 0.05;
+      // Include offscreen casters in the compute pass even on the first
+      // frame of a descent. Apply the gate to lighting only, after culling.
+      if (cutTurf) uShadowOn.value = shadows && casterGate > 0 ? 1 : 0;
       stats.computed = all.reduce((n, l) => n + (l.mesh.visible ? l.total : 0), 0);
       // (The track, every draw's count emptied, and the flowers' places; then each form's squares that are drawn,
-      // each square a row of its form's dispatch. A dispatch of its own size is a call of its own.)
-      renderer.compute(bloomMeshes[0].visible ? [trackPass, resetDraws, sites.compute] : [trackPass, resetDraws]);
-      // (Each form's squares in the form's own order, which is the order they were made in: `squares`, not `all`.)
-      for (const [form, of] of [[fineForm, squares.filter((l) => l.fine)], [tuftForm, squares.filter((l) => !l.fine)]] as const) {
-        const dispatch = form.frame(of.map((l) => ({ visible: l.mesh.visible, uFocus: l.uFocus, uGate: l.uGate, uUseFocusDist: l.uUseFocusDist })));
-        if (dispatch) renderer.compute(form.compute, dispatch);
+      // each tile or whole square a row of its form's dispatch.)
+      if (box[0] <= box[2]) trackStamped = true;
+      const stamp = trackStamped || uTrackFresh.value !== 0;
+      stats.trackCells = stamp ? trackCount : 0;
+      const passes = stamp ? [trackPass, resetDraws] : [resetDraws];
+      if (bloomMeshes[0].visible) passes.push(sites.compute);
+      renderer.compute(passes);
+      stats.dispatched = 0;
+      for (const [form, of] of forms) {
+        const dispatch = form.frame(of);
+        if (!dispatch) continue;
+        stats.dispatched += dispatch[0] * dispatch[1] * 64;
+        renderer.compute(form.compute, dispatch);
       }
-      // (The track's pass has cleared the grid, if it was to.)
+
       uTrackFresh.value = 0;
+
       // The leaves' shadows: the squares nearest the eye, drawn from the sun.
-      if (look.leafShadows && shown.leaves && uSun.value.y > 0.05 && shadowSkip++ % 2 === 1) {
-        // (A frame that draws none keeps the one before: leaves move little in a sixtieth of a second.)
-      } else if (look.leafShadows && shown.leaves && uSun.value.y > 0.05) {
+      const focus = turfWeight * turfShadowFocus(uEyeUp.value, -fwd.y, uSun.value.y);
+      const half = SHADOW_HALF_M + (TURF_HALF_M - SHADOW_HALF_M) * focus;
+      const zoom = SHADOW_HALF_M / half;
+      // Reusing a rapidly resizing projection for two frames makes the
+      // light pulse during takeoff. Refresh when its scale changes by 2%.
+      const resized = Math.abs(zoom - sunCam.zoom) > 0.02 * sunCam.zoom;
+      if (cutTurf) uShadowOn.value = shadows ? casterGate : 0;
+      if (shadows && cutTurf && casterGate === 0) {
+        // No near square in view. Keep the allocations and refresh on
+        // re-entry, so the old picture never reappears during a descent.
+        shadowSkip = 0;
+      } else if (shadows && shadowSkip++ % 2 === 1 && !resized) {
+        // Keep the last picture, its projection and its sampling scale.
+      } else if (shadows) {
         const write = shadowTurn % 2;
         const read = 1 - write;
         shadowBase.value = shadowTargets[read].depthTexture!;
-        uSunMat.value.copy(shadowMats[read]);
         uReversedDepth.value = renderer.reversedDepthBuffer ? 1 : 0;
-        uShadowOn.value = shadowTurn > 0 ? 1 : 0;
-        shadowAt.set(eye.x + f.x * SHADOW_HALF_M * 0.7, eye.y - uEyeUp.value, eye.z + f.y * SHADOW_HALF_M * 0.7);
+        if (zoom !== sunCam.zoom) {
+          sunCam.zoom = zoom;
+          sunCam.updateProjectionMatrix();
+        }
+        shadowAt.set(eye.x + f.x * half * 0.7, eye.y - uEyeUp.value, eye.z + f.y * half * 0.7);
         // (By whole pixels of the picture: moved by part of one, every shadow's edge shifts as the eye does.)
         shadowRight.set(0, uSun.value.y > 0.95 ? 0 : 1, uSun.value.y > 0.95 ? 1 : 0).cross(uSun.value).normalize();
         shadowUp.copy(uSun.value).cross(shadowRight).normalize();
-        const texel = (2 * SHADOW_HALF_M) / SHADOW_SIZE;
+        const texel = (2 * half) / SHADOW_SIZE;
         const offRight = shadowAt.dot(shadowRight);
         const offUp = shadowAt.dot(shadowUp);
         shadowAt.addScaledVector(shadowRight, Math.round(offRight / texel) * texel - offRight).addScaledVector(shadowUp, Math.round(offUp / texel) * texel - offUp);
@@ -5185,10 +6501,23 @@ export function createGrass(options: GrassOptions): Grass {
         all.forEach((l, i) => (l.mesh.visible = were[i]));
         for (const m of bloomMeshes) m.visible = look.blooms && anyBlooms;
         shadowMats[write].multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
+        if (uShadowScale) {
+          // Publish together after the sun pass. A small, moving footprint
+          // would otherwise trail the view by two to three frames.
+          shadowBase.value = shadowTargets[write].depthTexture!;
+          uSunMat.value.copy(shadowMats[write]);
+          const bias = SHADOW_BIAS_M + (TURF_BIAS_M - SHADOW_BIAS_M) * focus;
+          const soft = SHADOW_SOFT_M + (TURF_SOFT_M - SHADOW_SOFT_M) * focus;
+          uShadowScale.value.set(texel, bias, soft / SHADOW_DEEP_M);
+        } else {
+          uSunMat.value.copy(shadowMats[read]);
+          uShadowOn.value = shadowTurn > 0 ? 1 : 0;
+        }
         shadowTurn++;
       } else {
         uShadowOn.value = 0;
         shadowTurn = 0;
+        shadowSkip = 0;
         // (And the pictures go, 16 MB each, until shadows are drawn again: three makes a target's anew then.)
         shadowBase.value = noShadow;
         if (shadowsMade) {
@@ -5228,6 +6557,10 @@ export function createGrass(options: GrassOptions): Grass {
       bakeKit?.dispose();
       bakeKit = null;
       if (ownNoise) noiseTex.dispose();
+      livingRough?.dispose();
+      canopy?.dispose();
+      clips?.dispose();
+      pileAtlas?.dispose();
       leafTex.dispose();
       groundTex.dispose();
       ranks.dispose();

@@ -234,7 +234,9 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
           width: "0.0004..0.012 m (4 mm = 0.004)",
           splay: "0..2 (natural 0.35..1.2)",
           droop: "0..2 (0 = stiff rush, 1.3 = drooping bent)",
-          seedHead: "0..1 (1 = stalked panicle standing 1.2x over blades)",
+          seedHead: "0..1 (1 = a fully developed head on a stalk)",
+          seedShare: "0..1 (share of stems in seed)",
+          seedShape: "plain, panicle, spike, plume or cotton on flowering shoots in Living Fields",
           tussock: "0 (closed sward) .. 1 (distinct spaced tussocks with bare soil/litter between)",
         },
       };
@@ -282,6 +284,8 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
           heightCm: Number((sp.height * 100).toFixed(1)),
           widthMm: Number((sp.width * 1000).toFixed(2)),
           seedHead: sp.seedHead,
+          seedShare: sp.seedShare,
+          seedShape: sp.seedShape ?? "plain",
           tussock: sp.tussock,
           stem: sp.stem,
           color: sp.color,
@@ -302,7 +306,7 @@ export function createGrassStudio(options: GrassStudioOptions = {}): McpServer {
       properties: {
         baseSpecies: { type: "string", description: "Existing GRASSES key (e.g. 'yorkshireFog', 'marram') or species name" },
         saveKey: { type: "string", description: "Optional session key under which to store this designed species" },
-        overrides: { type: "object", description: "Partial Species overrides (height, width, splay, droop, seedHead, seedTint, dry, etc.)" },
+        overrides: { type: "object", description: "Partial Species overrides (height, width, splay, droop, seedHead, seedShare, seedShape, seedTint, dry, etc.)" },
         pushToLab: { type: "boolean" },
         studioView: { type: "string", enum: Object.keys(STUDIO_VIEWS) },
       },

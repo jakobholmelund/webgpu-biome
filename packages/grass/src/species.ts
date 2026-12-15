@@ -6,6 +6,7 @@
 // names one.
 
 import * as THREE from "three/webgpu";
+import { HEADS, type SeedShape } from "./seedHeads.ts";
 import { type Bloom, MAX_BLOOMS } from "./flowers.ts";
 
 /** How a leaf ends: grown to a point, cut by a mower on a slant, or cut off square as close-mown turf is. */
@@ -48,6 +49,8 @@ export interface Species {
   twist: number;
   /** A seed head on a thin stalk, 0 (a plain leaf) to 1. */
   seedHead: number;
+  /** Silhouette of a ripe head up close with Living Fields. Omit for a plain pointed stem. */
+  seedShape?: SeedShape;
   /**
    * The share of its stems that carry a seed head, 0..1: all of them in a stand gone to seed, a few in
    * marram's tussocks. A stem in seed stands a fifth taller than the leaves, as a flowering stem does.
@@ -204,7 +207,7 @@ export type TextureMode = "detail" | "color";
 export const MAX_SPECIES = 16;
 /** Four numbers to a slot, this many slots to a species. */
 export type PatchKind = "colonies" | "runners" | "blotches";
-export const SPECIES_SLOTS = 20;
+export const SPECIES_SLOTS = 21;
 
 const TIP_CODE: Record<TipShape, number> = { point: 0, cut: 1, square: 2 };
 
@@ -237,6 +240,7 @@ export function makeSpeciesTable(): THREE.Vector4[] {
  *  17    where: 0 in drifts, 1 only in the species' patches, 2 in drifts on its tussocks
  *  18  mosaic, mosaicSize, patchEdge, scorch
  *  19  soil r, g, b, heightCap
+ *  20  seed head layer (-1 for plain), breadth as a share of the stand height, short cut weight, solid cut blade weight
  *
  * `layers` gives each picture's name its layer in the leaf texture, `flowerAt` each flower's name its
  * row in the flower table (`packFlowers`).
@@ -290,9 +294,18 @@ export function packSpecies(
     table[row + 16].set(site[0], site[1], site[2], site[3]);
     table[row + 17].set(inPatches[0], inPatches[1], inPatches[2], inPatches[3]);
     const soil = s.soil ?? [1, 1, 1];
+    const head = HEADS.findIndex((h) => h.shape === s.seedShape);
+    // The same weight controls culling, mowing and the ground. Fade it
+    // between first cut and rough, preserving stems and textured cutouts.
+    const t = Math.min(1, Math.max(0, (s.height - 0.032) / (0.054 - 0.032)));
+    const stem = Math.min(1, Math.max(0, s.stem));
+    // Taller mown rough still has opaque cut ends after short-turf shading has faded out.
+    const solid = s.tip === "point" || table[row + 7].w ? 0 : 1 - stem;
+    const cut = (1 - t * t * (3 - 2 * t)) * solid;
+    table[row + 20].set(head, HEADS[head]?.breadth ?? 0, cut, solid);
     table[row + 19].set(Math.max(0, soil[0]), Math.max(0, soil[1]), Math.max(0, soil[2]), s.heightCap ? 1 : 0);
     table[row + 18].set(Math.min(0.3, Math.max(0, s.mosaic ?? 0)), Math.max(0.1, s.mosaicSize ?? 0.9), Math.min(1, Math.max(-1, s.patchEdge ?? 0)), Math.min(1, Math.max(0, s.scorch ?? 0)));
-    table[row + 12].set(Math.min(1, Math.max(0, s.tussock)), Math.min(1, Math.max(0, s.stem)), Math.min(1, Math.max(0, s.flower)), Math.min(4, Math.max(0.25, s.clumpScale ?? 1)));
+    table[row + 12].set(Math.min(1, Math.max(0, s.tussock)), stem, Math.min(1, Math.max(0, s.flower)), Math.min(4, Math.max(0.25, s.clumpScale ?? 1)));
     table[row + 10].set(s.patchTint[0], s.patchTint[1], s.patchTint[2], Math.min(1, Math.max(0, s.patch)));
     table[row + 9].set(under?.mean[0] ?? 1, under?.mean[1] ?? 1, under?.mean[2] ?? 1, s.patchKind === "blotches" ? 1 : s.patchKind === "runners" ? 2 : 0);
   }
@@ -302,7 +315,7 @@ export function packSpecies(
 const NO_TEXTURE = { leafTexture: "", textureMode: "detail" as TextureMode, textureStrength: 1, textureCutout: false };
 /** What a species written before these were settings is given: a plain leaf, standing as it grew. */
 const NO_PATCHES = { tussock: 0, stem: 0, flower: 0, seedShare: 1, clumpScale: 1, blooms: [] as Bloom[], cutTip: 0, edgeBlend: 0, patchKind: "colonies" as PatchKind, patchSite: 0, patch: 0, patchSize: 0.4, patchTint: [1.1, 1.12, 0.88] as [number, number, number], patchTall: 1 };
-const ADDED_LATER = { ...NO_TEXTURE, ...NO_PATCHES, lay: 0, groundDetail: 1, groundTile: 0.6 };
+const ADDED_LATER = { ...NO_TEXTURE, ...NO_PATCHES, seedShape: "plain" as const, lay: 0, groundDetail: 1, groundTile: 0.6 };
 
 /**
  * Six stands to start from, short to tall. They are the surfaces of a golf
@@ -364,6 +377,7 @@ export const STARTER_SPECIES: Species[] = [
   },
   {
     name: "Fescue in seed",
+    seedShape: "panicle",
     height: 0.2, heightSpread: 0.9, density: 0.32, tufted: true,
     width: 0.0016, widthSpread: 0.001, tip: "point", splay: 1, droop: 1, twist: 1, seedHead: 1,
     stiffness: 0, clump: 1, disorder: 1,
@@ -376,6 +390,7 @@ export const STARTER_SPECIES: Species[] = [
   },
   {
     name: "Hay meadow",
+    seedShape: "plume",
     height: 0.45, heightSpread: 0.7, density: 0.6, tufted: true,
     width: 0.005, widthSpread: 0.003, tip: "point", splay: 0.8, droop: 1.3, twist: 1, seedHead: 0.6,
     stiffness: 0, clump: 0.7, disorder: 1,
@@ -404,7 +419,7 @@ export function cloneSpecies(list: readonly Species[]): Species[] {
 }
 
 /** What a species' setting must be, for `parseSpecies`. "rgb": three numbers (`tipTint`, `soil`...). */
-type FieldKind = "number" | "boolean" | "string" | "rgb" | "hex" | "tip" | "textureMode" | "patchKind" | "blooms";
+type FieldKind = "number" | "boolean" | "string" | "rgb" | "hex" | "tip" | "seedShape" | "textureMode" | "patchKind" | "blooms";
 /**
  * Every setting a species has, and what it must be. A preset's species is read by this and nothing else:
  * a setting added to `Species` must be added here (the type says so), and to `ADDED_LATER` with what an
@@ -414,7 +429,7 @@ const FIELDS: { readonly [K in keyof Species]-?: FieldKind } = {
   name: "string",
   height: "number", heightSpread: "number", heightCap: "boolean", density: "number", tufted: "boolean",
   width: "number", widthSpread: "number", tip: "tip", splay: "number", droop: "number", twist: "number",
-  seedHead: "number", seedShare: "number", stem: "number", flower: "number",
+  seedHead: "number", seedShare: "number", seedShape: "seedShape", stem: "number", flower: "number",
   stiffness: "number", clump: "number", clumpScale: "number", tussock: "number", disorder: "number",
   color: "hex", tipTint: "rgb", seedTint: "rgb", rootShade: "number", variation: "number", dry: "number", sheen: "number", lay: "number",
   cutTip: "number", blooms: "blooms", edgeBlend: "number",
@@ -449,6 +464,8 @@ const fieldProblem = (kind: FieldKind, v: unknown): string | null => {
       return typeof v === "string" && Object.hasOwn(TIP_CODE, v) ? null : `is not point, cut or square (got ${describe(v)})`;
     case "textureMode":
       return v === "detail" || v === "color" ? null : `is not detail or color (got ${describe(v)})`;
+    case "seedShape":
+      return v === "plain" || HEADS.some((h) => h.shape === v) ? null : `unknown seed shape (got ${describe(v)})`;
     case "patchKind":
       return v === "colonies" || v === "runners" || v === "blotches" ? null : `is not colonies, runners or blotches (got ${describe(v)})`;
     case "blooms": {
@@ -834,6 +851,7 @@ export const NATIVE_GRASSES: {
     blooms: [],
   }),
   tuftedHairGrass: turf("Tufted hair-grass", 5, {
+    seedShape: "panicle",
     height: 0.62, heightSpread: 0.72, density: 0.95, tufted: true, width: 0.0042, widthSpread: 0.0014, tip: "point",
     splay: 0.95, droop: 1.05, twist: 0.85, seedHead: 1, seedShare: 0.48, stiffness: 0.35, clump: 1, clumpScale: 1.45, tussock: 0.55, disorder: 1,
     color: "#5e8048", tipTint: [1.1, 1.06, 0.9], seedTint: [1.62, 1.48, 1.08], rootShade: 0.38, variation: 0.22, dry: 0.22, sheen: 0.45, edgeBlend: 0.9,
@@ -846,24 +864,28 @@ export const NATIVE_GRASSES: {
     blooms: [],
   }),
   cottonGrass: turf("Cotton-grass", 5, {
+    seedShape: "cotton",
     height: 0.36, heightSpread: 0.55, density: 0.82, tufted: true, width: 0.0022, widthSpread: 0.0008, tip: "point",
     splay: 0.55, droop: 0.5, twist: 0.35, seedHead: 1, seedShare: 0.52, stiffness: 0.45, clump: 0.9, clumpScale: 1.2, tussock: 0.48, disorder: 0.85,
     color: "#597a49", tipTint: [1.08, 1.02, 0.86], seedTint: [2.25, 2.22, 2.15], rootShade: 0.42, variation: 0.2, dry: 0.18, sheen: 0.35, edgeBlend: 0.75,
     blooms: [],
   }),
   pendulousSedge: turf("Pendulous sedge", 5, {
+    seedShape: "spike",
     height: 0.68, heightSpread: 0.58, density: 0.92, tufted: true, width: 0.0075, widthSpread: 0.0022, tip: "point",
     splay: 1.15, droop: 1.35, twist: 0.65, seedHead: 1, seedShare: 0.36, stiffness: 0.28, clump: 1, clumpScale: 1.5, tussock: 0.45, disorder: 0.9,
     color: "#4b7638", tipTint: [1.08, 1.06, 0.92], seedTint: [1.22, 1.15, 0.78], rootShade: 0.36, variation: 0.18, dry: 0.1, sheen: 0.65, edgeBlend: 0.8,
     blooms: [],
   }),
   crestedDogsTail: turf("Crested dog's-tail", 4, {
+    seedShape: "spike",
     height: 0.28, heightSpread: 0.62, density: 0.85, tufted: true, width: 0.0024, widthSpread: 0.0009, tip: "point",
     splay: 0.75, droop: 0.75, twist: 0.7, seedHead: 1, seedShare: 0.38, stiffness: 0.42, clump: 0.65, tussock: 0.18, disorder: 0.95,
     color: "#6c914d", tipTint: [1.09, 1.07, 0.92], seedTint: [1.46, 1.38, 0.96], rootShade: 0.42, variation: 0.2, dry: 0.15, sheen: 0.35, edgeBlend: 0.9,
     blooms: [],
   }),
   lymeGrass: turf("Lyme-grass", 5, {
+    seedShape: "spike",
     height: 0.74, heightSpread: 0.48, density: 0.95, tufted: true, width: 0.0062, widthSpread: 0.0018, tip: "point",
     splay: 0.6, droop: 0.42, twist: 0.35, seedHead: 1, seedShare: 0.32, stiffness: 0.68, clump: 1, clumpScale: 1.8, tussock: 0.78, disorder: 0.65,
     color: "#6d9387", tipTint: [1.12, 1.1, 0.94], seedTint: [1.55, 1.44, 1.12], rootShade: 0.48, variation: 0.18, dry: 0.22, sheen: 0.55, edgeBlend: 0.8,

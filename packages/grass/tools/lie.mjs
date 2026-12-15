@@ -50,6 +50,7 @@ const proc = spawn(
   chrome,
   [
     ...(headed ? [] : ["--headless=new"]),
+    "--mute-audio",
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--no-first-run",

@@ -168,6 +168,28 @@ function textureNodesOf(root: THREE.Node): THREE.TextureNode[] {
   return found;
 }
 
+test("a subcell cut shifts the field without enlarging the map or affecting later paint", () => {
+  const ids = Uint8Array.from({ length: 48 }, (_, i) => Number(i % 12 >= 6));
+  const grid = { ids, nx: 12, nz: 4, x0: -3, z0: 10, cell: 0.5 };
+  const sm = speciesMap(grid, 2);
+  const node = textureNodesOf(sm.sample(vec2(0, 11)).species as unknown as THREE.Node)[0];
+  const texture = node.value as THREE.DataArrayTexture;
+  const green = () => (texture.image.data as Uint8Array)[4 * (12 + 5)];
+  const initial = green();
+  let reads = 0;
+  sm.moveTo({ ...grid, surfaceAt(x, z) {
+    reads++;
+    assert.ok(x > -0.5 && x < 0.5 && z > 10 && z < 12);
+    return Number(x >= 0.125);
+  } });
+  assert.ok(reads > 0);
+  assert.ok(green() > initial);
+  assert.equal(node.value, texture);
+  sm.set(ids);
+  assert.equal(green(), initial);
+  sm.dispose();
+});
+
 test("every lookup a source made, for any material, reads the hole the source was last put on, and none is kept by the source", () => {
   const xz = vec2(positionWorld.x, positionWorld.z);
   const fm = fieldMap(fields(1));

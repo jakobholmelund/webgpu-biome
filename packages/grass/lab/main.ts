@@ -9,14 +9,33 @@
 //   ?plot=3      the whole plot one species (its row)
 //   ?eye=0.15    start at this eye height (m)
 //   ?show=blade  start on a specimen: blade, plant, tuft or clump
+//   ?scene=links-in-seed&show=clump&overhead  start above the fescue
+//   ?living=off  use the original field and leaf shaders
+//   ?scene=golf-green&camera=putt&condition=dew   one lie, five views
+//   &materials=generated   start with the Golf Turf pictures (M to switch)
+//   &materials=full        include normal, roughness and occlusion maps
+//   &canopy=on             directional canopy lighting and subpixel filtering (C)
+//   &stillwater=on        temporal reconstruction and adaptive blades (T)
+//   &camera=green-collar  inspect a cut line without moving the ball
+//   &macro=on             close-up blade shape, lighting and motion filtering (R)
+//   &edges=on             Mowing Edges (X), includes Course Scale
+//   &course=on            Course Scale (B)
+//   &truth=on             Ground Truth (V)
+//   &rough=off   compare the tall cut without Living Rough
+//   &turf=off    compare that cut without the turf and ball changes
 
 import * as THREE from "three/webgpu";
 import { dot, float, length, max, mix, normalWorld, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
-import { DEFAULT_TRANSITIONS, FLOWERS, GRASS_PRESETS, applyPreset, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, parseSpecies, heightAt, heightGrid, mowStripes, speciesMap, thingMiddleFor } from "../src/index";
+import { DEFAULT_TRANSITIONS, FLOWERS, GRASS_PRESETS, applyPreset, GRASSES, type GrassDistance, type GrassName, type GrassTransitions, MAX_BLOOMS, MAX_LEAF_TEXTURES, TURF_SPECIES, finePlace, grassRanks, probePlacement, rankOf, resolveDistance, resolveTransitions, type Species, type SpecimenKind, checkSpecies, cloneSpecies, createGrass, createStillwater, parseSpecies, heightAt, heightGrid, mowStripes, MOW_PATTERNS, speciesMap, thingMiddleFor } from "../src/index";
 import { LEAF_ART } from "./leafart";
+import { turfContacts, type ContactAction } from "./contact";
+import { BALL_RADIUS, ballMaterial, ballShadow } from "./ball";
+import { TURF_SHOTS, studyCamera, type TurfShot } from "./turfStudy";
+import { golfMaterials } from "./materials";
+import { CONDITIONS, conditionKey, conditionSpecies, courseMower, turfWear, type Condition } from "./turf";
 import { type PlotLayout, TURF_LAYOUT, makeHeights, makeMap } from "./world";
-import { SCENES, type Scene } from "./scenes";
+import { SCENES, TURF_VIEWS, TURF_INSPECTIONS, type TurfInspection, type TurfView, type Scene } from "./scenes";
 import { type ReferenceCard, type StudioRefView, referencesForSpecies } from "./reference";
 import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.ts";
 
@@ -24,7 +43,7 @@ import { connectStudio, yieldToPage } from "../../../tooling/studio/lab-client.t
 // (v3: the lab starts from the named turf grasses, eight of them.)
 const STORE_KEY = "grass-lab-preset-v3";
 /** Which lab this is, shown in the status strip: so a picture of it says what was drawn. Change it with the grass. */
-const LAB_BUILD = "b76";
+const LAB_BUILD = "b99";
 const query = new URLSearchParams(location.search);
 /** The most species a scene of the lab's has. */
 const LAB_ROWS = 16;
@@ -33,7 +52,7 @@ interface Preset {
   version: 1;
   species: Species[];
   style: { broad: number; flat: number };
-  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes?: number; mown?: boolean };
+  look: { clumpSize: number; macro: number; edgeWobble: number; groundShade: number; stripes?: number; growth?: number; mown?: boolean; wet?: number };
   distance?: Partial<GrassDistance>;
   transitions?: Partial<GrassTransitions>;
 }
@@ -46,6 +65,14 @@ function fail(text: string): never {
 
 async function start() {
   const canvas = document.getElementById("view") as HTMLCanvasElement;
+  const study = document.getElementById("green-study") as HTMLDialogElement;
+  const studies = import.meta.glob<string>(["./reference/green-{low,high}.jpg", "./reference/collar.jpg"], { eager: true, query: "?url", import: "default" });
+  const studyUrl = (key: TurfShot) => studies[key === "collar" ? "./reference/collar.jpg" : `./reference/green-${key}.jpg`];
+  const shotsFor = (scene?: string) => {
+    const shots: [string, TurfShot][] = scene === "golf-collar" ? [["High angle", "collar"]]
+      : scene === "golf-green" ? [["Low angle", "low"], ["High angle", "high"]] : [];
+    return shots.filter(([, key]) => studyUrl(key));
+  };
   if (!("gpu" in navigator)) fail("This page needs WebGPU, which this browser does not have.");
   // (Timestamps: the graphics card times its own passes, for the benchmark. They cost a little.)
   // (Not see-through: a far leaf is drawn with less than its whole pixel (alpha to coverage), and on a
@@ -116,7 +143,22 @@ async function start() {
     const sum = sin(xz.x.mul(0.11).add(t.mul(0.3))).add(sin(xz.y.mul(0.09).sub(t.mul(0.21)))).add(sin(xz.x.add(xz.y).mul(0.05).add(t.mul(0.1))));
     return mix(float(1), float(1).sub(smoothstep(float(0.5), float(1.3), sum).mul(0.85)), uClouds.x);
   };
-  const grass = createGrass({ height: heightGrid(heights), map, mow, species, world: { sun: cloudShade } });
+  const livingFields = query.get("living") !== "off";
+  const turf = livingFields && query.get("turf") !== "off";
+  const shade = ballShadow(skySun);
+  const marks = turfWear();
+  const materials = golfMaterials(skySun);
+  const course = courseMower(mow);
+  const world = turf ? {
+    sun: (xz: THREE.Node<"vec2">) => cloudShade(xz).mul(shade.sun(xz)), sky: shade.sky,
+    wear: marks.wear, wearColor: materials.wearColor, tint: materials.tint, groundLight: materials.groundLight,
+  } : { sun: cloudShade };
+  const grass = createGrass({ livingFields: livingFields && { cutTurf: turf, canopy: turf, stillwater: turf, groundTruth: turf, courseScale: turf, mowingEdges: turf, macroRealism: turf, turfDetail: turf, livingRough: turf }, height: heightGrid(heights), map, mow: turf ? course.source : mow, species, world });
+  grass.look.canopy = false;
+  grass.look.stillwater = false;
+  grass.look.groundTruth = false;
+  grass.look.courseScale = false;
+  grass.look.macroRealism = false;
   scene.add(grass.object);
 
   // The ground: the plot's heights as a mesh, coloured and lit as the grass on it is.
@@ -156,7 +198,10 @@ async function start() {
   const view = { x: 10.6, z: 21, eye: eyeAsked > 0 ? eyeAsked : 0.5, yaw: 0.36, pitch: -0.13, fov: 50 };
   // (?at=x,z,eye,yaw,pitch,fov: exactly a view, as "Copy view" writes it.)
   const atAsked = (query.get("at") ?? "").split(",").map(Number);
-  if (atAsked.length === 6 && atAsked.every(Number.isFinite)) [view.x, view.z, view.eye, view.yaw, view.pitch, view.fov] = atAsked;
+  const requestedView = atAsked.length === 6 && atAsked.every(Number.isFinite) ? {
+    x: atAsked[0], z: atAsked[1], eye: atAsked[2], yaw: atAsked[3], pitch: atAsked[4], fov: atAsked[5],
+  } : undefined;
+  Object.assign(view, requestedView);
   // (A sun a third of the way up and off to one side: light that rakes the grass and comes through it.)
   const light = { sunAzimuth: 300, sunElevation: 32, windHeading: 70, windSpeed: 3 };
   const sunAsked = (query.get("sun") ?? "").split(",").map(Number);
@@ -169,25 +214,34 @@ async function start() {
   scene.add(specimen.object);
 
   // A golf ball, for the scenes that have something lying in the grass.
-  const BALL_RADIUS = 0.021335;
-  const ballMat = new THREE.MeshBasicNodeMaterial();
-  ballMat.colorNode = vec4(vec3(0.93).mul(grass.light(normalWorld)), 1);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 48, 32), ballMat);
+  const skyFill = uniform(0.82);
+  const ballMat = turf ? ballMaterial(skySun, skyFill) : new THREE.MeshBasicNodeMaterial();
+  if (!turf) ballMat.colorNode = vec4(vec3(0.93).mul(grass.light(normalWorld)), 1);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 80, 48), ballMat);
   ball.visible = false;
   let ballOn = false;
   scene.add(ball);
   /** The ball as it is set: there or not, how far before the eye, how much of it stands above the grass, how much the grass before it is kept clear of. */
   const ballSet = { on: false, ahead: 0.45, showing: 0.47, uncover: 0.55 };
-  const placeBall = () => {
+  const placeBall = (x = view.x - Math.sin(view.yaw) * ballSet.ahead, z = view.z - Math.cos(view.yaw) * ballSet.ahead) => {
     ballOn = ballSet.on;
-    if (!ballSet.on) return grass.setThings([]);
-    const x = view.x - Math.sin(view.yaw) * ballSet.ahead;
-    const z = view.z - Math.cos(view.yaw) * ballSet.ahead;
+    if (!ballSet.on) {
+      shade.centre.value.w = 0;
+      return grass.setThings([]);
+    }
     const id = plotGrid.ids[Math.floor((z - plotGrid.z0) / plotGrid.cell) * plotGrid.nx + Math.floor((x - plotGrid.x0) / plotGrid.cell)];
     const tall = species[id]?.height ?? 0;
-    ball.position.set(x, heightAt(heights, x, z) + thingMiddleFor(tall, BALL_RADIUS, ballSet.showing), z);
+    const middle = thingMiddleFor(tall, BALL_RADIUS, ballSet.showing);
+    ball.position.set(x, heightAt(heights, x, z) + middle, z);
+    shade.centre.value.set(x, Math.max(0, middle - tall * 0.8) / BALL_RADIUS, z, 1);
+    const delta = 0.05;
+    shade.slope.value.set(
+      (heightAt(heights, x + delta, z) - heightAt(heights, x - delta, z)) / (2 * delta),
+      (heightAt(heights, x, z + delta) - heightAt(heights, x, z - delta)) / (2 * delta),
+    );
     grass.setThings([{ x, y: ball.position.y, z, radius: BALL_RADIUS, keepSeen: ballSet.uncover }]);
   };
+  const contacts = turfContacts(grass, ball, placeBall);
   const setBall = (b: Scene["ball"] | null) => {
     Object.assign(ballSet, { on: !!b }, b ?? {});
     placeBall();
@@ -202,7 +256,8 @@ async function start() {
   scene.add(stand);
   const KINDS: Record<string, SpecimenKind | null> = { "The plot": null, "One blade": "blade", "One plant": "plant", "One tuft": "tuft", "One clump": "clump" };
   const asked = query.get("show");
-  const bench = { show: Object.keys(KINDS).find((label) => KINDS[label] === asked) ?? "The plot", another: 1, yaw: 0.7, pitch: 0.22, zoom: 1 };
+  const requestedShow = Object.keys(KINDS).find((label) => KINDS[label] === asked);
+  const bench = { show: requestedShow ?? "The plot", another: 1, yaw: 0.7, pitch: 0.22, zoom: 1 };
 
   // The leaves' pictures: the lab's own, and any brought in from files.
   const pictures: Record<string, CanvasImageSource> = Object.fromEntries(Object.entries(LEAF_ART).map(([name, art]) => [name, art.picture()]));
@@ -212,10 +267,20 @@ async function start() {
   // the species changes; or, for a species given one, a picture from a file.
   const groundFromFile = new Set<number>();
   const bakeTimers = new Map<number, number>();
-  const bakeSoon = (row: number, wait = 500) => {
-    if (groundFromFile.has(row)) return;
+  const modes = ["procedural", "generated", "full"] as const;
+  type MaterialMode = typeof modes[number];
+  let materialMode: MaterialMode = modes.find(mode => mode === query.get("materials")) ?? "procedural";
+  let generated = false;
+  let baking = Promise.resolve();
+  const procedural = (row: number) => !groundFromFile.has(row) && !(generated && row < materials.rows);
+  const bake = (row: number) => {
     clearTimeout(bakeTimers.get(row));
-    bakeTimers.set(row, window.setTimeout(() => void grass.bakeGround(renderer, row), wait));
+    if (procedural(row)) return baking = grass.bakeGround(renderer, row);
+  };
+  const bakeSoon = (row: number, wait = 500) => {
+    materials.tile(row, groundFromFile.has(row) ? 0 : species[row].groundTile);
+    clearTimeout(bakeTimers.get(row));
+    if (procedural(row)) bakeTimers.set(row, window.setTimeout(() => bake(row), wait));
   };
   const bakeAll = () => species.forEach((_, row) => bakeSoon(row, 0));
   const groundPicker = document.createElement("input");
@@ -223,8 +288,8 @@ async function start() {
   groundPicker.accept = "image/*";
   const keys = new Set<string>();
   addEventListener("keydown", (e) => {
-    if ((e.target as HTMLElement).closest?.("input, textarea, select")) return;
-    keys.add(e.key.toLowerCase());
+    if ((e.target as HTMLElement).closest?.("input:not(#turf-canopy, #turf-stillwater, #turf-truth, #turf-course, #turf-macro, #turf-rough, #turf-edges, #edge-parts input, #macro-parts input), textarea, select")) return;
+    if (!study.open) keys.add(e.key.toLowerCase());
   });
   addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
   addEventListener("blur", () => keys.clear());
@@ -278,7 +343,7 @@ async function start() {
     version: 1,
     species: cloneSpecies(species),
     style: { ...grass.style },
-    look: { clumpSize: grass.look.clumpSize, macro: grass.look.macro, edgeWobble: grass.look.edgeWobble, groundShade: grass.look.groundShade, stripes: grass.look.stripes, mown: grass.look.mown },
+    look: { clumpSize: grass.look.clumpSize, macro: grass.look.macro, edgeWobble: grass.look.edgeWobble, groundShade: grass.look.groundShade, stripes: grass.look.stripes, growth: grass.look.growth, mown: grass.look.mown, wet: grass.look.wet },
     distance: { ...grass.distance },
     transitions: { ...grass.transitions },
   });
@@ -293,8 +358,9 @@ async function start() {
     if (!num(p.style, ["broad", "flat"]) || !num(p.look, ["clumpSize", "macro", "edgeWobble", "groundShade"])) return "style or look is missing a number";
     species = read.species;
     Object.assign(grass.style, { broad: p.style!.broad, flat: p.style!.flat });
-    Object.assign(grass.look, { clumpSize: p.look!.clumpSize, macro: p.look!.macro, edgeWobble: p.look!.edgeWobble, groundShade: p.look!.groundShade, stripes: Number.isFinite(p.look!.stripes) ? p.look!.stripes : 1, mown: p.look!.mown === true });
+    Object.assign(grass.look, { clumpSize: p.look!.clumpSize, macro: p.look!.macro, edgeWobble: p.look!.edgeWobble, groundShade: p.look!.groundShade, stripes: Number.isFinite(p.look!.stripes) ? p.look!.stripes : 1, growth: Number.isFinite(p.look!.growth) ? p.look!.growth : 1, mown: p.look!.mown === true });
     Object.assign(grass.distance, resolveDistance(p.distance));
+    grass.look.wet = Number.isFinite(p.look?.wet) ? p.look!.wet! : 0;
     Object.assign(grass.transitions, resolveTransitions(p.transitions));
     grass.setSpecies(species);
     rebuildSpecies();
@@ -399,7 +465,7 @@ async function start() {
   shownAs(transitionsPanel, grass.transitions, "groundShadow", 100, 0, 100, "ground pile shadows (%)").onChange(save);
   transitionsPanel.add(grass.transitions, "groundGraze", 0.05, 1, 0.01).name("ground sight lowest rise").onChange(save);
   transitionsPanel.add(grass.transitions, "groundGrainTo", 1, 35, 0.5).name("ground tip grain to (m)").onChange(save);
-  shownAs(transitionsPanel, grass.transitions, "edgeRamp", 100, 0, 100, "border height ramp (cm)").onChange(save);
+  shownAs(transitionsPanel, grass.transitions, "edgeRamp", 100, 0, 100, "unmown edge ramp (cm)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "edgeBlendScale", 100, 0, 300, "border straying (%)").onChange(save);
   transitionsPanel.add({ reset: () => { Object.assign(grass.transitions, DEFAULT_TRANSITIONS); refreshNumbers(); save(); } }, "reset").name("Reset transitions");
   // (The presets, `GRASS_PRESETS`: what each sets of the look and of these.)
@@ -408,20 +474,21 @@ async function start() {
   const fieldPanel = sceneGui.addFolder("Field");
   shownAs(fieldPanel, grass.look, "clumpSize", 100, 20, 300, "clump size (cm)").onChange(save);
   shownAs(fieldPanel, grass.look, "macro", 100, 0, 100, "colour drift (%)").onChange(save);
+  if (livingFields) shownAs(fieldPanel, grass.look, "growth", 100, 0, 100, "growth patterns (%)").onChange(save);
   shownAs(fieldPanel, grass.look, "site", 100, 0, 100, "colour follows the ground (%)");
   shownAs(fieldPanel, grass.look, "edgeWobble", 100, 0, 60, "border wobble (cm)").onChange(save);
   shownAs(fieldPanel, grass.look, "groundShade", 100, 50, 110, "ground under it (%)").onChange(save);
   // How the plot was mown: it shows on the species the mower lays over (Species, Behaviour).
   const ballPanel = sceneGui.addFolder("A ball in the grass");
-  ballPanel.add(ballSet, "on").name("a ball before the eye").onChange(placeBall);
-  shownAs(ballPanel, ballSet, "showing", 100, 0, 100, "its lie: showing above the grass (%)").onChange(placeBall);
-  shownAs(ballPanel, ballSet, "uncover", 100, 0, 100, "kept in sight from the eye (%)").onChange(placeBall);
-  shownAs(ballPanel, ballSet, "ahead", 100, 20, 300, "before the eye (cm)").onChange(placeBall);
-  shownAs(ballPanel, grass.look, "wet", 100, 0, 100, "wet grass, for a trail through it (%)");
+  ballPanel.add(ballSet, "on").name("a ball before the eye").onChange(() => placeBall());
+  shownAs(ballPanel, ballSet, "showing", 100, 0, 100, "its lie: showing above the grass (%)").onChange(() => placeBall());
+  shownAs(ballPanel, ballSet, "uncover", 100, 0, 100, "kept in sight from the eye (%)").onChange(() => placeBall());
+  shownAs(ballPanel, ballSet, "ahead", 100, 8, 5000, "before the eye (cm)").onChange(() => placeBall());
+  shownAs(ballPanel, grass.look, "wet", 100, 0, 100, "wet grass (%)");
   const mowPanel = sceneGui.addFolder("Mowing");
   mowPanel.add(grass.look, "mown").name("mown in stripes").onChange(save);
   mowPanel.add(mow, "width", 0.4, 6).name("pass width (m)").decimals(1);
-  mowPanel.add(mow, "heading", 0, 180, 1).name("heading (°)");
+  mowPanel.add(mow, "heading", -180, 180, 1).name("heading (°)");
   shownAs(mowPanel, grass.look, "stripes", 100, 0, 150, "how much it shows (%): 100 is as the light makes it").onChange(save);
 
   // The bar: what is looked at, and from where.
@@ -473,11 +540,37 @@ async function start() {
     q.set("sun", `${light.sunAzimuth},${light.sunElevation}`);
     q.set("size", `${canvas.width}x${canvas.height}`);
     q.set("build", LAB_BUILD);
+    if (!livingFields) q.set("living", "off");
+    else if (!turf) q.set("turf", "off");
+    const sc = SCENES[at.scene];
+    if (sc?.turfView) {
+      q.set("scene", sc.id);
+      q.set("condition", condition.value);
+      if (grass.look.canopy) q.set("canopy", "on");
+      if (temporalOn) q.set("stillwater", "on");
+      q.set("rough", grass.look.livingRough ? "on" : "off");
+      if (grass.look.macroRealism) q.set("macro", "on");
+      for (const key of macroParts) if (!grass.look[key]) q.set(key, "off");
+      if (grass.look.courseScale) {
+        q.set("course", "on");
+        if (grass.look.mowingEdges) q.set("edges", "on");
+        for (const key of edgeParts) if (!grass.look[key]) q.set(key, "off");
+        q.set("pattern", mow.pattern);
+        q.set("grain", mow.previousPattern + "," + mow.previousHeading);
+      }
+      if (grass.look.groundTruth) q.set("truth", "on");
+      if (generated) q.set("materials", materialMode);
+      q.set("mow", `${mow.width},${mow.heading}`);
+      q.set("lie", [ball.position.x, ball.position.z, ballSet.showing, ballSet.uncover, Number(ballSet.on)].join(","));
+      const camera = turfViews.find(key => TURF_VIEWS[key].ahead === ballSet.ahead);
+      if (camera) q.set("camera", camera);
+      if (inspection.value) q.set("inspect", inspection.value);
+    }
     q.set("preset", JSON.stringify(preset()));
     navigator.clipboard.writeText(`${location.origin}${location.pathname}?${q.toString()}`).then(() => said("The link to this view is copied."), () => said("The link could not be copied."));
   });
   addEventListener("keydown", (e) => {
-    if (e.key.toLowerCase() !== "h" || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest?.("input, textarea, select")) return;
+    if (study.open || e.key.toLowerCase() !== "h" || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest?.("input, textarea, select")) return;
     setBare(!document.body.classList.contains("bare"));
   });
   for (const b of el("tabs").querySelectorAll("button")) {
@@ -491,11 +584,11 @@ async function start() {
 
   // The species: the rail to choose one, the inspector to change it.
   const chosen = { row: Math.max(0, Math.min(species.length - 1, field.plot >= 0 ? field.plot : 2)) };
-  const tallLabel = (m: number) => (m < 0.02 ? `${(m * 1000).toFixed(1).replace(/\.0$/, "")} mm` : `${(m * 100).toFixed(0)} cm`);
+  const tallLabel = (m: number) => (m < 0.05 ? `${(m * 1000).toFixed(1).replace(/\.0$/, "")} mm` : `${(m * 100).toFixed(0)} cm`);
   const setPlot = (row: number) => {
     field.plot = row;
     plotGrid = makeMap(row >= 0 ? row : null, species.length, plotLayout);
-    map.set(plotGrid.ids);
+    map.moveTo(plotGrid);
     // (The grass's picture of how tall it stands is drawn again only when told: shadows and the lie follow the new plot.)
     grass.mapChanged();
     el("fill").setAttribute("aria-pressed", String(row >= 0));
@@ -667,7 +760,7 @@ async function start() {
       return f;
     };
     const standPanel = folder("Stand");
-    shownAs(standPanel, s, "height", 100, 0.3, 90, "height (cm)", 1).onChange(changed);
+    shownAs(standPanel, s, "height", 100, 0.3, 90, "height (cm)", 2).onChange(changed);
     shownAs(standPanel, s, "heightSpread", 100, 0, 100, "height spread (%)").onChange(changed);
     // (100% is a full sward; above it, more leaves to a plant.)
     shownAs(standPanel, s, "density", 100, 5, 200, "density (%)").onChange(changed);
@@ -682,6 +775,7 @@ async function start() {
     shownAs(leafPanel, s, "twist", 60, 0, 60, "twist (°)").onChange(changed);
     shownAs(leafPanel, s, "seedHead", 100, 0, 100, "seed head (%)").onChange(changed);
     shownAs(leafPanel, s, "seedShare", 100, 0, 100, "stems in seed (%)").onChange(changed);
+    if (livingFields) leafPanel.add(s, "seedShape", ["plain", "panicle", "spike", "plume", "cotton"]).name("seed shape").onChange(changed);
     shownAs(leafPanel, s, "stem", 100, 0, 100, "round stem (%)").onChange(changed);
     shownAs(leafPanel, s, "flower", 100, 0, 100, "stems in flower (%)").onChange(changed);
     const habitPanel = folder("Behaviour");
@@ -784,7 +878,11 @@ async function start() {
     shownAs(groundPanel, s, "groundDetail", 100, 0, 100, "leaves lying on it (%)").onChange(changed);
     shownAs(groundPanel, s, "groundTile", 100, 10, 300, "its picture covers (cm)").onChange(changed);
     groundPanel.add({ file: () => groundPicker.click() }, "file").name("A picture from a file…");
-    groundPanel.add({ own: () => { groundFromFile.delete(chosen.row); bakeSoon(chosen.row, 0); } }, "own").name("Made from the species");
+    groundPanel.add({ own: () => {
+      groundFromFile.delete(chosen.row);
+      if (generated && chosen.row < materials.rows) void setTurfMaterials(materialMode, true);
+      else bakeSoon(chosen.row, 0);
+    } }, "own").name("Restore ground");
     refreshRail();
     setBench();
   }
@@ -793,8 +891,15 @@ async function start() {
     groundPicker.value = "";
     if (!file) return;
     try {
-      grass.setGroundPicture(chosen.row, await createImageBitmap(file));
-      groundFromFile.add(chosen.row);
+      const row = chosen.row;
+      const list = species;
+      const image = await createImageBitmap(file);
+      if (list === species) {
+        grass.setGroundPicture(row, image);
+        groundFromFile.add(row);
+        materials.tile(row, 0);
+      }
+      image.close();
     } catch {
       said(`${file.name} could not be read as a picture.`);
     }
@@ -804,25 +909,313 @@ async function start() {
   refreshShow();
 
   // The gallery: its scenes, each one press. A scene sets everything the lab has.
-  const LOOK_AS_MADE = { site: 0.5, mown: false, depth: 0.5, clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45 };
+  const LOOK_AS_MADE = { growth: 1, site: 0.5, mown: false, depth: 0.5, clumpSize: 0.85, macro: 0.3, edgeWobble: 0.03, groundShade: 1, stripes: 1, shadow: 0.6, occlusion: 0.45, wet: 0, strains: 0.5 };
   const gallery = el<HTMLDialogElement>("gallery");
+  let linkedPreset: Preset | undefined;
   const at = { scene: -1 };
+  const stillwater = el<HTMLInputElement>("turf-stillwater");
+  stillwater.checked = query.get("stillwater") === "on";
+  let temporal: ReturnType<typeof createStillwater> | undefined;
+  let temporalOn = false;
+  let releaseHistory = 0;
+  const disposeHistory = () => {
+    temporal?.dispose();
+    temporal = undefined;
+  };
+  const setStillwater = (on: boolean) => {
+    stillwater.checked = on;
+    temporalOn = turf && !!SCENES[at.scene]?.turfView && on;
+    grass.look.stillwater = temporalOn;
+    el("turf-contacts").hidden = !temporalOn;
+    clearTimeout(releaseHistory);
+    if (!temporalOn) {
+      contacts.finish();
+      if (temporal) releaseHistory = window.setTimeout(disposeHistory, 5000);
+    }
+    temporal?.reset();
+  };
+  stillwater.addEventListener("change", () => setStillwater(stillwater.checked));
+  window.addEventListener("pagehide", e => { if (!e.persisted) disposeHistory(); });
+  const pattern = el<HTMLSelectElement>("turf-pattern");
+  const parsePattern = (s?: string | null) => MOW_PATTERNS.find(p => p === s) ?? "diamond";
+  mow.pattern = parsePattern(query.get("pattern"));
+  pattern.value = mow.pattern;
+  pattern.addEventListener("change", () => {
+    mow.pattern = parsePattern(pattern.value);
+    temporal?.reset();
+  });
+  const roughToggle = el<HTMLInputElement>("turf-rough");
+  roughToggle.checked = query.get("rough") !== "off";
+  const setLivingRough = (on: boolean) => {
+    roughToggle.checked = on;
+    grass.look.livingRough = turf && !!SCENES[at.scene]?.turfView && on;
+    temporal?.reset();
+    if (grass.look.livingRough) void grass.loadRoughMaterial().catch(() => {
+      said("Couldn’t load the rough material. Using procedural ground.");
+    });
+  };
+  roughToggle.addEventListener("change", () => setLivingRough(roughToggle.checked));
+  const macro = el<HTMLInputElement>("turf-macro");
+  const macroParts = ["turfDetail", "bladeProfile", "transmission", "microShadows", "motionFilter"] as const;
+  macro.checked = query.get("macro") === "on";
+  const setMacroRealism = (on: boolean) => {
+    macro.checked = on;
+    grass.look.macroRealism = turf && !!SCENES[at.scene]?.turfView && on;
+    el<HTMLFieldSetElement>("macro-parts").disabled = !grass.look.macroRealism;
+    temporal?.reset();
+  };
+  macro.addEventListener("change", () => setMacroRealism(macro.checked));
+  const edgeParts = ["edgeShadows", "edgeHighlights", "edgeOverhang", "cutTexture", "edgeFilter"] as const;
+  for (const key of [...macroParts, ...edgeParts]) {
+    const input = el<HTMLInputElement>(key);
+    input.checked = grass.look[key] = query.get(key) !== "off";
+    input.addEventListener("change", () => {
+      grass.look[key] = input.checked;
+      temporal?.reset();
+    });
+  }
+  const scale = el<HTMLInputElement>("turf-course");
+  const edges = el<HTMLInputElement>("turf-edges");
+  edges.checked = query.get("edges") === "on";
+  scale.checked = query.get("course") === "on" || edges.checked;
+  const syncEdges = () => {
+    grass.look.mowingEdges = edges.checked && grass.look.courseScale;
+    el<HTMLFieldSetElement>("edge-parts").disabled = !grass.look.mowingEdges;
+    temporal?.reset();
+  };
+  const setCourseScale = (on: boolean) => {
+    scale.checked = on;
+    grass.look.courseScale = turf && !!SCENES[at.scene]?.turfView && on;
+    pattern.hidden = !grass.look.courseScale;
+    if (!on) edges.checked = false;
+    syncEdges();
+  };
+  scale.addEventListener("change", () => setCourseScale(scale.checked));
+  const setMowingEdges = (on: boolean) => {
+    edges.checked = on;
+    if (on && !scale.checked) setCourseScale(true);
+    else syncEdges();
+  };
+  edges.addEventListener("change", () => setMowingEdges(edges.checked));
+  const truth = el<HTMLInputElement>("turf-truth");
+  truth.checked = query.get("truth") === "on";
+  const setGroundTruth = (on: boolean) => {
+    truth.checked = on;
+    grass.look.groundTruth = turf && !!SCENES[at.scene]?.turfView && on;
+    temporal?.reset();
+  };
+  truth.addEventListener("change", () => setGroundTruth(truth.checked));
+  const canopy = el<HTMLInputElement>("turf-canopy");
+  canopy.checked = query.get("canopy") === "on";
+  const setCanopy = (on: boolean) => {
+    temporal?.reset();
+    canopy.checked = on;
+    grass.look.canopy = turf && !!SCENES[at.scene]?.turfView && on;
+  };
+  canopy.addEventListener("change", () => setCanopy(canopy.checked));
+  const materialBar = el("turf-materials");
+  let tiles: ReturnType<typeof materials.load> | undefined;
+  let maps: Promise<boolean> | undefined;
+  const surfaceReady = () => maps ??= materials.loadSurface().then(() => true, () => {
+    maps = undefined;
+    return false;
+  });
+  let materialChange = Promise.resolve();
+  let revision = 0;
+  const setTurfMaterials = (mode: MaterialMode, reset = false) => {
+    const use = turf && !!SCENES[at.scene]?.turfView && mode !== "procedural";
+    if (!reset && mode === materialMode && use === generated) return materialChange;
+    const install = reset || !generated || !materials.enabled.value;
+    materialMode = mode;
+    generated = use;
+    temporal?.reset();
+    const current = ++revision;
+    refreshMaterials();
+    materialBar.setAttribute("aria-busy", "true");
+    materialChange = (async () => {
+      if (use) {
+        // A queued procedural bake may still write a row after a switch.
+        // Finish it before replacing the four layers together.
+        const [layers, available] = await Promise.all([
+          tiles ??= materials.load().catch(error => { tiles = undefined; throw error; }),
+          mode === "full" ? surfaceReady() : true,
+          baking,
+        ]);
+        if (current !== revision) return;
+        if (!available) {
+          materialMode = "generated";
+          refreshMaterials();
+          said("Couldn’t load surface maps. Using generated colour and height.");
+        }
+        if (install) layers.forEach((layer, row) => {
+          if (species[row] && !groundFromFile.has(row)) {
+            materials.tile(row, species[row].groundTile);
+            grass.setGroundLayer(row, layer);
+          }
+        });
+      } else if (!reset) {
+        await Promise.all(species.slice(0, materials.rows).map((_, row) => bake(row)));
+      }
+      if (current === revision) {
+        materials.enabled.value = Number(use);
+        materials.full.value = Number(use && materialMode === "full");
+      }
+    })().catch(() => {
+      if (current !== revision) return;
+      said("Couldn’t load Golf Turf materials. Using procedural turf.");
+      return setTurfMaterials("procedural");
+    }).finally(() => {
+      if (current === revision) materialBar.setAttribute("aria-busy", "false");
+    });
+    return materialChange;
+  };
+  const refreshMaterials = segment<MaterialMode>(materialBar, [["Procedural", "procedural"], ["Generated", "generated"], ["Full", "full"]],
+    () => materialMode, mode => void setTurfMaterials(mode));
+  const condition = el<HTMLSelectElement>("turf-condition");
+  for (const [key, label] of Object.entries(CONDITIONS)) condition.add(new Option(label, key));
+  const setTurfCondition = (key: Condition) => {
+    const sc = SCENES[at.scene];
+    if (!turf || !sc?.turfView) return;
+    temporal?.reset();
+    contacts.clear();
+    condition.value = key;
+    materials.repair.value = Number(key === "repair");
+    conditionSpecies(species, sc.species, key);
+    grass.look.wet = key === "dew" ? 1 : 0;
+    grass.look.strains = key === "autumn" ? 1 : 0.5;
+    marks.set(ball.position.x, ball.position.z, sc.row < 2, key);
+    grass.setSpecies(species);
+    placeBall(ball.position.x, ball.position.z);
+    refreshRail();
+    refreshNumbers();
+    bakeAll();
+    refreshCaption();
+  };
+  condition.addEventListener("change", () => setTurfCondition(conditionKey(condition.value)));
+  const turfViews = Object.keys(TURF_VIEWS) as TurfView[];
+  // Keep the close cameras above the 60 mm canopy and aim through
+  // the crown at the lie instead of looking horizontally into the tips.
+  const framing = (key: TurfView) => {
+    const base = TURF_VIEWS[key];
+    if (SCENES[at.scene]?.id !== "golf-rough") return base;
+    if (key === "putt") return { ...base, eye: 0.36, fov: 31 };
+    if (key === "macro") return { ...base, eye: 0.135 };
+    return base;
+  };
+  const turfCamera = (key: TurfView) => {
+    const { ahead, eye, fov } = framing(key);
+    const yaw = SCENES[at.scene].view.yaw;
+    const x = ball.position.x + Math.sin(yaw) * ahead;
+    const z = ball.position.z + Math.cos(yaw) * ahead;
+    const pitch = Math.atan2(ball.position.y - heightAt(heights, x, z) - eye, ahead);
+    return { x, z, eye, yaw, pitch, fov };
+  };
+  const inspection = el<HTMLSelectElement>("turf-inspect");
+  const inspectionKeys = Object.keys(TURF_INSPECTIONS) as TurfInspection[];
+  for (const key of inspectionKeys) inspection.add(new Option(TURF_INSPECTIONS[key].label, key));
+  const inspectCamera = (key: TurfInspection) => {
+    const aim = TURF_INSPECTIONS[key];
+    const { yaw, ahead, eye, fov } = aim;
+    const x = aim.x + Math.sin(yaw) * ahead;
+    const z = aim.z + Math.cos(yaw) * ahead;
+    const rise = heightAt(heights, aim.x, aim.z) + aim.focus - heightAt(heights, x, z) - eye;
+    return { x, z, yaw, eye, fov, pitch: Math.atan2(rise, ahead) };
+  };
+  const setTurfView = (key: TurfView) => {
+    inspection.value = "";
+    refreshCaption();
+    temporal?.reset();
+    ballSet.ahead = TURF_VIEWS[key].ahead;
+    Object.assign(view, turfCamera(key));
+    refreshNumbers();
+    refreshEye();
+    refreshTurf();
+  };
+  const setInspection = (key: TurfInspection | "") => {
+    if (!key) {
+      setTurfView(turfViews.find(k => TURF_VIEWS[k].ahead === ballSet.ahead) ?? "putt");
+      return;
+    }
+    contacts.finish();
+    temporal?.reset();
+    inspection.value = key;
+    refreshCaption();
+    Object.assign(view, inspectCamera(key));
+    refreshNumbers();
+    refreshTurf();
+  };
+  el("edge-line").addEventListener("click", () => setInspection("mowing-line"));
+  el("edge-high").addEventListener("click", () => setInspection("mowing-high"));
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-edge-light]")) {
+    button.addEventListener("click", () => {
+      [light.sunAzimuth, light.sunElevation] = button.dataset.edgeLight!.split(",").map(Number);
+      refreshLight();
+      refreshNumbers();
+      temporal?.reset();
+    });
+  }
+  inspection.addEventListener("change", () => setInspection(inspection.value as TurfInspection | ""));
+  function interact(action: ContactAction) {
+    if (inspection.value && action !== "clear") setTurfView("putt");
+    if (!temporalOn) return;
+    if (action !== "clear" && ballSet.ahead > 2) setTurfView("putt");
+    if (action === "step" && view.eye < 0.3) setTurfView("address");
+    if (action === "divot" && view.eye < 0.1) setTurfView("putt");
+    if (action === "roll" && !ballSet.on) {
+      ballSet.on = true;
+      placeBall();
+    }
+    contacts.act(action, last, view.yaw, ballSet.ahead);
+    temporal?.reset();
+  }
+  for (const button of el("turf-contacts").querySelectorAll("button")) {
+    button.addEventListener("click", () => interact(button.dataset.contact as ContactAction));
+  }
+  const refreshTurf = segment<TurfView>(el("turf-views"), turfViews.map(key => [TURF_VIEWS[key].label, key]),
+    () => inspection.value ? null : turfViews.find(key => framing(key).eye === view.eye) ?? null, setTurfView);
   const refreshCaption = () => {
     const sc = SCENES[at.scene];
+    el("eye").hidden = !!sc?.turfView;
+    el("turf-views").hidden = !sc?.turfView;
+    condition.hidden = !turf || !sc?.turfView;
+    el("turf-options").hidden = condition.hidden;
+    inspection.hidden = condition.hidden;
+    el("compare-green").hidden = condition.hidden || !shotsFor(sc?.id).length;
+    materialBar.hidden = condition.hidden;
     el("caption").hidden = !sc;
     if (!sc) return;
-    el("caption-title").textContent = sc.title;
-    el("caption-blurb").textContent = sc.blurb;
+    el("caption-title").textContent = sc.turfView && species[sc.row]
+      ? sc.title.split(" · ")[0] + " · " + tallLabel(species[sc.row].height) : sc.title;
+    const inspect = sc.turfView && inspectionKeys.find(k => k === inspection.value);
+    const target = inspect && TURF_INSPECTIONS[inspect];
+    if (target) el("caption-title").textContent = target.label;
+    el("caption-blurb").textContent = target
+      ? "cuts" in target ? target.cuts.map(i => tallLabel(species[i].height)).join(" → ")
+        : "The green, collar and fairway from 75 cm above the turf."
+      : sc.blurb;
     el("caption-count").textContent = `${at.scene + 1} of ${SCENES.length}`;
     for (const card of el("gallery-cards").querySelectorAll("button")) card.setAttribute("aria-current", String(card.dataset.scene === sc.id));
   };
-  const applyScene = (index: number) => {
+  const applyScene = (index: number, fromLink = false) => {
     const sc: Scene | undefined = SCENES[(index + SCENES.length) % SCENES.length];
     if (!sc) return;
+    contacts.clear();
     at.scene = SCENES.indexOf(sc);
+    setCanopy(canopy.checked);
+    setStillwater(stillwater.checked);
+    setGroundTruth(truth.checked);
+    setCourseScale(scale.checked);
+    setMacroRealism(macro.checked);
+    setLivingRough(roughToggle.checked);
+    inspection.querySelector<HTMLOptionElement>('option[value="fairway-rough"]')!.hidden = sc.id !== "golf-rough";
+    condition.value = "fresh";
+    materials.repair.value = 0;
+    marks.set(0, 0, false, "fresh");
+    course.mode.value = sc.turfView ? (sc.row < 2 ? 1 : 2) : 0;
     species = cloneSpecies(sc.species);
     plotLayout = sc.layout ?? TURF_LAYOUT;
     groundFromFile.clear();
+    void setTurfMaterials(materialMode, true);
     grass.setSpecies(species);
     Object.assign(grass.style, sc.style ?? { broad: 0, flat: 0 });
     Object.assign(grass.look, LOOK_AS_MADE, sc.look ?? {});
@@ -831,13 +1224,50 @@ async function start() {
       mow.heading = sc.mow[1];
       grass.look.mown = true;
     }
-    Object.assign(view, sc.view);
+    if (sc.turfView) {
+      mow.previousPattern = "stripes";
+      mow.previousHeading = mow.heading + 90;
+    }
+    Object.assign(view, sc.view, fromLink && !sc.turfView ? requestedView : undefined);
     [light.sunAzimuth, light.sunElevation] = sc.sun;
     [light.windHeading, light.windSpeed] = sc.wind;
     chosen.row = Math.min(sc.row, species.length - 1);
     setPlot(sc.plot);
     setBall(sc.ball ?? null);
-    bench.show = sc.show ?? "The plot";
+    if (sc.turfView) {
+      if (fromLink && query.has("condition")) setTurfCondition(conditionKey(query.get("condition")));
+      if (fromLink) {
+        if (linkedPreset && linkedPreset.species.length === sc.species.length) {
+          species = linkedPreset.species;
+          grass.setSpecies(species);
+          Object.assign(grass.look, linkedPreset.look);
+          Object.assign(grass.style, linkedPreset.style);
+          if (plotAsked !== null && Number.isInteger(+plotAsked) && +plotAsked >= 0 && +plotAsked < species.length) setPlot(+plotAsked);
+        }
+        const passes = (query.get("mow") ?? "").split(",").map(Number);
+        if (passes.length === 2 && passes.every(Number.isFinite)) [mow.width, mow.heading] = passes;
+        if (query.has("grain")) {
+          const [prior, angle] = query.get("grain")!.split(",");
+          mow.previousPattern = parsePattern(prior);
+          if (Number.isFinite(Number(angle))) mow.previousHeading = Number(angle);
+        }
+        if (sunAsked.length === 2 && sunAsked.every(Number.isFinite)) [light.sunAzimuth, light.sunElevation] = sunAsked;
+        const lie = (query.get("lie") ?? "").split(",").map(Number);
+        if (lie.length === 5 && lie.every(Number.isFinite)) {
+          Object.assign(ballSet, { on: !!lie[4], showing: lie[2], uncover: lie[3] });
+          placeBall(lie[0], lie[1]);
+        }
+      }
+      const askedView = fromLink && turfViews.find(key => key === query.get("camera"));
+      setTurfView(askedView || sc.turfView);
+      const inspect = fromLink && inspectionKeys.find(k => k === (query.get("inspect") ?? query.get("camera")));
+      if (inspect && (inspect !== "fairway-rough" || sc.id === "golf-rough")) setInspection(inspect);
+      if (fromLink && requestedView) {
+        Object.assign(view, requestedView);
+        refreshTurf();
+      }
+    }
+    bench.show = (fromLink && requestedShow) || sc.show || "The plot";
     Object.assign(bench, { yaw: 0.7, pitch: 0.22, zoom: 1 });
     setBench();
     refreshBar();
@@ -855,7 +1285,7 @@ async function start() {
     query: "?url",
     import: "default",
   });
-  el("gallery-cards").replaceChildren(...SCENES.map((sc, i) => {
+  const cards = SCENES.map((sc, i) => {
     const card = document.createElement("button");
     card.type = "button";
     card.dataset.scene = sc.id;
@@ -884,18 +1314,115 @@ async function start() {
       gallery.close();
     });
     return card;
-  }));
+  });
+  for (const golf of [true, false]) {
+    const title = document.createElement("h2");
+    title.textContent = golf ? "Golf Turf" : "Field studies";
+    el("gallery-cards").append(title, ...cards.filter((_, i) => !!SCENES[i].turfView === golf));
+  }
   el("open-gallery").addEventListener("click", () => gallery.showModal());
   el("gallery-close").addEventListener("click", () => gallery.close());
   gallery.addEventListener("click", (e) => {
     if (e.target === gallery) gallery.close();
   });
+  // Compare on the original canvas. No second renderer or shared history
+  // between shots. The 3:2 buffer keeps the blades resolved in small panes.
+  let studyKey: TurfShot = "low";
+  let savedStudy: { camera: typeof view; sun: typeof light; x: number; z: number; macro: boolean; detail: boolean; clouds: boolean } | undefined;
+  const chooseDetail = (value: boolean) => {
+    el<HTMLInputElement>("turfDetail").checked = grass.look.turfDetail = value;
+    el("study-state").textContent = value ? "· Turf detail" : "· Original";
+    temporal?.reset();
+  };
+  const chooseShot = (key: TurfShot) => {
+    studyKey = key;
+    const shot = TURF_SHOTS[key];
+    el<HTMLImageElement>("study-image").src = studyUrl(key);
+    study.style.setProperty("--contact-x", `${100 * shot.x / 2496}%`);
+    Object.assign(view, studyCamera(key, ball.position, BALL_RADIUS,
+      (x, z) => heightAt(heights, x, z)));
+    Object.assign(light, { sunAzimuth: shot.azimuth, sunElevation: shot.elevation, windSpeed: 0 });
+    temporal?.reset();
+  };
+  const refreshDetail = segment(el("study-detail"), [["Original", false], ["Turf detail", true]], () => grass.look.turfDetail, chooseDetail);
+  const openStudy = (requested?: TurfShot) => {
+    const scene = SCENES[at.scene];
+    const shots = shotsFor(scene?.id);
+    if (study.open || !turf || !shots.length) return;
+    const key = shots.find(([, k]) => k === (requested ?? studyKey))?.[1] ?? shots[0][1];
+    if (requested && requested !== key) return;
+    if (!ballSet.on || KINDS[bench.show]) return said("Show the ball on the plot to compare the turf.");
+    contacts.finish();
+    keys.clear();
+    savedStudy = { camera: { ...view }, sun: { ...light }, x: ball.position.x, z: ball.position.z, macro: macro.checked, detail: grass.look.turfDetail, clouds: clouds.on };
+    clouds.on = false;
+    setMacroRealism(true);
+    // The normal collar scene straddles two cuts. Fill the reference
+    // frame with one cut, keeping the lie and the same physical ball.
+    if (key === "collar") placeBall(10.5, 0);
+    el("study-title").textContent = scene.title;
+    el<HTMLImageElement>("study-image").alt = key === "collar" ? "White ball on the collar" : "White ball on a putting green";
+    const angles = el("study-angle");
+    angles.replaceChildren();
+    angles.hidden = shots.length < 2;
+    const refreshShot = segment(angles, shots, () => studyKey, chooseShot);
+    chooseShot(key);
+    chooseDetail(grass.look.turfDetail);
+    refreshShot();
+    refreshDetail();
+    el("study-live").append(canvas);
+    study.showModal();
+  };
+  el("compare-green").addEventListener("click", () => openStudy());
+  el("study-zoom").addEventListener("click", () => {
+    el("study-zoom").setAttribute("aria-pressed", String(study.classList.toggle("zoom")));
+  });
+  study.addEventListener("keydown", e => {
+    if (e.key.toLowerCase() === "d" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      chooseDetail(!grass.look.turfDetail);
+      refreshDetail();
+    }
+  });
+  el("study-exit").addEventListener("click", () => study.close());
+  study.addEventListener("close", () => {
+    if (!savedStudy) return;
+    document.body.prepend(canvas);
+    Object.assign(view, savedStudy.camera);
+    if (studyKey === "collar") placeBall(savedStudy.x, savedStudy.z);
+    Object.assign(light, savedStudy.sun);
+    clouds.on = savedStudy.clouds;
+    chooseDetail(savedStudy.detail);
+    setMacroRealism(savedStudy.macro);
+    savedStudy = undefined;
+  });
+  const referenceView = (sceneId: string, azimuth: number, elevation: number) => {
+    applyScene(SCENES.findIndex(s => s.id === sceneId));
+    setMacroRealism(true);
+    setTurfView("macro");
+    light.sunAzimuth = azimuth;
+    light.sunElevation = elevation;
+    light.windSpeed = 0;
+    refreshNumbers();
+    refreshLight();
+  };
+  el("ref-green").addEventListener("click", () => referenceView("golf-green", 112, 24));
+  el("ref-cut").addEventListener("click", () => referenceView("golf-first-cut", 178, 12));
   el("caption-prev").addEventListener("click", () => applyScene(at.scene - 1));
   el("caption-next").addEventListener("click", () => applyScene(at.scene + 1));
   el("caption-all").addEventListener("click", () => gallery.showModal());
   addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest?.("input, textarea, select, dialog")) return;
+    if (study.open || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest?.("input:not(#turf-canopy, #turf-stillwater, #turf-truth, #turf-course, #turf-macro, #turf-rough, #turf-edges, #edge-parts input, #macro-parts input), textarea, select, dialog")) return;
     if (e.key === "g" || e.key === "G") gallery.showModal();
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "x") setMowingEdges(!edges.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "r") setMacroRealism(!macro.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "b") setCourseScale(!scale.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "v") setGroundTruth(!truth.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "t") setStillwater(!stillwater.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "c") setCanopy(!canopy.checked);
+    if (!condition.hidden && !e.repeat && e.key.toLowerCase() === "m") {
+      const step = e.shiftKey ? modes.length - 1 : 1;
+      void setTurfMaterials(modes[(modes.indexOf(materialMode) + step) % modes.length]);
+    }
     if (e.key === "]") applyScene(at.scene + 1);
     if (e.key === "[") applyScene(at.scene - 1);
   });
@@ -936,7 +1463,9 @@ async function start() {
     // (A preset in the link, from "Copy view", goes before what the lab kept; neither is kept over the other.)
     const linked = query.get("preset");
     const kept = localStorage.getItem(STORE_KEY);
-    if (linked) load(JSON.parse(linked));
+    if (linked) {
+      if (load(JSON.parse(linked)) === null) linkedPreset = preset();
+    }
     else if (kept && !query.has("fresh")) load(JSON.parse(kept));
   } catch {
     // Nothing kept, or not readable: the starter species stand.
@@ -949,11 +1478,12 @@ async function start() {
   } catch {
     // No storage: a first visit every time.
   }
-  if (sceneAsked >= 0) applyScene(sceneAsked);
+  if (sceneAsked >= 0) applyScene(sceneAsked, true);
   else if (!query.get("preset") && !keptAny && !query.has("at") && !query.has("plot") && !query.has("show")) {
     applyScene(1);
     if (!query.has("quiet")) gallery.showModal();
   }
+  if (KINDS[bench.show] && query.has("overhead")) Object.assign(bench, { pitch: 1.45, zoom: 1.2 });
   refreshCaption();
   bakeAll();
 
@@ -965,6 +1495,8 @@ async function start() {
   }
   const fwd = new THREE.Vector3();
   let frames = 0;
+  const initialShot = query.get("study");
+  if (initialShot === "low" || initialShot === "high" || initialShot === "collar") openStudy(initialShot);
   let drawn = 0;
   let counting = false;
   let fpsSince = performance.now();
@@ -974,8 +1506,8 @@ async function start() {
   function tick(now: number) {
     const dt = Math.min(0.1, Math.max(0, now - last));
     last = now;
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
+    const w = study.open ? 1620 / renderer.getPixelRatio() : canvas.clientWidth;
+    const h = study.open ? 1080 / renderer.getPixelRatio() : canvas.clientHeight;
     // (A pane out of view has no size, and there is no picture of no size to draw.)
     if (w === 0 || h === 0) return;
     if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
@@ -1011,7 +1543,10 @@ async function start() {
     }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    contacts.tick(now);
     sky.position.copy(camera.position);
+    materials.eye.value.copy(camera.position);
+    materials.wet.value = grass.look.wet;
 
     const sunAz = (light.sunAzimuth * Math.PI) / 180;
     const sunEl = (light.sunElevation * Math.PI) / 180;
@@ -1022,6 +1557,13 @@ async function start() {
     const lowS = low * low * (3 - 2 * low);
     grass.environment.sunTint.set(1.14 + 0.2 * lowS, 1.04 - 0.12 * lowS, 0.86 - 0.3 * lowS);
     grass.environment.shadeTint.set(0.6 - 0.08 * lowS, 0.7 - 0.1 * lowS, 0.88 - 0.04 * lowS);
+    // Both comparison states share the same clear-sun lighting. The
+    // reference shadows have much less sky fill than the normal lab.
+    skyFill.value = study.open ? 0.49 : 0.82;
+    if (study.open) {
+      grass.environment.sunTint.set(1.16, 1.02, 0.83);
+      grass.environment.shadeTint.set(0.11, 0.15, 0.24);
+    }
     skyHorizon.value.copy(SKY).lerp(DUSK, lowS);
     skyOverhead.value.copy(OVERHEAD).lerp(DEEP, lowS);
     skyLow.value = lowS;
@@ -1042,10 +1584,16 @@ async function start() {
     const lookZ = view.z + (fwd.z / Math.max(hLen, 1e-3)) * ahead;
     const lookAt = hLen > 1e-3 ? { x: lookX, y: heightAt(heights, lookX, lookZ), z: lookZ } : undefined;
     grass.update(renderer, camera, now, lookAt);
-    renderer.render(scene, camera);
+    if (temporalOn && !onBench) {
+      temporal ??= createStillwater();
+      temporal.render(renderer, scene, camera, ballOn ? { x: ball.position.x, y: ball.position.y, z: ball.position.z, radius: BALL_RADIUS } : undefined);
+    } else {
+      temporal?.reset();
+      renderer.render(scene, camera);
+    }
 
     // (How many plants were drawn: asked of the graphics card now and then, as it is a wait.)
-    if (!counting && frames % 12 === 0) {
+    if (!measuring && !counting && frames % 12 === 0) {
       counting = true;
       grass.countDrawn(renderer).then((n) => (drawn = n), () => undefined).finally(() => (counting = false));
     }
@@ -1077,10 +1625,47 @@ async function start() {
   const measure = async () => {
     if (measuring) return null;
     measuring = true;
-    const was = { ...view, show: bench.show };
+    contacts.finish();
+    const was = { ...view };
+    const prevShow = bench.show;
     bench.show = "The plot";
     const rows: { view: string; compute: number; draw: number }[] = [];
     try {
+      if (SCENES[at.scene]?.turfView) {
+        const queue = (renderer.backend as unknown as { device: GPUDevice }).device.queue;
+        // A scene change schedules its bakes for the next task. Flush
+        // those together with the scene's light before any timed frames.
+        await materialChange;
+        if (grass.look.livingRough) await grass.loadRoughMaterial().catch(() => undefined);
+        if (grass.look.groundTruth || grass.look.courseScale) await grass.bakeCanopy(renderer);
+        tick(last);
+        await Promise.all(species.map((_, row) => bake(row)));
+        const times: { view: string; ms: number; triangles: number }[] = [];
+        const cameras = turfViews.map(key => ({ label: TURF_VIEWS[key].label, camera: turfCamera(key) }));
+        const inspect = inspectionKeys.find(k => k === inspection.value);
+        if (inspect) cameras.push({ label: TURF_INSPECTIONS[inspect].label, camera: inspectCamera(inspect) });
+        for (const { label, camera } of cameras) {
+          Object.assign(view, camera);
+          for (let i = 0; i < 12; i++) tick(last);
+          await queue.onSubmittedWorkDone();
+          const batches = [];
+          for (let j = 0; j < 5; j++) {
+            const start = performance.now();
+            for (let i = 0; i < 24; i++) tick(last);
+            await queue.onSubmittedWorkDone();
+            batches.push((performance.now() - start) / 24);
+          }
+          await grass.countDrawn(renderer);
+          times.push({ view: label, ms: batches.sort((a, b) => a - b)[2], triangles: grass.stats.bladeTriangles });
+        }
+        const text = [
+          `${el("caption-title").textContent} · ${turf ? CONDITIONS[conditionKey(condition.value)] + " · " + materialMode + " · Canopy " + (grass.look.canopy ? "on" : "off") + " · Stillwater " + (temporalOn ? "on" : "off") + " · Ground Truth " + (grass.look.groundTruth ? "on" : "off") + " · Course Scale " + (grass.look.courseScale ? "on" : "off") + " · Mowing Edges " + (grass.look.mowingEdges ? "on" : "off") + " · Macro Realism " + (grass.look.macroRealism ? macroParts.filter(k => grass.look[k]).join(", ") || "no features" : "off") : "Original turf"} · ${canvas.width} × ${canvas.height}`,
+          "Median of 5 × 24 frames, including GPU completion",
+          "", "view        ms/frame    grass triangles",
+          ...times.map(r => `${r.view.padEnd(10)}${r.ms.toFixed(2).padStart(9)}${r.triangles.toLocaleString().padStart(19)}`),
+        ].join("\n");
+        return { rows: times, text };
+      }
       for (const [name, at] of BENCH_VIEWS) {
         Object.assign(view, at, { fov: 50 });
         for (let i = 0; i < 20; i++) tick(last + 1 / 60);
@@ -1098,7 +1683,7 @@ async function start() {
       }
     } finally {
       Object.assign(view, was);
-      bench.show = was.show;
+      bench.show = prevShow;
       measuring = false;
       refreshEye();
       refreshNumbers();
@@ -1223,7 +1808,7 @@ async function start() {
       if (existingRow >= 0) chosen.row = existingRow;
       species[chosen.row] = nextSp;
       grass.setSpecies(species);
-      await grass.bakeGround(renderer, chosen.row);
+      await bake(chosen.row);
       rebuildSpecies();
       save();
     }
@@ -1380,6 +1965,18 @@ async function start() {
       return report;
     },
     scenes: SCENES,
+    setTurfView,
+    setInspection,
+    setTurfMaterials,
+    setCanopy,
+    setStillwater,
+    setGroundTruth,
+    setCourseScale,
+    setMowingEdges,
+    setMacroRealism,
+    setLivingRough,
+    interact,
+    setTurfCondition,
     clouds,
     setBall,
     ballSet,

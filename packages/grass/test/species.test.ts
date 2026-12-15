@@ -5,13 +5,71 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { HEADS, paintSeedHeads } from "../src/seedHeads.ts";
+import { SCENES, TURF_INSPECTIONS, TURF_VIEWS } from "../lab/scenes.ts";
+import { CONDITIONS, conditionKey, conditionSpecies } from "../lab/turf.ts";
+import { makeMap } from "../lab/world.ts";
 import { GRASSES, SPECIES_SLOTS, STARTER_SPECIES, type Species, TURF_SPECIES, checkSpecies, cloneSpecies, makeSpeciesTable, packSpecies, parseSpecies } from "../src/species.ts";
 
 /** A species as a preset carries it: through JSON, as the lab saves and loads it. */
 const viaJson = (list: readonly Species[]) => JSON.parse(JSON.stringify(list)) as Record<string, unknown>[];
 
+test("Golf Turf puts each ball on its intended cut and keeps the five cameras on the plot", () => {
+  const cuts = SCENES.filter(sc => sc.turfView);
+  assert.deepEqual(cuts.map(sc => sc.species[sc.row].height * 1000), [3.2, 8, 11, 32, 60]);
+  assert.equal(Object.keys(TURF_VIEWS).length, 5);
+  const shared = makeMap(null, cuts[0].species.length, cuts[0].layout);
+  for (const sc of cuts) {
+    assert.ok(sc.ball && sc.turfView);
+    if (sc.id !== "golf-rough") assert.equal(sc.layout, cuts[0].layout);
+    const map = sc.layout === cuts[0].layout ? shared : makeMap(null, sc.species.length, sc.layout);
+    assert.equal(sc.ball.ahead, TURF_VIEWS[sc.turfView].ahead);
+    const { x, z, yaw } = sc.view;
+    const bx = x - Math.sin(yaw) * sc.ball.ahead;
+    const bz = z - Math.cos(yaw) * sc.ball.ahead;
+    const i = Math.floor((bx - map.x0) / map.cell);
+    const j = Math.floor((bz - map.z0) / map.cell);
+    assert.equal(map.ids[j * map.nx + i], sc.row, sc.id);
+    for (const { ahead } of Object.values(TURF_VIEWS)) {
+      assert.ok(Math.abs(bx + Math.sin(yaw) * ahead) < 64);
+      assert.ok(Math.abs(bz + Math.cos(yaw) * ahead) < 64);
+    }
+  }
+});
+
+test("the cut inspection cameras aim between the two advertised cuts", () => {
+  const { graze, ...edges } = TURF_INSPECTIONS;
+  assert.equal(Object.keys(edges).length, 7);
+  for (const id of ["golf-fairway", "golf-rough"]) {
+    const scene = SCENES.find(sc => sc.id === id)!;
+    const map = makeMap(null, scene.species.length, scene.layout);
+    for (const [key, { x, z, cuts, label }] of Object.entries(edges)) {
+      if (key === "fairway-rough" && id !== "golf-rough") continue;
+      const j = Math.floor((z - map.z0) / map.cell);
+      const pair = [-0.17, 0.17].map(dx => map.ids[j * map.nx + Math.floor((x + dx - map.x0) / map.cell)]);
+      assert.deepEqual(pair, cuts, label);
+    }
+  }
+});
+
+test("cut conditions are repeatable and reversible, and leave the rough alone", () => {
+  const original = cloneSpecies(TURF_SPECIES);
+  const list = cloneSpecies(original);
+  for (const key of Object.keys(CONDITIONS)) {
+    conditionSpecies(list, original, conditionKey(key));
+    const once = cloneSpecies(list);
+    conditionSpecies(list, original, conditionKey(key));
+    assert.deepEqual(list, once);
+    assert.deepEqual(list.slice(4), original.slice(4));
+    assert.equal(checkSpecies(list), null);
+    if (key === "grown") assert.ok(list[0].height > original[0].height && list[0].lay < original[0].lay);
+  }
+  conditionSpecies(list, original, conditionKey("unknown"));
+  assert.deepEqual(list, original);
+});
+
 /** The settings a species has gained since the first presets: an old preset has none of them. */
-const LATER = ["leafTexture", "textureMode", "textureStrength", "textureCutout", "tussock", "stem", "flower", "seedShare", "clumpScale", "blooms", "cutTip", "edgeBlend", "patchKind", "patchSite", "patch", "patchSize", "patchTint", "patchTall", "lay", "groundDetail", "groundTile", "heightCap", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch"];
+const LATER = ["leafTexture", "textureMode", "textureStrength", "textureCutout", "tussock", "stem", "flower", "seedShare", "seedShape", "clumpScale", "blooms", "cutTip", "edgeBlend", "patchKind", "patchSite", "patch", "patchSize", "patchTint", "patchTall", "lay", "groundDetail", "groundTile", "heightCap", "patchEdge", "mosaic", "mosaicSize", "soil", "scorch"];
 
 test("every species the package ships reads back as itself", () => {
   const all = [...STARTER_SPECIES, ...TURF_SPECIES, ...Object.values(GRASSES)];
@@ -23,6 +81,48 @@ test("every species the package ships reads back as itself", () => {
   }
 });
 
+test("the species table shares the short-cut fade without clipping stems or textured silhouettes", () => {
+  const table = makeSpeciesTable();
+  const grass = GRASSES.ryeFirstCut;
+  const textured = { ...grass, leafTexture: "reed", textureCutout: true };
+  packSpecies([GRASSES.bentGreen, grass, { ...grass, tip: "square", height: 0.043 }, { ...grass, height: 0.054 },
+    { ...grass, stem: 1 }, { ...grass, tip: "point" }, textured, GRASSES.rough], table, new Map([["reed", 0]]));
+  const weight = (k: number) => table[k * SPECIES_SLOTS + 20].z;
+  const solid = (k: number) => table[k * SPECIES_SLOTS + 20].w;
+  // Rough keeps solid blades against the sky after the short-cut effects have faded out.
+  assert.deepEqual([0, 1, 3, 4, 5, 6, 7].map(weight), [1, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(solid), [1, 1, 1, 1, 0, 0, 0, 1]);
+  assert.ok(Math.abs(weight(2) - 0.5) < 1e-6);
+  packSpecies([textured], table);
+  assert.equal(weight(0), 1);
+  assert.equal(weight(1), 0);
+  assert.equal(solid(1), 0);
+});
+
+test("a seed shape selects a distinct deterministic cutout and leaves the stalk intact", () => {
+  const table = makeSpeciesTable();
+  const species = [GRASSES.fescueInSeed, GRASSES.crestedDogsTail, GRASSES.yorkshireFog, GRASSES.cottonGrass];
+  packSpecies([...species, GRASSES.rough], table);
+  const width = 64, height = 256, stride = width * height * 4;
+  const pixels = new Uint8Array(stride * HEADS.length);
+  paintSeedHeads(pixels, width, height);
+  const again = pixels.slice().fill(123);
+  paintSeedHeads(again, width, height);
+  assert.deepEqual(pixels, again);
+  const coverage = new Set<number>();
+  for (const [layer, head] of HEADS.entries()) {
+    assert.equal(species[layer].seedShape, head.shape);
+    assert.deepEqual(table[layer * SPECIES_SLOTS + 20].toArray(), [layer, head.breadth, 0, 0]);
+    const alpha = pixels.subarray(layer * stride, (layer + 1) * stride).filter((_, i) => i % 4 === 3);
+    assert.ok(alpha.subarray(0, width).every((a) => a === 255));
+    for (let y = 1; y < height * 0.95; y++) assert.ok(alpha[y * width + width / 2] > 127);
+    assert.ok(alpha.subarray(width).some((a) => a === 0));
+    coverage.add(alpha.reduce((n, a) => n + a, 0));
+  }
+  assert.equal(coverage.size, HEADS.length);
+  assert.deepEqual(table[species.length * SPECIES_SLOTS + 20].toArray(), [-1, 0, 0, 1]);
+});
+
 test("an older preset, without the settings added since, still reads and is filled in", () => {
   const old = viaJson(TURF_SPECIES).map((s) => {
     for (const key of LATER) delete s[key];
@@ -32,6 +132,7 @@ test("an older preset, without the settings added since, still reads and is fill
   const read = parseSpecies(old);
   assert.equal(read.error, null);
   for (const s of read.species!) {
+    assert.equal(s.seedShape, "plain");
     assert.equal(s.lay, 0);
     assert.equal(s.patchKind, "colonies");
     assert.deepEqual(s.patchTint, [1.1, 1.12, 0.88]);
@@ -60,6 +161,7 @@ test("optional settings of the wrong shape are turned away, by name", () => {
   const base = viaJson([STARTER_SPECIES[0]])[0];
   const bad: [string, unknown, RegExp][] = [
     ["soil", 42, /soil is not 3 numbers \(got 42\)/],
+    ["seedShape", "missing", /seedShape unknown seed shape/],
     ["soil", [0.8], /soil is not 3 numbers \(got a list of 1\)/],
     ["soil", [0.8, 0.7, 0.6, 1], /soil is not 3 numbers/],
     ["soil", [0.8, "0.7", 0.6], /soil is not 3 numbers/],

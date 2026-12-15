@@ -159,3 +159,39 @@ test("a plant just outside the picture whose seed stems lean into it is kept by 
   assert.equal(inFrustumSphere(m, x, 0, -10, plantReach(s) + 0.06, padX, padY), true, "kept: its stems can reach into the picture");
   assert.equal(inFrustumSphere(m, x - 3, 0, -10, plantReach(s) + 0.06, padX, padY), false, "a plant well outside is still culled");
 });
+
+import { TILE, appendTiles, groundPlanes } from "../src/viewTiles.ts";
+
+test("view tiles cover every potentially visible root, including steep slopes, roll, focus and clipped edges", () => {
+  const count = 137, spacing = 0.0776, radius = 0.6;
+  for (const [yaw, pitch, roll] of [[0, 0, 0], [1.4, -0.32, 0.3], [2.7, 0.43, -0.15], [0, -Math.PI / 2, 0], [-2, -1.02, 0]]) {
+    const camera = new THREE.PerspectiveCamera(52, 1.6, 0.03, 1000);
+    camera.position.set(-723.04, 8, 310.4);
+    camera.rotation.set(pitch, yaw, roll, "YXZ");
+    camera.updateMatrixWorld();
+    const m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+    const [padX, padY] = frustumPlanesPad(m);
+    const { x: eyeX, z: eyeZ } = camera.position;
+    const centerX = eyeX + 0.54, centerZ = eyeZ - 0.7, reach = 6;
+    const planes = groundPlanes(m, padX, padY, radius);
+    const runs = Array.from({ length: Math.ceil(count / TILE) ** 2 }, () => new THREE.Vector4());
+    const n = appendTiles(runs, 0, 2, count, spacing, centerX, centerZ, { planes, eyeX, eyeZ, centerX, centerZ, reach });
+    if (yaw === 0 && pitch === 0) assert.ok(n < runs.length, "reject some tiles behind the camera");
+    const kept = new Uint8Array(count ** 2);
+    for (const { x: layer, y: start, z: w, w: h } of runs.slice(0, n)) {
+      assert.equal(layer, 2);
+      assert.ok(start % count + w <= count && Math.floor(start / count) + h <= count);
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) assert.equal(kept[start + j * count + i]++, 0);
+    }
+    const coord = (v, i, offset) => (Math.floor(v / spacing) - count / 2 + i + offset) * spacing;
+    for (let cell = 0; cell < kept.length; cell++) {
+      if (kept[cell]) continue;
+      for (const f of [0, 0.5, 1]) {
+        const x = coord(centerX, cell % count, f), z = coord(centerZ, Math.floor(cell / count), 1 - f);
+        if (Math.hypot(x - centerX, z - centerZ) > reach) continue;
+        assert.ok(Math.hypot(x - eyeX, z - eyeZ) >= 0.5);
+        for (const y of [-80, 5, 7.9, 8, 9, 22, 100]) assert.ok(!inFrustumSphere(m, x, y, z, radius, padX, padY));
+      }
+    }
+  }
+});
