@@ -191,3 +191,50 @@ test("half-float vertex packing, freedOnceDrawn CPU release, courseRocks, showRo
   assert.equal(meshFull.geometry.getAttribute("normal").array.constructor, Float32Array);
   fullSet.dispose();
 });
+
+test("setInstances capacity growth after freedOnceDrawn preserves shared geometry and disposed guards are safe", () => {
+  const h0 = packRocks([{ x: 0, z: 0, species: 0 }], [ROCK_SPECIES.graniteErratic]);
+  const set = createRocks({ instances: h0, species: [ROCK_SPECIES.graniteErratic], scans: false, capacity: 2 });
+  const visBefore = set.object.children[0] as THREE.Mesh;
+  const depBefore = set.depthGroup.children[0] as THREE.Mesh;
+  const sharedVisGeo = visBefore.geometry;
+  const sharedDepGeo = depBefore.geometry;
+
+  let visGeoDisposed = 0;
+  let depGeoDisposed = 0;
+  sharedVisGeo.addEventListener("dispose", () => { visGeoDisposed++; });
+  sharedDepGeo.addEventListener("dispose", () => { depGeoDisposed++; });
+
+  const uploaded = new Set<object>(Object.values(sharedVisGeo.attributes));
+  uploaded.add(sharedVisGeo.getIndex()!);
+  visBefore.onAfterRender(
+    { backend: { has: (o: object) => uploaded.has(o) } } as unknown as THREE.WebGPURenderer,
+    new THREE.Scene(),
+    new THREE.PerspectiveCamera(),
+    sharedVisGeo,
+    visBefore.material as THREE.Material,
+    null as unknown as THREE.Group,
+  );
+  assert.equal(sharedVisGeo.getAttribute("position").array.length, 0);
+
+  // Grow beyond initial capacity=2 after CPU arrays were stripped by freedOnceDrawn.
+  const larger = packRocks(
+    Array.from({ length: 6 }, (_, i) => ({ x: i * 3, z: 0, species: 0 })),
+    [ROCK_SPECIES.graniteErratic],
+  );
+  set.setInstances(larger);
+  assert.equal(set.totalCount, 6);
+  assert.equal(visGeoDisposed, 0, "shared vis geometry must stay alive across capacity growth");
+  assert.equal(depGeoDisposed, 0, "shared depth geometry must stay alive across capacity growth");
+  assert.equal((set.object.children[0] as THREE.Mesh).geometry, sharedVisGeo);
+  assert.equal((set.depthGroup.children[0] as THREE.Mesh).geometry, sharedDepGeo);
+
+  set.dispose();
+  assert.equal(visGeoDisposed, 1);
+  assert.equal(depGeoDisposed, 1);
+
+  // Post-dispose no-op guards
+  set.showRocks([0]);
+  set.showRocks(null);
+  set.moved();
+});

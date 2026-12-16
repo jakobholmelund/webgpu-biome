@@ -24,6 +24,17 @@ fn read_f32(bytes: &[u8], off: &mut usize) -> Result<f32, String> {
     Ok(f32::from_bits(read_u32(bytes, off)?))
 }
 
+fn read_finite_f32(bytes: &[u8], off: &mut usize, what: &str) -> Result<f32, String> {
+    let v = read_f32(bytes, off)?;
+    if !v.is_finite() {
+        return Err(format!(
+            "non-finite {what} f32 ({v}) at offset {}",
+            *off - 4
+        ));
+    }
+    Ok(v)
+}
+
 fn read_u16(bytes: &[u8], off: &mut usize) -> Result<u16, String> {
     if *off + 2 > bytes.len() {
         return Err(format!("unexpected EOF reading u16 at offset {}", *off));
@@ -58,32 +69,80 @@ pub fn load_raw_mesh_bytes(bytes: &[u8]) -> Result<SourceMesh, String> {
         ));
     }
 
+    let vert_bytes = vert_count
+        .checked_mul(32)
+        .ok_or_else(|| format!("vertex byte count overflow (verts={vert_count})"))?;
+    let index_bytes = tri_count
+        .checked_mul(12)
+        .ok_or_else(|| format!("index byte count overflow (tris={tri_count})"))?;
+    let mut required_bytes = 24usize
+        .checked_add(vert_bytes)
+        .and_then(|n| n.checked_add(index_bytes))
+        .ok_or_else(|| "rmesh total byte size overflow".to_string())?;
+
+    if (flags & RMESH_FLAG_HAS_TRI_META) != 0 {
+        let u16_padded = tri_count
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(3))
+            .map(|n| n & !3)
+            .ok_or_else(|| format!("tri_meta u16 byte count overflow (tris={tri_count})"))?;
+        let u8_padded = tri_count
+            .checked_add(3)
+            .map(|n| n & !3)
+            .ok_or_else(|| format!("tri_meta u8 byte count overflow (tris={tri_count})"))?;
+        let color_bytes = tri_count
+            .checked_mul(12)
+            .ok_or_else(|| format!("tri_meta color byte count overflow (tris={tri_count})"))?;
+        required_bytes = required_bytes
+            .checked_add(u16_padded)
+            .and_then(|n| n.checked_add(u8_padded))
+            .and_then(|n| n.checked_add(u16_padded))
+            .and_then(|n| n.checked_add(color_bytes))
+            .ok_or_else(|| "rmesh tri_meta total byte size overflow".to_string())?;
+    }
+
+    if required_bytes > bytes.len() {
+        return Err(format!(
+            "truncated .rmesh: expected at least {required_bytes} bytes, got {}",
+            bytes.len()
+        ));
+    }
+
     let mut positions = Vec::with_capacity(vert_count);
     for _ in 0..vert_count {
         positions.push([
-            read_f32(bytes, &mut off)?,
-            read_f32(bytes, &mut off)?,
-            read_f32(bytes, &mut off)?,
+            read_finite_f32(bytes, &mut off, "position")?,
+            read_finite_f32(bytes, &mut off, "position")?,
+            read_finite_f32(bytes, &mut off, "position")?,
         ]);
     }
 
     let mut normals = Vec::with_capacity(vert_count);
     for _ in 0..vert_count {
         normals.push([
-            read_f32(bytes, &mut off)?,
-            read_f32(bytes, &mut off)?,
-            read_f32(bytes, &mut off)?,
+            read_finite_f32(bytes, &mut off, "normal")?,
+            read_finite_f32(bytes, &mut off, "normal")?,
+            read_finite_f32(bytes, &mut off, "normal")?,
         ]);
     }
 
     let mut uvs = Vec::with_capacity(vert_count);
     for _ in 0..vert_count {
-        uvs.push([read_f32(bytes, &mut off)?, read_f32(bytes, &mut off)?]);
+        uvs.push([
+            read_finite_f32(bytes, &mut off, "uv")?,
+            read_finite_f32(bytes, &mut off, "uv")?,
+        ]);
     }
 
     let mut indices = Vec::with_capacity(tri_count * 3);
     for _ in 0..(tri_count * 3) {
-        indices.push(read_u32(bytes, &mut off)?);
+        let idx = read_u32(bytes, &mut off)?;
+        if idx as usize >= vert_count {
+            return Err(format!(
+                "triangle index {idx} out of bounds (vert_count={vert_count})"
+            ));
+        }
+        indices.push(idx);
     }
 
     let mut tri_materials = Vec::new();
@@ -117,9 +176,9 @@ pub fn load_raw_mesh_bytes(bytes: &[u8]) -> Result<SourceMesh, String> {
         tri_colors.reserve(tri_count);
         for _ in 0..tri_count {
             tri_colors.push([
-                read_f32(bytes, &mut off)?,
-                read_f32(bytes, &mut off)?,
-                read_f32(bytes, &mut off)?,
+                read_finite_f32(bytes, &mut off, "tri_color")?,
+                read_finite_f32(bytes, &mut off, "tri_color")?,
+                read_finite_f32(bytes, &mut off, "tri_color")?,
             ]);
         }
     }
@@ -141,4 +200,86 @@ pub fn load_raw_mesh(path: &Path) -> Result<SourceMesh, String> {
     let bytes = std::fs::read(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     load_raw_mesh_bytes(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_valid_rmesh(flags: u32, pos: [[f32; 3]; 3], idx: [u32; 3]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&RMESH_MAGIC.to_le_bytes());
+        out.extend_from_slice(&RMESH_VERSION.to_le_bytes());
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        for p in &pos {
+            for c in p {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for _ in 0..3 {
+            for c in [0.0f32, 1.0, 0.0] {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for _ in 0..3 {
+            out.extend_from_slice(&0.0f32.to_le_bytes());
+            out.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for i in &idx {
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+        if (flags & RMESH_FLAG_HAS_TRI_META) != 0 {
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // pad4
+            out.extend_from_slice(&[1u8, 0, 0, 0]);
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // pad4
+            for c in [0.5f32, 0.5, 0.5] {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn rejects_truncated_overflowing_bad_index_and_non_finite_rmesh() {
+        let valid = build_valid_rmesh(
+            RMESH_FLAG_HAS_UVS | RMESH_FLAG_HAS_TRI_META,
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            [0, 1, 2],
+        );
+        assert!(load_raw_mesh_bytes(&valid).is_ok());
+
+        // Truncated payload
+        let truncated = &valid[..valid.len() - 4];
+        assert!(load_raw_mesh_bytes(truncated).is_err());
+
+        // Overflowing header counts (must fail before Vec::with_capacity panics)
+        let mut overflow = valid.clone();
+        overflow[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(load_raw_mesh_bytes(&overflow).is_err());
+
+        let mut huge_tris = valid.clone();
+        huge_tris[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(load_raw_mesh_bytes(&huge_tris).is_err());
+
+        // Out-of-bounds triangle index
+        let bad_idx = build_valid_rmesh(
+            RMESH_FLAG_HAS_UVS,
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            [0, 1, 99],
+        );
+        assert!(load_raw_mesh_bytes(&bad_idx).is_err());
+
+        // Non-finite position coordinate
+        let nan_pos = build_valid_rmesh(
+            RMESH_FLAG_HAS_UVS,
+            [[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            [0, 1, 2],
+        );
+        assert!(load_raw_mesh_bytes(&nan_pos).is_err());
+    }
 }

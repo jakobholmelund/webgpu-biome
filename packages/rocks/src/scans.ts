@@ -115,6 +115,19 @@ let cachedPromise: Promise<RockScanArrays | null> | null = null;
 /** The arrays shared by rock sets (`acquireRockScanArrays`), and how many hold them. */
 let shared: { arrays: RockScanArrays; users: number } | null = null;
 
+let decodeCanvas: OffscreenCanvas | null = null;
+let decodeCtx: OffscreenCanvasRenderingContext2D | null = null;
+let decodeSize = 0;
+
+function getDecodeCtx(size: number): OffscreenCanvasRenderingContext2D {
+  if (!decodeCanvas || decodeSize !== size) {
+    decodeCanvas = new OffscreenCanvas(size, size);
+    decodeCtx = decodeCanvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+    decodeSize = size;
+  }
+  return decodeCtx!;
+}
+
 async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -126,8 +139,8 @@ async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
     resizeHeight: size,
     resizeQuality: "high",
   });
-  const canvas = new OffscreenCanvas(size, size);
-  const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+  const ctx = getDecodeCtx(size);
+  (ctx as { clearRect?: (x: number, y: number, w: number, h: number) => void }).clearRect?.(0, 0, size, size);
   ctx.drawImage(bmp, 0, 0, size, size);
   const img = ctx.getImageData(0, 0, size, size);
   bmp.close();

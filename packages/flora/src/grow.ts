@@ -3545,7 +3545,15 @@ export async function growFloraPoolAsync(
   };
 }
 
-/** Pick a curated subset of variants from a grown pool into a portable `FloraVariantSet`. */
+/**
+ * Pick a curated subset of variants from a grown pool into a portable `FloraVariantSet`.
+ *
+ * Ownership:
+ * - When `disposeUnpicked` is false/omitted (default), picked geometries are cloned so disposing
+ *   the returned set never invalidates the source `pool` (or vice versa).
+ * - When `disposeUnpicked` is `true`, unpicked geometries in `pool` are disposed immediately and
+ *   ownership of the picked geometries transfers to the returned `FloraVariantSet`.
+ */
 export function pickFloraVariants(
   pool: FloraVariantPool | FloraVariantSet,
   indices: readonly number[],
@@ -3567,7 +3575,8 @@ export function pickFloraVariants(
     throw new Error("pickFloraVariants requires at least 1 valid variant index");
   }
 
-  if (options.disposeUnpicked) {
+  const transfer = Boolean(options.disposeUnpicked);
+  if (transfer) {
     for (let i = 0; i < pool.variants.length; i++) {
       if (!seen.has(i)) {
         pool.variants[i].tier0.dispose();
@@ -3576,10 +3585,15 @@ export function pickFloraVariants(
     }
   }
 
-  const picked = unique.map((idx, newIdx) => ({
-    ...pool.variants[idx],
-    index: newIdx,
-  }));
+  const picked = unique.map((idx, newIdx) => {
+    const src = pool.variants[idx];
+    return {
+      ...src,
+      index: newIdx,
+      tier0: transfer ? src.tier0 : src.tier0.clone(),
+      tier1: transfer ? src.tier1 : src.tier1.clone(),
+    };
+  });
   return makeVariantSet(pool.species, picked);
 }
 

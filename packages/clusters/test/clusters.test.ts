@@ -11,6 +11,7 @@ import {
   CLEAR_QUEUE_WGSL,
   CLUSTER_DESC_BYTES,
   CLUSTER_FLAG_VOXEL,
+  ClusterRenderer,
   CMESH_MAGIC,
   CMESH_VERSION,
   FLAG_HAS_BONES,
@@ -36,6 +37,9 @@ import {
   VOXEL_BRICK_BYTES,
   VOXEL_HW_VISBUFFER_WGSL,
   VOXEL_RASTER_WGSL,
+  acquireDefaultRockCmesh,
+  acquireRockArchetypeCmeshes,
+  acquireTreeArchetypeCmeshes,
   buildProceduralCmesh,
   buildProceduralFoliageCmesh,
   buildProceduralRockArchetypeCmeshes,
@@ -1457,5 +1461,134 @@ describe("Frontier Pillar 1 — Nanite Voxels, Hierarchical Assemblies & Skeleta
     assert.match(HIZ_BUILD_MIP0_WGSL, /\bextDepthTex\b/);
     assert.match(RESOLVE_VISBUFFER_WGSL, /\buTreeMaterials\b/);
     assert.match(RESOLVE_VISBUFFER_OFFSCREEN_WGSL, /\buTreeMaterials\b/);
+  });
+
+  it("enforces voxel handoff dither, mirrored triangle winding, PCG noise derivatives, and 0.65..1.35 octBright", () => {
+    const vsVoxHwBody = VOXEL_HW_VISBUFFER_WGSL.slice(
+      VOXEL_HW_VISBUFFER_WGSL.indexOf("fn vsVoxelHw"),
+      VOXEL_HW_VISBUFFER_WGSL.indexOf("fn fsVoxelHw"),
+    );
+    const fsVoxHwBody = VOXEL_HW_VISBUFFER_WGSL.slice(VOXEL_HW_VISBUFFER_WGSL.indexOf("fn fsVoxelHw"));
+    assert.match(vsVoxHwBody, /\bunpackHandoffImp\s*\(/);
+    assert.match(fsVoxHwBody, /\bpixelShareCluster\s*\(/);
+
+    assert.match(HW_VISBUFFER_WGSL, /\bdot\s*\(\s*inst\.row0\.xyz\s*,\s*cross\s*\(\s*inst\.row1\.xyz\s*,\s*inst\.row2\.xyz\s*\)\s*\)/);
+    assert.match(SW_RASTER_WGSL, /\bdot\s*\(\s*inst\.row0\.xyz\s*,\s*cross\s*\(\s*inst\.row1\.xyz\s*,\s*inst\.row2\.xyz\s*\)\s*\)/);
+    assert.match(SHADOW_DEPTH_WGSL, /\bdot\s*\(\s*inst\.row0\.xyz\s*,\s*cross\s*\(\s*inst\.row1\.xyz\s*,\s*inst\.row2\.xyz\s*\)\s*\)/);
+
+    assert.match(RESOLVE_VISBUFFER_WGSL, /0\.65\s*\+\s*\(f32\(lvByte\s*&\s*0xFu\)\s*\/\s*15\.0\)\s*\*\s*0\.70/);
+    assert.match(RESOLVE_VISBUFFER_WGSL, /\bfbm3fDeriv\s*\(/);
+    assert.match(RESOLVE_VISBUFFER_WGSL, /\bpcgHash3u\s*\(/);
+    const hashStart = RESOLVE_VISBUFFER_WGSL.indexOf("fn pcgHash3u");
+    const hashEnd = RESOLVE_VISBUFFER_WGSL.indexOf("fn sampleBiomeMacroSun");
+    const noiseBlock = RESOLVE_VISBUFFER_WGSL.slice(hashStart, hashEnd);
+    assert.equal(/\bsin\s*\(/.test(noiseBlock), false, "noise/hash block must not use sin()");
+  });
+
+  it("drops dead 4th vertex from procedural foliage diamonds and evicts failed .cmesh promises", async () => {
+    const foliage = parseCmesh(buildProceduralFoliageCmesh({ sigmaVert: 0.65, radius: 1.0 }));
+    assert.equal(foliage.header.vertexCount, 48, "16 foliage triangles * 3 vertices = 48 (no dead 4th vertex)");
+
+    const prevFetch = globalThis.fetch;
+    let rockAttempts = 0;
+    const validBytes = readFileSync(resolve(import.meta.dirname, "../src/assets/rock-crag.cmesh"));
+    try {
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => {
+        rockAttempts += 1;
+        if (rockAttempts === 1) {
+          return new Response(null, { status: 503 });
+        }
+        return new Response(validBytes, { status: 200 });
+      }) as typeof fetch;
+
+      const first = await acquireDefaultRockCmesh();
+      assert.equal(first, null, "failed fetch returns null");
+      const second = await acquireDefaultRockCmesh();
+      assert.ok(second !== null && second.header.clusterCount > 0, "subsequent retry after eviction succeeds");
+      assert.equal(rockAttempts, 2);
+
+      let archAttempts = 0;
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => {
+        archAttempts += 1;
+        if (archAttempts <= 4) throw new Error("offline");
+        return new Response(validBytes, { status: 200 });
+      }) as typeof fetch;
+      assert.equal(await acquireRockArchetypeCmeshes(), null);
+      const archRetry = await acquireRockArchetypeCmeshes();
+      assert.ok(Array.isArray(archRetry) && archRetry.length === 4);
+
+      let treeAttempts = 0;
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => {
+        treeAttempts += 1;
+        if (treeAttempts <= 10) return new Response(null, { status: 404 });
+        return new Response(validBytes, { status: 200 });
+      }) as typeof fetch;
+      assert.equal(await acquireTreeArchetypeCmeshes(), null);
+      const treeRetry = await acquireTreeArchetypeCmeshes();
+      assert.ok(treeRetry !== null && treeRetry.meshes.length === 10);
+    } finally {
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = prevFetch;
+    }
+  });
+
+  it("updates biomeEnv flags bit 256 in setTreeMaterials and clears boundBiomeTexRefs on dispose", () => {
+    const writes: { label: string; offset: number; data: Uint8Array }[] = [];
+    const makeTex = () => ({ createView: () => ({}), destroy: () => {} });
+    const mockDevice = {
+      features: new Set<string>(),
+      limits: { maxComputeInvocationsPerWorkgroup: 256 },
+      createShaderModule: () => ({}),
+      createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}),
+      createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createRenderPipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createSampler: () => ({}),
+      createBindGroup: () => ({}),
+      createBuffer: (desc: { label?: string; size: number }) => ({ label: desc.label ?? "", destroy: () => {} }),
+      createTexture: () => makeTex(),
+      queue: {
+        writeTexture: () => {},
+        writeBuffer: (buf: { label?: string }, bufOffset: number, data: ArrayBuffer | ArrayBufferView, dataOffset = 0, size?: number) => {
+          const view = data instanceof ArrayBuffer
+            ? new Uint8Array(data, dataOffset, size ?? data.byteLength - dataOffset)
+            : new Uint8Array(data.buffer, data.byteOffset + dataOffset, size ?? data.byteLength - dataOffset);
+          writes.push({ label: buf.label ?? "", offset: bufOffset, data: new Uint8Array(view) });
+        },
+      },
+    };
+    const renderer = new ClusterRenderer(mockDevice as unknown as GPUDevice);
+    try {
+      writes.length = 0;
+      renderer.setTreeMaterials([{
+        leafColor: [0.3, 0.5, 0.2],
+        sigmaVert: 0.7,
+        barkColor: [0.25, 0.2, 0.15],
+        undersideFlash: 0.2,
+        throughTint: [0.5, 0.6, 0.2],
+        transmittance: 0.35,
+      }]);
+      const flagWriteOn = writes.find((w) => w.label === "clusters-biome-env");
+      assert.ok(flagWriteOn, "setTreeMaterials(non-empty) writes biomeEnvBuf");
+      const flagsOn = new DataView(flagWriteOn.data.buffer, flagWriteOn.data.byteOffset, flagWriteOn.data.byteLength).getUint32(0, true);
+      assert.notEqual(flagsOn & 256, 0, "bit 256 set when tree materials active");
+
+      writes.length = 0;
+      renderer.setTreeMaterials([]);
+      const flagWriteOff = writes.find((w) => w.label === "clusters-biome-env");
+      assert.ok(flagWriteOff, "setTreeMaterials([]) writes biomeEnvBuf");
+      const flagsOff = new DataView(flagWriteOff.data.buffer, flagWriteOff.data.byteOffset, flagWriteOff.data.byteLength).getUint32(0, true);
+      assert.equal(flagsOff & 256, 0, "bit 256 cleared when tree materials cleared");
+
+      const extTex = makeTex() as unknown as GPUTexture;
+      renderer.setBiomeTextures({ skyLut: extTex });
+      const internal = renderer as unknown as { boundBiomeTexRefs: Record<string, GPUTexture | null> };
+      assert.equal(internal.boundBiomeTexRefs.skyLut, extTex);
+      renderer.dispose();
+      for (const k of Object.keys(internal.boundBiomeTexRefs)) {
+        assert.equal(internal.boundBiomeTexRefs[k], null, `boundBiomeTexRefs.${k} cleared on dispose`);
+      }
+    } finally {
+      renderer.dispose();
+    }
   });
 });

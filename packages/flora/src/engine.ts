@@ -1085,6 +1085,29 @@ export function createFlora(options: FloraOptions): Flora {
   let cutoutMesh!: THREE.Mesh;
   let solidMesh!: THREE.Mesh;
 
+  const setSharedAttrs = (g: THREE.BufferGeometry) => {
+    g.setAttribute("position", meshData.posAttr);
+    g.setAttribute("normal", meshData.normAttr);
+    g.setAttribute("uv", meshData.uvAttr);
+    g.setAttribute("aFloraPart", meshData.partAttr);
+    g.setAttribute("aFloraPivot", meshData.pivotAttr);
+    g.setAttribute("aFloraSkin", meshData.skinAttr);
+    g.setAttribute("aFloraAo", meshData.aoAttr);
+    g.setIndex(meshData.indexAttr);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
+  };
+
+  const ensureSharedGeometries = () => {
+    if (cutoutGeo) return;
+    cutoutGeo = new THREE.BufferGeometry();
+    setSharedAttrs(cutoutGeo);
+    cutoutGeo.setIndirect(drawArgs, cutoutOffsets);
+    solidGeo = new THREE.BufferGeometry();
+    setSharedAttrs(solidGeo);
+    solidGeo.setIndirect(drawArgs, solidOffsets);
+  };
+
   const world = options.world;
 
   const buildMaterial = (isCutout: boolean, outInstR: THREE.StorageBufferNode<"vec4">, outWindR: THREE.StorageBufferNode<"vec4">) => {
@@ -2484,7 +2507,7 @@ export function createFlora(options: FloraOptions): Flora {
             const rim = smoothstep(float(0.76), float(0.98), vUv.x).mul(accShare);
             const algaeMask = smoothstep(float(0.24), float(0.02), vUv.x).mul(tex.g.mul(0.45)).mul(0.52).mul(float(1).sub(isSulphur.mul(0.8)));
 
-            const zoneRing = sin(vUv.x.mul(select(isTurkey.greaterThan(0.5), float(46), isConk.greaterThan(0.5) ? float(26) : float(24)))).mul(0.5).add(0.5);
+            const zoneRing = sin(vUv.x.mul(select(isTurkey.greaterThan(0.5), float(46), select(isConk.greaterThan(0.5), float(26), float(24))))).mul(0.5).add(0.5);
             const turkeyBands = mix(vec3(0.14, 0.08, 0.04), folCol.mul(1.28), smoothstep(float(0.2), float(0.8), zoneRing));
             const sulphurZone = mix(folCol.mul(1.12), accCol.mul(1.14), smoothstep(float(0.58), float(0.96), vUv.x).mul(0.65).add(zoneRing.mul(0.25)));
             const conkFurrows = mix(folCol.mul(0.68), accCol.mul(1.16), smoothstep(float(0.25), float(0.82), zoneRing));
@@ -2838,7 +2861,7 @@ export function createFlora(options: FloraOptions): Flora {
               const variantIdx = varStart.add(localVar);
               const windSlotVal = select(wantPromote, float(gSlot), binFC);
               const promoFlag = select(wantPromote, float(1), float(0));
-              If(wantPromote, () => {
+              If(wantPromote.and(uShadowPass.lessThan(0.5)), () => {
                 promotedMetaW.element(pHash).assign(vec4(pos.x, pos.z, archIdxF.add(seed01.mul(0.5)), float(ownerU)));
               });
               const cullLodDist = uLodDist.mul(select(uShadowPass.greaterThan(0.5), float(0.45), float(1.0)));
@@ -2865,31 +2888,13 @@ export function createFlora(options: FloraOptions): Flora {
       });
     })().compute(1).setName("flora-cull");
 
-    const setSharedAttrs = (g: THREE.BufferGeometry) => {
-      g.setAttribute("position", meshData.posAttr);
-      g.setAttribute("normal", meshData.normAttr);
-      g.setAttribute("uv", meshData.uvAttr);
-      g.setAttribute("aFloraPart", meshData.partAttr);
-      g.setAttribute("aFloraPivot", meshData.pivotAttr);
-      g.setAttribute("aFloraSkin", meshData.skinAttr);
-      g.setAttribute("aFloraAo", meshData.aoAttr);
-      g.setIndex(meshData.indexAttr);
-      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
-      g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
-    };
-
-    cutoutGeo = new THREE.BufferGeometry();
-    setSharedAttrs(cutoutGeo);
-    cutoutGeo.setIndirect(drawArgs, cutoutOffsets);
+    ensureSharedGeometries();
     cutoutMat = buildMaterial(true, outInstR, outWindR);
     cutoutMesh = freedOnceDrawn(new THREE.Mesh(cutoutGeo, cutoutMat));
     cutoutMesh.name = "flora-cutout";
     cutoutMesh.frustumCulled = false;
     group.add(cutoutMesh);
 
-    solidGeo = new THREE.BufferGeometry();
-    setSharedAttrs(solidGeo);
-    solidGeo.setIndirect(drawArgs, solidOffsets);
     solidMat = buildMaterial(false, outInstR, outWindR);
     solidMesh = freedOnceDrawn(new THREE.Mesh(solidGeo, solidMat));
     solidMesh.name = "flora-solid";
@@ -2901,8 +2906,6 @@ export function createFlora(options: FloraOptions): Flora {
     group.remove(cutoutMesh);
     group.remove(solidMesh);
     cullPass.dispose();
-    cutoutGeo.dispose();
-    solidGeo.dispose();
     cutoutMat.dispose();
     solidMat.dispose();
     letGoOfNodes(cutoutMat);
@@ -3051,6 +3054,7 @@ export function createFlora(options: FloraOptions): Flora {
       loadIntoBuffers(instances, species);
     },
     showFlora(which) {
+      if (disposed) return;
       const arr = shownAttr.array as Uint32Array;
       if (which === null) {
         arr.fill(0xffffffff);
@@ -3064,6 +3068,7 @@ export function createFlora(options: FloraOptions): Flora {
       shownAttr.needsUpdate = true;
     },
     moved() {
+      if (disposed) return;
       lastWindStepTimeS = Number.NaN;
       gustPhase = 0;
       api.setThings([]);
@@ -3090,7 +3095,7 @@ export function createFlora(options: FloraOptions): Flora {
       uCamUp.value.copy(view.up);
       uFrustum.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, environment.day);
 
-      const shouldStepWind = timeS !== lastWindStepTimeS;
+      const shouldStepWind = uShadowPass.value < 0.5 && timeS !== lastWindStepTimeS;
       const dt = shouldStepWind && Number.isFinite(lastWindStepTimeS)
         ? Math.max(0, Math.min(0.05, timeS - lastWindStepTimeS))
         : 0;
@@ -3151,6 +3156,8 @@ export function createFlora(options: FloraOptions): Flora {
       promotedMetaAttr.dispose();
       drawArgs.dispose();
       disposeBuffersAndMeshes();
+      cutoutGeo?.dispose();
+      solidGeo?.dispose();
       meshData.posAttr.dispose();
       meshData.normAttr.dispose();
       meshData.uvAttr.dispose();

@@ -188,3 +188,81 @@ test("half-float vertex packing, freedOnceDrawn CPU release, courseFlora, showFl
   assert.equal(meshFull.geometry.getAttribute("normal").array.constructor, Float32Array);
   fullSet.dispose();
 });
+
+test("setInstances capacity growth after freedOnceDrawn preserves shared geometries and shadow pass does not steal wind step", () => {
+  const renderer = makeMockRenderer();
+  const computeCalls: number[] = [];
+  (renderer as unknown as { compute: (passes: unknown[]) => void }).compute = (passes: unknown[]) => {
+    computeCalls.push(passes.length);
+  };
+
+  const h0 = packFlora(
+    [
+      { x: 0, z: 0, species: 0 },
+      { x: 2, z: 0, species: 1 },
+    ],
+    [FLORA_SPECIES.ladyFern, FLORA_SPECIES.tinderConk],
+  );
+  const set = createFlora({
+    instances: h0,
+    species: [FLORA_SPECIES.ladyFern, FLORA_SPECIES.tinderConk],
+    scans: false,
+    capacity: 2,
+  });
+
+  // Verify solid shader emitted both 26.0 (conk) and 24.0 (default) ring frequencies via TSL select().
+  const wgslMap = meshWgsl(set.object, renderer);
+  const solidFrag = wgslMap.get("flora-solid")!.frag;
+  assert.ok(solidFrag.includes("26.0") && solidFrag.includes("24.0"), "isConk TSL select must emit both 26 and 24");
+
+  const cutoutBefore = set.object.children[0] as THREE.Mesh;
+  const solidBefore = set.object.children[1] as THREE.Mesh;
+  const sharedCutGeo = cutoutBefore.geometry;
+  const sharedSolGeo = solidBefore.geometry;
+  let cutDisposed = 0;
+  let solDisposed = 0;
+  sharedCutGeo.addEventListener("dispose", () => { cutDisposed++; });
+  sharedSolGeo.addEventListener("dispose", () => { solDisposed++; });
+
+  const uploaded = new Set<object>([
+    ...Object.values(sharedCutGeo.attributes),
+    sharedCutGeo.getIndex()!,
+  ]);
+  cutoutBefore.onAfterRender(
+    { backend: { has: (o: object) => uploaded.has(o) } } as unknown as THREE.WebGPURenderer,
+    new THREE.Scene(),
+    new THREE.PerspectiveCamera(),
+    sharedCutGeo,
+    cutoutBefore.material as THREE.Material,
+    null as unknown as THREE.Group,
+  );
+  assert.equal(sharedCutGeo.getAttribute("position").array.length, 0);
+
+  // Grow beyond capacity=2 after freedOnceDrawn stripped arrays.
+  const larger = packFlora(
+    Array.from({ length: 6 }, (_, i) => ({ x: i * 2, z: 0, species: i % 2 })),
+    [FLORA_SPECIES.ladyFern, FLORA_SPECIES.tinderConk],
+  );
+  set.setInstances(larger);
+  assert.equal(set.totalCount, 6);
+  assert.equal(cutDisposed, 0);
+  assert.equal(solDisposed, 0);
+  assert.equal((set.object.children[0] as THREE.Mesh).geometry, sharedCutGeo);
+  assert.equal((set.object.children[1] as THREE.Mesh).geometry, sharedSolGeo);
+
+  // Shadow pass at t=1.5 must run only [reset, cull] (2 passes) and leave t=1.5 free for main pass [reset, cull, wind] (3 passes).
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 200);
+  set.setShadowPass(true);
+  set.update(renderer, cam, 1.5);
+  set.setShadowPass(false);
+  set.update(renderer, cam, 1.5);
+  assert.deepEqual(computeCalls, [2, 3]);
+
+  set.dispose();
+  assert.equal(cutDisposed, 1);
+  assert.equal(solDisposed, 1);
+
+  set.showFlora([0]);
+  set.showFlora(null);
+  set.moved();
+});

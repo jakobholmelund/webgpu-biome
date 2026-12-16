@@ -33,9 +33,9 @@ pub struct BakeConfig {
     /// Emit foliage sub-DAGs starting directly at fine `4x4x4` SGGX `VoxelBrick` leaves (`self_error = 0`),
     /// skipping Level-0 leaf triangles for compact mid/far-field crown prototypes.
     pub voxel_only_foliage: bool,
-    /// Target number of foliage clusters/bricks merged into each `4x4x4` parent brick (default `6`).
+    /// Target number of foliage clusters/bricks merged into each `4x4x4` parent brick (default `6`, non-SVO path).
     pub voxel_group_size: usize,
-    /// Optional group size for Level-0 foliage meshlets entering leaf voxel bricks (`0` => auto: `2` when `voxel_only_foliage` else `voxel_group_size`).
+    /// Optional group size for Level-0 foliage meshlets entering leaf voxel bricks (`0` => auto: `voxel_group_size`, non-SVO path).
     pub voxel_leaf_group_size: usize,
     /// Scale multiplier converting `voxel_step` into geometric transition error (default `0.55` -> ~1.8 px voxels at tau=1).
     pub voxel_error_scale: f32,
@@ -1095,8 +1095,6 @@ fn build_foliage_voxel_subdag(
     let group_sz = bake_cfg.voxel_group_size.max(2);
     let leaf_group_sz = if bake_cfg.voxel_leaf_group_size > 0 {
         bake_cfg.voxel_leaf_group_size
-    } else if bake_cfg.voxel_only_foliage {
-        2
     } else {
         group_sz
     };
@@ -1176,66 +1174,56 @@ fn build_foliage_voxel_subdag(
             continue;
         };
 
-        if bake_cfg.voxel_only_foliage {
-            // Voxel-only foliage DAG: fine 4x4x4 bricks ARE the DAG leaves (`refined = -1, self_error = 0`).
-            active_voxels.push(WorkingVoxelCluster {
+        group_spheres.push(built.cull_sphere);
+        let merged_sphere = compute_enclosing_sphere(&group_spheres);
+        let voxel_err = (built.brick.origin_and_step[3] * voxel_err_scale).max(err_eps);
+
+        // Emit Level-0 foliage triangle group pointing upward to this VoxelBrick
+        let group_id = groups.len();
+        let start = raw_clusters.len();
+        for (wc, &wc_mat) in chunk.iter().zip(wc_dominant_mats.iter()) {
+            let (cull_sphere, packed_cone) = compute_mesh_cluster_bounds(
+                &wc.indices,
+                local_pos_adapter,
+                welded_quant,
+                aabb_min,
+                extent_scale,
+            );
+            raw_clusters.push(RawCluster {
+                group_id,
                 refined: -1,
-                bounds_sphere: built.cull_sphere,
-                bounds_error: 0.0,
-                brick: built,
-            });
-        } else {
-            group_spheres.push(built.cull_sphere);
-            let merged_sphere = compute_enclosing_sphere(&group_spheres);
-            let voxel_err = (built.brick.origin_and_step[3] * voxel_err_scale).max(err_eps);
-
-            // Emit Level-0 foliage triangle group pointing upward to this VoxelBrick
-            let group_id = groups.len();
-            let start = raw_clusters.len();
-            for (wc, &wc_mat) in chunk.iter().zip(wc_dominant_mats.iter()) {
-                let (cull_sphere, packed_cone) = compute_mesh_cluster_bounds(
-                    &wc.indices,
-                    local_pos_adapter,
-                    welded_quant,
-                    aabb_min,
-                    extent_scale,
-                );
-                raw_clusters.push(RawCluster {
-                    group_id,
-                    refined: -1,
-                    dag_level: 0,
-                    indices: wc.indices.clone(),
-                    cull_sphere,
-                    packed_cone,
-                    self_group_sphere: [0.0; 4],
-                    parent_group_sphere: [0.0; 4],
-                    self_error: 0.0,
-                    parent_error: 0.0,
-                    material_id: wc_mat,
-                    bone_idx,
-                    is_foliage_tri: true,
-                    voxel_brick: None,
-                });
-            }
-            let end = raw_clusters.len();
-            groups.push(GroupRecord {
-                raw_sphere: merged_sphere,
-                raw_error: voxel_err,
-                is_terminal: false,
-                cluster_range: start..end,
-            });
-
-            active_voxels.push(WorkingVoxelCluster {
-                refined: group_id as i32,
-                brick: built,
-                bounds_sphere: merged_sphere,
-                bounds_error: voxel_err,
+                dag_level: 0,
+                indices: wc.indices.clone(),
+                cull_sphere,
+                packed_cone,
+                self_group_sphere: [0.0; 4],
+                parent_group_sphere: [0.0; 4],
+                self_error: 0.0,
+                parent_error: 0.0,
+                material_id: wc_mat,
+                bone_idx,
+                is_foliage_tri: true,
+                voxel_brick: None,
             });
         }
+        let end = raw_clusters.len();
+        groups.push(GroupRecord {
+            raw_sphere: merged_sphere,
+            raw_error: voxel_err,
+            is_terminal: false,
+            cluster_range: start..end,
+        });
+
+        active_voxels.push(WorkingVoxelCluster {
+            refined: group_id as i32,
+            brick: built,
+            bounds_sphere: merged_sphere,
+            bounds_error: voxel_err,
+        });
     }
 
     // Coarser Voxel-to-Voxel hierarchy: merge spatial groups of 4x4x4 bricks up to 1 root brick!
-    let mut depth: u32 = if bake_cfg.voxel_only_foliage { 0 } else { 1 };
+    let mut depth: u32 = 1;
     let degenerate_cone = pack_cone([0, 0, 0], 127);
 
     while active_voxels.len() > 1 {
@@ -1653,12 +1641,33 @@ pub fn bake_cmesh(source: &SourceMesh, bake_cfg: &BakeConfig) -> Result<(CmeshDa
         group_id
     };
 
+    let mut bucket_v_stamp = vec![0u32; welded_v_count];
+    let mut bucket_p_stamp = vec![0u32; welded_v_count];
+    let mut stamp_id = 0u32;
+    let mut bucket_verts: Vec<u32> = Vec::new();
+    let mut bucket_pos_ids: Vec<u32> = Vec::new();
+
     // 3a. Solid manifold wood / rock sub-DAGs (locked-border triangle simplification)
     for ((bone_idx, material_id), bucket_indices) in solid_buckets {
         if bucket_indices.is_empty() {
             continue;
         }
-        permanent_locked_pos.fill(false);
+        stamp_id += 1;
+        bucket_verts.clear();
+        bucket_pos_ids.clear();
+        for &vi in &bucket_indices {
+            let v_idx = vi as usize;
+            if bucket_v_stamp[v_idx] != stamp_id {
+                bucket_v_stamp[v_idx] = stamp_id;
+                bucket_verts.push(vi);
+            }
+            let r = pos_remap[v_idx] as usize;
+            if bucket_p_stamp[r] != stamp_id {
+                bucket_p_stamp[r] = stamp_id;
+                bucket_pos_ids.push(r as u32);
+                permanent_locked_pos[r] = false;
+            }
+        }
 
         let mut active_clusters = clusterize_indices(&bucket_indices, &local_pos_adapter, -1);
         if active_clusters.is_empty() {
@@ -1686,8 +1695,11 @@ pub fn bake_cmesh(source: &SourceMesh, bake_cfg: &BakeConfig) -> Result<(CmeshDa
             )?;
             let group_count = group_offsets.len() - 1;
 
-            seen_group.fill(u32::MAX);
-            is_locked_pos.copy_from_slice(&permanent_locked_pos);
+            for &r in &bucket_pos_ids {
+                let ru = r as usize;
+                seen_group[ru] = u32::MAX;
+                is_locked_pos[ru] = permanent_locked_pos[ru];
+            }
             for g_idx in 0..group_count {
                 let gid_u32 = g_idx as u32;
                 for c in &active_clusters[group_offsets[g_idx]..group_offsets[g_idx + 1]] {
@@ -1701,7 +1713,8 @@ pub fn bake_cmesh(source: &SourceMesh, bake_cfg: &BakeConfig) -> Result<(CmeshDa
                     }
                 }
             }
-            for v in 0..welded_v_count {
+            for &vi in &bucket_verts {
+                let v = vi as usize;
                 let r = pos_remap[v] as usize;
                 if is_locked_pos[r] {
                     locks_boundary_only[v] = SimplifyVertex::Lock;
@@ -2111,6 +2124,9 @@ pub type CollisionProxy = (Vec<[f32; 3]>, Vec<u32>, [f32; 3], f32);
 
 /// Generates a simplified deterministic collision proxy (.coll) from the same source mesh.
 pub fn build_collision_proxy(source: &SourceMesh, target_triangles: usize) -> Result<CollisionProxy, String> {
+    if source.positions.is_empty() || source.indices.is_empty() {
+        return Ok((Vec::new(), Vec::new(), [0.0; 3], 1e-6));
+    }
     let target_indices = (target_triangles.max(4) * 3).min(source.indices.len());
     let pos_adapter = VertexDataAdapter::new(
         bytemuck::cast_slice(&source.positions),
@@ -2128,6 +2144,9 @@ pub fn build_collision_proxy(source: &SourceMesh, target_triangles: usize) -> Re
         meshopt::SimplifyOptions::None,
         Some(&mut error),
     );
+    if simplified.is_empty() {
+        return Ok((Vec::new(), Vec::new(), [0.0; 3], 1e-6));
+    }
     let (vert_count, remap) = meshopt::generate_vertex_remap_multi(
         source.positions.len(),
         &[meshopt::VertexStream::new(source.positions.as_ptr())],
@@ -2135,6 +2154,9 @@ pub fn build_collision_proxy(source: &SourceMesh, target_triangles: usize) -> Re
     );
     let remapped_indices = meshopt::remap_index_buffer(Some(&simplified), vert_count, &remap);
     let remapped_positions = meshopt::remap_vertex_buffer(&source.positions, vert_count, &remap);
+    if remapped_positions.is_empty() || remapped_indices.is_empty() {
+        return Ok((Vec::new(), Vec::new(), [0.0; 3], 1e-6));
+    }
 
     let mut aabb_min = [f32::INFINITY; 3];
     let mut aabb_max = [f32::NEG_INFINITY; 3];
@@ -2150,4 +2172,29 @@ pub fn build_collision_proxy(source: &SourceMesh, target_triangles: usize) -> Re
         .max(1e-6);
 
     Ok((remapped_positions, remapped_indices, aabb_min, extent_scale))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collision_proxy_empty_returns_zero_aabb() {
+        let empty = SourceMesh {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            uvs: Vec::new(),
+            indices: Vec::new(),
+            has_uvs: false,
+            tri_materials: Vec::new(),
+            tri_is_foliage: Vec::new(),
+            tri_bones: Vec::new(),
+            tri_colors: Vec::new(),
+        };
+        let (pos, idx, aabb_min, ext) = build_collision_proxy(&empty, 32).expect("empty proxy");
+        assert!(pos.is_empty());
+        assert!(idx.is_empty());
+        assert_eq!(aabb_min, [0.0; 3]);
+        assert!(ext.is_finite() && ext > 0.0);
+    }
 }

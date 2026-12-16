@@ -266,6 +266,26 @@ test("growFloraPool builds valid distinct variants across all 7 archetypes and r
   }
 });
 
+test("pickFloraVariants clones geometries by default so picked.dispose() never invalidates pool", () => {
+  const pool = growFloraPool(FLORA_SPECIES.ladyFern, { count: 4, seed: 11 });
+  let pool0Disposed = 0;
+  pool.variants[0].tier0.addEventListener("dispose", () => { pool0Disposed++; });
+  pool.variants[0].tier1.addEventListener("dispose", () => { pool0Disposed++; });
+
+  const picked = pickFloraVariants(pool, [0, 2]);
+  assert.notEqual(picked.variants[0].tier0, pool.variants[0].tier0);
+  picked.dispose();
+  assert.equal(pool0Disposed, 0, "disposing default picked set must not dispose pool geometries");
+
+  let unpickedDisposed = 0;
+  pool.variants[1].tier0.addEventListener("dispose", () => { unpickedDisposed++; });
+  pool.variants[3].tier0.addEventListener("dispose", () => { unpickedDisposed++; });
+  const transferred = pickFloraVariants(pool, [0, 2], { disposeUnpicked: true });
+  assert.equal(unpickedDisposed, 2, "disposeUnpicked disposes unpicked pool geometries");
+  assert.equal(pool0Disposed, 0, "picked geometries remain alive after disposeUnpicked");
+  transferred.dispose();
+});
+
 test("createFlora supports curated variantPools (FloraVariantSet & FloraPoolRecipe) with identical stand-in WGSL", async () => {
   const renderer = makeMockRenderer();
   const fernPool = growFloraPool(FLORA_SPECIES.ladyFern, { count: 6, seed: 7 });

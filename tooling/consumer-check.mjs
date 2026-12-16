@@ -27,19 +27,18 @@ const TARGETS = {
   grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch", assets: 0 },
   // Rocks ships 12 scan pictures (6 lithologies and moss, albedo and normal) that the build must emit.
   rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
-  // Flora ships its botanical atlas: one albedo and one normal picture.
-  flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 2 },
-  // Trees names its photographs with a template literal (`../assets/bark/${id}.${map}.avif`), which a
-  // bundler turns into a glob, so a build carries every bark and leaf picture (260), not just its own.
-  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 260 },
-  // Composition examples: several libraries in one app (each library's pictures, all emitted).
-  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 260 },
-  "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop", assets: 14 },
-  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 274 },
+  // Flora ships 64 scan pictures (32 cells × albedo + normal); 3 are < 4 KiB and Vite inlines them, emitting 61.
+  flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 61 },
+  // Trees names its bark/leaf photographs with template literals (260) plus 2 painted mark atlases (262 total).
+  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 262 },
+  // Composition examples: several libraries in one app (each library's emitted pictures).
+  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 262 },
+  "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop", assets: 73 },
+  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 335 },
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
-  // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships no
-  // pictures of its own; the build carries its libraries' (trees 260, rocks 12, flora 2).
-  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 274, uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
+  // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships 4
+  // floor/bark scans of its own alongside its libraries' (trees 262, rocks 12, flora 61, biome 4 = 339).
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 339, uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */
