@@ -501,6 +501,28 @@ export function createRocks(options: RockOptions): Rocks {
   let visMesh!: THREE.Mesh;
   let depthMesh!: THREE.Mesh;
 
+  const ensureSharedGeometries = () => {
+    if (geo) return;
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", meshData.posAttr);
+    geo.setAttribute("normal", meshData.normAttr);
+    geo.setAttribute("uv", meshData.uvAttr);
+    geo.setAttribute("aRockPart", meshData.partAttr);
+    geo.setIndex(meshData.indexAttr);
+    geo.setIndirect(drawArgs, visOffsets);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
+
+    depthGeo = new THREE.BufferGeometry();
+    depthGeo.setAttribute("position", meshData.posAttr);
+    depthGeo.setAttribute("normal", meshData.normAttr);
+    depthGeo.setAttribute("aRockPart", meshData.partAttr);
+    depthGeo.setIndex(meshData.indexAttr);
+    depthGeo.setIndirect(drawArgs, occOffsets);
+    depthGeo.boundingSphere = geo.boundingSphere;
+    depthGeo.boundingBox = geo.boundingBox;
+  };
+
   const world = options.world;
 
   const buildTransformNodes = (instRead: THREE.StorageBufferNode<"vec4">) => {
@@ -610,15 +632,7 @@ export function createRocks(options: RockOptions): Rocks {
       });
     })().compute(1).setName("rocks-cull");
 
-    geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", meshData.posAttr);
-    geo.setAttribute("normal", meshData.normAttr);
-    geo.setAttribute("uv", meshData.uvAttr);
-    geo.setAttribute("aRockPart", meshData.partAttr);
-    geo.setIndex(meshData.indexAttr);
-    geo.setIndirect(drawArgs, visOffsets);
-    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
-    geo.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
+    ensureSharedGeometries();
 
     visMat = new THREE.MeshBasicNodeMaterial({
       side: THREE.FrontSide,
@@ -918,15 +932,6 @@ export function createRocks(options: RockOptions): Rocks {
     visMesh.frustumCulled = false;
     group.add(visMesh);
 
-    depthGeo = new THREE.BufferGeometry();
-    depthGeo.setAttribute("position", meshData.posAttr);
-    depthGeo.setAttribute("normal", meshData.normAttr);
-    depthGeo.setAttribute("aRockPart", meshData.partAttr);
-    depthGeo.setIndex(meshData.indexAttr);
-    depthGeo.setIndirect(drawArgs, occOffsets);
-    depthGeo.boundingSphere = geo.boundingSphere;
-    depthGeo.boundingBox = geo.boundingBox;
-
     depthMat = new THREE.MeshBasicNodeMaterial({
       colorWrite: false,
       side: THREE.FrontSide,
@@ -945,12 +950,11 @@ export function createRocks(options: RockOptions): Rocks {
     group.remove(visMesh);
     depthGroup.remove(depthMesh);
     cullPass.dispose();
-    geo.dispose();
-    depthGeo.dispose();
     visMat.dispose();
     depthMat.dispose();
     letGoOfNodes(visMat);
     letGoOfNodes(depthMat);
+    scanNodes.length = 0;
     inAttr.dispose();
     shownAttr.dispose();
     outInstAttr.dispose();
@@ -1052,6 +1056,7 @@ export function createRocks(options: RockOptions): Rocks {
       loadIntoBuffers(instances, species);
     },
     showRocks(which) {
+      if (disposed) return;
       const arr = shownAttr.array as Uint32Array;
       if (which === null) {
         arr.fill(0xffffffff);
@@ -1065,6 +1070,7 @@ export function createRocks(options: RockOptions): Rocks {
       shownAttr.needsUpdate = true;
     },
     moved() {
+      if (disposed) return;
       const drawU32 = drawArgs.array as Uint32Array;
       for (let d = 0; d < DRAWS; d++) drawU32[d * 5 + 1] = 0;
       drawArgs.needsUpdate = true;
@@ -1122,6 +1128,8 @@ export function createRocks(options: RockOptions): Rocks {
       resetPass.dispose();
       drawArgs.dispose();
       disposeBuffersAndMeshes();
+      geo?.dispose();
+      depthGeo?.dispose();
       meshData.posAttr.dispose();
       meshData.normAttr.dispose();
       meshData.uvAttr.dispose();

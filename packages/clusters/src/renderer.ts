@@ -1462,8 +1462,15 @@ export class ClusterRenderer {
       this.biomeTreeMaterialsF32[o + 10] = m.throughTint[2];
       this.biomeTreeMaterialsF32[o + 11] = m.transmittance;
     }
+    const prevHasTree = this.hasTreeMaterials;
     this.hasTreeMaterials = count > 0;
     this.device.queue.writeBuffer(this.biomeTreeMaterialsBuf, 0, this.biomeTreeMaterialsF32);
+    if (this.hasTreeMaterials !== prevHasTree) {
+      this.biomeEnvU32[52] = this.hasTreeMaterials
+        ? (this.biomeEnvU32[52] | 256) >>> 0
+        : (this.biomeEnvU32[52] & ~256) >>> 0;
+      this.device.queue.writeBuffer(this.biomeEnvBuf, 52 * 4, this.biomeEnvData, 52 * 4, 4);
+    }
   }
 
   /** Update Biome PBR lighting, atmosphere, weather, and shadow cascade uniforms (`uBiomeEnv`). */
@@ -3435,6 +3442,12 @@ export class ClusterRenderer {
     this.extOccluderView = null;
     this.extOccluderW = 0;
     this.extOccluderH = 0;
+    this.boundBiomeTexRefs.rockAlbedoArray = null;
+    this.boundBiomeTexRefs.rockNormalArray = null;
+    this.boundBiomeTexRefs.skyLut = null;
+    this.boundBiomeTexRefs.shadowMap = null;
+    this.boundBiomeTexRefs.cascadeDepth = null;
+    this.boundBiomeTexRefs.vsmPageTable = null;
     this.resolveBG = null;
     this.resolvePipelines.clear();
     this.shadowDepthPipelines.clear();

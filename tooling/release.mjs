@@ -28,12 +28,13 @@ const PUBLISH = process.argv.includes("--publish");
 
 const PACKAGES = [
   { name: "webgpu-stage", dir: "packages/stage", check: "stage", provenance: null },
+  { name: "webgpu-clusters", dir: "packages/clusters", check: "clusters", provenance: null },
   { name: "webgpu-grass", dir: "packages/grass", check: "grass", provenance: null },
   { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", provenance: "ASSETS.md" },
   { name: "webgpu-flora", dir: "packages/flora", check: "flora", provenance: "ASSETS.md" },
   { name: "webgpu-trees", dir: "packages/trees", check: "trees", provenance: "assets/SOURCES.md" },
-  // Last: it depends on the five above. It ships no pictures of its own.
-  { name: "webgpu-biome", dir: "packages/biome", check: "biome", provenance: null, dependsOnPublished: true },
+  // Last: it depends on the six above and ships 4 floor/bark scans (`ASSETS.md`).
+  { name: "webgpu-biome", dir: "packages/biome", check: "biome", provenance: "ASSETS.md", dependsOnPublished: true },
 ];
 
 // `--only a,b` (or `--only=a,b`): release only these, as their short names (grass) or package names (webgpu-grass).

@@ -45,6 +45,7 @@ import { CBT_RENDER_WGSL } from "../src/cbtTerrain.ts";
 import {
   VSM_CANOPY_TRANSMIT_WGSL,
   VSM_CLIP_PAGE_COUNT,
+  VSM_FLAG_RESIDENT,
   VSM_MARK_PAGES_TIER_A_WGSL,
   VSM_MARK_PAGES_TIER_B_WGSL,
 } from "../src/vsmShadows.ts";
@@ -634,4 +635,215 @@ test("All VSM WGSL compute/render shaders and Three.js receivers stay within Web
   substrate.dispose();
   noiseTex.dispose();
   atm.dispose();
+});
+
+test("VsmPageManagerCpu toroidal scrolling (+1, -1, +5, >=128) evicts exiting slots with zero resurrection or collision", () => {
+  const mgr = new VsmPageManagerCpu();
+  const sun: [number, number, number] = [0.42, 0.78, 0.46];
+  mgr.updateCameraAndSun(sun, [0, 0, 0]);
+  const bu = mgr.basis.basisU;
+  const bv = mgr.basis.basisV;
+
+  const populateRing = (clip: number) => {
+    const mask = new Uint32Array(VSM_REQUEST_WORDS);
+    const ou = mgr.originsU[clip];
+    const ov = mgr.originsV[clip];
+    // Populate outer borders (which exit first on +/- scrolls) and interior pages up to physical capacity.
+    for (let dv = 0; dv < 10; dv++) {
+      for (let du = 0; du < 10; du++) {
+        const wu = ou + du;
+        const wv = ov + dv;
+        const idx = clip * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+    for (let dv = VSM_VIRTUAL_PAGES - 10; dv < VSM_VIRTUAL_PAGES; dv++) {
+      for (let du = VSM_VIRTUAL_PAGES - 10; du < VSM_VIRTUAL_PAGES; du++) {
+        const wu = ou + du;
+        const wv = ov + dv;
+        const idx = clip * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+    // Also populate edges along both U=ou, U=ou+127, V=ov, V=ov+127
+    for (let k = 0; k < 40; k++) {
+      const coords: [number, number][] = [
+        [ou, ov + k * 3],
+        [ou + VSM_VIRTUAL_PAGES - 1, ov + k * 3],
+        [ou + k * 3, ov],
+        [ou + k * 3, ov + VSM_VIRTUAL_PAGES - 1],
+      ];
+      for (const [wu, wv] of coords) {
+        const idx = clip * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+        mask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+    mgr.processRequests(mask, 512, false);
+  };
+
+  const assertWindowInvariant = (label: string) => {
+    mgr.syncPageTableBuffers();
+    const seenTableIndices = new Set<number>();
+    const seenSlots = new Set<number>();
+    for (let i = 0; i < mgr.slots.length; i++) {
+      const s = mgr.slots[i];
+      if (!s.allocated) continue;
+      const ou = mgr.originsU[s.clip];
+      const ov = mgr.originsV[s.clip];
+      assert.ok(
+        s.worldU >= ou && s.worldU < ou + VSM_VIRTUAL_PAGES && s.worldV >= ov && s.worldV < ov + VSM_VIRTUAL_PAGES,
+        `${label}: resurrected/out-of-window slot ${s.slotIndex} clip=${s.clip} (${s.worldU},${s.worldV}) outside [${ou},${ou + 128})x[${ov},${ov + 128})`,
+      );
+      const idx =
+        s.clip * VSM_CLIP_PAGE_COUNT +
+        posMod(s.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES +
+        posMod(s.worldU, VSM_VIRTUAL_PAGES);
+      assert.equal(seenTableIndices.has(idx), false, `${label}: duplicate slot mapping at pageTable idx=${idx}`);
+      seenTableIndices.add(idx);
+      const word = mgr.pageTableU32[idx];
+      assert.ok((word & VSM_FLAG_RESIDENT) !== 0, `${label}: allocated slot ${s.slotIndex} missing RESIDENT bit at idx=${idx}`);
+      const mappedSlot = ((word >>> 5) & 15) * 32 + (word & 31);
+      assert.equal(mappedSlot, s.slotIndex, `${label}: pageTable collision at idx=${idx}, expected slot ${s.slotIndex}, got ${mappedSlot}`);
+      seenSlots.add(s.slotIndex);
+    }
+    // Reverse check: every resident pageTableU32 entry maps to an allocated slot in seenSlots.
+    for (let idx = 0; idx < mgr.pageTableU32.length; idx++) {
+      const w = mgr.pageTableU32[idx];
+      if ((w & VSM_FLAG_RESIDENT) === 0) continue;
+      const mappedSlot = ((w >>> 5) & 15) * 32 + (w & 31);
+      assert.ok(seenSlots.has(mappedSlot), `${label}: dangling resident pageTable entry at idx=${idx} -> slot=${mappedSlot}`);
+      assert.ok(seenTableIndices.has(idx), `${label}: stale resident pageTable entry at idx=${idx}`);
+    }
+  };
+
+  let curU = 0;
+  let curV = 0;
+  const moveByPages = (duPages: number, dvPages: number) => {
+    curU += duPages * VSM_PAGE_SIZES_M[0];
+    curV += dvPages * VSM_PAGE_SIZES_M[0];
+    mgr.updateCameraAndSun(sun, [bu[0] * curU + bv[0] * curV, bu[1] * curU + bv[1] * curV, bu[2] * curU + bv[2] * curV]);
+  };
+
+  populateRing(0);
+  assertWindowInvariant("initial");
+
+  // Scroll +1 in both axes, request newly entered pages at wrapped coords, verify zero resurrection or collision
+  moveByPages(1, 1);
+  assertWindowInvariant("scroll +1,+1");
+  populateRing(0);
+  assertWindowInvariant("scroll +1,+1 repopulated");
+
+  // Scroll -1 in both axes
+  moveByPages(-1, -1);
+  assertWindowInvariant("scroll -1,-1");
+  populateRing(0);
+  assertWindowInvariant("scroll -1,-1 repopulated");
+
+  // Scroll +5 in U and -5 in V
+  moveByPages(5, -5);
+  assertWindowInvariant("scroll +5,-5");
+  populateRing(0);
+  assertWindowInvariant("scroll +5,-5 repopulated");
+
+  // Scroll >=128 pages (teleport)
+  moveByPages(140, 0);
+  assertWindowInvariant("scroll +140,0");
+
+  // Verify LRU eviction does not zero a newer slot at the same toroidal pageTable index.
+  const mgrLru = new VsmPageManagerCpu();
+  mgrLru.updateCameraAndSun(sun, [0, 0, 0]);
+  const oldMask = new Uint32Array(VSM_REQUEST_WORDS);
+  const oldOu = mgrLru.originsU[0];
+  const oldOv = mgrLru.originsV[0];
+  const oldIdx = posMod(oldOv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(oldOu, VSM_VIRTUAL_PAGES);
+  oldMask[oldIdx >>> 5] |= 1 << (oldIdx & 31);
+  mgrLru.processRequests(oldMask, 16, false);
+  // Force a simulated stale slot pointing to oldIdx while a newer slot occupies oldIdx, then fill 512+ slots so LRU evicts slot 0.
+  const fillMask = new Uint32Array(VSM_REQUEST_WORDS);
+  for (let k = 0; k < 512; k++) {
+    const wu = mgrLru.originsU[1] + (k % 32);
+    const wv = mgrLru.originsV[1] + Math.floor(k / 32);
+    const idx = 1 * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+    fillMask[idx >>> 5] |= 1 << (idx & 31);
+  }
+  mgrLru.processRequests(fillMask, 512, false);
+  mgrLru.syncPageTableBuffers();
+  for (let i = 0; i < mgrLru.slots.length; i++) {
+    const s = mgrLru.slots[i];
+    if (!s.allocated) continue;
+    const idx = s.clip * VSM_CLIP_PAGE_COUNT + posMod(s.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(s.worldU, VSM_VIRTUAL_PAGES);
+    const dec = unpackVsmPageEntry(mgrLru.pageTableU32[idx]);
+    assert.equal(dec.resident, true);
+    assert.equal(dec.physY * 32 + dec.physX, s.slotIndex);
+  }
+});
+
+test("VsmPageManagerCpu processRequests does not starve newly requested visible pages after markAllDirty()", () => {
+  const mgr = new VsmPageManagerCpu();
+  const sun: [number, number, number] = [0.45, 0.78, 0.43];
+  mgr.updateCameraAndSun(sun, [0, 0, 0]);
+
+  // Populate 320 resident slots across Clip 0..1.
+  const seedMask = new Uint32Array(VSM_REQUEST_WORDS);
+  for (let c = 0; c < 2; c++) {
+    for (let dv = 0; dv < 16; dv++) {
+      for (let du = 0; du < 10; du++) {
+        const wu = mgr.originsU[c] + du;
+        const wv = mgr.originsV[c] + dv;
+        const idx = c * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+        seedMask[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+  }
+  const rSeed = mgr.processRequests(seedMask, 512, false);
+  assert.equal(rSeed.residentCount, 320);
+
+  // Trigger continuous sun-sweep invalidation across all 320 resident slots.
+  const marked = mgr.markAllDirty();
+  assert.equal(marked, 320);
+
+  // Now request 24 brand-new visible pages in Clip 3 with maxDirtyPagesPerFrame = 32.
+  const newMask = new Uint32Array(VSM_REQUEST_WORDS);
+  const expectedNewIndices: number[] = [];
+  for (let k = 0; k < 24; k++) {
+    const wu = mgr.originsU[3] + k;
+    const wv = mgr.originsV[3];
+    const idx = 3 * VSM_CLIP_PAGE_COUNT + posMod(wv, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(wu, VSM_VIRTUAL_PAGES);
+    newMask[idx >>> 5] |= 1 << (idx & 31);
+    expectedNewIndices.push(idx);
+  }
+
+  const rAfter = mgr.processRequests(newMask, 32, false);
+  assert.equal(rAfter.dirtyTilesCount, 32, "24 newly requested + 8 remaining-budget unrequested dirty pages");
+  for (const idx of expectedNewIndices) {
+    const dec = unpackVsmPageEntry(mgr.pageTableU32[idx]);
+    assert.equal(dec.resident, true, `requested page idx=${idx} must not be starved after markAllDirty()`);
+    const slot = mgr.slots[dec.physY * 32 + dec.physX];
+    assert.equal(slot.dirty, false, `requested page idx=${idx} must be scheduled & cleaned on this frame`);
+  }
+});
+
+test("VsmPageManagerCpu syncPageTableBuffers skips per-frame ageHeat churn unless vsmCacheHeat is active", () => {
+  const mgr = new VsmPageManagerCpu();
+  mgr.updateCameraAndSun([0.45, 0.78, 0.43], [0, 0, 0]);
+  const mask = new Uint32Array(VSM_REQUEST_WORDS);
+  const idx = posMod(mgr.originsV[0], VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(mgr.originsU[0], VSM_VIRTUAL_PAGES);
+  mask[idx >>> 5] |= 1 << (idx & 31);
+
+  mgr.trackCacheHeat = false;
+  mgr.processRequests(mask, 32, false);
+  assert.equal(unpackVsmPageEntry(mgr.pageTableU32[idx]).ageHeat, 0);
+
+  // Stationary frames with no new dirty tiles must report changed=false when trackCacheHeat is false.
+  mgr.processRequests(mask, 32, false);
+  assert.equal(mgr.syncPageTableBuffers(false), false);
+
+  // Switching to vsmCacheHeat mode computes ageHeat and marks changed=true.
+  assert.equal(mgr.syncPageTableBuffers(true), true);
+  const heat1 = unpackVsmPageEntry(mgr.pageTableU32[idx]).ageHeat;
+  assert.ok(heat1 > 0 && heat1 < 255, `expected decayed ageHeat in (0,255), got ${heat1}`);
+  mgr.processRequests(mask, 32, false);
+  assert.equal(mgr.syncPageTableBuffers(true), true);
+  const heat2 = unpackVsmPageEntry(mgr.pageTableU32[idx]).ageHeat;
+  assert.ok(heat2 < heat1, `expected ageHeat to decay on next frame (${heat2} < ${heat1})`);
 });

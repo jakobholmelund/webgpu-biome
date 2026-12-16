@@ -571,8 +571,6 @@ function runBaker(rmeshPath, outPath, opts) {
       "--voxelize-foliage",
       "--voxel-only-foliage",
       "--foliage-uv-crown-ao",
-      "--voxel-group-size", String(opts.groupSize ?? 4),
-      "--voxel-leaf-group-size", String(opts.leafGroupSize ?? 2),
       "--voxel-grid-res", String(opts.gridRes ?? 24),
       "--voxel-error-scale", String(opts.errorScale ?? 0.22),
     );

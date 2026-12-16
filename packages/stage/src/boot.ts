@@ -12,6 +12,7 @@ export interface WebGpuBoot {
   hasAtomicVec2uMinMax: boolean;
   hasSubgroups: boolean;
   backendLabel: string;
+  /** Disposes the Three.js renderer and destroys the externally owned `GPUDevice` (`renderer.dispose()` alone skips `device.destroy()`). */
   dispose: () => void;
 }
 

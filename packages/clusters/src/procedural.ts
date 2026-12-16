@@ -484,15 +484,14 @@ export function buildProceduralFoliageCmesh(opts?: {
     positions.push([cx - dx, cy - s * 0.2, cz - dz]);
     positions.push([cx + dx, cy - s * 0.2, cz + dz]);
     positions.push([cx, cy + s * 0.65, cz]);
-    positions.push([cx, cy - s * 0.65, cz]);
     const nx = -Math.sin(ang);
     const ny = 0.65;
     const nz = Math.cos(ang);
     const nl = Math.hypot(nx, ny, nz);
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 3; k++) {
       normals.push([nx / nl, ny / nl, nz / nl]);
     }
-    uvs.push([0, 0], [1, 0], [0.5, 1], [0.5, 0]);
+    uvs.push([0, 0], [1, 0], [0.5, 1]);
     indices.push(base, base + 1, base + 2, base, base + 2, base + 1);
     const gx = Math.min(3, Math.max(0, Math.floor((cx - origin[0]) / step)));
     const gy = Math.min(3, Math.max(0, Math.floor((cy - origin[1]) / step)));
@@ -679,21 +678,26 @@ let cachedRockArchetypesBytes = 0;
 export function acquireDefaultRockCmesh(): Promise<ParsedCmesh | null> {
   if (cachedDefaultRockCmeshPromise) return cachedDefaultRockCmeshPromise;
   if (typeof fetch !== "function") {
-    cachedDefaultRockCmeshPromise = Promise.resolve(null);
-    return cachedDefaultRockCmeshPromise;
+    return Promise.resolve(null);
   }
-  cachedDefaultRockCmeshPromise = (async () => {
+  let p: Promise<ParsedCmesh | null> | null = null;
+  p = (async () => {
     try {
       const url = new URL("./assets/rock-crag.cmesh", import.meta.url);
       const res = await fetch(url);
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (cachedDefaultRockCmeshPromise === p) cachedDefaultRockCmeshPromise = null;
+        return null;
+      }
       const buf = await res.arrayBuffer();
       return parseCmesh(new Uint8Array(buf));
     } catch {
+      if (cachedDefaultRockCmeshPromise === p) cachedDefaultRockCmeshPromise = null;
       return null;
     }
   })();
-  return cachedDefaultRockCmeshPromise;
+  cachedDefaultRockCmeshPromise = p;
+  return p;
 }
 
 /**
@@ -704,10 +708,10 @@ export function acquireDefaultRockCmesh(): Promise<ParsedCmesh | null> {
 export function acquireRockArchetypeCmeshes(): Promise<ParsedCmesh[] | null> {
   if (cachedRockArchetypesPromise) return cachedRockArchetypesPromise;
   if (typeof fetch !== "function") {
-    cachedRockArchetypesPromise = Promise.resolve(null);
-    return cachedRockArchetypesPromise;
+    return Promise.resolve(null);
   }
-  cachedRockArchetypesPromise = (async () => {
+  let p: Promise<ParsedCmesh[] | null> | null = null;
+  p = (async () => {
     try {
       let bytes = 0;
       const loaded = await Promise.all(
@@ -724,12 +728,15 @@ export function acquireRockArchetypeCmeshes(): Promise<ParsedCmesh[] | null> {
         cachedRockArchetypesBytes = bytes;
         return loaded;
       }
+      if (cachedRockArchetypesPromise === p) cachedRockArchetypesPromise = null;
       return null;
     } catch {
+      if (cachedRockArchetypesPromise === p) cachedRockArchetypesPromise = null;
       return null;
     }
   })();
-  return cachedRockArchetypesPromise;
+  cachedRockArchetypesPromise = p;
+  return p;
 }
 
 /** Return total compressed `.cmesh` bytes loaded by `acquireRockArchetypeCmeshes()` (0 before load). */
@@ -743,17 +750,17 @@ export function buildProceduralRockArchetypeCmeshes(): ParsedCmesh[] {
 }
 
 /**
- * Fetch and parse all 9 Rust-baked Cambium/Palm tree archetype `.cmesh` assets
- * (3 watertight wood trunks + 6 species-matched `4x4x4` SGGX voxel-only crowns, module-cached).
+ * Fetch and parse all 10 Rust-baked Cambium/Palm tree archetype `.cmesh` assets
+ * (3 watertight wood trunks + 7 species-matched `4x4x4` SGGX voxel-only crowns, module-cached).
  * Returns `null` cleanly when running offline, in Node without `fetch`, or if any asset is unavailable.
  */
 export function acquireTreeArchetypeCmeshes(): Promise<TreeArchetypeLoadResult | null> {
   if (cachedTreeArchetypesPromise) return cachedTreeArchetypesPromise;
   if (typeof fetch !== "function") {
-    cachedTreeArchetypesPromise = Promise.resolve(null);
-    return cachedTreeArchetypesPromise;
+    return Promise.resolve(null);
   }
-  cachedTreeArchetypesPromise = (async () => {
+  let p: Promise<TreeArchetypeLoadResult | null> | null = null;
+  p = (async () => {
     try {
       const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
       let totalBytes = 0;
@@ -767,14 +774,19 @@ export function acquireTreeArchetypeCmeshes(): Promise<TreeArchetypeLoadResult |
           return parseCmesh(new Uint8Array(buf));
         }),
       );
-      if (!loaded.every((m): m is ParsedCmesh => m !== null)) return null;
+      if (!loaded.every((m): m is ParsedCmesh => m !== null)) {
+        if (cachedTreeArchetypesPromise === p) cachedTreeArchetypesPromise = null;
+        return null;
+      }
       const loadMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       return { meshes: loaded, totalBytes, loadMs };
     } catch {
+      if (cachedTreeArchetypesPromise === p) cachedTreeArchetypesPromise = null;
       return null;
     }
   })();
-  return cachedTreeArchetypesPromise;
+  cachedTreeArchetypesPromise = p;
+  return p;
 }
 
 /** Build 10 deterministic procedural fallback tree `.cmesh` archetypes (3 trunks + 7 voxel crowns) for asset-free/Node tests. */

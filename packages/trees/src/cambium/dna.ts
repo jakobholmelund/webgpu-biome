@@ -1956,7 +1956,19 @@ export function encodeCambiumDna(dna: CambiumDna): string {
     const hasStemGenes = genes.slice(CORE_NUMERIC_GENES.length, STEM_NUMERIC_GENES.length).some((gene) => gene !== 0);
     genes.length = hasStemGenes ? STEM_NUMERIC_GENES.length : CORE_NUMERIC_GENES.length;
   }
-  const payload = {
+  const payload: {
+    v: number;
+    n: string;
+    p: number;
+    tf: number;
+    lc: string;
+    bc: string;
+    tt: number[];
+    ss?: string;
+    g: number[];
+    mp?: 1;
+    la?: string;
+  } = {
     v: 1,
     n: c.name,
     p: PHYLLO_LIST.indexOf(c.phyllotaxis),
@@ -1966,6 +1978,8 @@ export function encodeCambiumDna(dna: CambiumDna): string {
     tt: c.throughTint.map((v) => Math.round(v * 1000) / 1000),
     ss: c.scanSpecies,
     g: genes,
+    ...(c.isMonocotPalm ? { mp: 1 as const } : {}),
+    ...(c.latin ? { la: c.latin } : {}),
   };
   return `CDNA1-${toBase64Url(JSON.stringify(payload))}`;
 }
@@ -1983,6 +1997,8 @@ export function decodeCambiumDna(code: string): ResolvedCambiumDna {
     tt?: [number, number, number];
     ss?: string;
     g?: number[];
+    mp?: number;
+    la?: string;
   };
   if (
     raw.v !== 1 ||
@@ -1992,12 +2008,16 @@ export function decodeCambiumDna(code: string): ResolvedCambiumDna {
     throw new Error("Malformed Cambium DNA payload");
   }
   const base: CambiumDna = { ...CAMBIUM_ARCHETYPES[0] };
+  delete base.latin;
+  delete base.isMonocotPalm;
   base.name = typeof raw.n === "string" && raw.n ? raw.n : "Hybrid";
   base.phyllotaxis = PHYLLO_LIST[clamp(Math.round(raw.p ?? 0), 0, PHYLLO_LIST.length - 1)];
   base.twigForm = TWIG_FORMS[clamp(Math.round(raw.tf ?? 0), 0, TWIG_FORMS.length - 1)];
   if (typeof raw.lc === "string") base.leafColor = raw.lc;
   if (typeof raw.bc === "string") base.barkColor = raw.bc;
   if (typeof raw.ss === "string") base.scanSpecies = raw.ss;
+  if (raw.mp === 1) base.isMonocotPalm = true;
+  if (typeof raw.la === "string" && raw.la) base.latin = raw.la;
   if (Array.isArray(raw.tt) && raw.tt.length === 3) base.throughTint = [raw.tt[0], raw.tt[1], raw.tt[2]];
   for (let i = 0; i < raw.g.length; i++) {
     const k = NUMERIC_GENES[i];

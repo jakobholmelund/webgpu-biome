@@ -219,7 +219,7 @@ export interface SimulateGroveOptions {
 // ---------------------------------------------------------------------------
 // Internal per-tree mutable arena during annual flushes
 
-class TreeArena {
+export class TreeArena {
   dna: CambiumDna;
   seed: number;
   rng: Random;
@@ -533,6 +533,7 @@ class TreeArena {
     this.plannedScaffold = undefined;
     const tipR = dna.tipRadiusMm / 1000;
     const root = this.addNode(origin[0], origin[1], origin[2], -1, 0, false, 0, [0, 1, 0], 0, tipR);
+    if (root < 0) return;
     this.tBud[root] = 0;
 
     // Basal multi-stem sprouting for basitonic shrubs or clumped trees
@@ -566,7 +567,7 @@ class TreeArena {
 
     if (multiStem === 1 && (dna.scaffoldPlanForks ?? 0) >= 1 && Number.isFinite(dna.scaffoldPlanForks)) {
       const lean = Math.sin(this.activeLeanRad);
-      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin);
+      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes);
       if (nodes.length < this.maxNodes) {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
@@ -605,8 +606,10 @@ class TreeArena {
         firstStep,
         tipR,
       );
-      this.tBud[n1] = 1;
-      this.az[n1] = rng.range(0, Math.PI * 2);
+      if (n1 >= 0) {
+        this.tBud[n1] = 1;
+        this.az[n1] = rng.range(0, Math.PI * 2);
+      }
     } else {
       const baseTurn = rng.range(0, Math.PI * 2);
       for (let s = 0; s < multiStem; s++) {
@@ -634,6 +637,7 @@ class TreeArena {
           firstStep,
           tipR,
         );
+        if (st < 0) break;
         this.tBud[st] = 1;
         this.az[st] = a;
       }
@@ -654,6 +658,7 @@ class TreeArena {
       if (grid.hasObstacles && grid.obstacleForce(x, y, z).blocked) continue;
       const len = len3(dx, dy, dz);
       const index = this.addNode(x, y, z, parent, node.order, node.continuation, year, norm(dx, dy, dz), len, node.radius);
+      if (index < 0) break;
       plan.installed[i] = index;
       this.plannedRadius![index] = node.radius;
       this.plannedFineRun![index] = 0;
@@ -730,6 +735,7 @@ class TreeArena {
     len: number,
     r: number,
   ): number {
+    if (this.count >= this.maxNodes) return -1;
     const i = this.count++;
     this.px[i] = x;
     this.py[i] = y;
@@ -1788,6 +1794,7 @@ class TreeArena {
         d[1] = 1;
         d[2] = 0;
         const child = this.addNode(x, y + stepLen, z, at, order, m > 0 || isOnAxis, year, d, stepLen, tipR);
+        if (child < 0) break;
         twX[child] = 0;
         twY[child] = 0;
         twZ[child] = 0;
@@ -2144,6 +2151,7 @@ class TreeArena {
       }
 
       const child = this.addNode(nx, ny, nz, at, order, m > 0 || isOnAxis, year, d, stepLen, tipR);
+      if (child < 0) break;
       if (daughterAnchor >= 0) daughterAnchors![child] = daughterAnchor + 1;
       if (order >= 2 && m === kSteps - 1 && dna.apicalDominance < 0.61 && ny - origY < Math.max(1.5, topLocal * 0.86)) {
         grid.splatLeaf(nx, ny, nz, intraLeafArea);
@@ -5527,22 +5535,47 @@ export function cambiumToGrownTree(tree: CambiumTree, species: TreeSpecies, targ
   // Greedy Poisson-like thinning of clumps from brightest/outermost inward
   pool.sort((a, b) => b.sky - a.sky);
   if (pool.length > 720) pool.length = 720;
+  let maxClumpR = 0;
+  for (let i = 0; i < pool.length; i++) if (pool[i].r > maxClumpR) maxClumpR = pool[i].r;
   let gapFactor = 0.55;
   let kept: RawClump[] = [];
   for (let tries = 0; tries < 5; tries++) {
     kept = [];
+    const cell = Math.max(0.05, 2 * gapFactor * maxClumpR);
+    const invCell = 1 / cell;
+    const cells = new Map<number, number[]>();
+    const cellKey = (cx0: number, cy0: number, cz0: number) =>
+      (Math.imul(cx0, 73856093) ^ Math.imul(cy0, 19349663) ^ Math.imul(cz0, 83492791)) | 0;
     for (let i = 0; i < pool.length; i++) {
       const c = pool[i];
+      const gx = Math.floor(c.x * invCell);
+      const gy = Math.floor(c.y * invCell);
+      const gz = Math.floor(c.z * invCell);
       let ok = true;
-      for (let j = 0; j < kept.length; j++) {
-        const o = kept[j];
-        const minGap = gapFactor * (c.r + o.r);
-        if ((c.x - o.x) ** 2 + (c.y - o.y) ** 2 + (c.z - o.z) ** 2 < minGap * minGap) {
-          ok = false;
-          break;
+      for (let dx0 = -1; dx0 <= 1 && ok; dx0++) {
+        for (let dy0 = -1; dy0 <= 1 && ok; dy0++) {
+          for (let dz0 = -1; dz0 <= 1 && ok; dz0++) {
+            const list = cells.get(cellKey(gx + dx0, gy + dy0, gz + dz0));
+            if (!list) continue;
+            for (let k = 0; k < list.length; k++) {
+              const o = kept[list[k]];
+              const minGap = gapFactor * (c.r + o.r);
+              if ((c.x - o.x) ** 2 + (c.y - o.y) ** 2 + (c.z - o.z) ** 2 < minGap * minGap) {
+                ok = false;
+                break;
+              }
+            }
+          }
         }
       }
-      if (ok) kept.push(c);
+      if (ok) {
+        const idx = kept.length;
+        kept.push(c);
+        const key = cellKey(gx, gy, gz);
+        const list = cells.get(key);
+        if (list) list.push(idx);
+        else cells.set(key, [idx]);
+      }
     }
     if (kept.length <= maxClumps) break;
     gapFactor *= 1.22;

@@ -3661,6 +3661,12 @@ export class CbtTerrainRenderer {
   private hasRenderedMain = false;
   private frameCounter = 0;
   private settledFrames = 0;
+  private readonly _camPos = new THREE.Vector3();
+  private readonly _camQuat = new THREE.Quaternion();
+  private readonly _pRev = new Float32Array(16);
+  private readonly _vp = new Float32Array(16);
+  private readonly _shadowCascadeVpTmp = new Float32Array(16);
+  private readonly _foldUniformU32 = new Uint32Array(8);
   private lastCamX = 1e9;
   private lastCamY = 1e9;
   private lastCamZ = 1e9;
@@ -4138,12 +4144,14 @@ export class CbtTerrainRenderer {
     }
     this.pendingStamps.push(stamp);
     this.hasActiveDeformations = true;
+    this.settledFrames = 0;
   }
 
   requestClearDeformations(): void {
     this.pendingStamps.length = 0;
     this.pendingClearDeform = true;
     this.hasActiveDeformations = false;
+    this.settledFrames = 0;
   }
 
   getStats(): CbtFrameStats {
@@ -4255,8 +4263,8 @@ export class CbtTerrainRenderer {
     const minBoundaryDepth = Math.min(detail.maxDepth, 2 * Math.round(Math.log2(patchCells)) + 1);
 
     // Snap patch center to 8 * grid.cell increments inside substrate bounds.
-    const camPos = new THREE.Vector3();
-    const camQuat = new THREE.Quaternion();
+    const camPos = this._camPos;
+    const camQuat = this._camQuat;
     camera.getWorldPosition(camPos);
     camera.getWorldQuaternion(camQuat);
     const snapStep = Math.max(grid.cell, Math.min(8 * grid.cell, patchSize * 0.125));
@@ -4322,7 +4330,7 @@ export class CbtTerrainRenderer {
 
     // Build WebGPU reversed-Z ViewProj matrix (handles both WebGL [-1, 1] and WebGPU [0, 1] projections).
     const rawP = camera.projectionMatrix.elements;
-    const pRev = new Float32Array(16);
+    const pRev = this._pRev;
     for (let i = 0; i < 16; i++) pRev[i] = rawP[i];
     if (rawP[10] < 0) {
       const zScale = camera.coordinateSystem === THREE.WebGLCoordinateSystem ? 0.5 : 1.0;
@@ -4332,7 +4340,7 @@ export class CbtTerrainRenderer {
       pRev[14] = (rawP[15] - rawP[14]) * zScale;
     }
     const vm = camera.matrixWorldInverse.elements;
-    const vp = new Float32Array(16);
+    const vp = this._vp;
     mulMat4(pRev, vm, vp);
     const proj11 = Math.abs(pRev[5]);
     const projScale =
@@ -4346,7 +4354,11 @@ export class CbtTerrainRenderer {
     const i32 = this.uniformI32;
     f.set(vp, 0); // 0..15 viewProj
     for (let i = 0; i < 16; i++) f[16 + i] = vm[i]; // 16..31 viewMat
-    f.set(this.hasPrevHiZ ? this.prevViewMat : new Float32Array(vm), 32); // 32..47 prevViewMat
+    if (this.hasPrevHiZ) {
+      f.set(this.prevViewMat, 32); // 32..47 prevViewMat
+    } else {
+      for (let i = 0; i < 16; i++) f[32 + i] = vm[i];
+    }
     for (let i = 0; i < 16; i++) f[48 + i] = params.cascadeViewProj[i]; // 48..63 cascadeViewProj
     extractWebGpuFrustumPlanes(vp, f, 64); // 64..87 frustumPlanes
     f[88] = pRev[0];
@@ -4888,10 +4900,10 @@ export class CbtTerrainRenderer {
     enc: GPUCommandEncoder,
     plan: ReturnType<CbtTerrainRenderer["planDeformationUpdate"]>,
   ): void {
-    if (plan.forceClearAll) {
+    // Full clear sets all cells to 0 (cellKey=0 invalidates prior cells identically to DEFORM_CLEAR_WGSL).
+    if (plan.forceClearAll || plan.fullClear) {
       enc.clearBuffer(this.deformGridBuf);
-    }
-    if (plan.needDeformClear && plan.clearCellCount > 0) {
+    } else if (plan.needDeformClear && plan.clearCellCount > 0) {
       const pClear = enc.beginComputePass({ label: "cbt-deform-clear" });
       pClear.setPipeline(this.deformClearPipeline);
       pClear.setBindGroup(0, this.deformClearBG);
@@ -4928,7 +4940,8 @@ export class CbtTerrainRenderer {
     const enc = this.device.createCommandEncoder({ label: "cbt-shadow-cascade" });
     const needPreFlush = Boolean(camera && (this.pendingClearDeform || this.pendingStamps.length > 0));
     if (needPreFlush && camera) {
-      const camPos = new THREE.Vector3();
+      this.settledFrames = 0;
+      const camPos = this._camPos;
       camera.getWorldPosition(camPos);
       const plan = this.planDeformationUpdate(camPos.x, camPos.z);
       const f = this.uniformF32;
@@ -4951,7 +4964,7 @@ export class CbtTerrainRenderer {
       this.encodeDeformationPasses(enc, plan);
     } else {
       // Update cascadeViewProj in uniform slice 0 (bytes 192..255) before shadow draw.
-      const tmp = new Float32Array(16);
+      const tmp = this._shadowCascadeVpTmp;
       for (let i = 0; i < 16; i++) tmp[i] = cascadeViewProj[i];
       this.device.queue.writeBuffer(this.uniformBuf, 192, tmp);
     }
@@ -4983,7 +4996,15 @@ export class CbtTerrainRenderer {
     if (this.disposed || !this.hasRenderedMain || !this.depthFoldBG) {
       return;
     }
-    const fu = new Uint32Array([this.rtWidth, this.rtHeight, dstWidth, dstHeight, reversedDepth ? 1 : 0, 0, 0, 0]);
+    const fu = this._foldUniformU32;
+    fu[0] = this.rtWidth;
+    fu[1] = this.rtHeight;
+    fu[2] = dstWidth;
+    fu[3] = dstHeight;
+    fu[4] = reversedDepth ? 1 : 0;
+    fu[5] = 0;
+    fu[6] = 0;
+    fu[7] = 0;
     this.device.queue.writeBuffer(this.foldUniformBuf, 0, fu);
     const enc = this.device.createCommandEncoder({ label: "cbt-depth-fold" });
     const pass = enc.beginRenderPass({
@@ -5030,8 +5051,36 @@ export class CbtTerrainRenderer {
     }
     this.liveQuerySets.clear();
     this.colorTex = null;
+    this.colorView = null;
     this.depthR32Tex = null;
+    this.depthR32View = null;
     this.hwDepthTex = null;
+    this.hwDepthView = null;
+    this.hizReadViews.length = 0;
+    this.hizWriteViews.length = 0;
+    this.hizDownBGs.length = 0;
+    this.hizMip0BG = null;
+    this.depthFoldBG = null;
+    this.updateSplitBG = null;
+    this.updateMergeBG = null;
+    this.renderBG0 = null;
+    this.renderBG1 = null;
+    this.shadowBG = null;
+    this.cachedTexKey = {
+      heightTex: null,
+      edaphicTex: null,
+      canopyTex: null,
+      noiseTex: null,
+      rockAlbedoArray: null,
+      rockNormalArray: null,
+      floorAlbedoArray: null,
+      floorNormalArray: null,
+      shadowTex: null,
+      cascadeDepthTex: null,
+      skyLut: null,
+      grassTintTex: null,
+      vsmStateBuf: null,
+    };
     this.tsQuerySet = null;
     this.tsResolveBuf = null;
     this.tsReadbackBuf = null;
@@ -5234,6 +5283,12 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
   let boundExtDepthGpu: GPUTexture | null = null;
   let extColorTex: THREE.ExternalTexture | null = null;
   let extDepthTex: THREE.ExternalTexture | null = null;
+  let cachedCascGpu: GPUTexture | null = null;
+  let cachedCascView: GPUTextureView | null = null;
+  let cachedBatchGpu: GPUTexture | null = null;
+  let cachedBatchView: GPUTextureView | null = null;
+  let cachedTreeDepthGpu: GPUTexture | null = null;
+  let cachedTreeDepthView: GPUTextureView | null = null;
 
   const texVersions = new WeakMap<THREE.Texture, number>();
   const syncThreeTex = (renderer: THREE.WebGPURenderer, t: THREE.Texture | null | undefined): GPUTexture | null => {
@@ -5314,6 +5369,12 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
         extDepthTex = null;
         boundExtColorGpu = null;
         boundExtDepthGpu = null;
+        cachedCascGpu = null;
+        cachedCascView = null;
+        cachedBatchGpu = null;
+        cachedBatchView = null;
+        cachedTreeDepthGpu = null;
+        cachedTreeDepthView = null;
         cbtRenderer?.dispose();
         cbtRenderer = null;
       }
@@ -5351,12 +5412,13 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
 
     refreshGrassMap(nextMap): void {
       if (disposed) return;
-      currentGrassMap = nextMap;
       const refreshed = buildGrassTintData(nextMap, grassSpecies);
-      if (refreshed.length === grassTintData.length) {
-        grassTintData.set(refreshed);
-        grassTintTex.needsUpdate = true;
+      if (refreshed.length !== grassTintData.length || nextMap.nx !== currentGrassMap.nx || nextMap.nz !== currentGrassMap.nz) {
+        return;
       }
+      currentGrassMap = nextMap;
+      grassTintData.set(refreshed);
+      grassTintTex.needsUpdate = true;
     },
 
     getStats(): CbtFrameStats | null {
@@ -5383,8 +5445,12 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
       if (!cr) return;
       const cascGpu = gpuTexOf(renderer, shadowsObj.cascadeRenderDepthTex, false);
       if (!cascGpu) return;
+      if (cachedCascGpu !== cascGpu || !cachedCascView) {
+        cachedCascGpu = cascGpu;
+        cachedCascView = cascGpu.createView();
+      }
       cr.renderShadowCascade(
-        cascGpu.createView(),
+        cachedCascView,
         shadowsObj.cascadeViewProj.elements,
         shadowsObj.cascadeReversedDepth,
         "depth32float",
@@ -5399,8 +5465,12 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
       if (!cr) return;
       const tgtGpu = gpuTexOf(renderer, targetDepthTex, false);
       if (!tgtGpu) return;
+      if (cachedBatchGpu !== tgtGpu || !cachedBatchView) {
+        cachedBatchGpu = tgtGpu;
+        cachedBatchView = tgtGpu.createView();
+      }
       cr.renderShadowCascade(
-        tgtGpu.createView(),
+        cachedBatchView,
         batchViewProj,
         reversedDepth,
         "depth32float",
@@ -5554,10 +5624,14 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
       if (depthTexForTrees) {
         const treeDepthGpu = gpuTexOf(renderer, depthTexForTrees, false);
         if (treeDepthGpu) {
+          if (cachedTreeDepthGpu !== treeDepthGpu || !cachedTreeDepthView) {
+            cachedTreeDepthGpu = treeDepthGpu;
+            cachedTreeDepthView = treeDepthGpu.createView();
+          }
           const dw = (depthTexForTrees.image as { width?: number })?.width ?? 256;
           const dh = (depthTexForTrees.image as { height?: number })?.height ?? 128;
           cr.foldDepthInto(
-            treeDepthGpu.createView(),
+            cachedTreeDepthView,
             dw,
             dh,
             Boolean(renderer.reversedDepthBuffer),
@@ -5578,6 +5652,12 @@ export function createBiomeCbtBridge(opts: BiomeCbtBridgeOptions): BiomeCbtBridg
       extDepthTex = null;
       boundExtColorGpu = null;
       boundExtDepthGpu = null;
+      cachedCascGpu = null;
+      cachedCascView = null;
+      cachedBatchGpu = null;
+      cachedBatchView = null;
+      cachedTreeDepthGpu = null;
+      cachedTreeDepthView = null;
       placeholderColor.dispose();
       placeholderDepth.dispose();
       grassTintTex.dispose();

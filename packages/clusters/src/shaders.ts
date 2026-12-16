@@ -1946,7 +1946,9 @@ fn vsMain(
 
   let inst = instances[slot.instanceId];
   let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
-  let byteIdx = desc.triByteOffset + triIdx * 3u + corner;
+  let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
+  let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
+  let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
   let word = indexWords[byteIdx >> 2u];
   let localVid = (word >> ((byteIdx & 3u) * 8u)) & 0xFFu;
   let pv = vertices[desc.vertexOffset + localVid];
@@ -2081,8 +2083,14 @@ fn main(
   }
 
   let i0 = readLocalIdx(desc.triByteOffset, lid, 0u);
-  let i1 = readLocalIdx(desc.triByteOffset, lid, 1u);
-  let i2 = readLocalIdx(desc.triByteOffset, lid, 2u);
+  var i1 = readLocalIdx(desc.triByteOffset, lid, 1u);
+  var i2 = readLocalIdx(desc.triByteOffset, lid, 2u);
+  let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
+  if (det < 0.0) {
+    let tmp = i1;
+    i1 = i2;
+    i2 = tmp;
+  }
   if (shValid[i0] == 0u || shValid[i1] == 0u || shValid[i2] == 0u) {
     return;
   }
@@ -2350,6 +2358,7 @@ ${CLUSTER_WGSL_COMMON}
 struct VoxelHwVsOut {
   @builtin(position) clipPos: vec4f,
   @location(0) @interpolate(flat) globalSlot: u32,
+  @location(1) @interpolate(flat) handoffImp: f32,
 }
 
 struct VoxelHwFsOut {
@@ -2386,21 +2395,27 @@ fn vsVoxelHw(
   let cellCorner = mix(vec3f(bounds.bMin), vec3f(bounds.bMax), unitCorner);
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
+  var handoffImp = 0.0;
   let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
     worldP = quatRotate(bt.quat, worldP) + bt.transAndGust.xyz;
+    handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
 
   var out: VoxelHwVsOut;
   out.clipPos = uFrame.viewProj * vec4f(worldP, 1.0);
   out.globalSlot = globalSlot;
+  out.handoffImp = handoffImp;
   return out;
 }
 
 @fragment
 fn fsVoxelHw(in: VoxelHwVsOut) -> VoxelHwFsOut {
+  if (in.handoffImp > 0.001 && pixelShareCluster(u32(in.clipPos.x), u32(in.clipPos.y)) < in.handoffImp) {
+    discard;
+  }
   let slot = visibleClusters[in.globalSlot];
   let inst = instances[slot.instanceId];
   let desc = clusters[slot.clusterId];
@@ -2632,7 +2647,9 @@ fn vsShadow(
 
   let inst = instances[slot.instanceId];
   let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
-  let byteIdx = desc.triByteOffset + triIdx * 3u + corner;
+  let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
+  let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
+  let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
   let word = indexWords[byteIdx >> 2u];
   let localVid = (word >> ((byteIdx & 3u) * 8u)) & 0xFFu;
   let pv = vertices[desc.vertexOffset + localVid];
@@ -2926,27 +2943,60 @@ fn readLocalIndex(triByteOffset: u32, triIdx: u32, corner: u32) -> u32 {
   return (word >> ((byteIdx & 3u) * 8u)) & 0xFFu;
 }
 
-fn hash3f(ip: vec3f) -> f32 {
-  return fract(sin(dot(ip, vec3f(127.1, 311.7, 74.7))) * 43758.5453123);
+fn pcgHash3u(v_in: vec3u) -> f32 {
+  var v = v_in * 1664525u + 1013904223u;
+  v.x += v.y * v.z;
+  v.y += v.z * v.x;
+  v.z += v.x * v.y;
+  v ^= v >> vec3u(16u);
+  v.x += v.y * v.z;
+  v.y += v.z * v.x;
+  v.z += v.x * v.y;
+  return f32(v.x & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
-fn vnoise3f(p: vec3f) -> f32 {
-  let i = floor(p);
+fn hash3f(ip: vec3f) -> f32 {
+  return pcgHash3u(bitcast<vec3u>(ip + vec3f(0.0)));
+}
+
+fn vnoise3fDeriv(p: vec3f) -> vec4f {
+  let i = vec3i(floor(p));
   let f = fract(p);
   let u = f * f * (vec3f(3.0) - 2.0 * f);
-  let c000 = hash3f(i);
-  let c100 = hash3f(i + vec3f(1.0, 0.0, 0.0));
-  let c010 = hash3f(i + vec3f(0.0, 1.0, 0.0));
-  let c110 = hash3f(i + vec3f(1.0, 1.0, 0.0));
-  let c001 = hash3f(i + vec3f(0.0, 0.0, 1.0));
-  let c101 = hash3f(i + vec3f(1.0, 0.0, 1.0));
-  let c011 = hash3f(i + vec3f(0.0, 1.0, 1.0));
-  let c111 = hash3f(i + vec3f(1.0, 1.0, 1.0));
+  let du = 6.0 * f * (vec3f(1.0) - f);
+  let iu = bitcast<vec3u>(i);
+  let c000 = pcgHash3u(iu);
+  let c100 = pcgHash3u(bitcast<vec3u>(i + vec3i(1, 0, 0)));
+  let c010 = pcgHash3u(bitcast<vec3u>(i + vec3i(0, 1, 0)));
+  let c110 = pcgHash3u(bitcast<vec3u>(i + vec3i(1, 1, 0)));
+  let c001 = pcgHash3u(bitcast<vec3u>(i + vec3i(0, 0, 1)));
+  let c101 = pcgHash3u(bitcast<vec3u>(i + vec3i(1, 0, 1)));
+  let c011 = pcgHash3u(bitcast<vec3u>(i + vec3i(0, 1, 1)));
+  let c111 = pcgHash3u(bitcast<vec3u>(i + vec3i(1, 1, 1)));
   let x00 = mix(c000, c100, u.x);
   let x10 = mix(c010, c110, u.x);
   let x01 = mix(c001, c101, u.x);
   let x11 = mix(c011, c111, u.x);
-  return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+  let y0 = mix(x00, x10, u.y);
+  let y1 = mix(x01, x11, u.y);
+  let val = mix(y0, y1, u.z);
+  let dx = mix(mix(c100 - c000, c110 - c010, u.y), mix(c101 - c001, c111 - c011, u.y), u.z);
+  let dy = mix(x10 - x00, x11 - x01, u.z);
+  let dz = y1 - y0;
+  return vec4f(val, vec3f(dx, dy, dz) * du);
+}
+
+fn vnoise3f(p: vec3f) -> f32 {
+  return vnoise3fDeriv(p).x;
+}
+
+fn fbm3fDeriv(p: vec3f) -> vec4f {
+  let n0 = vnoise3fDeriv(p);
+  let n1 = vnoise3fDeriv(p * 2.23 + vec3f(4.3, 1.9, 7.1));
+  let n2 = vnoise3fDeriv(p * 4.87 + vec3f(9.1, 3.7, 2.3));
+  let val = n0.x * 0.56 + n1.x * 0.29 + n2.x * 0.15;
+  let grad = n0.yzw * 0.56 + n1.yzw * (0.29 * 2.23) + n2.yzw * (0.15 * 4.87);
+  return vec4f(val, grad);
 }
 
 fn fbm3f(p: vec3f) -> f32 {
@@ -3281,11 +3331,9 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
     // High-frequency local-space 3D leaf-tuft bump & cavity variation (locked to tree frame -> zero wind swim)
     let tuftSeed = vec3f(f32(slot.instanceId & 63u) * 1.91, f32((slot.instanceId >> 6u) & 63u) * 1.37, 0.0);
     let tuftPos = hitLocal * 5.8 + tuftSeed;
-    let tuftFine = fbm3f(tuftPos);
-    let tuftNx = fbm3f(tuftPos + vec3f(0.18, 0.0, 0.0)) - tuftFine;
-    let tuftNy = fbm3f(tuftPos + vec3f(0.0, 0.18, 0.0)) - tuftFine;
-    let tuftNz = fbm3f(tuftPos + vec3f(0.0, 0.0, 0.18)) - tuftFine;
-    let microBump = vec3f(tuftNx, tuftNy, tuftNz) * select(2.6, 0.4, isBark);
+    let tuftDeriv = fbm3fDeriv(tuftPos);
+    let tuftFine = tuftDeriv.x;
+    let microBump = tuftDeriv.yzw * (0.18 * select(2.6, 0.4, isBark));
     let localShadedN = safeNormalize(mix(localMacroN, puffN, select(0.14, 0.34, isBark)) + microBump, localMacroN);
     var macroN = transformNormal(inst, localShadedN);
     if (hasBone) {
@@ -3348,7 +3396,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       let octAo = f32((aoWord >> ((oct & 3u) * 8u)) & 0xFFu) / 255.0;
       let lvWord = brick.octantLumaVar[oct >> 2u];
       let lvByte = (lvWord >> ((oct & 3u) * 8u)) & 0xFFu;
-      let octBright = 0.72 + (f32(lvByte & 0xFu) / 15.0) * 0.56;
+      let octBright = 0.65 + (f32(lvByte & 0xFu) / 15.0) * 0.70;
       let octWarmth = f32((lvByte >> 4u) & 0xFu) / 15.0;
 
       let ihA = hash3f(vec3f(f32(slot.instanceId & 255u), f32((slot.instanceId >> 8u) & 255u), 17.3));

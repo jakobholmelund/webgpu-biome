@@ -107,6 +107,18 @@ export function makePlaceholderBiomeFloorScans(): BiomeFloorScanArrays {
 
 let pixelsPromise: Promise<{ albedo: Uint8Array; normal: Uint8Array } | null> | null = null;
 let shared: { arrays: BiomeFloorScanArrays; users: number } | null = null;
+const scratchCanvases = new Map<number, { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D }>();
+
+function getScratchCanvas(size: number): { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } {
+  let entry = scratchCanvases.get(size);
+  if (!entry) {
+    const canvas = new OffscreenCanvas(size, size);
+    const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+    entry = { canvas, ctx };
+    scratchCanvases.set(size, entry);
+  }
+  return entry;
+}
 
 async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
   const res = await fetch(url);
@@ -119,8 +131,8 @@ async function decodeLayer(url: string, size: number): Promise<Uint8Array> {
     resizeHeight: size,
     resizeQuality: "high",
   });
-  const canvas = new OffscreenCanvas(size, size);
-  const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+  const { ctx } = getScratchCanvas(size);
+  ctx.clearRect(0, 0, size, size);
   ctx.drawImage(bmp, 0, 0, size, size);
   const img = ctx.getImageData(0, 0, size, size);
   bmp.close();
