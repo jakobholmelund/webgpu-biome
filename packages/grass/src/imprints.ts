@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, clamp, dot, float, int, length, max, smoothstep, uniform, uniformArray, vec4 } from "three/tsl";
+import { Fn, If, Loop, clamp, dot, float, int, length, max, smoothstep, step, uniform, uniformArray, vec4 } from "three/tsl";
 
 /** A rounded stroke on the ground. Times use the clock passed to grass.update.
  * dx,dz are the displacement from the start to the end, in metres.
@@ -11,14 +11,17 @@ export interface TurfImprint {
 }
 export const MAX_IMPRINTS = 12;
 
+type Int = THREE.Node<"int">;
 type Vec2 = THREE.Node<"vec2">;
 type Vec4 = THREE.Node<"vec4">;
 
-export function createImprints() {
+export function createImprints(shared?: { values: THREE.Vector4[]; offset: number; row(i: Int): Vec4 }) {
   // The trample grid has 4 cm cells. Short analytic strokes keep a 1 cm
   // track continuous between cells, even when the camera leaves the area.
-  const values = Array.from({ length: MAX_IMPRINTS * 3 }, () => new THREE.Vector4());
-  const rows = uniformArray(values, "vec4");
+  const values = shared ? shared.values : Array.from({ length: MAX_IMPRINTS * 3 }, () => new THREE.Vector4());
+  const offset = shared ? shared.offset : 0;
+  const rows = shared ? null : uniformArray(values, "vec4");
+  const rowAt = (i: Int): Vec4 => shared ? shared.row(i) : (rows!.element(i) as unknown as Vec4);
   const count = uniform(0).setName("grassImprintCount");
   const bounds = uniform(new THREE.Vector4());
   let marks: TurfImprint[] = [];
@@ -39,9 +42,9 @@ export function createImprints() {
       z0 = Math.min(z0, Math.min(m.z, m.z + m.dz) - radius);
       x1 = Math.max(x1, Math.max(m.x, m.x + m.dx) + radius);
       z1 = Math.max(z1, Math.max(m.z, m.z + m.dz) + radius);
-      values[n * 3].set(m.x, m.z, span ? m.dx / span : 0, span ? m.dz / span : 1);
-      values[n * 3 + 1].set(span, m.radius, Math.max(0, Math.min(1, m.pressure)), damage);
-      values[n * 3 + 2].set(age, duration, spring, wet);
+      values[offset + n * 3].set(m.x, m.z, span ? m.dx / span : 0, span ? m.dz / span : 1);
+      values[offset + n * 3 + 1].set(span, m.radius, Math.max(0, Math.min(1, m.pressure)), damage);
+      values[offset + n * 3 + 2].set(age, duration, spring, wet);
       n++;
     }
     count.value = n;
@@ -54,20 +57,22 @@ export function createImprints() {
   const sample = (xz: Vec2) => Fn(() => {
     const mark = vec4(0).toVar();
     If(count.greaterThan(0).and(xz.greaterThanEqual(bounds.xy).all()).and(xz.lessThanEqual(bounds.zw).all()), () => {
-      Loop({ start: int(0), end: int(count), type: "int", condition: "<" }, ({ i }: { i: THREE.Node<"int"> }) => {
-        const line = rows.element(i.mul(3)) as unknown as Vec4;
-        const shape = rows.element(i.mul(3).add(1)) as unknown as Vec4;
-        const clock = rows.element(i.mul(3).add(2)) as unknown as Vec4;
+      Loop({ start: int(0), end: int(count), type: "int", condition: "<" }, ({ i }: { i: Int }) => {
+        const line = rowAt(i.mul(3));
+        const shape = rowAt(i.mul(3).add(1));
+        const clock = rowAt(i.mul(3).add(2));
         const rel = xz.sub(line.xy);
         const along = clamp(dot(line.zw, rel), float(0), shape.x);
         const d = length(rel.sub(line.zw.mul(along))).div(max(shape.y, float(1e-5)));
-        const age = max(float(0), clock.x.sub(clock.y.mul(along.div(max(shape.x, float(1e-5))))));
-        const pressure = float(1).sub(smoothstep(float(0.32), float(1.26), d)).mul(shape.z);
+        const rawAge = clock.x.sub(clock.y.mul(along.div(max(shape.x, float(1e-5)))));
+        const reached = step(float(0), rawAge);
+        const age = max(float(0), rawAge);
+        const pressure = float(1).sub(smoothstep(float(0.32), float(1.26), d)).mul(shape.z).mul(reached);
         const spring = float(1).sub(smoothstep(float(0), clock.z, age));
-        const edge = float(1).sub(smoothstep(float(0.45), float(1.32), d));
+        const edge = float(1).sub(smoothstep(float(0.45), float(1.32), d)).mul(reached);
         const lean = line.zw.mul(max(pressure.mul(spring), shape.w.mul(edge).mul(0.82)));
         const wipe = edge.mul(clock.w).mul(float(1).sub(smoothstep(float(45), float(240), age)));
-        const bare = shape.w.mul(float(1).sub(smoothstep(float(0.54), float(1), d)));
+        const bare = shape.w.mul(float(1).sub(smoothstep(float(0.54), float(1), d))).mul(reached);
         mark.assign(vec4(dot(lean, lean).greaterThan(dot(mark.xy, mark.xy)).select(lean, mark.xy),
           max(mark.z, wipe), max(mark.w, bare)));
       });

@@ -207,7 +207,7 @@ export type TextureMode = "detail" | "color";
 export const MAX_SPECIES = 16;
 /** Four numbers to a slot, this many slots to a species. */
 export type PatchKind = "colonies" | "runners" | "blotches";
-export const SPECIES_SLOTS = 21;
+export const SPECIES_SLOTS = 22;
 
 const TIP_CODE: Record<TipShape, number> = { point: 0, cut: 1, square: 2 };
 
@@ -241,6 +241,7 @@ export function makeSpeciesTable(): THREE.Vector4[] {
  *  18  mosaic, mosaicSize, patchEdge, scorch
  *  19  soil r, g, b, heightCap
  *  20  seed head layer (-1 for plain), breadth as a share of the stand height, short cut weight, solid cut blade weight
+ *  21  virtual canopy atlas blend (0..1), reciprocal tile (1/m), 0, 0 (managed by virtualCanopy)
  *
  * `layers` gives each picture's name its layer in the leaf texture, `flowerAt` each flower's name its
  * row in the flower table (`packFlowers`).

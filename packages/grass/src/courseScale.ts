@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { abs, clamp, dot, float, floor, int, length, max, min, mix, screenCoordinate, smoothstep, texture, uniform } from "three/tsl";
+import { Fn, If, abs, clamp, dot, float, floor, int, length, max, min, mix, screenCoordinate, smoothstep, texture, uniform, vec4 } from "three/tsl";
 
 type Scalar = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -116,20 +116,35 @@ export function courseClipmaps() {
     const next = lo.lessThan(1).select(float(144), lo.lessThan(2).select(float(360), float(864)));
     const span = axis.mul(stretch).mul(sweep.mul(0.045).add(0.25));
     const t = clamp(level.sub(lo), float(0), float(1));
-    function pair(pass: number) {
-      const id = int(lo.mul(2).add(pass));
-      const taps = (size: Scalar, layer: THREE.Node<"int">) => {
-        // The outer 2% is reserved for the centred taps, including
-        // after snapping. Never sample the opposite side of a ring.
-        const uv = xz.div(size);
+    const taps = (size: Scalar, layer: THREE.Node<"int">) => Fn(() => {
+      // The outer 2% is reserved for the centred taps, including
+      // after snapping. Never sample the opposite side of a ring.
+      const uv = xz.div(size);
+      const out = vec4(0).toVar();
+      If(stretch.greaterThan(0), () => {
         const delta = span.div(max(size, major.mul(16)));
         const a = texture(image, uv.sub(delta)).level(float(0)).depth(layer) as unknown as Vec4;
         const b = texture(image, uv.add(delta)).level(float(0)).depth(layer) as unknown as Vec4;
-        return a.add(b).mul(0.5);
-      };
-      return mix(taps(width, id), taps(next, id.add(2)), t);
-    }
-    return { base: pair(0), shape: pair(1) };
+        out.assign(a.add(b).mul(0.5));
+      }).Else(() => {
+        out.assign(texture(image, uv).level(float(0)).depth(layer) as unknown as Vec4);
+      });
+      return out;
+    })() as unknown as Vec4;
+    const base = vec4(0).toVar();
+    const shape = vec4(0).toVar();
+    const id = int(lo.mul(2)).toVar();
+    If(t.lessThanEqual(0), () => {
+      base.assign(taps(width, id));
+      shape.assign(taps(width, id.add(1)));
+    }).ElseIf(t.greaterThanEqual(1), () => {
+      base.assign(taps(next, id.add(2)));
+      shape.assign(taps(next, id.add(3)));
+    }).Else(() => {
+      base.assign(mix(taps(width, id), taps(next, id.add(2)), t));
+      shape.assign(mix(taps(width, id.add(1)), taps(next, id.add(3)), t));
+    });
+    return { base, shape };
   }
   return {
     enabled, prepare, update, sample, stats,

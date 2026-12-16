@@ -275,7 +275,9 @@ export function speciesMap(m: GrassMap, rows?: number): SpeciesMapSource {
         for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) {
           const x = bounds.x0 + (i + (u + 0.5) / 4) * cell;
           const z = bounds.z0 + (j + (v + 0.5) / 4) * cell;
-          shares[Math.min(kept, surfaceAt(x, z))] += 1 / 16;
+          const raw = surfaceAt(x, z);
+          const ch = Number.isFinite(raw) && raw >= 0 ? Math.min(kept, Math.floor(raw)) : kept;
+          shares[ch] += 1 / 16;
         }
         edges.push({ index, shares });
       }

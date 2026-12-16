@@ -138,24 +138,24 @@ export function mixedMap(source: MapSource, mixes: readonly GrassMix[]): MapSour
       if (!(chances[j] > 0)) continue;
       packed.push(new THREE.Vector4(m.members[j].patchSize, chances[j], memberSalt(j), m.members[j].species));
     }
-    if (packed.length > start) ranges[m.species].set(start, packed.length, 0, 0);
+    if (packed.length > start) ranges[m.species].set(MAX_SPECIES + start, MAX_SPECIES + packed.length, 0, 0);
   }
   const hasAny = packed.length > 0;
-  const rangeArr = hasAny ? uniformArray(ranges, "vec4") : null;
-  const memberArr = hasAny ? uniformArray(packed, "vec4") : null;
+  // Pack per-species ranges (0..MAX_SPECIES-1) and member entries (MAX_SPECIES..) into one uniform buffer.
+  const mixArr = hasAny ? uniformArray([...ranges, ...packed], "vec4") : null;
 
   const resolveSelf = Fn(([xz, baseSpecies]: [Vec2, Float]) => {
     const mixXZ = xz.toVar();
     const out = baseSpecies.toVar();
-    if (rangeArr && memberArr) {
+    if (mixArr) {
       If(baseSpecies.greaterThanEqual(-0.5).and(baseSpecies.lessThan(MAX_SPECIES - 0.5)), () => {
         const idx = int(baseSpecies.add(0.5)).toVar();
-        const span = (rangeArr.element(idx) as unknown as THREE.Node<"vec4">).toVar();
+        const span = (mixArr.element(idx) as unknown as THREE.Node<"vec4">).toVar();
         const start = int(span.x.add(0.5)).toVar();
         const end = int(span.y.add(0.5)).toVar();
         If(start.lessThan(end), () => {
           Loop({ start, end, type: "int", condition: "<" }, ({ i: mIdx }) => {
-            const mem = (memberArr.element(mIdx) as unknown as THREE.Node<"vec4">).toVar();
+            const mem = (mixArr.element(mIdx) as unknown as THREE.Node<"vec4">).toVar();
             If(inColonyFn(mixXZ, mem.x, mem.y, mem.z).greaterThan(0.5), () => {
               out.assign(mem.w);
               Break();

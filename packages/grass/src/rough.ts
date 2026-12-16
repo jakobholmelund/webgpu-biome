@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { clamp, dot, float, int, max, min, mix, normalize, sqrt, texture, uniform, vec2, vec3 } from "three/tsl";
+import { releaseOnUpload } from "./release.ts";
 
 type Scalar = THREE.Node<"float">;
 type V2 = THREE.Node<"vec2">;
@@ -16,6 +17,7 @@ function array(bytes: Uint8Array<ArrayBuffer>, size: number) {
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
+  releaseOnUpload(tex);
   return tex;
 }
 
@@ -27,6 +29,7 @@ export function roughSurface() {
   let disposed = false;
 
   async function install() {
+    if (disposed) return;
     const response = await fetch(new URL("./rough.bin", import.meta.url));
     if (!response.ok || !response.body) throw Error("Cannot read rough material (" + response.status + ")");
     const raw = response.body.pipeThrough(new DecompressionStream("deflate"));

@@ -8,13 +8,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { DEFAULT_LAYERS, GRASSES, STARTER_SPECIES, cloneSpecies, createGrass, createStillwater, heightGrid, mowStripes, speciesMap, type LivingFieldsOptions } from "../src/index.ts";
+import { DEFAULT_LAYERS, GRASSES, MAX_SPECIES, STARTER_SPECIES, cloneSpecies, createGrass, createStillwater, heightGrid, mixedMap, mowStripes, speciesMap, type LivingFieldsOptions } from "../src/index.ts";
 import { GRASS_PASSES, GRASS_PICTURES } from "../src/engine.ts";
 import { TURF_SHOTS, studyCamera } from "../lab/turfStudy.ts";
 import { canopySlice } from "../src/canopy.ts";
 import { enteringStrips, wrappedCopies } from "../src/courseScale.ts";
 import { CANOPY_TABLE } from "../src/canopyTable.ts";
-import { positionWorld, vec2, vec3, vec4 } from "three/tsl";
+import { float, positionWorld, uniformArray, vec2, vec3, vec4 } from "three/tsl";
 
 Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
 (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
@@ -789,4 +789,192 @@ test("stochastic ground reuses the course textures and compiles out when absent"
   assert.deepEqual(resources(active), resources(base));
   const reads = (wgsl: string) => wgsl.match(/textureSample(?:Level|Grad)\(/g)?.length ?? 0;
   assert.equal(reads(active) - reads(base), 2);
+});
+
+test("compute:fine stays within WebGPU uniform (<= 12) and storage (<= 8) limits with all livingFields, mixedMap, and host uniformArray", () => {
+  const allFlags: LivingFieldsOptions = {
+    adaptiveBlades: true, growth: true, seedHeads: true, smoothTransitions: true,
+    cutTurf: true, canopy: true, stillwater: true, groundTruth: true,
+    courseScale: true, mowingEdges: true, macroRealism: true, turfDetail: true,
+    livingRough: true, stochasticGround: true,
+  };
+  const sp = GOLF();
+  const countBindings = (wgsl: string) => ({
+    uniforms: (wgsl.match(/var<uniform>/g) ?? []).length,
+    storages: (wgsl.match(/var<storage\b/g) ?? []).length,
+  });
+
+  // Standalone (no mixedMap, no host uniformArray): <= 9 uniforms, <= 8 storages
+  const standalone = grassOf(sp, allFlags);
+  const standaloneWgsl = computeShader((standalone as unknown as Record<symbol, () => Record<string, THREE.Node>>)[GRASS_PASSES]().fine);
+  const standaloneCounts = countBindings(standaloneWgsl);
+  assert.ok(standaloneCounts.uniforms <= 9, `standalone uniforms: ${standaloneCounts.uniforms}`);
+  assert.ok(standaloneCounts.storages <= 8, `standalone storages: ${standaloneCounts.storages}`);
+  standalone.dispose();
+
+  // With mixedMap + simulated host uniformArray: <= 11 with mixedMap alone, <= 12 total with host uniformArray
+  const hostArr = uniformArray([new THREE.Vector4(1, 2, 3, 4)], "vec4");
+  const ids = new Uint8Array(N * N).map((_, i) => i % 3);
+  const mixOnlyMap = mixedMap(speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, 4), [
+    { species: 2, members: [{ species: 3, share: 0.3, patchSize: 1.5 }] },
+  ]);
+  const withMix = createGrass({
+    livingFields: allFlags,
+    height: heightGrid(terrain),
+    map: mixOnlyMap,
+    species: sp,
+    mow: mowStripes({ pattern: "diamond" }),
+  });
+  const mixWgsl = computeShader((withMix as unknown as Record<symbol, () => Record<string, THREE.Node>>)[GRASS_PASSES]().fine);
+  const mixCounts = countBindings(mixWgsl);
+  assert.ok(mixCounts.uniforms <= 11, `mixedMap uniforms: ${mixCounts.uniforms}`);
+  assert.ok(mixCounts.storages <= 8, `mixedMap storages: ${mixCounts.storages}`);
+  withMix.dispose();
+
+  const withHostMap = mixedMap(speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, 4), [
+    { species: 2, members: [{ species: 3, share: 0.3, patchSize: 1.5 }] },
+  ]);
+  const withHost = createGrass({
+    livingFields: allFlags,
+    height: heightGrid(terrain),
+    map: withHostMap,
+    species: sp,
+    mow: mowStripes({ pattern: "diamond" }),
+    world: {
+      wear: (xz) => hostArr.element(0).x.add(xz.x.mul(0)),
+      wearColor: (_xz, _wear, soil) => soil,
+      sun: () => float(1),
+      sky: () => float(1),
+      tint: () => vec3(1),
+      maturity: () => float(0.5),
+      shelter: () => float(0),
+      windShelter: () => float(1),
+    },
+  });
+  const hostWgsl = computeShader((withHost as unknown as Record<symbol, () => Record<string, THREE.Node>>)[GRASS_PASSES]().fine);
+  const hostCounts = countBindings(hostWgsl);
+  assert.ok(hostCounts.uniforms <= 12, `mixedMap+host uniforms: ${hostCounts.uniforms}`);
+  assert.ok(hostCounts.storages <= 8, `mixedMap+host storages: ${hostCounts.storages}`);
+  withHost.dispose();
+});
+
+test("courseGround respects runtime cleanCut, applies cutTexture without neighbour, and includes imprints and wearColor", () => {
+  const sp = GOLF();
+  const ids = new Uint8Array(N * N).map((_, i) => i % sp.length);
+  const mixed = mixedMap(speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, sp.length), [
+    { species: 2, members: [{ species: 3, share: 0.25, patchSize: 1.5 }] },
+  ]);
+  const grass = createGrass({
+    height: heightGrid(terrain),
+    map: mixed,
+    species: sp,
+    mow: mowStripes({ pattern: "diamond" }),
+    livingFields: { courseScale: true, mowingEdges: true, stillwater: true },
+    world: {
+      wear: () => float(0.41234),
+      wearColor: (_xz, _wear, soil) => soil.mul(vec3(0.731, 0.5, 0.25)),
+    },
+  });
+  const mat = new THREE.MeshBasicNodeMaterial();
+  mat.colorNode = vec4(grass.groundColor(positionWorld.xz), 1);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  const { fragment } = meshShaders(mesh);
+  assert.match(fragment, /grassImprintCount/, "imprints sampled in courseGround");
+  assert.match(fragment, /0\.731/, "wearColor applied in courseGround far branch");
+  assert.match(fragment, /grassCutTexture/, "cutTexture stipple preserved even when mixedMap omits neighbour");
+  mat.dispose();
+  mesh.geometry.dispose();
+  grass.dispose();
+});
+
+test("createStillwater guards zero-size canvas, sets MSAA tile store flags, and handles reversedDepthBuffer", () => {
+  const temporal = createStillwater();
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  let width = 0, height = 0;
+  const targets: THREE.RenderTarget[] = [];
+  let resolveMat: THREE.Material | null = null;
+  const stub = {
+    reversedDepthBuffer: true,
+    getDrawingBufferSize: (v: THREE.Vector2) => v.set(width, height),
+    getRenderTarget: () => null,
+    setRenderTarget: (rt: THREE.RenderTarget | null) => { if (rt) targets.push(rt); },
+    render: (obj: THREE.Object3D) => {
+      if (obj instanceof THREE.QuadMesh && !resolveMat) resolveMat = obj.material as THREE.Material;
+    },
+  };
+  // Zero-size canvas must early-return without rendering or resizing to 0.
+  temporal.render(stub as unknown as THREE.WebGPURenderer, scene, camera);
+  assert.equal(targets.length, 0);
+  width = 640; height = 360;
+  temporal.render(stub as unknown as THREE.WebGPURenderer, scene, camera);
+  assert.equal(targets[0].samples, 4);
+  assert.equal(targets[0].storeMultisampledColorBuffer, false);
+  assert.equal(targets[0].storeMultisampledDepthBuffer, true);
+  assert.ok(resolveMat);
+  const b = new THREE.WGSLNodeBuilder(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), resolveMat!), renderer) as unknown as {
+    scene: THREE.Scene; camera: THREE.Camera; material: THREE.Material; context: Record<string, unknown>; fragmentShader: string; build(): void;
+  };
+  b.scene = scene;
+  b.camera = camera;
+  b.material = resolveMat!;
+  b.context.material = resolveMat!;
+  b.build();
+  // Un-reverses rawZ via mix(rawZ, 1 - rawZ, uReversedDepth) for the sky (< 1) gate.
+  assert.match(b.fragmentShader, /mix\(\s*\w+\s*,\s*\(?\s*1\.0\s*-\s*\w+/);
+  temporal.dispose();
+});
+
+test("setSpecies handles > MAX_SPECIES and shrinking lists cleanly without crashing", () => {
+  const sp = GOLF();
+  const grass = grassOf(sp, { groundTruth: true, courseScale: true });
+  assert.throws(() => grass.setSpecies(Array.from({ length: MAX_SPECIES + 1 }, () => sp[0])), /At most 16/);
+  // Shrinking and then growing again must not throw or keep stale cached entries.
+  grass.setSpecies(sp.slice(0, 1));
+  grass.setSpecies(sp);
+  grass.setSpecies([]);
+  grass.setSpecies(sp.slice(0, 2));
+  grass.dispose();
+});
+
+test("seedHeads: false with turfDetail: true still marks folded tip rib vertices", () => {
+  const sp = GOLF();
+  const grass = grassOf(sp, { seedHeads: false, macroRealism: true, turfDetail: true });
+  const near = grass.object.getObjectByName("grass-Near0") as THREE.Mesh;
+  const aMid = near.geometry.getAttribute("aMid") as THREE.BufferAttribute;
+  let hasMinusOne = false;
+  for (let i = 0; i < aMid.count; i++) if (aMid.getX(i) === -1) { hasMinusOne = true; break; }
+  assert.ok(hasMinusOne, "tip rib vertices marked -1 even when seedHeads is false");
+  grass.dispose();
+});
+
+test("bakeCanopy restores dirty flag on failure so subsequent bakeCanopy retries", async () => {
+  const sp = GOLF();
+  const grass = grassOf(sp, { groundTruth: true, courseScale: true });
+  let renderCalls = 0;
+  let fail = true;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const fakeRenderer = {
+      backend: { isWebGPUBackend: true },
+      getRenderTarget: () => null,
+      setRenderTarget() {},
+      copyTextureToTexture() {},
+      compute() {},
+      getArrayBufferAsync: async () => new Float32Array(16 * 1024 * 4).buffer,
+      render() {
+        renderCalls++;
+        if (fail) throw new Error("transient bake error");
+      },
+    } as unknown as THREE.WebGPURenderer;
+    await grass.bakeCanopy(fakeRenderer);
+    const firstCalls = renderCalls;
+    assert.ok(firstCalls > 0);
+    fail = false;
+    await grass.bakeCanopy(fakeRenderer);
+    assert.ok(renderCalls > firstCalls, "bakeCanopy retried after transient failure");
+  } finally {
+    console.warn = warn;
+    grass.dispose();
+  }
 });

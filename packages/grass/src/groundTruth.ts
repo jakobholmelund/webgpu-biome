@@ -9,23 +9,64 @@ type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 const SIZE = 256;
 
+export interface CanopyLayerSlot {
+  read(k: Int): Vec2;
+  write(k: number, x: number, y: number): void;
+  get(k: number): { x: number; y: number };
+}
+
 // An independent atlas. Replacing a colour or normal map must never
 // replace the height field of the shoots that stand above that surface.
-export function virtualCanopy(reliefLayers = true, coverageLayers = false) {
-  // Share the binding. A standalone Course Scale only allocates occupancy.
-  const first = reliefLayers ? MAX_SPECIES : 0;
-  const atlas = new THREE.DataArrayTexture(null, SIZE, SIZE, first + (coverageLayers ? MAX_SPECIES : 0));
-  atlas.source.dataReady = false;
-  atlas.wrapS = atlas.wrapT = THREE.RepeatWrapping;
-  atlas.minFilter = THREE.LinearMipmapLinearFilter;
-  atlas.magFilter = THREE.LinearFilter;
-  atlas.generateMipmaps = true;
-  atlas.needsUpdate = true;
+export function virtualCanopy(reliefLayers = true, coverageLayers = false, speciesCount = MAX_SPECIES, externalSlot?: CanopyLayerSlot) {
+  // Interleave relief and coverage per species so growing the atlas preserves existing layer indices.
+  const stride = Math.max(1, (reliefLayers ? 1 : 0) + (coverageLayers ? 1 : 0));
+  const coverageOffset = reliefLayers ? 1 : 0;
+  let capacity = Math.max(1, Math.min(MAX_SPECIES, speciesCount));
+  const makeAtlas = (cap: number) => {
+    const tex = new THREE.DataArrayTexture(null, SIZE, SIZE, Math.max(1, cap * stride));
+    tex.source.dataReady = false;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  let atlas = makeAtlas(capacity);
   const base = texture(atlas);
   const enabled = uniform(0).setName("grassGroundTruth");
-  const layers = Array.from({ length: MAX_SPECIES }, () => new THREE.Vector2());
-  const info = uniformArray(layers, "vec2");
-  const layer = (k: Int) => info.element(k) as unknown as Vec2;
+  const layers = externalSlot ? null : Array.from({ length: MAX_SPECIES }, () => new THREE.Vector2());
+  const info = layers ? uniformArray(layers, "vec2") : null;
+  const layer = (k: Int): Vec2 => externalSlot ? externalSlot.read(k) : (info!.element(k) as unknown as Vec2);
+  const getLayer = (k: number): { x: number; y: number } => externalSlot ? externalSlot.get(k) : layers![k];
+  const setLayer = (k: number, x: number, y: number) => {
+    if (k < 0 || k >= MAX_SPECIES) return;
+    if (externalSlot) externalSlot.write(k, x, y);
+    else layers![k].set(x, y);
+  };
+  function grow(rows: number, renderer?: THREE.WebGPURenderer) {
+    if (rows <= capacity) return;
+    const nextCap = Math.min(MAX_SPECIES, rows);
+    if (nextCap <= capacity) return;
+    const old = atlas;
+    const oldCap = capacity;
+    capacity = nextCap;
+    atlas = makeAtlas(nextCap);
+    base.value = atlas;
+    if (renderer) {
+      const written: number[] = [];
+      for (let r = 0; r < oldCap; r++) if (getLayer(r).y > 0) written.push(r);
+      written.forEach((r, idx) => {
+        for (let s = 0; s < stride; s++) {
+          const z = r * stride + s;
+          atlas.mipmapsAutoUpdate = idx === written.length - 1 && s === stride - 1;
+          renderer.copyTextureToTexture(old, atlas, new THREE.Box3(new THREE.Vector3(0, 0, z), new THREE.Vector3(SIZE, SIZE, z + 1)), new THREE.Vector3(0, 0, z));
+        }
+      });
+      atlas.mipmapsAutoUpdate = true;
+    }
+    old.dispose();
+  }
 
   // Four bilinear reads integrate the sixteen samples in a 4x4 footprint.
   // Keep height, height spread and two signed slopes through the mip chain.
@@ -56,22 +97,24 @@ export function virtualCanopy(reliefLayers = true, coverageLayers = false) {
     const coverage = mask ? new THREE.QuadMesh(mask) : null;
     return {
       write(renderer: THREE.WebGPURenderer, row: number, tile: number, last: boolean) {
+        if (row < 0 || row >= MAX_SPECIES) return;
+        grow(row + 1, renderer);
         renderer.setRenderTarget(target);
         try {
           if (reliefLayers) {
             quad.render(renderer);
             atlas.mipmapsAutoUpdate = last && !coverage;
-            renderer.copyTextureToTexture(target.texture, atlas, null, new THREE.Vector3(0, 0, row));
+            renderer.copyTextureToTexture(target.texture, atlas, null, new THREE.Vector3(0, 0, row * stride));
           }
           if (coverage) {
             coverage.render(renderer);
             atlas.mipmapsAutoUpdate = last;
-            renderer.copyTextureToTexture(target.texture, atlas, null, new THREE.Vector3(0, 0, first + row));
+            renderer.copyTextureToTexture(target.texture, atlas, null, new THREE.Vector3(0, 0, row * stride + coverageOffset));
           }
         } finally {
           atlas.mipmapsAutoUpdate = true;
         }
-        layers[row].set(0, 1 / tile);
+        setLayer(row, 0, 1 / tile);
       },
       release: () => target.dispose(),
       dispose() { target.dispose(); mat.dispose(); mask?.dispose(); },
@@ -93,7 +136,8 @@ export function virtualCanopy(reliefLayers = true, coverageLayers = false) {
   function shade(k: Int, xz: Vec2, dx: Vec2, dy: Vec2, eye: Vec3, sun: Vec3, height: Float, lay: Vec2, pixel: Float) {
     const scale = layer(k).y;
     const coordinate = xz.mul(scale);
-    const sample = (uv: Vec2) => texture(base, uv).grad(dx.mul(scale), dy.mul(scale)).depth(k) as unknown as Vec4;
+    const z = stride === 1 ? k : k.mul(stride);
+    const sample = (uv: Vec2) => texture(base, uv).grad(dx.mul(scale), dy.mul(scale)).depth(z) as unknown as Vec4;
     const crown = sample(coordinate);
     const relief = min(height.mul(scale), float(0.19));
     const offset = eye.xz.mul(relief.div(max(eye.y, float(0.23))));
@@ -111,15 +155,25 @@ export function virtualCanopy(reliefLayers = true, coverageLayers = false) {
   function coverage(k: Int, xz: Vec2, dx: Vec2, dy: Vec2) {
     const scale = layer(k).y;
     const uv = xz.mul(scale);
+    const z = stride === 1 ? k : k.mul(stride).add(coverageOffset);
     const tap = (spread: number) => texture(base, uv)
-      .grad(dx.mul(scale).mul(spread), dy.mul(scale).mul(spread)).depth(k.add(first)) as unknown as Vec4;
+      .grad(dx.mul(scale).mul(spread), dy.mul(scale).mul(spread)).depth(z) as unknown as Vec4;
     // Preserve species brightness by measuring occupancy relative to
     // the wider neighbourhood. Both converge to the same final mip.
     const delta = tap(1).sub(tap(6));
     return dot(delta, vec4(0.11, 0.16, 0.19, 0.15)).mul(layer(k).x);
   }
-  function advance() {
-    for (const layer of layers) if (layer.y > 0) layer.x = Math.min(1, layer.x + 1 / 12);
+  function advance(dt = 1 / 60) {
+    const delta = Math.min(1, Math.max(0, dt) * 5);
+    if (delta <= 0) return;
+    for (let k = 0; k < MAX_SPECIES; k++) {
+      const slot = getLayer(k);
+      if (slot.y > 0) setLayer(k, Math.min(1, slot.x + delta), slot.y);
+    }
   }
-  return { enabled, baker, transfer, shade, coverage, advance, invalidate(k: number) { layers[k].set(0, 0); }, dispose: () => atlas.dispose() };
+  return {
+    enabled, baker, transfer, shade, coverage, advance, grow,
+    invalidate(k: number) { if (k >= 0 && k < MAX_SPECIES) setLayer(k, 0, 0); },
+    dispose: () => atlas.dispose(),
+  };
 }

@@ -13,12 +13,19 @@ export interface StillwaterFocus { x: number; y: number; z: number; radius: numb
  */
 export function createStillwater() {
   const depth = new THREE.DepthTexture(1, 1, THREE.FloatType);
-  const current = new THREE.RenderTarget(1, 1, { samples: 4, depthTexture: depth, type: THREE.HalfFloatType });
+  const current = new THREE.RenderTarget(1, 1, {
+    samples: 4,
+    depthTexture: depth,
+    type: THREE.HalfFloatType,
+    storeMultisampledColorBuffer: false,
+    storeMultisampledDepthBuffer: true,
+  });
   const history = [0, 1].map(() => new THREE.RenderTarget(1, 1, { depthBuffer: false, type: THREE.HalfFloatType }));
   const size = new THREE.Vector2();
   const invSize = uniform(new THREE.Vector2());
   const project = uniform(new THREE.Matrix4());
   const planes = uniform(new THREE.Vector2());
+  const uReversedDepth = uniform(0);
   const useHistory = uniform(0);
   const focus = uniform(new THREE.Vector3());
   const oldFocus = uniform(new THREE.Vector3());
@@ -32,10 +39,11 @@ export function createStillwater() {
   resolve.fragmentNode = Fn(() => {
     const pixel = screenCoordinate.xy;
     const uv = pixel.mul(invSize);
-    const z = textureLoad(depth, ivec2(pixel)).x;
+    const rawZ = textureLoad(depth, ivec2(pixel)).x;
+    const z = mix(rawZ, float(1).sub(rawZ), uReversedDepth);
     // Invert the perspective projection with WebGPU's 0..1 depth.
-    const metres = planes.y.div(z.add(planes.x)).toVar();
-    const clip = project.mul(vec4(uv.mul(vec2(2, -2)).add(vec2(-1, 1)), z, 1)).toVar();
+    const metres = planes.y.div(rawZ.add(planes.x)).toVar();
+    const clip = project.mul(vec4(uv.mul(vec2(2, -2)).add(vec2(-1, 1)), rawZ, 1)).toVar();
     const prevUV = clip.xy.div(max(clip.w, float(1e-6))).mul(vec2(0.5, -0.5)).add(0.5).toVar();
     const safe = clamp(prevUV, vec2(0), vec2(1));
     const inside = prevUV.equal(safe).all().and(clip.w.greaterThan(0)).and(z.lessThan(1));
@@ -80,6 +88,7 @@ export function createStillwater() {
     reset() { valid = false; },
     render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, protect?: StillwaterFocus) {
       renderer.getDrawingBufferSize(size);
+      if (size.x < 1 || size.y < 1) return;
       if (current.width !== size.x || current.height !== size.y) {
         valid = false;
         current.setSize(size.x, size.y);
@@ -92,6 +101,7 @@ export function createStillwater() {
       project.value.multiplyMatrices(previous, inverse);
       const projection = camera.projectionMatrix.elements;
       planes.value.set(projection[10], projection[14]);
+      uReversedDepth.value = renderer.reversedDepthBuffer ? 1 : 0;
       camera.getWorldPosition(tmp);
       if (eye.distanceToSquared(tmp) > 4) valid = false;
       eye.copy(tmp);
@@ -124,7 +134,7 @@ export function createStillwater() {
       } finally {
         renderer.setRenderTarget(before);
       }
-      previous.copy(vp);
+      previous.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       read = 1 - read;
       valid = true;
     },

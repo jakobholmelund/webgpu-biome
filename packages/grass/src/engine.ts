@@ -25,7 +25,7 @@ import { type GrassDistance, PLANT_REACH_LUCK, frustumPlanesPad, plantReach, res
 import { ROUGH_FADE, type GrassTransitions, clampTransitions, resolveTransitions, turfShadowFocus } from "./transitions.ts";
 import { type HeightSource, type MapSource, type MowSource } from "./field.ts";
 import { makeNoiseTexture } from "./noise.ts";
-import { createImprints, type TurfImprint } from "./imprints.ts";
+import { MAX_IMPRINTS, createImprints, type TurfImprint } from "./imprints.ts";
 import { courseClipmaps } from "./courseScale.ts";
 import { virtualCanopy } from "./groundTruth.ts";
 import { canopyLighting } from "./canopy.ts";
@@ -848,13 +848,34 @@ export function createGrass(options: GrassOptions): Grass {
   const stochastic = clips && living?.stochasticGround ? uniform(1).setName("grassStochasticGround") : null;
   const edges = clips && living?.mowingEdges ? uniform(new THREE.Vector4()).setName("grassMowingEdges") : null;
   const cutTexture = edges ? uniform(0).setName("grassCutTexture") : null;
-  const pileAtlas = softLod && (living?.groundTruth || clips) ? virtualCanopy(!!living?.groundTruth, !!clips) : null;
+  const table = makeSpeciesTable();
+  const tableNode = uniformArray(table, "vec4");
+  const row = (k: Int, slot: number) => tableNode.element(k.mul(SPECIES_SLOTS).add(slot)) as unknown as Vec4;
+  const pileAtlas = softLod && (living?.groundTruth || clips) ? virtualCanopy(!!living?.groundTruth, !!clips, options.species.length, {
+    read: (k) => row(k, 21).xy as unknown as Vec2,
+    write: (k, x, y) => { if (k >= 0 && k < MAX_SPECIES) table[k * SPECIES_SLOTS + 21].set(x, y, 0, 0); },
+    get: (k) => table[k * SPECIES_SLOTS + 21],
+  }) : null;
   const truth = living?.groundTruth ? pileAtlas : null;
   const macro = cutTurf && living?.macroRealism ? uniform(new THREE.Vector4()).setName("grassMacro") : null;
   const turfDetail = macro && living?.turfDetail ? uniform(new THREE.Vector3()).setName("grassTurfDetail") : null;
   const motion = clips || macro ? { travel: uniform(new THREE.Vector3()), turn: uniform(new THREE.Vector3()), amount: 0, strength: uniform(0) } : null;
   const stillwater = softLod && living?.stillwater ? uniform(1).setName("grassStillwater") : null;
-  const imprints = stillwater && cutTurf ? createImprints() : null;
+  const THING_AT_OFFSET = 0;
+  const THING_HOW_OFFSET = MAX_THINGS;
+  const FORCE_ROWS_OFFSET = MAX_THINGS * 2;
+  const IMPRINT_ROWS_OFFSET = FORCE_ROWS_OFFSET + MAX_WIND_FORCES * 2;
+  const FRAME_TABLE_SLOTS = IMPRINT_ROWS_OFFSET + (stillwater && cutTurf ? MAX_IMPRINTS * 3 : 0);
+  const frameData = Array.from({ length: FRAME_TABLE_SLOTS }, (_, i) =>
+    i < THING_HOW_OFFSET ? new THREE.Vector4(0, -9999, 0, 0)
+      : i < FORCE_ROWS_OFFSET ? new THREE.Vector4(0, 0, 0, 0)
+        : new THREE.Vector4());
+  const frameNode = uniformArray(frameData, "vec4");
+  const imprints = stillwater && cutTurf ? createImprints({
+    values: frameData,
+    offset: IMPRINT_ROWS_OFFSET,
+    row: (i: Int) => frameNode.element(i.add(IMPRINT_ROWS_OFFSET)) as unknown as Vec4,
+  }) : null;
   const uGrowth = uniform(1);
 
   const group = new THREE.Group();
@@ -929,12 +950,10 @@ export function createGrass(options: GrassOptions): Grass {
   // (One uniform array of each, read in the shaders by a loop over the slots: a loop is written out once, where
   // a JavaScript loop over `MAX_THINGS` wrote the same code out once for each slot, and over and over again where
   // such loops nested, which made the near layers' vertex shaders megabytes long and slow to compile on a phone.)
-  const thingAtV = Array.from({ length: MAX_THINGS }, () => new THREE.Vector4(0, -9999, 0, 0));
-  const thingHowV = Array.from({ length: MAX_THINGS }, () => new THREE.Vector4(0, 0, 0, 0));
-  const thingAtNode = uniformArray(thingAtV, "vec4");
-  const thingHowNode = uniformArray(thingHowV, "vec4");
-  const thingAt = (i: Int): Vec4 => thingAtNode.element(i) as unknown as Vec4;
-  const thingHow = (i: Int): Vec4 => thingHowNode.element(i) as unknown as Vec4;
+  const thingAtV = frameData.slice(THING_AT_OFFSET, THING_HOW_OFFSET);
+  const thingHowV = frameData.slice(THING_HOW_OFFSET, FORCE_ROWS_OFFSET);
+  const thingAt = (i: Int): Vec4 => frameNode.element(i) as unknown as Vec4;
+  const thingHow = (i: Int): Vec4 => frameNode.element(i.add(THING_HOW_OFFSET)) as unknown as Vec4;
   /** `body` for each slot of the things, as a loop in the shader. `name` is the loop's counter, apart from any loop it is in. */
   const eachThing = (body: (i: Int) => void, name = "thing") => namedLoop(int(MAX_THINGS), name, body);
   const uThingsBound = uniform(new THREE.Vector4(0, -9999, 0, 0));
@@ -1199,9 +1218,6 @@ export function createGrass(options: GrassOptions): Grass {
   const ownNoise = !options.noise;
   /** Set by `dispose`: a ground picture still being made then stops before it uploads anything. */
   let disposed = false;
-  const table = makeSpeciesTable();
-  const tableNode = uniformArray(table, "vec4");
-  const row = (k: Int, slot: number) => tableNode.element(k.mul(SPECIES_SLOTS).add(slot)) as unknown as Vec4;
   const flowerTable = makeFlowerTable();
   const flowerNode = uniformArray(flowerTable, "vec4");
   /** A flower's slot in the flower table (`packFlowers`). */
@@ -1216,9 +1232,8 @@ export function createGrass(options: GrassOptions): Grass {
   const uEffWind = uniform(new THREE.Vector3(1, 0, 3));
   const uWindStep = uniform(new THREE.Vector4(0, 0, 3, 0));
   const forceData = new Float32Array(MAX_WIND_FORCES * 8);
-  const forceRows: THREE.Vector4[] = Array.from({ length: MAX_WIND_FORCES * 2 }, () => new THREE.Vector4());
-  const uForceRows = uniformArray(forceRows, "vec4");
-  const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, uForceRows);
+  const forceRows = frameData.slice(FORCE_ROWS_OFFSET, IMPRINT_ROWS_OFFSET);
+  const evalLocalForcesGpu = buildEvalLocalForcesGpu(uWindStep.w, { element: (i) => frameNode.element(i.add(FORCE_ROWS_OFFSET)) });
   let gustPhase = 0;
   let forceCount = 0;
   const uTime = uniform(0);
@@ -1554,7 +1569,8 @@ export function createGrass(options: GrassOptions): Grass {
     // A slow drift along each pass and smaller misses at the roots.
     const wander = clips && !straight ? noise(xz.div(0.32).add(0.73)).ra.sub(0.5).mul(0.023)
       .add(w.rb.sub(0.5).mul(0.054)).mul(clips.enabled).mul(borderNoise) : null;
-    const own = baseMap.sample(wander ? strayed.add(wander) : strayed);
+    const samplePos = wander ? strayed.add(wander) : strayed;
+    const own = baseMap.sample(samplePos);
     // (Nothing strays from where nothing grows: a sand's or a path's place would otherwise read a species' row
     // that is not its own, the last, and stray as that one does.)
     const growsHere = step(own.species, float(MAX_SPECIES - 0.5));
@@ -1570,7 +1586,7 @@ export function createGrass(options: GrassOptions): Grass {
       const pos2 = strayed.add(off.mul(blend));
       const there = baseMap.sample(pos2);
       return vec4(there.species, there.edge, pos2.x, pos2.y);
-    }, vec4(own.species, own.edge, strayed.x, strayed.y));
+    }, vec4(own.species, own.edge, samplePos.x, samplePos.y));
     const went = { species: wentAt.x, edge: wentAt.y, pos: vec2(wentAt.z, wentAt.w) };
     // (A grass strays into its neighbour's grass, not into bare ground: asked a way off into a bunker, a path or
     // water, it keeps its own place, or long grass beside a bunker had bare tongues a metre or two into it where
@@ -1578,9 +1594,9 @@ export function createGrass(options: GrassOptions): Grass {
     const intoBare = growsHere.mul(step(float(MAX_SPECIES - 0.5), went.species));
     const baseSpecies = mix(went.species, own.species, intoBare);
     const baseEdge = mix(went.edge, own.edge, intoBare);
-    if (!mixed) return { species: baseSpecies, edge: baseEdge, neighbour: own.neighbour };
-    const mixPos = mix(went.pos, strayed, intoBare);
-    return { species: mixed.resolve(mixPos, baseSpecies), edge: baseEdge };
+    const mixPos = mix(went.pos, samplePos, intoBare);
+    if (!mixed) return { species: baseSpecies, edge: baseEdge, neighbour: own.neighbour, pos: mixPos };
+    return { species: mixed.resolve(mixPos, baseSpecies), edge: baseEdge, pos: mixPos };
   };
 
   // The same edge distance drives material filtering and blade lean.
@@ -1635,7 +1651,8 @@ export function createGrass(options: GrassOptions): Grass {
       // One directional difference of the signed field supplies n dot L.
       // A sample across the cut has the opposite sign. A third surface
       // shouldn't project its height across this pair.
-      const there = map.sample(xz.add(uSun.xz.mul(probe)));
+      const baseMap = mixed ? mixed.base : map;
+      const there = baseMap.sample(m.pos.add(uSun.xz.mul(probe)));
       const signed = there.species.equal(m.species).select(there.edge,
         int(there.species).equal(seam.other).select(there.edge.negate(), m.edge));
       const incidence = clamp(m.edge.sub(signed).mul(sign(delta)).div(probe), float(-1), float(1));
@@ -1714,10 +1731,10 @@ export function createGrass(options: GrassOptions): Grass {
     return cutTurf ? limit.add(shortCut(k).mul(3)) : limit;
   };
   const pressedLay = (xz: Vec2, k: Int, elevation: THREE.Node<"float">, mark?: Vec4) => {
-    const original = layAt(xz, k);
     const styled = clips && mow?.course ? clips.enabled : null;
     const groomed = truth && mow?.groom ? truth.enabled : null;
     const active = styled && groomed ? max(styled, groomed) : styled ?? groomed;
+    const original = active ? onlyWhere<Vec2>(active.lessThan(1), () => layAt(xz, k), vec2(0)) : layAt(xz, k);
     const pass = active && mow ? onlyWhere<Vec3>(active.mul(uMown).greaterThan(0), () => {
       if (!styled) return mow.groom!(xz, k, elevation);
       if (!groomed) return mow.course!(xz, k, elevation);
@@ -1731,7 +1748,7 @@ export function createGrass(options: GrassOptions): Grass {
     const lay = pass && active ? mix(original, pass.xy.mul(row(k, 6).w).mul(uMown), active) : original;
     const direction = mark ? lay.mul(float(1).sub(length(mark.xy))).add(mark.xy) : lay;
     const roll = cutTurf && mow ? roller(k, direction) : float(0);
-    return { direction, pressure: pass ? roll.add(pass.z.mul(0.137)) : roll };
+    return { direction, pressure: pass ? roll.add(pass.z.mul(row(k, 6).w).mul(0.137)) : roll };
   };
   // Keep the rim of a worn patch consistent on both surfaces.
   const wearAt = (xz: Vec2, cut: THREE.Node<"float">, grain: Vec4, mark?: Vec4) => {
@@ -2431,7 +2448,7 @@ export function createGrass(options: GrassOptions): Grass {
     const toEye = vec3(uCamPos.x.sub(xz.x), uEyeUp, uCamPos.z.sub(xz.y));
     const eyeAway = length(toEye);
     const transfer = filtering?.transfer(wide, eyeAway.mul(uPixel), shortCut(k));
-    const budget = savings(xz, eyeAway, wide, abs(uEyeUp).div(max(eyeAway, float(1e-5))), row(k, 0).x);
+    const budget = savings(xz, eyeAway, wide, abs(dot(normalWorld, normalize(uCamPos.sub(positionWorld)))), row(k, 0).x);
     const kept = transfer ? left.mul(float(1).sub(transfer)) : left;
     const physical = budget ? kept.mul(float(1).sub(budget)) : kept;
     const exchange = canopyTransfer(k, eyeAway, abs(dot(normalWorld, normalize(toEye))), wide, row(k, 0).x, roughBand(k, eyeAway));
@@ -2822,7 +2839,9 @@ export function createGrass(options: GrassOptions): Grass {
       const contrast = float(1).sub(smoothstep(float(0.025), float(0.21), run).mul(0.92));
       return vec3(1).add(tips.velvet.add(flecks.mul(contrast).mul(tips.coarse.mul(0.42).add(0.64))).mul(tips.amount));
     }, vec3(1)) : null;
-    const shaded = edge && stipple ? substrate.mul(edge).mul(stipple) : substrate;
+    let shaded = substrate;
+    if (edge) shaded = shaded.mul(edge);
+    if (stipple) shaded = shaded.mul(stipple);
     const stand = shaded.mul(leavesShade).mul(siteTint(xz)).mul(patchTint(xz, k, m.edge)).mul(strainTint(xz, k)).mul(scorchTint(xz, k, m.edge)).mul(under).mul(mow || canopy || imprints ? laidShade(xz, groundLay, k) : float(1)).mul(float(1).add(detail)).mul(lying).mul(roughGrain(k, grainAt, grainDx, grainDy, eyeAway)).mul(wildMesoCol).mul(inSeed).mul(blown).mul(glow);
     // (For a host with its own ground: that alone, with the grass's own shade and none of the world's, which is the host's to put on its ground itself.)
     // (As a share of the stand's own mean: the host's colour is the stand's as a whole, so far off, where the
@@ -2855,7 +2874,7 @@ export function createGrass(options: GrassOptions): Grass {
     const terrain = height.sample(xz);
     if (shape) {
       const pass = pressedLay(xz, k, terrain.height);
-      return vec4(pass.direction.mul(0.5).add(0.5), pass.pressure, shortCut(k));
+      return vec4(pass.direction.mul(0.5).add(0.5), pass.pressure, shortCut(k)).mul(alive);
     }
     const site = climateAt(xz, terrain.height, terrain.normal, k, true);
     const tint = site ? climateTint(site) : vec3(1);
@@ -2900,7 +2919,9 @@ export function createGrass(options: GrassOptions): Grass {
         const eye = normalize(uCamPos.sub(positionWorld));
         const sweep = smoothstep(float(0.5), float(10), imageSpeed(eye, away)).mul(motion.strength);
         const { base, shape } = clips.sample(xz, max(offset.x, offset.y), dx, dy, sweep);
-        const lay = shape.xy.mul(2).sub(1);
+        const mark = imprints?.sample(xz);
+        const layRaw = shape.xy.mul(2).sub(1);
+        const lay = mark ? layRaw.mul(float(1).sub(length(mark.xy))).add(mark.xy) : layRaw;
         const gain = dot(eye.xz, lay).mul(0.18).sub(dot(uSun.xz, lay).mul(0.11)).mul(uStripes);
         const analytic = float(1).add(gain);
         const grain = canopy ? mix(analytic, canopy.response(eye, uSun, lay, uStripes), shape.w.mul(canopy.enabled).mul(0.8)) : analytic;
@@ -2920,7 +2941,7 @@ export function createGrass(options: GrassOptions): Grass {
         const grainWeight = cutTexture && forHost ? float(1).sub(smoothstep(float(11), float(28), away)).mul(cutTexture) : null;
         const midGrain = grainWeight ? onlyWhere<Vec4>(grainWeight.mul(shape.w).greaterThan(0),
           () => mix(vec4(0.5), turfSample(grainAt, grainDx, grainDy), grainWeight), vec4(0.5)) : vec4(0.5);
-        const detail = turfLight(xz, lay, shape.z, midGrain).mul(shape.w).add(1).add(sheen);
+        const detail = turfLight(xz, lay, shape.z, midGrain, mark).mul(shape.w).add(1).add(sheen);
         // Integrate the line over a pixel, with a cap at grazing angles
         // so a long footprint along the cut cannot smear it sideways.
         const pixel = min(max(length(dx), length(dy)), away.mul(uPixel).mul(2));
@@ -2946,16 +2967,17 @@ export function createGrass(options: GrassOptions): Grass {
           const tinted = tint(value);
           return mix(vec3(1), clamp(edge ? tinted.mul(edge) : tinted, vec3(0.12), vec3(2.5)), base.a);
         }
-        const paintLine = cleanCut ?? (edges && !mixed ? edges.x.add(edges.y).greaterThan(0) : null);
+        const wantEdges = edges && !mixed ? edges.x.add(edges.y).greaterThan(0) : null;
+        const paintLine = cleanCut && wantEdges ? cleanCut.or(wantEdges) : cleanCut ?? wantEdges;
         const paint = paintLine ? onlyWhere<Vec3>(paintLine, () => {
-          const m = lookup(xz, !!cleanCut);
+          const m = lookup(xz);
           // At a bare edge the filtered coverage belongs to the living
           // neighbour, even if the pixel centre falls outside the turf.
           const id = m.neighbour ? m.species.lessThan(MAX_SPECIES).select(m.species, m.neighbour) : m.species;
           const k = int(min(id, float(MAX_SPECIES - 1)));
           const seam = cutLine(m, k, pixel);
           const edge = edgeLight(xz, m, seam, pixel, sun);
-          const colour = cleanCut ? standColour(k, seam).div(neutralTurf) : vec3(1);
+          const colour = cleanCut ? cleanCut.select(standColour(k, seam).div(neutralTurf), vec3(1)) : vec3(1);
           return edge ? colour.mul(edge) : colour;
         }, vec3(1)) : vec3(1);
         const dye = options.world?.tint?.(xz) ?? vec3(1);
@@ -2969,10 +2991,16 @@ export function createGrass(options: GrassOptions): Grass {
           smoothstep(float(0.008), float(0.038), away.mul(uPixel)).mul(sweep)));
         const rake = b.a.sub(a.a).mul(dot(lay, uSun.xz)).mul(low).mul(0.22);
         const fibre = float(1).add(fibres).add(rake);
-        const clumps = livingRough ? roughGrain(int(min(lookup(xz).species, float(MAX_SPECIES - 1))), grainAt, grainDx, grainDy, away) : float(1);
+        const clumps = livingRough ? onlyWhere(away.lessThan(46), () =>
+          roughGrain(int(min(lookup(xz).species, float(MAX_SPECIES - 1))), grainAt, grainDx, grainDy, away), float(1)) : float(1);
         const turf = base.rgb.mul(base.rgb).mul(paint).div(max(base.a, float(0.001))).mul(grain).mul(detail).mul(dye).mul(fibre).mul(clumps);
-        const wear = options.world?.wear?.(xz) ?? float(0);
-        return mix(tint(turf).add(uBare.mul(float(1).sub(base.a))), uBare, wear).mul(lighting);
+        const turfMark = mark ? turf.mul(mix(float(1), float(TRAIL_WIPED_TINT), mark.z)) : turf;
+        const hostWear = options.world?.wear?.(xz) ?? float(0);
+        const wear = clamp(mark ? max(hostWear, mark.w) : hostWear, float(0), float(1)).mul(shape.w);
+        const earth = options.world?.wearColor
+          ? onlyWhere<Vec3>(wear.greaterThan(0), () => options.world!.wearColor!(xz, wear, uBare, dx, dy).mul(wear.mul(0.4).add(0.6)), vec3(uBare))
+          : uBare;
+        return mix(tint(turfMark).add(uBare.mul(float(1).sub(base.a))), earth, wear).mul(lighting);
       }, vec3(0));
       return mix(near, far, weight);
     })() as unknown as Vec3;
@@ -3029,7 +3057,7 @@ export function createGrass(options: GrassOptions): Grass {
           pos.set([-w, y, b, 0, y, b, 0, y, b, w, y, b], at * 3);
           sideOf.set([-1, -1, 1, 1], at);
           // Even where the leaf comes to a point the head can spread. Mark its two rib vertices.
-          const rib = seedHeads && w === 0 ? -1 : w;
+          const rib = (seedHeads || turfDetail) && w === 0 ? -1 : w;
           mid.set([0, rib, rib, 0], at);
         } else {
           pos.set([-w, y, b, w, y, b], at * 3);
@@ -3098,7 +3126,7 @@ export function createGrass(options: GrassOptions): Grass {
     const edge = attribute("aSide", "float");
     // (The fold: at a rib vertex, the half-breadth it is carried back by; the angle each half is turned through.)
     const ribMarker = o.folded ? attribute("aMid", "float") : float(0);
-    const ribBack0 = seedHeads ? max(ribMarker, float(0)) : ribMarker;
+    const ribBack0 = seedHeads || turfDetail ? max(ribMarker, float(0)) : ribMarker;
     const onRib = step(float(1e-6), ribBack0);
     const tall = st.z;
     const k = int(sh.x.add(0.5));
@@ -3840,7 +3868,7 @@ export function createGrass(options: GrassOptions): Grass {
     // at the tip. Spread the outer pair across part of the snip, keeping
     // both copies of the rib together. Leave unmarked tips collapsed.
     const endX = cutSide.mul(TOP_HALF_WIDTH);
-    const snippedX = mat && seedHeads && o.folded ? mix(endX,
+    const snippedX = mat && (seedHeads || turfDetail) && o.folded ? mix(endX,
       edge.mul(step(float(0), ribMarker)).mul(0.7), mat.mul(float(1).sub(cutLuck.mul(0.62)))) : endX;
     const cutTipX = mix(gPos.x, snippedX, isTip.mul(step(float(0.98), thingCut)));
     const shapedX = mix(mix(mix(gPos.x, cutTipX, isCut), squareX, isSquare), stemX, stem).mul(seedHead);
@@ -4412,7 +4440,8 @@ export function createGrass(options: GrassOptions): Grass {
         // (A sphere round the root as wide as the furthest any plant here can reach (`plantReach`): it holds
         // every blade however it leans, so none that leans into the picture from outside it is culled.)
         const maxReach = uDistGround.w;
-        const frustumRad = maxReach.add(fine ? 0.2 : 0.45);
+        const frustumShadowPad = fine ? uShadowOn.mul(min(maxReach.div(max(uSun.y, float(0.15))), float(0.75))).mul(sqAt.w) : float(0);
+        const frustumRad = maxReach.add(fine ? 0.2 : 0.45).add(frustumShadowPad);
         const frustumOk = uDistCull.x.lessThan(0.5).or(dist2d.lessThan(0.5)).or(inFrustum(root, frustumRad));
 
         If(frustumOk, () => {
@@ -4784,8 +4813,9 @@ export function createGrass(options: GrassOptions): Grass {
     /** Compact visible tiles into rows of the existing dispatch. */
     const frame = (squares: { mesh: { visible: boolean }; uFocus: THREE.UniformNode<"vec2", THREE.Vector2>; uGate: THREE.UniformNode<"float", number>; uUseFocusDist: THREE.UniformNode<"float", number> }[]): [number, number, number] | null => {
       const useTiles = tiled && distanceFlags.frustumCull;
+      const shadowPad = fine && uShadowOn.value > 0 ? Math.min(uDistGround.value.w / Math.max(uSun.value.y, 0.15), 0.75) : 0;
       const planes = useTiles ? groundPlanes(uProjView.value.elements, uFrustumPad.value.x, uFrustumPad.value.y,
-        uDistGround.value.w + (fine ? 0.2 : 0.45)) : [];
+        uDistGround.value.w + (fine ? 0.2 : 0.45) + shadowPad) : [];
       let n = 0, active = 0, most = 0;
       for (let i = 0; i < squares.length; i++) {
         const s = squares[i], focus = s.uFocus.value;
@@ -5259,6 +5289,7 @@ export function createGrass(options: GrassOptions): Grass {
     const rows = current.map((_, i) => i).filter(i => cached[i] !== JSON.stringify(current[i]));
     if (!rows.length) return baking;
     baking = baking.then(() => bakeOnCard(renderer, rows, true)).catch(error => {
+      canopyDirtyRows = true;
       console.warn("[grass] virtual canopy bake failed", error);
     });
     return baking;
@@ -5333,18 +5364,18 @@ export function createGrass(options: GrassOptions): Grass {
         kit.scene.background = new THREE.Color(0, 0, 0);
         renderer.setRenderTarget(kit.reliefTarget);
         renderer.render(kit.scene, above);
-        if (virtualOnly && kit.virtual) {
-          pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
-          kit.virtual.write(renderer, rowIndex, tile, n === todo.length - 1 || pause);
+        pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
+        const lastNow = n === todo.length - 1 || pause;
+        if (kit.virtual) {
+          kit.virtual.write(renderer, rowIndex, tile, lastNow);
           cached[rowIndex] = JSON.stringify(s);
-          continue;
         }
+        if (virtualOnly) continue;
         renderer.setRenderTarget(kit.wholeTarget);
         kit.whole.render(renderer);
         renderer.setRenderTarget(before);
         // (The layers' smaller copies made once, after the last of a stretch.)
-        pause = n < todo.length - 1 && performance.now() - stretch > BAKE_STRETCH_MS;
-        groundTex.mipmapsAutoUpdate = n === todo.length - 1 || pause;
+        groundTex.mipmapsAutoUpdate = lastNow;
         renderer.copyTextureToTexture(kit.wholeTarget.texture, groundTex, null, new THREE.Vector3(0, 0, rowIndex));
         groundTex.mipmapsAutoUpdate = true;
         kit.uSumRow.value = rowIndex;
@@ -6053,14 +6084,17 @@ export function createGrass(options: GrassOptions): Grass {
       uShadowOn.value = 0;
     },
     setSpecies(list) {
+      if (list.length > MAX_SPECIES) throw new Error(`At most ${MAX_SPECIES} species, got ${list.length}`);
       clips?.invalidate();
       if (pileAtlas) {
         canopyDirtyRows = true;
-        for (let i = 0; i < list.length; i++) {
-          if (cached[i] === JSON.stringify(list[i])) continue;
+        for (let i = 0; i < MAX_SPECIES; i++) {
+          if (i < list.length && cached[i] === JSON.stringify(list[i])) continue;
           pileAtlas.invalidate(i);
           cached[i] = "";
         }
+        cached.length = list.length;
+        pileAtlas.grow(list.length, cardRenderer ?? drawnWith ?? undefined);
       }
       current = list;
       repack();
@@ -6158,6 +6192,8 @@ export function createGrass(options: GrassOptions): Grass {
       if (!keepGround && groundPixels) (renderer as unknown as { _textures: { updateTexture(t: THREE.Texture): void } })._textures.updateTexture(groundTex);
       camera.getWorldPosition(eye);
       camera.getWorldDirection(fwd);
+      const dt = lastTimeS === null ? 0 : Math.min(0.25, Math.max(0, timeS - lastTimeS));
+      lastTimeS = timeS;
       // Translation in metres and rotation in radians per rendered frame.
       // Filter detail, never the rank or position of the plant.
       if (motion) {
@@ -6167,10 +6203,11 @@ export function createGrass(options: GrassOptions): Grass {
         } else if (shift > 1e-6 || turn > 1e-6) {
           motion.travel.value.subVectors(eye, uCamPos.value);
           motion.turn.value.subVectors(fwd, uCamLook.value);
-          motion.amount += (1 - motion.amount) * 0.33;
+          motion.amount += (1 - motion.amount) * (1 - Math.exp(-dt * 24));
         } else {
           // Ease out using the last footprint. No frame history is sampled.
-          motion.amount = motion.amount < 0.005 ? 0 : motion.amount * 0.55;
+          motion.amount *= Math.exp(-dt * 36);
+          if (motion.amount < 0.005) motion.amount = 0;
         }
         // Share the camera footprint, gate the two effects once per frame.
         motion.strength.value = look.courseScale ? motion.amount : 0;
@@ -6198,8 +6235,6 @@ export function createGrass(options: GrassOptions): Grass {
         uFineCone.value = Math.min(0.6, Math.cos(Math.min(Math.PI, halfWide + (12 * Math.PI) / 180 + down * 1.5)));
       }
       // The wind's running totals: stateful smoothing + advected gusts phase-locked with flora & trees.
-      const dt = lastTimeS === null ? 0 : Math.min(0.25, Math.max(0, timeS - lastTimeS));
-      lastTimeS = timeS;
       const wTarget = uWind.value;
       const wEff = uEffWind.value;
       if (dt <= 0) {
@@ -6263,7 +6298,7 @@ export function createGrass(options: GrassOptions): Grass {
       }
       if (pileAtlas) {
         if ((look.groundTruth || look.courseScale) && canopyDirtyRows) void bakeCanopy(renderer);
-        pileAtlas.advance();
+        pileAtlas.advance(dt);
       }
       if (stillwater) stillwater.value = Number(look.stillwater);
       uStyle.value.set(style.broad, style.flat);
@@ -6492,14 +6527,17 @@ export function createGrass(options: GrassOptions): Grass {
         const were = all.map((l) => l.mesh.visible);
         for (const l of all) l.mesh.visible = l.mesh.visible && l.fine && !l.isLieOnly && l.range < SHADOW_NEAR_RANGE_M;
         const before = renderer.getRenderTarget();
-        renderer.setRenderTarget(shadowTargets[write]);
-        shadowsMade = true;
-        uFromSun.value = 1;
-        renderer.render(group, sunCam);
-        uFromSun.value = 0;
-        renderer.setRenderTarget(before);
-        all.forEach((l, i) => (l.mesh.visible = were[i]));
-        for (const m of bloomMeshes) m.visible = look.blooms && anyBlooms;
+        try {
+          renderer.setRenderTarget(shadowTargets[write]);
+          shadowsMade = true;
+          uFromSun.value = 1;
+          renderer.render(group, sunCam);
+        } finally {
+          uFromSun.value = 0;
+          renderer.setRenderTarget(before);
+          all.forEach((l, i) => (l.mesh.visible = were[i]));
+          for (const m of bloomMeshes) m.visible = look.blooms && anyBlooms;
+        }
         shadowMats[write].multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
         if (uShadowScale) {
           // Publish together after the sun pass. A small, moving footprint
