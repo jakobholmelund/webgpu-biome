@@ -78,7 +78,7 @@ function supportArms(nodes: ScaffoldNode[], dna: CambiumDna, seed: number, respo
 }
 
 /** Allocate the woody forks before the fine shoots can compete for space. */
-export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number): ScaffoldNode[] {
+export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number, maxNodes = 8000): ScaffoldNode[] {
   const rng = new Random(hashSeed(seed) ^ 0x43ad9fae);
   // Plan in crown-local units. Beyond the encoded scale, additional
   // height extends the clear stem while the crown keeps its proportions.
@@ -291,6 +291,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
   // Plan subordinate axes only after the boughs are fixed. A separate pass keeps
   // every original fork and its random choices independent of side branching.
   const density = clamp(dna.scaffoldSideBranching ?? 0, 0, 1);
+  const budget = Math.min(8000, maxNodes);
   if (density > 0) {
     const count = nodes.length;
     const children = new Uint8Array(count);
@@ -298,8 +299,20 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     const freeRun = new Float64Array(count);
     const spacing = Math.max(2.5 * internode, crownScale * (0.17 - 0.10 * density));
     const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-    const targets = nodes.filter((_, i) => children[i] === 0).map(n => n.point);
+    const tipCell = Math.max(0.05, crownScale * 0.21);
+    const invTipCell = 1 / tipCell;
+    const tipGrid = new Map<number, Point[]>();
+    const tipKey = (gx: number, gy: number, gz: number) =>
+      (Math.imul(gx, 73856093) ^ Math.imul(gy, 19349663) ^ Math.imul(gz, 83492791)) | 0;
+    const addTip = (pt: Point) => {
+      const k = tipKey(Math.floor(pt[0] * invTipCell), Math.floor(pt[1] * invTipCell), Math.floor(pt[2] * invTipCell));
+      const list = tipGrid.get(k);
+      if (list) list.push(pt);
+      else tipGrid.set(k, [pt]);
+    };
+    for (let i = 0; i < count; i++) if (children[i] === 0) addTip(nodes[i].point);
     for (let i = 1; i < count; i++) {
+      if (nodes.length >= budget) break;
       const node = nodes[i];
       if (!node.order || children[i] !== 1) continue;
       const p = node.point, base = nodes[node.parent].point;
@@ -325,12 +338,16 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         const y = Math.min(lift + crownScale * (crownHeight(radialTarget) - rng.range(0.04, 0.12)), reachY);
         if (y < p[1] + 0.08 * crownScale) continue;
         const candidate: Point = [x, y, z];
+        const gx = Math.floor(x * invTipCell), gy = Math.floor(y * invTipCell), gz = Math.floor(z * invTipCell);
         let clearance = crownScale * 0.21;
-        for (const tip of targets) clearance = Math.min(clearance, distance(tip, candidate));
+        for (let ux = -1; ux <= 1; ux++) for (let uy = -1; uy <= 1; uy++) for (let uz = -1; uz <= 1; uz++) {
+          const list = tipGrid.get(tipKey(gx + ux, gy + uy, gz + uz));
+          if (list) for (const tip of list) clearance = Math.min(clearance, distance(tip, candidate));
+        }
         if (clearance > best) { best = clearance; target = candidate; }
       }
       if (!target) continue;
-      targets.push(target);
+      addTip(target);
       freeRun[i] = 0;
       const order = Math.min(6, node.order + 1);
       const radius = Math.min(node.radius * 0.26, crownScale * 0.0024);
@@ -350,7 +367,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         forkPoint[2] + span * Math.sin(turn)];
       branch(fork, target, order, true, radius * 0.7, radius * 0.21, "lateral", true);
       branch(fork, other, Math.min(6, order + 1), false, radius * 0.7 * splitRatio, radius * 0.16, "lateral", true);
-      targets.push(other);
+      addTip(other);
     }
   }
 

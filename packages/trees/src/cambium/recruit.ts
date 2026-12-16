@@ -44,18 +44,46 @@ export function recruitCrown(
   // Estimate the crown envelope from live terminal wood. Span missing
   // levels between tiers, but never extend a lower skirt up into a spire.
   const levels = 18;
-  const band = (h: number) => Math.max(0, Math.min(levels - 1, Math.floor(levels * h / height)));
+  const band = (h: number) => Math.max(0, Math.min(levels - 1, Math.floor(levels * h / Math.max(0.1, height))));
   const width = new Float32Array(levels);
   const tips = new Uint32Array(levels);
-  const cell = Math.max(height * 0.04, extent * 0.15);
-  const stride = Math.ceil(2 * extent / cell) + 6;
-  const space = new Float32Array(stride * stride * (Math.ceil(height / cell) + 6));
-  const index = (a: number, b: number, c: number) =>
-    ((Math.floor(b / cell) + 2) * stride + Math.floor((a + extent) / cell) + 2) * stride + Math.floor((c + extent) / cell) + 2;
+  let gridHeight = Math.max(0.1, height);
+  let gridExtent = Math.max(0.1, extent);
+  for (let i = 1; i < count; i++) {
+    if (state[i] !== 1 || y[i] < 0) continue;
+    if (y[i] > gridHeight) gridHeight = y[i];
+    const ax = Math.abs(x[i]), az = Math.abs(z[i]);
+    if (ax > gridExtent) gridExtent = ax;
+    if (az > gridExtent) gridExtent = az;
+  }
+  const cell = Math.max(0.05, height * 0.04, extent * 0.15);
+  const yRows = Math.ceil(gridHeight / cell) + 6;
+  const stride = Math.ceil(2 * gridExtent / cell) + 6;
+  const space = new Float32Array(stride * stride * yRows);
+  const clampCoord = (v: number, lim: number) => Math.max(0, Math.min(lim - 1, v));
+  const coords = (a: number, b: number, c: number): [number, number, number] => [
+    clampCoord(Math.floor((a + gridExtent) / cell) + 2, stride),
+    clampCoord(Math.floor(b / cell) + 2, yRows),
+    clampCoord(Math.floor((c + gridExtent) / cell) + 2, stride),
+  ];
+  const index = (a: number, b: number, c: number) => {
+    const [gx, gy, gz] = coords(a, b, c);
+    return (gy * stride + gx) * stride + gz;
+  };
   function shade(a: number, b: number, c: number, weight: number) {
-    const k = index(a,b,c);
-    for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (let w = -1; w <= 1; w++) {
-      space[k + (u * stride + v) * stride + w] += weight / (1 + 3 * (u*u + v*v + w*w));
+    const [gx, gy, gz] = coords(a, b, c);
+    for (let u = -1; u <= 1; u++) {
+      const ny = gy + u;
+      if (ny < 0 || ny >= yRows) continue;
+      for (let v = -1; v <= 1; v++) {
+        const nx = gx + v;
+        if (nx < 0 || nx >= stride) continue;
+        for (let w = -1; w <= 1; w++) {
+          const nz = gz + w;
+          if (nz < 0 || nz >= stride) continue;
+          space[(ny * stride + nx) * stride + nz] += weight / (1 + 3 * (u * u + v * v + w * w));
+        }
+      }
     }
   }
   let total = 0;
@@ -190,6 +218,7 @@ interface Sprays {
  * Return source indices so every attachment, light and wind attribute follows.
  */
 export function competeForLight(s: Sprays, count: number, established: number, limit: number): Int32Array {
+  if (count <= 0 || limit <= 0) return new Int32Array(0);
   let length = 0;
   for (let i = 0; i < count; i++) length += s.scale[i];
   const cell = Math.max(0.1, length / count * 0.65);
@@ -247,6 +276,7 @@ export function shootTargets(
   dna: CambiumDna, origin: readonly [number,number,number], grid: SkyGrid,
   s: Sprays, nodes: Int32Array, order: Uint8Array, count: number, selected: Int32Array | null,
 ): Float32Array {
+  if (count <= 0) return new Float32Array(0);
   const target = new Float32Array(3 * count);
   const queue = new Int32Array(count);
   let total = 0;

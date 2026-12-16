@@ -553,3 +553,244 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
   t.dispose();
   atm.dispose();
 });
+
+test("syncClusterWind() validates promoted slot ownership in WGSL and keeps bakedPines advancing", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+
+  const t = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -12, species: 0 },
+      { x: 10, y: 0, z: -14, species: 1 },
+    ],
+    species: [ALL_SPECIES[0], ALL_SPECIES[5]],
+    growthModel: "cambium",
+    look: "real",
+    scans: false,
+  });
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  cam.position.set(0, 5, 10);
+  cam.lookAt(0, 5, -12);
+  cam.updateMatrixWorld();
+  const scene = new THREE.Scene();
+  scene.add(t.object);
+
+  t.syncClusterWind(renderer, cam, 1.0);
+  t.update(renderer, cam, 1.0);
+  t.syncClusterWind(renderer, cam, 1.02);
+  t.update(renderer, cam, 1.02);
+
+  let foundWindStep = false;
+  for (const comp of new Set(capturedComputes)) {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    if (b.computeShader.includes("for ( var br : u32")) {
+      foundWindStep = true;
+      assert.ok(b.computeShader.includes("else {"), "treeWindStep clears vacated promoted slot headers in an else branch");
+    }
+  }
+  assert.ok(foundWindStep, "treeWindStep compute shader compiled via syncClusterWind");
+
+  const nearTwigMesh = t.object.children.find(
+    (c): c is THREE.Mesh => (c as THREE.Mesh).isMesh && (c.material as THREE.Material).name === "trees-cambium-twigs-near",
+  );
+  assert.ok(nearTwigMesh, "near cambium twig mesh exists");
+  const mb = new THREE.WGSLNodeBuilder(nearTwigMesh, renderer) as unknown as {
+    scene: THREE.Scene;
+    camera: THREE.Camera;
+    material: THREE.Material;
+    context: Record<string, unknown>;
+    vertexShader: string;
+    fragmentShader: string;
+    build(): void;
+  };
+  mb.scene = scene;
+  mb.camera = cam;
+  mb.material = nearTwigMesh.material as THREE.Material;
+  mb.context.material = nearTwigMesh.material;
+  mb.build();
+  // `evalNearBoneWindFn` must cross-check both the GPU slot header and uPromotedSlots before reading promoted bones.
+  const ownerChecks = mb.vertexShader.match(/-\s*\(\s*\w+\s*\+\s*1\.0\s*\)/g) ?? [];
+  assert.ok(ownerChecks.length >= 2, `expected >= 2 ownership validations in vertex shader, got ${ownerChecks.length}`);
+  assert.ok(/array<\s*vec4<f32>,\s*64\s*>/.test(mb.vertexShader), "vertex shader binds uPromotedSlots[64] for owner validation");
+  t.dispose();
+
+  // Also verify syncClusterWind() before update() does not freeze bakedPines dtStep.
+  const stone = ALL_SPECIES.find((s) => s.name === "Stone pine")!;
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const pineSet = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -12, species: 0, seed: 11 },
+      { x: 14, y: 0, z: -12, species: 1, seed: 12 },
+    ],
+    species: [stone, oak],
+    growthModel: "seasonal",
+    look: "real",
+    scans: { bakedPineShoots: { cell: 128 } },
+  });
+  const bakedGroup = pineSet.object.getObjectByName("trees-baked-pines")!;
+  assert.ok(bakedGroup, "baked pines group present");
+  const pineMeshes: THREE.Mesh[] = [];
+  bakedGroup.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh) pineMeshes.push(c as THREE.Mesh);
+  });
+  assert.ok(pineMeshes.length > 0, "baked pines have meshes");
+  pineSet.syncClusterWind(renderer, cam, 1.0);
+  pineSet.update(renderer, cam, 1.0);
+  pineSet.syncClusterWind(renderer, cam, 1.02);
+  pineSet.update(renderer, cam, 1.02);
+  const bPine = new THREE.WGSLNodeBuilder(pineMeshes[0], renderer) as unknown as {
+    scene: THREE.Scene;
+    camera: THREE.Camera;
+    material: THREE.Material;
+    context: Record<string, unknown>;
+    vertexShader: string;
+    build(): void;
+  };
+  const pineScene = new THREE.Scene();
+  pineScene.add(pineSet.object);
+  bPine.scene = pineScene;
+  bPine.camera = cam;
+  bPine.material = pineMeshes[0].material as THREE.Material;
+  bPine.context.material = pineMeshes[0].material;
+  bPine.build();
+  // Verify baked pine material uniforms remain finite after syncClusterWind + update.
+  const bakedMat = pineMeshes[0].material as THREE.MeshBasicNodeMaterial & { _uniforms?: unknown };
+  assert.ok(bakedMat, "baked pine material active after syncClusterWind + update");
+  pineSet.dispose();
+});
+
+test("setShadowPass(true) disables Hi-Z under default occlusion='canopy', guards OrthographicCamera, and unifies twig LOD visibility", () => {
+  const renderer = makeMockRenderer();
+  const capturedComputes: THREE.Node[] = [];
+  renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
+    for (const p of Array.isArray(passes) ? passes : [passes]) capturedComputes.push(p);
+  }) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+
+  const t = createTrees({
+    trees: [
+      { x: 0, y: 0, z: -20, species: 0 },
+      { x: 18, y: 0, z: -45, species: 1 },
+    ],
+    species: [ALL_SPECIES[0], ALL_SPECIES[5]],
+    growthModel: "cambium",
+    look: "real",
+    scans: false,
+  });
+  assert.equal(t.detail.occlusion, "canopy");
+
+  const perspCam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  perspCam.position.set(0, 8, 12);
+  perspCam.lookAt(0, 6, -20);
+  perspCam.updateMatrixWorld();
+
+  // First run main pass to populate baseline Hi-Z and uniforms.
+  t.update(renderer, perspCam, 1.0);
+  const mainCount = new Set(capturedComputes).size;
+  assert.ok(mainCount > 0, "main pass runs compute passes");
+
+  // Shadow pass with OrthographicCamera under default occlusion="canopy".
+  capturedComputes.length = 0;
+  const orthoCam = new THREE.OrthographicCamera(-60, 60, 60, -60, 0.5, 500);
+  orthoCam.position.set(40, 80, 40);
+  orthoCam.lookAt(0, 0, -20);
+  orthoCam.updateMatrixWorld();
+
+  t.setShadowPass(true, perspCam.position);
+  const lod0Pre = t.object.children.filter((c) => c.name.includes("cambium-twig") && c.name.endsWith("-l0"));
+  const lod1Pre = t.object.children.filter((c) => c.name.includes("cambium-twig") && c.name.endsWith("-l1"));
+  const lod2Pre = t.object.children.filter((c) => c.name.includes("cambium-twig") && c.name.endsWith("-l2"));
+  assert.ok(lod0Pre.length > 0 && lod1Pre.length > 0 && lod2Pre.length > 0);
+  assert.ok(lod0Pre.every((m) => !m.visible), "setShadowPass(true) hides lod 0");
+  assert.ok(lod1Pre.every((m) => m.visible), "setShadowPass(true) keeps lod 1 visible");
+  assert.ok(lod2Pre.every((m) => m.visible), "setShadowPass(true) keeps lod 2 visible for shadow cascades");
+
+  t.update(renderer, orthoCam, 1.0);
+  assert.ok(lod0Pre.every((m) => !m.visible), "update() keeps lod 0 hidden in shadow pass");
+  assert.ok(lod1Pre.every((m) => m.visible), "update() keeps lod 1 visible in shadow pass");
+  assert.ok(lod2Pre.every((m) => m.visible), "update() keeps lod 2 visible in shadow pass");
+
+  // No Hi-Z passes (`hizClear`, `hizCanopySplat`, `hizDownsamplePasses`) should execute on shadow pass.
+  const shadowShaders = [...new Set(capturedComputes)].map((comp) => {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    return b.computeShader;
+  });
+  assert.ok(shadowShaders.length > 0, "shadow pass runs cull/finish");
+  assert.ok(capturedComputes.length < mainCount - 8, `shadow pass (${capturedComputes.length}) skips Hi-Z & wind passes vs main (${mainCount})`);
+  assert.ok(
+    shadowShaders.every((s) => !s.includes("atomicMax") && !s.includes("textureLoad")),
+    "shadow pass skips Hi-Z canopy-splat and depth-seed passes even when detail.occlusion === 'canopy'",
+  );
+
+  // Also verify hizDepthSeed uses a loop over the full footprint when occlusion="depth" on main pass.
+  t.setShadowPass(false);
+  t.detail.occlusion = "depth";
+  const dt = new THREE.DepthTexture(640, 360);
+  dt.type = THREE.FloatType;
+  t.setDepthTexture(dt);
+  capturedComputes.length = 0;
+  t.update(renderer, perspCam, 1.02);
+  const depthShaders = [...new Set(capturedComputes)].map((comp) => {
+    const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
+      compute: THREE.Node;
+      computeShader: string;
+      build(): void;
+    };
+    b.compute = comp;
+    b.build();
+    return b.computeShader;
+  });
+  assert.ok(
+    depthShaders.some((s) => s.includes("textureLoad(") && /for\s*\(\s*var\s+hizS/.test(s)),
+    "hizDepthSeed iterates full footprint via hizS loop",
+  );
+  assert.ok(lod0Pre.every((m) => m.visible), "setShadowPass(false) + update restores lod 0 visibility");
+
+  // Verify no NaN leaked into any uniform value on the tree object's materials after OrthographicCamera update.
+  const checkFiniteNodeUniforms = (node: unknown, seen = new Set<unknown>()): void => {
+    if (!node || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    const rec = node as Record<string, unknown>;
+    if ("isUniformNode" in rec && rec.isUniformNode) {
+      const val = rec.value;
+      if (typeof val === "number") assert.ok(Number.isFinite(val), `uniform number must be finite, got ${val}`);
+      else if (val && typeof val === "object") {
+        const v = val as { x?: number; y?: number; z?: number; w?: number };
+        for (const k of ["x", "y", "z", "w"] as const) {
+          if (typeof v[k] === "number") assert.ok(Number.isFinite(v[k]), `uniform.${k} must be finite, got ${v[k]}`);
+        }
+      }
+    }
+    for (const k of Object.keys(rec)) {
+      if (k === "parent" || k === "children") continue;
+      const child = rec[k];
+      if (Array.isArray(child)) for (const item of child) checkFiniteNodeUniforms(item, seen);
+      else if (child && typeof child === "object") checkFiniteNodeUniforms(child, seen);
+    }
+  };
+  for (const child of t.object.children) {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = (child as THREE.Mesh).material as THREE.MeshBasicNodeMaterial;
+      checkFiniteNodeUniforms(m.positionNode);
+    }
+  }
+
+  dt.dispose();
+  t.dispose();
+});

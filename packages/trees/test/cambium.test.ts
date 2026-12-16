@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as THREE from "three/webgpu";
 import {
   ALL_SPECIES,
   CAMBIUM_ARCHETYPES,
@@ -15,6 +16,7 @@ import {
   clearTreeCaches,
   clampDna,
   cookTrees,
+  createCambiumGroup,
   createTrees,
   createTreesAsync,
   crossoverCambiumDna,
@@ -38,6 +40,8 @@ import {
 } from "../src/index.ts";
 import { TIER_SHAPES, aloneAt, joinPieces, splitNearWoodPieces } from "../src/geometry.ts";
 import { Random, hashSeed } from "../src/random.ts";
+import { planScaffold } from "../src/cambium/scaffold.ts";
+import { TreeArena } from "../src/cambium/simulate.ts";
 import { type GrownVariant, runJob } from "../src/work.ts";
 
 test("Cambium simulation is bitwise deterministic for identical inputs", () => {
@@ -1708,5 +1712,126 @@ test("Cambium real .ctrees round-trip preserves cambiumReal, zero footWeights, c
     assert.ok(bestColdMs < 40, `11,341-tree Cambium real .ctrees cold load took ${bestColdMs.toFixed(1)} ms (expected < 40 ms)`);
   } finally {
     globalThis.fetch = savedFetch;
+  }
+});
+
+test("Compact .ctrees Cambium fallback regrows native twigs for look='real' instead of rendering bare skeletons", () => {
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const compactOpts = {
+    growthModel: "cambium" as const,
+    look: "stylized" as const,
+    species: [oak],
+    trees: [{ x: 0, y: 0, z: 0, species: 0, seed: 31 }],
+    variants: { mostShapes: 1 },
+  };
+  const compactPack = unpackCookedTrees(packCookedTrees(cookTrees(compactOpts, { includeGeometry: false })));
+  assert.equal(compactPack.variants[0].grown.cambium?.twigs.count, 0, "compact pack strips cambium twigs");
+
+  const loaded = createTrees({
+    ...compactOpts,
+    look: "real",
+    scans: false,
+    cooked: compactPack,
+  });
+  try {
+    assert.notEqual(loaded.grown[0], compactPack.variants[0].grown, "must reject twigless Cambium entry in look='real'");
+    assert.ok((loaded.grown[0].cambium?.twigs.count ?? 0) > 0, "regrown Cambium variant has native twigs");
+    const twigMeshes = loaded.object.children.filter((c) => c.name.startsWith("cambium-twig") || c.name.startsWith("trees-cambium-twig"));
+    assert.ok(twigMeshes.length > 0, "Cambium twig meshes are present");
+  } finally {
+    loaded.dispose();
+  }
+});
+
+test("simulateCambiumGrove enforces maxNodes cap cleanly on dense scaffold species", () => {
+  const oakDna = speciesToCambiumDna(ALL_SPECIES.find((s) => s.name === "Oak")!);
+  const denseDna = {
+    ...oakDna,
+    matureHeight: 45,
+    matureYears: 38,
+    scaffoldPlanForks: 84,
+    scaffoldPlanBoughs: 10,
+    scaffoldSideBranching: 1,
+    fineBranching: 1,
+  };
+  // Verify TreeArena.addNode refuses writes past maxNodes.
+  const tinyArena = new TreeArena(denseDna, 11, [0, 0, 0], 10, 8);
+  while (tinyArena.count < tinyArena.maxNodes) {
+    const idx = tinyArena.addNode(0, tinyArena.count * 0.2, 0, Math.max(0, tinyArena.count - 1), 0, true, 1, [0, 1, 0], 0.2, 0.01);
+    assert.ok(idx >= 0);
+  }
+  assert.equal(tinyArena.addNode(0, 2, 0, 0, 0, true, 1, [0, 1, 0], 0.2, 0.01), -1);
+  assert.equal(tinyArena.count, 8);
+
+  // Verify planScaffold side-branching honors maxNodes budget.
+  const cappedNodes = planScaffold(denseDna, 101, 0, 0, 0, 4600);
+  assert.ok(cappedNodes.length <= 4600 + 8, `planScaffold capped near maxNodes (got ${cappedNodes.length})`);
+
+  const grove = simulateCambiumGrove(
+    [
+      { dna: denseDna, seed: 101, x: 0, z: 0 },
+      { dna: denseDna, seed: 202, x: 10, z: 0 },
+    ],
+    { computeShadows: false },
+  );
+  assert.equal(grove.length, 2);
+  for (const [idx, tree] of grove.entries()) {
+    assert.ok(tree.skeleton.count > 10, `grove[${idx}] grew skeleton (count=${tree.skeleton.count})`);
+    for (let i = 0; i < tree.skeleton.count; i++) {
+      assert.ok(Number.isFinite(tree.skeleton.x[i]) && Number.isFinite(tree.skeleton.y[i]) && Number.isFinite(tree.skeleton.z[i]));
+      assert.ok(tree.skeleton.radius[i] > 0 && Number.isFinite(tree.skeleton.radius[i]));
+      const p = tree.skeleton.parent[i];
+      if (p >= 0) assert.ok(p < i, `grove[${idx}] node ${i} parent ${p} < ${i}`);
+    }
+  }
+});
+
+test("Palm encodeCambiumDna -> decodeCambiumDna round-trip preserves isMonocotPalm and latin", () => {
+  const palm = ALL_SPECIES.find((s) => s.name === "Canary date palm")!;
+  const dna = speciesToCambiumDna(palm);
+  assert.equal(dna.isMonocotPalm, true);
+  assert.equal(dna.latin, palm.latin);
+
+  const encoded = encodeCambiumDna(dna);
+  const decoded = decodeCambiumDna(encoded);
+  assert.equal(decoded.isMonocotPalm, true);
+  assert.equal(decoded.latin, palm.latin);
+
+  // Broadleaves without isMonocotPalm keep it undefined.
+  const oakDna = speciesToCambiumDna(ALL_SPECIES.find((s) => s.name === "Oak")!);
+  const decodedOak = decodeCambiumDna(encodeCambiumDna(oakDna));
+  assert.equal(decodedOak.isMonocotPalm, undefined);
+  assert.equal(decodedOak.latin, ALL_SPECIES.find((s) => s.name === "Oak")!.latin);
+});
+
+test("cambium/render.ts createCambiumGroup dispose() releases all StorageBufferAttributes and InstancedMeshes", () => {
+  const oakDna = speciesToCambiumDna(ALL_SPECIES.find((s) => s.name === "Oak")!);
+  const tree = simulateCambiumTree(oakDna, 77, { years: 16, computeShadows: false });
+
+  const disposedAttrs = new Set<THREE.StorageBufferAttribute>();
+  const disposedInstanced = new Set<THREE.InstancedMesh>();
+  const origAttrDispose = THREE.StorageBufferAttribute.prototype.dispose;
+  const origInstDispose = THREE.InstancedMesh.prototype.dispose;
+  THREE.StorageBufferAttribute.prototype.dispose = function (this: THREE.StorageBufferAttribute) {
+    disposedAttrs.add(this);
+    return origAttrDispose.call(this);
+  };
+  THREE.InstancedMesh.prototype.dispose = function (this: THREE.InstancedMesh) {
+    disposedInstanced.add(this);
+    return origInstDispose.call(this);
+  };
+
+  try {
+    const handle = createCambiumGroup(tree, { useScannedBark: false, useScannedLeaves: false, groundShadow: false });
+    const instMeshes = handle.group.children.filter((c): c is THREE.InstancedMesh => (c as THREE.InstancedMesh).isInstancedMesh);
+    assert.ok(instMeshes.length > 0, "createCambiumGroup creates InstancedMesh twig buckets");
+    handle.dispose();
+    for (const m of instMeshes) {
+      assert.ok(disposedInstanced.has(m), `InstancedMesh ${m.name} disposed`);
+    }
+    assert.ok(disposedAttrs.size >= instMeshes.length * 6, `disposed ${disposedAttrs.size} StorageBufferAttributes (expected >= ${instMeshes.length * 6})`);
+  } finally {
+    THREE.StorageBufferAttribute.prototype.dispose = origAttrDispose;
+    THREE.InstancedMesh.prototype.dispose = origInstDispose;
   }
 });

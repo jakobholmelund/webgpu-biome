@@ -491,7 +491,7 @@ export interface Trees {
   /** Each tier's totals over all variants. Near physical foliage, where present, is counted separately in triangles. */
   readonly pieces: { dabs: number; wood: number; sheets: number; fronds: number; closeTriangles?: number }[];
   /** Once a frame, before rendering. Pass `auxiliaryPass = true` for reflection/probe cameras so main wind & slot state are untouched. */
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, auxiliaryPass?: boolean): void;
+  update(renderer: THREE.WebGPURenderer, camera: THREE.Camera, timeS: number, auxiliaryPass?: boolean): void;
   /** How many trees each tier drew last frame (none for a tier `show` hides, or with no trees): read back from the graphics card, so not every frame. */
   countDrawn(renderer: THREE.WebGPURenderer): Promise<number[]>;
   /**
@@ -1503,9 +1503,8 @@ function matchCookedOptions(
   const pack = preUnpacked ?? unpackCookedTrees(options.cooked);
   const species = options.species;
   const keys = pre.plan.variants.map((v) => variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
-  const byKey = new Map<string, CookedVariantEntry>();
-  for (const v of pack.variants) byKey.set(v.key, v);
-  const look: TreeLook = options.look ?? "stylized";
+  const setup = resolveFoliageSetup(options);
+  const look: TreeLook = setup.look;
   const model = options.growthModel ?? "classic";
   const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
   const vertices: "half" | "full" = options.vertices ?? "half";
@@ -1521,6 +1520,11 @@ function matchCookedOptions(
       pack.variants.length === keys.length &&
       keys.every((k, i) => pack.variants[i].key === k),
   );
+  const byKey = new Map<string, CookedVariantEntry>();
+  for (const v of pack.variants) {
+    if (!exactGeometry && setup.useCambiumTwigs && !v.grown.palm && (v.grown.cambium?.twigs.count ?? 0) === 0) continue;
+    byKey.set(v.key, v);
+  }
   return { pack, exactGeometry, byKey };
 }
 
@@ -2526,7 +2530,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     ? (cookedGeom?.cambiumReal ?? packCambiumRealAssets(grown, plan.variants, boneRigs))
     : null;
   const twigProtoBank = activeCambiumTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned, options.cambium?.dna, cambiumReal) : null;
-  const speciesData = new Float32Array(Math.max(1, species.length) * SPECIES_ROWS * 4);
+  const speciesCount = Math.max(1, species.length);
+  const speciesData = new Float32Array(speciesCount * SPECIES_ROWS * 4);
   /** The day and the style's bloom the species' bloom was last worked out for. */
   const bloomAt = { day: null as number | null, leafDay: null as number | null, bloom: style.bloom };
   const packSpecies = () => {
@@ -3119,18 +3124,25 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     If(k.lessThan(uint(HIZ_BASE_W * HIZ_BASE_H)), () => {
       const y = k.div(uint(HIZ_BASE_W));
       const x = k.sub(y.mul(uint(HIZ_BASE_W)));
-      const texSize = vec2(extDepthNode.size(int(0)) as unknown as Vec2).toVar();
+      const texSize = vec2(extDepthNode.size(int(0)) as unknown as Vec2).toConst();
       const maxX = max(float(0), texSize.x.sub(1));
       const maxY = max(float(0), texSize.y.sub(1));
-      const sx = int(clamp(floor(float(x).add(0.5).div(HIZ_BASE_W).mul(texSize.x)), 0, maxX)).toVar();
-      const sy = int(clamp(floor(float(y).add(0.5).div(HIZ_BASE_H).mul(texSize.y)), 0, maxY)).toVar();
-      const sx1 = int(clamp(float(sx).add(1), 0, maxX)).toVar();
-      const sy1 = int(clamp(float(sy).add(1), 0, maxY)).toVar();
-      const sampleD = (ix: THREE.Node<"int">, iy: THREE.Node<"int">): Float => {
-        const raw = textureLoad(extDepthNode, ivec2(ix, iy), int(0)).r;
-        return select(uDetailMode.w.greaterThan(0.5), raw, float(1).sub(raw));
-      };
-      const dMin = min(min(sampleD(sx, sy), sampleD(sx1, sy)), min(sampleD(sx, sy1), sampleD(sx1, sy1)));
+      const ix0 = uint(clamp(floor(float(x).div(HIZ_BASE_W).mul(texSize.x)), 0, maxX)).toConst();
+      const ix1 = uint(clamp(float(x).add(1).div(HIZ_BASE_W).mul(texSize.x).ceil().sub(1), float(ix0), maxX)).toConst();
+      const iy0 = uint(clamp(floor(float(y).div(HIZ_BASE_H).mul(texSize.y)), 0, maxY)).toConst();
+      const iy1 = uint(clamp(float(y).add(1).div(HIZ_BASE_H).mul(texSize.y).ceil().sub(1), float(iy0), maxY)).toConst();
+      const spanX = ix1.sub(ix0).add(uint(1)).toConst();
+      const total = spanX.mul(iy1.sub(iy0).add(uint(1))).toConst();
+      const dMin = float(1).toVar();
+      namedUIntLoop("hizS", total, (si) => {
+        const dy = si.div(spanX);
+        const dx = si.sub(dy.mul(spanX));
+        const sx = int(ix0.add(dx));
+        const sy = int(iy0.add(dy));
+        const raw = textureLoad(extDepthNode, ivec2(sx, sy), int(0)).r;
+        const d = select(uDetailMode.w.greaterThan(0.5), raw, float(1).sub(raw));
+        dMin.assign(min(dMin, d));
+      });
       atomicStore(hizStore.element(k), uint(clamp(dMin, 0, 1).mul(HIZ_MAX_UINT)));
     });
   })().compute(HIZ_BASE_W * HIZ_BASE_H);
@@ -3771,6 +3783,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             vec4(curF2.x, curF2.y, float(pSlot).add(1.0), blendW),
           );
         });
+      }).Else(() => {
+        treeFrameW.element(slotOff).assign(vec4(0, 0, 0, 0));
       });
     });
   })().compute(TREE_BONE_PROMOTED);
@@ -4019,9 +4033,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const f0 = treeFrameR.element(tid.mul(uint(TREE_FRAME_ROWS)));
         const f2 = treeFrameR.element(tid.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
         const hasPromSlot = uWindCfg.x.greaterThan(1.5).and(f2.z.greaterThan(0.5));
-        const pSlot = uint(max(f2.z.sub(1.0), float(0)));
+        const pSlot = uint(clamp(floor(f2.z.sub(1.0)), float(0), float(TREE_BONE_PROMOTED - 1)));
         const pHdr = treeFrameR.element(uBonesAt.add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE))));
-        const isOwner = hasPromSlot.and(abs(pHdr.w.sub(tidF.add(1.0))).lessThan(0.5));
+        const pMetaX = (uPromotedSlots.element(pSlot) as unknown as Vec4).x;
+        const isOwner = hasPromSlot
+          .and(abs(pHdr.w.sub(tidF.add(1.0))).lessThan(0.5))
+          .and(abs(pMetaX.sub(tidF.add(1.0))).lessThan(0.5));
         const distFade = N <= TREE_BONE_PROMOTED ? float(1) : smoothstep(float(42.0), float(34.0), f0.w);
         const promW = select(isOwner, distFade.mul(clamp(f2.w, float(0), float(1))), float(0));
         If(promW.greaterThan(0.999), () => {
@@ -6687,7 +6704,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const tScale = tw0.w.mul(inst.z).mul(keepVert);
       const localP = pv0.xyz.mul(tScale);
       const rotatedP = side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z));
-      const pGrown = tw0.xyz.add(rotatedP);
 
       const intPacked = floor(tw4.w);
       const boneIdxF = floor(intPacked.div(256.0));
@@ -6697,7 +6713,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const fit = fitOf(T);
       const bw = boneWindVariant(T, tw0.xyz, vec2(boneIdxF, boneTF));
       const rotTwig = makeRotVec3Gpu(bw.omegaHere);
-      const pDisplaced = pGrown.add(bw.dispVar);
+      const pDisplaced = tw0.xyz.add(rotTwig(rotatedP)).add(bw.dispVar);
       const pFitted = fit.point(pDisplaced);
       const baseWorld = toWorld(T, pFitted);
 
@@ -8235,11 +8251,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const L = twigProtoBank.leafIds.length;
             const albBuf = new Uint8Array(S * S * 4 * L);
             const nrmBuf = new Uint8Array(S * S * 4 * L);
-            loadedSheets.forEach((sh, layer) => {
+            for (let layer = 0; layer < loadedSheets.length; layer++) {
+              if (disposed) return false;
+              const sh = loadedSheets[layer];
               const resampled = resampleLeafSheet256(sh.albedo, sh.normal);
               albBuf.set(resampled.albedo, layer * S * S * 4);
               nrmBuf.set(resampled.normal, layer * S * S * 4);
-            });
+              if (layer + 1 < loadedSheets.length) {
+                await new Promise((done) => setTimeout(done, 0));
+                if (disposed) return false;
+              }
+            }
             const makeLoadedArrayTex = (data: Uint8Array) => {
               const tex = new THREE.DataArrayTexture(data, S, S, L);
               tex.format = THREE.RGBAFormat;
@@ -8382,7 +8404,23 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   let hasMainCamPos = false;
   let lastSamples = 0;
   let lastTimeS = Number.NaN;
+  let lastBakedPineTimeS = Number.NaN;
   let gustPhase = 0;
+  const syncCambiumTwigVisibility = () => {
+    if (!cambiumTwigState) return;
+    const twigsOn = show.leaves;
+    for (const tm of cambiumTwigState.meshes) {
+      tm.mesh.visible =
+        twigsOn &&
+        (tm.lod === 0
+          ? !shadowPassActive && (show.near || show.mid)
+          : tm.lod === 1
+            ? show.near || show.mid
+            : shadowPassActive
+              ? show.near || show.mid
+              : show.mid || show.far);
+    }
+  };
   let forceCount = 0;
   const pieces = TIER_SHAPES.map((_, t) => {
     const dabs = dabSets[t];
@@ -8691,11 +8729,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uShadowPass.value = active ? 1 : 0;
       if (closeMesh) closeMesh.visible = !active && show.near && show.leaves;
       if (bakedPines) bakedPines.object.visible = !active && show.leaves && (show.near || show.mid);
-      if (cambiumTwigState) {
-        for (const tm of cambiumTwigState.meshes) {
-          tm.mesh.visible = show.leaves && (tm.lod < 2 ? show.near || show.mid : !active && (show.mid || show.far));
-        }
-      }
+      syncCambiumTwigVisibility();
       uAlphaCut.value = active ? 0.5 : lastSamples > 1 ? 0.02 : 0.5;
     },
     setForces(forces) {
@@ -8842,15 +8876,27 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         slotPlaneBuf[i * 4 + 3] = p.constant;
       });
       renderer.getDrawingBufferSize(size);
-      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1e-4, camera.zoom);
-      uProjInfo.value.set(camera.near, camera.far, tanHalfFov, Math.max(0.1, camera.aspect));
-      uPxPerM.value = (size.y * camera.zoom) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+      const isPersp = Boolean((camera as THREE.PerspectiveCamera).isPerspectiveCamera);
+      if (isPersp) {
+        const pCam = camera as THREE.PerspectiveCamera;
+        const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(pCam.fov) / 2) / Math.max(1e-4, pCam.zoom);
+        uProjInfo.value.set(pCam.near, pCam.far, tanHalfFov, Math.max(0.1, pCam.aspect));
+        uPxPerM.value = (size.y * pCam.zoom) / (2 * Math.tan(THREE.MathUtils.degToRad(pCam.fov) / 2));
+      } else if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        const oCam = camera as THREE.OrthographicCamera;
+        const orthoW = Math.abs(oCam.right - oCam.left);
+        const orthoH = Math.max(1e-4, Math.abs(oCam.top - oCam.bottom));
+        uProjInfo.value.set(oCam.near, oCam.far, 0.5, Math.max(0.1, orthoW / orthoH));
+        if (!shadowPassActive) {
+          uPxPerM.value = Math.max(1, (size.y * oCam.zoom) / orthoH);
+        }
+      }
 
       // In bare-wood inspection mode (`!show.leaves`), or during shadow passes, fall back from `splat`/impostor.
       const effMode: FarMode = !shadowPassActive && show.leaves ? detail.farMode : "dabs";
       const effImpPx = effMode === "hybrid" ? Math.min(detail.impostorPx, detail.farPx * 0.8) : detail.farPx;
       const modeIdx = FAR_MODES.indexOf(effMode);
-      const occMode: OcclusionMode = detail.occlusion === "depth" && !extDepthTex ? "off" : detail.occlusion;
+      const occMode: OcclusionMode = isAux || !isPersp || (detail.occlusion === "depth" && !extDepthTex) ? "off" : detail.occlusion;
       const occIdx = OCCLUSION_MODES.indexOf(occMode);
       const windIdx = WIND_MODES.indexOf(detail.windMode);
       const effWindIdx = windIdx >= 0 ? windIdx : 2;
@@ -8929,9 +8975,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       rootState.mesh.visible = rootsOn;
       if (bakedPines) {
         bakedPines.object.visible = !shadowPassActive && show.leaves && (show.near || show.mid);
-        const dtStepBaked = Number.isFinite(lastTimeS) && rawDt >= 0 ? Math.max(0, Math.min(0.05, rawDt)) : 0;
-        if (bakedPines.object.visible) {
-          bakedPines.update(camera, size.y, {
+        if (bakedPines.object.visible && isPersp) {
+          const rawBakedDt = Number.isFinite(lastBakedPineTimeS) ? timeS - lastBakedPineTimeS : 0;
+          const dtStepBaked = Number.isFinite(lastBakedPineTimeS) && rawBakedDt >= 0 ? Math.max(0, Math.min(0.05, rawBakedDt)) : 0;
+          lastBakedPineTimeS = timeS;
+          bakedPines.update(camera as THREE.PerspectiveCamera, size.y, {
             timeS,
             dtStep: dtStepBaked,
             wind: environment.wind,
@@ -8944,17 +8992,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const twigsOn = Boolean(cambiumTwigState && show.leaves);
       if (cambiumTwigState) {
         uShadowPass.value = shadowPassActive ? 1 : 0;
-        for (const tm of cambiumTwigState.meshes) {
-          tm.mesh.visible =
-            twigsOn &&
-            (tm.lod === 0
-              ? !shadowPassActive && (show.near || show.mid)
-              : tm.lod === 1
-                ? show.near || show.mid
-                : shadowPassActive
-                  ? show.near || show.mid
-                  : show.mid || show.far);
-        }
+        syncCambiumTwigVisibility();
       }
 
       if (N > 0 && V > 0) {
@@ -8992,7 +9030,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     },
     ready,
     setSpecies(list) {
-      species = list;
+      species = list.length > speciesCount ? list.slice(0, speciesCount) : list;
       looks = species.map(foliageLook);
       packSpecies();
       speciesAttr.needsUpdate = true;
@@ -9082,11 +9120,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       impMat.dispose();
       if (bakeState) {
         bakeState.rt.dispose();
+        const bakeMats = new Set<THREE.Material>();
         for (const e of bakeState.entries) {
           e.args.dispose();
           e.geom.dispose();
-          e.mat.dispose();
+          bakeMats.add(e.mat);
         }
+        for (const m of bakeMats) m.dispose();
       }
       if (visState) {
         visState.clear.dispose();
@@ -9131,7 +9171,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // (three keeps the last material each of its shared material nodes was drawn with (MaterialNode's
       // `_propertyCache`), and a material's nodes reach everything these trees were made of: theirs let go of, a
       // set disposed is not held until something else is drawn.)
-      for (const m of [...materials, rootState.mat, impMat, ...(bakeState?.entries.map((e) => e.mat) ?? []), ...(visState ? [visState.mat] : [])]) letGoOfNodes(m);
+      for (const m of [...materials, rootState.mat, impMat, ...(bakeState ? new Set(bakeState.entries.map((e) => e.mat)) : []), ...(visState ? [visState.mat] : [])]) letGoOfNodes(m);
     },
   };
   WOOD_CPU_STATES.set(out, { N, treeData, variantData, grown, ownRoots: globalOwnRoots, built: new Map() });

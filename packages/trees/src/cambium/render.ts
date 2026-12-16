@@ -495,6 +495,7 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
   const twigGeos: THREE.BufferGeometry[] = [];
   const twigMats: THREE.MeshBasicNodeMaterial[] = [];
   const twigMeshes: THREE.InstancedMesh[] = [];
+  const twigStorageAttrs: THREE.StorageBufferAttribute[] = [];
   const leafAlbSamples: ReturnType<typeof texture>[] = [];
   const leafNrmSamples: ReturnType<typeof texture>[] = [];
   let totalTwigTriangles = 0;
@@ -542,12 +543,20 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
       }
     }
 
-    const posScaleBuf = storage(new THREE.StorageBufferAttribute(posScaleArr, 4), "vec4", tc).toReadOnly();
-    const tanSkyBuf = storage(new THREE.StorageBufferAttribute(tanSkyArr, 4), "vec4", tc).toReadOnly();
-    const upVarBuf = storage(new THREE.StorageBufferAttribute(upVarArr, 4), "vec4", tc).toReadOnly();
-    const limbRadBuf = storage(new THREE.StorageBufferAttribute(limbRadArr, 4), "vec4", tc).toReadOnly();
-    const sunVisBuf = storage(new THREE.StorageBufferAttribute(sunVisArr, 4), "vec4", tc).toReadOnly();
-    const lobeNrmBuf = storage(new THREE.StorageBufferAttribute(lobeNrmArr, 4), "vec4", tc).toReadOnly();
+    const posScaleAttr = new THREE.StorageBufferAttribute(posScaleArr, 4);
+    const tanSkyAttr = new THREE.StorageBufferAttribute(tanSkyArr, 4);
+    const upVarAttr = new THREE.StorageBufferAttribute(upVarArr, 4);
+    const limbRadAttr = new THREE.StorageBufferAttribute(limbRadArr, 4);
+    const sunVisAttr = new THREE.StorageBufferAttribute(sunVisArr, 4);
+    const lobeNrmAttr = new THREE.StorageBufferAttribute(lobeNrmArr, 4);
+    twigStorageAttrs.push(posScaleAttr, tanSkyAttr, upVarAttr, limbRadAttr, sunVisAttr, lobeNrmAttr);
+
+    const posScaleBuf = storage(posScaleAttr, "vec4", tc).toReadOnly();
+    const tanSkyBuf = storage(tanSkyAttr, "vec4", tc).toReadOnly();
+    const upVarBuf = storage(upVarAttr, "vec4", tc).toReadOnly();
+    const limbRadBuf = storage(limbRadAttr, "vec4", tc).toReadOnly();
+    const sunVisBuf = storage(sunVisAttr, "vec4", tc).toReadOnly();
+    const lobeNrmBuf = storage(lobeNrmAttr, "vec4", tc).toReadOnly();
 
     const twigMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
     const aLeafMeta = attribute<"vec4">("aLeafMeta", "vec4");
@@ -851,6 +860,8 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
       disposed = true;
       woodGeo.dispose();
       woodMat.dispose();
+      for (const a of twigStorageAttrs) a.dispose();
+      for (const m of twigMeshes) m.dispose();
       for (const g of twigGeos) g.dispose();
       for (const m of twigMats) m.dispose();
       shadowGeo?.dispose();

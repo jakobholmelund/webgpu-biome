@@ -11,30 +11,52 @@ export function spreadShoots(
 ): void {
   if (!response || t.count < 2) return;
   let total = 0, reach = 0;
+  let minY = 0, maxY = height, maxXZ = radius;
   for (let i = 0; i < t.count; i++) {
     total += t.scale[i];
     reach = Math.max(reach, t.scale[i]);
+    const run = 0.68 * t.scale[i];
+    minY = Math.min(minY, t.y[i] - run);
+    maxY = Math.max(maxY, t.y[i] + run);
+    maxXZ = Math.max(maxXZ, Math.abs(t.x[i]) + run, Math.abs(t.z[i]) + run);
   }
   // Trilinear deposits avoid seams as tips cross a cell boundary. Bound the
   // grid even when a very tall tree has only a few short terminal shoots.
-  const extent = radius + reach;
+  const extent = Math.max(0.1, maxXZ + reach);
+  const yBase = minY - reach;
+  const ySpan = Math.max(0.1, maxY - minY + 2 * reach);
   const cell = Math.max(0.08, 0.56 * total / t.count, extent / 24, (height + reach) / 48);
   const width = Math.ceil(2 * extent / cell) + 3;
-  const rows = Math.ceil((height + 2 * reach) / cell) + 3;
+  const rows = Math.ceil(ySpan / cell) + 3;
   const stride = width * width;
   const space = new Float32Array(stride * rows);
   function density(i: number, dx: number, dy: number, dz: number, deposit: number) {
     const run = 0.68 * t.scale[i];
     const x = (t.x[i] + run * dx + extent) / cell + 1;
-    const y = (t.y[i] + run * dy + reach) / cell + 1;
+    const y = (t.y[i] + run * dy - yBase) / cell + 1;
     const z = (t.z[i] + run * dz + extent) / cell + 1;
-    const a = Math.floor(x), b = Math.floor(y), c = Math.floor(z);
+    const a = Math.max(0, Math.min(width - 2, Math.floor(x)));
+    const b = Math.max(0, Math.min(rows - 2, Math.floor(y)));
+    const c = Math.max(0, Math.min(width - 2, Math.floor(z)));
+    const fx = Math.max(0, Math.min(1, x - a));
+    const fy = Math.max(0, Math.min(1, y - b));
+    const fz = Math.max(0, Math.min(1, z - c));
     let sum = 0;
-    for (let u = 0; u <= 1; u++) for (let v = 0; v <= 1; v++) for (let w = 0; w <= 1; w++) {
-      const k = (b + v) * stride + (a + u) * width + c + w;
-      const weight = (u ? x-a : 1-x+a) * (v ? y-b : 1-y+b) * (w ? z-c : 1-z+c);
-      if (deposit) space[k] += weight * deposit;
-      else sum += space[k] * weight;
+    for (let u = 0; u <= 1; u++) {
+      const gx = a + u;
+      if (gx < 0 || gx >= width) continue;
+      for (let v = 0; v <= 1; v++) {
+        const gy = b + v;
+        if (gy < 0 || gy >= rows) continue;
+        for (let w = 0; w <= 1; w++) {
+          const gz = c + w;
+          if (gz < 0 || gz >= width) continue;
+          const k = gy * stride + gx * width + gz;
+          const weight = (u ? fx : 1 - fx) * (v ? fy : 1 - fy) * (w ? fz : 1 - fz);
+          if (deposit) space[k] += weight * deposit;
+          else sum += space[k] * weight;
+        }
+      }
     }
     return sum;
   }
