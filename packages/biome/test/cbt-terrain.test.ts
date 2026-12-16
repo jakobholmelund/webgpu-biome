@@ -47,8 +47,10 @@ import {
   CBT_RENDER_WGSL,
   CBT_SHADOW_WGSL,
   CBT_UPDATE_WGSL,
+  CbtTerrainRenderer,
   DEFORM_CLEAR_WGSL,
   DEFORM_STAMP_WGSL,
+  calibrateDeformationStamp,
 } from "../src/cbtTerrain.ts";
 
 function makeRng(seed: number): () => number {
@@ -765,4 +767,226 @@ test("CBT detail presets, debug modes, and Node createBiome stampDeformation lif
     biome.dispose();
   }
   await biome.groundBaked;
+});
+
+test("CbtTerrainRenderer resumes subdivision after stamp/clear+renderShadowCascade when settledFrames >= 20, skips redundant full clear, and guards refreshGrassMap", () => {
+  const computeLabels: string[] = [];
+  const clearBufferTargets: string[] = [];
+  const mockBuf = (label?: string) => ({ label: label ?? "buf", destroy() {}, mapAsync: () => Promise.reject(new Error("mock")) });
+  const mockTex = (label?: string) => ({ label: label ?? "tex", createView: () => ({}), destroy() {} });
+  const mockDevice = {
+    features: new Set<string>(),
+    queue: {
+      writeBuffer() {},
+      writeTexture() {},
+      submit() {},
+    },
+    createBuffer(desc: { label?: string }) {
+      return mockBuf(desc?.label);
+    },
+    createTexture(desc: { label?: string }) {
+      return mockTex(desc?.label);
+    },
+    createSampler() {
+      return {};
+    },
+    createShaderModule(desc: { label?: string }) {
+      return { label: desc?.label ?? "mod" };
+    },
+    createBindGroupLayout() {
+      return {};
+    },
+    createPipelineLayout() {
+      return {};
+    },
+    createBindGroup() {
+      return {};
+    },
+    createComputePipeline(desc: { label?: string }) {
+      return { label: desc?.label ?? "compute", getBindGroupLayout: () => ({}) };
+    },
+    createRenderPipeline(desc: { label?: string }) {
+      return { label: desc?.label ?? "render" };
+    },
+    createCommandEncoder() {
+      return {
+        clearBuffer(buf: { label?: string }) {
+          clearBufferTargets.push(buf.label ?? "buf");
+        },
+        beginComputePass(desc?: { label?: string }) {
+          computeLabels.push(desc?.label ?? "");
+          return {
+            setPipeline() {},
+            setBindGroup() {},
+            dispatchWorkgroups() {},
+            dispatchWorkgroupsIndirect() {},
+            end() {},
+          };
+        },
+        beginRenderPass() {
+          return {
+            setPipeline() {},
+            setBindGroup() {},
+            draw() {},
+            drawIndirect() {},
+            end() {},
+          };
+        },
+        copyBufferToBuffer() {},
+        finish() {
+          return {};
+        },
+      };
+    },
+  } as unknown as GPUDevice;
+
+  const cr = new CbtTerrainRenderer(mockDevice, false);
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
+  cam.position.set(0, 6, 12);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+
+  const detail = cbtDetailForTier("high");
+  const baseFrameParams = {
+    camera: cam,
+    width: 640,
+    height: 360,
+    grid: { x0: -60, z0: -60, width: 120, depth: 120, cell: 1, nx: 120, nz: 120 },
+    canopyBounds: { x0: -60, z0: -60, width: 120, depth: 120 },
+    shadowBounds: { x0: -60, z0: -60, width: 120, depth: 120 },
+    grassMapBounds: { x0: -60, z0: -60, width: 120, depth: 120 },
+    cascadeViewProj: new Float32Array(16),
+    cascadeResolution: 1024,
+    cascadeEnabled: true,
+    cascadeReversedDepth: true,
+    recipeFlags: [0, 0, 0, 0] as const,
+    bedrockLayer: 0,
+    rockScanOn: false,
+    floorScanOn: false,
+    hasGrassTex: false,
+    env: {
+      timeS: 1,
+      sunDir: [0.4, 0.8, 0.4] as const,
+      sunIntensity: 1,
+      sunTint: [1, 1, 1] as const,
+      shadeTint: [0.4, 0.5, 0.6] as const,
+      wetness: 0,
+      snow: 0,
+      autumnTurn: 0,
+      foliageRetention: 1,
+      waterLevel: -10,
+      windHeadingRad: 0,
+      windDirX: 1,
+      windDirZ: 0,
+      windSpeed: 0,
+      cloudOffX: 0,
+      cloudOffZ: 0,
+      cloudCover: 0,
+      betaExt: [0, 0, 0] as const,
+      mieAnisotropy: 0.7,
+      hazeScaleHeight: 1000,
+      groundElevation: 0,
+      aerialStrength: 0,
+    },
+    detail,
+    textures: {
+      heightTex: null,
+      edaphicTex: null,
+      canopyTex: null,
+      noiseTex: null,
+      rockAlbedoArray: null,
+      rockNormalArray: null,
+      floorAlbedoArray: null,
+      floorNormalArray: null,
+      shadowTex: null,
+      cascadeDepthTex: null,
+      skyLut: null,
+      grassTintTex: null,
+    },
+  };
+
+  // Frame 0 uses forceClearAll -> enc.clearBuffer(deformGridBuf) WITHOUT redundant cbt-deform-clear compute pass.
+  cr.renderFrame(baseFrameParams);
+  assert.ok(clearBufferTargets.includes("cbt-deform-clipmap-10mb"), "forceClearAll must clearBuffer deformGridBuf");
+  assert.equal(computeLabels.includes("cbt-deform-clear"), false, "forceClearAll must not redundantly dispatch deformClearPipeline");
+
+  // Settle camera for 25 stationary frames until settledFrames >= 20 skips cbt-split/cbt-merge.
+  for (let i = 0; i < 25; i++) {
+    computeLabels.length = 0;
+    cr.renderFrame(baseFrameParams);
+  }
+  assert.equal(
+    computeLabels.includes("cbt-split") || computeLabels.includes("cbt-merge"),
+    false,
+    "settled camera >= 20 frames skips CBT split/merge",
+  );
+
+  // Stamp deformation + flush in renderShadowCascade BEFORE renderFrame while camera stays stationary.
+  cr.enqueueStamp(calibrateDeformationStamp({ x: 1, z: -2, radius: 0.5, depth: 0.15, kind: "sand" }, 1.0, DEFORM_CELL_M));
+  cr.renderShadowCascade({} as GPUTextureView, new Float32Array(16), true, "depth32float", cam, 1.0);
+  computeLabels.length = 0;
+  cr.renderFrame(baseFrameParams);
+  assert.ok(
+    computeLabels.includes("cbt-split") || computeLabels.includes("cbt-merge"),
+    "stampDeformation + renderShadowCascade must reset settledFrames so stationary renderFrame resumes CBT subdivision",
+  );
+
+  // Re-settle >= 20 frames, then test requestClearDeformations + renderShadowCascade + renderFrame.
+  for (let i = 0; i < 25; i++) {
+    cr.renderFrame(baseFrameParams);
+  }
+  computeLabels.length = 0;
+  clearBufferTargets.length = 0;
+  cr.requestClearDeformations();
+  cr.renderShadowCascade({} as GPUTextureView, new Float32Array(16), true, "depth32float", cam, 2.0);
+  assert.ok(clearBufferTargets.includes("cbt-deform-clipmap-10mb"), "clearDeformations flush must clearBuffer deformGridBuf");
+  assert.equal(computeLabels.includes("cbt-deform-clear"), false, "clearDeformations flush must skip redundant deformClearPipeline");
+  computeLabels.length = 0;
+  cr.renderFrame(baseFrameParams);
+  assert.ok(
+    computeLabels.includes("cbt-split") || computeLabels.includes("cbt-merge"),
+    "requestClearDeformations + renderShadowCascade must reset settledFrames so stationary renderFrame resumes CBT subdivision",
+  );
+
+  cr.dispose();
+  assert.deepEqual(cr.getGpuResourceCounts(), { buffers: 0, textures: 0, querySets: 0 });
+
+  // Verify refreshGrassMap ignores mismatched dimensions without corrupting grassMapBounds.
+  const grid = makePresetTerrain("woodland-meadow", 120, 4);
+  const substrate = createSubstrate(grid);
+  const atm = createAtmosphere();
+  const noiseTex = makeSharedNoiseTexture(32);
+  const canopy = createCanopyMap(bakeCanopyCpu({ bounds: substrate.bounds, cell: 8, trees: new Float32Array(0), species: ALL_SPECIES }));
+  const shadows = createBiomeShadows({
+    grid,
+    substrate,
+    shape: "woodland-meadow",
+    trees: new Float32Array(0),
+    treeSpecies: ALL_SPECIES,
+    rocks: new Float32Array(0),
+    rockSpecies: ALL_ROCK_SPECIES,
+  });
+  const grassMap4 = { x0: -60, z0: -60, nx: 30, nz: 30, cell: 4, ids: new Uint8Array(30 * 30) };
+  const cbtBridge = createBiomeCbtBridge({
+    grid,
+    substrate,
+    canopy,
+    shadows,
+    noiseTex,
+    skyLut: atm.skyLut,
+    grassMap: grassMap4,
+    grassSpecies: BIOME_RECIPES.woodlandMeadow.grassSpecies,
+    recipeId: "woodlandMeadow",
+    scans: false,
+  });
+  const beforeBounds = [...cbtBridge.grassMapBounds];
+  cbtBridge.refreshGrassMap({ x0: -10, z0: -10, nx: 12, nz: 12, cell: 2, ids: new Uint8Array(12 * 12) });
+  assert.deepEqual([...cbtBridge.grassMapBounds], beforeBounds, "mismatched refreshGrassMap must not update grassMapBounds");
+  cbtBridge.dispose();
+  shadows.dispose();
+  canopy.dispose();
+  noiseTex.dispose();
+  substrate.dispose();
+  atm.dispose();
 });

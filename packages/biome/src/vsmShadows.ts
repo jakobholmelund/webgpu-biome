@@ -515,6 +515,11 @@ export class VsmPageManagerCpu {
   private dynamicCasterCount = 0;
   private dynamicCasterUvBounds = new Float32Array(0);
   private dynamicCasterBasisKey = "";
+  trackCacheHeat = false;
+  private readonly _seedCamPos = new THREE.Vector3();
+  private readonly _seedFwd = new THREE.Vector3();
+  private readonly _seedRight = new THREE.Vector3();
+  private readonly _seedUp = new THREE.Vector3();
 
   lastStats = {
     residentPages: 0,
@@ -752,47 +757,85 @@ export class VsmPageManagerCpu {
               slot.allocated = false;
               slot.clip = -1;
               slot.dirty = false;
+              slot.staticValid = false;
             }
             this.pageTableU32[base + k] = 0;
             cleared++;
           }
         }
+        for (let i = 0; i < this.slots.length; i++) {
+          const slot = this.slots[i];
+          if (slot.allocated && slot.clip === c) {
+            slot.allocated = false;
+            slot.clip = -1;
+            slot.dirty = false;
+            slot.staticValid = false;
+          }
+        }
         continue;
       }
 
-      // Disjoint X strips entering [newOu..newOu+127] across full newOv..newOv+127 range
+      // Disjoint X strips exiting [oldOu..oldOu+127] across full oldOv..oldOv+127 range
       if (du > 0) {
-        for (let x = oldOu + VSM_VIRTUAL_PAGES; x < newOu + VSM_VIRTUAL_PAGES; x++) {
-          for (let y = newOv; y < newOv + VSM_VIRTUAL_PAGES; y++) {
+        for (let x = oldOu; x < newOu; x++) {
+          for (let y = oldOv; y < oldOv + VSM_VIRTUAL_PAGES; y++) {
             this.clearPageEntry(c, x, y);
             cleared++;
           }
         }
       } else if (du < 0) {
-        for (let x = newOu; x < oldOu; x++) {
-          for (let y = newOv; y < newOv + VSM_VIRTUAL_PAGES; y++) {
+        for (let x = newOu + VSM_VIRTUAL_PAGES; x < oldOu + VSM_VIRTUAL_PAGES; x++) {
+          for (let y = oldOv; y < oldOv + VSM_VIRTUAL_PAGES; y++) {
             this.clearPageEntry(c, x, y);
             cleared++;
           }
         }
       }
 
-      // Disjoint Y strips excluding X already handled
+      // Disjoint Y strips exiting [oldOv..oldOv+127] excluding X already handled
       const xStart = du > 0 ? newOu : oldOu;
       const xEnd = du > 0 ? oldOu + VSM_VIRTUAL_PAGES : newOu + VSM_VIRTUAL_PAGES;
       if (dv > 0) {
-        for (let y = oldOv + VSM_VIRTUAL_PAGES; y < newOv + VSM_VIRTUAL_PAGES; y++) {
+        for (let y = oldOv; y < newOv; y++) {
           for (let x = xStart; x < xEnd; x++) {
             this.clearPageEntry(c, x, y);
             cleared++;
           }
         }
       } else if (dv < 0) {
-        for (let y = newOv; y < oldOv; y++) {
+        for (let y = newOv + VSM_VIRTUAL_PAGES; y < oldOv + VSM_VIRTUAL_PAGES; y++) {
           for (let x = xStart; x < xEnd; x++) {
             this.clearPageEntry(c, x, y);
             cleared++;
           }
+        }
+      }
+
+      // Guard invariant: no allocated slot in clip c may remain outside [newOu, newOu+128) x [newOv, newOv+128).
+      for (let i = 0; i < this.slots.length; i++) {
+        const slot = this.slots[i];
+        if (!slot.allocated || slot.clip !== c) continue;
+        if (
+          slot.worldU < newOu ||
+          slot.worldU >= newOu + VSM_VIRTUAL_PAGES ||
+          slot.worldV < newOv ||
+          slot.worldV >= newOv + VSM_VIRTUAL_PAGES
+        ) {
+          const sIdx =
+            c * VSM_CLIP_PAGE_COUNT +
+            posMod(slot.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES +
+            posMod(slot.worldU, VSM_VIRTUAL_PAGES);
+          const w = this.pageTableU32[sIdx];
+          if ((w & VSM_FLAG_RESIDENT) !== 0) {
+            const mappedSlot = ((w >>> 5) & 15) * VSM_PHYS_PAGES_X + (w & 31);
+            if (mappedSlot === slot.slotIndex) {
+              this.pageTableU32[sIdx] = 0;
+            }
+          }
+          slot.allocated = false;
+          slot.clip = -1;
+          slot.dirty = false;
+          slot.staticValid = false;
         }
       }
     }
@@ -869,10 +912,10 @@ export class VsmPageManagerCpu {
     sampleGroundY: (x: number, z: number) => number,
     outBitmask: Uint32Array,
   ): void {
-    const camPos = new THREE.Vector3();
-    const fwd = new THREE.Vector3();
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3();
+    const camPos = this._seedCamPos;
+    const fwd = this._seedFwd;
+    const right = this._seedRight;
+    const up = this._seedUp;
     camera.updateMatrixWorld(false);
     camera.matrixWorld.extractBasis(right, up, fwd);
     fwd.negate();
@@ -1007,18 +1050,7 @@ export class VsmPageManagerCpu {
       misses.push(r);
     }
 
-    // Also include any dirty resident pages nearby even if briefly occluded (up to budget).
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i];
-      if (s.allocated && s.dirty) {
-        const idx = s.clip * VSM_CLIP_PAGE_COUNT + posMod(s.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES + posMod(s.worldU, VSM_VIRTUAL_PAGES);
-        if (!reqSet.has(idx)) {
-          dirtyCandidates.push(s);
-        }
-      }
-    }
-
-    // Allocate free or LRU-evicted physical slots for missing pages up to budget.
+    // Allocate free or LRU-evicted physical slots for missing visible pages first up to budget.
     if (!freezePages && misses.length > 0) {
       misses.sort((a, b) => a.priority - b.priority);
       let budgetLeft = Math.max(0, maxDirtyPagesPerFrame - dirtyCandidates.length);
@@ -1049,7 +1081,13 @@ export class VsmPageManagerCpu {
             chosen.clip * VSM_CLIP_PAGE_COUNT +
             posMod(chosen.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES +
             posMod(chosen.worldU, VSM_VIRTUAL_PAGES);
-          this.pageTableU32[oldIdx] = 0;
+          const oldWord = this.pageTableU32[oldIdx];
+          if ((oldWord & VSM_FLAG_RESIDENT) !== 0) {
+            const oldSlotIdx = ((oldWord >>> 5) & 15) * VSM_PHYS_PAGES_X + (oldWord & 31);
+            if (oldSlotIdx === chosen.slotIndex) {
+              this.pageTableU32[oldIdx] = 0;
+            }
+          }
         }
 
         chosen.allocated = true;
@@ -1070,7 +1108,7 @@ export class VsmPageManagerCpu {
           resident: true,
           dirtyRecent: true,
           hasCanopy: false,
-          ageHeat: 255,
+          ageHeat: this.trackCacheHeat ? 255 : 0,
           meanTransmittance: 0,
         });
 
@@ -1079,11 +1117,38 @@ export class VsmPageManagerCpu {
       }
     }
 
-    // Prioritize near clips & oldest rendered slots first when progressive invalidation overflows budget.
+    // Prioritize near clips & oldest rendered slots first when requested dirty pages overflow budget.
     if (dirtyCandidates.length > maxDirtyPagesPerFrame) {
       dirtyCandidates.sort((a, b) =>
         a.clip !== b.clip ? a.clip - b.clip : a.renderedFrame - b.renderedFrame,
       );
+    }
+
+    // Only use remaining budget for unrequested dirty resident pages (e.g. after markAllDirty()) so visible requests are never starved.
+    if (!freezePages && dirtyCandidates.length < maxDirtyPagesPerFrame) {
+      const unrequestedDirty: VsmPhysicalSlot[] = [];
+      for (let i = 0; i < this.slots.length; i++) {
+        const s = this.slots[i];
+        if (s.allocated && s.dirty) {
+          const idx =
+            s.clip * VSM_CLIP_PAGE_COUNT +
+            posMod(s.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES +
+            posMod(s.worldU, VSM_VIRTUAL_PAGES);
+          if (!reqSet.has(idx)) {
+            unrequestedDirty.push(s);
+          }
+        }
+      }
+      if (unrequestedDirty.length > 0) {
+        unrequestedDirty.sort((a, b) =>
+          a.clip !== b.clip ? a.clip - b.clip : a.renderedFrame - b.renderedFrame,
+        );
+        const rem = maxDirtyPagesPerFrame - dirtyCandidates.length;
+        const take = Math.min(rem, unrequestedDirty.length);
+        for (let i = 0; i < take; i++) {
+          dirtyCandidates.push(unrequestedDirty[i]);
+        }
+      }
     }
 
     // Trim dirtyCandidates if pre-existing dirty pages exceeded budget
@@ -1251,8 +1316,8 @@ export class VsmPageManagerCpu {
     return { batches, tileCount: pickedTiles.length };
   }
 
-  /** Sync CPU slot state + ageHeat into `pageTableU32` and `pageTableRgba8` (`128x640`). Returns true if any entry changed. */
-  syncPageTableBuffers(): boolean {
+  /** Sync CPU slot state + optional ageHeat into `pageTableU32` and `pageTableRgba8` (`128x640`). Returns true if any entry changed. */
+  syncPageTableBuffers(includeAgeHeat = this.trackCacheHeat): boolean {
     const frame = this.frameIndex;
     let changed = false;
     for (let i = 0; i < this.slots.length; i++) {
@@ -1262,9 +1327,9 @@ export class VsmPageManagerCpu {
         s.clip * VSM_CLIP_PAGE_COUNT +
         posMod(s.worldV, VSM_VIRTUAL_PAGES) * VSM_VIRTUAL_PAGES +
         posMod(s.worldU, VSM_VIRTUAL_PAGES);
-      const age = Math.max(0, frame - s.renderedFrame);
-      const ageHeat = Math.max(0, 255 - age * 12);
-      const dirtyRecent = age <= 1 || s.dirty;
+      const age = includeAgeHeat ? Math.max(0, frame - s.renderedFrame) : 0;
+      const ageHeat = includeAgeHeat ? Math.max(0, 255 - age * 12) : 0;
+      const dirtyRecent = includeAgeHeat ? age <= 1 || s.dirty : s.dirty;
       const word = packVsmPageEntry({
         physX: s.physX,
         physY: s.physY,
@@ -1831,8 +1896,10 @@ export class BiomeVsmRenderer {
   private scratchTargetView: GPUTextureView | null = null;
 
   private readonly _invVP = new THREE.Matrix4();
+  private readonly _vpTmp = new THREE.Matrix4();
   private readonly _camPos = new THREE.Vector3();
   private readonly _sunTmp = new THREE.Vector3();
+  private lastDebugMode: VsmDebugMode = DEFAULT_VSM_DETAIL.debugMode;
   private scratchInitialized = false;
   private markDepthInitialized = false;
   private physInitialized = false;
@@ -2136,8 +2203,8 @@ export class BiomeVsmRenderer {
 
     camera.updateMatrixWorld(false);
     camera.getWorldPosition(this._camPos);
-    const vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this._invVP.copy(vp).invert();
+    this._vpTmp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._invVP.copy(this._vpTmp).invert();
 
     const f = this.markUniformF32;
     const i32 = this.markUniformI32;
@@ -2289,6 +2356,8 @@ export class BiomeVsmRenderer {
   ): VsmBatchPrepResult {
     this.pollTimestamps();
     this.activeDynamicMode = detail.dynamicMode;
+    this.lastDebugMode = detail.debugMode;
+    this.manager.trackCacheHeat = detail.debugMode === "vsmCacheHeat";
     camera.updateMatrixWorld(false);
     camera.getWorldPosition(this._camPos);
     this._sunTmp.copy(sunVec).normalize();
@@ -2662,10 +2731,14 @@ export class BiomeVsmRenderer {
     threeStateAttr: THREE.StorageBufferAttribute,
     pageTableTex: THREE.DataTexture,
     renderCpuMs: number,
+    debugMode: VsmDebugMode = this.lastDebugMode,
   ): void {
     if (this.disposed) return;
     this.lastRenderCpuMs = renderCpuMs;
-    const changed = this.manager.syncPageTableBuffers();
+    this.lastDebugMode = debugMode;
+    const trackHeat = debugMode === "vsmCacheHeat";
+    this.manager.trackCacheHeat = trackHeat;
+    const changed = this.manager.syncPageTableBuffers(trackHeat);
     if (!changed && !this.pageTableDirty) {
       return;
     }
@@ -2750,6 +2823,8 @@ export class BiomeVsmRenderer {
     this.queryReadBuf?.destroy();
     this.querySet?.destroy();
     this.markBg = null;
+    this.markDepthBound = null;
+    this.markDepthSrcTex = null;
     this.transmitBg = null;
     this.copyTilesBg = null;
     this.copyScratchView = null;

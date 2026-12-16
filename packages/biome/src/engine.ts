@@ -627,6 +627,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     scans: options.scans !== false,
     seed: options.seed ?? DEFAULT_SOLVE_SETTINGS.seed,
     treeSpecies: sandbox.species,
+    clustersEnabled: detail.clusters.enabled,
   });
   group.add(litter.object);
 
@@ -687,6 +688,8 @@ export function createBiome(options: BiomeOptions = {}): Biome {
   const _camQuat = new THREE.Quaternion();
   const _camScale = new THREE.Vector3();
   const _lastAuxSun = new THREE.Vector3(0, -1, 0);
+  const _vsmBatchVP = new THREE.Matrix4();
+  const _vsmCamDistTmp = new THREE.Vector3();
 
   const sunVec = new THREE.Vector3();
   const sunTintVec = new THREE.Vector3();
@@ -922,6 +925,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     const handoffEnd = handoffMid + 11;
     trees.setVoxelHandoff(handoffStart, handoffEnd);
     clusterBridge.setEnabled(detail.clusters.enabled);
+    litter.setClustersEnabled(detail.clusters.enabled);
     clusterBridge.setVoxelTreesEnabled(detail.clusters.voxelTrees);
     clusterBridge.setVoxelHandoff(handoffStart, handoffEnd, detail.clusters.voxelTrees);
     if (!detail.clusters.voxelTrees) {
@@ -1402,8 +1406,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             const prevTreeRange = trees.detail.range;
             const prevRockRange = rocks.detail.rangeScale;
             const prevRockMinPx = rocks.detail.minScreenPx;
+            const prevRockFrustumCull = rocks.detail.frustumCull;
             const prevFloraRange = flora.detail.rangeScale;
             const prevFloraMinPx = flora.detail.minScreenPx;
+            const prevFloraFrustumCull = flora.detail.frustumCull;
             const prevRt = renderer.getRenderTarget();
             const prevAutoClear = renderer.autoClear;
             const prevTreesVis = trees.object.visible;
@@ -1430,11 +1436,15 @@ export function createBiome(options: BiomeOptions = {}): Biome {
               trees.detail.range = voxelTreesActive ? Math.min(fullShadowTreeRange, voxelNearShadowRange) : fullShadowTreeRange;
               rocks.detail.rangeScale = 4.0;
               rocks.detail.minScreenPx = 0;
+              rocks.detail.frustumCull = false;
               flora.detail.rangeScale = 6.0;
               flora.detail.minScreenPx = 0;
+              flora.detail.frustumCull = false;
               trees.setShadowPass(true, _camPos);
               flora.setShadowPass(true);
               litter.setShadowPass(true);
+
+              (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(canopy.canopyTex);
 
               const cullCam = vsm.vsmCullCamera;
               const physGpu = backend?.get?.(shadows.vsmPhysicalDepthTex)?.texture ?? null;
@@ -1443,19 +1453,46 @@ export function createBiome(options: BiomeOptions = {}): Biome {
                 : null;
               const scratchGpu = backend?.get?.(vsm.vsmScratchDepthTex)?.texture ?? null;
               const canopyGpu = backend?.get?.(canopy.canopyTex)?.texture ?? null;
-              const batchVP = new THREE.Matrix4();
+              const batchVP = _vsmBatchVP;
               const anchorGroundY = substrate.sampleCpu(_camPos.x, _camPos.z).height;
               const useSplit = detail.vsm.dynamicMode === "split" && staticPhysGpu !== null;
 
               if (prep.batches.length > 0) {
-                cullCam.fov = 88;
+                let uMin = Infinity;
+                let uMax = -Infinity;
+                let vMin = Infinity;
+                let vMax = -Infinity;
+                const basis = vsm.manager.basis;
+                const bu = basis.basisU;
+                const bv = basis.basisV;
+                for (let bIdx = 0; bIdx < prep.batches.length; bIdx++) {
+                  const b = prep.batches[bIdx];
+                  const halfW = 4 * b.pageSize + 32;
+                  const cu = b.batchCenter[0] * bu[0] + b.batchCenter[1] * bu[1] + b.batchCenter[2] * bu[2];
+                  const cv = b.batchCenter[0] * bv[0] + b.batchCenter[1] * bv[1] + b.batchCenter[2] * bv[2];
+                  if (cu - halfW < uMin) uMin = cu - halfW;
+                  if (cu + halfW > uMax) uMax = cu + halfW;
+                  if (cv - halfW < vMin) vMin = cv - halfW;
+                  if (cv + halfW > vMax) vMax = cv + halfW;
+                }
+                const uc = 0.5 * (uMin + uMax);
+                const vc = 0.5 * (vMin + vMax);
+                const unionHalf = Math.max(64, 0.5 * Math.max(uMax - uMin, vMax - vMin));
+                const ux = bu[0] * uc + bv[0] * vc + basis.sunDir[0] * basis.zAnchor;
+                const uy = bu[1] * uc + bv[1] * vc + basis.sunDir[1] * basis.zAnchor;
+                const uz = bu[2] * uc + bv[2] * vc + basis.sunDir[2] * basis.zAnchor;
+                const fovDeg = Math.min(166, Math.max(88, (2 * Math.atan(unionHalf / 110) * 180) / Math.PI));
+                const tanHalf = Math.tan((fovDeg * Math.PI) / 360);
+                const camDist = Math.max(160, unionHalf / tanHalf + 64);
+
+                cullCam.fov = fovDeg;
                 cullCam.aspect = 1;
                 cullCam.near = 1;
-                cullCam.far = 900;
-                cullCam.position.copy(_camPos).addScaledVector(sunVec, 160);
+                cullCam.far = camDist + unionHalf + 400;
+                cullCam.position.set(ux + sunVec.x * camDist, uy + sunVec.y * camDist, uz + sunVec.z * camDist);
                 cullCam.up.set(0, 1, 0);
                 if (Math.hypot(sunVec.x, sunVec.z) < 0.01) cullCam.up.set(0, 0, -1);
-                cullCam.lookAt(_camPos);
+                cullCam.lookAt(ux, uy, uz);
                 cullCam.updateMatrixWorld(true);
                 cullCam.updateProjectionMatrix();
 
@@ -1464,8 +1501,6 @@ export function createBiome(options: BiomeOptions = {}): Biome {
                 trees.update(renderer, cullCam, timeS, true);
                 flora.update(renderer, cullCam, timeS);
               }
-
-              (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(canopy.canopyTex);
 
               for (let bIdx = 0; bIdx < prep.batches.length; bIdx++) {
                 const batch = prep.batches[bIdx];
@@ -1612,11 +1647,12 @@ export function createBiome(options: BiomeOptions = {}): Biome {
               if (useSplit && physGpu && scratchGpu && canopyGpu && staticPhysGpu && prep.dynamicBatches.length > 0) {
                 rocks.object.visible = false;
                 litter.object.visible = false;
+                flora.detail.frustumCull = prevFloraFrustumCull;
                 trees.detail.nearPx = 240;
                 trees.detail.farPx = 68;
                 trees.detail.impostorPx = 40;
 
-                const camDistToBatch = new THREE.Vector3();
+                const camDistToBatch = _vsmCamDistTmp;
                 for (let bIdx = 0; bIdx < prep.dynamicBatches.length; bIdx++) {
                   const batch = prep.dynamicBatches[bIdx];
                   const halfW = 4 * batch.pageSize;
@@ -1711,8 +1747,10 @@ export function createBiome(options: BiomeOptions = {}): Biome {
               trees.detail.range = prevTreeRange;
               rocks.detail.rangeScale = prevRockRange;
               rocks.detail.minScreenPx = prevRockMinPx;
+              rocks.detail.frustumCull = prevRockFrustumCull;
               flora.detail.rangeScale = prevFloraRange;
               flora.detail.minScreenPx = prevFloraMinPx;
+              flora.detail.frustumCull = prevFloraFrustumCull;
               visGuard.restore();
             }
           }
@@ -1725,6 +1763,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
             shadows.vsmStateAttr,
             shadows.vsmPageTableTex,
             tShadowMs,
+            detail.vsm.debugMode,
           );
           shadows.setVsmActive({
             active: true,

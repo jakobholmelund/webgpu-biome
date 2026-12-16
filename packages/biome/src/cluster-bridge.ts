@@ -251,7 +251,11 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
 
   const clearReflectionProxies = () => {
     while (reflectionGroup.children.length > 0) {
-      reflectionGroup.remove(reflectionGroup.children[0]);
+      const child = reflectionGroup.children[0];
+      reflectionGroup.remove(child);
+      if (child instanceof THREE.InstancedMesh) {
+        child.dispose();
+      }
     }
     for (let i = 0; i < reflectionGeos.length; i++) {
       reflectionGeos[i].dispose();

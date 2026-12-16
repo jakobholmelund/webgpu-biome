@@ -239,59 +239,60 @@ export function createBiomePostPipeline(
             const farTex = shadowMapNode.sample(uvS).level(float(0));
             const farSun = farTex.r.mul(farTex.g).mul(0.65);
 
-            // Cascade shadow lookup
-            const clip = uCascadeVP.mul(vec4(tapWorld, 1.0));
-            const uvC = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5)));
-            const inBoxC = smoothstep(float(0.02), float(0.16), uvC.x)
-              .mul(smoothstep(float(0.98), float(0.84), uvC.x))
-              .mul(smoothstep(float(0.02), float(0.16), uvC.y))
-              .mul(smoothstep(float(0.98), float(0.84), uvC.y))
-              .mul(smoothstep(float(0.005), float(0.06), clip.z))
-              .mul(smoothstep(float(0.995), float(0.92), clip.z));
-            const pxC = clamp(floor(uvC.mul(uCascadeRes)), vec2(0), vec2(uCascadeRes.sub(1)));
-            const zTexC = textureLoad(cascadeDepthNode, ivec2(pxC), int(0)).r;
-            const shadowSunC = select(rev, step(zTexC, clip.z.add(0.0028)), step(clip.z.sub(0.0028), zTexC));
-            const cascSun = mix(farSun, shadowSunC, inBoxC);
-
-            // VSM shadow lookup for rays across clipmaps 0..4
-            const cVsm = clamp(floor(log2(max(distMeters.mul(fracDist).mul(0.2), float(1.0)))), float(0), float(4)).toConst();
-            const orgV = select(
-              cVsm.lessThan(0.5),
-              uVsmOrigins[0],
-              select(
-                cVsm.lessThan(1.5),
-                uVsmOrigins[1],
-                select(cVsm.lessThan(2.5), uVsmOrigins[2], select(cVsm.lessThan(3.5), uVsmOrigins[3], uVsmOrigins[4])),
-              ),
-            ).toConst();
-            const puV = dot(tapWorld, uVsmBasisU).mul(orgV.w).toConst();
-            const pvV = dot(tapWorld, uVsmBasisV).mul(orgV.w).toConst();
-            const wuV = floor(puV).toConst();
-            const wvV = floor(pvV).toConst();
-            const inVsmWin = wuV
-              .greaterThanEqual(orgV.x)
-              .and(wuV.lessThan(orgV.x.add(float(VSM_VIRTUAL_PAGES))))
-              .and(wvV.greaterThanEqual(orgV.y))
-              .and(wvV.lessThan(orgV.y.add(float(VSM_VIRTUAL_PAGES))))
-              .toConst();
-            const wrapUV = int(uint(int(wuV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
-            const wrapVV = int(uint(int(wvV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
-            const ptCoord = select(inVsmWin, ivec2(wrapUV, int(cVsm).mul(VSM_VIRTUAL_PAGES).add(wrapVV)), ivec2(0, 0));
-            const ptV = textureLoad(vsmPageTableNode, ptCoord, int(0)).toConst();
-            const physXV = round(ptV.r.mul(255.0));
-            const physYV = round(ptV.g.mul(255.0));
-            const resVsm = inVsmWin.and(physXV.lessThan(31.5)).toConst();
-            const stVsm = vec2(physXV.mul(VSM_PAGE_RES), physYV.mul(VSM_PAGE_RES))
-              .add(float(VSM_PAGE_BORDER))
-              .add(vec2(clamp(puV.sub(wuV), float(0.0), float(1.0)), clamp(pvV.sub(wvV), float(0.0), float(1.0))).mul(VSM_PAGE_ACTIVE_RES));
-            const pxV = clamp(floor(stVsm), vec2(0), vec2(4095, 2047));
-            const zTexV = textureLoad(cascadeDepthNode, ivec2(pxV), int(0)).r;
-            const zStdV = uVsmDepth.x.sub(dot(tapWorld, uSunWorld)).mul(uVsmDepth.y);
-            const zRecV = select(rev, float(1).sub(zStdV), zStdV);
-            const shadowSunV = select(rev, step(zTexV, zRecV.add(0.0012)), step(zRecV.sub(0.0012), zTexV));
-            const vsmSun = select(resVsm, shadowSunV, farSun);
-
-            const inSun = select(uVsmEnabled.greaterThan(0.5), vsmSun, cascSun);
+            const inSun = float(0.0).toVar();
+            If(uVsmEnabled.greaterThan(0.5), () => {
+              // VSM shadow lookup for rays across clipmaps 0..4
+              const cVsm = clamp(floor(log2(max(distMeters.mul(fracDist).mul(0.2), float(1.0)))), float(0), float(4)).toConst();
+              const orgV = select(
+                cVsm.lessThan(0.5),
+                uVsmOrigins[0],
+                select(
+                  cVsm.lessThan(1.5),
+                  uVsmOrigins[1],
+                  select(cVsm.lessThan(2.5), uVsmOrigins[2], select(cVsm.lessThan(3.5), uVsmOrigins[3], uVsmOrigins[4])),
+                ),
+              ).toConst();
+              const puV = dot(tapWorld, uVsmBasisU).mul(orgV.w).toConst();
+              const pvV = dot(tapWorld, uVsmBasisV).mul(orgV.w).toConst();
+              const wuV = floor(puV).toConst();
+              const wvV = floor(pvV).toConst();
+              const inVsmWin = wuV
+                .greaterThanEqual(orgV.x)
+                .and(wuV.lessThan(orgV.x.add(float(VSM_VIRTUAL_PAGES))))
+                .and(wvV.greaterThanEqual(orgV.y))
+                .and(wvV.lessThan(orgV.y.add(float(VSM_VIRTUAL_PAGES))))
+                .toConst();
+              const wrapUV = int(uint(int(wuV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
+              const wrapVV = int(uint(int(wvV)).bitAnd(uint(VSM_VIRTUAL_PAGES - 1)));
+              const ptCoord = select(inVsmWin, ivec2(wrapUV, int(cVsm).mul(VSM_VIRTUAL_PAGES).add(wrapVV)), ivec2(0, 0));
+              const ptV = textureLoad(vsmPageTableNode, ptCoord, int(0)).toConst();
+              const physXV = round(ptV.r.mul(255.0));
+              const physYV = round(ptV.g.mul(255.0));
+              const resVsm = inVsmWin.and(physXV.lessThan(31.5)).toConst();
+              const stVsm = vec2(physXV.mul(VSM_PAGE_RES), physYV.mul(VSM_PAGE_RES))
+                .add(float(VSM_PAGE_BORDER))
+                .add(vec2(clamp(puV.sub(wuV), float(0.0), float(1.0)), clamp(pvV.sub(wvV), float(0.0), float(1.0))).mul(VSM_PAGE_ACTIVE_RES));
+              const pxV = clamp(floor(stVsm), vec2(0), vec2(4095, 2047));
+              const zTexV = textureLoad(cascadeDepthNode, ivec2(pxV), int(0)).r;
+              const zStdV = uVsmDepth.x.sub(dot(tapWorld, uSunWorld)).mul(uVsmDepth.y);
+              const zRecV = select(rev, float(1).sub(zStdV), zStdV);
+              const shadowSunV = select(rev, step(zTexV, zRecV.add(0.0012)), step(zRecV.sub(0.0012), zTexV));
+              inSun.assign(select(resVsm, shadowSunV, farSun));
+            }).Else(() => {
+              // Cascade shadow lookup
+              const clip = uCascadeVP.mul(vec4(tapWorld, 1.0));
+              const uvC = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5)));
+              const inBoxC = smoothstep(float(0.02), float(0.16), uvC.x)
+                .mul(smoothstep(float(0.98), float(0.84), uvC.x))
+                .mul(smoothstep(float(0.02), float(0.16), uvC.y))
+                .mul(smoothstep(float(0.98), float(0.84), uvC.y))
+                .mul(smoothstep(float(0.005), float(0.06), clip.z))
+                .mul(smoothstep(float(0.995), float(0.92), clip.z));
+              const pxC = clamp(floor(uvC.mul(uCascadeRes)), vec2(0), vec2(uCascadeRes.sub(1)));
+              const zTexC = textureLoad(cascadeDepthNode, ivec2(pxC), int(0)).r;
+              const shadowSunC = select(rev, step(zTexC, clip.z.add(0.0028)), step(clip.z.sub(0.0028), zTexC));
+              inSun.assign(mix(farSun, shadowSunC, inBoxC));
+            });
             const heightAtt = exp(max(float(0), tapWorld.y.sub(uCamWorld.y).add(4.0)).negate().mul(0.048));
 
             const sigmaT = mistDensity.mul(heightAtt).mul(godStr);

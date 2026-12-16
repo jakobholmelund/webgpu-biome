@@ -61,6 +61,7 @@ const MAX_SNAGS = 64;
 const MAX_MOSS_TUFTS = 3400;
 const FOCUS_RADIUS = 42;
 const REANCHOR_DIST = 8;
+const ROCK_VARIANT_TRI_COUNTS = new Map<string, number>();
 
 export interface CreateBiomeLitterOptions {
   grid: SubstrateGrid;
@@ -76,6 +77,7 @@ export interface CreateBiomeLitterOptions {
   scans?: boolean;
   seed?: number;
   treeSpecies?: readonly TreeSpecies[];
+  clustersEnabled?: boolean;
 }
 
 export interface BiomeLitterCounts {
@@ -94,6 +96,7 @@ export interface BiomeLitter {
   readonly counts: BiomeLitterCounts;
   setQuality(scale: number): void;
   setShadowPass(active: boolean): void;
+  setClustersEnabled(enabled: boolean): void;
   updateCamera(x: number, z: number): void;
   updateLights(
     sun: THREE.Vector3,
@@ -640,6 +643,22 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
   };
 
   let inShadowPass = false;
+  let clustersEnabled = Boolean(opts.clustersEnabled);
+  interface MossRockCand {
+    cx: number;
+    cy: number;
+    cz: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    w: number;
+  }
+  interface CachedMossRockPatch {
+    x: number;
+    z: number;
+    cands: MossRockCand[];
+  }
+  let cachedMossRockPatches: CachedMossRockPatch[] = [];
   const applyQuality = () => {
     const q = clamp01(qualityScale);
     const apply = (mesh: THREE.InstancedMesh, full: number) => {
@@ -1083,65 +1102,24 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
         }
       }
 
-      const nearMossRocks: number[] = [];
-      const fallbackMossRocks: number[] = [];
-      for (let r = 0; r < solved.rockCount; r++) {
-        const o = r * ROCK_STRIDE;
-        const sp = ALL_ROCK_SPECIES[Math.round(solved.rocks[o + 3])];
-        if (!sp || (sp.archetype !== "erratic" && sp.archetype !== "cliff")) continue;
-        const dist = Math.hypot(solved.rocks[o] - focusX, solved.rocks[o + 2] - focusZ);
-        if (dist <= FOCUS_RADIUS) {
-          for (let k = 0; k < ROCK_STRIDE; k++) nearMossRocks.push(solved.rocks[o + k]);
+      if (!clustersEnabled && cachedMossRockPatches.length > 0 && mossTufts < mossTarget) {
+        const nearPatches: CachedMossRockPatch[] = [];
+        for (let i = 0; i < cachedMossRockPatches.length; i++) {
+          const p = cachedMossRockPatches[i];
+          if (Math.hypot(p.x - focusX, p.z - focusZ) <= FOCUS_RADIUS) {
+            nearPatches.push(p);
+          }
         }
-        for (let k = 0; k < ROCK_STRIDE; k++) fallbackMossRocks.push(solved.rocks[o + k]);
-      }
-      const mossyRows = nearMossRocks.length / ROCK_STRIDE >= 3 ? nearMossRocks : fallbackMossRocks;
-      if (mossyRows.length > 0 && mossTufts < mossTarget) {
-        const tris = extractRockTrianglesCpu({
-          instances: Float32Array.from(mossyRows),
-          species: ALL_ROCK_SPECIES,
-          includeArchetypes: ["erratic", "cliff"],
-        });
+        const activePatches = nearPatches.length >= 3 ? nearPatches : cachedMossRockPatches;
         const cands: { cx: number; cy: number; cz: number; nx: number; ny: number; nz: number; cdf: number }[] = [];
         let cumWeight = 0;
-        for (let t = 0; t < tris.length; t += 9) {
-          const ax = tris[t];
-          const ay = tris[t + 1];
-          const az = tris[t + 2];
-          const bx = tris[t + 3];
-          const by = tris[t + 4];
-          const bz = tris[t + 5];
-          const cxV = tris[t + 6];
-          const cyV = tris[t + 7];
-          const czV = tris[t + 8];
-          const ux = bx - ax;
-          const uy = by - ay;
-          const uz = bz - az;
-          const vx = cxV - ax;
-          const vy = cyV - ay;
-          const vz = czV - az;
-          const cpx = uy * vz - uz * vy;
-          const cpy = uz * vx - ux * vz;
-          const cpz = ux * vy - uy * vx;
-          const twiceArea = Math.hypot(cpx, cpy, cpz);
-          if (twiceArea < 1e-5) continue;
-          const nx = cpx / twiceArea;
-          const ny = cpy / twiceArea;
-          const nz = cpz / twiceArea;
-          if (ny <= 0.36) continue;
-          const mx = (ax + bx + cxV) / 3;
-          const my = (ay + by + cyV) / 3;
-          const mz = (az + bz + czV) / 3;
-          if (!inBounds(mx, mz)) continue;
-          if (waterLevel !== undefined && my <= waterLevel + 0.14) continue;
-          const sub = sampleSubstrateCpu(grid, mx, mz);
-          if (my <= sub.height + 0.06) continue;
-          const can = sampleCanopyCpu(solved.canopy, mx, mz);
-          if (sub.moisture < 0.22 && can.shelter < 0.22) continue;
-
-          const w = twiceArea * 0.5 * (ny > 0.38 && ny < 0.88 ? 2.4 : 1.0);
-          cumWeight += w;
-          cands.push({ cx: mx, cy: my, cz: mz, nx, ny, nz, cdf: cumWeight });
+        for (let pIdx = 0; pIdx < activePatches.length; pIdx++) {
+          const patchCands = activePatches[pIdx].cands;
+          for (let cIdx = 0; cIdx < patchCands.length; cIdx++) {
+            const cd = patchCands[cIdx];
+            cumWeight += cd.w;
+            cands.push({ cx: cd.cx, cy: cd.cy, cz: cd.cz, nx: cd.nx, ny: cd.ny, nz: cd.nz, cdf: cumWeight });
+          }
         }
 
         const mrng = makeRng(seedBase + (Math.imul(cellSeedX, 19349663) ^ Math.imul(cellSeedZ, 83492791)) + 409);
@@ -1316,8 +1294,100 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
     applyQuality();
   };
 
+  const buildRockMossCache = (solved: SolvedBiome) => {
+    const xMin = grid.x0 + 4;
+    const xMax = grid.x0 + grid.width - 4;
+    const zMin = grid.z0 + 4;
+    const zMax = grid.z0 + grid.depth - 4;
+    const inBounds = (x: number, z: number) => x >= xMin && x <= xMax && z >= zMin && z <= zMax;
+
+    const mossRows: number[] = [];
+    const meta: { x: number; z: number; triCount: number }[] = [];
+    const probeSlice = new Float32Array(ROCK_STRIDE);
+
+    for (let r = 0; r < solved.rockCount; r++) {
+      const o = r * ROCK_STRIDE;
+      const sp = ALL_ROCK_SPECIES[Math.round(solved.rocks[o + 3])];
+      if (!sp || (sp.archetype !== "erratic" && sp.archetype !== "cliff")) continue;
+      const variant = Math.abs(Math.round(solved.rocks[o + 7])) % 3;
+      const key = `${sp.archetype}:${sp.scanLayer}:${variant}`;
+      let triCount = ROCK_VARIANT_TRI_COUNTS.get(key);
+      if (triCount === undefined) {
+        for (let k = 0; k < ROCK_STRIDE; k++) probeSlice[k] = solved.rocks[o + k];
+        triCount = Math.floor(
+          extractRockTrianglesCpu({
+            instances: probeSlice,
+            species: ALL_ROCK_SPECIES,
+            includeArchetypes: ["erratic", "cliff"],
+          }).length / 9,
+        );
+        ROCK_VARIANT_TRI_COUNTS.set(key, triCount);
+      }
+      for (let k = 0; k < ROCK_STRIDE; k++) mossRows.push(solved.rocks[o + k]);
+      meta.push({ x: solved.rocks[o], z: solved.rocks[o + 2], triCount });
+    }
+
+    if (mossRows.length === 0) {
+      cachedMossRockPatches = [];
+      return;
+    }
+
+    const tris = extractRockTrianglesCpu({
+      instances: Float32Array.from(mossRows),
+      species: ALL_ROCK_SPECIES,
+      includeArchetypes: ["erratic", "cliff"],
+    });
+    const nextPatches: CachedMossRockPatch[] = [];
+    let t = 0;
+    for (let r = 0; r < meta.length; r++) {
+      const { x, z, triCount } = meta[r];
+      const end = Math.min(tris.length, t + triCount * 9);
+      const cands: MossRockCand[] = [];
+      for (; t < end; t += 9) {
+        const ax = tris[t];
+        const ay = tris[t + 1];
+        const az = tris[t + 2];
+        const bx = tris[t + 3];
+        const by = tris[t + 4];
+        const bz = tris[t + 5];
+        const cxV = tris[t + 6];
+        const cyV = tris[t + 7];
+        const czV = tris[t + 8];
+        const ux = bx - ax;
+        const uy = by - ay;
+        const uz = bz - az;
+        const vx = cxV - ax;
+        const vy = cyV - ay;
+        const vz = czV - az;
+        const cpx = uy * vz - uz * vy;
+        const cpy = uz * vx - ux * vz;
+        const cpz = ux * vy - uy * vx;
+        const twiceArea = Math.hypot(cpx, cpy, cpz);
+        if (twiceArea < 1e-5) continue;
+        const nx = cpx / twiceArea;
+        const ny = cpy / twiceArea;
+        const nz = cpz / twiceArea;
+        if (ny <= 0.36) continue;
+        const mx = (ax + bx + cxV) / 3;
+        const my = (ay + by + cyV) / 3;
+        const mz = (az + bz + czV) / 3;
+        if (!inBounds(mx, mz)) continue;
+        if (waterLevel !== undefined && my <= waterLevel + 0.14) continue;
+        const sub = sampleSubstrateCpu(grid, mx, mz);
+        if (my <= sub.height + 0.06) continue;
+        const can = sampleCanopyCpu(solved.canopy, mx, mz);
+        if (sub.moisture < 0.22 && can.shelter < 0.22) continue;
+        const w = twiceArea * 0.5 * (ny > 0.38 && ny < 0.88 ? 2.4 : 1.0);
+        cands.push({ cx: mx, cy: my, cz: mz, nx, ny, nz, w });
+      }
+      nextPatches.push({ x, z, cands });
+    }
+    cachedMossRockPatches = nextPatches;
+  };
+
   const buildFromSolved = (solved: SolvedBiome) => {
     currentSolved = solved;
+    buildRockMossCache(solved);
     const woodyTrees = collectWoodyTrees(solved);
     const bracketShadows = buildBrackets(solved, woodyTrees);
     buildNearField(solved, woodyTrees, bracketShadows);
@@ -1338,6 +1408,14 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
     setShadowPass(active) {
       inShadowPass = Boolean(active);
       applyQuality();
+    },
+    setClustersEnabled(enabled) {
+      const next = Boolean(enabled);
+      if (next === clustersEnabled) return;
+      clustersEnabled = next;
+      if (disposed) return;
+      const woodyTrees = collectWoodyTrees(currentSolved);
+      buildNearField(currentSolved, woodyTrees, fullCounts.bracketShadows);
     },
     updateCamera(x, z) {
       if (disposed || !Number.isFinite(x) || !Number.isFinite(z)) return;
@@ -1376,6 +1454,11 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
       scanLease = null;
       floorScanLease?.release();
       floorScanLease = null;
+      twigMesh.dispose();
+      barkSlabMesh.dispose();
+      pebbleMesh.dispose();
+      snagMesh.dispose();
+      mossFuzzMesh.dispose();
       twigGeo.dispose();
       barkSlabGeo.dispose();
       pebbleGeo.dispose();

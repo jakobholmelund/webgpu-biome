@@ -521,6 +521,12 @@ test("createBiomeLitter populates twigs, bark slabs, pebbles, snags, moss tufts,
   assert.equal(pebblesMesh.visible, true);
   assert.equal(mossMesh.visible, true);
 
+  const fullMoss = litterA.counts.mossTufts;
+  litterA.setClustersEnabled(true);
+  assert.ok(litterA.counts.mossTufts < fullMoss, `clustersEnabled must skip procedural-rock moss tufts (${litterA.counts.mossTufts} < ${fullMoss})`);
+  litterA.setClustersEnabled(false);
+  assert.equal(litterA.counts.mossTufts, fullMoss, "disabling clustersEnabled restores rock moss tufts deterministically");
+
   const floorPlaceholders = makePlaceholderBiomeFloorScans();
   assert.equal((floorPlaceholders.albedo.image as { depth?: number }).depth, 2);
   assert.equal((floorPlaceholders.normal.image as { depth?: number }).depth, 2);
