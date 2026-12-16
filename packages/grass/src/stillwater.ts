@@ -96,12 +96,6 @@ export function createStillwater() {
         invSize.value.set(1 / size.x, 1 / size.y);
       }
       camera.updateMatrixWorld();
-      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      inverse.copy(vp).invert();
-      project.value.multiplyMatrices(previous, inverse);
-      const projection = camera.projectionMatrix.elements;
-      planes.value.set(projection[10], projection[14]);
-      uReversedDepth.value = renderer.reversedDepthBuffer ? 1 : 0;
       camera.getWorldPosition(tmp);
       if (eye.distanceToSquared(tmp) > 4) valid = false;
       eye.copy(tmp);
@@ -109,16 +103,6 @@ export function createStillwater() {
       if (forward.dot(tmp) < 0.94) valid = false;
       forward.copy(tmp);
       oldFocus.value.copy(focus.value);
-      focus.value.set(0, 0, -8);
-      if (protect) {
-        tmp.set(protect.x, protect.y, protect.z).applyMatrix4(camera.matrixWorldInverse);
-        const d = -tmp.z;
-        if (d > 0) {
-          tmp.applyMatrix4(camera.projectionMatrix);
-          focus.value.set((tmp.x + 1) * 0.5 * size.x, (1 - tmp.y) * 0.5 * size.y,
-            3 + 0.6 * size.y * projection[5] * protect.radius / Math.max(d - protect.radius, 0.001));
-        }
-      }
       useHistory.value = Number(valid);
       valid = false; // A failed draw must not advance the camera or reuse partial history.
       old.value = history[read].texture;
@@ -127,6 +111,22 @@ export function createStillwater() {
       try {
         renderer.setRenderTarget(current);
         renderer.render(scene, camera);
+        vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        inverse.copy(vp).invert();
+        project.value.multiplyMatrices(previous, inverse);
+        const projection = camera.projectionMatrix.elements;
+        planes.value.set(projection[10], projection[14]);
+        uReversedDepth.value = renderer.reversedDepthBuffer ? 1 : 0;
+        focus.value.set(0, 0, -8);
+        if (protect) {
+          tmp.set(protect.x, protect.y, protect.z).applyMatrix4(camera.matrixWorldInverse);
+          const d = -tmp.z;
+          if (d > 0) {
+            tmp.applyMatrix4(camera.projectionMatrix);
+            focus.value.set((tmp.x + 1) * 0.5 * size.x, (1 - tmp.y) * 0.5 * size.y,
+              3 + 0.6 * size.y * projection[5] * protect.radius / Math.max(d - protect.radius, 0.001));
+          }
+        }
         renderer.setRenderTarget(history[1 - read]);
         accumulate.render(renderer);
         renderer.setRenderTarget(before);
@@ -134,7 +134,7 @@ export function createStillwater() {
       } finally {
         renderer.setRenderTarget(before);
       }
-      previous.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      previous.copy(vp);
       read = 1 - read;
       valid = true;
     },
