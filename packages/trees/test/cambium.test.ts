@@ -1835,3 +1835,92 @@ test("cambium/render.ts createCambiumGroup dispose() releases all StorageBufferA
     THREE.InstancedMesh.prototype.dispose = origInstDispose;
   }
 });
+
+test("encodeCambiumDna/decodeCambiumDna round-trips across all species, every tier boundary, and legacy lengths", () => {
+  const decodeRawPayload = (code: string) => {
+    const b64 = code.slice(6).replace(/-/g, "+").replace(/_/g, "/") + "===".slice((code.length - 6 + 3) % 4);
+    return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as { g: number[] };
+  };
+  const encodeRawPayload = (payload: Record<string, unknown>) => {
+    const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64")
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `CDNA1-${b64}`;
+  };
+
+  for (const sp of ALL_SPECIES) {
+    const dna = speciesToCambiumDna(sp);
+    const encoded1 = encodeCambiumDna(dna);
+    const decoded = decodeCambiumDna(encoded1);
+    const encoded2 = encodeCambiumDna(decoded);
+    assert.equal(encoded2, encoded1, `${sp.name}: encode(decode(encode(dna))) is bit-identical`);
+    assert.equal(decoded.isMonocotPalm, sp.architecture === "palm" ? true : undefined, `${sp.name}: palm flag`);
+
+    if (sp.dna) {
+      const spDecoded = decodeCambiumDna(sp.dna);
+      assert.equal(encodeCambiumDna(spDecoded), sp.dna, `${sp.name}: stored sp.dna round-trips canonically`);
+    }
+  }
+
+  // Every tier-end boundary length across all 102 genes and legacy decoder lengths round-trip cleanly.
+  const tierEnds = [
+    49, 51, 52, 53, 55, 56, 57, 58, 60, 61, 62, 63, 64, 66, 67, 68, 69, 71, 73, 75,
+    79, 83, 87, 91, 95, 97, 98, 100, 101, 102,
+  ];
+  const legacyLengths = [31, 37, 41, 47];
+  const baseCode = encodeCambiumDna(CAMBIUM_ARCHETYPES[0]);
+  const basePayload = JSON.parse(
+    Buffer.from(baseCode.slice(6).replace(/-/g, "+").replace(/_/g, "/") + "===".slice((baseCode.length - 6 + 3) % 4), "base64").toString("utf8"),
+  ) as Record<string, unknown> & { g: number[] };
+  assert.equal(basePayload.g.length, 49);
+
+  const nonZeroExtensionValues = new Array(102 - 49).fill(0.25);
+  // Set integer / bounded genes to valid non-zero values inside their clampDna bounds.
+  nonZeroExtensionValues[49 - 49] = 0.05; // scaffoldSpacing [0, 0.10]
+  nonZeroExtensionValues[50 - 49] = 0.35; // clearStemFraction [0, 0.70]
+  nonZeroExtensionValues[53 - 49] = 0.12; // scaffoldForkRun [0, 0.24]
+  nonZeroExtensionValues[54 - 49] = 0.72; // scaffoldDaughterRatio [0, 0.96]
+  nonZeroExtensionValues[58 - 49] = 24;   // scaffoldPlanForks [0, 84]
+  nonZeroExtensionValues[59 - 49] = 5;    // scaffoldPlanBoughs [2, 10]
+  nonZeroExtensionValues[63 - 49] = 12.5; // scaffoldCrownLimit [0.8, 60]
+  nonZeroExtensionValues[64 - 49] = 0.08; // stemDiameterRatio [0, 0.18]
+  nonZeroExtensionValues[75 - 49] = 14.5; // leaderReleaseHeight [0, 60]
+  const fullGenes = [...basePayload.g, ...nonZeroExtensionValues];
+
+  for (const len of legacyLengths) {
+    const legacyCode = encodeRawPayload({ ...basePayload, g: fullGenes.slice(0, len) });
+    const decoded = decodeCambiumDna(legacyCode);
+    assert.equal(decodeRawPayload(encodeCambiumDna(decoded)).g.length, 49, `legacy length ${len} normalizes to core tier 49`);
+  }
+
+  for (const len of tierEnds) {
+    const tierGenes = fullGenes.map((v, i) => (i < len ? v : 0));
+    const tierCode = encodeRawPayload({ ...basePayload, g: tierGenes.slice(0, len) });
+    const decoded = decodeCambiumDna(tierCode);
+    const reencoded = encodeCambiumDna(decoded);
+    assert.equal(decodeRawPayload(reencoded).g.length, len, `tier boundary ${len} preserves length`);
+    assert.equal(reencoded, tierCode, `tier boundary ${len} round-trips bit-identically`);
+  }
+
+  // Edge cases across early and late extension genes.
+  const base = CAMBIUM_ARCHETYPES[0];
+  const crookOnly = encodeCambiumDna({ ...base, woodCrook: 0.45, stemDiameterRatio: 0 });
+  assert.equal(decodeRawPayload(crookOnly).g.length, 66);
+  assert.equal(decodeCambiumDna(crookOnly).stemDiameterRatio, 0);
+  assert.equal(decodeCambiumDna(crookOnly).woodCrook, 0.45);
+
+  const crownLimitOnly = encodeCambiumDna({ ...base, scaffoldCrownLimit: 14 });
+  assert.equal(decodeRawPayload(crownLimitOnly).g.length, 64);
+  assert.equal(decodeCambiumDna(crownLimitOnly).scaffoldCrownLimit, 14);
+
+  const stemNonZero = encodeCambiumDna({ ...base, scaffoldSpacing: 0.04, clearStemFraction: 0 });
+  assert.equal(decodeRawPayload(stemNonZero).g.length, 51);
+  const stemZero = encodeCambiumDna({ ...base, scaffoldSpacing: 0, clearStemFraction: 0 });
+  assert.equal(decodeRawPayload(stemZero).g.length, 49);
+
+  const lateMemory = encodeCambiumDna({ ...base, growthMemory: 0.55 });
+  assert.equal(decodeRawPayload(lateMemory).g.length, 102);
+  assert.equal(decodeCambiumDna(lateMemory).growthMemory, 0.55);
+  const supportOnly = encodeCambiumDna({ ...base, supportTaper: 0.4, growthMemory: 0 });
+  assert.equal(decodeRawPayload(supportOnly).g.length, 101);
+  assert.equal(decodeCambiumDna(supportOnly).supportTaper, 0.4);
+});

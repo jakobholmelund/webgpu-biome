@@ -215,17 +215,166 @@ export const TWIG_FORMS: readonly TwigForm[] = [
 
 const PHYLLO_LIST: readonly CambiumPhyllotaxis[] = ["spiral", "opposite", "distichous", "whorled"];
 
+type MutatePolicy =
+  | "always"
+  | "ifNonZero"
+  | "ifPositive"
+  | "ifPlanForks"
+  | "ifPlanForksAndNonZero"
+  | "ifPlanTruthyAndNonZero";
+
+type CrossoverPolicy = "mix" | "inherit" | "mixIfBoth" | "mixIfAny";
+
+interface GeneSchemaSpec {
+  readonly key: keyof CambiumDna;
+  readonly span: readonly [number, number];
+  readonly optional?: true;
+  readonly tierEnd?: true;
+  readonly mutate?: MutatePolicy;
+  readonly crossover?: CrossoverPolicy;
+  /** Overrides schema index in mutate/crossover traversal to preserve legacy RNG call order. */
+  readonly breedOrder?: number;
+}
+
+/**
+ * Single ordered schema of all 102 numeric Cambium DNA genes (`0..101`).
+ * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
+ * truncation/decoding boundaries `[49, 51, 52, ..., 102]`.
+ */
+const GENE_SCHEMA = [
+  // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
+  { key: "matureHeight", span: [1.5, 45] },
+  { key: "matureYears", span: [10, 44] },
+  { key: "divergenceDeg", span: [60, 180] },
+  { key: "budsPerNode", span: [1, 7] },
+  { key: "interwhorlRate", span: [0, 1] },
+  { key: "internodeLen", span: [0.14, 0.56] },
+  { key: "basalShootRate", span: [0, 1] },
+  { key: "apicalDominance", span: [0.1, 0.98] },
+  { key: "auxinDecay", span: [0, 1] },
+  { key: "favorBright", span: [0.1, 0.95] },
+  { key: "branchingLoss", span: [0.05, 0.7] },
+  { key: "sympodialRate", span: [0, 0.75] },
+  { key: "reiterationRate", span: [0, 0.85] },
+  { key: "phototropism", span: [0.1, 0.95] },
+  { key: "leaderGravitropism", span: [0.1, 1] },
+  { key: "lateralPlagiotropism", span: [0, 0.95] },
+  { key: "branchAngleDeg", span: [22, 98] },
+  { key: "branchAngleSpread", span: [3, 24] },
+  { key: "gnarl", span: [0, 0.95] },
+  { key: "pipeExponent", span: [1.94, 2.48] },
+  { key: "tipRadiusMm", span: [2.1, 7.2] },
+  { key: "woodStiffness", span: [0.04, 0.95] },
+  { key: "reactionWood", span: [0.05, 0.9] },
+  { key: "rootFlare", span: [0.05, 0.95] },
+  { key: "shadeTolerance", span: [0.08, 0.92] },
+  { key: "stubRetentionYears", span: [0, 8] },
+  { key: "foliageRetentionYears", span: [1, 5] },
+  { key: "sprayHang", span: [0, 0.95] },
+  { key: "leafScaleCm", span: [2, 26] },
+  { key: "leafDroop", span: [0, 0.95] },
+  { key: "barkPale", span: [0, 1] },
+  { key: "juvenileApical", span: [0.1, 0.98] },
+  { key: "crownBreakFrac", span: [0.08, 0.96] },
+  { key: "lowerLimbAngleDeg", span: [20, 118] },
+  { key: "curtainOrder", span: [1, 9] },
+  { key: "curtainLength", span: [0, 2.0] },
+  { key: "subCrownClumping", span: [0, 1] },
+  { key: "lateralExtension", span: [0.15, 1.5] },
+  { key: "hydraulicResistance", span: [0.55, 4.0] },
+  { key: "orderStiffnessDecay", span: [0.15, 1.0] },
+  { key: "foliageDensity", span: [0.25, 1.8] },
+  { key: "basalStems", span: [1, 16] },
+  { key: "basitony", span: [0, 1] },
+  { key: "roofFlattening", span: [0, 1] },
+  { key: "undersideLift", span: [0, 1] },
+  { key: "trunkLeanDeg", span: [0, 35] },
+  { key: "elbowRun", span: [0, 2.5] },
+  { key: "ethyleneSensitivity", span: [0.15, 0.92] },
+  { key: "thigmoThickening", span: [0.15, 0.92], tierEnd: true },
+
+  // Optional Extension Tiers (indices 49..101, default 0)
+  { key: "scaffoldSpacing", span: [0, 0.10], optional: true },
+  { key: "clearStemFraction", span: [0, 0.70], optional: true, tierEnd: true },
+  { key: "axisPersistence", span: [0, 1], optional: true, tierEnd: true },
+  { key: "gapColonization", span: [0, 1], optional: true, tierEnd: true },
+  { key: "scaffoldForkRun", span: [0, 0.24], optional: true },
+  { key: "scaffoldDaughterRatio", span: [0, 0.96], optional: true, tierEnd: true },
+  { key: "scaffoldSideBranching", span: [0, 1], optional: true, tierEnd: true },
+  { key: "crownSupportRetention", span: [0, 1], optional: true, tierEnd: true },
+  { key: "scaffoldDaughterRise", span: [0, 1], optional: true, tierEnd: true },
+  { key: "scaffoldPlanForks", span: [1, 84], optional: true, mutate: "ifPositive", crossover: "inherit" },
+  { key: "scaffoldPlanBoughs", span: [2, 10], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "inherit" },
+  { key: "scaffoldSweep", span: [0, 1], optional: true, tierEnd: true, mutate: "ifPlanForks", crossover: "inherit" },
+  { key: "scaffoldLeaderRise", span: [0, 1], optional: true, tierEnd: true, mutate: "ifPlanForksAndNonZero", crossover: "inherit" },
+  { key: "scaffoldLoadResponse", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "inherit" },
+  { key: "scaffoldCrownLimit", span: [0.8, 60], optional: true, tierEnd: true, mutate: "ifPlanTruthyAndNonZero", crossover: "inherit" },
+  { key: "stemDiameterRatio", span: [0, 0.18], optional: true, mutate: "ifNonZero", crossover: "mixIfBoth" },
+  { key: "woodCrook", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero" },
+  { key: "fineBranching", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero" },
+  { key: "dorsalBranching", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero" },
+  { key: "sprayFill", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny", breedOrder: 70 },
+  { key: "crownRecruitment", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny", breedOrder: 69 },
+  { key: "shootCohesion", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny", breedOrder: 68 },
+  { key: "shootGapResponse", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "innerShootReduction", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boughCoordination", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "shadeResponse", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny", breedOrder: 78.5 },
+  { key: "leaderReleaseHeight", span: [0, 60], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "terminalFan", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "sprayCompactness", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "crownLayerDepth", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "stemDrift", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "stemMaturation", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "crownLobing", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "lowerBoughRetention", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "juvenileCrownBase", span: [0, 0.65], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "juvenileStagger", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "juvenileSpread", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "juvenileSlenderness", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "branchBend", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "bendScale", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "bendInheritance", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "fineBend", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "leaderSuccession", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "forkAsymmetry", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "junctionResponse", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "lateGirth", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "secondaryBranching", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "axisTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "liveLaterals", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "lateralClearance", span: [0, 1], optional: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "lateralLight", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "supportTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "growthMemory", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+] as const satisfies readonly GeneSchemaSpec[];
+
+type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
+type OptionalGeneKey = Extract<GeneSchemaEntry, { optional: true }>["key"];
+
+const LEGACY_GENE_LENGTHS = [31, 37, 41, 47] as const;
+const TIER_ENDS: readonly number[] = GENE_SCHEMA.flatMap((g, i) => ("tierEnd" in g && g.tierEnd ? [i + 1] : []));
+const VALID_GENE_LENGTHS = new Set<number>([...LEGACY_GENE_LENGTHS, ...TIER_ENDS]);
+
+const CORE_GENE_SCHEMA: readonly GeneSchemaEntry[] = GENE_SCHEMA.filter((g) => !("optional" in g && g.optional));
+const OPTIONAL_GENE_BREED_ORDER: readonly GeneSchemaEntry[] = GENE_SCHEMA
+  .map((entry, index) => ({ entry, index }))
+  .filter((item) => "optional" in item.entry && item.entry.optional)
+  .sort((a, b) => (("breedOrder" in a.entry && a.entry.breedOrder !== undefined ? a.entry.breedOrder : a.index) - ("breedOrder" in b.entry && b.entry.breedOrder !== undefined ? b.entry.breedOrder : b.index)))
+  .map((item) => item.entry);
+const FIRST_INHERIT_BREED_IDX = OPTIONAL_GENE_BREED_ORDER.findIndex((g) => "crossover" in g && g.crossover === "inherit");
+const EARLY_OPTIONAL_GENE_SCHEMA: readonly GeneSchemaEntry[] = OPTIONAL_GENE_BREED_ORDER.slice(0, FIRST_INHERIT_BREED_IDX);
+const LATE_OPTIONAL_GENE_SCHEMA: readonly GeneSchemaEntry[] = OPTIONAL_GENE_BREED_ORDER.slice(FIRST_INHERIT_BREED_IDX);
+
+const OPTIONAL_GENE_DEFAULTS = Object.fromEntries(
+  GENE_SCHEMA.filter((g) => "optional" in g && g.optional).map((g) => [g.key, 0]),
+) as Record<OptionalGeneKey, 0>;
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-type ResolvedCambiumDna = CambiumDna & Required<Pick<CambiumDna,
-  "scaffoldSpacing" | "clearStemFraction" | "axisPersistence" | "gapColonization" | "scaffoldForkRun" | "scaffoldDaughterRatio" |
-  "scaffoldSideBranching" | "crownSupportRetention" | "scaffoldDaughterRise" | "scaffoldPlanForks" | "scaffoldPlanBoughs" | "scaffoldSweep" | "scaffoldLeaderRise" | "scaffoldLoadResponse" | "scaffoldCrownLimit" |
-  "stemDiameterRatio" | "woodCrook" | "fineBranching" | "dorsalBranching" | "sprayFill" | "crownRecruitment" | "shootCohesion" | "shootGapResponse" | "innerShootReduction" | "boughCoordination" | "shadeResponse" | "leaderReleaseHeight" | "terminalFan" | "sprayCompactness" | "crownLayerDepth" | "stemDrift" | "stemMaturation" | "crownLobing" | "lowerBoughRetention" | "juvenileCrownBase" | "juvenileStagger" | "juvenileSpread" | "juvenileSlenderness" |
-  "branchBend" | "bendScale" | "bendInheritance" | "fineBend" |
-  "leaderSuccession" | "forkAsymmetry" | "junctionResponse" | "lateGirth" | "secondaryBranching" | "axisTaper" | "liveLaterals" | "lateralClearance" | "lateralLight" | "supportTaper" | "growthMemory"
->>;
+type ResolvedCambiumDna = CambiumDna & Required<Pick<CambiumDna, OptionalGeneKey>>;
 
 export function clampDna(d: CambiumDna): ResolvedCambiumDna {
   return {
@@ -336,17 +485,7 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
   };
 }
 
-const STEM_DEFAULTS = {
-  scaffoldSpacing: 0, clearStemFraction: 0, axisPersistence: 0, gapColonization: 0,
-  scaffoldForkRun: 0, scaffoldDaughterRatio: 0, scaffoldSideBranching: 0, crownSupportRetention: 0, scaffoldDaughterRise: 0,
-  scaffoldPlanForks: 0, scaffoldPlanBoughs: 0, scaffoldSweep: 0, scaffoldLeaderRise: 0, scaffoldLoadResponse: 0, scaffoldCrownLimit: 0,
-  stemDrift: 0, stemMaturation: 0, crownLobing: 0, lowerBoughRetention: 0,
-  juvenileCrownBase: 0, juvenileStagger: 0, juvenileSpread: 0, juvenileSlenderness: 0,
-  leaderSuccession: 0, forkAsymmetry: 0, junctionResponse: 0, lateGirth: 0, secondaryBranching: 0, axisTaper: 0, liveLaterals: 0, lateralClearance: 0, lateralLight: 0, supportTaper: 0, growthMemory: 0,
-  branchBend: 0, bendScale: 0, bendInheritance: 0, fineBend: 0,
-  stemDiameterRatio: 0, woodCrook: 0, fineBranching: 0, dorsalBranching: 0, sprayFill: 0, crownRecruitment: 0, shootCohesion: 0, shootGapResponse: 0, innerShootReduction: 0, boughCoordination: 0, leaderReleaseHeight: 0, terminalFan: 0, sprayCompactness: 0, crownLayerDepth: 0, shadeResponse: 0,
-};
-const ARCHETYPE_BASES: readonly Omit<CambiumDna, keyof typeof STEM_DEFAULTS>[] = [
+const ARCHETYPE_BASES: readonly Omit<CambiumDna, OptionalGeneKey>[] = [
   {
     name: "Pedunculate Oak",
     latin: "Quercus robur",
@@ -1470,7 +1609,7 @@ const ARCHETYPE_BASES: readonly Omit<CambiumDna, keyof typeof STEM_DEFAULTS>[] =
   },
 ];
 
-export const CAMBIUM_ARCHETYPES: readonly ResolvedCambiumDna[] = ARCHETYPE_BASES.map((dna) => ({ ...dna, ...STEM_DEFAULTS }));
+export const CAMBIUM_ARCHETYPES: readonly ResolvedCambiumDna[] = ARCHETYPE_BASES.map((dna) => ({ ...dna, ...OPTIONAL_GENE_DEFAULTS }));
 
 function smoothstep01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
@@ -1876,7 +2015,7 @@ export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSi
     elbowRun,
     ethyleneSensitivity,
     thigmoThickening,
-    ...STEM_DEFAULTS,
+    ...OPTIONAL_GENE_DEFAULTS,
   });
 }
 
@@ -1948,130 +2087,11 @@ function fromBase64Url(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-const CORE_NUMERIC_GENES = [
-  "matureHeight",
-  "matureYears",
-  "divergenceDeg",
-  "budsPerNode",
-  "interwhorlRate",
-  "internodeLen",
-  "basalShootRate",
-  "apicalDominance",
-  "auxinDecay",
-  "favorBright",
-  "branchingLoss",
-  "sympodialRate",
-  "reiterationRate",
-  "phototropism",
-  "leaderGravitropism",
-  "lateralPlagiotropism",
-  "branchAngleDeg",
-  "branchAngleSpread",
-  "gnarl",
-  "pipeExponent",
-  "tipRadiusMm",
-  "woodStiffness",
-  "reactionWood",
-  "rootFlare",
-  "shadeTolerance",
-  "stubRetentionYears",
-  "foliageRetentionYears",
-  "sprayHang",
-  "leafScaleCm",
-  "leafDroop",
-  "barkPale",
-  "juvenileApical",
-  "crownBreakFrac",
-  "lowerLimbAngleDeg",
-  "curtainOrder",
-  "curtainLength",
-  "subCrownClumping",
-  "lateralExtension",
-  "hydraulicResistance",
-  "orderStiffnessDecay",
-  "foliageDensity",
-  "basalStems",
-  "basitony",
-  "roofFlattening",
-  "undersideLift",
-  "trunkLeanDeg",
-  "elbowRun",
-  "ethyleneSensitivity",
-  "thigmoThickening",
-] as const;
-const STEM_GENES = ["scaffoldSpacing", "clearStemFraction"] as const;
-const STEM_NUMERIC_GENES = [...CORE_NUMERIC_GENES, ...STEM_GENES] as const;
-const AXIS_NUMERIC_GENES = [...STEM_NUMERIC_GENES, "axisPersistence"] as const;
-const GAP_NUMERIC_GENES = [...AXIS_NUMERIC_GENES, "gapColonization"] as const;
-const FORK_GENES = ["scaffoldForkRun", "scaffoldDaughterRatio"] as const;
-const FORK_NUMERIC_GENES = [...GAP_NUMERIC_GENES, ...FORK_GENES] as const;
-const SIDE_NUMERIC_GENES = [...FORK_NUMERIC_GENES, "scaffoldSideBranching"] as const;
-const RETENTION_NUMERIC_GENES = [...SIDE_NUMERIC_GENES, "crownSupportRetention"] as const;
-const RISE_NUMERIC_GENES = [...RETENTION_NUMERIC_GENES, "scaffoldDaughterRise"] as const;
-const PLAN_GENES = ["scaffoldPlanForks", "scaffoldPlanBoughs"] as const;
-const PLAN_NUMERIC_GENES = [...RISE_NUMERIC_GENES, ...PLAN_GENES] as const;
-const SWEEP_NUMERIC_GENES = [...PLAN_NUMERIC_GENES, "scaffoldSweep"] as const;
-const LEADER_NUMERIC_GENES = [...SWEEP_NUMERIC_GENES, "scaffoldLeaderRise"] as const;
-const LOAD_NUMERIC_GENES = [...LEADER_NUMERIC_GENES, "scaffoldLoadResponse"] as const;
-const LIMIT_NUMERIC_GENES = [...LOAD_NUMERIC_GENES, "scaffoldCrownLimit"] as const;
-const WOOD_NUMERIC_GENES = [...LIMIT_NUMERIC_GENES, "stemDiameterRatio", "woodCrook"] as const;
-const FINE_NUMERIC_GENES = [...WOOD_NUMERIC_GENES, "fineBranching"] as const;
-const DORSAL_NUMERIC_GENES = [...FINE_NUMERIC_GENES, "dorsalBranching"] as const;
-const FILL_NUMERIC_GENES = [...DORSAL_NUMERIC_GENES, "sprayFill"] as const;
-const COMPETITION_NUMERIC_GENES = [...FILL_NUMERIC_GENES, "crownRecruitment", "shootCohesion"] as const;
-const SPREAD_NUMERIC_GENES = [...COMPETITION_NUMERIC_GENES, "shootGapResponse", "innerShootReduction"] as const;
-const BOUGH_NUMERIC_GENES = [...SPREAD_NUMERIC_GENES, "boughCoordination", "shadeResponse"] as const;
-const DEVELOPMENT_NUMERIC_GENES = [...BOUGH_NUMERIC_GENES, "leaderReleaseHeight", "terminalFan", "sprayCompactness", "crownLayerDepth"] as const;
-const CROWN_NUMERIC_GENES = [...DEVELOPMENT_NUMERIC_GENES, "stemDrift", "stemMaturation", "crownLobing", "lowerBoughRetention"] as const;
-
-const JUVENILE_NUMERIC_GENES = [...CROWN_NUMERIC_GENES, "juvenileCrownBase", "juvenileStagger", "juvenileSpread", "juvenileSlenderness"] as const;
-
-const BEND_GENES = ["branchBend", "bendScale", "bendInheritance", "fineBend"] as const;
-const BEND_NUMERIC_GENES = [...JUVENILE_NUMERIC_GENES, ...BEND_GENES] as const;
-const SUCCESSION_GENES = ["leaderSuccession", "forkAsymmetry", "junctionResponse", "lateGirth"] as const;
-const SUCCESSION_NUMERIC_GENES = [...BEND_NUMERIC_GENES, ...SUCCESSION_GENES] as const;
-const LATERAL_GENES = ["secondaryBranching", "axisTaper"] as const;
-const LATERAL_NUMERIC_GENES = [...SUCCESSION_NUMERIC_GENES, ...LATERAL_GENES] as const;
-const LIVE_NUMERIC_GENES = [...LATERAL_NUMERIC_GENES, "liveLaterals"] as const;
-const STEERING_GENES = ["lateralClearance", "lateralLight"] as const;
-const STEERING_NUMERIC_GENES = [...LIVE_NUMERIC_GENES, ...STEERING_GENES] as const;
-const SUPPORT_NUMERIC_GENES = [...STEERING_NUMERIC_GENES, "supportTaper"] as const;
-const NUMERIC_GENES = [...SUPPORT_NUMERIC_GENES, "growthMemory"] as const;
-
 export function encodeCambiumDna(dna: CambiumDna): string {
   const c = clampDna(dna);
-  const genes = NUMERIC_GENES.map((k) => Math.round(c[k] * 1000) / 1000);
-  if (genes[SUPPORT_NUMERIC_GENES.length] === 0) genes.length = SUPPORT_NUMERIC_GENES.length;
-  if (genes.length === SUPPORT_NUMERIC_GENES.length && genes[STEERING_NUMERIC_GENES.length] === 0) genes.length = STEERING_NUMERIC_GENES.length;
-  if (genes.slice(LIVE_NUMERIC_GENES.length).every(v => v === 0)) genes.length = LIVE_NUMERIC_GENES.length;
-  if (genes.length === LIVE_NUMERIC_GENES.length && genes[LATERAL_NUMERIC_GENES.length] === 0) genes.length = LATERAL_NUMERIC_GENES.length;
-  if (genes.slice(SUCCESSION_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = SUCCESSION_NUMERIC_GENES.length;
-  if (genes.slice(BEND_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = BEND_NUMERIC_GENES.length;
-  if (genes.slice(JUVENILE_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = JUVENILE_NUMERIC_GENES.length;
-  if (genes.slice(CROWN_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = CROWN_NUMERIC_GENES.length;
-  if (genes.slice(DEVELOPMENT_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = DEVELOPMENT_NUMERIC_GENES.length;
-  if (genes.slice(BOUGH_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = BOUGH_NUMERIC_GENES.length;
-  if (genes.slice(SPREAD_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = SPREAD_NUMERIC_GENES.length;
-  if (genes.slice(COMPETITION_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = COMPETITION_NUMERIC_GENES.length;
-  if (genes.slice(FILL_NUMERIC_GENES.length).every((v) => v === 0)) genes.length = FILL_NUMERIC_GENES.length;
-  if (genes.length === FILL_NUMERIC_GENES.length && genes[DORSAL_NUMERIC_GENES.length] === 0) genes.length = DORSAL_NUMERIC_GENES.length;
-  if (genes.length === DORSAL_NUMERIC_GENES.length && genes[FINE_NUMERIC_GENES.length] === 0) genes.length = FINE_NUMERIC_GENES.length;
-  if (genes.length === FINE_NUMERIC_GENES.length && genes[WOOD_NUMERIC_GENES.length] === 0) genes.length = WOOD_NUMERIC_GENES.length;
-  if (genes.slice(LIMIT_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = LIMIT_NUMERIC_GENES.length;
-  if (genes.length === LIMIT_NUMERIC_GENES.length && genes[LOAD_NUMERIC_GENES.length] === 0) genes.length = LOAD_NUMERIC_GENES.length;
-  if (genes.length === LOAD_NUMERIC_GENES.length && genes[LEADER_NUMERIC_GENES.length] === 0) genes.length = LEADER_NUMERIC_GENES.length;
-  if (genes.length === LEADER_NUMERIC_GENES.length && genes[SWEEP_NUMERIC_GENES.length] === 0) genes.length = SWEEP_NUMERIC_GENES.length;
-  if (genes.length === SWEEP_NUMERIC_GENES.length && genes[PLAN_NUMERIC_GENES.length] === 0) genes.length = PLAN_NUMERIC_GENES.length;
-  if (genes.slice(RISE_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = RISE_NUMERIC_GENES.length;
-  if (genes.length === RISE_NUMERIC_GENES.length && genes[RETENTION_NUMERIC_GENES.length] === 0) genes.length = RETENTION_NUMERIC_GENES.length;
-  if (genes.length === RETENTION_NUMERIC_GENES.length && genes[SIDE_NUMERIC_GENES.length] === 0) genes.length = SIDE_NUMERIC_GENES.length;
-  if (genes.length === SIDE_NUMERIC_GENES.length && genes[FORK_NUMERIC_GENES.length] === 0) genes.length = FORK_NUMERIC_GENES.length;
-  if (genes.length === FORK_NUMERIC_GENES.length && genes.slice(GAP_NUMERIC_GENES.length).every((gene) => gene === 0)) genes.length = GAP_NUMERIC_GENES.length;
-  if (genes.length === GAP_NUMERIC_GENES.length && genes[AXIS_NUMERIC_GENES.length] === 0) genes.length = AXIS_NUMERIC_GENES.length;
-  if (genes.length === AXIS_NUMERIC_GENES.length && genes[STEM_NUMERIC_GENES.length] === 0) {
-    const hasStemGenes = genes.slice(CORE_NUMERIC_GENES.length, STEM_NUMERIC_GENES.length).some((gene) => gene !== 0);
-    genes.length = hasStemGenes ? STEM_NUMERIC_GENES.length : CORE_NUMERIC_GENES.length;
-  }
+  const genes = GENE_SCHEMA.map(({ key }) => Math.round(c[key] * 1000) / 1000);
+  const truncatedLen = TIER_ENDS.find((end) => genes.slice(end).every((v) => v === 0));
+  if (truncatedLen !== undefined) genes.length = truncatedLen;
   const payload: {
     v: number;
     n: string;
@@ -2119,7 +2139,7 @@ export function decodeCambiumDna(code: string): ResolvedCambiumDna {
   if (
     raw.v !== 1 ||
     !Array.isArray(raw.g) ||
-    ![31, 37, 41, 47, CORE_NUMERIC_GENES.length, STEM_NUMERIC_GENES.length, AXIS_NUMERIC_GENES.length, GAP_NUMERIC_GENES.length, FORK_NUMERIC_GENES.length, SIDE_NUMERIC_GENES.length, RETENTION_NUMERIC_GENES.length, RISE_NUMERIC_GENES.length, PLAN_NUMERIC_GENES.length, SWEEP_NUMERIC_GENES.length, LEADER_NUMERIC_GENES.length, LOAD_NUMERIC_GENES.length, LIMIT_NUMERIC_GENES.length, WOOD_NUMERIC_GENES.length, FINE_NUMERIC_GENES.length, DORSAL_NUMERIC_GENES.length, FILL_NUMERIC_GENES.length, COMPETITION_NUMERIC_GENES.length, SPREAD_NUMERIC_GENES.length, BOUGH_NUMERIC_GENES.length, DEVELOPMENT_NUMERIC_GENES.length, CROWN_NUMERIC_GENES.length, JUVENILE_NUMERIC_GENES.length, BEND_NUMERIC_GENES.length, SUCCESSION_NUMERIC_GENES.length, LATERAL_NUMERIC_GENES.length, LIVE_NUMERIC_GENES.length, STEERING_NUMERIC_GENES.length, SUPPORT_NUMERIC_GENES.length, NUMERIC_GENES.length].includes(raw.g.length)
+    !VALID_GENE_LENGTHS.has(raw.g.length)
   ) {
     throw new Error("Malformed Cambium DNA payload");
   }
@@ -2136,116 +2156,23 @@ export function decodeCambiumDna(code: string): ResolvedCambiumDna {
   if (typeof raw.la === "string" && raw.la) base.latin = raw.la;
   if (Array.isArray(raw.tt) && raw.tt.length === 3) base.throughTint = [raw.tt[0], raw.tt[1], raw.tt[2]];
   for (let i = 0; i < raw.g.length; i++) {
-    const k = NUMERIC_GENES[i];
+    const k = GENE_SCHEMA[i].key;
     (base as unknown as Record<string, number>)[k] = Number(raw.g[i]);
   }
   return clampDna(base);
 }
 
-const GENE_SPAN: Record<(typeof NUMERIC_GENES)[number], [number, number]> = {
-  matureHeight: [1.5, 45],
-  matureYears: [10, 44],
-  divergenceDeg: [60, 180],
-  budsPerNode: [1, 7],
-  interwhorlRate: [0, 1],
-  internodeLen: [0.14, 0.56],
-  basalShootRate: [0, 1],
-  apicalDominance: [0.1, 0.98],
-  auxinDecay: [0, 1],
-  favorBright: [0.1, 0.95],
-  branchingLoss: [0.05, 0.7],
-  sympodialRate: [0, 0.75],
-  reiterationRate: [0, 0.85],
-  phototropism: [0.1, 0.95],
-  leaderGravitropism: [0.1, 1],
-  lateralPlagiotropism: [0, 0.95],
-  branchAngleDeg: [22, 98],
-  branchAngleSpread: [3, 24],
-  gnarl: [0, 0.95],
-  pipeExponent: [1.94, 2.48],
-  tipRadiusMm: [2.1, 7.2],
-  woodStiffness: [0.04, 0.95],
-  reactionWood: [0.05, 0.9],
-  rootFlare: [0.05, 0.95],
-  shadeTolerance: [0.08, 0.92],
-  stubRetentionYears: [0, 8],
-  foliageRetentionYears: [1, 5],
-  sprayHang: [0, 0.95],
-  leafScaleCm: [2, 26],
-  leafDroop: [0, 0.95],
-  barkPale: [0, 1],
-  juvenileApical: [0.1, 0.98],
-  crownBreakFrac: [0.08, 0.96],
-  lowerLimbAngleDeg: [20, 118],
-  curtainOrder: [1, 9],
-  curtainLength: [0, 2.0],
-  subCrownClumping: [0, 1],
-  lateralExtension: [0.15, 1.5],
-  hydraulicResistance: [0.55, 4.0],
-  orderStiffnessDecay: [0.15, 1.0],
-  foliageDensity: [0.25, 1.8],
-  basalStems: [1, 16],
-  basitony: [0, 1],
-  roofFlattening: [0, 1],
-  undersideLift: [0, 1],
-  trunkLeanDeg: [0, 35],
-  elbowRun: [0, 2.5],
-  ethyleneSensitivity: [0.15, 0.92],
-  thigmoThickening: [0.15, 0.92],
-  scaffoldSpacing: [0, 0.10],
-  clearStemFraction: [0, 0.70],
-  axisPersistence: [0, 1],
-  gapColonization: [0, 1],
-  scaffoldForkRun: [0, 0.24],
-  scaffoldDaughterRatio: [0, 0.96],
-  scaffoldSideBranching: [0, 1],
-  crownSupportRetention: [0, 1],
-  scaffoldDaughterRise: [0, 1],
-  scaffoldPlanForks: [1, 84],
-  scaffoldPlanBoughs: [2, 10],
-  scaffoldSweep: [0, 1],
-  scaffoldLeaderRise: [0, 1],
-  scaffoldLoadResponse: [0, 1],
-  scaffoldCrownLimit: [0.8, 60],
-  stemDiameterRatio: [0, 0.18],
-  woodCrook: [0, 1],
-  fineBranching: [0, 1],
-  dorsalBranching: [0, 1],
-  sprayFill: [0, 1],
-  crownRecruitment: [0, 1],
-  shootCohesion: [0, 1],
-  shootGapResponse: [0, 1],
-  innerShootReduction: [0, 1],
-  boughCoordination: [0, 1],
-  leaderReleaseHeight: [0, 60],
-  terminalFan: [0, 1],
-  sprayCompactness: [0, 1],
-  crownLayerDepth: [0, 1],
-  stemDrift: [0, 1],
-  stemMaturation: [0, 1],
-  crownLobing: [0, 1],
-  lowerBoughRetention: [0, 1],
-  juvenileCrownBase: [0, 0.65],
-  juvenileStagger: [0, 1],
-  juvenileSpread: [0, 1],
-  juvenileSlenderness: [0, 1],
-  branchBend: [0, 1],
-  bendScale: [0, 1],
-  bendInheritance: [0, 1],
-  fineBend: [0, 1],
-  leaderSuccession: [0, 1],
-  forkAsymmetry: [0, 1],
-  junctionResponse: [0, 1],
-  lateGirth: [0, 1],
-  secondaryBranching: [0, 1],
-  axisTaper: [0, 1],
-  liveLaterals: [0, 1],
-  lateralClearance: [0, 1],
-  lateralLight: [0, 1],
-  supportTaper: [0, 1],
-  growthMemory: [0, 1],
-  shadeResponse: [0, 1],
-};
+function shouldMutateGene(entry: GeneSchemaEntry, dna: CambiumDna): boolean {
+  const policy: MutatePolicy = "mutate" in entry && entry.mutate ? entry.mutate : "always";
+  switch (policy) {
+    case "always": return true;
+    case "ifNonZero": return Boolean(dna[entry.key]);
+    case "ifPositive": return (dna[entry.key] ?? 0) > 0;
+    case "ifPlanForks": return (dna.scaffoldPlanForks ?? 0) > 0;
+    case "ifPlanForksAndNonZero": return (dna.scaffoldPlanForks ?? 0) > 0 && Boolean(dna[entry.key]);
+    case "ifPlanTruthyAndNonZero": return Boolean(dna.scaffoldPlanForks && dna[entry.key]);
+  }
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -2264,13 +2191,13 @@ export function mutateCambiumDna(dna: CambiumDna, rate: number, seed: number): C
   const rng = new Random(hashSeed(seed) ^ 0x41a3c91f);
   const out: CambiumDna = { ...dna, throughTint: [...dna.throughTint] as [number, number, number] };
   const r = clamp(rate, 0, 1);
-  const mutateGene = (k: (typeof NUMERIC_GENES)[number]) => {
+  const mutateGene = (entry: GeneSchemaEntry) => {
     if (!rng.chance(0.35 + 0.65 * r)) return;
-    const [lo, hi] = GENE_SPAN[k];
+    const [lo, hi] = entry.span;
     const delta = rng.gauss() * (hi - lo) * 0.16 * r;
-    (out as unknown as Record<string, number>)[k] = clamp((dna[k] ?? 0) + delta, lo, hi);
+    (out as unknown as Record<string, number>)[entry.key] = clamp((dna[entry.key] ?? 0) + delta, lo, hi);
   };
-  CORE_NUMERIC_GENES.forEach(mutateGene);
+  CORE_GENE_SCHEMA.forEach(mutateGene);
   const lc = hexToRgb(dna.leafColor);
   out.leafColor = rgbToHex(
     lc[0] + rng.gauss() * 0.06 * r,
@@ -2280,52 +2207,10 @@ export function mutateCambiumDna(dna: CambiumDna, rate: number, seed: number): C
   if (rng.chance(0.08 * r)) {
     out.phyllotaxis = PHYLLO_LIST[rng.int(PHYLLO_LIST.length)];
   }
-  STEM_GENES.forEach(mutateGene);
-  mutateGene("axisPersistence");
-  mutateGene("gapColonization");
-  FORK_GENES.forEach(mutateGene);
-  mutateGene("scaffoldSideBranching");
-  mutateGene("crownSupportRetention");
-  mutateGene("scaffoldDaughterRise");
-  if ((dna.scaffoldPlanForks ?? 0) > 0) {
-    mutateGene("scaffoldPlanForks");
-    if (dna.scaffoldPlanBoughs) mutateGene("scaffoldPlanBoughs");
-    mutateGene("scaffoldSweep");
-    if (dna.scaffoldLeaderRise) mutateGene("scaffoldLeaderRise");
-  } else if (dna.scaffoldPlanBoughs) mutateGene("scaffoldPlanBoughs");
-  if (dna.scaffoldLoadResponse) mutateGene("scaffoldLoadResponse");
-  if (dna.scaffoldPlanForks && dna.scaffoldCrownLimit) mutateGene("scaffoldCrownLimit");
-  if (dna.stemDiameterRatio) mutateGene("stemDiameterRatio");
-  if (dna.woodCrook) mutateGene("woodCrook");
-  if (dna.fineBranching) mutateGene("fineBranching");
-  if (dna.dorsalBranching) mutateGene("dorsalBranching");
-  if (dna.shootCohesion) mutateGene("shootCohesion");
-  if (dna.crownRecruitment) mutateGene("crownRecruitment");
-  if (dna.sprayFill) mutateGene("sprayFill");
+  for (const entry of OPTIONAL_GENE_BREED_ORDER) {
+    if (shouldMutateGene(entry, dna)) mutateGene(entry);
+  }
   out.name = `${dna.name.replace(/\s+#\d+$/, "")} #${Math.abs(seed) % 1000}`;
-  if (dna.shootGapResponse) mutateGene("shootGapResponse");
-  if (dna.innerShootReduction) mutateGene("innerShootReduction");
-  if (dna.boughCoordination) mutateGene("boughCoordination");
-  if (dna.leaderReleaseHeight) mutateGene("leaderReleaseHeight");
-  if (dna.terminalFan) mutateGene("terminalFan");
-  if (dna.sprayCompactness) mutateGene("sprayCompactness");
-  if (dna.crownLayerDepth) mutateGene("crownLayerDepth");
-  if (dna.shadeResponse) mutateGene("shadeResponse");
-  if (dna.stemDrift) mutateGene("stemDrift");
-  if (dna.stemMaturation) mutateGene("stemMaturation");
-  if (dna.crownLobing) mutateGene("crownLobing");
-  if (dna.lowerBoughRetention) mutateGene("lowerBoughRetention");
-  if (dna.juvenileCrownBase) mutateGene("juvenileCrownBase");
-  if (dna.juvenileStagger) mutateGene("juvenileStagger");
-  if (dna.juvenileSpread) mutateGene("juvenileSpread");
-  if (dna.juvenileSlenderness) mutateGene("juvenileSlenderness");
-  for (const k of BEND_GENES) if (dna[k]) mutateGene(k);
-  for (const k of SUCCESSION_GENES) if (dna[k]) mutateGene(k);
-  for (const k of LATERAL_GENES) if (dna[k]) mutateGene(k);
-  if (dna.liveLaterals) mutateGene("liveLaterals");
-  for (const k of STEERING_GENES) if (dna[k]) mutateGene(k);
-  if (dna.supportTaper) mutateGene("supportTaper");
-  if (dna.growthMemory) mutateGene("growthMemory");
   return clampDna(out);
 }
 
@@ -2334,15 +2219,15 @@ export function crossoverCambiumDna(a: CambiumDna, b: CambiumDna, seed: number):
   const rng = new Random(hashSeed(seed) ^ 0x7bc291d3);
   const out: CambiumDna = { ...a, throughTint: [...a.throughTint] as [number, number, number] };
   const alpha = 0.25;
-  const mixGene = (k: (typeof NUMERIC_GENES)[number]) => {
-    const va = a[k] ?? 0;
-    const vb = b[k] ?? 0;
+  const mixGene = (entry: GeneSchemaEntry) => {
+    const va = a[entry.key] ?? 0;
+    const vb = b[entry.key] ?? 0;
     const lo = Math.min(va, vb);
     const hi = Math.max(va, vb);
     const pad = (hi - lo) * alpha;
-    (out as unknown as Record<string, number>)[k] = rng.range(lo - pad, hi + pad);
+    (out as unknown as Record<string, number>)[entry.key] = rng.range(lo - pad, hi + pad);
   };
-  CORE_NUMERIC_GENES.forEach(mixGene);
+  CORE_GENE_SCHEMA.forEach(mixGene);
   out.phyllotaxis = rng.chance(0.5) ? a.phyllotaxis : b.phyllotaxis;
   out.twigForm = rng.chance(0.5) ? a.twigForm : b.twigForm;
   const la = hexToRgb(a.leafColor);
@@ -2356,52 +2241,28 @@ export function crossoverCambiumDna(a: CambiumDna, b: CambiumDna, seed: number):
   for (let i = 0; i < 3; i++) {
     out.throughTint[i] = a.throughTint[i] + (b.throughTint[i] - a.throughTint[i]) * tl;
   }
-  STEM_GENES.forEach(mixGene);
-  mixGene("axisPersistence");
-  mixGene("gapColonization");
-  FORK_GENES.forEach(mixGene);
-  mixGene("scaffoldSideBranching");
-  mixGene("crownSupportRetention");
-  mixGene("scaffoldDaughterRise");
+  EARLY_OPTIONAL_GENE_SCHEMA.forEach(mixGene);
   const scaffoldParent = rng.chance(0.5) ? a : b;
-  out.scaffoldPlanForks = scaffoldParent.scaffoldPlanForks;
-  out.scaffoldPlanBoughs = scaffoldParent.scaffoldPlanBoughs;
-  out.scaffoldSweep = scaffoldParent.scaffoldSweep;
-  out.scaffoldLeaderRise = scaffoldParent.scaffoldLeaderRise;
-  out.scaffoldLoadResponse = scaffoldParent.scaffoldLoadResponse;
-  out.scaffoldCrownLimit = scaffoldParent.scaffoldCrownLimit;
-  // Zero selects the host size, so only interpolate between explicit diameter ratios.
-  if (a.stemDiameterRatio && b.stemDiameterRatio) mixGene("stemDiameterRatio");
-  else out.stemDiameterRatio = scaffoldParent.stemDiameterRatio;
-  mixGene("woodCrook");
-  mixGene("fineBranching");
-  mixGene("dorsalBranching");
-  if (a.shootCohesion || b.shootCohesion) mixGene("shootCohesion");
-  if (a.crownRecruitment || b.crownRecruitment) mixGene("crownRecruitment");
-  if (a.sprayFill || b.sprayFill) mixGene("sprayFill");
-  if (a.shootGapResponse || b.shootGapResponse) mixGene("shootGapResponse");
-  if (a.innerShootReduction || b.innerShootReduction) mixGene("innerShootReduction");
-  if (a.boughCoordination || b.boughCoordination) mixGene("boughCoordination");
-  if (a.leaderReleaseHeight || b.leaderReleaseHeight) mixGene("leaderReleaseHeight");
-  if (a.terminalFan || b.terminalFan) mixGene("terminalFan");
-  if (a.sprayCompactness || b.sprayCompactness) mixGene("sprayCompactness");
-  if (a.crownLayerDepth || b.crownLayerDepth) mixGene("crownLayerDepth");
-  if (a.shadeResponse || b.shadeResponse) mixGene("shadeResponse");
-  if (a.stemDrift || b.stemDrift) mixGene("stemDrift");
-  if (a.stemMaturation || b.stemMaturation) mixGene("stemMaturation");
-  if (a.crownLobing || b.crownLobing) mixGene("crownLobing");
-  if (a.lowerBoughRetention || b.lowerBoughRetention) mixGene("lowerBoughRetention");
-  if (a.juvenileCrownBase || b.juvenileCrownBase) mixGene("juvenileCrownBase");
-  if (a.juvenileStagger || b.juvenileStagger) mixGene("juvenileStagger");
-  if (a.juvenileSpread || b.juvenileSpread) mixGene("juvenileSpread");
-  if (a.juvenileSlenderness || b.juvenileSlenderness) mixGene("juvenileSlenderness");
-  for (const k of BEND_GENES) if (a[k] || b[k]) mixGene(k);
-  for (const k of SUCCESSION_GENES) if (a[k] || b[k]) mixGene(k);
-  for (const k of LATERAL_GENES) if (a[k] || b[k]) mixGene(k);
-  if (a.liveLaterals || b.liveLaterals) mixGene("liveLaterals");
-  for (const k of STEERING_GENES) if (a[k] || b[k]) mixGene(k);
-  if (a.supportTaper || b.supportTaper) mixGene("supportTaper");
-  if (a.growthMemory || b.growthMemory) mixGene("growthMemory");
+  for (const entry of LATE_OPTIONAL_GENE_SCHEMA) {
+    const policy: CrossoverPolicy = "crossover" in entry && entry.crossover ? entry.crossover : "mix";
+    const k = entry.key;
+    switch (policy) {
+      case "mix":
+        mixGene(entry);
+        break;
+      case "inherit":
+        (out as unknown as Record<string, number | undefined>)[k] = scaffoldParent[k];
+        break;
+      case "mixIfBoth":
+        // Zero selects the host size, so only interpolate between explicit diameter ratios.
+        if (a[k] && b[k]) mixGene(entry);
+        else (out as unknown as Record<string, number | undefined>)[k] = scaffoldParent[k];
+        break;
+      case "mixIfAny":
+        if (a[k] || b[k]) mixGene(entry);
+        break;
+    }
+  }
   out.name = `${a.name.split(" ")[0]} × ${b.name.split(" ")[0]}`;
   return clampDna(out);
 }
