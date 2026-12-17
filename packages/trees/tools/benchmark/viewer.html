@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cambium · Visual benchmark</title>
+<style>
+:root{--ink:#152e28;--sub:#53635b;--rule:#c7cfc4;--pine:#135e49;--paper:#f8f8f1;--gold:#a44d26;--mist:#e6eee4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 "Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1520px;margin:auto;padding:0 4% 50px}
+header,nav,.row,.spread,.tabs,.stats,.keys{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.spread,header{justify-content:space-between}
+header{border-bottom:1px solid var(--ink);padding:18px 0 14px}
+.brand{font:600 24px Georgia,serif;letter-spacing:-.6px}
+.brand svg{width:35px;height:34px}
+.small,small,.num,.micro,th{font:12px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.01em}
+.micro,th{font-size:11px;text-transform:uppercase;letter-spacing:.09em}
+small,.sub,p,th{color:var(--sub)}
+p{margin:.55em 0 1em;max-width:76ch}
+button,select,input,textarea{font:inherit;color:inherit;background:none;border:1px solid var(--rule);border-radius:5px;padding:8px 12px;cursor:pointer}
+button:hover,select:hover{background:#e2e8dd}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+:focus-visible{outline:3px solid #dc7845;outline-offset:2px}
+button:disabled{opacity:.42;cursor:default}
+a{color:var(--pine);text-underline-offset:4px}
+nav,.tabs{gap:4px}
+nav button,.tabs button{border-color:transparent;font-size:14px;font-weight:500}
+nav button[aria-pressed=true]{color:var(--pine);background:transparent;border:1px solid var(--pine)}
+#species{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));padding:11px 0;border-bottom:1px solid var(--rule);gap:3px}
+#species button{border:0;border-radius:3px;padding:8px 4px}
+#species span{font:11px monospace;margin-right:10px;opacity:.7}
+h1,h2,h3{font-family:Georgia,serif;font-weight:400;letter-spacing:-.035em;line-height:1.07;margin:0}
+h1{font-size:clamp(39px,4vw,62px)}h2{font-size:34px;margin:15px 0}h3{font-size:23px}
+em{font:italic 19px Georgia,serif;color:var(--sub)}
+.heading{padding:22px 0 18px}
+.heading .row{align-items:baseline}
+#seedbar{gap:4px}#seedbar button{font-size:17px;line-height:1}
+#views{margin-left:-7px}
+.switches{gap:16px;font-size:14px}
+label{cursor:pointer}
+input[type=checkbox]{accent-color:var(--pine);vertical-align:middle;width:16px;height:16px;margin-right:4px}
+.pair,.split{display:grid;grid-template-columns:1fr 1fr;gap:18px;min-width:0}
+figure{min-width:0;margin:0}
+figcaption{padding:10px 0 7px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:14px}
+.frame{width:100%;display:block;border:0;padding:0;position:relative;overflow:hidden;aspect-ratio:16/9;background:#e5e9de;cursor:zoom-in;border-radius:3px}
+.frame img{width:100%;height:100%;object-fit:contain;display:block}
+.frame.upright{aspect-ratio:1.25;background:#dee4d9}
+.frame:after{position:absolute;bottom:8px;right:8px;content:"↗";font-size:18px;color:white;background:#122d26b0;padding:2px 10px;border-radius:3px}
+.frame:disabled:after{display:none}
+.key:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--pine);display:inline-block;margin-right:7px}
+.ref:before{background:var(--gold)}
+#context{font-size:13px;margin:7px 0 16px;max-width:none}
+#scores{display:grid;grid-template-columns:repeat(5,1fr);border-block:1px solid var(--ink);padding:12px 0}
+#scores button{padding:6px 18px;text-align:left;position:relative;border:0;border-right:1px solid var(--rule);border-radius:0}
+#scores button:last-child{border:0}
+#scores button[aria-pressed=true]{color:var(--ink);background:var(--mist);box-shadow:inset 0 -3px var(--pine)}
+#scores b{font:33px Georgia,serif;display:block}
+#scores span{color:var(--sub);font-size:13px}
+#detail{margin:20px 0;display:grid;grid-template-columns:1fr 1.35fr;gap:5%}
+#detail h3{margin-top:10px}
+#detail svg{display:block;width:100%;height:108px}
+.stats{border-block:1px solid var(--rule);padding:15px 0;justify-content:space-around;margin:12px 0}
+.stats b{display:block;font:25px Georgia,serif;margin-top:3px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:right;padding:10px 8px;border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{text-align:left}
+td small{display:block;font-size:11px}
+.scroll{overflow:auto}
+section[hidden],[hidden]{display:none!important}
+footer{padding:20px 0;margin-top:26px;border-top:1px solid var(--ink);font-size:13px}
+footer .row{gap:20px}
+dialog{padding:0;border:0;background:#17251e;color:white;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:#12221dee}
+dialog img{display:block;max-width:95vw;max-height:84vh;object-fit:contain}
+dialog .spread{padding:8px 14px}dialog button:hover{background:#234738}
+#history canvas{background:#ebeee4;width:100%;display:block;aspect-ratio:1.8}
+#history input{width:100%;accent-color:var(--pine);margin:7px 0 0;padding:0}
+#history h3{margin:14px 0}
+#history .split{gap:4%}
+#history .frame{margin-top:8px}
+#history .stats{justify-content:space-between}
+#history .stats b{font-size:21px}
+label.field{display:block;margin:10px 0;font-size:13px;color:var(--sub)}
+.field input,.field select,textarea{display:block;width:100%;margin-top:4px;background:white;color:var(--ink);cursor:text;font-size:15px}
+.field select{cursor:pointer}
+textarea{line-height:1.55;resize:vertical;min-height:15em}
+#brief .split{gap:5%}#brief .pair{gap:0 16px}
+#brief h3{margin:16px 0}
+#matrix button{border:0;text-align:left;padding:6px 0;font-weight:600}
+#matrix td{min-width:110px}
+#matrix th:first-child{min-width:158px}
+#matrix tr.selected{background:var(--mist)}
+.badge{display:inline-block;background:var(--mist);padding:5px 9px;border-radius:3px;color:var(--pine)}
+@media(max-width:900px){
+#species{grid-template-columns:repeat(3,1fr)}
+#detail,.split{grid-template-columns:1fr;gap:12px!important}
+#scores button{padding:7px}
+#scores b{font-size:25px}
+#scores span{font-size:12px}
+header{gap:8px}
+}
+@media(max-width:610px){
+main{padding:0 12px 30px}.pair{grid-template-columns:1fr;gap:5px}
+#species button,nav button,.tabs button{font-size:13px;padding:6px}
+#species span,#scores small{display:none}
+#species{grid-template-columns:repeat(3,1fr)}
+.heading{padding:16px 0 10px}
+.heading .row{gap:6px}
+#seedbar{margin-bottom:7px}
+#scores{grid-template-columns:repeat(3,1fr);gap:3px;padding:5px 0}
+#scores button{border:0}
+#views{margin-left:0}#views button{padding:5px}
+#matrix td{min-width:95px}
+nav{gap:0}
+#detail td,#detail th{padding:7px 3px;font-size:12px}
+#brief .pair{grid-template-columns:1fr 1fr}
+.frame.upright{aspect-ratio:1.12}
+}
+</style>
+<main>
+<header>
+<div class="row brand"><svg viewBox="0 0 40 40" fill="none" stroke="#135e49" stroke-width="1.8" aria-hidden="true"><path d="M20 38V19M19 30 8 22m12 4 13-12M20 22 14 9m6 10 6-12M8 22l-2-9m3 10-6-2m27-4 6-1M16 14l-6-4m15 0 6-3M20 35l11-9 6-2M12 25l-1-6"/></svg>Cambium <span class="micro sub">Visual benchmark</span></div>
+<nav id="nav"></nav>
+</header>
+<div id="species"></div>
+<div class="heading spread">
+<div class="row"><h1 id="title"></h1> <em id="latin"></em></div>
+<div id="seedbar" class="row"><button id="prev" aria-label="Previous seed">←</button><select id="seeds" aria-label="Placement seed" class="small"></select><button id="next" aria-label="Next seed">→</button></div>
+</div>
+<section id="compare">
+<div class="spread"><div id="views" class="tabs"></div><div class="row switches"><label><input type="checkbox" id="mask"> Masks</label><label><input type="checkbox" id="fit" checked> Match height</label></div></div>
+<div id="photos" class="pair"></div>
+<p id="context"></p>
+<div id="scores"></div>
+<div id="detail"></div>
+<h3>Inside this tree</h3><div class="stats" id="structure"></div>
+<p>Geometry comes from the growth simulation. Only projected wood can be compared with a bare image. A dash means the comparison lacks evidence.</p>
+</section>
+<section id="history" hidden>
+<div class="split">
+<div><div class="spread"><h3 id="flush"></h3><span class="small key">Surviving wood</span><span class="small key ref">New growth</span></div>
+<canvas id="tree" width="1440" height="800" aria-label="Live tree skeleton"></canvas>
+<input id="year" aria-label="Simulation year" type="range" min="1">
+<div class="spread"><small>First flush</small><div class="tabs" id="angles"></div><small>Final flush</small></div>
+<div id="now" class="stats"></div><div id="trend"></div></div>
+<div><h3>Life-stage references</h3><div id="lineups"></div></div>
+</div>
+<h3>What the timeline measures</h3>
+<p>Each step is one simulated annual flush of the same tree. The views share a fixed scale across years. Height and span track live wood before final pruning, shaping and fitting to the scene. The AI lineups illustrate stages. Their calendar ages, scale and continuity are unverified.</p>
+</section>
+<section id="brief" hidden>
+<div class="split">
+<div><h3>New reference brief</h3>
+<p>Set a desired age, a measured size or both. These inputs stay local. Record the evidence separately from the image prompt.</p>
+<div id="examples"></div>
+<div class="pair">
+<label class="field">Requested age · years<input id="age" type="number" min="0" step="1" placeholder="Unknown"></label>
+<label class="field">Age basis<select id="basis"><option>since germination</option><option>since planting</option><option>at breast height</option></select></label>
+<label class="field">Height · metres<input id="height" type="number" min=".01" step="any" placeholder="Unknown"></label>
+<label class="field">Crown diameter · metres<input id="width" type="number" min=".01" step="any" placeholder="Unknown"></label>
+<label class="field">Stem diameter at 1.3 m · cm<input id="diameter" type="number" min=".01" step="any" placeholder="Unknown"></label>
+</div>
+<label class="field">Site and growing conditions<input id="site" value="Open-grown on level ground, no pruning or nearby competition"></label>
+<label class="field">View<select id="angle"><option>Full side</option><option>Quarter turn</option><option>Under the crown</option><option>Wood study</option></select></label>
+<label class="field">Source for the requested dimensions and age<input id="evidence" placeholder="Field record, growth table or source URL"></label>
+</div>
+<div><h3>Generation prompt</h3><textarea readonly id="prompt" aria-label="Reference generation prompt"></textarea>
+<div class="spread"><button id="copy">Copy prompt</button><button id="save">Save brief ↓</button></div>
+<p id="requestStatus"></p>
+<label class="field">Check an isolated side image locally<input type="file" id="candidate" accept="image/png,image/webp,image/avif"></label>
+<p id="alpha"></p><p>Check the outline, visible fork locations and transparent edges against the source. Keep synthetic views of the same subject in one split. A prompted age remains a request even if the tree looks convincing.</p></div></div>
+</section>
+<section id="results" hidden>
+<p id="totals"></p>
+<div class="scroll"><table id="matrix"></table></div>
+<p>Each cell shows median similarity and the observed range across seeds. The last column counts trees whose closest outline was their own AI reference. Select a species to inspect the paired views.</p>
+<h2>Measurement checks</h2>
+<div class="scroll"><table id="checks"></table></div>
+<p>Each first seed was rebuilt once. Mask overlap is intersection over union. Stress is the largest score shift in points after changing mask thresholds by ±8 levels, independently for each source.</p>
+<h2>How to read the scores</h2>
+<div id="methods"></div>
+</section>
+<footer class="spread"><span id="meta" class="small"></span><div class="row"><a href="measurements.csv" download>Measurements ↓</a><a href="growth.csv" download>Growth ↓</a><a href="study.json" download>Study JSON ↓</a><a href="capture.json" download>Capture log ↓</a></div></footer>
+</main>
+<dialog id="zoom"><div class="spread"><span id="caption"></span><button onclick="$('zoom').close()">Close ×</button></div><img id="picture" alt=""></dialog>
+<script>
+const study=/*STUDY*/;
+const $=id=>document.getElementById(id), species=study.species;
+const num=(v,n=1)=>Number.isFinite(v)?v.toFixed(n):"—", pct=v=>Number.isFinite(v)?num(100*v)+"%":"—";
+const axes={outline:"Outline",wood:"Branching",foliage:"Foliage",gaps:"Open space",light:"Lighting"};
+const explain={
+ outline:"Full width in 20 height bands, radius relative to height, shoulders, taper and crown base. The plot runs from tip to ground.",
+ wood:"Bare silhouette, crossings per row, thickness of projected wood and lower reach. Intersections can hide forks. The plot shows crossings by height.",
+ foliage:"Crown mass by height, size of contiguous patches, local texture and layering. Wood contributes to the visible crown. The plot shows relative mass from top to bottom.",
+ gaps:"Side openings inside the crown envelope, gaps spanning at least 5% of tree height, and the sky fraction seen from below.",
+ light:"Interior brightness and contrast in side and underside views. Exposure, material colour and camera framing affect this proxy for shade and transmitted light."
+};
+const views={side:"Side",cross:"90°",up:"Underneath",wood:"Bare side",below:"Bare under",leaves:"Foliage only",far:"60 m"};
+const pages={compare:"Compare",history:"Growth",brief:"Reference brief",results:"All results"};
+const hash=location.hash.slice(1).split("/");
+let tab=pages[hash[0]]?hash[0]:"compare", i=Math.max(0,species.findIndex(s=>s.slug===hash[1])),j=+hash[2]||0;
+let view=views[hash[3]]?hash[3]:"side",axis="outline",s,c,rotation=0,drawing,loader;
+function buttons(id,options,selected,choose){
+ $(id).replaceChildren(...Object.entries(options).map(([k,v])=>{
+  const b=document.createElement("button");b.innerHTML=v;b.setAttribute("aria-pressed",k===String(selected));
+  b.onclick=()=>choose(k);return b;
+ }));
+}
+function stat(k,v){return '<div><small>'+k+'</small><b>'+v+'</b></div>'}
+function paint(){
+ s=species[i];j=((j%s.rows.length)+s.rows.length)%s.rows.length;c=s.rows[j];
+ history.replaceState(null,"","#"+[tab,s.slug,j,view].join("/"));
+ buttons("nav",pages,tab,k=>{tab=k;paint()});
+ for(const id in pages) $(id).hidden=id!==tab;
+ $("species").hidden=tab==="results";
+ buttons("species",species.map((r,k)=>'<span>0'+(k+1)+'</span>'+r.name),i,k=>chooseSpecies(+k));
+ $("title").textContent=tab==="results"?"Across species":s.name;
+ $("latin").textContent=tab==="results"?"":s.latin;
+ $("seedbar").hidden=!["compare","history"].includes(tab);
+ $("seeds").innerHTML=s.rows.map((r,k)=>'<option value="'+k+'">Seed '+(k+1)+' / '+s.rows.length+' · '+r.seed+'</option>').join("");
+ $("seeds").value=j;
+ $("meta").textContent="Cambium   /   Study "+s.masterSeed+"   ·   v"+study.version;
+ if(tab==="compare")compareView();
+ if(tab==="history")growthView();
+ if(tab==="results")results();
+ if(tab==="brief")brief();
+}
+function chooseSpecies(k){
+ if(i!==k){
+   for(const id of ["age","width","height","diameter","evidence","candidate"])$(id).value="";
+   $("site").value=$("site").defaultValue;
+   $("basis").selectedIndex=0;
+   $("angle").selectedIndex=0;
+   $("alpha").textContent="";
+ }
+ i=k;paint();
+}
+$("prev").onclick=()=>{j--;paint()};$("next").onclick=()=>{j++;paint()};
+$("seeds").onchange=e=>{j=Number(e.target.value);paint()};
+$("mask").onchange=$("fit").onchange=compareView;
+function picture(src,title,tag,ref=false,portrait=false,style=""){
+ const el=document.createElement("figure");
+ el.innerHTML='<figcaption><b class="key '+(ref?"ref":"")+'">'+title+'</b><small>'+tag+'</small></figcaption><button class="frame '+(portrait?"upright":"")+'"></button>';
+ const btn=el.querySelector("button");
+ if(!src){btn.disabled=true;btn.textContent="No matching reference";return el}
+ const img=new Image();img.src=src;img.alt=s.name+" · "+title;img.style.cssText=style;btn.append(img);
+ btn.onclick=()=>{$("picture").src=src;$("picture").alt=img.alt;$("caption").textContent=img.alt+" · "+tag;$("zoom").showModal()};
+ return el;
+}
+function compareView(){
+ buttons("views",views,view,k=>{view=k;axis=k==="wood"||k==="below"?"wood":k==="up"?"gaps":k==="leaves"?"foliage":"outline";paint()});
+ const v=c.views[view],rk=["cross","far","leaves"].includes(view)?"side":view,r=s.ref[rk];
+ const up=view==="up"||view==="below",mask=$("mask").checked;
+ const fit=!up && view!=="far" && view!=="leaves" && v.profile && r?.profile;
+ $("fit").disabled=!fit;
+ const fraction=fit&&$("fit").checked?Math.min(.9,.93*16/9/(2*Math.max(v.box.ratio,r.box.ratio))):0;
+ function panel(f,ref){
+  const b=f?.box;
+  let style="";
+  if(fraction && b){
+    const scale=fraction*f.height/b.height;
+    style="position:absolute;width:"+100*scale+"%;height:"+100*scale+"%;left:"+(50-50*scale*(b.x0+b.x1+1)/f.width)+"%;top:"+(50-50*scale*(b.y0+b.y1+1)/f.height)+"%;object-fit:fill";
+  }
+  const src=f&&(!mask||b)?(mask?"masks/"+f.base+".png":"images/"+f.base+".webp"):null;
+  return picture(src,ref?"AI reference":"Cambium",ref?s.files[rk]||"Unavailable":"Variant "+c.variant,ref,up,style);
+ }
+ $("photos").replaceChildren(panel(r,true),panel(v,false));
+ const nearest=c.nearest[0];
+ const note={side:"Closest outline · "+(nearest?nearest.name+" ("+num(nearest.score)+")":"—"),cross:"Alternate angle compared with the same side reference · "+num(c.cross),
+ far:"Distance check only · "+(v.box?.height??0)+" px tall. Excluded from scoring.",leaves:"Generated foliage isolated against the complete side reference. Diagnostic only.",below:"Oblique inspection view. The branching score uses bare side projections.",up:"The sky fraction uses the full frame. The looking-up views may include different amounts of trunk.",wood:"Projected bare wood. Live fork counts below come from the model."};
+ $("context").textContent=note[view]+"   ·   Scores below use the fixed side, bare side and underside views.";
+ buttons("scores",Object.fromEntries(Object.entries(axes).map(([k,label])=>[k,'<span>'+label+'</span><b>'+num(c.scores[k])+'</b><small>Median '+num(s.summary[k]?.median)+'</small>'])),axis,k=>{axis=k;compareView()});
+ detail();
+ const t=c.structure;
+ $("structure").innerHTML=stat("Substantial forks",t.forks)+stat("Branch order¹",t.order)+stat("Daughter / parent",num(t.daughter,2))+stat("Mean bend",num(t.bend)+"°")+stat("Median branch height",pct(t.branchQ50))+stat("Live tips",t.tips.toLocaleString());
+ $("structure").nextElementSibling.textContent="¹ Strahler order measures the depth of balanced branching. Geometry comes from the generated skeleton. A dash means the comparison lacks evidence.";
+}
+function linePlot(data,at=-1){
+ const series=data.filter(Boolean); if(!series.length)return "";
+ const top=Math.max(.01,...series.flat());
+ const points=a=>a.map((v,k)=>[4+392*k/(a.length-1),94-v*87/top].join(",")).join(" ");
+ return '<svg viewBox="0 0 400 100" width="100%" role="img" aria-label="Profile plot"><path d="M4 7H396 M4 50H396 M4 94H396" stroke="#ccd6ca"/>'+
+ data.map((a,k)=>a?'<polyline fill="none" stroke="'+(k?"#135e49":"#a44d26")+'" stroke-width="2.4" points="'+points(a)+'"/>':"").join("")+
+ (at<0?"":'<path d="M'+(4+392*at/(series[0].length-1))+' 3v93" stroke="#a44d26" stroke-dasharray="3 2"/>')+'</svg>';
+}
+function detail(){
+ const a=c.views,b=s.ref;
+ const sky=o=>o.up?.box?1-o.up.box.n/(o.up.width*o.up.height):null;
+ function metrics(o){
+  const p=o.side?.profile,w=o.wood?.profile,l=o.side?.light,u=o.up?.light;
+  return {outline:{"Radius / height":num(p?.ratio,3),"Clear base":pct(p?.base),"Shoulder / peak":pct(p?.shoulder),"Top / peak":pct(p?.taper)},
+   wood:{"Bare radius / height":num(w?.ratio,3),"Wood thickness / H":pct(w?.thickness),"Lower spread / H":pct(w?.lowerSpread)},
+   foliage:{"Long patch / H":pct(p?.chord),"Texture":num(p?.texture,3),"Layering":num(p?.layering,3)},
+   gaps:{"Crown openings":pct(p?.holes),"Large openings":pct(p?.large),"Sky from below":pct(sky(o))},
+   light:{"Shadow · P10":pct(l?.shadow),"Median":pct(l?.median),"Contrast":pct(l?.contrast),"Under median":pct(u?.median),"Under contrast":pct(u?.contrast)}}[axis];
+ }
+ const A=metrics(a),B=metrics(b);
+ const series=o=>axis==="wood"?o.wood?.profile?.crossings:axis==="outline"?o.side?.profile?.widths:axis==="foliage"?o.side?.profile?.mass:null;
+ $("detail").innerHTML='<div><h3>'+axes[axis]+'</h3><p>'+explain[axis]+'</p>'+linePlot([series(b),series(a)])+
+ (c.scores[axis]===null?'<small>No comparable reference for this measure.</small>':'<small>Threshold sensitivity ±'+num(c.sensitivity[axis])+' points</small>')+
+ '</div><div><table><tr><th>Measure</th><th class="key ref">AI</th><th class="key">Cambium</th></tr>'+
+ Object.keys(A).map(k=>'<tr><td>'+k+'</td><td>'+B[k]+'</td><td>'+A[k]+'</td></tr>').join("")+'</table></div>';
+}
+function growthView(){
+ const years=c.growth.series;
+ $("year").max=years.length;
+ $("year").value=years.length;
+ $("lineups").replaceChildren(...s.lineups.map(a=>picture("growth/"+a.file,a.mode==="ages"?"In leaf":"Bare wood","Age unknown",true)));
+ if(!s.lineups.length)$("lineups").textContent="No reference lineup.";
+ buttons("angles",["Side","90°","Under"],rotation,k=>{rotation=Number(k);redraw()});
+ if(drawing?.id===c.variant){redraw();return}
+ drawing=null;
+ $("tree").getContext("2d").clearRect(0,0,1440,800);
+ $("flush").textContent="Loading growth history…";
+ if(loader)loader.remove();
+ loader=document.createElement("script");
+ loader.onerror=()=>{$("flush").textContent="Missing growth file"};
+ loader.src="growth/"+c.growth.base+".js";
+ document.body.append(loader);
+}
+function showGrowth(id,frames){
+ if(id!==c.variant)return;
+ let radius=0,height=0;
+ for(const a of frames)for(let k=0;k<a.length;k+=10){
+  radius=Math.max(radius,Math.hypot(a[k+6],a[k+8]));
+  height=Math.max(height,a[k+7]);
+ }
+ drawing={id,frames,radius,height};
+ redraw();
+}
+function redraw(){
+ if(drawing?.id!==c.variant)return;
+ const n=+$("year").value,series=c.growth.series,t=series[n-1];
+ const ctx=$("tree").getContext("2d"),a=drawing.frames[n-1],up=rotation===2;
+ const scale=up?365/drawing.radius:Math.min(680/drawing.radius,730/drawing.height);
+ ctx.clearRect(0,0,1440,800);
+ ctx.lineCap="round";
+ for(let k=0;k<a.length;k+=10){
+  const x=rotation===1?5:3,y=up?5:4;
+  ctx.beginPath();
+  ctx.moveTo(720+scale*a[k+x],(up?400:760)-scale*a[k+y]);
+  ctx.lineTo(720+scale*a[k+x+3],(up?400:760)-scale*a[k+y+3]);
+  ctx.strokeStyle=a[k+2]===n?"#b54b16":"#145743";
+  ctx.lineWidth=Math.max(1.6,scale*2*a[k+9]);ctx.stroke();
+ }
+ $("flush").textContent="Simulation year "+n+" / "+series.length;
+ $("now").innerHTML=stat("Height",num(t.height,2)+" m")+stat("Side span",num(t.span,2)+" m")+stat("Live nodes",t.nodes)+stat("Added","+"+t.added)+stat("Lost","−"+t.lost);
+ $("trend").innerHTML='<small>Live height through time · metres</small>'+linePlot([null,series.map(f=>f.height)],n-1);
+ buttons("angles",["Side","90°","Under"],rotation,k=>{rotation=Number(k);redraw()});
+}
+$("year").oninput=redraw;
+function results(){
+ const eligible=species.filter(r=>r.ref.side?.profile);
+ const hits=r=>r.rows.filter(a=>a.nearest[0]?.name===r.name).length;
+ const total=species.reduce((v,r)=>v+r.rows.length,0);
+ $("totals").textContent=total+" held-out trees · "+eligible.length+" eligible outlines · "+eligible.reduce((v,r)=>v+hits(r),0)+" of "+eligible.reduce((v,r)=>v+r.rows.length,0)+" matched their own reference most closely by outline.";
+ $("matrix").innerHTML="<tr><th>Species</th>"+Object.values(axes).map(k=>"<th>"+k+"</th>").join("")+"<th>Closest</th></tr>"+
+ species.map((r,k)=>'<tr class="'+(k===i?"selected":"")+'"><td><button onclick="tab=\'compare\';chooseSpecies('+k+')">'+r.name+' ↗</button></td>'+
+ Object.values(r.summary).map(v=>v?"<td><b>"+num(v.median)+"</b><small>"+num(v.min)+" – "+num(v.max)+"</small></td>":"<td>—</td>").join("")+
+ "<td>"+(eligible.includes(r)?hits(r)+" / "+r.rows.length:"—")+"</td></tr>").join("");
+ $("checks").innerHTML="<tr><th>Species</th><th>Raw repeats identical</th><th>Min. mask overlap</th><th>Max score drift</th><th>Max stress</th><th>Side mask overlap ±8</th></tr>"+
+ species.map(r=>{
+  const max=a=>{const values=a.filter(Number.isFinite);return values.length?num(Math.max(...values),2):"—"};
+  return "<tr><td>"+r.name+"</td><td>"+r.repeat.identical.length+" / "+Object.keys(r.repeat.iou).length+"</td><td>"+pct(Math.min(...Object.values(r.repeat.iou)))+"</td><td>"+max(Object.values(r.repeat.delta))+"</td><td>"+max(Object.values(r.summary).map(a=>a?.sensitivity))+"</td><td>"+pct(r.ref.side?.stability)+"</td></tr>";
+ }).join("");
+ $("methods").innerHTML="<p>Each score starts at 100 for identical measurements and halves per mean scaled difference. Each feature has its own fixed scale. These are diagnostic similarities to one AI exemplar per view. The values are uncalibrated against human judgements. Small differences within the stress range deserve a visual check.</p>"+
+ Object.entries(explain).map(([k,t])=>"<h3>"+axes[k]+"</h3><p>"+t+"</p>").join("");
+}
+let request;
+function brief(){
+ $("examples").replaceChildren();
+ for(const example of study.fieldRecords.filter(f=>f.latin===s.latin)){
+  const btn=document.createElement("button"),source=document.createElement("a");
+  btn.textContent="Use "+example.label;
+  source.href=example.source;source.textContent="Study ↗";source.target="_blank";source.rel="noopener";
+  btn.onclick=()=>{
+    for(const k of ["age","basis","height","width","diameter","site"])$(k).value=example[k];
+    $("evidence").value=example.citation+" · "+example.source;
+    $("angle").selectedIndex=0;brief();
+  };
+  $("examples").append(btn,"  ",source);
+ }
+ $("alpha").textContent="";
+
+ const val=id=>$(id).value.trim(),number=id=>val(id)&&$(id).checkValidity()?Number(val(id)):null;
+ const age=number("age"),height=number("height"),width=number("width"),diameter=number("diameter");
+ const parts=[age!==null?age+" years "+val("basis"):"",height?height+" m in total height":"",width?width+" m across the crown":"",diameter?diameter+" cm stem diameter at 1.3 m":""].filter(Boolean);
+ const angle=val("angle");
+ const camera={"Full side":"Level, long-lens side view with a horizontal optical axis at half tree height.",
+ "Quarter turn":"Use the supplied side image of this same tree. Rotate the camera 90 degrees around it at half tree height. Preserve every identifiable primary fork.",
+ "Under the crown":"Use the supplied side image of this same tree. Look up 74 degrees from 1.6 m above ground, just beside the trunk. Keep the visible branch junctions consistent.",
+ "Wood study":"Use the supplied side image. Preserve the camera, trunk and visible limbs. Isolate the wood and remove foliage. Treat any inferred hidden wood as a reconstruction."}[angle];
+ const prompt=["Create a photorealistic botanical reference of one "+s.name+" ("+s.latin+").",parts.length?"Requested specimen, "+parts.join(", ")+".":"",
+ val("site")?val("site")+".":"",camera,angle!=="Under the crown"?"Include every branch tip and the root collar with 8% clear margin.":"Fill the frame with the underside.",
+ height&&width&&angle==="Full side"?"The crown should span "+num(width/height,3)+" times the total visible height.":"",
+ "Use diffuse daylight, neutral white balance and a transparent background with real alpha. Preserve fine twigs and interior openings. Omit labels, people, scenery and cast shadows."].filter(Boolean).join(" ");
+ request={species:s.name,latin:s.latin,requested:{ageYears:age,ageBasis:val("basis"),heightM:height,crownDiameterM:width,stemDiameterCm:diameter,site:val("site"),angle},
+ source:val("evidence")||null,observedAgeYears:null,kind:"synthetic",status:"unverified",prompt};
+ $("prompt").value=prompt;$("copy").textContent="Copy prompt";
+ $("requestStatus").textContent=(height&&width?"Target radius / height "+num(width/(2*height),3)+". ":"")+(val("evidence")?"Source recorded for review.":"No measurement source supplied.")+" Calendar age remains unverified.";
+}
+$("brief").oninput=e=>{if(e.target!==$("candidate")){ $("candidate").value="";brief(); }};
+$("candidate").onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ const prompt=request;
+ try{
+  const bitmap=await createImageBitmap(file);
+  if(prompt!==request || file!==$("candidate").files[0]){bitmap.close();return}
+  const canvas=document.createElement("canvas"),scale=Math.min(1,2500/Math.max(bitmap.width,bitmap.height));
+  const w=canvas.width=Math.round(bitmap.width*scale),h=canvas.height=Math.round(bitmap.height*scale);
+  const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,w,h);bitmap.close();
+  const data=ctx.getImageData(0,0,w,h).data;
+  let l=w,r=-1,t=h,b=-1;
+  for(let k=0;k<w*h;k++)if(data[4*k+3]>=128){
+   const x=k%w,y=Math.floor(k/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+  }
+  if(r<l||l===0||r===w-1||t===0||b===h-1||b-t<95)throw Error("Supply an uncropped, transparent cutout at least 96 px high.");
+  const measured=(r-l+1)/(2*(b-t+1)),q=request.requested;
+  const target=q.crownDiameterM&&q.heightM&&q.angle==="Full side"?q.crownDiameterM/(2*q.heightM):null;
+  request.check={file:file.name,radiusHeight:measured,relativeError:target?measured/target-1:null};
+  $("alpha").textContent="Alpha radius / height "+num(measured,3)+(target?" · "+pct(Math.abs(measured/target-1))+" from target":"")+". This checks proportions only.";
+ }catch(err){delete request.check;$("alpha").textContent=err.message}
+};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(request.prompt);$("copy").textContent="Copied"}catch{$("prompt").select();$("copy").textContent="Selected for copying"}};
+$("save").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)],{type:"application/json"}));a.download=s.slug+"-reference.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+paint();
+</script>
+</html>

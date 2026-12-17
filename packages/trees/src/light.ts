@@ -283,7 +283,7 @@ export const SKY_DIRECTIONS: readonly [number, number, number, number][] = (() =
  * swept down layer by layer (a cell's is the one above's, a layer's step along the direction, read between the
  * cells there, and the stretch between them); then the transmitted light of each direction, weighted.
  */
-function bakeSky(v: LightVolume): void {
+export function bakeSky(v: LightVolume, directions = SKY_DIRECTIONS): void {
   const { nx, ny, nz } = v;
   const cx = v.size[0] / nx;
   const cy = v.size[1] / ny;
@@ -316,7 +316,7 @@ function bakeSky(v: LightVolume): void {
     const tk = tks[k];
     return (a[k0 * nx + i0] * (1 - ti) + a[k0 * nx + i0 + 1] * ti) * (1 - tk) + (a[(k0 + 1) * nx + i0] * (1 - ti) + a[(k0 + 1) * nx + i0 + 1] * ti) * tk;
   };
-  for (const [dx, dy, dz, w] of SKY_DIRECTIONS) {
+  for (const [dx, dy, dz, w] of directions) {
     const run = cy / dy;
     const si = (dx * run) / cx;
     const sk = (dz * run) / cz;

@@ -103,7 +103,7 @@ export interface BakedPineShootsSystem {
   dispose(): void;
 }
 
-/** True for non-shrub pine species rendered with tufted needle brushes (`Stone pine`, `Aleppo pine`, `Scots pine`, `Monterey pine`, `Torrey pine`, `Corsican pine`, `Eastern white pine`). */
+/** True for non-shrub pine species rendered with tufted needle brushes (`Stone pine`, `Aleppo pine`, `Scots pine`, `Monterey pine`, `Torrey pine`, `Canary Island pine`, `Corsican pine`, `Eastern white pine`). */
 export function isBakedPineSpecies(sp: TreeSpecies, look: ScanLook): boolean {
   return sp.architecture !== "shrub" && sp.leafKind === "pine" && look.spray === "tufts";
 }

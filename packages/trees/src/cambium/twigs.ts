@@ -537,8 +537,9 @@ function pinPetiole(acc: MeshAcc, start: number, sprite: LeafSprite, origin: V3,
 }
 
 function branchedShoot(
-  form: "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
+  form: "pine-tuft" | "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
 ): TwigPrototype {
+  const pine = form === "pine-tuft";
   const comb = form === "conifer-comb";
   const v = options.variantIndex ?? 0, seed = (options.seed ?? 713) + 197*v;
   const droop = options.leafDroop ?? 0.2;
@@ -546,7 +547,7 @@ function branchedShoot(
   const rng = new Random(hashSeed(seed) ^ 0xa8701c2);
   const acc = new MeshAcc();
   const baseStemRadius = options.tipRadiusM ?? 0.004;
-  const r = baseStemRadius * (comb ? 1 : 0.68);
+  const r = baseStemRadius * (comb || pine ? 1 : 0.68);
   const sheet = options.leafSet?.sprites.length ? options.leafSet : undefined;
   for (const {a, b, r0, r1} of shoot.stems) {
     if (lod === 0) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
@@ -576,18 +577,19 @@ function branchedShoot(
       const up = rotateAroundAxis([0, 1, 0], axis, bud.roll);
       const start = acc.pos.length / 3;
       const flutter = 0.35 + 0.50 * origin[2];
-      if (lod !== 0) blades.push({start, origin});
+      if (lod !== 0 && !pine) blades.push({start, origin});
       if (sheet) {
         const sprite = sheet.sprites[(i + 3*v) % sheet.sprites.length];
         const metres = sheet.lengthCm * sprite.size / 100;
-        // Shorten the fully modelled needle sprays to balance the spread of the new side forks.
-        const span = lod === 0
+        // Whole shoot photographs already contain overlapping needles.
+        // Limit the reach at each tier instead of restoring raw quad area.
+        const span = pine ? clamp(metres*1.15, 0.28, 0.39) * [1, 1.54, 2.16][lod] : lod === 0
           ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.20))
           : lod === 1 ? clamp(metres*1.44*1.36, 0.15, 0.56) : clamp(metres*1.46*1.72, 0.22, 0.72);
         const folded = lod === 0 && bud.folded;
         const blade = folded ? addScannedLeafQuad3D : addScannedLeafQuadSimple;
         blade(acc, origin, axis, up, sprite, sheet.size[0], sheet.size[1], span * size,
-          comb ? 0.14 : 0.2 + 0.24*droop, folded ? 0.2 : 0.10, (i+v)%2 === 1, rng.next(), flutter, comb ? 0.46 : 0.68);
+          pine ? 0.08 : comb ? 0.14 : 0.2 + 0.24*droop, folded ? 0.2 : 0.10, (i+v)%2 === 1, rng.next(), flutter, pine ? 0.52 : comb ? 0.46 : 0.68);
         pinPetiole(acc, start, sprite, origin, folded ? 2 : 1);
       } else if (lod === 0) {
         const span = 0.13 * size;
@@ -598,7 +600,7 @@ function branchedShoot(
       }
     }
   }
-  if (near && lod) preserveBladeArea(acc, blades, near, lod);
+  if (!pine && near && lod) preserveBladeArea(acc, blades, near, lod);
   return {
     form, spriteMapped: !!sheet, position: new Float32Array(acc.pos), normal: new Float32Array(acc.nrm),
     uv: new Float32Array(acc.uv), aLeafMeta: new Float32Array(acc.meta), index: new Uint16Array(acc.idx),
@@ -611,7 +613,7 @@ function branchedShoot(
  * root attaches at `(0, 0, 0)` pointing along `+Z`, with dorsal sky side along `+Y`.
  */
 export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): TwigPrototype {
-  if (form === "conifer-comb" || form === "shrub-sprig") return branchedShoot(form, 0, options ?? {});
+  if (form === "conifer-comb" || form === "shrub-sprig" || (form === "pine-tuft" && options?.leafSet?.sprites.length)) return branchedShoot(form, 0, options ?? {});
   const leafCm = options?.leafScaleCm ?? 9;
   const rBase = options?.tipRadiusM ?? 0.004;
   const droop = options?.leafDroop ?? 0.2;
@@ -630,46 +632,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     const spriteOff = vIdx * 3;
     const pickSprite = (idx: number): LeafSprite => sprites[(idx + spriteOff) % sprites.length];
 
-    if (form === "pine-tuft") {
-      // Wide organic cloud-cushion (0.84 m wide) with 7 upturned candle shoots across variants
-      const shootLen = 0.62 * (0.95 + 0.08 * (vIdx % 2));
-      const skew = vIdx === 1 ? -0.05 : vIdx === 2 ? 0.05 : 0;
-      const mid: V3 = [skew * 0.4, 0.04, shootLen * 0.50];
-      const tip: V3 = [skew, 0.14, shootLen];
-      const sideLW: V3 = [-0.42 - skew * 0.4, 0.10, shootLen * 0.72];
-      const sideRW: V3 = [0.42 - skew * 0.4, 0.10, shootLen * 0.70];
-      const sideLM: V3 = [-0.22 + skew * 0.3, 0.16, shootLen * 0.94];
-      const sideRM: V3 = [0.22 + skew * 0.3, 0.16, shootLen * 0.92];
-      const crownU: V3 = [skew * 0.6, 0.22, shootLen * 0.68];
-      addStemSegment(acc, [0, 0, 0], mid, rBase, rBase * 0.8, 4, 0.2, 0.05, 0.25);
-      addStemSegment(acc, mid, lerpV3(mid, tip, 0.55), rBase * 0.8, rBase * 0.5, 4, 0.2, 0.25, 0.45);
-      addStemSegment(acc, [0, 0.02, shootLen * 0.28], lerpV3([0, 0.02, shootLen * 0.28], sideLW, 0.62), rBase * 0.65, rBase * 0.40, 3, 0.2, 0.15, 0.38);
-      addStemSegment(acc, [0, 0.02, shootLen * 0.30], lerpV3([0, 0.02, shootLen * 0.30], sideRW, 0.62), rBase * 0.65, rBase * 0.40, 3, 0.2, 0.15, 0.38);
-      addStemSegment(acc, mid, lerpV3(mid, sideLM, 0.56), rBase * 0.60, rBase * 0.38, 3, 0.2, 0.22, 0.42);
-      addStemSegment(acc, mid, lerpV3(mid, sideRM, 0.56), rBase * 0.60, rBase * 0.38, 3, 0.2, 0.22, 0.42);
-      addStemSegment(acc, mid, lerpV3(mid, crownU, 0.58), rBase * 0.55, rBase * 0.35, 3, 0.2, 0.24, 0.45);
-
-      // Mount crossed 3D scanned pine shoot clusters around all 7 candles (24 shoot sprites total)
-      const mountShootSpray = (org: V3, axisIn: V3, rollCount: number, scaleMult: number) => {
-        const axis = norm(axisIn[0], axisIn[1], axisIn[2]);
-        const baseUp: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
-        for (let rIdx = 0; rIdx < rollCount; rIdx++) {
-          const sp = pickSprite(rIdx + Math.floor(rng.next() * sprites.length));
-          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.48 * scaleMult, 0.22, 0.38);
-          const ang = (rIdx * Math.PI) / rollCount + rng.range(-0.18, 0.18);
-          const up = rotateAroundAxis(baseUp, axis, ang);
-          const dir = norm(axis[0] + up[0] * 0.20, axis[1] + up[1] * 0.20 + 0.12, axis[2] + up[2] * 0.20);
-          addScannedLeafQuad3D(acc, org, dir, up, sp, sheetW, sheetH, lenM, 0.14, 0.22, rIdx % 2 === 1, rng.next(), 0.55, 0.52);
-        }
-      };
-      mountShootSpray([0, 0.04, shootLen * 0.38], [0, 0.22, 0.97], 4, 1.08);
-      mountShootSpray(tip, [skew * 0.5, 0.42, 0.91], 4, 1.02);
-      mountShootSpray(sideLW, [-0.66, 0.28, 0.70], 3, 1.0);
-      mountShootSpray(sideRW, [0.66, 0.28, 0.70], 3, 1.0);
-      mountShootSpray(sideLM, [-0.34, 0.38, 0.86], 3, 0.94);
-      mountShootSpray(sideRM, [0.34, 0.38, 0.86], 3, 0.94);
-      mountShootSpray(crownU, [skew * 0.4, 0.62, 0.78], 4, 0.92);
-    } else if (form === "scale-pad") {
+    if (form === "scale-pad") {
       // Crisp 0.78m flat-shingled spruce bough wedge (12 dorsal shingles + 8 shallow side combs with subtle tip J-lift)
       const shootLen = 0.78;
       const latSplay = 1 + (vIdx === 1 ? 0.08 : vIdx === 2 ? -0.07 : 0);
@@ -1195,7 +1158,7 @@ export function buildTwigPrototypesLod(
   if (lod === 0) return buildTwigPrototypes(form, variantCount, options);
   // Comb conifers already carry complete needle sprays at distance. Increasing their
   // area widened the photographed spruce silhouette at all four tested seeds.
-  const near = form === "conifer-comb" ? [] : nearPrototypes ?? buildTwigPrototypes(form, variantCount, options);
+  const near = form === "conifer-comb" || (form === "pine-tuft" && options?.leafSet?.sprites.length) ? [] : nearPrototypes ?? buildTwigPrototypes(form, variantCount, options);
   const count = Math.max(1, Math.min(8, Math.round(variantCount)));
   const leafCm = options?.leafScaleCm ?? 9;
   const rBase = options?.tipRadiusM ?? 0.004;
@@ -1206,7 +1169,7 @@ export function buildTwigPrototypesLod(
 
   const out: TwigPrototype[] = [];
   for (let vIdx = 0; vIdx < count; vIdx++) {
-    if (form === "conifer-comb" || form === "shrub-sprig") {
+    if (form === "conifer-comb" || form === "shrub-sprig" || (form === "pine-tuft" && options?.leafSet?.sprites.length)) {
       const settings = variantOptions(options, vIdx);
       out.push(branchedShoot(form, lod, settings, near[vIdx]));
       continue;

@@ -148,6 +148,8 @@ export class SkyGrid {
   private kIn: Uint8Array;
 
   private obstacles: readonly EnvironmentObstacle[] = [];
+  /** Shape queries for continuous clearance along proposed growth. */
+  get obstacleShapes(): readonly EnvironmentObstacle[] { return this.obstacles; }
   hasObstacles = false;
   private maxDirtyJ = -1;
   private standCache: { key: string; share: Float32Array; ox: Float32Array; oz: Float32Array } | null = null;

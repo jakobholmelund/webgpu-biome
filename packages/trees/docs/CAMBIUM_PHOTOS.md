@@ -109,6 +109,19 @@ When a plan is active, `scaffoldSideBranching` controls the density of smaller l
 
 The plan adds wood through the annual simulation. Fine shoots respond to light, compete for resources, bend and self-prune. Their reach and radius stay limited so they fill the existing crown structure. Obstacles can block a planned path. The number of established planned forks is reported separately from the count measured by radius and remaining reach on the finished tree.
 
+### Size-dependent crown development
+
+Four optional numeric fields extend CDNA1 after the bough controls. All default to zero. Existing strings retain their previous lengths and a tree with the controls off retains the previous growth rules. The fields work through the genome and require no species name checks.
+
+- `leaderReleaseHeight` is the midpoint in metres for a planned tree with positive `scaffoldLeaderRise`. The planner reads the specimen's configured height. A smooth transition runs from half this height threshold to one and a half times the threshold. The juvenile plan carries tiers of subordinate laterals along one tapering axis. As the tree gets larger the clear stem lengthens, the main split moves down relative to the tip, the upper crown expands and more of the encoded fork budget becomes available. The active budget is the nearest integer to `scaffoldPlanForks * progress²`, where progress is the smoothed transition. The reported planned count remains the full budget. Check the established count separately.
+- `crownLayerDepth` (0–1) gives lower arms more horizontal travel with a lower outer tip target. Each arm passes its layer to its descendants. Inner sectors keep their height. The support point limits how low an outer tip can aim.
+- `terminalFan` (0–1) specifies the probability of subdividing each planned tip into a fan of tapered shoots. The extra wood uses the annual growth queue and the obstacle checks. Fans and juvenile laterals do not count as major forks. Higher values can increase both node count and foliage cost substantially.
+- `sprayCompactness` (0–1) reduces the length and spacing of terminal internodes and the scale of native foliage sprays. The effect is strongest on short trees. This field also works without a scaffold.
+
+The planner uses specimen height at the start of a simulation. A sweep across heights samples related forms from the same genome. It does not track individual branches from one size to the next. Requested years in generated reference images remain labels until calibrated against observed trees.
+
+For bare comparisons, turning leaves off disables masking of wood normally concealed by foliage cards and the extra distance limit on near Cambium wood. Projected size still determines the detail tier. Check the gallery tier counts before comparing twig density.
+
 ### Clear stem and crown size on taller trees
 
 `scaffoldCrownLimit` is the maximum height in metres that the planner uses as a scale for the crown. A zero value retains proportional growth and the previous CDNA1 encoding. With a positive limit, a shorter specimen is unchanged. Once the effective DNA height exceeds the limit, additional height extends the clear trunk. Crown width, the height of the first fork within the crown, and the spacing of small laterals use the limited scale. The upper trunk tapers, and `gnarl` allows a seeded bend below the crown. Earlier splits give the daughters more room to grow within a compact crown.
@@ -242,7 +255,7 @@ Run a separate sweep to change native Cambium foliage with the branch structure 
 pnpm --dir packages/trees cambium:calibrate --fill-only --species "Western hemlock,Hawthorn,Oak,Stone pine" --out /tmp/fill-study --seed 635891 --render
 ```
 
-The optional `sprayFill` locus has a range of 0 to 1. Existing CDNA1 strings decode to zero and re-encode at their previous length. Nonzero values use one appended numeric field, so the updated decoder is required. [Spray growth](../src/cambium/sprayFill.ts) estimates crowding near each native shoot using its neighbours in 3D. More open shoots can extend farther. Height and clearance limit that extension. The fixed-branch sweep changes the scale of the entire leafy shoot, including its leaves. It keeps the number of instances, attachment points, directions, wood and simplified clumps unchanged. Larger projected shoots can increase overdraw.
+The optional `sprayFill` locus has a range of 0 to 1. Existing CDNA1 strings decode to zero and re-encode at their previous length. Nonzero values use one appended numeric field, so the updated decoder is required. [Spray growth](../src/cambium/sprayFill.ts) estimates crowding near each native shoot using its neighbours in 3D. More open shoots can extend farther. Height and clearance limit that extension. The fixed-branch sweep changes the scale of the entire leafy shoot, including its leaves. It keeps the number of instances, attachment points, directions, wood and simplified clumps unchanged. It has no effect on the separate shared card recipe. Larger projected shoots can increase overdraw.
 
 The sweep evaluates the starting value plus 0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75 and 1. Fitting and selection reuse one unfilled skeleton per seed. Held-out candidates grow independently from encoded DNA. The report counts evaluated DNA and seed pairs. A tie or selection loss retains the baseline. The normal multi-stage search also varies this locus. It keeps distinct measured parents and reserves low-cost candidates for selection.
 
@@ -273,16 +286,23 @@ The sweep evaluates the starting DNA and the combinations of 0, 0.5 and 1 on fou
 
 A change to the mesh can alter the silhouette while leaving the growth simulation and the projected disk score unchanged. Hold DNA, placement, light and camera fixed, then compare the native WebGPU foliage masks and the reference views. Check an individual shoot with the foliage hidden as well. Extra leaf area can conceal a missing branch.
 
-The [shoot planner](../src/cambium/shoot.ts) uses the existing `shrub-sprig` and `conifer-comb` forms, seed, variant and droop. The detailed shoot has a segmented leader and four staggered arms, each with one side fork. The middle mesh keeps the tip and four arm endpoints. The far mesh uses four aggregate sprays and omits the wood. The growth scaffold and placement budget are independent of these local forks. This path also serves instanced prototypes.
+The [shoot planner](../src/cambium/shoot.ts) uses the existing `shrub-sprig` and `conifer-comb` forms, seed, variant and droop. The detailed shoot has a segmented leader and four staggered arms, each with one side fork. The middle mesh keeps the tip and four arm endpoints. The far mesh uses four aggregate sprays and omits the wood. The growth scaffold and placement budget are independent of these local forks. This path also serves instanced prototypes. The shared card renderer has its own recipe.
 
 | Scanned prototype | Detailed triangles | Middle triangles | Far triangles |
 | --- | ---: | ---: | ---: |
 | Shrub sprig | 272 | 32 | 8 |
 | Conifer comb | 196 | 32 | 8 |
+| Pine tuft | 170 | 22 | 8 |
+
+Scanned `pine-tuft` shoots have a two-segment leader, two staggered pairs of side branches and one raised shoot. Their 22 brushes share these supports. At middle distance the nine brushes attach to the leader and include the side shoots in the image. At long range four brushes carry the silhouette. The tier sizes limit the reach of each brush because the projected needle coverage differs from the area of the rectangular mesh.
+
+For a whole-shoot scan (`tuftPicture`), [the tuft atlas](../src/cambium/tuftAtlas.ts) combines seven smaller copies at upload time inside each original sprite rectangle, rotating the normal detail with the shoots. This uses the existing texture resolution and shader. A form using the same sheet without this treatment gets its own layer. The untextured pine, card and baked needle paths keep their existing designs.
+
+To check a change, use a fixed seed and size for each pair and include a close view, the side, an oblique view from below and a longer view. Compare the actual twig transforms and skeleton as well as fork counts. Inspect the young stages for excess density and the oldest trees for bare lower branches.
 
 [Mesh generation](../src/cambium/twigs.ts) locates the scan's base pixel in the folded surface and translates the blade to its bud. When compensating for lost area at distance, scale around that bud. The [attachment tests](../test/cambium-shoots.test.mjs) recover the point independently from the indexed UV triangles. Run them with `node --test test/cambium-shoots.test.mjs` from the trees package. They check unanimated geometry. Triangle counts alone do not measure fragment overdraw or frame time.
 
-When changing prototype geometry, update the Cambium recipe number in `scansSigOf`. A pack with a previous recipe can still supply compatible grown variants, but the renderer must rebuild its mesh bank.
+When changing prototype geometry, update both the native Cambium and instanced recipe numbers in `scansSigOf`. A pack with a previous recipe can still supply compatible grown variants, but the renderer must rebuild its mesh bank.
 
 ### Crown layers and transmitted skylight
 
@@ -313,3 +333,16 @@ pnpm --dir packages/trees cambium:calibrate --boughs --species "Hawthorn,Western
 ```
 
 The sweep tests the starting DNA and the nine pairs from 0, 0.5 and 1, keeping all other genes fixed. Supply `--baseline <path>` to start from a prior mapping of names to codes. Use `--all` in place of `--species` to cover all non-palms. Add `--render` for a gallery. The ordinary multi-stage search can also change both controls. The test set has twelve placements per species after fitting and selection. Inspect `checks_passed` in `summary.csv` and compare rendered trees with references before using a candidate. Geometry scores alone can reward unwanted gaps or loss of middle branches. No mode writes candidates into the catalogue.
+
+### Comparing planned crowns at different sizes
+
+Four optional CDNA1 values range from zero to one. Leaving all four at zero preserves the previous encoding. These controls work across species. They do not change the planned fork budget.
+
+- `stemDrift` moves the first crotch off the root axis. Rising leaders inherit part of the displacement, then turn toward their own sectors. A specified clear stem keeps its alignment.
+- `stemMaturation` lets diameter catch up with height as the leaders develop. It needs both `stemDiameterRatio` and `leaderReleaseHeight`. Host-supplied stem dimensions take precedence.
+- `crownLobing` gives the daughters of each leader arm a shared elevation and narrower angular spread. It also varies the path through successive forks.
+- `lowerBoughRetention` keeps the lowest leader arms spreading in their own layer. With `scaffoldCrownLimit` set, the effect increases as height approaches that limit.
+
+For a comparison, hold seed, size, lens, lighting and foliage settings fixed. Render the previous DNA with both renderers before scoring a new DNA. Compare each height separately. A better mean can conceal an undersized middle crown. Reserve a second side and an oblique underside for visual checks. Sizes are inputs and AI prompt ages are descriptive.
+
+Bare inspection uses near wood. A clothed tree at the same camera can use middle wood. For planned crowns the middle mesh retains paths to within 5% of tree height along the skeleton from each tip, even if the parent limb falls below the trunk-relative radius cutoff. Fine supports use camera-facing ribbons with a minimum width at this tier. Count their triangles separately. To check connectivity, walk each shoot attachment toward the root until a retained segment is found, then measure the distance between the two nodes. This measures CPU geometry. Inspect the rendered image as well because subpixel fading can hide a retained segment.

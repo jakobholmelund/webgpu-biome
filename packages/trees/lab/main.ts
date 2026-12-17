@@ -296,7 +296,11 @@ async function start() {
   const compareLayoutAsked = query.get("compareLayout");
   const initialCompareLayout: CompareLayout =
     COMPARE_LAYOUTS.some(([, k]) => k === compareLayoutAsked) ? (compareLayoutAsked as CompareLayout) : "trio";
+  type FoliageMode = NonNullable<TreesOptions["foliage"]>;
+  const foliageQuery = query.get("foliage");
+  const requestedFoliage: FoliageMode | null = foliageQuery === "instanced" || foliageQuery === "shared" || foliageQuery === "native" ? foliageQuery : null;
   const compareCfg = {
+    foliage: (requestedFoliage ?? "shared") as FoliageMode,
     layout: initialCompareLayout,
     seed: Number.isFinite(Number(query.get("seed"))) ? Math.max(0, Math.round(Number(query.get("seed")))) : 0,
     gapScale: 1,
@@ -487,13 +491,15 @@ async function start() {
     const vis = visibleCompareEntries();
     return vis.length > 0 ? vis.map((e) => e.trees) : [compareSet.cambium.trees];
   };
+  // Keep the optional baked pine pass identical for every slot in a shared comparison.
+  const foliageMode = (): FoliageMode => state.scene === "compare" ? compareCfg.foliage : requestedFoliage ?? "native";
   const makeScanOpts = (model: TreeGrowthModel, looksMap: Record<string, Partial<ScanLook>>) =>
     scansCfg.enabled
       ? {
           barkSize: scansCfg.barkSize,
           ...(scansCfg.leafCell > 0 ? { leafCell: scansCfg.leafCell } : {}),
           ...(Object.keys(looksMap).length > 0 ? { looks: looksMap } : {}),
-          ...((bakedPineOverride ?? (model === "seasonal" || model === "cambium")) ? { bakedPineShoots: true } : {}),
+          ...((bakedPineOverride ?? (foliageMode() === "native" && model !== "classic")) ? { bakedPineShoots: true } : {}),
         }
       : false;
 
@@ -691,6 +697,7 @@ async function start() {
           const m0 = performance.now();
           const made = createTrees({
             growthModel: model,
+            foliage: compareCfg.foliage,
             ...(model === "cambium" && cambiumOpts ? { cambium: cambiumOpts } : {}),
             ...(model === "seasonal" && seasonalOpts ? { seasonal: seasonalOpts } : {}),
             trees: instances,
@@ -785,6 +792,7 @@ async function start() {
       }));
       const made = createTrees({
         growthModel: "cambium",
+        foliage: foliageMode(),
         grow: (spArg) => groveBySpecies.get(spArg) ?? groveTrees[fallbackIdx++ % groveTrees.length],
         trees: groveInstances,
         species: groveSpecies,
@@ -858,6 +866,7 @@ async function start() {
       state.scene === "nursery" ? { ...scanLooks, ...nurseryCohort.scanLooks } : scanLooks;
     const cookOpts: TreesOptions = {
       growthModel: state.growthModel,
+      foliage: foliageMode(),
       ...(state.growthModel === "cambium" && cambiumOpts ? { cambium: cambiumOpts } : {}),
       ...(state.growthModel === "seasonal" && seasonalOpts ? { seasonal: seasonalOpts } : {}),
       trees: treeInput,
@@ -2806,6 +2815,18 @@ async function start() {
     (k) => void applyCompareLayout(k),
   );
 
+  const refreshCompareFoliage = segment(
+    el("compare-foliage"),
+    [["Shared cards", "shared"], ["3D twigs", "instanced"], ["Grower defaults", "native"]] as [string, FoliageMode][],
+    () => compareCfg.foliage,
+    (mode) => {
+      if (mode === compareCfg.foliage) return;
+      compareCfg.foliage = mode;
+      refreshCompareFoliage();
+      void regrow();
+    },
+  );
+
   const refreshCompareFocusUi = segment(
     el("compare-focus"),
     [
@@ -3040,6 +3061,8 @@ async function start() {
     el("compare-gap-row").hidden = compareCfg.layout === "stack";
 
     refreshCompareLayoutUi();
+    el("compare-foliage").hidden = state.look !== "real";
+    refreshCompareFoliage();
     refreshCompareFocusUi();
     refreshCompareOverlaysUi();
 
@@ -4316,6 +4339,8 @@ async function start() {
     const q = new URLSearchParams();
     q.set("scene", state.scene);
     if (state.scene === "compare" && compareCfg.layout !== "trio") q.set("compareLayout", compareCfg.layout);
+    if (state.scene === "compare" || requestedFoliage) q.set("foliage", foliageMode());
+    if (bakedPineOverride !== null) q.set("bakedPine", bakedPineOverride ? "1" : "0");
     if (state.growthModel !== "classic") q.set("growth", state.growthModel);
     if (variants.seed || query.has("seed")) q.set("seed", String(variants.seed ?? 0));
     if (query.has("fresh")) q.set("fresh", "1");

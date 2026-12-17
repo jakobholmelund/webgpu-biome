@@ -180,8 +180,8 @@ export interface CambiumButtressLobe {
   amp: number;
 }
 
-/** Per-twig native 3D shoot placement & light data carried on Cambium `GrownTree`. */
-export interface CambiumNativeTwigData {
+/** Per-shoot placement, wind attachment and light in the grown variant's coordinates. */
+export interface TwigInstances {
   count: number;
   nodeIndex: Int32Array;
   boneT: Float32Array;
@@ -203,6 +203,9 @@ export interface CambiumNativeTwigData {
   variant: Uint8Array;
   sunVis4: Float32Array;
 }
+
+/** Compatibility name for native growth data and existing cooked trees. */
+export type CambiumNativeTwigData = TwigInstances;
 
 /** 3D voxelized canopy radiative light volume baked during Cambium growth. */
 export interface CambiumLightVolumeData {

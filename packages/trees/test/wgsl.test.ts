@@ -436,7 +436,12 @@ test("a stand-in (createTreesStandIn) draws with its set's own render shaders, w
   }
 });
 
-test("Cambium compute, split twig near/far, and bake WGSL shaders compile within WebGPU 8-storage-buffer limit", () => {
+for (const instanced of [false, true]) {
+  const source = instanced ? "shared" : "cambium";
+  test(`${source} compute, split twig near/far, and bake WGSL shaders compile within WebGPU 8-storage-buffer limit`, () => checkTwigShaders(instanced, source));
+}
+
+function checkTwigShaders(instanced: boolean, source: string) {
   const renderer = makeMockRenderer();
   const capturedComputes: THREE.Node[] = [];
   const capturedRenders: { sc: THREE.Scene; cm: THREE.Camera; rt: THREE.RenderTarget | null }[] = [];
@@ -454,9 +459,10 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
       { x: 14, y: 0, z: -56, species: 1 },
     ],
     species: [ALL_SPECIES[0], ALL_SPECIES[5]],
-    growthModel: "cambium",
+    growthModel: instanced ? "classic" : "cambium",
+    foliage: instanced ? "instanced" : "native",
     look: "real",
-    scans: false,
+    scans: instanced ? {} : false,
     world: {
       air: atm.air,
       ground: (xz) => xz.x.mul(0.05),
@@ -476,8 +482,18 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
   t.setDepthTexture(dt);
   t.update(renderer, cam, 1.1);
 
+  if (instanced) {
+    const shoots = t.object.children.filter(mesh => mesh.name.startsWith("trees-shared-twig-"));
+    assert.ok(shoots.length && shoots.every(mesh => mesh.visible));
+    t.setShadowPass(true);
+    t.update(renderer, cam, 1.1);
+    assert.ok(shoots.every(mesh => !mesh.visible), "close detail cannot change either sun map");
+    t.setShadowPass(false);
+    assert.ok(shoots.every(mesh => mesh.visible));
+  }
+
   const uniqueComputes = [...new Set(capturedComputes)];
-  assert.ok(uniqueComputes.length > 0, "Cambium compute passes executed");
+  assert.ok(uniqueComputes.length > 0, `${source} compute passes executed`);
   for (const [idx, comp] of uniqueComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -487,8 +503,8 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
     b.compute = comp;
     b.build();
     const stor = (b.computeShader.match(/var<storage/g) || []).length;
-    assert.ok(stor <= 8, `cambium compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
-    assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `cambium compute[${idx}] has shadowed nested loop variable i`);
+    assert.ok(stor <= 8, `${source} compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
+    assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `${source} compute[${idx}] has shadowed nested loop variable i`);
   }
 
   let sawNearTwigMat = false;
@@ -498,8 +514,8 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
     renderer.setRenderTarget(null);
     const mesh = child as THREE.Mesh;
     const matName = (mesh.material as THREE.Material).name;
-    if (matName === "trees-cambium-twigs-near") sawNearTwigMat = true;
-    if (matName === "trees-cambium-twigs-far") sawFarTwigMat = true;
+    if (matName === `trees-${source}-twigs-near`) sawNearTwigMat = true;
+    if (matName === (instanced ? "trees-shared-twigs-reduced" : "trees-cambium-twigs-far")) sawFarTwigMat = true;
     const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
       scene: THREE.Scene;
       camera: THREE.Camera;
@@ -515,16 +531,16 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
     b.context.material = mesh.material;
     b.build();
     const vAttrs = Object.keys(mesh.geometry.attributes).length;
-    assert.ok(vAttrs <= 8, `cambium ${mesh.name} binds ${vAttrs} vertex buffers (> 8 limit)`);
+    assert.ok(vAttrs <= 8, `${source} ${mesh.name} binds ${vAttrs} vertex buffers (> 8 limit)`);
     const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
     const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
-    assert.ok(vStor <= 8, `cambium ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
-    assert.ok(fStor <= 8, `cambium ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
+    assert.ok(vStor <= 8, `${source} ${mesh.name} vertex binds ${vStor} storage buffers (> 8)`);
+    assert.ok(fStor <= 8, `${source} ${mesh.name} fragment binds ${fStor} storage buffers (> 8)`);
   }
-  assert.ok(sawNearTwigMat, "cambium near twig material compiled");
-  assert.ok(sawFarTwigMat, "cambium far twig material compiled");
+  assert.ok(sawNearTwigMat, `${source} near twig material compiled`);
+  assert.ok(sawFarTwigMat, `${source} far twig material compiled`);
 
-  assert.ok(capturedRenders.length > 0, "cambium baked impostor render pass executed");
+  assert.ok(capturedRenders.length > 0, `${source} baked impostor render pass executed`);
   const { sc, cm, rt } = capturedRenders[0];
   renderer.setRenderTarget(rt);
   for (const child of sc.children) {
@@ -545,11 +561,11 @@ test("Cambium compute, split twig near/far, and bake WGSL shaders compile within
     b.build();
     const vStor = (b.vertexShader.match(/var<storage/g) || []).length;
     const fStor = (b.fragmentShader.match(/var<storage/g) || []).length;
-    assert.ok(vStor <= 8 && fStor <= 8, `cambium bake ${mesh.name} exceeds 8 storage buffers`);
+    assert.ok(vStor <= 8 && fStor <= 8, `${source} bake ${mesh.name} exceeds 8 storage buffers`);
   }
   renderer.setRenderTarget(null);
 
   dt.dispose();
   t.dispose();
   atm.dispose();
-});
+}

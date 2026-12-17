@@ -317,6 +317,8 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 26, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionCards: 2, cushionSize: 2.25 },
   // (Its own very thick dark ridged bark, reddish in the furrows.)
   "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needlesPerFascicle: 3, needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
+  // Proxy scans. Monterey has the furrowed bark, Torrey the long flexible needles.
+  "Canary Island pine": { bark: "montereyPine", leaves: "torreyPine", leafCm: 46, spray: "tufts", needlesPerFascicle: 3, needleCm: 24, brush: 1.45, cushionSize: 1.12, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.33, tuftFan: 3 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
   // shoot pictures, `tuftPicture`, the brush two thirds of the picture.)
   "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needlesPerFascicle: 5, needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },

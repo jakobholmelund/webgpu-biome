@@ -9,9 +9,11 @@ import { type Stand } from "./stand.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, speciesToCambiumDna } from "./cambium/dna.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
-import { type CambiumTree, type GroveMemberSpec, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
+import { type CambiumTree, type GroveMemberSpec, type SimulateTreeOptions, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
 
 export interface CambiumGrowthOptions {
+  /** Observe one tree before final fitting. Ignored for palms. */
+  onGrowthYear?: SimulateTreeOptions["onGrowthYear"];
   /** Optional annual flush count override. Omit to scale automatically from target size. */
   years?: number;
   /** Keep one upright lower bole below `max(crownBase, 1.3716)` compatible with a host Raile stump collider. */
@@ -436,7 +438,20 @@ function fitCambiumToGrownTree(
   const skKids = new Uint8Array(skCount);
   for (let i = 1; i < skCount; i++) if (sk.parent[i] >= 0) skKids[sk.parent[i]] = 1;
 
-  const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 : size.trunkRadius;
+  // The same diameter/height ratio makes young axes excessively stout.
+  // Allow the diameter to catch up as the released leaders accumulate load.
+  const release = sim.dna.leaderReleaseHeight ?? 0;
+  const maturity = release > 0 ? clamp(size.height / (2.5 * release), 0, 1.35) : 1;
+  const girth = 1 + (sim.dna.stemMaturation ?? 0) * 0.62 * (maturity - 1);
+  // Early radial growth can lag extension. Fade this response out by leader release.
+  const youth = release > 0 ? clamp(1 - size.height / release, 0, 1) : 0;
+  const slender = 1 - (sim.dna.juvenileSlenderness ?? 0) * youth * (2 - youth) * 0.75;
+  // Extra radial growth on old boles tapers out above the first junction.
+  // Keep the limb scale tied to the original demand so thicker trunks do
+  // not also turn every distal axis into heavy wood.
+  const late = diameterRatio && release > 0 ? clamp((size.height / release - 1) / 1.75, 0, 1) : 0;
+  const boleScale = 1 + (sim.dna.lateGirth ?? 0) * 0.60 * late ** 3;
+  const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 * girth * slender : size.trunkRadius;
   const rScale = clamp(targetRadius / Math.sqrt(areaAtBreast), 0.25, 3.2);
   // Primary boughs share part of the extra girth, tapering toward tip scale.
   const limbScale = diameterRatio ? Math.pow(rScale, 0.72) * Math.pow(iso, 0.28) : rScale;
@@ -444,10 +459,11 @@ function fitCambiumToGrownTree(
   const maxTerminalR = isPine ? 0.0052 : 0.0042;
   for (let i = 0; i < skCount; i++) {
     if (sk.order[i] === 0) {
-      sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale);
+      sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale * boleScale);
     } else {
       const ordBlend = clamp((sk.order[i] - 1) / 2.2, 0, 1);
-      const s = limbScale * (1 - ordBlend) + tipScale * ordBlend;
+      const inherited = 1 + (boleScale - 1) * 0.68 * (1 - ordBlend);
+      const s = limbScale * inherited * (1 - ordBlend) + tipScale * ordBlend;
       let r = Math.max(0.0015, sk.radius[i] * s);
       if (!skKids[i] && sk.order[i] >= 2) r = Math.min(r, maxTerminalR);
       sk.radius[i] = r;
@@ -1291,6 +1307,7 @@ export function growCambiumTree(
   const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
   const sim = simulateCambiumTree(dna, seed, {
     years,
+    onGrowthYear: options.onGrowthYear,
     stand,
     targetSize: target,
     obstacles: options.obstacles,
