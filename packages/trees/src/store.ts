@@ -5,10 +5,10 @@
 
 /**
  * The version of what this library makes, part of every key: package.json's version at the release that last
- * changed it. The 0.5.5 key includes the photo-calibrated Cambium crowns.
+ * changed it. The 0.5.6 key includes the Cambium growth updates and instanced foliage.
  * Never newer than package.json's (test/store.test.ts).
  */
-export const TREES_VERSION = "0.5.5";
+export const TREES_VERSION = "0.5.6";
 
 const DB_NAME = "webgpu-trees";
 const STORE = "made";
