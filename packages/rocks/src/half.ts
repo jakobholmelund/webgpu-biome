@@ -55,19 +55,28 @@ const Float16 = (globalThis as { Float16Array?: Float16ArrayCtor }).Float16Array
  */
 export function halfAttribute(array: Float32Array, size: number): THREE.BufferAttribute {
   const width = size === 3 ? 4 : size;
-  let from: Float32Array = array;
-  if (width !== size) {
+  if (Float16) {
+    if (width === size) return new THREE.BufferAttribute(new Float16(array) as unknown as THREE.TypedArray, width);
     const n = array.length / size;
-    from = new Float32Array(n * width);
+    const out = new Float16(n * width) as unknown as Float32Array;
     for (let i = 0, j = 0; i < array.length; i += size, j += width) {
-      from[j] = array[i];
-      from[j + 1] = array[i + 1];
-      from[j + 2] = array[i + 2];
+      out[j] = array[i];
+      out[j + 1] = array[i + 1];
+      out[j + 2] = array[i + 2];
+    }
+    return new THREE.BufferAttribute(out as unknown as THREE.TypedArray, width);
+  }
+  const n = array.length / size;
+  const bits = new Uint16Array(n * width);
+  if (width === size) {
+    for (let i = 0; i < array.length; i++) bits[i] = toHalf(array[i]);
+  } else {
+    for (let i = 0, j = 0; i < array.length; i += size, j += width) {
+      bits[j] = toHalf(array[i]);
+      bits[j + 1] = toHalf(array[i + 1]);
+      bits[j + 2] = toHalf(array[i + 2]);
     }
   }
-  if (Float16) return new THREE.BufferAttribute(new Float16(from) as unknown as THREE.TypedArray, width);
-  const bits = new Uint16Array(from.length);
-  for (let i = 0; i < from.length; i++) bits[i] = toHalf(from[i]);
   return new THREE.Float16BufferAttribute(bits, width);
 }
 

@@ -15,7 +15,20 @@ import {
   packFlora,
 } from "../src/index.ts";
 import { FLORA_PASSES } from "../src/engine.ts";
-import { fromHalf, toHalf } from "../src/half.ts";
+import { fromHalf, halfAttribute, toHalf } from "../src/half.ts";
+import {
+  addCuppedBlossom,
+  addQuad,
+  clamp,
+  clampInt,
+  createBuilder,
+  finalizeGeometry,
+  hash01,
+  jitter,
+  pushVertex,
+  qualityIndex,
+  setVertexSkin,
+} from "../src/meshBuilder.ts";
 
 function makeMockRenderer() {
   Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
@@ -265,4 +278,54 @@ test("setInstances capacity growth after freedOnceDrawn preserves shared geometr
   set.showFlora([0]);
   set.showFlora(null);
   set.moved();
+});
+
+test("halfAttribute packs 3-component attributes directly into 4-wide half-float storage with zero padding", () => {
+  const src3 = new Float32Array([0.5, -1.25, 3.75, -0.125, 2.5, 0.25]);
+  const attr3 = halfAttribute(src3, 3);
+  assert.equal(attr3.itemSize, 4);
+  assert.equal(attr3.count, 2);
+  assert.equal(attr3.array.length, 8);
+  const arr3 = attr3.array as unknown as ArrayLike<number>;
+  const decode = (v: number) => (arr3 instanceof Uint16Array ? fromHalf(v) : v);
+  assert.ok(Math.abs(decode(arr3[0]) - 0.5) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[1]) - (-1.25)) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[2]) - 3.75) < 1e-4);
+  assert.equal(decode(arr3[3]), 0);
+  assert.ok(Math.abs(decode(arr3[4]) - (-0.125)) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[5]) - 2.5) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[6]) - 0.25) < 1e-4);
+  assert.equal(decode(arr3[7]), 0);
+
+  const src2 = new Float32Array([0.25, 0.75, 1.5, -0.5]);
+  const attr2 = halfAttribute(src2, 2);
+  assert.equal(attr2.itemSize, 2);
+  assert.equal(attr2.count, 2);
+  assert.equal(attr2.array.length, 4);
+});
+
+test("meshBuilder exports construct valid BufferGeometry and preserve clamping modes", () => {
+  assert.equal(qualityIndex("low"), 0);
+  assert.equal(qualityIndex("medium"), 1);
+  assert.equal(qualityIndex("high"), 2);
+  assert.equal(qualityIndex("hero"), 3);
+  assert.equal(clamp(1.5, 0, 1), 1);
+  assert.equal(clampInt(2.6, 1, 5), 3);
+  assert.ok(hash01(7) >= 0 && hash01(7) < 1);
+  assert.ok(jitter(3, 5) >= -1 && jitter(3, 5) <= 1);
+
+  const b = createBuilder(1, 1, "forb", 2, 0, "low");
+  const v0 = pushVertex(b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+  const v1 = pushVertex(b, 0, 0.1, 0, 0, 1, 0, 1, 1, 0, 0);
+  setVertexSkin(b, v0, 0, 0, 0, 1, 1.12, -0.2, 2);
+  setVertexSkin(b, v1, 0, 0, 0, 1, 1.12, -0.2, 2, false);
+  assert.deepEqual(b.skins.slice(0, 4), [1, 1, 0, 1]);
+  assert.deepEqual(b.skins.slice(4, 8), [1, 1.12, -0.2, 2]);
+
+  addQuad(b, [-0.1, 0, 0], [0.1, 0, 0], [-0.1, 0.2, 0], [0.1, 0.2, 0], [0, 0, 1], 1, 0);
+  addCuppedBlossom(b, 0, 0.2, 0, 0, 1, 0, 0.08, 0, 2, 0, 5);
+  const geo = finalizeGeometry(b);
+  assert.ok(geo.getAttribute("position").count > 6);
+  assert.ok(geo.getAttribute("aFloraAo").count === geo.getAttribute("position").count);
+  geo.dispose();
 });

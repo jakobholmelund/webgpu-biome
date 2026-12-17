@@ -15,7 +15,7 @@ import {
   packRocks,
 } from "../src/index.ts";
 import { ROCK_PASSES } from "../src/engine.ts";
-import { fromHalf, toHalf } from "../src/half.ts";
+import { fromHalf, halfAttribute, toHalf } from "../src/half.ts";
 
 function makeMockRenderer() {
   Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
@@ -237,4 +237,28 @@ test("setInstances capacity growth after freedOnceDrawn preserves shared geometr
   set.showRocks([0]);
   set.showRocks(null);
   set.moved();
+});
+
+test("halfAttribute packs 3-component attributes directly into 4-wide half-float storage with zero padding", () => {
+  const src3 = new Float32Array([0.5, -1.25, 3.75, -0.125, 2.5, 0.25]);
+  const attr3 = halfAttribute(src3, 3);
+  assert.equal(attr3.itemSize, 4);
+  assert.equal(attr3.count, 2);
+  assert.equal(attr3.array.length, 8);
+  const arr3 = attr3.array as unknown as ArrayLike<number>;
+  const decode = (v: number) => (arr3 instanceof Uint16Array ? fromHalf(v) : v);
+  assert.ok(Math.abs(decode(arr3[0]) - 0.5) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[1]) - (-1.25)) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[2]) - 3.75) < 1e-4);
+  assert.equal(decode(arr3[3]), 0);
+  assert.ok(Math.abs(decode(arr3[4]) - (-0.125)) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[5]) - 2.5) < 1e-4);
+  assert.ok(Math.abs(decode(arr3[6]) - 0.25) < 1e-4);
+  assert.equal(decode(arr3[7]), 0);
+
+  const src2 = new Float32Array([0.25, 0.75, 1.5, -0.5]);
+  const attr2 = halfAttribute(src2, 2);
+  assert.equal(attr2.itemSize, 2);
+  assert.equal(attr2.count, 2);
+  assert.equal(attr2.array.length, 4);
 });
