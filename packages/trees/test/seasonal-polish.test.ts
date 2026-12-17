@@ -10,7 +10,7 @@ import { OPEN_STAND } from "../src/stand.ts";
 import type { Skeleton } from "../src/tree.ts";
 
 const CROWN_PINES = ["Stone pine", "Aleppo pine", "Scots pine", "Monterey pine", "Torrey pine"] as const;
-const WHORLED_PINES = ["Corsican pine", "Eastern white pine"] as const;
+const WHORLED_PINES = ["Canary Island pine", "Corsican pine", "Eastern white pine"] as const;
 const SHRUBS = ["Shrub", "Gorse", "Sea buckthorn", "Elder", "Scotch broom", "Blackthorn"] as const;
 
 function trunkRadiusAt(sk: Skeleton, height: number): number {
@@ -64,7 +64,7 @@ test("conifer and pine saplings scale skeleton density, flushes, and clump budge
   }
 });
 
-test("all 7 pine species clear 3D contacts, preserve DBH, and enable joinedForks on crown pines only", () => {
+test("all 8 pine species clear 3D contacts, preserve DBH, and enable joinedForks on crown pines only", () => {
   for (const name of [...CROWN_PINES, ...WHORLED_PINES]) {
     const sp = ALL_SPECIES.find((s) => s.name === name)!;
     const isCrown = (CROWN_PINES as readonly string[]).includes(name);

@@ -1,4 +1,4 @@
-import type { Skeleton, CambiumNativeTwigData } from "../tree.ts";
+import type { Skeleton, TwigInstances } from "../tree.ts";
 
 /**
  * Give open sprays more growing room. Sample neighbouring foliage at the
@@ -6,7 +6,7 @@ import type { Skeleton, CambiumNativeTwigData } from "../tree.ts";
  * All queries use the original scales so the result is independent of order.
  * Neither the attachment nor the number of shoots changes.
  */
-export function fillSprays(t: CambiumNativeTwigData, sk: Skeleton, height: number, strength: number): void {
+export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, strength: number): void {
   if (!strength || !t.count) return;
   const n = t.count;
   const x = new Float32Array(n), y = new Float32Array(n), z = new Float32Array(n);

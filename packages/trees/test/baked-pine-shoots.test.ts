@@ -37,11 +37,12 @@ const EXPECTED_PINES = [
   "Scots pine",
   "Monterey pine",
   "Torrey pine",
+  "Canary Island pine",
   "Corsican pine",
   "Eastern white pine",
 ];
 
-test("isBakedPineSpecies identifies the 7 pine tree species and excludes shrubs/broadleaves/conifer sprays/palms", () => {
+test("isBakedPineSpecies identifies the 8 pine tree species and excludes shrubs/broadleaves/conifer sprays/palms", () => {
   const matched = ALL_SPECIES.filter((sp) => isBakedPineSpecies(sp, scanLookOf(sp))).map((sp) => sp.name);
   assert.deepEqual(matched.sort(), [...EXPECTED_PINES].sort());
   for (const name of ["Gorse", "Oak", "Spruce", "Canary date palm", "Silver birch"]) {
@@ -50,7 +51,7 @@ test("isBakedPineSpecies identifies the 7 pine tree species and excludes shrubs/
   }
 });
 
-test("createTrees with bakedPineShoots covers all 7 pine species and mixed stands with zero leaked state", () => {
+test("createTrees with bakedPineShoots covers all 8 pine species and mixed stands with zero leaked state", () => {
   const renderer = makeMockRenderer();
   const cam = new THREE.PerspectiveCamera(45, 1.5, 0.05, 500);
   cam.position.set(0, 7, 15);
@@ -68,7 +69,7 @@ test("createTrees with bakedPineShoots covers all 7 pine species and mixed stand
   assert.equal(classic.bakedPineStats(), null);
   classic.dispose();
 
-  // All 7 pines individually at approach distance.
+  // All 8 pines individually at approach distance.
   for (const name of EXPECTED_PINES) {
     const sp = ALL_SPECIES.find((s) => s.name === name)!;
     const trees = createTrees({

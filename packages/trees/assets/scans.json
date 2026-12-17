@@ -658,7 +658,8 @@
         "origin": "generated",
         "look": "very thick dark grey-brown to near black bark, long rough ridges between deep furrows, reddish in their bottoms (an old Monterey pine's)",
         "for": [
-          "Monterey pine"
+          "Monterey pine",
+          "Canary Island pine"
         ],
         "source": "ai_montereypine_bark"
       },
@@ -3571,7 +3572,8 @@
         ],
         "look": "Torrey pine shoots: a stout twig ending in a brush of long grey-green needles",
         "for": [
-          "Torrey pine"
+          "Torrey pine",
+          "Canary Island pine"
         ],
         "source": "ai_torrey_shoot"
       },

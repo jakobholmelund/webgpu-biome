@@ -57,7 +57,7 @@ test("every scanned petiole touches its support, including after area compensati
   for (const [index,sp] of ALL_SPECIES.entries()) {
     if (sp.architecture === "palm") continue;
     const dna = speciesToCambiumDna(sp), form = dna.twigForm;
-    if (!forms.includes(form)) continue;
+    if (!forms.includes(form) && form !== "pine-tuft") continue;
     const scan = scanLookOf(sp), sheet = leafSet(scan.leaves);
     const seed = 713+31*index;
     const options = {seed,leafSet:sheet,leafDroop:dna.leafDroop,tipRadiusM:dna.tipRadiusMm/1000,leafScaleCm:scan.leafCm};
@@ -66,11 +66,18 @@ test("every scanned petiole touches its support, including after area compensati
       const tier = lod ? buildTwigPrototypesLod(form,lod,3,options,near) : near;
       for (const [v,p] of tier.entries()) {
         const name = sp.name+" / "+lod+" / "+v;
-        assert.equal(p.triangleCount,[form==="shrub-sprig" ? 272 : 196,32,8][lod],name);
+        const triangles = form === "pine-tuft" ? [170,22,8] : [form==="shrub-sprig" ? 272 : 196,32,8];
+        assert.equal(p.triangleCount,triangles[lod],name);
         assert.ok(p.uv.every(x => x>=0 && x<=1),name);
         assert.ok(p.position.every(Number.isFinite),name);
         assert.ok(p.index.every(i => i<p.vertexCount),name);
         const plan = planShoot(form,seed+394*v,dna.leafDroop,lod);
+        if (form === "pine-tuft" && lod < 2) {
+          for (const bud of plan.buds) assert.ok(plan.stems.some(stem=>onStem(bud.origin,stem)),name);
+          for (const [k,stem] of plan.stems.entries()) {
+            if (k) assert.ok(plan.stems.slice(0,k).some(parent=>onStem(stem.a,parent)),name);
+          }
+        }
         let tri = p.index.findIndex(j => p.aLeafMeta[4*j] === 1);
         for (const [j,bud] of plan.buds.entries()) {
           const sprite = sheet.sprites[(j+v*3)%sheet.sprites.length];
@@ -87,5 +94,35 @@ test("every scanned petiole touches its support, including after area compensati
 
 test("cooked prototype banks from before the branching change are stale", () => {
   assert.notEqual(scansSigOf(false,"real","cambium"),"real:none:twigs-2");
-  assert.notEqual(JSON.parse(scansSigOf({},"real","cambium")).twigRecipe,2);
+  assert.notEqual(scansSigOf(false,"real","classic","instanced"),"real:none:instanced-1");
+  assert.ok(JSON.parse(scansSigOf({},"real","cambium")).twigRecipe >= 4);
+  assert.ok(JSON.parse(scansSigOf({},"real","seasonal","instanced")).instanced >= 3);
+  assert.equal(scansSigOf(false,"real","cambium","shared"),"real:none:shared");
+});
+
+test("tuft compositing keeps the anchor and sheet gutters and rotates normal detail", async () => {
+  const { clusterTufts } = await import("../src/cambium/tuftAtlas.ts");
+  const size = 64;
+  const set = { size: [size,size], meanLinear: [0.2,0.3,0.1],
+    sprites: [{x:8,y:4,w:48,h:56,base:[24,54],tip:[24,2],size:1}] };
+  function bake() {
+    const a = new Uint8Array(size*size*4), n = a.slice();
+    for (let y=5; y<59; y++) for (let x=30; x<34; x++) {
+      const i = (y*size+x)*4;
+      a.set([76,144,55,255],i);
+      n.set([180,128,232,255],i);
+    }
+    clusterTufts(set,size,a,n);
+    return {a,n};
+  }
+  const {a,n} = bake();
+  assert.deepEqual(bake(),{a,n});
+  assert.ok(a[(57*size+32)*4+3]>0);
+  let lateral = 0;
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    const i = (y*size+x)*4;
+    if (x<8 || x>=56 || y<4 || y>=60) assert.deepEqual([...a.slice(i,i+4), ...n.slice(i,i+4)],Array(8).fill(0));
+    if (Math.abs(x-32)>4 && a[i+3] && n[i+1]!==128) lateral++;
+  }
+  assert.ok(lateral>10);
 });

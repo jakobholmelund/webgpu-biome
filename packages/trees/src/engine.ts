@@ -63,14 +63,17 @@ import {
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
-import { BOUGH_HANDOFF, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type LeafSet, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
-import { CAMBIUM_SUN_CARDINALS, type TwigForm, buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
+import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS } from "./canopy.ts";
+import { clusterTufts } from "./cambium/tuftAtlas.ts";
+import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
+import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
@@ -143,11 +146,14 @@ const CLOSE_DISTANCE = 15;
 const NEEDLE_CLOSE_DISTANCE = 8;
 const ENGINE_MAX_BONES = 64;
 /**
- * Wood thinner than the first (px across) is shrunk to nothing, and drawn whole from the second: a twig thinner
+ * By default wood thinner than the first (px across) is shrunk to nothing, and drawn whole from the second: a twig thinner
  * than half a pixel shows only as a line blinking in and out between pixels as the eye moves. A band of the
  * near wood whose thickest is under the first where its tree comes nearest the eye is not drawn at all.
  */
 const KEEP_THIN = [0.25, 0.6] as const;
+// The bare near tier can still cover part of a pixel with a fine ribbon.
+// Use the same lower bound for whole-band rejection and per-vertex fading.
+const BARE_RIBBON_FADE = [0.05, 0.14] as const;
 /** The least of the sky a stand leaves anywhere (engine.ts `standOn`). */
 const STAND_SKY = 0.22;
 /** Rows (vec4) a tree has in the shaders' list of trees. */
@@ -188,6 +194,9 @@ const SHEET_GONE: [number, number] = [1.6, 0.6];
 const MARK_TONE_MEAN = 0.82;
 /** How much of a tier's hand-over each realistic piece of leaves takes to grow in or shrink away (`pieceShare`). */
 const PIECE_BAND = 0.3;
+// A staggered reveal along each spray, with some overlap between neighbouring leaves.
+const SPRAY_REVEAL = 0.28;
+const LEAF_REVEAL = 0.12;
 /** How much less a weeping tree's sprays hang over its crown's top (`FixedCards.hangTop`). */
 const WEEPING_HANG_TOP = 0.6;
 /** How far a pine card's alpha is left soft rather than sharpened at the cut, and how steep it is then about the cut. */
@@ -411,6 +420,13 @@ export interface TreesOptions {
   grow?: (species: TreeSpecies, size: TreeSize, seed: number, stand?: Stand) => GrownTree;
   /** Built-in grower for shared variants. Defaults to classic. An explicit grow callback takes precedence. */
   growthModel?: TreeGrowthModel;
+  /**
+   * Real look only. "shared" dresses every grower's clumps with the same species scans, cards and
+   * close shoots. "native" (default) keeps grower-specific grafts, scan recipes and Cambium twigs.
+   * "instanced" keeps shared cards for coverage and draws close 3D twigs with directional light
+   * from the same skeleton and canopy density. It supersedes the optional baked pine and shoot passes.
+   */
+  foliage?: "native" | "shared" | "instanced";
   /** Optional parameters forwarded to `growSeasonalTree` when `growthModel === "seasonal"`. */
   seasonal?: SeasonalGrowthOptions;
   /** Optional parameters forwarded to `growCambiumTree` when `growthModel === "cambium"`. */
@@ -891,13 +907,6 @@ const TWIG_FORM_BUCKET_COUNT = 4;
 const TWIG_CHUNK_SIZE = 64;
 const MAX_ACTIVE_TWIG_CHUNKS = 16384;
 
-function twigFormBucketOf(form: TwigForm): number {
-  if (form === "pine-tuft") return 3;
-  if (form === "conifer-comb" || form === "scale-pad") return 2;
-  if (form === "pendulous-lance" || form === "shrub-sprig") return 1;
-  return 0;
-}
-
 /** Synthesize crisp `32 x 32` RGBA8 leaf-sheet albedo and tangent normal stand-in textures synchronously when scans are absent/loading. */
 function buildProceduralLeafSheet256(lSet: LeafSet | undefined, hexColor: string): { albedo: Uint8Array; normal: Uint8Array } {
   const S = PROC_TWIG_LEAF_TEX_SIZE;
@@ -961,7 +970,7 @@ function buildProceduralLeafSheet256(lSet: LeafSet | undefined, hexColor: string
 }
 
 /** Bilinear-resample an arbitrary `LeafSet` scan to `256 x 256` RGBA8 with 2px RGB border dilation and coverage alpha boost. */
-function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels): { albedo: Uint8Array; normal: Uint8Array } {
+function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): { albedo: Uint8Array; normal: Uint8Array } {
   const S = TWIG_LEAF_TEX_SIZE;
   const albedo = new Uint8Array(S * S * 4);
   const normal = new Uint8Array(S * S * 4);
@@ -1014,6 +1023,7 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels): { albedo: Uint8Ar
   };
   sampleBilinear(srcAlb, albedo, true);
   sampleBilinear(srcNrm, normal, false);
+  if (tufts) clusterTufts(tufts, S, albedo, normal);
 
   // 2-pass morphological RGB dilation across transparent fringes to prevent dark edge halos under trilinear mipmapping.
   const tmp = new Uint8Array(albedo);
@@ -1058,135 +1068,6 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels): { albedo: Uint8Ar
   return { albedo, normal };
 }
 
-/** Pack per-variant `CambiumLightVolume` 3D textures and bone-bound native Cambium twigs into flat GPU/cook arrays. */
-function packCambiumRealAssets(
-  grown: readonly GrownTree[],
-  variants: Plan["variants"],
-  boneRigs: readonly TreeBoneRig[],
-): CookedCambiumRealData {
-  const V = variants.length;
-  const V1 = Math.max(1, V);
-  const nx = 16;
-  const ny = 16;
-  const nz = 16;
-  const volPerColumn = Math.max(1, Math.min(V1, Math.floor(512 / nz)));
-  const cols = Math.ceil(V1 / volPerColumn);
-  const volW = cols * nx;
-  const volD = volPerColumn * nz;
-  const volSun = new Uint8Array(volW * ny * volD * 4).fill(235);
-  const volMeta = new Uint8Array(volW * ny * volD * 4);
-  for (let p = 0; p < volW * ny * volD; p++) {
-    const o = p * 4;
-    volMeta[o] = 230;
-    volMeta[o + 1] = 0;
-    volMeta[o + 2] = 0;
-    volMeta[o + 3] = 0;
-  }
-  const volBox = new Float32Array(V1 * 8);
-
-  let totalTwigs = 0;
-  let maxTwigsPerVariant = 0;
-  for (let v = 0; v < V; v++) {
-    const cb = grown[v]?.cambium;
-    const tc = !grown[v]?.palm && cb ? cb.twigs.count : 0;
-    totalTwigs += tc;
-    if (tc > maxTwigsPerVariant) maxTwigsPerVariant = tc;
-    const lv = cb?.lightVolume;
-    const hasVol = Boolean(lv && lv.nx === 32 && lv.ny === 16 && lv.nz === 32);
-    if (hasVol && lv) {
-      volBox.set([lv.min[0], lv.min[1], lv.min[2], 1, lv.size[0], lv.size[1], lv.size[2], 0], v * 8);
-      const ox = Math.floor(v / volPerColumn) * nx;
-      const oz = (v % volPerColumn) * nz;
-      const src = lv.data;
-      const atlasW = lv.atlasWidth;
-      for (let sy = 0; sy < ny; sy++) {
-        const tileColX = (sy & 7) * 32;
-        const tileRowY = (sy >> 3) * 32;
-        for (let dz = 0; dz < nz; dz++) {
-          const sz0 = dz * 2;
-          const r0Sun = ((tileRowY + sz0) * atlasW + tileColX) * 4;
-          const r1Sun = ((tileRowY + sz0 + 1) * atlasW + tileColX) * 4;
-          const r0Meta = ((64 + tileRowY + sz0) * atlasW + tileColX) * 4;
-          const r1Meta = ((64 + tileRowY + sz0 + 1) * atlasW + tileColX) * 4;
-          const dstRow = ((oz + dz) * ny * volW + sy * volW + ox) * 4;
-          for (let dx = 0; dx < nx; dx++) {
-            const xOff = dx * 8;
-            const dst = dstRow + dx * 4;
-            for (let c = 0; c < 4; c++) {
-              volSun[dst + c] = (src[r0Sun + xOff + c] + src[r0Sun + xOff + 4 + c] + src[r1Sun + xOff + c] + src[r1Sun + xOff + 4 + c] + 2) >> 2;
-              volMeta[dst + c] = (src[r0Meta + xOff + c] + src[r0Meta + xOff + 4 + c] + src[r1Meta + xOff + c] + src[r1Meta + xOff + 4 + c] + 2) >> 2;
-            }
-          }
-        }
-      }
-    } else {
-      volBox.set([-1, 0, -1, 0, 2, 2, 2, 0], v * 8);
-    }
-  }
-
-  const totalTwigs1 = Math.max(1, totalTwigs);
-  const twigs = new Float32Array(totalTwigs1 * 20);
-  const varTwigs = new Float32Array(V1 * 4);
-  let cursor = 0;
-  for (let v = 0; v < V; v++) {
-    const g = grown[v];
-    const cb = g?.cambium;
-    const tw = !g?.palm && cb ? cb.twigs : null;
-    const tc = tw ? tw.count : 0;
-    const spIdx = variants[v].species;
-    const bucket = cb ? twigFormBucketOf(cb.twigForm) : 0;
-    varTwigs.set([cursor, tc, bucket, spIdx], v * 4);
-    if (!tw || tc === 0) continue;
-
-    const rig = boneRigs[v];
-    const maxNode = Math.max(0, (g.skeleton?.count ?? 1) - 1);
-    for (let i = 0; i < tc; i++) {
-      const base = (cursor + i) * 20;
-      const rawNode = Math.max(0, Math.min(maxNode, tw.nodeIndex[i] | 0));
-      const boneIdx = Math.max(0, rig.nodeBone[rawNode] ?? 0);
-      const boneT = Math.min(1, Math.max(0, tw.boneT?.[i] ?? rig.nodeT[rawNode] ?? 0));
-      const shellQ = Math.min(255, Math.max(0, Math.round((tw.crownShell?.[i] ?? 0.65) * 255)));
-      const tQ = Math.min(0.99, Math.max(0, boneT * 0.99));
-      const packedBoneAndShell = boneIdx * 256 + shellQ + tQ;
-      const fracH = ((Math.imul((i + 1) ^ (v * 97), 2654435761) >>> 0) % 1024) / 1024;
-      const seedVar = ((tw.variant[i] % 3) + fracH * 0.98) / 3;
-      twigs[base] = tw.x[i];
-      twigs[base + 1] = tw.y[i];
-      twigs[base + 2] = tw.z[i];
-      twigs[base + 3] = tw.scale[i];
-      twigs[base + 4] = tw.dx[i];
-      twigs[base + 5] = tw.dy[i];
-      twigs[base + 6] = tw.dz[i];
-      twigs[base + 7] = tw.sky[i];
-      twigs[base + 8] = tw.upx[i];
-      twigs[base + 9] = tw.upy[i];
-      twigs[base + 10] = tw.upz[i];
-      twigs[base + 11] = seedVar;
-      twigs[base + 12] = tw.sunVis4[i * 4];
-      twigs[base + 13] = tw.sunVis4[i * 4 + 1];
-      twigs[base + 14] = tw.sunVis4[i * 4 + 2];
-      twigs[base + 15] = tw.sunVis4[i * 4 + 3];
-      twigs[base + 16] = tw.lobeNx[i];
-      twigs[base + 17] = tw.lobeNy[i];
-      twigs[base + 18] = tw.lobeNz[i];
-      twigs[base + 19] = packedBoneAndShell;
-    }
-    cursor += tc;
-  }
-
-  return {
-    volSun,
-    volMeta,
-    volDims: [volW, ny, volD],
-    volPerColumn,
-    volBox,
-    twigs,
-    varTwigs,
-    totalTwigs,
-    maxTwigsPerVariant,
-  };
-}
-
 /** Build non-indexed LOD 0/1/2 twig prototype banks across active species grouped into `TWIG_FORM_BUCKET_COUNT` draw buckets. */
 function buildTwigPrototypeBank(
   species: readonly TreeSpecies[],
@@ -1194,10 +1075,12 @@ function buildTwigPrototypeBank(
   looks: readonly ScanLook[],
   scanned: boolean,
   overrides: CambiumGrowthOptions["dna"],
+  closeOnly: boolean,
   cookedReal?: CookedCambiumRealData | null,
 ) {
   const leafIds: string[] = [];
   const leafIdRepSpecies: number[] = [];
+  const tuftSets: (LeafSet | undefined)[] = [];
   const leafLayerOfSpecies = new Int32Array(Math.max(1, species.length));
   const speciesDna = species.map((sp) => {
     const compiled = speciesToCambiumDna(sp);
@@ -1213,16 +1096,20 @@ function buildTwigPrototypeBank(
     if (sp.architecture === "palm") continue;
     bucketHasSpecies[speciesBucket[si]] = 1;
     const lid = looks[si].leaves;
-    let layer = leafIds.indexOf(lid);
+    // The same source sheet may also back a different DNA form.
+    const tuft = speciesDna[si].twigForm === "pine-tuft" && looks[si].tuftPicture ? leafSet(lid) : undefined;
+    let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft);
     if (layer < 0) {
       layer = leafIds.length;
       leafIds.push(lid);
+      tuftSets.push(tuft);
       leafIdRepSpecies.push(si);
     }
     leafLayerOfSpecies[si] = layer;
   }
   if (leafIds.length === 0) {
     leafIds.push("oak");
+    tuftSets.push(undefined);
     leafIdRepSpecies.push(0);
   }
 
@@ -1236,6 +1123,7 @@ function buildTwigPrototypeBank(
     return {
       leafIds,
       leafIdRepSpecies,
+      tuftSets,
       leafLayerOfSpecies,
       speciesDna,
       speciesBucket,
@@ -1267,7 +1155,7 @@ function buildTwigPrototypeBank(
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
     const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
-    const lod2 = buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts, lod0);
+    const lod2 = closeOnly ? [] : buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts, lod0);
     builtPerSpecies.set(si, [lod0, lod1, lod2]);
     for (let l = 0; l < 3; l++) {
       const list = l === 0 ? lod0 : l === 1 ? lod1 : lod2;
@@ -1295,6 +1183,7 @@ function buildTwigPrototypeBank(
     for (let l = 0; l < 3; l++) {
       const slotVerts = bucketMaxVerts[b][l];
       protoOffsets[si * 3 + l] = vertCursor;
+      if (slotVerts === 0) continue;
       const list = lods[l];
       for (let pv = 0; pv < PROTO_VARS; pv++) {
         const p = list[Math.min(pv, list.length - 1)];
@@ -1325,6 +1214,7 @@ function buildTwigPrototypeBank(
   return {
     leafIds,
     leafIdRepSpecies,
+    tuftSets,
     leafLayerOfSpecies,
     speciesDna,
     speciesBucket,
@@ -1516,7 +1406,7 @@ function matchCookedOptions(
       geom.ownRoots === pre.globalOwnRoots &&
       geom.maxBones === engineMaxBones &&
       geom.vertices === vertices &&
-      geom.scansSig === scansSigOf(options.scans, look, model) &&
+      geom.scansSig === scansSigOf(options.scans, look, model, options.foliage) &&
       pack.variants.length === keys.length &&
       keys.every((k, i) => pack.variants[i].key === k),
   );
@@ -1551,7 +1441,7 @@ function matchCookedInstancesFast(
     geom.ownRoots !== globalOwnRoots ||
     geom.maxBones !== engineMaxBones ||
     geom.vertices !== vertices ||
-    geom.scansSig !== scansSigOf(options.scans, look, model) ||
+    geom.scansSig !== scansSigOf(options.scans, look, model, options.foliage) ||
     (geom.seasonalSig ?? "") !== seasonalSigOf(model === "seasonal" ? options.seasonal : undefined) ||
     (geom.cambiumSig ?? "") !== cambiumSigOf(model === "cambium" ? options.cambium : undefined) ||
     inst.variants.length !== pack.variants.length
@@ -1929,19 +1819,21 @@ function resolveFoliageSetup(options: TreesOptions) {
   const source = scanSource(scanOpts?.base);
   const seasonal = model === "seasonal" && !options.grow;
   const cambium = model === "cambium" && !options.grow;
-  const useCambiumTwigs = model === "cambium" && real;
-  const shootFoliage = scanOpts?.shootFoliage ?? (seasonal || cambium);
+  const instanced = real && options.foliage === "instanced";
+  const shared = instanced || (real && options.foliage === "shared");
+  const useCambiumTwigs = !shared && model === "cambium" && real;
+  const shootFoliage = scanOpts?.shootFoliage ?? (shared || seasonal || cambium);
   const bakedPineConfig = scanOpts && scanOpts.bakedPineShoots ? (scanOpts.bakedPineShoots === true ? {} : scanOpts.bakedPineShoots) : null;
-  const bakedPineEnabled = scanned && bakedPineConfig !== null && !useCambiumTwigs;
+  const bakedPineEnabled = scanned && bakedPineConfig !== null && !useCambiumTwigs && !instanced;
   const useShootPads = (sp: TreeSpecies, sl: ScanLook) => {
     const own = scanOpts?.looks?.[sp.name];
     return shootFoliage && sl.spray === "tufts" && !!sl.cushion && !own?.cushion && !own?.cushionFar;
   };
   const foliageLook = (sp: TreeSpecies): ScanLook => {
-    let sl = scanLookOf(sp, scanOpts?.looks, model === "cambium");
+    let sl = scanLookOf(sp, scanOpts?.looks, !shared && model === "cambium");
     // Mature Scots pine keeps greyer plates up its main limbs. The copper flakes are most
     // apparent toward the upper branches; don't wash an entire fork in the same orange.
-    if ((seasonal || cambium) && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
+    if ((shared || seasonal || cambium) && sl.upper?.set === "pineFlakes" && !scanOpts?.looks?.[sp.name]?.upper) {
       sl = { ...sl, upper: { ...sl.upper, from: 0.27, to: 0.74, color: "#b48265" } };
     }
     if (sl.branchSpray) return { ...sl, cushion: undefined, cushionFar: undefined };
@@ -1949,7 +1841,7 @@ function resolveFoliageSetup(options: TreesOptions) {
     return useShootPads(sp, sl) ? { ...sl, cushion: "drawn", cushionFar: undefined, cushionSize: scanOpts?.looks?.[sp.name]?.cushionSize ?? 1.5 } : sl;
   };
   const detailFor = (sp: TreeSpecies, l: ScanLook): FixedCards["close"] => {
-    if (!scanned || !shootFoliage || l.flowers) return;
+    if (instanced || !scanned || !shootFoliage || l.flowers) return;
     if (bakedPineEnabled && isBakedPineSpecies(sp, l)) return;
     const needles = l.spray === "tufts";
     if (!needles && !(sp.architecture === "broadleaf" && ["alternate", "opposite", "hanging", "weeping"].includes(l.spray))) return;
@@ -1964,8 +1856,8 @@ function resolveFoliageSetup(options: TreesOptions) {
     scanOpts,
     scanned,
     source,
-    seasonal,
-    cambium,
+    shared,
+    instanced,
     useCambiumTwigs,
     shootFoliage,
     bakedPineConfig,
@@ -1975,6 +1867,11 @@ function resolveFoliageSetup(options: TreesOptions) {
     detailFor,
     lobed: !real && look !== "stylized",
   };
+}
+
+function hasTwigAssets(setup: ReturnType<typeof resolveFoliageSetup>, grown: readonly GrownTree[]): boolean {
+  if (setup.instanced) return grown.some(g => !g.palm && g.clumps.count > 0);
+  return setup.useCambiumTwigs && grown.some(g => !g.palm && (g.cambium?.twigs.count ?? 0) > 0);
 }
 
 /** Build bone rigs, wind rigs, foliage cards/sheets/dabs/fronds, wood pieces, and bind `aBone`. */
@@ -2009,12 +1906,19 @@ function buildVariantFoliageAndWood(params: {
   const cushionCardsOf = (sp: number) => looks[sp].cushionCards ?? Math.round(1 + (CUSHION_CARDS - 1) * closedOf(sp));
   const cushionSizeByClosed = (sp: number) => CUSHION_SIZE_OPEN + (CUSHION_SIZE - CUSHION_SIZE_OPEN) * closedOf(sp);
   const cushionSizeOf = (sp: number) => looks[sp].cushionSize ?? cushionSizeByClosed(sp);
+  // A graft list changes both card density and placement. Use only the common clump + skeleton
+  // contract for shared foliage. Preserve the original tree for wind, wood, caching and callers.
+  const foliageGrown = setup.shared
+    ? grown.map((g) => g.grafts ? { ...g, grafts: undefined } : g)
+    : setup.useCambiumTwigs
+      ? grown.map((g) => (!g.palm && (g.cambium?.twigs.count ?? 0) > 0 ? { ...g, clumps: { ...g.clumps, count: 0 } } : g))
+      : grown;
   const fixedCards: (FixedCards | null)[] = plan.variants.map((v, vIdx) => {
     const l = looks[v.species];
     const half = scanned ? nearCardHalf(l) : 0;
     if (half <= 0) return null;
     const sp = species[v.species];
-    const hasGrafts = Boolean(grown[vIdx]?.grafts && grown[vIdx]!.grafts!.count > 0);
+    const hasGrafts = (foliageGrown[vIdx]?.grafts?.count ?? 0) > 0;
     return l.spray === "whole" || l.spray === "fan" ? { half, fill: 1, most: 2, big: 0, bigSize: 1, hang: 0 } : l.spray === "tufts"
       ? l.cushion
         ? { half, fill: (PINE_FILL + PINE_FILL_DENSE * (1 - sp.openness)) * CUSHION_TUFTS, most: 28, big: cushionCardsOf(v.species), bigSize: cushionSizeOf(v.species), hang: 0, rise: 0.8, clothe: 3 }
@@ -2031,7 +1935,10 @@ function buildVariantFoliageAndWood(params: {
   });
   for (let i = 0; i < fixedCards.length; i++) {
     const cards = fixedCards[i];
-    if (cards) cards.close = closeByVariant[i];
+    if (cards) {
+      cards.close = closeByVariant[i];
+      cards.instanced = setup.instanced;
+    }
   }
   const noDabs = sheeted.map((k, v) => k || isPalm[v]);
   const midRises = plan.variants.map((v) => (looks[v.species].branchSpray ? 0.48 : looks[v.species].spray === "tufts" ? PINE_MID_RISE : 0));
@@ -2047,9 +1954,6 @@ function buildVariantFoliageAndWood(params: {
       l.padThick ? cushionSizeOf(v.species) * PAD_MID : 0,
     );
   });
-  const foliageGrown = setup.useCambiumTwigs
-    ? grown.map((g) => (!g.palm && (g.cambium?.twigs.count ?? 0) > 0 ? { ...g, clumps: { ...g.clumps, count: 0 } } : g))
-    : grown;
   const foliageNoDabs = setup.useCambiumTwigs
     ? grown.map((g, v) => noDabs[v] || (!g.palm && (g.cambium?.twigs.count ?? 0) > 0))
     : noDabs;
@@ -2060,7 +1964,7 @@ function buildVariantFoliageAndWood(params: {
     real && t === 0
       ? cardPieces(foliageGrown, 12, 0.8, foliageNoDabs, fixedCards, undefined, cushioned, undefined, true)
       : real && t === 1
-        ? cardPieces(foliageGrown, 4, 1.06, foliageNoDabs, undefined, midRises, cushioned, midSizes)
+        ? cardPieces(foliageGrown, 4, 1.06, foliageNoDabs, undefined, midRises, cushioned, midSizes, false, setup.shared ? fixedCards : undefined)
         : lobed
           ? withLobes(dabPieces(foliageGrown, s, "leaves", t <= 1 ? foliageNoDabs : foliageNoDabsFar), lobes)
           : dabPieces(foliageGrown, s, "leaves", foliageNoDabsFar),
@@ -2215,9 +2119,10 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
     };
     const lightAtlas = packLightAtlas(volumes);
     let cambiumReal: CookedCambiumRealData | undefined;
-    if (setup.useCambiumTwigs && grown.some((g) => !g.palm && (g.cambium?.twigs.count ?? 0) > 0)) {
-      const packedReal = packCambiumRealAssets(grown, pre.plan.variants, boneRigs);
-      const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned, options.cambium?.dna);
+    if (hasTwigAssets(setup, grown)) {
+      const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned, setup.instanced ? undefined : options.cambium?.dna, setup.instanced);
+      const packedReal = packTwigAssets(grown, pre.plan.variants, boneRigs,
+        setup.instanced ? { volumes, buckets: protoBank.speciesBucket } : undefined);
       cambiumReal = {
         ...packedReal,
         protoVerts: protoBank.protoVerts,
@@ -2230,7 +2135,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
       look: setup.look,
       ownRoots: pre.globalOwnRoots,
       maxBones,
-      scansSig: scansSigOf(options.scans, setup.look, model),
+      scansSig: scansSigOf(options.scans, setup.look, model, options.foliage),
       vertices,
       seasonalSig,
       cambiumSig,
@@ -2416,17 +2321,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   const group = new THREE.Group();
   group.name = "trees";
-  const isCambium = (options.growthModel ?? "classic") === "cambium";
   const setup = resolveFoliageSetup(options);
+  const isCambium = !setup.shared && options.growthModel === "cambium";
   const { look, real, scanOpts, scanned, source, useShootPads, foliageLook, detailFor, bakedPineConfig, bakedPineEnabled, useCambiumTwigs, lobed } = setup;
   let looks = species.map(foliageLook);
-  const activeCambiumTwigs = useCambiumTwigs && N > 0 && V > 0 && Boolean(cookedGeom?.cambiumReal || grown.some((g) => !g.palm && (g.cambium?.twigs.count ?? 0) > 0));
+  const activeTwigs = N > 0 && V > 0 && (!!cookedGeom?.cambiumReal || hasTwigAssets(setup, grown));
+  const activeCambiumTwigs = useCambiumTwigs && activeTwigs;
   const bakedPineMask = species.map((sp, i) => bakedPineEnabled && isBakedPineSpecies(sp, looks[i]));
   const hasBakedPines = bakedPineMask.some(Boolean) && N > 0 && V > 0;
   const bakedBlendStart = bakedPineConfig?.blendStart ?? DEFAULT_BAKED_BLEND_START;
   const bakedBlendWidth = bakedPineConfig?.blendWidth ?? DEFAULT_BAKED_BLEND_WIDTH;
   const closeByVariant = plan.variants.map(v => detailFor(species[v.species], looks[v.species]));
   const closeFoliage = closeByVariant.some(Boolean);
+  const cardAnisotropy = closeFoliage || (setup.instanced && activeTwigs) ? 4 : 1;
   const TOTAL_LISTS = LISTS + 2 + Number(closeFoliage);
   const usedSpecies = [...new Set(plan.variants.map((v) => v.species))].sort((a, b) => a - b);
   const leafRowOf = new Map(usedSpecies.map((s, i) => [s, i] as const));
@@ -2526,10 +2433,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // goes up the trunk; the colour of light through its leaves, and its stiffness; how fast its crown
   // takes the light (per metre), how deep its leaves go, its kind of leaf, and how much moss its bark
   // takes (none on a palm's stem, less on pale, peeling bark: a birch's, a eucalyptus's, a plane's).
-  const cambiumReal: CookedCambiumRealData | null = activeCambiumTwigs
-    ? (cookedGeom?.cambiumReal ?? packCambiumRealAssets(grown, plan.variants, boneRigs))
+  const twigProtoBank = activeTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned,
+    setup.instanced ? undefined : options.cambium?.dna, setup.instanced, cookedGeom?.cambiumReal) : null;
+  const cambiumReal: CookedCambiumRealData | null = twigProtoBank
+    ? (cookedGeom?.cambiumReal ?? packTwigAssets(grown, plan.variants, boneRigs,
+      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined))
     : null;
-  const twigProtoBank = activeCambiumTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned, options.cambium?.dna, cambiumReal) : null;
   const speciesCount = Math.max(1, species.length);
   const speciesData = new Float32Array(speciesCount * SPECIES_ROWS * 4);
   /** The day and the style's bloom the species' bloom was last worked out for. */
@@ -2573,7 +2482,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const dna = twigProtoBank.speciesDna[i];
         const lMean = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
         const layer = twigProtoBank.leafLayerOfSpecies[i] ?? 0;
-        const toneWeight = lSet?.tone ? 0.62 : 0.46;
+        const toneWeight = setup.instanced ? 0.85 : lSet?.tone ? 0.62 : 0.46;
         speciesData.set([lMean[0], lMean[1], lMean[2], layer], (i * SPECIES_ROWS + 12) * 4);
         speciesData.set([dna.throughTint[0], dna.throughTint[1], dna.throughTint[2], toneWeight], (i * SPECIES_ROWS + 13) * 4);
         speciesData.set([twigProtoBank.protoOffsets[i * 3], twigProtoBank.protoOffsets[i * 3 + 1], twigProtoBank.protoOffsets[i * 3 + 2], twigProtoBank.speciesBucket[i]], (i * SPECIES_ROWS + 14) * 4);
@@ -2652,15 +2561,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     vt.unpackAlignment = 1;
     vt.needsUpdate = true;
   }
-  const cbCardinalsNorm = CAMBIUM_SUN_CARDINALS.map(([cx, cy, cz]) => {
-    const l = Math.hypot(cx, cy, cz) || 1;
-    return [cx / l, Math.max(0.1, cy / l), cz / l] as const;
-  });
   const cbSunWeightsNode = (sunDir: Vec3): Vec4 => {
-    const d0 = max(dot(sunDir, vec3(...cbCardinalsNorm[0])), float(0));
-    const d1 = max(dot(sunDir, vec3(...cbCardinalsNorm[1])), float(0));
-    const d2 = max(dot(sunDir, vec3(...cbCardinalsNorm[2])), float(0));
-    const d3 = max(dot(sunDir, vec3(...cbCardinalsNorm[3])), float(0));
+    const d0 = max(dot(sunDir, vec3(...SUN_DIRECTIONS[0])), float(0));
+    const d1 = max(dot(sunDir, vec3(...SUN_DIRECTIONS[1])), float(0));
+    const d2 = max(dot(sunDir, vec3(...SUN_DIRECTIONS[2])), float(0));
+    const d3 = max(dot(sunDir, vec3(...SUN_DIRECTIONS[3])), float(0));
     const raw = vec4(d0.mul(d0), d1.mul(d1), d2.mul(d2), d3.mul(d3));
     const sum = max(dot(raw, vec4(1, 1, 1, 1)), float(1e-4));
     return raw.div(sum);
@@ -2949,6 +2854,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** Below this a dab's texel is not drawn: next to nothing with alpha to coverage, half without it. */
   const uAlphaCut = uniform(0.02);
   const uDrawClose = uniform(1);
+  const uDrawLeaves = uniform(1);
+  // The host can change targets after culling. Only widen the raster
+  // footprint when the actual colour pass can resolve fractional coverage.
+  const uRibbonAA = uniform(0).onRenderUpdate(({ renderer }) =>
+    (renderer?.currentSamples ?? 0) > 1 && !show.leaves && !shadowPassActive ? 1 : 0,
+  );
   /** `[startM, endM, voxelModeActive, 0]` for near Cambium -> far `webgpu-clusters` voxel handoff. */
   const uVoxelHandoff = uniform(new THREE.Vector4(58, 80, 0, 0));
   /** Main-camera world position used by `clusterWindBridge` to compute exact per-tree handoff weight. */
@@ -3288,7 +3199,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.0));
           const cbDistNear = activeCambiumTwigs
             ? select(
-                uShadowPass.greaterThan(0.5),
+                uShadowPass.greaterThan(0.5).or(uDrawLeaves.lessThan(0.5)),
                 float(1),
                 smoothstep(float(42.0).mul(cbNearScale), float(30.0).mul(cbNearScale), dist),
               )
@@ -3344,7 +3255,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             }
             const pxPerR = r1.w.div(vrow0.w).mul(2).mul(uPxPerM).div(max(dist.sub(radius), float(0.1)));
             let depth: Float = float(0);
-            for (const e of WOOD_BANDS) depth = depth.add(step(float(KEEP_THIN[0]), pxPerR.mul(e)));
+            const bare = uDrawLeaves.lessThan(0.5).and(uShadowPass.lessThan(0.5));
+            const cutoff = select(bare, float(BARE_RIBBON_FADE[0]), float(KEEP_THIN[0]));
+            for (const e of WOOD_BANDS) depth = depth.add(step(cutoff, pxPerR.mul(e)));
             const d = uint(depth);
             const slot = atomicAdd(countStore.element(uint(TIERS * V).add(d.mul(V)).add(v)), uint(1));
             visibleW.element(base.add(n.mul(uint(TIERS).add(d))).add(slot)).assign(id);
@@ -3890,6 +3803,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return { across, trunkUp, crownUp, wood, point, normal, radial, size: across.add(crownUp).mul(0.5) };
   };
 
+  const crownSunDirection = (T: TreeRows, fit: ReturnType<typeof fitOf>, s: Vec3) =>
+    normalize(vec3(s.x.sub(T.r3.x.mul(LEAN_CROWN_SLOPE).mul(s.y)).mul(T.r3.z).div(fit.across), s.y.div(fit.crownUp), s.z.sub(T.r3.y.mul(LEAN_CROWN_SLOPE).mul(s.y)).div(fit.across)));
+
+  // The backing spray and its 3D shoot use a common world-space fade at the attachment,
+  // independent of tree size, camera FOV and distance from the foot.
+  const shootWeight = (distance: Float) => float(1).sub(smoothstep(float(SHOOT_FULL_M), float(SHOOT_END_M), distance));
+
   /** How light a tree's bark is beside its species': a tenth either way, by its own number (its tint and palette are its leaves'). */
   const barkTone = (T: TreeRows): Float => float(0.9).add(T.r2.w.mul(0.2));
 
@@ -4229,9 +4149,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const p = vec3(qx, inCrown, qz);
     const here = vec3(qxHere, pyHere, qzHere);
     const s = dirToTree(T, uSun);
-    const d = normalize(vec3(s.x.sub(T.r3.x.mul(LEAN_CROWN_SLOPE).mul(s.y)).mul(T.r3.z).div(fit.across), s.y.div(fit.crownUp), s.z.sub(T.r3.y.mul(LEAN_CROWN_SLOPE).mul(s.y)).div(fit.across)));
+    const d = crownSunDirection(T, fit, s);
     const [cx, cy, cz] = LIGHT_CELLS;
     const cell = span.div(vec3(cx, cy, cz));
+    if (setup.instanced && activeTwigs) {
+      // One canopy field for cards, shoots and supporting wood. Step out of the cell holding
+      // the shoot itself. Convert visibility to optical depth for the normal seasonal density.
+      const cbSpan = cambiumVolBoxR ? cambiumVolBoxR.element(vi.mul(uint(2)).add(uint(1))).xyz : span;
+      const cbCell = cbSpan.div(vec3(16, 16, 16));
+      const lit = sampleCambiumVol(vi, here.add(d.mul(cbCell)), cbSunWeightsNode(d));
+      return { tau: log2(lit.volSun).mul(-Math.LN2), sky: lit.volSky };
+    }
     // (Where the ray leaves the box.)
     const safe = (c: Float): Float => select(c.abs().lessThan(1e-5), float(1e-5), c);
     const inv = vec3(1).div(vec3(safe(d.x), safe(d.y), safe(d.z)));
@@ -4442,7 +4370,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       mips = coverageMips(px, C, ALPHA_CUT, 0);
       drawnCardsCache.set(key, mips);
     }
-    return atlasTexture(mips, closeFoliage ? 4 : 1);
+    return atlasTexture(mips, cardAnisotropy);
   };
   if (cookedGeom?.placeholderMips && look === "stylized") {
     atlasMips.dabs ??= cookedGeom.placeholderMips;
@@ -4451,7 +4379,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const atlas = !hasAnyCardOrSheet
     ? atlasTexture([{ data: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1 }], 1)
     : cookedGeom?.placeholderMips
-      ? atlasTexture(cookedGeom.placeholderMips, scanned && closeFoliage ? 4 : 1)
+      ? atlasTexture(cookedGeom.placeholderMips, scanned ? cardAnisotropy : 1)
       : scanned
         ? drawnCards()
         : real
@@ -4541,6 +4469,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     };
     const fit = fitOf(T);
     const own = aDab.w;
+    let shares = sharesFor(byList ? uList : t, T);
+    const sprayStart = own.mul(13.71).add(0.37).fract().mul(1 - SPRAY_REVEAL);
     let colour: Vec3 = vec3(0);
     let position: Vec3;
     // (A lobed look's dabs are lit pixel by pixel, over their lobe: what the vertex hands on for it.)
@@ -4669,12 +4599,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // Which way it faces: the crown's outside here, turned towards its clump's face and its own place on
       // the clump as far as `round` says (the crown's form first, then its clumps'); lit as one stroke of
       // paint, in steps.
-      const toEye = keep(normalize(cameraPosition.sub(at)));
+      // Both directional shadow maps see the same sun, even when their cameras have different centres.
+      const eyeDir = normalize(cameraPosition.sub(at));
+      const toEye = keep(setup.shared && card ? select(uShadowPass.greaterThan(0.5), uSun, eyeDir) : eyeDir);
       // Blend on the distance to this bough. A walker may be beside one
       // branch even though the trunk and the opposite crown are a dozen metres away.
-      const fromShoot = physical ? length(cameraPosition.sub(toWorld(T, fit.point(bindVar)))) : float(CLOSE_DISTANCE);
+      const shootCard = setup.instanced && activeTwigs && card && t === 0;
+      const fromShoot = physical || shootCard ? length(cameraPosition.sub(toWorld(T, fit.point(bindVar)))) : float(CLOSE_DISTANCE);
       const contact = physical ? float(1).sub(smoothstep(float(0.7), float(2), fromShoot)).mul(uDrawClose) : float(0);
-      const closeView = physical ? float(1).sub(shootFade(aLimb.w, fromShoot)).mul(uDrawClose)
+      const closeView = shootCard ? shootWeight(fromShoot).mul(uDrawClose)
+        : physical ? float(1).sub(shootFade(aLimb.w, fromShoot)).mul(uDrawClose)
         .mul(select(physical.or(fract(aOffset.w).greaterThan(0.12)), float(1), float(0))) : float(0);
       // (A far dab stands for a whole gathered group of clumps, its centre deep among them: lit as the group's
       // outside is, half its size out along its facing, as the near leaves it hands over to are.)
@@ -4725,12 +4659,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         cushionTipped = cushionBig.mul(tip);
       }
       if (physical) face = normalize(mix(face, face0, select(physical, float(1), closeView.mul(0.95))));
+      else if (shootCard) face = normalize(mix(face, face0, closeView.mul(0.95)));
       const seen = face.mul(select(dot(face, toEye).lessThan(0), float(-1), float(1)));
       // (A sheet's own facing, its top's side, as fitted; and its clump's, which its light is laid over.)
       const sheetN = face0;
       const clumpN = dirToWorld(T, fit.normal(rotLeaf(aNormal.xyz)));
       const nClump = card ? normalize(mix(seen, clumpN, uStyle.z)) : sheet ? clumpN : dirToWorld(T, fit.normal(normalize(aNormal.xyz.add(aOffset.xyz.mul(0.6)))));
-      const nLit = keep(physical ? normalize(mix(nClump, seen, closeView.mul(0.60))) : card ? nClump : normalize(mix(C.form, nClump, uStyle.z)));
+      const nLit = keep(physical || shootCard ? normalize(mix(nClump, seen, closeView.mul(0.60))) : card ? nClump : normalize(mix(C.form, nClump, uStyle.z)));
       const jit = own.sub(0.5).mul(uStyle.w);
       const leaf = T.srow(0);
       const tone = float(1).add(jit.mul(leaf.w).mul(0.6));
@@ -4972,7 +4907,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // or dab growing in or shrinking away by a share of its own, a sheet coming or going whole: `pieceShare`.
       // Handed over pixel by pixel, a painterly crown at the fairway was a speckle of sky and lone leaves.)
       const pieceWise = real || look === "painterly";
-      const handPiece = pieceWise ? pieceShare(sharesFor(byList ? uList : t, T), own) : float(1);
+      // A shared spray stays fixed in space. Collapse it only when none of its leaves is in
+      // this tier. Moving the whole texture as its quad shrank made the canopy appear to boil.
+      if (shootCard) {
+        // Retire the tips first, leaving each remaining leaf connected to its stem.
+        // Stagger neighbouring sprays by their own stable seed and keep the core intact.
+        const retreat = float(1).sub(smoothstep(float(1), float(10), fromShoot));
+        const give = select(aOffset.w.equal(INSTANCED_HANDOFF), closeView,
+          select(aOffset.w.equal(INSTANCED_NEIGHBOUR), retreat.mul(own.mul(0.40).add(0.51)).mul(uDrawClose), float(0)));
+        const end = sprayStart.add(float(1).sub(give).mul(SPRAY_REVEAL));
+        shares = vec2(shares.x, min(shares.y, select(give.greaterThan(0), end, float(1))));
+      }
+      const handPiece = setup.shared
+        ? select(sprayStart.lessThan(shares.y).and(sprayStart.add(SPRAY_REVEAL).greaterThan(shares.x)), float(1), float(0))
+        : pieceWise ? pieceShare(shares, own) : float(1);
       // (Painterly: each cluster a size of its own, give or take an eighth, so the same picture does not repeat at one size.)
       const ownSize = look === "painterly" && !sheet ? own.mul(5.13).fract().mul(0.26).add(0.87) : float(1);
       // (A pine with cushion cards keeps its tufts' cards close to the eye only: further off its cushions are its
@@ -4989,7 +4937,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const boughContact = physical ? select(fract(aOffset.w).equal(BOUGH_HANDOFF),
         float(1).sub(smoothstep(float(1.5), float(3.5), fromShoot)).mul(uDrawClose), float(0)) : float(0);
       const closeMass = float(1).sub(max(contact.mul(backed).mul(0.75), boughContact));
-      const size = half.mul(uStyle2.x).mul(mix(float(1), float(0.7), sprig)).mul(bigNear).mul(closeMass).mul(float(1).sub(closeView.mul(closeGive))).mul(handPiece).mul(ownSize).mul(tuftsNear).mul(keepSeason).mul(float(1).add(cushionTipped.mul(CUSHION_TIP_GROW)));
+      const giveSize = shootCard ? float(1) : float(1).sub(closeView.mul(closeGive));
+      const size = half.mul(uStyle2.x).mul(mix(float(1), float(0.7), sprig)).mul(bigNear).mul(closeMass).mul(giveSize).mul(handPiece).mul(ownSize).mul(tuftsNear).mul(keepSeason).mul(float(1).add(cushionTipped.mul(CUSHION_TIP_GROW)));
       if (sheet) {
         // (A sheet's point is where it is (realistic), or turned a little about its middle line to the eye
         // (painterly). One handed over is drawn to its tree's foot, its triangles to nothing.)
@@ -5083,7 +5032,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       );
     }
 
-    const vShares = varying(sharesFor(byList ? uList : t, T), "vTreeShares");
+    const vShares = varying(shares, "vTreeShares");
     if (!stroke) {
       // (Which picture in the atlas: one of four brush marks; for the realistic look, one of the two sprays of
       // the species' kind of leaf, four columns by two rows, `leafCell` in leaves.ts; for the painterly look,
@@ -5232,6 +5181,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const vWarm = photoBig ? varying(photoBig, "vTreeWarm") : null;
         const vFlower = flowerV ? varying(flowerV, "vTreeFlower") : null;
         const vFlowerAir = flowerAir ? varying(flowerAir, "vTreeFlowerAir") : null;
+        // Advance from twig base to tip. The atlas green channel varies by leaf, so the
+        // edge follows the photographed leaves and stays attached to them as the camera moves.
+        const vReveal = setup.shared ? varying(
+          sprayStart.add(clamp(aDab.y.mul(0.5).add(0.5), 0, 1).mul(SPRAY_REVEAL - LEAF_REVEAL)),
+          "vTreeReveal",
+        ) : null;
         // (The painted look's marks have no leaves of their own: each mark one thickness.)
         const ownLeaf = look === "stylized" ? 0 : 1;
         m.colorNode = Fn(() => {
@@ -5264,6 +5219,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             tissueCover = select(tissue.equal(NEEDLE_ARC), float(1).sub(smoothstep(radius.sub(aa), radius.add(aa), abs(off))), float(1));
           }
           const mark = solid ? select(solid, vec4(0.60, 0.48, 0.5, tissueCover), vec4(tex.rgb, cover)) : vec4(tex.rgb, cover);
+          if (vReveal) {
+            const phase = clamp(vReveal.add(mark.g.mul(LEAF_REVEAL)), 0.0001, 0.9999);
+            Discard(phase.lessThan(vShares.x).or(phase.greaterThanEqual(vShares.y)));
+          }
           Discard(mark.a.lessThan(uAlphaCut));
           let base: Vec3 = vTop && vUnder ? mix(vTop, vUnder, under) : vCol;
           base = base.mul(mix(float(1), mark.r.mul(scanned ? PHOTO_TONE : 1.12), uStyle2.w));
@@ -5703,8 +5662,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     })();
 
   /** The wood of tier `t`, drawn for the trees on list `list` (or split foot lists with `withFoot = true`). */
+  const scaffoldWood = grown.some(tree => tree.cambium?.scaffold);
   const woodMaterial = (t: number, list: number | UInt = t, withFoot = false) => {
-    const m = new THREE.MeshBasicNodeMaterial({ side: t === 0 ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
+    const ribbons = t === 0 || (t === 1 && scaffoldWood);
+    const m = new THREE.MeshBasicNodeMaterial({ side: ribbons ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
     const aRadial = attribute<"vec4">("aRadial", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
     const aWood = attribute<"vec4">("aWood", "vec4");
@@ -5718,7 +5679,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const bw = boneWindVariant(T, positionGeometry, aBone);
     const rotVec = makeRotVec3Gpu(bw.omegaHere);
     const movedRaw = fit.point(positionGeometry.add(bw.dispVar));
-    const ribbon = t === 0 ? float(1).sub(step(float(0.25), dot(aNormal, aNormal))) : float(0);
+    const ribbon = ribbons ? float(1).sub(step(float(0.25), dot(aNormal, aNormal))) : float(0);
     const isProcRoot = t === 0 ? step(aLimb.y, float(-1.5)) : float(0);
     const ownRootsHere = T.r5.y.sub(step(float(1.5), T.r5.y).mul(2));
     const hideProcRoot = t === 0 ? isProcRoot.mul(float(1).sub(ownRootsHere)) : float(0);
@@ -5741,17 +5702,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const moved = mix(movedRaw, vec3(0, movedRaw.y, 0), stumpPin);
     const atCentre = toWorld(T, moved);
     const restCentreWorld = toWorld(T, centre);
-    // (A near twig is a ribbon (geometry.ts `ribbonRing`, no normal): turned to the eye, square to the wood as
+    // (A fine twig is a ribbon (geometry.ts `ribbonRing`, no normal): turned to the eye, square to the wood as
     // fitted, its two sides out along that. Lit as a round twig is: facing the eye in its middle, and half
     // way out to its sides at its edges.)
     const eyeT = normalize(dirToTree(T, cameraPosition.sub(atCentre)));
     const axisT = fit.point(positionGeometry.add(rotVec(aAxis).mul(0.05))).sub(centre);
     const across = cross(axisT, eyeT);
     const side = across.div(max(length(across), float(1e-6)));
-    const radialBase = t === 0 ? mix(radFitted, side.mul(aRadial.x), ribbon) : radFitted;
-    const radialDirBase = t === 0 ? mix(normalize(radFitted), normalize(side.mul(sign(aRadial.x)).add(eyeT.mul(0.01))), ribbon) : normalize(radFitted);
+    const radialBase = ribbons ? mix(radFitted, side.mul(aRadial.x), ribbon) : radFitted;
+    const radialDirBase = ribbons ? mix(normalize(radFitted), normalize(side.mul(sign(aRadial.x)).add(eyeT.mul(0.01))), ribbon) : normalize(radFitted);
     const rotNormal = fit.radial(rotVec(aNormal));
-    const facingBase = t === 0 ? mix(rotNormal, normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : rotNormal;
+    const facingBase = ribbons ? mix(rotNormal, normalize(side.mul(sign(aRadial.x)).add(eyeT)), ribbon) : rotNormal;
 
     // (A palm's stem in places wears not its bark but leaf bases: a pineapple cut's trimmed ones, or old boots; `4` = bleached dead stub.)
     const deadStub = step(float(3.5), aWood.w);
@@ -5813,7 +5774,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const radialDir = mix(radialDirBase, radStump, stumpRegion);
     const facingStump = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
 
-    // (A twig thinner than half a pixel in the picture is shrunk away (`KEEP_THIN`). The trunk and limbs never are.)
+    // (Default width fade. Bare near ribbons get a coverage filter below.)
     const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
@@ -5822,9 +5783,38 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const hideTwigs = closeFoliage && t === 0
       ? shootFade(aLimb.w, length(cameraPosition.sub(atCentre))).max(float(1).sub(uDrawClose))
       : float(1);
-    const inCushion = scanned ? hideTwigs.mul(T.srow(8).x).mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
+    // Native twigs and bare inspection both need their supporting wood.
+    // Only the card renderer hides the wood inside a cushion.
+    const inCushion = scanned && !activeCambiumTwigs ? hideTwigs.mul(uDrawLeaves).mul(T.srow(8).x).mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
     const keepFootOrStump = hasFoot ? stumpRegion.greaterThan(0.5).or(footW.greaterThan(0.01)) : stumpRegion.greaterThan(0.5);
-    const keepThin = select(keepFootOrStump, float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
+    const thin = select(keepFootOrStump, float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
+    let keepThin = thin;
+    let vShares: Vec2;
+    if (t === 0 && !withFoot) {
+      // Give subpixel ribbons a one-pixel raster radius, blending back to
+      // the normal geometry around one pixel across. Keep the original
+      // diameter for coverage and bound the expansion near zero radius.
+      const width = pxAcross.mul(abs(aRadial.x));
+      const filter = ribbon.mul(uRibbonAA).mul(float(1).sub(smoothstep(float(0.55), float(1.1), width)));
+      const expand = clamp(float(2).div(max(width, float(1e-4))), 1, 24);
+      keepThin = mix(thin, expand, filter);
+
+      // Pack signed distance and diameter in the spare handover channels.
+      // Unfiltered surfaces use (0, 1), giving full sample coverage.
+      const fade = smoothstep(float(BARE_RIBBON_FADE[0]), float(BARE_RIBBON_FADE[1]), pxAcross);
+      // Four-sample coverage overestimates thin lines in projection.
+      // Calibrated against a 3x supersampled, unfaded wood mask.
+      const diameter = mix(float(1), width.mul(fade).mul(0.85), filter);
+      const profile = varying(vec4(sharesFor(t, T), sign(aRadial.x).mul(filter), diameter), "vWoodShares");
+      vShares = profile.xy;
+      // Length of the intersection of the projected strip and a unit
+      // pixel, resolved by MSAA without sorting or a second draw.
+      const overlap = profile.w.add(1).mul(0.5).sub(abs(profile.z));
+      m.alphaToCoverage = true;
+      m.opacityNode = clamp(min(profile.w, overlap), 0, 1);
+    } else {
+      vShares = varying(sharesFor(t, T), "vWoodShares");
+    }
     const surface = moved.add(radial.mul(rVar.mul(keepThin)));
     const atVarRaw = toWorld(T, surface);
     const windDelta = atCentre.sub(restCentreWorld);
@@ -6000,7 +5990,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       atOut = at.add(radialDirWorld.mul(dispOffset));
     }
     m.positionNode = hoisted(T, atOut, [bw.early, ...(footRes ? [footRes as unknown as THREE.Node] : []), ...(dispEarly ? [dispEarly] : [])]);
-    const vShares = varying(sharesFor(t, T), "vWoodShares");
     // (The photographs' bark, close to: wrapped round the wood and lit pixel by pixel. Further off, and until
     // the photographs come, the bark is drawn as without them.)
     if (scanned && t === 0 && scannedFrame) {
@@ -6034,7 +6023,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
       let vCbVol: Vec4 | null = null;
       let vCbSunW: Vec4 | null = null;
-      if (cambiumVolBoxR) {
+      // Shared wood already includes the directional canopy in C.sunIn and woodSky.
+      // Only native twig trees need the second, per-pixel volume lookup.
+      if (activeCambiumTwigs && cambiumVolBoxR) {
         const pGrown = positionGeometry.add(aRadial.xyz.mul(aRadial.w));
         const sunT = dirToTree(T, uSun);
         const sunGrown = normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z));
@@ -6419,10 +6410,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   let rootState = buildRootPipeline(Math.max(1, unpackedRoots.segCount), unpackedRoots.data);
 
-  // ---- Cambium GPU-Instanced Multi-LOD 3D Twig Foliage (`growthModel: "cambium"`, `look: "real"`). ----
+  // ---- Instanced 3D twigs. Shared crowns keep their cards for distance, shadows and impostors. ----
 
   const cambiumTwigState = (() => {
-    if (!activeCambiumTwigs || !cambiumReal || !twigProtoBank) return null;
+    if (!activeTwigs || !cambiumReal || !twigProtoBank) return null;
 
     const L = twigProtoBank.leafIds.length;
     const S = PROC_TWIG_LEAF_TEX_SIZE;
@@ -6479,9 +6470,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     for (let b = 0; b < TWIG_FORM_BUCKET_COUNT; b++) {
       if (!twigProtoBank.bucketHasSpecies[b]) continue;
       for (const lod of [0, 1, 2] as const) {
+        if (setup.instanced && lod === 2) continue;
         const mv = twigProtoBank.bucketMaxVerts[b][lod];
         if (mv <= 0) continue;
-        const maxLimit = lod === 0 ? 140_000 : lod === 1 ? 260_000 : 260_000;
+        const maxLimit = setup.instanced ? (lod === 0 ? 8192 : 32768) : lod === 0 ? 140_000 : 260_000;
         const cap = Math.max(256, Math.min(maxLimit, N * perTreeEst));
         const sliceIdx = activeSlices.length;
         const entry = { bucket: b, lod, baseOffset: instCursor, cap, maxVerts: mv };
@@ -6510,9 +6502,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const bucketCountsAttr = new THREE.StorageBufferAttribute(new Uint32Array(M), 1);
     const bucketCountsStore = storage(bucketCountsAttr, "uint", M).toAtomic();
 
-    const rawChunks = Math.max(16, Math.ceil((N * perTreeEst) / TWIG_CHUNK_SIZE));
+    const rawChunks = Math.max(16, N * Math.ceil(perTreeEst / TWIG_CHUNK_SIZE));
     const nearMaxChunks = Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, rawChunks);
-    const farMaxChunks = Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, Math.max(16, Math.ceil(rawChunks / 2)));
+    const farMaxChunks = setup.instanced ? 0 : Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, Math.max(16, Math.ceil(rawChunks / 2)));
     const maxChunks = nearMaxChunks + farMaxChunks;
     const twigChunksAttr = new THREE.StorageBufferAttribute(new Float32Array(maxChunks * 4), 4);
     const twigChunksW = storage(twigChunksAttr, "vec4", maxChunks);
@@ -6539,7 +6531,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       });
     })().compute(M);
 
-    const twigStrideFor = (dist: Float) =>
+    const twigStrideFor = (dist: Float) => setup.instanced ? uint(1) :
       select(
         uShadowPass.greaterThan(0.5),
         select(dist.lessThan(28.0), uint(1), uint(2)),
@@ -6560,17 +6552,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const f1 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
         const dist = f0.w;
         const stay = float(1).sub(f1.w);
-        const active = select(
+        const extent = treesR.element(id.mul(TREE_ROWS).add(1));
+        const reach = extent.x.mul(0.65).add(extent.z.mul(1.4));
+        const active = setup.instanced
+          ? f1.x.greaterThan(0).and(dist.lessThan(reach.add(SHOOT_END_M)))
+          : select(
           uShadowPass.greaterThan(0.5),
           f1.y.greaterThan(0.005).and(dist.lessThan(95.0)),
           f1.z.mul(stay).greaterThan(0.005),
         );
         If(active.and(tc.greaterThan(uint(0))), () => {
-          const isNear = dist.lessThan(32.0);
           const stride = twigStrideFor(dist);
           const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
           const chunksNeeded = effTwigs.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
-          If(isNear, () => {
+          const appendNear = () => {
             const baseSlot = atomicAdd(expandStateStore.element(uint(0)), chunksNeeded);
             namedUIntLoop("cn", chunksNeeded, (cn) => {
               const dst = baseSlot.add(cn);
@@ -6578,7 +6573,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 twigChunksW.element(dst).assign(vec4(float(id), float(vIdx), dist, float(cn.mul(uint(TWIG_CHUNK_SIZE)))));
               });
             });
-          }).Else(() => {
+          };
+          if (setup.instanced) appendNear();
+          else If(dist.lessThan(32.0), appendNear).Else(() => {
             const baseSlot = atomicAdd(expandStateStore.element(uint(1)), chunksNeeded);
             namedUIntLoop("cf", chunksNeeded, (cf) => {
               If(baseSlot.add(cf).lessThan(uint(farMaxChunks)), () => {
@@ -6603,11 +6600,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       Fn(() => {
         const chunkSlot = instanceIndex.div(uint(TWIG_CHUNK_SIZE));
         const inChunk = instanceIndex.mod(uint(TWIG_CHUNK_SIZE));
-        const nearCount = umin(expandStateR.element(uint(0)), uint(nearMaxChunks));
-        const farCount = umin(expandStateR.element(uint(1)), uint(farMaxChunks));
+        // Close shoots use one contiguous queue. Its clamped indirect dispatch already
+        // gives the exact number of chunks. Skipping the counters here leaves room for the
+        // world transform within WebGPU's eight storage buffers per compute stage.
+        const nearCount = setup.instanced ? uint(nearMaxChunks) : umin(expandStateR.element(uint(0)), uint(nearMaxChunks));
+        const farCount = setup.instanced ? uint(0) : umin(expandStateR.element(uint(1)), uint(farMaxChunks));
         If(chunkSlot.lessThan(nearCount.add(farCount)), () => {
-          const isFar = chunkSlot.greaterThanEqual(nearCount);
-          const chunkIdx = select(isFar, uint(nearMaxChunks).add(chunkSlot.sub(nearCount)), chunkSlot);
+          const chunkIdx = setup.instanced ? chunkSlot
+            : select(chunkSlot.greaterThanEqual(nearCount), uint(nearMaxChunks).add(chunkSlot.sub(nearCount)), chunkSlot);
           const ch = twigChunksR.element(chunkIdx);
           const vIdx = uint(ch.y);
           const vw = cambiumVarTwigsR.element(vIdx);
@@ -6637,7 +6637,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               });
             };
 
-            If(uShadowPass.greaterThan(0.5), () => {
+            if (setup.instanced) {
+              // Cull individual shoots before emitting vertices. Thin by actual distance to the
+              // attachment, never by an integer stride that drops half a tree in one frame.
+              const T = treeById(0, uint(ch.x));
+              const root = cambiumTwigsR.element(globalTwig.mul(uint(5))).xyz;
+              const fromEye = length(toWorld(T, fitOf(T).point(root)).sub(uCam));
+              const weight = shootWeight(fromEye);
+              If(weight.greaterThan(0.001), () => {
+                const hero = float(1).sub(smoothstep(float(3), float(8), fromEye));
+                If(fract(seedVar.mul(3)).lessThan(hero), () => {
+                  emitLod(0, weight, S14.x);
+                }).Else(() => {
+                  emitLod(1, weight, S14.y);
+                });
+              });
+            } else If(uShadowPass.greaterThan(0.5), () => {
               If(dist.lessThan(28.0), () => {
                 emitLod(1, float(1.0), S14.y);
               }).Else(() => {
@@ -6723,13 +6738,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
       const flutterAmp = clamp(uWind.z.div(9.0), 0.05, 1.3).mul(pv2.w).mul(pv2.x);
       const flutterWave = sin(uTime.mul(6.4).add(dot(baseWorld.xz, vec2(4.3, 5.9))).add(tw2.w.mul(23.0)).add(pv2.z.mul(11.0)));
-      const displaced = baseWorld.add(rotN.mul(flutterWave.mul(flutterAmp).mul(0.022)));
+      const displaced = baseWorld.add(rotN.mul(flutterWave.mul(flutterAmp).mul(0.022)).mul(setup.instanced ? inst.z : float(1)));
 
       const f1 = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
-      const twigShares = vec2(float(0), select(uShadowPass.greaterThan(0.5), float(1), f1.z.mul(float(1).sub(f1.w))));
+      const twigShares = setup.instanced ? vec2(float(0), f1.x.mul(float(1).sub(f1.w)))
+        : vec2(float(0), select(uShadowPass.greaterThan(0.5), float(1), f1.z.mul(float(1).sub(f1.w))));
 
       const sunT = dirToTree(T, uSun);
-      const sunGrown = normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z));
+      const sunGrown = setup.instanced ? crownSunDirection(T, fit, sunT)
+        : normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z));
       const sunW = cbSunWeightsNode(sunGrown);
       // Sample the foliage where the light reaches it. Far sprays grow to
       // cover culled neighbours, but their light field stays in growth space.
@@ -6825,7 +6842,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
           return vec4(seenCol, 1.0);
         })();
-        mat.name = "trees-cambium-twigs-near";
+        mat.name = setup.instanced ? "trees-shared-twigs-near" : "trees-cambium-twigs-near";
       } else {
         const toEyeV = normalize(cameraPosition.sub(displaced));
         const geomNV = facingNormal(rotN, toEyeV);
@@ -6871,7 +6888,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
           return vec4(seenCol, 1.0);
         })();
-        mat.name = "trees-cambium-twigs-far";
+        mat.name = setup.instanced ? "trees-shared-twigs-reduced" : "trees-cambium-twigs-far";
       }
       return mat;
     };
@@ -6893,7 +6910,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const mesh = new THREE.Mesh(g, s.lod === 0 ? twigMatNear : twigMatFar);
       mesh.userData.twigSliceBase = s.baseOffset;
       mesh.frustumCulled = false;
-      mesh.name = `trees-cambium-twig-b${s.bucket}-l${s.lod}`;
+      mesh.name = `trees-${setup.instanced ? "shared" : "cambium"}-twig-b${s.bucket}-l${s.lod}`;
       group.add(mesh);
       geometries.push(g);
       twigMeshes.push({ mesh, lod: s.lod, bucket: s.bucket, sliceBase: s.baseOffset, cap: s.cap, maxVerts: s.maxVerts });
@@ -7225,7 +7242,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     makeBakeLeaf(sheetSets[0], true);
 
     // 2b. Bake Cambium 3D twigs (`LOD 1` prototypes) for woody variants.
-    if (cambiumTwigState && twigProtoBank) {
+    if (activeCambiumTwigs && cambiumTwigState && twigProtoBank) {
       for (let bucket = 0; bucket < TWIG_FORM_BUCKET_COUNT; bucket++) {
         if (!twigProtoBank.bucketHasSpecies[bucket]) continue;
         const maxVerts1 = twigProtoBank.bucketMaxVerts[bucket][1];
@@ -8254,7 +8271,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             for (let layer = 0; layer < loadedSheets.length; layer++) {
               if (disposed) return false;
               const sh = loadedSheets[layer];
-              const resampled = resampleLeafSheet256(sh.albedo, sh.normal);
+              const resampled = resampleLeafSheet256(sh.albedo, sh.normal, twigProtoBank.tuftSets[layer]);
               albBuf.set(resampled.albedo, layer * S * S * 4);
               nrmBuf.set(resampled.normal, layer * S * S * 4);
               if (layer + 1 < loadedSheets.length) {
@@ -8306,13 +8323,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             // A whole scanned brush on the near sprites repeats as a solid
             // leaf-shaped patch seen from below. Resolve its individual needles
             // here, keeping the larger crown pads for the distant silhouette.
-            const nearLook = close?.needles && !scanOpts?.looks?.[species[sp].name]?.tuftPicture ? { ...l, tuftPicture: false } : l;
+            const nearLook = (close?.needles || (setup.instanced && l.spray === "tufts")) && !scanOpts?.looks?.[species[sp].name]?.tuftPicture ? { ...l, tuftPicture: false } : l;
             drawSprayRow(px, row, C, { set, ...sheet }, l, 1.45 * species[sp].clumpSize, sp * 101 + 7, density, cushions, far, 1, nearLook);
             if (close) drawCloseOrgans(px, row, C, { set, ...sheet }, l);
             // (A pine's tufts drawn again for its first mips, each needle as wide as a texel there and as many
             // fewer: averaged down, they were a disc a few dozen metres off, a broad leaf's blot.)
             const needled = needledCards(l, cushions, far);
-            if (nearLook !== l) needled.fill(true, 0, NEAR_CARDS - 1);
+            if (nearLook !== l) needled.fill(true, 0, close ? NEAR_CARDS - 1 : NEAR_CARDS);
             if (close) needled[NEAR_CARDS - 1] = false;
             drawnCells.push(...needled);
             if (needled.some(Boolean)) {
@@ -8342,7 +8359,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             return Array.from({ length: SPRAY_COLS }, (_, c) => (c < NEAR_CARDS ? near : big));
           });
           const drawn: DrawnMips | undefined = drawnLevels.length > 0 ? { levels: drawnLevels, cells: drawnCells } : undefined;
-          const cards = atlasTexture(coverageMips(px, C, ALPHA_CUT, fills, drawn), closeFoliage ? 4 : 1);
+          const cards = atlasTexture(coverageMips(px, C, ALPHA_CUT, fills, drawn), cardAnisotropy);
           // (Shaders are built when first drawn: those built already are given the new cards, the rest read them.)
           for (const n of atlasNodes) n.value = cards;
           cardsTex = cards;
@@ -8412,13 +8429,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     for (const tm of cambiumTwigState.meshes) {
       tm.mesh.visible =
         twigsOn &&
-        (tm.lod === 0
-          ? !shadowPassActive && (show.near || show.mid)
-          : tm.lod === 1
-            ? show.near || show.mid
-            : shadowPassActive
+        (setup.instanced
+          ? !shadowPassActive && show.near
+          : tm.lod === 0
+            ? !shadowPassActive && (show.near || show.mid)
+            : tm.lod === 1
               ? show.near || show.mid
-              : show.mid || show.far);
+              : shadowPassActive
+                ? show.near || show.mid
+                : show.mid || show.far);
     }
   };
   let forceCount = 0;
@@ -8893,6 +8912,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
 
       // In bare-wood inspection mode (`!show.leaves`), or during shadow passes, fall back from `splat`/impostor.
+      uDrawLeaves.value = show.leaves ? 1 : 0;
       const effMode: FarMode = !shadowPassActive && show.leaves ? detail.farMode : "dabs";
       const effImpPx = effMode === "hybrid" ? Math.min(detail.impostorPx, detail.farPx * 0.8) : detail.farPx;
       const modeIdx = FAR_MODES.indexOf(effMode);
@@ -8989,7 +9009,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
       }
 
-      const twigsOn = Boolean(cambiumTwigState && show.leaves);
+      const twigsOn = Boolean(cambiumTwigState && show.leaves && (!setup.instanced || (!shadowPassActive && show.near)));
       if (cambiumTwigState) {
         uShadowPass.value = shadowPassActive ? 1 : 0;
         syncCambiumTwigVisibility();

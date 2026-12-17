@@ -3,7 +3,7 @@
 import { Random, hashSeed } from "../random.ts";
 
 type V3 = [number, number, number];
-type Form = "conifer-comb" | "shrub-sprig";
+type Form = "pine-tuft" | "conifer-comb" | "shrub-sprig";
 
 interface Stem {
   a: V3;
@@ -34,7 +34,69 @@ function direction(a: V3, b: V3): V3 {
   return [(b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d];
 }
 
+// A pine candle carries an older whorl below the current flush. Build all
+// attachment points before thinning so every tier shares the same leaders.
+function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2): Shoot {
+  const rng = new Random(hashSeed(seed) ^ 0x41ac2b);
+  const root: V3 = [0, 0, 0];
+  const bow = rng.range(-0.085, 0.085);
+  const lift = rng.range(0.10, 0.20) - 0.15 * droop;
+  const heel: V3 = [bow * 0.24, lift * 0.24, rng.range(0.19, 0.25)];
+  const tip: V3 = [bow, lift, rng.range(0.54, 0.64)];
+  const stems: Stem[] = [], buds: Bud[] = [];
+  if (lod < 2) {
+    stems.push({ a: root, b: heel, r0: 1, r1: 0.78 }, { a: heel, b: tip, r0: 0.78, r1: 0.36 });
+  }
+  const sides = [];
+  const hand = rng.next() < 0.5 ? 1 : -1;
+  for (let i = 0; i < 5; i++) {
+    const distal = i >= 2, dorsal = i === 4;
+    const sign = (i % 2 ? 1 : -1) * hand;
+    const a = distal ? along(heel, tip, rng.range(0.24, 0.53)) : along(root, heel, rng.range(0.66, 1));
+    const b: V3 = [
+      a[0] + sign * (dorsal ? 0.05 : distal ? 0.22 : 0.36) * rng.range(0.83, 1.15),
+      a[1] + rng.range(-0.04, 0.07) + (dorsal ? 0.19 : distal ? 0.08 : 0.02),
+      tip[2] * (distal && !dorsal ? 0.91 : 0.65) + rng.range(-0.065, 0.065),
+    ];
+    sides.push({ a, b });
+    if (lod === 0) stems.push({ a, b, r0: distal ? 0.49 : 0.63, r1: 0.24 });
+  }
+  function fan(a: V3, b: V3, count: number, scale: number) {
+    const roll = rng.range(-1.5, 1.5);
+    const d = direction(a, b);
+    for (let i = 0; i < count; i++) {
+      const t = i / count;
+      const angle = roll + t * 2 * Math.PI;
+      const axis = direction(root, [
+        d[0] + 0.31 * Math.cos(angle),
+        d[1] * 0.64 + 0.29 + 0.26 * Math.sin(angle),
+        d[2] + rng.range(-0.10, 0.15),
+      ]);
+      buds.push({
+        origin: along(a, b, 1 - t * 0.48), axis, roll: roll + t * Math.PI,
+        size: scale * rng.range(0.88, 1.10), folded: i < 2,
+      });
+    }
+  }
+  if (lod === 0) {
+    fan(heel, tip, 4, 1.04);
+    for (const { a, b } of sides) fan(a, b, 3, 1);
+    fan(root, heel, 3, 0.88);
+  } else {
+    // The side shoots now include their own stems in the brush image.
+    for (const { a, b } of sides.slice(0, lod === 1 ? 5 : 2)) {
+      const axis = direction(a, b);
+      axis[1] += 0.18;
+      buds.push({ origin: a, axis: direction(root, axis), roll: rng.range(-1, 1), size: 1.08, folded: false });
+    }
+    fan(heel, along(heel, tip, lod === 1 ? 0.70 : 0.30), lod === 1 ? 3 : 2, 0.96);
+    if (lod === 1) fan(root, heel, 1, 0.94);
+  }
+  return { stems, buds };
+}
+
 export function planShoot(form: Form, seed: number, droop: number, lod: 0 | 1 | 2): Shoot {
+  if (form === "pine-tuft") return pineShoot(seed, droop, lod);
   const comb = form === "conifer-comb";
   const rng = new Random(hashSeed(seed) ^ 0x2d76ac1b);
   const length = (comb ? 0.74 : 0.54) * rng.range(0.94, 1.06);

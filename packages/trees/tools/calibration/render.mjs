@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname,"../..");
 const refs = join(root,"lab/references");
 const manifest = readManifest(readFileSync(join(refs,"manifest.json"),"utf8"));
 
-function references(name) {
+export function references(name) {
   const pictures = {};
   for (const [mode, keys] of [
     ["leaf", {tee25:"tee",fairway60:"60m",up:"under",foot:"foot"}],
@@ -82,9 +82,9 @@ export function buildGallery(out, data) {
   writeFileSync(join(out,"index.html"), template.replace("/*REPORT*/", () => JSON.stringify(data).replaceAll("<","\\u003c")));
 }
 
-export async function renderReview(results, out, viewCount) {
-  const dir = join(out,"images");
-  mkdirSync(dir,{recursive:true});
+// Share the same renderer, muted headless browser and WebGPU diagnostics
+// between the calibration review and the independent visual benchmark.
+export async function withGallery(run) {
   const server = await createServer({root,server:{host:"127.0.0.1",port:0,open:false,hmr:false},logLevel:"error"});
   const temp = mkdtempSync(join(tmpdir(),"cambium-review-"));
   let browser;
@@ -111,6 +111,30 @@ export async function renderReview(results, out, viewCount) {
         device.addEventListener("uncapturederror", e=>window.gpuIssues.push(e.error.message));
       })()`);
     };
+    const check = async () => {
+      const issues = [...errors,...await evalInPage("window.gpuIssues")];
+      if (issues.length) throw Error(issues.join("\n"));
+    };
+    await run({ nav, evalInPage, check });
+  } finally {
+    if (browser) {
+      const {proc,ws} = browser;
+      ws.close();
+      if (proc.exitCode === null && !proc.signalCode) {
+        const stopped = once(proc,"exit");
+        proc.kill();
+        await stopped;
+      }
+    }
+    await server.close();
+    rmSync(temp,{recursive:true,force:true});
+  }
+}
+
+export async function renderReview(results, out, viewCount) {
+  const dir = join(out,"images");
+  mkdirSync(dir,{recursive:true});
+  await withGallery(async ({nav,evalInPage,check}) => {
     let count = 0;
     for (const [index,r] of results.entries()) {
       if (count % 4 === 0) await nav();
@@ -149,8 +173,7 @@ export async function renderReview(results, out, viewCount) {
             pair[key] = {images,shots:result.shots,comparison:result.comparison};
           }
           for (const [view,shot] of Object.entries(pair.before.shots)) assert.deepEqual(shot.camera,pair.after.shots[view].camera);
-          const issues = [...errors,...await evalInPage("window.gpuIssues")];
-          if (issues.length) throw Error(issues.join("\n"));
+          await check();
           if (margin === 1 && (!pair.before.shots.sprays.coverage || !pair.after.shots.sprays.coverage)) break;
           r.review.pairs.push(pair);
           console.log(r.name,seed,"matched",Object.keys(pair.before.images).length,"views");
@@ -160,18 +183,6 @@ export async function renderReview(results, out, viewCount) {
       }
       writeFileSync(join(out,"review.json"), JSON.stringify(results.slice(0,index+1),null,2));
     }
-  } finally {
-    if (browser) {
-      const {proc,ws} = browser;
-      ws.close();
-      if (proc.exitCode === null && !proc.signalCode) {
-        const stopped = once(proc,"exit");
-        proc.kill();
-        await stopped;
-      }
-    }
-    await server.close();
-    rmSync(temp,{recursive:true,force:true});
-  }
+  });
   buildGallery(out,results);
 }

@@ -19,7 +19,7 @@ import { type PalmCrown } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
-import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData } from "./tree.ts";
+import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
 import { type TwigForm } from "./cambium/dna.ts";
 import { type TreeLook } from "./styles.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, packTrees } from "./variants.ts";
@@ -276,16 +276,20 @@ export function scansSigOf(
     | undefined,
   look: TreeLook,
   model: TreeGrowthModel,
+  foliage: "native" | "shared" | "instanced" = "native",
 ): string {
   if (look !== "real") return look;
-  // Cambium packs include the reduced foliage meshes. An older pack may still
-  // supply grown variants, but its prototype geometry must be rebuilt.
-  const twigRecipe = model === "cambium" ? 3 : undefined;
-  if (scans === false) return twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
-  const shootFoliage = scans?.shootFoliage ?? (model === "seasonal" || model === "cambium");
+  const instanced = foliage === "instanced";
+  const shared = instanced || foliage === "shared";
+  // Both native Cambium and instanced packs contain shoot prototypes.
+  // Retain their grown variants but rebuild geometry from older recipes.
+  const twigRecipe = !shared && model === "cambium" ? (scans === false ? 3 : 4) : undefined;
+  const instancedRecipe = scans === false ? 2 : 3;
+  if (scans === false) return instanced ? `real:none:instanced-${instancedRecipe}` : shared ? "real:none:shared" : twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
+  const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
   const looks = scans?.looks ? cleanValue(scans.looks) : null;
-  return JSON.stringify({ real: true, shootFoliage, baked, looks, twigRecipe });
+  return JSON.stringify({ real: true, shootFoliage, baked, looks, twigRecipe, shared: shared || undefined, instanced: instanced ? instancedRecipe : undefined });
 }
 
 export function seasonalSigOf(seasonal: unknown): string {
@@ -631,6 +635,7 @@ interface ManifestVariant {
       seed: number;
       rootFlare: number;
       tipRadiusM: number;
+      scaffold?: CambiumScaffoldStats;
       twigForm: TwigForm;
       leafScaleCm: number;
       leafDroop: number;
@@ -967,6 +972,7 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
         ...(g.cambium
           ? {
               cambiumMeta: {
+                ...(g.cambium.scaffold ? { scaffold: g.cambium.scaffold } : {}),
                 seed: g.cambium.seed,
                 rootFlare: g.cambium.rootFlare,
                 tipRadiusM: g.cambium.tipRadiusM,

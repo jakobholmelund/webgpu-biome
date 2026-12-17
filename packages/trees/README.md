@@ -927,6 +927,50 @@ the contact sheet; and with the dev server started as
 `GALLERY_OUT=<folder> pnpm dev`, `await __gallery.save({...})` writes the
 sheet into that folder and returns where.
 
+## Comparing foliage across growers
+
+Open `/lab/?scene=compare&look=real&foliage=instanced&species=0&seed=9&fresh`. Use **Bare wood**
+to inspect the branching. Choose **Flicker** to hold the camera in place while swapping growers.
+Move within 19 metres of a branch to see its shoots. The lineup starts wide enough to see
+all three trees, so the initial view mostly shows the canopy light and the crown shapes.
+
+For the API, choose `growthModel` independently of `foliage`. Pass the same options to
+`cookTrees`, `createTrees` or `createTreesAsync`.
+
+```ts
+const trees = createTrees({
+  species, trees: instances, look: "real",
+  growthModel: "seasonal", foliage: "instanced",
+});
+```
+
+| Real mode | Foliage source | Close detail |
+| --- | --- | --- |
+| Grower defaults · Classic | Branch tips and clumps | Photographed sprays, optional modeled shoots |
+| Grower defaults · Seasonal | Branch tips and clumps from successive flushes | Modeled shoots and needle bundles by default |
+| Grower defaults · Cambium | Native transforms and light volume where available | Instanced twig prototypes and separate GPU selection |
+| Shared cards · `shared` | Skeleton, clumps, species scans, common lighting | Same shoot and card recipes for all three growers |
+| 3D twigs · `instanced` | Same skeleton and clumps, four directional light samples and diffuse sky | Species-specific woody twigs, leaf blades and needles on the wind rig |
+
+Both shared modes preserve crown shape, tree size, bark and roots. The mesher ignores optional
+grafts and leaves the grown tree intact. Palms keep their fronds. The default for the real
+comparison is **Shared cards**. In that mode `scans.shootFoliage` controls close shoots and
+`bakedPine=1` enables the optional pine pass in the lab. The library outside the comparison
+defaults to `foliage: "native"`. Other looks are unchanged.
+
+**3D twigs** reuses the prototype renderer originally developed for Cambium. It derives the
+attachments from the selected grower's clumps without running another simulation. The cook
+samples up to 384 tips across each variant and sweeps its existing extinction grid from
+four sun directions. The renderer interpolates this light as the sun or tree turns. The
+16 × 16 × 16 light fields and wind-bound shoots use the existing `.ctrees` storage layout.
+Each foliage mode has a separate geometry signature.
+
+A GPU pass selects shoots by distance to each attachment. From 19 to 7 metres, the
+photographed sprays give way to the shoots. Below 8 metres individual shoots start using
+the detailed mesh. This mode replaces the separate close-shoot and baked pine passes.
+The camera-dependent twigs stay out of the shadow maps and impostor bake. Those passes
+keep the common canopy, so walking up to a branch cannot swap the tree's ground shadow.
+
 ## Seasonal growth experiment
 
 The oak, pine and willow studies document which growth rules improved the trees from overhead and walking height, where the rules failed, and how to repeat the comparisons. [Seasonal tree growth lessons](../../docs/SEASONAL_TREE_LESSONS.md)

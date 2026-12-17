@@ -16,6 +16,7 @@ import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection
 import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
+import { shootAtClump } from "./canopy.ts";
 import { type CambiumNativeData, type GrownTree } from "./tree.ts";
 
 /** How each distance draws a tree. */
@@ -564,7 +565,25 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const main = mainChildren(sk);
   const from = new Int32Array(n).fill(-1);
   if (shape.woodFrom >= 1) return { line, main, from };
-  const drawn = (i: number) => i >= 0 && sk.parent[i] >= 0 && R[i] >= thinnest;
+  // A heavy trunk can make even a long supporting arm fall below the
+  // middle tier's relative cut. Keep its path until only the last spray's
+  // worth of extension is left. The skeleton also exists in cooked trees
+  // whose per-twig CPU arrays have already been released.
+  let support: Float32Array | undefined;
+  const reach = tree.size.height * 0.05;
+  if (tree.cambium?.scaffold && thinnest > 0) {
+    support = new Float32Array(n);
+    for (let i = n - 1; i > 0; i--) {
+      const p = sk.parent[i];
+      if (p < 0) continue;
+      // Include the segment crossing the cutoff, especially long
+      // internodes that would otherwise strand the whole terminal fan.
+      support[i] += Math.max(0, sk.along[i] - sk.along[p]);
+      support[p] = Math.max(support[p], support[i]);
+    }
+  }
+  const drawn = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
+    (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -1020,6 +1039,15 @@ function buildWoodPieces(
 
     const sk = tree.skeleton;
     const W = woodLines(tree, shape);
+    // The extra supporting runs at middle distance only need two
+    // vertices per ring. Preserve the existing tubes on thick limbs.
+    const ribbonBelow = shape.twig.sides === 2 ? TWIG
+      : tree.cambium?.scaffold && shape.woodFrom > 0 && shape.woodFrom < 1
+        ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.003) : 0;
+    // A middle ribbon represents the whole fine branch. Keep it about
+    // one pixel wide at a projected height of 400 px. Otherwise the
+    // subpixel fade removes it while its cluster is still plainly visible.
+    const supportRadius = shape.twig.sides === 2 ? 0 : Math.min(ribbonBelow, tree.size.height * 0.0012);
     const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState) : undefined;
     const forkFrames = joins ? new Map<number, number[]>() : undefined;
     const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
@@ -1324,6 +1352,7 @@ function buildWoodPieces(
         const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number, dead: boolean) => {
           u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
           if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
+          r = Math.max(r, supportRadius);
           const ownV = ownAt(along);
           const woodW = dead ? 4 : 1;
           let k = -1;
@@ -1358,7 +1387,7 @@ function buildWoodPieces(
           if (idx > startIdx && smp.breakBefore) last = -1;
           const h = foot >= 0 ? smp.c[1] - sk.y[foot] : 0;
           const keepRound = (useFootClose || useFootFar) && foot >= 0 && h <= 2.65;
-          if (!keepRound && idx !== forceSeamIdx && !smp.boundary && shape.twig.sides === 2 && (inRibbon || smp.r < TWIG)) {
+          if (!keepRound && idx !== forceSeamIdx && !smp.boundary && ribbonBelow > 0 && (inRibbon || smp.r < ribbonBelow)) {
             if (!inRibbon) {
               inRibbon = true;
               if (last >= 0) {
@@ -2351,6 +2380,8 @@ const CLOTHE_SIZE = 0.8;
 
 /** Near cards of a size of their own (m, half across), as many to a clump as cover it, hanging as much as `hang` (0..1). */
 export interface FixedCards {
+  /** The primary spray shares its anchor with a close instanced twig. */
+  instanced?: boolean;
   /** Individual sunlit leaves or needle fascicles attached to the nearest-tier shoots. */
   close?: ShootDetail;
   half: number;
@@ -2381,8 +2412,14 @@ export interface FixedCards {
 
 // The integer part selects a coarse card. Keep the handoff tag below the shader's half-unit cutoff.
 export const BOUGH_HANDOFF = 7 / 16;
+export const INSTANCED_HANDOFF = 5 / 16;
+export const INSTANCED_NEIGHBOUR = 3 / 16;
 
-export function cardPieces(trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[], fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[], sizes?: readonly number[], cambered = false): Pieces {
+export function cardPieces(
+  trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[],
+  fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[],
+  sizes?: readonly number[], cambered = false, midPose?: readonly (FixedCards | null)[],
+): Pieces {
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aTangent: 4, aLimb: 4 });
   const [P, DAB, NORMAL, OFFSET, TANGENT, LIMB] = ["position", "aDab", "aNormal", "aOffset", "aTangent", "aLimb"].map((k) => b.slot(k));
   trees.forEach((tree, v) => {
@@ -2447,6 +2484,8 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
       // Deep in the crown, fewer: little of it shows.)
       const shoots = twigs[c].map((t) => shootOf(sk, lines, t, r * SHOOT * 1.25));
       const fix = fixed?.[v] ?? null;
+      // Mid cards follow the same shoots, without paying for near density or close geometry.
+      const pose = fix ?? midPose?.[v];
       // Spend the camera-distance detail budget across the whole tree. Keep more
       // shoots on the lit exterior, where a walker can see between them.
       const quota = detail && !useGrafts ? Math.min(10, (detail.needles ? 260 : 610) / Math.max(1, cl.count)) * (1 - 0.55 * cl.depth[c]) : 0;
@@ -2508,7 +2547,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const flatV = Math.min(1 - PAD_FLAT * pads, 1 - 0.55 * pineShelf);
         // (A weeping tree's sprays, `lift`, spring from as high as their clump is hung over its wood: a
         // whip's arch, its crown's clothed top. Hung from the wood, they left it bare over them.)
-        const lift = fix?.lift ? Math.max(0, cl.y[c] - at0.p[1]) : 0;
+        const lift = pose?.lift ? Math.max(0, cl.y[c] - at0.p[1]) : 0;
         // (A pine's tufts, held up off their shoots, make a layered bough shelf rather than hanging below the branch.)
         const offUp = fix && (fix.rise ?? 0) > 0.5 ? Math.abs(off[1]) : off[1];
         const from = fix && !filler ? { p: [at0.p[0] + off[0] * spread * wide, at0.p[1] + lift + offUp * spread * flatV, at0.p[2] + off[2] * spread * wide], d: at0.d } : lift > 0 ? { p: [at0.p[0], at0.p[1] + lift, at0.p[2]], d: at0.d } : at0;
@@ -2544,14 +2583,14 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         // its big cards too, the clump's hanging mass.)
         // (Less on a clump facing the sky, as far as its kind says: `hangTop`.)
         const top = Math.max(0, (n[1] - HANG_TOP_FROM) / (1 - HANG_TOP_FROM));
-        const hang = fix ? fix.hang * (filler ? 0.85 : 0.75 + 0.5 * hash01(k, 27)) * (1 - (fix.hangTop ?? 0) * top) : 0;
+        const hang = pose ? pose.hang * (filler ? 0.85 : 0.75 + 0.5 * hash01(k, 27)) * (1 - (pose.hangTop ?? 0) * top) : 0;
         // (Its facing: out of the crown and up, turned its own way by as much again; a hanging spray's no
         // more up than its leaves let it, as they hang edge to the sky: a card facing up has no way down
         // along it, and its leaves would lie flat.)
         // (So too a spray that rises along its twig, half as far.)
         // (Its big cards too, and a mid card of a variant `rises` says, as far: a pine's big card is a branch's
         // cushion of tufts held up off it, flat beneath and domed above; spun any way about its facing, a blot.)
-        const rise = fix ? (fix.rise ?? 0) : (rises?.[v] ?? 0);
+        const rise = pose?.rise ?? rises?.[v] ?? 0;
         // (A pad's sprays face the sky, as a shelf's top does.)
         const face = norm([n[0] * 0.9 + off[0] * 0.8, (n[1] * 0.9 + off[1] * 0.8 + 0.5) * (1 - 0.85 * Math.min(1, hang)) * (1 - 0.5 * rise) + PAD_FACE_UP * pads, n[2] * 0.9 + off[2] * 0.8]);
         // (Its twig: on along the wood its foot is on, out of the crown a little, turned its own way (a
@@ -2587,6 +2626,9 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
         const on = half * SPRAY_FOOT + (stands ? upDown * r * CUSHION_RISE : 0);
         const at = [from.p[0] + tangent[0] * on, from.p[1] + tangent[1] * on, from.p[2] + tangent[2] * on];
         b.setNode(at0.node);
+        const instanced = fix?.instanced && !filler && !clothing && shootAtClump(c, cl.count);
+        const tag = instanced ? (d === 0 ? INSTANCED_HANDOFF : INSTANCED_NEIGHBOUR)
+          : detail?.replaceBough && closeCount > 0 ? BOUGH_HANDOFF : backed ? 0.375 : detail ? 0.25 : 0;
         const corners = cambered && !filler ? CAMBER_CORNERS : CORNERS;
         let f = -1;
         for (const [cx, cy] of corners) {
@@ -2596,7 +2638,7 @@ export function cardPieces(trees: readonly GrownTree[], perClump: number, size: 
           b.putAt(P, at[0], at[1], at[2]);
           b.putAt(DAB, cx, cy, half, own);
           b.putAt(NORMAL, n[0], n[1], n[2], cl.depth[c]);
-          b.putAt(OFFSET, facing[0], facing[1], facing[2], (filler ? 1 : 0) + (detail?.replaceBough && closeCount > 0 ? BOUGH_HANDOFF : backed ? 0.375 : detail ? 0.25 : 0));
+          b.putAt(OFFSET, facing[0], facing[1], facing[2], (filler ? 1 : 0) + tag);
           b.putAt(TANGENT, tangent[0], tangent[1], tangent[2], inClump);
           b.putAt(LIMB, limb[0], limb[1], limb[2], v);
           const i = b.next();

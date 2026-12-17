@@ -9,9 +9,15 @@
 // Pure TypeScript + Math (no `three` dependency) so Node tests & workers run directly.
 
 import { type CambiumDna, speciesToCambiumDna } from "./dna.ts";
+import { BudCompetition, CrownSpace, crownDepthFraction } from "./crownSpace.ts";
+import { GrowthPath } from "./direction.ts";
+import { growSupportRings, SupportLoads, WOOD_DENSITY } from "./support.ts";
+import { AnnualShoots } from "./annualShoots.ts";
 import { BoughGrowth } from "./boughs.ts";
 import { reduceInnerShoots, spreadShoots } from "./spread.ts";
 import { MAX_RECRUITS, competeForLight, recruitCrown, shootTargets } from "./recruit.ts";
+import { hitsObstacle, type Point, separation, WoodIndex } from "./clearance.ts";
+import { advanceLateral, liveFamilies } from "./laterals.ts";
 import { type ScaffoldNode, planScaffold } from "./scaffold.ts";
 import { CAMBIUM_SUN_CARDINALS, type CambiumLightVolume, type EnvironmentObstacle, SkyGrid } from "./sky.ts";
 import { growPalm } from "../palm.ts";
@@ -186,6 +192,22 @@ export interface CambiumTree {
 }
 
 export interface SimulateTreeOptions {
+  /** Optional diagnostic snapshots of one simulation after each annual flush,
+   * before terminal pruning, finishing and size fitting. Arrays are copies.
+   * Node indices persist across years. Do not re-enter the shared simulator. */
+  onGrowthYear?: (frame: {
+    year: number;
+    years: number;
+    x: Float64Array;
+    y: Float64Array;
+    z: Float64Array;
+    radius: Float64Array;
+    parent: Int32Array;
+    alive: Uint8Array;
+    birthYear: Uint16Array;
+    /** Scaffold slot to persistent arena index, or -1 if not established. */
+    installed?: Int32Array;
+  }) => void;
   years?: number;
   origin?: readonly [number, number, number];
   stand?: Stand;
@@ -234,8 +256,13 @@ export class TreeArena {
   private scaffoldSideBranching = 0;
   private scaffoldDaughterRise = 0;
   private scaffoldDaughterAnchor?: Int32Array;
-  private plannedScaffold?: { nodes: ScaffoldNode[]; installed: Int32Array; next: number };
+  private plannedScaffold?: { nodes: ScaffoldNode[]; installed: Int32Array; next: number; path?: GrowthPath; families?: ReturnType<typeof liveFamilies> };
   private plannedRadius?: Float32Array;
+  // The planner reserves clearance and stiffness at nominal size. Actual wood
+  // grows within that envelope without changing bud placement or wind response.
+  supportRadius?: Float64Array;
+  annualShoots?: AnnualShoots;
+  private supportLoads?: SupportLoads;
   private plannedFineRun?: Float32Array;
   private scaffoldForkUsed: Uint8Array;
   // Nonnegative arc length marks the first run of a primary lateral. Descendants
@@ -531,6 +558,9 @@ export class TreeArena {
     this.boughs = BoughGrowth.create(this.maxNodes, this.dna);
     const { dna, origin, rng } = this;
     this.plannedScaffold = undefined;
+    this.supportRadius = undefined;
+    this.annualShoots = undefined;
+    this.supportLoads = undefined;
     const tipR = dna.tipRadiusMm / 1000;
     const root = this.addNode(origin[0], origin[1], origin[2], -1, 0, false, 0, [0, 1, 0], 0, tipR);
     if (root < 0) return;
@@ -573,7 +603,17 @@ export class TreeArena {
         installed[0] = root;
         this.plannedRadius ??= new Float32Array(this.maxNodes);
         this.plannedFineRun ??= new Float32Array(this.maxNodes);
-        this.plannedScaffold = { nodes, installed, next: 1 };
+        this.plannedScaffold = { nodes, installed, next: 1, families: liveFamilies(nodes, dna, this.seed),
+          path: nodes[0].guide ? new GrowthPath(nodes, dna, this.seed, this.origin) : undefined };
+        if (dna.supportTaper && (dna.growthMemory || dna.matureHeight > (dna.leaderReleaseHeight ?? 0))) {
+          this.supportRadius = new Float64Array(this.maxNodes);
+          if (dna.growthMemory) this.supportLoads = new SupportLoads(this.maxNodes);
+          const slots = finishingSlots(dna);
+          if (slots && dna.growthMemory && dna.shootGapResponse) {
+            const strength = lateralSupport(dna, new CrownSpace(dna, this.origin).strength);
+            if (strength) this.annualShoots = new AnnualShoots(dna, strength, slots);
+          }
+        }
         this.plannedFineRun[root] = 0;
         this.radius[root] = this.plannedRadius[root] = nodes[0].radius;
         return;
@@ -644,22 +684,71 @@ export class TreeArena {
     }
   }
 
-  advanceScaffold(year: number, grid: SkyGrid): void {
+  scaffoldIndices(): Int32Array | undefined {
+    return this.plannedScaffold?.installed.slice();
+  }
+
+  needsWood(year: number): boolean {
+    const plan = this.plannedScaffold;
+    if (!plan || year > this.totalYears) return false;
+    for (let i = plan.next; i < plan.nodes.length && plan.nodes[i].year <= year; i++) {
+      if (plan.path?.competes(i)) return true;
+      if (this.dna.lateralClearance && plan.families?.has(i)) return true;
+    }
+    return false;
+  }
+
+  indexWood(index: WoodIndex, from = 1): void {
+    for (let i = from; i < this.count; i++) {
+      const p = this.parent[i];
+      if (p < 0 || this.alive[i] !== 1 || this.alive[p] !== 1) continue;
+      const r1 = this.radius[i];
+      // A side shoot takes only its own share of the parent cross-section.
+      index.add({ tree: this, from: p, to: i,
+        a: [this.px[p], this.py[p], this.pz[p]], b: [this.px[i], this.py[i], this.pz[i]],
+        r0: Math.min(this.radius[p], 1.25 * r1), r1 });
+    }
+  }
+
+  advanceScaffold(year: number, grid: SkyGrid, index?: WoodIndex): void {
     const plan = this.plannedScaffold;
     if (!plan) return;
+    const wood = index ? { index, tree: this, parent: (slot: number) => plan.installed[slot], parentOf: (i: number) => this.parent[i] } : undefined;
     while (plan.next < plan.nodes.length && plan.nodes[plan.next].year <= year) {
       const i = plan.next++;
+      const family = plan.families?.get(i);
+      if (family) {
+        const base = plan.path?.states[family.root];
+        if (base && family.tips.length === 1 && family.tips[0].parent === family.root) {
+          family.tips[0].heading = base.direction;
+        }
+        const decision = advanceLateral(family, plan.nodes, i, this.dna, year, grid, slot => {
+          const p = plan.installed[slot];
+          return p >= 0 && this.alive[p] === 1 ? [this.px[p], this.py[p], this.pz[p]] : undefined;
+        }, wood);
+        if (!decision.node) continue;
+        plan.nodes[i] = decision.node;
+      }
       const node = plan.nodes[i];
       const parent = plan.installed[node.parent];
       if (parent < 0) continue;
       const from = plan.nodes[node.parent].point;
-      const dx = node.point[0] - from[0], dy = node.point[1] - from[1], dz = node.point[2] - from[2];
+      let dx = node.point[0] - from[0], dy = node.point[1] - from[1], dz = node.point[2] - from[2];
+      if (plan.path && node.order && !family) {
+        const step = plan.path.extend(i, [this.px[parent], this.py[parent], this.pz[parent]], grid, year, wood);
+        if (!step) continue;
+        [dx, dy, dz] = step;
+      }
       const x = this.px[parent] + dx, y = this.py[parent] + dy, z = this.pz[parent] + dz;
       if (grid.hasObstacles && grid.obstacleForce(x, y, z).blocked) continue;
       const len = len3(dx, dy, dz);
       const index = this.addNode(x, y, z, parent, node.order, node.continuation, year, norm(dx, dy, dz), len, node.radius);
       if (index < 0) break;
       plan.installed[i] = index;
+      if (plan.path?.competes(i)) {
+        plan.path.space.claim(x - this.origin[0], y - this.origin[1], z - this.origin[2]);
+      }
+      if (wood) this.indexWood(wood.index, index);
       this.plannedRadius![index] = node.radius;
       this.plannedFineRun![index] = 0;
       for (let b = 0; b < node.buds; b++) {
@@ -1012,7 +1101,14 @@ export class TreeArena {
       let dApex = hasTerm ? 0 : 99;
 
       const r = radius[i];
-      const segMass = Math.PI * r * r * segLen[i] * 620 + (isFoliated ? 0.14 : 0);
+      const foliageMass = isFoliated ? 0.14 : 0;
+      const segMass = Math.PI * r * r * segLen[i] * WOOD_DENSITY + foliageMass;
+      // Keep the reserved mass for steering and wind. Ring deposition
+      // must only feel the weight of wood that has actually grown.
+      if (this.supportLoads) {
+        const section = this.supportRadius![i] || dna.tipRadiusMm / 1000;
+        this.supportLoads.mass[i] = Math.PI * section * section * segLen[i] * WOOD_DENSITY + foliageMass;
+      }
       let mSum = segMass;
       let mxSum = segMass * px[i];
       let mzSum = segMass * pz[i];
@@ -3311,6 +3407,9 @@ export class TreeArena {
       const par = parent[i];
       if (par >= 0 && newR > radius[par]) radius[par] = newR;
     }
+    if (this.supportRadius) {
+      growSupportRings(this, liveNodes, liveNodeLen, this.plannedRadius!, this.supportRadius, year, this.supportLoads);
+    }
   }
 
   /**
@@ -3763,6 +3862,7 @@ let exSumX = new Float64Array(0);
 let exSumY = new Float64Array(0);
 let exSumZ = new Float64Array(0);
 let exSumC = new Int32Array(0);
+let exExtension = new Float64Array(0);
 let exAddedTips = new Int32Array(0);
 const exDir0: [number, number, number] = [0, 1, 0];
 const exDir1: [number, number, number] = [0, 1, 0];
@@ -3802,6 +3902,7 @@ function ensureExtractScratch(cap: number): void {
   exSumY = new Float64Array(cap);
   exSumZ = new Float64Array(cap);
   exSumC = new Int32Array(cap);
+  exExtension = new Float64Array(cap);
   exAddedTips = new Int32Array(cap);
 }
 
@@ -3945,6 +4046,15 @@ function growDorsalBranches(
   }
 }
 
+function finishingSlots(dna: CambiumDna): number {
+  if (dna.curtainOrder >= 3 && dna.curtainLength > 0.35) return 0;
+  return Math.round(9000 * clamp(dna.fineBranching || 0, 0, 1));
+}
+
+function lateralSupport(dna: CambiumDna, strength: number): number {
+  return strength * (dna.terminalFan ?? 0) * (dna.supportTaper ?? 0) * (dna.scaffoldSideBranching ?? 0);
+}
+
 function extractCambiumTree(
   arena: TreeArena,
   grid: SkyGrid,
@@ -3959,7 +4069,7 @@ function extractCambiumTree(
   // 1. Compact live/stub nodes & simplify near-collinear interior nodes (< 4.8 deg bend)
   const curtain = dna.curtainOrder >= 3 && dna.curtainLength > 0.35;
   const branching = curtain ? 0 : clamp(dna.fineBranching || 0, 0, 1);
-  const extraBudget = Math.round(9000 * branching);
+  const extraBudget = finishingSlots(dna);
   const scaffold = arena.scaffoldStats();
   const dorsal = curtain || scaffold ? 0 : Math.round(26 * clamp(dna.dorsalBranching || 0, 0, 1));
   // The longest path spans at most 27 steps plus rounding at each of four runs.
@@ -4134,6 +4244,10 @@ function extractCambiumTree(
   };
 
   // Procedural botanical micro-ramification & hanging curtains (`Orders 3-5`) preserving parent < child
+  // The same shoot has less room on a young axis. Bound its reach
+  // smoothly relative to stature, retaining the original scale at zero.
+  const compact = dna.sprayCompactness ?? 0;
+  const shootScale = 1 - compact * (1 - dna.matureHeight / (dna.matureHeight + 9));
   const lenScale = clamp(dna.internodeLen / 0.34, 0.55, 1.4);
   const limbMaxReach = exLimbReach;
   limbMaxReach.fill(0, 0, oldN);
@@ -4315,8 +4429,8 @@ function extractCambiumTree(
       const budVariation = (hashSeed(j ^ arena.seed) >>> 0) / 0x100000000;
       return persistence * (0.30 + 0.40 * wSky[j] + 0.30 * budVariation);
     };
-    const effLenScale = Math.max(0.76, lenScale);
-    const postMinDist = 0.31 * clamp(dna.matureHeight / 7.5, 0.45, 1.0);
+    const effLenScale = Math.max(0.76, lenScale) * shootScale;
+    const postMinDist = 0.31 * shootScale * clamp(dna.matureHeight / 7.5, 0.45, 1.0);
     for (let j = 1; j < oldN && n < fineBudgetEnd; j++) {
       if (wState[j] !== 1 || wKids[j] !== 0 || wO[j] === 0) continue;
       const p = wP[j];
@@ -4432,29 +4546,236 @@ function extractCambiumTree(
     // regardless of its absolute order, with progressively shorter shoots.
     if (extraBudget > 0) {
       const buds = new Random(hashSeed(arena.seed) ^ 0x32c569d1);
+      const space = scaffold && dna.growthMemory && dna.shootGapResponse ? new CrownSpace(dna, origin) : undefined;
       const start = n;
       const end = n + extraBudget;
+      // Crowns competing for space can invest in successive divisions.
+      // Reserve later flushes before the first wave exhausts the budget.
+      const response = (space?.strength ?? 0) * (dna.terminalFan ?? 0);
+      // Sample rivals independently of the stream that sets fork shape.
+      const rivals = response > 0 ? new Random(hashSeed(arena.seed) ^ 0x21a41eb5) : undefined;
+      const competition = rivals ? new BudCompetition(dna, maxOldY, maxOldR) : undefined;
+      // Relative vigour carried through each fork. This scratch buffer is
+      // reused for lobe centres only after the last flush. Every competing
+      // bud gets an initial value or inherits one when it is installed.
+      const supply = exSumX;
+      // One reserve per attachment site, shared by its first shoots.
+      // After the last flush this becomes the fractional pipe demand.
+      const reserve = exSumY;
+      // On a continuing axis, a dormant bud can support a new branch
+      // family. Read its actual annual rings through the compaction map.
+      // Keep forks and the thickest scaffold wood clear of new junctions.
+      const familySupport = exSumZ;
+      const ringIndex = exSumC;
+      const renewal = lateralSupport(dna, space?.strength ?? 0);
+      familySupport.fill(0, 0, start);
+      let strongest = 0;
+      if (renewal && arena.supportRadius) {
+        const limit = fineRadiusLimit * (1 + 2 * renewal);
+        for (let i = 1; i < count; i++) {
+          const j = remap[i], r = arena.supportRadius[i];
+          if (j < 0 || wKids[j] !== 1 || !wO[j] || wAge[j] < 2 || r > limit) continue;
+          familySupport[j] = renewal * clamp((r - 4 * minTipR) / fineRadiusLimit, 0, 1);
+          strongest = Math.max(strongest, familySupport[j]);
+          ringIndex[j] = i;
+        }
+      }
+      // Shorten the fine flushes to pay for the longer first runs.
+      // On small crowns the ordinary bud limit already admits most sites.
+      const budLimit = 10 * minTipR;
+      const cost = 0.4 * strongest * Math.min(1, fineRadiusLimit / (2 * budLimit));
+      const establishment = response * (dna.lowerBoughRetention ?? 0) * (1 - dna.apicalDominance);
+      const gapResponse = arena.annualShoots ? response : 0;
+      const openingAhead = (i: number) => {
+        const p = wP[i];
+        return competition!.openingAhead(wX[i], wY[i], wZ[i], wX[i] - wX[p], wY[i] - wY[p], wZ[i] - wZ[p]);
+      };
+      const priority = (i: number, generation: number) => {
+        const allowance = generation === 0 ? establishment : generation === 1 ? reserve[wP[i]] : 0;
+        const open = competition?.priority(wX[i], wY[i], wZ[i], allowance, gapResponse) ?? 0;
+        // An axillary bud needs one slot where a terminal fork can use two.
+        // Give it a share of that saving in the initial draw.
+        const efficiency = wKids[i] ? 1 + 0.5 * allowance : 1;
+        // Openings already affect eligibility and local competition.
+        // Keep this extra preference small so interior supports can win.
+        const opening = gapResponse ? 0.25 * gapResponse * openingAhead(i) : 0;
+        return open * (1 + opening) * (1 + response * supply[i] + response * wSky[i]) * efficiency * (1 + 2 * familySupport[i]);
+      };
+      const retention = 1 - dna.branchingLoss;
+      const leaderShare = 0.5 + 0.25 * dna.apicalDominance;
+      const reserveShare = response * (2 - response);
+      const support = response * (dna.supportTaper ?? 0);
+      const tipRadius = 1.35 * minTipR;
+      const budRadius = tipRadius + support * (dna.tipRadiusMm / 1000 - tipRadius);
+      // A clear tip can still send the middle of a long shoot through
+      // another limb. Reserve the occupied wood, allowing shared collars
+      // within two internodes of the bud. Index new wood as soon as it wins.
+      // A thin tip can support eight descendants after three flushes.
+      // Reserve their expected pipe demand, including two lever terms,
+      // before the final taper pass enlarges the supporting sections.
+      const typical = 0.25 * effLenScale;
+      const forkLoad = 1 + 8 * (1 + support * typical / dna.internodeLen) ** 2;
+      const forkRoom = gapResponse ? Math.min(fineRadiusLimit, budRadius * forkLoad ** (1 / dna.pipeExponent)) : 0;
+      const wood = strongest || arena.annualShoots?.families.size ? new WoodIndex(grid.cell) : undefined;
+      const position = (i: number): Point => [wX[i], wY[i], wZ[i]];
+      if (wood) {
+        // Reserve the loaded section as well as the growth-time estimate.
+        // The simulator publishes these rings after placement.
+        const radii = wR.slice(0, start);
+        if (arena.supportRadius) {
+          for (let i = 0; i < count; i++) {
+            const j = remap[i];
+            if (j >= 0) radii[j] = Math.max(radii[j], arena.supportRadius[i]);
+          }
+        }
+        for (let i = 1; i < start; i++) {
+          const p = wP[i];
+          // Trunk and primary axes can gain additional girth during fitting.
+          const swell = gapResponse && wO[i] <= 1 ? 1 + 0.5 * support : 1;
+          const r = Math.max(forkRoom, radii[i] * swell);
+          if (p < 0) continue;
+          const r0 = Math.min(Math.max(forkRoom, radii[p] * swell), 1.25 * r);
+          wood.add({ a: position(p), b: position(i), r0, r1: r, tree: arena, from: p, to: i });
+        }
+      }
+      const loadedRadius = (load: number, share: number, inherited: number) => {
+        const radius = budRadius * load ** (1 / dna.pipeExponent);
+        const collar = share * (2 - share) * (1 - 1 / load);
+        return Math.min(fineRadiusLimit, radius + collar * Math.max(0, inherited - radius));
+      };
+      const crossesWood = (index: WoodIndex, i: number, b: Point, r: number, endRadius = budRadius) => {
+        const a = position(i), p = wP[i], g = wP[p];
+        for (const edge of index.near(a, b, r)) {
+          if (edge.to === i || edge.to === p || edge.to === g ||
+              edge.from === i || edge.from === p || edge.from === g) continue;
+          if (separation(a, b, r, endRadius, edge) < 0) return true;
+        }
+        return false;
+      };
       let ceiling = maxOldY;
       for (let j = 1; j < n; j++) {
         if (wState[j] !== 1) continue;
         registerPostNode(j);
+        competition?.claim(wX[j], wY[j], wZ[j]);
+        if (space?.strength && !wKids[j]) space.claim(wX[j], wY[j], wZ[j]);
         ceiling = Math.max(ceiling, wY[j]);
       }
+      // Return failed sites to the normal draw. A successful early shoot
+      // occupies exactly one of the existing finishing slots. Recheck its
+      // whole run against the final wood after bending and compaction.
+      let earlyLength = 0;
+      if (wood && arena.annualShoots) {
+        let placed = new Int32Array(AnnualShoots.initialSlots);
+        const available = (j: number) => j >= 0 && wState[j] === 1 && wO[j] > 0 && wKids[j] === 1;
+        for (const [anchor, family] of arena.annualShoots.families) {
+          const root: number = arena.annualShoots.attachment(arena, remap, anchor, family[0].length, available);
+          // The thickness and bud-age limits govern initiation. Once a
+          // family has grown, a wider collar must not erase its history.
+          if (!available(root)) continue;
+          if (family.length > placed.length) placed = new Int32Array(family.length);
+          placed.fill(-1);
+          for (let k = 0; k < family.length && n < end; k++) {
+            const shoot = family[k], j = shoot.parent < 0 ? root : placed[shoot.parent];
+            if (j < 0) continue;
+            const [dx, dy, dz] = shoot.offset;
+            const x = wX[root] + dx, y = wY[root] + dy, z = wZ[root] + dz;
+            if (y < minFloor || y > ceiling || hasNearbyTip(x, y, z, 0.35 * shoot.length, j, wL[j])) continue;
+            const r = Math.min(wR[j], shoot.radius);
+            const room = Math.max(forkRoom, r);
+            const baseRadius = Math.min(Math.max(forkRoom, wR[j]), 1.25 * room);
+            if (crossesWood(wood, j, [x, y, z], baseRadius, room)) continue;
+            if (grid.hasObstacles && grid.obstacleShapes.some(o => o.kind === "block" && hitsObstacle(
+              [wX[j] + origin[0], wY[j] + origin[1], wZ[j] + origin[2]],
+              [x + origin[0], y + origin[1], z + origin[2]], r, o,
+            ))) continue;
+            const age = years - shoot.born;
+            const young = age <= Math.max(1, keepYears - 1) || (age <= keepYears && shoot.light >= 0.28);
+            const child = appendChild(j, x, y, z, shoot.radius, wO[j] + 1, shoot.light, shoot.az, young ? 1 : 0);
+            if (child < 0) break;
+            placed[k] = child;
+            // Annual tips use their own rings. Clear the reused axillary
+            // support buffer before any of them enter the terminal draw.
+            familySupport[child] = 0;
+            wAge[child] = age;
+            // This section has already carried annual loads. Keep its
+            // rings inside the same envelope as other seasonal wood.
+            wR[child] = r;
+            wood.add({ a: position(j), b: [x, y, z], r0: baseRadius, r1: room, tree: arena, from: j, to: child });
+            earlyLength += shoot.length;
+            registerPostNode(child);
+            competition?.claim(x, y, z);
+            space?.claim(x, y, z);
+          }
+        }
+      }
+      const lateStart = n;
+      // Debit extra reach above an ordinary fine shoot from the remaining
+      // shoots as well as deducting every occupied slot.
+      const excess = Math.max(0, earlyLength - (n - start) * typical);
+      const scale = 1 - Math.min(0.35, excess / (typical * Math.max(1, end - n)));
+      // Freeze each bidder's share at the start of a flush. An opening
+      // adds reach even on low branches. Rechecking it after other buds
+      // claim space would give late winners a smaller share than the
+      // one used to normalize the draw. Priority and steering stay live.
+      const crownDepth = ceiling * crownDepthFraction(dna);
+      const lightGain = 4 * dna.phototropism * gapResponse;
       let first = 1;
       for (let generation = 0; generation < 3 && n < end; generation++) {
         const last = n;
-        let pending = 0;
+        let pending = 0, lightSum = 0, weightSum = 0;
         for (let j = first; j < last; j++) {
           if (wState[j] !== 1 || !wO[j] || wKids[j] > 1 || wP[j] < 0) continue;
-          if (wR[j] > (wKids[j] ? 10 : 4) * minTipR) continue;
+          // Only unbranched annual tips facing a clear outer opening
+          // can enter the first flush. They compete for the same slots
+          // and pay the same light, clearance and branching costs.
+          if (!generation && j >= start && (wKids[j] || !gapResponse || openingAhead(j) < 0.55)) continue;
+          // Strong daughters can be thicker than a resting tip. Let
+          // them compete up to the same limit as axillary shoots.
+          const limit = wKids[j] ? budLimit : (4 + response * 6) * minTipR;
+          if (wR[j] > limit && !familySupport[j]) continue;
           const light = clamp(0.45 + 0.75 * wSky[j], 0, 1);
-          if (buds.next() < branching * light * (wKids[j] ? 0.65 : 1)) exAddedTips[pending++] = j;
+          // New daughters inherit the parent's light estimate. Give buds
+          // that have already won space a chance to divide again in shade.
+          if (!generation) {
+            supply[j] = Math.min(1, wR[j] / (4 * minTipR)) * light;
+            // Half the retained priority comes from the established axis.
+            // The other half depends on its local supply. No extra slots.
+            reserve[j] = establishment * retention * (0.5 + 0.5 * supply[j]);
+          }
+          const vigour = generation ? light + response * (1 - light) * (0.8 + 0.2 * supply[j]) : light;
+          if (buds.next() < branching * vigour * (wKids[j] ? 0.65 : 1)) {
+            if (lightGain) {
+              const rise = Math.max(0, 1 - (ceiling - wY[j]) / crownDepth);
+              exExtension[j] = 1 + lightGain * rise ** 3 + gapResponse * openingAhead(j);
+              weightSum += exExtension[j];
+            }
+            exAddedTips[pending++] = j;
+            lightSum += light;
+          }
         }
         first = last;
         // Draw without replacement so a finite budget covers the whole crown.
-        const step = Math.min(0.39 * effLenScale, ceiling * 0.1) * 0.76 ** generation;
-        while (pending && n < end) {
-          const slot = Math.floor(buds.next() * pending);
+        const step = Math.min(0.39 * effLenScale, ceiling * 0.1) * (0.76 + 0.04 * response) ** generation;
+        // A lit flush with weak apical dominance can support more
+        // daughters. Reserve in proportion to predicted demand over the
+        // remaining generations, recalculating after rejected shoots.
+        const meanWeight = weightSum ? weightSum / pending : 1;
+        const light = pending ? lightSum / pending : 0;
+        const ratio = 1 + Math.min(0.6, 1.55 * retention * (1 - dna.apicalDominance) * light);
+        const future = generation === 0 ? ratio + ratio * ratio : generation === 1 ? ratio : 0;
+        const stop = end - Math.floor((end - n) * reserveShare * future / (1 + future));
+        while (pending && n < stop) {
+          let slot = Math.floor(buds.next() * pending);
+          // Leave the other buds eligible. Only an installed daughter
+          // consumes space, so the priority changes during each flush.
+          if (rivals && pending > 1 && rivals.chance(response)) {
+            let best = priority(exAddedTips[slot], generation);
+            for (let k = 1; k < 5; k++) {
+              const other = rivals.int(pending);
+              const score = priority(exAddedTips[other], generation);
+              if (score > best) { best = score; slot = other; }
+            }
+          }
           const j = exAddedTips[slot], p = wP[j];
           exAddedTips[slot] = exAddedTips[--pending];
           normInto(wX[j] - wX[p], wY[j] - wY[p], wZ[j] - wZ[p], exDir0);
@@ -4462,22 +4783,69 @@ function extractCambiumTree(
           // A continuing axis has space for one lateral. At its tip
           // a longer continuation and a shorter daughter share the fork.
           const lateral = wKids[j] === 1;
-          const run = step * buds.range(0.78, 1.25) * (lateral ? 1.55 : 1);
-          for (let side = lateral ? 1 : 0; side < 2 && n < end; side++) {
+          // Stronger parents spend more of their share on extension.
+          const reach = 1 + response * ((2 - generation) * 0.09 + 0.3 * (supply[j] - 0.25));
+          const stretch = 1 + familySupport[j] * (1.15 - 0.45 * generation) - cost;
+          const exposure = lightGain ? exExtension[j] / meanWeight : 1;
+          // Shortened shoots need proportionally less empty space at the
+          // tip. The full wood clearance test still applies to every path.
+          const tipSpacing = step * 0.43 * Math.min(1, exposure);
+          const run = step * scale * stretch * reach * exposure * buds.range(0.78, 1.25) * (lateral ? 1.55 : 1);
+          for (let side = lateral ? 1 : 0; side < 2 && n < stop; side++) {
             const az = plane + (side ? Math.PI + buds.range(-0.6, 0.6) : 0);
-            const angle = twigAngle * (side ? buds.range(0.75, 1.2) : buds.range(0.22, 0.55));
+            const spread = side ? buds.range(0.75, 1.2) : buds.range(0.22, 0.55);
+            const angle = twigAngle * spread * (1 + response * (side ? 0.13 : 0.22));
             coneDirInto(exDir0[0], exDir0[1], exDir0[2], angle, az, exDir1);
-            if (exDir1[1] < 0.4) {
+            const length = side ? run * buds.range(0.56, 0.89) : run;
+            if (space?.strength) {
+              [exDir1[0], exDir1[1], exDir1[2]] = space.tip(wX[j], wY[j], wZ[j], exDir1, length);
+            } else if (exDir1[1] < 0.4) {
               normInto(exDir1[0], exDir1[1] * 0.75 + dna.phototropism, exDir1[2], exDir1);
             }
-            const length = side ? run * buds.range(0.56, 0.89) : run;
+            if (competition && gapResponse) {
+              // Both siblings can see the same opening. Keep the original
+              // fork bearing if another tip already won the preferred site.
+              const aim = competition.outward(wX[j], wY[j], wZ[j], exDir1, length, gapResponse);
+              const tx = wX[j] + length * aim[0], ty = wY[j] + length * aim[1], tz = wZ[j] + length * aim[2];
+              if (ty >= minFloor && ty <= ceiling && !hasNearbyTip(tx, ty, tz, tipSpacing, j, wL[j])) {
+                [exDir1[0], exDir1[1], exDir1[2]] = aim;
+              }
+            }
             const nx = wX[j] + length * exDir1[0];
             const ny = wY[j] + length * exDir1[1];
             const nz = wZ[j] + length * exDir1[2];
-            if (ny < minFloor || ny > ceiling || hasNearbyTip(nx, ny, nz, step * 0.43, j, wL[j])) continue;
+            if (ny < minFloor || ny > ceiling || hasNearbyTip(nx, ny, nz, tipSpacing, j, wL[j])) continue;
             if (grid.hasObstacles && grid.obstacleForce(nx + origin[0], ny + origin[1], nz + origin[2]).blocked) continue;
-            const child = appendChild(j, nx, ny, nz, wR[j] * (side ? 0.55 : 0.76), wO[j] + 1, wSky[j], az, 1);
-            if (child >= 0) registerPostNode(child);
+            const section = !generation && familySupport[j] ? arena.supportRadius![ringIndex[j]] : wR[j];
+            const inherited = section * (side ? 0.55 : 0.76);
+            const share = familySupport[j] * (generation ? retention : 1);
+            // Forecast a complete binary fork through the remaining flushes.
+            // The final pass uses actual tip demand and the same collar law.
+            let clearance = budRadius;
+            if (wood) {
+              let load = 1;
+              for (let depth = 2; depth > generation; depth--) {
+                const lever = (depth === generation + 1 ? length : step) / dna.internodeLen;
+                load *= 2 * (1 + support * lever);
+              }
+              clearance = loadedRadius(load, share, Math.min(inherited, wR[j] * 0.78, fineRadiusLimit));
+              if (crossesWood(wood, j, [nx, ny, nz], 1.25 * clearance, clearance)) continue;
+            }
+            const child = appendChild(j, nx, ny, nz, inherited, wO[j] + 1, wSky[j], az, 1);
+            if (child >= 0) {
+              // A lateral carries its collar's support to its first split.
+              // Each subsequent division loses part of that advantage.
+              familySupport[child] = share;
+              wood?.add({ a: position(j), b: position(child), r0: 1.25 * clearance, r1: clearance,
+                tree: arena, from: j, to: child });
+              supply[child] = supply[j] * retention * (side ? 1 - leaderShare : leaderShare);
+              // A blocked daughter must not spend her sibling's chance.
+              // Retire the shared priority only after a complete fork.
+              if (generation === 1 && wKids[j] === 2) reserve[p] = 0;
+              registerPostNode(child);
+              competition?.claim(nx, ny, nz);
+              if (space?.strength) space.claim(nx, ny, nz);
+            }
           }
         }
         if (n === last) break;
@@ -4485,16 +4853,25 @@ function extractCambiumTree(
 
       // Size the new forks by the tips they support. Carry only the
       // taper constraint back into the established branch network.
-      const tips = exSumC;
-      tips.fill(0, 0, n);
-      for (let j = n - 1; j >= start; j--) {
-        const load = Math.max(1, tips[j]);
-        tips[wP[j]] += load;
-        wR[j] = Math.min(fineRadiusLimit, 1.35 * minTipR * load ** (1 / dna.pipeExponent));
+      // Keep fractional lever contributions through both divisions.
+      // Preserve integer accumulation for the legacy, inactive model.
+      const demand = strongest ? reserve : exSumC;
+      demand.fill(0, 0, n);
+      for (let j = n - 1; j >= lateStart; j--) {
+        // A longer supporting shoot carries its daughters farther from
+        // the collar. Keep unbranched tips at their bud radius.
+        const lever = (wA[j] - wA[wP[j]]) / dna.internodeLen;
+        const load = demand[j] > 0 ? demand[j] * (1 + support * lever) : 1;
+        demand[wP[j]] += load;
+        // Only a shoot with descendants can retain part of the section
+        // inherited at emergence. A bare tip has load one and no collar.
+        wR[j] = loadedRadius(load, familySupport[j], wR[j]);
       }
-      for (let j = start - 1; j >= 1; j--) {
-        if (tips[j]) {
-          const radius = 1.35 * minTipR * (tips[j] + 1) ** (1 / dna.pipeExponent);
+      // A seasonal tip may now carry a terminal fork. Propagate its
+      // loaded radius through its existing ancestors as well.
+      for (let j = lateStart - 1; j >= 1; j--) {
+        if (demand[j]) {
+          const radius = budRadius * (demand[j] + 1) ** (1 / dna.pipeExponent);
           wR[j] = Math.max(wR[j], Math.min(fineRadiusLimit, radius));
         }
         const p = wP[j];
@@ -4521,6 +4898,16 @@ function extractCambiumTree(
   const skY = wY.slice(0, n);
   const skZ = wZ.slice(0, n);
   const skR = wR.slice(0, n);
+  // Fine bud eligibility and occupancy above use the same reserved sizes as
+  // the growth simulation. Publish the rings only after those decisions.
+  // Preserve any extra support added by the terminal fork pass. The usual
+  // parent sweep below also carries the largest new twig through its union.
+  if (arena.supportRadius) {
+    for (let i = 0; i < count; i++) {
+      const j = remap[i], r = arena.supportRadius[i];
+      if (j >= 0 && r > 0 && skR[j] === Math.fround(arena.radius[i])) skR[j] = r;
+    }
+  }
   const skP = wP.slice(0, n);
   const skO = wO.slice(0, n);
   const skL = wL.slice(0, n);
@@ -5092,7 +5479,7 @@ function extractCambiumTree(
     }
     const twEth = nodeEthylene[twSkIdx];
     finalScale *= 1 - 0.48 * twEth;
-    twigs.scale[k] = finalScale;
+    twigs.scale[k] = finalScale * shootScale;
     twigs.baseRadius[k] = twR;
     twigs.sky[k] = twSky;
     twigs.ethylene[k] = twEth;
@@ -5305,7 +5692,9 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     : undefined);
 
   for (let year = 1; year <= years; year++) {
-    arena.advanceScaffold(year, grid);
+    const wood = arena.needsWood(year) ? new WoodIndex(grid.cell) : undefined;
+    if (wood) arena.indexWood(wood);
+    arena.advanceScaffold(year, grid, wood);
     grid.clear();
     arena.splatFoliage(grid, year);
     grid.bake(options?.stand, standSize);
@@ -5314,6 +5703,17 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     arena.allocateAndGrow(year, maxTopY, grid, options?.windBias);
     arena.thicken(year);
     arena.applyGravityBend();
+    arena.annualShoots?.grow(arena, arena.supportRadius!, year, grid, coneDir);
+    if (options?.onGrowthYear) {
+      const n = arena.count;
+      options.onGrowthYear({
+        year, years,
+        x: arena.px.slice(0, n), y: arena.py.slice(0, n), z: arena.pz.slice(0, n),
+        radius: (arena.supportRadius ?? arena.radius).slice(0, n), parent: arena.parent.slice(0, n),
+        alive: arena.alive.slice(0, n), birthYear: arena.birthYear.slice(0, n),
+        installed: arena.scaffoldIndices(),
+      });
+    }
   }
 
   // Final light bake & terminal tip spacing + interior sub-canopy vault dieback before extracting webgpu-trees geometry
@@ -5386,38 +5786,47 @@ export function simulateCambiumGrove(
     return new TreeArena(sp.dna, sp.seed, [sp.x, sp.y ?? 0, sp.z], yrs, 4600);
   });
 
-  const neighborLists = arenas.map((a) =>
-    arenas.filter((b) => b !== a).map((b) => [b.origin[0], b.origin[2]] as const),
+  // Keep the previous light bake fixed. Reserve wood in stable tree and
+  // scaffold-slot order even if callers reverse the grove input.
+  const competing = arenas.some(a => (a.dna.liveLaterals && (a.dna.lateralClearance || a.dna.lateralLight)) ||
+    (a.dna.scaffoldPlanForks && a.dna.growthMemory && a.dna.secondaryBranching && a.dna.shootGapResponse));
+  const order = competing ? [...arenas].sort((a, b) => a.seed - b.seed ||
+    a.origin[0] - b.origin[0] || a.origin[2] - b.origin[2] || a.origin[1] - b.origin[1]) : arenas;
+  const neighborLists = order.map((a) =>
+    order.filter((b) => b !== a).map((b) => [b.origin[0], b.origin[2]] as const),
   );
 
   for (let year = 1; year <= maxYears; year++) {
     grid.clear();
-    for (const a of arenas) {
+    const wood = competing && order.some(a => a.needsWood(year)) ? new WoodIndex(grid.cell) : undefined;
+    if (wood) for (const a of order) a.indexWood(wood);
+    for (const a of order) {
       if (year > a.totalYears) continue;
-      a.advanceScaffold(year, grid);
+      a.advanceScaffold(year, grid, wood);
       a.splatFoliage(grid, year);
     }
     grid.bake();
-    for (let ai = 0; ai < arenas.length; ai++) {
-      const a = arenas[ai];
+    for (let ai = 0; ai < order.length; ai++) {
+      const a = order[ai];
       if (year > a.totalYears) continue;
       const { maxTopY } = a.senseLightAndSignals(grid, year, options?.windBias);
       a.selfPrune(year, maxTopY);
       a.allocateAndGrow(year, maxTopY, grid, options?.windBias, neighborLists[ai]);
       a.thicken(year);
       a.applyGravityBend();
+      a.annualShoots?.grow(a, a.supportRadius!, year, grid, coneDir);
     }
   }
 
   grid.clear();
-  for (const a of arenas) {
+  for (const a of order) {
     a.pruneCrowdedTips(a.totalYears, 0);
     a.settleBoughs(grid.hasObstacles);
     a.developCrooks(grid.hasObstacles);
     a.splatFoliage(grid, a.totalYears);
   }
   grid.bake();
-  for (const a of arenas) {
+  for (const a of order) {
     a.senseLightAndSignals(grid, a.totalYears, options?.windBias);
     a.finishScaffoldWood(a.totalYears);
   }
