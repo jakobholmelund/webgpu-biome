@@ -208,7 +208,7 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
   let submerged = select(0.0, 1.0, c.waterY > -9000.0 && hC <= c.waterY + 0.15);
   if (submerged < 0.5 && c.bedrockH > 0.2) {
     let streamPower = params.erodibility * resist * sqrt(q) * clamp(maxDrop, 0.0, 1.6);
-    let incision = min(0.85, streamPower * 0.38);
+    let incision = min(0.45, streamPower * 0.24);
     c.bedrockH -= incision * (1.0 - clamp(c.soilDepth * 0.85, 0.0, 0.9));
 
     // Gentle colluvial sediment generation + valley toe deposition
@@ -222,8 +222,9 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
 
-    // Thermal talus relaxation between angle of repose and sheer cliff threshold
-    if (maxDrop > c.talusTan && maxDrop < 1.18) {
+    // Thermal talus relaxation between angle of repose and adaptive cliff scarp threshold
+    let cliffCap = mix(1.22, 0.94, clamp((c.hardness - 0.45) * 1.8, 0.0, 1.0));
+    if (maxDrop > c.talusTan && maxDrop < cliffCap) {
       let excess = (hC - lowNeighborH) - c.talusTan * params.cellM;
       let moveT = clamp(excess * params.talusGain * 0.25, 0.0, 0.45);
       let takeSoil = min(c.soilDepth, moveT * 0.5);
@@ -308,7 +309,7 @@ fn stepErosion(
   let submerged = select(0.0, 1.0, c.waterY > -9000.0 && hC <= c.waterY + 0.15);
   if (submerged < 0.5 && c.bedrockH > 0.2) {
     let streamPower = params.erodibility * resist * sqrt(q) * clamp(maxDrop, 0.0, 1.6);
-    let incision = min(0.85, streamPower * 0.38);
+    let incision = min(0.45, streamPower * 0.24);
     c.bedrockH -= incision * (1.0 - clamp(c.soilDepth * 0.85, 0.0, 0.9));
 
     let capacity = q * maxDrop * 0.85;
@@ -321,7 +322,8 @@ fn stepErosion(
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
 
-    if (maxDrop > c.talusTan && maxDrop < 1.18) {
+    let cliffCap = mix(1.22, 0.94, clamp((c.hardness - 0.45) * 1.8, 0.0, 1.0));
+    if (maxDrop > c.talusTan && maxDrop < cliffCap) {
       let excess = (hC - lowNeighborH) - c.talusTan * params.cellM;
       let moveT = clamp(excess * params.talusGain * 0.25, 0.0, 0.45);
       let takeSoil = min(c.soilDepth, moveT * 0.5);
@@ -624,6 +626,10 @@ interface MacroLattice {
   strikeCos: Float32Array;
   strikeSin: Float32Array;
   dipTan: Float32Array;
+  mesaW: Float32Array;
+  alpineW: Float32Array;
+  karstW: Float32Array;
+  gorgeW: Float32Array;
   windDirX: number;
   windDirZ: number;
 }
@@ -646,6 +652,10 @@ function buildWorldAlignedMacroLattice(evalX0: number, evalZ0: number, evalSpanM
   const strikeCos = new Float32Array(n);
   const strikeSin = new Float32Array(n);
   const dipTan = new Float32Array(n);
+  const mesaW = new Float32Array(n);
+  const alpineW = new Float32Array(n);
+  const karstW = new Float32Array(n);
+  const gorgeW = new Float32Array(n);
 
   let windDirX = -0.9659;
   let windDirZ = -0.2588;
@@ -668,6 +678,12 @@ function buildWorldAlignedMacroLattice(evalX0: number, evalZ0: number, evalSpanM
       strikeCos[k] = Math.cos(m.strikeRad);
       strikeSin[k] = Math.sin(m.strikeRad);
       dipTan[k] = Math.tan(m.dipRad);
+
+      mesaW[k] = clamp01(smoothstep(12, 19, m.tempC) * smoothstep(0.56, 0.24, m.precipitation) * smoothstep(0.58, 0.22, m.uplift));
+      alpineW[k] = clamp01(smoothstep(0.40, 0.78, m.uplift) * smoothstep(10, 0, m.tempC));
+      karstW[k] = clamp01(smoothstep(10, 17, m.tempC) * smoothstep(0.24, 0.50, m.precipitation) * smoothstep(0.68, 0.42, m.precipitation));
+      gorgeW[k] = clamp01(smoothstep(0.52, 0.86, m.precipitation) * smoothstep(0.22, 0.65, m.uplift));
+
       if (k === 0) {
         windDirX = m.windDirX;
         windDirZ = m.windDirZ;
@@ -689,6 +705,10 @@ function buildWorldAlignedMacroLattice(evalX0: number, evalZ0: number, evalSpanM
     strikeCos,
     strikeSin,
     dipTan,
+    mesaW,
+    alpineW,
+    karstW,
+    gorgeW,
     windDirX,
     windDirZ,
   };
@@ -795,8 +815,12 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       const sc = sampleLatticeBilinear(macroLat.strikeCos, wx, wz, macroLat);
       const ss = sampleLatticeBilinear(macroLat.strikeSin, wx, wz, macroLat);
       const dTan = sampleLatticeBilinear(macroLat.dipTan, wx, wz, macroLat);
+      const mW = sampleLatticeBilinear(macroLat.mesaW, wx, wz, macroLat);
+      const aW = sampleLatticeBilinear(macroLat.alpineW, wx, wz, macroLat);
+      const kW = sampleLatticeBilinear(macroLat.karstW, wx, wz, macroLat);
+      const gW = sampleLatticeBilinear(macroLat.gorgeW, wx, wz, macroLat);
 
-      // Meso structural relief + geological strata ledges aligned to strike/dip
+      // Meso structural relief + geological strata ledges aligned to province tectonics
       const mesoRidge = (ridgedFbm2(wx * 0.0042, wz * 0.0042, seed + 5113, 3) - 0.36) * 32 * smoothstep(-2, 42, baseE);
       const mesoFineRidge =
         (ridgedFbm2(wx * 0.015, wz * 0.015, seed + 5309, 2) - 0.35) * 4.5 * smoothstep(6, 55, baseE) * (0.4 + 0.6 * hard);
@@ -804,9 +828,43 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       const dipCoord = wx * ss - wz * sc;
       const strataPhase = (baseE + dipCoord * dTan) * sFreq;
       const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard);
-      const strataStep = Math.tanh(Math.sin(strataPhase) * 2.2) * sAmp * 0.58 * benchMask;
+      const strataStep =
+        Math.tanh(Math.sin(strataPhase) * (2.2 + 1.1 * mW + 0.8 * kW)) * sAmp * (0.58 + 0.45 * mW + 0.30 * kW) * benchMask;
 
-      let h = baseE + mesoRidge + mesoFineRidge + mesoRoll + strataStep;
+      const rawBase = baseE + mesoRidge * (1 - 0.35 * mW) + mesoFineRidge + mesoRoll * (1 - 0.40 * mW) + strataStep;
+      let h = rawBase;
+      if (mW > 0.01) {
+        const mesaPhase = rawBase / 12;
+        const mesaFloor = Math.floor(mesaPhase);
+        const mesaStepped = (mesaFloor + smoothstep(0.56, 0.95, mesaPhase - mesaFloor)) * 12;
+        const boxCanyon =
+          smoothstep(0.22, 0.04, Math.abs(fbm2(wx * 0.0028, wz * 0.0028, seed + 6101, 2))) *
+          22 *
+          smoothstep(10, 38, rawBase);
+        h = lerp(rawBase, mesaStepped - boxCanyon, mW * 0.65);
+      }
+      if (aW > 0.01 && baseE > 22) {
+        const alpineArete =
+          (Math.pow(ridgedFbm2(wx * 0.0036, wz * 0.0036, seed + 6211, 2), 1.32) - 0.22) *
+          34 *
+          smoothstep(24, 105, baseE);
+        const alpineCirque =
+          baseE > 42
+            ? smoothstep(0.36, 0.08, 0.5 + 0.5 * fbm2(wx * 0.0028, wz * 0.0028, seed + 6253, 2)) *
+              16 *
+              smoothstep(42, 125, baseE)
+            : 0;
+        h += (alpineArete - alpineCirque) * aW;
+      }
+      if (kW > 0.01 && baseE > 5) {
+        const karstScarp = Math.tanh(Math.sin(baseE * 0.22 + dipCoord * 0.025) * 2.4) * 4.2 * smoothstep(5, 34, baseE);
+        h += karstScarp * kW;
+      }
+      if (gW > 0.01 && baseE > 4) {
+        const gorgeRidge =
+          (ridgedFbm2(wx * 0.0052, wz * 0.0052, seed + 6311, 2) - 0.34) * 18 * smoothstep(4, 48, baseE);
+        h += gorgeRidge * gW;
+      }
 
       // Carve U/V valley + floodplain around Layer 0 river splines and lake basins
       const hydro = queryBinnedHydrology(wx, wz, binnedHydro);
@@ -1140,7 +1198,7 @@ export function solveLayer1TileCpu(
         if (!(wY > LAYER1_NO_WATER_Y + 100 && hC <= wY + 0.15) && bC > 0.2) {
           // Stream-power incision proportional to rock erodibility, sqrt(Q), and local slope
           const streamPower = erodibility * resist * Math.sqrt(q) * Math.min(1.6, maxDrop);
-          const incision = Math.min(0.85, streamPower * 0.38);
+          const incision = Math.min(0.45, streamPower * 0.24);
           outB -= incision * (1 - Math.min(0.9, sC * 0.85));
 
           // Soil accumulation in concave hollows/toes vs stripping on steep slopes
@@ -1154,8 +1212,9 @@ export function solveLayer1TileCpu(
             outT = Math.min(2.4, outT + strip * 0.42);
           }
 
-          // Thermal talus relaxation for over-steepened regolith below cliff angle
-          if (maxDrop > tTan && maxDrop < 1.18) {
+          // Thermal talus relaxation for over-steepened regolith below adaptive cliff angle
+          const cliffCap = lerp(1.22, 0.94, clamp01((hard - 0.45) * 1.8));
+          if (maxDrop > tTan && maxDrop < cliffCap) {
             const excess = (hC - lowNeighborH) - tTan * LAYER1_CELL_M;
             const moveT = Math.max(0, Math.min(0.45, excess * talusGain * 0.25));
             const takeS = Math.min(outS, moveT * 0.5);

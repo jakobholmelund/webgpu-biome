@@ -37,6 +37,7 @@ import {
 } from "webgpu-clusters";
 import { ALL_ROCK_SPECIES } from "webgpu-rocks";
 import { createBiomeClusterBridge } from "../cluster-bridge.ts";
+import { rockArchetypeMeshId } from "../cluster-rocks.ts";
 import {
   TREE_CROWN_BROADLEAF_DOME_SLOT,
   TREE_CROWN_CONIFER_SPIRE_SLOT,
@@ -51,7 +52,7 @@ import {
 import { DEFAULT_CLUSTER_DETAIL } from "../detail.ts";
 import { makeSharedNoiseTexture } from "../ground.ts";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
-import { SEA_LEVEL_M } from "./macro.ts";
+import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { hash2Vec, hash2f } from "./noise.ts";
 import { type Layer2StandTile, type WorldEnvSampler } from "./standSolver.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
@@ -88,6 +89,7 @@ export interface EndlessDistantForestOptions {
   farCanopySpanM?: number;
   noiseTex?: THREE.Texture;
   vsmShadows?: EndlessVsmShadows;
+  scans?: boolean;
 }
 
 export interface EndlessDistantForest {
@@ -308,9 +310,20 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
     lodDistance: 160,
     scans: false,
   });
-  clusterBridge.setEnabled(false);
+  clusterBridge.setEnabled(true);
   clusterBridge.setVoxelTreesEnabled(true);
   clusterBridge.setVoxelHandoff(165, 250, false);
+
+  const findRockSp = (re: RegExp, fallback = 0): number => {
+    const idx = ALL_ROCK_SPECIES.findIndex((s) => re.test(s.name));
+    return idx >= 0 ? idx : fallback;
+  };
+  const spSandstoneCliff = findRockSp(/red sandstone/i, 0);
+  const spKarstCliff = findRockSp(/limestone karst/i, 0);
+  const spBasaltCliff = findRockSp(/columnar basalt/i, 0);
+  const spSchistCliff = findRockSp(/alpine schist/i, 0);
+  const spCoastalStack = findRockSp(/coastal granite/i, 0);
+  const rockMeshIds = ALL_ROCK_SPECIES.map((sp) => rockArchetypeMeshId(sp));
 
   const clusterDetail = {
     ...DEFAULT_CLUSTER_DETAIL,
@@ -546,8 +559,11 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   };
 
   let activeCount = 0;
+  let lastRockCount = -1;
   let lastCenterX = Infinity;
   let lastCenterZ = Infinity;
+  let lastRockCenterX = Infinity;
+  let lastRockCenterZ = Infinity;
   let lastOriginX = Infinity;
   let lastOriginZ = Infinity;
   let lastL2CommitVersion = -1;
@@ -555,6 +571,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   let disposed = false;
 
   const candidates: Array<{ d2: number; lx: number; gy: number; lz: number; h: number; cr: number; con: number; aut: number; seed: number; cohort: number }> = [];
+  const rockCandidates: Array<{ d2: number; lx: number; y: number; lz: number; r: number; h: number; yaw: number; meshId: number; materialId: number }> = [];
 
   return {
     group,
@@ -788,6 +805,128 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
         activeCount = candidates.length;
         clusterBridge.setTreeInstances(instances);
+
+        const movedRock = Math.hypot(camWorldX - lastRockCenterX, camWorldZ - lastRockCenterZ);
+        if (force || originChanged || movedRock >= 192) {
+          lastRockCenterX = camWorldX;
+          lastRockCenterZ = camWorldZ;
+          const rockSeed = seed;
+
+          // Stream province-keyed 3D webgpu-clusters cliff, mesa, crag, and sea-stack mega-assemblies (110 m -> 1,150 m)
+          rockCandidates.length = 0;
+          const ROCK_STEP_M = 72;
+          const ROCK_MIN_R_SQ = 110 * 110;
+          const ROCK_MAX_R_M = 1150;
+          const ROCK_MAX_R_SQ = ROCK_MAX_R_M * ROCK_MAX_R_M;
+          const rgxMin = Math.floor((camWorldX - ROCK_MAX_R_M) / ROCK_STEP_M);
+          const rgxMax = Math.ceil((camWorldX + ROCK_MAX_R_M) / ROCK_STEP_M);
+          const rgzMin = Math.floor((camWorldZ - ROCK_MAX_R_M) / ROCK_STEP_M);
+          const rgzMax = Math.ceil((camWorldZ + ROCK_MAX_R_M) / ROCK_STEP_M);
+
+          for (let gz = rgzMin; gz <= rgzMax; gz++) {
+            for (let gx = rgxMin; gx <= rgxMax; gx++) {
+              const [rjx, rjz] = hash2Vec(gx, gz, rockSeed + 16217);
+              const wxCell = (gx + 0.14 + rjx * 0.72) * ROCK_STEP_M;
+              const wzCell = (gz + 0.14 + rjz * 0.72) * ROCK_STEP_M;
+              const dx = wxCell - camWorldX;
+              const dz = wzCell - camWorldZ;
+              const d2 = dx * dx + dz * dz;
+              if (d2 < ROCK_MIN_R_SQ || d2 > ROCK_MAX_R_SQ) continue;
+
+              const c0 = atlas.sampleAt(wxCell, wzCell, false);
+              if (!c0) continue;
+              const cpx = atlas.sampleAt(wxCell + 10, wzCell, false);
+              const cpz = atlas.sampleAt(wxCell, wzCell + 10, false);
+              const dhdx = ((cpx?.height ?? c0.height) - c0.height) * 0.1;
+              const dhdz = ((cpz?.height ?? c0.height) - c0.height) * 0.1;
+              const slope = Math.hypot(dhdx, dhdz);
+
+              const isSeaStack = c0.height >= SEA_LEVEL_M - 3.2 && c0.height <= SEA_LEVEL_M + 10.5 && slope >= 0.24;
+              const isCliff = c0.height > SEA_LEVEL_M + 2.5 && slope >= 0.70;
+              if (!isSeaStack && !isCliff) continue;
+
+              const pKeep = hash2f(gx, gz, rockSeed + 16301);
+              const slopeKeep = isSeaStack ? 0.52 : 0.36 + 0.56 * Math.min(1, Math.max(0, (slope - 0.68) / 0.45));
+              if (pKeep > slopeKeep) continue;
+
+              const macro = sampleMacroField(wxCell, wzCell, atlas.config);
+              const seed01 = hash2f(gx + 13, gz - 7, rockSeed + 16411);
+              let spIdx = spSchistCliff;
+              let rockH = 12 + seed01 * 12;
+              let rockR = 7 + seed01 * 6;
+
+              if (isSeaStack && macro.lithology !== "redSandstone") {
+                spIdx = macro.lithology === "limestoneKarst" ? spKarstCliff : spCoastalStack;
+                rockH = 8 + seed01 * 9;
+                rockR = 5.5 + seed01 * 5;
+              } else if (macro.lithology === "redSandstone") {
+                spIdx = spSandstoneCliff;
+                rockH = 13 + seed01 * 14;
+                rockR = 11 + seed01 * 8;
+              } else if (macro.lithology === "limestoneKarst") {
+                spIdx = spKarstCliff;
+                rockH = 10 + seed01 * 10;
+                rockR = 8 + seed01 * 6.5;
+              } else if (macro.lithology === "basalt") {
+                spIdx = spBasaltCliff;
+                rockH = 11 + seed01 * 11;
+                rockR = 6.5 + seed01 * 5.5;
+              } else if (macro.lithology === "glacialSlate" || macro.tempC < 8.5 || c0.height > 110) {
+                spIdx = spSchistCliff;
+                rockH = 13 + seed01 * 13;
+                rockR = 7.5 + seed01 * 6;
+              } else {
+                // Avoid dropping lone slabs onto temperate broadleaf valley slopes
+                continue;
+              }
+
+              // Sample 4 cardinal perimeter points so no cliff skirt overhangs in mid-air on curved ridges
+              const perim = rockR * 0.72;
+              const hpX = atlas.sampleAt(wxCell + perim, wzCell, false)?.height ?? c0.height;
+              const hmX = atlas.sampleAt(wxCell - perim, wzCell, false)?.height ?? c0.height;
+              const hpZ = atlas.sampleAt(wxCell, wzCell + perim, false)?.height ?? c0.height;
+              const hmZ = atlas.sampleAt(wxCell, wzCell - perim, false)?.height ?? c0.height;
+              const hMinPerim = Math.min(c0.height, hpX, hmX, hpZ, hmZ);
+              const gyEmbed = hMinPerim - rockH * 0.50;
+              const yaw = Math.atan2(dhdz, dhdx) + (seed01 - 0.5) * 0.6;
+              const seedByte = Math.min(255, Math.max(0, Math.round(seed01 * 255)));
+
+              rockCandidates.push({
+                d2,
+                lx: wxCell - originWorldX,
+                y: gyEmbed,
+                lz: wzCell - originWorldZ,
+                r: rockR,
+                h: rockH,
+                yaw,
+                meshId: rockMeshIds[spIdx] ?? 0,
+                materialId: ((spIdx & 0xff) | (seedByte << 8)) >>> 0,
+              });
+            }
+          }
+
+          if (rockCandidates.length > 90) {
+            rockCandidates.sort((a, b) => a.d2 - b.d2);
+            rockCandidates.length = 90;
+          }
+          if (rockCandidates.length > 0 || lastRockCount !== 0) {
+            const rockInstances: ClusterInstanceTransform[] = [];
+            for (let i = 0; i < rockCandidates.length; i++) {
+              const rc = rockCandidates[i];
+              rockInstances.push({
+                x: rc.lx,
+                y: rc.y,
+                z: rc.lz,
+                scale: [rc.r, rc.h, rc.r * 0.86],
+                yaw: rc.yaw,
+                meshId: rc.meshId,
+                materialId: rc.materialId,
+              });
+            }
+            lastRockCount = rockInstances.length;
+            clusterBridge.setInstances(rockInstances);
+          }
+        }
       }
 
       if (gpuFrame) {

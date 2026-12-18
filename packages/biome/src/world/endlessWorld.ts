@@ -202,6 +202,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     slotsPerSide: options.atlasSlotsPerSide ?? ATLAS_DEFAULT_SLOTS_PER_SIDE,
     maxBakesPerFrame: 2,
     iterations: 14,
+    gpuIterations: 24,
     allocateTextures: true,
   });
   const sampler: WorldEnvSampler = makeWorldEnvSampler(atlas);
@@ -230,6 +231,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     farCanopySpanM: FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M,
     noiseTex,
     vsmShadows,
+    scans: scansEnabled,
   });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });

@@ -45,6 +45,8 @@ export interface Layer1AtlasOptions extends Layer1SolveOptions {
   slotsPerSide?: number;
   /** Maximum tiles baked per `stepQueue()` frame (default `1`). */
   maxBakesPerFrame?: number;
+  /** Async WebGPU erosion iteration count (default `48`). */
+  gpuIterations?: number;
   /** Allocate Three.js GPU DataTextures for shader sampling (default `true`). */
   allocateTextures?: boolean;
 }
@@ -80,6 +82,7 @@ export class Layer1TileAtlas {
 
   private readonly solveOpts: Layer1SolveOptions;
   private readonly maxBakesPerFrame: number;
+  private readonly gpuIterations: number;
   private readonly hydroCache: LruTileCache<BasinHydrology>;
   private readonly slotTiles: (Layer1TileData | null)[];
   private readonly slotKeys: (string | null)[];
@@ -108,6 +111,7 @@ export class Layer1TileAtlas {
     this.surfacePxPerSide = this.slotsPerSide * LAYER1_BIOME_SURFACE_RES;
     this.worldSpanM = this.slotsPerSide * LAYER1_TILE_M;
     this.maxBakesPerFrame = Math.max(1, opts.maxBakesPerFrame ?? 1);
+    this.gpuIterations = Math.max(4, Math.min(64, Math.floor(opts.gpuIterations ?? LAYER1_GPU_DEFAULT_ITERATIONS)));
     this.solveOpts = {
       iterations: opts.iterations,
       erodibility: opts.erodibility,
@@ -319,7 +323,7 @@ export class Layer1TileAtlas {
       sx,
       sz,
       {
-        iterations: Math.max(4, Math.min(60, this.solveOpts.iterations ?? LAYER1_GPU_DEFAULT_ITERATIONS)),
+        iterations: this.gpuIterations,
         erodibility: this.solveOpts.erodibility ?? 0.052,
         talusGain: this.solveOpts.talusGain ?? 0.28,
         windDir: [job.macroLat.windDirX, job.macroLat.windDirZ],

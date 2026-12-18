@@ -57,10 +57,10 @@ export interface ClipmapRingSpec {
 }
 
 export const CLIPMAP_RING_SPECS: readonly ClipmapRingSpec[] = [
-  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 1, snapM: 2, skirtDropM: 1.5 },
-  { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 16, skirtDropM: 4.5 },
-  { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 64, skirtDropM: 12 },
-  { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 384, skirtDropM: 32 },
+  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 1, snapM: 2, skirtDropM: 6.0 },
+  { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 16, skirtDropM: 14.0 },
+  { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 64, skirtDropM: 28.0 },
+  { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 384, skirtDropM: 56.0 },
 ];
 
 /**
