@@ -23,6 +23,7 @@ import { type BiomeParticles, createBiomeParticles } from "../particles.ts";
 import { makeSharedNoiseTexture } from "../ground.ts";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { type EndlessVsmShadows, createEndlessVsmShadows } from "./vsmWorldShadows.ts";
+import { type EndlessMicroDetail, createEndlessMicroDetail } from "./microDetail.ts";
 import { type EndlessRain, createEndlessRain } from "./weatherRain.ts";
 import { FLOATING_ORIGIN_STEP_M, FloatingOrigin } from "./floatingOrigin.ts";
 import { FlightDirector, type FlightManualInput, type FlightTelemetry } from "./flightDirector.ts";
@@ -129,6 +130,7 @@ export interface EndlessWorldGpuResourceCounts extends Layer1GpuResourceCounts {
     sky: Layer1GpuResourceCounts;
     weather: Layer1GpuResourceCounts;
     vsm: Layer1GpuResourceCounts;
+    microDetail: Layer1GpuResourceCounts;
   };
 }
 
@@ -152,6 +154,7 @@ export interface EndlessWorld {
   readonly water: EndlessWaterSystem;
   readonly sky: EndlessVolumetricSky;
   readonly vsmShadows: EndlessVsmShadows;
+  readonly microDetail: EndlessMicroDetail;
   readonly flight: FlightDirector;
   readonly trees: Trees;
   readonly rocks: Rocks;
@@ -230,6 +233,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
+  const microDetail = createEndlessMicroDetail({ noiseTex, vsmShadows });
 
   // Build curated active GPU tree species palette & remap table from global ALL_SPECIES indices
   const loadedNameSet = new Set(ENDLESS_GPU_TREE_SPECIES);
@@ -365,6 +369,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     grass.object,
     particles.object,
     rain.mesh,
+    microDetail.group,
     sunLight,
     hemiLight,
   );
@@ -398,6 +403,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   let activeFloraCount = 0;
   let grassBakedDone = false;
   let shadowsDirty = true;
+  let microDirty = true;
   let l3RingDirty = false;
   let gpuAttachAttempted = false;
   let lastShadowSunX = 0;
@@ -555,6 +561,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       activeRockCount = rCount;
       activeFloraCount = fCount;
       shadowsDirty = true;
+      microDirty = true;
 
       trees.setTrees(packBufTrees.subarray(0, tCount * TREE_STRIDE), {
         leans: packBufLeans.subarray(0, tCount * 2),
@@ -651,6 +658,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     water,
     sky,
     vsmShadows,
+    microDetail,
     flight,
     trees,
     rocks,
@@ -679,6 +687,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           if (activeTex.terrain && activeTex.hydro) {
             clipmap.setAtlasTextures(activeTex.terrain, activeTex.hydro);
             distantForest.setAtlasTerrainTexture(activeTex.terrain);
+            water.setAtlasTerrainTexture(activeTex.terrain);
           }
           atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
         }
@@ -812,6 +821,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         skyHorizonTint: horizonTint,
         waterTint: provSpec.waterTint,
         waterAbsorb: provSpec.waterAbsorb,
+        getLayer2Tile: (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
       });
 
       distantForest.update(
@@ -869,6 +879,30 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         );
       }
 
+      microDetail.update(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        sampler,
+        packBufTrees,
+        activeTreeCount,
+        packBufRocks,
+        activeRockCount,
+        {
+          sunDir,
+          sunTint,
+          shadeTint,
+          aridity: Math.max(0, Math.min(1, 1 - macroNow.precipitation * 0.72 + Math.max(0, macroNow.tempC - 18) * 0.025)),
+          moss: Math.max(
+            0,
+            Math.min(1, provSpec.canopyCoverScale * 0.65 + macroNow.precipitation * 0.45 - Math.max(0, macroNow.tempC - 22) * 0.03),
+          ),
+        },
+        microDirty || shift.shifted,
+      );
+      microDirty = false;
+
       vsmShadows.renderShadowPass({
         renderer,
         worldObject: object,
@@ -895,6 +929,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           grass.object,
           particles.object,
           rain.mesh,
+          microDetail.group,
         ],
         trees,
         rocks,
@@ -947,6 +982,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           grass.object,
           particles.object,
           rain.mesh,
+          microDetail.group,
         ],
         trees,
         flora,
@@ -1141,6 +1177,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
             sky: { buffers: 0, textures: 0 },
             weather: { buffers: 0, textures: 0 },
             vsm: { buffers: 0, textures: 0 },
+            microDetail: { buffers: 0, textures: 0 },
           },
         };
       }
@@ -1152,10 +1189,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const rCounts = rain.getGpuResourceCounts();
       const wtr = { buffers: rCounts.buffers + (particlesDisposed ? 0 : 2), textures: rCounts.textures };
       const vsm = vsmShadows.getGpuResourceCounts();
+      const md = microDetail.getGpuResourceCounts();
       return {
-        buffers: a.buffers + c.buffers + df.buffers + w.buffers + s.buffers + wtr.buffers + vsm.buffers,
-        textures: a.textures + c.textures + df.textures + w.textures + s.textures + wtr.textures + vsm.textures,
-        subsystems: { atlas: a, clipmap: c, distantForest: df, water: w, sky: s, weather: wtr, vsm },
+        buffers: a.buffers + c.buffers + df.buffers + w.buffers + s.buffers + wtr.buffers + vsm.buffers + md.buffers,
+        textures: a.textures + c.textures + df.textures + w.textures + s.textures + wtr.textures + vsm.textures + md.textures,
+        subsystems: { atlas: a, clipmap: c, distantForest: df, water: w, sky: s, weather: wtr, vsm, microDetail: md },
       };
     },
     dispose() {
@@ -1173,6 +1211,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       particles.dispose();
       particlesDisposed = true;
       rain.dispose();
+      microDetail.dispose();
       vsmShadows.dispose();
       clipmap.dispose();
       distantForest.dispose();

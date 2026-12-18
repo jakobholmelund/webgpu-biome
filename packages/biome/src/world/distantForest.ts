@@ -718,7 +718,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
               sunTint: env.sunTint,
               shadeTint: [env.shadeTint[0] * 0.36, env.shadeTint[1] * 0.36, env.shadeTint[2] * 0.38],
               wetness: env.wetness ?? 0.2,
-              snow: Math.min(0.18, (env.snow ?? 0.0) * 0.18),
+              snow: 0,
               hazeScaleHeight: 1600,
               groundElevation: 0,
               aerialStrength: 1.0,

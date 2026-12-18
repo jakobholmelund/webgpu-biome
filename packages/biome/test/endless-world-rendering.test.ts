@@ -14,6 +14,7 @@ import {
   buildOceanSkirtGeometry,
   buildRiverRibbonGeometry,
   createEndlessDistantForest,
+  createEndlessMicroDetail,
   createEndlessRain,
   createEndlessTerrainClipmap,
   createEndlessVsmShadows,
@@ -122,13 +123,35 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
   });
   const water = createEndlessWaterSystem(atlas, 1600);
   const rain = createEndlessRain(512);
+  const micro = createEndlessMicroDetail({ vsmShadows: undefined });
   try {
     clipmap.setSkyViewTexture(null);
     distantForest.setSkyViewTexture(null);
     water.setSkyViewTexture(null);
+    water.setAtlasTerrainTexture(null);
     rain.setRate(5.2);
     rain.update(0.8, 0.6, 4.0, 1.2, [1.1, 1.0, 0.9]);
     assert.ok(rain.getRate() > 5 && rain.mesh.visible);
+
+    const microTrees = new Float32Array(20);
+    microTrees[0] = 118; microTrees[1] = 12; microTrees[2] = 78; microTrees[4] = 14; microTrees[5] = 4; microTrees[6] = 4.5; microTrees[7] = 0.35;
+    microTrees[10] = 124; microTrees[11] = 12; microTrees[12] = 84; microTrees[14] = 18; microTrees[15] = 5; microTrees[16] = 5.5; microTrees[17] = 0.42;
+    const microRocks = new Float32Array(8);
+    microRocks[0] = 116; microRocks[1] = 12; microRocks[2] = 82; microRocks[4] = 1.6; microRocks[5] = 2.0;
+    micro.update(
+      120,
+      80,
+      0,
+      0,
+      sampler,
+      microTrees,
+      2,
+      microRocks,
+      1,
+      { sunDir: [0.4, 0.7, 0.4], sunTint: [1.1, 1.0, 0.9], shadeTint: [0.5, 0.6, 0.8], aridity: 0.2, moss: 0.7 },
+      true,
+    );
+    assert.ok(micro.counts.twigs > 0 && micro.counts.chips > 0 && micro.counts.epiphytes > 0);
     clipmap.update(120, 80, 0, 0, sampler, {
       sunDir: [0.4, 0.7, 0.4],
       sunTint: [1.1, 1.0, 0.9],
@@ -164,6 +187,7 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
     assert.ok(distantForest.shellMesh.geometry.getAttribute("aShell")?.count === 6);
     assert.ok(distantForest.getGpuResourceCounts().buffers >= 4);
   } finally {
+    micro.dispose();
     rain.dispose();
     water.dispose();
     distantForest.dispose();
@@ -171,6 +195,7 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
     atlas.dispose();
   }
 
+  assert.deepEqual(micro.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(rain.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(water.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(distantForest.getGpuResourceCounts(), { buffers: 0, textures: 0 });

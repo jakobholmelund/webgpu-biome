@@ -3,6 +3,7 @@
 
 import * as THREE from "three/webgpu";
 import {
+  abs,
   add,
   attribute,
   cameraPosition,
@@ -12,6 +13,7 @@ import {
   dot,
   exp,
   float,
+  fract,
   int,
   length,
   log2,
@@ -30,6 +32,7 @@ import {
   uniform,
   vec2,
   vec3,
+  vec4,
 } from "three/tsl";
 import { ROCK_STRIDE, acquireRockScanArrays, makePlaceholderRockArrays } from "webgpu-rocks";
 import { TREE_STRIDE } from "webgpu-trees";
@@ -323,6 +326,7 @@ export function createEndlessTerrainClipmap(
   const uInvAtlasSpan = uniform(1 / atlasSpanM);
   const uInvFarSpan = uniform(1 / farSpanM);
   const uAtlasTexelUv = uniform(LAYER1_CELL_M / atlasSpanM);
+  const uAtlasSize = uniform(new THREE.Vector2(atlas.atlasPxPerSide, atlas.atlasPxPerSide));
 
   const cosRot = 0.8387;
   const sinRot = 0.5446;
@@ -354,9 +358,41 @@ export function createEndlessTerrainClipmap(
     const uvAtlas = vec2(mul(wx, uInvAtlasSpan), mul(wz, uInvAtlasSpan));
     const uvFar = vec2(mul(wx, uInvFarSpan), mul(wz, uInvFarSpan));
 
-    const tSampleNode = texture(terrainTex, uvAtlas);
-    terrainTexNodes.push(tSampleNode);
-    const tSample = tSampleNode.level(float(0));
+    const sampleTerrainBicubic = (uvNode: THREE.Node<"vec2">) => {
+      const cubicW = (v: THREE.Node<"float">) => {
+        const n = vec4(1, 2, 3, 4).sub(v).toConst();
+        const s = n.mul(n).mul(n).toConst();
+        const x = s.x;
+        const y = s.y.sub(s.x.mul(4));
+        const z = s.z.sub(s.y.mul(4)).add(s.x.mul(6));
+        const w = float(6).sub(x).sub(y).sub(z);
+        return vec4(x, y, z, w).div(6);
+      };
+      const st = uvNode.mul(uAtlasSize).sub(0.5);
+      const f = fract(st);
+      const base = st.sub(f);
+      const xc = cubicW(f.x);
+      const yc = cubicW(f.y);
+      const c = vec4(base.x, base.x, base.y, base.y).add(vec4(-0.5, 1.5, -0.5, 1.5));
+      const sum = vec4(xc.x.add(xc.y), xc.z.add(xc.w), yc.x.add(yc.y), yc.z.add(yc.w));
+      const off = vec4(xc.y, xc.w, yc.y, yc.w).div(sum);
+      const at = c.add(off).div(vec4(uAtlasSize.x, uAtlasSize.x, uAtlasSize.y, uAtlasSize.y));
+      const nA = texture(terrainTex, vec2(at.x, at.z));
+      const nB = texture(terrainTex, vec2(at.y, at.z));
+      const nC = texture(terrainTex, vec2(at.x, at.w));
+      const nD = texture(terrainTex, vec2(at.y, at.w));
+      terrainTexNodes.push(nA, nB, nC, nD);
+      const sx = sum.x.div(sum.x.add(sum.y));
+      const sy = sum.z.div(sum.z.add(sum.w));
+      return mix(mix(nD.level(float(0)), nC.level(float(0)), sx), mix(nB.level(float(0)), nA.level(float(0)), sx), sy);
+    };
+
+    const tSample = (() => {
+      if (spec.id <= 1) return sampleTerrainBicubic(uvAtlas);
+      const n = texture(terrainTex, uvAtlas);
+      terrainTexNodes.push(n);
+      return n.level(float(0));
+    })();
     const fSample = texture(farCanopyTex, uvFar).level(float(0));
 
     const camDist = length(sub(vec2(wx, wz), uCamWorld));
@@ -393,26 +429,44 @@ export function createEndlessTerrainClipmap(
     const fragUv = vec2(mul(wFragX, uInvAtlasSpan), mul(wFragZ, uInvAtlasSpan));
     const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
 
-    const cDataNode = texture(terrainTex, fragUv);
-    terrainTexNodes.push(cDataNode);
-    const cData = cDataNode.level(float(0));
+    const cData = (() => {
+      if (spec.id === 0) return sampleTerrainBicubic(fragUv);
+      const n = texture(terrainTex, fragUv);
+      terrainTexNodes.push(n);
+      return n.level(float(0));
+    })();
     const hDataNode = texture(hydroTex, fragUv);
     hydroTexNodes.push(hDataNode);
     const hData = hDataNode.level(float(0));
     const bSurf = texture(biomeSurfaceTex, fragUv).level(float(0));
     const fcData = texture(farCanopyTex, fragFarUv).level(float(0));
 
-    const hLNode = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0))));
-    const hRNode = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0))));
-    const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv)));
-    const hUNode = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv)));
-    terrainTexNodes.push(hLNode, hRNode, hDNode, hUNode);
-    const hL = hLNode.level(float(0)).r;
-    const hR = hRNode.level(float(0)).r;
-    const hD = hDNode.level(float(0)).r;
-    const hU = hUNode.level(float(0)).r;
-    const dhdx = divDiff(hR, hL, LAYER1_CELL_M * 2);
-    const dhdz = divDiff(hU, hD, LAYER1_CELL_M * 2);
+    let hL: THREE.Node<"float">;
+    let hR: THREE.Node<"float">;
+    let hD: THREE.Node<"float">;
+    let hU: THREE.Node<"float">;
+    let gradSpanM: number;
+    if (spec.id === 0) {
+      const halfStepUv = mul(uAtlasTexelUv, float(0.5));
+      hL = sampleTerrainBicubic(sub(fragUv, vec2(halfStepUv, float(0)))).r;
+      hR = sampleTerrainBicubic(add(fragUv, vec2(halfStepUv, float(0)))).r;
+      hD = sampleTerrainBicubic(sub(fragUv, vec2(float(0), halfStepUv))).r;
+      hU = sampleTerrainBicubic(add(fragUv, vec2(float(0), halfStepUv))).r;
+      gradSpanM = LAYER1_CELL_M;
+    } else {
+      const hLNode = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0))));
+      const hRNode = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0))));
+      const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv)));
+      const hUNode = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv)));
+      terrainTexNodes.push(hLNode, hRNode, hDNode, hUNode);
+      hL = hLNode.level(float(0)).r;
+      hR = hRNode.level(float(0)).r;
+      hD = hDNode.level(float(0)).r;
+      hU = hUNode.level(float(0)).r;
+      gradSpanM = LAYER1_CELL_M * 2;
+    }
+    const dhdx = divDiff(hR, hL, gradSpanM);
+    const dhdz = divDiff(hU, hD, gradSpanM);
     const terrainNrm = normalize(vec3(dhdx.negate(), float(1), dhdz.negate()));
 
     const slope = sub(float(1), clamp(terrainNrm.y, float(0), float(1)));
@@ -501,8 +555,12 @@ export function createEndlessTerrainClipmap(
     const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.08), float(0.36), soil)), smoothstep(float(0.22), float(0.52), slope)), float(0), float(1));
     let albedo = mix(floorCol, rockCol, cliffMask);
     albedo = mix(albedo, talusCol, smoothstep(float(0.22), float(0.68), talus));
-    // Alluvial river sand & cobble banks
+    // Alluvial river sand, cobble banks, and wet porous shoreline darkening + specular sheen
     albedo = mix(albedo, mix(vec3(0.42, 0.37, 0.30), rockCol, float(0.35)), mul(riverProx, float(0.65)));
+    const coastalWet = sub(float(1), smoothstep(float(0.0), float(1.8), abs(sub(elev, float(0.15)))));
+    const wetBand = clamp(max(mul(riverProx, float(0.92)), mul(coastalWet, float(0.85))), float(0), float(1));
+    albedo = mul(albedo, mix(float(1.0), float(0.46), wetBand));
+    mat.roughnessNode = mix(mix(float(0.90), float(0.76), cliffMask), float(0.15), wetBand);
 
     // Ring 2-3 Canopy Carpet coloration (organic crown granulation + self-shadowing matched to 3D forest)
     const crownW1 = sin(add(mul(wFragX, float(0.143)), mul(wFragZ, float(0.097))));
@@ -603,9 +661,13 @@ export function createEndlessTerrainClipmap(
     const inScatterCol = mix(fallbackFogCol, lutSkyCol, uSkyViewOn);
 
     const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
-    const mistBand = mul(
-      exp(mul(max(float(0), elev), float(-0.022))),
-      mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(180))), float(-0.0012)))), uMist),
+    const gorgeMist = mul(riverProx, mul(smoothstep(float(40), float(380), viewDist), add(float(0.35), mul(uMist, float(0.65)))));
+    const mistBand = max(
+      mul(
+        exp(mul(max(float(0), elev), float(-0.022))),
+        mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(180))), float(-0.0012)))), uMist),
+      ),
+      mul(gorgeMist, float(0.46)),
     );
     const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.60))), float(0), float(0.92));
 

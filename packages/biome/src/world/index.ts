@@ -17,4 +17,5 @@ export * from "./volumetricSky.ts";
 export * from "./vsmWorldShadows.ts";
 export * from "./weatherRain.ts";
 export * from "./flightDirector.ts";
+export * from "./microDetail.ts";
 export * from "./endlessWorld.ts";
