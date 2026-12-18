@@ -257,6 +257,47 @@ export { type BiomeShadows, type HeightfieldRayResult, createBiomeShadows, evalH
 export { type BiomeSky, createBiomeSky, evalCloudCoverageSample } from "./sky.ts";
 export { type BiomeWater, type WaterConfig, createBiomeWater } from "./water.ts";
 export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type WindForceKind, createBiomeWind, evalUnderstoryWindShelterCpu } from "./wind.ts";
+export {
+  ATMOS_CONSTANTS,
+  CLOUD_FORMATIONS,
+  type CloudFormationId,
+  type CloudFormationSpec,
+  type EndlessVolumetricSky,
+  type EndlessWaterSystem,
+  type EndlessTerrainClipmap,
+  type EndlessWorld,
+  type EndlessWorldGpuResourceCounts,
+  type EndlessWorldOptions,
+  type EndlessWorldTelemetry,
+  FLOATING_ORIGIN_STEP_M,
+  FLOATING_ORIGIN_THRESHOLD_M,
+  FloatingOrigin,
+  FlightDirector,
+  type FlightManualInput,
+  type FlightTelemetry,
+  type Layer1GpuResourceCounts,
+  type Layer1Sample,
+  Layer1TileAtlas,
+  type MacroSample,
+  type MacroWorldConfig,
+  PROVINCE_IDS,
+  PROVINCES,
+  type ProvinceAnchor,
+  type ProvinceId,
+  type ProvinceSpec,
+  SKY_PRESETS,
+  type SkyPresetId,
+  type SkyPresetSpec,
+  computeSunDirection,
+  createEndlessTerrainClipmap,
+  createEndlessVolumetricSky,
+  createEndlessWaterSystem,
+  createEndlessWorld,
+  dominantProvince,
+  findProvinceLocations,
+  sampleMacroField,
+  selectBiomeCloudState,
+} from "./world/index.ts";
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.

@@ -59,6 +59,7 @@ export default defineConfig({
         lab: resolve(import.meta.dirname, "lab/index.html"),
         gallery: resolve(import.meta.dirname, "lab/gallery.html"),
         redwood: resolve(import.meta.dirname, "lab/redwood.html"),
+        flythrough: resolve(import.meta.dirname, "lab/flythrough.html"),
       },
     },
     target: "es2022",

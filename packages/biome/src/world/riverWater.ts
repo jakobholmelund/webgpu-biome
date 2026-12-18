@@ -29,7 +29,7 @@ import {
   vec3,
 } from "three/tsl";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
-import { SEA_LEVEL_M } from "./macro.ts";
+import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { type LakeBasin, type RiverSegment, queryHydrologyForBounds } from "./riverGraph.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
 
@@ -67,18 +67,18 @@ export function buildRiverRibbonGeometry(
     const lx1 = seg.x1 - originWorldX;
     const lz1 = seg.z1 - originWorldZ;
 
-    // Ensure strict monotonic downhill vertex height (y0 >= y1)
-    const y0 = Math.max(seg.y0, seg.y1);
-    const y1 = Math.min(seg.y0, seg.y1);
+    // Ensure strict monotonic downhill vertex height (y0 >= y1), lifted +0.25 m above coarse clipmap beds
+    const y0 = Math.max(seg.y0, seg.y1) + 0.25;
+    const y1 = Math.min(seg.y0, seg.y1) + 0.25;
 
-    // 4 cross-section vertices per end: left-skirt (-bankW, y-0.65), left-edge (-halfW, y), right-edge (+halfW, y), right-skirt (+bankW, y-0.65)
+    // 4 cross-section vertices per end: left-skirt (-bankW, y-0.85), left-edge (-halfW, y), right-edge (+halfW, y), right-skirt (+bankW, y-0.85)
     const base = positions.length / 3;
     const pushRow = (cx: number, cy: number, cz: number, edgeFoam: number) => {
       positions.push(
-        cx - perpX * bankW, cy - 0.65, cz - perpZ * bankW,
+        cx - perpX * bankW, cy - 0.85, cz - perpZ * bankW,
         cx - perpX * halfW, cy, cz - perpZ * halfW,
         cx + perpX * halfW, cy, cz + perpZ * halfW,
-        cx + perpX * bankW, cy - 0.65, cz + perpZ * bankW,
+        cx + perpX * bankW, cy - 0.85, cz + perpZ * bankW,
       );
       flows.push(
         dirX, dirZ, flowSpeed, Math.min(1, foam + 0.25 + edgeFoam),
@@ -96,7 +96,8 @@ export function buildRiverRibbonGeometry(
       const b = base + col + 1;
       const c = base + 4 + col;
       const d = base + 4 + col + 1;
-      indices.push(a, c, b, b, c, d);
+      // Right-handed +Y upward normal: (b - a) = +perp, (c - a) = +flowDir -> +perp x +dir = +Y
+      indices.push(a, b, c, b, d, c);
     }
   }
 
@@ -146,7 +147,7 @@ export function buildLakeBasinGeometry(
     }
 
     for (let i = 0; i < segs; i++) {
-      indices.push(centerIdx, centerIdx + 1 + i, centerIdx + 2 + i);
+      indices.push(centerIdx, centerIdx + 2 + i, centerIdx + 1 + i);
     }
   }
 
@@ -175,7 +176,7 @@ export function buildOceanSkirtGeometry(radiusM = 7680): BuiltWaterGeometry {
     const rad = rings[r];
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      positions.push(Math.cos(a) * rad, SEA_LEVEL_M - 0.04, Math.sin(a) * rad);
+      positions.push(Math.cos(a) * rad, SEA_LEVEL_M - 0.14, Math.sin(a) * rad);
       flows.push(0.85, 0.52, 0.45, 0.06);
     }
   }
@@ -257,8 +258,8 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
       transparent: true,
       depthWrite: true,
       polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
     });
 
     const aFlow = attribute("aFlow", "vec4");
@@ -268,43 +269,51 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     const flowSpeed = aFlow.z;
     const foamAttr = aFlow.w;
 
-    const advect = mul(flowDir, mul(flowSpeed, uTime));
-    const waveCoordA = sub(vec2(mul(wx, float(0.48)), mul(wz, float(0.48))), mul(advect, float(1.4)));
-    const waveCoordB = add(vec2(mul(wx, float(1.25)), mul(wz, float(1.25))), mul(advect, float(0.9)));
+    const dist = length(sub(vec2(wx, wz), uCamWorldXZ));
+    const rippleFade = exp(mul(dist, float(-0.0055)));
 
-    const rx = add(
-      mul(cos(add(waveCoordA.x, mul(waveCoordA.y, float(0.37)))), float(0.055)),
-      mul(sin(sub(mul(waveCoordB.x, float(0.6)), waveCoordB.y)), float(0.032)),
+    const advect = mul(flowDir, mul(flowSpeed, uTime));
+    const waveCoordA = sub(vec2(mul(wx, float(0.24)), mul(wz, float(0.24))), mul(advect, float(1.1)));
+    const waveCoordB = add(vec2(mul(wx, float(0.58)), mul(wz, float(0.58))), mul(advect, float(0.8)));
+
+    const rx = mul(
+      add(
+        mul(cos(add(waveCoordA.x, mul(waveCoordA.y, float(0.37)))), float(0.05)),
+        mul(sin(sub(mul(waveCoordB.x, float(0.6)), waveCoordB.y)), float(0.025)),
+      ),
+      rippleFade,
     );
-    const rz = add(
-      mul(sin(sub(waveCoordA.y, mul(waveCoordA.x, float(0.41)))), float(0.055)),
-      mul(cos(add(waveCoordB.y, mul(waveCoordB.x, float(0.55)))), float(0.032)),
+    const rz = mul(
+      add(
+        mul(sin(sub(waveCoordA.y, mul(waveCoordA.x, float(0.41)))), float(0.05)),
+        mul(cos(add(waveCoordB.y, mul(waveCoordB.x, float(0.55)))), float(0.025)),
+      ),
+      rippleFade,
     );
     const nrm = normalize(vec3(rx, float(1), rz));
     mat.normalNode = nrm;
 
     const viewDir = normalize(sub(cameraPosition, positionWorld));
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
-    const fresnel = add(float(0.03), mul(float(0.95), pow(sub(float(1), nDotV), float(5))));
+    const fresnel = add(float(0.03), mul(float(0.88), pow(sub(float(1), nDotV), float(5))));
 
     const reflCol = mix(uSkyHorizon, uSkyZenith, clamp(nDotV, float(0), float(1)));
     const halfVec = normalize(add(uSunDir, viewDir));
     const specPow = pow(max(float(0), dot(nrm, halfVec)), float(isRiver ? 280 : 420));
-    const glint = mul(uSunTint, mul(specPow, float(1.4)));
+    const glint = mul(uSunTint, mul(specPow, mul(float(1.2), rippleFade)));
 
-    // Turbulent rapid whitewater + bank foam
-    const foamNoise = mul(
-      float(0.5),
-      add(float(1), sin(add(mul(waveCoordB.x, float(3.4)), mul(waveCoordB.y, float(2.7))))),
-    );
-    const rapidFoam = clamp(mul(foamAttr, smoothstep(float(0.25), float(0.85), foamNoise)), float(0), float(0.85));
+    // Turbulent rapid whitewater + bank foam (faded cleanly over range to prevent Nyquist stripes)
+    const foamOct1 = sin(add(mul(waveCoordA.x, float(0.9)), mul(waveCoordA.y, float(0.7))));
+    const foamOct2 = cos(sub(mul(waveCoordA.x, float(1.5)), mul(waveCoordA.y, float(1.2))));
+    const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.6)), mul(foamOct2, float(0.4)))));
+    const rapidFoam = clamp(mul(mul(foamAttr, rippleFade), smoothstep(float(0.25), float(0.85), foamNoise)), float(0), float(0.85));
 
-    const waterBody = mul(uWaterTint, add(float(0.45), mul(float(0.55), max(float(0.15), uSunDir.y))));
+    const baseTint = isRiver ? uWaterTint : mix(uWaterTint, vec3(0.03, 0.14, 0.24), float(0.65));
+    const waterBody = mul(baseTint, add(float(0.45), mul(float(0.55), max(float(0.15), uSunDir.y))));
     let surf = mix(waterBody, reflCol, fresnel);
     surf = add(surf, glint);
     surf = mix(surf, vec3(0.88, 0.92, 0.95), rapidFoam);
 
-    const dist = length(sub(vec2(wx, wz), uCamWorldXZ));
     const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
     surf = mix(surf, uSkyHorizon, farHaze);
 
@@ -380,17 +389,27 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
       200,
     );
 
-    const nextRiver = buildRiverRibbonGeometry(hydro.segments, originWorldX, originWorldZ);
+    const groundAt = (wx: number, wz: number): number =>
+      atlas.sampleAt(wx, wz, false)?.height ?? sampleMacroField(wx, wz, atlas.config).baseElevationM;
+
+    const groundedSegs = hydro.segments.filter((seg) => {
+      const g0 = groundAt(seg.x0, seg.z0);
+      const g1 = groundAt(seg.x1, seg.z1);
+      return seg.y0 <= g0 + 0.9 && seg.y1 <= g1 + 0.9 && seg.y0 > SEA_LEVEL_M - 0.5 && seg.y1 > SEA_LEVEL_M - 0.5;
+    });
+    const groundedLakes = hydro.lakes.filter((lake) => lake.waterY <= groundAt(lake.centerX, lake.centerZ) + 1.5);
+
+    const nextRiver = buildRiverRibbonGeometry(groundedSegs, originWorldX, originWorldZ);
     riverMesh.geometry.dispose();
     riverMesh.geometry = nextRiver.geometry;
-    riverMesh.visible = hydro.segments.length > 0;
-    lastRiverSegCount = hydro.segments.length;
+    riverMesh.visible = groundedSegs.length > 0;
+    lastRiverSegCount = groundedSegs.length;
 
-    const nextLake = buildLakeBasinGeometry(hydro.lakes, originWorldX, originWorldZ);
+    const nextLake = buildLakeBasinGeometry(groundedLakes, originWorldX, originWorldZ);
     lakeMesh.geometry.dispose();
     lakeMesh.geometry = nextLake.geometry;
-    lakeMesh.visible = hydro.lakes.length > 0;
-    lastLakeCount = hydro.lakes.length;
+    lakeMesh.visible = groundedLakes.length > 0;
+    lastLakeCount = groundedLakes.length;
     return true;
   };
 

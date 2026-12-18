@@ -13,3 +13,5 @@ export * from "./floatingOrigin.ts";
 export * from "./terrainClipmap.ts";
 export * from "./riverWater.ts";
 export * from "./volumetricSky.ts";
+export * from "./flightDirector.ts";
+export * from "./endlessWorld.ts";

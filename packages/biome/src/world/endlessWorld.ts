@@ -1,0 +1,762 @@
+// Phase 6: Endless World Orchestrator (`createEndlessWorld`).
+// Streams Layer 0-3 geological, hydrological, and ecological tiles around a quantized FloatingOrigin
+// into preallocated `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, and `webgpu-flora` GPU pools,
+// paired with the 4-ring TerrainClipmap, Multi-Elevation RiverWater, Tripmosphere VolumetricSky,
+// and Potential-Field FlightDirector.
+
+import * as THREE from "three/webgpu";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE, type Flora, createFlora } from "webgpu-flora";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE, type Rocks, createRocks } from "webgpu-rocks";
+import { type Grass, createGrass } from "webgpu-grass";
+import {
+  ALL_SPECIES,
+  TREE_STRIDE,
+  type TreeGrowthModel,
+  type TreeLook,
+  type TreeSpecies,
+  type Trees,
+  createAtmosphere,
+  createTrees,
+} from "webgpu-trees";
+import { makeSharedNoiseTexture } from "../ground.ts";
+import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
+import { FLOATING_ORIGIN_STEP_M, FloatingOrigin } from "./floatingOrigin.ts";
+import { FlightDirector, type FlightManualInput, type FlightTelemetry } from "./flightDirector.ts";
+import {
+  type Layer3GroundCouplingTile,
+  bakeLayer3GroundCoupling,
+  createEndlessGrassSources,
+} from "./groundCoupling.ts";
+import { type MacroWorldConfig } from "./macro.ts";
+import {
+  ENDLESS_GPU_TREE_SPECIES,
+  PROVINCES,
+  type ProvinceAnchor,
+  type ProvinceId,
+  buildEndlessGrassSpecies,
+  dominantProvince,
+  mapTreeSpeciesToPalette,
+} from "./provinces.ts";
+import { type EndlessWaterSystem, createEndlessWaterSystem } from "./riverWater.ts";
+import { LruTileCache, tileKey } from "./scheduler.ts";
+import {
+  LAYER3_TILE_M,
+  type SolvedLayer3Tile,
+  type WorldEnvSampler,
+  makeWorldEnvSampler,
+  solveLayer3Tile,
+} from "./standSolver.ts";
+import { type EndlessTerrainClipmap, createEndlessTerrainClipmap } from "./terrainClipmap.ts";
+import { ATLAS_DEFAULT_SLOTS_PER_SIDE, Layer1TileAtlas } from "./tileAtlas.ts";
+import {
+  type CloudFormationId,
+  SKY_PRESETS,
+  type SkyPresetId,
+  computeSunDirection,
+  createEndlessVolumetricSky,
+  type EndlessVolumetricSky,
+  selectBiomeCloudState,
+} from "./volumetricSky.ts";
+
+export interface EndlessWorldOptions {
+  /** World seed (default `202612`). */
+  seed?: number;
+  /** Characteristic ecoregion radius in metres (default `2800`). */
+  ecoregionScaleM?: number;
+  /** Peak alpine relief in metres above sea level (default `220`). */
+  maxReliefM?: number;
+  /** Target fraction of ocean coverage in `[0.05, 0.65]` (default `0.24`). */
+  seaCoverage?: number;
+  /** Prevailing wind heading degrees clockwise from `+z` (default `255`). */
+  windHeadingDeg?: number;
+  /** Toroidal Layer 1 atlas slots per side (default `16` = 16 km x 16 km; `8` = lightweight). */
+  atlasSlotsPerSide?: number;
+  /** Tree look (`"real" | "painterly" | "sculpted" | "stylized"`, default `"real"`). */
+  look?: TreeLook;
+  /** Tree growth model (`"seasonal"` fast boot by default, or `"cambium"`). */
+  growthModel?: TreeGrowthModel;
+  /** Enable async `.avif` bark/leaf/rock/flora PBR scan loading (default `true` in browser, `false` in Node). */
+  scans?: boolean;
+  /** Volumetric cloud raymarch quality steps (`48..128`, default `88`). */
+  cloudSteps?: number;
+  /** Initial world camera `(x, z)` and AGL altitude. */
+  startX?: number;
+  startZ?: number;
+  startAglM?: number;
+  startProvince?: ProvinceId;
+  /** Initial cruise speed (m/s, default `28`). */
+  speedMps?: number;
+}
+
+export interface EndlessWorldTelemetry extends FlightTelemetry {
+  provinceLabel: string;
+  originWorldX: number;
+  originWorldZ: number;
+  originRecenterCount: number;
+  activeTrees: number;
+  activeRocks: number;
+  activeFlora: number;
+  skyPreset: SkyPresetId;
+  cloudFormation: CloudFormationId;
+  autoWeather: boolean;
+  paused: boolean;
+  timeS: number;
+  atlasResidentTiles: number;
+  atlasPendingTiles: number;
+  riverSegments: number;
+  lakes: number;
+}
+
+export interface EndlessWorldGpuResourceCounts extends Layer1GpuResourceCounts {
+  subsystems: {
+    atlas: Layer1GpuResourceCounts;
+    clipmap: Layer1GpuResourceCounts;
+    water: Layer1GpuResourceCounts;
+    sky: Layer1GpuResourceCounts;
+  };
+}
+
+export interface EndlessWorld {
+  readonly object: THREE.Group;
+  readonly config: MacroWorldConfig;
+  readonly origin: FloatingOrigin;
+  readonly atlas: Layer1TileAtlas;
+  readonly clipmap: EndlessTerrainClipmap;
+  readonly water: EndlessWaterSystem;
+  readonly sky: EndlessVolumetricSky;
+  readonly flight: FlightDirector;
+  readonly trees: Trees;
+  readonly rocks: Rocks;
+  readonly flora: Flora;
+  readonly grass: Grass;
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, dtS: number): EndlessWorldTelemetry;
+  jumpToProvince(provinceId: ProvinceId, aglM?: number): ProvinceAnchor;
+  setCameraPose(worldX: number, worldZ: number, aglM: number, headingRad?: number, pitchRad?: number): void;
+  setManualInput(input: FlightManualInput): void;
+  setAutopilot(enabled: boolean): void;
+  setSkyPreset(presetId: SkyPresetId): void;
+  setFormation(formationId: CloudFormationId): void;
+  setAutoWeather(enabled: boolean): void;
+  setAltitudeBias(bias: number): void;
+  setSpeed(mps: number): void;
+  setPaused(paused: boolean): void;
+  getTelemetry(): EndlessWorldTelemetry;
+  getGpuResourceCounts(): EndlessWorldGpuResourceCounts;
+  dispose(): void;
+}
+
+const MAX_TREE_CAPACITY = 2400;
+const MAX_ROCK_CAPACITY = 1400;
+const MAX_FLORA_CAPACITY = 3000;
+
+/**
+ * Create a self-contained endless multi-biome WebGPU world ready for orbital/aerial flythrough.
+ */
+export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWorld {
+  const config: MacroWorldConfig = {
+    seed: ((options.seed ?? 202612) | 0) || 202612,
+    ecoregionScaleM: options.ecoregionScaleM ?? 2800,
+    maxReliefM: options.maxReliefM ?? 220,
+    seaCoverage: options.seaCoverage ?? 0.24,
+    windHeadingDeg: options.windHeadingDeg ?? 255,
+  };
+
+  const scansEnabled = options.scans ?? typeof window !== "undefined";
+  const look: TreeLook = options.look ?? "real";
+  const growthModel: TreeGrowthModel = options.growthModel ?? "seasonal";
+
+  const atlas = new Layer1TileAtlas(config, {
+    slotsPerSide: options.atlasSlotsPerSide ?? ATLAS_DEFAULT_SLOTS_PER_SIDE,
+    maxBakesPerFrame: 2,
+    iterations: 14,
+    allocateTextures: true,
+  });
+  const sampler: WorldEnvSampler = makeWorldEnvSampler(atlas);
+
+  const flight = new FlightDirector(config, {
+    startX: options.startX ?? 240,
+    startZ: options.startZ ?? 240,
+    startAglM: options.startAglM ?? 34,
+    speedMps: options.speedMps ?? 28,
+    altitudeBias: 0.42,
+  });
+  if (options.startProvince) {
+    flight.jumpToProvince(options.startProvince, sampler, options.startAglM);
+  } else {
+    flight.jumpTo(flight.worldX, flight.worldZ, options.startAglM ?? 34, sampler);
+  }
+
+  const origin = new FloatingOrigin(flight.worldX, flight.worldZ, FLOATING_ORIGIN_STEP_M, 384);
+  const clipmap = createEndlessTerrainClipmap(atlas);
+  const water = createEndlessWaterSystem(atlas, 2600);
+  const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
+
+  // Build curated active GPU tree species palette & remap table from global ALL_SPECIES indices
+  const loadedNameSet = new Set(ENDLESS_GPU_TREE_SPECIES);
+  const paletteSpecies: TreeSpecies[] = [];
+  const paletteIdxByName = new Map<string, number>();
+  for (const name of ENDLESS_GPU_TREE_SPECIES) {
+    const found = ALL_SPECIES.find((s) => s.name === name);
+    if (found) {
+      paletteIdxByName.set(name, paletteSpecies.length);
+      paletteSpecies.push(found);
+    }
+  }
+  const remapGlobalTreeSpeciesIdx = new Uint8Array(ALL_SPECIES.length);
+  for (let i = 0; i < ALL_SPECIES.length; i++) {
+    const resolved = mapTreeSpeciesToPalette(ALL_SPECIES[i].name, loadedNameSet);
+    remapGlobalTreeSpeciesIdx[i] = paletteIdxByName.get(resolved) ?? 0;
+  }
+
+  // Seed 1 instance per palette species so every GPU variant mesh/slab pre-grows once at startup
+  const seedTrees = new Float32Array(paletteSpecies.length * TREE_STRIDE);
+  for (let i = 0; i < paletteSpecies.length; i++) {
+    const o = i * TREE_STRIDE;
+    seedTrees[o] = (i - paletteSpecies.length * 0.5) * 18;
+    seedTrees[o + 1] = -200; // hidden underground until first Layer 3 stream upload
+    seedTrees[o + 2] = 0;
+    seedTrees[o + 3] = i;
+    seedTrees[o + 4] = NaN;
+    seedTrees[o + 5] = NaN;
+    seedTrees[o + 6] = NaN;
+    seedTrees[o + 7] = NaN;
+    seedTrees[o + 8] = 0;
+    seedTrees[o + 9] = 100 + i;
+  }
+
+  const atmosphere = createAtmosphere();
+  const sunVec = new THREE.Vector3(0.4, 0.7, 0.3);
+  const trees = createTrees({
+    trees: seedTrees,
+    species: paletteSpecies,
+    capacity: MAX_TREE_CAPACITY,
+    look,
+    growthModel,
+    variants: { shapes: 1, seeds: 1, stands: false },
+    scans: scansEnabled ? {} : false,
+    world: { air: (col, at) => atmosphere.air(col, at) },
+  });
+  trees.detail.range = 900;
+  trees.detail.occlusion = "off";
+  trees.detail.nearPx = 96;
+  trees.detail.farPx = 30;
+  trees.detail.impostorPx = 14;
+
+  const seedRocks = new Float32Array(ALL_ROCK_SPECIES.length * ROCK_STRIDE);
+  for (let i = 0; i < ALL_ROCK_SPECIES.length; i++) {
+    seedRocks[i * ROCK_STRIDE] = i * 8;
+    seedRocks[i * ROCK_STRIDE + 1] = -200;
+    seedRocks[i * ROCK_STRIDE + 2] = 0;
+    seedRocks[i * ROCK_STRIDE + 3] = i;
+    seedRocks[i * ROCK_STRIDE + 4] = 1.2;
+    seedRocks[i * ROCK_STRIDE + 5] = 1.4;
+    seedRocks[i * ROCK_STRIDE + 6] = 0;
+    seedRocks[i * ROCK_STRIDE + 7] = 10 + i;
+  }
+  const rocks = createRocks({
+    instances: seedRocks,
+    species: ALL_ROCK_SPECIES,
+    capacity: MAX_ROCK_CAPACITY,
+    look: "real",
+    scans: scansEnabled,
+    variants: 2,
+    detail: { rangeScale: 1.4 },
+  });
+
+  const seedFlora = new Float32Array(ALL_FLORA_SPECIES.length * FLORA_STRIDE);
+  for (let i = 0; i < ALL_FLORA_SPECIES.length; i++) {
+    seedFlora[i * FLORA_STRIDE] = i * 4;
+    seedFlora[i * FLORA_STRIDE + 1] = -200;
+    seedFlora[i * FLORA_STRIDE + 2] = 0;
+    seedFlora[i * FLORA_STRIDE + 3] = i;
+    seedFlora[i * FLORA_STRIDE + 4] = 0.5;
+    seedFlora[i * FLORA_STRIDE + 5] = 0.6;
+    seedFlora[i * FLORA_STRIDE + 6] = 0;
+    seedFlora[i * FLORA_STRIDE + 7] = 20 + i;
+  }
+  const flora = createFlora({
+    instances: seedFlora,
+    species: ALL_FLORA_SPECIES,
+    capacity: MAX_FLORA_CAPACITY,
+    quality: "medium",
+    variants: 2,
+    scans: scansEnabled,
+    detail: { rangeScale: 1.2 },
+  });
+
+  const noiseTex = makeSharedNoiseTexture(128);
+  const grassSources = createEndlessGrassSources(256, 128);
+  const grassSpecies = buildEndlessGrassSpecies();
+  const grass = createGrass({
+    height: grassSources.heightSource,
+    map: grassSources.mapSource,
+    species: grassSpecies,
+    noise: noiseTex,
+    livingFields: true,
+  });
+
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.5);
+  sunLight.castShadow = false;
+  const hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b3528, 0.95);
+
+  const object = new THREE.Group();
+  object.name = "endless-biome-world";
+  object.add(
+    sky.skyMesh,
+    clipmap.group,
+    water.group,
+    trees.object,
+    rocks.object,
+    flora.object,
+    grass.object,
+    sunLight,
+    hemiLight,
+  );
+
+  // Layer 2/3 LRU tile caches for smooth streaming
+  const l3Cache = new LruTileCache<SolvedLayer3Tile>(64);
+  const gcCache = new LruTileCache<Layer3GroundCouplingTile>(64);
+
+  const getGroundCoupling = (tx: number, tz: number): Layer3GroundCouplingTile => {
+    const k = tileKey(tx, tz);
+    return gcCache.getOrCreate(k, () => {
+      const l3 = l3Cache.getOrCreate(k, () => solveLayer3Tile(tx, tz, sampler, config));
+      return bakeLayer3GroundCoupling(l3, sampler, config.seed);
+    });
+  };
+
+  let activeSkyPreset: SkyPresetId = "daylight-summer";
+  let activeFormation: CloudFormationId = "fair-cumulus";
+  let autoWeather = true;
+  let paused = false;
+  let timeS = 0;
+  let disposed = false;
+
+  let lastTreeTileKey = "";
+  let lastGrassCenterX = Infinity;
+  let lastGrassCenterZ = Infinity;
+  let lastGrassOriginX = Infinity;
+  let lastGrassOriginZ = Infinity;
+  let activeTreeCount = 0;
+  let activeRockCount = 0;
+  let activeFloraCount = 0;
+  let grassBakedDone = false;
+
+  const packBufTrees = new Float32Array(MAX_TREE_CAPACITY * TREE_STRIDE);
+  const packBufLeans = new Float32Array(MAX_TREE_CAPACITY * 2);
+  const packBufTints = new Float32Array(MAX_TREE_CAPACITY * 3);
+  const packBufRocks = new Float32Array(MAX_ROCK_CAPACITY * ROCK_STRIDE);
+  const packBufFlora = new Float32Array(MAX_FLORA_CAPACITY * FLORA_STRIDE);
+
+  const streamInstancesAroundCamera = (camWX: number, camWZ: number, ox: number, oz: number, force = false) => {
+    const ctx = Math.floor(camWX / LAYER3_TILE_M);
+    const ctz = Math.floor(camWZ / LAYER3_TILE_M);
+    const tileSig = `${ctx},${ctz}@${ox},${oz}`;
+
+    if (force || tileSig !== lastTreeTileKey) {
+      lastTreeTileKey = tileSig;
+
+      // Sort 5x5 ring tiles nearest to camera first so nearby stands never hit capacity cutoff
+      const offsets: Array<{ tx: number; tz: number; d2: number }> = [];
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const tx = ctx + dx;
+          const tz = ctz + dz;
+          const cx = (tx + 0.5) * LAYER3_TILE_M;
+          const cz = (tz + 0.5) * LAYER3_TILE_M;
+          offsets.push({ tx, tz, d2: (cx - camWX) ** 2 + (cz - camWZ) ** 2 });
+        }
+      }
+      offsets.sort((a, b) => a.d2 - b.d2);
+
+      let tCount = 0;
+      let rCount = 0;
+      let fCount = 0;
+
+      for (const { tx, tz } of offsets) {
+        const k = tileKey(tx, tz);
+        const l3 = l3Cache.getOrCreate(k, () => solveLayer3Tile(tx, tz, sampler, config));
+
+        for (let i = 0; i < l3.treeCount && tCount < MAX_TREE_CAPACITY; i++) {
+          const srcO = i * TREE_STRIDE;
+          const dstO = tCount * TREE_STRIDE;
+          packBufTrees[dstO] = l3.trees[srcO] - ox;
+          packBufTrees[dstO + 1] = l3.trees[srcO + 1];
+          packBufTrees[dstO + 2] = l3.trees[srcO + 2] - oz;
+          const gSp = Math.round(l3.trees[srcO + 3]);
+          packBufTrees[dstO + 3] = remapGlobalTreeSpeciesIdx[gSp] ?? 0;
+          packBufTrees[dstO + 4] = l3.trees[srcO + 4];
+          packBufTrees[dstO + 5] = l3.trees[srcO + 5];
+          packBufTrees[dstO + 6] = l3.trees[srcO + 6];
+          packBufTrees[dstO + 7] = l3.trees[srcO + 7];
+          packBufTrees[dstO + 8] = l3.trees[srcO + 8];
+          packBufTrees[dstO + 9] = l3.trees[srcO + 9];
+          packBufLeans[tCount * 2] = l3.treeLeans[i * 2];
+          packBufLeans[tCount * 2 + 1] = l3.treeLeans[i * 2 + 1];
+          packBufTints[tCount * 3] = l3.treeTints[i * 3];
+          packBufTints[tCount * 3 + 1] = l3.treeTints[i * 3 + 1];
+          packBufTints[tCount * 3 + 2] = l3.treeTints[i * 3 + 2];
+          tCount++;
+        }
+
+        for (let i = 0; i < l3.rockCount && rCount < MAX_ROCK_CAPACITY; i++) {
+          const srcO = i * ROCK_STRIDE;
+          const dstO = rCount * ROCK_STRIDE;
+          packBufRocks[dstO] = l3.rocks[srcO] - ox;
+          packBufRocks[dstO + 1] = l3.rocks[srcO + 1];
+          packBufRocks[dstO + 2] = l3.rocks[srcO + 2] - oz;
+          packBufRocks[dstO + 3] = l3.rocks[srcO + 3];
+          packBufRocks[dstO + 4] = l3.rocks[srcO + 4];
+          packBufRocks[dstO + 5] = l3.rocks[srcO + 5];
+          packBufRocks[dstO + 6] = l3.rocks[srcO + 6];
+          packBufRocks[dstO + 7] = l3.rocks[srcO + 7];
+          rCount++;
+        }
+
+        for (let i = 0; i < l3.floraCount && fCount < MAX_FLORA_CAPACITY; i++) {
+          const srcO = i * FLORA_STRIDE;
+          const dstO = fCount * FLORA_STRIDE;
+          packBufFlora[dstO] = l3.flora[srcO] - ox;
+          packBufFlora[dstO + 1] = l3.flora[srcO + 1];
+          packBufFlora[dstO + 2] = l3.flora[srcO + 2] - oz;
+          packBufFlora[dstO + 3] = l3.flora[srcO + 3];
+          packBufFlora[dstO + 4] = l3.flora[srcO + 4];
+          packBufFlora[dstO + 5] = l3.flora[srcO + 5];
+          packBufFlora[dstO + 6] = l3.flora[srcO + 6];
+          packBufFlora[dstO + 7] = l3.flora[srcO + 7];
+          fCount++;
+        }
+      }
+
+      activeTreeCount = tCount;
+      activeRockCount = rCount;
+      activeFloraCount = fCount;
+
+      trees.setTrees(packBufTrees.subarray(0, tCount * TREE_STRIDE), {
+        leans: packBufLeans.subarray(0, tCount * 2),
+        tints: packBufTints.subarray(0, tCount * 3),
+      });
+      rocks.setInstances(packBufRocks.subarray(0, rCount * ROCK_STRIDE), ALL_ROCK_SPECIES);
+      rocks.moved();
+      flora.setInstances(packBufFlora.subarray(0, fCount * FLORA_STRIDE), ALL_FLORA_SPECIES);
+    }
+
+    const grassMovedDist = Math.hypot(camWX - lastGrassCenterX, camWZ - lastGrassCenterZ);
+    if (force || grassMovedDist > 42 || ox !== lastGrassOriginX || oz !== lastGrassOriginZ) {
+      lastGrassCenterX = camWX;
+      lastGrassCenterZ = camWZ;
+      lastGrassOriginX = ox;
+      lastGrassOriginZ = oz;
+      grassSources.updateWindow(camWX, camWZ, ox, oz, sampler, getGroundCoupling);
+      grass.moved();
+    }
+  };
+
+  // Pre-seed initial resident atlas + initial 3x3 instances around start coordinates
+  atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
+  atlas.stepQueue(9);
+  streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+  water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+
+  return {
+    object,
+    config,
+    origin,
+    atlas,
+    clipmap,
+    water,
+    sky,
+    flight,
+    trees,
+    rocks,
+    flora,
+    grass,
+    update(renderer, camera, dtS) {
+      if (disposed) return this.getTelemetry();
+      const safeDt = Math.max(0.001, Math.min(0.1, dtS));
+      if (!paused) {
+        timeS += safeDt;
+        flight.step(safeDt, sampler);
+      }
+
+      const shift = origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+      flight.applyToCamera(camera, origin);
+
+      const fwdX = Math.sin(flight.headingRad);
+      const fwdZ = Math.cos(flight.headingRad);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 3, fwdX, fwdZ);
+      atlas.stepQueue(2);
+
+      const macroNow = sampler.sampleMacro(flight.worldX, flight.worldZ);
+      const l1Now = sampler.sampleLayer1(flight.worldX, flight.worldZ);
+      const provNow = dominantProvince({
+        tempC: macroNow.tempC,
+        precip: macroNow.precipitation,
+        continentalness: macroNow.continentalness,
+        insolation: l1Now?.insolation ?? 0.5,
+        saltSpray: macroNow.saltSpray,
+        lithology: macroNow.lithology,
+      }).id;
+      const provSpec = PROVINCES[provNow];
+      const mood = selectBiomeCloudState(provNow, macroNow.uplift, macroNow.precipitation);
+
+      if (autoWeather) {
+        activeSkyPreset = mood.presetId;
+        activeFormation = mood.formationId;
+      }
+
+      sky.update(renderer, camera, {
+        timeS,
+        camWorldX: flight.worldX,
+        camWorldY: flight.worldY,
+        camWorldZ: flight.worldZ,
+        presetId: activeSkyPreset,
+        formationId: activeFormation,
+        coverage: autoWeather ? mood.coverage : undefined,
+        valleyMist: mood.valleyMist,
+        windAngleDeg: config.windHeadingDeg,
+        seed: config.seed,
+      });
+
+      const preset = SKY_PRESETS[activeSkyPreset];
+      const sunDir = computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
+      atmosphere.update(sunVec.set(sunDir[0], sunDir[1], sunDir[2]));
+      const sunTint: [number, number, number] = [preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]];
+      const shadeTint: [number, number, number] = [
+        Math.max(0.22, preset.skyTint[0] * 3.5 + 0.2),
+        Math.max(0.26, preset.skyTint[1] * 2.1 + 0.22),
+        Math.max(0.36, preset.skyTint[2] * 0.8 + 0.28),
+      ];
+      const horizonTint: [number, number, number] = [
+        Math.min(1.2, preset.horizonTint[0] * 0.65),
+        Math.min(1.2, preset.horizonTint[1] * 0.72),
+        Math.min(1.2, preset.horizonTint[2] * 0.82),
+      ];
+
+      sunLight.position.set(sunDir[0] * 200, sunDir[1] * 200, sunDir[2] * 200);
+      sunLight.color.setRGB(sunTint[0], sunTint[1], sunTint[2]);
+      sunLight.intensity = preset.isNight ? 0.65 : 2.35;
+      hemiLight.color.setRGB(shadeTint[0] * 1.4, shadeTint[1] * 1.4, shadeTint[2] * 1.4);
+      hemiLight.intensity = preset.isNight ? 0.45 : 0.95;
+
+      const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
+      if (sky.beerShadowTex instanceof THREE.ExternalTexture) {
+        clipmap.setBeerShadowTexture(sky.beerShadowTex);
+      }
+
+      clipmap.update(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, sampler, {
+        sunDir,
+        sunTint,
+        shadeTint,
+        horizonTint,
+        valleyMistStrength: mood.valleyMist,
+        bsmRight: bsmBasis.right,
+        bsmUp: bsmBasis.up,
+        bsmHalfExtentU: bsmBasis.halfExtent,
+        bsmHalfExtentV: bsmBasis.halfExtentV,
+        bsmCloudMid: 3600,
+      });
+
+      water.update(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, {
+        timeS,
+        sunDir,
+        sunTint,
+        skyZenithTint: shadeTint,
+        skyHorizonTint: horizonTint,
+        waterTint: provSpec.waterTint,
+        waterAbsorb: provSpec.waterAbsorb,
+      });
+
+      // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
+      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, shift.shifted);
+
+      trees.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
+      trees.environment.sunTint.set(sunTint[0], sunTint[1], sunTint[2]);
+      trees.environment.shadeTint.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+      trees.environment.wind.set(macroNow.windDirX, macroNow.windDirZ, 2.8);
+
+      rocks.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
+      rocks.environment.sunTint.set(sunTint[0], sunTint[1], sunTint[2]);
+      rocks.environment.shadeTint.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+
+      flora.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
+      flora.environment.sunTint.set(sunTint[0], sunTint[1], sunTint[2]);
+      flora.environment.shadeTint.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+      flora.environment.wind.set(macroNow.windDirX, macroNow.windDirZ, 2.8);
+
+      grass.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
+      grass.environment.sunTint.set(sunTint[0], sunTint[1], sunTint[2]);
+      grass.environment.shadeTint.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+      grass.environment.wind.set(macroNow.windDirX, macroNow.windDirZ, 2.8);
+
+      if (!grassBakedDone) {
+        grassBakedDone = true;
+        for (let r = 0; r < grassSpecies.length; r++) {
+          void grass.bakeGround(renderer, r);
+        }
+      }
+
+      trees.update(renderer, camera, timeS);
+      rocks.update(renderer, camera);
+      flora.update(renderer, camera, timeS);
+      grass.update(renderer, camera, timeS);
+
+      return this.getTelemetry();
+    },
+    jumpToProvince(provinceId, aglM) {
+      const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
+      origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 3);
+      atlas.stepQueue(25);
+      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+
+      // For low skim jumps (< 26 m AGL), find a position & forward corridor clear of dense trunks/crowns
+      if (aglM !== undefined && aglM < 26 && activeTreeCount > 0) {
+        const isCorridorClear = (wx: number, wz: number, headingRad: number): boolean => {
+          const lx = wx - origin.worldOriginX;
+          const lz = wz - origin.worldOriginZ;
+          const fx = Math.sin(headingRad);
+          const fz = Math.cos(headingRad);
+          for (let i = 0; i < activeTreeCount; i++) {
+            const o = i * TREE_STRIDE;
+            const dx = packBufTrees[o] - lx;
+            const dz = packBufTrees[o + 2] - lz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < 256) return false; // 16 m sphere around camera
+            const along = dx * fx + dz * fz;
+            if (along > 0 && along < 42) {
+              const perp = Math.abs(dx * fz - dz * fx);
+              if (perp < 12) return false; // 24 m-wide forward sightline corridor
+            }
+          }
+          return true;
+        };
+
+        let foundPose: { x: number; z: number; heading: number } | null = null;
+        for (const rad of [0, 22, 44, 70]) {
+          const angles = rad === 0 ? [0] : [0, 1, 2, 3, 4, 5, 6, 7];
+          for (const k of angles) {
+            const ang = (k / 8) * Math.PI * 2;
+            const cx = anchor.x + Math.cos(ang) * rad;
+            const cz = anchor.z + Math.sin(ang) * rad;
+            for (let hIdx = 0; hIdx < 8; hIdx++) {
+              const h = (hIdx / 8) * Math.PI * 2;
+              if (isCorridorClear(cx, cz, h)) {
+                foundPose = { x: cx, z: cz, heading: h };
+                break;
+              }
+            }
+            if (foundPose) break;
+          }
+          if (foundPose) break;
+        }
+        if (foundPose) {
+          flight.jumpTo(foundPose.x, foundPose.z, aglM, sampler, foundPose.heading);
+        } else {
+          // If unbroken closed canopy surrounds anchor, skim cleanly right at canopy top
+          flight.jumpTo(anchor.x, anchor.z, Math.max(aglM, 24), sampler);
+        }
+      }
+
+      water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      return anchor;
+    },
+    setCameraPose(worldX, worldZ, aglM, headingRad, pitchRad) {
+      flight.jumpTo(worldX, worldZ, aglM, sampler, headingRad);
+      if (pitchRad !== undefined) flight.pitchRad = pitchRad;
+      origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
+      atlas.stepQueue(9);
+      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+    },
+    setManualInput(input) {
+      flight.setManualInput(input);
+    },
+    setAutopilot(enabled) {
+      flight.setAutopilot(enabled);
+    },
+    setSkyPreset(presetId) {
+      activeSkyPreset = presetId;
+    },
+    setFormation(formationId) {
+      activeFormation = formationId;
+    },
+    setAutoWeather(enabled) {
+      autoWeather = enabled;
+    },
+    setAltitudeBias(bias) {
+      flight.setAltitudeBias(bias);
+    },
+    setSpeed(mps) {
+      flight.setSpeed(mps);
+    },
+    setPaused(p) {
+      paused = p;
+    },
+    getTelemetry() {
+      const ft = flight.getTelemetry();
+      const aStats = atlas.stats();
+      const wStats = water.getStats();
+      return {
+        ...ft,
+        provinceLabel: PROVINCES[ft.provinceId].label,
+        originWorldX: origin.worldOriginX,
+        originWorldZ: origin.worldOriginZ,
+        originRecenterCount: origin.recenterCount,
+        activeTrees: activeTreeCount,
+        activeRocks: activeRockCount,
+        activeFlora: activeFloraCount,
+        skyPreset: activeSkyPreset,
+        cloudFormation: activeFormation,
+        autoWeather,
+        paused,
+        timeS,
+        atlasResidentTiles: aStats.residentCount,
+        atlasPendingTiles: aStats.pendingCount,
+        riverSegments: wStats.riverSegments,
+        lakes: wStats.lakes,
+      };
+    },
+    getGpuResourceCounts() {
+      if (disposed) {
+        return {
+          buffers: 0,
+          textures: 0,
+          subsystems: {
+            atlas: { buffers: 0, textures: 0 },
+            clipmap: { buffers: 0, textures: 0 },
+            water: { buffers: 0, textures: 0 },
+            sky: { buffers: 0, textures: 0 },
+          },
+        };
+      }
+      const a = atlas.getGpuResourceCounts();
+      const c = clipmap.getGpuResourceCounts();
+      const w = water.getGpuResourceCounts();
+      const s = sky.getGpuResourceCounts();
+      return {
+        buffers: a.buffers + c.buffers + w.buffers + s.buffers,
+        textures: a.textures + c.textures + w.textures + s.textures,
+        subsystems: { atlas: a, clipmap: c, water: w, sky: s },
+      };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      l3Cache.clear();
+      gcCache.clear();
+      trees.dispose();
+      rocks.dispose();
+      flora.dispose();
+      grass.dispose();
+      grassSources.dispose();
+      noiseTex.dispose();
+      atmosphere.dispose();
+      clipmap.dispose();
+      water.dispose();
+      sky.dispose();
+      atlas.dispose();
+    },
+  };
+}

@@ -2026,6 +2026,10 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       killTex(historyTex[0]);
       killTex(historyTex[1]);
     }
+    histExternal[0]?.dispose();
+    histExternal[1]?.dispose();
+    histExternal[0] = null;
+    histExternal[1] = null;
 
     fullW = Math.max(320, Math.round(w));
     fullH = Math.max(200, Math.round(h));
@@ -2336,6 +2340,16 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       for (const t of textures) t.destroy();
       buffers.length = 0;
       textures.length = 0;
+      bsmExternal?.dispose();
+      skyExternal?.dispose();
+      transExternal?.dispose();
+      histExternal[0]?.dispose();
+      histExternal[1]?.dispose();
+      bsmExternal = null;
+      skyExternal = null;
+      transExternal = null;
+      histExternal[0] = null;
+      histExternal[1] = null;
       skyGeo.dispose();
       (skyMesh.material as THREE.Material).dispose();
       placeholderHdr.dispose();

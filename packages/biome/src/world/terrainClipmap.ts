@@ -259,12 +259,12 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
 
     const camDist = length(sub(vec2(wx, wz), uCamWorld));
     // Ring 2-3 procedural 3D forest canopy carpet extrusion (fades cleanly out past real 3D tree/cluster radius)
-    const canopyCarpetBlend = smoothstep(float(220), float(460), camDist);
-    const carpetRelief = add(
-      float(0.65),
-      mul(float(0.35), mul(sin(mul(wx, float(0.085))), cos(mul(wz, float(0.085))))),
-    );
-    const canopyExtrude = mul(mul(mul(fSample.r, float(34)), canopyCarpetBlend), carpetRelief);
+    const canopyCarpetBlend = smoothstep(float(240), float(520), camDist);
+    const waveA = sin(add(mul(wx, float(0.073)), mul(wz, float(0.051))));
+    const waveB = sin(add(mul(wx, float(-0.047)), mul(wz, float(0.091))));
+    const waveC = cos(sub(mul(wx, float(0.137)), mul(wz, float(0.113))));
+    const carpetRelief = add(float(0.68), mul(float(0.32), add(mul(waveA, float(0.5)), add(mul(waveB, float(0.3)), mul(waveC, float(0.2))))));
+    const canopyExtrude = mul(mul(mul(fSample.r, float(18)), canopyCarpetBlend), carpetRelief);
 
     // Analytic Johansen local dendritic gully & strata micro-displacement on near rings
     const nearGullyFade = sub(float(1), smoothstep(float(160), float(420), camDist));
@@ -312,9 +312,10 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     const elev = cData.r;
 
     // Geological strata + mineral palettes (warm sandstone/granite vs cool alpine slate)
-    const strataBand = mul(float(0.5), add(float(1), sin(mul(elev, float(1.1)))));
-    const rockDark = vec3(0.22, 0.21, 0.2);
-    const rockWarm = vec3(0.46, 0.36, 0.28);
+    const strataPhase = add(mul(elev, float(0.42)), mul(sin(add(mul(wFragX, float(0.015)), mul(wFragZ, float(0.011)))), float(1.4)));
+    const strataBand = mul(float(0.5), add(float(1), sin(strataPhase)));
+    const rockDark = vec3(0.24, 0.23, 0.22);
+    const rockWarm = vec3(0.42, 0.34, 0.27);
     const rockCol = mix(rockDark, rockWarm, mul(strataBand, add(float(0.35), mul(float(0.65), insol))));
     const talusCol = vec3(0.34, 0.33, 0.32);
 
@@ -324,16 +325,16 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     const floorCol = mix(forestDuff, grassHue, smoothstep(float(0.18), float(0.8), insol));
 
     let albedo = mix(rockCol, floorCol, smoothstep(float(0.08), float(0.38), soil));
-    albedo = mix(albedo, rockCol, smoothstep(float(0.18), float(0.48), slope));
+    albedo = mix(albedo, rockCol, smoothstep(float(0.28), float(0.58), slope));
     albedo = mix(albedo, talusCol, smoothstep(float(0.2), float(0.65), talus));
     // Alluvial river sand & cobble banks
     albedo = mix(albedo, vec3(0.44, 0.4, 0.33), mul(riverProx, float(0.65)));
 
-    // Ring 2-3 Canopy Carpet coloration (crown granulation + conifer/broadleaf/autumn mix)
-    const crownTex = add(
-      float(0.68),
-      mul(float(0.32), mul(sin(mul(wFragX, float(0.19))), sin(mul(wFragZ, float(0.19))))),
-    );
+    // Ring 2-3 Canopy Carpet coloration (organic crown granulation + conifer/broadleaf/autumn mix)
+    const crownW1 = sin(add(mul(wFragX, float(0.143)), mul(wFragZ, float(0.097))));
+    const crownW2 = sin(add(mul(wFragX, float(-0.089)), mul(wFragZ, float(0.167))));
+    const crownW3 = cos(sub(mul(wFragX, float(0.231)), mul(wFragZ, float(0.193))));
+    const crownTex = add(float(0.72), mul(float(0.28), add(mul(crownW1, float(0.5)), add(mul(crownW2, float(0.3)), mul(crownW3, float(0.2))))));
     const coniferCol = mul(vec3(0.055, 0.115, 0.065), crownTex);
     const leafCol = mul(vec3(0.12, 0.19, 0.075), crownTex);
     const autumnCol = mul(vec3(0.38, 0.19, 0.06), crownTex);
@@ -465,7 +466,7 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
       // Stream up to 2 far-canopy 512 m tiles per frame around camera inside ±3.5 km window
       const ctx2 = Math.floor(camWorldX / LAYER2_TILE_M);
       const ctz2 = Math.floor(camWorldZ / LAYER2_TILE_M);
-      let budgeted = 2;
+      let budgeted = 8;
       for (let rad = 0; rad <= 5 && budgeted > 0; rad++) {
         for (let dz = -rad; dz <= rad && budgeted > 0; dz++) {
           for (let dx = -rad; dx <= rad && budgeted > 0; dx++) {
