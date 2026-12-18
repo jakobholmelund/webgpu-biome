@@ -6,3 +6,6 @@ export * from "./macro.ts";
 export * from "./riverGraph.ts";
 export * from "./erosionGpu.ts";
 export * from "./tileAtlas.ts";
+export * from "./provinces.ts";
+export * from "./standSolver.ts";
+export * from "./groundCoupling.ts";

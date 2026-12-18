@@ -1,0 +1,747 @@
+// Layers 2 & 3: Warped Voronoi stand territories, 512 m far-canopy carpet baking,
+// and 128 m (+32 m halo) 4-step competitive self-thinning ecology solver.
+
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
+import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
+import { LAYER1_NO_WATER_Y, type Layer1Sample } from "./erosionGpu.ts";
+import { type MacroSample, type MacroWorldConfig, sampleMacroField } from "./macro.ts";
+import { clamp01, fbm2, hash2Vec, hash2f, hashU32, lerp, smoothstep, voronoi2 } from "./noise.ts";
+import {
+  type ProvinceId,
+  PROVINCES,
+  type TreeGuildSpec,
+  dominantProvince,
+  evalEcologicalFitness,
+  mapTreeSpeciesToPalette,
+} from "./provinces.ts";
+import { type Layer1TileAtlas } from "./tileAtlas.ts";
+
+export const LAYER2_TILE_M = 512;
+export const LAYER2_HALO_M = 64;
+export const LAYER2_TEX_RES = 128; // 4 m per texel over 512 m
+export const LAYER2_CELL_M = LAYER2_TILE_M / LAYER2_TEX_RES;
+
+export const LAYER3_TILE_M = 128;
+export const LAYER3_HALO_M = 32;
+
+export type DisturbanceKind = "none" | "windthrow" | "screeChute" | "meanderBar";
+
+export interface StandDescriptor {
+  standId: number;
+  provinceId: ProvinceId;
+  dominantSpecies: string;
+  coDominantSpecies: string;
+  standAge: number;
+  disturbance: DisturbanceKind;
+  autumnWeight: number;
+  coniferShare: number;
+}
+
+export interface Layer2StandTile {
+  tx: number;
+  tz: number;
+  x0: number;
+  z0: number;
+  sizeM: number;
+  res: number;
+  cellM: number;
+  /** `RGBA8`: R=canopyHeight/45m, G=canopyDensity, B=coniferRatio, A=autumnWeight */
+  farCanopyData: Uint8Array;
+  standIds: Int32Array;
+  standMap: Map<number, StandDescriptor>;
+}
+
+const SPECIES_INDEX_BY_NAME = new Map<string, number>(ALL_SPECIES.map((s, i) => [s.name, i]));
+const ROCK_INDEX_BY_ID = new Map<string, number>(ALL_ROCK_SPECIES.map((r, i) => [r.id, i]));
+const FLORA_INDEX_BY_ID = new Map<string, number>(ALL_FLORA_SPECIES.map((f, i) => [f.id, i]));
+
+export interface WorldEnvSampler {
+  sampleLayer1(x: number, z: number): Layer1Sample | null;
+  sampleMacro(x: number, z: number): MacroSample;
+}
+
+export function makeWorldEnvSampler(atlas: Layer1TileAtlas): WorldEnvSampler {
+  return {
+    sampleLayer1: (x, z) => atlas.sampleAt(x, z, true),
+    sampleMacro: (x, z) => sampleMacroField(x, z, atlas.config),
+  };
+}
+
+/** Determine coherent warped-Voronoi stand territory properties at any `(x, z)`. */
+export function evaluateStandAt(
+  x: number,
+  z: number,
+  l1: Layer1Sample,
+  macro: MacroSample,
+  config: MacroWorldConfig,
+): StandDescriptor {
+  const seed = (config.seed | 0) || 1337;
+  const warpScale = 0.0085;
+  const wx = x * warpScale + 0.55 * fbm2(x * 0.0045, z * 0.0045, seed + 6101, 2);
+  const wz = z * warpScale + 0.55 * fbm2(x * 0.0045 + 7.2, z * 0.0045 - 3.9, seed + 6131, 2);
+  const vor = voronoi2(wx, wz, seed + 6203, 0.82);
+
+  const standId = ((vor.cellX * 73856093) ^ (vor.cellZ * 19349663) ^ seed) | 0;
+  const ageHash = hashU32(standId, seed + 6247) / 4294967296;
+  const distHash = hashU32(standId, seed + 6299) / 4294967296;
+  const compHash = hashU32(standId, seed + 6353) / 4294967296;
+
+  let disturbance: DisturbanceKind = "none";
+  if (l1.talusDepth > 0.32 && l1.slopeDeg > 24 && distHash < 0.45) {
+    disturbance = "screeChute";
+  } else if (l1.riverDist < 22 && distHash > 0.82) {
+    disturbance = "meanderBar";
+  } else if (l1.windExposure > 0.62 && distHash > 0.86) {
+    disturbance = "windthrow";
+  }
+
+  const prov = dominantProvince({
+    tempC: macro.tempC,
+    precip: macro.precipitation,
+    continentalness: macro.continentalness,
+    insolation: l1.insolation,
+    saltSpray: macro.saltSpray,
+    lithology: macro.lithology,
+  });
+
+  const spec = PROVINCES[prov.id];
+  const standEnv = {
+    tempC: macro.tempC,
+    precip: macro.precipitation,
+    continentalness: macro.continentalness,
+    insolation: l1.insolation,
+    soilDepth: l1.soilDepth,
+    moisture: clamp01(l1.twi * 0.72 + macro.precipitation * 0.32),
+    soilPh: macro.basePh,
+    fertility: clamp01(l1.soilDepth * 0.55 + l1.twi * 0.35),
+    exposure: clamp01(l1.windExposure * 0.75 + macro.saltSpray * 0.45),
+    slopeDeg: l1.slopeDeg,
+    light: 0.9,
+    height: l1.height,
+    riverDist: l1.riverDist,
+    saltSpray: macro.saltSpray,
+    lithology: macro.lithology,
+  };
+
+  const candidates = spec.trees
+    .filter((t) => t.role === "canopy" || t.role === "pioneer")
+    .map((t) => ({
+      guild: t,
+      score: Math.max(1e-4, t.weight * evalEcologicalFitness(standEnv, t.niche)),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const pickFromTop = (r: number, list: typeof candidates): TreeGuildSpec => {
+    if (list.length === 0) return spec.trees[0];
+    const total = list.reduce((acc, c) => acc + c.score, 0);
+    let acc = r * total;
+    for (const item of list) {
+      acc -= item.score;
+      if (acc <= 0) return item.guild;
+    }
+    return list[0].guild;
+  };
+
+  const dom = pickFromTop(vor.cellHash, candidates);
+  const secList = candidates.filter((c) => c.guild.speciesName !== dom.speciesName);
+  const coDom = secList.length > 0 ? pickFromTop(compHash, secList) : dom;
+
+  return {
+    standId,
+    provinceId: prov.id,
+    dominantSpecies: dom.speciesName,
+    coDominantSpecies: coDom.speciesName,
+    standAge: disturbance === "none" ? 0.25 + 0.75 * ageHash : 0.1 + 0.25 * ageHash,
+    disturbance,
+    autumnWeight: (dom.autumnWeight * 0.68 + coDom.autumnWeight * 0.32),
+    coniferShare: (dom.conifer ? 0.68 : 0) + (coDom.conifer ? 0.32 : 0),
+  };
+}
+
+/** Bake Layer 2 `512 m` stand territories and `128x128` far-canopy carpet texture. */
+export function solveLayer2Stands(
+  tx: number,
+  tz: number,
+  sampler: WorldEnvSampler,
+  config: MacroWorldConfig,
+): Layer2StandTile {
+  const x0 = tx * LAYER2_TILE_M;
+  const z0 = tz * LAYER2_TILE_M;
+  const res = LAYER2_TEX_RES;
+  const n = res * res;
+  const farCanopyData = new Uint8Array(n * 4);
+  const standIds = new Int32Array(n);
+  const standMap = new Map<number, StandDescriptor>();
+
+  for (let iz = 0; iz < res; iz++) {
+    const wz = z0 + (iz + 0.5) * LAYER2_CELL_M;
+    for (let ix = 0; ix < res; ix++) {
+      const wx = x0 + (ix + 0.5) * LAYER2_CELL_M;
+      const k = iz * res + ix;
+      const l1 = sampler.sampleLayer1(wx, wz);
+      const macro = sampler.sampleMacro(wx, wz);
+      if (!l1 || l1.height <= 0.4 || (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15)) {
+        standIds[k] = 0;
+        farCanopyData[k * 4] = 0;
+        farCanopyData[k * 4 + 1] = 0;
+        farCanopyData[k * 4 + 2] = 0;
+        farCanopyData[k * 4 + 3] = 0;
+        continue;
+      }
+
+      const stand = evaluateStandAt(wx, wz, l1, macro, config);
+      standIds[k] = stand.standId;
+      if (!standMap.has(stand.standId)) standMap.set(stand.standId, stand);
+
+      // Estimate continuous canopy height & density from soil, moisture, slope, exposure, temperature
+      const coldLimit = smoothstep(-2.5, 4.5, macro.tempC);
+      const moistureLimit = smoothstep(0.06, 0.36, macro.precipitation + l1.twi * 0.4);
+      const soilLimit = smoothstep(0.08, 0.45, l1.soilDepth);
+      const slopeLimit = 1 - smoothstep(32, 52, l1.slopeDeg);
+      const ripBoost = smoothstep(26, 4, l1.riverDist) * 0.48;
+      const density = clamp01(
+        (0.18 + 0.82 * coldLimit * Math.max(moistureLimit * soilLimit, ripBoost)) *
+          slopeLimit *
+          (0.35 + 0.65 * stand.standAge),
+      );
+      const estH = clamp01(
+        ((stand.coniferShare > 0.5 ? 28 : 22) * (0.4 + 0.6 * soilLimit) * (1 - 0.38 * l1.windExposure) * coldLimit +
+          ripBoost * 8) /
+          45,
+      );
+
+      farCanopyData[k * 4] = Math.round(estH * density * 255);
+      farCanopyData[k * 4 + 1] = Math.round(density * 255);
+      farCanopyData[k * 4 + 2] = Math.round(clamp01(stand.coniferShare) * 255);
+      farCanopyData[k * 4 + 3] = Math.round(clamp01(stand.autumnWeight) * 255);
+    }
+  }
+
+  return {
+    tx,
+    tz,
+    x0,
+    z0,
+    sizeM: LAYER2_TILE_M,
+    res,
+    cellM: LAYER2_CELL_M,
+    farCanopyData,
+    standIds,
+    standMap,
+  };
+}
+
+export interface SolvedLayer3Tile {
+  tx: number;
+  tz: number;
+  x0: number;
+  z0: number;
+  sizeM: number;
+  provinceId: ProvinceId;
+  rocks: Float32Array;
+  rockCount: number;
+  trees: Float32Array;
+  treeCount: number;
+  treeLeans: Float32Array;
+  treeTints: Float32Array;
+  flora: Float32Array;
+  floraCount: number;
+  /** Interior+halo surviving trees kept for seamless 2 m canopy shelter & litter baking. */
+  haloTreesForCanopy: readonly {
+    x: number;
+    z: number;
+    height: number;
+    crownRadius: number;
+    crownBase: number;
+    conifer: boolean;
+  }[];
+}
+
+interface CandidateStem {
+  cellId: number;
+  x: number;
+  z: number;
+  y: number;
+  speciesName: string;
+  height: number;
+  crownRadius: number;
+  crownBase: number;
+  trunkRadius: number;
+  yaw: number;
+  stemSeed: number;
+  shadeTolerance: number;
+  growthRate: number;
+  role: "canopy" | "pioneer" | "riparian" | "mantle";
+  conifer: boolean;
+  windExposure: number;
+  windDirX: number;
+  windDirZ: number;
+  soilDepth: number;
+  moisture: number;
+  fertility: number;
+  soilPh: number;
+  autumnWeight: number;
+  alive: boolean;
+  overtopShade: number;
+}
+
+/**
+ * Deterministically solve Layer 3 (`128 m` interior + `32 m` halo) across 4 ecology passes:
+ * strata-aligned cliffs/talus -> stand-territory founder seeding -> 4-step self-thinning -> flora & crop.
+ */
+export function solveLayer3Tile(
+  tx: number,
+  tz: number,
+  sampler: WorldEnvSampler,
+  config: MacroWorldConfig,
+  loadedTreeNames?: ReadonlySet<string>,
+): SolvedLayer3Tile {
+  const seed = (config.seed | 0) || 1337;
+  const x0 = tx * LAYER3_TILE_M;
+  const z0 = tz * LAYER3_TILE_M;
+  const evalX0 = x0 - LAYER3_HALO_M;
+  const evalZ0 = z0 - LAYER3_HALO_M;
+  const evalX1 = x0 + LAYER3_TILE_M + LAYER3_HALO_M;
+  const evalZ1 = z0 + LAYER3_TILE_M + LAYER3_HALO_M;
+
+  const centerL1 = sampler.sampleLayer1(x0 + LAYER3_TILE_M * 0.5, z0 + LAYER3_TILE_M * 0.5);
+  const centerMacro = sampler.sampleMacro(x0 + LAYER3_TILE_M * 0.5, z0 + LAYER3_TILE_M * 0.5);
+  const domProv = dominantProvince({
+    tempC: centerMacro.tempC,
+    precip: centerMacro.precipitation,
+    continentalness: centerMacro.continentalness,
+    insolation: centerL1?.insolation ?? 0.5,
+    saltSpray: centerMacro.saltSpray,
+    lithology: centerMacro.lithology,
+  });
+
+  // -------------------------------------------------------------------------
+  // Pass 1: Bedrock Cliffs, Outcrops & Talus (strictly gated on thin soil / talus / riverbeds)
+  // -------------------------------------------------------------------------
+  const rockRaw: number[] = [];
+  const rockStep = 10.5;
+  const rxMin = Math.floor(x0 / rockStep);
+  const rxMax = Math.floor((x0 + LAYER3_TILE_M) / rockStep);
+  const rzMin = Math.floor(z0 / rockStep);
+  const rzMax = Math.floor((z0 + LAYER3_TILE_M) / rockStep);
+
+  for (let gz = rzMin; gz <= rzMax; gz++) {
+    for (let gx = rxMin; gx <= rxMax; gx++) {
+      const [jx, jz] = hash2Vec(gx, gz, seed + 7103);
+      const wx = (gx + 0.12 + jx * 0.76) * rockStep;
+      const wz = (gz + 0.12 + jz * 0.76) * rockStep;
+      if (wx < x0 || wx >= x0 + LAYER3_TILE_M || wz < z0 || wz >= z0 + LAYER3_TILE_M) continue;
+
+      const l1 = sampler.sampleLayer1(wx, wz);
+      if (!l1 || l1.height < -2.5) continue;
+
+      const isCobble = l1.riverDist < 12;
+      const isTalus = l1.talusDepth > 0.25 && l1.slopeDeg > 16;
+      const isCliffOutcrop = l1.soilDepth < 0.18 || l1.slopeDeg > 29;
+      if (!isCobble && !isTalus && !isCliffOutcrop) continue;
+
+      const prob = hash2f(gx, gz, seed + 7129);
+      const gateProb = isCliffOutcrop ? 0.65 : isTalus ? 0.52 : 0.44;
+      if (prob > gateProb) continue;
+
+      const macro = sampler.sampleMacro(wx, wz);
+      const prov = dominantProvince({
+        tempC: macro.tempC,
+        precip: macro.precipitation,
+        continentalness: macro.continentalness,
+        insolation: l1.insolation,
+        saltSpray: macro.saltSpray,
+        lithology: macro.lithology,
+      });
+      const rPool = PROVINCES[prov.id].rocks;
+      let rockId: string = rPool[Math.floor(hash2f(gx + 5, gz - 3, seed + 7159) * rPool.length)] ?? "graniteErratic";
+      if (isCobble && rPool.includes("riverCobbles")) rockId = "riverCobbles";
+      else if (isTalus && rPool.includes("screeTalus")) rockId = "screeTalus";
+
+      const spIdx = ROCK_INDEX_BY_ID.get(rockId) ?? 0;
+      const hScale = isCliffOutcrop
+        ? 1.4 + 2.4 * hash2f(gx, gz + 11, seed + 7177)
+        : 0.45 + 0.95 * hash2f(gx, gz + 11, seed + 7177);
+      const rScale = hScale * (1.15 + 0.6 * hash2f(gx + 9, gz, seed + 7193));
+      // Align cliff ledges to geological bedrock strike; slope-socket embed slightly below ground.
+      const yaw = isCliffOutcrop
+        ? macro.strikeRad + (hash2f(gx, gz, seed + 7211) - 0.5) * 0.45
+        : hash2f(gx, gz, seed + 7211) * Math.PI * 2;
+      const rSeed = Math.floor(hash2f(gx + 1, gz + 2, seed + 7229) * 10000);
+      const embeddedY = l1.height - hScale * (0.2 + 0.25 * smoothstep(10, 42, l1.slopeDeg));
+
+      rockRaw.push(wx, embeddedY, wz, spIdx, hScale, rScale, yaw, rSeed);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Pass 2: Stand-Territory Founder Seeding Across 192x192 m Domain (+32 m Halo)
+  // -------------------------------------------------------------------------
+  const stemStep = 7.4;
+  const gxMin = Math.floor(evalX0 / stemStep);
+  const gxMax = Math.floor(evalX1 / stemStep);
+  const gzMin = Math.floor(evalZ0 / stemStep);
+  const gzMax = Math.floor(evalZ1 / stemStep);
+
+  const stems: CandidateStem[] = [];
+
+  for (let gz = gzMin; gz <= gzMax; gz++) {
+    for (let gx = gxMin; gx <= gxMax; gx++) {
+      const [jx, jz] = hash2Vec(gx, gz, seed + 8101);
+      const wx = (gx + 0.14 + jx * 0.72) * stemStep;
+      const wz = (gz + 0.14 + jz * 0.72) * stemStep;
+      if (wx < evalX0 || wx >= evalX1 || wz < evalZ0 || wz >= evalZ1) continue;
+
+      const l1 = sampler.sampleLayer1(wx, wz);
+      if (!l1 || l1.height <= 0.35) continue;
+      if (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15) continue;
+      if (l1.slopeDeg > 47 || l1.soilDepth < 0.06) continue;
+
+      const macro = sampler.sampleMacro(wx, wz);
+      const stand = evaluateStandAt(wx, wz, l1, macro, config);
+      const spec = PROVINCES[stand.provinceId];
+
+      const ripProx = 1 - smoothstep(2.5, 22, l1.riverDist);
+      const meadowOpen = stand.disturbance === "windthrow" ? 0.38 : stand.disturbance === "screeChute" ? 0.22 : 1.0;
+      const spawnGate = hash2f(gx, gz, seed + 8147);
+      const climateCarry =
+        smoothstep(-3.0, 3.5, macro.tempC) *
+        smoothstep(0.05, 0.28, macro.precipitation + ripProx * 0.48 + l1.twi * 0.3) *
+        smoothstep(0.05, 0.22, l1.soilDepth);
+      if (spawnGate > clamp01(0.84 * meadowOpen * climateCarry + ripProx * 0.4)) continue;
+
+      const env = {
+        tempC: macro.tempC,
+        precip: macro.precipitation,
+        continentalness: macro.continentalness,
+        insolation: l1.insolation,
+        soilDepth: l1.soilDepth,
+        moisture: clamp01(l1.twi * 0.7 + ripProx * 0.5 + macro.precipitation * 0.3),
+        soilPh: macro.basePh,
+        fertility: clamp01(l1.soilDepth * 0.55 + l1.twi * 0.35 + ripProx * 0.25),
+        exposure: clamp01(l1.windExposure * 0.75 + macro.saltSpray * 0.4),
+        slopeDeg: l1.slopeDeg,
+        light: 0.9,
+        height: l1.height,
+        riverDist: l1.riverDist,
+        saltSpray: macro.saltSpray,
+        lithology: macro.lithology,
+      };
+
+      // Score candidate guilds with strong stand-territory affinity (eliminating salt-and-pepper noise)
+      // and strong riparian corridor coupling along riverbanks.
+      let bestGuild: TreeGuildSpec | null = null;
+      let totalW = 0;
+      const scored: Array<{ guild: TreeGuildSpec; w: number }> = [];
+
+      for (const g of spec.trees) {
+        let fit = evalEcologicalFitness(env, g.niche) * g.weight;
+        if (g.role === "riparian") {
+          fit *= ripProx > 0.1 ? 0.35 + 4.8 * ripProx : 0.04;
+        } else if (g.role === "mantle") {
+          const edgeBonus = smoothstep(0.25, 0.85, l1.windExposure) + (stand.disturbance !== "none" ? 0.65 : 0);
+          fit *= 0.22 + 0.85 * edgeBonus;
+        } else if (g.speciesName === stand.dominantSpecies) {
+          fit *= 3.8;
+        } else if (g.speciesName === stand.coDominantSpecies) {
+          fit *= 1.85;
+        } else {
+          fit *= 0.32;
+        }
+        if (fit > 1e-4) {
+          scored.push({ guild: g, w: fit });
+          totalW += fit;
+        }
+      }
+      if (scored.length === 0 || totalW <= 1e-4) continue;
+
+      let roll = hash2f(gx + 13, gz - 7, seed + 8209) * totalW;
+      for (const item of scored) {
+        roll -= item.w;
+        if (roll <= 0) {
+          bestGuild = item.guild;
+          break;
+        }
+      }
+      if (!bestGuild) bestGuild = scored[0].guild;
+
+      // Ecological morphological plasticity: age, soil depth, wind krummholz stunting, riparian boost.
+      const sizeRand = hash2f(gx + 3, gz + 5, seed + 8263);
+      const stature =
+        (0.58 + 0.42 * stand.standAge) *
+        (0.62 + 0.38 * smoothstep(0.1, 0.9, l1.soilDepth)) *
+        (1 - 0.46 * smoothstep(0.55, 0.98, env.exposure)) *
+        (0.84 + 0.32 * sizeRand);
+      const h = Math.max(2.1, bestGuild.niche.maxHeightM * stature);
+      const cr = Math.max(1.2, bestGuild.niche.crownRadiusM * (0.72 + 0.4 * stature));
+      const trunkR = Math.max(0.08, Math.min(0.95, h * 0.022));
+
+      stems.push({
+        cellId: ((gx & 0xffff) << 16) | (gz & 0xffff),
+        x: wx,
+        z: wz,
+        y: l1.height - 0.12,
+        speciesName: bestGuild.speciesName,
+        height: h,
+        crownRadius: cr,
+        crownBase: h * (bestGuild.role === "mantle" ? 0.18 : 0.3),
+        trunkRadius: trunkR,
+        yaw: hash2f(gx, gz, seed + 8317) * Math.PI * 2,
+        stemSeed: hashU32(gx * 73856093 + gz * 19349663, seed + 8353) % 100000,
+        shadeTolerance: bestGuild.niche.shadeTolerance,
+        growthRate: bestGuild.niche.growthRate,
+        role: bestGuild.role,
+        conifer: bestGuild.conifer,
+        windExposure: env.exposure,
+        windDirX: macro.windDirX,
+        windDirZ: macro.windDirZ,
+        soilDepth: l1.soilDepth,
+        moisture: env.moisture,
+        fertility: env.fertility,
+        soilPh: macro.basePh,
+        autumnWeight: bestGuild.autumnWeight,
+        alive: true,
+        overtopShade: 0,
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Pass 3: 4-Step Competitive Thinning, Spatial Halo Resolution & Plasticity
+  // -------------------------------------------------------------------------
+  // Hash grid (12 m cells) makes neighbor canopy light-dome evaluation O(N) over ~400 stems.
+  const binM = 12;
+  const binNx = Math.ceil((evalX1 - evalX0) / binM) + 1;
+  const bins: number[][] = Array.from({ length: binNx * binNx }, () => []);
+  for (let i = 0; i < stems.length; i++) {
+    const bx = Math.max(0, Math.min(binNx - 1, Math.floor((stems[i].x - evalX0) / binM)));
+    const bz = Math.max(0, Math.min(binNx - 1, Math.floor((stems[i].z - evalZ0) / binM)));
+    bins[bz * binNx + bx].push(i);
+  }
+
+  for (let iter = 0; iter < 4; iter++) {
+    for (let i = 0; i < stems.length; i++) {
+      const a = stems[i];
+      if (!a.alive) continue;
+
+      const bx = Math.max(0, Math.min(binNx - 1, Math.floor((a.x - evalX0) / binM)));
+      const bz = Math.max(0, Math.min(binNx - 1, Math.floor((a.z - evalZ0) / binM)));
+      let shadeAcc = 0;
+      let crowdAcc = 0;
+
+      for (let dz = -1; dz <= 1; dz++) {
+        const nbz = bz + dz;
+        if (nbz < 0 || nbz >= binNx) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nbx = bx + dx;
+          if (nbx < 0 || nbx >= binNx) continue;
+          const cellList = bins[nbz * binNx + nbx];
+          for (let m = 0; m < cellList.length; m++) {
+            const j = cellList[m];
+            if (j === i) continue;
+            const b = stems[j];
+            if (!b.alive) continue;
+
+            const d = Math.hypot(b.x - a.x, b.z - a.z);
+            const minSep = Math.max(2.2, (a.crownRadius + b.crownRadius) * 0.42);
+            if (d < minSep) {
+              // Deterministic symmetrical winner tie-break so halo overlap yields identical survivors across tiles.
+              const aScore = a.height * (0.85 + 0.3 * a.growthRate);
+              const bScore = b.height * (0.85 + 0.3 * b.growthRate);
+              if (bScore > aScore || (Math.abs(bScore - aScore) < 1e-4 && b.cellId > a.cellId)) {
+                a.alive = false;
+                break;
+              }
+            }
+            const overlap = a.crownRadius + b.crownRadius - d;
+            if (overlap > 0) {
+              crowdAcc += overlap / Math.max(1, a.crownRadius + b.crownRadius);
+              if (b.height > a.height + 1.2) {
+                shadeAcc += (overlap / Math.max(1, b.crownRadius * 2)) * clamp01((b.height - a.height) / 14);
+              }
+            }
+          }
+          if (!a.alive) break;
+        }
+        if (!a.alive) break;
+      }
+
+      if (!a.alive) continue;
+      a.overtopShade = clamp01(shadeAcc);
+
+      // Self-thinning mortality when overtop shade exceeds species tolerance.
+      if (a.role !== "mantle" && a.overtopShade > 0.38 + 0.56 * a.shadeTolerance && iter >= 1) {
+        a.alive = false;
+        continue;
+      }
+
+      // Closed-canopy elongation & self-pruning vs open veteran crown expansion.
+      if (iter === 3) {
+        const closed = clamp01(crowdAcc * 0.45);
+        a.height *= 1 + 0.1 * closed;
+        a.crownBase = a.height * (a.role === "mantle" ? 0.16 : lerp(0.24, 0.52, closed));
+        a.crownRadius *= lerp(1.16, 0.84, closed);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Pass 4: Crop Interior 128 m Trees (with mapped GPU species index) & Undergrowth Flora
+  // -------------------------------------------------------------------------
+  const interiorStems: CandidateStem[] = [];
+  const haloTreesForCanopy: SolvedLayer3Tile["haloTreesForCanopy"][number][] = [];
+
+  for (const s of stems) {
+    if (!s.alive) continue;
+    haloTreesForCanopy.push({
+      x: s.x,
+      z: s.z,
+      height: s.height,
+      crownRadius: s.crownRadius,
+      crownBase: s.crownBase,
+      conifer: s.conifer,
+    });
+    if (s.x >= x0 && s.x < x0 + LAYER3_TILE_M && s.z >= z0 && s.z < z0 + LAYER3_TILE_M) {
+      interiorStems.push(s);
+    }
+  }
+
+  const treeCount = interiorStems.length;
+  const trees = new Float32Array(treeCount * TREE_STRIDE);
+  const treeLeans = new Float32Array(treeCount * 2);
+  const treeTints = new Float32Array(treeCount * 3);
+
+  for (let i = 0; i < treeCount; i++) {
+    const s = interiorStems[i];
+    const resolvedName = loadedTreeNames ? mapTreeSpeciesToPalette(s.speciesName, loadedTreeNames) : s.speciesName;
+    const spIdx = SPECIES_INDEX_BY_NAME.get(resolvedName) ?? 0;
+    const o = i * TREE_STRIDE;
+    trees[o] = s.x;
+    trees[o + 1] = s.y;
+    trees[o + 2] = s.z;
+    trees[o + 3] = spIdx;
+    trees[o + 4] = s.height;
+    trees[o + 5] = s.crownRadius;
+    trees[o + 6] = s.crownBase;
+    trees[o + 7] = s.trunkRadius;
+    trees[o + 8] = s.yaw;
+    trees[o + 9] = s.stemSeed;
+
+    // Wind-flagged lean (coastal & alpine exposure)
+    const leanMag = 0.02 + 0.16 * smoothstep(0.42, 0.95, s.windExposure);
+    treeLeans[i * 2] = s.windDirX * leanMag;
+    treeLeans[i * 2 + 1] = s.windDirZ * leanMag;
+
+    // Edaphic + seasonal foliar tint
+    const wetLush = smoothstep(0.45, 0.85, s.moisture) * (0.45 + 0.55 * s.fertility);
+    const dryParched = smoothstep(0.42, 0.12, s.moisture) * (0.4 + 0.6 * s.windExposure);
+    const acidic = smoothstep(0.4, 0.16, s.soilPh);
+    treeTints[i * 3] = Math.min(1.35, Math.max(0.65, 1.0 - 0.12 * wetLush + 0.16 * dryParched + 0.08 * s.autumnWeight + 0.04 * acidic));
+    treeTints[i * 3 + 1] = Math.min(1.25, Math.max(0.75, 1.0 + 0.08 * wetLush - 0.02 * dryParched - 0.04 * acidic));
+    treeTints[i * 3 + 2] = Math.min(1.2, Math.max(0.6, 1.0 - 0.04 * wetLush - 0.2 * dryParched - 0.14 * s.autumnWeight));
+  }
+
+  // Clonal undergrowth carpets + riparian sedges/ferns inside 128 m interior
+  const floraRaw: number[] = [];
+  const floraStep = 4.6;
+  const fxMin = Math.floor(x0 / floraStep);
+  const fxMax = Math.floor((x0 + LAYER3_TILE_M) / floraStep);
+  const fzMin = Math.floor(z0 / floraStep);
+  const fzMax = Math.floor((z0 + LAYER3_TILE_M) / floraStep);
+
+  for (let gz = fzMin; gz <= fzMax; gz++) {
+    for (let gx = fxMin; gx <= fxMax; gx++) {
+      const [jx, jz] = hash2Vec(gx, gz, seed + 9103);
+      const wx = (gx + 0.1 + jx * 0.8) * floraStep;
+      const wz = (gz + 0.1 + jz * 0.8) * floraStep;
+      if (wx < x0 || wx >= x0 + LAYER3_TILE_M || wz < z0 || wz >= z0 + LAYER3_TILE_M) continue;
+
+      const l1 = sampler.sampleLayer1(wx, wz);
+      if (!l1 || l1.height < 0.25 || l1.slopeDeg > 42) continue;
+
+      const macro = sampler.sampleMacro(wx, wz);
+      const prov = dominantProvince({
+        tempC: macro.tempC,
+        precip: macro.precipitation,
+        continentalness: macro.continentalness,
+        insolation: l1.insolation,
+        saltSpray: macro.saltSpray,
+        lithology: macro.lithology,
+      });
+      const fPool = PROVINCES[prov.id].flora;
+      if (fPool.length === 0) continue;
+
+      // Approximate local tree shelter at this undergrowth sample
+      let localShelter = 0;
+      for (let i = 0; i < haloTreesForCanopy.length; i++) {
+        const t = haloTreesForCanopy[i];
+        const d = Math.hypot(t.x - wx, t.z - wz);
+        if (d < t.crownRadius * 1.2) {
+          localShelter += 1 - d / Math.max(1, t.crownRadius * 1.2);
+        }
+      }
+      localShelter = clamp01(localShelter * 0.72);
+
+      // Filter eligible flora guilds by shelter, soil depth, and riparian proximity
+      let wSum = 0;
+      const candidates: Array<{ g: (typeof fPool)[number]; w: number }> = [];
+      for (const g of fPool) {
+        if (g.minShelter !== undefined && localShelter < g.minShelter * 0.75) continue;
+        if (g.maxShelter !== undefined && localShelter > g.maxShelter + 0.18) continue;
+        if (g.minSoilDepth !== undefined && l1.soilDepth < g.minSoilDepth) continue;
+        if (g.maxSoilDepth !== undefined && l1.soilDepth > g.maxSoilDepth) continue;
+        if (g.riparian && l1.riverDist > 22 && l1.twi < 0.58) continue;
+
+        let w = g.weight;
+        if (g.clonal) {
+          const patch = 0.5 + 0.5 * fbm2(wx * 0.055 + 1.3, wz * 0.055 - 2.1, seed + 9209, 2);
+          if (patch < 0.42) continue;
+          w *= smoothstep(0.4, 0.8, patch) * 1.5;
+        }
+        if (g.riparian && l1.riverDist < 14) w *= 2.4;
+        candidates.push({ g, w });
+        wSum += w;
+      }
+      if (candidates.length === 0 || wSum <= 1e-4) continue;
+      if (hash2f(gx, gz, seed + 9277) > 0.68) continue;
+
+      let roll = hash2f(gx + 5, gz + 9, seed + 9311) * wSum;
+      let chosen = candidates[0].g;
+      for (const c of candidates) {
+        roll -= c.w;
+        if (roll <= 0) {
+          chosen = c.g;
+          break;
+        }
+      }
+
+      const spIdx = FLORA_INDEX_BY_ID.get(chosen.speciesId);
+      if (spIdx === undefined) continue;
+      const h = 0.35 + 0.55 * hash2f(gx + 2, gz + 4, seed + 9343);
+      const rad = 0.42 + 0.65 * hash2f(gx + 8, gz + 1, seed + 9371);
+      const yaw = hash2f(gx, gz, seed + 9397) * Math.PI * 2;
+      const fSeed = Math.floor(hash2f(gx + 11, gz + 7, seed + 9421) * 10000);
+
+      floraRaw.push(wx, l1.height - 0.03, wz, spIdx, h, rad, yaw, fSeed);
+    }
+  }
+
+  return {
+    tx,
+    tz,
+    x0,
+    z0,
+    sizeM: LAYER3_TILE_M,
+    provinceId: domProv.id,
+    rocks: Float32Array.from(rockRaw),
+    rockCount: rockRaw.length / ROCK_STRIDE,
+    trees,
+    treeCount,
+    treeLeans,
+    treeTints,
+    flora: Float32Array.from(floraRaw),
+    floraCount: floraRaw.length / FLORA_STRIDE,
+    haloTreesForCanopy,
+  };
+}

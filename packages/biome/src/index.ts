@@ -261,7 +261,7 @@ export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type 
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
 export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
-export type { Grass, GrassDistance, GrassMix, GrassTransitions, MapSource, Species as GrassSpecies } from "webgpu-grass";
+export type { Grass, GrassDistance, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, TurfSuppressionGrid } from "webgpu-flora";
 export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterGpuResourceCounts, ClusterInstanceTransform, ClusterRockMaterial, ClusterShadowFilter, ClusterTreeMaterial } from "webgpu-clusters";
