@@ -2,8 +2,9 @@
 // and 128 m (+32 m halo) 4-step competitive self-thinning ecology solver.
 
 import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
-import { ALL_ROCK_SPECIES, ROCK_STRIDE } from "webgpu-rocks";
+import { ALL_ROCK_SPECIES, ROCK_STRIDE, createRockCollider } from "webgpu-rocks";
 import { ALL_SPECIES, TREE_STRIDE } from "webgpu-trees";
+import { evalDeadwoodSurface } from "../epiphytes.ts";
 import { LAYER1_NO_WATER_Y, type Layer1Sample } from "./erosionGpu.ts";
 import { type MacroSample, type MacroWorldConfig, sampleMacroField } from "./macro.ts";
 import { clamp01, fbm2, hash2Vec, hash2f, hashU32, lerp, smoothstep, voronoi2 } from "./noise.ts";
@@ -773,6 +774,193 @@ export function solveLayer3Tile(
     }
   }
 
+  // Real `epiphytes.ts` (`webgpu-flora`) pass: trunk-shelf fungi, conifer bough lichen,
+  // log-crest ferns/sorrel (`evalDeadwoodSurface`), and rock-crest ferns (`createRockCollider`).
+  const maxTileEpiphytes = 96;
+  let addedEpi = 0;
+  const rockArr = Float32Array.from(rockRaw);
+  const tinderIdx = FLORA_INDEX_BY_ID.get("tinderConk");
+  const turkeyIdx = FLORA_INDEX_BY_ID.get("turkeyTail");
+  const lichenIdx = FLORA_INDEX_BY_ID.get("beardLichen");
+  const swordFernIdx = FLORA_INDEX_BY_ID.get("swordFern");
+  const sorrelIdx = FLORA_INDEX_BY_ID.get("woodSorrel");
+  const nurseLogIdx = FLORA_INDEX_BY_ID.get("nurseLog");
+  const spSwordFern = swordFernIdx !== undefined ? ALL_FLORA_SPECIES[swordFernIdx] : undefined;
+  const spSorrel = sorrelIdx !== undefined ? ALL_FLORA_SPECIES[sorrelIdx] : undefined;
+  const spTinder = tinderIdx !== undefined ? ALL_FLORA_SPECIES[tinderIdx] : undefined;
+  const spTurkey = turkeyIdx !== undefined ? ALL_FLORA_SPECIES[turkeyIdx] : undefined;
+  const spLichen = lichenIdx !== undefined ? ALL_FLORA_SPECIES[lichenIdx] : undefined;
+
+  // 1. Trunk shelf fungi & bough-curtain beard lichen on mature moist trees
+  for (let i = 0; i < treeCount && addedEpi < maxTileEpiphytes; i++) {
+    const s = interiorStems[i];
+    if (s.height < 6.0 || s.trunkRadius < 0.16) continue;
+    const txW = trees[i * TREE_STRIDE];
+    const tyW = trees[i * TREE_STRIDE + 1];
+    const tzW = trees[i * TREE_STRIDE + 2];
+    const crownB = trees[i * TREE_STRIDE + 6];
+    const leanX = treeLeans[i * 2] || 0;
+    const leanZ = treeLeans[i * 2 + 1] || 0;
+    const evalLeanBend = (yRel: number): number => {
+      const b = Math.max(0.05, crownB);
+      if (yRel <= 0) return yRel;
+      if (yRel < b) return yRel - (yRel * yRel * (1 - 0.32) * 0.5) / b;
+      return b * (1 - 0.32) * 0.5 + yRel * 0.32;
+    };
+
+    if ((s.overtopShade > 0.15 || s.moisture > 0.42) && s.trunkRadius >= 0.22) {
+      const hR = hash2f(Math.round(txW * 3), Math.round(tzW * 7), seed + 9511);
+      if (hR < 0.38) {
+        const shelfIdx = s.conifer ? tinderIdx : turkeyIdx;
+        const shelfSp = s.conifer ? spTinder : spTurkey;
+        if (shelfIdx !== undefined && shelfSp) {
+          const az = hash2f(Math.round(txW * 5), Math.round(tzW * 11), seed + 9533) * Math.PI * 2;
+          const dx = Math.cos(az);
+          const dz = Math.sin(az);
+          const relH = 0.5 + hash2f(Math.round(tzW * 3), Math.round(txW * 9), seed + 9547) * Math.min(2.2, Math.max(0.6, crownB - 0.5));
+          const lb = evalLeanBend(relH);
+          const rOff = s.trunkRadius * 0.90;
+          const sc = 0.85 + hR * 0.55;
+          floraRaw.push(
+            txW + leanX * lb + dx * rOff,
+            tyW + relH,
+            tzW + leanZ * lb + dz * rOff,
+            shelfIdx,
+            shelfSp.height * sc,
+            shelfSp.radius * sc,
+            Math.atan2(-dx, dz),
+            Math.floor(hR * 900000),
+          );
+          addedEpi++;
+        }
+      }
+    }
+
+    if (s.conifer && s.moisture >= 0.44 && s.height >= 12 && spLichen && lichenIdx !== undefined && addedEpi < maxTileEpiphytes) {
+      const hL = hash2f(Math.round(txW * 11), Math.round(tzW * 13), seed + 9587);
+      if (hL < 0.44) {
+        const copies = hL < 0.18 ? 2 : 1;
+        for (let k = 0; k < copies && addedEpi < maxTileEpiphytes; k++) {
+          const az = hash2f(Math.round(txW) + k * 37, Math.round(tzW) + k * 53, seed + 9601) * Math.PI * 2;
+          const dx = Math.cos(az);
+          const dz = Math.sin(az);
+          const relH = crownB + 0.15 + hash2f(k + 3, Math.round(txW + tzW), seed + 9619) * Math.max(0.5, (s.height - crownB) * 0.28);
+          const lb = evalLeanBend(relH);
+          const rOff = s.crownRadius * (0.28 + 0.34 * hL);
+          const sc = 0.82 + hash2f(k, Math.round(tzW), seed + 9631) * 0.42;
+          floraRaw.push(
+            txW + leanX * lb + dx * rOff,
+            tyW + relH,
+            tzW + leanZ * lb + dz * rOff,
+            lichenIdx,
+            spLichen.height * sc,
+            spLichen.radius * sc,
+            Math.atan2(-dx, dz),
+            Math.floor((hL + k * 0.17) * 800000) % 1000000,
+          );
+          addedEpi++;
+        }
+      }
+    }
+  }
+
+  // 2. Log-crest ferns & sorrel via `evalDeadwoodSurface`
+  if (nurseLogIdx !== undefined && (spSwordFern || spSorrel) && addedEpi < maxTileEpiphytes) {
+    const baseFloraCount = floraRaw.length / FLORA_STRIDE;
+    for (let f = 0; f < baseFloraCount && addedEpi < maxTileEpiphytes; f++) {
+      const fo = f * FLORA_STRIDE;
+      if (Math.round(floraRaw[fo + 3]) !== nurseLogIdx) continue;
+      const lx = floraRaw[fo];
+      const ly = floraRaw[fo + 1];
+      const lz = floraRaw[fo + 2];
+      const lh = floraRaw[fo + 4];
+      const lrad = floraRaw[fo + 5];
+      const lyaw = floraRaw[fo + 6];
+      const l1 = sampler.sampleLayer1(lx, lz);
+      const tNrm: [number, number, number] = l1 ? [l1.normalX, l1.normalY, l1.normalZ] : [0, 1, 0];
+      const copies = 2;
+      for (let k = 0; k < copies && addedEpi < maxTileEpiphytes; k++) {
+        const u = 0.18 + hash2f(Math.round(lx) + k * 41, Math.round(lz), seed + 9719) * 0.64;
+        const radOff = (hash2f(Math.round(lz) + k * 43, Math.round(lx), seed + 9733) * 2 - 1) * 0.24;
+        const surf = evalDeadwoodSurface(lx, ly, lz, lh, lrad, lyaw, tNrm, u, radOff);
+        const useFern = k === 0 && spSwordFern && swordFernIdx !== undefined;
+        const sp = useFern ? spSwordFern! : (spSorrel ?? spSwordFern);
+        const sIdx = useFern ? swordFernIdx! : (sorrelIdx ?? swordFernIdx);
+        if (!sp || sIdx === undefined) continue;
+        const sc = useFern ? 0.42 + u * 0.24 : 0.72 + u * 0.30;
+        floraRaw.push(
+          surf.pos[0],
+          surf.pos[1] - 0.01,
+          surf.pos[2],
+          sIdx,
+          sp.height * sc,
+          sp.radius * sc,
+          u * Math.PI * 2,
+          Math.floor((u + k * 0.23) * 700000),
+        );
+        addedEpi++;
+      }
+    }
+  }
+
+  // 3. Rock-crest ferns on moist mossy woodland/granite boulders via `createRockCollider`
+  if (spSwordFern && swordFernIdx !== undefined && addedEpi < maxTileEpiphytes) {
+    const rCount = rockArr.length / ROCK_STRIDE;
+    const mossyIdx = ROCK_INDEX_BY_ID.get("mossyWoodlandBoulder");
+    const graniteIdx = ROCK_INDEX_BY_ID.get("graniteErratic");
+    const humidRocks: number[] = [];
+    for (let r = 0; r < rCount && humidRocks.length / ROCK_STRIDE < 16; r++) {
+      const ro = r * ROCK_STRIDE;
+      const rSp = Math.round(rockArr[ro + 3]);
+      if (rSp !== mossyIdx && rSp !== graniteIdx) continue;
+      if (rockArr[ro + 4] < 0.35 || rockArr[ro + 5] < 0.45) continue;
+      const rx = rockArr[ro];
+      const rz = rockArr[ro + 2];
+      const mac = sampler.sampleMacro(rx, rz);
+      if (mac.precipitation < 0.42) continue;
+      for (let j = 0; j < ROCK_STRIDE; j++) humidRocks.push(rockArr[ro + j]);
+    }
+    if (humidRocks.length >= ROCK_STRIDE) {
+      const collider = createRockCollider({
+        instances: Float32Array.from(humidRocks),
+        species: ALL_ROCK_SPECIES,
+        includeArchetypes: ["cliff", "erratic"],
+      });
+      if (collider) {
+        const hCount = humidRocks.length / ROCK_STRIDE;
+        for (let r = 0; r < hCount && addedEpi < maxTileEpiphytes; r++) {
+          const ro = r * ROCK_STRIDE;
+          const rx = humidRocks[ro];
+          const rz = humidRocks[ro + 2];
+          const rR = humidRocks[ro + 5];
+          const rSeed = humidRocks[ro + 7];
+          const p = hash2f(Math.round(rx * 5), Math.round(rz * 11), seed + 9811);
+          if (p > 0.62) continue;
+          const ang = p * Math.PI * 2;
+          const dist = (0.14 + 0.40 * hash2f(Math.round(rz), Math.round(rx) + rSeed, seed + 9829)) * rR;
+          const qx = rx + Math.cos(ang) * dist;
+          const qz = rz + Math.sin(ang) * dist;
+          const hit = collider.heightAt(qx, qz);
+          if (!hit || hit.normal[1] < 0.58) continue;
+          const gy = sampler.sampleLayer1(qx, qz)?.height ?? -999;
+          if (hit.y <= gy + 0.08) continue;
+          const sc = 0.45 + p * 0.28;
+          floraRaw.push(
+            qx,
+            hit.y - 0.012,
+            qz,
+            swordFernIdx,
+            spSwordFern.height * sc,
+            spSwordFern.radius * sc,
+            ang,
+            Math.floor(p * 950000),
+          );
+          addedEpi++;
+        }
+      }
+    }
+  }
+
   return {
     tx,
     tz,
@@ -780,8 +968,8 @@ export function solveLayer3Tile(
     z0,
     sizeM: LAYER3_TILE_M,
     provinceId: domProv.id,
-    rocks: Float32Array.from(rockRaw),
-    rockCount: rockRaw.length / ROCK_STRIDE,
+    rocks: rockArr,
+    rockCount: rockArr.length / ROCK_STRIDE,
     trees,
     treeCount,
     treeLeans,

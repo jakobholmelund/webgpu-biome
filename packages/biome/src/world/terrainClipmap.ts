@@ -57,7 +57,7 @@ export interface ClipmapRingSpec {
 }
 
 export const CLIPMAP_RING_SPECS: readonly ClipmapRingSpec[] = [
-  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 2, snapM: 4, skirtDropM: 1.5 },
+  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 1, snapM: 2, skirtDropM: 1.5 },
   { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 16, skirtDropM: 4.5 },
   { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 64, skirtDropM: 12 },
   { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 384, skirtDropM: 32 },
@@ -396,12 +396,11 @@ export function createEndlessTerrainClipmap(
     const fSample = texture(farCanopyTex, uvFar).level(float(0));
 
     const camDist = length(sub(vec2(wx, wz), uCamWorld));
-    // Ring 2-3 procedural 3D forest canopy carpet extrusion (backs 230-1,800 m SGGX trees & 6-layer canopy shells cleanly)
-    const canopyCarpetBlend = smoothstep(float(1200), float(1900), camDist);
-    const waveA = sin(add(mul(wx, float(0.073)), mul(wz, float(0.051))));
-    const waveB = sin(add(mul(wx, float(-0.047)), mul(wz, float(0.091))));
-    const waveC = cos(sub(mul(wx, float(0.137)), mul(wz, float(0.113))));
-    const carpetRelief = add(float(0.68), mul(float(0.32), add(mul(waveA, float(0.5)), add(mul(waveB, float(0.3)), mul(waveC, float(0.2))))));
+    // Ring 2-3 procedural 3D forest canopy carpet extrusion (smooth low-frequency undulation avoids 192 m vertex aliasing)
+    const canopyCarpetBlend = smoothstep(float(1550), float(2250), camDist);
+    const waveA = sin(add(mul(wx, float(0.011)), mul(wz, float(0.008))));
+    const waveB = sin(add(mul(wx, float(-0.007)), mul(wz, float(0.013))));
+    const carpetRelief = add(float(0.76), mul(float(0.24), add(mul(waveA, float(0.6)), mul(waveB, float(0.4)))));
     const canopyExtrude = mul(mul(mul(fSample.r, float(10)), canopyCarpetBlend), carpetRelief);
 
     // Analytic Johansen local dendritic gully & strata micro-displacement on near rings
@@ -447,12 +446,12 @@ export function createEndlessTerrainClipmap(
     let hU: THREE.Node<"float">;
     let gradSpanM: number;
     if (spec.id === 0) {
-      const halfStepUv = mul(uAtlasTexelUv, float(0.5));
-      hL = sampleTerrainBicubic(sub(fragUv, vec2(halfStepUv, float(0)))).r;
-      hR = sampleTerrainBicubic(add(fragUv, vec2(halfStepUv, float(0)))).r;
-      hD = sampleTerrainBicubic(sub(fragUv, vec2(float(0), halfStepUv))).r;
-      hU = sampleTerrainBicubic(add(fragUv, vec2(float(0), halfStepUv))).r;
-      gradSpanM = LAYER1_CELL_M;
+      const qStepUv = mul(uAtlasTexelUv, float(0.25));
+      hL = sampleTerrainBicubic(sub(fragUv, vec2(qStepUv, float(0)))).r;
+      hR = sampleTerrainBicubic(add(fragUv, vec2(qStepUv, float(0)))).r;
+      hD = sampleTerrainBicubic(sub(fragUv, vec2(float(0), qStepUv))).r;
+      hU = sampleTerrainBicubic(add(fragUv, vec2(float(0), qStepUv))).r;
+      gradSpanM = LAYER1_CELL_M * 0.5;
     } else {
       const hLNode = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0))));
       const hRNode = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0))));
@@ -490,29 +489,58 @@ export function createEndlessTerrainClipmap(
     const aridity = bSurf.b;
     const rockLayerNode = int(clamp(round(mul(bSurf.a, float(5))), float(0), float(4)));
 
-    // Dual-scale domain-warped UVs for photographic PBR scans + steep triplanar cliff projection
+    // Fixed-scale dual-octave domain-warped UVs for photographic PBR scans + steep triplanar cliff projection
+    // (fixed spatial frequencies prevent radial concentric moire rings across mid-distance slopes)
     const rotFloorXZ = vec2(
       sub(mul(wFragX, float(cosRot)), mul(wFragZ, float(sinRot))),
       add(mul(wFragX, float(sinRot)), mul(wFragZ, float(cosRot))),
     );
-    const uvScale = mix(float(0.12), float(0.022), smoothstep(float(35), float(220), fDist));
-    const floorUv = add(mul(rotFloorXZ, uvScale), mul(vec2(nBroad.b, nBroad.a), float(0.28)));
+    const floorUvNear = add(mul(rotFloorXZ, float(0.14)), mul(vec2(nBroad.b, nBroad.a), float(0.24)));
+    const floorUvFar = add(mul(rotFloorXZ, float(0.026)), mul(vec2(nBroad.a, nBroad.b), float(0.32)));
     const cliffProjUV = vec2(add(mul(add(wFragX, wFragZ), float(0.055)), mul(nBroad.r, float(0.6))), mul(elev, float(0.085)));
-    const rockUv = mix(mul(fragXZ, mul(uvScale, float(0.85))), cliffProjUV, smoothstep(float(0.24), float(0.62), slope));
+    const steepMix = smoothstep(float(0.24), float(0.62), slope);
+    const rockUvNear = mix(mul(fragXZ, float(0.11)), cliffProjUV, steepMix);
+    const rockUvFar = mix(mul(fragXZ, float(0.024)), mul(cliffProjUV, float(0.45)), steepMix);
 
-    const floorAlbNode = texture(activeFloorAlbedo, floorUv);
-    floorScanNodes.push({ node: floorAlbNode, isNormal: false });
-    const floorAlbRaw = floorAlbNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
-    const floorNrmNode = texture(activeFloorNormal, floorUv);
-    floorScanNodes.push({ node: floorNrmNode, isNormal: true });
-    const floorNrmRaw = floorNrmNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+    const floorAlbFarNode = texture(activeFloorAlbedo, floorUvFar);
+    floorScanNodes.push({ node: floorAlbFarNode, isNormal: false });
+    const floorAlbFar = floorAlbFarNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+    const floorNrmFarNode = texture(activeFloorNormal, floorUvFar);
+    floorScanNodes.push({ node: floorNrmFarNode, isNormal: true });
+    const floorNrmFar = floorNrmFarNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
 
-    const rockAlbNode = texture(activeRockAlbedo, rockUv);
-    rockScanNodes.push({ node: rockAlbNode, isNormal: false });
-    const rockAlbRaw = rockAlbNode.depth(rockLayerNode).level(scanLod);
-    const rockNrmNode = texture(activeRockNormal, rockUv);
-    rockScanNodes.push({ node: rockNrmNode, isNormal: true });
-    const rockNrmRaw = rockNrmNode.depth(rockLayerNode).level(scanLod);
+    const rockAlbFarNode = texture(activeRockAlbedo, rockUvFar);
+    rockScanNodes.push({ node: rockAlbFarNode, isNormal: false });
+    const rockAlbFar = rockAlbFarNode.depth(rockLayerNode).level(scanLod);
+    const rockNrmFarNode = texture(activeRockNormal, rockUvFar);
+    rockScanNodes.push({ node: rockNrmFarNode, isNormal: true });
+    const rockNrmFar = rockNrmFarNode.depth(rockLayerNode).level(scanLod);
+
+    let floorAlbRaw = floorAlbFar;
+    let floorNrmRaw = floorNrmFar;
+    let rockAlbRaw = rockAlbFar;
+    let rockNrmRaw = rockNrmFar;
+    if (spec.id <= 1) {
+      const octaveBlend = smoothstep(float(35), float(190), fDist);
+      const floorAlbNearNode = texture(activeFloorAlbedo, floorUvNear);
+      floorScanNodes.push({ node: floorAlbNearNode, isNormal: false });
+      const floorAlbNear = floorAlbNearNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+      const floorNrmNearNode = texture(activeFloorNormal, floorUvNear);
+      floorScanNodes.push({ node: floorNrmNearNode, isNormal: true });
+      const floorNrmNear = floorNrmNearNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+
+      const rockAlbNearNode = texture(activeRockAlbedo, rockUvNear);
+      rockScanNodes.push({ node: rockAlbNearNode, isNormal: false });
+      const rockAlbNear = rockAlbNearNode.depth(rockLayerNode).level(scanLod);
+      const rockNrmNearNode = texture(activeRockNormal, rockUvNear);
+      rockScanNodes.push({ node: rockNrmNearNode, isNormal: true });
+      const rockNrmNear = rockNrmNearNode.depth(rockLayerNode).level(scanLod);
+
+      floorAlbRaw = mix(floorAlbNear, floorAlbFar, octaveBlend);
+      floorNrmRaw = mix(floorNrmNear, floorNrmFar, octaveBlend);
+      rockAlbRaw = mix(rockAlbNear, rockAlbFar, octaveBlend);
+      rockNrmRaw = mix(rockNrmNear, rockNrmFar, octaveBlend);
+    }
 
     const floorLin = pow(max(floorAlbRaw.rgb, vec3(0.015)), vec3(2.2));
     const rockLin = pow(max(rockAlbRaw.rgb, vec3(0.015)), vec3(2.2));
@@ -573,20 +601,28 @@ export function createEndlessTerrainClipmap(
     const autumnCol = mul(vec3(0.155, 0.095, 0.036), crownGapAo);
     const farBase = mix(leafCol, coniferCol, fcData.b);
     const farCanopyCol = mix(farBase, autumnCol, mul(mul(fcData.a, float(0.32)), sub(float(1), fcData.b)));
-    const carpetVis = mul(fcData.g, smoothstep(float(750), float(1350), fDist));
+    const carpetVis = mul(fcData.g, smoothstep(float(620), float(1080), fDist));
     albedo = mix(albedo, farCanopyCol, clamp(mul(carpetVis, float(0.88)), float(0), float(0.88)));
 
-    // Normal perturbation from photographic scan normals + far-canopy crown domes (kept smooth & artifact-free)
+    // Normal perturbation from photographic scan normals + far-canopy crown domes + near micro-relief
     const scanNrmXY = mix(
       mul(sub(floorNrmRaw.xy, vec2(0.5, 0.5)), mul(float(0.65), uFloorScanOn)),
       mul(sub(rockNrmRaw.xy, vec2(0.5, 0.5)), mul(float(0.82), uRockScanOn)),
       cliffMask,
     );
     const detailFade = sub(float(1), smoothstep(float(140), float(750), fDist));
+    const nearMicroFade = sub(float(1), smoothstep(float(140), float(380), fDist));
+    const gullyPhase = add(mul(wFragX, float(0.28)), mul(cos(mul(wFragZ, float(0.11))), float(2.2)));
+    const gullyCosZ = cos(mul(wFragZ, float(0.25)));
+    const gullyDx = mul(mul(cos(gullyPhase), float(0.0616)), gullyCosZ);
+    const gullyDz = sub(
+      mul(mul(cos(gullyPhase), mul(sin(mul(wFragZ, float(0.11))), float(-0.0532))), gullyCosZ),
+      mul(mul(sin(gullyPhase), sin(mul(wFragZ, float(0.25)))), float(0.055)),
+    );
     const canopyBumpX = mul(mul(sub(crownW1, float(0.5)), float(0.32)), carpetVis);
     const canopyBumpZ = mul(mul(sub(crownW2, float(0.5)), float(0.32)), carpetVis);
-    const bumpX = add(mul(scanNrmXY.x, detailFade), canopyBumpX);
-    const bumpZ = add(mul(scanNrmXY.y, detailFade), canopyBumpZ);
+    const bumpX = add(mul(scanNrmXY.x, detailFade), add(canopyBumpX, mul(gullyDx, mul(nearMicroFade, float(0.14)))));
+    const bumpZ = add(mul(scanNrmXY.y, detailFade), add(canopyBumpZ, mul(gullyDz, mul(nearMicroFade, float(0.14)))));
     const pertNrm = vec3(add(terrainNrm.x, bumpX), max(float(0.28), terrainNrm.y), add(terrainNrm.z, bumpZ));
     mat.normalNode = normalize(pertNrm);
 

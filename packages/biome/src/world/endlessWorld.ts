@@ -180,7 +180,7 @@ export interface EndlessWorld {
 
 const MAX_TREE_CAPACITY = 2400;
 const MAX_ROCK_CAPACITY = 1400;
-const MAX_FLORA_CAPACITY = 3000;
+const MAX_FLORA_CAPACITY = 4200;
 
 /**
  * Create a self-contained endless multi-biome WebGPU world ready for orbital/aerial flythrough.
@@ -224,7 +224,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const vsmShadows = createEndlessVsmShadows();
   const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex, vsmShadows });
   const distantForest = createEndlessDistantForest({
-    capacity: 2400,
+    capacity: 6400,
     atlas,
     farCanopyTex: clipmap.farCanopyTex,
     farCanopySpanM: FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M,
@@ -233,7 +233,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
-  const microDetail = createEndlessMicroDetail({ noiseTex, vsmShadows });
+  const microDetail = createEndlessMicroDetail({ noiseTex, vsmShadows, scans: scansEnabled });
 
   // Build curated active GPU tree species palette & remap table from global ALL_SPECIES indices
   const loadedNameSet = new Set(ENDLESS_GPU_TREE_SPECIES);
@@ -755,6 +755,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
       if (sky.beerShadowTex instanceof THREE.ExternalTexture) {
         clipmap.setBeerShadowTexture(sky.beerShadowTex);
+        distantForest.setBeerShadowTexture(sky.beerShadowTex);
       }
       if (sky.skyViewTex instanceof THREE.ExternalTexture) {
         clipmap.setSkyViewTexture(sky.skyViewTex);
@@ -840,6 +841,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           horizonTint,
           wetness: Math.min(1, macroNow.precipitation * 0.65),
           snow: snowAmt,
+          bsmRight: bsmBasis.right,
+          bsmUp: bsmBasis.up,
+          bsmHalfExtentU: bsmBasis.halfExtent,
+          bsmHalfExtentV: bsmBasis.halfExtentV,
+          bsmCloudMid: 3600,
         },
         shift.shifted,
         {
@@ -898,6 +904,26 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
             0,
             Math.min(1, provSpec.canopyCoverScale * 0.65 + macroNow.precipitation * 0.45 - Math.max(0, macroNow.tempC - 22) * 0.03),
           ),
+          lithWarmth:
+            macroNow.lithology === "redSandstone"
+              ? 0.92
+              : macroNow.lithology === "alluvialSand"
+                ? 0.62
+                : macroNow.lithology === "limestoneKarst"
+                  ? 0.30
+                  : macroNow.lithology === "basalt"
+                    ? 0.06
+                    : 0.14,
+          lithLum:
+            macroNow.lithology === "limestoneKarst"
+              ? 0.86
+              : macroNow.lithology === "alluvialSand"
+                ? 0.58
+                : macroNow.lithology === "redSandstone"
+                  ? 0.48
+                  : macroNow.lithology === "basalt"
+                    ? 0.08
+                    : 0.28,
         },
         microDirty || shift.shifted,
       );

@@ -168,7 +168,7 @@ function isBareCell(
   return ids[j * nx + i] === BARE_GROUND;
 }
 
-function makeBranchedStickGeometry(curved: boolean): THREE.BufferGeometry {
+export function makeBranchedStickGeometry(curved: boolean): THREE.BufferGeometry {
   const pts: [number, number, number, number][] = curved
     ? [
         [0, 0, 0, 0.015],
@@ -255,7 +255,7 @@ function makeBranchedStickGeometry(curved: boolean): THREE.BufferGeometry {
   return geo;
 }
 
-function makeBarkSlabGeometry(): THREE.BufferGeometry {
+export function makeBarkSlabGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BoxGeometry(0.36, 0.016, 0.105, 4, 1, 2);
   const p = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
@@ -272,7 +272,7 @@ function makeBarkSlabGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function makePebbleGeometry(): THREE.BufferGeometry {
+export function makePebbleGeometry(): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(0.065, 1);
   const p = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
@@ -288,7 +288,7 @@ function makePebbleGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function makeMossTuftClusterGeometry(): THREE.BufferGeometry {
+export function makeMossTuftClusterGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const norm: number[] = [];
   const uvArr: number[] = [];

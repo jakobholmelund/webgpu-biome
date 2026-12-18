@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ALL_FLORA_SPECIES, FLORA_STRIDE } from "webgpu-flora";
 import {
   CLIPMAP_RING_SPECS,
   FAR_CANOPY_SLOTS_PER_SIDE,
@@ -22,6 +23,7 @@ import {
   evalJohansenFastErosionCpu,
   makeWorldEnvSampler,
   queryHydrologyForBounds,
+  solveLayer3Tile,
 } from "../src/world/index.ts";
 
 const WORLD_CFG: MacroWorldConfig = {
@@ -55,6 +57,7 @@ test("FloatingOrigin keeps local coordinates bounded within threshold across 50 
 });
 
 test("4-ring clipmap geometries and Johansen fast erosion filter are finite and crack-free", () => {
+  assert.equal(CLIPMAP_RING_SPECS[0].stepM, 1);
   for (let i = 0; i < CLIPMAP_RING_SPECS.length; i++) {
     const built = buildClipmapRingGeometry(CLIPMAP_RING_SPECS[i]);
     try {
@@ -123,10 +126,11 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
   });
   const water = createEndlessWaterSystem(atlas, 1600);
   const rain = createEndlessRain(512);
-  const micro = createEndlessMicroDetail({ vsmShadows: undefined });
+  const micro = createEndlessMicroDetail({ vsmShadows: undefined, scans: false });
   try {
     clipmap.setSkyViewTexture(null);
     distantForest.setSkyViewTexture(null);
+    distantForest.setBeerShadowTexture(null);
     water.setSkyViewTexture(null);
     water.setAtlasTerrainTexture(null);
     rain.setRate(5.2);
@@ -137,7 +141,7 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
     microTrees[0] = 118; microTrees[1] = 12; microTrees[2] = 78; microTrees[4] = 14; microTrees[5] = 4; microTrees[6] = 4.5; microTrees[7] = 0.35;
     microTrees[10] = 124; microTrees[11] = 12; microTrees[12] = 84; microTrees[14] = 18; microTrees[15] = 5; microTrees[16] = 5.5; microTrees[17] = 0.42;
     const microRocks = new Float32Array(8);
-    microRocks[0] = 116; microRocks[1] = 12; microRocks[2] = 82; microRocks[4] = 1.6; microRocks[5] = 2.0;
+    microRocks[0] = 116; microRocks[1] = 12; microRocks[2] = 82; microRocks[3] = 0; microRocks[4] = 1.6; microRocks[5] = 2.0;
     micro.update(
       120,
       80,
@@ -148,10 +152,40 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
       2,
       microRocks,
       1,
-      { sunDir: [0.4, 0.7, 0.4], sunTint: [1.1, 1.0, 0.9], shadeTint: [0.5, 0.6, 0.8], aridity: 0.2, moss: 0.7 },
+      { sunDir: [0.4, 0.7, 0.4], sunTint: [1.1, 1.0, 0.9], shadeTint: [0.5, 0.6, 0.8], aridity: 0.2, moss: 0.75 },
       true,
     );
-    assert.ok(micro.counts.twigs > 0 && micro.counts.chips > 0 && micro.counts.epiphytes > 0);
+    assert.ok(micro.counts.twigs > 0 && micro.counts.barkSlabs > 0 && micro.counts.pebbles > 0 && micro.counts.mossTufts > 0);
+    assert.ok(micro.counts.chips === micro.counts.barkSlabs + micro.counts.pebbles);
+
+    micro.update(
+      120,
+      80,
+      0,
+      0,
+      sampler,
+      microTrees,
+      2,
+      microRocks,
+      1,
+      { sunDir: [0.4, 0.7, 0.4], sunTint: [1.1, 1.0, 0.9], shadeTint: [0.5, 0.6, 0.8], aridity: 0.8, moss: 0.15 },
+      true,
+    );
+    assert.equal(micro.counts.mossTufts, 0, "arid biomes must not place green moss tufts");
+
+    const epiIds = new Set<number>();
+    for (const id of ["tinderConk", "turkeyTail", "beardLichen", "swordFern", "woodSorrel"]) {
+      const idx = ALL_FLORA_SPECIES.findIndex((f) => f.id === id);
+      if (idx >= 0) epiIds.add(idx);
+    }
+    let foundEpiOrFlora = 0;
+    for (let tx = 0; tx < 3 && foundEpiOrFlora === 0; tx++) {
+      const l3 = solveLayer3Tile(tx, 0, sampler, WORLD_CFG);
+      for (let i = 0; i < l3.floraCount; i++) {
+        if (epiIds.has(Math.round(l3.flora[i * FLORA_STRIDE + 3]))) foundEpiOrFlora++;
+      }
+    }
+    assert.ok(foundEpiOrFlora > 0, "solveLayer3Tile should place webgpu-flora epiphytes/ferns on humid forested tiles");
     clipmap.update(120, 80, 0, 0, sampler, {
       sunDir: [0.4, 0.7, 0.4],
       sunTint: [1.1, 1.0, 0.9],
