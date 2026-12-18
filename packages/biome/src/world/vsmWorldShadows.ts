@@ -90,6 +90,12 @@ export interface EndlessVsmShadowPassInput {
     setShadowPass(active: boolean): void;
     update(renderer: THREE.WebGPURenderer, camera: THREE.Camera, timeS?: number): void;
   };
+  readonly renderExtraShadowBatch?: (
+    scratchDepthTex: THREE.DepthTexture,
+    orthoCamera: THREE.OrthographicCamera,
+    reversedDepth: boolean,
+    clip: number,
+  ) => void;
 }
 
 export interface EndlessVsmMarkInput {
@@ -426,6 +432,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
         trees,
         rocks,
         flora,
+        renderExtraShadowBatch,
       } = input;
 
       uWindTime.value.set(windDirX, windDirZ, timeS, windSpeed);
@@ -572,6 +579,9 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
             renderer.clear();
             renderer.render(worldObject, vsm.vsmOrthoCamera);
             renderer.setRenderTarget(prevRt);
+            if (renderExtraShadowBatch && batch.clip >= 2) {
+              renderExtraShadowBatch(vsm.vsmScratchDepthTex, vsm.vsmOrthoCamera, reversedDepth, batch.clip);
+            }
 
             if (physGpu && scratchGpu && canopyGpu) {
               vsm.commitBatchTiles({

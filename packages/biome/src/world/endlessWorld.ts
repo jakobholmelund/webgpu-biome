@@ -44,13 +44,18 @@ import {
 import { type EndlessWaterSystem, createEndlessWaterSystem } from "./riverWater.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
 import {
+  LAYER2_TILE_M,
   LAYER3_TILE_M,
   type SolvedLayer3Tile,
   type WorldEnvSampler,
   makeWorldEnvSampler,
   solveLayer3Tile,
 } from "./standSolver.ts";
-import { type EndlessTerrainClipmap, createEndlessTerrainClipmap } from "./terrainClipmap.ts";
+import {
+  type EndlessTerrainClipmap,
+  FAR_CANOPY_SLOTS_PER_SIDE,
+  createEndlessTerrainClipmap,
+} from "./terrainClipmap.ts";
 import { type EndlessDistantForest, createEndlessDistantForest } from "./distantForest.ts";
 import { ATLAS_DEFAULT_SLOTS_PER_SIDE, Layer1TileAtlas } from "./tileAtlas.ts";
 import {
@@ -215,7 +220,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const noiseTex = makeSharedNoiseTexture(128);
   const vsmShadows = createEndlessVsmShadows();
   const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex, vsmShadows });
-  const distantForest = createEndlessDistantForest({ capacity: 6000 });
+  const distantForest = createEndlessDistantForest({
+    capacity: 2400,
+    atlas,
+    farCanopyTex: clipmap.farCanopyTex,
+    farCanopySpanM: FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M,
+    noiseTex,
+    vsmShadows,
+  });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
 
@@ -644,7 +656,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     rocks,
     flora,
     grass,
-    scansReady: clipmap.scansReady,
+    scansReady: Promise.all([clipmap.scansReady, distantForest.ready]).then(() => true),
     update(renderer, camera, dtS) {
       if (disposed) return this.getTelemetry();
       const safeDt = Math.max(0.001, Math.min(0.1, dtS));
@@ -666,6 +678,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           const activeTex = atlas.getActiveTextures();
           if (activeTex.terrain && activeTex.hydro) {
             clipmap.setAtlasTextures(activeTex.terrain, activeTex.hydro);
+            distantForest.setAtlasTerrainTexture(activeTex.terrain);
           }
           atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
         }
@@ -810,8 +823,23 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         sampler,
         (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
         clipmap.getLayer2CommitVersion(),
-        { sunDir, sunTint, shadeTint, horizonTint },
+        {
+          sunDir,
+          sunTint,
+          shadeTint,
+          horizonTint,
+          wetness: Math.min(1, macroNow.precipitation * 0.65),
+          snow: snowAmt,
+        },
         shift.shifted,
+        {
+          renderer,
+          camera,
+          timeS,
+          windDirX: macroNow.windDirX,
+          windDirZ: macroNow.windDirZ,
+          windSpeed: 2.8,
+        },
       );
 
       // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
@@ -871,6 +899,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         trees,
         rocks,
         flora,
+        renderExtraShadowBatch: (scratchDepthTex, orthoCamera, reversedDepth) => {
+          distantForest.renderShadowBatch(renderer, scratchDepthTex, orthoCamera, reversedDepth, 1024);
+        },
       });
 
       trees.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);

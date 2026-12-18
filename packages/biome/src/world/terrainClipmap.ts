@@ -360,13 +360,13 @@ export function createEndlessTerrainClipmap(
     const fSample = texture(farCanopyTex, uvFar).level(float(0));
 
     const camDist = length(sub(vec2(wx, wz), uCamWorld));
-    // Ring 2-3 procedural 3D forest canopy carpet extrusion (fades cleanly out past real 3D tree/cluster radius)
-    const canopyCarpetBlend = smoothstep(float(240), float(520), camDist);
+    // Ring 2-3 procedural 3D forest canopy carpet extrusion (backs 230-1,800 m SGGX trees & 6-layer canopy shells cleanly)
+    const canopyCarpetBlend = smoothstep(float(1200), float(1900), camDist);
     const waveA = sin(add(mul(wx, float(0.073)), mul(wz, float(0.051))));
     const waveB = sin(add(mul(wx, float(-0.047)), mul(wz, float(0.091))));
     const waveC = cos(sub(mul(wx, float(0.137)), mul(wz, float(0.113))));
     const carpetRelief = add(float(0.68), mul(float(0.32), add(mul(waveA, float(0.5)), add(mul(waveB, float(0.3)), mul(waveC, float(0.2))))));
-    const canopyExtrude = mul(mul(mul(fSample.r, float(18)), canopyCarpetBlend), carpetRelief);
+    const canopyExtrude = mul(mul(mul(fSample.r, float(10)), canopyCarpetBlend), carpetRelief);
 
     // Analytic Johansen local dendritic gully & strata micro-displacement on near rings
     const nearGullyFade = sub(float(1), smoothstep(float(160), float(420), camDist));
@@ -510,12 +510,12 @@ export function createEndlessTerrainClipmap(
     const crownW3 = cos(sub(mul(wFragX, float(0.231)), mul(wFragZ, float(0.193))));
     const crownDome = add(float(0.5), mul(float(0.5), add(mul(crownW1, float(0.5)), add(mul(crownW2, float(0.3)), mul(crownW3, float(0.2))))));
     const crownGapAo = mix(float(0.56), float(1.12), crownDome);
-    const coniferCol = mul(vec3(0.052, 0.112, 0.058), crownGapAo);
-    const leafCol = mul(vec3(0.105, 0.178, 0.068), crownGapAo);
-    const autumnCol = mul(vec3(0.36, 0.18, 0.055), crownGapAo);
+    const coniferCol = mul(vec3(0.036, 0.078, 0.038), crownGapAo);
+    const leafCol = mul(vec3(0.068, 0.125, 0.044), crownGapAo);
+    const autumnCol = mul(vec3(0.155, 0.095, 0.036), crownGapAo);
     const farBase = mix(leafCol, coniferCol, fcData.b);
-    const farCanopyCol = mix(farBase, autumnCol, mul(fcData.a, sub(float(1), fcData.b)));
-    const carpetVis = mul(fcData.g, smoothstep(float(300), float(620), fDist));
+    const farCanopyCol = mix(farBase, autumnCol, mul(mul(fcData.a, float(0.32)), sub(float(1), fcData.b)));
+    const carpetVis = mul(fcData.g, smoothstep(float(750), float(1350), fDist));
     albedo = mix(albedo, farCanopyCol, clamp(mul(carpetVis, float(0.88)), float(0), float(0.88)));
 
     // Normal perturbation from photographic scan normals + far-canopy crown domes (kept smooth & artifact-free)

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CLIPMAP_RING_SPECS,
+  FAR_CANOPY_SLOTS_PER_SIDE,
   FLOATING_ORIGIN_STEP_M,
   FLOATING_ORIGIN_THRESHOLD_M,
   FloatingOrigin,
+  LAYER2_TILE_M,
   Layer1TileAtlas,
   type MacroWorldConfig,
   buildClipmapRingGeometry,
@@ -112,7 +114,12 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
   lakeBuilt.geometry.dispose();
 
   const clipmap = createEndlessTerrainClipmap(atlas);
-  const distantForest = createEndlessDistantForest({ capacity: 1200 });
+  const distantForest = createEndlessDistantForest({
+    capacity: 1200,
+    atlas,
+    farCanopyTex: clipmap.farCanopyTex,
+    farCanopySpanM: FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M,
+  });
   const water = createEndlessWaterSystem(atlas, 1600);
   const rain = createEndlessRain(512);
   try {
@@ -154,7 +161,8 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
     });
     assert.ok(clipmap.rings.length === 4);
     assert.ok(water.getStats().oceanVisible);
-    assert.ok(distantForest.getGpuResourceCounts().buffers === 4);
+    assert.ok(distantForest.shellMesh.geometry.getAttribute("aShell")?.count === 6);
+    assert.ok(distantForest.getGpuResourceCounts().buffers >= 4);
   } finally {
     rain.dispose();
     water.dispose();

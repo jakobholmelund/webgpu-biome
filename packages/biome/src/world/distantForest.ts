@@ -1,22 +1,17 @@
-// Phase 6B: Instanced Distant Forest Silhouette Ring (220 m -> 2,400 m, 1 draw call).
-// Reads Layer 2 512 m far-canopy stand data (conifer share, autumn turn, height, density)
-// to seamlessly bridge `webgpu-trees` (~600 m) into the Ring 2-3 clipmap canopy carpet.
+// Pass 3: Volumetric Horizon Forest (`webgpu-clusters` SGGX Trees 230 m -> 1,800 m
+// + 6-Layer Wind-Swayed TSL Volumetric Canopy Shells 920 m -> 4,100 m).
 
-import * as THREE from "three/webgpu";
 import {
   Discard,
   Fn,
-  abs,
   add,
-  atan,
   attribute,
   cameraPosition,
   clamp,
-  cos,
+  div,
   dot,
   exp,
   float,
-  frontFacing,
   length,
   max,
   mix,
@@ -24,35 +19,88 @@ import {
   normalize,
   positionLocal,
   positionWorld,
-  pow,
-  select,
   sin,
   smoothstep,
+  step,
   sub,
   texture,
   uniform,
   vec2,
   vec3,
 } from "three/tsl";
+import * as THREE from "three/webgpu";
+import {
+  BONE_UNSKINNED,
+  type ClusterInstanceTransform,
+  type ClusterTreeMaterial,
+  TREE_CROWN_REF_ASPECTS,
+} from "webgpu-clusters";
+import { ALL_ROCK_SPECIES } from "webgpu-rocks";
+import { createBiomeClusterBridge } from "../cluster-bridge.ts";
+import {
+  TREE_CROWN_BROADLEAF_DOME_SLOT,
+  TREE_CROWN_CONIFER_SPIRE_SLOT,
+  TREE_CROWN_LARCH_OPEN_SLOT,
+  TREE_CROWN_PINE_UMBRELLA_SLOT,
+  TREE_CROWN_SHRUB_MANTLE_SLOT,
+  TREE_CROWN_WEEPING_BIRCH_SLOT,
+  TREE_TRUNK_FORK_SLOT,
+  TREE_TRUNK_SPIRE_SLOT,
+  packTreeMaterialWord,
+} from "../cluster-trees.ts";
+import { DEFAULT_CLUSTER_DETAIL } from "../detail.ts";
+import { makeSharedNoiseTexture } from "../ground.ts";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { SEA_LEVEL_M } from "./macro.ts";
 import { hash2Vec, hash2f } from "./noise.ts";
 import { type Layer2StandTile, type WorldEnvSampler } from "./standSolver.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
+import { type EndlessVsmShadows } from "./vsmWorldShadows.ts";
 
 export interface DistantForestEnv {
   sunDir: readonly [number, number, number];
   sunTint: readonly [number, number, number];
   shadeTint: readonly [number, number, number];
   horizonTint?: readonly [number, number, number];
+  wetness?: number;
+  snow?: number;
+}
+
+export interface DistantForestGpuFrame {
+  renderer: THREE.WebGPURenderer;
+  camera: THREE.PerspectiveCamera;
+  timeS: number;
+  windDirX: number;
+  windDirZ: number;
+  windSpeed?: number;
+}
+
+export interface EndlessDistantForestOptions {
+  capacity?: number;
+  atlas?: Layer1TileAtlas;
+  farCanopyTex?: THREE.DataTexture;
+  farCanopySpanM?: number;
+  noiseTex?: THREE.Texture;
+  vsmShadows?: EndlessVsmShadows;
 }
 
 export interface EndlessDistantForest {
-  readonly mesh: THREE.Mesh;
+  readonly group: THREE.Group;
+  readonly mesh: THREE.Object3D;
+  readonly shellMesh: THREE.Mesh;
   readonly capacity: number;
+  readonly ready: Promise<boolean>;
   readonly activeCount: () => number;
+  setAtlasTerrainTexture(tex: THREE.Texture | null): void;
   setSkyViewTexture(tex: THREE.Texture | null): void;
+  renderShadowBatch(
+    renderer: THREE.WebGPURenderer,
+    targetDepthTex: THREE.DepthTexture,
+    orthoCamera: THREE.OrthographicCamera,
+    reversedDepth: boolean,
+    resolution?: number,
+  ): void;
   update(
     camWorldX: number,
     camWorldZ: number,
@@ -64,84 +112,134 @@ export interface EndlessDistantForest {
     l2CommitVersion: number,
     env: DistantForestEnv,
     force?: boolean,
+    gpuFrame?: DistantForestGpuFrame,
   ): void;
   getGpuResourceCounts(): Layer1GpuResourceCounts;
   dispose(): void;
 }
 
-const DEFAULT_CAPACITY = 6000;
-const CARD_STEP_M = 28;
+const DEFAULT_CAPACITY = 2400;
+const CARD_STEP_M = 30;
 const MIN_RADIUS_M = 230;
-const MAX_RADIUS_M = 2300;
+const MAX_CLUSTER_RADIUS_M = 1800;
+const MAX_TRUNK_RADIUS_M = 1050;
 const TILE_SPAN_M = 512;
+const MESH_OFFSET_TREES = 4;
 
-/** Build 2 crossed vertical cards (8 vertices, 4 triangles) per instanced distant tree silhouette. */
-function buildCrossedCardInstancedGeometry(capacity: number): {
+const SHELL_INNER_HALF_M = 768;
+const SHELL_OUTER_HALF_M = 4032;
+const SHELL_STEP_M = 96;
+const SHELL_SNAP_M = 192;
+const SHELL_SKIRT_DROP_M = 6;
+const SHELL_HEIGHTS = new Float32Array([0.16, 0.32, 0.49, 0.66, 0.83, 1.0]);
+
+const WIND_COHORTS = 8;
+const BONES_PER_TREE = 4;
+const TOTAL_WIND_BONES = WIND_COHORTS * BONES_PER_TREE;
+const BONE_BUFFER_BYTES = TOTAL_WIND_BONES * 32;
+const GPU_BUF_STORAGE_DST = 0x0080 | 0x0008;
+
+const ENDLESS_CLUSTER_TREE_MATERIALS: readonly ClusterTreeMaterial[] = [
+  // 0: Pacific/montane deep conifer (calibrated to linear webgpu-trees Douglas fir / cedar)
+  { leafColor: [0.024, 0.058, 0.024], barkColor: [0.12, 0.08, 0.055], throughTint: [0.09, 0.16, 0.04], sigmaVert: 1.05, undersideFlash: 0.06, transmittance: 0.30 },
+  // 1: Alpine open larch (olive-emerald needle)
+  { leafColor: [0.052, 0.086, 0.028], barkColor: [0.14, 0.10, 0.07], throughTint: [0.16, 0.20, 0.05], sigmaVert: 0.92, undersideFlash: 0.08, transmittance: 0.38 },
+  // 2: Warm Mediterranean/canyon pine
+  { leafColor: [0.036, 0.072, 0.030], barkColor: [0.17, 0.11, 0.075], throughTint: [0.12, 0.18, 0.05], sigmaVert: 0.88, undersideFlash: 0.08, transmittance: 0.34 },
+  // 3: Temperate broadleaf (oak / beech / maple)
+  { leafColor: [0.044, 0.090, 0.028], barkColor: [0.13, 0.10, 0.07], throughTint: [0.14, 0.22, 0.05], sigmaVert: 0.78, undersideFlash: 0.10, transmittance: 0.44 },
+  // 4: Occasional warm russet accent broadleaf
+  { leafColor: [0.125, 0.078, 0.024], barkColor: [0.14, 0.10, 0.07], throughTint: [0.22, 0.14, 0.04], sigmaVert: 0.80, undersideFlash: 0.08, transmittance: 0.44 },
+  // 5: Pale birch / willow
+  { leafColor: [0.062, 0.105, 0.036], barkColor: [0.32, 0.30, 0.26], throughTint: [0.16, 0.24, 0.06], sigmaVert: 0.76, undersideFlash: 0.14, transmittance: 0.48 },
+  // 6: Mediterranean holm oak / olive maquis
+  { leafColor: [0.045, 0.068, 0.034], barkColor: [0.16, 0.12, 0.08], throughTint: [0.10, 0.15, 0.05], sigmaVert: 0.84, undersideFlash: 0.12, transmittance: 0.40 },
+  // 7: Riparian cottonwood / canyon shrub
+  { leafColor: [0.072, 0.098, 0.034], barkColor: [0.20, 0.16, 0.12], throughTint: [0.16, 0.20, 0.05], sigmaVert: 0.82, undersideFlash: 0.10, transmittance: 0.44 },
+];
+
+function buildCanopyShellGeometry(): {
   geometry: THREE.InstancedBufferGeometry;
-  posScaleData: Float32Array;
-  styleData: Float32Array;
-  posScaleAttr: THREE.InstancedBufferAttribute;
-  styleAttr: THREE.InstancedBufferAttribute;
+  vertexCount: number;
+  triangleCount: number;
 } {
-  // 2 crossed quads aligned at +-45 deg around Y
-  const c = Math.SQRT1_2;
-  const positions = new Float32Array([
-    // Card A
-    -c, 0, -c,
-    c, 0, c,
-    c, 1, c,
-    -c, 1, -c,
-    // Card B (perpendicular)
-    -c, 0, c,
-    c, 0, -c,
-    c, 1, -c,
-    -c, 1, c,
-  ]);
-  const uvs = new Float32Array([
-    0, 0, 1, 0, 1, 1, 0, 1,
-    0, 0, 1, 0, 1, 1, 0, 1,
-  ]);
-  // Tangent horizontal axis per vertex so crown lighting wraps spherically in 3D
-  const cardAxes = new Float32Array([
-    c, c, c, c, c, c, c, c,
-    c, -c, c, -c, c, -c, c, -c,
-  ]);
-  const indices = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+  const cellsPerHalf = Math.round(SHELL_OUTER_HALF_M / SHELL_STEP_M);
+  const nPerSide = cellsPerHalf * 2 + 1;
+  const innerCells = Math.round(SHELL_INNER_HALF_M / SHELL_STEP_M);
+  const minInner = cellsPerHalf - innerCells;
+  const maxInner = cellsPerHalf + innerCells;
 
-  const posScaleData = new Float32Array(capacity * 4);
-  const styleData = new Float32Array(capacity * 4);
-  const posScaleAttr = new THREE.InstancedBufferAttribute(posScaleData, 4);
-  posScaleAttr.usage = THREE.DynamicDrawUsage;
-  const styleAttr = new THREE.InstancedBufferAttribute(styleData, 4);
-  styleAttr.usage = THREE.DynamicDrawUsage;
+  const positions: number[] = [];
+  const skirts: number[] = [];
+  const vertIndex = new Int32Array(nPerSide * nPerSide).fill(-1);
 
-  const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geometry.setAttribute("aCardAxis", new THREE.BufferAttribute(cardAxes, 2));
-  geometry.setAttribute("aPosScale", posScaleAttr);
-  geometry.setAttribute("aStyle", styleAttr);
-  geometry.setIndex(indices);
-  geometry.instanceCount = 0;
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  for (let gz = 0; gz < nPerSide; gz++) {
+    const lz = (gz - cellsPerHalf) * SHELL_STEP_M;
+    for (let gx = 0; gx < nPerSide; gx++) {
+      const lx = (gx - cellsPerHalf) * SHELL_STEP_M;
+      if (gx > minInner && gx < maxInner && gz > minInner && gz < maxInner) {
+        continue;
+      }
+      const isOuter = gx === 0 || gx === nPerSide - 1 || gz === 0 || gz === nPerSide - 1;
+      const vid = positions.length / 3;
+      vertIndex[gz * nPerSide + gx] = vid;
+      positions.push(lx, 0, lz);
+      skirts.push(isOuter ? -SHELL_SKIRT_DROP_M : 0);
+    }
+  }
 
-  return { geometry, posScaleData, styleData, posScaleAttr, styleAttr };
+  const indices: number[] = [];
+  for (let gz = 0; gz < nPerSide - 1; gz++) {
+    for (let gx = 0; gx < nPerSide - 1; gx++) {
+      if (gx >= minInner && gx < maxInner && gz >= minInner && gz < maxInner) continue;
+      const a = vertIndex[gz * nPerSide + gx];
+      const b = vertIndex[gz * nPerSide + (gx + 1)];
+      const c = vertIndex[(gz + 1) * nPerSide + gx];
+      const d = vertIndex[(gz + 1) * nPerSide + (gx + 1)];
+      if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(positions), 3));
+  geo.setAttribute("aSkirt", new THREE.BufferAttribute(Float32Array.from(skirts), 1));
+  const shellAttr = new THREE.InstancedBufferAttribute(SHELL_HEIGHTS, 1);
+  geo.setAttribute("aShell", shellAttr);
+  geo.setIndex(indices);
+  geo.instanceCount = SHELL_HEIGHTS.length;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), SHELL_OUTER_HALF_M * 1.5);
+
+  return { geometry: geo, vertexCount: positions.length / 3, triangleCount: indices.length / 3 };
 }
 
 /**
- * Create a single-draw-call instanced distant tree silhouette ring driven directly from Layer 2 stand tiles.
+ * Create the volumetric horizon forest bridging foreground `webgpu-trees` (0-650 m)
+ * out to 4+ km using `webgpu-clusters` SGGX voxel trees (230-1,800 m) and
+ * 6-layer wind-swayed TSL volumetric canopy shells (920-4,100 m).
  */
-export function createEndlessDistantForest(opts: { capacity?: number } = {}): EndlessDistantForest {
+export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {}): EndlessDistantForest {
   const capacity = Math.max(256, opts.capacity ?? DEFAULT_CAPACITY);
-  const built = buildCrossedCardInstancedGeometry(capacity);
+  const ownedNoise = !opts.noiseTex;
+  const noiseTex = opts.noiseTex ?? makeSharedNoiseTexture(128);
 
-  const uOrigin = uniform(new THREE.Vector2(0, 0));
-  const uCamWorldXZ = uniform(new THREE.Vector2(0, 0));
-  const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
-  const uSunTint = uniform(new THREE.Vector3(1.18, 1.06, 0.88));
-  const uShadeTint = uniform(new THREE.Vector3(0.48, 0.6, 0.82));
-  const uHorizTint = uniform(new THREE.Vector3(0.55, 0.68, 0.88));
-  const uSkyViewOn = uniform(0);
+  const placeholderTerrain = new THREE.DataTexture(new Float32Array([10, 0.2, 0.1, 0]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  placeholderTerrain.minFilter = THREE.LinearFilter;
+  placeholderTerrain.magFilter = THREE.LinearFilter;
+  placeholderTerrain.generateMipmaps = false;
+  placeholderTerrain.needsUpdate = true;
+
+  const placeholderFar = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  placeholderFar.minFilter = THREE.LinearFilter;
+  placeholderFar.magFilter = THREE.LinearFilter;
+  placeholderFar.generateMipmaps = false;
+  placeholderFar.needsUpdate = true;
+
+  const placeholderShadow = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  placeholderShadow.minFilter = THREE.LinearFilter;
+  placeholderShadow.magFilter = THREE.LinearFilter;
+  placeholderShadow.generateMipmaps = false;
+  placeholderShadow.needsUpdate = true;
 
   const placeholderSkyView = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderSkyView.minFilter = THREE.LinearFilter;
@@ -150,117 +248,168 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
   placeholderSkyView.wrapT = THREE.ClampToEdgeWrapping;
   placeholderSkyView.generateMipmaps = false;
   placeholderSkyView.needsUpdate = true;
+
+  // 4x4 Reinhard-encoded SkyLUT for `ClusterRenderer` (`enc = lin / (1 + lin)`)
+  const clusterSkyData = new Uint8Array(4 * 4 * 4);
+  const clusterSkyLutTex = new THREE.DataTexture(clusterSkyData, 4, 4, THREE.RGBAFormat, THREE.UnsignedByteType);
+  clusterSkyLutTex.minFilter = THREE.LinearFilter;
+  clusterSkyLutTex.magFilter = THREE.LinearFilter;
+  clusterSkyLutTex.wrapS = THREE.RepeatWrapping;
+  clusterSkyLutTex.wrapT = THREE.ClampToEdgeWrapping;
+  clusterSkyLutTex.generateMipmaps = false;
+  clusterSkyLutTex.needsUpdate = true;
+
+  const syncClusterSkyLut = (horizLin: readonly [number, number, number], shadeLin: readonly [number, number, number]) => {
+    const rows = 4;
+    for (let y = 0; y < rows; y++) {
+      const t = y / (rows - 1);
+      const rLin = Math.max(0.01, (horizLin[0] * (1 - t) + shadeLin[0] * t) * 0.46);
+      const gLin = Math.max(0.01, (horizLin[1] * (1 - t) + shadeLin[1] * t) * 0.46);
+      const bLin = Math.max(0.01, (horizLin[2] * (1 - t) + shadeLin[2] * t) * 0.46);
+      const rEnc = Math.round(Math.min(0.95, rLin / (1 + rLin)) * 255);
+      const gEnc = Math.round(Math.min(0.95, gLin / (1 + gLin)) * 255);
+      const bEnc = Math.round(Math.min(0.95, bLin / (1 + bLin)) * 255);
+      for (let x = 0; x < 4; x++) {
+        const p = (y * 4 + x) * 4;
+        clusterSkyData[p] = rEnc;
+        clusterSkyData[p + 1] = gEnc;
+        clusterSkyData[p + 2] = bEnc;
+        clusterSkyData[p + 3] = 255;
+      }
+    }
+    clusterSkyLutTex.needsUpdate = true;
+  };
+  syncClusterSkyLut([0.55, 0.68, 0.88], [0.48, 0.6, 0.82]);
+
+  const clusterBridge = createBiomeClusterBridge({
+    species: ALL_ROCK_SPECIES,
+    instances: [],
+    treeInstances: [],
+    treeMaterials: [...ENDLESS_CLUSTER_TREE_MATERIALS],
+    voxelTreesEnabled: true,
+    lodDistance: 160,
+    scans: false,
+  });
+  clusterBridge.setEnabled(false);
+  clusterBridge.setVoxelTreesEnabled(true);
+  clusterBridge.setVoxelHandoff(220, 320, false);
+
+  const clusterDetail = {
+    ...DEFAULT_CLUSTER_DETAIL,
+    enabled: true,
+    voxelTrees: true,
+    tau: 1.4,
+    shadowErrorTexels: 2.0,
+    enableHiZ: true,
+    swThresholdPx: 28,
+  };
+
+  let activeTerrainTex: THREE.Texture = opts.atlas?.terrainTex ?? placeholderTerrain;
+  const activeFarCanopyTex: THREE.Texture = opts.farCanopyTex ?? placeholderFar;
+  const atlasSpanM = opts.atlas?.worldSpanM ?? 16384;
+  const farSpanM = opts.farCanopySpanM ?? 8192;
+
+  const uOrigin = uniform(new THREE.Vector2(0, 0));
+  const uCamWorldXZ = uniform(new THREE.Vector2(0, 0));
+  const uShellOffset = uniform(new THREE.Vector2(0, 0));
+  const uSunDirXZ = uniform(new THREE.Vector2(0.55, 0.55));
+  const uSunTint = uniform(new THREE.Vector3(1.18, 1.06, 0.88));
+  const uShadeTint = uniform(new THREE.Vector3(0.48, 0.6, 0.82));
+  const uHorizTint = uniform(new THREE.Vector3(0.55, 0.68, 0.88));
+  const uWind = uniform(new THREE.Vector3(1, 0, 2.5));
+  const uTime = uniform(0);
+  const uInvAtlasSpan = uniform(1 / Math.max(1, atlasSpanM));
+  const uInvFarSpan = uniform(1 / Math.max(1, farSpanM));
+  const uSkyViewOn = uniform(0);
+
+  const terrainTexVNode = texture(activeTerrainTex, vec2(0.5, 0.5));
   const skyViewTexNode = texture(placeholderSkyView, vec2(0.5, 0.5));
 
-  const aPosScale = attribute("aPosScale", "vec4"); // localX, groundY, localZ, heightM
-  const aStyle = attribute("aStyle", "vec4"); // crownRadiusM, coniferRatio, autumnWeight, seedPhase
-  const aCardAxis = attribute("aCardAxis", "vec2");
-  const aUv = attribute("uv", "vec2");
-
-  const yaw = mul(aStyle.w, float(6.283185));
-  const cosY = cos(yaw);
-  const sinY = sin(yaw);
-
-  const localCornerX = mul(positionLocal.x, aStyle.x);
-  const localCornerZ = mul(positionLocal.z, aStyle.x);
-  const rotX = sub(mul(localCornerX, cosY), mul(localCornerZ, sinY));
-  const rotZ = add(mul(localCornerX, sinY), mul(localCornerZ, cosY));
-
-  const wx = add(aPosScale.x, rotX);
-  const wy = add(aPosScale.y, mul(positionLocal.y, aPosScale.w));
-  const wz = add(aPosScale.z, rotZ);
-
-  const mat = new THREE.MeshBasicNodeMaterial({
+  // Build 6-layer volumetric canopy shell mesh (920 m -> 4,100 m)
+  const shellBuilt = buildCanopyShellGeometry();
+  const shellMat = new THREE.MeshBasicNodeMaterial({
     side: THREE.DoubleSide,
     transparent: false,
     depthWrite: true,
     depthTest: true,
   });
-  mat.positionNode = vec3(wx, wy, wz);
 
-  mat.colorNode = Fn(() => {
-    // Fragment: organic conifer tiered spire vs lobed broadleaf crown dome
-    const uNorm = sub(mul(aUv.x, float(2)), float(1)); // -1..1
-    const vNorm = aUv.y; // 0 (root) -> 1 (apex)
-    const seed = mul(aStyle.w, float(19.7));
-    const conif = aStyle.y;
-    const aut = mul(aStyle.z, float(0.45));
+  const aShell = attribute("aShell", "float");
+  const aSkirt = attribute("aSkirt", "float");
+  const shellXZ = add(positionLocal.xz, uShellOffset);
+  const wx = add(shellXZ.x, uOrigin.x);
+  const wz = add(shellXZ.y, uOrigin.y);
+  const uvAtlasV = vec2(mul(wx, uInvAtlasSpan), mul(wz, uInvAtlasSpan));
+  const uvFarV = vec2(mul(wx, uInvFarSpan), mul(wz, uInvFarSpan));
 
-    // Conifer silhouette: narrow apex with whorled branch tiers above trunk gap (v > 0.12)
-    const conifHeightT = clamp(divSub(vNorm, 0.08, 0.92), float(0), float(1));
-    const tierWave = add(float(0.72), mul(float(0.28), sin(add(mul(vNorm, float(26)), seed))));
-    const conifHalfW = mul(sub(float(1), pow(conifHeightT, float(0.78))), mul(float(0.86), tierWave));
-    const conifCrown = mul(
-      smoothstep(float(0.08), float(0.14), vNorm),
-      sub(float(1), smoothstep(sub(conifHalfW, float(0.06)), add(conifHalfW, float(0.04)), abs(uNorm))),
-    );
+  const tSampleV = texture(activeTerrainTex, uvAtlasV);
+  // Track replaceable vertex terrain texture node
+  const vertexTerrainNodes: THREE.TextureNode[] = [terrainTexVNode];
+  const elevV = tSampleV.level(float(0)).r;
+  vertexTerrainNodes[0] = tSampleV;
 
-    // Broadleaf silhouette: rounded umbel crown centered around v = 0.56 with lobed edges
-    const dx = divScale(uNorm, 0.90);
-    const dy = divScale(sub(vNorm, 0.56), 0.42);
-    const lobeAng = atan(dy, dx);
-    const lobeR = add(
-      float(0.76),
-      add(mul(float(0.15), sin(add(mul(lobeAng, float(5)), seed))), mul(float(0.09), cos(sub(mul(lobeAng, float(8)), seed)))),
-    );
-    const rad = length(vec2(dx, dy));
-    const leafCrown = mul(
-      smoothstep(float(0.16), float(0.26), vNorm),
-      sub(float(1), smoothstep(sub(lobeR, float(0.06)), add(lobeR, float(0.04)), rad)),
-    );
+  const farSampleV = texture(activeFarCanopyTex, uvFarV).level(float(0));
+  const coverV = farSampleV.g;
+  const canopyHV = clamp(mul(div(farSampleV.r, max(coverV, float(0.15))), float(45.0)), float(5.0), float(34.0));
+  const hasVegV = step(float(0.08), coverV);
+  const waveV = add(float(0.94), mul(float(0.06), sin(add(mul(wx, float(0.073)), mul(wz, float(0.051))))));
+  const windSpdV = clamp(uWind.z, float(0.2), float(4.5));
+  const gustV = add(
+    float(0.5),
+    mul(
+      float(0.5),
+      sin(sub(mul(uTime, add(float(0.85), mul(float(0.22), windSpdV))), mul(dot(vec2(wx, wz), uWind.xy), float(0.12)))),
+    ),
+  );
+  const swayV = mul(uWind.xy, mul(mul(add(float(0.04), mul(float(0.06), gustV)), mul(aShell, aShell)), mul(canopyHV, hasVegV)));
+  const liftY = mix(float(-6.0), add(mul(mul(canopyHV, aShell), waveV), float(-0.35)), hasVegV);
+  shellMat.positionNode = vec3(add(shellXZ.x, swayV.x), add(elevV, add(liftY, aSkirt)), add(shellXZ.y, swayV.y));
 
-    const trunkMask = mul(
-      sub(float(1), smoothstep(float(0.22), float(0.32), vNorm)),
-      sub(float(1), smoothstep(float(0.07), float(0.13), abs(uNorm))),
-    );
-
-    // Internal foliage texture porosity breaks silhouette cards naturally
-    const leafGapNoise = sin(add(mul(uNorm, float(18)), add(mul(vNorm, float(23)), seed)));
-    const solidCrown = mix(leafCrown, conifCrown, conif);
-    const alphaMask = max(trunkMask, sub(solidCrown, mul(float(0.24), smoothstep(float(0.35), float(0.95), leafGapNoise))));
-
-    // Distance band fade (dithered alpha cutout transitions smoothly with near webgpu-trees & far clipmap)
+  shellMat.colorNode = Fn(() => {
     const fragWX = add(positionWorld.x, uOrigin.x);
     const fragWZ = add(positionWorld.z, uOrigin.y);
-    const fDist = length(sub(vec2(fragWX, fragWZ), uCamWorldXZ));
-    const fadeIn = smoothstep(float(MIN_RADIUS_M - 30), float(MIN_RADIUS_M + 130), fDist);
-    const fadeOut = sub(float(1), smoothstep(float(MAX_RADIUS_M - 420), float(MAX_RADIUS_M), fDist));
-    const distAlpha = mul(fadeIn, fadeOut);
-    const cutoutThreshold = mix(float(0.76), float(0.45), distAlpha);
+    const pXZ = vec2(fragWX, fragWZ);
+    const fc = texture(activeFarCanopyTex, vec2(mul(fragWX, uInvFarSpan), mul(fragWZ, uInvFarSpan))).level(float(0));
+    const cover = fc.g;
+    const conif = fc.b;
+    const aut = fc.a;
 
-    Discard(alphaMask.lessThan(cutoutThreshold));
+    Discard(cover.lessThan(float(0.08)));
 
-    // Hemispherical 3D crown normal pointing along rotated card tangent & upper dome
-    const rotAxisX = sub(mul(aCardAxis.x, cosY), mul(aCardAxis.y, sinY));
-    const rotAxisZ = add(mul(aCardAxis.x, sinY), mul(aCardAxis.y, cosY));
-    const cardOutX = rotAxisZ.negate();
-    const cardOutZ = rotAxisX;
-    const sideFlip = select(frontFacing, float(1), float(-1));
-    const nrm = normalize(
-      vec3(
-        add(mul(rotAxisX, mul(uNorm, float(0.55))), mul(cardOutX, mul(sideFlip, float(0.45)))),
-        add(float(0.35), mul(sub(vNorm, float(0.35)), float(0.95))),
-        add(mul(rotAxisZ, mul(uNorm, float(0.55))), mul(cardOutZ, mul(sideFlip, float(0.45)))),
-      ),
+    const fDist = length(sub(pXZ, uCamWorldXZ));
+    const fadeIn = smoothstep(float(840), float(1240), fDist);
+    const fadeOut = sub(float(1), smoothstep(float(3450), float(4000), fDist));
+    const envVis = mul(fadeIn, fadeOut);
+    Discard(envVis.lessThan(float(0.02)));
+
+    const mrMacro = texture(noiseTex, div(pXZ, float(145.0))).level(float(0));
+    const mrMid = texture(noiseTex, add(div(pXZ, float(32.0)), vec2(0.61, 0.27))).level(float(0));
+    const mrFine = texture(noiseTex, add(div(pXZ, float(13.0)), vec2(0.29, 0.73))).level(float(0));
+    const stand = add(mul(mrMacro.r, float(0.45)), add(mul(mrMacro.g, float(0.35)), mul(mrMacro.a, float(0.20))));
+    const mound = add(mul(mrMid.r, float(0.55)), add(mul(mrMid.g, float(0.30)), mul(mrMid.a, float(0.15))));
+    const spire = mul(sub(add(mul(mrFine.r, float(0.52)), mul(mrFine.g, float(0.48))), float(0.5)), float(0.34));
+    const maskIn = smoothstep(float(0.08), float(0.52), cover);
+    const hField = mul(
+      clamp(add(mul(add(mul(stand, float(0.42)), mul(mound, float(0.58))), float(1.22)), spire), float(0), float(1.06)),
+      mul(maskIn, envVis),
     );
+    Discard(hField.lessThan(mul(aShell, float(0.84))));
 
-    const barkCol = vec3(0.08, 0.055, 0.038);
-    const conifCol = vec3(0.042, 0.095, 0.048);
-    const leafCol = vec3(0.088, 0.155, 0.058);
-    const autumnCol = vec3(0.32, 0.16, 0.048);
-    const baseCrownCol = mix(mix(leafCol, conifCol, conif), autumnCol, mul(aut, sub(float(1), conif)));
-    const foliageShade = mix(float(0.66), float(1.14), vNorm);
-    const albedo = mix(mul(baseCrownCol, foliageShade), barkCol, mul(trunkMask, float(0.85)));
+    const mrMidSun = texture(noiseTex, add(div(add(pXZ, mul(uSunDirXZ, float(10.0))), float(32.0)), vec2(0.61, 0.27))).level(float(0));
+    const moundSun = add(mul(mrMidSun.r, float(0.55)), add(mul(mrMidSun.g, float(0.30)), mul(mrMidSun.a, float(0.15))));
+    const relief = clamp(mul(sub(mound, moundSun), float(2.8)), float(-1), float(1));
 
-    const nDotL = max(float(0), dot(nrm, uSunDir));
-    const crownSelfAo = add(float(0.45), mul(float(0.55), vNorm));
-    // Match Standard PBR diffuse scaling (~1/pi) and clamp sunset intensity so distant crowns never glow orange
-    const safeSunTint = clamp(uSunTint, vec3(0.2, 0.2, 0.2), vec3(1.35, 1.25, 1.15));
-    const lit = add(
-      mul(safeSunTint, mul(nDotL, mul(crownSelfAo, float(0.42)))),
-      mul(uShadeTint, mul(add(float(0.18), mul(float(0.22), clamp(nrm.y, float(0), float(1)))), crownSelfAo)),
-    );
-    let shaded = mul(albedo, lit);
+    const conifCol = vec3(0.032, 0.072, 0.034);
+    const leafCol = vec3(0.058, 0.112, 0.038);
+    const autumnCol = vec3(0.145, 0.092, 0.034);
+    const baseCol = mix(mix(leafCol, conifCol, conif), autumnCol, mul(mul(aut, float(0.32)), sub(float(1), conif)));
+
+    const shellAo = mix(float(0.44), float(1.08), aShell);
+    const dirRelief = mix(float(0.66), float(1.26), add(mul(relief, float(0.5)), float(0.5)));
+    const lit = clamp(add(float(0.58), mul(relief, mul(float(0.30), length(uSunDirXZ)))), float(0), float(1));
+    const safeSun = clamp(uSunTint, vec3(0.2, 0.2, 0.2), vec3(1.35, 1.25, 1.15));
+    const lightCol = mix(mul(uShadeTint, float(0.44)), mul(safeSun, float(0.42)), lit);
+    let shaded = mul(mul(baseCol, mul(shellAo, dirRelief)), lightCol);
 
     const viewVec = sub(positionWorld, cameraPosition);
     const viewDist = length(viewVec);
@@ -268,14 +417,60 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
     const skyRayDir = normalize(vec3(viewDir.x, max(viewDir.y, float(0.018)), viewDir.z));
     const lutSkyCol = clamp(sampleSkyViewLutTsl(skyViewTexNode, skyRayDir), vec3(0.02), vec3(1.6));
     const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
-    const terrainFogCol = mix(mul(uHorizTint, float(0.46)), lutSkyCol, uSkyViewOn);
-    shaded = mix(shaded, terrainFogCol, fogFactor);
+    const hazeCol = mix(mul(uHorizTint, float(0.46)), lutSkyCol, uSkyViewOn);
+    shaded = mix(shaded, hazeCol, fogFactor);
     return shaded;
   })();
 
-  const mesh = new THREE.Mesh(built.geometry, mat);
-  mesh.name = "endless-distant-forest";
-  mesh.frustumCulled = false;
+  const shellMesh = new THREE.Mesh(shellBuilt.geometry, shellMat);
+  shellMesh.name = "endless-canopy-shells";
+  shellMesh.frustumCulled = false;
+
+  const group = new THREE.Group();
+  group.name = "endless-distant-forest";
+  group.add(clusterBridge.mesh, shellMesh);
+
+  let windBoneBuf: GPUBuffer | null = null;
+  let windBoneDevice: GPUDevice | null = null;
+  const windBoneData = new Float32Array(TOTAL_WIND_BONES * 8);
+  const TIER_SWAY = [0.0, 0.14, 0.34, 0.58];
+
+  const ensureAndUploadWindBones = (renderer: THREE.WebGPURenderer, windDirX: number, windDirZ: number, windSpeed: number, timeS: number) => {
+    const dev = (renderer.backend as unknown as { device?: GPUDevice } | undefined)?.device;
+    if (!dev) return;
+    if (!windBoneBuf) {
+      windBoneBuf = dev.createBuffer({
+        label: "endless-cluster-wind-bones",
+        size: BONE_BUFFER_BYTES,
+        usage: GPU_BUF_STORAGE_DST,
+      });
+      windBoneDevice = dev;
+      clusterBridge.setBoneTransformsBuffer(windBoneBuf, TOTAL_WIND_BONES);
+    }
+
+    const wLen = Math.hypot(windDirX, windDirZ) || 1;
+    const wx = windDirX / wLen;
+    const wz = windDirZ / wLen;
+    const amp = Math.min(1.5, Math.max(0.2, windSpeed / 2.6));
+
+    for (let c = 0; c < WIND_COHORTS; c++) {
+      const phase = timeS * (0.75 + 0.18 * amp) + c * 0.7854;
+      const gust = 0.5 + 0.5 * Math.sin(phase);
+      const swayMag = (0.35 + 0.65 * gust) * Math.sin(phase * 1.15) * amp;
+      for (let t = 0; t < BONES_PER_TREE; t++) {
+        const o = (c * BONES_PER_TREE + t) * 8;
+        windBoneData[o + 0] = 0;
+        windBoneData[o + 1] = 0;
+        windBoneData[o + 2] = 0;
+        windBoneData[o + 3] = 1; // strict identity quaternion (never rotate around world origin)
+        windBoneData[o + 4] = wx * swayMag * TIER_SWAY[t];
+        windBoneData[o + 5] = 0;
+        windBoneData[o + 6] = wz * swayMag * TIER_SWAY[t];
+        windBoneData[o + 7] = gust;
+      }
+    }
+    windBoneDevice!.queue.writeBuffer(windBoneBuf, 0, windBoneData);
+  };
 
   let activeCount = 0;
   let lastCenterX = Infinity;
@@ -283,141 +478,295 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
   let lastOriginX = Infinity;
   let lastOriginZ = Infinity;
   let lastL2CommitVersion = -1;
+  let lastSkyLutKey = "";
   let disposed = false;
 
-  // Scratch collection list for distance sorting before copying to GPU buffer
-  const candidates: Array<{ d2: number; lx: number; gy: number; lz: number; h: number; cr: number; con: number; aut: number; seed: number }> = [];
+  const candidates: Array<{ d2: number; lx: number; gy: number; lz: number; h: number; cr: number; con: number; aut: number; seed: number; cohort: number }> = [];
 
   return {
-    mesh,
+    group,
+    mesh: group,
+    shellMesh,
     capacity,
+    ready: clusterBridge.ready,
     activeCount: () => activeCount,
+    setAtlasTerrainTexture(tex) {
+      if (disposed) return;
+      const next = tex ?? placeholderTerrain;
+      activeTerrainTex = next;
+      vertexTerrainNodes[0].value = next;
+    },
     setSkyViewTexture(tex) {
       if (disposed) return;
       skyViewTexNode.value = tex ?? placeholderSkyView;
       uSkyViewOn.value = tex ? 1 : 0;
     },
-    update(camWorldX, camWorldZ, originWorldX, originWorldZ, atlas, _sampler, getLayer2Tile, l2CommitVersion, env, force = false) {
+    renderShadowBatch(renderer, targetDepthTex, orthoCamera, reversedDepth, resolution = 1024) {
+      if (disposed || activeCount === 0) return;
+      clusterBridge.renderShadowBatch(
+        renderer,
+        targetDepthTex,
+        orthoCamera,
+        reversedDepth,
+        clusterDetail,
+        resolution,
+        "dynamic",
+      );
+    },
+    update(camWorldX, camWorldZ, originWorldX, originWorldZ, atlas, _sampler, getLayer2Tile, l2CommitVersion, env, force = false, gpuFrame) {
       if (disposed) return;
 
       uOrigin.value.set(originWorldX, originWorldZ);
       uCamWorldXZ.value.set(camWorldX, camWorldZ);
-      uSunDir.value.set(env.sunDir[0], env.sunDir[1], env.sunDir[2]).normalize();
+      const snapWX = Math.round(camWorldX / SHELL_SNAP_M) * SHELL_SNAP_M;
+      const snapWZ = Math.round(camWorldZ / SHELL_SNAP_M) * SHELL_SNAP_M;
+      uShellOffset.value.set(snapWX - originWorldX, snapWZ - originWorldZ);
+
+      const sLen = Math.hypot(env.sunDir[0], env.sunDir[2]) || 1;
+      uSunDirXZ.value.set(env.sunDir[0] / sLen, env.sunDir[2] / sLen);
       uSunTint.value.set(env.sunTint[0], env.sunTint[1], env.sunTint[2]);
       uShadeTint.value.set(env.shadeTint[0], env.shadeTint[1], env.shadeTint[2]);
-      if (env.horizonTint) {
-        uHorizTint.value.set(env.horizonTint[0], env.horizonTint[1], env.horizonTint[2]);
+      const horiz = env.horizonTint ?? [0.55, 0.68, 0.88];
+      uHorizTint.value.set(horiz[0], horiz[1], horiz[2]);
+      if (gpuFrame) {
+        uWind.value.set(gpuFrame.windDirX, gpuFrame.windDirZ, gpuFrame.windSpeed ?? 2.8);
+        uTime.value = gpuFrame.timeS;
+      }
+
+      const skyKey = `${horiz[0].toFixed(2)},${horiz[1].toFixed(2)},${horiz[2].toFixed(2)}:${env.shadeTint[0].toFixed(2)},${env.shadeTint[1].toFixed(2)}`;
+      if (skyKey !== lastSkyLutKey) {
+        lastSkyLutKey = skyKey;
+        syncClusterSkyLut(horiz, env.shadeTint);
       }
 
       const moved = Math.hypot(camWorldX - lastCenterX, camWorldZ - lastCenterZ);
       const originChanged = originWorldX !== lastOriginX || originWorldZ !== lastOriginZ;
-      if (!force && !originChanged && moved < 140 && l2CommitVersion === lastL2CommitVersion) return;
+      if (force || originChanged || moved >= 120 || l2CommitVersion !== lastL2CommitVersion) {
+        lastCenterX = camWorldX;
+        lastCenterZ = camWorldZ;
+        lastOriginX = originWorldX;
+        lastOriginZ = originWorldZ;
+        lastL2CommitVersion = l2CommitVersion;
 
-      lastCenterX = camWorldX;
-      lastCenterZ = camWorldZ;
-      lastOriginX = originWorldX;
-      lastOriginZ = originWorldZ;
-      lastL2CommitVersion = l2CommitVersion;
+        const seed = (atlas.config.seed | 0) || 1337;
+        const gxMin = Math.floor((camWorldX - MAX_CLUSTER_RADIUS_M) / CARD_STEP_M);
+        const gxMax = Math.ceil((camWorldX + MAX_CLUSTER_RADIUS_M) / CARD_STEP_M);
+        const gzMin = Math.floor((camWorldZ - MAX_CLUSTER_RADIUS_M) / CARD_STEP_M);
+        const gzMax = Math.ceil((camWorldZ + MAX_CLUSTER_RADIUS_M) / CARD_STEP_M);
 
-      const seed = (atlas.config.seed | 0) || 1337;
-      const gxMin = Math.floor((camWorldX - MAX_RADIUS_M) / CARD_STEP_M);
-      const gxMax = Math.ceil((camWorldX + MAX_RADIUS_M) / CARD_STEP_M);
-      const gzMin = Math.floor((camWorldZ - MAX_RADIUS_M) / CARD_STEP_M);
-      const gzMax = Math.ceil((camWorldZ + MAX_RADIUS_M) / CARD_STEP_M);
+        candidates.length = 0;
+        const rMinSq = MIN_RADIUS_M * MIN_RADIUS_M;
+        const rMaxSq = MAX_CLUSTER_RADIUS_M * MAX_CLUSTER_RADIUS_M;
 
-      candidates.length = 0;
-      const rMinSq = MIN_RADIUS_M * MIN_RADIUS_M;
-      const rMaxSq = MAX_RADIUS_M * MAX_RADIUS_M;
+        for (let gz = gzMin; gz <= gzMax; gz++) {
+          for (let gx = gxMin; gx <= gxMax; gx++) {
+            const [jx, jz] = hash2Vec(gx, gz, seed + 14107);
+            const wxCell = (gx + 0.12 + jx * 0.76) * CARD_STEP_M;
+            const wzCell = (gz + 0.12 + jz * 0.76) * CARD_STEP_M;
+            const dx = wxCell - camWorldX;
+            const dz = wzCell - camWorldZ;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < rMinSq || d2 > rMaxSq) continue;
 
-      for (let gz = gzMin; gz <= gzMax; gz++) {
-        for (let gx = gxMin; gx <= gxMax; gx++) {
-          const [jx, jz] = hash2Vec(gx, gz, seed + 14107);
-          const wx = (gx + 0.12 + jx * 0.76) * CARD_STEP_M;
-          const wz = (gz + 0.12 + jz * 0.76) * CARD_STEP_M;
-          const dx = wx - camWorldX;
-          const dz = wz - camWorldZ;
-          const d2 = dx * dx + dz * dz;
-          if (d2 < rMinSq || d2 > rMaxSq) continue;
+            const tx = Math.floor(wxCell / TILE_SPAN_M);
+            const tz = Math.floor(wzCell / TILE_SPAN_M);
+            const l2 = getLayer2Tile(tx, tz);
+            if (!l2) continue;
+            const ix = Math.max(0, Math.min(l2.res - 1, Math.floor((wxCell - l2.x0) / l2.cellM)));
+            const iz = Math.max(0, Math.min(l2.res - 1, Math.floor((wzCell - l2.z0) / l2.cellM)));
+            const k4 = (iz * l2.res + ix) * 4;
+            const density = l2.farCanopyData[k4 + 1] / 255;
+            if (density < 0.12) continue;
 
-          const tx = Math.floor(wx / TILE_SPAN_M);
-          const tz = Math.floor(wz / TILE_SPAN_M);
-          const l2 = getLayer2Tile(tx, tz);
-          if (!l2) continue;
-          const ix = Math.max(0, Math.min(l2.res - 1, Math.floor((wx - l2.x0) / l2.cellM)));
-          const iz = Math.max(0, Math.min(l2.res - 1, Math.floor((wz - l2.z0) / l2.cellM)));
-          const k4 = (iz * l2.res + ix) * 4;
-          const density = l2.farCanopyData[k4 + 1] / 255;
-          if (density < 0.12) continue;
+            const prob = hash2f(gx, gz, seed + 14143);
+            if (prob > density * 0.92) continue;
 
-          const prob = hash2f(gx, gz, seed + 14143);
-          if (prob > density * 0.92) continue;
+            const l1 = atlas.sampleAt(wxCell, wzCell, false);
+            const gy = l1 ? l1.height : l2.groundHeights[iz * l2.res + ix];
+            if (gy <= SEA_LEVEL_M + 0.4) continue;
 
-          const l1 = atlas.sampleAt(wx, wz, false);
-          const gy = l1 ? l1.height : l2.groundHeights[iz * l2.res + ix];
-          if (gy <= SEA_LEVEL_M + 0.4) continue;
+            const rawH = (l2.farCanopyData[k4] / Math.max(0.15, density) / 255) * 45;
+            const h = Math.max(7, Math.min(34, rawH * (0.82 + 0.36 * hash2f(gx + 3, gz - 2, seed + 14177))));
+            const cr = h * (0.33 + 0.14 * (1 - l2.farCanopyData[k4 + 2] / 255));
+            const con = l2.farCanopyData[k4 + 2] / 255;
+            const aut = l2.farCanopyData[k4 + 3] / 255;
 
-          const rawH = ((l2.farCanopyData[k4] / Math.max(0.15, density)) / 255) * 45;
-          const h = Math.max(7, Math.min(34, rawH * (0.8 + 0.4 * hash2f(gx + 3, gz - 2, seed + 14177))));
-          const cr = h * (0.34 + 0.14 * (1 - l2.farCanopyData[k4 + 2] / 255));
-          const con = l2.farCanopyData[k4 + 2] / 255;
-          const aut = l2.farCanopyData[k4 + 3] / 255;
+            candidates.push({
+              d2,
+              lx: wxCell - originWorldX,
+              gy: gy - 0.55,
+              lz: wzCell - originWorldZ,
+              h,
+              cr,
+              con,
+              aut,
+              seed: hash2f(gx + 7, gz + 11, seed + 14207),
+              cohort: ((gx * 73856093) ^ (gz * 19349663)) & (WIND_COHORTS - 1),
+            });
+          }
+        }
 
-          candidates.push({
-            d2,
-            lx: wx - originWorldX,
-            gy: gy - 0.6,
-            lz: wz - originWorldZ,
-            h,
-            cr,
-            con,
-            aut,
-            seed: hash2f(gx + 7, gz + 11, seed + 14207),
+        if (candidates.length > capacity) {
+          candidates.sort((a, b) => a.d2 - b.d2);
+          candidates.length = capacity;
+        }
+
+        const instances: ClusterInstanceTransform[] = [];
+        const maxTrunkSq = MAX_TRUNK_RADIUS_M * MAX_TRUNK_RADIUS_M;
+
+        for (let i = 0; i < candidates.length; i++) {
+          const c = candidates[i];
+          let crownSlot = TREE_CROWN_BROADLEAF_DOME_SLOT;
+          let trunkSlot = TREE_TRUNK_FORK_SLOT;
+          let matSlot = 3;
+
+          if (c.con >= 0.55) {
+            if (c.aut >= 0.55) {
+              crownSlot = TREE_CROWN_LARCH_OPEN_SLOT;
+              trunkSlot = TREE_TRUNK_SPIRE_SLOT;
+              matSlot = 1;
+            } else if (c.h < 18 && c.seed > 0.45) {
+              crownSlot = TREE_CROWN_PINE_UMBRELLA_SLOT;
+              trunkSlot = TREE_TRUNK_FORK_SLOT;
+              matSlot = 2;
+            } else {
+              crownSlot = TREE_CROWN_CONIFER_SPIRE_SLOT;
+              trunkSlot = TREE_TRUNK_SPIRE_SLOT;
+              matSlot = 0;
+            }
+          } else if (c.h < 10.5) {
+            crownSlot = TREE_CROWN_SHRUB_MANTLE_SLOT;
+            trunkSlot = TREE_TRUNK_FORK_SLOT;
+            matSlot = c.seed > 0.5 ? 6 : 7;
+          } else if (c.aut >= 0.72 && c.seed > 0.62) {
+            crownSlot = TREE_CROWN_BROADLEAF_DOME_SLOT;
+            trunkSlot = TREE_TRUNK_FORK_SLOT;
+            matSlot = 4;
+          } else if (c.seed > 0.72) {
+            crownSlot = TREE_CROWN_WEEPING_BIRCH_SLOT;
+            trunkSlot = TREE_TRUNK_FORK_SLOT;
+            matSlot = 5;
+          } else {
+            crownSlot = TREE_CROWN_BROADLEAF_DOME_SLOT;
+            trunkSlot = TREE_TRUNK_FORK_SLOT;
+            matSlot = 3;
+          }
+
+          const tintVar = 0.80 + c.seed * 0.28;
+          const matWord = packTreeMaterialWord(matSlot, tintVar, tintVar * (c.aut > 0.25 ? 0.96 : 1.0), tintVar * 0.94);
+          const boneBase = c.cohort * BONES_PER_TREE;
+          const yaw = c.seed * Math.PI * 2;
+          const crownBase = c.h * (c.con >= 0.55 ? 0.22 : 0.34);
+          const crownH = Math.max(2.0, c.h - crownBase);
+          const refAspect = TREE_CROWN_REF_ASPECTS[crownSlot - 3] ?? 1.25;
+
+          if (c.d2 <= maxTrunkSq && c.h >= 9.0) {
+            const trunkH = c.con >= 0.55 ? c.h * 0.86 : c.h * 0.72;
+            const trunkR = Math.max(0.14, c.h * 0.022);
+            instances.push({
+              x: c.lx,
+              y: c.gy,
+              z: c.lz,
+              scale: [trunkR, trunkH, trunkR],
+              yaw,
+              meshId: MESH_OFFSET_TREES + trunkSlot,
+              boneBase,
+              socketBoneIdx: 0,
+              maxBoneDisp: c.h * 0.08,
+              materialId: matWord,
+            });
+          }
+
+          instances.push({
+            x: c.lx,
+            y: c.gy + crownBase,
+            z: c.lz,
+            scale: [c.cr, crownH / refAspect, c.cr],
+            yaw,
+            meshId: MESH_OFFSET_TREES + crownSlot,
+            boneBase,
+            socketBoneIdx: BONE_UNSKINNED,
+            maxBoneDisp: c.h * 0.08,
+            materialId: matWord,
           });
         }
+
+        activeCount = candidates.length;
+        clusterBridge.setTreeInstances(instances);
       }
 
-      if (candidates.length > capacity) {
-        candidates.sort((a, b) => a.d2 - b.d2);
-        candidates.length = capacity;
+      if (gpuFrame) {
+        ensureAndUploadWindBones(
+          gpuFrame.renderer,
+          gpuFrame.windDirX,
+          gpuFrame.windDirZ,
+          gpuFrame.windSpeed ?? 2.8,
+          gpuFrame.timeS,
+        );
+        const vsmView = opts.vsmShadows?.postShadowView;
+        const useVsm = Boolean(vsmView?.vsmEnabled);
+        clusterBridge.renderMainAndFoldHiZ(
+          gpuFrame.renderer,
+          gpuFrame.camera,
+          {
+            sunDir: env.sunDir,
+            skyLut: clusterSkyLutTex,
+            shadowMap: vsmView?.shadowTex ?? placeholderShadow,
+            cascadeDepthTex: useVsm && vsmView ? (vsmView.vsmPhysicalDepthTex as THREE.DepthTexture) : null,
+            vsmPageTableTex: useVsm && vsmView ? vsmView.vsmPageTableTex : null,
+            biomeEnv: {
+              sunTint: env.sunTint,
+              shadeTint: [env.shadeTint[0] * 0.36, env.shadeTint[1] * 0.36, env.shadeTint[2] * 0.38],
+              wetness: env.wetness ?? 0.2,
+              snow: Math.min(0.18, (env.snow ?? 0.0) * 0.18),
+              hazeScaleHeight: 1600,
+              groundElevation: 0,
+              aerialStrength: 1.0,
+              sunIntensity: 1.0,
+              betaExt: [0.00022, 0.00022, 0.00022],
+              mieAnisotropy: 0.72,
+              cascadeReversedDepth: useVsm && vsmView ? vsmView.cascadeReversedDepth : Boolean(gpuFrame.renderer.reversedDepthBuffer),
+              useCascade: false,
+              useVsm,
+              vsmCanopyTransmittance: useVsm,
+              vsmBasisU: vsmView ? [vsmView.vsmBasisU.x, vsmView.vsmBasisU.y, vsmView.vsmBasisU.z] : [1, 0, 0],
+              vsmBasisV: vsmView ? [vsmView.vsmBasisV.x, vsmView.vsmBasisV.y, vsmView.vsmBasisV.z] : [0, 0, 1],
+              vsmDepthX: vsmView ? vsmView.vsmDepthInfo.x : 160,
+              vsmDepthY: vsmView ? vsmView.vsmDepthInfo.y : 1 / 320,
+              vsmOrigins: vsmView
+                ? vsmView.vsmOrigins.map((v) => [v.x, v.y, v.z, v.w] as const)
+                : [[0, 0, 1, 1], [0, 0, 2, 0.5], [0, 0, 4, 0.25], [0, 0, 8, 0.125], [0, 0, 16, 0.0625]],
+            },
+          },
+          clusterDetail,
+          null,
+          null,
+        );
       }
-
-      const count = candidates.length;
-      for (let i = 0; i < count; i++) {
-        const c = candidates[i];
-        const o = i * 4;
-        built.posScaleData[o] = c.lx;
-        built.posScaleData[o + 1] = c.gy;
-        built.posScaleData[o + 2] = c.lz;
-        built.posScaleData[o + 3] = c.h;
-        built.styleData[o] = c.cr;
-        built.styleData[o + 1] = c.con;
-        built.styleData[o + 2] = c.aut;
-        built.styleData[o + 3] = c.seed;
-      }
-
-      activeCount = count;
-      built.geometry.instanceCount = count;
-      built.posScaleAttr.needsUpdate = true;
-      built.styleAttr.needsUpdate = true;
     },
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: 4, textures: 1 }; // index + vertex + 2 instanced buffers + placeholderSkyView
+      const crCounts = clusterBridge.getGpuResourceCounts();
+      return {
+        buffers: 4 + crCounts.buffers + (windBoneBuf ? 1 : 0),
+        textures: 4 + (ownedNoise ? 1 : 0) + crCounts.textures,
+      };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      windBoneBuf?.destroy();
+      windBoneBuf = null;
+      windBoneDevice = null;
+      clusterBridge.dispose();
+      shellBuilt.geometry.dispose();
+      shellMat.dispose();
+      clusterSkyLutTex.dispose();
       placeholderSkyView.dispose();
-      built.geometry.dispose();
-      mat.dispose();
+      placeholderTerrain.dispose();
+      placeholderFar.dispose();
+      placeholderShadow.dispose();
+      if (ownedNoise) noiseTex.dispose();
     },
   };
-}
-
-function divSub(node: THREE.Node<"float">, subV: number, denom: number) {
-  return mul(sub(node, float(subV)), float(1 / Math.max(1e-4, denom)));
-}
-
-function divScale(node: THREE.Node<"float">, denom: number) {
-  return mul(node, float(1 / Math.max(1e-4, denom)));
 }
