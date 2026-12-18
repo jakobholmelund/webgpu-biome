@@ -133,7 +133,7 @@ export function buildRiverRibbonGeometry(
     );
   };
 
-  const SUBDIV = 4;
+  const SUBDIV = 6;
   for (const chain of chains) {
     const rawPts: ChainPt[] = [];
     const first = chain[0];
@@ -158,32 +158,77 @@ export function buildRiverRibbonGeometry(
     }
 
     const pts: ChainPt[] = [];
+    const snapOffs = [-18, -13.5, -9, -4.5, 0, 4.5, 9, 13.5, 18];
     for (let i = 0; i < rawPts.length - 1; i++) {
       const p0 = rawPts[Math.max(0, i - 1)];
       const p1 = rawPts[i];
       const p2 = rawPts[i + 1];
       const p3 = rawPts[Math.min(rawPts.length - 1, i + 2)];
+      const txRaw = p2.x - p1.x;
+      const tzRaw = p2.z - p1.z;
+      const tLen = Math.hypot(txRaw, tzRaw) || 1;
+      const perpX = -tzRaw / tLen;
+      const perpZ = txRaw / tLen;
+
       for (let subI = 0; subI < SUBDIV; subI++) {
         const t = subI / SUBDIV;
-        const wx = cr(p0.x, p1.x, p2.x, p3.x, t);
-        const wz = cr(p0.z, p1.z, p2.z, p3.z, t);
+        let wx = cr(p0.x, p1.x, p2.x, p3.x, t);
+        let wz = cr(p0.z, p1.z, p2.z, p3.z, t);
         const yLin = p1.y * (1 - t) + p2.y * t;
-        const gLimit = sampleGroundY ? sampleGroundY(wx, wz) + 0.14 : yLin;
-        const prevY = pts.length > 0 ? pts[pts.length - 1].y : yLin;
+        const halfW = p1.halfW * (1 - t) + p2.halfW * t;
+        if (sampleGroundY) {
+          let bestX = wx;
+          let bestZ = wz;
+          let minBed = sampleGroundY(wx, wz);
+          for (const off of snapOffs) {
+            if (off === 0) continue;
+            const sx = wx + perpX * off;
+            const sz = wz + perpZ * off;
+            const sy = sampleGroundY(sx, sz);
+            if (sy < minBed - 0.05) {
+              minBed = sy;
+              bestX = sx;
+              bestZ = sz;
+            }
+          }
+          wx = bestX;
+          wz = bestZ;
+        }
         pts.push({
           x: wx,
           z: wz,
-          y: Math.min(prevY, yLin, gLimit),
-          halfW: p1.halfW * (1 - t) + p2.halfW * t,
+          y: yLin,
+          halfW,
           speed: p1.speed * (1 - t) + p2.speed * t,
           foam: p1.foam * (1 - t) + p2.foam * t,
         });
       }
     }
     const lastRaw = rawPts[rawPts.length - 1];
-    const lastG = sampleGroundY ? sampleGroundY(lastRaw.x, lastRaw.z) + 0.14 : lastRaw.y;
-    const prevLastY = pts.length > 0 ? pts[pts.length - 1].y : lastRaw.y;
-    pts.push({ ...lastRaw, y: Math.min(prevLastY, lastRaw.y, lastG) });
+    pts.push({ ...lastRaw });
+
+    // Smooth lateral thalweg snap trajectories while keeping endpoints pinned, then lock monotonic surface elevation
+    if (sampleGroundY && pts.length >= 3) {
+      for (let pass = 0; pass < 2; pass++) {
+        const xs = pts.map((p) => p.x);
+        const zs = pts.map((p) => p.z);
+        for (let i = 1; i < pts.length - 1; i++) {
+          pts[i].x = 0.25 * xs[i - 1] + 0.5 * xs[i] + 0.25 * xs[i + 1];
+          pts[i].z = 0.25 * zs[i - 1] + 0.5 * zs[i] + 0.25 * zs[i + 1];
+        }
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const bedY = sampleGroundY(p.x, p.z);
+        const waterDepthOffset = Math.min(0.55, 0.16 + p.halfW * 0.04);
+        const targetY = bedY + waterDepthOffset;
+        p.y = i === 0 ? targetY : Math.min(pts[i - 1].y, targetY);
+      }
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        pts[i].y = Math.min(pts[i - 1].y, pts[i].y);
+      }
+    }
 
     // Compute smooth centerline tangents across every station so ribbon corners never twist or pinch
     const dirsX = new Float32Array(pts.length);
@@ -208,12 +253,12 @@ export function buildRiverRibbonGeometry(
         const perpZ = dx;
         const lx = p.x - originWorldX;
         const lz = p.z - originWorldZ;
-        const bankW = p.halfW + 1.4;
+        const bankW = p.halfW + 1.2;
         positions.push(
-          lx - perpX * bankW, p.y - 0.85, lz - perpZ * bankW,
+          lx - perpX * bankW, p.y - 0.65, lz - perpZ * bankW,
           lx - perpX * p.halfW, p.y, lz - perpZ * p.halfW,
           lx + perpX * p.halfW, p.y, lz + perpZ * p.halfW,
-          lx + perpX * bankW, p.y - 0.85, lz + perpZ * bankW,
+          lx + perpX * bankW, p.y - 0.65, lz + perpZ * bankW,
         );
         flows.push(
           dx, dz, p.speed, Math.min(1, p.foam + 0.30),
@@ -301,8 +346,8 @@ export function buildLakeBasinGeometry(
 
 /** Build radial sea-level ocean mesh extending out to `radiusM`. */
 export function buildOceanSkirtGeometry(radiusM = 7680): BuiltWaterGeometry {
-  const rings = [0, 96, 360, 1200, 3200, radiusM];
-  const segs = 48;
+  const rings = [0, 64, 180, 480, 1200, 2800, 5200, radiusM];
+  const segs = 96;
   const positions: number[] = [];
   const flows: number[] = [];
   const indices: number[] = [];
@@ -311,7 +356,7 @@ export function buildOceanSkirtGeometry(radiusM = 7680): BuiltWaterGeometry {
     const rad = rings[r];
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      positions.push(Math.cos(a) * rad, SEA_LEVEL_M - 0.14, Math.sin(a) * rad);
+      positions.push(Math.cos(a) * rad, SEA_LEVEL_M - 0.08, Math.sin(a) * rad);
       flows.push(0.85, 0.52, 0.45, 0.06);
     }
   }
@@ -509,7 +554,7 @@ export function createEndlessWaterSystem(
     const foamAttr = aFlow.w;
 
     const dist = length(sub(vec2(wx, wz), uCamWorldXZ));
-    const rippleFade = exp(mul(dist, float(-0.0055)));
+    const rippleFade = exp(mul(dist, float(isRiver ? -0.0045 : -0.00075)));
 
     const advect = mul(flowDir, mul(flowSpeed, uTime));
     const wcA = sub(vec2(mul(wx, float(0.42)), mul(wz, float(0.42))), mul(advect, float(1.3)));
@@ -523,19 +568,30 @@ export function createEndlessWaterSystem(
     const p1 = add(p1Base, mul(sin(mul(p2, float(0.73))), float(0.85)));
     const p3 = add(p3Base, mul(cos(mul(p4, float(0.68))), float(0.80)));
 
-    const rx = mul(
-      add(
-        add(mul(cos(p1), float(0.016)), mul(sin(mul(p2, float(1.37))), float(0.012))),
-        add(mul(cos(mul(p3, float(1.93))), float(0.009)), mul(sin(mul(p4, float(2.71))), float(0.006))),
+    const swellPhaseA = add(mul(wx, float(0.055)), add(mul(wz, float(0.032)), mul(uTime, float(-0.85))));
+    const swellPhaseB = add(mul(wx, float(-0.028)), add(mul(wz, float(0.062)), mul(uTime, float(-0.62))));
+    const swellRx = isRiver ? float(0) : mul(add(mul(cos(swellPhaseA), float(0.024)), mul(sin(swellPhaseB), float(0.016))), rippleFade);
+    const swellRz = isRiver ? float(0) : mul(add(mul(sin(swellPhaseA), float(0.020)), mul(cos(swellPhaseB), float(0.016))), rippleFade);
+
+    const rx = add(
+      mul(
+        add(
+          add(mul(cos(p1), float(0.016)), mul(sin(mul(p2, float(1.37))), float(0.012))),
+          add(mul(cos(mul(p3, float(1.93))), float(0.009)), mul(sin(mul(p4, float(2.71))), float(0.006))),
+        ),
+        rippleFade,
       ),
-      rippleFade,
+      swellRx,
     );
-    const rz = mul(
-      add(
-        add(mul(sin(p1), float(0.015)), mul(cos(mul(p2, float(1.41))), float(0.012))),
-        add(mul(sin(mul(p3, float(2.07))), float(0.008)), mul(cos(mul(p4, float(2.59))), float(0.006))),
+    const rz = add(
+      mul(
+        add(
+          add(mul(sin(p1), float(0.015)), mul(cos(mul(p2, float(1.41))), float(0.012))),
+          add(mul(sin(mul(p3, float(2.07))), float(0.008)), mul(cos(mul(p4, float(2.59))), float(0.006))),
+        ),
+        rippleFade,
       ),
-      rippleFade,
+      swellRz,
     );
     const nrm = normalize(vec3(rx, float(1), rz));
 
@@ -578,29 +634,43 @@ export function createEndlessWaterSystem(
     const ridgeLit = mul(ridgeBody, add(float(0.38), mul(float(0.62), rimData.a)));
     const reflCol = mix(domeCol, mix(ridgeLit, domeCol, mul(rimData.g, float(0.36))), mul(ridgeMask, float(0.82)));
 
-    // Shallow riverbed depth, cellular solar caustics, shore meniscus foam & Beer-Lambert optical clarity
+    // Shallow riverbed depth, cellular solar caustics, shore/surf foam & Beer-Lambert optical clarity
     const tNode = texture(activeTerrainTex, vec2(mul(wx, uInvAtlasSpan), mul(wz, uInvAtlasSpan)));
     terrainTexNodes.push(tNode);
     const bedY = tNode.level(float(0)).r;
-    const depthM = clamp(sub(positionWorld.y, bedY), float(0.06), float(8.0));
-    const shallowMask = smoothstep(float(2.2), float(0.12), depthM);
-    const shoreFoamBand = smoothstep(float(0.42), float(0.08), depthM);
+    const rawRiverDepth = sub(positionWorld.y, bedY);
+    const riverDepthM = clamp(rawRiverDepth, float(0.02), float(8.0));
+    const rawSeaDepth = clamp(sub(float(SEA_LEVEL_M - 0.04), bedY), float(0.0), float(38.0));
+    const farOceanOpaque = smoothstep(float(1350), float(2450), dist);
+    const seaDepthM = mix(rawSeaDepth, max(rawSeaDepth, float(20.0)), farOceanOpaque);
+    const depthM = isRiver ? riverDepthM : seaDepthM;
+
+    const shallowMask = smoothstep(float(2.2), float(0.10), depthM);
+    const shoreFoamBand = smoothstep(float(0.38), float(0.04), depthM);
 
     const halfVec = normalize(add(uSunDir, viewDir));
     const nDotH = max(float(0), dot(nrm, halfVec));
-    const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.4, 1.15, 0.9));
+    const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.45, 1.18, 0.92));
     const broadSheen = mul(safeSun, mul(pow(nDotH, float(56)), float(0.24)));
-    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 280 : 360)), float(1.15)));
+    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 280 : 380)), float(1.30)));
     const glint = mul(add(broadSheen, tightGlint), add(float(0.25), mul(float(0.75), rippleFade)));
 
     const foamOct1 = sin(mul(p1, float(1.18)));
     const foamOct2 = cos(mul(p3, float(1.64)));
     const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.58)), mul(foamOct2, float(0.42)))));
-    const rapidFoam = clamp(
-      mul(mul(max(foamAttr, mul(shoreFoamBand, float(0.52))), rippleFade), smoothstep(float(0.30), float(0.84), foamNoise)),
+    const riverFoam = clamp(
+      mul(mul(max(foamAttr, mul(shoreFoamBand, float(0.48))), rippleFade), smoothstep(float(0.30), float(0.84), foamNoise)),
       float(0),
       float(0.88),
     );
+    const swashSurf = mul(smoothstep(float(0.55), float(0.04), seaDepthM), add(float(0.55), mul(float(0.45), foamNoise)));
+    const breakerWavePhase = sin(add(sub(mul(seaDepthM, float(5.2)), mul(uTime, float(2.4))), mul(foamNoise, float(3.1))));
+    const breakerBand = mul(
+      mul(smoothstep(float(2.1), float(0.35), seaDepthM), smoothstep(float(0.15), float(0.90), breakerWavePhase)),
+      add(float(0.35), mul(float(0.65), foamNoise)),
+    );
+    const coastalSurf = clamp(mul(max(swashSurf, breakerBand), sub(float(1), farOceanOpaque)), float(0), float(0.92));
+
     const causticWave = abs(sin(add(mul(p2, float(2.1)), sin(mul(p4, float(1.9))))));
     const caustics = mul(mul(safeSun, float(0.18)), mul(pow(causticWave, float(3.0)), mul(shallowMask, rippleFade)));
 
@@ -610,27 +680,33 @@ export function createEndlessWaterSystem(
     const waterSunVis = mix(float(1), vsmWater.x, vsmWater.y);
 
     // Real Beer-Lambert per-channel exponential depth absorption over refracted shallow cobble/sand riverbed
-    const oceanDeepAbsorb = vec3(0.012, 0.145, 0.295);
-    const riverCleanTint = mix(uWaterTint, vec3(0.018, 0.245, 0.395), float(0.72));
-    const effAbsorb = max(mul(uWaterAbsorb, float(2.2)), vec3(1.45, 0.72, 0.38));
-    const beerTransmit = exp(mul(mul(depthM, float(-2.8)), effAbsorb));
-    const shallowSand = vec3(0.30, 0.26, 0.19);
-    const litBed = mul(shallowSand, add(float(0.36), mul(mul(float(0.64), max(float(0.24), uSunDir.y)), waterSunVis)));
+    const cobbleBed = vec3(0.24, 0.21, 0.16);
+    const swashSandBed = vec3(0.28, 0.25, 0.18);
+    const litRiverBed = mul(cobbleBed, add(float(0.36), mul(mul(float(0.64), max(float(0.24), uSunDir.y)), waterSunVis)));
+    const litSeaBed = mul(swashSandBed, add(float(0.42), mul(mul(float(0.58), max(float(0.24), uSunDir.y)), waterSunVis)));
+
+    const riverCleanTint = mix(uWaterTint, vec3(0.015, 0.20, 0.29), float(0.75));
+    const riverEffAbsorb = max(mul(uWaterAbsorb, float(2.0)), vec3(1.85, 0.78, 0.42));
+    const beerTransmit = exp(mul(mul(riverDepthM, float(-2.1)), riverEffAbsorb));
     const riverOpticalBody = mix(
-      mul(riverCleanTint, add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis))),
-      add(litBed, mul(caustics, waterSunVis)),
+      mul(riverCleanTint, add(float(0.44), mul(mul(float(0.56), max(float(0.26), uSunDir.y)), waterSunVis))),
+      add(litRiverBed, mul(caustics, waterSunVis)),
       clamp(beerTransmit, vec3(0), vec3(1)),
     );
-    const oceanDepthFactor = clamp(sub(float(1), exp(mul(depthM, float(-1.25)))), float(0), float(1));
-    const waterBody = isRiver
-      ? riverOpticalBody
-      : mul(
-          mix(litBed, mix(oceanDeepAbsorb, uWaterTint, float(0.26)), oceanDepthFactor),
-          add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis)),
-        );
+
+    // 3-zone coastal ocean bathymetry: wet sand (0..0.9m) -> turquoise littoral shelf (0.8..9.5m) -> deep offshore navy (10+m)
+    const shelfTurquoise = mix(vec3(0.035, 0.36, 0.44), uWaterTint, float(0.24));
+    const offshoreNavy = vec3(0.010, 0.095, 0.22);
+    const shelfBlend = smoothstep(float(0.20), float(1.15), seaDepthM);
+    const deepBlend = smoothstep(float(1.8), float(11.5), seaDepthM);
+    const seaAbsorbTint = mix(mix(litSeaBed, add(shelfTurquoise, mul(caustics, float(0.5))), shelfBlend), offshoreNavy, deepBlend);
+    const oceanOpticalBody = mul(seaAbsorbTint, add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis)));
+
+    const waterBody = isRiver ? riverOpticalBody : oceanOpticalBody;
     let surf = mix(waterBody, mul(reflCol, mix(float(0.58), float(1), waterSunVis)), fresnel);
     surf = add(surf, mul(glint, waterSunVis));
-    surf = mix(surf, vec3(0.84, 0.90, 0.96), rapidFoam);
+    const foamColor = mix(vec3(0.72, 0.78, 0.85), vec3(0.94, 0.97, 1.0), waterSunVis);
+    surf = mix(surf, foamColor, isRiver ? riverFoam : coastalSurf);
 
     const viewDirOut = normalize(sub(positionWorld, cameraPosition));
     const skyHazeDir = normalize(vec3(viewDirOut.x, max(viewDirOut.y, float(0.018)), viewDirOut.z));
@@ -647,9 +723,16 @@ export function createEndlessWaterSystem(
     surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.90)));
 
     mat.colorNode = surf;
-    mat.opacityNode = isRiver
-      ? clamp(add(float(0.56), mul(float(0.41), smoothstep(float(0.04), float(0.28), depthM))), float(0.56), float(0.97))
-      : float(0.97);
+    const riverOpacity = mul(
+      smoothstep(float(0.01), float(0.14), rawRiverDepth),
+      clamp(add(float(0.14), mul(float(0.82), smoothstep(float(0.05), float(1.45), riverDepthM))), float(0.14), float(0.95)),
+    );
+    const oceanOpacity = mix(
+      clamp(smoothstep(float(-0.06), float(0.32), sub(float(SEA_LEVEL_M - 0.02), bedY)), float(0), float(0.98)),
+      float(0.98),
+      farOceanOpaque,
+    );
+    mat.opacityNode = isRiver ? riverOpacity : oceanOpacity;
     if (!isRiver) {
       mat.positionNode = vec3(
         add(positionLocal.x, sub(uCamWorldXZ.x, uOrigin.x)),
@@ -723,14 +806,12 @@ export function createEndlessWaterSystem(
       atlas.sampleAt(wx, wz, false)?.height ?? sampleMacroField(wx, wz, atlas.config).baseElevationM;
 
     const candidateSegs = hydro.segments.filter((seg) => {
-      if (seg.y0 <= SEA_LEVEL_M - 0.5 || seg.y1 <= SEA_LEVEL_M - 0.5) return false;
       const g0 = groundAt(seg.x0, seg.z0);
       const g1 = groundAt(seg.x1, seg.z1);
       const gm = groundAt((seg.x0 + seg.x1) * 0.5, (seg.z0 + seg.z1) * 0.5);
-      const segMidY = (seg.y0 + seg.y1) * 0.5;
-      if (seg.y0 > g0 + 0.65 || seg.y1 > g1 + 0.65 || segMidY > gm + 0.85) return false;
+      if (g0 <= SEA_LEVEL_M - 0.25 && g1 <= SEA_LEVEL_M - 0.25 && gm <= SEA_LEVEL_M - 0.25) return false;
       const segLen = Math.hypot(seg.x1 - seg.x0, seg.z1 - seg.z0);
-      if (seg.order <= 1 && Math.abs(seg.y1 - seg.y0) / Math.max(1, segLen) > 0.22) return false;
+      if (seg.order <= 1 && Math.abs(g1 - g0) / Math.max(1, segLen) > 0.34) return false;
       return true;
     });
     const endpointCounts = new Map<string, number>();
@@ -747,17 +828,25 @@ export function createEndlessWaterSystem(
       const c1 = endpointCounts.get(ptKey(seg.x1, seg.z1)) ?? 0;
       return c0 > 1 || c1 > 1;
     });
-    const groundedLakes = hydro.lakes.filter((lake) => {
-      if (lake.waterY > groundAt(lake.centerX, lake.centerZ) + 1.2) return false;
-      const rimX = Math.max(8, lake.radiusX * 1.15);
-      const rimZ = Math.max(8, lake.radiusZ * 1.15);
-      let rimHigh = 0;
-      if (groundAt(lake.centerX + rimX, lake.centerZ) >= lake.waterY - 0.6) rimHigh++;
-      if (groundAt(lake.centerX - rimX, lake.centerZ) >= lake.waterY - 0.6) rimHigh++;
-      if (groundAt(lake.centerX, lake.centerZ + rimZ) >= lake.waterY - 0.6) rimHigh++;
-      if (groundAt(lake.centerX, lake.centerZ - rimZ) >= lake.waterY - 0.6) rimHigh++;
-      return rimHigh >= 3;
-    });
+    const groundedLakes: LakeBasin[] = [];
+    for (const lake of hydro.lakes) {
+      const centerBed = groundAt(lake.centerX, lake.centerZ);
+      const c = Math.cos(lake.yaw);
+      const s = Math.sin(lake.yaw);
+      let minRimBed = Infinity;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const px = Math.cos(a) * Math.max(6, lake.radiusX * 1.1);
+        const pz = Math.sin(a) * Math.max(6, lake.radiusZ * 1.1);
+        const rx = lake.centerX + (px * c - pz * s);
+        const rz = lake.centerZ + (px * s + pz * c);
+        minRimBed = Math.min(minRimBed, groundAt(rx, rz));
+      }
+      if (minRimBed < centerBed + 0.55) continue;
+      const clampedY = Math.min(lake.waterY, minRimBed - 0.10);
+      if (clampedY < centerBed + 0.35) continue;
+      groundedLakes.push({ ...lake, waterY: clampedY });
+    }
 
     const nextRiver = buildRiverRibbonGeometry(groundedSegs, originWorldX, originWorldZ, groundAt);
     riverMesh.geometry.dispose();
