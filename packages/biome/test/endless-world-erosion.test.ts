@@ -129,7 +129,7 @@ test("Layer1TileAtlas handles toroidal slot wrapping, queued baking, and clean G
     assert.equal(toroidalSlotCoord(5, 4), 1);
 
     const before = atlas.getGpuResourceCounts();
-    assert.equal(before.textures, 2);
+    assert.equal(before.textures, 3);
 
     atlas.enqueueAround(500, 500, 1);
     assert.ok(atlas.stats().pendingCount > 0);

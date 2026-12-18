@@ -129,6 +129,7 @@ export interface EndlessWorld {
   readonly rocks: Rocks;
   readonly flora: Flora;
   readonly grass: Grass;
+  readonly scansReady: Promise<boolean>;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, dtS: number): EndlessWorldTelemetry;
   jumpToProvince(provinceId: ProvinceId, aglM?: number): ProvinceAnchor;
   setCameraPose(worldX: number, worldZ: number, aglM: number, headingRad?: number, pitchRad?: number): void;
@@ -187,7 +188,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   }
 
   const origin = new FloatingOrigin(flight.worldX, flight.worldZ, FLOATING_ORIGIN_STEP_M, 384);
-  const clipmap = createEndlessTerrainClipmap(atlas);
+  const noiseTex = makeSharedNoiseTexture(128);
+  const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex });
   const water = createEndlessWaterSystem(atlas, 2600);
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
 
@@ -284,7 +286,6 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     detail: { rangeScale: 1.2 },
   });
 
-  const noiseTex = makeSharedNoiseTexture(128);
   const grassSources = createEndlessGrassSources(256, 128);
   const grassSpecies = buildEndlessGrassSpecies();
   const grass = createGrass({
@@ -341,6 +342,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   let activeRockCount = 0;
   let activeFloraCount = 0;
   let grassBakedDone = false;
+  let shadowsDirty = true;
+  let lastShadowSunX = 0;
+  let lastShadowSunZ = 0;
 
   const packBufTrees = new Float32Array(MAX_TREE_CAPACITY * TREE_STRIDE);
   const packBufLeans = new Float32Array(MAX_TREE_CAPACITY * 2);
@@ -431,6 +435,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       activeTreeCount = tCount;
       activeRockCount = rCount;
       activeFloraCount = fCount;
+      shadowsDirty = true;
 
       trees.setTrees(packBufTrees.subarray(0, tCount * TREE_STRIDE), {
         leans: packBufLeans.subarray(0, tCount * 2),
@@ -471,6 +476,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     rocks,
     flora,
     grass,
+    scansReady: clipmap.scansReady,
     update(renderer, camera, dtS) {
       if (disposed) return this.getTelemetry();
       const safeDt = Math.max(0.001, Math.min(0.1, dtS));
@@ -569,6 +575,22 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, shift.shifted);
+      if (shadowsDirty || Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08) {
+        shadowsDirty = false;
+        lastShadowSunX = sunDir[0];
+        lastShadowSunZ = sunDir[2];
+        clipmap.updateLocalShadows(
+          flight.worldX,
+          flight.worldZ,
+          origin.worldOriginX,
+          origin.worldOriginZ,
+          sunDir,
+          packBufTrees,
+          activeTreeCount,
+          packBufRocks,
+          activeRockCount,
+        );
+      }
 
       trees.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
       trees.environment.sunTint.set(sunTint[0], sunTint[1], sunTint[2]);

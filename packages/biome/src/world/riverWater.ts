@@ -295,12 +295,18 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
 
     const viewDir = normalize(sub(cameraPosition, positionWorld));
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
-    const fresnel = add(float(0.03), mul(float(0.88), pow(sub(float(1), nDotV), float(5))));
+    const fresnel = add(float(0.04), mul(float(0.90), pow(sub(float(1), nDotV), float(5))));
 
-    const reflCol = mix(uSkyHorizon, uSkyZenith, clamp(nDotV, float(0), float(1)));
+    // Preserve cool upper-sky zenith reflection and prevent sunset tint from turning bays muddy brown
+    const zenithRefl = max(uSkyZenith, vec3(0.16, 0.34, 0.62));
+    const horizRefl = mix(vec3(0.24, 0.39, 0.58), uSkyHorizon, float(0.55));
+    const reflCol = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
+
     const halfVec = normalize(add(uSunDir, viewDir));
-    const specPow = pow(max(float(0), dot(nrm, halfVec)), float(isRiver ? 280 : 420));
-    const glint = mul(uSunTint, mul(specPow, mul(float(1.2), rippleFade)));
+    const nDotH = max(float(0), dot(nrm, halfVec));
+    const broadSheen = mul(uSunTint, mul(pow(nDotH, float(64)), float(0.28)));
+    const tightGlint = mul(uSunTint, mul(pow(nDotH, float(isRiver ? 280 : 380)), float(1.15)));
+    const glint = mul(add(broadSheen, tightGlint), add(float(0.22), mul(float(0.78), rippleFade)));
 
     // Turbulent rapid whitewater + bank foam (faded cleanly over range to prevent Nyquist stripes)
     const foamOct1 = sin(add(mul(waveCoordA.x, float(0.9)), mul(waveCoordA.y, float(0.7))));
@@ -308,14 +314,16 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.6)), mul(foamOct2, float(0.4)))));
     const rapidFoam = clamp(mul(mul(foamAttr, rippleFade), smoothstep(float(0.25), float(0.85), foamNoise)), float(0), float(0.85));
 
-    const baseTint = isRiver ? uWaterTint : mix(uWaterTint, vec3(0.03, 0.14, 0.24), float(0.65));
-    const waterBody = mul(baseTint, add(float(0.45), mul(float(0.55), max(float(0.15), uSunDir.y))));
+    const oceanDeepAbsorb = vec3(0.014, 0.088, 0.185);
+    const riverCleanTint = mix(uWaterTint, vec3(0.025, 0.145, 0.215), float(0.38));
+    const baseTint = isRiver ? riverCleanTint : mix(oceanDeepAbsorb, uWaterTint, float(0.25));
+    const waterBody = mul(baseTint, add(float(0.48), mul(float(0.52), max(float(0.22), uSunDir.y))));
     let surf = mix(waterBody, reflCol, fresnel);
     surf = add(surf, glint);
     surf = mix(surf, vec3(0.88, 0.92, 0.95), rapidFoam);
 
     const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
-    surf = mix(surf, uSkyHorizon, farHaze);
+    surf = mix(surf, horizRefl, farHaze);
 
     mat.colorNode = surf;
     mat.opacityNode = isRiver ? float(0.92) : float(0.95);

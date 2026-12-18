@@ -8,16 +8,21 @@ import {
   cameraPosition,
   clamp,
   cos,
+  div,
   dot,
   exp,
   float,
+  int,
   length,
+  log2,
   max,
   mix,
   mul,
   normalize,
   positionLocal,
   positionWorld,
+  pow,
+  round,
   sin,
   smoothstep,
   sub,
@@ -26,6 +31,10 @@ import {
   vec2,
   vec3,
 } from "three/tsl";
+import { ROCK_STRIDE, acquireRockScanArrays, makePlaceholderRockArrays } from "webgpu-rocks";
+import { TREE_STRIDE } from "webgpu-trees";
+import { WOODLAND_FLOOR_LAYER, acquireBiomeFloorScans, makePlaceholderBiomeFloorScans } from "../floor-scans.ts";
+import { makeSharedNoiseTexture } from "../ground.ts";
 import { LAYER1_CELL_M, type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { fbm2, smoothstep as cpuSmoothstep } from "./noise.ts";
 import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands, type WorldEnvSampler } from "./standSolver.ts";
@@ -175,8 +184,20 @@ export interface EndlessTerrainClipmap {
   readonly group: THREE.Group;
   readonly rings: readonly THREE.Mesh[];
   readonly farCanopyTex: THREE.DataTexture;
+  readonly scansReady: Promise<boolean>;
   setBeerShadowTexture(tex: THREE.Texture | null): void;
   setSkyViewTexture(tex: THREE.Texture | null): void;
+  updateLocalShadows(
+    camWorldX: number,
+    camWorldZ: number,
+    originWorldX: number,
+    originWorldZ: number,
+    sunDir: readonly [number, number, number],
+    treesPacked: Float32Array,
+    treeCount: number,
+    rocksPacked: Float32Array,
+    rockCount: number,
+  ): void;
   update(
     camWorldX: number,
     camWorldZ: number,
@@ -189,10 +210,17 @@ export interface EndlessTerrainClipmap {
   dispose(): void;
 }
 
+const LOCAL_SHADOW_RES = 128;
+const LOCAL_SHADOW_SPAN_M = 640; // 5 m texels covering +/- 320 m around camera
+
 /**
- * Create the 4-ring GPU toroidal terrain clipmap + procedural Ring 2-3 canopy carpet + Johansen erosion filter.
+ * Create the 4-ring GPU toroidal terrain clipmap + procedural Ring 2-3 canopy carpet +
+ * triplanar PBR ground/rock scans + heightfield/crown shadows.
  */
-export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerrainClipmap {
+export function createEndlessTerrainClipmap(
+  atlas: Layer1TileAtlas,
+  opts: { scans?: boolean; noiseTex?: THREE.Texture } = {},
+): EndlessTerrainClipmap {
   const group = new THREE.Group();
   group.name = "endless-terrain-clipmap";
 
@@ -210,14 +238,50 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
   const placeholderBsm = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderBsm.needsUpdate = true;
 
+  const localShadowData = new Uint8Array(LOCAL_SHADOW_RES * LOCAL_SHADOW_RES * 4);
+  localShadowData.fill(255);
+  const localShadowTex = new THREE.DataTexture(
+    localShadowData,
+    LOCAL_SHADOW_RES,
+    LOCAL_SHADOW_RES,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  localShadowTex.minFilter = THREE.LinearFilter;
+  localShadowTex.magFilter = THREE.LinearFilter;
+  localShadowTex.wrapS = THREE.ClampToEdgeWrapping;
+  localShadowTex.wrapT = THREE.ClampToEdgeWrapping;
+  localShadowTex.generateMipmaps = false;
+  localShadowTex.needsUpdate = true;
+
+  const ownedNoise = !opts.noiseTex;
+  const noiseTex = opts.noiseTex ?? makeSharedNoiseTexture(128);
+
+  const rockPlaceholders = makePlaceholderRockArrays();
+  const floorPlaceholders = makePlaceholderBiomeFloorScans();
+  let activeRockAlbedo: THREE.DataArrayTexture = rockPlaceholders.albedo;
+  let activeRockNormal: THREE.DataArrayTexture = rockPlaceholders.normal;
+  let activeFloorAlbedo: THREE.DataArrayTexture = floorPlaceholders.albedo;
+  let activeFloorNormal: THREE.DataArrayTexture = floorPlaceholders.normal;
+  let rockPlaceholdersOwned = true;
+  let floorPlaceholdersOwned = true;
+  let rockScanLease: { release(): void } | null = null;
+  let floorScanLease: { release(): void } | null = null;
+  const uRockScanOn = uniform(0);
+  const uFloorScanOn = uniform(0);
+  const rockScanNodes: Array<{ node: ReturnType<typeof texture>; isNormal: boolean }> = [];
+  const floorScanNodes: Array<{ node: ReturnType<typeof texture>; isNormal: boolean }> = [];
+
   let activeBsmTex: THREE.Texture = placeholderBsm;
 
   const terrainTex = atlas.terrainTex!;
   const hydroTex = atlas.hydroTex!;
+  const biomeSurfaceTex = atlas.biomeSurfaceTex!;
   const atlasSpanM = atlas.worldSpanM;
 
   const uOrigin = uniform(new THREE.Vector2(0, 0));
   const uCamWorld = uniform(new THREE.Vector2(0, 0));
+  const uLocalShadowOrigin = uniform(new THREE.Vector2(-LOCAL_SHADOW_SPAN_M * 0.5, -LOCAL_SHADOW_SPAN_M * 0.5));
   const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
   const uSunTint = uniform(new THREE.Vector3(1.18, 1.06, 0.88));
   const uShadeTint = uniform(new THREE.Vector3(0.48, 0.6, 0.82));
@@ -229,6 +293,9 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
   const uInvAtlasSpan = uniform(1 / atlasSpanM);
   const uInvFarSpan = uniform(1 / farSpanM);
   const uAtlasTexelUv = uniform(LAYER1_CELL_M / atlasSpanM);
+
+  const cosRot = 0.8387;
+  const sinRot = 0.5446;
 
   const ringMeshes: THREE.Mesh[] = [];
   const ringSnaps: Array<{ snapM: number; value: THREE.Vector2 }> = [];
@@ -284,14 +351,16 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
 
     mat.positionNode = vec3(ringXZ.x, finalY, ringXZ.y);
 
-    // Fragment shading: normal from finite differences + soil/rock/canopy carpet + clouds + horizon mist
+    // Fragment shading: normal from finite differences + PBR scans + province mineral palettes + shadows + horizon mist
     const wFragX = add(positionWorld.x, uOrigin.x);
     const wFragZ = add(positionWorld.z, uOrigin.y);
+    const fragXZ = vec2(wFragX, wFragZ);
     const fragUv = vec2(mul(wFragX, uInvAtlasSpan), mul(wFragZ, uInvAtlasSpan));
     const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
 
     const cData = texture(terrainTex, fragUv).level(float(0));
     const hData = texture(hydroTex, fragUv).level(float(0));
+    const bSurf = texture(biomeSurfaceTex, fragUv).level(float(0));
     const fcData = texture(farCanopyTex, fragFarUv).level(float(0));
 
     const hL = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0)))).level(float(0)).r;
@@ -301,47 +370,118 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     const dhdx = divDiff(hR, hL, LAYER1_CELL_M * 2);
     const dhdz = divDiff(hU, hD, LAYER1_CELL_M * 2);
     const terrainNrm = normalize(vec3(dhdx.negate(), float(1), dhdz.negate()));
-    mat.normalNode = terrainNrm;
 
     const slope = sub(float(1), clamp(terrainNrm.y, float(0), float(1)));
-    const fDist = length(sub(vec2(wFragX, wFragZ), uCamWorld));
+    const fDist = length(sub(fragXZ, uCamWorld));
     const riverProx = sub(float(1), smoothstep(float(0.015), float(0.14), hData.g));
     const insol = hData.b;
     const soil = clamp(cData.g, float(0), float(2.5));
     const talus = clamp(cData.b, float(0), float(2.0));
     const elev = cData.r;
 
-    // Geological strata + mineral palettes (warm sandstone/granite vs cool alpine slate)
-    const strataPhase = add(mul(elev, float(0.42)), mul(sin(add(mul(wFragX, float(0.015)), mul(wFragZ, float(0.011)))), float(1.4)));
+    // Seamless macro/micro noise modulation (breaks uniform clay color across mid-distance slopes)
+    const nBroad = texture(noiseTex, mul(fragXZ, float(0.0085))).level(float(0));
+    const nMid = texture(noiseTex, mul(fragXZ, float(0.052))).level(float(0));
+    const macroPatch = add(mul(nBroad.r, float(0.6)), mul(nBroad.g, float(0.4)));
+    const microPatch = add(mul(nMid.r, float(0.55)), mul(nMid.b, float(0.45)));
+    const scanLod = clamp(log2(mul(max(fDist, float(1)), float(0.24))), float(0), float(5));
+
+    // Continuous province mineral traits from `biomeSurfaceTex`
+    const lithWarmth = bSurf.r;
+    const lithLum = bSurf.g;
+    const aridity = bSurf.b;
+    const rockLayerNode = int(clamp(round(mul(bSurf.a, float(5))), float(0), float(4)));
+
+    // Dual-scale domain-warped UVs for photographic PBR scans + steep triplanar cliff projection
+    const rotFloorXZ = vec2(
+      sub(mul(wFragX, float(cosRot)), mul(wFragZ, float(sinRot))),
+      add(mul(wFragX, float(sinRot)), mul(wFragZ, float(cosRot))),
+    );
+    const uvScale = mix(float(0.12), float(0.022), smoothstep(float(35), float(220), fDist));
+    const floorUv = add(mul(rotFloorXZ, uvScale), mul(vec2(nBroad.b, nBroad.a), float(0.28)));
+    const cliffProjUV = vec2(add(mul(add(wFragX, wFragZ), float(0.055)), mul(nBroad.r, float(0.6))), mul(elev, float(0.085)));
+    const rockUv = mix(mul(fragXZ, mul(uvScale, float(0.85))), cliffProjUV, smoothstep(float(0.24), float(0.62), slope));
+
+    const floorAlbNode = texture(activeFloorAlbedo, floorUv);
+    floorScanNodes.push({ node: floorAlbNode, isNormal: false });
+    const floorAlbRaw = floorAlbNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+    const floorNrmNode = texture(activeFloorNormal, floorUv);
+    floorScanNodes.push({ node: floorNrmNode, isNormal: true });
+    const floorNrmRaw = floorNrmNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
+
+    const rockAlbNode = texture(activeRockAlbedo, rockUv);
+    rockScanNodes.push({ node: rockAlbNode, isNormal: false });
+    const rockAlbRaw = rockAlbNode.depth(rockLayerNode).level(scanLod);
+    const rockNrmNode = texture(activeRockNormal, rockUv);
+    rockScanNodes.push({ node: rockNrmNode, isNormal: true });
+    const rockNrmRaw = rockNrmNode.depth(rockLayerNode).level(scanLod);
+
+    const floorLin = pow(max(floorAlbRaw.rgb, vec3(0.015)), vec3(2.2));
+    const rockLin = pow(max(rockAlbRaw.rgb, vec3(0.015)), vec3(2.2));
+    const floorLumGrain = clamp(add(float(0.55), mul(dot(floorLin, vec3(0.2126, 0.7152, 0.0722)), float(1.4))), float(0.45), float(1.45));
+    const rockLumGrain = clamp(add(float(0.48), mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(1.35))), float(0.38), float(1.5));
+
+    // Province lithology palettes: basalt/slate <-> granite <-> chalky karst <-> banded terracotta Navajo sandstone
+    const strataPhase = add(mul(elev, float(0.52)), mul(sub(macroPatch, float(0.5)), float(3.8)));
     const strataBand = mul(float(0.5), add(float(1), sin(strataPhase)));
-    const rockDark = vec3(0.24, 0.23, 0.22);
-    const rockWarm = vec3(0.42, 0.34, 0.27);
-    const rockCol = mix(rockDark, rockWarm, mul(strataBand, add(float(0.35), mul(float(0.65), insol))));
-    const talusCol = vec3(0.34, 0.33, 0.32);
+    const strataFine = mul(float(0.5), add(float(1), cos(mul(strataPhase, float(2.7)))));
 
-    // Vegetated forest floor / turf / litter base
-    const grassHue = mix(vec3(0.16, 0.25, 0.1), vec3(0.28, 0.33, 0.14), insol);
-    const forestDuff = vec3(0.14, 0.12, 0.08);
-    const floorCol = mix(forestDuff, grassHue, smoothstep(float(0.18), float(0.8), insol));
+    const darkBasaltSlate = mix(vec3(0.11, 0.115, 0.125), vec3(0.21, 0.22, 0.24), strataBand);
+    const coolGranite = mix(vec3(0.26, 0.25, 0.24), vec3(0.40, 0.39, 0.37), strataBand);
+    const chalkyKarst = mix(vec3(0.50, 0.48, 0.43), vec3(0.72, 0.69, 0.62), add(mul(strataBand, float(0.65)), mul(strataFine, float(0.35))));
+    const redSandstone = mix(vec3(0.48, 0.19, 0.095), vec3(0.74, 0.40, 0.19), add(mul(strataBand, float(0.6)), mul(strataFine, float(0.4))));
 
-    let albedo = mix(rockCol, floorCol, smoothstep(float(0.08), float(0.38), soil));
-    albedo = mix(albedo, rockCol, smoothstep(float(0.28), float(0.58), slope));
-    albedo = mix(albedo, talusCol, smoothstep(float(0.2), float(0.65), talus));
+    const coolToMid = mix(darkBasaltSlate, coolGranite, smoothstep(float(0.15), float(0.42), lithLum));
+    const midToKarst = mix(coolToMid, chalkyKarst, smoothstep(float(0.58), float(0.86), lithLum));
+    const rockTarget = mix(midToKarst, redSandstone, smoothstep(float(0.55), float(0.90), lithWarmth));
+    const rockScanTint = mul(rockTarget, mix(add(float(0.72), mul(microPatch, float(0.52))), rockLumGrain, uRockScanOn));
+    const rockCol = mix(rockScanTint, mul(rockLin, mix(vec3(1, 1, 1), rockTarget, float(0.55))), mul(uRockScanOn, float(0.42)));
+    const talusCol = mix(mul(rockCol, float(0.88)), vec3(0.32, 0.31, 0.30), float(0.35));
+
+    // Province vegetative/soil floor palette smoothly keyed to aridity + insolation + floor scan grain
+    const humidDuff = mix(vec3(0.085, 0.068, 0.045), vec3(0.13, 0.19, 0.075), smoothstep(float(0.22), float(0.78), insol));
+    const humidMeadow = mix(vec3(0.12, 0.19, 0.08), vec3(0.23, 0.28, 0.11), macroPatch);
+    const humidFloor = mix(humidDuff, humidMeadow, smoothstep(float(0.2), float(0.85), microPatch));
+    const maquisDry = mix(vec3(0.27, 0.25, 0.13), vec3(0.39, 0.33, 0.17), macroPatch);
+    const desertOchre = mix(vec3(0.46, 0.26, 0.14), vec3(0.64, 0.39, 0.22), macroPatch);
+
+    let soilBase = mix(humidFloor, maquisDry, smoothstep(float(0.34), float(0.66), aridity));
+    soilBase = mix(soilBase, desertOchre, smoothstep(float(0.66), float(0.92), aridity));
+    const floorProcGrain = add(float(0.76), mul(microPatch, float(0.48)));
+    const floorCol = mul(soilBase, mix(floorProcGrain, floorLumGrain, mul(uFloorScanOn, sub(float(1), mul(aridity, float(0.55))))));
+
+    const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.07), float(0.34), soil)), smoothstep(float(0.25), float(0.55), slope)), float(0), float(1));
+    let albedo = mix(floorCol, rockCol, cliffMask);
+    albedo = mix(albedo, talusCol, smoothstep(float(0.22), float(0.68), talus));
     // Alluvial river sand & cobble banks
-    albedo = mix(albedo, vec3(0.44, 0.4, 0.33), mul(riverProx, float(0.65)));
+    albedo = mix(albedo, mix(vec3(0.40, 0.36, 0.30), rockCol, float(0.35)), mul(riverProx, float(0.65)));
 
-    // Ring 2-3 Canopy Carpet coloration (organic crown granulation + conifer/broadleaf/autumn mix)
+    // Ring 2-3 Canopy Carpet coloration (organic crown granulation + self-shadowing matched to 3D forest)
     const crownW1 = sin(add(mul(wFragX, float(0.143)), mul(wFragZ, float(0.097))));
     const crownW2 = sin(add(mul(wFragX, float(-0.089)), mul(wFragZ, float(0.167))));
     const crownW3 = cos(sub(mul(wFragX, float(0.231)), mul(wFragZ, float(0.193))));
-    const crownTex = add(float(0.72), mul(float(0.28), add(mul(crownW1, float(0.5)), add(mul(crownW2, float(0.3)), mul(crownW3, float(0.2))))));
-    const coniferCol = mul(vec3(0.055, 0.115, 0.065), crownTex);
-    const leafCol = mul(vec3(0.12, 0.19, 0.075), crownTex);
-    const autumnCol = mul(vec3(0.38, 0.19, 0.06), crownTex);
+    const crownDome = add(float(0.5), mul(float(0.5), add(mul(crownW1, float(0.5)), add(mul(crownW2, float(0.3)), mul(crownW3, float(0.2))))));
+    const crownGapAo = mix(float(0.52), float(1.12), crownDome);
+    const coniferCol = mul(vec3(0.048, 0.105, 0.055), crownGapAo);
+    const leafCol = mul(vec3(0.105, 0.175, 0.068), crownGapAo);
+    const autumnCol = mul(vec3(0.36, 0.18, 0.055), crownGapAo);
     const farBase = mix(leafCol, coniferCol, fcData.b);
     const farCanopyCol = mix(farBase, autumnCol, mul(fcData.a, sub(float(1), fcData.b)));
-    const carpetVis = mul(fcData.g, smoothstep(float(190), float(420), fDist));
-    albedo = mix(albedo, farCanopyCol, clamp(mul(carpetVis, float(0.92)), float(0), float(0.92)));
+    const carpetVis = mul(fcData.g, smoothstep(float(280), float(560), fDist));
+    albedo = mix(albedo, farCanopyCol, clamp(mul(carpetVis, float(0.90)), float(0), float(0.90)));
+
+    // Normal perturbation from photographic scan normals + far-canopy crown domes
+    const scanNrmXY = mix(
+      mul(sub(floorNrmRaw.xy, vec2(0.5, 0.5)), mul(float(1.15), uFloorScanOn)),
+      mul(sub(rockNrmRaw.xy, vec2(0.5, 0.5)), mul(float(1.35), uRockScanOn)),
+      cliffMask,
+    );
+    const detailFade = sub(float(1), smoothstep(float(180), float(900), fDist));
+    const canopyBumpX = mul(mul(sub(crownW1, float(0.5)), float(0.36)), carpetVis);
+    const canopyBumpZ = mul(mul(sub(crownW2, float(0.5)), float(0.36)), carpetVis);
+    const bumpX = add(mul(scanNrmXY.x, detailFade), canopyBumpX);
+    const bumpZ = add(mul(scanNrmXY.y, detailFade), canopyBumpZ);
+    mat.normalNode = normalize(add(terrainNrm, vec3(bumpX, float(0), bumpZ)));
 
     // High-peak alpine snowline (cooler shaded north faces hold snow lower)
     const snowThresh = add(float(148), mul(insol, float(42)));
@@ -350,6 +490,34 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
       sub(float(1), smoothstep(float(0.35), float(0.62), slope)),
     );
     albedo = mix(albedo, vec3(0.86, 0.89, 0.94), clamp(snowMask, float(0), float(0.95)));
+
+    // 6-step directional heightfield ray-march self-shadowing across ridges, canyons, and gorges
+    const sunHorizLen = max(length(vec2(uSunDir.x, uSunDir.z)), float(0.08));
+    const sunStepDir = vec2(uSunDir.x, uSunDir.z).div(sunHorizLen);
+    const sunSlope = max(uSunDir.y, float(0.16)).div(sunHorizLen);
+    const rayStepAt = (distM: number) => {
+      const sTap = texture(terrainTex, add(fragUv, mul(sunStepDir, float(distM).mul(uInvAtlasSpan)))).level(float(0)).r;
+      return sub(sub(sTap, elev), mul(sunSlope, float(distM))).div(max(float(4), float(distM * 0.14)));
+    };
+    let maxHorizEx = rayStepAt(22);
+    maxHorizEx = max(maxHorizEx, rayStepAt(52));
+    maxHorizEx = max(maxHorizEx, rayStepAt(105));
+    maxHorizEx = max(maxHorizEx, rayStepAt(185));
+    maxHorizEx = max(maxHorizEx, rayStepAt(300));
+    maxHorizEx = max(maxHorizEx, rayStepAt(460));
+    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(0.55), maxHorizEx), float(0.82)));
+
+    // Local tree & boulder directional shadow + contact AO (`localShadowTex`, +/- 320 m around camera)
+    const localShadowUv = clamp(
+      div(sub(fragXZ, uLocalShadowOrigin), float(LOCAL_SHADOW_SPAN_M)),
+      vec2(0.01, 0.01),
+      vec2(0.99, 0.99),
+    );
+    const lShadRaw = texture(localShadowTex, localShadowUv).level(float(0));
+    const lShadFade = smoothstep(float(230), float(310), fDist);
+    const localCrownSun = mix(lShadRaw.r, float(1), lShadFade);
+    const localContactAo = mix(lShadRaw.g, float(1), lShadFade);
+    const farCanopyGroundAo = mix(float(1), float(0.58), clamp(fcData.g, float(0), float(1)));
 
     // Real-time BeerShadowMap cloud gobo attenuation
     const relBsm = sub(vec3(wFragX, elev, wFragZ), vec3(float(0), uBsmParams.z, float(0)));
@@ -361,9 +529,11 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.55))), uBsmParams.w);
 
     const nDotL = max(float(0), dot(terrainNrm, uSunDir));
+    const directSun = mul(nDotL, mul(cloudShadow, mul(terrainSun, localCrownSun)));
+    const ambientOcclusion = mul(localContactAo, farCanopyGroundAo);
     const lit = add(
-      mul(uSunTint, mul(nDotL, mul(cloudShadow, float(0.95)))),
-      mul(uShadeTint, add(float(0.36), mul(float(0.42), terrainNrm.y))),
+      mul(uSunTint, mul(directSun, float(1.02))),
+      mul(uShadeTint, mul(add(float(0.32), mul(float(0.46), terrainNrm.y)), ambientOcclusion)),
     );
     const shaded = mul(albedo, lit);
 
@@ -422,10 +592,53 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     farCanopyTex.needsUpdate = true;
   };
 
+  const rockScanPromise: Promise<boolean> =
+    opts.scans === false
+      ? Promise.resolve(false)
+      : acquireRockScanArrays().then((lease) => {
+          if (!lease) return false;
+          if (disposed) {
+            lease.release();
+            return false;
+          }
+          rockScanLease = lease;
+          activeRockAlbedo = lease.arrays.albedo;
+          activeRockNormal = lease.arrays.normal;
+          for (const s of rockScanNodes) s.node.value = s.isNormal ? activeRockNormal : activeRockAlbedo;
+          uRockScanOn.value = 1;
+          rockPlaceholders.albedo.dispose();
+          rockPlaceholders.normal.dispose();
+          rockPlaceholdersOwned = false;
+          return true;
+        });
+
+  const floorScanPromise: Promise<boolean> =
+    opts.scans === false
+      ? Promise.resolve(false)
+      : acquireBiomeFloorScans().then((lease) => {
+          if (!lease) return false;
+          if (disposed) {
+            lease.release();
+            return false;
+          }
+          floorScanLease = lease;
+          activeFloorAlbedo = lease.arrays.albedo;
+          activeFloorNormal = lease.arrays.normal;
+          for (const s of floorScanNodes) s.node.value = s.isNormal ? activeFloorNormal : activeFloorAlbedo;
+          uFloorScanOn.value = 1;
+          floorPlaceholders.albedo.dispose();
+          floorPlaceholders.normal.dispose();
+          floorPlaceholdersOwned = false;
+          return true;
+        });
+
+  const scansReady = Promise.all([rockScanPromise, floorScanPromise]).then(([r, f]) => Boolean(r || f));
+
   return {
     group,
     rings: ringMeshes,
     farCanopyTex,
+    scansReady,
     setBeerShadowTexture(tex) {
       activeBsmTex = tex ?? placeholderBsm;
       for (const n of bsmTexNodes) n.value = activeBsmTex;
@@ -433,6 +646,67 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     },
     setSkyViewTexture() {
       // Reserved for future LUT ambient bounce without adding fragment texture bindings
+    },
+    updateLocalShadows(camWorldX, camWorldZ, originWorldX, originWorldZ, sunDir, treesPacked, treeCount, rocksPacked, rockCount) {
+      if (disposed) return;
+      const cellM = LOCAL_SHADOW_SPAN_M / LOCAL_SHADOW_RES;
+      const snapOriginX = Math.round((camWorldX - LOCAL_SHADOW_SPAN_M * 0.5) / 16) * 16;
+      const snapOriginZ = Math.round((camWorldZ - LOCAL_SHADOW_SPAN_M * 0.5) / 16) * 16;
+      uLocalShadowOrigin.value.set(snapOriginX, snapOriginZ);
+      localShadowData.fill(255);
+
+      const sunY = Math.max(0.26, sunDir[1]);
+      const shadowSlopeX = -sunDir[0] / sunY;
+      const shadowSlopeZ = -sunDir[2] / sunY;
+
+      const splatDisc = (wx: number, wz: number, radM: number, minVal: number, channelOffset: number) => {
+        const fx = (wx - snapOriginX) / cellM;
+        const fz = (wz - snapOriginZ) / cellM;
+        const rCells = Math.ceil(radM / cellM);
+        const ix0 = Math.max(0, Math.floor(fx - rCells));
+        const ix1 = Math.min(LOCAL_SHADOW_RES - 1, Math.ceil(fx + rCells));
+        const iz0 = Math.max(0, Math.floor(fz - rCells));
+        const iz1 = Math.min(LOCAL_SHADOW_RES - 1, Math.ceil(fz + rCells));
+        const invR = 1 / Math.max(1.5, radM);
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const dz = (iz + 0.5) * cellM + snapOriginZ - wz;
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const dx = (ix + 0.5) * cellM + snapOriginX - wx;
+            const d = Math.hypot(dx, dz) * invR;
+            if (d >= 1) continue;
+            const w = 1 - d * d * (3 - 2 * d);
+            const target = Math.round((1 - (1 - minVal) * w) * 255);
+            const p = (iz * LOCAL_SHADOW_RES + ix) * 4 + channelOffset;
+            if (target < localShadowData[p]) localShadowData[p] = target;
+          }
+        }
+      };
+
+      for (let i = 0; i < treeCount; i++) {
+        const o = i * TREE_STRIDE;
+        const ly = treesPacked[o + 1];
+        if (ly < -100) continue;
+        const wx = treesPacked[o] + originWorldX;
+        const wz = treesPacked[o + 2] + originWorldZ;
+        const h = Number.isFinite(treesPacked[o + 4]) ? treesPacked[o + 4] : 14;
+        const cr = Number.isFinite(treesPacked[o + 5]) ? treesPacked[o + 5] : h * 0.28;
+        splatDisc(wx, wz, Math.max(4.5, cr * 1.1), 0.44, 1); // under-canopy contact AO
+        splatDisc(wx + shadowSlopeX * h * 0.48, wz + shadowSlopeZ * h * 0.48, Math.max(5.5, cr * 1.25), 0.28, 0);
+      }
+
+      for (let i = 0; i < rockCount; i++) {
+        const o = i * ROCK_STRIDE;
+        const ly = rocksPacked[o + 1];
+        if (ly < -100) continue;
+        const wx = rocksPacked[o] + originWorldX;
+        const wz = rocksPacked[o + 2] + originWorldZ;
+        const hS = Number.isFinite(rocksPacked[o + 4]) ? rocksPacked[o + 4] : 1.5;
+        const rS = Number.isFinite(rocksPacked[o + 5]) ? rocksPacked[o + 5] : 2.0;
+        splatDisc(wx, wz, Math.max(3.5, rS * 1.4), 0.52, 1);
+        splatDisc(wx + shadowSlopeX * hS * 0.9, wz + shadowSlopeZ * hS * 0.9, Math.max(4.0, rS * 1.5), 0.36, 0);
+      }
+
+      localShadowTex.needsUpdate = true;
     },
     update(camWorldX, camWorldZ, originWorldX, originWorldZ, sampler, env) {
       if (disposed) return;
@@ -487,13 +761,25 @@ export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerr
     },
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: geometries.length * 2, textures: 2 }; // farCanopyTex + placeholderBsm
+      return { buffers: geometries.length * 2, textures: 4 }; // farCanopyTex + placeholderBsm + localShadowTex + noise
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       farCanopyTex.dispose();
       placeholderBsm.dispose();
+      localShadowTex.dispose();
+      if (ownedNoise) noiseTex.dispose();
+      if (rockPlaceholdersOwned) {
+        rockPlaceholders.albedo.dispose();
+        rockPlaceholders.normal.dispose();
+      }
+      if (floorPlaceholdersOwned) {
+        floorPlaceholders.albedo.dispose();
+        floorPlaceholders.normal.dispose();
+      }
+      rockScanLease?.release();
+      floorScanLease?.release();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       l2Cache.clear();

@@ -14,12 +14,22 @@ import {
   type Layer1TileData,
   solveLayer1TileCpu,
 } from "./erosionGpu.ts";
-import { type MacroWorldConfig } from "./macro.ts";
-import { clamp01, lerp } from "./noise.ts";
+import { LITHOLOGY_SPECS, type LithologyId, type MacroWorldConfig, sampleMacroField } from "./macro.ts";
+import { clamp01, lerp, smoothstep } from "./noise.ts";
 import { type BasinHydrology } from "./riverGraph.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
 
 export const ATLAS_DEFAULT_SLOTS_PER_SIDE = 16;
+export const LAYER1_BIOME_SURFACE_RES = 64; // 16 m texels per 1,024 m tile
+
+const LITHOLOGY_MINERAL_PROPS: Record<LithologyId, { warmth: number; lum: number }> = {
+  granite: { warmth: 0.42, lum: 0.48 },
+  limestoneKarst: { warmth: 0.52, lum: 0.90 },
+  basalt: { warmth: 0.08, lum: 0.16 },
+  redSandstone: { warmth: 0.96, lum: 0.56 },
+  glacialSlate: { warmth: 0.14, lum: 0.28 },
+  alluvialSand: { warmth: 0.72, lum: 0.76 },
+};
 
 export interface Layer1AtlasOptions extends Layer1SolveOptions {
   /** Number of toroidal tile slots per axis (`16` = 16 km x 16 km @ 4 m; `8` = 8 km x 8 km lightweight). */
@@ -53,9 +63,11 @@ export class Layer1TileAtlas {
   readonly config: MacroWorldConfig;
   readonly slotsPerSide: number;
   readonly atlasPxPerSide: number;
+  readonly surfacePxPerSide: number;
   readonly worldSpanM: number;
   readonly terrainTex: THREE.DataTexture | null;
   readonly hydroTex: THREE.DataTexture | null;
+  readonly biomeSurfaceTex: THREE.DataTexture | null;
 
   private readonly solveOpts: Layer1SolveOptions;
   private readonly maxBakesPerFrame: number;
@@ -73,6 +85,7 @@ export class Layer1TileAtlas {
     this.config = { ...config };
     this.slotsPerSide = Math.max(4, Math.min(16, Math.floor(opts.slotsPerSide ?? ATLAS_DEFAULT_SLOTS_PER_SIDE)));
     this.atlasPxPerSide = this.slotsPerSide * LAYER1_INTERIOR_RES;
+    this.surfacePxPerSide = this.slotsPerSide * LAYER1_BIOME_SURFACE_RES;
     this.worldSpanM = this.slotsPerSide * LAYER1_TILE_M;
     this.maxBakesPerFrame = Math.max(1, opts.maxBakesPerFrame ?? 1);
     this.solveOpts = {
@@ -115,9 +128,25 @@ export class Layer1TileAtlas {
       this.hydroTex.wrapS = THREE.RepeatWrapping;
       this.hydroTex.wrapT = THREE.RepeatWrapping;
       this.hydroTex.generateMipmaps = false;
+
+      const surfaceTotalTexels = this.surfacePxPerSide * this.surfacePxPerSide;
+      const surfaceBuf = new Uint8Array(surfaceTotalTexels * 4);
+      this.biomeSurfaceTex = new THREE.DataTexture(
+        surfaceBuf,
+        this.surfacePxPerSide,
+        this.surfacePxPerSide,
+        THREE.RGBAFormat,
+        THREE.UnsignedByteType,
+      );
+      this.biomeSurfaceTex.minFilter = THREE.LinearFilter;
+      this.biomeSurfaceTex.magFilter = THREE.LinearFilter;
+      this.biomeSurfaceTex.wrapS = THREE.RepeatWrapping;
+      this.biomeSurfaceTex.wrapT = THREE.RepeatWrapping;
+      this.biomeSurfaceTex.generateMipmaps = false;
     } else {
       this.terrainTex = null;
       this.hydroTex = null;
+      this.biomeSurfaceTex = null;
     }
   }
 
@@ -315,6 +344,44 @@ export class Layer1TileAtlas {
       this.terrainTex.needsUpdate = true;
       this.hydroTex.needsUpdate = true;
     }
+
+    this.bakeBiomeSurfaceSlot(tile.tx, tile.tz);
+  }
+
+  /** Pack 64x64 lithology warmth/luminance, aridity, and rock-layer hints into `biomeSurfaceTex` for tile `(tx, tz)`. */
+  bakeBiomeSurfaceSlot(tx: number, tz: number): void {
+    if (!this.biomeSurfaceTex) return;
+    const sx = toroidalSlotCoord(tx, this.slotsPerSide);
+    const sz = toroidalSlotCoord(tz, this.slotsPerSide);
+    const xStart = sx * LAYER1_BIOME_SURFACE_RES;
+    const zStart = sz * LAYER1_BIOME_SURFACE_RES;
+    const atlasW = this.surfacePxPerSide;
+    const dst = this.biomeSurfaceTex.image.data as Uint8Array;
+    const cellM = LAYER1_TILE_M / LAYER1_BIOME_SURFACE_RES;
+
+    for (let iz = 0; iz < LAYER1_BIOME_SURFACE_RES; iz++) {
+      const wz = tz * LAYER1_TILE_M + (iz + 0.5) * cellM;
+      for (let ix = 0; ix < LAYER1_BIOME_SURFACE_RES; ix++) {
+        const wx = tx * LAYER1_TILE_M + (ix + 0.5) * cellM;
+        const m = sampleMacroField(wx, wz, this.config);
+        const p0 = LITHOLOGY_MINERAL_PROPS[m.lithology];
+        const p1 = LITHOLOGY_MINERAL_PROPS[m.secondaryLithology];
+        const warmth = lerp(p0.warmth, p1.warmth, m.lithologyBlend);
+        const lum = lerp(p0.lum, p1.lum, m.lithologyBlend);
+        const baseDry = 1 - smoothstep(0.08, 0.56, m.precipitation);
+        const tempDryBoost = 0.72 + 0.35 * smoothstep(8, 25, m.tempC);
+        const lithDryBoost = m.lithology === "redSandstone" ? 1.15 : m.lithology === "limestoneKarst" ? 1.08 : 1.0;
+        const aridity = clamp01(baseDry * tempDryBoost * lithDryBoost);
+        const layerHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 4);
+
+        const o = ((zStart + iz) * atlasW + (xStart + ix)) * 4;
+        dst[o] = Math.round(clamp01(warmth) * 255);
+        dst[o + 1] = Math.round(clamp01(lum) * 255);
+        dst[o + 2] = Math.round(aridity * 255);
+        dst[o + 3] = Math.round(layerHint * 255);
+      }
+    }
+    this.biomeSurfaceTex.needsUpdate = true;
   }
 
   /** Convenience UV helper converting world `(x, z)` to toroidal normalized `[0, 1]^2` atlas UV. */
@@ -337,7 +404,7 @@ export class Layer1TileAtlas {
 
   getGpuResourceCounts(): Layer1GpuResourceCounts {
     if (this.disposed) return { buffers: 0, textures: 0 };
-    const textures = (this.terrainTex ? 1 : 0) + (this.hydroTex ? 1 : 0);
+    const textures = (this.terrainTex ? 1 : 0) + (this.hydroTex ? 1 : 0) + (this.biomeSurfaceTex ? 1 : 0);
     return { buffers: 0, textures };
   }
 
@@ -346,6 +413,7 @@ export class Layer1TileAtlas {
     this.disposed = true;
     this.terrainTex?.dispose();
     this.hydroTex?.dispose();
+    this.biomeSurfaceTex?.dispose();
     this.residentMap.clear();
     this.pendingQueue.length = 0;
     this.pendingSet.clear();
