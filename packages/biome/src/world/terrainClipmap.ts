@@ -583,12 +583,24 @@ export function createEndlessTerrainClipmap(
     const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.08), float(0.36), soil)), smoothstep(float(0.22), float(0.52), slope)), float(0), float(1));
     let albedo = mix(floorCol, rockCol, cliffMask);
     albedo = mix(albedo, talusCol, smoothstep(float(0.22), float(0.68), talus));
-    // Alluvial river sand, cobble banks, and wet porous shoreline darkening + specular sheen
-    albedo = mix(albedo, mix(vec3(0.42, 0.37, 0.30), rockCol, float(0.35)), mul(riverProx, float(0.65)));
-    const coastalWet = sub(float(1), smoothstep(float(0.0), float(1.8), abs(sub(elev, float(0.15)))));
-    const wetBand = clamp(max(mul(riverProx, float(0.92)), mul(coastalWet, float(0.85))), float(0), float(1));
-    albedo = mul(albedo, mix(float(1.0), float(0.46), wetBand));
-    mat.roughnessNode = mix(mix(float(0.90), float(0.76), cliffMask), float(0.15), wetBand);
+    // Alluvial riverbed cobble/sand bed + tight 0..0.95 m wet shoreline rim darkening & specular sheen
+    const valleyFlatMask = sub(float(1), smoothstep(float(0.08), float(0.18), slope));
+    const channelMask = mul(valleyFlatMask, sub(float(1), smoothstep(float(0.008), float(0.048), hData.g)));
+    const cobbleBed = mul(
+      mix(vec3(0.42, 0.37, 0.29), rockCol, float(0.45)),
+      add(float(0.86), mul(microPatch, float(0.28))),
+    );
+    const waterSurfY = cData.a;
+    const hasWaterHere = mul(valleyFlatMask, smoothstep(float(-500), float(-100), waterSurfY));
+    albedo = mix(albedo, cobbleBed, mul(mul(channelMask, hasWaterHere), float(0.68)));
+    const nearWaterLevel = mul(
+      hasWaterHere,
+      sub(float(1), smoothstep(float(-0.15), float(0.85), sub(elev, waterSurfY))),
+    );
+    const coastalWet = sub(float(1), smoothstep(float(0.0), float(1.15), abs(sub(elev, float(0.15)))));
+    const wetBand = clamp(max(mul(nearWaterLevel, float(0.65)), mul(coastalWet, float(0.85))), float(0), float(1));
+    albedo = mul(albedo, mix(float(1.0), float(0.68), wetBand));
+    mat.roughnessNode = mix(mix(float(0.90), float(0.76), cliffMask), float(0.16), wetBand);
 
     // Ring 2-3 Canopy Carpet coloration (organic crown granulation + self-shadowing matched to 3D forest)
     const crownW1 = sin(add(mul(wFragX, float(0.143)), mul(wFragZ, float(0.097))));

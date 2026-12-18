@@ -392,6 +392,7 @@ export function createEndlessWaterSystem(
   const uSkyZenith = uniform(new THREE.Vector3(0.14, 0.34, 0.68));
   const uSkyHorizon = uniform(new THREE.Vector3(0.55, 0.68, 0.85));
   const uWaterTint = uniform(new THREE.Vector3(0.06, 0.24, 0.26));
+  const uWaterAbsorb = uniform(new THREE.Vector3(0.42, 0.18, 0.13));
   const uSkyViewOn = uniform(0);
   const uInvAtlasSpan = uniform(1 / Math.max(1, atlas.worldSpanM));
   const uSkylineGrid = uniform(new THREE.Vector4(-1500, -1500, 1 / 1000, 4)); // originX, originZ, invCellM, gridDim
@@ -511,20 +512,28 @@ export function createEndlessWaterSystem(
     const rippleFade = exp(mul(dist, float(-0.0055)));
 
     const advect = mul(flowDir, mul(flowSpeed, uTime));
-    const waveCoordA = sub(vec2(mul(wx, float(0.24)), mul(wz, float(0.24))), mul(advect, float(1.1)));
-    const waveCoordB = add(vec2(mul(wx, float(0.58)), mul(wz, float(0.58))), mul(advect, float(0.8)));
+    const wcA = sub(vec2(mul(wx, float(0.42)), mul(wz, float(0.42))), mul(advect, float(1.3)));
+    const wcB = add(vec2(mul(wx, float(1.05)), mul(wz, float(1.05))), mul(advect, float(0.85)));
+
+    // Subtle multi-scale capillary + swell ripples (eliminates wide chevron stripes)
+    const p1Base = add(mul(wcA.x, float(0.927)), mul(wcA.y, float(0.375)));
+    const p2 = add(mul(wcA.x, float(-0.629)), mul(wcA.y, float(0.777)));
+    const p3Base = sub(mul(wcB.x, float(0.454)), mul(wcB.y, float(0.891)));
+    const p4 = add(mul(wcB.x, float(0.809)), mul(wcB.y, float(0.588)));
+    const p1 = add(p1Base, mul(sin(mul(p2, float(0.73))), float(0.85)));
+    const p3 = add(p3Base, mul(cos(mul(p4, float(0.68))), float(0.80)));
 
     const rx = mul(
       add(
-        mul(cos(add(waveCoordA.x, mul(waveCoordA.y, float(0.37)))), float(0.05)),
-        mul(sin(sub(mul(waveCoordB.x, float(0.6)), waveCoordB.y)), float(0.025)),
+        add(mul(cos(p1), float(0.016)), mul(sin(mul(p2, float(1.37))), float(0.012))),
+        add(mul(cos(mul(p3, float(1.93))), float(0.009)), mul(sin(mul(p4, float(2.71))), float(0.006))),
       ),
       rippleFade,
     );
     const rz = mul(
       add(
-        mul(sin(sub(waveCoordA.y, mul(waveCoordA.x, float(0.41)))), float(0.05)),
-        mul(cos(add(waveCoordB.y, mul(waveCoordB.x, float(0.55)))), float(0.025)),
+        add(mul(sin(p1), float(0.015)), mul(cos(mul(p2, float(1.41))), float(0.012))),
+        add(mul(sin(mul(p3, float(2.07))), float(0.008)), mul(cos(mul(p4, float(2.59))), float(0.006))),
       ),
       rippleFade,
     );
@@ -532,19 +541,19 @@ export function createEndlessWaterSystem(
 
     const viewDir = normalize(sub(cameraPosition, positionWorld));
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
-    const fresnel = add(float(0.06), mul(float(0.88), pow(sub(float(1), nDotV), float(5))));
+    const fresnel = add(float(0.04), mul(float(0.76), pow(sub(float(1), nDotV), float(4.5))));
 
     // Custom sky reflection & Hillaire SkyViewLUT dome + Beer-Lambert water absorption
-    const zenithRefl = max(mul(uSkyZenith, float(0.52)), vec3(0.11, 0.24, 0.45));
-    const horizRefl = mix(vec3(0.20, 0.34, 0.52), mul(uSkyHorizon, float(0.52)), float(0.55));
+    const zenithRefl = max(mul(uSkyZenith, float(0.62)), vec3(0.09, 0.25, 0.50));
+    const horizRefl = mix(vec3(0.16, 0.34, 0.54), mul(uSkyHorizon, float(0.56)), float(0.45));
     const fallbackRefl = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
 
     const reflVec = sub(mul(nrm, mul(float(2), dot(nrm, viewDir))), viewDir);
     const reflSkyDir = normalize(vec3(reflVec.x, max(reflVec.y, float(0.02)), reflVec.z));
     const skyReflNode = texture(placeholderSkyView, vec2(0.5, 0.5));
     skyViewTexNodes.push(skyReflNode);
-    const lutReflRaw = clamp(sampleSkyViewLutTsl(skyReflNode, reflSkyDir), vec3(0.04), vec3(1.25));
-    const domeCol = mix(fallbackRefl, mix(fallbackRefl, lutReflRaw, float(0.65)), uSkyViewOn);
+    const lutReflRaw = clamp(sampleSkyViewLutTsl(skyReflNode, reflSkyDir), vec3(0.05), vec3(1.15));
+    const domeCol = mix(fallbackRefl, mix(fallbackRefl, lutReflRaw, float(0.45)), uSkyViewOn);
 
     // 128-bearing multi-elevation skyline reflection (bilinear over 4x4 region cells, zero extra passes)
     const bearingU = add(mul(atan(reflVec.z, reflVec.x), float(0.15915494)), float(0.5));
@@ -580,38 +589,48 @@ export function createEndlessWaterSystem(
     const halfVec = normalize(add(uSunDir, viewDir));
     const nDotH = max(float(0), dot(nrm, halfVec));
     const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.4, 1.15, 0.9));
-    const broadSheen = mul(safeSun, mul(pow(nDotH, float(48)), float(0.22)));
-    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 240 : 320)), float(0.95)));
+    const broadSheen = mul(safeSun, mul(pow(nDotH, float(56)), float(0.24)));
+    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 280 : 360)), float(1.15)));
     const glint = mul(add(broadSheen, tightGlint), add(float(0.25), mul(float(0.75), rippleFade)));
 
-    const foamOct1 = sin(add(mul(waveCoordA.x, float(0.9)), mul(waveCoordA.y, float(0.7))));
-    const foamOct2 = cos(sub(mul(waveCoordA.x, float(1.5)), mul(waveCoordA.y, float(1.2))));
-    const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.6)), mul(foamOct2, float(0.4)))));
+    const foamOct1 = sin(mul(p1, float(1.18)));
+    const foamOct2 = cos(mul(p3, float(1.64)));
+    const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.58)), mul(foamOct2, float(0.42)))));
     const rapidFoam = clamp(
-      mul(mul(max(foamAttr, mul(shoreFoamBand, float(0.55))), rippleFade), smoothstep(float(0.28), float(0.85), foamNoise)),
+      mul(mul(max(foamAttr, mul(shoreFoamBand, float(0.52))), rippleFade), smoothstep(float(0.30), float(0.84), foamNoise)),
       float(0),
-      float(0.85),
+      float(0.88),
     );
-    const causticWave = abs(sin(add(mul(waveCoordB.x, float(2.1)), sin(mul(waveCoordB.y, float(1.9))))));
-    const caustics = mul(mul(safeSun, float(0.16)), mul(pow(causticWave, float(3.0)), mul(shallowMask, rippleFade)));
+    const causticWave = abs(sin(add(mul(p2, float(2.1)), sin(mul(p4, float(1.9))))));
+    const caustics = mul(mul(safeSun, float(0.18)), mul(pow(causticWave, float(3.0)), mul(shallowMask, rippleFade)));
 
     const vsmWater = opts.vsmShadows
       ? opts.vsmShadows.sampleVsmAt(add(positionWorld, vec3(float(0), float(0.05), float(0))), float(0.0022))
       : vec2(float(1), float(0));
     const waterSunVis = mix(float(1), vsmWater.x, vsmWater.y);
 
-    const oceanDeepAbsorb = vec3(0.014, 0.095, 0.195);
-    const riverCleanTint = mix(uWaterTint, vec3(0.025, 0.15, 0.22), float(0.45));
-    const depthAbsorb = clamp(sub(float(1), exp(mul(depthM, float(-0.78)))), float(0), float(1));
-    const shallowSand = vec3(0.18, 0.20, 0.15);
-    const baseTint = isRiver ? mix(shallowSand, riverCleanTint, depthAbsorb) : mix(oceanDeepAbsorb, uWaterTint, float(0.2));
-    const waterBody = add(
-      mul(baseTint, add(float(0.42), mul(mul(float(0.58), max(float(0.22), uSunDir.y)), waterSunVis))),
-      mul(caustics, waterSunVis),
+    // Real Beer-Lambert per-channel exponential depth absorption over refracted shallow cobble/sand riverbed
+    const oceanDeepAbsorb = vec3(0.012, 0.145, 0.295);
+    const riverCleanTint = mix(uWaterTint, vec3(0.018, 0.245, 0.395), float(0.72));
+    const effAbsorb = max(mul(uWaterAbsorb, float(2.2)), vec3(1.45, 0.72, 0.38));
+    const beerTransmit = exp(mul(mul(depthM, float(-2.8)), effAbsorb));
+    const shallowSand = vec3(0.30, 0.26, 0.19);
+    const litBed = mul(shallowSand, add(float(0.36), mul(mul(float(0.64), max(float(0.24), uSunDir.y)), waterSunVis)));
+    const riverOpticalBody = mix(
+      mul(riverCleanTint, add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis))),
+      add(litBed, mul(caustics, waterSunVis)),
+      clamp(beerTransmit, vec3(0), vec3(1)),
     );
-    let surf = mix(waterBody, mul(reflCol, mix(float(0.55), float(1), waterSunVis)), fresnel);
+    const oceanDepthFactor = clamp(sub(float(1), exp(mul(depthM, float(-1.25)))), float(0), float(1));
+    const waterBody = isRiver
+      ? riverOpticalBody
+      : mul(
+          mix(litBed, mix(oceanDeepAbsorb, uWaterTint, float(0.26)), oceanDepthFactor),
+          add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis)),
+        );
+    let surf = mix(waterBody, mul(reflCol, mix(float(0.58), float(1), waterSunVis)), fresnel);
     surf = add(surf, mul(glint, waterSunVis));
-    surf = mix(surf, vec3(0.78, 0.84, 0.90), rapidFoam);
+    surf = mix(surf, vec3(0.84, 0.90, 0.96), rapidFoam);
 
     const viewDirOut = normalize(sub(positionWorld, cameraPosition));
     const skyHazeDir = normalize(vec3(viewDirOut.x, max(viewDirOut.y, float(0.018)), viewDirOut.z));
@@ -620,15 +639,17 @@ export function createEndlessWaterSystem(
     const lutHazeCol = clamp(sampleSkyViewLutTsl(skyHazeNode, skyHazeDir), vec3(0.02), vec3(1.6));
     const hazeCol = mix(horizRefl, lutHazeCol, uSkyViewOn);
 
-    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00020)))), float(0), float(0.90));
+    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
     const riverMist = mul(
-      float(isRiver ? 0.34 : 0.14),
-      mul(smoothstep(float(45), float(420), dist), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
+      float(isRiver ? 0.16 : 0.12),
+      mul(smoothstep(float(80), float(480), dist), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
     );
-    surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.92)));
+    surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.90)));
 
     mat.colorNode = surf;
-    mat.opacityNode = isRiver ? float(0.92) : float(0.95);
+    mat.opacityNode = isRiver
+      ? clamp(add(float(0.56), mul(float(0.41), smoothstep(float(0.04), float(0.28), depthM))), float(0.56), float(0.97))
+      : float(0.97);
     if (!isRiver) {
       mat.positionNode = vec3(
         add(positionLocal.x, sub(uCamWorldXZ.x, uOrigin.x)),
@@ -701,12 +722,42 @@ export function createEndlessWaterSystem(
     const groundAt = (wx: number, wz: number): number =>
       atlas.sampleAt(wx, wz, false)?.height ?? sampleMacroField(wx, wz, atlas.config).baseElevationM;
 
-    const groundedSegs = hydro.segments.filter((seg) => {
+    const candidateSegs = hydro.segments.filter((seg) => {
+      if (seg.y0 <= SEA_LEVEL_M - 0.5 || seg.y1 <= SEA_LEVEL_M - 0.5) return false;
       const g0 = groundAt(seg.x0, seg.z0);
       const g1 = groundAt(seg.x1, seg.z1);
-      return seg.y0 <= g0 + 0.50 && seg.y1 <= g1 + 0.50 && seg.y0 > SEA_LEVEL_M - 0.5 && seg.y1 > SEA_LEVEL_M - 0.5;
+      const gm = groundAt((seg.x0 + seg.x1) * 0.5, (seg.z0 + seg.z1) * 0.5);
+      const segMidY = (seg.y0 + seg.y1) * 0.5;
+      if (seg.y0 > g0 + 0.65 || seg.y1 > g1 + 0.65 || segMidY > gm + 0.85) return false;
+      const segLen = Math.hypot(seg.x1 - seg.x0, seg.z1 - seg.z0);
+      if (seg.order <= 1 && Math.abs(seg.y1 - seg.y0) / Math.max(1, segLen) > 0.22) return false;
+      return true;
     });
-    const groundedLakes = hydro.lakes.filter((lake) => lake.waterY <= groundAt(lake.centerX, lake.centerZ) + 1.5);
+    const endpointCounts = new Map<string, number>();
+    const ptKey = (x: number, z: number): string => `${Math.round(x * 2)},${Math.round(z * 2)}`;
+    for (const seg of candidateSegs) {
+      const k0 = ptKey(seg.x0, seg.z0);
+      const k1 = ptKey(seg.x1, seg.z1);
+      endpointCounts.set(k0, (endpointCounts.get(k0) ?? 0) + 1);
+      endpointCounts.set(k1, (endpointCounts.get(k1) ?? 0) + 1);
+    }
+    const groundedSegs = candidateSegs.filter((seg) => {
+      if (seg.order > 1) return true;
+      const c0 = endpointCounts.get(ptKey(seg.x0, seg.z0)) ?? 0;
+      const c1 = endpointCounts.get(ptKey(seg.x1, seg.z1)) ?? 0;
+      return c0 > 1 || c1 > 1;
+    });
+    const groundedLakes = hydro.lakes.filter((lake) => {
+      if (lake.waterY > groundAt(lake.centerX, lake.centerZ) + 1.2) return false;
+      const rimX = Math.max(8, lake.radiusX * 1.15);
+      const rimZ = Math.max(8, lake.radiusZ * 1.15);
+      let rimHigh = 0;
+      if (groundAt(lake.centerX + rimX, lake.centerZ) >= lake.waterY - 0.6) rimHigh++;
+      if (groundAt(lake.centerX - rimX, lake.centerZ) >= lake.waterY - 0.6) rimHigh++;
+      if (groundAt(lake.centerX, lake.centerZ + rimZ) >= lake.waterY - 0.6) rimHigh++;
+      if (groundAt(lake.centerX, lake.centerZ - rimZ) >= lake.waterY - 0.6) rimHigh++;
+      return rimHigh >= 3;
+    });
 
     const nextRiver = buildRiverRibbonGeometry(groundedSegs, originWorldX, originWorldZ, groundAt);
     riverMesh.geometry.dispose();
@@ -752,6 +803,11 @@ export function createEndlessWaterSystem(
       uSkyZenith.value.set(env.skyZenithTint[0], env.skyZenithTint[1], env.skyZenithTint[2]);
       uSkyHorizon.value.set(env.skyHorizonTint[0], env.skyHorizonTint[1], env.skyHorizonTint[2]);
       uWaterTint.value.set(env.waterTint[0], env.waterTint[1], env.waterTint[2]);
+      uWaterAbsorb.value.set(
+        Math.max(0.08, env.waterAbsorb[0]),
+        Math.max(0.06, env.waterAbsorb[1]),
+        Math.max(0.04, env.waterAbsorb[2]),
+      );
 
       if (rebuildIfNeeded(camWorldX, camWorldZ, originWorldX, originWorldZ, false) && env.getLayer2Tile) {
         rebuildSkylineTable(camWorldX, camWorldZ, env.getLayer2Tile);

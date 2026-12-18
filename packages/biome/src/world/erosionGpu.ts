@@ -872,26 +872,26 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       let initSoil = clamp01(0.42 + prec * 0.38 - smoothstep(0.55, 0.9, hard) * 0.22) * smoothstep(-1.5, 4.0, h);
 
       if (hydro.riverY > -9000) {
-        const halfW = Math.max(1.8, hydro.riverWidth * 0.5);
-        const valleySpan = halfW * 3.8 + 18;
-        const valleyT = smoothstep(halfW * 0.75, valleySpan, hydro.distRiver);
-        const bedY = hydro.riverY - Math.max(0.55, hydro.riverDepth);
-        const targetValleyY = bedY + (h - bedY) * Math.pow(valleyT, 0.72);
+        const halfW = Math.max(3.2, hydro.riverWidth * 0.6);
+        const valleySpan = halfW * 5.2 + 28;
+        const valleyT = smoothstep(halfW * 0.9, valleySpan, hydro.distRiver);
+        const bedY = hydro.riverY - Math.max(0.75, hydro.riverDepth * 1.05);
+        const floodShelfY = hydro.riverY + 0.85 + (h - hydro.riverY) * Math.pow(valleyT, 0.80);
+        const targetValleyY = lerp(bedY, floodShelfY, smoothstep(halfW * 0.65, halfW * 2.8 + 8, hydro.distRiver));
         if (hydro.distRiver < valleySpan) {
-          const blend = 1 - smoothstep(halfW, valleySpan, hydro.distRiver);
-          h = lerp(h, Math.min(h, targetValleyY + 0.35 * valleyT), blend * 0.88);
-          initSoil = Math.max(initSoil, 0.75 * blend * (1 - hard * 0.35));
+          const blend = 1 - smoothstep(halfW * 0.95, valleySpan, hydro.distRiver);
+          h = lerp(h, Math.min(h, targetValleyY + 0.25 * valleyT), blend * 0.92);
+          initSoil = Math.max(initSoil, 0.78 * blend * (1 - hard * 0.35));
         }
-        if (hydro.distRiver <= halfW * 1.15 && hydro.riverY > cellWaterY) {
+        if (hydro.distRiver <= halfW * 1.5 && hydro.riverY > cellWaterY) {
           cellWaterY = hydro.riverY;
-          h = Math.min(h, bedY + (hydro.distRiver / Math.max(1, halfW)) * hydro.riverDepth * 0.85);
         }
       }
 
-      if (hydro.lakeY > -9000 && hydro.lakeDist < 28) {
-        const lakeBlend = 1 - smoothstep(-2, 28, hydro.lakeDist);
-        const basinFloorY = hydro.lakeY - 2.6 * smoothstep(14, -18, hydro.lakeDist);
-        h = lerp(h, Math.min(h, basinFloorY), lakeBlend * 0.92);
+      if (hydro.lakeY > -9000 && hydro.lakeDist < 42) {
+        const lakeBlend = 1 - smoothstep(-2, 42, hydro.lakeDist);
+        const basinFloorY = hydro.lakeY - 3.2 * smoothstep(20, -24, hydro.lakeDist);
+        h = lerp(h, Math.min(h, basinFloorY), lakeBlend * 0.94);
         if (hydro.inLake || hydro.lakeDist <= 1.2) {
           cellWaterY = Math.max(cellWaterY, hydro.lakeY);
         }
