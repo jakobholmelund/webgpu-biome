@@ -25,7 +25,7 @@ export const ENDLESS_RAIN_MAX_DROPS = 6000;
 const BOX_XZ_M = 28;
 const BOX_Y_M = 16;
 const FALL_SPEED_MS = 6.8;
-const STREAK_TIME_S = 0.068;
+const STREAK_TIME_S = 0.036;
 
 export interface EndlessRain {
   readonly mesh: THREE.LineSegments;
@@ -79,9 +79,11 @@ export function createEndlessRain(maxDrops = ENDLESS_RAIN_MAX_DROPS): EndlessRai
   const p = sub(basePos, mul(uFall, mul(uStreak, aSeed.w)));
 
   const d = sub(p, cameraPosition);
-  const radFade = sub(float(1), smoothstep(mul(uBox.x, float(0.22)), mul(uBox.x, float(0.5)), length(vec2(d.x, d.z))));
-  const vertFade = sub(float(1), smoothstep(mul(uBox.y, float(0.32)), mul(uBox.y, float(0.5)), abs(d.y)));
-  const streakFade = mix(float(0.65), float(1.0), aSeed.w);
+  const horizDist = length(vec2(d.x, d.z));
+  const nearFade = smoothstep(float(2.0), float(5.5), horizDist);
+  const radFade = mul(nearFade, sub(float(1), smoothstep(mul(uBox.x, float(0.18)), mul(uBox.x, float(0.48)), horizDist)));
+  const vertFade = sub(float(1), smoothstep(mul(uBox.y, float(0.30)), mul(uBox.y, float(0.5)), abs(d.y)));
+  const streakFade = mix(float(0.45), float(0.92), aSeed.w);
 
   const material = new THREE.LineBasicNodeMaterial({
     transparent: true,
@@ -111,7 +113,7 @@ export function createEndlessRain(maxDrops = ENDLESS_RAIN_MAX_DROPS): EndlessRai
       const active = Math.round(dropCount * share);
       geometry.setDrawRange(0, active * 2);
       mesh.visible = active > 0;
-      uOpacity.value = 0.24 + 0.24 * share;
+      uOpacity.value = 0.09 + 0.11 * share;
     },
     update(windX, windZ, windSpeed, timeS, tint) {
       if (disposed) return;

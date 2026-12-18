@@ -783,7 +783,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       postSunVec.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
       postSunTint.set(sunTint[0], sunTint[1], sunTint[2]);
       postSunElevDeg = preset.sunElevationDeg;
-      postShelterAtCam = aglNow < 36 ? Math.min(0.65, provSpec.canopyCoverScale * 0.62 * (1 - aglNow / 36)) : 0;
+      const surfaceWetness = Math.max(
+        rainRateMmH > 0.1 ? 0.72 : 0,
+        Math.min(0.85, macroNow.precipitation * 0.55 - Math.max(0, macroNow.tempC - 20) * 0.03),
+      );
+      postShelterAtCam =
+        aglNow < 48
+          ? Math.min(0.82, (provSpec.canopyCoverScale * 0.72 + (rainActive ? 0.18 : 0)) * (1 - aglNow / 48))
+          : 0;
       postSnow = snowAmt;
       postHaze = mood.valleyMist;
 
@@ -809,6 +816,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         shadeTint,
         horizonTint,
         valleyMistStrength: mood.valleyMist,
+        wetness: surfaceWetness,
         bsmRight: bsmBasis.right,
         bsmUp: bsmBasis.up,
         bsmHalfExtentU: bsmBasis.halfExtent,

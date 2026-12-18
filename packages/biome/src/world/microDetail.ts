@@ -557,29 +557,29 @@ export function createEndlessMicroDetail(opts: {
         const wx = lx + originWorldX;
         const wz = lz + originWorldZ;
 
-        // 2-3 slope-seated lithology pebbles scattered around boulder skirt
-        for (let k = 0; k < 2 && pb < MAX_PEBBLES; k++) {
-          const r1 = hashU32(Math.round(wx) + 211 + k * 31, Math.round(wz));
-          const r2 = hashU32(Math.round(wz) + 223 + k * 37, Math.round(wx));
+        // Clustered 5-pebble talus/rubble collar buried organically around boulder skirts
+        for (let k = 0; k < 5 && pb < MAX_PEBBLES; k++) {
+          const r1 = hashU32(Math.round(wx) + 211 + k * 31, Math.round(wz) + k * 13);
+          const r2 = hashU32(Math.round(wz) + 223 + k * 37, Math.round(wx) + k * 19);
           const ang = r1 * Math.PI * 2;
-          const rad = rS * (0.95 + r2 * 0.95);
+          const rad = rS * (0.72 + r2 * 0.72);
           const px = wx + Math.cos(ang) * rad;
           const pz = wz + Math.sin(ang) * rad;
           const l1 = sampler.sampleLayer1(px, pz);
           if (!l1 || l1.height < 0.25) continue;
-          const s = 0.85 + r1 * 1.15;
+          const s = 0.72 + r1 * 1.35;
           setSlopeAlignedMatrix(
             pebbleMesh,
             pb++,
             px - originWorldX,
-            l1.height + 0.015,
+            l1.height - 0.015,
             pz - originWorldZ,
             l1.normalX,
             l1.normalY,
             l1.normalZ,
             r2 * Math.PI * 2,
             s,
-            s * 0.82,
+            s * 0.72,
             s,
           );
         }

@@ -29,6 +29,7 @@ import {
   smoothstep,
   sub,
   texture,
+  transformNormalToView,
   uniform,
   vec2,
   vec3,
@@ -176,6 +177,7 @@ export interface TerrainClipmapEnv {
   snowLineTempC?: number;
   autumnBoost?: number;
   valleyMistStrength?: number;
+  wetness?: number;
   bsmRight?: readonly [number, number, number];
   bsmUp?: readonly [number, number, number];
   bsmHalfExtentU?: number;
@@ -323,6 +325,7 @@ export function createEndlessTerrainClipmap(
   const uBsmUp = uniform(new THREE.Vector3(0, 1, 0));
   const uBsmParams = uniform(new THREE.Vector4(22000, 22000, 3600, 0)); // halfU, halfV, cloudMid, enabled
   const uMist = uniform(0.45);
+  const uRainWetness = uniform(0);
   const uInvAtlasSpan = uniform(1 / atlasSpanM);
   const uInvFarSpan = uniform(1 / farSpanM);
   const uAtlasTexelUv = uniform(LAYER1_CELL_M / atlasSpanM);
@@ -479,8 +482,10 @@ export function createEndlessTerrainClipmap(
     // Seamless macro/micro noise modulation (breaks uniform clay color across mid-distance slopes)
     const nBroad = texture(noiseTex, mul(fragXZ, float(0.0085))).level(float(0));
     const nMid = texture(noiseTex, mul(fragXZ, float(0.052))).level(float(0));
+    const nFine = texture(noiseTex, mul(fragXZ, float(0.24))).level(float(0));
     const macroPatch = add(mul(nBroad.r, float(0.6)), mul(nBroad.g, float(0.4)));
     const microPatch = add(mul(nMid.r, float(0.55)), mul(nMid.b, float(0.45)));
+    const crevicePatch = add(mul(nFine.g, float(0.6)), mul(nFine.a, float(0.4)));
     const scanLod = clamp(log2(mul(max(fDist, float(1)), float(0.24))), float(0), float(5));
 
     // Continuous province mineral traits from `biomeSurfaceTex`
@@ -576,13 +581,36 @@ export function createEndlessTerrainClipmap(
 
     let soilBase = mix(humidFloor, maquisDry, smoothstep(float(0.24), float(0.54), aridity));
     soilBase = mix(soilBase, paleKarstSoil, mul(smoothstep(float(0.58), float(0.86), lithLum), smoothstep(float(0.22), float(0.55), aridity)));
-    soilBase = mix(soilBase, desertOchre, max(smoothstep(float(0.46), float(0.78), aridity), smoothstep(float(0.65), float(0.92), lithWarmth)));
-    const floorProcGrain = add(float(0.78), mul(microPatch, float(0.44)));
-    const floorCol = mul(soilBase, mix(floorProcGrain, floorLumGrain, mul(uFloorScanOn, sub(float(1), mul(aridity, float(0.6))))));
+    const redDesertMask = max(
+      smoothstep(float(0.72), float(0.90), lithWarmth),
+      mul(smoothstep(float(0.52), float(0.84), aridity), sub(float(1), smoothstep(float(0.64), float(0.86), lithLum))),
+    );
+    soilBase = mix(soilBase, desertOchre, redDesertMask);
+    const floorProcGrain = add(float(0.86), mul(crevicePatch, float(0.26)));
+    const floorCol = mul(soilBase, mix(floorProcGrain, floorLumGrain, mul(uFloorScanOn, sub(float(1), mul(aridity, float(0.92))))));
 
-    const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.08), float(0.36), soil)), smoothstep(float(0.22), float(0.52), slope)), float(0), float(1));
-    let albedo = mix(floorCol, rockCol, cliffMask);
-    albedo = mix(albedo, talusCol, smoothstep(float(0.22), float(0.68), talus));
+    // Height-blended PBR material splatting along crisp scan + sub-meter crevice height channels
+    const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.06), float(0.30), soil)), smoothstep(float(0.22), float(0.52), slope)), float(0), float(1));
+    const floorLumH = add(mul(dot(floorLin, vec3(0.2126, 0.7152, 0.0722)), float(0.40)), add(mul(microPatch, float(0.28)), mul(crevicePatch, float(0.18))));
+    const rockLumH = add(mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(0.48)), add(mul(strataBand, float(0.22)), add(mul(microPatch, float(0.16)), mul(crevicePatch, float(0.16)))));
+    const blendDepth = float(0.16);
+    const hFloorA = add(floorLumH, sub(float(1), cliffMask));
+    const hRockB = add(rockLumH, cliffMask);
+    const hMaxRock = sub(max(hFloorA, hRockB), blendDepth);
+    const wFloorSpl = max(sub(hFloorA, hMaxRock), float(0.0));
+    const wRockSpl = max(sub(hRockB, hMaxRock), float(0.0));
+    const rockHeightBlend = div(wRockSpl, max(add(wFloorSpl, wRockSpl), float(0.001)));
+    let albedo = mix(floorCol, rockCol, rockHeightBlend);
+
+    const talusT = smoothstep(float(0.22), float(0.68), talus);
+    const talusLumH = add(mul(rockLumGrain, float(0.38)), mul(crevicePatch, float(0.54)));
+    const hBaseA = add(mix(floorLumH, rockLumH, rockHeightBlend), sub(float(1), talusT));
+    const hTalusB = add(talusLumH, talusT);
+    const hMaxTalus = sub(max(hBaseA, hTalusB), float(0.14));
+    const wBaseSpl = max(sub(hBaseA, hMaxTalus), float(0.0));
+    const wTalusSpl = max(sub(hTalusB, hMaxTalus), float(0.0));
+    const talusHeightBlend = div(wTalusSpl, max(add(wBaseSpl, wTalusSpl), float(0.001)));
+    albedo = mix(albedo, talusCol, talusHeightBlend);
     // Alluvial riverbed cobble/sand bed + tight 0..0.95 m wet shoreline rim darkening & specular sheen
     const valleyFlatMask = sub(float(1), smoothstep(float(0.08), float(0.18), slope));
     const channelMask = mul(valleyFlatMask, sub(float(1), smoothstep(float(0.008), float(0.048), hData.g)));
@@ -599,8 +627,10 @@ export function createEndlessTerrainClipmap(
     );
     const coastalWet = sub(float(1), smoothstep(float(0.0), float(1.15), abs(sub(elev, float(0.15)))));
     const wetBand = clamp(max(mul(nearWaterLevel, float(0.65)), mul(coastalWet, float(0.85))), float(0), float(1));
-    albedo = mul(albedo, mix(float(1.0), float(0.68), wetBand));
-    mat.roughnessNode = mix(mix(float(0.90), float(0.76), cliffMask), float(0.16), wetBand);
+    const rainSurfaceWet = clamp(mul(uRainWetness, sub(float(1), smoothstep(float(148), float(185), elev))), float(0), float(1));
+    albedo = mul(albedo, mul(mix(float(1.0), float(0.68), wetBand), mix(float(1.0), float(0.74), rainSurfaceWet)));
+    const dryRough = mix(float(0.90), float(0.76), rockHeightBlend);
+    mat.roughnessNode = mix(mix(dryRough, float(0.26), mul(rainSurfaceWet, float(0.85))), float(0.16), wetBand);
 
     // Ring 2-3 Canopy Carpet coloration (organic crown granulation + self-shadowing matched to 3D forest)
     const crownW1 = sin(add(mul(wFragX, float(0.143)), mul(wFragZ, float(0.097))));
@@ -620,7 +650,7 @@ export function createEndlessTerrainClipmap(
     const scanNrmXY = mix(
       mul(sub(floorNrmRaw.xy, vec2(0.5, 0.5)), mul(float(0.65), uFloorScanOn)),
       mul(sub(rockNrmRaw.xy, vec2(0.5, 0.5)), mul(float(0.82), uRockScanOn)),
-      cliffMask,
+      rockHeightBlend,
     );
     const detailFade = sub(float(1), smoothstep(float(140), float(750), fDist));
     const nearMicroFade = sub(float(1), smoothstep(float(140), float(380), fDist));
@@ -636,7 +666,7 @@ export function createEndlessTerrainClipmap(
     const bumpX = add(mul(scanNrmXY.x, detailFade), add(canopyBumpX, mul(gullyDx, mul(nearMicroFade, float(0.14)))));
     const bumpZ = add(mul(scanNrmXY.y, detailFade), add(canopyBumpZ, mul(gullyDz, mul(nearMicroFade, float(0.14)))));
     const pertNrm = vec3(add(terrainNrm.x, bumpX), max(float(0.28), terrainNrm.y), add(terrainNrm.z, bumpZ));
-    mat.normalNode = normalize(pertNrm);
+    mat.normalNode = normalize(transformNormalToView(normalize(pertNrm)));
 
     // High-peak alpine snowline (cooler high alpine peaks hold snow; warm/temperate valleys stay snow-free)
     const snowThresh = add(float(156), add(mul(insol, float(40)), mul(lithWarmth, float(115))));
@@ -979,7 +1009,8 @@ export function createEndlessTerrainClipmap(
         const wz = rocksPacked[o + 2] + originWorldZ;
         const hS = Number.isFinite(rocksPacked[o + 4]) ? rocksPacked[o + 4] : 1.5;
         const rS = Number.isFinite(rocksPacked[o + 5]) ? rocksPacked[o + 5] : 2.0;
-        splatMin(wx, wz, Math.max(3.5, rS * 1.4), 0.52, 1);
+        splatMin(wx, wz, Math.max(2.6, rS * 1.15), 0.30, 1); // tight recessed socket contact AO
+        splatMin(wx, wz, Math.max(4.0, rS * 1.48), 0.56, 1); // softer surrounding rubble apron AO
         splatMin(wx + shadowSlopeX * hS * 0.9, wz + shadowSlopeZ * hS * 0.9, Math.max(4.0, rS * 1.5), 0.36, 2);
       }
 
@@ -1006,6 +1037,7 @@ export function createEndlessTerrainClipmap(
         );
       }
       uMist.value = env.valleyMistStrength ?? 0.45;
+      uRainWetness.value = env.wetness ?? 0;
 
       // Snap each ring in world multiples of `snapM` to eliminate vertex swim
       for (const r of ringSnaps) {

@@ -733,6 +733,11 @@ export function solveLayer3Tile(
       // Filter eligible flora guilds by shelter, soil depth, and riparian proximity
       let wSum = 0;
       const candidates: Array<{ g: (typeof fPool)[number]; w: number }> = [];
+      const openScrubProv =
+        prov.id === "mediterraneanLimestoneKarst" ||
+        prov.id === "redRockSandstoneCanyon" ||
+        prov.id === "montaneLarchAlpine";
+      const minPatch = openScrubProv ? 0.26 : 0.42;
       for (const g of fPool) {
         if (g.minShelter !== undefined && localShelter < g.minShelter * 0.75) continue;
         if (g.maxShelter !== undefined && localShelter > g.maxShelter + 0.18) continue;
@@ -743,15 +748,15 @@ export function solveLayer3Tile(
         let w = g.weight;
         if (g.clonal) {
           const patch = 0.5 + 0.5 * fbm2(wx * 0.055 + 1.3, wz * 0.055 - 2.1, seed + 9209, 2);
-          if (patch < 0.42) continue;
-          w *= smoothstep(0.4, 0.8, patch) * 1.5;
+          if (patch < minPatch) continue;
+          w *= smoothstep(minPatch - 0.04, 0.8, patch) * 1.5;
         }
         if (g.riparian && l1.riverDist < 14) w *= 2.4;
         candidates.push({ g, w });
         wSum += w;
       }
       if (candidates.length === 0 || wSum <= 1e-4) continue;
-      if (hash2f(gx, gz, seed + 9277) > 0.68) continue;
+      if (hash2f(gx, gz, seed + 9277) > (openScrubProv ? 0.84 : 0.68)) continue;
 
       let roll = hash2f(gx + 5, gz + 9, seed + 9311) * wSum;
       let chosen = candidates[0].g;
@@ -765,8 +770,9 @@ export function solveLayer3Tile(
 
       const spIdx = FLORA_INDEX_BY_ID.get(chosen.speciesId);
       if (spIdx === undefined) continue;
-      const h = 0.35 + 0.55 * hash2f(gx + 2, gz + 4, seed + 9343);
-      const rad = 0.42 + 0.65 * hash2f(gx + 8, gz + 1, seed + 9371);
+      const scrubBoost = openScrubProv && localShelter < 0.25 ? 1.35 : 1.0;
+      const h = (0.35 + 0.55 * hash2f(gx + 2, gz + 4, seed + 9343)) * scrubBoost;
+      const rad = (0.42 + 0.65 * hash2f(gx + 8, gz + 1, seed + 9371)) * scrubBoost;
       const yaw = hash2f(gx, gz, seed + 9397) * Math.PI * 2;
       const fSeed = Math.floor(hash2f(gx + 11, gz + 7, seed + 9421) * 10000);
 

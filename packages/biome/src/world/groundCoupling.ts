@@ -168,15 +168,15 @@ export function bakeLayer3GroundCoupling(
 
       const aboveWater =
         l1.waterY > LAYER1_NO_WATER_Y + 100 ? cpuSmoothstep(-0.15, 0.55, l1.height - l1.waterY) : 1;
-      const soilFactor = cpuSmoothstep(0.05, 0.36, l1.soilDepth);
-      const talusFactor = 1 - cpuSmoothstep(0.24, 0.65, l1.talusDepth);
-      const slopeFactor = 1 - cpuSmoothstep(26, 45, l1.slopeDeg);
-      const snowFactor = 1 - cpuSmoothstep(1.5, -2.5, macro.tempC);
+      const soilFactor = cpuSmoothstep(0.01, 0.18, l1.soilDepth);
+      const talusFactor = 1 - cpuSmoothstep(0.28, 0.72, l1.talusDepth);
+      const slopeFactor = 1 - cpuSmoothstep(26, 46, l1.slopeDeg);
+      const snowFactor = 1 - cpuSmoothstep(0.4, -4.6, macro.tempC);
       const shadeFactor = 1 - 0.36 * shelter;
       const litterSuppression =
         1 - cpuSmoothstep(spec.grass.maxLitterForGrass * 0.42, spec.grass.maxLitterForGrass + 0.32, litter * (0.7 + 0.45 * conShare));
       const moistureBase = clamp01(macro.precipitation * 0.55 + l1.twi * 0.5 + cpuSmoothstep(22, 2, l1.riverDist) * 0.45);
-      const aridityFactor = cpuSmoothstep(0.08, 0.36, moistureBase);
+      const aridityFactor = 0.36 + 0.64 * cpuSmoothstep(0.04, 0.34, moistureBase);
 
       const continuousDensity = clamp01(
         aboveWater * soilFactor * talusFactor * slopeFactor * snowFactor * shadeFactor * litterSuppression * aridityFactor,

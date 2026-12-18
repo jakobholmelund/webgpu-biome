@@ -75,7 +75,7 @@ async function bootFlythrough() {
     ao: true,
     aoStrength: 0.50,
     contactShadows: true,
-    godRays: 0.42,
+    godRays: 0.58,
     bloom: 0.14,
     autoExposure: true,
     toneMapping: "agx",
