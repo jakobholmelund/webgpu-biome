@@ -293,22 +293,22 @@ async function main() {
   const browser = await launchChromeCdp(chromePath, profileDir);
 
   try {
-    const url = `${server.baseUrl}/packages/biome/lab/flythrough.html?scans=0&cycle=2`;
+    const url = `${server.baseUrl}/packages/biome/lab/flythrough.html?scans=1&cycle=2`;
     await browser.navigate(url);
 
-    // Wait for lab bootstrap + cycle=2 check
+    // Wait for lab bootstrap + scans + cycle=2 check
     const bootState = await browser.evalJs(`
       const start = performance.now();
       while (!window.__flythroughLab?.ready) {
-        if (performance.now() - start > 45000) throw new Error("Timed out waiting for __flythroughLab.ready");
-        await new Promise((r) => setTimeout(r, 50));
+        if (performance.now() - start > 170000) throw new Error("Timed out waiting for __flythroughLab.ready");
+        await new Promise((r) => setTimeout(r, 100));
       }
       return {
         cycleResult: window.__cycleResult,
         startGpu: window.__flythroughLab.getGpuCounts(),
         startTel: window.__flythroughLab.getTelemetry(),
       };
-    `);
+    `, 180000);
 
     if (!bootState.cycleResult) {
       throw new Error("Expected window.__cycleResult from ?cycle=2 check");
@@ -414,6 +414,11 @@ async function main() {
     };
 
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  } catch (err) {
+    if (browser.pageErrors.length > 0) {
+      console.error("Collected pageErrors before failure:", browser.pageErrors);
+    }
+    throw err;
   } finally {
     await browser.close();
     await server.close();

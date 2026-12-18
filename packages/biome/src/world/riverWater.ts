@@ -251,10 +251,8 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
   const uSkyHorizon = uniform(new THREE.Vector3(0.55, 0.68, 0.85));
   const uWaterTint = uniform(new THREE.Vector3(0.06, 0.24, 0.26));
 
-  const buildWaterMaterial = (isRiver: boolean): THREE.MeshStandardNodeMaterial => {
-    const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.08,
-      metalness: 0.05,
+  const buildWaterMaterial = (isRiver: boolean): THREE.MeshBasicNodeMaterial => {
+    const mat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: true,
       polygonOffset: true,
@@ -291,36 +289,35 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
       rippleFade,
     );
     const nrm = normalize(vec3(rx, float(1), rz));
-    mat.normalNode = nrm;
 
     const viewDir = normalize(sub(cameraPosition, positionWorld));
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
-    const fresnel = add(float(0.04), mul(float(0.90), pow(sub(float(1), nDotV), float(5))));
+    const fresnel = add(float(0.06), mul(float(0.88), pow(sub(float(1), nDotV), float(5))));
 
-    // Preserve cool upper-sky zenith reflection and prevent sunset tint from turning bays muddy brown
-    const zenithRefl = max(uSkyZenith, vec3(0.16, 0.34, 0.62));
-    const horizRefl = mix(vec3(0.24, 0.39, 0.58), uSkyHorizon, float(0.55));
+    // Custom sky reflection & Beer-Lambert body illumination decoupled from directional sun dot product on flat planes
+    const zenithRefl = max(mul(uSkyZenith, float(0.52)), vec3(0.11, 0.24, 0.45));
+    const horizRefl = mix(vec3(0.20, 0.34, 0.52), mul(uSkyHorizon, float(0.52)), float(0.55));
     const reflCol = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
 
     const halfVec = normalize(add(uSunDir, viewDir));
     const nDotH = max(float(0), dot(nrm, halfVec));
-    const broadSheen = mul(uSunTint, mul(pow(nDotH, float(64)), float(0.28)));
-    const tightGlint = mul(uSunTint, mul(pow(nDotH, float(isRiver ? 280 : 380)), float(1.15)));
-    const glint = mul(add(broadSheen, tightGlint), add(float(0.22), mul(float(0.78), rippleFade)));
+    const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.4, 1.15, 0.9));
+    const broadSheen = mul(safeSun, mul(pow(nDotH, float(48)), float(0.22)));
+    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 240 : 320)), float(0.95)));
+    const glint = mul(add(broadSheen, tightGlint), add(float(0.25), mul(float(0.75), rippleFade)));
 
-    // Turbulent rapid whitewater + bank foam (faded cleanly over range to prevent Nyquist stripes)
     const foamOct1 = sin(add(mul(waveCoordA.x, float(0.9)), mul(waveCoordA.y, float(0.7))));
     const foamOct2 = cos(sub(mul(waveCoordA.x, float(1.5)), mul(waveCoordA.y, float(1.2))));
     const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.6)), mul(foamOct2, float(0.4)))));
     const rapidFoam = clamp(mul(mul(foamAttr, rippleFade), smoothstep(float(0.25), float(0.85), foamNoise)), float(0), float(0.85));
 
-    const oceanDeepAbsorb = vec3(0.014, 0.088, 0.185);
-    const riverCleanTint = mix(uWaterTint, vec3(0.025, 0.145, 0.215), float(0.38));
-    const baseTint = isRiver ? riverCleanTint : mix(oceanDeepAbsorb, uWaterTint, float(0.25));
-    const waterBody = mul(baseTint, add(float(0.48), mul(float(0.52), max(float(0.22), uSunDir.y))));
+    const oceanDeepAbsorb = vec3(0.014, 0.095, 0.195);
+    const riverCleanTint = mix(uWaterTint, vec3(0.025, 0.15, 0.22), float(0.45));
+    const baseTint = isRiver ? riverCleanTint : mix(oceanDeepAbsorb, uWaterTint, float(0.2));
+    const waterBody = mul(baseTint, add(float(0.55), mul(float(0.45), max(float(0.25), uSunDir.y))));
     let surf = mix(waterBody, reflCol, fresnel);
     surf = add(surf, glint);
-    surf = mix(surf, vec3(0.88, 0.92, 0.95), rapidFoam);
+    surf = mix(surf, vec3(0.78, 0.84, 0.90), rapidFoam);
 
     const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
     surf = mix(surf, horizRefl, farHaze);
@@ -328,7 +325,6 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     mat.colorNode = surf;
     mat.opacityNode = isRiver ? float(0.92) : float(0.95);
     if (!isRiver) {
-      // Gently displace ocean to follow camera XZ smoothly in vertex shader
       mat.positionNode = vec3(
         add(positionLocal.x, sub(uCamWorldXZ.x, uOrigin.x)),
         positionLocal.y,

@@ -257,6 +257,10 @@ export interface ProvinceSpec {
   };
   waterTint: readonly [number, number, number];
   waterAbsorb: readonly [number, number, number];
+  /** Biome upland canopy cover scalar `[0..1]` differentiating closed forests vs open karst/canyon scrub. */
+  canopyCoverScale: number;
+  /** Strength of riparian cottonwood/alder/palm oases near water channels `[0..1]`. */
+  riparianBoost: number;
   trees: readonly TreeGuildSpec[];
   rocks: readonly (keyof typeof ROCK_SPECIES)[];
   flora: readonly FloraGuildSpec[];
@@ -291,6 +295,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "fair-cumulus", skyPreset: "daylight-summer", coverage: 0.48, valleyMist: 0.58 },
     waterTint: [0.06, 0.22, 0.24],
     waterAbsorb: [0.38, 0.14, 0.16],
+    canopyCoverScale: 0.90,
+    riparianBoost: 0.55,
     trees: [
       {
         speciesName: "Oak",
@@ -382,6 +388,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "fair-cumulus", skyPreset: "golden-cumulus", coverage: 0.44, valleyMist: 0.48 },
     waterTint: [0.07, 0.2, 0.22],
     waterAbsorb: [0.4, 0.16, 0.18],
+    canopyCoverScale: 0.88,
+    riparianBoost: 0.50,
     trees: [
       {
         speciesName: "Sugar maple",
@@ -448,6 +456,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "towering-thunderhead", skyPreset: "silver-lining", coverage: 0.6, valleyMist: 0.92 },
     waterTint: [0.04, 0.24, 0.22],
     waterAbsorb: [0.36, 0.12, 0.14],
+    canopyCoverScale: 1.0,
+    riparianBoost: 0.62,
     trees: [
       {
         speciesName: "Douglas fir",
@@ -513,6 +523,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "lenticular-waves", skyPreset: "daylight-summer", coverage: 0.42, valleyMist: 0.42 },
     waterTint: [0.06, 0.3, 0.34],
     waterAbsorb: [0.34, 0.1, 0.08],
+    canopyCoverScale: 0.50,
+    riparianBoost: 0.42,
     trees: [
       {
         speciesName: "European larch",
@@ -577,6 +589,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "wispy-cirrus-mix", skyPreset: "silver-lining", coverage: 0.46, valleyMist: 0.64 },
     waterTint: [0.11, 0.13, 0.08],
     waterAbsorb: [0.22, 0.32, 0.46],
+    canopyCoverScale: 0.80,
+    riparianBoost: 0.48,
     trees: [
       {
         speciesName: "Spruce",
@@ -652,6 +666,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "stratocumulus-sea", skyPreset: "silver-lining", coverage: 0.56, valleyMist: 0.36 },
     waterTint: [0.05, 0.2, 0.28],
     waterAbsorb: [0.32, 0.16, 0.12],
+    canopyCoverScale: 0.34,
+    riparianBoost: 0.40,
     trees: [
       {
         speciesName: "Corsican pine",
@@ -717,6 +733,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "fair-cumulus", skyPreset: "golden-cumulus", coverage: 0.34, valleyMist: 0.22 },
     waterTint: [0.06, 0.42, 0.48],
     waterAbsorb: [0.26, 0.08, 0.08],
+    canopyCoverScale: 0.28,
+    riparianBoost: 0.52,
     trees: [
       {
         speciesName: "Stone pine",
@@ -780,6 +798,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "fair-cumulus", skyPreset: "pastel-dawn", coverage: 0.45, valleyMist: 0.34 },
     waterTint: [0.05, 0.46, 0.48],
     waterAbsorb: [0.24, 0.08, 0.09],
+    canopyCoverScale: 0.56,
+    riparianBoost: 0.60,
     trees: [
       {
         speciesName: "Canary date palm",
@@ -844,6 +864,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "wispy-cirrus-mix", skyPreset: "golden-cumulus", coverage: 0.32, valleyMist: 0.26 },
     waterTint: [0.16, 0.24, 0.2],
     waterAbsorb: [0.38, 0.2, 0.16],
+    canopyCoverScale: 0.09,
+    riparianBoost: 0.78,
     trees: [
       {
         speciesName: "California sycamore",

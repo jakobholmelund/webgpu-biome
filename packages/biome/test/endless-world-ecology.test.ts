@@ -54,6 +54,15 @@ test("all 9 provinces reference valid tree, rock, flora, and <= 16 grass species
     assert.ok(CURATED_ENDLESS_GRASS_KEYS.includes(p.grass.secondary));
     assert.ok(CURATED_ENDLESS_GRASS_KEYS.includes(p.grass.wet));
   }
+  assert.ok(
+    PROVINCES.pacificCathedralGorge.canopyCoverScale > PROVINCES.mediterraneanLimestoneKarst.canopyCoverScale * 2 &&
+      PROVINCES.mediterraneanLimestoneKarst.canopyCoverScale > PROVINCES.redRockSandstoneCanyon.canopyCoverScale * 2,
+    "Province canopyCoverScale must strongly separate dense rainforest, open karst woodland, and sparse canyon scrub",
+  );
+  assert.ok(
+    PROVINCES.redRockSandstoneCanyon.riparianBoost > PROVINCES.redRockSandstoneCanyon.canopyCoverScale * 5,
+    "Arid canyon trees should concentrate tightly into riparian oases",
+  );
 });
 
 test("11-axis evalEcologicalFitness separates cool north vs warm south montane slopes", () => {

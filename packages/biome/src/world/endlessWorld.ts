@@ -47,6 +47,7 @@ import {
   solveLayer3Tile,
 } from "./standSolver.ts";
 import { type EndlessTerrainClipmap, createEndlessTerrainClipmap } from "./terrainClipmap.ts";
+import { type EndlessDistantForest, createEndlessDistantForest } from "./distantForest.ts";
 import { ATLAS_DEFAULT_SLOTS_PER_SIDE, Layer1TileAtlas } from "./tileAtlas.ts";
 import {
   type CloudFormationId,
@@ -111,6 +112,7 @@ export interface EndlessWorldGpuResourceCounts extends Layer1GpuResourceCounts {
   subsystems: {
     atlas: Layer1GpuResourceCounts;
     clipmap: Layer1GpuResourceCounts;
+    distantForest: Layer1GpuResourceCounts;
     water: Layer1GpuResourceCounts;
     sky: Layer1GpuResourceCounts;
   };
@@ -122,6 +124,7 @@ export interface EndlessWorld {
   readonly origin: FloatingOrigin;
   readonly atlas: Layer1TileAtlas;
   readonly clipmap: EndlessTerrainClipmap;
+  readonly distantForest: EndlessDistantForest;
   readonly water: EndlessWaterSystem;
   readonly sky: EndlessVolumetricSky;
   readonly flight: FlightDirector;
@@ -190,6 +193,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const origin = new FloatingOrigin(flight.worldX, flight.worldZ, FLOATING_ORIGIN_STEP_M, 384);
   const noiseTex = makeSharedNoiseTexture(128);
   const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex });
+  const distantForest = createEndlessDistantForest({ capacity: 6000 });
   const water = createEndlessWaterSystem(atlas, 2600);
   const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
 
@@ -305,6 +309,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   object.add(
     sky.skyMesh,
     clipmap.group,
+    distantForest.mesh,
     water.group,
     trees.object,
     rocks.object,
@@ -457,11 +462,24 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     }
   };
 
-  // Pre-seed initial resident atlas + initial 3x3 instances around start coordinates
+  // Pre-seed initial resident atlas + Layer 2 far-canopy ring + initial instances around start coordinates
   atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
   atlas.stepQueue(9);
+  clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
   streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
   water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+  distantForest.update(
+    flight.worldX,
+    flight.worldZ,
+    origin.worldOriginX,
+    origin.worldOriginZ,
+    atlas,
+    sampler,
+    (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
+    clipmap.getLayer2CommitVersion(),
+    { sunDir: sky.getSunDirection(activeSkyPreset), sunTint: SKY_PRESETS[activeSkyPreset].sunColor, shadeTint: [0.48, 0.6, 0.82] },
+    true,
+  );
 
   return {
     object,
@@ -469,6 +487,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     origin,
     atlas,
     clipmap,
+    distantForest,
     water,
     sky,
     flight,
@@ -573,6 +592,19 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         waterAbsorb: provSpec.waterAbsorb,
       });
 
+      distantForest.update(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        atlas,
+        sampler,
+        (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
+        clipmap.getLayer2CommitVersion(),
+        { sunDir, sunTint, shadeTint, horizonTint },
+        shift.shifted,
+      );
+
       // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, shift.shifted);
       if (shadowsDirty || Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08) {
@@ -628,8 +660,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     jumpToProvince(provinceId, aglM) {
       const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
-      atlas.enqueueAround(flight.worldX, flight.worldZ, 3);
-      atlas.stepQueue(25);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
+      atlas.stepQueue(9);
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
 
       // For low skim jumps (< 26 m AGL), find a position & forward corridor clear of dense trunks/crowns
@@ -680,7 +712,24 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         }
       }
 
+      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      distantForest.update(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        atlas,
+        sampler,
+        (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
+        clipmap.getLayer2CommitVersion(),
+        {
+          sunDir: sky.getSunDirection(activeSkyPreset),
+          sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
+          shadeTint: [0.48, 0.6, 0.82],
+        },
+        true,
+      );
       return anchor;
     },
     setCameraPose(worldX, worldZ, aglM, headingRad, pitchRad) {
@@ -690,7 +739,24 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
       atlas.stepQueue(9);
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      distantForest.update(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        atlas,
+        sampler,
+        (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
+        clipmap.getLayer2CommitVersion(),
+        {
+          sunDir: sky.getSunDirection(activeSkyPreset),
+          sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
+          shadeTint: [0.48, 0.6, 0.82],
+        },
+        true,
+      );
     },
     setManualInput(input) {
       flight.setManualInput(input);
@@ -748,6 +814,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           subsystems: {
             atlas: { buffers: 0, textures: 0 },
             clipmap: { buffers: 0, textures: 0 },
+            distantForest: { buffers: 0, textures: 0 },
             water: { buffers: 0, textures: 0 },
             sky: { buffers: 0, textures: 0 },
           },
@@ -755,12 +822,13 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       }
       const a = atlas.getGpuResourceCounts();
       const c = clipmap.getGpuResourceCounts();
+      const df = distantForest.getGpuResourceCounts();
       const w = water.getGpuResourceCounts();
       const s = sky.getGpuResourceCounts();
       return {
-        buffers: a.buffers + c.buffers + w.buffers + s.buffers,
-        textures: a.textures + c.textures + w.textures + s.textures,
-        subsystems: { atlas: a, clipmap: c, water: w, sky: s },
+        buffers: a.buffers + c.buffers + df.buffers + w.buffers + s.buffers,
+        textures: a.textures + c.textures + df.textures + w.textures + s.textures,
+        subsystems: { atlas: a, clipmap: c, distantForest: df, water: w, sky: s },
       };
     },
     dispose() {
@@ -776,6 +844,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       noiseTex.dispose();
       atmosphere.dispose();
       clipmap.dispose();
+      distantForest.dispose();
       water.dispose();
       sky.dispose();
       atlas.dispose();

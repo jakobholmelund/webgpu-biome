@@ -11,6 +11,7 @@ import {
   buildLakeBasinGeometry,
   buildOceanSkirtGeometry,
   buildRiverRibbonGeometry,
+  createEndlessDistantForest,
   createEndlessTerrainClipmap,
   createEndlessWaterSystem,
   evalJohansenFastErosionCpu,
@@ -109,6 +110,7 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
   lakeBuilt.geometry.dispose();
 
   const clipmap = createEndlessTerrainClipmap(atlas);
+  const distantForest = createEndlessDistantForest({ capacity: 1200 });
   const water = createEndlessWaterSystem(atlas, 1600);
   try {
     clipmap.update(120, 80, 0, 0, sampler, {
@@ -116,6 +118,22 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
       sunTint: [1.1, 1.0, 0.9],
       shadeTint: [0.5, 0.6, 0.8],
     });
+    distantForest.update(
+      120,
+      80,
+      0,
+      0,
+      atlas,
+      sampler,
+      (tx, tz) => (clipmap.getLayer2Tile(tx, tz, sampler)),
+      clipmap.getLayer2CommitVersion(),
+      {
+        sunDir: [0.4, 0.7, 0.4],
+        sunTint: [1.1, 1.0, 0.9],
+        shadeTint: [0.5, 0.6, 0.8],
+      },
+      true,
+    );
     water.update(120, 80, 0, 0, {
       timeS: 1.5,
       sunDir: [0.4, 0.7, 0.4],
@@ -127,12 +145,15 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
     });
     assert.ok(clipmap.rings.length === 4);
     assert.ok(water.getStats().oceanVisible);
+    assert.ok(distantForest.getGpuResourceCounts().buffers === 4);
   } finally {
     water.dispose();
+    distantForest.dispose();
     clipmap.dispose();
     atlas.dispose();
   }
 
   assert.deepEqual(water.getGpuResourceCounts(), { buffers: 0, textures: 0 });
+  assert.deepEqual(distantForest.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(clipmap.getGpuResourceCounts(), { buffers: 0, textures: 0 });
 });

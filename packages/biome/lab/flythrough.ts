@@ -85,7 +85,8 @@ async function bootFlythrough() {
 
   // Handle ?cycle=N automated leak check
   const cycleParam = Number(query.get("cycle"));
-  const runCycleCheck = (cycles = 2) => {
+  const runCycleCheck = async (cycles = 2) => {
+    await world.scansReady;
     // Warm up one frame so lazily-built pipeline/pass resources are included in baseline
     world.update(renderer, camera, 1 / 60);
     renderer.render(scene, camera);
@@ -98,6 +99,7 @@ async function bootFlythrough() {
       world.update(renderer, camera, 1 / 60);
       renderer.render(scene, camera);
       rebuildWorld(activeSeed + i + 1, PROVINCE_IDS[(i + 1) % PROVINCE_IDS.length]);
+      await world.scansReady;
     }
     world.update(renderer, camera, 1 / 60);
     renderer.render(scene, camera);
@@ -114,6 +116,7 @@ async function bootFlythrough() {
       cloudSteps: Number(query.get("cloudSteps")) || 80,
     });
     scene.add(world.object);
+    await world.scansReady;
     world.update(renderer, camera, 1 / 60);
     renderer.render(scene, camera);
     return {
@@ -341,8 +344,9 @@ async function bootFlythrough() {
   };
   win.__flythroughLab = labApi;
 
+  await world.scansReady;
   if (Number.isFinite(cycleParam) && cycleParam > 0) {
-    win.__cycleResult = runCycleCheck(cycleParam);
+    win.__cycleResult = await runCycleCheck(cycleParam);
   }
 
   let prevMs = performance.now();

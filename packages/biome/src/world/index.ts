@@ -11,6 +11,7 @@ export * from "./standSolver.ts";
 export * from "./groundCoupling.ts";
 export * from "./floatingOrigin.ts";
 export * from "./terrainClipmap.ts";
+export * from "./distantForest.ts";
 export * from "./riverWater.ts";
 export * from "./volumetricSky.ts";
 export * from "./flightDirector.ts";

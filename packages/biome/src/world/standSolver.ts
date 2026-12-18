@@ -48,6 +48,7 @@ export interface Layer2StandTile {
   cellM: number;
   /** `RGBA8`: R=canopyHeight/45m, G=canopyDensity, B=coniferRatio, A=autumnWeight */
   farCanopyData: Uint8Array;
+  groundHeights: Float32Array;
   standIds: Int32Array;
   standMap: Map<number, StandDescriptor>;
 }
@@ -171,50 +172,89 @@ export function solveLayer2Stands(
   const res = LAYER2_TEX_RES;
   const n = res * res;
   const farCanopyData = new Uint8Array(n * 4);
+  const groundHeights = new Float32Array(n);
   const standIds = new Int32Array(n);
   const standMap = new Map<number, StandDescriptor>();
 
-  for (let iz = 0; iz < res; iz++) {
-    const wz = z0 + (iz + 0.5) * LAYER2_CELL_M;
-    for (let ix = 0; ix < res; ix++) {
-      const wx = x0 + (ix + 0.5) * LAYER2_CELL_M;
-      const k = iz * res + ix;
-      const l1 = sampler.sampleLayer1(wx, wz);
+  // Evaluate stand territory & canopy cover on a 16x16 (32 m) grid and fill 8x8 texel blocks (64x faster).
+  const coarseRes = 16;
+  const block = res / coarseRes; // 8
+  const coarseStepM = LAYER2_TILE_M / coarseRes;
+
+  for (let cz = 0; cz < coarseRes; cz++) {
+    const wz = z0 + (cz + 0.5) * coarseStepM;
+    for (let cx = 0; cx < coarseRes; cx++) {
+      const wx = x0 + (cx + 0.5) * coarseStepM;
       const macro = sampler.sampleMacro(wx, wz);
-      if (!l1 || l1.height <= 0.4 || (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15)) {
-        standIds[k] = 0;
-        farCanopyData[k * 4] = 0;
-        farCanopyData[k * 4 + 1] = 0;
-        farCanopyData[k * 4 + 2] = 0;
-        farCanopyData[k * 4 + 3] = 0;
-        continue;
+      const rawL1 = sampler.sampleLayer1(wx, wz);
+      const l1: Layer1Sample = rawL1 ?? {
+        x: wx,
+        z: wz,
+        height: macro.baseElevationM,
+        soilDepth: clamp01(0.42 + macro.precipitation * 0.35 - macro.rockHardness * 0.2),
+        talusDepth: 0.08,
+        waterY: macro.baseElevationM <= 0.4 ? 0 : LAYER1_NO_WATER_Y,
+        flowAccum: macro.precipitation * 0.3,
+        riverDist: 160,
+        insolation: 0.55,
+        windExposure: clamp01(0.25 + macro.uplift * 0.5),
+        twi: 0.35,
+        slopeRad: 0.14,
+        slopeDeg: 8,
+        aspectRad: 0,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+      };
+
+      let sid = 0;
+      let rVal = 0;
+      let gVal = 0;
+      let bVal = 0;
+      let aVal = 0;
+      const hVal = l1.height;
+
+      if (l1.height > 0.4 && !(l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15)) {
+        const stand = evaluateStandAt(wx, wz, l1, macro, config);
+        sid = stand.standId;
+        if (!standMap.has(stand.standId)) standMap.set(stand.standId, stand);
+
+        const spec = PROVINCES[stand.provinceId];
+        const coldLimit = smoothstep(-2.5, 4.5, macro.tempC);
+        const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(135, 178, l1.height) : 1;
+        const precipEff = macro.precipitation * (0.62 + 0.72 * l1.twi);
+        const moistureLimit = smoothstep(0.08, 0.44, precipEff);
+        const soilLimit = smoothstep(0.08, 0.46, l1.soilDepth);
+        const slopeLimit = 1 - smoothstep(32, 52, l1.slopeDeg);
+        const ripBoost = smoothstep(24, 4, l1.riverDist) * spec.riparianBoost;
+        const uplandDensity = coldLimit * treeline * moistureLimit * soilLimit * spec.canopyCoverScale;
+        const density = clamp01(Math.max(uplandDensity, ripBoost * coldLimit) * slopeLimit * (0.38 + 0.62 * stand.standAge));
+        const estH = clamp01(
+          ((stand.coniferShare > 0.5 ? 28 : 22) * (0.4 + 0.6 * soilLimit) * (1 - 0.38 * l1.windExposure) * coldLimit +
+            ripBoost * 8) /
+            45,
+        );
+
+        rVal = Math.round(estH * density * 255);
+        gVal = Math.round(density * 255);
+        bVal = Math.round(clamp01(stand.coniferShare) * 255);
+        aVal = Math.round(clamp01(stand.autumnWeight) * 255);
       }
 
-      const stand = evaluateStandAt(wx, wz, l1, macro, config);
-      standIds[k] = stand.standId;
-      if (!standMap.has(stand.standId)) standMap.set(stand.standId, stand);
-
-      // Estimate continuous canopy height & density from soil, moisture, slope, exposure, temperature
-      const coldLimit = smoothstep(-2.5, 4.5, macro.tempC);
-      const moistureLimit = smoothstep(0.06, 0.36, macro.precipitation + l1.twi * 0.4);
-      const soilLimit = smoothstep(0.08, 0.45, l1.soilDepth);
-      const slopeLimit = 1 - smoothstep(32, 52, l1.slopeDeg);
-      const ripBoost = smoothstep(26, 4, l1.riverDist) * 0.48;
-      const density = clamp01(
-        (0.18 + 0.82 * coldLimit * Math.max(moistureLimit * soilLimit, ripBoost)) *
-          slopeLimit *
-          (0.35 + 0.65 * stand.standAge),
-      );
-      const estH = clamp01(
-        ((stand.coniferShare > 0.5 ? 28 : 22) * (0.4 + 0.6 * soilLimit) * (1 - 0.38 * l1.windExposure) * coldLimit +
-          ripBoost * 8) /
-          45,
-      );
-
-      farCanopyData[k * 4] = Math.round(estH * density * 255);
-      farCanopyData[k * 4 + 1] = Math.round(density * 255);
-      farCanopyData[k * 4 + 2] = Math.round(clamp01(stand.coniferShare) * 255);
-      farCanopyData[k * 4 + 3] = Math.round(clamp01(stand.autumnWeight) * 255);
+      const izBase = cz * block;
+      const ixBase = cx * block;
+      for (let dz = 0; dz < block; dz++) {
+        const rowOff = (izBase + dz) * res + ixBase;
+        for (let dx = 0; dx < block; dx++) {
+          const k = rowOff + dx;
+          standIds[k] = sid;
+          groundHeights[k] = hVal;
+          farCanopyData[k * 4] = rVal;
+          farCanopyData[k * 4 + 1] = gVal;
+          farCanopyData[k * 4 + 2] = bVal;
+          farCanopyData[k * 4 + 3] = aVal;
+        }
+      }
     }
   }
 
@@ -227,6 +267,7 @@ export function solveLayer2Stands(
     res,
     cellM: LAYER2_CELL_M,
     farCanopyData,
+    groundHeights,
     standIds,
     standMap,
   };
@@ -405,11 +446,16 @@ export function solveLayer3Tile(
       const ripProx = 1 - smoothstep(2.5, 22, l1.riverDist);
       const meadowOpen = stand.disturbance === "windthrow" ? 0.38 : stand.disturbance === "screeChute" ? 0.22 : 1.0;
       const spawnGate = hash2f(gx, gz, seed + 8147);
+      const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(135, 178, l1.height) : 1;
+      const precipEff = macro.precipitation * (0.62 + 0.72 * l1.twi);
       const climateCarry =
         smoothstep(-3.0, 3.5, macro.tempC) *
-        smoothstep(0.05, 0.28, macro.precipitation + ripProx * 0.48 + l1.twi * 0.3) *
-        smoothstep(0.05, 0.22, l1.soilDepth);
-      if (spawnGate > clamp01(0.84 * meadowOpen * climateCarry + ripProx * 0.4)) continue;
+        treeline *
+        smoothstep(0.06, 0.36, precipEff) *
+        smoothstep(0.05, 0.24, l1.soilDepth);
+      const uplandSpawn = 0.84 * meadowOpen * climateCarry * spec.canopyCoverScale;
+      const ripSpawn = ripProx * spec.riparianBoost * smoothstep(-3.0, 3.5, macro.tempC);
+      if (spawnGate > clamp01(Math.max(uplandSpawn, ripSpawn))) continue;
 
       const env = {
         tempC: macro.tempC,
