@@ -18,8 +18,10 @@ import {
   createAtmosphere,
   createTrees,
 } from "webgpu-trees";
+import { type BiomeParticles, createBiomeParticles } from "../particles.ts";
 import { makeSharedNoiseTexture } from "../ground.ts";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
+import { type EndlessRain, createEndlessRain } from "./weatherRain.ts";
 import { FLOATING_ORIGIN_STEP_M, FloatingOrigin } from "./floatingOrigin.ts";
 import { FlightDirector, type FlightManualInput, type FlightTelemetry } from "./flightDirector.ts";
 import {
@@ -116,7 +118,17 @@ export interface EndlessWorldGpuResourceCounts extends Layer1GpuResourceCounts {
     distantForest: Layer1GpuResourceCounts;
     water: Layer1GpuResourceCounts;
     sky: Layer1GpuResourceCounts;
+    weather: Layer1GpuResourceCounts;
   };
+}
+
+export interface EndlessWorldPostParams {
+  sun: THREE.Vector3;
+  sunTint: THREE.Vector3;
+  sunElevDeg: number;
+  shelterAtCam: number;
+  snow: number;
+  haze: number;
 }
 
 export interface EndlessWorld {
@@ -145,6 +157,7 @@ export interface EndlessWorld {
   setAltitudeBias(bias: number): void;
   setSpeed(mps: number): void;
   setPaused(paused: boolean): void;
+  getPostParams(): EndlessWorldPostParams;
   getTelemetry(): EndlessWorldTelemetry;
   getGpuResourceCounts(): EndlessWorldGpuResourceCounts;
   dispose(): void;
@@ -301,6 +314,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     livingFields: true,
   });
 
+  const particles: BiomeParticles = createBiomeParticles({ recipeId: "woodlandMeadow" });
+  const rain: EndlessRain = createEndlessRain();
+
   const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.5);
   sunLight.castShadow = false;
   const hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b3528, 0.95);
@@ -316,6 +332,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     rocks.object,
     flora.object,
     grass.object,
+    particles.object,
+    rain.mesh,
     sunLight,
     hemiLight,
   );
@@ -353,6 +371,16 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   let gpuAttachAttempted = false;
   let lastShadowSunX = 0;
   let lastShadowSunZ = 0;
+  const postSunVec = new THREE.Vector3(0.4, 0.7, 0.3).normalize();
+  const postSunTint = new THREE.Vector3(1.18, 1.06, 0.88);
+  const postPartSun = new THREE.Vector3();
+  const postPartSunTint = new THREE.Vector3();
+  const postPartShadeTint = new THREE.Vector3();
+  let postSunElevDeg = 35;
+  let postShelterAtCam = 0;
+  let postSnow = 0;
+  let postHaze = 0.25;
+  let particlesDisposed = false;
 
   const packBufTrees = new Float32Array(MAX_TREE_CAPACITY * TREE_STRIDE);
   const packBufLeans = new Float32Array(MAX_TREE_CAPACITY * 2);
@@ -681,6 +709,49 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       if (sky.beerShadowTex instanceof THREE.ExternalTexture) {
         clipmap.setBeerShadowTexture(sky.beerShadowTex);
       }
+      if (sky.skyViewTex instanceof THREE.ExternalTexture) {
+        clipmap.setSkyViewTexture(sky.skyViewTex);
+        distantForest.setSkyViewTexture(sky.skyViewTex);
+        water.setSkyViewTexture(sky.skyViewTex);
+      }
+
+      const snowAmt = Math.max(0, Math.min(1, (1.5 - macroNow.tempC) / 5.5));
+      const aglNow = Math.max(0, flight.worldY - (l1Now?.height ?? macroNow.baseElevationM));
+      const nearCanopyFactor = aglNow < 92 ? (1 - aglNow / 92) : 0;
+      const rainActive =
+        (activeFormation === "towering-thunderhead" ||
+          activeFormation === "supercell-meso" ||
+          activeFormation === "mammatus-canopy") &&
+        macroNow.precipitation > 0.60 &&
+        macroNow.tempC > 0.8;
+      const rainRateMmH = rainActive && aglNow < 160 ? 3.2 + (macroNow.precipitation - 0.60) * 9.5 : 0;
+      const moteDensity =
+        aglNow < 92
+          ? nearCanopyFactor * Math.min(0.85, 0.20 + provSpec.canopyCoverScale * 0.28 + snowAmt * 0.45)
+          : 0;
+
+      postSunVec.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+      postSunTint.set(sunTint[0], sunTint[1], sunTint[2]);
+      postSunElevDeg = preset.sunElevationDeg;
+      postShelterAtCam = aglNow < 36 ? Math.min(0.65, provSpec.canopyCoverScale * 0.62 * (1 - aglNow / 36)) : 0;
+      postSnow = snowAmt;
+      postHaze = mood.valleyMist;
+
+      postPartSun.copy(postSunVec);
+      postPartSunTint.copy(postSunTint);
+      postPartShadeTint.set(shadeTint[0], shadeTint[1], shadeTint[2]);
+      particles.update(
+        camera,
+        postPartSun,
+        postPartSunTint,
+        postPartShadeTint,
+        [macroNow.windDirX, 0, macroNow.windDirZ],
+        timeS,
+        snowAmt,
+        moteDensity,
+      );
+      rain.setRate(rainRateMmH);
+      rain.update(macroNow.windDirX, macroNow.windDirZ, 4.2, timeS, sunTint);
 
       clipmap.update(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, sampler, {
         sunDir,
@@ -910,6 +981,16 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     setPaused(p) {
       paused = p;
     },
+    getPostParams() {
+      return {
+        sun: postSunVec,
+        sunTint: postSunTint,
+        sunElevDeg: postSunElevDeg,
+        shelterAtCam: postShelterAtCam,
+        snow: postSnow,
+        haze: postHaze,
+      };
+    },
     getTelemetry() {
       const ft = flight.getTelemetry();
       const aStats = atlas.stats();
@@ -946,6 +1027,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
             distantForest: { buffers: 0, textures: 0 },
             water: { buffers: 0, textures: 0 },
             sky: { buffers: 0, textures: 0 },
+            weather: { buffers: 0, textures: 0 },
           },
         };
       }
@@ -954,10 +1036,12 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const df = distantForest.getGpuResourceCounts();
       const w = water.getGpuResourceCounts();
       const s = sky.getGpuResourceCounts();
+      const rCounts = rain.getGpuResourceCounts();
+      const wtr = { buffers: rCounts.buffers + (particlesDisposed ? 0 : 2), textures: rCounts.textures };
       return {
-        buffers: a.buffers + c.buffers + df.buffers + w.buffers + s.buffers,
-        textures: a.textures + c.textures + df.textures + w.textures + s.textures,
-        subsystems: { atlas: a, clipmap: c, distantForest: df, water: w, sky: s },
+        buffers: a.buffers + c.buffers + df.buffers + w.buffers + s.buffers + wtr.buffers,
+        textures: a.textures + c.textures + df.textures + w.textures + s.textures + wtr.textures,
+        subsystems: { atlas: a, clipmap: c, distantForest: df, water: w, sky: s, weather: wtr },
       };
     },
     dispose() {
@@ -972,6 +1056,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       grassSources.dispose();
       noiseTex.dispose();
       atmosphere.dispose();
+      particles.dispose();
+      particlesDisposed = true;
+      rain.dispose();
       clipmap.dispose();
       distantForest.dispose();
       water.dispose();

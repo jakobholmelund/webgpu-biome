@@ -13,6 +13,7 @@ import {
   type ProvinceId,
   SKY_PRESETS,
   type SkyPresetId,
+  createBiomePostPipeline,
   createEndlessWorld,
 } from "../src/index.ts";
 
@@ -69,6 +70,37 @@ async function bootFlythrough() {
   });
   scene.add(world.object);
 
+  const post = createBiomePostPipeline(renderer, scene, camera, {
+    enabled: query.get("post") !== "0",
+    ao: true,
+    aoStrength: 0.44,
+    contactShadows: true,
+    godRays: 0.30,
+    bloom: 0.10,
+    autoExposure: true,
+    toneMapping: "agx",
+  });
+  window.addEventListener("pagehide", () => {
+    post.dispose();
+    world.dispose();
+  });
+
+  const renderWithPost = (dtS: number) => {
+    const pp = world.getPostParams();
+    post.update({
+      sun: pp.sun,
+      sunTint: pp.sunTint,
+      sunElevDeg: pp.sunElevDeg,
+      shelterAtCam: pp.shelterAtCam,
+      snow: pp.snow,
+      dt: dtS,
+      shadows: null,
+      reversedDepth: Boolean((renderer as unknown as { reversedDepth?: boolean }).reversedDepth),
+      haze: pp.haze,
+    });
+    post.render();
+  };
+
   const rebuildWorld = (seed: number, provinceId?: ProvinceId) => {
     scene.remove(world.object);
     world.dispose();
@@ -87,9 +119,12 @@ async function bootFlythrough() {
   const cycleParam = Number(query.get("cycle"));
   const runCycleCheck = async (cycles = 2) => {
     await world.scansReady;
-    // Warm up one frame so lazily-built pipeline/pass resources are included in baseline
-    world.update(renderer, camera, 1 / 60);
-    renderer.render(scene, camera);
+    // Warm up several frames so lazily-built pipeline/post RenderTargets are counted in baseline
+    for (let w = 0; w < 3; w++) {
+      world.update(renderer, camera, 1 / 60);
+      renderWithPost(1 / 60);
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const startMem = {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
@@ -97,12 +132,12 @@ async function bootFlythrough() {
     for (let i = 0; i < cycles; i++) {
       world.jumpToProvince(PROVINCE_IDS[i % PROVINCE_IDS.length], i % 2 === 0 ? 18 : 185);
       world.update(renderer, camera, 1 / 60);
-      renderer.render(scene, camera);
+      renderWithPost(1 / 60);
       rebuildWorld(activeSeed + i + 1, PROVINCE_IDS[(i + 1) % PROVINCE_IDS.length]);
       await world.scansReady;
     }
     world.update(renderer, camera, 1 / 60);
-    renderer.render(scene, camera);
+    renderWithPost(1 / 60);
     // Dispose temporary world and create one clean final world to measure exact delta
     const beforeDisposeCounts = world.getGpuResourceCounts();
     scene.remove(world.object);
@@ -118,7 +153,7 @@ async function bootFlythrough() {
     scene.add(world.object);
     await world.scansReady;
     world.update(renderer, camera, 1 / 60);
-    renderer.render(scene, camera);
+    renderWithPost(1 / 60);
     return {
       startMem,
       endMem: {
@@ -284,7 +319,7 @@ async function bootFlythrough() {
     const t0 = performance.now();
     applyManualFromInputs();
     lastTel = world.update(renderer, camera, dtS);
-    renderer.render(scene, camera);
+    renderWithPost(dtS);
     const frameMs = performance.now() - t0;
     smoothFrameMs = smoothFrameMs * 0.9 + frameMs * 0.1;
 

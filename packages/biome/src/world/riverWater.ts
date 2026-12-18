@@ -24,6 +24,7 @@ import {
   sin,
   smoothstep,
   sub,
+  texture,
   uniform,
   vec2,
   vec3,
@@ -32,6 +33,7 @@ import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { type LakeBasin, type RiverSegment, queryHydrologyForBounds } from "./riverGraph.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
+import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
 
 export interface BuiltWaterGeometry {
   geometry: THREE.BufferGeometry;
@@ -221,6 +223,7 @@ export interface EndlessWaterSystem {
   readonly lakeMesh: THREE.Mesh;
   readonly oceanMesh: THREE.Mesh;
   readonly regionRadiusM: number;
+  setSkyViewTexture(tex: THREE.Texture | null): void;
   rebuildIfNeeded(
     camWorldX: number,
     camWorldZ: number,
@@ -250,6 +253,16 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
   const uSkyZenith = uniform(new THREE.Vector3(0.14, 0.34, 0.68));
   const uSkyHorizon = uniform(new THREE.Vector3(0.55, 0.68, 0.85));
   const uWaterTint = uniform(new THREE.Vector3(0.06, 0.24, 0.26));
+  const uSkyViewOn = uniform(0);
+
+  const placeholderSkyView = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderSkyView.minFilter = THREE.LinearFilter;
+  placeholderSkyView.magFilter = THREE.LinearFilter;
+  placeholderSkyView.wrapS = THREE.RepeatWrapping;
+  placeholderSkyView.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderSkyView.generateMipmaps = false;
+  placeholderSkyView.needsUpdate = true;
+  const skyViewTexNodes: THREE.TextureNode[] = [];
 
   const buildWaterMaterial = (isRiver: boolean): THREE.MeshBasicNodeMaterial => {
     const mat = new THREE.MeshBasicNodeMaterial({
@@ -294,10 +307,17 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
     const fresnel = add(float(0.06), mul(float(0.88), pow(sub(float(1), nDotV), float(5))));
 
-    // Custom sky reflection & Beer-Lambert body illumination decoupled from directional sun dot product on flat planes
+    // Custom sky reflection & Hillaire SkyViewLUT dome + Beer-Lambert water absorption
     const zenithRefl = max(mul(uSkyZenith, float(0.52)), vec3(0.11, 0.24, 0.45));
     const horizRefl = mix(vec3(0.20, 0.34, 0.52), mul(uSkyHorizon, float(0.52)), float(0.55));
-    const reflCol = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
+    const fallbackRefl = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
+
+    const reflVec = sub(mul(nrm, mul(float(2), dot(nrm, viewDir))), viewDir);
+    const reflSkyDir = normalize(vec3(reflVec.x, max(reflVec.y, float(0.02)), reflVec.z));
+    const skyReflNode = texture(placeholderSkyView, vec2(0.5, 0.5));
+    skyViewTexNodes.push(skyReflNode);
+    const lutReflRaw = clamp(sampleSkyViewLutTsl(skyReflNode, reflSkyDir), vec3(0.04), vec3(1.25));
+    const reflCol = mix(fallbackRefl, mix(fallbackRefl, lutReflRaw, float(0.65)), uSkyViewOn);
 
     const halfVec = normalize(add(uSunDir, viewDir));
     const nDotH = max(float(0), dot(nrm, halfVec));
@@ -319,8 +339,15 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     surf = add(surf, glint);
     surf = mix(surf, vec3(0.78, 0.84, 0.90), rapidFoam);
 
-    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
-    surf = mix(surf, horizRefl, farHaze);
+    const viewDirOut = normalize(sub(positionWorld, cameraPosition));
+    const skyHazeDir = normalize(vec3(viewDirOut.x, max(viewDirOut.y, float(0.018)), viewDirOut.z));
+    const skyHazeNode = texture(placeholderSkyView, vec2(0.5, 0.5));
+    skyViewTexNodes.push(skyHazeNode);
+    const lutHazeCol = clamp(sampleSkyViewLutTsl(skyHazeNode, skyHazeDir), vec3(0.02), vec3(1.6));
+    const hazeCol = mix(horizRefl, lutHazeCol, uSkyViewOn);
+
+    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00020)))), float(0), float(0.90));
+    surf = mix(surf, hazeCol, farHaze);
 
     mat.colorNode = surf;
     mat.opacityNode = isRiver ? float(0.92) : float(0.95);
@@ -423,6 +450,12 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     lakeMesh,
     oceanMesh,
     regionRadiusM,
+    setSkyViewTexture(tex) {
+      if (disposed) return;
+      const next = tex ?? placeholderSkyView;
+      for (const n of skyViewTexNodes) n.value = next;
+      uSkyViewOn.value = tex ? 1 : 0;
+    },
     rebuildIfNeeded,
     update(camWorldX, camWorldZ, originWorldX, originWorldZ, env) {
       if (disposed) return;
@@ -442,11 +475,12 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     },
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: 6, textures: 0 };
+      return { buffers: 6, textures: 1 };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      placeholderSkyView.dispose();
       riverMesh.geometry.dispose();
       lakeMesh.geometry.dispose();
       oceanMesh.geometry.dispose();

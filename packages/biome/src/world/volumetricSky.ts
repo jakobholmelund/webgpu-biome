@@ -6,7 +6,30 @@
 // Every WGSL stage stays strictly within <= 8 storage buffers and <= 16 sampled textures.
 
 import * as THREE from "three/webgpu";
-import { add, clamp, floor, int, ivec2, mul, positionLocal, screenCoordinate, texture, textureLoad, uniform, vec2, vec4 } from "three/tsl";
+import {
+  abs,
+  add,
+  atan,
+  clamp,
+  div,
+  floor,
+  float,
+  fract,
+  int,
+  ivec2,
+  length,
+  max,
+  mul,
+  positionLocal,
+  screenCoordinate,
+  select,
+  sqrt,
+  texture,
+  textureLoad,
+  uniform,
+  vec2,
+  vec4,
+} from "three/tsl";
 import { clamp01 } from "./noise.ts";
 import { PROVINCES, type ProvinceId } from "./provinces.ts";
 
@@ -1619,6 +1642,25 @@ export interface EndlessVolumetricSky {
   dispose(): void;
 }
 
+/**
+ * Sample Hillaire `SkyViewLUT` (`192x108` equirectangular-squared) along world ray `dirNode`,
+ * scaled by `0.14` to match `skyMesh`'s `uSkyGain` HDR exposure range.
+ */
+export function sampleSkyViewLutTsl(
+  skyTexNode: THREE.TextureNode,
+  dirNode: THREE.Node<"vec3">,
+): THREE.Node<"vec3"> {
+  const azim = atan(dirNode.x, dirNode.z);
+  const u = fract(add(div(azim, float(Math.PI * 2)), float(0.5)));
+  const horiz = max(float(1e-5), length(vec2(dirNode.x, dirNode.z)));
+  const elev = atan(dirNode.y, horiz);
+  const signE = select(elev.greaterThanEqual(float(0)), float(1), float(-1));
+  const vRaw = add(float(0.5), mul(mul(float(0.5), signE), sqrt(div(abs(elev), float(Math.PI * 0.5)))));
+  const v = clamp(add(mul(vRaw, float(107 / 108)), float(0.5 / 108)), float(0.005), float(0.995));
+  const rawRgb = skyTexNode.sample(vec2(u, v)).level(float(0)).rgb;
+  return mul(rawRgb, float(0.14));
+}
+
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
@@ -1776,7 +1818,17 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
 
       bsmExternal = new THREE.ExternalTexture(bsmGpuTex);
       skyExternal = new THREE.ExternalTexture(skyViewGpuTex);
+      skyExternal.wrapS = THREE.RepeatWrapping;
+      skyExternal.wrapT = THREE.ClampToEdgeWrapping;
+      skyExternal.minFilter = THREE.LinearFilter;
+      skyExternal.magFilter = THREE.LinearFilter;
+      skyExternal.generateMipmaps = false;
       transExternal = new THREE.ExternalTexture(transTex);
+      transExternal.wrapS = THREE.ClampToEdgeWrapping;
+      transExternal.wrapT = THREE.ClampToEdgeWrapping;
+      transExternal.minFilter = THREE.LinearFilter;
+      transExternal.magFilter = THREE.LinearFilter;
+      transExternal.generateMipmaps = false;
 
       // One-shot startup bake (3D shape/detail + 2D weather + initial fluid plumes)
       const bakeBgl = dev.createBindGroupLayout({

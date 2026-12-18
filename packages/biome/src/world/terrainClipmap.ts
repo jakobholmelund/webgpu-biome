@@ -41,6 +41,7 @@ import { fbm2, smoothstep as cpuSmoothstep } from "./noise.ts";
 import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands, type WorldEnvSampler } from "./standSolver.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
 import { type Layer1TileAtlas, toroidalSlotCoord } from "./tileAtlas.ts";
+import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
 
 export interface ClipmapRingSpec {
   id: number;
@@ -244,6 +245,14 @@ export function createEndlessTerrainClipmap(
   const placeholderBsm = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderBsm.needsUpdate = true;
 
+  const placeholderSkyView = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderSkyView.minFilter = THREE.LinearFilter;
+  placeholderSkyView.magFilter = THREE.LinearFilter;
+  placeholderSkyView.wrapS = THREE.RepeatWrapping;
+  placeholderSkyView.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderSkyView.generateMipmaps = false;
+  placeholderSkyView.needsUpdate = true;
+
   const localShadowData = new Uint8Array(LOCAL_SHADOW_RES * LOCAL_SHADOW_RES * 4);
   localShadowData.fill(255);
   const localShadowTex = new THREE.DataTexture(
@@ -279,6 +288,8 @@ export function createEndlessTerrainClipmap(
   const floorScanNodes: Array<{ node: ReturnType<typeof texture>; isNormal: boolean }> = [];
 
   let activeBsmTex: THREE.Texture = placeholderBsm;
+  let activeSkyViewTex: THREE.Texture = placeholderSkyView;
+  const uSkyViewOn = uniform(0);
 
   const terrainTex = atlas.terrainTex!;
   const hydroTex = atlas.hydroTex!;
@@ -308,6 +319,7 @@ export function createEndlessTerrainClipmap(
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const bsmTexNodes: THREE.TextureNode[] = [];
+  const skyViewTexNodes: THREE.TextureNode[] = [];
   const terrainTexNodes: THREE.TextureNode[] = [];
   const hydroTexNodes: THREE.TextureNode[] = [];
 
@@ -562,17 +574,26 @@ export function createEndlessTerrainClipmap(
     const visibility = mul(mix(shadowFloor, float(1.0), directMask), mix(float(0.70), float(1.0), ambientOcclusion));
     const shaded = mul(albedo, visibility);
 
-    // Distance aerial perspective + low gorge valley mist
-    const viewDist = length(sub(positionWorld, cameraPosition));
-    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00018)))), float(0), float(0.88));
+    // Physical Hillaire SkyViewLUT aerial perspective + low gorge valley mist
+    const viewVec = sub(positionWorld, cameraPosition);
+    const viewDist = length(viewVec);
+    const viewDir = div(viewVec, max(viewDist, float(0.001)));
+    const skyRayDir = normalize(vec3(viewDir.x, max(viewDir.y, float(0.018)), viewDir.z));
+    const skyLutNode = texture(activeSkyViewTex, vec2(0.5, 0.5));
+    skyViewTexNodes.push(skyLutNode);
+    const lutSkyCol = clamp(sampleSkyViewLutTsl(skyLutNode, skyRayDir), vec3(0.02), vec3(1.6));
+    const fallbackFogCol = mul(uHorizTint, float(0.46));
+    const inScatterCol = mix(fallbackFogCol, lutSkyCol, uSkyViewOn);
+
+    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
     const mistBand = mul(
       exp(mul(max(float(0), elev), float(-0.022))),
       mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(180))), float(-0.0012)))), uMist),
     );
-    const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.55))), float(0), float(0.92));
+    const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.60))), float(0), float(0.92));
 
-    mat.colorNode = shaded;
-    mat.emissiveNode = mul(uHorizTint, mul(envBlend, float(0.48)));
+    mat.colorNode = mul(shaded, sub(float(1), mul(envBlend, float(0.84))));
+    mat.emissiveNode = mul(inScatterCol, mul(envBlend, float(0.92)));
 
     const mesh = new THREE.Mesh(built.geometry, mat);
     mesh.name = `clipmap-ring-${spec.id}`;
@@ -681,8 +702,11 @@ export function createEndlessTerrainClipmap(
       for (const n of terrainTexNodes) n.value = nextTerrainTex;
       for (const n of hydroTexNodes) n.value = nextHydroTex;
     },
-    setSkyViewTexture() {
-      // Reserved for future LUT ambient bounce without adding fragment texture bindings
+    setSkyViewTexture(tex) {
+      if (disposed) return;
+      activeSkyViewTex = tex ?? placeholderSkyView;
+      for (const n of skyViewTexNodes) n.value = activeSkyViewTex;
+      uSkyViewOn.value = tex ? 1 : 0;
     },
     peekLayer2Tile(tx, tz) {
       return l2Cache.get(tileKey(tx, tz)) ?? null;
@@ -821,13 +845,14 @@ export function createEndlessTerrainClipmap(
     },
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: geometries.length * 2, textures: 4 }; // farCanopyTex + placeholderBsm + localShadowTex + noise
+      return { buffers: geometries.length * 2, textures: 5 }; // farCanopyTex + placeholderBsm + placeholderSkyView + localShadowTex + noise
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       farCanopyTex.dispose();
       placeholderBsm.dispose();
+      placeholderSkyView.dispose();
       localShadowTex.dispose();
       if (ownedNoise) noiseTex.dispose();
       if (rockPlaceholdersOwned) {

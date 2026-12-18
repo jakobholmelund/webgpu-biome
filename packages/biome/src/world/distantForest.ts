@@ -29,6 +29,7 @@ import {
   sin,
   smoothstep,
   sub,
+  texture,
   uniform,
   vec2,
   vec3,
@@ -38,6 +39,7 @@ import { SEA_LEVEL_M } from "./macro.ts";
 import { hash2Vec, hash2f } from "./noise.ts";
 import { type Layer2StandTile, type WorldEnvSampler } from "./standSolver.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
+import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
 
 export interface DistantForestEnv {
   sunDir: readonly [number, number, number];
@@ -50,6 +52,7 @@ export interface EndlessDistantForest {
   readonly mesh: THREE.Mesh;
   readonly capacity: number;
   readonly activeCount: () => number;
+  setSkyViewTexture(tex: THREE.Texture | null): void;
   update(
     camWorldX: number,
     camWorldZ: number,
@@ -138,6 +141,16 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
   const uSunTint = uniform(new THREE.Vector3(1.18, 1.06, 0.88));
   const uShadeTint = uniform(new THREE.Vector3(0.48, 0.6, 0.82));
   const uHorizTint = uniform(new THREE.Vector3(0.55, 0.68, 0.88));
+  const uSkyViewOn = uniform(0);
+
+  const placeholderSkyView = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderSkyView.minFilter = THREE.LinearFilter;
+  placeholderSkyView.magFilter = THREE.LinearFilter;
+  placeholderSkyView.wrapS = THREE.RepeatWrapping;
+  placeholderSkyView.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderSkyView.generateMipmaps = false;
+  placeholderSkyView.needsUpdate = true;
+  const skyViewTexNode = texture(placeholderSkyView, vec2(0.5, 0.5));
 
   const aPosScale = attribute("aPosScale", "vec4"); // localX, groundY, localZ, heightM
   const aStyle = attribute("aStyle", "vec4"); // crownRadiusM, coniferRatio, autumnWeight, seedPhase
@@ -249,9 +262,13 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
     );
     let shaded = mul(albedo, lit);
 
-    const viewDist = length(sub(positionWorld, cameraPosition));
-    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00018)))), float(0), float(0.88));
-    const terrainFogCol = mul(uHorizTint, float(0.48));
+    const viewVec = sub(positionWorld, cameraPosition);
+    const viewDist = length(viewVec);
+    const viewDir = viewVec.div(max(viewDist, float(0.001)));
+    const skyRayDir = normalize(vec3(viewDir.x, max(viewDir.y, float(0.018)), viewDir.z));
+    const lutSkyCol = clamp(sampleSkyViewLutTsl(skyViewTexNode, skyRayDir), vec3(0.02), vec3(1.6));
+    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
+    const terrainFogCol = mix(mul(uHorizTint, float(0.46)), lutSkyCol, uSkyViewOn);
     shaded = mix(shaded, terrainFogCol, fogFactor);
     return shaded;
   })();
@@ -275,6 +292,11 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
     mesh,
     capacity,
     activeCount: () => activeCount,
+    setSkyViewTexture(tex) {
+      if (disposed) return;
+      skyViewTexNode.value = tex ?? placeholderSkyView;
+      uSkyViewOn.value = tex ? 1 : 0;
+    },
     update(camWorldX, camWorldZ, originWorldX, originWorldZ, atlas, _sampler, getLayer2Tile, l2CommitVersion, env, force = false) {
       if (disposed) return;
 
@@ -380,11 +402,12 @@ export function createEndlessDistantForest(opts: { capacity?: number } = {}): En
     },
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: 4, textures: 0 }; // index + vertex + 2 instanced buffers
+      return { buffers: 4, textures: 1 }; // index + vertex + 2 instanced buffers + placeholderSkyView
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      placeholderSkyView.dispose();
       built.geometry.dispose();
       mat.dispose();
     },

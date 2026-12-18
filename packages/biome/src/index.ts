@@ -268,6 +268,7 @@ export {
   type EndlessWorld,
   type EndlessWorldGpuResourceCounts,
   type EndlessWorldOptions,
+  type EndlessWorldPostParams,
   type EndlessWorldTelemetry,
   FLOATING_ORIGIN_STEP_M,
   FLOATING_ORIGIN_THRESHOLD_M,
