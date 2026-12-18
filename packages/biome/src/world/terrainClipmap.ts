@@ -42,6 +42,7 @@ import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands,
 import { LruTileCache, tileKey } from "./scheduler.ts";
 import { type Layer1TileAtlas, toroidalSlotCoord } from "./tileAtlas.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
+import { type EndlessVsmShadows } from "./vsmWorldShadows.ts";
 
 export interface ClipmapRingSpec {
   id: number;
@@ -186,6 +187,7 @@ export interface EndlessTerrainClipmap {
   readonly group: THREE.Group;
   readonly rings: readonly THREE.Mesh[];
   readonly farCanopyTex: THREE.DataTexture;
+  readonly canopyShelterTex: THREE.DataTexture;
   readonly scansReady: Promise<boolean>;
   setBeerShadowTexture(tex: THREE.Texture | null): void;
   setAtlasTextures(terrainTex: THREE.Texture, hydroTex: THREE.Texture): void;
@@ -194,6 +196,8 @@ export interface EndlessTerrainClipmap {
   getLayer2CommitVersion(): number;
   prewarmLayer2Around(camWorldX: number, camWorldZ: number, radiusTiles?: number): void;
   getLayer2Tile(tx: number, tz: number, sampler: WorldEnvSampler): Layer2StandTile;
+  getCanopyBoundsLocal(originWorldX: number, originWorldZ: number): { x0: number; z0: number; width: number; depth: number };
+  sampleCanopyShelterLocal(lx: number, lz: number, originWorldX: number, originWorldZ: number): number;
   updateLocalShadows(
     camWorldX: number,
     camWorldZ: number,
@@ -204,6 +208,7 @@ export interface EndlessTerrainClipmap {
     treeCount: number,
     rocksPacked: Float32Array,
     rockCount: number,
+    speciesIsConifer?: Uint8Array,
   ): void;
   update(
     camWorldX: number,
@@ -222,11 +227,11 @@ const LOCAL_SHADOW_SPAN_M = 640; // 5 m texels covering +/- 320 m around camera
 
 /**
  * Create the 4-ring GPU toroidal terrain clipmap + procedural Ring 2-3 canopy carpet +
- * triplanar PBR ground/rock scans + heightfield/crown shadows.
+ * triplanar PBR ground/rock scans + heightfield/VSM crown shadows.
  */
 export function createEndlessTerrainClipmap(
   atlas: Layer1TileAtlas,
-  opts: { scans?: boolean; noiseTex?: THREE.Texture } = {},
+  opts: { scans?: boolean; noiseTex?: THREE.Texture; vsmShadows?: EndlessVsmShadows } = {},
 ): EndlessTerrainClipmap {
   const group = new THREE.Group();
   group.name = "endless-terrain-clipmap";
@@ -254,7 +259,15 @@ export function createEndlessTerrainClipmap(
   placeholderSkyView.needsUpdate = true;
 
   const localShadowData = new Uint8Array(LOCAL_SHADOW_RES * LOCAL_SHADOW_RES * 4);
-  localShadowData.fill(255);
+  for (let i = 0; i < LOCAL_SHADOW_RES * LOCAL_SHADOW_RES; i++) {
+    const p = i * 4;
+    localShadowData[p] = 0; // R = canopy shelter (for VSM_CANOPY_TRANSMIT_WGSL)
+    localShadowData[p + 1] = 255; // G = contact AO
+    localShadowData[p + 2] = 255; // B = fallback crown/rock sun
+    localShadowData[p + 3] = 0; // A = conifer fraction (for VSM_CANOPY_TRANSMIT_WGSL)
+  }
+  let snapOriginXWorld = -LOCAL_SHADOW_SPAN_M * 0.5;
+  let snapOriginZWorld = -LOCAL_SHADOW_SPAN_M * 0.5;
   const localShadowTex = new THREE.DataTexture(
     localShadowData,
     LOCAL_SHADOW_RES,
@@ -535,17 +548,17 @@ export function createEndlessTerrainClipmap(
       const sTapNode = texture(terrainTex, add(fragUv, mul(sunStepDir, float(distM).mul(uInvAtlasSpan))));
       terrainTexNodes.push(sTapNode);
       const sTap = sTapNode.level(float(0)).r;
-      return sub(sub(sTap, elev), mul(sunSlope, float(distM))).div(max(float(4), float(distM * 0.14)));
+      return sub(sub(sTap, elev), mul(sunSlope, float(distM))).div(max(float(8), float(distM * 0.26)));
     };
-    let maxHorizEx = rayStepAt(22);
-    maxHorizEx = max(maxHorizEx, rayStepAt(52));
-    maxHorizEx = max(maxHorizEx, rayStepAt(105));
-    maxHorizEx = max(maxHorizEx, rayStepAt(185));
-    maxHorizEx = max(maxHorizEx, rayStepAt(300));
-    maxHorizEx = max(maxHorizEx, rayStepAt(460));
-    const terrainSun = sub(float(1), mul(smoothstep(float(0.06), float(0.66), maxHorizEx), float(0.46)));
+    let maxHorizEx = rayStepAt(18);
+    maxHorizEx = max(maxHorizEx, rayStepAt(42));
+    maxHorizEx = max(maxHorizEx, rayStepAt(78));
+    maxHorizEx = max(maxHorizEx, rayStepAt(130));
+    maxHorizEx = max(maxHorizEx, rayStepAt(205));
+    maxHorizEx = max(maxHorizEx, rayStepAt(310));
+    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(1.10), maxHorizEx), float(0.32)));
 
-    // Local tree & boulder directional shadow + contact AO (`localShadowTex`, +/- 320 m around camera)
+    // Local canopy shelter + contact AO + fallback shadow (`localShadowTex`, +/- 320 m) + real-time 16K VSM
     const localShadowUv = clamp(
       div(sub(fragXZ, uLocalShadowOrigin), float(LOCAL_SHADOW_SPAN_M)),
       vec2(0.01, 0.01),
@@ -553,7 +566,11 @@ export function createEndlessTerrainClipmap(
     );
     const lShadRaw = texture(localShadowTex, localShadowUv).level(float(0));
     const lShadFade = smoothstep(float(230), float(310), fDist);
-    const localCrownSun = mix(mix(float(0.45), float(1), lShadRaw.r), float(1), lShadFade);
+    const fallbackCrownSun = mix(mix(float(0.45), float(1), lShadRaw.b), float(1), lShadFade);
+    const vsmSample = opts.vsmShadows
+      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, vec3(float(0), float(0.08), float(0))), float(0.0020))
+      : vec2(float(1), float(0));
+    const localCrownSun = mix(fallbackCrownSun, vsmSample.x, vsmSample.y);
     const localContactAo = mix(mix(float(0.62), float(1), lShadRaw.g), float(1), lShadFade);
     const farCanopyGroundAo = mix(float(1), float(0.72), clamp(fcData.g, float(0), float(1)));
 
@@ -691,7 +708,24 @@ export function createEndlessTerrainClipmap(
     group,
     rings: ringMeshes,
     farCanopyTex,
+    canopyShelterTex: localShadowTex,
     scansReady,
+    getCanopyBoundsLocal(originWorldX, originWorldZ) {
+      return {
+        x0: snapOriginXWorld - originWorldX,
+        z0: snapOriginZWorld - originWorldZ,
+        width: LOCAL_SHADOW_SPAN_M,
+        depth: LOCAL_SHADOW_SPAN_M,
+      };
+    },
+    sampleCanopyShelterLocal(lx, lz, originWorldX, originWorldZ) {
+      const wx = lx + originWorldX;
+      const wz = lz + originWorldZ;
+      const cellM = LOCAL_SHADOW_SPAN_M / LOCAL_SHADOW_RES;
+      const ix = Math.max(0, Math.min(LOCAL_SHADOW_RES - 1, Math.floor((wx - snapOriginXWorld) / cellM)));
+      const iz = Math.max(0, Math.min(LOCAL_SHADOW_RES - 1, Math.floor((wz - snapOriginZWorld) / cellM)));
+      return localShadowData[(iz * LOCAL_SHADOW_RES + ix) * 4] / 255;
+    },
     setBeerShadowTexture(tex) {
       activeBsmTex = tex ?? placeholderBsm;
       for (const n of bsmTexNodes) n.value = activeBsmTex;
@@ -731,19 +765,38 @@ export function createEndlessTerrainClipmap(
     getLayer2Tile(tx, tz, sampler) {
       return l2Cache.getOrCreate(tileKey(tx, tz), () => solveLayer2Stands(tx, tz, sampler, atlas.config));
     },
-    updateLocalShadows(camWorldX, camWorldZ, originWorldX, originWorldZ, sunDir, treesPacked, treeCount, rocksPacked, rockCount) {
+    updateLocalShadows(
+      camWorldX,
+      camWorldZ,
+      originWorldX,
+      originWorldZ,
+      sunDir,
+      treesPacked,
+      treeCount,
+      rocksPacked,
+      rockCount,
+      speciesIsConifer,
+    ) {
       if (disposed) return;
       const cellM = LOCAL_SHADOW_SPAN_M / LOCAL_SHADOW_RES;
       const snapOriginX = Math.round((camWorldX - LOCAL_SHADOW_SPAN_M * 0.5) / 16) * 16;
       const snapOriginZ = Math.round((camWorldZ - LOCAL_SHADOW_SPAN_M * 0.5) / 16) * 16;
+      snapOriginXWorld = snapOriginX;
+      snapOriginZWorld = snapOriginZ;
       uLocalShadowOrigin.value.set(snapOriginX, snapOriginZ);
-      localShadowData.fill(255);
+      for (let i = 0; i < LOCAL_SHADOW_RES * LOCAL_SHADOW_RES; i++) {
+        const p = i * 4;
+        localShadowData[p] = 0;
+        localShadowData[p + 1] = 255;
+        localShadowData[p + 2] = 255;
+        localShadowData[p + 3] = 0;
+      }
 
       const sunY = Math.max(0.26, sunDir[1]);
       const shadowSlopeX = -sunDir[0] / sunY;
       const shadowSlopeZ = -sunDir[2] / sunY;
 
-      const splatDisc = (wx: number, wz: number, radM: number, minVal: number, channelOffset: number) => {
+      const splatMin = (wx: number, wz: number, radM: number, minVal: number, channelOffset: number) => {
         const fx = (wx - snapOriginX) / cellM;
         const fz = (wz - snapOriginZ) / cellM;
         const rCells = Math.ceil(radM / cellM);
@@ -766,16 +819,45 @@ export function createEndlessTerrainClipmap(
         }
       };
 
+      const splatMax = (wx: number, wz: number, radM: number, peakVal: number, channelOffset: number) => {
+        const fx = (wx - snapOriginX) / cellM;
+        const fz = (wz - snapOriginZ) / cellM;
+        const rCells = Math.ceil(radM / cellM);
+        const ix0 = Math.max(0, Math.floor(fx - rCells));
+        const ix1 = Math.min(LOCAL_SHADOW_RES - 1, Math.ceil(fx + rCells));
+        const iz0 = Math.max(0, Math.floor(fz - rCells));
+        const iz1 = Math.min(LOCAL_SHADOW_RES - 1, Math.ceil(fz + rCells));
+        const invR = 1 / Math.max(1.5, radM);
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const dz = (iz + 0.5) * cellM + snapOriginZ - wz;
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const dx = (ix + 0.5) * cellM + snapOriginX - wx;
+            const d = Math.hypot(dx, dz) * invR;
+            if (d >= 1) continue;
+            const w = 1 - d * d * (3 - 2 * d);
+            const target = Math.round(peakVal * w * 255);
+            const p = (iz * LOCAL_SHADOW_RES + ix) * 4 + channelOffset;
+            if (target > localShadowData[p]) localShadowData[p] = target;
+          }
+        }
+      };
+
       for (let i = 0; i < treeCount; i++) {
         const o = i * TREE_STRIDE;
         const ly = treesPacked[o + 1];
         if (ly < -100) continue;
         const wx = treesPacked[o] + originWorldX;
         const wz = treesPacked[o + 2] + originWorldZ;
+        const spIdx = Math.round(treesPacked[o + 3]);
+        const isConifer = speciesIsConifer ? (speciesIsConifer[spIdx] ?? 0) : 0;
         const h = Number.isFinite(treesPacked[o + 4]) ? treesPacked[o + 4] : 14;
         const cr = Number.isFinite(treesPacked[o + 5]) ? treesPacked[o + 5] : h * 0.28;
-        splatDisc(wx, wz, Math.max(4.5, cr * 1.1), 0.44, 1); // under-canopy contact AO
-        splatDisc(wx + shadowSlopeX * h * 0.48, wz + shadowSlopeZ * h * 0.48, Math.max(5.5, cr * 1.25), 0.28, 0);
+        splatMax(wx, wz, Math.max(5.0, cr * 1.35), 0.90, 0); // R = canopy shelter
+        if (isConifer > 0) {
+          splatMax(wx, wz, Math.max(5.0, cr * 1.25), 1.0, 3); // A = conifer fraction
+        }
+        splatMin(wx, wz, Math.max(4.5, cr * 1.1), 0.44, 1); // G = under-canopy contact AO
+        splatMin(wx + shadowSlopeX * h * 0.48, wz + shadowSlopeZ * h * 0.48, Math.max(5.5, cr * 1.25), 0.28, 2); // B = fallback sun shadow
       }
 
       for (let i = 0; i < rockCount; i++) {
@@ -786,8 +868,8 @@ export function createEndlessTerrainClipmap(
         const wz = rocksPacked[o + 2] + originWorldZ;
         const hS = Number.isFinite(rocksPacked[o + 4]) ? rocksPacked[o + 4] : 1.5;
         const rS = Number.isFinite(rocksPacked[o + 5]) ? rocksPacked[o + 5] : 2.0;
-        splatDisc(wx, wz, Math.max(3.5, rS * 1.4), 0.52, 1);
-        splatDisc(wx + shadowSlopeX * hS * 0.9, wz + shadowSlopeZ * hS * 0.9, Math.max(4.0, rS * 1.5), 0.36, 0);
+        splatMin(wx, wz, Math.max(3.5, rS * 1.4), 0.52, 1);
+        splatMin(wx + shadowSlopeX * hS * 0.9, wz + shadowSlopeZ * hS * 0.9, Math.max(4.0, rS * 1.5), 0.36, 2);
       }
 
       localShadowTex.needsUpdate = true;

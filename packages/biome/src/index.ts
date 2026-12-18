@@ -252,7 +252,7 @@ export {
 export { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 export { type BiomeLitter, type BiomeLitterCounts, type CreateBiomeLitterOptions, createBiomeLitter } from "./litter.ts";
 export { type BiomeParticles, createBiomeParticles } from "./particles.ts";
-export { type BiomePostPipeline, type BiomePostUpdateParams, createBiomePostPipeline } from "./post.ts";
+export { type BiomePostPipeline, type BiomePostShadowView, type BiomePostUpdateParams, createBiomePostPipeline } from "./post.ts";
 export { type BiomeShadows, type HeightfieldRayResult, createBiomeShadows, evalHeightfieldRayShadow } from "./shadows.ts";
 export { type BiomeSky, createBiomeSky, evalCloudCoverageSample } from "./sky.ts";
 export { type BiomeWater, type WaterConfig, createBiomeWater } from "./water.ts";
@@ -265,6 +265,7 @@ export {
   type EndlessVolumetricSky,
   type EndlessWaterSystem,
   type EndlessTerrainClipmap,
+  type EndlessVsmShadows,
   type EndlessWorld,
   type EndlessWorldGpuResourceCounts,
   type EndlessWorldOptions,
@@ -292,6 +293,7 @@ export {
   computeSunDirection,
   createEndlessTerrainClipmap,
   createEndlessVolumetricSky,
+  createEndlessVsmShadows,
   createEndlessWaterSystem,
   createEndlessWorld,
   dominantProvince,

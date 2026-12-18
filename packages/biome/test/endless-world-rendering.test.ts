@@ -14,6 +14,7 @@ import {
   createEndlessDistantForest,
   createEndlessRain,
   createEndlessTerrainClipmap,
+  createEndlessVsmShadows,
   createEndlessWaterSystem,
   evalJohansenFastErosionCpu,
   makeWorldEnvSampler,
@@ -165,5 +166,45 @@ test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system d
   assert.deepEqual(rain.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(water.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(distantForest.getGpuResourceCounts(), { buffers: 0, textures: 0 });
+  assert.deepEqual(clipmap.getGpuResourceCounts(), { buffers: 0, textures: 0 });
+});
+
+test("Endless VSM shadows and clipmap canopy shelter/conifer encoding dispose cleanly", () => {
+  const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 8, iterations: 8, allocateTextures: true });
+  atlas.ensureTileSync(0, 0);
+  const vsm = createEndlessVsmShadows();
+  const clipmap = createEndlessTerrainClipmap(atlas, { vsmShadows: vsm });
+  try {
+    assert.equal(vsm.postShadowView.vsmEnabled, false);
+    assert.ok(vsm.postShadowView.vsmPhysicalDepthTex === vsm.vsmPhysicalDepthTex);
+    assert.ok(vsm.postShadowView.vsmPageTableTex === vsm.vsmPageTableTex);
+    assert.deepEqual(vsm.getGpuResourceCounts(), { buffers: 1, textures: 3 });
+
+    // Place one conifer (species idx 1) at (20, 20) and check R (shelter) > 0, A (conifer) === 255, open cell R === 0
+    const trees = new Float32Array(10);
+    trees[0] = 20;
+    trees[1] = 10;
+    trees[2] = 20;
+    trees[3] = 1;
+    trees[4] = 18;
+    trees[5] = 6;
+    const rocks = new Float32Array(0);
+    const coniferFlags = new Uint8Array([0, 1]);
+
+    clipmap.updateLocalShadows(20, 20, 0, 0, [0.4, 0.7, 0.4], trees, 1, rocks, 0, coniferFlags);
+    const img = clipmap.canopyShelterTex.image as { data: Uint8Array; width: number; height: number };
+    const bounds = clipmap.getCanopyBoundsLocal(0, 0);
+    const cx = Math.floor(((20 - bounds.x0) / bounds.width) * img.width);
+    const cz = Math.floor(((20 - bounds.z0) / bounds.depth) * img.height);
+    const centerIdx = (cz * img.width + cx) * 4;
+    assert.ok(img.data[centerIdx] > 100, `expected canopy shelter R > 100, got ${img.data[centerIdx]}`);
+    assert.ok(img.data[centerIdx + 3] > 200, `expected conifer fraction A > 200, got ${img.data[centerIdx + 3]}`);
+    assert.equal(img.data[0], 0, "far open texel should have zero canopy shelter");
+  } finally {
+    clipmap.dispose();
+    vsm.dispose();
+    atlas.dispose();
+  }
+  assert.deepEqual(vsm.getGpuResourceCounts(), { buffers: 0, textures: 0 });
   assert.deepEqual(clipmap.getGpuResourceCounts(), { buffers: 0, textures: 0 });
 });

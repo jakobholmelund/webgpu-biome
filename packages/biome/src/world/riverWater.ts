@@ -34,6 +34,7 @@ import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { type LakeBasin, type RiverSegment, queryHydrologyForBounds } from "./riverGraph.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
+import { type EndlessVsmShadows } from "./vsmWorldShadows.ts";
 
 export interface BuiltWaterGeometry {
   geometry: THREE.BufferGeometry;
@@ -241,7 +242,11 @@ export interface EndlessWaterSystem {
  * Create the unified WebGPU water system combining monotonic river ribbons,
  * alpine lake basins, and the infinite sea-level ocean skirt.
  */
-export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM = 2800): EndlessWaterSystem {
+export function createEndlessWaterSystem(
+  atlas: Layer1TileAtlas,
+  regionRadiusM = 2800,
+  opts: { vsmShadows?: EndlessVsmShadows } = {},
+): EndlessWaterSystem {
   const group = new THREE.Group();
   group.name = "endless-water-system";
 
@@ -331,12 +336,20 @@ export function createEndlessWaterSystem(atlas: Layer1TileAtlas, regionRadiusM =
     const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.6)), mul(foamOct2, float(0.4)))));
     const rapidFoam = clamp(mul(mul(foamAttr, rippleFade), smoothstep(float(0.25), float(0.85), foamNoise)), float(0), float(0.85));
 
+    const vsmWater = opts.vsmShadows
+      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, vec3(float(0), float(0.05), float(0))), float(0.0022))
+      : vec2(float(1), float(0));
+    const waterSunVis = mix(float(1), vsmWater.x, vsmWater.y);
+
     const oceanDeepAbsorb = vec3(0.014, 0.095, 0.195);
     const riverCleanTint = mix(uWaterTint, vec3(0.025, 0.15, 0.22), float(0.45));
     const baseTint = isRiver ? riverCleanTint : mix(oceanDeepAbsorb, uWaterTint, float(0.2));
-    const waterBody = mul(baseTint, add(float(0.55), mul(float(0.45), max(float(0.25), uSunDir.y))));
-    let surf = mix(waterBody, reflCol, fresnel);
-    surf = add(surf, glint);
+    const waterBody = mul(
+      baseTint,
+      add(float(0.42), mul(mul(float(0.58), max(float(0.22), uSunDir.y)), waterSunVis)),
+    );
+    let surf = mix(waterBody, mul(reflCol, mix(float(0.55), float(1), waterSunVis)), fresnel);
+    surf = add(surf, mul(glint, waterSunVis));
     surf = mix(surf, vec3(0.78, 0.84, 0.90), rapidFoam);
 
     const viewDirOut = normalize(sub(positionWorld, cameraPosition));

@@ -385,6 +385,8 @@ async function main() {
           skyPreset: tel.skyPreset,
           cloudFormation: tel.cloudFormation,
           atlasGpuTier: tel.atlasGpuTier,
+          vsmTier: tel.vsmTier,
+          vsmResidentPages: tel.vsmResidentPages,
           activeTrees: tel.activeTrees,
           file: `docs/endless-world-captures/${provId}-${viewLabel}.png`,
         });

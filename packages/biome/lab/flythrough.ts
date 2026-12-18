@@ -94,14 +94,15 @@ async function bootFlythrough() {
       shelterAtCam: pp.shelterAtCam,
       snow: pp.snow,
       dt: dtS,
-      shadows: null,
-      reversedDepth: Boolean((renderer as unknown as { reversedDepth?: boolean }).reversedDepth),
+      shadows: pp.shadows,
+      reversedDepth: Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer),
       haze: pp.haze,
     });
     post.render();
   };
 
   const rebuildWorld = (seed: number, provinceId?: ProvinceId) => {
+    post.setShadows(null);
     scene.remove(world.object);
     world.dispose();
     activeSeed = seed;

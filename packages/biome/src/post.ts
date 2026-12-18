@@ -52,8 +52,24 @@ import {
 import * as THREE from "three/webgpu";
 import { benchGate, pipelinesOf } from "webgpu-stage";
 import { type BiomePostDetail, type ToneMapMode, biomeDetailForPreset, resolvePostDetail } from "./detail.ts";
-import { type BiomeShadows } from "./shadows.ts";
 import { VSM_HALF_EXTENTS, VSM_PAGE_ACTIVE_RES, VSM_PAGE_BORDER, VSM_PAGE_RES, VSM_PAGE_SIZES_M, VSM_VIRTUAL_PAGES } from "./vsmShadows.ts";
+
+export interface BiomePostShadowView {
+  readonly vsmEnabled: boolean;
+  readonly vsmPhysicalDepthTex: THREE.Texture;
+  readonly vsmPageTableTex: THREE.Texture;
+  readonly vsmBasisU: THREE.Vector3;
+  readonly vsmBasisV: THREE.Vector3;
+  readonly vsmDepthInfo: THREE.Vector4;
+  readonly vsmOrigins: readonly THREE.Vector4[];
+  readonly cascadeSampleDepthTex: THREE.Texture;
+  readonly shadowTex: THREE.Texture;
+  readonly cascadeViewProj: THREE.Matrix4;
+  readonly cascadeResolution: number;
+  readonly bounds: { readonly x0: number; readonly z0: number; readonly width: number; readonly depth: number };
+  readonly cascadeReversedDepth: boolean;
+  readonly cascadeEnabled: boolean;
+}
 
 export interface BiomePostUpdateParams {
   sun: THREE.Vector3;
@@ -62,7 +78,7 @@ export interface BiomePostUpdateParams {
   shelterAtCam: number;
   snow: number;
   dt: number;
-  shadows?: BiomeShadows | null;
+  shadows?: BiomePostShadowView | null;
   reversedDepth?: boolean;
   haze?: number;
 }
@@ -70,7 +86,7 @@ export interface BiomePostUpdateParams {
 export interface BiomePostPipeline {
   readonly settings: BiomePostDetail;
   setSettings(patch: Partial<BiomePostDetail>): void;
-  setShadows(shadows: BiomeShadows | null): void;
+  setShadows(shadows: BiomePostShadowView | null): void;
   update(params: BiomePostUpdateParams): void;
   render(): void;
   dispose(): void;
@@ -489,9 +505,9 @@ export function createBiomePostPipeline(
   };
 
   let currentExposure = 1.0;
-  let boundShadows: BiomeShadows | null = null;
+  let boundShadows: BiomePostShadowView | null = null;
 
-  function applyShadows(shadows: BiomeShadows | null): void {
+  function applyShadows(shadows: BiomePostShadowView | null): void {
     boundShadows = shadows;
     if (shadows) {
       cascadeDepthNode.value = shadows.vsmEnabled ? shadows.vsmPhysicalDepthTex : shadows.cascadeSampleDepthTex;
@@ -554,7 +570,7 @@ export function createBiomePostPipeline(
       applySettings();
     },
 
-    setShadows(shadows: BiomeShadows | null): void {
+    setShadows(shadows: BiomePostShadowView | null): void {
       applyShadows(shadows);
     },
 
