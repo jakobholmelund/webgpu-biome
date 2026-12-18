@@ -33,7 +33,15 @@ export interface HeightSource {
  */
 export interface MapSource {
   /** The optional runner-up species lets a narrow cut line blend both heights and colours. */
-  sample(xz: Vec2): { species: Float; edge: Float; neighbour?: Float };
+  sample(xz: Vec2): {
+    species: Float;
+    edge: Float;
+    neighbour?: Float;
+    /** Optional continuous stand density in `[0, 1]` (defaults to `1` when omitted) for smooth bare-ground transitions. */
+    density?: Float;
+    /** Optional continuous blade vigor/height factor in `[0, 1]` (defaults to `1` when omitted). */
+    vigor?: Float;
+  };
   /**
    * The ground the map covers (m), if it says: the grass keeps a picture of
    * how tall it stands over that ground, for its shadows. Without it nothing
