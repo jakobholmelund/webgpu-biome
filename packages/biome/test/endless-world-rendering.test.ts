@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CLIPMAP_RING_SPECS,
+  FLOATING_ORIGIN_STEP_M,
+  FLOATING_ORIGIN_THRESHOLD_M,
+  FloatingOrigin,
+  Layer1TileAtlas,
+  type MacroWorldConfig,
+  buildClipmapRingGeometry,
+  buildLakeBasinGeometry,
+  buildOceanSkirtGeometry,
+  buildRiverRibbonGeometry,
+  createEndlessTerrainClipmap,
+  createEndlessWaterSystem,
+  evalJohansenFastErosionCpu,
+  makeWorldEnvSampler,
+  queryHydrologyForBounds,
+} from "../src/world/index.ts";
+
+const WORLD_CFG: MacroWorldConfig = {
+  seed: 202612,
+  ecoregionScaleM: 2800,
+  maxReliefM: 220,
+  seaCoverage: 0.24,
+  windHeadingDeg: 255,
+};
+
+test("FloatingOrigin keeps local coordinates bounded within threshold across 50 km flight", () => {
+  const origin = new FloatingOrigin(0, 0, FLOATING_ORIGIN_STEP_M, FLOATING_ORIGIN_THRESHOLD_M);
+  let wx = 0;
+  let wz = 0;
+  let maxLocal = 0;
+
+  for (let step = 0; step < 500; step++) {
+    wx += 100;
+    wz += 42;
+    origin.recenterIfNeeded(wx, wz);
+    const [lx, lz] = origin.worldToLocal(wx, wz);
+    maxLocal = Math.max(maxLocal, Math.abs(lx), Math.abs(lz));
+    assert.ok(
+      Math.abs(lx) <= FLOATING_ORIGIN_THRESHOLD_M && Math.abs(lz) <= FLOATING_ORIGIN_THRESHOLD_M,
+      `local coordinates (${lx}, ${lz}) exceeded threshold ${FLOATING_ORIGIN_THRESHOLD_M}`,
+    );
+    const [backX, backZ] = origin.localToWorld(lx, lz);
+    assert.ok(Math.hypot(backX - wx, backZ - wz) < 1e-6);
+  }
+  assert.ok(origin.recenterCount > 50, "long flight should trigger clean quantized recenters");
+});
+
+test("4-ring clipmap geometries and Johansen fast erosion filter are finite and crack-free", () => {
+  for (let i = 0; i < CLIPMAP_RING_SPECS.length; i++) {
+    const built = buildClipmapRingGeometry(CLIPMAP_RING_SPECS[i]);
+    try {
+      const pos = built.geometry.getAttribute("position")!;
+      assert.ok(built.vertexCount > 100 && built.triangleCount > 100);
+      for (let k = 0; k < pos.count; k++) {
+        assert.ok(
+          Number.isFinite(pos.getX(k)) && Number.isFinite(pos.getY(k)) && Number.isFinite(pos.getZ(k)),
+          `ring ${i} vertex ${k} must be finite`,
+        );
+      }
+      if (i > 0) {
+        assert.equal(built.spec.innerHalfM, CLIPMAP_RING_SPECS[i - 1].outerHalfM);
+      }
+    } finally {
+      built.geometry.dispose();
+    }
+  }
+
+  const slopeGully = evalJohansenFastErosionCpu(123.4, -56.7, 0.32, -0.18, 0.25, 45);
+  const rockGully = evalJohansenFastErosionCpu(123.4, -56.7, 0.32, -0.18, 0.04, 45);
+  assert.ok(Number.isFinite(slopeGully) && Number.isFinite(rockGully));
+  assert.ok(Math.abs(slopeGully) > 0.01 && Math.abs(rockGully) > 0.005);
+});
+
+test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system dispose cleanly", () => {
+  const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 8, iterations: 8, allocateTextures: true });
+  atlas.ensureTileSync(0, 0);
+  const sampler = makeWorldEnvSampler(atlas);
+  const hydro = queryHydrologyForBounds(-2000, -2000, 2000, 2000, WORLD_CFG, atlas.getBasinCache());
+
+  const riverBuilt = buildRiverRibbonGeometry(hydro.segments.slice(0, 24), 0, 0);
+  try {
+    const pos = riverBuilt.geometry.getAttribute("position")!;
+    // Check monotonic downstream vertex elevations for every segment quad row (stride 8 vertices per segment)
+    for (let s = 0; s * 8 + 7 < pos.count; s++) {
+      const yUp = pos.getY(s * 8 + 1);
+      const yDown = pos.getY(s * 8 + 5);
+      assert.ok(yUp >= yDown - 1e-5, `river segment ${s} must flow downhill (${yUp} >= ${yDown})`);
+      // Check bank skirt drops below channel surface
+      const ySkirt = pos.getY(s * 8);
+      assert.ok(ySkirt < yUp - 0.5, "river bank skirt must tuck below water surface");
+    }
+  } finally {
+    riverBuilt.geometry.dispose();
+  }
+
+  const oceanBuilt = buildOceanSkirtGeometry(7680);
+  assert.ok(oceanBuilt.triangleCount > 100);
+  oceanBuilt.geometry.dispose();
+
+  const lakeBuilt = buildLakeBasinGeometry(
+    [{ id: "test-lake", basinKey: "0,0", centerX: 50, centerZ: 50, radiusX: 40, radiusZ: 30, waterY: 112.5, yaw: 0.4 }],
+    0,
+    0,
+  );
+  assert.equal(lakeBuilt.geometry.getAttribute("position")!.getY(0), 112.5);
+  lakeBuilt.geometry.dispose();
+
+  const clipmap = createEndlessTerrainClipmap(atlas);
+  const water = createEndlessWaterSystem(atlas, 1600);
+  try {
+    clipmap.update(120, 80, 0, 0, sampler, {
+      sunDir: [0.4, 0.7, 0.4],
+      sunTint: [1.1, 1.0, 0.9],
+      shadeTint: [0.5, 0.6, 0.8],
+    });
+    water.update(120, 80, 0, 0, {
+      timeS: 1.5,
+      sunDir: [0.4, 0.7, 0.4],
+      sunTint: [1.1, 1.0, 0.9],
+      skyZenithTint: [0.14, 0.34, 0.68],
+      skyHorizonTint: [0.55, 0.68, 0.85],
+      waterTint: [0.06, 0.24, 0.26],
+      waterAbsorb: [0.35, 0.14, 0.14],
+    });
+    assert.ok(clipmap.rings.length === 4);
+    assert.ok(water.getStats().oceanVisible);
+  } finally {
+    water.dispose();
+    clipmap.dispose();
+    atlas.dispose();
+  }
+
+  assert.deepEqual(water.getGpuResourceCounts(), { buffers: 0, textures: 0 });
+  assert.deepEqual(clipmap.getGpuResourceCounts(), { buffers: 0, textures: 0 });
+});

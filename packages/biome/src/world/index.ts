@@ -9,3 +9,6 @@ export * from "./tileAtlas.ts";
 export * from "./provinces.ts";
 export * from "./standSolver.ts";
 export * from "./groundCoupling.ts";
+export * from "./floatingOrigin.ts";
+export * from "./terrainClipmap.ts";
+export * from "./riverWater.ts";

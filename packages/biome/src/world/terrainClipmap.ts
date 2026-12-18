@@ -1,0 +1,506 @@
+// Phase 4: 4-Ring Camera-Snapped Terrain Clipmap (0 -> 7.8 km inside 16 km toroidal Layer 1 atlas),
+// Johansen Fast Local Dendritic Erosion Filter, and Ring 2-3 Procedural Far Canopy Carpet.
+
+import * as THREE from "three/webgpu";
+import {
+  add,
+  attribute,
+  cameraPosition,
+  clamp,
+  cos,
+  dot,
+  exp,
+  float,
+  length,
+  max,
+  mix,
+  mul,
+  normalize,
+  positionLocal,
+  positionWorld,
+  sin,
+  smoothstep,
+  sub,
+  texture,
+  uniform,
+  vec2,
+  vec3,
+} from "three/tsl";
+import { LAYER1_CELL_M, type Layer1GpuResourceCounts } from "./erosionGpu.ts";
+import { fbm2, smoothstep as cpuSmoothstep } from "./noise.ts";
+import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands, type WorldEnvSampler } from "./standSolver.ts";
+import { LruTileCache, tileKey } from "./scheduler.ts";
+import { type Layer1TileAtlas, toroidalSlotCoord } from "./tileAtlas.ts";
+
+export interface ClipmapRingSpec {
+  id: number;
+  innerHalfM: number;
+  outerHalfM: number;
+  stepM: number;
+  snapM: number;
+  skirtDropM: number;
+}
+
+export const CLIPMAP_RING_SPECS: readonly ClipmapRingSpec[] = [
+  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 2, snapM: 4, skirtDropM: 1.5 },
+  { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 16, skirtDropM: 4.5 },
+  { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 64, skirtDropM: 12 },
+  { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 384, skirtDropM: 32 },
+];
+
+/**
+ * Analytic multi-octave downslope-aligned dendritic gully & strata micro-erosion offset
+ * (adapted from Rune Skovbo Johansen's Fast Erosion Filter).
+ */
+export function evalJohansenFastErosionCpu(
+  wx: number,
+  wz: number,
+  dhdx: number,
+  dhdz: number,
+  soilDepth: number,
+  elevM: number,
+): number {
+  const slopeMag = Math.hypot(dhdx, dhdz);
+  if (slopeMag < 0.04 || elevM < 0.5) return 0;
+
+  const invS = 1 / Math.max(0.05, slopeMag);
+  const perpX = -dhdz * invS;
+  const perpZ = dhdx * invS;
+  const acrossSlope = wx * perpX + wz * perpZ;
+  const downSlope = wx * (dhdx * invS) + wz * (dhdz * invS);
+
+  // Dendritic branching rills on intermediate slopes
+  const rill1 = Math.sin(acrossSlope * 0.42 + fbm2(wx * 0.06, wz * 0.06, 1301, 2) * 3.1);
+  const rill2 = Math.sin(acrossSlope * 1.05 + downSlope * 0.22 + fbm2(wx * 0.14, wz * 0.14, 1307, 2) * 2.4);
+  const gully = -(0.5 - 0.5 * rill1) * 0.28 - (0.5 - 0.5 * rill2) * 0.14;
+
+  // Exposed bedrock fracture ledges where soil is stripped thin (< 0.18 m)
+  const rockMask = 1 - cpuSmoothstep(0.05, 0.22, soilDepth);
+  const slopeWindow = cpuSmoothstep(0.08, 0.28, slopeMag) * (1 - cpuSmoothstep(0.85, 1.6, slopeMag));
+  const strataLedge = Math.tanh(Math.sin(elevM * 1.45 + downSlope * 0.18) * 2.4) * 0.22 * rockMask;
+
+  return gully * slopeWindow * (0.4 + 0.6 * (1 - rockMask * 0.4)) + strataLedge;
+}
+
+export interface ClipmapRingGeometryData {
+  spec: ClipmapRingSpec;
+  geometry: THREE.BufferGeometry;
+  vertexCount: number;
+  triangleCount: number;
+}
+
+/**
+ * Build a crack-free camera-snapped clipmap ring (solid square for Ring 0, hollow square annulus for Rings 1-3)
+ * with tiny downward edge skirts along outer borders to eliminate sub-pixel T-junction cracks.
+ */
+export function buildClipmapRingGeometry(spec: ClipmapRingSpec): ClipmapRingGeometryData {
+  const { innerHalfM, outerHalfM, stepM, skirtDropM } = spec;
+  const cellsPerHalf = Math.round(outerHalfM / stepM);
+  const nPerSide = cellsPerHalf * 2 + 1;
+  const innerCells = Math.round(innerHalfM / stepM);
+  const minInner = cellsPerHalf - innerCells;
+  const maxInner = cellsPerHalf + innerCells;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const skirts: number[] = [];
+  const vertIndex = new Int32Array(nPerSide * nPerSide).fill(-1);
+
+  for (let gz = 0; gz < nPerSide; gz++) {
+    const lz = (gz - cellsPerHalf) * stepM;
+    for (let gx = 0; gx < nPerSide; gx++) {
+      const lx = (gx - cellsPerHalf) * stepM;
+      // Leave strict interior strictly open in outer rings, keeping perimeter boundary vertices shared.
+      if (innerCells > 0 && gx > minInner && gx < maxInner && gz > minInner && gz < maxInner) {
+        continue;
+      }
+      const isOuterBorder = gx === 0 || gx === nPerSide - 1 || gz === 0 || gz === nPerSide - 1;
+      const vid = positions.length / 3;
+      vertIndex[gz * nPerSide + gx] = vid;
+      positions.push(lx, 0, lz);
+      uvs.push(gx / (nPerSide - 1), gz / (nPerSide - 1));
+      skirts.push(isOuterBorder ? -skirtDropM : 0);
+    }
+  }
+
+  const indices: number[] = [];
+  for (let gz = 0; gz < nPerSide - 1; gz++) {
+    for (let gx = 0; gx < nPerSide - 1; gx++) {
+      if (innerCells > 0 && gx >= minInner && gx < maxInner && gz >= minInner && gz < maxInner) {
+        continue;
+      }
+      const a = vertIndex[gz * nPerSide + gx];
+      const b = vertIndex[gz * nPerSide + gx + 1];
+      const c = vertIndex[(gz + 1) * nPerSide + gx];
+      const d = vertIndex[(gz + 1) * nPerSide + gx + 1];
+      if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(positions), 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(Float32Array.from(uvs), 2));
+  geo.setAttribute("aSkirt", new THREE.BufferAttribute(Float32Array.from(skirts), 1));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+
+  return {
+    spec,
+    geometry: geo,
+    vertexCount: positions.length / 3,
+    triangleCount: indices.length / 3,
+  };
+}
+
+export interface TerrainClipmapEnv {
+  sunDir: readonly [number, number, number];
+  sunTint: readonly [number, number, number];
+  shadeTint: readonly [number, number, number];
+  horizonTint?: readonly [number, number, number];
+  snowLineTempC?: number;
+  autumnBoost?: number;
+  valleyMistStrength?: number;
+  bsmRight?: readonly [number, number, number];
+  bsmUp?: readonly [number, number, number];
+  bsmHalfExtentU?: number;
+  bsmHalfExtentV?: number;
+  bsmCloudMid?: number;
+}
+
+export const FAR_CANOPY_SLOTS_PER_SIDE = 16; // 16 x 512 m = 8,192 m toroidal far-canopy carpet
+export const FAR_CANOPY_TILE_PX = 32; // 32x32 @ 16 m texels -> 512x512 RGBA8 (~1 MiB VRAM)
+
+export interface EndlessTerrainClipmap {
+  readonly group: THREE.Group;
+  readonly rings: readonly THREE.Mesh[];
+  readonly farCanopyTex: THREE.DataTexture;
+  setBeerShadowTexture(tex: THREE.Texture | null): void;
+  setSkyViewTexture(tex: THREE.Texture | null): void;
+  update(
+    camWorldX: number,
+    camWorldZ: number,
+    originWorldX: number,
+    originWorldZ: number,
+    sampler: WorldEnvSampler,
+    env: TerrainClipmapEnv,
+  ): void;
+  getGpuResourceCounts(): Layer1GpuResourceCounts;
+  dispose(): void;
+}
+
+/**
+ * Create the 4-ring GPU toroidal terrain clipmap + procedural Ring 2-3 canopy carpet + Johansen erosion filter.
+ */
+export function createEndlessTerrainClipmap(atlas: Layer1TileAtlas): EndlessTerrainClipmap {
+  const group = new THREE.Group();
+  group.name = "endless-terrain-clipmap";
+
+  const farPxPerSide = FAR_CANOPY_SLOTS_PER_SIDE * FAR_CANOPY_TILE_PX;
+  const farSpanM = FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M;
+  const farData = new Uint8Array(farPxPerSide * farPxPerSide * 4);
+  const farCanopyTex = new THREE.DataTexture(farData, farPxPerSide, farPxPerSide, THREE.RGBAFormat, THREE.UnsignedByteType);
+  farCanopyTex.minFilter = THREE.LinearFilter;
+  farCanopyTex.magFilter = THREE.LinearFilter;
+  farCanopyTex.wrapS = THREE.RepeatWrapping;
+  farCanopyTex.wrapT = THREE.RepeatWrapping;
+  farCanopyTex.generateMipmaps = false;
+  farCanopyTex.needsUpdate = true;
+
+  const placeholderBsm = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderBsm.needsUpdate = true;
+
+  let activeBsmTex: THREE.Texture = placeholderBsm;
+
+  const terrainTex = atlas.terrainTex!;
+  const hydroTex = atlas.hydroTex!;
+  const atlasSpanM = atlas.worldSpanM;
+
+  const uOrigin = uniform(new THREE.Vector2(0, 0));
+  const uCamWorld = uniform(new THREE.Vector2(0, 0));
+  const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
+  const uSunTint = uniform(new THREE.Vector3(1.18, 1.06, 0.88));
+  const uShadeTint = uniform(new THREE.Vector3(0.48, 0.6, 0.82));
+  const uHorizTint = uniform(new THREE.Vector3(0.55, 0.68, 0.88));
+  const uBsmRight = uniform(new THREE.Vector3(1, 0, 0));
+  const uBsmUp = uniform(new THREE.Vector3(0, 1, 0));
+  const uBsmParams = uniform(new THREE.Vector4(22000, 22000, 3600, 0)); // halfU, halfV, cloudMid, enabled
+  const uMist = uniform(0.45);
+  const uInvAtlasSpan = uniform(1 / atlasSpanM);
+  const uInvFarSpan = uniform(1 / farSpanM);
+  const uAtlasTexelUv = uniform(LAYER1_CELL_M / atlasSpanM);
+
+  const ringMeshes: THREE.Mesh[] = [];
+  const ringSnaps: Array<{ snapM: number; value: THREE.Vector2 }> = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const bsmTexNodes: THREE.TextureNode[] = [];
+
+  for (const spec of CLIPMAP_RING_SPECS) {
+    const built = buildClipmapRingGeometry(spec);
+    geometries.push(built.geometry);
+
+    const ringOffsetVec = new THREE.Vector2(0, 0);
+    const uRingOffset = uniform(ringOffsetVec);
+
+    const mat = new THREE.MeshStandardNodeMaterial({
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+
+    const ringXZ = add(positionLocal.xz, uRingOffset);
+    const wx = add(ringXZ.x, uOrigin.x);
+    const wz = add(ringXZ.y, uOrigin.y);
+    const uvAtlas = vec2(mul(wx, uInvAtlasSpan), mul(wz, uInvAtlasSpan));
+    const uvFar = vec2(mul(wx, uInvFarSpan), mul(wz, uInvFarSpan));
+
+    const tSample = texture(terrainTex, uvAtlas).level(float(0));
+    const fSample = texture(farCanopyTex, uvFar).level(float(0));
+
+    const camDist = length(sub(vec2(wx, wz), uCamWorld));
+    // Ring 2-3 procedural 3D forest canopy carpet extrusion (fades cleanly out past real 3D tree/cluster radius)
+    const canopyCarpetBlend = smoothstep(float(220), float(460), camDist);
+    const carpetRelief = add(
+      float(0.65),
+      mul(float(0.35), mul(sin(mul(wx, float(0.085))), cos(mul(wz, float(0.085))))),
+    );
+    const canopyExtrude = mul(mul(mul(fSample.r, float(34)), canopyCarpetBlend), carpetRelief);
+
+    // Analytic Johansen local dendritic gully & strata micro-displacement on near rings
+    const nearGullyFade = sub(float(1), smoothstep(float(160), float(420), camDist));
+    const gullyWave = mul(
+      sin(add(mul(wx, float(0.28)), mul(cos(mul(wz, float(0.11))), float(2.2)))),
+      cos(mul(wz, float(0.25))),
+    );
+    const soilRaw = clamp(tSample.g, float(0), float(2.5));
+    const rockMask = sub(float(1), smoothstep(float(0.05), float(0.22), soilRaw));
+    const strataLedge = mul(sin(mul(tSample.r, float(1.4))), mul(float(0.24), rockMask));
+    const microDisp = mul(add(mul(gullyWave, float(0.22)), strataLedge), nearGullyFade);
+
+    const skirtY = attribute("aSkirt", "float");
+
+    // Combine base terrain + canopy carpet + Johansen micro-offset + edge skirt drop.
+    const finalY = add(add(tSample.r, canopyExtrude), add(microDisp, add(skirtY, float(spec.id === 0 ? 0 : -0.05))));
+
+    mat.positionNode = vec3(ringXZ.x, finalY, ringXZ.y);
+
+    // Fragment shading: normal from finite differences + soil/rock/canopy carpet + clouds + horizon mist
+    const wFragX = add(positionWorld.x, uOrigin.x);
+    const wFragZ = add(positionWorld.z, uOrigin.y);
+    const fragUv = vec2(mul(wFragX, uInvAtlasSpan), mul(wFragZ, uInvAtlasSpan));
+    const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
+
+    const cData = texture(terrainTex, fragUv).level(float(0));
+    const hData = texture(hydroTex, fragUv).level(float(0));
+    const fcData = texture(farCanopyTex, fragFarUv).level(float(0));
+
+    const hL = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0)))).level(float(0)).r;
+    const hR = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0)))).level(float(0)).r;
+    const hD = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv))).level(float(0)).r;
+    const hU = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv))).level(float(0)).r;
+    const dhdx = divDiff(hR, hL, LAYER1_CELL_M * 2);
+    const dhdz = divDiff(hU, hD, LAYER1_CELL_M * 2);
+    const terrainNrm = normalize(vec3(dhdx.negate(), float(1), dhdz.negate()));
+    mat.normalNode = terrainNrm;
+
+    const slope = sub(float(1), clamp(terrainNrm.y, float(0), float(1)));
+    const fDist = length(sub(vec2(wFragX, wFragZ), uCamWorld));
+    const riverProx = sub(float(1), smoothstep(float(0.015), float(0.14), hData.g));
+    const insol = hData.b;
+    const soil = clamp(cData.g, float(0), float(2.5));
+    const talus = clamp(cData.b, float(0), float(2.0));
+    const elev = cData.r;
+
+    // Geological strata + mineral palettes (warm sandstone/granite vs cool alpine slate)
+    const strataBand = mul(float(0.5), add(float(1), sin(mul(elev, float(1.1)))));
+    const rockDark = vec3(0.22, 0.21, 0.2);
+    const rockWarm = vec3(0.46, 0.36, 0.28);
+    const rockCol = mix(rockDark, rockWarm, mul(strataBand, add(float(0.35), mul(float(0.65), insol))));
+    const talusCol = vec3(0.34, 0.33, 0.32);
+
+    // Vegetated forest floor / turf / litter base
+    const grassHue = mix(vec3(0.16, 0.25, 0.1), vec3(0.28, 0.33, 0.14), insol);
+    const forestDuff = vec3(0.14, 0.12, 0.08);
+    const floorCol = mix(forestDuff, grassHue, smoothstep(float(0.18), float(0.8), insol));
+
+    let albedo = mix(rockCol, floorCol, smoothstep(float(0.08), float(0.38), soil));
+    albedo = mix(albedo, rockCol, smoothstep(float(0.18), float(0.48), slope));
+    albedo = mix(albedo, talusCol, smoothstep(float(0.2), float(0.65), talus));
+    // Alluvial river sand & cobble banks
+    albedo = mix(albedo, vec3(0.44, 0.4, 0.33), mul(riverProx, float(0.65)));
+
+    // Ring 2-3 Canopy Carpet coloration (crown granulation + conifer/broadleaf/autumn mix)
+    const crownTex = add(
+      float(0.68),
+      mul(float(0.32), mul(sin(mul(wFragX, float(0.19))), sin(mul(wFragZ, float(0.19))))),
+    );
+    const coniferCol = mul(vec3(0.055, 0.115, 0.065), crownTex);
+    const leafCol = mul(vec3(0.12, 0.19, 0.075), crownTex);
+    const autumnCol = mul(vec3(0.38, 0.19, 0.06), crownTex);
+    const farBase = mix(leafCol, coniferCol, fcData.b);
+    const farCanopyCol = mix(farBase, autumnCol, mul(fcData.a, sub(float(1), fcData.b)));
+    const carpetVis = mul(fcData.g, smoothstep(float(190), float(420), fDist));
+    albedo = mix(albedo, farCanopyCol, clamp(mul(carpetVis, float(0.92)), float(0), float(0.92)));
+
+    // High-peak alpine snowline (cooler shaded north faces hold snow lower)
+    const snowThresh = add(float(148), mul(insol, float(42)));
+    const snowMask = mul(
+      smoothstep(snowThresh, add(snowThresh, float(26)), elev),
+      sub(float(1), smoothstep(float(0.35), float(0.62), slope)),
+    );
+    albedo = mix(albedo, vec3(0.86, 0.89, 0.94), clamp(snowMask, float(0), float(0.95)));
+
+    // Real-time BeerShadowMap cloud gobo attenuation
+    const relBsm = sub(vec3(wFragX, elev, wFragZ), vec3(float(0), uBsmParams.z, float(0)));
+    const su = add(mul(dot(relBsm, uBsmRight), divDiff(float(0.5), uBsmParams.x, 1)), float(0.5));
+    const sv = add(mul(dot(relBsm, uBsmUp), divDiff(float(0.5), uBsmParams.y, 1)), float(0.5));
+    const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01, 0.01), vec2(0.99, 0.99)));
+    bsmTexNodes.push(bsmNode);
+    const bsmRaw = bsmNode.level(float(0));
+    const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.55))), uBsmParams.w);
+
+    const nDotL = max(float(0), dot(terrainNrm, uSunDir));
+    const lit = add(
+      mul(uSunTint, mul(nDotL, mul(cloudShadow, float(0.95)))),
+      mul(uShadeTint, add(float(0.36), mul(float(0.42), terrainNrm.y))),
+    );
+    const shaded = mul(albedo, lit);
+
+    // Distance aerial perspective + low gorge valley mist
+    const viewDist = length(sub(positionWorld, cameraPosition));
+    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00018)))), float(0), float(0.88));
+    const mistBand = mul(
+      exp(mul(max(float(0), elev), float(-0.022))),
+      mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(180))), float(-0.0012)))), uMist),
+    );
+    const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.55))), float(0), float(0.92));
+
+    mat.colorNode = shaded;
+    mat.emissiveNode = mul(uHorizTint, mul(envBlend, float(0.48)));
+
+    const mesh = new THREE.Mesh(built.geometry, mat);
+    mesh.name = `clipmap-ring-${spec.id}`;
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = spec.id <= 1;
+    mesh.castShadow = false;
+    ringSnaps.push({ snapM: spec.snapM, value: ringOffsetVec });
+    ringMeshes.push(mesh);
+    materials.push(mat);
+    group.add(mesh);
+  }
+
+  const l2Cache = new LruTileCache<Layer2StandTile>(128);
+  const committedFarSlots = new Map<number, string>();
+  let disposed = false;
+
+  const commitFarTile = (l2Tile: Layer2StandTile) => {
+    const sx = toroidalSlotCoord(l2Tile.tx, FAR_CANOPY_SLOTS_PER_SIDE);
+    const sz = toroidalSlotCoord(l2Tile.tz, FAR_CANOPY_SLOTS_PER_SIDE);
+    const slotIdx = sz * FAR_CANOPY_SLOTS_PER_SIDE + sx;
+    const key = tileKey(l2Tile.tx, l2Tile.tz);
+    if (committedFarSlots.get(slotIdx) === key) return;
+    committedFarSlots.set(slotIdx, key);
+
+    const xOff = sx * FAR_CANOPY_TILE_PX;
+    const zOff = sz * FAR_CANOPY_TILE_PX;
+    const ratio = LAYER2_TEX_RES / FAR_CANOPY_TILE_PX; // 128 / 32 = 4
+    const src = l2Tile.farCanopyData;
+
+    for (let y = 0; y < FAR_CANOPY_TILE_PX; y++) {
+      const sy = Math.min(LAYER2_TEX_RES - 1, Math.floor((y + 0.5) * ratio));
+      for (let x = 0; x < FAR_CANOPY_TILE_PX; x++) {
+        const sxi = Math.min(LAYER2_TEX_RES - 1, Math.floor((x + 0.5) * ratio));
+        const sOff = (sy * LAYER2_TEX_RES + sxi) * 4;
+        const dOff = ((zOff + y) * farPxPerSide + (xOff + x)) * 4;
+        farData[dOff] = src[sOff];
+        farData[dOff + 1] = src[sOff + 1];
+        farData[dOff + 2] = src[sOff + 2];
+        farData[dOff + 3] = src[sOff + 3];
+      }
+    }
+    farCanopyTex.needsUpdate = true;
+  };
+
+  return {
+    group,
+    rings: ringMeshes,
+    farCanopyTex,
+    setBeerShadowTexture(tex) {
+      activeBsmTex = tex ?? placeholderBsm;
+      for (const n of bsmTexNodes) n.value = activeBsmTex;
+      uBsmParams.value.w = tex ? 1 : 0;
+    },
+    setSkyViewTexture() {
+      // Reserved for future LUT ambient bounce without adding fragment texture bindings
+    },
+    update(camWorldX, camWorldZ, originWorldX, originWorldZ, sampler, env) {
+      if (disposed) return;
+      uOrigin.value.set(originWorldX, originWorldZ);
+      uCamWorld.value.set(camWorldX, camWorldZ);
+      uSunDir.value.set(env.sunDir[0], env.sunDir[1], env.sunDir[2]).normalize();
+      uSunTint.value.set(env.sunTint[0], env.sunTint[1], env.sunTint[2]);
+      uShadeTint.value.set(env.shadeTint[0], env.shadeTint[1], env.shadeTint[2]);
+      if (env.horizonTint) {
+        uHorizTint.value.set(env.horizonTint[0], env.horizonTint[1], env.horizonTint[2]);
+      }
+      if (env.bsmRight && env.bsmUp) {
+        uBsmRight.value.set(env.bsmRight[0], env.bsmRight[1], env.bsmRight[2]);
+        uBsmUp.value.set(env.bsmUp[0], env.bsmUp[1], env.bsmUp[2]);
+        uBsmParams.value.set(
+          env.bsmHalfExtentU ?? 22000,
+          env.bsmHalfExtentV ?? 22000,
+          env.bsmCloudMid ?? 3600,
+          uBsmParams.value.w,
+        );
+      }
+      uMist.value = env.valleyMistStrength ?? 0.45;
+
+      // Snap each ring in world multiples of `snapM` to eliminate vertex swim
+      for (const r of ringSnaps) {
+        const snapWX = Math.round(camWorldX / r.snapM) * r.snapM;
+        const snapWZ = Math.round(camWorldZ / r.snapM) * r.snapM;
+        r.value.set(snapWX - originWorldX, snapWZ - originWorldZ);
+      }
+
+      // Stream up to 2 far-canopy 512 m tiles per frame around camera inside ±3.5 km window
+      const ctx2 = Math.floor(camWorldX / LAYER2_TILE_M);
+      const ctz2 = Math.floor(camWorldZ / LAYER2_TILE_M);
+      let budgeted = 2;
+      for (let rad = 0; rad <= 5 && budgeted > 0; rad++) {
+        for (let dz = -rad; dz <= rad && budgeted > 0; dz++) {
+          for (let dx = -rad; dx <= rad && budgeted > 0; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== rad) continue;
+            const tx = ctx2 + dx;
+            const tz = ctz2 + dz;
+            const k = tileKey(tx, tz);
+            if (!l2Cache.has(k)) {
+              const l2Tile = l2Cache.getOrCreate(k, () => solveLayer2Stands(tx, tz, sampler, atlas.config));
+              commitFarTile(l2Tile);
+              budgeted--;
+            } else {
+              commitFarTile(l2Cache.get(k)!);
+            }
+          }
+        }
+      }
+    },
+    getGpuResourceCounts() {
+      if (disposed) return { buffers: 0, textures: 0 };
+      return { buffers: geometries.length * 2, textures: 2 }; // farCanopyTex + placeholderBsm
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      farCanopyTex.dispose();
+      placeholderBsm.dispose();
+      for (const g of geometries) g.dispose();
+      for (const m of materials) m.dispose();
+      l2Cache.clear();
+      committedFarSlots.clear();
+    },
+  };
+}
+
+function divDiff(a: THREE.Node<"float">, b: THREE.Node<"float">, denom: number) {
+  return mul(sub(a, b), float(1 / Math.max(1e-4, denom)));
+}
