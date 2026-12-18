@@ -188,8 +188,8 @@ const MAX_FLORA_CAPACITY = 4200;
 export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWorld {
   const config: MacroWorldConfig = {
     seed: ((options.seed ?? 202612) | 0) || 202612,
-    ecoregionScaleM: options.ecoregionScaleM ?? 2800,
-    maxReliefM: options.maxReliefM ?? 220,
+    ecoregionScaleM: options.ecoregionScaleM ?? 5400,
+    maxReliefM: options.maxReliefM ?? 240,
     seaCoverage: options.seaCoverage ?? 0.24,
     windHeadingDeg: options.windHeadingDeg ?? 255,
   };
@@ -1060,14 +1060,16 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         };
 
         let foundPose: { x: number; z: number; heading: number } | null = null;
+        const baseHeading = anchor.headingRad ?? 0;
+        const headingOffsets = [0, 1, -1, 2, -2, 3, -3, 4];
         for (const rad of [0, 22, 44, 70]) {
           const angles = rad === 0 ? [0] : [0, 1, 2, 3, 4, 5, 6, 7];
           for (const k of angles) {
             const ang = (k / 8) * Math.PI * 2;
             const cx = anchor.x + Math.cos(ang) * rad;
             const cz = anchor.z + Math.sin(ang) * rad;
-            for (let hIdx = 0; hIdx < 8; hIdx++) {
-              const h = (hIdx / 8) * Math.PI * 2;
+            for (const hOff of headingOffsets) {
+              const h = baseHeading + (hOff / 8) * Math.PI * 2;
               if (isCorridorClear(cx, cz, h)) {
                 foundPose = { x: cx, z: cz, heading: h };
                 break;
@@ -1081,7 +1083,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           flight.jumpTo(foundPose.x, foundPose.z, aglM, sampler, foundPose.heading);
         } else {
           // If unbroken closed canopy surrounds anchor, skim cleanly right at canopy top
-          flight.jumpTo(anchor.x, anchor.z, Math.max(aglM, 24), sampler);
+          flight.jumpTo(anchor.x, anchor.z, Math.max(aglM, 24), sampler, baseHeading);
         }
       }
 

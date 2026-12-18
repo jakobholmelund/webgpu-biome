@@ -126,8 +126,15 @@ export function evaluateStandAt(
     lithology: macro.lithology,
   };
 
+  const isPalmSpecies = (name: string) => name.toLowerCase().includes("palm");
+  const allowPalmsHere =
+    macro.tempC >= 15 &&
+    macro.precipitation >= 0.36 &&
+    prov.id !== "redRockSandstoneCanyon" &&
+    prov.id !== "mediterraneanLimestoneKarst";
+
   const candidates = spec.trees
-    .filter((t) => t.role === "canopy" || t.role === "pioneer")
+    .filter((t) => (t.role === "canopy" || t.role === "pioneer") && (allowPalmsHere || !isPalmSpecies(t.speciesName)))
     .map((t) => ({
       guild: t,
       score: Math.max(1e-4, t.weight * evalEcologicalFitness(standEnv, t.niche)),
@@ -222,7 +229,7 @@ export function solveLayer2Stands(
 
         const spec = PROVINCES[stand.provinceId];
         const coldLimit = smoothstep(-2.5, 4.5, macro.tempC);
-        const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(135, 178, l1.height) : 1;
+        const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(146, 192, l1.height) : 1;
         const precipEff = macro.precipitation * (0.62 + 0.72 * l1.twi);
         const moistureLimit = smoothstep(0.08, 0.44, precipEff);
         const soilLimit = smoothstep(0.08, 0.46, l1.soilDepth);
@@ -447,7 +454,7 @@ export function solveLayer3Tile(
       const ripProx = 1 - smoothstep(2.5, 22, l1.riverDist);
       const meadowOpen = stand.disturbance === "windthrow" ? 0.38 : stand.disturbance === "screeChute" ? 0.22 : 1.0;
       const spawnGate = hash2f(gx, gz, seed + 8147);
-      const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(135, 178, l1.height) : 1;
+      const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(146, 192, l1.height) : 1;
       const precipEff = macro.precipitation * (0.62 + 0.72 * l1.twi);
       const climateCarry =
         smoothstep(-3.0, 3.5, macro.tempC) *
@@ -482,7 +489,16 @@ export function solveLayer3Tile(
       let totalW = 0;
       const scored: Array<{ guild: TreeGuildSpec; w: number }> = [];
 
+      const allowPalmStem =
+        macro.tempC >= 15 &&
+        macro.precipitation >= 0.36 &&
+        stand.provinceId !== "redRockSandstoneCanyon" &&
+        stand.provinceId !== "mediterraneanLimestoneKarst";
+      const inRedRock = stand.provinceId === "redRockSandstoneCanyon";
+
       for (const g of spec.trees) {
+        if (!allowPalmStem && g.speciesName.toLowerCase().includes("palm")) continue;
+        if (inRedRock && g.role === "riparian" && l1.riverDist > 30) continue;
         let fit = evalEcologicalFitness(env, g.niche) * g.weight;
         if (g.role === "riparian") {
           fit *= ripProx > 0.1 ? 0.35 + 4.8 * ripProx : 0.04;

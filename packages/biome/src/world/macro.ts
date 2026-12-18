@@ -162,13 +162,13 @@ function sampleRawElevation(
   const shelfH = smoothstep(seaThresh - 0.02, seaThresh + 0.16, continentalness) * 16;
   // Purely zero-extra-noise tectonic differentiation using already-computed elevation primitives:
   const alpineW = smoothstep(0.45, 0.85, uplift);
-  const mesaW = smoothstep(0.32, 0.72, plateau) * (1 - alpineW);
-  const rawPlateau = Math.pow(plateau, 1.25) * 44;
-  const pStep = 18;
+  const mesaW = smoothstep(0.30, 0.72, plateau) * (1 - alpineW);
+  const rawPlateau = Math.pow(plateau, 1.15) * 92;
+  const pStep = 30;
   const pPhase = rawPlateau / pStep;
   const pFloor = Math.floor(pPhase);
-  const steppedPlateau = (pFloor + smoothstep(0.58, 0.96, pPhase - pFloor)) * pStep;
-  const plateauH = lerp(rawPlateau, steppedPlateau, 0.42 * mesaW) * landMask;
+  const steppedPlateau = (pFloor + smoothstep(0.52, 0.86, pPhase - pFloor)) * pStep;
+  const plateauH = lerp(rawPlateau * 0.55, steppedPlateau, 0.82 * mesaW) * landMask;
   const mountainH = Math.pow(uplift, 1.55) * (0.85 + 0.30 * Math.pow(ridge, 1.32) * alpineW) * maxReliefM * landMask;
   const seaFloor = -34 * deepSeaMask;
   const baseElevationM = seaFloor + shelfH + plateauH + mountainH;

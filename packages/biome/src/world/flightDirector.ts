@@ -110,7 +110,7 @@ export class FlightDirector {
 
   getProvinceAnchors(): Record<ProvinceId, ProvinceAnchor> {
     if (!this.provinceAnchors) {
-      this.provinceAnchors = findProvinceLocations(this.config, 18000, 450);
+      this.provinceAnchors = findProvinceLocations(this.config, 27000, 540);
     }
     return this.provinceAnchors;
   }
@@ -135,7 +135,7 @@ export class FlightDirector {
     const anchors = this.getProvinceAnchors();
     const anchor = anchors[provinceId];
     const targetAgl = aglM ?? (this.altitudeBias > 0.65 ? 185 : 22);
-    this.jumpTo(anchor.x, anchor.z, targetAgl, sampler);
+    this.jumpTo(anchor.x, anchor.z, targetAgl, sampler, anchor.headingRad);
     this.currentProvince = provinceId;
     return anchor;
   }

@@ -515,7 +515,7 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     id: "montaneLarchAlpine",
     label: "Montane Larch & Alpine Crags",
     climateTarget: {
-      tempC: [-1, 7],
+      tempC: [0.5, 8.5],
       precip: [0.42, 0.82],
       continentalness: [0.25, 0.95],
       lithology: ["granite", "glacialSlate", "basalt"],
@@ -864,8 +864,8 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     clouds: { formation: "wispy-cirrus-mix", skyPreset: "golden-cumulus", coverage: 0.32, valleyMist: 0.26 },
     waterTint: [0.16, 0.24, 0.2],
     waterAbsorb: [0.38, 0.2, 0.16],
-    canopyCoverScale: 0.09,
-    riparianBoost: 0.78,
+    canopyCoverScale: 0.06,
+    riparianBoost: 0.82,
     trees: [
       {
         speciesName: "California sycamore",
@@ -884,12 +884,12 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
         niche: makeNiche({ tempC: [10, 27], precip: [0.05, 0.6], moisture: [0.68, 1.0], shadeTolerance: 0.25, growthRate: 0.82, rootDepth: 0.85, maxHeightM: 15, crownRadiusM: 4.8 }),
       },
       {
-        speciesName: "California fan palm",
-        weight: 0.75,
-        role: "riparian",
+        speciesName: "Gorse",
+        weight: 0.95,
+        role: "mantle",
         autumnWeight: 0,
         conifer: false,
-        niche: makeNiche({ tempC: [15, 29], precip: [0.04, 0.45], moisture: [0.6, 1.0], shadeTolerance: 0.2, growthRate: 0.62, rootDepth: 0.82, maxHeightM: 17, crownRadiusM: 3.6 }),
+        niche: makeNiche({ tempC: [8, 28], precip: [0.0, 0.36], soilDepth: [0.06, 1.2], insolation: [0.45, 1.0], shadeTolerance: 0.12, growthRate: 0.45, rootDepth: 0.85, maxHeightM: 2.6, crownRadiusM: 1.8 }),
       },
       {
         speciesName: "Aleppo pine",
@@ -948,8 +948,8 @@ export function computeProvinceWeights(env: {
       bandFit(env.continentalness, t.continentalness, 0.22);
     if (t.insolation) w *= bandFit(env.insolation, t.insolation, 0.22);
     if (t.saltSpray) w *= 0.45 + 0.85 * bandFit(env.saltSpray, t.saltSpray, 0.18);
-    if (t.lithology) w *= t.lithology.includes(env.lithology) ? 1.45 : 0.65;
-    w = Math.pow(Math.max(1e-4, w), 1.35);
+    if (t.lithology) w *= t.lithology.includes(env.lithology) ? 1.65 : 0.48;
+    w = Math.pow(Math.max(1e-5, w), 1.65);
     raw[id] = w;
     sum += w;
   }
@@ -982,43 +982,167 @@ export interface ProvinceAnchor {
   z: number;
   score: number;
   elevationM: number;
+  headingRad?: number;
 }
 
-/** Deterministic world search locating strong representative sites for each of the 9 provinces. */
+/** Deterministic world search locating scene-framed, interior-pure representative sites for all 9 provinces. */
 export function findProvinceLocations(
   config: MacroWorldConfig,
-  searchRadiusM = 18000,
-  stepM = 450,
+  searchRadiusM = 27000,
+  stepM = 540,
 ): Record<ProvinceId, ProvinceAnchor> {
-  const best: Partial<Record<ProvinceId, ProvinceAnchor>> = {};
+  interface Cand {
+    x: number;
+    z: number;
+    w: number;
+    elev: number;
+    tempC: number;
+  }
+  const topCands: Record<ProvinceId, Cand[]> = {
+    temperateBroadleafValley: [],
+    autumnContinentalRidge: [],
+    pacificCathedralGorge: [],
+    montaneLarchAlpine: [],
+    nordicBorealTaiga: [],
+    atlanticCoastalHeath: [],
+    mediterraneanLimestoneKarst: [],
+    subtropicalPalmLagoon: [],
+    redRockSandstoneCanyon: [],
+  };
 
   for (let z = -searchRadiusM; z <= searchRadiusM; z += stepM) {
     for (let x = -searchRadiusM; x <= searchRadiusM; x += stepM) {
       const m = sampleMacroField(x, z, config);
-      if (m.baseElevationM < 1.5) continue;
+      if (m.baseElevationM < 2.0) continue;
       const weights = computeProvinceWeights({
         tempC: m.tempC,
         precip: m.precipitation,
         continentalness: m.continentalness,
-        insolation: smoothstep(0.05, 0.7, m.precipitation) < 0.7 ? 0.65 : 0.35,
+        insolation: 0.5,
         saltSpray: m.saltSpray,
         lithology: m.lithology,
       });
 
+      let domId: ProvinceId = PROVINCE_IDS[0];
+      let domW = -1;
       for (const id of PROVINCE_IDS) {
-        const s = weights[id];
-        const prev = best[id];
-        if (!prev || s > prev.score) {
-          best[id] = { provinceId: id, x, z, score: s, elevationM: m.baseElevationM };
+        if (weights[id] > domW) {
+          domW = weights[id];
+          domId = id;
         }
+      }
+
+      const list = topCands[domId];
+      const cand: Cand = { x, z, w: domW, elev: m.baseElevationM, tempC: m.tempC };
+      if (list.length < 24) {
+        list.push(cand);
+        if (list.length === 24) list.sort((a, b) => a.w - b.w);
+      } else if (domW > list[0].w) {
+        list[0] = cand;
+        list.sort((a, b) => a.w - b.w);
       }
     }
   }
 
+  const continentalSet = new Set<ProvinceId>([
+    "redRockSandstoneCanyon",
+    "montaneLarchAlpine",
+    "temperateBroadleafValley",
+    "autumnContinentalRidge",
+    "nordicBorealTaiga",
+  ]);
+  const best: Partial<Record<ProvinceId, ProvinceAnchor>> = {};
+
   for (const id of PROVINCE_IDS) {
-    if (!best[id]) {
-      best[id] = { provinceId: id, x: 0, z: 0, score: 0, elevationM: 12 };
+    const cands = topCands[id];
+    if (cands.length === 0) {
+      best[id] = { provinceId: id, x: 0, z: 0, score: 0, elevationM: 12, headingRad: 0.45 };
+      continue;
     }
+
+    let bestAnchor: ProvinceAnchor | null = null;
+    for (const c of cands) {
+      let puritySum = 0;
+      let oceanHits = 0;
+      let minRayH = c.elev;
+      let maxRayH = c.elev;
+      let bestRayHeading = 0.45;
+      let bestRayScore = -Infinity;
+
+      for (let r = 0; r < 8; r++) {
+        const ang = (r / 8) * Math.PI * 2;
+        const dx = Math.sin(ang);
+        const dz = Math.cos(ang);
+
+        const m420 = sampleMacroField(c.x + dx * 420, c.z + dz * 420, config);
+        const m1100 = sampleMacroField(c.x + dx * 1100, c.z + dz * 1100, config);
+        const m1800 = sampleMacroField(c.x + dx * 1800, c.z + dz * 1800, config);
+
+        const w1100 = computeProvinceWeights({
+          tempC: m1100.tempC,
+          precip: m1100.precipitation,
+          continentalness: m1100.continentalness,
+          insolation: 0.5,
+          saltSpray: m1100.saltSpray,
+          lithology: m1100.lithology,
+        })[id];
+        puritySum += w1100;
+
+        if (m420.baseElevationM < 1 || m1100.baseElevationM < 1 || m1800.baseElevationM < 1) {
+          oceanHits++;
+        }
+        minRayH = Math.min(minRayH, m420.baseElevationM, m1100.baseElevationM);
+        maxRayH = Math.max(maxRayH, m420.baseElevationM, m1100.baseElevationM);
+
+        let rayScore = 0;
+        if (id === "redRockSandstoneCanyon") {
+          const cliffGain420 = Math.max(0, m420.baseElevationM - c.elev);
+          const cliffGain1100 = Math.max(0, m1100.baseElevationM - c.elev);
+          rayScore = cliffGain420 * 0.6 + cliffGain1100 * 0.4 + w1100 * 25 - (m1800.baseElevationM < 1 ? 80 : 0);
+        } else if (id === "montaneLarchAlpine") {
+          rayScore = m1100.baseElevationM * 0.7 + m420.baseElevationM * 0.3 + w1100 * 25;
+        } else {
+          rayScore = Math.abs(m420.baseElevationM - c.elev) * 0.5 + w1100 * 20;
+        }
+        if (rayScore > bestRayScore) {
+          bestRayScore = rayScore;
+          bestRayHeading = ang;
+        }
+      }
+
+      const purity1100 = puritySum / 8;
+      const relief = maxRayH - minRayH;
+      let totalScore = c.w * 1.15 + purity1100 * 0.85 + smoothstep(14, 72, relief) * 0.35;
+
+      if (continentalSet.has(id) && oceanHits > 0) {
+        totalScore -= 0.42 * Math.min(1, oceanHits / 3);
+      }
+
+      if (id === "redRockSandstoneCanyon") {
+        // Favor incised canyon corridors flanked by 40-100 m tall stepped mesa walls
+        totalScore += smoothstep(15, 58, maxRayH - c.elev) * 0.55;
+        if (c.elev > 135) totalScore -= 0.25;
+      } else if (id === "montaneLarchAlpine") {
+        // Anchor in the subalpine golden-larch treeline ecotone (62..126 m macro -> 75..140 m eroded, >= 0.8°C) overlooking 175+ m peaks
+        const inLarchBand = c.elev >= 60 && c.elev <= 126 && c.tempC >= 0.8 && c.tempC <= 7.2 ? 0.85 : -0.45;
+        const seesPeaks = smoothstep(150, 200, maxRayH) * 0.65;
+        totalScore += inLarchBand + seesPeaks;
+      }
+
+      if (!bestAnchor || totalScore > bestAnchor.score) {
+        bestAnchor = {
+          provinceId: id,
+          x: c.x,
+          z: c.z,
+          score: totalScore,
+          elevationM: c.elev,
+          headingRad: bestRayHeading,
+        };
+      }
+    }
+
+    if (bestAnchor) best[id] = bestAnchor;
   }
+
   return best as Record<ProvinceId, ProvinceAnchor>;
 }

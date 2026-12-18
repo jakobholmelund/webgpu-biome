@@ -827,37 +827,55 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       const mesoRoll = fbm2(wx * 0.0095, wz * 0.0095, seed + 5209, 3) * 7.2 * smoothstep(-4, 18, baseE);
       const dipCoord = wx * ss - wz * sc;
       const strataPhase = (baseE + dipCoord * dTan) * sFreq;
-      const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard);
+      const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard) * (1 - 0.92 * aW);
       const strataStep =
         Math.tanh(Math.sin(strataPhase) * (2.2 + 1.1 * mW + 0.8 * kW)) * sAmp * (0.58 + 0.45 * mW + 0.30 * kW) * benchMask;
 
-      const rawBase = baseE + mesoRidge * (1 - 0.35 * mW) + mesoFineRidge + mesoRoll * (1 - 0.40 * mW) + strataStep;
+      const rawBase = baseE + mesoRidge * (1 - 0.42 * mW) + mesoFineRidge * (1 - 0.45 * mW) + mesoRoll * (1 - 0.55 * mW) + strataStep;
       let h = rawBase;
+      let effHard = hard;
+      let caprockMask = 0;
+
       if (mW > 0.01) {
-        const mesaPhase = rawBase / 12;
+        const mesaWarpX = wx + 110 * fbm2(wx * 0.0022, wz * 0.0022, seed + 6073, 2);
+        const mesaWarpZ = wz + 110 * fbm2(wx * 0.0022 + 5.7, wz * 0.0022 - 3.4, seed + 6089, 2);
+        const mesaTableH = rawBase + Math.max(0, 0.5 + 0.8 * fbm2(mesaWarpX * 0.0019, mesaWarpZ * 0.0019, seed + 6097, 3)) * 46 * smoothstep(8, 35, rawBase);
+        const tierH = 34;
+        const mesaPhase = mesaTableH / tierH;
         const mesaFloor = Math.floor(mesaPhase);
-        const mesaStepped = (mesaFloor + smoothstep(0.56, 0.95, mesaPhase - mesaFloor)) * 12;
+        const tierFrac = mesaPhase - mesaFloor;
+        const mesaStepped = (mesaFloor + smoothstep(0.56, 0.90, tierFrac)) * tierH;
         const boxCanyon =
-          smoothstep(0.22, 0.04, Math.abs(fbm2(wx * 0.0028, wz * 0.0028, seed + 6101, 2))) *
-          22 *
-          smoothstep(10, 38, rawBase);
-        h = lerp(rawBase, mesaStepped - boxCanyon, mW * 0.65);
+          smoothstep(0.32, 0.06, Math.abs(fbm2(mesaWarpX * 0.0022, mesaWarpZ * 0.0022, seed + 6101, 2))) *
+          42 *
+          smoothstep(14, 48, mesaTableH);
+        const scarpBand = smoothstep(0.36, 0.62, tierFrac) * (1 - smoothstep(0.86, 0.98, tierFrac));
+        caprockMask = Math.max(scarpBand, smoothstep(0.74, 0.94, tierFrac));
+        effHard = Math.max(effHard, 0.96 * mW * caprockMask);
+        h = lerp(rawBase, Math.max(8, mesaStepped - boxCanyon), mW * 0.86);
       }
       if (aW > 0.01 && baseE > 22) {
+        const alpWarpX = wx + 85 * fbm2(wx * 0.003, wz * 0.003, seed + 6193, 2);
+        const alpWarpZ = wz + 85 * fbm2(wx * 0.003 - 4.1, wz * 0.003 + 6.3, seed + 6199, 2);
         const alpineArete =
-          (Math.pow(ridgedFbm2(wx * 0.0036, wz * 0.0036, seed + 6211, 2), 1.32) - 0.22) *
-          34 *
-          smoothstep(24, 105, baseE);
+          (Math.pow(ridgedFbm2(alpWarpX * 0.0034, alpWarpZ * 0.0034, seed + 6211, 3), 1.24) - 0.20) *
+          46 *
+          smoothstep(22, 110, baseE);
+        const alpineSpurs =
+          (ridgedFbm2(alpWarpX * 0.0078, alpWarpZ * 0.0078, seed + 6229, 2) - 0.34) *
+          14 *
+          smoothstep(35, 130, baseE);
         const alpineCirque =
           baseE > 42
             ? smoothstep(0.36, 0.08, 0.5 + 0.5 * fbm2(wx * 0.0028, wz * 0.0028, seed + 6253, 2)) *
-              16 *
+              18 *
               smoothstep(42, 125, baseE)
             : 0;
-        h += (alpineArete - alpineCirque) * aW;
+        h += (alpineArete + alpineSpurs - alpineCirque) * aW;
       }
       if (kW > 0.01 && baseE > 5) {
-        const karstScarp = Math.tanh(Math.sin(baseE * 0.22 + dipCoord * 0.025) * 2.4) * 4.2 * smoothstep(5, 34, baseE);
+        const karstWarp = fbm2(wx * 0.0055, wz * 0.0055, seed + 6277, 2) * 3.2;
+        const karstScarp = Math.tanh(Math.sin(baseE * 0.20 + dipCoord * 0.025 + karstWarp) * 2.2) * 4.2 * smoothstep(5, 34, baseE);
         h += karstScarp * kW;
       }
       if (gW > 0.01 && baseE > 4) {
@@ -869,7 +887,9 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       // Carve U/V valley + floodplain around Layer 0 river splines and lake basins
       const hydro = queryBinnedHydrology(wx, wz, binnedHydro);
       let cellWaterY = h <= SEA_LEVEL_M ? SEA_LEVEL_M : LAYER1_NO_WATER_Y;
-      let initSoil = clamp01(0.42 + prec * 0.38 - smoothstep(0.55, 0.9, hard) * 0.22) * smoothstep(-1.5, 4.0, h);
+      let initSoil = clamp01(0.42 + prec * 0.38 - smoothstep(0.55, 0.9, effHard) * 0.22) * smoothstep(-1.5, 4.0, h);
+      initSoil *= 1 - 0.68 * mW * caprockMask;
+      initSoil *= 1 - 0.72 * aW * smoothstep(148, 195, h);
 
       if (hydro.riverY > -9000) {
         const halfW = Math.max(3.2, hydro.riverWidth * 0.6);
@@ -881,7 +901,7 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
         if (hydro.distRiver < valleySpan) {
           const blend = 1 - smoothstep(halfW * 0.95, valleySpan, hydro.distRiver);
           h = lerp(h, Math.min(h, targetValleyY + 0.25 * valleyT), blend * 0.92);
-          initSoil = Math.max(initSoil, 0.78 * blend * (1 - hard * 0.35));
+          initSoil = Math.max(initSoil, 0.78 * blend * (1 - effHard * 0.35));
         }
         if (hydro.distRiver <= halfW * 1.5 && hydro.riverY > cellWaterY) {
           cellWaterY = hydro.riverY;
@@ -902,7 +922,7 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       job.soil[k] = initSoil;
       job.talus[k] = 0;
       job.waterY[k] = cellWaterY;
-      job.hardness[k] = hard;
+      job.hardness[k] = effHard;
       job.precip[k] = prec;
       job.talusTan[k] = tTan;
       job.riverDistArr[k] = hydro.distRiver;
@@ -913,7 +933,7 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       job.initialCells[c8 + 1] = initSoil;
       job.initialCells[c8 + 2] = 0;
       job.initialCells[c8 + 3] = cellWaterY;
-      job.initialCells[c8 + 4] = hard;
+      job.initialCells[c8 + 4] = effHard;
       job.initialCells[c8 + 5] = prec;
       job.initialCells[c8 + 6] = tTan;
       job.initialCells[c8 + 7] = hydro.distRiver;

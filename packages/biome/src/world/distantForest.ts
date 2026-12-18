@@ -301,8 +301,13 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   };
   syncClusterSkyLut([0.55, 0.68, 0.88], [0.48, 0.6, 0.82]);
 
+  const rockSpecies = ALL_ROCK_SPECIES.map((sp) => {
+    if (sp.id === "redSandstoneLedge") return { ...sp, baseColor: "#bc6a40", veinColor: "#d98c58", roughness: 0.78 };
+    if (sp.id === "limestoneKarstLedge") return { ...sp, baseColor: "#b8b09e", veinColor: "#d5cebe", roughness: 0.72 };
+    return sp;
+  });
   const clusterBridge = createBiomeClusterBridge({
-    species: ALL_ROCK_SPECIES,
+    species: rockSpecies,
     instances: [],
     treeInstances: [],
     treeMaterials: [...ENDLESS_CLUSTER_TREE_MATERIALS],
@@ -812,11 +817,11 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
           lastRockCenterZ = camWorldZ;
           const rockSeed = seed;
 
-          // Stream province-keyed 3D webgpu-clusters cliff, mesa, crag, and sea-stack mega-assemblies (110 m -> 1,150 m)
+          // Stream province-keyed 3D webgpu-clusters cliff, mesa, crag, and sea-stack mega-assemblies (85 m -> 1,250 m)
           rockCandidates.length = 0;
-          const ROCK_STEP_M = 72;
-          const ROCK_MIN_R_SQ = 110 * 110;
-          const ROCK_MAX_R_M = 1150;
+          const ROCK_STEP_M = 48;
+          const ROCK_MIN_R_SQ = 85 * 85;
+          const ROCK_MAX_R_M = 1250;
           const ROCK_MAX_R_SQ = ROCK_MAX_R_M * ROCK_MAX_R_M;
           const rgxMin = Math.floor((camWorldX - ROCK_MAX_R_M) / ROCK_STEP_M);
           const rgxMax = Math.ceil((camWorldX + ROCK_MAX_R_M) / ROCK_STEP_M);
@@ -842,39 +847,39 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
               const slope = Math.hypot(dhdx, dhdz);
 
               const isSeaStack = c0.height >= SEA_LEVEL_M - 3.2 && c0.height <= SEA_LEVEL_M + 10.5 && slope >= 0.24;
-              const isCliff = c0.height > SEA_LEVEL_M + 2.5 && slope >= 0.70;
+              const isCliff = c0.height > SEA_LEVEL_M + 2.5 && slope >= 0.64;
               if (!isSeaStack && !isCliff) continue;
 
               const pKeep = hash2f(gx, gz, rockSeed + 16301);
-              const slopeKeep = isSeaStack ? 0.52 : 0.36 + 0.56 * Math.min(1, Math.max(0, (slope - 0.68) / 0.45));
+              const slopeKeep = isSeaStack ? 0.56 : 0.42 + 0.54 * Math.min(1, Math.max(0, (slope - 0.62) / 0.42));
               if (pKeep > slopeKeep) continue;
 
               const macro = sampleMacroField(wxCell, wzCell, atlas.config);
               const seed01 = hash2f(gx + 13, gz - 7, rockSeed + 16411);
               let spIdx = spSchistCliff;
-              let rockH = 12 + seed01 * 12;
-              let rockR = 7 + seed01 * 6;
+              let rockH = 14 + seed01 * 12;
+              let rockR = 8 + seed01 * 6;
 
               if (isSeaStack && macro.lithology !== "redSandstone") {
                 spIdx = macro.lithology === "limestoneKarst" ? spKarstCliff : spCoastalStack;
-                rockH = 8 + seed01 * 9;
-                rockR = 5.5 + seed01 * 5;
+                rockH = 9 + seed01 * 9;
+                rockR = 6 + seed01 * 5;
               } else if (macro.lithology === "redSandstone") {
                 spIdx = spSandstoneCliff;
-                rockH = 13 + seed01 * 14;
-                rockR = 11 + seed01 * 8;
+                rockH = 14 + seed01 * 14;
+                rockR = 7 + seed01 * 5.5;
               } else if (macro.lithology === "limestoneKarst") {
                 spIdx = spKarstCliff;
-                rockH = 10 + seed01 * 10;
-                rockR = 8 + seed01 * 6.5;
+                rockH = 11 + seed01 * 10;
+                rockR = 7 + seed01 * 5.5;
               } else if (macro.lithology === "basalt") {
                 spIdx = spBasaltCliff;
-                rockH = 11 + seed01 * 11;
-                rockR = 6.5 + seed01 * 5.5;
+                rockH = 13 + seed01 * 11;
+                rockR = 7 + seed01 * 5.5;
               } else if (macro.lithology === "glacialSlate" || macro.tempC < 8.5 || c0.height > 110) {
                 spIdx = spSchistCliff;
-                rockH = 13 + seed01 * 13;
-                rockR = 7.5 + seed01 * 6;
+                rockH = 15 + seed01 * 13;
+                rockR = 8 + seed01 * 6;
               } else {
                 // Avoid dropping lone slabs onto temperate broadleaf valley slopes
                 continue;
@@ -888,7 +893,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
               const hmZ = atlas.sampleAt(wxCell, wzCell - perim, false)?.height ?? c0.height;
               const hMinPerim = Math.min(c0.height, hpX, hmX, hpZ, hmZ);
               const gyEmbed = hMinPerim - rockH * 0.50;
-              const yaw = Math.atan2(dhdz, dhdx) + (seed01 - 0.5) * 0.6;
+              const yaw = Math.atan2(dhdx, dhdz) + Math.PI * 0.5 + (seed01 - 0.5) * 0.28;
               const seedByte = Math.min(255, Math.max(0, Math.round(seed01 * 255)));
 
               rockCandidates.push({
@@ -905,9 +910,9 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
             }
           }
 
-          if (rockCandidates.length > 90) {
+          if (rockCandidates.length > 120) {
             rockCandidates.sort((a, b) => a.d2 - b.d2);
-            rockCandidates.length = 90;
+            rockCandidates.length = 120;
           }
           if (rockCandidates.length > 0 || lastRockCount !== 0) {
             const rockInstances: ClusterInstanceTransform[] = [];

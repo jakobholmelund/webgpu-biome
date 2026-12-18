@@ -58,10 +58,10 @@ export interface ClipmapRingSpec {
 }
 
 export const CLIPMAP_RING_SPECS: readonly ClipmapRingSpec[] = [
-  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 1, snapM: 2, skirtDropM: 6.0 },
-  { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 16, skirtDropM: 14.0 },
-  { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 64, skirtDropM: 28.0 },
-  { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 384, skirtDropM: 56.0 },
+  { id: 0, innerHalfM: 0, outerHalfM: 96, stepM: 1, snapM: 1, skirtDropM: 24.0 },
+  { id: 1, innerHalfM: 96, outerHalfM: 448, stepM: 8, snapM: 8, skirtDropM: 40.0 },
+  { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 32, skirtDropM: 64.0 },
+  { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 192, skirtDropM: 96.0 },
 ];
 
 /**
@@ -113,7 +113,9 @@ export function buildClipmapRingGeometry(spec: ClipmapRingSpec): ClipmapRingGeom
   const { innerHalfM, outerHalfM, stepM, skirtDropM } = spec;
   const cellsPerHalf = Math.round(outerHalfM / stepM);
   const nPerSide = cellsPerHalf * 2 + 1;
-  const innerCells = Math.round(innerHalfM / stepM);
+  const innerCellsRaw = Math.round(innerHalfM / stepM);
+  // Overlap outer rings inward by 1 grid cell (>= snapM/2) so differing snap alignments never open a horizontal gap.
+  const innerCells = innerCellsRaw > 0 ? Math.max(1, innerCellsRaw - 1) : 0;
   const minInner = cellsPerHalf - innerCells;
   const maxInner = cellsPerHalf + innerCells;
 
@@ -126,16 +128,16 @@ export function buildClipmapRingGeometry(spec: ClipmapRingSpec): ClipmapRingGeom
     const lz = (gz - cellsPerHalf) * stepM;
     for (let gx = 0; gx < nPerSide; gx++) {
       const lx = (gx - cellsPerHalf) * stepM;
-      // Leave strict interior strictly open in outer rings, keeping perimeter boundary vertices shared.
+      // Leave strict interior open in outer rings, keeping perimeter boundary vertices shared.
       if (innerCells > 0 && gx > minInner && gx < maxInner && gz > minInner && gz < maxInner) {
         continue;
       }
-      const isOuterBorder = gx === 0 || gx === nPerSide - 1 || gz === 0 || gz === nPerSide - 1;
+      const isInnerRim = innerCells > 0 && (gx === minInner || gx === maxInner || gz === minInner || gz === maxInner);
       const vid = positions.length / 3;
       vertIndex[gz * nPerSide + gx] = vid;
       positions.push(lx, 0, lz);
       uvs.push(gx / (nPerSide - 1), gz / (nPerSide - 1));
-      skirts.push(isOuterBorder ? -skirtDropM : 0);
+      skirts.push(isInnerRim ? -0.35 : 0);
     }
   }
 
@@ -151,6 +153,75 @@ export function buildClipmapRingGeometry(spec: ClipmapRingSpec): ClipmapRingGeom
       const d = vertIndex[(gz + 1) * nPerSide + gx + 1];
       if (a < 0 || b < 0 || c < 0 || d < 0) continue;
       indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  // Add true vertical (zero-width) downward skirts along outer & inner borders so ring seams
+  // never bend interior triangles downward or reveal sky cracks across steep cliffs/canyons.
+  const addSkirtRun = (coords: readonly [number, number][], dropM: number, flipWinding: boolean) => {
+    const droppedIds: number[] = [];
+    for (const [gx, gz] of coords) {
+      const topId = vertIndex[gz * nPerSide + gx];
+      if (topId < 0) {
+        droppedIds.push(-1);
+        continue;
+      }
+      const lx = (gx - cellsPerHalf) * stepM;
+      const lz = (gz - cellsPerHalf) * stepM;
+      const botId = positions.length / 3;
+      positions.push(lx, 0, lz);
+      uvs.push(gx / (nPerSide - 1), gz / (nPerSide - 1));
+      skirts.push(-dropM);
+      droppedIds.push(botId);
+    }
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [gx0, gz0] = coords[i];
+      const [gx1, gz1] = coords[i + 1];
+      const t0 = vertIndex[gz0 * nPerSide + gx0];
+      const t1 = vertIndex[gz1 * nPerSide + gx1];
+      const b0 = droppedIds[i];
+      const b1 = droppedIds[i + 1];
+      if (t0 < 0 || t1 < 0 || b0 < 0 || b1 < 0) continue;
+      if (flipWinding) {
+        indices.push(t0, t1, b0, t1, b1, b0);
+      } else {
+        indices.push(t0, b0, t1, t1, b0, b1);
+      }
+    }
+  };
+
+  if (skirtDropM > 0) {
+    const nLast = nPerSide - 1;
+    const outerN: [number, number][] = [];
+    const outerS: [number, number][] = [];
+    const outerW: [number, number][] = [];
+    const outerE: [number, number][] = [];
+    for (let i = 0; i < nPerSide; i++) {
+      outerN.push([i, 0]);
+      outerS.push([i, nLast]);
+      outerW.push([0, i]);
+      outerE.push([nLast, i]);
+    }
+    addSkirtRun(outerN, skirtDropM, false);
+    addSkirtRun(outerS, skirtDropM, true);
+    addSkirtRun(outerW, skirtDropM, true);
+    addSkirtRun(outerE, skirtDropM, false);
+
+    if (innerCells > 0) {
+      const innerN: [number, number][] = [];
+      const innerS: [number, number][] = [];
+      const innerW: [number, number][] = [];
+      const innerE: [number, number][] = [];
+      for (let i = minInner; i <= maxInner; i++) {
+        innerN.push([i, minInner]);
+        innerS.push([i, maxInner]);
+        innerW.push([minInner, i]);
+        innerE.push([maxInner, i]);
+      }
+      addSkirtRun(innerN, skirtDropM, true);
+      addSkirtRun(innerS, skirtDropM, false);
+      addSkirtRun(innerW, skirtDropM, false);
+      addSkirtRun(innerE, skirtDropM, true);
     }
   }
 
@@ -432,7 +503,7 @@ export function createEndlessTerrainClipmap(
     const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
 
     const cData = (() => {
-      if (spec.id === 0) return sampleTerrainBicubic(fragUv);
+      if (spec.id <= 1) return sampleTerrainBicubic(fragUv);
       const n = texture(terrainTex, fragUv);
       terrainTexNodes.push(n);
       return n.level(float(0));
@@ -448,24 +519,25 @@ export function createEndlessTerrainClipmap(
     let hD: THREE.Node<"float">;
     let hU: THREE.Node<"float">;
     let gradSpanM: number;
-    if (spec.id === 0) {
-      const qStepUv = mul(uAtlasTexelUv, float(0.25));
+    if (spec.id <= 1) {
+      const qStepUv = mul(uAtlasTexelUv, float(spec.id === 0 ? 0.25 : 0.5));
       hL = sampleTerrainBicubic(sub(fragUv, vec2(qStepUv, float(0)))).r;
       hR = sampleTerrainBicubic(add(fragUv, vec2(qStepUv, float(0)))).r;
       hD = sampleTerrainBicubic(sub(fragUv, vec2(float(0), qStepUv))).r;
       hU = sampleTerrainBicubic(add(fragUv, vec2(float(0), qStepUv))).r;
-      gradSpanM = LAYER1_CELL_M * 0.5;
+      gradSpanM = LAYER1_CELL_M * (spec.id === 0 ? 0.5 : 1.0);
     } else {
-      const hLNode = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0))));
-      const hRNode = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0))));
-      const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv)));
-      const hUNode = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv)));
+      const wStepUv = mul(uAtlasTexelUv, float(1.75));
+      const hLNode = texture(terrainTex, sub(fragUv, vec2(wStepUv, float(0))));
+      const hRNode = texture(terrainTex, add(fragUv, vec2(wStepUv, float(0))));
+      const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), wStepUv)));
+      const hUNode = texture(terrainTex, add(fragUv, vec2(float(0), wStepUv)));
       terrainTexNodes.push(hLNode, hRNode, hDNode, hUNode);
       hL = hLNode.level(float(0)).r;
       hR = hRNode.level(float(0)).r;
       hD = hDNode.level(float(0)).r;
       hU = hUNode.level(float(0)).r;
-      gradSpanM = LAYER1_CELL_M * 2;
+      gradSpanM = LAYER1_CELL_M * 3.5;
     }
     const dhdx = divDiff(hR, hL, gradSpanM);
     const dhdz = divDiff(hU, hD, gradSpanM);
