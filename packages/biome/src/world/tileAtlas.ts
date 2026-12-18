@@ -22,23 +22,15 @@ import {
   stepLayer1InitJob,
   unpackCroppedBufferToTileData,
 } from "./erosionGpu.ts";
-import { LITHOLOGY_SPECS, type LithologyId, type MacroWorldConfig, sampleMacroField } from "./macro.ts";
-import { computeProvinceWeights } from "./provinces.ts";
-import { clamp01, lerp, smoothstep } from "./noise.ts";
+import { type MacroWorldConfig } from "./macro.ts";
+import { clamp01, lerp } from "./noise.ts";
 import { type BasinHydrology } from "./riverGraph.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
+import { LAYER1_BIOME_SURFACE_RES, computeBiomeSurfaceRgba8 } from "./biomeSurfaceBake.ts";
+import { type WorldWorkerClient } from "./worldWorkerClient.ts";
 
 export const ATLAS_DEFAULT_SLOTS_PER_SIDE = 16;
-export const LAYER1_BIOME_SURFACE_RES = 64; // 16 m texels per 1,024 m tile
-
-const LITHOLOGY_MINERAL_PROPS: Record<LithologyId, { warmth: number; lum: number }> = {
-  granite: { warmth: 0.42, lum: 0.48 },
-  limestoneKarst: { warmth: 0.52, lum: 0.90 },
-  basalt: { warmth: 0.08, lum: 0.16 },
-  redSandstone: { warmth: 0.96, lum: 0.56 },
-  glacialSlate: { warmth: 0.14, lum: 0.28 },
-  alluvialSand: { warmth: 0.72, lum: 0.76 },
-};
+export { LAYER1_BIOME_SURFACE_RES };
 
 export interface Layer1AtlasOptions extends Layer1SolveOptions {
   /** Number of toroidal tile slots per axis (`16` = 16 km x 16 km @ 4 m; `8` = 8 km x 8 km lightweight). */
@@ -91,6 +83,7 @@ export class Layer1TileAtlas {
   private readonly pendingSet = new Set<string>();
   private readonly gpuErodedKeys = new Set<string>();
   private readonly gpuUpgradedTiles: Array<{ tx: number; tz: number }> = [];
+  private workerClient: WorldWorkerClient | null = null;
   private gpuDevice: GPUDevice | null = null;
   private gpuPipeline: Layer1GpuErosionPipeline | null = null;
   private gpuTerrainTex: GPUTexture | null = null;
@@ -281,6 +274,10 @@ export class Layer1TileAtlas {
     return true;
   }
 
+  setWorkerClient(client: WorldWorkerClient | null): void {
+    this.workerClient = client;
+  }
+
   hasGpuDevice(): boolean {
     return !this.disposed && this.gpuPipeline !== null;
   }
@@ -303,7 +300,7 @@ export class Layer1TileAtlas {
     return copy;
   }
 
-  private dispatchJobToGpu(job: Layer1InitJob, requestReadback = true): void {
+  private dispatchJobToGpu(job: Layer1InitJob, requestReadback = true, syncBiomeSurface = false): void {
     if (this.disposed || !this.gpuPipeline || !this.gpuTerrainView || !this.gpuHydroView) return;
     const tx = job.tx;
     const tz = job.tz;
@@ -313,7 +310,7 @@ export class Layer1TileAtlas {
     const sIdx = this.slotIndex(tx, tz);
 
     const provisional = buildProvisionalTileFromInitJob(job, false);
-    this.commitTile(provisional, { skipCpuTex: true, fromGpu: true });
+    this.commitTile(provisional, { skipCpuTex: true, fromGpu: !syncBiomeSurface });
     this.gpuErodedKeys.add(key);
 
     const readbackPromise = this.gpuPipeline.dispatchToAtlasSlot(
@@ -337,6 +334,8 @@ export class Layer1TileAtlas {
         const tile = unpackCroppedBufferToTileData(tx, tz, croppedF32, false);
         this.commitTile(tile, { skipCpuTex: true, fromGpu: true, skipBiomeSurface: true });
         this.gpuUpgradedTiles.push({ tx, tz });
+        this.workerClient?.pushLayer1Tile(tile, true);
+        this.workerClient?.invalidateForLayer1(tx, tz);
       });
     }
   }
@@ -405,7 +404,7 @@ export class Layer1TileAtlas {
       this.pendingSet.delete(k);
       const job = createLayer1InitJob(tx, tz, this.config, this.hydroCache);
       stepLayer1InitJob(job, LAYER1_EVAL_RES);
-      this.dispatchJobToGpu(job, dispatched < 4);
+      this.dispatchJobToGpu(job, dispatched < 4, true);
       dispatched++;
     }
     return dispatched;
@@ -562,111 +561,38 @@ export class Layer1TileAtlas {
     }
 
     if (!opts.skipBiomeSurface) {
-      this.bakeBiomeSurfaceSlot(tile.tx, tile.tz);
+      if (!opts.fromGpu || !this.workerClient?.isAvailable()) {
+        this.bakeBiomeSurfaceSlot(tile.tx, tile.tz);
+      } else {
+        this.workerClient.requestBiomeSurface(tile.tx, tile.tz);
+      }
     }
+    this.workerClient?.pushLayer1Tile(tile, Boolean(opts.fromGpu));
   }
 
-  /** Pack 64x64 lithology warmth/luminance, aridity, and rock-layer hints into `biomeSurfaceTex` via a fast 33x33 grid. */
-  bakeBiomeSurfaceSlot(tx: number, tz: number): void {
-    if (!this.biomeSurfaceTex) return;
+  /** Apply precomputed `64x64` RGBA8 texels into `biomeSurfaceTex` at slot `(tx, tz)`. */
+  applyBiomeSurfaceRgba8(tx: number, tz: number, rgba8: Uint8Array): void {
+    if (!this.biomeSurfaceTex || this.disposed) return;
     const sx = toroidalSlotCoord(tx, this.slotsPerSide);
     const sz = toroidalSlotCoord(tz, this.slotsPerSide);
     const xStart = sx * LAYER1_BIOME_SURFACE_RES;
     const zStart = sz * LAYER1_BIOME_SURFACE_RES;
     const atlasW = this.surfacePxPerSide;
     const dst = this.biomeSurfaceTex.image.data as Uint8Array;
-
-    const G = 33;
-    const gStepM = LAYER1_TILE_M / (G - 1);
-    const gWarmth = new Float32Array(G * G);
-    const gLum = new Float32Array(G * G);
-    const gArid = new Float32Array(G * G);
-    const gHint = new Float32Array(G * G);
-
-    for (let gz = 0; gz < G; gz++) {
-      const wz = tz * LAYER1_TILE_M + gz * gStepM;
-      for (let gx = 0; gx < G; gx++) {
-        const wx = tx * LAYER1_TILE_M + gx * gStepM;
-        const m = sampleMacroField(wx, wz, this.config);
-        const pw = computeProvinceWeights({
-          tempC: m.tempC,
-          precip: m.precipitation,
-          continentalness: m.continentalness,
-          insolation: 0.5,
-          saltSpray: m.saltSpray,
-          lithology: m.lithology,
-        });
-        const p0 = LITHOLOGY_MINERAL_PROPS[m.lithology];
-        const p1 = LITHOLOGY_MINERAL_PROPS[m.secondaryLithology];
-        const rawWarmth = lerp(p0.warmth, p1.warmth, m.lithologyBlend);
-        const rawLum = lerp(p0.lum, p1.lum, m.lithologyBlend);
-        const baseDry = 1 - smoothstep(0.08, 0.56, m.precipitation);
-        const tempDryBoost = 0.72 + 0.35 * smoothstep(8, 25, m.tempC);
-        const lithDryBoost = m.lithology === "redSandstone" ? 1.15 : m.lithology === "limestoneKarst" ? 1.08 : 1.0;
-        const rawArid = clamp01(baseDry * tempDryBoost * lithDryBoost);
-        const rawHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 4);
-
-        // Anchor geological mineral palettes smoothly to each biogeographic province
-        const wRed = pw.redRockSandstoneCanyon;
-        const wKarst = pw.mediterraneanLimestoneKarst;
-        const wAlp = pw.montaneLarchAlpine + pw.nordicBorealTaiga * 0.7;
-        const wPac = pw.pacificCathedralGorge;
-        const wTemp = pw.temperateBroadleafValley + pw.autumnContinentalRidge;
-        const wProv = wRed + wKarst + wAlp + wPac + wTemp;
-        const wBlend = clamp01(wProv * 1.15);
-
-        const provWarmth =
-          wProv > 1e-4
-            ? (wRed * 0.96 + wKarst * 0.55 + wAlp * 0.14 + wPac * 0.14 + wTemp * 0.42) / wProv
-            : rawWarmth;
-        const provLum =
-          wProv > 1e-4
-            ? (wRed * 0.58 + wKarst * 0.92 + wAlp * 0.28 + wPac * 0.20 + wTemp * 0.44) / wProv
-            : rawLum;
-        const provArid =
-          wProv > 1e-4
-            ? (wRed * 0.90 + wKarst * 0.68 + wAlp * 0.22 + wPac * 0.04 + wTemp * 0.10) / wProv
-            : rawArid;
-        const provHint =
-          wProv > 1e-4
-            ? (wRed * 0.75 + wKarst * 0.25 + wAlp * 0.98 + wPac * 0.50 + wTemp * 0.0) / wProv
-            : rawHint;
-
-        const k = gz * G + gx;
-        let warmthOut = lerp(rawWarmth, provWarmth, wBlend);
-        let aridOut = clamp01(lerp(rawArid, provArid, wBlend * 0.85));
-        if (m.lithology === "redSandstone" && m.precipitation < 0.38) {
-          warmthOut = Math.max(warmthOut, 0.88 * (1 - m.lithologyBlend * 0.5));
-          aridOut = Math.max(aridOut, 0.74);
-        }
-        gWarmth[k] = warmthOut;
-        gLum[k] = lerp(rawLum, provLum, wBlend);
-        gArid[k] = aridOut;
-        gHint[k] = clamp01(lerp(rawHint, provHint, wBlend * 0.8));
-      }
-    }
-
-    const scale = (G - 1) / LAYER1_BIOME_SURFACE_RES;
+    const rowBytes = LAYER1_BIOME_SURFACE_RES * 4;
     for (let iz = 0; iz < LAYER1_BIOME_SURFACE_RES; iz++) {
-      const fz = (iz + 0.5) * scale;
-      const iz0 = Math.min(G - 2, Math.floor(fz));
-      const tzF = fz - iz0;
-      for (let ix = 0; ix < LAYER1_BIOME_SURFACE_RES; ix++) {
-        const fx = (ix + 0.5) * scale;
-        const ix0 = Math.min(G - 2, Math.floor(fx));
-        const txF = fx - ix0;
-        const k00 = iz0 * G + ix0;
-        const bilerp = (arr: Float32Array) =>
-          lerp(lerp(arr[k00], arr[k00 + 1], txF), lerp(arr[k00 + G], arr[k00 + G + 1], txF), tzF);
-
-        const o = ((zStart + iz) * atlasW + (xStart + ix)) * 4;
-        dst[o] = Math.round(clamp01(bilerp(gWarmth)) * 255);
-        dst[o + 1] = Math.round(clamp01(bilerp(gLum)) * 255);
-        dst[o + 2] = Math.round(clamp01(bilerp(gArid)) * 255);
-        dst[o + 3] = Math.round(clamp01(bilerp(gHint)) * 255);
-      }
+      const dstOff = ((zStart + iz) * atlasW + xStart) * 4;
+      const srcOff = iz * rowBytes;
+      dst.set(rgba8.subarray(srcOff, srcOff + rowBytes), dstOff);
     }
     this.biomeSurfaceTex.needsUpdate = true;
+  }
+
+  /** Pack 64x64 lithology warmth/luminance, aridity, and rock-layer hints into `biomeSurfaceTex` via a fast 33x33 grid. */
+  bakeBiomeSurfaceSlot(tx: number, tz: number): void {
+    if (!this.biomeSurfaceTex) return;
+    const rgba8 = computeBiomeSurfaceRgba8(tx, tz, this.config);
+    this.applyBiomeSurfaceRgba8(tx, tz, rgba8);
   }
 
   /** Convenience UV helper converting world `(x, z)` to toroidal normalized `[0, 1]^2` atlas UV. */

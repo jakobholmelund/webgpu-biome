@@ -577,6 +577,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
   const candidates: Array<{ d2: number; lx: number; gy: number; lz: number; h: number; cr: number; con: number; aut: number; seed: number; cohort: number }> = [];
   const rockCandidates: Array<{ d2: number; lx: number; y: number; lz: number; r: number; h: number; yaw: number; meshId: number; materialId: number }> = [];
+  const treeInstancesPool: ClusterInstanceTransform[] = [];
+  const rockInstancesPool: ClusterInstanceTransform[] = [];
 
   return {
     group,
@@ -653,7 +655,9 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
       const moved = Math.hypot(camWorldX - lastCenterX, camWorldZ - lastCenterZ);
       const originChanged = originWorldX !== lastOriginX || originWorldZ !== lastOriginZ;
+      let rebuiltTreesThisFrame = false;
       if (force || originChanged || moved >= 96 || l2CommitVersion !== lastL2CommitVersion) {
+        rebuiltTreesThisFrame = true;
         lastCenterX = camWorldX;
         lastCenterZ = camWorldZ;
         lastOriginX = originWorldX;
@@ -728,7 +732,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
           candidates.length = capacity;
         }
 
-        const instances: ClusterInstanceTransform[] = [];
+        const instances = treeInstancesPool;
+        instances.length = 0;
         const maxTrunkSq = MAX_TRUNK_RADIUS_M * MAX_TRUNK_RADIUS_M;
 
         for (let i = 0; i < candidates.length; i++) {
@@ -810,12 +815,13 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
         activeCount = candidates.length;
         clusterBridge.setTreeInstances(instances);
+      }
 
-        const movedRock = Math.hypot(camWorldX - lastRockCenterX, camWorldZ - lastRockCenterZ);
-        if (force || originChanged || movedRock >= 192) {
-          lastRockCenterX = camWorldX;
-          lastRockCenterZ = camWorldZ;
-          const rockSeed = seed;
+      const movedRock = Math.hypot(camWorldX - lastRockCenterX, camWorldZ - lastRockCenterZ);
+      if (force || originChanged || (!rebuiltTreesThisFrame && movedRock >= 192)) {
+        lastRockCenterX = camWorldX;
+        lastRockCenterZ = camWorldZ;
+        const rockSeed = (atlas.config.seed | 0) || 1337;
 
           // Stream province-keyed 3D webgpu-clusters cliff, mesa, crag, and sea-stack mega-assemblies (85 m -> 1,250 m)
           rockCandidates.length = 0;
@@ -915,7 +921,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
             rockCandidates.length = 120;
           }
           if (rockCandidates.length > 0 || lastRockCount !== 0) {
-            const rockInstances: ClusterInstanceTransform[] = [];
+            const rockInstances = rockInstancesPool;
+            rockInstances.length = 0;
             for (let i = 0; i < rockCandidates.length; i++) {
               const rc = rockCandidates[i];
               rockInstances.push({
@@ -931,7 +938,6 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
             lastRockCount = rockInstances.length;
             clusterBridge.setInstances(rockInstances);
           }
-        }
       }
 
       if (gpuFrame) {

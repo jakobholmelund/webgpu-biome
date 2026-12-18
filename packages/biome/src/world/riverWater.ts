@@ -477,64 +477,84 @@ export function createEndlessWaterSystem(
   placeholderSkyView.needsUpdate = true;
   const skyViewTexNodes: THREE.TextureNode[] = [];
 
-  const rebuildSkylineTable = (centerX: number, centerZ: number, getLayer2Tile?: (tx: number, tz: number) => Layer2StandTile | null) => {
+  const skylineTotalCells = SKYLINE_DIM * SKYLINE_DIM;
+  let skylineSnapOX = 0;
+  let skylineSnapOZ = 0;
+  let skylineNextCell = skylineTotalCells;
+  let skylineGetLayer2Tile: ((tx: number, tz: number) => Layer2StandTile | null) | undefined;
+
+  const evalSkylineCell = (row: number) => {
     const cellM = 1000;
-    const snapOX = Math.round(centerX / 500) * 500 - cellM * 1.5;
-    const snapOZ = Math.round(centerZ / 500) * 500 - cellM * 1.5;
-    uSkylineGrid.value.set(snapOX, snapOZ, 1 / cellM, SKYLINE_DIM);
+    const gx = row % SKYLINE_DIM;
+    const gz = Math.floor(row / SKYLINE_DIM);
+    const vx = skylineSnapOX + gx * cellM;
+    const vz = skylineSnapOZ + gz * cellM;
+    const baseH = atlas.sampleAt(vx, vz, false)?.height ?? sampleMacroField(vx, vz, atlas.config).baseElevationM;
 
-    const sampleH = (wx: number, wz: number) =>
-      atlas.sampleAt(wx, wz, false)?.height ?? sampleMacroField(wx, wz, atlas.config).baseElevationM;
+    for (let b = 0; b < SKYLINE_BEARINGS; b++) {
+      const ang = (b / SKYLINE_BEARINGS - 0.5) * Math.PI * 2;
+      const dx = Math.cos(ang);
+      const dz = Math.sin(ang);
 
-    for (let gz = 0; gz < SKYLINE_DIM; gz++) {
-      const vz = snapOZ + gz * cellM;
-      for (let gx = 0; gx < SKYLINE_DIM; gx++) {
-        const vx = snapOX + gx * cellM;
-        const row = gz * SKYLINE_DIM + gx;
-        const baseH = sampleH(vx, vz);
-
-        for (let b = 0; b < SKYLINE_BEARINGS; b++) {
-          const ang = (b / SKYLINE_BEARINGS - 0.5) * Math.PI * 2;
-          const dx = Math.cos(ang);
-          const dz = Math.sin(ang);
-
-          let maxTan = 0.015;
-          let hitDist = 420;
-          let hitX = vx + dx * 420;
-          let hitZ = vz + dz * 420;
-          for (let step = 1; step <= 14; step++) {
-            const dist = 32 * step;
-            const sx = vx + dx * dist;
-            const sz = vz + dz * dist;
-            const h = sampleH(sx, sz);
-            const tan = (h - baseH) / dist;
-            if (tan > maxTan) {
-              maxTan = tan;
-              hitDist = dist;
-              hitX = sx;
-              hitZ = sz;
-            }
-          }
-
-          let treeShare = 0.35;
-          if (getLayer2Tile) {
-            const l2 = getLayer2Tile(Math.floor(hitX / 512), Math.floor(hitZ / 512));
-            if (l2) {
-              const ix = Math.max(0, Math.min(l2.res - 1, Math.floor((hitX - l2.x0) / l2.cellM)));
-              const iz = Math.max(0, Math.min(l2.res - 1, Math.floor((hitZ - l2.z0) / l2.cellM)));
-              treeShare = (l2.farCanopyData[(iz * l2.res + ix) * 4 + 1] ?? 80) / 255;
-            }
-          }
-
-          const idx = (row * SKYLINE_BEARINGS + b) * 4;
-          skylineData[idx] = Math.round(Math.min(1, maxTan / 0.85) * 255);
-          skylineData[idx + 1] = Math.round(Math.min(1, hitDist / 480) * 255);
-          skylineData[idx + 2] = Math.round(Math.min(1, treeShare) * 255);
-          skylineData[idx + 3] = Math.round((0.55 + 0.45 * Math.min(1, Math.max(0, dx * uSunDir.value.x + dz * uSunDir.value.z + 0.4))) * 255);
+      let maxTan = 0.015;
+      let hitDist = 420;
+      let hitX = vx + dx * 420;
+      let hitZ = vz + dz * 420;
+      for (let step = 1; step <= 14; step++) {
+        const dist = 32 * step;
+        const sx = vx + dx * dist;
+        const sz = vz + dz * dist;
+        const h = atlas.sampleAt(sx, sz, false)?.height ?? sampleMacroField(sx, sz, atlas.config).baseElevationM;
+        const tan = (h - baseH) / dist;
+        if (tan > maxTan) {
+          maxTan = tan;
+          hitDist = dist;
+          hitX = sx;
+          hitZ = sz;
         }
       }
+
+      let treeShare = 0.35;
+      if (skylineGetLayer2Tile) {
+        const l2 = skylineGetLayer2Tile(Math.floor(hitX / 512), Math.floor(hitZ / 512));
+        if (l2) {
+          const ix = Math.max(0, Math.min(l2.res - 1, Math.floor((hitX - l2.x0) / l2.cellM)));
+          const iz = Math.max(0, Math.min(l2.res - 1, Math.floor((hitZ - l2.z0) / l2.cellM)));
+          treeShare = (l2.farCanopyData[(iz * l2.res + ix) * 4 + 1] ?? 80) / 255;
+        }
+      }
+
+      const idx = (row * SKYLINE_BEARINGS + b) * 4;
+      skylineData[idx] = Math.round(Math.min(1, maxTan / 0.85) * 255);
+      skylineData[idx + 1] = Math.round(Math.min(1, hitDist / 480) * 255);
+      skylineData[idx + 2] = Math.round(Math.min(1, treeShare) * 255);
+      skylineData[idx + 3] = Math.round((0.55 + 0.45 * Math.min(1, Math.max(0, dx * uSunDir.value.x + dz * uSunDir.value.z + 0.4))) * 255);
     }
-    skylineTex.needsUpdate = true;
+  };
+
+  const beginSkylineRebuild = (centerX: number, centerZ: number, getLayer2Tile?: (tx: number, tz: number) => Layer2StandTile | null) => {
+    const cellM = 1000;
+    skylineSnapOX = Math.round(centerX / 500) * 500 - cellM * 1.5;
+    skylineSnapOZ = Math.round(centerZ / 500) * 500 - cellM * 1.5;
+    uSkylineGrid.value.set(skylineSnapOX, skylineSnapOZ, 1 / cellM, SKYLINE_DIM);
+    skylineGetLayer2Tile = getLayer2Tile;
+    skylineNextCell = 0;
+  };
+
+  const stepSkylineCells = (budgetCells: number) => {
+    if (skylineNextCell >= skylineTotalCells) return;
+    const endCell = Math.min(skylineTotalCells, skylineNextCell + Math.max(1, budgetCells));
+    while (skylineNextCell < endCell) {
+      evalSkylineCell(skylineNextCell++);
+    }
+    if (skylineNextCell >= skylineTotalCells) {
+      skylineTex.needsUpdate = true;
+    }
+  };
+
+  const rebuildSkylineTable = (centerX: number, centerZ: number, getLayer2Tile?: (tx: number, tz: number) => Layer2StandTile | null) => {
+    beginSkylineRebuild(centerX, centerZ, getLayer2Tile);
+    stepSkylineCells(skylineTotalCells);
   };
 
   const buildWaterMaterial = (isRiver: boolean): THREE.MeshBasicNodeMaterial => {
@@ -859,7 +879,11 @@ export function createEndlessWaterSystem(
     lakeMesh.geometry = nextLake.geometry;
     lakeMesh.visible = groundedLakes.length > 0;
     lastLakeCount = groundedLakes.length;
-    rebuildSkylineTable(camWorldX, camWorldZ);
+    if (force) {
+      rebuildSkylineTable(camWorldX, camWorldZ);
+    } else {
+      beginSkylineRebuild(camWorldX, camWorldZ, skylineGetLayer2Tile);
+    }
     return true;
   };
 
@@ -899,8 +923,9 @@ export function createEndlessWaterSystem(
       );
 
       if (rebuildIfNeeded(camWorldX, camWorldZ, originWorldX, originWorldZ, false) && env.getLayer2Tile) {
-        rebuildSkylineTable(camWorldX, camWorldZ, env.getLayer2Tile);
+        beginSkylineRebuild(camWorldX, camWorldZ, env.getLayer2Tile);
       }
+      stepSkylineCells(3);
     },
     getStats() {
       return { riverSegments: lastRiverSegCount, lakes: lastLakeCount, oceanVisible: oceanMesh.visible };

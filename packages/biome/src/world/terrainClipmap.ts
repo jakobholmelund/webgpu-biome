@@ -43,6 +43,7 @@ import { LAYER1_CELL_M, type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { sampleMacroField } from "./macro.ts";
 import { fbm2, smoothstep as cpuSmoothstep } from "./noise.ts";
 import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands, type WorldEnvSampler } from "./standSolver.ts";
+import { type WorldWorkerClient } from "./worldWorkerClient.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
 import { type Layer1TileAtlas, toroidalSlotCoord } from "./tileAtlas.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
@@ -307,7 +308,7 @@ const LOCAL_SHADOW_SPAN_M = 640; // 5 m texels covering +/- 320 m around camera
  */
 export function createEndlessTerrainClipmap(
   atlas: Layer1TileAtlas,
-  opts: { scans?: boolean; noiseTex?: THREE.Texture; vsmShadows?: EndlessVsmShadows } = {},
+  opts: { scans?: boolean; noiseTex?: THREE.Texture; vsmShadows?: EndlessVsmShadows; workerClient?: WorldWorkerClient } = {},
 ): EndlessTerrainClipmap {
   const group = new THREE.Group();
   group.name = "endless-terrain-clipmap";
@@ -1144,21 +1145,40 @@ export function createEndlessTerrainClipmap(
         r.value.set(snapWX - originWorldX, snapWZ - originWorldZ);
       }
 
-      // Stream up to 1 far-canopy 512 m tile per frame around camera inside ±2.5 km window
+      // Drain up to 1 worker-solved Layer 2 tile per frame + queue nearby uncached 512 m tiles off-thread
+      const worker = opts.workerClient;
+      let budgeted = 1;
+      if (worker?.isAvailable()) {
+        const completed = worker.consumeLayer2(1);
+        for (const l2Tile of completed) {
+          const k = tileKey(l2Tile.tx, l2Tile.tz);
+          l2Cache.set(k, l2Tile);
+          commitFarTile(l2Tile);
+          budgeted = 0;
+        }
+      }
+
       const ctx2 = Math.floor(camWorldX / LAYER2_TILE_M);
       const ctz2 = Math.floor(camWorldZ / LAYER2_TILE_M);
-      let budgeted = 1;
-      for (let rad = 0; rad <= 5 && budgeted > 0; rad++) {
-        for (let dz = -rad; dz <= rad && budgeted > 0; dz++) {
-          for (let dx = -rad; dx <= rad && budgeted > 0; dx++) {
+      let workerQueued = 0;
+      for (let rad = 0; rad <= 5 && (budgeted > 0 || workerQueued < 2); rad++) {
+        for (let dz = -rad; dz <= rad; dz++) {
+          for (let dx = -rad; dx <= rad; dx++) {
             if (Math.max(Math.abs(dx), Math.abs(dz)) !== rad) continue;
             const tx = ctx2 + dx;
             const tz = ctz2 + dz;
             const k = tileKey(tx, tz);
             if (!l2Cache.has(k)) {
-              const l2Tile = l2Cache.getOrCreate(k, () => solveLayer2Stands(tx, tz, nonBlockingSampler, atlas.config));
-              commitFarTile(l2Tile);
-              budgeted--;
+              if (worker?.isAvailable()) {
+                if (workerQueued < 2) {
+                  worker.requestLayer2(tx, tz);
+                  workerQueued++;
+                }
+              } else if (budgeted > 0) {
+                const l2Tile = l2Cache.getOrCreate(k, () => solveLayer2Stands(tx, tz, nonBlockingSampler, atlas.config));
+                commitFarTile(l2Tile);
+                budgeted--;
+              }
             } else {
               commitFarTile(l2Cache.get(k)!);
             }

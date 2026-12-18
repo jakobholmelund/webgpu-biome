@@ -68,6 +68,7 @@ import {
   type EndlessVolumetricSky,
   selectBiomeCloudState,
 } from "./volumetricSky.ts";
+import { createWorldWorkerClient } from "./worldWorkerClient.ts";
 
 export interface EndlessWorldOptions {
   /** World seed (default `202612`). */
@@ -206,6 +207,10 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     allocateTextures: true,
   });
   const sampler: WorldEnvSampler = makeWorldEnvSampler(atlas);
+  const nonBlockingSampler: WorldEnvSampler = {
+    sampleLayer1: (x, z) => atlas.sampleAt(x, z, false),
+    sampleMacro: (x, z) => sampler.sampleMacro(x, z),
+  };
 
   const flight = new FlightDirector(config, {
     startX: options.startX ?? 240,
@@ -223,7 +228,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const origin = new FloatingOrigin(flight.worldX, flight.worldZ, FLOATING_ORIGIN_STEP_M, 384);
   const noiseTex = makeSharedNoiseTexture(128);
   const vsmShadows = createEndlessVsmShadows();
-  const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex, vsmShadows });
+  const workerClient = createWorldWorkerClient(config);
+  atlas.setWorkerClient(workerClient);
+  const clipmap = createEndlessTerrainClipmap(atlas, { scans: scansEnabled, noiseTex, vsmShadows, workerClient });
   const distantForest = createEndlessDistantForest({
     capacity: 6400,
     atlas,
@@ -397,12 +404,44 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const l3Cache = new LruTileCache<SolvedLayer3Tile>(64);
   const gcCache = new LruTileCache<Layer3GroundCouplingTile>(64);
 
+  const fallbackGcGrass = new Uint8Array(128 * 128 * 4);
+  for (let i = 0; i < 128 * 128; i++) {
+    fallbackGcGrass[i * 4] = 0;
+    fallbackGcGrass[i * 4 + 1] = 1;
+    fallbackGcGrass[i * 4 + 2] = 128;
+    fallbackGcGrass[i * 4 + 3] = 140;
+  }
+  const fallbackGcTile: Layer3GroundCouplingTile = {
+    tx: 0,
+    tz: 0,
+    x0: 0,
+    z0: 0,
+    canopyRgba8: new Uint8Array(64 * 64 * 4),
+    grassRgba8: fallbackGcGrass,
+    grassDensity: new Float32Array(128 * 128).fill(0.5),
+    grassVigor: new Float32Array(128 * 128).fill(0.55),
+    grassSpeciesIds: new Uint8Array(128 * 128),
+    grassNeighbourIds: new Uint8Array(128 * 128).fill(1),
+  };
+
   const getGroundCoupling = (tx: number, tz: number): Layer3GroundCouplingTile => {
     const k = tileKey(tx, tz);
     return gcCache.getOrCreate(k, () => {
       const l3 = l3Cache.getOrCreate(k, () => solveLayer3Tile(tx, tz, sampler, config));
       return bakeLayer3GroundCoupling(l3, sampler, config.seed);
     });
+  };
+
+  const peekOrFallbackGroundCoupling = (tx: number, tz: number): Layer3GroundCouplingTile => {
+    const k = tileKey(tx, tz);
+    const cached = gcCache.get(k);
+    if (cached) return cached;
+    if (workerClient.isAvailable()) {
+      const [l1tx, l1tz] = [Math.floor(tx / 8), Math.floor(tz / 8)];
+      if (atlas.getResidentTile(l1tx, l1tz)) workerClient.requestLayer3AndGc(tx, tz);
+      return fallbackGcTile;
+    }
+    return getGroundCoupling(tx, tz);
   };
 
   let activeSkyPreset: SkyPresetId = "daylight-summer";
@@ -424,6 +463,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   let shadowsDirty = true;
   let microDirty = true;
   let l3RingDirty = false;
+  let treesRepackedThisFrame = false;
   let gpuAttachAttempted = false;
   let lastShadowSunX = 0;
   let lastShadowSunZ = 0;
@@ -471,6 +511,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     }
     offsets.sort((a, b) => a.d2 - b.d2);
 
+    treesRepackedThisFrame = false;
     let solvedAnyL3 = false;
     let solvedNearL3 = false;
     let warmedGc = false;
@@ -482,28 +523,47 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         }
       }
     } else if (!reanchorOnly) {
-      // Amortize at most 1 missing Layer 3 tile per frame (only when its parent Layer 1 tile is already resident)
-      let solvedBudget = 1;
-      for (const o of offsets) {
-        if (solvedBudget <= 0) break;
-        if (l3Cache.has(o.k)) continue;
-        const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
-        if (!atlas.getResidentTile(l1tx, l1tz)) continue;
-        l3Cache.getOrCreate(o.k, () => solveLayer3Tile(o.tx, o.tz, sampler, config));
-        solvedBudget--;
-        solvedAnyL3 = true;
-        if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) <= 1) solvedNearL3 = true;
-      }
-      // If idle this frame, pre-warm 1 inner 3x3 ground-coupling tile so grass window shifts hit warm cache
-      if (!solvedAnyL3) {
+      if (workerClient.isAvailable()) {
+        const completed = workerClient.consumeLayer3AndGc(2);
+        for (const item of completed) {
+          const ck = tileKey(item.l3.tx, item.l3.tz);
+          l3Cache.set(ck, item.l3);
+          gcCache.set(ck, item.gc);
+          solvedAnyL3 = true;
+          if (Math.abs(item.l3.tx - ctx) <= 1 && Math.abs(item.l3.tz - ctz) <= 1) solvedNearL3 = true;
+        }
+        let reqBudget = 4;
         for (const o of offsets) {
-          if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) > 1) continue;
-          if (!l3Cache.has(o.k) || gcCache.has(o.k)) continue;
+          if (reqBudget <= 0) break;
+          if (l3Cache.has(o.k) && gcCache.has(o.k)) continue;
           const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
           if (!atlas.getResidentTile(l1tx, l1tz)) continue;
-          getGroundCoupling(o.tx, o.tz);
-          warmedGc = true;
-          break;
+          workerClient.requestLayer3AndGc(o.tx, o.tz);
+          reqBudget--;
+        }
+      } else {
+        // Synchronous Node fallback: amortize at most 1 missing Layer 3 tile per frame
+        let solvedBudget = 1;
+        for (const o of offsets) {
+          if (solvedBudget <= 0) break;
+          if (l3Cache.has(o.k)) continue;
+          const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
+          if (!atlas.getResidentTile(l1tx, l1tz)) continue;
+          l3Cache.getOrCreate(o.k, () => solveLayer3Tile(o.tx, o.tz, sampler, config));
+          solvedBudget--;
+          solvedAnyL3 = true;
+          if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) <= 1) solvedNearL3 = true;
+        }
+        if (!solvedAnyL3) {
+          for (const o of offsets) {
+            if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) > 1) continue;
+            if (!l3Cache.has(o.k) || gcCache.has(o.k)) continue;
+            const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
+            if (!atlas.getResidentTile(l1tx, l1tz)) continue;
+            getGroundCoupling(o.tx, o.tz);
+            warmedGc = true;
+            break;
+          }
         }
       }
     }
@@ -512,6 +572,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     const resolvedFinal = solvedAnyL3 && !anyRemainingMissing;
 
     if (force || reanchorOnly || tileSig !== lastTreeTileKey || l3RingDirty || solvedNearL3 || resolvedFinal) {
+      treesRepackedThisFrame = true;
       lastTreeTileKey = tileSig;
       l3RingDirty = false;
 
@@ -595,12 +656,17 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
     const grassMovedDist = Math.hypot(camWX - lastGrassCenterX, camWZ - lastGrassCenterZ);
     const grassOriginChanged = ox !== lastGrassOriginX || oz !== lastGrassOriginZ;
-    if (force || grassOriginChanged) {
+    if (force) {
       lastGrassCenterX = camWX;
       lastGrassCenterZ = camWZ;
       lastGrassOriginX = ox;
       lastGrassOriginZ = oz;
       grassSources.updateWindow(camWX, camWZ, ox, oz, sampler, getGroundCoupling);
+      grass.moved();
+    } else if (grassOriginChanged) {
+      lastGrassOriginX = ox;
+      lastGrassOriginZ = oz;
+      grassSources.recenterOrigin(ox, oz);
       grass.moved();
     } else if (!reanchorOnly && !solvedAnyL3 && !warmedGc && grassMovedDist > 48) {
       const innerGcWarm = offsets.every(
@@ -609,11 +675,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       if (innerGcWarm) {
         lastGrassCenterX = camWX;
         lastGrassCenterZ = camWZ;
-        lastGrassOriginX = ox;
-        lastGrassOriginZ = oz;
-        grassSources.updateWindow(camWX, camWZ, ox, oz, sampler, getGroundCoupling);
-        grass.moved();
+        grassSources.beginWindow(camWX, camWZ);
       }
+    }
+    if (!force && grassSources.stepWindow(40, ox, oz, nonBlockingSampler, peekOrFallbackGroundCoupling)) {
+      grass.moved();
     }
   };
 
@@ -689,7 +755,13 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const safeDt = Math.max(0.001, Math.min(0.1, dtS));
       if (!paused) {
         timeS += safeDt;
-        flight.step(safeDt, sampler);
+        const camTx = Math.floor(flight.worldX / 1024);
+        const camTz = Math.floor(flight.worldZ / 1024);
+        if (!atlas.getResidentTile(camTx, camTz)) {
+          if (atlas.hasGpuDevice()) atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
+          else atlas.sampleAt(flight.worldX, flight.worldZ, true);
+        }
+        flight.step(safeDt, nonBlockingSampler);
       }
 
       const shift = origin.recenterIfNeeded(flight.worldX, flight.worldZ);
@@ -715,7 +787,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const fwdX = Math.sin(flight.headingRad);
       const fwdZ = Math.cos(flight.headingRad);
       atlas.enqueueAround(flight.worldX, flight.worldZ, 4, fwdX, fwdZ);
-      atlas.stepQueueGpu(48);
+      atlas.stepQueueGpu(20);
+      if (workerClient.isAvailable()) {
+        const surfs = workerClient.consumeBiomeSurfaces(2);
+        for (const s of surfs) atlas.applyBiomeSurfaceRgba8(s.tx, s.tz, s.rgba8);
+      }
       syncUpgradedGpuTiles(paused);
 
       const macroNow = sampler.sampleMacro(flight.worldX, flight.worldZ);
@@ -894,8 +970,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         false,
         shift.shifted,
       );
-      if (shadowsDirty || Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08) {
+      const sunDelta = Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08;
+      let updatedShadowsThisFrame = false;
+      if ((shadowsDirty && (!treesRepackedThisFrame || paused || shift.shifted)) || sunDelta) {
         shadowsDirty = false;
+        updatedShadowsThisFrame = true;
         lastShadowSunX = sunDir[0];
         lastShadowSunZ = sunDir[2];
         clipmap.updateLocalShadows(
@@ -912,12 +991,13 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         );
       }
 
+      const microTrigger = (microDirty && !treesRepackedThisFrame && !updatedShadowsThisFrame) || shift.shifted || (microDirty && paused);
       microDetail.update(
         flight.worldX,
         flight.worldZ,
         origin.worldOriginX,
         origin.worldOriginZ,
-        sampler,
+        nonBlockingSampler,
         packBufTrees,
         activeTreeCount,
         packBufRocks,
@@ -952,9 +1032,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
                     ? 0.08
                     : 0.28,
         },
-        microDirty || shift.shifted,
+        microTrigger,
       );
-      microDirty = false;
+      if (microTrigger) microDirty = false;
 
       vsmShadows.renderShadowPass({
         renderer,
@@ -972,8 +1052,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         sampleCanopyShelterLocal: (lx, lz) =>
           clipmap.sampleCanopyShelterLocal(lx, lz, origin.worldOriginX, origin.worldOriginZ),
         sampleGroundYLocal: (lx, lz) =>
-          sampler.sampleLayer1(lx + origin.worldOriginX, lz + origin.worldOriginZ)?.height ??
-          sampler.sampleMacro(lx + origin.worldOriginX, lz + origin.worldOriginZ).baseElevationM,
+          nonBlockingSampler.sampleLayer1(lx + origin.worldOriginX, lz + origin.worldOriginZ)?.height ??
+          nonBlockingSampler.sampleMacro(lx + origin.worldOriginX, lz + origin.worldOriginZ).baseElevationM,
         hiddenObjects: [
           sky.skyMesh,
           clipmap.group,
@@ -1275,6 +1355,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       water.dispose();
       sky.dispose();
       atlas.dispose();
+      workerClient.dispose();
     },
   };
 }

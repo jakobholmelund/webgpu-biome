@@ -335,6 +335,7 @@ async function main() {
           const t0 = performance.now();
           tel = window.__flythroughLab.stepFrames(1, 0.1);
           times.push(performance.now() - t0);
+          await new Promise((r) => setTimeout(r, 0));
         }
         return { times, tel };
       `, 60000);
