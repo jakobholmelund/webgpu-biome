@@ -6,6 +6,7 @@ import {
   LAYER1_EROSION_STEP_TIER_B_WGSL,
   LAYER1_INSOLATION_CROP_WGSL,
   LAYER1_INTERIOR_RES,
+  LAYER1_PACK_ATLAS_WGSL,
   LAYER1_TILE_M,
   Layer1TileAtlas,
   type MacroWorldConfig,
@@ -37,6 +38,7 @@ test("Layer 1 erosion WGSL modules obey <= 8 storage, <= 16 texture limits and T
   checkWgsl("LAYER1_EROSION_STEP_TIER_A_WGSL", LAYER1_EROSION_STEP_TIER_A_WGSL, true);
   checkWgsl("LAYER1_EROSION_STEP_TIER_B_WGSL", LAYER1_EROSION_STEP_TIER_B_WGSL, false);
   checkWgsl("LAYER1_INSOLATION_CROP_WGSL", LAYER1_INSOLATION_CROP_WGSL, false);
+  checkWgsl("LAYER1_PACK_ATLAS_WGSL", LAYER1_PACK_ATLAS_WGSL, false);
   assert.ok(LAYER1_EROSION_STEP_TIER_B_WGSL.includes("var<workgroup>"), "Tier-B must use workgroup shared memory");
 });
 

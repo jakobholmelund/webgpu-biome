@@ -187,6 +187,7 @@ export interface EndlessTerrainClipmap {
   readonly farCanopyTex: THREE.DataTexture;
   readonly scansReady: Promise<boolean>;
   setBeerShadowTexture(tex: THREE.Texture | null): void;
+  setAtlasTextures(terrainTex: THREE.Texture, hydroTex: THREE.Texture): void;
   setSkyViewTexture(tex: THREE.Texture | null): void;
   peekLayer2Tile(tx: number, tz: number): Layer2StandTile | null;
   getLayer2CommitVersion(): number;
@@ -307,6 +308,8 @@ export function createEndlessTerrainClipmap(
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const bsmTexNodes: THREE.TextureNode[] = [];
+  const terrainTexNodes: THREE.TextureNode[] = [];
+  const hydroTexNodes: THREE.TextureNode[] = [];
 
   for (const spec of CLIPMAP_RING_SPECS) {
     const built = buildClipmapRingGeometry(spec);
@@ -326,7 +329,9 @@ export function createEndlessTerrainClipmap(
     const uvAtlas = vec2(mul(wx, uInvAtlasSpan), mul(wz, uInvAtlasSpan));
     const uvFar = vec2(mul(wx, uInvFarSpan), mul(wz, uInvFarSpan));
 
-    const tSample = texture(terrainTex, uvAtlas).level(float(0));
+    const tSampleNode = texture(terrainTex, uvAtlas);
+    terrainTexNodes.push(tSampleNode);
+    const tSample = tSampleNode.level(float(0));
     const fSample = texture(farCanopyTex, uvFar).level(float(0));
 
     const camDist = length(sub(vec2(wx, wz), uCamWorld));
@@ -363,15 +368,24 @@ export function createEndlessTerrainClipmap(
     const fragUv = vec2(mul(wFragX, uInvAtlasSpan), mul(wFragZ, uInvAtlasSpan));
     const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
 
-    const cData = texture(terrainTex, fragUv).level(float(0));
-    const hData = texture(hydroTex, fragUv).level(float(0));
+    const cDataNode = texture(terrainTex, fragUv);
+    terrainTexNodes.push(cDataNode);
+    const cData = cDataNode.level(float(0));
+    const hDataNode = texture(hydroTex, fragUv);
+    hydroTexNodes.push(hDataNode);
+    const hData = hDataNode.level(float(0));
     const bSurf = texture(biomeSurfaceTex, fragUv).level(float(0));
     const fcData = texture(farCanopyTex, fragFarUv).level(float(0));
 
-    const hL = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0)))).level(float(0)).r;
-    const hR = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0)))).level(float(0)).r;
-    const hD = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv))).level(float(0)).r;
-    const hU = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv))).level(float(0)).r;
+    const hLNode = texture(terrainTex, sub(fragUv, vec2(uAtlasTexelUv, float(0))));
+    const hRNode = texture(terrainTex, add(fragUv, vec2(uAtlasTexelUv, float(0))));
+    const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), uAtlasTexelUv)));
+    const hUNode = texture(terrainTex, add(fragUv, vec2(float(0), uAtlasTexelUv)));
+    terrainTexNodes.push(hLNode, hRNode, hDNode, hUNode);
+    const hL = hLNode.level(float(0)).r;
+    const hR = hRNode.level(float(0)).r;
+    const hD = hDNode.level(float(0)).r;
+    const hU = hUNode.level(float(0)).r;
     const dhdx = divDiff(hR, hL, LAYER1_CELL_M * 2);
     const dhdz = divDiff(hU, hD, LAYER1_CELL_M * 2);
     const terrainNrm = normalize(vec3(dhdx.negate(), float(1), dhdz.negate()));
@@ -433,23 +447,25 @@ export function createEndlessTerrainClipmap(
 
     const darkBasaltSlate = mix(vec3(0.11, 0.115, 0.125), vec3(0.21, 0.22, 0.24), strataBand);
     const coolGranite = mix(vec3(0.26, 0.25, 0.24), vec3(0.40, 0.39, 0.37), strataBand);
-    const chalkyKarst = mix(vec3(0.50, 0.48, 0.43), vec3(0.72, 0.69, 0.62), add(mul(strataBand, float(0.65)), mul(strataFine, float(0.35))));
-    const redSandstone = mix(vec3(0.48, 0.19, 0.095), vec3(0.74, 0.40, 0.19), add(mul(strataBand, float(0.6)), mul(strataFine, float(0.4))));
+    const chalkyKarst = mix(vec3(0.56, 0.52, 0.44), vec3(0.82, 0.78, 0.68), add(mul(strataBand, float(0.65)), mul(strataFine, float(0.35))));
+    const redSandstone = mix(vec3(0.56, 0.14, 0.045), vec3(0.84, 0.34, 0.12), add(mul(strataBand, float(0.6)), mul(strataFine, float(0.4))));
 
     const coolToMid = mix(darkBasaltSlate, coolGranite, smoothstep(float(0.15), float(0.42), lithLum));
     const midToKarst = mix(coolToMid, chalkyKarst, smoothstep(float(0.58), float(0.86), lithLum));
     const rockTarget = mix(midToKarst, redSandstone, smoothstep(float(0.55), float(0.90), lithWarmth));
-    const rockScanTint = mul(rockTarget, mix(add(float(0.72), mul(microPatch, float(0.52))), rockLumGrain, uRockScanOn));
-    const rockCol = mix(rockScanTint, mul(rockLin, mix(vec3(1, 1, 1), rockTarget, float(0.55))), mul(uRockScanOn, float(0.42)));
-    const talusCol = mix(mul(rockCol, float(0.88)), vec3(0.32, 0.31, 0.30), float(0.35));
+    const rockScanLum = max(float(0.08), dot(rockLin, vec3(0.2126, 0.7152, 0.0722)));
+    const rockChromaNorm = clamp(div(rockLin, vec3(rockScanLum)), vec3(0.68), vec3(1.36));
+    const rockDetailCol = mul(rockTarget, mix(vec3(1, 1, 1), rockChromaNorm, mul(uRockScanOn, float(0.42))));
+    const rockCol = mul(rockDetailCol, mix(add(float(0.76), mul(microPatch, float(0.48))), rockLumGrain, uRockScanOn));
+    const talusCol = mix(mul(rockCol, float(0.88)), mul(rockTarget, float(0.76)), float(0.32));
 
     // Province vegetative/soil floor palette smoothly keyed to aridity + lithology warmth/chalk + floor scan grain
     const humidDuff = mix(vec3(0.095, 0.075, 0.05), vec3(0.145, 0.21, 0.085), smoothstep(float(0.22), float(0.78), insol));
     const humidMeadow = mix(vec3(0.13, 0.21, 0.085), vec3(0.24, 0.29, 0.12), macroPatch);
     const humidFloor = mix(humidDuff, humidMeadow, smoothstep(float(0.2), float(0.85), microPatch));
-    const maquisDry = mix(vec3(0.34, 0.31, 0.19), vec3(0.46, 0.39, 0.23), macroPatch);
-    const desertOchre = mix(vec3(0.58, 0.31, 0.16), vec3(0.74, 0.45, 0.25), macroPatch);
-    const paleKarstSoil = mix(vec3(0.48, 0.44, 0.34), vec3(0.62, 0.57, 0.45), macroPatch);
+    const maquisDry = mix(vec3(0.36, 0.32, 0.19), vec3(0.48, 0.41, 0.23), macroPatch);
+    const desertOchre = mix(vec3(0.62, 0.24, 0.09), vec3(0.82, 0.38, 0.16), macroPatch);
+    const paleKarstSoil = mix(vec3(0.54, 0.48, 0.36), vec3(0.70, 0.63, 0.48), macroPatch);
 
     let soilBase = mix(humidFloor, maquisDry, smoothstep(float(0.24), float(0.54), aridity));
     soilBase = mix(soilBase, paleKarstSoil, mul(smoothstep(float(0.58), float(0.86), lithLum), smoothstep(float(0.22), float(0.55), aridity)));
@@ -491,8 +507,8 @@ export function createEndlessTerrainClipmap(
     const pertNrm = vec3(add(terrainNrm.x, bumpX), max(float(0.28), terrainNrm.y), add(terrainNrm.z, bumpZ));
     mat.normalNode = normalize(pertNrm);
 
-    // High-peak alpine snowline (cooler shaded north faces hold snow lower)
-    const snowThresh = add(float(148), mul(insol, float(42)));
+    // High-peak alpine snowline (cooler high alpine peaks hold snow; warm/temperate valleys stay snow-free)
+    const snowThresh = add(float(156), add(mul(insol, float(40)), mul(lithWarmth, float(115))));
     const snowMask = mul(
       smoothstep(snowThresh, add(snowThresh, float(26)), elev),
       sub(float(1), smoothstep(float(0.35), float(0.62), slope)),
@@ -502,9 +518,11 @@ export function createEndlessTerrainClipmap(
     // 6-step directional heightfield ray-march self-shadowing across ridges, canyons, and gorges
     const sunHorizLen = max(length(vec2(uSunDir.x, uSunDir.z)), float(0.08));
     const sunStepDir = vec2(uSunDir.x, uSunDir.z).div(sunHorizLen);
-    const sunSlope = max(uSunDir.y, float(0.16)).div(sunHorizLen);
+    const sunSlope = max(uSunDir.y, float(0.28)).div(sunHorizLen);
     const rayStepAt = (distM: number) => {
-      const sTap = texture(terrainTex, add(fragUv, mul(sunStepDir, float(distM).mul(uInvAtlasSpan)))).level(float(0)).r;
+      const sTapNode = texture(terrainTex, add(fragUv, mul(sunStepDir, float(distM).mul(uInvAtlasSpan))));
+      terrainTexNodes.push(sTapNode);
+      const sTap = sTapNode.level(float(0)).r;
       return sub(sub(sTap, elev), mul(sunSlope, float(distM))).div(max(float(4), float(distM * 0.14)));
     };
     let maxHorizEx = rayStepAt(22);
@@ -513,7 +531,7 @@ export function createEndlessTerrainClipmap(
     maxHorizEx = max(maxHorizEx, rayStepAt(185));
     maxHorizEx = max(maxHorizEx, rayStepAt(300));
     maxHorizEx = max(maxHorizEx, rayStepAt(460));
-    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(0.55), maxHorizEx), float(0.82)));
+    const terrainSun = sub(float(1), mul(smoothstep(float(0.06), float(0.66), maxHorizEx), float(0.46)));
 
     // Local tree & boulder directional shadow + contact AO (`localShadowTex`, +/- 320 m around camera)
     const localShadowUv = clamp(
@@ -536,14 +554,13 @@ export function createEndlessTerrainClipmap(
     const bsmRaw = bsmNode.level(float(0));
     const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.55))), uBsmParams.w);
 
-    const nDotL = max(float(0), dot(terrainNrm, uSunDir));
-    const directSun = mul(nDotL, mul(cloudShadow, mul(terrainSun, localCrownSun)));
+    // Three.js MeshStandardNodeMaterial applies DirectionalLight + HemisphereLight directly to `colorNode`.
+    // Supply true linear albedo modulated only by terrain/cloud/crown shadow + contact AO (no double nDotL/shadeTint multiply).
+    const directMask = mul(cloudShadow, mul(terrainSun, localCrownSun));
     const ambientOcclusion = mul(localContactAo, farCanopyGroundAo);
-    const lit = add(
-      mul(uSunTint, mul(directSun, float(1.02))),
-      mul(uShadeTint, mul(add(float(0.32), mul(float(0.46), terrainNrm.y)), ambientOcclusion)),
-    );
-    const shaded = mul(albedo, lit);
+    const shadowFloor = mix(float(0.44), float(0.56), smoothstep(float(0.4), float(0.85), aridity));
+    const visibility = mul(mix(shadowFloor, float(1.0), directMask), mix(float(0.70), float(1.0), ambientOcclusion));
+    const shaded = mul(albedo, visibility);
 
     // Distance aerial perspective + low gorge valley mist
     const viewDist = length(sub(positionWorld, cameraPosition));
@@ -658,6 +675,11 @@ export function createEndlessTerrainClipmap(
       activeBsmTex = tex ?? placeholderBsm;
       for (const n of bsmTexNodes) n.value = activeBsmTex;
       uBsmParams.value.w = tex ? 1 : 0;
+    },
+    setAtlasTextures(nextTerrainTex, nextHydroTex) {
+      if (disposed) return;
+      for (const n of terrainTexNodes) n.value = nextTerrainTex;
+      for (const n of hydroTexNodes) n.value = nextHydroTex;
     },
     setSkyViewTexture() {
       // Reserved for future LUT ambient bounce without adding fragment texture bindings
@@ -775,10 +797,10 @@ export function createEndlessTerrainClipmap(
         r.value.set(snapWX - originWorldX, snapWZ - originWorldZ);
       }
 
-      // Stream up to 2 far-canopy 512 m tiles per frame around camera inside ±3.5 km window
+      // Stream up to 1 far-canopy 512 m tile per frame around camera inside ±2.5 km window
       const ctx2 = Math.floor(camWorldX / LAYER2_TILE_M);
       const ctz2 = Math.floor(camWorldZ / LAYER2_TILE_M);
-      let budgeted = 8;
+      let budgeted = 1;
       for (let rad = 0; rad <= 5 && budgeted > 0; rad++) {
         for (let dz = -rad; dz <= rad && budgeted > 0; dz++) {
           for (let dx = -rad; dx <= rad && budgeted > 0; dx++) {

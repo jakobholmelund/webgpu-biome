@@ -104,6 +104,7 @@ export interface EndlessWorldTelemetry extends FlightTelemetry {
   timeS: number;
   atlasResidentTiles: number;
   atlasPendingTiles: number;
+  atlasGpuTier: "A" | "B" | "cpu";
   riverSegments: number;
   lakes: number;
 }
@@ -348,6 +349,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   let activeFloraCount = 0;
   let grassBakedDone = false;
   let shadowsDirty = true;
+  let l3RingDirty = false;
+  let gpuAttachAttempted = false;
   let lastShadowSunX = 0;
   let lastShadowSunZ = 0;
 
@@ -357,34 +360,86 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const packBufRocks = new Float32Array(MAX_ROCK_CAPACITY * ROCK_STRIDE);
   const packBufFlora = new Float32Array(MAX_FLORA_CAPACITY * FLORA_STRIDE);
 
-  const streamInstancesAroundCamera = (camWX: number, camWZ: number, ox: number, oz: number, force = false) => {
+  const l1CoordsForL3 = (tx: number, tz: number): [number, number] => [Math.floor(tx / 8), Math.floor(tz / 8)];
+
+  const streamInstancesAroundCamera = (
+    camWX: number,
+    camWZ: number,
+    ox: number,
+    oz: number,
+    force = false,
+    reanchorOnly = false,
+  ) => {
     const ctx = Math.floor(camWX / LAYER3_TILE_M);
     const ctz = Math.floor(camWZ / LAYER3_TILE_M);
     const tileSig = `${ctx},${ctz}@${ox},${oz}`;
 
-    if (force || tileSig !== lastTreeTileKey) {
-      lastTreeTileKey = tileSig;
+    // Sort 5x5 ring tiles nearest to camera first so nearby stands never hit capacity cutoff
+    const offsets: Array<{ tx: number; tz: number; dx: number; dz: number; d2: number; k: string }> = [];
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const tx = ctx + dx;
+        const tz = ctz + dz;
+        const cx = (tx + 0.5) * LAYER3_TILE_M;
+        const cz = (tz + 0.5) * LAYER3_TILE_M;
+        offsets.push({ tx, tz, dx, dz, d2: (cx - camWX) ** 2 + (cz - camWZ) ** 2, k: tileKey(tx, tz) });
+      }
+    }
+    offsets.sort((a, b) => a.d2 - b.d2);
 
-      // Sort 5x5 ring tiles nearest to camera first so nearby stands never hit capacity cutoff
-      const offsets: Array<{ tx: number; tz: number; d2: number }> = [];
-      for (let dz = -2; dz <= 2; dz++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const tx = ctx + dx;
-          const tz = ctz + dz;
-          const cx = (tx + 0.5) * LAYER3_TILE_M;
-          const cz = (tz + 0.5) * LAYER3_TILE_M;
-          offsets.push({ tx, tz, d2: (cx - camWX) ** 2 + (cz - camWZ) ** 2 });
+    let solvedAnyL3 = false;
+    let solvedNearL3 = false;
+    let warmedGc = false;
+    if (force) {
+      for (const o of offsets) {
+        if (!l3Cache.has(o.k)) {
+          l3Cache.getOrCreate(o.k, () => solveLayer3Tile(o.tx, o.tz, sampler, config));
+          solvedAnyL3 = true;
         }
       }
-      offsets.sort((a, b) => a.d2 - b.d2);
+    } else if (!reanchorOnly) {
+      // Amortize at most 1 missing Layer 3 tile per frame (only when its parent Layer 1 tile is already resident)
+      let solvedBudget = 1;
+      for (const o of offsets) {
+        if (solvedBudget <= 0) break;
+        if (l3Cache.has(o.k)) continue;
+        const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
+        if (!atlas.getResidentTile(l1tx, l1tz)) continue;
+        l3Cache.getOrCreate(o.k, () => solveLayer3Tile(o.tx, o.tz, sampler, config));
+        solvedBudget--;
+        solvedAnyL3 = true;
+        if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) <= 1) solvedNearL3 = true;
+      }
+      // If idle this frame, pre-warm 1 inner 3x3 ground-coupling tile so grass window shifts hit warm cache
+      if (!solvedAnyL3) {
+        for (const o of offsets) {
+          if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) > 1) continue;
+          if (!l3Cache.has(o.k) || gcCache.has(o.k)) continue;
+          const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
+          if (!atlas.getResidentTile(l1tx, l1tz)) continue;
+          getGroundCoupling(o.tx, o.tz);
+          warmedGc = true;
+          break;
+        }
+      }
+    }
+
+    const anyRemainingMissing = offsets.some((o) => !l3Cache.has(o.k));
+    const resolvedFinal = solvedAnyL3 && !anyRemainingMissing;
+
+    if (force || reanchorOnly || tileSig !== lastTreeTileKey || l3RingDirty || solvedNearL3 || resolvedFinal) {
+      lastTreeTileKey = tileSig;
+      l3RingDirty = false;
 
       let tCount = 0;
       let rCount = 0;
       let fCount = 0;
 
-      for (const { tx, tz } of offsets) {
-        const k = tileKey(tx, tz);
-        const l3 = l3Cache.getOrCreate(k, () => solveLayer3Tile(tx, tz, sampler, config));
+      for (const { tx, tz, k } of offsets) {
+        const l3 = force
+          ? l3Cache.getOrCreate(k, () => solveLayer3Tile(tx, tz, sampler, config))
+          : l3Cache.get(k);
+        if (!l3) continue;
 
         for (let i = 0; i < l3.treeCount && tCount < MAX_TREE_CAPACITY; i++) {
           const srcO = i * TREE_STRIDE;
@@ -452,13 +507,57 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     }
 
     const grassMovedDist = Math.hypot(camWX - lastGrassCenterX, camWZ - lastGrassCenterZ);
-    if (force || grassMovedDist > 42 || ox !== lastGrassOriginX || oz !== lastGrassOriginZ) {
+    const grassOriginChanged = ox !== lastGrassOriginX || oz !== lastGrassOriginZ;
+    if (force || grassOriginChanged) {
       lastGrassCenterX = camWX;
       lastGrassCenterZ = camWZ;
       lastGrassOriginX = ox;
       lastGrassOriginZ = oz;
       grassSources.updateWindow(camWX, camWZ, ox, oz, sampler, getGroundCoupling);
       grass.moved();
+    } else if (!reanchorOnly && !solvedAnyL3 && !warmedGc && grassMovedDist > 48) {
+      const innerGcWarm = offsets.every(
+        (o) => Math.max(Math.abs(o.dx), Math.abs(o.dz)) > 1 || gcCache.has(o.k),
+      );
+      if (innerGcWarm) {
+        lastGrassCenterX = camWX;
+        lastGrassCenterZ = camWZ;
+        lastGrassOriginX = ox;
+        lastGrassOriginZ = oz;
+        grassSources.updateWindow(camWX, camWZ, ox, oz, sampler, getGroundCoupling);
+        grass.moved();
+      }
+    }
+  };
+
+  const syncUpgradedGpuTiles = (forceReseatNow: boolean): void => {
+    const upgraded = atlas.consumeUpgradedTiles();
+    if (upgraded.length === 0) return;
+    const ctx = Math.floor(flight.worldX / LAYER3_TILE_M);
+    const ctz = Math.floor(flight.worldZ / LAYER3_TILE_M);
+    let touchedVisibleRing = false;
+    for (const { tx: utx, tz: utz } of upgraded) {
+      const xMin = utx * 8;
+      const zMin = utz * 8;
+      for (let dz = 0; dz < 8; dz++) {
+        for (let dx = 0; dx < 8; dx++) {
+          const lx = xMin + dx;
+          const lz = zMin + dz;
+          const k = tileKey(lx, lz);
+          const removed = l3Cache.delete(k) || gcCache.delete(k);
+          gcCache.delete(k);
+          if (removed && Math.abs(lx - ctx) <= 2 && Math.abs(lz - ctz) <= 2) {
+            touchedVisibleRing = true;
+          }
+        }
+      }
+    }
+    if (touchedVisibleRing) {
+      l3RingDirty = true;
+      if (forceReseatNow) {
+        streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+        water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      }
     }
   };
 
@@ -507,10 +606,23 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const shift = origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       flight.applyToCamera(camera, origin);
 
+      if (!gpuAttachAttempted) {
+        gpuAttachAttempted = true;
+        const dev = (renderer as unknown as { backend?: { device?: GPUDevice } }).backend?.device;
+        if (dev && atlas.attachGpuDevice(dev)) {
+          const activeTex = atlas.getActiveTextures();
+          if (activeTex.terrain && activeTex.hydro) {
+            clipmap.setAtlasTextures(activeTex.terrain, activeTex.hydro);
+          }
+          atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
+        }
+      }
+
       const fwdX = Math.sin(flight.headingRad);
       const fwdZ = Math.cos(flight.headingRad);
       atlas.enqueueAround(flight.worldX, flight.worldZ, 3, fwdX, fwdZ);
-      atlas.stepQueue(2);
+      atlas.stepQueueGpu(48);
+      syncUpgradedGpuTiles(paused);
 
       const macroNow = sampler.sampleMacro(flight.worldX, flight.worldZ);
       const l1Now = sampler.sampleLayer1(flight.worldX, flight.worldZ);
@@ -562,6 +674,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       sunLight.color.setRGB(sunTint[0], sunTint[1], sunTint[2]);
       sunLight.intensity = preset.isNight ? 0.65 : 2.35;
       hemiLight.color.setRGB(shadeTint[0] * 1.4, shadeTint[1] * 1.4, shadeTint[2] * 1.4);
+      hemiLight.groundColor.setRGB(preset.groundAlbedo[0] * 1.35, preset.groundAlbedo[1] * 1.25, preset.groundAlbedo[2] * 1.15);
       hemiLight.intensity = preset.isNight ? 0.45 : 0.95;
 
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
@@ -606,7 +719,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       );
 
       // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
-      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, shift.shifted);
+      streamInstancesAroundCamera(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        false,
+        shift.shifted,
+      );
       if (shadowsDirty || Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08) {
         shadowsDirty = false;
         lastShadowSunX = sunDir[0];
@@ -661,7 +781,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
-      atlas.stepQueue(9);
+      if (atlas.hasGpuDevice()) {
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 2);
+      } else {
+        atlas.stepQueue(9);
+      }
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
 
       // For low skim jumps (< 26 m AGL), find a position & forward corridor clear of dense trunks/crowns
@@ -737,7 +861,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       if (pitchRad !== undefined) flight.pitchRad = pitchRad;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
-      atlas.stepQueue(9);
+      if (atlas.hasGpuDevice()) {
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 2);
+      } else {
+        atlas.stepQueue(9);
+      }
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
@@ -802,6 +930,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         timeS,
         atlasResidentTiles: aStats.residentCount,
         atlasPendingTiles: aStats.pendingCount,
+        atlasGpuTier: atlas.getGpuTier(),
         riverSegments: wStats.riverSegments,
         lakes: wStats.lakes,
       };

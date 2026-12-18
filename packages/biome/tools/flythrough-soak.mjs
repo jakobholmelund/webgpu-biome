@@ -372,7 +372,8 @@ async function main() {
         const tel = await browser.evalJs(`
           window.__flythroughLab.jumpToProvince(${JSON.stringify(provId)}, ${aglM});
           window.__flythroughLab.stepFrames(16, 1 / 60);
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+          window.__flythroughLab.stepFrames(2, 1 / 60);
           return window.__flythroughLab.getTelemetry();
         `);
         const outPath = join(CAPTURE_DIR, `${provId}-${viewLabel}.png`);
@@ -383,6 +384,7 @@ async function main() {
           aglM: Number(tel.aglM.toFixed(1)),
           skyPreset: tel.skyPreset,
           cloudFormation: tel.cloudFormation,
+          atlasGpuTier: tel.atlasGpuTier,
           activeTrees: tel.activeTrees,
           file: `docs/endless-world-captures/${provId}-${viewLabel}.png`,
         });

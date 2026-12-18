@@ -32,6 +32,10 @@ export class LruTileCache<V> {
     return this.map.has(key);
   }
 
+  delete(key: TileKey): boolean {
+    return this.map.delete(key);
+  }
+
   get(key: TileKey): V | undefined {
     const val = this.map.get(key);
     if (val === undefined) {

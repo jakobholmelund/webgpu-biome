@@ -78,7 +78,7 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
   "golden-cumulus": {
     id: "golden-cumulus",
     label: "Golden Hour",
-    sunElevationDeg: 14,
+    sunElevationDeg: 22,
     sunAzimuthDeg: 222,
     sunIntensity: 1.55,
     skyTint: [0.042, 0.18, 0.64],

@@ -4,17 +4,26 @@
 
 import * as THREE from "three/webgpu";
 import {
-  LAYER1_CELL_M,
-  LAYER1_INTERIOR_RES,
-  LAYER1_NO_WATER_Y,
-  LAYER1_TILE_M,
   type Layer1GpuResourceCounts,
+  Layer1GpuErosionPipeline,
+  type Layer1InitJob,
   type Layer1Sample,
   type Layer1SolveOptions,
   type Layer1TileData,
+  LAYER1_CELL_M,
+  LAYER1_EVAL_RES,
+  LAYER1_GPU_DEFAULT_ITERATIONS,
+  LAYER1_INTERIOR_RES,
+  LAYER1_NO_WATER_Y,
+  LAYER1_TILE_M,
+  buildProvisionalTileFromInitJob,
+  createLayer1InitJob,
   solveLayer1TileCpu,
+  stepLayer1InitJob,
+  unpackCroppedBufferToTileData,
 } from "./erosionGpu.ts";
 import { LITHOLOGY_SPECS, type LithologyId, type MacroWorldConfig, sampleMacroField } from "./macro.ts";
+import { computeProvinceWeights } from "./provinces.ts";
 import { clamp01, lerp, smoothstep } from "./noise.ts";
 import { type BasinHydrology } from "./riverGraph.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
@@ -77,6 +86,17 @@ export class Layer1TileAtlas {
   private readonly residentMap = new Map<string, Layer1TileData>();
   private readonly pendingQueue: Array<{ tx: number; tz: number; key: string; priority: number }> = [];
   private readonly pendingSet = new Set<string>();
+  private readonly gpuErodedKeys = new Set<string>();
+  private readonly gpuUpgradedTiles: Array<{ tx: number; tz: number }> = [];
+  private gpuDevice: GPUDevice | null = null;
+  private gpuPipeline: Layer1GpuErosionPipeline | null = null;
+  private gpuTerrainTex: GPUTexture | null = null;
+  private gpuHydroTex: GPUTexture | null = null;
+  private gpuTerrainView: GPUTextureView | null = null;
+  private gpuHydroView: GPUTextureView | null = null;
+  private gpuTerrainExternal: THREE.ExternalTexture | null = null;
+  private gpuHydroExternal: THREE.ExternalTexture | null = null;
+  private activeInitJob: { tx: number; tz: number; key: string; job: Layer1InitJob } | null = null;
   private totalBakes = 0;
   private evictions = 0;
   private disposed = false;
@@ -204,6 +224,189 @@ export class Layer1TileAtlas {
     this.pendingQueue.sort((a, b) => a.priority - b.priority);
   }
 
+  /** Attach WebGPU device to enable non-blocking 52-iteration GPU erosion packing directly into toroidal textures. */
+  attachGpuDevice(device: GPUDevice | null | undefined): boolean {
+    if (this.disposed || this.gpuDevice || !device || typeof device.createTexture !== "function") return false;
+    this.gpuDevice = device;
+    this.gpuPipeline = new Layer1GpuErosionPipeline(device);
+
+    const USAGE = 0x04 | 0x08 | 0x02; // TEXTURE_BINDING | STORAGE_BINDING | COPY_DST
+    this.gpuTerrainTex = device.createTexture({
+      label: "layer1-atlas-terrain-rgba16f",
+      size: { width: this.atlasPxPerSide, height: this.atlasPxPerSide, depthOrArrayLayers: 1 },
+      format: "rgba16float",
+      usage: USAGE,
+    });
+    this.gpuHydroTex = device.createTexture({
+      label: "layer1-atlas-hydro-rgba8unorm",
+      size: { width: this.atlasPxPerSide, height: this.atlasPxPerSide, depthOrArrayLayers: 1 },
+      format: "rgba8unorm",
+      usage: USAGE,
+    });
+    this.gpuTerrainView = this.gpuTerrainTex.createView();
+    this.gpuHydroView = this.gpuHydroTex.createView();
+
+    if (this.terrainTex && this.hydroTex) {
+      const tData = this.terrainTex.image.data as Uint16Array;
+      const hData = this.hydroTex.image.data as Uint8Array;
+      device.queue.writeTexture(
+        { texture: this.gpuTerrainTex },
+        tData.buffer,
+        { offset: tData.byteOffset, bytesPerRow: this.atlasPxPerSide * 8, rowsPerImage: this.atlasPxPerSide },
+        { width: this.atlasPxPerSide, height: this.atlasPxPerSide, depthOrArrayLayers: 1 },
+      );
+      device.queue.writeTexture(
+        { texture: this.gpuHydroTex },
+        hData.buffer,
+        { offset: hData.byteOffset, bytesPerRow: this.atlasPxPerSide * 4, rowsPerImage: this.atlasPxPerSide },
+        { width: this.atlasPxPerSide, height: this.atlasPxPerSide, depthOrArrayLayers: 1 },
+      );
+    }
+
+    const wrap = (tex: GPUTexture): THREE.ExternalTexture => {
+      const ext = new THREE.ExternalTexture(tex);
+      ext.wrapS = THREE.RepeatWrapping;
+      ext.wrapT = THREE.RepeatWrapping;
+      ext.minFilter = THREE.LinearFilter;
+      ext.magFilter = THREE.LinearFilter;
+      ext.generateMipmaps = false;
+      return ext;
+    };
+    this.gpuTerrainExternal = wrap(this.gpuTerrainTex);
+    this.gpuHydroExternal = wrap(this.gpuHydroTex);
+    return true;
+  }
+
+  hasGpuDevice(): boolean {
+    return !this.disposed && this.gpuPipeline !== null;
+  }
+
+  getGpuTier(): "A" | "B" | "cpu" {
+    return this.gpuPipeline ? this.gpuPipeline.getTier() : "cpu";
+  }
+
+  getActiveTextures(): { terrain: THREE.Texture | null; hydro: THREE.Texture | null } {
+    return {
+      terrain: this.gpuTerrainExternal ?? this.terrainTex,
+      hydro: this.gpuHydroExternal ?? this.hydroTex,
+    };
+  }
+
+  consumeUpgradedTiles(): Array<{ tx: number; tz: number }> {
+    if (this.gpuUpgradedTiles.length === 0) return [];
+    const copy = this.gpuUpgradedTiles.slice();
+    this.gpuUpgradedTiles.length = 0;
+    return copy;
+  }
+
+  private dispatchJobToGpu(job: Layer1InitJob, requestReadback = true): void {
+    if (this.disposed || !this.gpuPipeline || !this.gpuTerrainView || !this.gpuHydroView) return;
+    const tx = job.tx;
+    const tz = job.tz;
+    const key = tileKey(tx, tz);
+    const sx = toroidalSlotCoord(tx, this.slotsPerSide);
+    const sz = toroidalSlotCoord(tz, this.slotsPerSide);
+    const sIdx = this.slotIndex(tx, tz);
+
+    const provisional = buildProvisionalTileFromInitJob(job, false);
+    this.commitTile(provisional, { skipCpuTex: true, fromGpu: true });
+    this.gpuErodedKeys.add(key);
+
+    const readbackPromise = this.gpuPipeline.dispatchToAtlasSlot(
+      job.initialCells,
+      this.gpuTerrainView,
+      this.gpuHydroView,
+      sx,
+      sz,
+      {
+        iterations: Math.max(4, Math.min(60, this.solveOpts.iterations ?? LAYER1_GPU_DEFAULT_ITERATIONS)),
+        erodibility: this.solveOpts.erodibility ?? 0.052,
+        talusGain: this.solveOpts.talusGain ?? 0.28,
+        windDir: [job.macroLat.windDirX, job.macroLat.windDirZ],
+        readback: requestReadback,
+      },
+    );
+
+    if (readbackPromise) {
+      void readbackPromise.then((croppedF32) => {
+        if (!croppedF32 || this.disposed || this.slotKeys[sIdx] !== key) return;
+        const tile = unpackCroppedBufferToTileData(tx, tz, croppedF32, false);
+        this.commitTile(tile, { skipCpuTex: true, fromGpu: true, skipBiomeSurface: true });
+        this.gpuUpgradedTiles.push({ tx, tz });
+      });
+    }
+  }
+
+  /**
+   * Amortized GPU Layer 1 streamer: advances Pass-0 initial cell building (`rowsPerFrame` rows/frame, ~2-4 ms)
+   * and dispatches 52-iteration GPU erosion + direct atlas packing without blocking the main thread.
+   */
+  stepQueueGpu(rowsPerFrame = 64): number {
+    if (this.disposed) return 0;
+    if (!this.gpuPipeline) return this.stepQueue(1);
+
+    if (!this.activeInitJob) {
+      if (!this.gpuPipeline.hasFreeReadbackSlot()) return 0;
+      while (this.pendingQueue.length > 0) {
+        const next = this.pendingQueue.shift()!;
+        this.pendingSet.delete(next.key);
+        if (this.residentMap.has(next.key) && this.gpuErodedKeys.has(next.key)) continue;
+        this.activeInitJob = {
+          tx: next.tx,
+          tz: next.tz,
+          key: next.key,
+          job: createLayer1InitJob(next.tx, next.tz, this.config, this.hydroCache),
+        };
+        break;
+      }
+    }
+
+    if (!this.activeInitJob) return 0;
+    const finished = stepLayer1InitJob(this.activeInitJob.job, rowsPerFrame);
+    if (!finished) return 0;
+
+    const job = this.activeInitJob.job;
+    this.activeInitJob = null;
+    this.dispatchJobToGpu(job, true);
+    return 1;
+  }
+
+  /** Synchronously build Pass 0 + immediately dispatch GPU 52-iter erosion around `(camX, camZ)` (used on boot & teleports). */
+  dispatchImmediateGpuAround(camX: number, camZ: number, radiusTiles = 1): number {
+    if (this.disposed) return 0;
+    if (!this.gpuPipeline) {
+      this.enqueueAround(camX, camZ, radiusTiles);
+      return this.stepQueue((radiusTiles * 2 + 1) ** 2);
+    }
+
+    const ctx = Math.floor(camX / LAYER1_TILE_M);
+    const ctz = Math.floor(camZ / LAYER1_TILE_M);
+    const rMax = Math.max(1, Math.min(2, radiusTiles));
+    const coords: Array<{ tx: number; tz: number; d2: number }> = [];
+    for (let dz = -rMax; dz <= rMax; dz++) {
+      for (let dx = -rMax; dx <= rMax; dx++) {
+        const tx = ctx + dx;
+        const tz = ctz + dz;
+        const cx = (tx + 0.5) * LAYER1_TILE_M;
+        const cz = (tz + 0.5) * LAYER1_TILE_M;
+        coords.push({ tx, tz, d2: (cx - camX) ** 2 + (cz - camZ) ** 2 });
+      }
+    }
+    coords.sort((a, b) => a.d2 - b.d2);
+
+    let dispatched = 0;
+    for (const { tx, tz } of coords) {
+      const k = tileKey(tx, tz);
+      if (this.residentMap.has(k) && this.gpuErodedKeys.has(k)) continue;
+      this.pendingSet.delete(k);
+      const job = createLayer1InitJob(tx, tz, this.config, this.hydroCache);
+      stepLayer1InitJob(job, LAYER1_EVAL_RES);
+      this.dispatchJobToGpu(job, dispatched < 4);
+      dispatched++;
+    }
+    return dispatched;
+  }
+
   /** Bake up to `maxBakesPerFrame` queued tiles into toroidal slots. */
   stepQueue(budget = this.maxBakesPerFrame): number {
     if (this.disposed || this.pendingQueue.length === 0) return 0;
@@ -310,20 +513,29 @@ export class Layer1TileAtlas {
   }
 
   /** Upload a single `256x256` tile into its toroidal slot inside `terrainTex` and `hydroTex`. */
-  commitTile(tile: Layer1TileData): void {
+  commitTile(
+    tile: Layer1TileData,
+    opts: { skipCpuTex?: boolean; fromGpu?: boolean; skipBiomeSurface?: boolean } = {},
+  ): void {
     const key = tileKey(tile.tx, tile.tz);
     const sIdx = this.slotIndex(tile.tx, tile.tz);
     const prevKey = this.slotKeys[sIdx];
     if (prevKey && prevKey !== key) {
       this.residentMap.delete(prevKey);
+      this.gpuErodedKeys.delete(prevKey);
       this.evictions++;
     }
     this.slotKeys[sIdx] = key;
     this.slotTiles[sIdx] = tile;
     this.residentMap.set(key, tile);
-    this.totalBakes++;
+    if (!opts.fromGpu) {
+      this.gpuErodedKeys.delete(key);
+    }
+    if (prevKey !== key || !opts.skipBiomeSurface) {
+      this.totalBakes++;
+    }
 
-    if (this.terrainTex && this.hydroTex) {
+    if (!opts.skipCpuTex && this.terrainTex && this.hydroTex) {
       const sx = toroidalSlotCoord(tile.tx, this.slotsPerSide);
       const sz = toroidalSlotCoord(tile.tz, this.slotsPerSide);
       const xStart = sx * LAYER1_INTERIOR_RES;
@@ -345,10 +557,12 @@ export class Layer1TileAtlas {
       this.hydroTex.needsUpdate = true;
     }
 
-    this.bakeBiomeSurfaceSlot(tile.tx, tile.tz);
+    if (!opts.skipBiomeSurface) {
+      this.bakeBiomeSurfaceSlot(tile.tx, tile.tz);
+    }
   }
 
-  /** Pack 64x64 lithology warmth/luminance, aridity, and rock-layer hints into `biomeSurfaceTex` for tile `(tx, tz)`. */
+  /** Pack 64x64 lithology warmth/luminance, aridity, and rock-layer hints into `biomeSurfaceTex` via a fast 33x33 grid. */
   bakeBiomeSurfaceSlot(tx: number, tz: number): void {
     if (!this.biomeSurfaceTex) return;
     const sx = toroidalSlotCoord(tx, this.slotsPerSide);
@@ -357,28 +571,89 @@ export class Layer1TileAtlas {
     const zStart = sz * LAYER1_BIOME_SURFACE_RES;
     const atlasW = this.surfacePxPerSide;
     const dst = this.biomeSurfaceTex.image.data as Uint8Array;
-    const cellM = LAYER1_TILE_M / LAYER1_BIOME_SURFACE_RES;
 
-    for (let iz = 0; iz < LAYER1_BIOME_SURFACE_RES; iz++) {
-      const wz = tz * LAYER1_TILE_M + (iz + 0.5) * cellM;
-      for (let ix = 0; ix < LAYER1_BIOME_SURFACE_RES; ix++) {
-        const wx = tx * LAYER1_TILE_M + (ix + 0.5) * cellM;
+    const G = 33;
+    const gStepM = LAYER1_TILE_M / (G - 1);
+    const gWarmth = new Float32Array(G * G);
+    const gLum = new Float32Array(G * G);
+    const gArid = new Float32Array(G * G);
+    const gHint = new Float32Array(G * G);
+
+    for (let gz = 0; gz < G; gz++) {
+      const wz = tz * LAYER1_TILE_M + gz * gStepM;
+      for (let gx = 0; gx < G; gx++) {
+        const wx = tx * LAYER1_TILE_M + gx * gStepM;
         const m = sampleMacroField(wx, wz, this.config);
+        const pw = computeProvinceWeights({
+          tempC: m.tempC,
+          precip: m.precipitation,
+          continentalness: m.continentalness,
+          insolation: 0.5,
+          saltSpray: m.saltSpray,
+          lithology: m.lithology,
+        });
         const p0 = LITHOLOGY_MINERAL_PROPS[m.lithology];
         const p1 = LITHOLOGY_MINERAL_PROPS[m.secondaryLithology];
-        const warmth = lerp(p0.warmth, p1.warmth, m.lithologyBlend);
-        const lum = lerp(p0.lum, p1.lum, m.lithologyBlend);
+        const rawWarmth = lerp(p0.warmth, p1.warmth, m.lithologyBlend);
+        const rawLum = lerp(p0.lum, p1.lum, m.lithologyBlend);
         const baseDry = 1 - smoothstep(0.08, 0.56, m.precipitation);
         const tempDryBoost = 0.72 + 0.35 * smoothstep(8, 25, m.tempC);
         const lithDryBoost = m.lithology === "redSandstone" ? 1.15 : m.lithology === "limestoneKarst" ? 1.08 : 1.0;
-        const aridity = clamp01(baseDry * tempDryBoost * lithDryBoost);
-        const layerHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 4);
+        const rawArid = clamp01(baseDry * tempDryBoost * lithDryBoost);
+        const rawHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 4);
+
+        // Anchor geological mineral palettes smoothly to each biogeographic province
+        const wRed = pw.redRockSandstoneCanyon;
+        const wKarst = pw.mediterraneanLimestoneKarst;
+        const wAlp = pw.montaneLarchAlpine + pw.nordicBorealTaiga * 0.7;
+        const wPac = pw.pacificCathedralGorge;
+        const wTemp = pw.temperateBroadleafValley + pw.autumnContinentalRidge;
+        const wProv = wRed + wKarst + wAlp + wPac + wTemp;
+        const wBlend = clamp01(wProv * 1.15);
+
+        const provWarmth =
+          wProv > 1e-4
+            ? (wRed * 0.96 + wKarst * 0.55 + wAlp * 0.14 + wPac * 0.14 + wTemp * 0.42) / wProv
+            : rawWarmth;
+        const provLum =
+          wProv > 1e-4
+            ? (wRed * 0.58 + wKarst * 0.92 + wAlp * 0.28 + wPac * 0.20 + wTemp * 0.44) / wProv
+            : rawLum;
+        const provArid =
+          wProv > 1e-4
+            ? (wRed * 0.90 + wKarst * 0.68 + wAlp * 0.22 + wPac * 0.04 + wTemp * 0.10) / wProv
+            : rawArid;
+        const provHint =
+          wProv > 1e-4
+            ? (wRed * 0.75 + wKarst * 0.25 + wAlp * 0.98 + wPac * 0.50 + wTemp * 0.0) / wProv
+            : rawHint;
+
+        const k = gz * G + gx;
+        gWarmth[k] = lerp(rawWarmth, provWarmth, wBlend);
+        gLum[k] = lerp(rawLum, provLum, wBlend);
+        gArid[k] = clamp01(lerp(rawArid, provArid, wBlend * 0.85));
+        gHint[k] = clamp01(lerp(rawHint, provHint, wBlend * 0.8));
+      }
+    }
+
+    const scale = (G - 1) / LAYER1_BIOME_SURFACE_RES;
+    for (let iz = 0; iz < LAYER1_BIOME_SURFACE_RES; iz++) {
+      const fz = (iz + 0.5) * scale;
+      const iz0 = Math.min(G - 2, Math.floor(fz));
+      const tzF = fz - iz0;
+      for (let ix = 0; ix < LAYER1_BIOME_SURFACE_RES; ix++) {
+        const fx = (ix + 0.5) * scale;
+        const ix0 = Math.min(G - 2, Math.floor(fx));
+        const txF = fx - ix0;
+        const k00 = iz0 * G + ix0;
+        const bilerp = (arr: Float32Array) =>
+          lerp(lerp(arr[k00], arr[k00 + 1], txF), lerp(arr[k00 + G], arr[k00 + G + 1], txF), tzF);
 
         const o = ((zStart + iz) * atlasW + (xStart + ix)) * 4;
-        dst[o] = Math.round(clamp01(warmth) * 255);
-        dst[o + 1] = Math.round(clamp01(lum) * 255);
-        dst[o + 2] = Math.round(aridity * 255);
-        dst[o + 3] = Math.round(layerHint * 255);
+        dst[o] = Math.round(clamp01(bilerp(gWarmth)) * 255);
+        dst[o + 1] = Math.round(clamp01(bilerp(gLum)) * 255);
+        dst[o + 2] = Math.round(clamp01(bilerp(gArid)) * 255);
+        dst[o + 3] = Math.round(clamp01(bilerp(gHint)) * 255);
       }
     }
     this.biomeSurfaceTex.needsUpdate = true;
@@ -404,19 +679,41 @@ export class Layer1TileAtlas {
 
   getGpuResourceCounts(): Layer1GpuResourceCounts {
     if (this.disposed) return { buffers: 0, textures: 0 };
-    const textures = (this.terrainTex ? 1 : 0) + (this.hydroTex ? 1 : 0) + (this.biomeSurfaceTex ? 1 : 0);
-    return { buffers: 0, textures };
+    const buffers = this.gpuPipeline?.getGpuResourceCounts().buffers ?? 0;
+    const textures =
+      (this.terrainTex ? 1 : 0) +
+      (this.hydroTex ? 1 : 0) +
+      (this.biomeSurfaceTex ? 1 : 0) +
+      (this.gpuTerrainTex ? 1 : 0) +
+      (this.gpuHydroTex ? 1 : 0);
+    return { buffers, textures };
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.activeInitJob = null;
+    this.gpuPipeline?.dispose();
+    this.gpuPipeline = null;
+    this.gpuTerrainExternal?.dispose();
+    this.gpuHydroExternal?.dispose();
+    this.gpuTerrainExternal = null;
+    this.gpuHydroExternal = null;
+    this.gpuTerrainView = null;
+    this.gpuHydroView = null;
+    this.gpuTerrainTex?.destroy();
+    this.gpuHydroTex?.destroy();
+    this.gpuTerrainTex = null;
+    this.gpuHydroTex = null;
+    this.gpuDevice = null;
     this.terrainTex?.dispose();
     this.hydroTex?.dispose();
     this.biomeSurfaceTex?.dispose();
     this.residentMap.clear();
     this.pendingQueue.length = 0;
     this.pendingSet.clear();
+    this.gpuErodedKeys.clear();
+    this.gpuUpgradedTiles.length = 0;
     this.hydroCache.clear();
   }
 }

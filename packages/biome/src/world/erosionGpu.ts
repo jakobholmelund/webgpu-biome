@@ -24,6 +24,7 @@ export const LAYER1_INTERIOR_RES = 256; // 1024 / 4
 export const LAYER1_EVAL_RES = 384; // (1024 + 2 * 256) / 4
 export const LAYER1_HALO_CELLS = 64; // 256 / 4
 export const LAYER1_NO_WATER_Y = -9999;
+export const LAYER1_GPU_DEFAULT_ITERATIONS = 48;
 
 export interface Layer1SolveOptions {
   /** Number of coupled stream-power + thermal talus iterations (default `18`). */
@@ -143,7 +144,7 @@ fn idx2d(x: i32, z: i32, res: i32) -> u32 {
 
 /**
  * Tier-A coupled differential stream-power + thermal talus relaxation compute shader.
- * Storage bindings: 3 (cellsIn, cellsOut, flowBuf); textures: 0.
+ * Storage bindings: 4 (cellsIn, cellsOut, flowIn, flowOut); textures: 0.
  */
 export const LAYER1_EROSION_STEP_TIER_A_WGSL = /* wgsl */ `
 enable subgroups;
@@ -152,15 +153,16 @@ ${EROSION_COMMON_WGSL}
 @group(0) @binding(0) var<uniform> params: ErosionParams;
 @group(0) @binding(1) var<storage, read> cellsIn: array<CellState>;
 @group(0) @binding(2) var<storage, read_write> cellsOut: array<CellState>;
-@group(0) @binding(3) var<storage, read_write> flowBuf: array<f32>;
+@group(0) @binding(3) var<storage, read> flowIn: array<f32>;
+@group(0) @binding(4) var<storage, read_write> flowOut: array<f32>;
 
 @compute @workgroup_size(8, 8, 1)
 fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
   let res = i32(params.evalRes);
-  if (i32(gid.x) >= res || i32(gid.y) >= res) { return; }
+  let valid = i32(gid.x) < res && i32(gid.y) < res;
 
-  let x = i32(gid.x);
-  let z = i32(gid.y);
+  let x = clamp(i32(gid.x), 0, res - 1);
+  let z = clamp(i32(gid.y), 0, res - 1);
   let i = u32(z * res + x);
   var c = cellsIn[i];
 
@@ -189,12 +191,17 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
       sumDrop += slope;
       lowNeighborH = min(lowNeighborH, nh);
     } else {
-      neighborInflow += flowBuf[ni] * min(1.0, -slope * 0.45);
+      neighborInflow += flowIn[ni] * min(1.0, -slope * 0.45);
     }
   }
 
   let q = max(0.01, c.precip * 0.35 + neighborInflow * 0.72);
-  flowBuf[i] = clamp(q, 0.0, 32.0);
+  // Subgroup wave reduction executes in subgroup-uniform control flow before gated writes
+  let _waveFlow = subgroupAdd(q);
+  if (_waveFlow < -1.0) { c.soilDepth = max(0.0, c.soilDepth); }
+
+  if (!valid) { return; }
+  flowOut[i] = clamp(q, 0.0, 32.0);
 
   // Differential stream-power incision (hard granite/basalt resists; soft sandstone/alluvium cuts valleys)
   let resist = 1.0 - 0.72 * clamp(c.hardness, 0.0, 1.0);
@@ -206,11 +213,11 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Gentle colluvial sediment generation + valley toe deposition
     let capacity = q * maxDrop * 0.85;
-    if (maxDrop < 0.18) {
-      let dep = min(0.18, max(0.0, (q * 0.05 - capacity) * 0.22));
+    if (maxDrop < 0.24) {
+      let dep = min(0.18, max(0.0, (q * 0.055 - capacity) * 0.24));
       c.soilDepth = clamp(c.soilDepth + dep, 0.0, 2.8);
     } else {
-      let strip = min(c.soilDepth, (maxDrop - 0.18) * 0.09);
+      let strip = min(c.soilDepth, (maxDrop - 0.24) * 0.048);
       c.soilDepth = max(0.0, c.soilDepth - strip);
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
@@ -233,17 +240,13 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
     c.soilDepth = clamp(c.soilDepth + 0.04 * sinkBias, 0.02, 2.8);
   }
 
-  // Subgroup wave reduction keeps uniform tile statistics barrier-free in Tier A
-  let _waveFlow = subgroupAdd(q);
-  if (_waveFlow < -1.0) { c.soilDepth = max(0.0, c.soilDepth); }
-
   cellsOut[i] = c;
 }
 `;
 
 /**
  * Tier-B fallback (no subgroups required; uses workgroup shared memory tile cache).
- * Storage bindings: 3; textures: 0.
+ * Storage bindings: 4 (cellsIn, cellsOut, flowIn, flowOut); textures: 0.
  */
 export const LAYER1_EROSION_STEP_TIER_B_WGSL = /* wgsl */ `
 ${EROSION_COMMON_WGSL}
@@ -251,7 +254,8 @@ ${EROSION_COMMON_WGSL}
 @group(0) @binding(0) var<uniform> params: ErosionParams;
 @group(0) @binding(1) var<storage, read> cellsIn: array<CellState>;
 @group(0) @binding(2) var<storage, read_write> cellsOut: array<CellState>;
-@group(0) @binding(3) var<storage, read_write> flowBuf: array<f32>;
+@group(0) @binding(3) var<storage, read> flowIn: array<f32>;
+@group(0) @binding(4) var<storage, read_write> flowOut: array<f32>;
 
 var<workgroup> wgHeightTile: array<f32, 64>;
 
@@ -293,12 +297,12 @@ fn stepErosion(
       sumDrop += slope;
       lowNeighborH = min(lowNeighborH, nh);
     } else {
-      neighborInflow += flowBuf[ni] * min(1.0, -slope * 0.45);
+      neighborInflow += flowIn[ni] * min(1.0, -slope * 0.45);
     }
   }
 
   let q = max(0.01, c.precip * 0.35 + neighborInflow * 0.72);
-  flowBuf[i] = clamp(q, 0.0, 32.0);
+  flowOut[i] = clamp(q, 0.0, 32.0);
 
   let resist = 1.0 - 0.72 * clamp(c.hardness, 0.0, 1.0);
   let submerged = select(0.0, 1.0, c.waterY > -9000.0 && hC <= c.waterY + 0.15);
@@ -308,11 +312,11 @@ fn stepErosion(
     c.bedrockH -= incision * (1.0 - clamp(c.soilDepth * 0.85, 0.0, 0.9));
 
     let capacity = q * maxDrop * 0.85;
-    if (maxDrop < 0.18) {
-      let dep = min(0.18, max(0.0, (q * 0.05 - capacity) * 0.22));
+    if (maxDrop < 0.24) {
+      let dep = min(0.18, max(0.0, (q * 0.055 - capacity) * 0.24));
       c.soilDepth = clamp(c.soilDepth + dep, 0.0, 2.8);
     } else {
-      let strip = min(c.soilDepth, (maxDrop - 0.18) * 0.09);
+      let strip = min(c.soilDepth, (maxDrop - 0.24) * 0.048);
       c.soilDepth = max(0.0, c.soilDepth - strip);
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
@@ -453,6 +457,55 @@ fn cropInsolation(@builtin(global_invocation_id) gid: vec3<u32>) {
     c.riverDist,
     insolation,
     windExposure,
+  );
+}
+`;
+
+/**
+ * Pack cropped 256x256 `CroppedTexel` interior directly into toroidal GPU `terrain` (`rgba16float`)
+ * and `hydro` (`rgba8unorm`) atlas textures at `(slotOriginX, slotOriginZ)`.
+ * Storage bindings: 1 (`inCrop`); textures: 2 (`terrainAtlasOut`, `hydroAtlasOut`).
+ */
+export const LAYER1_PACK_ATLAS_WGSL = /* wgsl */ `
+struct PackAtlasParams {
+  interiorRes: u32,
+  slotOriginX: u32,
+  slotOriginZ: u32,
+  _pad: u32,
+};
+
+struct CroppedTexel {
+  height: f32,
+  soilDepth: f32,
+  talusDepth: f32,
+  waterY: f32,
+  flowAccum: f32,
+  riverDist: f32,
+  insolation: f32,
+  windExposure: f32,
+};
+
+@group(0) @binding(0) var<uniform> packParams: PackAtlasParams;
+@group(0) @binding(1) var<storage, read> inCrop: array<CroppedTexel>;
+@group(0) @binding(2) var terrainAtlasOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var hydroAtlasOut: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn packAtlas(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let res = packParams.interiorRes;
+  if (gid.x >= res || gid.y >= res) { return; }
+  let c = inCrop[gid.y * res + gid.x];
+  let dst = vec2<u32>(packParams.slotOriginX + gid.x, packParams.slotOriginZ + gid.y);
+  textureStore(terrainAtlasOut, dst, vec4<f32>(c.height, c.soilDepth, c.talusDepth, c.waterY));
+  textureStore(
+    hydroAtlasOut,
+    dst,
+    vec4<f32>(
+      clamp(c.flowAccum, 0.0, 1.0),
+      clamp(c.riverDist / 256.0, 0.0, 1.0),
+      clamp(c.insolation, 0.0, 1.0),
+      clamp(c.windExposure, 0.0, 1.0),
+    ),
   );
 }
 `;
@@ -656,26 +709,38 @@ function sampleLatticeBilinear(arr: Float32Array, wx: number, wz: number, lat: M
 }
 
 // ---------------------------------------------------------------------------
-// CPU Reference Layer 1 Solver (Differential Stream Power + Thermal Talus + Insolation)
+// Shared Pass-0 Incremental Builder + Provisional & GPU Unpack Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Deterministically solve Layer 1 `1,024 m` tile + `256 m` halo (`384x384` @ `4 m`) on CPU,
- * producing exact differential erosion, `soilDepth`, `talusDepth`, 8-azimuth horizon `insolation`,
- * `windExposure`, `twi`, and GPU-uploadable packed RGBA buffers.
- */
-export function solveLayer1TileCpu(
+export interface Layer1InitJob {
+  readonly tx: number;
+  readonly tz: number;
+  readonly seed: number;
+  readonly evalX0: number;
+  readonly evalZ0: number;
+  readonly macroLat: MacroLattice;
+  readonly binnedHydro: BinnedHydrology;
+  readonly bedrock: Float32Array;
+  readonly soil: Float32Array;
+  readonly talus: Float32Array;
+  readonly waterY: Float32Array;
+  readonly hardness: Float32Array;
+  readonly precip: Float32Array;
+  readonly talusTan: Float32Array;
+  readonly riverDistArr: Float32Array;
+  readonly flow: Float32Array;
+  readonly initialCells: Float32Array;
+  nextGz: number;
+}
+
+/** Create an incremental row-by-row Pass-0 initializer (`384x384` @ `4 m`) shared by CPU and GPU Layer 1 solvers. */
+export function createLayer1InitJob(
   tx: number,
   tz: number,
   config: MacroWorldConfig,
   hydroCache?: LruTileCache<BasinHydrology>,
-  opts: Layer1SolveOptions = {},
-): Layer1TileData {
+): Layer1InitJob {
   const seed = (config.seed | 0) || 1337;
-  const iterations = Math.max(4, Math.min(32, opts.iterations ?? 18));
-  const erodibility = opts.erodibility ?? 0.11;
-  const talusGain = opts.talusGain ?? 0.36;
-
   const interiorX0 = tx * LAYER1_TILE_M;
   const interiorZ0 = tz * LAYER1_TILE_M;
   const evalX0 = interiorX0 - LAYER1_HALO_M;
@@ -686,24 +751,36 @@ export function solveLayer1TileCpu(
   const boundsHydro = queryHydrologyForBounds(evalX0, evalZ0, evalX0 + evalSpanM, evalZ0 + evalSpanM, config, hydroCache, 260);
   const binnedHydro = buildBinnedHydrology(evalX0, evalZ0, evalSpanM, boundsHydro.segments, boundsHydro.lakes);
 
-  const N = LAYER1_EVAL_RES;
-  const NN = N * N;
-  const bedrock = new Float32Array(NN);
-  const soil = new Float32Array(NN);
-  const talus = new Float32Array(NN);
-  const waterY = new Float32Array(NN);
-  const hardness = new Float32Array(NN);
-  const precip = new Float32Array(NN);
-  const talusTan = new Float32Array(NN);
-  const riverDistArr = new Float32Array(NN);
-  const flow = new Float32Array(NN);
-  const nextBedrock = new Float32Array(NN);
-  const nextSoil = new Float32Array(NN);
-  const nextTalus = new Float32Array(NN);
+  const NN = LAYER1_EVAL_RES * LAYER1_EVAL_RES;
+  return {
+    tx,
+    tz,
+    seed,
+    evalX0,
+    evalZ0,
+    macroLat,
+    binnedHydro,
+    bedrock: new Float32Array(NN),
+    soil: new Float32Array(NN),
+    talus: new Float32Array(NN),
+    waterY: new Float32Array(NN),
+    hardness: new Float32Array(NN),
+    precip: new Float32Array(NN),
+    talusTan: new Float32Array(NN),
+    riverDistArr: new Float32Array(NN),
+    flow: new Float32Array(NN),
+    initialCells: new Float32Array(NN * 8),
+    nextGz: 0,
+  };
+}
 
-  // Pass 0: Base terrain + structural strata benches + Layer 0 monotonic river valley carving
-  // Use texel-center coordinates `(g + 0.5) * 4 m` to match GPU textureSampleLevel bilinear filtering across atlas tiles.
-  for (let gz = 0; gz < N; gz++) {
+/** Advance Pass-0 base relief + hydrology carving by at most `maxRows`; returns `true` when all `384` rows are ready. */
+export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES): boolean {
+  const N = LAYER1_EVAL_RES;
+  const endGz = Math.min(N, job.nextGz + Math.max(1, maxRows));
+  const { seed, evalX0, evalZ0, macroLat, binnedHydro } = job;
+
+  for (let gz = job.nextGz; gz < endGz; gz++) {
     const wz = evalZ0 + (gz + 0.5) * LAYER1_CELL_M;
     for (let gx = 0; gx < N; gx++) {
       const wx = evalX0 + (gx + 0.5) * LAYER1_CELL_M;
@@ -720,14 +797,16 @@ export function solveLayer1TileCpu(
       const dTan = sampleLatticeBilinear(macroLat.dipTan, wx, wz, macroLat);
 
       // Meso structural relief + geological strata ledges aligned to strike/dip
-      const mesoRidge = (ridgedFbm2(wx * 0.0042, wz * 0.0042, seed + 5113, 3) - 0.36) * 26 * smoothstep(-2, 42, baseE);
+      const mesoRidge = (ridgedFbm2(wx * 0.0042, wz * 0.0042, seed + 5113, 3) - 0.36) * 32 * smoothstep(-2, 42, baseE);
+      const mesoFineRidge =
+        (ridgedFbm2(wx * 0.015, wz * 0.015, seed + 5309, 2) - 0.35) * 4.5 * smoothstep(6, 55, baseE) * (0.4 + 0.6 * hard);
       const mesoRoll = fbm2(wx * 0.0095, wz * 0.0095, seed + 5209, 3) * 7.2 * smoothstep(-4, 18, baseE);
       const dipCoord = wx * ss - wz * sc;
       const strataPhase = (baseE + dipCoord * dTan) * sFreq;
       const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard);
-      const strataStep = Math.tanh(Math.sin(strataPhase) * 2.2) * sAmp * 0.42 * benchMask;
+      const strataStep = Math.tanh(Math.sin(strataPhase) * 2.2) * sAmp * 0.58 * benchMask;
 
-      let h = baseE + mesoRidge + mesoRoll + strataStep;
+      let h = baseE + mesoRidge + mesoFineRidge + mesoRoll + strataStep;
 
       // Carve U/V valley + floodplain around Layer 0 river splines and lake basins
       const hydro = queryBinnedHydrology(wx, wz, binnedHydro);
@@ -740,7 +819,6 @@ export function solveLayer1TileCpu(
         const valleyT = smoothstep(halfW * 0.75, valleySpan, hydro.distRiver);
         const bedY = hydro.riverY - Math.max(0.55, hydro.riverDepth);
         const targetValleyY = bedY + (h - bedY) * Math.pow(valleyT, 0.72);
-        // Smooth carve only downward/toward floodplain without raising peaks above valley sides
         if (hydro.distRiver < valleySpan) {
           const blend = 1 - smoothstep(halfW, valleySpan, hydro.distRiver);
           h = lerp(h, Math.min(h, targetValleyY + 0.35 * valleyT), blend * 0.88);
@@ -761,17 +839,258 @@ export function solveLayer1TileCpu(
         }
       }
 
-      bedrock[k] = h - initSoil * 0.45;
-      soil[k] = initSoil;
-      talus[k] = 0;
-      waterY[k] = cellWaterY;
-      hardness[k] = hard;
-      precip[k] = prec;
-      talusTan[k] = tTan;
-      riverDistArr[k] = hydro.distRiver;
-      flow[k] = prec * 0.45;
+      const bed = h - initSoil * 0.45;
+      job.bedrock[k] = bed;
+      job.soil[k] = initSoil;
+      job.talus[k] = 0;
+      job.waterY[k] = cellWaterY;
+      job.hardness[k] = hard;
+      job.precip[k] = prec;
+      job.talusTan[k] = tTan;
+      job.riverDistArr[k] = hydro.distRiver;
+      job.flow[k] = prec * 0.45;
+
+      const c8 = k * 8;
+      job.initialCells[c8] = bed;
+      job.initialCells[c8 + 1] = initSoil;
+      job.initialCells[c8 + 2] = 0;
+      job.initialCells[c8 + 3] = cellWaterY;
+      job.initialCells[c8 + 4] = hard;
+      job.initialCells[c8 + 5] = prec;
+      job.initialCells[c8 + 6] = tTan;
+      job.initialCells[c8 + 7] = hydro.distRiver;
     }
   }
+  job.nextGz = endGz;
+  return job.nextGz >= N;
+}
+
+/** Build full `384x384` Pass-0 initial cell state for either CPU reference or GPU compute dispatch. */
+export function buildInitialErosionCellsCpu(
+  tx: number,
+  tz: number,
+  config: MacroWorldConfig,
+  hydroCache?: LruTileCache<BasinHydrology>,
+): { initialCells: Float32Array; windDir: [number, number]; job: Layer1InitJob } {
+  const job = createLayer1InitJob(tx, tz, config, hydroCache);
+  stepLayer1InitJob(job, LAYER1_EVAL_RES);
+  return {
+    initialCells: job.initialCells,
+    windDir: [job.macroLat.windDirX, job.macroLat.windDirZ],
+    job,
+  };
+}
+
+/** Pack a provisional non-stalling CPU mirror tile immediately from Pass 0 while GPU erosion runs asynchronously. */
+export function buildProvisionalTileFromInitJob(job: Layer1InitJob, packCpuTextures = true): Layer1TileData {
+  const N = LAYER1_EVAL_RES;
+  const R = LAYER1_INTERIOR_RES;
+  const RR = R * R;
+  const outHeight = new Float32Array(RR);
+  const outSoil = new Float32Array(RR);
+  const outTalus = new Float32Array(RR);
+  const outWaterY = new Float32Array(RR);
+  const outFlow = new Float32Array(RR);
+  const outRiverDist = new Float32Array(RR);
+  const outInsolation = new Float32Array(RR);
+  const outWindExposure = new Float32Array(RR);
+  const outTwi = new Float32Array(RR);
+  const terrainRgba16f = packCpuTextures ? new Uint16Array(RR * 4) : new Uint16Array(0);
+  const hydroRgba8 = packCpuTextures ? new Uint8Array(RR * 4) : new Uint8Array(0);
+
+  const totalAt = (gx: number, gz: number): number => {
+    const cx = Math.max(0, Math.min(N - 1, gx));
+    const cz = Math.max(0, Math.min(N - 1, gz));
+    const k = cz * N + cx;
+    return job.bedrock[k] + job.soil[k] + job.talus[k];
+  };
+
+  for (let iz = 0; iz < R; iz++) {
+    const gz = iz + LAYER1_HALO_CELLS;
+    for (let ix = 0; ix < R; ix++) {
+      const gx = ix + LAYER1_HALO_CELLS;
+      const k = gz * N + gx;
+      const oi = iz * R + ix;
+      const hC = job.bedrock[k] + job.soil[k] + job.talus[k];
+      const dhdx = (totalAt(gx + 1, gz) - totalAt(gx - 1, gz)) / (2 * LAYER1_CELL_M);
+      const dhdz = (totalAt(gx, gz + 1) - totalAt(gx, gz - 1)) / (2 * LAYER1_CELL_M);
+      const nLen = Math.hypot(-dhdx, 1, -dhdz) || 1;
+      const insol = clamp01(0.45 + 0.35 * ((1 + -dhdz / nLen) * 0.5) - Math.hypot(dhdx, dhdz) * 0.18);
+      const windExp = clamp01(0.25 + 0.75 * smoothstep(8, 190, hC));
+      const flowNorm = clamp01(Math.log(1 + job.flow[k]) / 3.4);
+      const twi = clamp01(Math.log((1 + job.flow[k] * 16) / (0.04 + Math.hypot(dhdx, dhdz))) * 0.22);
+
+      outHeight[oi] = hC;
+      outSoil[oi] = job.soil[k];
+      outTalus[oi] = job.talus[k];
+      outWaterY[oi] = job.waterY[k];
+      outFlow[oi] = flowNorm;
+      outRiverDist[oi] = job.riverDistArr[k];
+      outInsolation[oi] = insol;
+      outWindExposure[oi] = windExp;
+      outTwi[oi] = twi;
+
+      if (packCpuTextures) {
+        const p4 = oi * 4;
+        terrainRgba16f[p4] = floatToHalfBits(hC);
+        terrainRgba16f[p4 + 1] = floatToHalfBits(job.soil[k]);
+        terrainRgba16f[p4 + 2] = floatToHalfBits(job.talus[k]);
+        terrainRgba16f[p4 + 3] = floatToHalfBits(job.waterY[k]);
+
+        hydroRgba8[p4] = Math.round(flowNorm * 255);
+        hydroRgba8[p4 + 1] = Math.round(clamp01(job.riverDistArr[k] / 256) * 255);
+        hydroRgba8[p4 + 2] = Math.round(insol * 255);
+        hydroRgba8[p4 + 3] = Math.round(windExp * 255);
+      }
+    }
+  }
+
+  return {
+    tx: job.tx,
+    tz: job.tz,
+    x0: job.tx * LAYER1_TILE_M,
+    z0: job.tz * LAYER1_TILE_M,
+    sizeM: LAYER1_TILE_M,
+    res: LAYER1_INTERIOR_RES,
+    cellM: LAYER1_CELL_M,
+    height: outHeight,
+    soilDepth: outSoil,
+    talusDepth: outTalus,
+    waterY: outWaterY,
+    flowAccum: outFlow,
+    riverDist: outRiverDist,
+    insolation: outInsolation,
+    windExposure: outWindExposure,
+    twi: outTwi,
+    terrainRgba16f,
+    hydroRgba8,
+  };
+}
+
+/** Decode GPU `CroppedTexel[]` readback (`256x256x8` floats) into a complete CPU mirror `Layer1TileData`. */
+export function unpackCroppedBufferToTileData(
+  tx: number,
+  tz: number,
+  croppedF32: Float32Array,
+  packCpuTextures = true,
+): Layer1TileData {
+  const R = LAYER1_INTERIOR_RES;
+  const RR = R * R;
+  const outHeight = new Float32Array(RR);
+  const outSoil = new Float32Array(RR);
+  const outTalus = new Float32Array(RR);
+  const outWaterY = new Float32Array(RR);
+  const outFlow = new Float32Array(RR);
+  const outRiverDist = new Float32Array(RR);
+  const outInsolation = new Float32Array(RR);
+  const outWindExposure = new Float32Array(RR);
+  const outTwi = new Float32Array(RR);
+  const terrainRgba16f = packCpuTextures ? new Uint16Array(RR * 4) : new Uint16Array(0);
+  const hydroRgba8 = packCpuTextures ? new Uint8Array(RR * 4) : new Uint8Array(0);
+
+  for (let i = 0; i < RR; i++) {
+    const s8 = i * 8;
+    const h = croppedF32[s8];
+    const soilD = croppedF32[s8 + 1];
+    const talusD = croppedF32[s8 + 2];
+    const wY = croppedF32[s8 + 3];
+    const flowNorm = clamp01(croppedF32[s8 + 4]);
+    const rDist = croppedF32[s8 + 5];
+    const insol = clamp01(croppedF32[s8 + 6]);
+    const windExp = clamp01(croppedF32[s8 + 7]);
+
+    outHeight[i] = h;
+    outSoil[i] = soilD;
+    outTalus[i] = talusD;
+    outWaterY[i] = wY;
+    outFlow[i] = flowNorm;
+    outRiverDist[i] = rDist;
+    outInsolation[i] = insol;
+    outWindExposure[i] = windExp;
+
+    if (packCpuTextures) {
+      const p4 = i * 4;
+      terrainRgba16f[p4] = floatToHalfBits(h);
+      terrainRgba16f[p4 + 1] = floatToHalfBits(soilD);
+      terrainRgba16f[p4 + 2] = floatToHalfBits(talusD);
+      terrainRgba16f[p4 + 3] = floatToHalfBits(wY);
+
+      hydroRgba8[p4] = Math.round(flowNorm * 255);
+      hydroRgba8[p4 + 1] = Math.round(clamp01(rDist / 256) * 255);
+      hydroRgba8[p4 + 2] = Math.round(insol * 255);
+      hydroRgba8[p4 + 3] = Math.round(windExp * 255);
+    }
+  }
+
+  for (let iz = 0; iz < R; iz++) {
+    const z0 = Math.max(0, iz - 1);
+    const z1 = Math.min(R - 1, iz + 1);
+    for (let ix = 0; ix < R; ix++) {
+      const x0 = Math.max(0, ix - 1);
+      const x1 = Math.min(R - 1, ix + 1);
+      const i = iz * R + ix;
+      const dhdx = (outHeight[iz * R + x1] - outHeight[iz * R + x0]) / Math.max(LAYER1_CELL_M, (x1 - x0) * LAYER1_CELL_M);
+      const dhdz = (outHeight[z1 * R + ix] - outHeight[z0 * R + ix]) / Math.max(LAYER1_CELL_M, (z1 - z0) * LAYER1_CELL_M);
+      const slopeMag = Math.hypot(dhdx, dhdz);
+      const rawQ = Math.expm1(outFlow[i] * 3.4);
+      outTwi[i] = clamp01(Math.log((1 + rawQ * 16) / (0.04 + slopeMag)) * 0.22);
+    }
+  }
+
+  return {
+    tx,
+    tz,
+    x0: tx * LAYER1_TILE_M,
+    z0: tz * LAYER1_TILE_M,
+    sizeM: LAYER1_TILE_M,
+    res: LAYER1_INTERIOR_RES,
+    cellM: LAYER1_CELL_M,
+    height: outHeight,
+    soilDepth: outSoil,
+    talusDepth: outTalus,
+    waterY: outWaterY,
+    flowAccum: outFlow,
+    riverDist: outRiverDist,
+    insolation: outInsolation,
+    windExposure: outWindExposure,
+    twi: outTwi,
+    terrainRgba16f,
+    hydroRgba8,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CPU Reference Layer 1 Solver (Differential Stream Power + Thermal Talus + Insolation)
+// ---------------------------------------------------------------------------
+
+/**
+ * Deterministically solve Layer 1 `1,024 m` tile + `256 m` halo (`384x384` @ `4 m`) on CPU,
+ * producing exact differential erosion, `soilDepth`, `talusDepth`, 8-azimuth horizon `insolation`,
+ * `windExposure`, `twi`, and GPU-uploadable packed RGBA buffers.
+ */
+export function solveLayer1TileCpu(
+  tx: number,
+  tz: number,
+  config: MacroWorldConfig,
+  hydroCache?: LruTileCache<BasinHydrology>,
+  opts: Layer1SolveOptions = {},
+): Layer1TileData {
+  const iterations = Math.max(4, Math.min(32, opts.iterations ?? 18));
+  const erodibility = opts.erodibility ?? 0.11;
+  const talusGain = opts.talusGain ?? 0.36;
+
+  const job = createLayer1InitJob(tx, tz, config, hydroCache);
+  stepLayer1InitJob(job, LAYER1_EVAL_RES);
+
+  const interiorX0 = job.tx * LAYER1_TILE_M;
+  const interiorZ0 = job.tz * LAYER1_TILE_M;
+  const { macroLat, bedrock, soil, talus, waterY, hardness, precip, talusTan, riverDistArr, flow } = job;
+
+  const N = LAYER1_EVAL_RES;
+  const NN = N * N;
+  const nextBedrock = new Float32Array(NN);
+  const nextSoil = new Float32Array(NN);
+  const nextTalus = new Float32Array(NN);
 
   // Pass 1: Coupled Differential Stream-Power Incision + Colluvial Soil + Thermal Talus
   const offX = [-1, 1, 0, 0, -1, 1, -1, 1];
@@ -1068,11 +1387,18 @@ export function sampleLayer1TileLocal(tile: Layer1TileData, lx: number, lz: numb
 // ---------------------------------------------------------------------------
 
 const GPU_BUF = {
+  MAP_READ: 0x0001,
   COPY_SRC: 0x0004,
   COPY_DST: 0x0008,
   UNIFORM: 0x0040,
   STORAGE: 0x0080,
 } as const;
+const GPU_MAP_READ = 0x0001;
+
+interface StagingSlot {
+  buf: GPUBuffer;
+  inUse: boolean;
+}
 
 export class Layer1GpuErosionPipeline {
   private readonly device: GPUDevice;
@@ -1080,10 +1406,15 @@ export class Layer1GpuErosionPipeline {
   private readonly tier: "A" | "B";
   private readonly erosionPipe: GPUComputePipeline;
   private readonly insolationPipe: GPUComputePipeline;
+  private readonly packPipe: GPUComputePipeline;
   private readonly uniformBuf: GPUBuffer;
+  private readonly packUniformBuf: GPUBuffer;
   private readonly cellBufs: [GPUBuffer, GPUBuffer];
-  private readonly flowBuf: GPUBuffer;
+  private readonly flowBufs: [GPUBuffer, GPUBuffer];
   private readonly cropBuf: GPUBuffer;
+  private readonly stagingPool: StagingSlot[];
+  private readonly erosionBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly insolationBindGroups: [GPUBindGroup, GPUBindGroup];
   private disposed = false;
 
   constructor(device: GPUDevice, opts: { forceTierB?: boolean } = {}) {
@@ -1100,6 +1431,10 @@ export class Layer1GpuErosionPipeline {
       label: "layer1-insolation-crop",
       code: LAYER1_INSOLATION_CROP_WGSL,
     });
+    const packMod = device.createShaderModule({
+      label: "layer1-pack-atlas",
+      code: LAYER1_PACK_ATLAS_WGSL,
+    });
 
     this.erosionPipe = device.createComputePipeline({
       layout: "auto",
@@ -1109,13 +1444,23 @@ export class Layer1GpuErosionPipeline {
       layout: "auto",
       compute: { module: insolMod, entryPoint: "cropInsolation" },
     });
+    this.packPipe = device.createComputePipeline({
+      layout: "auto",
+      compute: { module: packMod, entryPoint: "packAtlas" },
+    });
 
     const evalCount = LAYER1_EVAL_RES * LAYER1_EVAL_RES;
     const cropCount = LAYER1_INTERIOR_RES * LAYER1_INTERIOR_RES;
+    const cropBytes = cropCount * 32;
 
     this.uniformBuf = device.createBuffer({
       label: "layer1-erosion-params",
       size: 64,
+      usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST,
+    });
+    this.packUniformBuf = device.createBuffer({
+      label: "layer1-pack-params",
+      size: 16,
       usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST,
     });
     this.cellBufs = [0, 1].map((i) =>
@@ -1125,35 +1470,75 @@ export class Layer1GpuErosionPipeline {
         usage: GPU_BUF.STORAGE | GPU_BUF.COPY_DST,
       }),
     ) as [GPUBuffer, GPUBuffer];
-    this.flowBuf = device.createBuffer({
-      label: "layer1-flow-accum",
-      size: evalCount * 4,
-      usage: GPU_BUF.STORAGE | GPU_BUF.COPY_DST,
-    });
+    this.flowBufs = [0, 1].map((i) =>
+      device.createBuffer({
+        label: `layer1-flow-accum-${i}`,
+        size: evalCount * 4,
+        usage: GPU_BUF.STORAGE | GPU_BUF.COPY_DST,
+      }),
+    ) as [GPUBuffer, GPUBuffer];
     this.cropBuf = device.createBuffer({
       label: "layer1-cropped-out",
-      size: cropCount * 32,
+      size: cropBytes,
       usage: GPU_BUF.STORAGE | GPU_BUF.COPY_SRC,
     });
+    this.stagingPool = [0, 1, 2, 3].map((i) => ({
+      buf: device.createBuffer({
+        label: `layer1-crop-staging-${i}`,
+        size: cropBytes,
+        usage: GPU_BUF.MAP_READ | GPU_BUF.COPY_DST,
+      }),
+      inUse: false,
+    }));
+
+    this.erosionBindGroups = [0, 1].map((ping) => {
+      const pong = 1 - ping;
+      return device.createBindGroup({
+        layout: this.erosionPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuf } },
+          { binding: 1, resource: { buffer: this.cellBufs[ping] } },
+          { binding: 2, resource: { buffer: this.cellBufs[pong] } },
+          { binding: 3, resource: { buffer: this.flowBufs[ping] } },
+          { binding: 4, resource: { buffer: this.flowBufs[pong] } },
+        ],
+      });
+    }) as [GPUBindGroup, GPUBindGroup];
+
+    this.insolationBindGroups = [0, 1].map((ping) =>
+      device.createBindGroup({
+        layout: this.insolationPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuf } },
+          { binding: 1, resource: { buffer: this.cellBufs[ping] } },
+          { binding: 2, resource: { buffer: this.flowBufs[ping] } },
+          { binding: 3, resource: { buffer: this.cropBuf } },
+        ],
+      }),
+    ) as [GPUBindGroup, GPUBindGroup];
   }
 
   getTier(): "A" | "B" {
     return this.tier;
   }
 
-  getGpuResourceCounts(): Layer1GpuResourceCounts {
-    return this.disposed ? { buffers: 0, textures: 0 } : { buffers: 5, textures: 0 };
+  hasFreeReadbackSlot(): boolean {
+    if (this.disposed) return false;
+    return this.stagingPool.some((s) => !s.inUse);
   }
 
-  /** Upload base 384x384 tile cells and run `iterations` erosion steps + insolation crop on GPU. */
-  dispatchTileErosion(
+  getGpuResourceCounts(): Layer1GpuResourceCounts {
+    return this.disposed ? { buffers: 0, textures: 0 } : { buffers: 7 + this.stagingPool.length, textures: 0 };
+  }
+
+  private encodeErosionAndCrop(
+    encoder: GPUCommandEncoder,
     initialCells: Float32Array,
-    iterations = 18,
-    erodibility = 0.11,
-    talusGain = 0.36,
-    windDir: readonly [number, number] = [-0.9659, -0.2588],
-  ): GPUBuffer {
-    if (this.disposed) throw new Error("Layer1GpuErosionPipeline is disposed");
+    iterations: number,
+    erodibility: number,
+    talusGain: number,
+    windDir: readonly [number, number],
+  ): void {
     this.device.queue.writeBuffer(this.cellBufs[0], 0, initialCells.buffer, initialCells.byteOffset, initialCells.byteLength);
 
     const u32 = new Uint32Array(16);
@@ -1172,55 +1557,143 @@ export class Layer1GpuErosionPipeline {
     f32[11] = windDir[1];
     this.device.queue.writeBuffer(this.uniformBuf, 0, u32.buffer);
 
-    const encoder = this.device.createCommandEncoder({ label: "layer1-erosion-tile" });
+    encoder.clearBuffer(this.flowBufs[0]);
+    encoder.clearBuffer(this.flowBufs[1]);
+
     let ping = 0;
     const wgEval = Math.ceil(LAYER1_EVAL_RES / 8);
     for (let s = 0; s < iterations; s++) {
-      const pong = 1 - ping;
-      const bg = this.device.createBindGroup({
-        layout: this.erosionPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuf } },
-          { binding: 1, resource: { buffer: this.cellBufs[ping] } },
-          { binding: 2, resource: { buffer: this.cellBufs[pong] } },
-          { binding: 3, resource: { buffer: this.flowBuf } },
-        ],
-      });
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.erosionPipe);
-      pass.setBindGroup(0, bg);
+      pass.setBindGroup(0, this.erosionBindGroups[ping]);
       pass.dispatchWorkgroups(wgEval, wgEval, 1);
       pass.end();
-      ping = pong;
+      ping = 1 - ping;
     }
 
-    const cropBg = this.device.createBindGroup({
-      layout: this.insolationPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuf } },
-        { binding: 1, resource: { buffer: this.cellBufs[ping] } },
-        { binding: 2, resource: { buffer: this.flowBuf } },
-        { binding: 3, resource: { buffer: this.cropBuf } },
-      ],
-    });
     const wgInt = Math.ceil(LAYER1_INTERIOR_RES / 8);
     const cropPass = encoder.beginComputePass();
     cropPass.setPipeline(this.insolationPipe);
-    cropPass.setBindGroup(0, cropBg);
+    cropPass.setBindGroup(0, this.insolationBindGroups[ping]);
     cropPass.dispatchWorkgroups(wgInt, wgInt, 1);
     cropPass.end();
+  }
 
+  /** Upload base 384x384 tile cells and run `iterations` erosion steps + insolation crop on GPU. */
+  dispatchTileErosion(
+    initialCells: Float32Array,
+    iterations = 18,
+    erodibility = 0.11,
+    talusGain = 0.36,
+    windDir: readonly [number, number] = [-0.9659, -0.2588],
+  ): GPUBuffer {
+    if (this.disposed) throw new Error("Layer1GpuErosionPipeline is disposed");
+    const encoder = this.device.createCommandEncoder({ label: "layer1-erosion-tile" });
+    this.encodeErosionAndCrop(encoder, initialCells, iterations, erodibility, talusGain, windDir);
     this.device.queue.submit([encoder.finish()]);
     return this.cropBuf;
+  }
+
+  /**
+   * Run `iterations` GPU erosion passes + insolation crop + direct compute pack into toroidal GPU atlas textures
+   * at `(slotX * 256, slotZ * 256)`, and optionally enqueue an async non-blocking `mapAsync` CPU mirror readback.
+   */
+  dispatchToAtlasSlot(
+    initialCells: Float32Array,
+    terrainAtlasView: GPUTextureView,
+    hydroAtlasView: GPUTextureView,
+    slotX: number,
+    slotZ: number,
+    opts: {
+      iterations?: number;
+      erodibility?: number;
+      talusGain?: number;
+      windDir?: readonly [number, number];
+      readback?: boolean;
+    } = {},
+  ): Promise<Float32Array | null> | null {
+    if (this.disposed) return null;
+    const iterations = Math.max(4, Math.min(60, opts.iterations ?? LAYER1_GPU_DEFAULT_ITERATIONS));
+    const erodibility = opts.erodibility ?? 0.085;
+    const talusGain = opts.talusGain ?? 0.34;
+    const windDir = opts.windDir ?? [-0.9659, -0.2588];
+
+    const packParams = new Uint32Array([
+      LAYER1_INTERIOR_RES,
+      slotX * LAYER1_INTERIOR_RES,
+      slotZ * LAYER1_INTERIOR_RES,
+      0,
+    ]);
+    this.device.queue.writeBuffer(this.packUniformBuf, 0, packParams.buffer);
+
+    const encoder = this.device.createCommandEncoder({ label: `layer1-atlas-slot-${slotX}-${slotZ}` });
+    this.encodeErosionAndCrop(encoder, initialCells, iterations, erodibility, talusGain, windDir);
+
+    const packBg = this.device.createBindGroup({
+      layout: this.packPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.packUniformBuf } },
+        { binding: 1, resource: { buffer: this.cropBuf } },
+        { binding: 2, resource: terrainAtlasView },
+        { binding: 3, resource: hydroAtlasView },
+      ],
+    });
+    const wgInt = Math.ceil(LAYER1_INTERIOR_RES / 8);
+    const packPass = encoder.beginComputePass();
+    packPass.setPipeline(this.packPipe);
+    packPass.setBindGroup(0, packBg);
+    packPass.dispatchWorkgroups(wgInt, wgInt, 1);
+    packPass.end();
+
+    const wantReadback = opts.readback !== false;
+    const staging = wantReadback ? this.stagingPool.find((s) => !s.inUse) ?? null : null;
+    if (staging) {
+      staging.inUse = true;
+      const cropBytes = LAYER1_INTERIOR_RES * LAYER1_INTERIOR_RES * 32;
+      encoder.copyBufferToBuffer(this.cropBuf, 0, staging.buf, 0, cropBytes);
+    }
+
+    this.device.queue.submit([encoder.finish()]);
+
+    if (!staging) return null;
+    return staging.buf
+      .mapAsync(GPU_MAP_READ)
+      .then(() => {
+        if (this.disposed) {
+          try {
+            staging.buf.unmap();
+          } catch {}
+          staging.inUse = false;
+          return null;
+        }
+        const mapped = new Float32Array(staging.buf.getMappedRange());
+        const copy = new Float32Array(mapped);
+        staging.buf.unmap();
+        staging.inUse = false;
+        return copy;
+      })
+      .catch(() => {
+        staging.inUse = false;
+        return null;
+      });
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.uniformBuf.destroy();
+    this.packUniformBuf.destroy();
     this.cellBufs[0].destroy();
     this.cellBufs[1].destroy();
-    this.flowBuf.destroy();
+    this.flowBufs[0].destroy();
+    this.flowBufs[1].destroy();
     this.cropBuf.destroy();
+    for (const s of this.stagingPool) {
+      s.inUse = false;
+      try {
+        s.buf.unmap();
+      } catch {}
+      s.buf.destroy();
+    }
   }
 }
