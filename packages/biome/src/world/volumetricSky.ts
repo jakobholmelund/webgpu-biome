@@ -105,9 +105,9 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
     label: "Golden Hour",
     sunElevationDeg: 14,
     sunAzimuthDeg: 222,
-    sunIntensity: 1.72,
-    skyTint: [0.032, 0.16, 0.72],
-    horizonTint: [1.46, 0.56, 0.18],
+    sunIntensity: 1.88,
+    skyTint: [0.022, 0.14, 0.78],
+    horizonTint: [1.56, 0.52, 0.14],
     sunColor: [1.48, 0.88, 0.42],
     groundAlbedo: [0.34, 0.21, 0.12],
     rayleighScale: 1.44,
@@ -735,16 +735,19 @@ fn bakeWeather2D(@builtin(global_invocation_id) id: vec3<u32>) {
   let dims = textureDimensions(weatherOut);
   if (any(id.xy >= dims)) { return; }
   let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(dims);
-  let wx = tileFbm2D(uv + vec2<f32>(0.13, 0.41), 4.0, 3);
-  let wy = tileFbm2D(uv + vec2<f32>(0.67, 0.29), 4.0, 3);
-  let warpedUv = fract(uv + (vec2<f32>(wx, wy) - 0.5) * 0.16);
+  let wx = tileFbm2D(uv + vec2<f32>(0.13, 0.41), 3.0, 3);
+  let wy = tileFbm2D(uv + vec2<f32>(0.67, 0.29), 3.0, 3);
+  let warpedUv = fract(uv + (vec2<f32>(wx, wy) - 0.5) * 0.20);
+  // Macro synoptic deck envelope separates broad sweeping cloud streets from open clear blue skies
+  let deckMask = smoothstep(0.32, 0.72, tileFbm2D(warpedUv, 2.0, 3));
   let macroBand = tileFbm2D(warpedUv, 3.0, 4);
-  let cumulusCells = tileWorley2D(warpedUv, 4.0);
+  let cumulusCells = tileWorley2D(warpedUv, 3.0);
   let ridgeBreak = tileFbm2D(fract(warpedUv * 1.5 + vec2<f32>(0.41, 0.23)), 4.0, 3);
-  let covField = clamp(macroBand * 0.62 + cumulusCells * 0.26 + ridgeBreak * 0.18 - 0.06, 0.0, 1.0);
-  let towerCluster = tileFbm2D(fract(uv * 2.0 + vec2<f32>(0.37, 0.19)), 4.0, 4);
-  let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 5.0);
-  let typeField = clamp(towerCluster * 0.54 + towerPeaks * 0.50 - 0.05, 0.0, 1.0);
+  let covRaw = clamp(macroBand * 0.58 + cumulusCells * 0.28 + ridgeBreak * 0.18 - 0.04, 0.0, 1.0);
+  let covField = clamp(mix(covRaw * 0.22, covRaw * 1.18, deckMask), 0.0, 1.0);
+  let towerCluster = tileFbm2D(fract(uv * 2.0 + vec2<f32>(0.37, 0.19)), 3.0, 4);
+  let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 4.0);
+  let typeField = clamp((towerCluster * 0.54 + towerPeaks * 0.50 - 0.04) * mix(0.4, 1.15, deckMask), 0.0, 1.0);
   textureStore(weatherOut, id.xy, vec4<f32>(covField, typeField, wx, wy));
 }
 `;
@@ -1411,7 +1414,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
     let erode1 = 1.0 - (d1.r * 0.625 + d1.g * 0.25 + d1.b * 0.125);
     cloud = remap(cloud, erode1 * 0.52 * erosionStr * mix(0.86, 1.0, smoothstep(0.0, 0.45, h)), 1.0, 0.0, 1.0);
   }
-  let baseSharp = smoothstep((1.0 - lowWorley) * 0.075, (1.0 - lowWorley) * 0.075 + 0.025, h);
+  let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
   return clamp(cloud * baseSharp * densityScale, 0.0, 1.0);
 }
 
@@ -1476,7 +1479,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   var transmittance = 1.0;
   let cosTheta = dot(rd, sunDir);
   let tSunGround = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 0.05, max(sunDir.y, 0.01)), 0.0).rgb;
-  let p0 = min(hgDrainePhase(cosTheta, 1.0) * (4.0 * PI), 9.0) + 0.14 * min(hgPhaseNorm(cosTheta, 0.88), 16.0);
+  let p0 = min(hgDrainePhase(cosTheta, 1.0) * (4.0 * PI), 9.0) + 0.24 * min(hgPhaseNorm(cosTheta, 0.88), 16.0);
   let p1 = min(hgDrainePhase(cosTheta, 0.5) * (4.0 * PI), 9.0);
   let zenithSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(vec3<f32>(0.0, 1.0, 0.0)), 0.0).rgb;
   let horizSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(-sunDir.x, 0.22, -sunDir.z))), 0.0).rgb;

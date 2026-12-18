@@ -855,7 +855,7 @@ export const PROVINCES: Record<ProvinceId, ProvinceSpec> = {
     id: "redRockSandstoneCanyon",
     label: "Red-Rock Sandstone Canyons & Riparian Oases",
     climateTarget: {
-      tempC: [14, 27],
+      tempC: [8.5, 28],
       precip: [0.0, 0.34],
       continentalness: [0.38, 1.0],
       insolation: [0.5, 1.0],
@@ -995,9 +995,21 @@ export function findProvinceLocations(
     x: number;
     z: number;
     w: number;
+    preScore: number;
     elev: number;
     tempC: number;
+    precip: number;
+    lithology: LithologyId;
   }
+  const continentalSet = new Set<ProvinceId>([
+    "redRockSandstoneCanyon",
+    "montaneLarchAlpine",
+    "temperateBroadleafValley",
+    "autumnContinentalRidge",
+    "nordicBorealTaiga",
+  ]);
+  const seaCoverage = Math.min(0.65, Math.max(0.05, config.seaCoverage ?? 0.26));
+  const seaThresh = 0.28 + (seaCoverage - 0.26) * 0.65;
   const topCands: Record<ProvinceId, Cand[]> = {
     temperateBroadleafValley: [],
     autumnContinentalRidge: [],
@@ -1032,25 +1044,51 @@ export function findProvinceLocations(
         }
       }
 
+      let preScore = domW;
+      if (continentalSet.has(domId)) {
+        preScore += m.continentalness * 0.35;
+        if (m.continentalness < seaThresh + 0.14) preScore -= 0.45;
+      }
+      if (domId === "redRockSandstoneCanyon") {
+        if (m.lithology === "redSandstone") preScore += 0.65;
+        if (m.baseElevationM >= 38 && m.baseElevationM <= 125) preScore += 0.25;
+      } else if (domId === "montaneLarchAlpine") {
+        if (m.baseElevationM >= 52 && m.baseElevationM <= 112 && m.tempC >= 1.5 && m.tempC <= 6.8) preScore += 0.75;
+      } else if (domId === "temperateBroadleafValley") {
+        if (
+          m.tempC >= 11 &&
+          m.tempC <= 18.5 &&
+          m.precipitation >= 0.48 &&
+          m.baseElevationM >= 16 &&
+          m.baseElevationM <= 82 &&
+          m.lithology !== "limestoneKarst" &&
+          m.lithology !== "redSandstone"
+        ) {
+          preScore += 0.85;
+        }
+      }
+
       const list = topCands[domId];
-      const cand: Cand = { x, z, w: domW, elev: m.baseElevationM, tempC: m.tempC };
-      if (list.length < 24) {
+      const cand: Cand = {
+        x,
+        z,
+        w: domW,
+        preScore,
+        elev: m.baseElevationM,
+        tempC: m.tempC,
+        precip: m.precipitation,
+        lithology: m.lithology,
+      };
+      if (list.length < 64) {
         list.push(cand);
-        if (list.length === 24) list.sort((a, b) => a.w - b.w);
-      } else if (domW > list[0].w) {
+        if (list.length === 64) list.sort((a, b) => a.preScore - b.preScore);
+      } else if (preScore > list[0].preScore) {
         list[0] = cand;
-        list.sort((a, b) => a.w - b.w);
+        list.sort((a, b) => a.preScore - b.preScore);
       }
     }
   }
 
-  const continentalSet = new Set<ProvinceId>([
-    "redRockSandstoneCanyon",
-    "montaneLarchAlpine",
-    "temperateBroadleafValley",
-    "autumnContinentalRidge",
-    "nordicBorealTaiga",
-  ]);
   const best: Partial<Record<ProvinceId, ProvinceAnchor>> = {};
 
   for (const id of PROVINCE_IDS) {
@@ -1068,15 +1106,22 @@ export function findProvinceLocations(
       let maxRayH = c.elev;
       let bestRayHeading = 0.45;
       let bestRayScore = -Infinity;
+      let bestRayOceanHits = 0;
+      let bestRayPurity2400 = 0;
 
       for (let r = 0; r < 8; r++) {
         const ang = (r / 8) * Math.PI * 2;
         const dx = Math.sin(ang);
         const dz = Math.cos(ang);
+        const flankAngL = ang - 0.52;
+        const flankAngR = ang + 0.52;
 
         const m420 = sampleMacroField(c.x + dx * 420, c.z + dz * 420, config);
         const m1100 = sampleMacroField(c.x + dx * 1100, c.z + dz * 1100, config);
         const m1800 = sampleMacroField(c.x + dx * 1800, c.z + dz * 1800, config);
+        const m2400 = sampleMacroField(c.x + dx * 2400, c.z + dz * 2400, config);
+        const mFlankL = sampleMacroField(c.x + Math.sin(flankAngL) * 1400, c.z + Math.cos(flankAngL) * 1400, config);
+        const mFlankR = sampleMacroField(c.x + Math.sin(flankAngR) * 1400, c.z + Math.cos(flankAngR) * 1400, config);
 
         const w1100 = computeProvinceWeights({
           tempC: m1100.tempC,
@@ -1086,47 +1131,88 @@ export function findProvinceLocations(
           saltSpray: m1100.saltSpray,
           lithology: m1100.lithology,
         })[id];
-        puritySum += w1100;
+        const w2400 = computeProvinceWeights({
+          tempC: m2400.tempC,
+          precip: m2400.precipitation,
+          continentalness: m2400.continentalness,
+          insolation: 0.5,
+          saltSpray: m2400.saltSpray,
+          lithology: m2400.lithology,
+        })[id];
+        puritySum += w1100 * 0.65 + w2400 * 0.35;
 
-        if (m420.baseElevationM < 1 || m1100.baseElevationM < 1 || m1800.baseElevationM < 1) {
-          oceanHits++;
-        }
+        let coneOceanHits = 0;
+        if (m420.baseElevationM < 1) coneOceanHits++;
+        if (m1100.baseElevationM < 1) coneOceanHits++;
+        if (m1800.baseElevationM < 1) coneOceanHits++;
+        if (m2400.baseElevationM < 1) coneOceanHits++;
+        if (mFlankL.baseElevationM < 1) coneOceanHits++;
+        if (mFlankR.baseElevationM < 1) coneOceanHits++;
+        if (coneOceanHits > 0) oceanHits += coneOceanHits;
+
         minRayH = Math.min(minRayH, m420.baseElevationM, m1100.baseElevationM);
-        maxRayH = Math.max(maxRayH, m420.baseElevationM, m1100.baseElevationM);
+        maxRayH = Math.max(maxRayH, m420.baseElevationM, m1100.baseElevationM, m2400.baseElevationM);
 
         let rayScore = 0;
         if (id === "redRockSandstoneCanyon") {
           const cliffGain420 = Math.max(0, m420.baseElevationM - c.elev);
           const cliffGain1100 = Math.max(0, m1100.baseElevationM - c.elev);
-          rayScore = cliffGain420 * 0.6 + cliffGain1100 * 0.4 + w1100 * 25 - (m1800.baseElevationM < 1 ? 80 : 0);
+          rayScore =
+            cliffGain420 * 0.55 +
+            cliffGain1100 * 0.45 +
+            w1100 * 24 +
+            w2400 * 26 -
+            coneOceanHits * 90;
         } else if (id === "montaneLarchAlpine") {
-          rayScore = m1100.baseElevationM * 0.7 + m420.baseElevationM * 0.3 + w1100 * 25;
+          const nearLarch = m420.baseElevationM >= 55 && m420.baseElevationM <= 118 ? 22 : -14;
+          const farPeaks = smoothstep(130, 195, Math.max(m1100.baseElevationM, m2400.baseElevationM)) * 38;
+          rayScore = nearLarch + farPeaks + w1100 * 22 + w2400 * 14 - coneOceanHits * 75;
         } else {
-          rayScore = Math.abs(m420.baseElevationM - c.elev) * 0.5 + w1100 * 20;
+          rayScore =
+            Math.abs(m420.baseElevationM - c.elev) * 0.45 +
+            w1100 * 18 +
+            w2400 * 14 -
+            (continentalSet.has(id) ? coneOceanHits * 60 : 0);
         }
         if (rayScore > bestRayScore) {
           bestRayScore = rayScore;
           bestRayHeading = ang;
+          bestRayOceanHits = coneOceanHits;
+          bestRayPurity2400 = w2400;
         }
       }
 
-      const purity1100 = puritySum / 8;
+      const purityAvg = puritySum / 8;
       const relief = maxRayH - minRayH;
-      let totalScore = c.w * 1.15 + purity1100 * 0.85 + smoothstep(14, 72, relief) * 0.35;
+      let totalScore = c.w * 1.1 + purityAvg * 0.9 + smoothstep(14, 72, relief) * 0.35;
 
-      if (continentalSet.has(id) && oceanHits > 0) {
-        totalScore -= 0.42 * Math.min(1, oceanHits / 3);
+      if (continentalSet.has(id)) {
+        if (oceanHits > 0) totalScore -= 0.55 * Math.min(1, oceanHits / 8);
+        if (bestRayOceanHits > 0) totalScore -= 1.8;
       }
 
       if (id === "redRockSandstoneCanyon") {
-        // Favor incised canyon corridors flanked by 40-100 m tall stepped mesa walls
-        totalScore += smoothstep(15, 58, maxRayH - c.elev) * 0.55;
-        if (c.elev > 135) totalScore -= 0.25;
+        // Require pure inland red sandstone lithology + deep stepped mesa canyon vista
+        if (c.lithology === "redSandstone") totalScore += 0.85;
+        totalScore += bestRayPurity2400 * 0.90 + smoothstep(18, 70, maxRayH - c.elev) * 0.70;
+        if (c.elev > 135) totalScore -= 0.30;
       } else if (id === "montaneLarchAlpine") {
-        // Anchor in the subalpine golden-larch treeline ecotone (62..126 m macro -> 75..140 m eroded, >= 0.8°C) overlooking 175+ m peaks
-        const inLarchBand = c.elev >= 60 && c.elev <= 126 && c.tempC >= 0.8 && c.tempC <= 7.2 ? 0.85 : -0.45;
-        const seesPeaks = smoothstep(150, 200, maxRayH) * 0.65;
+        // Anchor in the subalpine golden-larch treeline ecotone (52..118 m macro) looking up at 155+ m snowy peaks
+        const inLarchBand = c.elev >= 52 && c.elev <= 118 && c.tempC >= 1.2 && c.tempC <= 7.0 ? 1.15 : -0.60;
+        const seesPeaks = smoothstep(145, 200, maxRayH) * 0.85;
         totalScore += inLarchBand + seesPeaks;
+      } else if (id === "temperateBroadleafValley") {
+        const lushValley =
+          c.tempC >= 11 &&
+          c.tempC <= 18.5 &&
+          c.precip >= 0.48 &&
+          c.elev >= 16 &&
+          c.elev <= 82 &&
+          c.lithology !== "limestoneKarst" &&
+          c.lithology !== "redSandstone"
+            ? 0.95
+            : -0.35;
+        totalScore += lushValley;
       }
 
       if (!bestAnchor || totalScore > bestAnchor.score) {

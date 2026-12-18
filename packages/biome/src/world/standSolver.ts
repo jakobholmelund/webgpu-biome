@@ -366,20 +366,48 @@ export function solveLayer3Tile(
   });
 
   // -------------------------------------------------------------------------
-  // Pass 1: Bedrock Cliffs, Outcrops & Talus (strictly gated on thin soil / talus / riverbeds)
+  // Pass 1: Clustered Lithology-Locked Outcrops, Satellites & Downslope Talus
   // -------------------------------------------------------------------------
+  const LITHOLOGY_ROCK_MAP: Record<string, readonly string[]> = {
+    redSandstone: ["redSandstoneLedge", "screeTalus"],
+    limestoneKarst: ["limestoneKarstLedge", "screeTalus"],
+    glacialSlate: ["graniteErratic", "screeTalus"],
+    granite: ["graniteErratic", "screeTalus"],
+    basalt: ["basaltColumn", "screeTalus"],
+    alluvialSand: ["riverCobbles", "screeTalus"],
+  };
   const rockRaw: number[] = [];
-  const rockStep = 10.5;
-  const rxMin = Math.floor(x0 / rockStep);
-  const rxMax = Math.floor((x0 + LAYER3_TILE_M) / rockStep);
-  const rzMin = Math.floor(z0 / rockStep);
-  const rzMax = Math.floor((z0 + LAYER3_TILE_M) / rockStep);
+  const placedRockCenters: Array<{ x: number; z: number; r: number }> = [];
+  const outcropStep = 24;
+  const rxMin = Math.floor(x0 / outcropStep);
+  const rxMax = Math.floor((x0 + LAYER3_TILE_M) / outcropStep);
+  const rzMin = Math.floor(z0 / outcropStep);
+  const rzMax = Math.floor((z0 + LAYER3_TILE_M) / outcropStep);
+
+  const pushValidRock = (
+    rx: number,
+    rz: number,
+    spIdx: number,
+    hScale: number,
+    rScale: number,
+    yaw: number,
+    rSeed: number,
+  ): boolean => {
+    if (rx < x0 || rx >= x0 + LAYER3_TILE_M || rz < z0 || rz >= z0 + LAYER3_TILE_M) return false;
+    const rl1 = sampler.sampleLayer1(rx, rz);
+    if (!rl1 || rl1.height < -2.5) return false;
+    if (rl1.soilDepth >= 0.24 && rl1.talusDepth <= 0.21 && rl1.slopeDeg <= 24.5 && rl1.riverDist >= 14.5) return false;
+    const embeddedY = rl1.height - hScale * (0.22 + 0.25 * smoothstep(10, 42, rl1.slopeDeg));
+    rockRaw.push(rx, embeddedY, rz, spIdx, hScale, rScale, yaw, rSeed);
+    placedRockCenters.push({ x: rx, z: rz, r: rScale });
+    return true;
+  };
 
   for (let gz = rzMin; gz <= rzMax; gz++) {
     for (let gx = rxMin; gx <= rxMax; gx++) {
       const [jx, jz] = hash2Vec(gx, gz, seed + 7103);
-      const wx = (gx + 0.12 + jx * 0.76) * rockStep;
-      const wz = (gz + 0.12 + jz * 0.76) * rockStep;
+      const wx = (gx + 0.14 + jx * 0.72) * outcropStep;
+      const wz = (gz + 0.14 + jz * 0.72) * outcropStep;
       if (wx < x0 || wx >= x0 + LAYER3_TILE_M || wz < z0 || wz >= z0 + LAYER3_TILE_M) continue;
 
       const l1 = sampler.sampleLayer1(wx, wz);
@@ -387,40 +415,52 @@ export function solveLayer3Tile(
 
       const isCobble = l1.riverDist < 12;
       const isTalus = l1.talusDepth > 0.25 && l1.slopeDeg > 16;
-      const isCliffOutcrop = l1.soilDepth < 0.18 || l1.slopeDeg > 29;
+      const isCliffOutcrop = l1.soilDepth < 0.18 || l1.slopeDeg > 27;
       if (!isCobble && !isTalus && !isCliffOutcrop) continue;
 
       const prob = hash2f(gx, gz, seed + 7129);
-      const gateProb = isCliffOutcrop ? 0.65 : isTalus ? 0.52 : 0.44;
+      const gateProb = isCliffOutcrop ? 0.56 : isTalus ? 0.44 : 0.36;
       if (prob > gateProb) continue;
 
+      // Lock boulder rock family strictly to parent macro lithology (no mismatched orange sandstone on pale karst)
       const macro = sampler.sampleMacro(wx, wz);
-      const prov = dominantProvince({
-        tempC: macro.tempC,
-        precip: macro.precipitation,
-        continentalness: macro.continentalness,
-        insolation: l1.insolation,
-        saltSpray: macro.saltSpray,
-        lithology: macro.lithology,
-      });
-      const rPool = PROVINCES[prov.id].rocks;
-      let rockId: string = rPool[Math.floor(hash2f(gx + 5, gz - 3, seed + 7159) * rPool.length)] ?? "graniteErratic";
-      if (isCobble && rPool.includes("riverCobbles")) rockId = "riverCobbles";
-      else if (isTalus && rPool.includes("screeTalus")) rockId = "screeTalus";
+      const rPool = LITHOLOGY_ROCK_MAP[macro.lithology] ?? ["graniteErratic", "screeTalus"];
+      let rockId: string = rPool[0] ?? "graniteErratic";
+      if (isCobble) rockId = "riverCobbles";
+      else if (isTalus && hash2f(gx + 5, gz - 3, seed + 7159) > 0.45) rockId = "screeTalus";
 
       const spIdx = ROCK_INDEX_BY_ID.get(rockId) ?? 0;
       const hScale = isCliffOutcrop
-        ? 1.4 + 2.4 * hash2f(gx, gz + 11, seed + 7177)
-        : 0.45 + 0.95 * hash2f(gx, gz + 11, seed + 7177);
-      const rScale = hScale * (1.15 + 0.6 * hash2f(gx + 9, gz, seed + 7193));
-      // Align cliff ledges to geological bedrock strike; slope-socket embed slightly below ground.
-      const yaw = isCliffOutcrop
-        ? macro.strikeRad + (hash2f(gx, gz, seed + 7211) - 0.5) * 0.45
-        : hash2f(gx, gz, seed + 7211) * Math.PI * 2;
+        ? 1.55 + 2.35 * hash2f(gx, gz + 11, seed + 7177)
+        : 0.55 + 0.95 * hash2f(gx, gz + 11, seed + 7177);
+      const rScale = hScale * (1.2 + 0.65 * hash2f(gx + 9, gz, seed + 7193));
+      const baseYaw = macro.strikeRad + (hash2f(gx, gz, seed + 7211) - 0.5) * 0.48;
       const rSeed = Math.floor(hash2f(gx + 1, gz + 2, seed + 7229) * 10000);
-      const embeddedY = l1.height - hScale * (0.2 + 0.25 * smoothstep(10, 42, l1.slopeDeg));
 
-      rockRaw.push(wx, embeddedY, wz, spIdx, hScale, rScale, yaw, rSeed);
+      pushValidRock(wx, wz, spIdx, hScale, rScale, baseYaw, rSeed);
+
+      // Spawn 2-5 satellite boulders/talus along bedrock strike & downslope fan around each outcrop parent
+      const satCount = 2 + Math.floor(hash2f(gx + 17, gz - 11, seed + 7243) * 4);
+      const sxDir = Math.cos(macro.strikeRad);
+      const szDir = Math.sin(macro.strikeRad);
+      const dnLen = Math.hypot(-l1.normalX, -l1.normalZ) || 1;
+      const dnX = -l1.normalX / dnLen;
+      const dnZ = -l1.normalZ / dnLen;
+
+      for (let sIdx = 0; sIdx < satCount; sIdx++) {
+        const u1 = hash2f(gx * 7 + sIdx, gz * 5 - sIdx, seed + 7261);
+        const u2 = hash2f(gx * 11 - sIdx, gz * 3 + sIdx, seed + 7283);
+        const alongStrike = (u1 - 0.5) * (5.0 + rScale * 2.4);
+        const downSlope = (0.15 + u2 * 0.95) * (3.2 + rScale * 1.6);
+        const rx = wx + sxDir * alongStrike + dnX * downSlope;
+        const rz = wz + szDir * alongStrike + dnZ * downSlope;
+        const satId = isCobble ? "riverCobbles" : u2 > 0.52 ? "screeTalus" : rockId;
+        const satSpIdx = ROCK_INDEX_BY_ID.get(satId) ?? spIdx;
+        const satH = hScale * (0.34 + 0.44 * u1);
+        const satR = satH * (1.1 + 0.5 * u2);
+        const satYaw = baseYaw + (u1 - 0.5) * 0.9;
+        pushValidRock(rx, rz, satSpIdx, satH, satR, satYaw, rSeed + sIdx * 97 + 19);
+      }
     }
   }
 
@@ -735,7 +775,7 @@ export function solveLayer3Tile(
       const fPool = PROVINCES[prov.id].flora;
       if (fPool.length === 0) continue;
 
-      // Approximate local tree shelter at this undergrowth sample
+      // Approximate local tree shelter & nearby outcrop rock shelter at this undergrowth sample
       let localShelter = 0;
       for (let i = 0; i < haloTreesForCanopy.length; i++) {
         const t = haloTreesForCanopy[i];
@@ -746,14 +786,23 @@ export function solveLayer3Tile(
       }
       localShelter = clamp01(localShelter * 0.72);
 
-      // Filter eligible flora guilds by shelter, soil depth, and riparian proximity
+      let rockProx = 0;
+      for (let i = 0; i < placedRockCenters.length; i++) {
+        const rc = placedRockCenters[i];
+        const d = Math.hypot(rc.x - wx, rc.z - wz);
+        const reach = rc.r * 2.8 + 4.5;
+        if (d < reach) rockProx = Math.max(rockProx, 1 - d / reach);
+      }
+
+      // Filter eligible flora guilds by shelter, soil depth, and clustered rock/wash nurse habitats
       let wSum = 0;
       const candidates: Array<{ g: (typeof fPool)[number]; w: number }> = [];
       const openScrubProv =
         prov.id === "mediterraneanLimestoneKarst" ||
         prov.id === "redRockSandstoneCanyon" ||
         prov.id === "montaneLarchAlpine";
-      const minPatch = openScrubProv ? 0.26 : 0.42;
+      const nearNurseHabitat = rockProx > 0.15 || l1.riverDist < 22;
+      const minPatch = openScrubProv ? (nearNurseHabitat ? 0.14 : 0.50) : 0.42;
       for (const g of fPool) {
         if (g.minShelter !== undefined && localShelter < g.minShelter * 0.75) continue;
         if (g.maxShelter !== undefined && localShelter > g.maxShelter + 0.18) continue;
@@ -765,7 +814,9 @@ export function solveLayer3Tile(
         if (g.clonal) {
           const patch = 0.5 + 0.5 * fbm2(wx * 0.055 + 1.3, wz * 0.055 - 2.1, seed + 9209, 2);
           if (patch < minPatch) continue;
-          w *= smoothstep(minPatch - 0.04, 0.8, patch) * 1.5;
+          w *= smoothstep(minPatch - 0.04, 0.8, patch) * (nearNurseHabitat ? 1.8 : 1.4);
+        } else if (openScrubProv && !nearNurseHabitat && hash2f(gx + 3, gz - 7, seed + 9241) > 0.25) {
+          continue;
         }
         if (g.riparian && l1.riverDist < 14) w *= 2.4;
         candidates.push({ g, w });

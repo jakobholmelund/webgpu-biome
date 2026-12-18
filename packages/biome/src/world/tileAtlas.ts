@@ -385,7 +385,7 @@ export class Layer1TileAtlas {
 
     const ctx = Math.floor(camX / LAYER1_TILE_M);
     const ctz = Math.floor(camZ / LAYER1_TILE_M);
-    const rMax = Math.max(1, Math.min(2, radiusTiles));
+    const rMax = Math.max(1, Math.min(5, radiusTiles));
     const coords: Array<{ tx: number; tz: number; d2: number }> = [];
     for (let dz = -rMax; dz <= rMax; dz++) {
       for (let dx = -rMax; dx <= rMax; dx++) {
@@ -633,9 +633,15 @@ export class Layer1TileAtlas {
             : rawHint;
 
         const k = gz * G + gx;
-        gWarmth[k] = lerp(rawWarmth, provWarmth, wBlend);
+        let warmthOut = lerp(rawWarmth, provWarmth, wBlend);
+        let aridOut = clamp01(lerp(rawArid, provArid, wBlend * 0.85));
+        if (m.lithology === "redSandstone" && m.precipitation < 0.38) {
+          warmthOut = Math.max(warmthOut, 0.88 * (1 - m.lithologyBlend * 0.5));
+          aridOut = Math.max(aridOut, 0.74);
+        }
+        gWarmth[k] = warmthOut;
         gLum[k] = lerp(rawLum, provLum, wBlend);
-        gArid[k] = clamp01(lerp(rawArid, provArid, wBlend * 0.85));
+        gArid[k] = aridOut;
         gHint[k] = clamp01(lerp(rawHint, provHint, wBlend * 0.8));
       }
     }

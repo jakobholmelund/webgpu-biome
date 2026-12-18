@@ -679,7 +679,11 @@ function buildWorldAlignedMacroLattice(evalX0: number, evalZ0: number, evalSpanM
       strikeSin[k] = Math.sin(m.strikeRad);
       dipTan[k] = Math.tan(m.dipRad);
 
-      mesaW[k] = clamp01(smoothstep(12, 19, m.tempC) * smoothstep(0.56, 0.24, m.precipitation) * smoothstep(0.58, 0.22, m.uplift));
+      const lithBoost =
+        m.lithology === "redSandstone" ? 1.0 : m.secondaryLithology === "redSandstone" ? 0.55 : 0.16;
+      mesaW[k] = clamp01(
+        smoothstep(5.5, 11.5, m.tempC) * smoothstep(0.48, 0.20, m.precipitation) * smoothstep(0.92, 0.58, m.uplift) * lithBoost,
+      );
       alpineW[k] = clamp01(smoothstep(0.40, 0.78, m.uplift) * smoothstep(10, 0, m.tempC));
       karstW[k] = clamp01(smoothstep(10, 17, m.tempC) * smoothstep(0.24, 0.50, m.precipitation) * smoothstep(0.68, 0.42, m.precipitation));
       gorgeW[k] = clamp01(smoothstep(0.52, 0.86, m.precipitation) * smoothstep(0.22, 0.65, m.uplift));
@@ -839,20 +843,20 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       if (mW > 0.01) {
         const mesaWarpX = wx + 110 * fbm2(wx * 0.0022, wz * 0.0022, seed + 6073, 2);
         const mesaWarpZ = wz + 110 * fbm2(wx * 0.0022 + 5.7, wz * 0.0022 - 3.4, seed + 6089, 2);
-        const mesaTableH = rawBase + Math.max(0, 0.5 + 0.8 * fbm2(mesaWarpX * 0.0019, mesaWarpZ * 0.0019, seed + 6097, 3)) * 46 * smoothstep(8, 35, rawBase);
-        const tierH = 34;
+        const mesaTableH = rawBase + Math.max(0, 0.55 + 0.85 * fbm2(mesaWarpX * 0.0019, mesaWarpZ * 0.0019, seed + 6097, 3)) * 78 * smoothstep(6, 30, rawBase);
+        const tierH = 38;
         const mesaPhase = mesaTableH / tierH;
         const mesaFloor = Math.floor(mesaPhase);
         const tierFrac = mesaPhase - mesaFloor;
-        const mesaStepped = (mesaFloor + smoothstep(0.56, 0.90, tierFrac)) * tierH;
+        const mesaStepped = (mesaFloor + smoothstep(0.64, 0.86, tierFrac)) * tierH;
         const boxCanyon =
-          smoothstep(0.32, 0.06, Math.abs(fbm2(mesaWarpX * 0.0022, mesaWarpZ * 0.0022, seed + 6101, 2))) *
-          42 *
+          smoothstep(0.34, 0.06, Math.abs(fbm2(mesaWarpX * 0.0022, mesaWarpZ * 0.0022, seed + 6101, 2))) *
+          64 *
           smoothstep(14, 48, mesaTableH);
-        const scarpBand = smoothstep(0.36, 0.62, tierFrac) * (1 - smoothstep(0.86, 0.98, tierFrac));
+        const scarpBand = smoothstep(0.38, 0.64, tierFrac) * (1 - smoothstep(0.86, 0.98, tierFrac));
         caprockMask = Math.max(scarpBand, smoothstep(0.74, 0.94, tierFrac));
         effHard = Math.max(effHard, 0.96 * mW * caprockMask);
-        h = lerp(rawBase, Math.max(8, mesaStepped - boxCanyon), mW * 0.86);
+        h = lerp(rawBase, Math.max(8, mesaStepped - boxCanyon), mW * 0.90);
       }
       if (aW > 0.01 && baseE > 22) {
         const alpWarpX = wx + 85 * fbm2(wx * 0.003, wz * 0.003, seed + 6193, 2);

@@ -368,7 +368,7 @@ async function main() {
 
     const captures = [];
     for (const provId of PROVINCE_TARGETS) {
-      for (const [viewLabel, aglM] of [["low", 14], ["high", 195]]) {
+      for (const [viewLabel, aglM] of [["low", 10], ["high", 195]]) {
         const tel = await browser.evalJs(`
           window.__flythroughLab.jumpToProvince(${JSON.stringify(provId)}, ${aglM});
           window.__flythroughLab.stepFrames(16, 1 / 60);

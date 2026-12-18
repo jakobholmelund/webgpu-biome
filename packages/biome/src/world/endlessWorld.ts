@@ -7,7 +7,7 @@
 import * as THREE from "three/webgpu";
 import { ALL_FLORA_SPECIES, FLORA_STRIDE, type Flora, createFlora } from "webgpu-flora";
 import { ALL_ROCK_SPECIES, ROCK_STRIDE, type Rocks, createRocks } from "webgpu-rocks";
-import { type Grass, createGrass } from "webgpu-grass";
+import { DEFAULT_LAYERS, type Grass, createGrass } from "webgpu-grass";
 import {
   ALL_SPECIES,
   TREE_STRIDE,
@@ -341,7 +341,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     },
   });
 
-  const grassSources = createEndlessGrassSources(256, 128);
+  const grassSources = createEndlessGrassSources(320, 160);
   const grassSpecies = buildEndlessGrassSpecies();
   const grass = createGrass({
     height: grassSources.heightSource,
@@ -349,6 +349,23 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     species: grassSpecies,
     noise: noiseTex,
     livingFields: true,
+    layers: {
+      ...DEFAULT_LAYERS,
+      wide: { count: 332, spacing: 0.14, blades: 4, range: 24 },
+      far: { count: 320, spacing: 0.44, blades: 9, range: 72 },
+      farAhead: 36,
+    },
+    transitions: {
+      heightThinFrom: 26,
+      heightThinLeast: 0.65,
+      tuftWidthScale: 1.75,
+      tuftMinWidth: 0.009,
+      tuftWidenMax: 3.5,
+      tuftsToGroundStart: 0.76,
+      tuftsToGroundEnd: 0.99,
+      horizonStart: 52,
+      horizonEnd: 78,
+    },
   });
 
   const particles: BiomeParticles = createBiomeParticles({ recipeId: "woodlandMeadow" });
@@ -697,7 +714,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       const fwdX = Math.sin(flight.headingRad);
       const fwdZ = Math.cos(flight.headingRad);
-      atlas.enqueueAround(flight.worldX, flight.worldZ, 3, fwdX, fwdZ);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 4, fwdX, fwdZ);
       atlas.stepQueueGpu(48);
       syncUpgradedGpuTiles(paused);
 
@@ -1029,10 +1046,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     jumpToProvince(provinceId, aglM) {
       const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
-      atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
       if (atlas.hasGpuDevice()) {
-        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 2);
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 4);
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 4);
       } else {
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);
       }
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
@@ -1087,7 +1105,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         }
       }
 
-      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
+      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, atlas.hasGpuDevice() ? 5 : 3);
       vsmShadows.invalidateAll();
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       distantForest.update(
@@ -1112,14 +1130,15 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       flight.jumpTo(worldX, worldZ, aglM, sampler, headingRad);
       if (pitchRad !== undefined) flight.pitchRad = pitchRad;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
-      atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
       if (atlas.hasGpuDevice()) {
-        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 2);
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 4);
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 4);
       } else {
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);
       }
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
-      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 3);
+      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, atlas.hasGpuDevice() ? 5 : 3);
       vsmShadows.invalidateAll();
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       distantForest.update(

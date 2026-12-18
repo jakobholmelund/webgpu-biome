@@ -735,16 +735,41 @@ export function createEndlessTerrainClipmap(
     );
     const canopyBumpX = mul(mul(sub(crownW1, float(0.5)), float(0.32)), carpetVis);
     const canopyBumpZ = mul(mul(sub(crownW2, float(0.5)), float(0.32)), carpetVis);
-    const bumpX = add(mul(scanNrmXY.x, detailFade), add(canopyBumpX, mul(gullyDx, mul(nearMicroFade, float(0.14)))));
-    const bumpZ = add(mul(scanNrmXY.y, detailFade), add(canopyBumpZ, mul(gullyDz, mul(nearMicroFade, float(0.14)))));
+
+    // Aeolian wind-rippled desert sand normals on open sandy flats + mid-field meadow grass turf waves
+    const sandRippleFade = mul(
+      mul(smoothstep(float(0.52), float(0.84), aridity), sub(float(1), smoothstep(float(65), float(155), fDist))),
+      sub(float(1), max(rockHeightBlend, smoothstep(float(0.18), float(0.38), slope))),
+    );
+    const sandWaveCoord = add(mul(wFragX, float(3.4)), add(mul(wFragZ, float(1.75)), mul(microPatch, float(2.2))));
+    const sandRippleX = mul(cos(sandWaveCoord), mul(sandRippleFade, float(0.13)));
+    const sandRippleZ = mul(cos(sandWaveCoord), mul(sandRippleFade, float(0.068)));
+
+    const meadowWaveFade = mul(
+      mul(sub(float(1), smoothstep(float(0.18), float(0.46), aridity)), sub(float(1), rockHeightBlend)),
+      mul(smoothstep(float(28), float(65), fDist), sub(float(1), smoothstep(float(175), float(260), fDist))),
+    );
+    const turfPhase = add(mul(wFragX, float(0.48)), add(mul(wFragZ, float(0.28)), mul(microPatch, float(1.6))));
+    const turfWaveX = mul(sin(turfPhase), mul(meadowWaveFade, float(0.075)));
+    const turfWaveZ = mul(cos(mul(turfPhase, float(0.82))), mul(meadowWaveFade, float(0.055)));
+
+    const bumpX = add(
+      mul(scanNrmXY.x, detailFade),
+      add(canopyBumpX, add(mul(gullyDx, mul(nearMicroFade, float(0.14))), add(sandRippleX, turfWaveX))),
+    );
+    const bumpZ = add(
+      mul(scanNrmXY.y, detailFade),
+      add(canopyBumpZ, add(mul(gullyDz, mul(nearMicroFade, float(0.14))), add(sandRippleZ, turfWaveZ))),
+    );
     const pertNrm = vec3(add(terrainNrm.x, bumpX), max(float(0.28), terrainNrm.y), add(terrainNrm.z, bumpZ));
     mat.normalNode = normalize(transformNormalToView(normalize(pertNrm)));
 
-    // High-peak alpine snowline (cooler high alpine peaks hold snow; warm/temperate valleys stay snow-free)
-    const snowThresh = add(float(156), add(mul(insol, float(40)), mul(lithWarmth, float(115))));
+    // High-peak alpine snowline with steep wind-scoured rock ribs protruding through snowfields
+    const snowThresh = add(float(152), add(mul(insol, float(40)), mul(lithWarmth, float(115))));
+    const snowShedSlope = smoothstep(float(0.14), float(0.34), add(slope, mul(sub(macroPatch, float(0.5)), float(0.08))));
     const snowMask = mul(
       smoothstep(snowThresh, add(snowThresh, float(26)), elev),
-      sub(float(1), smoothstep(float(0.35), float(0.62), slope)),
+      sub(float(1), snowShedSlope),
     );
     albedo = mix(albedo, vec3(0.86, 0.89, 0.94), clamp(snowMask, float(0), float(0.95)));
 
@@ -795,12 +820,12 @@ export function createEndlessTerrainClipmap(
     // Supply true linear albedo modulated only by terrain/cloud/crown shadow + contact AO (no double nDotL/shadeTint multiply).
     const directMask = mul(cloudShadow, mul(terrainSun, localCrownSun));
     const ambientOcclusion = mul(localContactAo, farCanopyGroundAo);
-    const shadowFloor = mix(float(0.24), float(0.34), smoothstep(float(0.4), float(0.85), aridity));
+    const shadowFloor = mix(float(0.21), float(0.30), smoothstep(float(0.4), float(0.85), aridity));
     const shadowHue = mix(vec3(0.80, 0.89, 1.06), vec3(1.0), directMask);
     const visibility = mul(mix(shadowFloor, float(1.0), directMask), mix(float(0.70), float(1.0), ambientOcclusion));
     const shaded = mul(mul(albedo, visibility), shadowHue);
 
-    // Physical Hillaire SkyViewLUT aerial perspective + low gorge valley mist
+    // Physical Hillaire SkyViewLUT aerial perspective + delayed near clarity + low gorge valley mist
     const viewVec = sub(positionWorld, cameraPosition);
     const viewDist = length(viewVec);
     const viewDir = div(viewVec, max(viewDist, float(0.001)));
@@ -811,7 +836,8 @@ export function createEndlessTerrainClipmap(
     const fallbackFogCol = mul(uHorizTint, float(0.46));
     const inScatterCol = mix(fallbackFogCol, lutSkyCol, uSkyViewOn);
 
-    const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
+    const fogDist = max(float(0), sub(viewDist, float(180)));
+    const fogFactor = clamp(sub(float(1), exp(mul(fogDist, float(-0.00014)))), float(0), float(0.88));
     const gorgeMist = mul(riverProx, mul(smoothstep(float(40), float(380), viewDist), add(float(0.35), mul(uMist, float(0.65)))));
     const mistBand = max(
       mul(
