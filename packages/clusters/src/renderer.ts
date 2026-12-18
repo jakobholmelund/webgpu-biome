@@ -218,6 +218,8 @@ export interface ClusterBiomeEnvironment {
   useBiomePbr?: boolean;
   useScans?: boolean;
   useSkyLut?: boolean;
+  skyLutLinearHdr?: boolean;
+  skyLutGain?: number;
   useShadowMap?: boolean;
   useCascade?: boolean;
   cascadeReversedDepth?: boolean;
@@ -1523,9 +1525,11 @@ export class ClusterRenderer {
       (env.cascadeReversedDepth ? 32 : 0) |
       (env.useVsm ? 64 : 0) |
       (env.vsmCanopyTransmittance ? 128 : 0) |
-      (this.hasTreeMaterials ? 256 : 0);
+      (this.hasTreeMaterials ? 256 : 0) |
+      (env.skyLutLinearHdr ? 512 : 0);
     u[52] = flags >>> 0;
-    u[53] = 0; u[54] = 0; u[55] = 0;
+    f[53] = env.skyLutLinearHdr ? (env.skyLutGain ?? 0.24) : 0;
+    u[54] = 0; u[55] = 0;
 
     if (env.useVsm && env.vsmBasisU && env.vsmBasisV) {
       f[56] = env.vsmBasisU[0]; f[57] = env.vsmBasisU[1]; f[58] = env.vsmBasisU[2]; f[59] = env.vsmDepthX ?? 160;

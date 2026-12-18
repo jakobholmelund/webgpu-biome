@@ -3160,12 +3160,25 @@ fn applyBiomeAir(colour: vec3f, worldPos: vec3f, camPos: vec3f, biomeFlags: u32)
   let trans = exp(-uBiomeEnv.betaExt.xyz * effDist);
 
   let skyDir = normalize(vec3f(dir.x, max(dir.y, 0.02), dir.z));
-  let az = atan2(skyDir.z, skyDir.x);
-  let u = fract(az * 0.15915494 + 1.0);
-  let s = select(-1.0, 1.0, skyDir.y >= 0.0) * sqrt(max(0.0, abs(skyDir.y)));
-  let v = clamp(s * 0.5 + 0.5, 0.008, 0.992);
-  let enc = textureSampleLevel(skyLutTex, rockSampler, vec2f(u, v), 0.0).rgb;
-  let inscatter = enc / max(vec3f(1.0) - enc, vec3f(0.01));
+  var inscatter: vec3f;
+  if ((biomeFlags & 512u) != 0u) {
+    let azim = atan2(skyDir.x, skyDir.z);
+    let hu = fract(azim * 0.15915494 + 0.5);
+    let horiz = max(1e-5, length(skyDir.xz));
+    let elev = atan2(skyDir.y, horiz);
+    let signE = select(-1.0, 1.0, elev >= 0.0);
+    let vRaw = 0.5 + 0.5 * signE * sqrt(abs(elev) / 1.5707963);
+    let hv = clamp(vRaw * (107.0 / 108.0) + (0.5 / 108.0), 0.005, 0.995);
+    let lutGain = max(0.01, bitcast<f32>(uBiomeEnv.flags.y));
+    inscatter = clamp(textureSampleLevel(skyLutTex, rockSampler, vec2f(hu, hv), 0.0).rgb * lutGain, vec3f(0.02), vec3f(1.6));
+  } else {
+    let az = atan2(skyDir.z, skyDir.x);
+    let u = fract(az * 0.15915494 + 1.0);
+    let s = select(-1.0, 1.0, skyDir.y >= 0.0) * sqrt(max(0.0, abs(skyDir.y)));
+    let v = clamp(s * 0.5 + 0.5, 0.008, 0.992);
+    let enc = textureSampleLevel(skyLutTex, rockSampler, vec2f(u, v), 0.0).rgb;
+    inscatter = enc / max(vec3f(1.0) - enc, vec3f(0.01));
+  }
   return colour * trans + inscatter * (vec3f(1.0) - trans);
 }
 

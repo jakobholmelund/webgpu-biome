@@ -137,6 +137,8 @@ const _drawSize = new THREE.Vector2();
 
 function gpuTexOf(renderer: THREE.WebGPURenderer, tex: THREE.Texture | null | undefined, init = false): GPUTexture | null {
   if (!tex) return null;
+  const extSrc = (tex as unknown as { sourceTexture?: GPUTexture }).sourceTexture;
+  if (extSrc) return extSrc;
   if (init) {
     (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(tex);
   }
@@ -654,7 +656,9 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       const drawH = Math.max(1, Math.round(_drawSize.y));
 
       // Upload/sync Three.js biome textures into GPU when versions advance.
-      if (env.skyLut.version !== lastSkyVersion) {
+      if ((env.skyLut as unknown as { isExternalTexture?: boolean }).isExternalTexture) {
+        // ExternalTexture directly wraps a GPUTexture; skip Three texture init/upload
+      } else if (env.skyLut.version !== lastSkyVersion) {
         lastSkyVersion = env.skyLut.version;
         gpuTexOf(renderer, env.skyLut, true);
       } else {

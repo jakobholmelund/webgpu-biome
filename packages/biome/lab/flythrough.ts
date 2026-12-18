@@ -73,10 +73,10 @@ async function bootFlythrough() {
   const post = createBiomePostPipeline(renderer, scene, camera, {
     enabled: query.get("post") !== "0",
     ao: true,
-    aoStrength: 0.44,
+    aoStrength: 0.50,
     contactShadows: true,
-    godRays: 0.30,
-    bloom: 0.10,
+    godRays: 0.42,
+    bloom: 0.14,
     autoExposure: true,
     toneMapping: "agx",
   });

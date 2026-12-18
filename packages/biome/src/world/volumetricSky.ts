@@ -97,24 +97,26 @@ export interface SkyPresetSpec {
   isNight: boolean;
 }
 
+export const SKY_HDR_GAIN = 0.24;
+
 export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
   "golden-cumulus": {
     id: "golden-cumulus",
     label: "Golden Hour",
-    sunElevationDeg: 22,
+    sunElevationDeg: 14,
     sunAzimuthDeg: 222,
-    sunIntensity: 1.55,
-    skyTint: [0.042, 0.18, 0.64],
-    horizonTint: [1.22, 0.44, 0.14],
-    sunColor: [1.4, 0.86, 0.42],
+    sunIntensity: 1.72,
+    skyTint: [0.032, 0.16, 0.72],
+    horizonTint: [1.46, 0.56, 0.18],
+    sunColor: [1.48, 0.88, 0.42],
     groundAlbedo: [0.34, 0.21, 0.12],
-    rayleighScale: 1.42,
-    mieScale: 0.62,
-    ozoneScale: 2.15,
-    sunIlluminance: 31.0,
+    rayleighScale: 1.44,
+    mieScale: 0.76,
+    ozoneScale: 2.25,
+    sunIlluminance: 36.0,
     multiScatterFactor: 0.84,
-    ambientLift: 1.18,
-    haloStrength: 0.95,
+    ambientLift: 1.12,
+    haloStrength: 1.15,
     starVisibility: 0.0,
     brightnessCeiling: 0.98,
     isNight: false,
@@ -122,20 +124,20 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
   "daylight-summer": {
     id: "daylight-summer",
     label: "Summer Daylight",
-    sunElevationDeg: 42,
+    sunElevationDeg: 40,
     sunAzimuthDeg: 195,
-    sunIntensity: 1.65,
-    skyTint: [0.036, 0.18, 0.68],
-    horizonTint: [0.4, 0.64, 0.96],
-    sunColor: [1.28, 1.2, 1.08],
+    sunIntensity: 1.75,
+    skyTint: [0.028, 0.18, 0.76],
+    horizonTint: [0.42, 0.68, 0.98],
+    sunColor: [1.32, 1.22, 1.06],
     groundAlbedo: [0.22, 0.24, 0.24],
-    rayleighScale: 1.36,
-    mieScale: 0.36,
-    ozoneScale: 1.45,
-    sunIlluminance: 26.0,
+    rayleighScale: 1.46,
+    mieScale: 0.34,
+    ozoneScale: 1.55,
+    sunIlluminance: 31.0,
     multiScatterFactor: 0.85,
-    ambientLift: 1.24,
-    haloStrength: 0.35,
+    ambientLift: 1.16,
+    haloStrength: 0.38,
     starVisibility: 0.0,
     brightnessCeiling: 0.98,
     isNight: false,
@@ -145,18 +147,18 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
     label: "Silver Lining",
     sunElevationDeg: 16,
     sunAzimuthDeg: 220,
-    sunIntensity: 1.52,
-    skyTint: [0.028, 0.11, 0.38],
-    horizonTint: [0.34, 0.48, 0.72],
-    sunColor: [1.34, 1.28, 1.18],
+    sunIntensity: 1.66,
+    skyTint: [0.022, 0.10, 0.42],
+    horizonTint: [0.36, 0.50, 0.76],
+    sunColor: [1.38, 1.30, 1.18],
     groundAlbedo: [0.18, 0.2, 0.24],
-    rayleighScale: 1.18,
-    mieScale: 0.54,
-    ozoneScale: 1.65,
-    sunIlluminance: 34.0,
+    rayleighScale: 1.22,
+    mieScale: 0.58,
+    ozoneScale: 1.75,
+    sunIlluminance: 38.0,
     multiScatterFactor: 0.88,
-    ambientLift: 1.02,
-    haloStrength: 1.15,
+    ambientLift: 0.98,
+    haloStrength: 1.32,
     starVisibility: 0.0,
     brightnessCeiling: 0.96,
     isNight: false,
@@ -1658,7 +1660,7 @@ export function sampleSkyViewLutTsl(
   const vRaw = add(float(0.5), mul(mul(float(0.5), signE), sqrt(div(abs(elev), float(Math.PI * 0.5)))));
   const v = clamp(add(mul(vRaw, float(107 / 108)), float(0.5 / 108)), float(0.005), float(0.995));
   const rawRgb = skyTexNode.sample(vec2(u, v)).level(float(0)).rgb;
-  return mul(rawRgb, float(0.14));
+  return mul(rawRgb, float(SKY_HDR_GAIN));
 }
 
 const _fwd = new THREE.Vector3();
@@ -1688,7 +1690,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
   placeholderBsm.needsUpdate = true;
 
   const uSkySize = uniform(new THREE.Vector2(1, 1));
-  const uSkyGain = uniform(0.14); // aligns Tripmosphere radiometric sky (~12 HDR) to Three.js scene exposure
+  const uSkyGain = uniform(SKY_HDR_GAIN); // aligns Tripmosphere radiometric sky (~12 HDR) to Three.js scene exposure
 
   const skyGeo = new THREE.BufferGeometry();
   skyGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));

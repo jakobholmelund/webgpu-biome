@@ -354,9 +354,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const particles: BiomeParticles = createBiomeParticles({ recipeId: "woodlandMeadow" });
   const rain: EndlessRain = createEndlessRain();
 
-  const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.5);
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 3.05);
   sunLight.castShadow = false;
-  const hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b3528, 0.95);
+  const hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b3528, 0.56);
 
   const object = new THREE.Group();
   object.name = "endless-biome-world";
@@ -749,10 +749,10 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       sunLight.position.set(sunDir[0] * 200, sunDir[1] * 200, sunDir[2] * 200);
       sunLight.color.setRGB(sunTint[0], sunTint[1], sunTint[2]);
-      sunLight.intensity = preset.isNight ? 0.65 : 2.35;
+      sunLight.intensity = preset.isNight ? 0.65 : 3.05;
       hemiLight.color.setRGB(shadeTint[0] * 1.4, shadeTint[1] * 1.4, shadeTint[2] * 1.4);
       hemiLight.groundColor.setRGB(preset.groundAlbedo[0] * 1.35, preset.groundAlbedo[1] * 1.25, preset.groundAlbedo[2] * 1.15);
-      hemiLight.intensity = preset.isNight ? 0.45 : 0.95;
+      hemiLight.intensity = preset.isNight ? 0.32 : 0.56;
 
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
       if (sky.beerShadowTex instanceof THREE.ExternalTexture) {

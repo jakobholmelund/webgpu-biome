@@ -56,7 +56,7 @@ import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { hash2Vec, hash2f } from "./noise.ts";
 import { type Layer2StandTile, type WorldEnvSampler } from "./standSolver.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
-import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
+import { SKY_HDR_GAIN, sampleSkyViewLutTsl } from "./volumetricSky.ts";
 import { type EndlessVsmShadows } from "./vsmWorldShadows.ts";
 
 export interface DistantForestEnv {
@@ -148,21 +148,21 @@ const GPU_BUF_STORAGE_DST = 0x0080 | 0x0008;
 
 const ENDLESS_CLUSTER_TREE_MATERIALS: readonly ClusterTreeMaterial[] = [
   // 0: Pacific/montane deep conifer (calibrated to linear webgpu-trees Douglas fir / cedar)
-  { leafColor: [0.028, 0.068, 0.024], barkColor: [0.12, 0.08, 0.055], throughTint: [0.10, 0.17, 0.04], sigmaVert: 1.05, undersideFlash: 0.06, transmittance: 0.32 },
-  // 1: Alpine open larch (olive-emerald needle)
-  { leafColor: [0.058, 0.095, 0.028], barkColor: [0.14, 0.10, 0.07], throughTint: [0.18, 0.22, 0.05], sigmaVert: 0.92, undersideFlash: 0.08, transmittance: 0.40 },
+  { leafColor: [0.036, 0.084, 0.024], barkColor: [0.12, 0.08, 0.055], throughTint: [0.12, 0.20, 0.045], sigmaVert: 1.05, undersideFlash: 0.06, transmittance: 0.34 },
+  // 1: Alpine open larch (warm olive-emerald needle)
+  { leafColor: [0.070, 0.116, 0.028], barkColor: [0.14, 0.10, 0.07], throughTint: [0.20, 0.25, 0.05], sigmaVert: 0.92, undersideFlash: 0.08, transmittance: 0.42 },
   // 2: Warm Mediterranean/canyon pine
-  { leafColor: [0.042, 0.078, 0.030], barkColor: [0.17, 0.11, 0.075], throughTint: [0.13, 0.19, 0.05], sigmaVert: 0.88, undersideFlash: 0.08, transmittance: 0.36 },
-  // 3: Temperate broadleaf (oak / beech / maple)
-  { leafColor: [0.052, 0.102, 0.030], barkColor: [0.13, 0.10, 0.07], throughTint: [0.15, 0.24, 0.05], sigmaVert: 0.78, undersideFlash: 0.10, transmittance: 0.45 },
+  { leafColor: [0.052, 0.094, 0.030], barkColor: [0.17, 0.11, 0.075], throughTint: [0.15, 0.21, 0.05], sigmaVert: 0.88, undersideFlash: 0.08, transmittance: 0.38 },
+  // 3: Temperate broadleaf (oak / beech / maple matched to near webgpu-trees foliage)
+  { leafColor: [0.074, 0.134, 0.032], barkColor: [0.13, 0.10, 0.07], throughTint: [0.18, 0.28, 0.055], sigmaVert: 0.78, undersideFlash: 0.10, transmittance: 0.46 },
   // 4: Occasional warm russet accent broadleaf
-  { leafColor: [0.135, 0.082, 0.024], barkColor: [0.14, 0.10, 0.07], throughTint: [0.24, 0.15, 0.04], sigmaVert: 0.80, undersideFlash: 0.08, transmittance: 0.44 },
-  // 5: Pale birch / willow (warm twig undertone for distant SGGX crowns so blue sky fill never washes out)
-  { leafColor: [0.062, 0.104, 0.032], barkColor: [0.16, 0.15, 0.11], throughTint: [0.17, 0.25, 0.06], sigmaVert: 0.76, undersideFlash: 0.12, transmittance: 0.46 },
+  { leafColor: [0.145, 0.088, 0.026], barkColor: [0.14, 0.10, 0.07], throughTint: [0.25, 0.16, 0.04], sigmaVert: 0.80, undersideFlash: 0.08, transmittance: 0.44 },
+  // 5: Pale birch / willow (warm twig undertone so sky fill never turns crowns cyan)
+  { leafColor: [0.082, 0.136, 0.034], barkColor: [0.16, 0.15, 0.11], throughTint: [0.20, 0.28, 0.06], sigmaVert: 0.76, undersideFlash: 0.12, transmittance: 0.48 },
   // 6: Mediterranean holm oak / olive maquis
-  { leafColor: [0.050, 0.074, 0.034], barkColor: [0.16, 0.12, 0.08], throughTint: [0.11, 0.16, 0.05], sigmaVert: 0.84, undersideFlash: 0.12, transmittance: 0.40 },
+  { leafColor: [0.056, 0.084, 0.032], barkColor: [0.16, 0.12, 0.08], throughTint: [0.12, 0.18, 0.05], sigmaVert: 0.84, undersideFlash: 0.12, transmittance: 0.40 },
   // 7: Riparian cottonwood / canyon shrub
-  { leafColor: [0.078, 0.106, 0.036], barkColor: [0.20, 0.16, 0.12], throughTint: [0.17, 0.22, 0.05], sigmaVert: 0.82, undersideFlash: 0.10, transmittance: 0.44 },
+  { leafColor: [0.088, 0.122, 0.036], barkColor: [0.20, 0.16, 0.12], throughTint: [0.19, 0.24, 0.055], sigmaVert: 0.82, undersideFlash: 0.10, transmittance: 0.44 },
 ];
 
 function buildAnnulusShellGeometry(
@@ -939,25 +939,30 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
         );
         const vsmView = opts.vsmShadows?.postShadowView;
         const useVsm = Boolean(vsmView?.vsmEnabled);
+        const liveSkyReady =
+          uSkyViewOn.value > 0.5 &&
+          Boolean((activeSkyViewTex as unknown as { sourceTexture?: unknown }).sourceTexture);
         clusterBridge.renderMainAndFoldHiZ(
           gpuFrame.renderer,
           gpuFrame.camera,
           {
             sunDir: env.sunDir,
-            skyLut: clusterSkyLutTex,
+            skyLut: liveSkyReady ? activeSkyViewTex : clusterSkyLutTex,
             // White placeholderShadow keeps sampleBiomeMacroSun() at 1.0 (avoiding near-camera shelter darkening far stands)
             shadowMap: placeholderShadow,
             cascadeDepthTex: useVsm && vsmView ? (vsmView.vsmPhysicalDepthTex as THREE.DepthTexture) : null,
             vsmPageTableTex: useVsm && vsmView ? vsmView.vsmPageTableTex : null,
             biomeEnv: {
               sunTint: env.sunTint,
-              shadeTint: [env.shadeTint[0] * 0.44, env.shadeTint[1] * 0.46, env.shadeTint[2] * 0.44],
+              shadeTint: [env.shadeTint[0] * 0.34, env.shadeTint[1] * 0.38, env.shadeTint[2] * 0.34],
               wetness: env.wetness ?? 0.2,
               snow: 0,
               hazeScaleHeight: 1600,
               groundElevation: 0,
               aerialStrength: 0.92,
-              sunIntensity: 1.08,
+              skyLutLinearHdr: liveSkyReady,
+              skyLutGain: SKY_HDR_GAIN,
+              sunIntensity: 1.48,
               betaExt: [0.00017, 0.00018, 0.00020],
               mieAnisotropy: 0.72,
               cascadeReversedDepth: useVsm && vsmView ? vsmView.cascadeReversedDepth : Boolean(gpuFrame.renderer.reversedDepthBuffer),

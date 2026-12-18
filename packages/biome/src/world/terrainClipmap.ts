@@ -662,7 +662,7 @@ export function createEndlessTerrainClipmap(
     maxHorizEx = max(maxHorizEx, rayStepAt(130));
     maxHorizEx = max(maxHorizEx, rayStepAt(205));
     maxHorizEx = max(maxHorizEx, rayStepAt(310));
-    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(1.10), maxHorizEx), float(0.32)));
+    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(1.10), maxHorizEx), float(0.56)));
 
     // Local canopy shelter + contact AO + fallback shadow (`localShadowTex`, +/- 320 m) + real-time 16K VSM
     const localShadowUv = clamp(
@@ -687,15 +687,16 @@ export function createEndlessTerrainClipmap(
     const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01, 0.01), vec2(0.99, 0.99)));
     bsmTexNodes.push(bsmNode);
     const bsmRaw = bsmNode.level(float(0));
-    const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.55))), uBsmParams.w);
+    const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.88))), uBsmParams.w);
 
     // Three.js MeshStandardNodeMaterial applies DirectionalLight + HemisphereLight directly to `colorNode`.
     // Supply true linear albedo modulated only by terrain/cloud/crown shadow + contact AO (no double nDotL/shadeTint multiply).
     const directMask = mul(cloudShadow, mul(terrainSun, localCrownSun));
     const ambientOcclusion = mul(localContactAo, farCanopyGroundAo);
-    const shadowFloor = mix(float(0.44), float(0.56), smoothstep(float(0.4), float(0.85), aridity));
+    const shadowFloor = mix(float(0.24), float(0.34), smoothstep(float(0.4), float(0.85), aridity));
+    const shadowHue = mix(vec3(0.80, 0.89, 1.06), vec3(1.0), directMask);
     const visibility = mul(mix(shadowFloor, float(1.0), directMask), mix(float(0.70), float(1.0), ambientOcclusion));
-    const shaded = mul(albedo, visibility);
+    const shaded = mul(mul(albedo, visibility), shadowHue);
 
     // Physical Hillaire SkyViewLUT aerial perspective + low gorge valley mist
     const viewVec = sub(positionWorld, cameraPosition);

@@ -483,8 +483,9 @@ export function createBiomePostPipeline(
 
       const rawFinal = volRgb.mul(uExposure).toConst();
       const finLum = dot(rawFinal, vec3(0.2126, 0.7152, 0.0722));
-      const toeCurve = mix(float(0.88), float(1.04), smoothstep(float(0.0), float(0.24), finLum));
-      return vec4(rawFinal.mul(toeCurve), base.a);
+      const toeCurve = mix(float(0.84), float(1.08), smoothstep(float(0.0), float(0.30), finLum));
+      const splitTint = mix(vec3(0.95, 0.99, 1.05), vec3(1.05, 1.01, 0.95), smoothstep(float(0.08), float(0.65), finLum));
+      return vec4(rawFinal.mul(toeCurve).mul(splitTint), base.a);
     })();
 
     if (!pipeline) pipeline = new THREE.RenderPipeline(renderer);
