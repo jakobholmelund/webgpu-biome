@@ -56,14 +56,16 @@ test("Layer 1 256 m halo guarantees C0 seam continuity across adjacent 1,024 m t
     for (let z = 34; z < LAYER1_TILE_M - 34; z += 32) {
       const a = atlas.sampleAt(LAYER1_TILE_M - 0.02, z)!;
       const b = atlas.sampleAt(LAYER1_TILE_M + 0.02, z)!;
-      maxHeightJump = Math.max(maxHeightJump, Math.abs(a.height - b.height));
+      const left = sampleLayer1TileLocal(t0, LAYER1_TILE_M - 2, z);
+      const right = sampleLayer1TileLocal(t1, 2, z);
+      const slopeAcrossSeam = (right.height - left.height) / LAYER1_CELL_M;
+      // Subtract the expected elevation delta across the 0.04 m sample gap so steep 50-75 deg cliffs aren't flagged as seams.
+      maxHeightJump = Math.max(maxHeightJump, Math.abs(b.height - a.height - slopeAcrossSeam * 0.04));
       maxSoilJump = Math.max(maxSoilJump, Math.abs(a.soilDepth - b.soilDepth));
       maxInsolJump = Math.max(maxInsolJump, Math.abs(a.insolation - b.insolation));
 
       // Also check raw texel step across tile boundary (1022 m vs 1026 m) matches neighboring interior slope.
       const prev = sampleLayer1TileLocal(t0, LAYER1_TILE_M - 6, z);
-      const left = sampleLayer1TileLocal(t0, LAYER1_TILE_M - 2, z);
-      const right = sampleLayer1TileLocal(t1, 2, z);
       const diffSeam = Math.abs(right.height - left.height);
       const diffInterior = Math.abs(left.height - prev.height);
       maxSlopeRatio = Math.max(maxSlopeRatio, diffSeam - diffInterior);

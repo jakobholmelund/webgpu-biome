@@ -203,8 +203,8 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (!valid) { return; }
   flowOut[i] = clamp(q, 0.0, 32.0);
 
-  // Differential stream-power incision (hard granite/basalt resists; soft sandstone/alluvium cuts valleys)
-  let resist = 1.0 - 0.72 * clamp(c.hardness, 0.0, 1.0);
+  // Differential stream-power incision (hard granite/basalt/caprock strongly resists; soft alluvium cuts valleys)
+  let resist = 1.0 - 0.90 * clamp(c.hardness, 0.0, 1.0);
   let submerged = select(0.0, 1.0, c.waterY > -9000.0 && hC <= c.waterY + 0.15);
   if (submerged < 0.5 && c.bedrockH > 0.2) {
     let streamPower = params.erodibility * resist * sqrt(q) * clamp(maxDrop, 0.0, 1.6);
@@ -223,7 +223,7 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Thermal talus relaxation between angle of repose and adaptive cliff scarp threshold
-    let cliffCap = mix(1.22, 0.94, clamp((c.hardness - 0.45) * 1.8, 0.0, 1.0));
+    let cliffCap = mix(1.25, 0.78, clamp((c.hardness - 0.42) * 1.85, 0.0, 1.0));
     if (maxDrop > c.talusTan && maxDrop < cliffCap) {
       let excess = (hC - lowNeighborH) - c.talusTan * params.cellM;
       let moveT = clamp(excess * params.talusGain * 0.25, 0.0, 0.45);
@@ -305,7 +305,7 @@ fn stepErosion(
   let q = max(0.01, c.precip * 0.35 + neighborInflow * 0.72);
   flowOut[i] = clamp(q, 0.0, 32.0);
 
-  let resist = 1.0 - 0.72 * clamp(c.hardness, 0.0, 1.0);
+  let resist = 1.0 - 0.90 * clamp(c.hardness, 0.0, 1.0);
   let submerged = select(0.0, 1.0, c.waterY > -9000.0 && hC <= c.waterY + 0.15);
   if (submerged < 0.5 && c.bedrockH > 0.2) {
     let streamPower = params.erodibility * resist * sqrt(q) * clamp(maxDrop, 0.0, 1.6);
@@ -322,7 +322,7 @@ fn stepErosion(
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
 
-    let cliffCap = mix(1.22, 0.94, clamp((c.hardness - 0.45) * 1.8, 0.0, 1.0));
+    let cliffCap = mix(1.25, 0.78, clamp((c.hardness - 0.42) * 1.85, 0.0, 1.0));
     if (maxDrop > c.talusTan && maxDrop < cliffCap) {
       let excess = (hC - lowNeighborH) - c.talusTan * params.cellM;
       let moveT = clamp(excess * params.talusGain * 0.25, 0.0, 0.45);
@@ -680,12 +680,12 @@ function buildWorldAlignedMacroLattice(evalX0: number, evalZ0: number, evalSpanM
       dipTan[k] = Math.tan(m.dipRad);
 
       const lithBoost =
-        m.lithology === "redSandstone" ? 1.0 : m.secondaryLithology === "redSandstone" ? 0.55 : 0.16;
+        m.lithology === "redSandstone" ? 1.0 : m.secondaryLithology === "redSandstone" ? 0.58 : 0.16;
       mesaW[k] = clamp01(
-        smoothstep(5.5, 11.5, m.tempC) * smoothstep(0.48, 0.20, m.precipitation) * smoothstep(0.92, 0.58, m.uplift) * lithBoost,
+        smoothstep(2.5, 7.0, m.tempC) * smoothstep(0.52, 0.16, m.precipitation) * smoothstep(0.95, 0.48, m.uplift) * lithBoost,
       );
-      alpineW[k] = clamp01(smoothstep(0.40, 0.78, m.uplift) * smoothstep(10, 0, m.tempC));
-      karstW[k] = clamp01(smoothstep(10, 17, m.tempC) * smoothstep(0.24, 0.50, m.precipitation) * smoothstep(0.68, 0.42, m.precipitation));
+      alpineW[k] = clamp01(smoothstep(0.36, 0.76, m.uplift) * smoothstep(10, 0, m.tempC));
+      karstW[k] = clamp01(smoothstep(10, 17, m.tempC) * smoothstep(0.02, 0.28, m.precipitation) * smoothstep(0.68, 0.42, m.precipitation));
       gorgeW[k] = clamp01(smoothstep(0.52, 0.86, m.precipitation) * smoothstep(0.22, 0.65, m.uplift));
 
       if (k === 0) {
@@ -830,8 +830,9 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
         (ridgedFbm2(wx * 0.015, wz * 0.015, seed + 5309, 2) - 0.35) * 4.5 * smoothstep(6, 55, baseE) * (0.4 + 0.6 * hard);
       const mesoRoll = fbm2(wx * 0.0095, wz * 0.0095, seed + 5209, 3) * 7.2 * smoothstep(-4, 18, baseE);
       const dipCoord = wx * ss - wz * sc;
-      const strataPhase = (baseE + dipCoord * dTan) * sFreq;
-      const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard) * (1 - 0.92 * aW);
+      const strataWarp = fbm2(wx * 0.0082, wz * 0.0082, seed + 5417, 2) * 11.5;
+      const strataPhase = (baseE + dipCoord * dTan + strataWarp) * sFreq;
+      const benchMask = smoothstep(8, 38, baseE) * (0.45 + 0.55 * hard) * (1 - 0.92 * aW) * (1 - 0.85 * gW);
       const strataStep =
         Math.tanh(Math.sin(strataPhase) * (2.2 + 1.1 * mW + 0.8 * kW)) * sAmp * (0.58 + 0.45 * mW + 0.30 * kW) * benchMask;
 
@@ -839,52 +840,60 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       let h = rawBase;
       let effHard = hard;
       let caprockMask = 0;
+      let initTalus = 0;
 
       if (mW > 0.01) {
-        const mesaWarpX = wx + 110 * fbm2(wx * 0.0022, wz * 0.0022, seed + 6073, 2);
-        const mesaWarpZ = wz + 110 * fbm2(wx * 0.0022 + 5.7, wz * 0.0022 - 3.4, seed + 6089, 2);
-        const mesaTableH = rawBase + Math.max(0, 0.55 + 0.85 * fbm2(mesaWarpX * 0.0019, mesaWarpZ * 0.0019, seed + 6097, 3)) * 78 * smoothstep(6, 30, rawBase);
-        const tierH = 38;
-        const mesaPhase = mesaTableH / tierH;
-        const mesaFloor = Math.floor(mesaPhase);
-        const tierFrac = mesaPhase - mesaFloor;
-        const mesaStepped = (mesaFloor + smoothstep(0.64, 0.86, tierFrac)) * tierH;
+        const mesaWarpX = wx + 95 * fbm2(wx * 0.0024, wz * 0.0024, seed + 6073, 2);
+        const mesaWarpZ = wz + 95 * fbm2(wx * 0.0024 + 5.7, wz * 0.0024 - 3.4, seed + 6089, 2);
+        const butteField = clamp01(0.48 + 0.62 * fbm2(mesaWarpX * 0.0024, mesaWarpZ * 0.0024, seed + 6097, 3));
+        const plateauLift = smoothstep(4, 24, rawBase);
+        const tier1 = smoothstep(0.34, 0.41, butteField) * 46;
+        const tier2 = smoothstep(0.60, 0.66, butteField) * 44;
+        const mesaStepped = Math.max(8, rawBase * 0.28 + 14 + (tier1 + tier2) * plateauLift);
         const boxCanyon =
-          smoothstep(0.34, 0.06, Math.abs(fbm2(mesaWarpX * 0.0022, mesaWarpZ * 0.0022, seed + 6101, 2))) *
-          64 *
-          smoothstep(14, 48, mesaTableH);
-        const scarpBand = smoothstep(0.38, 0.64, tierFrac) * (1 - smoothstep(0.86, 0.98, tierFrac));
-        caprockMask = Math.max(scarpBand, smoothstep(0.74, 0.94, tierFrac));
-        effHard = Math.max(effHard, 0.96 * mW * caprockMask);
-        h = lerp(rawBase, Math.max(8, mesaStepped - boxCanyon), mW * 0.90);
+          smoothstep(0.28, 0.12, Math.abs(fbm2(mesaWarpX * 0.0024, mesaWarpZ * 0.0024, seed + 6101, 2))) *
+          54 *
+          smoothstep(14, 42, mesaStepped);
+        const riser1 = smoothstep(0.31, 0.36, butteField) * (1 - smoothstep(0.40, 0.46, butteField));
+        const riser2 = smoothstep(0.57, 0.62, butteField) * (1 - smoothstep(0.65, 0.71, butteField));
+        const topShelf = smoothstep(0.41, 0.46, butteField);
+        caprockMask = Math.max(riser1, riser2, topShelf * 0.85);
+        effHard = Math.max(effHard, 0.97 * mW * caprockMask);
+        const toe1 = smoothstep(0.22, 0.33, butteField) * (1 - smoothstep(0.34, 0.40, butteField));
+        const toe2 = smoothstep(0.49, 0.59, butteField) * (1 - smoothstep(0.60, 0.65, butteField));
+        initTalus = Math.max(initTalus, (toe1 + toe2) * 1.15 * mW);
+        h = lerp(rawBase, Math.max(8, mesaStepped - boxCanyon), mW * 0.95);
       }
-      if (aW > 0.01 && baseE > 22) {
-        const alpWarpX = wx + 85 * fbm2(wx * 0.003, wz * 0.003, seed + 6193, 2);
-        const alpWarpZ = wz + 85 * fbm2(wx * 0.003 - 4.1, wz * 0.003 + 6.3, seed + 6199, 2);
-        const alpineArete =
-          (Math.pow(ridgedFbm2(alpWarpX * 0.0034, alpWarpZ * 0.0034, seed + 6211, 3), 1.24) - 0.20) *
-          46 *
-          smoothstep(22, 110, baseE);
-        const alpineSpurs =
-          (ridgedFbm2(alpWarpX * 0.0078, alpWarpZ * 0.0078, seed + 6229, 2) - 0.34) *
-          14 *
-          smoothstep(35, 130, baseE);
+      if (aW > 0.01 && baseE > 18) {
+        const alpWarpX = wx + 82 * fbm2(wx * 0.0031, wz * 0.0031, seed + 6193, 2);
+        const alpWarpZ = wz + 82 * fbm2(wx * 0.0031 - 4.1, wz * 0.0031 + 6.3, seed + 6199, 2);
+        const r1 = ridgedFbm2(alpWarpX * 0.0035, alpWarpZ * 0.0035, seed + 6211, 4);
+        const r2 = ridgedFbm2(alpWarpX * 0.0072 + 11.4, alpWarpZ * 0.0072 - 7.8, seed + 6229, 3);
+        const alpineArete = (Math.pow(r1, 1.55) - 0.14) * 68 * smoothstep(18, 105, baseE);
+        const alpineHorn = Math.pow(r1 * r2, 1.35) * 44 * smoothstep(48, 145, baseE);
+        const alpineSpurs = (r2 - 0.28) * 20 * smoothstep(28, 120, baseE);
         const alpineCirque =
-          baseE > 42
+          baseE > 38
             ? smoothstep(0.36, 0.08, 0.5 + 0.5 * fbm2(wx * 0.0028, wz * 0.0028, seed + 6253, 2)) *
-              18 *
-              smoothstep(42, 125, baseE)
+              26 *
+              smoothstep(38, 120, baseE)
             : 0;
-        h += (alpineArete + alpineSpurs - alpineCirque) * aW;
+        const crestMask = smoothstep(0.55, 0.85, r1) * smoothstep(68, 138, baseE);
+        effHard = Math.max(effHard, 0.94 * aW * crestMask);
+        h += (alpineArete + alpineHorn + alpineSpurs - alpineCirque) * aW;
       }
       if (kW > 0.01 && baseE > 5) {
-        const karstWarp = fbm2(wx * 0.0055, wz * 0.0055, seed + 6277, 2) * 3.2;
-        const karstScarp = Math.tanh(Math.sin(baseE * 0.20 + dipCoord * 0.025 + karstWarp) * 2.2) * 4.2 * smoothstep(5, 34, baseE);
+        const karstWarp = fbm2(wx * 0.0055, wz * 0.0055, seed + 6277, 2) * 3.8;
+        const karstWave = Math.sin(baseE * 0.19 + dipCoord * 0.025 + karstWarp);
+        const karstScarp = Math.tanh(karstWave * 3.0) * 9.5 * smoothstep(5, 34, baseE);
+        effHard = Math.max(effHard, 0.90 * kW * smoothstep(0.25, 0.72, Math.abs(karstWave)));
         h += karstScarp * kW;
       }
       if (gW > 0.01 && baseE > 4) {
+        const gorgeWarpX = wx + 52 * fbm2(wx * 0.0044, wz * 0.0044, seed + 6301, 2);
+        const gorgeWarpZ = wz + 52 * fbm2(wx * 0.0044 + 7.2, wz * 0.0044 - 5.1, seed + 6307, 2);
         const gorgeRidge =
-          (ridgedFbm2(wx * 0.0052, wz * 0.0052, seed + 6311, 2) - 0.34) * 18 * smoothstep(4, 48, baseE);
+          (ridgedFbm2(gorgeWarpX * 0.0054, gorgeWarpZ * 0.0054, seed + 6311, 3) - 0.32) * 26 * smoothstep(4, 48, baseE);
         h += gorgeRidge * gW;
       }
 
@@ -924,7 +933,7 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       const bed = h - initSoil * 0.45;
       job.bedrock[k] = bed;
       job.soil[k] = initSoil;
-      job.talus[k] = 0;
+      job.talus[k] = initTalus;
       job.waterY[k] = cellWaterY;
       job.hardness[k] = effHard;
       job.precip[k] = prec;
@@ -935,7 +944,7 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       const c8 = k * 8;
       job.initialCells[c8] = bed;
       job.initialCells[c8 + 1] = initSoil;
-      job.initialCells[c8 + 2] = 0;
+      job.initialCells[c8 + 2] = initTalus;
       job.initialCells[c8 + 3] = cellWaterY;
       job.initialCells[c8 + 4] = effHard;
       job.initialCells[c8 + 5] = prec;
@@ -1217,7 +1226,7 @@ export function solveLayer1TileCpu(
         let outB = bC;
         let outS = sC;
         let outT = tC;
-        const resist = 1 - 0.72 * hard;
+        const resist = 1 - 0.90 * hard;
 
         if (!(wY > LAYER1_NO_WATER_Y + 100 && hC <= wY + 0.15) && bC > 0.2) {
           // Stream-power incision proportional to rock erodibility, sqrt(Q), and local slope
@@ -1237,7 +1246,7 @@ export function solveLayer1TileCpu(
           }
 
           // Thermal talus relaxation for over-steepened regolith below adaptive cliff angle
-          const cliffCap = lerp(1.22, 0.94, clamp01((hard - 0.45) * 1.8));
+          const cliffCap = lerp(1.25, 0.78, clamp01((hard - 0.42) * 1.85));
           if (maxDrop > tTan && maxDrop < cliffCap) {
             const excess = (hC - lowNeighborH) - tTan * LAYER1_CELL_M;
             const moveT = Math.max(0, Math.min(0.45, excess * talusGain * 0.25));

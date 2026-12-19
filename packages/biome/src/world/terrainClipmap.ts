@@ -484,10 +484,7 @@ export function createEndlessTerrainClipmap(
       sin(add(mul(wx, float(0.28)), mul(cos(mul(wz, float(0.11))), float(2.2)))),
       cos(mul(wz, float(0.25))),
     );
-    const soilRaw = clamp(tSample.g, float(0), float(2.5));
-    const rockMask = sub(float(1), smoothstep(float(0.05), float(0.22), soilRaw));
-    const strataLedge = mul(sin(mul(tSample.r, float(1.4))), mul(float(0.24), rockMask));
-    const microDisp = mul(add(mul(gullyWave, float(0.22)), strataLedge), nearGullyFade);
+    const microDisp = mul(mul(gullyWave, float(0.18)), nearGullyFade);
 
     const skirtY = attribute("aSkirt", "float");
 
@@ -504,7 +501,7 @@ export function createEndlessTerrainClipmap(
     const fragFarUv = vec2(mul(wFragX, uInvFarSpan), mul(wFragZ, uInvFarSpan));
 
     const cData = (() => {
-      if (spec.id <= 1) return sampleTerrainBicubic(fragUv);
+      if (spec.id <= 2) return sampleTerrainBicubic(fragUv);
       const n = texture(terrainTex, fragUv);
       terrainTexNodes.push(n);
       return n.level(float(0));
@@ -520,15 +517,15 @@ export function createEndlessTerrainClipmap(
     let hD: THREE.Node<"float">;
     let hU: THREE.Node<"float">;
     let gradSpanM: number;
-    if (spec.id <= 1) {
-      const qStepUv = mul(uAtlasTexelUv, float(spec.id === 0 ? 0.25 : 0.5));
+    if (spec.id <= 2) {
+      const qStepUv = mul(uAtlasTexelUv, float(spec.id === 0 ? 0.25 : spec.id === 1 ? 0.5 : 0.85));
       hL = sampleTerrainBicubic(sub(fragUv, vec2(qStepUv, float(0)))).r;
       hR = sampleTerrainBicubic(add(fragUv, vec2(qStepUv, float(0)))).r;
       hD = sampleTerrainBicubic(sub(fragUv, vec2(float(0), qStepUv))).r;
       hU = sampleTerrainBicubic(add(fragUv, vec2(float(0), qStepUv))).r;
-      gradSpanM = LAYER1_CELL_M * (spec.id === 0 ? 0.5 : 1.0);
+      gradSpanM = LAYER1_CELL_M * (spec.id === 0 ? 0.5 : spec.id === 1 ? 1.0 : 1.7);
     } else {
-      const wStepUv = mul(uAtlasTexelUv, float(1.75));
+      const wStepUv = mul(uAtlasTexelUv, float(1.15));
       const hLNode = texture(terrainTex, sub(fragUv, vec2(wStepUv, float(0))));
       const hRNode = texture(terrainTex, add(fragUv, vec2(wStepUv, float(0))));
       const hDNode = texture(terrainTex, sub(fragUv, vec2(float(0), wStepUv)));
@@ -538,7 +535,7 @@ export function createEndlessTerrainClipmap(
       hR = hRNode.level(float(0)).r;
       hD = hDNode.level(float(0)).r;
       hU = hUNode.level(float(0)).r;
-      gradSpanM = LAYER1_CELL_M * 3.5;
+      gradSpanM = LAYER1_CELL_M * 2.3;
     }
     const dhdx = divDiff(hR, hL, gradSpanM);
     const dhdz = divDiff(hU, hD, gradSpanM);
@@ -626,14 +623,17 @@ export function createEndlessTerrainClipmap(
     const rockLumGrain = clamp(add(float(0.48), mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(1.35))), float(0.38), float(1.5));
 
     // Province lithology palettes: basalt/slate <-> granite <-> chalky karst <-> banded terracotta Navajo sandstone
-    const strataPhase = add(mul(elev, float(0.52)), mul(sub(macroPatch, float(0.5)), float(3.8)));
+    const strataWarp = add(mul(sub(macroPatch, float(0.5)), float(6.5)), mul(sub(microPatch, float(0.5)), float(2.6)));
+    const strataPhase = add(mul(elev, float(0.32)), strataWarp);
     const strataBand = mul(float(0.5), add(float(1), sin(strataPhase)));
-    const strataFine = mul(float(0.5), add(float(1), cos(mul(strataPhase, float(2.7)))));
+    const strataFine = mul(float(0.5), add(float(1), cos(mul(strataPhase, float(2.4)))));
 
-    const darkBasaltSlate = mix(vec3(0.11, 0.115, 0.125), vec3(0.21, 0.22, 0.24), strataBand);
-    const coolGranite = mix(vec3(0.26, 0.25, 0.24), vec3(0.40, 0.39, 0.37), strataBand);
-    const chalkyKarst = mix(vec3(0.56, 0.52, 0.44), vec3(0.82, 0.78, 0.68), add(mul(strataBand, float(0.65)), mul(strataFine, float(0.35))));
-    const redSandstone = mix(vec3(0.56, 0.14, 0.045), vec3(0.84, 0.34, 0.12), add(mul(strataBand, float(0.6)), mul(strataFine, float(0.4))));
+    // Non-sedimentary basalt/slate/granite use mottled rock variation (no horizontal zebra stripes on gorge walls)
+    const rockMottle = clamp(add(mul(macroPatch, float(0.62)), mul(crevicePatch, float(0.38))), float(0), float(1));
+    const darkBasaltSlate = mix(vec3(0.16, 0.165, 0.178), vec3(0.28, 0.29, 0.31), rockMottle);
+    const coolGranite = mix(vec3(0.30, 0.29, 0.28), vec3(0.46, 0.45, 0.42), rockMottle);
+    const chalkyKarst = mix(vec3(0.56, 0.52, 0.44), vec3(0.82, 0.78, 0.68), add(mul(strataBand, float(0.45)), mul(strataFine, float(0.25))));
+    const redSandstone = mix(vec3(0.56, 0.16, 0.055), vec3(0.84, 0.36, 0.13), add(mul(strataBand, float(0.58)), mul(strataFine, float(0.42))));
 
     const coolToMid = mix(darkBasaltSlate, coolGranite, smoothstep(float(0.15), float(0.42), lithLum));
     const midToKarst = mix(coolToMid, chalkyKarst, smoothstep(float(0.58), float(0.86), lithLum));
@@ -767,7 +767,7 @@ export function createEndlessTerrainClipmap(
 
     // High-peak alpine snowline with steep wind-scoured rock ribs protruding through snowfields
     const snowThresh = add(float(152), add(mul(insol, float(40)), mul(lithWarmth, float(115))));
-    const snowShedSlope = smoothstep(float(0.14), float(0.34), add(slope, mul(sub(macroPatch, float(0.5)), float(0.08))));
+    const snowShedSlope = smoothstep(float(0.12), float(0.30), add(slope, mul(sub(crevicePatch, float(0.5)), float(0.10))));
     const snowMask = mul(
       smoothstep(snowThresh, add(snowThresh, float(26)), elev),
       sub(float(1), snowShedSlope),
