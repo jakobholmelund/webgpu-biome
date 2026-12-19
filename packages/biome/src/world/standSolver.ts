@@ -425,14 +425,21 @@ export function solveOverstorySkeletonTile(
 
       const l1 = sampler.sampleLayer1(wx, wz);
       if (!l1 || l1.height <= 0.35) continue;
-      if (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15) continue;
+      if (l1.riverDist < 7.2) continue;
+      if (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.42) continue;
       if (l1.slopeDeg > 47 || l1.soilDepth < 0.06) continue;
 
       const macro = sampler.sampleMacro(wx, wz);
       const stand = evaluateStandAt(wx, wz, l1, macro, config);
       const spec = PROVINCES[stand.provinceId];
 
-      const ripProx = 1 - smoothstep(2.5, 22, l1.riverDist);
+      const ripProx = 1 - smoothstep(7.0, 28, l1.riverDist);
+      const gladeWave = 0.5 + 0.5 * fbm2(wx * 0.014 + 3.7, wz * 0.014 - 2.9, seed + 8117, 2);
+      const gladeGate =
+        (stand.provinceId === "temperateBroadleafValley" || stand.provinceId === "pacificCathedralGorge") &&
+        l1.riverDist > 26
+          ? smoothstep(0.24, 0.40, gladeWave)
+          : 1.0;
       const meadowOpen = stand.disturbance === "windthrow" ? 0.38 : stand.disturbance === "screeChute" ? 0.22 : 1.0;
       const spawnGate = hash2f(gx, gz, seed + 8147);
       const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(146, 192, l1.height) : 1;
@@ -442,7 +449,7 @@ export function solveOverstorySkeletonTile(
         treeline *
         smoothstep(0.06, 0.36, precipEff) *
         smoothstep(0.05, 0.24, l1.soilDepth);
-      const uplandSpawn = 0.88 * meadowOpen * climateCarry * spec.canopyCoverScale;
+      const uplandSpawn = 0.88 * meadowOpen * climateCarry * spec.canopyCoverScale * (0.14 + 0.86 * gladeGate);
       const ripSpawn = ripProx * spec.riparianBoost * smoothstep(-3.0, 3.5, macro.tempC);
       if (spawnGate > clamp01(Math.max(uplandSpawn, ripSpawn))) continue;
 
@@ -790,14 +797,21 @@ export function solveLayer3Tile(
 
       const l1 = sampler.sampleLayer1(wx, wz);
       if (!l1 || l1.height <= 0.35) continue;
-      if (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.15) continue;
+      if (l1.riverDist < 7.2) continue;
+      if (l1.waterY > LAYER1_NO_WATER_Y + 100 && l1.height <= l1.waterY + 0.42) continue;
       if (l1.slopeDeg > 47 || l1.soilDepth < 0.06) continue;
 
       const macro = sampler.sampleMacro(wx, wz);
       const stand = evaluateStandAt(wx, wz, l1, macro, config);
       const spec = PROVINCES[stand.provinceId];
 
-      const ripProx = 1 - smoothstep(2.5, 22, l1.riverDist);
+      const ripProx = 1 - smoothstep(7.0, 28, l1.riverDist);
+      const gladeWave = 0.5 + 0.5 * fbm2(wx * 0.014 + 3.7, wz * 0.014 - 2.9, seed + 8117, 2);
+      const gladeGate =
+        (stand.provinceId === "temperateBroadleafValley" || stand.provinceId === "pacificCathedralGorge") &&
+        l1.riverDist > 26
+          ? smoothstep(0.24, 0.40, gladeWave)
+          : 1.0;
       const meadowOpen = stand.disturbance === "windthrow" ? 0.55 : stand.disturbance === "screeChute" ? 0.28 : 1.0;
       const spawnGate = hash2f(gx, gz, seed + 8647);
       const treeline = stand.provinceId === "montaneLarchAlpine" ? 1 - smoothstep(146, 192, l1.height) : 1;
@@ -807,7 +821,7 @@ export function solveLayer3Tile(
         treeline *
         smoothstep(0.06, 0.36, precipEff) *
         smoothstep(0.05, 0.24, l1.soilDepth);
-      const uplandSpawn = 0.62 * meadowOpen * climateCarry * spec.canopyCoverScale;
+      const uplandSpawn = 0.62 * meadowOpen * climateCarry * spec.canopyCoverScale * (0.14 + 0.86 * gladeGate);
       const ripSpawn = ripProx * spec.riparianBoost * 0.72 * smoothstep(-3.0, 3.5, macro.tempC);
       if (spawnGate > clamp01(Math.max(uplandSpawn, ripSpawn))) continue;
 
@@ -1087,8 +1101,9 @@ export function solveLayer3Tile(
         prov.id === "mediterraneanLimestoneKarst" ||
         prov.id === "redRockSandstoneCanyon" ||
         prov.id === "montaneLarchAlpine";
-      const nearNurseHabitat = rockProx > 0.15 || l1.riverDist < 22;
-      const minPatch = openScrubProv ? (nearNurseHabitat ? 0.14 : 0.50) : 0.42;
+      const nearNurseHabitat = rockProx > 0.18 || (l1.riverDist >= 6.5 && l1.riverDist <= 22);
+      const inSunlitGlade = localShelter < 0.42 && macro.precipitation > 0.42;
+      const minPatch = openScrubProv ? (nearNurseHabitat ? 0.14 : 0.50) : inSunlitGlade ? 0.28 : 0.42;
       for (const g of fPool) {
         if (g.minShelter !== undefined && localShelter < g.minShelter * 0.75) continue;
         if (g.maxShelter !== undefined && localShelter > g.maxShelter + 0.18) continue;
@@ -1100,16 +1115,17 @@ export function solveLayer3Tile(
         if (g.clonal) {
           const patch = 0.5 + 0.5 * fbm2(wx * 0.055 + 1.3, wz * 0.055 - 2.1, seed + 9209, 2);
           if (patch < minPatch) continue;
-          w *= smoothstep(minPatch - 0.04, 0.8, patch) * (nearNurseHabitat ? 1.8 : 1.4);
+          w *= smoothstep(minPatch - 0.04, 0.8, patch) * (nearNurseHabitat ? 2.0 : inSunlitGlade ? 1.75 : 1.4);
         } else if (openScrubProv && !nearNurseHabitat && hash2f(gx + 3, gz - 7, seed + 9241) > 0.25) {
           continue;
         }
-        if (g.riparian && (l1.riverDist < 18 || l1.twi > 0.64)) w *= 3.2;
+        if (g.riparian && ((l1.riverDist >= 6.5 && l1.riverDist <= 22) || l1.twi > 0.64)) w *= 3.4;
+        if (rockProx > 0.18 && !g.riparian) w *= 1.45;
         candidates.push({ g, w });
         wSum += w;
       }
       if (candidates.length === 0 || wSum <= 1e-4) continue;
-      if (hash2f(gx, gz, seed + 9277) > (openScrubProv ? 0.84 : 0.68)) continue;
+      if (hash2f(gx, gz, seed + 9277) > (openScrubProv ? 0.84 : inSunlitGlade ? 0.80 : 0.68)) continue;
 
       let roll = hash2f(gx + 5, gz + 9, seed + 9311) * wSum;
       let chosen = candidates[0].g;

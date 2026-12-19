@@ -716,10 +716,12 @@ export function createEndlessWaterSystem(
     const foamOct1 = sin(mul(p1, float(1.18)));
     const foamOct2 = cos(mul(p3, float(1.64)));
     const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.58)), mul(foamOct2, float(0.42)))));
+    const riffleStreak = smoothstep(float(0.32), float(0.86), foamNoise);
+    const speedFoamBoost = clamp(mul(flowSpeed, float(0.24)), float(0.0), float(0.36));
     const riverFoam = clamp(
-      mul(mul(max(foamAttr, mul(shoreFoamBand, float(0.48))), rippleFade), smoothstep(float(0.30), float(0.84), foamNoise)),
+      mul(mul(max(add(foamAttr, speedFoamBoost), mul(shoreFoamBand, float(0.56))), rippleFade), riffleStreak),
       float(0),
-      float(0.88),
+      float(0.90),
     );
     const swashSurf = mul(smoothstep(float(0.55), float(0.04), seaDepthM), add(float(0.55), mul(float(0.45), foamNoise)));
     const breakerWavePhase = sin(add(sub(mul(seaDepthM, float(5.2)), mul(uTime, float(2.4))), mul(foamNoise, float(3.1))));
@@ -737,8 +739,14 @@ export function createEndlessWaterSystem(
       : vec2(float(1), float(0));
     const waterSunVis = mix(float(1), vsmWater.x, vsmWater.y);
 
-    // Real Beer-Lambert per-channel exponential depth absorption over refracted shallow cobble/sand riverbed
-    const cobbleBed = vec3(0.24, 0.21, 0.16);
+    // Real Beer-Lambert per-channel exponential depth absorption over flow-refracted cobble/sand riverbed
+    const refrX = add(wx, mul(rx, mul(riverDepthM, float(0.9))));
+    const refrZ = add(wz, mul(rz, mul(riverDepthM, float(0.9))));
+    const cobbleFade = sub(float(1.0), smoothstep(float(65), float(140), dist));
+    const cobA = sin(add(mul(refrX, float(3.4)), mul(cos(mul(refrZ, float(2.9))), float(1.4))));
+    const cobB = cos(add(mul(refrZ, float(4.3)), mul(sin(mul(refrX, float(3.7))), float(1.3))));
+    const cobTone = add(float(0.82), mul(mul(add(mul(cobA, float(0.5)), mul(cobB, float(0.5))), float(0.34)), cobbleFade));
+    const cobbleBed = mul(vec3(0.24, 0.21, 0.16), cobTone);
     const swashSandBed = vec3(0.28, 0.25, 0.18);
     const litRiverBed = mul(cobbleBed, add(float(0.36), mul(mul(float(0.64), max(float(0.24), uSunDir.y)), waterSunVis)));
     const litSeaBed = mul(swashSandBed, add(float(0.42), mul(mul(float(0.58), max(float(0.24), uSunDir.y)), waterSunVis)));
@@ -784,9 +792,11 @@ export function createEndlessWaterSystem(
     const hazeCol = mix(horizRefl, lutHazeCol, uSkyViewOn);
 
     const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00014)))), float(0), float(0.86));
+    const nearMistRamp = mul(smoothstep(float(24), float(110), dist), sub(float(1), smoothstep(float(280), float(460), dist)));
+    const mistClearCam = smoothstep(float(14), float(28), dist);
     const riverMist = mul(
-      float(isRiver ? 0.12 : isLake ? 0.08 : 0.10),
-      mul(smoothstep(float(110), float(520), dist), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
+      float(isRiver ? 0.16 : isLake ? 0.12 : 0.10),
+      mul(mul(max(nearMistRamp, smoothstep(float(110), float(520), dist)), mistClearCam), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
     );
     surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.88)));
 

@@ -369,19 +369,19 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     layers: {
       ...DEFAULT_LAYERS,
       wide: { count: 288, spacing: 0.15, blades: 4, range: 24 },
-      far: { count: 272, spacing: 0.48, blades: 8, range: 80 },
+      far: { count: 272, spacing: 0.48, blades: 8, range: 82 },
       farAhead: 36,
     },
     transitions: {
-      heightThinFrom: 26,
+      heightThinFrom: 34,
       heightThinLeast: 0.65,
       tuftWidthScale: 1.75,
       tuftMinWidth: 0.009,
       tuftWidenMax: 3.5,
       tuftsToGroundStart: 0.76,
       tuftsToGroundEnd: 0.99,
-      horizonStart: 52,
-      horizonEnd: 78,
+      horizonStart: 56,
+      horizonEnd: 84,
     },
   });
 

@@ -89,6 +89,8 @@ async function bootFlythrough() {
 
   const renderWithPost = (dtS: number) => {
     const pp = world.getPostParams();
+    const lowGladeBoost = 0.56 + Math.min(0.24, pp.shelterAtCam * 0.28);
+    post.setSettings({ godRays: lowGladeBoost });
     post.update({
       sun: pp.sun,
       sunTint: pp.sunTint,
