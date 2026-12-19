@@ -60,6 +60,11 @@ export class FlightDirector {
   private currentProvince: ProvinceId = PROVINCE_IDS[0];
   private smoothRollRad = 0;
   private smoothPitchRad = 0;
+  private smoothYawRateRad = 0;
+  private verticalVelMps = 0;
+  private smoothCeilingY = 20;
+  private smoothManualYaw = 0;
+  private smoothManualPitch = 0;
   private provinceAnchors: Record<ProvinceId, ProvinceAnchor> | null = null;
   private manualInput: FlightManualInput = {};
   private readonly config: MacroWorldConfig;
@@ -125,6 +130,11 @@ export class FlightDirector {
     }
     this.aglM = Math.max(5.5, aglM);
     this.worldY = this.groundY + this.aglM;
+    this.smoothCeilingY = this.groundY + 14;
+    this.verticalVelMps = 0;
+    this.smoothYawRateRad = 0;
+    this.smoothManualYaw = 0;
+    this.smoothManualPitch = 0;
     this.smoothRollRad = 0;
     this.rollRad = 0;
     this.pitchRad = aglM > 90 ? -0.26 : -0.11;
@@ -180,10 +190,11 @@ export class FlightDirector {
       this.autopilotWeight = 0;
     }
 
-    // 7-ray multi-horizon potential-field probes (500 m, 1,200 m, 2,400 m) across ±55 deg
-    const fanDeg = [-55, -34, -16, 0, 16, 34, 55];
-    let bestHeading = this.headingRad;
-    let bestScore = -Infinity;
+    // 11-ray continuous softmax circular-mean potential field (eliminates hard argmax heading snaps)
+    const fanDeg = [-55, -44, -33, -22, -11, 0, 11, 22, 33, 44, 55];
+    const rayAngles: number[] = [];
+    const rayScores: number[] = [];
+    let maxScore = -Infinity;
     let desiredAgl = 28;
 
     for (const deg of fanDeg) {
@@ -203,66 +214,75 @@ export class FlightDirector {
         const pm = sampler.sampleMacro(px, pz);
         const ph = pl1 ? pl1.height : pm.baseElevationM;
 
-        const riverScore = pl1 ? smoothstep(140, 8, pl1.riverDist) * 1.35 : 0;
-        const reliefScore = pl1 ? smoothstep(4, 28, pl1.slopeDeg) * 0.9 + smoothstep(15, 160, ph) * 0.45 : smoothstep(0.25, 0.85, pm.uplift);
-        const coastScore = Math.exp(-Math.pow((pm.continentalness - 0.3) / 0.14, 2)) * 0.85;
-        const oceanPenalty = ph < -0.5 ? -1.8 : 0;
-        const pAhead = dominantProvince({
-          tempC: pm.tempC,
-          precip: pm.precipitation,
-          continentalness: pm.continentalness,
-          insolation: pl1?.insolation ?? 0.5,
-          saltSpray: pm.saltSpray,
-          lithology: pm.lithology,
-        }).id;
-        const ecotoneBonus = pAhead !== this.currentProvince ? 0.65 : 0;
+        const riverScore = pl1 ? smoothstep(140, 8, pl1.riverDist) * 0.95 : 0;
+        const reliefScore = smoothstep(0.20, 0.85, pm.uplift) * 0.75 + smoothstep(12, 165, ph) * 0.45;
+        const coastScore = Math.exp(-Math.pow((pm.continentalness - 0.30) / 0.14, 2)) * 0.80;
+        const oceanPenalty = -1.8 * smoothstep(2.0, -4.5, ph);
+        const gradientBonus = Math.min(
+          0.55,
+          Math.hypot((pm.tempC - macroHere.tempC) * 0.06, (pm.precipitation - macroHere.precipitation) * 1.1),
+        );
 
-        score += (riverScore + reliefScore + coastScore + oceanPenalty + ecotoneBonus) * wDist;
+        score += (riverScore + reliefScore + coastScore + oceanPenalty + gradientBonus) * wDist;
       }
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestHeading = a;
-      }
+      rayAngles.push(a);
+      rayScores.push(score);
+      if (score > maxScore) maxScore = score;
     }
 
-    // Dynamic altitude wave: swoop between 12 m river/canopy skim and 190 m ridge vistas
+    let sumSin = 0;
+    let sumCos = 0;
+    for (let i = 0; i < rayAngles.length; i++) {
+      const w = Math.exp((rayScores[i] - maxScore) * 2.0);
+      sumSin += Math.sin(rayAngles[i]) * w;
+      sumCos += Math.cos(rayAngles[i]) * w;
+    }
+    const bestHeading = sumSin * sumSin + sumCos * sumCos > 1e-12 ? Math.atan2(sumSin, sumCos) : this.headingRad;
+
+    // Dynamic altitude wave: swoop between 14 m river/canopy skim and 192 m ridge vistas
     const swoopCycle = 0.5 + 0.5 * Math.sin(this.timeS * 0.085 - 0.4);
     const dynamicAgl = 14 + 178 * Math.pow(clamp01(this.altitudeBias * 0.8 + swoopCycle * (1 - Math.abs(this.altitudeBias - 0.5) * 1.6)), 1.25);
     const autoAgl = this.altitudeBias < 0.15 ? 10 + 10 * this.altitudeBias * 6 : this.altitudeBias > 0.85 ? 175 + 45 * (this.altitudeBias - 0.85) : dynamicAgl;
     desiredAgl = autoAgl;
 
-    // Lookahead 120 m terrain + estimated canopy clearance cone (>= 5 m AGL safety floor)
+    // 8-point C1 horizon terrain + canopy envelope (>= 5 m AGL safety floor without 4 m bobbing)
     const fwdX = Math.sin(this.headingRad);
     const fwdZ = Math.cos(this.headingRad);
-    let maxLookaheadCeiling = hereH + 14;
-    for (const dCheck of [24, 56, 92, 128]) {
+    let rawLookaheadCeiling = hereH + 14;
+    for (const dCheck of [16, 36, 60, 88, 120, 156, 196, 240]) {
       const lx = this.worldX + fwdX * dCheck;
       const lz = this.worldZ + fwdZ * dCheck;
       const l1A = sampler.sampleLayer1(lx, lz);
       const groundA = l1A ? Math.max(0, Math.max(l1A.height, l1A.waterY)) : hereH;
-      const estCanopyA = l1A && l1A.soilDepth > 0.25 && groundA > 1 ? 16 : 0;
-      if (groundA + estCanopyA > maxLookaheadCeiling) maxLookaheadCeiling = groundA + estCanopyA;
+      const estCanopyA = l1A ? smoothstep(0.14, 0.42, l1A.soilDepth) * smoothstep(0.5, 4.0, groundA) * 16 : 0;
+      const horizonReq = groundA + estCanopyA * (1 - dCheck / 320);
+      if (horizonReq > rawLookaheadCeiling) rawLookaheadCeiling = horizonReq;
     }
+    const ceilAlpha = 1 - Math.exp(-dt * (rawLookaheadCeiling > this.smoothCeilingY ? 2.6 : 0.75));
+    this.smoothCeilingY += (rawLookaheadCeiling - this.smoothCeilingY) * ceilAlpha;
 
-    // Compute shortest wrapped yaw delta & spring-damped banking
+    // Compute shortest wrapped yaw delta & 2nd-order critically damped yaw/roll
     let yawDiff = bestHeading - this.headingRad;
     while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
 
-    const autoYawRate = Math.max(-0.28, Math.min(0.28, yawDiff * 0.72));
-    const yawRate = autoYawRate * this.autopilotWeight + (this.manualInput.yawRate ?? 0);
+    const desiredYawRate = Math.max(-0.22, Math.min(0.22, yawDiff * 0.42));
+    this.smoothYawRateRad += (desiredYawRate - this.smoothYawRateRad) * (1 - Math.exp(-dt * 1.85));
+    this.smoothManualYaw += ((this.manualInput.yawRate ?? 0) - this.smoothManualYaw) * (1 - Math.exp(-dt * 14));
+    this.smoothManualPitch += ((this.manualInput.pitchRate ?? 0) - this.smoothManualPitch) * (1 - Math.exp(-dt * 14));
+    const yawRate = this.smoothYawRateRad * this.autopilotWeight + this.smoothManualYaw;
     this.headingRad += yawRate * dt;
 
-    // Target roll proportional to yaw turn rate, clamped <= 18 deg (~0.314 rad)
+    // Target roll proportional to damped yaw turn rate, clamped <= 18 deg (~0.314 rad)
     const maxBankRad = (18 * Math.PI) / 180;
-    const rawTargetRoll = Math.max(-maxBankRad, Math.min(maxBankRad, -yawRate * 0.95));
-    this.smoothRollRad += (rawTargetRoll - this.smoothRollRad) * Math.min(1, dt * 2.8);
+    const rawTargetRoll = Math.max(-maxBankRad, Math.min(maxBankRad, -yawRate * 0.85));
+    this.smoothRollRad += (rawTargetRoll - this.smoothRollRad) * (1 - Math.exp(-dt * 2.0));
     this.rollRad = this.smoothRollRad;
 
     // Cruise speed modulation
     const targetSpd = Math.max(8, Math.min(80, this.targetSpeedMps + (this.manualInput.forwardDelta ?? 0) * 24));
-    this.speedMps += (targetSpd - this.speedMps) * Math.min(1, dt * 2.4);
+    this.speedMps += (targetSpd - this.speedMps) * (1 - Math.exp(-dt * 2.4));
 
     // Advance horizontal position
     const moveX = Math.sin(this.headingRad) * this.speedMps * dt;
@@ -276,26 +296,35 @@ export class FlightDirector {
     const groundNew = Math.max(0, l1New ? Math.max(l1New.height, l1New.waterY) : macroHere.baseElevationM);
     this.groundY = groundNew;
 
-    const safeFloorY = Math.max(groundNew + 5.5, maxLookaheadCeiling - 10 + 5.5);
-    const targetAutoY = Math.max(safeFloorY, groundNew + desiredAgl);
+    const rawTargetAutoY = Math.max(groundNew + 5.8, this.smoothCeilingY - 8.5 + 5.8, this.smoothCeilingY - 12 + desiredAgl);
+    const omega = 1.35;
+    const accelY = omega * omega * (rawTargetAutoY - this.worldY) - 2.0 * omega * this.verticalVelMps;
+    this.verticalVelMps = Math.max(-24, Math.min(26, this.verticalVelMps + accelY * dt));
 
-    if (this.autopilotWeight > 0.05) {
-      const climbVel = (targetAutoY - this.worldY) * 0.85;
-      this.worldY += climbVel * this.autopilotWeight * dt;
+    if (this.autopilotWeight > 0.01) {
+      this.worldY += this.verticalVelMps * this.autopilotWeight * dt;
     }
     this.worldY += (this.manualInput.verticalDelta ?? 0) * dt;
     this.worldY += Math.sin(this.pitchRad) * this.speedMps * (1 - this.autopilotWeight) * dt;
 
-    // Hard >= 5 m AGL clearance clamp regardless of manual or autopilot state
-    if (this.worldY < groundNew + 5.0) {
-      this.worldY = groundNew + 5.0;
+    // Soft-cushion floor + hard >= 5.05 m AGL clearance clamp regardless of manual or autopilot state
+    if (this.worldY < groundNew + 6.8) {
+      this.verticalVelMps = Math.max(this.verticalVelMps, (groundNew + 6.8 - this.worldY) * 3.0);
+    }
+    if (this.worldY < groundNew + 5.05) {
+      this.worldY = groundNew + 5.05;
+      this.verticalVelMps = Math.max(0, this.verticalVelMps);
     }
     this.aglM = this.worldY - groundNew;
 
-    // Compute scenic pitch angle tilted subtly toward terrain horizon
-    const autoPitch = Math.max(-0.34, Math.min(0.24, -0.06 - smoothstep(25, 180, this.aglM) * 0.14 + Math.atan2(targetAutoY - this.worldY, 160) * 0.55));
-    const targetPitch = autoPitch * this.autopilotWeight + (this.pitchRad + (this.manualInput.pitchRate ?? 0) * dt) * (1 - this.autopilotWeight);
-    this.smoothPitchRad += (targetPitch - this.smoothPitchRad) * Math.min(1, dt * 3.2);
+    // Velocity-aligned scenic pitch angle (zero yank on 4 m terrain micro-bumps)
+    const flightPathAngle = Math.atan2(this.verticalVelMps, Math.max(10, this.speedMps));
+    const autoPitch = Math.max(
+      -0.32,
+      Math.min(0.22, -0.065 - smoothstep(25, 180, this.aglM) * 0.135 + flightPathAngle * 0.55),
+    );
+    const targetPitch = autoPitch * this.autopilotWeight + (this.pitchRad + this.smoothManualPitch * dt) * (1 - this.autopilotWeight);
+    this.smoothPitchRad += (targetPitch - this.smoothPitchRad) * (1 - Math.exp(-dt * 2.4));
     this.pitchRad = this.smoothPitchRad;
 
     return this.getTelemetry();

@@ -88,7 +88,12 @@ export interface BiomeClusterBridge {
   setTreeInstances(instances: readonly ClusterInstanceTransform[]): void;
   setTreeMaterials(materials: readonly ClusterTreeMaterial[]): void;
   setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void;
-  setVoxelHandoff(start: number, end: number, active: boolean): void;
+  setVoxelHandoff(
+    start: number,
+    end: number,
+    active: boolean,
+    opts?: { distanceDriven?: boolean; farStart?: number; farEnd?: number },
+  ): void;
   setReflectionClip(
     enabledForPass: boolean,
     clipY: number,
@@ -240,7 +245,14 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   let treeMaterialsDirty = treeMaterials.length > 0;
   let pendingBoneBuf: GPUBuffer | null = null;
   let pendingBoneCount = 0;
-  let voxelHandoff = { start: 111, end: 133, active: false };
+  let voxelHandoff: {
+    start: number;
+    end: number;
+    active: boolean;
+    distanceDriven?: boolean;
+    farStart?: number;
+    farEnd?: number;
+  } = { start: 111, end: 133, active: false };
   let activeMeshSig = "";
   let instancesDirty = true;
   let reflectionDirty = true;
@@ -488,10 +500,13 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       }
     },
 
-    setVoxelHandoff(start: number, end: number, active: boolean): void {
+    setVoxelHandoff(start: number, end: number, active: boolean, handoffOpts): void {
       voxelHandoff.start = start;
       voxelHandoff.end = end;
       voxelHandoff.active = active;
+      voxelHandoff.distanceDriven = handoffOpts?.distanceDriven;
+      voxelHandoff.farStart = handoffOpts?.farStart;
+      voxelHandoff.farEnd = handoffOpts?.farEnd;
     },
 
     setReflectionClip(enabledForPass, clipY, sunDir, sunTint, shadeTint): void {

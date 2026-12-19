@@ -322,24 +322,54 @@ async function main() {
       throw new Error(`Three.js memory leak across ?cycle=2: dGeom=${memDeltaGeom}, dTex=${memDeltaTex}`);
     }
 
-    // Run continuous multi-km autopilot flight soak (>= 3.2 km flown)
+    // Run continuous multi-km autopilot flight soak (>= 3.2 km flown) & collect motion/LOD continuity metrics
     const startDist = bootState.startTel.distanceFlownM;
     const frameTimesMs = [];
+    const headingStepsDeg = [];
+    const pitchStepsDeg = [];
+    const aglStepsM = [];
+    const worldYStepsM = [];
+    let prevTel = bootState.startTel;
+    let skyPresetFlips = 0;
+    let minActiveTreesDuringFlight = Infinity;
+    let zeroTreeFrames = 0;
     let endTel = bootState.startTel;
     const batches = 56; // 56 * 22 frames * 0.1s * ~28 m/s = ~3,450 m
     for (let b = 0; b < batches; b++) {
       const batchRes = await browser.evalJs(`
         const times = [];
+        const samples = [];
         let tel = null;
         for (let i = 0; i < 22; i++) {
           const t0 = performance.now();
           tel = window.__flythroughLab.stepFrames(1, 0.1);
           times.push(performance.now() - t0);
+          samples.push({
+            h: tel.headingRad,
+            p: tel.pitchRad,
+            agl: tel.aglM,
+            wy: tel.worldY,
+            sky: tel.skyPreset,
+            trees: tel.activeTrees,
+          });
           await new Promise((r) => setTimeout(r, 0));
         }
-        return { times, tel };
+        return { times, samples, tel };
       `, 60000);
       frameTimesMs.push(...batchRes.times);
+      for (const s of batchRes.samples) {
+        let dH = s.h - prevTel.headingRad;
+        while (dH > Math.PI) dH -= Math.PI * 2;
+        while (dH < -Math.PI) dH += Math.PI * 2;
+        headingStepsDeg.push(Math.abs((dH * 180) / Math.PI));
+        pitchStepsDeg.push(Math.abs(((s.p - prevTel.pitchRad) * 180) / Math.PI));
+        aglStepsM.push(Math.abs(s.agl - prevTel.aglM));
+        worldYStepsM.push(Math.abs(s.wy - prevTel.worldY));
+        if (s.sky !== prevTel.skyPreset) skyPresetFlips++;
+        if (s.trees < minActiveTreesDuringFlight) minActiveTreesDuringFlight = s.trees;
+        if (s.trees === 0) zeroTreeFrames++;
+        prevTel = { headingRad: s.h, pitchRad: s.p, aglM: s.agl, worldY: s.wy, skyPreset: s.sky };
+      }
       endTel = batchRes.tel;
       if (endTel.distanceFlownM - startDist >= 3300 && b >= 20) break;
     }
@@ -351,6 +381,10 @@ async function main() {
 
     const endGpu = await browser.evalJs(`return window.__flythroughLab.getGpuCounts();`);
     const sortedMs = [...frameTimesMs].sort((a, b) => a - b);
+    const sortedHeadingDeg = [...headingStepsDeg].sort((a, b) => a - b);
+    const sortedPitchDeg = [...pitchStepsDeg].sort((a, b) => a - b);
+    const sortedAglM = [...aglStepsM].sort((a, b) => a - b);
+    const sortedWorldYM = [...worldYStepsM].sort((a, b) => a - b);
     const meanMs = frameTimesMs.reduce((s, x) => s + x, 0) / Math.max(1, frameTimesMs.length);
     const timingSummary = {
       frames: frameTimesMs.length,
@@ -360,12 +394,53 @@ async function main() {
       maxMs: Number(sortedMs[sortedMs.length - 1].toFixed(2)),
       avgFps: Number((1000 / Math.max(0.01, meanMs)).toFixed(1)),
     };
+    const motionSummary = {
+      maxHeadingStepDeg: Number(sortedHeadingDeg[sortedHeadingDeg.length - 1]?.toFixed(3) ?? 0),
+      p99HeadingStepDeg: Number(percentile(sortedHeadingDeg, 0.99).toFixed(3)),
+      maxPitchStepDeg: Number(sortedPitchDeg[sortedPitchDeg.length - 1]?.toFixed(3) ?? 0),
+      maxAglStepM: Number(sortedAglM[sortedAglM.length - 1]?.toFixed(3) ?? 0),
+      maxWorldYStepM: Number(sortedWorldYM[sortedWorldYM.length - 1]?.toFixed(3) ?? 0),
+      skyPresetFlips,
+      minActiveTreesDuringFlight: Number.isFinite(minActiveTreesDuringFlight) ? minActiveTreesDuringFlight : 0,
+      zeroTreeFrames,
+    };
 
-    // Pause autopilot loop progression during deterministic captures & hide HUD
-    await browser.evalJs(`
-      window.__flythroughLab.setHudVisible(false);
-      window.__flythroughLab.setPaused(true);
-    `);
+    // Hide HUD; optionally capture a 4-frame continuous forward-flight motion strip into SEQ_CAPTURE_DIR
+    await browser.evalJs(`window.__flythroughLab.setHudVisible(false);`);
+    const seqDir = process.env.SEQ_CAPTURE_DIR;
+    const seqCaptures = [];
+    if (seqDir) {
+      mkdirSync(seqDir, { recursive: true });
+      await browser.evalJs(`
+        window.__flythroughLab.setPaused(false);
+        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 36);
+        window.__flythroughLab.stepFrames(6, 1 / 60);
+      `);
+      for (let i = 0; i < 4; i++) {
+        const tel = await browser.evalJs(`
+          if (${i} > 0) {
+            for (let k = 0; k < 20; k++) {
+              window.__flythroughLab.stepFrames(1, 0.1);
+            }
+          }
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return window.__flythroughLab.getTelemetry();
+        `);
+        const outPath = join(seqDir, `flight-seq-${i}.png`);
+        await browser.screenshotPng(outPath);
+        seqCaptures.push({
+          frame: i,
+          worldX: Number(tel.worldX.toFixed(1)),
+          worldZ: Number(tel.worldZ.toFixed(1)),
+          aglM: Number(tel.aglM.toFixed(1)),
+          activeTrees: tel.activeTrees,
+          file: outPath,
+        });
+      }
+    }
+
+    // Pause autopilot loop progression during deterministic province captures
+    await browser.evalJs(`window.__flythroughLab.setPaused(true);`);
 
     const captures = [];
     for (const provId of PROVINCE_TARGETS) {
@@ -409,10 +484,12 @@ async function main() {
         distanceFlownM: Number(distanceFlownSoakM.toFixed(1)),
         originRecenterCount: endTel.originRecenterCount,
         timing: timingSummary,
+        motion: motionSummary,
         startGpu: bootState.startGpu,
         endGpu,
         finalGpu,
       },
+      seqCaptures,
       captures,
       pageErrors: browser.pageErrors,
       gpuErrors: finalGpu.gpuErrors,

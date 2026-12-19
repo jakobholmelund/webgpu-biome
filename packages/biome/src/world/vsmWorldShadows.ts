@@ -347,6 +347,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
   const _camPos = new THREE.Vector3();
   const _sunVec = new THREE.Vector3();
   let forceMarkFrames = 6;
+  let burstFrames = 0;
   let frameTick = 0;
   let disposed = false;
 
@@ -409,6 +410,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     },
     invalidateAll() {
       forceMarkFrames = 6;
+      burstFrames = 4;
       vsmRenderer?.invalidateAll();
     },
     renderShadowPass(input) {
@@ -480,7 +482,9 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       camera.updateMatrixWorld(false);
       camera.getWorldPosition(_camPos);
 
-      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, vsmDetail, windSpeed);
+      const effDetail = burstFrames > 0 ? { ...vsmDetail, maxDirtyPagesPerFrame: 44 } : vsmDetail;
+      if (burstFrames > 0) burstFrames--;
+      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed);
 
       if (prep.batches.length > 0) {
         const visGuard = new VisibilityGuard();

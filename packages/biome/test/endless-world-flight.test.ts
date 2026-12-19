@@ -20,7 +20,7 @@ const WORLD_CFG: MacroWorldConfig = {
 };
 
 test("FlightDirector maintains >= 5 m AGL clearance over 200 steps and cleanly blends manual takeover", () => {
-  const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 4, allocateTextures: false });
+  const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 7, allocateTextures: false });
   const sampler = makeWorldEnvSampler(atlas);
   const flight = new FlightDirector(WORLD_CFG, { startX: 160, startZ: 160, startAglM: 18, speedMps: 30 });
   const origin = new FloatingOrigin();
@@ -66,6 +66,47 @@ test("FlightDirector maintains >= 5 m AGL clearance over 200 steps and cleanly b
     assert.ok(tel.aglM >= 5.0);
   }
 
+  atlas.dispose();
+});
+
+test("FlightDirector kinematic smoothness bounds yaw/pitch/vertical acceleration at 60 Hz", () => {
+  const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 7, allocateTextures: false });
+  const sampler = makeWorldEnvSampler(atlas);
+  const flight = new FlightDirector(WORLD_CFG, { startX: 180, startZ: 180, startAglM: 28, speedMps: 30 });
+  const dt = 1 / 60;
+
+  let prevHeading = flight.headingRad;
+  let prevYawRate = 0;
+  let prevPitch = flight.pitchRad;
+  let prevWorldY = flight.worldY;
+  let prevVy = 0;
+  let maxDeltaYawRate = 0;
+  let maxDeltaPitch = 0;
+  let maxDeltaVy = 0;
+
+  for (let i = 0; i < 300; i++) {
+    const tel = flight.step(dt, sampler);
+    assert.ok(tel.aglM >= 5.0, `AGL dropped below 5 m clearance: ${tel.aglM}`);
+    let dH = tel.headingRad - prevHeading;
+    while (dH > Math.PI) dH -= Math.PI * 2;
+    while (dH < -Math.PI) dH += Math.PI * 2;
+    const yawRate = dH / dt;
+    const vy = (tel.worldY - prevWorldY) / dt;
+    if (i >= 2) {
+      maxDeltaYawRate = Math.max(maxDeltaYawRate, Math.abs(yawRate - prevYawRate));
+      maxDeltaPitch = Math.max(maxDeltaPitch, Math.abs(tel.pitchRad - prevPitch));
+      maxDeltaVy = Math.max(maxDeltaVy, Math.abs(vy - prevVy));
+    }
+    prevHeading = tel.headingRad;
+    prevYawRate = yawRate;
+    prevPitch = tel.pitchRad;
+    prevWorldY = tel.worldY;
+    prevVy = vy;
+  }
+
+  assert.ok(maxDeltaYawRate < 0.025, `expected |ΔyawRate| < 0.025 rad/s per 60 Hz frame, got ${maxDeltaYawRate.toFixed(5)}`);
+  assert.ok(maxDeltaPitch < 0.015, `expected |Δpitch| < 0.015 rad per 60 Hz frame, got ${maxDeltaPitch.toFixed(5)}`);
+  assert.ok(maxDeltaVy < 0.6, `expected |Δvy| < 0.6 m/s per 60 Hz frame, got ${maxDeltaVy.toFixed(4)}`);
   atlas.dispose();
 });
 

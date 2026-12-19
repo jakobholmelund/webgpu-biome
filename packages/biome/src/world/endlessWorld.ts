@@ -179,9 +179,15 @@ export interface EndlessWorld {
   dispose(): void;
 }
 
-const MAX_TREE_CAPACITY = 2400;
+const MAX_TREE_CAPACITY = 3200;
 const MAX_ROCK_CAPACITY = 1400;
 const MAX_FLORA_CAPACITY = 4200;
+
+function getHandoffBand(canopyCoverScale: number): { r: number; s: number; e: number } {
+  if (canopyCoverScale <= 0.38) return { r: 4, s: 340, e: 420 };
+  if (canopyCoverScale <= 0.55) return { r: 2, s: 180, e: 238 };
+  return { r: 2, s: 165, e: 220 };
+}
 
 /**
  * Create a self-contained endless multi-biome WebGPU world ready for orbital/aerial flythrough.
@@ -292,10 +298,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     scans: scansEnabled ? {} : false,
     world: { air: (col, at) => atmosphere.air(col, at) },
   });
-  trees.detail.range = 1200;
+  trees.detail.farMode = "voxels";
+  trees.detail.range = 420;
   trees.detail.occlusion = "off";
   trees.detail.nearPx = 96;
-  trees.detail.farPx = 20;
+  trees.detail.farPx = 22;
   trees.detail.impostorPx = 9;
 
   const seedRocks = new Float32Array(ALL_ROCK_SPECIES.length * ROCK_STRIDE);
@@ -400,8 +407,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     hemiLight,
   );
 
-  // Layer 2/3 LRU tile caches for smooth streaming (128 supports adaptive 9x9 ring in open biomes)
-  const l3Cache = new LruTileCache<SolvedLayer3Tile>(128);
+  // Layer 2/3 LRU tile caches for smooth streaming (160 supports 7x7 dense & 9x9 open rings)
+  const l3Cache = new LruTileCache<SolvedLayer3Tile>(160);
   const gcCache = new LruTileCache<Layer3GroundCouplingTile>(64);
 
   const fallbackGcGrass = new Uint8Array(128 * 128 * 4);
@@ -444,10 +451,36 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     return getGroundCoupling(tx, tz);
   };
 
-  let activeSkyPreset: SkyPresetId = "daylight-summer";
-  let activeFormation: CloudFormationId = "fair-cumulus";
-  let currentL3Radius = 2;
-  let currentMinTreeRadiusM = 175;
+  const initProvId: ProvinceId = options.startProvince ?? "temperateBroadleafValley";
+  const initProvSpec = PROVINCES[initProvId];
+  const initBand = getHandoffBand(initProvSpec.canopyCoverScale);
+
+  let activeSkyPreset: SkyPresetId = initProvSpec.clouds.skyPreset;
+  let activeFormation: CloudFormationId = initProvSpec.clouds.formation;
+  let stableProvince: ProvinceId = initProvId;
+  let pendingCandidateProv: ProvinceId = initProvId;
+  let pendingCandidateTimeS = 0;
+  let currentL3Radius = initBand.r;
+  let smoothHandoffHorizStartM = initBand.s;
+  let smoothHandoffHorizEndM = initBand.e;
+  const initPreset = SKY_PRESETS[activeSkyPreset];
+  const initSunDir = computeSunDirection(initPreset.sunElevationDeg, initPreset.sunAzimuthDeg);
+  const smoothSunDir: [number, number, number] = [initSunDir[0], initSunDir[1], initSunDir[2]];
+  const smoothSunTint: [number, number, number] = [initPreset.sunColor[0], initPreset.sunColor[1], initPreset.sunColor[2]];
+  const smoothShadeTint: [number, number, number] = [
+    Math.max(0.22, initPreset.skyTint[0] * 3.5 + 0.2),
+    Math.max(0.26, initPreset.skyTint[1] * 2.1 + 0.22),
+    Math.max(0.36, initPreset.skyTint[2] * 0.8 + 0.28),
+  ];
+  const smoothHorizonTint: [number, number, number] = [
+    Math.min(1.2, initPreset.horizonTint[0] * 0.65),
+    Math.min(1.2, initPreset.horizonTint[1] * 0.72),
+    Math.min(1.2, initPreset.horizonTint[2] * 0.82),
+  ];
+  let smoothSunIntensity = initPreset.isNight ? 0.65 : initPreset.sunIntensity * 1.88;
+  let smoothHemiIntensity = initPreset.isNight ? 0.30 : activeSkyPreset === "golden-cumulus" ? 0.54 : 0.58;
+  let smoothHaze = initProvSpec.clouds.valleyMist;
+  let l3Version = 0;
   let autoWeather = true;
   let paused = false;
   let timeS = 0;
@@ -532,6 +565,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           const ck = tileKey(item.l3.tx, item.l3.tz);
           l3Cache.set(ck, item.l3);
           gcCache.set(ck, item.gc);
+          l3Version++;
           solvedAnyL3 = true;
           if (Math.abs(item.l3.tx - ctx) <= 1 && Math.abs(item.l3.tz - ctz) <= 1) solvedNearL3 = true;
         }
@@ -553,6 +587,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
           if (!atlas.getResidentTile(l1tx, l1tz)) continue;
           l3Cache.getOrCreate(o.k, () => solveLayer3Tile(o.tx, o.tz, sampler, config));
+          l3Version++;
           solvedBudget--;
           solvedAnyL3 = true;
           if (Math.max(Math.abs(o.dx), Math.abs(o.dz)) <= 1) solvedNearL3 = true;
@@ -573,8 +608,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
     const anyRemainingMissing = offsets.some((o) => !l3Cache.has(o.k));
     const resolvedFinal = solvedAnyL3 && !anyRemainingMissing;
+    const fullTileRepack = force || reanchorOnly || tileSig !== lastTreeTileKey || l3RingDirty || solvedNearL3 || resolvedFinal;
 
-    if (force || reanchorOnly || tileSig !== lastTreeTileKey || l3RingDirty || solvedNearL3 || resolvedFinal) {
+    if (fullTileRepack) {
       treesRepackedThisFrame = true;
       lastTreeTileKey = tileSig;
       l3RingDirty = false;
@@ -582,6 +618,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       let tCount = 0;
       let rCount = 0;
       let fCount = 0;
+      const maxPackHorizSq = (smoothHandoffHorizEndM + 140) ** 2;
 
       for (const { tx, tz, k } of offsets) {
         const l3 = force
@@ -591,6 +628,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
         for (let i = 0; i < l3.treeCount && tCount < MAX_TREE_CAPACITY; i++) {
           const srcO = i * TREE_STRIDE;
+          const tdx = l3.trees[srcO] - camWX;
+          const tdz = l3.trees[srcO + 2] - camWZ;
+          if (tdx * tdx + tdz * tdz > maxPackHorizSq) continue;
           const dstO = tCount * TREE_STRIDE;
           packBufTrees[dstO] = l3.trees[srcO] - ox;
           packBufTrees[dstO + 1] = l3.trees[srcO + 1];
@@ -650,11 +690,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         leans: packBufLeans.subarray(0, tCount * 2),
         tints: packBufTints.subarray(0, tCount * 3),
       });
+      vsmShadows.setDynamicCasters(packBufTrees.subarray(0, tCount * TREE_STRIDE), TREE_STRIDE);
       rocks.setInstances(packBufRocks.subarray(0, rCount * ROCK_STRIDE), ALL_ROCK_SPECIES);
       rocks.moved();
       flora.setInstances(packBufFlora.subarray(0, fCount * FLORA_STRIDE), ALL_FLORA_SPECIES);
-      vsmShadows.setDynamicCasters(packBufTrees.subarray(0, tCount * TREE_STRIDE), TREE_STRIDE);
-      vsmShadows.invalidateAll();
+      if (force) vsmShadows.invalidateAll();
     }
 
     const grassMovedDist = Math.hypot(camWX - lastGrassCenterX, camWZ - lastGrassCenterZ);
@@ -700,10 +740,32 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           const lx = xMin + dx;
           const lz = zMin + dz;
           const k = tileKey(lx, lz);
-          const removed = l3Cache.delete(k) || gcCache.delete(k);
           gcCache.delete(k);
-          if (removed && Math.abs(lx - ctx) <= currentL3Radius && Math.abs(lz - ctz) <= currentL3Radius) {
-            touchedVisibleRing = true;
+          const l3 = l3Cache.get(k);
+          if (l3) {
+            // Re-seat resident instances in-place (zero blink-out / zero random reshuffling on GPU erosion finish).
+            for (let i = 0; i < l3.treeCount; i++) {
+              const o = i * TREE_STRIDE;
+              const s = atlas.sampleAt(l3.trees[o], l3.trees[o + 2], false);
+              if (s) l3.trees[o + 1] = s.height;
+            }
+            for (let i = 0; i < l3.rockCount; i++) {
+              const o = i * ROCK_STRIDE;
+              const s = atlas.sampleAt(l3.rocks[o], l3.rocks[o + 2], false);
+              if (s) {
+                const hScale = Number.isFinite(l3.rocks[o + 4]) ? l3.rocks[o + 4] : 1.0;
+                l3.rocks[o + 1] = s.height - Math.max(0.18, hScale * 0.32);
+              }
+            }
+            for (let i = 0; i < l3.floraCount; i++) {
+              const o = i * FLORA_STRIDE;
+              const s = atlas.sampleAt(l3.flora[o], l3.flora[o + 2], false);
+              if (s) l3.flora[o + 1] = s.height;
+            }
+            l3Version++;
+            if (Math.abs(lx - ctx) <= currentL3Radius && Math.abs(lz - ctz) <= currentL3Radius) {
+              touchedVisibleRing = true;
+            }
           }
         }
       }
@@ -734,7 +796,15 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     sampler,
     (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
     clipmap.getLayer2CommitVersion(),
-    { sunDir: sky.getSunDirection(activeSkyPreset), sunTint: SKY_PRESETS[activeSkyPreset].sunColor, shadeTint: [0.48, 0.6, 0.82] },
+    {
+      sunDir: sky.getSunDirection(activeSkyPreset),
+      sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
+      shadeTint: [0.48, 0.6, 0.82],
+      minTreeRadiusM: smoothHandoffHorizStartM,
+      handoffHorizEndM: smoothHandoffHorizEndM,
+      getLayer3Tile: (tx, tz) => l3Cache.get(tileKey(tx, tz)),
+      l3Version,
+    },
     true,
   );
 
@@ -800,19 +870,38 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       syncUpgradedGpuTiles(paused);
 
       const macroNow = sampler.sampleMacro(flight.worldX, flight.worldZ);
-      const l1Now = sampler.sampleLayer1(flight.worldX, flight.worldZ);
-      const provNow = dominantProvince({
+      const l1Now = nonBlockingSampler.sampleLayer1(flight.worldX, flight.worldZ);
+      const provSample = dominantProvince({
         tempC: macroNow.tempC,
         precip: macroNow.precipitation,
         continentalness: macroNow.continentalness,
-        insolation: l1Now?.insolation ?? 0.5,
+        insolation: 0.55,
         saltSpray: macroNow.saltSpray,
         lithology: macroNow.lithology,
-      }).id;
+      });
+      if (provSample.id === stableProvince) {
+        pendingCandidateProv = stableProvince;
+        pendingCandidateTimeS = 0;
+      } else {
+        if (provSample.id === pendingCandidateProv) {
+          pendingCandidateTimeS += safeDt;
+        } else {
+          pendingCandidateProv = provSample.id;
+          pendingCandidateTimeS = safeDt;
+        }
+        const curWeight = provSample.weights[stableProvince] ?? 0;
+        if (provSample.weight > curWeight + 0.16 || pendingCandidateTimeS >= 4.0) {
+          stableProvince = provSample.id;
+          pendingCandidateTimeS = 0;
+        }
+      }
+      const provNow = stableProvince;
       const provSpec = PROVINCES[provNow];
-      const isOpenProvince = provSpec.canopyCoverScale <= 0.38;
-      currentL3Radius = isOpenProvince ? 4 : 2;
-      currentMinTreeRadiusM = isOpenProvince ? 510 : 175;
+      const targetBand = getHandoffBand(provSpec.canopyCoverScale);
+      const envAlpha = 1 - Math.exp(-safeDt * 1.4);
+      currentL3Radius = targetBand.r;
+      smoothHandoffHorizStartM += (targetBand.s - smoothHandoffHorizStartM) * envAlpha;
+      smoothHandoffHorizEndM += (targetBand.e - smoothHandoffHorizEndM) * envAlpha;
       const mood = selectBiomeCloudState(provNow, macroNow.uplift, macroNow.precipitation);
 
       if (autoWeather) {
@@ -834,26 +923,44 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       });
 
       const preset = SKY_PRESETS[activeSkyPreset];
-      const sunDir = computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
-      atmosphere.update(sunVec.set(sunDir[0], sunDir[1], sunDir[2]));
-      const sunTint: [number, number, number] = [preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]];
-      const shadeTint: [number, number, number] = [
+      const targetSunDir = computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
+      const targetSunTint: [number, number, number] = [preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]];
+      const targetShadeTint: [number, number, number] = [
         Math.max(0.22, preset.skyTint[0] * 3.5 + 0.2),
         Math.max(0.26, preset.skyTint[1] * 2.1 + 0.22),
         Math.max(0.36, preset.skyTint[2] * 0.8 + 0.28),
       ];
-      const horizonTint: [number, number, number] = [
+      const targetHorizonTint: [number, number, number] = [
         Math.min(1.2, preset.horizonTint[0] * 0.65),
         Math.min(1.2, preset.horizonTint[1] * 0.72),
         Math.min(1.2, preset.horizonTint[2] * 0.82),
       ];
+      const targetSunInt = preset.isNight ? 0.65 : preset.sunIntensity * 1.88;
+      const targetHemiInt = preset.isNight ? 0.30 : activeSkyPreset === "golden-cumulus" ? 0.54 : 0.58;
 
+      smoothSunDir[0] = targetSunDir[0];
+      smoothSunDir[1] = targetSunDir[1];
+      smoothSunDir[2] = targetSunDir[2];
+      for (let i = 0; i < 3; i++) {
+        smoothSunTint[i] += (targetSunTint[i] - smoothSunTint[i]) * envAlpha;
+        smoothShadeTint[i] += (targetShadeTint[i] - smoothShadeTint[i]) * envAlpha;
+        smoothHorizonTint[i] += (targetHorizonTint[i] - smoothHorizonTint[i]) * envAlpha;
+      }
+      const sunDir: [number, number, number] = targetSunDir;
+      const sunTint: [number, number, number] = smoothSunTint;
+      const shadeTint: [number, number, number] = smoothShadeTint;
+      const horizonTint: [number, number, number] = smoothHorizonTint;
+      smoothSunIntensity += (targetSunInt - smoothSunIntensity) * envAlpha;
+      smoothHemiIntensity += (targetHemiInt - smoothHemiIntensity) * envAlpha;
+      smoothHaze += (mood.valleyMist - smoothHaze) * envAlpha;
+
+      atmosphere.update(sunVec.set(sunDir[0], sunDir[1], sunDir[2]));
       sunLight.position.set(sunDir[0] * 200, sunDir[1] * 200, sunDir[2] * 200);
       sunLight.color.setRGB(sunTint[0], sunTint[1], sunTint[2]);
-      sunLight.intensity = preset.isNight ? 0.65 : preset.sunIntensity * 1.88;
+      sunLight.intensity = smoothSunIntensity;
       hemiLight.color.setRGB(shadeTint[0] * 1.38, shadeTint[1] * 1.42, shadeTint[2] * 1.48);
       hemiLight.groundColor.setRGB(preset.groundAlbedo[0] * 1.25, preset.groundAlbedo[1] * 1.18, preset.groundAlbedo[2] * 1.08);
-      hemiLight.intensity = preset.isNight ? 0.30 : activeSkyPreset === "golden-cumulus" ? 0.54 : 0.58;
+      hemiLight.intensity = smoothHemiIntensity;
 
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
       if (sky.beerShadowTex instanceof THREE.ExternalTexture) {
@@ -868,6 +975,12 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       const snowAmt = Math.max(0, Math.min(1, (1.5 - macroNow.tempC) / 5.5));
       const aglNow = Math.max(0, flight.worldY - (l1Now?.height ?? macroNow.baseElevationM));
+      const start3D = Math.hypot(smoothHandoffHorizStartM, aglNow);
+      const end3D = Math.hypot(smoothHandoffHorizEndM, aglNow);
+      const farStart3D = Math.hypot(1050, aglNow);
+      const farEnd3D = Math.hypot(1400, aglNow);
+      trees.setVoxelHandoff(start3D, end3D);
+      trees.detail.range = Math.round(end3D * 1.18) + 16;
       const nearCanopyFactor = aglNow < 92 ? (1 - aglNow / 92) : 0;
       const rainActive =
         (activeFormation === "towering-thunderhead" ||
@@ -893,7 +1006,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           ? Math.min(0.82, (provSpec.canopyCoverScale * 0.72 + (rainActive ? 0.18 : 0)) * (1 - aglNow / 48))
           : 0;
       postSnow = snowAmt;
-      postHaze = mood.valleyMist;
+      postHaze = smoothHaze;
 
       postPartSun.copy(postSunVec);
       postPartSunTint.copy(postSunTint);
@@ -936,6 +1049,17 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         getLayer2Tile: (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
       });
 
+      // Stream trees, rocks, flora, and grass onto local floating-origin coordinates BEFORE distantForest
+      // so deferHeavyRebuild prevents webgpu-trees repacks and SGGX rebuilds from colliding on the same frame.
+      streamInstancesAroundCamera(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        false,
+        shift.shifted,
+      );
+
       distantForest.update(
         flight.worldX,
         flight.worldZ,
@@ -957,7 +1081,15 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           bsmHalfExtentU: bsmBasis.halfExtent,
           bsmHalfExtentV: bsmBasis.halfExtentV,
           bsmCloudMid: 3600,
-          minTreeRadiusM: currentMinTreeRadiusM,
+          minTreeRadiusM: smoothHandoffHorizStartM,
+          handoffHorizEndM: smoothHandoffHorizEndM,
+          handoffStart3D: start3D,
+          handoffEnd3D: end3D,
+          farFadeStart3D: farStart3D,
+          farFadeEnd3D: farEnd3D,
+          getLayer3Tile: (tx, tz) => l3Cache.get(tileKey(tx, tz)),
+          l3Version,
+          deferHeavyRebuild: treesRepackedThisFrame,
         },
         shift.shifted,
         {
@@ -968,16 +1100,6 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           windDirZ: macroNow.windDirZ,
           windSpeed: 2.8,
         },
-      );
-
-      // Stream trees, rocks, flora, and grass onto local floating-origin coordinates
-      streamInstancesAroundCamera(
-        flight.worldX,
-        flight.worldZ,
-        origin.worldOriginX,
-        origin.worldOriginZ,
-        false,
-        shift.shifted,
       );
       const sunDelta = Math.hypot(sunDir[0] - lastShadowSunX, sunDir[2] - lastShadowSunZ) > 0.08;
       let updatedShadowsThisFrame = false;
@@ -1135,9 +1257,31 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     },
     jumpToProvince(provinceId, aglM) {
       const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
-      const isOpenProvince = PROVINCES[provinceId].canopyCoverScale <= 0.38;
-      currentL3Radius = isOpenProvince ? 4 : 2;
-      currentMinTreeRadiusM = isOpenProvince ? 510 : 175;
+      const pSpec = PROVINCES[provinceId];
+      const band = getHandoffBand(pSpec.canopyCoverScale);
+      stableProvince = provinceId;
+      pendingCandidateProv = provinceId;
+      pendingCandidateTimeS = 0;
+      currentL3Radius = band.r;
+      smoothHandoffHorizStartM = band.s;
+      smoothHandoffHorizEndM = band.e;
+      if (autoWeather) {
+        activeSkyPreset = pSpec.clouds.skyPreset;
+        activeFormation = pSpec.clouds.formation;
+      }
+      const pSky = SKY_PRESETS[activeSkyPreset];
+      const pSun = computeSunDirection(pSky.sunElevationDeg, pSky.sunAzimuthDeg);
+      smoothSunDir[0] = pSun[0]; smoothSunDir[1] = pSun[1]; smoothSunDir[2] = pSun[2];
+      smoothSunTint[0] = pSky.sunColor[0]; smoothSunTint[1] = pSky.sunColor[1]; smoothSunTint[2] = pSky.sunColor[2];
+      smoothShadeTint[0] = Math.max(0.22, pSky.skyTint[0] * 3.5 + 0.2);
+      smoothShadeTint[1] = Math.max(0.26, pSky.skyTint[1] * 2.1 + 0.22);
+      smoothShadeTint[2] = Math.max(0.36, pSky.skyTint[2] * 0.8 + 0.28);
+      smoothHorizonTint[0] = Math.min(1.2, pSky.horizonTint[0] * 0.65);
+      smoothHorizonTint[1] = Math.min(1.2, pSky.horizonTint[1] * 0.72);
+      smoothHorizonTint[2] = Math.min(1.2, pSky.horizonTint[2] * 0.82);
+      smoothSunIntensity = pSky.isNight ? 0.65 : pSky.sunIntensity * 1.88;
+      smoothHemiIntensity = pSky.isNight ? 0.30 : activeSkyPreset === "golden-cumulus" ? 0.54 : 0.58;
+      smoothHaze = pSpec.clouds.valleyMist;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       if (atlas.hasGpuDevice()) {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 4);
@@ -1205,6 +1349,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, atlas.hasGpuDevice() ? 5 : 3);
       vsmShadows.invalidateAll();
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      const jumpAgl = Math.max(0, flight.getTelemetry().aglM);
+      const jumpStart3D = Math.hypot(smoothHandoffHorizStartM, jumpAgl);
+      const jumpEnd3D = Math.hypot(smoothHandoffHorizEndM, jumpAgl);
+      trees.setVoxelHandoff(jumpStart3D, jumpEnd3D);
+      trees.detail.range = Math.round(jumpEnd3D * 1.18) + 16;
       distantForest.update(
         flight.worldX,
         flight.worldZ,
@@ -1218,6 +1367,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           sunDir: sky.getSunDirection(activeSkyPreset),
           sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
           shadeTint: [0.48, 0.6, 0.82],
+          minTreeRadiusM: smoothHandoffHorizStartM,
+          handoffHorizEndM: smoothHandoffHorizEndM,
+          handoffStart3D: jumpStart3D,
+          handoffEnd3D: jumpEnd3D,
+          farFadeStart3D: Math.hypot(1050, jumpAgl),
+          farFadeEnd3D: Math.hypot(1400, jumpAgl),
+          getLayer3Tile: (tx, tz) => l3Cache.get(tileKey(tx, tz)),
+          l3Version,
         },
         true,
       );
@@ -1238,6 +1395,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, atlas.hasGpuDevice() ? 5 : 3);
       vsmShadows.invalidateAll();
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      const poseAgl = Math.max(0, flight.getTelemetry().aglM);
+      const poseStart3D = Math.hypot(smoothHandoffHorizStartM, poseAgl);
+      const poseEnd3D = Math.hypot(smoothHandoffHorizEndM, poseAgl);
+      trees.setVoxelHandoff(poseStart3D, poseEnd3D);
+      trees.detail.range = Math.round(poseEnd3D * 1.18) + 16;
       distantForest.update(
         flight.worldX,
         flight.worldZ,
@@ -1251,6 +1413,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           sunDir: sky.getSunDirection(activeSkyPreset),
           sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
           shadeTint: [0.48, 0.6, 0.82],
+          minTreeRadiusM: smoothHandoffHorizStartM,
+          handoffHorizEndM: smoothHandoffHorizEndM,
+          handoffStart3D: poseStart3D,
+          handoffEnd3D: poseEnd3D,
+          farFadeStart3D: Math.hypot(1050, poseAgl),
+          farFadeEnd3D: Math.hypot(1400, poseAgl),
+          getLayer3Tile: (tx, tz) => l3Cache.get(tileKey(tx, tz)),
+          l3Version,
         },
         true,
       );

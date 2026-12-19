@@ -360,17 +360,36 @@ fn isTreeAssembly(inst: InstanceDesc, meshFlags: u32) -> bool {
 }
 
 fn unpackHandoffImp(packedW: f32, handoffActive: f32) -> f32 {
-  if (handoffActive < 0.5) {
+  if (handoffActive < 0.5 || handoffActive >= 1.5) {
     return 0.0;
   }
   return clamp(floor(max(packedW, 0.0)) * (1.0 / 4095.0), 0.0, 1.0);
 }
 
 fn unpackGustActivity(packedW: f32, handoffActive: f32) -> f32 {
-  if (handoffActive < 0.5) {
+  if (handoffActive < 0.5 || handoffActive >= 1.5) {
     return clamp(packedW, 0.0, 1.0);
   }
   return clamp(fract(max(packedW, 0.0)) * (1.0 / 0.99), 0.0, 1.0);
+}
+
+fn evalDistanceHandoffImp(inst: InstanceDesc, mesh: MeshDesc, camPos: vec3f, voxHandoff: vec4f, radiusPad: f32) -> f32 {
+  if (voxHandoff.z < 1.5 || !isTreeAssembly(inst, mesh.meshInfo.z)) {
+    return 0.0;
+  }
+  let center = transformPoint(inst, mesh.rootSphere.xyz);
+  let dist = length(center - camPos);
+  var nearImp = 0.0;
+  if (voxHandoff.y > voxHandoff.x) {
+    nearImp = 1.0 - smoothstep(voxHandoff.x, voxHandoff.y, dist + radiusPad);
+  }
+  let farStart = floor(voxHandoff.z);
+  let farSpan = fract(voxHandoff.z) * 2000.0;
+  var farImp = 0.0;
+  if (farSpan > 1.0) {
+    farImp = smoothstep(farStart, farStart + farSpan, max(0.0, dist - radiusPad));
+  }
+  return clamp(max(nearImp, farImp), 0.0, 1.0);
 }
 
 // Bit-exact screen-space dither hash matching webgpu-trees pixelShare() for zero-double-render handoff.
@@ -1229,6 +1248,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   if (treeAsm && handoffActive > 0.5) {
+    if (!isOrtho) {
+      handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, worldRadius));
+    }
     if ((!isOrtho && handoffImp >= 0.998) || (isOrtho && handoffImp > 0.5)) {
       return;
     }
@@ -1962,6 +1984,7 @@ fn vsMain(
     worldPos = quatRotate(bt.quat, worldPos) + bt.transAndGust.xyz;
     handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
+  handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
 
   out.clipPos = uFrame.viewProj * vec4f(worldPos, 1.0);
   out.visId = ((globalSlot + 1u) << 7u) | (triIdx & 0x7Fu);
@@ -2049,6 +2072,7 @@ fn main(
       bt = boneTransforms[bIdx];
       handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
+    handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
     vertCount = desc.countsAndMat & 0xFFu;
     triCount = (desc.countsAndMat >> 8u) & 0xFFu;
   }
@@ -2212,13 +2236,15 @@ fn main(
     inst = instances[instId];
     desc = clusters[slot.clusterId];
     brick = voxelBricks[desc.vertexOffset];
-    let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+    let meshFlags = mesh.meshInfo.z;
     let bIdx = resolveBoneIndex(inst, desc, meshFlags);
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
       hasBone = true;
       bt = boneTransforms[bIdx];
       handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
+    handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
   }
 
   let vpW = uFrame.viewportAndTau.x;
@@ -2396,13 +2422,15 @@ fn vsVoxelHw(
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
   var handoffImp = 0.0;
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let meshFlags = mesh.meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
     worldP = quatRotate(bt.quat, worldP) + bt.transAndGust.xyz;
     handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
+  handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
 
   var out: VoxelHwVsOut;
   out.clipPos = uFrame.viewProj * vec4f(worldP, 1.0);

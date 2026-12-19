@@ -145,7 +145,7 @@ export interface ClusterFrameOptions {
   /** `"srgb"` (default, for direct `bgra8unorm`/`rgba8unorm` canvas) or `"linear"` (for HDR `rgba16float` RenderTarget). */
   outputColorSpace?: "srgb" | "linear";
   /** Near-Cambium -> far-Nanite-Voxel screen-door handoff parameters (matches `webgpu-trees` `setVoxelHandoff`). */
-  voxelHandoff?: { start: number; end: number; active: boolean };
+  voxelHandoff?: { start: number; end: number; active: boolean; distanceDriven?: boolean; farStart?: number; farEnd?: number };
 }
 
 export interface ClusterFrameStats {
@@ -2513,7 +2513,13 @@ export class ClusterRenderer {
     const vh = options.voxelHandoff;
     f[floatOffset + 140] = vh ? vh.start : 0;
     f[floatOffset + 141] = vh ? vh.end : 0;
-    f[floatOffset + 142] = vh?.active ? 1 : 0;
+    if (vh?.active && vh.distanceDriven) {
+      const fs = Math.max(2, Math.round(vh.farStart ?? 1200));
+      const span = Math.max(0, Math.min(1900, (vh.farEnd ?? 1540) - fs));
+      f[floatOffset + 142] = fs + span / 2000;
+    } else {
+      f[floatOffset + 142] = vh?.active ? 1 : 0;
+    }
     f[floatOffset + 143] = shadowFilter === "static" ? 1 : shadowFilter === "dynamic" ? 2 : 0;
 
     const fallbackMeta = this.mergedMeshMetas[0];

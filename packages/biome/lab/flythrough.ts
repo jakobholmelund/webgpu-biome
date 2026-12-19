@@ -250,8 +250,8 @@ async function bootFlythrough() {
   // Keyboard & drag manual control
   const keysDown = new Set<string>();
   let dragLook = false;
-  let dragYawRate = 0;
-  let dragPitchRate = 0;
+  let dragAccumX = 0;
+  let dragAccumY = 0;
 
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
@@ -275,13 +275,13 @@ async function bootFlythrough() {
   });
   window.addEventListener("pointerup", () => {
     dragLook = false;
-    dragYawRate = 0;
-    dragPitchRate = 0;
+    dragAccumX = 0;
+    dragAccumY = 0;
   });
   window.addEventListener("pointermove", (e) => {
     if (!dragLook) return;
-    dragYawRate = -e.movementX * 0.04;
-    dragPitchRate = -e.movementY * 0.03;
+    dragAccumX += e.movementX;
+    dragAccumY += e.movementY;
   });
 
   window.addEventListener("resize", () => {
@@ -302,9 +302,14 @@ async function bootFlythrough() {
   let smoothFrameMs = 16.6;
   let lastTel: EndlessWorldTelemetry = world.getTelemetry();
 
-  const applyManualFromInputs = () => {
-    let yawRate = dragYawRate;
-    let pitchRate = dragPitchRate;
+  const applyManualFromInputs = (dtS: number) => {
+    const safeDt = Math.max(0.008, dtS);
+    const mouseYaw = Math.max(-1.8, Math.min(1.8, (-dragAccumX * 0.0024) / safeDt));
+    const mousePitch = Math.max(-1.8, Math.min(1.8, (-dragAccumY * 0.0018) / safeDt));
+    dragAccumX = 0;
+    dragAccumY = 0;
+    let yawRate = mouseYaw;
+    let pitchRate = mousePitch;
     let forwardDelta = 0;
     let verticalDelta = 0;
     if (keysDown.has("a") || keysDown.has("arrowleft")) yawRate += 0.9;
@@ -318,7 +323,7 @@ async function bootFlythrough() {
 
   const stepOneFrame = (dtS = 1 / 60): EndlessWorldTelemetry => {
     const t0 = performance.now();
-    applyManualFromInputs();
+    applyManualFromInputs(dtS);
     lastTel = world.update(renderer, camera, dtS);
     renderWithPost(dtS);
     const frameMs = performance.now() - t0;
