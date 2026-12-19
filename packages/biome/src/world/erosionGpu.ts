@@ -905,18 +905,18 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
       initSoil *= 1 - 0.72 * aW * smoothstep(148, 195, h);
 
       if (hydro.riverY > -9000) {
-        const halfW = Math.max(3.2, hydro.riverWidth * 0.6);
-        const valleySpan = halfW * 5.2 + 28;
-        const valleyT = smoothstep(halfW * 0.9, valleySpan, hydro.distRiver);
-        const bedY = hydro.riverY - Math.max(0.75, hydro.riverDepth * 1.05);
-        const floodShelfY = hydro.riverY + 0.85 + (h - hydro.riverY) * Math.pow(valleyT, 0.80);
-        const targetValleyY = lerp(bedY, floodShelfY, smoothstep(halfW * 0.65, halfW * 2.8 + 8, hydro.distRiver));
+        const halfW = Math.max(4.4, hydro.riverWidth * 0.78);
+        const valleySpan = halfW * 5.6 + 32;
+        const valleyT = smoothstep(halfW * 0.85, valleySpan, hydro.distRiver);
+        const bedY = hydro.riverY - Math.max(0.95, hydro.riverDepth * 1.15);
+        const floodShelfY = hydro.riverY + 0.90 + (h - hydro.riverY) * Math.pow(valleyT, 0.82);
+        const targetValleyY = lerp(bedY, floodShelfY, smoothstep(halfW * 0.75, halfW * 2.9 + 10, hydro.distRiver));
         if (hydro.distRiver < valleySpan) {
           const blend = 1 - smoothstep(halfW * 0.95, valleySpan, hydro.distRiver);
-          h = lerp(h, Math.min(h, targetValleyY + 0.25 * valleyT), blend * 0.92);
-          initSoil = Math.max(initSoil, 0.78 * blend * (1 - effHard * 0.35));
+          h = lerp(h, Math.min(h, targetValleyY + 0.22 * valleyT), blend * 0.94);
+          initSoil = Math.max(initSoil, 0.82 * blend * (1 - effHard * 0.30));
         }
-        if (hydro.distRiver <= halfW * 1.5 && hydro.riverY > cellWaterY) {
+        if (hydro.distRiver <= halfW * 1.6 && hydro.riverY > cellWaterY) {
           cellWaterY = hydro.riverY;
         }
       }

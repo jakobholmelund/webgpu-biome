@@ -818,7 +818,7 @@ export function solveLayer3Tile(
         } else if (openScrubProv && !nearNurseHabitat && hash2f(gx + 3, gz - 7, seed + 9241) > 0.25) {
           continue;
         }
-        if (g.riparian && l1.riverDist < 14) w *= 2.4;
+        if (g.riparian && (l1.riverDist < 18 || l1.twi > 0.64)) w *= 3.2;
         candidates.push({ g, w });
         wSum += w;
       }

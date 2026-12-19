@@ -140,8 +140,8 @@ export function buildRiverRibbonGeometry(
     rawPts.push({
       x: first.x0,
       z: first.z0,
-      y: Math.max(first.y0, first.y1) + 0.22,
-      halfW: Math.max(1.4, first.widthM * 0.56),
+      y: Math.max(first.y0, first.y1) + 0.32,
+      halfW: Math.max(2.6, first.widthM * 0.76),
       speed: Math.min(4.8, 0.85 + Math.sqrt(Math.max(0, first.slope)) * 12),
       foam: first.isRapid ? 0.85 : Math.min(0.45, Math.max(0, first.slope - 0.01) * 18),
     });
@@ -150,8 +150,8 @@ export function buildRiverRibbonGeometry(
       rawPts.push({
         x: s.x1,
         z: s.z1,
-        y: Math.min(prevY, Math.min(s.y0, s.y1) + 0.22),
-        halfW: Math.max(1.4, s.widthM * 0.56),
+        y: Math.min(prevY, Math.min(s.y0, s.y1) + 0.32),
+        halfW: Math.max(2.6, s.widthM * 0.76),
         speed: Math.min(4.8, 0.85 + Math.sqrt(Math.max(0, s.slope)) * 12),
         foam: s.isRapid ? 0.85 : Math.min(0.45, Math.max(0, s.slope - 0.01) * 18),
       });
@@ -220,7 +220,7 @@ export function buildRiverRibbonGeometry(
       for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
         const bedY = sampleGroundY(p.x, p.z);
-        const waterDepthOffset = Math.min(0.55, 0.16 + p.halfW * 0.04);
+        const waterDepthOffset = Math.min(0.85, 0.30 + p.halfW * 0.05);
         const targetY = bedY + waterDepthOffset;
         p.y = i === 0 ? targetY : Math.min(pts[i - 1].y, targetY);
       }
@@ -557,7 +557,10 @@ export function createEndlessWaterSystem(
     stepSkylineCells(skylineTotalCells);
   };
 
-  const buildWaterMaterial = (isRiver: boolean): THREE.MeshBasicNodeMaterial => {
+  const buildWaterMaterial = (kind: "river" | "lake" | "ocean"): THREE.MeshBasicNodeMaterial => {
+    const isRiver = kind === "river";
+    const isLake = kind === "lake";
+    const isInland = isRiver || isLake;
     const mat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: true,
@@ -574,7 +577,8 @@ export function createEndlessWaterSystem(
     const foamAttr = aFlow.w;
 
     const dist = length(sub(vec2(wx, wz), uCamWorldXZ));
-    const rippleFade = exp(mul(dist, float(isRiver ? -0.0045 : -0.00075)));
+    const altGlintBoost = smoothstep(float(80), float(220), dist);
+    const rippleFade = exp(mul(dist, float(isRiver ? -0.0028 : isLake ? -0.0018 : -0.00075)));
 
     const advect = mul(flowDir, mul(flowSpeed, uTime));
     const wcA = sub(vec2(mul(wx, float(0.42)), mul(wz, float(0.42))), mul(advect, float(1.3)));
@@ -617,19 +621,23 @@ export function createEndlessWaterSystem(
 
     const viewDir = normalize(sub(cameraPosition, positionWorld));
     const nDotV = clamp(dot(nrm, viewDir), float(0), float(1));
-    const fresnel = add(float(0.04), mul(float(0.76), pow(sub(float(1), nDotV), float(4.5))));
+    const fresnel = isLake
+      ? add(float(0.14), mul(float(0.86), pow(sub(float(1), nDotV), float(4.0))))
+      : isRiver
+        ? add(add(float(0.06), mul(float(0.18), altGlintBoost)), mul(float(0.80), pow(sub(float(1), nDotV), float(4.2))))
+        : add(float(0.04), mul(float(0.76), pow(sub(float(1), nDotV), float(4.5))));
 
     // Custom sky reflection & Hillaire SkyViewLUT dome + Beer-Lambert water absorption
-    const zenithRefl = max(mul(uSkyZenith, float(0.62)), vec3(0.09, 0.25, 0.50));
-    const horizRefl = mix(vec3(0.16, 0.34, 0.54), mul(uSkyHorizon, float(0.56)), float(0.45));
+    const zenithRefl = max(mul(uSkyZenith, float(isLake ? 0.85 : 0.68)), vec3(0.08, 0.28, 0.56));
+    const horizRefl = mix(vec3(0.14, 0.34, 0.58), mul(uSkyHorizon, float(0.62)), float(0.45));
     const fallbackRefl = mix(horizRefl, zenithRefl, clamp(nDotV, float(0), float(1)));
 
     const reflVec = sub(mul(nrm, mul(float(2), dot(nrm, viewDir))), viewDir);
     const reflSkyDir = normalize(vec3(reflVec.x, max(reflVec.y, float(0.02)), reflVec.z));
     const skyReflNode = texture(placeholderSkyView, vec2(0.5, 0.5));
     skyViewTexNodes.push(skyReflNode);
-    const lutReflRaw = clamp(sampleSkyViewLutTsl(skyReflNode, reflSkyDir), vec3(0.05), vec3(1.15));
-    const domeCol = mix(fallbackRefl, mix(fallbackRefl, lutReflRaw, float(0.45)), uSkyViewOn);
+    const lutReflRaw = clamp(sampleSkyViewLutTsl(skyReflNode, reflSkyDir), vec3(0.04), vec3(isLake ? 0.88 : 1.25));
+    const domeCol = mix(fallbackRefl, mix(fallbackRefl, lutReflRaw, float(isLake ? 0.65 : 0.52)), uSkyViewOn);
 
     // 128-bearing multi-elevation skyline reflection (bilinear over 4x4 region cells, zero extra passes)
     const bearingU = add(mul(atan(reflVec.z, reflVec.x), float(0.15915494)), float(0.5));
@@ -663,17 +671,17 @@ export function createEndlessWaterSystem(
     const rawSeaDepth = clamp(sub(float(SEA_LEVEL_M - 0.04), bedY), float(0.0), float(38.0));
     const farOceanOpaque = smoothstep(float(1350), float(2450), dist);
     const seaDepthM = mix(rawSeaDepth, max(rawSeaDepth, float(20.0)), farOceanOpaque);
-    const depthM = isRiver ? riverDepthM : seaDepthM;
+    const depthM = isInland ? riverDepthM : seaDepthM;
 
     const shallowMask = smoothstep(float(2.2), float(0.10), depthM);
     const shoreFoamBand = smoothstep(float(0.38), float(0.04), depthM);
 
     const halfVec = normalize(add(uSunDir, viewDir));
     const nDotH = max(float(0), dot(nrm, halfVec));
-    const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.45, 1.18, 0.92));
-    const broadSheen = mul(safeSun, mul(pow(nDotH, float(56)), float(0.24)));
-    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 280 : 380)), float(1.30)));
-    const glint = mul(add(broadSheen, tightGlint), add(float(0.25), mul(float(0.75), rippleFade)));
+    const safeSun = clamp(uSunTint, vec3(0.3, 0.3, 0.3), vec3(1.55, 1.25, 0.98));
+    const broadSheen = mul(safeSun, mul(pow(nDotH, float(isLake ? 72 : 56)), float(isLake ? 0.36 : 0.28)));
+    const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 220 : isLake ? 320 : 380)), float(isRiver ? 1.65 : isLake ? 1.95 : 1.30)));
+    const glint = mul(add(broadSheen, tightGlint), add(float(isInland ? 0.45 : 0.25), mul(float(0.55), max(rippleFade, altGlintBoost))));
 
     const foamOct1 = sin(mul(p1, float(1.18)));
     const foamOct2 = cos(mul(p3, float(1.64)));
@@ -705,13 +713,22 @@ export function createEndlessWaterSystem(
     const litRiverBed = mul(cobbleBed, add(float(0.36), mul(mul(float(0.64), max(float(0.24), uSunDir.y)), waterSunVis)));
     const litSeaBed = mul(swashSandBed, add(float(0.42), mul(mul(float(0.58), max(float(0.24), uSunDir.y)), waterSunVis)));
 
-    const riverCleanTint = mix(uWaterTint, vec3(0.015, 0.20, 0.29), float(0.75));
+    const riverCleanTint = mix(uWaterTint, vec3(0.015, 0.22, 0.33), float(0.78));
     const riverEffAbsorb = max(mul(uWaterAbsorb, float(2.0)), vec3(1.85, 0.78, 0.42));
     const beerTransmit = exp(mul(mul(riverDepthM, float(-2.1)), riverEffAbsorb));
     const riverOpticalBody = mix(
-      mul(riverCleanTint, add(float(0.44), mul(mul(float(0.56), max(float(0.26), uSunDir.y)), waterSunVis))),
+      mul(riverCleanTint, add(float(0.46), mul(mul(float(0.54), max(float(0.28), uSunDir.y)), waterSunVis))),
       add(litRiverBed, mul(caustics, waterSunVis)),
       clamp(beerTransmit, vec3(0), vec3(1)),
+    );
+
+    // Deep emerald-indigo Beer-Lambert alpine lakes / valley ponds (never flat matte grey cutouts)
+    const lakeDeepTint = vec3(0.004, 0.052, 0.118);
+    const lakeBeer = exp(mul(riverDepthM, vec3(-1.35, -0.58, -0.34)));
+    const lakeOpticalBody = mix(
+      mul(lakeDeepTint, add(float(0.55), mul(mul(float(0.45), max(float(0.26), uSunDir.y)), waterSunVis))),
+      add(litRiverBed, mul(caustics, mul(waterSunVis, float(0.65)))),
+      clamp(lakeBeer, vec3(0), vec3(1)),
     );
 
     // 3-zone coastal ocean bathymetry: wet sand (0..0.9m) -> turquoise littoral shelf (0.8..9.5m) -> deep offshore navy (10+m)
@@ -722,11 +739,12 @@ export function createEndlessWaterSystem(
     const seaAbsorbTint = mix(mix(litSeaBed, add(shelfTurquoise, mul(caustics, float(0.5))), shelfBlend), offshoreNavy, deepBlend);
     const oceanOpticalBody = mul(seaAbsorbTint, add(float(0.46), mul(mul(float(0.54), max(float(0.26), uSunDir.y)), waterSunVis)));
 
-    const waterBody = isRiver ? riverOpticalBody : oceanOpticalBody;
-    let surf = mix(waterBody, mul(reflCol, mix(float(0.58), float(1), waterSunVis)), fresnel);
+    const waterBody = isLake ? lakeOpticalBody : isRiver ? riverOpticalBody : oceanOpticalBody;
+    const reflBoost = isLake ? mix(float(0.45), float(0.82), waterSunVis) : mix(float(0.55), float(0.96), waterSunVis);
+    let surf = mix(waterBody, mul(reflCol, reflBoost), fresnel);
     surf = add(surf, mul(glint, waterSunVis));
     const foamColor = mix(vec3(0.72, 0.78, 0.85), vec3(0.94, 0.97, 1.0), waterSunVis);
-    surf = mix(surf, foamColor, isRiver ? riverFoam : coastalSurf);
+    surf = mix(surf, foamColor, isRiver ? riverFoam : isLake ? mul(shoreFoamBand, float(0.22)) : coastalSurf);
 
     const viewDirOut = normalize(sub(positionWorld, cameraPosition));
     const skyHazeDir = normalize(vec3(viewDirOut.x, max(viewDirOut.y, float(0.018)), viewDirOut.z));
@@ -735,25 +753,29 @@ export function createEndlessWaterSystem(
     const lutHazeCol = clamp(sampleSkyViewLutTsl(skyHazeNode, skyHazeDir), vec3(0.02), vec3(1.6));
     const hazeCol = mix(horizRefl, lutHazeCol, uSkyViewOn);
 
-    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00018)))), float(0), float(0.88));
+    const farHaze = clamp(sub(float(1), exp(mul(dist, float(-0.00014)))), float(0), float(0.86));
     const riverMist = mul(
-      float(isRiver ? 0.16 : 0.12),
-      mul(smoothstep(float(80), float(480), dist), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
+      float(isRiver ? 0.12 : isLake ? 0.08 : 0.10),
+      mul(smoothstep(float(110), float(520), dist), exp(mul(max(float(0), positionWorld.y), float(-0.015)))),
     );
-    surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.90)));
+    surf = mix(surf, hazeCol, clamp(max(farHaze, riverMist), float(0), float(0.88)));
 
     mat.colorNode = surf;
     const riverOpacity = mul(
-      smoothstep(float(0.01), float(0.14), rawRiverDepth),
-      clamp(add(float(0.14), mul(float(0.82), smoothstep(float(0.05), float(1.45), riverDepthM))), float(0.14), float(0.95)),
+      smoothstep(float(0.005), float(0.10), rawRiverDepth),
+      clamp(add(float(0.18), add(mul(float(0.78), smoothstep(float(0.05), float(1.35), riverDepthM)), mul(float(0.28), altGlintBoost))), float(0.18), float(0.97)),
+    );
+    const lakeOpacity = mul(
+      smoothstep(float(0.01), float(0.18), rawRiverDepth),
+      clamp(add(float(0.45), mul(float(0.53), smoothstep(float(0.04), float(0.95), riverDepthM))), float(0.45), float(0.98)),
     );
     const oceanOpacity = mix(
       clamp(smoothstep(float(-0.06), float(0.32), sub(float(SEA_LEVEL_M - 0.02), bedY)), float(0), float(0.98)),
       float(0.98),
       farOceanOpaque,
     );
-    mat.opacityNode = isRiver ? riverOpacity : oceanOpacity;
-    if (!isRiver) {
+    mat.opacityNode = isLake ? lakeOpacity : isRiver ? riverOpacity : oceanOpacity;
+    if (!isInland) {
       mat.positionNode = vec3(
         add(positionLocal.x, sub(uCamWorldXZ.x, uOrigin.x)),
         positionLocal.y,
@@ -763,9 +785,9 @@ export function createEndlessWaterSystem(
     return mat;
   };
 
-  const riverMat = buildWaterMaterial(true);
-  const lakeMat = buildWaterMaterial(true);
-  const oceanMat = buildWaterMaterial(false);
+  const riverMat = buildWaterMaterial("river");
+  const lakeMat = buildWaterMaterial("lake");
+  const oceanMat = buildWaterMaterial("ocean");
 
   const initRiver = buildRiverRibbonGeometry([], 0, 0);
   const initLake = buildLakeBasinGeometry([], 0, 0);
