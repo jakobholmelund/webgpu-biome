@@ -103,20 +103,20 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
   "golden-cumulus": {
     id: "golden-cumulus",
     label: "Golden Hour",
-    sunElevationDeg: 14,
+    sunElevationDeg: 12.5,
     sunAzimuthDeg: 222,
-    sunIntensity: 1.88,
-    skyTint: [0.022, 0.14, 0.78],
-    horizonTint: [1.56, 0.52, 0.14],
-    sunColor: [1.48, 0.88, 0.42],
+    sunIntensity: 2.05,
+    skyTint: [0.016, 0.11, 0.84],
+    horizonTint: [1.74, 0.56, 0.14],
+    sunColor: [1.66, 0.90, 0.38],
     groundAlbedo: [0.34, 0.21, 0.12],
-    rayleighScale: 1.44,
-    mieScale: 0.76,
-    ozoneScale: 2.25,
-    sunIlluminance: 36.0,
+    rayleighScale: 1.48,
+    mieScale: 0.88,
+    ozoneScale: 2.65,
+    sunIlluminance: 39.0,
     multiScatterFactor: 0.84,
-    ambientLift: 1.12,
-    haloStrength: 1.15,
+    ambientLift: 1.08,
+    haloStrength: 1.24,
     starVisibility: 0.0,
     brightnessCeiling: 0.98,
     isNight: false,
@@ -744,7 +744,7 @@ fn bakeWeather2D(@builtin(global_invocation_id) id: vec3<u32>) {
   let cumulusCells = tileWorley2D(warpedUv, 3.0);
   let ridgeBreak = tileFbm2D(fract(warpedUv * 1.5 + vec2<f32>(0.41, 0.23)), 4.0, 3);
   let covRaw = clamp(macroBand * 0.58 + cumulusCells * 0.28 + ridgeBreak * 0.18 - 0.04, 0.0, 1.0);
-  let covField = clamp(mix(covRaw * 0.22, covRaw * 1.18, deckMask), 0.0, 1.0);
+  let covField = clamp(mix(covRaw * 0.68, covRaw * 1.20, deckMask), 0.0, 1.0);
   let towerCluster = tileFbm2D(fract(uv * 2.0 + vec2<f32>(0.37, 0.19)), 3.0, 4);
   let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 4.0);
   let typeField = clamp((towerCluster * 0.54 + towerPeaks * 0.50 - 0.04) * mix(0.4, 1.15, deckMask), 0.0, 1.0);
@@ -1131,7 +1131,7 @@ fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
   let uvB = uvA * 1.44 + (wA.ba - 0.5) * 0.11 + vec2<f32>(boilPhase * 0.016, -boilPhase * 0.012);
   let wB = textureSampleLevel(weatherTex, linWrapSampler, uvB, 0.0);
   let rawCov = clamp(wA.r * 0.74 + wB.g * 0.32 - 0.06, 0.0, 1.0);
-  let covLow = 0.70 - coverage * 0.54;
+  let covLow = 0.58 - coverage * 0.52;
   let cov = smoothstep(covLow, min(0.98, covLow + 0.26), rawCov);
   let localType = clamp(cloudType * 0.74 + wB.r * 0.46 - 0.08, 0.0, 1.0);
   return vec3<f32>(cov, localType, rawCov);
@@ -1372,7 +1372,7 @@ fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
   let uvB = uvA * 1.44 + (wA.ba - 0.5) * 0.11 + vec2<f32>(boilPhase * 0.016, -boilPhase * 0.012);
   let wB = textureSampleLevel(weatherTex, linWrapSampler, uvB, 0.0);
   let rawCov = clamp(wA.r * 0.74 + wB.g * 0.32 - 0.06, 0.0, 1.0);
-  let covLow = 0.70 - coverage * 0.54;
+  let covLow = 0.58 - coverage * 0.52;
   let cov = smoothstep(covLow, min(0.98, covLow + 0.26), rawCov);
   let localType = clamp(cloudType * 0.74 + wB.r * 0.46 - 0.08, 0.0, 1.0);
   return vec3<f32>(cov, localType, rawCov);
@@ -1525,8 +1525,35 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let effTrans = mix(1.0, transmittance, horizVis);
   let aerialTrans = exp(-avgDist * 0.000046);
   let cloudLit = mix(skyCol * (1.0 - effTrans), accumLight * horizVis, aerialTrans);
-  let finalHdr = skyCol * effTrans + sunDisc * effTrans + cloudLit;
-  return vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans);
+
+  // Zero-extra-binding high-altitude wispy cirrus veil (~9.2 km AGL) reusing weatherTex
+  var cirrusHdr = vec3<f32>(0.0);
+  var cirrusTrans = 1.0;
+  if (rd.y > 0.025) {
+    let tCirrus = 9200.0 / max(rd.y, 0.025);
+    if (tCirrus < 140000.0) {
+      let cPosXZ = ro.xz + rd.xz * tCirrus + extra.e[14].zw + uni.u[13].xy * (uni.u[13].z * 1.8);
+      let cUv1 = cPosXZ * 0.000018;
+      let cUv2 = cPosXZ * 0.000047 + vec2<f32>(0.37, -0.21);
+      let cw1 = textureSampleLevel(weatherTex, linWrapSampler, cUv1, 0.0);
+      let cw2 = textureSampleLevel(weatherTex, linWrapSampler, cUv2, 0.0);
+      let streakUv = cUv1 * vec2<f32>(2.4, 0.58) + (cw1.ba - 0.5) * 0.35;
+      let cwStreak = textureSampleLevel(weatherTex, linWrapSampler, streakUv, 0.0);
+      let cirrusRaw = cwStreak.r * 0.55 + cw2.g * 0.45;
+      let cirrusCov = clamp(0.28 + uni.u[11].x * 0.48, 0.0, 0.85);
+      let cirrusMask = smoothstep(0.76 - cirrusCov * 0.36, 0.96 - cirrusCov * 0.14, cirrusRaw);
+      let cHorizFade = smoothstep(0.025, 0.14, rd.y) * (1.0 - smoothstep(65000.0, 140000.0, tCirrus));
+      let cDensity = cirrusMask * cHorizFade * 0.52 * effTrans;
+      if (cDensity > 0.003) {
+        let cScatter = solarSpectrum * tSunGround * (0.42 + 0.58 * p0 * 1.4) + horizSkyCol * 0.28;
+        cirrusHdr = cScatter * cDensity * 0.82;
+        cirrusTrans = 1.0 - cDensity * 0.62;
+      }
+    }
+  }
+
+  let finalHdr = (skyCol * effTrans + sunDisc * effTrans + cloudLit) * cirrusTrans + cirrusHdr;
+  return vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans);
 }
 `;
 

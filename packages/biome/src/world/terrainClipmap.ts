@@ -826,7 +826,7 @@ export function createEndlessTerrainClipmap(
     const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01, 0.01), vec2(0.99, 0.99)));
     bsmTexNodes.push(bsmNode);
     const bsmRaw = bsmNode.level(float(0));
-    const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.88))), uBsmParams.w);
+    const cloudShadow = mix(float(1), mix(float(0.46), float(1.0), exp(mul(bsmRaw.z, float(-0.42)))), uBsmParams.w);
 
     // Three.js MeshStandardNodeMaterial applies DirectionalLight + HemisphereLight directly to `colorNode`.
     // Supply true linear albedo modulated only by terrain/cloud/crown shadow + contact AO (no double nDotL/shadeTint multiply).
@@ -848,20 +848,20 @@ export function createEndlessTerrainClipmap(
     const fallbackFogCol = mul(uHorizTint, float(0.46));
     const inScatterCol = mix(fallbackFogCol, lutSkyCol, uSkyViewOn);
 
-    const fogDist = max(float(0), sub(viewDist, float(180)));
-    const fogFactor = clamp(sub(float(1), exp(mul(fogDist, float(-0.00014)))), float(0), float(0.88));
-    const gorgeMist = mul(riverProx, mul(smoothstep(float(40), float(380), viewDist), add(float(0.35), mul(uMist, float(0.65)))));
+    const fogDist = max(float(0), sub(viewDist, float(320)));
+    const fogFactor = clamp(sub(float(1), exp(mul(fogDist, float(-0.000105)))), float(0), float(0.84));
+    const gorgeMist = mul(riverProx, mul(smoothstep(float(60), float(420), viewDist), add(float(0.32), mul(uMist, float(0.62)))));
     const mistBand = max(
       mul(
-        exp(mul(max(float(0), elev), float(-0.022))),
-        mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(180))), float(-0.0012)))), uMist),
+        exp(mul(max(float(0), elev), float(-0.024))),
+        mul(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(260))), float(-0.00105)))), uMist),
       ),
-      mul(gorgeMist, float(0.46)),
+      mul(gorgeMist, float(0.42)),
     );
-    const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.60))), float(0), float(0.92));
+    const envBlend = clamp(max(fogFactor, mul(mistBand, float(0.55))), float(0), float(0.88));
 
-    mat.colorNode = mul(shaded, sub(float(1), mul(envBlend, float(0.84))));
-    mat.emissiveNode = mul(inScatterCol, mul(envBlend, float(0.92)));
+    mat.colorNode = mul(shaded, sub(float(1), mul(envBlend, float(0.82))));
+    mat.emissiveNode = mul(inScatterCol, mul(envBlend, float(0.78)));
 
     const mesh = new THREE.Mesh(built.geometry, mat);
     mesh.name = `clipmap-ring-${spec.id}`;

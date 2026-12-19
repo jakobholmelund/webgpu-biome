@@ -848,10 +848,10 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       sunLight.position.set(sunDir[0] * 200, sunDir[1] * 200, sunDir[2] * 200);
       sunLight.color.setRGB(sunTint[0], sunTint[1], sunTint[2]);
-      sunLight.intensity = preset.isNight ? 0.65 : 3.05;
-      hemiLight.color.setRGB(shadeTint[0] * 1.4, shadeTint[1] * 1.4, shadeTint[2] * 1.4);
-      hemiLight.groundColor.setRGB(preset.groundAlbedo[0] * 1.35, preset.groundAlbedo[1] * 1.25, preset.groundAlbedo[2] * 1.15);
-      hemiLight.intensity = preset.isNight ? 0.32 : 0.56;
+      sunLight.intensity = preset.isNight ? 0.65 : preset.sunIntensity * 1.88;
+      hemiLight.color.setRGB(shadeTint[0] * 1.38, shadeTint[1] * 1.42, shadeTint[2] * 1.48);
+      hemiLight.groundColor.setRGB(preset.groundAlbedo[0] * 1.25, preset.groundAlbedo[1] * 1.18, preset.groundAlbedo[2] * 1.08);
+      hemiLight.intensity = preset.isNight ? 0.30 : activeSkyPreset === "golden-cumulus" ? 0.54 : 0.58;
 
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
       if (sky.beerShadowTex instanceof THREE.ExternalTexture) {

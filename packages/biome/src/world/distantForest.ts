@@ -463,7 +463,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
       const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01, 0.01), vec2(0.99, 0.99)));
       bsmTexNodes.push(bsmNode);
       const bsmRaw = bsmNode.level(float(0));
-      const cloudShadow = mix(float(1), exp(mul(bsmRaw.z, float(-0.55))), uBsmParams.w);
+      const cloudShadow = mix(float(1), mix(float(0.50), float(1.0), exp(mul(bsmRaw.z, float(-0.36)))), uBsmParams.w);
 
       // Upper-crown wind shimmer wave (matching canopyshells.ts)
       const windWave = add(float(0.5), mul(float(0.5), sin(sub(mul(dot(pXZ, uWind.xy), float(0.09)), add(mul(uTime, float(1.1)), mul(mrMacro.r, float(5.0)))))));
@@ -488,7 +488,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
       const skyLutNode = texture(activeSkyViewTex, vec2(0.5, 0.5));
       skyViewTexNodes.push(skyLutNode);
       const lutSkyCol = clamp(sampleSkyViewLutTsl(skyLutNode, skyRayDir), vec3(0.02), vec3(1.6));
-      const fogFactor = clamp(sub(float(1), exp(mul(viewDist, float(-0.00020)))), float(0), float(0.90));
+      const fogFactor = clamp(sub(float(1), exp(mul(max(float(0), sub(viewDist, float(320))), float(-0.00012)))), float(0), float(0.86));
       const hazeCol = mix(mul(uHorizTint, float(0.46)), lutSkyCol, uSkyViewOn);
       shaded = mix(shaded, hazeCol, fogFactor);
       return shaded;
