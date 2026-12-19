@@ -133,7 +133,7 @@ export function buildRiverRibbonGeometry(
     );
   };
 
-  const SUBDIV = 6;
+  const SUBDIV = 5;
   for (const chain of chains) {
     const rawPts: ChainPt[] = [];
     const first = chain[0];
@@ -158,7 +158,7 @@ export function buildRiverRibbonGeometry(
     }
 
     const pts: ChainPt[] = [];
-    const snapOffs = [-18, -13.5, -9, -4.5, 0, 4.5, 9, 13.5, 18];
+    const snapOffs = [-16, -8, 0, 8, 16];
     for (let i = 0; i < rawPts.length - 1; i++) {
       const p0 = rawPts[Math.max(0, i - 1)];
       const p1 = rawPts[i];
@@ -207,7 +207,7 @@ export function buildRiverRibbonGeometry(
     const lastRaw = rawPts[rawPts.length - 1];
     pts.push({ ...lastRaw });
 
-    // Smooth lateral thalweg snap trajectories while keeping endpoints pinned, then lock monotonic surface elevation
+    // Smooth lateral thalweg snap trajectories while keeping endpoints pinned, compute tangents, then lock monotonic elevation
     if (sampleGroundY && pts.length >= 3) {
       for (let pass = 0; pass < 2; pass++) {
         const xs = pts.map((p) => p.x);
@@ -217,20 +217,9 @@ export function buildRiverRibbonGeometry(
           pts[i].z = 0.25 * zs[i - 1] + 0.5 * zs[i] + 0.25 * zs[i + 1];
         }
       }
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i];
-        const bedY = sampleGroundY(p.x, p.z);
-        const waterDepthOffset = Math.min(0.85, 0.30 + p.halfW * 0.05);
-        const targetY = bedY + waterDepthOffset;
-        p.y = i === 0 ? targetY : Math.min(pts[i - 1].y, targetY);
-      }
-    } else {
-      for (let i = 1; i < pts.length; i++) {
-        pts[i].y = Math.min(pts[i - 1].y, pts[i].y);
-      }
     }
 
-    // Compute smooth centerline tangents across every station so ribbon corners never twist or pinch
+    // Compute smooth centerline tangents across every station so cross-channel sampling & ribbon corners never twist
     const dirsX = new Float32Array(pts.length);
     const dirsZ = new Float32Array(pts.length);
     for (let i = 0; i < pts.length; i++) {
@@ -243,9 +232,50 @@ export function buildRiverRibbonGeometry(
       dirsZ[i] = dz / len;
     }
 
+    if (sampleGroundY && pts.length >= 1) {
+      const maxCrossBed = new Float32Array(pts.length);
+      const rawTargetY = new Float32Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const perpX = -dirsZ[i];
+        const perpZ = dirsX[i];
+        const sampleOff = p.halfW * 0.58;
+        const bedC = sampleGroundY(p.x, p.z);
+        const bedL = sampleGroundY(p.x - perpX * sampleOff, p.z - perpZ * sampleOff);
+        const bedR = sampleGroundY(p.x + perpX * sampleOff, p.z + perpZ * sampleOff);
+        maxCrossBed[i] = Math.min(bedC + 1.15, Math.max(bedC, bedL, bedR));
+        rawTargetY[i] = maxCrossBed[i] + Math.min(0.95, 0.46 + p.halfW * 0.06);
+      }
+      const weights = [1, 2, 3, 2, 1];
+      for (let i = 0; i < pts.length; i++) {
+        const lo = Math.max(0, i - 2);
+        const hi = Math.min(pts.length - 1, i + 2);
+        let acc = 0;
+        let wSum = 0;
+        for (let j = lo; j <= hi; j++) {
+          if (Math.abs(rawTargetY[j] - rawTargetY[i]) < 3.2) {
+            const w = weights[j - i + 2];
+            acc += rawTargetY[j] * w;
+            wSum += w;
+          }
+        }
+        const smoothY = wSum > 0 ? acc / wSum : rawTargetY[i];
+        // Local window smoothing without global ratcheting keeps canyon rivers continuous and non-beaded without floating.
+        pts[i].y = Math.max(smoothY, maxCrossBed[i] + 0.36);
+      }
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        pts[i].y = Math.min(pts[i - 1].y, pts[i].y);
+      }
+    }
+
     for (let i = 0; i < pts.length - 1; i++) {
       const pA = pts[i];
       const pB = pts[i + 1];
+      if (sampleGroundY) {
+        const segDist = Math.max(1, Math.hypot(pB.x - pA.x, pB.z - pA.z));
+        if (pB.y > pA.y + 2.4 || (pA.y - pB.y) / segDist > 0.58) continue;
+      }
       const base = positions.length / 3;
 
       const pushStation = (p: ChainPt, dx: number, dz: number) => {
@@ -565,8 +595,8 @@ export function createEndlessWaterSystem(
       transparent: true,
       depthWrite: true,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
+      polygonOffsetFactor: isInland ? -4 : -2,
+      polygonOffsetUnits: isInland ? -8 : -4,
     });
 
     const aFlow = attribute("aFlow", "vec4");
@@ -848,12 +878,19 @@ export function createEndlessWaterSystem(
       atlas.sampleAt(wx, wz, false)?.height ?? sampleMacroField(wx, wz, atlas.config).baseElevationM;
 
     const candidateSegs = hydro.segments.filter((seg) => {
+      const mx = (seg.x0 + seg.x1) * 0.5;
+      const mz = (seg.z0 + seg.z1) * 0.5;
       const g0 = groundAt(seg.x0, seg.z0);
       const g1 = groundAt(seg.x1, seg.z1);
-      const gm = groundAt((seg.x0 + seg.x1) * 0.5, (seg.z0 + seg.z1) * 0.5);
+      const gm = groundAt(mx, mz);
       if (g0 <= SEA_LEVEL_M - 0.25 && g1 <= SEA_LEVEL_M - 0.25 && gm <= SEA_LEVEL_M - 0.25) return false;
       const segLen = Math.hypot(seg.x1 - seg.x0, seg.z1 - seg.z0);
       if (seg.order <= 1 && Math.abs(g1 - g0) / Math.max(1, segLen) > 0.34) return false;
+      if (seg.order <= 2 && seg.areaKm2 < 0.72) {
+        const macroMid = sampleMacroField(mx, mz, atlas.config);
+        const aridity = Math.max(0, Math.min(1, 1 - macroMid.precipitation * 0.72 + Math.max(0, macroMid.tempC - 18) * 0.025));
+        if (macroMid.precipitation < 0.28 || aridity > 0.82) return false;
+      }
       return true;
     });
     const endpointCounts = new Map<string, number>();
@@ -875,18 +912,21 @@ export function createEndlessWaterSystem(
       const centerBed = groundAt(lake.centerX, lake.centerZ);
       const c = Math.cos(lake.yaw);
       const s = Math.sin(lake.yaw);
-      let minRimBed = Infinity;
+      const rimSamples: number[] = [];
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        const px = Math.cos(a) * Math.max(6, lake.radiusX * 1.1);
-        const pz = Math.sin(a) * Math.max(6, lake.radiusZ * 1.1);
+        const px = Math.cos(a) * Math.max(8, lake.radiusX + 18);
+        const pz = Math.sin(a) * Math.max(8, lake.radiusZ + 18);
         const rx = lake.centerX + (px * c - pz * s);
         const rz = lake.centerZ + (px * s + pz * c);
-        minRimBed = Math.min(minRimBed, groundAt(rx, rz));
+        rimSamples.push(groundAt(rx, rz));
       }
-      if (minRimBed < centerBed + 0.55) continue;
-      const clampedY = Math.min(lake.waterY, minRimBed - 0.10);
-      if (clampedY < centerBed + 0.35) continue;
+      rimSamples.sort((a, b) => a - b);
+      // Tolerate 1-2 river inlet/outlet trench notches by gating on the 3rd-lowest rim elevation
+      const rimRef = rimSamples[2];
+      if (rimRef < centerBed + 0.35) continue;
+      const clampedY = Math.min(lake.waterY, rimRef - 0.05);
+      if (clampedY < centerBed + 0.30) continue;
       groundedLakes.push({ ...lake, waterY: clampedY });
     }
 
@@ -902,7 +942,7 @@ export function createEndlessWaterSystem(
     lakeMesh.visible = groundedLakes.length > 0;
     lastLakeCount = groundedLakes.length;
     if (force) {
-      rebuildSkylineTable(camWorldX, camWorldZ);
+      rebuildSkylineTable(camWorldX, camWorldZ, skylineGetLayer2Tile);
     } else {
       beginSkylineRebuild(camWorldX, camWorldZ, skylineGetLayer2Tile);
     }

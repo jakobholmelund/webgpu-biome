@@ -3,7 +3,7 @@
 // tiles share identical river segments, water elevations, and lake basins with zero seams.
 
 import { type MacroWorldConfig, SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
-import { clamp01, hash2Vec, hash2f, smoothstep } from "./noise.ts";
+import { clamp01, fbm2, hash2Vec, hash2f, smoothstep } from "./noise.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
 
 export const BASIN_CELL_M = 4096;
@@ -113,6 +113,7 @@ interface GraphNode {
   baseElev: number;
   hardness: number;
   glacial: number;
+  precip: number;
   parent: number;
   children: number[];
   order: number;
@@ -154,6 +155,7 @@ export function solveBasinHydrology(bx: number, bz: number, config: MacroWorldCo
         baseElev: macro.baseElevationM,
         hardness: macro.rockHardness,
         glacial: macro.glacialFactor,
+        precip: macro.precipitation,
         parent: -1,
         children: [],
         order: 1,
@@ -313,6 +315,23 @@ export function solveBasinHydrology(bx: number, bz: number, config: MacroWorldCo
     ch.y = Math.min(maxY, Math.max(minY, desiredY));
   }
 
+  // Deterministic world-space lateral meander displacement on non-outlet interior nodes so grid chains curve naturally.
+  for (let idx = 1; idx < bfsOrder.length; idx++) {
+    const ch = nodes[bfsOrder[idx]];
+    const par = nodes[ch.parent];
+    const dx = par.x - ch.x;
+    const dz = par.z - ch.z;
+    const d = Math.max(1, Math.hypot(dx, dz));
+    const perpX = -dz / d;
+    const perpZ = dx / d;
+    const localSlope = (ch.y - par.y) / d;
+    const coastPin = smoothstep(1.5, 16.0, ch.baseElev) * smoothstep(0.5, 8.0, par.baseElev);
+    const slopeFactor = 1 - smoothstep(0.025, 0.09, localSlope);
+    const warpM = fbm2(ch.x * 0.0022, ch.z * 0.0022, seed + 2237, 2) * 58 * coastPin * (0.25 + 0.75 * slopeFactor);
+    ch.x += perpX * warpM;
+    ch.z += perpZ * warpM;
+  }
+
   // Subdivide significant streams into meandering RiverSegments.
   const segments: RiverSegment[] = [];
   let minX = Infinity;
@@ -337,11 +356,11 @@ export function solveBasinHydrology(bx: number, bz: number, config: MacroWorldCo
     const overallSlope = (ch.y - par.y) / edgeLen;
     const widthM = Math.min(38, Math.max(2.2, 1.6 + Math.pow(ch.areaKm2, 0.48) * 3.5));
     const depthM = Math.min(4.8, Math.max(0.55, 0.45 + Math.pow(ch.areaKm2, 0.32) * 0.85));
-    const subCount = Math.max(3, Math.min(8, Math.round(edgeLen / 85)));
+    const subCount = Math.max(3, Math.min(7, Math.round(edgeLen / 84)));
 
     // Lower-slope floodplains meander more; steep bedrock canyons run straighter.
-    const flatMeander = 1 - smoothstep(0.012, 0.045, overallSlope);
-    const meanderAmp = (12 + Math.min(28, widthM * 0.9)) * flatMeander;
+    const flatMeander = 1 - smoothstep(0.024, 0.088, overallSlope);
+    const meanderAmp = (20 + Math.min(34, widthM * 1.15)) * (0.28 + 0.72 * flatMeander);
     const dirX = (par.x - ch.x) / edgeLen;
     const dirZ = (par.z - ch.z) / edgeLen;
     const perpX = -dirZ;
@@ -356,7 +375,11 @@ export function solveBasinHydrology(bx: number, bz: number, config: MacroWorldCo
     for (let s = 1; s <= subCount; s++) {
       const t = s / subCount;
       const env = Math.sin(t * Math.PI);
-      const wave = sign * Math.sin(t * Math.PI * 1.5 + phase) * env * meanderAmp;
+      const wave =
+        sign *
+        (0.74 * Math.sin(t * Math.PI * 2.0 + phase) + 0.36 * Math.sin(t * Math.PI * 3.5 - phase * 1.37)) *
+        env *
+        meanderAmp;
       const nx = s === subCount ? par.x : ch.x + (par.x - ch.x) * t + perpX * wave;
       const nz = s === subCount ? par.z : ch.z + (par.z - ch.z) * t + perpZ * wave;
       const ny = s === subCount ? par.y : ch.y + (par.y - ch.y) * t;
@@ -389,26 +412,43 @@ export function solveBasinHydrology(bx: number, bz: number, config: MacroWorldCo
     }
   }
 
-  // Glacial / upland tarn lake basins in cold high-precipitation pockets.
+  // Glacial tarns & humid lowland/valley ponds distributed evenly across the basin.
   const lakes: LakeBasin[] = [];
-  for (let i = 0; i < nodes.length && lakes.length < 2; i++) {
+  const lakeCandidates: { node: GraphNode; isHumidPond: boolean; rank: number }[] = [];
+  for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
-    if (n.glacial > 0.44 && n.baseElev > 14 && n.order <= 2 && hash2f(n.id, bx * 31 + bz, seed + 2503) < 0.14) {
-      const rx = 44 + 68 * hash2f(n.id + 3, bz, seed + 2521);
-      const rz = 34 + 54 * hash2f(bx, n.id + 7, seed + 2539);
-      const yaw = hash2f(n.id, n.id + 11, seed + 2551) * Math.PI;
-      lakes.push({
-        id: `${key}:lake:${lakes.length}`,
-        basinKey: key,
-        centerX: n.x,
-        centerZ: n.z,
-        radiusX: rx,
-        radiusZ: rz,
-        waterY: n.y + 0.35,
-        yaw,
-      });
-      trackBounds(n.x, n.z, Math.max(rx, rz) + 24);
+    const parSlope =
+      n.parent >= 0 ? (n.y - nodes[n.parent].y) / Math.max(1, Math.hypot(n.x - nodes[n.parent].x, n.z - nodes[n.parent].z)) : Infinity;
+    const isHumidPond = n.precip > 0.43 && n.baseElev > 10 && n.baseElev < 110 && n.parent >= 0 && parSlope < 0.045;
+    if ((n.glacial > 0.44 || isHumidPond) && n.baseElev > 10 && n.order <= 2 && hash2f(n.id, bx * 31 + bz, seed + 2503) < 0.22) {
+      lakeCandidates.push({ node: n, isHumidPond, rank: hash2f(n.id * 19 + 7, bx * 37 + bz, seed + 2511) });
     }
+  }
+  lakeCandidates.sort((a, b) => a.rank - b.rank);
+  for (const { node: n, isHumidPond } of lakeCandidates) {
+    if (lakes.length >= 4) break;
+    let tooClose = false;
+    for (const existing of lakes) {
+      if (Math.hypot(n.x - existing.centerX, n.z - existing.centerZ) < 650) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+    const rx = isHumidPond ? 36 + 56 * hash2f(n.id + 3, bz, seed + 2521) : 44 + 68 * hash2f(n.id + 3, bz, seed + 2521);
+    const rz = isHumidPond ? 28 + 46 * hash2f(bx, n.id + 7, seed + 2539) : 34 + 54 * hash2f(bx, n.id + 7, seed + 2539);
+    const yaw = hash2f(n.id, n.id + 11, seed + 2551) * Math.PI;
+    lakes.push({
+      id: `${key}:lake:${lakes.length}`,
+      basinKey: key,
+      centerX: n.x,
+      centerZ: n.z,
+      radiusX: rx,
+      radiusZ: rz,
+      waterY: Math.max(n.y + 0.35, n.baseElev - 1.5),
+      yaw,
+    });
+    trackBounds(n.x, n.z, Math.max(rx, rz) + 24);
   }
 
   if (!Number.isFinite(minX)) {

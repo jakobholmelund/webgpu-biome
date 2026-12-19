@@ -930,9 +930,9 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
         }
       }
 
-      if (hydro.lakeY > -9000 && hydro.lakeDist < 42) {
-        const lakeBlend = 1 - smoothstep(-2, 42, hydro.lakeDist);
-        const basinFloorY = hydro.lakeY - 3.2 * smoothstep(20, -24, hydro.lakeDist);
+      if (hydro.lakeY > -9000 && hydro.lakeDist < 22) {
+        const lakeBlend = 1 - smoothstep(-2, 22, hydro.lakeDist);
+        const basinFloorY = hydro.lakeY - 2.8 * smoothstep(10, -20, hydro.lakeDist);
         h = lerp(h, Math.min(h, basinFloorY), lakeBlend * 0.94);
         if (hydro.inLake || hydro.lakeDist <= 1.2) {
           cellWaterY = Math.max(cellWaterY, hydro.lakeY);
