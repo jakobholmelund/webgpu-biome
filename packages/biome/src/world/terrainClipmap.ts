@@ -572,10 +572,13 @@ export function createEndlessTerrainClipmap(
     );
     const floorUvNear = add(mul(rotFloorXZ, float(0.14)), mul(vec2(nBroad.b, nBroad.a), float(0.24)));
     const floorUvFar = add(mul(rotFloorXZ, float(0.026)), mul(vec2(nBroad.a, nBroad.b), float(0.32)));
-    const cliffProjUV = vec2(add(mul(add(wFragX, wFragZ), float(0.055)), mul(nBroad.r, float(0.6))), mul(elev, float(0.085)));
-    const steepMix = smoothstep(float(0.24), float(0.62), slope);
-    const rockUvNear = mix(mul(fragXZ, float(0.11)), cliffProjUV, steepMix);
-    const rockUvFar = mix(mul(fragXZ, float(0.024)), mul(cliffProjUV, float(0.45)), steepMix);
+    // Color-space triplanar blending between planar rock UVs and continuous vertical cliff UVs
+    // (never mix incompatible UV coordinate spaces, which smears hundreds of barcode stripes across dunes)
+    const rockPlanarNear = mul(fragXZ, float(0.11));
+    const rockPlanarFar = mul(fragXZ, float(0.024));
+    const cliffWallNear = vec2(mul(add(mul(wFragX, float(0.78)), mul(wFragZ, float(0.62))), float(0.095)), mul(elev, float(0.095)));
+    const cliffWallFar = mul(cliffWallNear, float(0.24));
+    const steepMix = smoothstep(float(0.24), float(0.58), slope);
 
     const floorAlbFarNode = texture(activeFloorAlbedo, floorUvFar);
     floorScanNodes.push({ node: floorAlbFarNode, isNormal: false });
@@ -584,17 +587,24 @@ export function createEndlessTerrainClipmap(
     floorScanNodes.push({ node: floorNrmFarNode, isNormal: true });
     const floorNrmFar = floorNrmFarNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
 
-    const rockAlbFarNode = texture(activeRockAlbedo, rockUvFar);
-    rockScanNodes.push({ node: rockAlbFarNode, isNormal: false });
-    const rockAlbFar = rockAlbFarNode.depth(rockLayerNode).level(scanLod);
-    const rockNrmFarNode = texture(activeRockNormal, rockUvFar);
-    rockScanNodes.push({ node: rockNrmFarNode, isNormal: true });
-    const rockNrmFar = rockNrmFarNode.depth(rockLayerNode).level(scanLod);
+    const rockAlbPlanarFarNode = texture(activeRockAlbedo, rockPlanarFar);
+    rockScanNodes.push({ node: rockAlbPlanarFarNode, isNormal: false });
+    const rockAlbPlanarFar = rockAlbPlanarFarNode.depth(rockLayerNode).level(scanLod);
+    const rockNrmPlanarFarNode = texture(activeRockNormal, rockPlanarFar);
+    rockScanNodes.push({ node: rockNrmPlanarFarNode, isNormal: true });
+    const rockNrmPlanarFar = rockNrmPlanarFarNode.depth(rockLayerNode).level(scanLod);
+
+    const rockAlbCliffFarNode = texture(activeRockAlbedo, cliffWallFar);
+    rockScanNodes.push({ node: rockAlbCliffFarNode, isNormal: false });
+    const rockAlbCliffFar = rockAlbCliffFarNode.depth(rockLayerNode).level(scanLod);
+    const rockNrmCliffFarNode = texture(activeRockNormal, cliffWallFar);
+    rockScanNodes.push({ node: rockNrmCliffFarNode, isNormal: true });
+    const rockNrmCliffFar = rockNrmCliffFarNode.depth(rockLayerNode).level(scanLod);
 
     let floorAlbRaw = floorAlbFar;
     let floorNrmRaw = floorNrmFar;
-    let rockAlbRaw = rockAlbFar;
-    let rockNrmRaw = rockNrmFar;
+    let rockAlbRaw = mix(rockAlbPlanarFar, rockAlbCliffFar, steepMix);
+    let rockNrmRaw = mix(rockNrmPlanarFar, rockNrmCliffFar, steepMix);
     if (spec.id <= 1) {
       const octaveBlend = smoothstep(float(35), float(190), fDist);
       const floorAlbNearNode = texture(activeFloorAlbedo, floorUvNear);
@@ -604,23 +614,35 @@ export function createEndlessTerrainClipmap(
       floorScanNodes.push({ node: floorNrmNearNode, isNormal: true });
       const floorNrmNear = floorNrmNearNode.depth(int(WOODLAND_FLOOR_LAYER)).level(scanLod);
 
-      const rockAlbNearNode = texture(activeRockAlbedo, rockUvNear);
-      rockScanNodes.push({ node: rockAlbNearNode, isNormal: false });
-      const rockAlbNear = rockAlbNearNode.depth(rockLayerNode).level(scanLod);
-      const rockNrmNearNode = texture(activeRockNormal, rockUvNear);
-      rockScanNodes.push({ node: rockNrmNearNode, isNormal: true });
-      const rockNrmNear = rockNrmNearNode.depth(rockLayerNode).level(scanLod);
+      const rockAlbPlanarNearNode = texture(activeRockAlbedo, rockPlanarNear);
+      rockScanNodes.push({ node: rockAlbPlanarNearNode, isNormal: false });
+      const rockAlbPlanarNear = rockAlbPlanarNearNode.depth(rockLayerNode).level(scanLod);
+      const rockNrmPlanarNearNode = texture(activeRockNormal, rockPlanarNear);
+      rockScanNodes.push({ node: rockNrmPlanarNearNode, isNormal: true });
+      const rockNrmPlanarNear = rockNrmPlanarNearNode.depth(rockLayerNode).level(scanLod);
+
+      const rockAlbCliffNearNode = texture(activeRockAlbedo, cliffWallNear);
+      rockScanNodes.push({ node: rockAlbCliffNearNode, isNormal: false });
+      const rockAlbCliffNear = rockAlbCliffNearNode.depth(rockLayerNode).level(scanLod);
+      const rockNrmCliffNearNode = texture(activeRockNormal, cliffWallNear);
+      rockScanNodes.push({ node: rockNrmCliffNearNode, isNormal: true });
+      const rockNrmCliffNear = rockNrmCliffNearNode.depth(rockLayerNode).level(scanLod);
 
       floorAlbRaw = mix(floorAlbNear, floorAlbFar, octaveBlend);
       floorNrmRaw = mix(floorNrmNear, floorNrmFar, octaveBlend);
-      rockAlbRaw = mix(rockAlbNear, rockAlbFar, octaveBlend);
-      rockNrmRaw = mix(rockNrmNear, rockNrmFar, octaveBlend);
+      const rockAlbPlanar = mix(rockAlbPlanarNear, rockAlbPlanarFar, octaveBlend);
+      const rockNrmPlanar = mix(rockNrmPlanarNear, rockNrmPlanarFar, octaveBlend);
+      const rockAlbCliff = mix(rockAlbCliffNear, rockAlbCliffFar, octaveBlend);
+      const rockNrmCliff = mix(rockNrmCliffNear, rockNrmCliffFar, octaveBlend);
+      rockAlbRaw = mix(rockAlbPlanar, rockAlbCliff, steepMix);
+      rockNrmRaw = mix(rockNrmPlanar, rockNrmCliff, steepMix);
     }
 
     const floorLin = pow(max(floorAlbRaw.rgb, vec3(0.015)), vec3(2.2));
     const rockLin = pow(max(rockAlbRaw.rgb, vec3(0.015)), vec3(2.2));
     const floorLumGrain = clamp(add(float(0.55), mul(dot(floorLin, vec3(0.2126, 0.7152, 0.0722)), float(1.4))), float(0.45), float(1.45));
-    const rockLumGrain = clamp(add(float(0.48), mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(1.35))), float(0.38), float(1.5));
+    const minRockGrain = mix(float(0.38), float(0.72), smoothstep(float(0.66), float(0.86), lithLum));
+    const rockLumGrain = clamp(add(float(0.48), mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(1.35))), minRockGrain, float(1.5));
 
     // Province lithology palettes: basalt/slate <-> granite <-> chalky karst <-> banded terracotta Navajo sandstone
     const strataWarp = add(mul(sub(macroPatch, float(0.5)), float(6.5)), mul(sub(microPatch, float(0.5)), float(2.6)));
@@ -663,9 +685,18 @@ export function createEndlessTerrainClipmap(
     const floorCol = mul(soilBase, mix(floorProcGrain, floorLumGrain, mul(uFloorScanOn, sub(float(1), mul(aridity, float(0.92))))));
 
     // Height-blended PBR material splatting along crisp scan + sub-meter crevice height channels
-    // Gate bedrock exposure on steep slopes and thin-soil scarps (no flat-ground amoeba/pink-oval stains)
-    const slopeRock = smoothstep(float(0.13), float(0.32), slope);
-    const thinSoilScarp = mul(sub(float(1), smoothstep(float(0.03), float(0.14), soil)), smoothstep(float(0.08), float(0.20), slope));
+    // Gate bedrock exposure on steep slopes and thin-soil scarps (humid forests expose dark mossy earth banks first)
+    const humidForest = mul(
+      sub(float(1), smoothstep(float(0.18), float(0.38), aridity)),
+      sub(float(1), smoothstep(float(138), float(178), elev)),
+    );
+    const slopeLo = mix(float(0.14), float(0.44), humidForest);
+    const slopeHi = mix(float(0.32), float(0.66), humidForest);
+    const slopeRock = smoothstep(slopeLo, slopeHi, slope);
+    const thinSoilScarp = mul(
+      mul(sub(float(1), smoothstep(float(0.03), float(0.14), soil)), smoothstep(float(0.08), float(0.22), slope)),
+      sub(float(1), mul(humidForest, float(0.92))),
+    );
     const cliffMask = clamp(max(slopeRock, mul(thinSoilScarp, float(0.75))), float(0), float(1));
     const floorLumH = add(mul(dot(floorLin, vec3(0.2126, 0.7152, 0.0722)), float(0.40)), add(mul(microPatch, float(0.28)), mul(crevicePatch, float(0.18))));
     const rockLumH = add(mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(0.48)), add(mul(strataBand, float(0.22)), add(mul(microPatch, float(0.16)), mul(crevicePatch, float(0.16)))));
@@ -677,11 +708,17 @@ export function createEndlessTerrainClipmap(
     const wRockSpl = max(sub(hRockB, hMaxRock), float(0.0));
     const rockHeightBlend = div(wRockSpl, max(add(wFloorSpl, wRockSpl), float(0.001)));
     let albedo = mix(floorCol, rockCol, rockHeightBlend);
+    // Humid moderate forest slopes with thin soil expose rich dark mossy loam instead of grey/pink bare ovals
+    const earthBank = mul(humidForest, mul(smoothstep(float(0.08), float(0.22), slope), sub(float(1), slopeRock)));
+    albedo = mix(albedo, mix(humidFloor, vec3(0.082, 0.112, 0.050), float(0.55)), mul(earthBank, float(0.68)));
     // Subtle flat thin-soil gravel/duff variation without painting dark rock puddles or pink ovals
     const flatThinSoil = mul(sub(float(1), smoothstep(float(0.03), float(0.22), soil)), sub(float(1), slopeRock));
     albedo = mul(albedo, mix(float(1.0), add(float(0.92), mul(crevicePatch, float(0.12))), flatThinSoil));
 
-    const talusT = smoothstep(float(0.22), float(0.68), talus);
+    const talusT = mul(
+      smoothstep(float(0.26), float(0.76), talus),
+      max(smoothstep(float(0.10), float(0.26), slope), smoothstep(float(0.32), float(0.68), aridity)),
+    );
     const talusLumH = add(mul(rockLumGrain, float(0.38)), mul(crevicePatch, float(0.54)));
     const hBaseA = add(mix(floorLumH, rockLumH, rockHeightBlend), sub(float(1), talusT));
     const hTalusB = add(talusLumH, talusT);
@@ -812,8 +849,10 @@ export function createEndlessTerrainClipmap(
     const lShadRaw = texture(localShadowTex, localShadowUv).level(float(0));
     const lShadFade = smoothstep(float(230), float(310), fDist);
     const fallbackCrownSun = mix(mix(float(0.45), float(1), lShadRaw.b), float(1), lShadFade);
+    const vsmNdotL = clamp(dot(terrainNrm, uSunDir), float(0.18), float(1.0));
+    const vsmNormOff = div(float(0.11), vsmNdotL);
     const vsmSample = opts.vsmShadows
-      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, vec3(float(0), float(0.08), float(0))), float(0.0020))
+      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, add(mul(terrainNrm, vsmNormOff), mul(uSunDir, float(0.05)))), float(0.0022))
       : vec2(float(1), float(0));
     const localCrownSun = mix(fallbackCrownSun, vsmSample.x, vsmSample.y);
     const localContactAo = mix(mix(float(0.62), float(1), lShadRaw.g), float(1), lShadFade);

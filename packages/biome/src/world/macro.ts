@@ -51,7 +51,7 @@ export const LITHOLOGY_SPECS: Record<LithologyId, LithologySpec> = {
     talusAngleDeg: 36,
     strataAmp: 6.8,
     strataFreq: 0.12,
-    bedrockLayerIndex: 2,
+    bedrockLayerIndex: 3,
   },
   basalt: {
     id: "basalt",
@@ -60,7 +60,7 @@ export const LITHOLOGY_SPECS: Record<LithologyId, LithologySpec> = {
     talusAngleDeg: 38,
     strataAmp: 5.0,
     strataFreq: 0.09,
-    bedrockLayerIndex: 1,
+    bedrockLayerIndex: 4,
   },
   redSandstone: {
     id: "redSandstone",
@@ -69,7 +69,7 @@ export const LITHOLOGY_SPECS: Record<LithologyId, LithologySpec> = {
     talusAngleDeg: 35,
     strataAmp: 7.6,
     strataFreq: 0.13,
-    bedrockLayerIndex: 3,
+    bedrockLayerIndex: 2,
   },
   glacialSlate: {
     id: "glacialSlate",
@@ -87,7 +87,7 @@ export const LITHOLOGY_SPECS: Record<LithologyId, LithologySpec> = {
     talusAngleDeg: 31,
     strataAmp: 0.6,
     strataFreq: 0.02,
-    bedrockLayerIndex: 4,
+    bedrockLayerIndex: 2,
   },
 };
 

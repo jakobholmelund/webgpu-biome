@@ -170,6 +170,7 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
   let invCell = 1.0 / max(params.cellM, 0.5);
 
   var maxDrop = 0.0;
+  var maxRise = 0.0;
   var sumDrop = 0.0;
   var lowNeighborH = hC;
   var neighborInflow = 0.0;
@@ -191,6 +192,7 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
       sumDrop += slope;
       lowNeighborH = min(lowNeighborH, nh);
     } else {
+      maxRise = max(maxRise, -slope);
       neighborInflow += flowIn[ni] * min(1.0, -slope * 0.45);
     }
   }
@@ -221,6 +223,8 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
       c.soilDepth = max(0.0, c.soilDepth - strip);
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
+    let minHumidSoil = 0.12 * smoothstep(0.34, 0.56, c.precip) * (1.0 - smoothstep(0.65, 1.05, maxDrop));
+    c.soilDepth = max(c.soilDepth, minHumidSoil);
 
     // Thermal talus relaxation between angle of repose and adaptive cliff scarp threshold
     let cliffCap = mix(1.25, 0.78, clamp((c.hardness - 0.42) * 1.85, 0.0, 1.0));
@@ -232,7 +236,7 @@ fn stepErosion(@builtin(global_invocation_id) gid: vec3<u32>) {
       c.soilDepth -= takeSoil;
       c.talusDepth -= takeTalus;
       c.bedrockH -= max(0.0, moveT - takeSoil - takeTalus) * resist * 0.35;
-    } else if (sumDrop <= 0.02) {
+    } else if (sumDrop <= 0.04 && maxRise > 0.44) {
       c.talusDepth = min(2.4, c.talusDepth + 0.015 * params.talusGain);
     }
   } else {
@@ -277,6 +281,7 @@ fn stepErosion(
   if (!valid) { return; }
 
   var maxDrop = 0.0;
+  var maxRise = 0.0;
   var sumDrop = 0.0;
   var lowNeighborH = hC;
   var neighborInflow = 0.0;
@@ -298,6 +303,7 @@ fn stepErosion(
       sumDrop += slope;
       lowNeighborH = min(lowNeighborH, nh);
     } else {
+      maxRise = max(maxRise, -slope);
       neighborInflow += flowIn[ni] * min(1.0, -slope * 0.45);
     }
   }
@@ -321,6 +327,8 @@ fn stepErosion(
       c.soilDepth = max(0.0, c.soilDepth - strip);
       c.talusDepth = clamp(c.talusDepth + strip * 0.35, 0.0, 2.4);
     }
+    let minHumidSoil = 0.12 * smoothstep(0.34, 0.56, c.precip) * (1.0 - smoothstep(0.65, 1.05, maxDrop));
+    c.soilDepth = max(c.soilDepth, minHumidSoil);
 
     let cliffCap = mix(1.25, 0.78, clamp((c.hardness - 0.42) * 1.85, 0.0, 1.0));
     if (maxDrop > c.talusTan && maxDrop < cliffCap) {
@@ -331,7 +339,7 @@ fn stepErosion(
       c.soilDepth -= takeSoil;
       c.talusDepth -= takeTalus;
       c.bedrockH -= max(0.0, moveT - takeSoil - takeTalus) * resist * 0.35;
-    } else if (sumDrop <= 0.02) {
+    } else if (sumDrop <= 0.04 && maxRise > 0.44) {
       c.talusDepth = min(2.4, c.talusDepth + 0.015 * params.talusGain);
     }
   } else {
@@ -883,11 +891,12 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
         h += (alpineArete + alpineHorn + alpineSpurs - alpineCirque) * aW;
       }
       if (kW > 0.01 && baseE > 5) {
-        const karstWarp = fbm2(wx * 0.0055, wz * 0.0055, seed + 6277, 2) * 3.8;
-        const karstWave = Math.sin(baseE * 0.19 + dipCoord * 0.025 + karstWarp);
-        const karstScarp = Math.tanh(karstWave * 3.0) * 9.5 * smoothstep(5, 34, baseE);
-        effHard = Math.max(effHard, 0.90 * kW * smoothstep(0.25, 0.72, Math.abs(karstWave)));
-        h += karstScarp * kW;
+        const kx = wx + 45 * fbm2(wx * 0.0045, wz * 0.0045, seed + 6277, 2);
+        const kz = wz + 45 * fbm2(wx * 0.0045 + 3.7, wz * 0.0045 - 2.9, seed + 6283, 2);
+        const kField = fbm2(kx * 0.0038, kz * 0.0038, seed + 6291, 3);
+        const karstBench = Math.tanh(kField * 3.2) * 8.5 * smoothstep(5, 34, baseE);
+        effHard = Math.max(effHard, 0.90 * kW * smoothstep(0.22, 0.68, Math.abs(kField)));
+        h += karstBench * kW;
       }
       if (gW > 0.01 && baseE > 4) {
         const gorgeWarpX = wx + 52 * fbm2(wx * 0.0044, wz * 0.0044, seed + 6301, 2);
@@ -1244,6 +1253,8 @@ export function solveLayer1TileCpu(
             outS = Math.max(0, outS - strip);
             outT = Math.min(2.4, outT + strip * 0.42);
           }
+          const minHumidSoil = 0.12 * smoothstep(0.34, 0.56, prec) * (1 - smoothstep(0.65, 1.05, maxDrop));
+          outS = Math.max(outS, minHumidSoil);
 
           // Thermal talus relaxation for over-steepened regolith below adaptive cliff angle
           const cliffCap = lerp(1.25, 0.78, clamp01((hard - 0.42) * 1.85));

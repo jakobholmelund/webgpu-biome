@@ -47,7 +47,7 @@ export function computeBiomeSurfaceRgba8(tx: number, tz: number, config: MacroWo
       const tempDryBoost = 0.72 + 0.35 * smoothstep(8, 25, m.tempC);
       const lithDryBoost = m.lithology === "redSandstone" ? 1.15 : m.lithology === "limestoneKarst" ? 1.08 : 1.0;
       const rawArid = clamp01(baseDry * tempDryBoost * lithDryBoost);
-      const rawHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 4);
+      const rawHint = clamp01(LITHOLOGY_SPECS[m.lithology].bedrockLayerIndex / 5);
 
       // Anchor geological mineral palettes smoothly to each biogeographic province
       const wRed = pw.redRockSandstoneCanyon;
@@ -60,7 +60,7 @@ export function computeBiomeSurfaceRgba8(tx: number, tz: number, config: MacroWo
 
       const provWarmth =
         wProv > 1e-4
-          ? (wRed * 0.96 + wKarst * 0.55 + wAlp * 0.14 + wPac * 0.14 + wTemp * 0.42) / wProv
+          ? (wRed * 0.96 + wKarst * 0.40 + wAlp * 0.14 + wPac * 0.14 + wTemp * 0.42) / wProv
           : rawWarmth;
       const provLum =
         wProv > 1e-4
@@ -72,7 +72,7 @@ export function computeBiomeSurfaceRgba8(tx: number, tz: number, config: MacroWo
           : rawArid;
       const provHint =
         wProv > 1e-4
-          ? (wRed * 0.75 + wKarst * 0.25 + wAlp * 0.98 + wPac * 0.50 + wTemp * 0.0) / wProv
+          ? (wTemp * 0.0 + wAlp * 0.20 + wRed * 0.40 + wKarst * 0.60 + wPac * 0.80) / wProv
           : rawHint;
 
       const k = gz * G + gx;
@@ -82,8 +82,13 @@ export function computeBiomeSurfaceRgba8(tx: number, tz: number, config: MacroWo
         warmthOut = Math.max(warmthOut, 0.88 * (1 - m.lithologyBlend * 0.5));
         aridOut = Math.max(aridOut, 0.74);
       }
+      let lumOut = lerp(rawLum, provLum, wBlend);
+      if (wKarst > 0.25 || (m.tempC > 12 && m.precipitation < 0.36 && m.lithology !== "redSandstone")) {
+        lumOut = Math.max(lumOut, 0.80);
+        warmthOut = Math.min(warmthOut, 0.45);
+      }
       gWarmth[k] = warmthOut;
-      gLum[k] = lerp(rawLum, provLum, wBlend);
+      gLum[k] = lumOut;
       gArid[k] = aridOut;
       gHint[k] = clamp01(lerp(rawHint, provHint, wBlend * 0.8));
     }

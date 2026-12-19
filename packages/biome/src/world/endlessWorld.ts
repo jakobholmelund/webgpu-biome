@@ -710,6 +710,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     }
     if (touchedVisibleRing) {
       l3RingDirty = true;
+      lastGrassCenterX = Infinity;
+      grassSources.beginWindow(flight.worldX, flight.worldZ);
       if (forceReseatNow) {
         streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
         water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
@@ -1117,6 +1119,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         sunDir,
         hiddenObjects: [
           sky.skyMesh,
+          clipmap.group,
           distantForest.mesh,
           water.group,
           grass.object,
@@ -1156,12 +1159,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
             const o = i * TREE_STRIDE;
             const dx = packBufTrees[o] - lx;
             const dz = packBufTrees[o + 2] - lz;
+            const cr = Number.isFinite(packBufTrees[o + 5]) ? packBufTrees[o + 5] : 5;
+            const minR = 15 + cr;
             const d2 = dx * dx + dz * dz;
-            if (d2 < 256) return false; // 16 m sphere around camera
+            if (d2 < minR * minR) return false; // camera clearance outside full crown radius
             const along = dx * fx + dz * fz;
-            if (along > 0 && along < 42) {
+            if (along > -3 && along < 46) {
               const perp = Math.abs(dx * fz - dz * fx);
-              if (perp < 12) return false; // 24 m-wide forward sightline corridor
+              if (perp < Math.max(12, along * 1.15) + cr + 3) return false; // full 16:9 frustum corner clearance
             }
           }
           return true;
@@ -1189,6 +1194,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         }
         if (foundPose) {
           flight.jumpTo(foundPose.x, foundPose.z, aglM, sampler, foundPose.heading);
+          origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+          streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
         } else {
           // If unbroken closed canopy surrounds anchor, skim cleanly right at canopy top
           flight.jumpTo(anchor.x, anchor.z, Math.max(aglM, 24), sampler, baseHeading);

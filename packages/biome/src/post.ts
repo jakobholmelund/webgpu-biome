@@ -205,7 +205,7 @@ export function createBiomePostPipeline(
       aoPass.resolutionScale = 0.5;
       aoPass.radius.value = 0.40;
       aoPass.samples.value = 6;
-      aoPass.scale.value = 1.16;
+      aoPass.scale.value = 0.92;
     }
 
     if (useVol && !volRtt) {
@@ -370,7 +370,7 @@ export function createBiomePostPipeline(
               .and(rawViewDist.lessThan(16.0)),
           ),
           () => {
-            const sunFacing = smoothstep(float(0.14), float(0.44), dot(surfNView, uSunView));
+            const sunFacing = smoothstep(float(0.26), float(0.56), dot(surfNView, uSunView));
             const marchDist = mix(float(0.14), float(0.34), smoothstep(float(0.8), float(13.0), rawViewDist)).toConst();
             const startView = viewPosRaw.add(surfNView.mul(0.038)).toConst();
             const endView = startView.add(uSunView.normalize().mul(marchDist)).toConst();
@@ -401,13 +401,13 @@ export function createBiomePostPipeline(
                     const sd = projectionDepth(sceneDepth.sample(sUv).r, uNear, uFar).toConst();
                     If(isBackgroundDepth(sd).not(), () => {
                       const dzMeters = rayLinDepth.sub(sd).mul(uFar);
-                      If(dzMeters.greaterThan(float(0.020).add(rawViewDist.mul(0.0025))).and(dzMeters.lessThan(0.22)), () => {
+                      If(dzMeters.greaterThan(float(0.068).add(rawViewDist.mul(0.008))).and(dzMeters.lessThan(0.26)), () => {
                         const borderFade = smoothstep(
                           float(0.004),
                           float(0.065),
                           min(min(sUv.x, float(1).sub(sUv.x)), min(sUv.y, float(1).sub(sUv.y))),
                         );
-                        occ.assign(max(occ, smoothstep(float(0.22), float(0.04), dzMeters).mul(borderFade)));
+                        occ.assign(max(occ, smoothstep(float(0.26), float(0.075), dzMeters).mul(borderFade)));
                       });
                     });
                   },
