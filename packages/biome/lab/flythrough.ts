@@ -213,9 +213,7 @@ async function bootFlythrough() {
 
   selProv.addEventListener("change", () => {
     world.jumpToProvince(selProv.value as ProvinceId);
-    void world.prewarmCurrentLocation(renderer, camera).then(() => {
-      prevRafMs = 0;
-    });
+    void labApi.awaitPrewarm();
   });
   selSky.addEventListener("change", () => {
     autoWeather = false;
@@ -294,9 +292,7 @@ async function bootFlythrough() {
         world.setAutopilot(true);
         selProv.value = slot.id;
         syncAutopilotButton();
-        void world.prewarmCurrentLocation(renderer, camera).then(() => {
-          prevRafMs = 0;
-        });
+        void labApi.awaitPrewarm();
       }
     }
   });
@@ -470,6 +466,7 @@ async function bootFlythrough() {
   };
 
   // Expose automation API for Playwright/CDP soak tests & multi-province captures
+  let inPrewarm = false;
   const labApi = {
     ready: false,
     getTelemetry: () => lastTel,
@@ -484,12 +481,23 @@ async function bootFlythrough() {
     getFrameStats,
     resetFrameStats,
     awaitPrewarm: async () => {
-      await world.prewarmCurrentLocation(renderer, camera);
-      for (let i = 0; i < 8; i++) {
-        stepOneFrame(1 / 60);
-        await new Promise((r) => requestAnimationFrame(r));
+      inPrewarm = true;
+      const wasPaused = paused;
+      paused = true;
+      world.setPaused(true);
+      try {
+        await world.prewarmCurrentLocation(renderer, camera);
+        for (let i = 0; i < 32; i++) {
+          stepOneFrame(1 / 60);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+      } finally {
+        paused = wasPaused;
+        world.setPaused(wasPaused);
+        prevRafMs = 0;
+        inPrewarm = false;
       }
-      prevRafMs = 0;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
     jumpToProvince: (id: ProvinceId, aglM?: number) => {
       const a = world.jumpToProvince(id, aglM);
@@ -529,12 +537,17 @@ async function bootFlythrough() {
     await world.prewarmCurrentLocation(renderer, camera);
   }
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 28; i++) {
     stepOneFrame(1 / 60);
     await new Promise((r) => requestAnimationFrame(r));
   }
   prevRafMs = 0;
   const loop = (nowMs: number) => {
+    if (inPrewarm) {
+      prevRafMs = 0;
+      requestAnimationFrame(loop);
+      return;
+    }
     const rawRafMs = prevRafMs > 0 ? nowMs - prevRafMs : 0;
     prevRafMs = nowMs;
     const dtS = rawRafMs > 0 ? Math.min(0.05, Math.max(0.001, rawRafMs * 0.001)) : 1 / 60;

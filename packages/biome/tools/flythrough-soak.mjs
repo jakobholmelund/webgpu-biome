@@ -245,6 +245,7 @@ async function launchChromeCdp(chromePath, profileDir) {
   const screenshotPng = async (outPath) => {
     const { data } = await send("Page.captureScreenshot", { format: "png", fromSurface: true }, sessionId);
     writeFileSync(outPath, Buffer.from(data, "base64"));
+    return data;
   };
 
   const browserVersion = await send("Browser.getVersion");
@@ -422,28 +423,97 @@ async function main() {
       zeroTreeFrames,
     };
 
-    // Hide HUD; optionally capture a 4-frame continuous forward-flight motion strip into SEQ_CAPTURE_DIR
+    // Hide HUD; optionally capture 4-frame 1/60s motion burst + 4-frame 120 m forward-flight strip + shimmer audit
     await browser.evalJs(`window.__flythroughLab.setHudVisible(false);`);
     const seqDir = process.env.SEQ_CAPTURE_DIR;
     const seqCaptures = [];
+    const burstCaptures = [];
+    const shimmerAudit = [];
     if (seqDir) {
       mkdirSync(seqDir, { recursive: true });
       await browser.evalJs(`
+        window.__flythroughLab.setPaused(true);
+        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 40);
+        await window.__flythroughLab.awaitPrewarm();
         window.__flythroughLab.setPaused(false);
-        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 36);
-        window.__flythroughLab.stepFrames(6, 1 / 60);
       `);
+      const burstBase64 = [];
       for (let i = 0; i < 4; i++) {
         const tel = await browser.evalJs(`
+          window.__flythroughLab.setPaused(true);
           if (${i} > 0) {
-            for (let k = 0; k < 20; k++) {
-              window.__flythroughLab.stepFrames(1, 0.1);
-            }
+            window.__flythroughLab.setPaused(false);
+            window.__flythroughLab.stepFrames(1, 1 / 60);
+            window.__flythroughLab.setPaused(true);
           }
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           return window.__flythroughLab.getTelemetry();
         `);
-        const outPath = join(seqDir, `flight-seq-${i}.png`);
+        const outPath = join(seqDir, `burst-${i}.png`);
+        const b64 = await browser.screenshotPng(outPath);
+        burstBase64.push(b64);
+        burstCaptures.push({
+          frame: i,
+          worldX: Number(tel.worldX.toFixed(2)),
+          worldZ: Number(tel.worldZ.toFixed(2)),
+          aglM: Number(tel.aglM.toFixed(2)),
+          activeTrees: tel.activeTrees,
+          file: outPath,
+        });
+      }
+      // Compute upper-half horizon pixel-diff shimmer diagnostics between consecutive 1/60 s frames
+      for (let i = 1; i < burstBase64.length; i++) {
+        const diff = await browser.evalJs(`
+          const loadImg = (b64) => new Promise((res, rej) => {
+            const img = new Image();
+            img.onload = () => res(img);
+            img.onerror = rej;
+            img.src = "data:image/png;base64," + b64;
+          });
+          const [imgA, imgB] = await Promise.all([loadImg(${JSON.stringify(burstBase64[i - 1])}), loadImg(${JSON.stringify(burstBase64[i])})]);
+          const w = Math.min(480, imgA.width);
+          const h = Math.round((imgA.height * w) / imgA.width);
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(imgA, 0, 0, w, h);
+          const dA = ctx.getImageData(0, 0, w, Math.floor(h * 0.55)).data;
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(imgB, 0, 0, w, h);
+          const dB = ctx.getImageData(0, 0, w, Math.floor(h * 0.55)).data;
+          const pxCount = dA.length / 4;
+          let sumAbs = 0;
+          let over18 = 0;
+          for (let p = 0; p < dA.length; p += 4) {
+            const m = (Math.abs(dA[p] - dB[p]) + Math.abs(dA[p + 1] - dB[p + 1]) + Math.abs(dA[p + 2] - dB[p + 2])) / 3;
+            sumAbs += m;
+            if (m > 18) over18++;
+          }
+          return { meanAbsDiff: Number((sumAbs / pxCount).toFixed(3)), pctPixelsOver18: Number(((over18 / pxCount) * 100).toFixed(3)) };
+        `);
+        shimmerAudit.push({ pair: `${i - 1}->${i}`, ...diff });
+      }
+
+      // 4-frame ~120 m forward-flight strip (~40 m between consecutive frames)
+      await browser.evalJs(`
+        window.__flythroughLab.setPaused(true);
+        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 40);
+        await window.__flythroughLab.awaitPrewarm();
+      `);
+      for (let i = 0; i < 4; i++) {
+        const tel = await browser.evalJs(`
+          if (${i} > 0) {
+            window.__flythroughLab.setPaused(false);
+            for (let k = 0; k < 14; k++) {
+              window.__flythroughLab.stepFrames(1, 0.1);
+            }
+            window.__flythroughLab.setPaused(true);
+          }
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return window.__flythroughLab.getTelemetry();
+        `);
+        const outPath = join(seqDir, `strip-${i}.png`);
         await browser.screenshotPng(outPath);
         seqCaptures.push({
           frame: i,
@@ -456,19 +526,21 @@ async function main() {
       }
     }
 
-    // Pause autopilot loop progression during deterministic province captures
+    // Pause autopilot loop progression during deterministic low-altitude & ridge-saddle province captures
     await browser.evalJs(`window.__flythroughLab.setPaused(true);`);
 
     const captures = [];
     for (const provId of PROVINCE_TARGETS) {
-      for (const [viewLabel, aglM] of [["low", 10], ["high", 195]]) {
+      for (const [viewLabel, aglM] of [["low", 10], ["high", 40]]) {
         const tel = await browser.evalJs(`
+          window.__flythroughLab.setPaused(true);
           window.__flythroughLab.jumpToProvince(${JSON.stringify(provId)}, ${aglM});
-          window.__flythroughLab.stepFrames(16, 1 / 60);
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+          await window.__flythroughLab.awaitPrewarm();
+          window.__flythroughLab.setPaused(true);
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
           window.__flythroughLab.stepFrames(2, 1 / 60);
           return window.__flythroughLab.getTelemetry();
-        `);
+        `, 90000);
         const outPath = join(CAPTURE_DIR, `${provId}-${viewLabel}.png`);
         await browser.screenshotPng(outPath);
         captures.push({
@@ -507,6 +579,8 @@ async function main() {
         endGpu,
         finalGpu,
       },
+      burstCaptures,
+      shimmerAudit,
       seqCaptures,
       captures,
       pageErrors: browser.pageErrors,

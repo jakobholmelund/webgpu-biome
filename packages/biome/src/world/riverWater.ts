@@ -713,15 +713,15 @@ export function createEndlessWaterSystem(
     const tightGlint = mul(safeSun, mul(pow(nDotH, float(isRiver ? 220 : isLake ? 320 : 380)), float(isRiver ? 1.65 : isLake ? 1.95 : 1.30)));
     const glint = mul(add(broadSheen, tightGlint), add(float(isInland ? 0.45 : 0.25), mul(float(0.55), max(rippleFade, altGlintBoost))));
 
-    const foamOct1 = sin(mul(p1, float(1.18)));
-    const foamOct2 = cos(mul(p3, float(1.64)));
-    const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, float(0.58)), mul(foamOct2, float(0.42)))));
-    const riffleStreak = smoothstep(float(0.32), float(0.86), foamNoise);
-    const speedFoamBoost = clamp(mul(flowSpeed, float(0.24)), float(0.0), float(0.36));
+    const foamOct1 = sin(add(mul(p1, float(1.18)), mul(sin(mul(p2, float(0.87))), float(1.6))));
+    const foamOct2 = cos(add(mul(p3, float(1.64)), mul(cos(mul(p4, float(0.93))), float(1.5))));
+    const foamNoise = add(float(0.5), mul(float(0.5), add(mul(foamOct1, mul(foamOct2, float(0.68))), mul(foamOct2, float(0.32)))));
+    const riffleStreak = smoothstep(float(0.56), float(0.90), foamNoise);
+    const speedFoamBoost = clamp(mul(flowSpeed, float(0.06)), float(0.0), float(0.09));
     const riverFoam = clamp(
-      mul(mul(max(add(foamAttr, speedFoamBoost), mul(shoreFoamBand, float(0.56))), rippleFade), riffleStreak),
+      mul(mul(max(add(foamAttr, speedFoamBoost), mul(shoreFoamBand, float(0.52))), rippleFade), riffleStreak),
       float(0),
-      float(0.90),
+      float(0.76),
     );
     const swashSurf = mul(smoothstep(float(0.55), float(0.04), seaDepthM), add(float(0.55), mul(float(0.45), foamNoise)));
     const breakerWavePhase = sin(add(sub(mul(seaDepthM, float(5.2)), mul(uTime, float(2.4))), mul(foamNoise, float(3.1))));

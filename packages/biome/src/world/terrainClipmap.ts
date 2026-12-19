@@ -879,9 +879,9 @@ export function createEndlessTerrainClipmap(
     const lShadFade = smoothstep(float(230), float(310), fDist);
     const fallbackCrownSun = mix(mix(float(0.45), float(1), lShadRaw.b), float(1), lShadFade);
     const vsmNdotL = clamp(dot(terrainNrm, uSunDir), float(0.18), float(1.0));
-    const vsmNormOff = div(float(0.11), vsmNdotL);
+    const vsmNormOff = div(float(0.18), vsmNdotL);
     const vsmSample = opts.vsmShadows
-      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, add(mul(terrainNrm, vsmNormOff), mul(uSunDir, float(0.05)))), float(0.0022))
+      ? opts.vsmShadows.sampleVsmAt(add(positionWorld, add(mul(terrainNrm, vsmNormOff), mul(uSunDir, float(0.06)))), float(0.0032))
       : vec2(float(1), float(0));
     const vsmDistFade = sub(float(1), smoothstep(float(130), float(180), fDist));
     const localCrownSun = mix(fallbackCrownSun, vsmSample.x, mul(vsmSample.y, vsmDistFade));
