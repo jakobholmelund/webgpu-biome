@@ -855,11 +855,11 @@ export function stepLayer1InitJob(job: Layer1InitJob, maxRows = LAYER1_EVAL_RES)
         const mesaWarpZ = wz + 95 * fbm2(wx * 0.0024 + 5.7, wz * 0.0024 - 3.4, seed + 6089, 2);
         const butteField = clamp01(0.48 + 0.62 * fbm2(mesaWarpX * 0.0024, mesaWarpZ * 0.0024, seed + 6097, 3));
         const plateauLift = smoothstep(4, 24, rawBase);
-        const tier1 = smoothstep(0.34, 0.41, butteField) * 46;
-        const tier2 = smoothstep(0.60, 0.66, butteField) * 44;
+        const tier1 = smoothstep(0.35, 0.395, butteField) * 50;
+        const tier2 = smoothstep(0.60, 0.645, butteField) * 48;
         const mesaStepped = Math.max(8, rawBase * 0.28 + 14 + (tier1 + tier2) * plateauLift);
         const boxCanyon =
-          smoothstep(0.28, 0.12, Math.abs(fbm2(mesaWarpX * 0.0024, mesaWarpZ * 0.0024, seed + 6101, 2))) *
+          smoothstep(0.31, 0.145, Math.abs(fbm2(mesaWarpX * 0.0024, mesaWarpZ * 0.0024, seed + 6101, 2))) *
           54 *
           smoothstep(14, 42, mesaStepped);
         const riser1 = smoothstep(0.31, 0.36, butteField) * (1 - smoothstep(0.40, 0.46, butteField));

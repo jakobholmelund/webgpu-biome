@@ -303,7 +303,17 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   syncClusterSkyLut([0.55, 0.68, 0.88], [0.48, 0.6, 0.82]);
 
   const rockSpecies = ALL_ROCK_SPECIES.map((sp) => {
-    if (sp.id === "redSandstoneLedge") return { ...sp, baseColor: "#c97648", veinColor: "#e29a68", roughness: 0.80 };
+    if (sp.id === "redSandstoneLedge") {
+      return {
+        ...sp,
+        baseColor: "#c88660",
+        veinColor: "#dfa37d",
+        lichenColor: "#ad7252",
+        roughness: 0.90,
+        mossAffinity: 0,
+        lichenAffinity: 0.08,
+      };
+    }
     if (sp.id === "limestoneKarstLedge") return { ...sp, baseColor: "#c4bca8", veinColor: "#ddd6c5", roughness: 0.76 };
     if (sp.id === "basaltColumnCrag") return { ...sp, baseColor: "#787670", veinColor: "#97948c", roughness: 0.82 };
     if (sp.id === "alpineSchistCrag") return { ...sp, baseColor: "#86847d", veinColor: "#a8a59c", roughness: 0.80 };
@@ -862,11 +872,30 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
               const slope = Math.hypot(dhdx, dhdz);
 
               const isSeaStack = c0.height >= SEA_LEVEL_M - 3.2 && c0.height <= SEA_LEVEL_M + 10.5 && slope >= 0.30;
-              const isCliff = c0.height > SEA_LEVEL_M + 3.0 && slope >= 0.88;
+              const isCliff = c0.height > SEA_LEVEL_M + 3.0 && slope >= 0.96;
               if (!isSeaStack && !isCliff) continue;
 
+              const invS = 1 / Math.max(0.01, slope);
+              const strikeX = -dhdz * invS;
+              const strikeZ = dhdx * invS;
+              if (isCliff && !isSeaStack) {
+                const sampleSlopeAt = (sx: number, sz: number): number => {
+                  const s0 = atlas.sampleAt(sx, sz, false);
+                  if (!s0) return 0;
+                  const spx = atlas.sampleAt(sx + 10, sz, false);
+                  const spz = atlas.sampleAt(sx, sz + 10, false);
+                  return Math.hypot(((spx?.height ?? s0.height) - s0.height) * 0.1, ((spz?.height ?? s0.height) - s0.height) * 0.1);
+                };
+                if (
+                  sampleSlopeAt(wxCell + strikeX * 18, wzCell + strikeZ * 18) < 0.72 ||
+                  sampleSlopeAt(wxCell - strikeX * 18, wzCell - strikeZ * 18) < 0.72
+                ) {
+                  continue;
+                }
+              }
+
               const pKeep = hash2f(gx, gz, rockSeed + 16301);
-              const slopeKeep = isSeaStack ? 0.50 : 0.35 + 0.50 * Math.min(1, Math.max(0, (slope - 0.88) / 0.55));
+              const slopeKeep = isSeaStack ? 0.50 : 0.42 + 0.45 * Math.min(1, Math.max(0, (slope - 0.96) / 0.52));
               if (pKeep > slopeKeep) continue;
 
               const macro = sampleMacroField(wxCell, wzCell, atlas.config);
@@ -881,8 +910,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
                 rockR = 9 + seed01 * 6;
               } else if (macro.lithology === "redSandstone") {
                 spIdx = spSandstoneCliff;
-                rockH = 8 + seed01 * 6;
-                rockR = 14 + seed01 * 10;
+                rockH = 6.0 + seed01 * 4.2;
+                rockR = 14 + seed01 * 8;
               } else if (macro.lithology === "limestoneKarst" || (macro.tempC > 11.5 && macro.precipitation < 0.32)) {
                 spIdx = spKarstCliff;
                 rockH = 6.5 + seed01 * 4.5;
@@ -900,28 +929,39 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
                 continue;
               }
 
-              // Deeply embed wide strata ledges into cliff faces so they never look like floating blocks
-              const perim = rockR * 0.65;
-              const hpX = atlas.sampleAt(wxCell + perim, wzCell, false)?.height ?? c0.height;
-              const hmX = atlas.sampleAt(wxCell - perim, wzCell, false)?.height ?? c0.height;
-              const hpZ = atlas.sampleAt(wxCell, wzCell + perim, false)?.height ?? c0.height;
-              const hmZ = atlas.sampleAt(wxCell, wzCell - perim, false)?.height ?? c0.height;
-              const hMinPerim = Math.min(c0.height, hpX, hmX, hpZ, hmZ);
-              const gyEmbed = hMinPerim - rockH * 0.52;
-              const yaw = Math.atan2(dhdx, dhdz) + Math.PI * 0.5 + (seed01 - 0.5) * 0.28;
-              const seedByte = Math.min(255, Math.max(0, Math.round(seed01 * 255)));
+              // Deeply embed staggered overlapping strike-aligned strata ledges into continuous scarp faces
+              const strikeOffsets = isSeaStack ? [0] : [-9, 0, 9];
+              for (let si = 0; si < strikeOffsets.length; si++) {
+                const sOff = strikeOffsets[si];
+                const segX = wxCell + strikeX * sOff;
+                const segZ = wzCell + strikeZ * sOff;
+                const segC = sOff === 0 ? c0 : atlas.sampleAt(segX, segZ, false);
+                if (!segC) continue;
+                const segSeed = hash2f(gx + 13 + si * 7, gz - 7 - si * 5, rockSeed + 16411);
+                const segH = rockH * (0.78 + segSeed * 0.42);
+                const segR = rockR * (0.80 + segSeed * 0.34);
+                const perim = segR * 0.65;
+                const hpX = atlas.sampleAt(segX + perim, segZ, false)?.height ?? segC.height;
+                const hmX = atlas.sampleAt(segX - perim, segZ, false)?.height ?? segC.height;
+                const hpZ = atlas.sampleAt(segX, segZ + perim, false)?.height ?? segC.height;
+                const hmZ = atlas.sampleAt(segX, segZ - perim, false)?.height ?? segC.height;
+                const hMinPerim = Math.min(segC.height, hpX, hmX, hpZ, hmZ);
+                const gyEmbed = hMinPerim - segH * (isSeaStack ? 0.52 : 0.72) + (si === 1 ? 0 : (segSeed - 0.5) * 2.2);
+                const yaw = Math.atan2(dhdx, dhdz) + Math.PI * 0.5 + (segSeed - 0.5) * 0.45;
+                const seedByte = Math.min(255, Math.max(0, Math.round(segSeed * 255)));
 
-              rockCandidates.push({
-                d2,
-                lx: wxCell - originWorldX,
-                y: gyEmbed,
-                lz: wzCell - originWorldZ,
-                r: rockR,
-                h: rockH,
-                yaw,
-                meshId: rockMeshIds[spIdx] ?? 0,
-                materialId: ((spIdx & 0xff) | (seedByte << 8)) >>> 0,
-              });
+                rockCandidates.push({
+                  d2,
+                  lx: segX - originWorldX,
+                  y: gyEmbed,
+                  lz: segZ - originWorldZ,
+                  r: segR,
+                  h: segH,
+                  yaw,
+                  meshId: rockMeshIds[spIdx] ?? 0,
+                  materialId: ((spIdx & 0xff) | (seedByte << 8)) >>> 0,
+                });
+              }
             }
           }
 

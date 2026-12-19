@@ -663,7 +663,30 @@ export function createEndlessTerrainClipmap(
     const rockScanLum = max(float(0.08), dot(rockLin, vec3(0.2126, 0.7152, 0.0722)));
     const rockChromaNorm = clamp(div(rockLin, vec3(rockScanLum)), vec3(0.68), vec3(1.36));
     const rockDetailCol = mul(rockTarget, mix(vec3(1, 1, 1), rockChromaNorm, mul(uRockScanOn, float(0.42))));
-    const rockCol = mul(rockDetailCol, mix(add(float(0.76), mul(microPatch, float(0.48))), rockLumGrain, uRockScanOn));
+    const rockColRaw = mul(rockDetailCol, mix(add(float(0.76), mul(microPatch, float(0.48))), rockLumGrain, uRockScanOn));
+    // Fractured Navajo sandstone vertical joints, recessed bedding ledges, and desert-varnish streaking (0 extra textures)
+    const sandstoneCliff = mul(smoothstep(float(0.18), float(0.40), slope), smoothstep(float(0.68), float(0.88), lithWarmth));
+    const jointCoordA = add(
+      mul(sub(mul(wFragX, float(0.62)), mul(wFragZ, float(0.78))), float(0.58)),
+      add(mul(nBroad.b, float(4.8)), mul(microPatch, float(2.8))),
+    );
+    const jointCoordB = add(
+      mul(add(mul(wFragX, float(0.78)), mul(wFragZ, float(0.62))), float(0.36)),
+      add(mul(nMid.a, float(3.2)), mul(macroPatch, float(3.4))),
+    );
+    const jointA = sin(jointCoordA);
+    const jointB = cos(jointCoordB);
+    const jointCrack = pow(sub(float(1), abs(jointA)), float(6.0));
+    const jointCrackB = pow(sub(float(1), abs(jointB)), float(5.0));
+    const beddingGroove = pow(sub(float(1), abs(sin(mul(strataPhase, float(1.8))))), float(5.0));
+    const crackOcc = mix(float(1.0), float(0.78), mul(sandstoneCliff, clamp(add(mul(jointCrack, float(0.62)), add(mul(jointCrackB, float(0.38)), mul(beddingGroove, float(0.65)))), float(0), float(1))));
+    const varnishBand = smoothstep(
+      float(0.42),
+      float(0.88),
+      add(mul(sin(add(sub(mul(wFragX, float(0.34)), mul(wFragZ, float(0.29))), mul(nBroad.r, float(6.2)))), float(0.5)), float(0.5)),
+    );
+    const varnishCol = mix(rockColRaw, vec3(0.28, 0.13, 0.075), mul(mul(sandstoneCliff, varnishBand), float(0.30)));
+    const rockCol = mul(varnishCol, crackOcc);
     const talusCol = mix(mul(rockCol, float(0.88)), mul(rockTarget, float(0.76)), float(0.32));
 
     // Province vegetative/soil floor palette smoothly keyed to aridity + lithology warmth/chalk + floor scan grain
@@ -802,13 +825,15 @@ export function createEndlessTerrainClipmap(
     const turfWaveX = mul(sin(turfPhase), mul(meadowWaveFade, float(0.075)));
     const turfWaveZ = mul(cos(mul(turfPhase, float(0.82))), mul(meadowWaveFade, float(0.055)));
 
+    const jointBumpX = mul(add(mul(cos(jointCoordA), float(0.18)), mul(sin(jointCoordB), float(-0.11))), sandstoneCliff);
+    const jointBumpZ = mul(add(mul(cos(jointCoordA), float(-0.20)), mul(sin(jointCoordB), float(-0.09))), sandstoneCliff);
     const bumpX = add(
       mul(scanNrmXY.x, detailFade),
-      add(canopyBumpX, add(mul(gullyDx, mul(nearMicroFade, float(0.14))), add(sandRippleX, turfWaveX))),
+      add(canopyBumpX, add(mul(gullyDx, mul(nearMicroFade, float(0.14))), add(sandRippleX, add(turfWaveX, jointBumpX)))),
     );
     const bumpZ = add(
       mul(scanNrmXY.y, detailFade),
-      add(canopyBumpZ, add(mul(gullyDz, mul(nearMicroFade, float(0.14))), add(sandRippleZ, turfWaveZ))),
+      add(canopyBumpZ, add(mul(gullyDz, mul(nearMicroFade, float(0.14))), add(sandRippleZ, add(turfWaveZ, jointBumpZ)))),
     );
     const pertNrm = vec3(add(terrainNrm.x, bumpX), max(float(0.28), terrainNrm.y), add(terrainNrm.z, bumpZ));
     mat.normalNode = normalize(transformNormalToView(normalize(pertNrm)));
@@ -825,20 +850,20 @@ export function createEndlessTerrainClipmap(
     // 6-step directional heightfield ray-march self-shadowing across ridges, canyons, and gorges
     const sunHorizLen = max(length(vec2(uSunDir.x, uSunDir.z)), float(0.08));
     const sunStepDir = vec2(uSunDir.x, uSunDir.z).div(sunHorizLen);
-    const sunSlope = max(uSunDir.y, float(0.28)).div(sunHorizLen);
+    const sunSlope = max(uSunDir.y, float(0.20)).div(sunHorizLen);
     const rayStepAt = (distM: number) => {
       const sTapNode = texture(terrainTex, add(fragUv, mul(sunStepDir, float(distM).mul(uInvAtlasSpan))));
       terrainTexNodes.push(sTapNode);
       const sTap = sTapNode.level(float(0)).r;
       return sub(sub(sTap, elev), mul(sunSlope, float(distM))).div(max(float(8), float(distM * 0.26)));
     };
-    let maxHorizEx = rayStepAt(18);
-    maxHorizEx = max(maxHorizEx, rayStepAt(42));
-    maxHorizEx = max(maxHorizEx, rayStepAt(78));
-    maxHorizEx = max(maxHorizEx, rayStepAt(130));
-    maxHorizEx = max(maxHorizEx, rayStepAt(205));
-    maxHorizEx = max(maxHorizEx, rayStepAt(310));
-    const terrainSun = sub(float(1), mul(smoothstep(float(0.02), float(1.10), maxHorizEx), float(0.56)));
+    let maxHorizEx = rayStepAt(22);
+    maxHorizEx = max(maxHorizEx, rayStepAt(46));
+    maxHorizEx = max(maxHorizEx, rayStepAt(82));
+    maxHorizEx = max(maxHorizEx, rayStepAt(134));
+    maxHorizEx = max(maxHorizEx, rayStepAt(210));
+    maxHorizEx = max(maxHorizEx, rayStepAt(315));
+    const terrainSun = sub(float(1), mul(smoothstep(float(0.06), float(1.18), maxHorizEx), float(0.56)));
 
     // Local canopy shelter + contact AO + fallback shadow (`localShadowTex`, +/- 320 m) + real-time 16K VSM
     const localShadowUv = clamp(
