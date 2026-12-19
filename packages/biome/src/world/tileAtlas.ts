@@ -16,7 +16,6 @@ import {
   LAYER1_INTERIOR_RES,
   LAYER1_NO_WATER_Y,
   LAYER1_TILE_M,
-  buildProvisionalTileFromInitJob,
   createLayer1InitJob,
   solveLayer1TileCpu,
   stepLayer1InitJob,
@@ -81,6 +80,7 @@ export class Layer1TileAtlas {
   private readonly residentMap = new Map<string, Layer1TileData>();
   private readonly pendingQueue: Array<{ tx: number; tz: number; key: string; priority: number }> = [];
   private readonly pendingSet = new Set<string>();
+  private readonly inFlightGpuKeys = new Set<string>();
   private readonly gpuErodedKeys = new Set<string>();
   private readonly gpuUpgradedTiles: Array<{ tx: number; tz: number }> = [];
   private workerClient: WorldWorkerClient | null = null;
@@ -205,7 +205,13 @@ export class Layer1TileAtlas {
         const tx = ctx + dx;
         const tz = ctz + dz;
         const k = tileKey(tx, tz);
-        if (this.residentMap.has(k) || this.pendingSet.has(k)) continue;
+        if (
+          this.pendingSet.has(k) ||
+          this.inFlightGpuKeys.has(k) ||
+          (this.residentMap.has(k) && (!this.gpuPipeline || this.gpuErodedKeys.has(k)))
+        ) {
+          continue;
+        }
         const cx = (tx + 0.5) * LAYER1_TILE_M;
         const cz = (tz + 0.5) * LAYER1_TILE_M;
         const ddx = cx - camX;
@@ -300,49 +306,52 @@ export class Layer1TileAtlas {
     return copy;
   }
 
-  private dispatchJobToGpu(job: Layer1InitJob, requestReadback = true, syncBiomeSurface = false): void {
-    if (this.disposed || !this.gpuPipeline || !this.gpuTerrainView || !this.gpuHydroView) return;
+  private dispatchJobToGpu(
+    job: Layer1InitJob,
+    syncBiomeSurface = false,
+  ): Promise<Layer1TileData | null> | null {
+    if (this.disposed || !this.gpuPipeline || !this.gpuTerrainView || !this.gpuHydroView) return null;
     const tx = job.tx;
     const tz = job.tz;
     const key = tileKey(tx, tz);
+    if (this.inFlightGpuKeys.has(key)) return null;
     const sx = toroidalSlotCoord(tx, this.slotsPerSide);
     const sz = toroidalSlotCoord(tz, this.slotsPerSide);
-    const sIdx = this.slotIndex(tx, tz);
 
-    const provisional = buildProvisionalTileFromInitJob(job, false);
-    this.commitTile(provisional, { skipCpuTex: true, fromGpu: !syncBiomeSurface });
-    this.gpuErodedKeys.add(key);
+    const readbackPromise = this.gpuPipeline.dispatchErosionReadback(job.initialCells, {
+      iterations: this.gpuIterations,
+      erodibility: this.solveOpts.erodibility ?? 0.052,
+      talusGain: this.solveOpts.talusGain ?? 0.28,
+      windDir: [job.macroLat.windDirX, job.macroLat.windDirZ],
+    });
+    if (!readbackPromise) return null;
 
-    const readbackPromise = this.gpuPipeline.dispatchToAtlasSlot(
-      job.initialCells,
-      this.gpuTerrainView,
-      this.gpuHydroView,
-      sx,
-      sz,
-      {
-        iterations: this.gpuIterations,
-        erodibility: this.solveOpts.erodibility ?? 0.052,
-        talusGain: this.solveOpts.talusGain ?? 0.28,
-        windDir: [job.macroLat.windDirX, job.macroLat.windDirZ],
-        readback: requestReadback,
-      },
-    );
-
-    if (readbackPromise) {
-      void readbackPromise.then((croppedF32) => {
-        if (!croppedF32 || this.disposed || this.slotKeys[sIdx] !== key) return;
-        const tile = unpackCroppedBufferToTileData(tx, tz, croppedF32, false);
-        this.commitTile(tile, { skipCpuTex: true, fromGpu: true, skipBiomeSurface: true });
-        this.gpuUpgradedTiles.push({ tx, tz });
-        this.workerClient?.pushLayer1Tile(tile, true);
+    this.inFlightGpuKeys.add(key);
+    return readbackPromise.then((croppedF32) => {
+      this.inFlightGpuKeys.delete(key);
+      if (!croppedF32 || this.disposed || !this.gpuPipeline || !this.gpuTerrainView || !this.gpuHydroView) {
+        return null;
+      }
+      const hadPriorCpuFallback = this.residentMap.has(key) && !this.gpuErodedKeys.has(key);
+      const tile = unpackCroppedBufferToTileData(tx, tz, croppedF32, false);
+      // Atomic parity commit: pack eroded GPU heights and publish CPU mirror on the exact same tick.
+      this.gpuPipeline.packCroppedToAtlasSlot(croppedF32, this.gpuTerrainView, this.gpuHydroView, sx, sz);
+      this.commitTile(tile, { skipCpuTex: true, fromGpu: true, skipBiomeSurface: syncBiomeSurface });
+      this.gpuErodedKeys.add(key);
+      if (syncBiomeSurface) {
+        this.bakeBiomeSurfaceSlot(tx, tz);
+      }
+      this.gpuUpgradedTiles.push({ tx, tz });
+      if (hadPriorCpuFallback) {
         this.workerClient?.invalidateForLayer1(tx, tz);
-      });
-    }
+      }
+      return tile;
+    });
   }
 
   /**
    * Amortized GPU Layer 1 streamer: advances Pass-0 initial cell building (`rowsPerFrame` rows/frame, ~2-4 ms)
-   * and dispatches 52-iteration GPU erosion + direct atlas packing without blocking the main thread.
+   * and dispatches async erosion + readback, committing GPU atlas & CPU mirror atomically on completion.
    */
   stepQueueGpu(rowsPerFrame = 64): number {
     if (this.disposed) return 0;
@@ -353,6 +362,7 @@ export class Layer1TileAtlas {
       while (this.pendingQueue.length > 0) {
         const next = this.pendingQueue.shift()!;
         this.pendingSet.delete(next.key);
+        if (this.inFlightGpuKeys.has(next.key)) continue;
         if (this.residentMap.has(next.key) && this.gpuErodedKeys.has(next.key)) continue;
         this.activeInitJob = {
           tx: next.tx,
@@ -360,7 +370,7 @@ export class Layer1TileAtlas {
           key: next.key,
           job: createLayer1InitJob(next.tx, next.tz, this.config, this.hydroCache),
         };
-        break;
+        return 0; // Amortize hydrology graph setup away from Pass-0 row stepping.
       }
     }
 
@@ -368,44 +378,107 @@ export class Layer1TileAtlas {
     const finished = stepLayer1InitJob(this.activeInitJob.job, rowsPerFrame);
     if (!finished) return 0;
 
+    if (!this.gpuPipeline.hasFreeReadbackSlot()) return 0;
     const job = this.activeInitJob.job;
     this.activeInitJob = null;
-    this.dispatchJobToGpu(job, true);
+    void this.dispatchJobToGpu(job, false);
     return 1;
   }
 
-  /** Synchronously build Pass 0 + immediately dispatch GPU 52-iter erosion around `(camX, camZ)` (used on boot & teleports). */
-  dispatchImmediateGpuAround(camX: number, camZ: number, radiusTiles = 1): number {
+  /**
+   * Pre-warm and await GPU-eroded Layer-1 tiles (atomically packed into both GPU atlas and CPU mirror)
+   * across `(2 * radiusTiles + 1)^2` around `(camX, camZ)` before flight starts or after teleport.
+   */
+  async prewarmGpuAround(camX: number, camZ: number, radiusTiles = 2): Promise<number> {
     if (this.disposed) return 0;
+    const rMax = Math.min(Math.floor(this.slotsPerSide / 2) - 1, Math.max(1, radiusTiles));
     if (!this.gpuPipeline) {
-      this.enqueueAround(camX, camZ, radiusTiles);
-      return this.stepQueue((radiusTiles * 2 + 1) ** 2);
+      this.enqueueAround(camX, camZ, rMax);
+      return this.stepQueue((rMax * 2 + 1) ** 2);
     }
 
     const ctx = Math.floor(camX / LAYER1_TILE_M);
     const ctz = Math.floor(camZ / LAYER1_TILE_M);
-    const rMax = Math.max(1, Math.min(5, radiusTiles));
-    const coords: Array<{ tx: number; tz: number; d2: number }> = [];
+    const coords: Array<{ tx: number; tz: number; d2: number; k: string }> = [];
+    for (let dz = -rMax; dz <= rMax; dz++) {
+      for (let dx = -rMax; dx <= rMax; dx++) {
+        const tx = ctx + dx;
+        const tz = ctz + dz;
+        const k = tileKey(tx, tz);
+        if (this.residentMap.has(k) && this.gpuErodedKeys.has(k)) continue;
+        if (this.inFlightGpuKeys.has(k)) continue;
+        const cx = (tx + 0.5) * LAYER1_TILE_M;
+        const cz = (tz + 0.5) * LAYER1_TILE_M;
+        coords.push({ tx, tz, d2: (cx - camX) ** 2 + (cz - camZ) ** 2, k });
+      }
+    }
+    coords.sort((a, b) => a.d2 - b.d2);
+
+    const chunkSize = Math.max(1, this.gpuPipeline.getStagingCapacity());
+    let warmed = 0;
+    for (let i = 0; i < coords.length; i += chunkSize) {
+      if (this.disposed) break;
+      const chunk = coords.slice(i, i + chunkSize);
+      const promises: Array<Promise<Layer1TileData | null>> = [];
+      for (const { tx, tz, k } of chunk) {
+        this.pendingSet.delete(k);
+        for (let q = this.pendingQueue.length - 1; q >= 0; q--) {
+          if (this.pendingQueue[q].key === k) this.pendingQueue.splice(q, 1);
+        }
+        const job = createLayer1InitJob(tx, tz, this.config, this.hydroCache);
+        stepLayer1InitJob(job, LAYER1_EVAL_RES);
+        const p = this.dispatchJobToGpu(job, true);
+        if (p) {
+          promises.push(p);
+          warmed++;
+        }
+      }
+      if (promises.length > 0) {
+        await Promise.all(promises);
+      }
+    }
+    return warmed;
+  }
+
+  /** Build Pass 0 + dispatch atomic GPU erosion around `(camX, camZ)` within staging capacity, queuing remainder. */
+  dispatchImmediateGpuAround(camX: number, camZ: number, radiusTiles = 1): number {
+    if (this.disposed) return 0;
+    const rMax = Math.max(1, Math.min(2, radiusTiles));
+    if (!this.gpuPipeline) {
+      this.enqueueAround(camX, camZ, rMax);
+      return this.stepQueue((rMax * 2 + 1) ** 2);
+    }
+
+    const ctx = Math.floor(camX / LAYER1_TILE_M);
+    const ctz = Math.floor(camZ / LAYER1_TILE_M);
+    const coords: Array<{ tx: number; tz: number; d2: number; k: string }> = [];
     for (let dz = -rMax; dz <= rMax; dz++) {
       for (let dx = -rMax; dx <= rMax; dx++) {
         const tx = ctx + dx;
         const tz = ctz + dz;
         const cx = (tx + 0.5) * LAYER1_TILE_M;
         const cz = (tz + 0.5) * LAYER1_TILE_M;
-        coords.push({ tx, tz, d2: (cx - camX) ** 2 + (cz - camZ) ** 2 });
+        coords.push({ tx, tz, d2: (cx - camX) ** 2 + (cz - camZ) ** 2, k: tileKey(tx, tz) });
       }
     }
     coords.sort((a, b) => a.d2 - b.d2);
 
     let dispatched = 0;
-    for (const { tx, tz } of coords) {
-      const k = tileKey(tx, tz);
+    for (const { tx, tz, k } of coords) {
+      if (this.inFlightGpuKeys.has(k)) continue;
       if (this.residentMap.has(k) && this.gpuErodedKeys.has(k)) continue;
+      if (!this.gpuPipeline.hasFreeReadbackSlot()) {
+        if (!this.pendingSet.has(k)) {
+          this.pendingSet.add(k);
+          this.pendingQueue.push({ tx, tz, key: k, priority: Math.sqrt(Math.max(0, (tx - ctx) ** 2 + (tz - ctz) ** 2)) * LAYER1_TILE_M });
+        }
+        continue;
+      }
       this.pendingSet.delete(k);
       const job = createLayer1InitJob(tx, tz, this.config, this.hydroCache);
       stepLayer1InitJob(job, LAYER1_EVAL_RES);
-      this.dispatchJobToGpu(job, dispatched < 4, true);
-      dispatched++;
+      const p = this.dispatchJobToGpu(job, true);
+      if (p) dispatched++;
     }
     return dispatched;
   }
@@ -648,6 +721,7 @@ export class Layer1TileAtlas {
     this.residentMap.clear();
     this.pendingQueue.length = 0;
     this.pendingSet.clear();
+    this.inFlightGpuKeys.clear();
     this.gpuErodedKeys.clear();
     this.gpuUpgradedTiles.length = 0;
     this.hydroCache.clear();

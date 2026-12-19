@@ -89,7 +89,7 @@ export interface EndlessWorldOptions {
   growthModel?: TreeGrowthModel;
   /** Enable async `.avif` bark/leaf/rock/flora PBR scan loading (default `true` in browser, `false` in Node). */
   scans?: boolean;
-  /** Volumetric cloud raymarch quality steps (`48..128`, default `88`). */
+  /** Volumetric cloud raymarch quality steps (`48..128`, default `52`). */
   cloudSteps?: number;
   /** Initial world camera `(x, z)` and AGL altitude. */
   startX?: number;
@@ -162,6 +162,7 @@ export interface EndlessWorld {
   readonly flora: Flora;
   readonly grass: Grass;
   readonly scansReady: Promise<boolean>;
+  prewarmCurrentLocation(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, dtS: number): EndlessWorldTelemetry;
   jumpToProvince(provinceId: ProvinceId, aglM?: number): ProvinceAnchor;
   setCameraPose(worldX: number, worldZ: number, aglM: number, headingRad?: number, pitchRad?: number): void;
@@ -247,7 +248,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     scans: scansEnabled,
   });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
-  const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 88 });
+  const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 52 });
   const microDetail = createEndlessMicroDetail({ noiseTex, vsmShadows, scans: scansEnabled });
 
   // Build curated active GPU tree species palette & remap table from global ALL_SPECIES indices
@@ -825,6 +826,45 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     flora,
     grass,
     scansReady: Promise.all([clipmap.scansReady, distantForest.ready]).then(() => true),
+    async prewarmCurrentLocation(renderer, camera) {
+      if (disposed) return;
+      await Promise.all([clipmap.scansReady, distantForest.ready]);
+      if (disposed) return;
+      if (!gpuAttachAttempted) {
+        gpuAttachAttempted = true;
+        const dev = (renderer as unknown as { backend?: { device?: GPUDevice } }).backend?.device;
+        if (dev && atlas.attachGpuDevice(dev)) {
+          const activeTex = atlas.getActiveTextures();
+          if (activeTex.terrain && activeTex.hydro) {
+            clipmap.setAtlasTextures(activeTex.terrain, activeTex.hydro);
+            distantForest.setAtlasTerrainTexture(activeTex.terrain);
+            water.setAtlasTerrainTexture(activeTex.terrain);
+          }
+        }
+      }
+      if (atlas.hasGpuDevice()) {
+        await atlas.prewarmGpuAround(flight.worldX, flight.worldZ, 2);
+        syncUpgradedGpuTiles(true);
+      } else {
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
+        atlas.stepQueue(25);
+      }
+      if (disposed) return;
+      const curTel = flight.getTelemetry();
+      flight.jumpTo(flight.worldX, flight.worldZ, curTel.aglM, sampler, flight.headingRad);
+      origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+      flight.applyToCamera(camera, origin);
+      clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 4);
+      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      vsmShadows.invalidateAll();
+      const prevPaused = paused;
+      paused = true;
+      for (let w = 0; w < 2; w++) {
+        this.update(renderer, camera, 1 / 60);
+      }
+      paused = prevPaused;
+    },
     update(renderer, camera, dtS) {
       if (disposed) return this.getTelemetry();
       const safeDt = Math.max(0.001, Math.min(0.1, dtS));
@@ -861,8 +901,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
       const fwdX = Math.sin(flight.headingRad);
       const fwdZ = Math.cos(flight.headingRad);
-      atlas.enqueueAround(flight.worldX, flight.worldZ, 4, fwdX, fwdZ);
-      atlas.stepQueueGpu(20);
+      atlas.enqueueAround(flight.worldX, flight.worldZ, 2, fwdX, fwdZ);
+      atlas.stepQueueGpu(24);
       if (workerClient.isAvailable()) {
         const surfs = workerClient.consumeBiomeSurfaces(2);
         for (const s of surfs) atlas.applyBiomeSurfaceRgba8(s.tx, s.tz, s.rgba8);
@@ -1036,6 +1076,19 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         bsmHalfExtentU: bsmBasis.halfExtent,
         bsmHalfExtentV: bsmBasis.halfExtentV,
         bsmCloudMid: 3600,
+      });
+
+      // Lightweight vertex-only Ring 0-2 terrain depth prepass (256x128) feeding BOTH VSM page marking
+      // (capped to 340 m) and ClusterRenderer Hi-Z ridge occlusion in the same current frame.
+      vsmShadows.markVisiblePages({
+        renderer,
+        worldObject: object,
+        depthScene: clipmap.depthScene,
+        camera,
+        sunDir,
+        hiddenObjects: [],
+        trees,
+        flora,
       });
 
       water.update(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, {
@@ -1234,25 +1287,6 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       flora.update(renderer, camera, timeS);
       grass.update(renderer, camera, timeS);
 
-      vsmShadows.markVisiblePages({
-        renderer,
-        worldObject: object,
-        camera,
-        sunDir,
-        hiddenObjects: [
-          sky.skyMesh,
-          clipmap.group,
-          distantForest.mesh,
-          water.group,
-          grass.object,
-          particles.object,
-          rain.mesh,
-          microDetail.group,
-        ],
-        trees,
-        flora,
-      });
-
       return this.getTelemetry();
     },
     jumpToProvince(provinceId, aglM) {
@@ -1284,8 +1318,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       smoothHaze = pSpec.clouds.valleyMist;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       if (atlas.hasGpuDevice()) {
-        atlas.enqueueAround(flight.worldX, flight.worldZ, 4);
-        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 4);
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
       } else {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);
@@ -1385,8 +1419,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       if (pitchRad !== undefined) flight.pitchRad = pitchRad;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       if (atlas.hasGpuDevice()) {
-        atlas.enqueueAround(flight.worldX, flight.worldZ, 4);
-        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 4);
+        atlas.dispatchImmediateGpuAround(flight.worldX, flight.worldZ, 1);
+        atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
       } else {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);

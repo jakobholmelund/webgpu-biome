@@ -262,6 +262,7 @@ export const FAR_CANOPY_TILE_PX = 32; // 32x32 @ 16 m texels -> 512x512 RGBA8 (~
 
 export interface EndlessTerrainClipmap {
   readonly group: THREE.Group;
+  readonly depthScene: THREE.Scene;
   readonly rings: readonly THREE.Mesh[];
   readonly farCanopyTex: THREE.DataTexture;
   readonly canopyShelterTex: THREE.DataTexture;
@@ -312,6 +313,9 @@ export function createEndlessTerrainClipmap(
 ): EndlessTerrainClipmap {
   const group = new THREE.Group();
   group.name = "endless-terrain-clipmap";
+  const depthScene = new THREE.Scene();
+  depthScene.name = "endless-terrain-depth-scene";
+  const depthMaterials: THREE.MeshBasicNodeMaterial[] = [];
 
   const farPxPerSide = FAR_CANOPY_SLOTS_PER_SIDE * FAR_CANOPY_TILE_PX;
   const farSpanM = FAR_CANOPY_SLOTS_PER_SIDE * LAYER2_TILE_M;
@@ -879,7 +883,8 @@ export function createEndlessTerrainClipmap(
     const vsmSample = opts.vsmShadows
       ? opts.vsmShadows.sampleVsmAt(add(positionWorld, add(mul(terrainNrm, vsmNormOff), mul(uSunDir, float(0.05)))), float(0.0022))
       : vec2(float(1), float(0));
-    const localCrownSun = mix(fallbackCrownSun, vsmSample.x, vsmSample.y);
+    const vsmDistFade = sub(float(1), smoothstep(float(130), float(180), fDist));
+    const localCrownSun = mix(fallbackCrownSun, vsmSample.x, mul(vsmSample.y, vsmDistFade));
     const localContactAo = mix(mix(float(0.62), float(1), lShadRaw.g), float(1), lShadFade);
     const farCanopyGroundAo = mix(float(1), float(0.72), clamp(fcData.g, float(0), float(1)));
 
@@ -936,6 +941,19 @@ export function createEndlessTerrainClipmap(
     ringMeshes.push(mesh);
     materials.push(mat);
     group.add(mesh);
+
+    if (spec.id <= 2) {
+      const dMat = new THREE.MeshBasicNodeMaterial({ colorWrite: false });
+      const dSampleNode = texture(terrainTex, uvAtlas);
+      terrainTexNodes.push(dSampleNode);
+      const dY = add(dSampleNode.level(float(0)).r, add(skirtY, float(spec.id === 0 ? 0 : -0.05)));
+      dMat.positionNode = vec3(ringXZ.x, dY, ringXZ.y);
+      const dMesh = new THREE.Mesh(built.geometry, dMat);
+      dMesh.name = `clipmap-depth-ring-${spec.id}`;
+      dMesh.frustumCulled = false;
+      depthMaterials.push(dMat);
+      depthScene.add(dMesh);
+    }
   }
 
   const l2Cache = new LruTileCache<Layer2StandTile>(128);
@@ -1021,6 +1039,7 @@ export function createEndlessTerrainClipmap(
 
   return {
     group,
+    depthScene,
     rings: ringMeshes,
     farCanopyTex,
     canopyShelterTex: localShadowTex,
@@ -1285,6 +1304,7 @@ export function createEndlessTerrainClipmap(
       floorScanLease?.release();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
+      for (const dm of depthMaterials) dm.dispose();
       l2Cache.clear();
       committedFarSlots.clear();
     },

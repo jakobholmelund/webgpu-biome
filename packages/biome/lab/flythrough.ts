@@ -41,7 +41,9 @@ async function bootFlythrough() {
   if (!boot) showFatal("Failed to initialize WebGPU renderer.");
 
   const { renderer, device } = boot;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+  const query = new URLSearchParams(location.search);
+  const maxDpr = Number(query.get("dpr")) || 1.0;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
   const win = window as unknown as Record<string, unknown>;
@@ -52,7 +54,6 @@ async function bootFlythrough() {
     console.error("[flythrough WebGPU error]", msg);
   });
 
-  const query = new URLSearchParams(location.search);
   let activeSeed = Number(query.get("seed")) || 202612;
   const startProvParam = query.get("province") as ProvinceId | null;
   const startProv: ProvinceId =
@@ -60,13 +61,14 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 52;
 
   let world: EndlessWorld = createEndlessWorld({
     seed: activeSeed,
     startProvince: startProv,
     startAglM: 36,
     scans: query.get("scans") !== "0",
-    cloudSteps: Number(query.get("cloudSteps")) || 80,
+    cloudSteps: defaultCloudSteps,
   });
   scene.add(world.object);
 
@@ -111,7 +113,7 @@ async function bootFlythrough() {
       startProvince: provinceId ?? startProv,
       startAglM: 36,
       scans: query.get("scans") !== "0",
-      cloudSteps: Number(query.get("cloudSteps")) || 80,
+      cloudSteps: defaultCloudSteps,
     });
     scene.add(world.object);
   };
@@ -149,7 +151,7 @@ async function bootFlythrough() {
       startProvince: startProv,
       startAglM: 36,
       scans: query.get("scans") !== "0",
-      cloudSteps: Number(query.get("cloudSteps")) || 80,
+      cloudSteps: defaultCloudSteps,
     });
     scene.add(world.object);
     await world.scansReady;
@@ -287,6 +289,7 @@ async function bootFlythrough() {
   window.addEventListener("resize", () => {
     camera.aspect = innerWidth / Math.max(1, innerHeight);
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
     renderer.setSize(innerWidth, innerHeight, false);
   });
   renderer.setSize(innerWidth, innerHeight, false);
@@ -299,8 +302,63 @@ async function bootFlythrough() {
   const hudDist = document.getElementById("hud-dist")!;
   const hudMode = document.getElementById("hud-mode")!;
 
-  let smoothFrameMs = 16.6;
+  const rafWindowMs = new Float64Array(90);
+  let rafWinCount = 0;
+  let rafWinIdx = 0;
+  let lastHudFpsUpdateMs = 0;
+  const statsRafDeltas: number[] = [];
+  const statsEvenDeltas: number[] = [];
+  const statsOddDeltas: number[] = [];
+  const statsEncodeMs: number[] = [];
+  let statsFrameIdx = 0;
+  let prevRafMs = 0;
   let lastTel: EndlessWorldTelemetry = world.getTelemetry();
+
+  const percentileOf = (arr: number[], p: number): number => {
+    if (arr.length === 0) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))];
+  };
+
+  const resetFrameStats = () => {
+    statsRafDeltas.length = 0;
+    statsEvenDeltas.length = 0;
+    statsOddDeltas.length = 0;
+    statsEncodeMs.length = 0;
+    statsFrameIdx = 0;
+    prevRafMs = 0;
+  };
+
+  const getFrameStats = () => {
+    const n = statsRafDeltas.length;
+    const meanMs = n > 0 ? statsRafDeltas.reduce((a, b) => a + b, 0) / n : 0;
+    const encodeMeanMs = statsEncodeMs.length > 0 ? statsEncodeMs.reduce((a, b) => a + b, 0) / statsEncodeMs.length : 0;
+    const evenMeanMs = statsEvenDeltas.length > 0 ? statsEvenDeltas.reduce((a, b) => a + b, 0) / statsEvenDeltas.length : 0;
+    const oddMeanMs = statsOddDeltas.length > 0 ? statsOddDeltas.reduce((a, b) => a + b, 0) / statsOddDeltas.length : 0;
+    const sorted = [...statsRafDeltas].sort((a, b) => a - b);
+    const p50Ms = sorted.length > 0 ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.5))] : 0;
+    const p95Ms = sorted.length > 0 ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.95))] : 0;
+    const maxMs = sorted.length > 0 ? sorted[sorted.length - 1] : 0;
+    let framesOver22Ms = 0;
+    let framesOver36Ms = 0;
+    for (let i = 0; i < n; i++) {
+      if (statsRafDeltas[i] > 22) framesOver22Ms++;
+      if (statsRafDeltas[i] > 36) framesOver36Ms++;
+    }
+    return {
+      realRafFps: meanMs > 0 ? Number((1000 / meanMs).toFixed(1)) : 0,
+      realMeanMs: Number(meanMs.toFixed(2)),
+      realP50Ms: Number(p50Ms.toFixed(2)),
+      realP95Ms: Number(p95Ms.toFixed(2)),
+      realMaxMs: Number(maxMs.toFixed(2)),
+      evenMeanMs: Number(evenMeanMs.toFixed(2)),
+      oddMeanMs: Number(oddMeanMs.toFixed(2)),
+      framesOver22Ms,
+      framesOver36Ms,
+      sampleCount: n,
+      encodeMeanMs: Number(encodeMeanMs.toFixed(2)),
+    };
+  };
 
   const applyManualFromInputs = (dtS: number) => {
     const safeDt = Math.max(0.008, dtS);
@@ -321,18 +379,41 @@ async function bootFlythrough() {
     world.setManualInput({ yawRate, pitchRate, forwardDelta, verticalDelta, active: dragLook });
   };
 
-  const stepOneFrame = (dtS = 1 / 60): EndlessWorldTelemetry => {
+  const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): EndlessWorldTelemetry => {
     const t0 = performance.now();
     applyManualFromInputs(dtS);
     lastTel = world.update(renderer, camera, dtS);
     renderWithPost(dtS);
-    const frameMs = performance.now() - t0;
-    smoothFrameMs = smoothFrameMs * 0.9 + frameMs * 0.1;
+    const encodeMs = performance.now() - t0;
+
+    if (recordRafMs !== undefined && recordRafMs > 0 && recordRafMs < 500) {
+      rafWindowMs[rafWinIdx] = recordRafMs;
+      rafWinIdx = (rafWinIdx + 1) % rafWindowMs.length;
+      if (rafWinCount < rafWindowMs.length) rafWinCount++;
+      statsRafDeltas.push(recordRafMs);
+      statsEncodeMs.push(encodeMs);
+      if ((statsFrameIdx & 1) === 0) statsEvenDeltas.push(recordRafMs);
+      else statsOddDeltas.push(recordRafMs);
+      statsFrameIdx++;
+    }
+
+    const nowUi = performance.now();
+    if (nowUi - lastHudFpsUpdateMs >= 250 && rafWinCount > 0) {
+      lastHudFpsUpdateMs = nowUi;
+      const winSlice: number[] = [];
+      let sum = 0;
+      for (let i = 0; i < rafWinCount; i++) {
+        sum += rafWindowMs[i];
+        winSlice.push(rafWindowMs[i]);
+      }
+      const meanRaf = sum / rafWinCount;
+      const p95Raf = percentileOf(winSlice, 0.95);
+      hudFps.textContent = `${Math.round(1000 / Math.max(1, meanRaf))} fps (${meanRaf.toFixed(1)} ms | p95 ${p95Raf.toFixed(1)} ms)`;
+    }
 
     hudProvince.textContent = lastTel.provinceLabel;
     hudAgl.textContent = lastTel.aglM.toFixed(1);
     hudSpeed.textContent = lastTel.speedMps.toFixed(1);
-    hudFps.textContent = `${(1000 / Math.max(1, smoothFrameMs)).toFixed(0)} fps (${smoothFrameMs.toFixed(1)} ms)`;
     hudPos.textContent = `${(lastTel.worldX / 1000).toFixed(2)}, ${(lastTel.worldZ / 1000).toFixed(2)}`;
     hudDist.textContent = (lastTel.distanceFlownM / 1000).toFixed(2);
     hudMode.textContent = lastTel.autopilotWeight > 0.5 ? "Autopilot" : "Manual";
@@ -353,6 +434,16 @@ async function bootFlythrough() {
       },
       gpuErrors: gpuErrors.slice(),
     }),
+    getFrameStats,
+    resetFrameStats,
+    awaitPrewarm: async () => {
+      await world.prewarmCurrentLocation(renderer, camera);
+      for (let i = 0; i < 8; i++) {
+        stepOneFrame(1 / 60);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      prevRafMs = 0;
+    },
     jumpToProvince: (id: ProvinceId, aglM?: number) => {
       const a = world.jumpToProvince(id, aglM);
       selProv.value = id;
@@ -385,19 +476,25 @@ async function bootFlythrough() {
   };
   win.__flythroughLab = labApi;
 
-  await world.scansReady;
+  await world.prewarmCurrentLocation(renderer, camera);
   if (Number.isFinite(cycleParam) && cycleParam > 0) {
     win.__cycleResult = await runCycleCheck(cycleParam);
+    await world.prewarmCurrentLocation(renderer, camera);
   }
 
-  let prevMs = performance.now();
+  for (let i = 0; i < 8; i++) {
+    stepOneFrame(1 / 60);
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  prevRafMs = 0;
   const loop = (nowMs: number) => {
-    const dtS = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) * 0.001));
-    prevMs = nowMs;
-    stepOneFrame(dtS);
+    const rawRafMs = prevRafMs > 0 ? nowMs - prevRafMs : 0;
+    prevRafMs = nowMs;
+    const dtS = rawRafMs > 0 ? Math.min(0.05, Math.max(0.001, rawRafMs * 0.001)) : 1 / 60;
+    stepOneFrame(dtS, rawRafMs > 0 ? rawRafMs : undefined);
     requestAnimationFrame(loop);
   };
-  stepOneFrame(1 / 60);
+  resetFrameStats();
   labApi.ready = true;
   requestAnimationFrame(loop);
 }

@@ -1160,6 +1160,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
         const liveSkyReady =
           uSkyViewOn.value > 0.5 &&
           Boolean((activeSkyViewTex as unknown as { sourceTexture?: unknown }).sourceTexture);
+        const occDepthTex = opts.vsmShadows?.getMarkDepthTexture() ?? null;
         clusterBridge.renderMainAndFoldHiZ(
           gpuFrame.renderer,
           gpuFrame.camera,
@@ -1198,7 +1199,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
           },
           clusterDetail,
           null,
-          null,
+          occDepthTex,
         );
       }
     },

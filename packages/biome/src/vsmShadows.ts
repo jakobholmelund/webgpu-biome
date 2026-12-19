@@ -911,6 +911,7 @@ export class VsmPageManagerCpu {
     camera: THREE.PerspectiveCamera,
     sampleGroundY: (x: number, z: number) => number,
     outBitmask: Uint32Array,
+    maxDistM = 0,
   ): void {
     const camPos = this._seedCamPos;
     const fwd = this._seedFwd;
@@ -950,6 +951,7 @@ export class VsmPageManagerCpu {
     const rings = [3, 8, 15, 28, 52, 95, 180, 340];
     for (let r = 0; r < rings.length; r++) {
       const d = rings[r];
+      if (maxDistM > 0 && d > maxDistM) continue;
       const clip = selectVsmClipmap(d);
       const hSpan = d * tanHalfH * 1.05 + 3;
       for (let s = -1; s <= 1; s++) {
@@ -1469,6 +1471,10 @@ fn posModI32(n: i32, m: i32) -> i32 {
 
 fn computePageBit(worldPos: vec3f, useFallback: bool) -> i32 {
   let dist = length(worldPos - u.camPosAndRev.xyz);
+  let maxDist = bitcast<f32>(u.dims.z);
+  if (maxDist > 0.0 && dist > maxDist) {
+    return -1;
+  }
   let baseC = clamp(i32(floor(log2(max(dist * 0.2, 1.0)))), 0, 4);
   let c = select(baseC, min(baseC + 1, 4), useFallback);
   let pu = dot(worldPos, u.basisU.xyz) * u.invPageSizes[c].x;
@@ -2198,6 +2204,7 @@ export class BiomeVsmRenderer {
     camera: THREE.PerspectiveCamera,
     reversedDepth: boolean,
     forceTierB: boolean,
+    maxDistM = 0,
   ): void {
     if (this.disposed || !depthGpuTex) return;
 
@@ -2233,7 +2240,7 @@ export class BiomeVsmRenderer {
     const h = Math.max(1, depthGpuTex.height);
     u32[68] = w;
     u32[69] = h;
-    u32[70] = 0;
+    f[70] = maxDistM > 0 ? maxDistM : 0;
     u32[71] = 0;
     this.device.queue.writeBuffer(this.markUniformBuf, 0, this.markUniformData);
 
@@ -2353,6 +2360,7 @@ export class BiomeVsmRenderer {
     sampleGroundY: (x: number, z: number) => number,
     detail: BiomeVsmDetail,
     windSpeed = 0,
+    maxDistM = 0,
   ): VsmBatchPrepResult {
     this.pollTimestamps();
     this.activeDynamicMode = detail.dynamicMode;
@@ -2371,7 +2379,7 @@ export class BiomeVsmRenderer {
     }
 
     this.combinedRequestMask.set(this.latestGpuRequestMask);
-    this.manager.collectFrustumSeedPages(camera, sampleGroundY, this.combinedRequestMask);
+    this.manager.collectFrustumSeedPages(camera, sampleGroundY, this.combinedRequestMask, maxDistM);
 
     let dynamicRefreshCount = 0;
     if (detail.dynamicMode === "refresh") {

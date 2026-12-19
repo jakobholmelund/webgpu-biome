@@ -114,7 +114,7 @@ async function launchChromeCdp(chromePath, profileDir) {
       "--no-first-run",
       "--no-default-browser-check",
       "--mute-audio",
-      "--window-size=1280,720",
+      "--window-size=1728,1080",
       "--enable-unsafe-webgpu",
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
@@ -192,7 +192,7 @@ async function launchChromeCdp(chromePath, profileDir) {
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
   await send("Log.enable", {}, sessionId);
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1728, height: 1080, deviceScaleFactor: 2, mobile: false }, sessionId);
 
   const pageErrors = [];
   on("Runtime.exceptionThrown", (p) => {
@@ -321,6 +321,23 @@ async function main() {
     if (memDeltaGeom > 2 || memDeltaTex > 2) {
       throw new Error(`Three.js memory leak across ?cycle=2: dGeom=${memDeltaGeom}, dTex=${memDeltaTex}`);
     }
+
+    // Measure honest real-time requestAnimationFrame flight across 180 frames at Mac Retina 1728x1080@2x
+    const rafStats = await browser.evalJs(`
+      window.__flythroughLab.setPaused(false);
+      await window.__flythroughLab.awaitPrewarm();
+      window.__flythroughLab.resetFrameStats();
+      await new Promise((resolve) => {
+        let count = 0;
+        const tick = () => {
+          count++;
+          if (count >= 180) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      return window.__flythroughLab.getFrameStats();
+    `, 60000);
 
     // Run continuous multi-km autopilot flight soak (>= 3.2 km flown) & collect motion/LOD continuity metrics
     const startDist = bootState.startTel.distanceFlownM;
@@ -483,6 +500,7 @@ async function main() {
       soak: {
         distanceFlownM: Number(distanceFlownSoakM.toFixed(1)),
         originRecenterCount: endTel.originRecenterCount,
+        rafStats,
         timing: timingSummary,
         motion: motionSummary,
         startGpu: bootState.startGpu,

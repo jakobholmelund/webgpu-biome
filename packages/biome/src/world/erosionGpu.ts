@@ -1583,7 +1583,7 @@ export class Layer1GpuErosionPipeline {
     this.cropBuf = device.createBuffer({
       label: "layer1-cropped-out",
       size: cropBytes,
-      usage: GPU_BUF.STORAGE | GPU_BUF.COPY_SRC,
+      usage: GPU_BUF.STORAGE | GPU_BUF.COPY_SRC | GPU_BUF.COPY_DST,
     });
     this.stagingPool = [0, 1, 2, 3].map((i) => ({
       buf: device.createBuffer({
@@ -1628,6 +1628,10 @@ export class Layer1GpuErosionPipeline {
   hasFreeReadbackSlot(): boolean {
     if (this.disposed) return false;
     return this.stagingPool.some((s) => !s.inUse);
+  }
+
+  getStagingCapacity(): number {
+    return this.stagingPool.length;
   }
 
   getGpuResourceCounts(): Layer1GpuResourceCounts {
@@ -1695,6 +1699,100 @@ export class Layer1GpuErosionPipeline {
     this.encodeErosionAndCrop(encoder, initialCells, iterations, erodibility, talusGain, windDir);
     this.device.queue.submit([encoder.finish()]);
     return this.cropBuf;
+  }
+
+  /**
+   * Run `iterations` GPU erosion passes + insolation crop and enqueue an async non-blocking `mapAsync` readback
+   * WITHOUT packing into the live toroidal atlas textures yet. Pair with `packCroppedToAtlasSlot(...)` inside
+   * the resolution callback so GPU textures and CPU `residentMap` commit atomically on the same tick.
+   */
+  dispatchErosionReadback(
+    initialCells: Float32Array,
+    opts: {
+      iterations?: number;
+      erodibility?: number;
+      talusGain?: number;
+      windDir?: readonly [number, number];
+    } = {},
+  ): Promise<Float32Array | null> | null {
+    if (this.disposed) return null;
+    const staging = this.stagingPool.find((s) => !s.inUse) ?? null;
+    if (!staging) return null;
+
+    const iterations = Math.max(4, Math.min(60, opts.iterations ?? LAYER1_GPU_DEFAULT_ITERATIONS));
+    const erodibility = opts.erodibility ?? 0.085;
+    const talusGain = opts.talusGain ?? 0.34;
+    const windDir = opts.windDir ?? [-0.9659, -0.2588];
+
+    staging.inUse = true;
+    const encoder = this.device.createCommandEncoder({ label: "layer1-erosion-readback" });
+    this.encodeErosionAndCrop(encoder, initialCells, iterations, erodibility, talusGain, windDir);
+    const cropBytes = LAYER1_INTERIOR_RES * LAYER1_INTERIOR_RES * 32;
+    encoder.copyBufferToBuffer(this.cropBuf, 0, staging.buf, 0, cropBytes);
+    this.device.queue.submit([encoder.finish()]);
+
+    return staging.buf
+      .mapAsync(GPU_MAP_READ)
+      .then(() => {
+        if (this.disposed) {
+          try {
+            staging.buf.unmap();
+          } catch {}
+          staging.inUse = false;
+          return null;
+        }
+        const mapped = new Float32Array(staging.buf.getMappedRange());
+        const copy = new Float32Array(mapped);
+        staging.buf.unmap();
+        staging.inUse = false;
+        return copy;
+      })
+      .catch(() => {
+        staging.inUse = false;
+        return null;
+      });
+  }
+
+  /**
+   * Write a cropped 256x256 Layer 1 Float32 buffer (from `dispatchErosionReadback`) into `cropBuf` and
+   * pack directly into `(slotX * 256, slotZ * 256)` of the toroidal GPU atlas textures.
+   */
+  packCroppedToAtlasSlot(
+    croppedF32: Float32Array,
+    terrainAtlasView: GPUTextureView,
+    hydroAtlasView: GPUTextureView,
+    slotX: number,
+    slotZ: number,
+  ): void {
+    if (this.disposed) return;
+    const cropBytes = LAYER1_INTERIOR_RES * LAYER1_INTERIOR_RES * 32;
+    this.device.queue.writeBuffer(this.cropBuf, 0, croppedF32.buffer, croppedF32.byteOffset, cropBytes);
+
+    const packParams = new Uint32Array([
+      LAYER1_INTERIOR_RES,
+      slotX * LAYER1_INTERIOR_RES,
+      slotZ * LAYER1_INTERIOR_RES,
+      0,
+    ]);
+    this.device.queue.writeBuffer(this.packUniformBuf, 0, packParams.buffer);
+
+    const encoder = this.device.createCommandEncoder({ label: `layer1-pack-slot-${slotX}-${slotZ}` });
+    const packBg = this.device.createBindGroup({
+      layout: this.packPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.packUniformBuf } },
+        { binding: 1, resource: { buffer: this.cropBuf } },
+        { binding: 2, resource: terrainAtlasView },
+        { binding: 3, resource: hydroAtlasView },
+      ],
+    });
+    const wgInt = Math.ceil(LAYER1_INTERIOR_RES / 8);
+    const packPass = encoder.beginComputePass();
+    packPass.setPipeline(this.packPipe);
+    packPass.setBindGroup(0, packBg);
+    packPass.dispatchWorkgroups(wgInt, wgInt, 1);
+    packPass.end();
+    this.device.queue.submit([encoder.finish()]);
   }
 
   /**
