@@ -292,11 +292,11 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     scans: scansEnabled ? {} : false,
     world: { air: (col, at) => atmosphere.air(col, at) },
   });
-  trees.detail.range = 900;
+  trees.detail.range = 1200;
   trees.detail.occlusion = "off";
   trees.detail.nearPx = 96;
-  trees.detail.farPx = 30;
-  trees.detail.impostorPx = 14;
+  trees.detail.farPx = 20;
+  trees.detail.impostorPx = 9;
 
   const seedRocks = new Float32Array(ALL_ROCK_SPECIES.length * ROCK_STRIDE);
   for (let i = 0; i < ALL_ROCK_SPECIES.length; i++) {
@@ -400,8 +400,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     hemiLight,
   );
 
-  // Layer 2/3 LRU tile caches for smooth streaming
-  const l3Cache = new LruTileCache<SolvedLayer3Tile>(64);
+  // Layer 2/3 LRU tile caches for smooth streaming (128 supports adaptive 9x9 ring in open biomes)
+  const l3Cache = new LruTileCache<SolvedLayer3Tile>(128);
   const gcCache = new LruTileCache<Layer3GroundCouplingTile>(64);
 
   const fallbackGcGrass = new Uint8Array(128 * 128 * 4);
@@ -446,6 +446,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
   let activeSkyPreset: SkyPresetId = "daylight-summer";
   let activeFormation: CloudFormationId = "fair-cumulus";
+  let currentL3Radius = 2;
+  let currentMinTreeRadiusM = 175;
   let autoWeather = true;
   let paused = false;
   let timeS = 0;
@@ -496,12 +498,13 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   ) => {
     const ctx = Math.floor(camWX / LAYER3_TILE_M);
     const ctz = Math.floor(camWZ / LAYER3_TILE_M);
-    const tileSig = `${ctx},${ctz}@${ox},${oz}`;
+    const ringR = currentL3Radius;
+    const tileSig = `${ctx},${ctz},r${ringR}@${ox},${oz}`;
 
-    // Sort 5x5 ring tiles nearest to camera first so nearby stands never hit capacity cutoff
+    // Sort adaptive L3 ring tiles (5x5 dense forests, 9x9 open biomes) nearest to camera first
     const offsets: Array<{ tx: number; tz: number; dx: number; dz: number; d2: number; k: string }> = [];
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -ringR; dz <= ringR; dz++) {
+      for (let dx = -ringR; dx <= ringR; dx++) {
         const tx = ctx + dx;
         const tz = ctz + dz;
         const cx = (tx + 0.5) * LAYER3_TILE_M;
@@ -699,7 +702,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           const k = tileKey(lx, lz);
           const removed = l3Cache.delete(k) || gcCache.delete(k);
           gcCache.delete(k);
-          if (removed && Math.abs(lx - ctx) <= 2 && Math.abs(lz - ctz) <= 2) {
+          if (removed && Math.abs(lx - ctx) <= currentL3Radius && Math.abs(lz - ctz) <= currentL3Radius) {
             touchedVisibleRing = true;
           }
         }
@@ -805,6 +808,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         lithology: macroNow.lithology,
       }).id;
       const provSpec = PROVINCES[provNow];
+      const isOpenProvince = provSpec.canopyCoverScale <= 0.38;
+      currentL3Radius = isOpenProvince ? 4 : 2;
+      currentMinTreeRadiusM = isOpenProvince ? 510 : 175;
       const mood = selectBiomeCloudState(provNow, macroNow.uplift, macroNow.precipitation);
 
       if (autoWeather) {
@@ -949,6 +955,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
           bsmHalfExtentU: bsmBasis.halfExtent,
           bsmHalfExtentV: bsmBasis.halfExtentV,
           bsmCloudMid: 3600,
+          minTreeRadiusM: currentMinTreeRadiusM,
         },
         shift.shifted,
         {
@@ -1125,6 +1132,9 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     },
     jumpToProvince(provinceId, aglM) {
       const anchor = flight.jumpToProvince(provinceId, sampler, aglM);
+      const isOpenProvince = PROVINCES[provinceId].canopyCoverScale <= 0.38;
+      currentL3Radius = isOpenProvince ? 4 : 2;
+      currentMinTreeRadiusM = isOpenProvince ? 510 : 175;
       origin.recenterIfNeeded(flight.worldX, flight.worldZ);
       if (atlas.hasGpuDevice()) {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 4);

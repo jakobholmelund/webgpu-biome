@@ -663,7 +663,10 @@ export function createEndlessTerrainClipmap(
     const floorCol = mul(soilBase, mix(floorProcGrain, floorLumGrain, mul(uFloorScanOn, sub(float(1), mul(aridity, float(0.92))))));
 
     // Height-blended PBR material splatting along crisp scan + sub-meter crevice height channels
-    const cliffMask = clamp(max(sub(float(1), smoothstep(float(0.06), float(0.30), soil)), smoothstep(float(0.22), float(0.52), slope)), float(0), float(1));
+    // Gate bedrock exposure on steep slopes and thin-soil scarps (no flat-ground amoeba/pink-oval stains)
+    const slopeRock = smoothstep(float(0.13), float(0.32), slope);
+    const thinSoilScarp = mul(sub(float(1), smoothstep(float(0.03), float(0.14), soil)), smoothstep(float(0.08), float(0.20), slope));
+    const cliffMask = clamp(max(slopeRock, mul(thinSoilScarp, float(0.75))), float(0), float(1));
     const floorLumH = add(mul(dot(floorLin, vec3(0.2126, 0.7152, 0.0722)), float(0.40)), add(mul(microPatch, float(0.28)), mul(crevicePatch, float(0.18))));
     const rockLumH = add(mul(dot(rockLin, vec3(0.2126, 0.7152, 0.0722)), float(0.48)), add(mul(strataBand, float(0.22)), add(mul(microPatch, float(0.16)), mul(crevicePatch, float(0.16)))));
     const blendDepth = float(0.16);
@@ -674,6 +677,9 @@ export function createEndlessTerrainClipmap(
     const wRockSpl = max(sub(hRockB, hMaxRock), float(0.0));
     const rockHeightBlend = div(wRockSpl, max(add(wFloorSpl, wRockSpl), float(0.001)));
     let albedo = mix(floorCol, rockCol, rockHeightBlend);
+    // Subtle flat thin-soil gravel/duff variation without painting dark rock puddles or pink ovals
+    const flatThinSoil = mul(sub(float(1), smoothstep(float(0.03), float(0.22), soil)), sub(float(1), slopeRock));
+    albedo = mul(albedo, mix(float(1.0), add(float(0.92), mul(crevicePatch, float(0.12))), flatThinSoil));
 
     const talusT = smoothstep(float(0.22), float(0.68), talus);
     const talusLumH = add(mul(rockLumGrain, float(0.38)), mul(crevicePatch, float(0.54)));
@@ -686,22 +692,27 @@ export function createEndlessTerrainClipmap(
     albedo = mix(albedo, talusCol, talusHeightBlend);
     // Alluvial riverbed cobble/sand bed + tight 0..0.95 m wet shoreline rim darkening & specular sheen
     const valleyFlatMask = sub(float(1), smoothstep(float(0.08), float(0.18), slope));
-    const channelMask = mul(valleyFlatMask, sub(float(1), smoothstep(float(0.008), float(0.048), hData.g)));
+    const channelMask = mul(valleyFlatMask, sub(float(1), smoothstep(float(0.014), float(0.046), hData.g)));
     const cobbleBed = mul(
       mix(vec3(0.42, 0.37, 0.29), rockCol, float(0.45)),
       add(float(0.86), mul(microPatch, float(0.28))),
     );
-    const waterSurfY = cData.a;
-    const hasWaterHere = mul(valleyFlatMask, smoothstep(float(-500), float(-100), waterSurfY));
-    albedo = mix(albedo, cobbleBed, mul(mul(channelMask, hasWaterHere), float(0.68)));
+    // Decode water presence from uncontaminated bilinear center tap + hydro distance (never bicubic-blend -10000 sentinels!)
+    const rawCenterTexNode = texture(terrainTex, fragUv);
+    terrainTexNodes.push(rawCenterTexNode);
+    const rawWaterA = rawCenterTexNode.level(float(0)).a;
+    const waterCellValid = smoothstep(float(-25), float(-2), rawWaterA);
+    const hasWaterHere = mul(channelMask, waterCellValid);
+    albedo = mix(albedo, cobbleBed, mul(hasWaterHere, float(0.68)));
     const nearWaterLevel = mul(
       hasWaterHere,
-      sub(float(1), smoothstep(float(-0.15), float(0.85), sub(elev, waterSurfY))),
+      sub(float(1), smoothstep(float(-0.15), float(0.85), sub(elev, rawWaterA))),
     );
     const coastalWet = sub(float(1), smoothstep(float(0.0), float(1.15), abs(sub(elev, float(0.15)))));
     const wetBand = clamp(max(mul(nearWaterLevel, float(0.65)), mul(coastalWet, float(0.85))), float(0), float(1));
     const rainSurfaceWet = clamp(mul(uRainWetness, sub(float(1), smoothstep(float(148), float(185), elev))), float(0), float(1));
-    albedo = mul(albedo, mul(mix(float(1.0), float(0.68), wetBand), mix(float(1.0), float(0.74), rainSurfaceWet)));
+    const wetDarken = mix(float(0.68), float(0.80), aridity);
+    albedo = mul(albedo, mul(mix(float(1.0), wetDarken, wetBand), mix(float(1.0), float(0.74), rainSurfaceWet)));
     const dryRough = mix(float(0.90), float(0.76), rockHeightBlend);
     mat.roughnessNode = mix(mix(dryRough, float(0.26), mul(rainSurfaceWet, float(0.85))), float(0.16), wetBand);
 

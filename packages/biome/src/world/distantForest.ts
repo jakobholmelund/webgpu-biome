@@ -71,6 +71,7 @@ export interface DistantForestEnv {
   bsmHalfExtentU?: number;
   bsmHalfExtentV?: number;
   bsmCloudMid?: number;
+  minTreeRadiusM?: number;
 }
 
 export interface DistantForestGpuFrame {
@@ -575,6 +576,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   let lastOriginX = Infinity;
   let lastOriginZ = Infinity;
   let lastL2CommitVersion = -1;
+  let lastMinTreeRadiusM = MIN_RADIUS_M;
   let lastSkyLutKey = "";
   let disposed = false;
 
@@ -658,14 +660,18 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
       const moved = Math.hypot(camWorldX - lastCenterX, camWorldZ - lastCenterZ);
       const originChanged = originWorldX !== lastOriginX || originWorldZ !== lastOriginZ;
+      const effMinRadius = env.minTreeRadiusM ?? MIN_RADIUS_M;
+      const effInnerMax = Math.max(INNER_BAND_MAX_M, effMinRadius + 260);
+      const minRadiusChanged = Math.abs(effMinRadius - lastMinTreeRadiusM) >= 24;
       let rebuiltTreesThisFrame = false;
-      if (force || originChanged || moved >= 96 || l2CommitVersion !== lastL2CommitVersion) {
+      if (force || originChanged || moved >= 96 || l2CommitVersion !== lastL2CommitVersion || minRadiusChanged) {
         rebuiltTreesThisFrame = true;
         lastCenterX = camWorldX;
         lastCenterZ = camWorldZ;
         lastOriginX = originWorldX;
         lastOriginZ = originWorldZ;
         lastL2CommitVersion = l2CommitVersion;
+        lastMinTreeRadiusM = effMinRadius;
 
         const seed = (atlas.config.seed | 0) || 1337;
         candidates.length = 0;
@@ -727,8 +733,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
           }
         };
 
-        sampleBand(INNER_STEP_M, MIN_RADIUS_M, INNER_BAND_MAX_M, 0.36, 0.96, 14107);
-        sampleBand(OUTER_STEP_M, INNER_BAND_MAX_M, MAX_CLUSTER_RADIUS_M + 1, 0.46, 0.92, 14503);
+        sampleBand(INNER_STEP_M, effMinRadius, effInnerMax, 0.36, 0.96, 14107);
+        sampleBand(OUTER_STEP_M, effInnerMax, MAX_CLUSTER_RADIUS_M + 1, 0.46, 0.92, 14503);
 
         if (candidates.length > capacity) {
           candidates.sort((a, b) => a.d2 - b.d2);
