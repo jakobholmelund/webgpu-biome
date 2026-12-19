@@ -185,9 +185,9 @@ const MAX_ROCK_CAPACITY = 1400;
 const MAX_FLORA_CAPACITY = 4200;
 
 function getHandoffBand(canopyCoverScale: number): { r: number; s: number; e: number } {
-  if (canopyCoverScale <= 0.38) return { r: 4, s: 410, e: 500 };
-  if (canopyCoverScale <= 0.55) return { r: 3, s: 295, e: 370 };
-  return { r: 2, s: 225, e: 285 };
+  if (canopyCoverScale <= 0.38) return { r: 4, s: 390, e: 475 };
+  if (canopyCoverScale <= 0.55) return { r: 3, s: 275, e: 345 };
+  return { r: 2, s: 195, e: 255 };
 }
 
 /**
@@ -222,14 +222,14 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const flight = new FlightDirector(config, {
     startX: options.startX ?? 240,
     startZ: options.startZ ?? 240,
-    startAglM: options.startAglM ?? 34,
+    startAglM: options.startAglM ?? 18,
     speedMps: options.speedMps ?? 28,
     altitudeBias: 0.42,
   });
   if (options.startProvince) {
     flight.jumpToProvince(options.startProvince, sampler, options.startAglM);
   } else {
-    flight.jumpTo(flight.worldX, flight.worldZ, options.startAglM ?? 34, sampler);
+    flight.jumpTo(flight.worldX, flight.worldZ, options.startAglM ?? 18, sampler);
   }
 
   const origin = new FloatingOrigin(flight.worldX, flight.worldZ, FLOATING_ORIGIN_STEP_M, 384);
@@ -248,7 +248,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     scans: scansEnabled,
   });
   const water = createEndlessWaterSystem(atlas, 2600, { vsmShadows });
-  const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 52 });
+  const sky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 40 });
   const microDetail = createEndlessMicroDetail({ noiseTex, vsmShadows, scans: scansEnabled });
 
   // Build curated active GPU tree species palette & remap table from global ALL_SPECIES indices
@@ -301,10 +301,12 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   });
   trees.detail.farMode = "voxels";
   trees.detail.range = 420;
-  trees.detail.occlusion = "off";
-  trees.detail.nearPx = 96;
-  trees.detail.farPx = 22;
-  trees.detail.impostorPx = 9;
+  trees.detail.occlusion = "canopy";
+  trees.detail.nearPx = 250;
+  trees.detail.farPx = 76;
+  trees.detail.impostorPx = 32;
+  trees.detail.windMode = "sway";
+  trees.detail.footDetailDist = 26;
 
   const seedRocks = new Float32Array(ALL_ROCK_SPECIES.length * ROCK_STRIDE);
   for (let i = 0; i < ALL_ROCK_SPECIES.length; i++) {
@@ -366,8 +368,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     livingFields: true,
     layers: {
       ...DEFAULT_LAYERS,
-      wide: { count: 332, spacing: 0.14, blades: 4, range: 24 },
-      far: { count: 320, spacing: 0.44, blades: 9, range: 72 },
+      wide: { count: 288, spacing: 0.15, blades: 4, range: 24 },
+      far: { count: 272, spacing: 0.48, blades: 8, range: 80 },
       farAhead: 36,
     },
     transitions: {
@@ -410,7 +412,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
 
   // Layer 2/3 LRU tile caches for smooth streaming (160 supports 7x7 dense & 9x9 open rings)
   const l3Cache = new LruTileCache<SolvedLayer3Tile>(160);
-  const gcCache = new LruTileCache<Layer3GroundCouplingTile>(64);
+  const gcCache = new LruTileCache<Layer3GroundCouplingTile>(128);
 
   const fallbackGcGrass = new Uint8Array(128 * 128 * 4);
   for (let i = 0; i < 128 * 128; i++) {
@@ -520,6 +522,37 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
   const packBufRocks = new Float32Array(MAX_ROCK_CAPACITY * ROCK_STRIDE);
   const packBufFlora = new Float32Array(MAX_FLORA_CAPACITY * FLORA_STRIDE);
 
+  // Wire low-altitude 3D tree-crown/trunk obstacle avoidance into FlightDirector
+  flight.setObstacleQuery((wx, wz, wy, fwdX, fwdZ) => {
+    if (activeTreeCount <= 0) return { steerYaw: 0, liftY: 0 };
+    const lx = wx - origin.worldOriginX;
+    const lz = wz - origin.worldOriginZ;
+    let steerYaw = 0;
+    let liftY = 0;
+    for (let i = 0; i < activeTreeCount; i++) {
+      const o = i * TREE_STRIDE;
+      const dx = packBufTrees[o] - lx;
+      const dz = packBufTrees[o + 2] - lz;
+      const along = dx * fwdX + dz * fwdZ;
+      if (along <= 1.0 || along > 44.0) continue;
+      const ty = packBufTrees[o + 1];
+      if (ty < -100) continue;
+      const h = Number.isFinite(packBufTrees[o + 4]) ? packBufTrees[o + 4] : 14;
+      const cr = Number.isFinite(packBufTrees[o + 5]) ? packBufTrees[o + 5] : 4.5;
+      const topY = ty + h + 3.0;
+      if (wy > topY) continue;
+      const perpSigned = dx * fwdZ - dz * fwdX;
+      const clearance = cr + 4.2;
+      if (Math.abs(perpSigned) >= clearance) continue;
+      const prox = 1 - along / 44.0;
+      const latFrac = 1 - Math.abs(perpSigned) / clearance;
+      // Steer away from trunk center; lift gently if surrounded by closed canopy
+      steerYaw += (perpSigned >= 0 ? -1 : 1) * prox * latFrac * 0.42;
+      liftY = Math.max(liftY, Math.min(16, (topY - wy) * prox * 0.85));
+    }
+    return { steerYaw, liftY };
+  });
+
   const l1CoordsForL3 = (tx: number, tz: number): [number, number] => [Math.floor(tx / 8), Math.floor(tz / 8)];
 
   const streamInstancesAroundCamera = (
@@ -564,16 +597,20 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         const completed = workerClient.consumeLayer3AndGc(2);
         for (const item of completed) {
           const ck = tileKey(item.l3.tx, item.l3.tz);
+          const hadL3 = l3Cache.has(ck);
           l3Cache.set(ck, item.l3);
           gcCache.set(ck, item.gc);
-          l3Version++;
-          solvedAnyL3 = true;
-          if (Math.abs(item.l3.tx - ctx) <= 1 && Math.abs(item.l3.tz - ctz) <= 1) solvedNearL3 = true;
+          if (!hadL3) {
+            l3Version++;
+            solvedAnyL3 = true;
+            if (Math.abs(item.l3.tx - ctx) <= 1 && Math.abs(item.l3.tz - ctz) <= 1) solvedNearL3 = true;
+          }
         }
         let reqBudget = 4;
         for (const o of offsets) {
           if (reqBudget <= 0) break;
-          if (l3Cache.has(o.k) && gcCache.has(o.k)) continue;
+          const needGc = Math.max(Math.abs(o.dx), Math.abs(o.dz)) <= 2;
+          if (l3Cache.has(o.k) && (!needGc || gcCache.has(o.k))) continue;
           const [l1tx, l1tz] = l1CoordsForL3(o.tx, o.tz);
           if (!atlas.getResidentTile(l1tx, l1tz)) continue;
           workerClient.requestLayer3AndGc(o.tx, o.tz);
@@ -782,6 +819,79 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     }
   };
 
+  const adjustPoseForClearCorridor = (
+    anchorX: number,
+    anchorZ: number,
+    baseHeading: number,
+    aglM: number,
+  ): boolean => {
+    if (aglM >= 28) return false;
+    const isCorridorClear = (wx: number, wz: number, headingRad: number): boolean => {
+      const lx = wx - origin.worldOriginX;
+      const lz = wz - origin.worldOriginZ;
+      const fx = Math.sin(headingRad);
+      const fz = Math.cos(headingRad);
+      const baseL1 = nonBlockingSampler.sampleLayer1(wx, wz);
+      const baseGround = baseL1 ? Math.max(0, Math.max(baseL1.height, baseL1.waterY)) : 0;
+      const eyeY = baseGround + aglM;
+      for (const d of [14, 28, 44, 52]) {
+        const fl1 = nonBlockingSampler.sampleLayer1(wx + fx * d, wz + fz * d);
+        if (fl1 && fl1.height > eyeY - 2.5) return false;
+      }
+      for (let i = 0; i < activeTreeCount; i++) {
+        const o = i * TREE_STRIDE;
+        const dx = packBufTrees[o] - lx;
+        const dz = packBufTrees[o + 2] - lz;
+        const th = Number.isFinite(packBufTrees[o + 4]) ? packBufTrees[o + 4] : 18;
+        const cr = Number.isFinite(packBufTrees[o + 5]) ? packBufTrees[o + 5] : 5;
+        const ty = Number.isFinite(packBufTrees[o + 1]) ? packBufTrees[o + 1] : baseGround;
+        if (eyeY > ty + th + 2.5) continue;
+        const minR = 15 + cr;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minR * minR) return false;
+        const along = dx * fx + dz * fz;
+        if (along > -3 && along < 46) {
+          const perp = Math.abs(dx * fz - dz * fx);
+          if (perp < Math.max(12, along * 1.15) + cr + 3) return false;
+        }
+      }
+      return true;
+    };
+
+    const headingOffsets = [0, 1, -1, 2, -2, 3, -3, 4];
+    for (const rad of [0, 24, 48, 80, 115]) {
+      const angles = rad === 0 ? [0] : [0, 1, 2, 3, 4, 5, 6, 7];
+      for (const k of angles) {
+        const ang = (k / 8) * Math.PI * 2;
+        const cx = anchorX + Math.cos(ang) * rad;
+        const cz = anchorZ + Math.sin(ang) * rad;
+        for (const hOff of headingOffsets) {
+          const h = baseHeading + (hOff / 8) * Math.PI * 2;
+          if (isCorridorClear(cx, cz, h)) {
+            flight.jumpTo(cx, cz, aglM, sampler, h);
+            return true;
+          }
+        }
+      }
+    }
+    // Unbroken tall canopy around anchor: skim cleanly ~5 m above the local 90th-percentile tree tops
+    const alx = anchorX - origin.worldOriginX;
+    const alz = anchorZ - origin.worldOriginZ;
+    const nearHeights: number[] = [];
+    for (let i = 0; i < activeTreeCount; i++) {
+      const o = i * TREE_STRIDE;
+      const dx = packBufTrees[o] - alx;
+      const dz = packBufTrees[o + 2] - alz;
+      if (dx * dx + dz * dz <= 72 * 72 && Number.isFinite(packBufTrees[o + 4])) {
+        nearHeights.push(packBufTrees[o + 4]);
+      }
+    }
+    nearHeights.sort((a, b) => a - b);
+    const topH = nearHeights.length > 0 ? nearHeights[Math.min(nearHeights.length - 1, Math.floor(nearHeights.length * 0.9))] : 26;
+    flight.jumpTo(anchorX, anchorZ, Math.min(44, Math.max(aglM, topH + 5)), sampler, baseHeading);
+    return true;
+  };
+
   // Pre-seed initial resident atlas + Layer 2 far-canopy ring + initial instances around start coordinates
   atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
   atlas.stepQueue(9);
@@ -856,6 +966,40 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       flight.applyToCamera(camera, origin);
       clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, 4);
       streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      if (adjustPoseForClearCorridor(flight.worldX, flight.worldZ, flight.headingRad, curTel.aglM)) {
+        origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+        flight.applyToCamera(camera, origin);
+        streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+      }
+      const pwAgl = Math.max(0, flight.getTelemetry().aglM);
+      const pwStart3D = Math.hypot(smoothHandoffHorizStartM, pwAgl);
+      const pwEnd3D = Math.hypot(smoothHandoffHorizEndM, pwAgl);
+      trees.setVoxelHandoff(pwStart3D, pwEnd3D);
+      trees.detail.range = Math.round(pwEnd3D * 1.18) + 16;
+      distantForest.update(
+        flight.worldX,
+        flight.worldZ,
+        origin.worldOriginX,
+        origin.worldOriginZ,
+        atlas,
+        sampler,
+        (tx, tz) => clipmap.peekLayer2Tile(tx, tz),
+        clipmap.getLayer2CommitVersion(),
+        {
+          sunDir: sky.getSunDirection(activeSkyPreset),
+          sunTint: SKY_PRESETS[activeSkyPreset].sunColor,
+          shadeTint: [0.48, 0.6, 0.82],
+          minTreeRadiusM: smoothHandoffHorizStartM,
+          handoffHorizEndM: smoothHandoffHorizEndM,
+          handoffStart3D: pwStart3D,
+          handoffEnd3D: pwEnd3D,
+          farFadeStart3D: Math.hypot(1050, pwAgl),
+          farFadeEnd3D: Math.hypot(1400, pwAgl),
+          getLayer3Tile: (tx, tz) => l3Cache.get(tileKey(tx, tz)),
+          l3Version,
+        },
+        true,
+      );
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       vsmShadows.invalidateAll();
       const prevPaused = paused;
@@ -1251,9 +1395,6 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
         trees,
         rocks,
         flora,
-        renderExtraShadowBatch: (scratchDepthTex, orthoCamera, reversedDepth) => {
-          distantForest.renderShadowBatch(renderer, scratchDepthTex, orthoCamera, reversedDepth, 1024);
-        },
       });
 
       trees.environment.sun.set(sunDir[0], sunDir[1], sunDir[2]);
@@ -1323,60 +1464,12 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       } else {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);
-      }
-      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
-
-      // For low skim jumps (< 26 m AGL), find a position & forward corridor clear of dense trunks/crowns
-      if (aglM !== undefined && aglM < 26 && activeTreeCount > 0) {
-        const isCorridorClear = (wx: number, wz: number, headingRad: number): boolean => {
-          const lx = wx - origin.worldOriginX;
-          const lz = wz - origin.worldOriginZ;
-          const fx = Math.sin(headingRad);
-          const fz = Math.cos(headingRad);
-          for (let i = 0; i < activeTreeCount; i++) {
-            const o = i * TREE_STRIDE;
-            const dx = packBufTrees[o] - lx;
-            const dz = packBufTrees[o + 2] - lz;
-            const cr = Number.isFinite(packBufTrees[o + 5]) ? packBufTrees[o + 5] : 5;
-            const minR = 15 + cr;
-            const d2 = dx * dx + dz * dz;
-            if (d2 < minR * minR) return false; // camera clearance outside full crown radius
-            const along = dx * fx + dz * fz;
-            if (along > -3 && along < 46) {
-              const perp = Math.abs(dx * fz - dz * fx);
-              if (perp < Math.max(12, along * 1.15) + cr + 3) return false; // full 16:9 frustum corner clearance
-            }
+        streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
+        if (aglM !== undefined && aglM < 28 && activeTreeCount > 0) {
+          if (adjustPoseForClearCorridor(anchor.x, anchor.z, anchor.headingRad ?? 0, aglM)) {
+            origin.recenterIfNeeded(flight.worldX, flight.worldZ);
+            streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
           }
-          return true;
-        };
-
-        let foundPose: { x: number; z: number; heading: number } | null = null;
-        const baseHeading = anchor.headingRad ?? 0;
-        const headingOffsets = [0, 1, -1, 2, -2, 3, -3, 4];
-        for (const rad of [0, 22, 44, 70]) {
-          const angles = rad === 0 ? [0] : [0, 1, 2, 3, 4, 5, 6, 7];
-          for (const k of angles) {
-            const ang = (k / 8) * Math.PI * 2;
-            const cx = anchor.x + Math.cos(ang) * rad;
-            const cz = anchor.z + Math.sin(ang) * rad;
-            for (const hOff of headingOffsets) {
-              const h = baseHeading + (hOff / 8) * Math.PI * 2;
-              if (isCorridorClear(cx, cz, h)) {
-                foundPose = { x: cx, z: cz, heading: h };
-                break;
-              }
-            }
-            if (foundPose) break;
-          }
-          if (foundPose) break;
-        }
-        if (foundPose) {
-          flight.jumpTo(foundPose.x, foundPose.z, aglM, sampler, foundPose.heading);
-          origin.recenterIfNeeded(flight.worldX, flight.worldZ);
-          streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
-        } else {
-          // If unbroken closed canopy surrounds anchor, skim cleanly right at canopy top
-          flight.jumpTo(anchor.x, anchor.z, Math.max(aglM, 24), sampler, baseHeading);
         }
       }
 
@@ -1424,8 +1517,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       } else {
         atlas.enqueueAround(flight.worldX, flight.worldZ, 2);
         atlas.stepQueue(9);
+        streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       }
-      streamInstancesAroundCamera(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);
       clipmap.prewarmLayer2Around(flight.worldX, flight.worldZ, atlas.hasGpuDevice() ? 5 : 3);
       vsmShadows.invalidateAll();
       water.rebuildIfNeeded(flight.worldX, flight.worldZ, origin.worldOriginX, origin.worldOriginZ, true);

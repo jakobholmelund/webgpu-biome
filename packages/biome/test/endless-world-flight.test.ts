@@ -19,7 +19,7 @@ const WORLD_CFG: MacroWorldConfig = {
   windHeadingDeg: 255,
 };
 
-test("FlightDirector maintains >= 5 m AGL clearance over 200 steps and cleanly blends manual takeover", () => {
+test("FlightDirector maintains 5..55 m low-altitude wingsuit envelope and persistent manual takeover", () => {
   const atlas = new Layer1TileAtlas(WORLD_CFG, { slotsPerSide: 7, allocateTextures: false });
   const sampler = makeWorldEnvSampler(atlas);
   const flight = new FlightDirector(WORLD_CFG, { startX: 160, startZ: 160, startAglM: 18, speedMps: 30 });
@@ -27,39 +27,53 @@ test("FlightDirector maintains >= 5 m AGL clearance over 200 steps and cleanly b
   const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.4, 24000);
 
   let minAgl = Infinity;
+  let maxAgl = 0;
   let lastDist = 0;
   for (let i = 0; i < 200; i++) {
     const tel = flight.step(0.1, sampler);
     assert.ok(Number.isFinite(tel.worldX) && Number.isFinite(tel.worldY) && Number.isFinite(tel.worldZ));
     assert.ok(tel.aglM >= 5.0, `AGL dropped below 5 m clearance: ${tel.aglM}`);
+    assert.ok(tel.aglM <= 55.5, `AGL exceeded low-altitude wingsuit ceiling 55.5 m: ${tel.aglM}`);
     assert.ok(Math.abs(tel.rollRad) <= 0.33, `Roll exceeded bank cap: ${tel.rollRad}`);
     assert.ok(tel.distanceFlownM >= lastDist);
     lastDist = tel.distanceFlownM;
     minAgl = Math.min(minAgl, tel.aglM);
+    maxAgl = Math.max(maxAgl, tel.aglM);
     origin.recenterIfNeeded(tel.worldX, tel.worldZ);
     flight.applyToCamera(camera, origin);
   }
-  assert.ok(minAgl >= 5.0);
+  assert.ok(minAgl >= 5.0 && maxAgl <= 55.5);
   assert.ok(lastDist > 400, `Expected > 400 m flown, got ${lastDist}`);
 
-  // Zero-jolt manual takeover drops autopilotWeight smoothly and resumes after > 3.5 s idle
+  // Zero-jolt manual takeover disengages autopilot persistently (never hijacks back after > 4 s idle)
   const beforePos = [flight.worldX, flight.worldY, flight.worldZ];
   flight.setManualInput({ yawRate: 0.4, active: true });
   const takeoverTel = flight.step(0.1, sampler);
   const jumpDist = Math.hypot(takeoverTel.worldX - beforePos[0], takeoverTel.worldZ - beforePos[2]);
   assert.ok(jumpDist < 10, `Manual takeover should not jolt position (jumpDist=${jumpDist})`);
+  assert.equal(takeoverTel.autopilotEnabled, false);
   assert.ok(takeoverTel.autopilotWeight < 1.0);
 
   flight.setManualInput({ active: false });
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 45; i++) {
+    flight.step(0.1, sampler);
+  }
+  const manualIdleTel = flight.getTelemetry();
+  assert.equal(manualIdleTel.autopilotEnabled, false, "manual mode must remain active after >4.5s idle");
+  assert.equal(manualIdleTel.autopilotWeight, 0, "autopilotWeight must stay 0 in persistent manual mode");
+
+  // Explicit setAutopilot(true) smoothly blends back into autopilot
+  flight.setAutopilot(true);
+  for (let i = 0; i < 12; i++) {
     flight.step(0.1, sampler);
   }
   const resumedTel = flight.getTelemetry();
-  assert.ok(resumedTel.autopilotWeight > 0.25, `Expected autopilot resume after >3.5s idle, got ${resumedTel.autopilotWeight}`);
+  assert.equal(resumedTel.autopilotEnabled, true);
+  assert.ok(resumedTel.autopilotWeight > 0.8, `Expected smooth autopilot re-blend, got ${resumedTel.autopilotWeight}`);
 
   // Province jumping lands cleanly across multiple distinct provinces
   for (const id of ["temperateBroadleafValley", "montaneLarchAlpine", "redRockSandstoneCanyon"] as const) {
-    const anchor = flight.jumpToProvince(id, sampler, 160);
+    const anchor = flight.jumpToProvince(id, sampler, 18);
     assert.ok(Number.isFinite(anchor.x) && Number.isFinite(anchor.z));
     const tel = flight.getTelemetry();
     assert.equal(tel.provinceId, id);

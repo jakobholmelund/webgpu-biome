@@ -208,7 +208,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     ...DEFAULT_VSM_DETAIL,
     enabled: true,
     dynamicMode: "static",
-    maxDirtyPagesPerFrame: 8,
+    maxDirtyPagesPerFrame: 4,
     canopyTransmittance: true,
   };
 
@@ -493,7 +493,6 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed, 185);
 
       if (prep.batches.length > 0) {
-        const hasClip0 = prep.batches.some((b) => b.clip === 0);
         const visGuard = new VisibilityGuard();
         const prevOcc = trees.detail.occlusion;
         const prevFarMode = trees.detail.farMode;
@@ -515,22 +514,15 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
           visGuard.hideAll(hiddenObjects);
           trees.detail.occlusion = "off";
           trees.detail.farMode = "dabs";
-          trees.detail.nearPx = 140;
-          trees.detail.farPx = 28;
-          trees.detail.impostorPx = 20;
-          trees.detail.range = Math.min(360, Math.max(260, prevTreeRange));
-          rocks.detail.rangeScale = 3.2;
-          rocks.detail.minScreenPx = 0;
-          rocks.detail.frustumCull = false;
+          trees.detail.nearPx = 420;
+          trees.detail.farPx = 130;
+          trees.detail.impostorPx = 28;
+          trees.detail.range = 215;
+          rocks.detail.rangeScale = 1.6;
+          rocks.detail.minScreenPx = 1.5;
+          rocks.detail.frustumCull = true;
           trees.setShadowPass(true, _camPos);
-          if (hasClip0) {
-            flora.detail.rangeScale = 4.5;
-            flora.detail.minScreenPx = 0;
-            flora.detail.frustumCull = false;
-            flora.setShadowPass(true);
-          } else {
-            flora.object.visible = false;
-          }
+          flora.object.visible = false;
 
           const basis = vsm.manager.basis;
           const bu = basis.basisU;
@@ -573,7 +565,6 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
 
           rocks.update(renderer, cullCam);
           trees.update(renderer, cullCam, timeS, true);
-          if (hasClip0) flora.update(renderer, cullCam, timeS);
 
           const physGpu = backend?.get?.(vsmPhysicalDepthTex)?.texture ?? null;
           const scratchGpu = backend?.get?.(vsm.vsmScratchDepthTex)?.texture ?? null;
@@ -623,7 +614,6 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
           renderer.autoClear = prevAutoClear;
           renderer.setRenderTarget(prevRt);
           trees.setShadowPass(false);
-          if (hasClip0) flora.setShadowPass(false);
           flora.object.visible = prevFloraVis;
           trees.detail.occlusion = prevOcc;
           trees.detail.farMode = prevFarMode;

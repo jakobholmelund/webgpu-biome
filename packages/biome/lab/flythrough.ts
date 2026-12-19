@@ -42,7 +42,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || 1.0;
+  const maxDpr = Number(query.get("dpr")) || 0.85;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
@@ -61,12 +61,12 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
-  const defaultCloudSteps = Number(query.get("cloudSteps")) || 52;
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 40;
 
   let world: EndlessWorld = createEndlessWorld({
     seed: activeSeed,
     startProvince: startProv,
-    startAglM: 36,
+    startAglM: 18,
     scans: query.get("scans") !== "0",
     cloudSteps: defaultCloudSteps,
   });
@@ -111,7 +111,7 @@ async function bootFlythrough() {
     world = createEndlessWorld({
       seed: activeSeed,
       startProvince: provinceId ?? startProv,
-      startAglM: 36,
+      startAglM: 18,
       scans: query.get("scans") !== "0",
       cloudSteps: defaultCloudSteps,
     });
@@ -133,7 +133,7 @@ async function bootFlythrough() {
       textures: renderer.info.memory.textures,
     };
     for (let i = 0; i < cycles; i++) {
-      world.jumpToProvince(PROVINCE_IDS[i % PROVINCE_IDS.length], i % 2 === 0 ? 18 : 185);
+      world.jumpToProvince(PROVINCE_IDS[i % PROVINCE_IDS.length], i % 2 === 0 ? 12 : 40);
       world.update(renderer, camera, 1 / 60);
       renderWithPost(1 / 60);
       rebuildWorld(activeSeed + i + 1, PROVINCE_IDS[(i + 1) % PROVINCE_IDS.length]);
@@ -149,7 +149,7 @@ async function bootFlythrough() {
     world = createEndlessWorld({
       seed: activeSeed,
       startProvince: startProv,
-      startAglM: 36,
+      startAglM: 18,
       scans: query.get("scans") !== "0",
       cloudSteps: defaultCloudSteps,
     });
@@ -211,6 +211,9 @@ async function bootFlythrough() {
 
   selProv.addEventListener("change", () => {
     world.jumpToProvince(selProv.value as ProvinceId);
+    void world.prewarmCurrentLocation(renderer, camera).then(() => {
+      prevRafMs = 0;
+    });
   });
   selSky.addEventListener("change", () => {
     autoWeather = false;
@@ -249,11 +252,24 @@ async function bootFlythrough() {
     applyHudVis();
   });
 
-  // Keyboard & drag manual control
+  // Curated 1-5 low-altitude moving scenic province flights
+  const SCENIC_FLIGHTS: ReadonlyArray<{ id: ProvinceId; aglM: number }> = [
+    { id: "temperateBroadleafValley", aglM: 18 },
+    { id: "pacificCathedralGorge", aglM: 22 },
+    { id: "montaneLarchAlpine", aglM: 14 },
+    { id: "mediterraneanLimestoneKarst", aglM: 12 },
+    { id: "redRockSandstoneCanyon", aglM: 12 },
+  ];
+
+  // Keyboard & angle-space pointer-drag manual control (never snaps back to autopilot)
   const keysDown = new Set<string>();
   let dragLook = false;
-  let dragAccumX = 0;
-  let dragAccumY = 0;
+  let pendingLookYaw = 0;
+  let pendingLookPitch = 0;
+
+  const syncAutopilotButton = () => {
+    btnAutopilot.setAttribute("aria-pressed", String(world.flight.autopilotEnabled));
+  };
 
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
@@ -268,7 +284,18 @@ async function bootFlythrough() {
     } else if (k === "c") {
       const next = !world.flight.autopilotEnabled;
       world.setAutopilot(next);
-      btnAutopilot.setAttribute("aria-pressed", String(next));
+      syncAutopilotButton();
+    } else if (k >= "1" && k <= "5") {
+      const slot = SCENIC_FLIGHTS[Number(k) - 1];
+      if (slot) {
+        world.jumpToProvince(slot.id, slot.aglM);
+        world.setAutopilot(true);
+        selProv.value = slot.id;
+        syncAutopilotButton();
+        void world.prewarmCurrentLocation(renderer, camera).then(() => {
+          prevRafMs = 0;
+        });
+      }
     }
   });
   window.addEventListener("keyup", (e) => keysDown.delete(e.key.toLowerCase()));
@@ -277,13 +304,11 @@ async function bootFlythrough() {
   });
   window.addEventListener("pointerup", () => {
     dragLook = false;
-    dragAccumX = 0;
-    dragAccumY = 0;
   });
   window.addEventListener("pointermove", (e) => {
     if (!dragLook) return;
-    dragAccumX += e.movementX;
-    dragAccumY += e.movementY;
+    pendingLookYaw += -e.movementX * 0.0026;
+    pendingLookPitch += -e.movementY * 0.0020;
   });
 
   window.addEventListener("resize", () => {
@@ -361,22 +386,42 @@ async function bootFlythrough() {
   };
 
   const applyManualFromInputs = (dtS: number) => {
-    const safeDt = Math.max(0.008, dtS);
-    const mouseYaw = Math.max(-1.8, Math.min(1.8, (-dragAccumX * 0.0024) / safeDt));
-    const mousePitch = Math.max(-1.8, Math.min(1.8, (-dragAccumY * 0.0018) / safeDt));
-    dragAccumX = 0;
-    dragAccumY = 0;
-    let yawRate = mouseYaw;
-    let pitchRate = mousePitch;
-    let forwardDelta = 0;
+    // Persistent throttle speed trim (W/S works in both Autopilot and Manual without disengaging Autopilot)
+    if (keysDown.has("w")) {
+      const nextSpd = Math.min(75, Number(rngSpeed.value) + 22 * dtS);
+      rngSpeed.value = String(nextSpd);
+      world.setSpeed(nextSpd);
+    }
+    if (keysDown.has("s")) {
+      const nextSpd = Math.max(10, Number(rngSpeed.value) - 22 * dtS);
+      rngSpeed.value = String(nextSpd);
+      world.setSpeed(nextSpd);
+    }
+
+    // Smooth exponential angle-space mouse look (zero /dt velocity spikes)
+    if (Math.abs(pendingLookYaw) > 1e-5 || Math.abs(pendingLookPitch) > 1e-5) {
+      const alpha = 1 - Math.exp(-dtS * 18);
+      const dy = pendingLookYaw * alpha;
+      const dp = pendingLookPitch * alpha;
+      pendingLookYaw -= dy;
+      pendingLookPitch -= dp;
+      world.flight.applyLookDelta(dy, dp);
+      syncAutopilotButton();
+    }
+
+    let yawRate = 0;
+    let pitchRate = 0;
     let verticalDelta = 0;
-    if (keysDown.has("a") || keysDown.has("arrowleft")) yawRate += 0.9;
-    if (keysDown.has("d") || keysDown.has("arrowright")) yawRate -= 0.9;
-    if (keysDown.has("w") || keysDown.has("arrowup")) forwardDelta += 0.8;
-    if (keysDown.has("s") || keysDown.has("arrowdown")) forwardDelta -= 0.6;
-    if (keysDown.has(" ")) verticalDelta += 26;
-    if (keysDown.has("shift")) verticalDelta -= 26;
-    world.setManualInput({ yawRate, pitchRate, forwardDelta, verticalDelta, active: dragLook });
+    if (keysDown.has("a") || keysDown.has("arrowleft")) yawRate += 0.95;
+    if (keysDown.has("d") || keysDown.has("arrowright")) yawRate -= 0.95;
+    if (keysDown.has("r") || keysDown.has("arrowup")) pitchRate += 0.55;
+    if (keysDown.has("f") || keysDown.has("arrowdown")) pitchRate -= 0.55;
+    if (keysDown.has(" ")) verticalDelta += 22;
+    if (keysDown.has("shift")) verticalDelta -= 22;
+    world.setManualInput({ yawRate, pitchRate, verticalDelta, active: dragLook });
+    if (dragLook || Math.abs(yawRate) > 1e-3 || Math.abs(pitchRate) > 1e-3 || Math.abs(verticalDelta) > 1e-3) {
+      syncAutopilotButton();
+    }
   };
 
   const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): EndlessWorldTelemetry => {

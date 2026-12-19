@@ -1535,7 +1535,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let tStart = max(0.0, hitBot.y);
   let tEnd = min(68000.0, max(tStart + 1.0, hitTop.y));
 
-  let maxSteps = clamp(i32(uni.u[14].w), 40, 128);
+  let maxSteps = clamp(i32(uni.u[14].w), 28, 128);
   let zenithFine = mix(38.0, 22.0, smoothstep(0.30, 0.80, abs(rd.y)));
   let initStep = clamp(zenithFine + max(0.0, tStart - 2200.0) * 0.012, 16.0, 460.0);
   let jitter = ignNoise(fullPix, frameIdx % 8.0);
@@ -2444,7 +2444,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
         if (fluidSliceStart === 0) fluidReadIdx = 1 - fluidReadIdx;
       }
 
-      if ((needLutBake || (frameIndex & 7) === 0) && bsmPipe && bsmFilterPipe && bsmFilterBg) {
+      if ((needLutBake || (frameIndex & 15) === 0) && bsmPipe && bsmFilterPipe && bsmFilterBg) {
         const bp = enc.beginComputePass();
         bp.setPipeline(bsmPipe);
         bp.setBindGroup(0, bsmBgs[fluidReadIdx]);
