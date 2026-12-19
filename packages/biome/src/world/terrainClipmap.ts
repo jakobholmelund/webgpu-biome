@@ -886,7 +886,8 @@ export function createEndlessTerrainClipmap(
     const vsmDistFade = sub(float(1), smoothstep(float(130), float(180), fDist));
     const localCrownSun = mix(fallbackCrownSun, vsmSample.x, mul(vsmSample.y, vsmDistFade));
     const localContactAo = mix(mix(float(0.62), float(1), lShadRaw.g), float(1), lShadFade);
-    const farCanopyGroundAo = mix(float(1), float(0.72), clamp(fcData.g, float(0), float(1)));
+    const farForestShade = mul(clamp(fcData.g, float(0), float(1)), smoothstep(float(105), float(250), fDist));
+    const farCanopyGroundAo = mix(float(1), float(0.44), farForestShade);
 
     // Real-time BeerShadowMap cloud gobo attenuation
     const relBsm = sub(vec3(wFragX, elev, wFragZ), vec3(float(0), uBsmParams.z, float(0)));

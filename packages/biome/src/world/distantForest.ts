@@ -12,6 +12,8 @@ import {
   dot,
   exp,
   float,
+  floor,
+  fract,
   length,
   max,
   mix,
@@ -21,7 +23,6 @@ import {
   positionWorld,
   sin,
   smoothstep,
-  step,
   sub,
   texture,
   uniform,
@@ -55,7 +56,15 @@ import { makeSharedNoiseTexture } from "../ground.ts";
 import { type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { SEA_LEVEL_M, sampleMacroField } from "./macro.ts";
 import { hash2Vec, hash2f, smoothstep as smoothstepCpu } from "./noise.ts";
-import { LAYER3_TILE_M, type Layer2StandTile, type SolvedLayer3Tile, type WorldEnvSampler } from "./standSolver.ts";
+import { LruTileCache, tileKey } from "./scheduler.ts";
+import {
+  LAYER3_TILE_M,
+  type Layer2StandTile,
+  type OverstorySkeletonTile,
+  type SolvedLayer3Tile,
+  type WorldEnvSampler,
+  solveOverstorySkeletonTile,
+} from "./standSolver.ts";
 import { type Layer1TileAtlas } from "./tileAtlas.ts";
 import { SKY_HDR_GAIN, sampleSkyViewLutTsl } from "./volumetricSky.ts";
 import { type EndlessVsmShadows } from "./vsmWorldShadows.ts";
@@ -137,11 +146,9 @@ export interface EndlessDistantForest {
 }
 
 const DEFAULT_CAPACITY = 6400;
-const OUTER_UNIFIED_STEP_M = 18;
-const MIN_RADIUS_M = 170;
-const MAX_CLUSTER_RADIUS_M = 1460;
+const MIN_RADIUS_M = 225;
+const MAX_CLUSTER_RADIUS_M = 1360;
 const MAX_TRUNK_RADIUS_M = 540;
-const TILE_SPAN_M = 512;
 const MESH_OFFSET_TREES = 4;
 
 interface ClusterSpeciesVisual {
@@ -422,6 +429,30 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
   const skyViewTexNodes: THREE.TextureNode[] = [];
   const bsmTexNodes: THREE.TextureNode[] = [];
 
+  // Aperiodic 2D procedural value noise in TSL (zero repeating tile seams or periodic cornrow stripes).
+  const hash21Tsl = (p: THREE.Node<"vec2">) => {
+    const q = fract(mul(p, vec2(0.1031, 0.1030))).toConst();
+    const d = dot(q, add(q.yx, float(33.33)));
+    const r = add(q, d);
+    return fract(mul(add(r.x, r.y), r.x));
+  };
+  const vnoiseTsl = (p: THREE.Node<"vec2">) => {
+    const i = floor(p).toConst();
+    const f = fract(p).toConst();
+    const u = mul(mul(f, f), sub(float(3.0), mul(f, float(2.0)))).toConst();
+    const a = hash21Tsl(i);
+    const b = hash21Tsl(add(i, vec2(1.0, 0.0)));
+    const c = hash21Tsl(add(i, vec2(0.0, 1.0)));
+    const d = hash21Tsl(add(i, vec2(1.0, 1.0)));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  };
+
+  const overstoryCache = new LruTileCache<OverstorySkeletonTile>(420);
+  const nonBlockingSkelSampler = (at: Layer1TileAtlas): WorldEnvSampler => ({
+    sampleLayer1: (x, z) => at.sampleAt(x, z, false),
+    sampleMacro: (x, z) => sampleMacroField(x, z, at.config),
+  });
+
   const createShellMaterial = (uShellOffset: THREE.Node<"vec2">) => {
     const mat = new THREE.MeshBasicNodeMaterial({
       side: THREE.DoubleSide,
@@ -445,8 +476,10 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
     const farSampleV = texture(activeFarCanopyTex, uvFarV).level(float(0));
     const coverV = farSampleV.g;
     const canopyHV = clamp(mul(div(farSampleV.r, max(coverV, float(0.15))), float(45.0)), float(5.0), float(34.0));
-    const hasVegV = step(float(0.08), coverV);
-    const waveV = add(float(0.96), mul(float(0.04), sin(add(mul(wx, float(0.017)), mul(wz, float(0.013))))));
+    const hasVegV = smoothstep(float(0.16), float(0.32), coverV);
+    const vDistV = length(sub(vec2(wx, wz), uCamWorldXZ));
+    const shellRiseV = smoothstep(float(920), float(1340), vDistV);
+    const waveV = add(float(0.92), mul(float(0.08), sin(add(mul(wx, float(0.017)), mul(wz, float(0.013))))));
     const windSpdV = clamp(uWind.z, float(0.2), float(4.5));
     const gustV = add(
       float(0.5),
@@ -455,8 +488,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
         sin(sub(mul(uTime, add(float(0.85), mul(float(0.22), windSpdV))), mul(dot(vec2(wx, wz), uWind.xy), float(0.12)))),
       ),
     );
-    const swayV = mul(uWind.xy, mul(mul(add(float(0.04), mul(float(0.06), gustV)), mul(aShell, aShell)), mul(canopyHV, hasVegV)));
-    const liftY = mix(float(-6.0), add(mul(mul(canopyHV, aShell), waveV), float(-0.35)), hasVegV);
+    const swayV = mul(uWind.xy, mul(mul(add(float(0.04), mul(float(0.06), gustV)), mul(aShell, aShell)), mul(canopyHV, mul(hasVegV, shellRiseV))));
+    const liftY = mix(float(-6.0), add(mul(mul(canopyHV, mul(aShell, shellRiseV)), waveV), float(-0.35)), hasVegV);
     mat.positionNode = vec3(add(shellXZ.x, swayV.x), add(elevV, add(liftY, aSkirt)), add(shellXZ.y, swayV.y));
 
     mat.colorNode = Fn(() => {
@@ -468,44 +501,64 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
       const conif = fc.b;
       const aut = fc.a;
 
-      Discard(cover.lessThan(float(0.08)));
+      Discard(cover.lessThan(float(0.18)));
 
       const fDist = length(sub(pXZ, uCamWorldXZ));
-      const fadeIn = smoothstep(float(460), float(840), fDist);
+      const fadeIn = smoothstep(float(960), float(1340), fDist);
       const fadeOut = sub(float(1), smoothstep(float(3450), float(4050), fDist));
       const envVis = mul(fadeIn, fadeOut);
       Discard(envVis.lessThan(float(0.02)));
 
-      // Non-axis-aligned prime-period rotated sampling eliminates diagonal grid stripes
-      const pRotA = vec2(sub(mul(fragWX, float(0.80)), mul(fragWZ, float(0.60))), add(mul(fragWX, float(0.60)), mul(fragWZ, float(0.80))));
-      const pRotB = vec2(add(mul(fragWX, float(0.48)), mul(fragWZ, float(0.88))), add(mul(fragWX, float(-0.88)), mul(fragWZ, float(0.48))));
-      const mrMacro = texture(noiseTex, div(pRotA, float(173.0))).level(float(0));
-      const mrMid = texture(noiseTex, add(div(pRotB, float(47.0)), vec2(0.61, 0.27))).level(float(0));
-      const mrFine = texture(noiseTex, add(div(pXZ, float(19.0)), vec2(0.29, 0.73))).level(float(0));
-      const stand = add(mul(mrMacro.r, float(0.45)), add(mul(mrMacro.g, float(0.35)), mul(mrMacro.a, float(0.20))));
-      const mound = add(mul(mrMid.r, float(0.55)), add(mul(mrMid.g, float(0.30)), mul(mrMid.a, float(0.15))));
-      const spire = mul(sub(add(mul(mrFine.r, float(0.52)), mul(mrFine.g, float(0.48))), float(0.5)), float(0.34));
-      const coverOrganic = add(cover, mul(sub(add(mul(stand, float(0.55)), mul(mound, float(0.45))), float(0.5)), float(0.22)));
-      const maskIn = smoothstep(float(0.09), float(0.58), coverOrganic);
-      const hField = mul(
-        clamp(add(mul(add(mul(stand, float(0.40)), mul(mound, float(0.60))), float(1.24)), spire), float(0), float(1.08)),
-        mul(maskIn, envVis),
+      // Aperiodic 3-octave rotated procedural value noise with distance-clamped high frequencies:
+      // smooth macro/mid stand domes sculpt all 6 stacked volumetric shells with zero cornrows or sub-pixel static.
+      const pRotMid = vec2(
+        sub(mul(fragWX, float(0.8290)), mul(fragWZ, float(0.5592))),
+        add(mul(fragWX, float(0.5592)), mul(fragWZ, float(0.8290))),
       );
-      Discard(hField.lessThan(mul(aShell, float(0.80))));
+      const pRotFine = vec2(
+        sub(mul(fragWX, float(0.4848)), mul(fragWZ, float(0.8746))),
+        add(mul(fragWX, float(0.8746)), mul(fragWZ, float(0.4848))),
+      );
+      const midFade = sub(float(1.0), smoothstep(float(1050), float(2100), fDist));
+      const fineFade = sub(float(1.0), smoothstep(float(700), float(1350), fDist));
+      const nMacro = vnoiseTsl(div(pXZ, float(104.0)));
+      const nMid = mix(float(0.5), vnoiseTsl(add(div(pRotMid, float(46.0)), vec2(17.3, 9.1))), midFade);
+      const nFine = mix(float(0.5), vnoiseTsl(add(div(pRotFine, float(26.0)), vec2(41.7, 23.4))), fineFade);
+      const stand = add(mul(nMacro, float(0.58)), mul(nMid, float(0.42)));
+      const mound = add(mul(nMid, float(0.72)), mul(nFine, float(0.28)));
+      const coverOrganic = clamp(add(cover, mul(sub(stand, float(0.5)), float(0.24))), float(0.0), float(1.0));
+      const maskIn = smoothstep(float(0.18), float(0.68), coverOrganic);
+      const shellH = mul(clamp(add(mul(stand, float(0.48)), mul(mound, float(0.78))), float(0.0), float(1.05)), mul(maskIn, envVis));
+      Discard(shellH.lessThan(mul(aShell, float(0.86))));
+      const crownSoft = smoothstep(mul(aShell, float(0.78)), add(mul(aShell, float(0.78)), float(0.22)), shellH);
 
-      const pRotBSun = vec2(
-        add(mul(add(fragWX, mul(uSunDirXZ.x, float(10.0))), float(0.48)), mul(add(fragWZ, mul(uSunDirXZ.y, float(10.0))), float(0.88))),
-        add(mul(add(fragWX, mul(uSunDirXZ.x, float(10.0))), float(-0.88)), mul(add(fragWZ, mul(uSunDirXZ.y, float(10.0))), float(0.48))),
+      const nMidSun = mix(
+        float(0.5),
+        vnoiseTsl(
+          add(
+            div(
+              vec2(
+                sub(mul(add(fragWX, mul(uSunDirXZ.x, float(14.0))), float(0.8290)), mul(add(fragWZ, mul(uSunDirXZ.y, float(14.0))), float(0.5592))),
+                add(mul(add(fragWX, mul(uSunDirXZ.x, float(14.0))), float(0.5592)), mul(add(fragWZ, mul(uSunDirXZ.y, float(14.0))), float(0.8290))),
+              ),
+              float(39.0),
+            ),
+            vec2(17.3, 9.1),
+          ),
+        ),
+        midFade,
       );
-      const mrMidSun = texture(noiseTex, add(div(pRotBSun, float(47.0)), vec2(0.61, 0.27))).level(float(0));
-      const moundSun = add(mul(mrMidSun.r, float(0.55)), add(mul(mrMidSun.g, float(0.30)), mul(mrMidSun.a, float(0.15))));
-      const relief = clamp(mul(sub(mound, moundSun), float(2.8)), float(-1), float(1));
+      const relief = clamp(mul(sub(nMid, nMidSun), float(2.6)), float(-1), float(1));
 
       const conifCol = vec3(0.044, 0.094, 0.032);
       const leafCol = vec3(0.078, 0.144, 0.038);
       const autumnCol = vec3(0.145, 0.092, 0.034);
       const baseCol = mix(mix(leafCol, conifCol, conif), autumnCol, mul(mul(aut, float(0.08)), sub(float(1), conif)));
-      const shellCol = mix(mul(baseCol, float(0.64)), mul(baseCol, float(1.20)), smoothstep(float(0.10), float(0.72), aShell));
+      const shellCol = mix(
+        mul(baseCol, float(0.52)),
+        mul(baseCol, float(1.18)),
+        mul(smoothstep(float(0.10), float(0.72), aShell), mix(float(0.65), float(1.0), crownSoft)),
+      );
 
       // BeerShadowMap cloud shadow sweep across distant shells
       const relBsm = sub(positionWorld, vec3(float(0), uBsmParams.z, float(0)));
@@ -517,8 +570,8 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
       const cloudShadow = mix(float(1), mix(float(0.54), float(1.0), exp(mul(bsmRaw.z, float(-0.34)))), uBsmParams.w);
 
       // Upper-crown wind shimmer wave (matching canopyshells.ts)
-      const windWave = add(float(0.5), mul(float(0.5), sin(sub(mul(dot(pXZ, uWind.xy), float(0.09)), add(mul(uTime, float(1.1)), mul(mrMacro.r, float(5.0)))))));
-      const windMod = add(float(1), mul(sub(windWave, float(0.5)), mul(float(0.14), smoothstep(float(0.45), float(1.0), aShell))));
+      const windWave = add(float(0.5), mul(float(0.5), sin(sub(mul(dot(pXZ, uWind.xy), float(0.09)), add(mul(uTime, float(1.1)), mul(nMacro, float(5.0)))))));
+      const windMod = add(float(1), mul(sub(windWave, float(0.5)), mul(float(0.12), smoothstep(float(0.45), float(1.0), aShell))));
 
       const shellAo = mix(float(0.64), float(1.12), aShell);
       const dirRelief = mix(float(0.78), float(1.20), add(mul(relief, float(0.5)), float(0.5)));
@@ -766,21 +819,69 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
         lastL3Version = l3VersionNow;
         lastMinTreeRadiusM = effMinRadius;
 
-        const seed = (atlas.config.seed | 0) || 1337;
-        candidates.length = 0;
-
         const maxR = MAX_CLUSTER_RADIUS_M;
+        candidates.length = 0;
         const maxRSq = maxR * maxR;
         const effMaxHoriz = env.handoffHorizEndM ?? (effMinRadius + 60);
         const horizMatchLimit = effMaxHoriz + 76;
         const minMatchDist = Math.max(0, effMinRadius - 20);
         const minMatchDistSq = minMatchDist * minMatchDist;
-        const outerHandoffSq = (effMaxHoriz + 16) * (effMaxHoriz + 16);
+        void getLayer2Tile;
 
         const l3MinX = Math.floor((camWorldX - maxR) / LAYER3_TILE_M);
         const l3MaxX = Math.floor((camWorldX + maxR) / LAYER3_TILE_M);
         const l3MinZ = Math.floor((camWorldZ - maxR) / LAYER3_TILE_M);
         const l3MaxZ = Math.floor((camWorldZ + maxR) / LAYER3_TILE_M);
+        const nbSampler = nonBlockingSkelSampler(atlas);
+
+        const pushStem = (
+          treesArr: Float32Array,
+          tintsArr: Float32Array,
+          idx: number,
+          scaleMult: number,
+          d2: number,
+          wx: number,
+          wz: number,
+        ) => {
+          const o = idx * TREE_STRIDE;
+          const gSp = Math.round(treesArr[o + 3]);
+          const vis = SPECIES_CLUSTER_VISUAL[gSp] ?? {
+            crownSlot: TREE_CROWN_BROADLEAF_DOME_SLOT,
+            trunkSlot: TREE_TRUNK_FORK_SLOT,
+            matSlot: 3,
+            isConifer: false,
+          };
+          const h = Math.max(4, treesArr[o + 4]) * scaleMult;
+          // Note TREE_STRIDE: [o+5] = crownRadius, [o+6] = crownBase (fixed swapped read).
+          const rawCr = Math.max(1.2, treesArr[o + 5]);
+          const crownWiden = 1 + 0.14 * smoothstepCpu(260, 540, Math.sqrt(d2));
+          const cr = rawCr * crownWiden * scaleMult;
+          const crownBase = Math.max(1.0, Math.min(h * 0.65, treesArr[o + 6] * scaleMult));
+          const trunkR = Math.max(0.10, treesArr[o + 7] * scaleMult);
+          const yaw = treesArr[o + 8];
+          const treeSeed = Number.isFinite(treesArr[o + 9]) ? (treesArr[o + 9] % 1000) / 1000 : 0.5;
+          const t3 = idx * 3;
+          const tintR = t3 + 2 < tintsArr.length ? Math.min(1.3, Math.max(0.65, tintsArr[t3])) : 1.0;
+          const tintG = t3 + 2 < tintsArr.length ? Math.min(1.3, Math.max(0.65, tintsArr[t3 + 1])) : 1.0;
+          const tintB = t3 + 2 < tintsArr.length ? Math.min(1.3, Math.max(0.65, tintsArr[t3 + 2])) : 1.0;
+          candidates.push({
+            d2,
+            lx: wx - originWorldX,
+            gy: treesArr[o + 1] - 0.35,
+            lz: wz - originWorldZ,
+            h,
+            crownBase,
+            trunkR,
+            cr,
+            con: vis.isConifer ? 1 : 0,
+            aut: vis.matSlot === 1 || vis.matSlot === 4 ? 0.8 : 0.0,
+            seed: treeSeed,
+            yaw,
+            cohort: ((Math.floor(wx * 0.25) * 73856093) ^ (Math.floor(wz * 0.25) * 19349663)) & (WIND_COHORTS - 1),
+            exactVis: vis,
+            tintRGB: [tintR, tintG, tintB],
+          });
+        };
 
         for (let l3tz = l3MinZ; l3tz <= l3MaxZ; l3tz++) {
           for (let l3tx = l3MinX; l3tx <= l3MaxX; l3tx++) {
@@ -793,8 +894,9 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
 
             const l3 = tileDist <= horizMatchLimit ? env.getLayer3Tile?.(l3tx, l3tz) : undefined;
             if (l3) {
-              // Case A: Exact 1:1 emission from solved Layer 3 trees across the cross-dissolve handoff zone.
-              for (let i = 0; i < l3.treeCount; i++) {
+              // Locked Tier-1 overstory (`0 .. overstoryCount - 1`) spans all the way to `maxR`
+              const overEnd = Math.min(l3.treeCount, l3.overstoryCount);
+              for (let i = 0; i < overEnd; i++) {
                 const o = i * TREE_STRIDE;
                 const wx = l3.trees[o];
                 const wz = l3.trees[o + 2];
@@ -802,99 +904,40 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
                 const dz = wz - camWorldZ;
                 const d2 = dx * dx + dz * dz;
                 if (d2 < minMatchDistSq || d2 >= maxRSq) continue;
-                if (d2 > outerHandoffSq && l3.trees[o + 4] < 7.0) continue;
-                const gSp = Math.round(l3.trees[o + 3]);
-                const vis = SPECIES_CLUSTER_VISUAL[gSp] ?? {
-                  crownSlot: TREE_CROWN_BROADLEAF_DOME_SLOT,
-                  trunkSlot: TREE_TRUNK_FORK_SLOT,
-                  matSlot: 3,
-                  isConifer: false,
-                };
-                const h = Math.max(4, l3.trees[o + 4]);
-                const crownBase = Math.max(1.2, Math.min(h * 0.65, l3.trees[o + 5]));
-                const cr = Math.max(1.2, l3.trees[o + 6]);
-                const trunkR = Math.max(0.10, l3.trees[o + 7]);
-                const yaw = l3.trees[o + 8];
-                const treeSeed = Number.isFinite(l3.trees[o + 9]) ? (l3.trees[o + 9] % 1000) / 1000 : 0.5;
-                const t3 = i * 3;
-                const tintR = t3 + 2 < l3.treeTints.length ? Math.min(1.3, Math.max(0.65, l3.treeTints[t3])) : 1.0;
-                const tintG = t3 + 2 < l3.treeTints.length ? Math.min(1.3, Math.max(0.65, l3.treeTints[t3 + 1])) : 1.0;
-                const tintB = t3 + 2 < l3.treeTints.length ? Math.min(1.3, Math.max(0.65, l3.treeTints[t3 + 2])) : 1.0;
-                candidates.push({
-                  d2,
-                  lx: wx - originWorldX,
-                  gy: l3.trees[o + 1] - 0.35,
-                  lz: wz - originWorldZ,
-                  h,
-                  crownBase,
-                  trunkR,
-                  cr,
-                  con: vis.isConifer ? 1 : 0,
-                  aut: vis.matSlot === 1 || vis.matSlot === 4 ? 0.8 : 0.0,
-                  seed: treeSeed,
-                  yaw,
-                  cohort: ((Math.floor(wx * 0.25) * 73856093) ^ (Math.floor(wz * 0.25) * 19349663)) & (WIND_COHORTS - 1),
-                  exactVis: vis,
-                  tintRGB: [tintR, tintG, tintB],
-                });
+                pushStem(l3.trees, l3.treeTints, i, 1.0, d2, wx, wz);
+              }
+              // Tier-2 understory saplings taper smoothly to zero across [effMaxHoriz+10 .. effMaxHoriz+70]
+              const uTaperEnd = effMaxHoriz + 70;
+              const uTaperEndSq = uTaperEnd * uTaperEnd;
+              for (let i = overEnd; i < l3.treeCount; i++) {
+                const o = i * TREE_STRIDE;
+                const wx = l3.trees[o];
+                const wz = l3.trees[o + 2];
+                const dx = wx - camWorldX;
+                const dz = wz - camWorldZ;
+                const d2 = dx * dx + dz * dz;
+                if (d2 < minMatchDistSq || d2 >= uTaperEndSq) continue;
+                const taper = 1 - smoothstepCpu(effMaxHoriz + 10, uTaperEnd, Math.sqrt(d2));
+                if (taper <= 0.12) continue;
+                pushStem(l3.trees, l3.treeTints, i, taper, d2, wx, wz);
               }
             } else {
-              // Case B: Single unified world-locked 18 m grid strictly inside this 128 m tile (zero ring pops).
-              const gxMin = Math.floor(tx0 / OUTER_UNIFIED_STEP_M);
-              const gxMax = Math.ceil((tx0 + LAYER3_TILE_M) / OUTER_UNIFIED_STEP_M);
-              const gzMin = Math.floor(tz0 / OUTER_UNIFIED_STEP_M);
-              const gzMax = Math.ceil((tz0 + LAYER3_TILE_M) / OUTER_UNIFIED_STEP_M);
-              for (let gz = gzMin; gz <= gzMax; gz++) {
-                for (let gx = gxMin; gx <= gxMax; gx++) {
-                  const [jx, jz] = hash2Vec(gx, gz, seed + 14107);
-                  const wxCell = (gx + 0.12 + jx * 0.76) * OUTER_UNIFIED_STEP_M;
-                  const wzCell = (gz + 0.12 + jz * 0.76) * OUTER_UNIFIED_STEP_M;
-                  if (wxCell < tx0 || wxCell >= tx0 + LAYER3_TILE_M || wzCell < tz0 || wzCell >= tz0 + LAYER3_TILE_M) continue;
-                  const dx = wxCell - camWorldX;
-                  const dz = wzCell - camWorldZ;
-                  const d2 = dx * dx + dz * dz;
-                  if (d2 < minMatchDistSq || d2 >= maxRSq) continue;
-
-                  const tx2 = Math.floor(wxCell / TILE_SPAN_M);
-                  const tz2 = Math.floor(wzCell / TILE_SPAN_M);
-                  const l2 = getLayer2Tile(tx2, tz2);
-                  if (!l2) continue;
-                  const ix = Math.max(0, Math.min(l2.res - 1, Math.floor((wxCell - l2.x0) / l2.cellM)));
-                  const iz = Math.max(0, Math.min(l2.res - 1, Math.floor((wzCell - l2.z0) / l2.cellM)));
-                  const k4 = (iz * l2.res + ix) * 4;
-                  const density = l2.farCanopyData[k4 + 1] / 255;
-                  if (density < 0.10) continue;
-
-                  const distT = smoothstepCpu(380, 1520, Math.sqrt(d2));
-                  const probMult = 0.94 - 0.24 * distT;
-                  const crownScaleMult = 0.35 + 0.13 * distT;
-                  const prob = hash2f(gx, gz, seed + 14144);
-                  if (prob > density * probMult) continue;
-
-                  const l1 = atlas.sampleAt(wxCell, wzCell, false);
-                  if (!l1) continue;
-                  const gy = l1.height;
-                  if (gy <= SEA_LEVEL_M + 0.4) continue;
-
-                  const rawH = (l2.farCanopyData[k4] / Math.max(0.15, density) / 255) * 45;
-                  const h = Math.max(7, Math.min(34, rawH * (0.82 + 0.36 * hash2f(gx + 3, gz - 2, seed + 14177))));
-                  const con = l2.farCanopyData[k4 + 2] / 255;
-                  const aut = l2.farCanopyData[k4 + 3] / 255;
-                  const cr = h * (crownScaleMult + crownScaleMult * 0.39 * (1 - con));
-
-                  candidates.push({
-                    d2,
-                    lx: wxCell - originWorldX,
-                    gy: gy - 0.55,
-                    lz: wzCell - originWorldZ,
-                    h,
-                    cr,
-                    con,
-                    aut,
-                    seed: hash2f(gx + 7, gz + 11, seed + 14207),
-                    cohort: ((gx * 73856093) ^ (gz * 19349663)) & (WIND_COHORTS - 1),
-                  });
-                }
+              // Outer tiles share the exact same world-locked Tier-1 overstory skeleton (zero 128 m block pop).
+              const l1Center = atlas.sampleAt(tileCx, tileCz, false);
+              if (!l1Center) continue;
+              const k = tileKey(l3tx, l3tz);
+              const skel = overstoryCache.getOrCreate(k, () =>
+                solveOverstorySkeletonTile(l3tx, l3tz, nbSampler, atlas.config),
+              );
+              for (let i = 0; i < skel.treeCount; i++) {
+                const o = i * TREE_STRIDE;
+                const wx = skel.trees[o];
+                const wz = skel.trees[o + 2];
+                const dx = wx - camWorldX;
+                const dz = wz - camWorldZ;
+                const d2 = dx * dx + dz * dz;
+                if (d2 < minMatchDistSq || d2 >= maxRSq) continue;
+                pushStem(skel.trees, skel.treeTints, i, 1.0, d2, wx, wz);
               }
             }
           }
@@ -1228,6 +1271,7 @@ export function createEndlessDistantForest(opts: EndlessDistantForestOptions = {
       placeholderTerrain.dispose();
       placeholderFar.dispose();
       placeholderShadow.dispose();
+      overstoryCache.clear();
       if (ownedNoise) noiseTex.dispose();
     },
   };

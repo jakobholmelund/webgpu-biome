@@ -36,7 +36,6 @@ import {
   DEFAULT_VSM_DETAIL,
   VSM_CLIPMAP_COUNT,
   VSM_CLIP_PAGE_COUNT,
-  VSM_DEPTH_HALF,
   VSM_FLAG_RESIDENT,
   VSM_HALF_EXTENTS,
   VSM_PAGE_ACTIVE_RES,
@@ -196,7 +195,9 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
   const uVsmBasisV = uniform(new THREE.Vector3(0, 0, 1));
   const uVsmCamPos = uniform(new THREE.Vector3(0, 0, 0));
   const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
-  const uVsmDepth = uniform(new THREE.Vector4(VSM_DEPTH_HALF, 1 / (2 * VSM_DEPTH_HALF), 0, 0));
+  const ENDLESS_VSM_DEPTH_HALF = 640;
+  const ENDLESS_VSM_Z_HYSTERESIS = 440;
+  const uVsmDepth = uniform(new THREE.Vector4(ENDLESS_VSM_DEPTH_HALF, 1 / (2 * ENDLESS_VSM_DEPTH_HALF), 0, 0));
   const uVsmOrigins = VSM_HALF_EXTENTS.map((_, i) =>
     uniform(new THREE.Vector4(-64, -64, VSM_PAGE_SIZES_M[i], 1 / VSM_PAGE_SIZES_M[i])),
   );
@@ -383,7 +384,10 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     if (!vsmRenderer) {
       const backend = renderer.backend as unknown as { device?: GPUDevice } | undefined;
       if (!backend?.device) return null;
-      vsmRenderer = new BiomeVsmRenderer(backend.device);
+      vsmRenderer = new BiomeVsmRenderer(backend.device, {
+        depthHalfM: ENDLESS_VSM_DEPTH_HALF,
+        zAnchorHysteresisM: ENDLESS_VSM_Z_HYSTERESIS,
+      });
       if (pendingCasters) {
         vsmRenderer.setDynamicCasters(pendingCasters, pendingStride);
       }
@@ -584,6 +588,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
               batchCenter: batch.batchCenter,
               halfBatchWidth: 4 * batch.pageSize,
               reversedDepth,
+              depthHalfM: ENDLESS_VSM_DEPTH_HALF,
               outViewProj: _batchVP,
             });
             renderer.autoClear = true;
@@ -654,7 +659,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       uSunDir.value.set(basis.sunDir[0], basis.sunDir[1], basis.sunDir[2]).normalize();
       uVsmBasisU.value.set(basis.basisU[0], basis.basisU[1], basis.basisU[2]);
       uVsmBasisV.value.set(basis.basisV[0], basis.basisV[1], basis.basisV[2]);
-      uVsmDepth.value.set(basis.zAnchor + VSM_DEPTH_HALF, 1 / (2 * VSM_DEPTH_HALF), 1, 0);
+      uVsmDepth.value.set(basis.zAnchor + ENDLESS_VSM_DEPTH_HALF, 1 / (2 * ENDLESS_VSM_DEPTH_HALF), 1, 0);
       for (let c = 0; c < uVsmOrigins.length; c++) {
         uVsmOrigins[c].value.set(
           vsm.manager.originsU[c],

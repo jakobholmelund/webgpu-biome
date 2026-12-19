@@ -236,6 +236,7 @@ export function computeVsmLightBasis(
   sunDirIn: readonly [number, number, number],
   focusWorld: readonly [number, number, number],
   prevZAnchor?: number,
+  hysteresisM = 48,
 ): VsmLightBasis {
   const len = Math.hypot(sunDirIn[0], sunDirIn[1], sunDirIn[2]) || 1;
   const sx = sunDirIn[0] / len;
@@ -269,7 +270,7 @@ export function computeVsmLightBasis(
 
   const sunProj = focusWorld[0] * sx + focusWorld[1] * sy + focusWorld[2] * sz;
   const zAnchor =
-    prevZAnchor !== undefined && Math.abs(sunProj - prevZAnchor) <= 48
+    prevZAnchor !== undefined && Math.abs(sunProj - prevZAnchor) <= hysteresisM
       ? prevZAnchor
       : Math.round(sunProj / 32) * 32;
 
@@ -291,9 +292,10 @@ export function configureVsmBatchOrthoCamera(opts: {
   batchCenter: readonly [number, number, number];
   halfBatchWidth: number;
   reversedDepth: boolean;
+  depthHalfM?: number;
   outViewProj?: THREE.Matrix4;
 }): void {
-  const { camera, basis, batchCenter, halfBatchWidth, reversedDepth, outViewProj } = opts;
+  const { camera, basis, batchCenter, halfBatchWidth, reversedDepth, depthHalfM = VSM_DEPTH_HALF, outViewProj } = opts;
   const s = basis.sunDir;
   const u = basis.basisU;
   const v = basis.basisV;
@@ -312,9 +314,9 @@ export function configureVsmBatchOrthoCamera(opts: {
   camera.top = -minTexels * texelM;
   camera.bottom = -maxTexels * texelM;
   camera.near = 1;
-  camera.far = 1 + 2 * VSM_DEPTH_HALF;
+  camera.far = 1 + 2 * depthHalfM;
 
-  const dist = VSM_DEPTH_HALF + 1;
+  const dist = depthHalfM + 1;
   // Snap world position cleanly along lightRight/lightUp if needed (batchCenter already snapped to page multiples).
   const _checkRightDot = u[0] * 0;
   void _checkRightDot;
@@ -504,6 +506,7 @@ export class VsmPageManagerCpu {
   readonly pageTableRgba8 = new Uint8Array(VSM_PAGE_TABLE_WORDS * 4);
   readonly slots: VsmPhysicalSlot[];
   private readonly initializedClips = new Uint8Array(VSM_CLIPMAP_COUNT);
+  private readonly zAnchorHysteresisM: number;
 
   frameIndex = 0;
   basis: VsmLightBasis = computeVsmLightBasis([0.4, 0.7, 0.4], [0, 0, 0]);
@@ -533,7 +536,8 @@ export class VsmPageManagerCpu {
     activeClipmapMax: 0,
   };
 
-  constructor() {
+  constructor(opts?: { zAnchorHysteresisM?: number }) {
+    this.zAnchorHysteresisM = Math.max(16, opts?.zAnchorHysteresisM ?? 48);
     this.slots = new Array(VSM_PHYS_PAGE_COUNT);
     for (let i = 0; i < VSM_PHYS_PAGE_COUNT; i++) {
       this.slots[i] = {
@@ -695,7 +699,7 @@ export class VsmPageManagerCpu {
 
     const sunDelta = Math.hypot(sx - this.lastSunDir[0], sy - this.lastSunDir[1], sz - this.lastSunDir[2]);
     const prevZ = this.initializedClips[0] ? this.basis.zAnchor : undefined;
-    const nextBasis = computeVsmLightBasis([sx, sy, sz], focusWorld, prevZ);
+    const nextBasis = computeVsmLightBasis([sx, sy, sz], focusWorld, prevZ, this.zAnchorHysteresisM);
 
     let fullReset = false;
     let progressiveReset = false;
@@ -1824,9 +1828,10 @@ export interface VsmBatchPrepResult {
 
 export class BiomeVsmRenderer {
   readonly device: GPUDevice;
+  readonly depthHalfM: number;
   readonly hasSubgroups: boolean;
   readonly hasTimestampQuery: boolean;
-  readonly manager = new VsmPageManagerCpu();
+  readonly manager: VsmPageManagerCpu;
 
   readonly vsmScratchDepthTex: THREE.DepthTexture;
   readonly vsmScratchDepthRt: THREE.RenderTarget;
@@ -1916,8 +1921,10 @@ export class BiomeVsmRenderer {
   private lastDynamicBatchesCount = 0;
   private disposed = false;
 
-  constructor(device: GPUDevice) {
+  constructor(device: GPUDevice, opts?: { depthHalfM?: number; zAnchorHysteresisM?: number }) {
     this.device = device;
+    this.depthHalfM = Math.max(VSM_DEPTH_HALF, opts?.depthHalfM ?? VSM_DEPTH_HALF);
+    this.manager = new VsmPageManagerCpu({ zAnchorHysteresisM: opts?.zAnchorHysteresisM ?? 48 });
     this.hasSubgroups = device.features.has("subgroups");
     this.hasTimestampQuery = device.features.has("timestamp-query");
 
@@ -1939,7 +1946,7 @@ export class BiomeVsmRenderer {
       depthBuffer: true,
       depthTexture: this.vsmMarkDepthTex,
     });
-    this.vsmOrthoCamera = new THREE.OrthographicCamera(-64, 64, 64, -64, 1, 1 + 2 * VSM_DEPTH_HALF);
+    this.vsmOrthoCamera = new THREE.OrthographicCamera(-64, 64, 64, -64, 1, 1 + 2 * this.depthHalfM);
     this.vsmCullCamera = new THREE.PerspectiveCamera(78, 1, 1, 620);
 
     this.stateGpuBuf = device.createBuffer({
@@ -2636,7 +2643,7 @@ export class BiomeVsmRenderer {
     tf[4] = this.manager.basis.basisV[0];
     tf[5] = this.manager.basis.basisV[1];
     tf[6] = this.manager.basis.basisV[2];
-    tf[7] = 2 * VSM_DEPTH_HALF;
+    tf[7] = 2 * this.depthHalfM;
     tf[8] = this.manager.basis.sunDir[0];
     tf[9] = this.manager.basis.sunDir[1];
     tf[10] = this.manager.basis.sunDir[2];

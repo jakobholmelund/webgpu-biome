@@ -185,9 +185,9 @@ const MAX_ROCK_CAPACITY = 1400;
 const MAX_FLORA_CAPACITY = 4200;
 
 function getHandoffBand(canopyCoverScale: number): { r: number; s: number; e: number } {
-  if (canopyCoverScale <= 0.38) return { r: 4, s: 340, e: 420 };
-  if (canopyCoverScale <= 0.55) return { r: 2, s: 180, e: 238 };
-  return { r: 2, s: 165, e: 220 };
+  if (canopyCoverScale <= 0.38) return { r: 4, s: 410, e: 500 };
+  if (canopyCoverScale <= 0.55) return { r: 3, s: 295, e: 370 };
+  return { r: 2, s: 225, e: 285 };
 }
 
 /**
