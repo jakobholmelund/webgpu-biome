@@ -937,7 +937,16 @@ fn bakeSkyViewLUT(@builtin(global_invocation_id) id: vec3<u32>) {
   let isNight = uni.u[15].x;
   let sunIllum = extra.e[7].z;
   let msFactor = extra.e[7].w;
-  let solarSpectrum = select(vec3<f32>(1.0, 0.995, 0.985), vec3<f32>(0.52, 0.68, 1.0), isNight > 0.5);
+  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
+  let lowSun = (1.0 - smoothstep(0.16, 0.46, sunDir.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
+  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+  let sunTintNorm = uni.u[8].xyz / sunMean;
+  let daySpectrum = mix(
+    vec3<f32>(1.0, 0.995, 0.985),
+    mix(vec3<f32>(1.0), sunTintNorm, 0.46),
+    lowSun * (1.0 - smoothstep(0.05, 0.58, max(0.0, rd.y))),
+  );
+  let solarSpectrum = select(daySpectrum, vec3<f32>(0.52, 0.68, 1.0), isNight > 0.5);
   let tGround = raySphereIntersectNearest(ro, rd, RG_KM);
   let tAtmos = raySphereIntersectNearest(ro, rd, RT_KM);
   let tMax = select(tAtmos, min(tGround, tAtmos), tGround >= 0.0);
@@ -974,6 +983,14 @@ fn bakeSkyViewLUT(@builtin(global_invocation_id) id: vec3<u32>) {
     let S = (singleScat + multiScat * 0.64) * sunIllum * skyIllumScale * solarSpectrum;
     accum += trans * ((S - S * stepTrans) / max(med.ext, vec3<f32>(1e-6)));
     trans *= stepTrans;
+  }
+  if (lowSun > 0.001) {
+    let sunH = normalize(vec2<f32>(sunDir.x, sunDir.z) + vec2<f32>(1e-5, 0.0));
+    let rayH = normalize(vec2<f32>(rd.x, rd.z) + vec2<f32>(1e-5, 0.0));
+    let azimWarm = 0.48 + 0.52 * smoothstep(-0.95, 0.95, dot(rayH, sunH));
+    let horizBelt = exp(-max(0.0, rd.y) * 9.5) * smoothstep(-0.12, 0.015, rd.y);
+    let apricotCol = mix(uni.u[10].xyz, vec3<f32>(1.65, 0.88, 0.38), 0.45);
+    accum += apricotCol * (lowSun * azimWarm * horizBelt * sunIllum * 0.042);
   }
   if (isNight > 0.5) {
     accum += vec3<f32>(0.003, 0.007, 0.020) * (0.55 + 0.45 * clamp(rd.y, 0.0, 1.0));
@@ -1140,12 +1157,12 @@ fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
 fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
   let alt = length(pos) - R_EARTH;
   let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
-  if (h <= 0.001 || h >= 0.999) { return 0.0; }
+  if (h <= 0.001 || h >= 0.999) { return -1.0; }
   let weather = sampleWeather(pos.xz);
-  if (weather.x <= 0.005) { return 0.0; }
+  if (weather.x <= 0.005) { return -1.0; }
   let vGrad = heightGradient(h, weather.y, uni.u[12].x);
   let bound = vGrad + weather.x * 0.92 - 0.91;
-  if (bound <= 0.0) { return 0.0; }
+  if (bound <= 0.0) { return -1.0; }
 
   let windDir = uni.u[13].xy;
   let windDist = uni.u[13].z;
@@ -1195,14 +1212,18 @@ fn bakeBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
 
-  let baseStep = clamp((tExit - tEnter) / 64.0, 120.0, 320.0);
+  let baseStep = clamp((tExit - tEnter) / 28.0, 220.0, 620.0);
   var frontM = 1000000.0;
   var backM = tEnter;
   var opticalDepth = 0.0;
   var t = tEnter;
-  for (var i = 0; i < 64; i++) {
-    if (t >= tExit || opticalDepth > 36.0) { break; }
+  for (var i = 0; i < 28; i++) {
+    if (t >= tExit || opticalDepth > 18.0) { break; }
     let d = sampleMacroDensityBSM(ro + rd * t);
+    if (d < 0.0) {
+      t += baseStep * 2.0;
+      continue;
+    }
     if (d > 0.004) {
       if (frontM > 900000.0) { frontM = t; }
       backM = t;
@@ -1378,6 +1399,41 @@ fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
   return vec3<f32>(cov, localType, rawCov);
 }
 
+fn inCloudEnvelope(pos: vec3<f32>) -> bool {
+  let alt = length(pos) - R_EARTH;
+  let h = (alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
+  if (h <= 0.001 || h >= 0.999) { return false; }
+  let weather = sampleWeather(pos.xz);
+  if (weather.x <= 0.004) { return false; }
+  let vGrad = heightGradient(h, weather.y, uni.u[12].x);
+  return vGrad + weather.x * 0.92 - 0.91 > 0.0;
+}
+
+fn sampleCloudShadowDensity(pos: vec3<f32>) -> f32 {
+  let alt = length(pos) - R_EARTH;
+  let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
+  if (h <= 0.001 || h >= 0.999) { return 0.0; }
+  let weather = sampleWeather(pos.xz);
+  if (weather.x <= 0.004) { return 0.0; }
+  let vGrad = heightGradient(h, weather.y, uni.u[12].x);
+  if (vGrad + weather.x * 0.92 - 0.91 <= 0.0) { return 0.0; }
+
+  let windDir = uni.u[13].xy;
+  let windDist = uni.u[13].z;
+  let boilPhase = uni.u[13].w;
+  let seedOff = uni.u[14].xy;
+  let densityScale = uni.u[11].z;
+
+  let worldPos = pos + vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w);
+  let pShifted = worldPos + vec3<f32>(seedOff.x, 0.0, seedOff.y) * 32.0 + vec3<f32>(windDir.x, 0.0, windDir.y) * (windDist * (1.0 + h * 0.24));
+  let s = textureSampleLevel(shapeTex, linWrapSampler, pShifted * 0.00022 + vec3<f32>(0.0, -boilPhase * 0.22, 0.0), 0.0);
+  let lowWorley = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+  let baseRaw = remap(s.r, -(1.0 - lowWorley) * 0.54, 1.0, 0.0, 1.0);
+  let baseShape = baseRaw * vGrad;
+  let cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
+  return clamp(cloud * densityScale, 0.0, 1.0);
+}
+
 fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let alt = length(pos) - R_EARTH;
   let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
@@ -1422,7 +1478,12 @@ fn computeSunDisc(rd: vec3<f32>) -> vec3<f32> {
   let sunDir = uni.u[7].xyz;
   let isNight = uni.u[15].x;
   let sunIllum = extra.e[7].z;
-  let solarSpectrum = select(vec3<f32>(1.0, 0.995, 0.985), vec3<f32>(0.72, 0.84, 1.0), isNight > 0.5);
+  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
+  let lowSun = (1.0 - smoothstep(0.16, 0.46, sunDir.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
+  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+  let sunTintNorm = uni.u[8].xyz / sunMean;
+  let dayCloudSpec = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), sunTintNorm, 0.62), lowSun);
+  let solarSpectrum = select(dayCloudSpec, vec3<f32>(0.72, 0.84, 1.0), isNight > 0.5);
   let cosSun = clamp(dot(rd, sunDir), -1.0, 1.0);
   let horizonMask = smoothstep(-0.012, 0.015, rd.y);
   let rNorm = acos(cosSun) / 0.0052;
@@ -1451,7 +1512,12 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let sunDir = uni.u[7].xyz;
   let isNight = uni.u[15].x;
   let sunIllum = extra.e[7].z;
-  let solarSpectrum = select(vec3<f32>(1.0, 0.995, 0.985), vec3<f32>(0.68, 0.82, 1.0), isNight > 0.5);
+  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
+  let lowSun = (1.0 - smoothstep(0.16, 0.46, sunDir.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
+  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+  let sunTintNorm = uni.u[8].xyz / sunMean;
+  let dayCloudSpec = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), sunTintNorm, 0.62), lowSun);
+  let solarSpectrum = select(dayCloudSpec, vec3<f32>(0.68, 0.82, 1.0), isNight > 0.5);
 
   let rd = normalize(forward + right * (ndc.x * aspect * tanHalfFov) + up * (ndc.y * tanHalfFov));
   let skyRd = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
@@ -1470,7 +1536,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let tEnd = min(68000.0, max(tStart + 1.0, hitTop.y));
 
   let maxSteps = clamp(i32(uni.u[14].w), 40, 128);
-  let zenithFine = mix(34.0, 18.0, smoothstep(0.30, 0.80, abs(rd.y)));
+  let zenithFine = mix(38.0, 22.0, smoothstep(0.30, 0.80, abs(rd.y)));
   let initStep = clamp(zenithFine + max(0.0, tStart - 2200.0) * 0.012, 16.0, 460.0);
   let jitter = ignNoise(fullPix, frameIdx % 8.0);
   var dist = tStart + initStep * jitter;
@@ -1482,31 +1548,46 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let p0 = min(hgDrainePhase(cosTheta, 1.0) * (4.0 * PI), 9.0) + 0.24 * min(hgPhaseNorm(cosTheta, 0.88), 16.0);
   let p1 = min(hgDrainePhase(cosTheta, 0.5) * (4.0 * PI), 9.0);
   let zenithSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(vec3<f32>(0.0, 1.0, 0.0)), 0.0).rgb;
-  let horizSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(-sunDir.x, 0.22, -sunDir.z))), 0.0).rgb;
+  let horizSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(sunDir.x * 0.35, 0.055, sunDir.z * 0.35))), 0.0).rgb;
 
   var weightedDist = 0.0;
   var weightSum = 0.0;
+  var fineSteps: i32 = 0;
 
   if (tEnd > tStart + 1.0 && tStart <= 66000.0) {
     for (var s = 0; s < 128; s++) {
-      if (s >= maxSteps || dist > tEnd || transmittance < 0.01) { break; }
+      if (s >= maxSteps || dist > tEnd || transmittance < 0.025) { break; }
       let stepNow = clamp((zenithFine + max(0.0, dist - 2200.0) * 0.013), 18.0, 760.0);
       let farFade = pow(1.0 - smoothstep(24000.0, 66000.0, dist), 2.5);
       if (farFade <= 0.001) { break; }
       let p = ro + rd * dist;
-      let d = sampleCloudDensity(p, 1) * farFade;
+      if (fineSteps <= 0) {
+        if (!inCloudEnvelope(p)) {
+          dist += stepNow * 2.2;
+          continue;
+        }
+        dist = max(tStart, dist - stepNow * 1.1);
+        fineSteps = 4;
+        continue;
+      }
+      let useDetail = select(0, 1, dist < 24000.0 && transmittance > 0.18);
+      let d = sampleCloudDensity(p, useDetail) * farFade;
       if (d > 0.002) {
+        fineSteps = 3;
         var tau = 0.0;
-        var sd = 32.0;
-        for (var ls = 0; ls < 4; ls++) {
-          tau += sampleCloudDensity(p + sunDir * sd, 0) * sd * 0.045;
-          sd *= 2.3;
+        var sd = 38.0;
+        for (var ls = 0; ls < 3; ls++) {
+          tau += sampleCloudShadowDensity(p + sunDir * sd) * sd * 0.052;
+          sd *= 2.6;
         }
         let h = clamp((length(p) - R_EARTH - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
         let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34);
         let sunRad = solarSpectrum * tSunGround * sunIllum * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.27;
+        let warmRimBoost = 1.0 + 0.38 * lowSun;
         let skyAmb = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.08, 0.72, h)) * uni.u[9].w * 1.35;
-        let rad = sunRad + skyAmb;
+        let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
+          * (lowSun * (1.0 - smoothstep(0.02, 0.56, h)) * (0.34 + 0.48 * exp(-tau * 0.55)));
+        let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
         let ext = d * 0.085;
         let stepTrans = exp(-ext * stepNow);
         let stepInt = (rad - rad * stepTrans) / max(ext, 1e-5);
@@ -1515,6 +1596,8 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
         weightedDist += dist * w;
         weightSum += w;
         transmittance *= stepTrans;
+      } else {
+        fineSteps = fineSteps - 1;
       }
       dist += stepNow;
     }
@@ -2324,7 +2407,8 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
 
       const enc = device.createCommandEncoder({ label: "esky-frame" });
       const medKey = `${preset.id}:${Math.round(env.camWorldY / 25)}`;
-      if (!lutBaked || medKey !== lastMediumKey) {
+      const needLutBake = !lutBaked || medKey !== lastMediumKey;
+      if (needLutBake) {
         lastMediumKey = medKey;
         lutBaked = true;
         if (transPipe && transBg && multiPipe && multiBg) {
@@ -2360,7 +2444,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
         if (fluidSliceStart === 0) fluidReadIdx = 1 - fluidReadIdx;
       }
 
-      if ((frameIndex & 3) === 0 && bsmPipe && bsmFilterPipe && bsmFilterBg) {
+      if ((needLutBake || (frameIndex & 7) === 0) && bsmPipe && bsmFilterPipe && bsmFilterBg) {
         const bp = enc.beginComputePass();
         bp.setPipeline(bsmPipe);
         bp.setBindGroup(0, bsmBgs[fluidReadIdx]);
