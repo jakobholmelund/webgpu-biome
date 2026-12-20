@@ -293,7 +293,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   Shrub: { bark: "ridged", barkScale: 0.4, leaves: "elliptic", leafCm: 5, spray: "alternate" },
   Beech: { bark: "beech", leaves: "beech", leafCm: 8, spray: "alternate", perSpray: 10 },
   // (Its own rugged blackish foot giving way to its white upper bark; its own leaves, 3–6 cm and a thin stalk.)
-  "Silver birch": { bark: "birchFoot", barkFoot: "#3e3934", upper: { set: "birch", from: 0.008, to: 0.13 }, leaves: "birch", leafCm: 5.5, spray: "weeping", hang: 0.82, perSpray: 11 },
+  "Silver birch": { bark: "birchFoot", barkFoot: "#3e3934", upper: { set: "birch", from: 0.015, to: 0.22 }, leaves: "birch", leafCm: 5.5, spray: "weeping", hang: 0.82, perSpray: 11 },
   // (Its own leaves, almost round, 5–9 cm and a short stalk; its own dark bark of small squarish plates.)
   "Black alder": { bark: "alder", leaves: "alder", leafCm: 7.5, spray: "alternate", perSpray: 10 },
   // (Its own leaves, 5–8 cm on a long flattened stalk.)
