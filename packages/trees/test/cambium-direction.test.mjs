@@ -7,8 +7,9 @@ import { advanceLateral } from "../src/cambium/laterals.ts";
 import { simulateCambiumTree } from "../src/cambium/simulate.ts";
 import { hitsObstacle } from "../src/cambium/clearance.ts";
 import { SkyGrid } from "../src/cambium/sky.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const base = { ...decode(ALL_SPECIES.find(s => s.name === "Oak").dna), supportTaper: .97, matureHeight: 16,
+const base = { ...decode(LEGACY_OAK_DNA), supportTaper: .97, matureHeight: 16,
   matureYears: 22, basalStems: 1, scaffoldPlanForks: 32, leaderReleaseHeight: 7, scaffoldLeaderRise: .65,
   secondaryBranching: .9, branchBend: .86, lateralClearance: 1, lateralLight: 1, liveLaterals: .001 };
 const active = { ...base, growthMemory: 1 };

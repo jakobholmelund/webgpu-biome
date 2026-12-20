@@ -1169,6 +1169,7 @@ function buildTwigPrototypeBank(
       leafDroop: dna.leafDroop,
       seed: 713 + si * 31,
       leafSet: scanned ? lSet : undefined,
+      lobeDensity: dna.foliageLobeDensity ?? 0,
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
     const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);

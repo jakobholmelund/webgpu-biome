@@ -1,3 +1,5 @@
+import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
+import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
 import { fillSprays } from "./cambium/sprayFill.ts";
 import { habitAt } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
@@ -12,6 +14,7 @@ import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { type CambiumTree, type GroveMemberSpec, type SimulateTreeOptions, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
 
 export interface CambiumGrowthOptions {
+  onRoute?: (event: { attempt: number; contacts: number; unmapped: number; rejected?: string }) => void;
   /** Observe one tree before final fitting. Ignored for palms. */
   onGrowthYear?: SimulateTreeOptions["onGrowthYear"];
   /** Optional annual flush count override. Omit to scale automatically from target size. */
@@ -84,7 +87,7 @@ function fitCambiumToGrownTree(
   sp: TreeSpecies,
   size: TreeSize,
   _stand: Stand | undefined,
-  options: { singleStem: boolean; naturalSize?: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna },
+  options: { inspect?: (sk: Skeleton, slots: Int32Array, live?: Map<number, number>) => void; singleStem: boolean; naturalSize?: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna },
 ): GrownTree {
   const src = sim.skeleton;
   const srcN = src.count;
@@ -106,10 +109,12 @@ function fitCambiumToGrownTree(
   const clusters = clamp(sp.clusters ?? 0, 0, 1);
   const pads = clamp(sp.pads ?? 0, 0, 1);
   const clScale = clusters > 0 ? 1 + 0.32 * clusters : 1;
+  const lobeDens = clamp(options.dna?.foliageLobeDensity ?? 0, 0, 1);
   const baseClumpR = clamp(
     (isCurtainWeep ? 0.36 : isPendulous ? 0.34 : isShrub ? 0.56 : size.height <= 7.5 ? 0.68 : isSmallTree ? 0.52 : 0.42) *
       sp.clumpSize *
       clScale *
+      (1 - 0.16 * lobeDens) *
       Math.sqrt(size.height / Math.max(0.5, sp.height)),
     0.08,
     Math.max(0.16, Math.min(0.18 * size.crownRadius, 0.16 * Math.max(0.5, depth))),
@@ -136,7 +141,16 @@ function fitCambiumToGrownTree(
   for (let i = 0; i < srcN; i++) {
     if (src.y[i] > rawTopY) rawTopY = src.y[i];
   }
-  const iso = (0.992 * size.height) / rawTopY;
+  const isPlannedShrub = (sim.dna.scaffoldPlanForks ?? 0) >= 1 && sim.dna.basitony > 0.65;
+  if (isPlannedShrub && tw.count > 0) {
+    const sprigReach = 0.72 * (1 + 0.20 * clamp(sim.dna.sprayFill ?? 0, 0, 1));
+    for (let k = 0; k < tw.count; k++) {
+      const nd = norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
+      const tipTop = tw.y[k] + (0.36 + 0.64 * Math.max(0, nd[1])) * sprigReach * tw.scale[k];
+      if (tipTop > rawTopY) rawTopY = tipTop;
+    }
+  }
+  const iso = ((isPlannedShrub ? 0.965 : 0.992) * size.height) / rawTopY;
 
   // 2. Build src children adjacency to extract clean root-collar stems & continuing order-0 axes
   const children: number[][] = Array.from({ length: srcN }, () => []);
@@ -153,9 +167,10 @@ function fitCambiumToGrownTree(
 
   // Identify raw basal stems attached to root node 0
   const rootKids = [...children[0]];
-  const effStems = reqStems ?? (rootKids.length >= 2 ? rootKids.length : 1);
+  const shrubPlanned = (sim.dna.scaffoldPlanForks ?? 0) >= 1 && sim.dna.basitony > 0.65 && rootKids.length >= 2;
+  const effStems = shrubPlanned ? rootKids.length : (reqStems ?? (rootKids.length >= 2 ? rootKids.length : 1));
   const singleClearY = options.singleStem ? Math.max(size.crownBase, 1.3716) : 0;
-  const stemMinTop = Math.min(size.height * 0.85, Math.max(hostFoot ? 1.48 : 0.48, singleClearY));
+  const stemMinTop = shrubPlanned ? 0 : Math.min(size.height * 0.85, Math.max(hostFoot ? 1.48 : 0.48, singleClearY));
 
   const wood: WoodPt[] = [];
   const remap = new Int32Array(srcN).fill(-1);
@@ -195,9 +210,11 @@ function fitCambiumToGrownTree(
         const ch = rootKids[s];
         const baseAz = Math.atan2(src.z[ch], src.x[ch]);
         const rPlate =
-          sp.architecture === "shrub"
-            ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
-            : size.trunkRadius * 0.28;
+          shrubPlanned
+            ? Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055)) * Math.sqrt((s + 0.5) / K)
+            : sp.architecture === "shrub"
+              ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
+              : size.trunkRadius * 0.28;
         const footIdx = wood.length;
         const offX = rPlate * Math.cos(baseAz) - src.x[ch] * iso;
         const offZ = rPlate * Math.sin(baseAz) - src.z[ch] * iso;
@@ -256,9 +273,11 @@ function fitCambiumToGrownTree(
         // Minimal root-collar stub if fewer than `footStems` stems survived
         const az = (s * 2.399963229728653) % (Math.PI * 2);
         const rPlate =
-          sp.architecture === "shrub"
-            ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
-            : size.trunkRadius * 0.28;
+          shrubPlanned
+            ? Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055)) * Math.sqrt((s + 0.5) / K)
+            : sp.architecture === "shrub"
+              ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
+              : size.trunkRadius * 0.28;
         const footIdx = wood.length;
         wood.push({
           parent: -1,
@@ -397,14 +416,17 @@ function fitCambiumToGrownTree(
 
   // Free-standing specimens can specify their diameter in DNA. Host feet
   // retain the fitted dimensions used by their ground and collision geometry.
-  const diameterRatio = hostFoot || options.naturalSize ? 0 : sim.dna.stemDiameterRatio ?? 0;
+  const bTaper = sim.dna.boleTaper ?? 0;
+  const lGirth = sim.dna.limbGirth ?? 0;
+  const wTier = sim.dna.whorlTiering ?? 0;
+  const diameterRatio = hostFoot || (options.naturalSize && bTaper === 0 && lGirth === 0) ? 0 : sim.dna.stemDiameterRatio ?? 0;
   let areaAtBreast = 0;
   for (let i = 0; i < skCount; i++) {
     const n = subWood[i];
     const p = n.parent;
     // Keep the extra buttress wood below the diameter measurement.
     const flareMul = diameterRatio && n.order === 0 && n.y < bh
-      ? 1 + 0.24 * sim.dna.rootFlare * (1 - Math.max(0, n.y) / bh) ** 3
+      ? 1 + (0.24 + 0.22 * bTaper) * sim.dna.rootFlare * (1 - Math.max(0, n.y) / bh) ** (bTaper > 0 ? 2.4 : 3)
       : 1;
     nodeState[i] = n.state;
     sk.x[i] = n.x;
@@ -422,7 +444,7 @@ function fitCambiumToGrownTree(
       sk.limb[i] = n.order > 0 && subWood[p].order === 0 ? i : sk.limb[p];
       // At an exact cut, count the entering segment once. Keep the legacy
       // inclusive fit for existing specimens and externally specified feet.
-      if (n.order === 0 && (diameterRatio ? subWood[p].y < bh : subWood[p].y <= bh) && n.y >= bh) {
+      if (n.order === 0 && ((diameterRatio || bTaper > 0 || lGirth > 0) ? subWood[p].y < bh : subWood[p].y <= bh) && n.y >= bh) {
         const span = Math.max(1e-5, n.y - subWood[p].y);
         const t = clamp((bh - subWood[p].y) / span, 0, 1);
         const rb = sk.radius[p] + t * (sk.radius[i] - sk.radius[p]);
@@ -449,20 +471,43 @@ function fitCambiumToGrownTree(
   // Extra radial growth on old boles tapers out above the first junction.
   // Keep the limb scale tied to the original demand so thicker trunks do
   // not also turn every distal axis into heavy wood.
-  const late = diameterRatio && release > 0 ? clamp((size.height / release - 1) / 1.75, 0, 1) : 0;
+  const late = diameterRatio
+    ? release > 0
+      ? clamp((size.height / release - 1) / 1.75, 0, 1)
+      : (bTaper > 0 || lGirth > 0)
+        ? clamp((size.height / Math.max(0.5, sim.dna.matureHeight * 0.36) - 1) / 1.65, 0, 1)
+        : 0
+    : 0;
   const boleScale = 1 + (sim.dna.lateGirth ?? 0) * 0.60 * late ** 3;
   const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 * girth * slender : size.trunkRadius;
-  const rScale = clamp(targetRadius / Math.sqrt(areaAtBreast), 0.25, 3.2);
+  const rScale = clamp(targetRadius / Math.sqrt(areaAtBreast), 0.25, (bTaper > 0 || lGirth > 0) ? 6.5 : 3.2);
   // Primary boughs share part of the extra girth, tapering toward tip scale.
-  const limbScale = diameterRatio ? Math.pow(rScale, 0.72) * Math.pow(iso, 0.28) : rScale;
-  const tipScale = clamp(Math.pow(rScale, 0.35), 0.60, 1.15);
+  const limbExp = lGirth > 0 ? clamp((lGirth - 0.10) * 1.05, 0, 0.94) : 0.72;
+  const stoutMul = lGirth > 0.50 ? 1 + 0.48 * (lGirth - 0.50) : 1;
+  const limbScale = diameterRatio
+    ? (lGirth > 0 && lGirth <= 0.10 ? Math.min(1.0, Math.min(rScale, iso)) : Math.pow(rScale, limbExp) * Math.pow(iso, 1 - limbExp) * stoutMul)
+    : lGirth > 0
+      ? (lGirth <= 0.12 ? Math.min(1.0, iso) : rScale * clamp((lGirth - 0.10) * 1.15, 0.25, 1.0) * stoutMul)
+      : rScale;
+  const inhWeight = lGirth > 0 ? clamp((lGirth - 0.10) * 1.10, 0, 0.94) : 0.68;
+  const tipScale = lGirth > 0 && lGirth <= 0.15 ? clamp(iso, 0.75, 1.05) : clamp(Math.pow(rScale, 0.35), 0.60, 1.15);
   const maxTerminalR = isPine ? 0.0052 : 0.0042;
   for (let i = 0; i < skCount; i++) {
     if (sk.order[i] === 0) {
-      sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale * boleScale);
+      let taperMul = 1;
+      if (bTaper > 0) {
+        const yNode = Math.max(0, sk.y[i]);
+        if (yNode < bh) {
+          taperMul = 1 + 0.26 * bTaper * Math.pow(1 - yNode / Math.max(0.1, bh), 1.6);
+        } else {
+          const u = clamp((yNode - bh) / Math.max(0.5, size.height * 0.82 - bh), 0, 1);
+          taperMul = 1 - 0.24 * bTaper * Math.pow(u, 1.15);
+        }
+      }
+      sk.radius[i] = Math.max(0.0015, sk.radius[i] * rScale * boleScale * taperMul);
     } else {
       const ordBlend = clamp((sk.order[i] - 1) / 2.2, 0, 1);
-      const inherited = 1 + (boleScale - 1) * 0.68 * (1 - ordBlend);
+      const inherited = 1 + (boleScale - 1) * inhWeight * (1 - ordBlend);
       const s = limbScale * inherited * (1 - ordBlend) + tipScale * ordBlend;
       let r = Math.max(0.0015, sk.radius[i] * s);
       if (!skKids[i] && sk.order[i] >= 2) r = Math.min(r, maxTerminalR);
@@ -477,6 +522,11 @@ function fitCambiumToGrownTree(
   for (let i = skCount - 1; i >= 1; i--) {
     const p = sk.parent[i];
     if (p >= 0 && sk.radius[p] < sk.radius[i]) sk.radius[p] = sk.radius[i];
+  }
+
+  if (options.inspect && sim.scaffoldSlots) {
+    const slots = srcOfSub.map((k) => (k >= 0 ? (sim.scaffoldSlots![k] ?? 0) : 0));
+    options.inspect(sk, Int32Array.from(slots), sim.liveScaffold);
   }
 
   // 5. Build foliage `Clumps` aligned isotropically to grown skeleton nodes & twig rays
@@ -506,6 +556,19 @@ function fitCambiumToGrownTree(
     const seedKey = hashSeed(options.seed ?? 1);
     const coniferTree = isPine || isWhorledConifer;
     const matureEnough = sim.years >= 10 || size.height >= 4.0;
+    const ul = options.dna?.undersideLift ?? 0;
+    const vaultFilter = Boolean(sim.scaffold && ul > 0.145 && (options.dna?.basitony ?? 0) < 0.45);
+    const ulRamp = vaultFilter ? clamp((ul - 0.12) / 0.36, 0, 1) : 0;
+    const vaultTopY = size.crownBase + (0.36 + 0.18 * ulRamp) * depth;
+    const vaultRad = (0.48 + 0.18 * ulRamp) * size.crownRadius;
+    const vaultSky = 0.56 + 0.34 * ulRamp;
+    const limbShelfY = wTier > 0 ? new Float32Array(skCount) : undefined;
+    if (limbShelfY) {
+      for (let i = 0; i < skCount; i++) {
+        const lm = sk.limb[i];
+        limbShelfY[i] = sk.order[i] >= 1 && lm >= 0 ? 0.55 * sk.y[i] + 0.45 * sk.y[lm] : sk.y[i];
+      }
+    }
     for (let k = 0; k < tw.count; k++) {
       const twNode = tw.nodeIndex[k];
       const dstNode = twNode >= 0 && twNode < srcN ? remap[twNode] : -1;
@@ -551,10 +614,14 @@ function fitCambiumToGrownTree(
       }
 
       const shellFine = 1.04 - 0.30 * clamp(tw.sky[k], 0, 1);
-      const rk = clamp(baseClumpR * shellFine * clamp(tw.scale[k], 0.76, 1.22), 0.08, maxInitClumpR);
+      let rk = clamp(baseClumpR * shellFine * clamp(tw.scale[k], 0.76, 1.22), 0.08, maxInitClumpR);
+      if (wTier > 0 && dstNode >= 0 && sk.order[attach] >= 1) rk = Math.max(0.08, rk * (1 - 0.10 * wTier));
       const tipAdvance = dstNode >= 0 && !skKids[attach] && !isCurtainWeep ? 0.22 * rk : 0;
       const cx = (dstNode >= 0 ? (1 - wTw) * sk.x[attach] + wTw * txIso : txIso) + twigDir[0] * tipAdvance;
-      const cyRaw = (dstNode >= 0 ? (1 - wTw) * sk.y[attach] + wTw * tyIso : tyIso) + twigDir[1] * tipAdvance;
+      let cyRaw = (dstNode >= 0 ? (1 - wTw) * sk.y[attach] + wTw * tyIso : tyIso) + twigDir[1] * tipAdvance;
+      if (limbShelfY && dstNode >= 0 && sk.order[attach] >= 1) {
+        cyRaw = cyRaw + 0.34 * wTier * (limbShelfY[attach] - cyRaw);
+      }
       const cz = (dstNode >= 0 ? (1 - wTw) * sk.z[attach] + wTw * tzIso : tzIso) + twigDir[2] * tipAdvance;
       const cy = Math.max(
         isCurtainWeep ? Math.max(0.38, rk * 0.90 + 0.04) : rk * 0.98 + 0.01,
@@ -577,6 +644,8 @@ function fitCambiumToGrownTree(
           nodeSpots.set(attach, [cx, cy, cz]);
         }
       }
+      coveredNodes.add(attach);
+      if (vaultFilter && cy < vaultTopY && Math.hypot(cx, cz) < vaultRad && tw.sky[k] < vaultSky) continue;
       pool.push({
         node: attach,
         x: cx,
@@ -594,7 +663,6 @@ function fitCambiumToGrownTree(
         sky: tw.sky[k],
         ethylene: eth,
       });
-      coveredNodes.add(attach);
     }
   }
 
@@ -767,7 +835,7 @@ function fitCambiumToGrownTree(
   // 3D voxel-pocket stratification + shareArea thinning (scaled by species `openness` & `clusters`)
   const openScale = clamp(1.0 - 0.40 * sp.openness, 0.50, 1.06);
   const clusterThin = clusters > 0 ? 1 - 0.25 * clusters : 1;
-  const budget = isCurtainWeep
+  const rawBudget = isCurtainWeep
     ? Math.min(720, Math.max(360, pool.length))
     : isShrub || size.height <= 7.5
       ? Math.round(clamp(250 * openScale, 120, 285))
@@ -776,6 +844,7 @@ function fitCambiumToGrownTree(
         : isWhorledConifer
           ? Math.round((pads >= 0.6 ? 310 : 270) * openScale)
           : Math.round((isPendulous ? 305 : sp.openness < 0.25 && !isWhorledConifer && !isPine ? 295 : 255) * openScale * clusterThin);
+  const budget = lobeDens > 0 ? Math.round(rawBudget * (1 + 0.34 * lobeDens)) : rawBudget;
   const gap = isCurtainWeep
     ? 0.22
     : isWhorledConifer
@@ -1089,7 +1158,15 @@ function fitCambiumToGrownTree(
     twigs.lobeNx[k] = ln[0];
     twigs.lobeNy[k] = ln[1];
     twigs.lobeNz[k] = ln[2];
-    twigs.scale[k] = tw.scale[k] * iso;
+    const botPreClamp = clamp(
+      Math.max(sim.dna.foliageLobeDensity ?? 0, sim.dna.limbSubdivision ?? 0, sim.dna.crownEnvelope ?? 0, sim.dna.appressedHabit ?? 0),
+      0,
+      1,
+    );
+    const minTwIso = botPreClamp > 0 ? iso + (Math.max(iso, 0.88) - iso) * botPreClamp : iso;
+    const twIso = botPreClamp > 0 ? clamp(iso, minTwIso, 1.20 + 0.25 * (1 - botPreClamp)) : iso;
+    const rawTwScale = tw.scale[k] * twIso;
+    twigs.scale[k] = botPreClamp > 0 ? clamp(rawTwScale, 0.32 * botPreClamp, 1.28 + 0.16 * (1 - botPreClamp)) : rawTwScale;
     twigs.sky[k] = tw.sky[k];
     twigs.crownShell[k] = tw.crownShell ? tw.crownShell[k] : 0.7;
     twigs.variant[k] = Math.min(2, Math.floor((tw.seedVar[k] ?? 0) * 3)) & 3;
@@ -1104,10 +1181,16 @@ function fitCambiumToGrownTree(
     }
   }
 
-  if (dna.sprayFill) fillSprays(twigs, sk, size.height, dna.sprayFill);
+  const botClamp = clamp(
+    Math.max(dna.foliageLobeDensity ?? 0, dna.limbSubdivision ?? 0, dna.crownEnvelope ?? 0, dna.appressedHabit ?? 0),
+    0,
+    1,
+  );
+  if (dna.sprayFill) fillSprays(twigs, sk, size.height, dna.sprayFill, botClamp);
   const lv = sim.lightVolume;
   const cambium: CambiumNativeData = {
     ...(sim.scaffold ? { scaffold: sim.scaffold } : {}),
+    ...(sim.shyness ? { shyness: sim.shyness } : {}),
     seed: cbSeed,
     rootFlare,
     tipRadiusM: dna.tipRadiusMm * 0.001,
@@ -1305,33 +1388,177 @@ export function growCambiumTree(
             : undefined;
   const frac = clamp(target.height / Math.max(0.5, species.height), 0.12, 1.3);
   const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
-  const sim = simulateCambiumTree(dna, seed, {
-    years,
-    onGrowthYear: options.onGrowthYear,
-    stand,
-    targetSize: target,
-    obstacles: options.obstacles,
-    windBias: options.windBias,
-    computeShadows: false,
-    computeLightVolume: true,
-    singleStem,
-    footStems: reqStems,
-  });
-  const fitTarget: TreeSize = options.naturalSize
-    ? {
-        height: Math.max(0.3, sim.height),
-        crownRadius: Math.max(0.15, sim.crownRadius),
-        crownBase: Math.min(Math.max(0.3, sim.height) * 0.9, Math.max(0, sim.crownBase)),
-        trunkRadius: Math.max(0.005, sim.trunkRadius),
+  const grow = (
+    forecast?: SimulateTreeOptions["forecast"],
+    observe?: SimulateTreeOptions["onGrowthYear"],
+    inspect?: (sk: Skeleton, slots: Int32Array, live?: Map<number, number>) => void,
+  ) => {
+    const sim = simulateCambiumTree(dna, seed, {
+      years,
+      forecast,
+      onGrowthYear: observe,
+      stand,
+      targetSize: target,
+      obstacles: options.obstacles,
+      windBias: options.windBias,
+      computeShadows: false,
+      computeLightVolume: true,
+      singleStem,
+      footStems: reqStems,
+    });
+    const fitTarget: TreeSize = options.naturalSize
+      ? {
+          height: Math.max(0.3, sim.height),
+          crownRadius: Math.max(0.15, sim.crownRadius),
+          crownBase: Math.min(Math.max(0.3, sim.height) * 0.9, Math.max(0, sim.crownBase)),
+          trunkRadius: Math.max(0.005, sim.trunkRadius),
+        }
+      : target;
+    const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, stand, {
+      singleStem,
+      footStems: reqStems,
+      naturalSize: options.naturalSize,
+      inspect,
+      joinedForks: options.joinedForks,
+      seed,
+      dna,
+    });
+    return options.naturalSize ? { ...fitted, size: target } : fitted;
+  };
+  const review = dna.pathReview ?? 0;
+  if (!review || !dna.scaffoldPlanForks || target.height <= (dna.leaderReleaseHeight ?? 0)) {
+    return grow(undefined, options.onGrowthYear);
+  }
+  const run = (forecast?: SimulateTreeOptions["forecast"]) => {
+    let slots = new Int32Array(0), live: Map<number, number> | undefined;
+    const tree = grow(forecast, undefined, (_, ids, parents) => {
+      slots = ids.slice();
+      live = parents;
+    });
+    return { tree, slots, live };
+  };
+  const original = run();
+  const keep = () => (options.onGrowthYear ? grow(undefined, options.onGrowthYear) : original.tree);
+  if (!original.slots.length) return keep();
+  const propose = (span: number, phase: number) =>
+    forecastGrowth(original.tree.skeleton, original.slots, review, dna.internodeLen, span, phase);
+  const base = reviewGrowth(original.tree, original.slots, original.live);
+  options.onRoute?.({ attempt: 0, contacts: base.crossings.size, unmapped: base.unresolved });
+  if (![...base.involved].some((k) => k > 0) || !base.crossings.size) return keep();
+  let chosen: { tree: GrownTree; path: ReturnType<typeof forecastGrowth>; cost: number } | undefined;
+  const seen = new Set<string>();
+  for (const [span, phase] of [[4, 0], [1, 0], [3, 0.5], [2, -0.5], [4, 1.5], [1, -1.5]]) {
+    const path = propose(span, phase);
+    const key = JSON.stringify([...path]);
+    if (!path.size || seen.has(key)) continue;
+    seen.add(key);
+    const candidate = run(path);
+    const check = reviewGrowth(candidate.tree, candidate.slots, candidate.live);
+    const rejected = rejectRoute(base, check, path.keys());
+    options.onRoute?.({ attempt: seen.size, contacts: check.crossings.size, unmapped: check.unresolved, rejected });
+    if (rejected) continue;
+    const cost = check.crossings.size + check.unresolved;
+    if (!chosen || cost < chosen.cost) chosen = { tree: candidate.tree, path, cost };
+    if (![...check.involved].some((k) => k > 0)) break;
+  }
+  if (!chosen) return keep();
+  return options.onGrowthYear ? grow(chosen.path, options.onGrowthYear) : chosen.tree;
+}
+
+/** Inspect tapered volumes in the fitted rehearsal. Express the response
+ * as a heading at a growth slot, never a displacement of finished wood.
+ * A shoot must clear the rival through its next fork as well as at the tip. */
+export function forecastGrowth(sk: Skeleton, slots: Int32Array, strength: number, pitch: number, span = 4, phase = 0) {
+  const advice = new Map<number, { parent: number; heading: Point }>();
+  if (!(strength > 0)) return advice;
+  const { parent, radius, count, x, y, z } = sk;
+  const at = (j: number): Point => [x[j], y[j], z[j]];
+  const sub = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const move = (a: Point, b: Point, k: number): Point => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
+  const cross = (a: Point, b: Point): Point => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const scale = (a: Point, k: number): Point => [k * a[0], k * a[1], k * a[2]];
+  const start = (j: number) => Math.min(radius[parent[j]], 1.25 * radius[j]);
+  const wood = new WoodIndex(pitch);
+  const children = new Map<number, number[]>();
+  for (let j = 1; j < count; j++) {
+    const p = parent[j];
+    if (p < 0) continue;
+    if (slots[j] < 0) wood.add({ tree: sk, from: p, to: j, a: at(p), b: at(j), r0: start(j), r1: radius[j] });
+    if (slots[j] > 0) {
+      if (!children.has(p)) children.set(p, []);
+      children.get(p)!.push(j);
+    }
+  }
+  const related = (j: number, k: number) => {
+    for (let i = parent[j]; i >= 0; i = parent[i]) if (i === k) return true;
+    for (let a = j, u = 0; a >= 0 && u <= 5; a = parent[a], u++) {
+      for (let b = k, v = 0; b >= 0 && v <= 5; b = parent[b], v++) if (a === b) return true;
+    }
+    return false;
+  };
+  const clearance = (j: number, a: Point, b: Point, margin: number) => {
+    let gap = Infinity;
+    for (const s of wood.near(a, b, start(j) + margin)) {
+      if (related(j, s.to)) continue;
+      gap = Math.min(gap, separation(a, b, start(j) + margin, radius[j] + margin, s));
+    }
+    return gap;
+  };
+  const shifted = new Map<number, Point>();
+  for (let j = 1; j < count; j++) {
+    const p = parent[j];
+    if (advice.has(slots[j]) || slots[j] <= 0 || p < 0 || !slots[p]) continue;
+    const offset = shifted.get(p);
+    const a = offset ? move(at(p), offset, 1) : at(p), b = offset ? move(at(j), offset, 1) : at(j);
+    if (offset) shifted.set(j, offset);
+    const threatened = clearance(j, a, b, 0) < 0;
+    if (!threatened && (span === 1 || !(children.get(j) ?? []).some((c) => clearance(c, b, move(b, sub(at(c), at(j)), 1), 0) < 0))) continue;
+    const len = Math.hypot(...sub(b, a));
+    if (len < 1e-6) continue;
+    const d = scale(sub(b, a), 1 / len);
+    const axis = cross(d, Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+    const u = scale(axis, 1 / Math.hypot(...axis)), v = cross(d, u);
+    const pad = Math.min(0.08 * len, 0.4 * radius[j]) * strength;
+    const run = [j];
+    for (let t = 0; t < span - 1; t++) {
+      const next = children.get(run[run.length - 1]);
+      if (!next || next.length !== 1) break;
+      run.push(next[0]);
+    }
+    const dot = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let best: Point[] | undefined;
+    for (let ring = 1; ring <= 8 && !best; ring++) {
+      const t = (ring + Math.abs(phase) * 0.6) * strength * 0.105, cos = Math.cos(t), sin = Math.sin(t);
+      let score = -Infinity;
+      for (let i = 0; i < 24; i++) {
+        const phi = (i + phase) * Math.PI / 12;
+        const radial = move(scale(u, Math.cos(phi)), v, Math.sin(phi));
+        const ax = cross(d, radial);
+        const rotate = (s: Point) => move(move(scale(s, cos), cross(ax, s), sin), ax, (1 - cos) * dot(s, ax));
+        let from = a, free = Infinity;
+        const tips: Point[] = [];
+        for (const k of run) {
+          const tip = move(from, rotate(sub(at(k), at(parent[k]))), 1);
+          free = Math.min(free, clearance(k, from, tip, pad));
+          if (free < 0) break;
+          tips.push(tip);
+          from = tip;
+        }
+        if (free < 0) continue;
+        const last = run[run.length - 1];
+        for (const c of children.get(last) ?? []) {
+          free = Math.min(free, clearance(c, from, move(from, sub(at(c), at(last)), 1), pad));
+        }
+        if (free >= 0 && free > score) { score = free; best = tips; }
       }
-    : target;
-  const fitted = fitCambiumToGrownTree(sim, sp, fitTarget, stand, {
-    singleStem,
-    footStems: reqStems,
-    naturalSize: options.naturalSize,
-    joinedForks: options.joinedForks,
-    seed,
-    dna,
-  });
-  return options.naturalSize ? { ...fitted, size: target } : fitted;
+    }
+    if (best) for (let i = 0; i < run.length; i++) {
+      const k = run[i], step = sub(best[i], i ? best[i - 1] : a);
+      const length = Math.hypot(...step);
+      if (length < 1e-6) break;
+      advice.set(slots[k], { parent: Math.abs(slots[parent[k]]), heading: scale(step, 1 / length) });
+      shifted.set(k, sub(best[i], at(k)));
+    }
+  }
+  return advice;
 }

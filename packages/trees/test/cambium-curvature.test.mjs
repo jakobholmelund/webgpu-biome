@@ -3,8 +3,9 @@ import test from "node:test";
 import { ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode, growCambiumTree } from "../src/index.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
 import { branchTurns } from "../tools/benchmark/structure.mjs";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const species = ALL_SPECIES.find(sp => sp.name === "Oak");
+const species = { ...ALL_SPECIES.find(sp => sp.name === "Oak"), dna: LEGACY_OAK_DNA };
 const plan = { ...decode(species.dna), basalStems: 1, scaffoldPlanForks: 56, scaffoldPlanBoughs: 4,
   scaffoldLeaderRise: .7, scaffoldLoadResponse: .8, leaderReleaseHeight: 7, terminalFan: .8, juvenileStagger: .9 };
 const bend = { branchBend: .82, bendScale: .39, bendInheritance: .63, fineBend: .5 };

@@ -6,9 +6,10 @@ import {
 import { MAX_RECRUITS, competeForLight, recruitCrown } from "../src/cambium/recruit.ts";
 import { countBoughForks } from "../tools/boughs.mjs";
 import { variantFor } from "../tools/calibration/metrics.mjs";
+import { LEGACY_HAWTHORN_DNA, LEGACY_STONE_PINE_DNA } from "./legacyFixture.ts";
 
 const species = name => ALL_SPECIES.find(s => s.name === name);
-const base = decode(species("Hawthorn").dna);
+const base = decode(LEGACY_HAWTHORN_DNA);
 
 test("recruitment round-trips independently of the previous CDNA1 tail", () => {
   for (const sprayFill of [0, .875]) {
@@ -88,7 +89,7 @@ test("the far subset keeps shaded lower shoots and primary tips survive a tight 
 
 test("fine recruitment preserves all 66 substantial forks in a planned crown", () => {
   const sp = species("Stone pine");
-  const dna = encode({...decode(sp.dna),scaffoldPlanForks:66,scaffoldPlanBoughs:2,scaffoldLeaderRise:.86,
+  const dna = encode({...decode(LEGACY_STONE_PINE_DNA),scaffoldPlanForks:66,scaffoldPlanBoughs:2,scaffoldLeaderRise:.86,
     scaffoldForkRun:.188,scaffoldDaughterRatio:.8,clearStemFraction:.245,scaffoldSweep:.85,
     scaffoldSideBranching:1,scaffoldLoadResponse:.94,crownRecruitment:1});
   for (const seed of [96137,242117,559411]) {

@@ -24,7 +24,7 @@ import { growPalm } from "../palm.ts";
 import { Random, hashSeed } from "../random.ts";
 import { type TreeSpecies } from "../species.ts";
 import { type Stand } from "../stand.ts";
-import { type CambiumScaffoldStats, type GrownTree, type Skeleton, type TreeSize } from "../tree.ts";
+import { type CambiumScaffoldStats, type CambiumShynessStats, type GrownTree, type Skeleton, type TreeSize } from "../tree.ts";
 
 const DEG = Math.PI / 180;
 // budRelay entries 0 and 1 are ordinary and released buds, respectively.
@@ -38,6 +38,10 @@ type V3 = [number, number, number];
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function smoothstep01(t: number): number {
@@ -116,6 +120,29 @@ function perpendicular(ax: number, ay: number, az: number): V3 {
   return norm(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
 }
 
+/** Preserve the funded run and fork. Only a blocked bud searches a
+ * pair of shallow cones around the proposed bearing. */
+export function annualPath(
+  from: Point,
+  heading: Point,
+  length: number,
+  phase: number,
+  strength: number,
+  fits: (x: number, y: number, z: number) => boolean,
+): Point | undefined {
+  const end = (d: Point): Point => [from[0] + length * d[0], from[1] + length * d[1], from[2] + length * d[2]];
+  const direct = end(heading);
+  if (fits(...direct)) return direct;
+  if (!strength) return undefined;
+  for (let ring = 1; ring <= 2; ring++) {
+    for (let k = 0; k < 8; k++) {
+      const q = end(coneDir(...heading, strength * ring * Math.PI / 24, phase + k * Math.PI / 4));
+      if (fits(...q)) return q;
+    }
+  }
+  return undefined;
+}
+
 function coneDir(ax: number, ay: number, az: number, angleRad: number, azimuthRad: number): V3 {
   const [px, py, pz] = perpendicular(ax, ay, az);
   const qx = ay * pz - az * py;
@@ -179,6 +206,10 @@ export interface CambiumTree {
   trunkRadius: number;
   skeleton: Skeleton;
   scaffold?: CambiumScaffoldStats;
+  scaffoldSlots?: Int32Array;
+  /** Signed growth-slot ancestry before collinear sections are compacted. */
+  liveScaffold?: Map<number, number>;
+  shyness?: CambiumShynessStats;
   /** Node state matching `skeleton` indices: `1` = living wood, `2` = dead stub. */
   nodeState: Uint8Array;
   /** Four canonical solar transmittances per skeleton node (`skeleton.count * 4`). */
@@ -191,7 +222,11 @@ export interface CambiumTree {
   growMs: number;
 }
 
+export type GrowthAdvice = ReadonlyMap<number, { parent: number; heading: Point }>;
+
 export interface SimulateTreeOptions {
+  /** Local headings from an optional full-season rehearsal. */
+  forecast?: GrowthAdvice;
   /** Optional diagnostic snapshots of one simulation after each annual flush,
    * before terminal pruning, finishing and size fitting. Arrays are copies.
    * Node indices persist across years. Do not re-enter the shared simulator. */
@@ -257,6 +292,9 @@ export class TreeArena {
   private scaffoldDaughterRise = 0;
   private scaffoldDaughterAnchor?: Int32Array;
   private plannedScaffold?: { nodes: ScaffoldNode[]; installed: Int32Array; next: number; path?: GrowthPath; families?: ReturnType<typeof liveFamilies> };
+  forecast?: GrowthAdvice;
+  private flushWood?: WoodIndex;
+  shyStats?: CambiumShynessStats;
   private plannedRadius?: Float32Array;
   // The planner reserves clearance and stiffness at nominal size. Actual wood
   // grows within that envelope without changing bud placement or wind response.
@@ -558,6 +596,11 @@ export class TreeArena {
     this.boughs = BoughGrowth.create(this.maxNodes, this.dna);
     const { dna, origin, rng } = this;
     this.plannedScaffold = undefined;
+    this.plannedRadius = undefined;
+    this.plannedFineRun = undefined;
+    this.forecast = undefined;
+    this.flushWood = undefined;
+    this.shyStats = (dna.boughShyness ?? 0) > 0 ? { shootChecks: 0, shootSteered: 0, sprayChecks: 0, sprayTrimmed: 0 } : undefined;
     this.supportRadius = undefined;
     this.annualShoots = undefined;
     this.supportLoads = undefined;
@@ -595,9 +638,15 @@ export class TreeArena {
       this.leanSin = 0;
     }
 
-    if (multiStem === 1 && (dna.scaffoldPlanForks ?? 0) >= 1 && Number.isFinite(dna.scaffoldPlanForks)) {
+    const shrubPlan = multiStem >= 2 && multiStem <= 16 && (dna.scaffoldPlanForks ?? 0) >= 1 && dna.basitony > 0.65;
+    const allowMultiPlan =
+      (multiStem >= 2 && multiStem <= 4 && (dna.boleTaper ?? 0) > 0 && dna.basitony < 0.45) ||
+      shrubPlan;
+    const wantsPlan = (dna.scaffoldPlanForks ?? 0) >= 1 || (dna.crownEnvelope ?? 0) > 0 || (dna.appressedHabit ?? 0) > 0;
+    if ((multiStem === 1 || allowMultiPlan) && wantsPlan && Number.isFinite(dna.scaffoldPlanForks ?? 0)) {
       const lean = Math.sin(this.activeLeanRad);
-      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes);
+      const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, 6) : multiStem;
+      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems);
       if (nodes.length < this.maxNodes) {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
@@ -688,9 +737,36 @@ export class TreeArena {
     return this.plannedScaffold?.installed.slice();
   }
 
-  needsWood(year: number): boolean {
+  mappedSlots(remap: Int32Array, count: number): Int32Array | undefined {
     const plan = this.plannedScaffold;
-    if (!plan || year > this.totalYears) return false;
+    if (!(this.dna.pathReview ?? 0) || !plan) return undefined;
+    const slots = new Int32Array(count);
+    for (let i = 1; i < plan.nodes.length; i++) {
+      const k = plan.installed[i];
+      if (k >= 0 && remap[k] >= 0) slots[remap[k]] = plan.nodes[i].sideShoot ? i : -i;
+    }
+    return slots;
+  }
+
+  liveScaffold(): Map<number, number> | undefined {
+    const plan = this.plannedScaffold;
+    if (!(this.dna.pathReview ?? 0) || !plan) return undefined;
+    const parents = new Map<number, number>();
+    const slot = (i: number) => (plan.nodes[i].sideShoot ? i : -i);
+    for (let i = 1; i < plan.next; i++) {
+      const n = plan.installed[i], p = plan.nodes[i].parent;
+      if (n >= 0 && this.alive[n] === 1 && p >= 0 && this.parent[n] === plan.installed[p]) {
+        parents.set(slot(i), p ? slot(p) : 0);
+      }
+    }
+    return parents;
+  }
+
+  needsWood(year: number): boolean {
+    if (year > this.totalYears) return false;
+    if ((this.dna.pathReview ?? 0) > 0 && year >= 2 && this.count > 1) return true;
+    const plan = this.plannedScaffold;
+    if (!plan) return false;
     for (let i = plan.next; i < plan.nodes.length && plan.nodes[i].year <= year; i++) {
       if (plan.path?.competes(i)) return true;
       if (this.dna.lateralClearance && plan.families?.has(i)) return true;
@@ -699,14 +775,21 @@ export class TreeArena {
   }
 
   indexWood(index: WoodIndex, from = 1): void {
+    const review = this.dna.pathReview ?? 0;
+    const usePlanR = review > 0 && Boolean(this.plannedScaffold && this.plannedRadius);
     for (let i = from; i < this.count; i++) {
       const p = this.parent[i];
       if (p < 0 || this.alive[i] !== 1 || this.alive[p] !== 1) continue;
-      const r1 = this.radius[i];
+      const r1 = usePlanR && this.order[i] <= 2
+        ? Math.max(this.radius[i], 0.55 * this.plannedRadius![i])
+        : this.radius[i];
+      const rp = usePlanR && this.order[p] <= 2
+        ? Math.max(this.radius[p], 0.55 * this.plannedRadius![p])
+        : this.radius[p];
       // A side shoot takes only its own share of the parent cross-section.
       index.add({ tree: this, from: p, to: i,
         a: [this.px[p], this.py[p], this.pz[p]], b: [this.px[i], this.py[i], this.pz[i]],
-        r0: Math.min(this.radius[p], 1.25 * r1), r1 });
+        r0: Math.min(rp, 1.25 * r1), r1 });
     }
   }
 
@@ -739,14 +822,53 @@ export class TreeArena {
         if (!step) continue;
         [dx, dy, dz] = step;
       }
-      const x = this.px[parent] + dx, y = this.py[parent] + dy, z = this.pz[parent] + dz;
-      if (grid.hasObstacles && grid.obstacleForce(x, y, z).blocked) continue;
+      const turn = this.forecast?.get(i);
+      if (turn && node.sideShoot && turn.parent === node.parent) {
+        const [u, v, w] = turn.heading;
+        const fLen = len3(dx, dy, dz);
+        const start: Point = [this.px[parent], this.py[parent], this.pz[parent]];
+        const end: Point = [start[0] + u * fLen, start[1] + v * fLen, start[2] + w * fLen];
+        if (!grid.obstacleShapes.some(o => o.kind === "block" && hitsObstacle(start, end, node.radius, o))) {
+          dx = u * fLen; dy = v * fLen; dz = w * fLen;
+          const state = plan.path?.states[i];
+          if (state) state.direction = [u, v, w];
+          if (family) for (const tip of family.tips) if (tip.parent === i) tip.heading = [u, v, w];
+        }
+      }
+      let x = this.px[parent] + dx, y = this.py[parent] + dy, z = this.pz[parent] + dz;
+      if (grid.hasObstacles) {
+        let ob = grid.obstacleForce(x, y, z);
+        const stepLen = len3(dx, dy, dz);
+        if (!ob.blocked && (ob.fx !== 0 || ob.fy !== 0 || ob.fz !== 0) && stepLen > 1e-6) {
+          const [ux, uy, uz] = norm(dx + ob.fx * stepLen, dy + ob.fy * stepLen, dz + ob.fz * stepLen);
+          const minDy = node.order === 0 ? 0.35 : -1;
+          const [sx, sy, sz] = uy < minDy ? norm(ux, minDy, uz) : [ux, uy, uz];
+          dx = sx * stepLen; dy = sy * stepLen; dz = sz * stepLen;
+          x = this.px[parent] + dx; y = this.py[parent] + dy; z = this.pz[parent] + dz;
+          ob = grid.obstacleForce(x, y, z);
+        }
+        if (ob.blocked && node.order === 0 && stepLen > 1e-6) {
+          let ax = 0, az = 0;
+          for (const o of grid.obstacleShapes) {
+            if (o.kind !== "block") continue;
+            ax += x - o.center[0];
+            az += z - o.center[2];
+          }
+          const hLen = Math.hypot(ax, az);
+          const [hx, hz] = hLen > 1e-5 ? [ax / hLen, az / hLen] : [-1, 0];
+          const [sx, sy, sz] = norm(dx + hx * stepLen * 1.4, Math.max(dy, 0.45 * stepLen), dz + hz * stepLen * 1.4);
+          dx = sx * stepLen; dy = sy * stepLen; dz = sz * stepLen;
+          x = this.px[parent] + dx; y = this.py[parent] + dy; z = this.pz[parent] + dz;
+          ob = grid.obstacleForce(x, y, z);
+        }
+        if (ob.blocked) continue;
+      }
       const len = len3(dx, dy, dz);
       const index = this.addNode(x, y, z, parent, node.order, node.continuation, year, norm(dx, dy, dz), len, node.radius);
       if (index < 0) break;
       plan.installed[i] = index;
       if (plan.path?.competes(i)) {
-        plan.path.space.claim(x - this.origin[0], y - this.origin[1], z - this.origin[2]);
+        plan.path.space.claim(x - this.origin[0], y - this.origin[1], z - this.origin[2], plan.path.bough[i]);
       }
       if (wood) this.indexWood(wood.index, index);
       this.plannedRadius![index] = node.radius;
@@ -759,7 +881,8 @@ export class TreeArena {
 
   isPlannedCollar(i: number): boolean {
     return !!this.plannedScaffold && this.plannedRadius![i] > 0 &&
-      ((this.dna.scaffoldLeaderRise ?? 0) > 0 || (this.dna.scaffoldLoadResponse ?? 0) > 0);
+      ((this.dna.scaffoldLeaderRise ?? 0) > 0 || (this.dna.scaffoldLoadResponse ?? 0) > 0 ||
+        (this.dna.crownEnvelope ?? 0) > 0 || (this.dna.limbSubdivision ?? 0) > 0 || (this.dna.appressedHabit ?? 0) > 0);
   }
 
   scaffoldStats(): CambiumScaffoldStats | undefined {
@@ -1201,11 +1324,13 @@ export class TreeArena {
     if (this.hasStubs && dna.stubRetentionYears > 0) {
       const aLen = this.activeNodeLen;
       const aNodes = this.activeNodes;
+      const wTier = dna.whorlTiering ?? 0;
+      const maxDeadAge = wTier > 0 ? dna.stubRetentionYears + Math.round(dna.matureYears * wTier * 0.70) : dna.stubRetentionYears;
       for (let k = 1; k < aLen; k++) {
         const i = aNodes[k];
         if (alive[i] === 2) {
           this.deadYears[i]++;
-          if (this.deadYears[i] > dna.stubRetentionYears) {
+          if (this.deadYears[i] > maxDeadAge) {
             alive[i] = 0;
           }
         }
@@ -1341,7 +1466,9 @@ export class TreeArena {
         if (p >= 0) {
           this.heartArea[p] += Math.max(tipArea, this.pipeArea[c]) * 0.45;
         }
-        const keepStub = ordC === 1 && radC >= 0.011 && dna.stubRetentionYears > 0;
+        const wTier = dna.whorlTiering ?? 0;
+        const minStubR = wTier > 0 ? mix(0.011, 0.0022, wTier) : 0.011;
+        const keepStub = ordC === 1 && radC >= minStubR && dna.stubRetentionYears > 0;
         this.markDeadSubtree(c, keepStub);
         killedAny = true;
       }
@@ -1380,7 +1507,7 @@ export class TreeArena {
   pruneCrowdedTips(year: number, minAge = 0): void {
     const { dna, liveNodeLen, liveNodes, alive, order, px, py, pz, radius, birthYear, limbId } = this;
     const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
-    if (liveNodeLen < 24 || isExcurrentWhorled || dna.matureHeight < 4.5) return;
+    if (liveNodeLen < 24 || isExcurrentWhorled || (dna.matureHeight < 4.5 && !((dna.scaffoldPlanForks ?? 0) >= 1 && dna.basitony > 0.65))) return;
     const minIntraDist = clamp(0.33 - 0.04 * dna.shadeTolerance, 0.29, 0.33) * clamp(dna.internodeLen / 0.35, 0.42, 1.02);
     const crossMult = dna.subCrownClumping > 0.28 && dna.curtainLength < 0.8 ? 1 + 0.52 * dna.subCrownClumping : 1.0;
     const minInterDist = minIntraDist * crossMult;
@@ -1971,37 +2098,50 @@ export class TreeArena {
         const upperDomeMask = smoothstep01((crownRelH - 0.16) / 0.34);
         const lowerSkirtMask = dna.apicalDominance < 0.56 && !isExcurrentWhorled && dna.curtainLength < 0.8 ? 1 - smoothstep01((hFrac - 0.10) / 0.26) : 0;
         const proximalLowDamp = 1 - 0.80 * lowerSkirtMask * (1 - smoothstep01((rank[from] - 4.5) / 3.5));
+        const arch = dna.boughArch ?? 0;
+        const swoop = dna.boughSwoop ?? 0;
+        const archRelax = arch > 0.20 && order >= 2 ? 1 - clamp((arch - 0.20) * 1.15, 0, 0.90) : 1;
         // Continuous height-stratified crown mechanics: sweeping lower pasture S-boughs + rounded upper dome
-        const tipUpturn = dna.lateralPlagiotropism * 0.32 * smoothstep01((rank[from] - 1.8) / 5.5);
-        const ascendingDome = (1 - dna.lateralPlagiotropism) * (0.28 + 0.72 * upperDomeMask) * (order === 1 ? 0.52 : 0.36) * proximalLowDamp;
+        const tipUpturn = dna.lateralPlagiotropism * 0.32 * smoothstep01((rank[from] - 1.8) / 5.5) * archRelax;
+        const ascendingDome = (1 - dna.lateralPlagiotropism) * (0.28 + 0.72 * upperDomeMask) * (order === 1 ? 0.52 : 0.36) * proximalLowDamp * archRelax;
         const skirtSweep = -0.10 * lowerSkirtMask * (1 - 0.5 * dna.apicalDominance) + 0.16 * lowerSkirtMask * smoothstep01((rank[from] - 4) / 4);
+        const apexSwoopDamp = swoop > 0 ? 1 - smoothstep01((hFrac - 0.74) / 0.14) : 1;
+        const swoopBias =
+          swoop > 0 && order >= 1 && dna.curtainLength < 0.8
+            ? order === 1
+              ? -0.24 * swoop * (1 - 0.62 * hFrac) * (1 - smoothstep01((rank[from] - 2.4) / 2.6)) +
+                0.30 * swoop * smoothstep01((rank[from] - 2.6) / 3.2) * apexSwoopDamp
+              : 0.12 * swoop * smoothstep01((rank[from] - 1.5) / 3.0) * apexSwoopDamp
+            : 0;
         const horizontalTarget =
           -0.28 * dna.sprayHang * dna.lateralPlagiotropism * (1 - 0.55 * hFrac) +
           tipUpturn +
           ascendingDome +
           skirtSweep +
-          0.18 * (0.3 + 0.7 * upperDomeMask) * (1 - 0.65 * dna.lateralPlagiotropism);
-        const curtainDrop = isCurtainShoot ? -0.44 * Math.min(1.6, dna.curtainLength) : 0;
+          swoopBias +
+          0.18 * (0.3 + 0.7 * upperDomeMask) * (1 - 0.65 * dna.lateralPlagiotropism) * archRelax;
+        const archDrop = arch > 0.15 && order >= 2 ? -arch * (0.32 + 0.56 * arch) * clamp(hFrac * 1.15, 0.30, 1.05) : 0;
+        const curtainDrop = (isCurtainShoot ? -0.44 * Math.min(1.6, dna.curtainLength) : 0) + archDrop;
         const clumpingBoost = dna.subCrownClumping > 0.45 && hFrac >= dna.crownBreakFrac ? 1 + 0.35 * dna.subCrownClumping : 1;
-        if (isCurtainShoot && order >= 3) {
+        if ((isCurtainShoot && order >= 3) || (arch > 0.50 && order >= 3)) {
           ty += curtainDrop;
         } else {
           const dorsalLiftRelax =
             order === 2 && dna.reiterationRate > 0.25 && dna.apicalDominance < 0.72 && d[1] > 0.40 && sSky > 0.36
               ? 1 - 0.52 * smoothstep01((d[1] - 0.40) / 0.34)
               : 1;
-          const plagioPull = clamp(Math.max(dna.lateralPlagiotropism * clumpingBoost * dorsalLiftRelax, lowerSkirtMask * 0.55), 0, 1);
-          const targetDy = horizontalTarget + curtainDrop * 0.52 - 0.04 * spreadBias;
-          ty += (targetDy - d[1]) * plagioPull * 0.52;
+          const plagioPull = clamp(Math.max(dna.lateralPlagiotropism * clumpingBoost * dorsalLiftRelax, lowerSkirtMask * 0.55, swoop > 0 && order >= 1 ? 0.58 * swoop : 0), 0, 1);
+          const targetDy = horizontalTarget + curtainDrop * (arch > 0.15 ? 0.75 : 0.52) - 0.04 * spreadBias;
+          ty += (targetDy - d[1]) * Math.max(plagioPull, arch > 0.25 && order >= 2 ? 0.45 * arch : 0) * 0.52;
           const vaultBoost =
             dna.matureHeight >= 4.0 && hFrac >= dna.crownBreakFrac
               ? (order === 1 ? (d[1] > 0.18 ? 0.54 : 0.46) : 0.22) *
                 (0.28 + 0.72 * upperDomeMask) *
                 proximalLowDamp *
                 clamp((dna.curtainLength < 0.8 ? 0.92 : 0.88) - hFrac, 0.05, 0.75) *
-                (1 - dna.apicalDominance * 0.50)
+                (1 - dna.apicalDominance * 0.50) * archRelax
               : 0;
-          ty += (1 - dna.lateralPlagiotropism) * (vaultBoost + dna.leaderGravitropism * (0.35 + 0.65 * upperDomeMask) * (order === 1 ? 0.24 : 0.11));
+          ty += (1 - dna.lateralPlagiotropism) * archRelax * (vaultBoost + dna.leaderGravitropism * (0.35 + 0.65 * upperDomeMask) * (order === 1 ? 0.24 : 0.11));
           if (dna.undersideLift > 0.25 && dna.crownBreakFrac < 0.35 && !isExcurrentWhorled && order === 1 && rank[from] <= 4 && hFrac < 0.45) {
             ty += 0.16 * dna.undersideLift * clamp(0.65 - d[1], 0, 1);
           }
@@ -2121,10 +2261,12 @@ export class TreeArena {
       }
 
       // Intra-crown module shyness: shoots of different Order-1 limb lineages maintain lateral canyon boundaries
+      const shy = dna.boughShyness ?? 0;
       if (this.flushModActive && order >= 2) {
         const myLimb = this.limbId[from];
         const mInv = this.flushModInvCell;
-        const shyR = 0.52 + 0.38 * dna.subCrownClumping;
+        const effClump = shy > 0 ? Math.max(dna.subCrownClumping, 0.45 + 0.55 * shy) : dna.subCrownClumping;
+        const shyR = 0.52 + 0.38 * effClump;
         const shyR2 = shyR * shyR;
         const mcx = Math.max(1, Math.min(1022, Math.floor((x - origX) * mInv) + 512));
         const mcy = Math.max(1, Math.min(1022, Math.floor((y - origY) * mInv) + 512));
@@ -2155,7 +2297,7 @@ export class TreeArena {
                     const dist = Math.sqrt(dist2);
                     const wShy = (1 - dist / shyR) / dist;
                     mrX += ax * wShy;
-                    mrY += ay * wShy;
+                    if (!isExcurrentWhorled) mrY += ay * wShy;
                     mrZ += azv * wShy;
                   }
                 }
@@ -2165,11 +2307,27 @@ export class TreeArena {
           }
         }
         const mLen = len3(mrX, mrY, mrZ);
+        if (this.shyStats && shy > 0) this.shyStats.shootChecks++;
         if (mLen > 1e-5) {
-          const shyGain = 0.34 * dna.subCrownClumping / mLen;
+          const shyGain = (0.34 * dna.subCrownClumping + 0.52 * shy) / mLen;
           tx += mrX * shyGain;
-          ty += Math.max(-0.04, mrY * shyGain);
+          if (!isExcurrentWhorled) ty += Math.max(-0.04, mrY * shyGain);
           tz += mrZ * shyGain;
+          if (this.shyStats && shy > 0) this.shyStats.shootSteered++;
+        }
+        if (shy > 0 && !isExcurrentWhorled && hFrac > dna.crownBreakFrac) {
+          const rx = x - origX, rz = z - origZ;
+          const rH = len2(rx, rz);
+          const minCoreR = Math.max(1.2, 0.28 * topLocal);
+          if (rH > minCoreR) {
+            const inward = -(rx * d[0] + rz * d[2]) / rH;
+            if (inward > 0.15) {
+              const push = shy * 0.85 * (inward - 0.15);
+              tx += (rx / rH) * push;
+              tz += (rz / rH) * push;
+              if (this.shyStats) this.shyStats.shootSteered++;
+            }
+          }
         }
       }
 
@@ -2184,14 +2342,40 @@ export class TreeArena {
       tz += obFz * 0.35;
 
       normInto(d[0] + wx + tx, d[1] + wy + ty, d[2] + wz + tz, d);
-      const nx = x + d[0] * stepLen;
-      const ny = y + d[1] * stepLen;
-      const nz = z + d[2] * stepLen;
+      let nx = x + d[0] * stepLen;
+      let ny = y + d[1] * stepLen;
+      let nz = z + d[2] * stepLen;
+      const review = dna.pathReview ?? 0;
       if (order >= 1) {
+        if (review > 0 && this.flushWood && order >= 2) {
+          const woodIdx = this.flushWood;
+          const collar5 = (aNode: number, bNode: number) => {
+            for (let u = aNode, i = 0; u >= 0 && i <= 5; u = this.parent[u], i++) {
+              for (let v = bNode, l = 0; v >= 0 && l <= 5; v = this.parent[v], l++) if (u === v) return true;
+            }
+            return false;
+          };
+          const fitsAnnual = (tx: number, ty: number, tz: number) => {
+            const rCheck = tipR * (1 + 0.5 * review);
+            for (const e of woodIdx.near([x, y, z], [tx, ty, tz], 1.25 * rCheck)) {
+              if (collar5(at, e.to)) continue;
+              if (separation([x, y, z], [tx, ty, tz], 1.25 * rCheck, rCheck, e) < 0) return false;
+            }
+            return true;
+          };
+          if (!fitsAnnual(nx, ny, nz)) {
+            const alt = annualPath([x, y, z], d, stepLen, initAzimuth, review, fitsAnnual);
+            if (!alt) break;
+            [nx, ny, nz] = alt;
+            d[0] = (nx - x) / stepLen;
+            d[1] = (ny - y) / stepLen;
+            d[2] = (nz - z) / stepLen;
+          }
+        }
         if (this.flushModActive && order >= 2) {
           const myLimb = this.limbId[from];
           const mInv = this.flushModInvCell;
-          const abrDist = (0.30 + 0.24 * dna.subCrownClumping) * clamp(dna.internodeLen / 0.46, 0.55, 1.05);
+          const abrDist = (0.30 + 0.24 * Math.max(dna.subCrownClumping, shy * 0.85)) * clamp(dna.internodeLen / 0.46, 0.55, 1.05);
           const abrD2 = abrDist * abrDist;
           const mcx = Math.max(1, Math.min(1022, Math.floor((nx - origX) * mInv) + 512));
           const mcy = Math.max(1, Math.min(1022, Math.floor((ny - origY) * mInv) + 512));
@@ -2226,7 +2410,7 @@ export class TreeArena {
               }
             }
           }
-          if (abraded) break;
+          if (abraded && (!isExcurrentWhorled || shy === 0)) break;
         }
         if (neighbors && neighbors.length > 0) {
           const dSelf2 = (nx - origX) ** 2 + (nz - origZ) ** 2;
@@ -2248,6 +2432,9 @@ export class TreeArena {
 
       const child = this.addNode(nx, ny, nz, at, order, m > 0 || isOnAxis, year, d, stepLen, tipR);
       if (child < 0) break;
+      if (review > 0 && this.flushWood && order >= 2) {
+        this.flushWood.add({ tree: this, from: at, to: child, a: [x, y, z], b: [nx, ny, nz], r0: 1.25 * tipR, r1: tipR });
+      }
       if (daughterAnchor >= 0) daughterAnchors![child] = daughterAnchor + 1;
       if (order >= 2 && m === kSteps - 1 && dna.apicalDominance < 0.61 && ny - origY < Math.max(1.5, topLocal * 0.86)) {
         grid.splatLeaf(nx, ny, nz, intraLeafArea);
@@ -2464,8 +2651,12 @@ export class TreeArena {
             const ba = startA + (b * Math.PI * 2) / per + rng.range(-0.22, 0.22);
             this.addBud(nd, ba, insAngle);
           }
-        } else if (rng.chance(dna.interwhorlRate)) {
-          this.addBud(nd, nodeAz + rng.range(-0.4, 0.4), insAngle * 0.95);
+        } else {
+          const wTier = dna.whorlTiering ?? 0;
+          const effInterwhorl = wTier > 0 ? dna.interwhorlRate * (1 - 0.88 * wTier) : dna.interwhorlRate;
+          if (rng.chance(effInterwhorl)) {
+            this.addBud(nd, nodeAz + rng.range(-0.4, 0.4), insAngle * 0.95);
+          }
         }
       } else if (dna.phyllotaxis === "opposite") {
         const baseA = nodeAz + (m % 2 === 0 ? 0 : Math.PI * 0.5);
@@ -2640,7 +2831,9 @@ export class TreeArena {
     grid: SkyGrid,
     windBias?: readonly [number, number],
     neighbors?: readonly (readonly [number, number])[],
+    wood?: WoodIndex,
   ): void {
+    this.flushWood = wood;
     const { dna, count, rng, tgtKind, tgtIdx, tgtW, liveNodeLen: liveLenBefore, liveNodes } = this;
     if (count >= this.maxNodes - 240) return;
 
@@ -2700,7 +2893,11 @@ export class TreeArena {
     this.flushNeighbors = neighbors;
 
     // Populate lineage-aware module shyness hash for outer Order >= 1 shoots
-    this.flushModActive = year >= 7 && dna.subCrownClumping > 0.28 && !isExcurrentWhorled && dna.curtainLength < 0.8 && liveLenBefore >= 40;
+    const shy = dna.boughShyness ?? 0;
+    this.flushModActive =
+      ((year >= 7 && dna.subCrownClumping > 0.28 && !isExcurrentWhorled) || (shy > 0 && year >= 4)) &&
+      dna.curtainLength < 0.8 &&
+      liveLenBefore >= (shy > 0 ? 24 : 40);
     if (this.flushModActive) {
       let mEp = ++this.modEpoch;
       if (mEp >= 1_000_000_000) {
@@ -3282,6 +3479,21 @@ export class TreeArena {
           ? minVig * 0.66
           : minVig;
       if (v < effMinVig) continue;
+      const wTier = dna.whorlTiering ?? 0;
+      if (wTier > 0 && isWhorledPhyllo && ordArr[nd] === 0 && !isRelayBud) {
+        const minTierGap = (0.30 + 0.62 * wTier) * dna.internodeLen * clamp(dna.matureHeight / 18, 0.6, 1.45);
+        let tooClose = false;
+        for (let ap = this.parent[nd]; ap >= 0 && ordArr[ap] === 0 && py[nd] - py[ap] < minTierGap; ap = this.parent[ap]) {
+          for (let ch = firstChild[ap]; ch !== -1; ch = nextSibling[ch]) {
+            if (alive[ch] === 1 && ordArr[ch] === 1) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) break;
+        }
+        if (tooClose) continue;
+      }
       this.budAlive[bi] = 0;
       const epi = this.budEpi[bi] === 1;
       const breakCap =
@@ -3718,8 +3930,21 @@ export class TreeArena {
             netDown = sagAngle - counterRight;
           }
         } else {
-          const counterRight = ey < -0.10 && ord === 1 ? rightAngle * 0.45 : Math.min(sagAngle * (ord === 1 ? 0.94 : 0.82), rightAngle);
-          netDown = sagAngle - counterRight;
+          const swoop = dna.boughSwoop ?? 0;
+          if (swoop > 0 && ord >= 1 && dna.curtainLength < 0.8) {
+            const isDistalTip = ord <= 2 && rank[i] >= 4 && rMm < 22 && sky[i] > 0.22 && ey < 0.28 && py[i] - origY < dna.matureHeight * 0.80;
+            if (isDistalTip) {
+              const autoUpturn = 0.055 * swoop * clamp(0.28 - ey, 0, 0.8);
+              netDown = clamp(sagAngle - Math.max(rightAngle, autoUpturn), -0.052 * swoop, maxSag);
+            } else {
+              const proxRelief = ord === 1 ? clamp(0.94 - 0.42 * swoop, 0.48, 0.94) : 0.82;
+              const counterRight = ey < -0.10 && ord === 1 ? rightAngle * 0.45 : Math.min(sagAngle * proxRelief, rightAngle);
+              netDown = sagAngle - counterRight;
+            }
+          } else {
+            const counterRight = ey < -0.10 && ord === 1 ? rightAngle * 0.45 : Math.min(sagAngle * (ord === 1 ? 0.94 : 0.82), rightAngle);
+            netDown = sagAngle - counterRight;
+          }
         }
         if (this.plannedScaffold && this.plannedRadius![i] > 0) netDown *= 0.12;
         if (Math.abs(netDown) > 1e-5) {
@@ -4072,17 +4297,34 @@ function extractCambiumTree(
   const extraBudget = finishingSlots(dna);
   const scaffold = arena.scaffoldStats();
   const dorsal = curtain || scaffold ? 0 : Math.round(26 * clamp(dna.dorsalBranching || 0, 0, 1));
+  const filigree = clamp(dna.twigFiligree ?? 0, 0, 1);
+  const air = clamp(dna.curtainAiriness ?? 0, 0, 1);
+  const filigreeBudget = filigree > 0 ? Math.round(5200 * filigree) : 0;
   // The longest path spans at most 27 steps plus rounding at each of four runs.
   // Reserve room for all eight terminal paths, even before shared runs are counted.
   const recruit = !curtain && (dna.crownRecruitment ?? 0) > 0;
-  const reserve = extraBudget + dorsal * 8 * 32 + (recruit ? MAX_RECRUITS : 0);
+  const reserve = extraBudget + dorsal * 8 * 32 + (recruit ? MAX_RECRUITS : 0) + filigreeBudget;
   ensureExtractScratch(Math.max(count + 4000, 9200) + reserve);
   const keptFlags = exKeptFlags;
   const liveChildCount = exLiveChildCount;
   keptFlags.fill(0, 0, count);
   liveChildCount.fill(0, 0, count);
+  const wTierEx = dna.whorlTiering ?? 0;
+  let lowestLiveWhorlY = Infinity;
+  if (wTierEx > 0) {
+    for (let i = 1; i < count; i++) {
+      if (arena.alive[i] === 1 && arena.order[i] === 1) {
+        lowestLiveWhorlY = Math.min(lowestLiveWhorlY, arena.py[i] - origin[1]);
+      }
+    }
+  }
+  const minStubExY = 0.06 * dna.matureHeight;
   for (let i = 1; i < count; i++) {
     if (arena.alive[i] === 0) continue;
+    if (wTierEx > 0 && arena.alive[i] === 2) {
+      const hy = arena.py[i] - origin[1];
+      if (hy >= lowestLiveWhorlY - 0.35 || hy < minStubExY) continue;
+    }
     keptFlags[i] = 1;
     const p = arena.parent[i];
     if (p >= 0) liveChildCount[p]++;
@@ -4209,6 +4451,7 @@ function extractCambiumTree(
   let n = oldN;
   const rng = new Random(hashSeed(arena.seed) ^ 0x91e52a17);
   const fineRadiusLimit = scaffold ? 0.00175 * dna.matureHeight : Infinity;
+  const fineReserveRef = Number.isFinite(fineRadiusLimit) ? fineRadiusLimit : 0.00175 * dna.matureHeight;
   const minTipR = Math.max(0.0018, (dna.tipRadiusMm / 1000) * 0.42);
   const appendChild = (
     p: number,
@@ -4268,40 +4511,134 @@ function extractCambiumTree(
     }
   }
 
+  const isDecurrentFiligree = !(dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65);
+  const review = dna.pathReview ?? 0;
+  const shy = dna.boughShyness ?? 0;
+  const swoopEx = dna.boughSwoop ?? 0;
+  const activePostFilter = isDecurrentFiligree || shy > 0 || swoopEx > 0;
+  const minFloor = dna.basitony >= 0.45 ? 0.04 : 0.25;
+  const effLenScale = Math.max(0.76, lenScale) * shootScale;
+  const postMinDist = 0.31 * shootScale * clamp(dna.matureHeight / 7.5, 0.45, 1.0);
+  const crossPostMult = shy > 0
+    ? Math.max(1 + 0.95 * shy, isDecurrentFiligree && dna.subCrownClumping > 0.28 ? 1 + 0.50 * dna.subCrownClumping : 1.0)
+    : (isDecurrentFiligree && dna.subCrownClumping > 0.28 ? 1 + 0.50 * dna.subCrownClumping : 1.0);
+  const invPostCell = 1 / Math.max(0.34, 0.34 * crossPostMult);
+  const hashCell = (ix: number, iy: number, iz: number): number =>
+    (((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)) >>> 0) & (CELL_HASH - 1);
+  const registerPostNode = (idx: number) => {
+    if (postInited[idx]) return;
+    postInited[idx] = 1;
+    const ix = Math.floor(wX[idx] * invPostCell);
+    const iy = Math.floor(wY[idx] * invPostCell);
+    const iz = Math.floor(wZ[idx] * invPostCell);
+    const h = hashCell(ix, iy, iz);
+    postNext[idx] = postBucket[h];
+    postBucket[h] = idx;
+  };
+  const hasNearbyTip = (nx: number, ny: number, nz: number, minDist: number, ignoreIdx = -1, myLimb = -1): boolean => {
+    const intraR2 = minDist * minDist;
+    const interD = minDist * crossPostMult;
+    const interR2 = interD * interD;
+    const cx = Math.floor(nx * invPostCell);
+    const cy = Math.floor(ny * invPostCell);
+    const cz = Math.floor(nz * invPostCell);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          let cur = postBucket[hashCell(cx + dx, cy + dy, cz + dz)];
+          while (cur !== -1) {
+            if (cur !== ignoreIdx) {
+              const vx = wX[cur] - nx;
+              const vy = wY[cur] - ny;
+              const vz = wZ[cur] - nz;
+              const r2 = myLimb >= 0 && wL[cur] !== myLimb ? interR2 : intraR2;
+              if (vx * vx + vy * vy + vz * vz < r2) return true;
+            }
+            cur = postNext[cur];
+          }
+        }
+      }
+    }
+    return false;
+  };
+  const collar5 = (aNode: number, bNode: number) => {
+    for (let u = aNode, i = 0; u >= 0 && i <= 5; u = wP[u], i++) {
+      for (let v = bNode, l = 0; v >= 0 && l <= 5; v = wP[v], l++) if (u === v) return true;
+    }
+    return false;
+  };
+  const buildWoodIndex = (upto: number, floorRadius = 0, swellBase = 0) => {
+    const idx = new WoodIndex(grid.cell);
+    const radii = wR.slice(0, upto);
+    if (arena.supportRadius) {
+      for (let i = 0; i < count; i++) {
+        const j = remap[i];
+        if (j >= 0 && j < upto) radii[j] = Math.max(radii[j], arena.supportRadius[i]);
+      }
+    }
+    for (let i = 1; i < upto; i++) {
+      const p = wP[i];
+      if (p < 0) continue;
+      const swell = swellBase && wO[i] <= 1 ? 1 + 0.5 * swellBase : 1;
+      const r = Math.max(floorRadius, radii[i] * swell);
+      const r0 = Math.min(Math.max(floorRadius, radii[p] * swell), 1.25 * r);
+      idx.add({ a: [wX[p], wY[p], wZ[p]], b: [wX[i], wY[i], wZ[i]], r0, r1: r, tree: arena, from: p, to: i });
+    }
+    return idx;
+  };
+
   if (curtain) {
-    // Pendulous curtain shootlets driven continuously by `curtainLength` & `curtainOrder`
+    // Pendulous curtain shootlets driven continuously by `curtainLength`, `curtainOrder`, and `curtainAiriness`
     const archChance = clamp(0.42 + 0.32 * dna.curtainLength, 0.42, 0.90);
+    const airRng = air > 0 ? new Random(hashSeed(arena.seed) ^ 0x5c3e18a9) : undefined;
+    const subDiv = dna.limbSubdivision ?? 0;
     for (let j = 1; j < oldN && n < maxCap - 24; j++) {
       if (wState[j] !== 1) continue;
       const longCurtain = dna.curtainLength > 1.2;
-      const minOrder = longCurtain ? Math.max(1, dna.curtainOrder - 2) : Math.max(2, dna.curtainOrder - 1);
-      const minYStart = longCurtain ? 2.2 : 1.35;
-      if (wO[j] < minOrder || wSky[j] < 0.14 || wY[j] < minYStart) continue;
+      const minOrder = subDiv > 0.30
+        ? Math.max(2, dna.curtainOrder - 1)
+        : longCurtain ? Math.max(air > 0.25 ? 2 : 1, dna.curtainOrder - 2) : Math.max(2, dna.curtainOrder - 1);
+      const minYStart = air > 0 ? mix(longCurtain ? 2.2 : 1.35, maxOldY * 0.34, air) : longCurtain ? 2.2 : 1.35;
+      const isOuterDistal = subDiv > 0.30 && wO[j] >= 2 && (wKids[j] === 0 || wR[j] <= 0.018) && len2(wX[j], wZ[j]) >= maxOldR * 0.20;
+      if ((wO[j] < minOrder && !isOuterDistal) || wSky[j] < 0.14 || wY[j] < minYStart) continue;
+      if (subDiv > 0.30 && wO[j] <= 2 && wR[j] > 0.022 && wKids[j] > 0) continue;
       if (!longCurtain && (len2(wX[j], wZ[j]) < 0.45 || wY[j] > maxOldY * 0.82)) continue;
-      if (wKids[j] !== 0 && !(wO[j] >= (longCurtain ? 1 : 2) && wSky[j] > (longCurtain ? 0.15 : 0.24) && rng.chance(archChance))) continue;
+      if (wKids[j] !== 0 && !(wO[j] >= (longCurtain ? (air > 0.25 ? 2 : 1) : 2) && wSky[j] > (longCurtain ? 0.15 : 0.24) && rng.chance(archChance))) continue;
       const p = wP[j];
       const baseDir: V3 = p >= 0 ? norm(wX[j] - wX[p], wY[j] - wY[p], wZ[j] - wZ[p]) : [0, -0.4, 0];
       const isOuterRim = len2(wX[j], wZ[j]) >= maxOldR * 0.42;
-      const whipCount = longCurtain ? (wSky[j] > 0.30 ? 3 + rng.int(2) : 2) : wSky[j] > 0.48 ? 2 : 1;
+      const rawWhipCount = longCurtain ? (wSky[j] > 0.30 ? 3 + rng.int(2) : 2) : wSky[j] > 0.48 ? 2 : 1;
+      const whipCount = air > 0.35 ? (isOuterRim && wSky[j] > 0.34 && rawWhipCount >= 2 ? 2 : 1) : rawWhipCount;
       for (let wc = 0; wc < whipCount && n < maxCap - 12; wc++) {
         let cur = j;
         const spreadA = wAz[j] + wc * 1.65 + (j & 3) * 0.45;
-        const latSpread = longCurtain ? 0.28 : 0.14;
-        let wx = baseDir[0] * 0.44 + latSpread * Math.cos(spreadA);
-        let wy = Math.min(-0.46, baseDir[1] - 0.56);
-        let wz = baseDir[2] * 0.44 + latSpread * Math.sin(spreadA);
-        const segs = longCurtain
+        const latSpread = air > 0 ? mix(longCurtain ? 0.28 : 0.14, 0.36, air) : longCurtain ? 0.28 : 0.14;
+        let wx = baseDir[0] * (air > 0 ? mix(0.44, 0.72, air) : 0.44) + latSpread * Math.cos(spreadA);
+        let wy = air > 0
+          ? mix(Math.min(-0.46, baseDir[1] - 0.56), clamp(baseDir[1] * 0.65 + 0.18, -0.10, 0.46), air)
+          : Math.min(-0.46, baseDir[1] - 0.56);
+        let wz = baseDir[2] * (air > 0 ? mix(0.44, 0.72, air) : 0.44) + latSpread * Math.sin(spreadA);
+        const baseSegs = longCurtain
           ? isOuterRim
             ? Math.round(clamp(5.0 + dna.curtainLength * 3.2 + Math.max(0, maxOldY - 9.5) * 0.85, 9, 16))
             : Math.round(clamp(2.5 + dna.curtainLength * 1.6, 5, 7))
           : Math.round(clamp(1 + dna.curtainLength * 0.6, 1, 2));
-        const step = longCurtain
+        const segs = air > 0
+          ? Math.round(clamp(mix(baseSegs, 4 + 4.5 * clamp(wY[j] / maxOldY, 0.25, 1), air), 3, 11))
+          : baseSegs;
+        const baseStep = longCurtain
           ? (0.62 + 0.16 * rng.next()) * clamp(dna.curtainLength * 0.54, 0.70, 1.05)
           : (0.16 + 0.06 * rng.next()) * clamp(dna.curtainLength * 0.45, 0.35, 0.72);
-        const skirtFloor = longCurtain ? 2.10 + 0.24 * rng.next() : 0.75;
+        const step = air > 0
+          ? mix(baseStep, (0.28 + 0.14 * airRng!.next()) * clamp(dna.curtainLength * 0.46, 0.52, 0.86), air)
+          : baseStep;
+        const skirtFloor = (longCurtain ? 2.10 + 0.24 * rng.next() : 0.75) + (air > 0 ? air * Math.max(0, maxOldY * 0.24 - 1.6) + 0.35 * airRng!.next() : 0);
         for (let s = 0; s < segs && n < maxCap; s++) {
           const jitter = rng.onSphere();
-          const nd = norm(wx * 0.35 + jitter[0] * 0.08, wy - 0.94, wz * 0.35 + jitter[2] * 0.08);
+          const hCarry = air > 0 ? mix(0.35, s < 2 ? 0.84 : 0.58, air) : 0.35;
+          const gPull = air > 0 ? mix(-0.94, -0.24 - 0.24 * Math.min(3, s), air) : -0.94;
+          const jW = air > 0 ? mix(0.08, 0.18, air) : 0.08;
+          const nd = norm(wx * hCarry + jitter[0] * jW, wy + gPull, wz * hCarry + jitter[2] * jW);
           wx = nd[0];
           wy = nd[1];
           wz = nd[2];
@@ -4309,18 +4646,47 @@ function extractCambiumTree(
           const ny = wY[cur] + wy * step;
           const nz = wZ[cur] + wz * step;
           if (ny < skirtFloor) break;
+          const wOrder = Math.max(dna.curtainOrder, wO[j] + 1);
           cur = appendChild(
             cur,
             nx,
             ny,
             nz,
             wR[cur] * 0.76,
-            Math.max(dna.curtainOrder, wO[j] + 1),
+            wOrder,
             Math.max(0.32, wSky[j] * (1 - 0.04 * s)),
             wAz[j] + wc * GOLDEN_ANGLE,
             1,
           );
           if (cur < 0) break;
+          // Branched secondary cascading wisps for airy weeping silhouettes
+          if (air > 0.20 && isOuterRim && s >= 1 && s <= segs - 2 && n < maxCap - 6 && airRng!.chance(0.45 * air)) {
+            const subAz = spreadA + (s & 1 ? 1.35 : -1.35) + airRng!.range(-0.35, 0.35);
+            let sx = wx * 0.55 + 0.42 * Math.cos(subAz);
+            let sy = Math.min(-0.12, wy - 0.18);
+            let sz = wz * 0.55 + 0.42 * Math.sin(subAz);
+            let subCur = cur;
+            const subSegs = 2 + (s === 1 ? 1 : 0);
+            for (let bs = 0; bs < subSegs && n < maxCap; bs++) {
+              const snd = norm(sx * 0.60, sy - 0.42 - 0.18 * bs, sz * 0.60);
+              sx = snd[0]; sy = snd[1]; sz = snd[2];
+              const subStep = step * 0.74;
+              const sNy = wY[subCur] + sy * subStep;
+              if (sNy < skirtFloor) break;
+              subCur = appendChild(
+                subCur,
+                wX[subCur] + sx * subStep,
+                sNy,
+                wZ[subCur] + sz * subStep,
+                wR[subCur] * 0.64,
+                Math.min(6, wOrder + 1),
+                Math.max(0.34, wSky[subCur] * 0.96),
+                subAz,
+                1,
+              );
+              if (subCur < 0) break;
+            }
+          }
         }
       }
     }
@@ -4363,57 +4729,13 @@ function extractCambiumTree(
     // Terminal delicate twig network on outer tips (amphitonic horizontal dichotomy + exact Euclidean spatial hash exclusion)
     const fineBudgetEnd = Math.min(maxCap - 16, oldN + 3200);
     const twigAngle = clamp(dna.branchAngleDeg * 0.86, 32, 58) * DEG;
-    const isDecurrentFiligree = !(dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65);
-    const minFloor = dna.basitony >= 0.45 ? 0.04 : 0.25;
     let addedTipLen = 0;
 
     postBucket.fill(-1);
     postNext.fill(-1, 0, capacity);
     postInited.fill(0, 0, capacity);
-    const crossPostMult = isDecurrentFiligree && dna.subCrownClumping > 0.28 ? 1 + 0.50 * dna.subCrownClumping : 1.0;
-    const invPostCell = 1 / Math.max(0.34, 0.34 * crossPostMult);
-    const hashCell = (ix: number, iy: number, iz: number): number =>
-      (((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)) >>> 0) & (CELL_HASH - 1);
 
-    const registerPostNode = (idx: number) => {
-      if (postInited[idx]) return;
-      postInited[idx] = 1;
-      const ix = Math.floor(wX[idx] * invPostCell);
-      const iy = Math.floor(wY[idx] * invPostCell);
-      const iz = Math.floor(wZ[idx] * invPostCell);
-      const h = hashCell(ix, iy, iz);
-      postNext[idx] = postBucket[h];
-      postBucket[h] = idx;
-    };
-
-    const hasNearbyTip = (nx: number, ny: number, nz: number, minDist: number, ignoreIdx = -1, myLimb = -1): boolean => {
-      const intraR2 = minDist * minDist;
-      const interD = minDist * crossPostMult;
-      const interR2 = interD * interD;
-      const cx = Math.floor(nx * invPostCell);
-      const cy = Math.floor(ny * invPostCell);
-      const cz = Math.floor(nz * invPostCell);
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            let cur = postBucket[hashCell(cx + dx, cy + dy, cz + dz)];
-            while (cur !== -1) {
-              if (cur !== ignoreIdx) {
-                const vx = wX[cur] - nx;
-                const vy = wY[cur] - ny;
-                const vz = wZ[cur] - nz;
-                const r2 = myLimb >= 0 && wL[cur] !== myLimb ? interR2 : intraR2;
-                if (vx * vx + vy * vy + vz * vz < r2) return true;
-              }
-              cur = postNext[cur];
-            }
-          }
-        }
-      }
-      return false;
-    };
-
-    if (isDecurrentFiligree) {
+    if (activePostFilter) {
       for (let j = 1; j < oldN; j++) {
         if (wState[j] === 1 && wO[j] >= 1) {
           registerPostNode(j);
@@ -4429,8 +4751,18 @@ function extractCambiumTree(
       const budVariation = (hashSeed(j ^ arena.seed) >>> 0) / 0x100000000;
       return persistence * (0.30 + 0.40 * wSky[j] + 0.30 * budVariation);
     };
-    const effLenScale = Math.max(0.76, lenScale) * shootScale;
-    const postMinDist = 0.31 * shootScale * clamp(dna.matureHeight / 7.5, 0.45, 1.0);
+    const filigreeWood = review > 0 ? buildWoodIndex(oldN) : undefined;
+    const clearFiligree = (j: number, tx: number, ty: number, tz: number, r0: number, r1: number): boolean => {
+      if (!filigreeWood) return true;
+      const a: Point = [wX[j], wY[j], wZ[j]];
+      const pad = review * fineReserveRef * 2.5;
+      for (const e of filigreeWood.near(a, [tx, ty, tz], Math.max(r0, r1) + pad)) {
+        if (collar5(j, e.to)) continue;
+        const room = review * (0.16 * Math.max(e.r0, e.r1) + 0.16 * fineReserveRef);
+        if (separation(a, [tx, ty, tz], r0 + room, r1 + room, e) < 0) return false;
+      }
+      return true;
+    };
     for (let j = 1; j < oldN && n < fineBudgetEnd; j++) {
       if (wState[j] !== 1 || wKids[j] !== 0 || wO[j] === 0) continue;
       const p = wP[j];
@@ -4447,24 +4779,34 @@ function extractCambiumTree(
         const angle = splayAng * (f === 0 ? 1 - 0.72 * tipBias : 1);
         const length = twigStep * (f === 0 ? 1 + 0.25 * tipBias : 1 - 0.35 * tipBias);
         coneDirInto(exDir0[0], exDir0[1], exDir0[2], angle, az + tipBias * wAz[j], exDir1);
-        const nx = wX[j] + exDir1[0] * length;
-        const ny = wY[j] + exDir1[1] * length;
-        const nz = wZ[j] + exDir1[2] * length;
-        if (ny < minFloor) continue;
-        if (isDecurrentFiligree && hasNearbyTip(nx, ny, nz, postMinDist, j, wL[j])) continue;
+        let nx = wX[j] + exDir1[0] * length;
+        let ny = wY[j] + exDir1[1] * length;
+        let nz = wZ[j] + exDir1[2] * length;
+        const rChild = wR[j] * (0.64 + (f === 0 ? 0.14 : -0.18) * tipBias);
+        const rBase = Math.min(wR[j], 1.25 * rChild);
+        const fits = (ax: number, ay: number, azp: number) =>
+          ay >= minFloor &&
+          !(activePostFilter && hasNearbyTip(ax, ay, azp, postMinDist, j, wL[j])) &&
+          clearFiligree(j, ax, ay, azp, rBase, rChild);
+        if (!fits(nx, ny, nz)) {
+          const alt = filigreeWood ? annualPath([wX[j], wY[j], wZ[j]], exDir1, length, az, review, fits) : undefined;
+          if (!alt) continue;
+          [nx, ny, nz] = alt;
+        }
         const c = appendChild(
           j,
           nx,
           ny,
           nz,
-          wR[j] * (0.64 + (f === 0 ? 0.14 : -0.18) * tipBias),
+          rChild,
           Math.min(6, wO[j] + 1),
           wSky[j],
           az,
           1,
         );
         if (c >= 0) {
-          if (isDecurrentFiligree) registerPostNode(c);
+          if (activePostFilter) registerPostNode(c);
+          filigreeWood?.add({ a: [wX[j], wY[j], wZ[j]], b: [nx, ny, nz], r0: rBase, r1: rChild, tree: arena, from: j, to: c });
           if (isDecurrentFiligree && wO[c] <= 4 && wSky[c] > 0.58 && addedTipLen < exAddedTips.length) {
             exAddedTips[addedTipLen++] = c;
           }
@@ -4485,22 +4827,33 @@ function extractCambiumTree(
         coneDirInto(exDir0[0], exDir0[1], exDir0[2], (50 + rng.range(-8, 12)) * DEG, az, exDir1);
         normInto(exDir1[0], Math.max(0.08, exDir1[1] * 0.85 + 0.14), exDir1[2], exDir2);
         const spurLen = (0.40 + 0.22 * rng.next()) * effLenScale;
-        const sx = wX[j] + exDir2[0] * spurLen;
-        const sy = wY[j] + exDir2[1] * spurLen;
-        const sz = wZ[j] + exDir2[2] * spurLen;
-        if (hasNearbyTip(sx, sy, sz, postMinDist, j, wL[j])) continue;
+        let sx = wX[j] + exDir2[0] * spurLen;
+        let sy = wY[j] + exDir2[1] * spurLen;
+        let sz = wZ[j] + exDir2[2] * spurLen;
+        const rSpur = wR[j] * 0.34;
+        const rSpurBase = Math.min(wR[j], 1.25 * rSpur);
+        const fitsSpur = (ax: number, ay: number, azp: number) =>
+          !hasNearbyTip(ax, ay, azp, postMinDist, j, wL[j]) && clearFiligree(j, ax, ay, azp, rSpurBase, rSpur);
+        if (!fitsSpur(sx, sy, sz)) {
+          const alt = filigreeWood ? annualPath([wX[j], wY[j], wZ[j]], exDir2, spurLen, az, review, fitsSpur) : undefined;
+          if (!alt) continue;
+          [sx, sy, sz] = alt;
+        }
         const c1 = appendChild(
           j,
           sx,
           sy,
           sz,
-          wR[j] * 0.34,
+          rSpur,
           Math.min(5, wO[j] + 1),
           Math.max(0.42, wSky[j]),
           az,
           1,
         );
-        if (c1 >= 0) registerPostNode(c1);
+        if (c1 >= 0) {
+          registerPostNode(c1);
+          filigreeWood?.add({ a: [wX[j], wY[j], wZ[j]], b: [sx, sy, sz], r0: rSpurBase, r1: rSpur, tree: arena, from: j, to: c1 });
+        }
       }
     }
 
@@ -4520,23 +4873,35 @@ function extractCambiumTree(
         const parentLen = wA[tipIdx] - wA[p];
         const length = subStep * (1 - tipBias) + parentLen * (f === 0 ? 0.86 : 0.55) * tipBias;
         coneDirInto(exDir0[0], exDir0[1], exDir0[2], angle, az + tipBias * wAz[tipIdx], exDir1);
-        const nx = wX[tipIdx] + exDir1[0] * length;
-        const ny = wY[tipIdx] + exDir1[1] * length;
-        const nz = wZ[tipIdx] + exDir1[2] * length;
-        if (ny < minFloor) continue;
-        if (isDecurrentFiligree && hasNearbyTip(nx, ny, nz, postMinDist, tipIdx, wL[tipIdx])) continue;
+        let nx = wX[tipIdx] + exDir1[0] * length;
+        let ny = wY[tipIdx] + exDir1[1] * length;
+        let nz = wZ[tipIdx] + exDir1[2] * length;
+        const rChild = minTipR + tipBias * (f === 0 ? Math.max(0, wR[tipIdx] * 0.76 - minTipR) : 0);
+        const rBase = Math.min(wR[tipIdx], 1.25 * rChild);
+        const fits2 = (ax: number, ay: number, azp: number) =>
+          ay >= minFloor &&
+          !(isDecurrentFiligree && hasNearbyTip(ax, ay, azp, postMinDist, tipIdx, wL[tipIdx])) &&
+          clearFiligree(tipIdx, ax, ay, azp, rBase, rChild);
+        if (!fits2(nx, ny, nz)) {
+          const alt = filigreeWood ? annualPath([wX[tipIdx], wY[tipIdx], wZ[tipIdx]], exDir1, length, az, review, fits2) : undefined;
+          if (!alt) continue;
+          [nx, ny, nz] = alt;
+        }
         const c2 = appendChild(
           tipIdx,
           nx,
           ny,
           nz,
-          minTipR + tipBias * (f === 0 ? Math.max(0, wR[tipIdx] * 0.76 - minTipR) : 0),
+          rChild,
           Math.min(6, wO[tipIdx] + 1),
           wSky[tipIdx],
           az,
           1,
         );
-        if (c2 >= 0 && isDecurrentFiligree) registerPostNode(c2);
+        if (c2 >= 0) {
+          if (activePostFilter) registerPostNode(c2);
+          filigreeWood?.add({ a: [wX[tipIdx], wY[tipIdx], wZ[tipIdx]], b: [nx, ny, nz], r0: rBase, r1: rChild, tree: arena, from: tipIdx, to: c2 });
+        }
       }
     }
 
@@ -4592,7 +4957,7 @@ function extractCambiumTree(
       };
       const priority = (i: number, generation: number) => {
         const allowance = generation === 0 ? establishment : generation === 1 ? reserve[wP[i]] : 0;
-        const open = competition?.priority(wX[i], wY[i], wZ[i], allowance, gapResponse) ?? 0;
+        const open = competition?.priority(wX[i], wY[i], wZ[i], allowance, gapResponse, wL[i]) ?? 0;
         // An axillary bud needs one slot where a terminal fork can use two.
         // Give it a share of that saving in the initial draw.
         const efficiency = wKids[i] ? 1 + 0.5 * allowance : 1;
@@ -4616,39 +4981,23 @@ function extractCambiumTree(
       const typical = 0.25 * effLenScale;
       const forkLoad = 1 + 8 * (1 + support * typical / dna.internodeLen) ** 2;
       const forkRoom = gapResponse ? Math.min(fineRadiusLimit, budRadius * forkLoad ** (1 / dna.pipeExponent)) : 0;
-      const wood = strongest || arena.annualShoots?.families.size ? new WoodIndex(grid.cell) : undefined;
+      const wood = review > 0 || strongest || arena.annualShoots?.families.size
+        ? buildWoodIndex(start, forkRoom, gapResponse ? support : 0)
+        : undefined;
       const position = (i: number): Point => [wX[i], wY[i], wZ[i]];
-      if (wood) {
-        // Reserve the loaded section as well as the growth-time estimate.
-        // The simulator publishes these rings after placement.
-        const radii = wR.slice(0, start);
-        if (arena.supportRadius) {
-          for (let i = 0; i < count; i++) {
-            const j = remap[i];
-            if (j >= 0) radii[j] = Math.max(radii[j], arena.supportRadius[i]);
-          }
-        }
-        for (let i = 1; i < start; i++) {
-          const p = wP[i];
-          // Trunk and primary axes can gain additional girth during fitting.
-          const swell = gapResponse && wO[i] <= 1 ? 1 + 0.5 * support : 1;
-          const r = Math.max(forkRoom, radii[i] * swell);
-          if (p < 0) continue;
-          const r0 = Math.min(Math.max(forkRoom, radii[p] * swell), 1.25 * r);
-          wood.add({ a: position(p), b: position(i), r0, r1: r, tree: arena, from: p, to: i });
-        }
-      }
       const loadedRadius = (load: number, share: number, inherited: number) => {
         const radius = budRadius * load ** (1 / dna.pipeExponent);
-        const collar = share * (2 - share) * (1 - 1 / load);
+        const collar = share * (2 - share) * Math.max(0, 1 - 1 / load);
         return Math.min(fineRadiusLimit, radius + collar * Math.max(0, inherited - radius));
       };
-      const crossesWood = (index: WoodIndex, i: number, b: Point, r: number, endRadius = budRadius) => {
+      const crossesWood = (index: WoodIndex, i: number, b: Point, r: number, endRadius = budRadius, reserve = 0) => {
         const a = position(i), p = wP[i], g = wP[p];
-        for (const edge of index.near(a, b, r)) {
-          if (edge.to === i || edge.to === p || edge.to === g ||
-              edge.from === i || edge.from === p || edge.from === g) continue;
-          if (separation(a, b, r, endRadius, edge) < 0) return true;
+        const pad = reserve ? reserve * fineReserveRef * 3 : 0;
+        for (const edge of index.near(a, b, Math.max(r, endRadius) + pad)) {
+          if (reserve ? collar5(i, edge.to) : (edge.to === i || edge.to === p || edge.to === g ||
+              edge.from === i || edge.from === p || edge.from === g)) continue;
+          const room = reserve ? Math.min(pad, reserve * (0.16 * Math.max(edge.r0, edge.r1) + 0.16 * fineReserveRef)) : 0;
+          if (separation(a, b, r + room, endRadius + room, edge) < 0) return true;
         }
         return false;
       };
@@ -4656,8 +5005,8 @@ function extractCambiumTree(
       for (let j = 1; j < n; j++) {
         if (wState[j] !== 1) continue;
         registerPostNode(j);
-        competition?.claim(wX[j], wY[j], wZ[j]);
-        if (space?.strength && !wKids[j]) space.claim(wX[j], wY[j], wZ[j]);
+        competition?.claim(wX[j], wY[j], wZ[j], wL[j]);
+        if (space?.strength && !wKids[j]) space.claim(wX[j], wY[j], wZ[j], wL[j]);
         ceiling = Math.max(ceiling, wY[j]);
       }
       // Return failed sites to the normal draw. A successful early shoot
@@ -4678,16 +5027,23 @@ function extractCambiumTree(
             const shoot = family[k], j = shoot.parent < 0 ? root : placed[shoot.parent];
             if (j < 0) continue;
             const [dx, dy, dz] = shoot.offset;
-            const x = wX[root] + dx, y = wY[root] + dy, z = wZ[root] + dz;
-            if (y < minFloor || y > ceiling || hasNearbyTip(x, y, z, 0.35 * shoot.length, j, wL[j])) continue;
+            let x = wX[root] + dx, y = wY[root] + dy, z = wZ[root] + dz;
             const r = Math.min(wR[j], shoot.radius);
             const room = Math.max(forkRoom, r);
             const baseRadius = Math.min(Math.max(forkRoom, wR[j]), 1.25 * room);
-            if (crossesWood(wood, j, [x, y, z], baseRadius, room)) continue;
-            if (grid.hasObstacles && grid.obstacleShapes.some(o => o.kind === "block" && hitsObstacle(
-              [wX[j] + origin[0], wY[j] + origin[1], wZ[j] + origin[2]],
-              [x + origin[0], y + origin[1], z + origin[2]], r, o,
-            ))) continue;
+            const fitsEarly = (ax: number, ay: number, azp: number) =>
+              ay >= minFloor && ay <= ceiling &&
+              !hasNearbyTip(ax, ay, azp, 0.35 * shoot.length, j, wL[j]) &&
+              !crossesWood(wood, j, [ax, ay, azp], baseRadius, room, review) &&
+              !(grid.hasObstacles && grid.obstacleShapes.some(o => o.kind === "block" && hitsObstacle(
+                [wX[j] + origin[0], wY[j] + origin[1], wZ[j] + origin[2]],
+                [ax + origin[0], ay + origin[1], azp + origin[2]], r, o,
+              )));
+            if (!fitsEarly(x, y, z)) {
+              const alt = review > 0 ? annualPath(position(j), shoot.heading, shoot.length, shoot.az, review, fitsEarly) : undefined;
+              if (!alt) continue;
+              [x, y, z] = alt;
+            }
             const age = years - shoot.born;
             const young = age <= Math.max(1, keepYears - 1) || (age <= keepYears && shoot.light >= 0.28);
             const child = appendChild(j, x, y, z, shoot.radius, wO[j] + 1, shoot.light, shoot.az, young ? 1 : 0);
@@ -4703,8 +5059,8 @@ function extractCambiumTree(
             wood.add({ a: position(j), b: [x, y, z], r0: baseRadius, r1: room, tree: arena, from: j, to: child });
             earlyLength += shoot.length;
             registerPostNode(child);
-            competition?.claim(x, y, z);
-            space?.claim(x, y, z);
+            competition?.claim(x, y, z, wL[child]);
+            space?.claim(x, y, z, wL[child]);
           }
         }
       }
@@ -4798,24 +5154,22 @@ function extractCambiumTree(
             coneDirInto(exDir0[0], exDir0[1], exDir0[2], angle, az, exDir1);
             const length = side ? run * buds.range(0.56, 0.89) : run;
             if (space?.strength) {
-              [exDir1[0], exDir1[1], exDir1[2]] = space.tip(wX[j], wY[j], wZ[j], exDir1, length);
+              [exDir1[0], exDir1[1], exDir1[2]] = space.tip(wX[j], wY[j], wZ[j], exDir1, length, wL[j]);
             } else if (exDir1[1] < 0.4) {
               normInto(exDir1[0], exDir1[1] * 0.75 + dna.phototropism, exDir1[2], exDir1);
             }
             if (competition && gapResponse) {
               // Both siblings can see the same opening. Keep the original
               // fork bearing if another tip already won the preferred site.
-              const aim = competition.outward(wX[j], wY[j], wZ[j], exDir1, length, gapResponse);
+              const aim = competition.outward(wX[j], wY[j], wZ[j], exDir1, length, gapResponse, wL[j]);
               const tx = wX[j] + length * aim[0], ty = wY[j] + length * aim[1], tz = wZ[j] + length * aim[2];
               if (ty >= minFloor && ty <= ceiling && !hasNearbyTip(tx, ty, tz, tipSpacing, j, wL[j])) {
                 [exDir1[0], exDir1[1], exDir1[2]] = aim;
               }
             }
-            const nx = wX[j] + length * exDir1[0];
-            const ny = wY[j] + length * exDir1[1];
-            const nz = wZ[j] + length * exDir1[2];
-            if (ny < minFloor || ny > ceiling || hasNearbyTip(nx, ny, nz, tipSpacing, j, wL[j])) continue;
-            if (grid.hasObstacles && grid.obstacleForce(nx + origin[0], ny + origin[1], nz + origin[2]).blocked) continue;
+            let nx = wX[j] + length * exDir1[0];
+            let ny = wY[j] + length * exDir1[1];
+            let nz = wZ[j] + length * exDir1[2];
             const section = !generation && familySupport[j] ? arena.supportRadius![ringIndex[j]] : wR[j];
             const inherited = section * (side ? 0.55 : 0.76);
             const share = familySupport[j] * (generation ? retention : 1);
@@ -4829,7 +5183,16 @@ function extractCambiumTree(
                 load *= 2 * (1 + support * lever);
               }
               clearance = loadedRadius(load, share, Math.min(inherited, wR[j] * 0.78, fineRadiusLimit));
-              if (crossesWood(wood, j, [nx, ny, nz], 1.25 * clearance, clearance)) continue;
+            }
+            const fitsLate = (ax: number, ay: number, azp: number) =>
+              ay >= minFloor && ay <= ceiling &&
+              !hasNearbyTip(ax, ay, azp, tipSpacing, j, wL[j]) &&
+              !(grid.hasObstacles && grid.obstacleForce(ax + origin[0], ay + origin[1], azp + origin[2]).blocked) &&
+              !(wood && crossesWood(wood, j, [ax, ay, azp], 1.25 * clearance, clearance, review));
+            if (!fitsLate(nx, ny, nz)) {
+              const alt = review > 0 && wood ? annualPath(position(j), exDir1, length, az, review, fitsLate) : undefined;
+              if (!alt) continue;
+              [nx, ny, nz] = alt;
             }
             const child = appendChild(j, nx, ny, nz, inherited, wO[j] + 1, wSky[j], az, 1);
             if (child >= 0) {
@@ -4843,8 +5206,8 @@ function extractCambiumTree(
               // Retire the shared priority only after a complete fork.
               if (generation === 1 && wKids[j] === 2) reserve[p] = 0;
               registerPostNode(child);
-              competition?.claim(nx, ny, nz);
-              if (space?.strength) space.claim(nx, ny, nz);
+              competition?.claim(nx, ny, nz, wL[child]);
+              if (space?.strength) space.claim(nx, ny, nz, wL[child]);
             }
           }
         }
@@ -4892,6 +5255,126 @@ function extractCambiumTree(
       if (limb === j) limbMaxReach[j] = 0;
       const reach = len3(wX[j] - wX[limb], wY[j] - wY[limb], wZ[j] - wZ[limb]);
       limbMaxReach[limb] = Math.max(limbMaxReach[limb], reach);
+    }
+  }
+  let filigreeMicro: Uint8Array | undefined;
+  if (filigree > 0 && n < capacity - 16) {
+    // Progressive 3-generation delicate outer winter twig filigree (`r <= 13 mm` ribbons)
+    const filRng = new Random(hashSeed(arena.seed) ^ 0x6f19b3c5);
+    filigreeMicro = new Uint8Array(capacity);
+    const filEnd = Math.min(capacity - 16, n + filigreeBudget);
+    const filWood = review > 0 ? buildWoodIndex(n) : undefined;
+    postBucket.fill(-1);
+    postNext.fill(-1, 0, capacity);
+    postInited.fill(0, 0, capacity);
+    for (let j = 1; j < n; j++) {
+      if (wState[j] === 1 && wO[j] >= 1) registerPostNode(j);
+    }
+    const maxFilDist = Math.max(0.12, 0.18 * shootScale * clamp(dna.matureHeight / 14, 0.55, 1.05));
+    const maxStubR = 0.036 * (0.55 + 0.45 * clamp(dna.matureHeight / 18, 0.3, 1.4));
+    const arch = dna.boughArch ?? 0;
+    const irreg = dna.boughIrregularity ?? 0;
+    const subDivFil = dna.limbSubdivision ?? 0;
+    const coniferPlumeFil = !isDecurrentFiligree && subDivFil > 0.25;
+    const opp = dna.phyllotaxis === "opposite";
+    const filAngle = coniferPlumeFil
+      ? clamp(dna.branchAngleDeg * 0.72, 36, 58) * DEG
+      : clamp(dna.branchAngleDeg * 0.82, 28, 56) * DEG;
+    const microFloor = Math.max(minFloor, 0.14 * maxOldY);
+    const passLen = coniferPlumeFil ? [0.28, 0.20, 0.14] : [0.36, 0.27, 0.19];
+    let passFrom = 1;
+    let passTo = n;
+    for (let gen = 0; gen < 3 && n < filEnd; gen++) {
+      const genStart = n;
+      const forkProb = clamp(filigree * (gen === 0 ? 0.96 : gen === 1 ? 0.88 : (subDivFil > 0.40 ? 0.48 : 0.74)), 0, 1);
+      const sepDist = maxFilDist * (gen === 0 ? 1.0 : gen === 1 ? 0.82 : 0.68) * (coniferPlumeFil ? 0.78 : 1);
+      const rCap = coniferPlumeFil
+        ? (gen === 0 ? 0.010 : gen === 1 ? 0.0072 : 0.0052)
+        : (gen === 0 ? 0.014 : gen === 1 ? 0.010 : 0.0072);
+      for (let j = passFrom; j < passTo && n < filEnd; j++) {
+        const isTerminal = wKids[j] === 0;
+        const isSubLat = gen === 0 && wKids[j] === 1 && wO[j] >= (coniferPlumeFil ? 2 : 1) && wO[j] <= 3 && wSky[j] > 0.34;
+        if (wState[j] !== 1 || (!isTerminal && !isSubLat) || wO[j] < (coniferPlumeFil ? 2 : 1)) continue;
+        if (wSky[j] < (gen === 0 ? 0.18 : 0.24)) continue;
+        if (gen === 0 && curtain && wO[j] >= dna.curtainOrder && wY[j] < maxOldY * (0.48 + 0.14 * air)) continue;
+        if ((swoopEx > 0 || coniferPlumeFil) && wY[j] > maxOldY * 0.88) continue;
+        if (gen === 0 && ((wR[j] > maxStubR && wY[j] < maxOldY * 0.35) || (subDivFil > 0.25 && wR[j] > 0.026))) continue;
+        if (!filRng.chance(isSubLat ? forkProb * 0.44 : forkProb)) continue;
+        const p = wP[j];
+        if (p >= 0) normInto(wX[j] - wX[p], wY[j] - wY[p], wZ[j] - wZ[p], exDir0);
+        else { exDir0[0] = 0; exDir0[1] = 1; exDir0[2] = 0; }
+        const baseStep = passLen[gen] * effLenScale * (dna.isMonocotPalm ? 0.5 : 1);
+        const plane = coniferPlumeFil
+          ? Math.atan2(exDir0[2], exDir0[0])
+          : wAz[j] + (opp ? 0 : dna.divergenceDeg * DEG) + filRng.range(-0.65, 0.65);
+        const branchCount = isSubLat && !opp ? 1 : 2;
+        for (let f = 0; f < branchCount && n < filEnd; f++) {
+          let az: number;
+          let splay: number;
+          if (coniferPlumeFil) {
+            const sideSign = isSubLat ? ((j & 1) === 0 ? 1 : -1) : (f === 0 ? 1 : -1);
+            const hl = len2(exDir0[0], exDir0[2]);
+            const hx = hl > 1e-4 ? -exDir0[2] / hl : 1;
+            const hz = hl > 1e-4 ? exDir0[0] / hl : 0;
+            const splayAng = (0.76 + filRng.range(-0.14, 0.14)) * sideSign;
+            const cs = Math.cos(splayAng);
+            const ss = Math.sin(splayAng);
+            const flatY = clamp(exDir0[1] * 0.38 + 0.04, -0.10, 0.16);
+            normInto(exDir0[0] * cs + hx * ss, flatY, exDir0[2] * cs + hz * ss, exDir1);
+            az = Math.atan2(exDir1[2], exDir1[0]);
+            splay = filAngle;
+          } else {
+            az = isSubLat
+              ? plane + (j & 1 ? 1.35 : -1.35) + filRng.range(-0.35, 0.35)
+              : opp ? plane + (f ? Math.PI : 0) + filRng.range(-0.22, 0.22) : plane + (f ? Math.PI + filRng.range(-0.45, 0.45) : 0);
+            splay = isSubLat
+              ? filAngle * filRng.range(0.85, 1.25)
+              : opp
+                ? filAngle * filRng.range(0.62, 1.05)
+                : filAngle * (f === 0 ? filRng.range(0.24, 0.54) : filRng.range(0.76, 1.18));
+            coneDirInto(exDir0[0], exDir0[1], exDir0[2], splay * (1 + irreg * filRng.range(-0.25, 0.28)), az, exDir1);
+            if (swoopEx > 0) {
+              const targetFlatY = clamp(exDir0[1] * 0.35 + 0.04 * swoopEx, -0.14, 0.18);
+              normInto(exDir1[0], mix(exDir1[1], targetFlatY, 0.75 * swoopEx), exDir1[2], exDir1);
+            } else if (arch > 0.15) {
+              const droopPull = -0.16 * arch * (gen + 1) * clamp(wY[j] / Math.max(1, maxOldY), 0.25, 1.0);
+              normInto(exDir1[0], exDir1[1] + droopPull, exDir1[2], exDir1);
+            }
+          }
+          const len = baseStep * (isSubLat ? 0.96 : f === 0 ? 1.08 : 0.78) * filRng.range(0.78, 1.24) * (1 + irreg * filRng.range(-0.25, 0.25));
+          let nx = wX[j] + exDir1[0] * len;
+          let ny = wY[j] + exDir1[1] * len;
+          let nz = wZ[j] + exDir1[2] * len;
+          const rRatio = isSubLat ? 0.46 : f === 0 ? 0.70 : 0.54;
+          const rChild = Math.min(rCap, Math.max(minTipR * 1.45, wR[j] * rRatio));
+          const rBase = Math.min(wR[j], 1.25 * rChild);
+          const fitsFil = (ax: number, ay: number, azp: number): boolean => {
+            if (ay < microFloor || ay > maxOldY * 1.01 || (activePostFilter && hasNearbyTip(ax, ay, azp, sepDist, j, wL[j]))) return false;
+            if (!filWood) return true;
+            const a: Point = [wX[j], wY[j], wZ[j]];
+            const pad = review * fineReserveRef * 2.0;
+            for (const e of filWood.near(a, [ax, ay, azp], Math.max(rBase, rChild) + pad)) {
+              if (collar5(j, e.to)) continue;
+              const room = review * (0.14 * Math.max(e.r0, e.r1) + 0.12 * fineReserveRef);
+              if (separation(a, [ax, ay, azp], rBase + room, rChild + room, e) < 0) return false;
+            }
+            return true;
+          };
+          if (!fitsFil(nx, ny, nz)) {
+            const alt = filWood ? annualPath([wX[j], wY[j], wZ[j]], exDir1, len, az, review, fitsFil) : undefined;
+            if (!alt) continue;
+            [nx, ny, nz] = alt;
+          }
+          const c = appendChild(j, nx, ny, nz, rChild, Math.min(6, wO[j] + 1), Math.max(0.24, wSky[j] * 0.96), az, gen === 0 ? 1 : 0, rRatio);
+          if (c < 0) break;
+          filigreeMicro[c] = gen === 0 ? 1 : 2;
+          registerPostNode(c);
+          filWood?.add({ a: [wX[j], wY[j], wZ[j]], b: [nx, ny, nz], r0: rBase, r1: rChild, tree: arena, from: j, to: c });
+        }
+      }
+      if (n === genStart) break;
+      passFrom = genStart;
+      passTo = n;
     }
   }
   const skX = wX.slice(0, n);
@@ -5018,19 +5501,32 @@ function extractCambiumTree(
     if (p >= 0 && nodeState[j] === 1 && skO[j] > skO[p]) hasLateralChild[p] = 1;
   }
 
+  const lobeDens = clamp(dna.foliageLobeDensity ?? 0, 0, 1);
   const statureSpray = clamp(0.86 + 0.22 * (dna.matureHeight / 20), 0.86, 1.16);
-  const sprayScaleBias = clamp((0.66 + 0.38 * dna.foliageDensity) * statureSpray, 0.76, 1.24);
+  const rawSprayScaleBias = clamp((0.66 + 0.38 * dna.foliageDensity) * statureSpray, 0.76, 1.24);
+  const sprayScaleBias = lobeDens > 0
+    ? mix(rawSprayScaleBias, clamp(0.84 + 0.28 * dna.foliageDensity, 0.84, 1.24), lobeDens)
+    : rawSprayScaleBias;
   const minKeepOrder = dna.apicalDominance >= 0.72 && dna.foliageRetentionYears >= 4 ? 1 : 2;
-  const minSkyCut = clamp(0.44 - 0.32 * dna.shadeTolerance, 0.14, 0.40);
-  const allowSubSprays = dna.foliageDensity >= 0.72;
+  const minSkyCut = lobeDens > 0
+    ? clamp(0.44 - 0.32 * dna.shadeTolerance - 0.08 * lobeDens, 0.12, 0.40)
+    : clamp(0.44 - 0.32 * dna.shadeTolerance, 0.14, 0.40);
+  const allowSubSprays = dna.foliageDensity >= 0.72 || lobeDens > 0.25;
   const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
   const isPlagioShelf = dna.phyllotaxis === "whorled" && dna.lateralPlagiotropism > 0.65;
   const brachyYears = Math.round(
-    clamp(1.4 + 0.50 * dna.foliageRetentionYears + 1.0 * dna.reiterationRate + 0.55 * dna.shadeTolerance, 2, 4),
+    lobeDens > 0
+      ? clamp(1.4 + 0.50 * dna.foliageRetentionYears + 1.0 * dna.reiterationRate + 0.55 * dna.shadeTolerance + 0.8 * lobeDens, 2, 5)
+      : clamp(1.4 + 0.50 * dna.foliageRetentionYears + 1.0 * dna.reiterationRate + 0.55 * dna.shadeTolerance, 2, 4),
   );
-  const brachySkyMin = clamp(0.32 - 0.16 * dna.shadeTolerance, 0.16, 0.30);
-  const brachySpacing = clamp(0.40 - 0.08 * dna.shadeTolerance - 0.08 * dna.reiterationRate, 0.26, 0.38);
-  const enableBrachy = dna.apicalDominance < 0.72 && !isExcurrentWhorled && dna.curtainLength < 0.8;
+  const brachySkyMin = lobeDens > 0
+    ? clamp(0.32 - 0.16 * dna.shadeTolerance - 0.10 * lobeDens, 0.12, 0.30)
+    : clamp(0.32 - 0.16 * dna.shadeTolerance, 0.16, 0.30);
+  const brachySpacing = lobeDens > 0
+    ? clamp(0.40 - 0.08 * dna.shadeTolerance - 0.08 * dna.reiterationRate - 0.14 * lobeDens, 0.14, 0.38)
+    : clamp(0.40 - 0.08 * dna.shadeTolerance - 0.08 * dna.reiterationRate, 0.26, 0.38);
+  const enableBrachy = (dna.apicalDominance < 0.72 && !isExcurrentWhorled && dna.curtainLength < 0.8) ||
+    (lobeDens > 0.25 && dna.curtainLength < 0.8);
 
   // Spatial tip-territory hash for moderate spray-breadth expansion on uncrowded outer shoots & spaced brachyblasts
   const useTipHash = dna.apicalDominance < 0.72 && !isExcurrentWhorled;
@@ -5054,6 +5550,53 @@ function extractCambiumTree(
       brachyNext.fill(-1, 0, n);
     }
   }
+
+  const boughCell = Math.max(0.30, Math.min(0.85, 0.042 * maxSkY));
+  const invBoughCell = 1 / boughCell;
+  const boughGrid: Map<number, number[]> | undefined = shy > 0 ? new Map<number, number[]>() : undefined;
+  const boughKey = (ix: number, iy: number, iz: number) =>
+    Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791);
+  if (boughGrid) {
+    for (let j = 1; j < n; j++) {
+      if (nodeState[j] !== 1 || skO[j] < 1) continue;
+      const k = boughKey(Math.floor(skX[j] * invBoughCell), Math.floor(skY[j] * invBoughCell), Math.floor(skZ[j] * invBoughCell));
+      let bin = boughGrid.get(k);
+      if (!bin) boughGrid.set(k, (bin = []));
+      bin.push(j);
+    }
+  }
+  const boughProxInfo = (px: number, py: number, pz: number, dx: number, dy: number, dz: number, lenScale: number, myLimb: number) => {
+    if (!boughGrid) return { prox: 0, ax: 0, az: 0 };
+    const rad = boughCell * (0.65 + 0.50 * shy);
+    const rad2 = rad * rad;
+    let bestD2 = rad2, sumAx = 0, sumAz = 0;
+    for (const frac of [0.15, 0.55]) {
+      const qx = px + frac * lenScale * dx, qy = py + frac * lenScale * dy, qz = pz + frac * lenScale * dz;
+      const cx = Math.floor(qx * invBoughCell), cy = Math.floor(qy * invBoughCell), cz = Math.floor(qz * invBoughCell);
+      for (let ddy = -1; ddy <= 1; ddy++) {
+        for (let ddz = -1; ddz <= 1; ddz++) {
+          for (let ddx = -1; ddx <= 1; ddx++) {
+            const cellBin: number[] | undefined = boughGrid.get(boughKey(cx + ddx, cy + ddy, cz + ddz));
+            if (!cellBin) continue;
+            for (let m = 0; m < cellBin.length; m++) {
+              const cur = cellBin[m];
+              if (skL[cur] === myLimb) continue;
+              const vx = qx - skX[cur], vy = qy - skY[cur], vz = qz - skZ[cur];
+              const d2 = vx * vx + vy * vy + vz * vz;
+              if (d2 < rad2) {
+                if (d2 < bestD2) bestD2 = d2;
+                const inv = 1 / (0.1 + d2);
+                sumAx += vx * inv;
+                sumAz += vz * inv;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (bestD2 >= rad2) return { prox: 0, ax: 0, az: 0 };
+    return { prox: clamp(1 - Math.sqrt(bestD2) / rad, 0, 1), ax: sumAx, az: sumAz };
+  };
 
   const countNearbyTips = (j: number): number => {
     if (!useTipHash) return 3;
@@ -5168,13 +5711,18 @@ function extractCambiumTree(
     const limbReach = limbMaxReach[skL[j]];
     const reachScale = clamp(limbReach / refReach, 0.18, 1.04);
     const upperAllowance = dna.apicalDominance < 0.72 ? smoothstep01((hFrac - 0.68) / 0.25) * 0.48 : 0;
-    const effReachScale = clamp(Math.max(reachScale, upperAllowance), dna.apicalDominance < 0.72 ? 0.30 : 0.18, 1.04);
+    const effReachScale = clamp(Math.max(reachScale, upperAllowance), dna.apicalDominance < 0.72 ? (lobeDens > 0 ? 0.42 : 0.30) : (lobeDens > 0 ? 0.34 : 0.18), 1.04);
 
     const isCurtainSeg = dna.curtainLength > 0.35 && skO[j] >= dna.curtainOrder;
-    if (dna.curtainLength > 1.2 && skY[j] < 1.65) continue;
-    const isYoungLateral = skO[j] >= minKeepOrder && (wYoung[j] === 1 || isCurtainSeg) && (effReachScale > 0.34 || isCurtainSeg);
+    if (dna.curtainLength > 1.2 && skY[j] < (air > 0 ? mix(1.65, maxSkY * 0.22, air) : 1.65)) continue;
+    if (air > 0 && isCurtainSeg && !isTip && sky < 0.68) {
+      if (((hashSeed(j * 37 + arena.seed) >>> 0) / 0x100000000) < 0.44 * air * (1 - 0.35 * sky)) continue;
+    }
+    const microTier = filigreeMicro ? filigreeMicro[j] : 0;
+    if (microTier > 0 && !isTip && !(lobeDens > 0.35 && microTier === 1 && skO[j] <= 4)) continue;
+    const isYoungLateral = skO[j] >= minKeepOrder && (wYoung[j] === 1 || isCurtainSeg || (lobeDens > 0.25 && skO[j] >= 2)) && (effReachScale > (lobeDens > 0 ? 0.20 : 0.34) || isCurtainSeg);
     const isBrachySpur =
-      !isYoungLateral && enableBrachy && !isTip && skO[j] >= 1 && skO[j] <= 4 && (skO[j] >= 2 || !hasLateralChild[j]) && wAge[j] >= 1 && wAge[j] <= brachyYears && sky >= brachySkyMin && effReachScale > 0.26;
+      !isYoungLateral && enableBrachy && !isTip && skO[j] >= 1 && skO[j] <= 4 && (skO[j] >= 2 || !hasLateralChild[j]) && wAge[j] >= 1 && wAge[j] <= brachyYears && sky >= brachySkyMin && effReachScale > (lobeDens > 0 ? 0.18 : 0.26);
     if (!isTip && !isYoungLateral && !isBrachySpur) continue;
     let effMinSky = isBrachySpur ? brachySkyMin : minSkyCut;
     if (dna.undersideLift > 0.145 && dna.basitony < 0.45) {
@@ -5197,47 +5745,78 @@ function extractCambiumTree(
           ? 1 + (0.12 + 0.13 * crowdOpen) * clamp((sky - 0.24) / 0.54, 0, 1)
           : 1.0;
       const cleftTrim = 1 - 0.20 * crossProx * dna.subCrownClumping;
+      const tipShy = boughProxInfo(skX[j], skY[j], skZ[j], exDir0[0], exDir0[1], exDir0[2], 0.45 * effReachScale, skL[j]);
+      const shyScale = shy > 0 ? 1 - 0.32 * shy * tipShy.prox : 1;
+      const airScale = air > 0 && isCurtainSeg ? 1 - 0.24 * air : 1;
+      const filScale = microTier === 1 ? 0.86 : microTier >= 2 ? 0.74 : 1;
+      const maxTipScale = lobeDens > 0 ? mix(1.74, 1.52, lobeDens) : 1.74;
+      const minTipScale = lobeDens > 0 ? mix(0.22, 0.45, lobeDens) : 0.22;
       const mainScale = clamp(
-        (0.92 + 0.36 * sky) * (0.9 + 0.2 * rng.next()) * sprayScaleBias * effReachScale * territoryBoost * cleftTrim,
-        0.22,
-        1.74,
+        (0.92 + 0.36 * sky) * (0.9 + 0.2 * rng.next()) * sprayScaleBias * effReachScale * territoryBoost * cleftTrim * shyScale * airScale * filScale,
+        minTipScale,
+        maxTipScale,
       );
-      pushRawTwig(j, skX[j], skY[j], skZ[j], exDir0[0], exDir0[1], exDir0[2], sky, mainScale, skR[j], rng.next(), 2);
-      const inLongCurtain = dna.curtainLength > 1.05 && skO[j] >= dna.curtainOrder;
-      if (allowSubSprays && !inLongCurtain && effReachScale > 0.34) {
-        const subCount = sky > 0.34 && !(crossProx > 0.55 && dna.subCrownClumping > 0.45) ? 2 : 1;
-        for (let sIdx = 0; sIdx < subCount; sIdx++) {
-          if (isPlagioShelf || dna.apicalDominance < 0.72) {
-            const hl = len2(exDir0[0], exDir0[2]);
-            const hx = hl > 1e-4 ? -exDir0[2] / hl : 1;
-            const hz = hl > 1e-4 ? exDir0[0] / hl : 0;
-            const sideSign = sIdx === 0 ? 1 : -1;
-            const splay = ((isPlagioShelf ? 0.68 : 0.78) + rng.range(-0.10, 0.12)) * sideSign;
-            const cs = Math.cos(splay);
-            const ss = Math.sin(splay);
-            const dySub = isPlagioShelf ? exDir0[1] * 0.65 - 0.08 * dna.sprayHang : exDir0[1] * 0.78 + rng.range(-0.08, 0.14);
-            normInto(exDir0[0] * cs + hx * ss, dySub, exDir0[2] * cs + hz * ss, exDir1);
-          } else {
-            const azOff = wAz[j] + (sIdx === 0 ? 2.1 : -2.1) + rng.range(-0.35, 0.35);
-            coneDirInto(exDir0[0], exDir0[1], exDir0[2], (40 + rng.range(-8, 16)) * DEG, azOff, exDir1);
-          }
-          const back = p >= 0 ? 0.14 + 0.18 * rng.next() : 0;
-          pushRawTwig(
-            j,
-            p >= 0 ? skX[j] + (skX[p] - skX[j]) * back : skX[j],
-            p >= 0 ? skY[j] + (skY[p] - skY[j]) * back : skY[j],
-            p >= 0 ? skZ[j] + (skZ[p] - skZ[j]) * back : skZ[j],
-            exDir1[0],
-            exDir1[1],
-            exDir1[2],
-            sky,
-            clamp(mainScale * rng.range(0.74, 0.94), 0.20, 1.56),
-            skR[j] * 0.85,
-            rng.next(),
-            0,
-          );
+      let tipDx = exDir0[0], tipDy = exDir0[1], tipDz = exDir0[2];
+      if (shy > 0 && tipShy.prox > 0.20) {
+        const aLen = len2(tipShy.ax, tipShy.az);
+        if (aLen > 1e-6) {
+          const push = 0.28 * shy * tipShy.prox / aLen;
+          normInto(tipDx + tipShy.ax * push, tipDy, tipDz + tipShy.az * push, exDir2);
+          tipDx = exDir2[0]; tipDy = exDir2[1]; tipDz = exDir2[2];
         }
-      } else if (inLongCurtain && dna.foliageDensity >= 1.0 && sky > 0.32) {
+      }
+      const arch = dna.boughArch ?? 0;
+      if (arch > 0.35 && dna.curtainLength > 0.35 && skO[j] >= 2) {
+        const w = clamp((arch - 0.35) * 1.4, 0, 0.88);
+        const targetDy = -0.60 - 0.30 * arch;
+        normInto(tipDx * (1 - 0.25 * w), tipDy + (targetDy - tipDy) * w, tipDz * (1 - 0.25 * w), exDir2);
+        tipDx = exDir2[0]; tipDy = exDir2[1]; tipDz = exDir2[2];
+      }
+      pushRawTwig(j, skX[j], skY[j], skZ[j], tipDx, tipDy, tipDz, sky, mainScale, skR[j], rng.next(), 2);
+      const inLongCurtain = dna.curtainLength > 1.05 && skO[j] >= dna.curtainOrder;
+      if (allowSubSprays && !inLongCurtain && effReachScale > (lobeDens > 0 ? 0.22 : 0.34) && (!microTier || sky > 0.36)) {
+        const subCount = microTier
+          ? (lobeDens > 0.45 && sky > 0.34 ? 2 : 1)
+          : (sky > 0.34 && !(crossProx > 0.55 && dna.subCrownClumping > 0.45) ? (lobeDens > 0.45 && sky > 0.34 ? 3 : 2) : 1);
+        const trimCut = Math.max(0.20, 0.58 - 0.38 * shy);
+        for (let sIdx = 0; sIdx < subCount; sIdx++) {
+          const calcSubDir = (tuck: number) => {
+            if (isPlagioShelf || dna.apicalDominance < 0.72) {
+              const hl = len2(exDir0[0], exDir0[2]);
+              const hx = hl > 1e-4 ? -exDir0[2] / hl : 1;
+              const hz = hl > 1e-4 ? exDir0[0] / hl : 0;
+              const sideSign = sIdx === 0 ? 1 : sIdx === 1 ? -1 : (j & 1 ? 1 : -1);
+              const splay = ((isPlagioShelf ? 0.68 : 0.78) + rng.range(-0.10, 0.12)) * sideSign * tuck * (sIdx === 2 ? 0.48 : 1);
+              const cs = Math.cos(splay);
+              const ss = Math.sin(splay);
+              const dySub = isPlagioShelf ? exDir0[1] * 0.65 - 0.08 * dna.sprayHang : exDir0[1] * 0.78 + rng.range(-0.08, 0.14) + (sIdx === 2 ? 0.22 : 0);
+              normInto(exDir0[0] * cs + hx * ss, dySub, exDir0[2] * cs + hz * ss, exDir1);
+            } else {
+              const azOff = wAz[j] + (sIdx === 0 ? 2.1 : sIdx === 1 ? -2.1 : 0.4) * tuck + rng.range(-0.35, 0.35) * tuck;
+              coneDirInto(exDir0[0], exDir0[1], exDir0[2], (40 + rng.range(-8, 16)) * tuck * DEG, azOff, exDir1);
+            }
+          };
+          calcSubDir(1);
+          const back = p >= 0 ? 0.14 + 0.18 * rng.next() : 0;
+          const sx = p >= 0 ? skX[j] + (skX[p] - skX[j]) * back : skX[j];
+          const sy = p >= 0 ? skY[j] + (skY[p] - skY[j]) * back : skY[j];
+          const sz = p >= 0 ? skZ[j] + (skZ[p] - skZ[j]) * back : skZ[j];
+          const subScale = clamp(mainScale * rng.range(0.74, 0.94), lobeDens > 0 ? mix(0.20, 0.40, lobeDens) : 0.20, lobeDens > 0 ? mix(1.56, 1.40, lobeDens) : 1.56);
+          if (shy > 0 && arena.shyStats) {
+            arena.shyStats.sprayChecks++;
+            let subProx = boughProxInfo(sx, sy, sz, exDir1[0], exDir1[1], exDir1[2], subScale * 0.6, skL[j]).prox;
+            if (subProx > trimCut) {
+              calcSubDir(0.42);
+              subProx = boughProxInfo(sx, sy, sz, exDir1[0], exDir1[1], exDir1[2], subScale * 0.6, skL[j]).prox;
+              if (subProx > trimCut) {
+                arena.shyStats.sprayTrimmed++;
+                continue;
+              }
+            }
+          }
+          pushRawTwig(j, sx, sy, sz, exDir1[0], exDir1[1], exDir1[2], sky, subScale, skR[j] * 0.85, rng.next(), 0);
+        }
+      } else if (inLongCurtain && air < 0.35 && dna.foliageDensity >= 1.0 && sky > 0.32) {
         const offAng = wAz[j] + rng.range(-1.2, 1.2);
         pushRawTwig(
           j,
@@ -5275,7 +5854,24 @@ function extractCambiumTree(
           ? 1 + (0.10 + 0.10 * clamp(1 - nearTips / 4, 0, 1))
           : 1.0;
       const cleftTrim = 1 - 0.16 * crossProx * dna.subCrownClumping;
-      const scale = clamp((0.84 + 0.34 * sky) * (0.86 + 0.22 * rng.next()) * sprayScaleBias * effReachScale * territoryBoost * cleftTrim, 0.20, 1.52);
+      const airLatScale = air > 0 && isCurtainSeg ? 1 - 0.30 * air : 1;
+      const maxLatScale = lobeDens > 0 ? mix(1.52, 1.38, lobeDens) : 1.52;
+      const scale = clamp((0.84 + 0.34 * sky) * (0.86 + 0.22 * rng.next()) * sprayScaleBias * effReachScale * territoryBoost * cleftTrim * airLatScale, lobeDens > 0 ? mix(0.20, 0.40, lobeDens) : 0.20, maxLatScale);
+      if (shy > 0 && arena.shyStats) {
+        arena.shyStats.sprayChecks++;
+        const latCut = Math.max(0.22, 0.62 - 0.38 * shy);
+        const latProx = boughProxInfo(skX[j], skY[j], skZ[j], exDir1[0], exDir1[1], exDir1[2], scale * 0.6, skL[j]);
+        if (latProx.prox > latCut) {
+          const aLen = len2(latProx.ax, latProx.az);
+          if (aLen > 1e-6) {
+            normInto(exDir1[0] + (latProx.ax / aLen) * 0.5, exDir1[1], exDir1[2] + (latProx.az / aLen) * 0.5, exDir1);
+          }
+          if (boughProxInfo(skX[j], skY[j], skZ[j], exDir1[0], exDir1[1], exDir1[2], scale * 0.6, skL[j]).prox > latCut) {
+            arena.shyStats.sprayTrimmed++;
+            continue;
+          }
+        }
+      }
       pushRawTwig(j, skX[j], skY[j], skZ[j], exDir1[0], exDir1[1], exDir1[2], sky, scale, skR[j], rng.next(), 1);
     } else {
       // Spaced sunlit 2-4-year brachyblast short-shoot sprays along older Order 1-4 wood
@@ -5294,14 +5890,17 @@ function extractCambiumTree(
         const sideSign = spurCount === 2 ? (sp === 0 ? 0 : 1) : (j & 1);
         const flankAz = (sideSign === 0 ? -0.34 : Math.PI + 0.34) + rng.range(-0.22, 0.22);
         coneDirInto(exDir0[0], exDir0[1], exDir0[2], (46 + rng.range(-8, 12)) * DEG, flankAz, exDir1);
-        const scale = clamp((0.82 + 0.30 * sky) * ageFade * sprayScaleBias * effReachScale * territoryBoost, 0.22, 1.52);
+        const scale = clamp((0.82 + 0.30 * sky) * ageFade * sprayScaleBias * effReachScale * territoryBoost, lobeDens > 0 ? mix(0.22, 0.40, lobeDens) : 0.22, lobeDens > 0 ? mix(1.52, 1.38, lobeDens) : 1.52);
         pushRawTwig(j, skX[j], skY[j], skZ[j], exDir1[0], exDir1[1], exDir1[2], sky, scale, skR[j] * 0.80, rng.next(), 1);
       }
     }
   }
 
   // Cap extreme twig counts cleanly by continuous `foliageDensity` while guaranteeing every terminal tip stays clothed
-  const maxTwigs = Math.round(clamp(1850 + 3100 * dna.foliageDensity, 2100, 6400));
+  const baseMaxTwigs = Math.round(clamp(1850 + 3100 * dna.foliageDensity, 2100, 6400));
+  const lobeMaxTwigs = lobeDens > 0 ? Math.round(mix(baseMaxTwigs, clamp(3800 + 3800 * dna.foliageDensity, 4000, 9600), lobeDens)) : baseMaxTwigs;
+  const rawMaxTwigs = lobeMaxTwigs;
+  const maxTwigs = curtain && air > 0 ? Math.round(rawMaxTwigs * (1 - 0.24 * air)) : rawMaxTwigs;
   let selIdx: Int32Array | null = null;
   const cohesion = curtain ? 0 : clamp(dna.shootCohesion || 0, 0, 1);
   const sprays = {
@@ -5409,6 +6008,11 @@ function extractCambiumTree(
       isCurtainTwig && !isLeaderTip
         ? smoothstep01((dna.sprayHang - 0.55) / 0.38) * smoothstep01((dna.curtainLength - 0.5) / 0.9) * smoothstep01((dna.leafDroop - 0.35) / 0.45)
         : 0;
+    const hangPlumb =
+      (dna.foliageLobeDensity ?? 0) > 0 && dna.leafDroop >= 0.40 && dna.sprayHang >= 0.40 && !isLeaderTip
+        ? clamp((dna.foliageLobeDensity ?? 0) * smoothstep01((dna.sprayHang - 0.35) / 0.50) * (0.42 + 0.48 * dna.leafDroop), 0, 0.84)
+        : 0;
+    const effPlumb = Math.max(plumb, hangPlumb);
     const dyAdj = isLeaderTip
       ? Math.max(0.75, twDy + pitch)
       : isCurtainTwig || hang > 0.45
@@ -5425,7 +6029,7 @@ function extractCambiumTree(
     let dxv = raw0;
     let dyv = raw1;
     let dzv = raw2;
-    if (plumb > 0.01) {
+    if (effPlumb > 0.01) {
       const p0 = outDx * 0.18;
       const p1 = -0.98;
       const p2 = outDz * 0.18;
@@ -5433,9 +6037,9 @@ function extractCambiumTree(
       const pn0 = pLen > 1e-9 ? p0 / pLen : 0;
       const pn1 = pLen > 1e-9 ? p1 / pLen : 1;
       const pn2 = pLen > 1e-9 ? p2 / pLen : 0;
-      const mx = raw0 * (1 - plumb) + pn0 * plumb;
-      const my = raw1 * (1 - plumb) + pn1 * plumb;
-      const mz = raw2 * (1 - plumb) + pn2 * plumb;
+      const mx = raw0 * (1 - effPlumb) + pn0 * effPlumb;
+      const my = raw1 * (1 - effPlumb) + pn1 * effPlumb;
+      const mz = raw2 * (1 - effPlumb) + pn2 * effPlumb;
       const mLen = len3(mx, my, mz);
       if (mLen > 1e-9) {
         dxv = mx / mLen;
@@ -5525,13 +6129,18 @@ function extractCambiumTree(
   // Compute sub-crown lobe bent normals & outer-shell weighting for volumetric multi-scatter shading & module clefts
   if (tc > 0) {
     const lobeId = exLobeId;
+    const lobeOrder2MinR = lobeDens > 0 ? mix(0.016, 0.007, lobeDens) : 0.016;
+    const lobeOrder3MinR = lobeDens > 0 ? 0.005 : 99;
+    const minLobeCount = lobeDens > 0 ? 6 : 10;
     lobeId[0] = 0;
     for (let j = 1; j < n; j++) {
       const p = skP[j];
       if (skO[j] <= 1) {
         lobeId[j] = skL[j];
       } else if (skO[j] === 2) {
-        lobeId[j] = p >= 0 && skO[p] === 2 ? lobeId[p] : p >= 0 && skO[p] === 1 && skR[j] >= 0.016 ? j : skL[j];
+        lobeId[j] = p >= 0 && skO[p] === 2 ? lobeId[p] : p >= 0 && skO[p] === 1 && skR[j] >= lobeOrder2MinR ? j : skL[j];
+      } else if (lobeDens > 0 && skO[j] === 3) {
+        lobeId[j] = p >= 0 && skO[p] === 3 ? lobeId[p] : p >= 0 && skO[p] === 2 && skR[j] >= lobeOrder3MinR ? j : lobeId[p];
       } else {
         lobeId[j] = p >= 0 ? lobeId[p] : skL[j];
       }
@@ -5550,7 +6159,7 @@ function extractCambiumTree(
     for (let k = 0; k < tc; k++) {
       const skIdx = twigs.nodeIndex[k];
       let lid = lobeId[skIdx];
-      if (sumC[lid] < 10) {
+      if (sumC[lid] < minLobeCount) {
         lid = skL[skIdx];
         lobeId[skIdx] = lid;
       }
@@ -5563,7 +6172,8 @@ function extractCambiumTree(
       sumC[lobeId[twigs.nodeIndex[k]]]++;
     }
     const crownMidY = 0.5 * (crownBase + height);
-    const clumpW = clamp(0.50 + 0.45 * dna.subCrownClumping, 0.42, 0.88);
+    const rawClumpW = clamp(0.50 + 0.45 * dna.subCrownClumping, 0.42, 0.88);
+    const clumpW = lobeDens > 0 ? mix(rawClumpW, clamp(0.68 + 0.22 * lobeDens, 0.65, 0.90), lobeDens) : rawClumpW;
     for (let k = 0; k < tc; k++) {
       const skIdx = twigs.nodeIndex[k];
       const lid = lobeId[skIdx];
@@ -5620,9 +6230,19 @@ function extractCambiumTree(
       : new Uint8Array(shadowSize * shadowSize * 4),
   };
 
+  const shySummary = arena.shyStats
+    ? {
+        shootChecks: arena.shyStats.shootChecks + (arena["plannedScaffold"]?.path?.space.stats.shootChecks ?? 0),
+        shootSteered: arena.shyStats.shootSteered + (arena["plannedScaffold"]?.path?.space.stats.shootSteered ?? 0),
+        sprayChecks: arena.shyStats.sprayChecks,
+        sprayTrimmed: arena.shyStats.sprayTrimmed,
+      }
+    : undefined;
+
   return {
     dna,
-    ...(scaffold ? { scaffold } : {}),
+    ...(scaffold ? { scaffold, scaffoldSlots: arena.mappedSlots(remap, oldN), liveScaffold: arena.liveScaffold() } : {}),
+    ...(shySummary ? { shyness: shySummary } : {}),
     seed: arena.seed,
     years,
     origin,
@@ -5687,6 +6307,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     arena = new TreeArena(dna, seed, origin, years, 9600, clearY, reqFoot, standEnclosed);
     sharedSingleArena = arena;
   }
+  arena.forecast = options?.forecast;
   const standSize: TreeSize | undefined = options?.targetSize ?? (options?.stand
     ? { height: dna.matureHeight, crownRadius: dna.matureHeight * 0.4, crownBase: dna.matureHeight * 0.22, trunkRadius: 0.35 }
     : undefined);
@@ -5700,7 +6321,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     grid.bake(options?.stand, standSize);
     const { maxTopY } = arena.senseLightAndSignals(grid, year, options?.windBias);
     arena.selfPrune(year, maxTopY);
-    arena.allocateAndGrow(year, maxTopY, grid, options?.windBias);
+    arena.allocateAndGrow(year, maxTopY, grid, options?.windBias, undefined, wood);
     arena.thicken(year);
     arena.applyGravityBend();
     arena.annualShoots?.grow(arena, arena.supportRadius!, year, grid, coneDir);

@@ -13,7 +13,8 @@ function unit(x: number, y: number, z: number): Direction {
 /** Vertical extent of the rounded crown above its equator, relative
  * to the span used for the current stage of growth. */
 export function crownDepthFraction(dna: CambiumDna): number {
-  return 0.48 + 0.22 * dna.roofFlattening;
+  const dome = dna.crownDomeTaper ?? 0;
+  return 0.48 + 0.22 * dna.roofFlattening + 0.24 * dome * (1 - 0.5 * dna.roofFlattening);
 }
 
 /** Crown-local exposure. At the apex the nearest free boundary is above
@@ -30,6 +31,10 @@ export class CrownSpace {
 
   // Only annual growth needs a 3D history in addition to the surface patches.
   private readonly branches?: Map<number, number>;
+  private readonly shyness: number;
+  private readonly shyScale: number;
+  private readonly owners?: Map<number, Map<number, number>>;
+  readonly stats = { shootChecks: 0, shootSteered: 0 };
 
   constructor(dna: CambiumDna, origin: Point, growing = false) {
     this.dna = dna;
@@ -42,6 +47,9 @@ export class CrownSpace {
     this.width = span * matureSpread(dna);
     this.depth = span * crownDepthFraction(dna);
     this.centre = height - this.depth;
+    this.shyness = dna.boughShyness ?? 0;
+    this.shyScale = 1 / Math.max(0.35, 0.11 * this.depth);
+    if (this.shyness > 0) this.owners = new Map();
   }
 
   // Project onto the crown ellipsoid. Branches below its equator compete
@@ -59,13 +67,52 @@ export class CrownSpace {
       4096 * Math.round(h * (h < 0 ? 16 : scale));
   }
 
+  private shyCell(ix: number, iy: number, iz: number): number {
+    return ix + 256 * iy + 65536 * iz;
+  }
+
+  private foreignPenalty(x: number, y: number, z: number, family: number): number {
+    if (!this.shyness || !this.owners || family <= 0) return 0;
+    const ix = Math.floor(x * this.shyScale);
+    const iy = Math.floor(y * this.shyScale);
+    const iz = Math.floor(z * this.shyScale);
+    let foreign = 0;
+    const tally = (key: number, weight: number) => {
+      const m = this.owners!.get(key);
+      if (!m) return;
+      for (const [f, count] of m) if (f !== family) foreign += count * weight;
+    };
+    tally(this.shyCell(ix, iy, iz), 1);
+    tally(this.shyCell(ix + 1, iy, iz), 0.30);
+    tally(this.shyCell(ix - 1, iy, iz), 0.30);
+    tally(this.shyCell(ix, iy + 1, iz), 0.30);
+    tally(this.shyCell(ix, iy - 1, iz), 0.30);
+    tally(this.shyCell(ix, iy, iz + 1), 0.30);
+    tally(this.shyCell(ix, iy, iz - 1), 0.30);
+    return this.shyness * Math.min(1.5, foreign * 0.45);
+  }
+
+  private coreBackSprayPenalty(x: number, y: number, z: number, d: Direction): number {
+    if (!this.shyness || y <= this.centre - 0.15 * this.depth) return 0;
+    const rH = Math.hypot(x, z);
+    if (rH <= 0.25 * this.width) return 0;
+    const inward = -(x * d[0] + z * d[2]) / rH;
+    return inward > 0.12 ? this.shyness * 1.15 * (inward - 0.12) : 0;
+  }
+
   /** Coordinates relative to the foot. Only accepted shoots reserve a patch. */
-  claim(x: number, y: number, z: number): void {
+  claim(x: number, y: number, z: number, family = 0): void {
     const k = this.patch(x, y, z);
     this.claims.set(k, (this.claims.get(k) ?? 0) + 1);
     if (this.branches) {
       const cell = this.cell(x, y, z);
       this.branches.set(cell, 1 + (this.branches.get(cell) ?? 0));
+    }
+    if (this.owners && family > 0) {
+      const ck = this.shyCell(Math.floor(x * this.shyScale), Math.floor(y * this.shyScale), Math.floor(z * this.shyScale));
+      let m = this.owners.get(ck);
+      if (!m) this.owners.set(ck, (m = new Map()));
+      m.set(family, (m.get(family) ?? 0) + 1);
     }
   }
 
@@ -77,7 +124,7 @@ export class CrownSpace {
   /** Choose an opening while there are still several seasons to reach it.
    * Sample installed shoots and the current sky, never future occupancy.
    * Return a change in unit bearing to carry down the lateral. */
-  opening(at: Point, span: Direction, seasons: number, field: LateralField): Direction | undefined {
+  opening(at: Point, span: Direction, seasons: number, field: LateralField, family = 0): Direction | undefined {
     const size = Math.hypot(...span);
     const branches = this.branches;
     if (!branches || size < 1e-6 || seasons <= 0) return;
@@ -87,6 +134,7 @@ export class CrownSpace {
     const strength = this.strength * Math.min(1, seasons / 3, size / (this.depth * 0.27));
     const score = (d: Direction) => {
       let value = dot(d, base);
+      let shyTerm = 0;
       for (const t of [0.5, 1]) {
         const u = x + t * size * d[0], v = y + t * size * d[1], w = z + t * size * d[2];
         const cell = this.cell(u, v, w);
@@ -95,21 +143,29 @@ export class CrownSpace {
         const reach = Math.hypot(u, w) / this.width;
         const rise = Math.max(0, (v - this.centre) / this.depth);
         const border = Math.hypot(reach, rise);
+        const shyPen = this.foreignPenalty(u, v, w, family) + (t === 1 ? this.coreBackSprayPenalty(x, y, z, d) : 0);
+        shyTerm += shyPen;
         value += strength * (2.2 / (2 + count) + (this.dna.lateralLight ?? 0) * sky * 0.36 -
-          2 * Math.max(0, border - 1));
+          2 * Math.max(0, border - 1)) - shyPen;
       }
-      return value;
+      return { value, shyTerm };
     };
-    let best = base, high = score(base);
+    const baseScore = score(base);
+    let best = base, high = baseScore.value, bestShy = baseScore.shyTerm;
+    if (this.shyness > 0) this.stats.shootChecks++;
     // Keep the planned bearing as the default. Offer less radial paths
-    // too, so competing laterals can occupy gaps inside the crown.
+    // unless boughShyness protects the inner core from back-spray.
+    const inwardPull = -0.22 * (1 - 0.85 * this.shyness);
+    const archBase = this.dna.boughArch ?? 0;
+    const archLift = archBase > 0.30 && base[1] < 0 ? -0.45 * archBase : 0;
     for (const turn of [-0.6, 0, 0.6]) for (const lift of [-0.35, 0.15, 0.65]) {
-      const d = unit(base[0] + strength * (-0.22 * outward[0] + turn * side[0]),
-        base[1] + strength * lift, base[2] + strength * (-0.22 * outward[2] + turn * side[2]));
-      const value = score(d);
-      if (value > high + 1e-9) { high = value; best = d; }
+      const d = unit(base[0] + strength * (inwardPull * outward[0] + turn * side[0]),
+        base[1] + strength * (lift + archLift), base[2] + strength * (inwardPull * outward[2] + turn * side[2]));
+      const s = score(d);
+      if (s.value > high + 1e-9) { high = s.value; best = d; bestShy = s.shyTerm; }
     }
     if (best === base) return;
+    if (this.shyness > 0 && bestShy < baseScore.shyTerm - 1e-4) this.stats.shootSteered++;
     return [best[0] - base[0], best[1] - base[1], best[2] - base[2]];
   }
 
@@ -128,7 +184,7 @@ export class CrownSpace {
   /** How much unoccupied crown can a growing tip reach in this direction?
    * Check both the next internode and the space beyond it. The first
    * sample prevents an empty distant patch drawing a tip through a crowd. */
-  roomAhead(at: Point, d: Direction, length: number): number {
+  roomAhead(at: Point, d: Direction, length: number, family = 0): number {
     if (!this.branches) return 0;
     let room = 0;
     for (const t of [1, 2.5]) {
@@ -138,7 +194,9 @@ export class CrownSpace {
       const count = this.branches.get(this.cell(x, y, z)) ?? 0;
       const edge = this.extent(x, y, z);
       const inside = Math.max(0, Math.min(1, (1.08 - edge) * 6));
-      room += inside * (0.35 * this.vacancy(x, y, z) + 0.65 / (1 + count));
+      const shyScale = Math.max(0.15, 1 - 0.55 * this.foreignPenalty(x, y, z, family) -
+        0.5 * (t === 1 ? this.coreBackSprayPenalty(at[0] - this.origin[0], at[1] - this.origin[1], at[2] - this.origin[2], d) : 0));
+      room += inside * shyScale * (0.35 * this.vacancy(x, y, z) + 0.65 / (1 + count));
     }
     return room * 0.5;
   }
@@ -156,30 +214,39 @@ export class CrownSpace {
 
   /** Fine buds keep their fork plane unless another tip has already
    * occupied that opening. Never spend another bud on a failed attempt. */
-  tip(x: number, y: number, z: number, d: Direction, length: number): Direction {
+  tip(x: number, y: number, z: number, d: Direction, length: number, family = 0): Direction {
     const normal = this.exposure(x, y, z);
     const light = this.dna.phototropism;
     const shoulder = this.strength * Math.min(1, Math.hypot(x, z) / (0.67 * this.width));
-    const lift = d[1] < 0.4 ? (light - 0.25 * d[1]) * (1 - shoulder) : 0;
+    const arch = this.dna.boughArch ?? 0;
+    const archRelax = arch > 0.20 ? 1 - Math.max(0, Math.min(1, (arch - 0.20) * 1.2)) : 1;
+    const lift = d[1] < 0.4 ? (light - 0.25 * d[1]) * (1 - shoulder) * archRelax : 0;
+    const droop = arch > 0.20 ? -arch * 0.48 * light : 0;
     const w = shoulder * light;
-    const base = unit(d[0] + w * normal[0], d[1] + w * normal[1] + lift, d[2] + w * normal[2]);
-    const free = (v: Direction) => this.vacancy(x + v[0] * length, y + v[1] * length, z + v[2] * length);
-    let best = base, score = free(base);
-    if (score === 1) return base;
+    const base = unit(d[0] + w * normal[0], d[1] + w * normal[1] + lift + droop, d[2] + w * normal[2]);
+    const free = (v: Direction) => {
+      const tx = x + v[0] * length, ty = y + v[1] * length, tz = z + v[2] * length;
+      return this.vacancy(tx, ty, tz) - 0.55 * (this.foreignPenalty(tx, ty, tz, family) + this.coreBackSprayPenalty(x, y, z, v));
+    };
+    const baseScore = free(base);
+    let best = base, score = baseScore;
+    if (score >= 1) return base;
+    if (this.shyness > 0) this.stats.shootChecks++;
     const side = unit(-z, 0, x);
     for (const sign of [-1, 1]) {
-      const turn = sign * 0.52 * shoulder;
+      const turn = sign * 0.52 * (shoulder + 0.45 * this.shyness * (1 - shoulder));
       const other = unit(base[0] + turn * side[0], base[1] - Math.abs(turn) * 0.2, base[2] + turn * side[2]);
       const value = free(other) - (1 - dot(other, base));
       if (value > score) { score = value; best = other; }
     }
+    if (this.shyness > 0 && best !== base && score > baseScore + 1e-4) this.stats.shootSteered++;
     return best;
   }
 
   /** Compare complete internodes, including the space that the next
    * division would need. Only installed wood claims space permanently. */
   choose(at: Point, heading: Direction, length: number, radius: number, parent: number,
-    daughters: Direction[], wood: Neighborhood): Direction {
+    daughters: Direction[], wood: Neighborhood, family = 0): Direction {
     if (!this.strength || length <= 1e-8) return heading;
     const x = at[0] - this.origin[0], y = at[1] - this.origin[1], z = at[2] - this.origin[2];
     const normal = this.exposure(x, y, z);
@@ -216,8 +283,9 @@ export class CrownSpace {
       }
       return gap / (margin * margin);
     }
-    let best = heading, score = -Infinity;
-    const offer = (d: Direction) => {
+    let best = heading, score = -Infinity, headShy = 0, bestShy = 0;
+    if (this.shyness > 0) this.stats.shootChecks++;
+    const offer = (d: Direction, isBase = false) => {
       const alignment = dot(d, guide);
       if (dot(d, heading) < 0.12) return;
       const end: Direction = [at[0] + d[0] * length, at[1] + d[1] * length, at[2] + d[2] * length];
@@ -229,18 +297,22 @@ export class CrownSpace {
         next = Math.min(next, room(end, tip, radius * 0.72));
         if (next < 0) break;
       }
-      const open = this.vacancy(x + d[0] * length, y + d[1] * length, z + d[2] * length);
+      const lx = x + d[0] * length, ly = y + d[1] * length, lz = z + d[2] * length;
+      const open = this.vacancy(lx, ly, lz);
+      const shy = 0.7 * this.foreignPenalty(lx, ly, lz, family) + this.coreBackSprayPenalty(x, y, z, d);
+      if (isBase) headShy = shy;
       const value = alignment + weight * (0.38 * dot(normal, d) + 0.52 * open) +
-        this.strength * clearance * (0.65 * free + 0.32 * next);
-      if (value > score) { score = value; best = d; }
+        this.strength * clearance * (0.65 * free + 0.32 * next) - shy;
+      if (value > score) { score = value; best = d; bestShy = shy; }
     };
-    offer(heading);
+    offer(heading, true);
     const reach = weight * 0.38;
     for (const sign of [0, -1, 1]) {
-      const turn = sign * this.strength * 0.86;
+      const turn = sign * Math.max(this.strength, 0.55 * this.shyness) * 0.86;
       offer(unit(guide[0] + reach * normal[0] + turn * side[0],
         guide[1] + reach * normal[1], guide[2] + reach * normal[2] + turn * side[2]));
     }
+    if (this.shyness > 0 && best !== heading && bestShy < headShy - 1e-4) this.stats.shootSteered++;
     return best;
   }
 }
@@ -256,6 +328,10 @@ export class BudCompetition {
   private readonly light: number;
   private readonly height: number;
   private readonly depth: number;
+  private readonly shyness: number;
+  private readonly shyScale: number;
+  private readonly owners?: Map<number, Map<number, number>>;
+  readonly stats = { shootChecks: 0, shootSteered: 0 };
 
   constructor(dna: CambiumDna, height: number, radius: number) {
     // 24 cells across the height, grouped three across per region.
@@ -264,17 +340,45 @@ export class BudCompetition {
     this.spread = 1 / radius;
     this.light = dna.phototropism;
     this.depth = height * crownDepthFraction(dna);
+    this.shyness = dna.boughShyness ?? 0;
+    this.shyScale = this.scale * 0.5;
+    if (this.shyness > 0) this.owners = new Map();
   }
 
   private key(x: number, y: number, z: number, scale: number): number {
     return Math.floor(x * scale) + 1024 * (Math.floor(y * scale) + 1024 * Math.floor(z * scale));
   }
 
-  claim(x: number, y: number, z: number): void {
+  private foreignPenalty(x: number, y: number, z: number, family: number): number {
+    if (!this.shyness || !this.owners || family <= 0) return 0;
+    const m = this.owners.get(this.key(x, y, z, this.shyScale));
+    if (!m) return 0;
+    let foreign = 0;
+    for (const [f, c] of m) if (f !== family) foreign += c;
+    return this.shyness * Math.min(1.5, foreign * 0.35);
+  }
+
+  private coreBackSprayPenalty(x: number, y: number, z: number, dx: number, dz: number): number {
+    if (!this.shyness) return 0;
+    const r = Math.hypot(x, z) * this.spread;
+    if (r <= 0.35 || y <= this.height - 1.1 * this.depth) return 0;
+    const h = Math.hypot(x, z) || 1;
+    const len = Math.hypot(dx, dz) || 1;
+    const inward = -(x * dx + z * dz) / (h * len);
+    return inward > 0.12 ? this.shyness * 1.1 * (inward - 0.12) : 0;
+  }
+
+  claim(x: number, y: number, z: number, family = 0): void {
     const cell = this.key(x, y, z, this.scale);
     const zone = this.key(x, y, z, this.scale / 3);
     this.local.set(cell, 1 + (this.local.get(cell) ?? 0));
     this.region.set(zone, 1 + (this.region.get(zone) ?? 0));
+    if (this.owners && family > 0) {
+      const ck = this.key(x, y, z, this.shyScale);
+      let m = this.owners.get(ck);
+      if (!m) this.owners.set(ck, (m = new Map()));
+      m.set(family, (m.get(family) ?? 0) + 1);
+    }
   }
 
   // Use the growing tree's dimensions. On the skirt, aim at the sides
@@ -315,35 +419,41 @@ export class BudCompetition {
   /** Compare the next internode and the gap its daughters would inherit.
    * Keep the original bearing as a candidate so a crowded crown cannot
    * force every shoot into the same radial pose. */
-  outward(x: number, y: number, z: number, base: Direction, length: number, strength: number): Direction {
-    if (!strength || !length) return base;
+  outward(x: number, y: number, z: number, base: Direction, length: number, strength: number, family = 0): Direction {
+    const effStrength = Math.max(strength, 0.45 * this.shyness);
+    if (!effStrength || !length) return base;
     const edge = this.edge(x, y, z);
-    const weight = strength * Math.min(1, Math.max(0, (edge - 0.38) * 3));
+    const weight = effStrength * Math.min(1, Math.max(0, (edge - 0.38) * 3));
     if (!weight) return base;
     const side = unit(-z, 0, x);
     const normal = unit(x * this.spread, Math.max(0, 1 + (y - this.height) / this.depth), z * this.spread);
     const score = (d: Direction) => {
       let room = 0;
+      let shyPen = this.coreBackSprayPenalty(x, y, z, d[0], d[2]);
       for (const t of [1, 2.5]) {
         const u = x + t * length * d[0], v = y + t * length * d[1], w = z + t * length * d[2];
         const count = this.local.get(this.key(u, v, w, this.scale)) ?? 0;
         room += 1 / (1 + count);
+        shyPen += 0.55 * this.foreignPenalty(u, v, w, family);
       }
       const alignment = dot(base, d);
       const progress = dot(normal, d) * Math.max(-1, Math.min(1, (1 - edge) * 8));
-      return alignment + weight * (0.85 * room + progress);
+      return { value: alignment + weight * (0.85 * room + progress) - shyPen, shyPen };
     };
-    let best = base, high = score(base);
+    const baseScore = score(base);
+    let best = base, high = baseScore.value, bestShy = baseScore.shyPen;
+    if (this.shyness > 0) this.stats.shootChecks++;
     for (const turn of [-0.8, 0, 0.8]) for (const lift of [-0.45, 0.45]) {
       const d = unit(base[0] + weight * (normal[0] + turn * side[0]),
         base[1] + weight * (normal[1] + lift), base[2] + weight * (normal[2] + turn * side[2]));
-      const value = score(d);
-      if (value > high) { best = d; high = value; }
+      const s = score(d);
+      if (s.value > high) { best = d; high = s.value; bestShy = s.shyPen; }
     }
+    if (this.shyness > 0 && best !== base && bestShy < baseScore.shyPen - 1e-4) this.stats.shootSteered++;
     return best;
   }
 
-  priority(x: number, y: number, z: number, establishment = 0, response = 0): number {
+  priority(x: number, y: number, z: number, establishment = 0, response = 0, family = 0): number {
     const near = this.local.get(this.key(x, y, z, this.scale)) ?? 0;
     const wide = this.region.get(this.key(x, y, z, this.scale / 3)) ?? 0;
     const height = Math.min(1, Math.max(0, y * this.scale / 24));
@@ -358,6 +468,8 @@ export class BudCompetition {
     // neighbourhoods still compete for it. The advantage fades at the apex.
     const lateral = establishment * (1 - height) * (1 + reach);
     const outer = response ? response * this.opportunity(x, y, z) : 0;
-    return (0.1 + 2 * lift + 2 * renewal + lateral + 2 * outer) / Math.sqrt((4 + near) * (24 + wide));
+    const foreign = this.foreignPenalty(x, y, z, family);
+    return (0.1 + 2 * lift + 2 * renewal + lateral + 2 * outer) /
+      (Math.sqrt((4 + near) * (24 + wide)) * (1 + foreign));
   }
 }

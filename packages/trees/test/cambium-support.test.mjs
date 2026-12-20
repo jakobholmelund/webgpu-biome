@@ -4,8 +4,9 @@ import { ALL_SPECIES } from "../src/index.ts";
 import { decodeCambiumDna as decode, encodeCambiumDna as encode, mutateCambiumDna, crossoverCambiumDna } from "../src/cambium/dna.ts";
 import { simulateCambiumTree } from "../src/cambium/simulate.ts";
 import { growSupportRings, SupportLoads } from "../src/cambium/support.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const original = ALL_SPECIES.find(s => s.name === "Oak").dna;
+const original = LEGACY_OAK_DNA;
 const base = { ...decode(original), matureHeight: 18, matureYears: 24, basalStems: 1, scaffoldPlanForks: 35,
   scaffoldPlanBoughs: 4, leaderReleaseHeight: 7, scaffoldSideBranching: .9, scaffoldLeaderRise: .5,
   forkAsymmetry: .87, leaderSuccession: .85, secondaryBranching: .86, axisTaper: .73,

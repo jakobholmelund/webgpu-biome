@@ -36,7 +36,7 @@ function direction(a: V3, b: V3): V3 {
 
 // A pine candle carries an older whorl below the current flush. Build all
 // attachment points before thinning so every tier shares the same leaders.
-function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2): Shoot {
+function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2, lobeDensity = 0): Shoot {
   const rng = new Random(hashSeed(seed) ^ 0x41ac2b);
   const root: V3 = [0, 0, 0];
   const bow = rng.range(-0.085, 0.085);
@@ -92,11 +92,40 @@ function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2): Shoot {
     fan(heel, along(heel, tip, lod === 1 ? 0.70 : 0.30), lod === 1 ? 3 : 2, 0.96);
     if (lod === 1) fan(root, heel, 1, 0.94);
   }
+  if (lobeDensity > 0) {
+    const cRng = new Random(hashSeed(seed) ^ 0x5c3e1a9d);
+    if (lod === 0) {
+      const clusters = Math.max(1, Math.round(4 * lobeDensity));
+      for (let i = 0; i < clusters; i++) {
+        const ang = (i / clusters) * Math.PI * 2 + cRng.range(-0.35, 0.35);
+        const rad = cRng.range(0.14, 0.30);
+        const a: V3 = [Math.cos(ang) * rad * 0.45, cRng.range(0.06, 0.14), 0.30 + cRng.range(-0.08, 0.18)];
+        const b: V3 = [Math.cos(ang) * rad, a[1] + cRng.range(0.08, 0.18), a[2] + cRng.range(0.12, 0.24)];
+        fan(a, b, 3, 1.02);
+      }
+    } else if (lod === 1) {
+      const extra = Math.max(1, Math.round(5 * lobeDensity));
+      for (let i = 0; i < extra; i++) {
+        const ang = (i / extra) * Math.PI * 2 + cRng.range(-0.35, 0.35);
+        const org: V3 = [Math.cos(ang) * cRng.range(0.10, 0.26), cRng.range(0.04, 0.16), cRng.range(0.18, 0.48)];
+        const axis = direction(root, [Math.cos(ang) * 0.55, cRng.range(0.24, 0.56), cRng.range(0.62, 0.95)]);
+        buds.push({ origin: org, axis, roll: cRng.range(-1.2, 1.2), size: cRng.range(0.96, 1.12), folded: false });
+      }
+    } else {
+      const extra = Math.max(1, Math.round(3 * lobeDensity));
+      for (let i = 0; i < extra; i++) {
+        const ang = (i / extra) * Math.PI * 2 + cRng.range(-0.35, 0.35);
+        const org: V3 = [Math.cos(ang) * cRng.range(0.08, 0.22), cRng.range(0.04, 0.14), cRng.range(0.16, 0.44)];
+        const axis = direction(root, [Math.cos(ang) * 0.52, cRng.range(0.22, 0.50), cRng.range(0.65, 0.96)]);
+        buds.push({ origin: org, axis, roll: cRng.range(-1.2, 1.2), size: cRng.range(0.98, 1.14), folded: false });
+      }
+    }
+  }
   return { stems, buds };
 }
 
-export function planShoot(form: Form, seed: number, droop: number, lod: 0 | 1 | 2): Shoot {
-  if (form === "pine-tuft") return pineShoot(seed, droop, lod);
+export function planShoot(form: Form, seed: number, droop: number, lod: 0 | 1 | 2, lobeDensity = 0): Shoot {
+  if (form === "pine-tuft") return pineShoot(seed, droop, lod, lobeDensity);
   const comb = form === "conifer-comb";
   const rng = new Random(hashSeed(seed) ^ 0x2d76ac1b);
   const length = (comb ? 0.74 : 0.54) * rng.range(0.94, 1.06);

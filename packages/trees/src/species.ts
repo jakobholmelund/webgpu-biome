@@ -409,7 +409,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Oak",
     latin: "Quercus robur",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiT2FrIiwicCI6MCwidGYiOjAsImxjIjoiIzQ3NjUyZSIsImJjIjoiIzYzNWM1MiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik9hayIsImciOlsxOC40MDgsMzQsMTM3LjUsMiwwLjQyLDAuNTIsMC4wNTYsMC40NjcsMC42OCwwLjY0LDAuMTYsMC41NiwwLjU2LDAuNjQsMC42OTEsMC4zMiw1Mi41LDE1LDAuNjYsMi4wOCw0LjksMC42NCwwLjYyLDAuNzgsMC40NTksNCwzLDAuMDgsMTIuNSwwLjE4LDAsMC44MDEsMC4yNDcsOTUsOSwwLDAuNzQsMS4zNzQsMC44MiwwLjcyLDEuMzgsMSwwLDAuMTIsMC4xNSwwLDAsMC42MDksMC44MjldfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiT2FrIiwicCI6MCwidGYiOjAsImxjIjoiIzQ3NjUyZSIsImJjIjoiIzYzNWM1MiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik9hayIsImciOlsxOC40MDgsMjQsMTM3LjUsMywwLjQyLDAuMzcxLDAuMDU2LDAuMzk0LDAuNjgsMC42NCwwLjE2LDAuNTYsMC41NiwwLjY0LDAuNjkxLDAuOTEsNTIuNSwxNSwxLDIuNTUsMy40LDAuNjQsMC42MiwwLjk2LDAuNDU5LDQsMywwLjA4LDEyLjUsMC4xOCwwLDAuMzcsMC4xMyw5NSw5LDAsMC43NCwwLjg1LDAuNjQsMC43MiwxLjcyLDEsMCwwLjc0NSwwLjE1LDAsMCwwLjYwOSwwLjgyOSwwLDAuMTMsMCwwLDAuMTA3LDAuODYsMC44MywwLDAsNzcsNSwwLjczNSwwLjUxLDAuOTQsMTkuMTcyLDAuMDgxLDEsMC4wNSwwLDAuNCwwLDAsMC45NjEsMC4yMiwwLDAsNy43NTIsMC44MiwxLDAuOTUzLDAuMjc4LDEsMC41MSwxLDAuMTk3LDAuOSwwLjkzLDAuNzUsMC45NCwwLjEzLDAuNTcsMC45NiwwLjg2LDAuODcsMC44MywwLjksMC41OCwwLjczLDAuMDAxLDEsMSwwLjk3LDEsMC45MiwwLjhdfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; TSO's
     // open-grown 20–30 m across on 18–24 m, wider than high (the photographed one in test/outlines.json,
@@ -465,7 +465,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Plane",
     latin: "Platanus × hispanica",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiUGxhbmUiLCJwIjowLCJ0ZiI6MiwibGMiOiIjNzY5ODM4IiwiYmMiOiIjYzJiNTk4IiwidHQiOlswLjksMSwwLjQ1XSwic3MiOiJQbGFuZSIsImciOlsyMy43NjEsMzQsMTM3LjUsMiwwLjQsMC40NiwwLjA0MiwwLjQwMywwLjU4LDAuNjQsMC4yLDAuNDYsMC40MiwwLjU4LDAuNzgxLDAuNDQsNDMuNzQ0LDEyLDAuMzIsMi4yMiw1LDAuNjYsMC41NiwwLjUyLDAuNDY2LDEsMywwLjA2LDE2LDAuMjIsMC40NSwwLjgyLDAuMjU0LDYyLDksMCwwLjQ2LDEuMTI1LDEuMjE0LDAuNzYsMS4xMiwxLDAsMC4xNiwwLDAsMCwwLjU2OCwwLjYzM119",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiUGxhbmUiLCJwIjowLCJ0ZiI6MiwibGMiOiIjNzY5ODM4IiwiYmMiOiIjYzJiNTk4IiwidHQiOlswLjksMSwwLjQ1XSwic3MiOiJQbGFuZSIsImciOlsxOC44NywzNCwxMzcuNSwyLDAuNCwwLjQ2LDAuMDQyLDAuNDAzLDAuNTgsMC42NCwwLjIsMC40NiwwLjQyLDAuNTgsMC43ODEsMC43Miw0My43NDQsMTIsMC41OCwyLjIyLDUsMC42NiwwLjU2LDAuNzgsMC4yLDEsMiwwLDE2LDAuMjIsMC42MiwwLjgyLDAuMTcsNjIsOSwwLDAuNDYsMS40NCwxLjIxNCwwLjc2LDAuNjUsMSwwLDAuNDQsMCwwLDAuNjgsMC41NjgsMC42MzMsMCwwLjEzLDAsMCwwLDAsMC43NCwwLDAsMzgsNiwwLjcsMC42MiwwLjkyLDE5LjQ0LDAuMDc4LDAuNzYsMC4wOCwwLDAuMDgsMC4xNSwwLDAuODYsMC4wNjMsMC4yNDksMCw1Ljk2LDAuNzYsMC4zNSwwLjk2LDAuNDIsMCwwLDAsMCwwLDAsMCwwLjgyLDAuMTgsMC40NCwwLjc0LDAuODQsMC44MiwwLjgsMC41LDAuNTYsMC43MiwwLDEsMC45NSwwLjk0LDAuOTQsMC45OSwwLjg4LDAsMC4xNiwwLDAuMzgsMC41NiwwLDAuNjIsMC4xLDAsMCwwLDAuNzgsMCwwLjk0XX0",
     regions: ["france", "great-britain", "netherlands", "california"],
     // Real crowns (docs/MORPHOLOGY.md, not in TALLO): open-grown r/H 0.30–0.45; street and stand trees to
     // 0.2 [est.]. Base: low in parks, raised on streets [est.].
@@ -521,7 +521,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Eucalyptus",
     latin: "Eucalyptus globulus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRXVjYWx5cHR1cyIsInAiOjAsInRmIjozLCJsYyI6IiM2YjgwNTIiLCJiYyI6IiNhYjlkODgiLCJ0dCI6WzAuOTUsMSwwLjZdLCJzcyI6IkV1Y2FseXB0dXMiLCJnIjpbNDQuMDExLDM0LDEzNy41LDIsMC4zNCwwLjQyLDAuMTcsMC41ODIsMC40NCwwLjc2LDAuMjQsMC4zLDAuMjgsMC41OCwwLjcxMiwwLjIyLDMyLjg1MywxNCwwLjM0LDIuMzQsMywwLjU2LDAuNDYsMC40MiwwLjQ4NywxLDIsMC42MiwxNSwwLjY4LDAuNjUsMC44MjYsMC40NDMsNjguNTM5LDMsMCwwLjc4LDAuOTk3LDEuMDY1LDAuNjQsMC44LDEsMC4wOSwwLjE4LDAsMCwwLDAuNDA3LDAuNDkyXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRXVjYWx5cHR1cyIsInAiOjAsInRmIjozLCJsYyI6IiM2YjgwNTIiLCJiYyI6IiNhYjlkODgiLCJ0dCI6WzAuOTUsMSwwLjZdLCJzcyI6IkV1Y2FseXB0dXMiLCJnIjpbMjQuNCwzMCwxMzcuNSwyLDAuMzQsMC40MiwwLDAuNTgsMC42LDAuNzYsMC4yNCwwLjMsMC4yOCwwLjU4LDAuNzEyLDAuMzYsMzAsMTMsMC40OCwyLjM0LDMuMSwwLjU2LDAuNDYsMC40NiwwLjQ4NywxLDMsMC44OCwxOCwwLjg0LDAuNzgsMC44MjYsMC4zNCw1OCw0LDAuMzQsMC44NCwwLjUsMC44OCwwLjY0LDEuOCwxLDAuMDksMC4xNCwwLjM4LDAsMCwwLjQwNywwLjQ5MiwwLjAwNywwLjM0LDAuNjYsMC43OCwwLjE2LDAuNjQsMC42OCwwLDAsNTAsNiwwLjE0LDAuODIsMC41NiwyNSwwLjA0NCwwLjQyLDAuMDYsMCwwLjUsMC4zMiwwLDAuODgsMC4xNiwwLjI4NiwwLjQ2LDkuNywwLjc4LDAuOSwwLjg2LDAsMCwwLjcyLDAuNzIsMC4zNCwwLDAuNDYsMCwwLjUyLDAuMTUsMC40NCwwLjU2LDAuODYsMC42OCwwLjY0LDAuNjIsMC41NiwwLjc2LDAuMSwwLjk2LDAuOSwwLjg4LDAuODgsMC45OCwwLjQsMSwwLjksMC4xLDAuMTgsMC41LDAuNSwwLjUyLDAuNTIsMCwwLDAsMC43NCwwLDAuOTZdfQ",
     regions: ["california"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.20–0.35 [est.]. Base: live crown 0.6–0.8 open-grown, 0.25–0.40 in groves [est.].
@@ -576,7 +576,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Spruce",
     latin: "Picea abies",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzJmNGQzNSIsImJjIjoiIzRlNDIzOSIsInR0IjpbMC43LDAuOSwwLjVdLCJzcyI6IlNwcnVjZSIsImciOlsyMC40NzksMzQsMTM3LjUsNSwwLjA1LDAuNTIsMCwwLjk2LDAuMjIsMC41NiwwLjI0LDAuMDMsMC4wNCwwLjMyLDEsMC44OCw1My43NSw4LDAuMDgsMi4yNiwzLjgsMC42NCwwLjc0LDAuNDQsMC43OCwxLDQsMC43MiwzLjQsMC4yNCwwLDAuOTU1LDAuNzQsMTE3LjY4MSwyLDAsMC4xOCwwLjUzNywxLjksMC45LDEuMzQsMSwwLDAuMDQsMCwwLDAsMC42MzEsMC42MTRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzJmNGQzNSIsImJjIjoiIzRlNDIzOSIsInR0IjpbMC43LDAuOSwwLjVdLCJzcyI6IlNwcnVjZSIsImciOlsyMC40NzksMzQsMTM3LjUsNSwwLjA1LDAuNTIsMCwwLjk0LDAuMjIsMC41NiwwLjI0LDAuMDMsMC4wNCwwLjMyLDEsMC44OCw1My43NSw4LDAuMDgsMi4yNiwzLjgsMC42NCwwLjc0LDAuNTUsMC43MzksMSw0LDAuNjE5LDMuNCwwLjI0LDAsMC45NSwwLjc0LDEwOS40ODEsMiwwLDAuMTgsMC42MiwxLjksMC45LDEuNiwxLDAsMC4xMywwLDAsMCwwLjYzMSwwLjYxNCwwLDAuMDUsMCwwLDAsMCwwLDAsMCw0MiwxMCwwLDAsMCwwLDAuMDQ2LDAsMCwwLDAuMzYsMC4yODcsMCwwLDAsMC4wOSwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMC40MiwwLDAsMCwxLDAsMCwwLDAuOTgsMCwwLDAsMCwwLDAuNDIsMCwwLjY4LDAuNDIsMC42OCwwLjU4LDAuODQsMC44MiwwLDAuNzZdfQ",
     regions: ["denmark", "netherlands", "ontario"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
     // photographed open-grown one (test/outlines.json), 0.31. Base: to the ground open-grown (photographed,
@@ -626,7 +626,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   {
     name: "Scots pine",
     latin: "Pinus sylvestris",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdHMgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM1NDZiNDgiLCJiYyI6IiNhODY0M2MiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU2NvdHMgcGluZSIsImciOlsyMSwzNCwxMzcuNSw0LDAuMTYsMC40OCwwLDAuMzQ4LDAuNzgsMC43NiwwLjIsMC41NiwwLjMyLDAuNTYsMC43MiwwLjY4LDY1LjQsMTUsMC42OCwyLjE2LDUuMiwwLjY2LDAuMzQsMC4zNSwwLjE2LDUsMywwLjA0LDcuNSwwLjA4LDAuNSwwLjg3NCwwLjQ1Miw4NCw5LDAsMC42OCwwLjkyNSwxLjI4LDAuNzgsMC45NiwxLDAsMC42OCwwLDUsMCwwLjcyLDAuNzRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdHMgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM1NDZiNDgiLCJiYyI6IiNhODY0M2MiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU2NvdHMgcGluZSIsImciOlsxOC44NywzMiwxMzcuNSw0LDAuMTYsMC40OCwwLDAuNDQsMC43OCwwLjc2LDAuMiwwLjU2LDAuMzIsMC41NiwwLjcyLDAuNzA1LDQ4LDE1LDAuNzYsMi4xNiw1LjIsMC42NiwwLjI1MywwLjM1LDAuMTYsNSwzLDAsNy41LDAuMDgsMC41MiwwLjg3NCwwLjQyLDgyLDksMCwwLjgyLDAuNjYsMS4yOCwwLjc4LDEuMDUsMSwwLDAuNjgsMC40OCw2LDEuMDUsMC43MiwwLjc0LDAsMC40MiwwLDAsMC4xNCwwLjgsMC44LDAsMCw0MCw1LDAuNTQsMC43MiwwLjc2LDE5LjQ0LDAuMDUyLDAuODIsMCwwLDAuNzYsMCwwLDAsMCwwLDAsNS41LDAuMzIsMC45NCwwLjcyLDAuNjYsMCwwLDAsMC40MSwwLDAuNjYsMCwwLjg0LDAuMiwwLjM4LDAuNjYsMC43OCwwLjgyLDAuODQsMC42OCwwLjQyLDAuNjIsMC4wNSwwLjk2LDAuOSwwLjkyLDAuOTIsMC45OSwwLjM0LDAuMzYsMC41NCwwLjI4LDAuNjgsMC4yLDAsMC42NiwwLjU4LDAsMCwwLDAuOCwwLDAuOThdfQ",
     regions: ["great-britain", "denmark", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
     // photographed open-grown one (test/outlines.json), 0.43. Base: live crown 0.5–0.8 open-grown
@@ -680,7 +680,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
   },
   {
     name: "Shrub",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2hydWIiLCJwIjowLCJ0ZiI6NywibGMiOiIjNGY2ZTNiIiwiYmMiOiIjNWE0ZDQyIiwidHQiOlswLjg1LDEsMC41XSwic3MiOiJTaHJ1YiIsImciOlsyLjA0LDE5LDEzNy41LDMsMC44MDYsMC4xOCwwLjgyLDAuMjgsMC44MiwwLjUwNywwLjA5MiwwLjY0LDAuNTYsMC43MiwwLjY2OCwwLjM4MSwzMCwxNSwwLjQxLDIuMDYsMi40LDAuNTY0LDAuNDYsMC4xLDAuODY3LDEsNCwwLDUsMC4xNSwwLDAuMzYsMC4wOCw2MC41NDEsOSwwLDAuMTYsMC43NjcsMC44NjIsMC43MzIsMS4zOCw1LDAuODY4LDAuMDQsMCwwLDAsMC42NzgsMC41NDRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2hydWIiLCJwIjowLCJ0ZiI6NywibGMiOiIjNGY2ZTNiIiwiYmMiOiIjNWE0ZDQyIiwidHQiOlswLjg1LDEsMC41XSwic3MiOiJTaHJ1YiIsImciOlsyLjQ1LDE5LDEzNy41LDMsMC44MDYsMC4xOCwwLjgyLDAuMjk4LDAuODIsMC41MDcsMC4wOTIsMC42NCwwLjQ5NiwwLjcyLDAuNjY4LDAuMzgxLDI5LjE3OCwxNi44MTEsMC41MDEsMi4wNiwyLjQsMC41NjQsMC4zNDEsMC4xLDAuOTIyLDEsMywwLDUsMC4xNSwwLDAuMzYsMC4wODMsNjAuNTQxLDksMCwwLjI0LDAuNzY5LDAuODYyLDAuNzMyLDEuNDQsNSwwLjg2OCwwLjAyOCwwLDAsMCwwLjY3OCwwLjU0NCwwLDAsMC42MiwwLjcsMCwwLDAsMCwwLjAyNywwLDAsMCwwLDAsMCwwLDAuMjQsMC4wMDYsMCwwLjU2LDAsMCwwLjY0LDAuNDAyLDAuNDQsMC4zNCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAuMDQsMSwwLjc5OCwwLjY2MiwwLDAuOTksMC44NCwwLDAsMCwwLDAuMjQsMCwwLDAsMCwwLDAsMCwwLDAuODZdfQ",
     regions: ["california", "pacific-northwest", "great-britain", "france", "ontario", "netherlands", "denmark"],
     // Height (docs/MORPHOLOGY.md): a course's understorey and rough, 0.5–3 m (MORPHOLOGY.md 30).
     heightRange: [0.5, 3],
@@ -732,7 +732,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   beech: {
     name: "Beech",
     latin: "Fagus sylvatica",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmVlY2giLCJwIjowLCJ0ZiI6MSwibGMiOiIjNGU3MzMwIiwiYmMiOiIjOWE5OTkwIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiQmVlY2giLCJnIjpbMjUuNzQ0LDM0LDEzNy41LDIsMC40OCwwLjQ4LDAuMDUsMC40NiwwLjU4LDAuNjIsMC4xOCwwLjUyLDAuNDQsMC41MiwwLjcyLDAuNCw1NCwxMiwwLjMsMi4wOCw0LjMsMC42NiwwLjU4LDAuNjIsMC44MzQsMSwyLDAuMSwxMCwwLjE0LDAuMSwwLjg0LDAuMjUsODgsOSwwLDAuNjIsMC45NzYsMS4yNiwwLjc0LDEuMzIsMSwwLDAuMTQsMC4zLDAsMCwwLjQ0LDAuNDhdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmVlY2giLCJwIjowLCJ0ZiI6MSwibGMiOiIjNGU3MzMwIiwiYmMiOiIjOWE5OTkwIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiQmVlY2giLCJnIjpbMTguMzYsMzAsMTM3LjUsMiwwLjQ4LDAuNDgsMCwwLjQyLDAuNTgsMC42MiwwLjE4LDAuNTIsMC40NCwwLjUyLDAuNzIsMC40LDQ0LDEyLDAuMywyLjA4LDQuMywwLjY2LDAuNTgsMC44NDMsMC44MzQsMSwxLDAuMSw5LDAuMTQsMC4xLDAuODQsMC4xMSw5MCw5LDAsMC43OCwxLjIyLDEuMjYsMC43NCwxLjgsMSwwLDAuMzQsMC4yLDAsMCwwLjQ0LDAuNDgsMC4wMDQsMC4xLDAsMCwwLDAsMC43MiwwLDAsNjgsOSwwLjU4LDAuNjYsMC44LDE4LjkxLDAuMDgyLDAuMzgsMC4wOCwwLDAuNjQsMC42NTIsMC44NDMsMC44LDAuMjg3LDAsMCwzLjYsMC42NSwwLjU2LDAuODgsMCwwLDAuMzg2LDAuODUsMC4xMywwLDAuOSwwLDAuNTYsMC4xOCwwLDAuNDYsMC43OCwwLjcyLDAuNjQsMC41OCwwLjcyLDAuNjgsMC4wOCwwLjk4LDAuOSwwLjk1LDAuOSwwLjk5LDAuNiwwLjYyLDAuNjIsMC40NiwwLjE0LDAuNDgsMCwwLjcyLDAuNjIsMCwwLDAsMC44NiwwLDAuOTRdfQ",
     regions: ["denmark", "great-britain", "netherlands", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.35–0.50 [est.] (TSO: spreading, low-branched). Base: live crown 0.85–0.95 open-grown,
@@ -792,7 +792,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   silverBirch: {
     name: "Silver birch",
     latin: "Betula pendula",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2lsdmVyIGJpcmNoIiwicCI6MCwidGYiOjEsImxjIjoiIzczOTQ0MCIsImJjIjoiI2RjZDljZiIsInR0IjpbMC45NSwxLDAuNV0sInNzIjoiU2lsdmVyIGJpcmNoIiwiZyI6WzI4LjQ1MywzMCwxMzcuNSwxLDAuNTUsMC40NSwwLjQyLDAuNTYsMC40OCwwLjY0LDAuMiwwLjQ4LDAuMjgsMC41OCwwLjgsMC4xOCw0MiwxMiwwLjI4LDIuMTgsMi44LDAuNjIsMC40OCwwLjI4LDAuMjQsMSwzLDAuNjIsNS41LDAuNTIsMC4zLDAuODQsMC4zOCw1MC45MjgsNCwwLjk1LDAuMjIsMC44NDMsMS4xOCwwLjQ4LDEuMDgsMSwwLjA1NCwwLjA4LDAsMCwwLDAuNSwwLjQ0XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2lsdmVyIGJpcmNoIiwicCI6MCwidGYiOjEsImxjIjoiIzczOTQ0MCIsImJjIjoiI2RjZDljZiIsInR0IjpbMC45NSwxLDAuNV0sInNzIjoiU2lsdmVyIGJpcmNoIiwiZyI6WzE4LjM2LDI4LDEzNy41LDEsMC41NSwwLjQ1LDAsMC42OCwwLjQ4LDAuNjQsMC4yLDAuNDgsMC4yOCwwLjU4LDAuODQsMC4yMDMsMzgsMTIsMC40MiwyLjE4LDIuOCwwLjYyLDAuNDgsMC42LDAuMjQsMSwzLDAuNzgsNS41LDAuNTIsMC45NiwwLjg0LDAuMjQsNDgsMywxLjM4LDAuMjIsMC40NiwxLjE4LDAuNDgsMS42NCwxLDAuMDU0LDAuMTQsMC4xLDAsMC43MiwwLjUsMC40NCwwLDAuMjQsMCwwLDAsMCwwLDAsMCw0Miw4LDAuMjgsMC44NCwwLDE4LjkxLDAuMDU2LDAuNDgsMC4wOCwwLDAuMjQsMCwwLDAsMCwwLDAuMTAyLDMuMiwwLjg1LDAsMCwwLjY4LDAsMCwwLDAuMjUsMCwwLjQ4LDAsMC42OCwwLjI0LDAuNDYsMC42MiwwLjg4LDAuNzgsMC42OCwwLjUsMC43LDAuODIsMC4wOCwwLjkyLDAuOSwwLjg4LDAuOSwwLjk5LDAuNTgsMC44MiwwLjQ0LDAuMjIsMC40NiwwLjQ4LDAuODQsMC42MiwwLjM0LDAsMCwwLDAuNzQsMCwwLjQyXX0",
     regions: ["great-britain", "denmark", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.20–0.30 [est.]. Base: live crown 0.6–0.8 open-grown, 0.3–0.5 in a stand [est.].
@@ -848,7 +848,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   blackAlder: {
     name: "Black alder",
     latin: "Alnus glutinosa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2sgYWxkZXIiLCJwIjowLCJ0ZiI6MSwibGMiOiIjM2Q2MTJiIiwiYmMiOiIjNDMzZDM4IiwidHQiOlswLjgsMSwwLjQ1XSwic3MiOiJCbGFjayBhbGRlciIsImciOlsxNy4yMjUsMzMsMTM3LjUsMSwwLjQxMiwwLjQ2MSwwLjA4NSwwLjc4LDAuMjQ1LDAuNjQzLDAuMTg0LDAuMjg4LDAuMjUxLDAuNTA5LDAuOTM5LDAuMzA3LDU3Ljc1LDEyLDAuMjYyLDIuMzE5LDMuMDE2LDAuNTY0LDAuNDE4LDAuNDIsMC40NiwzLDMsMC4wMzgsNy41LDAuMTUsMCwwLjkzNywwLjQ0Myw3OCw5LDAsMC4xNiwwLjc4OCwxLjI1LDAuNzYxLDEuMzgsMSwwLjA0NSwwLDAsMCwwLDAuNTQ0LDAuNTg2XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2sgYWxkZXIiLCJwIjowLCJ0ZiI6MSwibGMiOiIjM2Q2MTJiIiwiYmMiOiIjNDMzZDM4IiwidHQiOlswLjgsMSwwLjQ1XSwic3MiOiJCbGFjayBhbGRlciIsImciOlsxNS4zLDMzLDEzNy41LDEsMC40OTMsMC40NjEsMCwwLjc4LDAuMjQ1LDAuNjQzLDAuMTg0LDAuMjg4LDAuMjUxLDAuNTA5LDAuOTM5LDAuMzA3LDUzLjIwNiwxMiwwLjI2MiwyLjMxOSwzLjAxNiwwLjU2NCwwLjQxOCwwLjY1LDAuNDU4LDMsMywwLjA0OSw5LDAuMTUsMCwwLjkzNywwLjE5LDcwLDksMCwwLjE2LDAuNjYsMS4yNSwwLjc2MSwxLjcyLDEsMC4wNDUsMCwwLDAsMCwwLjU0NCwwLjU4NiwwLDAuMTQsMC42OCwwLjc4LDAsMCwwLDAsMCw1Niw5LDAuMjgsMC44MiwwLDE1Ljc2LDAuMDUyLDAuMzIsMC4wNiwwLDAuNiwwLjM0LDAuNCwwLjk0LDAuMTYsMC41NCwwLjg0OCwwLDAsMC41NiwwLDAsMCwwLDAuMDgsMC4xOSwwLDAuNTYsMCwwLjQsMCwwLDAuNDIsMC44OCwwLDAuNTgsMC42MiwwLDAsMCwwLjk4LDAuNzgsMC43LDAuODgsMC45OSwwLjQyLDAuOTIsMC44MiwwLjIyLDAuMjYsMC40OCwwLDAuNjgsMC40MiwwLDAsMCwwLjg2LDAsMC45Ml19",
     regions: ["denmark", "netherlands", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.15–0.25 [est.]. Base: live crown 0.6–0.8 open-grown, 0.35–0.55 in a stand [est.].
@@ -905,7 +905,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   lombardyPoplar: {
     name: "Lombardy poplar",
     latin: "Populus nigra 'Italica'",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiTG9tYmFyZHkgcG9wbGFyIiwicCI6MCwidGYiOjEsImxjIjoiIzZhOGEzZSIsImJjIjoiIzZhNjI1OCIsInR0IjpbMC45LDEsMC40NV0sInNzIjoiTG9tYmFyZHkgcG9wbGFyIiwiZyI6WzI0LjY1MywyNiwxMzcuNSwxLDAuNjgsMC4zNCwwLjEyLDAuODYsMC4yNCwwLjU1LDAuMjIsMC4xLDAuMjIsMC4zNSwwLjk1LDAuMDUsMzAsNSwwLjEyLDIuMzgsMi44LDAuNjgsMC43NCwwLjM4LDAuNTIsMSw0LDAuMDUsOCwwLjE0LDAuMSwwLjk2LDAuOTI2LDM4LDksMCwwLjI4LDAuNDI2LDEuOTk5LDAuNzgsMS4xOCwxLDAsMC4wNCwwLDAsMCwwLjMyLDAuMzRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiTG9tYmFyZHkgcG9wbGFyIiwicCI6MCwidGYiOjEsImxjIjoiIzZhOGEzZSIsImJjIjoiIzZhNjI1OCIsInR0IjpbMC45LDEsMC40NV0sInNzIjoiTG9tYmFyZHkgcG9wbGFyIiwiZyI6WzIyLjQ0LDI2LDEzNy41LDEsMC42OCwwLjM0LDAsMC44NCwwLjI0LDAuNTUsMC4yMiwwLjEsMC44NSwwLjM1LDAuOTUsMC4wNCwxNiw1LDAuMTIsMi4zOCwyLjgsMC42OCwwLjc0LDAuNjgsMC41MiwxLDQsMC4wNSw4LDAuMTQsMC4xLDAuOTYsMC45MSwyMCw5LDAsMC4yOCwwLjMsMS45OTksMC43OCwxLjgsMSwwLDAuMDQsMCwwLDAsMC4zMiwwLjM0LDAsMC4wNCwwLjksMCwwLDAsMCwwLDAsNDQsMTAsMCwwLDAsMjMuMTEsMC4wNjYsMCwwLDAsMC41NCwwLDAsMCwwLDAuMTgsMCwwLDAsMC45NiwwLDAsMCwwLDAuMDYyLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjUyLDAsMCwwLDAsMCwwLjksMCwwLjk2LDAuMTQsMCwwLDAsMCwwLjU0LDAsMC42MiwwLjM0LDAsMCwwLjg0LDAuNzgsMC44OCwwLjk0XX0",
     regions: ["france", "netherlands"],
     // Real crowns (docs/MORPHOLOGY.md): the clone's column, r/H 0.06–0.10; TALLO's species (not split by
     // clone) 0.10–0.21, so up to 0.16 [est.]. Base: branched from low on the stem [est.].
@@ -951,7 +951,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   weepingWillow: {
     name: "Weeping willow",
     latin: "Salix × sepulcralis",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VlcGluZyB3aWxsb3ciLCJwIjowLCJ0ZiI6MywibGMiOiIjYWViZjM0IiwiYmMiOiIjNjY1YTRjIiwidHQiOlsxLDEuMDUsMC40Ml0sInNzIjoiV2VlcGluZyB3aWxsb3ciLCJnIjpbMTQuMTg0LDI4LDEzNy41LDIsMC40OCwwLjQ4LDAuMTQsMC40NCwwLjU2LDAuNiwwLjE2LDAuNTYsMC41NCwwLjUyLDAuNzIsMC4yNiw1OCwxNCwwLjM4LDIuMDgsMy40LDAuNjgsMC40OCwwLjUyLDAuMzgsMSwzLDAuOTIsMTIsMC44NCwwLDAuNzIsMC4yMjksODIsNCwxLjg1LDAuMTgsMS4wOTQsMS4xLDAuMzIsMS40MiwxLDAsMC4xMiwwLDAsMCwwLjM0LDAuM119",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VlcGluZyB3aWxsb3ciLCJwIjowLCJ0ZiI6MywibGMiOiIjYWViZjM0IiwiYmMiOiIjNjY1YTRjIiwidHQiOlsxLDEuMDUsMC40Ml0sInNzIjoiV2VlcGluZyB3aWxsb3ciLCJnIjpbMTEuMjIsMjgsMTM3LjUsMiwwLjQ4LDAuNDgsMCwwLjQ0LDAuNTYsMC42LDAuMTYsMC41NiwwLjU0LDAuNTIsMC43MiwwLjIwOSw1OCwxNCwwLjYyLDIuMDgsMy40LDAuNjgsMC40OCwwLjU1MSwwLjM4LDEsMywwLjk1LDEyLDAuODgsMCwwLjcyLDAuMTYsODQsMywxLjY1LDAuMTgsMS41LDEuMSwwLjMyLDEuNDIsMSwwLDAuNTYsMCwxMCwxLDAuMzQsMC4zLDAsMC4xNiwwLDAsMCwwLDAsMCwwLDM4LDYsMC44NCwwLjQyLDAsMTEuNTYsMC4wNDIsMC43MiwwLDAsMC40OCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAuNTYsMCwwLDAsMCwwLDAsMCwwLjc2LDAuMiwwLjQyLDAuNjIsMC43MiwwLDAuNzgsMC42MiwwLDAsMCwxLDAsMCwwLjksMC45OSwwLjU2LDAuMDgsMC4zLDAuNTgsMC43MiwwLjMyLDAuNjQsMC43NiwwLjY0LDAsMCwwLDAuOCwwLDAuODJdfQ",
     regions: ["france", "denmark", "netherlands"],
     // Real crowns (docs/MORPHOLOGY.md, not in TALLO): open-grown r/H 0.45–0.60; crowded by water 0.3 [est.].
     // Base: its curtains hang near the ground [est.].
@@ -1003,7 +1003,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   hawthorn: {
     name: "Hawthorn",
     latin: "Crataegus monogyna",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiSGF3dGhvcm4iLCJwIjowLCJ0ZiI6NywibGMiOiIjNDg2OTJlIiwiYmMiOiIjNTQ0OTQwIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiSGF3dGhvcm4iLCJnIjpbOS44OTMsMjYsMTM3LjUsMiwwLjU4LDAuMjgsMC40MiwwLjM2LDAuNDQsMC42NCwwLjA2LDAuNDgsMC42MiwwLjU2LDAuNDYsMC4zOCw2MiwxNiwwLjc4LDIuMjQsMi41LDAuNjQsMC40NCwwLjI0LDAuNDcsMyw0LDAuMSw1LDAuMTQsMCwwLjQzNCwwLjM2Niw4NCw5LDAsMC40LDAuNzA4LDEuMTgsMC43NCwxLjA4LDEsMC4wODEsMC4xOCwwLDksMCwwLjY0LDAuNjZdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiSGF3dGhvcm4iLCJwIjowLCJ0ZiI6NywibGMiOiIjNDg2OTJlIiwiYmMiOiIjNTQ0OTQwIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiSGF3dGhvcm4iLCJnIjpbNi4xMiwyNiwxMzcuNSwyLDAuNTgsMC4yOCwwLDAuMzYsMC40NCwwLjY0LDAuMDYsMC40OCwwLjYyLDAuNTYsMC40NiwwLjM4LDQ0LDE2LDAuNzgsMi4yNCwyLjUsMC42NCwwLjQ0LDAuMzYsMC40NywzLDMsMC4xLDUsMC4xNCwwLDAuNDM0LDAuMjQsNzIsOSwwLDAuNDIxLDAuNzgsMS4xOCwwLjc0LDEuNDQsMSwwLjA4MSwwLjE4LDAsOSwwLDAuNjQsMC42NiwwLDAuMjQsMCwwLDAsMC4wNiwwLjcxNCwwLDAuMTE4LDM2LDcsMC4zNiwwLjQ4LDAuODgsNi4zLDAuMDY4LDAuNTgsMC4xLDAsMC41MiwwLjEyNCwwLDAuNzgsMC40LDAuMTE0LDAuMTkyLDEuNSwwLjcyLDAuOTQsMC42NDcsMCwwLDAsMCwwLjI1LDAsMC43LDAsMC44MDYsMC4xNiwwLDAsMC42NzYsMC43OCwwLDAsMC41NCwwLjcyLDAuMSwwLjk4LDAuOTIsMC45MiwwLjksMC45OCwwLjQsMC40NSwwLjY3OCwwLjA4NSwwLjU1LDAuMzYsMCwwLjY4LDAuNTQsMCwwLDAsMC43NiwwLDAuOTJdfQ",
     regions: ["great-britain", "denmark", "netherlands", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 3–10 m lower quartile (its
     // height); open-grown 0.40–0.60 [est.]. Base: live crown 0.7–0.9 [est.].
@@ -1059,7 +1059,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   gorse: {
     name: "Gorse",
     latin: "Ulex europaeus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiR29yc2UiLCJwIjowLCJ0ZiI6NywibGMiOiIjNDE1NzJjIiwiYmMiOiIjNWE0YTNhIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiR29yc2UiLCJnIjpbMS4xNTIsMTgsMTM3LjUsMywwLjgsMC4xOCwwLjk2LDAuMjcsMC42NSwwLjY1LDAuMSwwLjUsMC4zLDAuNjQsMC42NjEsMC4xNiwzNSwxNSwwLjQyLDIuMjgsMi4yLDAuNjIsMC4zNCwwLjEyLDAuODgyLDEsNCwwLjA1LDQuNSwwLjEyLDAsMC4zNiwwLjA4LDU5LDksMCwwLjI4LDAuNDk0LDAuODQsMC43MiwxLjM4LDEyLDAuOTQsMC41LDAsMCwwLDAuNzc1LDAuNzMxXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiR29yc2UiLCJwIjowLCJ0ZiI6NywibGMiOiIjNDE1NzJjIiwiYmMiOiIjNWE0YTNhIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiR29yc2UiLCJnIjpbMS41OCwxOCwxMzcuNSwzLDAuOCwwLjE4LDAsMC4yNywwLjY1LDAuNjUsMC4xLDAuNSwwLjA2LDAuNjQsMC42NjEsMC4xNiwzNSwxNSwwLjQ2OSwyLjI4LDIuMiwwLjYyLDAuMzQsMC4xMiwwLjg4MiwxLDQsMC4wNSw1LjUsMC4xMiwwLDAuMzYsMC4wOCw5NCw5LDAsMC4yOCwxLjI4LDAuODQsMC43MiwxLjgsNiwwLjk0LDAuMDYsMCwwLDEuMTUsMC43NzUsMC43MzEsMCwwLjAyNSwwLDAsMCwwLDAsMCwwLDMyLDcsMC44OCwwLDAsMCwwLDAuOCwwLDAsMC45MiwwLDAsMC42MiwwLjI0LDAuNDEsMC4zNCwwLDAsMC4yNCwwLDAuMzYsMCwwLDAsMCwwLDAsMCwwLjc2LDAsMCwwLjU2LDAsMCwwLjY4LDAsMCwwLDAsMSwwLDAsMC44NCwwLjk5LDAuNzIsMC4yNCwwLjc4LDAuNzIsMC40MiwwLjM0LDAsMC41LDAuMzgsMCwwLDAsMC42LDAsMC45Nl19",
     regions: ["great-britain", "denmark", "netherlands"],
     // Height (docs/MORPHOLOGY.md): usually about 2 m, up to 4 m left uncut (BSBI).
     heightRange: [1.5, 4],
@@ -1098,7 +1098,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   sitkaSpruce: {
     name: "Sitka spruce",
     latin: "Picea sitchensis",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2l0a2Egc3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzNlNWY1MiIsImJjIjoiIzZiNWY1NyIsInR0IjpbMC43LDAuOSwwLjU1XSwic3MiOiJTaXRrYSBzcHJ1Y2UiLCJnIjpbMjkuNjE1LDM0LDEzNy41LDUsMC4wNSwwLjUyLDAsMC45NiwwLjIyLDAuNTYsMC4yNCwwLjAzLDAuMDQsMC4zMiwwLjk4LDAuODgsNzYuMjUsOCwwLjA4LDIuMjYsMy44LDAuNjQsMC43NCwwLjQ0LDAuNzgsMSw0LDAuNzIsMy40LDAuMjQsMCwwLjk4LDAuNzQsMTAwLDIsMCwwLjE4LDAuMzY3LDIuMDk2LDAuOSwxLjM0LDEsMCwwLjA0LDAsMCwwLDAuNjM3LDAuNjM5XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2l0a2Egc3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzNlNWY1MiIsImJjIjoiIzZiNWY1NyIsInR0IjpbMC43LDAuOSwwLjU1XSwic3MiOiJTaXRrYSBzcHJ1Y2UiLCJnIjpbMjkuNjE1LDM0LDEzNy41LDUsMC4wNSwwLjUyLDAsMC45NSwwLjIyLDAuNTYsMC4yNCwwLjAzLDAuMDQsMC4zMiwwLjk4LDAuODgsNzYuMjUsOCwwLjA4LDIuMjYsMy44LDAuNjQsMC43NCwwLjU1LDAuNzgsNSw0LDAuNzIsMy40LDAuMjQsMCwwLjk2LDAuNzQsMTAwLDIsMCwwLjE4LDAuNDY3LDIuMDk2LDAuOSwxLjY4LDEsMCwwLjA0LDAsMCwwLDAuNjM3LDAuNjM5LDAsMC4wNjEsMCwwLDAsMCwwLDAsMCw0NiwxMCwwLDAsMCwwLDAuMDQ2LDAsMCwwLDAuMzgsMCwwLDAsMCwwLjU2LDAuNDIsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjM1LDAsMCwwLDEsMCwwLDAsMC45OCwwLjQ4LDAsMCwwLDAsMC40NiwwLDAuNzIsMC40NiwwLjc0LDAuNTQsMC45LDAuODgsMCwwLjg0XX0",
     regions: ["denmark", "pacific-northwest"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's only 10 records (14–33 m tall),
     // their quartiles 0.13–0.21; open-grown 0.15–0.22 [est.]. Base: long trunks with no lower limbs in the
@@ -1147,7 +1147,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   corsicanPine: {
     name: "Corsican pine",
     latin: "Pinus nigra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ29yc2ljYW4gcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiMzNTRkMzIiLCJiYyI6IiM2ZTY1NWQiLCJ0dCI6WzAuNywwLjksMC41XSwic3MiOiJDb3JzaWNhbiBwaW5lIiwiZyI6WzIwLjE2LDM0LDEzNy41LDQsMC4xMDgsMC41MDIsMCwwLjg0NCwwLjMzNSwwLjUwMywwLjExOCwwLjA3NiwwLjEyLDAuNDA4LDAuOTQ3LDAuNzI3LDU4Ljc1LDE1LDAuMDgyLDIuMjkyLDUuMiwwLjYyMywwLjUxOCwwLjMsMC40NTUsMSw0LDAsMTIsMC4xNSwwLjI1LDAuOTQ4LDAuNTgyLDkwLDksMCwwLjE2LDAuNjA4LDEuNjYxLDAuODYsMS4zOCwxLDAsMC4wNTgsMCwwLDAsMC44MTQsMC43ODldfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ29yc2ljYW4gcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiMzNTRkMzIiLCJiYyI6IiM2ZTY1NWQiLCJ0dCI6WzAuNywwLjksMC41XSwic3MiOiJDb3JzaWNhbiBwaW5lIiwiZyI6WzE4LjM2LDM0LDEzNy41LDQsMC4wMiwwLjUwMiwwLDAuODQsMC4zMzUsMC41MDMsMC4xMTgsMC4wMiwwLjEyLDAuNDA4LDAuOTQ3LDAuNzI3LDU4Ljc1LDE1LDAuMzYsMi4yOTIsNS4yLDAuNjIzLDAuNTE4LDAuNywwLjQ1NSw1LDQsMCw5LjUsMC4xNSwwLjI1LDAuOSwwLjYyLDkwLDksMCwwLjgyLDAuODgsMS42NjEsMC44NiwxLjM0LDEsMCwwLjU0LDAsMCwwLDAuODE0LDAuNzg5LDAsMC40LDAsMCwwLDAsMCwwLDAsNDQsNywwLDAsMCwxOC45MSwwLjA1NiwwLDAsMCwwLjE4LDAsMCwwLDAsMC41NiwwLjQyLDAsMCwwLjcyLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMC41NCwwLDAsMCwxLDAsMCwwLDAuOTksMC44MiwwLDAsMCwwLjcyLDAuMTQsMCwwLjY4LDAuNDYsMC4zNCwwLjk0LDAuOCwwLjgyLDAsMC4xOF19",
     regions: ["netherlands", "denmark", "france", "great-britain"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m quartiles, wider than
     // the open-grown 0.15–0.22 [est.]. Base: live crown 0.6–0.8 open-grown, 0.25–0.40 in plantations
@@ -1197,7 +1197,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   douglasFir: {
     name: "Douglas fir",
     latin: "Pseudotsuga menziesii",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRG91Z2xhcyBmaXIiLCJwIjozLCJ0ZiI6NSwibGMiOiIjNDE1ZTM4IiwiYmMiOiIjNWU0NjM2IiwidHQiOlswLjcsMC45LDAuNV0sInNzIjoiRG91Z2xhcyBmaXIiLCJnIjpbMzEuMjYxLDM0LDEzNy41LDUsMC4wNiwwLjU4LDAsMC45NCwwLjIsMC41NiwwLjMyLDAuMDQsMC4wNiwwLjMsMC45NiwwLjgyLDc4LDEyLDAuMTIsMi4zNCw0LDAuNjIsMC42NiwwLjU0LDAuNjU3LDUsNCwwLjIyLDMuNiwwLjE0LDAsMC45NiwwLjksOTYsMiwwLDAuMjIsMC40MjcsMi4xOCwwLjg4LDEuMzIsMSwwLDAuMDQsMCwwLDAsMC41NiwwLjYyXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRG91Z2xhcyBmaXIiLCJwIjozLCJ0ZiI6NSwibGMiOiIjNDE1ZTM4IiwiYmMiOiIjNWU0NjM2IiwidHQiOlswLjcsMC45LDAuNV0sInNzIjoiRG91Z2xhcyBmaXIiLCJnIjpbMzEuMjYxLDM0LDEzNy41LDUsMC4wNiwwLjU4LDAsMC45NCwwLjIsMC41NiwwLjMyLDAuMDQsMC4wNiwwLjMsMC45NiwwLjgyLDc4LDEyLDAuMTIsMi4zNCw0LDAuNjIsMC42NiwwLjU2LDAuNjU3LDUsNCwwLjIyLDMuNiwwLjE0LDAsMC45NSwwLjksOTYsMiwwLDAuMjIsMC41MjcsMi4xOCwwLjg4LDEuNiwxLDAsMC4wNCwwLDAsMCwwLjU2LDAuNjIsMCwwLjEsMCwwLDAsMCwwLDAsMCw0MiwxMCwwLDAsMCwwLDAuMDQ2LDAsMCwwLDAuMzYsMCwwLDAsMCwwLjU2LDAuNDIsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjM4LDAsMCwwLDEsMCwwLDAsMC45OCwwLjQ4LDAsMCwwLDAsMC40MiwwLDAuNjgsMC40MiwwLjY4LDAuNTgsMC44NCwwLjgyLDAsMC43Nl19",
     regions: ["pacific-northwest", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.15–0.22 [est.]. Base: branches near the ground when young and open-grown (FEIS), live
@@ -1246,7 +1246,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   westernRedCedar: {
     name: "Western red cedar",
     latin: "Thuja plicata",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VzdGVybiByZWQgY2VkYXIiLCJwIjozLCJ0ZiI6NiwibGMiOiIjM2Y1ZTM2IiwiYmMiOiIjODI1ODQyIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiV2VzdGVybiByZWQgY2VkYXIiLCJnIjpbMjIuMTYsMjgsMTM3LjUsNSwwLjU4LDAuMzgsMCwwLjkyLDAuMjQsMC40OCwwLjI0LDAuMDYsMC4xNCwwLjM2LDAuOTQsMC44LDc0LDgsMC4xNiwyLjQsMi44LDAuNTIsMC41NiwwLjgyLDAuNzgsMiw0LDAuNTQsOSwwLjQyLDAuMSwwLjk1LDAuNjQ1LDEwNiwzLDAsMC4zMiwwLjUxMywyLjE1LDAuODIsMS4xOCwxLDAsMC4wNCwwLDAsMCwwLjU0LDAuNl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VzdGVybiByZWQgY2VkYXIiLCJwIjozLCJ0ZiI6NiwibGMiOiIjM2Y1ZTM2IiwiYmMiOiIjODI1ODQyIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiV2VzdGVybiByZWQgY2VkYXIiLCJnIjpbMjAuNCwyOCwxMzcuNSw1LDAuNTgsMC4zOCwwLDAuOTQsMC4yNCwwLjQ4LDAuMjQsMC4wNiwwLjE0LDAuMzYsMC45NCwwLjg2Nyw2OC40MDgsOCwwLjE2LDIuNCwyLjgsMC41MiwwLjU2LDAuODIsMC43NjgsMiw1LDAuNjgyLDksMC40MiwwLjEsMC45NSwwLjY0NSw5OS4yOSwzLDAsMC4zMiwwLjU5OSwyLjE1LDAuODIsMS42LDEsMCwwLjA0LDAsMCwwLDAuNTQsMC42LDAsMC4wNSwwLDAsMCwwLDAsMCwwLDQyLDEwLDAsMCwwLDIxLjAxLDAuMDUsMCwwLDAsMC41OCwwLDAsMCwwLDAuMDIxLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMC45OCwwLjExMSwwLDAsMCwwLDAuNDIsMCwwLjY4LDAuNDIsMC42OCwwLjU4LDAuODQsMC44MiwwLDAuOV19",
     regions: ["pacific-northwest"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's lower quartile over 25 m and
     // upper quartile at 3–10 m (no 10–18 m band). Base: live crown 0.85–1.0 open-grown, 0.4–0.6 in a stand
@@ -1299,7 +1299,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   montereyCypress: {
     name: "Monterey cypress",
     latin: "Hesperocyparis macrocarpa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiTW9udGVyZXkgY3lwcmVzcyIsInAiOjAsInRmIjo2LCJsYyI6IiMyZDQ3MjkiLCJiYyI6IiM2NTVjNTIiLCJ0dCI6WzAuNywwLjksMC40NV0sInNzIjoiTW9udGVyZXkgY3lwcmVzcyIsImciOlsxNy43NTMsMjksMTM3LjUsMiwwLjQ0LDAuMzIsMCwwLjQ3OSwwLjYyLDAuNzQsMC4xNiwwLjQ0LDAuNDIsMC42MiwwLjY2MSwwLjg4LDUyLjUsMTIsMC41NCwyLjI4LDMuNiwwLjY0LDAuNTQsMC41MiwwLjM1NCwxLDMsMC4wOCw2LDAuMTIsMC4xLDAuNzMsMC40LDgxLjYzMiw5LDAsMC44MiwxLjUsMC44MiwwLjc4LDEuMjQsMSwwLDAuOTUsMC44LDAsMCwwLjg2LDAuODZdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiTW9udGVyZXkgY3lwcmVzcyIsInAiOjAsInRmIjo2LCJsYyI6IiMyZDQ3MjkiLCJiYyI6IiM2NTVjNTIiLCJ0dCI6WzAuNywwLjksMC40NV0sInNzIjoiTW9udGVyZXkgY3lwcmVzcyIsImciOlsxMi4yNCwyOSwxMzcuNSwyLDAuNDQsMC4zMiwwLDAuNDc5LDAuNjIsMC43NCwwLjE2LDAuNDQsMC40MiwwLjYyLDAuNjYxLDAuODgsNTIuNSwxMiwwLjgyLDIuMjgsMy42LDAuNjQsMC41NCwwLjUyLDAuMzU0LDEsMywwLjA4LDYsMC4xMiwwLjEsMC43MywwLjIsMTAwLDksMCwwLjgyLDEuNSwwLjgyLDAuNzgsMS4yNCwxLDAsMC44NiwwLjgsMTYsMS40OCwwLjg2LDAuODYsMCwwLjE4LDAsMCwwLDAsMCwwLDAsNDIsNSwwLjg4LDAuMzYsMCwxMi42MSwwLjA4OCwwLjg4LDAsMCwwLjk4LDAsMCwwLDAsMCwwLDAsMCwwLjg0LDAuOTYsMC43NCwwLDAsMCwwLDAsMCwwLDAuODYsMC4yMiwwLjMyLDAuNzYsMC44LDAsMC44NiwwLDAsMCwwLDEsMCwwLjQ4LDAuOTQsMC45OSwwLjQyLDAuMTQsMC42MiwwLjA4LDAuODQsMC4yMiwwLDAuNywwLjY4LDAsMCwwLDAuODIsMCwxXX0",
     regions: ["california"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): GDB: broad-spreading, wider than tall on
     // headlands, more upright where sheltered; 0.50–1.00 exposed, 0.25 sheltered [est.]. Base: GDB's few
@@ -1359,7 +1359,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   montereyPine: {
     name: "Monterey pine",
     latin: "Pinus radiata",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiTW9udGVyZXkgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiMzNTU4MjYiLCJiYyI6IiMzZTM3MzIiLCJ0dCI6WzAuNzUsMC45NSwwLjQ1XSwic3MiOiJNb250ZXJleSBwaW5lIiwiZyI6WzIyLjc2NiwzNCwxMzcuNSw0LDAuMjIsMC41MzksMC4wMjksMC4zNzYsMC43NTQsMC42NTUsMC4yMjIsMC41OTIsMC42MDIsMC42OTEsMC42ODEsMC41MTQsNTYsMTgsMC41NTgsMi4wNjEsNS4yLDAuNjcyLDAuNDg1LDAuNSwwLjU4MiwxLDQsMCwxMiwwLjE1LDAuMSwwLjgsMC4zMTQsODgsOSwwLDAuODgsMC43OCwxLjIzMiwwLjc3NiwxLjM4LDEsMCwwLjUsMCwwLDAsMC44NiwwLjg2XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiTW9udGVyZXkgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiMzNTU4MjYiLCJiYyI6IiMzZTM3MzIiLCJ0dCI6WzAuNzUsMC45NSwwLjQ1XSwic3MiOiJNb250ZXJleSBwaW5lIiwiZyI6WzIwLjQsMzQsMTM3LjUsNCwwLjIyLDAuNTM5LDAuMDI5LDAuMzc2LDAuNzU0LDAuNjU1LDAuMjIyLDAuNTkyLDAuNjAyLDAuNjkxLDAuNjgxLDAuNTE0LDU2LDE4LDAuNzIsMi4wNjEsNS4yLDAuNjcyLDAuNDg1LDAuNSwwLjI4LDEsMywwLDEyLDAuMTUsMC4xLDAuOCwwLjIyLDkwLDksMCwwLjg4LDEuMDQsMS4yMzIsMC43NzYsMC45NiwxLDAsMC4xOCwwLDgsMC45LDAuODYsMC44NiwwLDAuMiwwLDAsMC4xNCwwLjgsMC44MiwwLDAsNDgsNywwLjY0LDAuNTYsMCwyMS4wMSwwLjA3MiwwLjc4LDAsMCwwLjI2LDAsMCwwLDAsMCwwLDAsMCwwLjYyLDAuOTYsMC41OCwwLDAsMCwwLjI1LDAsMC44MiwwLDAuOCwwLjIyLDAuMzgsMC43LDAuNzgsMCwwLjgyLDAsMCwwLDAsMSwwLjkyLDAuNzgsMC45MiwwLjk5LDAuNzIsMC40LDAuNDIsMC4xMiwwLjU2LDAuMzgsMCwwLjcyLDAuNjQsMCwwLDAsMC44MiwwLDAuOThdfQ",
     regions: ["california"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.30–0.45 [est.]. Base: GDB's stands' crowns 10–20 % of height, open-grown live crown
@@ -1419,7 +1419,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   torreyPine: {
     name: "Torrey pine",
     latin: "Pinus torreyana",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiVG9ycmV5IHBpbmUiLCJwIjozLCJ0ZiI6NCwibGMiOiIjNzI4MjYyIiwiYmMiOiIjNzY2MDRmIiwidHQiOlswLjg1LDAuOTUsMC41NV0sInNzIjoiVG9ycmV5IHBpbmUiLCJnIjpbMTUuMTg1LDI5LDEzNy41LDQsMC4yMTIsMC40MTgsMC4wMDksMC4zNDQsMC43OTMsMC44NDcsMC4xMDQsMC42MiwwLjY0LDAuNjA2LDAuNjU3LDAuNTgsNzAsMjAsMC4zNjksMi4wNiw1LjIsMC42NDUsMC40MjIsMC4zOCwwLjQ3NiwxLDQsMCwyNSwwLjE1LDAuMiwwLjc5LDAuMzY3LDEwNSw5LDAsMC44NjUsMC44NTYsMS4xMjIsMC43OTQsMS4xNjgsMSwwLDAuNjgxLDAsMTYsMCwwLjg2LDAuODZdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiVG9ycmV5IHBpbmUiLCJwIjozLCJ0ZiI6NCwibGMiOiIjNzI4MjYyIiwiYmMiOiIjNzY2MDRmIiwidHQiOlswLjg1LDAuOTUsMC41NV0sInNzIjoiVG9ycmV5IHBpbmUiLCJnIjpbMTIuMjQsMjksMTM3LjUsNCwwLjIxMiwwLjQxOCwwLDAuMzQ0LDAuNzkzLDAuODQ3LDAuMTA0LDAuNjIsMC42NDEsMC42MDYsMC42NTcsMC44LDcwLDIwLDAuNzIsMi4wNiw1LjIsMC42NDUsMC40MjIsMC40MTIsMC40NzUsMSw0LDAuMTIsMjUsMC4xNSwwLjIsMC43OSwwLjI2LDEwMiw5LDAsMC44NjUsMS4xOCwxLjEyMiwwLjc5NCwxLjcyLDEsMCwwLjU0LDAsMjAsMS4zNSwwLjg2LDAuODYsMC4wMTEsMC4yNCwwLDAsMCwwLDAuNTYsMCwwLDQwLDUsMC42OCwwLjQ0LDAuODQsMTIuNjEsMC4wNzMsMC44LDAuMDYsMC4wMTYsMC40OCwwLDAsMC43MiwwLjE4LDAsMC4xMDYsNS4wNCwwLjQ4LDAuNjYxLDAuMzYsMC43NCwwLDAsMCwwLjMxLDAsMC44OCwwLDAuODIsMC4yMiwwLjM2LDAuNzIsMC43OCwwLjcsMC44NCwwLjYxOCwwLjQ4LDAuNzIsMC4wOCwwLjk4LDAuOTIsMC45LDAuOTIsMC45OSwwLjU0LDAuMTgsMC4zNiwwLjE0LDAuODQsMC4xOCwwLDAsMCwwLDAsMCwwLjgsMCwwLjg4XX0",
     regions: ["california"],
     // Real crowns (docs/MORPHOLOGY.md, not in TALLO): open-grown r/H 0.40–0.70 from the species notes; the
     // stand-grown end at 0.25 [est.]. Base: crowns from low on the bluffs to high in a stand [est.].
@@ -1472,7 +1472,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   // stands it upright. Its crown's reach and base are a photographed open-grown tree's (test/outlines.json).
   aleppoPine: {
     name: "Aleppo pine",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQWxlcHBvIHBpbmUiLCJwIjozLCJ0ZiI6NCwibGMiOiIjNmQ4MTU5IiwiYmMiOiIjOWU5NjhjIiwidHQiOlswLjgsMC45NSwwLjU1XSwic3MiOiJBbGVwcG8gcGluZSIsImciOlsxNi44NDgsMzMsMTM3LjUsNCwwLjMzMiwwLjQ1NiwwLDAuNDQsMC42MjgsMC43NDksMC4xNjIsMC41LDAuNTUyLDAuNjQsMC43ODcsMC41NDUsNDguNzUsMTgsMC42OTcsMi4xMzksNS4yLDAuNjQ1LDAuNTc3LDAuMjUsMC4xNjgsMSw0LDAsOC41LDAuMTUsMC4zOCwwLjg2MiwwLjUxNCw4MCw5LDAsMC44MDMsMC43OCwxLjM5NiwwLjc5NCwxLjM4LDEsMCwwLjUsMCwxNCwwLDAuODYsMC44Nl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQWxlcHBvIHBpbmUiLCJwIjozLCJ0ZiI6NCwibGMiOiIjNmQ4MTU5IiwiYmMiOiIjOWU5NjhjIiwidHQiOlswLjgsMC45NSwwLjU1XSwic3MiOiJBbGVwcG8gcGluZSIsImciOlsxNS4zLDMzLDEzNy41LDQsMC4zMzIsMC40NTYsMCwwLjQ0LDAuNjI4LDAuNzQ5LDAuMTYyLDAuNSwwLjU1MiwwLjY0LDAuNzg3LDAuOCw0OC43NSwxOCwwLjY5NywyLjEzOSw1LjIsMC42NDUsMC41NzcsMC4yNSwwLjE2OCwxLDQsMCw4LjUsMC4xNSwwLjM4LDAuODYyLDAuMzQsODYsOSwwLDAuODAzLDAuODIsMS4zOTYsMC43OTQsMS4xNCwxLDAsMC40OCwwLDE4LDEuMTgsMC44NiwwLjg2LDAsMC4zMiwwLDAsMCwwLDAsMCwwLDM4LDUsMC42MiwwLjQ4LDAuNzYsMTUuNzYsMC4wNTYsMC44MiwwLjA0LDAsMC4yMiwwLDAsMCwwLDAsMC4zNTcsNiwwLDAuNzIsMCwwLjcyLDAsMCwwLDAuMzUsMCwwLjY4LDAsMC44NCwwLjIyLDAuMzYsMC42OCwwLjc2LDAuMzYsMC44NCwwLjcsMCwwLDAuMDQsMC45OCwwLjksMCwwLjkyLDAuOTksMC43LDAuMzQsMC40MiwwLjA4LDAuNzYsMC4xOCwwLDAuNjYsMC41NCwwLDAsMCwwLjgsMCwwLjgyXX0",
     shootFlushes: "multiple",
     latin: "Pinus halepensis",
     regions: ["california", "france"],
@@ -1531,7 +1531,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   stonePine: {
     name: "Stone pine",
     latin: "Pinus pinea",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3RvbmUgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM0MjYzMmIiLCJiYyI6IiM3ZTUyMzgiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU3RvbmUgcGluZSIsImciOlsxNS4zNzEsMzQsMTM3LjUsMywwLjMsMC40NCwwLDAuMywwLjgyLDAuOCwwLjA4LDAuNDgsMC42OCwwLjYyLDAuNjQsMC42Niw1MywxMiwwLjQyLDIuNDgsNy40LDAuNjYsMC42MiwwLjM4LDAuNTQsMSw3LDAsMTEsMC4wNiwwLjMsMC43NywwLjI0LDg5LDksMCwwLjU0LDEuNSwxLjA1LDAuOCwxLjU4LDEsMCwwLjk1LDAuNjgsMCwwLDAuNzQsMC43NiwwLjA1LDAuMjgsMC42NSwwLjhdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3RvbmUgcGluZSIsInAiOjMsInRmIjo0LCJsYyI6IiM0MjYzMmIiLCJiYyI6IiM3ZTUyMzgiLCJ0dCI6WzAuOCwwLjk1LDAuNV0sInNzIjoiU3RvbmUgcGluZSIsImciOlsxNSwzMiwxMzcuNSwzLDAuMywwLjQ0LDAsMC4yOCwwLjgyLDAuOCwwLjA4LDAuNDgsMC42OCwwLjYyLDAuNjQsMC43Miw1MiwxMiwwLjU2LDIuNDgsNi40LDAuNjYsMC42MiwwLjY4LDAuNTQsMSw3LDAsMTQsMC4wNiwwLjMsMC43NywwLjM2LDg2LDksMCwwLjksMS4yOCwwLjc0LDAuOCwxLjgsMSwwLDAuODgsMC42NCwwLDAsMC43NCwwLjc2LDAuMDUsMC4zNiwwLjY1LDAuOCwwLjE0LDAuODQsMC44LDAsMCw1Niw3LDAuNiwwLjY4LDAuODQsMTUuMywwLjA3MiwwLjU0LDAuMDQsMCwwLjQ4LDAsMCwwLjksMC4wNiwwLDAsMCwwLjg4LDAuOTgsMC45OCwwLDAsMC41LDAuOTIsMC4zNiwwLDAuOTIsMCwwLjUyLDAuMTQsMC40NiwwLjQsMCwwLjU4LDAuNjYsMC43NCwwLjYyLDAuNzYsMC4wNCwwLjk2LDAuOTIsMC45MiwwLjg2LDAuOTgsMC4xOCwwLDAuNDIsMC4zMiwwLjMsMC4xOCwwLDAuNjgsMC43LDAsMCwwLDAuODUsMCwxXX0",
     regions: ["california", "france"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; the
     // photographed open-grown one (test/outlines.json), 0.74. Base: no low branches (EUAT), live crown
@@ -1696,7 +1696,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   coastLiveOak: {
     name: "Coast live oak",
     latin: "Quercus agrifolia",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ29hc3QgbGl2ZSBvYWsiLCJwIjowLCJ0ZiI6MCwibGMiOiIjMzY1MDJjIiwiYmMiOiIjNzY3MjZiIiwidHQiOlswLjgsMC45NSwwLjQ1XSwic3MiOiJDb2FzdCBsaXZlIG9hayIsImciOlsxOC45NjksMjksMTM3LjUsMiwwLjM1LDAuMzEsMC4wNTEsMC40MSwwLjc2LDAuNjYsMC4yMiwwLjU4LDAuNTUsMC41OCwwLjY0LDAuMzgsNjYuMjUsMTgsMC43OCwyLjE0LDQuMiwwLjU2LDAuNDYsMC42MiwwLjM4NSwxLDMsMC4xMiw2LjIsMC4xNiwwLjE1LDAuNzc3LDAuMTY0LDEwMCw5LDAsMC40MiwxLjUsMC45NTUsMC43LDEuMTYsMSwwLjAyNywwLjIyLDAuNSwwLDAsMC43NCwwLjc1Ml19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ29hc3QgbGl2ZSBvYWsiLCJwIjowLCJ0ZiI6MCwibGMiOiIjMzY1MDJjIiwiYmMiOiIjNzY3MjZiIiwidHQiOlswLjgsMC45NSwwLjQ1XSwic3MiOiJDb2FzdCBsaXZlIG9hayIsImciOlsxMi4yNCwyOSwxMzcuNSwyLDAuMzUsMC4zMSwwLDAuNDEsMC43NiwwLjY2LDAuMjIsMC41OCwwLjU1LDAuNTgsMC42NCwwLjcsNDgsMTgsMC43OCwyLjE0LDQuMiwwLjU2LDAuNDYsMC44NSwwLjM4NSwxLDMsMC4xMiw2LjIsMC4xNiwwLjE1LDAuNzc3LDAuMTYsNzgsOSwwLDAuNDIsMS4zMiwwLjk1NSwwLjcsMS41MiwxLDAuMDI3LDAuMjgsMC4yMiwwLDAsMC43NCwwLjc1MiwwLjAwNCwwLjE2LDAsMCwwLjEyLDAuODIsMC44OCwwLDAsNjYsOCwwLjU2LDAuNjA4LDAuODgsMTIuNjEsMC4wOTIsMC41OCwwLDAsMC41NiwwLjM1LDAuNDUsMC44NCwwLjE2LDAuMTQxLDAsNS41LDAuNzYsMC45OCwwLjc2LDAsMCwwLjQyLDAuODgsMC4xNywwLDAuOTIsMCwwLjY4LDAuMTYsMC41LDAuNjgsMC44LDAuOCwwLjcyLDAuNzIsMC41NCwwLjcyLDAsMSwwLjksMC45MiwwLjg4LDAuOTksMC40NSwwLjQ2LDAuNTgsMC4zNiwwLjE4LDAuNCwwLDAuNzgsMC43MiwwLDAsMCwwLjg0LDAsMC45OF19",
     regions: ["california"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): VT: spread often more than height
     // (0.50–0.80 open-grown); in dense stands irregular crowns (FEIS), 0.25 [est.]. Base: open-grown trunks
@@ -1757,7 +1757,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   californiaSycamore: {
     name: "California sycamore",
     latin: "Platanus racemosa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ2FsaWZvcm5pYSBzeWNhbW9yZSIsInAiOjAsInRmIjoyLCJsYyI6IiM2ZDg0NDgiLCJiYyI6IiNjZmM3YjQiLCJ0dCI6WzAuOSwxLDAuNV0sInNzIjoiQ2FsaWZvcm5pYSBzeWNhbW9yZSIsImciOlsxNy45ODgsMzMsMTM3LjUsMSwwLjM0LDAuMzgsMC4xMjgsMC40MSwwLjYyLDAuNzgsMC4yNiwwLjU0LDAuMzYsMC42NiwwLjY0NywwLjM2LDQ3LjUsMjAsMC42OCwyLjMsMy44LDAuNTgsMC40OCwwLjQ0LDAuMjMxLDEsMywwLjE2LDE4LDAuMjQsMC42NSwwLjc4LDAuMDk5LDEwMS43Niw5LDAsMC41NiwxLjQ3LDAuOTM2LDAuNzIsMC43OCwxLDAuMDY4LDAuMTQsMC4yLDIwLDEuMSwwLjY2MywwLjYzNF19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ2FsaWZvcm5pYSBzeWNhbW9yZSIsInAiOjAsInRmIjoyLCJsYyI6IiM2ZDg0NDgiLCJiYyI6IiNjZmM3YjQiLCJ0dCI6WzAuOSwxLDAuNV0sInNzIjoiQ2FsaWZvcm5pYSBzeWNhbW9yZSIsImciOlsxNS4zLDMzLDEzNy41LDEsMC4zNCwwLjM4LDAsMC40MSwwLjYyLDAuNzgsMC4yNiwwLjU0LDAuMzYsMC42NiwwLjY0NywwLjM2LDQ3LjUsMjAsMC44MiwyLjMsMy44LDAuNTgsMC40OCwwLjgyLDAuMjMxLDEsMywwLjE2LDE4LDAuMjQsMC44LDAuNzgsMC4wOCwxMDUsOSwwLDAuNTYsMS41LDAuOTM2LDAuNzIsMS44LDEsMC4wNjgsMC41LDAuMiwyMiwxLjYsMC42NjMsMC42MzQsMCwwLjA4LDAsMCwwLjEzLDAuOCwwLjg0LDAsMCw0Niw1LDAuOTIsMC4zNCwwLjgyLDE1Ljc2LDAuMDc1LDAuOSwwLDAsMC40OCwwLDAsMCwwLDAsMCw2LDAsMCwwLDAuNzgsMCwwLDAsMC4yMSwwLDAuODIsMCwwLjksMC4yMiwwLjMsMC44LDAuOCwwLjQ4LDAuODgsMC43MiwwLDAsMCwwLjk2LDAuODgsMC40MiwwLjk0LDAuOTksMC42LDAuMSwwLjI4LDAuMjYsMC45MiwwLjM2LDAsMC43MiwwLjc0LDAsMCwwLDAuODIsMCwwLjc2XX0",
     regions: ["california"],
     // Real crowns (docs/MORPHOLOGY.md, not in TALLO): open-grown r/H 0.30–0.50; stand-grown end 0.2 [est.].
     // Base: forked low or leaning by creeks, higher in a riparian stand [est.].
@@ -1817,7 +1817,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   sugarMaple: {
     name: "Sugar maple",
     latin: "Acer saccharum",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3VnYXIgbWFwbGUiLCJwIjoxLCJ0ZiI6MiwibGMiOiIjNTU3YTM1IiwiYmMiOiIjNmE2MjU4IiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiU3VnYXIgbWFwbGUiLCJnIjpbNTMuMDgsMzQsOTAsMiwwLjM4LDAuMzQsMC4wMzIsMC42LDAuNTIsMC41NiwwLjIsMC4zMiwwLjM4LDAuNTIsMC43NzMsMC4zNCwyNi41LDEyLDAuMjIsMi4zNCwzLjQsMC42NiwwLjUsMC40MiwwLjYyMywxLDMsMC4xNCwxMywwLjIsMCwwLjgzOSwwLjI4Niw0OCw5LDAsMC4zNCwwLjg0NCwxLjIyMywwLjc2LDEuMTYsMSwwLDAuMTIsMCwwLDAsMC41NDksMC42MjVdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3VnYXIgbWFwbGUiLCJwIjoxLCJ0ZiI6MiwibGMiOiIjNTU3YTM1IiwiYmMiOiIjNmE2MjU4IiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiU3VnYXIgbWFwbGUiLCJnIjpbMjAuNCwzNCw5MCwyLDAuMzgsMC4zNDEsMCwwLjU3MiwwLjUyLDAuNTYsMC4yLDAuMzIsMC4zOCwwLjUyLDAuNzczLDAuMzQsMzgsMTIsMC4yNTEsMi4zNCwzLjQsMC42NiwwLjQ5OCwwLjc1LDAuNjIzLDEsMywwLjE0LDEzLDAuMiwwLDAuODM5LDAuMTYsNjIsOSwwLDAuMzQsMC43MiwxLjIyMywwLjc2LDEuOCwxLDAsMC4xODEsMCwwLDAsMC41NDksMC42MjUsMCwwLjE2LDAuNywwLjc0LDAsMCwwLjc0LDAsMCw1OCw4LDAuMywwLjY4LDAuNzIsMjEuMDEsMC4wNjQsMC4yNCwwLjA3LDAuMDk2LDAuNTQsMC4zNSwwLjQ1LDAuOCwwLjE0LDAuNSwwLjQ5MSw2LjY0LDAuNzYsMC45NiwwLjc4LDAsMCwwLjQyLDAuODgsMC4xNywwLDAuNjgsMCwwLjQsMC4xNiwwLDAuNDIsMC44LDAuNjQsMC41NCwwLjYyLDAuNTIsMC43NCwwLjEsMC45OCwwLjksMC45LDAuODYsMC45OSwwLjMsMC44MiwwLjY0LDAuMywwLjM2LDAuNTYsMCwwLjcyLDAuNTYsMCwwLDAsMC44NiwwLDAuOTZdfQ",
     regions: ["ontario"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile; Silvics'
     // champion 20.1 m across on 23.8 m (0.42), open-grown 0.30–0.45. Base: two-thirds clear bole in the
@@ -1873,7 +1873,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   redOak: {
     name: "Red oak",
     latin: "Quercus rubra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiUmVkIG9hayIsInAiOjAsInRmIjowLCJsYyI6IiM1Njc4M2EiLCJiYyI6IiM2YzY2NWQiLCJ0dCI6WzAuODUsMSwwLjQ1XSwic3MiOiJSZWQgb2FrIiwiZyI6WzE5LjI3OSwzNCwxMzcuNSwxLDAuNDIsMC41MiwwLjAyMywwLjY4MiwwLjY4LDAuNjQsMC4xNiwwLjU2LDAuNTYsMC42NCwwLjgsMC4zMiwyNy4zOCwxNSwwLjY2LDIuMDgsNC45LDAuNjQsMC42MiwwLjc4LDAuNTUsMywzLDAuMDgsMTIuNSwwLjE4LDAuMSwwLjg1OCwwLjMxOSw2OCw5LDAsMC43NCwwLjk1MSwxLjE2NiwwLjcyLDEuMzgsMSwwLDAuMTIsMC4xLDAsMCwwLjU1NSwwLjYyXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiUmVkIG9hayIsInAiOjAsInRmIjowLCJsYyI6IiM1Njc4M2EiLCJiYyI6IiM2YzY2NWQiLCJ0dCI6WzAuODUsMSwwLjQ1XSwic3MiOiJSZWQgb2FrIiwiZyI6WzIwLjQsMzQsMTM3LjUsMSwwLjQyLDAuNTIsMCwwLjY4MiwwLjY4LDAuNjQsMC4xNiwwLjU2LDAuNTYsMC42NCwwLjgsMC43NCwyNy4zOCwxNSwwLjY2LDIuMDgsNC45LDAuNjQsMC42MiwwLjgyLDAuNTUsMywzLDAuMDgsMTIuNSwwLjE4LDAuMSwwLjg1OCwwLjMxOSw2OCw5LDAsMC43NCwwLjk1MSwxLjE2NiwwLjcyLDEuOCwxLDAsMC41NiwwLjEsMCwwLDAuNTU1LDAuNjIsMCwwLjE3LDAsMCwwLDAsMC43NiwwLDAsMzYsNywwLjY2LDAuNDgsMC44MiwyMS4wMSwwLjA3MiwwLjY1LDAuMDcsMCwwLjU0LDAuMzUsMC40NSwwLjg2LDAuMTYsMC4zNTEsMCw2LDAuNzgsMC43NiwwLjgsMCwwLDAuNDQsMC44OCwwLDAsMCwwLDAuNzYsMC4xNSwwLjUyLDAuNzIsMC43NiwwLjgyLDAuNzUsMC43MiwwLjU2LDAuNzIsMC4wOCwxLDAuODgsMC45MiwwLjksMC45OSwwLjQyLDAuNywwLjYyLDAuMjYsMC4zNiwwLjU0LDAsMC43MiwwLjc0LDAsMCwwLDAuODQsMCwwLjk2XX0",
     regions: ["ontario", "denmark", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.35–0.50 [est.] (Silvics: short boles and spreading crowns in the open). Base: live crown
@@ -1924,7 +1924,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   easternWhitePine: {
     name: "Eastern white pine",
     latin: "Pinus strobus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWFzdGVybiB3aGl0ZSBwaW5lIiwicCI6MywidGYiOjQsImxjIjoiIzQ4Njg1NSIsImJjIjoiIzVhNTU1MCIsInR0IjpbMC43NSwwLjk1LDAuNTVdLCJzcyI6IkVhc3Rlcm4gd2hpdGUgcGluZSIsImciOlsyNC42NCwzNCwxMzcuNSw1LDAuMDUsMC41NiwwLjAyNywwLjc4OCwwLjQ2LDAuNjQ4LDAuMjMxLDAuMTQsMC4xMiwwLjM2LDAuODY1LDAuNzgsNzEuMTIsMTAsMC4yNDYsMi4yMjQsNS4yLDAuNjQ1LDAuNTM5LDAuMzUsMC40MTgsMSw0LDAsMTAsMC4xNSwwLDAuOTE2LDAuNzQsMTAzLjExOCw5LDAsMC4xNiwwLjYwOCwxLjU2LDAuOTA5LDEuMzc3LDEsMCwwLDAsMCwwLDAuODE5LDAuNzhdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWFzdGVybiB3aGl0ZSBwaW5lIiwicCI6MywidGYiOjQsImxjIjoiIzQ4Njg1NSIsImJjIjoiIzVhNTU1MCIsInR0IjpbMC43NSwwLjk1LDAuNTVdLCJzcyI6IkVhc3Rlcm4gd2hpdGUgcGluZSIsImciOlsyMi40NCwzNCwxMzcuNSw0LDAuMDUsMC41NiwwLjAyNywwLjg0LDAuNDYsMC42NDgsMC4yMzEsMC4xNCwwLjEyLDAuMzYsMC44NjUsMC43OCw3MS4xMiwxMCwwLjI0NiwyLjIyNCw1LjIsMC42NDUsMC41MzksMC43LDAuNDE4LDEsNCwwLDgsMC4xNSwwLDAuOSwwLjc0LDEwMy4xMTgsOSwwLDAuODIsMC45OCwxLjU2LDAuOTA5LDEuMjYsMSwwLDAuMDQsMCwwLDAsMC44MTksMC43OCwwLDAuMTUsMCwwLDAsMCwwLDAsMCw0NCw2LDAsMCwwLDIzLjExLDAuMDU2LDAsMCwwLDAuMTYsMCwwLDAsMCwwLDAsMCwwLDAuNjgsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjU0LDAsMCwwLDEsMCwwLDAsMC45OSwwLjg4LDAsMCwwLDAuNzgsMC4xMiwwLDAuNjgsMC40NiwwLjQ0LDAuOTgsMC44MiwwLjgyLDAsMC4xNl19",
     regions: ["ontario"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.25–0.35 [est.]. Base: branch-free for the lower two-thirds in the forest (NRCAN, FEIS),
@@ -2066,7 +2066,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   whiteSpruce: {
     name: "White spruce",
     latin: "Picea glauca",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2hpdGUgc3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzQ2NjY1OSIsImJjIjoiIzYwNTc1MCIsInR0IjpbMC43LDAuOSwwLjU1XSwic3MiOiJXaGl0ZSBzcHJ1Y2UiLCJnIjpbMTUuODQ1LDM0LDEzNy41LDUsMC4wNSwwLjUyLDAsMC45NiwwLjIyLDAuNTYsMC4yNCwwLjAzLDAuMDQsMC4zMiwwLjk4LDAuODgsNzEuMjUsOCwwLjA4LDIuMjYsMy44LDAuNjQsMC43NCwwLjQ0LDAuNzgsMSw0LDAuNzIsMy40LDAuMjQsMCwwLjk4LDAuNzQsMTEwLDIsMCwwLjE4LDAuMjc1LDIuMDY1LDAuOSwxLjM0LDEsMCwwLjA0LDAsMCwwLDAuNjMxLDAuNjA0XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2hpdGUgc3BydWNlIiwicCI6MywidGYiOjUsImxjIjoiIzQ2NjY1OSIsImJjIjoiIzYwNTc1MCIsInR0IjpbMC43LDAuOSwwLjU1XSwic3MiOiJXaGl0ZSBzcHJ1Y2UiLCJnIjpbMTYuMzIsMzQsMTM3LjUsNSwwLjA1LDAuNTIsMCwwLjk2LDAuMjIsMC41NiwwLjI0LDAuMDMsMC4wNCwwLjMyLDAuOTgsMC44OCw3MS4yNSw4LDAuMDgsMi4yNiwzLjgsMC42NCwwLjc0LDAuNTUsMC43OCw1LDQsMC43MiwzLjQsMC4yNCwwLDAuOTgsMC4wOCwxMTAsMiwwLDAuMTgsMC4zNiwyLjA2NSwwLjksMS4zNCwxLDAsMC4wNCwwLDAsMCwwLjYzMSwwLjYwNCwwLDAuMDYsMCwwLDAsMCwwLDAsMCw0NiwxMCwwLDAsMCwxNi44MSwwLjA0NCwwLDAsMCwwLjYsMCwwLDAsMCwwLjU2LDAuNDIsMCwwLDAuOTYsMCwwLDAsMCwwLDAuMDcsMCwwLjM4LDAsMCwwLDAsMCwwLDAsMCwwLjM1LDAsMCwwLDAuOTgsMCwwLDAsMC45OCwwLjQyLDAsMCwwLDAsMC4zOCwwLDAuNTgsMC4wOCwwLjQyLDAuODQsMC43OCwwLjgyLDAsMC45XX0",
     regions: ["ontario"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile;
     // open-grown 0.12–0.18 [est.]. Base: live crown close to the ground (FEIS), 0.5–0.7 in a stand [est.].
@@ -2113,7 +2113,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   ash: {
     name: "Ash",
     latin: "Fraxinus excelsior",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQXNoIiwicCI6MSwidGYiOjIsImxjIjoiIzVjN2UzYiIsImJjIjoiIzhmOGQ4NSIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IkFzaCIsImciOlsyNC41ODYsMzQsOTAsMiwwLjM5LDAuNTU3LDAuMDI4LDAuNTM1LDAuNjgyLDAuNjIxLDAuMjE3LDAuNTQsMC40NjUsMC42NiwwLjc2LDAuMzEyLDMzLjc1LDE0LDAuMjMsMi4xMDUsNC4xNSwwLjY0NSwwLjYwMSwwLjQ1LDAuMzk5LDEsMywwLDI2LDAuMTUsMC4wNSwwLjgyMywwLjI3MSw3NSw5LDAsMC4xNiwwLjg2NCwxLjExOSwwLjc2NSwxLjA1LDEsMCwwLDAuMiwwLDAsMC41ODIsMC42MV19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQXNoIiwicCI6MSwidGYiOjIsImxjIjoiIzVjN2UzYiIsImJjIjoiIzhmOGQ4NSIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IkFzaCIsImciOlsyMC40LDM0LDkwLDIsMC4zOSwwLjU1NywwLDAuNTM1LDAuNjgyLDAuNjIxLDAuMjE3LDAuNTQsMC40NjUsMC42NiwwLjc2LDAuMzEyLDMzLjc1LDE0LDAuMjMsMi4xMDUsNC4xNSwwLjY0NSwwLjYwMSwwLjU4LDAuMzk5LDEsMywwLDI2LDAuMTUsMC4wNSwwLjgyMywwLjIxLDc1LDksMCwwLjE2LDAuNzgsMS4xMTksMC43NjUsMS43MiwxLDAsMCwwLjIsMCwwLDAuNTgyLDAuNjEsMCwwLjIxLDAsMCwwLDAsMC41OTQsMCwwLDUyLDgsMC4zMiwwLjc0LDAuNzgsMjEuMDEsMC4wNTIsMC4yOCwwLjA3LDAsMC41MiwwLjMyLDAsMC44NCwwLjE4LDAuNzI0LDAuMDQyLDcuMTUsMC42OCwwLDAuNywwLDAsMCwwLDAuMjIsMCwwLjcyLDAsMC40OCwwLjE2LDAsMCwwLjgyLDAuNzI0LDAuNjIsMC40OCwwLjUxNCwwLjc0LDAuMSwwLjk4LDAuOSwwLjg0NCwwLjg2LDAuOTksMC4zNiwwLjgsMC42NCwwLjE4LDAuMzIsMC40OCwwLDAuNTgsMC40NCwwLDAsMCwwLjg0LDAsMC45Ml19",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.08);
     // open-grown 20–30 m spread (PFAF, Bruns), r/H 0.33–0.48. Base: slow self-pruning open-grown (Hein &
@@ -2169,7 +2169,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   sycamoreMaple: {
     name: "Sycamore maple",
     latin: "Acer pseudoplatanus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ljYW1vcmUgbWFwbGUiLCJwIjoxLCJ0ZiI6MiwibGMiOiIjNjQ4ZDJkIiwiYmMiOiIjYjU5YTdmIiwidHQiOlswLjk0LDEuMDUsMC40XSwic3MiOiJTeWNhbW9yZSBtYXBsZSIsImciOls0OC45NDksMzQsOTAsMiwwLjM4LDAuMzQsMCwwLjQ4NiwwLjUyLDAuNTYsMC4yLDAuMzIsMC4zOCwwLjUyLDAuNzA4LDAuMzQsNDAuNzc5LDE0LDAuMjIsMi4zNCwzLjQsMC42NiwwLjUsMC40MiwwLjY3MSwxLDMsMC4xNCwxMywwLjIsMC4yLDAuODE5LDAuMjg0LDc0LDksMCwwLjM0LDEuMDE3LDAuODIsMC43NiwxLjE2LDEsMCwwLjEyLDAuMiwwLDAsMC41NDQsMC42Ml19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ljYW1vcmUgbWFwbGUiLCJwIjoxLCJ0ZiI6MiwibGMiOiIjNjQ4ZDJkIiwiYmMiOiIjYjU5YTdmIiwidHQiOlswLjk0LDEuMDUsMC40XSwic3MiOiJTeWNhbW9yZSBtYXBsZSIsImciOlsyMC40LDM0LDkwLDIsMC4zOCwwLjM0LDAsMC40ODYsMC41MiwwLjU2LDAuMiwwLjMyLDAuMzgsMC41MiwwLjcwOCwwLjM0LDQyLDE2Ljk4OSwwLjIyLDIuMzQsMy40LDAuNjYsMC41LDAuNzYsMC42NzEsMSwzLDAuMTQsMTMsMC4yLDAuMiwwLjgxOSwwLjIsNjgsOSwwLDAuNzQsMC44MiwwLjgyLDAuNzYsMS4xNiwxLDAsMC4yMiwwLjI2LDAsMCwwLjU0NCwwLjYyLDAsMC4yLDAuNTkzLDAuNjgsMC4xMywwLjgsMC44NiwwLDAsNDgsOCwwLjM4LDAuNjgsMC43NiwyMS4wMSwwLjA3LDAuMjU3LDAuMTYsMC4wOTEsMC41NiwwLjEzMSwwLDAuODgsMC4xLDAsMC41NDksMCwwLjgyLDAuOTYsMC45NCwwLDAsMC41MiwwLjksMC4yMSwwLDAuNzQsMCwwLDAsMCwwLDAuNzIsMC4zLDAuNjgsMC43NiwwLjY4LDAuNzQsMC4wOCwwLjk4LDAuOSwwLjksMC44OCwwLjk5LDAuMzIsMC42NiwwLjYsMC4yOCwwLjE2LDAuMzIsMCwwLjc0LDAuNiwwLDAsMCwwLjg2LDAsMC45Nl19",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.09);
     // open-grown dome wider than tall in places (EUAT), 0.30–0.68. Base: slow self-pruning (Hein & Spiecker
@@ -2226,7 +2226,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   whiteWillow: {
     name: "White willow",
     latin: "Salix alba",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2hpdGUgd2lsbG93IiwicCI6MCwidGYiOjMsImxjIjoiIzdjOTQ3MiIsImJjIjoiIzZkNjQ1OCIsInR0IjpbMC45LDEsMC41NV0sInNzIjoiV2hpdGUgd2lsbG93IiwiZyI6WzIyLjI4MywzNCwxMzcuNSwyLDAuNDMsMC41MzIsMC4wNjgsMC41MzQsMC43MTUsMC41ODUsMC4xNzMsMC41NiwwLjQ4NCwwLjY3MiwwLjgyMywwLjI5MSwzMywxNCwwLjI4NywyLjA4OCw0LjI0LDAuNDEzLDAuMzkzLDAuNCwwLjUwMywxLDMsMC4xOTksOSwwLjIxNSwwLDAuODEsMC4yMzIsNjAuOTMzLDksMCwwLjE2LDEuMDA1LDEuMTQ2LDAuNzM1LDEuMzgsMSwwLjAzNiwwLDAuMTUsMTUsMCwwLjM4NSwwLjQ2NV19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2hpdGUgd2lsbG93IiwicCI6MCwidGYiOjMsImxjIjoiIzdjOTQ3MiIsImJjIjoiIzZkNjQ1OCIsInR0IjpbMC45LDEsMC41NV0sInNzIjoiV2hpdGUgd2lsbG93IiwiZyI6WzE4LjM2LDMwLDEzNy41LDIsMC40MywwLjUzMiwwLDAuNTIsMC42NiwwLjU4NSwwLjE3MywwLjU2LDAuNDg0LDAuNjcyLDAuODIzLDAuNDIsMjQsMTEsMC4xMiwyLjI0LDMuMywwLjQ2LDAuMzkzLDAuODYsMC41MDMsMSwzLDAuNSwxMSwwLjUsMCwwLjgxLDAuMjIsNDQsNCwwLjI4LDAuNTQsMC40NiwwLjg2LDAuNzM1LDEuOCwxLDAuMDM2LDAuMDQsMC40NiwwLDAuMjgsMC4zODUsMC40NjUsMCwwLjIsMCwwLDAuMTQsMC42NiwwLjg0LDAsMCw3MCwxMCwwLjIsMC43MiwwLjYsMTguOTEsMC4wNTYsMC4yNCwwLjA3LDAsMC45NiwwLDAsMC44OCwwLjA2LDAsMC4wMjUsNS41LDAuODIsMC42NCwxLDAsMCwwLjUsMC45LDAuMzYsMCwwLjQ0LDAsMC40NCwwLjE0LDAuNDIsMC40MiwwLjgyLDAuMTQsMC41NCwwLjc2LDAuNjYsMC43OCwwLDAuOTgsMC45MiwwLjksMC44OCwwLjk5LDAuMjIsMC42NCwwLjY2LDAuNDIsMC4xMiwwLjUyLDAuMywwLjY4LDAuNTQsMCwwLDAsMC44OCwwLDFdfQ",
     regions: ["france", "netherlands", "denmark", "great-britain"],
     // Real crowns (docs/MORPHOLOGY.md, not in TALLO): broad rounded free-standing crown (EUAT), 10–21 m
     // spread (PFAF, MOBOT), r/H 0.25–0.45; narrower when crowded by water [est.]. Base: low-forked or leaning
@@ -2284,7 +2284,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   europeanLarch: {
     name: "European larch",
     latin: "Larix decidua",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRXVyb3BlYW4gbGFyY2giLCJwIjozLCJ0ZiI6NSwibGMiOiIjNmU5MTQzIiwiYmMiOiIjNmI1NDQ4IiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRXVyb3BlYW4gbGFyY2giLCJnIjpbMjkuMTIsMzQsMTM3LjUsNSwwLjE2OCwwLjU2LDAuMDA0LDAuOTQ2LDAuMjEzLDAuNjIxLDAuMTcxLDAuMDMsMC4xMiwwLjM2LDAuOTYzLDAuODU0LDU3Ljc1LDEyLDAuMjA1LDIuMzQzLDIuODksMC42OTIsMC43OTIsMC40LDAuNDYxLDEsNCwwLjU4MiwyNCwwLjE1LDAsMC45NzIsMC42NTYsMTAyLDIsMCwwLjE2LDAuNjYxLDEuOTYxLDAuODYsMS4zOCwxLDAsMC4wNCwwLDAsMCwwLjY0OCwwLjYxMl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRXVyb3BlYW4gbGFyY2giLCJwIjozLCJ0ZiI6NSwibGMiOiIjNmU5MTQzIiwiYmMiOiIjNmI1NDQ4IiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRXVyb3BlYW4gbGFyY2giLCJnIjpbMjYuNTIsMzQsMTM3LjUsNSwwLjE2OCwwLjU2LDAuMDA0LDAuODksMC4yMTMsMC42MjEsMC4xNzEsMC4wMywwLjEyLDAuMzYsMC45NjMsMC44ODgsNTcuNzUsMTIsMC4yMDUsMi4zNDMsMi44OSwwLjY5MiwwLjc5MiwwLjM1NywwLjQ1MSwxLDQsMC42NCw2LjUsMC4yOCwwLDAuOTcyLDAuMSwxMDUsMiwwLDAuMTM0LDEuMDgsMC43OCwwLjg2LDEuOCwxLDAsMCwwLDAsMCwwLjY0OCwwLjYxMiwwLDAuMDgsMCwwLDAsMCwwLDAsMCw0NiwxMCwwLDAsMCwyNy4zMiwwLjA0NCwwLDAsMCwwLjY4LDAuNjY2LDAsMCwwLjAzOSwwLjI3MSwwLDAsMCwwLjU0LDAuNjUsMCwwLDAuMDYxLDAuMDg4LDAuMTUsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjA3LDAsMCwwLDEsMCwwLDAsMC45OSwwLjI4LDAsMCwwLDAsMC40NiwwLDAuNTgsMC40MiwwLjg0LDAuNTYsMC45LDAuODgsMCwwLjc4XX0",
     regions: ["great-britain", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.14;
     // 25 m+ 0.08); open-grown spread 12–15 m to 20 m (ACS, PFAF), r/H 0.20–0.32 [est.]. Base: low open-grown
@@ -2331,7 +2331,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   smallLeavedLime: {
     name: "Small-leaved lime",
     latin: "Tilia cordata",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU21hbGwtbGVhdmVkIGxpbWUiLCJwIjowLCJ0ZiI6MSwibGMiOiIjNGI2ZTMyIiwiYmMiOiIjNmU2ODVlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiU21hbGwtbGVhdmVkIGxpbWUiLCJnIjpbMjUuNDQyLDM0LDEzNy41LDEsMC40NSwwLjU2LDAuMDIyLDAuNzQzLDAuNDQ2LDAuNDE1LDAuMTUxLDAuMzM5LDAuMzAyLDAuNTU3LDAuODcxLDAuMjgsMzAsMTIsMC4yMDUsMi4yNTEsMy4zNzYsMC42NzIsMC40MDgsMC4zNSwwLjY2LDEsMywwLDYsMC4xNSwwLjA1LDAuODk2LDAuMTk3LDgyLDksMCwwLjE2LDAuNjI5LDEuNDYyLDAuNzgyLDEuMzgsMSwwLDAsMC4xLDAsMCwwLjU0OCwwLjYwN119",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU21hbGwtbGVhdmVkIGxpbWUiLCJwIjowLCJ0ZiI6MSwibGMiOiIjNGI2ZTMyIiwiYmMiOiIjNmU2ODVlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiU21hbGwtbGVhdmVkIGxpbWUiLCJnIjpbMjIuNDQsMzQsMTM3LjUsMSwwLjM1MSwwLjU0NSwwLDAuNzQzLDAuNDQ2LDAuNDE1LDAuMTUxLDAuMzM5LDAuMzAyLDAuNTU3LDAuODcxLDAuMzEyLDI2LjY1NCwxNC43MTUsMC4yMDUsMi4yNTEsMy4zNzYsMC42NzIsMC4zNywwLjc1LDAuNjYsMSwzLDAsNy41LDAuMTUsMC4wNSwwLjg5NiwwLjE4LDgwLDksMCwwLjE2LDAuNDYsMS40NjIsMC43ODIsMS44LDEsMCwwLjE2LDAuMSwwLDAsMC41NDgsMC42MDcsMCwwLjE3LDAuMTI3LDAsMCwwLDAuNzQsMCwwLDY4LDksMC4zMiwwLjc0LDAuNzIsMjMuMTEsMC4wNiwwLjI2LDAuMDksMCwwLjc0LDAuMzUsMC40NSwwLjgsMC4xNCwwLjAzLDAuMDg1LDYuMywwLjc2LDAuNTgsMC44NiwwLDAsMC40MiwwLjg4LDAsMCwwLjYyLDAsMC40MiwwLjE2LDAsMC40NCwwLjgyLDAuNjQsMC41NiwwLjU4LDAuNTIsMC43NCwwLjEsMC45OCwwLjksMC45LDAuODgsMC45OSwwLjIyLDAuODYsMC43OCwwLjM4LDAuMTQsMC42LDAsMC42OCwwLjUyLDAsMCwwLDAuODYsMCwwLjk2XX0",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.12;
     // 18–25 m 0.07); open-grown spread 10–15 m (PFAF, Ebben, UF/IFAS), r/H 0.22–0.35 [est.]. Base: 10–15 m
@@ -2383,7 +2383,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   westernHemlock: {
     name: "Western hemlock",
     latin: "Tsuga heterophylla",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VzdGVybiBoZW1sb2NrIiwicCI6MywidGYiOjUsImxjIjoiIzQ0NjEzNiIsImJjIjoiIzVhM2QzMCIsInR0IjpbMC43LDAuOSwwLjVdLCJzcyI6Ildlc3Rlcm4gaGVtbG9jayIsImciOlszMS4zNiwzNCwxMzcuNSw0LDAuMTgsMC41NDksMC4wMDcsMC45NDYsMC4yMzMsMC41MjYsMC4xNjIsMC4wMywwLjEyLDAuMzYsMC45NjMsMC43OCw3Ni41MDYsMTAsMC4xNjQsMi4zNDMsMi44OSwwLjY3NSwwLjcxLDAuMzUsMC43OCwxLDQsMC42LDIyLDAuMzA4LDAsMC45NzIsMC43NCwxMTQsMiwwLDAuMTYsMC40ODYsMi4wMywwLjg2LDEuMzgsMSwwLDAuMDE4LDAsMCwwLDAuNjI4LDAuNl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiV2VzdGVybiBoZW1sb2NrIiwicCI6MywidGYiOjUsImxjIjoiIzQ0NjEzNiIsImJjIjoiIzVhM2QzMCIsInR0IjpbMC43LDAuOSwwLjVdLCJzcyI6Ildlc3Rlcm4gaGVtbG9jayIsImciOlsyOC41NiwzNCwxMzcuNSw0LDAuMTgsMC41NDksMC4wMDcsMC45NCwwLjIzMywwLjUyNiwwLjE2MiwwLjAzLDAuMTIsMC4zNiwwLjk2MywwLjc4LDc2LjUwNiwxMCwwLjE2NCwyLjM0MywyLjg5LDAuNjc1LDAuNzEsMC4zNSwwLjc4LDEsNCwwLjYsMjIsMC4zMDgsMCwwLjk1LDAuNzQsMTE0LDIsMCwwLjE2LDAuNTMzLDIuMDMsMC44NiwxLjYsMSwwLDAuMDE4LDAsMCwwLDAuNjI4LDAuNiwwLDAuMDU0LDAsMCwwLDAsMCwwLDAsNDIsMTAsMCwwLDAsMjkuNDIsMC4wNDYsMCwwLDAsMC41OCwwLDAsMCwwLjE2LDAuNDIsMC4zNiwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjYsMC41NSwwLDAuOTgsMC44NSwwLDAsMCwwLDAuNDIsMCwwLjY4LDAuNDIsMC42OCwwLjU4LDAuODQsMC44MiwwLDAuOV19",
     regions: ["pacific-northwest"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 25 m+ lower quartile (0.10);
     // open-grown 8–15 m spread (Van den Berk) and Farr et al. 1989 (max crown width 1.7–11.1 m), r/H
@@ -2430,7 +2430,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   redAlder: {
     name: "Red alder",
     latin: "Alnus rubra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiUmVkIGFsZGVyIiwicCI6MCwidGYiOjEsImxjIjoiIzRkNmQzOCIsImJjIjoiI2FiYTlhMiIsInR0IjpbMC44LDEsMC40NV0sInNzIjoiUmVkIGFsZGVyIiwiZyI6WzIyLjgwMywzNCwxMzcuNSwxLDAuNDIsMC41MzksMC4wNjgsMC44MTgsMC4zNTIsMC41ODMsMC4xODQsMC4zLDAuMjM3LDAuNTE2LDAuOTI5LDAuMjg1LDQxLjUsMTIsMC4xOCwyLjMwOSwzLjA3LDAuNTkxLDAuNDYzLDAuMywwLjQ2NSwzLDMsMCwxMCwwLjE1LDAuMSwwLjkzMSwwLjQzMSw4Miw5LDAsMC4xNiwwLjU3MywxLjQsMC43NDMsMS4zOCwxLDAuMDM2LDAsMCwwLDAsMC41NDksMC41ODFdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiUmVkIGFsZGVyIiwicCI6MCwidGYiOjEsImxjIjoiIzRkNmQzOCIsImJjIjoiI2FiYTlhMiIsInR0IjpbMC44LDEsMC40NV0sInNzIjoiUmVkIGFsZGVyIiwiZyI6WzIwLjMsMjgsMTM3LjUsMiwwLjQyLDAuNTM5LDAuMDY4LDAuNywwLjU0LDAuNTgzLDAuMTg0LDAuMywwLjIzNywwLjUxNiwwLjg4LDAuNDQsMzgsMTIsMC4zLDIuMywzLjEsMC41OTEsMC40NjMsMC41MiwwLjQ2NSwzLDMsMC4xMiwxMC41LDAuMjIsMC4xLDAuOTMxLDAuMjQsNzQsOSwwLDAuNTIsMC42NiwwLjk0LDAuNzQzLDEuOCwxLDAuMDM2LDAuMDYsMC4yOCwwLDAsMC41NDksMC41ODEsMCwwLjI0LDAsMCwwLjEzLDAuNzIsMC43OCwwLDAsNjYsMTAsMC4yNiwwLjcyLDAuNywyMC44LDAuMDQ4LDAuMjQsMC4wNiwwLDAuMzYsMCwwLDAuODYsMC4xOCwwLDAsMCwwLjc4LDAuNzgsMC44NCwwLDAsMC40OCwwLjg2LDAuMjUsMCwwLjYsMCwwLjQsMC4xMywwLjM0LDAuNDIsMC44NiwwLjQ2LDAuNTYsMC42LDAuNiwwLjc4LDAuMSwwLjk2LDAuOSwwLjg4LDAuODYsMC45OCwwLjM4LDAuOTQsMC44NCwwLjE4LDAuMjQsMC40NiwwLDAuNTgsMC40NiwwLDAsMCwwLjc2LDAsMC43OF19",
     regions: ["pacific-northwest"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 18–25 m lower quartile (0.09);
     // open-grown 6–10 m spread (LBJ, Ebben), r/H 0.15–0.32 [est.]. Base: 60–70% clear bole in dense stands
@@ -2487,7 +2487,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   norwayMaple: {
     name: "Norway maple",
     latin: "Acer platanoides",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiTm9yd2F5IG1hcGxlIiwicCI6MSwidGYiOjIsImxjIjoiIzUwNzgzNCIsImJjIjoiIzZkNmI2NCIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik5vcndheSBtYXBsZSIsImciOls0OC45MzksMzQsOTAsMiwwLjM4LDAuMzQsMC4wNCwwLjUzMywwLjUyLDAuNTYsMC4yLDAuMzIsMC4zOCwwLjUyLDAuNzM2LDAuMzQsMzEuNSwxMiwwLjIyLDIuMzQsMy40LDAuNjYsMC41LDAuNDIsMC42NTIsMSwzLDAuMTQsMTMsMC4yLDAsMC44MjEsMC4yNTcsNjYsOSwwLDAuMzQsMC43NTMsMS4xMTMsMC43NiwxLjE2LDEsMCwwLjEyLDAsMCwwLDAuNTQ2LDAuNjJdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiTm9yd2F5IG1hcGxlIiwicCI6MSwidGYiOjIsImxjIjoiIzUwNzgzNCIsImJjIjoiIzZkNmI2NCIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6Ik5vcndheSBtYXBsZSIsImciOlsxOC4zNiwzNCw5MCwyLDAuMzgsMC4zNCwwLDAuNTMzLDAuNTIsMC41NiwwLjIsMC4zMiwwLjM4LDAuNTIsMC43MzYsMC4zNCw0MCwxMiwwLjIyLDIuMzQsMy40LDAuNjYsMC41LDAuNzUsMC42NTIsMSwzLDAuMTQsMTMsMC4yLDAsMC44MjEsMC4xNyw2Niw5LDAsMC4zNCwwLjc4LDEuMTEzLDAuNzYsMS44LDEsMCwwLjE4LDAsMCwwLDAuNTQ2LDAuNjIsMCwwLjE3LDAuNywwLjc0LDAsMCwwLjcyLDAsMCw1OCw4LDAuMzQsMC42OCwwLjc2LDE4LjkxLDAuMDY2LDAuMjgsMC4wNywwLDAuNTQsMC4zNSwwLjQ1LDAuOCwwLjE0LDAuNSwwLjQsNS45NiwwLjc0LDAuOTYsMC43OCwwLDAsMC40MiwwLjg4LDAuMTgsMCwwLjcyLDAsMC40NCwwLjE4LDAsMC40NCwwLjgsMC42OCwwLjU4LDAuNjIsMC41MiwwLjc0LDAuMSwwLjk4LDAuOSwwLjkyLDAuODgsMC45OSwwLjMsMC44MiwwLjY0LDAuMywwLjM2LDAuNTYsMCwwLjcyLDAuNTgsMCwwLDAsMC44NiwwLDAuOTZdfQ",
     regions: ["denmark", "france", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.13);
     // open-grown 10–15 m spread (UF/IFAS, Bruns), r/H 0.30–0.50 [est.]. Base: open-grown to woodland [est.].
@@ -2542,7 +2542,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   hornbeam: {
     name: "Hornbeam",
     latin: "Carpinus betulus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiSG9ybmJlYW0iLCJwIjowLCJ0ZiI6MSwibGMiOiIjNTQ3NjM4IiwiYmMiOiIjN2Y4MTdjIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiSG9ybmJlYW0iLCJnIjpbMjIuOTc2LDM0LDEzNy41LDIsMC40NjMsMC40OTksMC4wNTQsMC41NzIsMC43MjgsMC41MDMsMC4xNTEsMC42NSwwLjQ4NCwwLjY5OSwwLjcwOCwwLjMxNiwzOS43NjksMTIsMC4yODcsMi4wODgsNC4yNCwwLjY3MiwwLjM5MSwwLjc1LDAuNjQzLDEsMywwLDgsMC4xNSwwLjA1LDAuODEsMC4zNzIsNzQsOSwwLDAuMTcxLDAuODg3LDEuMDk3LDAuODMsMS4zOCwxLDAsMCwwLDAsMCwwLjU1NSwwLjY0N119",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiSG9ybmJlYW0iLCJwIjowLCJ0ZiI6MSwibGMiOiIjNTQ3NjM4IiwiYmMiOiIjN2Y4MTdjIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiSG9ybmJlYW0iLCJnIjpbMTYuMywzMCwxMzcuNSwyLDAuNDYzLDAuNTA1LDAsMC40MiwwLjcyLDAuNTAzLDAuMTUxLDAuNjUsMC41MzIsMC42OTksMC43MDgsMC42NCw0MiwxMywwLjUsMi4yOCwzLjQsMC42NzIsMC4zOTEsMC44MiwwLjY0MywxLDMsMC4wOCw4LjUsMC4xOCwwLjA1LDAuODEsMC4xNyw4Miw5LDAsMC41OCwxLjEyLDAuNzQsMC44MywxLjgsMSwwLDAuMjQsMC4xOCwwLDAsMC41NTUsMC42NDcsMCwwLjE3LDAuNywwLjc0LDAuMTUsMC44MiwwLjg0LDAsMCw3MCw4LDAuNTIsMC43MiwwLjc4LDE2LjgsMC4wNTYsMC40MiwwLjA2LDAsMC40OCwwLjM1LDAuNDUsMC45LDAuMSwwLjI5MiwwLjQsNC45NCwwLjg0LDAuOTQsMC45MiwwLDAsMC41LDAuOTQsMC4xOSwwLDAuODYsMCwwLjU0LDAuMTUsMC40NCwwLjUsMCwwLjU2LDAuNjQsMC43MiwwLjY4LDAuNzQsMC4xMiwwLjk2LDAuOTIsMC45MiwwLjg4LDAuOTgsMC4yNiwwLDAuNTgsMC4yNiwwLjI4LDAuNDQsMCwwLjY4LDAuNTgsMCwwLDAsMC44NiwwLDAuOTRdfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.14);
     // open-grown 12–18 m spread (UF/IFAS, TCV, PFAF), r/H 0.30–0.48 [est.]. Base: low-branched open-grown to
@@ -2597,7 +2597,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   aspen: {
     name: "Aspen",
     latin: "Populus tremula",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQXNwZW4iLCJwIjowLCJ0ZiI6MSwibGMiOiIjNjc4YzQzIiwiYmMiOiIjOWM5ZDhmIiwidHQiOlswLjksMSwwLjVdLCJzcyI6IkFzcGVuIiwiZyI6WzIwLjc1NCwzNCwxMzcuNSwxLDAuNDUyLDAuNTExLDAuMDY4LDAuNjU5LDAuNDEzLDAuNjA2LDAuMTg0LDAuMzY4LDAuMzIsMC41NTcsMC44NzgsMC4yOCwzNC44ODgsMTQsMC4zMDUsMi4yNTEsMy4zNzYsMC41MSwwLjQ1OCwwLjIsMC40NCwzLDMsMCw2LDAuMTUsMC4xNSwwLjg3NiwwLjQ4OSw2Miw5LDAsMC4xNiwwLjU1OSwxLjY1MSwwLjcxLDEuMDUsMSwwLjAzNiwwLDAsMCwwLDAuNTQyLDAuNTVdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQXNwZW4iLCJwIjowLCJ0ZiI6MSwibGMiOiIjNjc4YzQzIiwiYmMiOiIjOWM5ZDhmIiwidHQiOlswLjksMSwwLjVdLCJzcyI6IkFzcGVuIiwiZyI6WzE4LjM2LDM0LDEzNy41LDEsMC40NTIsMC41MTEsMCwwLjY1OSwwLjQxMywwLjYwNiwwLjE4NCwwLjM2OCwwLjMyLDAuNTU3LDAuODc4LDAuMjgsMzQuODg4LDE0LDAuMzA1LDIuMjUxLDMuMzc2LDAuNTEsMC40NTgsMC41OCwwLjQ0LDMsMywwLDYsMC4xNSwwLjE1LDAuODc2LDAuNDg5LDYyLDksMCwwLjE2LDAuNDYsMS42NTEsMC43MSwxLjcyLDEsMC4wMzYsMCwwLDAsMCwwLjU0MiwwLjU1LDAsMC4yNzgsMC42NiwwLjc4LDAsMCwwLDAsMCwyNiw1LDAsMC43NCwwLDE4LjkxLDAuMDQ0LDAuMywwLDAsMC42OCwwLDAsMC43NiwwLjI0LDAuNTQsMC40NiwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAuODIsMCwwLDAuNDgsMCwwLDAsMSwwLjgsMC42OCwwLDAuOTksMC44NCwwLjg2LDAuNjgsMC4xOCwwLjMyLDAuMzgsMCwwLjU4LDAuNDQsMCwwLDAsMC44LDAsMV19",
     regions: ["denmark", "great-britain", "netherlands"],
     // Real crowns, stand-grown to open-grown (docs/MORPHOLOGY.md): TALLO's 10–18 m lower quartile (0.11;
     // 25 m+ 0.07); open-grown 5–12 m spread (Ebben, PFAF), r/H 0.16–0.30 [est.]. Base: long slender trunk
@@ -2654,7 +2654,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   seaBuckthorn: {
     name: "Sea buckthorn",
     latin: "Hippophae rhamnoides",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2VhIGJ1Y2t0aG9ybiIsInAiOjAsInRmIjo3LCJsYyI6IiM4OTllODgiLCJiYyI6IiM1MjQ4M2UiLCJ0dCI6WzAuOSwxLDAuNTVdLCJzcyI6IlNlYSBidWNrdGhvcm4iLCJnIjpbMi43MiwyMSwxMzcuNSwzLDAuODA2LDAuMiwwLjg2LDAuMjUsMC44MjUsMC41NDUsMC4wOTIsMC42NCwwLjU2LDAuODIyLDAuNjQ3LDAuMzY4LDM4LDE2LDAuNjE1LDIuMDYsMi40LDAuNTE1LDAuNDM4LDAuMSwwLjg0NSwxLDQsMCwxMCwwLjE1LDAsMC4zNiwwLjE5NCw2Miw5LDAsMC4xNiwwLjc0OCwwLjg2MiwwLjc0MywxLjM4LDcsMC44OTIsMC4wNCwwLDAsMCwwLjQxNSwwLjY1MV19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2VhIGJ1Y2t0aG9ybiIsInAiOjAsInRmIjo3LCJsYyI6IiM4OTllODgiLCJiYyI6IiM1MjQ4M2UiLCJ0dCI6WzAuOSwxLDAuNTVdLCJzcyI6IlNlYSBidWNrdGhvcm4iLCJnIjpbMy4yNiwyMSwxMzcuNSwzLDAuODA2LDAuMiwwLjY1LDAuNDgsMC44MjUsMC41NDUsMC4wOTIsMC42NCwwLjU2LDAuODIyLDAuNjQ3LDAuMzY4LDMyLDE2LDAuNjE1LDIuMDYsMi40LDAuNTE1LDAuNDM4LDAuMSwwLjg0NSwxLDQsMCwxMCwwLjE1LDAsMC4zNiwwLjE5NCw1MCw5LDAsMC4xNiwwLjQ4LDAuODYyLDAuNzQzLDEuMTgsNSwwLjg5MiwwLjA0LDAsMCwwLDAuNDE1LDAuNjUxLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMC41NiwwLDAsMCwwLDAsMCwwLDAsMC41NCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAuMDQsMSwwLDAsMCwwLjk5LDAuODQsMCwwLDAsMCwwLjI0LDAsMCwwLDAsMCwwLDAsMCwwLjg2XX0",
     regions: ["netherlands", "denmark", "great-britain"],
     // Height (docs/MORPHOLOGY.md): 4–8 m (RHS), up to 4 m (WT), to 9–12 m (TSO).
     heightRange: [2, 9],
@@ -2690,7 +2690,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   elder: {
     name: "Elder",
     latin: "Sambucus nigra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWxkZXIiLCJwIjoxLCJ0ZiI6NywibGMiOiIjNDY2YjJkIiwiYmMiOiIjOGE4MDZlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRWxkZXIiLCJnIjpbMy44MjUsMjQsOTAsMywwLjc5OSwwLjIzMiwwLjg0LDAuMjQsMC44MiwwLjU3OSwwLjA5OCwwLjY0LDAuNTYsMC43MiwwLjY0LDAuMzUzLDQyLDE1LDAuNDkyLDIuMDYsMi40LDAuNTM3LDAuMzk3LDAuMSwwLjgyNSwxLDQsMCwxMCwwLjE1LDAsMC4zNiwwLjA4LDY2LDksMCwwLjE2LDAuNzI2LDAuODczLDAuNzIxLDEuMzgsNiwwLjgxNSwwLjA0LDAsMCwwLDAuNTU2LDAuNTM3XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWxkZXIiLCJwIjoxLCJ0ZiI6NywibGMiOiIjNDY2YjJkIiwiYmMiOiIjOGE4MDZlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRWxkZXIiLCJnIjpbNC40NCwyNCw5MCwzLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xLDAuODI1LDEsNCwwLDguOCwwLjE1LDAsMC4zNiwwLjA4LDgyLDksMCwwLjE2LDEuMDgsMC44NzMsMC43MjEsMS43Niw1LDAuODYsMC4yNCwwLDAsMC43NCwwLjU1NiwwLjUzNywwLDAuMDI1LDAuNjIsMC43LDAsMCwwLDAsMCwzNCw2LDAuNzIsMCwwLDAsMCwwLjY0LDAsMCwwLjc2LDAsMCwwLjY0LDAuMTgsMC41NCwwLDAsMCwwLjI2LDAsMC41NSwwLDAsMCwwLDAsMCwwLDAuNjYsMC4yLDAuMzgsMC41NCwwLDAsMC42OCwwLDAsMCwwLDEsMC43MiwwLjY4LDAuOSwwLjk5LDAuNiwwLjI4LDAuNzIsMC42MiwwLjMyLDAuMzIsMCwwLjU4LDAuNDIsMCwwLDAsMC42OCwwLDAuODRdfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Height (docs/MORPHOLOGY.md): 4–8 m (RHS), up to 10 m (WT), 4.5–9 m (TSO).
     heightRange: [3, 10],
@@ -2729,7 +2729,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   scotchBroom: {
     name: "Scotch broom",
     latin: "Cytisus scoparius",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdGNoIGJyb29tIiwicCI6MCwidGYiOjcsImxjIjoiIzRjNzMyZSIsImJjIjoiIzRiNjAzNiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IlNjb3RjaCBicm9vbSIsImciOlsxLjUzLDE4LDEzNy41LDMsMC44MTMsMC4xNjUsMC45NiwwLjMwNCwwLjgyLDAuNTE4LDAuMDg2LDAuNjQsMC41NTEsMC43MiwwLjY4NSwwLjM0NiwyMiwxMiwwLjI4NywyLjA2LDIuNCwwLjQ1NiwwLjQ3OCwwLjEsMC44NiwxLDQsMCwxMCwwLjE1LDAsMC4zNiwwLjA4LDQ2LDksMCwwLjE2LDAuNzE2LDAuODUxLDAuNjAyLDEuMzgsMTIsMC45MTYsMC4wNCwwLDAsMCwwLjY2MiwwLjUxNl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdGNoIGJyb29tIiwicCI6MCwidGYiOjcsImxjIjoiIzRjNzMyZSIsImJjIjoiIzRiNjAzNiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IlNjb3RjaCBicm9vbSIsImciOlsxLjc2LDE4LDEzNy41LDIsMC44MTMsMC4xMywwLDAuNDgsMC44MiwwLjUxOCwwLjA4NiwwLjY0LDAuMDYsMC43MiwwLjY4NSwwLjM0NiwyMiwxMiwwLjMxNywyLjA2LDIuNCwwLjQ1NiwwLjQ3OCwwLjEsMC44NiwxLDQsMCw2LDAuMTUsMCwwLjM2LDAuMDgsODYsOSwwLDAuMTYsMS4xNCwwLjg1MSwwLjYwMiwxLjgsNiwwLjkyLDAuMDYsMCwwLDAuOTgsMC42NjIsMC41MTYsMCwwLjAyNSwwLjEwMSwwLDAsMCwwLDAsMCwzMCw3LDAuNzYsMCwwLDEuODEsMCwwLjY2LDAsMC4xMDQsMC44OCwwLDAsMC43LDAuMjIsMC4yODIsMC4zNCwwLDAsMC4yNiwwLjkyLDAuMzYsMCwwLDAsMCwwLDAsMCwwLjcyLDAsMCwwLjU0LDAsMCwwLjY0LDAsMCwwLDAsMSwwLjcyLDAsMC44NCwwLjk5LDAuOCwwLjIyLDAuODIsMC42NiwwLjM2LDAuMzQsMCwwLjUsMC4zNiwwLDAsMCwwLjY0LDAsMC45Ml19",
     regions: ["great-britain", "france", "netherlands", "denmark", "pacific-northwest"],
     // Height (docs/MORPHOLOGY.md): 1–1.5 m (RHS), 2.4 m (PFAF), 2–4 m (FEIS).
     heightRange: [1, 4],
@@ -2767,7 +2767,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   blackthorn: {
     name: "Blackthorn",
     latin: "Prunus spinosa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2t0aG9ybiIsInAiOjAsInRmIjo3LCJsYyI6IiMzYjU5MjkiLCJiYyI6IiMzZDM1MzAiLCJ0dCI6WzAuODUsMSwwLjQ1XSwic3MiOiJCbGFja3Rob3JuIiwiZyI6WzIuNzk2LDIxLDEzNy41LDMsMC41OCwwLjI4LDAuODgsMC4yNCwwLjQ0LDAuNjQsMC4wNiwwLjQ4LDAuNjIsMC41NiwwLjY0LDAuMzgsNTAsMTgsMC43OCwyLjI0LDIuNSwwLjY0LDAuNDQsMC4yNCwwLjg3OCwxLDQsMC4xLDUsMC4xNCwwLDAuMzYsMC4wOCw2OC4yNjksOSwwLDAuNCwwLjUzOSwwLjg3MywwLjc0LDEuMDgsOCwwLjkwNCwwLjE4LDAsMCwwLDAuNTQyLDAuNzM4XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2t0aG9ybiIsInAiOjAsInRmIjo3LCJsYyI6IiMzYjU5MjkiLCJiYyI6IiMzZDM1MzAiLCJ0dCI6WzAuODUsMSwwLjQ1XSwic3MiOiJCbGFja3Rob3JuIiwiZyI6WzMuMTQsMjEsMTM3LjUsMywwLjU4LDAuMjgsMCwwLjI0LDAuNDQsMC42NCwwLjA2LDAuNDgsMC4wNSwwLjU2LDAuNjQsMC4zOCw1MCwxOCwwLjc4LDIuMjQsMi41LDAuNjQsMC40NCwwLjI0LDAuODc4LDEsNCwwLjEsNS44LDAuMTQsMCwwLjM2LDAuMDgsOTIsOSwwLDAuNCwxLjIsMC44NzMsMC43NCwxLjgsNiwwLjksMC4wNiwwLDAsMS4xOCwwLjU0MiwwLjczOCwwLDAuMDI1LDAuNCwwLjQyLDAsMCwwLDAuNCwwLDMyLDcsMC44NiwwLDAsMCwwLDAuODIsMCwwLjMsMC44OCwwLDAsMC41NSwwLjI2LDAuNjIsMC40OCwwLDAsMC4yNiwwLDAuMjgsMCwwLDAsMCwwLDAsMCwwLjgyLDAsMCwwLjY2LDAsMCwwLjc2LDAsMCwwLDAsMSwwLDAsMC43OCwwLjk5LDAuODIsMC4yNCwwLjcyLDAuNywwLjQ2LDAuMzgsMCwwLjU2LDAuNCwwLDAsMCwwLjcsMCwwLjkyXX0",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Height (docs/MORPHOLOGY.md): 2.5–4 m (RHS), up to 5 m (EUFORGEN), up to 7 m (WT).
     heightRange: [2, 7],
@@ -2804,7 +2804,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   rowan: {
     name: "Rowan",
     latin: "Sorbus aucuparia",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiUm93YW4iLCJwIjowLCJ0ZiI6MiwibGMiOiIjNjM4YTNiIiwiYmMiOiIjYTI5Zjk2IiwidHQiOlswLjkyLDEuMDQsMC40NF0sInNzIjoiUm93YW4iLCJnIjpbMTIuNTE5LDI5LDEzNy41LDEsMC40MzIsMC40MDMsMCwwLjU4LDAuNjI4LDAuNTQxLDAuMDk3LDAuNSwwLjQyNywwLjYzNiwwLjc1OSwwLjMwNSwzNS4yNSwxMiwwLjI3OSwyLjEzOSwzLjk3LDAuNTM3LDAuNDY4LDAuMjUsMC41MzksMSwzLDAsMjQsMC4xNSwwLjMyLDAuODUzLDAuNDA5LDY2LjU0MSw5LDAsMC4xNiwwLjgyMywxLjE2LDAuNzIxLDEuMzgsMSwwLDAsMCwwLDAsMC41MzksMC41NjJdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiUm93YW4iLCJwIjowLCJ0ZiI6MiwibGMiOiIjNjM4YTNiIiwiYmMiOiIjYTI5Zjk2IiwidHQiOlswLjkyLDEuMDQsMC40NF0sInNzIjoiUm93YW4iLCJnIjpbMTAuNzEsMjksMTM3LjUsMSwwLjQzMiwwLjQwMywwLDAuNTgsMC42MjgsMC41NDEsMC4wOTcsMC41LDAuNDI3LDAuNjM2LDAuNzU5LDAuMzA1LDM1LjI1LDEyLDAuMjc5LDIuMTM5LDMuOTcsMC41MzcsMC40NjgsMC4yNSwwLjUzOSwxLDMsMCwyNCwwLjE1LDAuMzIsMC44NTMsMC4yNiw2Ni41NDEsOSwwLDAuMTYsMC42LDEuMTYsMC43MjEsMS40ODksMSwwLDAsMCwwLDAsMC41MzksMC41NjIsMCwwLjI2LDAsMCwwLDAsMC42LDAsMCwzNiw3LDAuNjA4LDAuNjQsMC44MiwxMS4wMywwLjA0NCwwLjQ2LDAuMDEyLDAsMC41MiwwLDAuMjI4LDAuODgsMC4yOCwwLDAuMTMzLDQuNDEsMC42NCwwLjkyLDAuNzIsMCwwLDAsMCwwLjI3LDAsMC41OCwwLDAuNTgsMC4xOCwwLDAsMC44LDAuODYsMC42OCwwLDAuNDYsMC43NiwwLjEyLDAuOTgsMC45NSwwLjg4LDAuODgsMC45OCwwLjQ0LDAuNzYsMC42NiwwLDAuMTYsMC4zNiwwLDAuNjIsMC40NiwwLDAsMCwwLjc2LDAsMC45XX0",
     regions: ["great-britain", "france", "netherlands", "denmark", "ontario"],
     crownRatio: [0.16, 0.48],
     baseRatio: [0.18, 0.5],
@@ -2854,7 +2854,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   sweetChestnut: {
     name: "Sweet chestnut",
     latin: "Castanea sativa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3dlZXQgY2hlc3RudXQiLCJwIjowLCJ0ZiI6MiwibGMiOiIjNjI4YjJjIiwiYmMiOiIjODU3NDVmIiwidHQiOlswLjk0LDEuMDYsMC4zOF0sInNzIjoiU3dlZXQgY2hlc3RudXQiLCJnIjpbMjUuNTY0LDM0LDEzNy41LDIsMC40NCwwLjU2LDAuMDM0LDAuNDY3LDAuNzM3LDAuNTUzLDAuMTYyLDAuNjQzLDAuNTAzLDAuNjg0LDAuNjkxLDAuMzY2LDQyLDE0LDAuNDc2LDIuMDcxLDQuMzMsMC42MDcsMC40NjUsMC43OCwwLjY2NiwxLDMsMCwxOCwwLjE1LDAuMTIsMC44MDQsMC4yNDIsNzgsOSwwLDAuMzQsMS4xMjksMC45MTgsMC42OTMsMS4zOCwxLDAsMC4wNDMsMC4yMiwwLDAsMC41MzksMC42MzNdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3dlZXQgY2hlc3RudXQiLCJwIjowLCJ0ZiI6MSwibGMiOiIjNjI4YjJjIiwiYmMiOiIjODU3NDVmIiwidHQiOlswLjk0LDEuMDYsMC4zOF0sInNzIjoiU3dlZXQgY2hlc3RudXQiLCJnIjpbMjEuNCwzMCwxMzcuNSwyLDAuNDQsMC41NiwwLjAzNCwwLjQyLDAuNzIsMC41NTMsMC4xNjIsMC42NDMsMC41MDMsMC42ODQsMC42OTEsMC42Miw0NywxMywwLjY0LDIuNDIsMy44LDAuNjA3LDAuNDA1LDAuOTIsMC42NjYsMSw0LDAuMTQsMTQuNSwwLjIyLDAuMTIsMC44MDQsMC4yMiw3NSw5LDAsMC43NiwxLjA2LDAuNywwLjY5MywxLjgsMSwwLDAuMywwLjI2LDAsMCwwLjUzOSwwLjYzMywwLDAuMjIsMC43MzQsMC43MiwwLjEzLDAuODIsMC44NiwwLDAsNzQsOCwwLjU0LDAuNjMsMC44NiwyMiwwLjA4OCwwLjYsMC4wNiwwLjA4MSwwLjU0LDAuMzI4LDAsMC45MiwwLjA2LDAuNTIsMC41MzksMCwwLjg2LDAuOTgsMC45NiwwLDAsMC41NiwwLjkyLDAuMjMsMCwwLjgsMCwwLjY2LDAuMTQsMC40OCwwLjYyLDAuODIsMC41OCwwLjcyLDAuODYsMC42OCwwLjc0LDAuMSwwLjk1LDAuOTIsMC45MiwwLjkyLDAuOTYsMC4yLDAuNTYsMC42MiwwLjM0LDAuMjIsMC4zOCwwLDAuNzYsMC43MiwwLDAsMCwwLjg2LDAsMC45NV19",
     regions: ["great-britain", "france", "netherlands"],
     crownRatio: [0.22, 0.78],
     baseRatio: [0.14, 0.45],
@@ -2907,7 +2907,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   blackPoplar: {
     name: "Black poplar",
     latin: "Populus nigra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2sgcG9wbGFyIiwicCI6MCwidGYiOjAsImxjIjoiIzZlOTQzNiIsImJjIjoiIzYwNWE1MCIsInR0IjpbMC45NCwxLjA1LDAuNDJdLCJzcyI6IkJsYWNrIHBvcGxhciIsImciOlsyNy44NjQsMzQsMTM3LjUsMiwwLjQzMiwwLjU2LDAuMDI0LDAuNDkzLDAuNjk5LDAuNTg5LDAuMjE1LDAuNTUyLDAuNDc2LDAuNjY1LDAuNzE1LDAuMzU0LDM5LjUsMTUsMC41MDgsMi4wOTUsNC4yMDQsMC41NTMsMC40NjIsMC42OCwwLjU3LDIsMiwwLDkuNSwwLjE1LDAuMDgsMC44MTgsMC4yNjksNzQsOSwwLDAuNzU0LDAuODkzLDAuOTcsMC43MjgsMS4zOCwxLDAsMCwwLDksMCwwLjU0MSwwLjYwOV19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQmxhY2sgcG9wbGFyIiwicCI6MCwidGYiOjAsImxjIjoiIzZlOTQzNiIsImJjIjoiIzYwNWE1MCIsInR0IjpbMC45NCwxLjA1LDAuNDJdLCJzcyI6IkJsYWNrIHBvcGxhciIsImciOlsyMy40NiwzMiwxMzcuNSwyLDAuNDMyLDAuNTYsMCwwLjQ0LDAuNjk5LDAuNTg5LDAuMjE1LDAuNTUyLDAuNDc2LDAuNjY1LDAuNzE1LDAuMzU0LDQ0LDE3LjU3NCwwLjQyLDIuMDk1LDQuMjA0LDAuNTUzLDAuNDYyLDAuNTgsMC41NywyLDIsMCw5LjUsMC4xNSwwLjA4LDAuODE4LDAuMTYsNzIsOSwwLDAuNzU0LDAuODgsMC45NywwLjcyOCwxLjcyLDEsMCwwLjI4LDAuMTgsOSwwLDAuNTQxLDAuNjA5LDAsMC4xNiwwLjY4LDAuNzgsMCwwLDAsMCwwLDUyLDgsMC40MSwwLjc0LDAsMjQuMTYsMC4wNzIsMC43MiwwLjA3NSwwLDAuNTIsMC4zNCwwLjQsMC43NiwwLjE2LDAuNzkyLDAuNDIsNC41LDAuNjUsMCwwLjcyLDAuNDIsMCwwLDAsMC4xNywwLDAuNzYsMCwwLjgsMC41MiwwLDAuNDUsMC44MiwwLjgyLDAuOCwwLjQ4LDAuNjgsMC42OCwwLjA4LDAuOTgsMC44OCwwLjkyLDAuOSwwLjk5LDAuMzYsMC44LDAuNjQsMC4xOCwwLjMyLDAuNDgsMCwwLjU4LDAuNDQsMCwwLDAsMC44NCwwLDAuOTJdfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     crownRatio: [0.2, 0.68],
     baseRatio: [0.16, 0.5],
@@ -2961,7 +2961,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   crackWillow: {
     name: "Crack willow",
     latin: "Salix fragilis",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ3JhY2sgd2lsbG93IiwicCI6MCwidGYiOjMsImxjIjoiIzc1OWE0NSIsImJjIjoiIzg1Nzg2MyIsInR0IjpbMC45NCwxLjA1LDAuNDRdLCJzcyI6IkNyYWNrIHdpbGxvdyIsImciOlsxNy45NDMsMzMsMTM3LjUsMiwwLjQ0LDAuNDc0LDAuMDA5LDAuNDkzLDAuNjk5LDAuNTM0LDAuMTYyLDAuNTUyLDAuNDc2LDAuNjY3LDAuNzE1LDAuMzYsMzgsMTQsMC40MSwyLjA5NSw0LjIwNCwwLjUxLDAuNDUxLDAuNTUsMC41NywxLDMsMCwxMywwLjE1LDAuMSwwLjgyLDAuMzEyLDY4LDksMCwwLjE2LDEuMDk0LDAuOTUyLDAuNzM4LDEuMzgsMSwwLDAuMDExLDAsNywwLDAuMzkzLDAuNTA1XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ3JhY2sgd2lsbG93IiwicCI6MCwidGYiOjMsImxjIjoiIzc1OWE0NSIsImJjIjoiIzg1Nzg2MyIsInR0IjpbMC45NCwxLjA1LDAuNDRdLCJzcyI6IkNyYWNrIHdpbGxvdyIsImciOlsxNS4zLDMzLDEzNy41LDIsMC40NCwwLjQ5MywwLDAuNDg2LDAuNjk5LDAuNTM0LDAuMTYyLDAuNTUyLDAuNDA2LDAuNjY3LDAuNzE1LDAuMzYsMzgsMTYuNTYxLDAuNDEsMi4wOTUsNC4yMDQsMC41MSwwLjQ1MSwwLjU1LDAuNTA4LDEsNCwwLjM0LDExLDAuMzQsMC4xLDAuODIsMC4yMSw3NCw5LDAsMC4xNiwwLjg4LDAuOTUyLDAuNzM4LDEuOCwxLDAsMC4wNDcsMCwwLDAuNywwLjM5MywwLjUwNSwwLDAuMiwwLjEyNywwLDAsMCwwLjcsMCwwLjA3MSw2OCw5LDAuNDYsMC43LDAsMTUuNzYsMC4wNiwwLjQ4LDAuMDcsMCwwLjkyLDAsMCwwLjcwNCwwLDAsMC4xMDMsNS41LDAuNzQsMC41NiwwLjg4LDAsMCwwLDAsMC4yMywwLDAuNzgsMCwwLjYyLDAsMCwwLjUsMC44MiwwLjI4LDAuNjgsMC42NiwwLjU2LDAuNzQsMC4wNCwwLjk4LDAuODgsMC44OCwwLjksMC45OSwwLjIyLDAuNDYsMC41OCwwLjQsMC40LDAuNSwwLDAuNywwLjU0LDAsMCwwLDAuODYsMCwxXX0",
     regions: ["great-britain", "france", "netherlands", "denmark", "ontario"],
     crownRatio: [0.25, 0.66],
     baseRatio: [0.12, 0.38],
@@ -3012,7 +3012,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   holmOak: {
     name: "Holm oak",
     latin: "Quercus ilex",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiSG9sbSBvYWsiLCJwIjowLCJ0ZiI6MCwibGMiOiIjNTA2ODJjIiwiYmMiOiIjNTg1MjQ5IiwidHQiOlswLjksMSwwLjM2XSwic3MiOiJIb2xtIG9hayIsImciOlsyOS4yNCwzMywxMzcuNSwyLDAuMzUsMC4zMSwwLjA0MSwwLjQ2MywwLjc2LDAuNjYsMC4yMiwwLjU4LDAuNTUsMC41OCwwLjY4OCwwLjM4LDQ4Ljc2OSwxNCwwLjc4LDIuMTQsNC4yLDAuNTYsMC40NiwwLjYyLDAuNTk5LDEsMywwLjEyLDYuMiwwLjE2LDAuMDgsMC44MDEsMC4yNTYsNzgsOSwwLDAuNDIsMS4wODYsMC44ODgsMC43LDEuMTYsMSwwLDAuMjIsMC4yMiwwLDAsMC42ODUsMC42MzRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiSG9sbSBvYWsiLCJwIjowLCJ0ZiI6MSwibGMiOiIjNTA2ODJjIiwiYmMiOiIjNTg1MjQ5IiwidHQiOlswLjksMSwwLjM2XSwic3MiOiJIb2xtIG9hayIsImciOlsxNS44LDMwLDEzNy41LDMsMC4zNSwwLjMxLDAuMDQxLDAuNCwwLjc0LDAuNjYsMC4yMiwwLjU4LDAuNTUsMC41OCwwLjY4OCwwLjYsNDcsMTIsMC43LDIuMzgsMy40LDAuNTYsMC40NiwwLjg0LDAuNTk5LDEsNCwwLjEsNy41LDAuMTgsMC4wOCwwLjgwMSwwLjIsNzYsOSwwLDAuODYsMS4wNiwwLjcyLDAuNywxLjgsMSwwLDAuMjgsMC4yLDAsMCwwLjY4NSwwLjYzNCwwLDAuMiwwLjY0LDAuNzIsMC4xMiwwLjg0LDAuOSwwLDAsNzgsOCwwLjU0LDAuNjIsMC44NiwxNi40LDAuMDY4LDAuNjIsMC4wNiwwLDAuNjQsMCwwLDAuOTIsMC4wNCwwLjUyLDAuNTc4LDAsMC45LDEsMC45OCwwLDAsMC42NCwwLjk2LDAuMjEsMCwwLjg0LDAsMC42MiwwLjE0LDAuNDYsMC41OCwwLjc4LDAuNjIsMC43NiwwLjgyLDAuNzIsMC43MiwwLjEsMC45NCwwLjksMC45MiwwLjksMC45NiwwLjEsMC41MiwwLjU4LDAuMywwLjIyLDAuNCwwLDAuNjgsMC42NiwwLDAsMCwwLjksMCwxXX0",
     regions: ["great-britain", "france", "california"],
     crownRatio: [0.24, 0.74],
     baseRatio: [0.12, 0.4],
@@ -3064,7 +3064,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   subalpineFir: {
     name: "Subalpine fir",
     latin: "Abies lasiocarpa",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ViYWxwaW5lIGZpciIsInAiOjMsInRmIjo1LCJsYyI6IiMyZDRjMzgiLCJiYyI6IiM2ZTcwNmMiLCJ0dCI6WzAuNzIsMC45MiwwLjQ1XSwic3MiOiJTdWJhbHBpbmUgZmlyIiwiZyI6WzIxLjI4LDM0LDEzNy41LDYsMC4xOCwwLjUxOCwwLDAuOTU3LDAuMiwwLjUwMywwLjEyMiwwLjA2NywwLjEyLDAuMzYsMC45OCwwLjc4LDcxLjUsOCwwLjExMywyLjM2LDIuOCwwLjY3OCwwLjY0NiwwLjI1LDAuNzgsMSw0LDAsMjQsMC4xNSwwLjEsMC45OCwwLjc0LDEwOCwyLDAsMC4xNiwwLjQyLDIuMTUsMC44NiwxLjM4LDEsMCwwLjA0LDAsMCwwLDAuNjI0LDAuNTkxXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ViYWxwaW5lIGZpciIsInAiOjMsInRmIjo1LCJsYyI6IiMyZDRjMzgiLCJiYyI6IiM2ZTcwNmMiLCJ0dCI6WzAuNzIsMC45MiwwLjQ1XSwic3MiOiJTdWJhbHBpbmUgZmlyIiwiZyI6WzE5LjM4LDM0LDEzNy41LDYsMC4wMywwLjUxOCwwLDAuOTUsMC4yLDAuNTAzLDAuMTIyLDAuMDIsMC4xMiwwLjM2LDAuOTgsMC43OCw3MS41LDgsMC4xMTMsMi4zNiwyLjgsMC42NzgsMC42NDYsMC41OCwwLjc4LDUsNSwwLDI0LDAuMTUsMC4xLDAuOTYsMC43MTIsMTA4LDIsMCwwLjA0NCwwLjM0LDIuMTUsMC44NiwxLjY4LDEsMCwwLDAsMCwwLDAuNjI0LDAuNTkxLDAsMC4wNjcsMCwwLDAsMCwwLDAsMCw0NiwxMCwwLDAsMCwxOS45NiwwLjA0NiwwLDAsMCwwLjYyLDAsMCwwLjEzOCwwLDAsMC4wMjYsMCwwLDAuOTYsMC4wNDMsMCwwLDAsMCwwLDAsMC4zNCwwLDAsMCwwLDAsMCwwLDAsMC40NiwwLDAsMCwxLDAsMCwwLDAuOTgsMC41LDAsMCwwLDAsMC40NiwwLDAuNzIsMC40NiwwLjc0LDAuNTQsMC45LDAuODgsMCwwLjk0XX0",
     regions: ["pacific-northwest", "ontario"],
     crownRatio: [0.09, 0.2],
     baseRatio: [0.04, 0.24],
@@ -3112,7 +3112,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   southernMagnolia: {
     name: "Southern magnolia",
     latin: "Magnolia grandiflora",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU291dGhlcm4gbWFnbm9saWEiLCJwIjowLCJ0ZiI6MiwibGMiOiIjMmM0YTI0IiwiYmMiOiIjN2E3NTZkIiwidHQiOlswLjcyLDAuOTIsMC40XSwic3MiOiJTb3V0aGVybiBtYWdub2xpYSIsImciOlsyMC44MDYsMzQsMTM3LjUsMSwwLjQzLDAuNDgxLDAuMDM4LDAuNzQ2LDAuNDM1LDAuNDgsMC4xODIsMC4zNiwwLjI1OCwwLjU1MiwwLjg0NSwwLjI4Miw0Mi41LDE0LDAuMjY4LDIuMjU4LDMuMzQsMC42NzIsMC40MzgsMC4zLDAuNzUyLDIsMywwLDE4LDAuMTUsMC4xLDAuODkzLDAuMzEsODAsOSwwLDAuMjQ4LDAuNjUxLDEuMzI2LDAuNzc2LDEuMzgsMSwwLDAuMDU4LDAsMCwwLDAuNTQ2LDAuNjAyXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU291dGhlcm4gbWFnbm9saWEiLCJwIjowLCJ0ZiI6MiwibGMiOiIjMmM0YTI0IiwiYmMiOiIjN2E3NTZkIiwidHQiOlswLjcyLDAuOTIsMC40XSwic3MiOiJTb3V0aGVybiBtYWdub2xpYSIsImciOlsxOC4zNiwzNCwxMzcuNSwxLDAuNDMsMC40ODEsMCwwLjc0NiwwLjQzNSwwLjQ4LDAuMTgyLDAuMzYsMC4yNTgsMC41NTIsMC44NDUsMC4yODIsNDIuNSwxNCwwLjI2OCwyLjI1OCwzLjM0LDAuNjcyLDAuNDM4LDAuODQ2LDAuNzk0LDIsMywwLjA3MiwxOCwwLjE1LDAuMSwwLjg5MywwLjMxLDgwLDksMCwwLjI0OCwwLjQ0LDEuMzI2LDAuNzc2LDEuOCwxLDAsMC4yMzgsMCwwLDAsMC41NDYsMC42MDIsMCwwLjEyLDAsMCwwLDAsMC43MiwwLDAuMDI4LDMyLDcsMC40MjcsMC42NiwwLjgsMTguOTEsMC4wNTYsMC4zNCwwLjA3NiwwLDAuNTQsMC42MjEsMC40NSwwLjgsMC4yNDgsMC4wNiwwLDMuMjQsMC43NCwwLjY5NSwwLjc4LDAsMCwwLjQwNiwwLjkzNiwwLDAsMCwwLDAuNDgsMC4xOCwwLDAuNDQsMC43OCwwLjgxMywwLjU4LDAuNTgsMC41OTcsMC43NCwwLjEsMC45OCwwLjksMC44NDQsMC45MTEsMC45OSwwLjM0LDAuNzgsMC42LDAuMjYsMC4zMiwwLjUsMCwwLjY0LDAuNSwwLDAsMCwwLjc4LDAsMC45NF19",
     regions: ["california"],
     // Real crowns, stand-grown to open-grown: UF/IFAS's 30–40 ft on 60–80 ft (0.19–0.33), wider on a lawn
     // [est. to 0.42]. Base: branched to the ground in the open, a few metres clear when limbed up [est.].
@@ -3170,7 +3170,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   americanSweetgum: {
     name: "American sweetgum",
     latin: "Liquidambar styraciflua",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQW1lcmljYW4gc3dlZXRndW0iLCJwIjowLCJ0ZiI6MiwibGMiOiIjM2Y2YTJlIiwiYmMiOiIjNWU1NzRmIiwidHQiOlswLjgyLDEsMC40NV0sInNzIjoiQW1lcmljYW4gc3dlZXRndW0iLCJnIjpbMjIuODU1LDM0LDEzNy41LDEsMC40MywwLjU2LDAuMDA5LDAuODA2LDAuMzUyLDAuNDY4LDAuMTczLDAuMywwLjIzNywwLjUxNiwwLjk1OCwwLjI4LDQ2LjI1LDE0LDAuMTMyLDIuMzA5LDMuMDcsMC41NDIsMC40MzgsMC40LDAuNTA2LDIsMywwLDE0LDAuMTUsMC4wNCwwLjkyOCwwLjQwOSw4MCw5LDAsMC4yNDgsMC42MjYsMS40ODUsMC43NTEsMS4zOCwxLDAsMCwwLDAsMCwwLjU0LDAuNTkxXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQW1lcmljYW4gc3dlZXRndW0iLCJwIjowLCJ0ZiI6MCwibGMiOiIjM2Y2YTJlIiwiYmMiOiIjNWU1NzRmIiwidHQiOlswLjgyLDEsMC40NV0sInNzIjoiQW1lcmljYW4gc3dlZXRndW0iLCJnIjpbMjAuNCwzNCwxMzcuNSwxLDAuMzU1LDAuNTYsMCwwLjg0LDAuMzUyLDAuNDY4LDAuMTczLDAuMywwLjI1NSwwLjUxNiwwLjk1OCwwLjI4LDQ2LjI1LDE0LDAuMTMyLDIuMzA5LDMuMDcsMC41NDIsMC40MzgsMC43LDAuNTA2LDIsMywwLDEyLjUsMC4xNSwwLjA0LDAuOTI4LDAuMiw2Miw5LDAsMC4yNDgsMC41OCwxLjQ4NSwwLjc1MSwxLjgsMSwwLDAsMCwwLDAsMC41NCwwLjU5MSwwLDAuMTksMC43LDAuNzQsMCwwLDAsMCwwLDQ4LDgsMC4zLDAuNzgsMCwyMS4wMSwwLjA1NiwwLjI0LDAuMDUsMCwwLjc0LDAuNCwwLjQ1LDAuNywwLjM4MiwwLjUsMC40LDAsMCwwLjU2LDAsMCwwLDAsMCwwLDAsMCwwLDAuMzQsMCwwLDAuMzYsMC44NiwwLDAuNSwwLjU4LDAsMCwwLDEsMC44MjIsMC43MiwwLjg2LDAuOTksMC42MiwwLjksMC44MiwwLjIyLDAuMiwwLjQ0LDAsMC42NCwwLjQyLDAsMCwwLDAuOCwwLDAuOTZdfQ",
     regions: ["california"],
     // Real crowns: pyramidal and narrow in a stand to UF/IFAS's 40–50 ft on 60–75 ft open-grown (0.27–0.42)
     // [est. range]. Base: a few metres clear open-grown, half the height in a stand [est.].
@@ -3227,7 +3227,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   leylandCypress: {
     name: "Leyland cypress",
     latin: "× Cuprocyparis leylandii",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiTGV5bGFuZCBjeXByZXNzIiwicCI6MywidGYiOjYsImxjIjoiIzM0NGUzMCIsImJjIjoiIzZmNTI0NCIsInR0IjpbMC43MiwwLjkyLDAuNDVdLCJzcyI6IkxleWxhbmQgY3lwcmVzcyIsImciOlsyMi40LDM0LDEzNy41LDQsMC4xOCwwLjUzNCwwLjAxNiwwLjkzMiwwLjI2NywwLjQ2OSwwLjE1MSwwLjAzNSwwLjEyNiwwLjM2LDAuOTQ2LDAuNzgsNDAsMTAsMC4xMjMsMi4zMjYsMi45OCwwLjY3NSwwLjY2OCwwLjUsMC43OCwxLDQsMC4zLDI4LDAuMjIsMC4wOCwwLjk2NCwwLjc0LDc1LDIsMCwwLjE2LDAuNDY4LDIuMDEzLDAuODYsMS4zOCwxLDAsMCwwLDAsMCwwLjY3OCwwLjYxNV19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ViYWxwaW5lIGZpciIsInAiOjMsInRmIjo2LCJsYyI6IiMzNDRlMzAiLCJiYyI6IiM2ZTcwNmMiLCJ0dCI6WzAuNzIsMC45MiwwLjQ1XSwic3MiOiJTdWJhbHBpbmUgZmlyIiwiZyI6WzIwLjQsMzQsMTM3LjUsMywwLjAzLDAuNTE4LDAsMC45NSwwLjIsMC41MDMsMC4xMjIsMC4wMiwwLjEyLDAuMzYsMC45OCwwLjc4LDcxLjUsOCwwLjExMywyLjM2LDIuOCwwLjY3OCwwLjY0NiwwLjU4LDAuNzgsNSw1LDAsMTQsMC4xNSwwLjEsMC45NiwwLjA4LDEwOCwyLDAsMC4wNDQsMC40LDIuMTUsMC44NiwxLjgsMSwwLDAsMCwwLDAsMC42MjQsMC41OTEsMCwwLjAyLDAsMCwwLDAsMCwwLDAsNDYsMTAsMCwwLDAsMjEuMDEsMC4wNDYsMCwwLDAsMC45MiwwLDAsMC4xMzgsMCwwLDAuMDI2LDAsMCwwLjY1LDAuOTYsMCwwLDAsMCwwLDAsMC4zNCwwLDAsMCwwLDAsMCwwLDAsMC40NiwwLDAsMCwxLDAsMCwwLDAuOTksMC40MiwwLDAsMCwwLDAuNTIsMCwwLjcyLDAuNDYsMCwwLDAuOTIsMC44OCwwLjgyLDAuOThdfQ",
     regions: ["great-britain", "california"],
     // Real crowns: columnar in a hedge-like row to RHS's 4–8 m across open-grown, about 0.1–0.25 of its
     // height [est.]. Base: feathered to the ground unless limbed up [est.].
@@ -3274,7 +3274,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   canaryIslandPine: {
     name: "Canary Island pine",
     latin: "Pinus canariensis",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ2FuYXJ5IElzbGFuZCBwaW5lIiwicCI6MywidGYiOjQsImxjIjoiIzQwNTgzMiIsImJjIjoiIzc2NTU0OCIsInR0IjpbMC43OCwwLjkyLDAuNDddLCJzcyI6IkNhbmFyeSBJc2xhbmQgcGluZSIsImciOlsyOSwzNiwxMzcuNSw1LDAuMDUsMC41NiwwLDAuODgzLDAuMjM5LDAuNjEzLDAuMTY2LDAuMDMsMC4xMiwwLjM2LDAuOTc2LDAuNzgsNTMuNSwxNCwwLjA5OCwyLjM0LDUuMiwwLjY5NCwwLjUxOCwwLjI4LDAuMjY5LDEsNCwwLjE3LDI0LDAuNTQsMC4xNiwwLjk3LDAuNzQxLDg1LDksMCwwLjA2LDAuMywyLjAzOCwwLjg2LDEuNDEyLDEsMCwwLjA0LDAsMCwwLDAuODExLDAuNzg2XX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiQ2FuYXJ5IElzbGFuZCBwaW5lIiwicCI6MywidGYiOjQsImxjIjoiIzQwNTgzMiIsImJjIjoiIzc2NTU0OCIsInR0IjpbMC43OCwwLjkyLDAuNDddLCJzcyI6IkNhbmFyeSBJc2xhbmQgcGluZSIsImciOlsyOC41NiwzNiwxMzcuNSw0LDAsMC41NiwwLDAuODUsMC4yMzksMC42MTMsMC4xNjYsMC4wMywwLjE4OSwwLjM2LDAuOTc2LDAuNzgsNTMuNSwxNi45ODMsMC4wOTgsMi4zNCw1LjIsMC42OTQsMC41MTgsMC43LDAuMjY5LDEsNCwwLjMyLDEzLDAuNDgsMC4xNiwwLjkyLDAuNzIsODUsOSwwLDAuNzgsMC43NiwyLjAzOCwwLjg2LDEuMzIsMSwwLDAuMzIsMCwwLDAsMC44MTEsMC43ODYsMCwwLjI4LDAsMCwwLDAsMCwwLDAsNDQsNiwwLDAsMCwwLDAuMDU2LDAsMCwwLDAuMTYsMCwwLDAsMCwwLjM5MSwwLDAsMCwwLjcsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLDAsMCwwLjU0LDAsMCwwLDEsMCwwLDAsMC45OSwwLjc4LDAsMCwwLDAuNzIsMC4xNCwwLDAuNjgsMC40NiwwLjU2LDAuOTQsMC44NiwwLjg0LDAsMC4xOF19",
     regions: ["california"],
     crownRatio: [0.12, 0.27],
     baseRatio: [0.12, 0.76],

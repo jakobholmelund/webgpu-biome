@@ -6,8 +6,9 @@ import {
 } from "../src/index.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
 import { TIER_SHAPES, woodLines, woodPieces } from "../src/geometry.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const oak = ALL_SPECIES.find(s => s.name === "Oak");
+const oak = { ...ALL_SPECIES.find(s => s.name === "Oak"), dna: LEGACY_OAK_DNA };
 const parent = {
   ...decode(oak.dna), basalStems: 1, scaffoldPlanForks: 66, scaffoldPlanBoughs: 2,
   scaffoldLeaderRise: .81, scaffoldSweep: .59, crownBreakFrac: .26, clearStemFraction: .22,

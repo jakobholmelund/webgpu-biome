@@ -29,6 +29,7 @@ export interface TwigBuildOptions {
   seed?: number;
   leafSet?: LeafSet;
   variantIndex?: number;
+  lobeDensity?: number;
 }
 
 type V3 = [number, number, number];
@@ -543,7 +544,7 @@ function branchedShoot(
   const comb = form === "conifer-comb";
   const v = options.variantIndex ?? 0, seed = (options.seed ?? 713) + 197*v;
   const droop = options.leafDroop ?? 0.2;
-  const shoot = planShoot(form, seed, droop, lod);
+  const shoot = planShoot(form, seed, droop, lod, options.lobeDensity ?? 0);
   const rng = new Random(hashSeed(seed) ^ 0xa8701c2);
   const acc = new MeshAcc();
   const baseStemRadius = options.tipRadiusM ?? 0.004;
@@ -902,6 +903,41 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           0.68,
         );
       }
+      const lobeD = clamp(options?.lobeDensity ?? 0, 0, 1);
+      if (lobeD > 0) {
+        const extra0 = Math.round(26 * lobeD);
+        const anchors: V3[] = [mid, forkA, forkB, forkC, forkD, forkE, forkF, tip];
+        for (let e = 0; e < extra0; e++) {
+          const anchor = anchors[e % anchors.length];
+          const az = e * 2.399963 + rng.range(-0.35, 0.35);
+          const rad = rng.range(0.14, 0.36);
+          const p: V3 = [
+            anchor[0] + Math.cos(az) * rad * 0.65,
+            anchor[1] + rng.range(-0.08, 0.14),
+            anchor[2] + Math.sin(az) * rad * 0.55,
+          ];
+          const d = norm(Math.cos(az) * 0.72, rng.range(-0.32, 0.42) - 0.16 * droop, Math.sin(az) * 0.72 + 0.35);
+          const up = norm(Math.cos(az) * 0.32, 0.85, Math.sin(az) * 0.32);
+          const sp = pickSprite(count + e);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * baseScaleMult * rng.range(0.86, 1.06), minCardM, maxCardM);
+          addScannedLeafQuad3D(
+            acc,
+            p,
+            d,
+            up,
+            sp,
+            sheetW,
+            sheetH,
+            lenM,
+            0.22 + 0.22 * droop,
+            0.22,
+            (e + vIdx) % 2 === 1,
+            rng.next(),
+            0.66 + 0.22 * (e % 3) / 2,
+            0.66,
+          );
+        }
+      }
     }
 
     return {
@@ -1182,7 +1218,9 @@ export function buildTwigPrototypesLod(
     const sprites = leafSet?.sprites ?? [];
     const pickSprite = (idx: number): LeafSprite => sprites[(idx + vIdx * 3) % sprites.length];
 
-    const isWeep = form === "pendulous-lance";
+    const lobeOpt = clamp(options?.lobeDensity ?? 0, 0, 1);
+    const isLanceLobe = form === "pendulous-lance" && droop < 0.65 && lobeOpt > 0;
+    const isWeep = form === "pendulous-lance" && !isLanceLobe;
     const isBirchWeep = form === "broad-ovate" && droop >= 0.40;
     const isPine = form === "pine-tuft";
     const isConifer = form === "scale-pad";
@@ -1272,6 +1310,20 @@ export function buildTwigPrototypesLod(
           addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * (isWeep ? 0.34 : 0.76), 0.22, rng.next(), sSpec.f);
         }
       }
+      const lobeD1 = clamp(options?.lobeDensity ?? 0, 0, 1);
+      if (lobeD1 > 0 && hasSprites && leafSet && !isPine && !isConifer && !isWeep && !isBirchWeep) {
+        const extra1 = Math.round(9 * lobeD1);
+        for (let e = 0; e < extra1; e++) {
+          const az = e * 2.399963 + rng.range(-0.3, 0.3);
+          const p: V3 = [Math.cos(az) * rng.range(0.10, 0.30), rng.range(-0.06, 0.12), rng.range(0.20, 0.84)];
+          const d = norm(Math.cos(az) * 0.78, rng.range(-0.28, 0.36) - 0.14 * droop, Math.sin(az) * 0.68 + 0.32);
+          const up = norm(Math.cos(az) * 0.32, 0.86, Math.sin(az) * 0.28);
+          const sp = pickSprite(slots.length + e);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.44 * scaleComp * rng.range(0.90, 1.06), 0.15, 0.56);
+          blades.push({ start: acc.pos.length / 3, origin: p });
+          addScannedLeafQuadSimple(acc, p, d, up, sp, sheetW, sheetH, lenM, 0.22 + 0.20 * droop, 0.20, (e + vIdx) % 2 === 1, rng.next(), 0.72, 0.66);
+        }
+      }
     } else {
       // lod === 2: 4 crossed cambered sprites (8 tris, 0 stem tris) preserving silhouette volume at ~64-150 m
       const slots: { p: V3; d: V3; up: V3; sc: number }[] = [
@@ -1305,6 +1357,20 @@ export function buildTwigPrototypesLod(
         } else {
           const bLen = clamp(leafLen * 1.38 * scaleComp * sSpec.sc, 0.22, 0.68);
           addSimpleProceduralBlade(acc, sSpec.p, sSpec.d, sSpec.up, bLen, bLen * 0.78, 0.20, rng.next(), 0.55);
+        }
+      }
+      const lobeD2 = clamp(options?.lobeDensity ?? 0, 0, 1);
+      if (lobeD2 > 0 && hasSprites && leafSet && !isPine && !isConifer && !isWeep && !isBirchWeep) {
+        const extra2 = Math.round(4 * lobeD2);
+        for (let e = 0; e < extra2; e++) {
+          const az = e * 2.399963 + rng.range(-0.3, 0.3);
+          const p: V3 = [Math.cos(az) * rng.range(0.08, 0.22), rng.range(-0.04, 0.10), rng.range(0.14, 0.42)];
+          const d = norm(Math.cos(az) * 0.70, rng.range(-0.24, 0.34), Math.sin(az) * 0.65 + 0.35);
+          const up = norm(Math.cos(az) * 0.28, 0.88, Math.sin(az) * 0.24);
+          const sp = pickSprite(slots.length + e * 2);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.46 * scaleComp * rng.range(0.92, 1.08), 0.22, 0.72);
+          blades.push({ start: acc.pos.length / 3, origin: p });
+          addScannedLeafQuadSimple(acc, p, d, up, sp, sheetW, sheetH, lenM, 0.20, 0.20, (e + vIdx) % 2 === 1, rng.next(), 0.55, 0.66);
         }
       }
     }

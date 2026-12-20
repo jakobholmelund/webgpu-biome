@@ -7,8 +7,15 @@ export function shootCoverage(t, height) {
   const lines = 128, width = 4 * lines, rows = 2 * lines;
   const mask = new Uint8Array(width * rows);
   const scale = lines / height;
-  let cover = 0, bridge = 0, footprint = 0, sprayArea = 0;
-  for (let i = 0; i < t.count; i++) sprayArea += (t.scale[i] / height) ** 2;
+  let cover = 0, bridge = 0, footprint = 0, sprayArea = 0, maxTwigScale = 0, sumTwigScale = 0;
+  for (let i = 0; i < t.count; i++) {
+    const sc = t.scale[i];
+    sprayArea += (sc / height) ** 2;
+    if (sc > maxTwigScale) maxTwigScale = sc;
+    sumTwigScale += sc;
+  }
+  const meanTwigScale = t.count > 0 ? +(sumTwigScale / t.count).toFixed(3) : 0;
+  maxTwigScale = +maxTwigScale.toFixed(3);
   for (let view = 0; view < 4; view++) {
     const theta = view * Math.PI / 4;
     const cos = Math.cos(theta), sin = Math.sin(theta);
@@ -29,7 +36,7 @@ export function shootCoverage(t, height) {
     bridge += profile.bridge / 4;
     footprint += profile.pixels / (4 * lines * lines);
   }
-  return {cover,bridge,footprint,sprayArea,shoots:t.count};
+  return {cover,bridge,footprint,sprayArea,shoots:t.count,maxTwigScale,meanTwigScale};
 }
 
 // Use paired views only. An edge-clipped mask disqualifies both sides of

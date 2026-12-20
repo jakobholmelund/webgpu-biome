@@ -108,10 +108,10 @@ export function lighting({data,width:w},mask) {
 
 export function features(frames) {
   const side=frames.side, up=frames.up;
-  if (!side?.profile) return {};
-  const light=side.light && up?.light && {...side.light,under:up.light.median,underContrast:up.light.contrast};
-  return {outline:side.profile,foliage:side.profile,wood:frames.wood?.profile,
-    gaps:up?.box && {...side.profile,sky:1-up.box.n/(up.width*up.height)},light};
+  if (!side?.profile && !frames.wood?.profile) return {};
+  const light=side?.light && up?.light && {...side.light,under:up.light.median,underContrast:up.light.contrast};
+  return {outline:side?.profile,foliage:side?.profile,wood:frames.wood?.profile,
+    gaps:side?.profile && up?.box && {...side.profile,sky:1-up.box.n/(up.width*up.height)},light};
 }
 
 export function compare(render,ref) {

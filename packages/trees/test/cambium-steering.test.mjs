@@ -8,8 +8,9 @@ import { liveFamilies, advanceLateral } from "../src/cambium/laterals.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
 import { simulateCambiumGrove } from "../src/cambium/simulate.ts";
 import { SkyGrid } from "../src/cambium/sky.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const base = { ...decode(ALL_SPECIES.find(s => s.name === "Oak").dna), matureHeight: 14, basalStems: 1,
+const base = { ...decode(LEGACY_OAK_DNA), matureHeight: 14, basalStems: 1,
   scaffoldPlanForks: 18, scaffoldPlanBoughs: 4, leaderReleaseHeight: 7, scaffoldSideBranching: .9,
   scaffoldLeaderRise: .5, secondaryBranching: .85, forkAsymmetry: .8, liveLaterals: .08 };
 const active = { ...base, lateralLight: .9, lateralClearance: 1 };

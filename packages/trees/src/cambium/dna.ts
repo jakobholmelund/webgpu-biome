@@ -200,6 +200,38 @@ export interface CambiumDna {
   supportTaper?: number;
   /** Retain axis direction and grow load-driven rings from trunk through branches (0..1). */
   growthMemory?: number;
+  /** Collar-safe wood clearance, filigree wood screen, and survival-guarded detour rehearsal (0..1). */
+  pathReview?: number;
+  /** Primary-bough family envelope repulsion and anti-core inward back-spray suppression (0..1). */
+  boughShyness?: number;
+  /** Persistence of the continuing central axis and tiered primary bough emission height (0..1). */
+  crownAxisSpan?: number;
+  /** Vertical crown-envelope dome/ovoid taper from flat umbrella to tall rounded/ovoid crown (0..1). */
+  crownDomeTaper?: number;
+  /** Convex overarching bough trajectory and progressive distal skirt/curtain droop (0..1). */
+  boughArch?: number;
+  /** Organic asymmetry in tier spacing, sector widths, fork budgets, and open architectural bays (0..1). */
+  boughIrregularity?: number;
+  /** Progressive multi-order delicate terminal winter twig filigree (0..1). */
+  twigFiligree?: number;
+  /** Parabolic fountain arch, branched secondary wisps, and lacy airy foliage drapes on weeping curtains (0..1). */
+  curtainAiriness?: number;
+  /** Basal buttress flare, vertical trunk entasis taper, full-bole late girth, and multi-stem planned scaffold support (0..1). */
+  boleTaper?: number;
+  /** Decoupled primary-bough stoutness relative to trunk radius (0..1: slender conifer/fastigiate limbs up to heavy veteran oak/plane boughs). */
+  limbGirth?: number;
+  /** Emergent/whorled J-curve bough gravity swoop with phototropic tip upturn and planar horizontal twig sprays (0..1). */
+  boughSwoop?: number;
+  /** Inter-whorl tier air spacing, persistent lower bare deadwood stubs, and horizontal cloud-plate stratification (0..1). */
+  whorlTiering?: number;
+  /** Unified excurrent/conical/columnar scaffold envelope and narrow-crown spread unlocking (0..1). */
+  crownEnvelope?: number;
+  /** Recursive multi-order structural order 2->3 limb subdivision & 360-degree octant balancing (0..1). */
+  limbSubdivision?: number;
+  /** Steeply appressed fastigiate ascending limbs from low on the bole up to a pointed flame apex (0..1). */
+  appressedHabit?: number;
+  /** Dense true-scale sub-crown foliage lobe clustering & botanical shoot-scale clamping (0..1). */
+  foliageLobeDensity?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -237,9 +269,9 @@ interface GeneSchemaSpec {
 }
 
 /**
- * Single ordered schema of all 102 numeric Cambium DNA genes (`0..101`).
+ * Single ordered schema of all 118 numeric Cambium DNA genes (`0..117`).
  * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
- * truncation/decoding boundaries `[49, 51, 52, ..., 102]`.
+ * truncation/decoding boundaries `[49, 51, 52, ..., 118]`.
  */
 const GENE_SCHEMA = [
   // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
@@ -347,6 +379,22 @@ const GENE_SCHEMA = [
   { key: "lateralLight", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "supportTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "growthMemory", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "pathReview", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boughShyness", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "crownAxisSpan", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "crownDomeTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boughArch", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boughIrregularity", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "twigFiligree", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "curtainAiriness", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boleTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbGirth", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "boughSwoop", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "whorlTiering", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "crownEnvelope", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbSubdivision", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "appressedHabit", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "foliageLobeDensity", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -482,6 +530,22 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     scaffoldSweep: Number.isFinite(d.scaffoldSweep) ? clamp(d.scaffoldSweep!, 0, 1) : 0,
     scaffoldPlanForks: Number.isFinite(d.scaffoldPlanForks) ? Math.round(clamp(d.scaffoldPlanForks!, 0, 84)) : 0,
     scaffoldPlanBoughs: Number.isFinite(d.scaffoldPlanBoughs) && d.scaffoldPlanBoughs! > 0 ? Math.round(clamp(d.scaffoldPlanBoughs!, 2, 10)) : 0,
+    pathReview: Number.isFinite(d.pathReview) ? clamp(d.pathReview!, 0, 1) : 0,
+    boughShyness: Number.isFinite(d.boughShyness) ? clamp(d.boughShyness!, 0, 1) : 0,
+    crownAxisSpan: Number.isFinite(d.crownAxisSpan) ? clamp(d.crownAxisSpan!, 0, 1) : 0,
+    crownDomeTaper: Number.isFinite(d.crownDomeTaper) ? clamp(d.crownDomeTaper!, 0, 1) : 0,
+    boughArch: Number.isFinite(d.boughArch) ? clamp(d.boughArch!, 0, 1) : 0,
+    boughIrregularity: Number.isFinite(d.boughIrregularity) ? clamp(d.boughIrregularity!, 0, 1) : 0,
+    twigFiligree: Number.isFinite(d.twigFiligree) ? clamp(d.twigFiligree!, 0, 1) : 0,
+    curtainAiriness: Number.isFinite(d.curtainAiriness) ? clamp(d.curtainAiriness!, 0, 1) : 0,
+    boleTaper: Number.isFinite(d.boleTaper) ? clamp(d.boleTaper!, 0, 1) : 0,
+    limbGirth: Number.isFinite(d.limbGirth) ? clamp(d.limbGirth!, 0, 1) : 0,
+    boughSwoop: Number.isFinite(d.boughSwoop) ? clamp(d.boughSwoop!, 0, 1) : 0,
+    whorlTiering: Number.isFinite(d.whorlTiering) ? clamp(d.whorlTiering!, 0, 1) : 0,
+    crownEnvelope: Number.isFinite(d.crownEnvelope) ? clamp(d.crownEnvelope!, 0, 1) : 0,
+    limbSubdivision: Number.isFinite(d.limbSubdivision) ? clamp(d.limbSubdivision!, 0, 1) : 0,
+    appressedHabit: Number.isFinite(d.appressedHabit) ? clamp(d.appressedHabit!, 0, 1) : 0,
+    foliageLobeDensity: Number.isFinite(d.foliageLobeDensity) ? clamp(d.foliageLobeDensity!, 0, 1) : 0,
   };
 }
 
@@ -2059,7 +2123,8 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     // The planned release curve already moves the fork through the crown.
     // Applying the juvenile trait offset again pulls it down toward the root.
     crownBreakFrac: cal.leaderReleaseHeight && cal.scaffoldLeaderRise && cal.scaffoldPlanForks
-      ? cal.crownBreakFrac : cal.crownBreakFrac + (traitCtx.crownBreakFrac - traitBase.crownBreakFrac),
+      ? cal.crownBreakFrac + (stand ? traitCtx.crownBreakFrac - compileCambiumDnaFromTraits(spEff, targetSize).crownBreakFrac : 0)
+      : cal.crownBreakFrac + (traitCtx.crownBreakFrac - traitBase.crownBreakFrac),
     hydraulicResistance: cal.hydraulicResistance + (traitCtx.hydraulicResistance - traitBase.hydraulicResistance),
     roofFlattening: cal.roofFlattening + (traitCtx.roofFlattening - traitBase.roofFlattening),
     shadeTolerance: cal.shadeTolerance + (traitCtx.shadeTolerance - traitBase.shadeTolerance),

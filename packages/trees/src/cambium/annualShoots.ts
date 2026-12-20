@@ -134,10 +134,16 @@ export class AnnualShoots {
     const lowerThinLimit = this.peripheralLimit - Math.floor(this.peripheralLimit * holdback * 0.62);
     const lowerFullLimit = this.limit - Math.floor(this.limit * holdback * 0.32);
     const recruits: { anchor: number; score: number }[] = [];
+    const boughRoot = (node: number): number => {
+      let cur = node;
+      while (cur >= 0 && parent[cur] >= 0 && order[parent[cur]] > 0) cur = parent[cur];
+      return cur;
+    };
     for (let i = 1; i < tree.count; i++) {
       if (!order[i] || alive[i] !== 1) continue;
-      gaps.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2]);
-      if (firstChild[i] < 0) space.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2]);
+      const bough = boughRoot(i);
+      gaps.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2], bough);
+      if (firstChild[i] < 0) space.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2], bough);
       if (families.has(i) || year <= tree.birthYear[i]) continue;
       const r = rings[i];
       if (r > height * 0.005 || firstChild[i] < 0 || nextSibling[firstChild[i]] >= 0) continue;
@@ -203,7 +209,8 @@ export class AnnualShoots {
       const last = shoots.length;
       const peripheral = this.peripheral.has(i);
       const supply = peripheral ? Math.min(1, rings[i] / fullSupport) : 1;
-      for (const s of shoots) if (s.depth <= 3) space.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2]);
+      const bough = boughRoot(i);
+      for (const s of shoots) if (s.depth <= 3) space.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2], bough);
       for (let j = last ? 0 : -1; j < last; j++) {
         const stem = shoots[j];
         if (stem && (stem.born !== year - 1 || stem.depth >= 3)) continue;
@@ -219,13 +226,13 @@ export class AnnualShoots {
           const length = run * rng.range(0.8, 1.15) * Math.sqrt(vigour) * (side && stem ? 1 - dna.branchingLoss : 1);
           if (!(length > 0)) continue;
           const d = cone(...(stem?.heading ?? axis), angle, az);
-          const heading = space.tip(from[0] - origin[0], from[1] - origin[1], from[2] - origin[2], d, length);
+          const heading = space.tip(from[0] - origin[0], from[1] - origin[1], from[2] - origin[2], d, length, bough);
           const end: Direction = [from[0] + length * heading[0], from[1] + length * heading[1], from[2] + length * heading[2]];
           if (grid.hasObstacles && grid.obstacleShapes.some(o => o.kind === "block" && hitsObstacle(from, end, tip, o))) continue;
           const light = grid.sampleSky(...end);
           if (light < 0.12 * (1 - dna.shadeTolerance)) continue;
           const delta: Direction = [end[0] - px[i], end[1] - py[i], end[2] - pz[i]];
-          space.claim(base[0] + delta[0], base[1] + delta[1], base[2] + delta[2]);
+          space.claim(base[0] + delta[0], base[1] + delta[1], base[2] + delta[2], bough);
           shoots.push({ parent: j, born: year, offset: delta, heading, length, vigour, az, light, depth,
             radius: tip, load: 0, dominant: depth === 3 && !side });
         }
@@ -251,7 +258,7 @@ export class AnnualShoots {
 
       for (const s of shoots) {
         if (s.depth > 3) remaining--;
-        gaps.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2]);
+        gaps.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2], bough);
       }
     }
 
@@ -358,7 +365,9 @@ export class AnnualShoots {
     gaps: CrownSpace, cone: Cone, imbalance: number, remaining: number,
   ): number {
     const { dna } = this;
-    const { px, py, pz, origin } = tree;
+    const { px, py, pz, origin, parent: axParent, order } = tree;
+    let bough = i;
+    while (bough >= 0 && axParent[bough] >= 0 && order[axParent[bough]] > 0) bough = axParent[bough];
     const height = dna.matureHeight, tip = dna.tipRadiusMm / 1000;
     const minLight = 0.12 * (1 - dna.shadeTolerance);
     const blocks = grid.hasObstacles ? grid.obstacleShapes.filter(o => o.kind === "block") : undefined;
@@ -392,7 +401,7 @@ export class AnnualShoots {
           const light = grid.sampleSky(x, y, z);
           if (light < minLight) continue;
           if (blocks?.some(o => hitsObstacle(from, [x, y, z], tip, o))) continue;
-          const open = gaps.roomAhead(from, d, run);
+          const open = gaps.roomAhead(from, d, run, bough);
           if (open * Math.sqrt(supply) < required) continue;
           const value = align + this.strength * (2.1 * open + (dna.lateralLight ?? 0) * light + lift * dna.phototropism * d[1]);
           if (value > best) {
@@ -435,7 +444,7 @@ export class AnnualShoots {
           continue;
         }
         const offset: Direction = [end[0] - px[i], end[1] - py[i], end[2] - pz[i]];
-        gaps.claim(end[0] - origin[0], end[1] - origin[1], end[2] - origin[2]);
+        gaps.claim(end[0] - origin[0], end[1] - origin[1], end[2] - origin[2], bough);
         shoots.push({ parent: j, depth: stem.depth + 1, born: year, dominant: !side, offset, heading,
           length: run, vigour: side ? 1 - imbalance : 1, az, light, radius: tip, load: 0 });
         remaining--;

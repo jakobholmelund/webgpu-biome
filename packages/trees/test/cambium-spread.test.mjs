@@ -4,8 +4,9 @@ import {
   ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode, simulateCambiumTree,
 } from "../src/index.ts";
 import { reduceInnerShoots, spreadShoots } from "../src/cambium/spread.ts";
+import { LEGACY_HAWTHORN_DNA, LEGACY_WESTERN_HEMLOCK_DNA } from "./legacyFixture.ts";
 
-const source = name => decode(ALL_SPECIES.find(sp => sp.name === name).dna);
+const source = name => decode(name === "Hawthorn" ? LEGACY_HAWTHORN_DNA : name === "Western hemlock" ? LEGACY_WESTERN_HEMLOCK_DNA : ALL_SPECIES.find(sp => sp.name === name).dna);
 
 test("gap response and inner shoot reduction preserve older CDNA1 layouts when inactive", () => {
   const original = source("Hawthorn");
