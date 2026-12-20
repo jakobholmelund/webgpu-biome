@@ -22,7 +22,7 @@ function runJob(job) {
 async function main() {
   const {values:v} = parseArgs({ options: {
     out:{type:"string"}, baseline:{type:"string"}, species:{type:"string"}, all:{type:"boolean"},
-    "fill-only":{type:"boolean"}, competition:{type:"boolean"}, boughs:{type:"boolean"}, render:{type:"boolean"}, "render-only":{type:"boolean"}, seed:{type:"string",default:"251217"},
+    "fill-only":{type:"boolean"}, competition:{type:"boolean"}, boughs:{type:"boolean"}, "selection-only":{type:"boolean"}, render:{type:"boolean"}, "render-only":{type:"boolean"}, seed:{type:"string",default:"251217"},
     workers:{type:"string",default:"3"}, population:{type:"string",default:"6"},
     generations:{type:"string",default:"2"}, views:{type:"string",default:"3"},
   }});
@@ -49,7 +49,7 @@ async function main() {
       throw Error("Expected non-palm species names mapped to DNA codes or a gallery decision export");
     }
     if ([v["fill-only"],v.competition,v.boughs].filter(Boolean).length > 1) throw Error("Choose a single DNA sweep");
-    const options = {fillOnly:!!v["fill-only"],competition:!!v.competition,boughs:!!v.boughs,seed:number("seed",2147483647),population:number("population",200),generations:number("generations",100)};
+    const options = {fillOnly:!!v["fill-only"],competition:!!v.competition,boughs:!!v.boughs,selectionOnly:!!v["selection-only"],seed:number("seed",2147483647),population:number("population",200),generations:number("generations",100)};
     const jobs = names.map(name => ({name,...options,initial:initial[name]}));
     mkdirSync(out,{recursive:true});
     const results = new Map();

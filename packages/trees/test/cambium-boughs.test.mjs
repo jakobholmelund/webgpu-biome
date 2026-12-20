@@ -7,9 +7,10 @@ import {
 import { BoughGrowth } from "../src/cambium/boughs.ts";
 import { countBoughForks } from "../tools/boughs.mjs";
 import { variantFor } from "../tools/calibration/metrics.mjs";
+import { LEGACY_HAWTHORN_DNA, LEGACY_STONE_PINE_DNA } from "./legacyFixture.ts";
 
 const species = name => ALL_SPECIES.find(s => s.name === name);
-const dna = decode(species("Hawthorn").dna);
+const dna = decode(LEGACY_HAWTHORN_DNA);
 const trial = { ...dna, boughCoordination: .72, shadeResponse: .8 };
 
 test("both annual controls are opt-in, independently encoded, and preserve earlier CDNA1 tails", () => {
@@ -109,7 +110,7 @@ test("mixed grove growth is repeatable with both active and inactive neighbors",
 
 test("annual competition leaves the planned forks in place", () => {
   const sp = species("Stone pine");
-  const code = encode({ ...decode(sp.dna), scaffoldPlanForks: 66, scaffoldPlanBoughs: 2,
+  const code = encode({ ...decode(LEGACY_STONE_PINE_DNA), scaffoldPlanForks: 66, scaffoldPlanBoughs: 2,
     scaffoldLeaderRise: .86, scaffoldForkRun: .188, scaffoldDaughterRatio: .8, clearStemFraction: .245,
     scaffoldSweep: .85, scaffoldSideBranching: 1, scaffoldLoadResponse: .94,
     boughCoordination: .72, shadeResponse: .8 });

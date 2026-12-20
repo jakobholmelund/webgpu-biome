@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_SPECIES, decodeCambiumDna } from "../src/index.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
 const dna = {
-  ...decodeCambiumDna(ALL_SPECIES.find(s => s.name === "Oak").dna),
+  ...decodeCambiumDna(LEGACY_OAK_DNA),
   matureHeight: 18, matureYears: 30, scaffoldLeaderRise: .55, leaderReleaseHeight: 8,
   scaffoldPlanForks: 55, scaffoldPlanBoughs: 5, leaderSuccession: .8,
   secondaryBranching: .85, scaffoldSideBranching: .9, terminalFan: 1,

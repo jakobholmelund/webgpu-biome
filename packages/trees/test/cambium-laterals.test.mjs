@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode, growCambiumTree } from "../src/index.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const sp = ALL_SPECIES.find(s => s.name === "Oak");
+const sp = { ...ALL_SPECIES.find(s => s.name === "Oak"), dna: LEGACY_OAK_DNA };
 const base = { ...decode(sp.dna), matureHeight: 18, basalStems: 1, scaffoldPlanForks: 77, scaffoldPlanBoughs: 5,
   leaderReleaseHeight: 7, scaffoldSweep: .7, scaffoldLeaderRise: .65, scaffoldSideBranching: .83, lowerBoughRetention: .92,
   leaderSuccession: .86, forkAsymmetry: .87, junctionResponse: .83, lateGirth: .9,

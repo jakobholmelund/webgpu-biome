@@ -5,9 +5,10 @@ import { AnnualShoots } from "../src/cambium/annualShoots.ts";
 import { CrownSpace } from "../src/cambium/crownSpace.ts";
 import { separation, WoodIndex } from "../src/cambium/clearance.ts";
 import { simulateCambiumTree } from "../src/cambium/simulate.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
 const dna = {
-  ...decodeCambiumDna(ALL_SPECIES.find(s => s.name === "Oak").dna),
+  ...decodeCambiumDna(LEGACY_OAK_DNA),
   name: "Anonymous", basalShootRate: 0, basalStems: 1, matureHeight: 18, matureYears: 30,
   scaffoldPlanForks: 77, scaffoldPlanBoughs: 5, scaffoldLeaderRise: .51,
   leaderReleaseHeight: 8, secondaryBranching: .86, terminalFan: 1,

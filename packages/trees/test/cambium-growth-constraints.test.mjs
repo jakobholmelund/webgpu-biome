@@ -4,9 +4,10 @@ import { ALL_SPECIES, decodeCambiumDna } from "../src/index.ts";
 import { planScaffold, leaderMaturity } from "../src/cambium/scaffold.ts";
 import { liveFamilies, advanceLateral } from "../src/cambium/laterals.ts";
 import { simulateCambiumTree } from "../src/cambium/simulate.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
 const dna = {
-  ...decodeCambiumDna(ALL_SPECIES.find(s => s.name === "Oak").dna),
+  ...decodeCambiumDna(LEGACY_OAK_DNA),
   basalShootRate: 0, basalStems: 1, matureHeight: 21, matureYears: 36,
   scaffoldPlanForks: 77, scaffoldPlanBoughs: 5, scaffoldLeaderRise: .51,
   leaderReleaseHeight: 8, secondaryBranching: .86, terminalFan: 1,

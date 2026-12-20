@@ -6,7 +6,7 @@ import type { Skeleton, TwigInstances } from "../tree.ts";
  * All queries use the original scales so the result is independent of order.
  * Neither the attachment nor the number of shoots changes.
  */
-export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, strength: number): void {
+export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, strength: number, botanicalClamp = 0): void {
   if (!strength || !t.count) return;
   const n = t.count;
   const x = new Float32Array(n), y = new Float32Array(n), z = new Float32Array(n);
@@ -26,13 +26,17 @@ export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, stren
     next[i] = buckets.get(id) ?? -1;
     buckets.set(id, i);
   }
+  const c = botanicalClamp > 0 ? (botanicalClamp > 1 ? 1 : botanicalClamp) : 0;
+  const relCap = 1.05 + (0.20 - 1.05) * c;
+  const absCap = 0.085 * height + (Math.min(0.22, 0.016 * height) - 0.085 * height) * c;
+  const maxTotalScale = c > 0 ? 1.24 + (1 - c) * 0.20 : Infinity;
   for (let i = 0; i < n; i++) {
     if (!sk.order[t.nodeIndex[i]]) continue;
-    const a = Math.floor(x[i]), b = Math.floor(y[i]), c = Math.floor(z[i]);
+    const a = Math.floor(x[i]), b = Math.floor(y[i]), cz = Math.floor(z[i]);
     let crowd = 0;
     for (let u = a - 1; u <= a + 1; u++) {
       for (let v = b - 1; v <= b + 1; v++) {
-        for (let w = c - 1; w <= c + 1; w++) {
+        for (let w = cz - 1; w <= cz + 1; w++) {
           for (let j = buckets.get(key(u,v,w)) ?? -1; j >= 0; j = next[j]) {
             if (t.nodeIndex[i] === t.nodeIndex[j]) continue;
             const d2 = (x[i]-x[j])**2 + (y[i]-y[j])**2 + (z[i]-z[j])**2;
@@ -43,8 +47,9 @@ export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, stren
     }
     const room = 1 / (1 + crowd * 0.08);
     // Taper the response on small trees and keep hanging sprays above ground.
-    const reach = Math.min(1.05 * t.scale[i], 0.085 * height) * strength * room;
+    const reach = Math.min(relCap * t.scale[i], absCap) * strength * room;
     const clearance = t.y[i] / Math.max(0.25, -1.6 * t.dy[i]) - t.scale[i];
-    t.scale[i] += Math.max(0, Math.min(reach, clearance));
+    const nextScale = t.scale[i] + Math.max(0, Math.min(reach, clearance));
+    t.scale[i] = c > 0 ? Math.min(maxTotalScale, nextScale) : nextScale;
   }
 }

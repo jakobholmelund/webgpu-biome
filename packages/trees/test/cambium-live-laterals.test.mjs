@@ -5,8 +5,9 @@ import { decodeCambiumDna as decode, encodeCambiumDna as encode, mutateCambiumDn
 import { liveFamilies, advanceLateral } from "../src/cambium/laterals.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
 import { SkyGrid } from "../src/cambium/sky.ts";
+import { LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const species = ALL_SPECIES.find(s => s.name === "Oak");
+const species = { ...ALL_SPECIES.find(s => s.name === "Oak"), dna: LEGACY_OAK_DNA };
 const base = { ...decode(species.dna), matureHeight: 18, basalStems: 1, scaffoldPlanForks: 35,
   scaffoldPlanBoughs: 4, leaderReleaseHeight: 7, scaffoldSideBranching: .9, scaffoldLeaderRise: .5,
   forkAsymmetry: .87, junctionResponse: .83, leaderSuccession: .85, branchBend: .8,

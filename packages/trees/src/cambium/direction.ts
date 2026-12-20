@@ -1,3 +1,4 @@
+import { hitsObstacle, separation, type WoodSegment } from "./clearance.ts";
 import { hashSeed, Random } from "../random.ts";
 import type { CambiumDna } from "./dna.ts";
 import { leaderMaturity, type ScaffoldNode } from "./scaffold.ts";
@@ -44,6 +45,8 @@ export class GrowthPath {
   private readonly distal: Uint8Array;
   readonly space: CrownSpace;
   private readonly horizon: Int32Array;
+  readonly bough: Int32Array;
+  private readonly lookahead: number;
 
   constructor(nodes: ScaffoldNode[], dna: CambiumDna, seed: number, origin: readonly [number, number, number] = zero) {
     this.space = new CrownSpace(dna, origin, true);
@@ -55,6 +58,12 @@ export class GrowthPath {
     // major fork. Keep the load-bearing path to that fork intact.
     this.distal = new Uint8Array(nodes.length);
     this.horizon = new Int32Array(nodes.length);
+    this.bough = new Int32Array(nodes.length);
+    this.lookahead = (dna.pathReview ?? 0) * leaderMaturity(dna);
+    for (let i = 1; i < nodes.length; i++) {
+      const n = nodes[i];
+      this.bough[i] = n.order === 0 ? 0 : nodes[n.parent].order === 0 ? i : this.bough[n.parent];
+    }
     if (this.space.strength) {
       const run = new Float64Array(nodes.length);
       const splits = new Uint8Array(nodes.length);
@@ -99,7 +108,7 @@ export class GrowthPath {
       const end = nodes[this.horizon[i]];
       if (end.year > year) {
         const span = add(end.guide!, parent.guide!, -1);
-        opening = this.space.opening(at, span, end.year - year, field);
+        opening = this.space.opening(at, span, end.year - year, field, this.bough[i]);
       }
     }
     // Carry the bearing into later flushes. Otherwise the drift correction
@@ -161,12 +170,47 @@ export class GrowthPath {
       for (const child of [this.main[i], this.rival[i]]) {
         if (child >= 0) daughters.push(unit(add(nodes[child].guide!, n.guide!, -1), intended));
       }
-      d = this.space.choose(at, d, length, n.radius, p, daughters, wood);
+      d = this.space.choose(at, d, length, n.radius, p, daughters, wood, this.bough[i]);
     }
     let run = length, recovery: Point | undefined;
     const light = event === "shade" ? dna.lateralLight ?? 0 : 0;
+    const review = dna.pathReview ?? 0;
     const clearance = (field.hasObstacles || wood) ? (dna.lateralClearance ?? 0) : 0;
-    if (light || clearance) {
+    if (review > 0) {
+      if (light || (field.hasObstacles && clearance > 0)) {
+        const trial = steer(at, d, run, n.radius, n.radius, rng.range(0, 2 * Math.PI),
+          field.hasObstacles ? clearance : 0, light, field, p);
+        if (trial) {
+          if (field.hasObstacles && (trial.length < length || dot(d, trial.direction) < 0.999)) {
+            recovery = d;
+            followThrough = undefined;
+            event = "detour";
+          }
+          d = trial.direction;
+          run = trial.length;
+        }
+      }
+      if (wood && (clearance > 0 || review > 0)) {
+        const next: NextRun[] = [];
+        for (const child of [this.main[i], this.rival[i]]) {
+          if (child < 0) continue;
+          const c = nodes[child];
+          next.push({
+            direction: unit(add(c.guide!, n.guide!, -1), d),
+            length: Math.hypot(...add(c.point, n.point, -1)),
+            radius: c.radius,
+          });
+        }
+        const escStrength = Math.max(this.lookahead, clearance * this.strength, 0.35 * review);
+        const alternate = escapeHeading(at, d, run, n.radius, p, next, escStrength, field, wood, review);
+        if (alternate !== d) {
+          d = alternate;
+          followThrough = undefined;
+          recovery = undefined;
+          event = "detour";
+        }
+      }
+    } else if (light || clearance) {
       const trial = steer(at, d, length, n.radius, n.radius, rng.range(0, 2 * Math.PI),
         clearance, light, field, p, wood);
       if (!trial) return undefined;
@@ -183,4 +227,89 @@ export class GrowthPath {
       run: (event === "hold" ? distance : 0) + run, shade: event === "shade" ? 0 : shade, recovery };
     return step;
   }
+}
+
+interface NextRun { direction: Point; length: number; radius: number }
+
+/** Keep the original heading unless it enters occupied space. Rank the
+ * current step ahead of the forecast. A clear step cannot be traded for
+ * a blocked one even if both daughters would then see open sky. */
+export function escapeHeading(
+  at: Point, heading: Point, length: number, radius: number,
+  parent: number, next: NextRun[], strength: number, field: LateralField, wood: Neighborhood, reserve = 0,
+): Point {
+  if (strength <= 0 || length < 1e-7) return heading;
+  const source = wood.parent(parent);
+  const related = (segment: WoodSegment): boolean => {
+    if (segment.tree !== wood.tree) return false;
+    if (segment.from === source || segment.to === source) return true;
+    const parentOf = wood.parentOf;
+    if (!parentOf || source < 0) return false;
+    for (let u = source, i = 0; u >= 0 && i <= 5; u = parentOf(u), i++) {
+      for (let v = segment.to, l = 0; v >= 0 && l <= 5; v = parentOf(v), l++) if (u === v) return true;
+    }
+    return false;
+  };
+  const allowance = (r: number) => reserve * (0.22 * r + 0.032 * length);
+  const cap = allowance(Math.max(radius, 0.32 * length));
+  const tip = radius + allowance(radius);
+  const r0 = 1.25 * tip;
+  const horizon = length * (next.length ? 1 + 0.85 * strength : 1) + r0;
+  const end = add(at, heading, length);
+  const forecasts = next.map(child => ({
+    length: Math.min(child.length, length) * 0.85 * strength,
+    direction: child.direction,
+    radius: Math.min(radius, child.radius) + allowance(Math.min(radius, child.radius)),
+  }));
+  const near = (a: Point, b: Point, pad: number) => wood.index.near(a, b, pad + cap).filter(s => !related(s));
+  const obstacle = (a: Point, b: Point, r: number) => field.hasObstacles &&
+    (field.obstacleForce(...b).blocked || field.obstacleShapes?.some(o =>
+      o.kind === "block" && hitsObstacle(a, b, Math.max(0.08, r), o)));
+  const clear = (a: Point, b: Point, base: number, t: number, segments: WoodSegment[]) =>
+    !segments.some(s => {
+      if (!reserve) return separation(a, b, base, t, s) < -1e-10;
+      const room = Math.min(cap, allowance(Math.max(s.r0, s.r1)));
+      const gap = separation(a, b, base + room, t + room, s);
+      if (gap >= -1e-10) return false;
+      if (a !== at) return true;
+      const start = separation(a, a, base + room, base + room, s);
+      if (start >= -1e-10 || gap < start - 1e-10 || separation(b, b, t + room, t + room, s) < -1e-10) return true;
+      const initial = separation(a, a, 1.25 * radius, 1.25 * radius, s);
+      return separation(a, b, 1.25 * radius, radius, s) < Math.min(0, initial) - 1e-10;
+    });
+  const forecast = (p: Point, d: Point, segments?: WoodSegment[]) => {
+    let blocked = 0;
+    for (const child of forecasts) {
+      const dir = unit(add(child.direction, d, 0.6), d);
+      const q = add(p, dir, child.length);
+      if (obstacle(p, q, child.radius) || !clear(p, q, child.radius, child.radius,
+        segments ?? near(p, q, child.radius))) blocked++;
+    }
+    return blocked;
+  };
+  const direct = near(at, end, r0);
+  const open = clear(at, end, r0, tip, direct) && !(reserve && obstacle(at, end, tip));
+  const missed = open ? forecast(end, heading) : next.length + 1;
+  if (!missed) return heading;
+  if (!reserve && !open && !clear(at, at, r0, r0, direct)) return heading;
+  const around = near(at, at, horizon);
+  const u = unit(Math.abs(heading[1]) < 0.9 ? [-heading[2], 0, heading[0]] : [0, heading[2], -heading[1]], [1, 0, 0]);
+  const v: Point = [heading[1] * u[2] - heading[2] * u[1], heading[2] * u[0] - heading[0] * u[2], heading[0] * u[1] - heading[1] * u[0]];
+  let best = heading, cost = missed, exposure = -Infinity;
+  const rings = open ? 2 : 4;
+  for (let ring = 1; ring <= rings; ring++) {
+    const angle = ring * strength * Math.PI / 12;
+    for (let j = 0; j < 12; j++) {
+      const phi = j * Math.PI / 6;
+      const tangent = add(add(zero, u, Math.cos(phi)), v, Math.sin(phi));
+      const d = add(add(zero, heading, Math.cos(angle)), tangent, Math.sin(angle));
+      const q = add(at, d, length);
+      if (!clear(at, q, r0, tip, around) || obstacle(at, q, tip)) continue;
+      const score = forecast(q, d, around) + ring * 0.12;
+      if (score > cost) continue;
+      const light = field.sampleSky(...q);
+      if (score < cost || light > exposure) { cost = score; exposure = light; best = d; }
+    }
+  }
+  return best;
 }

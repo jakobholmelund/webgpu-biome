@@ -4,6 +4,7 @@ import { ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode, gr
 import { crownCoverage } from "../lab/foliage.ts";
 import { fillSprays } from "../src/cambium/sprayFill.ts";
 import { variantFor } from "../tools/calibration/metrics.mjs";
+import { LEGACY_HAWTHORN_DNA, LEGACY_WESTERN_HEMLOCK_DNA } from "./legacyFixture.ts";
 
 test("empty bands between leafy layers count even when each occupied row is solid", () => {
   const full = new Uint8Array(100).fill(1);
@@ -24,7 +25,7 @@ test("sparse shoots have room to extend, stems and low hanging tips are protecte
 });
 
 test("spray fill is opt-in and can round-trip with or without dorsal branching", () => {
-  const original = decode(ALL_SPECIES.find(s=>s.name==="Hawthorn").dna);
+  const original = decode(LEGACY_HAWTHORN_DNA);
   for (const dorsalBranching of [0, .7]) {
     const old = encode({...original,dorsalBranching});
     assert.equal(decode(old).sprayFill,0);
@@ -38,7 +39,7 @@ test("spray fill is opt-in and can round-trip with or without dorsal branching",
 test("fill preserves all branches, anchors and shoot counts in renamed trees", () => {
   const sp = ALL_SPECIES.find(s=>s.name==="Western hemlock");
   const v = variantFor(sp,731);
-  const grow = strength => growCambiumTree({...sp,name:"Trial",dna:encode({...decode(sp.dna),name:"Trial",sprayFill:strength})},v.size,v.seed);
+  const grow = strength => growCambiumTree({...sp,name:"Trial",dna:encode({...decode(LEGACY_WESTERN_HEMLOCK_DNA),name:"Trial",sprayFill:strength})},v.size,v.seed);
   const before = grow(0), after = grow(.85);
   assert.deepEqual(before.skeleton,after.skeleton);
   assert.deepEqual(before.clumps,after.clumps);

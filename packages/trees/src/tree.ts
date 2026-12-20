@@ -224,9 +224,17 @@ export interface CambiumScaffoldStats {
   establishedForks: number;
 }
 
+export interface CambiumShynessStats {
+  shootChecks: number;
+  shootSteered: number;
+  sprayChecks: number;
+  sprayTrimmed: number;
+}
+
 /** Full standalone Cambium data preserved on `GrownTree` for native bark, collars, and 3D twigs. */
 export interface CambiumNativeData {
   scaffold?: CambiumScaffoldStats;
+  shyness?: CambiumShynessStats;
   seed: number;
   rootFlare: number;
   tipRadiusM: number;

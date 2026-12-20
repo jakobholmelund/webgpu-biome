@@ -218,6 +218,7 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
     leafDroop: tree.dna.leafDroop,
     seed: options?.seed ?? tree.seed,
     leafSet: options?.useScannedLeaves === false ? undefined : lSet,
+    lobeDensity: tree.dna.foliageLobeDensity ?? 0,
   });
 
   // Shared per-group uniforms updated smoothly each frame

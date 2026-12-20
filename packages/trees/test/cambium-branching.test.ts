@@ -11,9 +11,11 @@ import {
   speciesToCambiumDna,
 } from "../src/index.ts";
 import { countBoughForks, measureBoughLaterals, measureBoughSweep } from "../tools/boughs.mjs";
+import { LEGACY_BEECH_DNA, LEGACY_OAK_DNA } from "./legacyFixture.ts";
 
-const beech = ALL_SPECIES.find((species) => species.name === "Beech")!;
-const legacyCode = beech.dna!;
+const beech = { ...ALL_SPECIES.find((species) => species.name === "Beech")!, dna: LEGACY_BEECH_DNA };
+const oakLegacy = { ...ALL_SPECIES.find((species) => species.name === "Oak")!, dna: LEGACY_OAK_DNA };
+const legacyCode = beech.dna;
 const payloadOf = (code: string) =>
   JSON.parse(Buffer.from(code.slice("CDNA1-".length), "base64url").toString("utf8")) as { g: number[] };
 
@@ -256,7 +258,7 @@ test("the crownward side-bud locus preserves older CDNA1 payloads", () => {
 });
 
 test("redirected first-fork buds produce a deterministic crown on anonymous oak DNA", () => {
-  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const oak = oakLegacy;
   const dna = { ...speciesToCambiumDna(oak), scaffoldForkRun: 0.145, scaffoldDaughterRatio: 0.75 };
   const grow = (d: CambiumDna, seed: number) => simulateCambiumTree(d, seed, { computeShadows: false });
   const lateral = { ...dna, scaffoldSideBranching: 0.55 };
@@ -294,7 +296,7 @@ test("the crown support locus round-trips without changing older DNA encodings",
 });
 
 test("crown support pruning retains additional foliage and connected wood on anonymous oak DNA", () => {
-  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const oak = oakLegacy;
   const dna = {
     ...speciesToCambiumDna(oak), name: "Unnamed", scanSpecies: undefined,
     undersideLift: 0.67, basitony: 0.25,
@@ -314,7 +316,7 @@ test("crown support pruning retains additional foliage and connected wood on ano
 });
 
 test("the early daughter rise locus preserves earlier DNA and clears reused growth state", () => {
-  const oak = ALL_SPECIES.find((species) => species.name === "Oak")!;
+  const oak = oakLegacy;
   const dna = {
     ...speciesToCambiumDna(oak), name: "Unnamed", scanSpecies: undefined,
     scaffoldForkRun: 0.16, scaffoldDaughterRatio: 0.747, scaffoldSideBranching: 0.64,
@@ -356,7 +358,7 @@ test("planned scaffold loci append a fixed fork and primary-bough budget to CDNA
 });
 
 test("a seeded scaffold matures in stages and holds the woody fork count through fitting", () => {
-  const oak = ALL_SPECIES.find((species) => species.name === "Oak")!;
+  const oak = oakLegacy;
   const ordinary = { ...speciesToCambiumDna(oak), name: "Unlabelled", scanSpecies: undefined, basalStems: 1, basalShootRate: 0 };
   const dna = { ...ordinary, scaffoldPlanForks: 36, scaffoldPlanBoughs: 5, scaffoldForkRun: 0.158, scaffoldDaughterRatio: 0.8 };
   const grow = (input: CambiumDna, seed: number, years?: number) => simulateCambiumTree(input, seed, { years, computeShadows: false });
@@ -379,7 +381,7 @@ test("a seeded scaffold matures in stages and holds the woody fork count through
 });
 
 test("planned sweep widens the low run without adding substantial forks", () => {
-  const oak = ALL_SPECIES.find((species) => species.name === "Oak")!;
+  const oak = oakLegacy;
   const dna = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: "Anonymous", basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 5, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8,
@@ -408,7 +410,7 @@ test("planned sweep widens the low run without adding substantial forks", () => 
 });
 
 test("planned laterals carry foliage above bare runs while the major forks stay fixed", () => {
-  const oak = ALL_SPECIES.find((species) => species.name === "Oak")!;
+  const oak = oakLegacy;
   const dna = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: undefined, basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 5, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8, scaffoldSweep: 0.85,
@@ -430,7 +432,7 @@ test("planned laterals carry foliage above bare runs while the major forks stay 
 });
 
 test("co-dominant leaders rise from one collar and share the planned forks", () => {
-  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const oak = oakLegacy;
   const ordinary = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: "Anonymous", basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8, scaffoldSideBranching: 1,
@@ -465,7 +467,7 @@ test("co-dominant leaders rise from one collar and share the planned forks", () 
 });
 
 test("load response reinforces and bends the wood between fixed scaffold junctions", () => {
-  const oak = ALL_SPECIES.find(s => s.name === "Oak")!;
+  const oak = oakLegacy;
   const base = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: "Anonymous", basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 2, scaffoldLeaderRise: 0.86, scaffoldForkRun: 0.188,
@@ -504,7 +506,7 @@ test("load response reinforces and bends the wood between fixed scaffold junctio
 });
 
 test("a crown scale limit puts extra height into clear stem and preserves the reference tree", () => {
-  const oak = ALL_SPECIES.find(s => s.name === "Oak")!;
+  const oak = oakLegacy;
   const ordinary = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: "Anonymous", basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 2, scaffoldLeaderRise: 0.86, scaffoldForkRun: 0.188,
