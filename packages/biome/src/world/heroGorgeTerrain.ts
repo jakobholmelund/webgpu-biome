@@ -22,12 +22,12 @@ import {
   int,
   length,
   max,
+  min,
   mix,
   normalize,
   positionLocal,
   positionWorld,
   pow,
-  sin,
   smoothstep,
   sqrt,
   texture,
@@ -930,9 +930,9 @@ export async function bakeHeroGorgeDemGpu(
       const hd = sampleBase(baseHard, wx, wz);
       hardness[k] = hd;
       if (waterY[k] < -500) {
-        // Add crisp sub-5m columnar basalt rib detail directly onto the 1.17 m grid.
-        const microRib = (Math.sin(wx * 0.16 + wz * 0.12) * Math.cos(wx * 0.09 - wz * 0.18)) * 0.52;
-        initState[o] = sampleBase(baseH, wx, wz) + microRib * (0.35 + 0.65 * hd);
+        // Aperiodic domain-warped fracture micro-relief (eliminates periodic diagonal corduroy striping).
+        const microFrac = (ridgedFbm2(wx * 0.042 + 11.3, wz * 0.042 - 7.1, seed + 193, 2) - 0.5) * 0.65;
+        initState[o] = sampleBase(baseH, wx, wz) + microFrac * (0.35 + 0.65 * hd);
         initState[o + 1] = HERO_GORGE_NO_WATER_Y;
       }
       initState[o + 2] = hd;
@@ -1326,11 +1326,26 @@ export function createHeroGorgeTerrainSystem(
     Discard(uCbtBounds.w.greaterThan(0.5).and(cbtDist.lessThan(uCbtBounds.z.sub(3.5))));
 
     const hData = sampleSmoothGorge(xz.x, xz.y);
-    const nxz = hData.gb;
-    const nyBase = sqrt(max(float(0.06), float(1).sub(dot(nxz, nxz))));
-    const baseN = normalize(vec3(nxz.x, nyBase, nxz.y));
+    const nxzRaw = hData.gb;
+    const nyRaw = sqrt(max(float(0.06), float(1).sub(dot(nxzRaw, nxzRaw))));
+    const rawN = normalize(vec3(nxzRaw.x, nyRaw, nxzRaw.y));
+    const rawSlope = sqrt(max(float(0), float(1).sub(rawN.y.mul(rawN.y)))).div(max(rawN.y, float(0.1)));
+
+    // Smooth steep-slope macro DEM normals via 4-tap +-2.2 m gradient filter (erases 1.17 m grid stair-stepping).
+    const gOff = float(2.2 * invSize);
+    const demUv0 = clamp(
+      vec2(xz.x.add(dem.halfM).mul(invSize), xz.y.add(dem.halfM).mul(invSize)),
+      invDimsV.mul(0.5),
+      vec2(1).sub(invDimsV.mul(0.5)),
+    );
+    const hXm = texture(heightTex, clamp(vec2(demUv0.x.sub(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+    const hXp = texture(heightTex, clamp(vec2(demUv0.x.add(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+    const hZm = texture(heightTex, clamp(vec2(demUv0.x, demUv0.y.sub(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+    const hZp = texture(heightTex, clamp(vec2(demUv0.x, demUv0.y.add(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+    const smoothN = normalize(vec3(hXm.sub(hXp).div(4.4), float(1.0), hZm.sub(hZp).div(4.4)));
+    const baseN = normalize(mix(rawN, smoothN, smoothstep(float(0.35), float(0.85), rawSlope).mul(0.78)));
     const slope = sqrt(max(float(0), float(1).sub(baseN.y.mul(baseN.y)))).div(max(baseN.y, float(0.1)));
-    const steep = smoothstep(float(0.32), float(0.68), slope);
+    const steep = smoothstep(float(0.30), float(0.66), slope);
 
     const canUv = clamp(
       vec2(xz.x.sub(canopy.fields.x0).div(canopy.fields.width), xz.y.sub(canopy.fields.z0).div(canopy.fields.depth)),
@@ -1341,21 +1356,58 @@ export function createHeroGorgeTerrainSystem(
     const shelter = canSample.r;
     const inWater = hData.a;
 
-    // Multi-scale procedural + scanned basalt, moss & woodland duff (strictly <= 12 tex bindings).
-    const nMacro = texture(noiseTex, xz.mul(0.0085)).r;
-    const nMid = texture(noiseTex, xz.mul(0.048)).g;
-    const nFine = texture(noiseTex, xz.mul(0.24)).b;
-    const strata = sin(wp.y.mul(0.48).add(nMacro.mul(3.4))).mul(0.5).add(0.5);
-    const colJoint = sin(xz.x.mul(0.28).add(xz.y.mul(0.21)).add(nMid.mul(1.8))).mul(0.5).add(0.5).mul(float(1).sub(inWater));
+    // Multi-scale noise & triplanar fractured columnar-basalt projection (0 extra texture bindings!).
+    const nMacro = texture(noiseTex, xz.mul(0.0075)).r;
+    const nMid = texture(noiseTex, xz.mul(0.043)).g;
+    const nFine = texture(noiseTex, xz.mul(0.21)).b;
+    const nWarp = texture(noiseTex, vec2(wp.x.mul(0.017).add(wp.z.mul(0.011)), wp.y.mul(0.019))).rg;
 
-    const rockScanRaw = sampleRockAlb(xz.mul(0.085), 4).rgb;
-    const mossScanRaw = sampleRockAlb(xz.mul(0.14), MOSS_SCAN_LAYER).rgb;
+    const absN = abs(baseN);
+    const wRaw = pow(max(absN, vec3(0.001)), vec3(4.0));
+    const wTri = wRaw.div(max(wRaw.x.add(wRaw.y).add(wRaw.z), float(1e-4)));
+
+    // True triplanar rock scan sampling eliminates vertical UV stretching on 60 deg walls.
+    const rockXy = sampleRockAlb(vec2(wp.x, wp.y).mul(0.072).add(nWarp.mul(0.04)), 4).rgb;
+    const rockZy = sampleRockAlb(vec2(wp.z, wp.y).mul(0.072).add(nWarp.mul(0.04)), 4).rgb;
+    const rockXz = sampleRockAlb(xz.mul(0.082), 4).rgb;
+    const rockScanRaw = rockXy.mul(wTri.z).add(rockZy.mul(wTri.x)).add(rockXz.mul(wTri.y));
     const rockScan = pow(max(rockScanRaw, vec3(0.01)), vec3(2.2));
+    const rockLuma = dot(rockScan, vec3(0.299, 0.587, 0.114));
+
+    const mossScanRaw = sampleRockAlb(xz.mul(0.13).add(vec2(wp.y.mul(0.03), float(0))), MOSS_SCAN_LAYER).rgb;
     const mossScan = pow(max(mossScanRaw, vec3(0.01)), vec3(2.2));
     const floorScan = sampleFloorAlb(xz.mul(0.12), WOODLAND_FLOOR_LAYER).rgb;
 
-    const basaltProc = mix(vec3(0.048, 0.052, 0.058), vec3(0.135, 0.132, 0.126), strata.mul(0.55).add(colJoint.mul(0.45)));
-    const basaltCol = mix(basaltProc, mix(basaltProc, rockScan.mul(0.76), float(0.72)), uRockScanOn);
+    // Non-periodic fractured basalt bedding & angular vertical rock facets (zero zebra contour rings!).
+    const yBed = wp.y.mul(0.045).add(nMacro.mul(0.65));
+    const bedNoiseA = texture(noiseTex, vec2(yBed, nWarp.y.mul(0.45))).r;
+    const bedNoiseB = texture(noiseTex, vec2(yBed.mul(2.3).add(0.37), wp.x.add(wp.z).mul(0.0085))).g;
+    const bedding = smoothstep(float(0.16), float(0.86), bedNoiseA.mul(0.62).add(bedNoiseB.mul(0.38)));
+    const bedCrevice = mix(float(0.55), float(1.0), smoothstep(float(0.10), float(0.55), bedNoiseB));
+
+    const sSide = wp.x.mul(wTri.z).add(wp.z.mul(wTri.x));
+    const jointN = texture(noiseTex, vec2(sSide.mul(0.042).add(nWarp.y.mul(0.18)), wp.y.mul(0.022))).rg;
+    const jointCrack = mix(float(0.58), float(1.0), smoothstep(float(0.08), float(0.42), abs(jointN.r.sub(0.5)).mul(2.0)));
+    const jointFine = mix(float(0.65), float(1.0), smoothstep(float(0.06), float(0.36), abs(jointN.g.sub(0.5)).mul(2.0)));
+    const colFracture = min(jointCrack, jointFine);
+
+    // Stronger coarse-scale triplanar rock detail so walls look craggy from 10 m to 600 m (reuses rockAlbNode!).
+    const rockXyFar = sampleRockAlb(vec2(wp.x, wp.y).mul(0.021).add(nWarp.mul(0.03)), 4).rgb;
+    const rockZyFar = sampleRockAlb(vec2(wp.z, wp.y).mul(0.021).add(nWarp.mul(0.03)), 4).rgb;
+    const rockFarRaw = rockXyFar.mul(wTri.z).add(rockZyFar.mul(wTri.x)).add(rockScanRaw.mul(wTri.y));
+    const rockFar = pow(max(rockFarRaw, vec3(0.01)), vec3(2.2));
+    const rockBlend = mix(rockScan, rockFar, float(0.48));
+    const rockLumaBlend = dot(rockBlend, vec3(0.299, 0.587, 0.114));
+
+    const rockCrevice = clamp(colFracture.mul(0.65).add(bedCrevice.mul(0.35)), float(0), float(1));
+    const cavityAo = mix(float(0.52), float(1.0), rockCrevice.mul(0.58).add(clamp(rockLumaBlend.mul(1.9), float(0), float(1)).mul(0.42)));
+
+    // Cool wet slate-basalt palette matched tightly to 3D `rock-crag` ledges.
+    const basaltWarm = vec3(0.110, 0.112, 0.116);
+    const basaltCool = vec3(0.056, 0.062, 0.070);
+    const basaltProc = mix(basaltCool, basaltWarm, bedding.mul(0.52).add(nFine.mul(0.28)).add(jointN.r.mul(0.20)));
+    const basaltCol = mix(basaltProc, mix(basaltProc, rockBlend.mul(0.92), float(0.78)), uRockScanOn)
+      .mul(mix(float(1.0), cavityAo, steep));
 
     const duffProc = mix(vec3(0.058, 0.046, 0.028), vec3(0.092, 0.078, 0.042), nMid.mul(0.6).add(nFine.mul(0.4)));
     const duffCol = mix(duffProc, mix(duffProc, floorScan.mul(0.76), float(0.68)), uFloorScanOn);
@@ -1365,13 +1417,16 @@ export function createHeroGorgeTerrainSystem(
 
     const meadowGrass = mix(vec3(0.082, 0.142, 0.040), vec3(0.145, 0.205, 0.062), nMid.mul(0.6).add(nMacro.mul(0.4)));
 
-    // Blend: river cobbles -> woodland duff/moss under trees -> open meadow grass -> columnar basalt cliffs.
+    // Blend: river cobbles -> woodland duff/moss under trees -> open meadow grass -> fractured basalt cliffs.
     let albedo = mix(meadowGrass, duffCol, smoothstep(float(0.12), float(0.58), shelter));
     albedo = mix(albedo, mossCol, clamp(shelter.mul(0.55).add(float(0.32).mul(nMacro)).mul(float(1).sub(steep.mul(0.45))), float(0), float(1)));
-    albedo = mix(albedo, basaltCol, smoothstep(float(0.42), float(0.82), slope));
-    // Lush dark moss & fern ledges draping upper basalt shelves.
-    const rockMoss = smoothstep(float(0.48), float(0.82), baseN.y).mul(smoothstep(float(0.30), float(0.72), nMacro));
-    albedo = mix(albedo, mossCol.mul(0.86), rockMoss.mul(steep).mul(0.68));
+    albedo = mix(albedo, basaltCol, smoothstep(float(0.38), float(0.76), slope));
+    // Lush dark moss & pale lichen draping upward-facing basalt ledges & bedding crevices.
+    const ledgeUp = smoothstep(float(0.34), float(0.76), baseN.y);
+    const rockMoss = ledgeUp.mul(smoothstep(float(0.28), float(0.74), nMacro.mul(0.55).add(bedding.mul(0.45))));
+    albedo = mix(albedo, mossCol.mul(0.84), rockMoss.mul(steep).mul(0.78));
+    const lichenMask = smoothstep(float(0.70), float(0.92), nMid.mul(0.5).add(rockLuma.mul(0.5))).mul(steep).mul(float(1).sub(inWater));
+    albedo = mix(albedo, vec3(0.125, 0.145, 0.118), lichenMask.mul(0.32));
 
     // Submerged river cobble darkening
     const cobble = mix(vec3(0.045, 0.042, 0.036), vec3(0.105, 0.098, 0.086), nFine.mul(0.65).add(nMid.mul(0.35)));
@@ -1385,9 +1440,16 @@ export function createHeroGorgeTerrainSystem(
     const wetEff = clamp(uWetness.add(inWater.mul(0.8)), float(0), float(1));
     albedo = albedo.mul(mix(float(1.0), float(0.64), wetEff.mul(0.65)));
 
-    // Subtle micro-normal perturbation along basalt joints & crags (view-independent world shading).
-    const jBump = (strata.sub(0.5)).mul(0.22).add(colJoint.sub(0.5).mul(0.16)).mul(steep);
-    const nLit = normalize(vec3(baseN.x.add(jBump), baseN.y, baseN.z.sub(jBump.mul(0.7))));
+    // Strong triplanar fractured rock micro-normal perturbation (non-periodic crags + bedding + scan relief).
+    const bedGrad = (bedNoiseA.sub(0.5)).mul(0.44).add(bedNoiseB.sub(0.5).mul(0.34));
+    const crackGrad = (jointN.r.sub(0.5)).mul(0.48).add(colFracture.sub(0.78).mul(0.42));
+    const scanRelief = (rockLumaBlend.sub(0.30)).mul(0.95).add(nFine.sub(0.5).mul(0.30));
+    const rockPerturb = vec3(
+      crackGrad.mul(wTri.z).add(scanRelief.mul(0.55)),
+      bedGrad.mul(0.85).add(scanRelief.mul(0.35)),
+      crackGrad.mul(wTri.x).sub(scanRelief.mul(0.45)),
+    ).mul(steep);
+    const nLit = normalize(baseN.add(rockPerturb));
 
     // Macro heightfield self-shadowing (8-step ray-march across 2.4 km DEM so mountain ridges cast sharp valley shadows!)
     const evalTerrainSun = (stepDist: number, k: number) => {
@@ -1430,10 +1492,12 @@ export function createHeroGorgeTerrainSystem(
     const dayLight = mix(uShadeTint.mul(skyHemi), uSunTint, ndl.mul(sunVis));
     let lit = albedo.mul(dayLight);
 
-    // Gentle wet specular glint on basalt & drenched slopes
+    // Gentle wet specular glint on basalt & drenched slopes (boosted on wet mossy rock crevices)
     const viewDir = normalize(uCamPos.sub(wp));
     const halfV = normalize(uSunDir.add(viewDir));
-    const spec = pow(clamp(dot(nLit, halfV), float(0), float(1)), float(28)).mul(wetEff).mul(sunVis).mul(0.18);
+    const specPow = mix(float(22), float(38), steep);
+    const specAmt = mix(float(0.14), float(0.28), steep.mul(rockCrevice));
+    const spec = pow(clamp(dot(nLit, halfV), float(0), float(1)), specPow).mul(clamp(wetEff.add(steep.mul(0.18)), float(0), float(1))).mul(sunVis).mul(specAmt);
     lit = lit.add(uSunTint.mul(spec));
 
     // Unified Hillaire SkyViewLUT aerial perspective matching clouds & distant SGGX trees
@@ -1570,12 +1634,13 @@ export function buildHeroGorgeCliffAssemblies(
   const limit = HERO_GORGE_HALF_M - 105;
   const nrm: [number, number, number] = [0, 1, 0];
 
-  // Phase A: Clustered overlapping dark basalt buttresses & cliff walls (zero sparse polka-dot grids!)
+  // Phase A: Wide horizontally bedded stepped cliff ledges & angular crag strata (no vertical potato blobs!)
   for (let gz = -limit; gz <= limit; gz += gridStep) {
     for (let gx = -limit; gx <= limit; gx += gridStep) {
       if (out.length >= targetCount) break;
       const h0 = hash2(gx * 0.071, gz * 0.071, seed + 401);
       const h1 = hash2(gx * 0.137, gz * 0.097, seed + 409);
+      const h2 = hash2(gx * 0.053, gz * 0.119, seed + 421);
       const clusterNoise = fbm2(gx * 0.011, gz * 0.011, seed + 449, 2);
       const wx = gx + (h0 - 0.5) * gridStep * 0.92;
       const wz = gz + (h1 - 0.5) * gridStep * 0.92;
@@ -1588,22 +1653,25 @@ export function buildHeroGorgeCliffAssemblies(
 
       const r = queryHeroGorgeRiver(wx, wz, net);
       if (r.edgeDist < 12.0) continue;
-      // Group cliffs into dramatic contiguous rock outcrops separated by natural mossy slopes.
-      const nearGorge = r.dist < 290;
-      if (clusterNoise < (nearGorge ? 0.28 : 0.36)) continue;
-
       const gY = dem.sampleHeight(wx, wz);
-      const strikeYaw = Math.atan2(nrm[0], nrm[2]) + (h0 - 0.5) * 0.45;
+      // Group ledges along horizontal geological bedding horizons instead of vertical ridge stacks.
+      const nearGorge = r.dist < 290;
+      const strataBand = Math.sin(gY * 0.085 + clusterNoise * 3.1) * 0.5 + 0.5;
+      const keepScore = clusterNoise * 0.55 + strataBand * 0.45;
+      if (keepScore < (nearGorge ? 0.34 : 0.42)) continue;
+
+      const strikeYaw = Math.atan2(nrm[0], nrm[2]) + (h0 - 0.5) * 0.24;
       const steepBoost = clamp01((slope - minSlope) / 0.85);
-      const meshId = h1 > 0.48 ? 3 /* rock-basalt */ : 0 /* rock-crag */;
-      const sx = (11.0 + h0 * 11.0) * (nearGorge ? 1.15 : 1.0);
-      const sy = (10.5 + h1 * 13.0 + steepBoost * 8.5) * (meshId === 3 ? 1.12 : 0.92);
-      const sz = (9.0 + hash2(wx * 0.09, wz * 0.09, seed + 433) * 8.0);
-      // Embed deeply into cliff face & seat below lowest footprint corner so ZERO slabs float on ridges!
-      const embedDist = Math.min(sx, sz) * 0.68;
+      // ~86% angular faceted `rock-crag` cliff ledges, ~14% blocky `rock-basalt` buttress shelves.
+      const meshId = h2 > 0.14 ? 0 /* rock-crag */ : 3 /* rock-basalt */;
+      const sx = (14.0 + h0 * 12.0) * (nearGorge ? 1.1 : 1.0); // Wide along strike
+      const sy = (6.0 + h1 * 6.5 + steepBoost * 2.2) * (meshId === 3 ? 1.08 : 0.95); // Low stepped shelf height
+      const sz = 9.0 + h2 * 6.0; // Deeply bedded back into wall
+      // Embed >= 62% into the cliff face & seat below lowest footprint corner so zero overhangs float.
+      const embedDist = sz * 0.64;
       const px = wx - nrm[0] * embedDist;
       const pz = wz - nrm[2] * embedDist;
-      const footR = Math.max(sx, sz) * 0.48;
+      const footR = Math.max(sx, sz) * 0.46;
       const minFootY = Math.min(
         gY,
         dem.sampleHeight(px + footR, pz),
@@ -1611,7 +1679,7 @@ export function buildHeroGorgeCliffAssemblies(
         dem.sampleHeight(px, pz + footR),
         dem.sampleHeight(px, pz - footR),
       );
-      const py = minFootY - sy * 0.06;
+      const py = minFootY - sy * 0.14;
 
       out.push({
         x: px,
