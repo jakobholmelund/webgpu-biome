@@ -922,7 +922,7 @@ const TWIG_LEAF_TEX_SIZE = 256;
 const PROC_TWIG_LEAF_TEX_SIZE = 32;
 const TWIG_FORM_BUCKET_COUNT = 4;
 const TWIG_CHUNK_SIZE = 64;
-const MAX_ACTIVE_TWIG_CHUNKS = 16384;
+const MAX_ACTIVE_TWIG_CHUNKS = 32768;
 
 /** Synthesize crisp `32 x 32` RGBA8 leaf-sheet albedo and tangent normal stand-in textures synchronously when scans are absent/loading. */
 function buildProceduralLeafSheet256(lSet: LeafSet | undefined, hexColor: string): { albedo: Uint8Array; normal: Uint8Array } {
@@ -6588,11 +6588,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       select(
         uShadowPass.greaterThan(0.5),
         select(dist.lessThan(18.0), uint(2), uint(4)),
-        select(
-          dist.lessThan(22.0),
-          uint(1),
-          select(dist.lessThan(42.0), uint(2), select(dist.lessThan(68.0), uint(4), select(dist.lessThan(110.0), uint(8), uint(12)))),
-        ),
+        select(dist.lessThan(46.0), uint(1), select(dist.lessThan(92.0), uint(2), uint(4))),
       ).toConst();
 
     const treeGather = Fn(() => {
@@ -6672,8 +6668,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           If(localTwig.lessThan(uint(vw.y)), () => {
             const globalTwig = uint(vw.x).add(localTwig);
             const seedVar = cambiumTwigsR.element(globalTwig.mul(uint(5)).add(uint(2))).w;
-            const fade0 = smoothstep(float(13.0), float(9.5), dist);
-            const fade1 = smoothstep(float(42.0), float(34.0), dist);
+            const fade0 = smoothstep(float(18.0), float(10.0), dist);
+            const fade1 = smoothstep(float(46.0), float(30.0), dist);
             const spIdx = uint(vw.w);
             const S14 = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(14)));
             const bucket = uint(vw.z);
@@ -6714,19 +6710,28 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 emitLod(2, float(1.52), S14.z);
               });
             }).Else(() => {
-              If(dist.lessThan(13.0).and(seedVar.lessThan(fade0)), () => {
-                emitLod(0, float(1.0), S14.x);
-              });
-              If(dist.lessThan(42.0).and(seedVar.greaterThanEqual(fade0)).and(seedVar.lessThan(fade1)), () => {
-                emitLod(1, select(dist.lessThan(22.0), float(1.0), float(1.20)), S14.y);
-              });
-              If(dist.greaterThanEqual(34.0).and(seedVar.greaterThanEqual(fade1)), () => {
-                const lod2Scale = select(
-                  dist.lessThan(44.0),
-                  float(1.28),
-                  select(dist.lessThan(72.0), float(1.56), select(dist.lessThan(120.0), float(1.98), float(2.30))),
-                );
-                emitLod(2, lod2Scale, S14.z);
+              // Continuous per-twig jittered sub-group tapering so integer stride steps (46 m, 92 m)
+              // happen ONLY after dropped twigs have smoothly scaled to zero, with area-preserving growth.
+              const jitter = seedVar.sub(0.5).mul(6.0);
+              const isOdd = localTwig.bitAnd(uint(1)).notEqual(uint(0));
+              const isPairOdd = localTwig.bitAnd(uint(2)).notEqual(uint(0));
+              const wOdd = float(1.0).sub(smoothstep(float(25.0).add(jitter), float(41.0).add(jitter), dist));
+              const wPair = float(1.0).sub(smoothstep(float(56.0).add(jitter), float(86.0).add(jitter), dist));
+              const subKeep = select(isOdd, wOdd, select(isPairOdd, wPair, float(1.0)));
+              const comp1 = mix(float(1.0), float(1.36), smoothstep(float(25.0), float(41.0), dist));
+              const comp2 = mix(comp1, float(1.82), smoothstep(float(56.0), float(86.0), dist));
+              const compFar = mix(comp2, float(2.05), smoothstep(float(92.0), float(148.0), dist));
+              const finalScale = compFar.mul(subKeep);
+              If(finalScale.greaterThan(0.01), () => {
+                If(dist.lessThan(18.0).and(seedVar.lessThan(fade0)), () => {
+                  emitLod(0, finalScale, S14.x);
+                });
+                If(dist.lessThan(46.0).and(seedVar.greaterThanEqual(fade0)).and(seedVar.lessThan(fade1)), () => {
+                  emitLod(1, finalScale, S14.y);
+                });
+                If(dist.greaterThanEqual(30.0).and(seedVar.greaterThanEqual(fade1)), () => {
+                  emitLod(2, finalScale, S14.z);
+                });
               });
             });
           });
@@ -7540,14 +7545,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const ndv = dot(toEye, nWorld);
       const sigL = sqrt(max(float(0.04), float(1).sub(ndl.mul(ndl)).add(ndl.mul(ndl).mul(sv.mul(sv)))));
       const sigV = sqrt(max(float(0.04), float(1).sub(ndv.mul(ndv)).add(ndv.mul(ndv).mul(sv.mul(sv)))));
-      const sggxSpec = min(float(0.65), dSggx.div(max(float(0.25), sigL.add(sigV).mul(4))).mul(sggxRow.z).mul(2.0)).mul(kLit).mul(cloud);
+      const sggxSpec = min(float(0.28), dSggx.div(max(float(0.25), sigL.add(sigV).mul(4))).mul(sggxRow.z).mul(1.2)).mul(kLit).mul(cloud);
       const windAct = clamp(uWind.z.div(11.0), float(0), float(1))
         .mul(float(0.55).add(float(0.45).mul(sin(uTime.mul(3.4).add(Tf.r0.x.mul(0.19)).add(Tf.r0.z.mul(0.17)).add(Tf.r2.w.mul(6.283))))));
       const graze = pow(clamp(float(1).sub(abs(ndv)), float(0), float(1)), float(1.4));
-      const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.55));
+      const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.22));
       const flashedAlbedo = mix(albedo, mix(albedo, vec3(0.68, 0.72, 0.64), float(0.55)), underFlash);
-      const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(sky.mul(stand.sky)), uSunTint, kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
+      const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
+      const impSky = max(sky, float(0.46));
+      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.52)))), uSunTint.mul(0.92), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
     }
     return intoAir(litCol, worldAt);
   };

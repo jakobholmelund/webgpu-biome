@@ -62,6 +62,7 @@ import {
   HERO_GORGE_TREE_SPECIES_NAMES,
   unpackHeroGorgeVoxelBundle,
 } from "./cambiumVoxelBaker.ts";
+import { queryHeroGorgeFlightCorridor } from "./heroGorgeFlight.ts";
 import {
   HERO_GORGE_CHAPTERS,
   HERO_GORGE_HALF_M,
@@ -74,7 +75,7 @@ import { clamp01, fbm2, hash2f, lerp } from "./noise.ts";
 
 export const HERO_GORGE_HANDOFF_START_M = 220;
 export const HERO_GORGE_HANDOFF_END_M = 275;
-export const HERO_GORGE_TREE_FAR_RANGE_M = 285;
+export const HERO_GORGE_TREE_FAR_RANGE_M = 2600;
 export const HERO_GORGE_MESH_OFFSET = 4;
 
 export interface HeroGorgeForestPlan {
@@ -233,8 +234,9 @@ export function planHeroGorgeForest(
       if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isArchClear(wx, wz)) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
-      // Keep immediate river channel and low-altitude wingsuit corridor clear of blocking trunks.
+      // Keep immediate river channel and the 35 m-wide flight corridor glade clear of blocking trunks.
       if (r.edgeDist < 5.5) continue;
+      if (queryHeroGorgeFlightCorridor(wx, wz).dist < 17.5) continue;
 
       dem.sampleNormal(wx, wz, nrm);
       const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
@@ -289,7 +291,7 @@ export function planHeroGorgeForest(
       candidates.push({
         inst: {
           x: wx,
-          y: elev - 0.18,
+          y: elev,
           z: wz,
           species: spIdx,
           height: sp.height * sz,
@@ -522,7 +524,7 @@ export function planHeroGorgeForest(
       const gPatch = fbm2(wx * 0.036, wz * 0.036, seed + 911, 2);
       if (isMeadowClear(wx, wz)) {
         gIds[idx] = gPatch > 0.28 ? 3 /* Hay meadow */ : gPatch > -0.15 ? 2 /* Fescue in seed */ : 1 /* Deep rough */;
-      } else if (Math.hypot(wx - ov.anchorX, wz - ov.anchorZ) < 115) {
+      } else if (Math.hypot(wx - ov.anchorX, wz - ov.anchorZ) < 115 || queryHeroGorgeFlightCorridor(wx, wz).dist < 22) {
         gIds[idx] = gPatch > 0.12 ? 2 /* Fescue in seed */ : 1 /* Deep rough */;
       } else {
         const r = queryHeroGorgeRiver(wx, wz, net);
@@ -698,18 +700,20 @@ export async function createHeroGorgeForest(opts: {
     { cache: true },
   );
 
-  trees.detail.farMode = "voxels";
+  // Single smooth handoff: real 3D Cambium twigs + 3D bark (0..~165 m) -> exact Cambium-baked
+  // Hemi-Octahedral MRT Impostor (128 m..2.6 km). Zero mid/far dab blobs, zero blocky SGGX voxel boxes!
+  trees.detail.farMode = "impostor";
   trees.detail.windMode = "skeleton";
   trees.detail.occlusion = "depth";
-  trees.detail.nearPx = 240;
-  trees.detail.farPx = 60;
-  trees.detail.band = 0.35;
+  trees.detail.nearPx = 175;
+  trees.detail.farPx = 68;
+  trees.detail.impostorPx = 38;
+  trees.detail.band = 0.34;
   trees.detail.range = HERO_GORGE_TREE_FAR_RANGE_M;
-  trees.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M);
   trees.style.bark = 1.45;
   trees.style.moss = 0.72;
-  trees.style.through = 0.85;
-  trees.style.selfShade = 0.82;
+  trees.style.through = 0.48;
+  trees.style.selfShade = 0.68;
 
   const treeAssemblies = buildHeroGorgeTreeAssemblies(
     trees,

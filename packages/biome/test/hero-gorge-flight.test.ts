@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  HERO_GORGE_ARCH_CENTER,
   HERO_GORGE_CHAPTERS,
+  buildHeroGorgeCliffAssemblies,
   createHeroGorgeFlightController,
+  planHeroGorgeForest,
   solveHeroGorgeDemCpu,
 } from "../src/index.ts";
 
@@ -85,5 +88,57 @@ describe("Pass 5: Hero Gorge C2 Closed Wingsuit Loop", () => {
 
     ctrl.setAutopilot(true);
     assert.equal(ctrl.state.autopilotEnabled, true);
+  });
+
+  it("keeps 0 tree/cliff collisions across all 1,024 stations and threads the basalt rock arch", () => {
+    const dem = solveHeroGorgeDemCpu(202612, 256, 4);
+    const ctrl = createHeroGorgeFlightController(() => dem, HERO_GORGE_CHAPTERS[0]);
+    const forest = planHeroGorgeForest(dem, 202612, 3900);
+    const cliffs = buildHeroGorgeCliffAssemblies(dem, 202612, 2200);
+
+    for (const bias of [0.25, 0.75]) {
+      let minArchDist = Infinity;
+      let archPassY = 0;
+      for (const st of ctrl.stations) {
+        const floorY = Math.max(dem.sampleHeight(st.x, st.z), dem.sampleWaterY(st.x, st.z));
+        const camY = floorY + st.targetAglLow + (st.targetAglHigh - st.targetAglLow) * bias;
+
+        const archD = Math.hypot(st.x - HERO_GORGE_ARCH_CENTER.x, st.z - HERO_GORGE_ARCH_CENTER.z);
+        if (archD < minArchDist) {
+          minArchDist = archD;
+          archPassY = camY;
+        }
+
+        for (let i = 0; i < forest.treeInstances.length; i++) {
+          const t = forest.treeInstances[i];
+          const dxz = Math.hypot(st.x - t.x, st.z - t.z);
+          const cr = t.crownRadius ?? 5;
+          const th = t.height ?? 25;
+          if (dxz < cr + 1.5 && camY < t.y + th + 1.0) {
+            assert.fail(
+              `tree collision (bias=${bias}) at s=${st.s.toFixed(0)} (${st.x.toFixed(1)}, ${st.z.toFixed(1)}), camY=${camY.toFixed(1)}, tree=(${t.x.toFixed(1)}, ${t.z.toFixed(1)}, top=${(t.y + th).toFixed(1)}, r=${cr.toFixed(1)})`,
+            );
+          }
+        }
+
+        for (let i = 0; i < cliffs.length; i++) {
+          const c = cliffs[i];
+          const sx = c.scale ? c.scale[0] : 10;
+          const sz = c.scale ? c.scale[2] : 10;
+          const rad = Math.max(sx, sz) * 0.5;
+          if (Math.hypot(st.x - c.x, st.z - c.z) < rad + 1.0) {
+            assert.fail(
+              `cliff collision (bias=${bias}) at s=${st.s.toFixed(0)} (${st.x.toFixed(1)}, ${st.z.toFixed(1)}), cliff=(${c.x.toFixed(1)}, ${c.z.toFixed(1)}, r=${rad.toFixed(1)})`,
+            );
+          }
+        }
+      }
+      const archWaterY = dem.sampleWaterY(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z);
+      assert.ok(minArchDist < 10.0, `loop missed basalt arch center: minDist=${minArchDist.toFixed(2)} m`);
+      assert.ok(
+        archPassY < archWaterY + 16.5,
+        `loop flew too high at basalt arch (bias=${bias}): camY=${archPassY.toFixed(2)} vs waterY=${archWaterY.toFixed(2)}`,
+      );
+    }
   });
 });

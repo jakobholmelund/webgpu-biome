@@ -38,6 +38,7 @@ import {
 } from "three/tsl";
 import type { ClusterInstanceTransform } from "webgpu-clusters";
 import type { PhotogrammetryAssetMeta } from "./heroGorgePhotogrammetry.ts";
+import { queryHeroGorgeFlightCorridor } from "./heroGorgeFlight.ts";
 import { MOSS_SCAN_LAYER, type RockScanArrays, acquireRockScanArrays } from "webgpu-rocks";
 import { type BiomeFloorScanArrays, WOODLAND_FLOOR_LAYER, acquireBiomeFloorScans } from "../floor-scans.ts";
 import type { BiomeCanopy } from "../canopy.ts";
@@ -1421,9 +1422,17 @@ export function createHeroGorgeTerrainSystem(
     const meadowGrass = mix(turfScan, mossCol.mul(1.06), smoothstep(float(0.32), float(0.76), nMid.mul(0.6).add(nFine.mul(0.4))).mul(0.42));
 
     // Blend: river cobbles -> woodland duff/moss under trees -> textured meadow/tussock turf -> fractured basalt cliffs.
+    // Raise bare-basalt slope takeover under forest cover so 22-42° forested hillsides stay mossy rainforest earth.
+    const forestCover = clamp(shelter.mul(1.25), float(0), float(1));
+    const rockSlope = smoothstep(
+      mix(float(0.44), float(0.64), forestCover),
+      mix(float(0.82), float(1.08), forestCover),
+      slope,
+    );
     let albedo = mix(meadowGrass, duffCol, smoothstep(float(0.08), float(0.54), shelter));
-    albedo = mix(albedo, mossCol, clamp(shelter.mul(0.55).add(float(0.36).mul(nMacro)).mul(float(1).sub(steep.mul(0.45))), float(0), float(1)));
-    albedo = mix(albedo, basaltCol, smoothstep(float(0.38), float(0.76), slope));
+    const midSlopeMoss = smoothstep(float(0.26), float(0.52), slope).mul(float(1).sub(smoothstep(float(0.72), float(1.02), slope)));
+    albedo = mix(albedo, mossCol.mul(1.12), clamp(shelter.mul(0.58).add(float(0.36).mul(nMacro)).add(midSlopeMoss.mul(0.42)).mul(float(1).sub(rockSlope.mul(0.75))), float(0), float(1)));
+    albedo = mix(albedo, basaltCol, rockSlope);
     // Lush dark moss & pale lichen draping upward-facing basalt ledges & bedding crevices.
     const ledgeUp = smoothstep(float(0.34), float(0.76), baseN.y);
     const rockMoss = ledgeUp.mul(smoothstep(float(0.28), float(0.74), nMacro.mul(0.55).add(bedding.mul(0.45))));
@@ -1487,7 +1496,7 @@ export function createHeroGorgeTerrainSystem(
     const vsmOff = wp.add(baseN.mul(float(0.22).div(vsmNdotL))).add(uSunDir.mul(float(0.08)));
     const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0035));
     const dist = length(wp.sub(uCamPos));
-    const vsmFade = float(1.0).sub(smoothstep(float(95), float(155), dist));
+    const vsmFade = float(1.0).sub(smoothstep(float(72), float(142), dist));
     const localVsm = mix(float(1.0), vsmVis.x, vsmVis.y.mul(vsmFade));
 
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
@@ -1500,8 +1509,8 @@ export function createHeroGorgeTerrainSystem(
     const sunVis = tSun.mul(localVsm).mul(cloudVis);
     const ndl = clamp(dot(nLit, uSunDir), float(0), float(1));
     const skyHemi = mix(float(0.32), float(1.0), clamp(nLit.y.mul(0.5).add(0.5), float(0), float(1)));
-    // Match `cbtTerrain.ts:3037` dayLight = mix(shadeTint * skyVis, sunTint, ndl * sunVis) so the 75 m CBT border vanishes!
-    const dayLight = mix(uShadeTint.mul(skyHemi), uSunTint, ndl.mul(sunVis));
+    // Slightly punchier warm sun vs cool gorge-shadow contrast for stronger 3D canyon depth.
+    const dayLight = mix(uShadeTint.mul(0.94).mul(skyHemi), uSunTint.mul(1.06), ndl.mul(sunVis));
     let lit = albedo.mul(dayLight);
 
     // Gentle wet specular glint on basalt & drenched slopes (boosted on wet mossy rock crevices)
@@ -1726,6 +1735,7 @@ export function buildHeroGorgeCliffAssemblies(
       const px = wx - nrm[0] * embedDist;
       const pz = wz - nrm[2] * embedDist;
       const footR = Math.max(sx, sz) * 0.46;
+      if (queryHeroGorgeFlightCorridor(px, pz).dist < Math.max(sx, sz) * 0.5 + 8.0) continue;
       const minFootY = Math.min(
         gY,
         dem.sampleHeight(px + footR, pz),
@@ -1768,11 +1778,14 @@ export function buildHeroGorgeCliffAssemblies(
       const sx = isLedge ? 4.8 + h2 * 4.2 : 2.8 + h2 * 3.0;
       const sy = isLedge ? 3.8 + h2 * 4.2 : 1.8 + h2 * 2.4;
       const sz = isLedge ? 4.4 + h2 * 3.6 : 2.6 + h2 * 2.8;
+      const cxBank = bx + nx * sx * 0.42;
+      const czBank = bz + nz * sz * 0.42;
+      if (queryHeroGorgeFlightCorridor(cxBank, czBank).dist < Math.max(sx, sz) * 0.5 + 8.0) continue;
       const minBankY = Math.min(gY, dem.sampleHeight(bx - nx * 2, bz - nz * 2));
       out.push({
-        x: bx + nx * sx * 0.42,
+        x: cxBank,
         y: Math.max(pt.waterY - 1.5, minBankY - sy * 0.08),
-        z: bz + nz * sz * 0.42,
+        z: czBank,
         scale: [sx, sy, sz],
         yaw: Math.atan2(nx, nz) + (h2 - 0.5) * 0.7,
         meshId: isLedge ? 0 /* rock-crag */ : 1 /* rock-erratic */,
@@ -1967,8 +1980,8 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     }
   }
 
-  // Ch 3 Emerald Plunge Pool headwall: monumental semicircular basalt waterfall amphitheater + grounded bank ledges
-  pushSeated("t2_waterfall_amphitheater", 304, -278, 76, "width", Math.atan2(-0.18, -0.98) + Math.PI, 0.31, {
+  // Ch 3 Emerald Plunge Pool west bank amphitheater (clear of river flight corridor!) + grounded bank ledges
+  pushSeated("t2_waterfall_amphitheater", 262, -238, 74, "width", Math.atan2(0.95, 0.31) + Math.PI, 0.31, {
     yOverride: 20.4,
     sinkFrac: 0.12,
     scaleYMul: 1.22,
@@ -1992,7 +2005,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   const spirePlacements: ReadonlyArray<[number, number, number, number, number]> = [
     [-295, -430, 56, 0.65, 0.18], // Flanking Ch 1 arch left wall (well outside river!)
     [-418, -320, 54, 2.15, 0.46], // Flanking Ch 1 arch right wall
-    [282, 232, 52, 1.25, 0.29],   // Grounded inside Ch 5 horseshoe canyon shoulder
+    [242, 208, 52, 1.25, 0.29],   // Grounded safely on Ch 5 peninsula ridge (clear of flight loop!)
     [775, -415, 68, 1.92, 0.84],  // Ch 4 meadow far backdrop monolith
   ];
   for (const [sx, sz, hM, yaw, s01] of spirePlacements) {
@@ -2095,6 +2108,9 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     const embed = isSpire ? 6.2 : 6.8;
     const px = c.wx - c.nx * embed;
     const pz = c.wz - c.nz * embed;
+    const entry = byId.get(id);
+    const estR = entry ? Math.max(entry.asset.bounds.size[0], entry.asset.bounds.size[2]) * (targetH / Math.max(0.05, entry.asset.bounds.size[1])) * 0.5 : 14;
+    if (queryHeroGorgeFlightCorridor(px, pz).dist < estR + 6.0) continue;
     pushSeated(id, px, pz, targetH, "height", outYaw, c.h1, {
       useMinFoot: true,
       footRadiusMul: 1.05,
@@ -2120,14 +2136,18 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       const bz = pt.z + nz * lat;
       const isShelf = lat > pt.halfWidth && h1 > 0.52;
       if (isShelf) {
-        pushSeated("coast_land_rocks_02", bx, bz, 8.5 + h0 * 6.5, "maxXZ", Math.atan2(pt.tx, pt.tz) + (h0 - 0.5) * 0.5, h1, {
+        const shelfDim = 8.5 + h0 * 6.5;
+        if (queryHeroGorgeFlightCorridor(bx, bz).dist < shelfDim * 0.5 + 6.0) continue;
+        pushSeated("coast_land_rocks_02", bx, bz, shelfDim, "maxXZ", Math.atan2(pt.tx, pt.tz) + (h0 - 0.5) * 0.5, h1, {
           yOverride: pt.waterY - 0.45,
           sinkFrac: 0.34,
           scaleYMul: 1.25,
         });
       } else {
         const emergent = h0 > 0.35;
-        pushSeated("boulder_01", bx, bz, 2.2 + h1 * 3.4, "maxXZ", h0 * Math.PI * 2, h1, {
+        const bDim = 2.2 + h1 * 3.4;
+        if (emergent && queryHeroGorgeFlightCorridor(bx, bz).dist < bDim * 0.5 + 6.0) continue;
+        pushSeated("boulder_01", bx, bz, bDim, "maxXZ", h0 * Math.PI * 2, h1, {
           yOverride: emergent ? pt.waterY - 0.55 - h0 * 0.35 : pt.waterY - 1.35 - h0 * 0.45,
           sinkFrac: 0.18,
           scaleYMul: 0.85 + h0 * 0.3,

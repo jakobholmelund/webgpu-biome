@@ -30,8 +30,6 @@ import {
   type EndlessVolumetricSky,
 } from "./volumetricSky.ts";
 import {
-  HERO_GORGE_HANDOFF_END_M,
-  HERO_GORGE_HANDOFF_START_M,
   type HeroGorgeForestSystem,
   createHeroGorgeForest,
 } from "./heroGorgeForest.ts";
@@ -662,17 +660,10 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         cbtBridge.setEnabled(enableCbt);
         object.add(cbtBridge.mesh);
 
-        // Bind exact per-variant baked 4x4x4 SGGX voxel `.cmesh` crowns + trunks into ClusterRenderer!
-        clusterBridge.setCustomTreeMeshes([...forest.customTreeMeshes]);
-        clusterBridge.setTreeMaterials([...forest.treeMaterials]);
-        clusterBridge.setTreeInstances([...forest.treeAssemblies]);
-        clusterBridge.setVoxelTreesEnabled(true);
-        clusterBridge.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M, true, {
-          distanceDriven: true,
-          farStart: 2250,
-          farEnd: 2550,
-        });
-        clusterDetail.voxelTrees = true;
+        // Native Cambium -> Cambium-baked Hemi-Octahedral MRT Impostor (`farMode = "impostor"`):
+        // disables SGGX voxel cluster trees and per-frame wind bone uploads for zero-warping continuity & 60 fps!
+        clusterBridge.setVoxelTreesEnabled(false);
+        clusterDetail.voxelTrees = false;
         vsmShadows.invalidateAll();
       }
       if (!water) {
@@ -751,7 +742,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         });
       }
 
-      // Sync environment + zero-readback GPU SO(3) skeletal wind handoff (`webgpu-trees` -> `webgpu-clusters`)!
+      // Sync environment onto live Cambium trees, flora, rocks, grass & motes.
       if (forest) {
         forest.setEnvironment({
           sunDir: _sunVec,
@@ -761,17 +752,6 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           wetness: mood.wetness,
           snow: 0,
         });
-        forest.trees.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M);
-        const windBridge = forest.trees.syncClusterWind(renderer, camera, timeS);
-        clusterBridge.setBoneTransformsBuffer(windBridge?.buffer ?? null, windBridge?.boneCount ?? 0);
-        clusterBridge.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M, Boolean(windBridge), {
-          distanceDriven: true,
-          farStart: 2250,
-          farEnd: 2550,
-        });
-        if (clusterBridge.consumeTreeAssetsDirty()) {
-          vsmShadows.invalidateAll();
-        }
       }
 
       // 1) Mark visible VSM pages FIRST using its 256x128 FloatType terrain depth prepass, and reuse

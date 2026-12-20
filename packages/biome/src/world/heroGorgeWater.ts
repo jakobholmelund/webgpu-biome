@@ -361,7 +361,7 @@ export function bakeHeroGorgeFlowField(
     const x1 = Math.min(res - 1, cx + padPx);
     const z0 = Math.max(0, cz - padPx);
     const z1 = Math.min(res - 1, cz + padPx);
-    const wakeGain = b.submerged ? 0.45 : 0.96;
+    const wakeGain = b.submerged ? 0.22 : 0.78;
 
     for (let iz = z0; iz <= z1; iz++) {
       const wz = -HERO_GORGE_HALF_M + (iz + 0.5) * invRes * HERO_GORGE_SIZE_M;
@@ -721,7 +721,7 @@ export function createHeroGorgeWater(opts: {
     const lacyMask = smoothstep(float(0.54), float(0.82), s0.mul(0.62).add(s1.mul(0.38)));
     const rapidGate = smoothstep(float(0.18), float(0.62), froude);
     const rapidFoam = rapidGate.mul(lacyMask).mul(0.78);
-    const wakeFoam = wake.mul(lacyMask.mul(0.72).add(0.28)).mul(0.92);
+    const wakeFoam = wake.mul(lacyMask.mul(0.88).add(0.12)).mul(0.76);
     const meniscusBand = smoothstep(float(0.24), float(0.04), depth).mul(smoothstep(float(0.01), float(0.05), depth));
     const meniscusFoam = meniscusBand.mul(smoothstep(float(0.56), float(0.84), wF.b.mul(0.65).add(waveMix.b.mul(0.35)))).mul(0.62);
     const foamAmt = clamp(max(max(meniscusFoam, rapidFoam), wakeFoam), float(0), float(0.92));

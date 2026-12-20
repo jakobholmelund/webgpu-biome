@@ -11,11 +11,13 @@
 //     auto-snaps back until setAutopilot(true) (`C` key / Autopilot button) is called.
 
 import {
+  HERO_GORGE_ARCH_CENTER,
   HERO_GORGE_CHAPTERS,
   HERO_GORGE_HALF_M,
   type HeroGorgeChapterId,
   type HeroGorgeChapterSpec,
   type HeroGorgeDem,
+  getHeroGorgeRiverNetwork,
 } from "./heroGorgeTerrain.ts";
 
 export interface HeroGorgeFlightState {
@@ -73,32 +75,65 @@ interface LoopCtrlPoint {
   aglHigh: number;
 }
 
-// Closed periodic control polygon ordered through all 5 chapters:
-//   1 basaltSlotRapids -> 2 cathedralCedarNave -> 3 boulderWeirPool ->
-//   4 mapleMeadowConfluence -> climb east/south shoulder -> 5 gorgeRimOverlook ->
-//   descend NW ridge -> back into 1 basaltSlotRapids.
-const LOOP_CTRL: readonly LoopCtrlPoint[] = [
-  { x: -620, z: -585, aglLow: 11.5, aglHigh: 32 },
-  { x: -435, z: -465, aglLow: 10.5, aglHigh: 30 }, // Ch 1: Basalt Slot Rapids
-  { x: -265, z: -295, aglLow: 10.5, aglHigh: 29 },
-  { x: -135, z: -65, aglLow: 11.5, aglHigh: 31 },
-  { x: -58, z: 176, aglLow: 11.0, aglHigh: 32 },   // Ch 2: Cathedral Cedar Nave
-  { x: 118, z: 360, aglLow: 11.5, aglHigh: 30 },
-  { x: 305, z: 312, aglLow: 11.5, aglHigh: 28 },
-  { x: 382, z: 34, aglLow: 10.5, aglHigh: 28 },    // Ch 3: Boulder Weir & Plunge Pool
-  { x: 325, z: -215, aglLow: 10.5, aglHigh: 27 },
-  { x: 390, z: -415, aglLow: 10.5, aglHigh: 28 },
-  { x: 500, z: -475, aglLow: 10.5, aglHigh: 30 },  // Ch 4: Maple Meadow Confluence
-  { x: 755, z: -315, aglLow: 13.0, aglHigh: 33 },
-  { x: 865, z: 80, aglLow: 18.0, aglHigh: 36 },
-  { x: 640, z: 465, aglLow: 20.0, aglHigh: 38 },
-  { x: 95, z: 525, aglLow: 18.0, aglHigh: 38 },    // Ch 5: Gorge Rim Overlook
-  { x: -345, z: 350, aglLow: 20.0, aglHigh: 38 },
-  { x: -670, z: -45, aglLow: 19.0, aglHigh: 37 },
-  { x: -745, z: -425, aglLow: 15.0, aglHigh: 34 },
-];
+// Dense river-locked + subalpine-glade control loop:
+//   - Chapters 1 -> 2 -> 3 -> 4 track `net.main` centerline dead-on (passing smoothly under
+//     `t2_basalt_rock_arch` at s ~ 965 m with lowered ceiling).
+//   - Return leg climbs smoothly along a grassy ridge glade through Chapter 5 `gorgeRimOverlook`
+//     (95, 525) and descends gently back into s = 650 (-613, -582).
+function buildLoopControlPoints(): LoopCtrlPoint[] {
+  const net = getHeroGorgeRiverNetwork();
+  const pts: LoopCtrlPoint[] = [];
+  const sStart = 650;
+  const sEnd = 3380;
+  const stepM = 44;
+  const archDist = (wx: number, wz: number) =>
+    Math.hypot(wx - HERO_GORGE_ARCH_CENTER.x, wz - HERO_GORGE_ARCH_CENTER.z);
 
-const ARENA_BOUND_M = HERO_GORGE_HALF_M - 140; // 1,060 m inside ±1,200 m arena
+  const sampleMainAtS = (targetS: number) => {
+    let best = net.main[0];
+    let bestD = Infinity;
+    for (const p of net.main) {
+      const d = Math.abs(p.s - targetS);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  };
+
+  for (let s = sStart; s <= sEnd; s += stepM) {
+    const p = sampleMainAtS(s);
+    // Duck cleanly under the 22 m basalt rock arch vault regardless of altitudeBias.
+    const inArchZone = s >= 875 && s <= 1055;
+    const nearArch = archDist(p.x, p.z) < 95 || inArchZone;
+    const archFactor = nearArch ? Math.max(0, 1 - Math.abs(s - 965) / 100) : 0;
+    const aglLow = nearArch ? 9.2 + (1 - archFactor) * 1.3 : 10.5;
+    const aglHigh = nearArch ? 14.5 + (1 - archFactor) * 11.5 : 27.0;
+    pts.push({ x: p.x, z: p.z, aglLow, aglHigh });
+  }
+
+  // Smooth overland ridge/glade return leg from (791, -269) -> Ch 5 (95, 525) -> (-613, -582).
+  const returnLeg: readonly LoopCtrlPoint[] = [
+    { x: 865, z: -105, aglLow: 14.5, aglHigh: 32 },
+    { x: 875, z: 95, aglLow: 18.0, aglHigh: 35 },
+    { x: 785, z: 290, aglLow: 19.5, aglHigh: 36 },
+    { x: 615, z: 455, aglLow: 20.0, aglHigh: 37 },
+    { x: 385, z: 535, aglLow: 19.0, aglHigh: 37 },
+    { x: 95, z: 525, aglLow: 16.0, aglHigh: 36 }, // Ch 5: Gorge Rim Overlook
+    { x: -145, z: 475, aglLow: 18.0, aglHigh: 36 },
+    { x: -375, z: 355, aglLow: 19.5, aglHigh: 37 },
+    { x: -565, z: 165, aglLow: 19.5, aglHigh: 37 },
+    { x: -695, z: -65, aglLow: 18.5, aglHigh: 36 },
+    { x: -740, z: -295, aglLow: 16.5, aglHigh: 34 },
+    { x: -730, z: -505, aglLow: 14.0, aglHigh: 31 },
+    { x: -685, z: -600, aglLow: 12.0, aglHigh: 29 },
+  ];
+  pts.push(...returnLeg);
+  return pts;
+}
+
+const getArenaBoundM = () => HERO_GORGE_HALF_M - 140; // 1,060 m inside ±1,200 m arena
 const MIN_AUTO_AGL_M = 6.5;
 const MAX_AUTO_AGL_M = 44.0;
 const MIN_MANUAL_AGL_M = 5.5;
@@ -130,12 +165,17 @@ function uniformCubicBSpline(p0: number, p1: number, p2: number, p3: number, u: 
   return b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3;
 }
 
-function buildClosedLoopStations(): {
+interface CachedLoopData {
   stations: HeroGorgeLoopStation[];
   totalLengthM: number;
   chapterArcS: Record<HeroGorgeChapterId, number>;
-} {
-  const n = LOOP_CTRL.length;
+}
+let cachedLoopData: CachedLoopData | null = null;
+
+function buildClosedLoopStations(): CachedLoopData {
+  if (cachedLoopData) return cachedLoopData;
+  const ctrl = buildLoopControlPoints();
+  const n = ctrl.length;
   const rawPts: Array<{ x: number; z: number; aglLow: number; aglHigh: number; s: number }> = [];
   const oversample = STATION_COUNT * 4;
   let arc = 0;
@@ -144,12 +184,12 @@ function buildClosedLoopStations(): {
     const f = (i / oversample) * n;
     const seg = Math.floor(f) % n;
     const u = f - Math.floor(f);
-    const p0 = LOOP_CTRL[(seg - 1 + n) % n];
-    const p1 = LOOP_CTRL[seg];
-    const p2 = LOOP_CTRL[(seg + 1) % n];
-    const p3 = LOOP_CTRL[(seg + 2) % n];
-    const x = clamp(uniformCubicBSpline(p0.x, p1.x, p2.x, p3.x, u), -ARENA_BOUND_M, ARENA_BOUND_M);
-    const z = clamp(uniformCubicBSpline(p0.z, p1.z, p2.z, p3.z, u), -ARENA_BOUND_M, ARENA_BOUND_M);
+    const p0 = ctrl[(seg - 1 + n) % n];
+    const p1 = ctrl[seg];
+    const p2 = ctrl[(seg + 1) % n];
+    const p3 = ctrl[(seg + 2) % n];
+    const x = clamp(uniformCubicBSpline(p0.x, p1.x, p2.x, p3.x, u), -getArenaBoundM(), getArenaBoundM());
+    const z = clamp(uniformCubicBSpline(p0.z, p1.z, p2.z, p3.z, u), -getArenaBoundM(), getArenaBoundM());
     const aglLow = uniformCubicBSpline(p0.aglLow, p1.aglLow, p2.aglLow, p3.aglLow, u);
     const aglHigh = uniformCubicBSpline(p0.aglHigh, p1.aglHigh, p2.aglHigh, p3.aglHigh, u);
     if (i > 0) {
@@ -226,7 +266,40 @@ function buildClosedLoopStations(): {
     chapterArcS[ch.id] = bestS;
   }
 
-  return { stations, totalLengthM, chapterArcS };
+  cachedLoopData = { stations, totalLengthM, chapterArcS };
+  return cachedLoopData;
+}
+
+/** Fast distance query from `(wx, wz)` to the cached 1,024-station flight loop corridor. */
+export function queryHeroGorgeFlightCorridor(
+  wx: number,
+  wz: number,
+): { dist: number; stationIndex: number } {
+  const { stations } = buildClosedLoopStations();
+  let bestD2 = Infinity;
+  let bestIdx = 0;
+  // Coarse stride-8 scan, then refine ±12 stations locally.
+  for (let i = 0; i < stations.length; i += 8) {
+    const dx = wx - stations[i].x;
+    const dz = wz - stations[i].z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestIdx = i;
+    }
+  }
+  const n = stations.length;
+  for (let k = -12; k <= 12; k++) {
+    const idx = (bestIdx + k + n) % n;
+    const dx = wx - stations[idx].x;
+    const dz = wz - stations[idx].z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestIdx = idx;
+    }
+  }
+  return { dist: Math.sqrt(bestD2), stationIndex: bestIdx };
 }
 
 function groundFloorY(dem: HeroGorgeDem, x: number, z: number): number {
@@ -363,8 +436,8 @@ export function createHeroGorgeFlightController(
       const vx = -Math.sin(state.headingRad) * cp * state.speedMps;
       const vz = -Math.cos(state.headingRad) * cp * state.speedMps;
       const vy = Math.sin(state.pitchRad) * state.speedMps + manualVertDelta;
-      state.worldX = clamp(state.worldX + vx * dt, -ARENA_BOUND_M, ARENA_BOUND_M);
-      state.worldZ = clamp(state.worldZ + vz * dt, -ARENA_BOUND_M, ARENA_BOUND_M);
+      state.worldX = clamp(state.worldX + vx * dt, -getArenaBoundM(), getArenaBoundM());
+      state.worldZ = clamp(state.worldZ + vz * dt, -getArenaBoundM(), getArenaBoundM());
       state.worldY += vy * dt;
       state.distanceFlownM += Math.hypot(vx, vz) * dt;
       const floorY = groundFloorY(dem, state.worldX, state.worldZ);
@@ -441,8 +514,8 @@ export function createHeroGorgeFlightController(
     jumpToChapter,
     setCameraPose(worldX: number, worldZ: number, aglM: number, headingRad?: number, pitchRad?: number) {
       const floorY = groundFloorY(getDem(), worldX, worldZ);
-      state.worldX = clamp(worldX, -ARENA_BOUND_M, ARENA_BOUND_M);
-      state.worldZ = clamp(worldZ, -ARENA_BOUND_M, ARENA_BOUND_M);
+      state.worldX = clamp(worldX, -getArenaBoundM(), getArenaBoundM());
+      state.worldZ = clamp(worldZ, -getArenaBoundM(), getArenaBoundM());
       state.aglM = Math.max(4, aglM);
       state.worldY = floorY + state.aglM;
       if (headingRad !== undefined) state.headingRad = wrapAngleRad(headingRad);
