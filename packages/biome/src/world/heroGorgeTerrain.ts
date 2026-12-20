@@ -1409,17 +1409,20 @@ export function createHeroGorgeTerrainSystem(
     const basaltCol = mix(basaltProc, mix(basaltProc, rockBlend.mul(0.92), float(0.78)), uRockScanOn)
       .mul(mix(float(1.0), cavityAo, steep));
 
-    const duffProc = mix(vec3(0.058, 0.046, 0.028), vec3(0.092, 0.078, 0.042), nMid.mul(0.6).add(nFine.mul(0.4)));
-    const duffCol = mix(duffProc, mix(duffProc, floorScan.mul(0.76), float(0.68)), uFloorScanOn);
+    const duffProc = mix(vec3(0.052, 0.042, 0.025), vec3(0.095, 0.076, 0.044), nMid.mul(0.55).add(nFine.mul(0.45)));
+    const duffCol = mix(duffProc, mix(duffProc, floorScan.mul(0.84), float(0.82)), uFloorScanOn);
 
-    const mossProc = mix(vec3(0.036, 0.074, 0.025), vec3(0.086, 0.138, 0.042), nMid.mul(0.5).add(nMacro.mul(0.5)));
-    const mossCol = mix(mossProc, mix(mossProc, mossScan.mul(0.88), float(0.62)), uRockScanOn);
+    const mossProc = mix(vec3(0.034, 0.068, 0.022), vec3(0.082, 0.132, 0.040), nMid.mul(0.5).add(nMacro.mul(0.5)));
+    const mossCol = mix(mossProc, mix(mossProc, mossScan.mul(0.86), float(0.72)), uRockScanOn);
 
-    const meadowGrass = mix(vec3(0.082, 0.142, 0.040), vec3(0.145, 0.205, 0.062), nMid.mul(0.6).add(nMacro.mul(0.4)));
+    // Rich textured meadow/bench turf blended with floor/moss scans (zero flat putting-green patches!).
+    const turfTint = mix(vec3(0.064, 0.112, 0.032), vec3(0.118, 0.168, 0.048), nMid.mul(0.55).add(nMacro.mul(0.45)));
+    const turfScan = mix(turfTint, turfTint.mul(floorScan.mul(2.1).add(0.48)), uFloorScanOn.mul(0.78));
+    const meadowGrass = mix(turfScan, mossCol.mul(1.06), smoothstep(float(0.32), float(0.76), nMid.mul(0.6).add(nFine.mul(0.4))).mul(0.42));
 
-    // Blend: river cobbles -> woodland duff/moss under trees -> open meadow grass -> fractured basalt cliffs.
-    let albedo = mix(meadowGrass, duffCol, smoothstep(float(0.12), float(0.58), shelter));
-    albedo = mix(albedo, mossCol, clamp(shelter.mul(0.55).add(float(0.32).mul(nMacro)).mul(float(1).sub(steep.mul(0.45))), float(0), float(1)));
+    // Blend: river cobbles -> woodland duff/moss under trees -> textured meadow/tussock turf -> fractured basalt cliffs.
+    let albedo = mix(meadowGrass, duffCol, smoothstep(float(0.08), float(0.54), shelter));
+    albedo = mix(albedo, mossCol, clamp(shelter.mul(0.55).add(float(0.36).mul(nMacro)).mul(float(1).sub(steep.mul(0.45))), float(0), float(1)));
     albedo = mix(albedo, basaltCol, smoothstep(float(0.38), float(0.76), slope));
     // Lush dark moss & pale lichen draping upward-facing basalt ledges & bedding crevices.
     const ledgeUp = smoothstep(float(0.34), float(0.76), baseN.y);
@@ -1428,19 +1431,25 @@ export function createHeroGorgeTerrainSystem(
     const lichenMask = smoothstep(float(0.70), float(0.92), nMid.mul(0.5).add(rockLuma.mul(0.5))).mul(steep).mul(float(1).sub(inWater));
     albedo = mix(albedo, vec3(0.125, 0.145, 0.118), lichenMask.mul(0.32));
 
-    // Submerged river cobble darkening
-    const cobble = mix(vec3(0.045, 0.042, 0.036), vec3(0.105, 0.098, 0.086), nFine.mul(0.65).add(nMid.mul(0.35)));
-    albedo = mix(albedo, cobble, smoothstep(float(0.15), float(0.78), inWater));
+    // Multi-octave wet river-cobble & damp gravel shoreline collar extending smoothly 0..0.75 m above waterY.
+    const nearWaterBand = max(
+      smoothstep(float(0.04), float(0.58), inWater),
+      smoothstep(float(0.95), float(0.05), wp.y.sub(uWaterRef)).mul(smoothstep(float(-2.0), float(0.0), wp.y.sub(uWaterRef))),
+    ).mul(float(1).sub(steep.mul(0.65)));
+    const cobbleTone = mix(vec3(0.042, 0.040, 0.036), vec3(0.118, 0.110, 0.098), nFine.mul(0.55).add(nMid.mul(0.45)));
+    const cobbleScan = mix(cobbleTone, cobbleTone.mul(rockScan.mul(2.0).add(0.45)), uRockScanOn.mul(0.65));
+    const bankCollar = clamp(nearWaterBand.mul(smoothstep(float(0.18), float(0.72), nMid.mul(0.5).add(0.5))), float(0), float(1));
+    albedo = mix(albedo, cobbleScan, bankCollar);
 
     // Darken ground subtly beneath dense tree crowns (grounds distant SGGX voxel trees!)
     const canopyAo = mix(float(1.0), float(0.46), clamp(shelter.mul(0.95), float(0), float(1)));
     albedo = albedo.mul(canopyAo);
 
-    // Wet sheen darkening during misty/rainy moods or near water edge
-    const wetEff = clamp(uWetness.add(inWater.mul(0.8)), float(0), float(1));
-    albedo = albedo.mul(mix(float(1.0), float(0.64), wetEff.mul(0.65)));
+    // Wet sheen darkening during misty/rainy moods or along damp cobble shorelines
+    const wetEff = clamp(uWetness.add(bankCollar.mul(0.72)).add(inWater.mul(0.8)), float(0), float(1));
+    albedo = albedo.mul(mix(float(1.0), float(0.62), wetEff.mul(0.68)));
 
-    // Strong triplanar fractured rock micro-normal perturbation (non-periodic crags + bedding + scan relief).
+    // Strong triplanar fractured rock + flat woodland duff/moss/cobble micro-normal relief.
     const bedGrad = (bedNoiseA.sub(0.5)).mul(0.44).add(bedNoiseB.sub(0.5).mul(0.34));
     const crackGrad = (jointN.r.sub(0.5)).mul(0.48).add(colFracture.sub(0.78).mul(0.42));
     const scanRelief = (rockLumaBlend.sub(0.30)).mul(0.95).add(nFine.sub(0.5).mul(0.30));
@@ -1449,7 +1458,14 @@ export function createHeroGorgeTerrainSystem(
       bedGrad.mul(0.85).add(scanRelief.mul(0.35)),
       crackGrad.mul(wTri.x).sub(scanRelief.mul(0.45)),
     ).mul(steep);
-    const nLit = normalize(baseN.add(rockPerturb));
+    const floorLuma = dot(floorScan, vec3(0.299, 0.587, 0.114));
+    const duffRelief = (floorLuma.sub(0.24)).mul(0.52).add(nFine.sub(0.5).mul(0.26));
+    const flatPerturb = vec3(
+      duffRelief.mul(nMid.sub(0.5).mul(1.8)),
+      float(0.0),
+      duffRelief.mul(nMacro.sub(0.5).mul(1.8)),
+    ).mul(float(1).sub(steep));
+    const nLit = normalize(baseN.add(rockPerturb).add(flatPerturb));
 
     // Macro heightfield self-shadowing (8-step ray-march across 2.4 km DEM so mountain ridges cast sharp valley shadows!)
     const evalTerrainSun = (stepDist: number, k: number) => {
