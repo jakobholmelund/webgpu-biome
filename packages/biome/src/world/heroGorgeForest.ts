@@ -58,6 +58,7 @@ import {
 } from "../cluster-trees.ts";
 import { type BiomeParticles, createBiomeParticles } from "../particles.ts";
 import {
+  CAMBIUM_CONIFER_Y_SCALE,
   HERO_GORGE_TREE_SPECIES_NAMES,
   unpackHeroGorgeVoxelBundle,
 } from "./cambiumVoxelBaker.ts";
@@ -232,9 +233,11 @@ export function planHeroGorgeForest(
 
       const elev = dem.sampleHeight(wx, wz);
       const grove = fbm2(wx * 0.0085, wz * 0.0085, seed + 79, 2);
+      const groveCluster = fbm2(wx * 0.015, wz * 0.015, seed + 193, 2);
       const nearBench = r.edgeDist < 140;
-      const keepProb = slope > 0.78 ? 0.36 : slope > 0.55 ? 0.56 : nearBench ? 0.90 : elev > 145 ? 0.70 : 0.78;
-      if (h2 > keepProb * (0.68 + 0.52 * grove)) continue;
+      const ridgeOpen = elev > 145 && groveCluster < 0.36 ? 0.42 : 1.0;
+      const keepProb = (slope > 0.78 ? 0.36 : slope > 0.55 ? 0.56 : nearBench ? 0.90 : elev > 145 ? 0.74 : 0.80) * ridgeOpen;
+      if (h2 > keepProb * (0.58 + 0.52 * grove + 0.32 * groveCluster)) continue;
 
       // Ecological species zoning (riparian -> cathedral cedar nave -> subalpine rim)
       let spIdx = spIndex.douglas;
@@ -255,10 +258,14 @@ export function planHeroGorgeForest(
       }
 
       const sp = species[spIdx];
-      // Monumental old-growth scale on deep alluvial benches & Chapter 2 Cathedral Nave.
+      // Wild old-growth age, height & crown-aspect hierarchy: emergent veterans, mid-canopy & young understory.
       const naveBoost = Math.hypot(wx + 45, wz - 165) < 170 && sp.architecture === "conifer" ? 1.24 : 1.0;
-      const elevScale = elev > 155 ? lerp(1.0, 0.72, clamp01((elev - 155) / 110)) : 1.0;
-      const sz = (0.76 + h1 * 0.48) * naveBoost * elevScale;
+      const elevScale = elev > 155 ? lerp(1.0, 0.76, clamp01((elev - 155) / 110)) : 1.0;
+      const isVeteran = (spIdx === spIndex.douglas || spIdx === spIndex.cedar) && h2 < 0.14 && slope < 0.55;
+      const isSapling = (spIdx === spIndex.hemlock || spIdx === spIndex.subalpine) && h2 > 0.74;
+      const szBase = isVeteran ? 1.42 + h1 * 0.14 : isSapling ? 0.56 + h1 * 0.14 : 0.72 + h1 * 0.52;
+      const sz = szBase * naveBoost * elevScale;
+      const crownAspect = 0.86 + h2 * 0.30;
 
       treeInstances.push({
         x: wx,
@@ -266,7 +273,7 @@ export function planHeroGorgeForest(
         z: wz,
         species: spIdx,
         height: sp.height * sz,
-        crownRadius: sp.crownRadius * sz,
+        crownRadius: sp.crownRadius * sz * crownAspect,
         crownBase: sp.crownBase * sz,
         trunkRadius: sp.trunkRadius * sz,
         seed: (seed + Math.floor(h0 * 100000) + treeInstances.length * 37) >>> 0,
@@ -579,12 +586,13 @@ export function buildHeroGorgeTreeAssemblies(
       materialId: matWord,
     });
 
-    // 2. Per-variant Cambium 4x4x4 SGGX voxel crown (already normalized Y in [0,1], X/Z in [-1,1]).
+    // 2. Per-variant Cambium 4x4x4 SGGX voxel crown (conifers baked with 2.2x vertical stretch for 12-voxel spire detail).
+    const crownScaleY = isConifer ? crownH / CAMBIUM_CONIFER_Y_SCALE : crownH;
     out.push({
       x: crownX,
       y: p.y + crownBase,
       z: crownZ,
-      scale: [crownR * mirror, crownH, crownR],
+      scale: [crownR * mirror, crownScaleY, crownR],
       yaw: p.yaw,
       meshId: meshOffset + variantToCrownOffset[p.variant],
       boneBase,

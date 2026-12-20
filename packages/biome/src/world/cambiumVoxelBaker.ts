@@ -165,6 +165,9 @@ function writeVoxelBrick(
  * merged into a single L1 root `4x4x4` brick) so silhouettes, branch tiers, and open gaps
  * match the near 3D `Cambium` tree 1:1.
  */
+/** Vertical aspect stretch applied when voxelizing tall conifer crowns into the cubic 12^3 brick lattice (doubling vertical spire resolution). */
+export const CAMBIUM_CONIFER_Y_SCALE = 2.2;
+
 export function bakeCambiumVariantVoxelCmesh(
   grown: GrownTree,
   species: TreeSpecies,
@@ -172,19 +175,21 @@ export function bakeCambiumVariantVoxelCmesh(
 ): Uint8Array {
   const tw = grown.cambium?.twigs;
   const clumps = grown.clumps;
+  const isConifer = species.architecture === "conifer";
+  const yScale = isConifer ? CAMBIUM_CONIFER_Y_SCALE : 1.0;
   const crownBase = Math.max(0, Math.min(grown.size.height * 0.92, grown.size.crownBase));
   const crownH = Math.max(0.5, grown.size.height - crownBase);
   const crownR = Math.max(0.5, grown.size.crownRadius);
   const invR = 1 / crownR;
   const invH = 1 / crownH;
 
-  // Grid spans x,z in [-1.18, +1.18], y in [-0.08, +1.12] in crown-normalized coordinates (12 voxels per side = 3x3x3 bricks).
-  const gxMin = -1.18;
-  const gxMax = 1.18;
-  const gyMin = -0.08;
-  const gyMax = 1.12;
-  const gzMin = -1.18;
-  const gzMax = 1.18;
+  // Grid spans x,z in [-1.16, +1.16]; conifers stretch y into [-0.06, +2.26] (2.32 === x/z span) for 12 full vertical voxels instead of 6!
+  const gxMin = -1.16;
+  const gxMax = 1.16;
+  const gyMin = isConifer ? -0.06 : -0.08;
+  const gyMax = isConifer ? 2.26 : 1.12;
+  const gzMin = -1.16;
+  const gzMax = 1.16;
   const bricksPerAxis = 3; // 3 * 4 = 12 voxels per axis
   const voxPerAxis = bricksPerAxis * 4;
   const stepX = (gxMax - gxMin) / voxPerAxis;
@@ -243,7 +248,8 @@ export function bakeCambiumVariantVoxelCmesh(
     b.octNormZ[oct] += nz * w;
     b.octAo[oct] += ao * w;
     b.octW[oct] += w;
-    const boneBucket = py < 0.36 ? 0 : py < 0.72 ? 1 : 2;
+    const pyNorm = py / yScale;
+    const boneBucket = pyNorm < 0.36 ? 0 : pyNorm < 0.72 ? 1 : 2;
     b.boneW[boneBucket] += w;
     b.sumNx2 += nx * nx * w;
     b.sumNy2 += ny * ny * w;
@@ -253,37 +259,43 @@ export function bakeCambiumVariantVoxelCmesh(
   if (tw && tw.count > 0) {
     for (let i = 0; i < tw.count; i++) {
       const px = tw.x[i] * invR;
-      const py = (tw.y[i] - crownBase) * invH;
+      const pyNorm = (tw.y[i] - crownBase) * invH;
+      const py = pyNorm * yScale;
       const pz = tw.z[i] * invR;
       const lnx = tw.lobeNx[i];
       const lny = tw.lobeNy[i];
       const lnz = tw.lobeNz[i];
       const nLen = Math.hypot(lnx, lny, lnz);
       const nx = nLen > 1e-4 ? lnx / nLen : px;
-      const ny = nLen > 1e-4 ? lny / nLen : Math.max(0.2, py - 0.35);
+      const ny = nLen > 1e-4 ? lny / nLen : Math.max(0.2, pyNorm - 0.35);
       const nz = nLen > 1e-4 ? lnz / nLen : pz;
       const nl = Math.max(1e-4, Math.hypot(nx, ny, nz));
       const ao = clamp01((tw.crownShell[i] ?? 0.7) * 0.65 + (tw.sky[i] ?? 0.7) * 0.35);
       const w = Math.max(0.25, tw.scale[i] ?? 1.0);
       stampPoint(px, py, pz, nx / nl, ny / nl, nz / nl, ao, w);
 
-      // Stamp twig tip along forward direction so wide foliage sprays never leave sparse holes.
-      const sExt = Math.min(0.18, Math.max(0.05, (tw.scale[i] ?? 1.0) * 0.08));
-      stampPoint(
-        px + tw.dx[i] * sExt,
-        py + tw.dy[i] * sExt * (crownR * invH),
-        pz + tw.dz[i] * sExt,
-        nx / nl,
-        ny / nl,
-        nz / nl,
-        ao,
-        w * 0.5,
-      );
+      // Stamp twig tip along forward direction for lush lower crowns; taper to 0 on upper conifer whorls so spires stay feathery with sky gaps!
+      if (!isConifer || pyNorm < 0.55) {
+        const taper = isConifer ? Math.max(0, 1 - pyNorm * 1.6) : 1;
+        const sExt = Math.min(0.18, Math.max(0.05, (tw.scale[i] ?? 1.0) * 0.08)) * taper;
+        if (sExt > 0.015) {
+          stampPoint(
+            px + tw.dx[i] * sExt,
+            py + tw.dy[i] * sExt * (crownR * invH) * yScale,
+            pz + tw.dz[i] * sExt,
+            nx / nl,
+            ny / nl,
+            nz / nl,
+            ao,
+            w * 0.5,
+          );
+        }
+      }
     }
   } else {
     for (let i = 0; i < clumps.count; i++) {
       const px = clumps.x[i] * invR;
-      const py = (clumps.y[i] - crownBase) * invH;
+      const py = (clumps.y[i] - crownBase) * invH * yScale;
       const pz = clumps.z[i] * invR;
       const nl = Math.max(1e-4, Math.hypot(clumps.nx[i], clumps.ny[i], clumps.nz[i]));
       stampPoint(px, py, pz, clumps.nx[i] / nl, clumps.ny[i] / nl, clumps.nz[i] / nl, 0.72, 1.0);
@@ -292,11 +304,13 @@ export function bakeCambiumVariantVoxelCmesh(
 
   // Fallback safeguard if a pathological variant has zero points.
   if (bricks.size === 0) {
-    stampPoint(0, 0.5, 0, 0, 1, 0, 0.85, 1.0);
+    stampPoint(0, 0.5 * yScale, 0, 0, 1, 0, 0.85, 1.0);
   }
 
-  // Sort occupied L0 bricks by weight descending and cap at 16 so our 2-level BVH4 DAG stays ultra-tight & fast!
-  const l0List = [...bricks.values()].sort((a, b) => (popcount32(b.occLo) + popcount32(b.occHi)) - (popcount32(a.occLo) + popcount32(a.occHi))).slice(0, 16);
+  // Score occupied L0 bricks so upper conifer apical spire tip bricks (`by >= 2`) are NEVER dropped by the 16-brick cap!
+  const brickScore = (b: BrickAccum) =>
+    popcount32(b.occLo) + popcount32(b.occHi) + (isConifer && b.by >= 2 ? 48 : 0) + (isConifer && b.by === 1 ? 12 : 0);
+  const l0List = [...bricks.values()].sort((a, b) => brickScore(b) - brickScore(a)).slice(0, 16);
   for (const b of l0List) b.count = popcount32(b.occLo) + popcount32(b.occHi);
 
   // Build coarse L1 root 4x4x4 brick spanning exact bounds of occupied crown.
@@ -394,7 +408,7 @@ export function bakeCambiumVariantVoxelCmesh(
     0.5 * (gzMin + gzMax),
     Math.hypot(gxMax - gxMin, gyMax - gyMin, gzMax - gzMin) * 0.52,
   ];
-  const switchErr = isoStep * 0.65;
+  const switchErr = isoStep * 0.34;
 
   // Header
   dv.setUint32(0x00, CMESH_MAGIC, true);
