@@ -536,11 +536,40 @@ export function createHeroGorgeWater(opts: {
   const uMist = uniform(0.32);
 
   const invSize = 1 / HERO_GORGE_SIZE_M;
+  const dimsV = vec2(dem.res, dem.res);
+  const invDimsV = vec2(1 / dem.res, 1 / dem.res);
+  // 4-tap cubic B-spline bed height (exact match with `heroGorgeTerrain.ts` `sampleSmoothGorge`, zero extra bindings).
+  const sampleSmoothBedH = Fn(([wx, wz]: [Float, Float]) => {
+    const uvLin = clamp(
+      vec2(wx.add(HERO_GORGE_HALF_M).mul(invSize), wz.add(HERO_GORGE_HALF_M).mul(invSize)),
+      invDimsV.mul(0.5),
+      vec2(1).sub(invDimsV.mul(0.5)),
+    );
+    const tc = uvLin.mul(dimsV).sub(0.5);
+    const f = fract(tc);
+    const f2 = f.mul(f);
+    const f3 = f2.mul(f);
+    const w0 = f2.mul(0.5).sub(f3.mul(1 / 6)).sub(f.mul(0.5)).add(1 / 6);
+    const w1 = f3.mul(0.5).sub(f2).add(2 / 3);
+    const w2 = f2.mul(0.5).sub(f3.mul(0.5)).add(f.mul(0.5)).add(1 / 6);
+    const w3 = f3.mul(1 / 6);
+    const s0 = w0.add(w1);
+    const s1 = w2.add(w3);
+    const f0 = w1.div(max(s0, vec2(1e-5)));
+    const f1 = w3.div(max(s1, vec2(1e-5)));
+    const t0 = clamp(tc.sub(f).sub(0.5).add(f0).mul(invDimsV), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)));
+    const t1 = clamp(tc.sub(f).add(1.5).add(f1).mul(invDimsV), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)));
+    const h00 = texture(heightTex, vec2(t0.x, t0.y)).level(float(0)).r;
+    const h10 = texture(heightTex, vec2(t1.x, t0.y)).level(float(0)).r;
+    const h01 = texture(heightTex, vec2(t0.x, t1.y)).level(float(0)).r;
+    const h11 = texture(heightTex, vec2(t1.x, t1.y)).level(float(0)).r;
+    return mix(mix(h00, h10, s1.x), mix(h01, h11, s1.x), s1.y);
+  });
   const aFlow = attribute("aFlow", "vec4") as unknown as Vec4;
 
   const waterMat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
-    depthWrite: true,
+    depthWrite: false,
     depthTest: true,
     side: THREE.FrontSide,
     fog: false,
@@ -555,11 +584,11 @@ export function createHeroGorgeWater(opts: {
       vec2(0.0005),
       vec2(0.9995),
     );
-    const terrainH = texture(heightTex, demUv).level(float(0)).r;
+    const terrainH = sampleSmoothBedH(wp.x, wp.z);
     const depth = max(float(0), wp.y.sub(terrainH));
 
-    // Discard degenerate buried skirt outside wet channel so banks stay crisp.
-    Discard(depth.lessThan(float(0.002)));
+    // Discard buried skirt outside wet channel while preserving feathered shoreline margin.
+    Discard(depth.lessThan(float(0.0005)));
 
     const flowTexSample = texture(flowTex, demUv).level(float(0));
     const flowVel = flowTexSample.rg.mul(2).sub(1); // world XZ flow vector
@@ -579,16 +608,21 @@ export function createHeroGorgeWater(opts: {
     const wF = texture(noiseTex, uvFine);
     const waveMix = mix(wA, wB, phaseW);
 
-    const roughAmp = mix(float(0.09), float(0.28), clamp(froude.add(wake.mul(0.65)), float(0), float(1)));
+    const roughAmp = mix(float(0.055), float(0.24), clamp(froude.add(wake.mul(0.65)), float(0), float(1)));
     const nx = waveMix.r.sub(0.5).mul(2).add(wF.g.sub(0.5).mul(0.75)).mul(roughAmp);
     const nz = waveMix.g.sub(0.5).mul(2).add(wF.b.sub(0.5).mul(0.75)).mul(roughAmp);
     const N = normalize(vec3(nx, float(1.0), nz));
     const V = normalize(cameraPosition.sub(wp));
     const ndv = clamp(dot(N, V), float(0.01), float(1.0));
-    const fresnel = clamp(float(0.025).add(float(0.975).mul(pow(float(1.0).sub(ndv), float(4.2)))), float(0.025), float(0.94));
+    const fresnel = clamp(float(0.03).add(float(0.93).mul(pow(float(1.0).sub(ndv), float(4.6)))), float(0.03), float(0.96));
 
-    // Shadows (VSM + BeerShadowMap cloud shadow)
-    const vsmVis = vsmShadows.sampleVsmAt(wp, float(0.0025));
+    // Shadows (slope-biased VSM matching heroGorgeTerrain + smooth fade + BeerShadowMap cloud shadow)
+    const vsmNdotL = clamp(uSunDir.y, float(0.20), float(1.0));
+    const vsmOff = wp.add(vec3(float(0), float(0.32).div(vsmNdotL), float(0))).add(uSunDir.mul(float(0.14)));
+    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0040));
+    const camDistW = length(wp.sub(cameraPosition));
+    const vsmFadeW = float(1.0).sub(smoothstep(float(110), float(190), camDistW));
+    const localVsmW = mix(float(1.0), vsmVis.x, vsmVis.y.mul(vsmFadeW));
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
     const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
     const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
@@ -596,22 +630,24 @@ export function createHeroGorgeWater(opts: {
     bsmNodes.push(bsmNode);
     const bsmRaw = bsmNode.level(float(0));
     const cloudVis = mix(float(1.0), mix(float(0.46), float(1.0), exp(bsmRaw.z.mul(-0.42))), uBsmParams.w);
-    const sunVis = vsmVis.x.mul(cloudVis);
+    const sunVis = localVsmW.mul(cloudVis);
 
-    // Beer-Lambert emerald-slate gorge water absorption + dual-layer shallow solar caustics!
-    const absorb = exp(depth.negate().mul(vec3(1.12, 0.48, 0.40)));
-    const shallowCobble = mix(vec3(0.055, 0.052, 0.044), vec3(0.115, 0.105, 0.088), wF.r);
-    const deepEmerald = vec3(0.012, 0.054, 0.058);
-    const poolBoost = mix(vec3(1.0), vec3(0.85, 1.32, 1.15), poolMask);
-    const cUv0 = xz.mul(0.24).add(vec2(uTime.mul(0.06), uTime.mul(-0.04)));
-    const cUv1 = vec2(xz.y, xz.x.negate()).mul(0.28).add(vec2(uTime.mul(-0.05), uTime.mul(0.07)));
+    // Beer-Lambert crystalline emerald-obsidian gorge water absorption + sharp dual-layer shallow solar caustics!
+    const absorb = exp(depth.negate().mul(vec3(1.55, 0.62, 0.50)));
+    const shallowCobble = mix(vec3(0.048, 0.046, 0.038), vec3(0.118, 0.108, 0.086), wF.r);
+    const deepEmerald = vec3(0.005, 0.030, 0.034);
+    const poolBoost = mix(vec3(1.0), vec3(0.76, 1.38, 1.18), poolMask);
+    const cUv0 = xz.mul(0.26).add(vec2(uTime.mul(0.06), uTime.mul(-0.04)));
+    const cUv1 = vec2(xz.y, xz.x.negate()).mul(0.31).add(vec2(uTime.mul(-0.05), uTime.mul(0.07)));
     const c0 = abs(texture(noiseTex, cUv0).r.sub(0.5)).mul(2);
     const c1 = abs(texture(noiseTex, cUv1).g.sub(0.5)).mul(2);
-    const caustics = pow(clamp(float(1).sub(min(c0, c1)), float(0), float(1)), float(4.2))
-      .mul(exp(depth.negate().mul(0.95)))
+    const shallowGate = smoothstep(float(1.3), float(0.15), depth);
+    const caustics = pow(clamp(float(1).sub(min(c0, c1)), float(0), float(1)), float(5.2))
+      .mul(exp(depth.negate().mul(1.15)))
+      .mul(shallowGate)
       .mul(sunVis)
-      .mul(0.68);
-    const waterBody = mix(deepEmerald.mul(poolBoost), shallowCobble.add(uSunTint.mul(caustics.mul(0.32))), absorb);
+      .mul(0.88);
+    const waterBody = mix(deepEmerald.mul(poolBoost), shallowCobble.add(uSunTint.mul(caustics.mul(0.42))), absorb);
 
     // Reflection: Hillaire SkyViewLUT + 128-bearing gorge-wall skyline occlusion + half-res planar reflection!
     const R = normalize(V.negate().sub(N.mul(dot(V.negate(), N).mul(2.0))));
@@ -621,39 +657,49 @@ export function createHeroGorgeWater(opts: {
     const skyRefl = clamp(sampleSkyViewLutTsl(skyLutNode, rDir), vec3(0.03), vec3(1.8));
     const azU = atan(rDir.x, rDir.z).mul(float(0.15915494)).add(0.5);
     const skyLine = texture(skylineTex, vec2(azU, float(0.5))).level(float(0));
-    const wallHit = smoothstep(skyLine.r.add(0.06), skyLine.r.sub(0.06), rDir.y);
-    const gorgeWallTint = vec3(0.024, 0.042, 0.032).mul(uShadeTint.mul(1.6).add(uSunTint.mul(0.28)));
-    let reflCol = mix(skyRefl, gorgeWallTint, wallHit.mul(0.78));
+    const wallHit = smoothstep(skyLine.r.add(0.05), skyLine.r.sub(0.05), rDir.y);
+    const gorgeWallTint = vec3(0.018, 0.038, 0.028).mul(uShadeTint.mul(1.45).add(uSunTint.mul(0.24)));
+    let reflCol = mix(skyRefl, gorgeWallTint, wallHit.mul(0.84));
 
     // Blend live half-res planar reflection on calm pools & reaches near the camera.
     const rClip = uReflVP.mul(vec4(wp.x, wp.y, wp.z, float(1.0)));
     const rUv = clamp(
       vec2(rClip.x.div(max(rClip.w, float(0.001))).mul(0.5).add(0.5), float(0.5).sub(rClip.y.div(max(rClip.w, float(0.001))).mul(0.5)))
-        .add(vec2(nx, nz).mul(0.06)),
+        .add(vec2(nx, nz).mul(0.05)),
       vec2(0.005),
       vec2(0.995),
     );
     const planarCol = texture(reflRt.texture, rUv).rgb;
     const sameLevel = smoothstep(float(14.0), float(2.5), abs(wp.y.sub(uReflWaterY)));
-    const planarWeight = uReflActive.mul(sameLevel).mul(mix(float(0.52), float(0.86), poolMask));
+    const planarWeight = uReflActive.mul(sameLevel).mul(mix(float(0.62), float(0.92), poolMask));
     reflCol = mix(reflCol, planarCol, planarWeight);
 
     // Crisp HDR solar specular glints
     const H = normalize(uSunDir.add(V));
-    const spec = pow(clamp(dot(N, H), float(0), float(1)), mix(float(220), float(56), froude))
+    const spec = pow(clamp(dot(N, H), float(0), float(1)), mix(float(300), float(76), froude))
       .mul(sunVis)
-      .mul(mix(float(2.4), float(0.9), froude));
+      .mul(mix(float(3.1), float(1.15), froude));
 
-    let col = mix(waterBody.mul(uShadeTint.mul(0.95).add(uSunTint.mul(0.45))), reflCol, fresnel).add(uSunTint.mul(spec));
+    const bodyLit = waterBody.mul(uShadeTint.mul(0.55).add(uSunTint.mul(0.32).mul(sunVis.mul(0.75).add(0.25))));
+    let col = mix(bodyLit, reflCol, fresnel).add(uSunTint.mul(spec));
 
-    // Aerated whitewater rapids, weir drops, boulder bow-cushions, V-wakes & shoreline foam (streaky, never cow-spots!)
-    const bankFoam = smoothstep(float(0.24), float(0.03), depth).mul(smoothstep(float(0.32), float(0.78), waveMix.b));
-    const foamStreak = texture(noiseTex, xz.mul(0.065).sub(flowVel.mul(t0.mul(1.2))).add(waveMix.rg.mul(0.28))).r;
-    const foamNoise = smoothstep(float(0.46), float(0.84), foamStreak.mul(0.65).add(wF.g.mul(0.35)));
-    const rapidFoam = froude.mul(foamNoise).mul(0.56);
-    const wakeFoam = wake.mul(foamNoise.mul(0.68).add(0.32)).mul(0.88);
-    const foamAmt = clamp(max(max(bankFoam.mul(0.62), rapidFoam), wakeFoam), float(0), float(0.90));
-    const foamCol = mix(uShadeTint.mul(0.95), uSunTint.mul(0.88).add(vec3(0.24, 0.27, 0.30)), sunVis.mul(0.75).add(0.25));
+    // Lacy flow-stretched whitewater rapids, boulder V-wakes & crisp shoreline meniscus (glassy calm reaches!)
+    const flowDir = normalize(vec2(flowVel.x, flowVel.y).add(vec2(1e-4, 0.0)));
+    const flowPerp = vec2(flowDir.y.negate(), flowDir.x);
+    const alongCoord = dot(xz, flowDir);
+    const acrossCoord = dot(xz, flowPerp);
+    const streakUv0 = vec2(acrossCoord.mul(0.24), alongCoord.mul(0.048).sub(uTime.mul(0.36))).add(waveMix.rg.mul(0.18));
+    const streakUv1 = vec2(acrossCoord.mul(0.52), alongCoord.mul(0.11).sub(uTime.mul(0.52))).add(wF.rg.mul(0.22));
+    const s0 = texture(noiseTex, streakUv0).r;
+    const s1 = texture(noiseTex, streakUv1).g;
+    const lacyMask = smoothstep(float(0.54), float(0.82), s0.mul(0.62).add(s1.mul(0.38)));
+    const rapidGate = smoothstep(float(0.18), float(0.62), froude);
+    const rapidFoam = rapidGate.mul(lacyMask).mul(0.78);
+    const wakeFoam = wake.mul(lacyMask.mul(0.72).add(0.28)).mul(0.92);
+    const meniscusBand = smoothstep(float(0.24), float(0.04), depth).mul(smoothstep(float(0.01), float(0.05), depth));
+    const meniscusFoam = meniscusBand.mul(smoothstep(float(0.56), float(0.84), wF.b.mul(0.65).add(waveMix.b.mul(0.35)))).mul(0.62);
+    const foamAmt = clamp(max(max(meniscusFoam, rapidFoam), wakeFoam), float(0), float(0.92));
+    const foamCol = mix(uShadeTint.mul(0.78), uSunTint.mul(0.86).add(vec3(0.26, 0.29, 0.32)), sunVis.mul(0.78).add(0.22));
     col = mix(col, foamCol, foamAmt);
 
     // Hillaire aerial perspective
@@ -674,13 +720,14 @@ export function createHeroGorgeWater(opts: {
       vec2(0.0005),
       vec2(0.9995),
     );
-    const terrainH = texture(heightTex, demUv).level(float(0)).r;
+    const terrainH = sampleSmoothBedH(wp.x, wp.z);
     const depth = max(float(0), wp.y.sub(terrainH));
     const flowS = texture(flowTex, demUv).level(float(0));
-    const foamOp = max(max(flowS.b, aFlow.z), flowS.a).mul(0.45);
-    const edgeAlpha = smoothstep(float(0.0), float(0.16), depth);
-    const bodyAlpha = mix(float(0.46), float(0.90), smoothstep(float(0.08), float(2.0), depth));
-    return clamp(edgeAlpha.mul(bodyAlpha.add(foamOp.mul(0.5))), float(0), float(0.96));
+    const froude = max(flowS.b, aFlow.z);
+    const foamOp = max(smoothstep(float(0.18), float(0.62), froude).mul(0.42), flowS.a.mul(0.55));
+    const edgeAlpha = smoothstep(float(0.015), float(0.42), depth);
+    const bodyAlpha = mix(float(0.28), float(0.92), smoothstep(float(0.08), float(1.85), depth));
+    return clamp(edgeAlpha.mul(bodyAlpha.add(foamOp.mul(0.6))), float(0), float(0.96));
   })();
 
   const waterMesh = new THREE.Mesh(mergedGeo, waterMat);
@@ -741,8 +788,9 @@ export function createHeroGorgeWater(opts: {
   const mNoise = texture(noiseTex, mUv.mul(1.6).add(vec2(uTime.mul(0.02), aMistPhase.x))).r;
   const mDist = length(mistCenter.sub(cameraPosition));
   const mNearFade = smoothstep(float(16), float(52), mDist);
+  const mBottomFade = smoothstep(float(0.02), float(0.38), mUv.y);
   mistMat.colorNode = mix(uShadeTint.mul(1.15), uSunTint.mul(0.95), float(0.45));
-  mistMat.opacityNode = mSoft.mul(mNoise).mul(mNearFade).mul(aMistPhase.y).mul(uMist).mul(0.26);
+  mistMat.opacityNode = mSoft.mul(mBottomFade).mul(mNoise).mul(mNearFade).mul(aMistPhase.y).mul(uMist).mul(0.26);
 
   const mistMesh = new THREE.Mesh(mistGeo, mistMat);
   mistMesh.name = "hero-gorge-river-mist";

@@ -1286,10 +1286,10 @@ export function createHeroGorgeTerrainSystem(
     const f = fract(tc);
     const f2 = f.mul(f);
     const f3 = f2.mul(f);
-    const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5)).add(1 / 6);
-    const w1 = f3.mul(1.5).sub(f2.mul(2.5)).add(2 / 3);
-    const w2 = f2.mul(2.0).sub(f3.mul(1.5)).add(f.mul(0.5)).add(1 / 6);
-    const w3 = f3.mul(0.5).sub(f2.mul(0.5));
+    const w0 = f2.mul(0.5).sub(f3.mul(1 / 6)).sub(f.mul(0.5)).add(1 / 6);
+    const w1 = f3.mul(0.5).sub(f2).add(2 / 3);
+    const w2 = f2.mul(0.5).sub(f3.mul(0.5)).add(f.mul(0.5)).add(1 / 6);
+    const w3 = f3.mul(1 / 6);
     const s0 = w0.add(w1);
     const s1 = w2.add(w3);
     const f0 = w1.div(max(s0, vec2(1e-5)));
