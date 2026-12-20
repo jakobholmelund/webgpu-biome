@@ -350,6 +350,7 @@ async function main() {
     `, 60000);
 
     // Run continuous multi-km autopilot flight soak (>= 3.2 km flown) & collect motion/LOD continuity metrics
+    await browser.evalJs(`window.__flythroughLab.setSpeed?.(28); return true;`);
     const startDist = await browser.evalJs(`return window.__flythroughLab.getTelemetry().distanceFlownM;`);
     const frameTimesMs = [];
     const headingStepsDeg = [];

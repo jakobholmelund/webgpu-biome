@@ -163,34 +163,35 @@ export interface GorgeRiverNetwork {
 }
 
 // Art-directed main gorge river (flows monotonically downhill NW -> SE through Chapters 1-4).
+// Rescaled 58-88 m canyon walls so 2-tier 3D basalt cliffs + dense conifers clothe waterline to rim.
 const MAIN_RIVER_CTRL: readonly RiverControlPoint[] = [
-  { x: -1180, z: -900, waterY: 78.0, halfWidth: 9.0, benchWidth: 22, wallHeight: 145, poolDepth: 1.2 },
-  { x: -940, z: -760, waterY: 73.5, halfWidth: 10.5, benchWidth: 26, wallHeight: 155, poolDepth: 1.4 },
-  { x: -660, z: -610, waterY: 66.5, halfWidth: 12.0, benchWidth: 24, wallHeight: 168, poolDepth: 1.6 },
-  { x: -450, z: -475, waterY: 59.5, halfWidth: 13.0, benchWidth: 24, wallHeight: 175, poolDepth: 1.8 },
-  { x: -275, z: -315, waterY: 52.0, halfWidth: 13.5, benchWidth: 28, wallHeight: 170, poolDepth: 1.8 },
-  { x: -148, z: -105, waterY: 46.2, halfWidth: 15.0, benchWidth: 40, wallHeight: 152, poolDepth: 2.1 },
-  { x: -78, z: 160, waterY: 40.5, halfWidth: 16.5, benchWidth: 68, wallHeight: 138, poolDepth: 2.3 },
-  { x: 118, z: 365, waterY: 34.8, halfWidth: 17.5, benchWidth: 76, wallHeight: 132, poolDepth: 2.5 },
-  { x: 305, z: 318, waterY: 31.2, halfWidth: 16.0, benchWidth: 48, wallHeight: 145, poolDepth: 2.2 },
-  { x: 386, z: 118, waterY: 29.4, halfWidth: 15.5, benchWidth: 32, wallHeight: 154, poolDepth: 2.0, isWeir: true },
-  { x: 374, z: -68, waterY: 22.8, halfWidth: 17.0, benchWidth: 28, wallHeight: 148, poolDepth: 2.4, isWeir: true },
-  { x: 312, z: -235, waterY: 21.8, halfWidth: 25.5, benchWidth: 44, wallHeight: 142, poolDepth: 4.5 }, // Emerald Plunge Pool
-  { x: 420, z: -435, waterY: 20.1, halfWidth: 18.0, benchWidth: 88, wallHeight: 118, poolDepth: 2.1 },
-  { x: 615, z: -455, waterY: 18.0, halfWidth: 19.5, benchWidth: 120, wallHeight: 105, poolDepth: 2.0 }, // Meadow Confluence
-  { x: 825, z: -210, waterY: 15.2, halfWidth: 20.0, benchWidth: 88, wallHeight: 124, poolDepth: 2.2 },
-  { x: 960, z: 220, waterY: 12.2, halfWidth: 21.0, benchWidth: 48, wallHeight: 148, poolDepth: 2.4 },
-  { x: 1140, z: 620, waterY: 8.6, halfWidth: 22.0, benchWidth: 40, wallHeight: 152, poolDepth: 2.5 },
-  { x: 1260, z: 860, waterY: 6.5, halfWidth: 23.0, benchWidth: 40, wallHeight: 152, poolDepth: 2.5 },
+  { x: -1180, z: -900, waterY: 78.0, halfWidth: 9.0, benchWidth: 22, wallHeight: 74, poolDepth: 1.2 },
+  { x: -940, z: -760, waterY: 73.5, halfWidth: 10.5, benchWidth: 26, wallHeight: 78, poolDepth: 1.4 },
+  { x: -660, z: -610, waterY: 66.5, halfWidth: 12.0, benchWidth: 24, wallHeight: 82, poolDepth: 1.6 },
+  { x: -450, z: -475, waterY: 59.5, halfWidth: 13.0, benchWidth: 24, wallHeight: 84, poolDepth: 1.8 },
+  { x: -275, z: -315, waterY: 52.0, halfWidth: 13.5, benchWidth: 28, wallHeight: 82, poolDepth: 1.8 },
+  { x: -148, z: -105, waterY: 46.2, halfWidth: 15.0, benchWidth: 40, wallHeight: 74, poolDepth: 2.1 },
+  { x: -78, z: 160, waterY: 40.5, halfWidth: 16.5, benchWidth: 68, wallHeight: 68, poolDepth: 2.3 },
+  { x: 118, z: 365, waterY: 34.8, halfWidth: 17.5, benchWidth: 76, wallHeight: 66, poolDepth: 2.5 },
+  { x: 305, z: 318, waterY: 31.2, halfWidth: 16.0, benchWidth: 48, wallHeight: 74, poolDepth: 2.2 },
+  { x: 386, z: 118, waterY: 29.4, halfWidth: 15.5, benchWidth: 32, wallHeight: 78, poolDepth: 2.0, isWeir: true },
+  { x: 374, z: -68, waterY: 22.8, halfWidth: 17.0, benchWidth: 28, wallHeight: 76, poolDepth: 2.4, isWeir: true },
+  { x: 312, z: -235, waterY: 21.8, halfWidth: 25.5, benchWidth: 44, wallHeight: 72, poolDepth: 4.5 }, // Emerald Plunge Pool
+  { x: 420, z: -435, waterY: 20.1, halfWidth: 18.0, benchWidth: 88, wallHeight: 62, poolDepth: 2.1 },
+  { x: 615, z: -455, waterY: 18.0, halfWidth: 19.5, benchWidth: 120, wallHeight: 58, poolDepth: 2.0 }, // Meadow Confluence
+  { x: 825, z: -210, waterY: 15.2, halfWidth: 20.0, benchWidth: 88, wallHeight: 66, poolDepth: 2.2 },
+  { x: 960, z: 220, waterY: 12.2, halfWidth: 21.0, benchWidth: 48, wallHeight: 76, poolDepth: 2.4 },
+  { x: 1140, z: 620, waterY: 8.6, halfWidth: 22.0, benchWidth: 40, wallHeight: 80, poolDepth: 2.5 },
+  { x: 1260, z: 860, waterY: 6.5, halfWidth: 23.0, benchWidth: 40, wallHeight: 80, poolDepth: 2.5 },
 ];
 
-// Sunlit confluence side creek descending from the north ridge into Chapter 4.
+// Sunlit confluence side creek terminating cleanly at the north bank margin (no main-channel overlap).
 const TRIB_RIVER_CTRL: readonly RiverControlPoint[] = [
-  { x: 760, z: -1120, waterY: 64.0, halfWidth: 5.5, benchWidth: 14, wallHeight: 110, poolDepth: 0.7 },
-  { x: 735, z: -870, waterY: 46.5, halfWidth: 6.2, benchWidth: 18, wallHeight: 98, poolDepth: 0.8 },
-  { x: 690, z: -660, waterY: 28.5, halfWidth: 7.2, benchWidth: 32, wallHeight: 82, poolDepth: 1.0 },
-  { x: 635, z: -485, waterY: 18.4, halfWidth: 8.8, benchWidth: 68, wallHeight: 62, poolDepth: 1.4 },
-  { x: 615, z: -455, waterY: 18.0, halfWidth: 10.5, benchWidth: 80, wallHeight: 58, poolDepth: 1.6 },
+  { x: 760, z: -1120, waterY: 64.0, halfWidth: 5.5, benchWidth: 14, wallHeight: 72, poolDepth: 0.7 },
+  { x: 735, z: -870, waterY: 46.5, halfWidth: 6.2, benchWidth: 18, wallHeight: 68, poolDepth: 0.8 },
+  { x: 690, z: -660, waterY: 28.5, halfWidth: 7.2, benchWidth: 32, wallHeight: 60, poolDepth: 1.0 },
+  { x: 642, z: -505, waterY: 18.7, halfWidth: 8.4, benchWidth: 64, wallHeight: 52, poolDepth: 1.3 },
+  { x: 624, z: -474, waterY: 18.2, halfWidth: 9.2, benchWidth: 72, wallHeight: 48, poolDepth: 1.5 },
 ];
 
 function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -422,8 +423,8 @@ export function evalHeroGorgeMacroBase(
 
   // Outer perimeter mountain ridge amphitheater so horizon beyond +-1150 m is enclosed cleanly.
   const radNorm = Math.hypot(x, z) / HERO_GORGE_HALF_M;
-  const edgeLift = cpuSmoothstep(0.66, 1.05, radNorm) * 118;
-  const bgHeight = 148 + macroRidge * 98 + midCrag * 34 + fineStrata * 10 + edgeLift;
+  const edgeLift = cpuSmoothstep(0.66, 1.05, radNorm) * 76;
+  const bgHeight = 102 + macroRidge * 64 + midCrag * 26 + fineStrata * 8 + edgeLift;
 
   // Smoothly blend river canyon walls into background mountain massif (always taking lower inside carved channel).
   let h = bgHeight;
@@ -441,7 +442,7 @@ export function evalHeroGorgeMacroBase(
   const saddleR2 = saddleDx * saddleDx + saddleDz * saddleDz;
   if (saddleR2 < 2.2) {
     const sw = Math.exp(-saddleR2 * 1.45);
-    h = lerp(h, Math.min(h, 118 + midCrag * 12), sw * 0.88);
+    h = lerp(h, Math.min(h, 108 + midCrag * 10), sw * 0.88);
   }
 
   // Ensure Chapter 4 sunlit meadow confluence bench stays open and flat-gently-sloped.
@@ -1263,6 +1264,7 @@ export function createHeroGorgeTerrainSystem(
   const uBsmParams = uniform(new THREE.Vector4(22000, 22000, 3600, 0));
 
   const uCenter = uniform(new THREE.Vector2(0, 0));
+  const uInnerBounds = uniform(new THREE.Vector4(0, 0, 120, 1)); // (cx, cz, halfM, active)
   const uCamPos = uniform(new THREE.Vector3(0, 60, 0));
   const uCbtBounds = uniform(new THREE.Vector4(0, 0, 75, 0)); // (cx, cz, half, active)
   const uSunDir = uniform(new THREE.Vector3(0.45, 0.55, 0.7).normalize());
@@ -1304,27 +1306,32 @@ export function createHeroGorgeTerrainSystem(
     return mix(mix(h00, h10, s1.x), mix(h01, h11, s1.x), s1.y);
   });
 
-  // Single continuous seamless gorge grid (ZERO T-junction cracks, ZERO ring swim!)
-  const mat = new THREE.MeshBasicNodeMaterial();
-  mat.side = THREE.FrontSide;
-  mat.depthTest = true;
-  mat.depthWrite = true;
-  mat.toneMapped = true;
-  mat.fog = false;
+  // Fast 1-tap hardware-linear height lookup for vertex displacement (keeps 4-tap B-spline in fragment).
+  const sampleHeightFast = Fn(([wx, wz]: [Float, Float]) => {
+    const uvLin = clamp(
+      vec2(wx.add(dem.halfM).mul(invSize), wz.add(dem.halfM).mul(invSize)),
+      invDimsV.mul(0.5),
+      vec2(1).sub(invDimsV.mul(0.5)),
+    );
+    return texture(heightTex, uvLin).level(float(0)).r;
+  });
 
-  const clampedW = clamp(vec2(positionLocal.x, positionLocal.z), vec2(-dem.halfM), vec2(dem.halfM));
-  const hSample = sampleSmoothGorge(clampedW.x, clampedW.y);
-  mat.positionNode = vec3(clampedW.x, hSample.r, clampedW.y);
-
-  // Fragment shader: strictly <= 12 sampled textures (well under 16 cap).
-  mat.colorNode = Fn(() => {
+  // Unified single-shader 2-ring terrain (ZERO CBT square seam, ZERO Z-fighting, ZERO cracks!):
+  //   - Outer 200x200 grid (12.0 m spacing, [-1200, +1200]) discards strictly inside the inner ring.
+  //   - Inner 120x120 grid (2.0 m spacing, +-120 m snapped to 12 m) stitches perimeter edges linearly
+  //     to the enclosing 12.0 m outer vertices so edges coincide identically with zero T-junction cracks!
+  const buildGorgeColorNode = (cutInnerRing: boolean) => Fn(() => {
     const wp = positionWorld;
     Discard(wp.y.lessThan(uReflClipY));
 
     const xz = vec2(wp.x, wp.z);
-    // Discard fragments strictly inside active CBT micropolygon interior (3.5 m overlap avoids edge cracks).
+    // Discard fragments strictly inside active CBT micropolygon interior (when ?cbt=1 opt-in).
     const cbtDist = max(abs(xz.x.sub(uCbtBounds.x)), abs(xz.y.sub(uCbtBounds.y)));
     Discard(uCbtBounds.w.greaterThan(0.5).and(cbtDist.lessThan(uCbtBounds.z.sub(3.5))));
+    if (cutInnerRing) {
+      const innerDist = max(abs(xz.x.sub(uInnerBounds.x)), abs(xz.y.sub(uInnerBounds.y)));
+      Discard(uInnerBounds.w.greaterThan(0.5).and(innerDist.lessThan(uInnerBounds.z.sub(0.05))));
+    }
 
     const hData = sampleSmoothGorge(xz.x, xz.y);
     const nxzRaw = hData.gb;
@@ -1367,10 +1374,10 @@ export function createHeroGorgeTerrainSystem(
     const wRaw = pow(max(absN, vec3(0.001)), vec3(4.0));
     const wTri = wRaw.div(max(wRaw.x.add(wRaw.y).add(wRaw.z), float(1e-4)));
 
-    // True triplanar rock scan sampling eliminates vertical UV stretching on 60 deg walls.
-    const rockXy = sampleRockAlb(vec2(wp.x, wp.y).mul(0.072).add(nWarp.mul(0.04)), 4).rgb;
-    const rockZy = sampleRockAlb(vec2(wp.z, wp.y).mul(0.072).add(nWarp.mul(0.04)), 4).rgb;
-    const rockXz = sampleRockAlb(xz.mul(0.082), 4).rgb;
+    // Single triplanar rock scan sampling eliminates vertical UV stretching on 60 deg walls.
+    const rockXy = sampleRockAlb(vec2(wp.x, wp.y).mul(0.048).add(nWarp.mul(0.035)), 4).rgb;
+    const rockZy = sampleRockAlb(vec2(wp.z, wp.y).mul(0.048).add(nWarp.mul(0.035)), 4).rgb;
+    const rockXz = sampleRockAlb(xz.mul(0.056), 4).rgb;
     const rockScanRaw = rockXy.mul(wTri.z).add(rockZy.mul(wTri.x)).add(rockXz.mul(wTri.y));
     const rockScan = pow(max(rockScanRaw, vec3(0.01)), vec3(2.2));
     const rockLuma = dot(rockScan, vec3(0.299, 0.587, 0.114));
@@ -1392,22 +1399,14 @@ export function createHeroGorgeTerrainSystem(
     const jointFine = mix(float(0.65), float(1.0), smoothstep(float(0.06), float(0.36), abs(jointN.g.sub(0.5)).mul(2.0)));
     const colFracture = min(jointCrack, jointFine);
 
-    // Stronger coarse-scale triplanar rock detail so walls look craggy from 10 m to 600 m (reuses rockAlbNode!).
-    const rockXyFar = sampleRockAlb(vec2(wp.x, wp.y).mul(0.021).add(nWarp.mul(0.03)), 4).rgb;
-    const rockZyFar = sampleRockAlb(vec2(wp.z, wp.y).mul(0.021).add(nWarp.mul(0.03)), 4).rgb;
-    const rockFarRaw = rockXyFar.mul(wTri.z).add(rockZyFar.mul(wTri.x)).add(rockScanRaw.mul(wTri.y));
-    const rockFar = pow(max(rockFarRaw, vec3(0.01)), vec3(2.2));
-    const rockBlend = mix(rockScan, rockFar, float(0.48));
-    const rockLumaBlend = dot(rockBlend, vec3(0.299, 0.587, 0.114));
-
     const rockCrevice = clamp(colFracture.mul(0.65).add(bedCrevice.mul(0.35)), float(0), float(1));
-    const cavityAo = mix(float(0.52), float(1.0), rockCrevice.mul(0.58).add(clamp(rockLumaBlend.mul(1.9), float(0), float(1)).mul(0.42)));
+    const cavityAo = mix(float(0.52), float(1.0), rockCrevice.mul(0.58).add(clamp(rockLuma.mul(1.9), float(0), float(1)).mul(0.42)));
 
     // Cool wet slate-basalt palette matched tightly to 3D `rock-crag` ledges.
     const basaltWarm = vec3(0.110, 0.112, 0.116);
     const basaltCool = vec3(0.056, 0.062, 0.070);
     const basaltProc = mix(basaltCool, basaltWarm, bedding.mul(0.52).add(nFine.mul(0.28)).add(jointN.r.mul(0.20)));
-    const basaltCol = mix(basaltProc, mix(basaltProc, rockBlend.mul(0.92), float(0.78)), uRockScanOn)
+    const basaltCol = mix(basaltProc, mix(basaltProc, rockScan.mul(0.92), float(0.78)), uRockScanOn)
       .mul(mix(float(1.0), cavityAo, steep));
 
     const duffProc = mix(vec3(0.052, 0.042, 0.025), vec3(0.095, 0.076, 0.044), nMid.mul(0.55).add(nFine.mul(0.45)));
@@ -1432,11 +1431,9 @@ export function createHeroGorgeTerrainSystem(
     const lichenMask = smoothstep(float(0.70), float(0.92), nMid.mul(0.5).add(rockLuma.mul(0.5))).mul(steep).mul(float(1).sub(inWater));
     albedo = mix(albedo, vec3(0.125, 0.145, 0.118), lichenMask.mul(0.32));
 
-    // Multi-octave wet river-cobble & damp gravel shoreline collar extending smoothly 0..0.75 m above waterY.
-    const nearWaterBand = max(
-      smoothstep(float(0.04), float(0.58), inWater),
-      smoothstep(float(0.95), float(0.05), wp.y.sub(uWaterRef)).mul(smoothstep(float(-2.0), float(0.0), wp.y.sub(uWaterRef))),
-    ).mul(float(1).sub(steep.mul(0.65)));
+    // Multi-octave wet river-cobble & damp gravel shoreline collar driven by per-texel bicubic `inWater`
+    // (never scalar camera `uWaterRef`, which paints a dark contour stripe on sloped downstream banks!).
+    const nearWaterBand = smoothstep(float(0.02), float(0.52), inWater).mul(float(1).sub(steep.mul(0.65)));
     const cobbleTone = mix(vec3(0.042, 0.040, 0.036), vec3(0.118, 0.110, 0.098), nFine.mul(0.55).add(nMid.mul(0.45)));
     const cobbleScan = mix(cobbleTone, cobbleTone.mul(rockScan.mul(2.0).add(0.45)), uRockScanOn.mul(0.65));
     const bankCollar = clamp(nearWaterBand.mul(smoothstep(float(0.18), float(0.72), nMid.mul(0.5).add(0.5))), float(0), float(1));
@@ -1453,7 +1450,7 @@ export function createHeroGorgeTerrainSystem(
     // Strong triplanar fractured rock + flat woodland duff/moss/cobble micro-normal relief.
     const bedGrad = (bedNoiseA.sub(0.5)).mul(0.44).add(bedNoiseB.sub(0.5).mul(0.34));
     const crackGrad = (jointN.r.sub(0.5)).mul(0.48).add(colFracture.sub(0.78).mul(0.42));
-    const scanRelief = (rockLumaBlend.sub(0.30)).mul(0.95).add(nFine.sub(0.5).mul(0.30));
+    const scanRelief = (rockLuma.sub(0.30)).mul(0.95).add(nFine.sub(0.5).mul(0.30));
     const rockPerturb = vec3(
       crackGrad.mul(wTri.z).add(scanRelief.mul(0.55)),
       bedGrad.mul(0.85).add(scanRelief.mul(0.35)),
@@ -1480,19 +1477,17 @@ export function createHeroGorgeTerrainSystem(
       const diff = sH.sub(sp.y);
       return smoothstep(float(0.0), float(k), diff).negate().add(float(1.0));
     };
-    const tSun = evalTerrainSun(14, 4.5)
-      .mul(evalTerrainSun(32, 8.0))
-      .mul(evalTerrainSun(64, 14.0))
-      .mul(evalTerrainSun(120, 22.0))
-      .mul(evalTerrainSun(210, 32.0))
-      .mul(evalTerrainSun(340, 44.0));
+    const tSun = evalTerrainSun(20, 5.5)
+      .mul(evalTerrainSun(58, 12.0))
+      .mul(evalTerrainSun(135, 24.0))
+      .mul(evalTerrainSun(270, 40.0));
 
-    // VSM real-time sun shadow (slope-biased + faded smoothly past 180 m where heightfield self-shadowing owns ridges!)
+    // VSM real-time sun shadow (slope-biased + faded strictly inside VSM mark radius!)
     const vsmNdotL = clamp(dot(baseN, uSunDir), float(0.18), float(1.0));
     const vsmOff = wp.add(baseN.mul(float(0.22).div(vsmNdotL))).add(uSunDir.mul(float(0.08)));
     const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0035));
     const dist = length(wp.sub(uCamPos));
-    const vsmFade = float(1.0).sub(smoothstep(float(110), float(190), dist));
+    const vsmFade = float(1.0).sub(smoothstep(float(95), float(155), dist));
     const localVsm = mix(float(1.0), vsmVis.x, vsmVis.y.mul(vsmFade));
 
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
@@ -1535,25 +1530,65 @@ export function createHeroGorgeTerrainSystem(
     void uWaterRef;
 
     return max(lit, vec3(0));
-  })();
+  });
+
+  const outerMat = new THREE.MeshBasicNodeMaterial();
+  outerMat.side = THREE.FrontSide;
+  outerMat.depthTest = true;
+  outerMat.depthWrite = true;
+  outerMat.toneMapped = true;
+  outerMat.fog = false;
+  const clampedOuter = clamp(vec2(positionLocal.x, positionLocal.z), vec2(-dem.halfM), vec2(dem.halfM));
+  outerMat.positionNode = vec3(clampedOuter.x, sampleHeightFast(clampedOuter.x, clampedOuter.y), clampedOuter.y);
+  outerMat.colorNode = buildGorgeColorNode(true)();
+
+  const innerMat = new THREE.MeshBasicNodeMaterial();
+  innerMat.side = THREE.FrontSide;
+  innerMat.depthTest = true;
+  innerMat.depthWrite = true;
+  innerMat.toneMapped = true;
+  innerMat.fog = false;
+  const INNER_HALF_M = 120;
+  const OUTER_CELL_M = 12.0;
+  const innerWorld = clamp(vec2(positionLocal.x.add(uInnerBounds.x), positionLocal.z.add(uInnerBounds.y)), vec2(-dem.halfM), vec2(dem.halfM));
+  const hCenter = sampleHeightFast(innerWorld.x, innerWorld.y);
+  // Exact linear edge interpolation to 12 m outer ring vertices eliminates T-junction cracks 100%!
+  const onXEdge = abs(positionLocal.x).greaterThan(float(INNER_HALF_M - 0.1));
+  const onZEdge = abs(positionLocal.z).greaterThan(float(INNER_HALF_M - 0.1));
+  const z0 = innerWorld.y.div(OUTER_CELL_M).floor().mul(OUTER_CELL_M);
+  const z1 = z0.add(OUTER_CELL_M);
+  const tz = fract(innerWorld.y.div(OUTER_CELL_M));
+  const hZEdge = mix(sampleHeightFast(innerWorld.x, z0), sampleHeightFast(innerWorld.x, z1), tz);
+  const x0 = innerWorld.x.div(OUTER_CELL_M).floor().mul(OUTER_CELL_M);
+  const x1 = x0.add(OUTER_CELL_M);
+  const tx = fract(innerWorld.x.div(OUTER_CELL_M));
+  const hXEdge = mix(sampleHeightFast(x0, innerWorld.y), sampleHeightFast(x1, innerWorld.y), tx);
+  const hStitched = onXEdge.select(hZEdge, onZEdge.select(hXEdge, hCenter));
+  innerMat.positionNode = vec3(innerWorld.x, hStitched, innerWorld.y);
+  innerMat.colorNode = buildGorgeColorNode(false)();
 
   const group = new THREE.Group();
   group.name = "hero-gorge-terrain";
-  const mainGeo = buildSeamlessGorgeGrid(dem.halfM, 256);
+  const mainGeo = buildSeamlessGorgeGrid(dem.halfM, 200);
+  const innerGeo = buildSeamlessGorgeGrid(INNER_HALF_M, 120);
   const depthGeo = buildSeamlessGorgeGrid(dem.halfM, 128);
-  const geos: THREE.BufferGeometry[] = [mainGeo, depthGeo];
-  const mainMesh = new THREE.Mesh(mainGeo, mat);
-  mainMesh.name = "hero-gorge-seamless";
+  const geos: THREE.BufferGeometry[] = [mainGeo, innerGeo, depthGeo];
+  const mainMesh = new THREE.Mesh(mainGeo, outerMat);
+  mainMesh.name = "hero-gorge-outer";
   mainMesh.frustumCulled = false;
   mainMesh.renderOrder = -2;
-  group.add(mainMesh);
+  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+  innerMesh.name = "hero-gorge-inner";
+  innerMesh.frustumCulled = false;
+  innerMesh.renderOrder = -2;
+  group.add(mainMesh, innerMesh);
 
   // Lightweight vertex-only depth prepass scene (shared for VSM page marking + Cluster Hi-Z occlusion!)
   const depthScene = new THREE.Scene();
   const depthMat = new THREE.MeshBasicNodeMaterial();
   depthMat.side = THREE.FrontSide;
   const dPosW = clamp(vec2(positionLocal.x, positionLocal.z), vec2(-dem.halfM), vec2(dem.halfM));
-  depthMat.positionNode = vec3(dPosW.x, sampleSmoothGorge(dPosW.x, dPosW.y).r, dPosW.y);
+  depthMat.positionNode = vec3(dPosW.x, sampleHeightFast(dPosW.x, dPosW.y), dPosW.y);
   depthMat.colorNode = vec4(0, 0, 0, 1);
   const dm = new THREE.Mesh(depthGeo, depthMat);
   dm.frustumCulled = false;
@@ -1603,9 +1638,10 @@ export function createHeroGorgeTerrainSystem(
       uReflClipY.value = clipY;
     },
     updateCenter(camX, camZ, camY) {
-      const sx = Math.round(camX / 8) * 8;
-      const sz = Math.round(camZ / 8) * 8;
+      const sx = Math.max(-dem.halfM + 120, Math.min(dem.halfM - 120, Math.round(camX / 12) * 12));
+      const sz = Math.max(-dem.halfM + 120, Math.min(dem.halfM - 120, Math.round(camZ / 12) * 12));
       uCenter.value.set(sx, sz);
+      uInnerBounds.value.set(sx, sz, 120, 1);
       uCamPos.value.set(camX, camY ?? 60, camZ);
     },
     getGpuResourceCounts() {
@@ -1615,7 +1651,8 @@ export function createHeroGorgeTerrainSystem(
       if (disposed) return;
       disposed = true;
       for (const g of geos) g.dispose();
-      mat.dispose();
+      outerMat.dispose();
+      innerMat.dispose();
       depthMat.dispose();
       heightTex.dispose();
       edaphicTex.dispose();
@@ -1769,7 +1806,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   dem: HeroGorgeDem,
   seed: number,
   assets: readonly PhotogrammetryAssetMeta[],
-  targetCount = 560,
+  targetCount = 580,
 ): ClusterInstanceTransform[] {
   const byId = new Map(assets.map((a, idx) => [a.id, { asset: a, meshId: idx }]));
   const out: ClusterInstanceTransform[] = [];
@@ -1812,17 +1849,21 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     });
   };
 
-  /** Sample minimum terrain height across center + 8 perimeter points so no skirt corner ever floats. */
-  const sampleMinFootprintY = (wx: number, wz: number, footR: number): number => {
+  /** Sample min/max terrain height across center + 8 perimeter points so no skirt corner ever floats or overhangs. */
+  const sampleFootprintRangeY = (wx: number, wz: number, footR: number): { minY: number; maxY: number } => {
     let minY = dem.sampleHeight(wx, wz);
+    let maxY = minY;
     const r = Math.max(1.0, footR);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const py = dem.sampleHeight(wx + Math.cos(a) * r, wz + Math.sin(a) * r);
       if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
     }
-    return minY;
+    return { minY, maxY };
   };
+  const sampleMinFootprintY = (wx: number, wz: number, footR: number): number =>
+    sampleFootprintRangeY(wx, wz, footR).minY;
 
   /** Seat asset centered at `(wx, wz)` with base sunk by `sinkFrac` of scaled height. */
   const pushSeated = (
@@ -1993,10 +2034,10 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     });
   }
 
-  // --- 2) Grounded Closed-Volume Basalt Cliff-Toe Buttresses (no open-backed mid-slope sheets!) ---
-  // Place ~220 closed-volume TRELLIS.2 columnar cliff buttresses & spires deeply anchored along
-  // the lower gorge wall toes (`r.edgeDist` 14..52 m, `gY - waterY < 42 m`), prioritized by
-  // proximity to Chapters 1-5 so every shoreline reads as solid fractured dark basalt!
+  // --- 2) 2-Tier Grounded Closed-Volume Basalt Cliff Assemblies (waterline to rim!) ---
+  // Cover lower cliff toes (0..28 m) AND upper rim ledges (24..58 m) with deeply embedded
+  // TRELLIS.2 columnar buttresses & spires while rejecting extreme convex drop-offs where
+  // flat skirts could overhang (`maxFootY - minFootY <= 22 m`).
   interface WallCand {
     wx: number;
     wz: number;
@@ -2009,7 +2050,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     score: number;
   }
   const cands: WallCand[] = [];
-  const gridStep = 24;
+  const gridStep = 21;
   const limit = HERO_GORGE_HALF_M - 100;
   for (let gz = -limit; gz <= limit; gz += gridStep) {
     for (let gx = -limit; gx <= limit; gx += gridStep) {
@@ -2023,39 +2064,41 @@ export function buildHeroGorgePhotogrammetryAssemblies(
 
       dem.sampleNormal(wx, wz, nrm);
       const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
-      if (slope < 0.42) continue;
+      if (slope < 0.36) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
-      if (r.edgeDist < 14 || r.edgeDist > 52) continue;
+      if (r.edgeDist < 12 || r.edgeDist > 78) continue;
       const gY = dem.sampleHeight(wx, wz);
-      if (gY - r.waterY >= 42) continue;
+      if (gY - r.waterY >= 58) continue;
+      const rng = sampleFootprintRangeY(wx, wz, 13.0);
+      if (rng.maxY - rng.minY > 22.0) continue;
 
       let minChDist = Infinity;
       for (const ch of HERO_GORGE_CHAPTERS) {
         const d = Math.hypot(wx - ch.anchorX, wz - ch.anchorZ);
         if (d < minChDist) minChDist = d;
       }
-      const score = minChDist * 0.65 + r.dist * 0.75 + h2 * 40;
+      const score = minChDist * 0.65 + r.dist * 0.72 + h2 * 38;
       cands.push({ wx, wz, nx: nrm[0], nz: nrm[2], gY, h0, h1, h2, score });
     }
   }
   cands.sort((a, b) => a.score - b.score);
 
-  const wallLimit = Math.min(targetCount - 260, out.length + 220);
+  const wallLimit = Math.min(targetCount - 220, out.length + 240);
   for (let i = 0; i < cands.length && out.length < wallLimit; i++) {
     const c = cands[i];
     // TRELLIS.2 assets face local `-Z` at `yaw = 0`, so face outward along `(c.nx, c.nz)` via `atan2(-c.nx, -c.nz)`.
     const outYaw = Math.atan2(-c.nx, -c.nz) + (c.h0 - 0.5) * 0.42;
-    const isSpire = c.h2 > 0.72;
+    const isSpire = c.h2 > 0.70;
     const id = isSpire ? "t2_basalt_spire_buttress" : "t2_basalt_column_cliff";
-    const targetH = isSpire ? 26 + c.h0 * 12 : 22 + c.h0 * 14;
-    const embed = isSpire ? 4.5 : 5.2;
+    const targetH = isSpire ? 28 + c.h0 * 14 : 24 + c.h0 * 14;
+    const embed = isSpire ? 6.2 : 6.8;
     const px = c.wx - c.nx * embed;
     const pz = c.wz - c.nz * embed;
     pushSeated(id, px, pz, targetH, "height", outYaw, c.h1, {
       useMinFoot: true,
-      footRadiusMul: 0.9,
-      sinkFrac: isSpire ? 0.48 : 0.42,
+      footRadiusMul: 1.05,
+      sinkFrac: 0.48,
     });
   }
 

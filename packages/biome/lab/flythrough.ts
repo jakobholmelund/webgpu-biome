@@ -52,7 +52,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || 0.85;
+  const maxDpr = Number(query.get("dpr")) || 0.80;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
@@ -77,7 +77,7 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
-  const defaultCloudSteps = Number(query.get("cloudSteps")) || 34;
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 26;
 
   const makeWorld = (seed: number, targetId?: string): ActiveWorld => {
     if (isEndlessMode) {
@@ -94,7 +94,7 @@ async function bootFlythrough() {
       startChapter: (targetId as HeroGorgeChapterId) ?? startChapter,
       scans: query.get("scans") !== "0",
       cloudSteps: defaultCloudSteps,
-      enableCbt: query.get("cbt") !== "0",
+      enableCbt: query.get("cbt") === "1",
       mood: (query.get("mood") as HeroGorgeMoodId) in HERO_GORGE_MOODS ? (query.get("mood") as HeroGorgeMoodId) : undefined,
     });
   };
@@ -446,12 +446,12 @@ async function bootFlythrough() {
   const applyManualFromInputs = (dtS: number) => {
     // Persistent throttle speed trim (W/S works in both Autopilot and Manual without disengaging Autopilot)
     if (keysDown.has("w")) {
-      const nextSpd = Math.min(75, Number(rngSpeed.value) + 22 * dtS);
+      const nextSpd = Math.min(48, Number(rngSpeed.value) + 16 * dtS);
       rngSpeed.value = String(nextSpd);
       world.setSpeed(nextSpd);
     }
     if (keysDown.has("s")) {
-      const nextSpd = Math.max(10, Number(rngSpeed.value) - 22 * dtS);
+      const nextSpd = Math.max(4, Number(rngSpeed.value) - 16 * dtS);
       rngSpeed.value = String(nextSpd);
       world.setSpeed(nextSpd);
     }
@@ -599,6 +599,10 @@ async function bootFlythrough() {
     setPaused: (p: boolean) => {
       paused = p;
       world.setPaused(p);
+    },
+    setSpeed: (mps: number) => {
+      rngSpeed.value = String(mps);
+      world.setSpeed(mps);
     },
     setAutoWeather: (a: boolean) => {
       autoWeather = a;

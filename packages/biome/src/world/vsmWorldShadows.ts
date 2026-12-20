@@ -209,7 +209,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     ...DEFAULT_VSM_DETAIL,
     enabled: true,
     dynamicMode: "static",
-    maxDirtyPagesPerFrame: 4,
+    maxDirtyPagesPerFrame: 2,
     canopyTransmittance: true,
   };
 
@@ -418,7 +418,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     },
     invalidateAll() {
       forceMarkFrames = 4;
-      burstFrames = 4;
+      burstFrames = 12;
       vsmRenderer?.invalidateAll();
     },
     renderShadowPass(input) {
@@ -492,7 +492,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
 
       const effDetail = burstFrames > 0 ? { ...vsmDetail, maxDirtyPagesPerFrame: 16 } : vsmDetail;
       if (burstFrames > 0) burstFrames--;
-      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed, 185);
+      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed, 150);
 
       if (prep.batches.length > 0) {
         const visGuard = new VisibilityGuard();
@@ -516,10 +516,10 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
           visGuard.hideAll(hiddenObjects);
           trees.detail.occlusion = "off";
           trees.detail.farMode = "dabs";
-          trees.detail.nearPx = 420;
-          trees.detail.farPx = 130;
-          trees.detail.impostorPx = 28;
-          trees.detail.range = 215;
+          trees.detail.nearPx = 520;
+          trees.detail.farPx = 180;
+          trees.detail.impostorPx = 36;
+          trees.detail.range = 175;
           rocks.detail.rangeScale = 1.6;
           rocks.detail.minScreenPx = 1.5;
           rocks.detail.frustumCull = true;
@@ -589,7 +589,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
             renderer.clear();
             renderer.render(worldObject, vsm.vsmOrthoCamera);
             renderer.setRenderTarget(prevRt);
-            if (renderExtraShadowBatch && batch.clip >= 2 && batch.clip <= 4) {
+            if (renderExtraShadowBatch && batch.clip >= 2 && batch.clip <= 3) {
               renderExtraShadowBatch(vsm.vsmScratchDepthTex, vsm.vsmOrthoCamera, reversedDepth, batch.clip);
             }
 
@@ -711,7 +711,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       }
 
       const vsmMarkGpu = backend?.get?.(vsmRenderer.vsmMarkDepthTex)?.texture ?? null;
-      vsmRenderer.dispatchMarkPages(vsmMarkGpu, camera, reversedDepth, false, 185);
+      vsmRenderer.dispatchMarkPages(vsmMarkGpu, camera, reversedDepth, false, 150);
     },
     getMarkDepthTexture() {
       return !disposed && vsmRenderer ? vsmRenderer.vsmMarkDepthTex : null;

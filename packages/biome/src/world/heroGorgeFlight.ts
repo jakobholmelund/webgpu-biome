@@ -315,7 +315,7 @@ export function createHeroGorgeFlightController(
     headingRad: startChapter.headingRad,
     pitchRad: startChapter.id === "gorgeRimOverlook" ? -0.18 : -0.06,
     rollRad: 0,
-    speedMps: 26,
+    speedMps: 11,
     distanceFlownM: 0,
     applyLookDelta(deltaYaw: number, deltaPitch: number) {
       state.autopilotEnabled = false;
@@ -386,7 +386,7 @@ export function createHeroGorgeFlightController(
     }
 
     const desiredY = computeDesiredWorldY(arcS, state.speedMps);
-    const yAlpha = 1 - Math.exp(-dt * 2.6);
+    const yAlpha = 1 - Math.exp(-dt * 2.0);
     state.worldY += (desiredY - state.worldY) * yAlpha;
 
     const floorY = groundFloorY(dem, state.worldX, state.worldZ);
@@ -394,7 +394,7 @@ export function createHeroGorgeFlightController(
     state.aglM = state.worldY - floorY;
 
     // Look ahead along the loop for silky tangent heading & horizon-framing pitch.
-    const lookAheadM = Math.max(28, state.speedMps * 1.45);
+    const lookAheadM = Math.max(24, state.speedMps * 2.0);
     const lookSt = sampleLoop(arcS + lookAheadM);
     const lookY = computeDesiredWorldY(arcS + lookAheadM, state.speedMps);
     const dx = lookSt.x - state.worldX;
@@ -402,12 +402,12 @@ export function createHeroGorgeFlightController(
     const dHoriz = Math.max(1.0, Math.hypot(dx, dz));
     const targetHeading = Math.atan2(-dx, -dz);
     const targetPitch = clamp(Math.atan2(lookY - state.worldY, dHoriz) - 0.045, -0.34, 0.24);
-    const targetRoll = clamp(st.curvature * state.speedMps * 0.62, -MAX_ROLL_RAD, MAX_ROLL_RAD);
+    const targetRoll = clamp(st.curvature * state.speedMps * 0.95, -MAX_ROLL_RAD, MAX_ROLL_RAD);
 
-    const rotAlpha = 1 - Math.exp(-dt * 4.5);
+    const rotAlpha = 1 - Math.exp(-dt * 3.4);
     state.headingRad = wrapAngleRad(lerpAngleRad(state.headingRad, targetHeading, rotAlpha));
     state.pitchRad += (targetPitch - state.pitchRad) * rotAlpha;
-    state.rollRad += (targetRoll - state.rollRad) * (1 - Math.exp(-dt * 5.0));
+    state.rollRad += (targetRoll - state.rollRad) * (1 - Math.exp(-dt * 4.2));
 
     state.distanceFlownM += Math.hypot(state.worldX - prevX, state.worldZ - prevZ);
   };
@@ -422,7 +422,7 @@ export function createHeroGorgeFlightController(
       altitudeBias = clamp(bias, 0, 1);
     },
     setSpeed(mps: number) {
-      state.speedMps = clamp(mps, 10, 75);
+      state.speedMps = clamp(mps, 4, 48);
     },
     setAutopilot(enabled: boolean) {
       const next = Boolean(enabled);

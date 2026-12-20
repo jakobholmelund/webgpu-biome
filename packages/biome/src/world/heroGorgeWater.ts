@@ -133,11 +133,14 @@ export function buildHeroGorgeRiverRibbon(
   pts: readonly RiverSamplePoint[],
   crossSteps = 12,
   bankSkirtM = 2.4,
+  mouthFadeM = 0,
 ): { geometry: THREE.BufferGeometry; stats: HeroGorgeWaterGeometryStats } {
   const pos: number[] = [];
   const flowAttr: number[] = []; // (tx, tz, slopeFoam, poolMask)
+  const mouthAlpha: number[] = [];
   const idx: number[] = [];
   const cols = crossSteps + 1;
+  const totalS = pts.length > 0 ? pts[pts.length - 1].s : 0;
   let minWaterY = Infinity;
   let maxWaterY = -Infinity;
 
@@ -153,12 +156,14 @@ export function buildHeroGorgeRiverRibbon(
     const halfSpan = p.halfWidth + bankSkirtM;
     const slopeFoam = clamp01((p.slope - 0.028) * 18.0);
     const poolMask = p.poolDepth >= 3.2 ? clamp01((p.poolDepth - 2.8) / 1.5) : 0;
+    const mA = mouthFadeM > 0 ? clamp01((totalS - p.s) / mouthFadeM) : 1.0;
 
     for (let c = 0; c <= crossSteps; c++) {
       const u = (c / crossSteps) * 2 - 1; // -1..+1
       const lat = u * halfSpan;
       pos.push(p.x + nx * lat, y, p.z + nz * lat);
       flowAttr.push(p.tx, p.tz, slopeFoam, poolMask);
+      mouthAlpha.push(mA);
     }
 
     if (i > 0) {
@@ -178,6 +183,7 @@ export function buildHeroGorgeRiverRibbon(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("aFlow", new THREE.Float32BufferAttribute(flowAttr, 4));
+  geo.setAttribute("aMouthAlpha", new THREE.Float32BufferAttribute(mouthAlpha, 1));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
 
@@ -201,6 +207,8 @@ function mergeRiverGeometries(
   const pb = b.getAttribute("position").array as Float32Array;
   const fa = a.getAttribute("aFlow").array as Float32Array;
   const fb = b.getAttribute("aFlow").array as Float32Array;
+  const ma = a.getAttribute("aMouthAlpha").array as Float32Array;
+  const mb = b.getAttribute("aMouthAlpha").array as Float32Array;
   const ia = a.getIndex()!.array;
   const ib = b.getIndex()!.array;
 
@@ -212,6 +220,10 @@ function mergeRiverGeometries(
   flw.set(fa, 0);
   flw.set(fb, fa.length);
 
+  const mth = new Float32Array(ma.length + mb.length);
+  mth.set(ma, 0);
+  mth.set(mb, ma.length);
+
   const base = pa.length / 3;
   const idx = new Uint32Array(ia.length + ib.length);
   for (let i = 0; i < ia.length; i++) idx[i] = ia[i];
@@ -220,6 +232,7 @@ function mergeRiverGeometries(
   const out = new THREE.BufferGeometry();
   out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   out.setAttribute("aFlow", new THREE.BufferAttribute(flw, 4));
+  out.setAttribute("aMouthAlpha", new THREE.BufferAttribute(mth, 1));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   out.computeBoundingSphere();
   a.dispose();
@@ -446,8 +459,8 @@ export function createHeroGorgeWater(opts: {
   const scansEnabled = opts.scans !== false;
   const net = getHeroGorgeRiverNetwork();
 
-  const mainRib = buildHeroGorgeRiverRibbon(net.main, 12, 2.4);
-  const tribRib = buildHeroGorgeRiverRibbon(net.tributary, 8, 1.8);
+  const mainRib = buildHeroGorgeRiverRibbon(net.main, 12, 2.4, 0);
+  const tribRib = buildHeroGorgeRiverRibbon(net.tributary, 8, 1.8, 16);
   const mergedGeo = mergeRiverGeometries(mainRib.geometry, tribRib.geometry);
   const stats: HeroGorgeWaterGeometryStats = {
     vertexCount: mainRib.stats.vertexCount + tribRib.stats.vertexCount,
@@ -498,8 +511,8 @@ export function createHeroGorgeWater(opts: {
   skylineTex.generateMipmaps = false;
   skylineTex.needsUpdate = true;
 
-  // Half-res planar reflection RenderTarget (rendered on calm pool/meadow frames).
-  const reflRt = new THREE.RenderTarget(384, 216, {
+  // Quarter-res planar reflection RenderTarget (rendered on calm pool/meadow frames).
+  const reflRt = new THREE.RenderTarget(256, 144, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -566,6 +579,7 @@ export function createHeroGorgeWater(opts: {
     return mix(mix(h00, h10, s1.x), mix(h01, h11, s1.x), s1.y);
   });
   const aFlow = attribute("aFlow", "vec4") as unknown as Vec4;
+  const aMouthAlpha = attribute("aMouthAlpha", "float") as unknown as Float;
 
   const waterMat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -588,7 +602,7 @@ export function createHeroGorgeWater(opts: {
     const depth = max(float(0), wp.y.sub(terrainH));
 
     // Discard buried skirt outside wet channel while preserving feathered shoreline margin.
-    Discard(depth.lessThan(float(0.0005)));
+    Discard(depth.lessThan(float(0.0005)).or(aMouthAlpha.lessThan(float(0.015))));
 
     const flowTexSample = texture(flowTex, demUv).level(float(0));
     const flowVel = flowTexSample.rg.mul(2).sub(1); // world XZ flow vector
@@ -616,13 +630,25 @@ export function createHeroGorgeWater(opts: {
     const ndv = clamp(dot(N, V), float(0.01), float(1.0));
     const fresnel = clamp(float(0.03).add(float(0.93).mul(pow(float(1.0).sub(ndv), float(4.6)))), float(0.03), float(0.96));
 
-    // Shadows (slope-biased VSM matching heroGorgeTerrain + smooth fade + BeerShadowMap cloud shadow)
-    const vsmNdotL = clamp(uSunDir.y, float(0.20), float(1.0));
-    const vsmOff = wp.add(vec3(float(0), float(0.32).div(vsmNdotL), float(0))).add(uSunDir.mul(float(0.14)));
-    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0040));
-    const camDistW = length(wp.sub(cameraPosition));
-    const vsmFadeW = float(1.0).sub(smoothstep(float(110), float(190), camDistW));
-    const localVsmW = mix(float(1.0), vsmVis.x, vsmVis.y.mul(vsmFadeW));
+    // Smooth terrain heightfield self-shadowing across `heightTex` + `BeerShadowMap` cloud shadow.
+    // (`waterMesh` is outside `terrain.depthScene`, so per-page VSM lookup on water produces
+    //  missing/mismatched 4 m x 4 m squares — stretched to 4 m x 17 m at grazing 13.5° sun!)
+    void vsmShadows;
+    const evalWaterSun = (stepDist: number, k: number) => {
+      const sp = wp.add(uSunDir.mul(stepDist));
+      const sUv = clamp(
+        vec2(sp.x.add(HERO_GORGE_HALF_M).mul(invSize), sp.z.add(HERO_GORGE_HALF_M).mul(invSize)),
+        invDimsV.mul(0.5),
+        vec2(1).sub(invDimsV.mul(0.5)),
+      );
+      const sH = texture(heightTex, sUv).level(float(0)).r;
+      return smoothstep(float(0.0), float(k), sH.sub(sp.y)).negate().add(float(1.0));
+    };
+    const tSunW = evalWaterSun(16, 5.0)
+      .mul(evalWaterSun(38, 10.0))
+      .mul(evalWaterSun(82, 18.0))
+      .mul(evalWaterSun(155, 28.0))
+      .mul(evalWaterSun(260, 42.0));
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
     const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
     const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
@@ -630,7 +656,7 @@ export function createHeroGorgeWater(opts: {
     bsmNodes.push(bsmNode);
     const bsmRaw = bsmNode.level(float(0));
     const cloudVis = mix(float(1.0), mix(float(0.46), float(1.0), exp(bsmRaw.z.mul(-0.42))), uBsmParams.w);
-    const sunVis = localVsmW.mul(cloudVis);
+    const sunVis = tSunW.mul(cloudVis);
 
     // Beer-Lambert crystalline emerald-obsidian gorge water absorption + sharp dual-layer shallow solar caustics!
     const absorb = exp(depth.negate().mul(vec3(1.55, 0.62, 0.50)));
@@ -663,15 +689,15 @@ export function createHeroGorgeWater(opts: {
 
     // Blend live half-res planar reflection on calm pools & reaches near the camera.
     const rClip = uReflVP.mul(vec4(wp.x, wp.y, wp.z, float(1.0)));
-    const rUv = clamp(
-      vec2(rClip.x.div(max(rClip.w, float(0.001))).mul(0.5).add(0.5), float(0.5).sub(rClip.y.div(max(rClip.w, float(0.001))).mul(0.5)))
-        .add(vec2(nx, nz).mul(0.05)),
-      vec2(0.005),
-      vec2(0.995),
-    );
+    const rWOk = smoothstep(float(0.15), float(0.85), rClip.w);
+    const rNdc = vec2(rClip.x.div(max(rClip.w, float(0.001))), rClip.y.div(max(rClip.w, float(0.001))));
+    const rRawUv = vec2(rNdc.x.mul(0.5).add(0.5), float(0.5).sub(rNdc.y.mul(0.5)));
+    const rEdge = smoothstep(float(0.0), float(0.16), min(rRawUv.x, float(1.0).sub(rRawUv.x)))
+      .mul(smoothstep(float(0.0), float(0.16), min(rRawUv.y, float(1.0).sub(rRawUv.y))));
+    const rUv = clamp(rRawUv.add(vec2(nx, nz).mul(0.05)), vec2(0.005), vec2(0.995));
     const planarCol = texture(reflRt.texture, rUv).rgb;
-    const sameLevel = smoothstep(float(14.0), float(2.5), abs(wp.y.sub(uReflWaterY)));
-    const planarWeight = uReflActive.mul(sameLevel).mul(mix(float(0.62), float(0.92), poolMask));
+    const sameLevel = smoothstep(float(18.0), float(4.5), abs(wp.y.sub(uReflWaterY)));
+    const planarWeight = uReflActive.mul(sameLevel).mul(rWOk).mul(rEdge).mul(mix(float(0.62), float(0.92), poolMask));
     reflCol = mix(reflCol, planarCol, planarWeight);
 
     // Crisp HDR solar specular glints
@@ -727,7 +753,7 @@ export function createHeroGorgeWater(opts: {
     const foamOp = max(smoothstep(float(0.18), float(0.62), froude).mul(0.42), flowS.a.mul(0.55));
     const edgeAlpha = smoothstep(float(0.015), float(0.42), depth);
     const bodyAlpha = mix(float(0.28), float(0.92), smoothstep(float(0.08), float(1.85), depth));
-    return clamp(edgeAlpha.mul(bodyAlpha.add(foamOp.mul(0.6))), float(0), float(0.96));
+    return clamp(edgeAlpha.mul(bodyAlpha.add(foamOp.mul(0.6))).mul(aMouthAlpha), float(0), float(0.96));
   })();
 
   const waterMesh = new THREE.Mesh(mergedGeo, waterMat);
@@ -842,8 +868,8 @@ export function createHeroGorgeWater(opts: {
     updatePlanarReflection(renderer, camera, sceneRoot, hiddenForRefl, onClipY, localWaterY) {
       if (disposed) return;
       frameCounter++;
-      // Throttle planar reflection to every 4th frame once warm for locked 60 fps Mac Retina budget!
-      if ((frameCounter & 3) !== 1 && uReflActive.value > 0.5) return;
+      // Throttle planar reflection to every 6th frame once warm for locked 60 fps Mac Retina budget!
+      if (frameCounter % 6 !== 1 && uReflActive.value > 0.5) return;
 
       uReflWaterY.value = localWaterY;
       if (camera.position.y < localWaterY + 0.35) {

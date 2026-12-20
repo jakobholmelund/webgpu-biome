@@ -321,7 +321,7 @@ type BackendAccess = {
 export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroGorgeWorld {
   const seed = options.seed ?? 202612;
   const scansEnabled = options.scans !== false && typeof window !== "undefined";
-  const enableCbt = options.enableCbt !== false;
+  const enableCbt = options.enableCbt === true;
   let activeMood: HeroGorgeMoodId = options.mood ?? "cathedral-morning";
   let activeSkyPreset: SkyPresetId = HERO_GORGE_MOODS[activeMood].sky;
   let activeFormation: CloudFormationId = HERO_GORGE_MOODS[activeMood].formation;
@@ -467,7 +467,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     object.add(terrain.group, cbtBridge.mesh);
 
     cliffInstances = photoKit
-      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 560)
+      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 580)
       : buildHeroGorgeCliffAssemblies(dem, seed, 2400);
     clusterBridge.setInstances(cliffInstances);
     vsmShadows.invalidateAll();
@@ -613,7 +613,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             albedoArray: photoKit.albedoArray,
             normalArray: photoKit.normalArray,
           });
-          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 560);
+          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 580);
           clusterBridge.setInstances(cliffInstances);
           vsmShadows.invalidateAll();
         }
@@ -774,14 +774,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         }
       }
 
-      // 1) Lightweight 256x128 vertex-only terrain depth prepass shared by VSM marking + Cluster Hi-Z!
-      const prevRt = renderer.getRenderTarget();
-      renderer.setRenderTarget(occluderRt);
-      renderer.clear();
-      renderer.render(terrain.depthScene, camera);
-      renderer.setRenderTarget(prevRt);
-
-      // 2) Render VSM shadow clipmaps FIRST so CBT, trees, flora, rocks & 3D cliffs share live shadows!
+      // 1) Mark visible VSM pages FIRST using its 256x128 FloatType terrain depth prepass, and reuse
+      // that exact same depth texture for Cluster Hi-Z occlusion + near tree depth culling (zero duplicate prepass!).
       const activeTrees = forest ? forest.trees : noopTrees;
       const activeRocks = forest ? forest.rocks : noopRocks;
       const activeFlora = forest ? forest.flora : noopFlora;
@@ -802,6 +796,17 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         trees: activeTrees,
         flora: activeFlora,
       });
+      const sharedDepthTex = vsmShadows.getMarkDepthTexture();
+      if (!sharedDepthTex) {
+        const prevRt = renderer.getRenderTarget();
+        renderer.setRenderTarget(occluderRt);
+        renderer.clear();
+        renderer.render(terrain.depthScene, camera);
+        renderer.setRenderTarget(prevRt);
+      }
+      const activeOccluderDepth = sharedDepthTex ?? occluderDepthTex;
+
+      // 2) Render VSM shadow clipmaps so CBT, trees, flora, rocks & 3D cliffs share live shadows!
       vsmShadows.renderShadowPass({
         renderer,
         worldObject: object,
@@ -919,13 +924,13 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         },
         clusterDetail,
         null,
-        occluderDepthTex,
+        activeOccluderDepth,
       );
 
       // 5) Update near Cambium 3D-twig trees, understory flora, mossy boulders, Living Fields grass & motes!
       if (forest) {
         forest.trees.detail.occlusion = "depth";
-        forest.trees.setDepthTexture(occluderDepthTex);
+        forest.trees.setDepthTexture(activeOccluderDepth);
         forest.trees.update(renderer, camera, timeS);
         forest.rocks.update(renderer, camera);
         forest.flora.update(renderer, camera, timeS);
