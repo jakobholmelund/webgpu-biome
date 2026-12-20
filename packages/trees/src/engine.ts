@@ -6760,11 +6760,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // cover culled neighbours, but their light field stays in growth space.
       const lightAt = tw0.xyz.add(rotatedP.div(max(inst.z, float(1))));
       const vol = sampleCambiumVol(uint(T.r3.w.add(0.5)), lightAt, sunW);
-      const skyAoV = clamp(mix(tw1.w, vol.volSky, float(0.52)).mul(float(1.0).sub(vol.crownDepth.mul(0.38))), 0.02, 1.0);
-      const instSunV = clamp(dot(tw3, sunW), float(0.03), float(1.0));
-      const baseSunVisV = clamp(mix(instSunV, vol.volSun, float(0.62)), float(0.02), float(1.0));
-      const scatterTermV = pow(shell, float(1.20)).mul(0.14).add(vol.volScatter.mul(0.10));
-      const clumpShade = clamp(rotatedP.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.26, 1.12);
+      const coreShell = smoothstep(float(0.06), float(0.84), shell);
+      const coreAo = mix(float(0.56), float(1.04), coreShell).mul(float(1.0).sub(vol.crownDepth.mul(0.22)));
+      const skyAoV = clamp(mix(tw1.w, vol.volSky, float(0.56)).mul(coreAo), 0.02, 1.0);
+      const instSunV = clamp(dot(tw3, sunW), float(0.02), float(1.0));
+      const baseSunVisV = clamp(mix(instSunV, vol.volSun, float(0.66)), float(0.01), float(1.0));
+      const scatterTermV = pow(shell, float(1.25)).mul(0.14).add(vol.volScatter.mul(0.10));
+      const clumpShade = clamp(rotatedP.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.32, 1.14);
 
       const varShift = tw2.w.sub(0.5).mul(0.16).add(pv2.z.sub(0.5).mul(0.18));
       const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));
@@ -6827,23 +6829,30 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const sunCloud = world.sun3d ? world.sun3d(vWorldMask.xyz) : world.sun ? world.sun(vWorldMask.xyz.xz) : float(1);
           const sunVis = vLight.y.mul(sunCloud);
           const skyFactor = shootSky(skyAo, vLight.w, isLeaf);
-          const ndl = clamp(dot(macroN, uSun).mul(0.64).add(dot(n, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
-          const directLit = ndl.mul(mix(float(0.03), float(1.16), pow(sunVis, float(1.12)))).mul(clamp(vLight.w, 0.28, 1.12));
-          const groundFill = clamp(macroN.y.negate().mul(0.45).add(0.35), 0, 1).mul(0.10).mul(vec3(0.46, 0.56, 0.34));
+          const lobeNdl = clamp(dot(normalize(vLobe), uSun).mul(0.5).add(0.5), 0, 1);
+          const ndl = clamp(dot(macroN, uSun).mul(0.68).add(dot(n, uSun).mul(0.32)).mul(0.92).add(0.08), 0, 1);
+          const directLit = ndl.mul(mix(float(0.02), float(1.20), pow(sunVis, float(1.14)))).mul(clamp(vLight.w, 0.32, 1.14));
+          const groundFill = clamp(macroN.y.negate().mul(0.45).add(0.35), 0, 1).mul(0.12).mul(vec3(0.46, 0.56, 0.34)).mul(mix(float(0.65), float(1.0), skyAo));
 
-          let col = albedo.mul(mix(uShadeTint.mul(skyFactor), uSunTint, directLit).add(groundFill));
-          const skySheen = clamp(macroN.y.mul(0.65).add(0.35), 0, 1).mul(0.075).mul(skyAo).mul(uShadeTint);
+          const deepCool = mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), skyAo));
+          const skyShade = uShadeTint.mul(deepCool).mul(skyFactor).mul(mix(float(0.74), float(1.0), smoothstep(float(0.06), float(0.70), skyAo)));
+          const sunPop = mix(float(0.92), float(1.32), pow(lobeNdl, float(1.25)).mul(pow(sunVis, float(0.80))));
+          let col = albedo.mul(mix(skyShade, uSunTint.mul(sunPop), clamp(directLit, 0, 1)).add(groundFill));
+
+          const skySheen = clamp(macroN.y.mul(0.65).add(0.35), 0, 1).mul(0.08).mul(skyAo).mul(uShadeTint);
           col = col.add(albedo.mul(skySheen));
 
-          const brightDamp = clamp(float(1.18).sub(dot(albedo, vec3(0.299, 0.587, 0.114)).mul(0.68)), float(0.38), float(1.0));
-          col = col.add(albedo.mul(vAuxCol).mul(uSunTint).mul(pow(sunVis, float(0.80))).mul(vLight.z).mul(brightDamp).mul(isLeaf));
+          const luma = dot(albedo, vec3(0.299, 0.587, 0.114));
+          const brightDamp = clamp(float(1.12).sub(luma.mul(0.82)), float(0.24), float(1.0));
+          const richAlb = mix(albedo, albedo.mul(albedo).mul(1.55), float(0.20));
+          col = col.add(richAlb.mul(vAuxCol).mul(uSunTint).mul(pow(sunVis, float(0.85))).mul(vLight.z).mul(brightDamp).mul(isLeaf));
 
-          const backAlign = pow(clamp(dot(toEye.negate(), uSun), 0, 1), float(3.0));
-          const thru = max(dot(n, uSun).negate(), float(0)).mul(0.45).add(backAlign.mul(0.85));
+          const backAlign = pow(clamp(dot(toEye.negate(), uSun), 0, 1), float(2.6));
+          const thru = max(dot(n, uSun).negate(), float(0)).mul(0.42).add(backAlign.mul(0.95));
           const transFactor = mix(trans, clamp(leafNrmSample.z.mul(1.15), 0.1, 1.0), float(0.72));
-          const skyThrough = transmittedSky(skyAo, n.y, transFactor, snowHere, uStyle2.y);
-          col = col.add(albedo.mul(vAuxCol).mul(uShadeTint).mul(skyThrough).mul(brightDamp).mul(isLeaf));
-          col = col.add(albedo.mul(vAuxCol).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.16), float(1.0), sunVis)).mul(brightDamp).mul(isLeaf).mul(0.46));
+          const skyThrough = transmittedSky(skyAo, n.y, transFactor, snowHere, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAo));
+          col = col.add(albedo.mul(vAuxCol).mul(uShadeTint).mul(deepCool).mul(skyThrough).mul(brightDamp).mul(isLeaf));
+          col = col.add(richAlb.mul(vAuxCol).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.15), float(1.0), sunVis)).mul(brightDamp).mul(isLeaf).mul(0.56));
 
           const halfV = normalize(uSun.add(toEye));
           const gloss = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHere.mul(0.85)));
@@ -6858,20 +6867,24 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const macroNV = normalize(mix(geomNV, rotLobeN, float(0.68)));
         const snowHereV = clamp(smoothstep(float(0.22), float(0.78), geomNV.y).mul(uWeather.y).mul(0.82), 0, 0.88);
         const skyFactorV = shootSky(skyAoV, clumpShade, pv2.x);
-        const skyThroughV = transmittedSky(skyAoV, geomNV.y, pv2.y, snowHereV, uStyle2.y);
-        const ndlV = clamp(dot(macroNV, uSun).mul(0.64).add(dot(geomNV, uSun).mul(0.36)).mul(0.88).add(0.12), 0, 1);
-        const directLitBaseV = ndlV.mul(mix(float(0.03), float(1.16), pow(baseSunVisV, float(1.12)))).mul(clamp(clumpShade, 0.28, 1.12));
-        const skySheenFacV = clamp(macroNV.y.mul(0.65).add(0.35), 0, 1).mul(0.075).mul(skyAoV);
-        const backAlignV = pow(clamp(dot(toEyeV.negate(), uSun), 0, 1), float(3.0));
-        const thruV = max(dot(geomNV, uSun).negate(), float(0)).mul(0.45).add(backAlignV.mul(0.85));
-        const extraSunTermV = pow(baseSunVisV, float(0.80))
+        const skyDepthV = mix(float(0.74), float(1.0), smoothstep(float(0.06), float(0.70), skyAoV));
+        const skyFactorScaledV = skyFactorV.mul(skyDepthV);
+        const skyThroughV = transmittedSky(skyAoV, geomNV.y, pv2.y, snowHereV, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAoV));
+        const lobeNdlV = clamp(dot(rotLobeN, uSun).mul(0.5).add(0.5), 0, 1);
+        const ndlV = clamp(dot(macroNV, uSun).mul(0.68).add(dot(geomNV, uSun).mul(0.32)).mul(0.92).add(0.08), 0, 1);
+        const directLitBaseV = ndlV.mul(mix(float(0.02), float(1.20), pow(baseSunVisV, float(1.14)))).mul(clamp(clumpShade, 0.32, 1.14));
+        const sunPopV = mix(float(0.92), float(1.32), pow(lobeNdlV, float(1.25)).mul(pow(baseSunVisV, float(0.80))));
+        const skySheenFacV = clamp(macroNV.y.mul(0.65).add(0.35), 0, 1).mul(0.08).mul(skyAoV);
+        const backAlignV = pow(clamp(dot(toEyeV.negate(), uSun), 0, 1), float(2.6));
+        const thruV = max(dot(geomNV, uSun).negate(), float(0)).mul(0.42).add(backAlignV.mul(0.95));
+        const extraSunTermV = pow(baseSunVisV, float(0.85))
           .mul(scatterTermV)
-          .add(thruV.mul(pv2.y).mul(mix(float(0.16), float(1.0), baseSunVisV)).mul(0.46));
+          .add(thruV.mul(pv2.y).mul(mix(float(0.15), float(1.0), baseSunVisV)).mul(0.56));
 
         const vLeafGainLayer = varying(vec4(leafGainV, leafLayerV), "vCbTwigFarLeafGainLayer");
-        const vLightFar = varying(vec4(skyFactorV, directLitBaseV, snowHereV, extraSunTermV), "vCbTwigFarLight");
+        const vLightFar = varying(vec4(skyFactorScaledV, directLitBaseV, snowHereV, extraSunTermV), "vCbTwigFarLight");
         const vAuxSheen = varying(vec4(auxColV, skySheenFacV), "vCbTwigFarAuxSheen");
-        const vSkyThrough = varying(skyThroughV, "vCbTwigFarSkyThrough");
+        const vSkyThrough = varying(vec3(skyThroughV, sunPopV, skyAoV), "vCbTwigFarSkyThrough");
 
         const leafAlbNode = texture(activeTwigLeafAlbedo, vUvShares.xy);
         twigLeafNodes.push({ node: leafAlbNode, normal: false });
@@ -6887,14 +6900,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const leafTexLin = pow(max(leafAlbSample.rgb, vec3(0)), vec3(2.2));
           const albedo = mix(mix(vAuxSheen.xyz, leafTexLin.mul(vLeafGainLayer.xyz), isLeaf), vec3(0.86, 0.9, 0.96), vLightFar.z);
           const sunCloud = world.sun3d ? world.sun3d(vWorldMask.xyz) : world.sun ? world.sun(vWorldMask.xyz.xz) : float(1);
+          const deepCool = mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), vSkyThrough.z));
+          const skyShade = uShadeTint.mul(deepCool).mul(vLightFar.x);
+          const groundFill = vec3(0.0207, 0.0252, 0.0153).mul(mix(float(0.65), float(1.0), vSkyThrough.z));
           let col = albedo.mul(
-            mix(uShadeTint.mul(vLightFar.x), uSunTint, vLightFar.y.mul(sunCloud))
-              .add(vec3(0.0207, 0.0252, 0.0153))
+            mix(skyShade, uSunTint.mul(vSkyThrough.y), clamp(vLightFar.y.mul(sunCloud), 0, 1))
+              .add(groundFill)
               .add(uShadeTint.mul(vAuxSheen.w)),
           );
-          const brightDamp = clamp(float(1.18).sub(dot(albedo, vec3(0.299, 0.587, 0.114)).mul(0.68)), float(0.38), float(1.0));
-          const through = uSunTint.mul(vLightFar.w.mul(sunCloud)).add(uShadeTint.mul(vSkyThrough));
-          col = col.add(albedo.mul(vAuxSheen.xyz).mul(through).mul(brightDamp).mul(isLeaf));
+          const luma = dot(albedo, vec3(0.299, 0.587, 0.114));
+          const brightDamp = clamp(float(1.12).sub(luma.mul(0.82)), float(0.24), float(1.0));
+          const richAlb = mix(albedo, albedo.mul(albedo).mul(1.55), float(0.20));
+          col = col.add(richAlb.mul(vAuxSheen.xyz).mul(uSunTint.mul(vLightFar.w.mul(sunCloud))).mul(brightDamp).mul(isLeaf));
+          col = col.add(albedo.mul(vAuxSheen.xyz).mul(uShadeTint.mul(deepCool).mul(vSkyThrough.x)).mul(brightDamp).mul(isLeaf));
           const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
           return vec4(seenCol, 1.0);
         })();
