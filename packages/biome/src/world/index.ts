@@ -19,3 +19,5 @@ export * from "./weatherRain.ts";
 export * from "./flightDirector.ts";
 export * from "./microDetail.ts";
 export * from "./endlessWorld.ts";
+export * from "./heroGorgeTerrain.ts";
+export * from "./heroGorgeWorld.ts";

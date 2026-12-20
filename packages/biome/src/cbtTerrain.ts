@@ -4254,9 +4254,9 @@ export class CbtTerrainRenderer {
       return null;
     }
 
-    // Choose power-of-two patch size in grid.cell units (64 m on 120..320 m grids).
+    // Choose power-of-two patch size in grid.cell units (64 m on 120..320 m grids; optional 128 for large arenas).
     const maxCells = Math.floor(Math.min(grid.width, grid.depth) / grid.cell) - 2;
-    let patchCells = 64;
+    let patchCells = detail.patchCells !== undefined && detail.patchCells >= 96 ? 128 : 64;
     while (patchCells > maxCells && patchCells > 16) patchCells >>= 1;
     const patchSize = patchCells * grid.cell;
     const patchHalf = patchSize * 0.5;

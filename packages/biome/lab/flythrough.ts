@@ -8,6 +8,12 @@ import {
   type CloudFormationId,
   type EndlessWorld,
   type EndlessWorldTelemetry,
+  HERO_GORGE_CHAPTERS,
+  type HeroGorgeChapterId,
+  HERO_GORGE_MOODS,
+  type HeroGorgeMoodId,
+  type HeroGorgeTelemetry,
+  type HeroGorgeWorld,
   PROVINCE_IDS,
   PROVINCES,
   type ProvinceId,
@@ -15,7 +21,11 @@ import {
   type SkyPresetId,
   createBiomePostPipeline,
   createEndlessWorld,
+  createHeroGorgeWorld,
 } from "../src/index.ts";
+
+type ActiveWorld = EndlessWorld | HeroGorgeWorld;
+type ActiveTelemetry = EndlessWorldTelemetry | HeroGorgeTelemetry;
 
 function showFatal(msg: string): never {
   const el = document.getElementById("fail");
@@ -54,22 +64,42 @@ async function bootFlythrough() {
     console.error("[flythrough WebGPU error]", msg);
   });
 
+  const isEndlessMode = query.get("mode") === "endless";
   let activeSeed = Number(query.get("seed")) || 202612;
   const startProvParam = query.get("province") as ProvinceId | null;
   const startProv: ProvinceId =
     startProvParam && PROVINCE_IDS.includes(startProvParam) ? startProvParam : "temperateBroadleafValley";
+  const startChapterParam = query.get("chapter") as HeroGorgeChapterId | null;
+  const startChapter: HeroGorgeChapterId =
+    startChapterParam && HERO_GORGE_CHAPTERS.some((c) => c.id === startChapterParam)
+      ? startChapterParam
+      : HERO_GORGE_CHAPTERS[0].id;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
   const defaultCloudSteps = Number(query.get("cloudSteps")) || 40;
 
-  let world: EndlessWorld = createEndlessWorld({
-    seed: activeSeed,
-    startProvince: startProv,
-    startAglM: 18,
-    scans: query.get("scans") !== "0",
-    cloudSteps: defaultCloudSteps,
-  });
+  const makeWorld = (seed: number, targetId?: string): ActiveWorld => {
+    if (isEndlessMode) {
+      return createEndlessWorld({
+        seed,
+        startProvince: (targetId as ProvinceId) ?? startProv,
+        startAglM: 18,
+        scans: query.get("scans") !== "0",
+        cloudSteps: defaultCloudSteps,
+      });
+    }
+    return createHeroGorgeWorld({
+      seed,
+      startChapter: (targetId as HeroGorgeChapterId) ?? startChapter,
+      scans: query.get("scans") !== "0",
+      cloudSteps: defaultCloudSteps,
+      enableCbt: query.get("cbt") !== "0",
+      mood: (query.get("mood") as HeroGorgeMoodId) in HERO_GORGE_MOODS ? (query.get("mood") as HeroGorgeMoodId) : undefined,
+    });
+  };
+
+  let world: ActiveWorld = makeWorld(activeSeed);
   scene.add(world.object);
 
   const post = createBiomePostPipeline(renderer, scene, camera, {
@@ -89,7 +119,7 @@ async function bootFlythrough() {
 
   const renderWithPost = (dtS: number) => {
     const pp = world.getPostParams();
-    const lowGladeBoost = 0.56 + Math.min(0.24, pp.shelterAtCam * 0.28);
+    const lowGladeBoost = 0.28 + Math.min(0.24, pp.shelterAtCam * 0.30);
     post.setSettings({ godRays: lowGladeBoost });
     post.update({
       sun: pp.sun,
@@ -105,18 +135,12 @@ async function bootFlythrough() {
     post.render();
   };
 
-  const rebuildWorld = (seed: number, provinceId?: ProvinceId) => {
+  const rebuildWorld = (seed: number, targetId?: string) => {
     post.setShadows(null);
     scene.remove(world.object);
     world.dispose();
     activeSeed = seed;
-    world = createEndlessWorld({
-      seed: activeSeed,
-      startProvince: provinceId ?? startProv,
-      startAglM: 18,
-      scans: query.get("scans") !== "0",
-      cloudSteps: defaultCloudSteps,
-    });
+    world = makeWorld(activeSeed, targetId);
     scene.add(world.object);
   };
 
@@ -134,11 +158,12 @@ async function bootFlythrough() {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
     };
+    const jumpTargets = isEndlessMode ? PROVINCE_IDS : HERO_GORGE_CHAPTERS.map((c) => c.id);
     for (let i = 0; i < cycles; i++) {
-      world.jumpToProvince(PROVINCE_IDS[i % PROVINCE_IDS.length], i % 2 === 0 ? 12 : 40);
+      world.jumpToProvince(jumpTargets[i % jumpTargets.length] as ProvinceId, i % 2 === 0 ? 12 : 34);
       world.update(renderer, camera, 1 / 60);
       renderWithPost(1 / 60);
-      rebuildWorld(activeSeed + i + 1, PROVINCE_IDS[(i + 1) % PROVINCE_IDS.length]);
+      rebuildWorld(activeSeed + i + 1, jumpTargets[(i + 1) % jumpTargets.length]);
       await world.scansReady;
     }
     world.update(renderer, camera, 1 / 60);
@@ -148,13 +173,7 @@ async function bootFlythrough() {
     scene.remove(world.object);
     world.dispose();
     const afterDisposeCounts = world.getGpuResourceCounts();
-    world = createEndlessWorld({
-      seed: activeSeed,
-      startProvince: startProv,
-      startAglM: 18,
-      scans: query.get("scans") !== "0",
-      cloudSteps: defaultCloudSteps,
-    });
+    world = makeWorld(activeSeed);
     scene.add(world.object);
     await world.scansReady;
     world.update(renderer, camera, 1 / 60);
@@ -182,13 +201,23 @@ async function bootFlythrough() {
   const btnSeed = document.getElementById("btn-seed") as HTMLButtonElement;
   const btnHud = document.getElementById("btn-hud") as HTMLButtonElement;
 
-  for (const id of PROVINCE_IDS) {
-    const opt = document.createElement("option");
-    opt.value = id;
-    opt.textContent = PROVINCES[id].label;
-    selProv.appendChild(opt);
+  if (isEndlessMode) {
+    for (const id of PROVINCE_IDS) {
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = PROVINCES[id].label;
+      selProv.appendChild(opt);
+    }
+    selProv.value = startProv;
+  } else {
+    for (const ch of HERO_GORGE_CHAPTERS) {
+      const opt = document.createElement("option");
+      opt.value = ch.id;
+      opt.textContent = ch.shortLabel;
+      selProv.appendChild(opt);
+    }
+    selProv.value = startChapter;
   }
-  selProv.value = startProv;
 
   for (const id of Object.keys(SKY_PRESETS) as SkyPresetId[]) {
     const opt = document.createElement("option");
@@ -252,14 +281,16 @@ async function bootFlythrough() {
     applyHudVis();
   });
 
-  // Curated 1-5 low-altitude moving scenic province flights
-  const SCENIC_FLIGHTS: ReadonlyArray<{ id: ProvinceId; aglM: number }> = [
-    { id: "temperateBroadleafValley", aglM: 18 },
-    { id: "pacificCathedralGorge", aglM: 22 },
-    { id: "montaneLarchAlpine", aglM: 14 },
-    { id: "mediterraneanLimestoneKarst", aglM: 12 },
-    { id: "redRockSandstoneCanyon", aglM: 12 },
-  ];
+  // Curated 1-5 low-altitude moving scenic flights
+  const SCENIC_FLIGHTS: ReadonlyArray<{ id: string; aglM: number }> = isEndlessMode
+    ? [
+        { id: "temperateBroadleafValley", aglM: 18 },
+        { id: "pacificCathedralGorge", aglM: 22 },
+        { id: "montaneLarchAlpine", aglM: 14 },
+        { id: "mediterraneanLimestoneKarst", aglM: 12 },
+        { id: "redRockSandstoneCanyon", aglM: 12 },
+      ]
+    : HERO_GORGE_CHAPTERS.map((ch) => ({ id: ch.id, aglM: ch.lowAglM }));
 
   // Keyboard & angle-space pointer-drag manual control (never snaps back to autopilot)
   const keysDown = new Set<string>();
@@ -285,10 +316,12 @@ async function bootFlythrough() {
       const next = !world.flight.autopilotEnabled;
       world.setAutopilot(next);
       syncAutopilotButton();
+    } else if (k === "m" && "cycleMood" in world) {
+      world.cycleMood();
     } else if (k >= "1" && k <= "5") {
       const slot = SCENIC_FLIGHTS[Number(k) - 1];
       if (slot) {
-        world.jumpToProvince(slot.id, slot.aglM);
+        world.jumpToProvince(slot.id as ProvinceId, slot.aglM);
         world.setAutopilot(true);
         selProv.value = slot.id;
         syncAutopilotButton();
@@ -335,7 +368,7 @@ async function bootFlythrough() {
   const statsEncodeMs: number[] = [];
   let statsFrameIdx = 0;
   let prevRafMs = 0;
-  let lastTel: EndlessWorldTelemetry = world.getTelemetry();
+  let lastTel: ActiveTelemetry = world.getTelemetry();
 
   const percentileOf = (arr: number[], p: number): number => {
     if (arr.length === 0) return 0;
@@ -422,7 +455,7 @@ async function bootFlythrough() {
     }
   };
 
-  const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): EndlessWorldTelemetry => {
+  const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): ActiveTelemetry => {
     const t0 = performance.now();
     applyManualFromInputs(dtS);
     lastTel = world.update(renderer, camera, dtS);
@@ -499,12 +532,13 @@ async function bootFlythrough() {
       }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
-    jumpToProvince: (id: ProvinceId, aglM?: number) => {
-      const a = world.jumpToProvince(id, aglM);
+    jumpToProvince: (id: string, aglM?: number) => {
+      const a = world.jumpToProvince(id as ProvinceId, aglM);
       selProv.value = id;
       for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);
       return a;
     },
+    cycleMood: () => ("cycleMood" in world ? world.cycleMood() : null),
     setCameraPose: (wx: number, wz: number, aglM: number, headingRad?: number, pitchRad?: number) => {
       world.setCameraPose(wx, wz, aglM, headingRad, pitchRad);
       for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);

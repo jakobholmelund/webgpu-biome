@@ -112,6 +112,7 @@ export interface EndlessVsmShadows {
   readonly postShadowView: BiomePostShadowView;
   readonly vsmPhysicalDepthTex: THREE.DepthTexture;
   readonly vsmPageTableTex: THREE.DataTexture;
+  readonly vsmStateAttr: THREE.StorageBufferAttribute;
   sampleVsmAt(posW: Vec3, extraBias?: Float): THREE.Node<"vec2">;
   sunAtRock(xz: Vec2, yWorld?: Float): Float;
   sunAt3d(at: Vec3, normal: Vec3): Float;
@@ -399,6 +400,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     postShadowView,
     vsmPhysicalDepthTex,
     vsmPageTableTex,
+    vsmStateAttr,
     sampleVsmAt,
     sunAtRock(xz, yWorld) {
       if (!yWorld) return float(1.0);
