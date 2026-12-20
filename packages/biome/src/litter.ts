@@ -1036,7 +1036,7 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
         const srng = makeRng(seedBase + tr.idx * 223 + 97);
         for (let k = 0; k < perTreeSnags && snags < MAX_SNAGS; k++) {
           const ang = srng() * Math.PI * 2;
-          const dist = tr.trunkR * 1.45 + srng() * Math.max(2.0, tr.crownR * 0.9);
+          const dist = tr.trunkR + 0.70 + srng() * Math.max(1.8, tr.crownR * 0.85);
           const sx = tr.x + Math.cos(ang) * dist;
           const sz = tr.z + Math.sin(ang) * dist;
           if (!inBounds(sx, sz)) continue;
@@ -1046,13 +1046,13 @@ export function createBiomeLitter(opts: CreateBiomeLitterOptions): BiomeLitter {
           const can = sampleCanopyCpu(solved.canopy, sx, sz);
           if (can.shelter < 0.32) continue;
 
-          const isLeaning = snags % 3 === 0;
-          const pitchZ = isLeaning ? 0.48 + srng() * 0.26 : -0.14 + srng() * 0.20;
           const yaw = srng() * Math.PI * 2;
-          const len = isLeaning ? 2.1 + srng() * 1.6 : 1.35 + srng() * 0.75;
-          const radS = isLeaning ? 1.8 + srng() * 1.2 : 0.68 + srng() * 0.35;
-          tmpDummy.position.set(sx, gn.height + 0.03, sz);
-          tmpDummy.rotation.set(0, yaw, pitchZ);
+          const len = 1.15 + srng() * 0.95;
+          const radS = 0.62 + srng() * 0.42;
+          const endH = sampleGridHeightNormal(grid, sx + Math.cos(yaw) * len, sz - Math.sin(yaw) * len).height;
+          const slopeZ = Math.max(-0.35, Math.min(0.35, (endH - gn.height) / Math.max(0.4, len)));
+          tmpDummy.position.set(sx, gn.height + 0.025, sz);
+          tmpDummy.rotation.set((srng() - 0.5) * 0.12, yaw, Math.atan(slopeZ) + (srng() - 0.5) * 0.07);
           tmpDummy.scale.set(len, radS, radS);
           tmpDummy.updateMatrix();
           snagMesh.setMatrixAt(snags++, tmpDummy.matrix);
