@@ -93,7 +93,7 @@ describe("Pass 5: Hero Gorge C2 Closed Wingsuit Loop", () => {
   it("keeps 0 tree/cliff collisions across all 1,024 stations and threads the basalt rock arch", () => {
     const dem = solveHeroGorgeDemCpu(202612, 256, 4);
     const ctrl = createHeroGorgeFlightController(() => dem, HERO_GORGE_CHAPTERS[0]);
-    const forest = planHeroGorgeForest(dem, 202612, 3900);
+    const forest = planHeroGorgeForest(dem, 202612);
     const cliffs = buildHeroGorgeCliffAssemblies(dem, 202612, 2200);
 
     for (const bias of [0.25, 0.75]) {

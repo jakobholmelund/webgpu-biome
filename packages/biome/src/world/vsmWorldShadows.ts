@@ -144,7 +144,20 @@ class VisibilityGuard {
   }
 }
 
-export function createEndlessVsmShadows(): EndlessVsmShadows {
+export interface EndlessVsmShadowsOptions {
+  readonly depthHalfM?: number;
+  readonly zHysteresisM?: number;
+  readonly maxDistM?: number;
+  readonly maxDirtyPagesPerFrame?: number;
+  readonly shadowTreeRangeM?: number;
+}
+
+export function createEndlessVsmShadows(options: EndlessVsmShadowsOptions = {}): EndlessVsmShadows {
+  const depthHalfM = options.depthHalfM ?? 640;
+  const zHysteresisM = options.zHysteresisM ?? 440;
+  const maxDistM = options.maxDistM ?? 150;
+  const maxDirtyPagesPerFrame = options.maxDirtyPagesPerFrame ?? 2;
+  const shadowTreeRangeM = options.shadowTreeRangeM ?? 175;
   const vsmPhysicalDepthTex = new THREE.DepthTexture(VSM_PHYS_TEX_W, VSM_PHYS_TEX_H);
   vsmPhysicalDepthTex.type = THREE.FloatType;
   vsmPhysicalDepthTex.generateMipmaps = false;
@@ -196,9 +209,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
   const uVsmBasisV = uniform(new THREE.Vector3(0, 0, 1));
   const uVsmCamPos = uniform(new THREE.Vector3(0, 0, 0));
   const uSunDir = uniform(new THREE.Vector3(0.4, 0.7, 0.4).normalize());
-  const ENDLESS_VSM_DEPTH_HALF = 640;
-  const ENDLESS_VSM_Z_HYSTERESIS = 440;
-  const uVsmDepth = uniform(new THREE.Vector4(ENDLESS_VSM_DEPTH_HALF, 1 / (2 * ENDLESS_VSM_DEPTH_HALF), 0, 0));
+  const uVsmDepth = uniform(new THREE.Vector4(depthHalfM, 1 / (2 * depthHalfM), 0, 0));
   const uVsmOrigins = VSM_HALF_EXTENTS.map((_, i) =>
     uniform(new THREE.Vector4(-64, -64, VSM_PAGE_SIZES_M[i], 1 / VSM_PAGE_SIZES_M[i])),
   );
@@ -209,7 +220,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     ...DEFAULT_VSM_DETAIL,
     enabled: true,
     dynamicMode: "static",
-    maxDirtyPagesPerFrame: 2,
+    maxDirtyPagesPerFrame,
     canopyTransmittance: true,
   };
 
@@ -386,8 +397,8 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       const backend = renderer.backend as unknown as { device?: GPUDevice } | undefined;
       if (!backend?.device) return null;
       vsmRenderer = new BiomeVsmRenderer(backend.device, {
-        depthHalfM: ENDLESS_VSM_DEPTH_HALF,
-        zAnchorHysteresisM: ENDLESS_VSM_Z_HYSTERESIS,
+        depthHalfM,
+        zAnchorHysteresisM: zHysteresisM,
       });
       if (pendingCasters) {
         vsmRenderer.setDynamicCasters(pendingCasters, pendingStride);
@@ -404,11 +415,12 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
     sampleVsmAt,
     sunAtRock(xz, yWorld) {
       if (!yWorld) return float(1.0);
-      const s = sampleVsmAt(vec3(xz.x, yWorld.add(0.18), xz.y), float(0.0022));
+      const s = sampleVsmAt(vec3(xz.x, yWorld.add(0.10), xz.y), float(0.0016));
       return mix(float(1.0), s.x, s.y);
     },
     sunAt3d(at, normal) {
-      const s = sampleVsmAt(at.add(normal.mul(0.08)).add(uSunDir.mul(0.03)), float(0.0018));
+      const ndotl = clamp(dot(normal, uSunDir), float(0.25), float(1.0));
+      const s = sampleVsmAt(at.add(normal.mul(float(0.06).div(ndotl))).add(uSunDir.mul(0.03)), float(0.0014));
       return mix(float(1.0), s.x, s.y);
     },
     setDynamicCasters(trees, stride) {
@@ -490,9 +502,9 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       camera.updateMatrixWorld(false);
       camera.getWorldPosition(_camPos);
 
-      const effDetail = burstFrames > 0 ? { ...vsmDetail, maxDirtyPagesPerFrame: 16 } : vsmDetail;
+      const effDetail = burstFrames > 0 ? { ...vsmDetail, maxDirtyPagesPerFrame: Math.max(maxDirtyPagesPerFrame, 24) } : vsmDetail;
       if (burstFrames > 0) burstFrames--;
-      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed, 150);
+      const prep = vsm.beginFrame(camera, _sunVec, sampleGroundYLocal, effDetail, windSpeed, maxDistM);
 
       if (prep.batches.length > 0) {
         const visGuard = new VisibilityGuard();
@@ -519,7 +531,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
           trees.detail.nearPx = 520;
           trees.detail.farPx = 180;
           trees.detail.impostorPx = 36;
-          trees.detail.range = 175;
+          trees.detail.range = shadowTreeRangeM;
           rocks.detail.rangeScale = 1.6;
           rocks.detail.minScreenPx = 1.5;
           rocks.detail.frustumCull = true;
@@ -581,7 +593,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
               batchCenter: batch.batchCenter,
               halfBatchWidth: 4 * batch.pageSize,
               reversedDepth,
-              depthHalfM: ENDLESS_VSM_DEPTH_HALF,
+              depthHalfM,
               outViewProj: _batchVP,
             });
             renderer.autoClear = true;
@@ -589,7 +601,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
             renderer.clear();
             renderer.render(worldObject, vsm.vsmOrthoCamera);
             renderer.setRenderTarget(prevRt);
-            if (renderExtraShadowBatch && batch.clip >= 2 && batch.clip <= 3) {
+            if (renderExtraShadowBatch) {
               renderExtraShadowBatch(vsm.vsmScratchDepthTex, vsm.vsmOrthoCamera, reversedDepth, batch.clip);
             }
 
@@ -651,7 +663,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       uSunDir.value.set(basis.sunDir[0], basis.sunDir[1], basis.sunDir[2]).normalize();
       uVsmBasisU.value.set(basis.basisU[0], basis.basisU[1], basis.basisU[2]);
       uVsmBasisV.value.set(basis.basisV[0], basis.basisV[1], basis.basisV[2]);
-      uVsmDepth.value.set(basis.zAnchor + ENDLESS_VSM_DEPTH_HALF, 1 / (2 * ENDLESS_VSM_DEPTH_HALF), 1, 0);
+      uVsmDepth.value.set(basis.zAnchor + depthHalfM, 1 / (2 * depthHalfM), 1, 0);
       for (let c = 0; c < uVsmOrigins.length; c++) {
         uVsmOrigins[c].value.set(
           vsm.manager.originsU[c],
@@ -711,7 +723,7 @@ export function createEndlessVsmShadows(): EndlessVsmShadows {
       }
 
       const vsmMarkGpu = backend?.get?.(vsmRenderer.vsmMarkDepthTex)?.texture ?? null;
-      vsmRenderer.dispatchMarkPages(vsmMarkGpu, camera, reversedDepth, false, 150);
+      vsmRenderer.dispatchMarkPages(vsmMarkGpu, camera, reversedDepth, false, maxDistM);
     },
     getMarkDepthTexture() {
       return !disposed && vsmRenderer ? vsmRenderer.vsmMarkDepthTex : null;

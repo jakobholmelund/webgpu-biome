@@ -330,6 +330,7 @@ export {
   type SkyPresetSpec,
   bakeHeroGorgeDemGpu,
   bakeHeroGorgeFlowField,
+  bakeHeroGorgeMacroShadow,
   buildGorgeSkylineTable,
   buildHeroGorgeCliffAssemblies,
   buildHeroGorgeRiverRibbon,

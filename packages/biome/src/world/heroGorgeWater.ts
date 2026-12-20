@@ -447,6 +447,7 @@ export function createHeroGorgeWater(opts: {
   seed: number;
   noiseTex: THREE.Texture;
   heightTex: THREE.Texture;
+  macroShadowTex: THREE.Texture;
   vsmShadows: EndlessVsmShadows;
   groundHeightTex: (xz: Vec2) => Float;
   skyAt: (xz: Vec2) => Float;
@@ -455,7 +456,7 @@ export function createHeroGorgeWater(opts: {
   air: (col: Vec3, at: Vec3) => Vec3;
   scans?: boolean;
 }): HeroGorgeWaterSystem {
-  const { dem, seed, noiseTex, heightTex, vsmShadows } = opts;
+  const { dem, seed, noiseTex, heightTex, macroShadowTex } = opts;
   const scansEnabled = opts.scans !== false;
   const net = getHeroGorgeRiverNetwork();
 
@@ -630,10 +631,7 @@ export function createHeroGorgeWater(opts: {
     const ndv = clamp(dot(N, V), float(0.01), float(1.0));
     const fresnel = clamp(float(0.03).add(float(0.93).mul(pow(float(1.0).sub(ndv), float(4.6)))), float(0.03), float(0.96));
 
-    // Smooth terrain heightfield self-shadowing across `heightTex` + `BeerShadowMap` cloud shadow.
-    // (`waterMesh` is outside `terrain.depthScene`, so per-page VSM lookup on water produces
-    //  missing/mismatched 4 m x 4 m squares — stretched to 4 m x 17 m at grazing 13.5° sun!)
-    void vsmShadows;
+    // Unified canyon-wall shadow + resident-gated VSM (arch & bank trees) falling back smoothly to baked tree shadow.
     const evalWaterSun = (stepDist: number, k: number) => {
       const sp = wp.add(uSunDir.mul(stepDist));
       const sUv = clamp(
@@ -649,6 +647,9 @@ export function createHeroGorgeWater(opts: {
       .mul(evalWaterSun(82, 18.0))
       .mul(evalWaterSun(155, 28.0))
       .mul(evalWaterSun(260, 42.0));
+    const mShadW = texture(macroShadowTex, demUv).level(float(0));
+    const canyonWaterSun = min(tSunW, mShadW.g);
+    const waterCasterSun = mShadW.r;
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
     const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
     const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
@@ -656,7 +657,7 @@ export function createHeroGorgeWater(opts: {
     bsmNodes.push(bsmNode);
     const bsmRaw = bsmNode.level(float(0));
     const cloudVis = mix(float(1.0), mix(float(0.46), float(1.0), exp(bsmRaw.z.mul(-0.42))), uBsmParams.w);
-    const sunVis = tSunW.mul(cloudVis);
+    const sunVis = canyonWaterSun.mul(waterCasterSun).mul(cloudVis);
 
     // Beer-Lambert crystalline emerald-obsidian gorge water absorption + sharp dual-layer shallow solar caustics!
     const absorb = exp(depth.negate().mul(vec3(1.55, 0.62, 0.50)));

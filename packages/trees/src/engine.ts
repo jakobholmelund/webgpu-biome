@@ -2625,12 +2625,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const col = floor(float(vIdx).div(uCambiumVolPack.x).add(1e-3));
     const offset = vec3(col.mul(16), 0, float(vIdx).sub(col.mul(uCambiumVolPack.x)).mul(16));
     const dims = uCambiumVolPack.yzw;
-    const texel = clamp(pGrown.sub(lo.xyz).div(max(span.xyz, vec3(1e-3))).mul(vec3(16, 16, 16)), vec3(0.5), vec3(15.5, 15.5, 15.5)).add(offset);
+    const normP = pGrown.sub(lo.xyz).div(max(span.xyz, vec3(1e-3)));
+    const inBoxY = smoothstep(float(-0.18), float(0.04), normP.y).mul(float(1).sub(smoothstep(float(0.98), float(1.18), normP.y)));
+    const inBoxXZ = smoothstep(float(-0.22), float(0.02), min(normP.x, normP.z)).mul(float(1).sub(smoothstep(float(0.98), float(1.22), max(normP.x, normP.z))));
+    const texel = clamp(normP.mul(vec3(16, 16, 16)), vec3(0.5), vec3(15.5, 15.5, 15.5)).add(offset);
     const uvw = texel.div(dims);
     const sunSample = texture3D(cambiumVolSunTex, uvw, float(0));
     const metaSample = texture3D(cambiumVolMetaTex, uvw, float(0));
     return {
-      hasVol: lo.w,
+      hasVol: lo.w.mul(inBoxY).mul(inBoxXZ),
       volSun: clamp(dot(sunSample, sunW), float(0.02), float(1.0)),
       volSky: metaSample.x,
       crownDepth: metaSample.y,
@@ -3244,7 +3247,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             : float(1);
           const impEff = min(impRaw, cbDistImp);
           const farEff = min(far, impEff);
-          const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.0));
+          const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.2));
           const cbDistNear = activeCambiumTwigs
             ? select(
                 uShadowPass.greaterThan(0.5).or(uDrawLeaves.lessThan(0.5)),
@@ -4007,7 +4010,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const isOwner = hasPromSlot
           .and(abs(pHdr.w.sub(tidF.add(1.0))).lessThan(0.5))
           .and(abs(pMetaX.sub(tidF.add(1.0))).lessThan(0.5));
-        const distFade = cap <= TREE_BONE_PROMOTED ? float(1) : smoothstep(float(42.0), float(34.0), f0.w);
+        const distFade = cap <= TREE_BONE_PROMOTED ? float(1) : smoothstep(float(68.0), float(50.0), f0.w);
         const promW = select(isOwner, distFade.mul(clamp(f2.w, float(0), float(1))), float(0));
         If(promW.greaterThan(0.999), () => {
           const resP = evalPromotedPoseFn(pSlot, vIdxF, pVar, aBone) as unknown as { element: (col: number) => Vec3 };
@@ -5697,13 +5700,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const ringsPx = fwidth(vBark.z.mul(select(vPalm.x.greaterThan(1.5), float(48 / 6.283), float(15 / 6.283))));
       const ringed = vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5));
       const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
-      const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(0.42)), uStyle3.z));
+      const barkMix = clamp(uStyle3.z, float(0), float(1));
+      const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(real ? 0.85 : 0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(real ? 0.20 : 0.42)), barkMix));
       const patch = sin(round.mul(7).add(vBark.z.mul(4.3))).mul(sin(round.mul(4).sub(vBark.z.mul(6.1)))).mul(0.22).add(sin(vBark.z.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(vBark.z.mul(27.1)))).mul(0.16)).add(0.5);
       const inFurrow = float(1).sub(smoothstep(float(-0.4), float(0.7), ridge));
       const where = patch.mul(0.6).add(inFurrow.mul(0.4));
       const realMix = smoothstep(float(1).sub(vMoss.w), float(1.18).sub(vMoss.w), where);
-      const cover = mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, uStyle3.z);
-      const moss = vMoss.xyz.mul(mix(float(1), patch.mul(0.5).add(0.75), uStyle3.z));
+      const cover = clamp(mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, barkMix), float(0), float(1));
+      const moss = vMoss.xyz.mul(mix(float(1), patch.mul(0.5).add(0.75), barkMix));
       const woodAndMoss = mix(vCol.mul(furrows), moss, cover);
       const lichenPatch = sin(round.mul(11).add(vBark.z.mul(7.3))).mul(cos(round.mul(5).sub(vBark.z.mul(9.1)))).mul(0.28).add(sin(vBark.z.mul(29).add(round.mul(37))).mul(0.22)).add(0.5);
       const lichenHere = smoothstep(float(1.02).sub(vLichen.w.mul(0.7)), float(1.16).sub(vLichen.w.mul(0.7)), lichenPatch).mul(smoothstep(float(0.0), float(0.75), ridge)).mul(float(1).sub(cover));
@@ -5931,8 +5935,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const grooveFoot = clamp(fMeta.y.sub(fPos.z).div(max(fMeta.y.mul(0.08), float(1e-3))), float(0), float(1)).mul(low).mul(float(1).sub(ribbon));
     const groove = mix(mix(grooveOld, grooveStump, stumpRegion), grooveFoot, footW);
     // (Darker at its foot, in the grass and its own shade, with warm sky/ground-bounce fill so shaded bark keeps grain relief.)
-    const collar = mix(float(0.68), float(1), smoothstep(float(0), float(0.28), aboveGround));
-    const foot = mix(float(0.72), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.36)));
+    const collar = mix(float(0.80), float(1), smoothstep(float(0), float(0.28), aboveGround));
+    const foot = mix(float(0.82), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.24)));
     const woodSky = max(C.sky, float(real ? 0.28 : 0.45));
     const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
@@ -5949,7 +5953,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       .mul(uThrough.w.mul(T.srow(3).w).mul(1.6))
       .mul(float(1).sub(deadStub.mul(0.85)));
     // (A painter's moss a soft yellow-green; a real one darker, olive.)
-    const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
+    const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), clamp(uStyle3.z, float(0), float(1)));
     // Seam-free bark-furrow radial vertex displacement on close scanned trunks & buttressed feet (`t === 0`),
     // using the exact dual-axis wrap UVs & stochastic band hashing as `shadeScannedWood`.
     let scannedFrame: {
@@ -5991,7 +5995,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         .mul(float(1).sub(deadStub))
         .mul(float(1).sub(hideProcRoot))
         .mul(smoothstep(float(-0.02), float(0.01), aWood.w))
-        .mul(float(1).sub(smoothstep(float(14.0), float(26.0), length(cameraPosition.sub(at)))))
+        .mul(float(1).sub(smoothstep(float(20.0), float(38.0), length(cameraPosition.sub(at)))))
         .mul(mix(float(0.35), float(1.0), T.srow(3).w))
         .mul(clamp(uStyle3.z, float(0), float(1.5)))
         .mul(layerSeamFade)
@@ -6426,7 +6430,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const mossAmount = clamp(facesUp.mul(mix(float(0.45), float(1), away)).add(low.mul(mix(float(0.3), float(1), away)).mul(0.75)).add(collarMoss), 0, 1)
       .mul(smoothstep(float(0.015), float(0.05), rad))
       .mul(uThrough.w.mul(T.srow(3).w).mul(1.6));
-    const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), uStyle3.z);
+    const mossAlbedo = mix(vec3(0.2, 0.3, 0.06), vec3(0.075, 0.1, 0.028), clamp(uStyle3.z, float(0), float(1)));
 
     mat.positionNode = hoisted(T, at);
     if (scanned) {
@@ -6588,7 +6592,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       select(
         uShadowPass.greaterThan(0.5),
         select(dist.lessThan(18.0), uint(2), uint(4)),
-        select(dist.lessThan(46.0), uint(1), select(dist.lessThan(92.0), uint(2), uint(4))),
+        select(dist.lessThan(82.0), uint(1), select(dist.lessThan(124.0), uint(2), uint(4))),
       ).toConst();
 
     const treeGather = Fn(() => {
@@ -6626,7 +6630,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             });
           };
           if (setup.instanced) appendNear();
-          else If(dist.lessThan(32.0), appendNear).Else(() => {
+          else If(dist.lessThan(56.0), appendNear).Else(() => {
             const baseSlot = atomicAdd(expandStateStore.element(uint(1)), chunksNeeded);
             namedUIntLoop("cf", chunksNeeded, (cf) => {
               If(baseSlot.add(cf).lessThan(uint(farMaxChunks)), () => {
@@ -6668,8 +6672,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           If(localTwig.lessThan(uint(vw.y)), () => {
             const globalTwig = uint(vw.x).add(localTwig);
             const seedVar = cambiumTwigsR.element(globalTwig.mul(uint(5)).add(uint(2))).w;
-            const fade0 = smoothstep(float(18.0), float(10.0), dist);
-            const fade1 = smoothstep(float(46.0), float(30.0), dist);
             const spIdx = uint(vw.w);
             const S14 = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(14)));
             const bucket = uint(vw.z);
@@ -6710,27 +6712,34 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 emitLod(2, float(1.52), S14.z);
               });
             }).Else(() => {
-              // Continuous per-twig jittered sub-group tapering so integer stride steps (46 m, 92 m)
-              // happen ONLY after dropped twigs have smoothly scaled to zero, with area-preserving growth.
+              // Continuous per-twig jittered sub-group tapering & area-preserving dual-emit LOD cross-fade:
+              // keeps 100% of shoots at scale 1.0 across 0..54 m with zero thinning or prototype swaps close up.
               const jitter = seedVar.sub(0.5).mul(6.0);
               const isOdd = localTwig.bitAnd(uint(1)).notEqual(uint(0));
               const isPairOdd = localTwig.bitAnd(uint(2)).notEqual(uint(0));
-              const wOdd = float(1.0).sub(smoothstep(float(25.0).add(jitter), float(41.0).add(jitter), dist));
-              const wPair = float(1.0).sub(smoothstep(float(56.0).add(jitter), float(86.0).add(jitter), dist));
+              const wOdd = float(1.0).sub(smoothstep(float(54.0).add(jitter), float(78.0).add(jitter), dist));
+              const wPair = float(1.0).sub(smoothstep(float(86.0).add(jitter), float(118.0).add(jitter), dist));
               const subKeep = select(isOdd, wOdd, select(isPairOdd, wPair, float(1.0)));
-              const comp1 = mix(float(1.0), float(1.36), smoothstep(float(25.0), float(41.0), dist));
-              const comp2 = mix(comp1, float(1.82), smoothstep(float(56.0), float(86.0), dist));
-              const compFar = mix(comp2, float(2.05), smoothstep(float(92.0), float(148.0), dist));
+              const comp1 = mix(float(1.0), float(1.36), smoothstep(float(54.0), float(78.0), dist));
+              const comp2 = mix(comp1, float(1.82), smoothstep(float(86.0), float(118.0), dist));
+              const compFar = mix(comp2, float(2.02), smoothstep(float(122.0), float(160.0), dist));
               const finalScale = compFar.mul(subKeep);
               If(finalScale.greaterThan(0.01), () => {
-                If(dist.lessThan(18.0).and(seedVar.lessThan(fade0)), () => {
-                  emitLod(0, finalScale, S14.x);
+                const d0 = mix(float(5.5), float(11.5), seedVar);
+                const t0 = smoothstep(d0.add(2.0), d0.sub(2.0), dist);
+                const d1 = mix(float(58.0), float(84.0), seedVar);
+                const t1 = smoothstep(d1.add(4.5), d1.sub(4.5), dist);
+                const w0 = t0;
+                const w1 = max(float(0.0), min(float(1.0).sub(t0), t1));
+                const w2 = float(1.0).sub(t1);
+                If(w0.greaterThan(0.005), () => {
+                  emitLod(0, finalScale.mul(sqrt(w0)), S14.x);
                 });
-                If(dist.lessThan(46.0).and(seedVar.greaterThanEqual(fade0)).and(seedVar.lessThan(fade1)), () => {
-                  emitLod(1, finalScale, S14.y);
+                If(w1.greaterThan(0.005), () => {
+                  emitLod(1, finalScale.mul(sqrt(w1)), S14.y);
                 });
-                If(dist.greaterThanEqual(30.0).and(seedVar.greaterThanEqual(fade1)), () => {
-                  emitLod(2, finalScale, S14.z);
+                If(w2.greaterThan(0.005), () => {
+                  emitLod(2, finalScale.mul(sqrt(w2)), S14.z);
                 });
               });
             });
@@ -6933,10 +6942,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           .mul(scatterTermV)
           .add(thruV.mul(pv2.y).mul(mix(float(0.15), float(1.0), baseSunVisV)).mul(0.56));
 
+        const halfVV = normalize(uSun.add(toEyeV));
+        const glossV = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHereV.mul(0.85)));
+        const specTermV = pow(max(dot(macroNV, halfVV), float(0)), float(18.0)).mul(glossV).mul(baseSunVisV);
+
         const vLeafGainLayer = varying(vec4(leafGainV, leafLayerV), "vCbTwigFarLeafGainLayer");
         const vLightFar = varying(vec4(skyFactorScaledV, directLitBaseV, snowHereV, extraSunTermV), "vCbTwigFarLight");
         const vAuxSheen = varying(vec4(auxColV, skySheenFacV), "vCbTwigFarAuxSheen");
-        const vSkyThrough = varying(vec3(skyThroughV, sunPopV, skyAoV), "vCbTwigFarSkyThrough");
+        const vSkyThrough = varying(vec4(skyThroughV, sunPopV, skyAoV, specTermV), "vCbTwigFarSkyThrough");
 
         const leafAlbNode = texture(activeTwigLeafAlbedo, vUvShares.xy);
         twigLeafNodes.push({ node: leafAlbNode, normal: false });
@@ -6965,6 +6978,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const richAlb = mix(albedo, albedo.mul(albedo).mul(1.55), float(0.20));
           col = col.add(richAlb.mul(vAuxSheen.xyz).mul(uSunTint.mul(vLightFar.w.mul(sunCloud))).mul(brightDamp).mul(isLeaf));
           col = col.add(albedo.mul(vAuxSheen.xyz).mul(uShadeTint.mul(deepCool).mul(vSkyThrough.x)).mul(brightDamp).mul(isLeaf));
+          col = col.add(uSunTint.mul(vSkyThrough.w.mul(sunCloud).mul(isLeaf)));
           const seenCol = vAirAdd && vAirMul ? col.mul(vAirMul).add(vAirAdd) : col;
           return vec4(seenCol, 1.0);
         })();

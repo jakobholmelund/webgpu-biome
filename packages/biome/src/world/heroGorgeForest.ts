@@ -181,7 +181,7 @@ const HERO_GORGE_GRASS_SPECIES: readonly GrassSpecies[] = [
 export function planHeroGorgeForest(
   dem: HeroGorgeDem,
   seed: number,
-  targetTrees = 3900,
+  targetTrees = 4900,
 ): HeroGorgeForestPlan {
   const species = resolveHeroGorgeTreeSpecies();
   const net = getHeroGorgeRiverNetwork();
@@ -221,7 +221,7 @@ export function planHeroGorgeForest(
     score: number;
   }
   const candidates: TreeCand[] = [];
-  const gridStep = 13.5;
+  const gridStep = 12.3;
   for (let gz = -limit; gz <= limit; gz += gridStep) {
     for (let gx = -limit; gx <= limit; gx += gridStep) {
       const h0 = hash2(gx * 0.083, gz * 0.071, seed + 17);
@@ -247,7 +247,7 @@ export function planHeroGorgeForest(
       const groveCluster = fbm2(wx * 0.015, wz * 0.015, seed + 193, 2);
       const nearBench = r.edgeDist < 185;
       const ridgeOpen = elev > 145 && groveCluster < 0.30 ? 0.55 : 1.0;
-      const keepProb = (slope > 0.95 ? 0.54 : slope > 0.65 ? 0.78 : nearBench ? 0.95 : elev > 145 ? 0.84 : 0.90) * ridgeOpen;
+      const keepProb = (slope > 0.95 ? 0.68 : slope > 0.55 ? 0.86 : nearBench ? 0.95 : elev > 145 ? 0.86 : 0.90) * ridgeOpen;
       if (h2 > keepProb * (0.72 + 0.45 * grove + 0.25 * groveCluster)) continue;
 
       // Ecological species zoning (riparian -> cathedral cedar nave -> subalpine rim)
@@ -298,6 +298,7 @@ export function planHeroGorgeForest(
           crownRadius: sp.crownRadius * sz * crownAspect,
           crownBase: sp.crownBase * sz,
           trunkRadius: sp.trunkRadius * sz,
+          ownRoots: slope < 0.24,
           seed: (seed + Math.floor(h0 * 100000) + candidates.length * 37) >>> 0,
         },
         score,
@@ -673,7 +674,7 @@ export async function createHeroGorgeForest(opts: {
   const scansEnabled = opts.scans !== false;
 
   const [plan, customTreeMeshes] = await Promise.all([
-    Promise.resolve().then(() => planHeroGorgeForest(dem, seed, opts.targetTrees ?? 3900)),
+    Promise.resolve().then(() => planHeroGorgeForest(dem, seed, opts.targetTrees ?? 4900)),
     loadHeroGorgeVoxelBundle(),
   ]);
 
@@ -705,10 +706,10 @@ export async function createHeroGorgeForest(opts: {
   trees.detail.farMode = "impostor";
   trees.detail.windMode = "skeleton";
   trees.detail.occlusion = "depth";
-  trees.detail.nearPx = 175;
-  trees.detail.farPx = 68;
-  trees.detail.impostorPx = 38;
-  trees.detail.band = 0.34;
+  trees.detail.nearPx = 140;
+  trees.detail.farPx = 92;
+  trees.detail.impostorPx = 40;
+  trees.detail.band = 0.36;
   trees.detail.range = HERO_GORGE_TREE_FAR_RANGE_M;
   trees.style.bark = 1.45;
   trees.style.moss = 0.72;

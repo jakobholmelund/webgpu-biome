@@ -4,6 +4,7 @@ import {
   HERO_GORGE_CHAPTERS,
   HERO_GORGE_EROSION_WGSL,
   HERO_GORGE_NO_WATER_Y,
+  bakeHeroGorgeMacroShadow,
   buildHeroGorgeCliffAssemblies,
   getHeroGorgeRiverNetwork,
   solveHeroGorgeDemCpu,
@@ -69,5 +70,36 @@ describe("Pass 1: Hero Gorge Terrain, Hydrology & 3D Cliff Assemblies", () => {
     const texMatches = HERO_GORGE_EROSION_WGSL.match(/texture_2d<|texture_storage_2d</g) ?? [];
     assert.ok(storageMatches.length <= 8, `storage buffers ${storageMatches.length} > 8`);
     assert.ok(texMatches.length <= 16, `textures ${texMatches.length} > 16`);
+  });
+
+  it("bakeHeroGorgeMacroShadow captures canyon-wall shadows, 3D ceiling, and directional tree shadows", () => {
+    const dem = solveHeroGorgeDemCpu(202612, 256, 4);
+    const res = 256;
+    const sunDir: [number, number, number] = [-0.55, 0.24, -0.80]; // low grazing sun
+    // Place one synthetic emergent tree on an open bench at (-400, -400)
+    const tx = -400;
+    const tz = -400;
+    const ty = dem.sampleHeight(tx, tz);
+    const fakeTree = new Float32Array([tx, ty, tz, 0, 42, 12, 6, 0.8, 0, 0]);
+    const data = bakeHeroGorgeMacroShadow(dem, fakeTree, sunDir, res);
+    assert.equal(data.length, res * res * 4);
+
+    let minG = 255;
+    let maxG = 0;
+    let maxB = 0;
+    let minR = 255;
+    for (let i = 0; i < res * res; i++) {
+      const r = data[i * 4];
+      const g = data[i * 4 + 1];
+      const b = data[i * 4 + 2];
+      if (r < minR) minR = r;
+      if (g < minG) minG = g;
+      if (g > maxG) maxG = g;
+      if (b > maxB) maxB = b;
+    }
+    assert.ok(minG < 80, `expected deep canyon-wall shadow (G < 80), got minG=${minG}`);
+    assert.ok(maxG > 230, `expected sunlit crests (G > 230), got maxG=${maxG}`);
+    assert.ok(maxB > 25, `expected non-zero 3D shadow ceiling (B > 25), got maxB=${maxB}`);
+    assert.ok(minR < 200, `expected projected directional tree shadow (R < 200), got minR=${minR}`);
   });
 });

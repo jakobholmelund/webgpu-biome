@@ -231,7 +231,10 @@ function chapterOf(id: string | undefined): HeroGorgeChapterSpec {
   return HERO_GORGE_CHAPTERS.find((c) => c.id === id) ?? HERO_GORGE_CHAPTERS[0];
 }
 
-function makeEmptyShadowAdapter(vsm: EndlessVsmShadows): { adapter: BiomeShadows; dispose(): void } {
+function makeEmptyShadowAdapter(
+  vsm: EndlessVsmShadows,
+  getTerrain: () => HeroGorgeTerrainSystem,
+): { adapter: BiomeShadows; dispose(): void } {
   const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
   dummyTex.minFilter = dummyTex.magFilter = THREE.LinearFilter;
   dummyTex.needsUpdate = true;
@@ -268,9 +271,9 @@ function makeEmptyShadowAdapter(vsm: EndlessVsmShadows): { adapter: BiomeShadows
     vsmDebugMode: 0,
     bounds: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
     resolution: 1,
-    groundSunAt: (xz, yWorld) => vsm.sunAtRock(xz, yWorld),
-    treeSunAt3d: (at) => vsm.sunAt3d(at, vec3(0, 1, 0)),
-    floraSunAt3d: (at, n) => vsm.sunAt3d(at, n ?? vec3(0, 1, 0)),
+    groundSunAt: (xz, yWorld) => getTerrain().groundSunAt(xz, yWorld),
+    treeSunAt3d: (at) => getTerrain().macroSun3d(at).mul(vsm.sunAt3d(at, vec3(0, 1, 0))),
+    floraSunAt3d: (at, n) => getTerrain().macroSun3d(at).mul(vsm.sunAt3d(at, n ?? vec3(0, 1, 0))),
     woodSunAt3d: (at, n) => vsm.sunAt3d(at, n ?? vec3(0, 1, 0)),
     vsmDebugColorAt: () => new THREE.Vector4(0, 0, 0, 0) as unknown as THREE.Node<"vec4">,
     obstacleAt: () => 0 as unknown as THREE.Node<"float">,
@@ -334,12 +337,27 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   let gpuDemReady = false;
 
   const noiseTex = makeSharedNoiseTexture(128);
-  const atmosphere = createAtmosphere();
-  const vsmShadows: EndlessVsmShadows = createEndlessVsmShadows();
-  const shadowAdapter = makeEmptyShadowAdapter(vsmShadows);
+  const atmosphere = createAtmosphere({
+    turbidity: 1.45,
+    mie: 0.40,
+    mieAnisotropy: 0.64,
+    hazeScaleHeight: 1400,
+    groundElevation: 45,
+    aerialStrength: 0.38,
+    sunIntensity: 0.78,
+  });
+  const vsmShadows: EndlessVsmShadows = createEndlessVsmShadows({
+    depthHalfM: 280,
+    zHysteresisM: 180,
+    maxDistM: 290,
+    maxDirtyPagesPerFrame: 6,
+    shadowTreeRangeM: 295,
+  });
+  let terrain!: HeroGorgeTerrainSystem;
+  const shadowAdapter = makeEmptyShadowAdapter(vsmShadows, () => terrain);
   const sky: EndlessVolumetricSky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 34 });
 
-  // Initial blank canopy field (populated cleanly in Pass 2 with real 4,800-tree Cambium stand!)
+  // Initial blank canopy field (populated cleanly in Pass 2 with real 4,900-tree Cambium stand!)
   const canopy: BiomeCanopy = createCanopyMap(
     bakeCanopyCpu({
       bounds: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
@@ -349,7 +367,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     }),
   );
 
-  let terrain: HeroGorgeTerrainSystem = createHeroGorgeTerrainSystem(dem, {
+  terrain = createHeroGorgeTerrainSystem(dem, {
     noiseTex,
     vsmShadows,
     canopy,
@@ -672,6 +690,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           seed,
           noiseTex,
           heightTex: terrain.heightTex,
+          macroShadowTex: terrain.macroShadowTex,
           vsmShadows,
           groundHeightTex: terrain.substrate.sampleHeightTex,
           skyAt: (xz) => canopy.skyAt(xz),
@@ -682,7 +701,16 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         });
         object.add(water.group);
       }
-      await Promise.all([terrain.scansReady, cbtBridge.ready, clusterBridge.ready]);
+      getCurrentSunSpec();
+      terrain.updateMacroShadow(_sunVec, forest ? forest.plan.packedTrees : null);
+      await Promise.all([
+        terrain.scansReady,
+        cbtBridge.ready,
+        clusterBridge.ready,
+        forest ? forest.trees.ready : Promise.resolve(true),
+        forest ? forest.flora.ready : Promise.resolve(true),
+        forest ? forest.rocks.ready : Promise.resolve(true),
+      ]);
       syncCamera(camera);
     },
 
@@ -728,6 +756,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         cloudMidM: 3600,
       });
       terrain.setLighting(_sunVec, _sunTint, _shadeTint, _skyZen, timeS, mood.wetness);
+      terrain.updateMacroShadow(_sunVec, forest ? forest.plan.packedTrees : null);
       const localRiver = queryHeroGorgeRiver(flight.worldX, flight.worldZ, riverNet);
       terrain.setWaterInfo(localRiver.waterY);
 
@@ -801,7 +830,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         canopyTex: canopy.canopyTex,
         canopyBoundsLocal: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
         sampleCanopyShelterLocal: (lx, lz) => canopy.sampleCpu(lx, lz).shelter,
-        sampleGroundYLocal: (lx, lz) => dem.sampleHeight(lx, lz),
+        sampleGroundYLocal: (lx, lz) => Math.max(dem.sampleHeight(lx, lz), dem.sampleWaterY(lx, lz)),
         hiddenObjects: [
           sky.skyMesh,
           terrain.group,
@@ -885,7 +914,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             sunIntensity: preset.sunIntensity,
             betaExt: [0.00028, 0.00034, 0.00046],
             mieAnisotropy: 0.72,
-            useShadowMap: false,
+            useShadowMap: true,
+            shadowArea: [-HERO_GORGE_HALF_M, -HERO_GORGE_HALF_M, 1 / HERO_GORGE_SIZE_M, 1 / HERO_GORGE_SIZE_M],
             useCascade: false,
             cascadeReversedDepth: useVsmClusters ? psv.cascadeReversedDepth : Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer),
             useVsm: useVsmClusters,
@@ -898,7 +928,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           },
           sunDir: [_sunVec.x, _sunVec.y, _sunVec.z],
           skyLut: sky.skyViewTex,
-          shadowMap: shadowAdapter.adapter.shadowTex,
+          shadowMap: terrain.macroShadowTex,
           cascadeDepthTex: useVsmClusters ? (psv.vsmPhysicalDepthTex as THREE.DepthTexture) : null,
           vsmPageTableTex: useVsmClusters ? psv.vsmPageTableTex : null,
         },

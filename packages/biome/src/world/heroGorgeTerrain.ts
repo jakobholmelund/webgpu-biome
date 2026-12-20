@@ -53,6 +53,7 @@ const hash2 = (x: number, z: number, seed: number): number =>
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
+type Vec3 = THREE.Node<"vec3">;
 
 export const HERO_GORGE_SIZE_M = 2400;
 export const HERO_GORGE_HALF_M = HERO_GORGE_SIZE_M * 0.5; // 1200 m
@@ -1040,6 +1041,192 @@ export async function bakeHeroGorgeDemGpu(
 // CBT-Compatible Substrate Wrapper + Outer Bicubic 4-Ring Gorge Clipmap
 // ---------------------------------------------------------------------------
 
+export function bakeHeroGorgeMacroShadow(
+  dem: HeroGorgeDem,
+  packedTrees: Float32Array | null,
+  sunDir: readonly [number, number, number],
+  res = 1024,
+): Uint8Array {
+  const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
+  const sx = sunDir[0] / sl;
+  const sy = Math.max(0.05, sunDir[1] / sl);
+  const sz = sunDir[2] / sl;
+
+  const total = res * res;
+  const out = new Uint8Array(total * 4);
+  const treeSun = new Float32Array(total);
+  treeSun.fill(1.0);
+
+  const cellM = dem.sizeM / res;
+  const marchSteps = [10, 22, 38, 60, 90, 130, 180, 240, 310, 390, 480, 580, 700, 840];
+  const halfM = dem.halfM;
+
+  // Pass A: 14-step 10..840 m DEM canyon-wall shadow (G) and 3D shadow ceiling height (B).
+  // Evaluate on at most 512x512 and bilinearly upsample to keep 1024^2 bakes fast (< 18 ms).
+  const demRes = Math.min(res, 512);
+  const evalDemCell = (wx: number, wz: number): [number, number] => {
+    const gY = dem.sampleHeight(wx, wz);
+    let maxOcc = 0;
+    let pen = 0;
+    for (let si = 0; si < marchSteps.length; si++) {
+      const t = marchSteps[si];
+      const rx = wx + sx * t;
+      const rz = wz + sz * t;
+      if (Math.abs(rx) > halfM || Math.abs(rz) > halfM) continue;
+      const rH = dem.sampleHeight(rx, rz);
+      const occAboveGnd = rH - sy * t - gY;
+      if (occAboveGnd > maxOcc) maxOcc = occAboveGnd;
+      if (occAboveGnd > 0) {
+        const p = clamp01(occAboveGnd / (0.042 * t + 1.4));
+        if (p > pen) pen = p;
+        if (pen >= 0.999 && maxOcc >= 180) break;
+      }
+    }
+    return [1 - pen, clamp01(maxOcc / 180.0)];
+  };
+
+  if (demRes === res) {
+    for (let iz = 0; iz < res; iz++) {
+      const wz = -halfM + (iz + 0.5) * cellM;
+      for (let ix = 0; ix < res; ix++) {
+        const wx = -halfM + (ix + 0.5) * cellM;
+        const [gVal, bVal] = evalDemCell(wx, wz);
+        const o = (iz * res + ix) * 4;
+        out[o + 1] = Math.round(gVal * 255);
+        out[o + 2] = Math.round(bVal * 255);
+        out[o + 3] = 255;
+      }
+    }
+  } else {
+    const coarseCellM = dem.sizeM / demRes;
+    const coarseG = new Float32Array(demRes * demRes);
+    const coarseB = new Float32Array(demRes * demRes);
+    for (let iz = 0; iz < demRes; iz++) {
+      const wz = -halfM + (iz + 0.5) * coarseCellM;
+      for (let ix = 0; ix < demRes; ix++) {
+        const wx = -halfM + (ix + 0.5) * coarseCellM;
+        const [gVal, bVal] = evalDemCell(wx, wz);
+        const k = iz * demRes + ix;
+        coarseG[k] = gVal;
+        coarseB[k] = bVal;
+      }
+    }
+    const maxC = demRes - 1;
+    for (let iz = 0; iz < res; iz++) {
+      const wz = -halfM + (iz + 0.5) * cellM;
+      const fz = Math.max(0, Math.min(maxC - 1e-5, (wz + halfM) / coarseCellM - 0.5));
+      const iz0 = Math.floor(fz);
+      const iz1 = Math.min(maxC, iz0 + 1);
+      const tz = fz - iz0;
+      for (let ix = 0; ix < res; ix++) {
+        const wx = -halfM + (ix + 0.5) * cellM;
+        const fx = Math.max(0, Math.min(maxC - 1e-5, (wx + halfM) / coarseCellM - 0.5));
+        const ix0 = Math.floor(fx);
+        const ix1 = Math.min(maxC, ix0 + 1);
+        const tx = fx - ix0;
+        const g00 = coarseG[iz0 * demRes + ix0];
+        const g10 = coarseG[iz0 * demRes + ix1];
+        const g01 = coarseG[iz1 * demRes + ix0];
+        const g11 = coarseG[iz1 * demRes + ix1];
+        const b00 = coarseB[iz0 * demRes + ix0];
+        const b10 = coarseB[iz0 * demRes + ix1];
+        const b01 = coarseB[iz1 * demRes + ix0];
+        const b11 = coarseB[iz1 * demRes + ix1];
+        const gVal = (g00 * (1 - tx) + g10 * tx) * (1 - tz) + (g01 * (1 - tx) + g11 * tx) * tz;
+        const bVal = (b00 * (1 - tx) + b10 * tx) * (1 - tz) + (b01 * (1 - tx) + b11 * tx) * tz;
+        const o = (iz * res + ix) * 4;
+        out[o + 1] = Math.round(gVal * 255);
+        out[o + 2] = Math.round(bVal * 255);
+        out[o + 3] = 255;
+      }
+    }
+  }
+
+  const syClamped = Math.max(0.18, sy);
+  const cotX = sx / syClamped;
+  const cotZ = sz / syClamped;
+  const splatShadowDisc = (px: number, pz: number, rEff: number, strength: number, floorVal: number) => {
+    const invR = 1 / rEff;
+    const ix0 = Math.max(0, Math.floor((px - rEff + halfM) / cellM));
+    const ix1 = Math.min(res - 1, Math.ceil((px + rEff + halfM) / cellM));
+    const iz0 = Math.max(0, Math.floor((pz - rEff + halfM) / cellM));
+    const iz1 = Math.min(res - 1, Math.ceil((pz + rEff + halfM) / cellM));
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const cz = -halfM + (iz + 0.5) * cellM;
+      const dz = (cz - pz) * invR;
+      const dz2 = dz * dz;
+      if (dz2 >= 1.0) continue;
+      const row = iz * res;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const cx = -halfM + (ix + 0.5) * cellM;
+        const dx = (cx - px) * invR;
+        const d2 = dx * dx + dz2;
+        if (d2 >= 1.0) continue;
+        const falloff = 1.0 - d2;
+        const idx = row + ix;
+        const next = treeSun[idx] * (1.0 - strength * falloff);
+        treeSun[idx] = next < floorVal ? floorVal : next;
+      }
+    }
+  };
+
+  // Pass B: Sun-projected directional tree-crown ground shadows for all packedTrees (TREE_STRIDE = 10:
+  // [0]=x, [1]=y, [2]=z, [3]=species, [4]=height, [5]=crownRadius, [6]=crownBase, [7]=trunkRadius).
+  if (packedTrees && packedTrees.length >= 10) {
+    const hFracs = [0.38, 0.62, 0.84];
+    const rMuls = [1.05, 0.92, 0.62];
+
+    for (let o = 0; o + 9 < packedTrees.length; o += 10) {
+      const tx = packedTrees[o];
+      const tz = packedTrees[o + 2];
+      const th = packedTrees[o + 4];
+      const tRad = Math.max(1.8, packedTrees[o + 5]);
+      const tBase = packedTrees[o + 6];
+      const crownSpan = Math.max(0.5, th - tBase);
+
+      for (let k = 0; k < 3; k++) {
+        const hAbove = tBase + crownSpan * hFracs[k];
+        const px = tx - hAbove * cotX;
+        const pz = tz - hAbove * cotZ;
+        splatShadowDisc(px, pz, tRad * rMuls[k], 0.42, 0.26);
+      }
+    }
+  }
+
+  // Pass C: Project the Chapter 1 `t2_basalt_rock_arch` span deck + left/right pillars into R so
+  // water receives a smooth directional arch shadow with zero VSM page-boundary rectangles.
+  {
+    const net = getHeroGorgeRiverNetwork();
+    const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
+    const archSpanM = Math.max(60, archR.halfWidth * 4.65);
+    const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
+    const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
+    const bankNx = -archR.tz;
+    const bankNz = archR.tx;
+    // Deck spans across the river (`s = -0.45..0.45 * archSpanM`) ~19..24 m above waterY.
+    for (let i = 0; i <= 14; i++) {
+      const u = i / 14;
+      const lat = (u - 0.5) * 0.90 * archSpanM;
+      const ax = archCx + bankNx * lat;
+      const az = archCz + bankNz * lat;
+      const hDeck = 21.5 + Math.abs(u - 0.5) * 3.0;
+      const rDeck = 6.2;
+      splatShadowDisc(ax - hDeck * cotX, az - hDeck * cotZ, rDeck, 0.62, 0.22);
+      // Pillars at left & right abutments (`|u - 0.5| >= 0.30`).
+      if (Math.abs(u - 0.5) >= 0.30) {
+        for (const hP of [4, 10, 16]) {
+          splatShadowDisc(ax - hP * cotX, az - hP * cotZ, 6.8, 0.58, 0.22);
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < total; i++) {
+    out[i * 4] = Math.round(treeSun[i] * 255);
+  }
+  return out;
+}
+
 export interface HeroGorgeTerrainSystem {
   readonly group: THREE.Group;
   readonly depthScene: THREE.Scene;
@@ -1048,7 +1235,11 @@ export interface HeroGorgeTerrainSystem {
   readonly substrate: BiomeSubstrate;
   readonly heightTex: THREE.DataTexture;
   readonly edaphicTex: THREE.DataTexture;
+  readonly macroShadowTex: THREE.DataTexture;
   readonly scansReady: Promise<boolean>;
+  macroSun3d(at: Vec3): Float;
+  groundSunAt(xz: Vec2, yWorld?: Float): Float;
+  updateMacroShadow(sunDir: THREE.Vector3, packedTrees: Float32Array | null): void;
   setCbtBounds(cx: number, cz: number, half: number, active: boolean): void;
   setSkyViewTexture(tex: THREE.Texture | null, sunColor?: readonly [number, number, number]): void;
   setCloudShadowTexture(
@@ -1134,6 +1325,25 @@ export function createHeroGorgeTerrainSystem(
   edaphicTex.wrapT = THREE.ClampToEdgeWrapping;
   edaphicTex.generateMipmaps = false;
   edaphicTex.needsUpdate = true;
+
+  const MACRO_SHADOW_RES = 1024;
+  const macroShadowData = new Uint8Array(MACRO_SHADOW_RES * MACRO_SHADOW_RES * 4);
+  macroShadowData.fill(255);
+  const macroShadowTex = new THREE.DataTexture(
+    macroShadowData,
+    MACRO_SHADOW_RES,
+    MACRO_SHADOW_RES,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  macroShadowTex.colorSpace = THREE.NoColorSpace;
+  macroShadowTex.minFilter = THREE.LinearFilter;
+  macroShadowTex.magFilter = THREE.LinearFilter;
+  macroShadowTex.wrapS = THREE.ClampToEdgeWrapping;
+  macroShadowTex.wrapT = THREE.ClampToEdgeWrapping;
+  macroShadowTex.generateMipmaps = false;
+  macroShadowTex.needsUpdate = true;
+  let lastMacroShadowKey = "";
 
   // Lightweight SubstrateGrid + BiomeSubstrate adapter for `createBiomeCbtBridge`.
   const substrateGrid: SubstrateGrid = {
@@ -1276,6 +1486,40 @@ export function createHeroGorgeTerrainSystem(
   const uWaterRef = uniform(-9999);
   const uReflClipY = uniform(-9999);
   const uTime = uniform(0);
+
+  // Vertex- & fragment-safe BeerShadowMap cloud visibility helper.
+  const sampleCloudVis = (posW: Vec3): Float => {
+    const relBsm = posW.sub(vec3(float(0), uBsmParams.z, float(0)));
+    const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
+    const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
+    const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01), vec2(0.99)));
+    bsmTexNodes.push(bsmNode);
+    const bsmRaw = bsmNode.level(float(0));
+    return mix(float(1.0), mix(float(0.46), float(1.0), exp(bsmRaw.z.mul(-0.42))), uBsmParams.w);
+  };
+
+  // Unified macro gorge + cloud + distant-tree shadow helpers shared by all scene receivers.
+  const macroSun3d = (at: Vec3): Float => {
+    const mUv = subUv(vec2(at.x, at.z));
+    const m = texture(macroShadowTex, mUv).level(float(0));
+    const gY = texture(heightTex, mUv).level(float(0)).r;
+    const ceilM = m.b.mul(180.0);
+    const agl = max(float(0), at.y.sub(gY));
+    const canyon3d = mix(m.g, float(1.0), smoothstep(ceilM.sub(4.0), ceilM.add(8.0), agl));
+    return canyon3d.mul(sampleCloudVis(at));
+  };
+
+  const groundSunAt = (xz: Vec2, yWorld?: Float): Float => {
+    const mUv = subUv(xz);
+    const m = texture(macroShadowTex, mUv).level(float(0));
+    const yAt = yWorld ?? texture(heightTex, mUv).level(float(0)).r;
+    const posW = vec3(xz.x, yAt, xz.y);
+    const dist = length(posW.sub(uCamPos));
+    const vsmS = vsmShadows.sampleVsmAt(vec3(xz.x, yAt.add(0.10), xz.y), float(0.0016));
+    const fade = float(1.0).sub(smoothstep(float(215), float(285), dist));
+    const caster = mix(m.r, vsmS.x, vsmS.y.mul(fade));
+    return caster.mul(m.g).mul(sampleCloudVis(posW));
+  };
 
   // Fast 4-tap cubic B-spline height lookup (exact match with `cbtTerrain.ts` `sampleSmoothHeight`).
   const dimsV = vec2(dem.res, dem.res);
@@ -1486,27 +1730,20 @@ export function createHeroGorgeTerrainSystem(
       const diff = sH.sub(sp.y);
       return smoothstep(float(0.0), float(k), diff).negate().add(float(1.0));
     };
-    const tSun = evalTerrainSun(20, 5.5)
-      .mul(evalTerrainSun(58, 12.0))
-      .mul(evalTerrainSun(135, 24.0))
-      .mul(evalTerrainSun(270, 40.0));
+    const mShad = texture(macroShadowTex, demUv0).level(float(0));
+    const nearSelfSun = evalTerrainSun(10, 2.8).mul(evalTerrainSun(26, 6.0));
+    const canyonSun = min(nearSelfSun, mShad.g);
 
-    // VSM real-time sun shadow (slope-biased + faded strictly inside VSM mark radius!)
+    // Tight-contact VSM real-time sun shadow cross-faded seamlessly into baked directional tree shadows.
     const vsmNdotL = clamp(dot(baseN, uSunDir), float(0.18), float(1.0));
-    const vsmOff = wp.add(baseN.mul(float(0.22).div(vsmNdotL))).add(uSunDir.mul(float(0.08)));
-    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0035));
+    const vsmOff = wp.add(baseN.mul(float(0.11).div(vsmNdotL))).add(uSunDir.mul(float(0.05)));
+    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0018));
     const dist = length(wp.sub(uCamPos));
-    const vsmFade = float(1.0).sub(smoothstep(float(72), float(142), dist));
-    const localVsm = mix(float(1.0), vsmVis.x, vsmVis.y.mul(vsmFade));
+    const vsmFade = float(1.0).sub(smoothstep(float(215), float(285), dist));
+    const casterSun = mix(mShad.r, vsmVis.x, vsmVis.y.mul(vsmFade));
 
-    const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
-    const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
-    const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
-    const bsmNode = texture(activeBsmTex, clamp(vec2(su, sv), vec2(0.01), vec2(0.99)));
-    bsmTexNodes.push(bsmNode);
-    const bsmRaw = bsmNode.level(float(0));
-    const cloudVis = mix(float(1.0), mix(float(0.46), float(1.0), exp(bsmRaw.z.mul(-0.42))), uBsmParams.w);
-    const sunVis = tSun.mul(localVsm).mul(cloudVis);
+    const cloudVis = sampleCloudVis(wp);
+    const sunVis = canyonSun.mul(casterSun).mul(cloudVis);
     const ndl = clamp(dot(nLit, uSunDir), float(0), float(1));
     const skyHemi = mix(float(0.32), float(1.0), clamp(nLit.y.mul(0.5).add(0.5), float(0), float(1)));
     // Slightly punchier warm sun vs cool gorge-shadow contrast for stronger 3D canyon depth.
@@ -1612,7 +1849,19 @@ export function createHeroGorgeTerrainSystem(
     substrate,
     heightTex,
     edaphicTex,
+    macroShadowTex,
     scansReady,
+    macroSun3d,
+    groundSunAt,
+    updateMacroShadow(sunDir, packedTrees) {
+      if (disposed) return;
+      const key = `${dem.res}|${packedTrees?.length ?? 0}|${sunDir.x.toFixed(3)},${sunDir.y.toFixed(3)},${sunDir.z.toFixed(3)}`;
+      if (key === lastMacroShadowKey) return;
+      lastMacroShadowKey = key;
+      const baked = bakeHeroGorgeMacroShadow(dem, packedTrees, [sunDir.x, sunDir.y, sunDir.z], MACRO_SHADOW_RES);
+      (macroShadowTex.image.data as Uint8Array).set(baked);
+      macroShadowTex.needsUpdate = true;
+    },
     setCbtBounds(cx, cz, half, active) {
       uCbtBounds.value.set(cx, cz, half, active ? 1 : 0);
     },
@@ -1654,7 +1903,7 @@ export function createHeroGorgeTerrainSystem(
       uCamPos.value.set(camX, camY ?? 60, camZ);
     },
     getGpuResourceCounts() {
-      return { buffers: 0, textures: disposed ? 0 : 4 };
+      return { buffers: 0, textures: disposed ? 0 : 5 };
     },
     dispose() {
       if (disposed) return;
@@ -1665,6 +1914,7 @@ export function createHeroGorgeTerrainSystem(
       depthMat.dispose();
       heightTex.dispose();
       edaphicTex.dispose();
+      macroShadowTex.dispose();
       placeholderArr.dispose();
       placeholderSky.dispose();
       placeholderCloud.dispose();
