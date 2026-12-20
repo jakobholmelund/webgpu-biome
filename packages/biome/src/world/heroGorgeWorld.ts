@@ -40,6 +40,12 @@ import {
   createHeroGorgeWater,
 } from "./heroGorgeWater.ts";
 import {
+  type HeroGorgeFlightController,
+  type HeroGorgeFlightState,
+  createHeroGorgeFlightController,
+} from "./heroGorgeFlight.ts";
+export type { HeroGorgeFlightState };
+import {
   HERO_GORGE_CHAPTERS,
   type HeroGorgeChapterId,
   type HeroGorgeChapterSpec,
@@ -129,20 +135,6 @@ export interface HeroGorgePostParams {
   snow: number;
   haze: number;
   shadows: BiomePostShadowView;
-}
-
-export interface HeroGorgeFlightState {
-  autopilotEnabled: boolean;
-  worldX: number;
-  worldY: number;
-  worldZ: number;
-  aglM: number;
-  headingRad: number;
-  pitchRad: number;
-  rollRad: number;
-  speedMps: number;
-  distanceFlownM: number;
-  applyLookDelta(deltaYaw: number, deltaPitch: number): void;
 }
 
 export interface HeroGorgeWorld {
@@ -342,7 +334,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   const atmosphere = createAtmosphere();
   const vsmShadows: EndlessVsmShadows = createEndlessVsmShadows();
   const shadowAdapter = makeEmptyShadowAdapter(vsmShadows);
-  const sky: EndlessVolumetricSky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 40 });
+  const sky: EndlessVolumetricSky = createEndlessVolumetricSky({ qualitySteps: options.cloudSteps ?? 34 });
 
   // Initial blank canopy field (populated cleanly in Pass 2 with real 4,800-tree Cambium stand!)
   const canopy: BiomeCanopy = createCanopyMap(
@@ -381,7 +373,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   const cbtDetail: BiomeCbtDetail = {
     ...cbtDetailForTier("high"),
     enabled: enableCbt,
-    targetEdgePx: 3.4,
+    targetEdgePx: 3.8,
     maxDepth: 22,
     patchCells: 128,
     displacementScale: 1.0,
@@ -426,42 +418,16 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   object.name = "hero-gorge-world";
   object.add(sky.skyMesh, terrain.group, cbtBridge.mesh, clusterBridge.mesh, clusterBridge.reflectionGroup, sunLight, hemiLight);
 
-  // Clean low-altitude flight state (upgraded to full C2 wingsuit spline loop in Pass 5).
-  let manualYawRate = 0;
-  let manualPitchRate = 0;
-  let manualVertDelta = 0;
-  let manualActive = false;
-
-  const flight: HeroGorgeFlightState = {
-    autopilotEnabled: true,
-    worldX: activeChapter.anchorX,
-    worldY: dem.sampleHeight(activeChapter.anchorX, activeChapter.anchorZ) + (options.startAglM ?? activeChapter.lowAglM),
-    worldZ: activeChapter.anchorZ,
-    aglM: options.startAglM ?? activeChapter.lowAglM,
-    headingRad: activeChapter.headingRad,
-    pitchRad: -0.07,
-    rollRad: 0,
-    speedMps: 26,
-    distanceFlownM: 0,
-    applyLookDelta(deltaYaw: number, deltaPitch: number) {
-      flight.autopilotEnabled = false;
-      flight.headingRad += deltaYaw;
-      flight.pitchRad = Math.max(-0.85, Math.min(0.65, flight.pitchRad + deltaPitch));
-    },
-  };
+  // C2-continuous closed wingsuit flight loop threading all 5 gorge chapters.
+  const flightCtrl: HeroGorgeFlightController = createHeroGorgeFlightController(
+    () => dem,
+    activeChapter,
+    options.startAglM,
+  );
+  const flight: HeroGorgeFlightState = flightCtrl.state;
 
   const seatFlightAtChapter = (ch: HeroGorgeChapterSpec, aglOverride?: number) => {
-    activeChapter = ch;
-    const gY = dem.sampleHeight(ch.anchorX, ch.anchorZ);
-    const wY = dem.sampleWaterY(ch.anchorX, ch.anchorZ);
-    const baseY = wY > -500 ? wY : gY;
-    flight.worldX = ch.anchorX;
-    flight.worldZ = ch.anchorZ;
-    flight.aglM = Math.max(5.5, aglOverride ?? ch.lowAglM);
-    flight.worldY = baseY + flight.aglM;
-    flight.headingRad = ch.headingRad;
-    flight.pitchRad = ch.id === "gorgeRimOverlook" ? -0.18 : -0.06;
-    flight.rollRad = 0;
+    activeChapter = flightCtrl.jumpToChapter(ch.id, aglOverride);
   };
 
   const rebuildDemBackedSubsystems = (nextDem: HeroGorgeDem) => {
@@ -693,28 +659,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
 
       if (!paused) {
         timeS += dt;
-        if (!flight.autopilotEnabled || manualActive || Math.abs(manualYawRate) > 1e-3 || Math.abs(manualPitchRate) > 1e-3 || Math.abs(manualVertDelta) > 1e-3) {
-          if (manualActive || Math.abs(manualYawRate) > 1e-3 || Math.abs(manualPitchRate) > 1e-3 || Math.abs(manualVertDelta) > 1e-3) {
-            flight.autopilotEnabled = false;
-          }
-          flight.headingRad += manualYawRate * dt;
-          flight.pitchRad = Math.max(-0.85, Math.min(0.65, flight.pitchRad + manualPitchRate * dt));
-          const vx = -Math.sin(flight.headingRad) * Math.cos(flight.pitchRad) * flight.speedMps;
-          const vz = -Math.cos(flight.headingRad) * Math.cos(flight.pitchRad) * flight.speedMps;
-          const vy = Math.sin(flight.pitchRad) * flight.speedMps + manualVertDelta;
-          flight.worldX = Math.max(-HERO_GORGE_HALF_M + 100, Math.min(HERO_GORGE_HALF_M - 100, flight.worldX + vx * dt));
-          flight.worldZ = Math.max(-HERO_GORGE_HALF_M + 100, Math.min(HERO_GORGE_HALF_M - 100, flight.worldZ + vz * dt));
-          flight.worldY += vy * dt;
-          flight.distanceFlownM += Math.hypot(vx, vz) * dt;
-        } else {
-          // Gentle hovering orbit preview in Pass 1 (replaced by full 3.2 km C2 loop in Pass 5).
-          flight.headingRad += 0.025 * dt;
-        }
-        const gY = dem.sampleHeight(flight.worldX, flight.worldZ);
-        const wY = dem.sampleWaterY(flight.worldX, flight.worldZ);
-        const floorY = wY > -500 ? wY : gY;
-        if (flight.worldY < floorY + 5.5) flight.worldY = floorY + 5.5;
-        flight.aglM = flight.worldY - floorY;
+        flightCtrl.step(dt, false);
       }
 
       activeChapter = nearestChapterOf(flight.worldX, flight.worldZ);
@@ -983,27 +928,16 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     },
 
     setCameraPose(wx, wz, aglM, headingRad, pitchRad) {
-      const gY = dem.sampleHeight(wx, wz);
-      const wY = dem.sampleWaterY(wx, wz);
-      const floorY = wY > -500 ? wY : gY;
-      flight.worldX = wx;
-      flight.worldZ = wz;
-      flight.aglM = Math.max(4, aglM);
-      flight.worldY = floorY + flight.aglM;
-      if (headingRad !== undefined) flight.headingRad = headingRad;
-      if (pitchRad !== undefined) flight.pitchRad = pitchRad;
-      flight.rollRad = 0;
+      flightCtrl.setCameraPose(wx, wz, aglM, headingRad, pitchRad);
+      activeChapter = nearestChapterOf(flight.worldX, flight.worldZ);
     },
 
     setManualInput(input) {
-      manualYawRate = input.yawRate ?? 0;
-      manualPitchRate = input.pitchRate ?? 0;
-      manualVertDelta = input.verticalDelta ?? 0;
-      manualActive = Boolean(input.active);
+      flightCtrl.setManualInput(input);
     },
 
     setAutopilot(enabled) {
-      flight.autopilotEnabled = Boolean(enabled);
+      flightCtrl.setAutopilot(enabled);
     },
 
     setSkyPreset(presetId) {
@@ -1019,12 +953,11 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     },
 
     setAltitudeBias(bias) {
-      const b = Math.max(0, Math.min(1, bias));
-      flight.aglM = 7 + b * 31;
+      flightCtrl.setAltitudeBias(bias);
     },
 
     setSpeed(mps) {
-      flight.speedMps = Math.max(10, Math.min(75, mps));
+      flightCtrl.setSpeed(mps);
     },
 
     setPaused(p) {

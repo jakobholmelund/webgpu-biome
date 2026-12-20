@@ -20,13 +20,22 @@ const CHROME_CANDIDATES = [
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ].filter(Boolean);
 
-const PROVINCE_TARGETS = [
-  "temperateBroadleafValley",
-  "pacificCathedralGorge",
-  "montaneLarchAlpine",
-  "mediterraneanLimestoneKarst",
-  "redRockSandstoneCanyon",
+const IS_ENDLESS = process.env.MODE === "endless";
+const HERO_TARGETS = [
+  { id: "basaltSlotRapids", low: 10.5, high: 32, mood: "cathedral-morning" },
+  { id: "cathedralCedarNave", low: 11, high: 34, mood: "cathedral-morning" },
+  { id: "boulderWeirPool", low: 10.5, high: 30, mood: "cathedral-morning" },
+  { id: "mapleMeadowConfluence", low: 10, high: 32, mood: "golden-gorge" },
+  { id: "gorgeRimOverlook", low: 16, high: 38, mood: "golden-gorge" },
 ];
+const ENDLESS_TARGETS = [
+  { id: "temperateBroadleafValley", low: 10, high: 40, mood: null },
+  { id: "pacificCathedralGorge", low: 10, high: 40, mood: null },
+  { id: "montaneLarchAlpine", low: 10, high: 40, mood: null },
+  { id: "mediterraneanLimestoneKarst", low: 10, high: 40, mood: null },
+  { id: "redRockSandstoneCanyon", low: 10, high: 40, mood: null },
+];
+const CAPTURE_TARGETS = IS_ENDLESS ? ENDLESS_TARGETS : HERO_TARGETS;
 
 function findChrome() {
   for (const p of CHROME_CANDIDATES) {
@@ -294,7 +303,7 @@ async function main() {
   const browser = await launchChromeCdp(chromePath, profileDir);
 
   try {
-    const url = `${server.baseUrl}/packages/biome/lab/flythrough.html?scans=1&cycle=2`;
+    const url = `${server.baseUrl}/packages/biome/lab/flythrough.html?scans=1&cycle=2${IS_ENDLESS ? "&mode=endless" : ""}`;
     await browser.navigate(url);
 
     // Wait for lab bootstrap + scans + cycle=2 check
@@ -341,18 +350,26 @@ async function main() {
     `, 60000);
 
     // Run continuous multi-km autopilot flight soak (>= 3.2 km flown) & collect motion/LOD continuity metrics
-    const startDist = bootState.startTel.distanceFlownM;
+    const startDist = await browser.evalJs(`return window.__flythroughLab.getTelemetry().distanceFlownM;`);
     const frameTimesMs = [];
     const headingStepsDeg = [];
     const pitchStepsDeg = [];
     const aglStepsM = [];
     const worldYStepsM = [];
-    let prevTel = bootState.startTel;
+    const getHeadingDeg = (t) => (typeof t.headingDeg === "number" ? t.headingDeg : ((t.headingRad ?? 0) * 180) / Math.PI);
+    const getPitchDeg = (t) => (typeof t.pitchDeg === "number" ? t.pitchDeg : ((t.pitchRad ?? 0) * 180) / Math.PI);
+    let prevSample = {
+      hDeg: getHeadingDeg(bootState.startTel),
+      pDeg: getPitchDeg(bootState.startTel),
+      agl: bootState.startTel.aglM,
+      wy: bootState.startTel.worldY,
+      sky: bootState.startTel.skyPreset,
+    };
     let skyPresetFlips = 0;
     let minActiveTreesDuringFlight = Infinity;
     let zeroTreeFrames = 0;
     let endTel = bootState.startTel;
-    const batches = 56; // 56 * 22 frames * 0.1s * ~28 m/s = ~3,450 m
+    const batches = 72; // 72 * 22 * 2 * 0.05 s * 26 m/s = ~4,118 m (respects world dt<=0.05 clamp)
     for (let b = 0; b < batches; b++) {
       const batchRes = await browser.evalJs(`
         const times = [];
@@ -360,11 +377,11 @@ async function main() {
         let tel = null;
         for (let i = 0; i < 22; i++) {
           const t0 = performance.now();
-          tel = window.__flythroughLab.stepFrames(1, 0.1);
-          times.push(performance.now() - t0);
+          tel = window.__flythroughLab.stepFrames(2, 0.05);
+          times.push((performance.now() - t0) * 0.5);
           samples.push({
-            h: tel.headingRad,
-            p: tel.pitchRad,
+            hDeg: typeof tel.headingDeg === "number" ? tel.headingDeg : ((tel.headingRad ?? 0) * 180) / Math.PI,
+            pDeg: typeof tel.pitchDeg === "number" ? tel.pitchDeg : ((tel.pitchRad ?? 0) * 180) / Math.PI,
             agl: tel.aglM,
             wy: tel.worldY,
             sky: tel.skyPreset,
@@ -376,17 +393,17 @@ async function main() {
       `, 60000);
       frameTimesMs.push(...batchRes.times);
       for (const s of batchRes.samples) {
-        let dH = s.h - prevTel.headingRad;
-        while (dH > Math.PI) dH -= Math.PI * 2;
-        while (dH < -Math.PI) dH += Math.PI * 2;
-        headingStepsDeg.push(Math.abs((dH * 180) / Math.PI));
-        pitchStepsDeg.push(Math.abs(((s.p - prevTel.pitchRad) * 180) / Math.PI));
-        aglStepsM.push(Math.abs(s.agl - prevTel.aglM));
-        worldYStepsM.push(Math.abs(s.wy - prevTel.worldY));
-        if (s.sky !== prevTel.skyPreset) skyPresetFlips++;
+        let dH = s.hDeg - prevSample.hDeg;
+        while (dH > 180) dH -= 360;
+        while (dH < -180) dH += 360;
+        headingStepsDeg.push(Math.abs(dH));
+        pitchStepsDeg.push(Math.abs(s.pDeg - prevSample.pDeg));
+        aglStepsM.push(Math.abs(s.agl - prevSample.agl));
+        worldYStepsM.push(Math.abs(s.wy - prevSample.wy));
+        if (s.sky !== prevSample.sky) skyPresetFlips++;
         if (s.trees < minActiveTreesDuringFlight) minActiveTreesDuringFlight = s.trees;
         if (s.trees === 0) zeroTreeFrames++;
-        prevTel = { headingRad: s.h, pitchRad: s.p, aglM: s.agl, worldY: s.wy, skyPreset: s.sky };
+        prevSample = { hDeg: s.hDeg, pDeg: s.pDeg, agl: s.agl, wy: s.wy, sky: s.sky };
       }
       endTel = batchRes.tel;
       if (endTel.distanceFlownM - startDist >= 3300 && b >= 20) break;
@@ -423,7 +440,7 @@ async function main() {
       zeroTreeFrames,
     };
 
-    // Hide HUD; optionally capture 4-frame 1/60s motion burst + 4-frame 120 m forward-flight strip + shimmer audit
+    // Hide HUD; optionally capture 6-frame 1/60s TAA shimmer burst + 10-frame 320m->25m approach strip
     await browser.evalJs(`window.__flythroughLab.setHudVisible(false);`);
     const seqDir = process.env.SEQ_CAPTURE_DIR;
     const seqCaptures = [];
@@ -431,14 +448,16 @@ async function main() {
     const shimmerAudit = [];
     if (seqDir) {
       mkdirSync(seqDir, { recursive: true });
+      const seqTarget = IS_ENDLESS ? "temperateBroadleafValley" : "cathedralCedarNave";
       await browser.evalJs(`
         window.__flythroughLab.setPaused(true);
-        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 40);
-        await window.__flythroughLab.awaitPrewarm();
-        window.__flythroughLab.setPaused(false);
+        if (window.__flythroughLab.setMood && !${IS_ENDLESS}) window.__flythroughLab.setMood("cathedral-morning");
+        window.__flythroughLab.jumpToProvince(${JSON.stringify(seqTarget)}, ${IS_ENDLESS ? 40 : 12});
+        window.__flythroughLab.stepFrames(6, 1 / 60);
       `);
+      const burstCount = IS_ENDLESS ? 4 : 6;
       const burstBase64 = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < burstCount; i++) {
         const tel = await browser.evalJs(`
           window.__flythroughLab.setPaused(true);
           if (${i} > 0) {
@@ -449,7 +468,7 @@ async function main() {
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           return window.__flythroughLab.getTelemetry();
         `);
-        const outPath = join(seqDir, `burst-${i}.png`);
+        const outPath = join(seqDir, IS_ENDLESS ? `burst-${i}.png` : `shimmer-${i}.png`);
         const b64 = await browser.screenshotPng(outPath);
         burstBase64.push(b64);
         burstCaptures.push({
@@ -495,57 +514,62 @@ async function main() {
         shimmerAudit.push({ pair: `${i - 1}->${i}`, ...diff });
       }
 
-      // 4-frame ~120 m forward-flight strip (~40 m between consecutive frames)
-      await browser.evalJs(`
-        window.__flythroughLab.setPaused(true);
-        window.__flythroughLab.jumpToProvince("temperateBroadleafValley", 40);
-        await window.__flythroughLab.awaitPrewarm();
-      `);
-      for (let i = 0; i < 4; i++) {
-        const tel = await browser.evalJs(`
-          if (${i} > 0) {
-            window.__flythroughLab.setPaused(false);
-            for (let k = 0; k < 14; k++) {
-              window.__flythroughLab.stepFrames(1, 0.1);
-            }
+      // 10-frame 320m -> 25m tree approach strip across [220, 275 m] handoff (Hero Gorge)
+      if (!IS_ENDLESS) {
+        const approachCount = 10;
+        // Approach south-east toward meadow confluence stand at (345, 195) along cedar bend
+        const targetX = 382;
+        const targetZ = 34;
+        const headingRad = -2.35; // forward vector (+0.71, +0.70)
+        const fwdX = -Math.sin(headingRad);
+        const fwdZ = -Math.cos(headingRad);
+        for (let i = 0; i < approachCount; i++) {
+          const distM = 320 - (i / (approachCount - 1)) * (320 - 25);
+          const camX = targetX - fwdX * distM;
+          const camZ = targetZ - fwdZ * distM;
+          const tel = await browser.evalJs(`
             window.__flythroughLab.setPaused(true);
-          }
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-          return window.__flythroughLab.getTelemetry();
-        `);
-        const outPath = join(seqDir, `strip-${i}.png`);
-        await browser.screenshotPng(outPath);
-        seqCaptures.push({
-          frame: i,
-          worldX: Number(tel.worldX.toFixed(1)),
-          worldZ: Number(tel.worldZ.toFixed(1)),
-          aglM: Number(tel.aglM.toFixed(1)),
-          activeTrees: tel.activeTrees,
-          file: outPath,
-        });
+            window.__flythroughLab.setCameraPose(${camX.toFixed(2)}, ${camZ.toFixed(2)}, 22, ${headingRad}, -0.05);
+            window.__flythroughLab.stepFrames(6, 1 / 60);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            return window.__flythroughLab.getTelemetry();
+          `);
+          const outPath = join(seqDir, `approach-0${i}.png`);
+          await browser.screenshotPng(outPath);
+          seqCaptures.push({
+            frame: i,
+            distToTargetM: Number(distM.toFixed(1)),
+            worldX: Number(tel.worldX.toFixed(1)),
+            worldZ: Number(tel.worldZ.toFixed(1)),
+            aglM: Number(tel.aglM.toFixed(1)),
+            activeTrees: tel.activeTrees,
+            file: outPath,
+          });
+        }
       }
     }
 
-    // Pause autopilot loop progression during deterministic low-altitude & ridge-saddle province captures
+    // Pause autopilot loop progression during deterministic low & high chapter/province captures
     await browser.evalJs(`window.__flythroughLab.setPaused(true);`);
 
     const captures = [];
-    for (const provId of PROVINCE_TARGETS) {
-      for (const [viewLabel, aglM] of [["low", 10], ["high", 40]]) {
+    for (const target of CAPTURE_TARGETS) {
+      for (const [viewLabel, aglM] of [["low", target.low], ["high", target.high]]) {
         const tel = await browser.evalJs(`
           window.__flythroughLab.setPaused(true);
-          window.__flythroughLab.jumpToProvince(${JSON.stringify(provId)}, ${aglM});
-          await window.__flythroughLab.awaitPrewarm();
-          window.__flythroughLab.setPaused(true);
+          ${target.mood ? `if (window.__flythroughLab.setMood) window.__flythroughLab.setMood(${JSON.stringify(target.mood)});` : ""}
+          window.__flythroughLab.jumpToProvince(${JSON.stringify(target.id)}, ${aglM});
+          window.__flythroughLab.stepFrames(6, 1 / 60);
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
           window.__flythroughLab.stepFrames(2, 1 / 60);
           return window.__flythroughLab.getTelemetry();
         `, 90000);
-        const outPath = join(CAPTURE_DIR, `${provId}-${viewLabel}.png`);
+        const outPath = join(CAPTURE_DIR, `${target.id}-${viewLabel}.png`);
         await browser.screenshotPng(outPath);
         captures.push({
-          provinceId: provId,
+          provinceId: target.id,
           view: viewLabel,
+          mood: tel.mood ?? null,
           aglM: Number(tel.aglM.toFixed(1)),
           skyPreset: tel.skyPreset,
           cloudFormation: tel.cloudFormation,
@@ -553,7 +577,7 @@ async function main() {
           vsmTier: tel.vsmTier,
           vsmResidentPages: tel.vsmResidentPages,
           activeTrees: tel.activeTrees,
-          file: `docs/endless-world-captures/${provId}-${viewLabel}.png`,
+          file: `docs/endless-world-captures/${target.id}-${viewLabel}.png`,
         });
       }
     }

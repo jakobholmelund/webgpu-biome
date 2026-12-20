@@ -453,11 +453,12 @@ export function resolveCbtDetail(
   base: BiomeCbtDetail = DEFAULT_CBT_DETAIL,
   patch?: Partial<BiomeCbtDetail>,
 ): BiomeCbtDetail {
+  const patchCells = patch?.patchCells !== undefined ? (patch.patchCells >= 96 ? 128 : 64) : base.patchCells;
   return {
     enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
     targetEdgePx: clampNum(patch?.targetEdgePx, base.targetEdgePx, 1.0, 24.0),
     maxDepth: Math.round(clampNum(patch?.maxDepth, base.maxDepth, 6, 24)),
-    patchCells: patch?.patchCells !== undefined ? (patch.patchCells >= 96 ? 128 : 64) : base.patchCells,
+    ...(patchCells !== undefined ? { patchCells } : {}),
     enableHiZ: patch?.enableHiZ !== undefined ? Boolean(patch.enableHiZ) : Boolean(base.enableHiZ),
     forceTierB: patch?.forceTierB !== undefined ? Boolean(patch.forceTierB) : Boolean(base.forceTierB),
     freezeSubdivision: patch?.freezeSubdivision !== undefined ? Boolean(patch.freezeSubdivision) : Boolean(base.freezeSubdivision),

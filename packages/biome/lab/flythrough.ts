@@ -52,7 +52,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || (query.get("mode") === "endless" ? 0.85 : 1.0);
+  const maxDpr = Number(query.get("dpr")) || 0.85;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
@@ -77,7 +77,7 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
-  const defaultCloudSteps = Number(query.get("cloudSteps")) || 40;
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 34;
 
   const makeWorld = (seed: number, targetId?: string): ActiveWorld => {
     if (isEndlessMode) {
@@ -197,12 +197,26 @@ async function bootFlythrough() {
   const rngSpeed = document.getElementById("rng-speed") as HTMLInputElement;
   const rngAlt = document.getElementById("rng-alt") as HTMLInputElement;
   const btnAutoWeather = document.getElementById("btn-auto-weather") as HTMLButtonElement;
+  const btnMood = document.getElementById("btn-mood") as HTMLButtonElement | null;
+  const lblLocation = document.getElementById("lbl-location");
   const btnAutopilot = document.getElementById("btn-autopilot") as HTMLButtonElement;
   const btnPause = document.getElementById("btn-pause") as HTMLButtonElement;
   const btnSeed = document.getElementById("btn-seed") as HTMLButtonElement;
   const btnHud = document.getElementById("btn-hud") as HTMLButtonElement;
 
+  const syncMoodButton = () => {
+    if (!btnMood) return;
+    if (isEndlessMode || !("mood" in lastTel)) {
+      btnMood.style.display = "none";
+      return;
+    }
+    const spec = HERO_GORGE_MOODS[lastTel.mood as HeroGorgeMoodId];
+    btnMood.textContent = `Mood: ${spec ? spec.label.split(" ").pop() : lastTel.mood} (M)`;
+  };
+
   if (isEndlessMode) {
+    document.title = "Endless Biome World — Aerial Flythrough";
+    if (lblLocation) lblLocation.textContent = "Province";
     for (const id of PROVINCE_IDS) {
       const opt = document.createElement("option");
       opt.value = id;
@@ -259,6 +273,15 @@ async function bootFlythrough() {
   });
   rngSpeed.addEventListener("input", () => world.setSpeed(Number(rngSpeed.value)));
   rngAlt.addEventListener("input", () => world.setAltitudeBias(Number(rngAlt.value)));
+  btnMood?.addEventListener("click", () => {
+    if ("cycleMood" in world) {
+      const next = labApi.cycleMood();
+      if (next) {
+        lastTel = world.getTelemetry();
+        syncMoodButton();
+      }
+    }
+  });
   btnAutoWeather.addEventListener("click", () => {
     autoWeather = !autoWeather;
     btnAutoWeather.setAttribute("aria-pressed", String(autoWeather));
@@ -318,7 +341,9 @@ async function bootFlythrough() {
       world.setAutopilot(next);
       syncAutopilotButton();
     } else if (k === "m" && "cycleMood" in world) {
-      world.cycleMood();
+      labApi.cycleMood();
+      lastTel = world.getTelemetry();
+      syncMoodButton();
     } else if (k >= "1" && k <= "5") {
       const slot = SCENIC_FLIGHTS[Number(k) - 1];
       if (slot) {
@@ -370,6 +395,7 @@ async function bootFlythrough() {
   let statsFrameIdx = 0;
   let prevRafMs = 0;
   let lastTel: ActiveTelemetry = world.getTelemetry();
+  syncMoodButton();
 
   const percentileOf = (arr: number[], p: number): number => {
     if (arr.length === 0) return 0;
@@ -548,6 +574,7 @@ async function bootFlythrough() {
     cycleMood: () => {
       const next = "cycleMood" in world ? world.cycleMood() : null;
       post.resetTaaHistory();
+      if (next) syncMoodButton();
       return next;
     },
     setMood: (moodId: HeroGorgeMoodId) => {
@@ -555,6 +582,7 @@ async function bootFlythrough() {
         world.setMood(moodId);
         post.resetTaaHistory();
         for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);
+        syncMoodButton();
       }
     },
     setCameraPose: (wx: number, wz: number, aglM: number, headingRad?: number, pitchRad?: number) => {

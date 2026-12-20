@@ -20,6 +20,7 @@ export * from "./flightDirector.ts";
 export * from "./microDetail.ts";
 export * from "./endlessWorld.ts";
 export * from "./heroGorgeTerrain.ts";
+export * from "./heroGorgeFlight.ts";
 export * from "./cambiumVoxelBaker.ts";
 export * from "./heroGorgeForest.ts";
 export * from "./heroGorgeWater.ts";

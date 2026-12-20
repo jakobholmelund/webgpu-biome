@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>Endless Biome World — Aerial Flythrough</title>
+    <title>Pacific Cathedral Gorge — Wingsuit Loop</title>
     <style>
       * { box-sizing: border-box; }
       html, body {
@@ -149,7 +149,7 @@
 
       <div class="glass controls">
         <label class="ctrl">
-          Province
+          <span id="lbl-location">Chapter</span>
           <select id="sel-province"></select>
         </label>
         <label class="ctrl">
@@ -168,6 +168,7 @@
           Skim/Vista
           <input id="rng-alt" type="range" min="0" max="1" step="0.02" value="0.42" />
         </label>
+        <button id="btn-mood" type="button">Mood: Morning (M)</button>
         <button id="btn-auto-weather" type="button" aria-pressed="true">Auto Sky</button>
         <button id="btn-autopilot" type="button" aria-pressed="true">Autopilot (C)</button>
         <button id="btn-pause" type="button" aria-pressed="false">Pause (P)</button>
@@ -177,7 +178,7 @@
     </div>
 
     <div class="hud-footer glass">
-      W/S: Throttle &bull; A/D or Arrows: Bank &amp; Pitch &bull; Space/Shift: Climb/Dive &bull; Drag: Look &bull; 1–5: Scenic Flights &bull; C: Autopilot &bull; P: Pause &bull; H: HUD
+      1–5 Chapters &middot; C Autopilot &middot; M Lighting Mood &middot; Drag Look &middot; W/S Speed &middot; A/D Bank &middot; R/F Pitch &middot; Space/Shift Climb &middot; P Pause &middot; H HUD
     </div>
 
     <div id="fail"><span id="fail-text"></span></div>

@@ -499,7 +499,7 @@ export function createHeroGorgeWater(opts: {
   skylineTex.needsUpdate = true;
 
   // Half-res planar reflection RenderTarget (rendered on calm pool/meadow frames).
-  const reflRt = new THREE.RenderTarget(512, 288, {
+  const reflRt = new THREE.RenderTarget(384, 216, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -794,8 +794,8 @@ export function createHeroGorgeWater(opts: {
     updatePlanarReflection(renderer, camera, sceneRoot, hiddenForRefl, onClipY, localWaterY) {
       if (disposed) return;
       frameCounter++;
-      // Throttle half-res planar reflection to every 2nd frame for locked 60 fps Mac Retina budget!
-      if ((frameCounter & 1) === 0 && uReflActive.value > 0.5) return;
+      // Throttle planar reflection to every 4th frame once warm for locked 60 fps Mac Retina budget!
+      if ((frameCounter & 3) !== 1 && uReflActive.value > 0.5) return;
 
       uReflWaterY.value = localWaterY;
       if (camera.position.y < localWaterY + 0.35) {
