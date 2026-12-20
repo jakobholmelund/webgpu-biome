@@ -22,4 +22,5 @@ export * from "./endlessWorld.ts";
 export * from "./heroGorgeTerrain.ts";
 export * from "./cambiumVoxelBaker.ts";
 export * from "./heroGorgeForest.ts";
+export * from "./heroGorgeWater.ts";
 export * from "./heroGorgeWorld.ts";

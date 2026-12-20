@@ -101,10 +101,10 @@ export const HERO_GORGE_CHAPTERS: ReadonlyArray<HeroGorgeChapterSpec> = [
     id: "boulderWeirPool",
     label: "Boulder Weir & Emerald Plunge Pool",
     shortLabel: "3 · Plunge Pool",
-    anchorX: 374,
-    anchorZ: 45,
-    headingRad: 0.22, // Looks N across boulder weir to emerald plunge pool
-    lowAglM: 9.5,
+    anchorX: 382,
+    anchorZ: 34,
+    headingRad: 0.14, // Centered cleanly over river channel looking N across boulder weir to emerald plunge pool
+    lowAglM: 10.5,
     highAglM: 30,
   },
   {

@@ -36,6 +36,10 @@ import {
   createHeroGorgeForest,
 } from "./heroGorgeForest.ts";
 import {
+  type HeroGorgeWaterSystem,
+  createHeroGorgeWater,
+} from "./heroGorgeWater.ts";
+import {
   HERO_GORGE_CHAPTERS,
   type HeroGorgeChapterId,
   type HeroGorgeChapterSpec,
@@ -47,6 +51,8 @@ import {
   buildHeroGorgeCliffAssemblies,
   createHeroGorgeTerrainSystem,
   type HeroGorgeTerrainSystem,
+  getHeroGorgeRiverNetwork,
+  queryHeroGorgeRiver,
   solveHeroGorgeDemCpu,
 } from "./heroGorgeTerrain.ts";
 
@@ -384,6 +390,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   let cliffInstances = buildHeroGorgeCliffAssemblies(dem, seed, 2400);
   let forest: HeroGorgeForestSystem | null = null;
   let forestBuilt = false;
+  let water: HeroGorgeWaterSystem | null = null;
+  const riverNet = getHeroGorgeRiverNetwork();
   const clusterDetail: BiomeClusterDetail = {
     ...DEFAULT_CLUSTER_DETAIL,
     enabled: true,
@@ -659,6 +667,22 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         clusterDetail.voxelTrees = true;
         vsmShadows.invalidateAll();
       }
+      if (!water) {
+        water = createHeroGorgeWater({
+          dem,
+          seed,
+          noiseTex,
+          heightTex: terrain.heightTex,
+          vsmShadows,
+          groundHeightTex: terrain.substrate.sampleHeightTex,
+          skyAt: (xz) => canopy.skyAt(xz),
+          tintAt: (xz) => canopy.tintAt(xz),
+          sunAt: shadowAdapter.adapter.groundSunAt,
+          air: (col, at) => atmosphere.air(col, at),
+          scans: scansEnabled,
+        });
+        object.add(water.group);
+      }
       await Promise.all([terrain.scansReady, cbtBridge.ready, clusterBridge.ready]);
       syncCamera(camera);
     },
@@ -726,6 +750,19 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         cloudMidM: 3600,
       });
       terrain.setLighting(_sunVec, _sunTint, _shadeTint, _skyZen, timeS, mood.wetness);
+      const localRiver = queryHeroGorgeRiver(flight.worldX, flight.worldZ, riverNet);
+      terrain.setWaterInfo(localRiver.waterY);
+
+      if (water) {
+        water.setSkyViewTexture(sky.skyViewTex);
+        water.setBeerShadowTexture(sky.beerShadowTex, {
+          right: bsm.right,
+          up: bsm.up,
+          halfExtent: bsm.halfExtent,
+          halfExtentV: bsm.halfExtentV,
+          cloudMidM: 3600,
+        });
+      }
 
       // Sync environment + zero-readback GPU SO(3) skeletal wind handoff (`webgpu-trees` -> `webgpu-clusters`)!
       if (forest) {
@@ -772,6 +809,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           cbtBridge.mesh,
           clusterBridge.mesh,
           clusterBridge.reflectionGroup,
+          ...(water ? [water.waterMesh, water.mistMesh] : []),
           ...(forest ? [forest.grass.object, forest.particles.object] : []),
         ],
         trees: activeTrees,
@@ -798,6 +836,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           cbtBridge.mesh,
           clusterBridge.mesh,
           clusterBridge.reflectionGroup,
+          ...(water ? [water.waterMesh, water.mistMesh] : []),
           ...(forest ? [forest.grass.object, forest.particles.object] : []),
         ],
         trees: activeTrees,
@@ -829,7 +868,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         snow: 0,
         autumnTurn: 0,
         foliageRetention: 1,
-        waterLevel: -9999,
+        waterLevel: localRiver.edgeDist < 65 ? localRiver.waterY : -9999,
         cloudOffX: 0,
         cloudOffZ: 0,
         cloudCover: mood.coverage,
@@ -863,7 +902,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             skyLutGain: SKY_HDR_GAIN,
             sunTint: [_sunTint.x, _sunTint.y, _sunTint.z],
             shadeTint: [_shadeTint.x, _shadeTint.y, _shadeTint.z],
-            waterLevel: -9999,
+            waterLevel: localRiver.edgeDist < 65 ? localRiver.waterY : -9999,
             moss: 0.85,
             lichen: 0.35,
             wetness: mood.wetness,
@@ -905,6 +944,26 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         forest.flora.update(renderer, camera, timeS);
         forest.grass.update(renderer, camera, timeS);
         forest.particles.update(camera, _sunVec, _sunTint, _shadeTint, [-2.4, 0, -0.7], timeS, 0, 0.25 + mood.mist * 0.45);
+      }
+
+      // 6) Update physical whitewater river, 3D submerged boulders, throttled half-res planar reflection & gorge mist!
+      if (water) {
+        water.updatePlanarReflection(
+          renderer,
+          camera,
+          object,
+          [
+            water.waterMesh,
+            water.mistMesh,
+            water.riverRocks.object,
+            cbtBridge.mesh,
+            clusterBridge.mesh,
+            ...(forest ? [forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
+          ],
+          (cy) => terrain.setReflectionClipY(cy),
+          localRiver.waterY,
+        );
+        water.update(camera, _sunVec, _sunTint, _shadeTint, timeS, mood.mist, mood.wetness, renderer);
       }
       void elev;
 
@@ -1006,15 +1065,17 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       const cl = clusterBridge.getGpuResourceCounts();
       const s = sky.getGpuResourceCounts();
       const v = vsmShadows.getGpuResourceCounts();
+      const w = water ? water.getGpuResourceCounts() : { buffers: 0, textures: 0 };
       return {
-        buffers: t.buffers + c.buffers + cl.buffers + s.buffers + v.buffers,
-        textures: t.textures + c.textures + cl.textures + s.textures + v.textures,
+        buffers: t.buffers + c.buffers + cl.buffers + s.buffers + v.buffers + w.buffers,
+        textures: t.textures + c.textures + cl.textures + s.textures + v.textures + w.textures,
         subsystems: {
           terrain: t,
           cbt: { buffers: c.buffers, textures: c.textures },
           clusters: { buffers: cl.buffers, textures: cl.textures },
           sky: { buffers: s.buffers, textures: s.textures },
           vsm: v,
+          water: w,
         },
       };
     },
@@ -1023,6 +1084,11 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       if (disposed) return;
       disposed = true;
       clusterBridge.setBoneTransformsBuffer(null, 0);
+      if (water) {
+        object.remove(water.group);
+        water.dispose();
+        water = null;
+      }
       if (forest) {
         object.remove(forest.group);
         forest.dispose();
