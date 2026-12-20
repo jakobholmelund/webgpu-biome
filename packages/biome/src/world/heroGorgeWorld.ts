@@ -198,18 +198,18 @@ export const HERO_GORGE_MOODS: Readonly<
     label: "Cathedral Morning",
     sky: "daylight-summer",
     formation: "fair-cumulus",
-    wetness: 0.24,
-    mist: 0.22,
+    wetness: 0.26,
+    mist: 0.28,
     coverage: 0.50,
-    sunElevDeg: 28,
+    sunElevDeg: 26,
     sunAzDeg: 205,
   },
   "golden-gorge": {
     label: "Golden Gorge",
     sky: "golden-cumulus",
     formation: "fair-cumulus",
-    wetness: 0.16,
-    mist: 0.28,
+    wetness: 0.18,
+    mist: 0.34,
     coverage: 0.46,
     sunElevDeg: 13.5,
     sunAzDeg: 226,
@@ -218,10 +218,10 @@ export const HERO_GORGE_MOODS: Readonly<
     label: "Pacific Mist",
     sky: "silver-lining",
     formation: "stratocumulus-sea",
-    wetness: 0.65,
-    mist: 0.68,
-    coverage: 0.68,
-    sunElevDeg: 18,
+    wetness: 0.78,
+    mist: 0.72,
+    coverage: 0.70,
+    sunElevDeg: 17.5,
     sunAzDeg: 214,
   },
 };
@@ -1046,11 +1046,12 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
 
     getPostParams() {
       const { elev, preset, mood } = getCurrentSunSpec();
+      const shelterAtCam = canopy.sampleCpu(flight.worldX, flight.worldZ).shelter;
       return {
         sun: _sunVec.clone(),
         sunTint: new THREE.Vector3(preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]),
         sunElevDeg: elev,
-        shelterAtCam: 0,
+        shelterAtCam,
         snow: 0,
         haze: mood.mist,
         shadows: vsmShadows.postShadowView,

@@ -52,7 +52,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || 0.85;
+  const maxDpr = Number(query.get("dpr")) || (query.get("mode") === "endless" ? 0.85 : 1.0);
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
@@ -111,6 +111,7 @@ async function bootFlythrough() {
     bloom: 0.14,
     autoExposure: true,
     toneMapping: "agx",
+    taa: !isEndlessMode && query.get("taa") !== "0",
   });
   window.addEventListener("pagehide", () => {
     post.dispose();
@@ -458,8 +459,13 @@ async function bootFlythrough() {
   const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): ActiveTelemetry => {
     const t0 = performance.now();
     applyManualFromInputs(dtS);
-    lastTel = world.update(renderer, camera, dtS);
-    renderWithPost(dtS);
+    post.applyCameraJitter();
+    try {
+      lastTel = world.update(renderer, camera, dtS);
+      renderWithPost(dtS);
+    } finally {
+      post.clearCameraJitter();
+    }
     const encodeMs = performance.now() - t0;
 
     if (recordRafMs !== undefined && recordRafMs > 0 && recordRafMs < 500) {
@@ -535,12 +541,25 @@ async function bootFlythrough() {
     jumpToProvince: (id: string, aglM?: number) => {
       const a = world.jumpToProvince(id as ProvinceId, aglM);
       selProv.value = id;
+      post.resetTaaHistory();
       for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);
       return a;
     },
-    cycleMood: () => ("cycleMood" in world ? world.cycleMood() : null),
+    cycleMood: () => {
+      const next = "cycleMood" in world ? world.cycleMood() : null;
+      post.resetTaaHistory();
+      return next;
+    },
+    setMood: (moodId: HeroGorgeMoodId) => {
+      if ("setMood" in world) {
+        world.setMood(moodId);
+        post.resetTaaHistory();
+        for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);
+      }
+    },
     setCameraPose: (wx: number, wz: number, aglM: number, headingRad?: number, pitchRad?: number) => {
       world.setCameraPose(wx, wz, aglM, headingRad, pitchRad);
+      post.resetTaaHistory();
       for (let i = 0; i < 4; i++) stepOneFrame(1 / 60);
     },
     setHudVisible: (v: boolean) => {

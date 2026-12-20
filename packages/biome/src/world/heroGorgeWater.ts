@@ -803,6 +803,10 @@ export function createHeroGorgeWater(opts: {
         return;
       }
 
+      const rAny = renderer as unknown as { coordinateSystem?: number; reversedDepthBuffer?: boolean };
+      const rcAny = reflCam as unknown as { coordinateSystem?: number; reversedDepth?: boolean; _reversedDepth?: boolean };
+      if (rAny.reversedDepthBuffer === true && rcAny.reversedDepth !== true) rcAny._reversedDepth = true;
+      if (rAny.coordinateSystem !== undefined && rcAny.coordinateSystem !== rAny.coordinateSystem) rcAny.coordinateSystem = rAny.coordinateSystem;
       reflCam.fov = camera.fov;
       reflCam.aspect = camera.aspect;
       reflCam.near = camera.near;

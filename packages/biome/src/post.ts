@@ -87,9 +87,29 @@ export interface BiomePostPipeline {
   readonly settings: BiomePostDetail;
   setSettings(patch: Partial<BiomePostDetail>): void;
   setShadows(shadows: BiomePostShadowView | null): void;
+  applyCameraJitter(): void;
+  clearCameraJitter(): void;
+  resetTaaHistory(): void;
   update(params: BiomePostUpdateParams): void;
   render(): void;
   dispose(): void;
+}
+
+/** Van der Corput / Halton(2, 3) low-discrepancy sub-pixel jitter centered in `[-0.5, +0.5]`. */
+export function halton23(index: number): [number, number] {
+  const radical = (i: number, base: number): number => {
+    let f = 1;
+    let r = 0;
+    let n = i;
+    while (n > 0) {
+      f /= base;
+      r += f * (n % base);
+      n = Math.floor(n / base);
+    }
+    return r;
+  };
+  const phase = (((Math.floor(index) % 8) + 8) % 8) + 1;
+  return [radical(phase, 2) - 0.5, radical(phase, 3) - 0.5];
 }
 
 const _camFwd = new THREE.Vector3();
@@ -169,7 +189,28 @@ export function createBiomePostPipeline(
   const vsmPageTableNode = texture(placeholderPageTable);
 
   const needsPostPipeline = (): boolean =>
-    settings.enabled && (settings.ao || settings.contactShadows || settings.godRays > 0.01 || settings.bloom > 0.001);
+    settings.enabled && (settings.ao || settings.contactShadows || settings.godRays > 0.01 || settings.bloom > 0.001 || Boolean(settings.taa));
+
+  const uCurrUnjitteredInvVP = uniform(new THREE.Matrix4());
+  const uPrevUnjitteredVP = uniform(new THREE.Matrix4());
+  const uTaaReset = uniform(1.0);
+  const uTaaTexel = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
+
+  const placeholderTaa = new THREE.DataTexture(new Uint16Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderTaa.minFilter = placeholderTaa.magFilter = THREE.LinearFilter;
+  placeholderTaa.generateMipmaps = false;
+  placeholderTaa.needsUpdate = true;
+  const taaHistoryNode = texture(placeholderTaa);
+
+  const _savedProj = new THREE.Matrix4();
+  const _currUnjitteredVP = new THREE.Matrix4();
+  const _currUnjitteredInvVP = new THREE.Matrix4();
+  const _prevUnjitteredVP = new THREE.Matrix4();
+  const _drawSize = new THREE.Vector2(1280, 720);
+  let _jitterActive = false;
+  let _taaFrame = 0;
+  let _taaNeedsReset = true;
+  let _hasPrevVP = false;
 
   type PassNode = ReturnType<typeof pass>;
   type AoNode = ReturnType<typeof ao>;
@@ -179,6 +220,9 @@ export function createBiomePostPipeline(
   let scenePass: PassNode | null = null;
   let aoPass: AoNode | null = null;
   let volRtt: RttNode | null = null;
+  let compRtt: RttNode | null = null;
+  let taaRtt: RttNode | null = null;
+  let taaHistoryRt: THREE.RenderTarget | null = null;
   let bloomPass: BloomNode | null = null;
   let pipeline: THREE.RenderPipeline | null = null;
   let lastGraphKey = "";
@@ -190,7 +234,8 @@ export function createBiomePostPipeline(
     const useVol = settings.godRays > 0.01;
     const useBloom = settings.bloom > 0.001;
     const useContact = Boolean(settings.contactShadows);
-    const graphKey = `${useAo ? 1 : 0}|${useVol ? 1 : 0}|${useBloom ? 1 : 0}|${useContact ? 1 : 0}`;
+    const useTaa = Boolean(settings.taa);
+    const graphKey = `${useAo ? 1 : 0}|${useVol ? 1 : 0}|${useBloom ? 1 : 0}|${useContact ? 1 : 0}|${useTaa ? 1 : 0}`;
 
     if (pipeline && graphKey === lastGraphKey) return pipeline;
 
@@ -489,15 +534,99 @@ export function createBiomePostPipeline(
     })();
 
     if (!pipeline) pipeline = new THREE.RenderPipeline(renderer);
+
+    let outputBase: THREE.Node<"vec4"> = compositeNode;
+    if (useTaa) {
+      compRtt?.dispose();
+      taaRtt?.dispose();
+      compRtt = rtt(compositeNode, null, null, { resolutionScale: 1.0, type: THREE.HalfFloatType });
+      const compTex = compRtt;
+
+      const rgbToYCoCg = (c: THREE.Node<"vec3">) =>
+        vec3(
+          c.r.mul(0.25).add(c.g.mul(0.5)).add(c.b.mul(0.25)),
+          c.r.mul(0.5).sub(c.b.mul(0.5)),
+          c.r.mul(-0.25).add(c.g.mul(0.5)).sub(c.b.mul(0.25)),
+        );
+      const yCoCgToRgb = (y: THREE.Node<"vec3">) =>
+        max(
+          vec3(0),
+          vec3(
+            y.x.add(y.y).sub(y.z),
+            y.x.add(y.z),
+            y.x.sub(y.y).sub(y.z),
+          ),
+        );
+
+      const taaResolveNode = Fn(() => {
+        const uvNode = uv();
+        const curr = compTex.sample(uvNode).toConst();
+        const dx = vec2(uTaaTexel.x, float(0));
+        const dy = vec2(float(0), uTaaTexel.y);
+        const cL = compTex.sample(clamp(uvNode.sub(dx), vec2(0.001), vec2(0.999))).rgb;
+        const cR = compTex.sample(clamp(uvNode.add(dx), vec2(0.001), vec2(0.999))).rgb;
+        const cD = compTex.sample(clamp(uvNode.sub(dy), vec2(0.001), vec2(0.999))).rgb;
+        const cU = compTex.sample(clamp(uvNode.add(dy), vec2(0.001), vec2(0.999))).rgb;
+
+        // Reproject world pixel via unjittered camera matrices.
+        const rawDepth = sceneDepth.sample(uvNode).r;
+        const ndcX = uvNode.x.mul(2.0).sub(1.0);
+        const ndcY = float(1.0).sub(uvNode.y.mul(2.0));
+        const wPos = uCurrUnjitteredInvVP.mul(vec4(ndcX, ndcY, rawDepth, float(1.0)));
+        const wP = wPos.xyz.div(max(abs(wPos.w), float(1e-5))).mul(select(wPos.w.greaterThanEqual(0), float(1), float(-1)));
+        const prevClip = uPrevUnjitteredVP.mul(vec4(wP, float(1.0)));
+        const pInvW = float(1.0).div(max(abs(prevClip.w), float(1e-5)));
+        const prevUv = vec2(prevClip.x.mul(pInvW).mul(0.5).add(0.5), float(0.5).sub(prevClip.y.mul(pInvW).mul(0.5)));
+        const valid = prevUv.x.greaterThan(0.002)
+          .and(prevUv.x.lessThan(0.998))
+          .and(prevUv.y.greaterThan(0.002))
+          .and(prevUv.y.lessThan(0.998))
+          .and(prevClip.w.greaterThan(0.0))
+          .and(uTaaReset.lessThan(0.5));
+
+        // 5-tap YCoCg mean/stddev neighborhood variance box clipping.
+        const yC = rgbToYCoCg(curr.rgb);
+        const yL = rgbToYCoCg(cL);
+        const yR = rgbToYCoCg(cR);
+        const yD = rgbToYCoCg(cD);
+        const yU = rgbToYCoCg(cU);
+        const m1 = yC.add(yL).add(yR).add(yD).add(yU).div(5.0);
+        const m2 = yC.mul(yC).add(yL.mul(yL)).add(yR.mul(yR)).add(yD.mul(yD)).add(yU.mul(yU)).div(5.0);
+        const sd = pow(max(vec3(0), m2.sub(m1.mul(m1))), vec3(0.5));
+        const yMin = m1.sub(sd.mul(1.18));
+        const yMax = m1.add(sd.mul(1.18));
+
+        const histRaw = taaHistoryNode.sample(clamp(prevUv, vec2(0.001), vec2(0.999))).rgb;
+        const histClamped = yCoCgToRgb(clamp(rgbToYCoCg(histRaw), yMin, yMax));
+
+        // Karis luma anti-flicker blend + gentle unsharp tap for razor-crisp pine needles & twigs.
+        const sharp = max(vec3(0), curr.rgb.mul(1.12).sub(cL.add(cR).add(cD).add(cU).mul(0.03)));
+        const lumaC = dot(sharp, vec3(0.2126, 0.7152, 0.0722));
+        const lumaH = dot(histClamped, vec3(0.2126, 0.7152, 0.0722));
+        const wC = float(0.18).div(float(1.0).add(lumaC));
+        const wH = float(0.82).div(float(1.0).add(lumaH));
+        const blended = sharp.mul(wC).add(histClamped.mul(wH)).div(max(wC.add(wH), float(1e-4)));
+        return vec4(select(valid, blended, sharp), curr.a);
+      })();
+
+      taaRtt = rtt(taaResolveNode, null, null, { resolutionScale: 1.0, type: THREE.HalfFloatType });
+      outputBase = taaRtt as unknown as THREE.Node<"vec4">;
+    } else {
+      compRtt?.dispose();
+      compRtt = null;
+      taaRtt?.dispose();
+      taaRtt = null;
+    }
+
     if (useBloom) {
       bloomPass?.dispose();
-      bloomPass = bloom(compositeNode, uBloomStrength, 0.42, 1.15);
+      bloomPass = bloom(outputBase, uBloomStrength, 0.42, 1.15);
       bloomPass.setResolutionScale(0.5);
-      pipeline.outputNode = compositeNode.add(bloomPass);
+      pipeline.outputNode = outputBase.add(bloomPass);
     } else {
       bloomPass?.dispose();
       bloomPass = null;
-      pipeline.outputNode = compositeNode;
+      pipeline.outputNode = outputBase;
     }
     pipeline.needsUpdate = true;
     pipelineReady = false;
@@ -563,6 +692,23 @@ export function createBiomePostPipeline(
 
   applySettings();
 
+  function syncCameraToRendererProjection(): void {
+    const rAny = renderer as unknown as { coordinateSystem?: number; reversedDepthBuffer?: boolean };
+    const camAny = camera as unknown as { coordinateSystem?: number; reversedDepth?: boolean; _reversedDepth?: boolean };
+    let rebuild = false;
+    if (rAny.reversedDepthBuffer === true && camAny.reversedDepth !== true) {
+      camAny._reversedDepth = true;
+      rebuild = true;
+    }
+    if (rAny.coordinateSystem !== undefined && camAny.coordinateSystem !== rAny.coordinateSystem) {
+      camAny.coordinateSystem = rAny.coordinateSystem;
+      rebuild = true;
+    }
+    if (rebuild) {
+      camera.updateProjectionMatrix();
+    }
+  }
+
   return {
     settings,
 
@@ -575,8 +721,43 @@ export function createBiomePostPipeline(
       applyShadows(shadows);
     },
 
+    applyCameraJitter(): void {
+      if (!settings.enabled || !settings.taa) return;
+      syncCameraToRendererProjection();
+      camera.updateWorldMatrix(true, false);
+      _savedProj.copy(camera.projectionMatrix);
+      renderer.getDrawingBufferSize(_drawSize);
+      const dw = Math.max(1, Math.round(_drawSize.x));
+      const dh = Math.max(1, Math.round(_drawSize.y));
+      uTaaTexel.value.set(1 / dw, 1 / dh);
+      const [jx, jy] = halton23(_taaFrame);
+      camera.projectionMatrix.elements[8] += (jx * 2) / dw;
+      camera.projectionMatrix.elements[9] += (jy * 2) / dh;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      _jitterActive = true;
+    },
+
+    clearCameraJitter(): void {
+      if (!_jitterActive) return;
+      camera.projectionMatrix.copy(_savedProj);
+      camera.projectionMatrixInverse.copy(_savedProj).invert();
+      _jitterActive = false;
+    },
+
+    resetTaaHistory(): void {
+      _taaNeedsReset = true;
+      _hasPrevVP = false;
+      uTaaReset.value = 1.0;
+    },
+
     update({ sun, sunTint, sunElevDeg, shelterAtCam, snow, dt, shadows, reversedDepth, haze }: BiomePostUpdateParams): void {
       camera.updateWorldMatrix(true, false);
+      if (settings.enabled && settings.taa) {
+        const unjitteredProj = _jitterActive ? _savedProj : camera.projectionMatrix;
+        _currUnjitteredVP.multiplyMatrices(unjitteredProj, camera.matrixWorldInverse);
+        _currUnjitteredInvVP.copy(_currUnjitteredVP).invert();
+        uCurrUnjitteredInvVP.value.copy(_currUnjitteredInvVP);
+      }
       uCamMatrixWorld.value.copy(camera.matrixWorld);
       camera.getWorldPosition(uCamWorld.value);
       uProj.value.copy(camera.projectionMatrix);
@@ -642,18 +823,64 @@ export function createBiomePostPipeline(
       }
       renderer.toneMappingExposure = 1.0;
       const activePipeline = ensurePipeline();
+
+      // Ensure external HalfFloat TAA history target matches drawing buffer size (zero TSL cycle!).
+      if (settings.taa && taaRtt) {
+        renderer.getDrawingBufferSize(_drawSize);
+        const tw = Math.max(1, Math.round(_drawSize.x));
+        const th = Math.max(1, Math.round(_drawSize.y));
+        if (!taaHistoryRt || taaHistoryRt.width !== tw || taaHistoryRt.height !== th) {
+          taaHistoryRt?.dispose();
+          taaHistoryRt = new THREE.RenderTarget(tw, th, {
+            type: THREE.HalfFloatType,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            depthBuffer: false,
+            generateMipmaps: false,
+          });
+          taaHistoryNode.value = taaHistoryRt.texture;
+          _taaNeedsReset = true;
+          _hasPrevVP = false;
+        }
+        uTaaReset.value = _taaNeedsReset || !_hasPrevVP ? 1.0 : 0.0;
+      }
+
       if (!asyncHooks || pipelineReady) {
         activePipeline.render();
-        return;
+      } else {
+        const quad = (activePipeline as unknown as { _quadMesh?: object })._quadMesh;
+        const missed = asyncHooks.async(() => activePipeline.render(), quad);
+        if (missed === 0) pipelineReady = true;
       }
-      const quad = (activePipeline as unknown as { _quadMesh?: object })._quadMesh;
-      const missed = asyncHooks.async(() => activePipeline.render(), quad);
-      if (missed === 0) pipelineReady = true;
+
+      if (settings.taa && taaRtt && taaHistoryRt) {
+        const rtSrc = (taaRtt as unknown as { renderTarget?: THREE.RenderTarget }).renderTarget;
+        if (rtSrc?.texture) {
+          renderer.copyTextureToTexture(rtSrc.texture, taaHistoryRt.texture);
+        }
+        _prevUnjitteredVP.copy(_currUnjitteredVP);
+        uPrevUnjitteredVP.value.copy(_prevUnjitteredVP);
+        _hasPrevVP = true;
+        _taaNeedsReset = false;
+        _taaFrame = (_taaFrame + 1) & 7;
+      }
     },
 
     dispose(): void {
+      if (_jitterActive) {
+        camera.projectionMatrix.copy(_savedProj);
+        camera.projectionMatrixInverse.copy(_savedProj).invert();
+        _jitterActive = false;
+      }
       volRtt?.dispose();
       volRtt = null;
+      compRtt?.dispose();
+      compRtt = null;
+      taaRtt?.dispose();
+      taaRtt = null;
+      taaHistoryRt?.dispose();
+      taaHistoryRt = null;
+      placeholderTaa.dispose();
       placeholderDepth.dispose();
       placeholderShadow.dispose();
       placeholderPageTable.dispose();

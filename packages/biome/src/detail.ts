@@ -196,6 +196,7 @@ export interface BiomePostDetail {
   groundPom: boolean;
   horizon: boolean;
   particles: number;
+  taa?: boolean;
 }
 
 export interface BiomeGrassDetail {
@@ -311,6 +312,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         groundPom: false,
         horizon: true,
         particles: 0.32,
+        taa: false,
       },
     };
   }
@@ -358,6 +360,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         groundPom: false,
         horizon: true,
         particles: 0,
+        taa: false,
       },
     };
   }
@@ -404,6 +407,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       groundPom: false,
       horizon: true,
       particles: 0.18,
+      taa: false,
     },
   };
 }
@@ -495,6 +499,7 @@ export function resolvePostDetail(
     groundPom: patch?.groundPom !== undefined ? Boolean(patch.groundPom) : Boolean(base.groundPom),
     horizon: patch?.horizon !== undefined ? Boolean(patch.horizon) : Boolean(base.horizon),
     particles: clampNum(patch?.particles, base.particles, 0, 1),
+    taa: patch?.taa !== undefined ? Boolean(patch.taa) : Boolean(base.taa),
   };
 }
 
