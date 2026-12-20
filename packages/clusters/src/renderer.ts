@@ -297,10 +297,10 @@ interface MergedMeshMeta {
   maxBvhDepth: number;
 }
 
-const MAX_MESH_PROTOTYPES = 16;
-const FRAME_UNIFORM_SLICE_BYTES = 1344; // 576 B base + 16 * 48 B MeshDesc
-const FRAME_UNIFORM_STRIDE = 1536; // 256-byte aligned slice 0 (Pass 1) & slice 1 (Pass 2)
-const FRAME_UNIFORM_TOTAL_BYTES = 3072;
+const MAX_MESH_PROTOTYPES = 64;
+const FRAME_UNIFORM_SLICE_BYTES = 3648; // 576 B base + 64 * 48 B MeshDesc
+const FRAME_UNIFORM_STRIDE = 3840; // 256-byte aligned slice 0 (Pass 1) & slice 1 (Pass 2)
+const FRAME_UNIFORM_TOTAL_BYTES = 7680;
 const BIOME_ENV_UNIFORM_BYTES = 384;
 const BIOME_ENV_STRUCT_BYTES = 352;
 const BIOME_MATERIALS_UNIFORM_BYTES = 1024;

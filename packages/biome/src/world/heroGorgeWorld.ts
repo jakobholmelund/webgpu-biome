@@ -9,6 +9,7 @@
 //   - Pass 5+: C2-continuous 3.2 km wingsuit autopilot loop & 60 Hz Retina soak.
 
 import * as THREE from "three/webgpu";
+import { vec3 } from "three/tsl";
 import { ROCK_SPECIES } from "webgpu-rocks";
 import { createAtmosphere } from "webgpu-trees";
 import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "../canopy.ts";
@@ -28,6 +29,12 @@ import {
   createEndlessVolumetricSky,
   type EndlessVolumetricSky,
 } from "./volumetricSky.ts";
+import {
+  HERO_GORGE_HANDOFF_END_M,
+  HERO_GORGE_HANDOFF_START_M,
+  type HeroGorgeForestSystem,
+  createHeroGorgeForest,
+} from "./heroGorgeForest.ts";
 import {
   HERO_GORGE_CHAPTERS,
   type HeroGorgeChapterId,
@@ -260,10 +267,10 @@ function makeEmptyShadowAdapter(vsm: EndlessVsmShadows): { adapter: BiomeShadows
     vsmDebugMode: 0,
     bounds: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
     resolution: 1,
-    groundSunAt: () => vsm.sunAtRock as unknown as THREE.Node<"float">,
-    treeSunAt3d: () => vsm.sunAt3d as unknown as THREE.Node<"float">,
-    floraSunAt3d: () => vsm.sunAt3d as unknown as THREE.Node<"float">,
-    woodSunAt3d: () => vsm.sunAt3d as unknown as THREE.Node<"float">,
+    groundSunAt: (xz, yWorld) => vsm.sunAtRock(xz, yWorld),
+    treeSunAt3d: (at) => vsm.sunAt3d(at, vec3(0, 1, 0)),
+    floraSunAt3d: (at, n) => vsm.sunAt3d(at, n ?? vec3(0, 1, 0)),
+    woodSunAt3d: (at, n) => vsm.sunAt3d(at, n ?? vec3(0, 1, 0)),
     vsmDebugColorAt: () => new THREE.Vector4(0, 0, 0, 0) as unknown as THREE.Node<"vec4">,
     obstacleAt: () => 0 as unknown as THREE.Node<"float">,
     updateCascadeCamera: () => {},
@@ -375,6 +382,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   };
 
   let cliffInstances = buildHeroGorgeCliffAssemblies(dem, seed, 2400);
+  let forest: HeroGorgeForestSystem | null = null;
+  let forestBuilt = false;
   const clusterDetail: BiomeClusterDetail = {
     ...DEFAULT_CLUSTER_DETAIL,
     enabled: true,
@@ -529,9 +538,9 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     originWorldX: 0,
     originWorldZ: 0,
     originRecenterCount: 0,
-    activeTrees: 0,
-    activeRocks: cliffInstances.length,
-    activeFlora: 0,
+    activeTrees: forest?.treeCount ?? 0,
+    activeRocks: cliffInstances.length + (forest?.rockCount ?? 0),
+    activeFlora: forest?.floraCount ?? 0,
     skyPreset: activeSkyPreset,
     cloudFormation: activeFormation,
     autoWeather,
@@ -593,6 +602,62 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         if (disposed) return;
         gpuDemReady = true;
         rebuildDemBackedSubsystems(gpuDem);
+      }
+      if (!forestBuilt) {
+        forestBuilt = true;
+        const builtForest = await createHeroGorgeForest({
+          dem,
+          seed,
+          canopy,
+          heightSource: terrain.substrate,
+          groundSample: terrain.substrate.sample,
+          groundHeightTex: terrain.substrate.sampleHeightTex,
+          treeSunAt3d: shadowAdapter.adapter.treeSunAt3d,
+          woodSunAt3d: shadowAdapter.adapter.woodSunAt3d,
+          floraSunAt3d: shadowAdapter.adapter.floraSunAt3d,
+          rockSunAt: shadowAdapter.adapter.groundSunAt,
+          air: (col, at) => atmosphere.air(col, at),
+          scans: scansEnabled,
+        });
+        if (disposed) {
+          builtForest.dispose();
+          return;
+        }
+        forest = builtForest;
+        object.add(forest.group);
+
+        // Rebuild CBT bridge with real Living Fields grassMap & species so foreground matches meadow/duff!
+        const prevCbt = cbtBridge;
+        object.remove(prevCbt.mesh);
+        prevCbt.dispose();
+        cbtBridge = createBiomeCbtBridge({
+          grid: terrain.substrateGrid,
+          substrate: terrain.substrate,
+          canopy,
+          shadows: shadowAdapter.adapter,
+          noiseTex,
+          skyLut: atmosphere.skyLut,
+          grassMap: forest.plan.grassMap,
+          grassSpecies: forest.plan.grassSpecies,
+          recipeId: "coastRedwood",
+          bedrockLayer: 4,
+          scans: scansEnabled,
+        });
+        cbtBridge.setEnabled(enableCbt);
+        object.add(cbtBridge.mesh);
+
+        // Bind exact per-variant baked 4x4x4 SGGX voxel `.cmesh` crowns + trunks into ClusterRenderer!
+        clusterBridge.setCustomTreeMeshes([...forest.customTreeMeshes]);
+        clusterBridge.setTreeMaterials([...forest.treeMaterials]);
+        clusterBridge.setTreeInstances([...forest.treeAssemblies]);
+        clusterBridge.setVoxelTreesEnabled(true);
+        clusterBridge.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M, true, {
+          distanceDriven: true,
+          farStart: 2250,
+          farEnd: 2550,
+        });
+        clusterDetail.voxelTrees = true;
+        vsmShadows.invalidateAll();
       }
       await Promise.all([terrain.scansReady, cbtBridge.ready, clusterBridge.ready]);
       syncCamera(camera);
@@ -662,6 +727,29 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       });
       terrain.setLighting(_sunVec, _sunTint, _shadeTint, _skyZen, timeS, mood.wetness);
 
+      // Sync environment + zero-readback GPU SO(3) skeletal wind handoff (`webgpu-trees` -> `webgpu-clusters`)!
+      if (forest) {
+        forest.setEnvironment({
+          sunDir: _sunVec,
+          sunTint: _sunTint,
+          shadeTint: _shadeTint,
+          timeS,
+          wetness: mood.wetness,
+          snow: 0,
+        });
+        forest.trees.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M);
+        const windBridge = forest.trees.syncClusterWind(renderer, camera, timeS);
+        clusterBridge.setBoneTransformsBuffer(windBridge?.buffer ?? null, windBridge?.boneCount ?? 0);
+        clusterBridge.setVoxelHandoff(HERO_GORGE_HANDOFF_START_M, HERO_GORGE_HANDOFF_END_M, Boolean(windBridge), {
+          distanceDriven: true,
+          farStart: 2250,
+          farEnd: 2550,
+        });
+        if (clusterBridge.consumeTreeAssetsDirty()) {
+          vsmShadows.invalidateAll();
+        }
+      }
+
       // 1) Lightweight 256x128 vertex-only terrain depth prepass shared by VSM marking + Cluster Hi-Z!
       const prevRt = renderer.getRenderTarget();
       renderer.setRenderTarget(occluderRt);
@@ -669,16 +757,25 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       renderer.render(terrain.depthScene, camera);
       renderer.setRenderTarget(prevRt);
 
-      // 2) Render VSM shadow clipmaps FIRST so CBT and 3D basalt cliffs receive up-to-date shadows!
+      // 2) Render VSM shadow clipmaps FIRST so CBT, trees, flora, rocks & 3D cliffs share live shadows!
+      const activeTrees = forest ? forest.trees : noopTrees;
+      const activeRocks = forest ? forest.rocks : noopRocks;
+      const activeFlora = forest ? forest.flora : noopFlora;
       vsmShadows.markVisiblePages({
         renderer,
         worldObject: object,
         depthScene: terrain.depthScene,
         camera,
         sunDir: [_sunVec.x, _sunVec.y, _sunVec.z],
-        hiddenObjects: [sky.skyMesh, cbtBridge.mesh, clusterBridge.mesh, clusterBridge.reflectionGroup],
-        trees: noopTrees,
-        flora: noopFlora,
+        hiddenObjects: [
+          sky.skyMesh,
+          cbtBridge.mesh,
+          clusterBridge.mesh,
+          clusterBridge.reflectionGroup,
+          ...(forest ? [forest.grass.object, forest.particles.object] : []),
+        ],
+        trees: activeTrees,
+        flora: activeFlora,
       });
       vsmShadows.renderShadowPass({
         renderer,
@@ -693,12 +790,19 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         originWorldZ: 0,
         canopyTex: canopy.canopyTex,
         canopyBoundsLocal: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
-        sampleCanopyShelterLocal: () => 0,
+        sampleCanopyShelterLocal: (lx, lz) => canopy.sampleCpu(lx, lz).shelter,
         sampleGroundYLocal: (lx, lz) => dem.sampleHeight(lx, lz),
-        hiddenObjects: [sky.skyMesh, terrain.group, cbtBridge.mesh, clusterBridge.mesh, clusterBridge.reflectionGroup],
-        trees: noopTrees,
-        rocks: noopRocks,
-        flora: noopFlora,
+        hiddenObjects: [
+          sky.skyMesh,
+          terrain.group,
+          cbtBridge.mesh,
+          clusterBridge.mesh,
+          clusterBridge.reflectionGroup,
+          ...(forest ? [forest.grass.object, forest.particles.object] : []),
+        ],
+        trees: activeTrees,
+        rocks: activeRocks,
+        flora: activeFlora,
         renderExtraShadowBatch: (scratchTex, orthoCam, rev, _clip) => {
           clusterBridge.renderShadowBatch(renderer, scratchTex, orthoCam, rev, clusterDetail, 1024);
         },
@@ -791,6 +895,17 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         null,
         occluderDepthTex,
       );
+
+      // 5) Update near Cambium 3D-twig trees, understory flora, mossy boulders, Living Fields grass & motes!
+      if (forest) {
+        forest.trees.detail.occlusion = "depth";
+        forest.trees.setDepthTexture(occluderDepthTex);
+        forest.trees.update(renderer, camera, timeS);
+        forest.rocks.update(renderer, camera);
+        forest.flora.update(renderer, camera, timeS);
+        forest.grass.update(renderer, camera, timeS);
+        forest.particles.update(camera, _sunVec, _sunTint, _shadeTint, [-2.4, 0, -0.7], timeS, 0, 0.25 + mood.mist * 0.45);
+      }
       void elev;
 
       return getTelemetry();
@@ -907,6 +1022,12 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     dispose() {
       if (disposed) return;
       disposed = true;
+      clusterBridge.setBoneTransformsBuffer(null, 0);
+      if (forest) {
+        object.remove(forest.group);
+        forest.dispose();
+        forest = null;
+      }
       cbtBridge.dispose();
       clusterBridge.dispose();
       terrain.dispose();

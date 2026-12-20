@@ -62,6 +62,8 @@ export interface BiomeClusterBridgeOptions {
   instances: readonly ClusterInstanceTransform[];
   treeInstances?: readonly ClusterInstanceTransform[];
   treeMaterials?: readonly ClusterTreeMaterial[];
+  /** Optional custom per-variant `.cmesh` prototypes (trunks + SGGX voxel crowns); skips default 10-mesh load. */
+  customTreeMeshes?: readonly ParsedCmesh[];
   voxelTreesEnabled?: boolean;
   lodDistance: number;
   scans?: boolean;
@@ -87,6 +89,7 @@ export interface BiomeClusterBridge {
   setInstances(instances: readonly ClusterInstanceTransform[]): void;
   setTreeInstances(instances: readonly ClusterInstanceTransform[]): void;
   setTreeMaterials(materials: readonly ClusterTreeMaterial[]): void;
+  setCustomTreeMeshes(meshes: readonly ParsedCmesh[] | null): void;
   setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void;
   setVoxelHandoff(
     start: number,
@@ -234,13 +237,14 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   let clusterRenderer: ClusterRenderer | null = null;
   let loadedRockMeshes: readonly ParsedCmesh[] | null = null;
   let fallbackRockMeshes: readonly ParsedCmesh[] | null = null;
-  let loadedTreeMeshes: readonly ParsedCmesh[] | null = null;
+  let loadedTreeMeshes: readonly ParsedCmesh[] | null = opts.customTreeMeshes ? opts.customTreeMeshes.slice() : null;
+  let customTreeMeshesActive = Boolean(opts.customTreeMeshes && opts.customTreeMeshes.length > 0);
   let fallbackTreeMeshes: readonly ParsedCmesh[] | null = null;
   let treeAssetBytes = 0;
   let treeAssetLoadMs = 0;
   let meshUploadMs = 0;
-  let treeAssetLoadStarted = false;
-  let treeAssetLoadSettled = false;
+  let treeAssetLoadStarted = customTreeMeshesActive;
+  let treeAssetLoadSettled = customTreeMeshesActive;
   let treeAssetsShadowDirty = false;
   let treeMaterialsDirty = treeMaterials.length > 0;
   let pendingBoneBuf: GPUBuffer | null = null;
@@ -387,7 +391,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
     const treeSet = includeTrees
       ? (loadedTreeMeshes ?? (fallbackTreeMeshes ??= buildProceduralTreeArchetypeCmeshes()))
       : null;
-    const desiredSig = `${loadedRockMeshes ? "R" : "r"}:${treeSet ? (loadedTreeMeshes ? "T" : "t") : "0"}`;
+    const desiredSig = `${loadedRockMeshes ? "R" : "r"}:${treeSet ? `${customTreeMeshesActive ? "C" : loadedTreeMeshes ? "T" : "t"}${treeSet.length}` : "0"}`;
     if (activeMeshSig !== desiredSig) {
       const tUp0 = performance.now();
       const merged = treeSet ? [...rockSet, ...treeSet] : [...rockSet];
@@ -490,6 +494,24 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
     setTreeMaterials(next: readonly ClusterTreeMaterial[]): void {
       treeMaterials = next.slice();
       treeMaterialsDirty = true;
+    },
+
+    setCustomTreeMeshes(meshes): void {
+      if (meshes && meshes.length > 0) {
+        loadedTreeMeshes = meshes.slice();
+        customTreeMeshesActive = true;
+        treeAssetLoadStarted = true;
+        treeAssetLoadSettled = true;
+      } else {
+        loadedTreeMeshes = null;
+        customTreeMeshesActive = false;
+        treeAssetLoadSettled = false;
+        treeAssetLoadStarted = false;
+      }
+      activeMeshSig = "";
+      instancesDirty = true;
+      treeMaterialsDirty = true;
+      treeAssetsShadowDirty = true;
     },
 
     setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void {

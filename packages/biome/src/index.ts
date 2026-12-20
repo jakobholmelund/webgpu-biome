@@ -286,14 +286,19 @@ export {
   HERO_GORGE_CPU_RES,
   HERO_GORGE_GPU_RES,
   HERO_GORGE_HALF_M,
+  HERO_GORGE_HANDOFF_END_M,
+  HERO_GORGE_HANDOFF_START_M,
   HERO_GORGE_MOOD_ORDER,
   HERO_GORGE_MOODS,
   HERO_GORGE_NO_WATER_Y,
   HERO_GORGE_SIZE_M,
+  HERO_GORGE_TREE_SPECIES_NAMES,
   type HeroGorgeChapterId,
   type HeroGorgeChapterSpec,
   type HeroGorgeDem,
   type HeroGorgeFlightState,
+  type HeroGorgeForestPlan,
+  type HeroGorgeForestSystem,
   type HeroGorgeGpuResourceCounts,
   type HeroGorgeMoodId,
   type HeroGorgePostParams,
@@ -323,22 +328,25 @@ export {
   createEndlessVsmShadows,
   createEndlessWaterSystem,
   createEndlessWorld,
+  createHeroGorgeForest,
   createHeroGorgeTerrainSystem,
   createHeroGorgeWorld,
   dominantProvince,
   evalHeroGorgeMacroBase,
   findProvinceLocations,
   getHeroGorgeRiverNetwork,
+  planHeroGorgeForest,
   queryHeroGorgeRiver,
   sampleMacroField,
   selectBiomeCloudState,
   solveHeroGorgeDemCpu,
+  unpackHeroGorgeVoxelBundle,
 } from "./world/index.ts";
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
-export type { Grass, GrassDistance, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
+export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
+export type { Grass, GrassDistance, GrassMap, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
-export type { Flora, FloraDetail, TurfSuppressionGrid } from "webgpu-flora";
-export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterGpuResourceCounts, ClusterInstanceTransform, ClusterRockMaterial, ClusterShadowFilter, ClusterTreeMaterial } from "webgpu-clusters";
+export type { Flora, FloraDetail, FloraSpecies, TurfSuppressionGrid } from "webgpu-flora";
+export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterGpuResourceCounts, ClusterInstanceTransform, ClusterRockMaterial, ClusterShadowFilter, ClusterTreeMaterial, ParsedCmesh } from "webgpu-clusters";

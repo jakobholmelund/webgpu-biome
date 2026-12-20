@@ -61,7 +61,7 @@ struct FrameUniforms {
   extraLimits: vec4u,            // x = maxSwClusters, y = maxRetryClusters, z = hizW, w = hizH
   voxelAndBoneLimits: vec4u,     // x = maxVoxClusters, y = voxSwBase, z = voxHwBase, w = boneTransformCount
   voxelHandoff: vec4f,           // x = startM, y = endM, z = handoffActive (0|1), w = shadowFilter (0=all, 1=static, 2=dynamic)
-  meshes: array<MeshDesc, 16>,
+  meshes: array<MeshDesc, 64>,
 }
 
 struct InstanceDesc {
@@ -1206,7 +1206,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let inst = instances[instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
   let rootBvhNode = mesh.meshInfo.x;
   let meshFlags = mesh.meshInfo.z;
@@ -1320,7 +1320,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let rItem = retryInstances.items[idx];
   let instanceId = rItem.instanceId;
   let inst = instances[instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
 
   var worldCenter = transformPoint(inst, mesh.rootSphere.xyz);
@@ -1420,7 +1420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   let item = queueIn.items[itemIdx];
   let inst = instances[item.instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
   let meshFlags = mesh.meshInfo.z;
   let node = bvhNodes[item.nodeIdx];
@@ -1742,7 +1742,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let slot = visibleClusters[retryBase + idx];
   let inst = instances[slot.instanceId];
   let desc = clusters[slot.clusterId];
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
 
   var cullWorld = transformPoint(inst, desc.cullSphere.xyz);
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
@@ -1967,7 +1967,7 @@ fn vsMain(
   }
 
   let inst = instances[slot.instanceId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
   let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
   let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
@@ -2064,7 +2064,7 @@ fn main(
     let slot = visibleClusters[globalSlot];
     inst = instances[slot.instanceId];
     desc = clusters[slot.clusterId];
-    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
     meshAabb = mesh.aabbMinAndScale;
     let bIdx = resolveBoneIndex(inst, desc, mesh.meshInfo.z);
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
@@ -2236,7 +2236,7 @@ fn main(
     inst = instances[instId];
     desc = clusters[slot.clusterId];
     brick = voxelBricks[desc.vertexOffset];
-    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
     let meshFlags = mesh.meshInfo.z;
     let bIdx = resolveBoneIndex(inst, desc, meshFlags);
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
@@ -2422,7 +2422,7 @@ fn vsVoxelHw(
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
   var handoffImp = 0.0;
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let meshFlags = mesh.meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
@@ -2460,7 +2460,7 @@ fn fsVoxelHw(in: VoxelHwVsOut) -> VoxelHwFsOut {
   let rayDirW = safeNormalize(pMid - camPos, vec3f(0.0, 0.0, -1.0));
   let tNear = max(0.0, dot(pNear - camPos, rayDirW));
 
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   let hasBone = bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
@@ -2674,7 +2674,7 @@ fn vsShadow(
   }
 
   let inst = instances[slot.instanceId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
   let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
   let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
@@ -2737,7 +2737,7 @@ fn vsShadowVoxel(
   let cellCorner = mix(vec3f(bounds.bMin), vec3f(bounds.bMax), unitCorner);
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
@@ -2767,7 +2767,7 @@ fn fsShadowVoxel(in: ShadowVoxOut) -> ShadowVoxFsOut {
   let rayOrigW = pNearH.xyz / pNearH.w;
   let rayDirW = safeNormalize(pMidH.xyz / pMidH.w - rayOrigW, vec3f(0.0, -1.0, 0.0));
 
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   let hasBone = bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
@@ -3326,7 +3326,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
   let slot = visibleClusters[visSlotIdx];
   let inst = instances[slot.instanceId];
   let desc = clusters[slot.clusterId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let isVoxel = (desc.primFlagsAndBone & CLUSTER_FLAG_VOXEL) != 0u;
 
   let bIdx = resolveBoneIndex(inst, desc, mesh.meshInfo.z);

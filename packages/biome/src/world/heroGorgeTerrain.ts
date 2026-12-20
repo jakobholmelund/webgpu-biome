@@ -1321,9 +1321,9 @@ export function createHeroGorgeTerrainSystem(
     Discard(wp.y.lessThan(uReflClipY));
 
     const xz = vec2(wp.x, wp.z);
-    // Discard fragments strictly inside active CBT micropolygon interior (1.5 m overlap avoids edge cracks).
+    // Discard fragments strictly inside active CBT micropolygon interior (3.5 m overlap avoids edge cracks).
     const cbtDist = max(abs(xz.x.sub(uCbtBounds.x)), abs(xz.y.sub(uCbtBounds.y)));
-    Discard(uCbtBounds.w.greaterThan(0.5).and(cbtDist.lessThan(uCbtBounds.z.sub(1.5))));
+    Discard(uCbtBounds.w.greaterThan(0.5).and(cbtDist.lessThan(uCbtBounds.z.sub(3.5))));
 
     const hData = sampleSmoothGorge(xz.x, xz.y);
     const nxz = hData.gb;
