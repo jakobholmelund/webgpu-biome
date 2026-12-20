@@ -60,6 +60,7 @@ export default defineConfig({
         gallery: resolve(import.meta.dirname, "lab/gallery.html"),
         redwood: resolve(import.meta.dirname, "lab/redwood.html"),
         flythrough: resolve(import.meta.dirname, "lab/flythrough.html"),
+        photogrammetry: resolve(import.meta.dirname, "lab/photogrammetry.html"),
       },
     },
     target: "es2022",
