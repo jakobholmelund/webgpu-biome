@@ -55,12 +55,17 @@ import {
   HERO_GORGE_SIZE_M,
   bakeHeroGorgeDemGpu,
   buildHeroGorgeCliffAssemblies,
+  buildHeroGorgePhotogrammetryAssemblies,
   createHeroGorgeTerrainSystem,
   type HeroGorgeTerrainSystem,
   getHeroGorgeRiverNetwork,
   queryHeroGorgeRiver,
   solveHeroGorgeDemCpu,
 } from "./heroGorgeTerrain.ts";
+import {
+  type HeroGorgePhotogrammetryKit,
+  loadHeroGorgePhotogrammetryKit,
+} from "./heroGorgePhotogrammetry.ts";
 
 export type HeroGorgeMoodId = "cathedral-morning" | "golden-gorge" | "pacific-mist";
 
@@ -380,6 +385,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   };
 
   let cliffInstances = buildHeroGorgeCliffAssemblies(dem, seed, 2400);
+  let photoKit: HeroGorgePhotogrammetryKit | null = null;
   let forest: HeroGorgeForestSystem | null = null;
   let forestBuilt = false;
   let water: HeroGorgeWaterSystem | null = null;
@@ -460,7 +466,9 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     cbtBridge.setEnabled(enableCbt);
     object.add(terrain.group, cbtBridge.mesh);
 
-    cliffInstances = buildHeroGorgeCliffAssemblies(dem, seed, 2400);
+    cliffInstances = photoKit
+      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 560)
+      : buildHeroGorgeCliffAssemblies(dem, seed, 2400);
     clusterBridge.setInstances(cliffInstances);
     vsmShadows.invalidateAll();
     seatFlightAtChapter(activeChapter, options.startAglM);
@@ -567,15 +575,48 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       if (disposed) return;
       const dev = (renderer.backend as unknown as BackendAccess | undefined)?.device;
       if (dev && !gpuDemReady) {
-        const gpuDem = await bakeHeroGorgeDemGpu(
-          dev,
-          seed,
-          options.gpuRes ?? HERO_GORGE_GPU_RES,
-          options.erosionIterations ?? 64,
-        );
-        if (disposed) return;
+        const [gpuDem, loadedPhotoKit] = await Promise.all([
+          bakeHeroGorgeDemGpu(
+            dev,
+            seed,
+            options.gpuRes ?? HERO_GORGE_GPU_RES,
+            options.erosionIterations ?? 64,
+          ),
+          scansEnabled && !photoKit ? loadHeroGorgePhotogrammetryKit(dev) : Promise.resolve(photoKit),
+        ]);
+        if (disposed) {
+          if (loadedPhotoKit && loadedPhotoKit !== photoKit) loadedPhotoKit.dispose();
+          return;
+        }
+        if (loadedPhotoKit && loadedPhotoKit !== photoKit) {
+          photoKit = loadedPhotoKit;
+          clusterBridge.setCustomRockAssets({
+            meshes: photoKit.meshes,
+            materials: photoKit.materials,
+            albedoArray: photoKit.albedoArray,
+            normalArray: photoKit.normalArray,
+          });
+        }
         gpuDemReady = true;
         rebuildDemBackedSubsystems(gpuDem);
+      } else if (dev && scansEnabled && !photoKit) {
+        const loadedPhotoKit = await loadHeroGorgePhotogrammetryKit(dev);
+        if (disposed) {
+          loadedPhotoKit?.dispose();
+          return;
+        }
+        if (loadedPhotoKit) {
+          photoKit = loadedPhotoKit;
+          clusterBridge.setCustomRockAssets({
+            meshes: photoKit.meshes,
+            materials: photoKit.materials,
+            albedoArray: photoKit.albedoArray,
+            normalArray: photoKit.normalArray,
+          });
+          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 560);
+          clusterBridge.setInstances(cliffInstances);
+          vsmShadows.invalidateAll();
+        }
       }
       if (!forestBuilt) {
         forestBuilt = true;
@@ -592,6 +633,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           rockSunAt: shadowAdapter.adapter.groundSunAt,
           air: (col, at) => atmosphere.air(col, at),
           scans: scansEnabled,
+          rockMeshOffset: photoKit ? photoKit.meshes.length : undefined,
         });
         if (disposed) {
           builtForest.dispose();
@@ -1000,9 +1042,10 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       const s = sky.getGpuResourceCounts();
       const v = vsmShadows.getGpuResourceCounts();
       const w = water ? water.getGpuResourceCounts() : { buffers: 0, textures: 0 };
+      const p = photoKit ? photoKit.getGpuResourceCounts() : { buffers: 0, textures: 0 };
       return {
-        buffers: t.buffers + c.buffers + cl.buffers + s.buffers + v.buffers + w.buffers,
-        textures: t.textures + c.textures + cl.textures + s.textures + v.textures + w.textures,
+        buffers: t.buffers + c.buffers + cl.buffers + s.buffers + v.buffers + w.buffers + p.buffers,
+        textures: t.textures + c.textures + cl.textures + s.textures + v.textures + w.textures + p.textures,
         subsystems: {
           terrain: t,
           cbt: { buffers: c.buffers, textures: c.textures },
@@ -1010,6 +1053,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           sky: { buffers: s.buffers, textures: s.textures },
           vsm: v,
           water: w,
+          photogrammetry: p,
         },
       };
     },
@@ -1029,7 +1073,10 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         forest = null;
       }
       cbtBridge.dispose();
+      clusterBridge.setCustomRockAssets(null);
       clusterBridge.dispose();
+      photoKit?.dispose();
+      photoKit = null;
       terrain.dispose();
       canopy.dispose();
       sky.dispose();

@@ -33,6 +33,7 @@ import {
   type ClusterGpuResourceCounts,
   type ClusterInstanceTransform,
   ClusterRenderer,
+  type ClusterRockMaterial,
   type ClusterShadowFilter,
   type ClusterTreeMaterial,
   type ParsedCmesh,
@@ -78,6 +79,15 @@ export interface ClusterBridgeAssetMetrics {
   treeInstanceCount: number;
 }
 
+export interface CustomClusterRockAssets {
+  readonly meshes: readonly ParsedCmesh[];
+  readonly materials: readonly ClusterRockMaterial[];
+  /** Externally owned `texture_2d_array` (not destroyed by `clusterBridge.dispose()`). */
+  readonly albedoArray: GPUTexture;
+  /** Externally owned `texture_2d_array` (not destroyed by `clusterBridge.dispose()`). */
+  readonly normalArray: GPUTexture;
+}
+
 export interface BiomeClusterBridge {
   readonly mesh: THREE.Mesh;
   readonly reflectionGroup: THREE.Group;
@@ -89,6 +99,7 @@ export interface BiomeClusterBridge {
   setInstances(instances: readonly ClusterInstanceTransform[]): void;
   setTreeInstances(instances: readonly ClusterInstanceTransform[]): void;
   setTreeMaterials(materials: readonly ClusterTreeMaterial[]): void;
+  setCustomRockAssets(assets: CustomClusterRockAssets | null): void;
   setCustomTreeMeshes(meshes: readonly ParsedCmesh[] | null): void;
   setBoneTransformsBuffer(buffer: GPUBuffer | null, boneCount: number): void;
   setVoxelHandoff(
@@ -237,6 +248,8 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
   let clusterRenderer: ClusterRenderer | null = null;
   let loadedRockMeshes: readonly ParsedCmesh[] | null = null;
   let fallbackRockMeshes: readonly ParsedCmesh[] | null = null;
+  let customRockAssets: CustomClusterRockAssets | null = null;
+  let rockMaterialsDirty = false;
   let loadedTreeMeshes: readonly ParsedCmesh[] | null = opts.customTreeMeshes ? opts.customTreeMeshes.slice() : null;
   let customTreeMeshesActive = Boolean(opts.customTreeMeshes && opts.customTreeMeshes.length > 0);
   let fallbackTreeMeshes: readonly ParsedCmesh[] | null = null;
@@ -386,12 +399,14 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       }
     }
 
-    const rockSet = loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes());
+    const rockSet = customRockAssets
+      ? customRockAssets.meshes
+      : (loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes()));
     const includeTrees = treesReadyForGpu();
     const treeSet = includeTrees
       ? (loadedTreeMeshes ?? (fallbackTreeMeshes ??= buildProceduralTreeArchetypeCmeshes()))
       : null;
-    const desiredSig = `${loadedRockMeshes ? "R" : "r"}:${treeSet ? `${customTreeMeshesActive ? "C" : loadedTreeMeshes ? "T" : "t"}${treeSet.length}` : "0"}`;
+    const desiredSig = `${customRockAssets ? `P${customRockAssets.meshes.length}` : loadedRockMeshes ? "R" : "r"}:${treeSet ? `${customTreeMeshesActive ? "C" : loadedTreeMeshes ? "T" : "t"}${treeSet.length}` : "0"}`;
     if (activeMeshSig !== desiredSig) {
       const tUp0 = performance.now();
       const merged = treeSet ? [...rockSet, ...treeSet] : [...rockSet];
@@ -399,7 +414,13 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       meshUploadMs = performance.now() - tUp0;
       activeMeshSig = desiredSig;
       instancesDirty = true;
+      rockMaterialsDirty = true;
       treeMaterialsDirty = true;
+    }
+
+    if (rockMaterialsDirty) {
+      clusterRenderer.setMaterials(customRockAssets ? customRockAssets.materials : materials);
+      rockMaterialsDirty = false;
     }
 
     if (treeMaterialsDirty) {
@@ -496,6 +517,15 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       treeMaterialsDirty = true;
     },
 
+    setCustomRockAssets(assets: CustomClusterRockAssets | null): void {
+      customRockAssets = assets;
+      activeMeshSig = "";
+      rockMaterialsDirty = true;
+      instancesDirty = true;
+      reflectionDirty = true;
+      treeAssetsShadowDirty = true;
+    },
+
     setCustomTreeMeshes(meshes): void {
       if (meshes && meshes.length > 0) {
         loadedTreeMeshes = meshes.slice();
@@ -543,7 +573,10 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
 
       if (reflectionDirty) {
         clearReflectionProxies();
-        const meshes = loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes());
+        const meshes = customRockAssets
+          ? customRockAssets.meshes
+          : (loadedRockMeshes ?? (fallbackRockMeshes ??= buildProceduralRockArchetypeCmeshes()));
+        const activeMats = customRockAssets ? customRockAssets.materials : materials;
         const buckets: ClusterInstanceTransform[][] = Array.from({ length: meshes.length }, () => []);
         for (let i = 0; i < rockInstances.length; i++) {
           const inst = rockInstances[i];
@@ -563,23 +596,28 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
           im.frustumCulled = false;
           for (let k = 0; k < list.length; k++) {
             const inst = list[k];
-            const sx = Array.isArray(inst.scale) ? inst.scale[0] : (typeof inst.scale === "number" ? inst.scale : 1);
-            const sy = Array.isArray(inst.scale) ? inst.scale[1] : (typeof inst.scale === "number" ? inst.scale : 1);
-            const sz = Array.isArray(inst.scale) ? inst.scale[2] : (typeof inst.scale === "number" ? inst.scale : 1);
-            _reflPos.set(inst.x, inst.y, inst.z);
-            _reflQuat.setFromAxisAngle(_yAxis, inst.yaw ?? 0);
-            _reflScale.set(sx, sy, sz);
-            _reflMat4.compose(_reflPos, _reflQuat, _reflScale);
+            if (inst.matrix && inst.matrix.length === 16) {
+              _reflMat4.fromArray(inst.matrix);
+            } else {
+              const sx = Array.isArray(inst.scale) ? inst.scale[0] : (typeof inst.scale === "number" ? inst.scale : 1);
+              const sy = Array.isArray(inst.scale) ? inst.scale[1] : (typeof inst.scale === "number" ? inst.scale : 1);
+              const sz = Array.isArray(inst.scale) ? inst.scale[2] : (typeof inst.scale === "number" ? inst.scale : 1);
+              _reflPos.set(inst.x, inst.y, inst.z);
+              _reflQuat.setFromAxisAngle(_yAxis, inst.yaw ?? 0);
+              _reflScale.set(sx, sy, sz);
+              _reflMat4.compose(_reflPos, _reflQuat, _reflScale);
+            }
             im.setMatrixAt(k, _reflMat4);
 
             const matWord = inst.materialId ?? 0;
             const spIdx = matWord & 0xff;
             const seed01 = ((matWord >>> 8) & 0xff) / 255;
-            const mat = materials[spIdx] ?? materials[0];
+            const mat = activeMats[spIdx] ?? activeMats[0];
             const shadeVar = 0.86 + 0.28 * seed01;
-            colArr[k * 3 + 0] = (mat ? mat.baseColor[0] : 0.22) * shadeVar;
-            colArr[k * 3 + 1] = (mat ? mat.baseColor[1] : 0.22) * shadeVar;
-            colArr[k * 3 + 2] = (mat ? mat.baseColor[2] : 0.22) * shadeVar;
+            const tintScale = customRockAssets ? 0.24 : 1.0;
+            colArr[k * 3 + 0] = (mat ? mat.baseColor[0] : 0.22) * shadeVar * tintScale;
+            colArr[k * 3 + 1] = (mat ? mat.baseColor[1] : 0.22) * shadeVar * tintScale;
+            colArr[k * 3 + 2] = (mat ? mat.baseColor[2] : 0.22) * shadeVar * tintScale;
           }
           geo.setAttribute("aReflColor", new THREE.InstancedBufferAttribute(colArr, 3));
           im.instanceMatrix.needsUpdate = true;
@@ -717,9 +755,9 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         }
       }
 
-      let albedoGpu: GPUTexture | null = null;
-      let normalGpu: GPUTexture | null = null;
-      if (scanHandle) {
+      let albedoGpu: GPUTexture | null = customRockAssets?.albedoArray ?? null;
+      let normalGpu: GPUTexture | null = customRockAssets?.normalArray ?? null;
+      if (!customRockAssets && scanHandle) {
         const albTex = scanHandle.arrays.albedo;
         const nrmTex = scanHandle.arrays.normal;
         const albInit = albTex.version !== lastAlbedoVersion;
@@ -744,7 +782,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
         vsmPageTable: vsmPtGpu,
       });
 
-      const scansReady = Boolean(scanHandle && albedoGpu && normalGpu);
+      const scansReady = Boolean((customRockAssets || scanHandle) && albedoGpu && normalGpu);
       cr.setBiomeEnvironment({
         ...env.biomeEnv,
         useBiomePbr: true,
@@ -853,6 +891,7 @@ export function createBiomeClusterBridge(opts: BiomeClusterBridgeOptions): Biome
       compositeMat.dispose();
       scanHandle?.release();
       scanHandle = null;
+      customRockAssets = null;
       clusterRenderer?.dispose();
       clusterRenderer = null;
     },

@@ -37,6 +37,7 @@ import {
   vec4,
 } from "three/tsl";
 import type { ClusterInstanceTransform } from "webgpu-clusters";
+import type { PhotogrammetryAssetMeta } from "./heroGorgePhotogrammetry.ts";
 import { MOSS_SCAN_LAYER, type RockScanArrays, acquireRockScanArrays } from "webgpu-rocks";
 import { type BiomeFloorScanArrays, WOODLAND_FLOOR_LAYER, acquireBiomeFloorScans } from "../floor-scans.ts";
 import type { BiomeCanopy } from "../canopy.ts";
@@ -1741,6 +1742,377 @@ export function buildHeroGorgeCliffAssemblies(
         materialId: isLedge ? 0 : 1,
       });
     }
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 16-Asset Photogrammetry + TRELLIS.2-4B Nanite Cliff & Landmark Placement
+// ---------------------------------------------------------------------------
+
+export const HERO_GORGE_ARCH_CENTER = { x: -362, z: -395 } as const;
+
+function packPhotoMatId(layer: number, seed01: number): number {
+  const s = Math.max(0, Math.min(255, Math.round(seed01 * 255)));
+  return (layer & 0xff) | (s << 8);
+}
+
+/**
+ * Deterministically dress the 2.4 km Pacific Cathedral River Gorge with:
+ *   - Layers 0..3: Poly Haven bulk cliffs & fractured walls (`coastal_cliff_01/02`, `rock_face_01/02`)
+ *   - Layers 4..5: Wet shoreline rock shelves & river boulders (`coast_land_rocks_02`, `boulder_01`)
+ *   - Layers 6..7: Fallen forest trunks & stumps (`dead_tree_trunk`, `tree_stump_01`)
+ *   - Layers 8..15: All 8 bespoke TRELLIS.2-4B hero landmarks (including fly-through basalt rock arch!)
+ */
+export function buildHeroGorgePhotogrammetryAssemblies(
+  dem: HeroGorgeDem,
+  seed: number,
+  assets: readonly PhotogrammetryAssetMeta[],
+  targetCount = 560,
+): ClusterInstanceTransform[] {
+  const byId = new Map(assets.map((a, idx) => [a.id, { asset: a, meshId: idx }]));
+  const out: ClusterInstanceTransform[] = [];
+  const net = getHeroGorgeRiverNetwork();
+  const nrm: [number, number, number] = [0, 1, 0];
+
+  const _q = new THREE.Quaternion();
+  const _e = new THREE.Euler();
+  const _pos = new THREE.Vector3();
+  const _scl = new THREE.Vector3();
+  const _m = new THREE.Matrix4();
+
+  const pushMatrix = (
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    yaw: number,
+    seed01: number,
+    pitch = 0,
+    roll = 0,
+  ) => {
+    const entry = byId.get(id);
+    if (!entry) return;
+    _e.set(pitch, yaw, roll, "YXZ");
+    _q.setFromEuler(_e);
+    _pos.set(x, y, z);
+    _scl.set(sx, sy, sz);
+    _m.compose(_pos, _q, _scl);
+    out.push({
+      x,
+      y,
+      z,
+      matrix: Array.from(_m.elements),
+      meshId: entry.meshId,
+      materialId: packPhotoMatId(entry.meshId, seed01),
+    });
+  };
+
+  /** Sample minimum terrain height across center + 8 perimeter points so no skirt corner ever floats. */
+  const sampleMinFootprintY = (wx: number, wz: number, footR: number): number => {
+    let minY = dem.sampleHeight(wx, wz);
+    const r = Math.max(1.0, footR);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const py = dem.sampleHeight(wx + Math.cos(a) * r, wz + Math.sin(a) * r);
+      if (py < minY) minY = py;
+    }
+    return minY;
+  };
+
+  /** Seat asset centered at `(wx, wz)` with base sunk by `sinkFrac` of scaled height. */
+  const pushSeated = (
+    id: string,
+    wx: number,
+    wz: number,
+    targetDimM: number,
+    fitAxis: "width" | "height" | "maxXZ" | "max",
+    yaw: number,
+    seed01: number,
+    opts: {
+      sinkFrac?: number;
+      yOverride?: number;
+      useMinFoot?: boolean;
+      footRadiusMul?: number;
+      scaleYMul?: number;
+      scaleXZMul?: number;
+      pitch?: number;
+      roll?: number;
+    } = {},
+  ) => {
+    const entry = byId.get(id);
+    if (!entry) return;
+    const { min, max, size } = entry.asset.bounds;
+    const ref =
+      fitAxis === "width"
+        ? Math.max(0.05, size[0])
+        : fitAxis === "height"
+          ? Math.max(0.05, size[1])
+          : fitAxis === "maxXZ"
+            ? Math.max(0.05, Math.max(size[0], size[2]))
+            : Math.max(0.05, Math.max(size[0], size[1], size[2]));
+    const s = targetDimM / ref;
+    const sx = s * (opts.scaleXZMul ?? 1);
+    const sy = s * (opts.scaleYMul ?? 1);
+    const sz = s * (opts.scaleXZMul ?? 1);
+    const cx = (min[0] + max[0]) * 0.5;
+    const cz = (min[2] + max[2]) * 0.5;
+    const footR = Math.max(size[0] * sx, size[2] * sz) * 0.42 * (opts.footRadiusMul ?? 1.0);
+    const groundY = opts.yOverride ?? (opts.useMinFoot ? sampleMinFootprintY(wx, wz, footR) : dem.sampleHeight(wx, wz));
+    const sinkY = size[1] * sy * (opts.sinkFrac ?? 0.16);
+    const pitch = opts.pitch ?? 0;
+    const roll = opts.roll ?? 0;
+    _e.set(pitch, yaw, roll, "YXZ");
+    _q.setFromEuler(_e);
+    const off = new THREE.Vector3(-cx * sx, -min[1] * sy - sinkY, -cz * sz).applyQuaternion(_q);
+    pushMatrix(id, wx + off.x, groundY + off.y, wz + off.z, sx, sy, sz, yaw, seed01, pitch, roll);
+  };
+
+  /** Place a bank prop strictly on dry mossy land outside the river edge (`sideSgn = ±1`). */
+  const pushOnDryBank = (
+    id: string,
+    nearX: number,
+    nearZ: number,
+    sideSgn: 1 | -1,
+    bankMarginM: number,
+    targetDimM: number,
+    fitAxis: "width" | "height" | "maxXZ" | "max",
+    yaw: number,
+    seed01: number,
+    sinkFrac = 0.22,
+  ) => {
+    const r = queryHeroGorgeRiver(nearX, nearZ, net);
+    const cx = nearX + r.tz * r.signedOffset;
+    const cz = nearZ - r.tx * r.signedOffset;
+    const nx = -r.tz * sideSgn;
+    const nz = r.tx * sideSgn;
+    let margin = bankMarginM;
+    let bx = cx + nx * (r.halfWidth + margin);
+    let bz = cz + nz * (r.halfWidth + margin);
+    for (let k = 0; k < 5 && dem.sampleWaterY(bx, bz) > -500; k++) {
+      margin += 3.5;
+      bx = cx + nx * (r.halfWidth + margin);
+      bz = cz + nz * (r.halfWidth + margin);
+    }
+    pushSeated(id, bx, bz, targetDimM, fitAxis, yaw, seed01, {
+      useMinFoot: true,
+      footRadiusMul: 0.85,
+      sinkFrac,
+    });
+  };
+
+  // --- 1) 8 Bespoke TRELLIS.2-4B Hero Landmarks (placed first, grounded strictly via minFootprintY) ---
+  // Note: TRELLIS.2 assets face local `-Z` at `yaw = 0`, so to face world `(fx, fz)` use `atan2(-fx, -fz)`.
+  const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
+  {
+    const archEntry = byId.get("t2_basalt_rock_arch");
+    if (archEntry) {
+      // Align tunnel opening (local Z) strictly with river tangent `(archR.tx, archR.tz)`.
+      const archSpanM = Math.max(60, archR.halfWidth * 4.65);
+      const archS = archSpanM / Math.max(0.1, archEntry.asset.bounds.size[0]);
+      const archH = archEntry.asset.bounds.size[1] * archS;
+      const archYaw = Math.atan2(archR.tx, archR.tz);
+      const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
+      const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
+      // Anchor pillars 4.2 m below river surface into solid 64 m banks; inner vault clears ~22-25 m!
+      pushSeated("t2_basalt_rock_arch", archCx, archCz, archSpanM, "width", archYaw, 0.42, {
+        yOverride: archR.waterY - Math.min(4.2, archH * 0.11),
+        sinkFrac: 0.0,
+      });
+    }
+  }
+
+  // Ch 3 Emerald Plunge Pool headwall: monumental semicircular basalt waterfall amphitheater + grounded bank ledges
+  pushSeated("t2_waterfall_amphitheater", 304, -278, 76, "width", Math.atan2(-0.18, -0.98) + Math.PI, 0.31, {
+    yOverride: 20.4,
+    sinkFrac: 0.12,
+    scaleYMul: 1.22,
+  });
+  for (const [lx, lz, sgn, yaw, s01] of [
+    [374, -74, 1, Math.atan2(0.85, -0.52), 0.54],
+    [374, -62, -1, Math.atan2(-0.85, -0.52), 0.72],
+  ] as const) {
+    const lr = queryHeroGorgeRiver(lx, lz, net);
+    const lcx = lx + lr.tz * lr.signedOffset;
+    const lcz = lz - lr.tx * lr.signedOffset;
+    const lbx = lcx + -lr.tz * sgn * (lr.halfWidth + 6.5);
+    const lbz = lcz + lr.tx * sgn * (lr.halfWidth + 6.5);
+    pushSeated("t2_waterfall_basalt_ledge", lbx, lbz, 22, "maxXZ", yaw, s01, {
+      yOverride: lr.waterY - 1.5,
+      sinkFrac: 0.35,
+    });
+  }
+
+  // Towering fractured columnar basalt spires (strictly on solid dry cliff walls via 8-point minFootprintY!)
+  const spirePlacements: ReadonlyArray<[number, number, number, number, number]> = [
+    [-295, -430, 56, 0.65, 0.18], // Flanking Ch 1 arch left wall (well outside river!)
+    [-418, -320, 54, 2.15, 0.46], // Flanking Ch 1 arch right wall
+    [282, 232, 52, 1.25, 0.29],   // Grounded inside Ch 5 horseshoe canyon shoulder
+    [775, -415, 68, 1.92, 0.84],  // Ch 4 meadow far backdrop monolith
+  ];
+  for (const [sx, sz, hM, yaw, s01] of spirePlacements) {
+    pushSeated("t2_basalt_spire_buttress", sx, sz, hM, "height", yaw, s01, {
+      useMinFoot: true,
+      footRadiusMul: 0.9,
+      sinkFrac: 0.38,
+    });
+  }
+
+  // Grounded columnar cliff buttresses flanking Ch 1 arch, Ch 3 plunge pool & Ch 5 rim (NEVER in river!)
+  pushOnDryBank("t2_basalt_column_cliff", -358, -400, -1, 24, 38, "height", Math.atan2(-0.66, 0.75), 0.36, 0.38);
+  pushOnDryBank("t2_basalt_column_cliff", -358, -400, 1, 24, 40, "height", Math.atan2(0.66, -0.75), 0.58, 0.38);
+  pushOnDryBank("t2_basalt_column_cliff", 312, -210, -1, 22, 46, "height", Math.atan2(1, -0.1), 0.22, 0.40);
+  pushOnDryBank("t2_basalt_column_cliff", 312, -210, 1, 22, 44, "height", Math.atan2(-1, -0.1), 0.76, 0.40);
+  pushOnDryBank("t2_basalt_column_cliff", 382, 20, -1, 22, 34, "height", Math.atan2(-1, 0.2), 0.44, 0.38);
+
+  // Ch 2 Cathedral Cedar Nave & Ch 4 Meadow Confluence weathered mossy cedar snags & nurse-log arches (100% dry bank!)
+  pushOnDryBank("t2_cedar_root_snag", -32, 212, -1, 6.0, 12.5, "height", 2.3, 0.33, 0.16);
+  pushOnDryBank("t2_cedar_root_snag", 2, 248, 1, 6.5, 13.5, "height", -0.8, 0.67, 0.16);
+  pushOnDryBank("t2_cedar_root_snag", 552, -468, -1, 7.0, 12.0, "height", 1.4, 0.51, 0.16);
+  pushOnDryBank("t2_mossy_nurse_log_arch", -40, 198, 1, 6.5, 14.5, "maxXZ", 0.58, 0.27, 0.18);
+  pushOnDryBank("t2_mossy_nurse_log_arch", 34, 276, -1, 6.0, 14.0, "maxXZ", 1.92, 0.71, 0.18);
+  pushOnDryBank("t2_mossy_nurse_log_arch", 568, -456, 1, 6.5, 14.5, "maxXZ", 0.45, 0.48, 0.18);
+
+  // Ch 3 Boulder Weir & Ch 1/2 Rapids mossy boulder clusters (seated firmly into riverbed/bank!)
+  const weirClusters: ReadonlyArray<[number, number, number, number]> = [
+    [379, -28, 12.5, 0.21],
+    [369, -58, 13.5, 0.47],
+    [386, -74, 11.8, 0.68],
+    [-392, -412, 10.5, 0.35],
+    [-46, 162, 10.0, 0.82],
+  ];
+  for (const [bx, bz, wM, s01] of weirClusters) {
+    const r = queryHeroGorgeRiver(bx, bz, net);
+    pushSeated("t2_mossy_boulder_cluster", bx, bz, wM, "maxXZ", s01 * Math.PI * 2, s01, {
+      yOverride: r.waterY - 1.25,
+      sinkFrac: 0.08,
+    });
+  }
+
+  // --- 2) Grounded Closed-Volume Basalt Cliff-Toe Buttresses (no open-backed mid-slope sheets!) ---
+  // Place ~220 closed-volume TRELLIS.2 columnar cliff buttresses & spires deeply anchored along
+  // the lower gorge wall toes (`r.edgeDist` 14..52 m, `gY - waterY < 42 m`), prioritized by
+  // proximity to Chapters 1-5 so every shoreline reads as solid fractured dark basalt!
+  interface WallCand {
+    wx: number;
+    wz: number;
+    nx: number;
+    nz: number;
+    gY: number;
+    h0: number;
+    h1: number;
+    h2: number;
+    score: number;
+  }
+  const cands: WallCand[] = [];
+  const gridStep = 24;
+  const limit = HERO_GORGE_HALF_M - 100;
+  for (let gz = -limit; gz <= limit; gz += gridStep) {
+    for (let gx = -limit; gx <= limit; gx += gridStep) {
+      const h0 = hash2(gx * 0.053, gz * 0.071, seed + 811);
+      const h1 = hash2(gx * 0.097, gz * 0.061, seed + 823);
+      const h2 = hash2(gx * 0.043, gz * 0.109, seed + 829);
+      const wx = gx + (h0 - 0.5) * gridStep * 0.85;
+      const wz = gz + (h1 - 0.5) * gridStep * 0.85;
+      if (Math.hypot(wx - HERO_GORGE_ARCH_CENTER.x, wz - HERO_GORGE_ARCH_CENTER.z) < 42) continue;
+      if (dem.sampleWaterY(wx, wz) > -500) continue;
+
+      dem.sampleNormal(wx, wz, nrm);
+      const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
+      if (slope < 0.42) continue;
+
+      const r = queryHeroGorgeRiver(wx, wz, net);
+      if (r.edgeDist < 14 || r.edgeDist > 52) continue;
+      const gY = dem.sampleHeight(wx, wz);
+      if (gY - r.waterY >= 42) continue;
+
+      let minChDist = Infinity;
+      for (const ch of HERO_GORGE_CHAPTERS) {
+        const d = Math.hypot(wx - ch.anchorX, wz - ch.anchorZ);
+        if (d < minChDist) minChDist = d;
+      }
+      const score = minChDist * 0.65 + r.dist * 0.75 + h2 * 40;
+      cands.push({ wx, wz, nx: nrm[0], nz: nrm[2], gY, h0, h1, h2, score });
+    }
+  }
+  cands.sort((a, b) => a.score - b.score);
+
+  const wallLimit = Math.min(targetCount - 260, out.length + 220);
+  for (let i = 0; i < cands.length && out.length < wallLimit; i++) {
+    const c = cands[i];
+    // TRELLIS.2 assets face local `-Z` at `yaw = 0`, so face outward along `(c.nx, c.nz)` via `atan2(-c.nx, -c.nz)`.
+    const outYaw = Math.atan2(-c.nx, -c.nz) + (c.h0 - 0.5) * 0.42;
+    const isSpire = c.h2 > 0.72;
+    const id = isSpire ? "t2_basalt_spire_buttress" : "t2_basalt_column_cliff";
+    const targetH = isSpire ? 26 + c.h0 * 12 : 22 + c.h0 * 14;
+    const embed = isSpire ? 4.5 : 5.2;
+    const px = c.wx - c.nx * embed;
+    const pz = c.wz - c.nz * embed;
+    pushSeated(id, px, pz, targetH, "height", outYaw, c.h1, {
+      useMinFoot: true,
+      footRadiusMul: 0.9,
+      sinkFrac: isSpire ? 0.48 : 0.42,
+    });
+  }
+
+  // --- 3) Wet Shoreline Rock Shelves (`coast_land_rocks_02`) & River Boulders (`boulder_01`) ---
+  const shoreMax = Math.min(targetCount - 60, out.length + 260);
+  const riverPts = net.main;
+  for (let i = 4; i < riverPts.length - 6 && out.length < shoreMax; i += 2) {
+    const pt = riverPts[i];
+    if (Math.hypot(pt.x - HERO_GORGE_ARCH_CENTER.x, pt.z - HERO_GORGE_ARCH_CENTER.z) < 30) continue;
+    for (const sgn of [-1, 1]) {
+      if (out.length >= shoreMax) break;
+      const h0 = hash2(pt.x * 0.08 + sgn * 13, pt.z * 0.09, seed + 907);
+      const h1 = hash2(pt.x * 0.13 + sgn * 5, pt.z * 0.11, seed + 919);
+      if (pt.benchWidth > 62 && h0 > 0.36) continue;
+      const nx = -pt.tz * sgn;
+      const nz = pt.tx * sgn;
+      const lat = pt.halfWidth + (h1 > 0.42 ? 1.5 + h0 * 5.2 : -h0 * (pt.halfWidth * 0.72));
+      const bx = pt.x + nx * lat;
+      const bz = pt.z + nz * lat;
+      const isShelf = lat > pt.halfWidth && h1 > 0.52;
+      if (isShelf) {
+        pushSeated("coast_land_rocks_02", bx, bz, 8.5 + h0 * 6.5, "maxXZ", Math.atan2(pt.tx, pt.tz) + (h0 - 0.5) * 0.5, h1, {
+          yOverride: pt.waterY - 0.45,
+          sinkFrac: 0.34,
+          scaleYMul: 1.25,
+        });
+      } else {
+        const emergent = h0 > 0.35;
+        pushSeated("boulder_01", bx, bz, 2.2 + h1 * 3.4, "maxXZ", h0 * Math.PI * 2, h1, {
+          yOverride: emergent ? pt.waterY - 0.55 - h0 * 0.35 : pt.waterY - 1.35 - h0 * 0.45,
+          sinkFrac: 0.18,
+          scaleYMul: 0.85 + h0 * 0.3,
+        });
+      }
+    }
+  }
+
+  // --- 4) Fallen Forest Trunks (`dead_tree_trunk`) & Old-Growth Stumps (`tree_stump_01`) on Dry Banks ---
+  const bankProps: ReadonlyArray<[string, number, number, 1 | -1, number, number, number]> = [
+    ["dead_tree_trunk", -26, 224, -1, 5.5, 9.5, 0.72],
+    ["dead_tree_trunk", -48, 206, 1, 7.0, 8.8, 1.35],
+    ["dead_tree_trunk", 22, 286, 1, 6.0, 10.2, -0.65],
+    ["dead_tree_trunk", 522, -462, -1, 6.5, 9.0, 0.44],
+    ["dead_tree_trunk", 574, -444, 1, 6.5, 10.5, -1.12],
+    ["tree_stump_01", -28, 200, -1, 5.0, 3.2, 0.2],
+    ["tree_stump_01", 8, 256, 1, 5.5, 3.8, 1.8],
+    ["tree_stump_01", 535, -492, -1, 6.0, 3.1, 2.9],
+  ];
+  for (const [id, x, z, sgn, margin, dim, yaw] of bankProps) {
+    if (out.length >= targetCount) break;
+    pushOnDryBank(id, x, z, sgn, margin, dim, "maxXZ", yaw, hash2(x, z, seed + 971), 0.24);
+  }
+  if (out.length < targetCount) {
+    pushSeated("tree_stump_01", 108, 502, 3.4, "maxXZ", 0.9, 0.38, { useMinFoot: true, sinkFrac: 0.22 });
+  }
+  if (out.length < targetCount) {
+    pushSeated("tree_stump_01", 74, 496, 2.8, "maxXZ", 2.2, 0.74, { useMinFoot: true, sinkFrac: 0.22 });
   }
 
   return out;

@@ -208,6 +208,9 @@ export function planHeroGorgeForest(
   };
   const isOverlookClear = (wx: number, wz: number): boolean =>
     Math.hypot(wx - HERO_GORGE_CHAPTERS[4].anchorX, wz - HERO_GORGE_CHAPTERS[4].anchorZ) < 38;
+  // Keep sightline & fly-through corridor clear around the monumental basalt rock arch straddling Ch 1 rapids.
+  const isArchClear = (wx: number, wz: number): boolean =>
+    Math.hypot(wx - -362, wz - -395) < 32;
 
   // Deterministic jittered grid covering the 2.4 km gorge; lush old-growth along benches & steep fir shoulders.
   const gridStep = 14;
@@ -221,7 +224,7 @@ export function planHeroGorgeForest(
       const wz = gz + (h1 - 0.5) * gridStep * 0.88;
 
       if (dem.sampleWaterY(wx, wz) > -500) continue;
-      if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz)) continue;
+      if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isArchClear(wx, wz)) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
       // Keep immediate river channel and low-altitude wingsuit corridor clear of blocking trunks.
@@ -620,6 +623,8 @@ export async function createHeroGorgeForest(opts: {
   air: (col: THREE.Node<"vec3">, at: THREE.Node<"vec3">) => THREE.Node<"vec3">;
   scans?: boolean;
   targetTrees?: number;
+  /** Offset in `ClusterRenderer` mesh table where custom tree meshes start (4 for procedural, 16 for photogrammetry kit). */
+  rockMeshOffset?: number;
 }): Promise<HeroGorgeForestSystem> {
   const { dem, seed, canopy } = opts;
   const scansEnabled = opts.scans !== false;
@@ -666,7 +671,7 @@ export async function createHeroGorgeForest(opts: {
     trees,
     plan.species,
     customTreeMeshes.length,
-    HERO_GORGE_MESH_OFFSET,
+    opts.rockMeshOffset ?? HERO_GORGE_MESH_OFFSET,
   );
   const rawTreeMaterials = buildClusterTreeMaterials(
     plan.species,
