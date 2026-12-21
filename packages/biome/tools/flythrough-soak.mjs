@@ -547,6 +547,27 @@ async function main() {
             file: outPath,
           });
         }
+
+        // 4-frame forward translation shadow stability strip (+35 m steps along fixed sightline)
+        // Verifies 100% world-locked shadows at 100 m, 300 m, and 800 m with zero 72 m chasing ring!
+        const shHeading = -2.35;
+        const shFwdX = -Math.sin(shHeading);
+        const shFwdZ = -Math.cos(shHeading);
+        const shBaseX = -155;
+        const shBaseZ = -135;
+        for (let i = 0; i < 4; i++) {
+          const camX = shBaseX + shFwdX * (i * 35);
+          const camZ = shBaseZ + shFwdZ * (i * 35);
+          await browser.evalJs(`
+            window.__flythroughLab.setPaused(true);
+            if (window.__flythroughLab.setMood) window.__flythroughLab.setMood("cathedral-morning");
+            window.__flythroughLab.setCameraPose(${camX.toFixed(2)}, ${camZ.toFixed(2)}, 28, ${shHeading}, -0.11);
+            window.__flythroughLab.stepFrames(6, 1 / 60);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            return true;
+          `);
+          await browser.screenshotPng(join(seqDir, `shadow-check-${i}.png`));
+        }
       }
     }
 

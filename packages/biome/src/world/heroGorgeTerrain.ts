@@ -47,6 +47,7 @@ import { clamp01, fbm2, hash2f, lerp, ridgedFbm2, smoothstep as cpuSmoothstep } 
 import { floatToHalfBits } from "./erosionGpu.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
 import type { EndlessVsmShadows } from "./vsmWorldShadows.ts";
+import type { HeroGorgeWorldShadows } from "./heroGorgeShadows.ts";
 
 const hash2 = (x: number, z: number, seed: number): number =>
   hash2f(Math.floor(x * 13.7), Math.floor(z * 13.7), seed);
@@ -1242,6 +1243,7 @@ export interface HeroGorgeTerrainSystem {
   updateMacroShadow(sunDir: THREE.Vector3, packedTrees: Float32Array | null): void;
   setCbtBounds(cx: number, cz: number, half: number, active: boolean): void;
   setSkyViewTexture(tex: THREE.Texture | null, sunColor?: readonly [number, number, number]): void;
+  setGroundShadowTexture(tex: THREE.Texture | null): void;
   setCloudShadowTexture(
     tex: THREE.Texture | null,
     bsmBasis?: {
@@ -1301,11 +1303,12 @@ export function createHeroGorgeTerrainSystem(
   opts: {
     noiseTex: THREE.DataTexture;
     vsmShadows: EndlessVsmShadows;
+    worldShadows?: HeroGorgeWorldShadows;
     canopy: BiomeCanopy;
     scans?: boolean;
   },
 ): HeroGorgeTerrainSystem {
-  const { noiseTex, vsmShadows, canopy } = opts;
+  const { noiseTex, vsmShadows, worldShadows, canopy } = opts;
   const useScans = opts.scans !== false;
 
   const heightTex = new THREE.DataTexture(dem.heightRgba16f, dem.res, dem.res, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -1344,6 +1347,8 @@ export function createHeroGorgeTerrainSystem(
   macroShadowTex.generateMipmaps = false;
   macroShadowTex.needsUpdate = true;
   let lastMacroShadowKey = "";
+  let activeMacroShadowTex: THREE.Texture = macroShadowTex;
+  const macroShadowNodes: ReturnType<typeof texture>[] = [];
 
   // Lightweight SubstrateGrid + BiomeSubstrate adapter for `createBiomeCbtBridge`.
   const substrateGrid: SubstrateGrid = {
@@ -1743,17 +1748,23 @@ export function createHeroGorgeTerrainSystem(
       const diff = sH.sub(sp.y);
       return smoothstep(float(0.0), float(k), diff).negate().add(float(1.0));
     };
-    const mShad = texture(macroShadowTex, demUv0).level(float(0));
+    const mShadNode = texture(activeMacroShadowTex, demUv0);
+    macroShadowNodes.push(mShadNode);
+    const mShad = mShadNode.level(float(0));
     const nearSelfSun = evalTerrainSun(10, 2.8).mul(evalTerrainSun(26, 6.0));
     const canyonSun = min(nearSelfSun, mShad.g);
 
-    // Tight-contact VSM real-time sun shadow cross-faded seamlessly into baked directional tree shadows.
-    const vsmNdotL = clamp(dot(baseN, uSunDir), float(0.18), float(1.0));
-    const vsmOff = wp.add(baseN.mul(float(0.11).div(vsmNdotL))).add(uSunDir.mul(float(0.05)));
-    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0018));
+    // Unified 0..2.4 km GPU world shadow: live wind-dappled VSM (0..60 m) -> dual-cascade 4096^2 GPU shadow (60 m..2.4 km).
     const dist = length(wp.sub(uCamPos));
-    const vsmFade = float(1.0).sub(smoothstep(float(215), float(285), dist));
-    const casterSun = mix(mShad.r, vsmVis.x, vsmVis.y.mul(vsmFade));
+    const casterSun = worldShadows
+      ? worldShadows.sampleSun3d(wp, baseN)
+      : (() => {
+          const vsmNdotL = clamp(dot(baseN, uSunDir), float(0.18), float(1.0));
+          const vsmOff = wp.add(baseN.mul(float(0.11).div(vsmNdotL))).add(uSunDir.mul(float(0.05)));
+          const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0018));
+          const vsmFade = float(1.0).sub(smoothstep(float(46), float(60), dist));
+          return mix(mShad.r, vsmVis.x, vsmVis.y.mul(vsmFade));
+        })();
 
     const cloudVis = sampleCloudVis(wp);
     const sunVis = canyonSun.mul(casterSun).mul(cloudVis);
@@ -1882,6 +1893,10 @@ export function createHeroGorgeTerrainSystem(
       activeSkyViewTex = tex ?? placeholderSky;
       for (const n of skyViewNodes) n.value = activeSkyViewTex;
       uSkyViewOn.value = tex ? 1 : 0;
+    },
+    setGroundShadowTexture(tex) {
+      activeMacroShadowTex = tex ?? macroShadowTex;
+      for (const n of macroShadowNodes) n.value = activeMacroShadowTex;
     },
     setCloudShadowTexture(tex, bsmBasis) {
       activeBsmTex = tex ?? placeholderCloud;

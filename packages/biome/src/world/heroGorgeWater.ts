@@ -51,6 +51,7 @@ import {
 import { clamp01, hash2f, lerp } from "./noise.ts";
 import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
 import type { EndlessVsmShadows } from "./vsmWorldShadows.ts";
+import type { HeroGorgeWorldShadows } from "./heroGorgeShadows.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -90,6 +91,7 @@ export interface HeroGorgeWaterSystem {
   readonly stats: HeroGorgeWaterGeometryStats;
   readonly boulderCount: number;
   setSkyViewTexture(tex: THREE.Texture | null): void;
+  setGroundShadowTexture(tex: THREE.Texture | null): void;
   setBeerShadowTexture(
     tex: THREE.Texture | null,
     bsmBasis?: {
@@ -449,6 +451,7 @@ export function createHeroGorgeWater(opts: {
   heightTex: THREE.Texture;
   macroShadowTex: THREE.Texture;
   vsmShadows: EndlessVsmShadows;
+  worldShadows?: HeroGorgeWorldShadows;
   groundHeightTex: (xz: Vec2) => Float;
   skyAt: (xz: Vec2) => Float;
   tintAt: (xz: Vec2) => Vec3;
@@ -456,7 +459,9 @@ export function createHeroGorgeWater(opts: {
   air: (col: Vec3, at: Vec3) => Vec3;
   scans?: boolean;
 }): HeroGorgeWaterSystem {
-  const { dem, seed, noiseTex, heightTex, macroShadowTex } = opts;
+  const { dem, seed, noiseTex, heightTex, macroShadowTex, worldShadows } = opts;
+  let activeMacroShadowTex: THREE.Texture = macroShadowTex;
+  const macroShadowNodes: ReturnType<typeof texture>[] = [];
   const scansEnabled = opts.scans !== false;
   const net = getHeroGorgeRiverNetwork();
 
@@ -647,9 +652,11 @@ export function createHeroGorgeWater(opts: {
       .mul(evalWaterSun(82, 18.0))
       .mul(evalWaterSun(155, 28.0))
       .mul(evalWaterSun(260, 42.0));
-    const mShadW = texture(macroShadowTex, demUv).level(float(0));
+    const mShadWNode = texture(activeMacroShadowTex, demUv);
+    macroShadowNodes.push(mShadWNode);
+    const mShadW = mShadWNode.level(float(0));
     const canyonWaterSun = min(tSunW, mShadW.g);
-    const waterCasterSun = mShadW.r;
+    const waterCasterSun = worldShadows ? worldShadows.sampleCascade3d(wp, vec3(0, 1, 0)) : mShadW.r;
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
     const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
     const sv = dot(relBsm, uBsmUp).mul(float(0.5).div(max(uBsmParams.y, float(1)))).add(0.5);
@@ -869,6 +876,10 @@ export function createHeroGorgeWater(opts: {
       activeSkyViewTex = tex ?? placeholderSky;
       for (const n of skyViewNodes) n.value = activeSkyViewTex;
       uSkyViewOn.value = tex ? 1 : 0;
+    },
+    setGroundShadowTexture(tex) {
+      activeMacroShadowTex = tex ?? macroShadowTex;
+      for (const n of macroShadowNodes) n.value = activeMacroShadowTex;
     },
 
     setBeerShadowTexture(tex, bsmBasis) {

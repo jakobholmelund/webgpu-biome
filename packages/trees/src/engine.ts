@@ -557,8 +557,8 @@ export interface Trees {
   ): void;
   /** Provide an external scene `DepthTexture` for Hi-Z occlusion culling when `detail.occlusion === "depth"`. */
   setDepthTexture(depthTexture: THREE.Texture | null): void;
-  /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades; optionally override LOD origin (e.g. player camera). */
-  setShadowPass(active: boolean, lodOrigin?: THREE.Vector3 | null): void;
+  /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades; optionally override LOD origin (e.g. player camera), or allow full-arena sun-facing impostor shadow casters. */
+  setShadowPass(active: boolean, lodOrigin?: THREE.Vector3 | null, allowImpostors?: boolean): void;
   /**
    * Draw only these trees (by number, as in `trees`), and keep the rest as they are, undrawn: they cast no
    * shade, hide nothing and are not promoted for the wind. `null`: all of them (as made). For one set of trees
@@ -2845,6 +2845,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** farMode (0 dabs, 1 impostor, 2 hybrid, 3 splat), occlusion (0 off, 1 canopy, 2 depth), impostorPx, reversedDepth (0|1). */
   const uDetailMode = uniform(new THREE.Vector4(2, 1, DEFAULT_DETAIL.impostorPx, 1));
   const uShadowPass = uniform(0);
+  const uShadowImpostors = uniform(0);
   /** windMode (0 off, 1 sway, 2 skeleton), footDetailDist (m), skipWindStep (0|1). */
   const uWindCfg = uniform(new THREE.Vector4(2, DEFAULT_DETAIL.footDetailDist, 0, 0));
   const uStochasticBark = uniform(DEFAULT_DETAIL.stochasticBark ? 1 : 0);
@@ -3240,9 +3241,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const cbPxGuard = smoothstep(max(uDetailMode.z.mul(1.25), float(72.0)), max(uDetailMode.z.mul(1.85), float(108.0)), px);
           const cbDistImp = activeCambiumTwigs
             ? select(
-                uDetailMode.x.lessThan(0.5).or(uDetailMode.x.greaterThan(3.5)).or(uShadowPass.greaterThan(0.5)),
-                float(1),
-                max(cbDistRaw, cbPxGuard),
+                uShadowImpostors.greaterThan(0.5),
+                float(0),
+                select(
+                  uDetailMode.x.lessThan(0.5).or(uDetailMode.x.greaterThan(3.5)).or(uShadowPass.greaterThan(0.5)),
+                  float(1),
+                  max(cbDistRaw, cbPxGuard),
+                ),
               )
             : float(1);
           const impEff = min(impRaw, cbDistImp);
@@ -3250,9 +3255,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.2));
           const cbDistNear = activeCambiumTwigs
             ? select(
-                uShadowPass.greaterThan(0.5).or(uDrawLeaves.lessThan(0.5)),
-                float(1),
-                smoothstep(float(42.0).mul(cbNearScale), float(30.0).mul(cbNearScale), dist),
+                uShadowImpostors.greaterThan(0.5),
+                float(0),
+                select(
+                  uShadowPass.greaterThan(0.5).or(uDrawLeaves.lessThan(0.5)),
+                  float(1),
+                  smoothstep(float(42.0).mul(cbNearScale), float(30.0).mul(cbNearScale), dist),
+                ),
               )
             : float(1);
           const nearEff = min(min(near, farEff), cbDistNear);
@@ -6623,7 +6632,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           ? f1.x.greaterThan(0).and(dist.lessThan(reach.add(SHOOT_END_M)))
           : select(
           uShadowPass.greaterThan(0.5),
-          f1.y.greaterThan(0.005).and(dist.lessThan(72.0)),
+          uShadowImpostors.lessThan(0.5).and(f1.y.greaterThan(0.005)).and(dist.lessThan(72.0)),
           f1.z.mul(stay).greaterThan(0.005),
         );
         If(active.and(tc.greaterThan(uint(0))).and(retention.greaterThan(0.001)), () => {
@@ -8519,6 +8528,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const environment: TreeEnvironment = { sun: uSun.value, sunTint: uSunTint.value, shadeTint: uShadeTint.value, wind: uWind.value, day: null, wetness: 0, snow: 0 };
   let lastImpPhenoSig = "";
   let shadowPassActive = false;
+  let shadowImpostorsActive = false;
   let windInitialized = false;
   const shadowLodOrigin = new THREE.Vector3();
   let hasShadowLodOrigin = false;
@@ -8530,7 +8540,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   let gustPhase = 0;
   const syncCambiumTwigVisibility = () => {
     if (!cambiumTwigState) return;
-    const twigsOn = activeN > 0 && show.leaves;
+    const twigsOn = activeN > 0 && show.leaves && !shadowImpostorsActive;
     for (const tm of cambiumTwigState.meshes) {
       tm.mesh.visible =
         twigsOn &&
@@ -8975,8 +8985,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       extDepthTex = depthTexture;
       extDepthNode.value = depthTexture ?? placeholderDepth;
     },
-    setShadowPass(active, lodOrigin) {
+    setShadowPass(active, lodOrigin, allowImpostors = false) {
       shadowPassActive = active;
+      shadowImpostorsActive = Boolean(active && allowImpostors);
       if (active && lodOrigin) {
         shadowLodOrigin.copy(lodOrigin);
         hasShadowLodOrigin = true;
@@ -8985,10 +8996,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
       uDrawClose.value = active ? 0 : 1;
       uShadowPass.value = active ? 1 : 0;
+      uShadowImpostors.value = shadowImpostorsActive ? 1 : 0;
       if (closeMesh) closeMesh.visible = !active && show.near && show.leaves;
       if (bakedPines) bakedPines.object.visible = !active && show.leaves && (show.near || show.mid);
       syncCambiumTwigVisibility();
-      uAlphaCut.value = active ? 0.5 : lastSamples > 1 ? 0.02 : 0.5;
+      uAlphaCut.value = active ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
     },
     setForces(forces) {
       forceCount = packWindForces(forces, forceData);
@@ -9113,6 +9125,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         uCam.value.setFromMatrixPosition(camera.matrixWorld);
         lastMainCamPos.copy(uCam.value);
         hasMainCamPos = true;
+      } else if (shadowPassActive && shadowImpostorsActive) {
+        uCam.value.setFromMatrixPosition(camera.matrixWorld);
       } else if (shadowPassActive && hasShadowLodOrigin) {
         uCam.value.copy(shadowLodOrigin);
       } else if (shadowPassActive && hasMainCamPos) {
@@ -9145,14 +9159,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const orthoW = Math.abs(oCam.right - oCam.left);
         const orthoH = Math.max(1e-4, Math.abs(oCam.top - oCam.bottom));
         uProjInfo.value.set(oCam.near, oCam.far, 0.5, Math.max(0.1, orthoW / orthoH));
-        if (!shadowPassActive) {
+        if (!shadowPassActive || shadowImpostorsActive) {
           uPxPerM.value = Math.max(1, (size.y * oCam.zoom) / orthoH);
         }
       }
 
-      // In bare-wood inspection mode (`!show.leaves`), or during shadow passes, fall back from `splat`/impostor.
+      // In bare-wood inspection mode (`!show.leaves`), or during shadow passes (unless impostors explicitly enabled), fall back from `splat`/impostor.
       uDrawLeaves.value = show.leaves ? 1 : 0;
-      const effMode: FarMode = !shadowPassActive && show.leaves ? detail.farMode : "dabs";
+      const allowShadowImp = shadowPassActive && shadowImpostorsActive;
+      const effMode: FarMode = (!shadowPassActive || allowShadowImp) && show.leaves ? detail.farMode : "dabs";
       const effImpPx = effMode === "hybrid" ? Math.min(detail.impostorPx, detail.farPx * 0.8) : detail.farPx;
       const modeIdx = FAR_MODES.indexOf(effMode);
       const occMode: OcclusionMode = isAux || !isPersp || (detail.occlusion === "depth" && !extDepthTex) ? "off" : detail.occlusion;
@@ -9217,11 +9232,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       syncPhenology();
       if (impDirty && V > 0 && activeN > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat")) bakeImpostors(renderer);
       lastSamples = renderer.samples ?? 0;
-      uAlphaCut.value = shadowPassActive ? 0.5 : lastSamples > 1 ? 0.02 : 0.5;
+      uAlphaCut.value = shadowPassActive ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
       for (const { mesh, tier, wood } of meshes) {
         mesh.visible = activeN > 0 && (tier === 0 ? show.near : tier === 1 ? show.mid : show.far) && (wood ? show.wood : show.leaves) && (mesh !== closeMesh || !shadowPassActive);
       }
-      impostorMesh.visible = !shadowPassActive && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid");
+      impostorMesh.visible = (!shadowPassActive || allowShadowImp) && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid");
       if (!shadowPassActive && V > 0 && activeN > 0 && show.far && show.leaves && effMode === "splat") {
         const vs = ensureVisSplat(size.x, size.y);
         vs.mesh.visible = true;
@@ -9248,9 +9263,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
       }
 
-      const twigsOn = Boolean(cambiumTwigState && show.leaves && (!setup.instanced || (!shadowPassActive && show.near)));
+      const twigsOn = Boolean(cambiumTwigState && show.leaves && !shadowImpostorsActive && (!setup.instanced || (!shadowPassActive && show.near)));
       if (cambiumTwigState) {
         uShadowPass.value = shadowPassActive ? 1 : 0;
+        uShadowImpostors.value = shadowImpostorsActive ? 1 : 0;
         syncCambiumTwigVisibility();
       }
 
