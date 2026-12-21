@@ -485,9 +485,15 @@ async function bootFlythrough() {
   const stepOneFrame = (dtS = 1 / 60, recordRafMs?: number): ActiveTelemetry => {
     const t0 = performance.now();
     applyManualFromInputs(dtS);
-    post.applyCameraJitter();
     try {
-      lastTel = world.update(renderer, camera, dtS);
+      if (isEndlessMode) {
+        lastTel = world.update(renderer, camera, dtS);
+        post.applyCameraJitter();
+      } else {
+        lastTel = (world as HeroGorgeWorld).update(renderer, camera, dtS, () => {
+          post.applyCameraJitter();
+        });
+      }
       renderWithPost(dtS);
     } finally {
       post.clearCameraJitter();

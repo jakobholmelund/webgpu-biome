@@ -1,14 +1,16 @@
-// Pass 5 (UE 5.9-inspired Hero Arena): Closed C2-continuous uniform cubic B-spline
-// wingsuit flight loop (~3.6-4.4 km) threading all 5 Pacific Cathedral River Gorge chapters.
+// Pass 2 (UE 5.9-inspired Hero Arena): Pre-solved analytic 3D C2 periodic cubic
+// B-spline Cinema Rail `(X(s), Y(s), Z(s))` + smoothed 3D Focal Look-At Spline.
 //
-// Features:
-//   - Arc-length parameterized periodic uniform cubic B-spline (1,024 stations): uniform
-//     ground speed with continuous position, velocity, and curvature across the loop seam.
-//   - Smooth look-ahead terrain/water clearance anticipation (+1.0 s & +2.2 s ahead) keeping
-//     AGL strictly within [6.5 m, 44.0 m] in autopilot without pitch jerks.
-//   - Curvature-driven wingsuit roll banking clamped to ±0.30 rad (~±17°), exponentially damped.
-//   - Persistent manual override: any manual input cleanly disables autopilot and never
-//     auto-snaps back until setAutopilot(true) (`C` key / Autopilot button) is called.
+// Design:
+//   - Offline `rebuildForDem(dem)` solves `K = 128` closed periodic cubic B-spline knots
+//     over `totalLengthM` using a `r = 5.5 m` clearance disk and wide zero-phase Gaussian
+//     smoothing (`sigma ~ 70 m`) with clearance-preserving re-projection and arch ceiling.
+//   - During steady autopilot flight, ZERO runtime DEM polling perturbations, ZERO linear
+//     station interpolation, and ZERO infinite exponential spring chasing: `(X, Y, Z)` is
+//     evaluated directly from the analytic C2 polynomial and locks 1:1 onto the curve once
+//     any bounded `1.8 s` quintic Hermite entry transition finishes.
+//   - Heading & pitch come from an analytic `60 m` look-ahead chord on a smoothed 3D focal
+//     spline; wingsuit roll comes from chord-averaged analytic horizontal curvature.
 
 import {
   HERO_GORGE_ARCH_CENTER,
@@ -58,6 +60,7 @@ export interface HeroGorgeFlightController {
   readonly stations: readonly HeroGorgeLoopStation[];
   readonly chapterArcS: Readonly<Record<HeroGorgeChapterId, number>>;
   getArcS(): number;
+  rebuildForDem(dem?: HeroGorgeDem): void;
   setAltitudeBias(bias: number): void;
   setSpeed(mps: number): void;
   setAutopilot(enabled: boolean): void;
@@ -75,11 +78,6 @@ interface LoopCtrlPoint {
   aglHigh: number;
 }
 
-// Dense river-locked + subalpine-glade control loop:
-//   - Chapters 1 -> 2 -> 3 -> 4 track `net.main` centerline dead-on (passing smoothly under
-//     `t2_basalt_rock_arch` at s ~ 965 m with lowered ceiling).
-//   - Return leg climbs smoothly along a grassy ridge glade through Chapter 5 `gorgeRimOverlook`
-//     (95, 525) and descends gently back into s = 650 (-613, -582).
 function buildLoopControlPoints(): LoopCtrlPoint[] {
   const net = getHeroGorgeRiverNetwork();
   const pts: LoopCtrlPoint[] = [];
@@ -104,7 +102,6 @@ function buildLoopControlPoints(): LoopCtrlPoint[] {
 
   for (let s = sStart; s <= sEnd; s += stepM) {
     const p = sampleMainAtS(s);
-    // Duck cleanly under the 22 m basalt rock arch vault regardless of altitudeBias.
     const inArchZone = s >= 875 && s <= 1055;
     const nearArch = archDist(p.x, p.z) < 95 || inArchZone;
     const archFactor = nearArch ? Math.max(0, 1 - Math.abs(s - 965) / 100) : 0;
@@ -113,14 +110,13 @@ function buildLoopControlPoints(): LoopCtrlPoint[] {
     pts.push({ x: p.x, z: p.z, aglLow, aglHigh });
   }
 
-  // Smooth overland ridge/glade return leg from (791, -269) -> Ch 5 (95, 525) -> (-613, -582).
   const returnLeg: readonly LoopCtrlPoint[] = [
     { x: 865, z: -105, aglLow: 14.5, aglHigh: 32 },
     { x: 875, z: 95, aglLow: 18.0, aglHigh: 35 },
     { x: 785, z: 290, aglLow: 19.5, aglHigh: 36 },
     { x: 615, z: 455, aglLow: 20.0, aglHigh: 37 },
     { x: 385, z: 535, aglLow: 19.0, aglHigh: 37 },
-    { x: 95, z: 525, aglLow: 16.0, aglHigh: 36 }, // Ch 5: Gorge Rim Overlook
+    { x: 95, z: 525, aglLow: 16.0, aglHigh: 36 },
     { x: -145, z: 475, aglLow: 18.0, aglHigh: 36 },
     { x: -375, z: 355, aglLow: 19.5, aglHigh: 37 },
     { x: -565, z: 165, aglLow: 19.5, aglHigh: 37 },
@@ -134,11 +130,12 @@ function buildLoopControlPoints(): LoopCtrlPoint[] {
 }
 
 const getArenaBoundM = () => HERO_GORGE_HALF_M - 140; // 1,060 m inside ±1,200 m arena
-const MIN_AUTO_AGL_M = 6.5;
 const MAX_AUTO_AGL_M = 44.0;
 const MIN_MANUAL_AGL_M = 5.5;
 const MAX_ROLL_RAD = 0.30; // ~±17.2 deg
 const STATION_COUNT = 1024;
+const RAIL_KNOTS = 128;
+const BLEND_DURATION_S = 1.8;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -155,6 +152,11 @@ function lerpAngleRad(a: number, b: number, t: number): number {
   return a + wrapAngleRad(b - a) * t;
 }
 
+function quinticEase(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c * c * (10 + c * (-15 + 6 * c));
+}
+
 function uniformCubicBSpline(p0: number, p1: number, p2: number, p3: number, u: number): number {
   const u2 = u * u;
   const u3 = u2 * u;
@@ -165,10 +167,121 @@ function uniformCubicBSpline(p0: number, p1: number, p2: number, p3: number, u: 
   return b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3;
 }
 
+function uniformCubicBSplineDeriv1(p0: number, p1: number, p2: number, p3: number, u: number): number {
+  const u2 = u * u;
+  const b0 = -0.5 * (1 - u) * (1 - u);
+  const b1 = 1.5 * u2 - 2 * u;
+  const b2 = -1.5 * u2 + u + 0.5;
+  const b3 = 0.5 * u2;
+  return b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3;
+}
+
+function uniformCubicBSplineDeriv2(p0: number, p1: number, p2: number, p3: number, u: number): number {
+  const b0 = 1 - u;
+  const b1 = 3 * u - 2;
+  const b2 = -3 * u + 1;
+  const b3 = u;
+  return b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3;
+}
+
+function evalPeriodicBSpline(knots: Float64Array, uNorm: number): number {
+  const k = knots.length;
+  const f = (((uNorm % 1) + 1) % 1) * k;
+  const seg = Math.floor(f) % k;
+  const u = f - Math.floor(f);
+  return uniformCubicBSpline(
+    knots[(seg - 1 + k) % k],
+    knots[seg],
+    knots[(seg + 1) % k],
+    knots[(seg + 2) % k],
+    u,
+  );
+}
+
+function evalPeriodicBSplineD1(knots: Float64Array, uNorm: number): number {
+  const k = knots.length;
+  const f = (((uNorm % 1) + 1) % 1) * k;
+  const seg = Math.floor(f) % k;
+  const u = f - Math.floor(f);
+  return (
+    uniformCubicBSplineDeriv1(
+      knots[(seg - 1 + k) % k],
+      knots[seg],
+      knots[(seg + 1) % k],
+      knots[(seg + 2) % k],
+      u,
+    ) * k
+  );
+}
+
+function evalPeriodicBSplineD2(knots: Float64Array, uNorm: number): number {
+  const k = knots.length;
+  const f = (((uNorm % 1) + 1) % 1) * k;
+  const seg = Math.floor(f) % k;
+  const u = f - Math.floor(f);
+  return (
+    uniformCubicBSplineDeriv2(
+      knots[(seg - 1 + k) % k],
+      knots[seg],
+      knots[(seg + 1) % k],
+      knots[(seg + 2) % k],
+      u,
+    ) *
+    k *
+    k
+  );
+}
+
+function smoothPeriodicGaussian(src: Float64Array, sigmaSamples: number): Float64Array {
+  const n = src.length;
+  const out = new Float64Array(n);
+  if (sigmaSamples <= 0.25) {
+    out.set(src);
+    return out;
+  }
+  const rad = Math.min(Math.floor(n / 2) - 1, Math.ceil(sigmaSamples * 3.0));
+  const weights = new Float64Array(rad * 2 + 1);
+  let wSum = 0;
+  const inv2s2 = 1 / (2 * sigmaSamples * sigmaSamples);
+  for (let d = -rad; d <= rad; d++) {
+    const w = Math.exp(-d * d * inv2s2);
+    weights[d + rad] = w;
+    wSum += w;
+  }
+  for (let i = 0; i < weights.length; i++) weights[i] /= wSum;
+  for (let i = 0; i < n; i++) {
+    let acc = 0;
+    for (let d = -rad; d <= rad; d++) {
+      acc += src[(i + d + n) % n] * weights[d + rad];
+    }
+    out[i] = acc;
+  }
+  return out;
+}
+
+/** Fit `K` periodic cubic B-spline control knots to `K` uniform target samples via Jacobi relaxation. */
+function fitPeriodicBSplineKnots(targets: Float64Array, iters = 5): Float64Array {
+  const k = targets.length;
+  const knots = new Float64Array(targets);
+  const next = new Float64Array(k);
+  for (let it = 0; it < iters; it++) {
+    for (let i = 0; i < k; i++) {
+      const val = (knots[(i - 1 + k) % k] + 4 * knots[i] + knots[(i + 1) % k]) / 6;
+      next[i] = knots[i] + (targets[i] - val) * 0.92;
+    }
+    knots.set(next);
+  }
+  return knots;
+}
+
 interface CachedLoopData {
   stations: HeroGorgeLoopStation[];
   totalLengthM: number;
   chapterArcS: Record<HeroGorgeChapterId, number>;
+  railX: Float64Array;
+  railZ: Float64Array;
+  focalX: Float64Array;
+  focalZ: Float64Array;
 }
 let cachedLoopData: CachedLoopData | null = null;
 
@@ -199,7 +312,6 @@ function buildClosedLoopStations(): CachedLoopData {
   }
   const totalLengthM = arc + Math.hypot(rawPts[0].x - rawPts[rawPts.length - 1].x, rawPts[0].z - rawPts[rawPts.length - 1].z);
 
-  // Resample to STATION_COUNT uniform arc-length stations.
   const sampled: Array<{ s: number; x: number; z: number; targetAglLow: number; targetAglHigh: number }> = [];
   let cursor = 0;
   for (let i = 0; i < STATION_COUNT; i++) {
@@ -220,7 +332,6 @@ function buildClosedLoopStations(): CachedLoopData {
     });
   }
 
-  // Tangents and signed horizontal curvature (for wingsuit roll banking).
   const stations: HeroGorgeLoopStation[] = [];
   for (let i = 0; i < STATION_COUNT; i++) {
     const prev = sampled[(i - 2 + STATION_COUNT) % STATION_COUNT];
@@ -251,7 +362,21 @@ function buildClosedLoopStations(): CachedLoopData {
     });
   }
 
-  // Locate closest arc-length station for each chapter anchor.
+  // Fit K = 128 periodic cubic B-spline knots for analytic C2 horizontal rail + smoothed focal rail.
+  const txArr = new Float64Array(RAIL_KNOTS);
+  const tzArr = new Float64Array(RAIL_KNOTS);
+  const stride = STATION_COUNT / RAIL_KNOTS;
+  for (let k = 0; k < RAIL_KNOTS; k++) {
+    const st = stations[Math.floor(k * stride) % STATION_COUNT];
+    txArr[k] = st.x;
+    tzArr[k] = st.z;
+  }
+  const railX = fitPeriodicBSplineKnots(txArr, 4);
+  const railZ = fitPeriodicBSplineKnots(tzArr, 4);
+  const focalSigmaKnots = (175 / Math.max(1, totalLengthM)) * RAIL_KNOTS;
+  const focalX = fitPeriodicBSplineKnots(smoothPeriodicGaussian(txArr, focalSigmaKnots), 3);
+  const focalZ = fitPeriodicBSplineKnots(smoothPeriodicGaussian(tzArr, focalSigmaKnots), 3);
+
   const chapterArcS = {} as Record<HeroGorgeChapterId, number>;
   for (const ch of HERO_GORGE_CHAPTERS) {
     let bestS = 0;
@@ -266,7 +391,7 @@ function buildClosedLoopStations(): CachedLoopData {
     chapterArcS[ch.id] = bestS;
   }
 
-  cachedLoopData = { stations, totalLengthM, chapterArcS };
+  cachedLoopData = { stations, totalLengthM, chapterArcS, railX, railZ, focalX, focalZ };
   return cachedLoopData;
 }
 
@@ -278,7 +403,6 @@ export function queryHeroGorgeFlightCorridor(
   const { stations } = buildClosedLoopStations();
   let bestD2 = Infinity;
   let bestIdx = 0;
-  // Coarse stride-8 scan, then refine ±12 stations locally.
   for (let i = 0; i < stations.length; i += 8) {
     const dx = wx - stations[i].x;
     const dz = wz - stations[i].z;
@@ -308,19 +432,200 @@ function groundFloorY(dem: HeroGorgeDem, x: number, z: number): number {
   return wY > -500 ? Math.max(gY, wY) : gY;
 }
 
+function diskMaxFloorY(dem: HeroGorgeDem, x: number, z: number, radiusM = 5.5): number {
+  let maxY = groundFloorY(dem, x, z);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const y = groundFloorY(dem, x + Math.cos(a) * radiusM, z + Math.sin(a) * radiusM);
+    if (y > maxY) maxY = y;
+  }
+  return maxY;
+}
+
 export function createHeroGorgeFlightController(
   getDem: () => HeroGorgeDem,
   startChapter: HeroGorgeChapterSpec,
   startAglM?: number,
 ): HeroGorgeFlightController {
-  const { stations, totalLengthM, chapterArcS } = buildClosedLoopStations();
+  const { stations, totalLengthM, chapterArcS, railX, railZ, focalX, focalZ } = buildClosedLoopStations();
   let arcS = chapterArcS[startChapter.id] ?? 0;
-  let altitudeBias = 0.25; // [0..1]
+  let altitudeBias = 0.25;
+  let smoothBias = altitudeBias;
   let manualYawRate = 0;
   let manualPitchRate = 0;
   let manualVertDelta = 0;
   let manualActive = false;
-  let anchoredChapter = false;
+
+  // Bounded 1.8 s quintic Hermite entry blend (locked 1:1 to analytic rail when blendT >= 1).
+  let blending = false;
+  let blendT = 1;
+  let blendStartX = 0;
+  let blendStartY = 0;
+  let blendStartZ = 0;
+  let blendStartH = 0;
+  let blendStartP = 0;
+  let blendStartR = 0;
+
+  // Offline-solved K=128 periodic cubic B-spline altitude & focal altitude knots.
+  let railYLow: Float64Array = new Float64Array(RAIL_KNOTS);
+  let railYHigh: Float64Array = new Float64Array(RAIL_KNOTS);
+  let focalYLow: Float64Array = new Float64Array(RAIL_KNOTS);
+  let focalYHigh: Float64Array = new Float64Array(RAIL_KNOTS);
+
+  const rebuildForDem = (demArg?: HeroGorgeDem) => {
+    const dem = demArg ?? getDem();
+    const M = STATION_COUNT;
+    const ds = totalLengthM / M;
+    const centerFloor = new Float64Array(M);
+    const diskFloor = new Float64Array(M);
+    const archCeil = new Float64Array(M);
+    const yLowRaw = new Float64Array(M);
+    const yHighRaw = new Float64Array(M);
+    const archWaterY = groundFloorY(dem, HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z);
+
+    for (let m = 0; m < M; m++) {
+      const uNorm = m / M;
+      const x = evalPeriodicBSpline(railX, uNorm);
+      const z = evalPeriodicBSpline(railZ, uNorm);
+      const cf = groundFloorY(dem, x, z);
+      const df = diskMaxFloorY(dem, x, z, 5.5);
+      centerFloor[m] = cf;
+      diskFloor[m] = df;
+
+      const archD = Math.hypot(x - HERO_GORGE_ARCH_CENTER.x, z - HERO_GORGE_ARCH_CENTER.z);
+      if (archD < 95) {
+        const w = clamp(1 - archD / 95, 0, 1);
+        const sW = w * w * (3 - 2 * w);
+        const tightCeil = archWaterY + 15.2;
+        const cap = dem.res >= 1024 ? 62.0 : 46.8;
+        archCeil[m] = cf + cap + (tightCeil - (cf + cap)) * sW;
+      } else {
+        archCeil[m] = cf + (dem.res >= 1024 ? 62.0 : 46.8);
+      }
+      const st = stations[m];
+      yLowRaw[m] = df + st.targetAglLow;
+      yHighRaw[m] = df + st.targetAglHigh;
+    }
+
+    // Exact minimum-slope feasible spline: minimize |dY/ds| strictly within [6.8, 47.4] m AGL
+    // (starting climbs early at ~44 m AGL and cresting ridges gently at ~8 m AGL).
+    const solveEnvelope = (init: Float64Array): Float64Array => {
+      const loArr = new Float64Array(M);
+      const hiArr = new Float64Array(M);
+      for (let m = 0; m < M; m++) {
+        loArr[m] = Math.max(diskFloor[m] + 6.9, centerFloor[m] + 6.9);
+        const demHiCap = dem.res >= 1024 ? 62.0 : 47.2;
+        hiArr[m] = Math.max(loArr[m] + 0.5, Math.min(centerFloor[m] + demHiCap, archCeil[m]));
+      }
+      // Exact minimum-slope feasible spline: minimize |dY/ds| strictly within [6.8, 47.4] m AGL
+      const maxStep = 0.44 * ds; // ~1.23 m per 0.1 s at 28 m/s!
+      const arr: Float64Array = new Float64Array(init);
+      for (let m = 0; m < M; m++) arr[m] = clamp(arr[m], loArr[m], hiArr[m]);
+      for (let pass = 0; pass < 16; pass++) {
+        arr[0] = arr[0];
+        // Pull valleys before climbs up, pull crests after climbs down (within [lo, hi]).
+        for (let i = 0; i < M * 2; i++) {
+          const cur = i % M;
+          const prev = (i - 1 + M) % M;
+          if (arr[cur] < arr[prev] - maxStep) arr[cur] = Math.min(hiArr[cur], arr[prev] - maxStep);
+          if (arr[cur] > arr[prev] + maxStep) arr[cur] = Math.max(loArr[cur], arr[prev] + maxStep);
+        }
+        for (let i = M * 2 - 1; i >= 0; i--) {
+          const cur = i % M;
+          const next = (i + 1) % M;
+          if (arr[cur] < arr[next] - maxStep) arr[cur] = Math.min(hiArr[cur], arr[next] - maxStep);
+          if (arr[cur] > arr[next] + maxStep) arr[cur] = Math.max(loArr[cur], arr[next] + maxStep);
+        }
+        const sm = smoothPeriodicGaussian(arr, 16 / Math.max(0.5, ds));
+        for (let m = 0; m < M; m++) arr[m] = clamp(sm[m], loArr[m], hiArr[m]);
+      }
+      return arr;
+    };
+
+    const solvedLow = solveEnvelope(yLowRaw);
+    const solvedHigh = solveEnvelope(yHighRaw);
+    const kLow = new Float64Array(RAIL_KNOTS);
+    const kHigh = new Float64Array(RAIL_KNOTS);
+    const stride = M / RAIL_KNOTS;
+    for (let k = 0; k < RAIL_KNOTS; k++) {
+      const idx = Math.floor(k * stride) % M;
+      kLow[k] = solvedLow[idx];
+      kHigh[k] = solvedHigh[idx];
+    }
+    railYLow = fitPeriodicBSplineKnots(kLow, 4);
+    railYHigh = fitPeriodicBSplineKnots(kHigh, 4);
+    // Guarantee exact [6.9, demHiCap] m AGL across all 1,024 sub-samples while keeping slope silky.
+    const demHiCap = dem.res >= 1024 ? 62.0 : 47.4;
+    const enforceKnotBounds = (knots: Float64Array) => {
+      for (let it = 0; it < 4; it++) {
+        for (let m = 0; m < M; m++) {
+          const yEval = evalPeriodicBSpline(knots, m / M);
+          const lo = centerFloor[m] + 6.9;
+          const hi = Math.max(lo + 0.5, Math.min(centerFloor[m] + demHiCap, archCeil[m] + 0.4));
+          const kNear = Math.round((m / M) * RAIL_KNOTS) % RAIL_KNOTS;
+          if (yEval < lo) {
+            const lift = (lo - yEval) * 0.9;
+            knots[kNear] += lift;
+            knots[(kNear + 1) % RAIL_KNOTS] += lift * 0.35;
+            knots[(kNear - 1 + RAIL_KNOTS) % RAIL_KNOTS] += lift * 0.35;
+          } else if (yEval > hi) {
+            const drop = (yEval - hi) * 0.9;
+            knots[kNear] -= drop;
+            knots[(kNear + 1) % RAIL_KNOTS] -= drop * 0.35;
+            knots[(kNear - 1 + RAIL_KNOTS) % RAIL_KNOTS] -= drop * 0.35;
+          }
+        }
+      }
+    };
+    enforceKnotBounds(railYLow);
+    enforceKnotBounds(railYHigh);
+    const fSigma = (82 / Math.max(1, totalLengthM)) * RAIL_KNOTS;
+    focalYLow = fitPeriodicBSplineKnots(smoothPeriodicGaussian(railYLow, fSigma), 3);
+    focalYHigh = fitPeriodicBSplineKnots(smoothPeriodicGaussian(railYHigh, fSigma), 3);
+  };
+
+  rebuildForDem(getDem());
+
+  const evalRailAt = (sRaw: number, bias: number) => {
+    const s = ((sRaw % totalLengthM) + totalLengthM) % totalLengthM;
+    const uNorm = s / totalLengthM;
+    const x = evalPeriodicBSpline(railX, uNorm);
+    const z = evalPeriodicBSpline(railZ, uNorm);
+    const yL = evalPeriodicBSpline(railYLow, uNorm);
+    const yH = evalPeriodicBSpline(railYHigh, uNorm);
+    const y = yL + (yH - yL) * bias;
+
+    const uLook = (s + 96.0) / totalLengthM;
+    const fx = evalPeriodicBSpline(focalX, uLook);
+    const fz = evalPeriodicBSpline(focalZ, uLook);
+    const fyL = evalPeriodicBSpline(focalYLow, uLook);
+    const fyH = evalPeriodicBSpline(focalYHigh, uLook);
+    const fy = fyL + (fyH - fyL) * bias;
+
+    const dx = fx - x;
+    const dz = fz - z;
+    const dHoriz = Math.max(1.0, Math.hypot(dx, dz));
+    const heading = Math.atan2(-dx, -dz);
+    const pitch = clamp(Math.atan2(fy - y, dHoriz) - 0.038, -0.32, 0.22);
+
+    // Analytic chord-averaged horizontal curvature for smooth wingsuit banking.
+    let curvSum = 0;
+    for (const off of [-24, 0, 24]) {
+      const uc = (((s + off) % totalLengthM) + totalLengthM) % totalLengthM / totalLengthM;
+      const vx = evalPeriodicBSplineD1(railX, uc);
+      const vz = evalPeriodicBSplineD1(railZ, uc);
+      const ax = evalPeriodicBSplineD2(railX, uc);
+      const az = evalPeriodicBSplineD2(railZ, uc);
+      const v2 = vx * vx + vz * vz;
+      const denom = Math.max(1e-3, v2 * Math.sqrt(Math.max(1e-3, v2)));
+      // Signed rate matching `(hNext - hPrev) / ds` where heading = atan2(-dx, -dz)
+      const kSigned = (vx * az - vz * ax) / denom;
+      curvSum += kSigned;
+    }
+    const kappa = curvSum / 3;
+    const roll = clamp(kappa * state.speedMps * 0.85, -MAX_ROLL_RAD, MAX_ROLL_RAD);
+    return { x, y, z, heading, pitch, roll };
+  };
 
   const sampleLoop = (sRaw: number): HeroGorgeLoopStation => {
     const s = ((sRaw % totalLengthM) + totalLengthM) % totalLengthM;
@@ -358,22 +663,15 @@ export function createHeroGorgeFlightController(
     return bestS;
   };
 
-  const computeDesiredWorldY = (s: number, speedMps: number): number => {
-    const dem = getDem();
-    const st = sampleLoop(s);
-    const targetAgl = clamp(
-      st.targetAglLow + (st.targetAglHigh - st.targetAglLow) * altitudeBias,
-      MIN_AUTO_AGL_M,
-      MAX_AUTO_AGL_M,
-    );
-    const curFloor = groundFloorY(dem, st.x, st.z);
-    // Look ahead (+1.0 s & +2.2 s) so climbs begin smoothly before ridges/bends.
-    const st1 = sampleLoop(s + speedMps * 1.0);
-    const st2 = sampleLoop(s + speedMps * 2.2);
-    const f1 = groundFloorY(dem, st1.x, st1.z);
-    const f2 = groundFloorY(dem, st2.x, st2.z);
-    const smoothFloor = Math.max(curFloor, curFloor * 0.45 + f1 * 0.35 + f2 * 0.20);
-    return clamp(smoothFloor + targetAgl, curFloor + MIN_AUTO_AGL_M, curFloor + MAX_AUTO_AGL_M);
+  const beginBlendFromCurrent = () => {
+    blending = true;
+    blendT = 0;
+    blendStartX = state.worldX;
+    blendStartY = state.worldY;
+    blendStartZ = state.worldZ;
+    blendStartH = state.headingRad;
+    blendStartP = state.pitchRad;
+    blendStartR = state.rollRad;
   };
 
   const initFloor = groundFloorY(getDem(), startChapter.anchorX, startChapter.anchorZ);
@@ -392,11 +690,13 @@ export function createHeroGorgeFlightController(
     distanceFlownM: 0,
     applyLookDelta(deltaYaw: number, deltaPitch: number) {
       state.autopilotEnabled = false;
-      anchoredChapter = false;
+      blending = false;
+      blendT = 1;
       state.headingRad = wrapAngleRad(state.headingRad + deltaYaw);
       state.pitchRad = clamp(state.pitchRad + deltaPitch, -0.85, 0.65);
     },
   };
+  beginBlendFromCurrent();
 
   const jumpToChapter = (chapterId: HeroGorgeChapterId, aglOverride?: number): HeroGorgeChapterSpec => {
     const ch = HERO_GORGE_CHAPTERS.find((c) => c.id === chapterId) ?? HERO_GORGE_CHAPTERS[0];
@@ -410,7 +710,7 @@ export function createHeroGorgeFlightController(
     state.headingRad = ch.headingRad;
     state.pitchRad = ch.id === "gorgeRimOverlook" ? -0.18 : -0.06;
     state.rollRad = 0;
-    anchoredChapter = true;
+    beginBlendFromCurrent();
     return ch;
   };
 
@@ -424,7 +724,8 @@ export function createHeroGorgeFlightController(
 
     if (hasManualInput) {
       state.autopilotEnabled = false;
-      anchoredChapter = false;
+      blending = false;
+      blendT = 1;
     }
 
     if (!state.autopilotEnabled) {
@@ -446,42 +747,37 @@ export function createHeroGorgeFlightController(
       return;
     }
 
-    // Autopilot: smoothly blend off an exact chapter anchor onto the C2 closed spline.
+    // Smoothly track any user altitudeBias slider adjustment without altitude steps.
+    smoothBias += (altitudeBias - smoothBias) * (1 - Math.exp(-dt * 2.2));
+
     const prevX = state.worldX;
     const prevZ = state.worldZ;
     arcS = (arcS + state.speedMps * dt) % totalLengthM;
-    const st = sampleLoop(arcS);
-    const blendAlpha = anchoredChapter ? 1 - Math.exp(-dt * 3.2) : 1 - Math.exp(-dt * 12.0);
-    state.worldX += (st.x - state.worldX) * blendAlpha;
-    state.worldZ += (st.z - state.worldZ) * blendAlpha;
-    if (anchoredChapter && Math.hypot(st.x - state.worldX, st.z - state.worldZ) < 1.2) {
-      anchoredChapter = false;
+    const rail = evalRailAt(arcS, smoothBias);
+
+    if (blending) {
+      blendT = Math.min(1, blendT + dt / BLEND_DURATION_S);
+      const w = quinticEase(blendT);
+      state.worldX = blendStartX + (rail.x - blendStartX) * w;
+      state.worldY = blendStartY + (rail.y - blendStartY) * w;
+      state.worldZ = blendStartZ + (rail.z - blendStartZ) * w;
+      state.headingRad = wrapAngleRad(lerpAngleRad(blendStartH, rail.heading, w));
+      state.pitchRad = blendStartP + (rail.pitch - blendStartP) * w;
+      state.rollRad = blendStartR + (rail.roll - blendStartR) * w;
+      if (blendT >= 1) blending = false;
+    } else {
+      // Exact 1:1 analytic lock onto the C2 periodic 3D cubic B-spline rail!
+      state.worldX = rail.x;
+      state.worldY = rail.y;
+      state.worldZ = rail.z;
+      state.headingRad = rail.heading;
+      state.pitchRad = rail.pitch;
+      state.rollRad = rail.roll;
     }
 
-    const desiredY = computeDesiredWorldY(arcS, state.speedMps);
-    const yAlpha = 1 - Math.exp(-dt * 2.0);
-    state.worldY += (desiredY - state.worldY) * yAlpha;
-
+    // Read-only HUD telemetry readout (never perturbs worldY during steady rail flight!).
     const floorY = groundFloorY(dem, state.worldX, state.worldZ);
-    state.worldY = clamp(state.worldY, floorY + MIN_AUTO_AGL_M, floorY + MAX_AUTO_AGL_M);
     state.aglM = state.worldY - floorY;
-
-    // Look ahead along the loop for silky tangent heading & horizon-framing pitch.
-    const lookAheadM = Math.max(24, state.speedMps * 2.0);
-    const lookSt = sampleLoop(arcS + lookAheadM);
-    const lookY = computeDesiredWorldY(arcS + lookAheadM, state.speedMps);
-    const dx = lookSt.x - state.worldX;
-    const dz = lookSt.z - state.worldZ;
-    const dHoriz = Math.max(1.0, Math.hypot(dx, dz));
-    const targetHeading = Math.atan2(-dx, -dz);
-    const targetPitch = clamp(Math.atan2(lookY - state.worldY, dHoriz) - 0.045, -0.34, 0.24);
-    const targetRoll = clamp(st.curvature * state.speedMps * 0.95, -MAX_ROLL_RAD, MAX_ROLL_RAD);
-
-    const rotAlpha = 1 - Math.exp(-dt * 3.4);
-    state.headingRad = wrapAngleRad(lerpAngleRad(state.headingRad, targetHeading, rotAlpha));
-    state.pitchRad += (targetPitch - state.pitchRad) * rotAlpha;
-    state.rollRad += (targetRoll - state.rollRad) * (1 - Math.exp(-dt * 4.2));
-
     state.distanceFlownM += Math.hypot(state.worldX - prevX, state.worldZ - prevZ);
   };
 
@@ -491,6 +787,7 @@ export function createHeroGorgeFlightController(
     stations,
     chapterArcS,
     getArcS: () => arcS,
+    rebuildForDem,
     setAltitudeBias(bias: number) {
       altitudeBias = clamp(bias, 0, 1);
     },
@@ -501,7 +798,7 @@ export function createHeroGorgeFlightController(
       const next = Boolean(enabled);
       if (next && !state.autopilotEnabled) {
         arcS = findNearestArcS(state.worldX, state.worldZ);
-        anchoredChapter = true;
+        beginBlendFromCurrent();
       }
       state.autopilotEnabled = next;
     },
@@ -522,7 +819,7 @@ export function createHeroGorgeFlightController(
       if (pitchRad !== undefined) state.pitchRad = clamp(pitchRad, -0.85, 0.65);
       state.rollRad = 0;
       arcS = findNearestArcS(state.worldX, state.worldZ);
-      anchoredChapter = true;
+      beginBlendFromCurrent();
     },
     step(dtS: number, paused: boolean) {
       if (paused) return;

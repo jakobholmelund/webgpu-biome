@@ -154,7 +154,12 @@ export interface HeroGorgeWorld {
   readonly dem: HeroGorgeDem;
   readonly chapterId: HeroGorgeChapterId;
   prewarmCurrentLocation(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera): Promise<void>;
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, dtS: number): HeroGorgeTelemetry;
+  update(
+    renderer: THREE.WebGPURenderer,
+    camera: THREE.PerspectiveCamera,
+    dtS: number,
+    beforeMainViewRender?: () => void,
+  ): HeroGorgeTelemetry;
   jumpToProvince(id: string, aglM?: number): HeroGorgeChapterSpec;
   jumpToChapter(id: HeroGorgeChapterId, aglM?: number): HeroGorgeChapterSpec;
   setCameraPose(worldX: number, worldZ: number, aglM: number, headingRad?: number, pitchRad?: number): void;
@@ -511,6 +516,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       : buildHeroGorgeCliffAssemblies(dem, seed, 2400);
     clusterBridge.setInstances(cliffInstances);
     vsmShadows.invalidateAll();
+    flightCtrl.rebuildForDem(nextDem);
     seatFlightAtChapter(activeChapter, options.startAglM);
   };
 
@@ -782,7 +788,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       }
     },
 
-    update(renderer, camera, dtS) {
+    update(renderer, camera, dtS, beforeMainViewRender) {
       if (disposed) return getTelemetry();
       const dt = Math.max(0.001, Math.min(0.05, dtS));
 
@@ -943,7 +949,42 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       const backend = renderer.backend as unknown as BackendAccess | undefined;
       const vsmStateGpuBuf = backend?.get?.(vsmShadows.vsmStateAttr)?.buffer ?? null;
 
-      // 3) Render sliding 128-cell GPU CBT micropolygon near-terrain & punch hole in outer skirt.
+      // 3) Update near Cambium 3D-twig trees, understory flora, mossy boulders, Living Fields grass & motes (UNJITTERED!).
+      if (forest) {
+        forest.trees.detail.occlusion = "depth";
+        forest.trees.setDepthTexture(activeOccluderDepth);
+        forest.trees.update(renderer, camera, timeS);
+        forest.rocks.update(renderer, camera);
+        forest.flora.update(renderer, camera, timeS);
+        forest.grass.update(renderer, camera, timeS);
+        forest.particles.update(camera, _sunVec, _sunTint, _shadeTint, [-2.4, 0, -0.7], timeS, 0, 0.25 + mood.mist * 0.45);
+      }
+
+      // 4) Update physical whitewater river, 3D submerged boulders, throttled planar reflection & gorge mist (UNJITTERED!).
+      if (water) {
+        water.updatePlanarReflection(
+          renderer,
+          camera,
+          object,
+          [
+            water.waterMesh,
+            water.mistMesh,
+            water.riverRocks.object,
+            cbtBridge.mesh,
+            clusterBridge.mesh,
+            ...(forest ? [forest.trees.object, forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
+          ],
+          (cy) => terrain.setReflectionClipY(cy),
+          localRiver.waterY,
+        );
+        water.update(camera, _sunVec, _sunTint, _shadeTint, timeS, mood.mist, mood.wetness, renderer);
+      }
+
+      // Apply Halton TAA projection jitter strictly right before main-view CBT, clusters & post.render()
+      // so sky clouds, VSM page marking, tree culling, and planar reflections remain 100% unjittered!
+      beforeMainViewRender?.();
+
+      // 5) Render sliding 128-cell GPU CBT micropolygon near-terrain & punch hole in outer skirt.
       const cbtEnv = {
         sunDir: [_sunVec.x, _sunVec.y, _sunVec.z] as const,
         sunTint: [_sunTint.x, _sunTint.y, _sunTint.z] as const,
@@ -972,7 +1013,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       const cb = cbtBridge.getActiveBounds();
       terrain.setCbtBounds(cb.cx, cb.cz, cb.half, cb.active);
 
-      // 4) Render wall-to-wall 3D Nanite rock-basalt & crag cliff assemblies with VSM shadows + Hi-Z occlusion!
+      // 6) Render wall-to-wall 3D Nanite rock-basalt & crag cliff assemblies with VSM shadows + Hi-Z occlusion!
       const useVsmClusters = Boolean(psv.vsmEnabled);
       clusterBridge.renderMainAndFoldHiZ(
         renderer,
@@ -1019,37 +1060,6 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         null,
         activeOccluderDepth,
       );
-
-      // 5) Update near Cambium 3D-twig trees, understory flora, mossy boulders, Living Fields grass & motes!
-      if (forest) {
-        forest.trees.detail.occlusion = "depth";
-        forest.trees.setDepthTexture(activeOccluderDepth);
-        forest.trees.update(renderer, camera, timeS);
-        forest.rocks.update(renderer, camera);
-        forest.flora.update(renderer, camera, timeS);
-        forest.grass.update(renderer, camera, timeS);
-        forest.particles.update(camera, _sunVec, _sunTint, _shadeTint, [-2.4, 0, -0.7], timeS, 0, 0.25 + mood.mist * 0.45);
-      }
-
-      // 6) Update physical whitewater river, 3D submerged boulders, throttled half-res planar reflection & gorge mist!
-      if (water) {
-        water.updatePlanarReflection(
-          renderer,
-          camera,
-          object,
-          [
-            water.waterMesh,
-            water.mistMesh,
-            water.riverRocks.object,
-            cbtBridge.mesh,
-            clusterBridge.mesh,
-            ...(forest ? [forest.trees.object, forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
-          ],
-          (cy) => terrain.setReflectionClipY(cy),
-          localRiver.waterY,
-        );
-        water.update(camera, _sunVec, _sunTint, _shadeTint, timeS, mood.mist, mood.wetness, renderer);
-      }
       void elev;
 
       return getTelemetry();

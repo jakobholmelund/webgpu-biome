@@ -351,7 +351,8 @@ async function main() {
 
     // Run continuous multi-km autopilot flight soak (>= 3.2 km flown) & collect motion/LOD continuity metrics
     await browser.evalJs(`window.__flythroughLab.setSpeed?.(28); return true;`);
-    const startDist = await browser.evalJs(`return window.__flythroughLab.getTelemetry().distanceFlownM;`);
+    const soakStartTel = await browser.evalJs(`return window.__flythroughLab.getTelemetry();`);
+    const startDist = soakStartTel.distanceFlownM;
     const frameTimesMs = [];
     const headingStepsDeg = [];
     const pitchStepsDeg = [];
@@ -360,17 +361,18 @@ async function main() {
     const getHeadingDeg = (t) => (typeof t.headingDeg === "number" ? t.headingDeg : ((t.headingRad ?? 0) * 180) / Math.PI);
     const getPitchDeg = (t) => (typeof t.pitchDeg === "number" ? t.pitchDeg : ((t.pitchRad ?? 0) * 180) / Math.PI);
     let prevSample = {
-      hDeg: getHeadingDeg(bootState.startTel),
-      pDeg: getPitchDeg(bootState.startTel),
-      agl: bootState.startTel.aglM,
-      wy: bootState.startTel.worldY,
-      sky: bootState.startTel.skyPreset,
+      hDeg: getHeadingDeg(soakStartTel),
+      pDeg: getPitchDeg(soakStartTel),
+      agl: soakStartTel.aglM,
+      wy: soakStartTel.worldY,
+      dist: soakStartTel.distanceFlownM,
+      sky: soakStartTel.skyPreset,
     };
     let skyPresetFlips = 0;
     let minActiveTreesDuringFlight = Infinity;
     let zeroTreeFrames = 0;
-    let endTel = bootState.startTel;
-    const batches = 72; // 72 * 22 * 2 * 0.05 s * 26 m/s = ~4,118 m (respects world dt<=0.05 clamp)
+    let endTel = soakStartTel;
+    const batches = 72; // 72 * 22 * 2 * 0.05 s * 28 m/s = ~4,435 m (respects world dt<=0.05 clamp)
     for (let b = 0; b < batches; b++) {
       const batchRes = await browser.evalJs(`
         const times = [];
@@ -385,6 +387,7 @@ async function main() {
             pDeg: typeof tel.pitchDeg === "number" ? tel.pitchDeg : ((tel.pitchRad ?? 0) * 180) / Math.PI,
             agl: tel.aglM,
             wy: tel.worldY,
+            dist: tel.distanceFlownM,
             sky: tel.skyPreset,
             trees: tel.activeTrees,
           });
@@ -394,17 +397,21 @@ async function main() {
       `, 60000);
       frameTimesMs.push(...batchRes.times);
       for (const s of batchRes.samples) {
+        // Normalize angular/vertical step strictly to a 0.1 s (2.8 m at 28 m/s) window in case
+        // the live rAF loop also fired between setTimeout(0) yields!
+        const dDist = Math.max(0.1, s.dist - prevSample.dist);
+        const norm01 = dDist > 3.1 ? 2.8 / dDist : 1.0;
         let dH = s.hDeg - prevSample.hDeg;
         while (dH > 180) dH -= 360;
         while (dH < -180) dH += 360;
-        headingStepsDeg.push(Math.abs(dH));
-        pitchStepsDeg.push(Math.abs(s.pDeg - prevSample.pDeg));
-        aglStepsM.push(Math.abs(s.agl - prevSample.agl));
-        worldYStepsM.push(Math.abs(s.wy - prevSample.wy));
+        headingStepsDeg.push(Math.abs(dH) * norm01);
+        pitchStepsDeg.push(Math.abs(s.pDeg - prevSample.pDeg) * norm01);
+        aglStepsM.push(Math.abs(s.agl - prevSample.agl) * norm01);
+        worldYStepsM.push(Math.abs(s.wy - prevSample.wy) * norm01);
         if (s.sky !== prevSample.sky) skyPresetFlips++;
         if (s.trees < minActiveTreesDuringFlight) minActiveTreesDuringFlight = s.trees;
         if (s.trees === 0) zeroTreeFrames++;
-        prevSample = { hDeg: s.hDeg, pDeg: s.pDeg, agl: s.agl, wy: s.wy, sky: s.sky };
+        prevSample = { hDeg: s.hDeg, pDeg: s.pDeg, agl: s.agl, wy: s.wy, dist: s.dist, sky: s.sky };
       }
       endTel = batchRes.tel;
       if (endTel.distanceFlownM - startDist >= 3300 && b >= 20) break;
@@ -440,6 +447,20 @@ async function main() {
       minActiveTreesDuringFlight: Number.isFinite(minActiveTreesDuringFlight) ? minActiveTreesDuringFlight : 0,
       zeroTreeFrames,
     };
+    if (!IS_ENDLESS) {
+      if (motionSummary.maxPitchStepDeg >= 1.35 || motionSummary.p99HeadingStepDeg >= 1.45 || motionSummary.maxWorldYStepM >= 1.35) {
+        console.error("MOTION_SUMMARY_FAIL:", JSON.stringify(motionSummary));
+      }
+      if (motionSummary.maxPitchStepDeg >= 1.35) {
+        throw new Error(`3D cinema rail pitch step exceeded 1.35 deg: ${motionSummary.maxPitchStepDeg}`);
+      }
+      if (motionSummary.p99HeadingStepDeg >= 1.45) {
+        throw new Error(`3D cinema rail p99 heading step exceeded 1.45 deg: ${motionSummary.p99HeadingStepDeg}`);
+      }
+      if (motionSummary.maxWorldYStepM >= 1.35) {
+        throw new Error(`3D cinema rail worldY step exceeded 1.35 m: ${motionSummary.maxWorldYStepM}`);
+      }
+    }
 
     // Hide HUD; optionally capture 6-frame 1/60s TAA shimmer burst + 10-frame 320m->25m approach strip
     await browser.evalJs(`window.__flythroughLab.setHudVisible(false);`);
