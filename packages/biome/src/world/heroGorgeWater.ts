@@ -13,6 +13,7 @@ import * as THREE from "three/webgpu";
 import {
   Discard,
   Fn,
+  If,
   abs,
   atan,
   attribute,
@@ -33,14 +34,15 @@ import {
   pow,
   sin,
   smoothstep,
+  sqrt,
   texture,
   uniform,
   vec2,
   vec3,
-  vec4,
 } from "three/tsl";
 import { ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
 import {
+  HERO_GORGE_ARCH_CENTER,
   HERO_GORGE_HALF_M,
   HERO_GORGE_SIZE_M,
   type HeroGorgeDem,
@@ -49,7 +51,7 @@ import {
   queryHeroGorgeRiver,
 } from "./heroGorgeTerrain.ts";
 import { clamp01, hash2f, lerp } from "./noise.ts";
-import { sampleSkyViewLutTsl } from "./volumetricSky.ts";
+import { SKY_HDR_GAIN, type VolumetricSkyReflectionState, sampleSkyViewLutTsl } from "./volumetricSky.ts";
 import type { EndlessVsmShadows } from "./vsmWorldShadows.ts";
 import type { HeroGorgeWorldShadows } from "./heroGorgeShadows.ts";
 
@@ -86,11 +88,10 @@ export interface HeroGorgeWaterSystem {
   readonly boulders: readonly HeroGorgeRiverBoulder[];
   readonly flowTex: THREE.DataTexture;
   readonly skylineTex: THREE.DataTexture;
-  readonly reflRt: THREE.RenderTarget;
-  readonly reflCam: THREE.PerspectiveCamera;
   readonly stats: HeroGorgeWaterGeometryStats;
   readonly boulderCount: number;
   setSkyViewTexture(tex: THREE.Texture | null): void;
+  setSkyReflection(state: VolumetricSkyReflectionState | null): void;
   setGroundShadowTexture(tex: THREE.Texture | null): void;
   setBeerShadowTexture(
     tex: THREE.Texture | null,
@@ -101,14 +102,6 @@ export interface HeroGorgeWaterSystem {
       halfExtentV: number;
       cloudMidM?: number;
     },
-  ): void;
-  updatePlanarReflection(
-    renderer: THREE.WebGPURenderer,
-    camera: THREE.PerspectiveCamera,
-    sceneRoot: THREE.Object3D,
-    hiddenForRefl: ReadonlyArray<THREE.Object3D | null | undefined>,
-    onClipY: (clipY: number) => void,
-    localWaterY: number,
   ): void;
   update(
     camera: THREE.PerspectiveCamera,
@@ -449,6 +442,7 @@ export function createHeroGorgeWater(opts: {
   seed: number;
   noiseTex: THREE.Texture;
   heightTex: THREE.Texture;
+  canopyTex?: THREE.Texture;
   macroShadowTex: THREE.Texture;
   vsmShadows: EndlessVsmShadows;
   worldShadows?: HeroGorgeWorldShadows;
@@ -517,15 +511,23 @@ export function createHeroGorgeWater(opts: {
   skylineTex.generateMipmaps = false;
   skylineTex.needsUpdate = true;
 
-  // Quarter-res planar reflection RenderTarget (rendered on calm pool/meadow frames).
-  const reflRt = new THREE.RenderTarget(192, 108, {
-    type: THREE.HalfFloatType,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    depthBuffer: true,
-    generateMipmaps: false,
-  });
-  const reflCam = new THREE.PerspectiveCamera();
+  // Dedicated 1x1 placeholders for zero-extra-render 60 fps Tripmosphere reflections
+  const placeholderSkyHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 15360]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderSkyHdr.minFilter = placeholderSkyHdr.magFilter = THREE.LinearFilter;
+  placeholderSkyHdr.wrapS = THREE.ClampToEdgeWrapping;
+  placeholderSkyHdr.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderSkyHdr.generateMipmaps = false;
+  placeholderSkyHdr.needsUpdate = true;
+  let activeSkyHdrTex: THREE.Texture = placeholderSkyHdr;
+  const skyHdrNodes: ReturnType<typeof texture>[] = [];
+
+  const placeholderCanopy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  placeholderCanopy.colorSpace = THREE.NoColorSpace;
+  placeholderCanopy.minFilter = placeholderCanopy.magFilter = THREE.LinearFilter;
+  placeholderCanopy.wrapS = THREE.ClampToEdgeWrapping;
+  placeholderCanopy.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderCanopy.generateMipmaps = false;
+  placeholderCanopy.needsUpdate = true;
 
   const placeholderSky = new THREE.DataTexture(new Uint8Array([140, 175, 225, 255]), 1, 1, THREE.RGBAFormat);
   placeholderSky.minFilter = placeholderSky.magFilter = THREE.LinearFilter;
@@ -545,14 +547,38 @@ export function createHeroGorgeWater(opts: {
   const uBsmUp = uniform(new THREE.Vector3(0, 0, 1));
   const uBsmParams = uniform(new THREE.Vector4(22000, 22000, 3600, 0));
 
-  const uReflVP = uniform(new THREE.Matrix4());
-  const uReflActive = uniform(0);
-  const uReflWaterY = uniform(21.8);
+  // Live 60 fps cloud-buffer reprojection basis (`volumetricSky.getReflectionState()`)
+  const uSkyCamFwd = uniform(new THREE.Vector3(0, 0, -1));
+  const uSkyCamRight = uniform(new THREE.Vector3(1, 0, 0));
+  const uSkyCamUp = uniform(new THREE.Vector3(0, 1, 0));
+  const uSkyCamProj = uniform(new THREE.Vector4(0.65, 1.77, 0, 0.5)); // (tanHalfFov, aspect, active, coverage)
+  const uCloudWindXZ = uniform(new THREE.Vector2(0, 0));
   const uTime = uniform(0);
   const uSunDir = uniform(new THREE.Vector3(0.45, 0.55, 0.7).normalize());
   const uSunTint = uniform(new THREE.Vector3(1.4, 1.25, 1.0));
   const uShadeTint = uniform(new THREE.Vector3(0.32, 0.44, 0.58));
   const uMist = uniform(0.32);
+
+  // Precompute Chapter 1 `t2_basalt_rock_arch` vault plane for analytic 60 fps water reflection
+  const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
+  const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
+  const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
+  const archWaterY = archR.waterY;
+  const archTx = archR.tx;
+  const archTz = archR.tz;
+  const archBankNx = -archR.tz;
+  const archBankNz = archR.tx;
+  const archHalfSpan = 0.45 * Math.max(60, archR.halfWidth * 4.65);
+
+  // Single base TextureNode per texture so multi-tap lookups share 1 WGSL binding slot (<= 16 cap).
+  const heightBaseNode = texture(heightTex);
+  const canopyBaseNode = texture(opts.canopyTex ?? placeholderCanopy);
+  const mShadBaseNode = texture(activeMacroShadowTex);
+  macroShadowNodes.push(mShadBaseNode);
+  const skyHdrBaseNode = texture(activeSkyHdrTex);
+  skyHdrNodes.push(skyHdrBaseNode);
+  const skyLutNode = texture(activeSkyViewTex);
+  skyViewNodes.push(skyLutNode);
 
   const invSize = 1 / HERO_GORGE_SIZE_M;
   const dimsV = vec2(dem.res, dem.res);
@@ -578,10 +604,10 @@ export function createHeroGorgeWater(opts: {
     const f1 = w3.div(max(s1, vec2(1e-5)));
     const t0 = clamp(tc.sub(f).sub(0.5).add(f0).mul(invDimsV), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)));
     const t1 = clamp(tc.sub(f).add(1.5).add(f1).mul(invDimsV), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)));
-    const h00 = texture(heightTex, vec2(t0.x, t0.y)).level(float(0)).r;
-    const h10 = texture(heightTex, vec2(t1.x, t0.y)).level(float(0)).r;
-    const h01 = texture(heightTex, vec2(t0.x, t1.y)).level(float(0)).r;
-    const h11 = texture(heightTex, vec2(t1.x, t1.y)).level(float(0)).r;
+    const h00 = heightBaseNode.sample(vec2(t0.x, t0.y)).level(float(0)).r;
+    const h10 = heightBaseNode.sample(vec2(t1.x, t0.y)).level(float(0)).r;
+    const h01 = heightBaseNode.sample(vec2(t0.x, t1.y)).level(float(0)).r;
+    const h11 = heightBaseNode.sample(vec2(t1.x, t1.y)).level(float(0)).r;
     return mix(mix(h00, h10, s1.x), mix(h01, h11, s1.x), s1.y);
   });
   const aFlow = attribute("aFlow", "vec4") as unknown as Vec4;
@@ -636,26 +662,9 @@ export function createHeroGorgeWater(opts: {
     const ndv = clamp(dot(N, V), float(0.01), float(1.0));
     const fresnel = clamp(float(0.04).add(float(0.92).mul(pow(float(1.0).sub(ndv), float(4.1)))), float(0.04), float(0.96));
 
-    // Unified canyon-wall shadow + resident-gated VSM (arch & bank trees) falling back smoothly to baked tree shadow.
-    const evalWaterSun = (stepDist: number, k: number) => {
-      const sp = wp.add(uSunDir.mul(stepDist));
-      const sUv = clamp(
-        vec2(sp.x.add(HERO_GORGE_HALF_M).mul(invSize), sp.z.add(HERO_GORGE_HALF_M).mul(invSize)),
-        invDimsV.mul(0.5),
-        vec2(1).sub(invDimsV.mul(0.5)),
-      );
-      const sH = texture(heightTex, sUv).level(float(0)).r;
-      return smoothstep(float(0.0), float(k), sH.sub(sp.y)).negate().add(float(1.0));
-    };
-    const tSunW = evalWaterSun(16, 5.0)
-      .mul(evalWaterSun(38, 10.0))
-      .mul(evalWaterSun(82, 18.0))
-      .mul(evalWaterSun(155, 28.0))
-      .mul(evalWaterSun(260, 42.0));
-    const mShadWNode = texture(activeMacroShadowTex, demUv);
-    macroShadowNodes.push(mShadWNode);
-    const mShadW = mShadWNode.level(float(0));
-    const canyonWaterSun = min(tSunW, mShadW.g);
+    // Unified canyon-wall shadow (12-step GPU-baked in `mShadW.g`) + dual-cascade `4096^2` world shadows.
+    const mShadW = mShadBaseNode.sample(demUv).level(float(0));
+    const canyonWaterSun = mShadW.g;
     const waterCasterSun = worldShadows ? worldShadows.sampleCascade3d(wp, vec3(0, 1, 0)) : mShadW.r;
     const relBsm = wp.sub(vec3(float(0), uBsmParams.z, float(0)));
     const su = dot(relBsm, uBsmRight).mul(float(0.5).div(max(uBsmParams.x, float(1)))).add(0.5);
@@ -683,30 +692,156 @@ export function createHeroGorgeWater(opts: {
       .mul(0.88);
     const waterBody = mix(deepEmerald.mul(poolBoost), shallowCobble.add(uSunTint.mul(caustics.mul(0.42))), absorb);
 
-    // Reflection: Hillaire SkyViewLUT + 128-bearing gorge-wall skyline occlusion + half-res planar reflection!
-    const R = normalize(V.negate().sub(N.mul(dot(V.negate(), N).mul(2.0))));
-    const rDir = normalize(vec3(R.x, max(R.y, float(0.02)), R.z));
-    const skyLutNode = texture(activeSkyViewTex, vec2(0.5, 0.5));
-    skyViewNodes.push(skyLutNode);
-    const skyRefl = clamp(sampleSkyViewLutTsl(skyLutNode, rDir), vec3(0.03), vec3(1.8));
+    // 60 fps zero-extra-render Tripmosphere reflection pipeline:
+    //   1) Hillaire SkyViewLUT base
+    //   2) Seamless off-frustum analytical 2,700 m cloud deck fallback
+    //   3) Reprojected live 60 fps volumetric cloud buffer (`sky.getReflectionState().hdrTex`)
+    //   4) Continuous 4-step horizon-angle DEM + canopy occlusion (zero step blobs!) + analytic Ch 1 arch + far skyline
+    // Use a gentler damped normal for macro reflection direction so ripples distort clouds smoothly
+    // instead of shattering them into paint-flake cutouts; keep full crisp `N` for Fresnel & solar glints.
+    const reflRough = mix(float(0.014), float(0.046), clamp(froude.add(wake.mul(0.45)), float(0), float(1)));
+    const rnx = waveMix.r.sub(0.5).mul(2).add(wF.g.sub(0.5).mul(0.45)).mul(reflRough);
+    const rnz = waveMix.g.sub(0.5).mul(2).add(wF.b.sub(0.5).mul(0.45)).mul(reflRough);
+    const reflN = normalize(vec3(rnx, float(1.0), rnz));
+    const R = normalize(V.negate().sub(reflN.mul(dot(V.negate(), reflN).mul(2.0))));
+    const rDir = normalize(vec3(R.x, max(R.y, float(0.006)), R.z));
+
+    // Layer 1: Physical sky base
+    let skyCloudRefl: Vec3 = clamp(sampleSkyViewLutTsl(skyLutNode, rDir), vec3(0.03), vec3(1.8));
+
+    // Layer 2: Off-frustum analytical cloud deck fallback (soft edges eliminate viewport cutoff on wide pools)
+    const cloudPlaneXZ = xz
+      .add(vec2(rDir.x, rDir.z).mul(float(2700.0).div(max(rDir.y, float(0.14)))))
+      .add(uCloudWindXZ);
+    const cBroad = texture(noiseTex, cloudPlaneXZ.mul(0.000045)).r;
+    const cDet = texture(noiseTex, cloudPlaneXZ.mul(0.00017).add(vec2(0.37, 0.91))).g;
+    const covR = uSkyCamProj.w;
+    const cShape = smoothstep(
+      float(0.56).sub(covR.mul(0.34)),
+      float(0.96).sub(covR.mul(0.18)),
+      cBroad.mul(0.72).add(cDet.mul(0.28)),
+    );
+    const cPlaneDist = length(cloudPlaneXZ.sub(uCloudWindXZ));
+    const cDens = cShape
+      .mul(smoothstep(float(0.02), float(0.20), rDir.y))
+      .mul(float(1.0).sub(smoothstep(float(14000.0), float(38000.0), cPlaneDist)));
+    const sunFwdR = pow(max(float(0.0), dot(rDir, uSunDir)), float(3.0));
+    const offCloudCol = uShadeTint.mul(0.88).add(uSunTint.mul(float(0.16).add(sunFwdR.mul(0.36))));
+    skyCloudRefl = mix(skyCloudRefl, offCloudCol, clamp(cDens.mul(0.62), float(0.0), float(0.72)));
+
+    // Layer 3: Reproject live 60 fps temporally resolved volumetric cloud buffer
+    const rFwd = dot(rDir, uSkyCamFwd);
+    const rRight = dot(rDir, uSkyCamRight);
+    const rUp = dot(rDir, uSkyCamUp);
+    const rNdcX = rRight.div(max(rFwd.mul(uSkyCamProj.y).mul(uSkyCamProj.x), float(1e-4)));
+    const rNdcY = rUp.div(max(rFwd.mul(uSkyCamProj.x), float(1e-4)));
+    const rSkyUv = vec2(rNdcX.mul(0.5).add(0.5), float(0.5).sub(rNdcY.mul(0.5)));
+    const feather = float(0.22);
+    const edgeMask = smoothstep(float(0.05), float(0.20), rFwd)
+      .mul(smoothstep(float(-0.02), feather, rSkyUv.x))
+      .mul(float(1.0).sub(smoothstep(float(1.0).sub(feather), float(1.02), rSkyUv.x)))
+      .mul(smoothstep(float(-0.02), feather, rSkyUv.y))
+      .mul(float(1.0).sub(smoothstep(float(1.0).sub(feather), float(1.02), rSkyUv.y)))
+      .mul(uSkyCamProj.z);
+    const liveHdr = skyHdrBaseNode.sample(clamp(rSkyUv, vec2(0.002), vec2(0.998))).level(float(0));
+    const liveSkyCol = clamp(liveHdr.rgb.mul(float(SKY_HDR_GAIN)).add(vec3(0.03, 0.06, 0.12)), vec3(0.02), vec3(2.2));
+    skyCloudRefl = mix(skyCloudRefl, liveSkyCol, edgeMask);
+
+    // Far 128-bearing gorge-wall skyline fallback beyond 220 m (broad feathering prevents hard ridges)
     const azU = atan(rDir.x, rDir.z).mul(float(0.15915494)).add(0.5);
     const skyLine = texture(skylineTex, vec2(azU, float(0.5))).level(float(0));
-    const wallHit = smoothstep(skyLine.r.add(0.05), skyLine.r.sub(0.05), rDir.y);
-    const gorgeWallTint = vec3(0.018, 0.038, 0.028).mul(uShadeTint.mul(1.45).add(uSunTint.mul(0.24)));
-    let reflCol = mix(skyRefl, gorgeWallTint, wallHit.mul(0.84));
+    const wallHit = smoothstep(skyLine.r.add(0.14), skyLine.r.sub(0.10), rDir.y);
+    const gorgeWallTint = vec3(0.032, 0.052, 0.036).mul(uShadeTint.mul(1.35).add(uSunTint.mul(0.32)));
+    const farSkylineCol = mix(skyCloudRefl, gorgeWallTint, wallHit.mul(0.76));
 
-    // Blend live half-res planar reflection on calm pools & reaches near the camera.
-    const rClip = uReflVP.mul(vec4(wp.x, wp.y, wp.z, float(1.0)));
-    const rWOk = smoothstep(float(0.15), float(0.85), rClip.w);
-    const rNdc = vec2(rClip.x.div(max(rClip.w, float(0.001))), rClip.y.div(max(rClip.w, float(0.001))));
-    const rRawUv = vec2(rNdc.x.mul(0.5).add(0.5), float(0.5).sub(rNdc.y.mul(0.5)));
-    const rEdge = smoothstep(float(0.0), float(0.16), min(rRawUv.x, float(1.0).sub(rRawUv.x)))
-      .mul(smoothstep(float(0.0), float(0.16), min(rRawUv.y, float(1.0).sub(rRawUv.y))));
-    const rUv = clamp(rRawUv.add(vec2(nx, nz).mul(0.05)), vec2(0.005), vec2(0.995));
-    const planarCol = texture(reflRt.texture, rUv).rgb;
-    const sameLevel = smoothstep(float(18.0), float(4.5), abs(wp.y.sub(uReflWaterY)));
-    const planarWeight = uReflActive.mul(sameLevel).mul(rWOk).mul(rEdge).mul(mix(float(0.62), float(0.92), poolMask));
-    reflCol = mix(reflCol, planarCol, planarWeight);
+    // Layer 4: Continuous unbranched 4-step horizon-angle DEM + old-growth canopy occlusion (no step blobs, no re-fetches!)
+    const rayStart = wp.add(vec3(0.0, 0.30, 0.0));
+    const maxTan = float(-1.0).toVar();
+    const hitDist = float(220.0).toVar();
+    const hitUv = vec2(0.5, 0.5).toVar();
+    const hitTerrY = float(0.0).toVar();
+    const hitCanopyH = float(0.0).toVar();
+    const hitNX = float(0.0).toVar();
+    const hitNZ = float(0.0).toVar();
+    const hitConifer = float(0.0).toVar();
+    const hitShelter = float(0.0).toVar();
+    const reflSteps = [18, 48, 108, 220];
+    If(rDir.y.lessThan(float(0.72)), () => {
+      for (let i = 0; i < reflSteps.length; i++) {
+        const t = reflSteps[i];
+        const rp = rayStart.add(rDir.mul(t));
+        const rpUv = clamp(
+          vec2(rp.x.add(HERO_GORGE_HALF_M).mul(invSize), rp.z.add(HERO_GORGE_HALF_M).mul(invSize)),
+          vec2(0.0005),
+          vec2(0.9995),
+        );
+        const hRaw = heightBaseNode.sample(rpUv).level(float(0));
+        const cRaw = canopyBaseNode.sample(rpUv).level(float(0));
+        const terrY = hRaw.r;
+        const shelter = cRaw.r;
+        const canopyH = shelter.mul(19.0).mul(smoothstep(float(0.08), float(0.28), shelter));
+        const tanH = terrY.add(canopyH).sub(rayStart.y).div(float(t));
+        If(tanH.greaterThan(maxTan), () => {
+          maxTan.assign(tanH);
+          hitDist.assign(float(t));
+          hitUv.assign(rpUv);
+          hitTerrY.assign(terrY);
+          hitCanopyH.assign(canopyH);
+          hitNX.assign(hRaw.g);
+          hitNZ.assign(hRaw.b);
+          hitConifer.assign(cRaw.g);
+          hitShelter.assign(shelter);
+        });
+      }
+    });
+
+    const rSlopeTan = rDir.y.div(max(length(vec2(rDir.x, rDir.z)), float(0.05)));
+    const wallOcc = smoothstep(rSlopeTan.sub(0.11), rSlopeTan.add(0.12), maxTan);
+    const reflCol = farSkylineCol.toVar();
+    If(wallOcc.greaterThan(float(0.01)), () => {
+      const hitPosY = rayStart.y.add(rSlopeTan.mul(hitDist));
+      const isCrown = smoothstep(float(0.35), float(3.2), hitPosY.sub(hitTerrY))
+        .mul(smoothstep(float(0.08), float(0.26), hitShelter));
+      const hitNy = sqrt(max(float(0.04), float(1.0).sub(hitNX.mul(hitNX).add(hitNZ.mul(hitNZ)))));
+      const hitN = normalize(vec3(hitNX, hitNy, hitNZ));
+      const slope = float(1.0).sub(hitN.y);
+      const sHit = mShadBaseNode.sample(hitUv).level(float(0));
+      const hitSun = sHit.r.mul(sHit.g);
+      const wetCollar = smoothstep(float(2.4), float(0.2), hitTerrY.sub(wp.y));
+      const basaltCol = mix(vec3(0.072, 0.082, 0.044), vec3(0.048, 0.050, 0.054), smoothstep(float(0.16), float(0.38), slope)).mul(
+        mix(float(1.0), float(0.58), wetCollar),
+      );
+      const crownCol = mix(vec3(0.068, 0.095, 0.046), vec3(0.036, 0.060, 0.034), hitConifer);
+      const surfAlb = mix(basaltCol, crownCol, isCrown);
+      const ndlHit = mix(clamp(dot(hitN, uSunDir), float(0.0), float(1.0)), float(0.52), isCrown);
+      const hitLit = surfAlb.mul(uShadeTint.mul(0.95).add(uSunTint.mul(1.25).mul(ndlHit).mul(hitSun)));
+      const hitAir = clamp(float(1.0).sub(exp(hitDist.negate().mul(0.00058))).mul(0.55), float(0.0), float(0.55));
+      const hitFinal = mix(hitLit, skyCloudRefl, hitAir);
+      reflCol.assign(mix(farSkylineCol, hitFinal, wallOcc.mul(0.90)));
+    });
+
+    // Analytic Chapter 1 `t2_basalt_rock_arch` bridge & sky-keyhole reflection
+    If(length(xz.sub(vec2(archCx, archCz))).lessThan(float(280.0)), () => {
+      const denom = rDir.x.mul(archTx).add(rDir.z.mul(archTz));
+      If(abs(denom).greaterThan(float(0.04)), () => {
+        const tArch = float(archCx).sub(wp.x).mul(archTx).add(float(archCz).sub(wp.z).mul(archTz)).div(denom);
+        If(tArch.greaterThan(float(1.0)).and(tArch.lessThan(float(260.0))).and(tArch.lessThan(hitDist.add(28.0))), () => {
+          const pArch = rayStart.add(rDir.mul(tArch));
+          const lat = pArch.x.sub(archCx).mul(archBankNx).add(pArch.z.sub(archCz).mul(archBankNz));
+          const hAbove = pArch.y.sub(archWaterY);
+          const latNorm = clamp(abs(lat).div(float(archHalfSpan * 0.56)), float(0.0), float(1.0));
+          const vaultH = float(18.2).mul(float(1.0).sub(pow(latNorm, float(2.1))));
+          const archMask = smoothstep(float(archHalfSpan + 1.8), float(archHalfSpan - 1.8), abs(lat))
+            .mul(smoothstep(float(25.8), float(23.0), hAbove))
+            .mul(smoothstep(vaultH.sub(1.6), vaultH.add(1.6), hAbove))
+            .mul(smoothstep(float(-0.4), float(0.8), hAbove));
+          const archLit = vec3(0.036, 0.039, 0.044)
+            .mul(mix(float(0.85), float(1.15), wF.r))
+            .mul(uShadeTint.mul(0.95).add(uSunTint.mul(0.42).mul(sunVis)));
+          reflCol.assign(mix(reflCol, archLit, archMask));
+        });
+      });
+    });
 
     // Crisp HDR solar specular glints + broad anisotropic wave-sheen reflection lobe
     const H = normalize(uSunDir.add(V));
@@ -852,10 +987,8 @@ export function createHeroGorgeWater(opts: {
   group.name = "hero-gorge-water-group";
   group.add(riverRocks.object, waterMesh, mistMesh);
 
-  let frameCounter = 0;
   let lastSkylineX = Infinity;
   let lastSkylineZ = Infinity;
-  const _reflVP = new THREE.Matrix4();
   const _camFwd = new THREE.Vector3();
   let disposed = false;
 
@@ -867,8 +1000,6 @@ export function createHeroGorgeWater(opts: {
     boulders,
     flowTex,
     skylineTex,
-    reflRt,
-    reflCam,
     stats,
     boulderCount: boulders.length,
 
@@ -876,6 +1007,20 @@ export function createHeroGorgeWater(opts: {
       activeSkyViewTex = tex ?? placeholderSky;
       for (const n of skyViewNodes) n.value = activeSkyViewTex;
       uSkyViewOn.value = tex ? 1 : 0;
+    },
+    setSkyReflection(state) {
+      if (state && state.active) {
+        activeSkyHdrTex = state.hdrTex;
+        uSkyCamFwd.value.set(state.forward[0], state.forward[1], state.forward[2]);
+        uSkyCamRight.value.set(state.right[0], state.right[1], state.right[2]);
+        uSkyCamUp.value.set(state.up[0], state.up[1], state.up[2]);
+        uSkyCamProj.value.set(state.tanHalfFov, state.aspect, 1, state.coverage);
+        uCloudWindXZ.value.set(state.windOffsetXZ[0], state.windOffsetXZ[1]);
+      } else {
+        activeSkyHdrTex = placeholderSkyHdr;
+        uSkyCamProj.value.z = 0;
+      }
+      for (const n of skyHdrNodes) n.value = activeSkyHdrTex;
     },
     setGroundShadowTexture(tex) {
       activeMacroShadowTex = tex ?? macroShadowTex;
@@ -891,63 +1036,6 @@ export function createHeroGorgeWater(opts: {
         uBsmParams.value.set(bsmBasis.halfExtent, bsmBasis.halfExtentV, bsmBasis.cloudMidM ?? 3600, 1);
       } else {
         uBsmParams.value.w = tex ? 1 : 0;
-      }
-    },
-
-    updatePlanarReflection(renderer, camera, sceneRoot, hiddenForRefl, onClipY, localWaterY) {
-      if (disposed) return;
-      frameCounter++;
-      // Refresh planar reflection every 12th frame once warm (and skip on high overland ridge away from river).
-      if (Math.abs(camera.position.y - localWaterY) > 75) {
-        uReflActive.value = 0;
-        return;
-      }
-      if (frameCounter % 12 !== 1 && uReflActive.value > 0.5) return;
-
-      uReflWaterY.value = localWaterY;
-      if (camera.position.y < localWaterY + 0.35) {
-        uReflActive.value = 0;
-        return;
-      }
-
-      const rAny = renderer as unknown as { coordinateSystem?: number; reversedDepthBuffer?: boolean };
-      const rcAny = reflCam as unknown as { coordinateSystem?: number; reversedDepth?: boolean; _reversedDepth?: boolean };
-      if (rAny.reversedDepthBuffer === true && rcAny.reversedDepth !== true) rcAny._reversedDepth = true;
-      if (rAny.coordinateSystem !== undefined && rcAny.coordinateSystem !== rAny.coordinateSystem) rcAny.coordinateSystem = rAny.coordinateSystem;
-      reflCam.fov = camera.fov;
-      reflCam.aspect = camera.aspect;
-      reflCam.near = camera.near;
-      reflCam.far = camera.far;
-      reflCam.updateProjectionMatrix();
-      reflCam.position.set(camera.position.x, 2 * localWaterY - camera.position.y, camera.position.z);
-      camera.getWorldDirection(_camFwd);
-      reflCam.up.set(0, 1, 0);
-      reflCam.lookAt(
-        reflCam.position.x + _camFwd.x,
-        reflCam.position.y - _camFwd.y,
-        reflCam.position.z + _camFwd.z,
-      );
-      reflCam.updateMatrixWorld(true);
-      _reflVP.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
-      uReflVP.value.copy(_reflVP);
-
-      const saved: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
-      for (const obj of hiddenForRefl) {
-        if (!obj) continue;
-        saved.push({ obj, vis: obj.visible });
-        obj.visible = false;
-      }
-      const prevRt = renderer.getRenderTarget();
-      try {
-        onClipY(localWaterY - 0.65);
-        renderer.setRenderTarget(reflRt);
-        renderer.clear();
-        renderer.render(sceneRoot, reflCam);
-        uReflActive.value = 1;
-      } finally {
-        renderer.setRenderTarget(prevRt);
-        onClipY(-9999);
-        for (let i = saved.length - 1; i >= 0; i--) saved[i].obj.visible = saved[i].vis;
       }
     },
 
@@ -984,7 +1072,7 @@ export function createHeroGorgeWater(opts: {
 
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: 0, textures: 5 }; // flowTex + skylineTex + reflRt + placeholderSky + placeholderBsm
+      return { buffers: 0, textures: 6 }; // flowTex + skylineTex + placeholderSky + placeholderBsm + placeholderSkyHdr + placeholderCanopy
     },
 
     dispose() {
@@ -1000,9 +1088,10 @@ export function createHeroGorgeWater(opts: {
       riverRocks.dispose();
       flowTex.dispose();
       skylineTex.dispose();
-      reflRt.dispose();
       placeholderSky.dispose();
       placeholderBsm.dispose();
+      placeholderSkyHdr.dispose();
+      placeholderCanopy.dispose();
     },
   };
 }

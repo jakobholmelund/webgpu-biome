@@ -268,6 +268,7 @@ export {
   type EndlessDistantForestOptions,
   type EndlessMicroDetail,
   type EndlessVolumetricSky,
+  type VolumetricSkyReflectionState,
   type EndlessWaterSystem,
   type EndlessTerrainClipmap,
   type EndlessVsmShadows,

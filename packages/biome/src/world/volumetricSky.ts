@@ -1745,6 +1745,18 @@ export interface VolumetricSkyUpdateEnv {
   seed?: number;
 }
 
+export interface VolumetricSkyReflectionState {
+  readonly hdrTex: THREE.Texture;
+  readonly active: boolean;
+  readonly forward: readonly [number, number, number];
+  readonly right: readonly [number, number, number];
+  readonly up: readonly [number, number, number];
+  readonly tanHalfFov: number;
+  readonly aspect: number;
+  readonly coverage: number;
+  readonly windOffsetXZ: readonly [number, number];
+}
+
 export interface EndlessVolumetricSky {
   readonly skyMesh: THREE.Mesh;
   readonly beerShadowTex: THREE.Texture;
@@ -1752,6 +1764,7 @@ export interface EndlessVolumetricSky {
   readonly transLutTex: THREE.Texture;
   getSunDirection(presetId?: SkyPresetId): [number, number, number];
   getBeerShadowBasis(presetId?: SkyPresetId): BeerShadowBasis;
+  getReflectionState(): VolumetricSkyReflectionState;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, env: VolumetricSkyUpdateEnv): void;
   getGpuResourceCounts(): VolumetricSkyGpuCounts;
   dispose(): void;
@@ -1801,6 +1814,14 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
   placeholderBsm.magFilter = THREE.LinearFilter;
   placeholderBsm.generateMipmaps = false;
   placeholderBsm.needsUpdate = true;
+
+  const placeholderReflHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 15360]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderReflHdr.minFilter = THREE.LinearFilter;
+  placeholderReflHdr.magFilter = THREE.LinearFilter;
+  placeholderReflHdr.wrapS = THREE.ClampToEdgeWrapping;
+  placeholderReflHdr.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderReflHdr.generateMipmaps = false;
+  placeholderReflHdr.needsUpdate = true;
 
   const uSkySize = uniform(new THREE.Vector2(1, 1));
   const uSkyGain = uniform(SKY_HDR_GAIN); // aligns Tripmosphere radiometric sky (~12 HDR) to Three.js scene exposure
@@ -1863,6 +1884,19 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
   let skyExternal: THREE.ExternalTexture | null = null;
   let transExternal: THREE.ExternalTexture | null = null;
   const histExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
+  const reflHistExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
+  let activeReflHdrTex: THREE.Texture = placeholderReflHdr;
+  let reflActive = false;
+  let lastCoverage = 0.5;
+  let lastWindOffX = 0;
+  let lastWindOffZ = 0;
+  let curBasis = {
+    forward: [0, 0, -1] as [number, number, number],
+    right: [1, 0, 0] as [number, number, number],
+    up: [0, 1, 0] as [number, number, number],
+    tanHalfFov: 0.65,
+    aspect: 1.77,
+  };
 
   const bsmOutTex = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   const skyViewOutTex = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -2197,6 +2231,12 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
     histExternal[1]?.dispose();
     histExternal[0] = null;
     histExternal[1] = null;
+    reflHistExternal[0]?.dispose();
+    reflHistExternal[1]?.dispose();
+    reflHistExternal[0] = null;
+    reflHistExternal[1] = null;
+    activeReflHdrTex = placeholderReflHdr;
+    reflActive = false;
 
     fullW = Math.max(320, Math.round(w));
     fullH = Math.max(200, Math.round(h));
@@ -2213,6 +2253,16 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
     historyViews = [historyTex[0].createView(), historyTex[1].createView()];
     histExternal[0] = new THREE.ExternalTexture(historyTex[0]);
     histExternal[1] = new THREE.ExternalTexture(historyTex[1]);
+    reflHistExternal[0] = new THREE.ExternalTexture(historyTex[0]);
+    reflHistExternal[1] = new THREE.ExternalTexture(historyTex[1]);
+    for (const ext of reflHistExternal) {
+      if (!ext) continue;
+      ext.wrapS = THREE.ClampToEdgeWrapping;
+      ext.wrapT = THREE.ClampToEdgeWrapping;
+      ext.minFilter = THREE.LinearFilter;
+      ext.magFilter = THREE.LinearFilter;
+      ext.generateMipmaps = false;
+    }
 
     taaBgs = [
       device.createBindGroup({
@@ -2257,6 +2307,19 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
     getBeerShadowBasis(presetId = "daylight-summer") {
       const p = SKY_PRESETS[presetId];
       return computeBeerShadowBasis(computeSunDirection(p.sunElevationDeg, p.sunAzimuthDeg));
+    },
+    getReflectionState() {
+      return {
+        hdrTex: activeReflHdrTex,
+        active: reflActive,
+        forward: curBasis.forward,
+        right: curBasis.right,
+        up: curBasis.up,
+        tanHalfFov: curBasis.tanHalfFov,
+        aspect: curBasis.aspect,
+        coverage: lastCoverage,
+        windOffsetXZ: [lastWindOffX, lastWindOffZ],
+      };
     },
     update(renderer, camera, env) {
       if (disposed) return;
@@ -2486,6 +2549,19 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       if (extHist && skyMesh.userData.texNode) {
         (skyMesh.userData.texNode as THREE.TextureNode).value = extHist;
       }
+      const extRefl = reflHistExternal[writeIdx];
+      activeReflHdrTex = (extRefl as unknown as THREE.Texture) ?? placeholderReflHdr;
+      reflActive = Boolean(extRefl);
+      curBasis = {
+        forward: [_fwd.x, _fwd.y, _fwd.z],
+        right: [_right.x, _right.y, _right.z],
+        up: [_up.x, _up.y, _up.z],
+        tanHalfFov,
+        aspect,
+      };
+      lastCoverage = uniF32[44];
+      lastWindOffX = windDirX * windDist + uniF32[56] * 55;
+      lastWindOffZ = windDirZ * windDist + uniF32[57] * 55;
 
       pingIdx = 1 - writeIdx;
       frameIndex++;
@@ -2513,15 +2589,22 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       transExternal?.dispose();
       histExternal[0]?.dispose();
       histExternal[1]?.dispose();
+      reflHistExternal[0]?.dispose();
+      reflHistExternal[1]?.dispose();
       bsmExternal = null;
       skyExternal = null;
       transExternal = null;
       histExternal[0] = null;
       histExternal[1] = null;
+      reflHistExternal[0] = null;
+      reflHistExternal[1] = null;
+      activeReflHdrTex = placeholderReflHdr;
+      reflActive = false;
       skyGeo.dispose();
       (skyMesh.material as THREE.Material).dispose();
       placeholderHdr.dispose();
       placeholderBsm.dispose();
+      placeholderReflHdr.dispose();
       bsmOutTex.dispose();
       skyViewOutTex.dispose();
       transOutTex.dispose();

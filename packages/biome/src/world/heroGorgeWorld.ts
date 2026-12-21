@@ -465,7 +465,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
 
   const object = new THREE.Group();
   object.name = "hero-gorge-world";
-  object.add(sky.skyMesh, terrain.group, cbtBridge.mesh, clusterBridge.mesh, clusterBridge.reflectionGroup, sunLight, hemiLight);
+  object.add(sky.skyMesh, terrain.group, cbtBridge.mesh, clusterBridge.mesh, sunLight, hemiLight);
 
   // C2-continuous closed wingsuit flight loop threading all 5 gorge chapters.
   const flightCtrl: HeroGorgeFlightController = createHeroGorgeFlightController(
@@ -744,6 +744,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           seed,
           noiseTex,
           heightTex: terrain.heightTex,
+          canopyTex: canopy.canopyTex,
           macroShadowTex: terrain.macroShadowTex,
           vsmShadows,
           worldShadows,
@@ -873,6 +874,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
 
       if (water) {
         water.setSkyViewTexture(sky.skyViewTex);
+        water.setSkyReflection(sky.getReflectionState());
         water.setBeerShadowTexture(sky.beerShadowTex, {
           right: bsm.right,
           up: bsm.up,
@@ -909,7 +911,6 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           sky.skyMesh,
           cbtBridge.mesh,
           clusterBridge.mesh,
-          clusterBridge.reflectionGroup,
           ...(water ? [water.waterMesh, water.mistMesh] : []),
           ...(forest ? [forest.grass.object, forest.particles.object] : []),
         ],
@@ -947,7 +948,6 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
           terrain.group,
           cbtBridge.mesh,
           clusterBridge.mesh,
-          clusterBridge.reflectionGroup,
           ...(water ? [water.waterMesh, water.mistMesh] : []),
           ...(forest ? [forest.grass.object, forest.particles.object] : []),
         ],
@@ -982,23 +982,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         forest.particles.update(camera, _sunVec, _sunTint, _shadeTint, [-2.4, 0, -0.7], timeS, 0, 0.25 + mood.mist * 0.45);
       }
 
-      // 4) Update physical whitewater river, 3D submerged boulders, throttled planar reflection & gorge mist (UNJITTERED!).
+      // 4) Update physical whitewater river, 3D submerged boulders, 60 fps Tripmosphere reflections & gorge mist (UNJITTERED!).
       if (water) {
-        water.updatePlanarReflection(
-          renderer,
-          camera,
-          object,
-          [
-            water.waterMesh,
-            water.mistMesh,
-            water.riverRocks.object,
-            cbtBridge.mesh,
-            clusterBridge.mesh,
-            ...(forest ? [forest.trees.object, forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
-          ],
-          (cy) => terrain.setReflectionClipY(cy),
-          localRiver.waterY,
-        );
         water.update(camera, _sunVec, _sunTint, _shadeTint, timeS, mood.mist, mood.wetness, renderer);
       }
 
