@@ -462,6 +462,11 @@ async function main() {
       }
     }
 
+    if (!IS_ENDLESS && rafStats.realRafFps < 58.5) {
+      console.error("RAF_STATS_BELOW_TARGET:", JSON.stringify(rafStats));
+      throw new Error(`Retina realRafFps below 58.5 target: ${rafStats.realRafFps} (p50=${rafStats.realP50Ms}ms, p95=${rafStats.realP95Ms}ms)`);
+    }
+
     // Hide HUD; optionally capture 6-frame 1/60s TAA shimmer burst + 10-frame 320m->25m approach strip
     await browser.evalJs(`window.__flythroughLab.setHudVisible(false);`);
     const seqDir = process.env.SEQ_CAPTURE_DIR;

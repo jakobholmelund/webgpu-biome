@@ -1769,9 +1769,18 @@ export function createHeroGorgeTerrainSystem(
     const cloudVis = sampleCloudVis(wp);
     const sunVis = canyonSun.mul(casterSun).mul(cloudVis);
     const ndl = clamp(dot(nLit, uSunDir), float(0), float(1));
-    const skyHemi = mix(float(0.32), float(1.0), clamp(nLit.y.mul(0.5).add(0.5), float(0), float(1)));
+    // Startup-baked 2048^2 16-azimuth horizon sky-occlusion & bent-normal gorge depth (Lumen-like ambient!)
+    const skyOcc = worldShadows ? worldShadows.sampleSkyOcc(vec2(wp.x, wp.z)) : vec4(1.0, 0.5, 0.5, 0.0);
+    const bnX = skyOcc.g.mul(2.0).sub(1.0);
+    const bnZ = skyOcc.b.mul(2.0).sub(1.0);
+    const bnVec = normalize(vec3(bnX.mul(0.55), float(1.0), bnZ.mul(0.55)));
+    const skySvf = mix(float(0.32), float(1.06), skyOcc.r);
+    const skyHemi = mix(float(0.30), float(1.0), clamp(dot(nLit, bnVec).mul(0.5).add(0.5), float(0), float(1))).mul(skySvf);
+    // Subtle sunlit opposite-canyon-wall warm bounce in occluded gorges
+    const bounceAlign = clamp(bnX.mul(uSunDir.x.negate()).add(bnZ.mul(uSunDir.z.negate())), float(0), float(1));
+    const wallBounce = uSunTint.mul(bounceAlign.mul(float(1.0).sub(skyOcc.r)).mul(0.085));
     // Slightly punchier warm sun vs cool gorge-shadow contrast for stronger 3D canyon depth.
-    const dayLight = mix(uShadeTint.mul(0.94).mul(skyHemi), uSunTint.mul(1.06), ndl.mul(sunVis));
+    const dayLight = mix(uShadeTint.mul(0.96).mul(skyHemi).add(wallBounce), uSunTint.mul(1.06), ndl.mul(sunVis));
     let lit = albedo.mul(dayLight);
 
     // Gentle wet specular glint on basalt & drenched slopes (boosted on wet mossy rock crevices)

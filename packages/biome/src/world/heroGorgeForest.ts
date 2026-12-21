@@ -778,8 +778,8 @@ export async function createHeroGorgeForest(opts: {
   trees.detail.windMode = "skeleton";
   trees.detail.occlusion = "depth";
   trees.detail.nearPx = 140;
-  trees.detail.farPx = 88;
-  trees.detail.impostorPx = 35;
+  trees.detail.farPx = 104;
+  trees.detail.impostorPx = 46;
   trees.detail.band = 0.36;
   trees.detail.range = HERO_GORGE_TREE_FAR_RANGE_M;
   trees.style.bark = 1.45;

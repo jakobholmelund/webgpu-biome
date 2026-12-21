@@ -52,7 +52,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || 0.80;
+  const maxDpr = Number(query.get("dpr")) || 0.78;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];
@@ -77,7 +77,7 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
-  const defaultCloudSteps = Number(query.get("cloudSteps")) || 26;
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 18;
 
   const makeWorld = (seed: number, targetId?: string): ActiveWorld => {
     if (isEndlessMode) {

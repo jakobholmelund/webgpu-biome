@@ -21,7 +21,9 @@ import {
   dot,
   float,
   floor,
+  Fn,
   fract,
+  If,
   int,
   ivec2,
   length,
@@ -38,9 +40,10 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import type { CanopyFields } from "../canopy.ts";
 import type { BiomeClusterDetail } from "../detail.ts";
 import type { BiomeClusterBridge } from "../cluster-bridge.ts";
-import { HERO_GORGE_HALF_M, HERO_GORGE_SIZE_M } from "./heroGorgeTerrain.ts";
+import { HERO_GORGE_HALF_M, HERO_GORGE_SIZE_M, type HeroGorgeDem } from "./heroGorgeTerrain.ts";
 import type { EndlessVsmShadows } from "./vsmWorldShadows.ts";
 
 type Float = THREE.Node<"float">;
@@ -51,8 +54,8 @@ export const HERO_GORGE_SHADOW_RES = 4096;
 export const HERO_GORGE_INNER_HALF_M = 590; // 1,180 m (~0.288 m/texel)
 export const HERO_GORGE_OUTER_HALF_M = 1260; // 2,520 m (~0.615 m/texel)
 export const HERO_GORGE_GROUND_SHADOW_RES = 2048; // ~1.17 m/texel
-export const HERO_GORGE_VSM_FADE_START_M = 46;
-export const HERO_GORGE_VSM_FADE_END_M = 60;
+export const HERO_GORGE_VSM_FADE_START_M = 42;
+export const HERO_GORGE_VSM_FADE_END_M = 56;
 
 export interface HeroGorgeWorldShadowCasters {
   trees?: {
@@ -78,15 +81,126 @@ export interface HeroGorgeWorldShadowCasters {
   timeS: number;
 }
 
+export const HERO_GORGE_SKY_OCC_WGSL = /* wgsl */ `
+struct SkyOccParams {
+  res: u32,
+  canopyNx: u32,
+  canopyNz: u32,
+  pad: u32,
+  sizeM: f32,
+  halfM: f32,
+  canopyX0: f32,
+  canopyZ0: f32,
+  canopyInvCell: f32,
+  canopyScaleM: f32,
+  pad2: f32,
+  pad3: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: SkyOccParams;
+@group(0) @binding(1) var<storage, read> demHeights: array<f32>;
+@group(0) @binding(2) var<storage, read> canopyShelter: array<f32>;
+@group(0) @binding(3) var<storage, read_write> outRgba8: array<u32>;
+
+fn sampleDemH(wx: f32, wz: f32) -> f32 {
+  let u = clamp((wx + params.halfM) / params.sizeM, 0.0, 0.999999);
+  let v = clamp((wz + params.halfM) / params.sizeM, 0.0, 0.999999);
+  let r = f32(params.res - 1u);
+  let fx = u * r;
+  let fz = v * r;
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let ix1 = min(params.res - 1u, ix + 1u);
+  let iz1 = min(params.res - 1u, iz + 1u);
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+  let h00 = demHeights[iz * params.res + ix];
+  let h10 = demHeights[iz * params.res + ix1];
+  let h01 = demHeights[iz1 * params.res + ix];
+  let h11 = demHeights[iz1 * params.res + ix1];
+  return mix(mix(h00, h10, tx), mix(h01, h11, tx), tz);
+}
+
+fn sampleShelter(wx: f32, wz: f32) -> f32 {
+  let fx = clamp((wx - params.canopyX0) * params.canopyInvCell - 0.5, 0.0, f32(params.canopyNx - 1u));
+  let fz = clamp((wz - params.canopyZ0) * params.canopyInvCell - 0.5, 0.0, f32(params.canopyNz - 1u));
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  return canopyShelter[iz * params.canopyNx + ix];
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= params.res || gid.y >= params.res) {
+    return;
+  }
+  let invR = 1.0 / f32(params.res - 1u);
+  let wx = -params.halfM + f32(gid.x) * invR * params.sizeM;
+  let wz = -params.halfM + f32(gid.y) * invR * params.sizeM;
+  let centerY = demHeights[gid.y * params.res + gid.x] + 1.2;
+
+  var visSum = 0.0;
+  var bnX = 0.0;
+  var bnZ = 0.0;
+  var horSum = 0.0;
+
+  let TWO_PI = 6.2831853;
+  // 16 azimuths x 10 log-spaced steps (2.5 m .. 440 m)
+  let steps = array<f32, 10>(2.5, 5.2, 10.5, 20.0, 38.0, 68.0, 118.0, 195.0, 305.0, 440.0);
+  for (var k = 0u; k < 16u; k = k + 1u) {
+    let ang = (f32(k) / 16.0) * TWO_PI;
+    let dx = cos(ang);
+    let dz = sin(ang);
+    var maxTan = 0.0;
+    var maxTopY = centerY;
+    for (var s = 0u; s < 10u; s = s + 1u) {
+      let d = steps[s];
+      let rx = wx + dx * d;
+      let rz = wz + dz * d;
+      let topY = sampleDemH(rx, rz) + sampleShelter(rx, rz) * params.canopyScaleM;
+      let t = (topY - centerY) / d;
+      if (t > maxTan) {
+        maxTan = t;
+        maxTopY = topY;
+      }
+    }
+    let sinH2 = (maxTan * maxTan) / (1.0 + maxTan * maxTan);
+    let vis = 1.0 - sinH2;
+    visSum = visSum + vis;
+    bnX = bnX + dx * vis;
+    bnZ = bnZ + dz * vis;
+    horSum = horSum + maxTopY;
+  }
+
+  let svf = clamp(visSum / 16.0, 0.0, 1.0);
+  let bnLen = max(0.001, sqrt(bnX * bnX + bnZ * bnZ));
+  let bScale = min(1.0, bnLen / 4.0);
+  let encGx = clamp(0.5 + 0.5 * (bnX / bnLen) * bScale, 0.0, 1.0);
+  let encBz = clamp(0.5 + 0.5 * (bnZ / bnLen) * bScale, 0.0, 1.0);
+  let vDepth = clamp(((horSum / 16.0) - centerY) / 85.0, 0.0, 1.0);
+
+  let r8 = u32(round(svf * 255.0));
+  let g8 = u32(round(encGx * 255.0));
+  let b8 = u32(round(encBz * 255.0));
+  let a8 = u32(round(vDepth * 255.0));
+  outRgba8[gid.y * params.res + gid.x] = r8 | (g8 << 8u) | (b8 << 16u) | (a8 << 24u);
+}
+`;
+
 export interface HeroGorgeWorldShadows {
   readonly innerDepthTex: THREE.DepthTexture;
   readonly outerDepthTex: THREE.DepthTexture;
   readonly resolvedGroundShadowTex: THREE.Texture;
+  readonly skyOccTex: THREE.DataTexture;
+  readonly skyOccBytes: Uint8Array | null;
+  readonly skyOccRes: number;
   readonly isBaked: boolean;
   readonly lastBakeMs: number;
   readonly bakeCount: number;
   setHeightTexture(tex: THREE.DataTexture): void;
   updateCameraPos(camX: number, camY: number, camZ: number): void;
+  bakeSkyOcclusion(device: GPUDevice | undefined, dem: HeroGorgeDem, canopyFields: CanopyFields): Promise<void>;
+  sampleSkyOcc(xz: Vec2): THREE.Node<"vec4">;
   bakeIfNeeded(
     renderer: THREE.WebGPURenderer,
     sunDir: THREE.Vector3,
@@ -257,6 +371,19 @@ export function createHeroGorgeWorldShadows(opts: {
   fallbackGroundTex.generateMipmaps = false;
   fallbackGroundTex.needsUpdate = true;
 
+  // Startup-baked 2048x2048 16-azimuth horizon sky-occlusion & bent-normal texture (R=SVF, GB=bentNormalXZ, A=valleyDepth).
+  const fallbackSkyOccTex = new THREE.DataTexture(new Uint8Array([255, 128, 128, 0]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  fallbackSkyOccTex.colorSpace = THREE.NoColorSpace;
+  fallbackSkyOccTex.minFilter = fallbackSkyOccTex.magFilter = THREE.LinearFilter;
+  fallbackSkyOccTex.wrapS = THREE.ClampToEdgeWrapping;
+  fallbackSkyOccTex.wrapT = THREE.ClampToEdgeWrapping;
+  fallbackSkyOccTex.generateMipmaps = false;
+  fallbackSkyOccTex.needsUpdate = true;
+  let activeSkyOccTex: THREE.DataTexture = fallbackSkyOccTex;
+  let skyOccBytes: Uint8Array | null = null;
+  let skyOccRes = 1;
+  const skyOccNodes: ReturnType<typeof texture>[] = [];
+
   const uInnerVP = uniform(new THREE.Matrix4());
   const uOuterVP = uniform(new THREE.Matrix4());
   type Mat4Uniform = typeof uInnerVP;
@@ -326,29 +453,85 @@ export function createHeroGorgeWorldShadows(opts: {
     return { vis, inBox, edgeDist };
   };
 
-  const sampleCascade3d = (posW: Vec3, nWorld?: Vec3): Float => {
-    const n = nWorld ?? vec3(0, 1, 0);
-    // Use fast 5-tap PCF on both Inner and Outer cascades (~2x lower fragment bandwidth on Retina).
-    const inner = sampleSingleCascadePcf(innerDepthNode, uInnerVP, posW, n, innerTexelM, true);
-    const outer = sampleSingleCascadePcf(outerDepthNode, uOuterVP, posW, n, outerTexelM, true);
-    const useInner = float(1.0).sub(smoothstep(float(0.86), float(0.97), inner.edgeDist)).mul(inner.inBox);
-    const outVis = mix(float(1.0), outer.vis, outer.inBox);
-    const raw = mix(outVis, inner.vis, useInner);
-    return mix(float(1.0), raw, uWorldShadowReady);
+  const sampleSingleCascadeTap = (
+    depthTexNode: THREE.TextureNode<"vec4">,
+    vp: Mat4Uniform,
+    posW: Vec3,
+    nWorld: Vec3,
+    texelM: number,
+  ): { vis: Float; inBox: Float; edgeDist: Float } => {
+    const ndl = clamp(dot(nWorld, uSunDir), float(0.22), float(1.0));
+    const normalBias = float(texelM * 1.15).div(ndl);
+    const biasedPos = posW.add(nWorld.mul(normalBias)).add(uSunDir.mul(float(texelM * 0.45)));
+    const clip = vp.mul(vec4(biasedPos, float(1.0))).toConst();
+    const uv = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5))).toConst();
+    const zRec = clip.z.toConst();
+    const edgeDist = max(abs(clip.x), abs(clip.y)).toConst();
+    const inBox = step(edgeDist, float(0.996))
+      .mul(step(float(0.0005), zRec))
+      .mul(step(zRec, float(0.9995)))
+      .toConst();
+    const rev = uReversedDepth.greaterThan(0.5).toConst();
+    const depthBias = float(0.000045).add(float(0.00004).mul(float(1.0).sub(clamp(uSunDir.y, float(0.12), float(1.0))))).toConst();
+    const maxPx = float(HERO_GORGE_SHADOW_RES - 1);
+    const px = clamp(floor(uv.mul(float(HERO_GORGE_SHADOW_RES))), vec2(0), vec2(maxPx));
+    const zTex = textureLoad(depthTexNode, ivec2(px), int(0)).r.toConst();
+    const hit = select(rev, step(zTex, zRec.add(depthBias)), step(zRec.sub(depthBias), zTex));
+    return { vis: mix(float(0.08), float(1.0), hit), inBox, edgeDist };
   };
 
-  const sampleSun3d = (posW: Vec3, nWorld?: Vec3): Float => {
-    const n = nWorld ?? vec3(0, 1, 0);
-    const cascadeVis = sampleCascade3d(posW, n);
-    // Live wind-dappled VSM strictly within 0..60 m (inside engine.ts's 72 m Cambium twig cutoff).
-    const vsmNdotL = clamp(dot(n, uSunDir), float(0.20), float(1.0));
-    const vsmOff = posW.add(n.mul(float(0.10).div(vsmNdotL))).add(uSunDir.mul(float(0.04)));
-    const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0018));
-    const camDist = length(posW.sub(uCamPos));
-    const vsmFade = float(1.0).sub(smoothstep(float(HERO_GORGE_VSM_FADE_START_M), float(HERO_GORGE_VSM_FADE_END_M), camDist));
-    const vsmW = vsmVis.y.mul(vsmFade);
-    return mix(cascadeVis, vsmVis.x, vsmW);
-  };
+  // Real WGSL If()-branched dual-cascade shadow:
+  //   - dist > 150 m (all 11,200 distant impostors & mid/far ridges): 1 single textureLoad!
+  //   - dist <= 150 m: 5-tap Inner PCF, 1-tap Outer ONLY near inner edge (0.86..0.97).
+  const sampleCascade3dFn = Fn(([posW, nWorld]: [Vec3, Vec3]) => {
+    const outVis = float(1.0).toVar();
+    If(uWorldShadowReady.greaterThan(0.5), () => {
+      const camDist = length(posW.sub(uCamPos)).toConst();
+      If(camDist.greaterThan(150.0), () => {
+        const innerClip = uInnerVP.mul(vec4(posW, float(1.0))).toConst();
+        const innerEdge = max(abs(innerClip.x), abs(innerClip.y));
+        If(innerEdge.lessThan(0.94), () => {
+          const inner1 = sampleSingleCascadeTap(innerDepthNode, uInnerVP, posW, nWorld, innerTexelM);
+          outVis.assign(mix(float(1.0), inner1.vis, inner1.inBox));
+        }).Else(() => {
+          const outer1 = sampleSingleCascadeTap(outerDepthNode, uOuterVP, posW, nWorld, outerTexelM);
+          outVis.assign(mix(float(1.0), outer1.vis, outer1.inBox));
+        });
+      }).Else(() => {
+        const inner = sampleSingleCascadePcf(innerDepthNode, uInnerVP, posW, nWorld, innerTexelM, true);
+        const useInner = float(1.0).sub(smoothstep(float(0.86), float(0.97), inner.edgeDist)).mul(inner.inBox).toConst();
+        const innerRes = inner.vis.toConst();
+        If(useInner.lessThan(0.99), () => {
+          const outer1 = sampleSingleCascadeTap(outerDepthNode, uOuterVP, posW, nWorld, outerTexelM);
+          const ov = mix(float(1.0), outer1.vis, outer1.inBox);
+          outVis.assign(mix(ov, innerRes, useInner));
+        }).Else(() => {
+          outVis.assign(innerRes);
+        });
+      });
+    });
+    return outVis;
+  });
+
+  const sampleCascade3d = (posW: Vec3, nWorld?: Vec3): Float =>
+    sampleCascade3dFn(posW, nWorld ?? vec3(0, 1, 0)) as unknown as Float;
+
+  const sampleSun3dFn = Fn(([posW, nWorld]: [Vec3, Vec3]) => {
+    const outVis = sampleCascade3dFn(posW, nWorld).toVar();
+    const camDist = length(posW.sub(uCamPos)).toConst();
+    // Skip all 9 VSM textureLoads beyond 60 m (~92%+ of pixels & 99% of 11,200 impostors!).
+    If(camDist.lessThan(float(HERO_GORGE_VSM_FADE_END_M)), () => {
+      const vsmNdotL = clamp(dot(nWorld, uSunDir), float(0.20), float(1.0));
+      const vsmOff = posW.add(nWorld.mul(float(0.10).div(vsmNdotL))).add(uSunDir.mul(float(0.04)));
+      const vsmVis = vsmShadows.sampleVsmAt(vsmOff, float(0.0018));
+      const vsmFade = float(1.0).sub(smoothstep(float(HERO_GORGE_VSM_FADE_START_M), float(HERO_GORGE_VSM_FADE_END_M), camDist));
+      outVis.assign(mix(outVis, vsmVis.x, vsmVis.y.mul(vsmFade)));
+    });
+    return outVis;
+  });
+
+  const sampleSun3d = (posW: Vec3, nWorld?: Vec3): Float =>
+    sampleSun3dFn(posW, nWorld ?? vec3(0, 1, 0)) as unknown as Float;
 
   // Dedicated 512x512 vertex-displaced shadow terrain scene (zero fragment cost, 4.7 m fidelity).
   const shadowTerrainGeo = buildShadowTerrainGrid(HERO_GORGE_HALF_M, 512);
@@ -552,11 +735,178 @@ export function createHeroGorgeWorldShadows(opts: {
     }
   };
 
+  const sampleSkyOcc = (xz: Vec2): THREE.Node<"vec4"> => {
+    const uv = clamp(
+      vec2(xz.x.add(HERO_GORGE_HALF_M).mul(invSize), xz.y.add(HERO_GORGE_HALF_M).mul(invSize)),
+      vec2(0.0005),
+      vec2(0.9995),
+    );
+    const node = texture(activeSkyOccTex, uv);
+    skyOccNodes.push(node);
+    return node.level(float(0)) as unknown as THREE.Node<"vec4">;
+  };
+
+  const bakeSkyOcclusion = async (
+    device: GPUDevice | undefined,
+    dem: HeroGorgeDem,
+    canopyFields: CanopyFields,
+  ): Promise<void> => {
+    if (disposed) return;
+    const res = dem.res;
+    let outBytes: Uint8Array;
+
+    if (device) {
+      const total = res * res;
+      const paramsBuf = device.createBuffer({
+        label: "hero-gorge-sky-occ-params",
+        size: 48,
+        usage: 0x0040 /* UNIFORM */ | 0x0008 /* COPY_DST */,
+      });
+      const demBuf = device.createBuffer({
+        label: "hero-gorge-sky-occ-dem",
+        size: dem.height.byteLength,
+        usage: 0x0080 /* STORAGE */ | 0x0008 /* COPY_DST */,
+      });
+      const canopyBuf = device.createBuffer({
+        label: "hero-gorge-sky-occ-canopy",
+        size: canopyFields.shelter.byteLength,
+        usage: 0x0080 /* STORAGE */ | 0x0008 /* COPY_DST */,
+      });
+      const outBuf = device.createBuffer({
+        label: "hero-gorge-sky-occ-out",
+        size: total * 4,
+        usage: 0x0080 /* STORAGE */ | 0x0004 /* COPY_SRC */,
+      });
+      const readBuf = device.createBuffer({
+        label: "hero-gorge-sky-occ-read",
+        size: total * 4,
+        usage: 0x0001 /* MAP_READ */ | 0x0008 /* COPY_DST */,
+      });
+      try {
+        const pArr = new ArrayBuffer(48);
+        const pu = new Uint32Array(pArr);
+        const pf = new Float32Array(pArr);
+        pu[0] = res;
+        pu[1] = canopyFields.nx;
+        pu[2] = canopyFields.nz;
+        pu[3] = 0;
+        pf[4] = HERO_GORGE_SIZE_M;
+        pf[5] = HERO_GORGE_HALF_M;
+        pf[6] = canopyFields.x0;
+        pf[7] = canopyFields.z0;
+        pf[8] = 1 / Math.max(1e-4, canopyFields.cell);
+        pf[9] = 20.0;
+        device.queue.writeBuffer(paramsBuf, 0, pArr);
+        device.queue.writeBuffer(demBuf, 0, dem.height.buffer, dem.height.byteOffset, dem.height.byteLength);
+        device.queue.writeBuffer(canopyBuf, 0, canopyFields.shelter.buffer, canopyFields.shelter.byteOffset, canopyFields.shelter.byteLength);
+
+        const mod = device.createShaderModule({ label: "hero-gorge-sky-occ", code: HERO_GORGE_SKY_OCC_WGSL });
+        const pipe = device.createComputePipeline({
+          label: "hero-gorge-sky-occ-pipe",
+          layout: "auto",
+          compute: { module: mod, entryPoint: "main" },
+        });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramsBuf } },
+            { binding: 1, resource: { buffer: demBuf } },
+            { binding: 2, resource: { buffer: canopyBuf } },
+            { binding: 3, resource: { buffer: outBuf } },
+          ],
+        });
+        const enc = device.createCommandEncoder({ label: "hero-gorge-sky-occ-enc" });
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, bg);
+        const wg = Math.ceil(res / 8);
+        pass.dispatchWorkgroups(wg, wg, 1);
+        pass.end();
+        enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, total * 4);
+        device.queue.submit([enc.finish()]);
+        await readBuf.mapAsync(0x0001 /* MAP_READ */);
+        outBytes = new Uint8Array(readBuf.getMappedRange()).slice();
+        readBuf.unmap();
+      } finally {
+        paramsBuf.destroy();
+        demBuf.destroy();
+        canopyBuf.destroy();
+        outBuf.destroy();
+        readBuf.destroy();
+      }
+    } else {
+      // Lightweight CPU fallback (256x256) for headless Node tests without a WebGPU device.
+      const cpuRes = Math.min(256, res);
+      outBytes = new Uint8Array(cpuRes * cpuRes * 4);
+      for (let iz = 0; iz < cpuRes; iz++) {
+        const wz = -HERO_GORGE_HALF_M + (iz / (cpuRes - 1)) * HERO_GORGE_SIZE_M;
+        for (let ix = 0; ix < cpuRes; ix++) {
+          const wx = -HERO_GORGE_HALF_M + (ix / (cpuRes - 1)) * HERO_GORGE_SIZE_M;
+          const cy = dem.sampleHeight(wx, wz) + 1.2;
+          let visSum = 0;
+          for (let k = 0; k < 8; k++) {
+            const ang = (k / 8) * Math.PI * 2;
+            const dx = Math.cos(ang);
+            const dz = Math.sin(ang);
+            let mt = 0;
+            for (const d of [14, 48, 130, 280]) {
+              const t = (dem.sampleHeight(wx + dx * d, wz + dz * d) - cy) / d;
+              if (t > mt) mt = t;
+            }
+            visSum += 1 - (mt * mt) / (1 + mt * mt);
+          }
+          const o = (iz * cpuRes + ix) * 4;
+          outBytes[o] = Math.round(Math.max(0, Math.min(1, visSum / 8)) * 255);
+          outBytes[o + 1] = 128;
+          outBytes[o + 2] = 128;
+          outBytes[o + 3] = 64;
+        }
+      }
+      skyOccRes = cpuRes;
+      if (disposed) return;
+      const nextTex = new THREE.DataTexture(outBytes, cpuRes, cpuRes, THREE.RGBAFormat, THREE.UnsignedByteType);
+      nextTex.colorSpace = THREE.NoColorSpace;
+      nextTex.minFilter = nextTex.magFilter = THREE.LinearFilter;
+      nextTex.wrapS = THREE.ClampToEdgeWrapping;
+      nextTex.wrapT = THREE.ClampToEdgeWrapping;
+      nextTex.generateMipmaps = false;
+      nextTex.needsUpdate = true;
+      if (activeSkyOccTex !== fallbackSkyOccTex) activeSkyOccTex.dispose();
+      activeSkyOccTex = nextTex;
+      skyOccBytes = outBytes;
+      for (const n of skyOccNodes) n.value = activeSkyOccTex;
+      return;
+    }
+
+    if (disposed) return;
+    skyOccRes = res;
+    skyOccBytes = outBytes;
+    const nextTex = new THREE.DataTexture(outBytes, res, res, THREE.RGBAFormat, THREE.UnsignedByteType);
+    nextTex.colorSpace = THREE.NoColorSpace;
+    nextTex.minFilter = nextTex.magFilter = THREE.LinearFilter;
+    nextTex.wrapS = THREE.ClampToEdgeWrapping;
+    nextTex.wrapT = THREE.ClampToEdgeWrapping;
+    nextTex.generateMipmaps = false;
+    nextTex.needsUpdate = true;
+    if (activeSkyOccTex !== fallbackSkyOccTex) activeSkyOccTex.dispose();
+    activeSkyOccTex = nextTex;
+    for (const n of skyOccNodes) n.value = activeSkyOccTex;
+  };
+
   return {
     innerDepthTex,
     outerDepthTex,
     get resolvedGroundShadowTex() {
       return activeGroundTex;
+    },
+    get skyOccTex() {
+      return activeSkyOccTex;
+    },
+    get skyOccBytes() {
+      return skyOccBytes;
+    },
+    get skyOccRes() {
+      return skyOccRes;
     },
     get isBaked() {
       return isBaked;
@@ -574,6 +924,8 @@ export function createHeroGorgeWorldShadows(opts: {
     updateCameraPos(camX, camY, camZ) {
       uCamPos.value.set(camX, camY, camZ);
     },
+    bakeSkyOcclusion,
+    sampleSkyOcc,
     bakeIfNeeded(renderer, sunDir, casters, force = false) {
       if (disposed) return false;
       const sx = sunDir.x.toFixed(3);
@@ -636,7 +988,8 @@ export function createHeroGorgeWorldShadows(opts: {
     sampleGroundAt,
     getGpuResourceCounts() {
       if (disposed) return { buffers: 0, textures: 0 };
-      return { buffers: 0, textures: 6 }; // innerDepth + outerDepth + placeholderDepth + groundShadowRt + fallbackGroundTex + placeholderHeight
+      const extraSky = activeSkyOccTex !== fallbackSkyOccTex ? 1 : 0;
+      return { buffers: 0, textures: 7 + extraSky }; // innerDepth + outerDepth + placeholderDepth + groundShadowRt + fallbackGroundTex + placeholderHeight + fallbackSkyOccTex (+ skyOccTex)
     },
     dispose() {
       if (disposed) return;
@@ -650,6 +1003,8 @@ export function createHeroGorgeWorldShadows(opts: {
       resolveGeo.dispose();
       resolveMat.dispose();
       fallbackGroundTex.dispose();
+      if (activeSkyOccTex !== fallbackSkyOccTex) activeSkyOccTex.dispose();
+      fallbackSkyOccTex.dispose();
       placeholderHeight.dispose();
     },
   };

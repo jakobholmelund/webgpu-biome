@@ -361,9 +361,9 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
   const vsmShadows: EndlessVsmShadows = createEndlessVsmShadows({
     depthHalfM: 220,
     zHysteresisM: 120,
-    maxDistM: 62,
-    maxDirtyPagesPerFrame: 2,
-    shadowTreeRangeM: 70,
+    maxDistM: 56,
+    maxDirtyPagesPerFrame: 1,
+    shadowTreeRangeM: 64,
   });
   let terrain!: HeroGorgeTerrainSystem;
   let worldShadows!: HeroGorgeWorldShadows;
@@ -439,7 +439,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     voxelTrees: false,
     tau: 1.0,
     enableHiZ: true,
-    swThresholdPx: 28,
+    swThresholdPx: 40,
   };
   const clusterBridge: BiomeClusterBridge = createBiomeClusterBridge({
     species: HERO_GORGE_ROCK_SPECIES,
@@ -767,6 +767,28 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       ]);
       syncCamera(camera);
       worldShadows.updateCameraPos(flight.worldX, flight.worldY, flight.worldZ);
+      // Startup-baked 2048^2 16-azimuth GPU horizon sky-occlusion & bent-normal field!
+      if (forest) {
+        await worldShadows.bakeSkyOcclusion(dev, dem, forest.plan.canopyFields);
+        const occBytes = worldShadows.skyOccBytes;
+        const occRes = worldShadows.skyOccRes;
+        if (occBytes && occRes > 1) {
+          const cf = forest.plan.canopyFields;
+          const modSky = new Float32Array(cf.sky.length);
+          for (let iz = 0; iz < cf.nz; iz++) {
+            const wz = cf.z0 + (iz + 0.5) * cf.cell;
+            const oy = Math.max(0, Math.min(occRes - 1, Math.round(((wz + HERO_GORGE_HALF_M) / HERO_GORGE_SIZE_M) * (occRes - 1))));
+            for (let ix = 0; ix < cf.nx; ix++) {
+              const wx = cf.x0 + (ix + 0.5) * cf.cell;
+              const ox = Math.max(0, Math.min(occRes - 1, Math.round(((wx + HERO_GORGE_HALF_M) / HERO_GORGE_SIZE_M) * (occRes - 1))));
+              const svf = occBytes[(oy * occRes + ox) * 4] / 255;
+              const k = iz * cf.nx + ix;
+              modSky[k] = cf.sky[k] * (0.50 + 0.53 * svf);
+            }
+          }
+          canopy.update({ ...cf, sky: modSky }, 0.24);
+        }
+      }
       // Bake static dual-cascade 4096^2 GPU world shadow map once real scans & impostors are ready!
       const baked = worldShadows.bakeIfNeeded(
         renderer,
@@ -933,7 +955,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         rocks: activeRocks,
         flora: activeFlora,
         renderExtraShadowBatch: (scratchTex, orthoCam, rev, _clip) => {
-          clusterBridge.renderShadowBatch(renderer, scratchTex, orthoCam, rev, clusterDetail, 1024);
+          clusterBridge.renderShadowBatch(renderer, scratchTex, orthoCam, rev, { ...clusterDetail, shadowErrorTexels: 7.0 }, 1024);
         },
       });
 
