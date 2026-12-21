@@ -683,6 +683,45 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
         addScannedLeafQuad3D(acc, sSpec.p, axis, up, sp, sheetW, sheetH, lenM, 0.16, 0.18, i % 2 === 1, rng.next(), 0.40, 0.46);
       }
     } else if (form === "pendulous-lance") {
+      // Distinguish broad-scaled pendulous lance bouquets (e.g. Eucalyptus, leafScaleCm >= 15 + lobeDensity > 0)
+      // from narrow-leaf weeping willow streamers, purely from physical leaf & lobe traits.
+      const lobeOpt = clamp(options?.lobeDensity ?? 0, 0, 1);
+      const isLanceBouquet = lobeOpt > 0 && leafCm >= 15;
+      if (isLanceBouquet) {
+        const bouquetLen = 0.92;
+        const strands: V3[][] = [];
+        for (let s = 0; s < 3; s++) {
+          const az = (s * Math.PI * 2) / 3 + (vIdx * 0.72) + rng.range(-0.18, 0.18);
+          const rad = 0.17 + 0.04 * (s % 2);
+          const ca = Math.cos(az), sa = Math.sin(az);
+          const p0: V3 = [ca * 0.025, sa * 0.025, 0.06 * s];
+          const p1: V3 = [ca * rad * 0.72, sa * rad * 0.72, bouquetLen * 0.34];
+          const p2: V3 = [ca * rad * 1.02, sa * rad * 1.02, bouquetLen * 0.68];
+          const p3: V3 = [ca * rad * 0.78, sa * rad * 0.78, bouquetLen * (0.94 + 0.08 * (s === 0 ? 1 : 0))];
+          const pStemEnd = lerpV3(p2, p3, 0.45);
+          addStemSegment(acc, s === 0 ? [0, 0, 0] : p0, p1, rBase * (s === 0 ? 0.95 : 0.68), rBase * 0.56, 3, 0.2, 0.15, 0.42);
+          addStemSegment(acc, p1, p2, rBase * 0.56, rBase * 0.40, 3, 0.2, 0.42, 0.70);
+          addStemSegment(acc, p2, pStemEnd, rBase * 0.40, rBase * 0.26, 3, 0.2, 0.70, 0.92);
+          strands.push([p0, p1, p2, p3]);
+        }
+        const totalLeaves = 36;
+        for (let i = 0; i < totalLeaves; i++) {
+          const strandIdx = i % 3;
+          const pts = strands[strandIdx];
+          const sp = pickSprite(i * 2 + strandIdx);
+          const f = (Math.floor(i / 3) + 0.5) / (totalLeaves / 3);
+          const seg = Math.min(2, Math.floor(f * 3));
+          const lf = f * 3 - seg;
+          const a = pts[seg], b = pts[seg + 1];
+          const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
+          const az = i * 2.399963 + rng.range(-0.22, 0.22);
+          const splay = 0.14 + 0.10 * rng.next();
+          const d = norm(Math.cos(az) * splay, Math.sin(az) * splay, 0.96);
+          const upHint: V3 = [Math.cos(az + 1.57), Math.sin(az + 1.57), 0.12];
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.18 * (0.86 + 0.26 * rng.next()), 0.18, 0.30);
+          addScannedLeafQuad3D(acc, org, d, upHint, sp, sheetW, sheetH, lenM, 0.14, 0.16, (i + vIdx) % 2 === 1, rng.next(), 0.52 + 0.44 * f, 0.78);
+        }
+      } else {
       // 3-strand cascading willow veil (1.52 m) aligned along local +Z with distal wood ending behind terminal foliage
       const waveSign = vIdx === 1 ? -1 : 1;
       const latSplay = 0.22 + 0.04 * (vIdx % 2);
@@ -744,6 +783,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       populateStrand([[0, 0, 0], c1, c2, c3], 26, 0, [0, 0.94, -0.1]);
       populateStrand([l0, l1, l2, l3], 15, 7, [-0.18, 0.92, -0.1]);
       populateStrand([r0, r1, r2, r3], 15, 15, [0.18, 0.92, -0.1]);
+      }
     } else if (form === "broad-ovate" && droop >= 0.40) {
       // Airy 3-strand pendulous birch branchlet veil cascading off ascending white boughs
       const shootLen = 1.08;
@@ -1227,7 +1267,40 @@ export function buildTwigPrototypesLod(
     const scaleComp = lod === 1 ? 1.36 : 1.72;
 
     if (lod === 1) {
-      // Single tapered 3-sided central shootlet + 9-10 crossed/cambered LeafSprite blades
+      // Single tapered 3-sided central shootlet + cambered LeafSprite blades (3D 3-strand bouquet for pendulous-lance)
+      const isLanceBouquet1 = isWeep && lobeOpt > 0 && leafCm >= 15;
+      if (isWeep && hasSprites && leafSet) {
+        const shootLen = isLanceBouquet1 ? 0.86 : 1.24;
+        const strands: V3[][] = [];
+        for (let s = 0; s < 3; s++) {
+          const az = (s * Math.PI * 2) / 3 + vIdx * 0.72 + rng.range(-0.15, 0.15);
+          const rad = isLanceBouquet1 ? 0.16 + 0.04 * (s % 2) : 0.13 + 0.03 * (s % 2);
+          const ca = Math.cos(az), sa = Math.sin(az);
+          const p0: V3 = [ca * 0.02, sa * 0.02, 0.04 * s];
+          const p1: V3 = [ca * rad * 0.78, sa * rad * 0.78, shootLen * 0.45];
+          const p2: V3 = [ca * rad * 0.88, sa * rad * 0.88, shootLen * (0.86 + 0.08 * (s === 0 ? 1 : 0))];
+          addStemSegment(acc, s === 0 ? [0, 0, 0] : p0, p1, rBase * (s === 0 ? 0.90 : 0.62), rBase * 0.50, 3, 0.18, 0.08, 0.40);
+          addStemSegment(acc, p1, lerpV3(p1, p2, 0.72), rBase * 0.50, rBase * 0.28, 3, 0.18, 0.40, 0.68);
+          strands.push([p0, p1, p2]);
+        }
+        const total = 22 + (lobeOpt > 0 ? Math.round(6 * lobeOpt) : 0);
+        for (let i = 0; i < total; i++) {
+          const pts = strands[i % 3];
+          const f = (Math.floor(i / 3) + 0.45) / Math.max(1, Math.ceil(total / 3));
+          const seg = f < 0.5 ? 0 : 1;
+          const lf = f < 0.5 ? f * 2 : (f - 0.5) * 2;
+          const a = pts[seg], b = pts[seg + 1];
+          const p: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
+          const az = i * 2.399963 + rng.range(-0.22, 0.22);
+          const splay = isLanceBouquet1 ? 0.12 + 0.14 * rng.next() : 0.14 + 0.16 * rng.next();
+          const d = norm(Math.cos(az) * splay, Math.sin(az) * splay, 0.96);
+          const up: V3 = [Math.cos(az + 1.57), Math.sin(az + 1.57), 0.14];
+          const sp = pickSprite(i);
+          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.18 * (0.88 + 0.24 * rng.next()), 0.18, 0.34);
+          blades.push({ start: acc.pos.length / 3, origin: p });
+          addScannedLeafQuadSimple(acc, p, d, up, sp, sheetW, sheetH, lenM, 0.16, 0.18, (i + vIdx) % 2 === 1, rng.next(), 0.55 + 0.38 * f, 0.78);
+        }
+      } else {
       const shootLen = isWeep ? 1.36 : isBirchWeep ? 1.02 : isPine ? 0.60 : 0.88;
       const mid: V3 = [0, isWeep ? -0.02 : isPine ? 0.05 : 0.02, shootLen * 0.5];
       const tipStem: V3 = [0, isWeep ? -0.04 : isPine ? 0.12 : 0.03, shootLen * 0.85];
@@ -1323,6 +1396,21 @@ export function buildTwigPrototypesLod(
           blades.push({ start: acc.pos.length / 3, origin: p });
           addScannedLeafQuadSimple(acc, p, d, up, sp, sheetW, sheetH, lenM, 0.22 + 0.20 * droop, 0.20, (e + vIdx) % 2 === 1, rng.next(), 0.72, 0.66);
         }
+      }
+      }
+    } else if (isWeep && hasSprites && leafSet) {
+      // lod === 2 for pendulous-lance: 12 golden-angle 3D hanging lance quads (soft cloud vs 4 giant blades)
+      for (let i = 0; i < 12; i++) {
+        const az = i * 2.399963 + vIdx * 0.9 + rng.range(-0.20, 0.20);
+        const rad = 0.06 + 0.14 * ((i % 3) / 2);
+        const p: V3 = [Math.cos(az) * rad, Math.sin(az) * rad, 0.08 + 0.60 * (i / 11)];
+        const splay = 0.14 + 0.14 * rng.next();
+        const d = norm(Math.cos(az) * splay, Math.sin(az) * splay, 0.95);
+        const up: V3 = [Math.cos(az + 1.57), Math.sin(az + 1.57), 0.16];
+        const sp = pickSprite(i);
+        const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.38 * (0.90 + 0.20 * rng.next()), 0.20, 0.38);
+        blades.push({ start: acc.pos.length / 3, origin: p });
+        addScannedLeafQuadSimple(acc, p, d, up, sp, sheetW, sheetH, lenM, 0.16, 0.18, (i + vIdx) % 2 === 1, rng.next(), 0.58, 0.76);
       }
     } else {
       // lod === 2: 4 crossed cambered sprites (8 tris, 0 stem tris) preserving silhouette volume at ~64-150 m
