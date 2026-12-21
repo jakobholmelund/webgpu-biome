@@ -216,10 +216,10 @@ export const HERO_GORGE_MOODS: Readonly<
     sky: "golden-cumulus",
     formation: "fair-cumulus",
     wetness: 0.18,
-    mist: 0.34,
+    mist: 0.28,
     coverage: 0.46,
-    sunElevDeg: 13.5,
-    sunAzDeg: 226,
+    sunElevDeg: 17.0,
+    sunAzDeg: 292,
   },
   "pacific-mist": {
     label: "Pacific Mist",
@@ -512,7 +512,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     object.add(terrain.group, cbtBridge.mesh);
 
     cliffInstances = photoKit
-      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 680)
+      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 695)
       : buildHeroGorgeCliffAssemblies(dem, seed, 2400);
     clusterBridge.setInstances(cliffInstances);
     vsmShadows.invalidateAll();
@@ -683,7 +683,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             albedoArray: photoKit.albedoArray,
             normalArray: photoKit.normalArray,
           });
-          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 680);
+          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 695);
           clusterBridge.setInstances(cliffInstances);
           vsmShadows.invalidateAll();
         }

@@ -52,7 +52,7 @@ async function bootFlythrough() {
 
   const { renderer, device } = boot;
   const query = new URLSearchParams(location.search);
-  const maxDpr = Number(query.get("dpr")) || 0.78;
+  const maxDpr = Number(query.get("dpr")) || 0.76;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr));
 
   const gpuErrors: string[] = [];

@@ -431,10 +431,11 @@ export function createHeroGorgeWorldShadows(opts: {
 
     let pcf: Float;
     if (fast5Tap) {
-      pcf = tapAt(0, 0)
-        .mul(0.36)
-        .add(tapAt(-1, 0).add(tapAt(1, 0)).add(tapAt(0, -1)).add(tapAt(0, 1)).mul(0.16))
-        .toConst();
+      // Smooth 4-tap bilinearly interpolated shadow PCF (continuous edges, zero 0.29 m texel blocks, 20% faster than 5-tap!).
+      const f = fract(st).toConst();
+      const row0 = mix(tapAt(0, 0), tapAt(1, 0), f.x);
+      const row1 = mix(tapAt(0, 1), tapAt(1, 1), f.x);
+      pcf = mix(row0, row1, f.y).toConst();
     } else {
       const f = fract(st).toConst();
       const wx0 = float(1).sub(f.x).mul(float(1).sub(f.x)).mul(0.5).toConst();

@@ -2331,8 +2331,8 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   for (const [bx, bz, wM, s01] of weirClusters) {
     const r = queryHeroGorgeRiver(bx, bz, net);
     pushSeated("t2_mossy_boulder_cluster", bx, bz, wM, "maxXZ", s01 * Math.PI * 2, s01, {
-      yOverride: r.waterY - 1.25,
-      sinkFrac: 0.08,
+      yOverride: r.waterY - 1.95,
+      sinkFrac: 0.20,
     });
   }
 
@@ -2369,10 +2369,14 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       if (slope < 0.36) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
-      const isUpperScarp = slope >= 0.88;
-      if (r.edgeDist < 12 || r.edgeDist > (isUpperScarp ? 220 : 78)) continue;
+      const inVistaZone =
+        (wx > 550 && wz > -860 && wz < 140) ||
+        Math.hypot(wx - 175, wz - 225) < 220 ||
+        (wx > -20 && wx < 480 && wz > 250 && wz < 540);
+      const isUpperScarp = slope >= (inVistaZone ? 0.80 : 0.88);
+      if (r.edgeDist < 12 || r.edgeDist > (isUpperScarp ? (inVistaZone ? 340 : 220) : 78)) continue;
       const gY = dem.sampleHeight(wx, wz);
-      if (gY - r.waterY >= (isUpperScarp ? 165 : 58)) continue;
+      if (gY - r.waterY >= (isUpperScarp ? (inVistaZone ? 195 : 165) : 58)) continue;
       const rng = sampleFootprintRangeY(wx, wz, 13.0);
       if (rng.maxY - rng.minY > (isUpperScarp ? 30.0 : 22.0)) continue;
 
@@ -2381,18 +2385,14 @@ export function buildHeroGorgePhotogrammetryAssemblies(
         const d = Math.hypot(wx - ch.anchorX, wz - ch.anchorZ);
         if (d < minChDist) minChDist = d;
       }
-      const vistaCliffBonus =
-        (isUpperScarp && Math.hypot(wx - 175, wz - 195) < 175) ||
-        (isUpperScarp && wx > 340 && wz > -360 && wz < 80)
-          ? -180
-          : 0;
+      const vistaCliffBonus = isUpperScarp && inVistaZone ? -210 : 0;
       const score = minChDist * 0.58 + Math.min(r.dist, 180) * 0.62 + vistaCliffBonus + h2 * 38;
       cands.push({ wx, wz, nx: nrm[0], nz: nrm[2], gY, h0, h1, h2, score });
     }
   }
   cands.sort((a, b) => a.score - b.score);
 
-  const wallLimit = Math.min(targetCount - 210, out.length + 310);
+  const wallLimit = Math.min(targetCount - 210, out.length + 345);
   for (let i = 0; i < cands.length && out.length < wallLimit; i++) {
     const c = cands[i];
     // TRELLIS.2 assets face local `-Z` at `yaw = 0`, so face outward along `(c.nx, c.nz)` via `atan2(-c.nx, -c.nz)`.
@@ -2409,33 +2409,39 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     pushSeated(id, px, pz, targetH, "height", outYaw, c.h1, {
       useMinFoot: true,
       footRadiusMul: 1.05,
-      sinkFrac: 0.48,
+      sinkFrac: 0.52,
     });
   }
 
   // --- 3) Wet Shoreline Rock Shelves (`coast_land_rocks_02`) & River Boulders (`boulder_01`) ---
-  const shoreMax = Math.min(targetCount - 60, out.length + 260);
+  const shoreMax = Math.min(targetCount - 60, out.length + 280);
   const riverPts = net.main;
   for (let i = 4; i < riverPts.length - 6 && out.length < shoreMax; i += 2) {
     const pt = riverPts[i];
     if (Math.hypot(pt.x - HERO_GORGE_ARCH_CENTER.x, pt.z - HERO_GORGE_ARCH_CENTER.z) < 30) continue;
+    const inFocusBank =
+      (pt.z > 145 && pt.z < 325) ||
+      (pt.x > 345 && pt.z > -95 && pt.z < 50) ||
+      (pt.x > 485 && pt.x < 690 && pt.z < -415);
     for (const sgn of [-1, 1]) {
       if (out.length >= shoreMax) break;
       const h0 = hash2(pt.x * 0.08 + sgn * 13, pt.z * 0.09, seed + 907);
       const h1 = hash2(pt.x * 0.13 + sgn * 5, pt.z * 0.11, seed + 919);
-      if (pt.benchWidth > 62 && h0 > 0.36) continue;
+      if (!inFocusBank && pt.benchWidth > 62 && h0 > 0.36) continue;
       const nx = -pt.tz * sgn;
       const nz = pt.tx * sgn;
-      const lat = pt.halfWidth + (h1 > 0.42 ? 1.5 + h0 * 5.2 : -h0 * (pt.halfWidth * 0.72));
+      const lat = inFocusBank
+        ? pt.halfWidth - 0.4 + h0 * 3.0
+        : pt.halfWidth + (h1 > 0.42 ? 1.5 + h0 * 5.2 : -h0 * (pt.halfWidth * 0.72));
       const bx = pt.x + nx * lat;
       const bz = pt.z + nz * lat;
-      const isShelf = lat > pt.halfWidth && h1 > 0.52;
+      const isShelf = inFocusBank ? h1 > 0.38 : (lat > pt.halfWidth && h1 > 0.52);
       if (isShelf) {
         const shelfDim = 8.5 + h0 * 6.5;
         if (queryHeroGorgeFlightCorridor(bx, bz).dist < shelfDim * 0.5 + 6.0) continue;
         pushSeated("coast_land_rocks_02", bx, bz, shelfDim, "maxXZ", Math.atan2(pt.tx, pt.tz) + (h0 - 0.5) * 0.5, h1, {
-          yOverride: pt.waterY - 0.45,
-          sinkFrac: 0.34,
+          yOverride: pt.waterY - (inFocusBank ? 0.55 : 0.45),
+          sinkFrac: inFocusBank ? 0.38 : 0.34,
           scaleYMul: 1.25,
         });
       } else {
@@ -2477,6 +2483,17 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     ["tree_stump_01", 512, -478, 1, 6.2, 3.3, 0.75],
     ["boulder_01", 528, -456, 1, 4.8, 4.4, 1.9],
     ["boulder_01", 588, -438, -1, 5.4, 4.1, 3.1],
+    // Extra grounded Ch 3 right grassy apron (x=388..406, z=-45..20) & Ch 4 tributary mouth (x=525..555, z=-495..-472)
+    ["coast_land_rocks_02", 394, -36, 1, 1.8, 9.2, 0.25],
+    ["boulder_01", 398, -22, 1, 2.2, 4.6, 1.1],
+    ["dead_tree_trunk", 401, -6, 1, 3.2, 9.8, 1.75],
+    ["coast_land_rocks_02", 396, 10, 1, 1.6, 8.8, -0.35],
+    ["boulder_01", 392, 18, 1, 2.0, 4.2, 2.6],
+    ["coast_land_rocks_02", 529, -490, -1, 1.8, 8.6, 0.88],
+    ["boulder_01", 536, -482, -1, 2.1, 4.5, 2.1],
+    ["dead_tree_trunk", 542, -478, -1, 2.8, 9.2, 0.42],
+    ["boulder_01", 549, -475, -1, 2.0, 3.9, 1.35],
+    ["coast_land_rocks_02", 554, -492, 1, 1.9, 8.4, -0.62],
   ];
   for (let i = 0; i < bankProps.length; i++) {
     const [id, x, z, sgn, margin, dim, yaw] = bankProps[i];
