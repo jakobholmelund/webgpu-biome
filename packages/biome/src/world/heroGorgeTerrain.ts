@@ -1645,13 +1645,13 @@ export function createHeroGorgeTerrainSystem(
     const colFracture = min(jointCrack, jointFine);
 
     const rockCrevice = clamp(colFracture.mul(0.65).add(bedCrevice.mul(0.35)), float(0), float(1));
-    const cavityAo = mix(float(0.52), float(1.0), rockCrevice.mul(0.58).add(clamp(rockLuma.mul(1.9), float(0), float(1)).mul(0.42)));
+    const cavityAo = mix(float(0.34), float(1.0), rockCrevice.mul(0.62).add(clamp(rockLuma.mul(1.8), float(0), float(1)).mul(0.38)));
 
-    // Cool wet slate-basalt palette matched tightly to 3D `rock-crag` ledges.
-    const basaltWarm = vec3(0.110, 0.112, 0.116);
-    const basaltCool = vec3(0.056, 0.062, 0.070);
+    // Cool dark volcanic slate-basalt palette matched tightly to 3D `rock-crag` ledges.
+    const basaltWarm = vec3(0.084, 0.088, 0.094);
+    const basaltCool = vec3(0.040, 0.046, 0.054);
     const basaltProc = mix(basaltCool, basaltWarm, bedding.mul(0.52).add(nFine.mul(0.28)).add(jointN.r.mul(0.20)));
-    const basaltCol = mix(basaltProc, mix(basaltProc, rockScan.mul(0.92), float(0.78)), uRockScanOn)
+    const basaltCol = mix(basaltProc, mix(basaltProc, rockScan.mul(0.76), float(0.78)), uRockScanOn)
       .mul(mix(float(1.0), cavityAo, steep));
 
     const duffProc = mix(vec3(0.052, 0.042, 0.025), vec3(0.095, 0.076, 0.044), nMid.mul(0.55).add(nFine.mul(0.45)));
@@ -1665,17 +1665,20 @@ export function createHeroGorgeTerrainSystem(
     const turfScan = mix(turfTint, turfTint.mul(floorScan.mul(2.1).add(0.48)), uFloorScanOn.mul(0.78));
     const meadowGrass = mix(turfScan, mossCol.mul(1.06), smoothstep(float(0.32), float(0.76), nMid.mul(0.6).add(nFine.mul(0.4))).mul(0.42));
 
-    // Blend: river cobbles -> woodland duff/moss under trees -> textured meadow/tussock turf -> fractured basalt cliffs.
-    // Raise bare-basalt slope takeover under forest cover so 22-42° forested hillsides stay mossy rainforest earth.
+    // Blend: river cobbles/gravel point bars -> woodland duff/moss under trees & slopes -> textured meadow turf -> fractured basalt cliffs/talus.
+    // Restrict meadow grass to gentle open benches/meadows; steep un-canopied slopes become dark basalt talus/scree & humus.
     const forestCover = clamp(shelter.mul(1.25), float(0), float(1));
+    const slopeDuff = smoothstep(float(0.24), float(0.46), slope);
+    const grassFade = float(1.0).sub(smoothstep(float(0.28), float(0.42), slope));
     const rockSlope = smoothstep(
-      mix(float(0.44), float(0.64), forestCover),
-      mix(float(0.82), float(1.08), forestCover),
+      mix(float(0.36), float(0.62), forestCover),
+      mix(float(0.74), float(1.04), forestCover),
       slope,
     );
-    let albedo = mix(meadowGrass, duffCol, smoothstep(float(0.08), float(0.54), shelter));
+    const meadowOrDuff = mix(duffCol, meadowGrass, grassFade);
+    let albedo = mix(meadowOrDuff, duffCol, smoothstep(float(0.08), float(0.50), shelter));
     const midSlopeMoss = smoothstep(float(0.26), float(0.52), slope).mul(float(1).sub(smoothstep(float(0.72), float(1.02), slope)));
-    albedo = mix(albedo, mossCol.mul(1.12), clamp(shelter.mul(0.58).add(float(0.36).mul(nMacro)).add(midSlopeMoss.mul(0.42)).mul(float(1).sub(rockSlope.mul(0.75))), float(0), float(1)));
+    albedo = mix(albedo, mossCol.mul(1.08), clamp(shelter.mul(0.56).add(slopeDuff.mul(0.30)).add(float(0.30).mul(nMacro)).add(midSlopeMoss.mul(0.40)).mul(float(1).sub(rockSlope.mul(0.78))), float(0), float(1)));
     albedo = mix(albedo, basaltCol, rockSlope);
     // Lush dark moss & pale lichen draping upward-facing basalt ledges & bedding crevices.
     const ledgeUp = smoothstep(float(0.34), float(0.76), baseN.y);
@@ -1684,16 +1687,26 @@ export function createHeroGorgeTerrainSystem(
     const lichenMask = smoothstep(float(0.70), float(0.92), nMid.mul(0.5).add(rockLuma.mul(0.5))).mul(steep).mul(float(1).sub(inWater));
     albedo = mix(albedo, vec3(0.125, 0.145, 0.118), lichenMask.mul(0.32));
 
-    // Multi-octave wet river-cobble & damp gravel shoreline collar driven by per-texel bicubic `inWater`
-    // (never scalar camera `uWaterRef`, which paints a dark contour stripe on sloped downstream banks!).
+    // Alluvial river-cobble & bleached-gravel point-bar margin on gentle inner riverbanks
+    // (gated by `inWater > 0.005` or high `edaphic moisture > 0.84` so sloped downstream banks stay clean).
+    const edaphMoist = texture(edaphicTex, demUv0).level(float(0)).r;
     const nearWaterBand = smoothstep(float(0.02), float(0.52), inWater).mul(float(1).sub(steep.mul(0.65)));
+    const barAllow = max(smoothstep(float(0.005), float(0.08), inWater), smoothstep(float(0.84), float(0.94), edaphMoist));
+    const elevAboveRef = clamp(wp.y.sub(uWaterRef), float(0.0), float(3.0));
+    const gravelBar = smoothstep(float(0.24), float(0.08), slope)
+      .mul(smoothstep(float(2.2), float(0.15), elevAboveRef))
+      .mul(barAllow)
+      .mul(smoothstep(float(0.26), float(0.74), nMacro.mul(0.55).add(nMid.mul(0.45))));
+    const dryGravelTone = mix(vec3(0.072, 0.070, 0.064), vec3(0.118, 0.114, 0.106), nFine.mul(0.55).add(nMid.mul(0.45)));
+    const dryGravelScan = mix(dryGravelTone, dryGravelTone.mul(rockScan.mul(2.0).add(0.45)), uRockScanOn.mul(0.65));
     const cobbleTone = mix(vec3(0.042, 0.040, 0.036), vec3(0.118, 0.110, 0.098), nFine.mul(0.55).add(nMid.mul(0.45)));
     const cobbleScan = mix(cobbleTone, cobbleTone.mul(rockScan.mul(2.0).add(0.45)), uRockScanOn.mul(0.65));
     const bankCollar = clamp(nearWaterBand.mul(smoothstep(float(0.18), float(0.72), nMid.mul(0.5).add(0.5))), float(0), float(1));
+    albedo = mix(albedo, dryGravelScan, clamp(gravelBar.mul(0.72), float(0), float(1)));
     albedo = mix(albedo, cobbleScan, bankCollar);
 
-    // Darken ground subtly beneath dense tree crowns (grounds distant SGGX voxel trees!)
-    const canopyAo = mix(float(1.0), float(0.46), clamp(shelter.mul(0.95), float(0), float(1)));
+    // Deepen ground beneath closed-canopy conifer crowns for rich old-growth forest-floor depth.
+    const canopyAo = mix(float(1.0), float(0.28), clamp(shelter.mul(1.15), float(0), float(1)));
     albedo = albedo.mul(canopyAo);
 
     // Wet sheen darkening during misty/rainy moods or along damp cobble shorelines
@@ -2069,7 +2082,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   dem: HeroGorgeDem,
   seed: number,
   assets: readonly PhotogrammetryAssetMeta[],
-  targetCount = 580,
+  targetCount = 680,
 ): ClusterInstanceTransform[] {
   const byId = new Map(assets.map((a, idx) => [a.id, { asset: a, meshId: idx }]));
   const out: ClusterInstanceTransform[] = [];
@@ -2188,6 +2201,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     yaw: number,
     seed01: number,
     sinkFrac = 0.22,
+    checkCorridor = false,
   ) => {
     const r = queryHeroGorgeRiver(nearX, nearZ, net);
     const cx = nearX + r.tz * r.signedOffset;
@@ -2202,6 +2216,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       bx = cx + nx * (r.halfWidth + margin);
       bz = cz + nz * (r.halfWidth + margin);
     }
+    if (checkCorridor && queryHeroGorgeFlightCorridor(bx, bz).dist < targetDimM * 0.5 + 6.0) return;
     pushSeated(id, bx, bz, targetDimM, fitAxis, yaw, seed01, {
       useMinFoot: true,
       footRadiusMul: 0.85,
@@ -2330,24 +2345,30 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       if (slope < 0.36) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
-      if (r.edgeDist < 12 || r.edgeDist > 78) continue;
+      const isUpperScarp = slope >= 0.88;
+      if (r.edgeDist < 12 || r.edgeDist > (isUpperScarp ? 220 : 78)) continue;
       const gY = dem.sampleHeight(wx, wz);
-      if (gY - r.waterY >= 58) continue;
+      if (gY - r.waterY >= (isUpperScarp ? 165 : 58)) continue;
       const rng = sampleFootprintRangeY(wx, wz, 13.0);
-      if (rng.maxY - rng.minY > 22.0) continue;
+      if (rng.maxY - rng.minY > (isUpperScarp ? 30.0 : 22.0)) continue;
 
       let minChDist = Infinity;
       for (const ch of HERO_GORGE_CHAPTERS) {
         const d = Math.hypot(wx - ch.anchorX, wz - ch.anchorZ);
         if (d < minChDist) minChDist = d;
       }
-      const score = minChDist * 0.65 + r.dist * 0.72 + h2 * 38;
+      const vistaCliffBonus =
+        (isUpperScarp && Math.hypot(wx - 175, wz - 195) < 175) ||
+        (isUpperScarp && wx > 340 && wz > -360 && wz < 80)
+          ? -180
+          : 0;
+      const score = minChDist * 0.58 + Math.min(r.dist, 180) * 0.62 + vistaCliffBonus + h2 * 38;
       cands.push({ wx, wz, nx: nrm[0], nz: nrm[2], gY, h0, h1, h2, score });
     }
   }
   cands.sort((a, b) => a.score - b.score);
 
-  const wallLimit = Math.min(targetCount - 220, out.length + 240);
+  const wallLimit = Math.min(targetCount - 210, out.length + 310);
   for (let i = 0; i < cands.length && out.length < wallLimit; i++) {
     const c = cands[i];
     // TRELLIS.2 assets face local `-Z` at `yaw = 0`, so face outward along `(c.nx, c.nz)` via `atan2(-c.nx, -c.nz)`.
@@ -2406,7 +2427,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     }
   }
 
-  // --- 4) Fallen Forest Trunks (`dead_tree_trunk`) & Old-Growth Stumps (`tree_stump_01`) on Dry Banks ---
+  // --- 4) Fallen Forest Trunks (`dead_tree_trunk`), Stumps (`tree_stump_01`) & Riverbank Boulders (`boulder_01`) ---
   const bankProps: ReadonlyArray<[string, number, number, 1 | -1, number, number, number]> = [
     ["dead_tree_trunk", -26, 224, -1, 5.5, 9.5, 0.72],
     ["dead_tree_trunk", -48, 206, 1, 7.0, 8.8, 1.35],
@@ -2416,10 +2437,27 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     ["tree_stump_01", -28, 200, -1, 5.0, 3.2, 0.2],
     ["tree_stump_01", 8, 256, 1, 5.5, 3.8, 1.8],
     ["tree_stump_01", 535, -492, -1, 6.0, 3.1, 2.9],
+    // Extra grounded Chapter 2 (`cathedralCedarNave`, z=150..290) closed-mesh bank dressing
+    ["dead_tree_trunk", -52, 162, -1, 6.5, 9.2, 1.15],
+    ["dead_tree_trunk", -38, 184, 1, 7.2, 8.6, -0.82],
+    ["dead_tree_trunk", -14, 240, -1, 6.8, 9.8, 0.34],
+    ["dead_tree_trunk", 16, 272, 1, 6.4, 9.1, 2.05],
+    ["tree_stump_01", -44, 174, 1, 5.8, 3.4, 1.4],
+    ["tree_stump_01", -6, 228, 1, 6.0, 3.0, -0.5],
+    ["boulder_01", -46, 156, 1, 4.8, 4.2, 0.6],
+    ["boulder_01", 2, 266, -1, 5.2, 3.9, 2.4],
+    // Extra grounded Chapter 4 (`mapleMeadowConfluence`, x=490..610, z=-495..-430) closed-mesh bank dressing
+    ["dead_tree_trunk", 498, -482, -1, 6.8, 9.4, 0.92],
+    ["dead_tree_trunk", 548, -468, 1, 7.0, 9.6, -1.45],
+    ["dead_tree_trunk", 596, -448, -1, 6.8, 8.8, 0.56],
+    ["tree_stump_01", 512, -478, 1, 6.2, 3.3, 0.75],
+    ["boulder_01", 528, -456, 1, 4.8, 4.4, 1.9],
+    ["boulder_01", 588, -438, -1, 5.4, 4.1, 3.1],
   ];
-  for (const [id, x, z, sgn, margin, dim, yaw] of bankProps) {
+  for (let i = 0; i < bankProps.length; i++) {
+    const [id, x, z, sgn, margin, dim, yaw] = bankProps[i];
     if (out.length >= targetCount) break;
-    pushOnDryBank(id, x, z, sgn, margin, dim, "maxXZ", yaw, hash2(x, z, seed + 971), 0.24);
+    pushOnDryBank(id, x, z, sgn, margin, dim, "maxXZ", yaw, hash2(x, z, seed + 971), 0.24, i >= 8);
   }
   if (out.length < targetCount) {
     pushSeated("tree_stump_01", 108, 502, 3.4, "maxXZ", 0.9, 0.38, { useMinFoot: true, sinkFrac: 0.22 });

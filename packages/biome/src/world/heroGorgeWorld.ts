@@ -274,7 +274,7 @@ function makeEmptyShadowAdapter(
     groundSunAt: (xz, yWorld) => getTerrain().groundSunAt(xz, yWorld),
     treeSunAt3d: (at) => getTerrain().macroSun3d(at).mul(vsm.sunAt3d(at, vec3(0, 1, 0))),
     floraSunAt3d: (at, n) => getTerrain().macroSun3d(at).mul(vsm.sunAt3d(at, n ?? vec3(0, 1, 0))),
-    woodSunAt3d: (at, n) => vsm.sunAt3d(at, n ?? vec3(0, 1, 0)),
+    woodSunAt3d: (at, n) => getTerrain().macroSun3d(at).mul(vsm.sunAt3d(at, n ?? vec3(0, 1, 0))),
     vsmDebugColorAt: () => new THREE.Vector4(0, 0, 0, 0) as unknown as THREE.Node<"vec4">,
     obstacleAt: () => 0 as unknown as THREE.Node<"float">,
     updateCascadeCamera: () => {},
@@ -350,8 +350,8 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     depthHalfM: 280,
     zHysteresisM: 180,
     maxDistM: 290,
-    maxDirtyPagesPerFrame: 6,
-    shadowTreeRangeM: 295,
+    maxDirtyPagesPerFrame: 4,
+    shadowTreeRangeM: 235,
   });
   let terrain!: HeroGorgeTerrainSystem;
   const shadowAdapter = makeEmptyShadowAdapter(vsmShadows, () => terrain);
@@ -483,7 +483,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     object.add(terrain.group, cbtBridge.mesh);
 
     cliffInstances = photoKit
-      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 580)
+      ? buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 680)
       : buildHeroGorgeCliffAssemblies(dem, seed, 2400);
     clusterBridge.setInstances(cliffInstances);
     vsmShadows.invalidateAll();
@@ -502,11 +502,35 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
     const sd = computeSunDirection(elev, az);
     _sunVec.set(sd[0], sd[1], sd[2]).normalize();
     _sunTint.set(preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]);
-    _shadeTint.set(
-      preset.skyTint[0] * 0.5 + 0.18,
-      preset.skyTint[1] * 0.5 + 0.24,
-      preset.skyTint[2] * 0.5 + 0.28,
-    );
+    if (activeMood === "golden-gorge") {
+      _sunTint.set(
+        preset.sunColor[0] * 1.26,
+        preset.sunColor[1] * 0.96,
+        preset.sunColor[2] * 0.68,
+      );
+      _shadeTint.set(
+        preset.skyTint[0] * 0.34 + 0.09,
+        preset.skyTint[1] * 0.42 + 0.15,
+        preset.skyTint[2] * 0.56 + 0.25,
+      );
+    } else if (activeMood === "cathedral-morning") {
+      _sunTint.set(
+        preset.sunColor[0] * 1.08,
+        preset.sunColor[1] * 1.04,
+        preset.sunColor[2] * 0.98,
+      );
+      _shadeTint.set(
+        preset.skyTint[0] * 0.44 + 0.13,
+        preset.skyTint[1] * 0.48 + 0.19,
+        preset.skyTint[2] * 0.52 + 0.26,
+      );
+    } else {
+      _shadeTint.set(
+        preset.skyTint[0] * 0.48 + 0.16,
+        preset.skyTint[1] * 0.50 + 0.22,
+        preset.skyTint[2] * 0.52 + 0.27,
+      );
+    }
     _skyZen.set(preset.skyTint[0] + 0.08, preset.skyTint[1] + 0.14, preset.skyTint[2] + 0.22);
     return { elev, preset, mood };
   };
@@ -629,7 +653,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             albedoArray: photoKit.albedoArray,
             normalArray: photoKit.normalArray,
           });
-          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 580);
+          cliffInstances = buildHeroGorgePhotogrammetryAssemblies(dem, seed, photoKit.assets, 680);
           clusterBridge.setInstances(cliffInstances);
           vsmShadows.invalidateAll();
         }
@@ -960,7 +984,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
             water.riverRocks.object,
             cbtBridge.mesh,
             clusterBridge.mesh,
-            ...(forest ? [forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
+            ...(forest ? [forest.trees.object, forest.grass.object, forest.particles.object, forest.flora.object, forest.rocks.object] : []),
           ],
           (cy) => terrain.setReflectionClipY(cy),
           localRiver.waterY,

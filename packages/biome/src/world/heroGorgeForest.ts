@@ -125,6 +125,9 @@ export function resolveHeroGorgeTreeSpecies(): TreeSpecies[] {
   return HERO_GORGE_TREE_SPECIES_NAMES.map((name) => {
     const sp = ALL_SPECIES.find((s) => s.name === name);
     if (!sp) throw new Error(`Missing PNW species in webgpu-trees: ${name}`);
+    if (name === "Red alder") return { ...sp, barkColor: "#544f48", barkPale: 0.04 };
+    if (name === "Sycamore maple") return { ...sp, barkColor: "#6c5d4e", barkPale: 0.05 };
+    if (name === "White willow") return { ...sp, barkColor: "#575046", barkPale: 0.0 };
     return sp;
   });
 }
@@ -181,7 +184,7 @@ const HERO_GORGE_GRASS_SPECIES: readonly GrassSpecies[] = [
 export function planHeroGorgeForest(
   dem: HeroGorgeDem,
   seed: number,
-  targetTrees = 4900,
+  targetTrees = 11200,
 ): HeroGorgeForestPlan {
   const species = resolveHeroGorgeTreeSpecies();
   const net = getHeroGorgeRiverNetwork();
@@ -221,7 +224,7 @@ export function planHeroGorgeForest(
     score: number;
   }
   const candidates: TreeCand[] = [];
-  const gridStep = 12.3;
+  const gridStep = 8.4;
   for (let gz = -limit; gz <= limit; gz += gridStep) {
     for (let gx = -limit; gx <= limit; gx += gridStep) {
       const h0 = hash2(gx * 0.083, gz * 0.071, seed + 17);
@@ -236,23 +239,37 @@ export function planHeroGorgeForest(
       const r = queryHeroGorgeRiver(wx, wz, net);
       // Keep immediate river channel and the 35 m-wide flight corridor glade clear of blocking trunks.
       if (r.edgeDist < 5.5) continue;
-      if (queryHeroGorgeFlightCorridor(wx, wz).dist < 17.5) continue;
+      const corrDist = queryHeroGorgeFlightCorridor(wx, wz).dist;
+      if (corrDist < 17.5) continue;
 
       dem.sampleNormal(wx, wz, nrm);
       const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
-      if (slope > 1.28) continue;
+      if (slope > 1.58) continue;
 
       const elev = dem.sampleHeight(wx, wz);
       const grove = fbm2(wx * 0.0085, wz * 0.0085, seed + 79, 2);
       const groveCluster = fbm2(wx * 0.015, wz * 0.015, seed + 193, 2);
       const nearBench = r.edgeDist < 185;
-      const ridgeOpen = elev > 145 && groveCluster < 0.30 ? 0.55 : 1.0;
-      const keepProb = (slope > 0.95 ? 0.68 : slope > 0.55 ? 0.86 : nearBench ? 0.95 : elev > 145 ? 0.86 : 0.90) * ridgeOpen;
-      if (h2 > keepProb * (0.72 + 0.45 * grove + 0.25 * groveCluster)) continue;
+      const inNearGlade = r.edgeDist < 28 || corrDist < 42;
+      const ridgeOpen = elev > 165 && groveCluster < 0.22 ? 0.68 : 1.0;
+      const keepProb = inNearGlade
+        ? 0.36
+        : slope > 1.18
+          ? 0.56
+          : r.edgeDist < 215
+            ? 0.88 * ridgeOpen
+            : 0.72 * ridgeOpen;
+      if (inNearGlade) {
+        if (h2 > keepProb * (0.82 + 0.36 * grove)) continue;
+      } else if (h2 > keepProb * (0.78 + 0.38 * grove + 0.22 * groveCluster)) {
+        continue;
+      }
 
       // Ecological species zoning (riparian -> cathedral cedar nave -> subalpine rim)
       let spIdx = spIndex.douglas;
-      if (r.edgeDist < 22) {
+      if (slope > 1.15) {
+        spIdx = h0 < 0.42 ? spIndex.douglas : h0 < 0.76 ? spIndex.hemlock : spIndex.subalpine;
+      } else if (r.edgeDist < 22) {
         spIdx = h0 < 0.34 ? spIndex.alder : h0 < 0.58 ? spIndex.willow : h0 < 0.80 ? spIndex.sycamore : spIndex.cedar;
       } else if (Math.hypot(wx - 595, wz + 455) < 165) {
         spIdx = h0 < 0.36 ? spIndex.sugar : h0 < 0.62 ? spIndex.sycamore : h0 < 0.82 ? spIndex.cedar : spIndex.spruce;
@@ -272,21 +289,34 @@ export function planHeroGorgeForest(
       // Wild old-growth age, height & crown-aspect hierarchy: emergent veterans, mid-canopy & young understory.
       const naveBoost = Math.hypot(wx + 45, wz - 165) < 170 && sp.architecture === "conifer" ? 1.24 : 1.0;
       const elevScale = elev > 155 ? lerp(1.0, 0.76, clamp01((elev - 155) / 110)) : 1.0;
+      const cliffScale = slope > 1.18 ? 0.74 : 1.0;
+      const farRidgeBoost = !inNearGlade && r.edgeDist >= 200 && sp.architecture === "conifer" ? 1.12 : 1.0;
       const isVeteran = (spIdx === spIndex.douglas || spIdx === spIndex.cedar) && h2 < 0.14 && slope < 0.55;
       const isSapling = (spIdx === spIndex.hemlock || spIdx === spIndex.subalpine) && h2 > 0.74;
       const szBase = isVeteran ? 1.42 + h1 * 0.14 : isSapling ? 0.56 + h1 * 0.14 : 0.72 + h1 * 0.52;
-      const sz = szBase * naveBoost * elevScale;
-      const crownAspect = 0.86 + h2 * 0.30;
+      const sz = szBase * naveBoost * elevScale * cliffScale * farRidgeBoost;
+      const crownAspect = !inNearGlade && sp.architecture === "conifer"
+        ? (r.edgeDist >= 200 ? 1.16 + h2 * 0.38 : 1.04 + h2 * 0.36)
+        : 0.86 + h2 * 0.28;
+      const crownR = sp.crownRadius * sz * crownAspect;
+      if (corrDist < crownR + 2.2) continue;
 
-      // Priority score: keep river corridor & all 5 chapter vistas densely clothed from waterline to rim.
+      // Balanced non-starving vista priority score covering river glades, peninsula face & far backdrop ridges.
       let minChDist = Infinity;
       for (const ch of HERO_GORGE_CHAPTERS) {
         const d = Math.hypot(wx - ch.anchorX, wz - ch.anchorZ);
         if (d < minChDist) minChDist = d;
       }
-      // Slight bonus for the central horseshoe ridge visible from Chapter 5 & Chapter 4 back wall.
-      const inCentralRidge = Math.hypot(wx - 135, wz - 90) < 230 || Math.hypot(wx - 680, wz + 280) < 210 ? -90 : 0;
-      const score = Math.min(r.edgeDist * 0.92, minChDist * 0.78) + inCentralRidge + h1 * 165;
+      const inPeninsulaOrMeadowBackdrop =
+        Math.hypot(wx - 165, wz - 160) < 250 ||
+        (wx > 250 && wx < 1020 && wz > -430 && wz < 150)
+          ? -115
+          : 0;
+      const score =
+        Math.min(r.edgeDist, 230) * 0.52 +
+        Math.min(minChDist, 310) * 0.44 +
+        inPeninsulaOrMeadowBackdrop +
+        h1 * 220;
 
       candidates.push({
         inst: {
@@ -295,7 +325,7 @@ export function planHeroGorgeForest(
           z: wz,
           species: spIdx,
           height: sp.height * sz,
-          crownRadius: sp.crownRadius * sz * crownAspect,
+          crownRadius: crownR,
           crownBase: sp.crownBase * sz,
           trunkRadius: sp.trunkRadius * sz,
           ownRoots: slope < 0.24,
@@ -328,10 +358,10 @@ export function planHeroGorgeForest(
     packedTrees[o + 8] = t.seed ?? 0;
   }
 
-  // Bake coarse 6 m CPU canopy shelter map across 2.4 km gorge (401x401 = super fast ~20 ms, rich duff & shade!).
+  // Bake coarse 8 m CPU canopy shelter map across 2.4 km gorge (301x301 = fast ~25 ms for 15k trees).
   const canopyFields = bakeCanopyCpu({
     bounds: { x0: -HERO_GORGE_HALF_M, z0: -HERO_GORGE_HALF_M, width: HERO_GORGE_SIZE_M, depth: HERO_GORGE_SIZE_M },
-    cell: 6,
+    cell: 8,
     trees: packedTrees,
     species,
   });
@@ -347,23 +377,23 @@ export function planHeroGorgeForest(
     }
     return false;
   };
-  const FLORA_CAP = 8000;
+  const FLORA_CAP = 9600;
 
   // 1) Evenly distribute lush clustered river-corridor micro-habitats along ALL `net.main` stations!
   // (Iterating the river centerline guarantees upstream, Cedar Nave, Weir Pool & Meadow all get dense carpets.)
-  for (let sIdx = 2; sIdx < net.main.length - 2 && floraList.length / FLORA_STRIDE < 6400; sIdx++) {
+  for (let sIdx = 2; sIdx < net.main.length - 2 && floraList.length / FLORA_STRIDE < 7800; sIdx++) {
     const pt = net.main[sIdx];
     const inHeroVista = HERO_GORGE_CHAPTERS.slice(0, 4).some((ch) => Math.hypot(pt.x - ch.anchorX, pt.z - ch.anchorZ) < 130);
-    const groupsPerSide = inHeroVista ? 4 : 2;
+    const groupsPerSide = inHeroVista ? 5 : 3;
     for (const sgn of [-1, 1]) {
       const nx = -pt.tz * sgn;
       const nz = pt.tx * sgn;
-      for (let g = 0; g < groupsPerSide && floraList.length / FLORA_STRIDE < 6400; g++) {
+      for (let g = 0; g < groupsPerSide && floraList.length / FLORA_STRIDE < 7800; g++) {
         const h0 = hash2(sIdx * 1.9 + g * 5.3, sgn * 7.1 + g * 2.7, seed + 503);
         const h1 = hash2(sIdx * 2.7 - g * 3.1, sgn * 4.3 + g * 6.1, seed + 521);
-        const bankDist = pt.halfWidth + 1.2 + Math.pow(h0, 1.35) * (inHeroVista ? 34 : 28);
-        const wx = pt.x + nx * bankDist + (h1 - 0.5) * 8.0;
-        const wz = pt.z + nz * bankDist + (h0 - 0.5) * 8.0;
+        const bankDist = pt.halfWidth + 1.0 + Math.pow(h0, 1.5) * (inHeroVista ? 30 : 24);
+        const wx = pt.x + nx * bankDist + (h1 - 0.5) * 7.2;
+        const wz = pt.z + nz * bankDist + (h0 - 0.5) * 7.2;
         if (Math.abs(wx) > HERO_GORGE_HALF_M - 80 || Math.abs(wz) > HERO_GORGE_HALF_M - 80) continue;
         if (dem.sampleWaterY(wx, wz) > -500 || isNearChapterEye(wx, wz)) continue;
         dem.sampleNormal(wx, wz, nrm);
@@ -372,8 +402,8 @@ export function planHeroGorgeForest(
 
         const baseSeed = Math.floor(h0 * 99999) + sIdx * 13 + g * 7;
         const nearBank = bankDist - pt.halfWidth < 9.5;
-        const clusterSz = inHeroVista ? 3 : 2;
-        for (let c = 0; c < clusterSz && floraList.length / FLORA_STRIDE < 6400; c++) {
+        const clusterSz = inHeroVista ? 4 : 3;
+        for (let c = 0; c < clusterSz && floraList.length / FLORA_STRIDE < 7800; c++) {
           const ch0 = hash2(wx + c * 3.1, wz - c * 1.9, seed + 557 + c);
           const ch1 = hash2(wz + c * 2.3, wx + c * 4.1, seed + 563 + c);
           const cx = wx + (ch0 - 0.5) * 3.6;
@@ -383,7 +413,7 @@ export function planHeroGorgeForest(
           if (nearBank) {
             sp = ch1 < 0.54 ? 3 /* forestSedge */ : ch1 < 0.82 ? 1 /* ladyFern */ : 0 /* swordFern */;
           } else if (isMeadowClear(cx, cz)) {
-            sp = ch1 < 0.44 ? 4 /* foxglove */ : ch1 < 0.76 ? 5 /* woodAnemone */ : 2 /* bracken */;
+            sp = ch1 < 0.38 ? 3 /* forestSedge */ : ch1 < 0.68 ? 1 /* ladyFern */ : ch1 < 0.90 ? 5 /* woodAnemone */ : 0 /* swordFern */;
           } else {
             sp = ch1 < 0.44 ? 0 /* swordFern */ : ch1 < 0.70 ? 1 /* ladyFern */ : ch1 < 0.90 ? 2 /* bracken */ : 5 /* woodAnemone */;
           }
@@ -395,7 +425,7 @@ export function planHeroGorgeForest(
 
   // 2) Dress the Chapter 5 `gorgeRimOverlook` foreground crest with dense ferns, bracken, sedge & wildflowers!
   const ov = HERO_GORGE_CHAPTERS[4];
-  for (let i = 0; i < 650 && floraList.length / FLORA_STRIDE < 7400; i++) {
+  for (let i = 0; i < 650 && floraList.length / FLORA_STRIDE < 8800; i++) {
     const h0 = hash2(i * 1.73, i * 0.91, seed + 601);
     const h1 = hash2(i * 0.59, i * 1.97, seed + 607);
     const ang = h0 * Math.PI * 2;
@@ -406,27 +436,41 @@ export function planHeroGorgeForest(
     dem.sampleNormal(fx, fz, nrm);
     const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
     if (slope > 0.65) continue;
-    const sp = h1 < 0.32 ? 0 /* swordFern */ : h1 < 0.56 ? 2 /* bracken */ : h1 < 0.78 ? 3 /* forestSedge */ : h1 < 0.90 ? 4 /* foxglove */ : 5 /* woodAnemone */;
+    const sp = h1 < 0.32 ? 0 /* swordFern */ : h1 < 0.56 ? 2 /* bracken */ : h1 < 0.78 ? 3 /* forestSedge */ : h1 < 0.90 && slope < 0.12 && rad > 26 ? 4 /* foxglove */ : 5 /* woodAnemone */;
     pushFlora(fx, dem.sampleHeight(fx, fz) - 0.05, fz, sp, 0.95 + h0 * 0.68, h0 * Math.PI * 2, (h1 - 0.5) * 0.16, 65000 + i * 23);
   }
 
-  // 3) Fallen mossy `nurseLog` trunks on alluvial benches & Chapter 2 Cathedral Nave (with fern collars!).
+  // 3) Deeply-forested mossy `nurseLog` trunks oriented tangent to slope contours and capped at both ends
+  // with dense sword-fern thickets so hollow octagon ends never face open riverbanks or the camera.
   let nurseCount = 0;
-  for (let i = 0; i < treeInstances.length && nurseCount < 78; i += 14) {
+  for (let i = 0; i < treeInstances.length && nurseCount < 28 && floraList.length / FLORA_STRIDE < FLORA_CAP; i += 24) {
     const t = treeInstances[i];
     const r = queryHeroGorgeRiver(t.x, t.z, net);
-    if (r.edgeDist < 6 || r.edgeDist > 64) continue;
+    if (r.edgeDist <= 30 || r.edgeDist >= 72) continue;
     const h0 = hash2(t.x * 0.31, t.z * 0.31, seed + 613);
-    const lx = t.x + (h0 - 0.5) * 9;
-    const lz = t.z + (hash2(t.z * 0.27, t.x * 0.27, seed + 617) - 0.5) * 9;
+    const lx = t.x + (h0 - 0.5) * 8;
+    const lz = t.z + (hash2(t.z * 0.27, t.x * 0.27, seed + 617) - 0.5) * 8;
     if (dem.sampleWaterY(lx, lz) > -500 || isNearChapterEye(lx, lz)) continue;
-    pushFlora(lx, dem.sampleHeight(lx, lz) - 0.08, lz, 6 /* nurseLog */, 1.15 + h0 * 0.72, h0 * Math.PI * 2, 0.05, 70000 + nurseCount * 19);
-    for (let c = 0; c < 3 && floraList.length / FLORA_STRIDE < FLORA_CAP; c++) {
-      const ch0 = hash2(lx + c * 2.1, lz - c * 1.4, seed + 641 + c);
-      const cx = lx + (ch0 - 0.5) * 4.4;
-      const cz = lz + (hash2(lz + c * 1.7, lx, seed + 647 + c) - 0.5) * 4.4;
-      if (dem.sampleWaterY(cx, cz) > -500) continue;
-      pushFlora(cx, dem.sampleHeight(cx, cz) - 0.05, cz, c === 0 ? 0 : 1, 1.05 + ch0 * 0.55, ch0 * Math.PI * 2, 0.08, 74000 + nurseCount * 31 + c);
+    if (queryHeroGorgeFlightCorridor(lx, lz).dist <= 34) continue;
+    dem.sampleNormal(lx, lz, nrm);
+    const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
+    if (slope >= 0.28) continue;
+    const logScale = 1.15 + h0 * 0.55;
+    const logYaw = Math.atan2(-nrm[2], nrm[0]) + (h0 - 0.5) * 0.35;
+    pushFlora(lx, dem.sampleHeight(lx, lz) - 0.22, lz, 6 /* nurseLog */, logScale, logYaw, 0.04, 70000 + nurseCount * 19);
+    const dirX = Math.cos(logYaw);
+    const dirZ = Math.sin(logYaw);
+    for (const endSgn of [-1, 1]) {
+      const ex = lx + dirX * endSgn * 2.2 * logScale;
+      const ez = lz + dirZ * endSgn * 2.2 * logScale;
+      for (let c = 0; c < 3 && floraList.length / FLORA_STRIDE < FLORA_CAP; c++) {
+        const ch0 = hash2(ex + c * 1.9 + endSgn, ez - c * 1.3, seed + 641 + c);
+        const ch1 = hash2(ez + c * 1.5 - endSgn, ex + c * 1.1, seed + 647 + c);
+        const fx = ex + (ch0 - 0.5) * 1.6;
+        const fz = ez + (ch1 - 0.5) * 1.6;
+        if (dem.sampleWaterY(fx, fz) > -500) continue;
+        pushFlora(fx, dem.sampleHeight(fx, fz) - 0.06, fz, 0 /* swordFern */, 1.25 + ch0 * 0.30, ch0 * Math.PI * 2, 0.08, 74000 + nurseCount * 31 + (endSgn > 0 ? 10 : 0) + c);
+      }
     }
     nurseCount++;
   }
@@ -509,7 +553,24 @@ export function planHeroGorgeForest(
   const rocksPacked = new Float32Array(rockList);
   const rockCount = Math.floor(rocksPacked.length / ROCK_STRIDE);
 
-  // Build dense grass species map (256x256 over 2.4 km = ~9.4 m/cell) populating meadow, river benches & overlook crest!
+  // Build dense grass species map (192x192 over 2.4 km = ~12.5 m/cell) populating meadow, river benches & overlook crest,
+  // while leaving deep closed-canopy duff (`shelter > 0.56`) and exposed shoreline cobble/gravel bars bare!
+  const sampleShelterAt = (wx: number, wz: number): number => {
+    const cf = canopyFields;
+    const fx = Math.max(0, Math.min(cf.nx - 1.0001, (wx - cf.x0) / cf.cell - 0.5));
+    const fz = Math.max(0, Math.min(cf.nz - 1.0001, (wz - cf.z0) / cf.cell - 0.5));
+    const ix = Math.floor(fx);
+    const iz = Math.floor(fz);
+    const tx = fx - ix;
+    const tz = fz - iz;
+    const ix1 = Math.min(cf.nx - 1, ix + 1);
+    const iz1 = Math.min(cf.nz - 1, iz + 1);
+    const s00 = cf.shelter[iz * cf.nx + ix];
+    const s10 = cf.shelter[iz * cf.nx + ix1];
+    const s01 = cf.shelter[iz1 * cf.nx + ix];
+    const s11 = cf.shelter[iz1 * cf.nx + ix1];
+    return lerp(lerp(s00, s10, tx), lerp(s01, s11, tx), tz);
+  };
   const gNx = 192;
   const gCell = HERO_GORGE_SIZE_M / gNx;
   const gIds = new Uint8Array(gNx * gNx).fill(255);
@@ -518,17 +579,19 @@ export function planHeroGorgeForest(
     for (let ix = 0; ix < gNx; ix++) {
       const wx = -HERO_GORGE_HALF_M + (ix + 0.5) * gCell;
       if (dem.sampleWaterY(wx, wz) > -500) continue;
+      if (sampleShelterAt(wx, wz) > 0.56) continue;
       dem.sampleNormal(wx, wz, nrm);
       const slope = Math.sqrt(Math.max(0, 1 - nrm[1] * nrm[1])) / Math.max(0.08, nrm[1]);
       if (slope > 0.48) continue;
       const idx = iz * gNx + ix;
       const gPatch = fbm2(wx * 0.036, wz * 0.036, seed + 911, 2);
+      const r = queryHeroGorgeRiver(wx, wz, net);
+      if (r.edgeDist < 5.5 && gPatch < 0.12) continue;
       if (isMeadowClear(wx, wz)) {
         gIds[idx] = gPatch > 0.28 ? 3 /* Hay meadow */ : gPatch > -0.15 ? 2 /* Fescue in seed */ : 1 /* Deep rough */;
       } else if (Math.hypot(wx - ov.anchorX, wz - ov.anchorZ) < 115 || queryHeroGorgeFlightCorridor(wx, wz).dist < 22) {
         gIds[idx] = gPatch > 0.12 ? 2 /* Fescue in seed */ : 1 /* Deep rough */;
       } else {
-        const r = queryHeroGorgeRiver(wx, wz, net);
         if (r.edgeDist < 78) {
           gIds[idx] = r.edgeDist < 16 ? 1 /* Deep rough */ : gPatch > 0.18 ? 3 /* Hay meadow */ : 0 /* Rough */;
         } else if (slope < 0.34) {
@@ -674,7 +737,7 @@ export async function createHeroGorgeForest(opts: {
   const scansEnabled = opts.scans !== false;
 
   const [plan, customTreeMeshes] = await Promise.all([
-    Promise.resolve().then(() => planHeroGorgeForest(dem, seed, opts.targetTrees ?? 4900)),
+    Promise.resolve().then(() => planHeroGorgeForest(dem, seed, opts.targetTrees ?? 11200)),
     loadHeroGorgeVoxelBundle(),
   ]);
 
@@ -688,8 +751,16 @@ export async function createHeroGorgeForest(opts: {
       growthModel: "cambium",
       cambium: { joinedForks: false },
       look: "real",
-      scans: scansEnabled ? {} : false,
+      scans: scansEnabled
+        ? {
+            looks: {
+              "Red alder": { bark: "alder", barkFoot: "#3c3832" },
+              "Sycamore maple": { bark: "maple", barkFoot: "#4d443a" },
+            },
+          }
+        : false,
       variants: { shapes: 3, seeds: 1, stands: false },
+      impostors: { grid: 8, cell: 128 },
       world: {
         ground: opts.groundHeightTex,
         sun: opts.rockSunAt,
@@ -701,14 +772,14 @@ export async function createHeroGorgeForest(opts: {
     { cache: true },
   );
 
-  // Single smooth handoff: real 3D Cambium twigs + 3D bark (0..~165 m) -> exact Cambium-baked
-  // Hemi-Octahedral MRT Impostor (128 m..2.6 km). Zero mid/far dab blobs, zero blocky SGGX voxel boxes!
+  // Single smooth handoff: real 3D Cambium twigs + 3D bark (0..~185 m) -> exact Cambium-baked
+  // 128 px Hemi-Octahedral MRT Impostor (~145 m..2.6 km). Zero mid/far dab blobs, zero blocky SGGX voxel boxes!
   trees.detail.farMode = "impostor";
   trees.detail.windMode = "skeleton";
   trees.detail.occlusion = "depth";
   trees.detail.nearPx = 140;
-  trees.detail.farPx = 92;
-  trees.detail.impostorPx = 40;
+  trees.detail.farPx = 88;
+  trees.detail.impostorPx = 35;
   trees.detail.band = 0.36;
   trees.detail.range = HERO_GORGE_TREE_FAR_RANGE_M;
   trees.style.bark = 1.45;

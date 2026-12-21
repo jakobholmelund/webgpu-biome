@@ -629,7 +629,7 @@ export function createHeroGorgeWater(opts: {
     const N = normalize(vec3(nx, float(1.0), nz));
     const V = normalize(cameraPosition.sub(wp));
     const ndv = clamp(dot(N, V), float(0.01), float(1.0));
-    const fresnel = clamp(float(0.03).add(float(0.93).mul(pow(float(1.0).sub(ndv), float(4.6)))), float(0.03), float(0.96));
+    const fresnel = clamp(float(0.04).add(float(0.92).mul(pow(float(1.0).sub(ndv), float(4.1)))), float(0.04), float(0.96));
 
     // Unified canyon-wall shadow + resident-gated VSM (arch & bank trees) falling back smoothly to baked tree shadow.
     const evalWaterSun = (stepDist: number, k: number) => {
@@ -701,11 +701,12 @@ export function createHeroGorgeWater(opts: {
     const planarWeight = uReflActive.mul(sameLevel).mul(rWOk).mul(rEdge).mul(mix(float(0.62), float(0.92), poolMask));
     reflCol = mix(reflCol, planarCol, planarWeight);
 
-    // Crisp HDR solar specular glints
+    // Crisp HDR solar specular glints + broad anisotropic wave-sheen reflection lobe
     const H = normalize(uSunDir.add(V));
-    const spec = pow(clamp(dot(N, H), float(0), float(1)), mix(float(300), float(76), froude))
-      .mul(sunVis)
-      .mul(mix(float(3.1), float(1.15), froude));
+    const ndh = clamp(dot(N, H), float(0), float(1));
+    const tightSpec = pow(ndh, mix(float(300), float(76), froude)).mul(mix(float(3.1), float(1.15), froude));
+    const broadSheen = pow(ndh, mix(float(24), float(12), froude)).mul(mix(float(0.36), float(0.22), froude));
+    const spec = tightSpec.add(broadSheen).mul(sunVis);
 
     const bodyLit = waterBody.mul(uShadeTint.mul(0.55).add(uSunTint.mul(0.32).mul(sunVis.mul(0.75).add(0.25))));
     let col = mix(bodyLit, reflCol, fresnel).add(uSunTint.mul(spec));
@@ -762,28 +763,44 @@ export function createHeroGorgeWater(opts: {
   waterMesh.frustumCulled = false;
   waterMesh.renderOrder = 2;
 
-  // 32 drifting 3D volumetric gorge river-mist plumes anchored over rapids, boulder weir & plunge pool!
-  const mistCount = 32;
+  // 52 drifting 3D volumetric gorge river-mist plumes (34 low river-corridor + 18 distant valley-bend veils)!
+  const mistCount = 52;
   const mistPlane = new THREE.PlaneGeometry(1, 1);
   const mistGeo = new THREE.InstancedBufferGeometry();
   mistGeo.index = mistPlane.index;
   mistGeo.setAttribute("position", mistPlane.getAttribute("position"));
   mistGeo.setAttribute("uv", mistPlane.getAttribute("uv"));
   const mistPos = new Float32Array(mistCount * 4); // (x, y, z, scale)
-  const mistPhase = new Float32Array(mistCount * 2);
+  const mistPhase = new Float32Array(mistCount * 3); // (phase, opacityMul, isDistantVeil)
   for (let i = 0; i < mistCount; i++) {
-    const idx = Math.floor(((i + 0.5) / mistCount) * (net.main.length - 12)) + 4;
-    const pt = net.main[idx];
-    const h = hash2(pt.x, pt.z, seed + 1601);
-    mistPos[i * 4] = pt.x + (h - 0.5) * 14;
-    mistPos[i * 4 + 1] = pt.waterY + 4.5 + h * 5.0;
-    mistPos[i * 4 + 2] = pt.z + (hash2(pt.z, pt.x, seed + 1613) - 0.5) * 14;
-    mistPos[i * 4 + 3] = 24 + h * 26;
-    mistPhase[i * 2] = h * 6.283;
-    mistPhase[i * 2 + 1] = pt.poolDepth >= 3.0 ? 1.0 : 0.72;
+    const isFar = i >= 34;
+    if (!isFar) {
+      const idx = Math.floor(((i + 0.5) / 34) * (net.main.length - 12)) + 4;
+      const pt = net.main[idx];
+      const h = hash2(pt.x, pt.z, seed + 1601);
+      mistPos[i * 4] = pt.x + (h - 0.5) * 14;
+      mistPos[i * 4 + 1] = pt.waterY + 4.5 + h * 5.0;
+      mistPos[i * 4 + 2] = pt.z + (hash2(pt.z, pt.x, seed + 1613) - 0.5) * 14;
+      mistPos[i * 4 + 3] = 24 + h * 26;
+      mistPhase[i * 3] = h * 6.283;
+      mistPhase[i * 3 + 1] = pt.poolDepth >= 3.0 ? 1.0 : 0.72;
+      mistPhase[i * 3 + 2] = 0.0;
+    } else {
+      const j = i - 34;
+      const idx = Math.floor(((j + 0.5) / 18) * (net.main.length - 16)) + 8;
+      const pt = net.main[idx];
+      const h = hash2(pt.x * 0.73, pt.z * 0.89, seed + 1721);
+      mistPos[i * 4] = pt.x + (h - 0.5) * 28;
+      mistPos[i * 4 + 1] = pt.waterY + 14.0 + h * 16.0;
+      mistPos[i * 4 + 2] = pt.z + (hash2(pt.z * 0.81, pt.x * 0.67, seed + 1741) - 0.5) * 28;
+      mistPos[i * 4 + 3] = 54 + h * 38;
+      mistPhase[i * 3] = h * 6.283;
+      mistPhase[i * 3 + 1] = 0.42;
+      mistPhase[i * 3 + 2] = 1.0;
+    }
   }
   const mistPosAttr = new THREE.InstancedBufferAttribute(mistPos, 4);
-  const mistPhaseAttr = new THREE.InstancedBufferAttribute(mistPhase, 2);
+  const mistPhaseAttr = new THREE.InstancedBufferAttribute(mistPhase, 3);
   mistGeo.setAttribute("aMistPos", mistPosAttr);
   mistGeo.setAttribute("aMistPhase", mistPhaseAttr);
   mistGeo.instanceCount = mistCount;
@@ -799,7 +816,7 @@ export function createHeroGorgeWater(opts: {
     fog: false,
   });
   const aMistPos = attribute("aMistPos", "vec4") as unknown as Vec4;
-  const aMistPhase = attribute("aMistPhase", "vec2") as unknown as Vec2;
+  const aMistPhase = attribute("aMistPhase", "vec3") as unknown as Vec3;
   const pLocal = positionGeometry;
   const driftX = sin(uTime.mul(0.08).add(aMistPhase.x)).mul(9.0);
   const driftY = cos(uTime.mul(0.11).add(aMistPhase.x)).mul(1.8);
@@ -814,7 +831,7 @@ export function createHeroGorgeWater(opts: {
   const mSoft = smoothstep(float(1.0), float(0.12), mRad);
   const mNoise = texture(noiseTex, mUv.mul(1.6).add(vec2(uTime.mul(0.02), aMistPhase.x))).r;
   const mDist = length(mistCenter.sub(cameraPosition));
-  const mNearFade = smoothstep(float(16), float(52), mDist);
+  const mNearFade = mix(smoothstep(float(16), float(52), mDist), smoothstep(float(95), float(220), mDist), aMistPhase.z);
   const mBottomFade = smoothstep(float(0.02), float(0.38), mUv.y);
   mistMat.colorNode = mix(uShadeTint.mul(1.15), uSunTint.mul(0.95), float(0.45));
   mistMat.opacityNode = mSoft.mul(mBottomFade).mul(mNoise).mul(mNearFade).mul(aMistPhase.y).mul(uMist).mul(0.26);
@@ -869,7 +886,7 @@ export function createHeroGorgeWater(opts: {
     updatePlanarReflection(renderer, camera, sceneRoot, hiddenForRefl, onClipY, localWaterY) {
       if (disposed) return;
       frameCounter++;
-      // Throttle planar reflection to every 6th frame once warm for locked 60 fps Mac Retina budget!
+      // Refresh planar reflection every 6th frame once warm for locked 60 fps Mac Retina budget!
       if (frameCounter % 6 !== 1 && uReflActive.value > 0.5) return;
 
       uReflWaterY.value = localWaterY;

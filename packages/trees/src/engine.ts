@@ -4289,10 +4289,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (Its own leaves taken as they are, as thick as the style's `density` says: `selfShade` was the ellipsoid's
     // amends for a crown with no gaps. The sky a piece sees past them: never less than what the leaves pass on
     // to one another.)
-    const sunIn = mix(exp(k.negate().mul(leafy(uSun))), exp(vol.tau.mul(retMul).mul(uLight.y).negate()), uLight.x);
+    const effLightStruct = activeCambiumTwigs && !setup.instanced ? float(0) : uLight.x;
+    const sunIn = mix(exp(k.negate().mul(leafy(uSun))), exp(vol.tau.mul(retMul).mul(uLight.y).negate()), effLightStruct);
     const skyFloor = real ? 0.11 : 0.3;
     const skyPow = real ? uLight.y.mul(1.18) : uLight.y;
-    const sky = mix(mix(float(0.4), float(1), exp(k.negate().mul(0.6).mul(leafy(vec3(0, 1, 0))))), mix(float(skyFloor), float(1), pow(vol.sky, skyPow)), uLight.x);
+    const sky = mix(mix(float(0.4), float(1), exp(k.negate().mul(0.6).mul(leafy(vec3(0, 1, 0))))), mix(float(skyFloor), float(1), pow(vol.sky, skyPow)), effLightStruct);
     const cloud = world.sun3d ? world.sun3d(at) : world.sun ? world.sun(vec2(at.x, at.z)) : float(1);
     // (Which way the crown as a whole faces here: its ellipsoid's normal. The shape a painter lights first.)
     const form = normalize(p.div(scale));
@@ -5649,9 +5650,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const cbUmbra = cbVol ? smoothstep(float(0.28), float(0.82), cbVol.crownDepth) : float(0);
       const cbVolSkyMul = cbVol ? mix(float(1), mix(float(0.38), float(0.96), sqrt(cbVol.volSky)), cbVol.hasVol) : float(1);
       const cbVolSunMul = cbVol ? mix(float(1), clamp(mix(float(0.06), float(1.06), pow(cbVol.volSun, float(1.08))), 0.06, 1.0), cbVol.hasVol.mul(mix(float(0.35), float(1.0), cbUmbra))) : float(1);
-      const groundBounce = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(e.y.negate(), float(0), float(1)).mul(0.12))).mul(vLight.z);
-      const skyLight = uShadeTint.mul(vLight.x.mul(cbVolSkyMul)).mul(mix(float(0.68), float(1), height)).mul(cavityAo).add(groundBounce);
       const woodShadow = world.woodSun ? world.woodSun(vWoodAt, e) : float(1);
+      const bounceSunVis = clamp(vLight.y.mul(woodShadow), float(0), float(1));
+      const groundBounce = mix(uShadeTint, uSunTint, float(0.42).mul(bounceSunVis))
+        .mul(mix(float(0.06), float(0.16), bounceSunVis).add(clamp(e.y.negate(), float(0), float(1)).mul(0.10)))
+        .mul(vLight.z);
+      const skyLight = uShadeTint.mul(vLight.x.mul(cbVolSkyMul)).mul(mix(float(0.68), float(1), height)).mul(cavityAo).add(groundBounce);
       const effWoodSun = mix(float(0.22), float(1), woodShadow).mul(cbVolSunMul);
       const sunOf = (nn: Vec3): Vec3 => uSunTint.mul(vLight.z).mul(smoothstep(float(-0.2), uStyle3.y, dot(nn, uSun)).mul(vLight.y).mul(effWoodSun));
       const wetMul = float(1).sub(uWeather.x.mul(0.3));
@@ -5937,8 +5941,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (Darker at its foot, in the grass and its own shade, with warm sky/ground-bounce fill so shaded bark keeps grain relief.)
     const collar = mix(float(0.80), float(1), smoothstep(float(0), float(0.28), aboveGround));
     const foot = mix(float(0.82), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.24)));
-    const woodSky = max(C.sky, float(real ? 0.28 : 0.45));
-    const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
+    const woodSky = max(C.sky, float(real ? 0.18 : 0.45));
+    const bounceVis = clamp(C.cloud.mul(C.sunIn), float(0), float(1));
+    const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42).mul(bounceVis))
+      .mul(mix(float(0.06), float(0.16), bounceVis).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10)))
+      .mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
     const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
@@ -6417,8 +6424,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const albedo = barkCol.mul(barkTone(T));
     const collar = mix(float(0.86), float(1), smoothstep(float(0), float(0.22), aboveGround));
     const foot = mix(float(0.78), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar);
-    const woodSky = max(C.sky, float(real ? 0.28 : 0.45));
-    const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42)).mul(float(0.16).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.12))).mul(foot);
+    const woodSky = max(C.sky, float(real ? 0.18 : 0.45));
+    const bounceVis = clamp(C.cloud.mul(C.sunIn), float(0), float(1));
+    const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42).mul(bounceVis))
+      .mul(mix(float(0.06), float(0.16), bounceVis).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10)))
+      .mul(foot);
     const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(0.85);
     const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
@@ -7566,7 +7576,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.22));
       const flashedAlbedo = mix(albedo, mix(albedo, vec3(0.68, 0.72, 0.64), float(0.55)), underFlash);
       const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      const impSky = max(sky, float(0.46));
+      const impSky = mix(float(0.24), float(0.98), pow(clamp(sky, float(0), float(1)), float(0.88)));
       litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.52)))), uSunTint.mul(0.92), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
     }
     return intoAir(litCol, worldAt);
@@ -7646,7 +7656,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const sumCol = t0.c.add(t1.c).add(t2.c);
       const sumAux = t0.g.add(t1.g).add(t2.g);
       const alpha = sumCol.a;
-      const cover = clamp(alpha.mul(1.15).sub(0.38).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1);
+      const cover = clamp(alpha.mul(1.22).sub(0.34).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1);
       Discard(cover.lessThan(uAlphaCut));
 
       return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt), cover);
