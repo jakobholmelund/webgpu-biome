@@ -7537,7 +7537,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const w2 = select(diag, fv, fu);
     return { i0, j0, w0, i1, j1, w1, i2, j2, w2 };
   };
-  const shadeImpostor = (Tf: TreeRows, fitF: ReturnType<typeof fitOf>, sumCol: Vec4, sumAux: Vec4, worldAt: Vec3): Vec3 => {
+  const shadeImpostor = (
+    Tf: TreeRows,
+    fitF: ReturnType<typeof fitOf>,
+    sumCol: Vec4,
+    sumAux: Vec4,
+    worldAt: Vec3,
+    crownBound?: Vec4,
+  ): Vec3 => {
     const invA = float(1).div(max(sumCol.a, float(1e-4)));
     const albedoSqrt = sumCol.rgb.mul(invA);
     let albedo: Vec3 = albedoSqrt.mul(albedoSqrt).mul(Tf.r2.xyz);
@@ -7545,7 +7552,23 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const nWorld = normalize(dirToWorld(Tf, fitF.normal(tslOctDecode(aux.xy))));
     albedo = mix(albedo, vec3(0.86, 0.9, 0.96), clamp(smoothstep(float(0.22), float(0.78), nWorld.y).mul(uWeather.y).mul(0.8), 0, 0.85));
     const sky = aux.w;
-    const cloud = world.sun3d ? world.sun3d(worldAt) : world.sun ? world.sun(vec2(worldAt.x, worldAt.z)) : float(1);
+    // Sample 3D shadow on the sun-facing front crown shell so flat camera-facing impostors
+    // never slice themselves diagonally against the sun-facing ortho shadow billboard plane.
+    const crownInfo =
+      crownBound ??
+      (() => {
+        const bImp = variantsR.element(uint(Tf.r3.w).mul(3).add(2));
+        const cc = toWorld(Tf, fitF.point(bImp.xyz));
+        const cr = max(fitF.across.mul(Tf.r3.z), fitF.crownUp).mul(bImp.w);
+        return vec4(cc.x, cc.y, cc.z, cr);
+      })();
+    const crownCentre = crownInfo.xyz;
+    const crownRad = crownInfo.w;
+    const backOff = max(float(0), dot(crownCentre.sub(worldAt), uSun));
+    const shadowAt = worldAt
+      .add(uSun.mul(backOff.add(crownRad.mul(0.55)).add(float(0.95))))
+      .add(nWorld.mul(crownRad.mul(0.18)));
+    const cloud = world.sun3d ? world.sun3d(shadowAt) : world.sun ? world.sun(vec2(worldAt.x, worldAt.z)) : float(1);
     const stand = standOn(Tf, worldAt, nWorld, Tf.srow(3).x.mul(uStyle3.x));
     const toEye = normalize(cameraPosition.sub(worldAt));
 
@@ -7583,10 +7606,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         .mul(float(0.55).add(float(0.45).mul(sin(uTime.mul(3.4).add(Tf.r0.x.mul(0.19)).add(Tf.r0.z.mul(0.17)).add(Tf.r2.w.mul(6.283))))));
       const graze = pow(clamp(float(1).sub(abs(ndv)), float(0), float(1)), float(1.4));
       const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.22));
-      const flashedAlbedo = mix(albedo, mix(albedo, vec3(0.68, 0.72, 0.64), float(0.55)), underFlash);
+      const sunFlashGate = mix(float(0.20), float(1.0), kLit);
+      const flashedAlbedo = albedo.mul(mix(vec3(1.0), vec3(1.36, 1.44, 1.22), underFlash.mul(sunFlashGate)));
       const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      const impSky = mix(float(0.24), float(0.98), pow(clamp(sky, float(0), float(1)), float(0.88)));
-      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.52)))), uSunTint.mul(0.92), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
+      const impSky = mix(float(0.17), float(0.94), pow(clamp(sky, float(0), float(1)), float(0.96)));
+      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.40)))), uSunTint.mul(0.94), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
     }
     return intoAir(litCol, worldAt);
   };
@@ -7625,6 +7649,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const vTreeId = varying(float(id), "vImpId");
     const vShares = varying(sharesFor(3, T), "vImpShares");
     const vWorldAt = varying(worldPos, "vImpWorld");
+    const vImpCrown = varying(vec4(centreWorld.x, centreWorld.y, centreWorld.z, max(fit.across.mul(T.r3.z), fit.crownUp).mul(b.w)), "vImpCrown");
 
     impMat.colorNode = Fn(() => {
       handOver(vShares);
@@ -7668,7 +7693,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const cover = clamp(alpha.mul(1.22).sub(0.34).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1);
       Discard(cover.lessThan(uAlphaCut));
 
-      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt), cover);
+      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt, vImpCrown), cover);
     })();
   }
   impMat.name = "trees-impostors";

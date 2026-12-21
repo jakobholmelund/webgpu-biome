@@ -13,6 +13,7 @@ import * as THREE from "three/webgpu";
 import {
   Discard,
   Fn,
+  If,
   abs,
   clamp,
   dot,
@@ -1421,16 +1422,6 @@ export function createHeroGorgeTerrainSystem(
   const floorAlbNodes: ReturnType<typeof texture>[] = [];
   let activeRockAlb: THREE.DataArrayTexture = placeholderArr;
   let activeFloorAlb: THREE.DataArrayTexture = placeholderArr;
-  const sampleRockAlb = (uvNode: Vec2, layer: number) => {
-    const n = texture(activeRockAlb, uvNode);
-    rockAlbNodes.push(n);
-    return n.depth(int(layer)).level(float(0));
-  };
-  const sampleFloorAlb = (uvNode: Vec2, layer: number) => {
-    const n = texture(activeFloorAlb, uvNode);
-    floorAlbNodes.push(n);
-    return n.depth(int(layer)).level(float(0));
-  };
   const uRockScanOn = uniform(0);
   const uFloorScanOn = uniform(0);
 
@@ -1583,27 +1574,48 @@ export function createHeroGorgeTerrainSystem(
       Discard(uInnerBounds.w.greaterThan(0.5).and(innerDist.lessThan(uInnerBounds.z.sub(0.05))));
     }
 
-    const hData = sampleSmoothGorge(xz.x, xz.y);
-    const nxzRaw = hData.gb;
-    const nyRaw = sqrt(max(float(0.06), float(1).sub(dot(nxzRaw, nxzRaw))));
-    const rawN = normalize(vec3(nxzRaw.x, nyRaw, nxzRaw.y));
-    const rawSlope = sqrt(max(float(0), float(1).sub(rawN.y.mul(rawN.y)))).div(max(rawN.y, float(0.1)));
+    // One base TextureNode per material & array texture keeps each WGSL stage well under the 16-texture cap.
+    const rockAlbBase = texture(activeRockAlb);
+    const floorAlbBase = texture(activeFloorAlb);
+    rockAlbNodes.push(rockAlbBase);
+    floorAlbNodes.push(floorAlbBase);
+    const sampleRockAlb = (uvNode: Vec2, layer: number) => rockAlbBase.sample(uvNode).depth(int(layer)).level(float(0));
+    const sampleFloorAlb = (uvNode: Vec2, layer: number) => floorAlbBase.sample(uvNode).depth(int(layer)).level(float(0));
+    const heightBase = texture(heightTex);
 
-    // Smooth steep-slope macro DEM normals via 4-tap +-2.2 m gradient filter (erases 1.17 m grid stair-stepping).
-    const gOff = float(2.2 * invSize);
     const demUv0 = clamp(
       vec2(xz.x.add(dem.halfM).mul(invSize), xz.y.add(dem.halfM).mul(invSize)),
       invDimsV.mul(0.5),
       vec2(1).sub(invDimsV.mul(0.5)),
     );
-    const hXm = texture(heightTex, clamp(vec2(demUv0.x.sub(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
-    const hXp = texture(heightTex, clamp(vec2(demUv0.x.add(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
-    const hZm = texture(heightTex, clamp(vec2(demUv0.x, demUv0.y.sub(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
-    const hZp = texture(heightTex, clamp(vec2(demUv0.x, demUv0.y.add(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
-    const smoothN = normalize(vec3(hXm.sub(hXp).div(4.4), float(1.0), hZm.sub(hZp).div(4.4)));
-    const baseN = normalize(mix(rawN, smoothN, smoothstep(float(0.35), float(0.85), rawSlope).mul(0.78)));
+    // Use 4-tap cubic B-spline only inside the 0..120 m inner ring; 1 hardware-linear tap suffices beyond 120 m.
+    const hData = cutInnerRing ? heightBase.sample(demUv0).level(float(0)) : sampleSmoothGorge(xz.x, xz.y);
+    const nxzRaw = hData.gb;
+    const nyRaw = sqrt(max(float(0.06), float(1).sub(dot(nxzRaw, nxzRaw))));
+    const rawN = normalize(vec3(nxzRaw.x, nyRaw, nxzRaw.y));
+    const rawSlope = sqrt(max(float(0), float(1).sub(rawN.y.mul(rawN.y)))).div(max(rawN.y, float(0.1)));
+
+    // Smooth steep-slope macro DEM normals via 4-tap +-2.2 m gradient filter (skip on gentle outer slopes).
+    const gOff = float(2.2 * invSize);
+    const baseN = rawN.toVar();
+    const evalSmoothN = () => {
+      const hXm = heightBase.sample(clamp(vec2(demUv0.x.sub(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+      const hXp = heightBase.sample(clamp(vec2(demUv0.x.add(gOff), demUv0.y), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+      const hZm = heightBase.sample(clamp(vec2(demUv0.x, demUv0.y.sub(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+      const hZp = heightBase.sample(clamp(vec2(demUv0.x, demUv0.y.add(gOff)), invDimsV.mul(0.5), vec2(1).sub(invDimsV.mul(0.5)))).level(float(0)).r;
+      const smoothN = normalize(vec3(hXm.sub(hXp).div(4.4), float(1.0), hZm.sub(hZp).div(4.4)));
+      return normalize(mix(rawN, smoothN, smoothstep(float(0.35), float(0.85), rawSlope).mul(0.78)));
+    };
+    if (cutInnerRing) {
+      If(rawSlope.greaterThan(float(0.34)), () => {
+        baseN.assign(evalSmoothN());
+      });
+    } else {
+      baseN.assign(evalSmoothN());
+    }
     const slope = sqrt(max(float(0), float(1).sub(baseN.y.mul(baseN.y)))).div(max(baseN.y, float(0.1)));
     const steep = smoothstep(float(0.30), float(0.66), slope);
+    const dist = length(wp.sub(uCamPos));
 
     const canUv = clamp(
       vec2(xz.x.sub(canopy.fields.x0).div(canopy.fields.width), xz.y.sub(canopy.fields.z0).div(canopy.fields.depth)),
@@ -1710,6 +1722,20 @@ export function createHeroGorgeTerrainSystem(
     albedo = mix(albedo, dryGravelScan, clamp(gravelBar.mul(0.72), float(0), float(1)));
     albedo = mix(albedo, cobbleScan, bankCollar);
 
+    // Macro evergreen salal/huckleberry shrub & scree relief on distant upland slopes (0 extra bindings).
+    const uplandMask = smoothstep(float(55), float(135), dist)
+      .mul(float(1.0).sub(smoothstep(float(0.01), float(0.08), inWater)))
+      .mul(float(1.0).sub(rockSlope.mul(0.72)));
+    const shrubWarp = texture(noiseTex, xz.mul(0.026)).rg.sub(0.5).mul(0.16);
+    const shrubN = texture(noiseTex, xz.mul(0.078).add(shrubWarp)).rgb;
+    const shrubClump = smoothstep(float(0.28), float(0.76), shrubN.r.mul(0.62).add(nMacro.mul(0.38)));
+    const shrubField = shrubN.g.mul(0.58).add(shrubN.b.mul(0.42));
+    const salalCol = vec3(0.022, 0.050, 0.019);
+    const humusHollow = vec3(0.032, 0.027, 0.018);
+    const uplandBreakup = mix(mix(humusHollow, basaltCol.mul(0.85), float(0.22)), salalCol, shrubClump);
+    albedo = mix(albedo, uplandBreakup, uplandMask.mul(mix(float(0.42), float(0.76), shrubClump)));
+    albedo = albedo.mul(mix(float(1.0), mix(float(0.56), float(1.06), shrubField), uplandMask));
+
     // Deepen ground beneath closed-canopy conifer crowns for rich old-growth forest-floor depth.
     const canopyAo = mix(float(1.0), float(0.28), clamp(shelter.mul(1.15), float(0), float(1)));
     albedo = albedo.mul(canopyAo);
@@ -1718,7 +1744,7 @@ export function createHeroGorgeTerrainSystem(
     const wetEff = clamp(uWetness.add(bankCollar.mul(0.72)).add(inWater.mul(0.8)), float(0), float(1));
     albedo = albedo.mul(mix(float(1.0), float(0.62), wetEff.mul(0.68)));
 
-    // Strong triplanar fractured rock + flat woodland duff/moss/cobble micro-normal relief.
+    // Strong triplanar fractured rock + flat woodland duff/moss/cobble + distant shrub-mound micro-normal relief.
     const bedGrad = (bedNoiseA.sub(0.5)).mul(0.44).add(bedNoiseB.sub(0.5).mul(0.34));
     const crackGrad = (jointN.r.sub(0.5)).mul(0.48).add(colFracture.sub(0.78).mul(0.42));
     const scanRelief = (rockLuma.sub(0.30)).mul(0.95).add(nFine.sub(0.5).mul(0.30));
@@ -1734,28 +1760,18 @@ export function createHeroGorgeTerrainSystem(
       float(0.0),
       duffRelief.mul(nMacro.sub(0.5).mul(1.8)),
     ).mul(float(1).sub(steep));
-    const nLit = normalize(baseN.add(rockPerturb).add(flatPerturb));
+    const shrubPerturb = vec3(
+      shrubN.r.sub(0.5).mul(0.72),
+      float(0.0),
+      shrubN.g.sub(0.5).mul(0.72),
+    ).mul(uplandMask);
+    const nLit = normalize(baseN.add(rockPerturb).add(flatPerturb).add(shrubPerturb));
 
-    // Macro heightfield self-shadowing (8-step ray-march across 2.4 km DEM so mountain ridges cast sharp valley shadows!)
-    const evalTerrainSun = (stepDist: number, k: number) => {
-      const sp = wp.add(uSunDir.mul(stepDist));
-      const sUv = clamp(
-        vec2(sp.x.add(dem.halfM).mul(invSize), sp.z.add(dem.halfM).mul(invSize)),
-        invDimsV.mul(0.5),
-        vec2(1).sub(invDimsV.mul(0.5)),
-      );
-      const sH = texture(heightTex, sUv).level(float(0)).r;
-      const diff = sH.sub(sp.y);
-      return smoothstep(float(0.0), float(k), diff).negate().add(float(1.0));
-    };
+    // Unified canyon-wall shadow (12-step GPU-baked in `mShad.g`) + 0..2.4 km GPU world shadow.
     const mShadNode = texture(activeMacroShadowTex, demUv0);
     macroShadowNodes.push(mShadNode);
     const mShad = mShadNode.level(float(0));
-    const nearSelfSun = evalTerrainSun(10, 2.8).mul(evalTerrainSun(26, 6.0));
-    const canyonSun = min(nearSelfSun, mShad.g);
-
-    // Unified 0..2.4 km GPU world shadow: live wind-dappled VSM (0..60 m) -> dual-cascade 4096^2 GPU shadow (60 m..2.4 km).
-    const dist = length(wp.sub(uCamPos));
+    const canyonSun = mShad.g;
     const casterSun = worldShadows
       ? worldShadows.sampleSun3d(wp, baseN)
       : (() => {

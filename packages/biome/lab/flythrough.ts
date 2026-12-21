@@ -44,7 +44,7 @@ async function bootFlythrough() {
   }
 
   const boot = await initWebGpuRenderer(canvas, {
-    antialias: true,
+    antialias: false,
     alpha: false,
     timestamps: true,
   });
@@ -77,7 +77,7 @@ async function bootFlythrough() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, innerWidth / Math.max(1, innerHeight), 0.35, 11000);
-  const defaultCloudSteps = Number(query.get("cloudSteps")) || 18;
+  const defaultCloudSteps = Number(query.get("cloudSteps")) || 16;
 
   const makeWorld = (seed: number, targetId?: string): ActiveWorld => {
     if (isEndlessMode) {

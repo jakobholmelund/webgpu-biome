@@ -539,9 +539,9 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
         preset.sunColor[2] * 0.68,
       );
       _shadeTint.set(
-        preset.skyTint[0] * 0.34 + 0.09,
-        preset.skyTint[1] * 0.42 + 0.15,
-        preset.skyTint[2] * 0.56 + 0.25,
+        preset.skyTint[0] * 0.35 + 0.095,
+        preset.skyTint[1] * 0.44 + 0.16,
+        preset.skyTint[2] * 0.50 + 0.20,
       );
     } else if (activeMood === "cathedral-morning") {
       _sunTint.set(
@@ -552,7 +552,7 @@ export function createHeroGorgeWorld(options: HeroGorgeWorldOptions = {}): HeroG
       _shadeTint.set(
         preset.skyTint[0] * 0.44 + 0.13,
         preset.skyTint[1] * 0.48 + 0.19,
-        preset.skyTint[2] * 0.52 + 0.26,
+        preset.skyTint[2] * 0.52 + 0.22,
       );
     } else {
       _shadeTint.set(
