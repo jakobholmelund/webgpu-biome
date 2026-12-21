@@ -479,7 +479,11 @@ function fitCambiumToGrownTree(
         : 0
     : 0;
   const boleScale = 1 + (sim.dna.lateGirth ?? 0) * 0.60 * late ** 3;
-  const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 * girth * slender : size.trunkRadius;
+  const seedVigour =
+    diameterRatio && (sim.dna.basalShootRate ?? 0) >= 0.12 && bTaper > 0 && sim.dna.basitony < 0.45
+      ? 1 + 0.13 * (hash01(options.seed ?? 0, 911) * 2 - 1) + (effStems >= 2 ? 0.05 * (effStems - 1) : 0)
+      : 1;
+  const targetRadius = diameterRatio ? diameterRatio * size.height * 0.5 * girth * slender * seedVigour : size.trunkRadius;
   const rScale = clamp(targetRadius / Math.sqrt(areaAtBreast), 0.25, (bTaper > 0 || lGirth > 0) ? 6.5 : 3.2);
   // Primary boughs share part of the extra girth, tapering toward tip scale.
   const limbExp = lGirth > 0 ? clamp((lGirth - 0.10) * 1.05, 0, 0.94) : 0.72;

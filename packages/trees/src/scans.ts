@@ -285,7 +285,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   Plane: { bark: "platanusFoot", barkScale: 0.85, barkFoot: "#7d7260", upper: { set: "plane", from: 0.012, to: 0.075 }, leaves: "londonPlane", leafCm: 16, spray: "alternate", perSpray: 9 },
   // (Its rough stocking, a few metres, giving way to the smooth mottled stem.)
   // (Its adult leaves 12–30 by 1.7–3 cm (EUCLID): narrower than the picture's.)
-  Eucalyptus: { bark: "eucalyptus", upper: { set: "eucalyptusUpper", from: 0.02, to: 0.085 }, leaves: "eucalyptus", leafCm: 24, spray: "hanging", leafWidth: 0.74, leafBend: 0.03, hang: 0.82, perSpray: 14 },
+  Eucalyptus: { bark: "eucalyptus", barkFoot: "#5e4e3e", upper: { set: "eucalyptusUpper", from: 0.045, to: 0.17 }, leaves: "eucalyptus", leafCm: 24, spray: "hanging", leafWidth: 0.74, leafBend: 0.03, hang: 0.82, perSpray: 14 },
   Spruce: { bark: "spruce", leaves: "norwaySpruceShoot", leafCm: 26, spray: "sprays" },
   // (Its grey-brown plates giving way, from about a third of the way up, to copper-orange flakes: the plates
   // its own grey-brown, not the orange its species is known by from afar.)

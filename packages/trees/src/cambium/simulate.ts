@@ -5725,6 +5725,9 @@ function extractCambiumTree(
       !isYoungLateral && enableBrachy && !isTip && skO[j] >= 1 && skO[j] <= 4 && (skO[j] >= 2 || !hasLateralChild[j]) && wAge[j] >= 1 && wAge[j] <= brachyYears && sky >= brachySkyMin && effReachScale > (lobeDens > 0 ? 0.18 : 0.26);
     if (!isTip && !isYoungLateral && !isBrachySpur) continue;
     let effMinSky = isBrachySpur ? brachySkyMin : minSkyCut;
+    if (dna.undersideLift >= 0.55 && (dna.clearStemFraction ?? 0) >= 0.16 && dna.basitony < 0.35 && skY[j] < 0.72 * (dna.clearStemFraction ?? 0) * maxSkY) {
+      continue;
+    }
     if (dna.undersideLift > 0.145 && dna.basitony < 0.45) {
       const ulRamp = smoothstep01((dna.undersideLift - 0.12) / 0.36);
       if (skY[j] < rawCrownBase + (0.26 + 0.26 * ulRamp) * (maxSkY - rawCrownBase)) {
@@ -6008,9 +6011,10 @@ function extractCambiumTree(
       isCurtainTwig && !isLeaderTip
         ? smoothstep01((dna.sprayHang - 0.55) / 0.38) * smoothstep01((dna.curtainLength - 0.5) / 0.9) * smoothstep01((dna.leafDroop - 0.35) / 0.45)
         : 0;
+    const hangPlumbMax = dna.sprayHang >= 0.80 && dna.leafDroop >= 0.78 ? 0.94 : 0.84;
     const hangPlumb =
       (dna.foliageLobeDensity ?? 0) > 0 && dna.leafDroop >= 0.40 && dna.sprayHang >= 0.40 && !isLeaderTip
-        ? clamp((dna.foliageLobeDensity ?? 0) * smoothstep01((dna.sprayHang - 0.35) / 0.50) * (0.42 + 0.48 * dna.leafDroop), 0, 0.84)
+        ? clamp((dna.foliageLobeDensity ?? 0) * smoothstep01((dna.sprayHang - 0.35) / 0.50) * (0.42 + 0.48 * dna.leafDroop), 0, hangPlumbMax)
         : 0;
     const effPlumb = Math.max(plumb, hangPlumb);
     const dyAdj = isLeaderTip
@@ -6030,9 +6034,10 @@ function extractCambiumTree(
     let dyv = raw1;
     let dzv = raw2;
     if (effPlumb > 0.01) {
-      const p0 = outDx * 0.18;
+      const pLat = dna.sprayHang >= 0.80 && dna.leafDroop >= 0.78 ? 0.10 : 0.18;
+      const p0 = outDx * pLat;
       const p1 = -0.98;
-      const p2 = outDz * 0.18;
+      const p2 = outDz * pLat;
       const pLen = len3(p0, p1, p2);
       const pn0 = pLen > 1e-9 ? p0 / pLen : 0;
       const pn1 = pLen > 1e-9 ? p1 / pLen : 1;
