@@ -5,6 +5,7 @@ import { type FlowerMesh, buildFlower } from "./build.ts";
 import { SOUTHERN_MAGNOLIA_FLOWER } from "./description.ts";
 import { type FloweringShoot, floweringShoots } from "./shoots.ts";
 import type { GrownTree, TwigInstances } from "../tree.ts";
+import { twigSeed } from "../twigAssets.ts";
 
 /** The flowers a species bears at its shoots' ends (`ScanLook.shootFlowers`). */
 export interface ShootFlowers {
@@ -94,7 +95,7 @@ export interface PackedFlowers {
    * `FLOWER_FLOATS` a flower, a variant's together, the first to open first:
    * its shoot's foot and its bone (packed as a twig's: bone, crown shell, place along the bone); the way it faces
    * and the sky it sees; its own foot from its shoot's and its rank; the sun it sees from four sides; its petals'
-   * colour and its size over the description's.
+   * colour, and its size over the description's (whole thousandths) with its shoot's own number (`twigSeed`).
    */
   flowers: Float32Array;
   /** Four numbers a variant: its first flower, how many, and two spare. */
@@ -131,7 +132,7 @@ export function packFlowers(variants: readonly (FloweringVariant | null)[]): Pac
       // (Flowers differ in size by a third: 170 to 230 mm across when open, inside the 150-300 of description.ts.)
       const size = 0.87 + 0.3 * ((rank * 97.31 + 0.137) % 1);
       flowers.set(
-        [t.x[i], t.y[i], t.z[i], bone, ...faces, sky, ...offset, rank, ...suns, ...v.petal, size],
+        [t.x[i], t.y[i], t.z[i], bone, ...faces, sky, ...offset, rank, ...suns, ...v.petal, Math.round(size * 1000) + twigSeed(t, i, vi) * 0.99],
         at * FLOWER_FLOATS,
       );
       at++;
@@ -140,21 +141,45 @@ export function packFlowers(variants: readonly (FloweringVariant | null)[]): Pac
   return { flowers, ranges, most: Math.max(0, ...picks.map((p) => p.length)), total };
 }
 
+/** How wide a flower is on its shoot, of a shoot of scale 1 (a flower of 200 mm on one of 0.75). */
+const FLOWER_ACROSS = 0.13;
+/** How much of a flower the leaves past its foot may cover, seen along the shoot from its end. */
+const MOST_COVERED = 0.05;
+
 /**
- * A twig prototype's tip (across, up, along): the middle of the last of its wood, of vertices of 12 numbers whose
- * ninth says leaf (1) or wood (0) (engine.ts `protoVerts`).
+ * Where a flower stands on a twig prototype (across, up, along), and how far along the wood ends. A shoot's last
+ * leaves reach far past its wood, and a flower opens clear of them: at the first place along the axis past which the
+ * leaves' area within its width is under `MOST_COVERED` of it. (An open one's petals lie flat, 1 cm over its foot.)
+ * `vertices`: triangles, 12 numbers a vertex, the ninth leaf (1) or wood (0) (engine.ts `protoVerts`).
  */
-export function shootTip(vertices: Float32Array, first: number, count: number): [number, number, number] {
-  let end = -Infinity;
-  for (let i = first; i < first + count; i++) if (vertices[i * 12 + 8] < 0.5) end = Math.max(end, vertices[i * 12 + 2]);
-  const sum: [number, number, number] = [0, 0, 0];
-  let n = 0;
-  for (let i = first; i < first + count; i++) {
-    if (vertices[i * 12 + 8] >= 0.5 || vertices[i * 12 + 2] < end - 0.01) continue;
-    for (let k = 0; k < 3; k++) sum[k] += vertices[i * 12 + k];
-    n++;
+export function shootEnd(vertices: Float32Array, first: number, count: number): { tip: [number, number, number]; wood: number } {
+  let wood = 0;
+  const past: [along: number, area: number][] = [];
+  const at = (i: number): V3 => [vertices[i * 12], vertices[i * 12 + 1], vertices[i * 12 + 2]];
+  for (let i = first; i + 2 < first + count; i += 3) {
+    const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
+    if (vertices[i * 12 + 8] < 0.5) {
+      wood = Math.max(wood, a[2], b[2], c[2]);
+      continue;
+    }
+    const [u, v] = [[b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]] as [V3, V3];
+    // (Its area as seen along the shoot, in 36 pieces.)
+    const n = 8;
+    const piece = Math.abs(u[0] * v[1] - u[1] * v[0]) / (n * (n + 1));
+    if (piece === 0) continue;
+    for (let p = 0; p < n; p++) {
+      for (let q = 0; q < n - p; q++) {
+        const [s, t] = [(p + 1 / 3) / n, (q + 1 / 3) / n];
+        const [x, y, z] = [0, 1, 2].map((k) => a[k] + s * u[k] + t * v[k]);
+        if (Math.hypot(x, y) < FLOWER_ACROSS) past.push([z, piece]);
+      }
+    }
   }
-  return n > 0 ? [sum[0] / n, sum[1] / n, sum[2] / n] : [0, 0, 0.9];
+  past.sort((a, b) => b[0] - a[0]);
+  let covered = 0;
+  const most = MOST_COVERED * Math.PI * FLOWER_ACROSS ** 2;
+  for (const [along, area] of past) if ((covered += area) > most) return { tip: [0, 0, Math.max(wood, along)], wood };
+  return { tip: [0, 0, wood || 0.9], wood: wood || 0.9 };
 }
 
 type V3 = [number, number, number];

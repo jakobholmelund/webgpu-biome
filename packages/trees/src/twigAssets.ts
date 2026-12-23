@@ -13,6 +13,12 @@ export function twigFormBucketOf(form: TwigForm): number {
   return 0;
 }
 
+/** A twig's own number (0..1), by which its shape and the distances its forms change at are told: twig `i` of variant `v`. */
+export function twigSeed(tw: Pick<TwigInstances, "variant">, i: number, v: number): number {
+  const fracH = ((Math.imul((i + 1) ^ (v * 97), 2654435761) >>> 0) % 1024) / 1024;
+  return ((tw.variant[i] % 3) + fracH * 0.98) / 3;
+}
+
 /** One packed GPU representation. Native input retains its simulation atlas and twig transforms.
  * Shared input is built once per variant from clumps and the grower-independent extinction field. */
 export function packTwigAssets(
@@ -114,8 +120,7 @@ export function packTwigAssets(
       const shellQ = Math.min(255, Math.max(0, Math.round((tw.crownShell?.[i] ?? 0.65) * 255)));
       const tQ = Math.min(0.99, Math.max(0, boneT * 0.99));
       const packedBoneAndShell = boneIdx * 256 + shellQ + tQ;
-      const fracH = ((Math.imul((i + 1) ^ (v * 97), 2654435761) >>> 0) % 1024) / 1024;
-      const seedVar = ((tw.variant[i] % 3) + fracH * 0.98) / 3;
+      const seedVar = twigSeed(tw, i, v);
       twigs[base] = tw.x[i];
       twigs[base + 1] = tw.y[i];
       twigs[base + 2] = tw.z[i];

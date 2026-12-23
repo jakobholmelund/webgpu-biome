@@ -2,10 +2,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FLOWER_FLOATS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_VERTEX_FLOATS, flowerMeshBank, packFlowers, shootTip } from "../src/flowers/pack.ts";
+import { FLOWER_FLOATS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_VERTEX_FLOATS, flowerMeshBank, packFlowers, shootEnd } from "../src/flowers/pack.ts";
 import { crownSurface, floweringShoots } from "../src/flowers/shoots.ts";
 import { ALL_SPECIES, type Trees, type TreesOptions, cookTrees, createTrees, packCookedTrees, unpackCookedTrees } from "../src/index.ts";
 import { SCAN_LOOKS, checkScanLook } from "../src/scans.ts";
+import { twigSeed } from "../src/twigAssets.ts";
 
 const species = [ALL_SPECIES.find((s) => s.name === "Southern magnolia")!];
 const opts: TreesOptions = { species, trees: [{ x: 0, y: 0, z: 0, species: 0, seed: 3, height: 9 }], growthModel: "cambium", look: "real", scans: false };
@@ -61,16 +62,31 @@ test("the list holds each flower at its shoot's end, the first to open first, an
     assert.ok((f[8] * twigs.dx[i] + f[9] * twigs.dy[i] + f[10] * twigs.dz[i]) > 0.79 * twigs.scale[i], "along the shoot");
     assert.ok(Math.abs(f[11] - rank) < 1e-6);
     assert.deepEqual([...f.subarray(16, 19)], [1, 0.5, 0.25]);
+    const size = Math.floor(f[19]) / 1000;
+    assert.ok(size >= 0.87 && size <= 1.17, `size ${size}`);
+    assert.ok(Math.abs((f[19] % 1) / 0.99 - twigSeed(twigs, i, 1)) < 1e-3, "its own shoot's number, which it goes in and out by");
   });
   // (Light read where the flower stands takes the place of its shoot's.)
   const lit = packFlowers([{ ...one, lightAt: () => [0.5, 1, 1, 1, 1] }]);
   assert.deepEqual([lit.flowers[7], ...lit.flowers.subarray(12, 16)], [0.5, 1, 1, 1, 1]);
 });
 
-test("a shoot's tip is the middle of the end of its wood, whatever its leaves reach", () => {
-  const v = new Float32Array(4 * 12);
-  [[0, 0, 0, 0], [0.1, 0.2, 0.7, 0], [0.3, 0.2, 0.7, 0], [0, 0, 1, 1]].forEach(([x, y, z, leaf], i) => v.set([x, y, z, 0, 0, 0, 0, 0, leaf], i * 12));
-  shootTip(v, 0, 4).forEach((c, k) => assert.ok(Math.abs(c - [0.2, 0.2, 0.7][k]) < 1e-6));
+test("a flower stands past its shoot's last leaves, not at the end of its wood", () => {
+  const tri = (...corners: [number, number, number][]) => corners;
+  const shoot = (leaves: [number, number, number][][]) => {
+    const all = [...tri([0, 0, 0], [0.01, 0, 0.7], [0, 0.01, 0.7]).map((c) => [...c, 0]), ...leaves.flat().map((c) => [...c, 1])];
+    const v = new Float32Array(all.length * 12);
+    all.forEach(([x, y, z, leaf], i) => v.set([x, y, z, 0, 0, 0, 0, 0, leaf], i * 12));
+    return shootEnd(v, 0, all.length);
+  };
+  const close = (a: number, b: number, by = 0.02) => assert.ok(Math.abs(a - b) <= by, `${a}, not ${b}`);
+  const over = (z: number) => tri([-0.1, -0.1, z], [0.1, -0.1, z], [0, 0.1, z]);
+  close(shoot([]).tip[2], 0.7);
+  // (A leaf over its middle holds it out; one wide of it, or a sliver, does not.)
+  close(shoot([over(0.9), over(1.2)]).tip[2], 1.2);
+  close(shoot([over(0.9), over(1.2).map(([x, y, z]) => [x + 0.5, y, z]) as [number, number, number][]]).tip[2], 0.9);
+  close(shoot([over(0.9), tri([0, 0, 1.2], [0.01, 0, 1.2], [0, 0.01, 1.2])]).tip[2], 0.9);
+  close(shoot([over(0.9)]).wood, 0.7);
 });
 
 test("a flower takes fewer triangles the further it stands, the full form only within a few metres", () => {
