@@ -391,7 +391,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Southern magnolia": {
     bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8, flowering: SOUTHERN_MAGNOLIA_CALENDAR,
     // (How many: some 25 in sight on one side of a tree about 7 m tall in H. Zell's photograph, 0.6 to a square metre.)
-    shootFlowers: { form: "southern-magnolia", perM2: 0.3, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal, farSize: 1 },
+    shootFlowers: { form: "southern-magnolia", perM2: 0.3, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal },
   },
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "leylandCypress", leaves: "leylandSpray", leafCm: 28, spray: "sprays", hang: 0.2 },
@@ -509,7 +509,6 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
     if (typeof f !== "object" || f === null || f.form !== "southern-magnolia") out.push('shootFlowers.form must be "southern-magnolia"');
     else {
       if (!within(f.perM2, 0, 10)) out.push("shootFlowers.perM2 must be 0 to 10");
-      if (!within(f.farSize, 1, 4)) out.push("shootFlowers.farSize must be 1 to 4");
       if (typeof f.petal !== "string" || !hex.test(f.petal)) out.push("shootFlowers.petal must be a hex colour like #f5f1e4");
     }
   }

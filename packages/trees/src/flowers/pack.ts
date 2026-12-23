@@ -14,8 +14,6 @@ export interface ShootFlowers {
   perM2: number;
   /** Its petals' colour (sRGB). */
   petal: string;
-  /** How many times its size a flower far off is drawn, so that it is not lost between the leaves (1: its own size). */
-  farSize: number;
 }
 
 /** The forms a flower is drawn in, nearest first. */
@@ -115,7 +113,7 @@ export interface PackedFlowers {
    * colour, and its size over the description's (whole thousandths) with its shoot's own number (`twigSeed`).
    */
   flowers: Float32Array;
-  /** Four numbers a variant: its first flower, how many, and two spare. */
+  /** Four numbers a variant: its first flower, how many, and room for its size and reach far off (`farFlower`). */
   ranges: Float32Array;
   most: number;
   total: number;

@@ -80,7 +80,7 @@ import { clusterTufts } from "./cambium/tuftAtlas.ts";
 import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
-import { flowerRoom } from "./flowers/shoots.ts";
+import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
 import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
 import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
@@ -3171,6 +3171,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     });
     group.add(bakedPines.object);
   }
+  /** What `twigGrowth` ends at. */
+  const TWIG_GROWTH_MOST = 2.02;
   /** Along a flowering shoot of scale 1: where its flower stands, on its far form too, and where its wood ends. */
   const flowerShoot = { along: 0.6, far: 0.6, wood: 0.6 };
   // (Which shoots flower and in what light is worked out when flowers are first drawn, not while the trees load: only
@@ -3202,6 +3204,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const total = room.reduce((a, b) => a + b, 0);
     if (total === 0) return null;
     const boxes = volumes.map((vol, v) => (room[v] > 0 ? { ...vol } : vol));
+    const forms: { far: FlowerForm; flat: FlowerForm }[] = [];
     const pack = () => packFlowers(
       plan.variants.map((variant, v) => {
         const flowers = looks[variant.species].shootFlowers;
@@ -3213,13 +3216,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const lightAt = canopy
           ? (x: number, y: number, z: number) => [boxes[v], ...canopy].map((c) => skyAt(c, x, y, z)) as [number, number, number, number, number]
           : undefined;
+        forms[v] = farFlower(g.size, twigs, setup.shared ? null : setup.instanced ? 1 : TWIG_GROWTH_MOST);
         const petal = linear(flowers.petal);
         const tips = tipsOf.get(variant.species) ?? protoTips(variant.species);
         tipsOf.set(variant.species, tips);
         return { tree: g, twigs, seed: variant.seed, flowers, petal: [petal.r, petal.g, petal.b] as const, tips, nodeBone: boneRigs[v].nodeBone, lightAt };
       }),
     );
-    return { room, total, most: Math.max(...room), pack: pack as (() => PackedFlowers) | null };
+    return { room, total, most: Math.max(...room), forms, pack: pack as (() => PackedFlowers) | null };
   })();
   for (const vol of volumes) vol.sky = new Float32Array(0);
   const uCamUp = uniform(new THREE.Vector3(0, 1, 0));
@@ -7063,7 +7067,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const twigGrowth = (dist: Float): Float => {
     const comp1 = mix(float(1.0), float(1.36), smoothstep(float(54.0), float(78.0), dist));
     const comp2 = mix(comp1, float(1.82), smoothstep(float(86.0), float(118.0), dist));
-    return mix(comp2, float(2.02), smoothstep(float(122.0), float(160.0), dist));
+    return mix(comp2, float(TWIG_GROWTH_MOST), smoothstep(float(122.0), float(160.0), dist));
   };
 
   /** How much of a twig is drawn in each of its three forms at a distance (m), each at the root of its share in size. */
@@ -7886,11 +7890,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     if (!flowersToBe) return null;
     const { room, total, most } = flowersToBe;
     const flowersAttr = new THREE.StorageBufferAttribute(new Float32Array(total * FLOWER_FLOATS), 4);
-    const rangesAttr = new THREE.StorageBufferAttribute(new Float32Array(V * 4), 4);
+    // (A variant's range, then, past all of them, its flowers' size and reach in its flat picture.)
+    const rangesAttr = new THREE.StorageBufferAttribute(new Float32Array(V * 2 * 4), 4);
     const vertsAttr = new THREE.StorageBufferAttribute(new Float32Array(FLOWER_VERTICES * FLOWER_VERTEX_FLOATS), 4);
     const indexAttrs = FLOWER_LAYOUT.map((d) => new THREE.BufferAttribute(new Uint16Array(d.indices), 1));
     const flowersR = storage(flowersAttr, "vec4", (total * FLOWER_FLOATS) / 4).toReadOnly();
-    const rangesR = storage(rangesAttr, "vec4", V).toReadOnly();
+    const rangesR = storage(rangesAttr, "vec4", V * 2).toReadOnly();
     const vertsR = storage(vertsAttr, "vec4", (FLOWER_VERTICES * FLOWER_VERTEX_FLOATS) / 4).toReadOnly();
     const uShoot = uniform(new THREE.Vector3(1, 1, 1));
     /** Works out the flowers and their meshes, the first time any are to be drawn. */
@@ -7902,8 +7907,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const bank = flowerMeshBank();
       flowersAttr.array.set(packed.flowers.subarray(0, packed.total * FLOWER_FLOATS));
       rangesAttr.array.set(packed.ranges);
-      plan.variants.forEach((variant, v) => {
-        rangesAttr.array[v * 4 + 2] = Math.min(4, Math.max(1, looks[variant.species].shootFlowers?.farSize ?? 1));
+      flowersToBe.forms.forEach(({ far, flat }, v) => {
+        rangesAttr.array.set([far.size, far.reach], v * 4 + 2);
+        rangesAttr.array.set([flat.size, flat.reach], (V + v) * 4);
       });
       vertsAttr.array.set(bank.vertices);
       bank.details.forEach((d, k) => indexAttrs[k].array.set(d.index));
@@ -7953,10 +7959,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const out = umin(uint(range.y), uint(range.y.mul(bloom).mul(1 + FLOWER_OPENING).ceil()));
           const chunks = out.add(uint(FLOWER_CHUNK - 1)).div(uint(FLOWER_CHUNK));
           const base = atomicAdd(countsStore.element(uint(0)), chunks);
+          // (How far the tree has gone over to its far form: its twigs in their growth, or its cards.)
+          const gone = setup.shared || setup.instanced
+            ? float(1).sub(f1.x)
+            : twigGrowth(treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS))).w).sub(1).div(TWIG_GROWTH_MOST - 1);
+          const size = mix(float(1), range.z, clamp(gone, 0, 1)).toConst();
+          const reach = mix(float(1), range.w, clamp(gone, 0, 1)).toConst();
           namedUIntLoop("fc", chunks, (fc) => {
             const at = fc.mul(uint(FLOWER_CHUNK));
             If(base.add(fc).lessThan(uint(maxChunks)), () => {
-              chunksW.element(base.add(fc)).assign(vec4(float(id), range.x.add(float(at)), float(umin(out.sub(at), uint(FLOWER_CHUNK))), floor(range.z.mul(32)).add(bloom.mul(0.999))));
+              chunksW.element(base.add(fc)).assign(vec4(float(id), range.x.add(float(at)), float(umin(out.sub(at), uint(FLOWER_CHUNK))).add(reach.mul(0.998)), floor(size.mul(1024)).add(bloom.mul(0.999))));
             });
           });
         });
@@ -7981,13 +7993,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const T = treeById(0, uint(chunk.x));
           const eye = length(toWorld(T, fitOf(T).point(f0.xyz.add(f2.xyz))).sub(uCam)).toConst();
           const own = fract(rank.mul(173.3));
-          const farSize = floor(chunk.w).div(32);
-          const grown = mix(float(1), farSize, smoothstep(float(FLOWER_REDUCED_M[1]), float(FLOWER_REDUCED_M[1] * 3), eye));
-          const size = openOf(fract(chunk.w).div(0.999), rank).mul(grown).toConst();
+          const size = openOf(fract(chunk.w).div(0.999), rank).mul(floor(chunk.w).div(1024)).toConst();
           const put = (detail: number) => {
             const slot = atomicAdd(countsStore.element(uint(detail + 1)), uint(1));
             If(slot.lessThan(uint(caps[detail])), () => {
-              instW.element(uint(bases[detail]).add(slot)).assign(vec4(chunk.x, float(flower), size, firstVertexOf(detail, rank)));
+              instW.element(uint(bases[detail]).add(slot)).assign(vec4(chunk.x, float(flower), size, firstVertexOf(detail, rank).add(fract(chunk.z))));
             });
           };
           If(size.greaterThan(0.01), () => {
@@ -8047,7 +8057,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // (A flower goes in and out with its own shoot as that is drawn, `makeTwigMaterial`: shorter while one form of
       // it gives way to the next, and far off larger, about its middle.)
       const reach = (() => {
-        if (!cambiumReal || setup.shared || setup.instanced) return float(1);
+        if (!cambiumReal || setup.shared || setup.instanced) return fract(inst.w).div(0.998);
         const dist = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS))).w;
         const [w0, w1, w2] = twigForms(dist, fract(f4.w).div(0.99));
         // (Clear of whichever of the forms being drawn reaches furthest.)
@@ -8150,11 +8160,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const bakeArgs = new THREE.IndirectStorageBufferAttribute(a, 5);
       g.setIndirect(bakeArgs, 0);
       const range = rangesR.element(uBakeVariant);
+      const flat = rangesR.element(uBakeVariant.add(uint(V)));
       const rows = rowsOf(uint(range.x).add(instanceIndex.div(uint(cells))));
       const sp = uint(variantsR.element(uBakeVariant.mul(uint(3)).add(uint(1))).z).mul(SPECIES_ROWS);
-      const size = sizeOf(rows[4]).mul(openOf(speciesR.element(sp.add(uint(9))).x, rows[2].w)).mul(range.z);
-      // (The bake draws its twigs a little larger, 1.12, from their feet.)
-      const put = placeVertex(rows, uint(firstVertexOf(d, rows[2].w)).add(vertexIndex), size, float(setup.shared ? 1 : 1.12));
+      const size = sizeOf(rows[4]).mul(openOf(speciesR.element(sp.add(uint(9))).x, rows[2].w)).mul(flat.x);
+      const put = placeVertex(rows, uint(firstVertexOf(d, rows[2].w)).add(vertexIndex), size, flat.y);
       const vol = sampleCambiumVol(uBakeVariant, rows[0].xyz.add(rows[2].xyz), vec4(0.25, 0.25, 0.25, 0.25));
       return {
         geometry: g,

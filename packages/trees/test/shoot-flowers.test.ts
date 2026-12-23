@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FLOWER_FLOATS, FLOWER_FULL_M, FLOWER_LAYOUT, FLOWER_REDUCED_M, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, flowerMeshBank, packFlowers, shootEnd } from "../src/flowers/pack.ts";
-import { crownSurface, floweringShoots } from "../src/flowers/shoots.ts";
+import { crownSurface, farFlower, floweringShoots } from "../src/flowers/shoots.ts";
 import { ALL_SPECIES, type Trees, type TreesOptions, cookTrees, createTrees, packCookedTrees, unpackCookedTrees } from "../src/index.ts";
 import { SCAN_LOOKS, checkScanLook } from "../src/scans.ts";
 import { twigSeed } from "../src/twigAssets.ts";
@@ -49,7 +49,7 @@ test("the pick is its seed's; ranks rise evenly from 0 to 1; more to a square me
 });
 
 test("the list holds each flower at its shoot's end, the first to open first, and nothing for a tree without", () => {
-  const flowers = { form: "southern-magnolia", perM2: PER_M2, petal: "#ffffff", farSize: 1 } as const;
+  const flowers = { form: "southern-magnolia", perM2: PER_M2, petal: "#ffffff" } as const;
   const one = { tree, twigs, seed: 3, flowers, petal: [1, 0.5, 0.25] as const, tips: [[0, 0, 0.8]] as const, nodeBone: new Int32Array(tree.skeleton.count) };
   const p = packFlowers([null, one, one]);
   const n = picked.length;
@@ -102,6 +102,20 @@ test("a flower takes fewer triangles the further it stands, the full form only w
   assert.equal(bank.vertices.length / FLOWER_VERTEX_FLOATS, end.first + 4 * end.vertexCount);
 });
 
+test("far off a flower goes with its tree's crown: true size where that is not redrawn, larger as its twigs grow", () => {
+  const { far, flat } = farFlower(tree.size, twigs, 2);
+  const length = twigs.scale.reduce((a, b) => a + b, 0) / twigs.count;
+  assert.ok(Math.abs(far.size - 1 - length / Math.sqrt(crownSurface(tree.size) / (4 * Math.PI))) < 1e-4, `${far.size}`);
+  assert.deepEqual([flat.size, far.reach], [far.size, 1], "no step in size where the impostor takes over");
+  assert.equal(farFlower(tree.size, twigs, 1).far.size, 1);
+  // (The same twigs widen a large crown by less.)
+  const grown = (by: number) => ({ height: tree.size.height * by, crownRadius: tree.size.crownRadius * by, crownBase: tree.size.crownBase * by, trunkRadius: tree.size.trunkRadius * by });
+  assert.ok(farFlower(grown(3), twigs, 2).far.size < far.size);
+  for (const by of [0.3, 1, 3]) for (const f of Object.values(farFlower(grown(by), twigs, null))) {
+    assert.ok(f.size > 0.5 && f.size < 1.4 && f.reach >= 0 && f.reach <= 1, `${by}: ${f.size}, ${f.reach}`);
+  }
+});
+
 test("flowers are on Cambium's real magnolias, not on the classic grower's or other species'", () => {
   assert.equal(meshesOf(opts), 3);
   assert.equal(meshesOf({ ...opts, foliage: "shared" }), 3);
@@ -120,6 +134,6 @@ test("a cooked pack needs nothing new stored: its trees flower on the same shoot
 test("a look's flowers are checked", () => {
   const look = SCAN_LOOKS["Southern magnolia"];
   assert.deepEqual(checkScanLook(look), []);
-  const bad = checkScanLook({ ...look, shootFlowers: { form: "southern-magnolia", perM2: -1, petal: "white", farSize: 9 } });
-  assert.equal(bad.length, 3, bad.join("; "));
+  const bad = checkScanLook({ ...look, shootFlowers: { form: "southern-magnolia", perM2: -1, petal: "white" } });
+  assert.equal(bad.length, 2, bad.join("; "));
 });

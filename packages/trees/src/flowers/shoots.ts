@@ -43,6 +43,37 @@ export function crownSurface(size: GrownTree["size"]): number {
 /** The most flowers a tree of this size may have: room for `floweringShoots`, known without picking them. */
 export const flowerRoom = (size: GrownTree["size"], perM2: number) => Math.min(MOST_FLOWERS, Math.max(0, Math.round(crownSurface(size) * perM2)));
 
+/** How large a flower is drawn over its true size, and how far out along its shoot it stands. */
+export interface FlowerForm {
+  size: number;
+  reach: number;
+}
+
+/**
+ * What keeps the share of the crown that is flower at what it is 40 m off, whatever form the tree is drawn in: once the
+ * tree has gone over to its `far` form, and in its `flat` picture, the impostor. (Close by, its own size and place.)
+ *
+ * Its own twigs grow with distance, to `growth` times their length: so does the crown's radius, by the twigs' mean
+ * length to it, and the flowers as much. The flat picture is drawn from twigs 1.12 long, and needs no more.
+ *
+ * With cards (`growth` null) the numbers are fitted to pictures of trees of 7 to 28 m from eight sides. The far cards'
+ * crown is wider than the near ones' by the fourth root of its radius over 4.35 m, narrower under it, and hides less
+ * of a small tree's flowers, which stand further in for it. The flat picture hides less of a large tree's.
+ */
+export function farFlower(size: GrownTree["size"], twigs: TwigInstances, growth: number | null): { far: FlowerForm; flat: FlowerForm } {
+  const radius = Math.sqrt(crownSurface(size) / (4 * Math.PI));
+  if (growth === null) {
+    return {
+      far: { size: (radius / 4.35) ** 0.25, reach: Math.max(0, 1 - (2.6 / radius) ** 2.5) },
+      flat: { size: Math.min(1, (5.5 / radius) ** 0.5), reach: Math.min(1, 2.9 / radius) },
+    };
+  }
+  let length = 0;
+  for (let i = 0; i < twigs.count; i++) length += twigs.scale[i] / twigs.count;
+  const grown = 1 + (growth - 1) * (length / radius);
+  return { far: { size: grown, reach: 1 }, flat: { size: grown, reach: 1.12 } };
+}
+
 /** How well lit a twig is: half the sky it sees, half the sun, over the sun's four stored directions. */
 const lightOf = (t: TwigInstances, i: number) =>
   0.5 * t.sky[i] + 0.125 * (t.sunVis4[i * 4] + t.sunVis4[i * 4 + 1] + t.sunVis4[i * 4 + 2] + t.sunVis4[i * 4 + 3]);
