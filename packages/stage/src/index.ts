@@ -83,3 +83,5 @@ export {
   type PipelineAtmosphereInputs,
   type WebGpuPipeline,
 } from "./pipeline.ts";
+export { createCloudLayer, type CloudLayer, type CloudLayerOptions } from "./clouds/layer.ts";
+export type { CloudBillow } from "./clouds/banks.ts";

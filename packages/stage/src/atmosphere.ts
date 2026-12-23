@@ -1,5 +1,6 @@
 // Shared WebGPU TSL atmosphere, sky dome, aerial perspective, cloud shadows, and 5-tap PCF sun shadow sampling.
 
+import { createCloudLayer, type CloudLayerOptions } from "./clouds/layer.ts";
 import * as THREE from "three/webgpu";
 import {
   Fn,
@@ -89,6 +90,7 @@ export interface AtmosphereInit {
   shadowHalfM?: number;
   camNear?: number;
   camFar?: number;
+  clouds?: CloudLayerOptions;
   cloudTex?: THREE.DataTexture;
   ridgeTex?: THREE.DataTexture;
 }
@@ -140,6 +142,7 @@ export type TslAtmosphere = ReturnType<typeof createTslAtmosphere>;
 
 export function createTslAtmosphere(init: AtmosphereInit) {
   const { look } = init;
+  const clouds = init.clouds ? createCloudLayer(init.clouds) : null;
   const sunVec = new THREE.Vector3(...look.sun).normalize();
 
   const uTime = uniform(0);
@@ -407,6 +410,7 @@ export function createTslAtmosphere(init: AtmosphereInit) {
   };
 
   return {
+    clouds,
     noiseTex,
     uCloudTex,
     uRidgeTex,
@@ -463,6 +467,7 @@ export function createTslAtmosphere(init: AtmosphereInit) {
     applyLook,
     syncFrame,
     dispose: () => {
+      clouds?.dispose();
       if (ownsCloudTex) uCloudTex.dispose();
       if (ownsRidgeTex) uRidgeTex.dispose();
       sunShadowRT.dispose();
