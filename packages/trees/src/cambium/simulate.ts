@@ -239,6 +239,8 @@ export interface CambiumTree {
   shyness?: CambiumShynessStats;
   /** Node state matching `skeleton` indices: `1` = living wood, `2` = dead stub. */
   nodeState: Uint8Array;
+  /** `1` on the scaffold plan's limbs (its stems, boughs and fork arms, not its side shoots), matching `skeleton` indices. */
+  nodePlanned: Uint8Array;
   /** Four canonical solar transmittances per skeleton node (`skeleton.count * 4`). */
   nodeSunVis4: Float32Array;
   /** Endogenous ethylene hormone concentration (`0..1`) per skeleton node. */
@@ -325,6 +327,8 @@ export class TreeArena {
   private flushWood?: WoodIndex;
   shyStats?: CambiumShynessStats;
   private plannedRadius?: Float32Array;
+  /** `1` on the plan's limbs: its stems, boughs and the arms of its forks, not the side shoots it lays on them. */
+  private plannedLimb?: Uint8Array;
   // The planner reserves clearance and stiffness at nominal size. Actual wood
   // grows within that envelope without changing bud placement or wind response.
   supportRadius?: Float64Array;
@@ -626,6 +630,7 @@ export class TreeArena {
     const { dna, origin, rng } = this;
     this.plannedScaffold = undefined;
     this.plannedRadius = undefined;
+    this.plannedLimb = undefined;
     this.plannedFineRun = undefined;
     this.forecast = undefined;
     this.flushWood = undefined;
@@ -680,6 +685,7 @@ export class TreeArena {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
         this.plannedRadius ??= new Float32Array(this.maxNodes);
+        this.plannedLimb ??= new Uint8Array(this.maxNodes);
         this.plannedFineRun ??= new Float32Array(this.maxNodes);
         this.plannedScaffold = { nodes, installed, next: 1, families: liveFamilies(nodes, dna, this.seed),
           path: nodes[0].guide ? new GrowthPath(nodes, dna, this.seed, this.origin) : undefined };
@@ -905,11 +911,17 @@ export class TreeArena {
       }
       if (wood) this.indexWood(wood.index, index);
       this.plannedRadius![index] = node.radius;
+      this.plannedLimb![index] = node.sideShoot ? 0 : 1;
       this.plannedFineRun![index] = 0;
       for (let b = 0; b < node.buds; b++) {
         this.addBud(index, this.az[index] + b * GOLDEN_ANGLE, this.dna.branchAngleDeg * DEG);
       }
     }
+  }
+
+  /** Whether this node is one of the scaffold plan's limbs, rather than a side shoot of the plan's or a bud's own growth. */
+  isPlannedLimb(i: number): boolean {
+    return !!this.plannedScaffold && this.plannedLimb![i] === 1;
   }
 
   isPlannedCollar(i: number): boolean {
@@ -1028,6 +1040,7 @@ export class TreeArena {
     this.segLen[i] = len;
     if (this.plannedScaffold) {
       this.plannedRadius![i] = 0;
+      this.plannedLimb![i] = 0;
       this.plannedFineRun![i] = this.plannedRadius![parent] > 0 ? len : this.plannedFineRun![parent] + len;
     }
     if (this.scaffoldDaughterRise > 0) this.scaffoldDaughterAnchor![i] = 0;
@@ -5459,6 +5472,8 @@ function extractCambiumTree(
   const skL = wL.slice(0, n);
   const skA = wA.slice(0, n);
   const nodeState = wState.slice(0, n);
+  const nodePlanned = new Uint8Array(n);
+  for (let i = 0; i < count; i++) if (remap[i] >= 0 && arena.isPlannedLimb(i)) nodePlanned[remap[i]] = 1;
   const nodeEthylene = wEth.slice(0, n);
   const skKids = wKids.slice(0, n);
 
@@ -6347,6 +6362,7 @@ function extractCambiumTree(
       along: skA,
     },
     nodeState,
+    nodePlanned,
     nodeSunVis4,
     nodeEthylene,
     twigs,

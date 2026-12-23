@@ -154,6 +154,33 @@ const KEEP_THIN = [0.25, 0.6] as const;
 // The bare near tier can still cover part of a pixel with a fine ribbon.
 // Use the same lower bound for whole-band rejection and per-vertex fading.
 const BARE_RIBBON_FADE = [0.05, 0.14] as const;
+/**
+ * The wood of a spray, the twigs its leaves sit on, is 0.2 to 0.9 of a pixel across even from four metres. At its
+ * own width it lands on a pixel here and there: dots, and leaves that hang in the air. So where the colour pass can
+ * resolve a share of a pixel, wood under `TWIG_WOOD_PX` across is drawn that wide and covers its share of it, never
+ * less than `TWIG_WOOD_COVER`; under `TWIG_WOOD_FADE` of a pixel it fades out. (Chosen blind over the wood at its
+ * own width, over a least cover of 0.3, and over a darker bark.)
+ */
+const TWIG_WOOD_PX = 1;
+const TWIG_WOOD_COVER = 0.6;
+const TWIG_WOOD_FADE = [0.03, 0.08] as const;
+/** A spray's wood between the colour of its shoot (0) and its species' twig bark (1). */
+const TWIG_WOOD_BARK = 0.5;
+/**
+ * The width (pixels) under which a spray's twigs begin to drop out, whole, as they shrink with distance: at half of it
+ * half of them are drawn. A twig a tenth of a pixel across darkens what it crosses by a tenth, and drawn a pixel wide
+ * at `TWIG_WOOD_COVER` it darkens it six times that; drawn fainter it turns to a dot screen. So fewer are drawn. 0.6
+ * would keep the crown's darkness true and was judged worst blind on 15 of 16 oak and beech views (bare rods); 0.2
+ * was never worst, and best from a whole tree's distance and from 4 m, where none left grey screens (2026-12-23).
+ */
+const TWIG_WOOD_THIN = 0.2;
+/**
+ * The same for a hanging strand (a weeping birch's, a willow's, a eucalyptus's), which lies along hundreds of its
+ * like and closes into a screen where a broadleaf's twigs do not. On the birch 0.6 was best blind on 5 of 8 votes
+ * against 0.2, none and the old wood, and never worst; against 0.2 alone, bare and close, on 6 of 8 (2026-12-23).
+ * The willows and the eucalyptus were not judged.
+ */
+const TWIG_STRAND_THIN = 0.6;
 /** The least of the sky a stand leaves anywhere (engine.ts `standOn`). */
 const STAND_SKY = 0.22;
 /** Rows (vec4) a tree has in the shaders' list of trees. */
@@ -1162,6 +1189,7 @@ function buildTwigPrototypeBank(
       seed: 713 + si * 31,
       leafSet: scanned ? lSet : undefined,
       lobeDensity: dna.foliageLobeDensity ?? 0,
+      pairedTwigs: dna.phyllotaxis === "opposite",
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
     const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
@@ -2915,8 +2943,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // The host can change targets after culling. Only widen the raster
   // footprint when the actual colour pass can resolve fractional coverage.
   const uRibbonAA = uniform(0).onRenderUpdate(({ renderer }) =>
-    (renderer?.currentSamples ?? 0) > 1 && !show.leaves && !shadowPassActive ? 1 : 0,
+    (renderer?.currentSamples ?? 0) > 1 && !shadowPassActive ? 1 : 0,
   );
+  /** A spray's wood is widened to a pixel only where the colour pass can resolve a share of one. */
+  const uTwigAA = uniform(0).onRenderUpdate(({ renderer }) => ((renderer?.currentSamples ?? 0) > 1 && !shadowPassActive ? 1 : 0));
   /** `[startM, endM, voxelModeActive, 0]` for near Cambium -> far `webgpu-clusters` voxel handoff. */
   const uVoxelHandoff = uniform(new THREE.Vector4(58, 80, 0, 0));
   /** Main-camera world position used by `clusterWindBridge` to compute exact per-tree handoff weight. */
@@ -5845,7 +5875,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const radialDir = mix(radialDirBase, radStump, stumpRegion);
     const facingStump = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
 
-    // (Default width fade. Bare near ribbons get a coverage filter below.)
+    // (Default width fade. Near ribbons get a coverage filter below, where the colour pass has samples for it.)
     const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
@@ -6629,7 +6659,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const vw = cambiumVarTwigsR.element(vIdx);
         const tc = uint(vw.y);
         const spIdx = uint(vw.w);
-        const retention = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z;
+        // (A tree without leaves keeps its sprays for their wood: drawn to the middle distance, where it is under a tenth of a pixel.)
+        const leaflessHere = uDrawLeaves.lessThan(0.5).or(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.001));
         const f0 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)));
         const f1 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
         const dist = f0.w;
@@ -6643,7 +6674,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           uShadowImpostors.lessThan(0.5).and(f1.y.greaterThan(0.005)).and(dist.lessThan(72.0)),
           f1.z.mul(stay).greaterThan(0.005),
         );
-        If(active.and(tc.greaterThan(uint(0))).and(retention.greaterThan(0.001)), () => {
+        If(active.and(tc.greaterThan(uint(0))), () => {
           const stride = twigStrideFor(dist);
           const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
           const chunksNeeded = effTwigs.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
@@ -6657,7 +6688,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const asks = [
               select(inShadow, float(0), near0),
               select(inShadow, closeShadow, near1),
-              select(inShadow, float(1).sub(closeShadow), near2),
+              select(inShadow, float(1).sub(closeShadow), select(leaflessHere, float(0), near2)),
             ];
             asks.forEach((share, lod) => {
               atomicAdd(expandStateStore.element(uint(vw.z).mul(uint(3)).add(uint(2 + lod))), uint(float(effTwigs).mul(share).ceil()));
@@ -6780,7 +6811,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 const t1 = smoothstep(d1.add(4.5), d1.sub(4.5), dist);
                 const w0 = t0;
                 const w1 = max(float(0.0), min(float(1.0).sub(t0), t1));
-                const w2 = float(1.0).sub(t1);
+                const leafless = uDrawLeaves.lessThan(0.5).or(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.001));
+                const w2 = select(leafless, float(0.0), float(1.0).sub(t1));
                 If(w0.greaterThan(0.005), () => {
                   emitLod(0, finalScale.mul(sqrt(w0)), S14.x);
                 });
@@ -6833,13 +6865,23 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const S9v = T.srow(9);
       const retention = S9v.z;
       const keepSeason = smoothstep(float(1).sub(retention).sub(0.05), float(1).sub(retention).add(0.05), tw2.w.mul(0.88).add(0.04));
-      const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepSeason), step(float(0.001), retention));
+      // (Leaves go with the season, and with the host's switch; the wood they sat on stays.)
+      const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepSeason).mul(uDrawLeaves), float(1));
 
       const tScale = tw0.w.mul(inst.z).mul(keepVert);
       // (A far twig stands in for its thinned neighbours at up to twice its size: grown about its middle, not from
       // its foot, or the crown's outline grew with it.)
       const grownBy = max(inst.z, float(1)).sub(1).mul(tw0.w).mul(0.5).mul(keepVert);
-      const localP = pv0.xyz.mul(tScale).sub(vec3(0, 0, grownBy));
+      // A spray's wood carries its radius where a leaf carries its translucency (twigs.ts): a tube's, or, negative,
+      // a ribbon's, whose corners stand either side of its centre line and whose normal is its axis.
+      const isWood = float(1).sub(step(float(0.5), pv2.x));
+      const rTube = max(pv2.y, float(0)).mul(isWood);
+      const rRib = max(pv2.y.negate(), float(0)).mul(isWood);
+      // (The slot is a leaf's translucency, and on wood its radius: negative on a ribbon.)
+      const leafTrans = pv2.y.mul(float(1).sub(isWood));
+      const ribSign = pv0.w.mul(2).sub(1);
+      const ribSideL = normalize(cross(pv1.xyz, vec3(0, 1, 0)).add(vec3(1e-6, 0, 0)));
+      const localP = pv0.xyz.sub(ribSideL.mul(ribSign.mul(rRib))).mul(tScale).sub(vec3(0, 0, grownBy));
       const rotatedP = side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z));
 
       const intPacked = floor(tw4.w);
@@ -6855,12 +6897,39 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const baseWorld = toWorld(T, pFitted);
 
       const localN = side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z));
-      const rotN = normalize(dirToWorld(T, fit.normal(rotTwig(localN))));
+      const rotNOwn = normalize(dirToWorld(T, fit.normal(rotTwig(localN))));
       const rotLobeN = normalize(dirToWorld(T, fit.normal(rotTwig(tw4.xyz))));
+
+      // Wood under a pixel across is drawn a pixel across and covers its share of it (as the branch wood's
+      // ribbons, `uRibbonAA`): a tube swells along its normal, a ribbon stands across the line of sight.
+      const toEye0 = cameraPosition.sub(baseWorld);
+      const rWood = rTube.add(rRib).mul(tScale);
+      const pxWood = rWood.mul(2).mul(uPxPerM).div(max(length(toEye0), float(0.1)));
+      const hasWood = step(float(1e-6), rWood);
+      const growAA = clamp(float(TWIG_WOOD_PX).div(max(pxWood, float(1e-4))), 1, 24);
+      const growBy = mix(float(1), growAA, hasWood.mul(uTwigAA));
+      const ribAcross = normalize(cross(rotNOwn, toEye0).add(vec3(1e-6, 0, 0)));
+      const isRib = step(float(1e-6), rRib);
+      const rotN = normalize(mix(rotNOwn, cross(ribAcross, rotNOwn), isRib));
+      const woodOut = ribAcross.mul(ribSign.mul(rRib.mul(tScale).mul(growBy))).add(rotNOwn.mul(rTube.mul(tScale).mul(growBy.sub(1))));
+      const woodCover = mix(
+        float(1),
+        clamp(pxWood.div(TWIG_WOOD_PX), TWIG_WOOD_COVER, 1).mul(smoothstep(float(TWIG_WOOD_FADE[0]), float(TWIG_WOOD_FADE[1]), pxWood)),
+        step(float(1.0001), growBy),
+      );
+
+      // A spray's thin twigs drop out whole as they shrink (`TWIG_WOOD_THIN`): each from its own width on, by its
+      // shoot's number and its spray's, so that the axis they leave is the last to go.
+      // (A hanging strand's number is one more: it goes sooner, `TWIG_STRAND_THIN`.)
+      const stemTold = max(pv2.w.negate(), float(0));
+      const stemNo = fract(stemTold);
+      const stemTurn = mix(fract(stemNo.add(tw2.w.mul(7.31))), stemNo, step(stemNo, float(0.03)));
+      const thinUnder = mix(float(TWIG_WOOD_THIN), float(TWIG_STRAND_THIN), step(float(1), stemTold));
+      const woodKept = mix(float(1), step(stemTurn, clamp(pxWood.div(thinUnder), 0, 1)), step(float(1e-6), stemTold).mul(uTwigAA));
 
       const flutterAmp = clamp(uWind.z.div(9.0), 0.05, 1.3).mul(pv2.w).mul(pv2.x);
       const flutterWave = sin(uTime.mul(6.4).add(dot(baseWorld.xz, vec2(4.3, 5.9))).add(tw2.w.mul(23.0)).add(pv2.z.mul(11.0)));
-      const displaced = baseWorld.add(rotN.mul(flutterWave.mul(flutterAmp).mul(0.022)).mul(setup.instanced ? inst.z : float(1)));
+      const displaced = baseWorld.add(rotNOwn.mul(flutterWave.mul(flutterAmp).mul(0.022)).mul(setup.instanced ? inst.z : float(1))).add(woodOut);
 
       const f1 = treeFrameR.element(T.id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
       const twigShares = setup.instanced ? vec2(float(0), f1.x.mul(float(1).sub(f1.w)))
@@ -6891,7 +6960,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const leafColV = S0v.xyz.mul(T.r2.xyz);
       // (Autumn is the species' colour alone, whatever its picture keeps of its own in summer.)
       const leafGainV = mix(vec3(1.14), leafColV.mul(1.12).div(max(S12v.xyz, vec3(0.04))), max(S13v.w, S9v.w)).mul(varMul);
-      const twigWoodColV = mix(S1v.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
+      const twigWoodColV = mix(S1v.xyz, twigBarkColor(T.srow(10)), float(TWIG_WOOD_BARK));
       const auxColV = select(pv2.x.greaterThan(0.5), S13v.xyz, twigWoodColV);
       const leafLayerV = S12v.w;
       // (A card out of flower is drawn without its blossom: each by its own number, as many of them as `bloom` says.)
@@ -6902,6 +6971,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       mat.positionNode = hoisted(T, displaced, [bw.early]);
 
       const tag = tierMode === 0 ? "Near" : "Far";
+      // (A leaf's share is all of it: it is cut out below, not blended.)
+      mat.alphaToCoverage = true;
+      // (A twig that drops out part of the way along ends there, cleanly: its fading end would be dithered to dots.)
+      mat.opacityNode = varying(woodCover, `vCbTwig${tag}WoodCover`).mul(step(float(0.5), varying(woodKept, `vCbTwig${tag}WoodKept`)));
       const vUvShares = varying(vec4(pv0.w, pv1.w, twigShares.x, twigShares.y), `vCbTwig${tag}UvShares`);
       const vWorldMask = varying(vec4(displaced.x, displaced.y, displaced.z, pv2.x), `vCbTwig${tag}WorldMask`);
       const airAdd = world.air ? intoAir(vec3(0), displaced) : null;
@@ -6912,7 +6985,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const rotSide = normalize(dirToWorld(T, fit.radial(rotTwig(side))));
         const rotFwd = normalize(dirToWorld(T, fit.radial(rotTwig(fwd))));
         const vLight = varying(vec4(skyAoV, baseSunVisV, scatterTermV, clumpShade), "vCbTwigNearLight");
-        const vNrmTrans = varying(vec4(rotN.x, rotN.y, rotN.z, pv2.y), "vCbTwigNearNrmTrans");
+        const vNrmTrans = varying(vec4(rotN.x, rotN.y, rotN.z, leafTrans), "vCbTwigNearNrmTrans");
         const vSideLayer = varying(vec4(rotSide.x, rotSide.y, rotSide.z, leafLayerV), "vCbTwigNearSideLayer");
         const vFwd = varying(rotFwd, "vCbTwigNearFwd");
         const vLobe = varying(rotLobeN, "vCbTwigNearLobe");
@@ -6989,7 +7062,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const skyFactorV = shootSky(skyAoV, clumpShade, pv2.x);
         const skyDepthV = mix(float(0.74), float(1.0), smoothstep(float(0.06), float(0.70), skyAoV));
         const skyFactorScaledV = skyFactorV.mul(skyDepthV);
-        const skyThroughV = transmittedSky(skyAoV, geomNV.y, pv2.y, snowHereV, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAoV));
+        const skyThroughV = transmittedSky(skyAoV, geomNV.y, leafTrans, snowHereV, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAoV));
         const lobeNdlV = clamp(dot(rotLobeN, uSun).mul(0.5).add(0.5), 0, 1);
         const ndlV = clamp(dot(macroNV, uSun).mul(0.68).add(dot(geomNV, uSun).mul(0.32)).mul(0.92).add(0.08), 0, 1);
         const directLitBaseV = ndlV.mul(mix(float(0.02), float(1.20), pow(baseSunVisV, float(1.14)))).mul(clamp(clumpShade, 0.32, 1.14));
@@ -6999,7 +7072,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const thruV = max(dot(geomNV, uSun).negate(), float(0)).mul(0.42).add(backAlignV.mul(0.95));
         const extraSunTermV = pow(baseSunVisV, float(0.85))
           .mul(scatterTermV)
-          .add(thruV.mul(pv2.y).mul(mix(float(0.15), float(1.0), baseSunVisV)).mul(0.56));
+          .add(thruV.mul(leafTrans).mul(mix(float(0.15), float(1.0), baseSunVisV)).mul(0.56));
 
         const halfVV = normalize(uSun.add(toEyeV));
         const glossV = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHereV.mul(0.85)));
@@ -7451,7 +7524,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         // sits on. Left out, the picture of a birch or a spruce was up to twice as bright as the tree.)
         const ownShade = mix(float(1), clamp(hung.y.div(1.12).mul(2.35).add(0.74), 0.32, 1.14).div(0.74), float(0.6));
         const viewDir = tslHemiOctToDir(float(cellIdx.mod(uint(impLayout.grid))).add(0.5).div(impLayout.grid), float(cellIdx.div(uint(impLayout.grid))).add(0.5).div(impLayout.grid));
-        const leafN = facingNormal(side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z)), viewDir);
+        // (A ribbon of wood keeps its axis where its normal was: its face is across that, as it was baked before.)
+        const ribBake = step(pv2.x, float(0.5)).mul(step(pv2.y, float(-1e-6)));
+        const nBake = mix(pv1.xyz, cross(normalize(cross(pv1.xyz, vec3(0, 1, 0)).add(vec3(1e-6, 0, 0))), pv1.xyz), ribBake);
+        const leafN = facingNormal(side.mul(nBake.x).add(upVec.mul(nBake.y)).add(fwd.mul(nBake.z)), viewDir);
         const lobeN = cambiumTwigState.cambiumTwigsR.element(gTwig.add(uint(4))).xyz;
         const nVar = normalize(mix(leafN, lobeN, float(0.46)));
         const skyVol = sampleCambiumVol(v, tw0.xyz, vec4(0.25, 0.25, 0.25, 0.25));
@@ -8646,7 +8722,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   let gustPhase = 0;
   const syncCambiumTwigVisibility = () => {
     if (!cambiumTwigState) return;
-    const twigsOn = activeN > 0 && show.leaves && !shadowImpostorsActive;
+    const twigsOn = activeN > 0 && !shadowImpostorsActive;
     for (const tm of cambiumTwigState.meshes) {
       tm.mesh.visible =
         twigsOn &&
@@ -9371,7 +9447,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
       }
 
-      const twigsOn = Boolean(cambiumTwigState && show.leaves && !shadowImpostorsActive && (!setup.instanced || (!shadowPassActive && show.near)));
+      const twigsOn = Boolean(cambiumTwigState && !shadowImpostorsActive && (!setup.instanced || (!shadowPassActive && show.near)));
       if (cambiumTwigState) {
         uShadowPass.value = shadowPassActive ? 1 : 0;
         uShadowImpostors.value = shadowImpostorsActive ? 1 : 0;

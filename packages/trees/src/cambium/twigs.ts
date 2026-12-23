@@ -14,12 +14,34 @@ export interface TwigPrototype {
   position: Float32Array;
   normal: Float32Array;
   uv: Float32Array;
-  /** `[isLeaf (0 wood / 1 leaf), translucency, leafVariation, flutterWeight]` */
+  /**
+   * `[isLeaf (0 wood / 1 leaf), translucency, leafVariation, flutterWeight]`. On wood the second is its radius (m), by
+   * which the engine draws wood under a pixel across a pixel wide: positive on a tube, and negative on a ribbon, whose
+   * `normal` is its axis (its two edges stand the radius to either side of it, across the axis and the up direction).
+   * And on wood the fourth, where negative, is minus its shoot's number in (0, 1) (`StemPath.keep`), by which the
+   * engine drops a spray's thin twigs whole as they shrink with distance, and one more on a hanging strand, which
+   * goes sooner; wood with a fourth of 0 or more always stays.
+   */
   aLeafMeta: Float32Array;
   index: Uint16Array;
   vertexCount: number;
   triangleCount: number;
   baseStemRadius: number;
+  /** The centre lines of the spray's wood, by which its reduced forms draw it as ribbons. Not cooked. */
+  stems?: readonly StemPath[];
+}
+
+/** The number of a spray's axis, which is drawn for as long as any of its wood is. */
+const STEM_KEPT = 0.02;
+
+/** A shoot's centre line through `pts`, and its radius at each (m). */
+export interface StemPath {
+  pts: V3[];
+  radii: number[];
+  /** Its number in (0, 1) for thinning at a distance (`aLeafMeta`); none: always drawn. */
+  keep?: number;
+  /** A hanging strand, which thins sooner: told as its number and one more. */
+  soon?: boolean;
 }
 
 export interface TwigBuildOptions {
@@ -30,6 +52,8 @@ export interface TwigBuildOptions {
   leafSet?: LeafSet;
   variantIndex?: number;
   lobeDensity?: number;
+  /** A broadleaf's side twigs leave its shoot in pairs (maples, ashes: opposite leaves), not one by one. */
+  pairedTwigs?: boolean;
 }
 
 type V3 = [number, number, number];
@@ -49,6 +73,7 @@ class MeshAcc {
   uv: number[] = [];
   meta: number[] = [];
   idx: number[] = [];
+  stems: StemPath[] = [];
 
   addVertex(p: V3, n: V3, u: number, v: number, isLeaf: number, trans: number, varId: number, flutter: number): number {
     const k = this.pos.length / 3;
@@ -77,6 +102,7 @@ function addStemSegment(
   flutter0: number,
   flutter1: number,
 ): void {
+  acc.stems.push({ pts: [p0, p1], radii: [r0, r1] });
   const dir = norm(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
   const ref: V3 = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
   const u = norm(...cross(ref, dir));
@@ -90,10 +116,10 @@ function addStemSegment(
     const sn = Math.sin(a);
     const n: V3 = [u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn];
     ring0.push(
-      acc.addVertex([p0[0] + n[0] * r0, p0[1] + n[1] * r0, p0[2] + n[2] * r0], n, s / sides, 0, 0, 0, varId, flutter0),
+      acc.addVertex([p0[0] + n[0] * r0, p0[1] + n[1] * r0, p0[2] + n[2] * r0], n, s / sides, 0, 0, r0, varId, flutter0),
     );
     ring1.push(
-      acc.addVertex([p1[0] + n[0] * r1, p1[1] + n[1] * r1, p1[2] + n[2] * r1], n, s / sides, 1, 0, 0, varId, flutter1),
+      acc.addVertex([p1[0] + n[0] * r1, p1[1] + n[1] * r1, p1[2] + n[2] * r1], n, s / sides, 1, 0, r1, varId, flutter1),
     );
   }
   for (let s = 0; s < sides; s++) {
@@ -101,6 +127,118 @@ function addStemSegment(
     acc.addTri(ring0[s], ring1[s], ring1[sn]);
     acc.addTri(ring0[s], ring1[sn], ring0[sn]);
   }
+}
+
+/**
+ * A shoot of wood through `pts`, each with its radius: one tube of `sides`, whose rings are shared by the segments
+ * that meet at them, so that a bend in a twig costs a ring and not a tube. `keep` is the shoot's number for thinning at
+ * a distance (`aLeafMeta`): `STEM_KEPT` for the axis a spray's other wood leaves, any other in (0, 1] for the rest.
+ */
+function addStemPath(acc: MeshAcc, pts: V3[], radii: number[], sides: number, varId: number, keep: number, soon = false): void {
+  acc.stems.push({ pts, radii, keep, soon });
+  const told = -(keep + (soon ? 1 : 0));
+  let before: number[] = [];
+  for (let k = 0; k < pts.length; k++) {
+    const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], p = pts[k], r = radii[k];
+    const dir = norm(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const u = norm(...cross(Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], dir));
+    const w = cross(dir, u);
+    const along = k / (pts.length - 1), ring: number[] = [];
+    for (let s = 0; s < sides; s++) {
+      const turn = (s / sides) * Math.PI * 2, cs = Math.cos(turn), sn = Math.sin(turn);
+      const n: V3 = [u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn];
+      ring.push(acc.addVertex([p[0] + n[0] * r, p[1] + n[1] * r, p[2] + n[2] * r], n, s / sides, along, 0, r, varId, told));
+    }
+    for (let s = 0; k && s < sides; s++) {
+      const next = (s + 1) % sides;
+      acc.addTri(before[s], ring[s], ring[next]);
+      acc.addTri(before[s], ring[next], before[next]);
+    }
+    before = ring;
+  }
+}
+
+/** The point at `t` of the curve that leaves `a`, passes `through` at its middle and ends at `b`. */
+function bowed(a: V3, through: V3, b: V3, t: number): V3 {
+  const s = 1 - t;
+  return [0, 1, 2].map(j => s * s * a[j] + 2 * s * t * (2 * through[j] - 0.5 * (a[j] + b[j])) + t * t * b[j]) as V3;
+}
+
+/**
+ * The wood of a broadleaf's leafy shoot: its axis from the foot to its tip by way of `mid`, and a side twig to each of
+ * `ends`, where the shoot's leaves stand in rosettes. Real side twigs leave one by one, each from its own node, the
+ * axis giving a little to the other side at each (or in pairs from a straight axis, where the leaves are opposite);
+ * they leave wide and bend toward the tip, no two alike, and wood runs out to where the last leaves sit. Returns the
+ * middle of each twig, for the leaves that sit along it.
+ */
+function leafyShootWood(
+  acc: MeshAcc, rng: Random, mid: V3, tip: V3, ends: readonly { to: V3; from: number; side: number }[], length: number, r: number, paired: boolean,
+): V3[] {
+  const onAxis = (f: number): V3 => {
+    const z = f * length, k = z < mid[2] ? z / mid[2] : (z - mid[2]) / (tip[2] - mid[2]);
+    return z < mid[2] ? [mid[0] * k, mid[1] * k, z] : lerpV3(mid, tip, k);
+  };
+  const order = ends.map((_, i) => i).sort((i, j) => ends[i].from - ends[j].from);
+  const axis: V3[] = [[0, 0, 0]], girth = [r], nodeOf: number[] = [];
+  for (const i of order) {
+    const { from, side } = ends[i], last = axis[axis.length - 1];
+    const at = onAxis(from);
+    // (A pair shares its node.)
+    if (paired && at[2] - last[2] < 0.03 * length && axis.length > 1) {
+      nodeOf[i] = axis.length - 1;
+      continue;
+    }
+    if (!paired) at[0] -= side * rng.range(0.003, 0.011);
+    at[1] += rng.range(-0.006, 0.006);
+    nodeOf[i] = axis.length;
+    axis.push(at);
+    girth.push(r * (1 - 0.62 * from));
+  }
+  // (The leading shoot beyond the last twig is not a ruler either.)
+  const last = axis[axis.length - 1], tail = lerpV3(last, tip, rng.range(0.4, 0.6));
+  axis.push([tail[0] + rng.range(-0.02, 0.02), tail[1] + rng.range(-0.005, 0.02), tail[2]], tip);
+  girth.push(0.5 * (girth[girth.length - 1] + 0.3 * r), 0.3 * r);
+  addStemPath(acc, axis, girth, 3, 0.15, STEM_KEPT);
+
+  const middles: V3[] = [];
+  for (const [i, { to, side }] of ends.entries()) {
+    const a = axis[nodeOf[i]], reach = Math.hypot(to[0] - a[0], to[1] - a[1], to[2] - a[2]);
+    const dir = norm(to[0] - a[0], to[1] - a[1], to[2] - a[2]);
+    // Out from the axis, square to the twig's own line: the way it bows.
+    const out = norm(side - dir[0] * side * dir[0], -dir[1] * side * dir[0], -dir[2] * side * dir[0]);
+    const bow = reach * rng.range(0.06, 0.13), rise = reach * rng.range(-0.03, 0.06);
+    const through: V3 = [0.5 * (a[0] + to[0]) + out[0] * bow, 0.5 * (a[1] + to[1]) + out[1] * bow + rise, 0.5 * (a[2] + to[2]) + out[2] * bow];
+    const kink = reach * rng.range(0.008, 0.02) * (rng.next() < 0.5 ? -1 : 1);
+    const pts: V3[] = [a, bowed(a, through, to, 0.3), bowed(a, through, to, 0.66), to];
+    pts[1] = [pts[1][0] + out[0] * kink, pts[1][1] + rng.range(-0.01, 0.01), pts[1][2] + out[2] * kink];
+    pts[2] = [pts[2][0] - out[0] * kink, pts[2][1] + rng.range(-0.01, 0.01), pts[2][2] - out[2] * kink];
+    const foot = 0.6 * girth[nodeOf[i]];
+    addStemPath(acc, pts, [foot, 0.75 * foot, 0.52 * foot, 0.34 * foot], 3, 0.15, rng.range(0.05, 0.99));
+    middles.push(bowed(a, through, to, 0.5));
+  }
+  return middles;
+}
+
+/**
+ * The wood of a hanging strand through `pts`, to its last leaf: a curve, with a point more in each long span, thinning
+ * from `r` to a quarter of it. Returns the curve, for the leaves that hang from it.
+ */
+function strandWood(acc: MeshAcc, rng: Random, pts: V3[], r: number, varId: number, keep: number): V3[] {
+  const path: V3[] = [pts[0]];
+  for (let k = 1; k < pts.length; k++) {
+    const a = pts[k - 1], b = pts[k], span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (span > 0.2) path.push([0.5 * (a[0] + b[0]) + rng.range(-0.03, 0.03) * span, 0.5 * (a[1] + b[1]) + rng.range(0.01, 0.05) * span, 0.5 * (a[2] + b[2])]);
+    path.push(b);
+  }
+  addStemPath(acc, path, path.map((_, k) => r * (1 - 0.74 * k / (path.length - 1))), 3, varId, keep, true);
+  return path;
+}
+
+/** The point of `path`, which runs along +Z, at `z`. */
+function atZ(path: V3[], z: number): V3 {
+  let k = 1;
+  while (k < path.length - 1 && path[k][2] < z) k++;
+  return lerpV3(path[k - 1], path[k], clamp((z - path[k - 1][2]) / (path[k][2] - path[k - 1][2]), 0, 1));
 }
 
 interface BladeStyle {
@@ -506,17 +644,34 @@ function rotateAroundAxis(v: V3, axis: V3, angle: number): V3 {
 function stemRibbon(acc: MeshAcc, a: V3, b: V3, base: number, tip: number): void {
   const axis = norm(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
   const side = norm(...cross(axis, [0, 1, 0]));
-  const up = cross(side, axis);
   const start = acc.pos.length / 3;
   for (const end of [0, 1]) {
     const p = end ? b : a, r = end ? tip : base;
     for (const sign of [-1, 1]) {
       const q: V3 = [p[0]+sign*r*side[0], p[1]+sign*r*side[1], p[2]+sign*r*side[2]];
-      acc.addVertex(q, up, (sign+1)/2, end, 0, 0, 0.2, 0.05 + 0.45*p[2]);
+      acc.addVertex(q, axis, (sign+1)/2, end, 0, -r, 0.2, 0.05 + 0.45*p[2]);
     }
   }
   acc.addTri(start, start+1, start+3);
   acc.addTri(start, start+3, start+2);
+}
+
+/** A shoot's centre line as a ribbon through a few of its points: the first, the last, and as many between as `keep` has. */
+function stemRibbonPath(acc: MeshAcc, stem: StemPath, keep: number): void {
+  const n = stem.pts.length, count = Math.min(n, Math.max(2, keep));
+  let before: [number, number] | undefined;
+  for (let c = 0; c < count; c++) {
+    const k = Math.round((c * (n - 1)) / (count - 1)), kBefore = Math.round((Math.max(0, c - 1) * (n - 1)) / (count - 1)), kAfter = Math.round((Math.min(count - 1, c + 1) * (n - 1)) / (count - 1));
+    const p = stem.pts[k], a = stem.pts[kBefore], b = stem.pts[kAfter], r = stem.radii[k];
+    const axis = norm(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const side = norm(...cross(axis, [0, 1, 0]));
+    const pair = [-1, 1].map(sign => acc.addVertex([p[0] + sign * r * side[0], p[1] + sign * r * side[1], p[2] + sign * r * side[2]], axis, (sign + 1) / 2, c / (count - 1), 0, -r, 0.2, stem.keep ? -(stem.keep + (stem.soon ? 1 : 0)) : 0.2)) as [number, number];
+    if (before) {
+      acc.addTri(before[0], before[1], pair[1]);
+      acc.addTri(before[0], pair[1], pair[0]);
+    }
+    before = pair;
+  }
 }
 
 // Camber moves the surface under the scanned petiole, especially on
@@ -689,6 +844,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       const isLanceBouquet = lobeOpt > 0 && leafCm >= 15;
       if (isLanceBouquet) {
         const bouquetLen = 0.92;
+        const wood = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197) ^ 0x51ab7e);
         const strands: V3[][] = [];
         for (let s = 0; s < 3; s++) {
           const az = (s * Math.PI * 2) / 3 + (vIdx * 0.72) + rng.range(-0.18, 0.18);
@@ -698,11 +854,8 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           const p1: V3 = [ca * rad * 0.72, sa * rad * 0.72, bouquetLen * 0.34];
           const p2: V3 = [ca * rad * 1.02, sa * rad * 1.02, bouquetLen * 0.68];
           const p3: V3 = [ca * rad * 0.78, sa * rad * 0.78, bouquetLen * (0.94 + 0.08 * (s === 0 ? 1 : 0))];
-          const pStemEnd = lerpV3(p2, p3, 0.45);
-          addStemSegment(acc, s === 0 ? [0, 0, 0] : p0, p1, rBase * (s === 0 ? 0.95 : 0.68), rBase * 0.56, 3, 0.2, 0.15, 0.42);
-          addStemSegment(acc, p1, p2, rBase * 0.56, rBase * 0.40, 3, 0.2, 0.42, 0.70);
-          addStemSegment(acc, p2, pStemEnd, rBase * 0.40, rBase * 0.26, 3, 0.2, 0.70, 0.92);
-          strands.push([p0, p1, p2, p3]);
+          // (The second and third leave the first, a little way up it.)
+          strands.push(strandWood(acc, wood, [s === 0 ? [0, 0, 0] : atZ(strands[0], p0[2]), p1, p2, p3], rBase * (s === 0 ? 0.95 : 0.68), 0.2, s === 0 ? STEM_KEPT : wood.range(0.05, 0.99)));
         }
         const totalLeaves = 36;
         for (let i = 0; i < totalLeaves; i++) {
@@ -710,8 +863,8 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           const pts = strands[strandIdx];
           const sp = pickSprite(i * 2 + strandIdx);
           const f = (Math.floor(i / 3) + 0.5) / (totalLeaves / 3);
-          const seg = Math.min(2, Math.floor(f * 3));
-          const lf = f * 3 - seg;
+          const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)));
+          const lf = f * (pts.length - 1) - seg;
           const a = pts[seg], b = pts[seg + 1];
           const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
           const az = i * 2.399963 + rng.range(-0.22, 0.22);
@@ -728,27 +881,20 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       const c1: V3 = [0.02 * waveSign, 0.02, 0.44];
       const c2: V3 = [-0.02 * waveSign, 0.0, 0.96];
       const c3: V3 = [0.01 * waveSign, -0.02, 1.52];
-      const c3Stem: V3 = [0.01 * waveSign, -0.015, 1.20];
       const l0: V3 = [-0.04, 0.01, 0.14];
       const l1: V3 = [-latSplay, 0.02, 0.52];
       const l2: V3 = [-latSplay * 1.06, 0.0, 0.94];
       const l3: V3 = [-latSplay * 0.88, -0.03, 1.32];
-      const l3Stem: V3 = [-latSplay * 0.88, -0.02, 1.04];
       const r0: V3 = [0.04, 0.0, 0.18];
       const r1: V3 = [latSplay, -0.01, 0.54];
       const r2: V3 = [latSplay * 1.04, -0.02, 0.90];
       const r3: V3 = [latSplay * 0.85, -0.04, 1.20];
-      const r3Stem: V3 = [latSplay * 0.85, -0.03, 0.94];
 
-      addStemSegment(acc, [0, 0, 0], c1, rBase, rBase * 0.78, 4, 0.2, 0.1, 0.35);
-      addStemSegment(acc, c1, c2, rBase * 0.78, rBase * 0.56, 3, 0.2, 0.35, 0.65);
-      addStemSegment(acc, c2, c3Stem, rBase * 0.56, rBase * 0.32, 3, 0.2, 0.65, 0.95);
-      addStemSegment(acc, l0, l1, rBase * 0.64, rBase * 0.48, 3, 0.2, 0.2, 0.45);
-      addStemSegment(acc, l1, l2, rBase * 0.48, rBase * 0.36, 3, 0.2, 0.45, 0.72);
-      addStemSegment(acc, l2, l3Stem, rBase * 0.36, rBase * 0.26, 3, 0.2, 0.72, 0.92);
-      addStemSegment(acc, r0, r1, rBase * 0.62, rBase * 0.46, 3, 0.2, 0.2, 0.45);
-      addStemSegment(acc, r1, r2, rBase * 0.46, rBase * 0.34, 3, 0.2, 0.45, 0.70);
-      addStemSegment(acc, r2, r3Stem, rBase * 0.34, rBase * 0.24, 3, 0.2, 0.70, 0.88);
+      // Each strand is wood to its last leaf, the side strands leaving the middle one; its leaves hang from the curve.
+      const wood = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197) ^ 0x51ab7e);
+      const centre = strandWood(acc, wood, [[0, 0, 0], c1, c2, c3], rBase, 0.2, STEM_KEPT);
+      const left = strandWood(acc, wood, [atZ(centre, l0[2]), l1, l2, l3], rBase * 0.64, 0.2, wood.range(0.05, 0.99));
+      const right = strandWood(acc, wood, [atZ(centre, r0[2]), r1, r2, r3], rBase * 0.62, 0.2, wood.range(0.05, 0.99));
 
       const populateStrand = (pts: V3[], count: number, idxOff: number, upTilt: V3) => {
         for (let i = 0; i < count; i++) {
@@ -780,9 +926,9 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           );
         }
       };
-      populateStrand([[0, 0, 0], c1, c2, c3], 26, 0, [0, 0.94, -0.1]);
-      populateStrand([l0, l1, l2, l3], 15, 7, [-0.18, 0.92, -0.1]);
-      populateStrand([r0, r1, r2, r3], 15, 15, [0.18, 0.92, -0.1]);
+      populateStrand(centre, 26, 0, [0, 0.94, -0.1]);
+      populateStrand(left, 15, 7, [-0.18, 0.92, -0.1]);
+      populateStrand(right, 15, 15, [0.18, 0.92, -0.1]);
       }
     } else if (form === "broad-ovate" && droop >= 0.40) {
       // Airy 3-strand pendulous birch branchlet veil cascading off ascending white boughs
@@ -792,24 +938,19 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       const c1: V3 = [0.02 * waveSign, -0.04, 0.36];
       const c2: V3 = [-0.02 * waveSign, -0.14, 0.72];
       const c3: V3 = [0.01 * waveSign, -0.26, shootLen];
-      const cStemEnd = lerpV3(c2, c3, 0.35);
       const l0: V3 = [-0.03, -0.01, 0.16];
       const l1: V3 = [-lat, -0.08, 0.50];
       const l2: V3 = [-lat * 1.05, -0.22, 0.86];
-      const lStemEnd = lerpV3(l1, l2, 0.72);
       const r0: V3 = [0.03, -0.01, 0.18];
       const r1: V3 = [lat, -0.10, 0.52];
       const r2: V3 = [lat * 1.02, -0.24, 0.84];
-      const rStemEnd = lerpV3(r1, r2, 0.70);
 
+      // Each strand is wood to its last leaf, the side strands leaving the middle one; its leaves hang from the curve.
       const twigR = rBase * 0.60;
-      addStemSegment(acc, [0, 0, 0], c1, twigR, twigR * 0.74, 4, 0.15, 0.1, 0.35);
-      addStemSegment(acc, c1, c2, twigR * 0.74, twigR * 0.52, 3, 0.15, 0.35, 0.65);
-      addStemSegment(acc, c2, cStemEnd, twigR * 0.52, twigR * 0.32, 3, 0.15, 0.65, 0.90);
-      addStemSegment(acc, l0, l1, twigR * 0.58, twigR * 0.40, 3, 0.15, 0.2, 0.45);
-      addStemSegment(acc, l1, lStemEnd, twigR * 0.40, twigR * 0.26, 3, 0.15, 0.45, 0.78);
-      addStemSegment(acc, r0, r1, twigR * 0.56, twigR * 0.38, 3, 0.15, 0.2, 0.45);
-      addStemSegment(acc, r1, rStemEnd, twigR * 0.38, twigR * 0.25, 3, 0.15, 0.45, 0.76);
+      const wood = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197) ^ 0x51ab7e);
+      const centre = strandWood(acc, wood, [[0, 0, 0], c1, c2, c3], twigR, 0.15, STEM_KEPT);
+      const left = strandWood(acc, wood, [atZ(centre, l0[2]), l1, l2], twigR * 0.58, 0.15, wood.range(0.05, 0.99));
+      const right = strandWood(acc, wood, [atZ(centre, r0[2]), r1, r2], twigR * 0.56, 0.15, wood.range(0.05, 0.99));
 
       const populateBirch = (pts: V3[], count: number, idxOff: number) => {
         for (let i = 0; i < count; i++) {
@@ -841,9 +982,9 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           );
         }
       };
-      populateBirch([[0, 0, 0], c1, c2, c3], 20, 0);
-      populateBirch([l0, l1, l2], 12, 5);
-      populateBirch([r0, r1, r2], 12, 11);
+      populateBirch(centre, 20, 0);
+      populateBirch(left, 12, 5);
+      populateBirch(right, 12, 11);
     } else {
       // Shingled plagiotropic solar monolayer: flatter leaf pads with 10-15% crisp sky pinholes
       const isPalmate = form === "broad-palmate";
@@ -853,22 +994,22 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
 
       const mid: V3 = [skewX * 0.4, 0.012 + liftY * 0.5, shootLen * 0.48];
       const tip: V3 = [0.02 + skewX, 0.022 + liftY, shootLen];
-      const forkA: V3 = [-0.40 + skewX * 0.4, 0.03, shootLen * 0.66];
-      const forkB: V3 = [0.40 + skewX * 0.4, -0.01 + liftY, shootLen * 0.64];
-      const forkC: V3 = [-0.25 + skewX * 0.5, 0.07 + liftY, shootLen * 0.90];
-      const forkD: V3 = [0.25 + skewX * 0.5, 0.06 + liftY, shootLen * 0.88];
-      const forkE: V3 = [-0.28, -0.01, shootLen * 0.36];
-      const forkF: V3 = [0.26, 0.03, shootLen * 0.40];
+      // Where each side twig leaves the axis, as a share of its length, and where its rosette of leaves stands. One by
+      // one each twig has its own node, the nodes unevenly apart, and its leaves move half as far as its foot did.
+      const paired = options?.pairedTwigs === true;
+      const wood = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197) ^ 0x51ab7e);
+      const twig = (x: number, y: number, z: number, was: number, from: number, side: number) => {
+        const at = paired ? was : from + wood.range(-0.015, 0.015), far = paired ? 1 : wood.range(0.88, 1.12);
+        return { to: [x * far + skewX * 0.4, y + (paired ? 0 : wood.range(-0.03, 0.03)), shootLen * (z + 0.5 * (at - was) + (far - 1) * (z - was))] as V3, from: at, side };
+      };
+      const twigs = [
+        twig(-0.40, 0.03, 0.66, 0.28, 0.33, -1), twig(0.40, -0.01 + liftY, 0.64, 0.28, 0.39, 1),
+        twig(-0.25 + skewX * 0.1, 0.07 + liftY, 0.90, 0.48, 0.52, -1), twig(0.25 + skewX * 0.1, 0.06 + liftY, 0.88, 0.48, 0.60, 1),
+        twig(-0.28 - skewX * 0.4, -0.01, 0.36, 0.18, 0.10, -1), twig(0.26 - skewX * 0.4, 0.03, 0.40, 0.18, 0.20, 1),
+      ];
+      const [forkA, forkB, forkC, forkD, forkE, forkF] = twigs.map(w => w.to);
       const twigR = rBase * 0.68;
-
-      addStemSegment(acc, [0, 0, 0], mid, twigR, twigR * 0.72, 4, 0.15, 0.05, 0.25);
-      addStemSegment(acc, mid, lerpV3(mid, tip, 0.48), twigR * 0.72, twigR * 0.42, 4, 0.15, 0.25, 0.5);
-      addStemSegment(acc, [0, 0.008, shootLen * 0.26], lerpV3([0, 0.008, shootLen * 0.26], forkA, 0.58), twigR * 0.58, twigR * 0.34, 3, 0.15, 0.2, 0.48);
-      addStemSegment(acc, [0, 0.008, shootLen * 0.30], lerpV3([0, 0.008, shootLen * 0.30], forkB, 0.58), twigR * 0.58, twigR * 0.34, 3, 0.15, 0.22, 0.48);
-      addStemSegment(acc, mid, lerpV3(mid, forkC, 0.52), twigR * 0.48, twigR * 0.28, 3, 0.15, 0.28, 0.52);
-      addStemSegment(acc, mid, lerpV3(mid, forkD, 0.52), twigR * 0.48, twigR * 0.28, 3, 0.15, 0.28, 0.52);
-      addStemSegment(acc, [0, 0.006, shootLen * 0.16], lerpV3([0, 0.006, shootLen * 0.16], forkE, 0.65), twigR * 0.46, twigR * 0.26, 3, 0.15, 0.12, 0.38);
-      addStemSegment(acc, [0, 0.008, shootLen * 0.20], lerpV3([0, 0.008, shootLen * 0.20], forkF, 0.65), twigR * 0.44, twigR * 0.25, 3, 0.15, 0.14, 0.40);
+      const [alongA, alongB] = leafyShootWood(acc, wood, mid, tip, twigs, shootLen, twigR, paired);
 
       const mounts: { p: V3; d: V3; up: V3; f: number; sc: number }[] = [
         // Terminal convex crown dome + forward skirt
@@ -896,15 +1037,15 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
         { p: forkA, d: [-0.46, 0.08 - 0.18 * droop, 0.86], up: [-0.24, 0.88, 0.30], f: 0.80, sc: 0.98 },
         { p: forkA, d: [-0.66, 0.20 - 0.14 * droop, 0.52], up: [-0.36, 0.90, 0.08], f: 0.76, sc: 0.94 },
         { p: [forkA[0], forkA[1] - 0.05, forkA[2]], d: [-0.74, -0.28 - 0.18 * droop, 0.56], up: [-0.48, 0.74, 0.32], f: 0.68, sc: 0.92 },
-        { p: [-0.20, 0.02, shootLen * 0.48], d: [-0.90, -0.04 - 0.16 * droop, 0.22], up: [-0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
-        { p: [-0.20, -0.04, shootLen * 0.48], d: [-0.84, -0.28 - 0.16 * droop, 0.32], up: [-0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
+        { p: alongA, d: [-0.90, -0.04 - 0.16 * droop, 0.22], up: [-0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
+        { p: [alongA[0], alongA[1] - 0.06, alongA[2]], d: [-0.84, -0.28 - 0.16 * droop, 0.32], up: [-0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
         // Rosette B (right flanking billowing skirt)
         { p: forkB, d: [0.92, -0.08 - 0.18 * droop, 0.36], up: [0.50, 0.82, 0.18], f: 0.78, sc: 1.04 },
         { p: forkB, d: [0.46, 0.08 - 0.18 * droop, 0.86], up: [0.24, 0.88, 0.30], f: 0.80, sc: 0.98 },
         { p: forkB, d: [0.66, 0.18 - 0.14 * droop, 0.52], up: [0.36, 0.90, 0.08], f: 0.76, sc: 0.94 },
         { p: [forkB[0], forkB[1] - 0.05, forkB[2]], d: [0.74, -0.28 - 0.18 * droop, 0.56], up: [0.48, 0.74, 0.32], f: 0.68, sc: 0.92 },
-        { p: [0.20, -0.01, shootLen * 0.46], d: [0.90, -0.04 - 0.16 * droop, 0.24], up: [0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
-        { p: [0.20, -0.06, shootLen * 0.46], d: [0.84, -0.28 - 0.16 * droop, 0.32], up: [0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
+        { p: alongB, d: [0.90, -0.04 - 0.16 * droop, 0.24], up: [0.46, 0.84, 0.14], f: 0.68, sc: 0.96 },
+        { p: [alongB[0], alongB[1] - 0.05, alongB[2]], d: [0.84, -0.28 - 0.16 * droop, 0.32], up: [0.48, 0.76, 0.20], f: 0.60, sc: 0.88 },
         // Inner dome bridge & cross-rolled volume cards (eliminates horizontal see-through cutouts)
         { p: mid, d: [-0.52, 0.20 - 0.16 * droop, 0.74], up: [-0.46, 0.82, 0.24], f: 0.70, sc: 1.00 },
         { p: mid, d: [0.54, 0.18 - 0.16 * droop, 0.72], up: [0.46, 0.82, 0.24], f: 0.70, sc: 1.00 },
@@ -992,6 +1133,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       vertexCount: acc.pos.length / 3,
       triangleCount: acc.idx.length / 3,
       baseStemRadius: rBase,
+      stems: acc.stems,
     };
   }
 
@@ -1172,6 +1314,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
     vertexCount: acc.pos.length / 3,
     triangleCount: acc.idx.length / 3,
     baseStemRadius: rBase,
+    stems: acc.stems,
   };
 }
 
@@ -1233,12 +1376,8 @@ function flattenedShoot(near: TwigPrototype, lod: 1 | 2): TwigPrototype {
   };
   let first = 0;
   while (first < near.vertexCount && near.aLeafMeta[first * 4] < 0.5) first++;
-  if (lod === 1) {
-    for (let k = 0; k < first; k++) copy(k);
-    for (let i = 0; i < near.index.length; i += 3) {
-      if (near.index[i] < first && near.uv[near.index[i] * 2] === 0) acc.addTri(near.index[i], near.index[i + 1], near.index[i + 2]);
-    }
-  }
+  // (The near one's wood, each shoot a ribbon the engine turns to the eye, through half of its bends.)
+  if (lod === 1) for (const stem of near.stems ?? []) stemRibbonPath(acc, stem, Math.max(3, Math.ceil(stem.pts.length / 2)));
   for (let card = 0, k = first; k + 8 < near.vertexCount; card++, k += 9) {
     if (card % every) continue;
     // (The petiole is the card's least fluttering edge.)

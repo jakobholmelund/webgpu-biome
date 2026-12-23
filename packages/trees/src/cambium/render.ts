@@ -613,7 +613,8 @@ export function createCambiumGroup(tree: CambiumTree, options?: CambiumRenderOpt
 
     twigMat.colorNode = Fn(() => {
       const isLeaf = vLeafMeta.x;
-      const trans = vLeafMeta.y;
+      // (On wood the slot is its radius: twigs.ts.)
+      const trans = vLeafMeta.y.mul(isLeaf);
       const leafSeed = vLeafMeta.z;
 
       // Alpha cutout for scanned leaf & conifer shoot sprites

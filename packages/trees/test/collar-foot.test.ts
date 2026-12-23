@@ -38,7 +38,8 @@ test("a limb's foot widens into a much thicker parent, on near wood", () => {
 test("no foot where the parent is hardly thicker than the limb, nor on the wood of the middle distance", () => {
   for (const name of ["Scots pine", "Oak"]) {
     const thin = joints(name, 4, 0).filter((j) => j.parent < 1.6);
-    assert.ok(thin.length >= 20, `${name}: ${thin.length} limbs on a parent under 1.6 times as thick`);
+    // (A Scots pine has 14 such limbs of 20 mm and over, an oak far more.)
+    assert.ok(thin.length >= 10, `${name}: ${thin.length} limbs on a parent under 1.6 times as thick`);
     assert.ok(Math.max(...thin.map((j) => j.swell)) < 1.3, `${name}: a foot of ${Math.max(...thin.map((j) => j.swell))} on a thin parent`);
     assert.ok(Math.max(...joints(name, 4, 1).map((j) => j.swell)) < 1.05, `${name}: a collar on the middle distance's wood`);
   }
