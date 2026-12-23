@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FLOWER_FLOATS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_VERTEX_FLOATS, flowerMeshBank, packFlowers, shootEnd } from "../src/flowers/pack.ts";
+import { FLOWER_FLOATS, FLOWER_FULL_M, FLOWER_LAYOUT, FLOWER_REDUCED_M, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, flowerMeshBank, packFlowers, shootEnd } from "../src/flowers/pack.ts";
 import { crownSurface, floweringShoots } from "../src/flowers/shoots.ts";
 import { ALL_SPECIES, type Trees, type TreesOptions, cookTrees, createTrees, packCookedTrees, unpackCookedTrees } from "../src/index.ts";
 import { SCAN_LOOKS, checkScanLook } from "../src/scans.ts";
@@ -94,6 +94,8 @@ test("a flower takes fewer triangles the further it stands, the full form only w
   assert.deepEqual(bank.details.map((d) => d.index.length / 3), [950, 120, 18]);
   assert.ok(FLOWER_FULL_M[0] < FLOWER_FULL_M[1] && FLOWER_FULL_M[1] <= 5);
   assert.ok(FLOWER_FULL_M[1] < FLOWER_REDUCED_M[0] && FLOWER_REDUCED_M[0] < FLOWER_REDUCED_M[1]);
+  assert.deepEqual(bank.details.map((d) => ({ indices: d.index.length, vertices: d.vertexCount, first: d.first })), [...FLOWER_LAYOUT]);
+  assert.equal(bank.vertices.length, FLOWER_VERTICES * FLOWER_VERTEX_FLOATS);
   const end = bank.details.at(-1)!;
   assert.equal(bank.vertices.length / FLOWER_VERTEX_FLOATS, end.first + 4 * end.vertexCount);
 });

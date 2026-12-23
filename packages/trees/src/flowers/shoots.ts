@@ -40,6 +40,9 @@ export function crownSurface(size: GrownTree["size"]): number {
   return 4 * Math.PI * ((a * a + 2 * a * c) / 3) ** (1 / p);
 }
 
+/** The most flowers a tree of this size may have: room for `floweringShoots`, known without picking them. */
+export const flowerRoom = (size: GrownTree["size"], perM2: number) => Math.min(MOST_FLOWERS, Math.max(0, Math.round(crownSurface(size) * perM2)));
+
 /** How well lit a twig is: half the sky it sees, half the sun, over the sun's four stored directions. */
 const lightOf = (t: TwigInstances, i: number) =>
   0.5 * t.sky[i] + 0.125 * (t.sunVis4[i * 4] + t.sunVis4[i * 4 + 1] + t.sunVis4[i * 4 + 2] + t.sunVis4[i * 4 + 3]);
@@ -50,7 +53,7 @@ const lightOf = (t: TwigInstances, i: number) =>
  */
 export function floweringShoots(tree: Pick<GrownTree, "size" | "skeleton">, twigs: TwigInstances, seed: number, perM2: number): FloweringShoot[] {
   const { size, skeleton } = tree;
-  const wanted = Math.min(MOST_FLOWERS, Math.round(crownSurface(size) * perM2));
+  const wanted = flowerRoom(size, perM2);
   if (wanted <= 0 || twigs.count === 0) return [];
   const goesOn = new Uint8Array(skeleton.count);
   for (let n = 0; n < skeleton.count; n++) if (skeleton.parent[n] >= 0) goesOn[skeleton.parent[n]] = 1;
@@ -62,11 +65,13 @@ export function floweringShoots(tree: Pick<GrownTree, "size" | "skeleton">, twig
     if (goesOn[twigs.nodeIndex[i]] || light[i] < lit || twigs.y[i] < floor || twigs.dy[i] < LEAST_RISE) continue;
     able.push(i);
   }
-  able.sort((a, b) => hash(a, seed) - hash(b, seed) || a - b);
+  const drawn = Float64Array.from({ length: twigs.count }, (_, i) => hash(i, seed));
+  able.sort((a, b) => drawn[a] - drawn[b] || a - b);
   const chosen: number[] = [];
   for (const i of able) {
     if (chosen.length >= wanted) break;
-    if (chosen.every((j) => Math.hypot(twigs.x[i] - twigs.x[j], twigs.y[i] - twigs.y[j], twigs.z[i] - twigs.z[j]) >= APART)) chosen.push(i);
+    const apart = (j: number) => (twigs.x[i] - twigs.x[j]) ** 2 + (twigs.y[i] - twigs.y[j]) ** 2 + (twigs.z[i] - twigs.z[j]) ** 2 >= APART ** 2;
+    if (chosen.every(apart)) chosen.push(i);
   }
   return chosen.map((twig, k) => ({ twig, rank: (k + 0.5) / chosen.length }));
 }

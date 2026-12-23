@@ -33,6 +33,17 @@ const SHAPES = [
 ] as const;
 export const FLOWER_SHAPES = SHAPES.length;
 
+/**
+ * How the meshes lie in the bank: each form's indices, its vertices to a shape and its first shape's first. Written out
+ * so that room is made for them without building them (a test holds them to what `flowerMeshBank` builds).
+ */
+export const FLOWER_LAYOUT = [
+  { indices: 2850, vertices: 788, first: 0 },
+  { indices: 360, vertices: 123, first: 3152 },
+  { indices: 54, vertices: 13, first: 3644 },
+] as const;
+export const FLOWER_VERTICES = 3696;
+
 /** Numbers a vertex: place (m) and part, then normal and how far along its part it is. */
 export const FLOWER_VERTEX_FLOATS = 8;
 /** Numbers a flower (see `packFlowers`). */
@@ -45,7 +56,13 @@ export interface FlowerMeshBank {
   details: { index: Uint16Array; vertexCount: number; first: number }[];
 }
 
+let meshBank: FlowerMeshBank | null = null;
+/** The flowers' meshes: always the same, so worked out once, for the first trees that flower. */
 export function flowerMeshBank(): FlowerMeshBank {
+  return (meshBank ??= buildMeshBank());
+}
+
+function buildMeshBank(): FlowerMeshBank {
   const details: FlowerMeshBank["details"] = [];
   const meshes: FlowerMesh[] = [];
   let first = 0;
@@ -154,31 +171,36 @@ const MOST_COVERED = 0.05;
  */
 export function shootEnd(vertices: Float32Array, first: number, count: number): { tip: [number, number, number]; wood: number } {
   let wood = 0;
-  const past: [along: number, area: number][] = [];
-  const at = (i: number): V3 => [vertices[i * 12], vertices[i * 12 + 1], vertices[i * 12 + 2]];
-  for (let i = first; i + 2 < first + count; i += 3) {
-    const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
-    if (vertices[i * 12 + 8] < 0.5) {
-      wood = Math.max(wood, a[2], b[2], c[2]);
-      continue;
-    }
-    const [u, v] = [[b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]] as [V3, V3];
+  for (let o = first * 12; o < (first + count) * 12; o += 12) if (vertices[o + 8] < 0.5) wood = Math.max(wood, vertices[o + 2]);
+  // (The leaves' area over the axis past the wood, by how far along it is.)
+  const over = new Float64Array(1024);
+  const step = 1 / 256;
+  for (let o = first * 12; o + 35 < (first + count) * 12; o += 36) {
+    if (vertices[o + 8] < 0.5) continue;
+    const ax = vertices[o], ay = vertices[o + 1], az = vertices[o + 2];
+    const ux = vertices[o + 12] - ax, uy = vertices[o + 13] - ay, uz = vertices[o + 14] - az;
+    const vx = vertices[o + 24] - ax, vy = vertices[o + 25] - ay, vz = vertices[o + 26] - az;
+    if (az + Math.max(0, uz, vz) <= wood) continue;
+    if (ax + Math.min(0, ux, vx) > FLOWER_ACROSS || ax + Math.max(0, ux, vx) < -FLOWER_ACROSS) continue;
+    if (ay + Math.min(0, uy, vy) > FLOWER_ACROSS || ay + Math.max(0, uy, vy) < -FLOWER_ACROSS) continue;
     // (Its area as seen along the shoot, in 36 pieces.)
-    const n = 8;
-    const piece = Math.abs(u[0] * v[1] - u[1] * v[0]) / (n * (n + 1));
+    const piece = Math.abs(ux * vy - uy * vx) / 72;
     if (piece === 0) continue;
-    for (let p = 0; p < n; p++) {
-      for (let q = 0; q < n - p; q++) {
-        const [s, t] = [(p + 1 / 3) / n, (q + 1 / 3) / n];
-        const [x, y, z] = [0, 1, 2].map((k) => a[k] + s * u[k] + t * v[k]);
-        if (Math.hypot(x, y) < FLOWER_ACROSS) past.push([z, piece]);
+    for (let p = 0; p < 8; p++) {
+      for (let q = 0; q < 8 - p; q++) {
+        const s = (p + 1 / 3) / 8, t = (q + 1 / 3) / 8;
+        const x = ax + s * ux + t * vx, y = ay + s * uy + t * vy;
+        if (x * x + y * y >= FLOWER_ACROSS ** 2) continue;
+        const z = az + s * uz + t * vz;
+        if (z > wood) over[Math.min(over.length - 1, Math.floor(z / step))] += piece;
       }
     }
   }
-  past.sort((a, b) => b[0] - a[0]);
   let covered = 0;
-  const most = MOST_COVERED * Math.PI * FLOWER_ACROSS ** 2;
-  for (const [along, area] of past) if ((covered += area) > most) return { tip: [0, 0, Math.max(wood, along)], wood };
+  for (let k = over.length - 1; k >= 0; k--) {
+    covered += over[k];
+    if (covered > MOST_COVERED * Math.PI * FLOWER_ACROSS ** 2) return { tip: [0, 0, Math.max(wood, (k + 1) * step)], wood };
+  }
   return { tip: [0, 0, wood || 0.9], wood: wood || 0.9 };
 }
 
