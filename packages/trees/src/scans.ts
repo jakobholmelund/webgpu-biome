@@ -391,7 +391,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Southern magnolia": {
     bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8, flowering: SOUTHERN_MAGNOLIA_CALENDAR,
     // (How many: some 25 in sight on one side of a tree about 7 m tall in H. Zell's photograph, 0.6 to a square metre.)
-    shootFlowers: { form: "southern-magnolia", perM2: 0.6, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal, farSize: 1 },
+    shootFlowers: { form: "southern-magnolia", perM2: 0.3, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal, farSize: 1 },
   },
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "leylandCypress", leaves: "leylandSpray", leafCm: 28, spray: "sprays", hang: 0.2 },

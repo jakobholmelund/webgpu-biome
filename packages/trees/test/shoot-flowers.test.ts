@@ -13,7 +13,7 @@ const opts: TreesOptions = { species, trees: [{ x: 0, y: 0, z: 0, species: 0, se
 const pack = cookTrees(opts, { includeGeometry: false });
 const tree = pack.variants[0].grown;
 const twigs = tree.cambium!.twigs;
-const PER_M2 = 0.6;
+const PER_M2 = 0.3;
 const picked = floweringShoots(tree, twigs, 3, PER_M2);
 
 const flowerMeshes = (t: Trees) => t.object.children.filter((c) => c.name.startsWith("trees-flowers-")).length;
@@ -27,7 +27,9 @@ const meshesOf = (o: TreesOptions) => {
 };
 
 test("the shoots that flower end their axis, stand apart and above the lowest tenth of the crown", () => {
-  assert.ok(picked.length > 10 && picked.length <= Math.round(crownSurface(tree.size) * PER_M2), `${picked.length} flowers`);
+  // (0.3 to a square metre, and shoots enough for all of them.)
+  assert.equal(SCAN_LOOKS["Southern magnolia"].shootFlowers?.perM2, PER_M2);
+  assert.equal(picked.length, Math.round(crownSurface(tree.size) * PER_M2));
   assert.equal(new Set(picked.map((p) => p.twig)).size, picked.length);
   const parents = new Set(tree.skeleton.parent);
   const lowest = tree.size.crownBase + 0.1 * (tree.size.height - tree.size.crownBase);
