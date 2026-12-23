@@ -117,6 +117,8 @@ Four optional numeric fields extend CDNA1 after the bough controls. All default 
 - `crownLayerDepth` (0–1) gives lower arms more horizontal travel with a lower outer tip target. Each arm passes its layer to its descendants. Inner sectors keep their height. The support point limits how low an outer tip can aim.
 - `terminalFan` (0–1) specifies the probability of subdividing each planned tip into a fan of tapered shoots. The extra wood uses the annual growth queue and the obstacle checks. Fans and juvenile laterals do not count as major forks. Higher values can increase both node count and foliage cost substantially.
 - `sprayCompactness` (0–1) reduces the length and spacing of terminal internodes and the scale of native foliage sprays. The effect is strongest on short trees. This field also works without a scaffold.
+- `sprayTaper` (0–1) makes the sprays on a whorled leader's boughs follow the age of their wood: short and nearly level toward a bough's end, full and hanging by `sprayHang` behind it. Zero keeps every spray on a bough alike. See `CAMBIUM_BENCHMARK.md`, "Sprays along a conifer's bough".
+- `whorlClose` (0–1) draws a whorled leader's whorls closer for a narrow crown: at 1, no farther apart than a third of the crown's planned half-width, and never closer than `internodeLen`. Zero keeps the usual 12 or 13 whorls. It adds boughs, wood and sprays in proportion. See `CAMBIUM_BENCHMARK.md`, "Needles in a tiered conifer's own shade, and a narrow spire's whorls".
 
 The planner uses specimen height at the start of a simulation. A sweep across heights samples related forms from the same genome. It does not track individual branches from one size to the next. Requested years in generated reference images remain labels until calibrated against observed trees.
 
@@ -124,7 +126,7 @@ For bare comparisons, turning leaves off disables masking of wood normally conce
 
 ### Clear stem and crown size on taller trees
 
-`scaffoldCrownLimit` is the maximum height in metres that the planner uses as a scale for the crown. A zero value retains proportional growth and the previous CDNA1 encoding. With a positive limit, a shorter specimen is unchanged. Once the effective DNA height exceeds the limit, additional height extends the clear trunk. Crown width, the height of the first fork within the crown, and the spacing of small laterals use the limited scale. The upper trunk tapers, and `gnarl` allows a seeded bend below the crown. Earlier splits give the daughters more room to grow within a compact crown.
+`scaffoldCrownLimit` is the maximum height in metres that the planner uses as a scale for the crown. A zero value retains proportional growth and the previous CDNA1 encoding. With a positive limit, a shorter specimen is unchanged. Once the effective DNA height exceeds the limit, additional height extends the clear trunk. The height of the first fork within the crown and the spacing of small laterals use the limited scale. The crown's width is the one the tree is asked for (`TreeSize.crownRadius`): the plan is grown, measured and fitted to it, whatever the genes would give. The upper trunk tapers, and `gnarl` allows a seeded bend below the crown. Earlier splits give the daughters more room to grow within a compact crown.
 
 Set the limit to the calibrated DNA’s `matureHeight` to retain the reference specimen. This can differ slightly from the catalogue height because `speciesToCambiumDna` applies size and site context. For example, the trial 15 m specimen has a 15.371 m DNA height. The limit controls the wood plan. Shoots, foliage and fitting can still change the final spread. The limit has no effect without a planned scaffold.
 
@@ -134,7 +136,7 @@ Check several heights with a fixed camera and seed. Record the height of the fir
 
 A broad crown can divide into several leaders without reserving a fork budget. Use zero `scaffoldPlanForks` and zero `scaffoldSpacing`. When a spreading tree's main stem ends at its crown break, a positive `scaffoldPlanBoughs` chooses how many leader buds compete at that junction. Zero keeps the earlier random count. Survival and the amount of wood each bud receives depend on growth. Count the live, substantial successors on the grown tree. Lower lateral limbs can start well below this fork.
 
-- `stemDiameterRatio` sets the target breast-height diameter divided by fitted height. For example, 0.099 targets a 1.782 m diameter on an 18 m specimen. The fit counts each stem once at the measurement cut, fades the extra root flare below it and scales boughs less than the trunk. Radius scaling retains its safety limits. Zero keeps the legacy fit, including its original handling of exact cuts. Host feet and natural-size trees retain their existing sizing.
+- `stemDiameterRatio` sets the breast-height diameter divided by height of a tree grown to its natural size. For example, 0.099 gives a 1.782 m diameter at 18 m. A tree that is given a size takes that size's trunk (`TreeSize.trunkRadius`) and this gene has no effect on it. One map then sizes all of the wood between the twigs and the trunk, for either kind of tree.
 - `woodCrook` ranges from zero to one. It works with `gnarl` on established stems and branches before the last light calculation. Bends act across the line between a parent and the strongest daughter. Short segments, fine wood and already sharp elbows limit the change. The planned scaffold and scenes with obstacles skip this step.
 
 Check the mean width of bare wood across several directions as well as its width above a thickness threshold. Thickening can change the latter by itself. Compare direction changes at regular distances along the inner and outer parts of each major limb separately.
@@ -339,7 +341,7 @@ The sweep tests the starting DNA and the nine pairs from 0, 0.5 and 1, keeping a
 Four optional CDNA1 values range from zero to one. Leaving all four at zero preserves the previous encoding. These controls work across species. They do not change the planned fork budget.
 
 - `stemDrift` moves the first crotch off the root axis. Rising leaders inherit part of the displacement, then turn toward their own sectors. A specified clear stem keeps its alignment.
-- `stemMaturation` lets diameter catch up with height as the leaders develop. It needs both `stemDiameterRatio` and `leaderReleaseHeight`. Host-supplied stem dimensions take precedence.
+- `stemMaturation` lets diameter catch up with height as the leaders develop. It needs both `stemDiameterRatio` and `leaderReleaseHeight`, and like them acts on trees grown to their natural size: a size that is given takes precedence.
 - `crownLobing` gives the daughters of each leader arm a shared elevation and narrower angular spread. It also varies the path through successive forks.
 - `lowerBoughRetention` keeps the lowest leader arms spreading in their own layer. With `scaffoldCrownLimit` set, the effect increases as height approaches that limit.
 

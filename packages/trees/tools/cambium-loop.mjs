@@ -550,6 +550,11 @@ async function runCpuWorker(task) {
     pool.sort((a, b) => a.loss - b.loss);
 
     const topPool = pool;
+    // On a tree with planned limbs these two change nothing (the second only the sprawling plan reads), so a step on them is a step lost.
+    const sprawls = (currentDna.elbowRun ?? 0) > 0 && (currentDna.scaffoldSweep ?? 0) > 0.45;
+    const liveGenes = (currentDna.scaffoldPlanForks ?? 0) > 0
+      ? TUNABLE_GENES.filter((k) => k !== "interwhorlRate" && (k !== "lowerLimbAngleDeg" || sprawls))
+      : TUNABLE_GENES;
 
     for (let it = 0; it < iters; it++) {
       const parent = topPool[rng.int(Math.min(topPool.length, 3))].dna;
@@ -557,7 +562,7 @@ async function runCpuWorker(task) {
       const temp = it < iters * 0.45 ? 0.28 : it < iters * 0.8 ? 0.16 : 0.10;
       const nMut = it < iters * 0.5 ? 3 : 2;
       for (let m = 0; m < nMut; m++) {
-        const gk = TUNABLE_GENES[rng.int(TUNABLE_GENES.length)];
+        const gk = liveGenes[rng.int(liveGenes.length)];
         const [lo, hi] = localBounds[gk];
         cand[gk] = clamp(cand[gk] + rng.gauss() * (hi - lo) * temp, lo, hi);
       }

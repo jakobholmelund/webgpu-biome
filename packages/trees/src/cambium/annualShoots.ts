@@ -3,6 +3,7 @@ import { hitsObstacle, type Point } from "./clearance.ts";
 import { CrownSpace, crownDepthFraction } from "./crownSpace.ts";
 import type { CambiumDna } from "./dna.ts";
 import type { SkyGrid } from "./sky.ts";
+import { carriedLength } from "./support.ts";
 
 type Direction = [number, number, number];
 type Cone = (x: number, y: number, z: number, angle: number, azimuth: number) => Direction;
@@ -31,6 +32,8 @@ interface Shoot {
   offset: Direction;
   heading: Direction;
   length: number;
+  /** Length of the family's own wood from its anchor to the end of this shoot. */
+  travel: number;
   vigour: number;
   az: number;
   light: number;
@@ -233,7 +236,7 @@ export class AnnualShoots {
           if (light < 0.12 * (1 - dna.shadeTolerance)) continue;
           const delta: Direction = [end[0] - px[i], end[1] - py[i], end[2] - pz[i]];
           space.claim(base[0] + delta[0], base[1] + delta[1], base[2] + delta[2], bough);
-          shoots.push({ parent: j, born: year, offset: delta, heading, length, vigour, az, light, depth,
+          shoots.push({ parent: j, born: year, offset: delta, heading, length, travel: (stem?.travel ?? 0) + length, vigour, az, light, depth,
             radius: tip, load: 0, dominant: depth === 3 && !side });
         }
       }
@@ -382,6 +385,8 @@ export class AnnualShoots {
       const lift = stem.dominant ? 1.65 : 0.72;
       const length = dna.internodeLen * dna.lateralExtension * (1.5 + supply) * rng.range(0.85, 1.18);
       if (!(length > 0)) return;
+      // A family that has outgrown its founding shoot rests, and its slots go to others.
+      if (stem.travel + length > carriedLength(shoots[0].radius)) return;
       // Draw once per bud. Testing another bearing must never buy a
       // second chance at a lower resource threshold or a different fork.
       const directions: Direction[] = [];
@@ -446,7 +451,7 @@ export class AnnualShoots {
         const offset: Direction = [end[0] - px[i], end[1] - py[i], end[2] - pz[i]];
         gaps.claim(end[0] - origin[0], end[1] - origin[1], end[2] - origin[2], bough);
         shoots.push({ parent: j, depth: stem.depth + 1, born: year, dominant: !side, offset, heading,
-          length: run, vigour: side ? 1 - imbalance : 1, az, light, radius: tip, load: 0 });
+          length: run, travel: stem.travel + run, vigour: side ? 1 - imbalance : 1, az, light, radius: tip, load: 0 });
         remaining--;
       }
     };

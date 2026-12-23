@@ -225,6 +225,25 @@ test("Cosmetic palette grading still hits Instant Fast Path and hybrid fallback 
   }
 });
 
+test("a compact pack keeps Cambium's twigs and their light, so its real trees are not grown again", () => {
+  const { species, trees } = buildForest(["Silver birch"], 1, 1);
+  const opts: TreesOptions = { species, trees, growthModel: "cambium", look: "real", scans: false };
+  const pack = cookTrees(opts, { includeGeometry: false });
+  const read = unpackCookedTrees(packCookedTrees(pack));
+  const was = pack.variants[0].grown.cambium!;
+  const is = read.variants[0].grown.cambium!;
+  assert.ok(was.twigs.count > 0);
+  assert.deepEqual(is.twigs, was.twigs);
+  assert.deepEqual(is.lightVolume, was.lightVolume);
+  assert.deepEqual(is.nodeSunVis4, was.nodeSunVis4);
+  const loaded = createTrees({ ...opts, cooked: read });
+  try {
+    assert.equal(loaded.grown[0], read.variants[0].grown);
+  } finally {
+    loaded.dispose();
+  }
+});
+
 test("64-tree 8-species Cambium forest meets < 40 ms cold load SLA", async () => {
   const names = ["Oak", "Beech", "Silver birch", "Stone pine", "Scots pine", "Douglas fir", "Weeping willow", "Gorse"];
   const { species, trees } = buildForest(names, 64, 2);

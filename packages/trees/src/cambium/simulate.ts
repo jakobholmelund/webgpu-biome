@@ -16,9 +16,9 @@ import { AnnualShoots } from "./annualShoots.ts";
 import { BoughGrowth } from "./boughs.ts";
 import { reduceInnerShoots, spreadShoots } from "./spread.ts";
 import { MAX_RECRUITS, competeForLight, recruitCrown, shootTargets } from "./recruit.ts";
-import { hitsObstacle, type Point, separation, WoodIndex } from "./clearance.ts";
+import { hitsObstacle, type Point, separation, WoodIndex, sharedCollar } from "./clearance.ts";
 import { advanceLateral, liveFamilies } from "./laterals.ts";
-import { type ScaffoldNode, planScaffold } from "./scaffold.ts";
+import { type ScaffoldNode, hasSpireTop, planScaffold } from "./scaffold.ts";
 import { CAMBIUM_SUN_CARDINALS, type CambiumLightVolume, type EnvironmentObstacle, SkyGrid } from "./sky.ts";
 import { growPalm } from "../palm.ts";
 import { Random, hashSeed } from "../random.ts";
@@ -48,6 +48,33 @@ function smoothstep01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
   return c * c * (3 - 2 * c);
 }
+
+/**
+ * The light read on the grown wood is never taken as less than this. Under the tiered whorls of a single leader it is
+ * at this floor along most of every bough, and the lowest light a side shoot could keep its leaves in was above the
+ * floor: so the conifers that bear the most shade, which hold needles for years deep in their own crown, lost them on
+ * all but the outer shoots, as a pine does. From the first shade tolerance up, the light a tiered leader's side shoots
+ * need to keep their needles falls toward the floor, and from the second it is the floor: how long those needles are
+ * held is then a matter of the shoot's age alone.
+ */
+const SKY_READING_FLOOR = 0.1, SHADE_BEARER_FROM = 0.5, SHADE_BEARER_FULL = 0.55;
+
+/**
+ * The top of a tiered leader (`hasSpireTop`). The fine twigs that finish a bough's end are as long on a bough of one
+ * year as on one of thirty: on the youngest whorls they were longer than the boughs that bore them and stood over the
+ * leader, so that the tree ended in a cup. A twig at a bough's own end is no longer than this share of the bough's
+ * reach, which leaves every bough of more than about 0.6 m as it was. And the leader's own sprays stand, whatever
+ * `sprayHang` the species' side shoots have: before, a spruce's hung from its tip.
+ */
+const YOUNG_TWIG_OF_BOUGH = 0.6;
+
+/**
+ * A bough's sprays at full `sprayTaper`. Past `TIP_SPRAYS_FROM` of the way along it they shorten, to `TIP_SPRAY_SIZE`
+ * of their size at its end, where they keep `TIP_SPRAY_RISE` of their own rise and are lifted by `TIP_SPRAY_PITCH`.
+ * Up to `OLD_SPRAYS_TO` of the way along it they hang by `OLD_SPRAY_HANG` times `sprayHang`, and less from there to
+ * its end. Chosen blind (docs/CAMBIUM_BENCHMARK.md).
+ */
+const TIP_SPRAYS_FROM = 0.65, TIP_SPRAY_SIZE = 0.3, TIP_SPRAY_RISE = 0.4, TIP_SPRAY_PITCH = 0.05, OLD_SPRAYS_TO = 0.3, OLD_SPRAY_HANG = 1.2;
 
 function clearsLowerBole(dna: CambiumDna, isExcurrentWhorled: boolean): boolean {
   return (dna.clearStemFraction ?? 0) > 0 ||
@@ -265,6 +292,8 @@ export interface GroveMemberSpec {
   z: number;
   y?: number;
   years?: number;
+  /** The crown base asked for, as a share of the tree's height (where a weeping crown's curtain ends). */
+  hem?: number;
 }
 
 export interface SimulateGroveOptions {
@@ -640,7 +669,7 @@ export class TreeArena {
 
     const shrubPlan = multiStem >= 2 && multiStem <= 16 && (dna.scaffoldPlanForks ?? 0) >= 1 && dna.basitony > 0.65;
     const allowMultiPlan =
-      (multiStem >= 2 && multiStem <= 4 && (dna.boleTaper ?? 0) > 0 && dna.basitony < 0.45) ||
+      (multiStem >= 2 && multiStem <= 4 && dna.basitony < 0.45) ||
       shrubPlan;
     const wantsPlan = (dna.scaffoldPlanForks ?? 0) >= 1 || (dna.crownEnvelope ?? 0) > 0 || (dna.appressedHabit ?? 0) > 0;
     if ((multiStem === 1 || allowMultiPlan) && wantsPlan && Number.isFinite(dna.scaffoldPlanForks ?? 0)) {
@@ -793,10 +822,14 @@ export class TreeArena {
     }
   }
 
+  private joined(at: number, to: number): boolean {
+    return sharedCollar(this.parent, this.px, this.py, this.pz, i => Math.max(this.radius[i], this.plannedRadius?.[i] ?? 0), at, to);
+  }
+
   advanceScaffold(year: number, grid: SkyGrid, index?: WoodIndex): void {
     const plan = this.plannedScaffold;
     if (!plan) return;
-    const wood = index ? { index, tree: this, parent: (slot: number) => plan.installed[slot], parentOf: (i: number) => this.parent[i] } : undefined;
+    const wood = index ? { index, tree: this, parent: (slot: number) => plan.installed[slot], parentOf: (i: number) => this.parent[i], joined: (at: number, to: number) => this.joined(at, to) } : undefined;
     while (plan.next < plan.nodes.length && plan.nodes[plan.next].year <= year) {
       const i = plan.next++;
       const family = plan.families?.get(i);
@@ -1994,7 +2027,7 @@ export class TreeArena {
     const elbowTargetSteps = hasElbowRun ? clamp(Math.round(dna.elbowRun / Math.max(0.15, stepLen)), 2, 4) : 0;
     const hydReach = clamp(0.14 + 0.46 * (dna.lateralExtension / Math.max(0.55, dna.hydraulicResistance)), 0.10, 0.98);
 
-    const fineTravelLimit = 0.070 * dna.matureHeight;
+    const fineTravelLimit = 0.070 * dna.matureHeight * Math.min(1, dna.spreadFit ?? 1);
     for (let m = 0; m < kSteps && this.count < maxNodes - 4; m++) {
       if (plan && this.plannedFineRun![at] + stepLen > fineTravelLimit) break;
       if (order >= 1) {
@@ -2349,16 +2382,10 @@ export class TreeArena {
       if (order >= 1) {
         if (review > 0 && this.flushWood && order >= 2) {
           const woodIdx = this.flushWood;
-          const collar5 = (aNode: number, bNode: number) => {
-            for (let u = aNode, i = 0; u >= 0 && i <= 5; u = this.parent[u], i++) {
-              for (let v = bNode, l = 0; v >= 0 && l <= 5; v = this.parent[v], l++) if (u === v) return true;
-            }
-            return false;
-          };
           const fitsAnnual = (tx: number, ty: number, tz: number) => {
             const rCheck = tipR * (1 + 0.5 * review);
             for (const e of woodIdx.near([x, y, z], [tx, ty, tz], 1.25 * rCheck)) {
-              if (collar5(at, e.to)) continue;
+              if (this.joined(at, e.to)) continue;
               if (separation([x, y, z], [tx, ty, tz], 1.25 * rCheck, rCheck, e) < 0) return false;
             }
             return true;
@@ -3946,6 +3973,9 @@ export class TreeArena {
             netDown = sagAngle - counterRight;
           }
         }
+        // Wood that has come to point down bends no further: its weight hangs along it. Without this a long side limb
+        // of a broadleaf goes on turning a little every year, until it hangs to the ground.
+        if (nonWeepingBroad && ord >= 1 && netDown > 0) netDown *= clamp(1 - (-0.15 - ey) / 0.40, 0, 1);
         if (this.plannedScaffold && this.plannedRadius![i] > 0) netDown *= 0.12;
         if (Math.abs(netDown) > 1e-5) {
           const ax = ez;
@@ -4287,6 +4317,8 @@ function extractCambiumTree(
   growMs: number,
   computeShadows = true,
   computeLightVolume = computeShadows,
+  /** The crown base that is asked for, as a share of the tree's height: where a weeping crown's curtain ends. */
+  hem?: number,
 ): CambiumTree {
   const { count, dna } = arena;
   const origin = arena.origin;
@@ -4427,7 +4459,7 @@ function extractCambiumTree(
         wZ[j] = wZ[pj] + sdz * s;
       }
     }
-    wSky[j] = clamp(arena.sky[i], 0.1, 1);
+    wSky[j] = clamp(arena.sky[i], SKY_READING_FLOOR, 1);
     wEth[j] = clamp(arena.ethylene[i], 0, 1);
     wAz[j] = arena.az[i];
     const age = years - arena.birthYear[i];
@@ -4592,16 +4624,34 @@ function extractCambiumTree(
     const archChance = clamp(0.42 + 0.32 * dna.curtainLength, 0.42, 0.90);
     const airRng = air > 0 ? new Random(hashSeed(arena.seed) ^ 0x5c3e18a9) : undefined;
     const subDiv = dna.limbSubdivision ?? 0;
-    for (let j = 1; j < oldN && n < maxCap - 24; j++) {
-      if (wState[j] !== 1) continue;
+    // (The crown base that is asked for is a share of the height: the tree is brought to its asked height only after
+    // this, so the hem is taken from the height the wood has now.)
+    const hemY = hem !== undefined ? hem * maxOldY : undefined;
+    // (A closed curtain keeps its proportions on a tree taller or smaller than the one it was shaped on, about 11 m.
+    // On a taller one the joints of its whips lengthen with the tree, so that the pieces a tree has still reach the
+    // hem; on a smaller one the heights that are fixed in metres shrink with it. An airy veil's twigs, a birch's,
+    // are as long on a tall tree as on a short one.)
+    const closedCurtain = hemY !== undefined && dna.curtainLength > 1.2 && air < 0.6;
+    const tall = closedCurtain ? clamp(maxOldY / 12, 1, 2.5) : 1;
+    const small = closedCurtain ? clamp(maxOldY / 10, 0.3, 1) : 1;
+    // (The wood is served in the order of its light: a tree has only so many pieces, and where they run out it is
+    // the shoots in the deepest shade, behind the curtain, that go without, not whichever limbs come last.)
+    const served: number[] = [];
+    for (let j = 1; j < oldN; j++) if (wState[j] === 1) served.push(j);
+    served.sort((a, b) => wSky[b] - wSky[a] || a - b);
+    for (let q = 0; q < served.length && n < maxCap - 24; q++) {
+      const j = served[q];
       const longCurtain = dna.curtainLength > 1.2;
       const minOrder = subDiv > 0.30
         ? Math.max(2, dna.curtainOrder - 1)
         : longCurtain ? Math.max(air > 0.25 ? 2 : 1, dna.curtainOrder - 2) : Math.max(2, dna.curtainOrder - 1);
-      const minYStart = air > 0 ? mix(longCurtain ? 2.2 : 1.35, maxOldY * 0.34, air) : longCurtain ? 2.2 : 1.35;
+      const minYStart = air > 0 ? mix(longCurtain ? 2.2 * small : 1.35, maxOldY * 0.34, air) : longCurtain ? 2.2 * small : 1.35;
       const isOuterDistal = subDiv > 0.30 && wO[j] >= 2 && (wKids[j] === 0 || wR[j] <= 0.018) && len2(wX[j], wZ[j]) >= maxOldR * 0.20;
       if ((wO[j] < minOrder && !isOuterDistal) || wSky[j] < 0.14 || wY[j] < minYStart) continue;
-      if (subDiv > 0.30 && wO[j] <= 2 && wR[j] > 0.022 && wKids[j] > 0) continue;
+      // (Thick wood carries no whips of its own, but for a long-curtained tree's limb in the light, up to a
+      // fist thick: left bare where it has no side branch, it runs out of the curtain as a rod.)
+      const litLimb = longCurtain && wR[j] <= 0.07 && wSky[j] > 0.5;
+      if (subDiv > 0.30 && wO[j] <= 2 && wR[j] > 0.022 && wKids[j] > 0 && !litLimb) continue;
       if (!longCurtain && (len2(wX[j], wZ[j]) < 0.45 || wY[j] > maxOldY * 0.82)) continue;
       if (wKids[j] !== 0 && !(wO[j] >= (longCurtain ? (air > 0.25 ? 2 : 1) : 2) && wSky[j] > (longCurtain ? 0.15 : 0.24) && rng.chance(archChance))) continue;
       const p = wP[j];
@@ -4629,16 +4679,27 @@ function extractCambiumTree(
         const baseStep = longCurtain
           ? (0.62 + 0.16 * rng.next()) * clamp(dna.curtainLength * 0.54, 0.70, 1.05)
           : (0.16 + 0.06 * rng.next()) * clamp(dna.curtainLength * 0.45, 0.35, 0.72);
-        const step = air > 0
+        const step = tall * (air > 0
           ? mix(baseStep, (0.28 + 0.14 * airRng!.next()) * clamp(dna.curtainLength * 0.46, 0.52, 0.86), air)
-          : baseStep;
-        const skirtFloor = (longCurtain ? 2.10 + 0.24 * rng.next() : 0.75) + (air > 0 ? air * Math.max(0, maxOldY * 0.24 - 1.6) + 0.35 * airRng!.next() : 0);
+          : baseStep);
+        // (How low a whip hangs. A weeping crown's base, as a survey measures it, is the hem of its curtain, and the
+        // leaves hang about a metre below the end of the whip that carries them: with a crown base asked for, long
+        // whips stop that far above it, a little unevenly. With none, at a browse line over the ground as before.)
+        const low = longCurtain ? 0.24 * rng.next() : 0;
+        const airy = air > 0 ? 0.35 * airRng!.next() : 0;
+        const skirtFloor = longCurtain && hemY !== undefined
+          ? hemY + 1.0 + (low + airy) * small
+          : (longCurtain ? 2.10 + low : 0.75) + (air > 0 ? air * Math.max(0, maxOldY * 0.24 - 1.6) + airy : 0);
+        // (A shoot in the light first grows up and out of its branch and bends over as it lengthens, so the top of a
+        // weeping crown is the arches of its shoots and not its limbs; one in the shade under them hangs from the start.
+        // No two rise alike.)
+        const lit = longCurtain ? smoothstep01((wSky[j] - 0.30) / 0.35) * rng.range(0.4, 1) : 0;
         for (let s = 0; s < segs && n < maxCap; s++) {
           const jitter = rng.onSphere();
           const hCarry = air > 0 ? mix(0.35, s < 2 ? 0.84 : 0.58, air) : 0.35;
           const gPull = air > 0 ? mix(-0.94, -0.24 - 0.24 * Math.min(3, s), air) : -0.94;
           const jW = air > 0 ? mix(0.08, 0.18, air) : 0.08;
-          const nd = norm(wx * hCarry + jitter[0] * jW, wy + gPull, wz * hCarry + jitter[2] * jW);
+          const nd = norm(wx * hCarry + jitter[0] * jW, s < 2 && lit > 0 ? mix(wy + gPull, s === 0 ? 0.80 : 0.20, lit) : wy + gPull, wz * hCarry + jitter[2] * jW);
           wx = nd[0];
           wy = nd[1];
           wz = nd[2];
@@ -4729,6 +4790,7 @@ function extractCambiumTree(
     // Terminal delicate twig network on outer tips (amphitonic horizontal dichotomy + exact Euclidean spatial hash exclusion)
     const fineBudgetEnd = Math.min(maxCap - 16, oldN + 3200);
     const twigAngle = clamp(dna.branchAngleDeg * 0.86, 32, 58) * DEG;
+    const spireTop = hasSpireTop(dna);
     let addedTipLen = 0;
 
     postBucket.fill(-1);
@@ -4777,7 +4839,8 @@ function extractCambiumTree(
           : wAz[j] + (f * Math.PI * 2) / fCount + rng.range(-0.35, 0.35);
         const splayAng = isDecurrentFiligree ? twigAngle * rng.range(0.95, 1.24) : twigAngle * rng.range(0.72, 1.18);
         const angle = splayAng * (f === 0 ? 1 - 0.72 * tipBias : 1);
-        const length = twigStep * (f === 0 ? 1 + 0.25 * tipBias : 1 - 0.35 * tipBias);
+        const length = Math.min(twigStep * (f === 0 ? 1 + 0.25 * tipBias : 1 - 0.35 * tipBias),
+          spireTop && wO[j] === 1 ? YOUNG_TWIG_OF_BOUGH * limbMaxReach[wL[j]] : Infinity);
         coneDirInto(exDir0[0], exDir0[1], exDir0[2], angle, az + tipBias * wAz[j], exDir1);
         let nx = wX[j] + exDir1[0] * length;
         let ny = wY[j] + exDir1[1] * length;
@@ -5508,11 +5571,12 @@ function extractCambiumTree(
     ? mix(rawSprayScaleBias, clamp(0.84 + 0.28 * dna.foliageDensity, 0.84, 1.24), lobeDens)
     : rawSprayScaleBias;
   const minKeepOrder = dna.apicalDominance >= 0.72 && dna.foliageRetentionYears >= 4 ? 1 : 2;
-  const minSkyCut = lobeDens > 0
-    ? clamp(0.44 - 0.32 * dna.shadeTolerance - 0.08 * lobeDens, 0.12, 0.40)
-    : clamp(0.44 - 0.32 * dna.shadeTolerance, 0.14, 0.40);
-  const allowSubSprays = dna.foliageDensity >= 0.72 || lobeDens > 0.25;
   const isExcurrentWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65;
+  const heldInShade = isExcurrentWhorled && (dna.whorlTiering ?? 0) > 0 ? smoothstep01((dna.shadeTolerance - SHADE_BEARER_FROM) / (SHADE_BEARER_FULL - SHADE_BEARER_FROM)) : 0;
+  const minSkyCut = mix(lobeDens > 0
+    ? clamp(0.44 - 0.32 * dna.shadeTolerance - 0.08 * lobeDens, 0.12, 0.40)
+    : clamp(0.44 - 0.32 * dna.shadeTolerance, 0.14, 0.40), SKY_READING_FLOOR, heldInShade);
+  const allowSubSprays = dna.foliageDensity >= 0.72 || lobeDens > 0.25;
   const isPlagioShelf = dna.phyllotaxis === "whorled" && dna.lateralPlagiotropism > 0.65;
   const brachyYears = Math.round(
     lobeDens > 0
@@ -5707,7 +5771,7 @@ function extractCambiumTree(
     }
 
     // Shoot-proportional sizing: tiny short upper whorls keep compact tapered shoots; decurrent domes stay lush up top
-    const refReach = Math.max(0.45, Math.min(1.65, dna.matureHeight * 0.22));
+    const refReach = Math.max(0.45, Math.min(1.65, dna.matureHeight * 0.22) * Math.min(1, dna.spreadFit ?? 1));
     const limbReach = limbMaxReach[skL[j]];
     const reachScale = clamp(limbReach / refReach, 0.18, 1.04);
     const upperAllowance = dna.apicalDominance < 0.72 ? smoothstep01((hFrac - 0.68) / 0.25) * 0.48 : 0;
@@ -5970,6 +6034,13 @@ function extractCambiumTree(
     ethylene: new Float32Array(tc),
   };
 
+  // A bough's sprays by the age of the wood that bears them (`sprayTaper`), read from how far along its limb each
+  // is borne, from the stem to the limb's farthest wood.
+  const sprayTaper = isExcurrentWhorled ? clamp(dna.sprayTaper ?? 0, 0, 1) : 0;
+  const alongLimb = (i: number): number => {
+    const limb = skL[i], reach = limbMaxReach[limb];
+    return reach > 0 ? len3(skX[i] - skX[limb], skY[i] - skY[limb], skZ[i] - skZ[limb]) / reach : 0;
+  };
   for (let k = 0; k < tc; k++) {
     const src = selIdx ? selIdx[k] : k;
     const twSkIdx = rwSkIdx[src];
@@ -5988,7 +6059,8 @@ function extractCambiumTree(
     twigs.y[k] = twY;
     twigs.z[k] = twZ;
     const isCurtainTwig = dna.curtainLength > 0.3 && (skO[twSkIdx] >= dna.curtainOrder || (skO[twSkIdx] === 0 && dna.sprayHang >= 0.65));
-    const isLeaderTip = skO[twSkIdx] === 0 && dna.apicalDominance >= 0.65 && dna.sprayHang < 0.55;
+    // (A leader that ends in a spire stands, however its side shoots' sprays hang: see YOUNG_TWIG_OF_BOUGH.)
+    const isLeaderTip = skO[twSkIdx] === 0 && dna.apicalDominance >= 0.65 && (dna.sprayHang < 0.55 || hasSpireTop(dna));
     const hang = isLeaderTip ? 0 : isCurtainTwig ? dna.sprayHang : dna.sprayHang * 0.62;
     const droopWeight = isCurtainTwig ? 0.35 + 0.55 * dna.leafDroop : 0.25;
     const pitch = isLeaderTip
@@ -6025,7 +6097,11 @@ function extractCambiumTree(
           : twDy + pitch
         : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
-          : twDy + pitch;
+          : sprayTaper > 0
+            // The young shoots at a bough's end lie nearly level; the older sprays behind them hang.
+            ? twDy * mix(1, TIP_SPRAY_RISE, sprayTaper) + mix(pitch, TIP_SPRAY_PITCH, sprayTaper)
+              - OLD_SPRAY_HANG * sprayTaper * dna.sprayHang * (1 - smoothstep01((alongLimb(twSkIdx) - OLD_SPRAYS_TO) / (1 - OLD_SPRAYS_TO)))
+            : twDy + pitch;
     const rawLen = len3(outDx, dyAdj, outDz);
     const raw0 = rawLen > 1e-9 ? outDx / rawLen : 0;
     const raw1 = rawLen > 1e-9 ? dyAdj / rawLen : 1;
@@ -6088,6 +6164,10 @@ function extractCambiumTree(
     }
     const twEth = nodeEthylene[twSkIdx];
     finalScale *= 1 - 0.48 * twEth;
+    // A bough ends in a year's short shoots: its sprays shorten over its outer third.
+    if (sprayTaper > 0 && skO[twSkIdx] > 0) {
+      finalScale *= mix(1, TIP_SPRAY_SIZE, sprayTaper * smoothstep01((alongLimb(twSkIdx) - TIP_SPRAYS_FROM) / (1 - TIP_SPRAYS_FROM)));
+    }
     twigs.scale[k] = finalScale * shootScale;
     twigs.baseRadius[k] = twR;
     twigs.sky[k] = twSky;
@@ -6361,6 +6441,7 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
     growMs,
     options?.computeShadows !== false,
     options?.computeLightVolume ?? options?.computeShadows !== false,
+    options?.targetSize ? options.targetSize.crownBase / Math.max(0.1, options.targetSize.height) : undefined,
   );
 }
 
@@ -6409,7 +6490,7 @@ export function simulateCambiumGrove(
 
   const arenas = specs.map((sp) => {
     const yrs = Math.max(1, Math.round(sp.years ?? sp.dna.matureYears));
-    return new TreeArena(sp.dna, sp.seed, [sp.x, sp.y ?? 0, sp.z], yrs, 4600);
+    return new TreeArena(sp.dna, sp.seed, [sp.x, sp.y ?? 0, sp.z], yrs, 9600);
   });
 
   // Keep the previous light bake fixed. Reserve wood in stable tree and
@@ -6459,7 +6540,7 @@ export function simulateCambiumGrove(
 
   const totalMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
   const perMs = totalMs / arenas.length;
-  return arenas.map((a) => extractCambiumTree(a, grid, a.totalYears, perMs));
+  return arenas.map((a, i) => extractCambiumTree(a, grid, a.totalYears, perMs, undefined, undefined, specs[i].hem));
 }
 
 // ---------------------------------------------------------------------------

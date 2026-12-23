@@ -10,7 +10,7 @@ import { growTree } from "../src/grow.ts";
 import { ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_STRIDE, type TreeRoot, buildRootTemplateGeometry, evalRaileRadius, evalRootSegmentVertex, evalStumpFlutedRadius, packRoots, unpackRootSegments } from "../src/roots.ts";
 import { ALL_SPECIES, type TreeSpecies } from "../src/species.ts";
 import { type GrownTree } from "../src/tree.ts";
-import { createTrees, growTree as growTreePublic } from "../src/index.ts";
+import { createTrees, growCambiumTree, growTree as growTreePublic } from "../src/index.ts";
 
 const NEAR = TIER_SHAPES[0];
 const MID = TIER_SHAPES[1];
@@ -90,6 +90,16 @@ test("palms, thin shrubs, and mid/far tiers emit zero surface root tubes", () =>
   const oak = growSpecimen(byName("Oak"), 1);
   assert.equal(measureRootVerts(oak, MID).surfaceRootVerts, 0, "mid tier should have no surface roots");
   assert.equal(measureRootVerts(oak, FAR).surfaceRootVerts, 0, "far tier should have no surface roots");
+});
+
+test("a Cambium tree's roots are its collar's ridges: no separate tubes laid through them", () => {
+  const birch = byName("Silver birch");
+  const tree = growCambiumTree(birch, { height: birch.height, crownRadius: birch.crownRadius, crownBase: birch.crownBase, trunkRadius: birch.trunkRadius }, 5);
+  assert.ok(tree.skeleton.radius[0] >= 0.12);
+  const limb = woodPieces([tree], NEAR).attributes.aLimb.array;
+  let rootVerts = 0;
+  for (let v = 0; v < limb.length / 4; v++) if (limb[4 * v + 1] === -2) rootVerts++;
+  assert.equal(rootVerts, 0);
 });
 
 /** Numerically exact SDF for straight 3D tapered capsule via point projection along cone/end-spheres. */

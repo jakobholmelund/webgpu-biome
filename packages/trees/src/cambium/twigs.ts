@@ -544,7 +544,7 @@ function branchedShoot(
   const comb = form === "conifer-comb";
   const v = options.variantIndex ?? 0, seed = (options.seed ?? 713) + 197*v;
   const droop = options.leafDroop ?? 0.2;
-  const shoot = planShoot(form, seed, droop, lod, options.lobeDensity ?? 0);
+  const shoot = planShoot(form, seed, droop, lod === 1 && !pine ? 0 : lod, options.lobeDensity ?? 0);
   const rng = new Random(hashSeed(seed) ^ 0xa8701c2);
   const acc = new MeshAcc();
   const baseStemRadius = options.tipRadiusM ?? 0.004;
@@ -584,9 +584,9 @@ function branchedShoot(
         const metres = sheet.lengthCm * sprite.size / 100;
         // Whole shoot photographs already contain overlapping needles.
         // Limit the reach at each tier instead of restoring raw quad area.
-        const span = pine ? clamp(metres*1.15, 0.28, 0.39) * [1, 1.54, 2.16][lod] : lod === 0
-          ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.20))
-          : lod === 1 ? clamp(metres*1.44*1.36, 0.15, 0.56) : clamp(metres*1.46*1.72, 0.22, 0.72);
+        const span = pine ? clamp(metres*1.15, 0.28, 0.39) * [1, 1.54, 2.16][lod] : lod < 2
+          ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.42))
+          : clamp(metres*1.46*1.72, 0.22, 0.72);
         const folded = lod === 0 && bud.folded;
         const blade = folded ? addScannedLeafQuad3D : addScannedLeafQuadSimple;
         blade(acc, origin, axis, up, sprite, sheet.size[0], sheet.size[1], span * size,
@@ -920,12 +920,13 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       ];
       const count = isPalmate ? 36 : Math.min(40, mounts.length);
       const baseScaleMult = isPalmate ? 1.54 : 1.46;
-      const minCardM = 0.16;
+      // (Under 10 cm the forty to sixty-six leaves of a shoot no longer clothe a small-leaved crown.)
+      const minCardM = 0.1;
       const maxCardM = isPalmate ? 0.35 : 0.29;
       for (let i = 0; i < count; i++) {
         const sp = pickSprite(i);
         const m = mounts[i];
-        const lenM = clamp((leafSet.lengthCm * sp.size / 100) * baseScaleMult * m.sc * (0.86 + 0.28 * rng.next()), minCardM, maxCardM);
+        const lenM = clamp((leafCm * sp.size / 100) * baseScaleMult * m.sc * (0.86 + 0.28 * rng.next()), minCardM, maxCardM);
         addScannedLeafQuad3D(
           acc,
           m.p,
@@ -959,7 +960,7 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
           const d = norm(Math.cos(az) * 0.72, rng.range(-0.32, 0.42) - 0.16 * droop, Math.sin(az) * 0.72 + 0.35);
           const up = norm(Math.cos(az) * 0.32, 0.85, Math.sin(az) * 0.32);
           const sp = pickSprite(count + e);
-          const lenM = clamp((leafSet.lengthCm * sp.size / 100) * baseScaleMult * rng.range(0.86, 1.06), minCardM, maxCardM);
+          const lenM = clamp((leafCm * sp.size / 100) * baseScaleMult * rng.range(0.86, 1.06), minCardM, maxCardM);
           addScannedLeafQuad3D(
             acc,
             p,
@@ -1219,10 +1220,54 @@ function preserveBladeArea(
 }
 
 /**
+ * The near shoot with fewer triangles: its own leaves in their own places and size, each eight-triangle card flattened
+ * to two, and one side of its stems' three. The last tier keeps every fourth leaf, twice as long, and no wood.
+ */
+function flattenedShoot(near: TwigPrototype, lod: 1 | 2): TwigPrototype {
+  const acc = new MeshAcc();
+  const every = lod === 1 ? 1 : 4, grow = Math.sqrt(every);
+  const copy = (k: number, from = k, by = 1) => {
+    const p = near.position, n = near.normal, m = near.aLeafMeta;
+    const at = (j: number) => p[from * 3 + j] + (p[k * 3 + j] - p[from * 3 + j]) * by;
+    return acc.addVertex([at(0), at(1), at(2)], [n[k * 3], n[k * 3 + 1], n[k * 3 + 2]], near.uv[k * 2], near.uv[k * 2 + 1], m[k * 4], m[k * 4 + 1], m[k * 4 + 2], m[k * 4 + 3]);
+  };
+  let first = 0;
+  while (first < near.vertexCount && near.aLeafMeta[first * 4] < 0.5) first++;
+  if (lod === 1) {
+    for (let k = 0; k < first; k++) copy(k);
+    for (let i = 0; i < near.index.length; i += 3) {
+      if (near.index[i] < first && near.uv[near.index[i] * 2] === 0) acc.addTri(near.index[i], near.index[i + 1], near.index[i + 2]);
+    }
+  }
+  for (let card = 0, k = first; k + 8 < near.vertexCount; card++, k += 9) {
+    if (card % every) continue;
+    // (The petiole is the card's least fluttering edge.)
+    let foot = k;
+    for (let j = 1; j < 9; j++) if (near.aLeafMeta[(k + j) * 4 + 3] < near.aLeafMeta[foot * 4 + 3]) foot = k + j;
+    const [a, b, c, d] = [k, k + 2, k + 6, k + 8].map(v => copy(v, foot, grow));
+    acc.addTri(a, b, d);
+    acc.addTri(a, d, c);
+  }
+  return {
+    form: near.form,
+    spriteMapped: near.spriteMapped,
+    position: new Float32Array(acc.pos),
+    normal: new Float32Array(acc.nrm),
+    uv: new Float32Array(acc.uv),
+    aLeafMeta: new Float32Array(acc.meta),
+    index: new Uint16Array(acc.idx),
+    vertexCount: acc.pos.length / 3,
+    triangleCount: acc.idx.length / 3,
+    baseStemRadius: near.baseStemRadius,
+  };
+}
+
+/**
  * Build distance-banded 3D twig prototypes matching the exact `TwigForm` & `LeafSet` atlas UVs:
  * - LOD 0 uses detailed branches and cambered blades.
- * - LOD 1 uses simplified wood and up to ten sprays.
- * - LOD 2 uses four aggregate sprays without wood.
+ * - LOD 1 of a photographed broadleaf, willow or scale-leaved shoot is the near one with its cards flat (`flattenedShoot`);
+ *   other shoots use simplified wood and fewer sprays.
+ * - LOD 2 uses a few aggregate sprays without wood.
  */
 export function buildTwigPrototypesLod(
   form: TwigForm,
@@ -1248,6 +1293,11 @@ export function buildTwigPrototypesLod(
     if (form === "conifer-comb" || form === "shrub-sprig" || (form === "pine-tuft" && options?.leafSet?.sprites.length)) {
       const settings = variantOptions(options, vIdx);
       out.push(branchedShoot(form, lod, settings, near[vIdx]));
+      continue;
+    }
+    // (Fewer and larger leaves here, and the crown's leaves grow as the camera leaves it.)
+    if (hasSprites && near[vIdx]) {
+      out.push(flattenedShoot(near[vIdx], lod));
       continue;
     }
     const rng = new Random(hashSeed((options?.seed ?? 713) + vIdx * 197 + lod * 4099) ^ form.length * 97);

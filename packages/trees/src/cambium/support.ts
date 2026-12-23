@@ -1,5 +1,12 @@
 import type { CambiumDna } from "./dna.ts";
 
+/** The longest shoot (m) that wood of this radius (m) holds up: length goes with diameter to the power 2/3 (elastic
+ * similarity). Green wood would buckle at about twice this. A side branch is planned no longer, and a family of shoots
+ * grows no longer: without a limit both went for whatever air was open, and ended as bare rods or hung to the ground. */
+export function carriedLength(radius: number): number {
+  return 40 * (2 * radius) ** (2 / 3);
+}
+
 export const WOOD_DENSITY = 620;
 
 /** Last season's wood plus the foliage present at this year's light pass. */

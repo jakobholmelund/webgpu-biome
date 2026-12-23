@@ -66,7 +66,7 @@ import {
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, type LeafSet, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
-import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, needleOf, needledCards, pineMip } from "./sprays.ts";
+import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
@@ -942,7 +942,7 @@ function buildProceduralLeafSheet256(lSet: LeafSet | undefined, hexColor: string
     normal[o] = 128;
     normal[o + 1] = 128;
     normal[o + 2] = 224;
-    normal[o + 3] = 255;
+    normal[o + 3] = 0;
   }
   const boxes =
     lSet && lSet.sprites.length > 0
@@ -979,14 +979,33 @@ function buildProceduralLeafSheet256(lSet: LeafSet | undefined, hexColor: string
         normal[o] = Math.round((fold * 0.5 + 0.5) * 255);
         normal[o + 1] = 132;
         normal[o + 2] = 228;
-        normal[o + 3] = 255;
+        normal[o + 3] = 0;
       }
     }
   }
   return { albedo, normal };
 }
 
-/** Bilinear-resample an arbitrary `LeafSet` scan to `256 x 256` RGBA8 with 2px RGB border dilation and coverage alpha boost. */
+/** How far each texel of a `size`-wide copy of a photographed sheet is a flower or a berry (`flowerOf`), into `out`'s fourth channel. */
+function markBlossom(src: Pixels, size: number, out: Uint8Array): void {
+  const { width: w, height: h, data: d } = src;
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.floor((y * h) / size), y1 = Math.max(y0 + 1, Math.ceil(((y + 1) * h) / size));
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.floor((x * w) / size), x1 = Math.max(x0 + 1, Math.ceil(((x + 1) * w) / size));
+      let flower = 0, cover = 0;
+      for (let v = y0; v < y1; v++) {
+        for (let q = (v * w + x0) * 4; q < (v * w + x1) * 4; q += 4) {
+          flower += d[q + 3] * flowerOf(d[q] / 255, d[q + 1] / 255, d[q + 2] / 255);
+          cover += d[q + 3];
+        }
+      }
+      out[(y * size + x) * 4 + 3] = cover > 0 ? Math.round(255 * Math.min(1, (3 * flower) / cover)) : 0;
+    }
+  }
+}
+
+/** Bilinear-resample an arbitrary `LeafSet` scan to `256 x 256` RGBA8 with a coverage alpha boost, the ground between the leaves filled with their mean colour. */
 function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): { albedo: Uint8Array; normal: Uint8Array } {
   const S = TWIG_LEAF_TEX_SIZE;
   const albedo = new Uint8Array(S * S * 4);
@@ -1042,45 +1061,18 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): 
   sampleBilinear(srcNrm, normal, false);
   if (tufts) clusterTufts(tufts, S, albedo, normal);
 
-  // 2-pass morphological RGB dilation across transparent fringes to prevent dark edge halos under trilinear mipmapping.
-  const tmp = new Uint8Array(albedo);
-  let valid = new Uint8Array(S * S);
-  for (let i = 0; i < S * S; i++) valid[i] = albedo[i * 4 + 3] > 28 ? 1 : 0;
-  for (let pass = 0; pass < 2; pass++) {
-    const nextValid = new Uint8Array(valid);
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        const idx = y * S + x;
-        if (valid[idx]) continue;
-        let rS = 0;
-        let gS = 0;
-        let bS = 0;
-        let n = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          const yy = y + dy;
-          if (yy < 0 || yy >= S) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            const xx = x + dx;
-            if (xx < 0 || xx >= S) continue;
-            const ni = yy * S + xx;
-            if (!valid[ni]) continue;
-            const no = ni * 4;
-            rS += tmp[no];
-            gS += tmp[no + 1];
-            bS += tmp[no + 2];
-            n++;
-          }
-        }
-        if (n > 0) {
-          const o = idx * 4;
-          albedo[o] = tmp[o] = Math.round(rS / n);
-          albedo[o + 1] = tmp[o + 1] = Math.round(gS / n);
-          albedo[o + 2] = tmp[o + 2] = Math.round(bS / n);
-          nextValid[idx] = 1;
-        }
-      }
-    }
-    valid = nextValid;
+  // (Under the transparent ground: the leaves' own mean colour, so every mip of the sheet keeps it. Only a fringe
+  // of it was filled, and each mip below took in more of the ground behind, darker and browner.)
+  const mean = [0, 0, 0];
+  let covered = 0;
+  for (let o = 0; o < albedo.length; o += 4) {
+    const a = albedo[o + 3];
+    if (a <= 28) continue;
+    covered += a;
+    for (let c = 0; c < 3; c++) mean[c] += albedo[o + c] * a;
+  }
+  if (covered > 0) {
+    for (let o = 0; o < albedo.length; o += 4) if (albedo[o + 3] <= 28) for (let c = 0; c < 3; c++) albedo[o + c] = Math.round(mean[c] / covered);
   }
   return { albedo, normal };
 }
@@ -2208,6 +2200,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
   return {
     version: 1,
     growthModel: options.growthModel ?? "classic",
+    ...(setup.useCambiumTwigs ? { cambiumTwigs: true } : {}),
     variants,
     ...(geometry ? { geometry } : {}),
   };
@@ -2522,7 +2515,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const dna = twigProtoBank.speciesDna[i];
         const lMean = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
         const layer = twigProtoBank.leafLayerOfSpecies[i] ?? 0;
-        const toneWeight = setup.instanced ? 0.85 : lSet?.tone ? 0.62 : 0.46;
+        // (A sheet of single leaves takes the species' colour, as its cards do. A picture of a whole shoot has its twig,
+        // its shade and its flowers in its mean, and keeps most of its own.)
+        const wholeShoot = sl.spray === "sprays" || sl.spray === "tufts";
+        const toneWeight = !wholeShoot ? 1 : setup.instanced ? 0.85 : 0.46;
         speciesData.set([lMean[0], lMean[1], lMean[2], layer], (i * SPECIES_ROWS + 12) * 4);
         speciesData.set([dna.throughTint[0], dna.throughTint[1], dna.throughTint[2], toneWeight], (i * SPECIES_ROWS + 13) * 4);
         speciesData.set([twigProtoBank.protoOffsets[i * 3], twigProtoBank.protoOffsets[i * 3 + 1], twigProtoBank.protoOffsets[i * 3 + 2], twigProtoBank.speciesBucket[i]], (i * SPECIES_ROWS + 14) * 4);
@@ -2551,6 +2547,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   });
   const layerAttr = new THREE.StorageBufferAttribute(layerData, 4);
   const layersR = storage(layerAttr, "vec4", layerData.length / 4).toReadOnly();
+  /**
+   * The bark's colour in the impostors, too small for its photograph: Cambium's wood keeps the photograph's own,
+   * with a share of the species' laid over it, as near to (`retoned`).
+   */
+  const farBark = (layers: Vec4, along: Float, own: Vec3): Vec3 => {
+    if (!isCambium || !scanned) return own;
+    const mean = (layer: Float): Vec3 => layersR.element(uint(layer).mul(2)).xyz;
+    return mix(mix(mean(layers.x), mean(layers.y), along), own, mix(float(0.26), float(0.32), along));
+  };
   const uLayerTiles = uniformArray(
     barkIds.length > 0
       ? barkIds.map((id) => {
@@ -6572,15 +6577,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const expandDispatchAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 1]), 3);
     const expandDispatchStore = storage(expandDispatchAttr, "uint", 3);
 
-    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(2), 1);
-    const expandStateStore = storage(expandStateAttr, "uint", 2).toAtomic();
-    const expandStateR = storage(expandStateAttr, "uint", 2).toReadOnly();
+    // (The two queues' lengths, then how many twigs the trees in view ask of each slice: `keep` in `twigExpand`.)
+    const EXPAND_ROWS = 2 + TWIG_FORM_BUCKET_COUNT * 3;
+    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(EXPAND_ROWS), 1);
+    const expandStateStore = storage(expandStateAttr, "uint", EXPAND_ROWS).toAtomic();
+    const expandStateR = storage(expandStateAttr, "uint", EXPAND_ROWS).toReadOnly();
     const bucketCountsAttr = new THREE.StorageBufferAttribute(new Uint32Array(M), 1);
     const bucketCountsStore = storage(bucketCountsAttr, "uint", M).toAtomic();
 
     const rawChunks = Math.max(16, cap * Math.ceil(perTreeEst / TWIG_CHUNK_SIZE));
     const nearMaxChunks = Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, rawChunks);
-    const farMaxChunks = setup.instanced ? 0 : Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, Math.max(16, Math.ceil(rawChunks / 2)));
+    // (The far queue takes over at 56 m, and up to 82 m a tree still draws every twig: `twigStrideFor`. So it needs
+    // room for whole crowns. Half of that dropped the twigs stored last, the top of the crown.)
+    const farMaxChunks = setup.instanced ? 0 : Math.min(MAX_ACTIVE_TWIG_CHUNKS >>> 1, rawChunks);
     const maxChunks = nearMaxChunks + farMaxChunks;
     const twigChunksAttr = new THREE.StorageBufferAttribute(new Float32Array(maxChunks * 4), 4);
     const twigChunksW = storage(twigChunksAttr, "vec4", maxChunks);
@@ -6598,8 +6607,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const twigClear = Fn(() => {
       const m = instanceIndex;
       If(m.equal(uint(0)), () => {
-        atomicStore(expandStateStore.element(uint(0)), uint(0));
-        atomicStore(expandStateStore.element(uint(1)), uint(0));
+        for (let k = 0; k < EXPAND_ROWS; k++) atomicStore(expandStateStore.element(uint(k)), uint(0));
       });
       If(m.lessThan(uint(M)), () => {
         atomicStore(bucketCountsStore.element(m), uint(0));
@@ -6639,6 +6647,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const stride = twigStrideFor(dist);
           const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
           const chunksNeeded = effTwigs.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
+          if (!setup.instanced) {
+            // What this tree will ask of each slice: the share of its twigs `twigExpand` hands each prototype at `dist`.
+            const near0 = clamp(float(13.5).sub(dist).div(6), 0, 1);
+            const near1 = clamp(dist.sub(3.5).div(6), 0, 1).mul(clamp(float(88.5).sub(dist).div(26), 0, 1));
+            const near2 = clamp(dist.sub(53.5).div(26), 0, 1);
+            const inShadow = uShadowPass.greaterThan(0.5);
+            const closeShadow = select(dist.lessThan(18.0), float(1), float(0));
+            const asks = [
+              select(inShadow, float(0), near0),
+              select(inShadow, closeShadow, near1),
+              select(inShadow, float(1).sub(closeShadow), near2),
+            ];
+            asks.forEach((share, lod) => {
+              atomicAdd(expandStateStore.element(uint(vw.z).mul(uint(3)).add(uint(2 + lod))), uint(float(effTwigs).mul(share).ceil()));
+            });
+          }
           const appendNear = () => {
             const baseSlot = atomicAdd(expandStateStore.element(uint(0)), chunksNeeded);
             namedUIntLoop("cn", chunksNeeded, (cn) => {
@@ -6700,11 +6724,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const meta = uSliceLut.element(bucket.mul(uint(3)).add(uint(lod))) as unknown as Vec4;
               const mIdx = uint(meta.x);
               const cap = uint(meta.z);
-              If(cap.greaterThan(uint(0)), () => {
+              // A slice too small for all the trees in view thins them all alike, the same twigs every frame, and the
+              // ones kept grow to cover for them. (Left to the counter, the twigs lost were whichever came last.)
+              const keep = setup.instanced ? float(1) : clamp(
+                meta.z.mul(0.98).div(max(float(expandStateR.element(bucket.mul(uint(3)).add(uint(2 + lod)))), float(1))), 0, 1);
+              const stays = clamp(keep.sub(fract(seedVar.mul(89.3))).mul(10), 0, 1).toConst();
+              const kept = select(keep.lessThan(1), stays.div(sqrt(keep)), float(1));
+              If(cap.greaterThan(uint(0)).and(kept.greaterThan(0.01)), () => {
                 const slot = atomicAdd(bucketCountsStore.element(mIdx), uint(1));
                 If(slot.lessThan(cap), () => {
                   const pBase = uint(protoOff).add(pv.mul(uint(meta.w)));
-                  twigInstW.element(uint(meta.y).add(slot)).assign(vec4(ch.x, float(globalTwig), scaleComp, float(pBase)));
+                  twigInstW.element(uint(meta.y).add(slot)).assign(vec4(ch.x, float(globalTwig), scaleComp.mul(kept), float(pBase)));
                 });
               });
             };
@@ -6800,12 +6830,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const side = normalize(cross(tw2.xyz, fwd).add(vec3(1e-5, 0, 0)));
       const upVec = cross(fwd, side);
 
-      const retention = T.srow(9).z;
+      const S9v = T.srow(9);
+      const retention = S9v.z;
       const keepSeason = smoothstep(float(1).sub(retention).sub(0.05), float(1).sub(retention).add(0.05), tw2.w.mul(0.88).add(0.04));
       const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepSeason), step(float(0.001), retention));
 
       const tScale = tw0.w.mul(inst.z).mul(keepVert);
-      const localP = pv0.xyz.mul(tScale);
+      // (A far twig stands in for its thinned neighbours at up to twice its size: grown about its middle, not from
+      // its foot, or the crown's outline grew with it.)
+      const grownBy = max(inst.z, float(1)).sub(1).mul(tw0.w).mul(0.5).mul(keepVert);
+      const localP = pv0.xyz.mul(tScale).sub(vec3(0, 0, grownBy));
       const rotatedP = side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z));
 
       const intPacked = floor(tw4.w);
@@ -6838,7 +6872,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const sunW = cbSunWeightsNode(sunGrown);
       // Sample the foliage where the light reaches it. Far sprays grow to
       // cover culled neighbours, but their light field stays in growth space.
-      const lightAt = tw0.xyz.add(rotatedP.div(max(inst.z, float(1))));
+      const lightAt = tw0.xyz.add(rotatedP.add(fwd.mul(grownBy)).div(max(inst.z, float(1))));
       const vol = sampleCambiumVol(uint(T.r3.w.add(0.5)), lightAt, sunW);
       const coreShell = smoothstep(float(0.06), float(0.84), shell);
       const coreAo = mix(float(0.56), float(1.04), coreShell).mul(float(1.0).sub(vol.crownDepth.mul(0.22)));
@@ -6855,10 +6889,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const S12v = T.srow(12);
       const S13v = T.srow(13);
       const leafColV = S0v.xyz.mul(T.r2.xyz);
-      const leafGainV = mix(vec3(1.14), leafColV.mul(1.12).div(max(S12v.xyz, vec3(0.04))), S13v.w).mul(varMul);
+      // (Autumn is the species' colour alone, whatever its picture keeps of its own in summer.)
+      const leafGainV = mix(vec3(1.14), leafColV.mul(1.12).div(max(S12v.xyz, vec3(0.04))), max(S13v.w, S9v.w)).mul(varMul);
       const twigWoodColV = mix(S1v.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
       const auxColV = select(pv2.x.greaterThan(0.5), S13v.xyz, twigWoodColV);
       const leafLayerV = S12v.w;
+      // (A card out of flower is drawn without its blossom: each by its own number, as many of them as `bloom` says.)
+      const vBare = flowered
+        ? varying(T.srow(8).z.mul(float(1).sub(smoothstep(pv2.z.sub(0.02), pv2.z.add(0.02), S9v.x))), `vCbTwig${tierMode === 0 ? "Near" : "Far"}Bare`)
+        : null;
 
       mat.positionNode = hoisted(T, displaced, [bw.early]);
 
@@ -6892,7 +6931,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
           const isLeaf = vWorldMask.w;
           const trans = vNrmTrans.w;
-          Discard(isLeaf.greaterThan(0.5).and(leafAlbSample.a.lessThan(0.22)));
+          const cover = vBare ? leafAlbSample.a.mul(float(1).sub(leafNrmSample.w.mul(vBare))) : leafAlbSample.a;
+          Discard(isLeaf.greaterThan(0.5).and(cover.lessThan(0.22)));
 
           const toEye = normalize(cameraPosition.sub(vWorldMask.xyz));
           const geomN = facingNormal(vNrmTrans.xyz, toEye);
@@ -6963,7 +7003,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
         const halfVV = normalize(uSun.add(toEyeV));
         const glossV = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHereV.mul(0.85)));
-        const specTermV = pow(max(dot(macroNV, halfVV), float(0)), float(18.0)).mul(glossV).mul(baseSunVisV);
+        const specTermV = pow(max(dot(geomNV, halfVV), float(0)), float(18.0)).mul(glossV).mul(baseSunVisV);
 
         const vLeafGainLayer = varying(vec4(leafGainV, leafLayerV), "vCbTwigFarLeafGainLayer");
         const vLightFar = varying(vec4(skyFactorScaledV, directLitBaseV, snowHereV, extraSunTermV), "vCbTwigFarLight");
@@ -6972,6 +7012,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
         const leafAlbNode = texture(activeTwigLeafAlbedo, vUvShares.xy);
         twigLeafNodes.push({ node: leafAlbNode, normal: false });
+        const blossomNode = vBare ? texture(activeTwigLeafNormal, vUvShares.xy) : null;
+        if (blossomNode) twigLeafNodes.push({ node: blossomNode, normal: true });
 
         mat.colorNode = Fn(() => {
           handOver(vUvShares.zw);
@@ -6979,7 +7021,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const leafAlbSample = leafAlbNode.depth(leafLayer) as unknown as Vec4;
 
           const isLeaf = vWorldMask.w;
-          Discard(isLeaf.greaterThan(0.5).and(leafAlbSample.a.lessThan(0.22)));
+          const cover = vBare && blossomNode ? leafAlbSample.a.mul(float(1).sub((blossomNode.depth(leafLayer) as unknown as Vec4).w.mul(vBare))) : leafAlbSample.a;
+          Discard(isLeaf.greaterThan(0.5).and(cover.lessThan(0.22)));
 
           const leafTexLin = pow(max(leafAlbSample.rgb, vec3(0)), vec3(2.2));
           const albedo = mix(mix(vAuxSheen.xyz, leafTexLin.mul(vLeafGainLayer.xyz), isLeaf), vec3(0.86, 0.9, 0.96), vLightFar.z);
@@ -7283,7 +7326,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const special = step(float(1.5), aWood.w).mul(float(1).sub(deadStub));
       const boots = step(float(2.5), aWood.w).mul(float(1).sub(deadStub));
       const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
-      const barkCol = mix(S1.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
+      const flatBark = mix(S1.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
+      const S4b = speciesR.element(sp.add(4));
+      const upB = smoothstep(S4b.z, S4b.w, pVar.y.div(max(vrow0.x, float(0.1))));
+      const barkCol = farBark(S4b, upB, flatBark);
       const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(float(0.9).add(aWood.z.mul(0.2)));
       const vCol = varying(albedo, "vBakeWoodCol");
       setupMrt(m, proj.vFrag, proj.vBounds, vCol, float(1), proj.vNorm, proj.vInfo);
@@ -7399,8 +7445,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const keepBake = smoothstep(float(1).sub(S9.z).sub(0.05), float(1).sub(S9.z).add(0.05), tw2.w.mul(0.88).add(0.04));
         const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepBake), step(float(0.001), S9.z));
         const localP = pv0.xyz.mul(tw0.w.mul(1.12).mul(keepVert));
-        const pVar = tw0.xyz.add(side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z)));
-        const nVar = normalize(side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z)));
+        const hung = side.mul(localP.x).add(upVec.mul(localP.y)).add(fwd.mul(localP.z));
+        const pVar = tw0.xyz.add(hung);
+        // (What the twigs are lit by near to, kept in the picture: a hanging shoot in its own shade, and the lobe it
+        // sits on. Left out, the picture of a birch or a spruce was up to twice as bright as the tree.)
+        const ownShade = mix(float(1), clamp(hung.y.div(1.12).mul(2.35).add(0.74), 0.32, 1.14).div(0.74), float(0.6));
+        const viewDir = tslHemiOctToDir(float(cellIdx.mod(uint(impLayout.grid))).add(0.5).div(impLayout.grid), float(cellIdx.div(uint(impLayout.grid))).add(0.5).div(impLayout.grid));
+        const leafN = facingNormal(side.mul(pv1.x).add(upVec.mul(pv1.y)).add(fwd.mul(pv1.z)), viewDir);
+        const lobeN = cambiumTwigState.cambiumTwigsR.element(gTwig.add(uint(4))).xyz;
+        const nVar = normalize(mix(leafN, lobeN, float(0.46)));
         const skyVol = sampleCambiumVol(v, tw0.xyz, vec4(0.25, 0.25, 0.25, 0.25));
         const skyBake = select(skyVol.hasVol.greaterThan(0.5), skyVol.volSky, tw1.w);
         const proj = projectBake(pVar, nVar, skyBake, cellIdx);
@@ -7417,10 +7470,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const retonedLeaf = leafTexLin.div(max(S12.xyz, vec3(0.04))).mul(S0.xyz).mul(1.12);
         const varShift = vVarSeed.sub(0.5).mul(0.16).add(vLeafSeed.sub(0.5).mul(0.18));
         const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));
-        const leafCol = mix(leafTexLin.mul(1.14), retonedLeaf, S13.w).mul(varMul);
+        const leafCol = mix(leafTexLin.mul(1.14), retonedLeaf, max(S13.w, S9.w)).mul(varMul);
         const twigCol = mix(S1.xyz.mul(0.86), vec3(0.25, 0.23, 0.15), float(0.38));
-        const albedo = mix(twigCol, leafCol, vLeafMask);
-        const alpha = select(vLeafMask.greaterThan(0.5), leafAlbSample.a, float(1));
+        const albedo = mix(twigCol, leafCol, vLeafMask).mul(varying(ownShade, "vBakeCbTwigShade"));
+        let cover: Float = leafAlbSample.a;
+        if (flowered) {
+          const blossomNode = texture(cambiumTwigState.twigLeafNormal, vUv);
+          cambiumTwigState.twigLeafNodes.push({ node: blossomNode, normal: true });
+          const bare = varying(speciesR.element(sp.add(8)).z.mul(float(1).sub(smoothstep(pv2.z.sub(0.02), pv2.z.add(0.02), S9.x))), "vBakeCbTwigBare");
+          cover = cover.mul(float(1).sub((blossomNode.depth(int(S12.w.add(0.5))) as unknown as Vec4).w.mul(bare)));
+        }
+        const alpha = select(vLeafMask.greaterThan(0.5), cover, float(1));
         setupMrt(m, proj.vFrag, proj.vBounds, albedo, alpha, proj.vNorm, proj.vInfo, 0.18);
 
         const g = new THREE.BufferGeometry();
@@ -7544,6 +7604,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     sumAux: Vec4,
     worldAt: Vec3,
     crownBound?: Vec4,
+    /** Where in the grown crown the texel is, for the crown's own shade on it, as its twigs take it (Cambium). */
+    grownAt?: Vec3,
   ): Vec3 => {
     const invA = float(1).div(max(sumCol.a, float(1e-4)));
     const albedoSqrt = sumCol.rgb.mul(invA);
@@ -7551,7 +7613,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const aux = sumAux.mul(invA);
     const nWorld = normalize(dirToWorld(Tf, fitF.normal(tslOctDecode(aux.xy))));
     albedo = mix(albedo, vec3(0.86, 0.9, 0.96), clamp(smoothstep(float(0.22), float(0.78), nWorld.y).mul(uWeather.y).mul(0.8), 0, 0.85));
-    const sky = aux.w;
+    const own = grownAt && activeCambiumTwigs && !setup.instanced
+      ? (() => {
+          const sunT = dirToTree(Tf, uSun);
+          return sampleCambiumVol(uint(Tf.r3.w.add(0.5)), grownAt, cbSunWeightsNode(normalize(vec3(sunT.x.mul(Tf.r3.z), sunT.y, sunT.z))));
+        })()
+      : null;
+    const ownSun = own ? mix(float(1), mix(float(0.02), float(1.2), pow(own.volSun, float(1.14))), own.hasVol) : float(1);
+    const sky = own ? aux.w.mul(mix(float(1), mix(float(1.04), float(0.8), own.crownDepth), own.hasVol)) : aux.w;
     // Sample 3D shadow on the sun-facing front crown shell so flat camera-facing impostors
     // never slice themselves diagonally against the sun-facing ortho shadow billboard plane.
     const crownInfo =
@@ -7588,7 +7657,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const thru = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
       litCol = mix(shade, lit, kLit).add(rimCol.mul(edge)).add(thru);
     } else {
-      const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud), 0, 1);
+      const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud).mul(ownSun), 0, 1);
       const bands = max(uStyle.y, float(1));
       const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
       const sggxRow = Tf.srow(11);
@@ -7609,7 +7678,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const sunFlashGate = mix(float(0.20), float(1.0), kLit);
       const flashedAlbedo = albedo.mul(mix(vec3(1.0), vec3(1.36, 1.44, 1.22), underFlash.mul(sunFlashGate)));
       const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      const impSky = mix(float(0.17), float(0.94), pow(clamp(sky, float(0), float(1)), float(0.96)));
+      const plainSky = vec3(mix(float(0.17), float(0.94), pow(clamp(sky, float(0), float(1)), float(0.96))));
+      const impSky = own
+        ? mix(plainSky, mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), sky)).mul(shootSky(sky, float(0.74), float(1))), own.hasVol)
+        : plainSky;
       litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.40)))), uSunTint.mul(0.94), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
     }
     return intoAir(litCol, worldAt);
@@ -7693,7 +7765,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const cover = clamp(alpha.mul(1.22).sub(0.34).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1);
       Discard(cover.lessThan(uAlphaCut));
 
-      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt, vImpCrown), cover);
+      const bF = variantsR.element(varIdx.mul(3).add(2));
+      const depthAt = sumAux.z.div(max(sumCol.a, float(1e-4))).mul(2).sub(1);
+      const grownAt = bF.xyz.add(right.mul(vLocal.x).add(up.mul(vLocal.y)).add(fwd.mul(depthAt)).mul(bF.w));
+      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt, vImpCrown, grownAt), cover);
     })();
   }
   impMat.name = "trees-impostors";
@@ -8092,7 +8167,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const rx = uvX.sub(0.5).mul(2).mul(uProjInfo.z.mul(uProjInfo.w)).mul(zc);
       const ry = float(0.5).sub(uvY).mul(2).mul(uProjInfo.z).mul(zc);
       const worldPos = uCam.add(uCamFwd.mul(zc)).add(uCamRight.mul(rx)).add(uCamUp.mul(ry));
-      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, worldPos), 1);
+      const bF = variantsR.element(uint(Tf.r3.w).mul(3).add(2));
+      const depthAt = sumAux.z.div(max(sumCol.a, float(1e-4))).mul(2).sub(1);
+      const grownAt = bF.xyz.add(right.mul(lx).add(up.mul(ly)).add(fwd.mul(depthAt)).mul(bF.w));
+      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, worldPos, undefined, grownAt), 1);
     })();
 
     mat.depthNode = Fn(() => {
@@ -8245,7 +8323,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const through = structure > 0 ? sunThrough(vol, worldToCrownFit(fit, [gx, ty, gz]), ray.dir, density * retFactor * 1.45) : 1;
             const cap = 0.35 + 0.65 * shade;
             const hSmooth = Math.max(0, 0.14 - Math.abs(through - cap)) / 0.14;
-            const boundedThrough = Math.min(through, cap) - hSmooth * hSmooth * (0.14 * 0.25);
+            // (None of the rounding where neither shades: it left every tree's whole box a little dark, a square on the ground.)
+            const lower = Math.min(through, cap);
+            const boundedThrough = lower - hSmooth * hSmooth * (0.14 * 0.25) * Math.min(1, (1 - lower) / 0.14);
             const canopyTrans = shade + (boundedThrough - shade) * structure;
             // Root-collar ambient occlusion & bandlimited analytic ray-cylinder trunk cast shadow.
             const dFoot = Math.hypot(gx - tx, gz - tz);
@@ -8411,6 +8491,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               if (disposed) return false;
               const sh = loadedSheets[layer];
               const resampled = resampleLeafSheet256(sh.albedo, sh.normal, twigProtoBank.tuftSets[layer]);
+              if (flowered) markBlossom(sh.albedo, S, resampled.normal);
               albBuf.set(resampled.albedo, layer * S * S * 4);
               nrmBuf.set(resampled.normal, layer * S * S * 4);
               if (layer + 1 < loadedSheets.length) {
@@ -8634,11 +8715,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
       });
       speciesAttr.needsUpdate = true;
-      if (dayChanged) {
+      const twigBloom = flowered && cambiumTwigState !== null;
+      if (dayChanged || twigBloom) {
         const sig = usedSpecies.map((si) => {
           const r = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 2] * 16);
           const a = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 3] * 16);
-          return `${r}_${a}`;
+          const f = twigBloom ? Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4] * 16) : 0;
+          return `${r}_${a}_${f}`;
         }).join(",");
         if (sig !== lastImpPhenoSig) impDirty = true;
         lastImpPhenoSig = sig;

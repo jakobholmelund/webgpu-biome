@@ -12,12 +12,12 @@ export function stages(dna) {
   const evergreenWhorled = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65 && (dna.foliageRetentionYears ?? 2) > 1;
   return {
     structure: planned
-      ? { scaffoldLeaderRise:.15, scaffoldSweep:.14, clearStemFraction:.04, scaffoldSpacing:.02, stemDiameterRatio:.010, lateGirth:.14, rootFlare:.14,
+      ? { scaffoldLeaderRise:.15, scaffoldSweep:.14, clearStemFraction:.04, scaffoldSpacing:.02, stemDiameterRatio:.010, rootFlare:.14,
           crownAxisSpan:.14, crownDomeTaper:.14, boughArch:.14, boughIrregularity:.16,
           crownEnvelope:.16, appressedHabit:.14, boleTaper:.14, limbGirth:.12, lateralExtension:.12 }
       : { apicalDominance:.055, crownBreakFrac:.055, lateralPlagiotropism:.09,
           lowerLimbAngleDeg:9, branchAngleDeg:7, lateralExtension:.1, gnarl:.11,
-          stemDiameterRatio:.010, lateGirth:.14, rootFlare:.14,
+          stemDiameterRatio:.010, rootFlare:.14,
           ...(dna.stemDiameterRatio || dna.woodCrook ? { woodCrook:.1 } : {}) },
     boughs: { boughCoordination:.6, shadeResponse:.5 },
     branches: planned

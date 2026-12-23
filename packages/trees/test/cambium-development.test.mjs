@@ -131,12 +131,12 @@ test("temporary laterals follow the bud arrangement above the juvenile crown bas
   assert.ok(width(plan({})) > width(plan({ juvenileSpread: 0 })));
 });
 
-test("slenderness reduces sapling girth and the juvenile controls leave released trees unchanged", () => {
+test("slenderness leaves a sapling's asked girth alone and the juvenile controls leave released trees unchanged", () => {
   const sample = (height, extra) => growCambiumTree({ ...species, dna: encode({ ...axis, ...extra }) },
     { height, crownBase: height * .21, crownRadius: height * .49, trunkRadius: height * .032 },
     721);
   const a = sample(2, early), b = sample(2, { ...early, juvenileSlenderness: 0 });
-  assert.ok(a.skeleton.radius[0] < b.skeleton.radius[0]);
+  assert.deepEqual(a.skeleton, b.skeleton);
   assert.deepEqual(a.skeleton, sample(2, early).skeleton);
   const before = sample(14, {}), after = sample(14, early);
   assert.deepEqual(before.skeleton, after.skeleton);

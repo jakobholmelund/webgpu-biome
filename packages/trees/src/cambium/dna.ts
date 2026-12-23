@@ -27,6 +27,15 @@ export interface CambiumDna {
   name: string;
   latin?: string;
   isMonocotPalm?: boolean;
+  /** Not a gene, and never encoded: how much wider or narrower than its genes say a crown is planned, to reach the radius asked for. */
+  spreadFit?: number;
+  /**
+   * Not a gene, and never encoded: how much deeper (or, below zero, shallower) than its genes say a crown is planned at
+   * its rim, to hang its lowest leaves at the crown base asked for.
+   */
+  rimHang?: number;
+  /** Not a gene, and never encoded: the height, a share of the tree's, that no wood is hung under by `rimHang`. */
+  rimFloor?: number;
   matureHeight: number;
   matureYears: number;
 
@@ -124,7 +133,7 @@ export interface CambiumDna {
   scaffoldLoadResponse?: number;
   /** Upper limit in metres on the height used to size a planned crown. Zero follows total height. */
   scaffoldCrownLimit?: number;
-  /** Breast-height diameter as a fraction of fitted height. Zero keeps the original size fit. */
+  /** The trunk's width as a share of its height, for a tree grown to its natural size. A tree given a size takes that size's trunk (`TreeSize.trunkRadius`). */
   stemDiameterRatio?: number;
   /** Strength of local changes of direction in established wood, from zero to one. */
   woodCrook?: number;
@@ -156,7 +165,7 @@ export interface CambiumDna {
   crownLayerDepth?: number;
   /** Persistent displacement of the scaffold fork as the axis develops (0..1). */
   stemDrift?: number;
-  /** Strength of the size response of the trunk diameter ratio around leader release (0..1). */
+  /** How much `stemDiameterRatio` still grows with age, for a tree grown to its natural size. No effect on a tree given a size. */
   stemMaturation?: number;
   /** How strongly related branches share a crown sector and growing height (0..1). */
   crownLobing?: number;
@@ -168,7 +177,7 @@ export interface CambiumDna {
   juvenileStagger?: number;
   /** Extra lateral reach gained as the young axis approaches leader release (0..1). */
   juvenileSpread?: number;
-  /** Reduce the diameter ratio before leader release (0..1). */
+  /** How much slimmer than `stemDiameterRatio` a young tree is, for a tree grown to its natural size. No effect on a tree given a size. */
   juvenileSlenderness?: number;
   /** Strength of broad changes in heading on planned branches after leader release (0..1). */
   branchBend?: number;
@@ -184,7 +193,7 @@ export interface CambiumDna {
   forkAsymmetry?: number;
   /** Replace periodic bends with local turns at junctions and between runs (0..1). */
   junctionResponse?: number;
-  /** Additional stem thickening after leader release, relative to height (0..1). */
+  /** Kept so that older codes still read. The wood is sized to the asked trunk radius (`TreeSize.trunkRadius`), so it has no effect. */
   lateGirth?: number;
   /** Recruit rising, forked laterals in gaps above the retained boughs (0..1). */
   secondaryBranching?: number;
@@ -216,9 +225,9 @@ export interface CambiumDna {
   twigFiligree?: number;
   /** Parabolic fountain arch, branched secondary wisps, and lacy airy foliage drapes on weeping curtains (0..1). */
   curtainAiriness?: number;
-  /** Basal buttress flare, vertical trunk entasis taper, full-bole late girth, and multi-stem planned scaffold support (0..1). */
+  /** Basal flare below breast height (0..1). */
   boleTaper?: number;
-  /** Decoupled primary-bough stoutness relative to trunk radius (0..1: slender conifer/fastigiate limbs up to heavy veteran oak/plane boughs). */
+  /** Stoutness of the primary boughs planned on a conifer's axis (0..1). A broadleaf's come from the wood they carry. */
   limbGirth?: number;
   /** Emergent/whorled J-curve bough gravity swoop with phototropic tip upturn and planar horizontal twig sprays (0..1). */
   boughSwoop?: number;
@@ -232,6 +241,21 @@ export interface CambiumDna {
   appressedHabit?: number;
   /** Dense true-scale sub-crown foliage lobe clustering & botanical shoot-scale clamping (0..1). */
   foliageLobeDensity?: number;
+  /** How far a limb carries its heading through a fork (0..1). At 0 every stretch between two forks is aimed and curved on its own, so a limb turns sharply where it divides. Above 0 each limb is drawn as one line, its turns spread over up to a fifth of the crown height each way, and `scaffoldLoadResponse` hangs the wood between its forks by that much less. */
+  forkFlow?: number;
+  /**
+   * How far the sprays on a whorled leader's boughs follow the age of the wood that bears them (0..1). Toward a bough's
+   * end they are a year's short shoots and lie nearly level; behind them the older sprays hang, by `sprayHang`. At 0
+   * every spray on a bough is alike.
+   */
+  sprayTaper?: number;
+  /**
+   * How closely a whorled leader's whorls are drawn for the width of its crown (0..1). At 0 the leader has its usual
+   * number of whorls whatever its shape. At 1 they stand no farther apart than a third of the crown's planned half-width
+   * (and never closer than the leader's yearly shoot): for a narrow spire of short boughs, which would otherwise leave
+   * the trunk bare between them.
+   */
+  whorlClose?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -269,9 +293,9 @@ interface GeneSchemaSpec {
 }
 
 /**
- * Single ordered schema of all 118 numeric Cambium DNA genes (`0..117`).
+ * Single ordered schema of all 121 numeric Cambium DNA genes (`0..120`).
  * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
- * truncation/decoding boundaries `[49, 51, 52, ..., 118]`.
+ * truncation/decoding boundaries `[49, 51, 52, ..., 121]`.
  */
 const GENE_SCHEMA = [
   // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
@@ -395,6 +419,9 @@ const GENE_SCHEMA = [
   { key: "limbSubdivision", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "appressedHabit", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "foliageLobeDensity", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "forkFlow", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "sprayTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "whorlClose", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -546,6 +573,9 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     limbSubdivision: Number.isFinite(d.limbSubdivision) ? clamp(d.limbSubdivision!, 0, 1) : 0,
     appressedHabit: Number.isFinite(d.appressedHabit) ? clamp(d.appressedHabit!, 0, 1) : 0,
     foliageLobeDensity: Number.isFinite(d.foliageLobeDensity) ? clamp(d.foliageLobeDensity!, 0, 1) : 0,
+    forkFlow: Number.isFinite(d.forkFlow) ? clamp(d.forkFlow!, 0, 1) : 0,
+    sprayTaper: Number.isFinite(d.sprayTaper) ? clamp(d.sprayTaper!, 0, 1) : 0,
+    whorlClose: Number.isFinite(d.whorlClose) ? clamp(d.whorlClose!, 0, 1) : 0,
   };
 }
 
@@ -2084,6 +2114,17 @@ export function compileCambiumDnaFromTraits(sp: TreeSpecies, targetSize?: TreeSi
 }
 
 /**
+ * The clear stem (a share of the height) of a tree asked for with its lowest leaves at `asked`, for a species that has
+ * it at `stored` with them at `own`: moved with the crown base, and never under the stem's share of it where the
+ * species forks below its leaves.
+ */
+function clearStemAt(stored: number, asked: number, own: number): number {
+  const moved = Math.max(0.02, stored + asked - own);
+  // (Only a lowered base: at a species' own proportions, and above them, the sum of before to the last bit.)
+  return stored < own && asked < own - 1e-9 ? Math.max(moved, stored * asked / own) : moved;
+}
+
+/**
  * Compile any `TreeSpecies` row into its developmental `CambiumDna` blueprint: uses any
  * calibrated `sp.dna` (`CDNA1-...`) modulated smoothly by ontogeny (`habitAt`) and site context
  * (`targetSize`, `stand`), or falls back directly to continuous trait compilation (`compileCambiumDnaFromTraits`).
@@ -2116,9 +2157,13 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     apicalDominance: cal.apicalDominance + (traitCtx.apicalDominance - traitBase.apicalDominance),
     juvenileApical: cal.juvenileApical + (traitCtx.juvenileApical - traitBase.juvenileApical),
     // A measured lower living crown leaves less clear trunk, in the same units
-    // (fraction of total height). Zero keeps the original pruning model.
+    // (fraction of total height). Zero keeps the original pruning model, so a
+    // calibrated tree asked for with a low crown never gets down to it.
+    // Where the limbs fork below the lowest leaves, as under an umbrella pine's hanging rim, the fork keeps at
+    // least its share of a lowered crown base: taken off metre for metre, a rim asked for at half its height
+    // put the fork at the ground.
     clearStemFraction: cal.clearStemFraction > 0 && targetSize
-      ? Math.max(0, cal.clearStemFraction + targetSize.crownBase / Math.max(0.1, targetSize.height) - sp.crownBase / Math.max(0.1, sp.height))
+      ? clearStemAt(cal.clearStemFraction, targetSize.crownBase / Math.max(0.1, targetSize.height), sp.crownBase / Math.max(0.1, sp.height))
       : cal.clearStemFraction,
     // The planned release curve already moves the fork through the crown.
     // Applying the juvenile trait offset again pulls it down toward the root.

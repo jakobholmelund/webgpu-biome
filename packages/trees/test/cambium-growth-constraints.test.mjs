@@ -80,7 +80,7 @@ test("the planned scaffold and lateral growth replay after growing a sparser tre
 test("successive lateral forks use the original fan slots and flush years in solo and grove plans", () => {
   // Before distributing the fans, seed 71 had 26 side forks carrying
   // two medium daughters in each plan. Pin the slot and year budgets.
-  for (const [capacity, count, calendar] of [[4600, 3854, 813552819], [9600, 8010, 2930924212]]) {
+  for (const [capacity, count, calendar] of [[4600, 3843, 2845118670], [9600, 8019, 1938490287]]) {
     const nodes = planScaffold(dna, 71, 0, 0, 0, capacity);
     const daughters = new Uint8Array(count);
     let years = 0;

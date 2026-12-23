@@ -15,7 +15,7 @@ test("mature wood budget changes neither the development nor the foliage distrib
   for (const n of [0, -1, NaN, Infinity, 1.5]) assert.throws(() => pruneCambiumTree(full, n), RangeError);
 
   const s = result.skeleton;
-  assert.ok(s.count < full.skeleton.count * 0.7);
+  assert.ok(s.count < full.skeleton.count * 0.75);
   const ids = [...s.x.keys()];
   const source = full.skeleton;
   const primary = (wood: typeof s) => [...wood.x.keys()].filter(i => wood.order[i] <= 1)

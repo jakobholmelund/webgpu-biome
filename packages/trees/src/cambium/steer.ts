@@ -8,6 +8,8 @@ export interface Neighborhood {
   tree: object;
   parent: (slot: number) => number;
   parentOf?: (node: number) => number;
+  /** Whether wood leaving a node still shares a fork's swelling with the segment ending in `to`. */
+  joined?: (at: number, to: number) => boolean;
 }
 type Heading = [number, number, number];
 const offset = (p: Point, d: Point, length: number): Heading =>

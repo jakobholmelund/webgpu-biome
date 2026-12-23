@@ -19,7 +19,7 @@ import { type PalmCrown } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
-import { type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
+import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
 import { type TwigForm } from "./cambium/dna.ts";
 import { type TreeLook } from "./styles.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, packTrees } from "./variants.ts";
@@ -114,6 +114,8 @@ export interface CookedTreesPack {
   growthModel: TreeGrowthModel;
   variants: CookedVariantEntry[];
   geometry?: CookedGeometryData;
+  /** Cooked for a look that draws Cambium's own twigs: they and the light they grew in are packed (they double a compact pack). */
+  cambiumTwigs?: boolean;
 }
 
 // Precomputed 256-entry LUTs reconstruct `LightVolume.sigma` & `sky` in ~0.2 ms for an entire forest.
@@ -252,6 +254,7 @@ export function variantShapeKeyOf(args: GrowArgs, lai: number): string {
   const payload = JSON.stringify({
     v: COOKED_TREES_VERSION,
     model: args.growthModel ?? "classic",
+    growth: args.growthModel === "cambium" ? CAMBIUM_GROWTH_RECIPE : undefined,
     species: structuralSpeciesKey(args.species),
     size: cleanValue(args.size),
     seed: roundSig(args.seed),
@@ -281,10 +284,10 @@ export function scansSigOf(
   if (look !== "real") return look;
   const instanced = foliage === "instanced";
   const shared = instanced || foliage === "shared";
-  // Both native Cambium and instanced packs contain shoot prototypes.
-  // Retain their grown variants but rebuild geometry from older recipes.
-  const twigRecipe = !shared && model === "cambium" ? (scans === false ? 3 : 4) : undefined;
-  const instancedRecipe = scans === false ? 2 : 3;
+  // Both native Cambium and instanced packs contain shoot prototypes: their geometry is built again from older recipes.
+  // (Whether the grown variants are kept is up to their own key, which holds the growth recipe.)
+  const twigRecipe = !shared && model === "cambium" ? (scans === false ? 4 : 5) : undefined;
+  const instancedRecipe = scans === false ? 3 : 4;
   if (scans === false) return instanced ? `real:none:instanced-${instancedRecipe}` : shared ? "real:none:shared" : twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
   const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
@@ -415,6 +418,7 @@ export function instancesSigOf(options: TreesOptions): { sig: string; packed: Fl
   const N = Math.floor(packed.length / TREE_STRIDE);
   const h = new Hasher64();
   h.u32(COOKED_TREES_VERSION);
+  if (options.growthModel === "cambium") h.u32(CAMBIUM_GROWTH_RECIPE);
   h.str(JSON.stringify(options.species.map(structuralSpeciesKey)));
 
   const vOpts = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants };
@@ -643,6 +647,8 @@ interface ManifestVariant {
       buttSigma: number;
       buttLobes: CambiumButtressLobe[];
     };
+    /** The twigs and the light they grew in (`CookedTreesPack.cambiumTwigs`): without them the real look has to grow the tree again. */
+    cambiumData?: { nodeSunVis4: SliceRef; count: number; twigs: Record<string, SliceRef>; light: Omit<CambiumLightVolumeData, "data"> & { data: SliceRef } };
   };
   volume: {
     nx: number;
@@ -983,6 +989,18 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
                 buttSigma: g.cambium.buttSigma,
                 buttLobes: g.cambium.buttLobes,
               },
+              ...(pack.cambiumTwigs && g.cambium.twigs.count > 0
+                ? {
+                    cambiumData: {
+                      nodeSunVis4: w.push(g.cambium.nodeSunVis4),
+                      count: g.cambium.twigs.count,
+                      twigs: Object.fromEntries(
+                        Object.entries(g.cambium.twigs).filter(([, a]) => ArrayBuffer.isView(a)).map(([k, a]) => [k, w.push(a as Float32Array)]),
+                      ),
+                      light: { ...g.cambium.lightVolume, data: w.push(g.cambium.lightVolume.data) },
+                    },
+                  }
+                : {}),
             }
           : {}),
       },
@@ -1259,9 +1277,16 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
         ? {
             cambium: {
               ...mg.cambiumMeta,
-              nodeSunVis4: EMPTY_F32,
-              twigs: EMPTY_CAMBIUM_TWIGS,
-              lightVolume: EMPTY_CAMBIUM_LIGHT_VOLUME,
+              nodeSunVis4: mg.cambiumData ? f32(mg.cambiumData.nodeSunVis4) : EMPTY_F32,
+              twigs: mg.cambiumData
+                ? ({
+                    count: mg.cambiumData.count,
+                    ...Object.fromEntries(
+                      Object.entries(mg.cambiumData.twigs).map(([k, r]) => [k, k === "nodeIndex" ? i32(r) : k === "variant" ? u8(r) : f32(r)]),
+                    ),
+                  } as CambiumNativeTwigData)
+                : EMPTY_CAMBIUM_TWIGS,
+              lightVolume: mg.cambiumData ? { ...mg.cambiumData.light, data: u8(mg.cambiumData.light.data) } : EMPTY_CAMBIUM_LIGHT_VOLUME,
             },
           }
         : {}),
@@ -1417,6 +1442,7 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
   return {
     version: manifest.v,
     growthModel: manifest.growthModel,
+    ...(manifest.variants.some((v) => v.grown.cambiumData) ? { cambiumTwigs: true } : {}),
     variants,
     ...(geometry ? { geometry } : {}),
   };

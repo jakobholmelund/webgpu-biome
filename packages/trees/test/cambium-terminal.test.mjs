@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_SPECIES, decodeCambiumDna } from "../src/index.ts";
 import { AnnualShoots } from "../src/cambium/annualShoots.ts";
+import { carriedLength } from "../src/cambium/support.ts";
 import { CrownSpace } from "../src/cambium/crownSpace.ts";
 import { separation, WoodIndex } from "../src/cambium/clearance.ts";
 import { simulateCambiumTree } from "../src/cambium/simulate.ts";
@@ -236,6 +237,34 @@ test("a continuing tip spends existing slots only in available light and space",
   for (const z of [1, 2.5]) field.claim(1, 7, z);
   assert.ok(field.roomAhead(pos, dir, 1) < open);
   assert.ok(field.roomAhead(pos, dir, 1) < field.roomAhead(pos, opposite, 1));
+});
+
+test("a family in open air grows no longer than its founding shoot can carry", () => {
+  const tree = {
+    count: 3, seed: 17, origin: [0, 0, 0], px: [0, 1, 2], py: [7, 7, 7], pz: [0, 0, 0],
+    parent: [-1, 0, 1], firstChild: [1, 2, -1], nextSibling: [-1, -1, -1],
+    birthYear: [0, 1, 1], alive: [1, 1, 1], order: [0, 1, 1], az: [0, 1, 2], sky: [1, 1, 1],
+  };
+  const traits = { ...dna, matureYears: 40, lateralExtension: 1, branchingLoss: 0, forkAsymmetry: .87, tipRadiusMm: 3.4 };
+  const grid = { hasObstacles: false, sampleSky: () => 1 };
+  let continued = 0;
+  for (tree.seed = 1; tree.seed <= 8; tree.seed++) {
+    const model = new AnnualShoots(traits, 1, 300);
+    for (let year = 1; year <= 40; year++) model.grow(tree, new Float64Array([.15, .08, .04]), year, grid, () => [0, 0, 1]);
+    for (const family of model.families.values()) {
+      const travel = [];
+      family.forEach((s, j) => {
+        travel[j] = (s.parent < 0 ? 0 : travel[s.parent]) + s.length;
+        assert.ok(Math.abs(s.travel - travel[j]) < 1e-9);
+        if (s.depth <= 3) return;
+        continued++;
+        // Wood only thickens, so what fitted in its year still fits at the end.
+        assert.ok(s.travel <= carriedLength(family[0].radius), `${s.travel.toFixed(1)} m on ${(2000 * family[0].radius).toFixed(0)} mm`);
+      });
+    }
+  }
+  assert.ok(continued > 20, `${continued} shoots grew on past the founding forks`);
+  assert.ok(carriedLength(.005) < 2 && carriedLength(.05) > 8);
 });
 
 test("a smaller lateral can outbid a viable leader, fork and pass growth on to its own lateral", () => {

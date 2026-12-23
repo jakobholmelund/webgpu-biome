@@ -47,6 +47,23 @@ export function separation(a: Point, b: Point, r0: number, r1: number, s: WoodSe
   return best;
 }
 
+/** Whether an axis leaving node `at` and the older segment that ends in
+ * `to` still share the swelling of the fork between them. Measured in
+ * wood, not in nodes: beyond three radii of that fork they are neighbours
+ * and must pass clear of each other like any two branches. */
+export function sharedCollar(
+  parent: ArrayLike<number>, x: ArrayLike<number>, y: ArrayLike<number>, z: ArrayLike<number>,
+  radius: (node: number) => number, at: number, to: number,
+): boolean {
+  const step = (i: number, p: number) => (p < 0 ? 0 : Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]));
+  for (let u = at, i = 0, run = 0; u >= 0 && i <= 5; run += step(u, parent[u]), u = parent[u], i++) {
+    for (let v = to, l = 0, side = 0; v >= 0 && l <= 5; side += l ? step(v, parent[v]) : 0, v = parent[v], l++) {
+      if (u === v) return Math.max(run, side) <= 3 * radius(u);
+    }
+  }
+  return false;
+}
+
 // A swept radius against a padded box or ellipsoid, including the endpoints.
 export function hitsObstacle(a: Point, b: Point, radius: number, obstacle: EnvironmentObstacle): boolean {
   let lo = 0, hi = 1, vv = 0, pv = 0, pp = 0;

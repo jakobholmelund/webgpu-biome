@@ -54,6 +54,22 @@ test("baked shade: bare oaks on 30 November by default, full crowns with leafDay
   assert.equal(meanLight({ day: null, leafDay: NOV_30 }), winter, "a leafDay alone sets the leaves' season");
 });
 
+test("baked shade: open ground beside a tree is not darkened at all, however wide the tree's box", () => {
+  const trees = createTrees({ trees: [{ x: 0, y: 0, z: 0, species: 0 }], species: [oak], look: "real", scans: false });
+  try {
+    trees.environment.sun.set(0.3, 0.8, 0.2).normalize();
+    trees.bakeShade({ x0: -40, z0: -40, width: 80, depth: 80, cell: 1 });
+    const data = trees.shadeTexture.image.data as Uint8Array;
+    const cells = new Map<number, number>();
+    for (let k = 0; k < data.length; k += 4) cells.set(data[k], (cells.get(data[k]) ?? 0) + 1);
+    // (Its box once lay on the ground as a square, every cell of it at 246.)
+    const [light, count] = [...cells].filter(([v]) => v > 0 && v < 255).sort((a, b) => b[1] - a[1])[0];
+    assert.ok(count < (0.02 * data.length) / 4, `${count} cells share the light ${light}/255`);
+  } finally {
+    trees.dispose();
+  }
+});
+
 test("leafDay is part of the environment the trees are made with, left out by default", () => {
   const trees = createTrees({ trees: [{ x: 0, y: 0, z: 0, species: 0 }], species: [oak], look: "real", scans: false });
   assert.equal(trees.environment.leafDay, undefined);

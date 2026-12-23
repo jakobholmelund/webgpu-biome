@@ -213,14 +213,15 @@ export class GrowthPath {
     } else if (light || clearance) {
       const trial = steer(at, d, length, n.radius, n.radius, rng.range(0, 2 * Math.PI),
         clearance, light, field, p, wood);
-      if (!trial) return undefined;
-      if ((field.hasObstacles || wood) && (trial.length < length || dot(d, trial.direction) < 0.999)) {
-        recovery = d;
-        followThrough = undefined;
-        event = "detour";
+      if (trial) {
+        if ((field.hasObstacles || wood) && (trial.length < length || dot(d, trial.direction) < 0.999)) {
+          recovery = d;
+          followThrough = undefined;
+          event = "detour";
+        }
+        d = trial.direction;
+        run = trial.length;
       }
-      d = trial.direction;
-      run = trial.length;
     }
     const step: Point = [run * d[0], run * d[1], run * d[2]];
     this.states[i] = { direction: d, opening, drift: add(add(drift, step, 1), raw, -1), year, event, followThrough,
@@ -243,12 +244,7 @@ export function escapeHeading(
   const related = (segment: WoodSegment): boolean => {
     if (segment.tree !== wood.tree) return false;
     if (segment.from === source || segment.to === source) return true;
-    const parentOf = wood.parentOf;
-    if (!parentOf || source < 0) return false;
-    for (let u = source, i = 0; u >= 0 && i <= 5; u = parentOf(u), i++) {
-      for (let v = segment.to, l = 0; v >= 0 && l <= 5; v = parentOf(v), l++) if (u === v) return true;
-    }
-    return false;
+    return source >= 0 && !!wood.joined?.(source, segment.to);
   };
   const allowance = (r: number) => reserve * (0.22 * r + 0.032 * length);
   const cap = allowance(Math.max(radius, 0.32 * length));
@@ -305,7 +301,9 @@ export function escapeHeading(
       const d = add(add(zero, heading, Math.cos(angle)), tangent, Math.sin(angle));
       const q = add(at, d, length);
       if (!clear(at, q, r0, tip, around) || obstacle(at, q, tip)) continue;
-      const score = forecast(q, d, around) + ring * 0.12;
+      // (It gives way sideways or up before down: one low limb after another dodging into the open air below
+      // brought its shoots to the ground.)
+      const score = forecast(q, d, around) + ring * 0.12 + 0.5 * Math.max(0, heading[1] - d[1]);
       if (score > cost) continue;
       const light = field.sampleSky(...q);
       if (score < cost || light > exposure) { cost = score; exposure = light; best = d; }

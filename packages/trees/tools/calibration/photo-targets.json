@@ -1060,24 +1060,24 @@
   "Subalpine fir": {
     "bareOnly": false,
     "sourceFile": "subalpine-fir-tee.avif",
-    "rOverH": 0.1755,
+    "rOverH": 0.1485,
     "baseOverH": 0,
-    "crownPeak": 0.15,
-    "crownRound": 1.3382,
-    "skyPorosity": 0.2708,
+    "crownPeak": 0.0847,
+    "crownRound": 1.1,
+    "skyPorosity": 0.1136,
     "trunkGirthOverH": 0.0223,
     "dbh": 0.0447,
     "bands10": [
-      0.271,
-      0.2812,
-      0.1646,
-      0.1524,
-      0.2352,
-      0.1166,
-      0.0798,
-      0.0838,
-      0.044,
-      0.0307
+      0.1485,
+      0.1281,
+      0.1209,
+      0.1139,
+      0.1081,
+      0.0893,
+      0.0808,
+      0.0564,
+      0.0404,
+      0.0216
     ]
   }
 }

@@ -8,6 +8,14 @@ gallery's reference row. They are for the lab and the gallery only: they are
 not in the package (`package.json` `files` lists `src`, `assets`, the README
 and the licence, and nothing here).
 
+The subalpine fir's tee picture was generated again on 2026-12-23 (`gpt-image-2.5-sunburst`, through the owner's
+ElevenLabs account, at his request): the first was too broad at the foot and too much a spruce. The new one is a
+straight, dense spire clothed to the ground, written to the forestry descriptions of the species and not checked
+against a photograph. It is a different tree from the set's other four pictures (60 m, under, foot and the ages
+lineup), which are the first tree's still. Its landmarks in `tools/benchmark/references.mjs` and its row in
+`tools/calibration/photo-targets.json` were measured from it: the outline row by row against the sky and the lit
+grass, the crown's peak, roundness and porosity with `extractReferenceProfile` on this picture alone.
+
 The owner checked every set against what the real species looks like; the
 stone pine's also against real photographs. Where a picture contradicts
 `docs/MORPHOLOGY.md`'s sources, the sources win (the notes in the gallery's

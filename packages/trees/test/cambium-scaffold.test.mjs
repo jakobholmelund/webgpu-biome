@@ -54,12 +54,12 @@ test("coordinated arms keep distinct supports, a grounded root and the same matu
   }
 });
 
-test("the diameter response leaves a specified host collar alone", () => {
+test("no diameter gene moves the trunk off the size asked for, with a host collar or without", () => {
   const size = {height:5,crownRadius:2.4,crownBase:1.1,trunkRadius:.1};
   const grow = (stemMaturation,options) => growCambiumTree(
     {...oak,dna:encode({...parent,...genes,stemMaturation})},size,276,undefined,options,
   ).skeleton;
-  assert.ok(grow(1).radius[0] < grow(0).radius[0]*.8);
+  assert.deepEqual(grow(1),grow(0));
   assert.deepEqual(grow(1,{footStems:1}),grow(0,{footStems:1}));
 });
 

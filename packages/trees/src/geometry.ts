@@ -510,7 +510,22 @@ const FORK: [number, number] = [0.35, 0.85];
 /** A limb's collar: how much thicker it is where it leaves its parent (at most), in how many of its radii past its parent's surface the swelling falls by e (a trumpet's flare, not a bulb), and the thinnest that has one (m). */
 const COLLAR = 0.5;
 const COLLAR_FALL = 0.9;
-const COLLAR_FROM = 0.025;
+const COLLAR_FROM = 0.02;
+/**
+ * The collar's foot. The trumpet alone left a limb standing on its parent as a peg with a knob, and, as bark is
+ * coloured by the wood's radius, a thin bough was twig-dark right down to a grey trunk. A second, tight flare at the
+ * foot makes it a fillet: this much thicker again where the limb leaves its parent, falling by e in this many of the
+ * limb's radii, so that the foot widens into the parent and takes its bark there. Only where the parent is thick
+ * enough to carry one: nothing where it is under the first of these times the limb's radius (there the two are nearly
+ * a fork, and a collar is a lump on a thin stem, as on a pine's upper limbs), all of it from the second.
+ */
+const COLLAR_FOOT = 1.2;
+const COLLAR_FOOT_FALL = 0.3;
+const COLLAR_FOOT_PARENT: [number, number] = [1.6, 3.2];
+/** A limb thinner than this (m) has a collar only where it has a foot. Where a foot's rings lie past the collar's start, in the limb's radii: a thicker limb's, and a thinner one's. */
+const COLLAR_FOOTLESS_FROM = 0.025;
+const COLLAR_FOOT_RINGS = [0, 0.25, 0.7, 1.8];
+const COLLAR_FOOT_RINGS_THIN = [0, 0.35, 1.1];
 /** A stem's buttresses: how much they swell it at the ground, over how much of its flare's height they ease away, and how far the foot goes on under the ground (m, and its radii). */
 const BUTTRESS = 0.75;
 const BUTTRESS_RISE = 0.55;
@@ -712,7 +727,7 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     }
     // (A limb's collar: swollen inside its parent and where it leaves its surface, falling away fast out of
     // it and then slowly, as a trumpet flares, to nothing by the next node.)
-    let collar = { from: 0, C: 0, fall: 1, gone: 1 };
+    let collar = { from: 0, C: 0, fall: 1, gone: 1, C2: 0, fall2: 1, gone2: 1 };
     if (lateral && shape.round && r1 >= COLLAR_FROM) {
       const rp = R[p];
       const c = dot(norm(sub(b, a)), tan[p]);
@@ -721,9 +736,19 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       // (None on a fork: its two tubes run on together inside the parent's, and one swollen would show round the other.)
       const C = Math.min(COLLAR * (1 - fork), Math.max(0, (rp * 0.97) / r1 - 1));
       const fall = COLLAR_FALL * r1;
-      if (C > 0.02 && L - from > 0.5 * fall) {
-        collar = { from, C, fall, gone: Math.exp(-(L - from) / fall) };
-        for (const f of [0, 0.7, 1.6, 3]) if (from + f * fall < L) ts.push((from + f * fall) / L);
+      const thick = Math.min(1, Math.max(0, (rp / r1 - COLLAR_FOOT_PARENT[0]) / (COLLAR_FOOT_PARENT[1] - COLLAR_FOOT_PARENT[0])));
+      const fall2 = COLLAR_FOOT_FALL * r1;
+      const C2 = Math.min(COLLAR_FOOT * (1 - fork) * thick * thick * (3 - 2 * thick), Math.max(0, (rp * 0.97) / r1 - 1 - C));
+      const footed = C2 > 0.02;
+      // (A limb under `COLLAR_FOOTLESS_FROM` has a collar only where it has a foot, and fewer rings to draw it with.)
+      if (C > 0.02 && L - from > 0.5 * fall && (footed || r1 >= COLLAR_FOOTLESS_FROM)) {
+        collar = { from, C, fall, gone: Math.exp(-(L - from) / fall), C2: 0, fall2: 1, gone2: 1 };
+        if (footed) {
+          collar.C2 = C2;
+          collar.fall2 = fall2;
+          collar.gone2 = Math.exp(-(L - from) / fall2);
+          for (const f of r1 >= COLLAR_FOOTLESS_FROM ? COLLAR_FOOT_RINGS : COLLAR_FOOT_RINGS_THIN) if (from + f * r1 < L) ts.push((from + f * r1) / L);
+        } else for (const f of [0, 0.7, 1.6, 3]) if (from + f * fall < L) ts.push((from + f * fall) / L);
       }
     }
     ts.sort((a, b) => a - b);
@@ -762,8 +787,9 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       const s = t * L;
       if (collar.C > 0) {
         const x = Math.exp(-Math.max(0, s - collar.from) / collar.fall);
-        const f = 1 + (collar.C * (x - collar.gone)) / (1 - collar.gone);
-        const df = s > collar.from ? (-collar.C * x) / collar.fall / (1 - collar.gone) : 0;
+        const x2 = collar.C2 > 0 ? Math.exp(-Math.max(0, s - collar.from) / collar.fall2) : 0;
+        const f = 1 + (collar.C * (x - collar.gone)) / (1 - collar.gone) + (collar.C2 > 0 ? (collar.C2 * (x2 - collar.gone2)) / (1 - collar.gone2) : 0);
+        const df = s > collar.from ? (-collar.C * x) / collar.fall / (1 - collar.gone) + (collar.C2 > 0 ? (-collar.C2 * x2) / collar.fall2 / (1 - collar.gone2) : 0) : 0;
         g = g * f + r * df;
         r *= f;
       }
@@ -1216,6 +1242,9 @@ function buildWoodPieces(
           const levelCollar = Boolean(tree.cambium && !tree.singleStem && foot >= 0 && shape.round && h < 0.95);
           const tLvl = levelCollar ? Math.min(1, Math.max(0, (h - 0.30) / 0.65)) : 1;
           const levelW = levelCollar ? 1 - tLvl * tLvl * (3 - 2 * tLvl) : 0;
+          // (Further off, a tube of few sides, its corners on the round wood, is thinner to look at than that wood: six
+          // sides, by a twentieth. Drawn as wide across as the round one, or the trunk thins where it is handed over.)
+          const asRound = shape.round ? 1 : Math.PI / sides / Math.sin(Math.PI / sides);
           for (let s = 0; s < sides; s++) {
             const a = (s / sides) * Math.PI * 2;
             const cs = Math.cos(a);
@@ -1302,7 +1331,7 @@ function buildWoodPieces(
             }
             const barkAlong = bark ? bark.along(along, a) : along;
             b.putAt(P, c[0], c[1], c[2]);
-            b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r);
+            b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r * asRound);
             b.putAt(NORMAL, n0, n1, n2);
             b.putAt(LIMB, limb[0], limb[1], limb[2], v);
             b.putAt(WOOD, barkAlong, order, ownV, dead ? 4 : barkShare);
@@ -1521,12 +1550,12 @@ function buildWoodPieces(
         emitChainTo(bUpper, upperBands, chainSamples, null, footMesh && foot >= 0, false, -1, 0, chainSamples.length - 1, true, forkFrames?.get(p));
       }
 
-      const rootSpec = buttSpec ?? cbSpec;
-      if (ownRoots && rootSpec && sk.radius[foot] >= 0.12) {
+      // (Not Cambium's: its collar's ridges are its roots, and a tube laid through each came out the other side as a peg.)
+      if (ownRoots && buttSpec && sk.radius[foot] >= 0.12) {
         bUpper.setNode(-2);
         const rFoot = sk.radius[foot];
-        const butt = cbSpec ? tree.cambium!.rootFlare * 0.45 : (tree.buttress ?? 0.25);
-        const sorted = [...rootSpec.lobes].sort((a, b) => b.size - a.size);
+        const butt = tree.buttress ?? 0.25;
+        const sorted = [...buttSpec.lobes].sort((a, b) => b.size - a.size);
         const strong = sorted.filter((l) => l.size >= 0.48);
         const pool = strong.length >= 3 ? strong : sorted;
         const rootCount = Math.min(pool.length, Math.max(3, Math.round(3 + 3 * butt)));
@@ -1536,16 +1565,16 @@ function buildWoodPieces(
         const cz0 = sk.z[foot];
         const ROOT_STATIONS = [0, 0.24, 0.52, 0.80, 1.0] as const;
         const ROOT_SIDES = 10;
-        const rMaxCap = (cbSpec ? 0.26 : 0.44) * trunk;
+        const rMaxCap = 0.44 * trunk;
         for (let ri = 0; ri < rootCount; ri++) {
           const lb = pool[ri];
           const rBase = Math.max(
             0.022,
-            Math.min(rMaxCap, rFoot * (cbSpec ? 0.14 + 0.08 * lb.size : 0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)),
+            Math.min(rMaxCap, rFoot * (0.20 + 0.13 * lb.size) * (0.85 + 0.30 * butt)),
           );
           const rTip = Math.max(0.018, Math.min(0.35 * rBase, 0.045 * rFoot));
-          const reach = rFoot * (cbSpec ? 1.15 + 1.10 * butt : 1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
-          const rStart = (cbSpec ? 0.42 : 0.22) * rFoot;
+          const reach = rFoot * (1.35 + 1.55 * butt) * (0.78 + 0.42 * lb.size);
+          const rStart = 0.22 * rFoot;
           const wiggle = (hash01(foot * 31 + v * 977 + ri, 71) - 0.5) * 0.28;
           const hook = (hash01(foot * 31 + v * 977 + ri, 72) - 0.5) * 0.16;
           const rads = ROOT_STATIONS.map((t) => (t >= 1 ? rTip : Math.max(rTip, Math.min(rMaxCap, rBase * (1 - 0.62 * t) ** 1.15))));
@@ -1555,7 +1584,7 @@ function buildWoodPieces(
             const rk = rads[k];
             const yOff =
               k === 0
-                ? Math.min(0.18 * collarHf, (cbSpec ? 0.16 : 0.28) * rFoot)
+                ? Math.min(0.18 * collarHf, 0.28 * rFoot)
                 : k === 1
                   ? 0.14 * rk
                   : k === 2

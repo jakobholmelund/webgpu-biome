@@ -19,7 +19,7 @@ import { keyText, storeDb, storedGet, storedGetMany, storedPut } from "./store.t
 import { type CambiumGrowthOptions, growCambiumTree } from "./cambium.ts";
 import { growSeasonalTree } from "./seasonal.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
-import { type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
+import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
 
 /** A variant's growth arguments. */
 export interface GrowArgs {
@@ -226,7 +226,7 @@ function decodedOnce(): (pic: LaidPicture) => Promise<Pixels> {
 
 /** What makes a job's result what it is: its key in the store, whole (store.ts `keyText`). */
 function keyOf(job: Job): string {
-  if (job.kind === "grow") return keyText({ args: job.args, lai: job.lai, wood: job.wood ?? null });
+  if (job.kind === "grow") return keyText({ args: job.args, lai: job.lai, wood: job.wood ?? null, growth: job.args.growthModel === "cambium" ? CAMBIUM_GROWTH_RECIPE : null });
   if (job.kind === "drawnPalms") return "drawn";
   if (job.kind === "laidPalms" || job.kind === "palmAtlas") return keyText(job.pictures);
   return "";

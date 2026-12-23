@@ -131,6 +131,7 @@ test("Cambium v2 foliage clumps maintain radius gradation, balanced LAI, and smo
     const laiRatio = camSumR2 / Math.max(1e-3, clsSumR2);
     const rGrad = maxR / Math.max(1e-3, minR);
     assert.ok(laiRatio >= 0.58 && laiRatio <= 2.65, `${sp.name} LAI ratio ${laiRatio.toFixed(2)} in [0.58, 2.65]`);
-    assert.ok(rGrad >= 1.30, `${sp.name} clump radius gradation ${rGrad.toFixed(2)} >= 1.30`);
+    // (1.30 until the crowns came out at the width asked for: Scotch broom's was up to 30 % too wide.)
+    assert.ok(rGrad >= 1.25, `${sp.name} clump radius gradation ${rGrad.toFixed(2)} >= 1.25`);
   }
 });

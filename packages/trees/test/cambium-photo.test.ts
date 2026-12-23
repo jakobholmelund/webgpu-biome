@@ -59,6 +59,7 @@ test("reduced oak and eucalyptus shoots keep most of the leaf area of detailed s
     }
     return sum;
   };
+  const leafTriangles = ({ index, aLeafMeta }: ReturnType<typeof buildTwigPrototypesLod>[number]) => index.filter((v, i) => i % 3 === 0 && aLeafMeta[v * 4] > 0.5).length;
   for (const name of ["Oak", "Eucalyptus"]) {
     const sp = ALL_SPECIES.find(sp => sp.name === name)!;
     const dna = speciesToCambiumDna(sp);
@@ -69,7 +70,9 @@ test("reduced oak and eucalyptus shoots keep most of the leaf area of detailed s
       const reduced = buildTwigPrototypesLod(dna.twigForm, lod, 3, options, near);
       reduced.forEach((twig, i) => {
         const coverage = area(twig) / area(near[i]);
-        assert.ok(coverage > (lod === 1 ? 0.89 : 0.79) && coverage < 1.01, `${name} LOD ${lod}: ${coverage}`);
+        // (Every leaf at middle distance, each two triangles for eight: fewer leaves of the same area are larger ones.)
+        if (lod === 1) assert.equal(leafTriangles(twig) * 4, leafTriangles(near[i]), name);
+        assert.ok(coverage > (lod === 1 ? 0.95 : 0.9) && coverage < (lod === 1 ? 1.01 : 1.1), `${name} LOD ${lod}: ${coverage}`);
       });
     }
   }

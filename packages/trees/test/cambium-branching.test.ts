@@ -415,7 +415,8 @@ test("planned laterals carry foliage above bare runs while the major forks stay 
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: undefined, basalStems: 1, basalShootRate: 0,
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 5, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8, scaffoldSweep: 0.85,
   };
-  const grow = (input: CambiumDna, seed: number) => growCambiumTree(oak, oak, seed, undefined, { dna: input });
+  // (At its natural size: a tree given a crown radius plans its forks for that, and the two would differ in width.)
+  const grow = (input: CambiumDna, seed: number) => growCambiumTree(oak, oak, seed, undefined, { dna: input, naturalSize: true });
   const filled = { ...dna, scaffoldSideBranching: 1 };
   for (const seed of [7, 17, 29]) {
     const before = grow(dna, seed), after = grow(filled, seed);
@@ -505,7 +506,7 @@ test("load response reinforces and bends the wood between fixed scaffold junctio
   }
 });
 
-test("a crown scale limit puts extra height into clear stem and preserves the reference tree", () => {
+test("a crown scale limit lifts the crown no further than the clear stem and preserves the reference tree", () => {
   const oak = oakLegacy;
   const ordinary = {
     ...speciesToCambiumDna(oak), name: "Anonymous", scanSpecies: "Anonymous", basalStems: 1, basalShootRate: 0,
@@ -527,7 +528,7 @@ test("a crown scale limit puts extra height into clear stem and preserves the re
       crownBase: oak.crownBase * factor, trunkRadius: oak.trunkRadius * factor,
     }, seed);
     assert.deepEqual(grow(1).skeleton, grow(1, previous).skeleton);
-    let lastFork = 0, lastWidth = Infinity;
+    let firstFork = 0;
     for (const factor of [1, 4 / 3, 5 / 3, 2]) {
       const tree = grow(factor), s = tree.skeleton;
       assert.equal(tree.cambium?.scaffold?.establishedForks, 66);
@@ -535,10 +536,10 @@ test("a crown scale limit puts extra height into clear stem and preserves the re
       const leader = s.order.findIndex((order, i) => order === 1 && s.order[s.parent[i]] === 0);
       assert.ok(leader > 0);
       const fork = s.y[s.parent[leader]] / tree.size.height;
-      const width = (Math.max(...s.x) - Math.min(...s.x)) / tree.size.height;
-      assert.ok(fork > lastFork && width < lastWidth);
-      lastFork = fork;
-      lastWidth = width;
+      const width = (Math.max(...s.x) - Math.min(...s.x)) / (2 * tree.size.crownRadius);
+      firstFork ||= fork;
+      assert.ok(fork >= firstFork && fork < firstFork + 0.1, `the first fork stays by the clear stem: ${fork}`);
+      assert.ok(width > 0.8 && width < 1.05, `the crown is as wide as asked, short of its last sprays: ${width}`);
     }
   }
 });
@@ -575,7 +576,7 @@ test("load response thickens and bends naturally grown primary limbs without a s
   assert.ok(b.some((v, i) => v.radius > 1.1 * a[i].radius && Math.hypot(v.x - a[i].x, v.z - a[i].z) > 0.02));
 });
 
-test("mature wood bends and fitted diameter round-trip independently of planned scaffolds", () => {
+test("mature wood bends round-trip independently of planned scaffolds, and the trunk is as thick as asked", () => {
   const base = { ...speciesToCambiumDna(beech), name: "Anonymous", scanSpecies: "Anonymous",
     scaffoldPlanForks: 0, scaffoldPlanBoughs: 3, scaffoldSpacing: 0, scaffoldCrownLimit: 18,
     apicalDominance: 0.32, gnarl: 0.95, basalStems: 1, basalShootRate: 0 };
@@ -596,7 +597,7 @@ test("mature wood bends and fitted diameter round-trip independently of planned 
   const fitted = growCambiumTree({ ...beech, dna: code }, size, 42).skeleton;
   const cut = fitted.y.findIndex((y, i) => Math.abs(y - 1.3) < 1e-5 && !fitted.order[i]);
   assert.ok(cut > 0);
-  assert.ok(Math.abs(2 * fitted.radius[cut] - size.height * 0.078) < 0.001);
+  assert.ok(Math.abs(fitted.radius[cut] - size.trunkRadius) < 0.001);
   const host = (stemDiameterRatio: number) => growCambiumTree(beech, size, 42, undefined, {
     singleStem: true, dna: { ...dna, stemDiameterRatio },
   }).skeleton;

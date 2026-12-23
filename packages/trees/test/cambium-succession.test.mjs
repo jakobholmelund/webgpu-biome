@@ -54,7 +54,7 @@ test("a dominant axis sheds unequal daughters at successive heights within the f
   }
 });
 
-test("juveniles keep their original scaffold and late girth stays local to the bole and main limbs", () => {
+test("juveniles keep their original scaffold, and late girth leaves the size asked for alone", () => {
   for (const h of [1.6, 5.5, 7]) {
     assert.deepEqual(plan(79, { matureHeight: h }), planScaffold({ ...old, matureHeight: h }, 79, 0, 0, 0));
   }
@@ -64,10 +64,6 @@ test("juveniles keep their original scaffold and late girth stays local to the b
     { years: 50, naturalSize });
   const a = grow(0), b = grow(1);
   assert.equal(b.cambium.scaffold.establishedForks, 77);
-  assert.deepEqual(a.skeleton.parent, b.skeleton.parent);
-  assert.ok(b.skeleton.radius[0] > a.skeleton.radius[0]);
-  for (let i = 0; i < a.skeleton.count; i++) {
-    if (a.skeleton.order[i] >= 4) assert.equal(b.skeleton.radius[i], a.skeleton.radius[i]);
-  }
+  assert.deepEqual(b.skeleton, a.skeleton);
   assert.deepEqual(grow(0, true).skeleton.radius, grow(1, true).skeleton.radius);
 });

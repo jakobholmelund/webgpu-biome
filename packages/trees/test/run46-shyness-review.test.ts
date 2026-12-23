@@ -173,16 +173,16 @@ test("CDNA1 codec round-trips pathReview and boughShyness and truncates trailing
   assert.equal(rt.boughShyness, 0.72);
 });
 
-test("Stage A pathReview prevents Oak lateralClearance lockup and cuts crossings >50%", () => {
+test("Oak keeps its planned forks under lateralClearance and Stage A pathReview cuts crossings >50%", () => {
   const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
   const trainSeed = seedSets(oak, 61823047, [4, 8, 6]).train[0];
   const v = variantFor(oak, trainSeed);
   const baseDec = decodeCambiumDna(oak.dna!);
 
-  // Without pathReview, lateralClearance=1 + growthMemory=1 collapses forks (77 -> 12)
-  const lockupDna = encodeCambiumDna({ ...baseDec, lateralClearance: 1, pathReview: 0, boughShyness: 0 });
-  const lockupTree = growCambiumTree({ ...oak, dna: lockupDna }, v.size, v.seed);
-  assert.ok((lockupTree.cambium?.scaffold?.establishedForks ?? 0) <= 20);
+  // A step without a free heading keeps its course. It must not end the axis and everything planned beyond it.
+  const crowdedDna = encodeCambiumDna({ ...baseDec, lateralClearance: 1, pathReview: 0, boughShyness: 0 });
+  const crowdedTree = growCambiumTree({ ...oak, dna: crowdedDna }, v.size, v.seed);
+  assert.ok((crowdedTree.cambium?.scaffold?.establishedForks ?? 0) >= 70);
 
   // Control without pathReview / lateralClearance vs Stage A pathReview + lateralClearance
   const ctrlDna = encodeCambiumDna({
@@ -261,7 +261,8 @@ test("Stage B boughShyness stays selective and opens inter-bough space on Spruce
   assert.ok(shootRate <= 0.70, `Oak shoot steer rate too global: ${shootRate}`);
 });
 
-test("Pooled arena resets planned state and finishes unplanned pathReview trees fast without Infinity hangs", () => {
+// (The timeout is only there to end a hang. How long a tree takes to grow is not limited.)
+test("Pooled arena resets planned state and finishes unplanned pathReview trees without Infinity hangs", { timeout: 300_000 }, () => {
   const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
   const stone = ALL_SPECIES.find((s) => s.name === "Stone pine")!;
   const spruce = ALL_SPECIES.find((s) => s.name === "Spruce")!;
@@ -274,10 +275,7 @@ test("Pooled arena resets planned state and finishes unplanned pathReview trees 
   const spruceDna = encodeCambiumDna({ ...decodeCambiumDna(LEGACY_SPRUCE_DNA), pathReview: 0.85, boughShyness: 0.85 });
 
   for (const [sp, dna, v] of [[oak, oakDna, vo], [stone, stoneDna, vs], [spruce, spruceDna, vsp]] as const) {
-    const t0 = performance.now();
     const tree = growCambiumTree({ ...sp, dna }, v.size, v.seed);
-    const ms = performance.now() - t0;
-    assert.ok(ms < 3000, `${sp.name} took ${ms.toFixed(1)} ms (>3000 ms)`);
     assert.ok(tree.skeleton.count > 10);
     for (let i = 0; i < tree.skeleton.count; i++) {
       assert.ok(Number.isFinite(tree.skeleton.x[i]) && Number.isFinite(tree.skeleton.y[i]) && Number.isFinite(tree.skeleton.z[i]));

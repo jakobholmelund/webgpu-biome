@@ -66,12 +66,13 @@ test("every scanned petiole touches its support, including after area compensati
       const tier = lod ? buildTwigPrototypesLod(form,lod,3,options,near) : near;
       for (const [v,p] of tier.entries()) {
         const name = sp.name+" / "+lod+" / "+v;
-        const triangles = form === "pine-tuft" ? [170,22,8] : [form==="shrub-sprig" ? 272 : 196,32,8];
+        const triangles = form === "pine-tuft" ? [170,22,8] : form==="shrub-sprig" ? [272,84,8] : [196,68,8];
         assert.equal(p.triangleCount,triangles[lod],name);
         assert.ok(p.uv.every(x => x>=0 && x<=1),name);
         assert.ok(p.position.every(Number.isFinite),name);
         assert.ok(p.index.every(i => i<p.vertexCount),name);
-        const plan = planShoot(form,seed+394*v,dna.leafDroop,lod);
+        // (The middle tier carries the near shoot's own sprigs, but for a pine's.)
+        const plan = planShoot(form,seed+394*v,dna.leafDroop,lod===1 && form!=="pine-tuft" ? 0 : lod);
         if (form === "pine-tuft" && lod < 2) {
           for (const bud of plan.buds) assert.ok(plan.stems.some(stem=>onStem(bud.origin,stem)),name);
           for (const [k,stem] of plan.stems.entries()) {
@@ -93,10 +94,10 @@ test("every scanned petiole touches its support, including after area compensati
 });
 
 test("cooked prototype banks from before the branching change are stale", () => {
-  assert.notEqual(scansSigOf(false,"real","cambium"),"real:none:twigs-2");
-  assert.notEqual(scansSigOf(false,"real","classic","instanced"),"real:none:instanced-1");
-  assert.ok(JSON.parse(scansSigOf({},"real","cambium")).twigRecipe >= 4);
-  assert.ok(JSON.parse(scansSigOf({},"real","seasonal","instanced")).instanced >= 3);
+  assert.notEqual(scansSigOf(false,"real","cambium"),"real:none:twigs-3");
+  assert.notEqual(scansSigOf(false,"real","classic","instanced"),"real:none:instanced-2");
+  assert.ok(JSON.parse(scansSigOf({},"real","cambium")).twigRecipe >= 5);
+  assert.ok(JSON.parse(scansSigOf({},"real","seasonal","instanced")).instanced >= 4);
   assert.equal(scansSigOf(false,"real","cambium","shared"),"real:none:shared");
 });
 

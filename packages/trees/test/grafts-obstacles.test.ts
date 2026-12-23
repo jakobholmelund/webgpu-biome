@@ -28,19 +28,24 @@ test("rockCollidersToObstacles + growCambiumTree deflects crown growth away from
 test("growCambiumGrove produces emergent crown-shyness separation between twin competing oaks", () => {
   const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
   const size = { height: 15, crownRadius: 4.8, crownBase: 3.2, trunkRadius: 0.30 };
-  const trees = growCambiumGrove([
-    { species: oak, size, seed: 21, x: -2.4, z: 0, years: 22 },
-    { species: oak, size, seed: 22, x: 2.4, z: 0, years: 22 },
-  ]);
-  assert.equal(trees.length, 2);
-
-  const meanX = (t: (typeof trees)[number]) => {
+  const meanX = (t: ReturnType<typeof growCambiumTree>) => {
     let sx = 0;
     for (let i = 0; i < t.clumps.count; i++) sx += t.clumps.x[i];
     return sx / Math.max(1, t.clumps.count);
   };
-  assert.ok(meanX(trees[0]) < -0.15, `left oak should shift -X (${meanX(trees[0])})`);
-  assert.ok(meanX(trees[1]) > 0.15, `right oak should shift +X (${meanX(trees[1])})`);
+  // One crown leans a few decimetres either way by its seed alone, so compare each tree with itself in the open.
+  let parting = 0;
+  const pairs = [21, 31];
+  for (const seed of pairs) {
+    const trees = growCambiumGrove([
+      { species: oak, size, seed, x: -2.4, z: 0, years: 22 },
+      { species: oak, size, seed: seed + 1, x: 2.4, z: 0, years: 22 },
+    ]);
+    assert.equal(trees.length, 2);
+    const alone = [seed, seed + 1].map(q => meanX(growCambiumTree(oak, size, q, undefined, { years: 22 })));
+    parting += (meanX(trees[1]) - alone[1] - meanX(trees[0]) + alone[0]) / pairs.length;
+  }
+  assert.ok(parting > 0.25, `the two crowns move apart by ${parting.toFixed(2)} m`);
 });
 
 test("Cambium emits nodeState dead snag stubs (`aWood.w === 4`) and oriented grafts with CONE_ORGAN reproductive structures", () => {

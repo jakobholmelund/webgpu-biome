@@ -1,6 +1,6 @@
 import { separation, type Point } from "./clearance.ts";
 import type { CambiumDna } from "./dna.ts";
-import { leaderMaturity, matureSpread } from "./scaffold.ts";
+import { crownLift, leaderMaturity, matureSpread } from "./scaffold.ts";
 import type { LateralField, Neighborhood } from "./steer.ts";
 
 type Direction = [number, number, number];
@@ -42,7 +42,7 @@ export class CrownSpace {
     this.strength = leaderMaturity(dna) * (dna.growthMemory ?? 0) *
       (dna.secondaryBranching ?? 0) * (dna.shootGapResponse ?? 0);
     const height = dna.matureHeight;
-    const span = Math.min(height, dna.scaffoldCrownLimit || height);
+    const span = height - crownLift(dna);
     if (growing && this.strength) this.branches = new Map();
     this.width = span * matureSpread(dna);
     this.depth = span * crownDepthFraction(dna);
