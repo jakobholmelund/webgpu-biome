@@ -10,7 +10,12 @@
 // [AA]  Measured by us off Alex Abair's photograph of an opened flower, Wikimedia Commons, "Magnolia grandiflora
 //       132794497.jpg", CC BY 4.0. The picture has no scale, so its stamens were taken as 22 mm (the middle of
 //       [TSO]'s range) and the rest scaled from them.
-// [eye] No source found: shaped by eye against photographs (README.md lists them). Not a measurement.
+// [eye] No source found: shaped by eye against photographs. Not a measurement.
+//
+// The photographs, all on Wikimedia Commons, none in the repository: "Magnolia grandiflora - flower 1.jpg" (Ianaré
+// Sévi, CC BY-SA 3.0); "'Goliath' Magnolia grandiflora flower at Goodnestone Park Kent England 1.jpg" and "3.jpg"
+// (Acabashi, CC BY-SA 4.0); and [AA]'s. Flora of China's tepals, up to 100 mm, cannot make the 300 mm flower that
+// [TSO] allows: this one opens to about 200 mm.
 
 export type Triple = readonly [outer: number, middle: number, inner: number];
 
@@ -43,7 +48,7 @@ export interface FlowerDescription {
 
 export const SOUTHERN_MAGNOLIA_FLOWER: FlowerDescription = {
   latin: "Magnolia grandiflora",
-  // 9-15 [TSO], 9-12 [FOC]. Three whorls of three: the low end of both, and what Sévi's photograph (README.md) shows.
+  // 9-15 [TSO], 9-12 [FOC]. Three whorls of three: the low end of both, and what Sévi's photograph (above) shows.
   tepals: 9,
   tepalsPerWhorl: 3,
   // 60-100 x 50-70, obovate [FOC]. The outer whorl takes the top of both ranges, which opens the flower to about

@@ -14,6 +14,9 @@
 import manifest from "../assets/scans.json" with { type: "json" };
 import { decode } from "./decode.ts";
 import { type Pixels } from "./mips.ts";
+import { SOUTHERN_MAGNOLIA_CALENDAR } from "./flowers/calendar.ts";
+import { SOUTHERN_MAGNOLIA_COLOURS } from "./flowers/description.ts";
+import type { ShootFlowers } from "./flowers/pack.ts";
 
 export { decode };
 import { type TreeSpecies } from "./species.ts";
@@ -195,6 +198,11 @@ export interface ScanLook {
    * style's `bloom`.
    */
   flowering?: readonly (readonly [number, number])[];
+  /**
+   * Flowers modelled one by one at the ends of its shoots (flowers/), on Cambium trees. As many are out as its
+   * `flowering` says of the day.
+   */
+  shootFlowers?: ShootFlowers;
 }
 
 /**
@@ -380,7 +388,11 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Holm oak": { bark: "holmOak", barkScale: 0.9, leaves: "holmOak", leafCm: 7.5, spray: "alternate", perSpray: 12 },
   // (The magnolia's own big glossy leaves, 13–25 cm, and smooth grey bark; the sweetgum's own star-shaped leaves and
   // corky furrowed bark; and the Leyland cypress's own stringy bark and flat scale sprays.)
-  "Southern magnolia": { bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8 },
+  "Southern magnolia": {
+    bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8, flowering: SOUTHERN_MAGNOLIA_CALENDAR,
+    // (How many: some 25 in sight on one side of a tree about 7 m tall in H. Zell's photograph, 0.6 to a square metre.)
+    shootFlowers: { form: "southern-magnolia", perM2: 0.6, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal, farSize: 1 },
+  },
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "leylandCypress", leaves: "leylandSpray", leafCm: 28, spray: "sprays", hang: 0.2 },
   "Subalpine fir": { bark: "subalpineFir", barkScale: 0.95, leaves: "subalpineFirShoot", leafCm: 24, spray: "sprays" },
@@ -490,6 +502,16 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
   }
   if (look.flowers !== undefined && (typeof look.flowers !== "string" || !hex.test(look.flowers))) {
     out.push("flowers must be a hex colour like #f2c230");
+  }
+  if (look.shootFlowers !== undefined) {
+    const f = look.shootFlowers;
+    const within = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+    if (typeof f !== "object" || f === null || f.form !== "southern-magnolia") out.push('shootFlowers.form must be "southern-magnolia"');
+    else {
+      if (!within(f.perM2, 0, 10)) out.push("shootFlowers.perM2 must be 0 to 10");
+      if (!within(f.farSize, 1, 4)) out.push("shootFlowers.farSize must be 1 to 4");
+      if (typeof f.petal !== "string" || !hex.test(f.petal)) out.push("shootFlowers.petal must be a hex colour like #f5f1e4");
+    }
   }
   if (look.upper !== undefined) {
     const u = look.upper;

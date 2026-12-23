@@ -26,8 +26,8 @@ export interface BuildOptions {
   openness?: number;
   /** Which small differences between its tepals (default 1). The description's sizes are kept to within 5 %. */
   seed?: number;
-  /** `"full"` for close by; `"reduced"` for far off, about an eighth of the triangles, the same outline. */
-  detail?: "full" | "reduced";
+  /** `"full"` for close by; `"reduced"` a few metres off, about an eighth of the triangles, the same outline; `"bowl"` for far off. */
+  detail?: "full" | "reduced" | "bowl";
 }
 
 type V3 = readonly [number, number, number];
@@ -62,6 +62,7 @@ const FULL = { rows: 8, cols: 4, pleats: 16, coneSides: 10, styles: 28, stalkSid
 export function buildFlower(d: FlowerDescription, options: BuildOptions = {}): FlowerMesh {
   const open = clamp01(options.openness ?? 1);
   const seed = Math.round(options.seed ?? 1);
+  if (options.detail === "bowl") return buildBowl(buildFlower(d, { ...options, detail: "reduced" }));
   const reduced = options.detail === "reduced";
   const positions: number[] = [];
   const normals: number[] = [];
@@ -201,6 +202,64 @@ export function buildFlower(d: FlowerDescription, options: BuildOptions = {}): F
     normals: Float32Array.from(normals),
     indices: Uint16Array.from(indices),
     part: Uint8Array.from(part),
+    along: Float32Array.from(along),
+  };
+}
+
+/** How wide a bowl's middle ring is of its rim, and how high. */
+const BOWL = { sides: 6, middle: 0.62, middleHeight: 0.34 };
+
+/**
+ * A flower a few pixels across: one petal-coloured bowl of 18 triangles, covering as much of the picture from above
+ * as the flower it stands for, and as high.
+ */
+function buildBowl(flower: FlowerMesh): FlowerMesh {
+  const P = flower.positions;
+  // (The outline from above: how far the tepals reach each way round, and the area inside that.)
+  const ways = 72;
+  const reach = new Float32Array(ways);
+  let top = 0;
+  for (let i = 0; i < flower.part.length; i++) {
+    if (flower.part[i] !== PART.tepal) continue;
+    top = Math.max(top, P[i * 3 + 1]);
+  }
+  for (let t = 0; t < flower.indices.length; t += 3) {
+    const [a, b, c] = [flower.indices[t], flower.indices[t + 1], flower.indices[t + 2]];
+    if (flower.part[a] !== PART.tepal) continue;
+    for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+      for (let k = 0; k <= 8; k++) {
+        const x = mix(P[i * 3], P[j * 3], k / 8);
+        const z = mix(P[i * 3 + 2], P[j * 3 + 2], k / 8);
+        const w = Math.floor(((Math.atan2(z, x) / (Math.PI * 2) + 1) % 1) * ways) % ways;
+        reach[w] = Math.max(reach[w], Math.hypot(x, z));
+      }
+    }
+  }
+  const area = reach.reduce((s, r) => s + (Math.PI / ways) * r * r, 0);
+  const { sides } = BOWL;
+  const rim = Math.sqrt(area / ((sides / 2) * Math.sin((Math.PI * 2) / sides)));
+  const positions = [0, 0, 0];
+  const normals = [0, 1, 0];
+  const along = [0];
+  const indices: number[] = [];
+  for (const [r, y, s, lean] of [[rim * BOWL.middle, top * BOWL.middleHeight, 0.6, 0.35], [rim, top * 0.8, 1, 0.6]]) {
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2;
+      positions.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      const up = Math.sqrt(1 - lean * lean);
+      normals.push(-Math.cos(a) * lean, up, -Math.sin(a) * lean);
+      along.push(s);
+    }
+  }
+  for (let i = 0; i < sides; i++) {
+    const [a, b] = [1 + i, 1 + ((i + 1) % sides)];
+    indices.push(0, b, a, a, b, a + sides, b, b + sides, a + sides);
+  }
+  return {
+    positions: Float32Array.from(positions),
+    normals: Float32Array.from(normals),
+    indices: Uint16Array.from(indices),
+    part: new Uint8Array(along.length).fill(PART.tepal),
     along: Float32Array.from(along),
   };
 }

@@ -107,6 +107,7 @@ export {
   wrapUnitPhaseCpu,
 } from "./wind.ts";
 export { ROOT_STRIDE, type TreeRoot, packRoots } from "./roots.ts";
+export type { ShootFlowers } from "./flowers/pack.ts";
 export { OPEN_STAND, STAND_SECTORS, type Stand, type Standing, closedness, standLight, standShare, standingOf, standsOf, type Slope, slopeOf } from "./stand.ts";
 export { PRUNINGS, type PalmLeaf, type Pruning, growPalm } from "./palm.ts";
 export {

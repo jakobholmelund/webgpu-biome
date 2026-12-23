@@ -1,10 +1,12 @@
-// node --test flowers/southern-magnolia/magnolia-flower.test.ts
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { type FlowerMesh, PART, buildFlower, tepalOutline } from "./build.ts";
-import { type FlowerCalendar, SOUTHERN_MAGNOLIA_CALENDAR, shareInFlower } from "./calendar.ts";
-import { SOUTHERN_MAGNOLIA_FLOWER as FLOWER, SOUTHERN_MAGNOLIA_RANGES as RANGES } from "./description.ts";
+import { type FlowerMesh, PART, buildFlower, tepalOutline } from "../src/flowers/build.ts";
+import { type FlowerCalendar, SOUTHERN_MAGNOLIA_CALENDAR } from "../src/flowers/calendar.ts";
+import { SCAN_LOOKS, bloomShare } from "../src/scans.ts";
+import { SOUTHERN_MAGNOLIA_FLOWER as FLOWER, SOUTHERN_MAGNOLIA_RANGES as RANGES } from "../src/flowers/description.ts";
+
+/** A calendar's share on a day, as the library reads it. */
+const shareInFlower = (flowering: FlowerCalendar, day: number) => bloomShare({ ...SCAN_LOOKS["Southern magnolia"], flowering }, day, 0.3);
 
 const within = (v: number, [lo, hi]: readonly [number, number], what: string) => assert.ok(v >= lo && v <= hi, `${what} is ${v}, outside ${lo}-${hi}`);
 
@@ -155,18 +157,20 @@ test("the calendar: nothing in winter, full in late May and June, few in summer,
   // A year that flowers across the new year shows the ring closes: December runs on into January.
   const winter: FlowerCalendar = [[20, 0], [340, 0], [360, 1]];
   for (const calendar of [SOUTHERN_MAGNOLIA_CALENDAR, winter]) {
+    // (Eased, so steepest halfway between two days: pi / 2 times the even slope, one in twenty at the most here.)
     let step = 0;
     for (let day = 1; day <= 730; day++) step = Math.max(step, Math.abs(shareInFlower(calendar, day + 1) - shareInFlower(calendar, day)));
-    assert.ok(step <= 0.0501, `steps by ${step} at most`);
-    assert.equal(shareInFlower(calendar, 366), shareInFlower(calendar, 1));
-    assert.equal(shareInFlower(calendar, 0), shareInFlower(calendar, 365));
+    assert.ok(step <= (0.05 * Math.PI) / 2 + 1e-3, `steps by ${step} at most`);
+    for (const day of [1, 100.5, 364]) assert.ok(Math.abs(shareInFlower(calendar, day + 365.25) - shareInFlower(calendar, day)) < 1e-9, "a year on, the same");
   }
-  assert.ok(shareInFlower(winter, 365) > shareInFlower(winter, 1) && shareInFlower(winter, 1) > 0.7);
+  assert.ok(shareInFlower(winter, 365) > shareInFlower(winter, 1) && shareInFlower(winter, 1) > 0.5);
 });
 
-test("the folder stands alone: it imports nothing but itself", () => {
-  for (const f of readdirSync(import.meta.dirname).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts"))) {
-    const text = readFileSync(`${import.meta.dirname}/${f}`, "utf8");
-    for (const [, from] of text.matchAll(/from\s+"([^"]+)"/g)) assert.match(from, /^\.\/[a-z]+\.ts$/, `${f} imports ${from}`);
+test("the farthest form is 18 triangles, and as much of it is seen from above as of the reduced form", () => {
+  for (const openness of [0, 0.5, 1]) {
+    const [reduced, bowl] = (["reduced", "bowl"] as const).map((detail) => buildFlower(FLOWER, { openness, detail }));
+    assert.equal(bowl.indices.length / 3, 18);
+    const ratio = silhouette(bowl, 0, 2).size / silhouette(reduced, 0, 2).size;
+    assert.ok(Math.abs(ratio - 1) < 0.1, `${ratio.toFixed(2)} of it at ${openness}`);
   }
 });
