@@ -927,6 +927,30 @@ the contact sheet; and with the dev server started as
 `GALLERY_OUT=<folder> pnpm dev`, `await __gallery.save({...})` writes the
 sheet into that folder and returns where.
 
+## Thinning mature Cambium trees
+
+Pass `targetWoodNodes` to `growCambiumTree` or to a member of
+`growCambiumGrove`. To make several versions of a single specimen, grow
+it once and use `pruneCambiumTree` on the result.
+
+```ts
+const full = growCambiumTree(species, size, seed);
+const thin = pruneCambiumTree(full, 900);
+```
+
+The budget counts skeleton nodes. It is a soft limit because stems, primary
+limbs, substantial branches and foliage supports take priority. Clumps,
+twigs and grafts keep their positions. An attachment can move up its own
+branch to a nearby surviving ancestor. Unchanged arrays are shared with the
+source. Treat both trees as immutable. Palms and trees without native
+Cambium data pass through unchanged.
+
+Growth, competition and path review run in full. To avoid paying that cost
+in the browser, pass a grower that returns the thinned tree to `cookTrees`
+with `{ includeGeometry: true }` and save the pack with `packCookedTrees`.
+At runtime pass the unpacked asset as `cooked` with matching variant and
+render settings. Omit the custom grow callback to reuse the baked meshes.
+
 ## Comparing foliage across growers
 
 Open `/lab/?scene=compare&look=real&foliage=instanced&species=0&seed=9&fresh`. Use **Bare wood**

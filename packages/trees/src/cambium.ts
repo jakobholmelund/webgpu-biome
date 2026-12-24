@@ -1,3 +1,4 @@
+import { pruneCambiumTree } from "./cambium/prune.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
 import { fillSprays } from "./cambium/sprayFill.ts";
@@ -14,6 +15,8 @@ import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { type CambiumTree, type GroveMemberSpec, type SimulateTreeOptions, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
 
 export interface CambiumGrowthOptions {
+  /** Soft output budget after maturation and path review. Does not change the DNA or simulated years. */
+  targetWoodNodes?: number;
   onRoute?: (event: { attempt: number; contacts: number; unmapped: number; rejected?: string }) => void;
   /** Observe one tree before final fitting. Ignored for palms. */
   onGrowthYear?: SimulateTreeOptions["onGrowthYear"];
@@ -1238,6 +1241,8 @@ function fitCambiumToGrownTree(
 
 /** Member specification for co-grown Cambium groves sharing one 3D SkyGrid. */
 export interface CambiumGroveMember {
+  /** Soft output budget after maturation and path review. Does not change the DNA or simulated years. */
+  targetWoodNodes?: number;
   species: TreeSpecies;
   size?: TreeSize;
   seed: number;
@@ -1320,7 +1325,8 @@ export function growCambiumGrove(
       seed: m.seed,
       dna: prep[idx].dna,
     });
-    return m.naturalSize ? { ...fitted, size: target } : fitted;
+    const tree = m.naturalSize ? { ...fitted, size: target } : fitted;
+    return m.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, m.targetWoodNodes);
   });
 }
 
@@ -1365,6 +1371,17 @@ export function growCambiumTree(
   seed: number,
   stand?: Stand,
   options: CambiumGrowthOptions = {},
+): GrownTree {
+  const tree = matureCambiumTree(species, size, seed, stand, options);
+  return options.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, options.targetWoodNodes);
+}
+
+function matureCambiumTree(
+  species: TreeSpecies,
+  size: TreeSize,
+  seed: number,
+  stand: Stand | undefined,
+  options: CambiumGrowthOptions,
 ): GrownTree {
   const target = cambiumSpecimenSize(species, size);
   if (species.architecture === "palm") {

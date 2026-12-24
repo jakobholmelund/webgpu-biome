@@ -31,6 +31,7 @@ export { ATMOSPHERE_RANGES, type Atmosphere, type AtmosphereOptions, DEFAULT_ATM
 export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type ScatterOptions, createGpuScatter, scatterTrees } from "./scatter.ts";
 export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
+export { pruneCambiumTree } from "./cambium/prune.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
 export {
   type CambiumGroveMember,
