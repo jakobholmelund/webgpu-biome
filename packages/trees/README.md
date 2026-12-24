@@ -939,8 +939,9 @@ const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
 
 - It works on broadleaves with a spreading or rounded crown, on pines (flat pads with sky
   between them, or one roof on a low wide one), on spruces and other spires (a clean cone in
-  tiers) and on weeping willows and birches (a fountain). A column such as a Lombardy poplar, a
-  palm or a shrub grows as it does without it.
+  tiers), on weeping willows and birches (a fountain), on white and crack willows (billows with
+  nodding shoots) and on gums (round clouds of hanging leaves with sky between them). A column
+  such as a Lombardy poplar, a palm or a shrub grows as it does without it.
 - The tree keeps the size asked for. A stouter trunk or a longer clear stem than the species'
   own is asked for in `size`.
 - It is not a slider on one tree: each value grows its own tree from the same seed. A host that

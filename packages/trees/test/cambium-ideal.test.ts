@@ -47,7 +47,7 @@ const top = (g: GrownTree) => {
   return t.y.reduce((m, y, i) => Math.max(m, y + t.scale[i] * t.dy[i]), 0);
 };
 
-for (const name of ["Oak", "Scots pine", "Spruce", "Weeping willow", "Silver birch"]) {
+for (const name of ["Oak", "Scots pine", "Spruce", "Weeping willow", "Silver birch", "White willow", "Eucalyptus"]) {
   // (A willow's own leaves end 1.6 m under the height asked for; its ideal's top is held to within that.)
   test(`an ideal ${name} is whole, thinned or not, and holds the size asked for`, () => {
     const was = grow(name), now = grow(name, 1);
@@ -70,6 +70,6 @@ for (const name of ["Oak", "Scots pine", "Spruce", "Weeping willow", "Silver bir
 test("a form without a recipe grows as it does", () => {
   same(grow("Lombardy poplar", 1), grow("Lombardy poplar"));
   const kinds = (names: string[]) => names.map((n) => Boolean(idealRecipe(speciesToCambiumDna(species(n)))));
-  assert.deepEqual(kinds(["Oak", "Beech", "Scots pine", "Stone pine", "Spruce", "Corsican pine", "Weeping willow", "Silver birch"]), Array(8).fill(true));
-  assert.deepEqual(kinds(["Lombardy poplar", "White willow", "Eucalyptus", "Queen palm", "Hawthorn", "Leyland cypress"]), Array(6).fill(false));
+  assert.deepEqual(kinds(["Oak", "Beech", "Scots pine", "Stone pine", "Spruce", "Corsican pine", "Weeping willow", "Silver birch", "White willow", "Crack willow", "Eucalyptus"]), Array(11).fill(true));
+  assert.deepEqual(kinds(["Lombardy poplar", "Queen palm", "Hawthorn", "Leyland cypress"]), Array(4).fill(false));
 });

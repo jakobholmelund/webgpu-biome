@@ -194,15 +194,22 @@ What it does, in order: the crown's own outline is measured from its sprays and 
 
 What was found on the way. A fixed five rings of masses suited the oak, beech and sugar maple and failed on narrow crowns (aspen in shelves, small-leaved lime hollow and 9 % short), so the rings are spaced along the outline. The oak's genes put on a beech were not needed and are not applied to it. The stouter trunk and clear stem in the approved oak pictures (trunk radius 0.058 and crown base 0.15 of the height) are sizes a host asks for, and the deeper leaf and bark tones in them are not part of the option.
 
-Three more kinds followed the same day, by eye and not yet judged by the owner.
+Three more kinds followed the same day. The owner is very happy with all of them.
 
-- **Pines** (`PADS`). The first pads lay where the tree's own needles were thickest, ran together and left loose tufts at the edge. They now stand in rings over an umbrella, level beneath, moved a little to lie over limbs of the tree's own; the lower and wider the crown the closer they stand, so a stone pine gets one roof. Tufts outside them go, and so does wood that hangs through open air to a pad on more than 70 times its own radius.
+- **Pines** (`PADS`). The first pads lay where the tree's own needles were thickest, ran together and left loose tufts at the edge. They now stand in rings over an umbrella, level beneath, moved a little to lie over limbs of the tree's own; the lower and wider the crown the closer they stand, so a stone pine gets one roof. Tufts outside them go, and so does wood that hangs through open air to a pad on more than 70 times its own radius. What wood is left between the stem and the pads is drawn taut (`drawTaut`): each node there comes to the middle of those it joins, so a sagging limb climbs to its pad and a loop closes. Pulled by its thickest branch alone, a limb ended in a hard elbow under a fan of wires.
 - **Spires** (`SPIRE`). The wood is drawn to a cone round the stem, level by level, and the masses are boughs in tiers. Between a spruce's own whorls there is no wood for a tier, and twigs grown to one showed as wires, so a bough that no limb reaches grows from the stem.
 - **Hanging strands** (`HUNG`). The limbs are drawn under a dome of billows and each strand goes with the branch it hangs from; new strands are grown from the billows' faces, and those that reach the crown's foot end in points along a hem. One smooth dome looked like clipped hair.
 
+And two for long leaves on limbs that do not hang, not yet judged by the owner.
+
+- **White and crack willow** (`NODDING`). The dome's recipe with fewer, larger billows, their new shoots nodding out of them, on an upright stem: under a natural white willow's 15° lean one side of the dome had only wands.
+- **A gum** (`CLOUDS`). Round clouds of hanging leaves spaced along the dome with sky between them (`apart`), the pale limbs left to be seen. A pine's pads left it bare low down. Its limbs rise close to the stem, which reads as a column's habit, so its hanging leaves are asked about first.
+
 For all of them, wood left without a leaf is taken off the finished tree (`keepWood`), which also ends the bare limbs that stood out low on an oak.
 
-Known to be left: a column, a palm, a shrub, and trees whose leaves hang on limbs that do not (white willow, eucalyptus) have no recipe; now and then a thin twig still loops under a pine's lowest pad; the leaves drawn on the oak are nearer a maple's.
+Known to be left: a column, a palm and a shrub have no recipe.
+
+The oak's leaves, natural and ideal, passed for a maple's a few metres off: three of the six on their scan were torn and two of the others nearly as broad as long. They are now four whole, round-lobed ones from a generated picture (`assets/SOURCES.md`), kept as lightness only, so the tree's colour is as it was.
 
 ### Secondary branching and taper
 
