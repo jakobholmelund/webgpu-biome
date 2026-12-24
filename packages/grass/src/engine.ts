@@ -1595,8 +1595,24 @@ export function createGrass(options: GrassOptions): Grass {
     const baseSpecies = mix(went.species, own.species, intoBare);
     const baseEdge = mix(went.edge, own.edge, intoBare);
     const mixPos = mix(went.pos, samplePos, intoBare);
-    if (!mixed) return { species: baseSpecies, edge: baseEdge, neighbour: own.neighbour, pos: mixPos };
-    return { species: mixed.resolve(mixPos, baseSpecies), edge: baseEdge, pos: mixPos };
+    if (!mixed) {
+      return {
+        species: baseSpecies,
+        edge: baseEdge,
+        neighbour: own.neighbour,
+        pos: mixPos,
+        ...(own.density !== undefined ? { density: own.density } : {}),
+        ...(own.vigor !== undefined ? { vigor: own.vigor } : {}),
+      };
+    }
+    return {
+      species: mixed.resolve(mixPos, baseSpecies),
+      edge: baseEdge,
+      neighbour: undefined as typeof own.neighbour,
+      pos: mixPos,
+      ...(own.density !== undefined ? { density: own.density } : {}),
+      ...(own.vigor !== undefined ? { vigor: own.vigor } : {}),
+    };
   };
 
   // The same edge distance drives material filtering and blade lean.
@@ -2484,7 +2500,9 @@ export function createGrass(options: GrassOptions): Grass {
     const site = climateAt(xz, positionWorld.y, normalWorld, k);
     const detail = cut && turfGrain ? mix(grain, turfLight(xz, groundLay, pressure, turfGrain, mark, site), cut) : grain;
     const wear = cut && turfGrain ? wearAt(xz, cut, turfGrain, mark) : null;
-    const cover = wear ? alive.mul(float(1).sub(wear)) : alive;
+    const mapDensity = m.density ? clamp(m.density, float(0), float(1)) : null;
+    const coverBase = wear ? alive.mul(float(1).sub(wear)) : alive;
+    const cover = mapDensity ? coverBase.mul(mapDensity) : coverBase;
     // The ground's picture: what lies on it, as lighter and darker than the picture's own mean, so
     // the species' colour stands and, far off where the picture is its mean, nothing is left of it.
     // (Never from the very foot of its own stand: that dark is in `under` and in its picture already, and three
@@ -2871,10 +2889,11 @@ export function createGrass(options: GrassOptions): Grass {
     const m = lookup(xz);
     const k = int(min(m.species, float(MAX_SPECIES - 1)));
     const alive = step(m.species, float(MAX_SPECIES - 0.5));
+    const aliveEff = m.density ? alive.mul(clamp(m.density, float(0), float(1))) : alive;
     const terrain = height.sample(xz);
     if (shape) {
       const pass = pressedLay(xz, k, terrain.height);
-      return vec4(pass.direction.mul(0.5).add(0.5), pass.pressure, shortCut(k)).mul(alive);
+      return vec4(pass.direction.mul(0.5).add(0.5), pass.pressure, shortCut(k)).mul(aliveEff);
     }
     const site = climateAt(xz, terrain.height, terrain.normal, k, true);
     const tint = site ? climateTint(site) : vec3(1);
@@ -2890,7 +2909,7 @@ export function createGrass(options: GrassOptions): Grass {
       .mul(strainTint(xz, k)).mul(scorchTint(xz, k, m.edge));
     // Premultiply the coverage before filtering. A bare neighbour must
     // not contribute the colour of an unrelated species.
-    return vec4(sqrt(max(vec3(0), pigment.mul(mean).mul(shade))).mul(alive), alive);
+    return vec4(sqrt(max(vec3(0), pigment.mul(mean).mul(shade))).mul(aliveEff), aliveEff);
   });
 
   const courseGround = (xz: Vec2, forHost: boolean): Vec3 => {
@@ -4468,7 +4487,7 @@ export function createGrass(options: GrassOptions): Grass {
           const tightOk = uDistCull.x.lessThan(0.5).or(keepNear).or(inFrustum(root, tightRad));
 
           If(tightOk, () => {
-            const density = stand.z;
+            const density = here.density ? stand.z.mul(clamp(here.density, float(0), float(1))) : stand.z;
             const tufted = stand.w;
             const stiffness = row(k, 2).w;
             const clumpAmt = habit.x;
@@ -4708,6 +4727,7 @@ export function createGrass(options: GrassOptions): Grass {
                 if (wear) tallNode.mulAssign(float(1).sub(wear));
                 if (mark) tallNode.mulAssign(float(1).sub(length(mark.xy).mul(0.46)));
                 const rolled = cut ? float(1).sub(roll.mul(cut)) : float(1);
+                if (here.vigor) tallNode.mulAssign(mix(float(0.35), float(1.05), clamp(here.vigor, float(0), float(1))));
                 const pressed = fine ? pressedAt(xz) : vec4(0, 0, 1, 0);
                 const plantCapped = mix(float(0.96).add(r0.mul(0.09)), float(0.98).add(r0.mul(0.08)), isMown);
                 const varied = mix(mix(float(0.78).add(r0.mul(0.3)), mix(float(0.92).add(r0.mul(0.22)), float(0.98).add(r0.mul(0.2)), isMown), heightScale), plantCapped, capped);
@@ -5700,7 +5720,8 @@ export function createGrass(options: GrassOptions): Grass {
             upTo.addAssign(at(perM2).mul(bySquare((L) => L.spacing * L.spacing)).mul(inDrift).mul(uAmount).mul(step(float(-0.5), at(ids))));
             chosen.assign(chosen.lessThan(0).and(pick.lessThan(upTo)).select(at(ids), chosen));
           });
-          const alive = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge)).toVar();
+          const aliveBase = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge));
+          const alive = (here.density ? aliveBase.mul(smoothstep(float(0.18), float(0.45), clamp(here.density, float(0), float(1)))) : aliveBase).toVar();
           const f = int(max(chosen, float(0)));
           // How tall it stands: its own height, some more and some less; and in grass as tall as it or taller,
           // drawn up towards the light by as much as two fifths again, and no more: a short flower in long

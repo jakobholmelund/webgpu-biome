@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Photogrammetry Nanite River Cove — webgpu-biome</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0c1012;
+        --panel: rgba(12, 16, 18, 0.72);
+        --line: rgba(255, 255, 255, 0.14);
+        --ink: #eef2ee;
+        --dim: rgba(238, 242, 238, 0.68);
+        --accent: #e8b86d;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+      }
+      #viewport {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: grab;
+      }
+      #viewport:active { cursor: grabbing; }
+      .hud {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        z-index: 10;
+      }
+      .title-card {
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        padding: 10px 14px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        z-index: 10;
+      }
+      .title-card h1 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .title-card .sub {
+        margin-top: 2px;
+        font-size: 11px;
+        color: var(--dim);
+      }
+      .telemetry {
+        position: fixed;
+        right: 16px;
+        top: 16px;
+        padding: 8px 12px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        font: 11px/1.45 "SF Mono", ui-monospace, monospace;
+        color: var(--ink);
+        text-align: right;
+        z-index: 10;
+      }
+      .telemetry span.dim { color: var(--dim); }
+      button {
+        appearance: none;
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 5px 10px;
+        font: 11px/1.2 inherit;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+      button:hover { background: rgba(255, 255, 255, 0.14); }
+      button.active {
+        background: rgba(232, 184, 109, 0.22);
+        border-color: var(--accent);
+        color: #fff3d6;
+      }
+      .sep {
+        width: 1px;
+        height: 18px;
+        background: var(--line);
+        margin: 0 2px;
+      }
+      .hint {
+        color: var(--dim);
+        font-size: 11px;
+        margin-left: 4px;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        color: var(--ink);
+        font-size: 13px;
+        letter-spacing: 0.02em;
+        z-index: 20;
+        transition: opacity 280ms ease;
+      }
+      #loading.hidden { opacity: 0; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+    <div id="loading">Loading CC0 Poly Haven photogrammetry scans &amp; BVH4 Nanite clusters…</div>
+
+    <div class="title-card">
+      <h1>Photogrammetry Nanite River Cove</h1>
+      <div class="sub">8 CC0 Poly Haven scans + 8 TRELLIS.2-4B hero assets · Rust BVH4 `.cmesh` · UV PBR + CC0 triplanar micro-detail</div>
+    </div>
+
+    <div class="telemetry" id="telemetry">
+      <div id="fpsLine">booting…</div>
+      <div class="dim" id="triLine">—</div>
+    </div>
+
+    <div class="hud">
+      <button data-shot="0" class="active">1 · Cove Hero</button>
+      <button data-shot="1">2 · Cliff &amp; Log</button>
+      <button data-shot="2">3 · Rim Overlook</button>
+      <button data-shot="3">4 · Nanite Clusters</button>
+      <button data-shot="4">5 · TRELLIS.2 Gallery</button>
+      <button data-shot="5">6 · AI Close-Up</button>
+      <div class="sep"></div>
+      <button id="moodBtn">M · Golden Hour</button>
+      <button id="glideBtn">C · Glide</button>
+      <div class="hint">Drag to look · Scroll to zoom</div>
+    </div>
+
+    <script type="module" src="./photogrammetry.ts"></script>
+  </body>
+</html>

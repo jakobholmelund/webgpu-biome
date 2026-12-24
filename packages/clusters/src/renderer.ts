@@ -145,7 +145,7 @@ export interface ClusterFrameOptions {
   /** `"srgb"` (default, for direct `bgra8unorm`/`rgba8unorm` canvas) or `"linear"` (for HDR `rgba16float` RenderTarget). */
   outputColorSpace?: "srgb" | "linear";
   /** Near-Cambium -> far-Nanite-Voxel screen-door handoff parameters (matches `webgpu-trees` `setVoxelHandoff`). */
-  voxelHandoff?: { start: number; end: number; active: boolean };
+  voxelHandoff?: { start: number; end: number; active: boolean; distanceDriven?: boolean; farStart?: number; farEnd?: number };
 }
 
 export interface ClusterFrameStats {
@@ -218,6 +218,8 @@ export interface ClusterBiomeEnvironment {
   useBiomePbr?: boolean;
   useScans?: boolean;
   useSkyLut?: boolean;
+  skyLutLinearHdr?: boolean;
+  skyLutGain?: number;
   useShadowMap?: boolean;
   useCascade?: boolean;
   cascadeReversedDepth?: boolean;
@@ -295,10 +297,10 @@ interface MergedMeshMeta {
   maxBvhDepth: number;
 }
 
-const MAX_MESH_PROTOTYPES = 16;
-const FRAME_UNIFORM_SLICE_BYTES = 1344; // 576 B base + 16 * 48 B MeshDesc
-const FRAME_UNIFORM_STRIDE = 1536; // 256-byte aligned slice 0 (Pass 1) & slice 1 (Pass 2)
-const FRAME_UNIFORM_TOTAL_BYTES = 3072;
+const MAX_MESH_PROTOTYPES = 64;
+const FRAME_UNIFORM_SLICE_BYTES = 3648; // 576 B base + 64 * 48 B MeshDesc
+const FRAME_UNIFORM_STRIDE = 3840; // 256-byte aligned slice 0 (Pass 1) & slice 1 (Pass 2)
+const FRAME_UNIFORM_TOTAL_BYTES = 7680;
 const BIOME_ENV_UNIFORM_BYTES = 384;
 const BIOME_ENV_STRUCT_BYTES = 352;
 const BIOME_MATERIALS_UNIFORM_BYTES = 1024;
@@ -1523,9 +1525,11 @@ export class ClusterRenderer {
       (env.cascadeReversedDepth ? 32 : 0) |
       (env.useVsm ? 64 : 0) |
       (env.vsmCanopyTransmittance ? 128 : 0) |
-      (this.hasTreeMaterials ? 256 : 0);
+      (this.hasTreeMaterials ? 256 : 0) |
+      (env.skyLutLinearHdr ? 512 : 0);
     u[52] = flags >>> 0;
-    u[53] = 0; u[54] = 0; u[55] = 0;
+    f[53] = env.skyLutLinearHdr ? (env.skyLutGain ?? 0.24) : 0;
+    u[54] = 0; u[55] = 0;
 
     if (env.useVsm && env.vsmBasisU && env.vsmBasisV) {
       f[56] = env.vsmBasisU[0]; f[57] = env.vsmBasisU[1]; f[58] = env.vsmBasisU[2]; f[59] = env.vsmDepthX ?? 160;
@@ -2509,7 +2513,13 @@ export class ClusterRenderer {
     const vh = options.voxelHandoff;
     f[floatOffset + 140] = vh ? vh.start : 0;
     f[floatOffset + 141] = vh ? vh.end : 0;
-    f[floatOffset + 142] = vh?.active ? 1 : 0;
+    if (vh?.active && vh.distanceDriven) {
+      const fs = Math.max(2, Math.round(vh.farStart ?? 1200));
+      const span = Math.max(0, Math.min(1900, (vh.farEnd ?? 1540) - fs));
+      f[floatOffset + 142] = fs + span / 2000;
+    } else {
+      f[floatOffset + 142] = vh?.active ? 1 : 0;
+    }
     f[floatOffset + 143] = shadowFilter === "static" ? 1 : shadowFilter === "dynamic" ? 2 : 0;
 
     const fallbackMeta = this.mergedMeshMetas[0];

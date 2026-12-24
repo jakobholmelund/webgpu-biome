@@ -61,7 +61,7 @@ struct FrameUniforms {
   extraLimits: vec4u,            // x = maxSwClusters, y = maxRetryClusters, z = hizW, w = hizH
   voxelAndBoneLimits: vec4u,     // x = maxVoxClusters, y = voxSwBase, z = voxHwBase, w = boneTransformCount
   voxelHandoff: vec4f,           // x = startM, y = endM, z = handoffActive (0|1), w = shadowFilter (0=all, 1=static, 2=dynamic)
-  meshes: array<MeshDesc, 16>,
+  meshes: array<MeshDesc, 64>,
 }
 
 struct InstanceDesc {
@@ -360,17 +360,36 @@ fn isTreeAssembly(inst: InstanceDesc, meshFlags: u32) -> bool {
 }
 
 fn unpackHandoffImp(packedW: f32, handoffActive: f32) -> f32 {
-  if (handoffActive < 0.5) {
+  if (handoffActive < 0.5 || handoffActive >= 1.5) {
     return 0.0;
   }
   return clamp(floor(max(packedW, 0.0)) * (1.0 / 4095.0), 0.0, 1.0);
 }
 
 fn unpackGustActivity(packedW: f32, handoffActive: f32) -> f32 {
-  if (handoffActive < 0.5) {
+  if (handoffActive < 0.5 || handoffActive >= 1.5) {
     return clamp(packedW, 0.0, 1.0);
   }
   return clamp(fract(max(packedW, 0.0)) * (1.0 / 0.99), 0.0, 1.0);
+}
+
+fn evalDistanceHandoffImp(inst: InstanceDesc, mesh: MeshDesc, camPos: vec3f, voxHandoff: vec4f, radiusPad: f32) -> f32 {
+  if (voxHandoff.z < 1.5 || !isTreeAssembly(inst, mesh.meshInfo.z)) {
+    return 0.0;
+  }
+  let center = transformPoint(inst, mesh.rootSphere.xyz);
+  let dist = length(center - camPos);
+  var nearImp = 0.0;
+  if (voxHandoff.y > voxHandoff.x) {
+    nearImp = 1.0 - smoothstep(voxHandoff.x, voxHandoff.y, dist + radiusPad);
+  }
+  let farStart = floor(voxHandoff.z);
+  let farSpan = fract(voxHandoff.z) * 2000.0;
+  var farImp = 0.0;
+  if (farSpan > 1.0) {
+    farImp = smoothstep(farStart, farStart + farSpan, max(0.0, dist - radiusPad));
+  }
+  return clamp(max(nearImp, farImp), 0.0, 1.0);
 }
 
 // Bit-exact screen-space dither hash matching webgpu-trees pixelShare() for zero-double-render handoff.
@@ -1187,7 +1206,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let inst = instances[instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
   let rootBvhNode = mesh.meshInfo.x;
   let meshFlags = mesh.meshInfo.z;
@@ -1229,6 +1248,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   if (treeAsm && handoffActive > 0.5) {
+    if (!isOrtho) {
+      handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, worldRadius));
+    }
     if ((!isOrtho && handoffImp >= 0.998) || (isOrtho && handoffImp > 0.5)) {
       return;
     }
@@ -1298,7 +1320,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let rItem = retryInstances.items[idx];
   let instanceId = rItem.instanceId;
   let inst = instances[instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
 
   var worldCenter = transformPoint(inst, mesh.rootSphere.xyz);
@@ -1398,7 +1420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   let item = queueIn.items[itemIdx];
   let inst = instances[item.instanceId];
-  let meshIdx = min(inst.assemblyInfo.x, 15u);
+  let meshIdx = min(inst.assemblyInfo.x, 63u);
   let mesh = uFrame.meshes[meshIdx];
   let meshFlags = mesh.meshInfo.z;
   let node = bvhNodes[item.nodeIdx];
@@ -1720,7 +1742,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let slot = visibleClusters[retryBase + idx];
   let inst = instances[slot.instanceId];
   let desc = clusters[slot.clusterId];
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
 
   var cullWorld = transformPoint(inst, desc.cullSphere.xyz);
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
@@ -1945,7 +1967,7 @@ fn vsMain(
   }
 
   let inst = instances[slot.instanceId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
   let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
   let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
@@ -1962,6 +1984,7 @@ fn vsMain(
     worldPos = quatRotate(bt.quat, worldPos) + bt.transAndGust.xyz;
     handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
+  handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
 
   out.clipPos = uFrame.viewProj * vec4f(worldPos, 1.0);
   out.visId = ((globalSlot + 1u) << 7u) | (triIdx & 0x7Fu);
@@ -2041,7 +2064,7 @@ fn main(
     let slot = visibleClusters[globalSlot];
     inst = instances[slot.instanceId];
     desc = clusters[slot.clusterId];
-    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
     meshAabb = mesh.aabbMinAndScale;
     let bIdx = resolveBoneIndex(inst, desc, mesh.meshInfo.z);
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
@@ -2049,6 +2072,7 @@ fn main(
       bt = boneTransforms[bIdx];
       handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
+    handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
     vertCount = desc.countsAndMat & 0xFFu;
     triCount = (desc.countsAndMat >> 8u) & 0xFFu;
   }
@@ -2212,13 +2236,15 @@ fn main(
     inst = instances[instId];
     desc = clusters[slot.clusterId];
     brick = voxelBricks[desc.vertexOffset];
-    let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+    let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
+    let meshFlags = mesh.meshInfo.z;
     let bIdx = resolveBoneIndex(inst, desc, meshFlags);
     if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
       hasBone = true;
       bt = boneTransforms[bIdx];
       handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
     }
+    handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
   }
 
   let vpW = uFrame.viewportAndTau.x;
@@ -2396,13 +2422,15 @@ fn vsVoxelHw(
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
   var handoffImp = 0.0;
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
+  let meshFlags = mesh.meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
     worldP = quatRotate(bt.quat, worldP) + bt.transAndGust.xyz;
     handoffImp = unpackHandoffImp(bt.transAndGust.w, uFrame.voxelHandoff.z);
   }
+  handoffImp = max(handoffImp, evalDistanceHandoffImp(inst, mesh, uFrame.viewCamPosAndProjScale.xyz, uFrame.voxelHandoff, 0.0));
 
   var out: VoxelHwVsOut;
   out.clipPos = uFrame.viewProj * vec4f(worldP, 1.0);
@@ -2432,7 +2460,7 @@ fn fsVoxelHw(in: VoxelHwVsOut) -> VoxelHwFsOut {
   let rayDirW = safeNormalize(pMid - camPos, vec3f(0.0, 0.0, -1.0));
   let tNear = max(0.0, dot(pNear - camPos, rayDirW));
 
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   let hasBone = bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
@@ -2646,7 +2674,7 @@ fn vsShadow(
   }
 
   let inst = instances[slot.instanceId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let det = dot(inst.row0.xyz, cross(inst.row1.xyz, inst.row2.xyz));
   let swappedCorner = select(corner, 3u - corner, det < 0.0 && corner != 0u);
   let byteIdx = desc.triByteOffset + triIdx * 3u + swappedCorner;
@@ -2709,7 +2737,7 @@ fn vsShadowVoxel(
   let cellCorner = mix(vec3f(bounds.bMin), vec3f(bounds.bMax), unitCorner);
   let localP = brick.originAndStep.xyz + cellCorner * brick.originAndStep.w;
   var worldP = transformPoint(inst, localP);
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   if (bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w) {
     let bt = boneTransforms[bIdx];
@@ -2739,7 +2767,7 @@ fn fsShadowVoxel(in: ShadowVoxOut) -> ShadowVoxFsOut {
   let rayOrigW = pNearH.xyz / pNearH.w;
   let rayDirW = safeNormalize(pMidH.xyz / pMidH.w - rayOrigW, vec3f(0.0, -1.0, 0.0));
 
-  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 15u)].meshInfo.z;
+  let meshFlags = uFrame.meshes[min(inst.assemblyInfo.x, 63u)].meshInfo.z;
   let bIdx = resolveBoneIndex(inst, desc, meshFlags);
   let hasBone = bIdx != BONE_UNSKINNED && bIdx < uFrame.voxelAndBoneLimits.w;
   var bt = BoneTransform(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
@@ -3160,12 +3188,25 @@ fn applyBiomeAir(colour: vec3f, worldPos: vec3f, camPos: vec3f, biomeFlags: u32)
   let trans = exp(-uBiomeEnv.betaExt.xyz * effDist);
 
   let skyDir = normalize(vec3f(dir.x, max(dir.y, 0.02), dir.z));
-  let az = atan2(skyDir.z, skyDir.x);
-  let u = fract(az * 0.15915494 + 1.0);
-  let s = select(-1.0, 1.0, skyDir.y >= 0.0) * sqrt(max(0.0, abs(skyDir.y)));
-  let v = clamp(s * 0.5 + 0.5, 0.008, 0.992);
-  let enc = textureSampleLevel(skyLutTex, rockSampler, vec2f(u, v), 0.0).rgb;
-  let inscatter = enc / max(vec3f(1.0) - enc, vec3f(0.01));
+  var inscatter: vec3f;
+  if ((biomeFlags & 512u) != 0u) {
+    let azim = atan2(skyDir.x, skyDir.z);
+    let hu = fract(azim * 0.15915494 + 0.5);
+    let horiz = max(1e-5, length(skyDir.xz));
+    let elev = atan2(skyDir.y, horiz);
+    let signE = select(-1.0, 1.0, elev >= 0.0);
+    let vRaw = 0.5 + 0.5 * signE * sqrt(abs(elev) / 1.5707963);
+    let hv = clamp(vRaw * (107.0 / 108.0) + (0.5 / 108.0), 0.005, 0.995);
+    let lutGain = max(0.01, bitcast<f32>(uBiomeEnv.flags.y));
+    inscatter = clamp(textureSampleLevel(skyLutTex, rockSampler, vec2f(hu, hv), 0.0).rgb * lutGain, vec3f(0.02), vec3f(1.6));
+  } else {
+    let az = atan2(skyDir.z, skyDir.x);
+    let u = fract(az * 0.15915494 + 1.0);
+    let s = select(-1.0, 1.0, skyDir.y >= 0.0) * sqrt(max(0.0, abs(skyDir.y)));
+    let v = clamp(s * 0.5 + 0.5, 0.008, 0.992);
+    let enc = textureSampleLevel(skyLutTex, rockSampler, vec2f(u, v), 0.0).rgb;
+    inscatter = enc / max(vec3f(1.0) - enc, vec3f(0.01));
+  }
   return colour * trans + inscatter * (vec3f(1.0) - trans);
 }
 
@@ -3285,7 +3326,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
   let slot = visibleClusters[visSlotIdx];
   let inst = instances[slot.instanceId];
   let desc = clusters[slot.clusterId];
-  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 15u)];
+  let mesh = uFrame.meshes[min(inst.assemblyInfo.x, 63u)];
   let isVoxel = (desc.primFlagsAndBone & CLUSTER_FLAG_VOXEL) != 0u;
 
   let bIdx = resolveBoneIndex(inst, desc, mesh.meshInfo.z);
@@ -3720,131 +3761,210 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       let strataTilt = mat.lichenAndTilt.w;
       let mossAff = mat.affAndScan.x;
       let lichAff = mat.affAndScan.y;
-      let scanLayer = clamp(i32(mat.affAndScan.z + 0.5), 0, 5);
-      let texScale = max(0.05, mat.affAndScan.w);
+      let rawTexScale = mat.affAndScan.w;
+      let uvMapped = rawTexScale < 0.0;
+      let scanLayer = select(clamp(i32(mat.affAndScan.z + 0.5), 0, 5), max(i32(mat.affAndScan.z + 0.5), 0), uvMapped);
+      let texScale = max(0.05, abs(rawTexScale));
 
       let camDist = length(camPos - worldPos);
       let lodDist = max(12.0, uBiomeEnv.scanMeanB.z);
       let microFade = 1.0 - smoothstep(lodDist * 0.75, lodDist * 1.85, camDist);
 
-      let wRaw = pow(abs(smoothN), vec3f(4.0));
-      let triW = wRaw / max(wRaw.x + wRaw.y + wRaw.z, 1e-4);
-      let pSeed = worldPos + vec3f(seedF * 17.3, 2.85, seedF * 11.1);
-      let pTri = pSeed * texScale;
-      let gMacro = fbm3f(pSeed * 0.85);
-      let gGrain = vnoise3f(pSeed * 19.5);
-      let tone = 0.88 + (seedF * 0.2 + 0.06 + (gMacro - 0.5) * 0.24);
-
-      var rockAlbVar = mix(baseCol, mix(baseCol * 0.84, baseCol * 1.22, gMacro), 1.0) * tone;
-      var effRough = roughSpec;
-      var rockHeight = 0.5;
-      var scanCavity = 0.7;
-      var nRock = smoothN;
-      var mossAlbLin = mix(vec3f(0.036, 0.098, 0.020), vec3f(0.118, 0.225, 0.048), gMacro);
-
       let useScans = (biomeFlags & 2u) != 0u;
-      if (useScans) {
-        let albX = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.zy, scanLayer, dPdx.zy * texScale, dPdy.zy * texScale);
-        let albY = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.xz, scanLayer, dPdx.xz * texScale, dPdy.xz * texScale);
-        let albZ = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.xy, scanLayer, dPdx.xy * texScale, dPdy.xy * texScale);
-        let scanAlbSrgb = albX.rgb * triW.x + albY.rgb * triW.y + albZ.rgb * triW.z;
-        let scanRough = albX.a * triW.x + albY.a * triW.y + albZ.a * triW.z;
-        effRough = mix(effRough, scanRough, 0.85);
+      var rockAlbVar = baseCol;
+      var effRough = roughSpec;
+      var nRock = smoothN;
+      var ao = 1.0;
+      var mossWeight = 0.0;
+      var mossAlbLin = vec3f(0.045, 0.115, 0.025);
+      var gGrain = 0.5;
 
-        let nrmX = textureSampleGrad(rockNormalArray, rockSampler, pTri.zy, scanLayer, dPdx.zy * texScale, dPdy.zy * texScale);
-        let nrmY = textureSampleGrad(rockNormalArray, rockSampler, pTri.xz, scanLayer, dPdx.xz * texScale, dPdy.xz * texScale);
-        let nrmZ = textureSampleGrad(rockNormalArray, rockSampler, pTri.xy, scanLayer, dPdx.xy * texScale, dPdy.xy * texScale);
-        rockHeight = nrmX.b * triW.x + nrmY.b * triW.y + nrmZ.b * triW.z;
-        scanCavity = nrmX.a * triW.x + nrmY.a * triW.y + nrmZ.a * triW.z;
+      if (uvMapped && useScans) {
+        // Real UV-mapped photogrammetry PBR path (zero extra bindings, analytic Cotangent Frame).
+        let uvAlb = textureSampleGrad(rockAlbedoArray, rockSampler, uv, scanLayer, dUvDx, dUvDy);
+        let uvNrm = textureSampleGrad(rockNormalArray, rockSampler, uv, scanLayer, dUvDx, dUvDy);
+        let instTone = 0.90 + seedF * 0.20;
+        rockAlbVar = pow(max(uvAlb.rgb, vec3f(0.008)), vec3f(2.2)) * baseCol * instTone;
+        effRough = clamp(uvAlb.a * roughSpec, 0.08, 0.98);
+        ao = clamp(uvNrm.b, 0.18, 1.0);
 
-        let nxOff = nrmX.rg * 2.0 - 1.0;
-        let nyOff = nrmY.rg * 2.0 - 1.0;
-        let nzOff = nrmZ.rg * 2.0 - 1.0;
-        let bumpWorld = (
-          vec3f(0.0, nxOff.y, nxOff.x) * triW.x +
-          vec3f(nyOff.x, 0.0, nyOff.y) * triW.y +
-          vec3f(nzOff.x, nzOff.y, 0.0) * triW.z
-        ) * (roughSpec * 1.45 * microFade);
-        nRock = safeNormalize(smoothN + bumpWorld, smoothN);
+        let dp2perp = cross(dPdy, smoothN);
+        let dp1perp = cross(smoothN, dPdx);
+        let T = dp2perp * dUvDx.x + dp1perp * dUvDy.x;
+        let B = dp2perp * dUvDx.y + dp1perp * dUvDy.y;
+        let maxTb = max(dot(T, T), dot(B, B));
+        let nxy = uvNrm.rg * 2.0 - 1.0;
+        // OpenGL nor_gl has +Y up while glTF UV v increases downward -> negate nxy.y
+        let nTs = vec3f(nxy.x, -nxy.y, sqrt(max(0.02, 1.0 - clamp(dot(nxy, nxy), 0.0, 0.98))));
+        if (maxTb > 1e-10) {
+          let invMax = inverseSqrt(maxTb);
+          nRock = safeNormalize(T * (nTs.x * invMax) + B * (nTs.y * invMax) + smoothN * nTs.z, smoothN);
+        }
 
-        var layerMean = uBiomeEnv.scanMeanA.x;
-        if (scanLayer == 1) { layerMean = uBiomeEnv.scanMeanA.y; }
-        else if (scanLayer == 2) { layerMean = uBiomeEnv.scanMeanA.z; }
-        else if (scanLayer == 3) { layerMean = uBiomeEnv.scanMeanA.w; }
-        else if (scanLayer == 4) { layerMean = uBiomeEnv.scanMeanB.x; }
-        else if (scanLayer == 5) { layerMean = uBiomeEnv.scanMeanB.y; }
+        // Optional zero-binding CC0 triplanar micro-detail normal / AO / roughness layer
+        // (reuses unused material fields on UV-mapped assets: lichAff=strength, strataFreq=scale, strataTilt=layer).
+        let detailStrength = lichAff;
+        let detailScale = strataFreq;
+        let detailLayer = max(i32(strataTilt + 0.5), 0);
+        if (detailStrength > 0.01 && detailScale > 0.01) {
+          let wRawD = pow(abs(smoothN), vec3f(4.0));
+          let triWD = wRawD / max(wRawD.x + wRawD.y + wRawD.z, 1e-4);
+          let pDet = worldPos * detailScale;
+          let dpxD = dPdx * detailScale;
+          let dpyD = dPdy * detailScale;
 
-        let baseLum = dot(baseCol, vec3f(0.2126, 0.7152, 0.0722));
-        let darkScanLift = max(1.0, baseLum / max(layerMean, 0.005));
-        let scanAlbRaw = pow(max(scanAlbSrgb, vec3f(0.01)), vec3f(2.2)) * darkScanLift;
-        let scanLum = max(dot(scanAlbRaw, vec3f(0.2126, 0.7152, 0.0722)), 0.08);
-        let neutralRG = max(scanAlbRaw.x, scanAlbRaw.y);
-        let debluedB = mix(scanAlbRaw.z, min(scanAlbRaw.z, neutralRG * 1.03), 0.68);
-        let scanAlbLin = mix(vec3f(scanLum), vec3f(scanAlbRaw.x, scanAlbRaw.y, debluedB), 0.72);
-        let matchedScanAlb = scanAlbLin * mix(vec3f(1.0), baseCol / scanLum, 0.55) * 1.06;
-        rockAlbVar = mix(rockAlbVar, matchedScanAlb * tone, 0.92);
+          let dnX = textureSampleGrad(rockNormalArray, rockSampler, pDet.zy, detailLayer, dpxD.zy, dpyD.zy);
+          let dnY = textureSampleGrad(rockNormalArray, rockSampler, pDet.xz, detailLayer, dpxD.xz, dpyD.xz);
+          let dnZ = textureSampleGrad(rockNormalArray, rockSampler, pDet.xy, detailLayer, dpxD.xy, dpyD.xy);
 
-        let mossUvA = worldPos.xz * 1.55 + vec2f(seedF * 4.1, 1.35);
-        let mossUvB = vec2f(worldPos.z, -worldPos.x) * 0.68 + vec2f(1.65, seedF * 1.9);
-        let mAlbA = textureSampleGrad(rockAlbedoArray, rockSampler, mossUvA, 5, dPdx.xz * 1.55, dPdy.xz * 1.55).rgb;
-        let mAlbB = textureSampleGrad(rockAlbedoArray, rockSampler, mossUvB, 5, vec2f(dPdx.z, -dPdx.x) * 0.68, vec2f(dPdy.z, -dPdy.x) * 0.68).rgb;
-        let mossScanSrgb = mAlbA * 0.65 + mAlbB * 0.35;
-        let mossNrmSample = textureSampleGrad(rockNormalArray, rockSampler, mossUvA, 5, dPdx.xz * 1.55, dPdy.xz * 1.55);
-        let mossCavity = mix(0.62, 1.10, clamp(mossNrmSample.a, 0.0, 1.0));
-        let mossAlbScan = pow(max(mossScanSrgb, vec3f(0.015)), vec3f(2.2)) * (1.12 + mossNrmSample.b * 0.58) * mossCavity;
-        let mLum = dot(mossAlbScan, vec3f(0.2126, 0.7152, 0.0722));
-        mossAlbLin = mix(vec3f(mLum), mossAlbScan * vec3f(0.82, 1.16, 0.54), 0.78) * 0.86;
+          let nxD = dnX.rg * 2.0 - 1.0;
+          let nyD = dnY.rg * 2.0 - 1.0;
+          let nzD = dnZ.rg * 2.0 - 1.0;
+          let detBump = (
+            vec3f(0.0, nxD.y, nxD.x) * triWD.x +
+            vec3f(nyD.x, 0.0, nyD.y) * triWD.y +
+            vec3f(nzD.x, nzD.y, 0.0) * triWD.z
+          ) * (detailStrength * 0.85 * microFade);
+          nRock = safeNormalize(nRock + detBump, smoothN);
+
+          let detAo = clamp(dnX.b * triWD.x + dnY.b * triWD.y + dnZ.b * triWD.z, 0.30, 1.0);
+          ao *= mix(1.0, detAo, detailStrength * 0.85);
+          let detCreviceContrast = mix(0.82, 1.12, detAo);
+          rockAlbVar *= mix(1.0, detCreviceContrast, detailStrength * 0.65 * microFade);
+
+          let daX = textureSampleGrad(rockAlbedoArray, rockSampler, pDet.zy, detailLayer, dpxD.zy, dpyD.zy).a;
+          let daY = textureSampleGrad(rockAlbedoArray, rockSampler, pDet.xz, detailLayer, dpxD.xz, dpyD.xz).a;
+          let daZ = textureSampleGrad(rockAlbedoArray, rockSampler, pDet.xy, detailLayer, dpxD.xy, dpyD.xy).a;
+          let detRough = daX * triWD.x + daY * triWD.y + daZ * triWD.z;
+          effRough = mix(effRough, clamp(detRough * 0.84, 0.16, 0.95), detailStrength * 0.72);
+        }
+
+        if (mossAff > 0.01) {
+          let mNoise = fbm3f(worldPos * 1.4 + vec3f(1.1, 3.7, 2.5));
+          let mSlope = smoothstep(0.32, 0.78, smoothN.y);
+          mossWeight = clamp(smoothstep(0.46, 0.68, mNoise + (1.0 - ao) * 0.22) * mSlope * clamp(mossAff * uBiomeEnv.envWeather.x, 0.0, 1.0), 0.0, 0.78);
+          mossAlbLin = mix(vec3f(0.032, 0.082, 0.018), vec3f(0.095, 0.175, 0.038), mNoise);
+          rockAlbVar = mix(rockAlbVar, mossAlbLin, mossWeight);
+          effRough = mix(effRough, 0.88, mossWeight);
+        }
+      } else {
+        let wRaw = pow(abs(smoothN), vec3f(4.0));
+        let triW = wRaw / max(wRaw.x + wRaw.y + wRaw.z, 1e-4);
+        let pSeed = worldPos + vec3f(seedF * 17.3, 2.85, seedF * 11.1);
+        let pTri = pSeed * texScale;
+        let gMacro = fbm3f(pSeed * 0.85);
+        gGrain = vnoise3f(pSeed * 19.5);
+        let tone = 0.88 + (seedF * 0.2 + 0.06 + (gMacro - 0.5) * 0.24);
+
+        rockAlbVar = mix(baseCol, mix(baseCol * 0.84, baseCol * 1.22, gMacro), 1.0) * tone;
+        var rockHeight = 0.5;
+        var scanCavity = 0.7;
+        mossAlbLin = mix(vec3f(0.036, 0.098, 0.020), vec3f(0.118, 0.225, 0.048), gMacro);
+
+        if (useScans) {
+          let albX = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.zy, scanLayer, dPdx.zy * texScale, dPdy.zy * texScale);
+          let albY = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.xz, scanLayer, dPdx.xz * texScale, dPdy.xz * texScale);
+          let albZ = textureSampleGrad(rockAlbedoArray, rockSampler, pTri.xy, scanLayer, dPdx.xy * texScale, dPdy.xy * texScale);
+          let scanAlbSrgb = albX.rgb * triW.x + albY.rgb * triW.y + albZ.rgb * triW.z;
+          let scanRough = albX.a * triW.x + albY.a * triW.y + albZ.a * triW.z;
+          effRough = mix(effRough, scanRough, 0.85);
+
+          let nrmX = textureSampleGrad(rockNormalArray, rockSampler, pTri.zy, scanLayer, dPdx.zy * texScale, dPdy.zy * texScale);
+          let nrmY = textureSampleGrad(rockNormalArray, rockSampler, pTri.xz, scanLayer, dPdx.xz * texScale, dPdy.xz * texScale);
+          let nrmZ = textureSampleGrad(rockNormalArray, rockSampler, pTri.xy, scanLayer, dPdx.xy * texScale, dPdy.xy * texScale);
+          rockHeight = nrmX.b * triW.x + nrmY.b * triW.y + nrmZ.b * triW.z;
+          scanCavity = nrmX.a * triW.x + nrmY.a * triW.y + nrmZ.a * triW.z;
+
+          let nxOff = nrmX.rg * 2.0 - 1.0;
+          let nyOff = nrmY.rg * 2.0 - 1.0;
+          let nzOff = nrmZ.rg * 2.0 - 1.0;
+          let bumpWorld = (
+            vec3f(0.0, nxOff.y, nxOff.x) * triW.x +
+            vec3f(nyOff.x, 0.0, nyOff.y) * triW.y +
+            vec3f(nzOff.x, nzOff.y, 0.0) * triW.z
+          ) * (roughSpec * 1.45 * microFade);
+          nRock = safeNormalize(smoothN + bumpWorld, smoothN);
+
+          var layerMean = uBiomeEnv.scanMeanA.x;
+          if (scanLayer == 1) { layerMean = uBiomeEnv.scanMeanA.y; }
+          else if (scanLayer == 2) { layerMean = uBiomeEnv.scanMeanA.z; }
+          else if (scanLayer == 3) { layerMean = uBiomeEnv.scanMeanA.w; }
+          else if (scanLayer == 4) { layerMean = uBiomeEnv.scanMeanB.x; }
+          else if (scanLayer == 5) { layerMean = uBiomeEnv.scanMeanB.y; }
+
+          let baseLum = dot(baseCol, vec3f(0.2126, 0.7152, 0.0722));
+          let darkScanLift = max(1.0, baseLum / max(layerMean, 0.005));
+          let scanAlbRaw = pow(max(scanAlbSrgb, vec3f(0.01)), vec3f(2.2)) * darkScanLift;
+          let scanLum = max(dot(scanAlbRaw, vec3f(0.2126, 0.7152, 0.0722)), 0.08);
+          let neutralRG = max(scanAlbRaw.x, scanAlbRaw.y);
+          let debluedB = mix(scanAlbRaw.z, min(scanAlbRaw.z, neutralRG * 1.03), 0.68);
+          let scanAlbLin = mix(vec3f(scanLum), vec3f(scanAlbRaw.x, scanAlbRaw.y, debluedB), 0.72);
+          let matchedScanAlb = scanAlbLin * mix(vec3f(1.0), baseCol / scanLum, 0.55) * 1.06;
+          rockAlbVar = mix(rockAlbVar, matchedScanAlb * tone, 0.92);
+
+          let mossUvA = worldPos.xz * 1.55 + vec2f(seedF * 4.1, 1.35);
+          let mossUvB = vec2f(worldPos.z, -worldPos.x) * 0.68 + vec2f(1.65, seedF * 1.9);
+          let mAlbA = textureSampleGrad(rockAlbedoArray, rockSampler, mossUvA, 5, dPdx.xz * 1.55, dPdy.xz * 1.55).rgb;
+          let mAlbB = textureSampleGrad(rockAlbedoArray, rockSampler, mossUvB, 5, vec2f(dPdx.z, -dPdx.x) * 0.68, vec2f(dPdy.z, -dPdy.x) * 0.68).rgb;
+          let mossScanSrgb = mAlbA * 0.65 + mAlbB * 0.35;
+          let mossNrmSample = textureSampleGrad(rockNormalArray, rockSampler, mossUvA, 5, dPdx.xz * 1.55, dPdy.xz * 1.55);
+          let mossCavity = mix(0.62, 1.10, clamp(mossNrmSample.a, 0.0, 1.0));
+          let mossAlbScan = pow(max(mossScanSrgb, vec3f(0.015)), vec3f(2.2)) * (1.12 + mossNrmSample.b * 0.58) * mossCavity;
+          let mLum = dot(mossAlbScan, vec3f(0.2126, 0.7152, 0.0722));
+          mossAlbLin = mix(vec3f(mLum), mossAlbScan * vec3f(0.82, 1.16, 0.54), 0.78) * 0.86;
+        }
+
+        let strataCoord = worldPos.y * strataFreq + (worldPos.x + worldPos.z) * 0.5 * strataTilt + gMacro * 0.55;
+        let strataBand = sin(strataCoord * 6.2832) * 0.07;
+        rockAlbVar *= (1.0 + strataBand);
+        let veinField = abs(fbm3f(pSeed * 2.9) - 0.5);
+        let veinMask = smoothstep(0.04, 0.008, veinField) * 0.45;
+        rockAlbVar = mix(rockAlbVar, veinCol, veinMask);
+
+        let h01 = clamp(uv.y, 0.0, 1.0);
+        ao = 0.32 + 0.68 * pow(h01, 0.58);
+        let microAO = mix(1.0, 0.78 + scanCavity * 0.36, select(0.0, 1.0, useScans));
+        rockAlbVar *= (0.62 + ao * 0.38) * microAO;
+
+        let lichCluster = fbm3f(worldPos * 2.3 + vec3f(seedF * 6.0, 1.7, 4.0));
+        let lichThallus = vnoise3f(worldPos * 14.0 + vec3f(3.1, 2.5, seedF * 4.0));
+        let lichField = lichCluster * 0.76 + lichThallus * 0.24;
+        let lichFill = smoothstep(0.66, 0.71, lichField);
+        let lichRim = smoothstep(0.62, 0.66, lichField) * (1.0 - lichFill);
+        let lichUp = smoothstep(-0.15, 0.45, smoothN.y);
+        let lichAmt = clamp(uBiomeEnv.envWeather.y * lichAff, 0.0, 1.0);
+        rockAlbVar *= 1.0 - lichRim * lichAmt * lichUp * 0.45;
+        rockAlbVar = mix(rockAlbVar, lichCol * (0.85 + lichThallus * 0.32) * tone, clamp(lichFill * lichAmt * lichUp * 0.82, 0.0, 0.85));
+
+        let mossPatchNoise = fbm3f(worldPos * 1.75 + vec3f(1.1, 3.7, 2.5));
+        let northShade = 0.76 + clamp(-smoothN.z, 0.0, 1.0) * 0.38;
+        let cavityDrive = (1.0 - ao) * 0.55 + (1.0 - rockHeight) * 0.16 + 0.16;
+        let mossPriority = mossPatchNoise * 0.8 + cavityDrive;
+        let mossSlope = smoothstep(0.18, 0.66, smoothN.y);
+        let mossCover = clamp(mossAff * uBiomeEnv.envWeather.x, 0.0, 1.2);
+        let mossThreshold = 1.3 - mossCover * 0.75;
+        let mossGate = mossSlope * northShade * smoothstep(0.0, 0.15, mossCover);
+        let mossFill = smoothstep(mossThreshold, mossThreshold + 0.12, mossPriority);
+        mossWeight = clamp(mossFill * mossGate, 0.0, 0.95);
+        rockAlbVar = mix(rockAlbVar, mossAlbLin * (0.86 + gMacro * 0.26), mossWeight);
+
+        let snowMask = smoothstep(0.52, 0.86, smoothN.y) * clamp(uBiomeEnv.envWeather.w, 0.0, 1.0) * smoothstep(0.32, 0.68, mossPatchNoise + 0.2);
+        rockAlbVar = mix(rockAlbVar, vec3f(0.88, 0.91, 0.96), clamp(snowMask, 0.0, 0.92));
       }
-
-      let strataCoord = worldPos.y * strataFreq + (worldPos.x + worldPos.z) * 0.5 * strataTilt + gMacro * 0.55;
-      let strataBand = sin(strataCoord * 6.2832) * 0.07;
-      rockAlbVar *= (1.0 + strataBand);
-      let veinField = abs(fbm3f(pSeed * 2.9) - 0.5);
-      let veinMask = smoothstep(0.04, 0.008, veinField) * 0.45;
-      rockAlbVar = mix(rockAlbVar, veinCol, veinMask);
-
-      let h01 = clamp(uv.y, 0.0, 1.0);
-      let ao = 0.32 + 0.68 * pow(h01, 0.58);
-      let microAO = mix(1.0, 0.78 + scanCavity * 0.36, select(0.0, 1.0, useScans));
-      rockAlbVar *= (0.62 + ao * 0.38) * microAO;
-
-      let lichCluster = fbm3f(worldPos * 2.3 + vec3f(seedF * 6.0, 1.7, 4.0));
-      let lichThallus = vnoise3f(worldPos * 14.0 + vec3f(3.1, 2.5, seedF * 4.0));
-      let lichField = lichCluster * 0.76 + lichThallus * 0.24;
-      let lichFill = smoothstep(0.66, 0.71, lichField);
-      let lichRim = smoothstep(0.62, 0.66, lichField) * (1.0 - lichFill);
-      let lichUp = smoothstep(-0.15, 0.45, smoothN.y);
-      let lichAmt = clamp(uBiomeEnv.envWeather.y * lichAff, 0.0, 1.0);
-      rockAlbVar *= 1.0 - lichRim * lichAmt * lichUp * 0.45;
-      rockAlbVar = mix(rockAlbVar, lichCol * (0.85 + lichThallus * 0.32) * tone, clamp(lichFill * lichAmt * lichUp * 0.82, 0.0, 0.85));
-
-      let mossPatchNoise = fbm3f(worldPos * 1.75 + vec3f(1.1, 3.7, 2.5));
-      let northShade = 0.76 + clamp(-smoothN.z, 0.0, 1.0) * 0.38;
-      let cavityDrive = (1.0 - ao) * 0.55 + (1.0 - rockHeight) * 0.16 + 0.16;
-      let mossPriority = mossPatchNoise * 0.8 + cavityDrive;
-      let mossSlope = smoothstep(0.18, 0.66, smoothN.y);
-      let mossCover = clamp(mossAff * uBiomeEnv.envWeather.x, 0.0, 1.2);
-      let mossThreshold = 1.3 - mossCover * 0.75;
-      let mossGate = mossSlope * northShade * smoothstep(0.0, 0.15, mossCover);
-      let mossFill = smoothstep(mossThreshold, mossThreshold + 0.12, mossPriority);
-      let mossWeight = clamp(mossFill * mossGate, 0.0, 0.95);
-      rockAlbVar = mix(rockAlbVar, mossAlbLin * (0.86 + gMacro * 0.26), mossWeight);
-
-      let snowMask = smoothstep(0.52, 0.86, smoothN.y) * clamp(uBiomeEnv.envWeather.w, 0.0, 1.0) * smoothstep(0.32, 0.68, mossPatchNoise + 0.2);
-      rockAlbVar = mix(rockAlbVar, vec3f(0.88, 0.91, 0.96), clamp(snowMask, 0.0, 0.92));
 
       let waterLevel = uBiomeEnv.shadeTintAndWater.w;
       let hasWater = step(-900.0, waterLevel);
-      let shoreWet = smoothstep(0.24, -0.04, worldPos.y - waterLevel) * hasWater;
+      let shoreWet = smoothstep(0.55, -0.06, worldPos.y - waterLevel) * hasWater;
       let effWet = max(clamp(uBiomeEnv.envWeather.z, 0.0, 1.0), shoreWet);
       effRough = mix(effRough, 0.16, effWet);
 
       let ndlWrap = clamp((dot(nRock, sunDir) + 0.12) / 1.12, 0.0, 1.0);
       let viewDir = safeNormalize(camPos - worldPos, vec3f(0.0, 0.0, 1.0));
       let halfVec = safeNormalize(sunDir + viewDir, nRock);
-      let specPow = mix(64.0, 18.0, effRough);
+      let specPow = select(mix(64.0, 18.0, effRough), mix(120.0, 14.0, effRough), uvMapped);
       let glintMask = smoothstep(0.86, 0.98, gGrain) * (1.0 - mossWeight);
-      let specAmt = pow(max(dot(nRock, halfVec), 0.0), specPow) * (effWet * 0.36 + glintMask * 0.12) * microFade;
+      let baseSpec = select(glintMask * 0.12, mix(0.28, 0.04, effRough) * (1.0 - mossWeight), uvMapped);
+      let specAmt = pow(max(dot(nRock, halfVec), 0.0), specPow) * (effWet * 0.42 + baseSpec) * select(microFade, 1.0, uvMapped);
 
       let sunLeft = sampleBiomeSunShadow(worldPos, nRock, biomeFlags);
       let sunTintCol = uBiomeEnv.sunTintAndPad.xyz;
@@ -3852,7 +3972,7 @@ fn fsResolve(@builtin(position) fragPos: vec4f) -> ResolveOut {
       let direct = sunTintCol * (ndlWrap * sunLeft);
       let hemiSky = shadeTintCol * (0.74 + nRock.y * 0.36);
       let groundBounce = vec3f(0.24, 0.25, 0.16) * (sunTintCol * 0.36 + shadeTintCol * 0.64) * clamp(0.62 - nRock.y * 0.65, 0.0, 1.0) * 0.72;
-      let wetDarken = 1.0 - effWet * 0.36 * (1.0 - mossWeight * 0.68);
+      let wetDarken = 1.0 - effWet * 0.38 * (1.0 - mossWeight * 0.68);
       var linear = rockAlbVar * wetDarken * (direct + (hemiSky + groundBounce) * ao) + sunTintCol * (specAmt * sunLeft);
       linear = applyBiomeAir(linear, worldPos, camPos, biomeFlags);
       outRgb = toneMapOut(linear, linearOut);

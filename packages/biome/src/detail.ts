@@ -58,6 +58,8 @@ export interface BiomeCbtDetail {
   enabled: boolean;
   /** Target longest triangle edge length in screen pixels (`~2.0` ultra, `~3.5` high, `~5.5` medium, `~10.0` low). */
   targetEdgePx: number;
+  /** Optional sliding patch span in `grid.cell` units (`64` default, or `128` for wider aerial arenas). */
+  patchCells?: number;
   /** Maximum LEB subdivision depth (`6..24`; allocated heap supports up to `24`). */
   maxDepth: number;
   /** Enable conservative previous-frame Hi-Z pruning of occluded CBT triangles. */
@@ -194,6 +196,7 @@ export interface BiomePostDetail {
   groundPom: boolean;
   horizon: boolean;
   particles: number;
+  taa?: boolean;
 }
 
 export interface BiomeGrassDetail {
@@ -309,6 +312,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         groundPom: false,
         horizon: true,
         particles: 0.32,
+        taa: false,
       },
     };
   }
@@ -356,6 +360,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         groundPom: false,
         horizon: true,
         particles: 0,
+        taa: false,
       },
     };
   }
@@ -402,6 +407,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       groundPom: false,
       horizon: true,
       particles: 0.18,
+      taa: false,
     },
   };
 }
@@ -447,10 +453,12 @@ export function resolveCbtDetail(
   base: BiomeCbtDetail = DEFAULT_CBT_DETAIL,
   patch?: Partial<BiomeCbtDetail>,
 ): BiomeCbtDetail {
+  const patchCells = patch?.patchCells !== undefined ? (patch.patchCells >= 96 ? 128 : 64) : base.patchCells;
   return {
     enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : Boolean(base.enabled),
     targetEdgePx: clampNum(patch?.targetEdgePx, base.targetEdgePx, 1.0, 24.0),
     maxDepth: Math.round(clampNum(patch?.maxDepth, base.maxDepth, 6, 24)),
+    ...(patchCells !== undefined ? { patchCells } : {}),
     enableHiZ: patch?.enableHiZ !== undefined ? Boolean(patch.enableHiZ) : Boolean(base.enableHiZ),
     forceTierB: patch?.forceTierB !== undefined ? Boolean(patch.forceTierB) : Boolean(base.forceTierB),
     freezeSubdivision: patch?.freezeSubdivision !== undefined ? Boolean(patch.freezeSubdivision) : Boolean(base.freezeSubdivision),
@@ -492,6 +500,7 @@ export function resolvePostDetail(
     groundPom: patch?.groundPom !== undefined ? Boolean(patch.groundPom) : Boolean(base.groundPom),
     horizon: patch?.horizon !== undefined ? Boolean(patch.horizon) : Boolean(base.horizon),
     particles: clampNum(patch?.particles, base.particles, 0, 1),
+    taa: patch?.taa !== undefined ? Boolean(patch.taa) : Boolean(base.taa),
   };
 }
 
