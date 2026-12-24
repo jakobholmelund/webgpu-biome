@@ -927,6 +927,24 @@ the contact sheet; and with the dev server started as
 `GALLERY_OUT=<folder> pnpm dev`, `await __gallery.save({...})` writes the
 sheet into that folder and returns where.
 
+## Ideal Cambium trees
+
+`ideal` draws a tree toward a perfect one of its kind, for a game or a picture rather than a
+natural stand: a clean outline, leaves gathered into masses that are each lit as one form, and
+calmer limbs on the crooked species. It runs from 0 (off, the default) to 1.
+
+```ts
+const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
+```
+
+- It works on broadleaves with a spreading or rounded crown and on old, flat-topped pines. A
+  spire, a palm, a shrub or a weeping tree grows as it does without it.
+- The tree keeps the size asked for. A stouter trunk or a longer clear stem than the species'
+  own is asked for in `size`.
+- It is not a slider on one tree: each value grows its own tree from the same seed. A host that
+  draws a tree and collides with it asks for the same value in both.
+- It has more sprays than the natural tree, an oak about 1.7 times as many.
+
 ## Thinning mature Cambium trees
 
 Pass `targetWoodNodes` to `growCambiumTree` or to a member of

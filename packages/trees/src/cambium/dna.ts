@@ -2376,3 +2376,8 @@ export function crossoverCambiumDna(a: CambiumDna, b: CambiumDna, seed: number):
   out.name = `${a.name.split(" ")[0]} × ${b.name.split(" ")[0]}`;
   return clampDna(out);
 }
+
+/** Whether a tree bears a broadleaf's shoots, not a birch's or a willow's hanging strands, needles or a shrub's sprigs. */
+export function hasBroadShoots(dna: CambiumDna): boolean {
+  return dna.twigForm.startsWith("broad-") && !(dna.twigForm === "broad-ovate" && dna.leafDroop >= 0.4);
+}

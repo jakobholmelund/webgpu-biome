@@ -1,7 +1,7 @@
 import { pruneCambiumTree } from "./cambium/prune.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
-import { fillSprays } from "./cambium/sprayFill.ts";
+import { capSprays, fillSprays } from "./cambium/sprayFill.ts";
 import { habitAt } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
 import { growPalm } from "./palm.ts";
@@ -10,7 +10,8 @@ import { hash01 } from "./variants.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
-import { type CambiumDna, clampDna, speciesToCambiumDna } from "./cambium/dna.ts";
+import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
+import { idealGenes, idealRecipe, idealizeCrown } from "./cambium/ideal.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
@@ -38,6 +39,14 @@ export interface CambiumGrowthOptions {
   obstacles?: readonly EnvironmentObstacle[];
   /** Chronic directional wind bias `[wx, wz]` (`m/s`-scaled) driving ethylene flagging & thigmomorphogenesis. */
   windBias?: readonly [number, number];
+  /**
+   * How far the tree is drawn to an ideal of its kind, 0 (as it grows, the default) to 1: a clean outline, its leaves
+   * gathered into masses that are each lit as one form, calmer limbs. For broadleaves with a spreading crown and for
+   * old pines; a spire, a palm, a shrub or a weeping tree grows as it does without it. It holds the size asked for,
+   * and has more sprays (an oak's about 1.7 times as many). Each value grows a tree of its own from the same seed, so
+   * a host that draws one and collides with another must ask for the same value in both. A grove's trees ignore it.
+   */
+  ideal?: number;
 }
 
 interface WoodPt {
@@ -1307,6 +1316,8 @@ function fitCambiumToGrownTree(
     1,
   );
   if (dna.sprayFill) fillSprays(twigs, sk, size.height, dna.sprayFill, botClamp);
+  // (A broadleaf's shoots. A birch's or a willow's hanging strands, and a conifer's sprays, keep the size they grew to.)
+  if (hasBroadShoots(dna)) capSprays(twigs);
   const lv = sim.lightVolume;
   const cambium: CambiumNativeData = {
     ...(sim.scaffold ? { scaffold: sim.scaffold } : {}),
@@ -1474,6 +1485,23 @@ export function rockCollidersToObstacles(
   });
 }
 
+/** A tree grown from its ideal genes, its crown then drawn to its ideal (cambium/ideal.ts). */
+function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, k: number): GrownTree {
+  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), stand), ...options.dna });
+  const recipe = idealRecipe(dna);
+  if (!recipe) return matureCambiumTree(species, size, seed, stand, options);
+  const tree = matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...idealGenes(dna, k) } });
+  const native = tree.cambium;
+  if (!native?.twigs.count) return tree;
+  const old = tree.skeleton.count, { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k);
+  // (A new node has the state and the light of the wood it grew from.)
+  const sun = new Float32Array(4 * (old + from.length));
+  sun.set(native.nodeSunVis4.subarray(0, 4 * old));
+  from.forEach((j, i) => sun.set(native.nodeSunVis4.subarray(4 * j, 4 * j + 4), 4 * (old + i)));
+  const state = tree.nodeState && Uint8Array.from({ length: old + from.length }, (_, i) => tree.nodeState![i < old ? i : from[i - old]]);
+  return { ...tree, ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
+}
+
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
 export function growCambiumTree(
   species: TreeSpecies,
@@ -1482,7 +1510,8 @@ export function growCambiumTree(
   stand?: Stand,
   options: CambiumGrowthOptions = {},
 ): GrownTree {
-  const tree = matureCambiumTree(species, size, seed, stand, options);
+  const k = clamp(options.ideal ?? 0, 0, 1);
+  const tree = k > 0 ? idealTree(species, size, seed, stand, options, k) : matureCambiumTree(species, size, seed, stand, options);
   return options.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, options.targetWoodNodes);
 }
 

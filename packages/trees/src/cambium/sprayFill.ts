@@ -53,3 +53,18 @@ export function fillSprays(t: TwigInstances, sk: Skeleton, height: number, stren
     t.scale[i] = c > 0 ? Math.min(maxTotalScale, nextScale) : nextScale;
   }
 }
+
+/**
+ * No spray larger than this many times the tree's median spray. The largest stood at the crown's top and edge (an oak's
+ * up to 1.57 times its median), three to a place on its finest wood, and read as single feathers clear of the crown.
+ * Chosen blind on the oak and the beech against none, and against 1.0, which thinned the oak in leaf
+ * (docs/CAMBIUM_BENCHMARK.md).
+ */
+export const LARGEST_SPRAY = 1.15;
+
+/** Hold a tree's largest sprays to `LARGEST_SPRAY`. After growth, which reads its own sprays: the wood is not changed. */
+export function capSprays(t: TwigInstances): void {
+  if (!t.count) return;
+  const most = LARGEST_SPRAY * Float32Array.from(t.scale).sort()[t.count >> 1];
+  for (let i = 0; i < t.count; i++) if (t.scale[i] > most) t.scale[i] = most;
+}
