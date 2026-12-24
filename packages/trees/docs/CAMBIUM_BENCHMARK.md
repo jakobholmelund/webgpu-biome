@@ -190,11 +190,19 @@ Still wrong, by the judges' notes on the better pictures: a twig is straight pie
 
 Not a realism setting, so not judged blind for realism: the owner judged it by eye (2026-12-24), as "the perfect version of that tree". The first try moved only genes (calmer, rising limbs, a clear stem) and was too close to the natural tree. What he approved was the oak with its finished crown also drawn: `cambium/ideal.ts`, after growth, so growth itself is not changed by it.
 
-What it does, in order: the crown's own outline is measured from its sprays and the wood is moved, more the farther out it is, to a dome of the same width and height; leaf masses are laid along that outline, evenly spaced, or for an old pine as flat pads where its own foliage is thickest; thin wood outside the masses is drawn in; sprays outside every mass are shortened or dropped, and three in four of those hidden inside go; sprays are set over the masses' faces where they have none, each on the nearest wood or on a fine branch grown to it; and each spray is lit as part of its mass (its facing, and the shade the other masses throw), with some light let through beneath. A crooked broadleaf (`gnarl` over 0.6) also grows from calmer genes (`idealGenes`).
+What it does, in order: the crown's own outline is measured from its sprays and the wood is moved, more the farther out it is, to a dome of the same width and height; leaf masses are laid along that outline, evenly spaced; thin wood outside the masses is drawn in; sprays outside every mass are shortened or dropped, and three in four of those hidden inside go; sprays are set over the masses' faces where they have none, each on the nearest wood or on a fine branch grown to it; and each spray is lit as part of its mass (its facing, and the shade the other masses throw), with some light let through beneath. A crooked broadleaf (`gnarl` over 0.6) also grows from calmer genes (`idealGenes`).
 
 What was found on the way. A fixed five rings of masses suited the oak, beech and sugar maple and failed on narrow crowns (aspen in shelves, small-leaved lime hollow and 9 % short), so the rings are spaced along the outline. The oak's genes put on a beech were not needed and are not applied to it. The stouter trunk and clear stem in the approved oak pictures (trunk radius 0.058 and crown base 0.15 of the height) are sizes a host asks for, and the deeper leaf and bark tones in them are not part of the option.
 
-Known to be left: a spire, a weeping tree and a shrub have no recipe; the Scots pine's pads leave loose tufts at its edge and it gains little on the natural tree; a limb now and then ends bare low on an oak's crown; the leaves drawn on the oak are nearer a maple's.
+Three more kinds followed the same day, by eye and not yet judged by the owner.
+
+- **Pines** (`PADS`). The first pads lay where the tree's own needles were thickest, ran together and left loose tufts at the edge. They now stand in rings over an umbrella, level beneath, moved a little to lie over limbs of the tree's own; the lower and wider the crown the closer they stand, so a stone pine gets one roof. Tufts outside them go, and so does wood that hangs through open air to a pad on more than 70 times its own radius.
+- **Spires** (`SPIRE`). The wood is drawn to a cone round the stem, level by level, and the masses are boughs in tiers. Between a spruce's own whorls there is no wood for a tier, and twigs grown to one showed as wires, so a bough that no limb reaches grows from the stem.
+- **Hanging strands** (`HUNG`). The limbs are drawn under a dome of billows and each strand goes with the branch it hangs from; new strands are grown from the billows' faces, and those that reach the crown's foot end in points along a hem. One smooth dome looked like clipped hair.
+
+For all of them, wood left without a leaf is taken off the finished tree (`keepWood`), which also ends the bare limbs that stood out low on an oak.
+
+Known to be left: a column, a palm, a shrub, and trees whose leaves hang on limbs that do not (white willow, eucalyptus) have no recipe; now and then a thin twig still loops under a pine's lowest pad; the leaves drawn on the oak are nearer a maple's.
 
 ### Secondary branching and taper
 

@@ -937,13 +937,16 @@ calmer limbs on the crooked species. It runs from 0 (off, the default) to 1.
 const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
 ```
 
-- It works on broadleaves with a spreading or rounded crown and on old, flat-topped pines. A
-  spire, a palm, a shrub or a weeping tree grows as it does without it.
+- It works on broadleaves with a spreading or rounded crown, on pines (flat pads with sky
+  between them, or one roof on a low wide one), on spruces and other spires (a clean cone in
+  tiers) and on weeping willows and birches (a fountain). A column such as a Lombardy poplar, a
+  palm or a shrub grows as it does without it.
 - The tree keeps the size asked for. A stouter trunk or a longer clear stem than the species'
   own is asked for in `size`.
 - It is not a slider on one tree: each value grows its own tree from the same seed. A host that
   draws a tree and collides with it asks for the same value in both.
-- It has more sprays than the natural tree, an oak about 1.7 times as many.
+- Most have more sprays than the natural tree: an oak about 1.7 times as many, a weeping willow
+  about twice, a spruce about a tenth more.
 
 ## Thinning mature Cambium trees
 

@@ -38,7 +38,7 @@ export function pruneCambiumTree(tree: GrownTree, targetNodes: number): GrownTre
       retain(i);
     }
   }
-  const { twigs, nodeSunVis4 } = cambium;
+  const { twigs } = cambium;
   support(clumps, clumps.node, clumps.radius);
   support(twigs, twigs.nodeIndex, twigs.scale);
   if (grafts) support(grafts, grafts.node, grafts.scale);
@@ -53,8 +53,12 @@ export function pruneCambiumTree(tree: GrownTree, targetNodes: number): GrownTre
       retain(i);
     }
   }
-  if (count === s.count) return tree;
+  return count === s.count ? tree : keepWood(tree, keep);
+}
 
+/** A tree with only the nodes `keep` marks: every stem's foot, and with each node its parent. */
+export function keepWood(tree: GrownTree, keep: Uint8Array): GrownTree {
+  const { skeleton: s, clumps, grafts } = tree, cambium = tree.cambium!, { twigs, nodeSunVis4 } = cambium;
   // Parents precede children. Removed tips inherit their closest retained
   // ancestor's index, keeping their foliage on the same wind hierarchy.
   const index = new Int32Array(s.count);
@@ -63,7 +67,7 @@ export function pruneCambiumTree(tree: GrownTree, targetNodes: number): GrownTre
   const kept = (_: number, i: number) => !!keep[i];
   const remap = (i: number) => i < 0 ? i : index[i];
   const skeleton: Skeleton = {
-    count,
+    count: next,
     parent: s.parent.filter(kept).map(remap),
     limb: s.limb.filter(kept).map(remap),
     order: s.order.filter(kept),

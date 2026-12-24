@@ -47,23 +47,29 @@ const top = (g: GrownTree) => {
   return t.y.reduce((m, y, i) => Math.max(m, y + t.scale[i] * t.dy[i]), 0);
 };
 
-for (const name of ["Oak", "Scots pine"]) {
+for (const name of ["Oak", "Scots pine", "Spruce", "Weeping willow", "Silver birch"]) {
+  // (A willow's own leaves end 1.6 m under the height asked for; its ideal's top is held to within that.)
   test(`an ideal ${name} is whole, thinned or not, and holds the size asked for`, () => {
     const was = grow(name), now = grow(name, 1);
     sound(now, 0.5);
-    // (Thinning leaves some farther from the nodes it keeps, a natural tree's too.)
-    sound(pruneCambiumTree(now, 900), 1);
+    // (Thinning leaves some farther from the nodes it keeps, a natural tree's too: a willow's 1.13 m.)
+    sound(pruneCambiumTree(now, 900), 1.2);
+    assert.ok(now.cambium!.twigs.scale.every((s) => s > 0.05), "no spray shrunk to nothing");
     assert.deepEqual(now.size, was.size);
     const a = crown(was), b = crown(now), high = now.size.height;
     assert.ok(Math.abs(top(now) - high) < 0.07 * high, `${top(now)} m high, asked ${high}`);
     assert.ok(b.reach > 0.85 * a.reach && b.reach < 1.1 * a.reach, `reaches ${b.reach} m, was ${a.reach}`);
+    const { parent, order } = now.skeleton, borne = new Uint8Array(parent.length);
+    for (const j of now.cambium!.twigs.nodeIndex) borne[j] = 1;
+    for (let i = parent.length - 1; i > 0; i--) if (borne[i] && parent[i] >= 0) borne[parent[i]] = 1;
+    assert.ok(order.every((o, i) => !o || borne[i]), "no limb without a leaf");
     assert.ok(now.cambium!.twigs.count < 2.2 * was.cambium!.twigs.count, `${now.cambium!.twigs.count} sprays, was ${was.cambium!.twigs.count}`);
   });
 }
 
 test("a form without a recipe grows as it does", () => {
-  same(grow("Silver birch", 1), grow("Silver birch"));
+  same(grow("Lombardy poplar", 1), grow("Lombardy poplar"));
   const kinds = (names: string[]) => names.map((n) => Boolean(idealRecipe(speciesToCambiumDna(species(n)))));
-  assert.deepEqual(kinds(["Oak", "Beech", "Scots pine", "Stone pine"]), [true, true, true, true]);
-  assert.deepEqual(kinds(["Spruce", "Corsican pine", "Lombardy poplar", "Weeping willow", "Silver birch", "Queen palm", "Hawthorn", "Leyland cypress"]), Array(8).fill(false));
+  assert.deepEqual(kinds(["Oak", "Beech", "Scots pine", "Stone pine", "Spruce", "Corsican pine", "Weeping willow", "Silver birch"]), Array(8).fill(true));
+  assert.deepEqual(kinds(["Lombardy poplar", "White willow", "Eucalyptus", "Queen palm", "Hawthorn", "Leyland cypress"]), Array(6).fill(false));
 });

@@ -1,4 +1,4 @@
-import { pruneCambiumTree } from "./cambium/prune.ts";
+import { keepWood, pruneCambiumTree } from "./cambium/prune.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
 import { capSprays, fillSprays } from "./cambium/sprayFill.ts";
@@ -41,9 +41,9 @@ export interface CambiumGrowthOptions {
   windBias?: readonly [number, number];
   /**
    * How far the tree is drawn to an ideal of its kind, 0 (as it grows, the default) to 1: a clean outline, its leaves
-   * gathered into masses that are each lit as one form, calmer limbs. For broadleaves with a spreading crown and for
-   * old pines; a spire, a palm, a shrub or a weeping tree grows as it does without it. It holds the size asked for,
-   * and has more sprays (an oak's about 1.7 times as many). Each value grows a tree of its own from the same seed, so
+   * gathered into masses that are each lit as one form, calmer limbs. For broadleaves with a spreading crown, pines,
+   * spruces and other spires, and trees with hanging strands; a column, a palm or a shrub grows as it does without it.
+   * It holds the size asked for, and most have more sprays (an oak about 1.7 times as many, a weeping willow about twice). Each value grows a tree of its own from the same seed, so
    * a host that draws one and collides with another must ask for the same value in both. A grove's trees ignore it.
    */
   ideal?: number;
@@ -1493,13 +1493,26 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   const tree = matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...idealGenes(dna, k) } });
   const native = tree.cambium;
   if (!native?.twigs.count) return tree;
-  const old = tree.skeleton.count, { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k);
+  const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k);
   // (A new node has the state and the light of the wood it grew from.)
   const sun = new Float32Array(4 * (old + from.length));
   sun.set(native.nodeSunVis4.subarray(0, 4 * old));
   from.forEach((j, i) => sun.set(native.nodeSunVis4.subarray(4 * j, 4 * j + 4), 4 * (old + i)));
   const state = tree.nodeState && Uint8Array.from({ length: old + from.length }, (_, i) => tree.nodeState![i < old ? i : from[i - old]]);
-  return { ...tree, ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
+  // (The clumps and the shoots other looks draw go with their wood.)
+  const moved = <T extends { node: Int32Array; x: Float32Array; y: Float32Array; z: Float32Array }>(a: T): T => ({
+    ...a,
+    x: a.x.map((v, i) => v + tree.skeleton.x[a.node[i]] - was[0][a.node[i]]),
+    y: a.y.map((v, i) => v + tree.skeleton.y[a.node[i]] - was[1][a.node[i]]),
+    z: a.z.map((v, i) => v + tree.skeleton.z[a.node[i]] - was[2][a.node[i]]),
+  });
+  const drawn = { ...tree, clumps: moved(tree.clumps), ...(tree.grafts ? { grafts: moved(tree.grafts) } : {}), ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
+  // Limbs the crown left without a leaf go: bare ends under a clean outline. (Short of the whole way they keep some.)
+  const sk = drawn.skeleton, keep = new Uint8Array(sk.count);
+  for (const j of twigs.nodeIndex) keep[j] = 1;
+  for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0 && (keep[i] ||= sk.order[i] ? 0 : 1)) keep[sk.parent[i]] = 1;
+  for (let i = 0; i < sk.count; i++) if (sk.parent[i] < 0) keep[i] = 1;
+  return keepWood(drawn, keep);
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
