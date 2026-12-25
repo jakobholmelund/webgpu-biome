@@ -152,17 +152,17 @@ export function scannedCover(instances: Float32Array, assets: readonly ScannedAs
   const { cell } = area, nx = Math.ceil(area.width / cell), nz = Math.ceil(area.depth / cell), under = new Uint8Array(nx * nz), halo = new Float32Array(nx * nz), collider = createScannedCollider(instances, assets);
   for (let o = 0; o < instances.length; o += SCANNED_STRIDE) {
     const a = assets[instances[o + 3]], r = a.bounds.radius * instances[o + 8], out = r + reach, tall = Math.min(1, (a.bounds.top * instances[o + 8]) / 0.35), x = instances[o] - area.x0, z = instances[o + 2] - area.z0;
-    // (By rays from its middle: how far out it stands on that side, and from there on the halo.)
-    const edge = new Float32Array(24);
-    for (let k = 0; k < 24; k++) {
-      const c = Math.cos((k / 24) * 2 * Math.PI), s = Math.sin((k / 24) * 2 * Math.PI);
-      for (let d = r; d > 0; d -= Math.max(0.03, r / 14)) {
+    // (By rays from its middle: how far out it stands on that side, and from there on the halo. A pebble needs few.)
+    const rays = r < cell ? 6 : 24, stride = Math.max(0.03, r / (r < cell ? 4 : 14)), edge = new Float32Array(rays);
+    for (let k = 0; k < rays; k++) {
+      const c = Math.cos((k / rays) * 2 * Math.PI), s = Math.sin((k / rays) * 2 * Math.PI);
+      for (let d = r; d > 0; d -= stride) {
         const px = instances[o] + c * d, pz = instances[o + 2] + s * d;
         if (collider.topAt(px, pz) > (ground ? ground(px, pz) : instances[o + 1]) + 0.03) { edge[k] = d; break; }
       }
     }
     for (let j = Math.max(0, Math.floor((z - out) / cell)); j <= Math.min(nz - 1, (z + out) / cell); j++) for (let i = Math.max(0, Math.floor((x - out) / cell)); i <= Math.min(nx - 1, (x + out) / cell); i++) {
-      const dx = (i + 0.5) * cell - x, dz = (j + 0.5) * cell - z, d = Math.hypot(dx, dz), k = ((Math.atan2(dz, dx) / (2 * Math.PI)) * 24 + 24) % 24, e = edge[Math.floor(k)] * (1 - (k % 1)) + edge[Math.ceil(k) % 24] * (k % 1), at = j * nx + i;
+      const dx = (i + 0.5) * cell - x, dz = (j + 0.5) * cell - z, d = Math.hypot(dx, dz), k = ((Math.atan2(dz, dx) / (2 * Math.PI)) * rays + rays) % rays, e = edge[Math.floor(k)] * (1 - (k % 1)) + edge[Math.ceil(k) % rays] * (k % 1), at = j * nx + i;
       if (d < e + cell * 0.25) under[at] = 1;
       halo[at] = Math.max(halo[at], tall * Math.min(1, Math.max(0, 1 - (d - e) / reach)));
     }
