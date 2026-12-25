@@ -2,7 +2,7 @@
 // glow round what is very bright, and the last touch of colour.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, Loop, clamp, cos, cross, dot, exp, float, floor, int, interleavedGradientNoise, ivec2, length, max, min, mix, normalize, pass, pow, rtt, screenCoordinate, sign, sin, smoothstep, sqrt, step, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, Loop, clamp, cos, cross, dot, exp, float, floor, int, interleavedGradientNoise, ivec2, length, max, min, mix, normalize, pass, pow, rtt, screenCoordinate, select, sign, sin, smoothstep, sqrt, step, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { type LookGrade, finishTsl } from "webgpu-stage";
 import type { lightAtHour } from "./hours.ts";
@@ -18,6 +18,8 @@ const EXPOSURE = 0.96;
 const GRADE: LookGrade = { shadow: [-0.008, -0.004, 0.008], light: [0.014, 0.006, -0.012], contrast: 0.04, saturation: 1.02 };
 /** How far a beam is followed (m), and in how many steps. */
 const FAR = 150, STEPS = 28;
+/** What is farther than this is the sky (m): the last hills stand at 1,250. */
+const SKY = 1600;
 /** How far about a place is looked for what shuts it in (m), and at how many places. */
 const REACH = 0.9, TAPS = 12;
 
@@ -115,7 +117,9 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
     const day = base.mul(float(1).sub(closed)).mul(a.a).add(air3).toConst(), much = dot(day, vec3(0.25, 0.62, 0.13)).toConst();
     // (In the dark an eye sees shapes and little colour, and that bluish. What glows keeps its own.)
     const night = much.mul(vec3(0.8, 0.95, 1.3)), dim = dusk.mul(0.72).mul(float(1).sub(smoothstep(0.16, 0.6, much)));
-    return vec4(mix(day, night, dim).mul(gain), 1);
+    // (One stray dot a thousand times too bright, among far leaves or on the water, would be a flash across the picture once
+    // the halo has spread it. Only the sky, which has the sun in it, may be brighter than a glint.)
+    return vec4(min(mix(day, night, dim).mul(gain), select(away.lessThan(SKY), float(8), float(80))), 1);
   })();
   const whole = rtt(lit, null, null, { type: THREE.HalfFloatType, depthBuffer: false });
   const halo = bloom(whole, glow, 0.55, 1.12) as unknown as THREE.Node<"vec4"> & { strength: unknown; setResolutionScale?(v: number): void; dispose(): void };
