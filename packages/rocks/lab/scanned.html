@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scanned rocks</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #9fb0bf; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      #say { position: fixed; left: 12px; bottom: 10px; font: 13px/1.4 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #0009; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <p id="say">Starting WebGPU…</p>
+    <script type="module" src="./scanned.ts"></script>
+  </body>
+</html>

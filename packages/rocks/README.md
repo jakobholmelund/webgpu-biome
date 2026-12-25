@@ -89,6 +89,37 @@ The scans are located with `new URL("./assets/…", import.meta.url)`, which a b
 
 To rebuild the scans from their raw inputs, run `node packages/biome/tools/scans/build.mjs --only rocks`, which writes them here.
 
+## Scanned rocks and dead wood
+
+`webgpu-rocks/scanned` is a second way to put stone in a scene, for pictures taken from a metre away: boulders, bedrock, cobbles, fallen trunks, a snag, a stump and broken branches, from photo scans and from models with photographed skin. It is a subpath of its own, so a page that does not import it ships none of its pictures.
+
+```ts
+import { SCANNED, createScannedCollider, createScannedRocks, packScannedRocks, scannedGroup, dice } from "webgpu-rocks/scanned";
+
+const assets = [SCANNED.boulderErratic, SCANNED.boulderRugged, SCANNED.cobbles, SCANNED.fallenLog];
+const placements = [
+  ...scannedGroup({ x: 0, z: 0, main: SCANNED.boulderErratic, beside: [SCANNED.boulderRugged], crumbs: [SCANNED.cobbles], roll: dice(7) }),
+  { x: 4, z: 2, asset: SCANNED.fallenLog, moss: 1.2 },
+];
+const instances = packScannedRocks(placements, assets, heightAt);   // seated: laid along the slope, let down into it
+const rocks = createScannedRocks({ instances, assets, world: { ground: (xz) => height(xz), sun3d, air } });
+scene.add(rocks.object);
+Object.assign(rocks.environment, { moss: 1, lichen: 0.6, waterLevel: 0 });
+
+rocks.update(renderer, camera);                                     // each frame, before the render
+const walker = createScannedCollider(instances, assets);
+[x, z] = walker.push(x, z, 0.3, heightAt(x, z));                     // round a boulder, over a pebble
+```
+
+- **Drawing.** One buffer holds every kind, one compute pass culls and picks one of four levels by how far each lies from the scan in dots of the picture (`detail.tolerance`, default 1), and one indirect call draws them all. Normals are kept in the thing's own axes and shared by all levels, so a change of level changes the outline by under a dot and the shading not at all.
+- **Moss, lichen, leaves, wet.** Moss grows by the baked hollows, what faces up, how near the ground is, slow noise, and where the scan itself wore some; it has its own relief and stands off the stone. `environment` scales each; a placement's `moss` scales it for one stone. At `waterLevel` a ragged dark band shines.
+- **The foot.** Where a thing goes into the ground, leaves and soil bank up on it. `world.soil(xz, leaves)` gives your ground's own colour for that, and `bed` in a placement says how high.
+- **Shadows.** `rocks.setShadowPass(true)`, `update`, render your shadow map, `setShadowPass(false)`: depth only, and coarser by `detail.shadowTolerance`.
+- **Around them.** `scannedCover(instances, assets, area)` gives the ground they take (no grass) and a halo of shelter (ferns, darker soil). `strewScanned` and `scannedGroup` lay them out from a seed.
+- **Memory.** Each sheet is two 1024 px layers, 11 MB on the card with its mips; `pictureSize: 512` takes a quarter. Only the `assets` you pass are fetched.
+
+Each thing's `credit` says where it came from: photo scans from [Poly Haven](https://polyhaven.com) (CC0), or models made here by a script, with skins from AI-generated pictures. `ASSETS.md` has the list. To bake them again: `tools/scanned/bake.py` (Blender, offline).
+
 ## Install
 
 From npm, alongside the host's own `three` (a peer, r187):
@@ -113,4 +144,4 @@ Resolved: the crag generator now differentiates all 4 lithology cliff shapes (`b
 
 ## Licence
 
-The code is MIT (`LICENSE`). The pictures in `assets/` are AI-generated and CC0 1.0 Universal (public domain), dedicated by their owner; `ASSETS.md` lists each one, what it was made from, and the prompt it was generated with.
+The code is MIT (`LICENSE`). The pictures in `assets/` are AI-generated and CC0 1.0 Universal (public domain), dedicated by their owner; `ASSETS.md` lists each one, what it was made from, and the prompt it was generated with. The things in `webgpu-rocks/scanned` have sources of their own, listed there too.
