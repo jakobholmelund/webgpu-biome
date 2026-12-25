@@ -306,13 +306,15 @@ function finish(id, dst, spec) {
     const side = (src, along) => { const o = new Float32Array(n); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let v = most ? 0 : 1; for (let d = -r; d <= r; d++) { const a = along ? src[y * N + Math.min(N - 1, Math.max(0, x + d))] : src[Math.min(N - 1, Math.max(0, y + d)) * N + x]; v = most ? Math.max(v, a) : Math.min(v, a); } o[y * N + x] = v; } return o; };
     return side(side(A, true), false);
   };
+  // (Less so in the pictures of whole fronds: the gaps between their leaflets are the leaflet cards' own, and stay.)
+  const pace = Object.keys(S.FERN_SHEETS[id].cells).flatMap((n) => { const p = /^(frond|blade|pinna)/.test(n) ? 0.08 : 0.3; return [p, p]; });
   const shut = grown(grown(alpha, 6, true), 6, false), want = cells.map((c) => share(alpha, N, c)), full = cells.map((c) => share(shut, N, c));
   while (size >= 16) {
     let shown = lvA;
     if (size < N) {
       shown = Float32Array.from(lvA);
       cells.forEach((c, ci) => {
-        const lv = Math.log2(N / size), aim = want[ci] + (full[ci] - want[ci]) * Math.min(1, 0.3 * lv);
+        const lv = Math.log2(N / size), aim = want[ci] + (full[ci] - want[ci]) * Math.min(1, pace[ci] * lv);
         let lo = 0.6, hi = 5; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (share(lvA, size, c, m) < aim) lo = m; else hi = m; }
         const [cx, cy, cw, ch] = c; for (let y = Math.round(cy * size); y < Math.round((cy + ch) * size); y++) for (let x = Math.round(cx * size); x < Math.round((cx + cw) * size); x++) shown[y * size + x] = clamp01(lvA[y * size + x] * lo);
       });

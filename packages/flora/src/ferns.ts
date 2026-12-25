@@ -414,7 +414,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
     const f: Frond = { az, foot: add(foot, stem, tall), len, rise: (dead ? -14 : 66 - 16 * rnd()) * DEG, hang: (dead ? 40 : 78 + 26 * rnd()) * DEG, late: 0.95, curl: (rnd() - 0.5) * 0.7, roll: (rnd() - 0.5) * 0.5, snap: 0, age: dead ? DEAD : i ? YOUNG : FRESH, which: 0, wide: 1, luck };
     return { f, w: walk(f), tall, foot, stem, big, dead, az };
   });
-  const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, (tier ? 0.88 : 0.96) + 0.04 * sp.luck);
+  const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, (tier ? 0.8 : 0.96) + 0.04 * sp.luck);
   for (const { f, w, dead } of stems) for (const sp of blade) {
     const L = sp.len * f.len, path = branch(w, f.len, sp, dead, 0);
     for (const u of [0.12, 0.37, 0.62, 0.87]) for (const e of [-0.3, 0.3]) { const h = path(u), half = L * sp.wide * 1.2 * (1.05 - 0.8 * u); g.veil.lay(add(h.p, h.l, e * half), (L / 4) * half * 1.05); }
