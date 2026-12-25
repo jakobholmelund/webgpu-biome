@@ -22,6 +22,8 @@ const LAST = 16;
 /** Which sheet a species' blades are cut from, or null when it is no fern. */
 export function fernSheetOf(sp: FloraSpecies): FernSheetId | null {
   if (sp.archetype !== "rosette" || sp.pinnate === 0) return null;
+  // (A species with a habit of its own is drawn by that, whatever its archetype.)
+  if ((sp as { habit?: unknown }).habit !== undefined) return null;
   if (sp.pinnate === 2) return "hart";
   if (sp.arch >= 0.62) return "bracken";
   if (sp.arch < 0.5) return "sword";
