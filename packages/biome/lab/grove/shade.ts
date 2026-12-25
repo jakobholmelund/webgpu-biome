@@ -151,12 +151,12 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
         return out;
       })() as unknown as Float;
     },
-    /** How much of the sun comes past the other trees and the clouds to a leaf: its own crown's shade the trees know themselves. */
+    /** How much of the sun comes past the other trees and the clouds to a leaf: its own crown's shade the trees know themselves. (Little by little past a crown's width, or a wide willow is cut in two by the rule.) */
     onLeaf(place: Vec3): Float {
       const f = placeIn(far, place), wide = 1.1 / (2 * far.half);
       // (Called outside a shader function too, where nothing can be assigned: one sum, written out.)
       let out: Float = float(0);
-      for (const [x, y] of spiral(5)) out = out.add(step(depthAt(far, f.xy.add(vec2(x * wide, y * wide))).sub(f.z).mul(2 * far.away - 1), OWN));
+      for (const [x, y] of spiral(5)) out = out.add(float(1).sub(smoothstep(OWN, 2.6 * OWN, depthAt(far, f.xy.add(vec2(x * wide, y * wide))).sub(f.z).mul(2 * far.away - 1))));
       return out.div(5).mul(farAt(vec2(place.x, place.z)).g) as unknown as Float;
     },
     /** What is left to say of a thing's light beside `onThing`: the clouds and what stands far off, and past the walker's square all the trees. */
