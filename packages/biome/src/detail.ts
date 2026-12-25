@@ -424,6 +424,7 @@ function resolveTreeDetail(base: TreeDetail, patch?: Partial<TreeDetail>): TreeD
     stochasticBark: patch?.stochasticBark !== undefined ? Boolean(patch.stochasticBark) : base.stochasticBark,
     windMode: patch?.windMode && WIND_MODES.includes(patch.windMode) ? patch.windMode : base.windMode,
     footDetailDist: clampNum(patch?.footDetailDist, base.footDetailDist, 0, 500),
+    twigReach: clampNum(patch?.twigReach, base.twigReach, 0.05, 1),
   };
   merged.farPx = Math.min(merged.farPx, Math.max(8, merged.nearPx - 4));
   merged.impostorPx = Math.min(merged.impostorPx, Math.max(4, Math.floor(merged.farPx * 0.8)));

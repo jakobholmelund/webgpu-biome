@@ -352,6 +352,12 @@ export interface TreeDetail {
   windMode: TreeWindMode;
   /** Distance (m) within which near trees use dense 128-sided contoured feet (`0` forces sparse feet everywhere). */
   footDetailDist: number;
+  /**
+   * How far a Cambium tree's detailed twigs reach, 0.05 to 1, as a share of what is usual (1: they give way to plain
+   * ones at 58 to 84 m). For a wood with many trees in reach: past 12 m, the closest being left alone, twigs are drawn
+   * as if they stood that much farther off. A tree without leaves and the sun's picture keep their own.
+   */
+  twigReach: number;
 }
 
 export const DEFAULT_DETAIL: TreeDetail = {
@@ -365,6 +371,7 @@ export const DEFAULT_DETAIL: TreeDetail = {
   stochasticBark: true,
   windMode: "skeleton",
   footDetailDist: 35,
+  twigReach: 1,
 };
 
 /** Validate a `TreeDetail` object; returns an array of error strings (empty if valid). */
@@ -380,6 +387,7 @@ export function checkDetail(d: TreeDetail): string[] {
   if (typeof d.stochasticBark !== "boolean") out.push("stochasticBark must be true or false");
   if (!WIND_MODES.includes(d.windMode)) out.push(`windMode must be one of ${WIND_MODES.join(", ")}`);
   if (!Number.isFinite(d.footDetailDist) || d.footDetailDist < 0) out.push("footDetailDist must be >= 0");
+  if (!Number.isFinite(d.twigReach) || d.twigReach < 0.05 || d.twigReach > 1) out.push("twigReach must be in 0.05..1");
   return out;
 }
 
@@ -3068,6 +3076,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const uShadowImpostors = uniform(0);
   /** windMode (0 off, 1 sway, 2 skeleton), footDetailDist (m), skipWindStep (0|1). */
   const uWindCfg = uniform(new THREE.Vector4(2, DEFAULT_DETAIL.footDetailDist, 0, 0));
+  /** `detail.twigReach`. */
+  const uTwigReach = uniform(1);
   const uStochasticBark = uniform(DEFAULT_DETAIL.stochasticBark ? 1 : 0);
   const uPlanes = uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4()), "vec4");
   const uPromotedSlots = uniformArray(Array.from({ length: TREE_BONE_PROMOTED }, () => new THREE.Vector4()), "vec4");
@@ -6904,7 +6914,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const leaflessHere = uDrawLeaves.lessThan(0.5).or(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.001));
         const f0 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)));
         const f1 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
-        const dist = f0.w;
+        // (`detail.twigReach`. Without leaves there are no plain twigs to give way to: the fine wood would just stop.)
+        const dist = setup.instanced ? f0.w : f0.w.add(select(
+          uShadowPass.greaterThan(0.5).or(leaflessHere), float(0), max(f0.w.sub(12), 0).mul(float(1).div(uTwigReach).sub(1)))).toConst();
         const stay = float(1).sub(f1.w);
         const extent = treesR.element(id.mul(TREE_ROWS).add(1));
         const reach = extent.x.mul(0.65).add(extent.z.mul(1.4));
@@ -9527,6 +9539,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const rawDt = Number.isFinite(lastTimeS) ? timeS - lastTimeS : 0;
       const skipWindStep = windInitialized && (isAux || Math.abs(rawDt) <= 1e-6);
       uTime.value = timeS;
+      uTwigReach.value = Math.min(1, Math.max(0.05, detail.twigReach));
       // (Its parents too: a host's rig may have moved since the scene's matrices were last brought up to date.)
       camera.updateWorldMatrix(true, false);
       if (!isAux) {
