@@ -107,7 +107,7 @@ export function survey() {
     },
     rules: [
       { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.75 + halo(s.x, s.z) * 1.4 + wet(s) * 0.3) },
-      { speciesIndex: 1, spacing: 1.2, colonyRadius: 5, suppressesTurf: true, suitability: (s) => soil(s) * edge(s) * clamp01((Math.hypot(s.x, s.z) - 46) / 24) * 1.4 },
+      { speciesIndex: 1, spacing: 0.72, colonyRadius: 6, suppressesTurf: true, suitability: (s) => soil(s) * edge(s) * clamp01((Math.hypot(s.x, s.z) - 46) / 24) * 1.4 },
       { speciesIndex: 2, spacing: 1.1, colonyRadius: 1.8, suitability: (s) => soil(s) * edge(s) * 0.85 },
       { speciesIndex: 3, spacing: 0.9, colonyRadius: 2.2, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.45 + wet(s) * 0.5) },
       { speciesIndex: 4, spacing: 7, colonyRadius: 6, suppressesTurf: true, suitability: (s) => (nearTrunk(s.x, s.z, 1.8) || shore(s.x, s.z) < 1.25 ? 0 : soil(s) * canopyAt(s.x, s.z) * (1 - knoll(s)) * 0.6) },
