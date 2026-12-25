@@ -26,7 +26,7 @@ export interface GroveDay {
 type HourLight = ReturnType<typeof lightAtHour>;
 
 export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, day: GroveDay, wind: THREE.Vector3, first: HourLight) {
-  const sky = createEndlessVolumetricSky({ qualitySteps: 64 });
+  const sky = createEndlessVolumetricSky({ qualitySteps: 64, tidy: 1 });
   const update = (seconds: number, light: HourLight) => sky.update(renderer, camera, {
     // (It stays where it is while a walker goes about: a hundred metres are nothing to a cloud.)
     timeS: seconds + day.later, camWorldX: 0, camWorldY: 2, camWorldZ: 0, sunDir: light.skySun, preset: light.preset, formationId: "fair-cumulus",

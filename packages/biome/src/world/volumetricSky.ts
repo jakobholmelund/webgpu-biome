@@ -1475,6 +1475,9 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let plumeMask = smoothstep(0.08, 0.38, baseRaw) * (1.0 - baseRaw * 0.55);
   let baseShape = clamp(baseRaw + (plume.r - 0.46) * 0.18 * fluidCap * plumeMask, 0.0, 1.0) * vGrad;
   var cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
+  // (Tidied: at the edge of a bank single peaks of the noise stand alone, as lumps. They are worn away, and what is left there is thin.)
+  let bankEdge = uni.u[15].y * (1.0 - smoothstep(0.42, 0.86, weather.x));
+  cloud = remap(cloud, bankEdge * 0.3, 1.0, 0.0, 1.0);
   if (cloud <= 0.002) { return 0.0; }
 
   if (detailMode >= 1) {
@@ -1483,7 +1486,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
     cloud = remap(cloud, erode1 * 0.52 * erosionStr * mix(0.86, 1.0, smoothstep(0.0, 0.45, h)), 1.0, 0.0, 1.0);
   }
   let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
-  return clamp(cloud * baseSharp * densityScale, 0.0, 1.0);
+  return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.7), 0.0, 1.0);
 }
 
 fn computeSunDisc(rd: vec3<f32>) -> vec3<f32> {
@@ -1818,7 +1821,7 @@ type BackendAccess = {
  * Create the WebGPU Tripmosphere volumetric sky & cloud system composited seamlessly
  * into `THREE.WebGPURenderer` via `THREE.ExternalTexture`.
  */
-export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {}): EndlessVolumetricSky {
+export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** Wears away the small lumps between the banks, 0 (default: all of them stay) to 1. */ tidy?: number } = {}): EndlessVolumetricSky {
   const placeholderHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderHdr.minFilter = THREE.NearestFilter;
   placeholderHdr.magFilter = THREE.NearestFilter;
@@ -2435,7 +2438,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       uniF32[58] = preset.brightnessCeiling;
       uniF32[59] = qualitySteps;
       uniF32[60] = preset.isNight ? 1 : 0;
-      uniF32[61] = 0;
+      uniF32[61] = opts.tidy ?? 0;
       uniF32[62] = 0;
       uniF32[63] = 0.85;
 
