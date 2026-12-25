@@ -53,13 +53,11 @@ const [OAK, BIRCH, PINE, WILLOW, HAWTHORN] = [0, 1, 2, 3, 4];
 
 /**
  * Pictures set otherwise than the library has them (`TreesOptions.scans`): the same for the page and the tool that
- * bakes its trees, or the page makes every mesh again. The oak's bark at its own size, 35 cm across, repeats fifteen
- * times round an old trunk: fine lines, no ridges. And the hawthorn's own sprig is pictured in May blossom, which
+ * bakes its trees, or the page makes every mesh again. The hawthorn's own sprig is pictured in May blossom, which
  * leaves it pale yellow in July: plain leaves here.
  */
 export const SCANS = {
   looks: {
-    Oak: { barkScale: 2.2 },
     Hawthorn: { leaves: "elliptic", leafCm: 5, spray: "alternate", perSpray: 12, flowers: undefined, flowering: undefined },
   },
 } as const;
