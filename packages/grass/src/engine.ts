@@ -5721,7 +5721,8 @@ export function createGrass(options: GrassOptions): Grass {
             chosen.assign(chosen.lessThan(0).and(pick.lessThan(upTo)).select(at(ids), chosen));
           });
           const aliveBase = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge));
-          const alive = (here.density ? aliveBase.mul(smoothstep(float(0.18), float(0.45), clamp(here.density, float(0), float(1)))) : aliveBase).toVar();
+          // (Where the grass thins out a flower stands whole or not at all: `key` below is a number, and half of one is another flower's.)
+          const alive = (here.density ? aliveBase.mul(step(moved(53.3).add(1e-3), smoothstep(float(0.18), float(0.45), clamp(here.density, float(0), float(1))))) : aliveBase).toVar();
           const f = int(max(chosen, float(0)));
           // How tall it stands: its own height, some more and some less; and in grass as tall as it or taller,
           // drawn up towards the light by as much as two fifths again, and no more: a short flower in long

@@ -13,16 +13,16 @@ import { fileURLToPath } from "node:url";
 import { deserialize, serialize } from "node:v8";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { ALL_SPECIES, TREES_VERSION, checkGrownSize, cookTrees, growCambiumTree, packCookedTrees, squeezeCookedTrees } from "../../trees/src/index.ts";
-import { SCANS, SHAPES, SPECIES } from "../lab/grove/layout.ts";
+import { LEAVES, SCANS, SHAPES, SPECIES } from "../lab/grove/layout.ts";
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? Number(process.argv[i + 1]) : fallback; };
-const species = SPECIES.map((name) => ALL_SPECIES.find((s) => s.name === name));
+const species = SPECIES.map((name) => { const s = ALL_SPECIES.find((q) => q.name === name); return LEAVES[name] ? { ...s, leafColor: LEAVES[name] } : s; });
 const sizeOf = ({ height, crownRadius, crownBase, trunkRadius }) => ({ height, crownRadius, crownBase, trunkRadius });
 
 if (!isMainThread) {
   parentPort.on("message", (i) => {
     const s = SHAPES[i], t0 = performance.now();
-    const tree = growCambiumTree(species[s.species], sizeOf(s), s.seed, undefined, { ideal: s.ideal ?? 1, targetWoodNodes: workerData.nodes });
+    const tree = growCambiumTree(species[s.species], sizeOf(s), s.seed, undefined, { ideal: s.ideal ?? 1, targetWoodNodes: s.nodes ?? workerData.nodes });
     parentPort.postMessage({ i, tree, ms: performance.now() - t0 });
   });
 } else {
@@ -30,7 +30,7 @@ if (!isMainThread) {
   // (The tallest first: they take longest.)
   const kept = resolve(dirname(fileURLToPath(import.meta.url)), "../node_modules/.cache/grove");
   mkdirSync(kept, { recursive: true });
-  const fileOf = (s) => resolve(kept, `${s.id}-${[SPECIES[s.species], ...Object.values(sizeOf(s)), s.seed, s.ideal ?? 1, nodes, TREES_VERSION].join("-").replace(/[^\w.-]/g, "")}.v8`);
+  const fileOf = (s) => resolve(kept, `${s.id}-${[SPECIES[s.species], ...Object.values(sizeOf(s)), s.seed, s.ideal ?? 1, s.nodes ?? nodes, TREES_VERSION].join("-").replace(/[^\w.-]/g, "")}.v8`);
   if (!process.argv.includes("--fresh")) SHAPES.forEach((s, i) => { if (existsSync(fileOf(s))) grown[i] = deserialize(readFileSync(fileOf(s))); });
   const queue = SHAPES.map((_, i) => i).filter((i) => !grown[i]).sort((a, b) => SHAPES[b].height - SHAPES[a].height);
   console.log(`[cook-grove] ${SHAPES.length - queue.length} kept, ${queue.length} to grow`);
