@@ -692,6 +692,28 @@ function pinPetiole(acc: MeshAcc, start: number, sprite: LeafSprite, origin: V3,
   }
 }
 
+/**
+ * One brush at the end of each of a shoot's twigs (cambium/needleStars.ts): crossed pictures of it from the side and one
+ * end-on, so it is a ball of needles from wherever it is seen. Further off fewer pictures, each a little larger.
+ */
+function needleBrushes(acc: MeshAcc, brushes: {at: V3; axis: V3}[], sheet: LeafSet, lod: 0 | 1 | 2, variant: number, rng: Random): void {
+  const needle = sheet.lengthCm / 100;
+  const quad = (sprite: LeafSprite, at: V3, axis: V3, up: V3, size: number) => {
+    const start = acc.pos.length / 3;
+    addScannedLeafQuadSimple(acc, at, axis, up, sprite, sheet.size[0], sheet.size[1], size, 0, 0, rng.next() < 0.5, rng.next(), 0.35 + 0.5 * at[2], 0.45);
+    pinPetiole(acc, start, sprite, at, 1);
+  };
+  brushes.slice(0, [6, 4, 3][lod]).forEach(({ at, axis }, i) => {
+    const size = needle * [1, 1.15, 1.45][lod] * rng.range(0.86, 1.08);
+    const up = rotateAroundAxis([0, 1, 0], axis, rng.range(-0.8, 0.8));
+    const across = norm(...cross(axis, up));
+    const one = (i + variant) % 2;
+    if (lod < 2 || i % 2 === 0) quad(sheet.sprites[one], at, axis, up, size);
+    if (lod === 0) quad(sheet.sprites[1 - one], at, axis, across, size);
+    if (lod < 2 || i % 2 === 1) quad(sheet.sprites[2 + one], at, norm(...cross(across, axis)), axis, size);
+  });
+}
+
 function branchedShoot(
   form: "pine-tuft" | "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
 ): TwigPrototype {
@@ -708,6 +730,15 @@ function branchedShoot(
   for (const {a, b, r0, r1} of shoot.stems) {
     if (lod === 0) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
     else stemRibbon(acc, a, b, r*r0, r*r1);
+  }
+
+  if (sheet?.stars) {
+    needleBrushes(acc, shoot.brushes, sheet, lod, v, rng);
+    return {
+      form, spriteMapped: true, position: new Float32Array(acc.pos), normal: new Float32Array(acc.nrm),
+      uv: new Float32Array(acc.uv), aLeafMeta: new Float32Array(acc.meta), index: new Uint16Array(acc.idx),
+      vertexCount: acc.pos.length/3, triangleCount: acc.idx.length/3, baseStemRadius,
+    };
   }
 
   const blades: {start: number; origin: V3}[] = [];

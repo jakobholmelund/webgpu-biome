@@ -23,6 +23,8 @@ interface Bud {
 export interface Shoot {
   stems: Stem[];
   buds: Bud[];
+  /** A pine's: the ends of its twigs, the leader's first, each where its brush stands. The same at every distance. */
+  brushes: { at: V3; axis: V3 }[];
 }
 
 function along(a: V3, b: V3, t: number): V3 {
@@ -61,6 +63,11 @@ function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2, lobeDensity = 0)
     sides.push({ a, b });
     if (lod === 0) stems.push({ a, b, r0: distal ? 0.49 : 0.63, r1: 0.24 });
   }
+  // (A long-needled pine's twigs turn up at their ends.)
+  const brushes = [{ a: heel, b: tip }, ...sides].map(({ a, b }) => {
+    const d = direction(a, b);
+    return { at: b, axis: direction(root, [d[0], d[1] * 0.7 + 0.42 - 0.3 * droop, d[2]]) };
+  });
   function fan(a: V3, b: V3, count: number, scale: number) {
     const roll = rng.range(-1.5, 1.5);
     const d = direction(a, b);
@@ -121,7 +128,7 @@ function pineShoot(seed: number, droop: number, lod: 0 | 1 | 2, lobeDensity = 0)
       }
     }
   }
-  return { stems, buds };
+  return { stems, buds, brushes };
 }
 
 export function planShoot(form: Form, seed: number, droop: number, lod: 0 | 1 | 2, lobeDensity = 0): Shoot {
@@ -233,5 +240,5 @@ export function planShoot(form: Form, seed: number, droop: number, lod: 0 | 1 | 
     bud(waist, tip, 0, 0, lift + 0.22, 1.04);
     bud(heel, neck, 0.74, -lean * 2, lift - 0.39, 0.98);
   }
-  return {stems, buds};
+  return {stems, buds, brushes: []};
 }

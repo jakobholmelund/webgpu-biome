@@ -374,7 +374,10 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     const old = i < first ? stay[i] : -1;
     light(twigs, i, masses, old < 0 ? points[i - first].mass : inMass[old], old < 0 ? 1 : out[old], k);
   }
-  if (open || r.spire) return { twigs: dropHung(sk, twigs, masses, r.spire ? sk.count - from.length : 0, k), from };
+  if (open || r.spire) {
+    const held = dropHung(sk, twigs, masses, r.spire ? sk.count - from.length : 0, k);
+    return { twigs: r.pads ? dropWires(sk, held, k) : held, from };
+  }
   return { twigs, from };
 }
 
@@ -659,6 +662,38 @@ function dropHung(sk: Skeleton, t: TwigInstances, masses: readonly Mass[], first
     air[i] = air[p] + (open ? Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) / (OPEN_AIR * sk.radius[i]) : 0);
   }
   for (let i = 0; i < t.count; i++) if (air[t.nodeIndex[i]] > 1) t.scale[i] *= 1 - k;
+  return pick(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
+}
+
+/** A branch this many times its own radius long with no needles by it (`dropHung` counts a pad's empty underside as in it) is a wire if it bears few sprays, and at so many times that whatever it bears. */
+const WIRE = 60, WIRE_BEARS = 20, WIRE_ANYWAY = 3;
+/** How near a spray's middle stands to wood it clothes (m). */
+const CLOTHES = 0.5;
+/** Drop the sprays at the ends of a flat-padded crown's wires: a thin branch seen bare under it against the sky. */
+function dropWires(sk: Skeleton, t: TwigInstances, k: number): TwigInstances {
+  const near = new Cubes(CLOTHES), at: Vec[] = [], bears = new Int32Array(sk.count), air = new Float32Array(sk.count), cut = new Uint8Array(sk.count);
+  for (let i = 0; i < t.count; i++) {
+    const e = 0.4 * t.scale[i], p: Vec = [t.x[i] + e * t.dx[i], t.y[i] + e * t.dy[i], t.z[i] + e * t.dz[i]];
+    at.push(p);
+    near.put(i, ...p);
+    bears[t.nodeIndex[i]]++;
+  }
+  for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0) bears[sk.parent[i]] += bears[i];
+  const clothed = (x: number, y: number, z: number) => {
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++)
+      for (const i of near.at.get(near.key(x + a * CLOTHES, y + b * CLOTHES, z + c * CLOTHES)) ?? [])
+        if (Math.hypot(at[i][0] - x, at[i][1] - y, at[i][2] - z) < CLOTHES) return true;
+    return false;
+  };
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || !sk.order[i]) continue;
+    cut[i] = cut[p];
+    if (cut[i] || sk.radius[i] > 0.03 || clothed(sk.x[i], sk.y[i], sk.z[i])) continue;
+    air[i] = air[p] + Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) / (WIRE * sk.radius[i]);
+    if (air[i] > (bears[i] < WIRE_BEARS ? 1 : WIRE_ANYWAY)) cut[i] = 1;
+  }
+  for (let i = 0; i < t.count; i++) if (cut[t.nodeIndex[i]]) t.scale[i] *= 1 - k;
   return pick(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
 }
 

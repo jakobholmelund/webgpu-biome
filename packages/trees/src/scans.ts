@@ -50,6 +50,8 @@ export interface LeafSet {
   meanLinear: [number, number, number];
   sprites: LeafSprite[];
   origin?: "scan" | "generated";
+  /** Whole brushes drawn needle by needle, two from the side and two end-on (cambium/needleStars.ts). */
+  stars?: boolean;
 }
 
 const M = manifest as unknown as { bark: { size: number; sets: BarkSet[] }; leaves: { sets: LeafSet[] } };
@@ -161,6 +163,11 @@ export interface ScanLook {
    */
   tuftFrom?: number;
   tuftFan?: number;
+  /**
+   * Cambium's twigs carry its shoots' ends as whole brushes, its needles drawn at their own length all round each
+   * (cambium/needleStars.ts), and not its shoot pictures gathered small on a card.
+   */
+  needleStars?: boolean;
   /**
    * How many cushion cards to a clump near to, and how big (half width over the clump's radius), where not as closed
    * as its crown is (engine.ts `closedOf`: four of two radii on a closed crown, one of 1.1 on an open one).
@@ -323,7 +330,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Canary Island pine": { bark: "montereyPine", leaves: "torreyPine", leafCm: 46, spray: "tufts", needlesPerFascicle: 3, needleCm: 24, brush: 1.45, cushionSize: 1.12, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.33, tuftFan: 3 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
   // shoot pictures, `tuftPicture`, the brush two thirds of the picture.)
-  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needlesPerFascicle: 5, needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5 },
+  "Torrey pine": { bark: "torreyPine", leaves: "torreyPine", leafCm: 48, spray: "tufts", needlesPerFascicle: 5, needleCm: 25, brush: 1.3, tuftPicture: true, tuftShoot: 1.6, tuftFrom: 0.3, tuftFan: 5, needleStars: true },
   // (Its own bark of broad flat plates.)
   "Aleppo pine": { bark: "aleppoPine", leaves: "aleppoShoot", leafCm: 24, spray: "tufts", needleCm: 8.5, brush: 1.25, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.32, tuftFan: 2 },
   "Stone pine": { bark: "stonePine", barkScale: 1, leaves: "stonePineShoot", leafCm: 30, spray: "tufts", needleCm: 14, brush: 2, cushion: "stonePineCushion", cushionFar: "stonePineCanopy", cushionCards: 3, cushionSize: 1.28, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.34, tuftFan: 3 },

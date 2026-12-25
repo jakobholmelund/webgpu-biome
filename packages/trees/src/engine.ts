@@ -73,6 +73,7 @@ import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
 import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS } from "./canopy.ts";
+import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
 import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
@@ -1106,7 +1107,8 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): 
   };
   sampleBilinear(srcAlb, albedo, true);
   sampleBilinear(srcNrm, normal, false);
-  if (tufts) clusterTufts(tufts, S, albedo, normal);
+  if (tufts?.stars) drawStars(tufts, S, albedo, normal);
+  else if (tufts) clusterTufts(tufts, S, albedo, normal);
 
   // (Under the transparent ground: the leaves' own mean colour, so every mip of the sheet keeps it. Only a fringe
   // of it was filled, and each mip below took in more of the ground behind, darker and browner.)
@@ -1123,6 +1125,12 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): 
   }
   return { albedo, normal };
 }
+
+/** The sheet a pine's Cambium twigs take their pictures from: its shoot photographs, or whole brushes drawn from them. */
+const twigSheet = (look: ScanLook): LeafSet | undefined => {
+  const set = leafSet(look.leaves);
+  return set && look.needleStars ? starSet(set, look.needleCm ?? 20) : set;
+};
 
 /** Build non-indexed LOD 0/1/2 twig prototype banks across active species grouped into `TWIG_FORM_BUCKET_COUNT` draw buckets. */
 function buildTwigPrototypeBank(
@@ -1153,7 +1161,7 @@ function buildTwigPrototypeBank(
     bucketHasSpecies[speciesBucket[si]] = 1;
     const lid = looks[si].leaves;
     // The same source sheet may also back a different DNA form.
-    const tuft = speciesDna[si].twigForm === "pine-tuft" && looks[si].tuftPicture ? leafSet(lid) : undefined;
+    const tuft = speciesDna[si].twigForm === "pine-tuft" && looks[si].tuftPicture ? twigSheet(looks[si]) : undefined;
     let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft);
     if (layer < 0) {
       layer = leafIds.length;
@@ -1200,7 +1208,7 @@ function buildTwigPrototypeBank(
     if (species[si].architecture === "palm") continue;
     const dna = speciesDna[si];
     const sl = looks[si];
-    const lSet = leafSet(sl.leaves);
+    const lSet = dna.twigForm === "pine-tuft" ? twigSheet(sl) : leafSet(sl.leaves);
     const b = speciesBucket[si];
     const opts = {
       leafScaleCm: overrides?.leafScaleCm !== undefined ? dna.leafScaleCm : (sl.leafCm || dna.leafScaleCm),
