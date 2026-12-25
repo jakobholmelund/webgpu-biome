@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace, lightAtHour, seasonOn, sunAtHour } from "../lab/grove/hours.ts";
 import { SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "../lab/grove/layout.ts";
+import { treeAlong } from "../lab/grove/take.ts";
 import { GROUND_LAYERS, SKY_PRESETS, mixSkyPresets } from "../src/index.ts";
 
 const stand = plant();
@@ -80,4 +81,15 @@ test("its year turns: the sun stands lower in October, the grass and the leaves 
 test("the ground's photographs are all there, a colour and a relief to a layer", () => {
   for (const id of GROUND_LAYERS) for (const kind of ["albedo", "normal"]) assert.ok(existsSync(new URL(`../src/assets/ground/${id}.${kind}.avif`, import.meta.url)), `${id}.${kind}`);
   assert.ok(existsSync(new URL("../src/assets/ground/leaves.avif", import.meta.url)));
+});
+
+test("a click finds the tree it falls on: a trunk before a crown behind it, a crown from outside only, nothing in the open sky", () => {
+  const { stand } = { stand: [{ x: 0, y: 0, z: -20, yaw: 0, shape: 0, scale: 1 }, { x: 0, y: 0, z: -60, yaw: 0, shape: 0, scale: 1 }] as ReturnType<typeof plant> };
+  const eye = (x: number, z: number) => ({ x, y: heightAt(x, z) + 1.7, z });
+  const toward = (from: { x: number; y: number; z: number }, x: number, y: number, z: number) => { const d = { x: x - from.x, y: y - from.y, z: z - from.z }, n = Math.hypot(d.x, d.y, d.z); return { x: d.x / n, y: d.y / n, z: d.z / n }; };
+  const a = eye(0, 20);
+  assert.equal(treeAlong(stand, a, toward(a, 0, heightAt(0, -20) + 1.5, -20)), 0);
+  assert.equal(treeAlong(stand, a, { x: 0, y: 1, z: 0 }), null);
+  const under = eye(3, -20);
+  assert.equal(treeAlong(stand, under, { x: 1, y: 0.2, z: 0 }), null);
 });

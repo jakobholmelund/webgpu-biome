@@ -9,6 +9,7 @@ import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace,
 import { SHAPES, SIDE, heightAt, shore } from "./grove/layout.ts";
 import { WIND, makeGrove } from "./grove/scene.ts";
 import { type GroveDay, createGroveSky } from "./grove/sky.ts";
+import { createTake } from "./grove/take.ts";
 
 /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
 const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
@@ -38,7 +39,7 @@ const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHei
 const clouds = createGroveSky(renderer, camera, DAY, WIND, lightAtHour(DAY.clock, DAY.date));
 
 telling("Fetching the trees");
-const file = await fetch(new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI));
+const pack = new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI).href, file = await fetch(pack);
 if (!file.ok) throw new Error("grove/trees.ctrees is missing: run node tools/cook-grove.mjs");
 const grove = await makeGrove(renderer, clouds, unpackCookedTrees(await openCookedTrees(await file.arrayBuffer())), lightAtHour(DAY.clock, DAY.date), telling);
 report.steps.made = Math.round(performance.now());
@@ -96,18 +97,25 @@ const keys = new Set<string>();
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   // (The slider's own keys do not walk.)
-  if (e.target instanceof Element && e.target.closest("#day") && /^Arrow|^Page|^Space|^Enter|^Home|^End|^Tab/.test(e.code)) return;
+  if (e.target instanceof Element && e.target.closest("#day, #take") && /^Arrow|^Page|^Space|^Enter|^Home|^End|^Tab/.test(e.code)) return;
   keys.add(e.code);
   if (/^Digit[1-6]$/.test(e.code)) stand(Number(e.code[5]));
+  if (e.code === "Escape") take.show(null);
   if (/^Arrow|^Space/.test(e.code)) e.preventDefault();
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
 addEventListener("blur", () => keys.clear());
 // (One finger or the mouse looks round, a second finger held down walks ahead.)
-const held: number[] = [];
+const held: number[] = [], pressed = { x: 0, y: 0, when: 0, alone: false };
+const take = createTake({ stand: grove.stand, pack, date: () => DAY.date, card: document.querySelector<HTMLElement>("#take")!, mark: document.querySelector<HTMLElement>("#mark")! });
+Object.assign(report, { take, camera });
 const letGo = (e: PointerEvent) => { const i = held.indexOf(e.pointerId); if (i >= 0) held.splice(i, 1); };
-canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); say.parentElement!.classList.add("gone"); });
-canvas.addEventListener("pointerup", letGo);
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); Object.assign(pressed, { x: e.clientX, y: e.clientY, when: e.timeStamp, alone: held.length === 1 }); say.parentElement!.classList.add("gone"); });
+canvas.addEventListener("pointerup", (e) => {
+  letGo(e);
+  // (A short press that has not turned the head chooses a tree.)
+  if (pressed.alone && e.timeStamp - pressed.when < 350 && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6) take.pick(camera, (e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
+});
 canvas.addEventListener("pointercancel", letGo);
 canvas.addEventListener("pointermove", (e) => {
   if (held[0] !== e.pointerId) return;
@@ -166,6 +174,7 @@ const draw = (now: number) => {
   camera.position.set(at.x, ground + EYE + report.rise, at.y);
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   camera.updateMatrixWorld();
+  take.update(camera);
   if (passing) {
     // (Round again: a short night between the last light and the first.)
     DAY.clock += dt * PACE;
@@ -177,7 +186,7 @@ const draw = (now: number) => {
   grove.update(camera, seconds, off, hour);
   finish.render(hour, off);
   report.frames++;
-  if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; say.textContent = matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk, 1 to 6 for places to stand"; }
+  if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; say.textContent = matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk, tap a tree to take it home" : "Drag to look, W A S D to walk, click a tree to take it home"; }
 };
 Object.assign(report, { draw });
 renderer.setAnimationLoop(draw);
@@ -185,5 +194,5 @@ renderer.setAnimationLoop(draw);
 addEventListener("pagehide", (e) => {
   if (e.persisted) return;
   renderer.setAnimationLoop(null);
-  finish.dispose(); grove.dispose(); clouds.dispose(); boot.dispose();
+  take.dispose(); finish.dispose(); grove.dispose(); clouds.dispose(); boot.dispose();
 });
