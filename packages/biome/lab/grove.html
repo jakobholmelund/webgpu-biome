@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The grove · webgpu-biome</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1a211c; }
+      #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+      #view:active { cursor: grabbing; }
+      p { position: fixed; left: 0; right: 0; bottom: 22px; margin: 0; text-align: center; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; color: #f4f1e6; text-shadow: 0 1px 6px #000a; pointer-events: none; transition: opacity 0.8s; }
+      p.gone { opacity: 0; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" aria-label="A wood round a pond, on a summer evening"></canvas>
+    <p><span id="say" role="status">Starting</span></p>
+    <script type="module" src="./grove.ts"></script>
+  </body>
+</html>

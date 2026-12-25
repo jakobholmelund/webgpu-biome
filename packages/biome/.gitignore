@@ -3,3 +3,6 @@ dist/
 lib/
 .pnpm-store/
 .DS_Store
+
+# Trees the lab grows for itself (tools/cook-grove.mjs)
+public/grove/
