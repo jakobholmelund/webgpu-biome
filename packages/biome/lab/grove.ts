@@ -122,6 +122,7 @@ canvas.addEventListener("pointermove", (e) => {
   yaw += e.movementX * 0.0026;
   pitch = Math.min(1.3, Math.max(-1.2, pitch + e.movementY * 0.0026));
 });
+const stones = grove.stones.collider;
 const trunks = grove.stand.map((t) => ({ x: t.x, z: t.z, r: SHAPES[t.shape].trunkRadius * t.scale + 0.35 }));
 const walk = (dt: number) => {
   const on = (...c: string[]) => (c.some((k) => keys.has(k)) ? 1 : 0);
@@ -137,6 +138,8 @@ const walk = (dt: number) => {
     const d = Math.hypot(at.x - t.x, at.y - t.z);
     if (d < t.r && d > 1e-4) at.set(t.x + ((at.x - t.x) / d) * t.r, t.z + ((at.y - t.z) / d) * t.r);
   }
+  // (Round a boulder, over what is no higher than a step.)
+  at.fromArray(stones.push(at.x, at.y, 0.3, heightAt(at.x, at.y), 0.35));
 };
 
 // As sharp as the screen where the graphics card keeps up, and never under one dot to a dot of the page. (`?sharp=2` holds it.)

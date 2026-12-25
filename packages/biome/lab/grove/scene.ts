@@ -2,10 +2,10 @@
 // under one sun and one air. layout.ts says where things stand, sky.ts is the sky and its clouds, water.ts the pond.
 
 import * as THREE from "three/webgpu";
-import { Fn, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, cameraPosition, clamp, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
-import { ROCK_SPECIES, type RockSiteSample, createRocks, scatterRocks } from "webgpu-rocks";
+import { createScannedRocks } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
 import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
 import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
@@ -13,6 +13,7 @@ import type { lightAtHour } from "./hours.ts";
 import { createLife } from "./life.ts";
 import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
 import { createShade } from "./shade.ts";
+import { STONES, layStones } from "./stones.ts";
 import type { GroveSky } from "./sky.ts";
 import { createPond } from "./water.ts";
 
@@ -73,25 +74,13 @@ export function survey() {
   const clear = (x: number, z: number) => pathAt(x, z) < -0.7;
   const square = { x0: -NEAR / 2, z0: -NEAR / 2, width: NEAR, depth: NEAR };
 
-  const rockSpecies = [ROCK_SPECIES.mossyWoodlandBoulder, ROCK_SPECIES.graniteErratic, ROCK_SPECIES.riverCobbles];
-  const stones = scatterRocks({
-    ...square, maxInstances: 260, seed: 11, species: rockSpecies,
-    sampleAt: (x, z): RockSiteSample => {
-      const { n, deg } = slope(x, z);
-      return { x, z, height: heightAt(x, z), normalX: n.x, normalY: n.y, normalZ: n.z, slopeDeg: deg, concavity: 0, moisture: 0.5, soilPh: 5.5, fertility: 0.4, exposure: 1 - canopyAt(x, z) };
-    },
-    rules: [
-      // Boulders on the pines' knoll and here and there in the wood; a few big ones where the bank goes under.
-      { speciesIndex: 0, mode: "outcrop", spacing: 3, colonyRadius: 5, scaleRange: [0.5, 1.15], suitability: (s) => (clear(s.x, s.z) && !nearTrunk(s.x, s.z, 1.4) ? Math.max(0, 1 - Math.hypot(s.x - 34, s.z + 44) / 15) * 1.1 + 0.05 * s.exposure : 0) },
-      { speciesIndex: 1, mode: "outcrop", spacing: 5, colonyRadius: 5, scaleRange: [0.45, 1], suitability: (s) => { const d = shore(s.x, s.z); return clear(s.x, s.z) && d > 0.9 && d < 1.16 ? 0.34 + 0.4 * Math.sin(s.x * 0.21 + 1) : 0; } },
-      { speciesIndex: 2, mode: "outcrop", spacing: 1.7, colonyRadius: 4, scaleRange: [0.6, 1.3], suitability: (s) => { const d = shore(s.x, s.z); return d > 0.88 && d < 1.05 ? 0.3 + 0.5 * Math.sin(s.x * 0.16 + s.z * 0.1 + 2.4) : 0; } },
-    ],
-  });
+  const stones = layStones({ half: NEAR / 2, canopyAt, nearTrunk });
   const cellOf = (g: { gridNx: number; gridNz: number; gridCell: number }, x: number, z: number) =>
     Math.min(g.gridNz - 1, Math.max(0, Math.floor((z + NEAR / 2) / g.gridCell))) * g.gridNx + Math.min(g.gridNx - 1, Math.max(0, Math.floor((x + NEAR / 2) / g.gridCell)));
   const inside = (x: number, z: number) => Math.abs(x) < NEAR / 2 && Math.abs(z) < NEAR / 2;
-  const onRock = (x: number, z: number) => inside(x, z) && stones.rockCoverGrid[cellOf(stones, x, z)] === 1;
-  const halo = (x: number, z: number) => (inside(x, z) ? stones.haloGrid[cellOf(stones, x, z)] : 0);
+  const cover = stones.cover, onCover = (x: number, z: number) => Math.min(cover.nz - 1, Math.floor((z + NEAR / 2) / cover.cell)) * cover.nx + Math.min(cover.nx - 1, Math.floor((x + NEAR / 2) / cover.cell));
+  const onRock = (x: number, z: number) => inside(x, z) && cover.under[onCover(x, z)] === 1;
+  const halo = (x: number, z: number) => (inside(x, z) ? cover.halo[onCover(x, z)] : 0);
 
   const plantSpecies = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.bracken, FLORA_SPECIES.foxglove, FLORA_SPECIES.forestSedge, FLORA_SPECIES.nurseLog, FLORA_SPECIES.woodSorrel, FLORA_SPECIES.bilberry];
   /** The pines' knoll, 1 on its top: sour and dry. */
@@ -127,13 +116,13 @@ export function survey() {
     const c = over > 0 ? clamp01(over + rag * Math.min(1, 4 * over)) : 0;
     heights[k] = y;
     field.set([half(y), half(path), half(over), half(inside(x, z) && plants.turfSuppressGrid[cellOf(plants, x, z)] === 1 ? 1 : 0)], k * 4);
-    soils.set([half(needlesAt(x, z)), half(clamp01((1.24 - s) / 0.2)), half(footAt(x, z)), half(1)], k * 4);
+    soils.set([half(needlesAt(x, z)), half(clamp01((1.24 - s) / 0.2)), half(footAt(x, z)), half(1 - 0.6 * halo(x, z) ** 2)], k * 4);
     const drift = Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.05)) * Math.sin(z * 0.11 - 1.3 * Math.sin(x * 0.07));
     // (How thick it stands is said where it is drawn, by `grassAt`: here only what kind it would be.)
     const wild = Math.sin(x * 0.052 + 2.1 + 1.2 * Math.sin(z * 0.041)) + 0.8 * Math.sin(z * 0.069 - 0.7 + Math.sin(x * 0.083));
     ids[k] = y < -0.3 || onRock(x, z) ? NO_GRASS : s < 1.13 && drift > -0.1 ? 3 : c > 0.22 ? 5 : path > -1.1 ? 0 : drift > 0.42 && y > 1.6 ? 2 : wild > 0.1 && path < -2.4 ? 4 : 1;
   }
-  return { stand, rockSpecies, rocks: stones.instances.subarray(0, stones.count * 8), plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field, soils };
+  return { stand, stones, plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field, soils };
 }
 
 type HourLight = ReturnType<typeof lightAtHour>;
@@ -242,9 +231,21 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   grass.look.bare.setRGB(0.12, 0.085, 0.05);
   scene.add(grass.object);
 
-  const rocks = createRocks({ instances: site.rocks, species: site.rockSpecies, world: { ground: (xz) => field(xz).r, sun: (xz, y) => shade.past(xz).mul(shade.onThing(vec3(xz.x, y!, xz.y), vec3(0, 1, 0), 10)), air } });
+  const rocks = createScannedRocks({
+    instances: site.stones.instances, assets: STONES,
+    world: {
+      ground: (xz) => field(xz).r, air,
+      sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 10),
+      // (Leaves lie at a stone's foot under the crowns; out in the grass and by the water it stands in earth.)
+      soil: (xz, leaves) => {
+        const rough = clamp(dot(leaves, vec3(0.33)).div(0.1), 0.35, 1.9), open = mix(vec3(0.052, 0.038, 0.024), vec3(0.165, 0.155, 0.07), grassAt(xz).x);
+        return mix(open.mul(rough), leaves, smoothstep(0.1, 0.5, field(xz).b));
+      },
+      litter: (xz) => smoothstep(0.15, 0.6, field(xz).b),
+    },
+  });
   light(rocks.environment);
-  Object.assign(rocks.environment, { moss: 0.65, lichen: 0.5, waterLevel: 0 });
+  Object.assign(rocks.environment, { moss: 1, lichen: 0.6, litter: 0.7, waterLevel: 0 });
   scene.add(rocks.object);
 
   const flora = createFlora({
@@ -300,7 +301,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     const gold = smoothstep(0.2, 0.7, share[0]).mul(uFresh).mul(smoothstep(0.35, 0.65, laid.height.add(slow.b.sub(0.5)))).mul(0.7);
     const colour = laid.color.mul(mix(vec3(1), vec3(1.75, 1.12, 0.55), gold)).mul(tone).mul(mix(float(1), float(0.5), wet)).toVar();
     const sunny = sunAt(xz).toVar();
-    const bright = vec3(uSunTint).mul(max(dot(n, uSun), 0)), sky = vec3(uShade).mul(n.y.mul(0.35).add(0.65)).mul(laid.open.mul(0.75).add(0.25));
+    const bright = vec3(uSunTint).mul(max(dot(n, uSun), 0)), sky = vec3(uShade).mul(n.y.mul(0.35).add(0.65)).mul(laid.open.mul(0.75).add(0.25)).mul(soilAt(xz).a);
     const look = normalize(cameraPosition.sub(at)), half = normalize(look.add(uSun)), rough = mix(laid.roughness, float(0.3), wet);
     const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet));
     const own = colour.mul(bright.mul(sunny).mul(laid.open.mul(0.4).add(0.6)).add(sky)).add(vec3(uSunTint).mul(shine).mul(sunny).mul(max(dot(n, uSun), 0))).toVar();
@@ -387,6 +388,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     if (trees.object.visible) { if (whole) trees.update(renderer, eye, seconds, true); else plainer(460, 32, () => trees.update(renderer, eye, seconds, true)); }
     if (!whole) {
       flora.setShadowPass(true);
+      rocks.setShadowPass(true);
       rocks.detail.frustumCull = flora.detail.frustumCull = false;
       if (rocks.object.visible) rocks.update(renderer, walker);
       if (flora.object.visible) flora.update(renderer, walker, seconds);
@@ -394,6 +396,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     renderer.render(scene, eye);
     trees.setShadowPass(false);
     flora.setShadowPass(false);
+    rocks.setShadowPass(false);
     rocks.detail.frustumCull = flora.detail.frustumCull = true;
     for (const o of hidden) o.visible = true;
     trees.object.visible = kept.trees; rocks.object.visible = kept.rocks; flora.object.visible = kept.flora;
@@ -401,8 +404,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
 
   const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
-    scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand,
-    counts: { trees: site.stand.length, rocks: site.rocks.length / 8, plants: site.plants.length / 8 },
+    scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand, stones: site.stones,
+    counts: { trees: site.stand.length, rocks: rocks.count, plants: site.plants.length / 8 },
     /** `off`: parts left out (mirror, grass, flora, rocks, trees), to see what each costs. */
     update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight) {
       uTime.value = seconds = now;
