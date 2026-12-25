@@ -162,6 +162,50 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
   tex.dispose();
 });
 
+/** Every name `name` is worked out from in a shader's text, itself included. */
+function workedOutFrom(shader: string, name: string): Set<string> {
+  const set = new Map<string, string[]>();
+  for (const m of shader.matchAll(/^\s*(?:(?:let|var|const)\s+)?([\w.]+)(?:\s*:[^=;]+)?\s*=\s*([^;]+);/gm)) {
+    const key = m[1].replace(/\.[xyzwrgba]+$/, "");
+    set.set(key, [...(set.get(key) ?? []), m[2]]);
+  }
+  const seen = new Set<string>();
+  const todo = [name];
+  while (todo.length > 0) {
+    const at = todo.pop()!;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    for (const from of set.get(at) ?? set.get(at.replace(/\.[xyzwrgba]+$/, "")) ?? []) todo.push(...(from.match(/[A-Za-z_]\w*(?:\.\w+)*/g) ?? []));
+  }
+  return seen;
+}
+
+test("a painterly dab's picture is chosen once for the dab, not corner by corner", () => {
+  // (Chosen by each corner's own distance, a dab with corners to either side of a step was drawn as a long smear
+  // of the atlas between two pictures. `vTreeLeafSharp` is worked out from the same choice, and nothing else.)
+  const renderer = makeMockRenderer();
+  const t = createTrees({ trees: [{ x: 0, y: 0, z: -30, species: 0 }], species: ALL_SPECIES, look: "painterly", scans: false });
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  const scene = new THREE.Scene();
+  scene.add(t.object);
+  let seen = 0;
+  for (const mesh of t.object.children as THREE.Mesh[]) {
+    if (!/^trees-dabs-\d/.test(mesh.name)) continue;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; material: THREE.Material; context: Record<string, unknown>; vertexShader: string; build(): void };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    const from = workedOutFrom(b.vertexShader, "varyings.vTreeLeafSharp");
+    assert.ok(from.has("aDab.z"), `${mesh.name}: the dab's size was not found behind its picture`);
+    assert.ok(!from.has("aDab.x") && !from.has("aDab.y"), `${mesh.name}: its picture depends on which corner is drawn`);
+    seen++;
+  }
+  assert.ok(seen >= 3, `${seen} tiers of dabs`);
+  t.dispose();
+});
+
 test("host-driven roots, Raile stump, and setRoots shaders obey 8-storage-buffer limit (basic and scanned)", () => {
   const renderer = makeMockRenderer();
   const capturedComputes: THREE.Node[] = [];

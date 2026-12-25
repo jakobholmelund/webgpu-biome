@@ -3,7 +3,7 @@
 // Pre-bakes Cambium/Seasonal/Classic procedural growth, radiative light volumes,
 // near/mid/far wood & foliage meshes (already bone-rigged and FP16-quantized),
 // and wind rigs into a single 4-byte-aligned binary buffer so game clients load
-// 10/10 trees in < 40 ms with zero runtime tree simulation or meshing.
+// 10/10 trees with zero runtime tree simulation or meshing.
 //
 // Pure TypeScript / browser-safe (no Node built-ins) so runtime games and workers
 // unpack views directly over fetched ArrayBuffers with zero-copy slicing.

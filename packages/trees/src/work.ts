@@ -95,9 +95,11 @@ export type Keep = boolean | "put";
  * A piece of work, and whether to keep what it makes (`keep`). The palms' pictures are laid whole (`laidPalms`, on
  * the page), or in bands side by side (`palmBand`, a worker each), the far fans' starburst in rows beside them
  * (`starRows`), all put together after (`palmAtlas`, in the worker they are handed to), the same atlas either way. `kept`: what was kept for a job, if anything, without doing it; `keptAll`, for each of several.
+ * `wood`: the wood of a tree already grown (a cooked pack's), built as its growing would have built it.
  */
 export type Job =
   | { kind: "grow"; args: GrowArgs; lai: number; wood?: WoodFor; keep: Keep }
+  | { kind: "wood"; grown: GrownTree; wood: WoodFor; keep: false }
   | { kind: "drawnPalms"; keep: Keep }
   | { kind: "laidPalms"; pictures: LaidPicture[]; keep: Keep }
   | { kind: "palmBand"; picture: LaidPicture; cell: number; j0: number; j1: number; keep: false }
@@ -164,10 +166,26 @@ export function growByModel(args: GrowArgs): GrownTree {
 export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor): GrownVariant {
   const grown = growByModel(args);
   const volume = bakeLight(grown, { lai });
-  if (!wood) return { grown, volume };
+  return wood ? { grown, volume, wood: variantWoodOf(grown, wood) } : { grown, volume };
+}
+
+/** A grown variant's wood at each distance, built alone at its number. */
+export function variantWoodOf(grown: GrownTree, wood: WoodFor): VariantWood {
   const alone = aloneAt(grown, wood.v);
   const near = splitNearWoodPieces(alone, TIER_SHAPES[0], wood.ownRoots);
-  return { grown, volume, wood: { ...near, mid: woodPieces(alone, TIER_SHAPES[1], wood.ownRoots, false), far: woodPieces(alone, TIER_SHAPES[2], wood.ownRoots, false) } };
+  return { ...near, mid: woodPieces(alone, TIER_SHAPES[1], wood.ownRoots, false), far: woodPieces(alone, TIER_SHAPES[2], wood.ownRoots, false) };
+}
+
+/**
+ * `value` with every typed array in a buffer of its own. A cooked pack's trees are views of the one file: posted as
+ * they are, each message would carry the whole file, and a job handed on to another worker would take the buffer
+ * from under the jobs left behind.
+ */
+export function withOwnBuffers<T>(value: T): T {
+  if (ArrayBuffer.isView(value)) return (value as unknown as Float32Array).slice() as unknown as T;
+  if (Array.isArray(value)) return value.map((v) => withOwnBuffers(v)) as unknown as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withOwnBuffers(v)])) as T;
+  return value;
 }
 
 /** The palms' atlas drawn by arithmetic (palmAtlas.ts `drawnPalmAtlas`), with its mips. */
@@ -241,13 +259,14 @@ function keptAs(job: Job): string {
  * Do a job: take what was kept for it if asked to keep (`keep`) and there is any, else make it, and keep it so.
  * `albedoOf` and `between` as `laidPalmMipsOf` takes them (by default each picture fetched and decoded here).
  */
-export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) => Promise<Pixels>; between?: () => Promise<void> }): Promise<GrownVariant | PalmMips | PalmPiece | (GrownVariant | PalmMips | null)[] | null> {
+export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) => Promise<Pixels>; between?: () => Promise<void> }): Promise<GrownVariant | VariantWood | PalmMips | PalmPiece | (GrownVariant | PalmMips | null)[] | null> {
   if (job.kind === "kept") return (await storedGet<GrownVariant | PalmMips>(keptAs(job.of), keyOf(job.of))) ?? null;
   if (job.kind === "keptAll") return (await storedGetMany<GrownVariant | PalmMips>(job.of.map((j) => [keptAs(j), keyOf(j)] as const))).map((v) => v ?? null);
   if (job.kind === "palmBand") {
     const albedo = await decodedRecently(job.picture.url);
     return { cell: job.cell, j0: job.j0, data: layPictureRows(job.cell, { set: job.picture.set, albedo }, job.picture.fan, !!job.picture.mirror, job.j0, job.j1) };
   }
+  if (job.kind === "wood") return variantWoodOf(job.grown, job.wood);
   if (job.kind === "starRows") return { j0: job.j0, alpha: starburstRows(PALM_CELL.fanFar, job.j0, job.j1) };
   const key = job.keep ? keyOf(job) : null;
   if (key !== null && job.keep === true) {

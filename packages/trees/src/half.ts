@@ -171,9 +171,10 @@ export function halfLaid(count: number, size: number): { put(a: ArrayLike<number
 /** Indices, 16-bit if every one fits (each counts from its run's first vertex), else as they are. */
 export function indexAttribute(index: Uint32Array | Uint16Array): THREE.BufferAttribute {
   if (index instanceof Uint16Array) return new THREE.BufferAttribute(index, 1);
-  let most = 0;
-  for (let i = 0; i < index.length; i++) if (index[i] > most) most = index[i];
-  return new THREE.BufferAttribute(most < 0x10000 ? new Uint16Array(index) : index, 1);
+  // (Read only as far as the first that does not fit: a grove's lists are millions long, and most of them have one early.)
+  let i = 0;
+  while (i < index.length && index[i] < 0x10000) i++;
+  return new THREE.BufferAttribute(i === index.length ? new Uint16Array(index) : index, 1);
 }
 
 /** `indexAttribute` of several runs of indices laid one after another (`joinPieces`), without laying them in 32 bits first where they fit in 16. */

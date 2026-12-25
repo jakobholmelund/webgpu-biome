@@ -269,9 +269,10 @@ for (const name of NAMES) {
           r += c.radius[k] / c.count;
         }
         // (Its leaves several clumps deep. A flat-topped kind's, an umbrella's or a shelf's (`crownRound` over 3), may be
-        // a shallow canopy of its cushions or pads two deep: that is its habit.)
+        // a shallow canopy of its cushions or pads two deep: that is its habit. So may an open-crowned kind's
+        // (`openness` over 0.6, a gum's), whose fewer, larger bunches hang with air between them.)
         const layers = (hi - lo) / (2 * r);
-        assert.ok(layers >= ((sp.crownRound ?? 0) > 3 ? 1.8 : 2.5), `${f.key} (${f.height}/${f.crownRadius}/${f.crownBase}), seed ${seed}: its leaves ${layers.toFixed(1)} clumps deep`);
+        assert.ok(layers >= ((sp.crownRound ?? 0) > 3 ? 1.8 : (sp.openness ?? 0) > 0.6 ? 2.3 : 2.5), `${f.key} (${f.height}/${f.crownRadius}/${f.crownBase}), seed ${seed}: its leaves ${layers.toFixed(1)} clumps deep`);
       }
     }
   });

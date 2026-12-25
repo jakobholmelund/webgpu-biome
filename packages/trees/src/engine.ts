@@ -81,7 +81,7 @@ import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
 import { grownSizeOf } from "./sizes.ts";
 import { pruneStored } from "./store.ts";
-import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, growByModel, keepMade, palmBands, runJob, starRowsOf } from "./work.ts";
+import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, buffersOf, growByModel, keepMade, palmBands, runJob, starRowsOf, withOwnBuffers } from "./work.ts";
 import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead, newGather } from "./workers.ts";
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
@@ -515,7 +515,7 @@ export interface TreesOptions {
   /**
    * Pre-cooked `.ctrees` binary asset pack (or unpacked `CookedTreesPack`). When matched on variants, growth model,
    * `look`, `ownRoots`, `maxBones`, and `scans`, `createTrees` / `createTreesAsync` skips procedural tree growth,
-   * `bakeLight`, meshing, bone rigging, and FP16 conversion for < 40 ms cold loads. Any variant missing from the pack
+   * `bakeLight`, meshing, bone rigging, and FP16 conversion at a load. Any variant missing from the pack
    * falls back seamlessly to live generation.
    */
   cooked?: Uint8Array | ArrayBuffer | CookedTreesPack;
@@ -1491,6 +1491,9 @@ function growCost(size: TreeSize): number {
   return size.height * size.crownRadius * size.crownRadius;
 }
 
+/** What building a tree's wood costs a worker beside growing the tree and building it. */
+const WOOD_COST = 0.05;
+
 /** A variant grown as `createTrees` grows it: by the host's `grow` where it gives one, else `growByModel`. */
 function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
   return options.grow ? options.grow(a.species, a.size, a.seed, a.stand) : growByModel(a);
@@ -1805,17 +1808,19 @@ async function grownAndPut(
     return v;
   };
   /** A job in a worker, or on the page where none can be had; `posted`, once it is with a worker or begun here. */
-  const run = async (job: Job, how: { cost?: number; now?: boolean; posted?: () => void } = {}): Promise<GrownVariant | PalmMips> => {
+  const run = async <T = GrownVariant | PalmMips>(job: Job, how: { cost?: number; now?: boolean; posted?: () => void } = {}): Promise<T> => {
     if (most > 0 && canUseWorkers()) {
       try {
-        return await inWorker<GrownVariant | PalmMips>(job, most, how);
+        // (A cooked tree goes as a copy, its buffers handed over: the page keeps its own, to draw with, and to build from here if no worker can.)
+        const sent = job.kind === "wood" ? { ...job, grown: withOwnBuffers(job.grown) } : job;
+        return await inWorker<T>(sent, most, sent.kind === "wood" ? { ...how, transfer: buffersOf(sent.grown) } : how);
       } catch (err) {
         if (!(err instanceof WorkerGone)) throw err;
       }
     }
     how.posted?.();
     await yieldToPage();
-    return runJob(job) as Promise<GrownVariant | PalmMips>;
+    return runJob(job) as Promise<T>;
   };
   // (The palms' atlas first, its jobs ahead of the growing: the look's pictures laid, so the trees start with them; or, with none, drawn.)
   const palmsLikely = variants.some((v) => species[v.species]?.architecture === "palm");
@@ -1868,11 +1873,24 @@ async function grownAndPut(
           : needKeep.map(() => null);
         let needAt = 0;
         const kept: (GrownVariant | null)[] = jobs.map((_, i) => cookedHits[i] ?? keptNeed[needAt++]);
+        // (A cooked tree comes grown and lit, and only its wood is to build: seconds for a course's shapes, so in the workers
+        // too, or here a shape at a turn. Built with the rest put together, it would hold the page for all of it.)
+        const work = kept.map((k, i): Job | null =>
+          !k ? ({ ...jobs[i], keep: keep ? "put" : false } as Job) : k.wood ? null : { kind: "wood", grown: k.grown, wood: { v: i, ownRoots: pre.globalOwnRoots }, keep: false },
+        );
         // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
-        let left = kept.filter((k) => !k).length;
+        let left = work.filter((w) => w).length;
         if (left === 0) growDealt();
         const posted = () => --left === 0 && growDealt();
-        return Promise.all(jobs.map((job, i) => (kept[i] ? Promise.resolve(kept[i]) : run({ ...job, keep: keep ? "put" : false } as Job, { cost: growCost(variants[i].size), posted })).then((r) => told(r as GrownVariant))));
+        return Promise.all(
+          work.map(async (job, i) => {
+            const k = kept[i];
+            if (!job) return told(k!);
+            const cost = growCost(variants[i].size);
+            if (!k) return told(await run<GrownVariant>(job, { cost, posted }));
+            return told({ ...k, wood: await run<VariantWood>(job, { cost: cost * WOOD_COST, posted }) });
+          }),
+        );
       })();
   const [made] = await Promise.all([growing, palming]);
   const wood = made.every((m) => m.wood) ? made.map((m) => m.wood!) : undefined;
@@ -4729,6 +4747,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const sprayStart = own.mul(13.71).add(0.37).fract().mul(1 - SPRAY_REVEAL);
     let colour: Vec3 = vec3(0);
     let position: Vec3;
+    /** A dab's middle in the world, the same at all its corners: what is chosen once for the dab (its picture) is chosen by it. */
+    let middle: Vec3 | null = null;
     // (A lobed look's dabs are lit pixel by pixel, over their lobe: what the vertex hands on for it.)
     let lobeLight: { shade: Vec4; lit: Vec4; rim: Vec3; q: Vec3; eye: Vec3; form: Vec3; corner: Vec3; through: Vec4 } | null = null;
     // (The light through the leaves, for the pixel to finish, and a sheet's two sides' colours, where unlobed.)
@@ -4802,6 +4822,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           .mul(weepCardK),
       );
       const at = keep(toWorld(T, centre.add(blown).add(tuftSway)).add(streamerWave));
+      middle = at;
       const footAt = toWorld(T, fit.point(bindVar.add(bw.dispVar))).add(tuftSway.mul(0.35)).add(streamerWave);
       // (The lobe it is lit by: the one whose ball the eye's ray through it meets first, as solid masses hide
       // one another; its own, nearest, where the ray meets none (a leaf standing out of the crown's outline).
@@ -5319,8 +5340,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       let density: Float = float(PAINTERLY_DENSITIES.length - 1);
       for (let d = PAINTERLY_DENSITIES.length - 2; d >= 0; d--) density = select(want.greaterThanEqual(float(PAINTERLY_DENSITIES[d])), float(d), density);
       // (And no finer than leaves of LEAF_PX_LEAST pixels: further off, a leaf's size in metres is not seen, and
-      // finer leaves were a shimmer of specks over the crown at the fairway.)
-      const leafPx = markSize.mul(share).mul(uPxPerM).div(max(length(cameraPosition.sub(position)), float(0.1)));
+      // finer leaves were a shimmer of specks over the crown at the fairway. By how far off the dab's middle is, not
+      // each corner: where the corners fell to either side of a step they took different pictures, and the dab was
+      // drawn as a long smear of the atlas between them.)
+      const leafPx = markSize.mul(share).mul(uPxPerM).div(max(length(cameraPosition.sub(middle ?? position)), float(0.1)));
       let byPx: Float = float(0);
       for (let d = 1; d < PAINTERLY_DENSITIES.length; d++) byPx = select(leafPx.mul(PAINTERLY_DENSITIES[d]).greaterThanEqual(float(LEAF_PX_LEAST)), float(d), byPx);
       if (look === "painterly") density = min(density, byPx);

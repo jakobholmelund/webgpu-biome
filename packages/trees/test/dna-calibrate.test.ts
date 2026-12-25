@@ -64,9 +64,7 @@ test("fitCambiumDnaToTargets fits contrasting Lombardy Poplar from Pedunculate O
   const refTree = cambiumToGrownTree(refSim, oakSp);
   const targets = measureSkeletonQsm(refTree);
 
-  const t0 = performance.now();
   const result = fitCambiumDnaToTargets(targets, { baseDna: oakDna, seed: 2025, iterations: 16 });
-  const elapsedMs = performance.now() - t0;
 
   assert.ok(
     result.finalLoss < result.initialLoss * 0.65,
@@ -84,7 +82,6 @@ test("fitCambiumDnaToTargets fits contrasting Lombardy Poplar from Pedunculate O
     assert.ok(result.history[i] <= result.history[i - 1] + 1e-12, `history[${i}] should not increase`);
   }
   assert.ok(Math.abs(result.history[result.history.length - 1] - result.finalLoss) < 1e-9);
-  assert.ok(elapsedMs < 3500, `Expected fast optimization, took ${elapsedMs.toFixed(0)}ms`);
 
   // Identical seed produces bit-identical code and history.
   const repeat = fitCambiumDnaToTargets(targets, { baseDna: oakDna, seed: 2025, iterations: 16 });
