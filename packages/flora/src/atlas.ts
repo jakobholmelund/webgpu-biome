@@ -2,6 +2,7 @@
 // procedural array fallback for `webgpu-flora` v4. Costs 2 fragment texture array slots and imports only `three/webgpu`.
 
 import * as THREE from "three/webgpu";
+import { clearHerbCaches } from "./herbScans.ts";
 import { buildFloraCoverageMips } from "./mips.ts";
 import { freedOnceUploaded } from "./release.ts";
 import type { FloraSpecies } from "./species.ts";
@@ -925,4 +926,5 @@ export function clearFloraCaches(): void {
   pixelsByCell.full.clear();
   pixelsByCell.half.clear();
   cachedByKey.clear();
+  clearHerbCaches();
 }

@@ -1097,7 +1097,7 @@ async function start(status: HTMLElement): Promise<void> {
 
   let dirty = true;
   const traitForm = buildSpeciesForm(document.getElementById("traits")!, FLORA_FIELDS, (key, value) => {
-    const read = parseFloraSpecies({ ...working, [key]: value });
+    const read = parseFloraSpecies({ ...working, [key]: key === "habit" && value === "" ? undefined : value });
     if (read.error !== null) {
       message(read.error, "bad");
       return;
@@ -1158,7 +1158,7 @@ async function start(status: HTMLElement): Promise<void> {
   };
 
   const refreshPanel = () => {
-    traitForm.show(working as unknown as Record<string, unknown>, base as unknown as Record<string, unknown>);
+    traitForm.show({ habit: "", ...working }, { habit: "", ...base });
     weatherForm.show(state as unknown as Record<string, unknown>, state as unknown as Record<string, unknown>);
     editedNote.hidden = JSON.stringify(working) === JSON.stringify(base);
     if (document.activeElement !== presetText) presetText.value = JSON.stringify(working, null, 2);

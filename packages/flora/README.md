@@ -1,14 +1,36 @@
 # Flora
 
-Undergrowth for three.js on WebGPU, written in TSL. It draws 28 species in seven archetypes:
+Undergrowth for three.js on WebGPU, written in TSL. It draws 44 species. 27 are in seven archetypes:
 
 - cushions, such as heather and bilberry
 - rosettes, such as lady fern and bracken
-- forbs, such as bluebell and foxglove
+- forbs, such as bluebell and ramsons
 - ground fungi, such as fly agaric and chanterelle
 - deadwood
 - bracket fungi
 - epiphytes, such as ivy and beard lichen
+
+and 17 are tall herbs, water plants, shrubs and ground covers, each with a growth `habit` of its own:
+
+| Species | Habit | What is drawn | Size (m) |
+| --- | --- | --- | --- |
+| `cowParsley` | `umbel` | branching hollow stems, feathery leaves, flat white umbels | 1.05 high, 0.84 across |
+| `foxglove` | `spire` | a rosette and a leaning spire, bells down one side, buds at the tip | 1.08 high, 0.56 across |
+| `stingingNettle` | `nettle` | upright stems with crossed pairs of toothed leaves, hanging tassels | 0.95 high, 0.4 across |
+| `bramble` | `bramble` | long arching canes, leaves of three to five, flowers, green to black berries | 0.62 high, 2 across |
+| `yellowFlag` | `iris` | fans of sword leaves, a few yellow flowers | 0.95 high, 0.48 across |
+| `reedmace` | `reed` | tall flat blades, brown heads | 1.75 high, 0.6 across |
+| `waterLily` | `lily` | floating pads, some with an open flower | 0.06 high, 1.36 across |
+| `groundIvy` | `ivyCarpet` | runners with lobed leaves, flat on the ground | 0.1 high, 1 across |
+| `dogsMercury` | `mercury` | low leafy stems that close the floor of a wood | 0.25 high, 0.54 across |
+| `whiteClover` | `clover` | three leaflets on a stalk, round heads | 0.12 high, 0.58 across |
+| `hazelSapling` | `hazel` | a many-stemmed bush | 1.6 high, 1.5 across |
+| `dogRose` | `rose` | an arching bush in flower | 1.15 high, 1.9 across |
+| `oxeyeDaisy` | `daisy` | single daisies on thin stems | 0.55 high, 0.36 across |
+| `redCampion` | `campion` | branching stems, pink flowers | 0.68 high, 0.36 across |
+| `meadowsweet` | `meadowsweet` | cream plumes over dark leaves | 1.1 high, 0.52 across |
+| `spearThistle` | `thistle` | spiny leaves, purple heads | 1.05 high, 0.6 across |
+| `broadDock` | `dock` | broad leaves, rusty seed spikes | 1 high, 0.56 across |
 
 Each species follows its own season through the year. A compute pass culls plants and sizes them for distance on the graphics card, and a deterministic scatterer places colonies on a host's terrain.
 
@@ -23,7 +45,7 @@ import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
 
 // Your terrain's height, on the CPU (to place the plant) and in TSL (with its normal, to stand and lean on).
 const groundAt = (x: number, z: number) => -0.12 * z;
-const species = [FLORA_SPECIES.ladyFern]; // see FLORA_SPECIES / ALL_FLORA_SPECIES for the 28 species
+const species = [FLORA_SPECIES.ladyFern]; // see FLORA_SPECIES / ALL_FLORA_SPECIES for the 44 species
 
 const instances = packFlora([{ x: 0, z: 0, species: species[0], scale: 1.2, yaw: 0.4, seed: 7 }], species, groundAt);
 const flora = createFlora({
@@ -57,7 +79,7 @@ What each placement field does:
 
 ## Your own species
 
-A species is plain data, so a preset is a JSON file of one (or a list of up to 32). Start from a shipped one in the lab, change it, and export it:
+A species is plain data, so a preset is a JSON file of one (or a list of up to 64). Start from a shipped one in the lab, change it, and export it:
 
 ```bash
 pnpm lab:flora    # in the workspace, then open http://localhost:5177/lab/
@@ -127,13 +149,16 @@ You can also grow, cross-breed (`breedFloraCohort` with optional `FLORA_LOCUS_NA
 - **Unified pipelines, LOD & two-sided optics.** `createFlora` runs 3 compute passes (`flora-reset`, `flora-cull`, `flora-wind`) and 2 unified indirect multi-draw render meshes (`flora-cutout`, `flora-solid`) spanning 26 specialized botanical/mycological forms (`0..17` cutout, `18..25` solid) and seeded variants (`variants?: number`). Tier 0 and Tier 1 transition via screen-space stochastic alpha dithering across `[0.84, 1.16] * lodDistance`, while cutout laminae apply `frontFacing` normal orientation with adaxial/abaxial reflectance differentiation (abaxial-only fern sori), true two-sided backlit chlorophyll transmission, pubescent trichome grazing sheen, and rain/dew micro-glints. Half precision (`vertices?: "half" | "full"`) is the default, CPU geometry/pixel arrays release on GPU upload, and `createFloraStandIn(options)` precompiles matching render shaders ahead of population.
 - **Looks, runtime styles & presets.** `look?: "stylized" | "painterly" | "sculpted" | "real"` (default `"real"`) seeds mutable `flora.style` (`checkFloraStyle`), supporting cel-banding, lobe/bulge massing, warm/cool shifts, and subsurface through-light scaling. `FLORA_PRESETS` (`desktop`, `phone`) and `applyFloraPreset(flora, preset)` configure `detail`. The lab exposes `#look-seg` (`?look=`) and `#preset-seg` (`?preset=`).
 - **Things, trails & stir.** `flora.setThings`, `flora.setTrail`, and `flora.setStir` part flexible ground flora (`cushion`, `rosette`, `forb`, `fungi`) around balls, flatten footprints (`flat: true`), clear camera-to-ball sight corridors (`keepSeen`), depress recent tracks (recovering faster when dry than wet), and leave `deadwood`, `bracket`, and `epiphyte` strictly rigid (`evalFloraThingResponseCpu` is the CPU twin).
-- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are six season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, and `herbaceous` (dies back to the crown in winter, as lady fern, royal fern and bracken do). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
+- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are seven season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, `herbaceous` (dies back to the crown in winter, as lady fern, royal fern and bracken do), and `summerHerb` (up in April, in flower from June to August, gone by December). A scene may have up to 64 species (`MAX_FLORA_SPECIES`). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
+- **Herbs** (species with a `habit`) are drawn by two compute passes and one indirect multi-draw mesh of their own (`flora-herbs`), which a set without them does not have. Each habit is grown four ways (`seed` picks one) and at three distances: modelled leaves and stems near, fewer farther, a few turning cards far off; they trade places over a stretch of pixels, at about 9 and 30 m for a plant a metre high at the default `lodDistance`. Stems never get thinner than a pixel; they fade instead. A species' three colours recolour the photographs, relative to the shipped species of its habit. A bramble's, hazel's or rose's canes stand through the winter and lose their leaves. Water plants stand where their row's `y` says: `standsAt: () => waterLevel` in a scatter rule sets it. Herbs take sun, sky, haze, wind, wetness and snow from the same hooks as the rest; they bend for `setThings`, `setTrail` and `setStir` as well. They have no `look` but the real one yet, and are not in the variant pools.
 - **World** hooks are TSL functions of a place, and each one is optional. `height(xz)` returns the terrain's height and normal, which plants stand on and lean with. `sun`, `sky`, and `tint` let a host's shade and canopy reach the plants. `air` applies the host's haze.
 - **Environment** (`flora.environment`) holds the sun direction and tints, wind, day of the year, wetness, and snow.
 - **Scatter.** `scatterFlora({ ..., sampleAt, rules })` asks the host what each spot is like and how well each species likes it. A spot is a `FloraSiteSample`: moisture, soil pH, shelter, litter, and so on. The result is packed `instances`, plus a 1 m `turfSuppressGrid` that marks where rules with `suppressesTurf` grow. The library draws no grass and does nothing with that grid. A host decides what it means. [webgpu-biome](../biome) clears turf there.
 - **Epiphytes and brackets** are drawn wherever their rows say. The library doesn't know about trees. The host decides which trunks carry ivy or a tinder conk, and where on them, and writes those rows.
 
 ## Assets
+
+The herbs have thirteen sheets of their own, `herb_<sheet>`, `512×512` with an albedo and normal `.avif` each; a set loads those its habits need, into one texture for colour and one for relief. `node packages/biome/tools/scans/herbs.mjs [sheet ...]` rebuilds them.
 
 The 64 botanical and mycological scan pictures in `assets/` (32 cells, each `256×256` with an albedo and normal `.avif`; `ASSETS.md` says where each came from) ship with the package. Only the cells needed by the active `species` list are fetched and decoded (once per cell per page) into shared `DataArrayTexture`s (`256×256×K` on `"full"`, `128×128×K` on `"half"`). Sets sharing the same resolution and cell subset share those GPU textures, the last instance to be disposed disposes them, and an instance made after that rebuilds them from the cached pixels with no second fetch. Until they arrive, plants draw with procedural `128×128×K` array layers. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them.
 
@@ -161,4 +186,4 @@ Found comparing species with their reference plates in the lab (December 2026), 
 
 ## Licence
 
-The code is MIT (`LICENSE`). The pictures in `assets/` are AI-generated and CC0 1.0 Universal (public domain), dedicated by their owner; `ASSETS.md` lists each one, what it was made from, and the prompt it was generated with.
+The code is MIT (`LICENSE`). The pictures in `assets/` are AI-generated. Those named `herb_*` are not dedicated yet (`ASSETS.md`); the others are CC0 1.0 Universal (public domain), dedicated by their owner; `ASSETS.md` lists each one, what it was made from, and the prompt it was generated with.

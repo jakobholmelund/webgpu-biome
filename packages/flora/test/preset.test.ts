@@ -53,7 +53,7 @@ const bad: [string, unknown, RegExp][] = [
   ["a colour name", { ...fern, accentColor: "russet" }, /accentColor is not a hex colour/],
   ["an empty name", { ...fern, name: "" }, /name is empty/],
   ["a repeated id", [fern, { ...fern, name: "Copy" }], /species 1 \(Copy\): id "ladyFern" is used twice/],
-  ["too many", Array.from({ length: MAX_FLORA_SPECIES + 1 }, (_, i) => ({ ...fern, id: `f${i}` })), /more than 32 species/],
+  ["too many", Array.from({ length: MAX_FLORA_SPECIES + 1 }, (_, i) => ({ ...fern, id: `f${i}` })), new RegExp(`more than ${MAX_FLORA_SPECIES} species`)],
 ];
 for (const [what, value, why] of bad) {
   test(`refuses ${what}`, () => {

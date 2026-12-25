@@ -4,7 +4,7 @@
 
 import { McpServer, type McpContentBlock, type McpToolResult } from "../../../tooling/studio/protocol.ts";
 import { postToLab } from "../../../tooling/studio/post.ts";
-import { ALL_FLORA_SPECIES, FLORA_SPECIES_RULES, evalFloraSeason, parseFloraSpecies } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, FLORA_SPECIES_RULES, MAX_FLORA_SPECIES, evalFloraSeason, parseFloraSpecies } from "../src/index.ts";
 
 export interface FloraStudioOptions {
   labUrls?: string[];
@@ -75,7 +75,7 @@ export function createFloraStudio(options: FloraStudioOptions = {}): McpServer {
   server.registerTool({
     name: "validate_flora_preset",
     title: "Check a flora preset",
-    description: `Check a preset (one species object, or a list of up to 32 with different ids) with the package's own validator. Every setting is required and range-checked; unknown settings are refused. Settings: ${Object.keys(FLORA_SPECIES_RULES).join(", ")}. Also gives its growth, bloom and autumn turn through the year.`,
+    description: `Check a preset (one species object, or a list of up to ${MAX_FLORA_SPECIES} with different ids) with the package's own validator. Every setting is required and range-checked; unknown settings are refused. Settings: ${Object.keys(FLORA_SPECIES_RULES).join(", ")}. Also gives its growth, bloom and autumn turn through the year.`,
     inputSchema: { type: "object", properties: { preset: { description: "A FloraSpecies object or a list of them" } }, required: ["preset"] },
     handler(args) {
       const read = parseFloraSpecies(args.preset);

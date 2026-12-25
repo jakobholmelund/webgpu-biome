@@ -28,6 +28,8 @@ export interface FloraScatterRule {
   suitability: (site: FloraSiteSample) => number;
   scaleRange?: readonly [number, number];
   suppressesTurf?: boolean;
+  /** Where its foot stands, if not on the ground: a water-lily's pads at the water's own height. */
+  standsAt?: (site: FloraSiteSample) => number;
   /** Coalescing `8–25 m` clonal vegetative carpet mode with sharp edge fronts and zero stray dots. */
   clonal?: boolean;
 }
@@ -286,7 +288,7 @@ export function scatterFlora(opts: ScatterFloraOptions): ScatterFloraResult {
 
         list.push({
           x,
-          y: site.height,
+          y: rule.standsAt ? rule.standsAt(site) : site.height,
           z,
           speciesIndex: rule.speciesIndex,
           h,

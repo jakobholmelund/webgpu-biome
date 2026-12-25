@@ -69,6 +69,7 @@ import { type FloraDetail, resolveFloraDetail } from "./detail.ts";
 import { makeArchetypeGeometry } from "./geometry.ts";
 import { type FloraPoolRecipe, type FloraVariantSet, floraPoolFromRecipe } from "./grow.ts";
 import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
+import { type HerbLayer, createHerbLayer, herbHabitsOf } from "./herbLayer.ts";
 import { type FloraQualityTier, resolveFloraQualityScan } from "./presets.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
@@ -528,6 +529,7 @@ export function createFlora(options: FloraOptions): Flora {
   };
   let activeSpecies = options.species;
   let totalCount = 0;
+  let classicCount = 0;
 
   const quality: FloraQualityTier = options.quality ?? "high";
   const variantsPerForm = Math.max(1, Math.min(3, Math.round(options.variants ?? 2)));
@@ -546,6 +548,9 @@ export function createFlora(options: FloraOptions): Flora {
     if (custom) return custom;
     return { start: floraFormIndex(sp) * variantsPerForm, count: variantsPerForm };
   };
+  /** Species drawn by herbLayer.ts: those with a habit, unless the host gave its own shapes for them. */
+  const isHerb = (sp: FloraSpecies, spIdx: number) => sp.habit !== undefined && !resolvedPools.byIndex.has(spIdx) && !resolvedPools.byId.has(sp.id);
+  const classicOnly = (list: readonly FloraSpecies[]) => list.filter((sp, i) => !isHerb(sp, i));
 
   // Pack species uniform tables (`MAX_FLORA_SPECIES` slots).
   const foliageArr = Array.from({ length: MAX_FLORA_SPECIES }, () => new THREE.Vector4(0.2, 0.35, 0.1, 1));
@@ -591,7 +596,7 @@ export function createFlora(options: FloraOptions): Flora {
   /** `(activeCount, showMask, 0, 0)` */
   const uCtrl = uniform(new THREE.Vector4(0, 0b1111111, 0, 0));
 
-  let currentCells = floraCellsForSpecies(activeSpecies);
+  let currentCells = floraCellsForSpecies(classicOnly(activeSpecies));
   const cellRemapArr = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0));
   const uCellRemap = uniformArray(cellRemapArr, "vec4");
   const syncCellRemap = (cells: readonly number[]) => {
@@ -679,7 +684,7 @@ export function createFlora(options: FloraOptions): Flora {
       return true;
     });
   };
-  const ready: Promise<boolean> =
+  const classicReady: Promise<boolean> =
     scanRes === false
       ? Promise.resolve(false)
       : acquireFloraScanAtlases(scanRes, currentCells).then((lease) => {
@@ -1055,10 +1060,16 @@ export function createFlora(options: FloraOptions): Flora {
     const is3 = step(float(2.5), seasonCode);
     const is4 = step(float(3.5), seasonCode);
     const is5 = step(float(4.5), seasonCode);
+    const is6 = step(float(5.5), seasonCode);
 
-    const scale = mix(mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4), sHerb, is5);
-    const bloom = mix(mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4), float(0), is5);
-    const autumn = mix(mix(aEver, aDecid, is1.mul(float(1).sub(is2))), aHerb, is5);
+    const inSummer = step(float(85), d).mul(step(d, float(345)));
+    const sSummer = min(smoothstep(float(85), float(145), d), float(1).sub(smoothstep(float(290), float(340), d).mul(0.9))).mul(inSummer);
+    const bSummer = smoothstep(float(140), float(168), d).mul(float(1).sub(smoothstep(float(225), float(260), d)));
+    const aSummer = smoothstep(float(235), float(290), d).mul(inSummer);
+
+    const scale = mix(mix(mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4), sHerb, is5), sSummer, is6);
+    const bloom = mix(mix(mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4), float(0), is5), bSummer, is6);
+    const autumn = mix(mix(mix(aEver, aDecid, is1.mul(float(1).sub(is2))), aHerb, is5), aSummer, is6);
 
     return { scale, bloom, autumn };
   };
@@ -2922,6 +2933,27 @@ export function createFlora(options: FloraOptions): Flora {
   let gustPhase = 0;
   let forceCount = 0;
 
+  // The species with a habit are drawn by a layer of their own, made once there are any (again if a new habit comes).
+  let herbs: HerbLayer | null = null;
+  /** For `showFlora`, when there are herbs: which plant each of the classic rows is. */
+  let classicIds: number[] | null = null;
+  const herbsFor = (rows: number): HerbLayer | null => {
+    const wanted = herbHabitsOf(activeSpecies.filter(isHerb));
+    if (wanted.length === 0 || (herbs && wanted.every((h) => herbs!.habits.includes(h)))) return herbs;
+    if (herbs) { group.remove(herbs.object); herbs.dispose(); }
+    herbs = createHerbLayer(
+      {
+        world, camPos: uCamPos, camFwd: uCamFwd, camRight: uCamRight, camUp: uCamUp, frustum: uFrustum, detail: uDetail, lodDistance: uLodDist, shadowPass: uShadowPass,
+        sun: uSun, sunTint: uSunTint, shadeTint: uShadeTint, wind: uWindTime, windStep: uWindStep, wetSnow: uWetSnow,
+        thingDeform: (base, r, h, arch) => evalThingDeformGpu(base, r, h, arch) as unknown as Vec4,
+        localForces: (x, z) => evalLocalForcesGpu(x, z) as unknown as Vec3,
+      },
+      wanted, rows, scanRes,
+    );
+    group.add(herbs.object);
+    return herbs;
+  };
+
   const loadIntoBuffers = (instances: Float32Array, nextSpecies?: readonly FloraSpecies[]) => {
     if (nextSpecies) {
       if (nextSpecies.length > MAX_FLORA_SPECIES) {
@@ -2934,7 +2966,7 @@ export function createFlora(options: FloraOptions): Flora {
       uAccent.needsUpdate = true;
       uTraits.needsUpdate = true;
       uSpecMeta.needsUpdate = true;
-      const nextCells = floraCellsForSpecies(activeSpecies);
+      const nextCells = floraCellsForSpecies(classicOnly(activeSpecies));
       if (nextCells.length !== currentCells.length || nextCells.some((c, i) => c !== currentCells[i])) {
         currentCells = nextCells;
         syncCellRemap(currentCells);
@@ -2944,6 +2976,9 @@ export function createFlora(options: FloraOptions): Flora {
 
     const rawCount = Math.floor(instances.length / FLORA_STRIDE);
     const valid: number[] = [];
+    const herbRows: number[] = [];
+    const herbIds: number[] = [];
+    const ids: number[] = [];
     const varCounts = new Uint32Array(V);
     for (const a of FLORA_ARCHETYPES) counts[a] = 0;
 
@@ -2953,6 +2988,13 @@ export function createFlora(options: FloraOptions): Flora {
       const sp = activeSpecies[spIdx];
       if (!sp) continue;
       counts[sp.archetype]++;
+      const id = valid.length + herbRows.length;
+      if (isHerb(sp, spIdx)) {
+        herbRows.push(i);
+        herbIds.push(id);
+        continue;
+      }
+      ids.push(id);
       const slice = speciesVariantSlice(sp, spIdx);
       const localVar = Math.abs(Math.round(instances[o + 7])) % slice.count;
       varCounts[slice.start + localVar]++;
@@ -2960,7 +3002,10 @@ export function createFlora(options: FloraOptions): Flora {
     }
 
     const nextCount = valid.length;
-    totalCount = nextCount;
+    totalCount = nextCount + herbRows.length;
+    classicCount = nextCount;
+    classicIds = herbRows.length ? ids : null;
+    herbsFor(Math.max(herbRows.length, options.capacity ?? 0))?.load(instances, activeSpecies, herbRows, herbIds);
     if (nextCount > capacity) {
       disposeBuffersAndMeshes();
       buildBuffersAndMeshes(Math.max(nextCount, capacity * 2));
@@ -2994,6 +3039,8 @@ export function createFlora(options: FloraOptions): Flora {
   const initCount = Math.floor(options.instances.length / FLORA_STRIDE);
   buildBuffersAndMeshes(Math.max(1, options.capacity ?? initCount));
   loadIntoBuffers(options.instances);
+  const herbsReady = (herbs as HerbLayer | null)?.ready;
+  const ready = herbsReady ? Promise.all([classicReady, herbsReady]).then(([a, b]) => a && b) : classicReady;
 
   const cullView = cameraCullView(new THREE.PerspectiveCamera(), 0);
   const sizeVec = new THREE.Vector2();
@@ -3003,7 +3050,7 @@ export function createFlora(options: FloraOptions): Flora {
     return Math.min(r.max, Math.max(r.min, Number.isFinite(v) ? v : FLORA_LOOK_STYLES[look][k]));
   };
 
-  const api: Flora & { [FLORA_PASSES]?: () => { reset: ComputePass; cull: ComputePass; wind: ComputePass } } = {
+  const api: Flora & { [FLORA_PASSES]?: () => { reset: ComputePass; cull: ComputePass; wind: ComputePass; herbReset?: ComputePass; herbCull?: ComputePass } } = {
     object: group,
     environment,
     detail,
@@ -3056,6 +3103,17 @@ export function createFlora(options: FloraOptions): Flora {
     showFlora(which) {
       if (disposed) return;
       const arr = shownAttr.array as Uint32Array;
+      if (herbs) {
+        const mask = which === null ? null : new Uint32Array(Math.ceil(totalCount / 32));
+        if (mask) for (let i = 0; i < which!.length; i++) if (which![i] >= 0 && which![i] < totalCount) mask[which![i] >>> 5] |= 1 << (which![i] & 31);
+        herbs.show(mask);
+        if (mask && classicIds) {
+          arr.fill(0);
+          classicIds.forEach((id, k) => { if (mask[id >>> 5] & (1 << (id & 31))) arr[k >>> 5] |= 1 << (k & 31); });
+          shownAttr.needsUpdate = true;
+          return;
+        }
+      }
       if (which === null) {
         arr.fill(0xffffffff);
       } else {
@@ -3131,17 +3189,21 @@ export function createFlora(options: FloraOptions): Flora {
       }
       uCtrl.value.y = mask;
 
-      cutoutMesh.visible = cutoutOn && totalCount > 0;
-      solidMesh.visible = solidOn && totalCount > 0;
+      cutoutMesh.visible = cutoutOn && classicCount > 0;
+      solidMesh.visible = solidOn && classicCount > 0;
 
-      if (mask !== 0 && totalCount > 0) {
-        cullPass.count = Math.max(1, totalCount);
-        renderer.compute(shouldStepWind ? [resetPass, cullPass, windStepPass] : [resetPass, cullPass]);
+      const passes: ComputePass[] = herbs ? herbs.passes(renderer, environment.day, show) : [];
+      if (mask !== 0 && classicCount > 0) {
+        cullPass.count = Math.max(1, classicCount);
+        passes.push(resetPass, cullPass);
+        if (shouldStepWind) passes.push(windStepPass);
       }
+      if (passes.length) renderer.compute(passes);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      herbs?.dispose();
       toCard.clear();
       if (placeholdersOwned) {
         floraAtlasTex.dispose();
@@ -3168,7 +3230,8 @@ export function createFlora(options: FloraOptions): Flora {
       meshData.indexAttr.dispose();
     },
     [FLORA_PASSES]() {
-      return { reset: resetPass, cull: cullPass, wind: windStepPass };
+      const more = herbs?.allPasses;
+      return { reset: resetPass, cull: cullPass, wind: windStepPass, ...(more && { herbReset: more[0], herbCull: more[1] }) };
     },
   };
 
@@ -3180,18 +3243,15 @@ export function createFlora(options: FloraOptions): Flora {
  * so a host can precompile pipelines via `renderer.compileAsync` ahead of populating a full scene.
  */
 export async function createFloraStandIn(options: FloraOptions): Promise<FloraStandIn> {
-  const sp = options.species[0];
-  const row = new Float32Array(FLORA_STRIDE);
-  if (sp) {
-    row[3] = 0;
-    row[4] = sp.height;
-    row[5] = sp.radius;
-    row[7] = 1;
-  }
+  // One plant for each of the two sets of shaders: an archetype's own shapes, and the kinds with a habit.
+  const kept = [options.species.find((sp) => !sp.habit), options.species.find((sp) => sp.habit)].filter((sp) => sp !== undefined);
+  const rows = new Float32Array(FLORA_STRIDE * kept.length);
+  kept.forEach((sp, i) => rows.set([0, 0, 0, i, sp.height, sp.radius, 0, 1], i * FLORA_STRIDE));
   const stand = createFlora({
     ...options,
+    species: kept,
     variantPools: undefined,
-    instances: sp ? row : new Float32Array(0),
+    instances: rows,
     capacity: 1,
     scans: false,
   });

@@ -2,7 +2,7 @@
 // Hard limits come from `FLORA_SPECIES_RULES`; the slider ranges are the useful part of them.
 
 import type { FieldSpec } from "../../../tooling/studio/form.ts";
-import { FLORA_ARCHETYPES, FLORA_SPECIES_RULES, SEASON_CODE } from "../src/index.ts";
+import { FLORA_ARCHETYPES, FLORA_SPECIES_RULES, FLORA_HABITS, SEASON_CODE } from "../src/index.ts";
 
 const ARCHETYPE_LABEL: Record<(typeof FLORA_ARCHETYPES)[number], string> = {
   cushion: "Cushion (heather, bilberry, moss)",
@@ -21,6 +21,27 @@ const SEASON_LABEL: Record<keyof typeof SEASON_CODE, string> = {
   heather: "Heather (blooms late summer)",
   autumnFungi: "Autumn fungi (fruit in autumn)",
   herbaceous: "Herbaceous (dies back to the crown in winter)",
+  summerHerb: "Summer herb (up in spring, flowers June to August, gone by winter)",
+};
+
+const HABIT_LABEL: Record<(typeof FLORA_HABITS)[number], string> = {
+  umbel: "Umbels on branching stems (cow parsley)",
+  iris: "Sword leaves (yellow flag)",
+  reed: "Reed blades and brown heads (reedmace)",
+  nettle: "Upright stems, paired leaves (nettle)",
+  spire: "Spire of bells over a rosette (foxglove)",
+  bramble: "Arching canes (bramble)",
+  lily: "Floating pads (water-lily)",
+  ivyCarpet: "Runners over the ground (ivy)",
+  mercury: "Low leafy stems (dog's mercury)",
+  clover: "Three leaflets on a stalk (clover)",
+  hazel: "Many-stemmed shrub (hazel)",
+  rose: "Arching shrub in flower (dog rose)",
+  daisy: "Single daisies (oxeye daisy)",
+  campion: "Branching, five petals (red campion)",
+  meadowsweet: "Cream plumes (meadowsweet)",
+  thistle: "Prickly, purple heads (thistle)",
+  dock: "Broad leaves, rusty spikes (dock)",
 };
 
 const number = (key: keyof typeof FLORA_SPECIES_RULES, label: string, slider: readonly [number, number], step: number, extra: Partial<FieldSpec> = {}): FieldSpec => {
@@ -34,6 +55,7 @@ export const FLORA_FIELDS: readonly FieldSpec[] = [
   { key: "latin", label: "Latin name", kind: "text" },
   { key: "id", label: "Id", kind: "text", help: "Names the preset; species used together need different ids." },
   { key: "archetype", label: "Form", kind: "choice", choices: FLORA_ARCHETYPES.map((a) => ({ value: a, label: ARCHETYPE_LABEL[a] })) },
+  { key: "habit", label: "Habit", kind: "choice", help: "A tall herb, water plant or shrub of its own growth, in place of the form's shapes.", choices: [{ value: "", label: "None: the form's own shapes" }, ...FLORA_HABITS.map((h) => ({ value: h, label: HABIT_LABEL[h] }))] },
   { key: "season", label: "Season", kind: "choice", choices: (Object.keys(SEASON_CODE) as (keyof typeof SEASON_CODE)[]).map((s) => ({ value: s, label: SEASON_LABEL[s] })) },
   number("height", "Height", [0.02, 2.5], 0.01, { unit: "m", help: "For deadwood, the log's diameter." }),
   number("radius", "Spread", [0.02, 2.5], 0.01, { unit: "m", help: "Its radius; for deadwood, half the log's length." }),
@@ -65,4 +87,5 @@ export const SEASON_DAYS: Record<keyof typeof SEASON_CODE, readonly [number, str
   heather: [[160, "Jun 9 · green"], [212, "Jul 31 · coming out"], [235, "Aug 23 · full bloom"], [290, "Oct 17 · over"]],
   autumnFungi: [[110, "Apr 20 · none"], [180, "Jun 29 · early"], [255, "Sep 12 · flush"], [320, "Nov 16 · going"]],
   herbaceous: [[60, "Mar 1 · dead fronds"], [125, "May 5 · unfurling"], [200, "Jul 19 · summer"], [295, "Oct 22 · dying back"]],
+  summerHerb: [[115, "Apr 25 · coming up"], [188, "Jul 7 · in flower"], [250, "Sep 7 · over"], [300, "Oct 27 · dying back"]],
 };
