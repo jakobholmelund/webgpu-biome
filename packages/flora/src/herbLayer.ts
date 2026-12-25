@@ -258,7 +258,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const soft = fwidth(photo.a).toConst();
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
       // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
-      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isFlower, float(1.1), float(0.5))), float(0.08))).add(0.5), float(0), float(1))).toConst();
+      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
       const out = vec3(0, 0, 0).toVar();
@@ -289,7 +289,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         // Light that comes through a leaf from behind, and straight at the eye when the sun stands behind the plant.
         const low = smoothstep(float(0.54), float(0.06), shared.sun.y), ahead = pow(max(dot(view, shared.sun.negate()), float(0)), float(3)), through = max(facing.negate(), float(0)).mul(0.62).add(ahead.mul(float(0.3).add(low.mul(0.35))));
         const thinness = select(isLeaf, float(1), select(isFlower, float(0.95), float(0)));
-        lit.addAssign(albedo.mul(select(isFlower, vec3(1.05, 1.02, 0.9), vec3(1.4, 1.5, 0.42))).mul(shared.sunTint).mul(through).mul(thinness).mul(sunHere).mul(mix(float(0.35), float(1), open)));
+        lit.addAssign(albedo.mul(select(isFlower, vec3(1.05, 1.02, 0.9), vec3(1.26, 1.44, 0.44))).mul(shared.sunTint).mul(through).mul(thinness).mul(sunHere).mul(mix(float(0.35), float(1), open)));
         // A leaf's skin: a soft shine of the sun, and of the sky where it is seen along its face.
         const half = normalize(shared.sun.add(view)), rough = select(isWater, float(0.26), select(isStem, float(0.55), float(0.46))).sub(wet.mul(0.2)), a2 = pow(max(rough, float(0.12)), float(4)), nh = max(dot(n, half), float(0)), q = nh.mul(nh).mul(a2.sub(1)).add(1);
         const shine = a2.div(q.mul(q).mul(Math.PI)).mul(0.04).mul(select(isFlower, float(0.1), float(0.34))).mul(sunHere).mul(open), edge = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(4));

@@ -354,7 +354,7 @@ const nettle: Grower = (pen, dice, tier) => {
         if (t > 0.42 && t < 0.92 && (j === 0 || rnd() < 0.6)) {
           pen.shade = HERB_SHADE.fruit;
           const drop = 0.038 + 0.034 * rnd() * size;
-          pen.leaf(add(e.at, UP, 0.004), add(toward(y + 0.5, -0.5), [0, -1, 0], 0.8), toward(y + 0.5, 0.5), { long: drop, wide: drop * 0.5, cell: "nettleTassel", seg: 1, cols: 1, v0: 1, v1: 0 });
+          pen.leaf(add(e.at, UP, 0.004), add(toward(y + 0.5, -0.5), [0, -1, 0], 0.8), toward(y + 0.5, 0.5), { long: drop, wide: drop * 0.3, cell: "nettleTassel", seg: 1, cols: 1, v0: 1, v1: 0 });
         }
       }
     }
@@ -608,7 +608,7 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
 const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): Grower => (pen, dice, tier) => {
   const turn = dice() * TAU;
   const K = {
-    daisy: { stems: 6, high: 0.55, spread: 0.1, leaf: "leafDaisyA", leaves: 9, long: 0.09, broad: 0.24, up: 7, stem: "stemUmbel", r: 0.0015 },
+    daisy: { stems: 6, high: 0.55, spread: 0.1, leaf: "leafDaisyA", leaves: 14, long: 0.115, broad: 0.3, up: 8, stem: "bladeIrisB", r: 0.0016 },
     campion: { stems: 5, high: 0.66, spread: 0.09, leaf: "leafMercuryA", leaves: 7, long: 0.09, broad: 0.46, up: 8, stem: "stemNettle", r: 0.0018 },
     meadowsweet: { stems: 4, high: 1.02, spread: 0.12, leaf: "leafRose", leaves: 6, long: 0.24, broad: 0.62, up: 6, stem: "stemNettle", r: 0.0028 },
     thistle: { stems: 3, high: 1.05, spread: 0.07, leaf: "leafThistle", leaves: 9, long: 0.3, broad: 0.5, up: 13, stem: "stemUmbel", r: 0.0052 },
@@ -627,7 +627,7 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
     if (tier === 0 && K.r > 0.003) pen.tube(path, half, K.stem, 5); else pen.band(tier === 2 ? [path[0], path[6]] : tier === 1 ? thinned(path, 2) : path, half, K.stem);
     if (tier < 2) for (let k = 0; k < K.up; k++) {
       const t = 0.12 + (0.72 * k) / K.up, e = along(path, t), pair = kind === "campion" ? Math.floor(k / 2) * 1.57 + (k % 2) * Math.PI : k * 2.4, e2 = kind === "campion" ? along(path, 0.2 + 0.18 * Math.floor(k / 2)) : e;
-      const long = K.long * (kind === "daisy" ? 0.42 : 0.72) * (1 - 0.62 * t);
+      const long = K.long * (kind === "daisy" ? 0.55 : 0.72) * (1 - 0.62 * t);
       pen.shade = HERB_SHADE.leaf; pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.005;
       pen.leaf(e2.at, toward(yaw + pair, 0.6), UP, { long, wide: long * K.broad, cell: K.leaf, seg: tier ? 1 : 3, cols: tier ? 1 : 2, sag: 0.9, fold: 0.25 });
     }

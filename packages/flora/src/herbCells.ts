@@ -45,7 +45,7 @@ export const HERB_CELLS = {
   "lilyHeart": {"sheet":"lilyFlower","x":384,"y":384,"w":128,"h":128,"aspect":0.996,"mean":[0.7821,0.459,0.1117]},
   "leafNettleA": {"sheet":"nettle","x":0,"y":256,"w":256,"h":256,"aspect":0.486,"mean":[0.0988,0.1569,0.0332]},
   "leafNettleB": {"sheet":"nettle","x":256,"y":256,"w":256,"h":256,"aspect":0.499,"mean":[0.0994,0.1583,0.034]},
-  "nettleTassel": {"sheet":"nettle","x":0,"y":0,"w":256,"h":256,"aspect":0.47,"mean":[0.2546,0.2834,0.1139]},
+  "nettleTassel": {"sheet":"nettle","x":0,"y":0,"w":256,"h":256,"aspect":0.24,"mean":[0.2007,0.2284,0.0878]},
   "nettleSide": {"sheet":"nettle","x":256,"y":0,"w":128,"h":256,"aspect":0.685,"mean":[0.0894,0.1368,0.0366]},
   "leafClover": {"sheet":"floor","x":0,"y":256,"w":256,"h":256,"aspect":1.153,"mean":[0.1001,0.1852,0.0197]},
   "cloverFlower": {"sheet":"floor","x":256,"y":256,"w":128,"h":256,"aspect":0.752,"mean":[0.4669,0.4115,0.2719]},

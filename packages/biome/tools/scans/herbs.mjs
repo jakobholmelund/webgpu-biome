@@ -55,7 +55,7 @@ const SHEETS = {
   nettle: [
     ["leafNettleA", "herb_nettle_leaf", 0, [0, 0, 256, 256], { tint: [1.6, 1.5, 1.05] }],
     ["leafNettleB", "herb_nettle_leaf", 1, [256, 0, 256, 256], { tint: [1.6, 1.5, 1.05] }],
-    ["nettleTassel", "herb_nettle_tassel", "all", [0, 256, 256, 256], { tint: [0.5, 0.68, 0.5] }],
+    ["nettleTassel", "herb_nettle_tassel", "all", [0, 256, 256, 256], { tint: [0.4, 0.56, 0.4], cut: [0.27, 0.1, 0.73, 1] }],
     ["nettleSide", "herb_nettle_side", "all", [256, 256, 128, 256], { tint: [0.54, 0.74, 0.5] }],
   ],
   foxglove: [
