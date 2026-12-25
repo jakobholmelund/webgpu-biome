@@ -108,7 +108,7 @@ export const BRACKEN_TIP = { from: 0.94, len: 0.065, cell: "a", wide: 0.8 };
 /** The leaflets along one of those branches. `n` pairs. */
 export function brackenLeaflets(n: number, seed = 0): FernSpot[] {
   return pairs(n, 0.045, 0.955, 0.36, 71 + seed, (q, luck, i) => ({
-    len: 0.225 * Math.max(0.16, (1 - q) ** 0.72) * (0.92 + 0.16 * luck), turn: (80 - 22 * q) * DEG, cell: (i + (luck > 0.7 ? 1 : 0)) % 2 ? "b" : "a", wide: 0.98 + 0.1 * luck + 0.35 * q,
+    len: 0.24 * Math.max(0.16, (1 - q) ** 0.72) * (0.92 + 0.16 * luck), turn: (80 - 22 * q) * DEG, cell: (i + (luck > 0.7 ? 1 : 0)) % 2 ? "b" : "a", wide: 1.24 + 0.12 * luck + 0.3 * q,
   }), 0.16);
 }
 export const LEAFLET_TIP = { from: 0.92, len: 0.085, cell: "a", wide: 0.7 };

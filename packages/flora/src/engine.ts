@@ -2766,7 +2766,7 @@ export function createFlora(options: FloraOptions): Flora {
           .mul(uStyleA.w);
         // A fern's blade is thin: with the sun behind it, it glows yellow-green in its own light and dark, veins and all.
         const glow = groundedAlb
-          .mul(vec3(1.5, 1.62, 0.4))
+          .mul(vec3(1.4, 1.56, 0.42))
           .mul(warmSunTint)
           .mul(max(dot(n.negate(), uSun), float(0)).mul(0.95).add(fwdMie.mul(0.32)))
           .mul(through)

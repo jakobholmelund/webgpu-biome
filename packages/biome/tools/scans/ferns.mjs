@@ -163,6 +163,23 @@ function matched(set, to, k = 0.85) {
   return out;
 }
 
+/** Takes the light and dark bands across a strap out of its picture (`k` of the way): its waves are in the geometry, and lit there. */
+function even(lf, k = 0.8) {
+  const levels = lf.levels.map((q) => {
+    const r = new Pic(q.w, q.h), lum = new Float32Array(q.w), wt = new Float32Array(q.w); r.d.set(q.d);
+    const y0 = Math.floor(lf.y0 * q.h / lf.levels[0].h), y1 = Math.ceil(lf.y1 * q.h / lf.levels[0].h), wide = Math.max(1, Math.round(q.w / 90));
+    for (let y = y0; y < y1; y++) for (let x = 0; x < q.w; x++) { const i = (y * q.w + x) * 5, L = 0.2126 * r.d[i] + 0.7152 * r.d[i + 1] + 0.0722 * r.d[i + 2]; lum[x] += L; wt[x] += r.d[i + 3]; }
+    const all = lum.reduce((a, b) => a + b, 0) / Math.max(1e-6, wt.reduce((a, b) => a + b, 0));
+    // (Each side of the midrib has bands of its own.)
+    const mid = (y0 + y1) / 2, half = [new Float32Array(q.w * 2), new Float32Array(q.w * 2)];
+    for (let y = y0; y < y1; y++) for (let x = 0; x < q.w; x++) { const i = (y * q.w + x) * 5, h = half[y < mid ? 0 : 1]; h[x * 2] += 0.2126 * r.d[i] + 0.7152 * r.d[i + 1] + 0.0722 * r.d[i + 2]; h[x * 2 + 1] += r.d[i + 3]; }
+    const gain = half.map((h) => Float32Array.from({ length: q.w }, (_, x) => { let a = 0, b = 0; for (let j = -wide; j <= wide; j++) { const X = Math.min(q.w - 1, Math.max(0, x + j)); a += h[X * 2]; b += h[X * 2 + 1]; } return b > 0.5 ? (all / Math.max(1e-4, a / b)) ** k : 1; }));
+    for (let y = y0; y < y1; y++) for (let x = 0; x < q.w; x++) { const i = (y * q.w + x) * 5, t = Math.min(1, Math.max(0, (y - mid) / (0.12 * (y1 - y0)) + 0.5)), g = gain[0][x] * (1 - t) + gain[1][x] * t; for (let c = 0; c < 3; c++) r.d[i + c] *= g; }
+    return r;
+  });
+  return { ...lf, levels };
+}
+
 const RIB = { green: [0.23, 0.27, 0.085], dead: [0.16, 0.085, 0.035] };
 const sheets = {
   lady() {
@@ -172,7 +189,7 @@ const sheets = {
   },
   bracken() {
     const g = matched({ a: leaflet(key("fern_bracken_leaflet.jpg", { x0: 0.062, green: true })) }, [0.1, 0.17, 0.042]); g.b = g.a;
-    const d = { a: withered(g.a, [1.5, 0.76, 0.27]), b: withered(g.a, [1.35, 0.88, 0.38]) };
+    const d = { a: withered(g.a, [1.55, 0.66, 0.22]), b: withered(g.a, [1.35, 0.88, 0.38]) };
     return { green: g, dead: d, whole: { pinna: [S.brackenLeaflets(15), S.LEAFLET_TIP, 0.04], blade: [S.brackenSpots(), S.BRACKEN_TIP, 0.02] }, trans: [0.4, 0.8], relief: 3.6, stiff: true };
   },
   sword() {
@@ -181,12 +198,12 @@ const sheets = {
     return { green: { a: at(5), b: at(4), c: at(3), d: at(2) }, dead: { a: at(0), b: at(1), c: at(0), d: at(1) }, whole: { frond0: [S.swordSpots(0), S.SWORD_TIP, 0.05], frond1: [S.swordSpots(1), S.SWORD_TIP, 0.05] }, trans: [0.18, 0.46], relief: 3 };
   },
   royal() {
-    const g = { a: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0, x1: 0.56 })), fertile: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0.57, x1: 1 })) };
-    return { green: g, dead: { a: withered(g.a, [1.55, 0.9, 0.24]), fertile: withered(g.fertile, [1.1, 0.95, 0.8]) }, whole: { frond0: [S.royalSpots(0), S.ROYAL_TIP, 0.03], frond1: [S.royalSpots(1), S.ROYAL_TIP, 0.03] }, trans: [0.45, 0.9], relief: 2.8 };
+    const g = { ...matched({ a: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0, x1: 0.56 })) }, [0.095, 0.175, 0.045]), fertile: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0.57, x1: 1 })) };
+    return { green: g, dead: { a: withered(g.a, [2.1, 1.2, 0.34]), fertile: withered(g.fertile, [1.1, 0.95, 0.8]) }, whole: { frond0: [S.royalSpots(0), S.ROYAL_TIP, 0.03], frond1: [S.royalSpots(1), S.ROYAL_TIP, 0.03] }, trans: [0.45, 0.9], relief: 2.8 };
   },
   hart() {
     const p = key("fern_hartstongue_straps.jpg"), r = rows(p), at = (i) => leaflet(p, r[i][0], r[i][1]);
-    return { green: { a: at(2), b: at(1) }, dead: { a: at(0), b: at(0) }, whole: {}, trans: [0.24, 0.6], relief: 2.6 };
+    return { green: matched({ a: even(at(2)), b: even(at(1)) }, [0.075, 0.155, 0.034]), dead: { a: at(0), b: at(0) }, whole: {}, trans: [0.24, 0.6], relief: 2.6 };
   },
 };
 

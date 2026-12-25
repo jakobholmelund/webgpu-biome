@@ -386,7 +386,7 @@ function hart(g: Weave, v: number, tier: number, q: number): void {
     strip(g, pic("hart", f.which ? "a" : "b"), f.len, cuts, tier < 2, (u) => {
       const here = along(w, u), ripple = tier ? 0 : Math.sin(u * 21 + f.luck * 6) * 0.2 * smooth(0.05, 0.3, u);
       return { p: here.p, n: unit(add(here.n, here.b, ripple)), l: unit(add(here.b, here.n, -ripple)), s: u, shade: 0.98 };
-    }, 1.12 * f.wide, -0.16, 0.25);
+    }, 0.9 * f.wide, -0.2, 0.25);
   });
 }
 
