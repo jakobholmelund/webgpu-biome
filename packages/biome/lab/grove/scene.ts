@@ -3,7 +3,7 @@
 
 import * as THREE from "three/webgpu";
 import { Fn, cameraPosition, clamp, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
-import { FLORA_SPECIES, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
+import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies, createFlora, scatterFlora } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { createScannedRocks } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
@@ -83,14 +83,29 @@ export function survey() {
   const onRock = (x: number, z: number) => inside(x, z) && cover.under[onCover(x, z)] === 1;
   const halo = (x: number, z: number) => (inside(x, z) ? cover.halo[onCover(x, z)] : 0);
 
-  const plantSpecies = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.bracken, FLORA_SPECIES.foxglove, FLORA_SPECIES.forestSedge, FLORA_SPECIES.nurseLog, FLORA_SPECIES.woodSorrel, FLORA_SPECIES.bilberry];
+  const plantSpecies: FloraSpecies[] = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.bracken, FLORA_SPECIES.foxglove, FLORA_SPECIES.forestSedge, FLORA_SPECIES.woodSorrel, FLORA_SPECIES.bilberry,
+    FLORA_SPECIES.cowParsley, FLORA_SPECIES.stingingNettle, FLORA_SPECIES.bramble, FLORA_SPECIES.yellowFlag, FLORA_SPECIES.reedmace, FLORA_SPECIES.waterLily,
+    FLORA_SPECIES.groundIvy, FLORA_SPECIES.dogsMercury, FLORA_SPECIES.whiteClover, FLORA_SPECIES.hazelSapling, FLORA_SPECIES.dogRose,
+    FLORA_SPECIES.oxeyeDaisy, FLORA_SPECIES.redCampion, FLORA_SPECIES.meadowsweet, FLORA_SPECIES.spearThistle, FLORA_SPECIES.broadDock];
+  /** A plant's row in `plantSpecies`. */
+  const row = (id: keyof typeof FLORA_SPECIES) => plantSpecies.indexOf(FLORA_SPECIES[id]);
   /** The pines' knoll, 1 on its top: sour and dry. */
   const knoll = (s: FloraSiteSample) => clamp01(1.25 - Math.hypot(s.x - 40, s.z + 58) / 34);
   const soil = (s: FloraSiteSample) => (s.height > 0.12 && clear(s.x, s.z) && !onRock(s.x, s.z) && !nearTrunk(s.x, s.z, 0.35) ? 1 : 0);
   const edge = (s: FloraSiteSample) => Math.max(0, 1 - Math.abs(canopyAt(s.x, s.z) - 0.35) / 0.3);
   const wet = (s: FloraSiteSample) => clamp01((1.34 - shore(s.x, s.z)) / 0.22);
+  /** Metres from the path's edge, and the strip beside it where the tall herbs stand: 1 from half a metre to two metres out. */
+  const off = (s: FloraSiteSample) => -pathAt(s.x, s.z);
+  const verge = (s: FloraSiteSample) => clamp01((off(s) - 0.35) / 0.4) * clamp01((3.4 - off(s)) / 1.4);
+  /** Slow patches, 0 to 1, about half of the ground: each kind of plant has its own, so that no two fill the same edge. */
+  const patch = (s: FloraSiteSample, k: number, size = 1) => clamp01(0.5 + 1.1 * Math.sin((s.x * 0.17 + k * 2.1) / size + 1.4 * Math.sin((s.z * 0.11 + k) / size)) * Math.sin((s.z * 0.19 - k * 1.3) / size + 1.2 * Math.sin((s.x * 0.09 - k) / size)));
+  /** 1 between two of `shore`'s lines, where the path does not come down to the water. */
+  const bank = (s: FloraSiteSample, from: number, to: number) => { const d = shore(s.x, s.z); return d > from && d < to && clear(s.x, s.z) && !onRock(s.x, s.z) ? 1 : 0; };
+  /** Dry ground past the bank, in the open: 1 in the meadow. */
+  const open = (s: FloraSiteSample) => (s.height > 0.7 ? clamp01(1 - 4 * canopyAt(s.x, s.z)) : 0);
+  const near = (s: FloraSiteSample, r: number) => clamp01((r - Math.hypot(s.x, s.z)) / 14);
   const plants = scatterFlora({
-    ...square, maxInstances: 15000, seed: 9, species: plantSpecies,
+    ...square, maxInstances: 36000, seed: 9, species: plantSpecies,
     sampleAt: (x, z): FloraSiteSample => {
       const c = canopyAt(x, z), h = halo(x, z);
       return { x, z, height: heightAt(x, z), slopeDeg: slope(x, z).deg, moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c };
@@ -98,11 +113,30 @@ export function survey() {
     rules: [
       { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.75 + halo(s.x, s.z) * 1.4 + wet(s) * 0.3) },
       { speciesIndex: 1, spacing: 0.72, colonyRadius: 6, suppressesTurf: true, suitability: (s) => soil(s) * edge(s) * clamp01((Math.hypot(s.x, s.z) - 46) / 24) * 1.4 },
-      { speciesIndex: 2, spacing: 1.1, colonyRadius: 1.8, suitability: (s) => soil(s) * edge(s) * 0.85 },
+      { speciesIndex: 2, spacing: 0.62, colonyRadius: 1.6, scaleRange: [0.8, 1.45], suitability: (s) => soil(s) * (edge(s) * (0.25 + 0.7 * patch(s, 4)) + 0.35 * verge(s) * patch(s, 4)) },
       { speciesIndex: 3, spacing: 0.9, colonyRadius: 2.2, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.45 + wet(s) * 0.5) },
-      { speciesIndex: 4, spacing: 7, colonyRadius: 6, suppressesTurf: true, suitability: (s) => (nearTrunk(s.x, s.z, 1.8) || shore(s.x, s.z) < 1.25 ? 0 : soil(s) * canopyAt(s.x, s.z) * (1 - knoll(s)) * 0.6) },
-      { speciesIndex: 5, spacing: 0.36, colonyRadius: 1.5, suitability: (s) => soil(s) * clamp01(canopyAt(s.x, s.z) * 1.6 - 0.4) * (1 - 0.7 * knoll(s)) },
-      { speciesIndex: 6, spacing: 0.75, colonyRadius: 3.4, suppressesTurf: true, suitability: (s) => soil(s) * canopyAt(s.x, s.z) * (0.16 + 0.95 * knoll(s)) },
+      { speciesIndex: row("woodSorrel"), spacing: 0.42, colonyRadius: 1.5, suitability: (s) => soil(s) * clamp01(canopyAt(s.x, s.z) * 1.6 - 0.4) * (1 - 0.7 * knoll(s)) * near(s, 80) },
+      // The wood's edge, from the grass in: campion and cow parsley, nettles and brambles by turns, roses and hazels behind.
+      { speciesIndex: row("cowParsley"), spacing: 0.55, colonyRadius: 4, scaleRange: [0.7, 1.25], suitability: (s) => soil(s) * (s.height > 0.5 ? 1 : 0) * (edge(s) * patch(s, 1) * 1.1 + verge(s) * patch(s, 2) * 1.1) },
+      { speciesIndex: row("redCampion"), spacing: 0.42, colonyRadius: 1.8, scaleRange: [0.95, 1.5], suitability: (s) => soil(s) * (edge(s) * 0.55 + verge(s) * 0.5) * patch(s, 9) },
+      { speciesIndex: row("stingingNettle"), spacing: 0.36, colonyRadius: 2.4, scaleRange: [0.65, 1.3], suppressesTurf: true, suitability: (s) => soil(s) * edge(s) * patch(s, 3) * 1.4 },
+      { speciesIndex: row("bramble"), spacing: 1.1, colonyRadius: 4.5, scaleRange: [0.75, 1.35], suppressesTurf: true, suitability: (s) => soil(s) * (edge(s) * (1 - patch(s, 3)) * 1.2 + 0.14 * canopyAt(s.x, s.z)) },
+      { speciesIndex: row("dogRose"), spacing: 2.2, colonyRadius: 5, scaleRange: [0.8, 1.3], suppressesTurf: true, suitability: (s) => (off(s) > 2.2 ? soil(s) * edge(s) * patch(s, 10) * 1.5 : 0) },
+      { speciesIndex: row("hazelSapling"), spacing: 2.4, colonyRadius: 6, scaleRange: [0.55, 1.35], suppressesTurf: true, suitability: (s) => (off(s) > 2.6 && shore(s.x, s.z) > 1.35 && !nearTrunk(s.x, s.z, 1.6) ? soil(s) * clamp01(canopyAt(s.x, s.z) * 2) * patch(s, 11) * 0.8 * (1 - knoll(s)) : 0) },
+      // Under the crowns: dog's mercury in sheets, ivy round the trunks.
+      { speciesIndex: row("dogsMercury"), spacing: 0.4, colonyRadius: 3.6, scaleRange: [0.7, 1.2], suppressesTurf: true, suitability: (s) => soil(s) * clamp01(canopyAt(s.x, s.z) * 2.4 - 0.4) * patch(s, 12) * (1 - knoll(s)) * 1.9 * near(s, 95) },
+      { speciesIndex: row("groundIvy"), spacing: 0.55, colonyRadius: 3, scaleRange: [0.8, 1.4], suppressesTurf: true, suitability: (s) => soil(s) * canopyAt(s.x, s.z) * ((nearTrunk(s.x, s.z, 2.4) ? 0.9 : 0.1) + 0.9 * (1 - patch(s, 12))) * near(s, 95) },
+      // The path's edge and the meadow: clover trodden low, docks and thistles here and there, daisies in drifts.
+      { speciesIndex: row("whiteClover"), spacing: 0.42, colonyRadius: 1.8, scaleRange: [0.7, 1.2], suitability: (s) => (s.height > 0.4 && !onRock(s.x, s.z) ? clamp01((off(s) + 0.1) / 0.25) * clamp01((1.3 - off(s)) / 0.6) * 0.9 * near(s, 70) : 0) },
+      { speciesIndex: row("oxeyeDaisy"), spacing: 0.5, colonyRadius: 3.2, scaleRange: [0.85, 1.35], suitability: (s) => soil(s) * open(s) * patch(s, 13) * (0.5 * verge(s) + 0.28) * near(s, 80) },
+      { speciesIndex: row("spearThistle"), spacing: 1.6, colonyRadius: 1.4, scaleRange: [0.7, 1.3], suitability: (s) => soil(s) * (open(s) * 0.07 + verge(s) * 0.1) },
+      { speciesIndex: row("broadDock"), spacing: 1.2, colonyRadius: 1.8, scaleRange: [0.7, 1.25], suitability: (s) => soil(s) * clamp01(1 - 3 * canopyAt(s.x, s.z)) * (verge(s) * 0.24 + bank(s, 1.05, 1.3) * 0.16 + open(s) * 0.02) },
+      // The pond: lilies on the water, reedmace with its feet in it, flags along the line, meadowsweet behind them.
+      { speciesIndex: row("waterLily"), spacing: 0.95, colonyRadius: 4, scaleRange: [0.75, 1.2], standsAt: () => 0.004, suitability: (s) => bank(s, 0.55, 0.9) * patch(s, 7) * 1.2 },
+      { speciesIndex: row("reedmace"), spacing: 0.35, colonyRadius: 4.5, scaleRange: [0.75, 1.2], suitability: (s) => bank(s, 0.9, 1.005) * patch(s, 6) * 1.3 },
+      { speciesIndex: row("yellowFlag"), spacing: 0.4, colonyRadius: 2.8, scaleRange: [0.8, 1.2], suitability: (s) => bank(s, 0.965, 1.07) * (0.3 + patch(s, 5)) },
+      { speciesIndex: row("meadowsweet"), spacing: 0.5, colonyRadius: 2.6, scaleRange: [0.75, 1.25], suitability: (s) => bank(s, 1.03, 1.2) * patch(s, 8) * 1.1 },
+      { speciesIndex: row("bilberry"), spacing: 0.75, colonyRadius: 3.4, suppressesTurf: true, suitability: (s) => soil(s) * canopyAt(s.x, s.z) * (0.16 + 0.95 * knoll(s)) },
     ],
   });
 

@@ -1476,8 +1476,8 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let baseShape = clamp(baseRaw + (plume.r - 0.46) * 0.18 * fluidCap * plumeMask, 0.0, 1.0) * vGrad;
   var cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
   // (Tidied: at the edge of a bank single peaks of the noise stand alone, as lumps. They are worn away, and what is left there is thin.)
-  let bankEdge = uni.u[15].y * (1.0 - smoothstep(0.42, 0.86, weather.x));
-  cloud = remap(cloud, bankEdge * 0.3, 1.0, 0.0, 1.0);
+  let bankEdge = uni.u[15].y * (1.0 - smoothstep(0.26, 0.6, weather.x));
+  cloud = remap(cloud, bankEdge * 0.22, 1.0, 0.0, 1.0);
   if (cloud <= 0.002) { return 0.0; }
 
   if (detailMode >= 1) {
@@ -1486,7 +1486,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
     cloud = remap(cloud, erode1 * 0.52 * erosionStr * mix(0.86, 1.0, smoothstep(0.0, 0.45, h)), 1.0, 0.0, 1.0);
   }
   let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
-  return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.7), 0.0, 1.0);
+  return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.6), 0.0, 1.0);
 }
 
 fn computeSunDisc(rd: vec3<f32>) -> vec3<f32> {
