@@ -89,6 +89,11 @@ export interface ScanLook {
   /** Its bark: the set (assets/scans.json) and how much bigger or smaller its pattern is than the scan's (1). */
   bark: string;
   barkScale?: number;
+  /**
+   * How much coarser its furrows are on a trunk of 60 cm radius than on one of 12 (1): ridged bark splits further
+   * apart as the trunk thickens, where a scan has one size. Its limbs keep the scan's.
+   */
+  barkGrow?: number;
   /** Its colour at its foot, where not the species' bark colour (a birch's black foot). */
   barkFoot?: string;
   /** sRGB colour of slender twig bark, including young leaf-bearing shoots. */
@@ -289,7 +294,7 @@ export function bloomShare(look: ScanLook, day: number | null, bloom: number): n
 
 /** The photographs each of the library's species wears, by name. */
 export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
-  Oak: { bark: "oak", leaves: "oak", leafCm: 11, spray: "alternate", perSpray: 9 },
+  Oak: { bark: "oak", barkGrow: 2.4, leaves: "oak", leafCm: 11, spray: "alternate", perSpray: 9 },
   // (The plane's leaf on its long stalk: some 16 cm of blade.)
   Plane: { bark: "platanusFoot", barkScale: 0.85, barkFoot: "#7d7260", upper: { set: "plane", from: 0.012, to: 0.075 }, leaves: "londonPlane", leafCm: 16, spray: "alternate", perSpray: 9 },
   // (Its rough stocking, a few metres, giving way to the smooth mottled stem.)
@@ -308,7 +313,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own leaves, 5–8 cm on a long flattened stalk.)
   "Lombardy poplar": { bark: "poplar", leaves: "poplar", leafCm: 10, spray: "alternate" },
   // (Its own leaves, 8–15 cm and as narrow as they grow; its own netted bark.)
-  "Weeping willow": { bark: "willow", leaves: "willow", leafCm: 15, leafWidth: 1.35, spray: "weeping", hang: 0.94, perSpray: 18 },
+  "Weeping willow": { bark: "willow", barkGrow: 1.7, leaves: "willow", leafCm: 15, leafWidth: 1.35, spray: "weeping", hang: 0.94, perSpray: 18 },
   // (Its own thorny flowering sprigs and knotted dark scaly bark.)
   Hawthorn: { bark: "hawthorn", barkScale: 0.75, leaves: "hawthornSprig", leafCm: 22, spray: "sprays", flowers: "#f5f0e6", flowering: HAWTHORN_FLOWERING },
   // (Its own sprigs, spines and yellow flowers, whole: a twig's end of a few of them, the flowers kept yellow.)
@@ -325,7 +330,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own bark of long fibrous strips, lichened.)
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 26, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionCards: 2, cushionSize: 2.25 },
   // (Its own very thick dark ridged bark, reddish in the furrows.)
-  "Monterey pine": { bark: "montereyPine", leaves: "montereyShoot", leafCm: 32, spray: "tufts", needlesPerFascicle: 3, needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
+  "Monterey pine": { bark: "montereyPine", barkGrow: 1.6, leaves: "montereyShoot", leafCm: 32, spray: "tufts", needlesPerFascicle: 3, needleCm: 12, brush: 1.85, cushionSize: 1.32, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.3, tuftFan: 3 },
   // Proxy scans. Monterey has the furrowed bark, Torrey the long flexible needles.
   "Canary Island pine": { bark: "montereyPine", leaves: "torreyPine", leafCm: 46, spray: "tufts", needlesPerFascicle: 3, needleCm: 24, brush: 1.45, cushionSize: 1.12, tuftPicture: true, tuftShoot: 1.65, tuftFrom: 0.33, tuftFan: 3 },
   // (Its shoot: a stout twig and a brush of needles 20–30 cm long, grey-green and stiff: its tufts laid from its own
@@ -340,17 +345,17 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Queen palm": { bark: "queenPalm", barkScale: 0.85, leaves: "frond", leafCm: 400, spray: "whole" },
   "Coast live oak": { bark: "liveOak", leaves: "liveOak", leafCm: 5, spray: "alternate", perSpray: 12 },
   "California sycamore": { bark: "platanusFoot", barkScale: 0.75, barkFoot: "#6a5e50", upper: { set: "plane", from: 0.015, to: 0.09 }, leaves: "sycamore", leafCm: 20, spray: "alternate", perSpray: 7 },
-  "Sugar maple": { bark: "maple", leaves: "maple", leafCm: 12, spray: "opposite" },
-  "Red oak": { bark: "redOak", leaves: "redOak", leafCm: 17, spray: "alternate" },
+  "Sugar maple": { bark: "maple", barkGrow: 1.6, leaves: "maple", leafCm: 12, spray: "opposite" },
+  "Red oak": { bark: "redOak", barkGrow: 1.6, leaves: "redOak", leafCm: 17, spray: "alternate" },
   // (Its own shoots, soft feathery brushes of fine needles 8–12 cm in fives: its tufts laid from them, `tuftPicture`.)
-  "Eastern white pine": { bark: "whitePine", leaves: "whitePine", leafCm: 26, spray: "tufts", needlesPerFascicle: 5, needleCm: 10, tuftPicture: true },
+  "Eastern white pine": { bark: "whitePine", barkGrow: 2.2, leaves: "whitePine", leafCm: 26, spray: "tufts", needlesPerFascicle: 5, needleCm: 10, tuftPicture: true },
   // (Its own pale flaky scales; its own branch tips, short stiff needles crowded on the twig's upper side.)
   "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays" },
   // (Fourteen European and Pacific Northwest trees and shrubs added 2026-11-25.)
-  Ash: { bark: "ash", leaves: "ash", leafCm: 26, spray: "opposite" },
+  Ash: { bark: "ash", barkGrow: 2, leaves: "ash", leafCm: 26, spray: "opposite" },
   // (Its own flaky bark and five-lobed sycamore maple leaves.)
   "Sycamore maple": { bark: "sycMaple", leaves: "sycMaple", leafCm: 13, spray: "opposite" },
-  "White willow": { bark: "whiteWillow", leaves: "whiteWillow", leafCm: 9, spray: "alternate" },
+  "White willow": { bark: "whiteWillow", barkGrow: 1.7, leaves: "whiteWillow", leafCm: 9, spray: "alternate" },
   "European larch": { bark: "larch", leaves: "larchShoot", leafCm: 24, spray: "sprays" },
   "Small-leaved lime": { bark: "lime", leaves: "lime", leafCm: 6, spray: "alternate" },
   "Western hemlock": { bark: "hemlock", leaves: "hemlockShoot", leafCm: 22, spray: "sprays", hang: 0.45 },
@@ -363,9 +368,9 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Scotch broom": { bark: "gorse", barkScale: 0.55, leaves: "broomSprig", leafCm: 24, spray: "sprays", flowers: "#f2c230", flowering: BROOM_FLOWERING },
   Blackthorn: { bark: "hawthorn", barkScale: 0.7, leaves: "blackthorn", leafCm: 4, spray: "alternate", perSpray: 14 },
   Rowan: { bark: "rowan", barkScale: 0.8, leaves: "rowanSprig", leafCm: 24, spray: "sprays", flowers: "#dc4220", flowering: ROWAN_FRUITING },
-  "Sweet chestnut": { bark: "sweetChestnut", barkScale: 1.05, leaves: "sweetChestnut", leafCm: 18, spray: "alternate" },
-  "Black poplar": { bark: "blackPoplar", barkScale: 1.05, leaves: "blackPoplar", leafCm: 9.5, spray: "alternate" },
-  "Crack willow": { bark: "willow", barkScale: 1.1, leaves: "crackWillow", leafCm: 13, spray: "alternate", leafWidth: 0.85 },
+  "Sweet chestnut": { bark: "sweetChestnut", barkScale: 1.05, barkGrow: 1.6, leaves: "sweetChestnut", leafCm: 18, spray: "alternate" },
+  "Black poplar": { bark: "blackPoplar", barkScale: 1.05, barkGrow: 1.6, leaves: "blackPoplar", leafCm: 9.5, spray: "alternate" },
+  "Crack willow": { bark: "willow", barkScale: 1.1, barkGrow: 1.6, leaves: "crackWillow", leafCm: 13, spray: "alternate", leafWidth: 0.85 },
   "Holm oak": { bark: "holmOak", barkScale: 0.9, leaves: "holmOak", leafCm: 7.5, spray: "alternate", perSpray: 12 },
   // (The magnolia's own big glossy leaves, 13–25 cm, and smooth grey bark; the sweetgum's own star-shaped leaves and
   // corky furrowed bark; and the Leyland cypress's own stringy bark and flat scale sprays.)
