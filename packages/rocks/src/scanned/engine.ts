@@ -252,14 +252,14 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const most = max(side.x, max(side.y, side.z)), least = min(side.x, min(side.y, side.z)), mid = side.x.add(side.y).add(side.z).sub(most).sub(least);
       const w1 = pow(clamp(most.sub(0.5773).div(0.4227), 0, 1), 0.9).add(0.0001), w2 = pow(clamp(mid.sub(0.5773).div(0.4227), 0, 1), 0.9);
       const first = w1.div(w1.add(w2)).toConst();
-      const spread = noise(own.mul(1.9).add(seed.mul(61)) as unknown as Vec3).mul(0.65).add(noise(own.mul(6.1).add(seed.mul(17)) as unknown as Vec3).mul(0.35)).toConst();
+      const slow = noise(own.mul(1.9).add(seed.mul(61)) as unknown as Vec3).toConst(), spread = slow.mul(0.65).add(noise(own.mul(6.1).add(seed.mul(17)) as unknown as Vec3).mul(0.35)).toConst();
       // (Where one side is all there is, the second laying is of the same side, turned a quarter and closer, in patches:
       // no second look at the card, and no tile seen to come again.)
       const alone = smoothstep(0.965, 0.995, first).toConst(), other = float(1).sub(alone.mul(smoothstep(0.42, 0.56, spread))).toConst(), same = alone.greaterThan(0).toConst();
       const quarter = (v: Vec2): Vec2 => vec2(v.y.negate(), v.x).mul(1.27) as unknown as Vec2, picks = (v: Vec3): Vec2 => select(same, quarter(flat(mx, my, v)), flat(sx, sy, v)) as unknown as Vec2;
       const lay = (tile: number, metres: number | Float, shift: number, twice = false) => {
-        // (Pulled about a little by the same slow noise that spreads the lichen.)
-        const k = float(1).div(metres), off = vec2(seed.mul(5.3 + shift).add(spread.mul(0.4)), seed.mul(3.1 + shift).add(shift).sub(spread.mul(0.3))), way = (v: Vec3) => (twice ? picks(v) : flat(sx, sy, v)).mul(k);
+        // (Pulled about a little by a slow noise, in metres: a tenth of its own size at most, or the tile is combed out into streaks.)
+        const k = float(1).div(metres), off = vec2(seed.mul(5.3 + shift).add(slow.mul(0.05).mul(k)), seed.mul(3.1 + shift).add(shift).sub(slow.mul(0.04).mul(k))), way = (v: Vec3) => (twice ? picks(v) : flat(sx, sy, v)).mul(k);
         const one = texture(pic.cover, flat(mx, my, own as unknown as Vec3).mul(k).add(off)).grad(flat(mx, my, px as unknown as Vec3).mul(k), flat(mx, my, py as unknown as Vec3).mul(k)).depth(int(tile)) as unknown as Vec4;
         const two = texture(pic.cover, way(own as unknown as Vec3).add(off)).grad(way(px as unknown as Vec3), way(py as unknown as Vec3)).depth(int(tile)) as unknown as Vec4;
         const a = one.toConst(), b = two.toConst(), share = twice ? select(same, other, first).toConst() : first;
@@ -280,9 +280,11 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
 
       // Grain close by: what a scan of 2 to 4 mm a dot has not got.
       const near = float(1).sub(smoothstep(9, 26, away)).toConst();
-      const grain = lay(GRAIN, 0.34, 0), ratio = grain.all.x.mul(grain.all.x).mul(2.5);
-      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75), float(0.4), isWood))));
-      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42), float(0.26), isWood)));
+      // (Twice: a sheet's dot is 5 mm on a boulder and the tile's crystals under one, and from a step away the gap between shows.)
+      const close = float(1).sub(smoothstep(2.5, 7, away)).mul(float(1).sub(isWood)).toConst();
+      const grain = lay(GRAIN, 0.34, 0), coarse = lay(GRAIN, 1.21, 3), ratio = grain.all.x.mul(grain.all.x).mul(2.5), broad = coarse.all.x.mul(coarse.all.x).mul(2.5);
+      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood))).mul(mix(float(1), broad, close.mul(0.7))));
+      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))));
 
       const n = normalize(turn(q as unknown as Vec4, nOwn as unknown as Vec3)).toVar();
       const bare = n.toConst();
@@ -299,12 +301,12 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const pad = lay(MOSS, clamp(vLong.w.mul(0.7), 0.17, 0.46) as unknown as Float, 2, true), tuft = pad.all.x.toConst();
       const ready = mossAt(own as unknown as Vec3, mix(nWide.y, bare.y, 0.35) as unknown as Float, open as unknown as Float, seed as unknown as Float, clamp(uEnv.x.mul(vOwn.w), 0, 2) as unknown as Float, isWood as unknown as Float)
         .add(wore.mul(smoothstep(0, 0.25, uEnv.x)).mul(0.9)).add(smoothstep(0.45, 0.05, over).mul(0.16)).toConst();
-      const thick = ready.add(tuft.sub(0.5).mul(0.3)).toConst(), moss = smoothstep(0, 0.07, thick).toConst();
+      const thick = ready.add(tuft.sub(0.5).mul(0.3)).toConst(), moss = smoothstep(0, mix(float(0.07), float(0.14), close), thick).toConst();
       const M = COVER.moss, colourOf = vec3(...M.base).add(vec3(...M.first).mul(pad.all.x)).add(vec3(...M.second).mul(pad.all.y));
       const deep = smoothstep(0.02, 0.5, ready).toConst();
       const green = pow(max(colourOf, vec3(0.004)), vec3(2.2)).mul(mix(vec3(1.02, 1.24, 0.78), vec3(0.68, 1.12, 0.74), smoothstep(0.3, 0.68, spread))).mul(mix(float(0.86), float(1.2), deep)).toVar();
       green.assign(mix(vec3(dot(green, vec3(0.2126, 0.7152, 0.0722))), green, 0.88));
-      const nMoss = normalize(turn(q as unknown as Vec4, normalize(vFaces.xyz.add(nOwn.mul(0.35))).add(push(pad).mul(mix(float(0.4), float(1.3), near))) as unknown as Vec3)).toConst();
+      const nMoss = normalize(turn(q as unknown as Vec4, normalize(vFaces.xyz.add(nOwn.mul(0.35))).add(push(pad).mul(mix(float(0.4), float(1), near))) as unknown as Vec3)).toConst();
       // (Its rim rounds over: the slope of how thick it is, as the picture has it.)
       const rise = smoothstep(-0.02, 0.22, thick).mul(0.022).toConst(), ax = dFdx(at).toConst(), ay = dFdy(at).toConst();
       const r1 = cross(ay, nWide), r2 = cross(nWide, ax), det = dot(ax, r1).toConst();
@@ -347,7 +349,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       n.assign(normalize(mix(n, normalize(mix(nWide, n, 0.55)), film)));
 
       const ndl = dot(n, uSun).toConst(), ndv = clamp(dot(n, view), 0.02, 1).toConst();
-      const hollow = mix(open, float(1), moss.mul(0.35)).mul(mix(float(1), tuft.mul(1.0).add(0.27), moss.mul(near))).toConst();
+      const hollow = mix(open, float(1), moss.mul(0.35)).mul(mix(float(1), tuft.mul(0.75).add(0.4), moss.mul(near))).toConst();
       // (What lies deep sees less of the sun as well: a crack is dark though the shadow map is too coarse for it.)
       const deepShade = clamp(max(ndl, 0).add(hollow.mul(hollow).mul(2)).sub(0.75), 0, 1);
       const past = (world.sun ? world.sun(xz, at.y) : float(1)).mul(world.sun3d ? world.sun3d(at as unknown as Vec3, nWide as unknown as Vec3) : float(1)).toConst();
