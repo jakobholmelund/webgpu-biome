@@ -42,6 +42,8 @@ telling("Fetching the trees");
 const pack = new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI).href, file = await fetch(pack);
 if (!file.ok) throw new Error("grove/trees.ctrees is missing: run node tools/cook-grove.mjs");
 const grove = await makeGrove(renderer, clouds, unpackCookedTrees(await openCookedTrees(await file.arrayBuffer())), lightAtHour(DAY.clock, DAY.date), telling);
+// Of 920 trees some hundred are near enough for every leaf: past 12 m theirs give way to plainer ones sooner. (`?twigs=1`: the finest.)
+grove.trees.detail.twigReach = Math.min(1, Math.max(0.05, Number(query.get("twigs")) || 0.7));
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });

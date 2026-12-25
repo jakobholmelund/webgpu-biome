@@ -2,7 +2,7 @@
 // over the gaps. Only the tops of the crowns, one mesh, lit by the same sun and lost in the same air.
 
 import * as THREE from "three/webgpu";
-import { Fn, attribute, cameraPosition, dot, float, max, mix, normalize, positionWorld, smoothstep, texture, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, abs, attribute, cameraPosition, dot, float, max, mix, normalize, positionWorld, smoothstep, texture, vec2, vec3, vec4 } from "three/tsl";
 import { SIDE, heightAt } from "./layout.ts";
 
 type Float = THREE.Node<"float">;
@@ -76,11 +76,18 @@ export function createHills(o: HillsOptions) {
     const clumps = texture(o.noise, p.div(7.5)), leaves = texture(o.noise, p.div(2.1).add(0.37)), wide = texture(o.noise, vec2(here.x, here.z).div(210));
     const away = cameraPosition.distance(here), fine = float(1).sub(smoothstep(250, 700, away));
     const lean = vec3(clumps.r.sub(0.5), clumps.g.sub(0.5).mul(0.5), clumps.b.sub(0.5)).mul(1.5).add(vec3(leaves.r.sub(0.5), 0, leaves.b.sub(0.5)).mul(fine));
-    const n = normalize(normalize((attribute("normal", "vec3") as unknown as Vec3)).add(lean)).toVar();
+    const round = normalize(attribute("normal", "vec3") as unknown as Vec3).toVar();
+    // A crown's edge is leaves, not a line: where it turns from the eye it is holed, and more so once the leaves are down.
+    const fall = smoothstep(0.55, 1, o.turned).mul(float(1).sub(smoothstep(0.69, 0.71, top.y)));
+    const facing = abs(dot(round, normalize(cameraPosition.sub(here))));
+    facing.add(leaves.g.mul(0.7).add(clumps.r.mul(0.5)).sub(0.42)).lessThan(mix(float(0.3), float(0.62), fall).mul(fine.mul(0.75).add(0.25)).mul(smoothstep(0.1, 0.4, top.x))).discard();
+    const n = normalize(round.add(lean)).toVar();
     const spruce = smoothstep(0.69, 0.71, top.y);
     const green = mix(vec3(0.038, 0.082, 0.016), vec3(0.075, 0.125, 0.024), top.y.mul(1.4));
     const gold = mix(vec3(0.34, 0.1, 0.014), vec3(0.42, 0.25, 0.03), top.y.mul(1.4));
-    const leafy = mix(green, gold, smoothstep(0, 0.75, o.turned.add(wide.g.sub(0.5).mul(0.6)).mul(o.turned)));
+    const coloured = mix(green, gold, smoothstep(0, 0.75, o.turned.add(wide.g.sub(0.5).mul(0.6)).mul(o.turned)));
+    // (And what is left of the wood then is the brown and grey of its twigs.)
+    const leafy = mix(coloured, mix(vec3(0.085, 0.062, 0.045), coloured, 0.3), fall);
     const colour = mix(leafy, vec3(0.016, 0.036, 0.016), spruce).mul(clumps.g.mul(0.7).add(0.65));
     // (Dark between the crowns, and where one stands before the light of another.)
     const open = smoothstep(0.05, 0.95, top.x).mul(0.8).add(0.2);

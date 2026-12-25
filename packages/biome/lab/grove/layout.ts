@@ -129,9 +129,10 @@ const SET: readonly (readonly [number, number, string, number, number])[] = [
 
 /** What grows where round the clearing, by the bearing (0 north, east positive): [middle, half width, how much, its tall trees, its young ones]. */
 const STANDS: readonly (readonly [number, number, number, readonly string[], readonly string[]])[] = [
-  [0.62, 0.62, 1, ["pineWide", "pineTall", "pineTall", "pineLow", "birchSlim"], ["birchYoung", "spruceYoung", "rowan"]],
-  [-0.55, 0.6, 1, ["spruceTall", "spruceTall", "spruceTall", "pineTall", "birchTall"], ["spruceYoung", "spruceYoung", "birchYoung"]],
-  [-1.7, 0.75, 1, ["birchWide", "birchTall", "birchSlim", "birchTall", "oakRound"], ["birchYoung", "birchYoung", "oakYoung"]],
+  // (Rowans under the birches, not young birches: far off, a white stem as thin as those is a post.)
+  [0.62, 0.62, 1, ["pineWide", "pineTall", "pineTall", "pineLow", "birchSlim"], ["rowan", "spruceYoung", "rowan"]],
+  [-0.55, 0.6, 1, ["spruceTall", "spruceTall", "spruceTall", "pineTall", "birchTall"], ["spruceYoung", "spruceYoung", "rowan"]],
+  [-1.7, 0.75, 1, ["birchWide", "birchTall", "birchSlim", "birchTall", "oakRound"], ["rowan", "rowan", "oakYoung"]],
   [1.75, 0.62, 1, ["oakRound", "oakTall", "ash", "ash", "oakTall"], ["oakYoung", "rowan", "beechYoung"]],
   [2.75, 0.8, 1, ["beechTall", "beechOld", "beechTall", "beechOld", "ash"], ["beechYoung", "beechYoung", "rowan"]],
 ];
@@ -173,7 +174,8 @@ export function plant(): Placed[] {
     if (Math.hypot((x - 27) / 26, (z - 78) / 24) < 1) continue;
     if (rnd() > 0.06 + 0.94 * smooth(74, 100, r) || rnd() < 0.8 * bump(bearing, 0, -1.9, 0, 0.3, 1) || !allowed(x, z, -2.4)) continue;
     if (out.some((t, i) => Math.hypot(t.x - x, t.z - z) < (i < tall ? 1.7 : 2.6))) continue;
-    const thorn = rnd() < 0.42 - 0.2 * smooth(110, 150, r);
+    // (Only hawthorns out on the birches' open slope: seen across the water, a small bare tree is a pale stem and nothing more.)
+    const thorn = rnd() < (r < 132 && Math.abs(bearing + 1.7) < 0.6 ? 1 : 0.42 - 0.2 * smooth(110, 150, r));
     put(x, z, thorn ? (rnd() < 0.55 ? "thornWide" : "thornLow") : one(standAt(bearing)[4]), 0.62 + 0.5 * rnd(), rnd() * Math.PI * 2);
   }
   return out;
