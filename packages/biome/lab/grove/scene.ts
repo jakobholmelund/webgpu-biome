@@ -23,7 +23,6 @@ type Vec3 = THREE.Node<"vec3">;
 /** Where the wind blows to (x, z) and how fast (m/s). */
 export const WIND = new THREE.Vector3(0.86, 0.51, 2.6);
 /** Early July: the grass in seed, the foxgloves out, the bracken full grown. */
-const DAY = 188;
 
 const CELL = 0.75;
 const N = SIDE / CELL + 1;
@@ -146,6 +145,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const scene = new THREE.Scene();
   const sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
   const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3());
+  const uGrass = uniform(new THREE.Vector3(1, 1, 1)), uTall = uniform(1), uFresh = uniform(0);
   const noise = noiseTexture();
   noise.anisotropy = 8;
   const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 0.95, hazeScaleHeight: 60 });
@@ -212,8 +212,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   if (found.use !== "meshes" || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
   const trees = await createTreesAsync(wood);
   light(trees.environment);
-  trees.environment.day = DAY;
-  trees.environment.leafDay = null;
+  trees.environment.day = first.season.date;
   scene.add(trees.object);
 
   onStep("Sowing the meadow");
@@ -236,8 +235,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   for (const s of sown) s.edgeBlend = 1.1;
   const kinds = speciesMap({ ids: site.ids, ...grid });
   const grass = createGrass({
-    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: sunAt, air }, livingFields: { canopy: true },
-    map: { ...kinds, sample: (xz) => { const g = grassAt(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y }; }, dispose: () => kinds.dispose() },
+    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: sunAt, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true },
+    map: { ...kinds, sample: (xz) => { const g = grassAt(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y.mul(uTall) }; }, dispose: () => kinds.dispose() },
   });
   light(grass.environment);
   grass.look.bare.setRGB(0.12, 0.085, 0.05);
@@ -253,7 +252,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
   });
   light(flora.environment);
-  flora.environment.day = DAY;
+  flora.environment.day = first.season.date;
   scene.add(flora.object);
 
   // The ground: photographs of leaf litter, needles, moss, earth, thatch and pebbles, laid into each other by their heights
@@ -297,7 +296,9 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     const wet = float(1).sub(smoothstep(0.02, 0.4, at.y)).toVar();
     // (A slow change over the whole of it, or a wood's floor is one brown.)
     const slow = texture(noise, turned.div(41)).level(float(0)), tone = slow.r.sub(0.5).mul(0.5).add(1).toVar();
-    const colour = laid.color.mul(tone).mul(mix(float(1), float(0.5), wet)).toVar();
+    // (This autumn's leaves lie gold on last year's.)
+    const gold = smoothstep(0.2, 0.7, share[0]).mul(uFresh).mul(smoothstep(0.35, 0.65, laid.height.add(slow.b.sub(0.5)))).mul(0.7);
+    const colour = laid.color.mul(mix(vec3(1), vec3(1.75, 1.12, 0.55), gold)).mul(tone).mul(mix(float(1), float(0.5), wet)).toVar();
     const sunny = sunAt(xz).toVar();
     const bright = vec3(uSunTint).mul(max(dot(n, uSun), 0)), sky = vec3(uShade).mul(n.y.mul(0.35).add(0.65)).mul(laid.open.mul(0.75).add(0.25));
     const look = normalize(cameraPosition.sub(at)), half = normalize(look.add(uSun)), rough = mix(laid.roughness, float(0.3), wet);
@@ -323,8 +324,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     lies: (xz) => {
       const { share } = lies(xz), f = field(xz), wood = share[0].add(share[1]);
       // (A few blow out onto the path and into the short grass round the wood.)
-      const blown = smoothstep(0.02, 0.35, f.b).mul(step(0.06, f.r)).mul(0.1);
-      return { leaves: share[0].mul(0.95).add(share[1].mul(0.12)).add(blown), twigs: wood.mul(0.5).add(blown.mul(0.6)), cones: share[1].mul(0.4) };
+      const under = smoothstep(0.02, 0.35, f.b).mul(step(0.06, f.r)).toVar(), blown = under.mul(uFresh.mul(0.5).add(0.1));
+      return { leaves: share[0].mul(0.95).add(share[1].mul(0.12)).add(blown), twigs: wood.mul(0.5).add(blown.mul(0.6)), cones: share[1].mul(0.4), over: smoothstep(0.02, 0.3, f.b).mul(float(1).sub(soilAt(xz).r)) };
     },
   });
   light(litter.environment);
@@ -407,6 +408,11 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       uTime.value = seconds = now;
       dawn(hour, false);
       life.update(hour, camera);
+      const { season } = hour;
+      if (season.date !== trees.environment.day) { trees.environment.day = flora.environment.day = season.date; shade.again(); }
+      uGrass.value.set(...season.grass); uTall.value = season.tall; uFresh.value = season.fresh;
+      grass.look.blooms = season.flowers;
+      Object.assign(litter.year, { fresh: season.fresh, falling: season.falling });
       const parts = { trees, rocks, flora, grass, litter };
       const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name); };
       show();
@@ -431,7 +437,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
         show();
       });
       dome.position.copy(camera.position);
-      litter.update(camera);
+      litter.update(camera, seconds);
       if (!off.has("trees")) trees.update(renderer, camera, seconds);
       if (!off.has("rocks")) rocks.update(renderer, camera);
       if (!off.has("flora")) flora.update(renderer, camera, seconds);

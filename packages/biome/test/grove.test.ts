@@ -1,10 +1,11 @@
 // The lab's grove (lab/grove): where its trees stand, and the light of its day. It is planted by rule, so a change to the ground, the
 // pond or the path can put a trunk where nobody wants one.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { FIRST, LAST, OPENS, clockFace, lightAtHour, sunAtHour } from "../lab/grove/hours.ts";
+import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace, lightAtHour, seasonOn, sunAtHour } from "../lab/grove/hours.ts";
 import { SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "../lab/grove/layout.ts";
-import { SKY_PRESETS, mixSkyPresets } from "../src/index.ts";
+import { GROUND_LAYERS, SKY_PRESETS, mixSkyPresets } from "../src/index.ts";
 
 const stand = plant();
 
@@ -60,4 +61,23 @@ test("two skies blend from one to the other, and the presets stay as they are", 
   assert.deepEqual(to, flat(b));
   half.forEach((v, i) => assert.ok(v >= Math.min(from[i], to[i]) - 1e-9 && v <= Math.max(from[i], to[i]) + 1e-9));
   assert.equal(JSON.stringify([a, b]), kept);
+});
+
+test("its year turns: the sun stands lower in October, the grass and the leaves follow the date, and July is as it was", () => {
+  assert.ok(sunAtHour(12.5, 290)[1] < sunAtHour(12.5)[1] - 0.3);
+  const july = seasonOn(SUMMER), october = seasonOn(292), april = seasonOn(YEAR_FIRST);
+  assert.deepEqual([july.turned, july.tall, july.fresh, july.falling, july.flowers, ...july.grass], [0, 1, 0, 0, true, 1, 1, 1]);
+  assert.ok(october.turned > 0.9 && october.falling > 0.9 && !october.flowers && april.tall < 0.6 && april.falling === 0);
+  let before = seasonOn(YEAR_FIRST);
+  for (let date = YEAR_FIRST; date <= YEAR_LAST; date++) {
+    const now = seasonOn(date), numbers = (s: typeof now) => [s.turned, s.tall, s.fresh, s.falling, ...s.grass];
+    numbers(now).forEach((v, i) => assert.ok(v >= 0 && Math.abs(v - numbers(before)[i]) < 0.08, `number ${i} jumps on ${dateFace(date)}`));
+    before = now;
+  }
+  assert.deepEqual([dateFace(1), dateFace(SUMMER), dateFace(290), dateFace(365)], ["1 January", "7 July", "17 October", "31 December"]);
+});
+
+test("the ground's photographs are all there, a colour and a relief to a layer", () => {
+  for (const id of GROUND_LAYERS) for (const kind of ["albedo", "normal"]) assert.ok(existsSync(new URL(`../src/assets/ground/${id}.${kind}.avif`, import.meta.url)), `${id}.${kind}`);
+  assert.ok(existsSync(new URL("../src/assets/ground/leaves.avif", import.meta.url)));
 });

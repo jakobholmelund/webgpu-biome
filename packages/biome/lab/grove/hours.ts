@@ -11,14 +11,18 @@ export const FIRST = 4, LAST = 22.5;
 export const OPENS = 18.58;
 
 const RAD = Math.PI / 180;
-/** Southern Denmark, the first week of July. */
-const LATITUDE = 56 * RAD, TILT = 22.6 * RAD;
+/** Southern Denmark. */
+const LATITUDE = 56 * RAD;
+/** The day of the year the grove opens on, the first week of July, and the ends of its year: the first leaves and the last. */
+export const SUMMER = 188, YEAR_FIRST = 104, YEAR_LAST = 322;
+/** How far north of the equator the sun stands on a day of the year. */
+const tiltOn = (date: number) => 23.505 * Math.sin(((date - 80.5) / 365.25) * Math.PI * 2) * RAD;
 /** The wood's own north lies this far round from the map's, so that the evening sun comes in over the pond. */
 const TURN = -26.2 * RAD;
 
 /** Toward the sun at an hour of the clock (unit length; east +x, south +z). Below the water's level before sunrise and after sunset. */
-export function sunAtHour(clock: number): [number, number, number] {
-  const h = (clock - 1 - 12) * 15 * RAD;
+export function sunAtHour(clock: number, date = SUMMER): [number, number, number] {
+  const TILT = tiltOn(date), h = (clock - 1 - 12) * 15 * RAD;
   const up = Math.sin(LATITUDE) * Math.sin(TILT) + Math.cos(LATITUDE) * Math.cos(TILT) * Math.cos(h);
   const east = -Math.cos(TILT) * Math.sin(h), north = Math.cos(LATITUDE) * Math.sin(TILT) - Math.sin(LATITUDE) * Math.cos(TILT) * Math.cos(h);
   const c = Math.cos(TURN), s = Math.sin(TURN);
@@ -47,31 +51,52 @@ const ROWS: readonly (readonly [number, Light])[] = [
   [-4, { sun: [0, 0, 0], shade: [0.115, 0.145, 0.235], gain: 1.36, sky: 1.5, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
   [-0.8, { sun: [0, 0, 0], shade: [0.2, 0.225, 0.335], gain: 1.26, sky: 2.8, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
   [1, { sun: [0.495, 0.176, 0.061], shade: [0.228, 0.257, 0.369], gain: 1.22, sky: 3.2, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
-  [4, { sun: [1.38, 0.672, 0.276], shade: [0.282, 0.315, 0.428], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
-  [10, { sun: [1.95, 1.274, 0.663], shade: [0.339, 0.383, 0.493], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
-  [22, { sun: [1.95, 1.612, 1.196], shade: [0.414, 0.475, 0.563], gain: 1, sky: 1.7, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
-  [40, { sun: [2.08, 1.898, 1.612], shade: [0.449, 0.51, 0.598], gain: 1.06, sky: 1.65, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
-  [60, { sun: [2.158, 2.028, 1.794], shade: [0.466, 0.528, 0.616], gain: 1.08, sky: 1.6, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
+  [4, { sun: [1.38, 0.672, 0.276], shade: [0.31, 0.347, 0.471], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
+  [10, { sun: [1.95, 1.274, 0.663], shade: [0.407, 0.46, 0.592], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
+  [22, { sun: [1.95, 1.612, 1.196], shade: [0.468, 0.537, 0.636], gain: 1, sky: 1.7, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
+  [40, { sun: [2.08, 1.898, 1.612], shade: [0.485, 0.551, 0.646], gain: 1.06, sky: 1.65, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
+  [60, { sun: [2.158, 2.028, 1.794], shade: [0.494, 0.56, 0.653], gain: 1.08, sky: 1.6, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
 ];
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const between = <T,>(a: T, b: T, t: number): T =>
   (typeof a === "number" ? a + ((b as number) - a) * t : (a as unknown as number[]).map((v, i) => v + ((b as unknown as number[])[i] - v) * t)) as T;
 
+/** What a day of the year has done to the grove: the trees, the ferns and the flowers know the year themselves (webgpu-trees, webgpu-flora). */
+export interface Season {
+  date: number;
+  /** How far the leaves have turned, 0..1. */
+  turned: number;
+  /** What the grass's colour is multiplied by, and how much of its height it has. */
+  grass: Rgb; tall: number;
+  /** The meadow in flower. */
+  flowers: boolean;
+  /** New leaves on the ground, and how many are in the air (0..1). */
+  fresh: number; falling: number;
+}
+export function seasonOn(date: number): Season {
+  const spring = 1 - smooth(116, 158, date), turned = smooth(256, 296, date), late = smooth(290, 322, date);
+  const grass = [0, 1, 2].map((i) => 1 + spring * [-0.1, 0.06, -0.16][i] + turned * [0.1, -0.03, -0.2][i] + late * [0.07, -0.06, -0.06][i]) as unknown as Rgb;
+  return { date, turned, grass, tall: 1 - 0.5 * spring - 0.22 * turned - 0.13 * late, flowers: date > 112 && date < 284, fresh: smooth(262, 304, date), falling: smooth(262, 288, date) * (1 - 0.75 * smooth(306, 322, date)) };
+}
+
 /** The light at an hour of the clock. The mist is the morning's: by evening the ground is too warm for much of it. */
-export function lightAtHour(clock: number): Light & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
-  const toward = sunAtHour(clock), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
+export function lightAtHour(clock: number, date = SUMMER): Light & { season: Season } & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
+  const toward = sunAtHour(clock, date), season = seasonOn(date), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
   const at = Math.min(ROWS.length - 2, Math.max(0, ROWS.findIndex(([d]) => d > degrees) - 1));
   const [d0, a] = ROWS[at], [d1, b] = ROWS[at + 1], t = Math.min(1, Math.max(0, (degrees - d0) / (d1 - d0)));
   const light = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof Light], t)])) as unknown as Light;
-  if (morning) { light.sparks *= 0.15; light.mist = Math.min(1, light.mist * 1.15); } else light.mist *= 0.3;
+  if (morning) { light.sparks *= 0.15; light.mist = Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned); } else light.mist *= 0.3 + 0.7 * season.turned;
   // (The library's low suns are painted for a flight above the clouds. Under them a good part of the day's own blue is kept.)
   const day = SKY_PRESETS["daylight-summer"], low = mixSkyPresets(day, SKY_PRESETS[morning ? "pastel-dawn" : "golden-cumulus"], morning ? 0.3 : 0.4);
   const preset = mixSkyPresets(mixSkyPresets(mixSkyPresets(day, SKY_PRESETS["rose-twilight"], 0.25), low, smooth(-2, 5, degrees)), day, smooth(8, 21, degrees));
   // (The sky's own light is worked out for a sun that is up: past that it is held there, and `sky` and `hue` do the rest.)
   const flat = Math.hypot(toward[0], toward[2]), up = Math.max(Math.sin(1.4 * RAD), toward[1]), out = Math.sqrt(1 - up * up) / flat;
-  return { ...light, toward, degrees, preset, skySun: [toward[0] * out, up, toward[2] * out] };
+  return { ...light, season, toward, degrees, preset, skySun: [toward[0] * out, up, toward[2] * out] };
 }
 
 /** 18.58 as "18:35". */
 export const clockFace = (clock: number) => { const m = Math.round(clock * 60); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/** 188 as "7 July". */
+export const dateFace = (date: number) => { let d = Math.round(date), m = 0; while (m < 11 && d > LENGTHS[m]) d -= LENGTHS[m++]; return `${d} ${MONTHS[m]}`; };

@@ -1,11 +1,11 @@
 // The grove: a small wood round a pond, to walk in. Everything in it is the workspace's own (grove/scene.ts).
-//   ?view=1..6 starts at a set place, ?time=5.5 at an hour of the day (5:30 in the morning).
+//   ?view=1..6 starts at a set place, ?time=5.5 at an hour of the day (5:30 in the morning), ?date=290 on a day of the year (17 October).
 
 import * as THREE from "three/webgpu";
 import { initWebGpuRenderer } from "webgpu-stage";
 import { openCookedTrees, unpackCookedTrees } from "webgpu-trees";
 import { createFinish } from "./grove/finish.ts";
-import { FIRST, LAST, OPENS, clockFace, lightAtHour } from "./grove/hours.ts";
+import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { SHAPES, SIDE, heightAt, shore } from "./grove/layout.ts";
 import { WIND, makeGrove } from "./grove/scene.ts";
 import { type GroveDay, createGroveSky } from "./grove/sky.ts";
@@ -16,10 +16,11 @@ const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
 ];
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
-const DAY: GroveDay = { cover: Number(query.get("cover") ?? 0.5), seed: Number(query.get("sky") ?? 83), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? OPENS))), later: 0 };
+const DAY: GroveDay = { cover: Number(query.get("cover") ?? 0.5), seed: Number(query.get("sky") ?? 83), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? OPENS))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? SUMMER))), later: 0 };
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!, say = document.querySelector<HTMLElement>("#say")!;
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;
+const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = document.querySelector<HTMLOutputElement>("#date")!;
 const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number> };
 const telling = (what: string) => { say.textContent = what; report.steps[what] = Math.round(performance.now()); };
 Object.assign(window, { __grove: report });
@@ -34,12 +35,12 @@ device.addEventListener("uncapturederror", (e) => { report.errors.push((e as GPU
 renderer.toneMapping = THREE.NoToneMapping;
 
 const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHeight), 0.12, 1900);
-const clouds = createGroveSky(renderer, camera, DAY, WIND, lightAtHour(DAY.clock));
+const clouds = createGroveSky(renderer, camera, DAY, WIND, lightAtHour(DAY.clock, DAY.date));
 
 telling("Fetching the trees");
 const file = await fetch(new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI));
 if (!file.ok) throw new Error("grove/trees.ctrees is missing: run node tools/cook-grove.mjs");
-const grove = await makeGrove(renderer, clouds, unpackCookedTrees(await openCookedTrees(await file.arrayBuffer())), lightAtHour(DAY.clock), telling);
+const grove = await makeGrove(renderer, clouds, unpackCookedTrees(await openCookedTrees(await file.arrayBuffer())), lightAtHour(DAY.clock, DAY.date), telling);
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
@@ -83,6 +84,11 @@ slider.addEventListener("keydown", (e) => {
   DAY.clock = Math.min(LAST, Math.max(FIRST, DAY.clock + by));
   showHour();
 });
+const showDate = () => { year.value = String(DAY.date); dateSaid.value = dateFace(DAY.date); year.setAttribute("aria-valuetext", dateSaid.value); };
+year.min = String(YEAR_FIRST);
+year.max = String(YEAR_LAST);
+year.addEventListener("input", () => { DAY.date = Number(year.value); showDate(); });
+showDate();
 play.addEventListener("click", () => letPass(!passing));
 showHour();
 
@@ -166,7 +172,7 @@ const draw = (now: number) => {
     if (DAY.clock > LAST) DAY.clock = FIRST;
     showHour();
   }
-  const hour = lightAtHour(DAY.clock);
+  const hour = lightAtHour(DAY.clock, DAY.date);
   if (!off.has("clouds")) clouds.update(seconds, hour);
   grove.update(camera, seconds, off, hour);
   finish.render(hour, off);
