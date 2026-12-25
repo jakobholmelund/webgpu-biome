@@ -710,7 +710,7 @@ export function createFlora(options: FloraOptions): Flora {
       return true;
     });
   };
-  const scansReady: Promise<boolean> =
+  const classicReady: Promise<boolean> =
     scanRes === false
       ? Promise.resolve(false)
       : acquireFloraScanAtlases(scanRes, currentCells).then((lease) => {
@@ -732,7 +732,7 @@ export function createFlora(options: FloraOptions): Flora {
           placeholdersOwned = false;
           return true;
         });
-  const ready: Promise<boolean> = Promise.all([scansReady, fern.load(scanRes)]).then(([a]) => a);
+  const ready: Promise<boolean> = Promise.all([classicReady, fern.load(scanRes)]).then(([a]) => a);
 
   const uSun = uniform(environment.sun.clone());
   const uSunTint = uniform(environment.sunTint.clone());
