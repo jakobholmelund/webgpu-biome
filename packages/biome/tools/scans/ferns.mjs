@@ -195,7 +195,7 @@ const sheets = {
   sword() {
     const p = key("fern_sword_pinnae.jpg"), r = rows(p), at = (i) => leaflet(p, r[i][0], r[i][1]);
     // (Rows from the bottom up: dead, yellow, then four green ones.)
-    return { green: { a: at(5), b: at(4), c: at(3), d: at(2) }, dead: { a: at(0), b: at(1), c: at(0), d: at(1) }, whole: { frond0: [S.swordSpots(0), S.SWORD_TIP, 0.05], frond1: [S.swordSpots(1), S.SWORD_TIP, 0.05] }, trans: [0.18, 0.46], relief: 3 };
+    return { green: { a: at(5), b: at(4), c: at(3), d: at(2) }, dead: matched({ a: at(0), b: at(1), c: at(0), d: at(1) }, [0.2, 0.118, 0.048], 0.8), whole: { frond0: [S.swordSpots(0), S.SWORD_TIP, 0.05], frond1: [S.swordSpots(1), S.SWORD_TIP, 0.05] }, trans: [0.18, 0.46], relief: 3 };
   },
   royal() {
     const g = { ...matched({ a: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0, x1: 0.56 })) }, [0.095, 0.175, 0.045]), fertile: leaflet(key("royal_fern_frond.png", { ground: "cyan", turn: true, x0: 0.57, x1: 1 })) };

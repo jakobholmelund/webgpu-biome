@@ -222,7 +222,7 @@ function stalk(g: Weave, at: (s: number) => { p: V3; n: V3; b: V3 }, s0: number,
     for (let k = 0; k < sides; k++) {
       const a = sides === 2 ? k * Math.PI : (k / sides) * Math.PI * 2 + Math.PI / 6;
       const d = unit(add(mixV([0, 0, 0], q.b, Math.cos(a)), q.n, Math.sin(a)));
-      row.push(g.v(add(q.p, d, r), sides === 2 ? unit(add(q.n, d, 0.5)) : d, k / sides, s, sOf(s), 0));
+      row.push(g.v(add(q.p, d, r), sides === 2 ? unit(add(q.n, d, 0.5)) : d, k / sides, sOf(s), sOf(s), 0));
     }
     if (i) for (let k = 0; k < (sides === 2 ? 1 : sides); k++) { const j = (k + 1) % sides; g.tri(prev[k], prev[j], row[j]); g.tri(prev[k], row[j], row[k]); }
     prev = row;
@@ -417,7 +417,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
   const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, (tier ? 0.88 : 0.96) + 0.04 * sp.luck);
   for (const { f, w, dead } of stems) for (const sp of blade) {
     const L = sp.len * f.len, path = branch(w, f.len, sp, dead, 0);
-    for (const u of [0.12, 0.37, 0.62, 0.87]) for (const e of [-0.3, 0.3]) { const h = path(u), half = L * sp.wide * 1.2 * (1.05 - 0.8 * u); g.veil.lay(add(h.p, h.l, e * half), (L / 4) * half * 0.4); }
+    for (const u of [0.12, 0.37, 0.62, 0.87]) for (const e of [-0.3, 0.3]) { const h = path(u), half = L * sp.wide * 1.2 * (1.05 - 0.8 * u); g.veil.lay(add(h.p, h.l, e * half), (L / 4) * half * 1.05); }
   }
   stems.forEach(({ f, w, tall, foot, stem, big, dead, az }, i) => {
     const len = f.len, b0: V3 = [Math.sin(az), 0, -Math.cos(az)], share = tall / (tall + len), at = (s: number) => along(w, s), sOf = (s: number) => share + (1 - share) * s;
