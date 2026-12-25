@@ -260,6 +260,7 @@ export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type 
 export {
   ATMOS_CONSTANTS,
   CLOUD_FORMATIONS,
+  SKY_HDR_GAIN,
   type CloudFormationId,
   type CloudFormationSpec,
   type DistantForestEnv,
@@ -335,6 +336,7 @@ export {
   buildGorgeSkylineTable,
   buildHeroGorgeCliffAssemblies,
   buildHeroGorgeRiverRibbon,
+  computeBeerShadowBasis,
   computeSunDirection,
   createEndlessMicroDetail,
   createEndlessTerrainClipmap,
@@ -356,6 +358,7 @@ export {
   queryHeroGorgeFlightCorridor,
   queryHeroGorgeRiver,
   sampleMacroField,
+  sampleSkyViewLutTsl,
   selectBiomeCloudState,
   solveHeroGorgeDemCpu,
   unpackHeroGorgeVoxelBundle,

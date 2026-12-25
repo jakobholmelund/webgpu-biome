@@ -64,7 +64,7 @@ try {
   console.log(JSON.stringify(await run("({steps: __grove.steps, counts: __grove.counts})")));
   await run("document.querySelector('p').style.display = 'none'");
   // --cost: what each part of the scene costs, by leaving it out for a second and a half.
-  if (!failed && process.argv.includes("--cost")) for (const part of ["", "mirror", "grass", "flora", "rocks", "trees", ""]) {
+  if (!failed && process.argv.includes("--cost")) for (const part of ["", "clouds", "mirror", "grass", "flora", "rocks", "trees", ""]) {
     await run(`__grove.off.clear(); __grove.off.add("${part}")`);
     await pause(700);
     const f0 = await run("__grove.frames"), s0 = performance.now();

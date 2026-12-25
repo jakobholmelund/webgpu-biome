@@ -3,10 +3,11 @@
 
 import * as THREE from "three/webgpu";
 import { Fn, pass, vec4 } from "three/tsl";
-import { type LookGrade, createCloudLayer, finishTsl, initWebGpuRenderer } from "webgpu-stage";
+import { type LookGrade, finishTsl, initWebGpuRenderer } from "webgpu-stage";
 import { openCookedTrees, unpackCookedTrees } from "webgpu-trees";
-import { SHAPES, SIDE, SUN, heightAt, shore } from "./grove/layout.ts";
+import { SHAPES, SIDE, heightAt, shore } from "./grove/layout.ts";
 import { WIND, makeGrove } from "./grove/scene.ts";
+import { type GroveDay, createGroveSky } from "./grove/sky.ts";
 
 /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
 const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
@@ -15,8 +16,8 @@ const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
 const EYE = 1.68;
 /** A light hand: a little more depth in the shade and warmth in the sun. */
 const GRADE: LookGrade = { shadow: [-0.008, -0.004, 0.008], light: [0.014, 0.006, -0.012], contrast: 0.14, saturation: 1.05 };
-/** How much of the sky the clouds take, 0..1. */
-const COVER = Number(new URLSearchParams(location.search).get("cover") ?? 0.12);
+const query = new URLSearchParams(location.search);
+const DAY: GroveDay = { cover: Number(query.get("cover") ?? 0.5), seed: Number(query.get("sky") ?? 83), exposure: 1.7, later: 0 };
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const say = document.querySelector<HTMLElement>("#say")!;
@@ -33,10 +34,8 @@ const { renderer, device } = boot;
 device.addEventListener("uncapturederror", (e) => { report.errors.push((e as GPUUncapturedErrorEvent).error.message); });
 renderer.toneMapping = THREE.NoToneMapping;
 
-const sun = new THREE.Vector3(...SUN);
-const clouds = createCloudLayer({ device, origin: [0, 2, 0], extent: 768, offset: [2600, 900] });
-clouds.setTerrain(heightAt);
-clouds.update(0, sun, WIND, COVER);
+const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHeight), 0.12, 1900);
+const clouds = createGroveSky(renderer, camera, DAY, WIND);
 
 telling("Fetching the trees");
 const file = await fetch(new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI));
@@ -46,7 +45,6 @@ report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
 
-const camera = new THREE.PerspectiveCamera(52, 1, 0.12, 1900);
 const seen = pass(grove.scene, camera, { samples: 4 });
 const finish = new THREE.RenderPipeline(renderer, Fn(() => vec4(finishTsl(seen.rgb.mul(1.16), GRADE), 1))());
 finish.outputColorTransform = false;
@@ -54,7 +52,7 @@ finish.outputColorTransform = false;
 // ---- Walking ----
 let yaw = 0, pitch = 0;
 const at = new THREE.Vector2(), step = new THREE.Vector2();
-const asked = Number(new URLSearchParams(location.search).get("view"));
+const asked = Number(query.get("view"));
 const stand = (n: number | readonly number[]) => {
   const [x, z, tx, tz, up] = typeof n === "number" ? VIEWS[(n - 1 + VIEWS.length) % VIEWS.length] : n;
   at.set(x, z);
@@ -63,8 +61,8 @@ const stand = (n: number | readonly number[]) => {
 };
 stand(asked || 1);
 Object.assign(report, { stand, at });
-const off = new Set((new URLSearchParams(location.search).get("off") ?? "").split(","));
-Object.assign(report, { off });
+const off = new Set((query.get("off") ?? "").split(","));
+Object.assign(report, { off, day: DAY });
 const keys = new Set<string>();
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -119,7 +117,7 @@ renderer.setAnimationLoop((now: number) => {
   camera.position.set(at.x, ground + EYE, at.y);
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   camera.updateMatrixWorld();
-  clouds.update(seconds, sun, WIND, COVER);
+  if (!off.has("clouds")) clouds.update(seconds);
   grove.update(camera, seconds, off);
   finish.render();
   report.frames++;

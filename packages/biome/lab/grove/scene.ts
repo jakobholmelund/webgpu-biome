@@ -1,14 +1,15 @@
-// The grove, put together from the workspace's parts: Cambium's trees, the grass, the rocks, the wild plants and the
-// volumetric clouds, all under one sun and one air. layout.ts says where things stand, water.ts is the pond.
+// The grove, put together from the workspace's parts: Cambium's trees, the grass, the rocks and the wild plants, all
+// under one sun and one air. layout.ts says where things stand, sky.ts is the sky and its clouds, water.ts the pond.
 
 import * as THREE from "three/webgpu";
-import { Fn, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, cameraPosition, float, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { ROCK_SPECIES, type RockSiteSample, createRocks, scatterRocks } from "webgpu-rocks";
-import { type CloudLayer, noiseTexture } from "webgpu-stage";
+import { noiseTexture } from "webgpu-stage";
 import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
 import { SCANS, SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "./layout.ts";
+import type { GroveSky } from "./sky.ts";
 import { createPond } from "./water.ts";
 
 type Float = THREE.Node<"float">;
@@ -104,7 +105,7 @@ export function survey() {
   return { stand, rockSpecies, rocks: stones.instances.subarray(0, stones.count * 8), plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field };
 }
 
-export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: CloudLayer, cooked: CookedTreesPack, onStep: (say: string) => void) {
+export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky, cooked: CookedTreesPack, onStep: (say: string) => void) {
   onStep("Setting out the wood");
   await new Promise((r) => setTimeout(r));
   const site = survey();
@@ -217,15 +218,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: CloudLay
 
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1500, 48, 24), new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false }));
   dome.material.colorNode = Fn(() => {
-    const d = normalize(positionLocal), c = clouds.sample(d);
-    // (Round the sun the sky is far brighter than a screen: its strongest channel is rolled off and the others go with
-    // it, so it keeps its colour, and only the very brightest of it turns to the sun's own pale gold.)
-    const raw = sky.skyColor(vec3(d.x, max(d.y, 0.004), d.z)).toVar();
-    const peak = raw.r.max(raw.g).max(raw.b);
-    const gold = mix(vec3(1), vec3(1.05, 0.93, 0.76), pow(max(dot(d, uSun), 0), float(5)));
-    const open = mix(raw.mul(gold).div(max(peak.sub(0.68), 0).mul(1.12).add(1)), vec3(1, 0.93, 0.78), smoothstep(1, 14, peak).mul(0.9));
-    const cloud = mix(vec3(0.34, 0.39, 0.48), vec3(1.16, 1.02, 0.86), smoothstep(0.05, 0.85, c.g.mul(0.8).add(c.b.mul(0.25))));
-    return vec4(mix(open, cloud, c.r.mul(0.94).mul(smoothstep(0.015, 0.14, d.y))), 1);
+    return vec4(clouds.color(normalize(positionLocal)), 1);
   })();
   dome.name = "grove-sky";
   dome.frustumCulled = false;
@@ -248,9 +241,11 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: CloudLay
       if (!off.has("mirror")) pond.reflect(renderer, camera, (eye) => {
         pond.mesh.visible = grass.object.visible = flora.object.visible = false;
         dome.position.copy(eye.position);
+        clouds.mirrored(true);
         trees.update(renderer, eye, seconds, true);
         rocks.update(renderer, eye);
         renderer.render(scene, eye);
+        clouds.mirrored(false);
         pond.mesh.visible = true;
         show();
       });

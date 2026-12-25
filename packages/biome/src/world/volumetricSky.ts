@@ -1743,6 +1743,8 @@ export interface VolumetricSkyUpdateEnv {
   valleyMist?: number;
   windAngleDeg?: number;
   seed?: number;
+  /** Where the sun stands (unit length), when it is not where the preset has it. The shadow basis is then `computeBeerShadowBasis` of the same. */
+  sunDir?: readonly [number, number, number];
 }
 
 export interface VolumetricSkyReflectionState {
@@ -2336,7 +2338,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
 
       const preset = SKY_PRESETS[env.presetId ?? "daylight-summer"];
       const form = CLOUD_FORMATIONS[env.formationId ?? "fair-cumulus"];
-      const sunDir = computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
+      const sunDir = env.sunDir ?? computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
       const bsmBasis = computeBeerShadowBasis(sunDir);
 
       camera.updateMatrixWorld();
@@ -2392,7 +2394,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       uniF32[32] = preset.sunColor[0];
       uniF32[33] = preset.sunColor[1];
       uniF32[34] = preset.sunColor[2];
-      uniF32[35] = (preset.sunElevationDeg * Math.PI) / 180;
+      uniF32[35] = env.sunDir ? Math.asin(clampRange(sunDir[1], -1, 1)) : (preset.sunElevationDeg * Math.PI) / 180;
       uniF32[36] = preset.skyTint[0];
       uniF32[37] = preset.skyTint[1];
       uniF32[38] = preset.skyTint[2];
@@ -2469,7 +2471,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       device.queue.writeBuffer(extraBuf, 0, extraF32.buffer);
 
       const enc = device.createCommandEncoder({ label: "esky-frame" });
-      const medKey = `${preset.id}:${Math.round(env.camWorldY / 25)}`;
+      const medKey = `${preset.id}:${Math.round(env.camWorldY / 25)}${env.sunDir ? `:${sunDir.map((v) => v.toFixed(3)).join()}` : ""}`;
       const needLutBake = !lutBaked || medKey !== lastMediumKey;
       if (needLutBake) {
         lastMediumKey = medKey;
