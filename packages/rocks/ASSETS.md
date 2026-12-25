@@ -44,10 +44,9 @@ cut down, their own light evened out of the colour, and their maps laid afresh; 
 |---|---|
 | `boulderRugged` | "Boulder 01" (`boulder_01`) |
 | `fallenLog` | "Dead Tree Trunk" (`dead_tree_trunk`) |
-| `stump` | "Tree Stump 01" (`tree_stump_01`), its surrounding ground cut away |
 
 **Modelled for this package** by `tools/scanned/bake.py` (Blender): `boulderErratic`, `boulderSplit`, `outcropSlabs`, `stoneAngular`,
-`stoneRound`, `stoneSlab`, `stoneTall`, `cobbles`, `pebbles`, `trunkDown`, `snag`, `branchForked`, `branchShort`. No scan is in these: the
+`stoneRound`, `stoneSlab`, `stoneTall`, `cobbles`, `pebbles`, `trunkDown`, `snag`, `stump`, `branchForked`, `branchShort`. No scan is in these: the
 shape is made by the script, the skin comes from the pictures below. The same pictures, as small tiles, are the moss, lichen, litter and grain
 laid over everything.
 
@@ -65,7 +64,8 @@ older pictures are CC0.
 
 T is "seen straight on, orthographic flat scan filling the whole frame edge to edge, perfectly even overcast light, no cast shadows, no perspective, no vignette, seamless tileable".
 
-**Tried and left out**: the AI-made 3D models (TRELLIS.2) in the same lab folder. From a metre away their stone is smooth and blurred and their roots run together.
+**Tried and left out**: the AI-made 3D models (TRELLIS.2) in the same lab folder. From a metre away their stone is smooth and blurred and their roots run together. Nor are two of the scans there, "Coast Land Rocks 02" (its undersides
+are holes) and "Tree Stump 01" (its wood is wax, without grain).
 
 **To bake them again** (each step needs the one before):
 

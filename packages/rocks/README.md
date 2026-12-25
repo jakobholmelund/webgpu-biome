@@ -91,7 +91,7 @@ To rebuild the scans from their raw inputs, run `node packages/biome/tools/scans
 
 ## Scanned rocks and dead wood
 
-`webgpu-rocks/scanned` is a second way to put stone in a scene, for pictures taken from a metre away: boulders, bedrock, cobbles, fallen trunks, a snag, a stump and broken branches, from photo scans and from models with photographed skin. It is a subpath of its own, so a page that does not import it ships none of its pictures.
+`webgpu-rocks/scanned` is a second way to put stone in a scene, for pictures taken from a metre away: boulders, bedrock, cobbles, fallen trunks, a snag, a stump and broken branches, from two photo scans and from models with skins made from AI-generated pictures. It is a subpath of its own, so a page that does not import it ships none of its pictures.
 
 ```ts
 import { SCANNED, createScannedCollider, createScannedRocks, packScannedRocks, scannedGroup, dice } from "webgpu-rocks/scanned";

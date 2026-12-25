@@ -227,17 +227,6 @@ def log():
     m = scanned("dead_tree_trunk", seat=0.05, skirt=False)
     return dict(high=m, scan=scan_maps("dead_tree_trunk"), grade=dict(mean=0.115, chroma=0.9), credit=POLY + ' ("Dead Tree Trunk")', stuff="wood", wear=0.72)
 
-def stump():
-    def crop(m):
-        # Only the stump and its roots: the ground it was scanned on dives under ours.
-        r = np.hypot(m.p[:, 0] - 0.02, m.p[:, 1] + 0.0)
-        a = np.arctan2(m.p[:, 1], m.p[:, 0])
-        edge = 0.6 + 0.05 * np.sin(3 * a + 1) + 0.03 * np.sin(7 * a)
-        m.p[:, 2] -= 0.3 * np.maximum(0, (r - edge + 0.22) / 0.22) ** 2
-        return m.keep((r < edge + 0.12)[m.t].all(1)).largest(0.2)
-    m = scanned("tree_stump_01", seat=0.26, crop=crop)
-    return dict(high=m, scan=scan_maps("tree_stump_01"), grade=dict(mean=0.115, chroma=0.9), credit=POLY + ' ("Tree Stump 01")', moss=1.0, stuff="wood", wear=0.36)
-
 def stones(count, spread, sizes, seed, sunk=0.35, steps=5, wear=0.3):
     """Loose rounded stones lying side by side, each with the skin of one of sixteen photographed ones."""
     def make():
@@ -505,6 +494,21 @@ def snag():
     parts = [tube(p, [0.27, 0.25, 0.21, 0.19, 0.175, 0.15], 83, sides=190, per=0.0085, tile_=0.62, deep=0.012, lumps=((7, 0.05), (2.4, 0.10)), shape=shape, bare=0.34, torn=2.3, ease=300)]
     parts += [tube(q, r, 70 + k, sides=48, per=0.009, tile_=0.4, deep=0.004, bare=0.6) for k, (q, r) in enumerate(stubs(p[2:], 3, 21, 0.036, 0.34))]
     return dict(high=packed(parts, wider=2), colour=lambda r: barked(r, 0.62), grade=dict(mean=0.095, chroma=0.95, contrast=1.15), credit=MADE, stuff="wood", mapped=True, wear=0.95)
+
+
+def stump():
+    # An old stump: the tree broke off at the knee, its heart has gone, and its roots run out over the ground.
+    rng = np.random.default_rng(9)
+    p = np.array([(0, 0, -0.16), (0, 0, 0.0), (0.005, 0.01, 0.15), (0.015, 0.01, 0.3), (0.02, 0.0, 0.42)])
+    roots = [(k / 7 * 6.28 + 0.5 * rng.random(), 0.15 + 0.13 * rng.random(), 0.5 + 0.95 * rng.random()) for k in range(7)]
+    def shape(a, x):
+        z = np.maximum(x - 0.16, -0.03); fin = 0
+        for a_, w_, h_ in roots:
+            d_ = ((a - a_ - 0.5 * (0.2 - z) * (1 if h_ > 1 else -1) + math.pi) % (2 * math.pi)) - math.pi
+            fin = np.maximum(fin, h_ * np.exp(-(d_ / (w_ * (1 + 2.2 * np.maximum(z, 0)))) ** 2))
+        return 1 + np.exp(-(z + 0.03) / 0.12) * (0.08 + 1.05 * fin) + np.exp(-np.maximum(z, 0) / 0.35) * 0.16 * fin + 0.05 * np.cos(2 * a + 1)
+    parts = [tube(p, [0.33, 0.31, 0.275, 0.255, 0.245], 84, sides=300, per=0.006, tile_=0.62, deep=0.012, lumps=((8, 0.05), (2.6, 0.08)), shape=shape, bare=0.3, torn=0.55, ease=60)]
+    return dict(high=packed(parts), colour=lambda r: barked(r, 0.62), grade=dict(mean=0.095, chroma=0.95, contrast=1.15), credit=MADE, stuff="wood", mapped=True, wear=0.72)
 
 
 #: sheet: (side in dots, [(thing, source, x, y, w, h in shares of the sheet, triangles by level, how far the first may lie from the scan (m), map)])
