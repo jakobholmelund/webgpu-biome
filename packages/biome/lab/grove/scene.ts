@@ -11,7 +11,7 @@ import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, crea
 import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
 import type { lightAtHour } from "./hours.ts";
 import { createLife } from "./life.ts";
-import { SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
+import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
 import { createShade } from "./shade.ts";
 import type { GroveSky } from "./sky.ts";
 import { createPond } from "./water.ts";
@@ -148,7 +148,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3());
   const noise = noiseTexture();
   noise.anisotropy = 8;
-  const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 1.5, hazeScaleHeight: 60 });
+  const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 0.95, hazeScaleHeight: 60 });
   const air = (col: Vec3, at: Vec3): Vec3 => sky.air(col, at);
   const lit: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3 }[] = [], airFor = new THREE.Vector3();
   /** Give everything the hour's light. */
@@ -197,7 +197,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
 
   onStep("Raising the trees");
-  const species = SPECIES.map((n) => ALL_SPECIES.find((s) => s.name === n)!);
+  const species = SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; });
   const keys = cooked.variants.map((v) => v.key);
   const wood: TreesOptions = {
     species, look: "real", growthModel: "cambium", cooked, shapes: "pack",
@@ -228,7 +228,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     { flower: "buttercup", perM2: 20, cover: 0.32, site: -0.3, where: "drifts" }, { flower: "redClover", perM2: 13, cover: 0.2, site: 0, where: "drifts" },
     { flower: "oxeye", perM2: 15, cover: 0.24, site: 0.1, where: "drifts" }, { flower: "plantain", perM2: 7, cover: 0.3, site: 0, where: "drifts" }] });
   Object.assign(sown[2], { color: "#8c9560", density: 1, clump: 0.7, seedShare: 0.24, variation: 0.3 });
-  Object.assign(sown[4], { name: "Hay meadow in seed", color: "#7b8650", height: 0.52, heightSpread: 0.85, variation: 0.36, dry: 0.2, seedShare: 0.34, density: 0.75, seedTint: [1.55, 1.24, 0.98], patchKind: "blotches", patch: 0.3, patchSize: 4, patchSite: 0.3, patchTint: [1.24, 1.08, 0.82], patchTall: 0.86, mosaic: 0.24, mosaicSize: 2, blooms: [
+  Object.assign(sown[4], { name: "Hay meadow in seed", color: "#6f8450", height: 0.52, heightSpread: 0.85, variation: 0.36, dry: 0.2, seedShare: 0.34, density: 0.75, seedTint: [1.55, 1.24, 0.98], patchKind: "blotches", patch: 0.3, patchSize: 4, patchSite: 0.3, patchTint: [1.14, 1.05, 0.86], patchTall: 0.86, mosaic: 0.24, mosaicSize: 2, blooms: [
     { flower: "oxeye", perM2: 17, cover: 0.34, site: 0.1, where: "drifts" }, { flower: "knapweed", perM2: 12, cover: 0.3, site: 0, where: "drifts" },
     { flower: "yarrow", perM2: 8, cover: 0.22, site: 0.2, where: "drifts" }, { flower: "catsear", perM2: 9, cover: 0.2, site: 0.4, where: "drifts" }] });
   Object.assign(sown[5], { name: "Wood grass", color: "#567239", height: 0.2, heightSpread: 0.7, variation: 0.3, density: 0.62, dry: 0.12, splay: 1.2, droop: 1.5, clump: 1, seedShare: 0, blooms: [

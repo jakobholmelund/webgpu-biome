@@ -46,12 +46,12 @@ const ROWS: readonly (readonly [number, Light])[] = [
   [-8, { sun: [0, 0, 0], shade: [0.055, 0.075, 0.13], gain: 1.5, sky: 0.7, hue: 0.95, dusk: 1, beams: 0, mist: 0.5, sparks: 1 }],
   [-4, { sun: [0, 0, 0], shade: [0.115, 0.145, 0.235], gain: 1.36, sky: 1.5, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
   [-0.8, { sun: [0, 0, 0], shade: [0.2, 0.225, 0.335], gain: 1.26, sky: 2.8, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
-  [1, { sun: [0.45, 0.16, 0.055], shade: [0.235, 0.265, 0.38], gain: 1.22, sky: 3.2, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
-  [4, { sun: [1.15, 0.56, 0.23], shade: [0.3, 0.335, 0.455], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
-  [10, { sun: [1.5, 0.98, 0.51], shade: [0.385, 0.435, 0.56], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
-  [22, { sun: [1.5, 1.24, 0.92], shade: [0.47, 0.54, 0.64], gain: 1, sky: 1.7, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
-  [40, { sun: [1.6, 1.46, 1.24], shade: [0.51, 0.58, 0.68], gain: 1.06, sky: 1.65, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
-  [60, { sun: [1.66, 1.56, 1.38], shade: [0.53, 0.6, 0.7], gain: 1.08, sky: 1.6, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
+  [1, { sun: [0.495, 0.176, 0.061], shade: [0.228, 0.257, 0.369], gain: 1.22, sky: 3.2, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
+  [4, { sun: [1.38, 0.672, 0.276], shade: [0.282, 0.315, 0.428], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
+  [10, { sun: [1.95, 1.274, 0.663], shade: [0.339, 0.383, 0.493], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
+  [22, { sun: [1.95, 1.612, 1.196], shade: [0.414, 0.475, 0.563], gain: 1, sky: 1.7, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
+  [40, { sun: [2.08, 1.898, 1.612], shade: [0.449, 0.51, 0.598], gain: 1.06, sky: 1.65, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
+  [60, { sun: [2.158, 2.028, 1.794], shade: [0.466, 0.528, 0.616], gain: 1.08, sky: 1.6, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
 ];
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };

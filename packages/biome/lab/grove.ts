@@ -12,7 +12,7 @@ import { type GroveDay, createGroveSky } from "./grove/sky.ts";
 
 /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
 const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
-  [13, 41, 17, -20, 5], [35, 33, 24, 18, 7], [-27, 27, -42, -8, 6], [18, -38, 48, -60, 8], [24, -19, -30, 8, 0], [-49, -6, 20, 6, 1],
+  [20, 30, 4, 8, 1], [36, 34, 24, 20, 3], [33, 90, 14, 50, 1], [-34, 27, -20, 0, 2], [50, -44, 20, -10, -6], [2, 42, -14, 28, -4],
 ];
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
