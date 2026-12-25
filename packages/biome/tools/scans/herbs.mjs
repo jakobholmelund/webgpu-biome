@@ -56,7 +56,7 @@ const SHEETS = {
     ["leafNettleA", "herb_nettle_leaf", 0, [0, 0, 256, 256], { tint: [1.6, 1.5, 1.05] }],
     ["leafNettleB", "herb_nettle_leaf", 1, [256, 0, 256, 256], { tint: [1.6, 1.5, 1.05] }],
     ["nettleTassel", "herb_nettle_tassel", "all", [0, 256, 256, 256], { tint: [0.5, 0.68, 0.5] }],
-    ["nettleSide", "herb_nettle_side", "all", [256, 256, 128, 256], { tint: [0.8, 1.05, 0.8] }],
+    ["nettleSide", "herb_nettle_side", "all", [256, 256, 128, 256], { tint: [0.54, 0.74, 0.5] }],
   ],
   foxglove: [
     ["leafFoxglove", "foxglove_leaf", "all", [0, 0, 128, 256], {}],
@@ -104,7 +104,7 @@ const SHEETS = {
     ["leafThistle", "herb_thistle_leaf", "all", [256, 256, 256, 256], { tint: [1.1, 1.2, 1.0] }],
   ],
   dock: [
-    ["dockSpike", "herb_dock_spike", "all", [0, 0, 128, 512], { tint: [0.78, 0.98, 0.9] }],
+    ["dockSpike", "herb_dock_spike", "all", [0, 0, 128, 512], { tint: [0.86, 1.18, 0.98] }],
     ["leafDock", "herb_dock_leaf", "all", [128, 0, 256, 512], { tint: [0.68, 0.8, 0.66] }],
   ],
 };

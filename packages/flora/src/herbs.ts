@@ -139,14 +139,14 @@ class Pen {
     return p;
   }
 
-  /** A flower head seen from above: a small sheet over `at` facing `n`, its middle `rise` higher than its rim. */
-  dome(at: V3, n: V3, half: number, rise: number, cell: HerbCellName, spin = 0, grid = 2) {
+  /** A flower head seen from above: a small sheet over `at` facing `n`, its middle `rise` higher than its rim. `round` lights it as the ball of small flowers it is, however flat the sheet. */
+  dome(at: V3, n: V3, half: number, rise: number, cell: HerbCellName, spin = 0, grid = 2, round = rise / half) {
     const a = squared(n, [Math.cos(spin), 0, Math.sin(spin)]), b = cross(n, a), rows: number[][] = [];
     for (let j = 0; j <= grid; j++) {
       const row: number[] = [];
       for (let i = 0; i <= grid; i++) {
         const x = (i / grid) * 2 - 1, y = (j / grid) * 2 - 1, d = Math.min(1, (x * x + y * y) / 1.4);
-        row.push(this.point(add(add(add(at, a, x * half), b, -y * half), n, rise * (1 - d) - rise * 0.5), unit(add(add(n, a, x * rise / half), b, -y * rise / half)), cell, (x + 1) / 2, (y + 1) / 2));
+        row.push(this.point(add(add(add(at, a, x * half), b, -y * half), n, rise * (1 - d) - rise * 0.5), unit(add(add(n, a, x * round), b, -y * round)), cell, (x + 1) / 2, (y + 1) / 2));
       }
       if (j) for (let i = 0; i < grid; i++) this.face(rows[j - 1][i], row[i], rows[j - 1][i + 1], rows[j - 1][i + 1], row[i], row[i + 1]);
       rows.push(row);
@@ -249,8 +249,9 @@ const umbel: Grower = (pen, rnd, tier) => {
         const end = add(add(add(h.at, a, Math.cos(q) * out * h.r), b, Math.sin(q) * out * h.r), h.n, high), n = unit(add(h.n, add([0, 0, 0], unit(add(end, h.at, -1))), 0.8));
         pen.shade = HERB_SHADE.stem;
         pen.band([h.at, end], () => 0.0006, "stemUmbel");
-        pen.shade = HERB_SHADE.flower;
-        pen.dome(end, n, h.r * (0.3 + 0.05 * Math.sin(k * 3.7)), 0, "umbellet", q, 1);
+        pen.shade = HERB_SHADE.flower; pen.tone = 0.5 + 0.5 * Math.sin(k * 7.3 + h.spin);
+        pen.dome(end, n, h.r * (0.3 + 0.05 * Math.sin(k * 3.7)), 0, "umbellet", q, 1, 0.85);
+        pen.tone = h.tone;
       }
     } else {
       pen.shade = HERB_SHADE.flower;
@@ -493,13 +494,14 @@ const lily: Grower = (pen, rnd, tier) => {
   for (let f = 0; f < flowers; f++) {
     const a = rnd() * TAU, d = 0.12 + 0.36 * rnd(), at: V3 = [Math.cos(a) * d, 0.012, Math.sin(a) * d], tilt = unit([Math.cos(a) * 0.15, 1, Math.sin(a) * 0.15]);
     pen.tone = rnd() * 0.7; pen.phase = 0; pen.sway = 0; pen.shade = HERB_SHADE.flower;
-    if (tier) { pen.dome(add(at, UP, 0.022), tilt, 0.062, -0.02, "lilyFlower", a, tier === 1 ? 2 : 1); continue; }
-    for (const [count, up, long, wide] of [[8, 0.12, 0.062, 0.024], [8, 0.5, 0.057, 0.022], [7, 0.88, 0.048, 0.019], [5, 1.2, 0.036, 0.014]]) for (let q = 0; q < count; q++) {
+    const rings = [[[8, 0.12, 0.062, 0.024], [8, 0.5, 0.057, 0.022], [7, 0.88, 0.048, 0.019], [5, 1.2, 0.036, 0.014]], [[7, 0.25, 0.062, 0.032], [6, 0.8, 0.054, 0.03]], [[5, 0.62, 0.064, 0.048]]][tier];
+    for (const [count, up, long, wide] of rings) for (let q = 0; q < count; q++) {
       const y = a + (q / count) * TAU + up * 1.7;
-      pen.leaf(add(at, toward(y, 0), 0.006), toward(y, up), add(UP, toward(y, 0), -0.6), { long, wide, cell: "lilyPetal", seg: 3, cols: 2, curl: -0.55, fold: 0.42 });
+      pen.leaf(add(at, toward(y, 0), 0.006), toward(y, up), add(UP, toward(y, 0), -0.6), { long, wide, cell: "lilyPetal", seg: tier ? 1 : 3, cols: tier ? 1 : 2, curl: -0.55, fold: 0.42 });
     }
+    if (tier === 2) continue;
     pen.shade = HERB_SHADE.heart;
-    pen.dome(add(at, UP, 0.024), tilt, 0.019, 0.012, "lilyHeart", 0);
+    pen.dome(add(at, UP, 0.024), tilt, 0.019, 0.012, "lilyHeart", 0, tier ? 1 : 2);
   }
 };
 

@@ -46,7 +46,7 @@ export const HERB_CELLS = {
   "leafNettleA": {"sheet":"nettle","x":0,"y":256,"w":256,"h":256,"aspect":0.486,"mean":[0.0988,0.1569,0.0332]},
   "leafNettleB": {"sheet":"nettle","x":256,"y":256,"w":256,"h":256,"aspect":0.499,"mean":[0.0994,0.1583,0.034]},
   "nettleTassel": {"sheet":"nettle","x":0,"y":0,"w":256,"h":256,"aspect":0.47,"mean":[0.2546,0.2834,0.1139]},
-  "nettleSide": {"sheet":"nettle","x":256,"y":0,"w":128,"h":256,"aspect":0.685,"mean":[0.1325,0.1941,0.0586]},
+  "nettleSide": {"sheet":"nettle","x":256,"y":0,"w":128,"h":256,"aspect":0.685,"mean":[0.0894,0.1368,0.0366]},
   "leafClover": {"sheet":"floor","x":0,"y":256,"w":256,"h":256,"aspect":1.153,"mean":[0.1001,0.1852,0.0197]},
   "cloverFlower": {"sheet":"floor","x":256,"y":256,"w":128,"h":256,"aspect":0.752,"mean":[0.4669,0.4115,0.2719]},
   "leafMercuryA": {"sheet":"floor","x":0,"y":0,"w":128,"h":256,"aspect":0.419,"mean":[0.1277,0.2035,0.0321]},
@@ -63,7 +63,7 @@ export const HERB_CELLS = {
   "meadowsweet": {"sheet":"meadow","x":0,"y":0,"w":256,"h":256,"aspect":0.761,"mean":[0.3917,0.3786,0.2599]},
   "thistleHead": {"sheet":"meadow","x":256,"y":256,"w":128,"h":128,"aspect":0.666,"mean":[0.2235,0.1432,0.1689]},
   "leafThistle": {"sheet":"meadow","x":256,"y":0,"w":256,"h":256,"aspect":0.599,"mean":[0.1127,0.145,0.0397]},
-  "dockSpike": {"sheet":"dock","x":0,"y":0,"w":128,"h":512,"aspect":0.293,"mean":[0.205,0.0628,0.0314]},
+  "dockSpike": {"sheet":"dock","x":0,"y":0,"w":128,"h":512,"aspect":0.293,"mean":[0.2261,0.0757,0.0341]},
   "leafDock": {"sheet":"dock","x":128,"y":0,"w":256,"h":512,"aspect":0.568,"mean":[0.1036,0.1698,0.0314]},
   "roseSpray": {"sheet":"shrub","x":128,"y":0,"w":128,"h":256,"aspect":0.662,"mean":[0.1018,0.1642,0.0305]},
 } as const satisfies Record<string, HerbCell>;
