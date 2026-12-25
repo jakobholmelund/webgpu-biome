@@ -32,9 +32,9 @@ test("Run 57: GENE_SCHEMA strictly 121 loci and simulate.ts stays zero-hack", ()
   assert.equal(/\bdna\.twigForm\b/.test(simSrc), false, "simulate.ts must not inspect dna.twigForm");
 });
 
-test("Run 57: all 52 non-palm species sit inside [0.98, 1.06]x matureHeight and round-trip canonically", () => {
+test("Run 57: all 54 non-palm species sit inside [0.98, 1.06]x matureHeight and round-trip canonically", () => {
   const nonPalm = ALL_SPECIES.filter((s) => s.architecture !== "palm");
-  assert.equal(nonPalm.length, 52);
+  assert.equal(nonPalm.length, 54);
   for (const sp of nonPalm) {
     assert.ok(sp.dna, `Missing DNA for ${sp.name}`);
     const dec = decodeCambiumDna(sp.dna);

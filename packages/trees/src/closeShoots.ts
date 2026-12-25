@@ -14,7 +14,7 @@ export interface ShootDetail {
   needlesPerFascicle?: ScanLook["needlesPerFascicle"];
   paired: boolean;
   /** The photographed sprig has a main shoot and shorter leafy laterals. */
-  branched?: { reach: number; perSpray?: number };
+  branched?: { reach: number; perSpray?: number; gather?: number };
   hang: number;
 }
 
@@ -258,7 +258,7 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
   }
 
   if (detail.branched) {
-    const { perSpray } = detail.branched;
+    const { perSpray, gather } = detail.branched;
     const fill = (twig: (t: number) => Point, axis: Point, span: number, main: boolean, start: number, twist: number) => {
       const side = normalTo(axis), up = normalized(cross(axis, side));
       const middle = twig(0.54);
@@ -270,7 +270,7 @@ export function closeShoot(b: Builder, detail: ShootDetail, root: Point, tangent
         const dir = normalized(along.map((v, i) => v * Math.cos(angle) + outward[i] * Math.sin(angle)
           - (i === 1 ? 0.12 + 0.18 * rand(k + 121) : 0)));
         blade(twig(t), dir, size, 0.34 * Math.sin(around) + 0.62 * (rand(k + 122) - 0.5));
-      });
+      }, gather);
     };
     fill(stem, direction, stemLength, true, 600, phase);
     for (let j = 0; j < 2; j++) {

@@ -3494,6 +3494,11 @@ export class TreeArena {
       const v = this.budVigor[bi];
       const isForkNode = tBud[nd] === 0 && firstChild[nd] === -1;
       const isRelayBud = this.budRelay[bi] !== 0;
+      // Nothing sprouts from the side of a stem that is to stay clear, from a fresh bud or from old bark.
+      if (dna.boleFloor && ordArr[nd] === 0 && firstChild[nd] !== -1 && py[nd] - origY < dna.boleFloor * dna.matureHeight) {
+        this.budAlive[bi] = 0;
+        continue;
+      }
       const inScaffold =
         ordArr[nd] === 0 &&
         !isWhorledPhyllo &&

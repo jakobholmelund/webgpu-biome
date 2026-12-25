@@ -1,5 +1,7 @@
-export { CLUSTER_BONES_PER_TREE, DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ClusterWindBridge, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, checkDetail, clearTreeCaches, cookTrees, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
-export { COOKED_TREES_MAGIC, COOKED_TREES_VERSION, type CookTreesOptions, type CookedGeometryData, type CookedTreesPack, type CookedVariantEntry, isCookedTrees, packCookedTrees, unpackCookedTrees } from "./cooked.ts";
+export { CLUSTER_BONES_PER_TREE, DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ClusterWindBridge, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, type CookedCheck, checkCooked, checkDetail, clearTreeCaches, cookTrees, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { COOKED_TREES_MAGIC, COOKED_TREES_VERSION, type CookTreesOptions, type CookedGeometryData, type CookedTreesPack, type CookedVariantEntry, type ShapeCard, isCookedTrees, packCookedTrees, unpackCookedTrees } from "./cooked.ts";
+export { type CrownSize, type GrownWarning, type SizeCheck, type SizeWarning, checkGrownSize, checkTreeSize, grownSizeOf } from "./sizes.ts";
+export { isSqueezedTrees, openCookedTrees, squeezeCookedTrees } from "./squeeze.ts";
 export { TREES_VERSION, clearStoredTrees } from "./store.ts";
 export { type BakedPineShootsOptions, type BakedPineShootsStats, isBakedPineSpecies } from "./bakedPineShoots.ts";
 export {
@@ -29,7 +31,7 @@ export { OCCLUSION_MODES, type OcclusionMode } from "./hiz.ts";
 export { type ImpostorOptions } from "./impostor.ts";
 export { ATMOSPHERE_RANGES, type Atmosphere, type AtmosphereOptions, DEFAULT_ATMOSPHERE, checkAtmosphere, createAtmosphere, evalAerialPerspective, evalSkyScattering } from "./atmosphere.ts";
 export { type GpuScatter, type GpuScatterOptions, type ScatterBiome, type ScatterOptions, createGpuScatter, scatterTrees } from "./scatter.ts";
-export { AGE_OLD, AGE_YOUNG, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
+export { AGE_OLD, AGE_YOUNG, CROWN_DEEPEST, LIFE_STAGE_KEYS, type LifeStage, type LifeStageKey, habitAt, leastCrownRadius, lifeStageSizes, narrownessOf, youthOf } from "./age.ts";
 export { type TreeSpeciesPhenology, evalTreeSpeciesPhenology, isDeciduousTree } from "./phenology.ts";
 export { pruneCambiumTree } from "./cambium/prune.ts";
 export { type TreeForm, forkHeight, formOf, formsVary, growTree, stemsAt } from "./grow.ts";
@@ -66,7 +68,7 @@ export {
 } from "./skeletonRig.ts";
 export { TREE_GROWTH_MODELS, type Clumps, type CrownOverride, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, crownEllipsoid, crownOutline, crownProfile, insideCrown } from "./tree.ts";
 export { fitToWorld } from "./light.ts";
-export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type Variant, type VariantOptions, courseTrees, packTrees, planVariants } from "./variants.ts";
+export { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_FIELDS, TREE_STRIDE, type TreeInstance, type TreeShape, type Variant, type VariantOptions, courseTrees, packTrees, planVariants, sizeOf, standOver } from "./variants.ts";
 export {
   GUST_ADVECT_RATE,
   GUST_WAVELENGTH_M,

@@ -1532,6 +1532,8 @@ function buildWoodPieces(
             idx === 1 ||
             idx === footEnd ||
             chainSamples[idx].breakBefore ||
+            // (The last before a break too: the next tube starts there, and the trunk stopped short of it.)
+            chainSamples[idx + 1]?.breakBefore ||
             Math.abs(h - 1.4) < 0.06 ||
             h - lastFarH >= 0.28;
           if (mustKeep) {

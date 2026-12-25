@@ -36,6 +36,11 @@ export interface CambiumDna {
   rimHang?: number;
   /** Not a gene, and never encoded: the height, a share of the tree's, that no wood is hung under by `rimHang`. */
   rimFloor?: number;
+  /**
+   * Not a gene, and never encoded: the height, a share of the tree's, under which its stem, or any of its stems, bears
+   * no limb. A stem that has shed its lowest limbs up to the crown base asked for does not grow new ones under it.
+   */
+  boleFloor?: number;
   matureHeight: number;
   matureYears: number;
 

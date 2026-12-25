@@ -223,3 +223,9 @@ bases trimmed into a pineapple shape".
 | holm-oak-ages | Holm oak (*Quercus ilex*) | sapling to mature lineup (regenerated 2026-12-02 via OpenAI ImageGen 2) |
 | subalpine-fir | Subalpine fir (*Abies lasiocarpa*) | evergreen 4 views: tee, 60m, under, foot (generated 2026-11-29 via `agy`) |
 | subalpine-fir-ages | Subalpine fir (*Abies lasiocarpa*) | sapling to mature lineup (generated 2026-11-29 via `agy`) |
+| bigleaf-maple | Bigleaf maple (*Acer macrophyllum*) | made 2026-12-25 with Nano Banana 3 in Antigravity |
+| bigleaf-maple-bare | Bigleaf maple (*Acer macrophyllum*) | winter, leafless |
+| bigleaf-maple-ages | Bigleaf maple (*Acer macrophyllum*) | sapling to mature lineup |
+| bigleaf-maple-ages-bare | Bigleaf maple (*Acer macrophyllum*) | winter, leafless sapling to mature lineup |
+| pacific-madrone | Pacific madrone (*Arbutus menziesii*) | made 2026-12-25 with Nano Banana 3 in Antigravity |
+| pacific-madrone-ages | Pacific madrone (*Arbutus menziesii*) | sapling to mature lineup |

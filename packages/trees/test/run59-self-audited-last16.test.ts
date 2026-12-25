@@ -119,9 +119,9 @@ test("Run 59: open-shelf pinePlate, denseColumn fastigiate, and shrubMound multi
   assert.ok(minTwigY <= goSp.height * 0.35, `Expected ground-hugging shrub twigs, got minY=${minTwigY.toFixed(2)}m`);
 });
 
-test("Run 59: 52/52 legacy species grow deterministically with 0 NaNs and valid pipe-model radii", () => {
+test("Run 59: 54/54 species grow deterministically with 0 NaNs and valid pipe-model radii", () => {
   const nonPalm = ALL_SPECIES.filter((s) => s.architecture !== "palm");
-  assert.equal(nonPalm.length, 52);
+  assert.equal(nonPalm.length, 54);
   for (const sp of nonPalm) {
     const t = growCambiumTree(sp, { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius }, 61823047);
     assert.ok(t.skeleton.count > 4, `${sp.name} empty skeleton`);

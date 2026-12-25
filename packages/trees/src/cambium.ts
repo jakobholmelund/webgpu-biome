@@ -2,7 +2,7 @@ import { keepWood, pruneCambiumTree } from "./cambium/prune.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
 import { capSprays, fillSprays } from "./cambium/sprayFill.ts";
-import { habitAt } from "./age.ts";
+import { habitAt, leastCrownRadius } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
 import { growPalm } from "./palm.ts";
 import { hashSeed } from "./random.ts";
@@ -11,6 +11,8 @@ import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
+import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
+import { lobeCount } from "./lobes.ts";
 import { idealGenes, idealRecipe, idealizeCrown } from "./cambium/ideal.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
@@ -90,10 +92,11 @@ function norm3(x: number, y: number, z: number): [number, number, number] {
 
 function cambiumSpecimenSize(species: TreeSpecies, size: TreeSize): TreeSize {
   const height = Math.max(0.1, Number.isFinite(size.height) ? size.height : species.height);
+  const crownBase = Math.min(0.95 * height, Math.max(0, Number.isFinite(size.crownBase) ? size.crownBase : species.crownBase));
   return {
     height,
-    crownRadius: Math.max(0.05, Number.isFinite(size.crownRadius) ? size.crownRadius : species.crownRadius),
-    crownBase: Math.min(0.95 * height, Math.max(0, Number.isFinite(size.crownBase) ? size.crownBase : species.crownBase)),
+    crownRadius: Math.max(0.05, leastCrownRadius(species, height, crownBase), Number.isFinite(size.crownRadius) ? size.crownRadius : species.crownRadius),
+    crownBase,
     trunkRadius: Math.max(0.001, Number.isFinite(size.trunkRadius) ? size.trunkRadius : species.trunkRadius),
   };
 }
@@ -1287,15 +1290,7 @@ function fitCambiumToGrownTree(
     twigs.lobeNx[k] = ln[0];
     twigs.lobeNy[k] = ln[1];
     twigs.lobeNz[k] = ln[2];
-    const botPreClamp = clamp(
-      Math.max(sim.dna.foliageLobeDensity ?? 0, sim.dna.limbSubdivision ?? 0, sim.dna.crownEnvelope ?? 0, sim.dna.appressedHabit ?? 0),
-      0,
-      1,
-    );
-    const minTwIso = botPreClamp > 0 ? iso + (Math.max(iso, 0.88) - iso) * botPreClamp : iso;
-    const twIso = botPreClamp > 0 ? clamp(iso, minTwIso, 1.20 + 0.25 * (1 - botPreClamp)) : iso;
-    const rawTwScale = tw.scale[k] * twIso;
-    twigs.scale[k] = botPreClamp > 0 ? clamp(rawTwScale, 0.32 * botPreClamp, 1.28 + 0.16 * (1 - botPreClamp)) : rawTwScale;
+    twigs.scale[k] = sprayScaleAt(sim.dna, tw.scale[k], iso);
     twigs.sky[k] = tw.sky[k];
     twigs.crownShell[k] = tw.crownShell ? tw.crownShell[k] : 0.7;
     twigs.variant[k] = Math.min(2, Math.floor((tw.seedVar[k] ?? 0) * 3)) & 3;
@@ -1499,14 +1494,19 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   sun.set(native.nodeSunVis4.subarray(0, 4 * old));
   from.forEach((j, i) => sun.set(native.nodeSunVis4.subarray(4 * j, 4 * j + 4), 4 * (old + i)));
   const state = tree.nodeState && Uint8Array.from({ length: old + from.length }, (_, i) => tree.nodeState![i < old ? i : from[i - old]]);
-  // (The clumps and the shoots other looks draw go with their wood.)
+  // (The shoots go with their wood; the clumps the other looks draw are gathered again, from where the sprays are now.)
   const moved = <T extends { node: Int32Array; x: Float32Array; y: Float32Array; z: Float32Array }>(a: T): T => ({
     ...a,
     x: a.x.map((v, i) => v + tree.skeleton.x[a.node[i]] - was[0][a.node[i]]),
     y: a.y.map((v, i) => v + tree.skeleton.y[a.node[i]] - was[1][a.node[i]]),
     z: a.z.map((v, i) => v + tree.skeleton.z[a.node[i]] - was[2][a.node[i]]),
   });
-  const drawn = { ...tree, clumps: moved(tree.clumps), ...(tree.grafts ? { grafts: moved(tree.grafts) } : {}), ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
+  const carried = moved(tree.clumps), clumps = clumpsOfSprays(twigs, tree.skeleton, carried, {
+    fill: recipe.spire ? 1 + 0.5 * k : 1,
+    cone: recipe.spire,
+    billows: recipe.spire || recipe.pads || recipe.hung || k < 0.5 ? 0 : lobeCount(tree, 0.52, 5, 20),
+  });
+  const drawn = { ...tree, clumps, ...(tree.clumpEthylene ? { clumpEthylene: fromNearest(clumps, carried, tree.clumpEthylene) } : {}), ...(tree.grafts ? { grafts: moved(tree.grafts) } : {}), ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
   // Limbs the crown left without a leaf go: bare ends under a clean outline. (Short of the whole way they keep some.)
   const sk = drawn.skeleton, keep = new Uint8Array(sk.count);
   for (const j of twigs.nodeIndex) keep[j] = 1;
@@ -1554,18 +1554,33 @@ export function leafReachAndBase(ends: ArrayLike<number>): { reach: number; base
   return { reach, base: Number.isFinite(base) ? base : 0 };
 }
 
+/** The size of a spray simulated at `scale`, on the tree fitted to its height by `iso`. */
+function sprayScaleAt(dna: CambiumDna, scale: number, iso: number): number {
+  const botPreClamp = clamp(
+    Math.max(dna.foliageLobeDensity ?? 0, dna.limbSubdivision ?? 0, dna.crownEnvelope ?? 0, dna.appressedHabit ?? 0),
+    0,
+    1,
+  );
+  const minTwIso = botPreClamp > 0 ? iso + (Math.max(iso, 0.88) - iso) * botPreClamp : iso;
+  const twIso = botPreClamp > 0 ? clamp(iso, minTwIso, 1.20 + 0.25 * (1 - botPreClamp)) : iso;
+  const rawTwScale = scale * twIso;
+  return botPreClamp > 0 ? clamp(rawTwScale, 0.32 * botPreClamp, 1.28 + 0.16 * (1 - botPreClamp)) : rawTwScale;
+}
+
 /**
  * The crown a simulated tree has at the height it is fitted to: how far its leaves reach, its lowest sprays, and how
- * high its lowest leaves hang (`leafReachAndBase`).
+ * high its lowest leaves hang (`leafReachAndBase`). With `grown`, its sprays have the size they have on the fitted
+ * tree, where the first round of `crownAsAsked` takes them as they were simulated: a tenth of a narrow crown's width.
  */
-function crownOf(sim: CambiumTree, height: number, spray: number): { reach: number; base: number; leaves: number } {
+function crownOf(sim: CambiumTree, height: number, spray: number, grown = false): { reach: number; base: number; leaves: number } {
   const { count, x, y, z, dx, dy, dz, scale } = sim.twigs;
   const iso = scaleTo(sim, height);
   const ends = new Float64Array(3 * count);
   for (let k = 0; k < count; k++) {
-    ends[3 * k] = x[k] * iso + dx[k] * spray * scale[k];
-    ends[3 * k + 1] = y[k] * iso + dy[k] * spray * scale[k];
-    ends[3 * k + 2] = z[k] * iso + dz[k] * spray * scale[k];
+    const reach = spray * (grown ? sprayScaleAt(sim.dna, scale[k], iso) : scale[k]);
+    ends[3 * k] = x[k] * iso + dx[k] * reach;
+    ends[3 * k + 1] = y[k] * iso + dy[k] * reach;
+    ends[3 * k + 2] = z[k] * iso + dz[k] * reach;
   }
   const crown = leafReachAndBase(ends);
   const low = Float32Array.from(y.subarray(0, count)).sort()[Math.floor(0.01 * count)] ?? 0;
@@ -1582,12 +1597,32 @@ function crownOf(sim: CambiumTree, height: number, spray: number): { reach: numb
 const HUNG_LIMBS_FROM_DEG = 97;
 
 /**
+ * The least of its genes' width a crown is planned at. The sprays and the last years' shoots stand outside the plan, so
+ * a crown an eighth as wide as it is tall needs a plan far narrower than itself: held at a fifth, a beech asked for
+ * 2.3 m came out at 3.2, and birches, oaks and alders drawn up in a wood were all a fifth too wide.
+ */
+const SPREAD_FIT_LEAST = 0.06;
+
+/**
+ * How far under the crown base asked for a crown's lowest leaves may hang before its stem is cleared for it, and how
+ * much higher than its genes say it may then fork, in shares of the tree's height.
+ */
+const LEAVES_UNDER_MOST = 0.08, CLEAR_RAISED_MOST = 0.2;
+
+/** How far off the radius asked for, as a share of it, a crown may come out before it is planned again. */
+const WIDE_OFF_MOST = 0.06;
+
+/**
  * The DNA whose own crown has the radius asked for and, where its plan can answer, the lowest leaves asked for. Both
  * are sizes the tree was given, like its height, and how far a plan's crown ends up reaching, and how low it hangs,
  * depend on all that grows on it: so it is grown, measured and planned again, and the nearest is kept. A leader's
  * whorls begin lower or higher up its stem; limbs that leave below the level hang lower, or stand higher, toward the
  * rim (`rimHang`); any other crown keeps its base where its limbs put it. It grows alone here, clear of obstacles: what
  * a neighbour or a wall takes from it is not to be made up on its other side.
+ *
+ * A second round takes the crowns the first leaves more than `WIDE_OFF_MOST` off, or, where limbs rise, with leaves
+ * more than `LEAVES_UNDER_MOST` under the base asked for: their stems first bear no limb down there and, where that is
+ * not enough, fork higher. Their limbs are left at the angles they have. Every other tree is left as it came out.
  */
 function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSize, options: SimulateTreeOptions): D {
   if (!dna.scaffoldPlanForks) return dna;
@@ -1596,23 +1631,24 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
   })[0].position.filter((_, i) => i % 3 === 2));
   const whorled = (dna.crownEnvelope ?? 0) >= 0.35;
   const hung = !whorled && dna.lowerLimbAngleDeg > HUNG_LIMBS_FROM_DEG;
-  let nearest = dna, least = Infinity, spread = 1, clear = dna.clearStemFraction ?? 0, before = 0;
+  let nearest = dna, least = Infinity, best: CambiumTree | undefined, spread = 1, clear = dna.clearStemFraction ?? 0, before = 0;
   let hang = 0, hungBefore = 0, highBefore = 0, lowBefore = -1;
   // (Leaves stand a little over the wood that carries them: 0.03 of a tree's height.)
   const rimFloor = Math.max(0.04, target.crownBase / target.height - 0.03);
   for (let pass = 0; pass < (hung ? 9 : 6); pass++) {
     const trial = pass ? { ...dna, spreadFit: spread, ...(whorled && { clearStemFraction: clear }), ...(hung && { rimHang: hang, rimFloor }) } : dna;
-    const got = crownOf(simulateCambiumTree(trial, seed, { ...options, targetSize: target, computeShadows: false, computeLightVolume: false }), target.height, spray);
+    const sim = simulateCambiumTree(trial, seed, { ...options, targetSize: target, computeShadows: false, computeLightVolume: false });
+    const got = crownOf(sim, target.height, spray);
     const wide = got.reach / target.crownRadius;
     const high = whorled ? (got.base - target.crownBase) / target.height : hung ? (got.leaves - target.crownBase) / target.height : 0;
     const off = [Math.abs(wide - 1) / 0.04, Math.abs(high) / 0.02];
     // (Added up: a crown base that cannot be met must not hide how far the width is off.)
-    if (off[0] + off[1] < least) [least, nearest] = [off[0] + off[1], trial];
+    if (off[0] + off[1] < least) [least, nearest, best] = [off[0] + off[1], trial, sim];
     // (More stems than are planned for: the crown does not answer.)
     if (Math.max(...off) <= 1 || (got.reach === before && (!hung || got.leaves === lowBefore))) break;
     before = got.reach;
     lowBefore = got.leaves;
-    spread = clamp(spread / wide, 0.2, 3);
+    spread = clamp(spread / wide, SPREAD_FIT_LEAST, 3);
     clear = clamp(clear - high, 0.02, 0.6);
     if (!hung) continue;
     // How far the lowest leaves moved for the last change of the rim, where there was one; else what a rim's leaves,
@@ -1623,6 +1659,28 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
     hang = clamp(hang - high / rate, RIM_HANG_LEAST, RIM_HANG_MOST);
     // (As far as the rim may be hung, or stood up, and the width met: no other plan is nearer.)
     if (pass && hang === hungBefore && off[0] <= 1) break;
+  }
+  if (!best) return nearest;
+  const measured = (sim: CambiumTree) => {
+    const got = crownOf(sim, target.height, spray, true);
+    const under = whorled || hung ? 0 : (target.crownBase - got.leaves) / target.height;
+    return { wide: got.reach / target.crownRadius, under, miss: Math.abs(got.reach / target.crownRadius - 1) / 0.04 + Math.max(0, under) / 0.02 };
+  };
+  let met = measured(best), last = met, trial = nearest;
+  const asked = target.crownBase / target.height;
+  const forkMost = Math.min(0.64, Math.max(dna.clearStemFraction ?? 0, dna.crownBreakFrac) + CLEAR_RAISED_MOST);
+  for (let pass = 0; pass < 5; pass++) {
+    const low = last.under > LEAVES_UNDER_MOST;
+    if (!low && Math.abs(last.wide - 1) <= WIDE_OFF_MOST) break;
+    const { boleFloor } = trial;
+    trial = { ...trial, spreadFit: clamp((trial.spreadFit ?? 1) / last.wide, SPREAD_FIT_LEAST, 3) };
+    if (low && boleFloor === undefined) trial.boleFloor = Math.max(0, asked - 0.03);
+    else if (low) {
+      trial.boleFloor = Math.min(0.7, asked + 0.15, boleFloor! + last.under);
+      trial.clearStemFraction = Math.min(forkMost, Math.max(trial.clearStemFraction ?? 0, dna.crownBreakFrac) + last.under);
+    }
+    last = measured(simulateCambiumTree(trial, seed, { ...options, targetSize: target, computeShadows: false, computeLightVolume: false }));
+    if (last.miss < met.miss) [met, nearest] = [last, trial];
   }
   return nearest;
 }

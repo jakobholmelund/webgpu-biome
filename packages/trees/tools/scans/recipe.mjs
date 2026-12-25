@@ -101,6 +101,8 @@ const REGEN_2048 = { tool: "Nano Banana via Antigravity", date: "2026-11-25" };
 const AGY_FLASH = { tool: "Antigravity / gemini-3.8-flash image (agy CLI)", date: "2026-11-25" };
 /** The southern magnolia's and American sweetgum's pictures (the owner, Gemini in the browser, 2026-12-01). */
 const GEMINI_WEB = { tool: "Gemini (web app)", date: "2026-12-01" };
+/** The bigleaf maple's and Pacific madrone's pictures (the owner, Nano Banana 3 in Antigravity, 2026-12-25). */
+const NANO3 = { tool: "Nano Banana 3 via Antigravity", date: "2026-12-25" };
 /** Missing/stand-in species batch (the owner, OpenAI ImageGen 2, 2026-12-02). */
 const OPENAI_IMAGEGEN2 = { tool: "OpenAI ImageGen 2 (gpt-image-1.5)", date: "2026-12-02" };
 
@@ -263,6 +265,11 @@ export const SOURCES = {
   Foliage001: acg("Foliage001", "2K", { title: "Foliage 001" }),
   pine_tree_01: phModel("pine_tree_01", "twig", "Pine Tree 01 (its twig cards)", ["Rob Tuytel", "Rico Cilliers"]),
   fir_tree_01: phModel("fir_tree_01", "twig", "Fir Tree 01 (its twig cards)", ["Rob Tuytel", "Rico Cilliers"]),
+  ai_bigleafmaple_bark: generated("real-bigleafmaple-bark", "real-bigleafmaple-bark.png", "Bigleaf maple bark", "Mature bigleaf maple bark (square): pale grey-brown, narrow interlacing ridges broken across into short blocky scales, dark furrows between, a little moss. A straight-on photographic texture filling the whole square frame edge to edge, very sharp, even diffuse light, no shadows, no perspective, no trunk edges visible.", { ...NANO3, crop: { x: 0.5, size: 1, overlap: 0.16 } }),
+  ai_madrone_bark: generated("real-madrone-bark-upper", "real-madrone-bark-upper.png", "Pacific madrone upper-stem bark", "Pacific madrone bark from the upper trunk (square): smooth satin cinnamon to orange-red bark, thin papery sheets peeling in small curls, fresh pale olive-green and tan patches beneath. A straight-on photographic texture filling the whole square frame edge to edge, very sharp, even diffuse light, no shadows, no perspective, no trunk edges visible.", { ...NANO3, crop: { x: 0.5, size: 1, overlap: 0.16, relief: 0.6 } }),
+  ai_madrone_foot_bark: generated("real-madrone-bark-foot", "real-madrone-bark-foot.png", "Pacific madrone bark at the foot", "Bark at the foot of an old Pacific madrone (square): grey-brown, broken into small rough rectangular plates by fine dark cracks, a little reddish-brown showing between them. A straight-on photographic texture filling the whole square frame edge to edge, very sharp, even diffuse light, no shadows, no perspective, no trunk edges visible.", { ...NANO3, crop: { x: 0.5, size: 1, overlap: 0.16 } }),
+  ai_bigleafmaple_leaves: generated("real-bigleafmaple-leaves", "real-bigleafmaple-leaves.png", "Bigleaf maple leaves", "Bigleaf maple (Acer macrophyllum) leaves: six very large palmate leaves, 20 to 30 cm across, five very deeply cut lobes, the middle lobe narrowing to a waist at its base, a few large blunt teeth, dark green, very long stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, no text, very sharp, even light; leaves laid flat, upright, stalk down, side by side, not touching. Aspect ratio 1:1.", { ...NANO3, key: "magenta", unmix: true }),
+  ai_madrone_leaves: generated("real-madrone-leaves", "real-madrone-leaves.png", "Pacific madrone leaves", "Pacific madrone (Arbutus menziesii) leaves: ten thick leathery oval leaves, 8 to 13 cm, smooth untoothed edges, blunt tips, short stalks; eight showing the glossy dark green upper side, two the pale silvery-green underside. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, no text, very sharp, even light; leaves laid flat, upright, stalk down, side by side, not touching. Aspect ratio 1:1.", { ...NANO3, key: "magenta", unmix: true }),
 };
 
 /**
@@ -804,6 +811,33 @@ export const BARK = [
     tileFrom: "estimated: green-ribbed striated bark on an old shrub stem",
     delight: 0.65,
   },
+  {
+    id: "madrone",
+    source: "ai_madrone_bark",
+    look: "smooth cinnamon to orange-red bark peeling in papery curls off pale olive-green and tan (a Pacific madrone's upper stem and boughs)",
+    for: ["Pacific madrone"],
+    tileCm: [60, 60],
+    tileFrom: "estimated: ~5 peeling patches across, 8-15 cm on a madrone's boughs",
+    delight: 0.6,
+  },
+  {
+    id: "madroneFoot",
+    source: "ai_madrone_foot_bark",
+    look: "grey-brown bark in small rough rectangular plates, reddish-brown between them (an old Pacific madrone's foot)",
+    for: ["Pacific madrone"],
+    tileCm: [50, 50],
+    tileFrom: "estimated: ~14 plates across, 3-4 cm each",
+    delight: 0.6,
+  },
+  {
+    id: "bigleafMaple",
+    source: "ai_bigleafmaple_bark",
+    look: "pale grey-brown narrow ridges broken across into blocks, a little moss in the furrows (a bigleaf maple's)",
+    for: ["Bigleaf maple"],
+    tileCm: [60, 60],
+    tileFrom: "estimated: ~14 ridges across, 4-5 cm each",
+    delight: 0.6,
+  },
 ];
 
 /**
@@ -948,4 +982,6 @@ export const LEAVES = [
   { id: "norwaySpruceShoot", source: "ai_norwayspruce_shoot", look: "a Norway spruce branch tip clothed in short stiff glossy dark-green needles", for: ["Spruce"], base: "down", px: 512, lengthCm: 26, deskew: false, whole: true },
   { id: "subalpineFirShoot", source: "ai_subalpinefir_shoot", look: "a subalpine fir branch tip with upswept silvery blue-green blunt needles", for: ["Subalpine fir"], base: "down", px: 512, lengthCm: 24, deskew: false, whole: true },
   { id: "redCedarSpray", source: "ai_redcedar_spray", look: "a flat fern-like spray of glossy braided western red cedar scale leaves", for: ["Western red cedar"], base: "down", px: 512, lengthCm: 28, deskew: false, whole: true },
+  { id: "bigleafMaple", source: "ai_bigleafmaple_leaves", look: "very large dark green bigleaf maple leaves, five deeply cut lobes, on long stalks", for: ["Bigleaf maple"], base: "down", px: 384, lengthCm: 36 },
+  { id: "madrone", source: "ai_madrone_leaves", look: "thick glossy oval Pacific madrone leaves, untoothed, two showing the pale silvery-green underside", for: ["Pacific madrone"], base: "down", px: 288, lengthCm: 12 },
 ];

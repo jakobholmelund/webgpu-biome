@@ -120,3 +120,79 @@ test("workers made ahead with no job yet are kept a while for the jobs to come",
   await Promise.all(two);
   await letGo();
 });
+
+/**
+ * growWorker.ts as a worker runs it, `n` of them in this thread, each with a scope of its own: what each tells the
+ * page, and whether it has closed (closed, it hears and says nothing more, as a real one).
+ */
+async function realWorkers(n: number, tag: string) {
+  const g = globalThis as unknown as { self?: unknown; MessageChannel: typeof MessageChannel };
+  const before = g.self;
+  const Channel = g.MessageChannel;
+  const made = [];
+  for (let k = 0; k < n; k++) {
+    const scope = {
+      onmessage: null as ((e: { data: unknown }) => void) | null,
+      answered: [] as number[],
+      closed: false,
+      ports: [] as MessagePort[],
+      postMessage(m: { id?: number }): void {
+        if (!scope.closed && m.id !== undefined) scope.answered.push(m.id);
+      },
+      close(): void {
+        scope.closed = true;
+        for (const p of scope.ports) p.close();
+      },
+      tell(m: { peer?: MessagePort }): void {
+        if (m.peer) scope.ports.push(m.peer);
+        scope.onmessage!({ data: m });
+      },
+    };
+    g.self = scope;
+    // (The channel it keeps for its own turns closed with it: open, it would keep the tests from ending.)
+    g.MessageChannel = class extends Channel {
+      constructor() {
+        super();
+        scope.ports.push(this.port1);
+      }
+    };
+    await import(`../src/growWorker.ts?${tag}${k}`);
+    made.push(scope);
+  }
+  g.self = before;
+  g.MessageChannel = Channel;
+  return made;
+}
+
+test("a worker told to close as it comes up hands back the jobs it had asked another for", async (t) => {
+  // (It hears of the other, and asks it for half its jobs, just before it hears it is to close: `mostWanted` lets go
+  // of workers made ahead that are not up yet. Kept, those jobs went with it, and the trees never came. The other
+  // is played here, so what comes when is certain.)
+  const [goes] = await realWorkers(1, "back");
+  const { port1: other, port2 } = new MessageChannel();
+  const heard: { ask?: true; gone?: true; give?: { id: number }[] }[] = [];
+  other.onmessage = (e) => heard.push(e.data);
+  t.after(() => (goes.close(), other.close()));
+  goes.tell({ peer: port2, id: 1 } as never);
+  goes.tell({ close: true } as never);
+  await until(() => heard.length >= 2, () => `heard ${JSON.stringify(heard)}`, 5000);
+  assert.deepEqual(heard, [{ ask: true }, { gone: true }]);
+  assert.equal(goes.closed, false, "closed with an answer still to come");
+  const give = [3, 4, 5].map((id) => ({ id, job: { kind: "starRows", j0: id, j1: id + 1, keep: false } }));
+  other.postMessage({ give });
+  await until(() => goes.closed, () => "not closed", 5000);
+  await until(() => heard.length >= 3, () => "the jobs were not handed back", 5000);
+  assert.deepEqual(heard[2].give, give);
+  assert.deepEqual(goes.answered, []);
+});
+
+test("workers told to close while each waits for the other's answer both close", async (t) => {
+  const [a, b] = await realWorkers(2, "both");
+  t.after(() => (a.close(), b.close()));
+  const ch = new MessageChannel();
+  a.tell({ peer: ch.port1, id: 2 } as never);
+  b.tell({ peer: ch.port2, id: 1 } as never);
+  a.tell({ close: true } as never);
+  b.tell({ close: true } as never);
+  await until(() => a.closed && b.closed, () => `closed: ${a.closed}, ${b.closed}`, 5000);
+});

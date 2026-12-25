@@ -136,7 +136,7 @@ test("a crown's lobes: a few, round all its clumps, and every dab told its own",
       const shape = LOOK_LOBES[look];
       const k = lobeCount(tree, shape.share, shape.least, shape.most);
       assert.ok(k >= Math.min(shape.least, tree.clumps.count) && k <= shape.most, `${sp.name}: ${k} lobes`);
-      const lobes = crownLobes(tree, k);
+      const lobes = crownLobes(tree.clumps, k);
       assert.ok(lobes.length >= 1 && lobes.length <= k, `${sp.name}: ${lobes.length} of ${k}`);
       // (Every clump's centre inside some lobe's ball, or near it: the lobes are the crown's masses.)
       const cl = tree.clumps;

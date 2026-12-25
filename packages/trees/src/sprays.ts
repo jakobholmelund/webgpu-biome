@@ -526,12 +526,13 @@ function along(pts: Twig["pts"], s: number): { x: number; y: number; a: number }
 const UP = Math.PI / 2;
 
 /** Alternate or opposite leaves along a shoot, closer together towards the terminal bud.
- * Both the photographed sprays and the walk-up wood use these attachment positions in metres. */
+ * Both the photographed sprays and the walk-up wood use these attachment positions in metres. `gather`: `ScanLook.gather`. */
 export function broadleafNodes(leafLength: number, shootLength: number, main: boolean, paired: boolean,
-  perSpray: number | undefined, rnd: () => number, put: (at: number, angle: number, length: number) => void): void {
+  perSpray: number | undefined, rnd: () => number, put: (at: number, angle: number, length: number) => void, gather = 0): void {
   let at = (main ? 0.22 : 0.12) + rnd() * 0.06;
   let side = rnd() < 0.5 ? 1 : -1;
-  const gap = Math.max(0.12, leafLength * 0.42 / shootLength);
+  at += gather * (0.72 - at);
+  const gap = Math.max(0.12, leafLength * 0.42 / shootLength) * (1 - 0.65 * gather);
   const density = perSpray ? Math.max(1, perSpray / 8) : 1;
   const length = () => leafLength * (0.82 + rnd() * 0.3);
   while (at < 0.92) {
@@ -540,9 +541,9 @@ export function broadleafNodes(leafLength: number, shootLength: number, main: bo
     }
     at += (gap / density) * (0.8 + rnd() * 0.4) * (1 - 0.35 * at);
   }
-  const tipLeaves = paired ? 3 : 2 + Math.floor(rnd() * 2);
+  const tipLeaves = (paired ? 3 : 2 + Math.floor(rnd() * 2)) + Math.round(3 * gather);
   for (let k = 0; k < tipLeaves; k++) {
-    put(1, (k - (tipLeaves - 1) / 2) * 0.45 + (rnd() - 0.5) * 0.2, length() * 0.95);
+    put(1, (k - (tipLeaves - 1) / 2) * (0.45 + 0.07 * gather) + (rnd() - 0.5) * 0.2, length() * 0.95);
   }
 }
 
@@ -595,7 +596,7 @@ function nearSpray(look: ScanLook, extent: number, rnd: () => number, density = 
       broadleafNodes(L, sh.len, first, kind === "opposite", look.perSpray, rnd, (s, angle, length) => {
         const p = s === 1 ? sh.pts[sh.pts.length - 1] : along(sh.pts, s);
         leaves.push({ x: p.x, y: p.y, ang: p.a + angle, len: length });
-      });
+      }, look.gather);
     } else if (kind === "hanging") {
       // (A few long leaves alternate along the shoot's outer stretch, each hanging on its stalk beside it,
       // sickle-curved and edge on, a little apart: gathered at its end, they lay over one another into a lobed

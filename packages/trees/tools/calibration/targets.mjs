@@ -1,7 +1,7 @@
 import { photoTargetFor } from "./metrics.mjs";
 
 export const cohorts={
- 'Spreading crowns':'Oak|Plane|Coast live oak|California sycamore|Red oak|Holm oak|Sweet chestnut',
+ 'Spreading crowns':'Oak|Plane|Coast live oak|California sycamore|Red oak|Holm oak|Sweet chestnut|Bigleaf maple|Pacific madrone',
  'Upright rounded crowns':'Beech|Sugar maple|Sycamore maple|Small-leaved lime|Norway maple|Hornbeam|Southern magnolia|American sweetgum',
  'Open or irregular crowns':'Eucalyptus|Silver birch|Black alder|Ash|Red alder|Aspen|Rowan|Black poplar',
  'Narrow crowns':'Lombardy poplar|Leyland cypress',

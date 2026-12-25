@@ -3,6 +3,7 @@
 //
 // Usage:
 //   node tools/cook-trees.mjs --preset mixed --growth cambium --look real --out /tmp/mixed.ctrees
+//   node tools/cook-trees.mjs --spec forest.json --squeeze --out forest.ctrees   (openCookedTrees reads it)
 //   node tools/cook-trees.mjs --spec forest.json --gzip --out forest.ctrees
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,9 +12,13 @@ import { gzipSync } from "node:zlib";
 import {
   ALL_SPECIES,
   STARTER_SPECIES,
+  checkGrownSize,
+  checkTreeSize,
   cookTrees,
   createTrees,
+  openCookedTrees,
   packCookedTrees,
+  squeezeCookedTrees,
   unpackCookedTrees,
 } from "../src/index.ts";
 
@@ -25,6 +30,7 @@ function parseArgs(argv) {
     look: "real",
     compact: false,
     gzip: false,
+    squeeze: false,
     shapes: 2,
     outPath: "/tmp/cooked-forest.ctrees",
   };
@@ -36,11 +42,12 @@ function parseArgs(argv) {
     else if (a === "--look") out.look = argv[++i];
     else if (a === "--compact") out.compact = true;
     else if (a === "--gzip") out.gzip = true;
+    else if (a === "--squeeze") out.squeeze = true;
     else if (a === "--shapes") out.shapes = Math.max(1, Number(argv[++i]) || 2);
     else if (a === "--out") out.outPath = argv[++i];
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node tools/cook-trees.mjs [--preset mixed|pines|broadleaves|all-starters | --spec file.json] [--growth cambium|seasonal|classic] [--look real|stylized|painterly|sculpted] [--shapes N] [--compact] [--gzip] [--out file.ctrees]",
+        "Usage: node tools/cook-trees.mjs [--preset mixed|pines|broadleaves|all-starters | --spec file.json] [--growth cambium|seasonal|classic] [--look real|stylized|painterly|sculpted] [--shapes N] [--compact] [--squeeze | --gzip] [--out file.ctrees]",
       );
       process.exit(0);
     }
@@ -87,6 +94,7 @@ function buildPreset(preset, shapes) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+if (args.squeeze && args.gzip) throw new Error("--squeeze or --gzip, not both: a squeezed pack is deflated already.");
 const base = args.spec
   ? JSON.parse(readFileSync(resolve(args.spec), "utf8"))
   : buildPreset(args.preset, args.shapes);
@@ -102,7 +110,20 @@ const pack = cookTrees(options, { includeGeometry: !args.compact });
 const bytes = packCookedTrees(pack);
 const cookMs = performance.now() - tCook0;
 
-const payload = args.gzip ? gzipSync(bytes, { level: 6 }) : bytes;
+// What a person should look at before a bake is used: sizes its species does not have, and trees that missed theirs.
+const cards = pack.variants.map((v) => v.card);
+const odd = cards.map((card) => {
+  const sp = options.species.find((s) => s.name === card.species);
+  return { card, asked: checkTreeSize(sp, card.size), grown: checkGrownSize(card) };
+}).filter((o) => !o.asked.fits || o.grown.length > 0);
+for (const { card, asked, grown } of odd) {
+  console.warn(`[cook-trees] shape ${cards.indexOf(card)}, seed ${card.seed}`);
+  for (const w of [...asked.warnings, ...grown]) console.warn(`    ${w.says}`);
+  if (!asked.fits) console.warn(`    nearest it grows to: ${asked.nearest.height.toFixed(1)} m tall, crown radius ${asked.nearest.crownRadius.toFixed(1)} m, crown base ${asked.nearest.crownBase.toFixed(1)} m`);
+}
+console.log(`[cook-trees] sizes: ${cards.length - odd.length} of ${cards.length} shapes as asked and as their species grow`);
+
+const payload = args.squeeze ? await squeezeCookedTrees(bytes) : args.gzip ? gzipSync(bytes, { level: 6 }) : bytes;
 const outFile = resolve(args.outPath + (args.gzip && !args.outPath.endsWith(".gz") ? ".gz" : ""));
 mkdirSync(dirname(outFile), { recursive: true });
 writeFileSync(outFile, payload);
@@ -111,7 +132,7 @@ const gzBytes = args.gzip ? payload.byteLength : gzipSync(bytes, { level: 6 }).b
 
 // Verify cold unpack + createTrees latency from raw bytes.
 const tLoad0 = performance.now();
-const unpacked = unpackCookedTrees(bytes);
+const unpacked = unpackCookedTrees(args.squeeze ? await openCookedTrees(payload) : bytes);
 const trees = createTrees({ ...options, cooked: unpacked });
 const coldMs = performance.now() - tLoad0;
 trees.dispose();
@@ -120,5 +141,5 @@ console.log(
   `[cook-trees] ${options.trees.length} trees, ${pack.variants.length} variants (${options.growthModel}, ${options.look}, ${args.compact ? "compact" : "instant"}) -> ${outFile}`,
 );
 console.log(
-  `[cook-trees] size: ${(bytes.byteLength / 1024).toFixed(1)} KB raw (${(gzBytes / 1024).toFixed(1)} KB gzipped) | cook: ${cookMs.toFixed(1)} ms | cold load: ${coldMs.toFixed(1)} ms`,
+  `[cook-trees] size: ${(bytes.byteLength / 1024).toFixed(1)} KB raw (${(gzBytes / 1024).toFixed(1)} KB gzipped${args.squeeze ? `, ${(payload.byteLength / 1024).toFixed(1)} KB squeezed` : ""}) | cook: ${cookMs.toFixed(1)} ms | cold load: ${coldMs.toFixed(1)} ms`,
 );

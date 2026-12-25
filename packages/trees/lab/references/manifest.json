@@ -798,6 +798,35 @@
       "species": "Subalpine fir",
       "note": "sapling to mature lineup",
       "ages": true
+    },
+    "bigleaf-maple": {
+      "species": "Bigleaf maple",
+      "note": ""
+    },
+    "bigleaf-maple-bare": {
+      "species": "Bigleaf maple",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "bigleaf-maple-ages": {
+      "species": "Bigleaf maple",
+      "note": "sapling to mature lineup",
+      "ages": true
+    },
+    "bigleaf-maple-ages-bare": {
+      "species": "Bigleaf maple",
+      "note": "winter, leafless sapling to mature lineup",
+      "bare": true,
+      "ages": true
+    },
+    "pacific-madrone": {
+      "species": "Pacific madrone",
+      "note": ""
+    },
+    "pacific-madrone-ages": {
+      "species": "Pacific madrone",
+      "note": "sapling to mature lineup",
+      "ages": true
     }
   },
   "references": [
@@ -4101,6 +4130,132 @@
       "view": "ages",
       "file": "subalpine-fir-ages-ages.avif",
       "source": "subalpine-fir-ages.jpg",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple",
+      "species": "Bigleaf maple",
+      "view": "tee",
+      "file": "bigleaf-maple-tee.avif",
+      "source": "bigleaf-maple-tee.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple",
+      "species": "Bigleaf maple",
+      "view": "60m",
+      "file": "bigleaf-maple-60m.avif",
+      "source": "bigleaf-maple-60m.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple",
+      "species": "Bigleaf maple",
+      "view": "under",
+      "file": "bigleaf-maple-under.avif",
+      "source": "bigleaf-maple-under.png",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "bigleaf-maple",
+      "species": "Bigleaf maple",
+      "view": "foot",
+      "file": "bigleaf-maple-foot.avif",
+      "source": "bigleaf-maple-foot.png",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "bigleaf-maple-bare",
+      "species": "Bigleaf maple",
+      "view": "tee",
+      "file": "bigleaf-maple-bare-tee.avif",
+      "source": "bigleaf-maple-bare-tee.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple-bare",
+      "species": "Bigleaf maple",
+      "view": "60m",
+      "file": "bigleaf-maple-bare-60m.avif",
+      "source": "bigleaf-maple-bare-60m.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple-bare",
+      "species": "Bigleaf maple",
+      "view": "under",
+      "file": "bigleaf-maple-bare-under.avif",
+      "source": "bigleaf-maple-bare-under.png",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "bigleaf-maple-ages",
+      "species": "Bigleaf maple",
+      "view": "ages",
+      "file": "bigleaf-maple-ages-ages.avif",
+      "source": "bigleaf-maple-ages.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "bigleaf-maple-ages-bare",
+      "species": "Bigleaf maple",
+      "view": "ages",
+      "file": "bigleaf-maple-ages-bare-ages.avif",
+      "source": "bigleaf-maple-ages-bare.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "pacific-madrone",
+      "species": "Pacific madrone",
+      "view": "tee",
+      "file": "pacific-madrone-tee.avif",
+      "source": "pacific-madrone-tee.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "pacific-madrone",
+      "species": "Pacific madrone",
+      "view": "60m",
+      "file": "pacific-madrone-60m.avif",
+      "source": "pacific-madrone-60m.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "set": "pacific-madrone",
+      "species": "Pacific madrone",
+      "view": "under",
+      "file": "pacific-madrone-under.avif",
+      "source": "pacific-madrone-under.png",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "pacific-madrone",
+      "species": "Pacific madrone",
+      "view": "foot",
+      "file": "pacific-madrone-foot.avif",
+      "source": "pacific-madrone-foot.png",
+      "width": 576,
+      "height": 1024
+    },
+    {
+      "set": "pacific-madrone-ages",
+      "species": "Pacific madrone",
+      "view": "ages",
+      "file": "pacific-madrone-ages-ages.avif",
+      "source": "pacific-madrone-ages.png",
       "width": 1024,
       "height": 576
     }

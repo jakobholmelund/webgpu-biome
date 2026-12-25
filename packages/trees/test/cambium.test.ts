@@ -57,7 +57,7 @@ test("Cambium simulation is bitwise deterministic for identical inputs", () => {
   assert.deepEqual(a.twigs.x, b.twigs.x);
 });
 
-test("All 56 species grow cleanly via growCambiumTree with valid skeletons and pipe radii", () => {
+test("All 58 species grow cleanly via growCambiumTree with valid skeletons and pipe radii", () => {
   for (const sp of ALL_SPECIES) {
     const grown = growCambiumTree(
       sp,
@@ -1013,8 +1013,8 @@ function distPointToTriangle(
   return Math.hypot(apx - abx * v - acx * w, apy - aby * v - acy * w, apz - abz * v - acz * w);
 }
 
-test("All 56 species habits, growCambium backward-compat, and TreeFoot / Raile stump SDF exactness via createTrees({ growthModel: 'cambium' })", () => {
-  assert.equal(ALL_SPECIES.length, 56, "56 species present in ALL_SPECIES");
+test("All 58 species habits, growCambium backward-compat, and TreeFoot / Raile stump SDF exactness via createTrees({ growthModel: 'cambium' })", () => {
+  assert.equal(ALL_SPECIES.length, 58, "58 species present in ALL_SPECIES");
 
   // 1. Morphological guild verification across compiled CambiumDna
   const poplar = speciesToCambiumDna(ALL_SPECIES.find((s) => s.name === "Lombardy poplar")!);
@@ -1095,7 +1095,7 @@ test("All 56 species habits, growCambium backward-compat, and TreeFoot / Raile s
   const compat = growCambium(oakSp, { height: oakSp.height, crownRadius: oakSp.crownRadius, crownBase: oakSp.crownBase, trunkRadius: oakSp.trunkRadius }, 42);
   assert.ok(compat.skeleton.count > 10 && compat.clumps.count > 0);
 
-  // 2. Full createTrees({ growthModel: "cambium" }) integration & <= 5mm TreeFoot SDF check across all 56 species + multi-stem clumps + Raile stump
+  // 2. Full createTrees({ growthModel: "cambium" }) integration & <= 5mm TreeFoot SDF check across all 58 species + multi-stem clumps + Raile stump
   const instances: TreeInstance[] = [];
   ALL_SPECIES.forEach((sp, si) => {
     instances.push({ x: si * 35, y: 0, z: 0, species: si, seed: 42 });

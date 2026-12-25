@@ -8,8 +8,8 @@
 //
 // Plain arithmetic, no three.
 
-import { type Pieces } from "./geometry.ts";
-import { type GrownTree } from "./tree.ts";
+import type { Pieces } from "./geometry.ts";
+import type { Clumps, GrownTree } from "./tree.ts";
 
 /** One lobe: its centre (the variant's own frame, metres from its foot) and how far round it reaches. */
 export interface Lobe {
@@ -35,8 +35,7 @@ export function lobeCount(tree: GrownTree, share: number, least: number, most: n
  * rounds of k-means, each clump weighed by its area. A lobe reaches its farthest clump's edge, a little
  * short of it: a lobe is not a ball of clumps, and its rim should fall inside the crown's outline.
  */
-export function crownLobes(tree: GrownTree, count: number): Lobe[] {
-  const cl = tree.clumps;
+export function crownLobes(cl: Clumps, count: number): Lobe[] {
   const n = cl.count;
   if (n === 0) return [];
   const k = Math.max(1, Math.min(count, n));

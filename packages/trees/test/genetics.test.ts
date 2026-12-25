@@ -17,7 +17,7 @@ import {
 import { createBotanicalStudio } from "../mcp/studio.ts";
 
 describe("Arboretum DNA & evolutionary genetics", () => {
-  it("roundtrips all 52 ALL_SPECIES through speciesToGenome -> genomeToSpecies cleanly", () => {
+  it("roundtrips all 54 ALL_SPECIES through speciesToGenome -> genomeToSpecies cleanly", () => {
     for (const sp of ALL_SPECIES) {
       const g = speciesToGenome(sp, 101);
       const out = genomeToSpecies(g, sp.name);

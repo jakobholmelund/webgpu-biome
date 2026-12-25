@@ -49,6 +49,11 @@ const NODDING: Recipe = { ...DOME, masses: 0.8, flat: 0.95, rough: 0.35, fill: 1
 /** A gum's round clouds of hanging leaves at the ends of its bare limbs, with sky between them. */
 const CLOUDS: Recipe = { ...DOME, masses: 1.1, apart: 1.45, flat: 1.05, rough: 0.35, fill: 2, rise: -0.45 };
 
+/** A broad crown whose boughs keep well apart (a madrone's, a bigleaf maple's): each carries its own leaves, its limbs seen between them. */
+const AIRY: Recipe = { ...DOME, dome: 0.7, masses: 1.5, apart: 1.35, flat: 1, rough: 0.6, fill: 1.6, rise: 0.1 };
+/** `boughShyness` from which a broad crown is drawn airy. No closed-crowned kind comes near it (a plane's is 0.88). */
+const APART = 0.93;
+
 /** The recipe a tree's own form asks for. None for the forms none was drawn for: columns, palms, shrubs, leaves that hang on limbs that do not. */
 export function idealRecipe(dna: CambiumDna): Recipe | undefined {
   if (dna.isMonocotPalm || dna.basalStems > 1) return undefined;
@@ -59,7 +64,7 @@ export function idealRecipe(dna: CambiumDna): Recipe | undefined {
   if (dna.curtainOrder <= 4 && dna.curtainLength > 0.6) return HUNG;
   if (dna.twigForm === "pine-tuft") return PADS;
   if (dna.twigForm === "pendulous-lance") return NODDING;
-  return hasBroadShoots(dna) ? DOME : undefined;
+  return hasBroadShoots(dna) ? ((dna.boughShyness ?? 0) >= APART ? AIRY : DOME) : undefined;
 }
 
 /** `gnarl` above which a broadleaf's limbs are too crooked for an ideal one (an oak's 1, a sweet chestnut's 0.64). A beech's (0.3) are not. */

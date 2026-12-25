@@ -58,6 +58,24 @@ export function youthOf(sp: TreeSpecies, size: TreeSize): number {
   return t * t * (3 - 2 * t);
 }
 
+/** How deep a broadleaf's crown may be beside its width: deeper, and it stops reading as a tree and looks like a post. */
+export const CROWN_DEEPEST = 1.4;
+/** A kind whose own crown is this deep beside its width is slim by nature (a Lombardy poplar's is 4), and has no limit. */
+const SLIM_KIND = 2;
+
+/**
+ * The least crown radius (m) a tree of this height and crown base is grown with: a broadleaf's crown is never more
+ * than `CROWN_DEEPEST` times as deep as it is wide (or as its own specimen's, where that is a little more). 0, no
+ * limit, for a conifer, a pine, a palm, a shrub and a kind slim by nature. A survey does hold thinner crowns, most of
+ * them where it has cut one crown of a wood in two.
+ */
+export function leastCrownRadius(sp: TreeSpecies, height: number, crownBase: number): number {
+  if (sp.architecture !== "broadleaf" || sp.leafKind === "pine" || sp.leafKind === "needle") return 0;
+  const own = (sp.height - sp.crownBase) / Math.max(0.01, 2 * sp.crownRadius);
+  if (own > SLIM_KIND) return 0;
+  return Math.max(0, height - crownBase) / (2 * Math.max(CROWN_DEEPEST, own));
+}
+
 /** How much narrower for its depth a crown is than its specimen's, 0 (as wide or wider) to 1 (a column). */
 export function narrownessOf(sp: TreeSpecies, size: TreeSize): number {
   const own = size.crownRadius / Math.max(0.01, size.height - size.crownBase);

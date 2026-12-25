@@ -179,6 +179,44 @@ function hangRim(nodes: ScaffoldNode[], hang: number, leanX: number, leanZ: numb
   }
 }
 
+/**
+ * The share of its genes' width (`spreadFit`) under which a crown's descending limbs are planned to fall less. A crown
+ * is planned narrower by reaching less far out, not less far down: a limb that was to go 3 m out and 2 m down went half
+ * a metre out and 2 m down, and narrow alders and beeches had limbs that hung beside their stems like curtains.
+ */
+const FALLS_KEPT_FROM = 0.45;
+
+/** Every stretch of a limb that falls, falls by `share` of what was planned, and carries all beyond it along. */
+function easeFalls(nodes: ScaffoldNode[], share: number): void {
+  const planned = nodes.map((n) => n.point[1]);
+  for (let i = 1; i < nodes.length; i++) {
+    const n = nodes[i], rise = planned[i] - planned[n.parent];
+    n.point[1] = n.order > 0 ? nodes[n.parent].point[1] + (rise < 0 ? rise * share : rise) : planned[i];
+  }
+}
+
+/**
+ * Draw a narrow crown in toward its foot and its top, by `amount` (0 to 1). Limbs that leave a clear stem together fill
+ * a wide crown from below; planned narrow they made a skirt, widest at its lowest leaves. A crown drawn up between
+ * others has lost its lowest limbs to shade as they grew: it is widest near its middle.
+ */
+function ovalCrown(nodes: ScaffoldNode[], amount: number, leanX: number, leanZ: number): void {
+  const heights = nodes.filter((n) => n.order > 0).map((n) => n.point[1]).sort((a, b) => a - b);
+  const foot = heights[Math.floor(0.02 * heights.length)] ?? 0, depth = (heights.at(-1) ?? 0) - foot;
+  if (!(depth > 0)) return;
+  for (const n of nodes) {
+    if (!n.order) continue;
+    const y = n.point[1], u = clamp((y - foot) / depth, 0, 1);
+    const wide = u < OVAL_WIDEST ? mix(OVAL_FOOT, 1, Math.sin(0.5 * Math.PI * u / OVAL_WIDEST)) : mix(1, OVAL_TOP, ((u - OVAL_WIDEST) / (1 - OVAL_WIDEST)) ** 2);
+    const share = mix(1, wide, amount);
+    n.point[0] = leanX * y + (n.point[0] - leanX * y) * share;
+    n.point[2] = leanZ * y + (n.point[2] - leanZ * y) * share;
+  }
+}
+
+/** Where up a narrow crown is widest, and its width at its foot and its top beside that. */
+const OVAL_WIDEST = 0.5, OVAL_FOOT = 0.35, OVAL_TOP = 0.6;
+
 function bendAxes(nodes: ScaffoldNode[], dna: CambiumDna, seed: number, scale: number, maturity: number): void {
   const broad = dna.branchBend ?? 0, fine = dna.fineBend ?? 0;
   if ((!broad && !fine) || !maturity) return;
@@ -927,7 +965,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         }
         // Vary the vigour and fork position of individual laterals. Lower
         // buds have had longer to extend, upper buds compete with the apex.
-        const length = (0.215 + 0.16 * dna.lateralExtension) * (1 - t ** 1.65 * (0.73 - 0.40 * expansion)) * Math.sqrt(juvenile);
+        const length = (0.215 + 0.16 * dna.lateralExtension) * (1 - t ** 1.65 * (0.73 - 0.40 * expansion)) * Math.sqrt(juvenile) * (dna.spreadFit ?? 1);
         const r = length * rng.range(0.76, 1.16) * reach * (stagger ? mix(1, rng.range(0.45, 1.04), stagger) : 1);
         const posture = 1 - stagger * dna.lateralPlagiotropism * (0.75 - 1.55 * t);
         const rise = Math.min((1 - y) * 0.8, r * rng.range(0.37, 0.74) * posture);
@@ -1297,7 +1335,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
       const stemBaseFloor = shrubMound ? 0.025 : lowBreak ? 0.055 : 0.10;
       const stemBase = shrubMound
         ? clamp(mix(Math.max(stemBaseMin, clear * 0.45), 0.25, juvenile) * families.range(0.84, 1.16), stemBaseFloor, 0.085)
-        : clamp(mix(Math.max(stemBaseMin, clear * 0.68), 0.62, juvenile) * families.range(0.86, 1.14), stemBaseFloor, 0.65);
+        : clamp(Math.max(mix(Math.max(stemBaseMin, clear * 0.68), 0.62, juvenile) * families.range(0.86, 1.14),
+          ((dna.boleFloor ?? 0) * dna.matureHeight - lift) / crownScale), stemBaseFloor, 0.65);
       const tiltR = (shrubMound ? 0.022 + 0.024 * sweep + 0.015 * irreg : 0.12 + 0.10 * sweep + 0.05 * irreg) * width * families.range(0.85, 1.18);
       const stemLean = shrubMound ? (s % 3 === 0 ? families.range(0.44, 0.68) : families.range(0.80, 1.14)) : 1;
       const upperBase = stemBase + (0.90 - stemBase) * (0.28 + 0.34 * succession);
@@ -1830,6 +1869,12 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     }
   }
 
+  // (A leader's whorls and limbs that leave below the level have their own ways down: the first are short, and the
+  // others are stood up and hung by `rimHang`.)
+  if ((dna.spreadFit ?? 1) < FALLS_KEPT_FROM && (dna.crownEnvelope ?? 0) < 0.35 && !(dna.rimFloor! > 0)) {
+    easeFalls(nodes, dna.spreadFit! / FALLS_KEPT_FROM);
+    ovalCrown(nodes, clamp((FALLS_KEPT_FROM - dna.spreadFit!) / 0.15, 0, 1), leanX, leanZ);
+  }
   if (dna.rimHang) hangRim(nodes, clamp(dna.rimHang, RIM_HANG_LEAST, RIM_HANG_MOST), leanX, leanZ, Math.max(0.04, dna.rimFloor ?? 0) * dna.matureHeight);
   if (dna.growthMemory && adult) for (const n of nodes) n.guide = [...n.point];
   bendAxes(nodes, dna, seed, crownScale, adult);

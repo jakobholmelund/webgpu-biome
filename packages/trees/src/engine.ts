@@ -18,6 +18,7 @@
 // shaders from the tree's own numbers and the time: nothing is kept from one
 // frame to the next.
 
+import { leastCrownRadius } from "./age.ts";
 import * as THREE from "three/webgpu";
 import { facingNormal, shootSky, transmittedSky } from "./cambium/shootLight.ts";
 import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
@@ -54,6 +55,7 @@ import {
   type CookedInstancesData,
   type CookedTreesPack,
   type CookedVariantEntry,
+  type ShapeCard,
   cambiumSigOf,
   cloneCookedPieces,
   instancesSigOf,
@@ -77,6 +79,7 @@ import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
+import { grownSizeOf } from "./sizes.ts";
 import { pruneStored } from "./store.ts";
 import { type GrowArgs, type GrownVariant, type Job, type VariantWood, type LaidPicture, type PalmMips, MadeOnce, drawnPalmMipsOf, growByModel, keepMade, palmBands, runJob, starRowsOf } from "./work.ts";
 import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, makeWorkersAhead, newGather } from "./workers.ts";
@@ -84,8 +87,8 @@ import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
 import { OPEN_STAND, type Stand, standingOf, standsOf } from "./stand.ts";
-import { type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
-import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, type TreeInstance, type VariantOptions, hash01, linearRgb, packTrees, planVariants, seedOfPlace, sizeOf, standOver } from "./variants.ts";
+import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
+import { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_STRIDE, type TreeInstance, type TreeShape, type Variant, type VariantOptions, believableCrowns, fitToVariant, hash01, linearRgb, packTrees, planShapes, planVariants, seedOfPlace, sizeOf, standOver, variantOfShape, variantsBySpecies } from "./variants.ts";
 import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, evalStumpFlutedRadius, unpackRootSegments } from "./roots.ts";
 import {
   type TreeFoot,
@@ -517,8 +520,18 @@ export interface TreesOptions {
    */
   cooked?: Uint8Array | ArrayBuffer | CookedTreesPack;
   /**
+   * Which shapes the set is made of, where it is not to be worked out from its trees: a list of them (to bake a
+   * grove of known shapes: each is one variant, in this order), or `"pack"`, the `cooked` pack's, every one and as
+   * they were baked: none is grown again, whatever this library would grow today, and each may be drawn by
+   * `setTrees`, though no tree is on the ground yet. Each tree is the shape it names (`TreeInstance.shape`), else
+   * the nearest in height of its species. Left out, and a tree names a shape with a pack given: `"pack"`.
+   * (Shapes baked for another look, or by options that change the meshes, are meshed again: `checkCooked` tells.)
+   */
+  shapes?: readonly TreeShape[] | "pack";
+  /**
    * Preallocated maximum tree instance capacity so `setTrees()` can swap active stands in-place
-   * without shader rebuilds, buffer reallocation, or regrowing variants.
+   * without shader rebuilds, buffer reallocation, or regrowing variants. (Given, there is room kept for the feet
+   * the trees moved bring too: `FOOT_ROOM` rows a tree.)
    */
   capacity?: number;
 }
@@ -534,7 +547,7 @@ export interface Trees {
   readonly plan: Plan;
   /** The trees as grown, by variant. */
   readonly grown: readonly GrownTree[];
-  /** Resolved per-tree plain-number feet below 1.4 m (`N` entries, matching GPU rendering). */
+  /** Resolved per-tree plain-number feet below 1.4 m (`count` entries, as drawn; after `setTrees`, of the trees it set). */
   readonly feet: readonly TreeFoot[];
   /** Each tier's totals over all variants. Near physical foliage, where present, is counted separately in triangles. */
   readonly pieces: { dabs: number; wood: number; sheets: number; fronds: number; closeTriangles?: number }[];
@@ -575,13 +588,18 @@ export interface Trees {
   /** Preallocated tree instance capacity (`>= count`). */
   readonly capacity: number;
   /**
-   * Replace active tree placements in-place (up to `capacity`), mapping each tree to the closest
-   * pre-grown variant of its species and updating `variantAttr` slice offsets so `visibleAttr` never overflows.
+   * Replace active tree placements in-place (up to `capacity`), each tree the variant it names
+   * (`TreeInstance.shape`), else the closest pre-grown one of its species, and updating `variantAttr` slice offsets
+   * so `visibleAttr` never overflows. A tree is turned, leant, mirrored and tinted as `createTrees` has it, and stands
+   * on its own `foot` or `stump` (packed trees: `opts.feet`, `opts.stump`) as there. Its neighbours are not worked
+   * out: it is lit as standing alone, but for the `stand` it is given.
    */
   setTrees(
     trees: Float32Array | readonly TreeInstance[],
-    opts?: { leans?: Float32Array; tints?: Float32Array },
+    opts?: { leans?: Float32Array; tints?: Float32Array; feet?: TreesOptions["feet"]; stump?: TreesOptions["stump"] },
   ): void;
+  /** Each variant's key (`plan.variants`, in order): what a tree names its shape by (`TreeInstance.shape`). */
+  readonly shapeKeys: readonly string[];
   /** Provide an external scene `DepthTexture` for Hi-Z occlusion culling when `detail.occlusion === "depth"`. */
   setDepthTexture(depthTexture: THREE.Texture | null): void;
   /** Force crisp `0.5` alpha cutoff when rendering into depth-only shadow cascades; optionally override LOD origin (e.g. player camera), or allow full-arena sun-facing impostor shadow casters. */
@@ -697,7 +715,9 @@ function laidPalmMips(kind: "real" | "painted", source: ScanSource, keep = false
           // (In workers: what was kept, if asked to keep (looked for at once); else the pictures laid in bands side
           // by side, ahead of any growing, and put together in one.)
           try {
-            if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, 1, { now: true });
+            // (Asked for with as many workers as the laying wants: asking for one would let go of the others made
+            // ahead, to be made again a moment later.)
+            if (keepNow()) mips = await inWorker<PalmMips | null>({ kind: "kept", of: { kind: "laidPalms", pictures, keep: false }, keep: false }, workers, { now: true });
             if (mips) dealt();
             else {
               // (The far fans' starburst worked out in rows beside the bands, and all of them handed, worker to
@@ -1264,13 +1284,59 @@ function buildTwigPrototypeBank(
   };
 }
 
+/** A tree's Raile stump (its own, else the set's), or null where it has none: a shrub, or a tree with no trunk to meet. */
+function stumpOf(trees: TreesOptions["trees"], packed: Float32Array, i: number, sp: TreeSpecies | undefined, stump: TreesOptions["stump"]): number | null {
+  const tree = trees instanceof Float32Array ? undefined : trees[i];
+  const b = tree?.stump ?? (typeof stump === "number" ? stump : stump && i < stump.length ? stump[i] : NaN);
+  const trunk = trees instanceof Float32Array ? packed[i * TREE_STRIDE + 7] : (tree?.trunkRadius ?? 1);
+  return sp && sp.architecture !== "shrub" && Number.isFinite(trunk) && trunk > 0 && Number.isFinite(b) && b >= 0 ? Math.fround(b) : null;
+}
+
+/** A variant's key: what it had in the pack it is taken from, else what it is grown from (`variantShapeKeyOf`). */
+function shapeKeyOf(options: TreesOptions, v: Variant): string {
+  return v.key ?? variantShapeKeyOf(growArgs(options, v), laiOf(options.species[v.species]));
+}
+
+/** The shapes a set is made of whatever its trees (`TreesOptions.shapes`), or null: worked out from them. */
+function fixedShapes(options: TreesOptions, pack?: CookedTreesPack): Variant[] | null {
+  const { shapes, species, trees } = options;
+  if (shapes && shapes !== "pack") {
+    return shapes.map((shape) => {
+      const v = variantOfShape(shape, species), { height, crownRadius, crownBase } = v.size;
+      const least = options.growthModel === "cambium" ? leastCrownRadius(species[v.species], height, crownBase) : 0;
+      return crownRadius >= least ? v : variantOfShape({ ...shape, crownRadius: least }, species);
+    });
+  }
+  if (!pack || !(shapes === "pack" || (!(trees instanceof Float32Array) && trees.some((t) => t.shape !== undefined)))) return null;
+  const rows = new Map(species.map((sp, i) => [sp.name, i]));
+  // (A shape of a species the set has not is left out: no tree of the set can be it.)
+  return pack.variants.flatMap((v, i) => {
+    const row = rows.get(v.speciesName);
+    if (row === undefined) return [];
+    const from: Partial<Omit<Variant, "species">> = v.card ?? pack.geometry?.instances?.variants[i] ?? {};
+    return [{
+      size: v.grown.size,
+      seed: from.seed ?? 0,
+      standing: from.standing ?? "open",
+      stand: from.stand ?? { ...OPEN_STAND },
+      ...(from.pruning ? { pruning: from.pruning } : {}),
+      ...(from.singleStem ? { singleStem: true } : {}),
+      ...(from.stemCount !== undefined ? { stemCount: from.stemCount } : {}),
+      species: row,
+      trees: 0,
+      key: v.key,
+    }];
+  });
+}
+
 /**
  * What a set of trees is worked out from before anything is grown: the trees packed, their feet and stands, and
  * the plan of variants to grow (`planVariants`). Plain arithmetic, cheap beside the growing.
  */
-function treesPlan(options: TreesOptions) {
+function treesPlan(options: TreesOptions, pack?: CookedTreesPack) {
   const species = options.species;
-  const packed = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
+  const given = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
+  const packed = options.growthModel === "cambium" ? believableCrowns(given, species) : given;
   const N = Math.floor(packed.length / TREE_STRIDE);
   const stands = options.stands ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.stand));
   const prunings = options.prunings ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.pruning));
@@ -1301,16 +1367,8 @@ function treesPlan(options: TreesOptions) {
 
   for (let i = 0; i < N; i++) {
     const sp = species[speciesOfTree(i)];
-    let b = NaN;
-    if (typeof options.stump === "number") b = options.stump;
-    else if (options.stump instanceof Float32Array && i < options.stump.length) b = options.stump[i];
-    if (!(options.trees instanceof Float32Array) && options.trees[i]?.stump !== undefined) b = options.trees[i].stump!;
-    const rawTrunk = packed[i * TREE_STRIDE + 7];
-    const hasTrunkCollider =
-      options.trees instanceof Float32Array
-        ? Number.isFinite(rawTrunk) && rawTrunk > 0
-        : options.trees[i]?.trunkRadius === undefined || (Number.isFinite(options.trees[i]!.trunkRadius) && options.trees[i]!.trunkRadius! > 0);
-    if (sp && sp.architecture !== "shrub" && hasTrunkCollider && Number.isFinite(b) && b >= 0) {
+    const b = stumpOf(options.trees, packed, i, sp, options.stump);
+    if (b !== null) {
       hasStump[i] = 1;
       stumpB[i] = b;
     }
@@ -1362,6 +1420,23 @@ function treesPlan(options: TreesOptions) {
     stemCounts[i] = useHostFoot[i] ? Math.max(1, effectiveFeet[i].stems.length) : 0;
   }
 
+  const fixed = fixedShapes(options, pack);
+  const list = options.trees instanceof Float32Array ? null : options.trees;
+  if (fixed) {
+    let keys: Map<string, number> | null = null;
+    const named = (i: number): number | undefined => {
+      const name = list?.[i]?.shape;
+      if (name === undefined) return undefined;
+      keys ??= new Map(fixed.map((v, k) => [shapeKeyOf(options, v), k]));
+      return keys.get(name);
+    };
+    const plan = planShapes(packed, species, fixed, varOpts, named, stands, hasStump, true, workedStands ?? undefined);
+    // (Turned as they are placed, which for a shape grown in the open is not by its neighbours.)
+    plan.placements.forEach((p, i) => {
+      if (!explicitFootFlag[i]) effectiveFeet[i] = footOfPlaced(species[speciesOfTree(i)], p, packed, i, hasStump[i] ? stumpB[i] : null, varOpts);
+    });
+    return { packed, N, stumpB, hasStump, explicitFootFlag, useHostFoot, baseOwnRoots, globalOwnRoots, varOpts, effectiveFeet, plan };
+  }
   const plan = planVariants(
     packed,
     species,
@@ -1421,6 +1496,76 @@ function growVariant(options: TreesOptions, a: GrowArgs): GrownTree {
   return options.grow ? options.grow(a.species, a.size, a.seed, a.stand) : growByModel(a);
 }
 
+/** What keeps a pack's meshes from being drawn as they are by a set made so, in words; none, and they are. */
+function geometryDiffers(options: TreesOptions, pack: CookedTreesPack, pre?: Pick<TreesPlan, "globalOwnRoots">): string[] {
+  const geom = pack.geometry;
+  if (!geom) return ["the pack holds the trees' shapes without their meshes (`includeGeometry: false`)"];
+  const model = options.growthModel ?? "classic";
+  const look: TreeLook = options.look ?? "stylized";
+  const bones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
+  const out: string[] = [];
+  const asked = (what: string, baked: unknown, now: unknown) => {
+    if (baked !== now) out.push(`${what}: baked with ${JSON.stringify(baked)}, asked for ${JSON.stringify(now)}`);
+  };
+  asked("look", geom.look, look);
+  asked("growthModel", pack.growthModel, model);
+  asked("ownRoots", geom.ownRoots, pre?.globalOwnRoots ?? options.ownRoots !== false);
+  asked("maxBones", geom.maxBones, bones);
+  asked("vertices", geom.vertices, options.vertices ?? "half");
+  if (geom.look === look) asked("scans or foliage", geom.scansSig, scansSigOf(options.scans, look, model, options.foliage));
+  return out;
+}
+
+/** What keeps a pack's meshes from being this plan's, its variants (their keys) not the pack's one by one; or null. */
+function variantsDiffer(pack: CookedTreesPack, pre: TreesPlan, keys: readonly string[]): string | null {
+  if (pack.variants.length !== keys.length) return `the set has ${keys.length} shapes, the pack ${pack.variants.length}`;
+  const other = keys.filter((k, i) => pack.variants[i].key !== k).length;
+  if (other > 0) return `${other} of the set's ${keys.length} shapes are not the pack's (or not in its order)`;
+  // (The meshes know their species by its row.)
+  const rows = pack.geometry?.instances?.variants;
+  if (rows && pre.plan.variants.some((v, i) => v.key !== undefined && v.species !== rows[i]?.species)) return "the species are in another order than the pack was baked with";
+  return null;
+}
+
+/** What `checkCooked` finds of a set's pack. */
+export interface CookedCheck {
+  /** `"meshes"`: drawn straight from the pack; `"shapes"`: nothing is grown, but the meshes are made again as the page loads; `"grows"`: some trees are grown (seconds each), or all. */
+  use: "meshes" | "shapes" | "grows";
+  /** How many shapes would be grown. */
+  grows: number;
+  /** Why it is not `"meshes"`, in words. */
+  why: string[];
+  /** The shapes trees name (`TreeInstance.shape`) that the set does not have: those trees are drawn as others. */
+  missing: string[];
+}
+
+/**
+ * Whether these options' trees will come from their `cooked` pack, and if not why: what `createTrees` would do,
+ * found without doing it. For a host that must never grow a tree on the page, and a bake's own check.
+ */
+export function checkCooked(options: TreesOptions): CookedCheck {
+  const pack = options.cooked ? unpackCookedTrees(options.cooked) : undefined;
+  const pre = treesPlan(options, pack);
+  const V = pre.plan.variants.length;
+  const keys = pre.plan.variants.map((v) => shapeKeyOf(options, v));
+  const has = new Set(keys);
+  const names = options.trees instanceof Float32Array ? [] : options.trees.flatMap((t) => (t.shape === undefined ? [] : [t.shape]));
+  const missing = [...new Set(names)].filter((k) => !has.has(k));
+  const lost = missing.length > 0 ? [`${missing.length} named shapes are not among the set's`] : [];
+  if (options.grow || !pack) return { use: "grows", grows: V, why: [options.grow ? "the set has a `grow` of its own" : "no pack is given", ...lost], missing };
+  if (matchCookedInstancesFast(options, pack)) return { use: "meshes", grows: 0, why: lost, missing };
+  const { exactGeometry, byKey } = matchCookedOptions(options, pre, pack)!;
+  if (exactGeometry) return { use: "meshes", grows: 0, why: lost, missing };
+  const grows = keys.filter((k) => !byKey.has(k)).length;
+  const why = geometryDiffers(options, pack, pre);
+  const other = variantsDiffer(pack, pre, keys);
+  if (other) why.push(other);
+  if (grows > 0 && byKey.size < pack.variants.length) why.push("the pack was baked without Cambium's twigs, which this look draws");
+  if (grows > 0 && !options.shapes && keys.some((k) => !pack.variants.some((v) => v.key === k)))
+    why.push("a shape's key says how it was grown: its size, seed, species and options, and the library's way of growing");
+  return { use: grows > 0 ? "grows" : "shapes", grows, why: [...why, ...lost], missing };
+}
+
 /** Match an optional `options.cooked` binary pack against `pre`: instant pre-baked geometry or partial variant cache. */
 function matchCookedOptions(
   options: TreesOptions,
@@ -1429,25 +1574,9 @@ function matchCookedOptions(
 ): { pack: CookedTreesPack; exactGeometry: boolean; byKey: Map<string, CookedVariantEntry> } | null {
   if (!options.cooked) return null;
   const pack = preUnpacked ?? unpackCookedTrees(options.cooked);
-  const species = options.species;
-  const keys = pre.plan.variants.map((v) => variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
+  const keys = pre.plan.variants.map((v) => shapeKeyOf(options, v));
   const setup = resolveFoliageSetup(options);
-  const look: TreeLook = setup.look;
-  const model = options.growthModel ?? "classic";
-  const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
-  const vertices: "half" | "full" = options.vertices ?? "half";
-  const geom = pack.geometry;
-  const exactGeometry = Boolean(
-    geom &&
-      !options.grow &&
-      geom.look === look &&
-      geom.ownRoots === pre.globalOwnRoots &&
-      geom.maxBones === engineMaxBones &&
-      geom.vertices === vertices &&
-      geom.scansSig === scansSigOf(options.scans, look, model, options.foliage) &&
-      pack.variants.length === keys.length &&
-      keys.every((k, i) => pack.variants[i].key === k),
-  );
+  const exactGeometry = !options.grow && geometryDiffers(options, pack, pre).length === 0 && variantsDiffer(pack, pre, keys) === null;
   const byKey = new Map<string, CookedVariantEntry>();
   for (const v of pack.variants) {
     if (!exactGeometry && setup.useCambiumTwigs && !v.grown.palm && (v.grown.cambium?.twigs.count ?? 0) === 0) continue;
@@ -1491,7 +1620,7 @@ function matchCookedInstancesFast(
 
   const varOpts = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants, leans: options.leans, tints: options.tints };
   let fullPre: TreesPlan | null = null;
-  const ensureFull = () => (fullPre ??= treesPlan(options));
+  const ensureFull = () => (fullPre ??= treesPlan(options, pack));
   const lazyPlan: Plan = {
     variants: inst.variants,
     get placements() {
@@ -1539,7 +1668,7 @@ export function createTrees(options: TreesOptions): Trees {
     const fast = matchCookedInstancesFast(options, preUnpacked);
     if (fast) return buildTrees(options, fast.pre, fast.made);
   }
-  const pre = treesPlan(options);
+  const pre = treesPlan(options, preUnpacked);
   const matched = matchCookedOptions(options, pre, preUnpacked);
   if (matched?.exactGeometry && matched.pack.geometry) {
     return buildTrees(options, pre, {
@@ -1555,7 +1684,7 @@ export function createTrees(options: TreesOptions): Trees {
     for (const v of pre.plan.variants) {
       const ga = growArgs(options, v);
       const lai = laiOf(species[v.species]);
-      const hit = matched.byKey.get(variantShapeKeyOf(ga, lai));
+      const hit = matched.byKey.get(shapeKeyOf(options, v));
       if (hit) {
         grown.push(hit.grown);
         volumes.push(hit.volume);
@@ -1616,7 +1745,7 @@ export async function createTreesAsync(options: TreesOptions, make: MakeTreesOpt
       return buildTrees(options, fast.pre, fast.made);
     }
   }
-  const pre = treesPlan(options);
+  const pre = treesPlan(options, preUnpacked);
   const matched = matchCookedOptions(options, pre, preUnpacked);
   // Instant fast path: 100% cooked geometry match needs zero Web Workers and zero IndexedDB queries.
   if (matched?.exactGeometry && matched.pack.geometry) {
@@ -1726,7 +1855,7 @@ async function grownAndPut(
         const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots }, keep }));
         const cookedHits: (GrownVariant | null)[] = cookedByKey
           ? variants.map((v) => {
-              const hit = cookedByKey.get(variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])));
+              const hit = cookedByKey.get(shapeKeyOf(options, v));
               return hit ? { grown: hit.grown, volume: hit.volume } : null;
             })
           : variants.map(() => null);
@@ -1830,6 +1959,7 @@ export async function createTreesStandIn(options: TreesOptions, make: MakeTreesO
       stump: typeof options.stump === "number" ? options.stump : pick(options.stump),
       feet: pick(options.feet),
       variants: { ...options.variants, mostShapes: 1 },
+      ...(options.shapes && options.shapes !== "pack" ? { shapes: options.shapes.filter((v, i, all) => firsts.has(v.species) && all.findIndex((o) => o.species === v.species) === i) } : {}),
     },
     make,
   );
@@ -1884,7 +2014,7 @@ function resolveFoliageSetup(options: TreesOptions) {
     const needles = l.spray === "tufts";
     if (!needles && !(sp.architecture === "broadleaf" && ["alternate", "opposite", "hanging", "weeping"].includes(l.spray))) return;
     const branched = l.spray === "alternate" || l.spray === "opposite"
-      ? { reach: 1.44 * nearCardHalf(l), perSpray: l.perSpray } : undefined;
+      ? { reach: 1.44 * nearCardHalf(l), perSpray: l.perSpray, gather: l.gather } : undefined;
     return { needles, replaceBough: needles && !!l.branchSpray, needlesPerFascicle: l.needlesPerFascicle, paired: l.spray === "opposite",
       length: needles ? needleOf(l) : l.leafCm / 100, hang: l.hang ?? 0, branched };
   };
@@ -1932,7 +2062,7 @@ function buildVariantFoliageAndWood(params: {
   const halfVertices = (options.vertices ?? "half") === "half";
   const isPalm = grown.map((g) => !!g.palm);
   const lobeShape = LOOK_LOBES[look];
-  const lobes = params.lobes ?? (lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
+  const lobes = params.lobes ?? (lobed ? grown.map((g) => crownLobes(g.clumps, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
   const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
   const boneRigs = params.boneRigs ?? grown.map((g) => buildTreeBoneRig(g, { maxBones: engineMaxBones }));
   const rigLookups = boneRigLookups(boneRigs);
@@ -2077,7 +2207,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
     const impBounds = grown.map((g) => impostorBounds(g));
     const windRigs = pre.plan.variants.map((v, i) => computeVariantWindRig(grown[i], species[v.species]));
     const lobeShape = LOOK_LOBES[setup.look];
-    const lobes = setup.lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : [];
+    const lobes = setup.lobed ? grown.map((g) => crownLobes(g.clumps, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : [];
     const boneRigs = grown.map((g) => buildTreeBoneRig(g, { maxBones }));
     const packedRigs = boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[pre.plan.variants[i].species].architecture));
     const built = buildVariantFoliageAndWood({
@@ -2218,8 +2348,9 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
           ...(g.cambium ? { cambium: g.cambium } : {}),
         };
     return {
-      key: variantShapeKeyOf(growArgs(options, v), laiOf(species[v.species])),
+      key: shapeKeyOf(options, v),
       speciesName: species[v.species].name,
+      card: cardOf(options, v, g),
       grown: storedGrown,
       volume: volumes[i],
     };
@@ -2234,10 +2365,70 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
   };
 }
 
+/** A baked shape's card (`ShapeCard`). */
+function cardOf(options: TreesOptions, v: Variant, g: GrownTree): ShapeCard {
+  const sp = options.species[v.species];
+  const cambium = options.growthModel === "cambium";
+  const alone = { size: g.size, yaw: 0, mirror: 1, leanX: 0, leanZ: 0 };
+  const grownSize = grownSizeOf(g);
+  return {
+    key: shapeKeyOf(options, v),
+    species: sp.name,
+    size: g.size,
+    ...(grownSize ? { grownSize } : {}),
+    seed: v.seed,
+    standing: v.standing,
+    stand: v.stand,
+    ...(v.pruning ? { pruning: v.pruning } : {}),
+    ...(v.singleStem ? { singleStem: true } : {}),
+    ...(v.stemCount !== undefined ? { stemCount: v.stemCount } : {}),
+    growthModel: options.growthModel ?? "classic",
+    ...(cambium ? { ideal: Math.min(1, Math.max(0, options.cambium?.ideal ?? 0)), growthRecipe: CAMBIUM_GROWTH_RECIPE } : {}),
+    foot: footOf(sp, { x: 0, y: 0, z: 0, yaw: 0, seed: v.seed, ...g.size }, { stands: false, mirror: false, lean: 0 }),
+    ...(g.cambium ? { grownFoot: cambiumFootOf(g, alone) } : {}),
+  };
+}
+
+/** The foot of a tree already placed, from its numbers alone (`footOf`), turned as the tree is. */
+function footOfPlaced(sp: TreeSpecies, p: Placement, packed: Float32Array, i: number, stump: number | null, options: VariantOptions): TreeFoot {
+  const seed = packed[i * TREE_STRIDE + 9];
+  const hostLean = options.leans && i * 2 + 1 < options.leans.length ? ([options.leans[i * 2], options.leans[i * 2 + 1]] as const) : undefined;
+  return footOf(
+    sp,
+    { x: p.x, y: p.y, z: p.z, yaw: p.yaw, ...(Number.isFinite(seed) ? { seed } : {}), ...p.size, ...(p.standing === "open" ? {} : { stand: p.stand }), ...(stump !== null ? { stump } : {}) },
+    { stands: options.stands, mirror: options.mirror, lean: options.lean, hostLean },
+  );
+}
+
+/** One tree's rows (`TREE_ROWS`), as the shaders read them. `mode`: 1 a Raile stump of `stump`, 2 a foot it was given, at `footAt`; 0 its own. */
+function writeTreeRows(treeData: Float32Array, i: number, p: Placement, flags: number, mode: number, stump: number, footAt: number): void {
+  const st = p.stand;
+  const most = st.enclosure + st.lopsided;
+  // (A shrub in a wood is grown as in the open but lit as where it stands.)
+  const by = p.standing !== "open" || standingOf(st) !== "open" ? 1 : Math.min(1, Math.max(0, (most - 0.3) / 0.2));
+  const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
+  const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
+  treeData.set(
+    [
+      p.x, p.y, p.z, p.yaw,
+      p.size.height, p.size.crownBase, p.size.crownRadius, p.size.trunkRadius,
+      p.tint[0], p.tint[1], p.tint[2], p.own,
+      p.leanX, p.leanZ, p.mirror, p.variant,
+      st.enclosure * by, st.lopsided * st.openX * by, st.lopsided * st.openZ * by, top * 1024 + off,
+      stump, flags, mode, footAt,
+    ],
+    i * TREE_ROWS * 4,
+  );
+}
+
+/** Rows kept for each tree's foot in a set whose trees are to be moved (`TreesOptions.capacity`): a stem with a ridge all round (`footVec4Count`), or two with a few. */
+const FOOT_ROOM = 16;
+
 function buildPackedTreeData(
   pre: Pick<TreesPlan, "N" | "stumpB" | "hasStump" | "explicitFootFlag" | "useHostFoot" | "baseOwnRoots" | "effectiveFeet" | "plan">,
   treesWithRoots?: ReadonlySet<number>,
   capacity = pre.N,
+  footRoom = 0,
 ): Float32Array {
   const { N, stumpB, hasStump, explicitFootFlag, useHostFoot, baseOwnRoots, effectiveFeet, plan } = pre;
   const cap = Math.max(N, capacity);
@@ -2250,46 +2441,11 @@ function buildPackedTreeData(
       totalFootVec4s += footVec4Count(effectiveFeet[i]);
     }
   }
-  const treeData = new Float32Array((baseTreeVec4s + totalFootVec4s) * 4);
+  const treeData = new Float32Array((baseTreeVec4s + Math.max(totalFootVec4s, footRoom)) * 4);
   plan.placements.forEach((p, i) => {
-    const st = p.stand;
-    const most = st.enclosure + st.lopsided;
-    // (A shrub in a wood is grown as in the open but lit as where it stands.)
-    const by = p.standing !== "open" || standingOf(st) !== "open" ? 1 : Math.min(1, Math.max(0, (most - 0.3) / 0.2));
-    const top = Math.min(1000, Math.round(10 * st.canopy * p.size.height));
-    const off = Math.min(1023, Math.round(10 * p.size.crownRadius * (1 + st.gap)));
     const ownRootsFlag = baseOwnRoots[i] && !(treesWithRoots && treesWithRoots.has(i)) ? 1 : 0;
     const footOff = treeFootOffsets[i];
-    const mode = hasStump[i] ? 1 : explicitFootFlag[i] ? 2 : 0;
-    treeData.set(
-      [
-        p.x,
-        p.y,
-        p.z,
-        p.yaw,
-        p.size.height,
-        p.size.crownBase,
-        p.size.crownRadius,
-        p.size.trunkRadius,
-        p.tint[0],
-        p.tint[1],
-        p.tint[2],
-        p.own,
-        p.leanX,
-        p.leanZ,
-        p.mirror,
-        p.variant,
-        st.enclosure * by,
-        st.lopsided * st.openX * by,
-        st.lopsided * st.openZ * by,
-        top * 1024 + off,
-        hasStump[i] ? stumpB[i] : 0,
-        ownRootsFlag + 2,
-        mode,
-        footOff,
-      ],
-      i * TREE_ROWS * 4,
-    );
+    writeTreeRows(treeData, i, p, ownRootsFlag + 2, hasStump[i] ? 1 : explicitFootFlag[i] ? 2 : 0, hasStump[i] ? stumpB[i] : 0, footOff);
     if (footOff > 0) packFootInto(effectiveFeet[i], treeData, footOff);
   });
   return treeData;
@@ -2401,7 +2557,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const style: TreeStyle = { ...LOOK_STYLES[look] };
   // (A lobed look's crowns gathered into lobes, which their dabs are lit over: lobes.ts.)
   const lobeShape = LOOK_LOBES[look];
-  const lobes = cookedGeom?.lobes ?? (lobed ? grown.map((g) => crownLobes(g, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
+  const lobes = cookedGeom?.lobes ?? (lobed ? grown.map((g) => crownLobes(g.clumps, Math.min(MAX_LOBES, lobeCount(g, lobeShape.share, lobeShape.least, lobeShape.most)))) : []);
   // (Each variant's box of light: its own leaves and wood, and the sky they leave it. light.ts, `laiOf`.)
   const volumes: LightVolume[] = made?.volumes ?? grown.map((g, i) => bakeLight(g, { lai: laiOf(species[plan.variants[i].species]) }));
   if (!cookedGeom) yield;
@@ -2412,13 +2568,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   // Six rows a tree (`T.r5.y` packs `ownRoots` in bit 0 and `shown * 2` in bit 1), followed at the tail by packed `TreeFoot` vec4 records (`T.r5.z` mode, `T.r5.w` vec4Offset).
   let treeData: Float32Array;
+  const footRoom = options.capacity === undefined ? 0 : cap * FOOT_ROOM;
   if (made?.instances) {
     const src = made.instances.treeData;
-    if (cap > N) {
+    if (cap > N || footRoom > 0) {
       const baseSrcVec4s = Math.max(1, N) * TREE_ROWS;
       const baseDstVec4s = Math.max(1, cap) * TREE_ROWS;
       const tailFloats = Math.max(0, src.length - baseSrcVec4s * 4);
-      treeData = new Float32Array(baseDstVec4s * 4 + tailFloats);
+      treeData = new Float32Array(baseDstVec4s * 4 + Math.max(tailFloats, footRoom * 4));
       treeData.set(src.subarray(0, N * TREE_ROWS * 4), 0);
       if (tailFloats > 0) {
         treeData.set(src.subarray(baseSrcVec4s * 4), baseDstVec4s * 4);
@@ -2442,7 +2599,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
     }
   } else {
-    treeData = buildPackedTreeData(pre, unpackedRoots.treesWithRoots, cap);
+    treeData = buildPackedTreeData(pre, unpackedRoots.treesWithRoots, cap, footRoom);
   }
   // Three rows a variant: its size as grown; where its lists start, how long each is, its species, and how many
   // lobes its crown has (a lobed look's); its impostor bounding sphere (centre xyz, radius w).
@@ -2720,11 +2877,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // outside the hole being played (mirrored into `T.r5.y` bit 1 on the GPU to stay within 8 storage buffers).
   const shownData = new Uint32Array(N1);
   shownData.fill(1, 0, N);
+  /** Whether each tree set by `setTrees` keeps its own surface roots; before that, as the set was made. */
+  let movedOwnRoots: Uint8Array | null = null;
+  const ownRootsOf = (i: number): boolean => Boolean(movedOwnRoots ? movedOwnRoots[i] : i < baseOwnRoots.length && baseOwnRoots[i]);
   const syncTreeRow5Flags = () => {
     let flagsChanged = false;
     for (let i = 0; i < activeN; i++) {
       const idx = (i * TREE_ROWS + 5) * 4 + 1;
-      const ownFlag = i < baseOwnRoots.length && baseOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
+      const ownFlag = ownRootsOf(i) && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0;
       const nextFlag = ownFlag + (shownData[i] ? 2 : 0);
       if (treeData[idx] !== nextFlag) {
         treeData[idx] = nextFlag;
@@ -8756,8 +8916,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   for (const set of [...dabSets, ...sheetSets, ...frondSets, ...strokeSets, ...woodSets, nearWood.footClose, nearWood.footFar]) letGoOfPieces(set);
 
   let resolvedFeet: TreeFoot[] | null = null;
+  /** The feet of the trees `setTrees` last set. */
+  let movedFeet: (() => TreeFoot[]) | null = null;
   const getFeet = (): TreeFoot[] => {
     if (resolvedFeet) return resolvedFeet;
+    if (movedFeet) return (resolvedFeet = movedFeet());
     const baseFeet = pre.effectiveFeet;
     if ((options.growthModel ?? "classic") !== "cambium") return (resolvedFeet = baseFeet);
     const placements = plan.placements;
@@ -9019,37 +9182,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return clusterWindState;
   };
 
-  const variantsBySpecies = new Map<number, number[]>();
-  for (let v = 0; v < V; v++) {
-    const spIdx = plan.variants[v].species;
-    let list = variantsBySpecies.get(spIdx);
-    if (!list) variantsBySpecies.set(spIdx, (list = []));
-    list.push(v);
-  }
+  const variantRows = variantsBySpecies(plan.variants);
   const variantStrides = V1 * (closeFoliage ? 6 : 5);
-  const pickVariantFor = (spIdx: number, targetH: number, seed: number): number => {
-    if (V === 0) return 0;
-    const list = variantsBySpecies.get(spIdx);
-    const pool = list && list.length > 0 ? list : null;
-    if (pool && pool.length === 1) return pool[0];
-    const countPool = pool ? pool.length : V;
-    let bestV = pool ? pool[0] : 0;
-    let bestScore = Infinity;
-    const jitter = hash01(seed, 23);
-    for (let k = 0; k < countPool; k++) {
-      const vIdx = pool ? pool[k] : k;
-      const gH = Math.max(0.5, grown[vIdx]?.size.height ?? 8);
-      const relErr = Math.abs(gH - targetH) / Math.max(gH, targetH, 1);
-      // Tie-break variants with similar height deterministically so stands stay varied.
-      const tie = 0.04 * hash01(seed + vIdx * 31, 29) + 0.02 * Math.abs(jitter - k / Math.max(1, countPool));
-      const score = relErr + tie;
-      if (score < bestScore) {
-        bestScore = score;
-        bestV = vIdx;
-      }
-    }
-    return bestV;
-  };
+  let shapeKeyList: string[] | null = null;
+  const shapeKeys = () => (shapeKeyList ??= plan.variants.map((v) => shapeKeyOf(options, v)));
+  let shapeByKey: Map<string, number> | null = null;
+  const movedOptions = { ...DEFAULT_VARIANT_OPTIONS, ...options.variants };
+  const hostFeet = (options.growthModel ?? "classic") !== "cambium";
+  /** How many rows of feet the trees' storage has room for, after its trees. */
+  const footRows = treeData.length / 4 - Math.max(1, cap) * TREE_ROWS;
+  let toldFootRoom = false;
 
   const out: Trees = {
     object: group,
@@ -9067,76 +9209,77 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       return activeN;
     },
     capacity: cap,
+    get shapeKeys() {
+      return shapeKeys();
+    },
     setTrees(nextInput, opts) {
       if (disposed) return;
-      const packed = nextInput instanceof Float32Array ? nextInput : packTrees(nextInput);
+      const nextGiven = nextInput instanceof Float32Array ? nextInput : packTrees(nextInput);
+      const packed = hostFeet ? nextGiven : believableCrowns(nextGiven, species);
+      const list = nextInput instanceof Float32Array ? null : nextInput;
       const nextN = Math.min(cap, Math.floor(packed.length / TREE_STRIDE));
       const nextCounts = new Uint32Array(V);
-      const bases = species.map((sp) => linearRgb(sp.leafColor));
-      const palettes = species.map((sp) => (sp.leafColors && sp.leafColors.length > 0 ? sp.leafColors.map(linearRgb) : null));
-      const leans = opts?.leans;
-      const tints = opts?.tints;
-      const spLen = Math.max(1, species.length);
+      const placing = { ...movedOptions, leans: opts?.leans, tints: opts?.tints };
+      const givenFeet = opts?.feet instanceof Float32Array ? unpackFeet(opts.feet, nextN) : opts?.feet;
+      const stumps = opts?.stump ?? (typeof options.stump === "number" ? options.stump : undefined);
+      if (list?.some((t) => t.shape !== undefined)) shapeByKey ??= new Map(shapeKeys().map((k, v) => [k, v]));
+      const placements: Placement[] = [];
+      const feet: { given: TreeFoot | null; stump: number | null }[] = [];
+      movedOwnRoots = new Uint8Array(cap);
+      let foot = Math.max(1, cap) * TREE_ROWS;
+      const footEnd = foot + footRows;
+      const wanting: number[] = [];
+      let unfit = 0;
+      const packFoot = (f: TreeFoot): number => {
+        const at = foot;
+        if (at + footVec4Count(f) > footEnd) return 0;
+        foot = packFootInto(f, treeData, at);
+        return at;
+      };
+      if (V === 0 && nextN > 0) throw new Error("webgpu-trees: setTrees on a set made with no shapes (`TreesOptions.shapes`, or a tree of each species to start with)");
 
       for (let i = 0; i < nextN; i++) {
-        const o = i * TREE_STRIDE;
-        const x = packed[o];
-        const y = packed[o + 1];
-        const z = packed[o + 2];
-        const spIdx = Math.min(spLen - 1, Math.max(0, Math.round(packed[o + 3])));
-        const sp = species[spIdx];
-        const sz = sizeOf(packed, i, sp);
-        const rawYaw = packed[o + 8];
-        const rawSeed = packed[o + 9];
-        const seed = Number.isFinite(rawSeed) ? rawSeed >>> 0 : seedOfPlace(x, z);
-        const yaw = Number.isFinite(rawYaw) ? rawYaw : hash01(seed, 0) * Math.PI * 2;
-        const vIdx = pickVariantFor(spIdx, sz.height, seed);
-        if (V > 0) nextCounts[vIdx]++;
+        const tree = list?.[i];
+        const sp = species[Math.min(species.length - 1, Math.max(0, Math.round(packed[i * TREE_STRIDE + 3])))];
+        const given = tree?.foot ?? givenFeet?.[i] ?? null;
+        // (A foot given is over a stump given, but one that is itself a Raile stump's.)
+        const raile = given ? (given.raileB !== undefined && Number.isFinite(given.raileB) ? given.raileB : null) : stumpOf(nextInput, packed, i, sp, stumps);
+        const named = tree?.shape === undefined ? undefined : shapeByKey?.get(tree.shape);
+        const stand = standOver({ ...OPEN_STAND }, tree?.stand);
+        const p = fitToVariant(packed, i, species, plan.variants, variantRows, named, stand, placing, raile !== null, true);
+        placements.push(p);
+        nextCounts[p.variant]++;
+        let at = 0;
+        if (given && raile === null) {
+          at = packFoot(given);
+          if (at === 0) unfit++;
+        } else if (raile === null && (hostFeet || sp.architecture === "palm")) wanting.push(i);
+        feet.push({ given: given && raile === null && at === 0 ? null : given, stump: raile });
+        movedOwnRoots[i] = (tree?.ownRoots ?? globalOwnRoots) ? 1 : 0;
+        const flags = (movedOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0) + 2;
+        writeTreeRows(treeData, i, p, flags, raile !== null ? 1 : at > 0 ? 2 : 0, raile ?? 0, at);
 
-        const tv = sp.treeVariation;
-        const tone = 1 + (hash01(seed, 5) - 0.5) * 0.3 * tv;
-        const warm = (hash01(seed, 6) - 0.5) * 0.2 * tv;
-        const base = bases[spIdx];
-        const pal = palettes[spIdx];
-        const pick = pal ? pal[Math.floor(hash01(seed, 9) * pal.length)] : base;
-        let tintR = (pick[0] / Math.max(base[0], 1e-4)) * tone * (1 + warm);
-        let tintG = (pick[1] / Math.max(base[1], 1e-4)) * tone;
-        let tintB = (pick[2] / Math.max(base[2], 1e-4)) * tone * (1 - warm);
-        if (tints && i * 3 + 2 < tints.length) {
-          const hr = tints[i * 3];
-          const hg = tints[i * 3 + 1];
-          const hb = tints[i * 3 + 2];
-          if (Number.isFinite(hr) && Number.isFinite(hg) && Number.isFinite(hb)) {
-            tintR *= Math.min(1.8, Math.max(0.35, hr));
-            tintG *= Math.min(1.8, Math.max(0.35, hg));
-            tintB *= Math.min(1.8, Math.max(0.35, hb));
-          }
-        }
-        const leanX = leans && i * 2 + 1 < leans.length && Number.isFinite(leans[i * 2]) ? leans[i * 2] : 0;
-        const leanZ = leans && i * 2 + 1 < leans.length && Number.isFinite(leans[i * 2 + 1]) ? leans[i * 2 + 1] : 0;
-        const mirror = hash01(seed, 19) < 0.5 ? -1 : 1;
-        const own = hash01(seed, 17);
-
-        const tb = i * TREE_ROWS * 4;
-        treeData.set(
-          [
-            x, y, z, yaw,
-            sz.height, sz.crownBase, sz.crownRadius, sz.trunkRadius,
-            tintR, tintG, tintB, own,
-            leanX, leanZ, mirror, vIdx,
-            0, 0, 0, 0,
-            0, 2, 0, 0,
-          ],
-          tb,
-        );
-
-        slotBounds.cx[i] = x;
-        slotBounds.cy[i] = y + sz.height * 0.5;
-        slotBounds.cz[i] = z;
-        slotBounds.radius[i] = Math.max(sz.height * 0.55, sz.crownRadius) + sz.height * 0.06;
-        const gH = grown[vIdx]?.size.height ?? sz.height;
-        slotBounds.heightScale[i] = sz.height / Math.max(gH, 0.5);
+        slotBounds.cx[i] = p.x;
+        slotBounds.cy[i] = p.y + p.size.height * 0.5;
+        slotBounds.cz[i] = p.z;
+        slotBounds.radius[i] = Math.max(p.size.height * 0.55, p.size.crownRadius) + p.size.height * 0.06;
+        const gH = grown[p.variant]?.size.height ?? p.size.height;
+        slotBounds.heightScale[i] = p.size.height / Math.max(gH, 0.5);
       }
+      const ownFoot = (i: number): TreeFoot => footOfPlaced(species[plan.variants[placements[i].variant].species], placements[i], packed, i, feet[i].stump, placing);
+      // (The feet a set not Cambium's works out of its trees' numbers, as `createTrees` does, where there is room left
+      // after those given; a tree without is drawn on its shape's own.)
+      for (const i of wanting) {
+        const at = packFoot(ownFoot(i));
+        if (at === 0) break;
+        treeData[(i * TREE_ROWS + 5) * 4 + 3] = at;
+      }
+      if (unfit > 0 && !toldFootRoom) {
+        toldFootRoom = true;
+        console.warn(`webgpu-trees: setTrees had no room for ${unfit} of the feet it was given (make the set with \`capacity\`): those trees stand on their shapes' own`);
+      }
+      resolvedFeet = null;
+      movedFeet = () => placements.map((p, i) => feet[i].given ?? (grown[p.variant]?.cambium && feet[i].stump === null ? cambiumFootOf(grown[p.variant], p) : ownFoot(i)));
 
       for (let i = nextN; i < cap; i++) {
         treeData[(i * TREE_ROWS + 5) * 4 + 1] = 0;

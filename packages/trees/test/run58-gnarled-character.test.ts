@@ -69,9 +69,9 @@ test("Run 58: GENE_SCHEMA strictly 121 loci and simulate.ts stays zero-hack (no 
   assert.equal(/\bdna\.twigForm\b/.test(simSrc), false, "simulate.ts must not inspect dna.twigForm");
 });
 
-test("Run 58: 52/52 legacy species keep zero active elbowRun+scaffoldPlanForks conflict and Oak stays 4/4 bit-identical", () => {
+test("Run 58: 54/54 species keep zero active elbowRun+scaffoldPlanForks conflict and Oak stays 4/4 bit-identical", () => {
   const nonPalm = ALL_SPECIES.filter((s) => s.architecture !== "palm");
-  assert.equal(nonPalm.length, 52);
+  assert.equal(nonPalm.length, 54);
   for (const [label, code] of [
     ["Oak", LEGACY_OAK_DNA],
     ["Beech", LEGACY_BEECH_DNA],

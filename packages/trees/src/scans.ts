@@ -109,6 +109,8 @@ export interface ScanLook {
   hang?: number;
   /** How many leaves a near spray carries, about (else as its kind does). */
   perSpray?: number;
+  /** How far a shoot's leaves are gathered towards its end, 0..1: a madrone's stand in a whorl round it, the wood behind them bare. */
+  gather?: number;
   /** A pine's needles, how long (cm): its tufts are as big (else a share of `leafCm`, `sprays.ts` `needleOf`). */
   needleCm?: number;
   /** Needles sharing a single sheath at a node on a close pine shoot. Defaults to two. */
@@ -364,6 +366,10 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "leylandCypress", leaves: "leylandSpray", leafCm: 28, spray: "sprays", hang: 0.2 },
   "Subalpine fir": { bark: "subalpineFir", barkScale: 0.95, leaves: "subalpineFirShoot", leafCm: 24, spray: "sprays" },
+  // (Two of the Puget Sound shore, in their own bark and leaves: the maple's leaf is measured with its long stalk; the
+  // madrone's old plated foot gives way to the smooth red bark a little way up.)
+  "Bigleaf maple": { bark: "bigleafMaple", barkFoot: "#85796a", leaves: "bigleafMaple", leafCm: 34, spray: "opposite", hang: 0.3 },
+  "Pacific madrone": { bark: "madroneFoot", barkFoot: "#6a5c4e", upper: { set: "madrone", from: 0.04, to: 0.22, color: "#b0603c" }, leaves: "madrone", leafCm: 12, spray: "alternate", perSpray: 10, gather: 0.8 },
 };
 
 /**
@@ -480,6 +486,7 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
     ["leafBend", -1, 1, false],
     ["hang", 0, 1, false],
     ["perSpray", 1, 60, false],
+    ["gather", 0, 1, false],
     ["needleCm", 0, 100, true],
     ["brush", 0, 10, true],
     ["padThick", 0, 4, true],

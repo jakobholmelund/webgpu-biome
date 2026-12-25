@@ -15,10 +15,11 @@ import { type Pieces, type Range } from "./geometry.ts";
 import { LIGHT_CELLS, type LightVolume, SIGMA_MAX, setQuantizedLight } from "./light.ts";
 import { type Lobe } from "./lobes.ts";
 import { type Pixels } from "./mips.ts";
-import { type PalmCrown } from "./palm.ts";
+import { type PalmCrown, type Pruning } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
-import { type Stand } from "./stand.ts";
+import { type Stand, type Standing } from "./stand.ts";
+import { type CrownSize } from "./sizes.ts";
 import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
 import { type TwigForm } from "./cambium/dna.ts";
 import { type TreeLook } from "./styles.ts";
@@ -50,9 +51,43 @@ export interface CookTreesOptions {
   maxBones?: number;
 }
 
+/**
+ * What a baked shape is, for a host that chooses among shapes and keeps which one a tree is: plain numbers, to be
+ * written beside the pack as JSON (`pack.variants[i].card`).
+ */
+export interface ShapeCard {
+  /** What a tree names it by (`TreeInstance.shape`). It changes with anything the shape is grown from. */
+  key: string;
+  species: string;
+  /** Its size as grown (m): what a tree of it is when it is not stretched. */
+  size: TreeSize;
+  /**
+   * Cambium's: the size it came out at (`grownSizeOf`), beside `size`, which is what was asked for. Where the two are
+   * too far apart, `checkGrownSize` says so. Not given for a palm, and not in packs baked before it was measured.
+   */
+  grownSize?: CrownSize;
+  /** The seed it was grown from (not a tree's own `seed`, which only turns, mirrors and tints it). */
+  seed: number;
+  standing: Standing;
+  stand: Stand;
+  pruning?: Pruning;
+  singleStem?: boolean;
+  stemCount?: number;
+  growthModel: TreeGrowthModel;
+  /** Cambium's: how far it was perfected (`CambiumGrowthOptions.ideal`), and the version of its way of growing. */
+  ideal?: number;
+  growthRecipe?: number;
+  /** Its foot by `footOf`, standing alone, upright, unturned (yaw 0) and unmirrored at the origin, at `size`. */
+  foot: TreeFoot;
+  /** Cambium's: the foot it grew itself (`cambiumFootOf`), placed the same way: what is drawn where no foot is given. */
+  grownFoot?: TreeFoot;
+}
+
 export interface CookedVariantEntry {
   key: string;
   speciesName: string;
+  /** What the shape is (packs of 0.5.5 and before have none). */
+  card?: ShapeCard;
   grown: GrownTree;
   volume: LightVolume;
 }
@@ -433,6 +468,9 @@ export function instancesSigOf(options: TreesOptions): { sig: string; packed: Fl
 
   h.u32(N);
   for (let i = 0; i < N * TREE_STRIDE; i++) h.f32(packed[i]);
+  // (Only where a set says which shapes it is made of, or its trees do: the others' packs are matched as they were.)
+  const names = options.trees instanceof Float32Array ? [] : options.trees.map((t) => t.shape ?? "");
+  if (options.shapes || names.some(Boolean)) h.str(JSON.stringify([cleanValue(options.shapes ?? "pack"), names]));
 
   if (!(options.trees instanceof Float32Array)) {
     h.u32(1);
@@ -620,6 +658,7 @@ interface ManifestGrafts {
 interface ManifestVariant {
   key: string;
   speciesName: string;
+  card?: ShapeCard;
   grown: {
     size: TreeSize;
     skeleton: ManifestSkeleton;
@@ -932,6 +971,7 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
     return {
       key: v.key,
       speciesName: v.speciesName,
+      ...(v.card ? { card: v.card } : {}),
       grown: {
         size: g.size,
         skeleton: packSkel(g.skeleton),
@@ -1163,6 +1203,8 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
       ? new Uint8Array(input)
       : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   if (!isCookedTrees(bytes)) {
+    // (squeeze.ts's "CTZ1": opened apart, as a browser inflates only while others wait.)
+    if (bytes[0] === 0x43 && bytes[1] === 0x54 && bytes[2] === 0x5a) throw new Error("unpackCookedTrees: a squeezed pack; await openCookedTrees(bytes) first");
     throw new Error("unpackCookedTrees: invalid CTR1 header");
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1328,7 +1370,7 @@ export function unpackCookedTrees(input: ArrayBuffer | Uint8Array | CookedTreesP
       woodShadow: mvol.woodShadow,
     };
     setQuantizedLight(volume, sq, kq);
-    return { key: mv.key, speciesName: mv.speciesName, grown, volume };
+    return { key: mv.key, speciesName: mv.speciesName, ...(mv.card ? { card: mv.card } : {}), grown, volume };
   });
 
   let geometry: CookedGeometryData | undefined;

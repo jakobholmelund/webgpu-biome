@@ -14,13 +14,15 @@ import type { Dealt, FromWorker, ToWorker } from "./workers.ts";
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<ToWorker>) => void) | null;
   postMessage(message: FromWorker, transfer?: Transferable[]): void;
+  close(): void;
 };
 
 /**
- * Another worker: asking for a job, giving one (or none), saying it has jobs to give (`has`), or handing over a
+ * Another worker: asking for a job, giving one (or none), saying it has jobs to give (`has`), or that it is closing
+ * and neither asks nor gives any more (`gone`), or handing over a
  * piece it made of a job gathering here (`piece`: its key), or that it failed.
  */
-type FromPeer = { ask: true } | { give: Dealt[] } | { has: true } | { piece: number; ok: true; value: unknown } | { piece: number; ok: false; error: string };
+type FromPeer = { ask: true } | { give: Dealt[] } | { has: true } | { gone: true } | { piece: number; ok: true; value: unknown } | { piece: number; ok: false; error: string };
 
 /** This worker's list: those that go first ahead (in the order they came), the rest after, the costliest first. */
 const list: Dealt[] = [];
@@ -35,6 +37,10 @@ const asking = new Set<MessagePort>();
 /** The workers that had none to give since this one last had jobs come: not asked again until then. */
 const refused = new Set<MessagePort>();
 let working = false;
+/** Told to close: it takes no more jobs, and hands back what it is still given (`fromPeer`). */
+let closing = false;
+/** What waits, closing, for the workers it had asked to have answered. */
+let answered: (() => void) | null = null;
 /** Jobs that go first begun and not yet done, and what waits for them all to be. */
 let firstOut = 0;
 let firstsDone: (() => void) | null = null;
@@ -67,6 +73,7 @@ function add(d: Dealt): void {
  * to this one. (One that never answers, never having loaded, holds up nothing: the others are asked without it.)
  */
 function ask(): void {
+  if (closing) return;
   for (const p of peers) {
     if (asking.has(p) || refused.has(p)) continue;
     asking.add(p);
@@ -86,7 +93,18 @@ function came(): void {
 
 function fromPeer(port: MessagePort, e: MessageEvent<FromPeer>): void {
   const d = e.data;
+  if ("gone" in d) {
+    // (It will not answer, if asked; nor is it asked again.)
+    const at = peers.indexOf(port);
+    if (at >= 0) peers.splice(at, 1);
+    asking.delete(port);
+    refused.delete(port);
+    if (asking.size === 0) answered?.();
+    return;
+  }
   if ("ask" in d) {
+    // (Closing: it has told the one asking so (`gone`), which waits for no answer.)
+    if (closing) return;
     // (Half of what this one has, the half it would come to last: the cheapest, or the last to go first; never
     // the one it begins next. Their buffers handed over, not copied.)
     const give = list.length >= 2 ? list.splice(list.length - Math.floor(list.length / 2)) : [];
@@ -103,6 +121,13 @@ function fromPeer(port: MessagePort, e: MessageEvent<FromPeer>): void {
     return;
   }
   asking.delete(port);
+  if (closing) {
+    // (Asked for before it was told to close: handed back to the one it came from, which has work yet. Kept, the
+    // jobs would go with this worker, and the page wait for them for ever.)
+    if (d.give.length > 0) port.postMessage({ give: d.give } satisfies FromPeer, buffersOf(d.give.map((g) => g.job)));
+    if (asking.size === 0) answered?.();
+    return;
+  }
   if (d.give.length > 0) {
     for (const g of d.give) add(g);
     came();
@@ -215,7 +240,12 @@ scope.onmessage = (e) => {
   if ("close" in d) {
     // (The page has nothing more for it: closed once what it was keeping in the store is kept, so nothing it grew,
     // nor its garbage, is held a moment longer.)
-    void keptAllMade().finally(() => (self as unknown as { close(): void }).close());
+    // (One that came up only now had asked the others for jobs before it heard this: it closes once they have
+    // answered, and what they gave is back with them.)
+    closing = true;
+    for (const p of peers) p.postMessage({ gone: true } satisfies FromPeer);
+    const back = asking.size === 0 ? Promise.resolve() : new Promise<void>((done) => (answered = done));
+    void back.then(keptAllMade).finally(() => scope.close());
     return;
   }
   if ("you" in d) {

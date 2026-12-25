@@ -1637,6 +1637,34 @@ A South American feather palm (Atlantic and semideciduous forests of the Paraná
 
 **Sources:** RHS; PFAF; Woodland Trust; TSO; EUFORGEN.
 
+### 47. Bigleaf maple — *Acer macrophyllum*
+
+**Form**
+- Height: 15–30 m [S:OWIC]; 12–30 m [S:VT]; champions 36 m tall and 28 m across, 27 m tall and 32 m across.
+- Trunk: 30–91 cm through [S:OWIC]; 61–122 cm [S:VT].
+- Architecture: open-grown, a broad rounded crown on a short trunk that soon divides; stand-grown, clear for 50–70 % of its height under a narrow crown [S:OWIC]. Sprouts from its foot, so often several stems.
+- Crown: 12–23 m across at 12–23 m tall [S:UMN], so about as wide as tall in the open; the trunk divides into large limbs that spread and rise [S:NRCan].
+
+**Branching & Foliage**
+- Arrangement: opposite. The largest leaves of any maple, 15–30 cm across, five deep lobes, on stalks 15–30 cm long: they hang.
+- Bark: smooth and grey-brown when young, then furrowed into narrow ridges broken into blocks.
+
+**Sources:** Oregon Wood Innovation Center (OWIC); Virginia Tech (#187); Oregon State University landscape plants; University of Minnesota (UMN); Natural Resources Canada (NRCan). Limb angles and fork heights: none found [est.].
+
+### 48. Pacific madrone — *Arbutus menziesii*
+
+**Form**
+- Height: 15–24 m at 50–70 years [S:OWIC]; to about 30 m [S:VT]; the largest known 38 m.
+- Trunk: 25–51 cm through at that age [S:OWIC].
+- Architecture: a leaning, crooked stem, 15–20° toward the light, often several from one foot; a short, irregular, open crown; a clear stem in dense stands [S:OWIC].
+- Crown: 4.5–23 m across at up to 24 m tall [S:LBJ]; about 11 m tall by 7.5 m, and 8 m by 6 m, in gardens. In photographs of open-grown trees the limbs rise steeply in long smooth bends, with the leaves in rounded clusters at their ends and an uneven outline.
+
+**Branching & Foliage**
+- Arrangement: spiral, evergreen. Thick oval leaves 7–15 × 4–8 cm, glossy dark green above and pale below, gathered toward the twigs' ends.
+- Bark: thin, smooth, orange-red, peeling in summer to olive green; an old trunk's foot grey-brown in small plates.
+
+**Sources:** Oregon Wood Innovation Center (OWIC); Virginia Tech (#194); British Columbia tree species compendium; Oregon State University landscape plants. Lady Bird Johnson Wildflower Center (LBJ); Canberra tree standards. Limb angles: none found [est., from photographs on Wikimedia Commons].
+
 ## Young, old and narrow trees: what a fitted tree is
 
 The species sections above describe each kind's **specimen**: a grown tree old enough to show all it comes to. The game fits each tree to its own survey (height, crown radius, crown base from lidar), and most course trees are much smaller or narrower than that. Measured on the first holes of three courses in the game on 2026-11-25 (10th, 50th and 90th percentiles, each number on its own; lab/courseSizes.ts) [S:COURSE]:

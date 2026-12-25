@@ -573,6 +573,8 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Southern magnolia | *Magnolia grandiflora* | a dense dark evergreen pyramid-to-oval of big glossy leaves, branched low, smooth grey bark | california | 18 | 6 | 1.2 |
 | American sweetgum | *Liquidambar styraciflua* | a pyramidal oval of star-shaped leaves on a straight leader, corky furrowed bark, red-purple in autumn | california | 20 | 6.5 | 3 |
 | Leyland cypress | *× Cuprocyparis leylandii* | a dense narrow column-cone to the ground | great-britain, california | 20 | 3.2 | 0.5 |
+| Bigleaf maple | *Acer macrophyllum* | a broad round crown on a short stout trunk, very large deeply lobed leaves | pacific-northwest | 18 | 9 | 2.9 |
+| Pacific madrone | *Arbutus menziesii* | leaning and crooked, smooth cinnamon-red boughs over a dark plated foot, evergreen | pacific-northwest, california | 14 | 6.4 | 2.4 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are
@@ -948,6 +950,11 @@ const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
   draws a tree and collides with it asks for the same value in both.
 - Most have more sprays than the natural tree: an oak about 1.7 times as many, a weeping willow
   about twice, a spruce about a tenth more.
+- Every look draws it. The looks that draw clumps of leaves and not sprays (the painterly, the
+  sculpted, the stylized) have them gathered again from the finished crown: as many as the
+  natural tree's, in round masses on a broadleaf, half as many again on a spire, which has
+  boughs the natural tree had not.
+- The gallery shows it: `/lab/gallery.html?growth=cambium&ideal=1&look=painterly`.
 
 ## Thinning mature Cambium trees
 
@@ -972,6 +979,41 @@ in the browser, pass a grower that returns the thinned tree to `cookTrees`
 with `{ includeGeometry: true }` and save the pack with `packCookedTrees`.
 At runtime pass the unpacked asset as `cooked` with matching variant and
 render settings. Omit the custom grow callback to reuse the baked meshes.
+
+## Baking a set of shapes
+
+A host that keeps its own trees (a course, a level) bakes a set of shapes once and names them.
+
+```ts
+// Offline: exactly these shapes, in this order.
+const pack = cookTrees({ look: "real", growthModel: "cambium", species, trees: [], shapes: [{ species: 0, ...size, seed: 7 }] }, { includeGeometry: true });
+const file = await squeezeCookedTrees(packCookedTrees(pack));
+
+// In the game: the pack's shapes, never grown again.
+const cooked = await openCookedTrees(file);
+const trees = createTrees({ look: "real", growthModel: "cambium", species, cooked, shapes: "pack", trees: [{ x, y, z, species: 0, shape: key, ...size }] });
+```
+
+- `trees.shapeKeys` and each `pack.variants[i].card` (`ShapeCard`) say what the shapes are: the
+  key to name one by, its species, size, seed, how it was grown and its foot (`footOf`).
+- `checkTreeSize(species, size)` says at once, before anything is grown, whether a species is
+  documented at a size: `fits`, `warnings` (each with its words in `says`) and the `nearest` size it
+  does grow to. A Monterey pine 15 m tall with a crown radius of 1.1 m is told that 1.8 m is the
+  least it has. It only tells: the tree is grown all the same, as asked, but for one thing. Cambium
+  never grows a broadleaf's crown more than 1.4 times as deep as it is wide: thinner, it looks like
+  a post. Such a tree is grown and drawn wider (`leastCrownRadius(species, height, crownBase)`), so
+  a host that also hits or measures crowns should widen its own numbers the same way. Pines,
+  conifers and kinds slim by nature have no such limit.
+- Each card of a Cambium shape has the size asked for (`size`) and the size it came out at
+  (`grownSize`), and `checkGrownSize(card)` lists where they are too far apart: from 15 % of the
+  crown's radius, and from a tenth of the height for its top and its crown's base. A size can fit
+  its species and still not be met. `tools/cook-trees.mjs` prints both lists for every shape.
+- `checkCooked(options)` says before anything is drawn whether a pack will be used: `"meshes"`,
+  `"shapes"` (its trees, meshed again) or `"grows"`, with the reasons in `why`.
+- `squeezeCookedTrees` makes a pack about a quarter to a third of its size, and `openCookedTrees`
+  gives back the same bytes in some hundredths of a second (it passes a plain pack through). A
+  mature oak with its meshes is 14.5 MB, 5.0 gzipped and 3.9 squeezed. In memory it is as large
+  as ever. `tools/cook-trees.mjs --squeeze` writes one.
 
 ## Comparing foliage across growers
 

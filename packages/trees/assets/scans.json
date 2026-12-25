@@ -1471,6 +1471,84 @@
           "Scotch broom"
         ],
         "source": "ai_gorse_bark"
+      },
+      {
+        "id": "madrone",
+        "layer": 56,
+        "tileCm": [
+          60,
+          60
+        ],
+        "tileFrom": "estimated: ~5 peeling patches across, 8-15 cm on a madrone's boughs",
+        "meanLinear": [
+          0.437,
+          0.198,
+          0.086
+        ],
+        "meanColor": "#b17b53",
+        "roughness": 0.793,
+        "seams": {
+          "albedo": 0.956,
+          "normal": 1.113
+        },
+        "origin": "generated",
+        "look": "smooth cinnamon to orange-red bark peeling in papery curls off pale olive-green and tan (a Pacific madrone's upper stem and boughs)",
+        "for": [
+          "Pacific madrone"
+        ],
+        "source": "ai_madrone_bark"
+      },
+      {
+        "id": "madroneFoot",
+        "layer": 57,
+        "tileCm": [
+          50,
+          50
+        ],
+        "tileFrom": "estimated: ~14 plates across, 3-4 cm each",
+        "meanLinear": [
+          0.167,
+          0.131,
+          0.111
+        ],
+        "meanColor": "#72655e",
+        "roughness": 0.793,
+        "seams": {
+          "albedo": 0.994,
+          "normal": 1.222
+        },
+        "origin": "generated",
+        "look": "grey-brown bark in small rough rectangular plates, reddish-brown between them (an old Pacific madrone's foot)",
+        "for": [
+          "Pacific madrone"
+        ],
+        "source": "ai_madrone_foot_bark"
+      },
+      {
+        "id": "bigleafMaple",
+        "layer": 58,
+        "tileCm": [
+          60,
+          60
+        ],
+        "tileFrom": "estimated: ~14 ridges across, 4-5 cm each",
+        "meanLinear": [
+          0.222,
+          0.19,
+          0.156
+        ],
+        "meanColor": "#82796e",
+        "roughness": 0.788,
+        "seams": {
+          "albedo": 1.054,
+          "normal": 1.329
+        },
+        "origin": "generated",
+        "look": "pale grey-brown narrow ridges broken across into blocks, a little moss in the furrows (a bigleaf maple's)",
+        "for": [
+          "Bigleaf maple"
+        ],
+        "source": "ai_bigleafmaple_bark"
       }
     ]
   },
@@ -8018,6 +8096,262 @@
           "Western red cedar"
         ],
         "source": "ai_redcedar_spray"
+      },
+      {
+        "id": "bigleafMaple",
+        "size": [
+          1024,
+          768
+        ],
+        "lengthCm": 36,
+        "tone": false,
+        "meanLinear": [
+          0.061,
+          0.077,
+          0.019
+        ],
+        "meanColor": "#464f25",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 287,
+            "h": 396,
+            "base": [
+              154,
+              390
+            ],
+            "tip": [
+              145.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 554,
+            "y": 404,
+            "w": 247,
+            "h": 337,
+            "base": [
+              135,
+              331
+            ],
+            "tip": [
+              130,
+              5
+            ],
+            "size": 0.844
+          },
+          {
+            "x": 577,
+            "y": 4,
+            "w": 283,
+            "h": 367,
+            "base": [
+              135.5,
+              361
+            ],
+            "tip": [
+              143,
+              6
+            ],
+            "size": 0.923
+          },
+          {
+            "x": 4,
+            "y": 404,
+            "w": 269,
+            "h": 356,
+            "base": [
+              137.5,
+              350
+            ],
+            "tip": [
+              139.5,
+              5
+            ],
+            "size": 0.895
+          },
+          {
+            "x": 295,
+            "y": 4,
+            "w": 278,
+            "h": 380,
+            "base": [
+              130.5,
+              374
+            ],
+            "tip": [
+              133,
+              5
+            ],
+            "size": 0.958
+          },
+          {
+            "x": 277,
+            "y": 404,
+            "w": 273,
+            "h": 353,
+            "base": [
+              134.5,
+              347
+            ],
+            "tip": [
+              136.5,
+              6
+            ],
+            "size": 0.886
+          }
+        ],
+        "look": "very large dark green bigleaf maple leaves, five deeply cut lobes, on long stalks",
+        "for": [
+          "Bigleaf maple"
+        ],
+        "source": "ai_bigleafmaple_leaves"
+      },
+      {
+        "id": "madrone",
+        "size": [
+          512,
+          576
+        ],
+        "lengthCm": 12,
+        "tone": false,
+        "meanLinear": [
+          0.085,
+          0.111,
+          0.045
+        ],
+        "meanColor": "#525e3c",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 124,
+            "h": 300,
+            "base": [
+              63,
+              294
+            ],
+            "tip": [
+              63.5,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 132,
+            "y": 4,
+            "w": 119,
+            "h": 268,
+            "base": [
+              61,
+              262
+            ],
+            "tip": [
+              60,
+              6
+            ],
+            "size": 0.887
+          },
+          {
+            "x": 379,
+            "y": 4,
+            "w": 113,
+            "h": 257,
+            "base": [
+              56,
+              251
+            ],
+            "tip": [
+              55,
+              6
+            ],
+            "size": 0.85
+          },
+          {
+            "x": 4,
+            "y": 308,
+            "w": 114,
+            "h": 255,
+            "base": [
+              52.5,
+              249
+            ],
+            "tip": [
+              55.5,
+              6
+            ],
+            "size": 0.844
+          },
+          {
+            "x": 237,
+            "y": 308,
+            "w": 110,
+            "h": 240,
+            "base": [
+              54.5,
+              233
+            ],
+            "tip": [
+              53,
+              6
+            ],
+            "size": 0.789
+          },
+          {
+            "x": 351,
+            "y": 308,
+            "w": 108,
+            "h": 240,
+            "base": [
+              53,
+              234
+            ],
+            "tip": [
+              55,
+              6
+            ],
+            "size": 0.791
+          },
+          {
+            "x": 255,
+            "y": 4,
+            "w": 120,
+            "h": 267,
+            "base": [
+              62,
+              261
+            ],
+            "tip": [
+              61.5,
+              5
+            ],
+            "size": 0.883
+          },
+          {
+            "x": 122,
+            "y": 308,
+            "w": 111,
+            "h": 244,
+            "base": [
+              52,
+              237
+            ],
+            "tip": [
+              54.5,
+              5
+            ],
+            "size": 0.802
+          }
+        ],
+        "look": "thick glossy oval Pacific madrone leaves, untoothed, two showing the pale silvery-green underside",
+        "for": [
+          "Pacific madrone"
+        ],
+        "source": "ai_madrone_leaves"
       }
     ]
   }

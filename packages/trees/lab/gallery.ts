@@ -9,6 +9,7 @@
 //
 //   ?look=painterly | all     the look (stylized, painterly, sculpted, real), or all of them for one species
 //   ?growth=seasonal|cambium  grow each tree with the seasonal or cambium model (default: classic)
+//   ?ideal=1                  Cambium's trees perfected, 0 to 1 of the way (`CambiumGrowthOptions.ideal`)
 //   ?one=3                    the species (its row) all the looks are drawn for
 //   ?species=0,3,Oak          only these species (rows or names); else ?region= and ?kind= choose them
 //   ?region=france ?kind=conifer
@@ -86,10 +87,11 @@ interface Settings {
   isolate?: boolean;
   /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
   parts?: "all" | "wood" | "foliage";
-  specimenRatios?: { crownRadius: number; crownBase: number };
+  specimenRatios?: { crownRadius: number; crownBase: number; trunkRadius?: number; height?: number };
   seed?: number;
   look: LookChoice;
   growthModel: TreeGrowthModel;
+  ideal: number;
   /** The species all the looks are drawn for. */
   one: number;
   /** Only these species (rows), or null: those the region and kind choose. */
@@ -147,10 +149,12 @@ interface RenderAsk {
   isolate?: boolean;
   /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
   parts?: "all" | "wood" | "foliage";
-  specimenRatios?: { crownRadius: number; crownBase: number };
+  specimenRatios?: { crownRadius: number; crownBase: number; trunkRadius?: number; height?: number };
   seed?: number;
   look?: LookChoice;
   growthModel?: TreeGrowthModel;
+  /** How far Cambium's trees are perfected, 0..1. */
+  ideal?: number;
   views?: ViewName[];
   /** Rows or names. */
   species?: (number | string)[];
@@ -253,6 +257,7 @@ function settingsFromQuery(): Settings {
   return {
     look: normalizedLook === "all" ? "all" : (TREE_LOOKS.find((l) => l === normalizedLook) ?? "real"),
     growthModel,
+    ideal: Number(query.get("ideal")) || 0,
     one: Math.max(0, rowOf(query.get("one") ?? "0")),
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
@@ -399,10 +404,10 @@ async function start() {
     // the survey's own, 3 % of its height.)
     const one: TreeInstance = fit ? { x: 0, y: 0, z: 0, species: row, height: fit.height, crownRadius: fit.crownRadius, crownBase: fit.crownBase, ...(sp.architecture === "palm" ? { trunkRadius: surveyTrunk(fit.height) } : {}), ...(fit.stand ? { stand: fit.stand } : {}) } : { x: 0, y: 0, z: 0, species: row };
     if (kind === "one" && s.specimenRatios && !fit) {
-      one.height = sp.height;
-      one.crownRadius = s.specimenRatios.crownRadius * sp.height;
-      one.crownBase = s.specimenRatios.crownBase * sp.height;
-      one.trunkRadius = sp.trunkRadius;
+      const height = one.height = s.specimenRatios.height ?? sp.height;
+      one.crownRadius = s.specimenRatios.crownRadius * height;
+      one.crownBase = s.specimenRatios.crownBase * height;
+      one.trunkRadius = s.specimenRatios.trunkRadius === undefined ? sp.trunkRadius * height / sp.height : s.specimenRatios.trunkRadius * height;
     }
     const list: TreeInstance[] = kind === "group" ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : kind === "ages" ? agesRow(sp, row) : [one];
     const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: s.seed ?? seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: s.seed ?? seedFor(row) };
@@ -411,6 +416,7 @@ async function start() {
       species,
       look,
       growthModel: s.growthModel,
+      ...(s.ideal > 0 ? { cambium: { ideal: s.ideal } } : {}),
       variants,
       scans: { barkSize: 1024, leafCell: 512, ...(useBakedPine(s) ? { bakedPineShoots: true } : {}) },
       impostors: { grid: 12, cell: 64 },
@@ -587,7 +593,7 @@ async function start() {
     return { isolated, variantSeed, key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit, outlineBands, foliageCoverage, foliageLight };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.shots?.[view] ? JSON.stringify(s.shots[view]) : ""}${s.growthModel}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.parts && s.parts !== "all" ? `|parts:${s.parts}` : ""}${s.isolate ? "|isolate" : ""}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${s.specimenRatios.crownRadius},${s.specimenRatios.crownBase}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.shots?.[view] ? JSON.stringify(s.shots[view]) : ""}${s.growthModel}${s.ideal || ""}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.parts && s.parts !== "all" ? `|parts:${s.parts}` : ""}${s.isolate ? "|isolate" : ""}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${Object.values(s.specimenRatios)}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -808,6 +814,7 @@ async function start() {
   const writeQuery = () => {
     const q = new URLSearchParams();
     if (settings.growthModel !== "classic") q.set("growth", settings.growthModel);
+    if (settings.ideal > 0) q.set("ideal", String(settings.ideal));
     if (settings.look !== "real") q.set("look", settings.look);
     if (settings.look === "all") q.set("one", String(settings.one));
     if (settings.only) q.set("species", settings.only.join(","));
@@ -1265,6 +1272,7 @@ async function start() {
     const s: Settings = { ...settings, views: [...settings.views] };
     if (ask.look) s.look = ask.look;
     if (ask.growthModel) s.growthModel = ask.growthModel;
+    if (ask.ideal !== undefined) s.ideal = ask.ideal;
     if (ask.bare !== undefined) s.bare = ask.bare;
     if (ask.ages !== undefined) {
       s.ages = ask.ages;

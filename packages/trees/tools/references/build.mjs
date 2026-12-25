@@ -77,6 +77,8 @@ export const SETS = {
   "crack-willow": { species: "Crack willow", note: "" },
   "holm-oak": { species: "Holm oak", note: "" },
   "subalpine-fir": { species: "Subalpine fir", note: "" },
+  "bigleaf-maple": { species: "Bigleaf maple", note: "" },
+  "pacific-madrone": { species: "Pacific madrone", note: "" },
 };
 /** The views, in the gallery's order, and the gallery's view each is set beside. */
 export const REF_VIEWS = [
