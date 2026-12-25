@@ -273,7 +273,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
 
       const albedo = pow(max(sheet.rgb, vec3(0.002)), vec3(2.2)).toVar();
       // (Baked for the shade of a wood: stone in the open is lighter, and browner under a blue sky.)
-      albedo.mulAssign(mix(vec3(1.42, 1.3, 1.1), vec3(1.15), isWood));
+      albedo.mulAssign(mix(vec3(1.17, 1.09, 0.96), vec3(1.0, 0.98, 0.95), isWood));
       // Each its own tone: lighter or darker, warmer or greyer.
       const warm = fract(seed.mul(41.3)).sub(0.5);
       albedo.mulAssign(vec3(warm.mul(0.12).add(1), 1, warm.mul(-0.16).add(1)).mul(fract(seed.mul(17.9)).mul(0.36).add(0.82)));
