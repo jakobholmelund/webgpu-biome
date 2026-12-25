@@ -39,6 +39,9 @@ const isAllowedExternalInSrc = (spec) =>
   spec === "webgpu-rocks" ||
   spec === "webgpu-flora";
 
+/** A part a sister library offers under a name of its own (its package.json `exports`): the lab may use it as any host does. */
+const isLibraryPart = (spec) => spec === "webgpu-rocks/scanned";
+
 const isThree = (spec) => spec === "three" || spec.startsWith("three/");
 
 test("src imports only three, sister packages, and itself", () => {
@@ -60,7 +63,7 @@ test("lab reaches webgpu-biome only through src/index.ts (and the libraries as t
   let usesPackage = false;
   for (const file of files) {
     for (const spec of imports(file)) {
-      if (isThree(spec) || isAllowedExternalInSrc(spec)) continue;
+      if (isThree(spec) || isAllowedExternalInSrc(spec) || isLibraryPart(spec)) continue;
       assert.ok(spec.startsWith("."), `${relative(ROOT, file)} imports disallowed ${spec}`);
       const to = resolve(dirname(file), spec);
       if (to.startsWith(LAB + "/")) continue;

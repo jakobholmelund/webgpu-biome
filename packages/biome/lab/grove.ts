@@ -13,7 +13,7 @@ import { createTake } from "./grove/take.ts";
 
 /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
 const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
-  [20, 30, 4, 8, 1], [36, 34, 24, 20, 3], [33, 90, 14, 50, 1], [-34, 27, -20, 0, 2], [50, -44, 20, -10, -6], [2, 42, -14, 28, -4],
+  [2, 42, -14, 28, -3], [36, 34, 24, 20, 3], [33, 90, 14, 50, 1], [-34, 27, -20, 0, 2], [50, -44, 20, -10, -6], [20, 30, 4, 8, 1],
 ];
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
