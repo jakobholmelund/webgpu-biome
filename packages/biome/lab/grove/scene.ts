@@ -12,7 +12,7 @@ import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/in
 import type { lightAtHour } from "./hours.ts";
 import { createHills } from "./hills.ts";
 import { createLife } from "./life.ts";
-import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
+import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt as pathFrom, plant, shore as shoreFrom } from "./layout.ts";
 import { createShade } from "./shade.ts";
 import { STONES, layStones } from "./stones.ts";
 import type { GroveSky } from "./sky.ts";
@@ -35,6 +35,9 @@ const GLINT = new THREE.Vector3(2.27, 2.18, 1.96);
 const NEAR = 216;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** A rule asks the same of one place many times over: the last answer is kept. */
+const once = (f: (x: number, z: number) => number) => { let a = NaN, b = NaN, v = 0; return (x: number, z: number) => (x === a && z === b ? v : ((a = x), (b = z), (v = f(x, z)))); };
+const pathAt = once(pathFrom), shore = once(shoreFrom);
 
 /** What grows and lies where: everything the CPU works out before anything is drawn. */
 export function survey() {
@@ -67,7 +70,14 @@ export function survey() {
   }
   const onMetre = (g: Float32Array) => (x: number, z: number) => g[Math.min(M - 1, Math.max(0, Math.round(z - X0))) * M + Math.min(M - 1, Math.max(0, Math.round(x - X0)))];
   const needlesAt = onMetre(conifer), footAt = onMetre(foot);
-  const nearTrunk = (x: number, z: number, r: number) => stand.some((t) => Math.abs(x - t.x) < r + 1 && Math.hypot(x - t.x, z - t.z) < r + SHAPES[t.shape].trunkRadius);
+  // (Asked at every place anything might grow: the trees by squares of eight metres, and only the squares in reach.)
+  const SQUARE = 8, squares = new Map<number, typeof stand>(), squareOf = (v: number) => Math.floor(v / SQUARE);
+  for (const t of stand) { const k = squareOf(t.x) * 4096 + squareOf(t.z), of = squares.get(k); if (of) of.push(t); else squares.set(k, [t]); }
+  const nearTrunk = (x: number, z: number, r: number) => {
+    for (let i = squareOf(x - r - 1); i <= squareOf(x + r + 1); i++) for (let j = squareOf(z - r - 1); j <= squareOf(z + r + 1); j++)
+      for (const t of squares.get(i * 4096 + j) ?? []) if (Math.hypot(x - t.x, z - t.z) < r + SHAPES[t.shape].trunkRadius) return true;
+    return false;
+  };
   const slope = (x: number, z: number) => {
     const n = new THREE.Vector3((heightAt(x - 0.4, z) - heightAt(x + 0.4, z)) / 0.8, 1, (heightAt(x, z - 0.4) - heightAt(x, z + 0.4)) / 0.8).normalize();
     return { n, deg: THREE.MathUtils.radToDeg(Math.acos(n.y)) };
@@ -108,7 +118,7 @@ export function survey() {
     ...square, maxInstances: 36000, seed: 9, species: plantSpecies,
     sampleAt: (x, z): FloraSiteSample => {
       const c = canopyAt(x, z), h = halo(x, z);
-      return { x, z, height: heightAt(x, z), slopeDeg: slope(x, z).deg, moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c };
+      return { x, z, height: heightAt(x, z), get slopeDeg() { return slope(x, z).deg; }, moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c };
     },
     rules: [
       { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.75 + halo(s.x, s.z) * 1.4 + wet(s) * 0.3) },

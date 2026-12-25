@@ -16,7 +16,9 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math
 export function shore(x: number, z: number): number {
   const a = Math.atan2(z + 4, x);
   const wobble = 1 + 0.10 * Math.sin(a * 2 + 0.6) + 0.07 * Math.sin(a * 3 - 1.1) + 0.03 * Math.sin(a * 7 + 0.4);
-  return Math.hypot(x / 30, (z + 4) / 17) / wobble;
+  // (Asked a million times over: `Math.hypot` is many times slower than the plain root.)
+  const u = x / 30, v = (z + 4) / 17;
+  return Math.sqrt(u * u + v * v) / wobble;
 }
 
 /** The ground (m). */
@@ -41,10 +43,11 @@ export function pathAt(x: number, z: number): number {
   for (let i = 1; i < PATH.length; i++) {
     const [ax, az] = PATH[i - 1], [bx, bz] = PATH[i];
     const u = bx - ax, v = bz - az, t = Math.min(1, Math.max(0, ((x - ax) * u + (z - az) * v) / (u * u + v * v)));
-    d = Math.min(d, Math.hypot(x - ax - u * t, z - az - v * t));
+    const p = x - ax - u * t, q = z - az - v * t;
+    d = Math.min(d, p * p + q * q);
   }
   // (Metres in from its ragged edge: positive on it.)
-  return 0.85 + 0.22 * Math.sin(x * 0.9 + z * 0.6) - d;
+  return 0.85 + 0.22 * Math.sin(x * 0.9 + z * 0.6) - Math.sqrt(d);
 }
 
 /** The species, by their names in webgpu-trees. A tree's `species` is its row here. */
