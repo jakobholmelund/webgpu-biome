@@ -148,7 +148,7 @@ export interface ScannedCover {
   readonly halo: Float32Array;
 }
 /** What the placed things do to the ground round them, on a grid of the host's. */
-export function scannedCover(instances: Float32Array, assets: readonly ScannedAsset[], area: { x0: number; z0: number; width: number; depth: number; cell: number }, reach = 1): ScannedCover {
+export function scannedCover(instances: Float32Array, assets: readonly ScannedAsset[], area: { x0: number; z0: number; width: number; depth: number; cell: number }, reach = 1, ground?: (x: number, z: number) => number): ScannedCover {
   const { cell } = area, nx = Math.ceil(area.width / cell), nz = Math.ceil(area.depth / cell), under = new Uint8Array(nx * nz), halo = new Float32Array(nx * nz), collider = createScannedCollider(instances, assets);
   for (let o = 0; o < instances.length; o += SCANNED_STRIDE) {
     const a = assets[instances[o + 3]], r = a.bounds.radius * instances[o + 8], out = r + reach, tall = Math.min(1, (a.bounds.top * instances[o + 8]) / 0.35), x = instances[o] - area.x0, z = instances[o + 2] - area.z0;
@@ -156,7 +156,10 @@ export function scannedCover(instances: Float32Array, assets: readonly ScannedAs
     const edge = new Float32Array(24);
     for (let k = 0; k < 24; k++) {
       const c = Math.cos((k / 24) * 2 * Math.PI), s = Math.sin((k / 24) * 2 * Math.PI);
-      for (let d = r; d > 0; d -= Math.max(0.03, r / 14)) if (collider.topAt(instances[o] + c * d, instances[o + 2] + s * d) > instances[o + 1] + 0.02) { edge[k] = d; break; }
+      for (let d = r; d > 0; d -= Math.max(0.03, r / 14)) {
+        const px = instances[o] + c * d, pz = instances[o + 2] + s * d;
+        if (collider.topAt(px, pz) > (ground ? ground(px, pz) : instances[o + 1]) + 0.03) { edge[k] = d; break; }
+      }
     }
     for (let j = Math.max(0, Math.floor((z - out) / cell)); j <= Math.min(nz - 1, (z + out) / cell); j++) for (let i = Math.max(0, Math.floor((x - out) / cell)); i <= Math.min(nx - 1, (x + out) / cell); i++) {
       const dx = (i + 0.5) * cell - x, dz = (j + 0.5) * cell - z, d = Math.hypot(dx, dz), k = ((Math.atan2(dz, dx) / (2 * Math.PI)) * 24 + 24) % 24, e = edge[Math.floor(k)] * (1 - (k % 1)) + edge[Math.ceil(k) % 24] * (k % 1), at = j * nx + i;

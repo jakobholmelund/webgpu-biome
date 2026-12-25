@@ -236,7 +236,7 @@ def stump():
         m.p[:, 2] -= 0.3 * np.maximum(0, (r - edge + 0.22) / 0.22) ** 2
         return m.keep((r < edge + 0.12)[m.t].all(1)).largest(0.2)
     m = scanned("tree_stump_01", seat=0.26, crop=crop)
-    return dict(high=m, scan=scan_maps("tree_stump_01"), grade=dict(mean=0.115, chroma=0.9), credit=POLY + ' ("Tree Stump 01")', moss=1.0, stuff="wood", wear=0.6)
+    return dict(high=m, scan=scan_maps("tree_stump_01"), grade=dict(mean=0.115, chroma=0.9), credit=POLY + ' ("Tree Stump 01")', moss=1.0, stuff="wood", wear=0.36)
 
 def stones(count, spread, sizes, seed, sunk=0.35, steps=5, wear=0.3):
     """Loose rounded stones lying side by side, each with the skin of one of sixteen photographed ones."""
@@ -307,10 +307,11 @@ def checks(t):
     some = step(-0.15, 0.3, fbm(p * 0.5, 2, 94))
     return np.clip((1 - step(0.0, 0.085, a_)) * some + 0.55 * (1 - step(0.0, 0.10, b_)) * step(0.0, 0.4, fbm(p * 0.7, 2, 95)), 0, 1)
 
-def tube(points, radii, seed, sides=36, per=0.012, tile_=0.3, deep=0.0016, lumps=((30, 0.10), (9, 0.05)), shape=None, bare=0.0, torn=False):
+def tube(points, radii, seed, sides=36, per=0.012, tile_=0.3, deep=0.0016, lumps=((30, 0.10), (9, 0.05)), shape=None, bare=0.0, torn=0.0, ease=3):
     """
     A length of branch or trunk along `points`, its bark's place kept: metres round, metres along, and 1 where it is bare
-    or broken wood. `shape(angle, metres along)`: times its radius. `bare`: how much of the bark has come off.
+    or broken wood. `shape(angle, metres along)`: times its radius. `bare`: how much of the bark has come off. `torn`: broken across, and how much
+    higher one side stands than the other, in radii. `ease`: rounds over which its kinks are smoothed.
     """
     p, r = np.array(points, float), np.array(radii, float)
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
@@ -318,7 +319,7 @@ def tube(points, radii, seed, sides=36, per=0.012, tile_=0.3, deep=0.0016, lumps
     x = np.linspace(0, s[-1], n)
     c = np.stack([np.interp(x, s, p[:, k]) for k in range(3)], 1)
     # (Its kinks a little eased, as wood grows.)
-    for _ in range(3): c[1:-1] = (c[:-2] + 2 * c[1:-1] + c[2:]) / 4
+    for _ in range(ease): c[1:-1] = (c[:-2] + 2 * c[1:-1] + c[2:]) / 4
     R = np.interp(x, s, r)
     d = unit(np.gradient(c, axis=0))
     side = unit(np.cross(d, [0.13, 0.21, 1.0])); up = np.cross(side, d)
@@ -359,12 +360,12 @@ def tube(points, radii, seed, sides=36, per=0.012, tile_=0.3, deep=0.0016, lumps
         if torn:
             # Broken slantwise, long splinters standing on the high side, none like the next.
             turn_ = a[:-1]; lean = (0.5 + 0.5 * np.cos(turn_ - rng.random() * 6.28)) ** 1.5
-            teeth = 0.75 * lean + 0.12 * fbm(np.c_[np.cos(turn_), np.sin(turn_), np.full(sides, end * 0.37)] * 2.4, 3, seed + 70)
+            teeth = torn * lean + 0.12 * fbm(np.c_[np.cos(turn_), np.sin(turn_), np.full(sides, end * 0.37)] * 2.4, 3, seed + 70)
             for _ in range(34):
                 mid_, half_, high_ = rng.random() * 6.28, 0.07 + 0.2 * rng.random() ** 2, 0.1 + 0.85 * rng.random() ** 2.5
                 d_ = (turn_ - mid_ + math.pi) % (2 * math.pi) - math.pi
                 d_ = np.where(d_ < 0, d_ / (half_ * 0.5), d_ / half_)
-                teeth = np.maximum(teeth, (0.75 * (0.5 + 0.5 * math.cos(mid_)) * 0.6 + high_) * np.maximum(0, 1 - np.abs(d_)) ** 0.8)
+                teeth = np.maximum(teeth, (torn * np.interp(mid_, turn_, lean) * 0.85 + high_ * (0.35 + 0.65 * np.interp(mid_, turn_, lean))) * np.maximum(0, 1 - np.abs(d_)) ** 0.8)
             teeth = R[end] * np.maximum(teeth, 0.02)
         else: teeth = R[end] * 1.6 * rng.random(sides) ** 2
         teeth = np.r_[teeth, teeth[0]]
@@ -487,21 +488,23 @@ def trunk_down():
     # A trunk that fell a few winters ago: bark coming off it, both ends torn, the stubs of its boughs.
     rng = np.random.default_rng(5); x = np.linspace(-2.1, 2.1, 9)
     p = np.c_[x, 0.10 * np.sin(x * 0.9 + 0.4), 0.17 + 0.04 * np.sin(x * 0.7)]
-    side = dict(tile_=0.62, deep=0.010, lumps=((7, 0.05), (2.2, 0.09)), torn=True)
+    side = dict(tile_=0.62, deep=0.010, lumps=((7, 0.05), (2.2, 0.09)), torn=0.9, ease=500)
     parts = [tube(p, np.linspace(0.27, 0.19, 9), 81, sides=170, per=0.0085, bare=0.42, **side)]
     parts += [tube(q, r, 90 + k, sides=48, per=0.009, tile_=0.4, deep=0.004, bare=0.5) for k, (q, r) in enumerate(stubs(p, 5, 12, 0.055, 0.42))]
     return dict(high=packed(parts, wider=2), colour=lambda r: barked(r, 0.62), grade=dict(mean=0.115, chroma=0.9, contrast=1.1), credit=MADE, stuff="wood", mapped=True, wear=0.85)
 
 def snag():
-    # What is left standing of a dead tree: snapped at the height of a door, hollow, its roots showing.
-    p = np.array([(0, 0, -0.22), (0.0, 0.01, 0.0), (0.015, 0.02, 0.5), (0.05, 0.02, 1.0), (0.07, 0.0, 1.5), (0.12, -0.01, 1.95)])
+    # What is left standing of a dead tree: snapped over a man's head, one side torn higher, leaning a little, its roots showing.
+    p = np.array([(0, 0, -0.22), (0.0, 0.01, 0.0), (0.03, 0.03, 0.5), (0.10, 0.03, 1.0), (0.14, -0.02, 1.5), (0.24, -0.05, 1.95)])
     def shape(a, x):
         z = x - 0.22
         fin = np.maximum(0, np.cos(2.5 * a + 0.5 + 0.35 * np.sin(2 * a))) ** 2 * 0.75 + np.maximum(0, np.cos(1.5 * a - 0.8)) ** 3 * 0.35
-        return 1 + np.exp(-np.maximum(z, 0) / 0.2) * (0.12 + 1.15 * fin) * (1 - 0.25 * np.clip(-z / 0.2, 0, 1)) + 0.05 * np.exp(-np.maximum(z, 0) / 0.9) * np.cos(5 * a + 1)
-    parts = [tube(p, [0.25, 0.235, 0.21, 0.195, 0.185, 0.175], 83, sides=190, per=0.0085, tile_=0.62, deep=0.010, lumps=((7, 0.04), (2.4, 0.08)), shape=shape, bare=0.48, torn=True)]
-    parts += [tube(q, r, 70 + k, sides=48, per=0.009, tile_=0.4, deep=0.004, bare=0.6) for k, (q, r) in enumerate(stubs(p[2:], 4, 21, 0.042, 0.5))]
-    return dict(high=packed(parts, wider=2), colour=lambda r: barked(r, 0.62), grade=dict(mean=0.115, chroma=0.9, contrast=1.1), credit=MADE, stuff="wood", mapped=True, wear=0.8)
+        # (Old boughs' collars swell it here and there, and it is not round.)
+        knot = sum(h_ * np.exp(-((z - z_) / 0.09) ** 2 - ((((a - a_ + math.pi) % (2 * math.pi)) - math.pi) / 0.5) ** 2) for z_, a_, h_ in ((0.72, 1.1, 0.28), (1.18, 3.9, 0.34), (1.52, 5.6, 0.25), (0.95, 5.0, 0.2)))
+        return 1 + np.exp(-np.maximum(z, 0) / 0.2) * (0.12 + 1.15 * fin) * (1 - 0.25 * np.clip(-z / 0.2, 0, 1)) + 0.07 * np.exp(-np.maximum(z, 0) / 1.4) * np.cos(5 * a + 1) + 0.05 * np.cos(2 * a + z) + knot
+    parts = [tube(p, [0.27, 0.25, 0.21, 0.19, 0.175, 0.15], 83, sides=190, per=0.0085, tile_=0.62, deep=0.012, lumps=((7, 0.05), (2.4, 0.10)), shape=shape, bare=0.34, torn=2.3, ease=300)]
+    parts += [tube(q, r, 70 + k, sides=48, per=0.009, tile_=0.4, deep=0.004, bare=0.6) for k, (q, r) in enumerate(stubs(p[2:], 3, 21, 0.036, 0.34))]
+    return dict(high=packed(parts, wider=2), colour=lambda r: barked(r, 0.62), grade=dict(mean=0.095, chroma=0.95, contrast=1.15), credit=MADE, stuff="wood", mapped=True, wear=0.95)
 
 
 #: sheet: (side in dots, [(thing, source, x, y, w, h in shares of the sheet, triangles by level, how far the first may lie from the scan (m), map)])
