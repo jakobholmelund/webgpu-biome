@@ -1416,7 +1416,9 @@ function buildBiomeFloorTile(rawId, outId, size = 512) {
 }
 
 const onlyIdx = process.argv.indexOf("--only");
-const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : "all";
+// (Its helpers are lent to build-ground.mjs, which imports this file: nothing is built then.)
+const started = process.argv[1] === fileURLToPath(import.meta.url);
+const only = !started ? "nothing" : onlyIdx >= 0 ? process.argv[onlyIdx + 1] : "all";
 
 // `--only rocks:basalt` builds one rock layer.
 const rockIds = ["granite", "slate_schist", "sandstone", "limestone", "basalt", "bryophyte_moss"];
@@ -1452,3 +1454,5 @@ if (only === "all" || only === "biome") {
   buildBiomeFloorTile("lab_oak_moss_bark", "oak_moss_bark", 512);
   console.log("built 512x512 biome floor & bark scan tiles");
 }
+
+export { BIOME_OUT, Img, RAW_DIR, blurGray, clamp01, encode, luminance, normalsFromHeight, quiltTile, readImg, toLinear, toSrgb };

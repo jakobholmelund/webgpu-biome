@@ -14,7 +14,7 @@ export interface BiomeFloorScanArrays {
   normal: THREE.DataArrayTexture;
 }
 
-function freedOnceUploaded<T extends THREE.Texture>(tex: T): T {
+export function freedOnceUploaded<T extends THREE.Texture>(tex: T): T {
   const letGo = () => {
     const img = tex.image as { width: number; height: number; depth?: number } | null;
     if (img) {

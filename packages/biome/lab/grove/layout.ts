@@ -48,8 +48,8 @@ export function pathAt(x: number, z: number): number {
 }
 
 /** The species, by their names in webgpu-trees. A tree's `species` is its row here. */
-export const SPECIES = ["Oak", "Silver birch", "Scots pine", "Weeping willow", "Hawthorn"] as const;
-const [OAK, BIRCH, PINE, WILLOW, HAWTHORN] = [0, 1, 2, 3, 4];
+export const SPECIES = ["Oak", "Silver birch", "Scots pine", "Weeping willow", "Hawthorn", "Beech", "Spruce", "Rowan", "Black alder", "Ash"] as const;
+const [OAK, BIRCH, PINE, WILLOW, HAWTHORN, BEECH, SPRUCE, ROWAN, ALDER, ASH] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /**
  * Pictures set otherwise than the library has them (`TreesOptions.scans`): the same for the page and the tool that
@@ -77,6 +77,16 @@ export const SHAPES: readonly Shape[] = [
   { id: "willow", species: WILLOW, height: 12, crownRadius: 8.2, crownBase: 1.3, trunkRadius: 0.55, seed: 3 },
   { id: "thornWide", species: HAWTHORN, height: 5.2, crownRadius: 3.1, crownBase: 0.7, trunkRadius: 0.13, seed: 4 },
   { id: "thornLow", species: HAWTHORN, height: 5, crownRadius: 2.6, crownBase: 0.6, trunkRadius: 0.11, seed: 19 },
+  { id: "beechOld", species: BEECH, height: 22, crownRadius: 9.2, crownBase: 5.2, trunkRadius: 0.62, seed: 8 },
+  { id: "beechTall", species: BEECH, height: 24, crownRadius: 6.6, crownBase: 9, trunkRadius: 0.4, seed: 21 },
+  { id: "beechYoung", species: BEECH, height: 6, crownRadius: 2.3, crownBase: 0.7, trunkRadius: 0.06, seed: 15 },
+  { id: "spruceTall", species: SPRUCE, height: 25, crownRadius: 4, crownBase: 2.4, trunkRadius: 0.32, seed: 6 },
+  { id: "spruceYoung", species: SPRUCE, height: 5.5, crownRadius: 1.7, crownBase: 0.2, trunkRadius: 0.07, seed: 13 },
+  { id: "rowan", species: ROWAN, height: 7.5, crownRadius: 2.7, crownBase: 1.8, trunkRadius: 0.1, seed: 11 },
+  { id: "alder", species: ALDER, height: 13, crownRadius: 3.8, crownBase: 2.4, trunkRadius: 0.2, seed: 10 },
+  { id: "ash", species: ASH, height: 21, crownRadius: 7.4, crownBase: 6, trunkRadius: 0.4, seed: 16 },
+  { id: "oakYoung", species: OAK, height: 5.5, crownRadius: 2.2, crownBase: 0.9, trunkRadius: 0.07, seed: 27 },
+  { id: "birchYoung", species: BIRCH, height: 6.5, crownRadius: 1.7, crownBase: 1, trunkRadius: 0.06, seed: 33, ideal: 0 },
 ];
 
 export interface Placed { x: number; y: number; z: number; shape: number; scale: number; yaw: number }

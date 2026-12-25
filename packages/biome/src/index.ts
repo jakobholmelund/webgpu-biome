@@ -249,6 +249,8 @@ export {
   clearBiomeFloorCaches,
   makePlaceholderBiomeFloorScans,
 } from "./floor-scans.ts";
+export { GROUND_LAYERS, type GroundLay, type GroundLayer, type GroundScans, type GroundThere, loadGroundScans } from "./ground-scans.ts";
+export { type GroundLitter, type GroundLitterOptions, type LitterLies, createGroundLitter } from "./ground-litter.ts";
 export { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 export { type BiomeLitter, type BiomeLitterCounts, type CreateBiomeLitterOptions, createBiomeLitter } from "./litter.ts";
 export { type BiomeParticles, createBiomeParticles } from "./particles.ts";

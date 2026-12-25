@@ -2,13 +2,13 @@
 // under one sun and one air. layout.ts says where things stand, sky.ts is the sky and its clouds, water.ts the pond.
 
 import * as THREE from "three/webgpu";
-import { Fn, cameraPosition, float, int, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { ROCK_SPECIES, type RockSiteSample, createRocks, scatterRocks } from "webgpu-rocks";
 import { noiseTexture } from "webgpu-stage";
 import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
-import { acquireBiomeFloorScans, makePlaceholderBiomeFloorScans } from "../../src/index.ts";
+import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
 import type { lightAtHour } from "./hours.ts";
 import { createLife } from "./life.ts";
 import { SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
@@ -19,7 +19,6 @@ import { createPond } from "./water.ts";
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
-type Vec4 = THREE.Node<"vec4">;
 
 /** Where the wind blows to (x, z) and how fast (m/s). */
 export const WIND = new THREE.Vector3(0.86, 0.51, 2.6);
@@ -50,6 +49,23 @@ export function survey() {
       }
   }
   const canopyAt = (x: number, z: number) => canopy[Math.min(M - 1, Math.max(0, Math.round(z - X0))) * M + Math.min(M - 1, Math.max(0, Math.round(x - X0)))];
+  /** The share of the shade that needle trees throw, 0..1, and how near a trunk is: 1 at its bark, 0 two metres off. */
+  const conifer = new Float32Array(M * M), foot = new Float32Array(M * M);
+  {
+    const all = new Float32Array(M * M);
+    for (const t of stand) {
+      const shape = SHAPES[t.shape], r = shape.crownRadius * t.scale * 1.15, needle = /pine|Spruce/.test(SPECIES[shape.species]) ? 1 : 0;
+      for (let j = Math.max(0, Math.floor(t.z - r - X0)); j <= Math.min(M - 1, t.z + r - X0); j++)
+        for (let i = Math.max(0, Math.floor(t.x - r - X0)); i <= Math.min(M - 1, t.x + r - X0); i++) {
+          const d = Math.hypot(X0 + i - t.x, X0 + j - t.z), w = Math.max(0, 1 - d / r), k = j * M + i;
+          all[k] += w; conifer[k] += w * needle;
+          foot[k] = Math.max(foot[k], clamp01(1 - (d - shape.trunkRadius * t.scale) / 2));
+        }
+    }
+    for (let k = 0; k < all.length; k++) if (all[k] > 0) conifer[k] /= all[k];
+  }
+  const onMetre = (g: Float32Array) => (x: number, z: number) => g[Math.min(M - 1, Math.max(0, Math.round(z - X0))) * M + Math.min(M - 1, Math.max(0, Math.round(x - X0)))];
+  const needlesAt = onMetre(conifer), footAt = onMetre(foot);
   const nearTrunk = (x: number, z: number, r: number) => stand.some((t) => Math.abs(x - t.x) < r + 1 && Math.hypot(x - t.x, z - t.z) < r + SHAPES[t.shape].trunkRadius);
   const slope = (x: number, z: number) => {
     const n = new THREE.Vector3((heightAt(x - 0.4, z) - heightAt(x + 0.4, z)) / 0.8, 1, (heightAt(x, z - 0.4) - heightAt(x, z + 0.4)) / 0.8).normalize();
@@ -102,7 +118,8 @@ export function survey() {
   });
 
   // Heights, and what grass grows where: 0 trodden, 1 meadow, 2 fescue in seed, 3 rushes.
-  const heights = new Float32Array(N * N), ids = new Uint8Array(N * N), field = new Uint16Array(N * N * 4);
+  // And of the soil: how much of the shade is needle trees', how wet it is, how close a trunk stands.
+  const heights = new Float32Array(N * N), ids = new Uint8Array(N * N), field = new Uint16Array(N * N * 4), soils = new Uint16Array(N * N * 4);
   const half = THREE.DataUtils.toHalfFloat;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = X0 + i * CELL, z = X0 + j * CELL, k = j * N + i, y = heightAt(x, z), s = shore(x, z), path = pathAt(x, z);
@@ -110,12 +127,14 @@ export function survey() {
     const over = canopyAt(x, z), rag = Math.sin(x * 0.83 + 1.9 * Math.sin(z * 0.47 + 1)) * Math.sin(z * 0.71 - 1.6 * Math.sin(x * 0.39)) * 0.34 + Math.sin(x * 2.3 + 1.4 * Math.sin(z * 1.7)) * Math.sin(z * 2.1 + x * 0.6) * 0.16;
     const c = over > 0 ? clamp01(over + rag * Math.min(1, 4 * over)) : 0;
     heights[k] = y;
-    field.set([half(y), half(path), half(c), half(1)], k * 4);
+    field.set([half(y), half(path), half(over), half(inside(x, z) && plants.turfSuppressGrid[cellOf(plants, x, z)] === 1 ? 1 : 0)], k * 4);
+    soils.set([half(needlesAt(x, z)), half(clamp01((1.24 - s) / 0.2)), half(footAt(x, z)), half(1)], k * 4);
     const drift = Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.05)) * Math.sin(z * 0.11 - 1.3 * Math.sin(x * 0.07));
-    const bare = y < 0.05 || path > 0 || c > 0.8 || onRock(x, z) || (inside(x, z) && plants.turfSuppressGrid[cellOf(plants, x, z)] === 1);
-    ids[k] = bare ? NO_GRASS : s < 1.13 && drift > -0.1 ? 3 : path > -1.6 || c > 0.4 ? 0 : drift > 0.3 && y > 1.6 ? 2 : 1;
+    // (How thick it stands is said where it is drawn, by `grassAt`: here only what kind it would be.)
+    const wild = Math.sin(x * 0.052 + 2.1 + 1.2 * Math.sin(z * 0.041)) + 0.8 * Math.sin(z * 0.069 - 0.7 + Math.sin(x * 0.083));
+    ids[k] = y < -0.3 || onRock(x, z) ? NO_GRASS : s < 1.13 && drift > -0.1 ? 3 : c > 0.22 ? 5 : path > -1.1 ? 0 : drift > 0.42 && y > 1.6 ? 2 : wild > 0.1 && path < -2.4 ? 4 : 1;
   }
-  return { stand, rockSpecies, rocks: stones.instances.subarray(0, stones.count * 8), plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field };
+  return { stand, rockSpecies, rocks: stones.instances.subarray(0, stones.count * 8), plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field, soils };
 }
 
 type HourLight = ReturnType<typeof lightAtHour>;
@@ -126,7 +145,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const site = survey();
   const scene = new THREE.Scene();
   const sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
-  const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3());
+  const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3());
   const noise = noiseTexture();
   noise.anisotropy = 8;
   const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 1.5, hazeScaleHeight: 60 });
@@ -139,6 +158,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     sun.setY(Math.max(0.02, sun.y)).normalize();
     for (const env of lit) { env.sun.copy(sun); env.sunTint.set(...hour.sun); env.shadeTint.set(...hour.shade); }
     uShade.value.set(...hour.shade);
+    uSunTint.value.set(...hour.sun);
     uDay.value.set(hour.shade[0] / 0.47, hour.shade[1] / 0.54, hour.shade[2] / 0.64);
     uGlint.value.set(...hour.sun).multiply(GLINT);
     // (The air's own colours are worked out on the CPU: once for every half degree.)
@@ -154,8 +174,24 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const map = new THREE.DataTexture(site.field, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
   map.magFilter = map.minFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  /** Height (r), metres in from the path's edge (g), crown cover (b). */
+  const soils = new THREE.DataTexture(site.soils, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+  soils.magFilter = soils.minFilter = THREE.LinearFilter;
+  soils.needsUpdate = true;
+  /** Height (r), metres in from the path's edge (g), crown cover (b), under a plant that lets no grass grow (a). */
   const field = (xz: Vec2) => texture(map, xz.sub(X0).div(CELL).add(0.5).div(N)).level(float(0));
+  /** The needle trees' share of the shade (r), how wet it is (g), how near a trunk stands (b). */
+  const soilAt = (xz: Vec2) => texture(soils, xz.sub(X0).div(CELL).add(0.5).div(N)).level(float(0));
+  /**
+   * How thick the grass stands at a place (x, 0..1) and how well it does (y): one answer for the grass and for the ground
+   * under it, so that where the blades thin out the leaves and the soil between them are already there.
+   */
+  const grassAt = (xz: Vec2) => {
+    const f = field(xz), wide = texture(noise, xz.div(11.9).add(0.37)).level(float(0)), small = texture(noise, xz.div(2.1).add(0.11)).level(float(0)), hand = texture(noise, xz.div(0.53)).level(float(0));
+    const rag = wide.g.sub(0.5).mul(0.9).add(small.r.sub(0.5).mul(0.7)).add(hand.b.sub(0.5).mul(0.35));
+    const light = float(1).sub(smoothstep(0.3, 0.92, f.b.add(rag.mul(0.8)))), off = float(1).sub(smoothstep(-0.75, 0.12, f.g.add(rag.mul(0.8)))), dry = smoothstep(0.0, 0.3, f.r.add(rag.mul(0.25)));
+    const free = float(1).sub(f.a.mul(0.85));
+    return vec2(light.mul(off).mul(dry).mul(free), mix(float(0.42), float(1), smoothstep(0.25, 0.95, light.mul(off))));
+  };
 
   const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud: (xz) => clouds.transmission(xz), side: SIDE, casters: (eye, whole) => casters(eye, whole) });
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
@@ -183,14 +219,26 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   onStep("Sowing the meadow");
   await new Promise((r) => setTimeout(r));
   const grid = { nx: N, nz: N, x0: X0, z0: X0, cell: CELL };
-  const sown = cloneSpecies([GRASSES.rough, GRASSES.hayMeadow, GRASSES.fescueInSeed, MORE_PLANTS.rush]);
-  sown[1].height = 0.36;
-  // (One meadow, grazed here and left there: the short grass takes the long grass's green, and they run into each other.)
-  Object.assign(sown[0], { color: "#6c8842", variation: 0.22, height: 0.11 });
-  for (const s of sown) s.edgeBlend = 0.8;
-  Object.assign(sown[2], { density: 1, clump: 0.6 });
-  for (const b of sown[1].blooms) b.perM2 *= 2.4;
-  const grass = createGrass({ height: heightGrid({ heights: site.heights, ...grid }), map: speciesMap({ ids: site.ids, ...grid }), species: sown, noise, world: { sun: sunAt, air } });
+  // A meadow is no lawn: the lush of it, what has gone to seed, the dry banks, and thin soft grass where the wood's shade begins.
+  const sown = cloneSpecies([GRASSES.rough, GRASSES.hayMeadow, GRASSES.fescueInSeed, MORE_PLANTS.rush, GRASSES.hayMeadow, GRASSES.rough]);
+  Object.assign(sown[0], { color: "#61793f", variation: 0.3, height: 0.12, dry: 0.09, blooms: [
+    { flower: "daisy", perM2: 16, cover: 0.2, site: 0, where: "drifts" }, { flower: "clover", perM2: 12, cover: 0.2, site: 0, where: "drifts" },
+    { flower: "selfheal", perM2: 9, cover: 0.14, site: 0, where: "drifts" }, { flower: "plantain", perM2: 6, cover: 0.25, site: 0.2, where: "drifts" }] });
+  Object.assign(sown[1], { color: "#64813f", height: 0.38, heightSpread: 0.75, variation: 0.34, dry: 0.09, seedShare: 0.08, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.78, 0.88, 0.8], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [
+    { flower: "buttercup", perM2: 20, cover: 0.32, site: -0.3, where: "drifts" }, { flower: "redClover", perM2: 13, cover: 0.2, site: 0, where: "drifts" },
+    { flower: "oxeye", perM2: 15, cover: 0.24, site: 0.1, where: "drifts" }, { flower: "plantain", perM2: 7, cover: 0.3, site: 0, where: "drifts" }] });
+  Object.assign(sown[2], { color: "#8c9560", density: 1, clump: 0.7, seedShare: 0.24, variation: 0.3 });
+  Object.assign(sown[4], { name: "Hay meadow in seed", color: "#7b8650", height: 0.52, heightSpread: 0.85, variation: 0.36, dry: 0.2, seedShare: 0.34, density: 0.75, seedTint: [1.55, 1.24, 0.98], patchKind: "blotches", patch: 0.3, patchSize: 4, patchSite: 0.3, patchTint: [1.24, 1.08, 0.82], patchTall: 0.86, mosaic: 0.24, mosaicSize: 2, blooms: [
+    { flower: "oxeye", perM2: 17, cover: 0.34, site: 0.1, where: "drifts" }, { flower: "knapweed", perM2: 12, cover: 0.3, site: 0, where: "drifts" },
+    { flower: "yarrow", perM2: 8, cover: 0.22, site: 0.2, where: "drifts" }, { flower: "catsear", perM2: 9, cover: 0.2, site: 0.4, where: "drifts" }] });
+  Object.assign(sown[5], { name: "Wood grass", color: "#567239", height: 0.2, heightSpread: 0.7, variation: 0.3, density: 0.62, dry: 0.12, splay: 1.2, droop: 1.5, clump: 1, seedShare: 0, blooms: [
+    { flower: "speedwell", perM2: 20, cover: 0.24, site: 0, where: "drifts" }, { flower: "buttercup", perM2: 5, cover: 0.12, site: 0, where: "drifts" }] });
+  for (const s of sown) s.edgeBlend = 1.1;
+  const kinds = speciesMap({ ids: site.ids, ...grid });
+  const grass = createGrass({
+    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: sunAt, air }, livingFields: { canopy: true },
+    map: { ...kinds, sample: (xz) => { const g = grassAt(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y }; }, dispose: () => kinds.dispose() },
+  });
   light(grass.environment);
   grass.look.bare.setRGB(0.12, 0.085, 0.05);
   scene.add(grass.object);
@@ -208,54 +256,79 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   flora.environment.day = DAY;
   scene.add(flora.object);
 
-  // The ground: the grass's own colour, leaf litter under the crowns, dust on the path, mud where the bank goes under.
-  const lease = await acquireBiomeFloorScans(), floor = lease?.arrays ?? makePlaceholderBiomeFloorScans();
-  for (const t of [floor.albedo, floor.normal]) t.anisotropy = 8;
+  // The ground: photographs of leaf litter, needles, moss, earth, thatch and pebbles, laid into each other by their heights
+  // (src/ground-scans.ts), and far off the grass's own colour.
+  const scans = await loadGroundScans();
   const plane = new THREE.PlaneGeometry(SIDE, SIDE, N - 1, N - 1).rotateX(-Math.PI / 2);
   const pos = plane.getAttribute("position") as THREE.BufferAttribute;
   for (let k = 0; k < pos.count; k++) pos.setY(k, site.heights[k]);
   plane.computeVertexNormals();
   plane.computeBoundingSphere();
+  /** How much of each layer lies at a place, in the order of `GROUND_LAYERS`; and how wet it is. */
+  const lies = (xz: Vec2) => {
+    const f = field(xz).toVar(), s = soilAt(xz).toVar(), stand = grassAt(xz).x.toVar();
+    const wide = texture(noise, xz.div(8.3).add(0.71)).level(float(0)), small = texture(noise, xz.div(1.3).add(0.27)).level(float(0));
+    const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.5)).toVar();
+    const wood = smoothstep(0.12, 0.6, f.b.add(rag.mul(0.5))).toVar(), needles = smoothstep(0.3, 0.7, s.r.add(rag.mul(0.6))).toVar();
+    const path = smoothstep(-0.35, 0.35, f.g.add(rag.mul(0.8))).toVar(), under = float(1).sub(smoothstep(-0.08, 0.34, f.r.add(rag.mul(0.3)))).toVar();
+    const land = float(1).sub(under), bare = float(1).sub(path);
+    // (Moss where it is damp, on the shaded side of the wood's floor, and up to a trunk's foot.)
+    const damp = smoothstep(0.55, 0.78, wide.b.mul(0.7).add(small.b.mul(0.3)).add(s.g.mul(0.2)).add(s.b.mul(0.28)).add(wood.mul(0.06)));
+    const share: Record<(typeof GROUND_LAYERS)[number], Float> = {
+      "oak-litter": wood.mul(float(1).sub(needles)).mul(bare.mul(0.85).add(0.15)).mul(land),
+      needles: wood.mul(needles).mul(bare.mul(0.8).add(0.2)).mul(land),
+      moss: damp.mul(bare).mul(land).mul(wood.mul(0.65).add(0.3)),
+      path: path.mul(land),
+      thatch: stand.mul(0.9).mul(land),
+      shore: under,
+      soil: float(0.16).mul(land),
+    };
+    return { share: GROUND_LAYERS.map((id) => share[id]), stand, path, under, wet: s.g };
+  };
   const soil = new THREE.MeshBasicNodeMaterial({ fog: false });
   soil.colorNode = Fn(() => {
-    const at = positionWorld, xz = vec2(at.x, at.z), here = field(xz);
-    const up = normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r)));
+    const at = positionWorld, xz = vec2(at.x, at.z), away = cameraPosition.distance(at).toVar();
+    const up = normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))).toVar();
     const turned = vec2(xz.x.mul(0.81).add(xz.y.mul(0.59)), xz.y.mul(0.81).sub(xz.x.mul(0.59)));
-    // (Tiles of sizes that do not divide each other, one turned: laid once each they never show as a grid.)
-    const fine = texture(noise, xz.div(11.3)), grit = texture(noise, turned.div(4.7)), crumb = texture(noise, xz.div(1.9));
-    const speck = grit.b.sub(0.5).mul(0.55).add(crumb.g.sub(0.5).mul(0.5));
-    // (The grass's own colour has the trees' shade in it already: only the rest is shaded here, or shade counts twice.)
-    const bright = grass.light(up), lit = mix(vec3(uShade), bright, sunAt(xz)).toVar();
-    const own = grass.groundColor(xz).mul(bright).toVar();
-    // (Past the blades' reach a meadow is still not one green: seed heads in drifts, damp hollows, a dry back.)
-    const wide = texture(noise, xz.div(93)), drifts = texture(noise, turned.div(37)), far = smoothstep(22, 80, cameraPosition.distance(at));
-    const straw = smoothstep(0.42, 0.68, wide.r.mul(0.5).add(drifts.g.mul(0.5))), damp = smoothstep(0.5, 0.72, wide.b.mul(0.5).add(drifts.b.mul(0.5)));
-    own.assign(mix(own, own.mul(mix(vec3(1), vec3(1.55, 1.28, 0.95), straw)).mul(mix(vec3(1), vec3(0.62, 0.74, 0.66), damp)).mul(speck.mul(0.6).add(1)), far));
-    // (Close by, what shows between the blades: last year's thatch and crumbs of soil, not one flat green.)
-    const near = float(1).sub(smoothstep(7, 26, cameraPosition.distance(at)));
-    const sand = texture(noise, xz.div(0.21)), stones = texture(noise, turned.div(0.47));
-    const thatch = mix(vec3(0.085, 0.074, 0.038), vec3(0.2, 0.172, 0.088), smoothstep(0.3, 0.7, sand.r.mul(0.55).add(stones.r.mul(0.45)))).mul(crumb.r.mul(0.4).add(0.8));
-    own.assign(mix(own, thatch.mul(lit), near.mul(0.65)));
-    // The wood's floor, photographed: dead leaves, needles, twigs and moss. Two layings at sizes that do not divide each other.
-    const one = xz.mul(0.53), two = turned.mul(0.37), either = smoothstep(0.4, 0.6, fine.b.mul(0.7).add(grit.r.mul(0.3)));
-    const floorOf = (t: THREE.DataArrayTexture) => mix(texture(t, one).depth(int(0)), texture(t, two).depth(int(0)), either) as unknown as Vec4;
-    const laid = floorOf(floor.albedo), relief = floorOf(floor.normal);
-    const tilt = relief.xy.sub(0.5).mul(2.4), lumpy = normalize(vec3(up.x.add(tilt.x), up.y, up.z.add(tilt.y)));
-    const duff = pow(max(laid.rgb, vec3(0.004)), vec3(2.2)).mul(2.3).mul(relief.b.mul(0.7).add(0.62)).mul(fine.r.mul(0.5).add(0.75));
-    const duffLit = duff.mul(mix(vec3(uShade), grass.light(lumpy), sunAt(xz)));
-    const litter = mix(vec3(0.052, 0.038, 0.025), vec3(0.15, 0.105, 0.066), smoothstep(0.32, 0.7, grit.r.mul(0.5).add(crumb.b.mul(0.5)))).mul(fine.r.mul(0.5).add(0.75));
-    own.assign(mix(own, mix(duffLit, litter.mul(lit), 0.12), smoothstep(0.35, 0.8, here.b.add(fine.g.sub(0.5).mul(0.9)).add(grit.g.sub(0.5).mul(0.6)))));
-    const on = smoothstep(-0.12, 0.2, here.g.add(fine.g.sub(0.5).mul(0.3)).add(grit.r.sub(0.5).mul(0.16)));
-    const dust = mix(vec3(0.16, 0.115, 0.07), vec3(0.33, 0.25, 0.165), smoothstep(0.1, 0.8, here.g)).mul(fine.r.sub(0.5).mul(0.35).add(speck.mul(0.7)).add(1));
-    // (Grit and small stones at a walker's feet, gone before they would shimmer.)
-    const gravel = mix(sand.g.sub(0.5).mul(0.7).add(1), float(1.5), smoothstep(0.66, 0.76, stones.g)).mul(smoothstep(0.2, 0.42, stones.b).mul(0.35).add(0.68));
-    own.assign(mix(own, dust.mul(mix(float(1), gravel, float(1).sub(smoothstep(5, 18, cameraPosition.distance(at))))).mul(lit), on));
-    own.assign(mix(vec3(0.05, 0.042, 0.026).mul(fine.g.mul(0.5).add(0.75).add(speck)).mul(lit), own, smoothstep(-0.1, 0.22, at.y.add(fine.r.sub(0.5).mul(0.12)))));
+    const { share, stand, under } = lies(xz);
+    const laid = scans.lay({ xz, share, noise });
+    const lean = laid.normal, n = normalize(vec3(up.x.add(lean.x), up.y.mul(max(lean.y, 0.2)), up.z.add(lean.z))).toVar();
+    // (Wet earth is dark and shines: at the water's edge, and as far up as the pond draws.)
+    const wet = float(1).sub(smoothstep(0.02, 0.4, at.y)).toVar();
+    // (A slow change over the whole of it, or a wood's floor is one brown.)
+    const slow = texture(noise, turned.div(41)).level(float(0)), tone = slow.r.sub(0.5).mul(0.5).add(1).toVar();
+    const colour = laid.color.mul(tone).mul(mix(float(1), float(0.5), wet)).toVar();
+    const sunny = sunAt(xz).toVar();
+    const bright = vec3(uSunTint).mul(max(dot(n, uSun), 0)), sky = vec3(uShade).mul(n.y.mul(0.35).add(0.65)).mul(laid.open.mul(0.75).add(0.25));
+    const look = normalize(cameraPosition.sub(at)), half = normalize(look.add(uSun)), rough = mix(laid.roughness, float(0.3), wet);
+    const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet));
+    const own = colour.mul(bright.mul(sunny).mul(laid.open.mul(0.4).add(0.6)).add(sky)).add(vec3(uSunTint).mul(shine).mul(sunny).mul(max(dot(n, uSun), 0))).toVar();
+    // Where grass stands, the eye sees blades and not what they grow from: more of them the farther off, and the flatter it looks.
+    const meadow = grass.groundColor(xz).mul(mix(vec3(uShade), grass.light(up), sunny)).toVar();
+    const wideN = texture(noise, xz.div(93)), drifts = texture(noise, turned.div(37)), far = smoothstep(22, 80, away);
+    const straw = smoothstep(0.42, 0.68, wideN.r.mul(0.5).add(drifts.g.mul(0.5))), hollow = smoothstep(0.5, 0.72, wideN.b.mul(0.5).add(drifts.b.mul(0.5)));
+    meadow.assign(mix(meadow, meadow.mul(mix(vec3(1), vec3(1.55, 1.28, 0.95), straw)).mul(mix(vec3(1), vec3(0.62, 0.74, 0.66), hollow)), far));
+    const hides = smoothstep(0.05, 0.75, stand).mul(mix(float(0.35), float(1), smoothstep(5, 34, away)));
+    own.assign(mix(own, meadow, hides.mul(float(1).sub(under))));
     return vec4(air(own, at), 1);
   })();
   const land = new THREE.Mesh(plane, soil);
   land.name = "grove-ground";
   scene.add(land);
+
+  // Loose on top of it: fallen leaves, twigs, cones.
+  const slopeAt = (xz: Vec2) => normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r)));
+  const litter = await createGroundLitter({
+    ground: (xz) => ({ height: field(xz).r, normal: slopeAt(xz) }), sun: sunAt, air,
+    lies: (xz) => {
+      const { share } = lies(xz), f = field(xz), wood = share[0].add(share[1]);
+      // (A few blow out onto the path and into the short grass round the wood.)
+      const blown = smoothstep(0.02, 0.35, f.b).mul(step(0.06, f.r)).mul(0.1);
+      return { leaves: share[0].mul(0.95).add(share[1].mul(0.12)).add(blown), twigs: wood.mul(0.5).add(blown.mul(0.6)), cones: share[1].mul(0.4) };
+    },
+  });
+  light(litter.environment);
+  scene.add(litter.object);
 
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1500, 48, 24), new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false }));
   dome.material.colorNode = Fn(() => {
@@ -304,7 +377,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const walker = new THREE.PerspectiveCamera();
   let seconds = 0;
   function casters(eye: THREE.OrthographicCamera, whole: boolean) {
-    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, land, pond.mesh, grass.object, life.group];
+    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, land, pond.mesh, grass.object, life.group, litter.object];
     for (const o of hidden) o.visible = false;
     rocks.object.visible &&= !whole;
     flora.object.visible &&= !whole;
@@ -334,7 +407,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       uTime.value = seconds = now;
       dawn(hour, false);
       life.update(hour, camera);
-      const parts = { trees, rocks, flora, grass };
+      const parts = { trees, rocks, flora, grass, litter };
       const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name); };
       show();
       walker.copy(camera, false);
@@ -346,7 +419,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       if (!wet) mirrored = false;
       else if (late) { mirrored = true; lastAhead.copy(ahead); lastAt.copy(camera.position); }
       if (wet && late) pond.reflect(renderer, camera, (eye) => {
-        pond.mesh.visible = grass.object.visible = flora.object.visible = life.group.visible = false;
+        pond.mesh.visible = grass.object.visible = flora.object.visible = life.group.visible = litter.object.visible = false;
         dome.position.copy(eye.position);
         clouds.mirrored(true);
         // (Ripples and half the size: only a tree near the water needs its own twigs there.)
@@ -358,14 +431,15 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
         show();
       });
       dome.position.copy(camera.position);
+      litter.update(camera);
       if (!off.has("trees")) trees.update(renderer, camera, seconds);
       if (!off.has("rocks")) rocks.update(renderer, camera);
       if (!off.has("flora")) flora.update(renderer, camera, seconds);
       if (!off.has("grass")) grass.update(renderer, camera, seconds);
     },
     dispose() {
-      trees.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); life.dispose(); shade.dispose(); sky.dispose(); map.dispose();
-      plane.dispose(); soil.dispose(); if (lease) lease.release(); else { floor.albedo.dispose(); floor.normal.dispose(); } dome.geometry.dispose(); dome.material.dispose();
+      trees.dispose(); litter.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); life.dispose(); shade.dispose(); sky.dispose(); map.dispose();
+      plane.dispose(); soil.dispose(); scans.dispose(); soils.dispose(); dome.geometry.dispose(); dome.material.dispose();
     },
   };
 }
