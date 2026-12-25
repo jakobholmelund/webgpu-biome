@@ -193,7 +193,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     return vec2(light.mul(off).mul(dry).mul(free), mix(float(0.42), float(1), smoothstep(0.25, 0.95, light.mul(off))));
   };
 
-  const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud: (xz) => clouds.transmission(xz), side: SIDE, casters: (eye, whole) => casters(eye, whole) });
+  const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud: (xz) => mix(float(0.42), float(1), clouds.transmission(xz)), side: SIDE, casters: (eye, whole) => casters(eye, whole) });
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
 
   onStep("Raising the trees");

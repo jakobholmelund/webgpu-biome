@@ -5912,7 +5912,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const cavityAo = isCambium ? mix(float(1), mix(float(0.46), float(1.08), clamp(height, 0, 1)), barkMaturity.mul(uBarkOn)) : float(1);
       const cbVol = vCbVol && vCbSunW ? sampleCambiumVol(uint(vCbVol.w.add(0.5)), vCbVol.xyz, vCbSunW) : null;
       const cbUmbra = cbVol ? smoothstep(float(0.28), float(0.82), cbVol.crownDepth) : float(0);
-      const cbVolSkyMul = cbVol ? mix(float(1), mix(float(0.38), float(0.96), sqrt(cbVol.volSky)), cbVol.hasVol) : float(1);
+      // (Under its own crown a trunk still sees the sky all round, past the crown's rim: held at 0.38 a beech's silver bark went black.)
+      const cbVolSkyMul = cbVol ? mix(float(1), mix(float(0.72), float(1), sqrt(cbVol.volSky)), cbVol.hasVol) : float(1);
       const cbVolSunMul = cbVol ? mix(float(1), clamp(mix(float(0.06), float(1.06), pow(cbVol.volSun, float(1.08))), 0.06, 1.0), cbVol.hasVol.mul(mix(float(0.35), float(1.0), cbUmbra))) : float(1);
       const woodShadow = world.woodSun ? world.woodSun(vWoodAt, e) : float(1);
       const bounceSunVis = clamp(vLight.y.mul(woodShadow), float(0), float(1));
@@ -6212,12 +6213,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (Darker at its foot, in the grass and its own shade, with warm sky/ground-bounce fill so shaded bark keeps grain relief.)
     const collar = mix(float(0.80), float(1), smoothstep(float(0), float(0.28), aboveGround));
     const foot = mix(float(0.82), float(1), smoothstep(float(0), float(1.1), aboveGround)).mul(collar).mul(float(1).sub(groove.mul(0.24)));
-    const woodSky = max(C.sky, float(real ? 0.18 : 0.45));
+    // (A trunk stands upright: half of what it sees is the open side of the wood, however closed the crown is over it.)
+    const woodSky = activeCambiumTwigs ? mix(float(0.36), float(1), C.sky) : max(C.sky, float(real ? 0.18 : 0.45));
     const bounceVis = clamp(C.cloud.mul(C.sunIn), float(0), float(1));
     const groundBounceBase = mix(uShadeTint, uSunTint, float(0.42).mul(bounceVis))
       .mul(mix(float(0.06), float(0.16), bounceVis).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10)))
       .mul(foot);
-    const light = mix(uShadeTint.mul(woodSky), uSunTint, sunOn(C, nWorld, float(0.24))).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
+    // (Past the near tier the bark has no relief of its own to darken it and asked nothing of the host's shadows, so a trunk
+    // jumped in brightness where the one gives way to the other, and the hand-over showed as speckle.)
+    const plain = activeCambiumTwigs && t > 0;
+    const woodSunFar = plain && world.woodSun ? mix(float(0.22), float(1), world.woodSun(at, nWorld)) : float(1);
+    const light = mix(uShadeTint.mul(woodSky).mul(plain ? 0.74 : 1), uSunTint, sunOn(C, nWorld, float(0.24)).mul(woodSunFar)).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
     const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
     // (Moss: where the wood faces up and holds the wet, on a limb's top; low on the trunk, and in the grooves
