@@ -16,12 +16,12 @@ const VIEWS: readonly (readonly [number, number, number, number, number])[] = [
 ];
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
-const DAY: GroveDay = { cover: Number(query.get("cover") ?? 0.5), seed: Number(query.get("sky") ?? 83), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? OPENS))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? SUMMER))), later: 0 };
+const DAY: GroveDay = { cover: Number(query.get("cover") ?? 0.64), seed: Number(query.get("sky") ?? 83), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? OPENS))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? SUMMER))), later: 0 };
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!, say = document.querySelector<HTMLElement>("#say")!;
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;
 const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = document.querySelector<HTMLOutputElement>("#date")!;
-const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number> };
+const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number>, /** Metres over a walker's eye, for a film. */ rise: 0 };
 const telling = (what: string) => { say.textContent = what; report.steps[what] = Math.round(performance.now()); };
 Object.assign(window, { __grove: report });
 
@@ -163,7 +163,7 @@ const draw = (now: number) => {
   walk(dt);
   const y = heightAt(at.x, at.y);
   ground = Math.abs(y - ground) > 2 ? y : ground + (y - ground) * (1 - Math.exp(-12 * dt));
-  camera.position.set(at.x, ground + EYE, at.y);
+  camera.position.set(at.x, ground + EYE + report.rise, at.y);
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   camera.updateMatrixWorld();
   if (passing) {
