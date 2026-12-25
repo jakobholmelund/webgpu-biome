@@ -215,3 +215,4 @@ export {
   evalSggxProjectedArea,
   speciesSggxParams,
 } from "./sggx.ts";
+export { FILM_LEVELS, GAME_LEVELS, type ScanPictures, type TreeGlb, type TreeGlbLevel, type TreeGlbOptions, exportTreeGlb } from "./export/treeGlb.ts";
