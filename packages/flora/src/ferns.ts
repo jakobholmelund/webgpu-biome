@@ -94,37 +94,46 @@ function along(w: Path, s: number): { p: V3; t: V3; n: V3; b: V3 } {
 class Veil {
   static readonly N = 22;
   cells = new Float32Array(Veil.N ** 3); half: number; size: number;
+  /** What was worked out at the grid's corners: open sky (-1: not yet) and the way most of it lies. */
+  known = new Float32Array((Veil.N + 2) ** 3 * 4).fill(-1);
+  got = new Float32Array(4);
   constructor(reachOut: number) { this.half = reachOut; this.size = (2 * reachOut) / Veil.N; }
-  cell(p: V3): number {
-    const N = Veil.N, x = Math.floor((p[0] + this.half) / this.size), y = Math.floor(p[1] / this.size), z = Math.floor((p[2] + this.half) / this.size);
-    return x < 0 || y < 0 || z < 0 || x >= N || y >= N || z >= N ? -1 : (z * N + y) * N + x;
-  }
   /** Blade of `area` m² at `p`. */
-  lay(p: V3, area: number): void { const i = this.cell(p); if (i >= 0) this.cells[i] += area / (this.size * this.size); }
-  known = new Map<number, [number, number, number, number]>();
-  /** Open sky over `p` (0..1), and the way most of it lies: worked out at the grid's corners, once each, and mixed. */
-  sky(p: V3): { open: number; way: V3 } {
-    const N = Veil.N + 2, g = [(p[0] + this.half) / this.size, p[1] / this.size, (p[2] + this.half) / this.size].map((x) => Math.min(N - 2, Math.max(0, x)));
-    const at = g.map(Math.floor), k = g.map((x, i) => x - at[i]), sum = [0, 0, 0, 0];
-    for (let c = 0; c < 8; c++) {
-      const o = [c & 1, (c >> 1) & 1, c >> 2], w = o.reduce((m, b, i) => m * (b ? k[i] : 1 - k[i]), 1);
-      if (w < 1e-4) continue;
-      const q = [at[0] + o[0], at[1] + o[1], at[2] + o[2]], id = (q[2] * N + q[1]) * N + q[0];
-      let got = this.known.get(id);
-      if (!got) { const s = this.look([q[0] * this.size - this.half, q[1] * this.size, q[2] * this.size - this.half]); this.known.set(id, got = [s.open, ...s.way]); }
-      for (let i = 0; i < 4; i++) sum[i] += got[i] * w;
-    }
-    return { open: sum[0], way: unit([sum[1], sum[2], sum[3]]) };
+  lay(p: V3, area: number): void {
+    const N = Veil.N, x = Math.floor((p[0] + this.half) / this.size), y = Math.floor(p[1] / this.size), z = Math.floor((p[2] + this.half) / this.size);
+    if (x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N) this.cells[(z * N + y) * N + x] += area / (this.size * this.size);
   }
-  private look(p: V3): { open: number; way: V3 } {
-    let sum = 0, all = 0, way: V3 = [0, 0, 0];
-    for (const d of SKY) {
-      let past = 0, at = add(p, d, this.size * 1.3);
-      for (let i = 0; i < 16; i++) { const c = this.cell(at); if (c < 0) break; past += this.cells[c]; at = add(at, d, this.size); }
-      const w = d[1], got = w * Math.exp(-0.95 * past);
-      sum += got; all += w; way = add(way, d, got);
+  /** Open sky over `p` (0..1) and the way most of it lies (x, y, z): worked out at the grid's corners, once each, and mixed. */
+  sky(p: V3): Float32Array {
+    // (Asked for every vertex of every plant: plain numbers, nothing made on the way.)
+    const N = Veil.N + 2, out = this.got, k = this.known;
+    const x = Math.min(N - 2, Math.max(0, (p[0] + this.half) / this.size)), y = Math.min(N - 2, Math.max(0, p[1] / this.size)), z = Math.min(N - 2, Math.max(0, (p[2] + this.half) / this.size));
+    const i = Math.floor(x), j = Math.floor(y), l = Math.floor(z), fx = x - i, fy = y - j, fz = z - l;
+    out[0] = out[1] = out[2] = out[3] = 0;
+    for (let c = 0; c < 8; c++) {
+      const a = c & 1, b = (c >> 1) & 1, d = c >> 2, w = (a ? fx : 1 - fx) * (b ? fy : 1 - fy) * (d ? fz : 1 - fz);
+      if (w < 1e-4) continue;
+      const at = (((l + d) * N + j + b) * N + i + a) * 4;
+      if (k[at] < 0) this.look(i + a, j + b, l + d, at);
+      for (let q = 0; q < 4; q++) out[q] += k[at + q] * w;
     }
-    return { open: sum / all, way: unit(add(way, [0, 1, 0], 0.02)) };
+    return out;
+  }
+  private look(cx: number, cy: number, cz: number, to: number): void {
+    const N = Veil.N;
+    let sum = 0, all = 0, wx = 0, wy = 0.02, wz = 0;
+    for (const [dx, dy, dz] of SKY) {
+      let past = 0, x = cx + dx * 1.3, y = cy + dy * 1.3, z = cz + dz * 1.3;
+      for (let i = 0; i < 16; i++) {
+        const a = Math.floor(x), b = Math.floor(y), c = Math.floor(z);
+        if (a < 0 || b < 0 || c < 0 || a >= N || b >= N || c >= N) break;
+        past += this.cells[(c * N + b) * N + a]; x += dx; y += dy; z += dz;
+      }
+      const got = dy * Math.exp(-0.95 * past);
+      sum += got; all += dy; wx += dx * got; wy += dy * got; wz += dz * got;
+    }
+    const l = Math.hypot(wx, wy, wz);
+    this.known[to] = sum / all; this.known[to + 1] = wx / l; this.known[to + 2] = wy / l; this.known[to + 3] = wz / l;
   }
 }
 const SKY: V3[] = [[0, 1, 0], ...[[0.72, 6, 0], [0.34, 8, 0.4]].flatMap(([y, n, o]) => Array.from({ length: n }, (_, i): V3 => { const a = ((i + o) / n) * Math.PI * 2, r = Math.sqrt(1 - y * y); return [Math.cos(a) * r, y, Math.sin(a) * r]; }))];
@@ -139,12 +148,12 @@ class Weave {
     const { h, r } = this, i = this.pos.length / 3;
     this.pos.push(p[0] / r, p[1] / h, p[2] / r);
     const q = unit([n[0] * r, n[1] * h, n[2] * r]);
-    this.nor.push(...q);
+    this.nor.push(q[0], q[1], q[2]);
     this.uv.push(u, v); this.part.push(this.kind, this.tag);
     this.pivot.push(this.root[0] / r, this.root[1] / h, this.root[2] / r);
     this.skin.push(this.chain, clamp01(s), clamp01(edge), 0);
-    const { open, way } = this.veil.sky(p), sq = unit([(way[0] + n[0] * 0.2) * r, (way[1] + n[1] * 0.2) * h, (way[2] + n[2] * 0.2) * r]);
-    this.ao.push(Math.max(0.1, (0.14 + 0.92 * open ** 0.8) * shade), ...sq);
+    const o = this.veil.sky(p), sq = unit([(o[1] + n[0] * 0.2) * r, (o[2] + n[1] * 0.2) * h, (o[3] + n[2] * 0.2) * r]);
+    this.ao.push(Math.max(0.1, (0.14 + 0.92 * o[0] ** 0.8) * shade), sq[0], sq[1], sq[2]);
     return i;
   }
   /** A triangle, turned so that its front is the side its normals look to. */
