@@ -136,6 +136,8 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
 
   const sun = new THREE.Vector3(), drawnFor = new THREE.Vector3(0, -1, 0), at = new THREE.Vector3(), ahead = new THREE.Vector3();
   let frame = 0, asked = 3;
+  /** The last frame drew the whole wood; the near picture is owed. */
+  let turn = false, waits = false;
   return {
     /** How much of the sun reaches the ground at a place: past leaves, stones and clouds. */
     onGround(xz: Vec2): Float {
@@ -177,8 +179,11 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
       sun.copy(toward);
       sun.y = Math.max(LOWEST, sun.y);
       sun.normalize();
-      const moved = sun.dot(drawnFor) < Math.cos(0.0022);
-      if (moved || asked > 0) {
+      // The whole wood or what is near, never both in one frame: the trees keep one list of what is drawn for the sun, and the
+      // second picture came out without them. So while the sun moves they take turns, each true to the sun it was drawn for.
+      const moved = sun.dot(drawnFor) < Math.cos(0.0022), whole = (moved || asked > 0) && !turn;
+      turn = whole;
+      if (whole) {
         far.draw(sun, at.set(0, 6, 0), (eye) => o.casters(eye, true));
         drawnFor.copy(sun);
         farLaid.draw();
@@ -188,11 +193,12 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
       const flat = Math.hypot(ahead.x, ahead.z) || 1, cell = (2 * NEAR) / NEAR_SIZE;
       const x = Math.round((camera.position.x + (ahead.x / flat) * BEFORE) / cell) * cell, z = Math.round((camera.position.z + (ahead.z / flat) * BEFORE) / cell) * cell;
       // (Every other frame: leaves stir no faster than that. But at once where the walker has gone or turned far.)
-      if (frame % 2 === 0 || moved || Math.hypot(x - middle.value.x, z - middle.value.y) > 3) {
+      if (!whole && (frame % 2 === 0 || moved || waits || Math.hypot(x - middle.value.x, z - middle.value.y) > 3)) {
+        waits = false;
         near.draw(sun, at.set(x, camera.position.y, z), (eye) => o.casters(eye, false));
         middle.value.set(x, z);
         nearLaid.draw();
-      }
+      } else if (whole) waits = true;
       frame++;
     },
     /** For looking at them alone. */
