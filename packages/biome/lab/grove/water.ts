@@ -4,6 +4,8 @@
 import * as THREE from "three/webgpu";
 import { Fn, cameraPosition, clamp, dot, exp, float, length, max, mix, normalize, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 
+import { rings } from "./life.ts";
+
 type Vec3 = THREE.Node<"vec3">;
 
 export interface PondOptions {
@@ -15,8 +17,10 @@ export interface PondOptions {
   sun: THREE.Node<"vec3">;
   time: THREE.Node<"float">;
   air: (col: Vec3, at: Vec3) => Vec3;
-  /** Linear colours: over the shallows, over the deep, the sun's path. */
-  shallow: readonly [number, number, number]; deep: readonly [number, number, number]; glint: readonly [number, number, number];
+  /** Linear colours: over the shallows, over the deep. */
+  shallow: readonly [number, number, number]; deep: readonly [number, number, number];
+  /** How bright the hour is beside the grove's evening, and the colour of the sun's path on the water. */
+  day: Vec3; glint: Vec3;
   width: number; depth: number; x: number; z: number;
 }
 
@@ -36,7 +40,8 @@ export function createPond(o: PondOptions) {
     const t = o.time;
     const a = texture(o.noise, vec2(xz.x.mul(0.96).add(xz.y.mul(0.28)).div(9), xz.y.mul(0.96).sub(xz.x.mul(0.28)).div(3.4).add(t.mul(0.021)))).level(clamp(away.div(26), 0, 3));
     const b = texture(o.noise, vec2(xz.x.mul(0.99).sub(xz.y.mul(0.14)).div(4.1).sub(t.mul(0.008)), xz.y.mul(0.99).add(xz.x.mul(0.14)).div(1.5).add(t.mul(0.034)))).level(clamp(away.div(18), 0, 3.4));
-    const rise = a.r.mul(0.6).add(b.g.mul(0.4)).sub(0.5), side = a.g.sub(0.5).mul(0.6).add(b.r.sub(0.5).mul(0.4));
+    const ring = rings(xz, t);
+    const rise = a.r.mul(0.6).add(b.g.mul(0.4)).sub(0.5).add(ring.y.mul(0.5)), side = a.g.sub(0.5).mul(0.6).add(b.r.sub(0.5).mul(0.4)).add(ring.x.mul(0.5));
     const calm = smoothstep(0, 0.5, deep);
 
     const clip = seen.mul(vec4(at, 1));
@@ -50,10 +55,10 @@ export function createPond(o: PondOptions) {
     const glance = pow(float(1).sub(clamp(dot(flat, look), 0, 1)), float(5)).mul(0.96).add(0.04);
     const share = clamp(glance, 0, 0.97);
     const sunny = o.sunAt(xz);
-    const body = mix(vec3(...o.shallow), vec3(...o.deep), float(1).sub(exp(max(deep, 0).mul(-1.7)))).mul(sunny.mul(0.5).add(0.55)).mul(rise.mul(0.2).add(1));
+    const body = mix(vec3(...o.shallow), vec3(...o.deep), float(1).sub(exp(max(deep, 0).mul(-1.7)))).mul(sunny.mul(0.5).add(0.55)).mul(rise.mul(0.2).add(1)).mul(o.day);
     const half = normalize(o.sun.add(look));
     const spark = pow(max(dot(normalize(vec3(side.mul(0.34), 1, rise.mul(0.6))), half), 0), float(420));
-    const col = mix(body, picture, share).add(vec3(...o.glint).mul(spark).mul(sunny).mul(calm)).toVar();
+    const col = mix(body, picture, share).add(o.glint.mul(spark).mul(sunny).mul(calm)).toVar();
     // The wet line where the bank goes under.
     const alpha = smoothstep(-0.01, 0.1, deep).mul(mix(float(0.66), float(1), smoothstep(0.05, 0.55, deep)));
     return vec4(o.air(col, at), alpha);

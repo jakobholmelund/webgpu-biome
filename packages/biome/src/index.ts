@@ -261,6 +261,7 @@ export {
   ATMOS_CONSTANTS,
   CLOUD_FORMATIONS,
   SKY_HDR_GAIN,
+  mixSkyPresets,
   type CloudFormationId,
   type CloudFormationSpec,
   type DistantForestEnv,

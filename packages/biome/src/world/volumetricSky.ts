@@ -249,6 +249,18 @@ export const SKY_PRESETS: Readonly<Record<SkyPresetId, SkyPresetSpec>> = {
   },
 };
 
+/** A sky between two: every number of `a` moved `t` (0..1) of the way to `b`'s. Its name and its night are the nearer one's. */
+export function mixSkyPresets(a: SkyPresetSpec, b: SkyPresetSpec, t: number): SkyPresetSpec {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const between = (p: unknown, q: unknown): unknown =>
+    typeof p === "number" ? p + ((q as number) - p) * t : Array.isArray(p) ? p.map((v, i) => between(v, (q as number[])[i])) : t < 0.5 ? p : q;
+  return Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof SkyPresetSpec])])) as unknown as SkyPresetSpec;
+}
+
+/** What of a preset the baked light depends on: another string, another bake. */
+const mediumOf = (p: SkyPresetSpec) => [p.rayleighScale, p.mieScale, p.ozoneScale, p.sunIlluminance, p.multiScatterFactor, ...p.groundAlbedo, ...p.skyTint, ...p.horizonTint].map((v) => v.toFixed(2)).join();
+
 export type CloudFormationId =
   | "fair-cumulus"
   | "towering-thunderhead"
@@ -1745,6 +1757,8 @@ export interface VolumetricSkyUpdateEnv {
   seed?: number;
   /** Where the sun stands (unit length), when it is not where the preset has it. The shadow basis is then `computeBeerShadowBasis` of the same. */
   sunDir?: readonly [number, number, number];
+  /** The preset itself, in place of the one `presetId` names: for a sky between two of them (`mixSkyPresets`), as a day goes by. */
+  preset?: SkyPresetSpec;
 }
 
 export interface VolumetricSkyReflectionState {
@@ -2336,7 +2350,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       ensureRenderTargets(dw, dh);
       if (!currView || !historyViews || !taaBgs) return;
 
-      const preset = SKY_PRESETS[env.presetId ?? "daylight-summer"];
+      const preset = env.preset ?? SKY_PRESETS[env.presetId ?? "daylight-summer"];
       const form = CLOUD_FORMATIONS[env.formationId ?? "fair-cumulus"];
       const sunDir = env.sunDir ?? computeSunDirection(preset.sunElevationDeg, preset.sunAzimuthDeg);
       const bsmBasis = computeBeerShadowBasis(sunDir);
@@ -2471,7 +2485,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number } = {})
       device.queue.writeBuffer(extraBuf, 0, extraF32.buffer);
 
       const enc = device.createCommandEncoder({ label: "esky-frame" });
-      const medKey = `${preset.id}:${Math.round(env.camWorldY / 25)}${env.sunDir ? `:${sunDir.map((v) => v.toFixed(3)).join()}` : ""}`;
+      const medKey = `${env.preset ? mediumOf(env.preset) : preset.id}:${Math.round(env.camWorldY / 25)}${env.sunDir ? `:${sunDir.map((v) => v.toFixed(3)).join()}` : ""}`;
       const needLutBake = !lutBaked || medKey !== lastMediumKey;
       if (needLutBake) {
         lastMediumKey = medKey;

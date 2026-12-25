@@ -1,8 +1,10 @@
-// The lab's grove (lab/grove/layout.ts): where its trees stand. It is planted by rule, so a change to the ground, the
+// The lab's grove (lab/grove): where its trees stand, and the light of its day. It is planted by rule, so a change to the ground, the
 // pond or the path can put a trunk where nobody wants one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "../lab/grove/layout.ts";
+import { FIRST, LAST, OPENS, clockFace, lightAtHour, sunAtHour } from "../lab/grove/hours.ts";
+import { SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "../lab/grove/layout.ts";
+import { SKY_PRESETS, mixSkyPresets } from "../src/index.ts";
 
 const stand = plant();
 
@@ -27,4 +29,35 @@ test("no two of its trunks run into each other, and it is planted the same way e
 test("every shape is of a species it names, and has a seed of its own within it", () => {
   assert.ok(SHAPES.every((s) => SPECIES[s.species] !== undefined));
   assert.equal(new Set(SHAPES.map((s) => `${s.species}/${s.seed}`)).size, SHAPES.length);
+});
+
+test("its day opens under the sun the grove was laid out for", () => {
+  sunAtHour(OPENS).forEach((v, i) => assert.ok(Math.abs(v - SUN[i]) < 2e-3, `${sunAtHour(OPENS)} for ${SUN}`));
+  assert.ok(lightAtHour(FIRST).degrees < 0 && lightAtHour(LAST).degrees < 0 && lightAtHour(12.5).degrees > 50);
+});
+
+test("the day's light changes without a jump, is never under nothing, and has no sun in it at night", () => {
+  let before = lightAtHour(FIRST);
+  for (let clock = FIRST; clock <= LAST; clock += 0.02) {
+    const now = lightAtHour(clock), numbers = (l: typeof now) => [...l.sun, ...l.shade, l.gain, l.sky, l.hue, l.dusk, l.beams, l.mist, l.sparks];
+    assert.ok(Math.abs(Math.hypot(...now.toward) - 1) < 1e-6 && Math.abs(Math.hypot(...now.skySun) - 1) < 1e-6);
+    assert.ok(now.skySun[1] > 0.02, "the sky's own sun is held over the horizon");
+    numbers(now).forEach((v, i) => {
+      assert.ok(Number.isFinite(v) && v >= 0, `number ${i} is ${v} at ${clockFace(clock)}`);
+      assert.ok(Math.abs(v - numbers(before)[i]) < 0.12, `number ${i} jumps at ${clockFace(clock)}: ${numbers(before)[i]} to ${v}`);
+    });
+    if (now.degrees < -1) assert.deepEqual(now.sun, [0, 0, 0], clockFace(clock));
+    before = now;
+  }
+  assert.equal(clockFace(5.999), "06:00");
+});
+
+test("two skies blend from one to the other, and the presets stay as they are", () => {
+  const a = SKY_PRESETS["rose-twilight"], b = SKY_PRESETS["golden-cumulus"], kept = JSON.stringify([a, b]);
+  const flat = (o: object): number[] => Object.values(o).flatMap((v) => (typeof v === "number" ? [v] : v && typeof v === "object" ? flat(v) : []));
+  const [from, half, to] = [0, 0.5, 1].map((t) => flat(mixSkyPresets(a, b, t)));
+  assert.deepEqual(from, flat(a));
+  assert.deepEqual(to, flat(b));
+  half.forEach((v, i) => assert.ok(v >= Math.min(from[i], to[i]) - 1e-9 && v <= Math.max(from[i], to[i]) + 1e-9));
+  assert.equal(JSON.stringify([a, b]), kept);
 });

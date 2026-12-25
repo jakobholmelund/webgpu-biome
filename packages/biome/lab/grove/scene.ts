@@ -2,30 +2,35 @@
 // under one sun and one air. layout.ts says where things stand, sky.ts is the sky and its clouds, water.ts the pond.
 
 import * as THREE from "three/webgpu";
-import { Fn, cameraPosition, float, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, cameraPosition, float, int, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, createFlora, scatterFlora } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { ROCK_SPECIES, type RockSiteSample, createRocks, scatterRocks } from "webgpu-rocks";
 import { noiseTexture } from "webgpu-stage";
 import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
-import { SCANS, SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "./layout.ts";
+import { acquireBiomeFloorScans, makePlaceholderBiomeFloorScans } from "../../src/index.ts";
+import type { lightAtHour } from "./hours.ts";
+import { createLife } from "./life.ts";
+import { SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
+import { createShade } from "./shade.ts";
 import type { GroveSky } from "./sky.ts";
 import { createPond } from "./water.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
+type Vec4 = THREE.Node<"vec4">;
 
 /** Where the wind blows to (x, z) and how fast (m/s). */
 export const WIND = new THREE.Vector3(0.86, 0.51, 2.6);
 /** Early July: the grass in seed, the foxgloves out, the bracken full grown. */
 const DAY = 188;
-const SUN_TINT = [1.5, 1.24, 0.92] as const;
-const SHADE_TINT = [0.47, 0.54, 0.64] as const;
 
 const CELL = 0.75;
 const N = SIDE / CELL + 1;
 const X0 = -SIDE / 2;
+/** The sun on the water, beside its light on a leaf. */
+const GLINT = new THREE.Vector3(2.27, 2.18, 1.96);
 /** Side of the square round the pond that has rocks and wild plants (m). Past it they are too far off to tell. */
 const NEAR = 216;
 
@@ -73,21 +78,26 @@ export function survey() {
   const onRock = (x: number, z: number) => inside(x, z) && stones.rockCoverGrid[cellOf(stones, x, z)] === 1;
   const halo = (x: number, z: number) => (inside(x, z) ? stones.haloGrid[cellOf(stones, x, z)] : 0);
 
-  const plantSpecies = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.bracken, FLORA_SPECIES.foxglove, FLORA_SPECIES.forestSedge];
+  const plantSpecies = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.bracken, FLORA_SPECIES.foxglove, FLORA_SPECIES.forestSedge, FLORA_SPECIES.nurseLog, FLORA_SPECIES.woodSorrel, FLORA_SPECIES.bilberry];
+  /** The pines' knoll, 1 on its top: sour and dry. */
+  const knoll = (s: FloraSiteSample) => clamp01(1.25 - Math.hypot(s.x - 40, s.z + 58) / 34);
   const soil = (s: FloraSiteSample) => (s.height > 0.12 && clear(s.x, s.z) && !onRock(s.x, s.z) && !nearTrunk(s.x, s.z, 0.35) ? 1 : 0);
   const edge = (s: FloraSiteSample) => Math.max(0, 1 - Math.abs(canopyAt(s.x, s.z) - 0.35) / 0.3);
   const wet = (s: FloraSiteSample) => clamp01((1.34 - shore(s.x, s.z)) / 0.22);
   const plants = scatterFlora({
-    ...square, maxInstances: 7000, seed: 9, species: plantSpecies,
+    ...square, maxInstances: 15000, seed: 9, species: plantSpecies,
     sampleAt: (x, z): FloraSiteSample => {
       const c = canopyAt(x, z), h = halo(x, z);
       return { x, z, height: heightAt(x, z), slopeDeg: slope(x, z).deg, moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c };
     },
     rules: [
-      { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.7 + halo(s.x, s.z) * 1.4) },
+      { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.75 + halo(s.x, s.z) * 1.4 + wet(s) * 0.3) },
       { speciesIndex: 1, spacing: 1.2, colonyRadius: 5, suppressesTurf: true, suitability: (s) => soil(s) * edge(s) * clamp01((Math.hypot(s.x, s.z) - 46) / 24) * 1.4 },
       { speciesIndex: 2, spacing: 1.1, colonyRadius: 1.8, suitability: (s) => soil(s) * edge(s) * 0.85 },
       { speciesIndex: 3, spacing: 0.9, colonyRadius: 2.2, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.45 + wet(s) * 0.5) },
+      { speciesIndex: 4, spacing: 7, colonyRadius: 6, suppressesTurf: true, suitability: (s) => (nearTrunk(s.x, s.z, 1.8) || shore(s.x, s.z) < 1.25 ? 0 : soil(s) * canopyAt(s.x, s.z) * (1 - knoll(s)) * 0.6) },
+      { speciesIndex: 5, spacing: 0.36, colonyRadius: 1.5, suitability: (s) => soil(s) * clamp01(canopyAt(s.x, s.z) * 1.6 - 0.4) * (1 - 0.7 * knoll(s)) },
+      { speciesIndex: 6, spacing: 0.75, colonyRadius: 3.4, suppressesTurf: true, suitability: (s) => soil(s) * canopyAt(s.x, s.z) * (0.16 + 0.95 * knoll(s)) },
     ],
   });
 
@@ -95,7 +105,10 @@ export function survey() {
   const heights = new Float32Array(N * N), ids = new Uint8Array(N * N), field = new Uint16Array(N * N * 4);
   const half = THREE.DataUtils.toHalfFloat;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = X0 + i * CELL, z = X0 + j * CELL, k = j * N + i, y = heightAt(x, z), s = shore(x, z), path = pathAt(x, z), c = canopyAt(x, z);
+    const x = X0 + i * CELL, z = X0 + j * CELL, k = j * N + i, y = heightAt(x, z), s = shore(x, z), path = pathAt(x, z);
+    // (Where the crowns' shade wins over the grass is ragged, in tongues of a metre or three: no round beds.)
+    const over = canopyAt(x, z), rag = Math.sin(x * 0.83 + 1.9 * Math.sin(z * 0.47 + 1)) * Math.sin(z * 0.71 - 1.6 * Math.sin(x * 0.39)) * 0.34 + Math.sin(x * 2.3 + 1.4 * Math.sin(z * 1.7)) * Math.sin(z * 2.1 + x * 0.6) * 0.16;
+    const c = over > 0 ? clamp01(over + rag * Math.min(1, 4 * over)) : 0;
     heights[k] = y;
     field.set([half(y), half(path), half(c), half(1)], k * 4);
     const drift = Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.05)) * Math.sin(z * 0.11 - 1.3 * Math.sin(x * 0.07));
@@ -105,30 +118,47 @@ export function survey() {
   return { stand, rockSpecies, rocks: stones.instances.subarray(0, stones.count * 8), plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field };
 }
 
-export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky, cooked: CookedTreesPack, onStep: (say: string) => void) {
+type HourLight = ReturnType<typeof lightAtHour>;
+
+export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky, cooked: CookedTreesPack, first: HourLight, onStep: (say: string) => void) {
   onStep("Setting out the wood");
   await new Promise((r) => setTimeout(r));
   const site = survey();
   const scene = new THREE.Scene();
-  const sun = new THREE.Vector3(...SUN), uSun = uniform(sun), uTime = uniform(0);
-  const uShade = uniform(new THREE.Vector3(...SHADE_TINT));
+  const sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
+  const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3());
   const noise = noiseTexture();
   noise.anisotropy = 8;
   const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 1.5, hazeScaleHeight: 60 });
-  sky.update(sun);
   const air = (col: Vec3, at: Vec3): Vec3 => sky.air(col, at);
-  const light = (env: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3; wind?: THREE.Vector3 }) => {
-    env.sun.copy(sun);
-    env.sunTint.set(...SUN_TINT);
-    env.shadeTint.set(...SHADE_TINT);
-    env.wind?.copy(WIND);
+  const lit: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3 }[] = [], airFor = new THREE.Vector3();
+  /** Give everything the hour's light. */
+  const dawn = (hour: HourLight, now = true) => {
+    sun.set(...hour.toward);
+    // (Under the horizon it lights nothing: its colour is none. Held a little over it, no side of a leaf turns odd.)
+    sun.setY(Math.max(0.02, sun.y)).normalize();
+    for (const env of lit) { env.sun.copy(sun); env.sunTint.set(...hour.sun); env.shadeTint.set(...hour.shade); }
+    uShade.value.set(...hour.shade);
+    uDay.value.set(hour.shade[0] / 0.47, hour.shade[1] / 0.54, hour.shade[2] / 0.64);
+    uGlint.value.set(...hour.sun).multiply(GLINT);
+    // (The air's own colours are worked out on the CPU: once for every half degree.)
+    if (now || airFor.dot(sun) < Math.cos(0.009)) sky.update(airFor.copy(sun));
   };
+  const light = (env: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3; wind?: THREE.Vector3 }) => {
+    lit.push(env);
+    env.wind?.copy(WIND);
+    dawn(first, false);
+  };
+  dawn(first);
 
   const map = new THREE.DataTexture(site.field, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
   map.magFilter = map.minFilter = THREE.LinearFilter;
   map.needsUpdate = true;
   /** Height (r), metres in from the path's edge (g), crown cover (b). */
   const field = (xz: Vec2) => texture(map, xz.sub(X0).div(CELL).add(0.5).div(N)).level(float(0));
+
+  const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud: (xz) => clouds.transmission(xz), side: SIDE, casters: (eye, whole) => casters(eye, whole) });
+  const sunAt = (xz: Vec2): Float => shade.onGround(xz);
 
   onStep("Raising the trees");
   const species = SPECIES.map((n) => ALL_SPECIES.find((s) => s.name === n)!);
@@ -140,7 +170,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       const s = SHAPES[t.shape];
       return { x: t.x, y: t.y, z: t.z, yaw: t.yaw, species: s.species, shape: keys[t.shape], height: s.height * t.scale, crownRadius: s.crownRadius * t.scale, crownBase: s.crownBase * t.scale, trunkRadius: s.trunkRadius * t.scale };
     }),
-    world: { sun: (xz) => clouds.transmission(xz), air },
+    world: { sun: (xz) => shade.cloudAt(xz), sun3d: (at) => shade.onLeaf(at), woodSun: (at, normal) => shade.onThing(at, normal, 8), air },
   };
   const found = checkCooked(wood);
   if (found.use !== "meshes" || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
@@ -148,9 +178,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   light(trees.environment);
   trees.environment.day = DAY;
   trees.environment.leafDay = null;
-  trees.bakeShade({ x0: X0, z0: X0, width: SIDE, depth: SIDE, cell: 0.75 });
   scene.add(trees.object);
-  const sunAt = (xz: Vec2): Float => trees.sunAt(xz).mul(clouds.transmission(xz));
 
   onStep("Sowing the meadow");
   await new Promise((r) => setTimeout(r));
@@ -167,20 +195,22 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   grass.look.bare.setRGB(0.12, 0.085, 0.05);
   scene.add(grass.object);
 
-  const rocks = createRocks({ instances: site.rocks, species: site.rockSpecies, world: { ground: (xz) => field(xz).r, sun: (xz) => sunAt(xz), air } });
+  const rocks = createRocks({ instances: site.rocks, species: site.rockSpecies, world: { ground: (xz) => field(xz).r, sun: (xz, y) => shade.past(xz).mul(shade.onThing(vec3(xz.x, y!, xz.y), vec3(0, 1, 0), 10)), air } });
   light(rocks.environment);
   Object.assign(rocks.environment, { moss: 0.65, lichen: 0.5, waterLevel: 0 });
   scene.add(rocks.object);
 
   const flora = createFlora({
     instances: site.plants, species: site.plantSpecies,
-    world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: sunAt, air },
+    world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
   });
   light(flora.environment);
   flora.environment.day = DAY;
   scene.add(flora.object);
 
   // The ground: the grass's own colour, leaf litter under the crowns, dust on the path, mud where the bank goes under.
+  const lease = await acquireBiomeFloorScans(), floor = lease?.arrays ?? makePlaceholderBiomeFloorScans();
+  for (const t of [floor.albedo, floor.normal]) t.anisotropy = 8;
   const plane = new THREE.PlaneGeometry(SIDE, SIDE, N - 1, N - 1).rotateX(-Math.PI / 2);
   const pos = plane.getAttribute("position") as THREE.BufferAttribute;
   for (let k = 0; k < pos.count; k++) pos.setY(k, site.heights[k]);
@@ -197,13 +227,24 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     // (The grass's own colour has the trees' shade in it already: only the rest is shaded here, or shade counts twice.)
     const bright = grass.light(up), lit = mix(vec3(uShade), bright, sunAt(xz)).toVar();
     const own = grass.groundColor(xz).mul(bright).toVar();
+    // (Past the blades' reach a meadow is still not one green: seed heads in drifts, damp hollows, a dry back.)
+    const wide = texture(noise, xz.div(93)), drifts = texture(noise, turned.div(37)), far = smoothstep(22, 80, cameraPosition.distance(at));
+    const straw = smoothstep(0.42, 0.68, wide.r.mul(0.5).add(drifts.g.mul(0.5))), damp = smoothstep(0.5, 0.72, wide.b.mul(0.5).add(drifts.b.mul(0.5)));
+    own.assign(mix(own, own.mul(mix(vec3(1), vec3(1.55, 1.28, 0.95), straw)).mul(mix(vec3(1), vec3(0.62, 0.74, 0.66), damp)).mul(speck.mul(0.6).add(1)), far));
     // (Close by, what shows between the blades: last year's thatch and crumbs of soil, not one flat green.)
     const near = float(1).sub(smoothstep(7, 26, cameraPosition.distance(at)));
     const sand = texture(noise, xz.div(0.21)), stones = texture(noise, turned.div(0.47));
     const thatch = mix(vec3(0.085, 0.074, 0.038), vec3(0.2, 0.172, 0.088), smoothstep(0.3, 0.7, sand.r.mul(0.55).add(stones.r.mul(0.45)))).mul(crumb.r.mul(0.4).add(0.8));
     own.assign(mix(own, thatch.mul(lit), near.mul(0.65)));
+    // The wood's floor, photographed: dead leaves, needles, twigs and moss. Two layings at sizes that do not divide each other.
+    const one = xz.mul(0.53), two = turned.mul(0.37), either = smoothstep(0.4, 0.6, fine.b.mul(0.7).add(grit.r.mul(0.3)));
+    const floorOf = (t: THREE.DataArrayTexture) => mix(texture(t, one).depth(int(0)), texture(t, two).depth(int(0)), either) as unknown as Vec4;
+    const laid = floorOf(floor.albedo), relief = floorOf(floor.normal);
+    const tilt = relief.xy.sub(0.5).mul(2.4), lumpy = normalize(vec3(up.x.add(tilt.x), up.y, up.z.add(tilt.y)));
+    const duff = pow(max(laid.rgb, vec3(0.004)), vec3(2.2)).mul(2.3).mul(relief.b.mul(0.7).add(0.62)).mul(fine.r.mul(0.5).add(0.75));
+    const duffLit = duff.mul(mix(vec3(uShade), grass.light(lumpy), sunAt(xz)));
     const litter = mix(vec3(0.052, 0.038, 0.025), vec3(0.15, 0.105, 0.066), smoothstep(0.32, 0.7, grit.r.mul(0.5).add(crumb.b.mul(0.5)))).mul(fine.r.mul(0.5).add(0.75));
-    own.assign(mix(own, litter.mul(lit), smoothstep(0.35, 0.95, here.b.add(fine.g.sub(0.5).mul(0.9)).add(grit.g.sub(0.5).mul(0.6)))));
+    own.assign(mix(own, mix(duffLit, litter.mul(lit), 0.12), smoothstep(0.35, 0.8, here.b.add(fine.g.sub(0.5).mul(0.9)).add(grit.g.sub(0.5).mul(0.6)))));
     const on = smoothstep(-0.12, 0.2, here.g.add(fine.g.sub(0.5).mul(0.3)).add(grit.r.sub(0.5).mul(0.16)));
     const dust = mix(vec3(0.16, 0.115, 0.07), vec3(0.33, 0.25, 0.165), smoothstep(0.1, 0.8, here.g)).mul(fine.r.sub(0.5).mul(0.35).add(speck.mul(0.7)).add(1));
     // (Grit and small stones at a walker's feet, gone before they would shimmer.)
@@ -225,28 +266,95 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   dome.renderOrder = -10;
   scene.add(dome);
 
-  const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: [0.012, 0.03, 0.03], glint: [3.4, 2.7, 1.8], x: 0, z: -4, width: 84, depth: 52 });
+  const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: [0.012, 0.03, 0.03], day: uDay, glint: uGlint, x: 0, z: -4, width: 84, depth: 52 });
   scene.add(pond.mesh);
 
-  const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => r.every(Boolean));
+  // (Butterflies where the meadow is open and in flower, fireflies along the wood's edge and the bank.)
+  const places = (from: number, to: number, step: number, wanted: (x: number, z: number, s: number) => boolean) => {
+    const out: [number, number][] = [];
+    for (let x = -from; x <= from; x += step) for (let z = -from; z <= from; z += step) { const px = x + 1.7 * Math.sin(z * 1.3), pz = z + 1.7 * Math.sin(x * 1.1); if (Math.hypot(px, pz) < to && wanted(px, pz, shore(px, pz))) out.push([px, pz]); }
+    // (Mixed, so that the first few are not all in one corner.)
+    return out.map((p, i) => ({ p, k: Math.sin(i * 127.1 + 3) * 43758.5 % 1 })).sort((a, b) => a.k - b.k).map((o) => o.p);
+  };
+  const nearTree = (x: number, z: number) => Math.min(...site.stand.map((t) => Math.hypot(x - t.x, z - t.z) - SHAPES[t.shape].crownRadius * t.scale));
+  const life = createLife({
+    shade, ground: (xz) => field(xz).r, sun, wind: WIND, time: uTime,
+    meadow: places(52, 56, 5, (x, z, s) => s > 1.2 && nearTree(x, z) > 2),
+    edge: places(60, 62, 4, (x, z, s) => { const d = nearTree(x, z); return s > 1 && d > -3.5 && d < 2.5; }),
+  });
+  scene.add(life.group);
+
+  /**
+   * Draw with simpler trees than the walker's own: one taller than `near` dots in the picture is whole, one under `card` is
+   * a card. (The engine holds `impostorPx` under 0.8 of `farPx`, so that goes along.)
+   */
+  const plainer = (near: number, card: number, draw: () => void) => {
+    const { nearPx, farPx, impostorPx } = trees.detail;
+    Object.assign(trees.detail, { nearPx: near, farPx: Math.max(farPx, card * 1.25), impostorPx: card });
+    draw();
+    Object.assign(trees.detail, { nearPx, farPx, impostorPx });
+  };
+  const looks = new THREE.Frustum(), through = new THREE.Matrix4(), water = new THREE.Box3(new THREE.Vector3(-42, -0.1, -30), new THREE.Vector3(42, 0.1, 22));
+  const pondSeen = (camera: THREE.PerspectiveCamera) => looks.setFromProjectionMatrix(through.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGPUCoordinateSystem, true).intersectsBox(water);
+
+  let turn = 0, mirrored = false;
+  const ahead = new THREE.Vector3(), lastAhead = new THREE.Vector3(), lastAt = new THREE.Vector3();
+
+  // What stands in the sun's way, as the sun sees it. (Leaves are cut out plainly here, and nothing is left out for being behind the walker.)
+  const walker = new THREE.PerspectiveCamera();
+  let seconds = 0;
+  function casters(eye: THREE.OrthographicCamera, whole: boolean) {
+    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, land, pond.mesh, grass.object, life.group];
+    for (const o of hidden) o.visible = false;
+    rocks.object.visible &&= !whole;
+    flora.object.visible &&= !whole;
+    // (The whole wood as cards that face the sun: a leaf is less than a dot there.)
+    trees.setShadowPass(true, whole ? null : walker.position, whole);
+    if (trees.object.visible) { if (whole) trees.update(renderer, eye, seconds, true); else plainer(460, 32, () => trees.update(renderer, eye, seconds, true)); }
+    if (!whole) {
+      flora.setShadowPass(true);
+      rocks.detail.frustumCull = flora.detail.frustumCull = false;
+      if (rocks.object.visible) rocks.update(renderer, walker);
+      if (flora.object.visible) flora.update(renderer, walker, seconds);
+    }
+    renderer.render(scene, eye);
+    trees.setShadowPass(false);
+    flora.setShadowPass(false);
+    rocks.detail.frustumCull = flora.detail.frustumCull = true;
+    for (const o of hidden) o.visible = true;
+    trees.object.visible = kept.trees; rocks.object.visible = kept.rocks; flora.object.visible = kept.flora;
+  }
+
+  const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
-    scene, trees, grass, rocks, flora, ready, stand: site.stand,
+    scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand,
     counts: { trees: site.stand.length, rocks: site.rocks.length / 8, plants: site.plants.length / 8 },
     /** `off`: parts left out (mirror, grass, flora, rocks, trees), to see what each costs. */
-    update(camera: THREE.PerspectiveCamera, seconds: number, off: ReadonlySet<string>) {
-      uTime.value = seconds;
+    update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight) {
+      uTime.value = seconds = now;
+      dawn(hour, false);
+      life.update(hour, camera);
       const parts = { trees, rocks, flora, grass };
       const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name); };
       show();
-      if (!off.has("mirror")) pond.reflect(renderer, camera, (eye) => {
-        pond.mesh.visible = grass.object.visible = flora.object.visible = false;
+      walker.copy(camera, false);
+      if (!off.has("shade")) shade.update(camera, sun);
+      // (Every other frame, the ones the near shadow is not drawn in: the water looks things up as the eye that drew the
+      // picture saw them, so a step between is not seen. A turn would bring in what it never had.)
+      camera.getWorldDirection(ahead);
+      const wet = !off.has("mirror") && pondSeen(camera), late = turn++ % 2 === 1 || !mirrored || ahead.dot(lastAhead) < 0.99985 || camera.position.distanceTo(lastAt) > 0.25;
+      if (!wet) mirrored = false;
+      else if (late) { mirrored = true; lastAhead.copy(ahead); lastAt.copy(camera.position); }
+      if (wet && late) pond.reflect(renderer, camera, (eye) => {
+        pond.mesh.visible = grass.object.visible = flora.object.visible = life.group.visible = false;
         dome.position.copy(eye.position);
         clouds.mirrored(true);
-        trees.update(renderer, eye, seconds, true);
+        // (Ripples and half the size: only a tree near the water needs its own twigs there.)
+        plainer(900, 120, () => trees.update(renderer, eye, seconds, true));
         rocks.update(renderer, eye);
         renderer.render(scene, eye);
         clouds.mirrored(false);
-        pond.mesh.visible = true;
+        pond.mesh.visible = life.group.visible = true;
         show();
       });
       dome.position.copy(camera.position);
@@ -256,8 +364,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       if (!off.has("grass")) grass.update(renderer, camera, seconds);
     },
     dispose() {
-      trees.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); sky.dispose(); map.dispose();
-      plane.dispose(); soil.dispose(); dome.geometry.dispose(); dome.material.dispose();
+      trees.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); life.dispose(); shade.dispose(); sky.dispose(); map.dispose();
+      plane.dispose(); soil.dispose(); if (lease) lease.release(); else { floor.albedo.dispose(); floor.normal.dispose(); } dome.geometry.dispose(); dome.material.dispose();
     },
   };
 }
