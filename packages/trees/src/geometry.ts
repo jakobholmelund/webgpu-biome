@@ -570,6 +570,27 @@ export function woodLines(tree: GrownTree, shape: TierShape): WoodLines {
   return lines;
 }
 
+/**
+ * How fast wood narrows past a fork, at most (its radius, over its length). A stem has less wood above a limb than
+ * under it, and grown, the one gives way to the other at the next node: drawn so, an old oak's barrel ended in a
+ * shoulder, 81 cm to 63 in a hand's breadth, and its limbs stood on a neck. Wood runs on into both arms and thins along them.
+ */
+const FORK_TAPER = 0.2;
+
+/** The wood's radii as they are drawn: a node's own, but past a fork no thinner than `FORK_TAPER` lets it be yet. */
+export function drawnRadii(sk: GrownTree["skeleton"], main: Int32Array): Float32Array {
+  const out = Float32Array.from(sk.radius), eased = new Uint8Array(sk.count), arms = new Uint8Array(sk.count);
+  for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0 && sk.radius[i] >= 0.3 * sk.radius[sk.parent[i]]) arms[sk.parent[i]] = Math.min(2, arms[sk.parent[i]] + 1);
+  // (Parents come first.)
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || main[p] !== i || !(eased[p] || (arms[p] > 1 && sk.parent[p] >= 0))) continue;
+    const least = out[p] - FORK_TAPER * Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]);
+    if (least > out[i]) (out[i] = least), (eased[i] = 1);
+  }
+  return out;
+}
+
 function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const sk = tree.skeleton;
   const n = sk.count;
@@ -580,6 +601,7 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const main = mainChildren(sk);
   const from = new Int32Array(n).fill(-1);
   if (shape.woodFrom >= 1) return { line, main, from };
+  const D = tree.cambium ? drawnRadii(sk, main) : R;
   // A heavy trunk can make even a long supporting arm fall below the
   // middle tier's relative cut. Keep its path until only the last spray's
   // worth of extension is left. The skeleton also exists in cooked trees
@@ -627,14 +649,14 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     const p = sk.parent[i];
     const c = main[i];
     if (p < 0) {
-      slope[i] = c >= 0 && len[c] > 1e-6 ? (R[c] - R[i]) / len[c] : 0;
+      slope[i] = c >= 0 && len[c] > 1e-6 ? (D[c] - D[i]) / len[c] : 0;
       continue;
     }
-    const before = main[p] === i ? R[p] : R[i];
+    const before = main[p] === i ? D[p] : D[i];
     if (drawn(c)) {
-      const g = (R[c] - before) / Math.max(1e-6, len[i] + len[c]);
-      slope[i] = (before - R[i]) * (R[i] - R[c]) >= 0 ? g : 0;
-    } else slope[i] = (R[i] - before) / Math.max(1e-6, len[i]);
+      const g = (D[c] - before) / Math.max(1e-6, len[i] + len[c]);
+      slope[i] = (before - D[i]) * (D[i] - D[c]) >= 0 ? g : 0;
+    } else slope[i] = (D[i] - before) / Math.max(1e-6, len[i]);
   }
   const hf = flareHeight(tree.size, tree.buttress ?? 0);
   for (let i = 0; i < n; i++) {
@@ -677,9 +699,9 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     }
     const L = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 1e-6);
     const tb = tan[i];
-    const r0 = lateral ? R[i] : R[p];
+    const r0 = lateral ? D[i] : D[p];
     const g0 = lateral ? 0 : slope[p];
-    const r1 = R[i];
+    const r1 = D[i];
     const g1 = slope[i];
     const thick = Math.max(r0, r1) >= THICK;
     const twig = Math.max(r0, r1) < TWIG;
@@ -725,11 +747,16 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       const m = Math.min(6, Math.ceil(L / (0.3 * hf)));
       for (let q = 1; q < m; q++) ts.push(q / m);
     }
+    // (And on up to its limbs, where it is ribbed under them: `limbRibs`.)
+    else if (shape.round && tree.cambium && !lateral && sk.order[i] <= 1 && r0 >= 0.12 && r1 > 0.35 * trunk) {
+      const m = Math.min(5, Math.ceil(L / (0.7 * r0)));
+      for (let q = 1; q < m; q++) ts.push(q / m);
+    }
     // (A limb's collar: swollen inside its parent and where it leaves its surface, falling away fast out of
     // it and then slowly, as a trumpet flares, to nothing by the next node.)
     let collar = { from: 0, C: 0, fall: 1, gone: 1, C2: 0, fall2: 1, gone2: 1 };
     if (lateral && shape.round && r1 >= COLLAR_FROM) {
-      const rp = R[p];
+      const rp = D[p];
       const c = dot(norm(sub(b, a)), tan[p]);
       const sinA = Math.sqrt(Math.max(0, 1 - c * c));
       const from = Math.min(back + rp / Math.max(sinA, 0.25) - 0.5 * r1, 0.6 * L);
@@ -931,6 +958,69 @@ function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
 }
 
 /**
+ * The wood under a stem's great limbs. The wood that feeds a limb runs down the stem beneath it, and an old trunk
+ * is ribbed there: it widens into each limb it bears, more on the one side than on the other, and is no round post.
+ */
+const RIB = 0.55;
+const RIB_LONG = 3;
+const RIB_WIDTH = 0.42;
+
+/**
+ * The ribs a cambium stem has under the limbs of its first forks (`cambiumButtresses`' measures: by angle, and height
+ * over its foot), or null. A joined fork (joinedForks.ts) is a surface of its own that flows into its arms already: no
+ * rib under its limbs, and the stem is round again where one takes over.
+ */
+function limbRibs(sk: GrownTree["skeleton"], main: Int32Array, foot: number, joins?: ReturnType<typeof planJoinedForks>): { at: (theta: number, h: number) => [number, number, number]; top: number } | null {
+  const base = sk.radius[foot];
+  if (!(base >= 0.12)) return null;
+  const joined = new Set(joins?.junctions.map((k) => k.node)), seams: number[] = [];
+  const on = new Set<number>(), ribs: { angle: number; out: number; h: number; long: number }[] = [];
+  for (let i = main[foot]; i >= 0 && sk.y[i] - sk.y[foot] < 16 * base; i = main[i]) {
+    on.add(i);
+    const cut = joins?.cuts.get(i);
+    for (const port of [cut?.start, cut?.end]) if (port) seams.push(port.row[1] - sk.y[foot]);
+  }
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || !on.has(p) || on.has(i) || joined.has(p) || joins?.hidden.has(p) || sk.radius[i] < 0.3 * sk.radius[p]) continue;
+    const x = sk.x[i] - sk.x[p], z = sk.z[i] - sk.z[p];
+    const flat = Math.hypot(x, z), long = Math.hypot(flat, sk.y[i] - sk.y[p]), rise = Math.max(0, sk.y[i] - sk.y[p]) / Math.max(1e-6, flat);
+    if (flat < 0.2 * long) continue;
+    // (Widest where the limb's under side comes out of the stem, and what is over that lies inside the limb.)
+    const out = sk.radius[p] * rise - (0.5 * sk.radius[i] * long) / flat;
+    ribs.push({ angle: Math.atan2(z, x), out: RIB * sk.radius[i] * (0.8 + 0.4 * hash01(i, 71)), h: sk.y[p] - sk.y[foot] + Math.min(1.5 * sk.radius[p], Math.max(0, out)), long: RIB_LONG * sk.radius[p] * (0.8 + 0.5 * hash01(i, 73)) });
+  }
+  if (!ribs.length) return null;
+  return {
+    top: Math.max(...ribs.map((k) => k.h + 0.35 * k.long)),
+    at: (theta, h) => {
+      let r = 0, dTheta = 0, dH = 0;
+      for (const k of ribs) {
+        // (Up from nothing to the limb, and soon gone above it.)
+        const under = h <= k.h, over = under ? k.long : 0.35 * k.long, u = 1 - Math.abs(k.h - h) / over;
+        if (u <= 0) continue;
+        const v = under ? u * u : u * u * (3 - 2 * u), dv = (under ? 2 * u : -6 * u * (1 - u)) / over;
+        let d = theta - k.angle;
+        d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+        const g = k.out * Math.exp(-0.5 * (d / RIB_WIDTH) ** 2);
+        r += g * v;
+        dTheta -= (g * v * d) / (RIB_WIDTH * RIB_WIDTH);
+        dH += g * dv;
+      }
+      for (const seam of seams) {
+        const x = Math.abs(h - seam) / base;
+        if (x >= 1) continue;
+        const f = x * x * (3 - 2 * x);
+        dH = dH * f + (r * 6 * x * (1 - x) * Math.sign(h - seam)) / base;
+        r *= f;
+        dTheta *= f;
+      }
+      return [r, dTheta, dH];
+    },
+  };
+}
+
+/**
  * How a stem's bark is laid over its root flare, from its centre lines (its first pieces, from its foot at
  * `y0`), the flare's height `hf` and its buttresses (`swell`, as `buttresses`): `along(a, angle)`, how far along
  * the wood a point is over its surface (not up its centre line: where the flare widens, and more on a
@@ -1122,6 +1212,7 @@ function buildWoodPieces(
       const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04)) : null;
       const flared = !cambiumCollar && foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
+      const ribs = cambiumCollar ? limbRibs(sk, W.main, foot, joins) : null;
       const collarHf = cbSpec ? cbSpec.hf : hf;
       const lobe = buttSpec ? buttSpec.swell : null;
       const startAlong = W.line[chain[0]]![8];
@@ -1212,7 +1303,8 @@ function buildWoodPieces(
           const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
           const swells = (lobe !== null || cbSpec !== null) && h < 2.5 * collarHf;
           const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
-          const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
+          const ribbed = ribs !== null && h > 0 && h < ribs.top;
+          const baseSides = sidesFor(shape, r, trunk) + (swells || ribbed ? BUTTRESS_SIDES : 0);
           let footRingSides = baseSides;
           if (idx !== forceSeamIdx && shape.round && foot >= 0 && h <= 2.65) {
             if (useFootClose) {
@@ -1286,12 +1378,18 @@ function buildWoodPieces(
             let m = 1;
             let mA = 0;
             let mH = 0;
-            if (swells) {
+            if (swells || ribbed) {
               if (cbSpec) {
                 const theta = Math.atan2(e2, e0);
                 const h2 = e0 * e0 + e2 * e2;
                 const dthetaDa = h2 > 1e-6 ? (e0 * r2 - e2 * r0) / h2 : 0;
-                const [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                let [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                if (ribbed) {
+                  const [r, th, up] = ribs.at(theta, h);
+                  rDelta += r;
+                  drDth += th;
+                  drDh += up;
+                }
                 const rSafe = Math.max(1e-4, r);
                 const mRaw = 1 + rDelta / rSafe;
                 if (mRaw >= 0.84) {
