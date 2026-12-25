@@ -65,14 +65,14 @@ export const SCANS = {
 } as const;
 
 export interface Shape { id: string; species: number; height: number; crownRadius: number; crownBase: number; trunkRadius: number; seed: number; ideal?: number }
-/** The shapes that are grown (tools/cook-grove.mjs), drawn all the way to the ideal of their kind unless `ideal` says less. Every tree of the grove is one of them, turned and a little scaled. */
+/** The shapes that are grown (tools/cook-grove.mjs), drawn all the way to the ideal of their kind unless `ideal` says less: a birch's ideal closes to a dome of long even falls and reads as a willow, so they are left as they grow. Every tree of the grove is one of them, turned and a little scaled. */
 export const SHAPES: readonly Shape[] = [
   { id: "oakOld", species: OAK, height: 17, crownRadius: 11, crownBase: 2.8, trunkRadius: 0.85, seed: 7 },
   { id: "oakRound", species: OAK, height: 14, crownRadius: 7.6, crownBase: 2.6, trunkRadius: 0.46, seed: 12 },
   { id: "oakTall", species: OAK, height: 19, crownRadius: 9.4, crownBase: 4.2, trunkRadius: 0.6, seed: 23 },
-  { id: "birchWide", species: BIRCH, height: 16, crownRadius: 5, crownBase: 3.2, trunkRadius: 0.22, seed: 5, ideal: 0.3 },
-  { id: "birchSlim", species: BIRCH, height: 13.5, crownRadius: 3.9, crownBase: 2.8, trunkRadius: 0.17, seed: 14, ideal: 0.3 },
-  { id: "birchTall", species: BIRCH, height: 19, crownRadius: 5.4, crownBase: 4.6, trunkRadius: 0.27, seed: 31, ideal: 0.3 },
+  { id: "birchWide", species: BIRCH, height: 16, crownRadius: 5, crownBase: 3.2, trunkRadius: 0.22, seed: 5, ideal: 0 },
+  { id: "birchSlim", species: BIRCH, height: 13.5, crownRadius: 3.9, crownBase: 2.8, trunkRadius: 0.17, seed: 14, ideal: 0 },
+  { id: "birchTall", species: BIRCH, height: 19, crownRadius: 5.4, crownBase: 4.6, trunkRadius: 0.27, seed: 31, ideal: 0 },
   { id: "pineWide", species: PINE, height: 17, crownRadius: 7.6, crownBase: 7.2, trunkRadius: 0.44, seed: 9 },
   { id: "pineLow", species: PINE, height: 14, crownRadius: 6.6, crownBase: 5, trunkRadius: 0.38, seed: 17 },
   { id: "pineTall", species: PINE, height: 21, crownRadius: 7, crownBase: 10.5, trunkRadius: 0.46, seed: 26 },

@@ -159,6 +159,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: CloudLay
   // (One meadow, grazed here and left there: the short grass takes the long grass's green, and they run into each other.)
   Object.assign(sown[0], { color: "#6c8842", variation: 0.22, height: 0.11 });
   for (const s of sown) s.edgeBlend = 0.8;
+  Object.assign(sown[2], { density: 1, clump: 0.6 });
   for (const b of sown[1].blooms) b.perM2 *= 2.4;
   const grass = createGrass({ height: heightGrid({ heights: site.heights, ...grid }), map: speciesMap({ ids: site.ids, ...grid }), species: sown, noise, world: { sun: sunAt, air } });
   light(grass.environment);
@@ -192,18 +193,23 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: CloudLay
     // (Tiles of sizes that do not divide each other, one turned: laid once each they never show as a grid.)
     const fine = texture(noise, xz.div(11.3)), grit = texture(noise, turned.div(4.7)), crumb = texture(noise, xz.div(1.9));
     const speck = grit.b.sub(0.5).mul(0.55).add(crumb.g.sub(0.5).mul(0.5));
-    const own = grass.groundColor(xz).toVar();
+    // (The grass's own colour has the trees' shade in it already: only the rest is shaded here, or shade counts twice.)
+    const bright = grass.light(up), lit = mix(vec3(uShade), bright, sunAt(xz)).toVar();
+    const own = grass.groundColor(xz).mul(bright).toVar();
     // (Close by, what shows between the blades: last year's thatch and crumbs of soil, not one flat green.)
     const near = float(1).sub(smoothstep(7, 26, cameraPosition.distance(at)));
-    const thatch = mix(vec3(0.06, 0.055, 0.03), vec3(0.2, 0.17, 0.085), smoothstep(0.34, 0.68, crumb.r.mul(0.6).add(grit.b.mul(0.4))));
-    own.assign(mix(own, thatch, near.mul(0.6)));
+    const sand = texture(noise, xz.div(0.21)), stones = texture(noise, turned.div(0.47));
+    const thatch = mix(vec3(0.085, 0.074, 0.038), vec3(0.2, 0.172, 0.088), smoothstep(0.3, 0.7, sand.r.mul(0.55).add(stones.r.mul(0.45)))).mul(crumb.r.mul(0.4).add(0.8));
+    own.assign(mix(own, thatch.mul(lit), near.mul(0.65)));
     const litter = mix(vec3(0.052, 0.038, 0.025), vec3(0.15, 0.105, 0.066), smoothstep(0.32, 0.7, grit.r.mul(0.5).add(crumb.b.mul(0.5)))).mul(fine.r.mul(0.5).add(0.75));
-    own.assign(mix(own, litter, smoothstep(0.35, 0.95, here.b.add(fine.g.sub(0.5).mul(0.9)).add(grit.g.sub(0.5).mul(0.6)))));
+    own.assign(mix(own, litter.mul(lit), smoothstep(0.35, 0.95, here.b.add(fine.g.sub(0.5).mul(0.9)).add(grit.g.sub(0.5).mul(0.6)))));
     const on = smoothstep(-0.12, 0.2, here.g.add(fine.g.sub(0.5).mul(0.3)).add(grit.r.sub(0.5).mul(0.16)));
-    const dust = mix(vec3(0.16, 0.115, 0.07), vec3(0.33, 0.25, 0.165), smoothstep(0.1, 0.8, here.g)).mul(fine.r.sub(0.5).mul(0.35).add(speck).add(1));
-    own.assign(mix(own, dust, on));
-    own.assign(mix(vec3(0.05, 0.042, 0.026).mul(fine.g.mul(0.5).add(0.75).add(speck)), own, smoothstep(-0.1, 0.22, at.y.add(fine.r.sub(0.5).mul(0.12)))));
-    return vec4(air(own.mul(mix(vec3(uShade), grass.light(up), sunAt(xz))), at), 1);
+    const dust = mix(vec3(0.16, 0.115, 0.07), vec3(0.33, 0.25, 0.165), smoothstep(0.1, 0.8, here.g)).mul(fine.r.sub(0.5).mul(0.35).add(speck.mul(0.7)).add(1));
+    // (Grit and small stones at a walker's feet, gone before they would shimmer.)
+    const gravel = mix(sand.g.sub(0.5).mul(0.7).add(1), float(1.5), smoothstep(0.66, 0.76, stones.g)).mul(smoothstep(0.2, 0.42, stones.b).mul(0.35).add(0.68));
+    own.assign(mix(own, dust.mul(mix(float(1), gravel, float(1).sub(smoothstep(5, 18, cameraPosition.distance(at))))).mul(lit), on));
+    own.assign(mix(vec3(0.05, 0.042, 0.026).mul(fine.g.mul(0.5).add(0.75).add(speck)).mul(lit), own, smoothstep(-0.1, 0.22, at.y.add(fine.r.sub(0.5).mul(0.12)))));
+    return vec4(air(own, at), 1);
   })();
   const land = new THREE.Mesh(plane, soil);
   land.name = "grove-ground";
