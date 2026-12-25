@@ -203,7 +203,7 @@ const sheets = {
   },
   hart() {
     const p = key("fern_hartstongue_straps.jpg"), r = rows(p), at = (i) => leaflet(p, r[i][0], r[i][1]);
-    return { green: matched({ a: even(at(2)), b: even(at(1)) }, [0.075, 0.155, 0.034]), dead: { a: at(0), b: at(0) }, whole: {}, trans: [0.24, 0.6], relief: 2.6 };
+    return { green: matched({ a: even(at(2)), b: even(at(1)) }, [0.075, 0.155, 0.034]), dead: { a: at(0), b: at(0) }, whole: {}, trans: [0.24, 0.6], relief: 1.3 };
   },
 };
 
@@ -252,7 +252,9 @@ function outline(dst, sheetId, name, run) {
       const x0 = (c.x + off[0]) * N + PAD, mid = (c.y + off[1] + c.h / 2) * N, step = (run * N) / (OUTLINE - 1);
       for (let x = Math.max((c.x + off[0]) * N, Math.floor(x0 + (k - 0.62) * step)); x < Math.min((c.x + off[0] + c.w) * N, x0 + (k + 0.62) * step); x++) for (let y = Math.round((c.y + off[1]) * N); y < Math.round((c.y + off[1] + c.h) * N); y++) if (dst.d[(y * N + x) * 5 + 3] > 0.3) { hi = Math.max(hi, y + 1 - mid); lo = Math.max(lo, mid - y); }
     }
-    up.push(+((hi + 1.5) / (run * N)).toFixed(4)); down.push(+((lo + 1.5) / (run * N)).toFixed(4));
+    // (A little room round it, but never past the cell's own edge: the next picture starts there.)
+    const most = (c.h / 2) * N - 0.5, room = (r) => +(Math.min(most, r + 1.5) / (run * N)).toFixed(4);
+    up.push(room(hi)); down.push(room(lo));
   }
   return { run: +run.toFixed(5), up, down };
 }
