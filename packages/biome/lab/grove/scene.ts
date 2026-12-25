@@ -10,6 +10,7 @@ import { noiseTexture } from "webgpu-stage";
 import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
 import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
 import type { lightAtHour } from "./hours.ts";
+import { createHills } from "./hills.ts";
 import { createLife } from "./life.ts";
 import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt, plant, shore } from "./layout.ts";
 import { createShade } from "./shade.ts";
@@ -134,7 +135,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const scene = new THREE.Scene();
   const sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
   const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3());
-  const uGrass = uniform(new THREE.Vector3(1, 1, 1)), uTall = uniform(1), uFresh = uniform(0);
+  const uGrass = uniform(new THREE.Vector3(1, 1, 1)), uTall = uniform(1), uFresh = uniform(0), uTurned = uniform(0);
   const noise = noiseTexture();
   noise.anisotropy = 8;
   const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 0.95, hazeScaleHeight: 60 });
@@ -341,6 +342,9 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   dome.renderOrder = -10;
   scene.add(dome);
 
+  const hills = createHills({ noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), turned: float(uTurned), air });
+  scene.add(hills);
+
   const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: [0.012, 0.03, 0.03], day: uDay, glint: uGlint, x: 0, z: -4, width: 84, depth: 52 });
   scene.add(pond.mesh);
 
@@ -379,7 +383,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const walker = new THREE.PerspectiveCamera();
   let seconds = 0;
   function casters(eye: THREE.OrthographicCamera, whole: boolean) {
-    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, land, pond.mesh, grass.object, life.group, litter.object];
+    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, hills, land, pond.mesh, grass.object, life.group, litter.object];
     for (const o of hidden) o.visible = false;
     rocks.object.visible &&= !whole;
     flora.object.visible &&= !whole;
@@ -413,7 +417,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       life.update(hour, camera);
       const { season } = hour;
       if (season.date !== trees.environment.day) { trees.environment.day = flora.environment.day = season.date; shade.again(); }
-      uGrass.value.set(...season.grass); uTall.value = season.tall; uFresh.value = season.fresh;
+      uGrass.value.set(...season.grass); uTall.value = season.tall; uFresh.value = season.fresh; uTurned.value = season.turned;
       grass.look.blooms = season.flowers;
       Object.assign(litter.year, { fresh: season.fresh, falling: season.falling });
       const parts = { trees, rocks, flora, grass, litter };
@@ -448,7 +452,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     },
     dispose() {
       trees.dispose(); litter.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); life.dispose(); shade.dispose(); sky.dispose(); map.dispose();
-      plane.dispose(); soil.dispose(); scans.dispose(); soils.dispose(); dome.geometry.dispose(); dome.material.dispose();
+      plane.dispose(); soil.dispose(); scans.dispose(); soils.dispose(); dome.geometry.dispose(); dome.material.dispose(); hills.geometry.dispose(); hills.material.dispose();
     },
   };
 }
