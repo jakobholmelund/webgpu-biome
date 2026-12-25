@@ -51,9 +51,12 @@ export {
 } from "./engine.ts";
 export {
   ALL_FLORA_SPECIES,
+  HERB_FLORA_SPECIES,
   FLORA_ARCHETYPES,
+  FLORA_HABITS,
   FLORA_SPECIES,
   type FloraArchetype,
+  type FloraHabit,
   type FloraSpecies,
   MAX_FLORA_SPECIES,
   SEASON_CODE,

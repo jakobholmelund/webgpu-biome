@@ -17,7 +17,7 @@ import labFloorNormalUrl from "./assets/lab_woodland_floor.normal.avif";
 import labBarkAlbedoUrl from "./assets/lab_oak_moss_bark.albedo.avif";
 import labBarkNormalUrl from "./assets/lab_oak_moss_bark.normal.avif";
 import {
-  ALL_FLORA_SPECIES,
+  FLORA_SPECIES,
   FLORA_ARCHETYPES,
   FLORA_LOCUS_NAMES,
   FLORA_LOOKS,
@@ -64,9 +64,10 @@ const pickPreset = (raw: string | null): PresetName => {
 };
 const num = (k: string, d: number, lo: number, hi: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? THREE.MathUtils.clamp(Number(q.get(k)), lo, hi) : d);
 
-const shipped = new Map(ALL_FLORA_SPECIES.map((s) => [s.id, s]));
+const everySpecies: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+const shipped = new Map(everySpecies.map((s) => [s.id, s]));
 const imported = new Map<string, FloraSpecies>();
-let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? ALL_FLORA_SPECIES[0];
+let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? everySpecies[0];
 let working: FloraSpecies = { ...base };
 
 /** A day of the year that shows a species well (its bloom or flush), for when it is first chosen. */
@@ -984,7 +985,8 @@ async function start(status: HTMLElement): Promise<void> {
     const tanHalfX = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     return Math.max(1.5, halfWidth / tanHalfX);
   };
-  const setView = (view: View) => {
+  const setView = (wanted: View) => {
+    const view = wanted === "pool" && working.habit ? "plant" : wanted; // (a species with a habit of its own has its own shapes, no pool)
     const was = state.view;
     state.view = view;
     if (was !== view) dirty = true;
@@ -1044,7 +1046,7 @@ async function start(status: HTMLElement): Promise<void> {
   const fillPicker = () => {
     speciesSel.replaceChildren();
     for (const arch of FLORA_ARCHETYPES) {
-      const list = ALL_FLORA_SPECIES.filter((x) => x.archetype === arch);
+      const list = everySpecies.filter((x) => x.archetype === arch);
       if (!list.length) continue;
       const g = document.createElement("optgroup");
       g.label = arch[0].toUpperCase() + arch.slice(1);
@@ -1097,7 +1099,7 @@ async function start(status: HTMLElement): Promise<void> {
 
   let dirty = true;
   const traitForm = buildSpeciesForm(document.getElementById("traits")!, FLORA_FIELDS, (key, value) => {
-    const read = parseFloraSpecies({ ...working, [key]: value });
+    const read = parseFloraSpecies({ ...working, [key]: key === "habit" && value === "" ? undefined : value });
     if (read.error !== null) {
       message(read.error, "bad");
       return;
@@ -1158,8 +1160,11 @@ async function start(status: HTMLElement): Promise<void> {
   };
 
   const refreshPanel = () => {
-    traitForm.show(working as unknown as Record<string, unknown>, base as unknown as Record<string, unknown>);
+    traitForm.show({ habit: "", ...working }, { habit: "", ...base });
     weatherForm.show(state as unknown as Record<string, unknown>, state as unknown as Record<string, unknown>);
+    // A species with a habit has its own shapes and one look: no pool to grow, no other look to choose.
+    document.getElementById("pool-sec")!.hidden = document.querySelector<HTMLElement>('[data-view="pool"]')!.hidden = !!working.habit;
+    document.getElementById("look-seg")!.style.display = working.habit ? "none" : "";
     editedNote.hidden = JSON.stringify(working) === JSON.stringify(base);
     if (document.activeElement !== presetText) presetText.value = JSON.stringify(working, null, 2);
     const url = plateFor(working.id);

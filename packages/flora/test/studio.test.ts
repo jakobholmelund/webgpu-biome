@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { uncoveredKeys } from "../../../tooling/studio/form.ts";
 import { FLORA_FIELDS, SEASON_DAYS } from "../lab/fields.ts";
 import { createFloraStudio } from "../mcp/studio.ts";
-import { ALL_FLORA_SPECIES, FLORA_SPECIES, FLORA_SPECIES_RULES, SEASON_CODE, evalFloraSeason } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, FLORA_SPECIES, FLORA_SPECIES_RULES, SEASON_CODE, evalFloraSeason } from "../src/index.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -57,7 +57,7 @@ test("the studio lists its tools and the shipped species", async () => {
   const names = (list!.result as { tools: { name: string }[] }).tools.map((t) => t.name);
   assert.deepEqual(names, ["list_flora_species", "get_flora_species", "validate_flora_preset", "preview_flora_preset", "capture_flora_views"]);
   const species = await call(server, "list_flora_species");
-  assert.equal((species.structuredContent!.species as unknown[]).length, ALL_FLORA_SPECIES.length);
+  assert.equal((species.structuredContent!.species as unknown[]).length, ALL_FLORA_SPECIES.length + HERB_FLORA_SPECIES.length);
   const one = await call(server, "get_flora_species", { speciesId: "ladyFern" });
   assert.deepEqual(one.structuredContent!.preset, FLORA_SPECIES.ladyFern);
 });
