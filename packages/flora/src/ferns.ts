@@ -288,8 +288,9 @@ function dress(g: Weave, f: Frond, w: Path, d: Dress, tier: number, q: number): 
   if (near) stalk(g, at, 0, first + 0.03, 1, d.r0 * 1.25, d.r0, 2);
   strip(g, c, f.len * f.wide, cuts, near, (u) => {
     const here = at(u), n = unit(mixV(here.n, UP, d.face * 0.45 * clamp01(1 - dot(here.n, UP)) * (here.n[1] > -0.2 ? 1 : 0)));
-    return { p: here.p, n, l: here.b, s: u, shade: 0.97 };
-  }, 1, droop, d.flap * 0.6);
+    return { p: here.p, n, l: here.b, s: u, shade: 0.9 };
+    // (A dead frond's leaflets hang: from the side and from above it is a narrow thing.)
+  }, f.age === DEAD ? 0.6 : 1, droop, d.flap * 0.6);
 }
 
 /** Lays a frond's leaflets in the plant's veil. */
@@ -404,7 +405,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
     const f: Frond = { az, foot: add(foot, stem, tall), len, rise: (dead ? -14 : 66 - 16 * rnd()) * DEG, hang: (dead ? 40 : 78 + 26 * rnd()) * DEG, late: 0.95, curl: (rnd() - 0.5) * 0.7, roll: (rnd() - 0.5) * 0.5, snap: 0, age: dead ? DEAD : i ? YOUNG : FRESH, which: 0, wide: 1, luck };
     return { f, w: walk(f), tall, foot, stem, big, dead, az };
   });
-  const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, 0.96 + 0.04 * sp.luck);
+  const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, (tier ? 0.88 : 0.96) + 0.04 * sp.luck);
   for (const { f, w, dead } of stems) for (const sp of blade) {
     const L = sp.len * f.len, path = branch(w, f.len, sp, dead, 0);
     for (const u of [0.12, 0.37, 0.62, 0.87]) for (const e of [-0.3, 0.3]) { const h = path(u), half = L * sp.wide * 1.2 * (1.05 - 0.8 * u); g.veil.lay(add(h.p, h.l, e * half), (L / 4) * half * 0.4); }
@@ -417,7 +418,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
     for (const [k, sp] of blade.entries()) {
       if (dead && sp.luck < 0.3) continue;
       // (Far off the lower branches stay, and the small ones at the tip are one picture.)
-      if (tier === 2 && k > 7) continue;
+      if (tier === 2 && k > 11) continue;
       const L = sp.len * len, path = branch(w, len, sp, dead, sOf(sp.t));
       const fine = tier === 0 && q > 1 && sp.len > blade[0].len * (q === 3 ? 0.16 : i ? 0.5 : 0.3), most = sp.len > blade[0].len * 0.3;
       g.tag = Math.floor(tag) + 0.9 * sp.luck;
@@ -434,7 +435,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
       strip(g, pic(sheet, LEAFLET_TIP.cell), LEAFLET_TIP.len * L, LEAF_CUTS.quad, false, (u) => (u ? { ...z } : e), LEAFLET_TIP.wide, 0.05, 0.7);
     }
     g.tag = tag;
-    if (tier === 2) { strip(g, pic(sheet, "pinna"), len * 0.42, LEAF_CUTS.quad, false, (u) => { const h = at(0.58 + 0.42 * u); return { p: h.p, n: h.n, l: h.b, s: sOf(0.58 + 0.42 * u), shade: 1 }; }, 1.1, 0.1, 0.5); return; }
+    if (tier === 2) { strip(g, pic(sheet, "pinna"), len * 0.52, LEAF_CUTS.quad, false, (u) => { const h = at(0.48 + 0.52 * u); return { p: h.p, n: h.n, l: h.b, s: sOf(0.48 + 0.52 * u), shade: 0.92 }; }, 1.1, 0.1, 0.5); return; }
     const from = at(BRACKEN_TIP.from), to = at(1);
     strip(g, pic(sheet, BRACKEN_TIP.cell), BRACKEN_TIP.len * len, LEAF_CUTS.quad, false, (u) => { const h = u ? to : from; return { p: h.p, n: h.n, l: h.b, s: sOf(u ? 1 : BRACKEN_TIP.from), shade: 1 }; }, BRACKEN_TIP.wide, 0.05, 0.7);
   });
