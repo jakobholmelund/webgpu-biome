@@ -21,7 +21,7 @@ const S = 512;
 const SHEETS = {
   stems: [
     ["stemUmbel", "herb_stems", 0, [0, 0, 64, 512], { strip: true }],
-    ["stemNettle", "herb_stems", 1, [64, 0, 64, 512], { strip: true }],
+    ["stemNettle", "herb_stems", 1, [64, 0, 64, 512], { strip: true, tint: [1.25, 1.6, 1.2] }],
     ["stemCane", "herb_stems", 2, [128, 0, 64, 512], { strip: true }],
     ["stemWood", "herb_stems", 3, [192, 0, 64, 512], { strip: true }],
     ["leafIvyA", "climbing_ivy_leaf", 0, [256, 0, 128, 256], { tint: [1.15, 1.15, 1.1] }],
@@ -90,7 +90,8 @@ const SHEETS = {
     ["leafHazelA", "herb_hazel_leaf", 0, [0, 0, 128, 256], { tint: [1.3, 1.3, 1.2] }],
     ["leafHazelB", "herb_hazel_leaf", 1, [128, 0, 128, 256], { tint: [1.0, 1.05, 0.8] }],
     ["hazelSpray", "herb_hazel_spray", "all", [256, 0, 256, 256], { tint: [1.15, 1.15, 1.15] }],
-    ["leafRose", "herb_rose_leaf", "all", [0, 256, 256, 256], {}],
+    ["leafRose", "herb_rose_leaf", "all", [0, 256, 128, 256], { tint: [0.86, 1.02, 0.95] }],
+    ["roseSpray", "herb_rose_spray", "all", [128, 256, 128, 256], { tint: [0.92, 1.1, 1.0] }],
     ["roseFlower", "herb_rose_flower", "all", [256, 256, 256, 256], {}],
   ],
   meadow: [

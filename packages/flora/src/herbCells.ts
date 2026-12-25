@@ -5,7 +5,7 @@ export interface HerbCell { sheet: string; x: number; y: number; w: number; h: n
 
 export const HERB_CELLS = {
   "stemUmbel": {"sheet":"stems","x":0,"y":0,"w":64,"h":512,"aspect":0.124,"mean":[0.241,0.2101,0.0758]},
-  "stemNettle": {"sheet":"stems","x":64,"y":0,"w":64,"h":512,"aspect":0.135,"mean":[0.0765,0.0936,0.0211]},
+  "stemNettle": {"sheet":"stems","x":64,"y":0,"w":64,"h":512,"aspect":0.135,"mean":[0.0956,0.1497,0.0254]},
   "stemCane": {"sheet":"stems","x":128,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.1522,0.0613,0.0365]},
   "stemWood": {"sheet":"stems","x":192,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.2161,0.1684,0.0987]},
   "leafIvyA": {"sheet":"stems","x":256,"y":256,"w":128,"h":256,"aspect":0.675,"mean":[0.0766,0.1214,0.0297]},
@@ -54,7 +54,7 @@ export const HERB_CELLS = {
   "leafHazelA": {"sheet":"shrub","x":0,"y":256,"w":128,"h":256,"aspect":0.714,"mean":[0.1166,0.1657,0.0311]},
   "leafHazelB": {"sheet":"shrub","x":128,"y":256,"w":128,"h":256,"aspect":0.722,"mean":[0.1384,0.1756,0.0399]},
   "hazelSpray": {"sheet":"shrub","x":256,"y":256,"w":256,"h":256,"aspect":0.606,"mean":[0.1239,0.1692,0.0291]},
-  "leafRose": {"sheet":"shrub","x":0,"y":0,"w":256,"h":256,"aspect":0.615,"mean":[0.129,0.1648,0.0356]},
+  "leafRose": {"sheet":"shrub","x":0,"y":0,"w":128,"h":256,"aspect":0.615,"mean":[0.111,0.1683,0.0337]},
   "roseFlower": {"sheet":"shrub","x":256,"y":0,"w":256,"h":256,"aspect":1.02,"mean":[0.6407,0.4616,0.5307]},
   "daisyFlower": {"sheet":"meadow","x":0,"y":256,"w":256,"h":256,"aspect":0.995,"mean":[0.6784,0.6297,0.5751]},
   "campionFlower": {"sheet":"meadow","x":256,"y":384,"w":128,"h":128,"aspect":1.027,"mean":[0.5714,0.2015,0.446]},
@@ -65,6 +65,7 @@ export const HERB_CELLS = {
   "leafThistle": {"sheet":"meadow","x":256,"y":0,"w":256,"h":256,"aspect":0.599,"mean":[0.1127,0.145,0.0397]},
   "dockSpike": {"sheet":"dock","x":0,"y":0,"w":128,"h":512,"aspect":0.293,"mean":[0.205,0.0628,0.0314]},
   "leafDock": {"sheet":"dock","x":128,"y":0,"w":256,"h":512,"aspect":0.568,"mean":[0.1036,0.1698,0.0314]},
+  "roseSpray": {"sheet":"shrub","x":128,"y":0,"w":128,"h":256,"aspect":0.662,"mean":[0.1018,0.1642,0.0305]},
 } as const satisfies Record<string, HerbCell>;
 
 export type HerbCellName = keyof typeof HERB_CELLS;

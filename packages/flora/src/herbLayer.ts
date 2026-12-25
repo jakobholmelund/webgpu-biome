@@ -256,8 +256,9 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const isStem = shade.equal(HERB_SHADE.stem), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water);
       const dpx = dFdx(vAt).toConst(), dpy = dFdy(vAt).toConst(), dux = dFdx(uv0).toConst(), duy = dFdy(uv0).toConst();
       const soft = fwidth(photo.a).toConst();
-      // The cut-out's edge, one pixel wide whatever the distance; the card spreads it over its samples.
-      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.5).div(max(soft, float(0.08))).add(0.5), float(0), float(1))).toConst();
+      // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
+      // leaflets); the card spreads it over its samples.
+      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(0.5), float(0.08))).add(0.5), float(0), float(1))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
       const out = vec3(0, 0, 0).toVar();
@@ -293,7 +294,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const half = normalize(shared.sun.add(view)), rough = select(isWater, float(0.26), select(isStem, float(0.55), float(0.46))).sub(wet.mul(0.2)), a2 = pow(max(rough, float(0.12)), float(4)), nh = max(dot(n, half), float(0)), q = nh.mul(nh).mul(a2.sub(1)).add(1);
         const shine = a2.div(q.mul(q).mul(Math.PI)).mul(0.04).mul(select(isFlower, float(0.1), float(0.34))).mul(sunHere).mul(open), edge = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(4));
         lit.addAssign(shared.sunTint.mul(min(shine, float(0.9))));
-        lit.addAssign(shared.shadeTint.mul(edge.mul(0.16).add(0.012)).mul(select(isFlower, float(0.3), float(1))).mul(sky).mul(open).mul(max(n.y.mul(0.5).add(0.5), float(0))));
+        lit.addAssign(shared.shadeTint.mul(edge.mul(0.09).add(0.012)).mul(select(isFlower, float(0.3), float(1))).mul(sky).mul(open).mul(max(n.y.mul(0.5).add(0.5), float(0))));
         out.assign(world?.air ? world.air(lit, vAt) : lit);
       });
       return vec4(out, cover);
