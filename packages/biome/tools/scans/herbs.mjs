@@ -17,7 +17,7 @@ const S = 512;
 
 // A piece: [name, raw picture, which part of it counted from the left ("all": everything in it), [x, y, w, h] on the sheet
 // (y from the top, sides powers of two), options]. `strip`: a stem, each row stretched to the full width, opaque.
-// `tint`: the picture came out darker or greyer than the plant in the open. `fill`: a skin to wrap round a body, no clear parts. `white`: a white flower, a last blush of the backdrop is taken out. `cut`: [x0, y0, x1, y1] of the part to use, 0 to 1.
+// `tint`: the picture came out darker or greyer than the plant in the open. `fill`: a skin to wrap round a body, no clear parts. `white`: a white flower, a last blush of the backdrop is taken out. `leafy`: a stem among leaves no redder than this many times its green. `cut`: [x0, y0, x1, y1] of the part to use, 0 to 1.
 const SHEETS = {
   stems: [
     ["stemUmbel", "herb_stems", 0, [0, 0, 64, 512], { strip: true }],
@@ -68,7 +68,7 @@ const SHEETS = {
     ["leafletBrambleA", "herb_bramble_leaflet", 0, [0, 0, 128, 256], { tint: [1.45, 1.4, 1.1] }],
     ["leafletBrambleB", "herb_bramble_leaflet", 1, [128, 0, 128, 256], { tint: [1.45, 1.4, 1.1] }],
     ["leafletBrambleC", "herb_bramble_leaflet", 2, [256, 0, 128, 256], { tint: [1.35, 1.3, 1.1] }],
-    ["brambleSpray", "herb_bramble_spray", "all", [384, 0, 128, 256], { tint: [1.35, 1.4, 1.2] }],
+    ["brambleSpray", "herb_bramble_spray", "all", [384, 0, 128, 256], { tint: [1.35, 1.4, 1.2], leafy: 1.0 }],
     ["brambleFlower", "herb_bramble_flower", "all", [0, 256, 256, 256], {}],
     ["brambleBerries", "herb_bramble_berries", "all", [256, 256, 256, 256], {}],
   ],
@@ -91,7 +91,7 @@ const SHEETS = {
     ["leafHazelB", "herb_hazel_leaf", 1, [128, 0, 128, 256], { tint: [1.0, 1.05, 0.8] }],
     ["hazelSpray", "herb_hazel_spray", "all", [256, 0, 256, 256], { tint: [1.15, 1.15, 1.15] }],
     ["leafRose", "herb_rose_leaf", "all", [0, 256, 128, 256], { tint: [0.86, 1.02, 0.95] }],
-    ["roseSpray", "herb_rose_spray", "all", [128, 256, 128, 256], { tint: [0.92, 1.1, 1.0] }],
+    ["roseSpray", "herb_rose_spray", "all", [128, 256, 128, 256], { tint: [0.92, 1.1, 1.0], leafy: 0.95 }],
     ["roseFlower", "herb_rose_flower", "all", [256, 256, 256, 256], {}],
   ],
   meadow: [
@@ -190,6 +190,7 @@ function piece([name, raw, part, [, , w, h], opt]) {
     if (sum > 0) { rgb[o * 3] = r / sum; rgb[o * 3 + 1] = g / sum; rgb[o * 3 + 2] = b / sum; }
     // What the backdrop threw on it: pink from a magenta one, blue from a blue one.
     if (c.magenta) { const spill = Math.max(0, Math.min(rgb[o * 3], rgb[o * 3 + 2]) - rgb[o * 3 + 1]); rgb[o * 3] -= spill; rgb[o * 3 + 2] -= spill; }
+    if (opt.leafy) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * opt.leafy);
     if (opt.white) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * 1.04);
     if (!c.magenta) rgb[o * 3 + 2] = Math.min(rgb[o * 3 + 2], Math.max(rgb[o * 3], rgb[o * 3 + 1]));
   }

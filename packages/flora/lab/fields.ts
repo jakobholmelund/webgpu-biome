@@ -87,5 +87,5 @@ export const SEASON_DAYS: Record<keyof typeof SEASON_CODE, readonly [number, str
   heather: [[160, "Jun 9 · green"], [212, "Jul 31 · coming out"], [235, "Aug 23 · full bloom"], [290, "Oct 17 · over"]],
   autumnFungi: [[110, "Apr 20 · none"], [180, "Jun 29 · early"], [255, "Sep 12 · flush"], [320, "Nov 16 · going"]],
   herbaceous: [[60, "Mar 1 · dead fronds"], [125, "May 5 · unfurling"], [200, "Jul 19 · summer"], [295, "Oct 22 · dying back"]],
-  summerHerb: [[115, "Apr 25 · coming up"], [188, "Jul 7 · in flower"], [250, "Sep 7 · over"], [300, "Oct 27 · dying back"]],
+  summerHerb: [[115, "Apr 25 · coming up"], [150, "May 30 · in leaf"], [188, "Jul 7 · in flower"], [300, "Oct 27 · dying back"]],
 };

@@ -257,8 +257,8 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const dpx = dFdx(vAt).toConst(), dpy = dFdy(vAt).toConst(), dux = dFdx(uv0).toConst(), duy = dFdy(uv0).toConst();
       const soft = fwidth(photo.a).toConst();
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
-      // leaflets); the card spreads it over its samples.
-      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(0.5), float(0.08))).add(0.5), float(0), float(1))).toConst();
+      // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
+      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isFlower, float(1.1), float(0.5))), float(0.08))).add(0.5), float(0), float(1))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
       const out = vec3(0, 0, 0).toVar();
@@ -282,9 +282,9 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
 
         const xz = vec2(vAt.x, vAt.z), open = vPart.z.mul(mix(float(0.55), float(1), bumps.z)).toConst();
         const sunHere = (world?.sun ? world.sun(xz) : float(1)).mul(world?.sun3d ? world.sun3d(vAt, face) : float(1)).toConst(), sky = world?.sky ? world.sky(xz) : float(1), leafTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
-        const wrap = select(isFlower, float(0.85), float(0.25)), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
+        const wrap = select(isFlower, float(0.85), select(isStem.or(isLeaf).or(isWater), float(0.25), float(0.6))), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
         // (An upright leaf sees half the sky, and through it comes some of what falls on its other side, yellower.)
-        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), vec3(0.42, 0.42, 0.42))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
+        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, vec3(0.42, 0.42, 0.42), vec3(0.72, 0.68, 0.6)))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
         const lit = albedo.mul(leafTint).mul(mix(skyFill, shared.sunTint, clamp(direct.mul(0.9).add(0.08).mul(sunHere), float(0), float(1)))).mul(dim).toVar();
         // Light that comes through a leaf from behind, and straight at the eye when the sun stands behind the plant.
         const low = smoothstep(float(0.54), float(0.06), shared.sun.y), ahead = pow(max(dot(view, shared.sun.negate()), float(0)), float(3)), through = max(facing.negate(), float(0)).mul(0.62).add(ahead.mul(float(0.3).add(low.mul(0.35))));

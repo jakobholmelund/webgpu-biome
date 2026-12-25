@@ -36,7 +36,7 @@ export const HERB_CELLS = {
   "leafletBrambleA": {"sheet":"bramble","x":0,"y":256,"w":128,"h":256,"aspect":0.594,"mean":[0.0777,0.1194,0.0245]},
   "leafletBrambleB": {"sheet":"bramble","x":128,"y":256,"w":128,"h":256,"aspect":0.584,"mean":[0.0786,0.1188,0.0272]},
   "leafletBrambleC": {"sheet":"bramble","x":256,"y":256,"w":128,"h":256,"aspect":0.62,"mean":[0.0895,0.1271,0.023]},
-  "brambleSpray": {"sheet":"bramble","x":384,"y":256,"w":128,"h":256,"aspect":0.761,"mean":[0.0993,0.1164,0.0233]},
+  "brambleSpray": {"sheet":"bramble","x":384,"y":256,"w":128,"h":256,"aspect":0.761,"mean":[0.076,0.1164,0.0233]},
   "brambleFlower": {"sheet":"bramble","x":0,"y":0,"w":256,"h":256,"aspect":1.02,"mean":[0.5853,0.5619,0.5268]},
   "brambleBerries": {"sheet":"bramble","x":256,"y":0,"w":256,"h":256,"aspect":0.667,"mean":[0.2204,0.1197,0.0467]},
   "lilyPad": {"sheet":"lily","x":0,"y":0,"w":512,"h":512,"aspect":0.981,"mean":[0.0804,0.1318,0.0354]},
@@ -65,7 +65,7 @@ export const HERB_CELLS = {
   "leafThistle": {"sheet":"meadow","x":256,"y":0,"w":256,"h":256,"aspect":0.599,"mean":[0.1127,0.145,0.0397]},
   "dockSpike": {"sheet":"dock","x":0,"y":0,"w":128,"h":512,"aspect":0.293,"mean":[0.2261,0.0757,0.0341]},
   "leafDock": {"sheet":"dock","x":128,"y":0,"w":256,"h":512,"aspect":0.568,"mean":[0.1036,0.1698,0.0314]},
-  "roseSpray": {"sheet":"shrub","x":128,"y":0,"w":128,"h":256,"aspect":0.662,"mean":[0.1018,0.1642,0.0305]},
+  "roseSpray": {"sheet":"shrub","x":128,"y":0,"w":128,"h":256,"aspect":0.662,"mean":[0.0987,0.1642,0.0305]},
 } as const satisfies Record<string, HerbCell>;
 
 export type HerbCellName = keyof typeof HERB_CELLS;

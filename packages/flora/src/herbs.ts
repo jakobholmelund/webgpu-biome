@@ -438,7 +438,7 @@ const bramble: Grower = (pen, dice, tier) => {
     const leaf = (at: V3, way: V3, y: number, size: number, rnd: () => number, far: boolean, plain = tier > 0) => {
       const five = rnd() < 0.3 && !plain, tone = rnd(), stalk = unit(add(toward(y, 0.5 + 0.5 * rnd()), way, 0.35)), joint = add(at, stalk, 0.05 * size);
       pen.tone = tone; pen.phase = tone * 40; pen.sway = 0.01;
-      if (far) { pen.shade = HERB_SHADE.leaf; pen.leaf(at, unit(add(stalk, UP, -0.25)), UP, { long: 0.34 * size, wide: 0.34 * size, cell: "brambleSpray", seg: 1, cols: 1 }); return; }
+      if (far) { pen.shade = HERB_SHADE.leaf; pen.leaf(at, unit(add(stalk, UP, -0.25)), UP, { long: 0.34 * size, wide: 0.34 * size, cell: "brambleSpray", seg: tier ? 1 : 2, cols: 1, sag: tier ? 0 : 0.5 }); return; }
       if (tier === 0) { pen.shade = HERB_SHADE.stem; pen.band([at, joint], () => 0.0011, cane); }
       pen.shade = HERB_SHADE.leaf;
       const flat = squared(stalk, add(UP, toward(rnd() * TAU, 0), 0.4)), cell = leaflets[tone > 0.86 ? 2 : Math.floor(rnd() * 2)];
@@ -452,6 +452,7 @@ const bramble: Grower = (pen, dice, tier) => {
       const rnd = fork(stream), t = 0.06 + 0.93 * (k / (count - 1)), e = along(path, t), y = yaw + (k % 2 ? 1.15 : -1.15) + (rnd() - 0.5) * 0.9, size = (0.8 + 0.4 * rnd()) * (t > 0.9 ? 0.6 : 1);
       if (tier < 2 || k % 5 === 2) leaf(e.at, e.way, y, size, rnd, tier === 2);
       // (Every third joint puts out a side shoot: three more leaves, and at its end the flowers or the fruit.)
+      if (tier === 0 && k % 2) leaf(e.at, e.way, y + 2.6, 0.78 * size, fork(rnd), true);
       if (k % 3 !== 1 || t < 0.1) continue;
       const shoot = course(e.at, add(toward(y + 0.4, 0.75), e.way, 0.4), 0.14 + 0.16 * rnd(), 3, -0.2, rnd, 0.1), end = shoot[3], kind = rnd();
       if (tier < 2) { pen.shade = HERB_SHADE.stem; pen.tone = 0.5; pen.sway = 0; pen.band(tier ? [shoot[0], end] : shoot, () => 0.0016, cane); }
@@ -641,12 +642,13 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
       pen.dome(add(at, unit(add(at, top, -1)), 0.014), unit(add(toward(y, 0.6), way, 0.4)), 0.0125, 0.0015, "campionFlower", k, tier === 0 ? 2 : 1);
     } else if (kind === "meadowsweet") {
       pen.shade = HERB_SHADE.flower;
-      // (One plume on the stem's end and two or three smaller ones on shoots below it.)
-      for (let q = 0; q < 3; q++) {
-        const y = yaw + q * 2.3, size = (q ? 0.085 : 0.125) * (0.8 + 0.4 * rnd()), from = along(path, 1 - 0.07 * q), at = q ? add(from.at, unit(add(toward(y, 0.5), from.way, 0.5)), 0.07) : top, d = q ? unit(add(way, toward(y, 0), 0.5)) : way;
+      // (One plume on the stem's end and smaller ones on shoots below it, at different heights: a loose froth, not a ball.)
+      for (let q = 0; q < 5; q++) {
+        const y = yaw + q * 2.4, size = (q ? 0.068 : 0.09) * (0.75 + 0.5 * rnd()), from = along(path, 1 - 0.05 * q), at = q ? add(from.at, unit(add(toward(y, 0.5), from.way, 0.7)), 0.06 + 0.05 * rnd()) : top, d = q ? unit(add(way, toward(y, 0), 0.5)) : way;
         if (q && tier === 0) { pen.shade = HERB_SHADE.stem; pen.band([from.at, at], () => 0.0014, K.stem); pen.shade = HERB_SHADE.flower; }
         if (tier === 0) for (let k = 0; k < 3; k++) pen.leaf(add(at, d, -size * 0.25), add(d, toward(y + k * 2.1, 0.2), 0.32), toward(y + k * 2.1 + 1.57, 0), { long: size, wide: size * 0.86, cell: "meadowsweet", seg: 2, cols: 2, fold: 0.35, curl: 0.3 });
-        else if (tier === 1 || !q) pen.card(add(at, d, -size * 0.25), size * 1.05, size, "meadowsweet");
+        else if (tier === 1) pen.card(add(at, d, -size * 0.25), size * 1.05, size, "meadowsweet");
+        else if (q < 2) pen.card(add(at, d, -size * 0.25), size * 1.5, size * 1.3, "meadowsweet");
       }
     } else if (kind === "thistle") for (let k = 0; k < 3; k++) {
       const y = yaw + k * 2.2, at = k ? add(along(path, 1 - 0.12 * k).at, toward(y, 0.7), 0.1) : top;

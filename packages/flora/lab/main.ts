@@ -984,7 +984,8 @@ async function start(status: HTMLElement): Promise<void> {
     const tanHalfX = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     return Math.max(1.5, halfWidth / tanHalfX);
   };
-  const setView = (view: View) => {
+  const setView = (wanted: View) => {
+    const view = wanted === "pool" && working.habit ? "plant" : wanted; // (a species with a habit of its own has its own shapes, no pool)
     const was = state.view;
     state.view = view;
     if (was !== view) dirty = true;
@@ -1160,6 +1161,9 @@ async function start(status: HTMLElement): Promise<void> {
   const refreshPanel = () => {
     traitForm.show({ habit: "", ...working }, { habit: "", ...base });
     weatherForm.show(state as unknown as Record<string, unknown>, state as unknown as Record<string, unknown>);
+    // A species with a habit has its own shapes and one look: no pool to grow, no other look to choose.
+    document.getElementById("pool-sec")!.hidden = document.querySelector<HTMLElement>('[data-view="pool"]')!.hidden = !!working.habit;
+    document.getElementById("look-seg")!.style.display = working.habit ? "none" : "";
     editedNote.hidden = JSON.stringify(working) === JSON.stringify(base);
     if (document.activeElement !== presetText) presetText.value = JSON.stringify(working, null, 2);
     const url = plateFor(working.id);
