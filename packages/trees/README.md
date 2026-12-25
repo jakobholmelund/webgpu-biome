@@ -1015,6 +1015,18 @@ const trees = createTrees({ look: "real", growthModel: "cambium", species, cooke
   mature oak with its meshes is 14.5 MB, 5.0 gzipped and 3.9 squeezed. In memory it is as large
   as ever. `tools/cook-trees.mjs --squeeze` writes one.
 
+## Trees for other programs
+
+A baked shape can be written as a `.glb` for Blender, Godot, Unity, Unreal or plain three.js: bark, leaves on cards, four
+levels of detail from 80,000 triangles to 8, and the numbers a wind shader needs.
+
+```sh
+node tools/export-glb.mjs forest.ctrees --shape 0 --out oak.glb
+```
+
+`exportTreeGlb(grown, species, options)` does the same from code. Palms cannot be exported.
+[docs/EXPORT.md](docs/EXPORT.md) has the options, what is in a file, and what has been tested in which program.
+
 ## Comparing foliage across growers
 
 Open `/lab/?scene=compare&look=real&foliage=instanced&species=0&seed=9&fresh`. Use **Bare wood**

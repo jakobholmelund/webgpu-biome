@@ -13,3 +13,22 @@ The same two raw PNGs also feed `buildFloraLabTile` in `tools/scans/build.mjs` t
 |---|---|---|---|
 | `woodland_floor.albedo.avif`, `woodland_floor.normal.avif` | `tools/scans/raw/lab_woodland_floor.png` | `buildBiomeFloorTile("lab_woodland_floor", "woodland_floor", 512)` | Original generation prompt not recorded in repository (`498733e`, 2026-12-10). |
 | `oak_moss_bark.albedo.avif`, `oak_moss_bark.normal.avif` | `tools/scans/raw/lab_oak_moss_bark.png` | `buildBiomeFloorTile("lab_oak_moss_bark", "oak_moss_bark", 512)` | Original generation prompt not recorded in repository (`498733e`, 2026-12-10). |
+
+## The ground's photographs (`src/assets/ground/`)
+
+Seven tiles of ground at `1024 × 1024` (`<layer>.albedo.avif`, its colour with its height in alpha, and `<layer>.normal.avif`, relief, roughness and openness to the sky) and a sheet of loose leaves, twigs and cones (`leaves.avif`). `src/ground-scans.ts` and `src/ground-litter.ts` load them on request: nothing else does.
+
+**Origin.** Every picture is **AI-generated** (Nano Banana via Antigravity, 2026-12-26). The raw pictures are in `tools/scans/raw/ground/`. The owner's CC0 dedication above was written for the earlier pictures: it is to be given for these too before a release.
+
+| Shipped files | Made from | Asked for |
+|---|---|---|
+| `oak-litter.*` | `oak-litter.jpg` | "a seamless tileable photographic texture scan of the ground seen straight from above, under perfectly even overcast light", of a deep layer of last autumn's oak and beech leaves, twigs, acorn cups, a little moss |
+| `needles.*` | `needles.jpg` | the same, of Scots pine needles, twigs, small open cones, flakes of bark |
+| `moss.*` | `moss.jpg` | the same, of a soft carpet of feather moss and star moss |
+| `path.*` | `path.jpg` | the same, of a trodden path: pale brown earth, grit, half-buried stones |
+| `thatch.*` | `thatch.jpg` | the same, of the bottom of a meadow: green shoots, straw, clover, plantain, bits of soil |
+| `shore.*` | `shore.jpg` | the same, of the wet edge of a pond: dark mud with smooth rounded pebbles |
+| `soil.*` | `soil.jpg` | the same, of dark crumbly forest soil, fine roots, small stones |
+| `leaves.avif` | `leaves-brown.jpg`, `litter-bits.jpg` | single dead leaves, twigs, cones and acorns laid apart on a plain ground (`tools/scans/build-litter.mjs`) |
+
+Built by `node tools/scans/build-ground.mjs` and `node tools/scans/build-litter.mjs`.

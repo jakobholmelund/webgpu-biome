@@ -15,6 +15,8 @@ export interface LitterLies {
   leaves: Float;
   twigs: Float;
   cones: Float;
+  /** How many trees over it have leaves to lose (`environment.falling`). Left out: as `leaves`. */
+  over?: Float;
 }
 export interface GroundLitterOptions {
   /** The ground (m) and its normal at a place. Asked in the vertex shader. */
@@ -29,9 +31,11 @@ export interface GroundLitterOptions {
 }
 export interface GroundLitter {
   object: THREE.Group;
-  environment: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3 };
+  environment: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3; wind: THREE.Vector3 };
+  /** The year's part in it: `fresh`, how many of the leaves came down this autumn and have their colour still; `falling`, how many are in the air. 0..1. */
+  year: { fresh: number; falling: number };
   /** Once a frame. */
-  update(camera: THREE.Camera): void;
+  update(camera: THREE.Camera, seconds?: number): void;
   dispose(): void;
 }
 
@@ -94,7 +98,9 @@ function coneGeometry(): THREE.BufferGeometry {
 }
 
 export async function createGroundLitter(o: GroundLitterOptions): Promise<GroundLitter> {
-  const environment = { sun: new THREE.Vector3(0.4, 0.8, 0.3).normalize(), sunTint: new THREE.Vector3(1.5, 1.4, 1.2), shadeTint: new THREE.Vector3(0.5, 0.56, 0.66) };
+  const environment = { sun: new THREE.Vector3(0.4, 0.8, 0.3).normalize(), sunTint: new THREE.Vector3(1.5, 1.4, 1.2), shadeTint: new THREE.Vector3(0.5, 0.56, 0.66), wind: new THREE.Vector3(1, 0, 1.5) };
+  const year = { fresh: 0, falling: 0 };
+  const uFresh = uniform(0), uFalling = uniform(0), uTime = uniform(0), uWind = uniform(environment.wind);
   const uSun = uniform(environment.sun), uSunTint = uniform(environment.sunTint), uShade = uniform(environment.shadeTint), uEye = uniform(new THREE.Vector3());
   const reach = o.reach ?? 12;
 
@@ -116,7 +122,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
    */
   const strew = (name: string, geometry: THREE.BufferGeometry, cell: number, far: number, share: (l: LitterLies) => Float,
     set: (p: Vec3, luck: Vec4, more: Vec4) => { at: Vec3; normal: Vec3; tilt: Float; lift: Float },
-    paint: (luck: Vec4, st: Vec2) => { color: Vec3; alpha?: Float; through: number }) => {
+    paint: (luck: Vec4, st: Vec2) => { color: Vec3; alpha?: Float; through: number }, falls = 0) => {
     // (Centred a little before the eye: what lies behind the walker is not seen.)
     const half = Math.ceil((far * 0.82) / cell), side = half * 2, middle = uniform(new THREE.Vector2());
     const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false });
@@ -130,7 +136,13 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
       const thick = share(o.lies(xz)).mul(mix(float(1), float(0.35), smoothstep(far * 0.35, far * 0.9, d)));
       const there = smoothstep(0, 0.06, thick.sub(luck.z)).mul(float(1).sub(smoothstep(far * 0.78, far, d))).toVar();
       const s = set(positionGeometry as unknown as Vec3, luck, more);
-      const turn = more.x.mul(Math.PI * 2), c = cos(turn), sn = sin(turn), roll = s.tilt;
+      // (One that falls comes down from `falls` metres up, over and over, at its own pace, swinging and turning over, and rests out of sight between.)
+      const pace = more.y.mul(0.5).add(0.75), age = falls ? fract(uTime.mul(pace).div(falls * 1.35).add(more.w)).mul(1.35).toVar() : float(0), swing = uTime.mul(pace.mul(2.1)).add(more.z.mul(40));
+      if (falls) {
+        there.mulAssign(step(age, 1).mul(smoothstep(0, 0.08, age)));
+        xz.addAssign(uWind.xy.mul(uWind.z).mul(age.mul(falls * 0.34)).add(vec2(sin(swing), cos(swing.mul(0.83))).mul(0.3)));
+      }
+      const turn = more.x.mul(Math.PI * 2).add(falls ? swing.mul(0.6) : float(0)), c = cos(turn), sn = sin(turn), roll = falls ? sin(swing).mul(0.9).add(swing.mul(0.35)) : s.tilt;
       const spin = (v: Vec3): Vec3 => {
         const t = vec3(v.x, v.y.mul(cos(roll)).sub(v.z.mul(sin(roll))), v.y.mul(sin(roll)).add(v.z.mul(cos(roll))));
         return vec3(t.x.mul(c).sub(t.z.mul(sn)), t.y, t.x.mul(sn).add(t.z.mul(c)));
@@ -139,7 +151,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
       const side1 = normalize(cross(vec3(0, 0, 1), up)).toVar(), side2 = cross(up, side1).toVar();
       const lean = (v: Vec3): Vec3 => side1.mul(v.x).negate().add(up.mul(v.y)).add(side2.mul(v.z)) as unknown as Vec3;
       vNormal.assign(normalize(lean(spin(s.normal))));
-      return vec3(xz.x, g.height, xz.y).add(lean(spin(s.at.mul(there)))).add(up.mul(s.lift.mul(there)));
+      return vec3(xz.x, falls ? g.height.add(float(1).sub(age).mul(falls)) : g.height, xz.y).add(lean(spin(s.at.mul(there)))).add(up.mul(s.lift.mul(there)));
     });
     const vNormal = varying(vec3(0, 1, 0), `vLitterNormal_${name}`) as unknown as THREE.Node<"vec3"> & { assign(v: Vec3): void };
     const vAt = varying(vec3(0), `vLitterAt_${name}`) as unknown as THREE.Node<"vec3"> & { assign(v: Vec3): void };
@@ -164,7 +176,9 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
   };
 
   // Leaves: oak most, beech among them, a birch leaf here and there. Each cupped along its rib and rolled at its end.
-  strew("leaves", leafGeometry(), 0.135, reach, (l) => l.leaves, (p, luck, more) => {
+  type Set = Parameters<typeof strew>[5];
+  type Paint = Parameters<typeof strew>[6];
+  const cupped: Set = (p, luck, more) => {
     const size = more.y.mul(0.05).add(0.062), x = p.x, y = p.y.sub(0.5);
     const cup = luck.w.sub(0.35).mul(1.5), roll = more.z.sub(0.4).mul(1.4), twist = more.w.sub(0.5).mul(0.9);
     const h = x.mul(x).mul(cup).add(y.mul(y).mul(roll)).add(x.mul(y).mul(twist));
@@ -175,14 +189,20 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
       // (Off the picture of the leaves it lies on, by about what those are thick.)
       lift: more.w.mul(0.012).add(0.007),
     };
-  }, (luck, st) => {
+  };
+  const dead: Paint = (luck, st) => {
     const kind = fract(luck.w.mul(7.13)), col = floor(fract(luck.w.mul(91.7)).mul(4)), row = select(kind.lessThan(0.6), float(0), select(kind.lessThan(0.93), float(1), float(2)));
     const from = vec2(col.add(st.x), row.add(float(1).sub(st.y))).div(vec2(4, 3)), t = texture(sheet, from) as unknown as Vec4;
     // (Some bleached grey by the winter, some dark and wet from below.)
     const age = fract(luck.w.mul(37.3)), rgb = max(t.rgb, vec3(0.001)).pow(2.2), grey = dot(rgb, vec3(0.3, 0.55, 0.15));
+    // (This autumn's: gold, orange and copper over the brown of last year's.)
+    const now = step(fract(luck.w.mul(613.1)), uFresh.mul(0.8)), gold = mix(vec3(2.3, 1.42, 0.5), vec3(2.0, 0.95, 0.42), fract(luck.w.mul(171.3)));
     const tone = mix(float(0.5), float(1.5), age.mul(age).mul(0.55).add(age.mul(0.45)));
-    return { color: mix(rgb, vec3(grey).mul(vec3(1.1, 1, 0.86)), smoothstep(0.35, 0.95, age).mul(0.55)).mul(tone), alpha: t.a, through: 0.3 };
-  });
+    return { color: mix(rgb, vec3(grey).mul(vec3(1.1, 1, 0.86)), smoothstep(0.35, 0.95, age).mul(0.55).mul(float(1).sub(now))).mul(mix(vec3(tone), gold.mul(mix(float(0.8), float(1.15), age)), now)), alpha: t.a, through: 0.3 };
+  };
+  strew("leaves", leafGeometry(), 0.135, reach, (l) => l.leaves, cupped, dead);
+  // And on their way down.
+  strew("falling", leafGeometry(), 1.15, reach * 2.2, (l) => (l.over ?? l.leaves).mul(uFalling), cupped, dead, 11);
   strew("twigs", twigGeometry(), 0.55, reach * 1.6, (l) => l.twigs, (p, luck, more) => {
     const long = more.y.mul(more.y).mul(0.5).add(0.14), q = vec3(p.x, p.z, p.y.sub(0.5));
     return { at: q.mul(vec3(long.mul(0.8), long.mul(0.8), long)), normal: normalize(vec3(p.x, p.z.add(0.004), 0).add(vec3(0, 0.0001, 0))), tilt: luck.w.sub(0.5).mul(0.12), lift: long.mul(0.012).add(0.006) };
@@ -200,7 +220,12 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
   return {
     object: group,
     environment,
-    update(camera) {
+    year,
+    update(camera, seconds = 0) {
+      uFresh.value = year.fresh;
+      uFalling.value = year.falling;
+      uTime.value = seconds;
+      parts[1].mesh.visible = year.falling > 0.01;
       uEye.value.setFromMatrixPosition(camera.matrixWorld);
       camera.getWorldDirection(ahead);
       const flat = Math.hypot(ahead.x, ahead.z) || 1;

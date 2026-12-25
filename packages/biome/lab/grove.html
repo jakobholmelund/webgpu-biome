@@ -11,23 +11,49 @@
       #foot { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 12px; pointer-events: none; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; color: #f4f1e6; text-shadow: 0 1px 6px #000a; }
       p { margin: 0; padding: 0 16px; text-align: center; transition: opacity 0.8s; }
       p.gone { opacity: 0; }
-      #day { display: flex; align-items: center; gap: 12px; width: min(520px, calc(100vw - 32px)); box-sizing: border-box; padding: 6px 16px 6px 6px; border-radius: 999px; background: #10160fa6; backdrop-filter: blur(10px); pointer-events: auto; opacity: 1; transition: opacity 0.4s; }
+      #day { display: grid; grid-template-columns: 44px minmax(0, 1fr) 6.4em; align-items: center; column-gap: 12px; width: min(560px, calc(100vw - 32px)); box-sizing: border-box; padding: 6px 18px 6px 8px; border-radius: 30px; background: #10160fa6; backdrop-filter: blur(10px); pointer-events: auto; opacity: 1; transition: opacity 0.4s; }
       #day[hidden] { display: none; }
-      #play { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f4f1e6; color: #1a211c; cursor: pointer; display: grid; place-items: center; }
+      #play { grid-row: 1 / 3; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f4f1e6; color: #1a211c; cursor: pointer; display: grid; place-items: center; }
       #play svg { width: 18px; height: 18px; fill: currentColor; }
       #play .stop, #play[aria-pressed="true"] .go { display: none; }
       #play[aria-pressed="true"] .stop { display: block; }
-      #hour { flex: 1; min-width: 0; height: 44px; margin: 0; background: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
-      #hour::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #35406b, #d98a6a 9%, #f0c98a 17%, #a9cbe6 32%, #8fbfe8 50%, #b9cfda 70%, #f1c06f 84%, #d2703f 93%, #333a68); }
-      #hour::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #35406b, #d98a6a 9%, #f0c98a 17%, #a9cbe6 32%, #8fbfe8 50%, #b9cfda 70%, #f1c06f 84%, #d2703f 93%, #333a68); }
-      #hour::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; border: 0; background: #fffdf4; box-shadow: 0 1px 6px #0008; }
-      #hour::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; border: 0; background: #fffdf4; box-shadow: 0 1px 6px #0008; }
-      #clock { flex: none; width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
-      :is(#play, #hour):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; border-radius: 999px; }
+      :is(#hour, #year) { width: 100%; min-width: 0; height: 36px; margin: 0; background: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
+      :is(#hour, #year)::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #35406b, #d98a6a 9%, #f0c98a 17%, #a9cbe6 32%, #8fbfe8 50%, #b9cfda 70%, #f1c06f 84%, #d2703f 93%, #333a68); }
+      :is(#hour, #year)::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #35406b, #d98a6a 9%, #f0c98a 17%, #a9cbe6 32%, #8fbfe8 50%, #b9cfda 70%, #f1c06f 84%, #d2703f 93%, #333a68); }
+      :is(#hour, #year)::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; border: 0; background: #fffdf4; box-shadow: 0 1px 6px #0008; }
+      :is(#hour, #year)::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; border: 0; background: #fffdf4; box-shadow: 0 1px 6px #0008; }
+      #year::-webkit-slider-runnable-track { background: linear-gradient(90deg, #b9d77a, #86b84d 18%, #5f9440 45%, #7f9a3e 62%, #d9a432 76%, #cf6a2b 88%, #7a5a48); }
+      #year::-moz-range-track { background: linear-gradient(90deg, #b9d77a, #86b84d 18%, #5f9440 45%, #7f9a3e 62%, #d9a432 76%, #cf6a2b 88%, #7a5a48); }
+      #clock, #date { flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      :is(#play, #hour, #year):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; border-radius: 999px; }
+      #mark { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; transition: opacity 0.2s; }
+      #mark::before { content: ""; position: absolute; left: -11px; top: -11px; width: 18px; height: 18px; border: 2px solid #fffdf4; border-radius: 50%; background: #fffdf455; box-shadow: 0 0 0 1px #0006, 0 1px 8px #000a; }
+      :is(#mark, #take)[hidden] { display: none; }
+      #take { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 18px; width: 304px; max-width: calc(100vw - 36px); box-sizing: border-box; padding: 16px; border-radius: 18px; background: #10160fd9; backdrop-filter: blur(10px); color: #f4f1e6; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      #take h2 { margin: 0 36px 0 0; font-size: 19px; font-weight: 600; line-height: 1.25; }
+      #take p { margin: 4px 0 0; padding: 0; text-align: left; color: #d5d6c6; }
+      #take ul { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+      #take ul:empty { display: none; }
+      #take a, #make { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 0; border-radius: 12px; background: #f4f1e6; color: #1a211c; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+      #take a span { font-weight: 500; font-size: 13px; color: #4a5148; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #make { justify-content: center; margin-top: 12px; }
+      #make[hidden] { display: none; }
+      #make:disabled { background: #f4f1e633; color: #f4f1e6; cursor: default; }
+      #close { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: #f4f1e6; cursor: pointer; display: grid; place-items: center; }
+      #close svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+      :is(#make, #close, #take a):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
     </style>
   </head>
   <body>
-    <canvas id="view" aria-label="A wood round a pond, on a summer day"></canvas>
+    <canvas id="view" aria-label="A wood round a pond, at any hour from April to November"></canvas>
+    <div id="mark" hidden></div>
+    <section id="take" aria-live="polite" hidden>
+      <h2></h2>
+      <p></p>
+      <button id="make" type="button"></button>
+      <ul></ul>
+      <button id="close" type="button" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg></button>
+    </section>
     <div id="foot">
       <p><span id="say" role="status">Starting</span></p>
       <div id="day" hidden>
@@ -37,6 +63,8 @@
         </button>
         <input id="hour" type="range" step="any" aria-label="Time of day" />
         <output id="clock" for="hour"></output>
+        <input id="year" type="range" step="1" aria-label="Day of the year" />
+        <output id="date" for="year"></output>
       </div>
     </div>
     <script type="module" src="./grove.ts"></script>

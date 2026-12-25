@@ -17,6 +17,8 @@ export interface GroveDay {
   seed: number;
   /** The hour, by the clock (hours.ts). */
   clock: number;
+  /** The day of the year. */
+  date: number;
   /** Seconds the clouds have drifted before the walk begins. */
   later: number;
 }
