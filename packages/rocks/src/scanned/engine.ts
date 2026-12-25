@@ -302,7 +302,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const thick = ready.add(tuft.sub(0.5).mul(0.3)).toConst(), moss = smoothstep(0, 0.07, thick).toConst();
       const M = COVER.moss, colourOf = vec3(...M.base).add(vec3(...M.first).mul(pad.all.x)).add(vec3(...M.second).mul(pad.all.y));
       const deep = smoothstep(0.02, 0.5, ready).toConst();
-      const green = pow(max(colourOf, vec3(0.004)), vec3(2.2)).mul(mix(vec3(0.98, 1.06, 0.8), vec3(0.62, 0.96, 0.7), smoothstep(0.3, 0.68, spread))).mul(mix(float(0.86), float(1.2), deep)).toVar();
+      const green = pow(max(colourOf, vec3(0.004)), vec3(2.2)).mul(mix(vec3(1.02, 1.24, 0.78), vec3(0.68, 1.12, 0.74), smoothstep(0.3, 0.68, spread))).mul(mix(float(0.86), float(1.2), deep)).toVar();
       green.assign(mix(vec3(dot(green, vec3(0.2126, 0.7152, 0.0722))), green, 0.88));
       const nMoss = normalize(turn(q as unknown as Vec4, normalize(vFaces.xyz.add(nOwn.mul(0.35))).add(push(pad).mul(mix(float(0.4), float(1.3), near))) as unknown as Vec3)).toConst();
       // (Its rim rounds over: the slope of how thick it is, as the picture has it.)

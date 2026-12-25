@@ -136,6 +136,8 @@ def fewer(m, triangles):
     if len(m.t) > triangles: modify(o, "DECIMATE", ratio=triangles / len(m.t), use_collapse_triangulate=True)
     out = from_blender(o)
     bpy.data.objects.remove(o)
+    # (A thin splinter's tip can be thrown past where it was: never outside what it came from.)
+    out.p = np.clip(out.p, m.p.min(0), m.p.max(0))
     return out
 
 

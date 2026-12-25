@@ -361,7 +361,7 @@ def tube(points, radii, seed, sides=36, per=0.012, tile_=0.3, deep=0.0016, lumps
             turn_ = a[:-1]; lean = (0.5 + 0.5 * np.cos(turn_ - rng.random() * 6.28)) ** 1.5
             teeth = 0.75 * lean + 0.12 * fbm(np.c_[np.cos(turn_), np.sin(turn_), np.full(sides, end * 0.37)] * 2.4, 3, seed + 70)
             for _ in range(34):
-                mid_, half_, high_ = rng.random() * 6.28, 0.035 + 0.16 * rng.random() ** 2, 0.1 + 0.95 * rng.random() ** 3
+                mid_, half_, high_ = rng.random() * 6.28, 0.07 + 0.2 * rng.random() ** 2, 0.1 + 0.85 * rng.random() ** 2.5
                 d_ = (turn_ - mid_ + math.pi) % (2 * math.pi) - math.pi
                 d_ = np.where(d_ < 0, d_ / (half_ * 0.5), d_ / half_)
                 teeth = np.maximum(teeth, (0.75 * (0.5 + 0.5 * math.cos(mid_)) * 0.6 + high_) * np.maximum(0, 1 - np.abs(d_)) ** 0.8)
