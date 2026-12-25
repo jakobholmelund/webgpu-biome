@@ -47,9 +47,9 @@ export interface Light {
 
 /** By the sun's height in degrees. The row at 22 is the grove's own evening. */
 const ROWS: readonly (readonly [number, Light])[] = [
-  [-8, { sun: [0, 0, 0], shade: [0.055, 0.075, 0.13], gain: 1.5, sky: 0.7, hue: 0.95, dusk: 1, beams: 0, mist: 0.5, sparks: 1 }],
-  [-4, { sun: [0, 0, 0], shade: [0.115, 0.145, 0.235], gain: 1.36, sky: 1.5, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
-  [-0.8, { sun: [0, 0, 0], shade: [0.2, 0.225, 0.335], gain: 1.26, sky: 2.8, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
+  [-8, { sun: [0, 0, 0], shade: [0.115, 0.158, 0.262], gain: 1.62, sky: 1.25, hue: 0.95, dusk: 1, beams: 0, mist: 0.5, sparks: 1 }],
+  [-4, { sun: [0, 0, 0], shade: [0.158, 0.2, 0.312], gain: 1.42, sky: 1.9, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
+  [-0.8, { sun: [0, 0, 0], shade: [0.212, 0.24, 0.352], gain: 1.27, sky: 2.8, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
   [1, { sun: [0.495, 0.176, 0.061], shade: [0.228, 0.257, 0.369], gain: 1.22, sky: 3.2, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
   [4, { sun: [1.38, 0.672, 0.276], shade: [0.31, 0.347, 0.471], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
   [10, { sun: [1.95, 1.274, 0.663], shade: [0.407, 0.46, 0.592], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
