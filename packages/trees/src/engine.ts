@@ -4575,6 +4575,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    */
   const sunOn = (C: Crown, n: Vec3, wrap: Float): Float => smoothstep(wrap.negate(), uStyle3.y, dot(n, uSun)).mul(C.sunIn).mul(C.cloud);
 
+  /** What colour the light under a crown has beside the open sky's: it has come off leaves and the ground. (`sky`: how much of the sky is seen, 0.36 to 1.) */
+  const underCrown = (sky: Float): Vec3 => (activeCambiumTwigs ? mix(vec3(1.2, 1.03, 0.74), vec3(1), smoothstep(float(0.42), float(1), sky)) : vec3(1));
+
   /** Into the air between it and the eye. */
   const intoAir = (col: Vec3, at: Vec3): Vec3 => (world.air ? world.air(col, at) : col);
   // (The scene's fog only where the host gives no air of its own: its air is the whole of the haze, in the
@@ -5920,7 +5923,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const groundBounce = mix(uShadeTint, uSunTint, float(0.42).mul(bounceSunVis))
         .mul(mix(float(0.06), float(0.16), bounceSunVis).add(clamp(e.y.negate(), float(0), float(1)).mul(0.10)))
         .mul(vLight.z);
-      const skyLight = uShadeTint.mul(vLight.x.mul(cbVolSkyMul)).mul(mix(float(0.68), float(1), height)).mul(cavityAo).add(groundBounce);
+      const skyLight = uShadeTint.mul(underCrown(vLight.x)).mul(vLight.x.mul(cbVolSkyMul)).mul(mix(float(0.68), float(1), height)).mul(cavityAo).add(groundBounce);
       const effWoodSun = mix(float(0.22), float(1), woodShadow).mul(cbVolSunMul);
       const sunOf = (nn: Vec3): Vec3 => uSunTint.mul(vLight.z).mul(smoothstep(float(-0.2), uStyle3.y, dot(nn, uSun)).mul(vLight.y).mul(effWoodSun));
       const wetMul = float(1).sub(uWeather.x.mul(0.3));
@@ -6223,7 +6226,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // jumped in brightness where the one gives way to the other, and the hand-over showed as speckle.)
     const plain = activeCambiumTwigs && t > 0;
     const woodSunFar = plain && world.woodSun ? mix(float(0.22), float(1), world.woodSun(at, nWorld)) : float(1);
-    const light = mix(uShadeTint.mul(woodSky).mul(plain ? 0.74 : 1), uSunTint, sunOn(C, nWorld, float(0.24)).mul(woodSunFar)).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
+    const light = mix(uShadeTint.mul(underCrown(woodSky)).mul(woodSky).mul(plain ? 0.74 : 1), uSunTint, sunOn(C, nWorld, float(0.24)).mul(woodSunFar)).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
     const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
     const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
     // (Moss: where the wood faces up and holds the wet, on a limb's top; low on the trunk, and in the grooves
