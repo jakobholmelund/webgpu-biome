@@ -167,12 +167,12 @@ const RIB = { green: [0.23, 0.27, 0.085], dead: [0.16, 0.085, 0.035] };
 const sheets = {
   lady() {
     const g = matched({ a: leaflet(key("fern_lady_pinna.jpg", { green: true })), b: leaflet(key("fern_male_pinna.jpg", { green: true })), c: leaflet(key("fern_male_pinna_old.jpg", { green: true })) }, [0.135, 0.205, 0.05]);
-    const d = { a: leaflet(key("fern_lady_pinna_dead.jpg")), b: leaflet(key("fern_lady_pinna_autumn.jpg")) }; d.c = d.a;
+    const d = matched({ a: leaflet(key("fern_lady_pinna_dead.jpg")), b: leaflet(key("fern_lady_pinna_autumn.jpg")) }, [0.2, 0.115, 0.05], 0.7); d.c = d.a;
     return { green: g, dead: d, whole: { frond0: [S.ladySpots(0), S.LADY_TIP, 0.03], frond1: [S.ladySpots(1), S.LADY_TIP, -0.03] }, trans: [0.52, 0.95], relief: 3.4 };
   },
   bracken() {
     const g = matched({ a: leaflet(key("fern_bracken_leaflet.jpg", { x0: 0.062, green: true })) }, [0.1, 0.17, 0.042]); g.b = g.a;
-    const d = { a: withered(g.a, [1.75, 0.8, 0.26]), b: withered(g.a, [1.5, 0.92, 0.36]) };
+    const d = { a: withered(g.a, [1.5, 0.76, 0.27]), b: withered(g.a, [1.35, 0.88, 0.38]) };
     return { green: g, dead: d, whole: { pinna: [S.brackenLeaflets(15), S.LEAFLET_TIP, 0.04], blade: [S.brackenSpots(), S.BRACKEN_TIP, 0.02] }, trans: [0.4, 0.8], relief: 3.6, stiff: true };
   },
   sword() {
@@ -281,13 +281,20 @@ function finish(id, dst, spec) {
   let lvC = Float32Array.from(col), lvN = nrm, lvA = alpha, size = N, ox = 0, oy = 0;
   const cells = Object.values(S.FERN_SHEETS[id].cells).flatMap((c) => [[c.x, c.y, c.w, c.h], [c.x + S.FERN_SHEETS[id].dead[0], c.y + S.FERN_SHEETS[id].dead[1], c.w, c.h]]);
   const share = (A, s, [cx, cy, cw, ch], k = 1) => { let m = 0, t = 0; for (let y = Math.round(cy * s); y < Math.round((cy + ch) * s); y++) for (let x = Math.round(cx * s); x < Math.round((cx + cw) * s); x++) { m += clamp01((clamp01(A[y * s + x] * k) - 0.5) * 2 + 0.5); t++; } return m / Math.max(t, 1); };
-  const want = cells.map((c) => share(alpha, N, c));
+  // Made small, the gaps between a leaflet's lobes close (what one sees through them is more fern): the cover aimed at
+  // goes from the picture's own to that of the same shape with its narrow gaps filled.
+  const grown = (A, r, most) => {
+    const side = (src, along) => { const o = new Float32Array(n); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let v = most ? 0 : 1; for (let d = -r; d <= r; d++) { const a = along ? src[y * N + Math.min(N - 1, Math.max(0, x + d))] : src[Math.min(N - 1, Math.max(0, y + d)) * N + x]; v = most ? Math.max(v, a) : Math.min(v, a); } o[y * N + x] = v; } return o; };
+    return side(side(A, true), false);
+  };
+  const shut = grown(grown(alpha, 6, true), 6, false), want = cells.map((c) => share(alpha, N, c)), full = cells.map((c) => share(shut, N, c));
   while (size >= 16) {
     let shown = lvA;
     if (size < N) {
       shown = Float32Array.from(lvA);
       cells.forEach((c, ci) => {
-        let lo = 0.6, hi = 3.2; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (share(lvA, size, c, m) < want[ci]) lo = m; else hi = m; }
+        const lv = Math.log2(N / size), aim = want[ci] + (full[ci] - want[ci]) * Math.min(1, 0.3 * lv);
+        let lo = 0.6, hi = 5; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (share(lvA, size, c, m) < aim) lo = m; else hi = m; }
         const [cx, cy, cw, ch] = c; for (let y = Math.round(cy * size); y < Math.round((cy + ch) * size); y++) for (let x = Math.round(cx * size); x < Math.round((cx + cw) * size); x++) shown[y * size + x] = clamp01(lvA[y * size + x] * lo);
       });
     }

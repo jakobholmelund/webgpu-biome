@@ -82,7 +82,7 @@ export function makeFernShading(species: readonly FloraSpecies[]): FernShading {
 
       // Seen close, the edge of a leaflet is drawn sharp; seen small, cover is cover.
       const span = max(length(vec2(dx.x, dx.y.div(uStack.y))), length(vec2(dy.x, dy.y.div(uStack.y)))).mul(uSize);
-      const crisp = clamp(float(0.9).div(max(span, float(0.05))), float(1), float(5));
+      const crisp = clamp(float(0.9).div(max(span, float(0.05))), float(1.7), float(5));
       const cover = clamp(c.a.sub(0.5).mul(crisp).add(0.5), float(0), float(1));
 
       // The species' own colour leans on the picture's, so that a preset with another green is followed.
@@ -91,12 +91,12 @@ export function makeFernShading(species: readonly FloraSpecies[]): FernShading {
       const green = c.rgb.mul(mix(vec3(1, 1, 1), hue, 0.3)).mul(mix(float(1), clamp(lum(fol).div(0.15), float(0.7), float(1.4)), 0.35));
       const cool = mix(vec3(0.86, 0.97, 1.12), vec3(1.14, 1.03, 0.8), plant), fresh = select(young, vec3(1.3, 1.2, 0.86), vec3(1, 1, 1));
       const turned = mix(vec3(1, 1, 1), vec3(1.75, 1.12, 0.45), gold);
-      const live = green.mul(cool).mul(fresh).mul(turned).mul(float(0.84).add(own.mul(0.34))).mul(float(0.93).add(luck.mul(0.14))).mul(mix(float(0.88), float(1.08), height));
+      const live = green.mul(cool).mul(fresh).mul(turned).mul(float(1.02).add(own.mul(0.4))).mul(float(0.93).add(luck.mul(0.14))).mul(mix(float(0.88), float(1.08), height));
       const dry = c.rgb.mul(float(0.72).add(own.mul(0.4)).add(luck.mul(0.2)));
 
       // Stalks: brown and scaly at the foot, green above, straw when the frond is dead.
       const scale = fract(sin(floor(uv.y.mul(90)).mul(12.9).add(floor(uv.x.mul(4)).mul(4.1))).mul(4375.5)), brown = mix(vec3(0.085, 0.045, 0.022), vec3(0.2, 0.115, 0.055), scale);
-      const rib = mix(brown, fol.mul(vec3(1.35, 1.25, 1.15)).add(vec3(0.03, 0.03, 0.01)), smoothstep(float(0.05), float(0.24), uv.y.add(scale.sub(0.5).mul(0.06))));
+      const rib = mix(brown, mix(vec3(0.19, 0.215, 0.075), fol.mul(1.6), 0.35), smoothstep(float(0.05), float(0.24), uv.y.add(scale.sub(0.5).mul(0.06))));
       const stalkCol = mix(rib, vec3(0.2, 0.115, 0.05).mul(float(0.7).add(scale.mul(0.5))), select(old, float(1), gold.mul(0.85)));
 
       const bump = r.xy.mul(2).sub(1).mul(1.35).mul(on);

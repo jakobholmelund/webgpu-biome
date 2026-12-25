@@ -298,7 +298,7 @@ function lady(g: Weave, v: number, tier: number, q: number): void {
     len: [0.9, 0.8, 0.94, 0.86, 0.98, 0.74, 0.88, 0.92][v % 8], rise: [84, 54], hang: [48, 112], late: 1.75, ring: 0.045, dead: [1, 1, 3, 2, 1, 0, 2, 2][v % 8], coils: [2, 1, 2, 0, 1, 2, 1, 2][v % 8],
     young: 0.2, roll: 0.75, curl: 0.85, coil: 0.16,
   });
-  const base = { tip: LADY_TIP, sheet: "lady" as const, lift: 0.16, sag: 0.34, face: 0.5, cup: 0.2, flap: 0.75, big: 0.46, cuts: LEAF_CUTS.three, r0: 0.0042, r1: 0.0009 };
+  const base = { tip: LADY_TIP, sheet: "lady" as const, lift: 0.16, sag: 0.32, face: 0.2, cup: 0.2, flap: 0.75, big: 0.46, cuts: LEAF_CUTS.three, r0: 0.0042, r1: 0.0009 };
   // (Every other plant is a male fern: coarser leaflets, broader fronds. One plant is one or the other.)
   shuttlecock(g, plan, () => ({ ...base, spots: ladySpots(v % 2), whole: `frond${v % 2}` }), tier, q);
 }
@@ -306,14 +306,14 @@ function lady(g: Weave, v: number, tier: number, q: number): void {
 function sword(g: Weave, v: number, tier: number, q: number): void {
   const rnd = dice(301 + v * 19), n = [17, 13, 20, 15, 18, 12, 16, 19][v % 8];
   const plan = crown(rnd, n, { len: [0.66, 0.6, 0.7, 0.63][v % 4], rise: [74, 34], hang: [38, 74], late: 1.5, ring: 0.05, dead: 2 + (v % 2), coils: v % 3, young: 0.14, roll: 0.5, curl: 0.5, coil: 0.1 });
-  const base = { tip: SWORD_TIP, sheet: "sword" as const, lift: 0.12, sag: 0.2, face: 0.35, cup: 0.12, flap: 0.3, big: 2, cuts: LEAF_CUTS.quad, r0: 0.0038, r1: 0.0012 };
+  const base = { tip: SWORD_TIP, sheet: "sword" as const, lift: 0.12, sag: 0.2, face: 0.2, cup: 0.12, flap: 0.3, big: 2, cuts: LEAF_CUTS.quad, r0: 0.0038, r1: 0.0012 };
   shuttlecock(g, plan, (f) => ({ ...base, spots: swordSpots(f.which), whole: `frond${f.which}` }), tier, q);
 }
 
 function royal(g: Weave, v: number, tier: number, q: number): void {
   const rnd = dice(501 + v * 23), n = [9, 7, 11, 8, 10, 6, 9, 8][v % 8];
   const plan = crown(rnd, n, { len: [1.28, 1.12, 1.34, 1.2][v % 4], rise: [86, 62], hang: [26, 72], late: 1.9, ring: 0.09, dead: v % 2, coils: v % 2, young: 0.12, roll: 0.5, curl: 0.4, coil: 0.3 });
-  const base = { tip: ROYAL_TIP, sheet: "royal" as const, lift: 0.14, sag: 0.24, face: 0.55, cup: 0.14, flap: 0.6, big: 0.3, cuts: LEAF_CUTS.four, r0: 0.0062, r1: 0.0018 };
+  const base = { tip: ROYAL_TIP, sheet: "royal" as const, lift: 0.14, sag: 0.24, face: 0.35, cup: 0.14, flap: 0.6, big: 0.3, cuts: LEAF_CUTS.four, r0: 0.0062, r1: 0.0018 };
   shuttlecock(g, plan, (f) => ({ ...base, spots: royalSpots(f.which), whole: `frond${f.which}` }), tier, q);
   // Two or three of the inner fronds end in a brown, seed-like spike.
   plan.fronds.slice(1, 3 + (v % 2)).forEach((f, i) => {
