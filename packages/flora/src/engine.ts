@@ -2752,7 +2752,9 @@ export function createFlora(options: FloraOptions): Flora {
         const sunWeight = clamp(ndl.mul(0.86).add(0.14).mul(orenNayar).mul(directSun).mul(bellSunMask).mul(selfShadow).mul(bentDirect), float(0), float(1));
         const warmSunTint = uSunTint.mul(mix(vec3(1, 1, 1), vec3(1.16, 1.06, 0.82), uStyleB.w)).mul(uStyleC.w);
         const coolShade = uShadeTint.mul(mix(vec3(1, 1, 1), vec3(0.8, 0.96, 1.2), uStyleC.x));
-        const skyFill = coolShade.mul(float(0.24).add(max(bentN.y, float(0)).mul(0.72))).mul(skyVis);
+        // (A fern's leaflets each lie their own way: those that look to the sky are the lighter ones, also in the shade.)
+        const isFern = through.greaterThan(0.001), fernSky = isCutout ? (select(isFern, mix(float(0.34), float(1.22), smoothstep(float(-0.55), float(0.9), n.y)), float(1)) as unknown as Float) : float(1);
+        const skyFill = coolShade.mul(float(0.24).add(max(bentN.y, float(0)).mul(0.72))).mul(skyVis).mul(fernSky);
         const lighting = mix(skyFill, warmSunTint, sunWeight).mul(multiBounceAo);
         const sss = groundedAlb
           .mul(vec3(1.24, 1.38, 0.48))
@@ -2770,6 +2772,7 @@ export function createFlora(options: FloraOptions): Flora {
           .mul(through)
           .mul(directSun)
           .mul(multiBounceAo)
+          .add(groundedAlb.mul(vec3(1.3, 1.5, 0.45)).mul(coolShade).mul(max(n.y.negate(), float(0))).mul(through).mul(skyVis).mul(multiBounceAo).mul(0.9))
           .mul(float(1).sub(clamp(uWetSnow.y, float(0), float(1))))
           .mul(uStyleA.w);
         const passed = isCutout ? (select(through.greaterThan(0.001), glow, sss) as Vec3) : sss;

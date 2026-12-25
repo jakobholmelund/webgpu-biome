@@ -87,12 +87,54 @@ function along(w: Path, s: number): { p: V3; t: V3; n: V3; b: V3 } {
   return { p: mixV(w.p[i], w.p[i + 1], k), t: unit(mixV(w.t[i], w.t[i + 1], k)), n: unit(mixV(w.n[i], w.n[i + 1], k)), b: unit(mixV(w.b[i], w.b[i + 1], k)) };
 }
 
+/**
+ * How much blade stands where in a plant: a coarse grid that every leaflet is laid into, by area. From it comes how much
+ * of the sky each vertex sees past the fronds above it. All three tiers ask the same grid, so none is lighter.
+ */
+class Veil {
+  static readonly N = 22;
+  cells = new Float32Array(Veil.N ** 3); half: number; size: number;
+  constructor(reachOut: number) { this.half = reachOut; this.size = (2 * reachOut) / Veil.N; }
+  cell(p: V3): number {
+    const N = Veil.N, x = Math.floor((p[0] + this.half) / this.size), y = Math.floor(p[1] / this.size), z = Math.floor((p[2] + this.half) / this.size);
+    return x < 0 || y < 0 || z < 0 || x >= N || y >= N || z >= N ? -1 : (z * N + y) * N + x;
+  }
+  /** Blade of `area` m² at `p`. */
+  lay(p: V3, area: number): void { const i = this.cell(p); if (i >= 0) this.cells[i] += area / (this.size * this.size); }
+  known = new Map<number, [number, number, number, number]>();
+  /** Open sky over `p` (0..1), and the way most of it lies: worked out at the grid's corners, once each, and mixed. */
+  sky(p: V3): { open: number; way: V3 } {
+    const N = Veil.N + 2, g = [(p[0] + this.half) / this.size, p[1] / this.size, (p[2] + this.half) / this.size].map((x) => Math.min(N - 2, Math.max(0, x)));
+    const at = g.map(Math.floor), k = g.map((x, i) => x - at[i]), sum = [0, 0, 0, 0];
+    for (let c = 0; c < 8; c++) {
+      const o = [c & 1, (c >> 1) & 1, c >> 2], w = o.reduce((m, b, i) => m * (b ? k[i] : 1 - k[i]), 1);
+      if (w < 1e-4) continue;
+      const q = [at[0] + o[0], at[1] + o[1], at[2] + o[2]], id = (q[2] * N + q[1]) * N + q[0];
+      let got = this.known.get(id);
+      if (!got) { const s = this.look([q[0] * this.size - this.half, q[1] * this.size, q[2] * this.size - this.half]); this.known.set(id, got = [s.open, ...s.way]); }
+      for (let i = 0; i < 4; i++) sum[i] += got[i] * w;
+    }
+    return { open: sum[0], way: unit([sum[1], sum[2], sum[3]]) };
+  }
+  private look(p: V3): { open: number; way: V3 } {
+    let sum = 0, all = 0, way: V3 = [0, 0, 0];
+    for (const d of SKY) {
+      let past = 0, at = add(p, d, this.size * 1.3);
+      for (let i = 0; i < 16; i++) { const c = this.cell(at); if (c < 0) break; past += this.cells[c]; at = add(at, d, this.size); }
+      const w = d[1], got = w * Math.exp(-0.95 * past);
+      sum += got; all += w; way = add(way, d, got);
+    }
+    return { open: sum / all, way: unit(add(way, [0, 1, 0], 0.02)) };
+  }
+}
+const SKY: V3[] = [[0, 1, 0], ...[[0.72, 6, 0], [0.34, 8, 0.4]].flatMap(([y, n, o]) => Array.from({ length: n }, (_, i): V3 => { const a = ((i + o) / n) * Math.PI * 2, r = Math.sqrt(1 - y * y); return [Math.cos(a) * r, y, Math.sin(a) * r]; }))];
+
 class Weave {
   pos: number[] = []; nor: number[] = []; uv: number[] = []; part: number[] = []; pivot: number[] = []; skin: number[] = []; ao: number[] = []; idx: number[] = [];
-  h: number; r: number; tall: number; wide: number;
+  h: number; r: number; veil: Veil;
   // The frond being drawn.
   root: V3 = [0, 0, 0]; chain = 0; kind = 0; tag = 0;
-  constructor(h: number, r: number) { this.h = h; this.r = r; this.tall = h; this.wide = r; }
+  constructor(h: number, r: number) { this.h = h; this.r = r; this.veil = new Veil(Math.max(h, r) * 1.35); }
   v(p: V3, n: V3, u: number, v: number, s: number, edge: number, shade = 1): number {
     const { h, r } = this, i = this.pos.length / 3;
     this.pos.push(p[0] / r, p[1] / h, p[2] / r);
@@ -101,12 +143,8 @@ class Weave {
     this.uv.push(u, v); this.part.push(this.kind, this.tag);
     this.pivot.push(this.root[0] / r, this.root[1] / h, this.root[2] / r);
     this.skin.push(this.chain, clamp01(s), clamp01(edge), 0);
-    // Sky light: little gets down into the crown, much reaches the outer and upper leaflets.
-    const out = Math.hypot(p[0], p[2]) / this.wide, up = p[1] / this.tall;
-    const open = smooth(-0.1, 0.95, 0.62 * up + 0.55 * out);
-    const sky = unit([n[0] * 0.35 + (p[0] / this.wide) * 0.45, 0.75 + n[1] * 0.35, n[2] * 0.35 + (p[2] / this.wide) * 0.45]);
-    const sq = unit([sky[0] * r, sky[1] * h, sky[2] * r]);
-    this.ao.push(Math.max(0.12, (0.4 + 0.6 * open) * shade), ...sq);
+    const { open, way } = this.veil.sky(p), sq = unit([(way[0] + n[0] * 0.2) * r, (way[1] + n[1] * 0.2) * h, (way[2] + n[2] * 0.2) * r]);
+    this.ao.push(Math.max(0.1, (0.14 + 0.92 * open ** 0.8) * shade), ...sq);
     return i;
   }
   /** A triangle, turned so that its front is the side its normals look to. */
@@ -237,7 +275,7 @@ function dress(g: Weave, f: Frond, w: Path, d: Dress, tier: number, q: number): 
       g.tag = Math.floor(tag) + 0.9 * ((sp.luck * 7.13 + f.luck) % 1);
       const shade = 0.94 + 0.06 * sp.luck, path = leafletPath(here, sp, L, d.lift, d.sag * (f.age === DEAD ? 2.6 : 1) * (0.7 + 0.6 * f.luck), d.face, sp.t, shade);
       const cuts = q === 0 ? LEAF_CUTS.quad : big ? (q === 3 ? LEAF_CUTS.four : d.cuts) : q === 3 ? LEAF_CUTS.three : LEAF_CUTS.quad;
-      strip(g, pic(d.sheet, sp.cell), L, cuts, q > 1 ? big : false, path, sp.wide, big ? d.cup : 0.04, d.flap);
+      strip(g, pic(d.sheet, sp.cell), L, cuts, big && (q === 3 || (q === 2 && sp.len > most * 0.8)), path, sp.wide, big ? d.cup : 0.04, d.flap);
     });
     g.tag = tag;
     const tl = d.tip.len * f.len, last = at(d.tip.from), end = at(1);
@@ -252,6 +290,14 @@ function dress(g: Weave, f: Frond, w: Path, d: Dress, tier: number, q: number): 
     const here = at(u), n = unit(mixV(here.n, UP, d.face * 0.45 * clamp01(1 - dot(here.n, UP)) * (here.n[1] > -0.2 ? 1 : 0)));
     return { p: here.p, n, l: here.b, s: u, shade: 0.97 };
   }, 1, droop, d.flap * 0.6);
+}
+
+/** Lays a frond's leaflets in the plant's veil. */
+function veilFrond(g: Weave, f: Frond, w: Path, d: Dress): void {
+  for (const sp of d.spots) {
+    const L = sp.len * f.len * f.wide, path = leafletPath(along(w, sp.t), sp, L, d.lift, d.sag, d.face, 0, 1);
+    for (const u of [0.12, 0.37, 0.62, 0.87]) g.veil.lay(path(u).p, (L / 4) * L * sp.wide * 1.5 * (1.1 - 0.75 * u));
+  }
 }
 
 // ---------------------------------------------------------------- plants
@@ -281,10 +327,11 @@ function crown(rnd: () => number, n: number, o: {
 }
 
 function shuttlecock(g: Weave, plan: Plan, dressFor: (f: Frond) => Dress, tier: number, q: number): void {
+  const paths = plan.fronds.map(walk);
+  plan.fronds.forEach((f, i) => veilFrond(g, f, paths[i], dressFor(f)));
   plan.fronds.forEach((f, i) => {
-    const w = walk(f);
     g.root = f.foot; g.chain = i; g.tag = f.age * 10 + (i % 8);
-    dress(g, f, w, dressFor(f), tier, q);
+    dress(g, f, paths[i], dressFor(f), tier, q);
   });
   if (tier < 2) plan.croziers.forEach((c, i) => {
     g.root = c.foot; g.chain = 20 + i; g.tag = YOUNG * 10;
@@ -293,7 +340,7 @@ function shuttlecock(g: Weave, plan: Plan, dressFor: (f: Frond) => Dress, tier: 
 }
 
 function lady(g: Weave, v: number, tier: number, q: number): void {
-  const rnd = dice(101 + v * 17), n = [15, 10, 18, 13, 16, 9, 14, 19][v % 8];
+  const rnd = dice(101 + v * 17), n = [14, 10, 17, 12, 15, 9, 13, 18][v % 8];
   const plan = crown(rnd, n, {
     len: [0.9, 0.8, 0.94, 0.86, 0.98, 0.74, 0.88, 0.92][v % 8], rise: [84, 54], hang: [48, 112], late: 1.75, ring: 0.045, dead: [1, 1, 3, 2, 1, 0, 2, 2][v % 8], coils: [2, 1, 2, 0, 1, 2, 1, 2][v % 8],
     young: 0.2, roll: 0.75, curl: 0.85, coil: 0.16,
@@ -329,8 +376,10 @@ function royal(g: Weave, v: number, tier: number, q: number): void {
 function hart(g: Weave, v: number, tier: number, q: number): void {
   const rnd = dice(701 + v * 29), n = [12, 9, 14, 10, 13, 8, 11, 12][v % 8];
   const plan = crown(rnd, n, { len: [0.52, 0.44, 0.56, 0.48][v % 4], rise: [80, 30], hang: [46, 82], late: 1.35, ring: 0.03, dead: 1, coils: v % 2, young: 0.16, roll: 0.6, curl: 0.7, coil: 0.06 });
+  const paths = plan.fronds.map(walk);
+  plan.fronds.forEach((f, i) => { for (let k = 1; k < 12; k++) for (const e of [-0.03, 0, 0.03]) { const h = along(paths[i], k / 12); g.veil.lay(add(h.p, h.b, e * f.len), (f.len / 12) * f.len * 0.045); } });
   plan.fronds.forEach((f, i) => {
-    const w = walk(f);
+    const w = paths[i];
     g.root = f.foot; g.chain = i; g.tag = f.age * 10 + (i % 8) + 0.9 * f.luck;
     const steps = tier === 0 ? [6, 8, 10, 14][q] : tier === 1 ? (q ? 3 : 2) : 2, cuts = Array.from({ length: steps + 1 }, (_, k) => k / steps);
     // The strap's edges run in waves, one side a little behind the other.
@@ -341,46 +390,54 @@ function hart(g: Weave, v: number, tier: number, q: number): void {
   });
 }
 
+/** How a side branch of bracken hangs: each lies nearly level, so that the blade is a stair of shelves. */
+const BRACKEN_HOLD = { lift: 0.12, sag: 0.3, face: 0.72 };
+
 function bracken(g: Weave, v: number, tier: number, q: number): void {
-  const rnd = dice(901 + v * 31), stems = [3, 2, 3, 4, 2, 3, 3, 2][v % 8], blade = brackenSpots(), sheet = "bracken" as const;
-  for (let i = 0; i < stems; i++) {
-    // One tall stem, and a smaller one or two from the same root a hand's breadth off.
-    const az = rnd() * 6.283, off = i ? 0.2 + 0.4 * rnd() : 0.05 * rnd(), big = i ? 0.56 + 0.34 * rnd() : 0.94 + 0.16 * rnd(), luck = rnd(), dead = i === 3;
-    const tall = 0.92 * big * (dead ? 0.35 : 1), foot: V3 = [Math.cos(az + 0.6) * off, 0, Math.sin(az + 0.6) * off], len = 0.86 * big * (0.92 + 0.16 * rnd());
+  const rnd = dice(901 + v * 31), n = [3, 2, 3, 4, 2, 3, 3, 2][v % 8], blade = brackenSpots(), sheet = "bracken" as const, { lift, sag, face } = BRACKEN_HOLD;
+  // One tall stem, and smaller ones from the same root a hand's breadth or two off.
+  const stems = Array.from({ length: n }, (_, i) => {
+    const az = rnd() * 6.283, off = i ? 0.2 + 0.4 * rnd() : 0.05 * rnd(), big = i ? 0.6 + 0.32 * rnd() : 0.94 + 0.16 * rnd(), luck = rnd(), dead = i === 3;
+    const tall = 0.6 * big * (dead ? 0.4 : 1), foot: V3 = [Math.cos(az + 0.6) * off, 0, Math.sin(az + 0.6) * off], len = 1.06 * big * (0.92 + 0.16 * rnd());
     const lean = (84 - 9 * rnd()) * DEG, stem: V3 = [Math.cos(az) * Math.cos(lean), Math.sin(lean), Math.sin(az) * Math.cos(lean)];
-    const b0: V3 = [Math.sin(az), 0, -Math.cos(az)], top = add(foot, stem, tall);
-    // The blade leaves the stem at a knee and lies nearly level, its tip hanging.
-    const f: Frond = { az, foot: top, len, rise: (dead ? -20 : 34 - 12 * rnd()) * DEG, hang: (dead ? 30 : 52 + 22 * rnd()) * DEG, late: 1.1, curl: (rnd() - 0.5) * 0.5, roll: (rnd() - 0.5) * 0.4, snap: 0, age: dead ? DEAD : i ? YOUNG : FRESH, which: 0, wide: 1, luck };
-    const w = walk(f), share = tall / (tall + len), at = (s: number) => along(w, s), sOf = (s: number) => share + (1 - share) * s;
+    // The blade goes on from the stem, steep at first, and arches over to a hanging tip.
+    const f: Frond = { az, foot: add(foot, stem, tall), len, rise: (dead ? -14 : 66 - 16 * rnd()) * DEG, hang: (dead ? 40 : 78 + 26 * rnd()) * DEG, late: 0.95, curl: (rnd() - 0.5) * 0.7, roll: (rnd() - 0.5) * 0.5, snap: 0, age: dead ? DEAD : i ? YOUNG : FRESH, which: 0, wide: 1, luck };
+    return { f, w: walk(f), tall, foot, stem, big, dead, az };
+  });
+  const branch = (w: Path, len: number, sp: FernSpot, dead: boolean, s: number) => leafletPath(along(w, sp.t), sp, sp.len * len, lift, sag + (dead ? 0.5 : 0), face, s, 0.96 + 0.04 * sp.luck);
+  for (const { f, w, dead } of stems) for (const sp of blade) {
+    const L = sp.len * f.len, path = branch(w, f.len, sp, dead, 0);
+    for (const u of [0.12, 0.37, 0.62, 0.87]) for (const e of [-0.3, 0.3]) { const h = path(u), half = L * sp.wide * 1.2 * (1.05 - 0.8 * u); g.veil.lay(add(h.p, h.l, e * half), (L / 4) * half * 0.4); }
+  }
+  stems.forEach(({ f, w, tall, foot, stem, big, dead, az }, i) => {
+    const len = f.len, b0: V3 = [Math.sin(az), 0, -Math.cos(az)], share = tall / (tall + len), at = (s: number) => along(w, s), sOf = (s: number) => share + (1 - share) * s;
     g.root = foot; g.chain = i; g.tag = f.age * 10 + i; const tag = g.tag;
-    stalk(g, (s) => ({ p: add(add(foot, stem, tall * s), UP, 0.0), n: unit(cross(b0, stem)), b: b0 }), 0, 1, tier === 0 ? 3 : 1, 0.0058 * big, 0.0042 * big, tier === 0 && q > 0 ? 4 : 2, (s) => s * share);
-    if (tier === 2) {
-      strip(g, pic(sheet, "blade"), len, [0, 0.22, 0.6, 1], true, (u) => { const h = at(u); return { p: h.p, n: h.n, l: h.b, s: sOf(u), shade: 1 }; }, 1, 0.12, 0.5);
-      continue;
-    }
-    stalk(g, at, 0, 0.95, tier ? 3 : 7, 0.0042 * big, 0.001, tier ? 2 : 3, sOf);
-    for (const sp of blade) {
+    stalk(g, (s) => ({ p: add(foot, stem, tall * s), n: unit(cross(b0, stem)), b: b0 }), 0, 1, tier === 0 ? 3 : 1, 0.0066 * big, 0.0048 * big, tier === 0 && q > 0 ? 4 : 2, (s) => s * share);
+    stalk(g, at, 0, 0.95, tier === 2 ? 2 : tier ? 4 : 8, 0.0048 * big, 0.001, tier ? 2 : 3, sOf);
+    for (const [k, sp] of blade.entries()) {
       if (dead && sp.luck < 0.3) continue;
-      const L = sp.len * len, here = at(sp.t), path = leafletPath(here, sp, L, 0.14, 0.26 + (dead ? 0.5 : 0), 0.3, sOf(sp.t), 0.96 + 0.04 * sp.luck);
+      // (Far off the lower branches stay, and the small ones at the tip are one picture.)
+      if (tier === 2 && k > 7) continue;
+      const L = sp.len * len, path = branch(w, len, sp, dead, sOf(sp.t));
       const fine = tier === 0 && q > 1 && sp.len > blade[0].len * (q === 3 ? 0.16 : i ? 0.5 : 0.3), most = sp.len > blade[0].len * 0.3;
       g.tag = Math.floor(tag) + 0.9 * sp.luck;
-      if (!fine) { strip(g, pic(sheet, "pinna"), L, tier === 0 ? LEAF_CUTS.four : most ? LEAF_CUTS.three : LEAF_CUTS.quad, tier === 0 || most, path, sp.wide, 0.16, 0.6); continue; }
+      if (!fine) { strip(g, pic(sheet, "pinna"), L, tier === 0 ? LEAF_CUTS.four : tier === 1 && most ? LEAF_CUTS.three : LEAF_CUTS.quad, tier < 2 && (tier === 0 || most), path, sp.wide * (tier === 2 ? 1.1 : 1), 0.16, 0.6); continue; }
       // Close by, the big side branches are branches: a thin stalk with leaflets of their own.
       const twig = (u: number) => { const h = path(u); return { p: h.p, n: h.n, b: h.l, t: unit(cross(h.l, h.n)) }; };
       stalk(g, twig, 0, 0.9, 3, 0.0022 * big, 0.0007, 2, () => sOf(sp.t));
-      const k = -sp.side;
+      const side = -sp.side;
       for (const lf of brackenLeaflets(15)) {
-        const u = lf.t, h = path(u), t = unit(add(path(Math.min(1, u + 0.03)).p, path(Math.max(0, u - 0.03)).p, -1)), b: V3 = [h.l[0] * k, h.l[1] * k, h.l[2] * k];
-        const l2 = lf.len * L;
+        const u = lf.t, h = path(u), t = unit(add(path(Math.min(1, u + 0.03)).p, path(Math.max(0, u - 0.03)).p, -1)), b: V3 = [h.l[0] * side, h.l[1] * side, h.l[2] * side], l2 = lf.len * L;
         strip(g, pic(sheet, lf.cell), l2, lf.len > 0.13 ? LEAF_CUTS.three : LEAF_CUTS.quad, false, leafletPath({ p: h.p, t, n: h.n, b }, { ...lf, luck: (lf.luck + sp.luck) % 1 }, l2, 0.1, 0.3, 0.25, sOf(sp.t), 0.97), lf.wide * sp.wide, 0.1, 0.7);
       }
       const e = path(LEAFLET_TIP.from), z = path(1);
       strip(g, pic(sheet, LEAFLET_TIP.cell), LEAFLET_TIP.len * L, LEAF_CUTS.quad, false, (u) => (u ? { ...z } : e), LEAFLET_TIP.wide, 0.05, 0.7);
     }
     g.tag = tag;
+    if (tier === 2) { strip(g, pic(sheet, "pinna"), len * 0.42, LEAF_CUTS.quad, false, (u) => { const h = at(0.58 + 0.42 * u); return { p: h.p, n: h.n, l: h.b, s: sOf(0.58 + 0.42 * u), shade: 1 }; }, 1.1, 0.1, 0.5); return; }
     const from = at(BRACKEN_TIP.from), to = at(1);
     strip(g, pic(sheet, BRACKEN_TIP.cell), BRACKEN_TIP.len * len, LEAF_CUTS.quad, false, (u) => { const h = u ? to : from; return { p: h.p, n: h.n, l: h.b, s: sOf(u ? 1 : BRACKEN_TIP.from), shade: 1 }; }, BRACKEN_TIP.wide, 0.05, 0.7);
-  }
+  });
 }
 
 const PLANTS: Record<FernSheetId, (g: Weave, v: number, tier: number, q: number) => void> = { lady, bracken, sword, royal, hart };
