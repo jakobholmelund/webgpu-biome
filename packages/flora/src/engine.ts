@@ -3020,13 +3020,14 @@ export function createFlora(options: FloraOptions): Flora {
   let gustPhase = 0;
   let forceCount = 0;
 
-  // The species with a habit are drawn by a layer of their own, made once there are any (again if a new habit comes).
+  // The species with a habit are drawn by a layer of their own, made once one of them is planted (again if a new habit
+  // comes): a host that lists every species there is fetches pictures only for those it plants.
   let herbs: HerbLayer | null = null;
   /** For `showFlora`, when there are herbs: which plant each of the classic rows is. */
   let classicIds: number[] | null = null;
-  const herbsFor = (rows: number): HerbLayer | null => {
-    const wanted = herbHabitsOf(activeSpecies.filter(isHerb));
-    if (wanted.length === 0 || (herbs && wanted.every((h) => herbs!.habits.includes(h)))) return herbs;
+  const herbsFor = (rows: number, planted: readonly FloraSpecies[]): HerbLayer | null => {
+    const now = herbHabitsOf(planted), wanted = [...new Set([...(herbs?.habits ?? []), ...now])];
+    if (now.length === 0 || (herbs && wanted.length === herbs.habits.length)) return herbs;
     if (herbs) { group.remove(herbs.object); herbs.dispose(); }
     herbs = createHerbLayer(
       {
@@ -3066,6 +3067,7 @@ export function createFlora(options: FloraOptions): Flora {
     const valid: number[] = [];
     const herbRows: number[] = [];
     const herbIds: number[] = [];
+    const planted = new Set<number>();
     const ids: number[] = [];
     const varCounts = new Uint32Array(V);
     for (const a of FLORA_ARCHETYPES) counts[a] = 0;
@@ -3080,6 +3082,7 @@ export function createFlora(options: FloraOptions): Flora {
       if (isHerb(sp, spIdx)) {
         herbRows.push(i);
         herbIds.push(id);
+        planted.add(spIdx);
         continue;
       }
       ids.push(id);
@@ -3093,7 +3096,7 @@ export function createFlora(options: FloraOptions): Flora {
     totalCount = nextCount + herbRows.length;
     classicCount = nextCount;
     classicIds = herbRows.length ? ids : null;
-    herbsFor(Math.max(herbRows.length, options.capacity ?? 0))?.load(instances, activeSpecies, herbRows, herbIds);
+    herbsFor(Math.max(herbRows.length, options.capacity ?? 0), activeSpecies.filter((_, i) => planted.has(i)))?.load(instances, activeSpecies, herbRows, herbIds);
     if (nextCount > capacity) {
       disposeBuffersAndMeshes();
       buildBuffersAndMeshes(Math.max(nextCount, capacity * 2));

@@ -17,7 +17,7 @@ import labFloorNormalUrl from "./assets/lab_woodland_floor.normal.avif";
 import labBarkAlbedoUrl from "./assets/lab_oak_moss_bark.albedo.avif";
 import labBarkNormalUrl from "./assets/lab_oak_moss_bark.normal.avif";
 import {
-  ALL_FLORA_SPECIES,
+  FLORA_SPECIES,
   FLORA_ARCHETYPES,
   FLORA_LOCUS_NAMES,
   FLORA_LOOKS,
@@ -64,9 +64,10 @@ const pickPreset = (raw: string | null): PresetName => {
 };
 const num = (k: string, d: number, lo: number, hi: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? THREE.MathUtils.clamp(Number(q.get(k)), lo, hi) : d);
 
-const shipped = new Map(ALL_FLORA_SPECIES.map((s) => [s.id, s]));
+const everySpecies: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+const shipped = new Map(everySpecies.map((s) => [s.id, s]));
 const imported = new Map<string, FloraSpecies>();
-let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? ALL_FLORA_SPECIES[0];
+let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? everySpecies[0];
 let working: FloraSpecies = { ...base };
 
 /** A day of the year that shows a species well (its bloom or flush), for when it is first chosen. */
@@ -1045,7 +1046,7 @@ async function start(status: HTMLElement): Promise<void> {
   const fillPicker = () => {
     speciesSel.replaceChildren();
     for (const arch of FLORA_ARCHETYPES) {
-      const list = ALL_FLORA_SPECIES.filter((x) => x.archetype === arch);
+      const list = everySpecies.filter((x) => x.archetype === arch);
       if (!list.length) continue;
       const g = document.createElement("optgroup");
       g.label = arch[0].toUpperCase() + arch.slice(1);

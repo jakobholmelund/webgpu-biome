@@ -125,7 +125,7 @@ test("flora engine keeps storage buffers within WebGPU ceiling and sets up windS
   const vertStorageReads = src.match(/boneStateR\.element/g) ?? [];
   assert.ok(vertStorageReads.length >= 2, "expected boneStateR lookups");
   assert.match(src, /outWindR\.element\(instanceIndex\)/);
-  assert.ok(ALL_FLORA_SPECIES.length === 44);
+  assert.ok(ALL_FLORA_SPECIES.length === 28);
 });
 
 test("ambient bin phase lock, spatial-only cull lookup, and calm single-sin flutter prevent flora shaking", () => {

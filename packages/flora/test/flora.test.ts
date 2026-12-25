@@ -19,8 +19,8 @@ import {
   stampTurfSuppression,
 } from "../src/index.ts";
 
-test("all 44 FLORA_SPECIES have valid positive dimensions and hex colors", () => {
-  assert.equal(ALL_FLORA_SPECIES.length, 44);
+test("all 28 FLORA_SPECIES have valid positive dimensions and hex colors", () => {
+  assert.equal(ALL_FLORA_SPECIES.length, 28);
   const hexRe = /^#[0-9a-f]{6}$/i;
   for (const sp of ALL_FLORA_SPECIES) {
     assert.ok(Number.isFinite(sp.height) && sp.height > 0, `${sp.id} height`);

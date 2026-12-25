@@ -951,6 +951,10 @@ export const FLORA_SPECIES = {
   },
 } satisfies Record<string, FloraSpecies>;
 
-export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+const shipped: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+/** The herbs, shrubs and water plants with a habit of their own. Apart from `ALL_FLORA_SPECIES`, which hosts plant one of each of: they would fetch every herb's pictures. */
+export const HERB_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => s.habit && s.id !== "foxglove");
+/** The 28 species a biome is made of. */
+export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => !HERB_FLORA_SPECIES.includes(s));
 /** How many species one `createFlora` can draw: all that ship, and some of your own. */
 export const MAX_FLORA_SPECIES = 64;

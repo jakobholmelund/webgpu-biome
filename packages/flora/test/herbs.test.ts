@@ -8,14 +8,19 @@ import { HERB_CELLS } from "../src/herbCells.ts";
 import { evalHerbYear } from "../src/herbLayer.ts";
 import { herbSheetLevels, planHerbAtlas } from "../src/herbScans.ts";
 import { growHerb, herbSheets } from "../src/herbs.ts";
-import { ALL_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, checkFloraSpecies, scatterFlora } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, checkFloraSpecies, scatterFlora } from "../src/index.ts";
+
+const withHabit = [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES].filter((s) => s.habit);
 
 test("every habit has a shipped species, and a species with a habit is a sound preset", () => {
   for (const habit of FLORA_HABITS) {
-    const sp = ALL_FLORA_SPECIES.find((s) => s.habit === habit);
+    const sp = withHabit.find((s) => s.habit === habit);
     assert.ok(sp, `no species grows as ${habit}`);
     assert.equal(checkFloraSpecies(sp), null);
   }
+  // (Hosts plant one of each of `ALL_FLORA_SPECIES`; the sixteen new ones are listed apart.)
+  assert.equal(HERB_FLORA_SPECIES.length, 16);
+  assert.equal(ALL_FLORA_SPECIES.length + HERB_FLORA_SPECIES.length, Object.keys(FLORA_SPECIES).length);
   assert.match(checkFloraSpecies({ ...FLORA_SPECIES.cowParsley, habit: "oak" })!, /habit is not one of umbel/);
 });
 
@@ -77,7 +82,7 @@ test("tall herbs flower in July and are gone in January; canes stand bare in win
     assert.equal(w.scale, 1, `${id}'s canes stand`);
     assert.ok(w.leaf < 0.5 && s.leaf > 0.95, `${id}'s leaves fall`);
   }
-  for (const sp of ALL_FLORA_SPECIES.filter((s) => s.habit)) for (let d = 1; d <= 365; d++) {
+  for (const sp of withHabit) for (let d = 1; d <= 365; d++) {
     const a = evalHerbYear(sp, d), b = evalHerbYear(sp, d + 1);
     assert.ok(Math.abs(a.scale - b.scale) < 0.1 && Math.abs(a.leaf - b.leaf) < 0.1 && Math.abs(a.bloom - b.bloom) < 0.1, `${sp.id} jumps on day ${d}`);
   }
