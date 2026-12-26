@@ -126,7 +126,8 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   // (half the side its corners are counted in, its radius, its top, its sheet)
   const uShape = fill((a) => new THREE.Vector4(a.size, a.bounds.radius, a.bounds.top, sheets.indexOf(a.sheet)));
   const uOff = fill((a) => new THREE.Vector4(...Array.from({ length: LEVELS }, (_, l) => (a.levels[l] ?? { off: 1e9 }).off)));
-  const uStuff = fill((a) => new THREE.Vector4(a.stuff === "wood" ? 1 : 0, 0, 0, 0));
+  // (is it wood, how much of the laid-on grain it takes, how glassy it is)
+  const uStuff = fill((a) => new THREE.Vector4(a.stuff === "wood" ? 1 : 0, a.grain ?? 1, a.shine ?? 0, 0));
 
   const uEye = uniform(new THREE.Vector3()), uAhead = uniform(new THREE.Vector3(0, 0, -1)), uRight = uniform(new THREE.Vector3(1, 0, 0)), uUp = uniform(new THREE.Vector3(0, 1, 0));
   /** (tan of half the width, of half the height, dots a metre covers at one metre, 1 to cull by the view) */
@@ -235,12 +236,13 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     const vFaces = varying(vec4(s.faces, s.b.w), "vScanFaces") as unknown as Vec4;
     const vMap = varying(vec4(attribute("map", "vec2") as unknown as Vec2, s.shape.w, wood), "vScanMap") as unknown as Vec4;
     const vLong = varying(vec4(s.long, s.shape.z.mul(s.b.x)), "vScanLong") as unknown as Vec4;
+    const vSkin = varying((uStuff.element(s.which) as unknown as Vec4).yz, "vScanSkin") as unknown as Vec2;
 
     skin.colorNode = Fn(() => {
       const at = positionWorld.toConst(), xz = vec2(at.x, at.z).toConst(), eye = uEye.sub(at).toConst(), away = length(eye).toConst(), view = eye.div(away).toConst();
       const q = normalize(vTurn).toConst(), seed = vUp.w.toConst(), own = vOwn.xyz.toConst(), isWood = vMap.w.toConst(), layer = int(vMap.z.add(0.5)).toConst();
       const sheet = texture(pic.colour, vMap.xy).depth(layer).toConst() as unknown as Vec4, shape = texture(pic.normal, vMap.xy).depth(layer).toConst() as unknown as Vec4;
-      const open = sheet.a.toConst(), wore = shape.a.toConst();
+      const open = sheet.a.toConst(), wore = shape.a.toConst(), gritty = vSkin.x.toConst(), shine = vSkin.y.toConst();
       const nOwn = normalize(shape.xyz.mul(2).sub(1).div(vLong.xyz)).toVar(), nWide = normalize(vUp.xyz).toConst();
 
       // Two layings of a tile, from the two sides the stone faces most (after Inigo Quilez's biplanar mapping).
@@ -284,8 +286,8 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       // (Twice: a sheet's dot is 5 mm on a boulder and the tile's crystals under one, and from a step away the gap between shows.)
       const close = float(1).sub(smoothstep(2.5, 7, away)).mul(float(1).sub(isWood)).toConst();
       const grain = lay(GRAIN, 0.34, 0), coarse = lay(GRAIN, 1.21, 3), ratio = grain.all.x.mul(grain.all.x).mul(2.5), broad = coarse.all.x.mul(coarse.all.x).mul(2.5);
-      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood))).mul(mix(float(1), broad, close.mul(0.7))));
-      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))));
+      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood)).mul(gritty)).mul(mix(float(1), broad, close.mul(0.7).mul(gritty))));
+      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))).mul(gritty));
 
       const n = normalize(turn(q as unknown as Vec4, nOwn as unknown as Vec3)).toVar();
       const bare = n.toConst();
@@ -346,7 +348,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const soaked = max(smoothstep(line, line.sub(0.05), at.y).mul(step(-900, uWater)), clamp(uEnv.w, 0, 1).mul(smoothstep(-0.4, 0.5, n.y).mul(0.6).add(0.4))).toConst();
       const film = soaked.mul(float(1).sub(moss.mul(0.6))).toConst();
       albedo.assign(mix(albedo, pow(albedo, vec3(1.22)).mul(0.62), film));
-      const rough = mix(mix(mix(float(0.78), float(0.9), isWood), float(0.95), max(moss, max(lichen, bed))), float(0.2), film).toConst();
+      const rough = mix(mix(mix(mix(float(0.78), float(0.9), isWood), float(0.3), shine), float(0.95), max(moss, max(lichen, bed))), float(0.2), film).toConst();
       n.assign(normalize(mix(n, normalize(mix(nWide, n, 0.55)), film)));
 
       const ndl = dot(n, uSun).toConst(), ndv = clamp(dot(n, view), 0.02, 1).toConst();
@@ -371,7 +373,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const fresnel = float(0.04).add(pow(float(1).sub(clamp(dot(view, h), 0, 1)), 5).mul(0.96)), kk = rough.add(1).mul(rough.add(1)).div(8);
       const gleam = a2.div(dd.mul(dd)).mul(fresnel).div(ndv.mul(float(1).sub(kk)).add(kk).mul(straight.mul(float(1).sub(kk)).add(kk)).mul(4));
       lit.addAssign(uSunTint.mul(min(gleam, 6)).mul(straight).mul(deepShade).mul(past).mul(float(1).sub(moss.mul(0.8))));
-      const mirror = reflect(view.negate(), n), glance = float(0.04).add(pow(float(1).sub(ndv), 5).mul(0.96)).mul(film.mul(0.85).add(0.06));
+      const mirror = reflect(view.negate(), n), glance = float(0.04).add(pow(float(1).sub(ndv), 5).mul(0.96)).mul(max(film.mul(0.85), shine.mul(0.8).mul(float(1).sub(max(lichen, bed)))).add(0.06));
       lit.addAssign(mix(vec3(0.05, 0.06, 0.03), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(float(1).sub(moss)));
       const tinted = world.tint ? lit.mul(world.tint(xz)) : lit;
       return vec4(world.air ? world.air(tinted as unknown as Vec3, at as unknown as Vec3) : tinted, 1);
