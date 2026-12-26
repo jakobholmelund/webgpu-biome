@@ -8,7 +8,7 @@ import { type FloraScatterRule, type FloraSiteSample, type FloraSpecies, createF
 import { NO_GRASS, type Species, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, packScannedRocks, scannedCover } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
-import { type AtmosphereOptions, type TreesOptions, createAtmosphere, createTreesAsync, openCookedTrees, unpackCookedTrees } from "webgpu-trees";
+import { type AtmosphereOptions, type TreesOptions, createAtmosphere, createTreesAsync } from "webgpu-trees";
 import { type GroundRecipe, type GroundScan, type GroundThere, createGroundMaker, layGrounds } from "../../src/index.ts";
 import { evenMesh } from "../grove/land.ts";
 import type { Placed, Shape } from "../grove/layout.ts";
@@ -18,6 +18,7 @@ import { createShade } from "../grove/shade.ts";
 import type { GroveSky } from "../grove/sky.ts";
 import { type PondOptions, createPond } from "../grove/water.ts";
 import type { HourLight, Made } from "./index.ts";
+import { openPack } from "./pack.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -158,12 +159,14 @@ function survey(o: PlaceOf) {
   const { side, cell } = o, X0 = -side / 2, N = side / cell + 1, shapes = o.trees?.shapes ?? [], stand = o.trees?.stand ?? [];
   const heightAt = o.heightAt, M = side + 1, crowns = new Float32Array(stand.length ? M * M : 0);
   for (const t of stand) {
+    if (Math.abs(t.x) > side / 2 + 12 || Math.abs(t.z) > side / 2 + 12) continue;
     const r = shapes[t.shape].crownRadius * t.scale, reach = r * 1.1;
     for (let j = Math.max(0, Math.floor(t.z - reach - X0)); j <= Math.min(M - 1, t.z + reach - X0); j++) for (let i = Math.max(0, Math.floor(t.x - reach - X0)); i <= Math.min(M - 1, t.x + reach - X0); i++)
       crowns[j * M + i] = Math.max(crowns[j * M + i], clamp01((1.1 - Math.hypot(X0 + i - t.x, X0 + j - t.z) / r) / 0.5));
   }
   const coverAt = (x: number, z: number) => (stand.length ? crowns[Math.min(M - 1, Math.max(0, Math.round(z - X0))) * M + Math.min(M - 1, Math.max(0, Math.round(x - X0)))] : 0);
-  const nearTrunk = (x: number, z: number, r: number) => stand.some((t) => Math.abs(x - t.x) < r + 1.5 && Math.hypot(x - t.x, z - t.z) < r + shapes[t.shape].trunkRadius * t.scale);
+  const inside = stand.filter((t) => Math.abs(t.x) < side / 2 && Math.abs(t.z) < side / 2);
+  const nearTrunk = (x: number, z: number, r: number) => inside.some((t) => Math.abs(x - t.x) < r + 1.5 && Math.hypot(x - t.x, z - t.z) < r + shapes[t.shape].trunkRadius * t.scale);
   const slopeAt = (x: number, z: number) => THREE.MathUtils.radToDeg(Math.atan(Math.hypot(heightAt(x + 0.4, z) - heightAt(x - 0.4, z), heightAt(x, z + 0.4) - heightAt(x, z - 0.4)) / 0.8));
 
   const laid = o.stones ? packScannedRocks(o.stones.lay({ heightAt, coverAt, nearTrunk }), o.stones.assets, heightAt) : new Float32Array(0);
@@ -180,7 +183,7 @@ function survey(o: PlaceOf) {
     sampleAt: (x, z): FloraSiteSample => { const c = coverAt(x, z), h = halo(x, z); return { x, z, height: heightAt(x, z), get slopeDeg() { return slopeAt(x, z); }, moisture: 0.4 + 0.3 * c, soilPh: 6, fertility: 0.5, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: c, coniferShare: 0, mycorrhiza: 0.5 * c }; },
   });
   const under = (x: number, z: number) => Math.abs(x) < p.half && Math.abs(z) < p.half && plants.turfSuppressGrid[Math.min(plants.gridNz - 1, Math.floor((z + p.half) / plants.gridCell)) * plants.gridNx + Math.min(plants.gridNx - 1, Math.floor((x + p.half) / plants.gridCell))] === 1;
-  const posts = stand.map((t) => ({ x: t.x, z: t.z, r: shapes[t.shape].trunkRadius * t.scale + 0.35 }));
+  const posts = inside.map((t) => ({ x: t.x, z: t.z, r: shapes[t.shape].trunkRadius * t.scale + 0.35 }));
   for (let k = 0; k < plants.count; k++) {
     const row = plants.instances.subarray(k * 8, k * 8 + 8), thick = p.posts?.[p.species[row[3]].id];
     if (thick) posts.push({ x: row[0], z: row[2], r: (thick * row[4]) / p.species[row[3]].height + 0.3 });
@@ -202,7 +205,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   // (The grounds are made in workers while the rest is laid out.)
   const maker = createGroundMaker({ workers: Math.min(o.grounds.length, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1), 4) });
   const made = Promise.all(o.grounds.map((g, i) => maker.make(g.recipe, { points: 1024, seed: g.seed ?? i + 1 })));
-  const packed = o.trees ? fetch(o.trees.pack).then(async (r) => { if (!r.ok) throw new Error(`${o.trees!.pack} is missing: run node tools/cook-grove.mjs`); return unpackCookedTrees(await openCookedTrees(await r.arrayBuffer())); }) : null;
+  const packed = o.trees ? openPack(o.trees.pack) : null;
   made.catch(() => {});
   packed?.catch(() => {});
 
@@ -210,7 +213,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   await new Promise((r) => setTimeout(r));
   const { N, X0, ...site } = survey(o), { side, cell } = o;
   const scene = new THREE.Scene(), sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
-  const uShade = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3());
+  const uGrass = uniform(new THREE.Vector3(1, 1, 1)), uTall = uniform(1), uShade = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3());
   const noise = noiseTexture();
   noise.anisotropy = 8;
   const sky = createAtmosphere({ turbidity: 2.6, hazeDensity: 0.95, hazeScaleHeight: 60, ...o.air }), air = (colour: Vec3, at: Vec3): Vec3 => sky.air(colour, at);
@@ -241,6 +244,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   const cloud = (xz: Vec2): Float => mix(float(0.42), float(1), clouds.transmission(xz)) as unknown as Float;
   const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud, side, casters: (eye, whole) => casters(eye, whole) });
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
+  /** 0 in the fine square, 1 outside it, where there is no shade but the clouds'. */
+  const outsideAt = (xz: Vec2): Float => smoothstep(side / 2 - 9, side / 2 - 3, max(abs(xz.x), abs(xz.y)));
 
   // ---- Trees ----
   let trees: Awaited<ReturnType<typeof createTreesAsync>> | null = null;
@@ -266,8 +271,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     await new Promise((r) => setTimeout(r));
     const at = { nx: N, nz: N, x0: X0, z0: X0, cell }, kinds = speciesMap({ ids: site.ids, ...at });
     grass = createGrass({
-      height: heightGrid({ heights: site.heights, ...at }), species: [...o.grass.species], noise, world: { sun: sunAt, air }, livingFields: { canopy: true },
-      map: { ...kinds, sample: (xz) => { const g = much(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y }; }, dispose: () => kinds.dispose() },
+      height: heightGrid({ heights: site.heights, ...at }), species: [...o.grass.species], noise, world: { sun: sunAt, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true },
+      map: { ...kinds, sample: (xz) => { const g = much(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y.mul(uTall) }; }, dispose: () => kinds.dispose() },
     });
     light(grass.environment);
     scene.add(grass.object);
@@ -320,8 +325,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   plane.computeBoundingSphere();
   const soil = new THREE.MeshBasicNodeMaterial({ fog: false });
   soil.colorNode = Fn(() => {
-    const at = positionWorld, xz = vec2(at.x, at.z).toVar(), away = cameraPosition.distance(at).toVar(), edge = side / 2;
-    const outside = smoothstep(edge - 9, edge - 3, max(abs(xz.x), abs(xz.y))).toVar();
+    const at = positionWorld, xz = vec2(at.x, at.z).toVar(), away = cameraPosition.distance(at).toVar(), outside = outsideAt(xz as unknown as Vec2).toVar();
     const up = normalize(mix(slope(xz), attribute("normal", "vec3") as unknown as Vec3, outside)).toVar();
     const spot = spotAt(xz as unknown as Vec2, at as unknown as Vec3, up as unknown as Vec3, outside as unknown as Float);
     const laid = scans.lay({ xz, share: o.lies(spot), noise }), lean = laid.normal;
@@ -357,7 +361,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
 
   const skyline = o.skyline?.({ noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), cloud, air }) ?? null;
   if (skyline) scene.add(skyline.object);
-  const pond = o.water ? createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, day: uDay, glint: uGlint, ...o.water }) : null;
+  const pond = o.water ? createPond({ ground: (xz) => field(xz).r, sunAt: (xz) => mix(sunAt(xz), cloud(xz), outsideAt(xz)) as unknown as Float, noise, sun: uSun, time: uTime, air, day: uDay, glint: uGlint, ...o.water }) : null;
   if (pond) scene.add(pond.mesh);
   const life = createLife({ shade, ground: (xz) => field(xz).r, sun, wind, time: uTime, meadow: o.life?.meadow ?? [], edge: o.life?.edge ?? [], swallows: Boolean(o.water) });
   scene.add(life.group);
@@ -428,6 +432,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       dawn(hour, false);
       life.update(hour, camera);
       const { date } = hour.season;
+      uGrass.value.set(...hour.season.grass);
+      uTall.value = hour.season.tall;
       if (date !== flora.environment.day) { flora.environment.day = date; if (trees) trees.environment.day = date; shade.again(); }
       const parts = { trees, rocks, flora, grass };
       const show = () => { for (const [name, part] of Object.entries(parts)) if (part) part.object.visible = !off.has(name); };

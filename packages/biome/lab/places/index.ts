@@ -56,5 +56,6 @@ export interface Place {
 export const PLACES = {
   grove: { name: "The grove", load: async (): Promise<Place> => (await import("./grove.ts")).GROVE_PLACE },
   desert: { name: "The desert", load: async (): Promise<Place> => (await import("./desert.ts")).DESERT },
+  lake: { name: "The lake", load: async (): Promise<Place> => (await import("./lake.ts")).LAKE },
 } as const;
 export type PlaceName = keyof typeof PLACES;
