@@ -21,7 +21,7 @@
 import { leastCrownRadius } from "./age.ts";
 import * as THREE from "three/webgpu";
 import { facingNormal, shootSky, transmittedSky } from "./cambium/shootLight.ts";
-import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraProjectionMatrix, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
 import {
   type BakedPineShootsOptions,
   type BakedPineShootsStats,
@@ -197,6 +197,12 @@ const BIG_CARD_FULL = 8;
 const BIG_CARD_GONE = 4.2;
 /** How far a pine's cards are turned about their shoots to the eye: its tufts are brushes, alike all round. */
 const PINE_FACE_EYE = 0.85;
+/**
+ * How far before its middle a stylized dab is drawn, in its half widths. It is a flat picture of a ball of leaves:
+ * drawn at the ball's middle, every twig in the near half of the ball showed over its leaves, and a big gum's crown
+ * was crossed by bare dark wires. (At 1 it hides little more, and starts to cover its neighbours' limbs.)
+ */
+const DAB_FRONT = 0.7;
 /** A painterly dab's leaves are no smaller than this in the picture (px): it takes a coarser density of them. */
 const LEAF_PX_LEAST = 4;
 /** Painterly leaves this many pixels across and fewer are drawn softly (their tone and own number towards their mean), and as themselves from the second. */
@@ -5287,6 +5293,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       } else {
         const cornerW = right.mul(corner.x).add(upCam.mul(corner.y));
         position = at.add(cornerW.mul(size));
+        if (look === "stylized") {
+          // (Drawn at the near side of its ball of leaves (`DAB_FRONT`): along each corner's own line of sight, so in
+          // the picture it stands where it stood, as big as it was; a camera with no vanishing point has one line of
+          // sight for them all. A shadow is cast from where it is.)
+          const nearer = size.mul(DAB_FRONT).mul(float(1).sub(uShadowPass));
+          const share = min(nearer.div(max(length(cameraPosition.sub(at)), float(1e-3))), float(0.5));
+          const alongSight = cameraPosition.sub(position).mul(share);
+          const level = cameraWorldMatrix.mul(vec4(0, 0, 1, 0)).xyz.mul(nearer);
+          position = position.add(select(cameraProjectionMatrix.mul(vec4(0, 0, 0, 1)).w.greaterThan(0.5), level, alongSight));
+        }
         if (lobeLight && frontAt && frontR) {
           const d = position.sub(frontAt);
           lobeLight.q = d.sub(toEye.mul(dot(d, toEye))).div(frontR);

@@ -326,6 +326,14 @@ replaces them.
 | `sculpted` | soft lumpy clay discs, and sprigs of two or three leaves on the tops of its lobes | the lobes as clay balls, each dab a small ball on its lobe |
 | `real` | leaf cards set in the crown, each a spray of the species' leaves; a conifer's boughs as sheets carrying its sprays | as the sun gives it, with light through the leaves |
 
+**Leaves before their twigs.** A `stylized` dab is a flat picture of a ball
+of leaves. Drawn at the ball's middle, it let every twig in the ball's near
+half show over its leaves, and the crown of a big gum was crossed by bare
+dark wires. So it is drawn at the ball's near side (`DAB_FRONT`), along the
+line of sight: in the picture its leaves stand where they stood and are as
+big as they were, before their own twigs and still behind a limb that runs
+outside them. Its shadow falls from its middle.
+
 **Lobes.** The painterly and sculpted looks light a crown as a painter does,
 as a handful of masses before any leaf. Each crown's clumps are gathered
 into lobes (`lobes.ts`: k-means, about half the crown's mean radius each,
