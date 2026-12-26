@@ -210,7 +210,7 @@ export const JUNGLE_LAND: PlaceOf = {
   water: { x: 0, z: -3, width: 40, depth: 28, shallow: [0.055, 0.085, 0.04], deep: [0.008, 0.024, 0.014] },
   falls: [
     { x: FALL, y: TOP + 0.02, z: behind(FALL, 0) - 1.5, foot: 0, toward: 0, speed: 1.15, wide: 1.5, opens: 0.35, much: 0.95,
-      stream: Array.from({ length: 34 }, (_, i) => { const b = 1.45 + i * 0.5, x = FALL + 0.5 * Math.sin(Math.max(0, b - 3) * 0.4); return { x, y: TOP + 0.005 + 0.05 * Math.max(0, b - 1.6), z: behind(x, 0) - b, wide: 3.4 }; }) },
+      stream: Array.from({ length: 34 }, (_, i) => { const b = 1.45 + i * 0.5, x = FALL + 0.5 * Math.sin(Math.max(0, b - 3) * 0.4); return { x, y: TOP + 0.005 + 0.05 * Math.max(0, b - 1.6), z: behind(x, 0) - b, wide: 1.75 + 2 * smooth(1.6, 4.2, b) }; }) },
     { x: FALL + 1.15, y: TOP - 0.1, z: behind(FALL + 1.15, 0) - 1.45, foot: 0, toward: 0.12, speed: 0.95, wide: 0.42, opens: 0.2, much: 0.5 },
   ],
   vines: hang(STAND),

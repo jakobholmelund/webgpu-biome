@@ -3,7 +3,7 @@
 // All of it is worked out from the time alone, on the graphics card.
 
 import * as THREE from "three/webgpu";
-import { Fn, attribute, atan, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld, pow, screenSize, sin, smoothstep, texture, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, abs, attribute, atan, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld, pow, screenSize, sin, smoothstep, texture, varying, vec2, vec3, vec4 } from "three/tsl";
 import type { Shade } from "../grove/shade.ts";
 
 type Float = THREE.Node<"float">;
@@ -108,25 +108,25 @@ export function createFalls(o: FallOptions) {
       for (let i = 0; i <= ROWS; i++) {
         const u = (i / ROWS - 0.5) * p.wide;
         at.push(p.x + sx * u, p.y, p.z + sz * u);
-        flow.push(u, far, j / (s.length - 1));
+        flow.push(u, far, j / (s.length - 1), 2 * i / ROWS - 1);
         if (i && j) { const v = j * (ROWS + 1) + i; index.push(v, v - 1, v - ROWS - 2, v, v - ROWS - 2, v - ROWS - 1); }
       }
     });
     const g = new THREE.BufferGeometry(), m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
     g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
-    g.setAttribute("flow", new THREE.Float32BufferAttribute(flow, 3));
+    g.setAttribute("flow", new THREE.Float32BufferAttribute(flow, 4));
     g.setIndex(index);
     m.colorNode = Fn(() => {
-      const place = positionWorld, f = attribute("flow", "vec3"), run = f.y.add(o.time.mul(l.speed)), look = normalize(cameraPosition.sub(place));
-      const long = texture(o.noise, vec2(f.x.div(2.6), run.div(8.5))), small = texture(o.noise, vec2(f.x.div(1.1).add(0.4), run.div(2.9))), fine = texture(o.noise, vec2(f.x.div(0.6), run.div(1.3).add(0.7)));
+      const place = positionWorld, f = attribute("flow", "vec4"), run = f.y.add(o.time.mul(l.speed)), look = normalize(cameraPosition.sub(place));
+      const long = texture(o.noise, vec2(f.x.div(2.6), run.div(11))), small = texture(o.noise, vec2(f.x.div(1.4).add(0.4), run.div(6.5))), fine = texture(o.noise, vec2(f.x.div(0.9), run.div(3.4).add(0.7)));
       const n = normalize(vec3(small.g.sub(0.5).mul(0.7).add(fine.a.sub(0.5).mul(0.5)), 1, small.b.sub(0.5).mul(0.5).add(fine.b.sub(0.5).mul(0.35)))).toVar();
       const sunny = o.shade.onGround(vec2(place.x, place.z) as unknown as THREE.Node<"vec2">).toVar(), back = pow(float(1).sub(clamp(dot(n, look), 0, 1)), float(5)).mul(0.96).add(0.04).toVar();
       const glint = pow(max(dot(n, normalize(look.add(o.sun))), 0), float(260)).mul(sunny).mul(3.2);
       // (Foam in lines along its way, more of it where it gathers before the edge.)
-      const froth = smoothstep(0.6, 0.78, long.g.mul(0.45).add(small.a.mul(0.35)).add(fine.a.mul(0.3)).add(smoothstep(2.4, 0, f.y).mul(0.1))).mul(0.62).toVar();
+      const froth = smoothstep(0.52, 0.92, long.g.mul(0.5).add(small.g.mul(0.35)).add(small.a.mul(0.25)).add(smoothstep(2.4, 0, f.y).mul(0.14))).mul(0.6).toVar();
       const deep = o.shadeTint.mul(vec3(0.1, 0.13, 0.09)).add(o.sunTint.mul(sunny).mul(vec3(0.05, 0.06, 0.035)));
       const colour = mix(deep.add(o.shadeTint.mul(back.mul(1.5))), white(place as unknown as Vec3, sunny).mul(0.8), froth).add(o.sunTint.mul(glint));
-      return vec4(o.air(colour as unknown as Vec3, place as unknown as Vec3), clamp(float(0.42).add(back.mul(0.6)).add(froth.mul(0.5)).add(glint), 0, 0.95).mul(smoothstep(1, 0.8, f.z)));
+      return vec4(o.air(colour as unknown as Vec3, place as unknown as Vec3), clamp(float(0.42).add(back.mul(0.6)).add(froth.mul(0.5)).add(glint), 0, 0.95).mul(smoothstep(1, 0.8, f.z)).mul(smoothstep(1, 0.62, abs(f.w))));
     })();
     const mesh = new THREE.Mesh(g, m);
     mesh.renderOrder = 6;
