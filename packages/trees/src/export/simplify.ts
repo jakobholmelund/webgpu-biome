@@ -50,7 +50,8 @@ class Heap {
 
 /**
  * `index` with at most about `target` triangles, over the same vertices. No vertex moves the surface further than its own
- * `bound` (m), so where that is reached first there are more of them.
+ * `bound` (m), so where that is reached first there are more of them. Where two surfaces end corner on corner, as two tubes
+ * of one trunk do, they are thinned there as one: each on its own, they would part.
  */
 export function simplify(P: Float32Array, index: Uint32Array, target: number, bound?: Float32Array): Uint32Array {
   const T = index.length / 3, V = P.length / 3;
@@ -104,20 +105,43 @@ export function simplify(P: Float32Array, index: Uint32Array, target: number, bo
       + (Q[i + 4] + Q[j + 4]) * y * y + 2 * (Q[i + 5] + Q[j + 5]) * y * z + 2 * (Q[i + 6] + Q[j + 6]) * y
       + (Q[i + 7] + Q[j + 7]) * z * z + 2 * (Q[i + 8] + Q[j + 8]) * z + Q[i + 9] + Q[j + 9];
   };
+  /** The corners that lie on one another on the open edges of two surfaces, by each of them: they go together or not at all. */
+  const twins: (number[] | undefined)[] = [];
+  const beside = (a: number, b: number) => around[a].some((t) => !dead[t] && (tri[t * 3] === b || tri[t * 3 + 1] === b || tri[t * 3 + 2] === b));
+  /** What goes where when `u`, which has twins, goes to `v`: each of them along its own surface. Nothing where one cannot. */
+  const together = (u: number, v: number): [number, number][] | undefined => {
+    const list: [number, number][] = [];
+    for (const a of twins[u]!) {
+      const b = twins[v]?.find((w) => beside(a, w));
+      if (b === undefined) return undefined;
+      list.push([a, b]);
+    }
+    return list;
+  };
+  const weightAt = (u: number, v: number) => Q[u * 10] + Q[u * 10 + 4] + Q[u * 10 + 7] + Q[v * 10] + Q[v * 10 + 4] + Q[v * 10 + 7];
+  const costOf = (u: number, v: number): number => (twins[u] ? (together(u, v)?.reduce((s, [a, b]) => s + costAt(a, b), 0) ?? Infinity) : costAt(u, v));
   const offer = (a: number, b: number) => {
-    const ab = costAt(a, b), ba = costAt(b, a), on = ab <= ba;
+    const ab = costOf(a, b), ba = costOf(b, a), on = ab <= ba;
     const u = on ? a : b, v = on ? b : a, cost = Math.max(0, on ? ab : ba);
+    if (cost === Infinity) return;
     // (Over the two's own weight the cost is a distance squared.)
     if (bound) {
-      const p = u * 10, q = v * 10;
-      if (cost > bound[u] ** 2 * Math.max(1e-12, Q[p] + Q[p + 4] + Q[p + 7] + Q[q] + Q[q + 4] + Q[q + 7])) return;
+      const weight = twins[u] ? together(u, v)!.reduce((s, [p, q]) => s + weightAt(p, q), 0) : weightAt(u, v);
+      if (cost > bound[u] ** 2 * Math.max(1e-12, weight)) return;
     }
     heap.push(cost, u, v, stamp[a] + stamp[b]);
   };
   // (An open edge, a limb's foot in its parent, is held by a plane through it square to its triangle.)
+  const there = new Map<string, number[]>();
+  const onEdge = (v: number) => {
+    const key = `${P[v * 3]},${P[v * 3 + 1]},${P[v * 3 + 2]}`, all = there.get(key);
+    if (!all) there.set(key, [v]);
+    else if (!all.includes(v)) all.push(v);
+  };
   for (let i = 0; i < S; i++) {
     if ((i > 0 && keys[i - 1] === keys[i]) || (i + 1 < S && keys[i + 1] === keys[i])) continue;
     const b = keys[i] % V, a = (keys[i] - b) / V;
+    onEdge(a), onEdge(b);
     const t = around[a].find((t) => tri[t * 3] === b || tri[t * 3 + 1] === b || tri[t * 3 + 2] === b)!;
     face(tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]);
     const ex = P[b * 3] - P[a * 3], ey = P[b * 3 + 1] - P[a * 3 + 1], ez = P[b * 3 + 2] - P[a * 3 + 2];
@@ -126,17 +150,17 @@ export function simplify(P: Float32Array, index: Uint32Array, target: number, bo
     const d = -(x * P[a * 3] + y * P[a * 3 + 1] + z * P[a * 3 + 2]) / l;
     plane(a, x / l, y / l, z / l, d, l * l), plane(b, x / l, y / l, z / l, d, l * l);
   }
+  // (Not the corners of one ring drawn together to a point, as a branch's end is: those close up like any others.)
+  for (const all of there.values()) if (all.length > 1 && !all.some((a) => all.some((b) => a < b && beside(a, b)))) for (const v of all) twins[v] = all;
   for (let i = 0; i < S; i++) if (i === 0 || keys[i - 1] !== keys[i]) offer((keys[i] - (keys[i] % V)) / V, keys[i] % V);
 
   // (Which vertices are beside the one that goes, and beside the one that stays, by the number of the try.)
   const near = new Int32Array(V), shared = new Int32Array(V);
   let turn = 0;
-  while (left > target && heap.size > 0) {
-    const e = heap.pop(), u = heap.from[e], v = heap.to[e];
-    if (gone[u] || gone[v] || heap.when[e] !== stamp[u] + stamp[v]) continue;
-    // Closing it must leave a surface: the two corners' common neighbours are just those of the triangles on the edge.
+  // Closing an edge must leave a surface: the two corners' common neighbours are just those of the triangles on the edge.
+  const mayClose = (u: number, v: number): boolean => {
     turn++;
-    let on = 0, common = 0, fine = true;
+    let on = 0, common = 0;
     for (const t of around[u]) if (!dead[t]) for (let k = 0; k < 3; k++) near[tri[t * 3 + k]] = turn;
     for (const t of around[v]) if (!dead[t]) for (let k = 0; k < 3; k++) {
       const w = tri[t * 3 + k];
@@ -153,12 +177,11 @@ export function simplify(P: Float32Array, index: Uint32Array, target: number, bo
       face(a, b, c);
       const x = n[0], y = n[1], z = n[2], l = n[3];
       face(a === u ? v : a, b === u ? v : b, c === u ? v : c);
-      if (l > 0 && (n[3] < 1e-12 || x * n[0] + y * n[1] + z * n[2] < 0.25)) {
-        fine = false;
-        break;
-      }
+      if (l > 0 && (n[3] < 1e-12 || x * n[0] + y * n[1] + z * n[2] < 0.25)) return false;
     }
-    if (!fine || common !== on) continue;
+    return common === on;
+  };
+  const close = (u: number, v: number) => {
     gone[u] = 1;
     for (let k = 0; k < 10; k++) Q[v * 10 + k] += Q[u * 10 + k];
     const kept: number[] = [];
@@ -175,11 +198,21 @@ export function simplify(P: Float32Array, index: Uint32Array, target: number, bo
     }
     for (const t of around[v]) if (!dead[t]) kept.push(t);
     around[u] = [], around[v] = kept;
-    stamp[v]++;
-    turn++;
-    for (const t of kept) for (let k = 0; k < 3; k++) {
-      const w = tri[t * 3 + k];
-      if (w !== v && near[w] !== turn) near[w] = turn, offer(v, w);
+  };
+  while (left > target && heap.size > 0) {
+    const e = heap.pop(), u = heap.from[e], v = heap.to[e];
+    if (gone[u] || gone[v] || heap.when[e] !== stamp[u] + stamp[v]) continue;
+    const moves = twins[u] ? together(u, v) : [[u, v] as [number, number]];
+    if (!moves || !moves.every(([a, b]) => mayClose(a, b))) continue;
+    for (const [a, b] of moves) close(a, b);
+    const stay = twins[v] ?? [v];
+    for (const b of stay) stamp[b]++;
+    for (const b of stay) {
+      turn++;
+      for (const t of around[b]) if (!dead[t]) for (let k = 0; k < 3; k++) {
+        const w = tri[t * 3 + k];
+        if (w !== b && near[w] !== turn) near[w] = turn, offer(b, w);
+      }
     }
   }
   const out = new Uint32Array(left * 3);

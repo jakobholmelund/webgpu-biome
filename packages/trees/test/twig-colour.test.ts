@@ -32,6 +32,10 @@ test("a thin branch has its bark's colour, or its species' own", () => {
   const birch = twigOf(SCAN_LOOKS["Silver birch"]);
   assert.equal(birch.to, 0.04);
   assert.ok(luminance(birch.color!) < 0.1 * luminance(ALL_SPECIES.find((s) => s.name === "Silver birch")!.barkColor));
+  // A weeping willow's are yellow, on wood no thicker than a finger: in its bark they hung about a walker under it as black wires.
+  const willow = twigOf(SCAN_LOOKS["Weeping willow"]);
+  assert.equal(willow.to, 0.015);
+  assert.ok(luminance(willow.color!) > 2 * luminance(ALL_SPECIES.find((s) => s.name === "Weeping willow")!.barkColor));
 });
 
 test("a look's twig colour and thickness are checked", () => {

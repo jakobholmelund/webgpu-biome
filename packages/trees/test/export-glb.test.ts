@@ -153,7 +153,8 @@ test("a thin branch has its own tree's bark, a little darker, or its species' ow
     return least;
   };
   const oak = named("Oak"), grown = growCambiumTree(oak, { height: 7, crownRadius: 3, crownBase: 1.4, trunkRadius: 0.12 }, 5, undefined, { targetWoodNodes: 400 });
-  const own = darkest((await exportTreeGlb(grown, oak, { ...small, levels: [{ triangles: 9_000, cards: 3, thinnest: 0.004 }] })).file(0), /Bark/);
+  // (With triangles enough for its thinnest wood: a smaller file leaves that out first.)
+  const own = darkest((await exportTreeGlb(grown, oak, { ...small, levels: [{ triangles: 14_000, cards: 3, thinnest: 0.004 }] })).file(0), /Bark/);
   own.forEach((c) => assert.ok(Math.abs(c - TWIG_DIM) < 0.03, `an oak's ${own.map((x) => x.toFixed(2))}`));
   // (A birch's thin branches are dark purple brown under its white.)
   const dark = darkest(out.file(0), /Bark/);

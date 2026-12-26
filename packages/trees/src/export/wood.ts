@@ -13,7 +13,7 @@ import { simplify } from "./simplify.ts";
 import { type TreeWind } from "./wind.ts";
 
 /** The near wood, every twig a tube of three sides: ribbons turned to the eye are the engine's alone. */
-const SHAPE: TierShape = { dabsPerClump: 0, dabSize: 1, gather: 0, woodFrom: 0, sides: [18, 3], turn: 10, rings: [6, 2], twig: { sides: 3, rings: 1, turn: 35 }, round: true };
+const SHAPE: TierShape = { dabsPerClump: 0, dabSize: 1, gather: 0, woodFrom: 0, sides: [18, 3], turn: 10, rings: [6, 2], twig: { sides: 3, rings: 1, turn: 35 }, round: true, fitted: true };
 const TAU = Math.PI * 2;
 /** A piece of wood thinner than this share of where its bark was last fitted has it fitted anew. */
 const REFIT = 0.35;
@@ -51,9 +51,11 @@ export interface WoodPoints {
   barkRadius: Float32Array;
   node: Int32Array;
   dead: Uint8Array;
-  /** Which piece of wood each point is on (-1: in a fork's own surface), and which triangles are a fork's. */
+  /** Which piece of wood each point is on (-1: in a fork's own surface, or on a limb's foot), and how many there are. */
   piece: Int32Array;
   pieces: number;
+  /** 1 on a limb's foot, and on the wood where its edge goes under it: the two are fitted to each other to the centimetre. */
+  fitted: Uint8Array;
 }
 
 class Sets {
@@ -94,7 +96,7 @@ export function woodPoints(grown: GrownTree): WoodPoints {
     const m = N.array;
     if (x * (m[a] + m[b] + m[c]) + y * (m[a + 1] + m[b + 1] + m[c + 1]) + z * (m[a + 2] + m[b + 2] + m[c + 2]) < 0) [index[t + 1], index[t + 2]] = [index[t + 2], index[t + 1]];
   }
-  // (A fork's own surface has its points' last number under 0, and so have the rims it is sewn to: those are on a piece.)
+  // (A fork's own surface and a limb's foot have their points' last number under 0, and so have the rims they are sewn to: those are on a piece.)
   const own = (i: number) => W.array[i * 4 + 3] >= 0;
   const sets = new Sets(n);
   const onPiece = new Uint8Array(n);
@@ -110,8 +112,32 @@ export function woodPoints(grown: GrownTree): WoodPoints {
     if (!number.has(s)) number.set(s, number.size);
     piece[i] = number.get(s)!;
   }
-  const close = simplify(position, index, 0, radius.map((r) => 0.025 * r));
-  return { position, normal: N.array, index, close, centre: P.array, axis: A.array, frame: F.array, radius, along, barkRadius, node: wood.vertexNodes ?? new Int32Array(n).fill(-1), dead, piece, pieces: number.size };
+  // (Down a limb's foot, limbFoot.ts, a point's radius grows to that of the wood the limb leaves: a file thins and tints it as the limb.)
+  const thick = new Map<number, number>();
+  const around = new Sets(n);
+  for (let t = 0; t < index.length; t += 3) if (piece[index[t]] < 0 || piece[index[t + 1]] < 0 || piece[index[t + 2]] < 0) around.join(index[t], index[t + 1]), around.join(index[t + 1], index[t + 2]);
+  /** Which piece each such surface is sewn to: a foot to its limb alone, a fork to several (-1). */
+  const sewn = new Map<number, number>();
+  for (let i = 0; i < n; i++) if (piece[i] >= 0) {
+    const s = around.of(i), to = sewn.get(s);
+    thick.set(s, Math.max(thick.get(s) ?? 0, radius[i]));
+    if (to !== piece[i]) sewn.set(s, to === undefined ? piece[i] : -1);
+  }
+  const fitted = new Uint8Array(n), under: number[] = [];
+  for (let i = 0; i < n; i++) if (piece[i] < 0) {
+    const s = around.of(i), r = thick.get(s) ?? Infinity;
+    if ((sewn.get(s) ?? -1) >= 0) {
+      fitted[i] = 1;
+      if (radius[i] > r) under.push(i);
+    }
+    radius[i] = Math.min(radius[i], r);
+  }
+  // (The wood it goes under, by boxes a hand wide.)
+  const boxes = new Set<number>(), box = (x: number, y: number, z: number) => (Math.floor(x / 0.12) + 512) * 1048576 + (Math.floor(y / 0.12) + 512) * 1024 + Math.floor(z / 0.12) + 512;
+  for (const i of under) for (let k = 0; k < 27; k++) boxes.add(box(position[i * 3] + 0.12 * ((k % 3) - 1), position[i * 3 + 1] + 0.12 * ((Math.floor(k / 3) % 3) - 1), position[i * 3 + 2] + 0.12 * (Math.floor(k / 9) - 1)));
+  for (let i = 0; i < n; i++) if (piece[i] >= 0 && boxes.has(box(position[i * 3], position[i * 3 + 1], position[i * 3 + 2]))) fitted[i] = 1;
+  const close = simplify(position, index, 0, radius.map((r, i) => (fitted[i] ? Math.min(0.004, 0.025 * r) : 0.025 * r)));
+  return { position, normal: N.array, index, close, centre: P.array, axis: A.array, frame: F.array, radius, along, barkRadius, node: wood.vertexNodes ?? new Int32Array(n).fill(-1), dead, piece, pieces: number.size, fitted };
 }
 
 /** The wood no thinner than `thinnest` (radius, m), each branch drawn out to a point over its last stretch before it is cut. */
@@ -158,17 +184,19 @@ export const MEET = [0.06, 0.94] as const;
 export function woodMesh(points: WoodPoints, grown: GrownTree, style: WoodStyle, wind: TreeWind, triangles: number, thinnest: number, materials: { bark: number; upper: number; meet?: number }): GlbPrimitive[] {
   // Where so few cannot follow the wood that is asked for, the thinnest of it goes: a trunk is never spent on twigs. (Each
   // time from the whole wood again, which knows how far it has been moved, and down to as much of it as should do.)
-  const bound = points.radius.map((r) => 0.16 * r);
+  // How far its surface may move goes by the same measure: about as far as the thinnest wood left is thick, and where a
+  // limb's foot is fitted to the wood it leaves, no further than that.
+  const bound = (least: number) => points.radius.map((r, i) => Math.min(0.16 * r, 1.5 * least + 0.02 * r, points.fitted[i] ? least : Infinity));
   let { position, index } = cut(points, thinnest);
   let whole = index.length;
-  index = simplify(position, index, triangles, bound);
+  index = simplify(position, index, triangles, bound(thinnest));
   for (let least = thinnest, tops: Float32Array | null = null; index.length / 3 > triangles * 1.03 && least < 0.3; ) {
     tops ??= Float32Array.from({ length: points.close.length / 3 }, (_, t) => -Math.max(...[0, 1, 2].map((k) => points.radius[points.close[t * 3 + k]]))).sort();
     least = Math.max(least * 1.05, -tops[Math.min(tops.length - 1, Math.floor((triangles * whole) / index.length))]);
     const less = cut(points, least);
     if (less.index.length === 0) break;
     position = less.position, whole = less.index.length;
-    index = simplify(position, less.index, triangles, bound);
+    index = simplify(position, less.index, triangles, bound(least));
   }
   const { index: full, centre, axis, frame, radius, along, barkRadius, piece } = points;
   const trunk = grown.skeleton.radius[0] || grown.size.trunkRadius;
@@ -237,12 +265,13 @@ export function woodMesh(points: WoodPoints, grown: GrownTree, style: WoodStyle,
     if (!rims.has(f)) rims.set(f, new Map());
     if (!rims.get(f)!.has(piece[i])) rims.get(f)!.set(piece[i], { piece: piece[i], centre: spots(centre, i), axis: spots(axis, i), frame: spots(frame, i), radius: Math.max(1e-4, radius[i]), along: along[i] });
   }
-  /** The rim whose bark a fork's triangle takes: the one whose wood it lies nearest along. */
-  const rimOf = (t: number): Rim | undefined => {
+  /** The rim whose bark a fork's triangle takes: the one whose wood it lies nearest along. A limb's foot has but one, the limb's. */
+  const rimOf = (t: number): Rim & { foot?: boolean } | undefined => {
     // (Thinned, a corner may have moved off the fork onto its wood: any corner still on it says which it is.)
     let around: Map<number, Rim> | undefined;
     for (let k = 0; k < 3 && !around; k++) around = rims.get(forks.of(index[t + k]));
     if (!around) return undefined;
+    if (around.size === 1) return { ...[...around.values()][0], foot: true };
     const [a, b, c] = [spots(position, index[t]), spots(position, index[t + 1]), spots(position, index[t + 2])];
     const m = a.map((x, k) => (x + b[k] + c[k]) / 3);
     const n = cross(b.map((x, k) => x - a[k]), c.map((x, k) => x - a[k]));
@@ -278,7 +307,8 @@ export function woodMesh(points: WoodPoints, grown: GrownTree, style: WoodStyle,
       const q = spots(points.position, i).map((x, j) => x - from[j]);
       const side = cross(d, u);
       turn[k] = Math.atan2(dot(q, side), dot(q, u)) / TAU;
-      far[k] = rim ? rim.along + dot(q, d) : along[i];
+      // (A foot spreads nearly square to its limb: along it goes by the way over its own surface, which its points know.)
+      far[k] = rim && !(rim.foot && points.along[i] > 0) ? rim.along + dot(q, d) : along[i];
     }
     const mid = (far[0] + far[1] + far[2]) / 3;
     let round = 1;

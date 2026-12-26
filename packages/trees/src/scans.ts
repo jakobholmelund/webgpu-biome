@@ -318,7 +318,8 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own leaves, 5–8 cm on a long flattened stalk.)
   "Lombardy poplar": { bark: "poplar", leaves: "poplar", leafCm: 10, spray: "alternate" },
   // (Its own leaves, 8–15 cm and as narrow as they grow; its own netted bark.)
-  "Weeping willow": { bark: "willow", barkGrow: 1.7, leaves: "willow", leafCm: 15, leafWidth: 1.35, spray: "weeping", hang: 0.94, perSpray: 18 },
+  // (A golden one's hanging twigs are yellow, and seen by the thousand from under its crown.)
+  "Weeping willow": { bark: "willow", barkGrow: 1.7, twigColor: "#a8923f", twigCm: 3, leaves: "willow", leafCm: 15, leafWidth: 1.35, spray: "weeping", hang: 0.94, perSpray: 18 },
   // (Its own thorny flowering sprigs and knotted dark scaly bark.)
   Hawthorn: { bark: "hawthorn", barkScale: 0.75, leaves: "hawthornSprig", leafCm: 22, spray: "sprays", flowers: "#f5f0e6", flowering: HAWTHORN_FLOWERING },
   // (Its own sprigs, spines and yellow flowers, whole: a twig's end of a few of them, the flowers kept yellow.)

@@ -358,7 +358,10 @@ function sample(p: Path, station: number): number[] {
   return row;
 }
 
-export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8Array) {
+/** A piece of a limb its foot (`limbFoot`) lies on: whose foot, and how far along the piece it reaches (m). */
+export type FootHold = { limb: number; to: number };
+
+export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8Array, held?: ReadonlyMap<number, FootHold>) {
   const cuts = new Map<number, Cut>(),
     lines = new Map<number, Float64Array>(),
     junctions: Junction[] = [];
@@ -378,7 +381,8 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8
     .filter(([p, group]) => group.length >= 2 && group.includes(wood.main[p]))
     .sort(([a], [b]) => sk.radius[b] - sk.radius[a]);
   for (const [node, group] of candidates) {
-    const origin = new Vec3(sk.x[node], sk.y[node], sk.z[node]);
+    const into = wood.line[node];
+    const origin = into ? new Vec3(into[into.length - stride], into[into.length - stride + 1], into[into.length - stride + 2]) : new Vec3(sk.x[node], sk.y[node], sk.z[node]);
     const roots = [node, ...group],
       reach = roots.map((id) => Math.max(2.3 * sk.radius[node], 3.3 * sk.radius[id]));
     let ports: Port[] = [],
@@ -398,13 +402,17 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8
           if (!line || hidden.has(id)) break;
           const p = path(line),
             reserved = cuts.get(id);
-          const low = reserved?.start?.station ?? 0,
+          // (A limb's foot keeps the length it lies on, unless the fork it leaves is itself joined.)
+          const hold = incoming ? held?.get(id) : undefined;
+          const footed = hold !== undefined && !hidden.has(hold.limb) && !cuts.get(hold.limb)?.start;
+          const low = reserved?.start?.station ?? (footed ? Math.min(hold.to, p.length) : 0),
             high = reserved?.end?.station ?? p.length;
           const room = high - low;
           const next = incoming ? sk.parent[id] : wood.main[id];
           const canExtend =
             step < 4 &&
             !reserved &&
+            !footed &&
             next >= 0 &&
             !hidden.has(next) &&
             nodeState?.[next] !== 2 &&
@@ -488,6 +496,21 @@ function vec(b: Builder, key: string, i: number): Vec3 {
 
 // A smooth union of tapered limb segments supplies positions and shared surface normals.
 // At the ends reuse the actual tube vertices, including their bark and deformation attributes.
+/**
+ * The way bark runs over wood that divides, in one number, as `aWood`'s last holds it, under 0: a whole number for the
+ * way (by its angle from straight up, in 14 steps, and its bearing, in 32), and a fraction, up to 0.75, for how much of
+ * that bark is drawn there (engine.ts `vForkGrain`). A vertex's numbers are held 16-bit (half.ts): under 512 they keep
+ * quarters, and over it only halves, which lost that share on every steep fork, and its bark was drawn out in smears.
+ */
+export const GRAIN_TILTS = 14;
+export const GRAIN_BEARINGS = 32;
+export const GRAIN_FULL = 0.75;
+export function barkGrain(x: number, y: number, z: number): number {
+  const bearing = Math.round((Math.atan2(z, x) / (2 * Math.PI) + 1) * GRAIN_BEARINGS) % GRAIN_BEARINGS;
+  const tilt = Math.round((Math.acos(Math.min(1, Math.max(-1, y / (Math.hypot(x, y, z) || 1)))) / Math.PI) * GRAIN_TILTS);
+  return 1 + GRAIN_BEARINGS * tilt + bearing;
+}
+
 export function joinForkSurface(b: Builder, junction: Junction, triangles: number[]) {
   const { ports, origin } = junction;
   const ends = ports.map((p) => new Vec3(...p.row.slice(0, 3)).sub(origin));
@@ -496,9 +519,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
   // A negative aWood.w identifies local fork grain. Its integer encodes the
   // incoming tangent and its fractional part fades the projection at the rims.
   const grain = ports[0].direction.clone().negate();
-  const yaw = Math.round((Math.atan2(grain.z, grain.x) / (2 * Math.PI) + 1) * 32) % 32;
-  const elevation = Math.round((grain.y + 1) * 8);
-  const grainCode = 1 + 32 * elevation + yaw;
+  const grainCode = barkGrain(grain.x, grain.y, grain.z);
   const core = Math.max(...radii) * 0.78;
   const k = core * 0.36;
   // Match the centerline tangent at each cut. A straight capsule can meet a
@@ -646,7 +667,7 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
       const rimDistance = Math.hypot(axial, radialDistance - radii[i]);
       fade = Math.min(fade, rimDistance / (0.8 * radii[i]));
     }
-    wood[3] = -(grainCode + 0.94 * fade * fade * (3 - 2 * fade));
+    wood[3] = -(grainCode + GRAIN_FULL * fade * fade * (3 - 2 * fade));
     const center = surface.clone().addScaledVector(radial, -radius);
     const id = b.vertex({
       position: center.toArray(),
