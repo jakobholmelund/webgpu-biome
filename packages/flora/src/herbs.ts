@@ -234,13 +234,13 @@ const spire: Grower = (pen, dice, tier) => {
     if (tier === 0) pen.tube(path, (t) => 0.0062 - 0.0046 * t, "stemNettle", 6); else pen.band(tier === 2 ? [path[0], path[5]] : thinned(path, 2), (t) => 0.006 - 0.004 * t, "stemNettle");
     for (let i = 0; i < 6; i++) {
       const t = 0.07 + 0.055 * i, e = along(path, t), y = face + i * 2.4 + rnd() * 0.4, long = 0.17 - 0.021 * i;
-      if (tier === 2) break;
       pen.shade = HERB_SHADE.leaf; pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.005;
+      if (tier === 2) continue;
       pen.leaf(e.at, toward(y, 0.75), UP, { long, wide: long * 0.38, cell: "leafFoxglove", seg: tier ? 2 : 4, cols: 2, sag: 1.3, fold: 0.3 });
     }
     if (tier === 2) {
       const a = along(path, start - 0.03).at, b = path[10];
-      pen.shade = HERB_SHADE.heart; pen.tone = rnd(); pen.sway = 0.004;
+      pen.shade = HERB_SHADE.heart; pen.sway = 0.004;
       pen.card([(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2], (b[1] - a[1]) * 0.24, b[1] - a[1] + 0.02, "foxgloveSpire", a[1]);
       continue;
     }
@@ -282,14 +282,15 @@ const bramble: Grower = (pen, dice, tier) => {
       const a = pen.point(add(root, w, 0.0022), w, "stemCane", 0.5, 0.2), b = pen.point(add(root, w, -0.0022), w, "stemCane", 0.6, 0.2), t = pen.point(add(add(root, side, 0.0055), w, -0.003), w, "stemCane", 0.55, 0.3);
       pen.face(a, b, t);
     }
-    /** One leaf of three to five leaflets from `at`, held toward `y`. */
-    const leaf = (at: V3, way: V3, y: number, size: number, rnd: () => number, far: boolean, plain = tier > 0) => {
+    /** One leaf of three to five leaflets from `at`, held toward `y`. One that is left out throws its dice all the same, or the shoot at its foot would stand another way. */
+    const leaf = (at: V3, way: V3, y: number, size: number, rnd: () => number, far: boolean, plain = tier > 0, drawn = true) => {
       const five = rnd() < 0.3 && !plain, tone = rnd(), stalk = unit(add(toward(y, 0.5 + 0.5 * rnd()), way, 0.35)), joint = add(at, stalk, 0.05 * size);
+      const flat = squared(stalk, add(UP, toward(rnd() * TAU, 0), 0.4)), cell = leaflets[tone > 0.86 ? 2 : Math.floor(rnd() * 2)];
+      if (!drawn) return;
       pen.tone = tone; pen.phase = tone * 40; pen.sway = 0.01;
       if (far) { pen.shade = HERB_SHADE.leaf; pen.leaf(at, unit(add(stalk, UP, -0.25)), UP, { long: 0.34 * size, wide: 0.34 * size, cell: "brambleSpray", seg: tier ? 1 : 2, cols: 1, sag: tier ? 0 : 0.5 }); return; }
       if (tier === 0) { pen.shade = HERB_SHADE.stem; pen.band([at, joint], () => 0.0011, cane); }
       pen.shade = HERB_SHADE.leaf;
-      const flat = squared(stalk, add(UP, toward(rnd() * TAU, 0), 0.4)), cell = leaflets[tone > 0.86 ? 2 : Math.floor(rnd() * 2)];
       for (const [a, s] of five ? [[0, 1], [1.05, 0.92], [-1.05, 0.92], [2.0, 0.66], [-2.0, 0.66]] : [[0, 1], [1.3, 0.88], [-1.3, 0.88]]) {
         const dir = turned(stalk, flat, a), l = 0.083 * size * s;
         pen.leaf(add(joint, dir, a ? 0.004 : 0.014 * size), dir, flat, { long: l, wide: l * 0.72, cell, seg: plain ? 1 : 2, cols: tier ? 1 : 2, sag: 0.55, fold: 0.24, wave: tier ? 0 : 0.04 });
@@ -298,9 +299,9 @@ const bramble: Grower = (pen, dice, tier) => {
     const count = Math.floor(long / 0.09);
     for (let k = 0; k < count; k++) {
       const rnd = fork(stream), t = 0.06 + 0.93 * (k / (count - 1)), e = along(path, t), y = yaw + (k % 2 ? 1.15 : -1.15) + (rnd() - 0.5) * 0.9, size = (0.8 + 0.4 * rnd()) * (t > 0.9 ? 0.6 : 1);
-      if (tier < 2 || k % 5 === 2) leaf(e.at, e.way, y, size, rnd, tier === 2);
+      leaf(e.at, e.way, y, size, rnd, tier === 2, tier > 0, tier < 2 || k % 5 === 2);
       // (Every third joint puts out a side shoot: three more leaves, and at its end the flowers or the fruit.)
-      if (tier === 0 && k % 2) leaf(e.at, e.way, y + 2.6, 0.78 * size, fork(rnd), true);
+      if (k % 2) leaf(e.at, e.way, y + 2.6, 0.78 * size, fork(rnd), true, true, tier === 0);
       if (k % 3 !== 1 || t < 0.1) continue;
       const shoot = course(e.at, add(toward(y + 0.4, 0.75), e.way, 0.4), 0.14 + 0.16 * rnd(), 3, -0.2, rnd, 0.1), end = shoot[3], kind = rnd();
       if (tier < 2) { pen.shade = HERB_SHADE.stem; pen.tone = 0.5; pen.sway = 0; pen.band(tier ? [shoot[0], end] : shoot, () => 0.0016, cane); }
@@ -427,27 +428,30 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
       if (w && tier === 0) pen.band(twig, (t) => 0.0024 - 0.0014 * t, bark);
       pen.shade = HERB_SHADE.leaf; pen.sway = 0.009;
       // (A twig in the middle distance is one picture of a leafy twig, laid flat as the twig holds its leaves; so are a hazel's lower ones close by, and a rose has some between its leaves, to be as full as it is.)
-      const spray = tier === 1 || (!rose && tier === 0 && w % 3 === 2);
+      const laid = !rose && w % 3 === 2;
+      // (All its dice first, the same at every distance: those of its leaves, then those of its pictures.)
+      const leaves = Array.from({ length: laid ? 0 : rose ? 5 : 7 }, () => [rnd(), rnd(), rnd(), rnd(), rnd()]), sprays = [0, 1].map(() => [rnd(), rnd()]);
       // (And no fuller than its own leaves, which two whole pictures would be.)
       const full = tier ? 0.7 : 1;
-      if (tier === 2) { pen.tone = rnd(); pen.phase = pen.tone * 40; if ((w + s) % 2 === 0) pen.leaf(twig[0], add(way, UP, 0.1), add(UP, toward(pen.tone * TAU, 0), 0.5), { long: rose ? 0.44 : 0.5, wide: rose ? 0.38 : 0.48, cell: rose ? "roseSpray" : "hazelSpray", seg: 1, cols: 1 }); }
-      else if (spray) for (let k = 0; k < 2; k++) {
-        const t = rnd(); pen.tone = t; pen.phase = t * 40;
-        pen.leaf(along(twig, 0.1 + 0.4 * k).at, unit(add(way, toward(rnd() * TAU, 0.1), 0.35 * k)), add(UP, toward(t * TAU, 0), 0.35), { long: rose ? 0.3 : full * 0.31, wide: rose ? 0.21 : full * 0.29, cell: rose ? "roseSpray" : "hazelSpray", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.4, fold: 0.15 });
-      } else for (let k = 0, leaves = rose ? 5 : 7; k < leaves; k++) {
-        const e = along(twig, 0.16 + (0.84 * k) / (leaves - 1)), y = Math.atan2(e.way[2], e.way[0]) + (k === leaves - 1 ? 0 : k % 2 ? 0.95 : -0.95) + (rnd() - 0.5) * 0.4, size = 0.8 + 0.4 * rnd(), tone = rnd(), roll = rnd() * TAU, rise = 0.15 + 0.3 * rnd();
+      if (tier === 2) { pen.tone = sprays[0][0]; pen.phase = pen.tone * 40; if ((w + s) % 2 === 0) pen.leaf(twig[0], add(way, UP, 0.1), add(UP, toward(pen.tone * TAU, 0), 0.5), { long: rose ? 0.44 : 0.5, wide: rose ? 0.38 : 0.48, cell: rose ? "roseSpray" : "hazelSpray", seg: 1, cols: 1 }); }
+      else if (tier === 1 || laid) sprays.forEach(([t, r], k) => {
+        pen.tone = t; pen.phase = t * 40;
+        pen.leaf(along(twig, 0.1 + 0.4 * k).at, unit(add(way, toward(r * TAU, 0.1), 0.35 * k)), add(UP, toward(t * TAU, 0), 0.35), { long: rose ? 0.3 : full * 0.31, wide: rose ? 0.21 : full * 0.29, cell: rose ? "roseSpray" : "hazelSpray", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.4, fold: 0.15 });
+      }); else leaves.forEach((r, k) => {
+        const e = along(twig, 0.16 + (0.84 * k) / (leaves.length - 1)), y = Math.atan2(e.way[2], e.way[0]) + (k === leaves.length - 1 ? 0 : k % 2 ? 0.95 : -0.95) + (r[0] - 0.5) * 0.4, size = 0.8 + 0.4 * r[1], tone = r[2], roll = r[3] * TAU, rise = 0.15 + 0.3 * r[4];
         pen.tone = tone; pen.phase = tone * 40;
         const l = (rose ? 0.096 : 0.108) * size, out = toward(y, rise);
         pen.leaf(add(e.at, out, 0.008), out, add(UP, toward(roll, 0), rose ? 0.35 : 0.25), { long: l, wide: l * (rose ? 0.8 : 0.84), cell: rose ? "leafRose" : tone < 0.5 ? "leafHazelA" : "leafHazelB", seg: rose ? 1 : 2, cols: 2, sag: 0.75, fold: 0.22 });
-      }
-      if (rose && tier === 0) for (let k = 0; k < 2; k++) {
-        const t = rnd(); pen.tone = t; pen.phase = t * 40;
-        pen.leaf(along(twig, 0.05 + 0.4 * k).at, unit(add(way, toward(rnd() * TAU, 0.1), 0.6)), add(UP, toward(t * TAU, 0), 0.32), { long: 0.25, wide: 0.17, cell: "roseSpray", seg: 2, cols: 1, sag: 0.5 });
-      }
+      });
+      if (rose && tier === 0) sprays.forEach(([t, r], k) => {
+        pen.tone = t; pen.phase = t * 40;
+        pen.leaf(along(twig, 0.05 + 0.4 * k).at, unit(add(way, toward(r * TAU, 0.1), 0.6)), add(UP, toward(t * TAU, 0), 0.32), { long: 0.25, wide: 0.17, cell: "roseSpray", seg: 2, cols: 1, sag: 0.5 });
+      });
       if (rose && w % 3 !== 0) for (let k = 0; k < 2; k++) {
         const y = yaw + w * 2.4 + k * 2, at = add(add(tip, UP, 0.045), toward(y, 0.3), 0.035 * k), up = unit(add(UP, toward(y, 0), 0.8));
         pen.shade = HERB_SHADE.flower; pen.tone = rnd(); pen.sway = 0.004;
-        if (tier === 2) { if (!k && (w + s) % 2) pen.leaf(add(at, squared(up, UP), -0.035), squared(up, UP), up, { long: 0.075, wide: 0.075, cell: "roseFlower", seg: 1, cols: 1 }); }
+        // (Far off on the twigs that have their leaves there, or they would hang in the air.)
+        if (tier === 2) { if (!k && (w + s) % 2 === 0) pen.leaf(add(at, squared(up, UP), -0.035), squared(up, UP), up, { long: 0.075, wide: 0.075, cell: "roseFlower", seg: 1, cols: 1 }); }
         else pen.dome(at, up, 0.028, -0.01, "roseFlower", w + k, tier === 0 ? 2 : 1);
       }
     });
@@ -494,10 +498,11 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
     // (A daisy's stem hardly thins, and is drawn thicker the farther off it is: it has to be seen as long as its white flower is, or that floats.)
     const half = kind === "daisy" ? (t: number) => K.r * (1 - 0.3 * t) * [1, 1.4, 2][tier] : (t: number) => K.r * (1 - 0.55 * t);
     if (tier === 0 && K.r > 0.003) pen.tube(path, half, K.stem, 5); else pen.band(tier === 2 ? [path[0], path[6]] : tier === 1 ? thinned(path, 2) : path, half, K.stem);
-    if (tier < 2) for (let k = 0; k < K.up; k++) {
+    for (let k = 0; k < K.up; k++) {
       const t = 0.12 + (0.72 * k) / K.up, e = along(path, t), pair = kind === "campion" ? Math.floor(k / 2) * 1.57 + (k % 2) * Math.PI : k * 2.4, e2 = kind === "campion" ? along(path, 0.2 + 0.18 * Math.floor(k / 2)) : e;
       const long = K.long * (kind === "daisy" ? 0.55 : 0.72) * (1 - 0.62 * t);
       pen.shade = HERB_SHADE.leaf; pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.005;
+      if (tier === 2) continue;
       pen.leaf(e2.at, toward(yaw + pair, 0.6), UP, { long, wide: long * K.broad, cell: K.leaf, seg: tier ? 1 : 3, cols: tier ? 1 : 2, sag: 0.9, fold: 0.25 });
     }
     const top = path[6], way = along(path, 1).way;

@@ -553,15 +553,17 @@ const bamboo: Grower = (pen, dice, tier) => {
     const path = arch(foot, yaw, long, 1.55 - 0.18 * rnd(), -0.15 - 1.15 * rnd(), 12, 3.6, (rnd() - 0.5) * 0.7), thick = (at: number) => r * (1 - 0.86 * Math.min(1, at / long) ** 1.3);
     pen.shade = HERB_SHADE.stem; pen.tone = 0.12 + 0.8 * old; pen.sway = 0;
     if (tier === 2) {
+      // (What only this shape has throws dice of its own, made from the cane's number: `rnd` is for what all three have.)
+      const own = fork(() => old);
       // Far off: the upper part of every other cane (the lower ones are one picture), and two boughs to every one, each a picture of several sprays.
       if (i % 2 === 0 && i) cane(pen, [path[4], path[10]], (at) => thick(at + long / 3), "caneBamboo", 1.15, 0);
       // (Spread evenly along the canes, one in the lower and one in the upper half, and at every height on all sides.)
       const share = ((i * 7) % canes) / canes;
-      for (const t of [0.24 + 0.36 * share + 0.05 * rnd(), 0.63 + 0.33 * ((share + 0.5) % 1) + 0.04 * rnd()]) {
+      for (const t of [0.24 + 0.36 * share + 0.05 * own(), 0.63 + 0.33 * ((share + 0.5) % 1) + 0.04 * own()]) {
         // (Wider than high: the sprays lie flat, and from the side one sees them so.)
-        const wide = (1.2 + 0.55 * rnd()) * (t < 0.45 ? 0.93 : 1), high = wide * (0.5 + 0.16 * rnd());
-        pen.shade = HERB_SHADE.leaf; pen.tone = 0.55 + 0.3 * rnd() + 0.12 * old; pen.phase = rnd() * TAU; pen.sway = 0.05;
-        card(pen, along(path, t).at, wide, high, "boughBamboo", -0.5 * high, rnd() < 0.5);
+        const wide = (1.2 + 0.55 * own()) * (t < 0.45 ? 0.93 : 1), high = wide * (0.5 + 0.16 * own());
+        pen.shade = HERB_SHADE.leaf; pen.tone = 0.55 + 0.3 * own() + 0.12 * old; pen.phase = own() * TAU; pen.sway = 0.05;
+        card(pen, along(path, t).at, wide, high, "boughBamboo", -0.5 * high, own() < 0.5);
       }
       continue;
     }
