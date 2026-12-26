@@ -375,7 +375,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const gleam = a2.div(dd.mul(dd)).mul(fresnel).div(ndv.mul(float(1).sub(kk)).add(kk).mul(straight.mul(float(1).sub(kk)).add(kk)).mul(4));
       lit.addAssign(uSunTint.mul(min(gleam, 6)).mul(straight).mul(deepShade).mul(past).mul(float(1).sub(moss.mul(0.8))));
       const mirror = reflect(view.negate(), n), glance = float(0.04).add(pow(float(1).sub(ndv), 5).mul(0.96)).mul(max(film.mul(0.85), shine.mul(0.8).mul(float(1).sub(max(lichen, bed)))).add(0.06));
-      lit.addAssign(mix(vec3(0.05, 0.06, 0.03), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(float(1).sub(moss)));
+      lit.addAssign(mix(mix(vec3(0.05, 0.06, 0.03), vec3(0.030, 0.028, 0.026), shine), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(float(1).sub(moss)));
       const tinted = world.tint ? lit.mul(world.tint(xz)) : lit;
       return vec4(world.air ? world.air(tinted as unknown as Vec3, at as unknown as Vec3) : tinted, 1);
     })() as unknown as Vec4;
