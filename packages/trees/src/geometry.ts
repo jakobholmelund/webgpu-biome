@@ -17,7 +17,7 @@ import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
 import { shootAtClump } from "./canopy.ts";
-import { type CambiumNativeData, type GrownTree } from "./tree.ts";
+import { type CambiumNativeData, type GrownTree, type TreeGrafts } from "./tree.ts";
 
 /** How each distance draws a tree. */
 export interface TierShape {
@@ -577,6 +577,65 @@ export function woodLines(tree: GrownTree, shape: TierShape): WoodLines {
   return lines;
 }
 
+/** How far a spray's leaves stand from its own twig (metres), and how far clear of them a branch may end (of the height). */
+const LEAF_REACH = 0.15;
+const END_CLEAR = 0.005;
+/** The side of the cells the sprays are looked up in (metres): about as long as a spray. */
+const LEAF_CELL = 1.5;
+
+/**
+ * Which pieces to draw past where a tree's thin wood is left off at middle distance, so that no branch is seen to
+ * end in the open: one whose last piece kept (`kept`) stands clear of every spray goes on, along its longest way
+ * (`support`), until it is among leaves. (Leaves mostly hide such an end; a gum's hang away from it.)
+ */
+function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean): Uint8Array {
+  const sk = tree.skeleton;
+  const n = sk.count;
+  const goesOn = new Uint8Array(n);
+  const next = new Int32Array(n).fill(-1);
+  for (let i = 1; i < n; i++) {
+    const p = sk.parent[i];
+    if (p < 0) continue;
+    if (kept(i)) goesOn[p] = 1;
+    else if (tree.nodeState?.[i] !== 2 && (next[p] < 0 || support[i] > support[next[p]])) next[p] = i;
+  }
+  // (Each spray in every cell its leaves reach, so that an end asks only the sprays of its own cell.)
+  const clear = LEAF_REACH + END_CLEAR * tree.size.height;
+  const cellOf = (v: number) => Math.floor(v / LEAF_CELL) + 512;
+  const cells = new Map<number, number[]>();
+  for (let k = 0; k < sprays.count; k++) {
+    const L = sprays.scale[k];
+    const [x0, y0, z0] = [sprays.x[k], sprays.y[k], sprays.z[k]];
+    const [x1, y1, z1] = [x0 + L * sprays.dx[k], y0 + L * sprays.dy[k], z0 + L * sprays.dz[k]];
+    for (let x = cellOf(Math.min(x0, x1) - clear); x <= cellOf(Math.max(x0, x1) + clear); x++) {
+      for (let y = cellOf(Math.min(y0, y1) - clear); y <= cellOf(Math.max(y0, y1) + clear); y++) {
+        for (let z = cellOf(Math.min(z0, z1) - clear); z <= cellOf(Math.max(z0, z1) + clear); z++) {
+          const key = (x * 1024 + y) * 1024 + z;
+          const cell = cells.get(key);
+          if (cell) cell.push(k);
+          else cells.set(key, [k]);
+        }
+      }
+    }
+  }
+  const amongLeaves = (i: number) => {
+    for (const k of cells.get((cellOf(sk.x[i]) * 1024 + cellOf(sk.y[i])) * 1024 + cellOf(sk.z[i])) ?? []) {
+      const x = sk.x[i] - sprays.x[k];
+      const y = sk.y[i] - sprays.y[k];
+      const z = sk.z[i] - sprays.z[k];
+      const f = Math.min(sprays.scale[k], Math.max(0, x * sprays.dx[k] + y * sprays.dy[k] + z * sprays.dz[k]));
+      if (Math.hypot(x - f * sprays.dx[k], y - f * sprays.dy[k], z - f * sprays.dz[k]) <= clear) return true;
+    }
+    return false;
+  };
+  const on = new Uint8Array(n);
+  for (let end = 1; end < n; end++) {
+    if (!kept(end) || goesOn[end]) continue;
+    for (let i = end; next[i] >= 0 && !amongLeaves(i); i = next[i]) on[next[i]] = 1;
+  }
+  return on;
+}
+
 function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const sk = tree.skeleton;
   const n = sk.count;
@@ -604,8 +663,10 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       support[p] = Math.max(support[p], support[i]);
     }
   }
-  const drawn = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
+  const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
     (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
+  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept) : undefined;
+  const drawn = (i: number) => kept(i) || (i >= 0 && on?.[i] === 1);
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {

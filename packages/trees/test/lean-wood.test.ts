@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { createTrees } from "../src/engine.ts";
-import { type Pieces, TIER_SHAPES, type TierShape, leanRings, woodPieces } from "../src/geometry.ts";
+import { type Pieces, TIER_SHAPES, type TierShape, leanRings, woodLines, woodPieces } from "../src/geometry.ts";
 import { growTree } from "../src/grow.ts";
 import { growCambiumTree } from "../src/cambium.ts";
 import { ALL_SPECIES } from "../src/species.ts";
@@ -108,6 +108,42 @@ for (const name of ["Oak", "Silver birch", "Spruce", "Shrub"]) {
     assert.equal(TIER_SHAPES[0].lean, undefined);
   });
 }
+
+test("no branch is seen to end in the open: where its thin end is left off, it goes on until it is among leaves", () => {
+  /** Of the wood drawn at middle distance, the live ends further from every spray than its leaves reach. */
+  const open = (g: GrownTree, sprays: NonNullable<GrownTree["grafts"]>) => {
+    const sk = g.skeleton;
+    const { line } = woodLines(g, MID);
+    const goesOn = new Set(line.flatMap((l, i) => (l ? [sk.parent[i]] : [])));
+    let ends = 0;
+    let bare = 0;
+    line.forEach((l, i) => {
+      if (!l || goesOn.has(i) || g.nodeState?.[i] === 2) return;
+      ends++;
+      let near = Infinity;
+      for (let k = 0; k < sprays.count; k++) {
+        const x = [sk.x[i] - sprays.x[k], sk.y[i] - sprays.y[k], sk.z[i] - sprays.z[k]];
+        const d = [sprays.dx[k], sprays.dy[k], sprays.dz[k]];
+        const f = Math.min(sprays.scale[k], Math.max(0, x[0] * d[0] + x[1] * d[1] + x[2] * d[2]));
+        near = Math.min(near, Math.hypot(x[0] - f * d[0], x[1] - f * d[1], x[2] - f * d[2]));
+      }
+      if (near > 0.15 + 0.005 * g.size.height + 1e-6) bare++;
+    });
+    return { ends, bare };
+  };
+  for (const name of ["Eucalyptus", "Oak"]) {
+    const sp = named(name);
+    const g = growCambiumTree(sp, sizeOf(sp), 7);
+    // (Without its sprays to go by, it is drawn as far as its size alone says.)
+    const blind = { ...g, grafts: undefined };
+    const [was, is] = [open(blind, g.grafts!), open(g, g.grafts!)];
+    const [less, more] = [blind, g].map((x) => woodPieces([x], MID, false, false).index.length / 3);
+    console.log(`open ends ${name}: ${was.bare} of ${was.ends} by its size alone, ${is.bare} now, for ${more - less} triangles over ${less}`);
+    assert.ok(was.bare > 0);
+    assert.equal(is.bare, 0);
+    assert.ok(more < less * 1.25);
+  }
+});
 
 test("another grower's tree and a palm are drawn at middle distance with every ring, as tubes", () => {
   const others: GrownTree[] = ["Oak", "Spruce", ALL_SPECIES.find((s) => s.architecture === "palm")!.name].map((n) => growTree(named(n), sizeOf(named(n)), 3));

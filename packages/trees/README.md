@@ -1885,6 +1885,9 @@ above), so none is left out for that. So:
   that height. Limbs under 0.006 of it in radius are ribbons, thicker ones
   tubes of five sides, and of seven from 0.014. Every branch is still drawn:
   one left out shows on a bare tree. That leaves about 1,100 of the 3,000.
+  Of a thin branch the last twentieth of the height is left off, as leaves
+  hide it; where none would, it is drawn on until it is among them
+  (`outToLeaves`).
 - **The near wood is in bands by thickness** (`WOOD_BANDS`: 16 mm and up,
   6 to 16, under 6, as grown), each variant's triangles laid out thickest
   first and its vertices in the order they are first used. The cull pass puts
