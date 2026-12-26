@@ -6,7 +6,7 @@
 // Plain arithmetic, no three.
 
 import { decode } from "./decode.ts";
-import { type Pieces, TIER_SHAPES, aloneAt, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { type Pieces, aloneAt, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { growTree } from "./grow.ts";
 import { type LightVolume, bakeLight } from "./light.ts";
 import { ALPHA_CUT, type Pixels, coverageMips } from "./mips.ts";
@@ -49,10 +49,11 @@ export interface GrownVariant {
   wood?: VariantWood;
 }
 
-/** Which variant a job's is among them all, and whether trees grow their own roots: what its wood is built for. */
+/** Which variant a job's is among them all, whether trees grow their own roots, and whether they are drawn in the realistic look (`tierShapesOf`): what its wood is built for. */
 export interface WoodFor {
   v: number;
   ownRoots: boolean;
+  real: boolean;
 }
 
 /** A palm atlas's mips (`coverageMips`) and its cells' mean colours (linear). */
@@ -172,8 +173,9 @@ export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor): Gr
 /** A grown variant's wood at each distance, built alone at its number. */
 export function variantWoodOf(grown: GrownTree, wood: WoodFor): VariantWood {
   const alone = aloneAt(grown, wood.v);
-  const near = splitNearWoodPieces(alone, TIER_SHAPES[0], wood.ownRoots);
-  return { ...near, mid: woodPieces(alone, TIER_SHAPES[1], wood.ownRoots, false), far: woodPieces(alone, TIER_SHAPES[2], wood.ownRoots, false) };
+  const shapes = tierShapesOf(wood.real);
+  const near = splitNearWoodPieces(alone, shapes[0], wood.ownRoots);
+  return { ...near, mid: woodPieces(alone, shapes[1], wood.ownRoots, false), far: woodPieces(alone, shapes[2], wood.ownRoots, false) };
 }
 
 /**

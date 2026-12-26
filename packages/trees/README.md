@@ -1336,7 +1336,14 @@ upper crowns to Rautiainen's exponents.
   is a ribbon turned to the eye, two vertices a ring, as wide as a round
   twig and lit as one (see *What the wood costs*). A limb starts inside its parent and bends out of it,
   flaring where it leaves (its collar); a fork starts back along its
-  parent, and the two part as one divides. Where a limb leaves, its
+  parent, and the two part as one divides. In the realistic look a Cambium
+  tree's limb of 3 cm and more in radius has a foot instead
+  (`limbFoot.ts`): its first rings lie on the surface of the wood it leaves,
+  whatever its shape there, and rise off it in a hollow sweep; and a trunk
+  that ends in its limbs opens into them and closes over between them. (The
+  drawn looks paint bark along each limb right to its end, and keep the
+  collar, which flares into that wood; only a trunk's end has none, for
+  there the limbs start inside it as in the realistic look.) Where a limb leaves, its
   surface is lit and furrowed as its parent's is, easing to its own: two
   tubes meet in a crease, and lit as one they read as one wood. A trunk
   stands on four to six buttresses, gone by breast height, and every end

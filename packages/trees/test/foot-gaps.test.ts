@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TIER_SHAPES, splitNearWoodPieces } from "../src/geometry.ts";
+import { splitNearWoodPieces, tierShapesOf } from "../src/geometry.ts";
 import { ALL_SPECIES, growCambiumTree } from "../src/index.ts";
 
 /** The highest point on the centre line of each separate tube in a mesh. */
@@ -21,13 +21,15 @@ function tubeTops(position: ArrayLike<number>, index: ArrayLike<number>): number
 test("a trunk that forks low has no slice of sky through its far foot", () => {
   const sp = ALL_SPECIES.find((s) => s.name === "California sycamore")!, f = 11 / sp.height;
   const tree = growCambiumTree(sp, { height: 11, crownRadius: sp.crownRadius * f, crownBase: sp.crownBase * f, trunkRadius: sp.trunkRadius * f }, 1);
-  const { footClose, footFar } = splitNearWoodPieces([tree], TIER_SHAPES[0]);
-  const topsOf = (p: typeof footFar) => tubeTops(p.attributes.position.array, p.index);
-  // (Where each tube ends, not only what points there are: the next tube starts at the very point one stopped short of.)
-  const tops = topsOf(footClose), far = topsOf(footFar);
-  assert.ok(tops.length > 1, "this tree's trunk forks inside its foot");
-  for (const [x, y, z] of tops) {
-    const near = Math.min(...far.map((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z)));
-    assert.ok(near < 0.02, `the far foot stops ${near.toFixed(2)} m short, ${y.toFixed(2)} m up`);
+  for (const real of [false, true]) {
+    const { footClose, footFar } = splitNearWoodPieces([tree], tierShapesOf(real)[0]);
+    const topsOf = (p: typeof footFar) => tubeTops(p.attributes.position.array, p.index);
+    // (Where each tube ends, not only what points there are: the next tube starts at the very point one stopped short of.)
+    const tops = topsOf(footClose), far = topsOf(footFar);
+    assert.ok(tops.length > 1, "this tree's trunk forks inside its foot");
+    for (const [x, y, z] of tops) {
+      const near = Math.min(...far.map((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z)));
+      assert.ok(near < 0.02, `the far foot stops ${near.toFixed(2)} m short, ${y.toFixed(2)} m up`);
+    }
   }
 });

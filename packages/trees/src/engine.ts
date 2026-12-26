@@ -65,7 +65,7 @@ import {
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
-import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
+import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
@@ -103,6 +103,7 @@ import {
   unpackFeet,
 } from "./foot.ts";
 import { BONE_RIG_VEC4_STRIDE, DEFAULT_MAX_TREE_BONES, type TreeBoneRig, type VariantLookup, bindPiecesToBoneRig, boneRigLookups, buildTreeBoneRig, packVariantBoneRig } from "./skeletonRig.ts";
+import { GRAIN_BEARINGS, GRAIN_FULL, GRAIN_TILTS } from "./joinedForks.ts";
 import { IMPOSTOR_COLLAR, IMPOSTOR_GUTTER, type ImpostorOptions, impostorBounds, impostorLayout } from "./impostor.ts";
 import { HIZ_BASE_H, HIZ_BASE_W, HIZ_MAX_UINT, type OcclusionMode, OCCLUSION_MODES, hizLayout } from "./hiz.ts";
 import { VIS_DEPTH_MAX, VIS_ID_BITS, VIS_ID_MAX, VIS_MICRO_MAX, VIS_PATCH_SIZE, VIS_TILE_SIZE } from "./visibility.ts";
@@ -1871,7 +1872,7 @@ async function grownAndPut(
         return out;
       })()
     : (async () => {
-        const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots }, keep }));
+        const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, keep }));
         const cookedHits: (GrownVariant | null)[] = cookedByKey
           ? variants.map((v) => {
               const hit = cookedByKey.get(shapeKeyOf(options, v));
@@ -1890,7 +1891,7 @@ async function grownAndPut(
         // (A cooked tree comes grown and lit, and only its wood is to build: seconds for a course's shapes, so in the workers
         // too, or here a shape at a turn. Built with the rest put together, it would hold the page for all of it.)
         const work = kept.map((k, i): Job | null =>
-          !k ? ({ ...jobs[i], keep: keep ? "put" : false } as Job) : k.wood ? null : { kind: "wood", grown: k.grown, wood: { v: i, ownRoots: pre.globalOwnRoots }, keep: false },
+          !k ? ({ ...jobs[i], keep: keep ? "put" : false } as Job) : k.wood ? null : { kind: "wood", grown: k.grown, wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, keep: false },
         );
         // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
         let left = work.filter((w) => w).length;
@@ -2160,21 +2161,22 @@ function buildVariantFoliageAndWood(params: {
   const foliageNoDabsFar = setup.useCambiumTwigs
     ? grown.map((g, v) => isPalm[v] || (!g.palm && (g.cambium?.twigs.count ?? 0) > 0))
     : isPalm;
-  const dabSets: Pieces[] = TIER_SHAPES.map((s, t) =>
+  const shapes = tierShapesOf(real);
+  const dabSets: Pieces[] = shapes.map((s, t) =>
     real && t === 0
-      ? cardPieces(foliageGrown, 12, 0.8, foliageNoDabs, fixedCards, undefined, cushioned, undefined, true)
+      ? cardPieces(foliageGrown, 12, 0.8, foliageNoDabs, fixedCards, undefined, cushioned, undefined, true, undefined, shapes[0])
       : real && t === 1
-        ? cardPieces(foliageGrown, 4, 1.06, foliageNoDabs, undefined, midRises, cushioned, midSizes, false, setup.shared ? fixedCards : undefined)
+        ? cardPieces(foliageGrown, 4, 1.06, foliageNoDabs, undefined, midRises, cushioned, midSizes, false, setup.shared ? fixedCards : undefined, shapes[0])
         : lobed
           ? withLobes(dabPieces(foliageGrown, s, "leaves", t <= 1 ? foliageNoDabs : foliageNoDabsFar), lobes)
           : dabPieces(foliageGrown, s, "leaves", foliageNoDabsFar),
   );
-  const frondSets: Pieces[] = TIER_SHAPES.map((_, t) => palmPieces(grown, t));
-  const sheetSets: Pieces[] = TIER_SHAPES.map((_, t) => {
-    const p = sheetPieces(foliageGrown, t <= 1 ? sheetKinds : sheetKinds.map(() => -1), t === 1);
+  const frondSets: Pieces[] = shapes.map((_, t) => palmPieces(grown, t));
+  const sheetSets: Pieces[] = shapes.map((_, t) => {
+    const p = sheetPieces(foliageGrown, t <= 1 ? sheetKinds : sheetKinds.map(() => -1), t === 1, shapes[0]);
     return lobed ? withLobes(p, lobes) : p;
   });
-  const strokeSets: Pieces[] = TIER_SHAPES.map((s) => dabPieces(grown, s, "stroke"));
+  const strokeSets: Pieces[] = shapes.map((s) => dabPieces(grown, s, "stroke"));
   const joinWood = (parts: Pieces[]): Pieces => {
     if (forDrawing) {
       const { pieces, drawn } = joinedForDrawing(parts, boneRigs, rigLookups, halfVertices);
@@ -2185,8 +2187,8 @@ function buildVariantFoliageAndWood(params: {
   };
   const nearWood = builtWood
     ? { upper: joinWood(builtWood.map((w) => w.upper)), footClose: joinWood(builtWood.map((w) => w.footClose)), footFar: joinWood(builtWood.map((w) => w.footFar)) }
-    : splitNearWoodPieces(grown, TIER_SHAPES[0], globalOwnRoots);
-  const woodSets: Pieces[] = TIER_SHAPES.map((s, t) =>
+    : splitNearWoodPieces(grown, shapes[0], globalOwnRoots);
+  const woodSets: Pieces[] = shapes.map((s, t) =>
     t === 0 ? nearWood.upper : builtWood ? joinWood(builtWood.map((w) => (t === 1 ? w.mid : w.far))) : woodPieces(grown, s, globalOwnRoots, false),
   );
   for (const w of builtWood ?? []) for (const p of [w.upper, w.footClose, w.footFar, w.mid, w.far]) letGoOfPieces(p);
@@ -5878,8 +5880,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       let forkNormHeight: Float | null = null;
       if (vFork) {
         // A branch divides its cylindrical bark chart at the crotch. Lay the
-        // same scan in one rest-space frame across that divide, fading at the rims,
-        // and add a subtle compressed axillary bark-ridge crease across the saddle.
+        // same scan in one rest-space frame across that divide, fading at the rims:
+        // as light as the bark either side of it (darkened, a limb stood in a dark patch).
         const p = vFork.xyz;
         const px = dFdx(p).toVar(), py = dFdy(p).toVar();
         const area = abs(cross(px, py)), squared = area.mul(area);
@@ -5895,8 +5897,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const nF = photoN(vec2(p.y, p.z.negate()), vec2(px.y, px.z.negate()), vec2(py.y, py.z.negate()));
           const nS = photoN(vec2(p.x, p.z.negate()), vec2(px.x, px.z.negate()), vec2(py.x, py.z.negate()));
           const nE = photoN(p.xy, px.xy, py.xy);
-          const crease = float(1).sub(smoothstep(float(0.45), float(0.92), vFork.w).mul(0.22));
-          corrected.assign(mix(grain, front.mul(weights.x).add(side.mul(weights.y)).add(end.mul(weights.z)).mul(crease), vFork.w));
+          corrected.assign(mix(grain, front.mul(weights.x).add(side.mul(weights.y)).add(end.mul(weights.z)), vFork.w));
           forkH.assign(nF.mul(weights.x).add(nS.mul(weights.y)).add(nE.mul(weights.z)));
         });
         grain = corrected;
@@ -6364,14 +6365,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       let vFork: Vec4 | null = null;
       if (grown.some(tree => tree.joinedForks)) {
         const packed = max(aWood.w.negate(), float(0));
+        // (`barkGrain`: which way the bark runs, by its tilt and its bearing.)
         const code = max(floor(packed).sub(1), float(0));
-        const yaw = mod(code, 32).mul(2 * Math.PI / 32);
-        const dy = floor(code.div(32)).div(8).sub(1);
-        const horizontal = sqrt(max(float(0), float(1).sub(dy.mul(dy))));
-        const axis = vec3(cos(yaw).mul(horizontal), dy, sin(yaw).mul(horizontal));
+        const yaw = mod(code, GRAIN_BEARINGS).mul((2 * Math.PI) / GRAIN_BEARINGS);
+        const tilt = floor(code.div(GRAIN_BEARINGS)).mul(Math.PI / GRAIN_TILTS);
+        const horizontal = sin(tilt);
+        const axis = vec3(cos(yaw).mul(horizontal), cos(tilt), sin(yaw).mul(horizontal));
         const across = vec3(sin(yaw).negate(), 0, cos(yaw));
         const rest = positionGeometry.add(aRadial.xyz.mul(aRadial.w));
-        vFork = varying(vec4(dot(rest, across), dot(rest, cross(axis, across)), dot(rest, axis), fract(packed)), "vForkGrain");
+        vFork = varying(vec4(dot(rest, across), dot(rest, cross(axis, across)), dot(rest, axis), min(fract(packed).div(GRAIN_FULL), float(1))), "vForkGrain");
       }
       let vCbVol: Vec4 | null = null;
       let vCbSunW: Vec4 | null = null;
@@ -9875,7 +9877,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       for (const m of [...materials, rootState.mat, impMat, ...(bakeState ? new Set(bakeState.entries.map((e) => e.mat)) : []), ...(visState ? [visState.mat] : [])]) letGoOfNodes(m);
     },
   };
-  WOOD_CPU_STATES.set(out, { N, treeData, variantData, grown, ownRoots: globalOwnRoots, built: new Map() });
+  WOOD_CPU_STATES.set(out, { N, treeData, variantData, grown, ownRoots: globalOwnRoots, near: tierShapesOf(real)[0], built: new Map() });
   return out;
 }
 
@@ -9891,6 +9893,8 @@ const WOOD_CPU_STATES = new WeakMap<
     /** The variants grown, whose near wood is built again when asked (as the workers build it, a variant alone). */
     grown: readonly GrownTree[];
     ownRoots: boolean;
+    /** What its near wood is drawn as. */
+    near: TierShape;
     /** The near wood built of the last variants asked (`NEAR_WOOD_KEPT`), by variant, last asked last. */
     built: Map<number, { upper: Pieces; footClose: Pieces }>;
   }
@@ -9901,7 +9905,7 @@ function nearWoodOf(state: NonNullable<ReturnType<typeof WOOD_CPU_STATES.get>>, 
   let got = state.built.get(v);
   if (got) state.built.delete(v);
   else {
-    const near = splitNearWoodPieces(aloneAt(state.grown[v], v), TIER_SHAPES[0], state.ownRoots);
+    const near = splitNearWoodPieces(aloneAt(state.grown[v], v), state.near, state.ownRoots);
     got = { upper: near.upper, footClose: near.footClose };
   }
   state.built.set(v, got);
