@@ -31,7 +31,7 @@ pnpm install
 pnpm dev
 ```
 
-Open `/lab/` in a WebGPU-capable browser. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
+Open `/` in a WebGPU-capable browser for the front page: four places to walk in (`/lab/grove.html`), the studio that hands out trees, plants and rocks as files (`/lab/studio.html`) and the ground maker (`/lab/ground.html`). `/lab/` is the lab itself. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
 
 ## From the libraries to a recipe
 

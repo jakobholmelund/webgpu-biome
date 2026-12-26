@@ -56,6 +56,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
+        front: resolve(import.meta.dirname, "index.html"),
         lab: resolve(import.meta.dirname, "lab/index.html"),
         gallery: resolve(import.meta.dirname, "lab/gallery.html"),
         grove: resolve(import.meta.dirname, "lab/grove.html"),

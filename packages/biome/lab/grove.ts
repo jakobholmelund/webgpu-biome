@@ -62,12 +62,13 @@ const finish = createFinish(renderer, { scene: grove.scene, camera, shade: grove
 let yaw = 0, pitch = 0;
 const at = new THREE.Vector2(), step = new THREE.Vector2();
 const asked = Number(query.get("view"));
-const stand = (n: number | readonly number[]) => {
+/** Stands at one of the place's views, or at [x, z, towards x, towards z, degrees up]. `cut: false` is a step of a walk: the picture goes on from the last. */
+const stand = (n: number | readonly number[], cut = true) => {
   const [x, z, tx, tz, up] = typeof n === "number" ? place.views[(n - 1 + place.views.length) % place.views.length] : n;
   at.set(x, z);
   yaw = Math.atan2(x - tx, z - tz);
   pitch = (up * Math.PI) / 180;
-  finish.jumped();
+  if (cut) finish.jumped();
 };
 stand(asked || 1);
 Object.assign(report, { stand, at, turn: (by: number) => { yaw += by; } });
