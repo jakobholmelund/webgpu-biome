@@ -114,9 +114,10 @@ const poppy: Grower = (pen, dice, tier) => {
     const path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.22 + 0.2 * rnd()), high, 8, 0.3, rnd, 0.1), lean = rnd() * TAU, tone = rnd();
     if (kind === 1) { const e = along(path, 1), top = path[8], out = toward(lean, 0); for (const [far, up] of [[0.0035, 0.0075], [0.0095, 0.012], [0.0165, 0.0115], [0.022, 0.006], [0.0245, -0.002], [0.025, -0.011]]) path.push(add(add(top, out, far), e.way, up)); }
     stalk(pen, path, 0.0016, 0.0011, "stemPoppy", tier);
-    if (tier < 2) for (let k = 0; k < 3; k++) {
-      const e = along(path, 0.1 + 0.16 * k + 0.05 * rnd()), long = 0.1 - 0.022 * k;
-      part(pen, LEAF, rnd(), 0.004);
+    for (let k = 0; k < 3; k++) {
+      const e = along(path, 0.1 + 0.16 * k + 0.05 * rnd()), long = 0.1 - 0.022 * k, own = rnd();
+      if (tier === 2) continue;
+      part(pen, LEAF, own, 0.004);
       pen.leaf(e.at, unit(add(toward(yaw + 1.2 + k * 2.4, 0.4), e.way, 0.5)), UP, { long, wide: long * 0.5, cell: k ? "poppyLeafB" : "poppyLeafA", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.9, fold: 0.25 });
     }
     const top = path[path.length - 1], n = unit(add(along(path, 1).way, toward(lean, 0), 0.15 + 0.55 * rnd())), size = 0.88 + 0.26 * rnd(), spin = rnd() * TAU;
@@ -227,7 +228,7 @@ const lupin: Grower = (pen, dice, tier) => {
       if (!tier) stalk(pen, arm, 0.0014, 0.0011, "stemPoppy", tier);
       umbrella(arm[2], unit(add(UP, toward(y, 0), 0.5)), 0.066 - 0.008 * k, own, true);
     }
-    if (tier) { part(pen, FLOWER, rnd() * 0.5, 0.003); spireOf(pen, path, start, "lupinSpire", tier === 1 ? [[-0.04, 0.31, 0, 0.33, long * 0.2], [0.31, 0.67, 0.33, 0.67, long * 0.2], [0.67, 1.02, 0.67, 1, long * 0.2]] : [[-0.04, 1.02, 0, 1, long * 0.2]]); continue; }
+    if (tier) { part(pen, FLOWER, 0.3, 0.003); spireOf(pen, path, start, "lupinSpire", tier === 1 ? [[-0.04, 0.31, 0, 0.33, long * 0.2], [0.31, 0.67, 0.33, 0.67, long * 0.2], [0.67, 1.02, 0.67, 1, long * 0.2]] : [[-0.04, 1.02, 0, 1, long * 0.2]]); continue; }
     // (Its stem goes on to the tip, beside that picture and not in it: what is left before and after the flowers.)
     stalk(pen, [path[bare], ...path.slice(bare + 1, 8).map((p) => add(p, toward(yaw + 2, 0), 0.0032)), along(path, 0.955).at], 0.0024, 0.0012, "stemPoppy", tier);
     // (Their picture stands behind them and turns to the eye, so that there is no looking through between them.)
@@ -273,10 +274,11 @@ const fireweed: Grower = (pen, dice, tier) => {
       pen.leaf(e.at, unit(add(e.way, toward(y, 0), 1.1 + 0.6 * own())), UP, { long, wide: long * [0.19, 0.3, 0.6][tier], cell: "fireweedLeaf", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.95, fold: 0.3 });
     }
     if (tier) {
-      part(pen, FLOWER, rnd() * 0.5, 0.004);
+      // (No dice here: the near spire has thrown none for this, and theirs would no longer be the same plant.)
+      part(pen, FLOWER, 0.3, 0.004);
       // (The photographed spire has few flowers open and long pods below them: the flowers are there twice, or they would fill a third of it.)
       spireOf(pen, path, start, "fireweedSpire", tier === 1 ? [[0, 0.12, 0.02, 0.28, 0.1], [0.12, 0.4, 0.28, 0.66, 0.1], [0.4, 0.68, 0.42, 0.66, 0.09], [0.68, 1.01, 0.66, 1, span * 0.3]] : [[0.06, 0.68, 0.3, 0.66, 0.096], [0.68, 1.01, 0.66, 1, span * 0.3]]);
-      for (let k = 0; k < (tier === 1 ? 5 : 2); k++) { const e = along(path, start + (1 - start) * (0.1 + k * (tier === 1 ? 0.16 : 0.36))); part(pen, SEED, 0.1 + 0.6 * rnd(), 0.004); pen.card(e.at, span * 0.24, span * 0.24, "fireweedSilk", -span * 0.03); }
+      for (let k = 0; k < (tier === 1 ? 5 : 2); k++) { const e = along(path, start + (1 - start) * (0.1 + k * (tier === 1 ? 0.16 : 0.36))); part(pen, SEED, 0.1 + 0.6 * ((yaw + k * 0.618) % 1), 0.004); pen.card(e.at, span * 0.24, span * 0.24, "fireweedSilk", -span * 0.03); }
       continue;
     }
     const on = (f: number) => along(path, start + (1 - start) * f), flowers = 26, buds = 12;
@@ -545,7 +547,7 @@ const marshMarigold: Grower = (pen, dice, tier) => {
   }
   for (let s = 0; s < 5; s++) {
     const rnd = fork(dice), yaw = turn + 0.5 + s * 1.26, foot = 0.01 + 0.035 * rnd(), path = course([Math.cos(yaw) * foot, 0, Math.sin(yaw) * foot], toward(yaw, 0.7 + 0.5 * rnd()), 0.17 + 0.07 * rnd(), 5, 0.75, rnd, 0.12), ends: V3[][] = [path];
-    for (const t of [0.5, 0.72]) { const e = along(path, t), y = yaw + (t < 0.6 ? 1.2 : -1.1) + rnd() * 0.5; ends.push(course(e.at, unit(add(e.way, toward(y, 0.3), 0.8)), 0.055 + 0.04 * rnd(), 3, 0.35, rnd, 0.08)); if (tier < 2) { const own = fork(rnd); blade(add(e.at, e.way, 0.004), toward(y + 0.5, 0.3), 0.045, own); } }
+    for (const t of [0.5, 0.72]) { const e = along(path, t), y = yaw + (t < 0.6 ? 1.2 : -1.1) + rnd() * 0.5; ends.push(course(e.at, unit(add(e.way, toward(y, 0.3), 0.8)), 0.055 + 0.04 * rnd(), 3, 0.35, rnd, 0.08)); const own = fork(rnd); if (tier < 2) blade(add(e.at, e.way, 0.004), toward(y + 0.5, 0.3), 0.045, own); }
     stalk(pen, tier === 2 ? [path[0], path[5]] : path, 0.0024, 0.0014, "stemDaffodil", tier);
     ends.forEach((end, k) => {
       const own = fork(rnd), top = end[end.length - 1], n = unit(add(add(UP, along(end, 1).way, 0.4), toward(own() * TAU, 0), 0.5 * own())), size = 0.0215 * (0.85 + 0.3 * own()), tone = 0.02 + 0.8 * own(), spin = own() * TAU, open = own();
