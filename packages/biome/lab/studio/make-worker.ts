@@ -3,7 +3,7 @@
 
 import { PLAIN_FLORA_SPECIES } from "webgpu-flora";
 import { type CookedTreesPack, type GrownTree, exportTreeGlb, growCambiumTree } from "webgpu-trees";
-import { type Taken, plantGlb, rockGlb } from "../../src/index.ts";
+import { type Taken, plantGlb, rockGlb } from "../../src/take/index.ts";
 import { openPack } from "../places/pack.ts";
 import { ROCKS, TREES } from "./words.ts";
 

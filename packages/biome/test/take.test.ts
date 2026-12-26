@@ -7,7 +7,7 @@ import { SCANNED, type ScannedAsset } from "webgpu-rocks/scanned";
 import { inflate, readScannedMesh } from "../../rocks/src/scanned/mesh.ts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { plantGlb, rockGlb } from "../src/index.ts";
+import { plantGlb, rockGlb } from "../src/take/index.ts";
 
 type Json = Record<string, any>;
 const SIZES: Record<number, number> = { 5121: 1, 5123: 2, 5125: 4, 5126: 4 }, PARTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };

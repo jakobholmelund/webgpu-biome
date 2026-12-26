@@ -284,9 +284,6 @@ export { type PhotoOptions, groundFromPhoto } from "./ground-maker/photo.ts";
 export { type FinishOptions, type GroundScan, packLayer } from "./ground-maker/finish.ts";
 export { type GroundRelief, type GroundSeen, type GroundTextures, groundTextures, seeGround } from "./ground-maker/textures.ts";
 export { type GroundFile, type GroundGlbOptions, groundGlb, groundMaps, zipOf } from "./ground-maker/export.ts";
-export { type PlantGlbOptions, plantGlb } from "./take/plant.ts";
-export { type RockGlbOptions, rockGlb } from "./take/rock.ts";
-export type { Taken } from "./take/taken.ts";
 export { type GroundLitter, type GroundLitterOptions, type LitterLies, createGroundLitter } from "./ground-litter.ts";
 export { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 export { type BiomeLitter, type BiomeLitterCounts, type CreateBiomeLitterOptions, createBiomeLitter } from "./litter.ts";
@@ -409,9 +406,8 @@ export {
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GlbNode, GlbPicture, GlbScene, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions, TwigTrim } from "webgpu-trees";
+export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions, TwigTrim } from "webgpu-trees";
 export type { Grass, GrassDistance, GrassMap, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
-export type { PlainRockOptions, PlainRockSource, ScannedAsset } from "webgpu-rocks/scanned";
-export type { Flora, FloraDetail, FloraSpecies, HerbSheetPixels, PlainPlantOptions, TurfSuppressionGrid } from "webgpu-flora";
+export type { Flora, FloraDetail, FloraSpecies, TurfSuppressionGrid } from "webgpu-flora";
 export type { ClusterBiomeEnvironment, ClusterDebugMode, ClusterFrameStats, ClusterGpuResourceCounts, ClusterInstanceTransform, ClusterRockMaterial, ClusterShadowFilter, ClusterTreeMaterial, ParsedCmesh } from "webgpu-clusters";

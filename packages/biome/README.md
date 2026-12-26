@@ -121,7 +121,7 @@ Every tree, plant, scanned rock and ground can leave as a `.glb`, for Blender, G
 ```ts
 import { FLORA_SPECIES } from "webgpu-flora";
 import { SCANNED } from "webgpu-rocks/scanned";
-import { groundGlb, plantGlb, rockGlb } from "webgpu-biome";
+import { plantGlb, rockGlb } from "webgpu-biome/take";
 
 const parsley = await plantGlb(FLORA_SPECIES.cowParsley, { seed: 3, day: 150 });
 const boulder = await rockGlb(SCANNED.boulderErratic, { moss: 1.2, texture: 2048 });
@@ -133,7 +133,7 @@ boulder.together();    // all of its levels in one file, by MSFT_lod
 - **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels. [Its notes](../trees/docs/EXPORT.md) say what is in a file, how to set up a wind from it, and what each program does with it; plants keep to the same rules.
 - **Plants**: `plantGlb`, three levels, one material, cut out at 0.4 of its alpha. 61 of the 83 species can be taken (`PLAIN_FLORA_SPECIES`): those with a habit of their own, foxglove, and the five ferns. The 22 others (heather, bluebell, the mushrooms, moss and ivy), which the library draws in another way, cannot, and `plantGlb` says so.
 - **Rocks and dead wood**: `rockGlb`, four levels. The grain, the moss and the lichen the library adds while it draws are baked into the rock's own pictures, and the file names who scanned it.
-- **Grounds**: `groundGlb`, or its pictures alone: see above.
+- **Grounds**: `groundGlb` of `webgpu-biome`, or its pictures alone: see above.
 
 The studio's trees stand ready grown once `node tools/cook-grove.mjs --place studio` has run (some minutes); without that, or with another shape or seed, each is grown while you wait, which takes half a minute or more. `node tools/cook-cards.mjs` takes the pictures on its shelves anew.
 
