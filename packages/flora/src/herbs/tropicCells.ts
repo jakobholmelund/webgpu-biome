@@ -60,6 +60,8 @@ export const TROPIC_CELLS = {
   "sheathBambooA": {"sheet":"tropicDry","x":128,"y":0,"w":128,"h":256,"aspect":0.307,"mean":[0.5398,0.2786,0.1141]},
   "sheathBambooB": {"sheet":"tropicDry","x":256,"y":0,"w":128,"h":256,"aspect":0.296,"mean":[0.2264,0.1206,0.0615]},
   "stumpBamboo": {"sheet":"tropicDry","x":384,"y":0,"w":128,"h":256,"aspect":0.412,"mean":[0.3942,0.311,0.2041]},
+  "canesBamboo": {"sheet":"tropicDry","x":192,"y":256,"w":64,"h":256,"aspect":0.52,"mean":[0.3028,0.2546,0.0958]},
+  "boughBamboo": {"sheet":"tropicDry","x":256,"y":256,"w":256,"h":256,"aspect":0.954,"mean":[0.1355,0.1613,0.0319]},
 } as const satisfies Record<string, HerbCell>;
 
 export const TROPIC_SHEETS: Readonly<Record<string, HerbSheetFiles>> = {

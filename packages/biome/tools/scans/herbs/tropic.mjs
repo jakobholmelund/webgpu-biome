@@ -23,6 +23,8 @@ export const SHEETS = {
     ["stripBananaOld", "herb_tropic_banana_strips", 5, [0, 0, 64, 256], {}],
     ["stripBananaDeadA", "herb_tropic_banana_strips", 6, [64, 0, 64, 256], {}],
     ["stripBananaDeadB", "herb_tropic_banana_strips", 7, [128, 0, 64, 256], {}],
+    ["canesBamboo", "herb_tropic_bamboo_canes", "all", [192, 0, 64, 256], {}],
+    ["boughBamboo", "herb_tropic_bamboo_bough", "all", [256, 0, 256, 256], { cut: [-0.045, -0.045, 1.045, 1.045] }],
     ["shootBamboo", "herb_tropic_bamboo_foot", 0, [0, 256, 128, 256], { strip: true, cut: [0, 0.17, 1, 0.99] }],
     ["sheathBambooA", "herb_tropic_bamboo_foot", 1, [128, 256, 128, 256], {}],
     ["sheathBambooB", "herb_tropic_bamboo_foot", 2, [256, 256, 128, 256], {}],
