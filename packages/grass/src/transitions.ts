@@ -37,6 +37,8 @@ export interface GrassTransitions {
   tuftMinWidth: number;
   /** Cap on distance-thinning width boost for far tufts. Clamped `1..4.5`. */
   tuftWidenMax: number;
+  /** Share of the far tufts drawn: for a slower graphics card, those left broader for the ones left out. Clamped `0.15..1`. */
+  tuftShare: number;
   /**
    * How closely tufts near the handoff (`0.45..2.0 * uLeafReach`) match fine-blade `rootShade`,
    * canopy `byDepth` self-shadowing, clump strength, and `sunReach` (`1` = seamless, `0` = legacy). Clamped `0..1`.
@@ -95,6 +97,7 @@ export const DEFAULT_TRANSITIONS: Readonly<GrassTransitions> = {
   tuftWidthScale: 3.1,
   tuftMinWidth: 0.0055,
   tuftWidenMax: 3,
+  tuftShare: 1,
   tuftShadeMatch: 0,
   tuftsToGroundStart: 0.55,
   tuftsToGroundEnd: 0.95,
@@ -129,6 +132,7 @@ const RANGES: { [K in keyof GrassTransitions]: readonly [number, number] } = {
   tuftWidthScale: [0.8, 5],
   tuftMinWidth: [0, 0.015],
   tuftWidenMax: [1, 4.5],
+  tuftShare: [0.15, 1],
   tuftShadeMatch: [0, 1],
   tuftsToGroundStart: [0.15, 0.98],
   tuftsToGroundEnd: [0.2, 1.0],

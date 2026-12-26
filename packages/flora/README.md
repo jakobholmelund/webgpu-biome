@@ -63,6 +63,8 @@ flora.update(renderer, camera, timeSeconds);
 flora.dispose();
 ```
 
+A host that draws a smaller picture and scales it up gives its height too (`flora.update(renderer, camera, timeSeconds, pictureHeight)`), and one that gathers several frames into each picture sets `temporal: true`, so that the dots by which one level of detail hands over to the next even out.
+
 What each placement field does:
 
 | Field | Meaning | Default |

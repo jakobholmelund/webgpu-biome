@@ -580,10 +580,12 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
       pen.shade = HERB_SHADE.leaf; pen.sway = 0.009;
       // (A twig in the middle distance is one picture of a leafy twig, laid flat as the twig holds its leaves; so are a hazel's lower ones close by, and a rose has some between its leaves, to be as full as it is.)
       const spray = tier === 1 || (!rose && tier === 0 && w % 3 === 2);
+      // (And no fuller than its own leaves, which two whole pictures would be.)
+      const full = tier ? 0.7 : 1;
       if (tier === 2) { pen.tone = rnd(); pen.phase = pen.tone * 40; if ((w + s) % 2 === 0) pen.leaf(twig[0], add(way, UP, 0.1), add(UP, toward(pen.tone * TAU, 0), 0.5), { long: rose ? 0.44 : 0.5, wide: rose ? 0.38 : 0.48, cell: rose ? "roseSpray" : "hazelSpray", seg: 1, cols: 1 }); }
       else if (spray) for (let k = 0; k < 2; k++) {
         const t = rnd(); pen.tone = t; pen.phase = t * 40;
-        pen.leaf(along(twig, 0.1 + 0.4 * k).at, unit(add(way, toward(rnd() * TAU, 0.1), 0.35 * k)), add(UP, toward(t * TAU, 0), 0.35), { long: rose ? 0.3 : 0.31, wide: rose ? 0.21 : 0.29, cell: rose ? "roseSpray" : "hazelSpray", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.4, fold: 0.15 });
+        pen.leaf(along(twig, 0.1 + 0.4 * k).at, unit(add(way, toward(rnd() * TAU, 0.1), 0.35 * k)), add(UP, toward(t * TAU, 0), 0.35), { long: rose ? 0.3 : full * 0.31, wide: rose ? 0.21 : full * 0.29, cell: rose ? "roseSpray" : "hazelSpray", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.4, fold: 0.15 });
       } else for (let k = 0, leaves = rose ? 5 : 7; k < leaves; k++) {
         const e = along(twig, 0.16 + (0.84 * k) / (leaves - 1)), y = Math.atan2(e.way[2], e.way[0]) + (k === leaves - 1 ? 0 : k % 2 ? 0.95 : -0.95) + (rnd() - 0.5) * 0.4, size = 0.8 + 0.4 * rnd(), tone = rnd(), roll = rnd() * TAU, rise = 0.15 + 0.3 * rnd();
         pen.tone = tone; pen.phase = tone * 40;

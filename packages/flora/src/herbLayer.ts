@@ -35,6 +35,8 @@ export interface HerbShared {
   detail: Vec4;
   lodDistance: Float;
   shadowPass: Float;
+  /** How far the pattern by which one level hands over to the next is moved on this frame. */
+  pattern: Float;
   sun: Vec3; sunTint: Vec3; shadeTint: Vec3;
   /** (way x, way z, speed, time). */
   wind: Vec4;
@@ -123,7 +125,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   const rowsOf = () => Array.from({ length: MAX_FLORA_SPECIES }, () => new THREE.Vector4());
   // (tint of the leaves, give in the wind) (of the stems, first group) (of flowers and fruit, archetype)
   const leafRow = rowsOf(), stemRow = rowsOf(), headRow = rowsOf();
-  // (grown, leaves, flowers, fruit) (yellow, shown) (nominal radius and height, first and second change of distance)
+  // (grown, leaves, flowers, fruit) (yellow, shown, range, heights off it keeps its best shape) (nominal radius and height, first and second change of distance)
   const yearRow = rowsOf(), tellRow = rowsOf(), sizeRow = rowsOf();
   const uLeaf = uniformArray(leafRow, "vec4"), uStem = uniformArray(stemRow, "vec4"), uHead = uniformArray(headRow, "vec4"), uYear = uniformArray(yearRow, "vec4"), uTell = uniformArray(tellRow, "vec4"), uSize = uniformArray(sizeRow, "vec4");
   const row = (u: typeof uLeaf, i: THREE.Node<"int">) => u.element(i) as unknown as Vec4;
@@ -149,8 +151,14 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   geometry.setIndirect(drawArgs, Array.from({ length: DRAWS }, (_, d) => d * 20));
   const reset = Fn(() => { atomicStore(drawStore.element(instanceIndex.mul(uint(5)).add(uint(1))), uint(0)); })().compute(DRAWS).setName("flora-herb-reset");
 
-  /** How near a plant changes to its plainer shapes (m), its own size and the shadow's coarser view told in. */
-  const changes = (size: Vec4) => { const k = shared.lodDistance.div(22).mul(select(shadowPass.greaterThan(0.5), float(0.5), float(1))); return vec2(size.z, size.w).mul(k); };
+  /**
+   * How near a plant changes to its plainer shapes (m), its own size and the shadow's coarser view told in. However short
+   * `lodDistance` is, a tall one keeps its better shapes for so many times its height: a sapling fills the picture where clover is a few dots.
+   */
+  const changes = (size: Vec4, tell: Vec4, height: Float) => {
+    const coarser = select(shadowPass.greaterThan(0.5), float(0.5), float(1));
+    return max(vec2(size.z, size.w).mul(shared.lodDistance.div(22)), vec2(tell.w, max(tell.w.mul(1.5), 5)).mul(height)).mul(coarser);
+  };
 
   let capacity = 0, count = 0;
   let inAttr!: THREE.StorageBufferAttribute, shownAttr!: THREE.StorageBufferAttribute, outAttr!: THREE.StorageBufferAttribute, cull!: THREE.ComputeNode, material!: THREE.MeshBasicNodeMaterial;
@@ -170,7 +178,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const inView = detail.z.lessThan(0.5).or(ahead.greaterThan(bound.negate()).and(abs(dot(off, shared.camRight)).lessThan(z.mul(frustum.x).add(bound.mul(1.6)))).and(abs(dot(off, shared.camUp)).lessThan(z.mul(frustum.y).add(bound.mul(1.6)))));
         const seen = max(p1.x, p1.y).mul(year.x).mul(frustum.z).div(max(away, float(0.25))).greaterThanEqual(detail.w);
         If(tell.y.greaterThan(0.5).and(away.lessThan(range)).and(year.x.greaterThan(0.03)).and(fract(p1.w.mul(0.61803398875)).lessThanEqual(detail.y)).and(seen).and(inView), () => {
-          const group = uint(row(uStem, sp).w.add(0.5)).add(uint(floor(abs(p1.w).add(0.5))).mod(uint(HERB_VARIANTS))).toConst(), d = changes(size).toConst();
+          const group = uint(row(uStem, sp).w.add(0.5)).add(uint(floor(abs(p1.w).add(0.5))).mod(uint(HERB_VARIANTS))).toConst(), d = changes(size, tell, p1.x).toConst();
           const put = (tier: number) => {
             const draw = uint(tier * GROUPS).add(group), slot = atomicLoad(drawStore.element(draw.mul(uint(5)).add(uint(4)))).add(atomicAdd(drawStore.element(draw.mul(uint(5)).add(uint(1))), uint(1)));
             out.element(slot.mul(uint(2))).assign(vec4(at, p0.w.add(tier * 1000)));
@@ -203,7 +211,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const isLeaf = shade.equal(HERB_SHADE.leaf), isHead = shade.equal(HERB_SHADE.flower).or(shade.equal(HERB_SHADE.heart)), isFruit = shade.equal(HERB_SHADE.fruit);
       const there = select(isLeaf, year.y, select(isHead, year.z, select(isFruit, year.w, float(1)))).mul(1.02).greaterThan(part.y.mul(0.98).add(0.02));
 
-      const away = length(base.sub(camPos)).toConst(), range = tell.z.mul(detail.x), d = changes(size).toConst();
+      const away = length(base.sub(camPos)).toConst(), range = tell.z.mul(detail.x), d = changes(size, tell, a1.x).toConst();
       const to1 = smoothstep(d.x.mul(0.88), d.x.mul(1.12), away), to2 = smoothstep(d.y.mul(0.88), d.y.mul(1.12), away), keep = float(1).sub(smoothstep(range.mul(0.82), range, away));
       const from = select(tier.lessThan(0.5), to1, select(tier.lessThan(1.5), to2, float(0))), until = select(tier.lessThan(0.5), float(1), select(tier.lessThan(1.5), to1, to2)).mul(keep);
 
@@ -251,7 +259,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
 
     mat.colorNode = Fn(() => {
       const x = uint(screenCoordinate.x), y = uint(screenCoordinate.y), h0 = bitXor(x.mul(uint(0x27d4eb2d)), y.mul(uint(0x165667b1))), h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d)), h2 = bitXor(h1, shiftRight(h1, uint(12)));
-      const pixel = float(h2.bitAnd(uint(0xffff))).div(65536);
+      const pixel = fract(float(h2.bitAnd(uint(0xffff))).div(65536).add(shared.pattern));
       const shade = floor(vPart.x.add(0.5)).toConst(), photo = (albedoAt as unknown as Vec4).toConst(), bumps = (bumpsAt as unknown as Vec4).toConst();
       const isStem = shade.equal(HERB_SHADE.stem), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water);
       const dpx = dFdx(vAt).toConst(), dpy = dFdy(vAt).toConst(), dux = dFdx(uv0).toConst(), duy = dFdy(uv0).toConst();
@@ -368,7 +376,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         if (!sp.habit) return;
         const y = evalHerbYear(sp, day), on = visible[sp.archetype];
         yearRow[i].set(y.scale, y.leaf, sp.accentShare > 0 ? y.bloom : 0, y.fruit);
-        tellRow[i].set(y.autumn, on ? 1 : 0, sp.maxRange, 0);
+        tellRow[i].set(y.autumn, on ? 1 : 0, sp.maxRange, sp.habit && WOODY.has(sp.habit) ? 4.5 : 2.5);
         any ||= on;
       });
       uYear.needsUpdate = true; uTell.needsUpdate = true;

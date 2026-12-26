@@ -231,6 +231,12 @@ export interface FloraOptions {
   variantPools?: Readonly<Record<string, FloraVariantSet | FloraPoolRecipe>> | readonly (FloraVariantSet | FloraPoolRecipe | null | undefined)[];
   /** Rendering look preset (`"stylized" | "painterly" | "sculpted" | "real"`, default `"real"`). */
   look?: FloraLook;
+  /**
+   * The host gathers several frames into each picture (temporal anti-aliasing or upscaling): the pattern of dots by which
+   * one level of detail hands over to the next is another each frame, and the frames together come to an even mix. Left
+   * out: always the same pattern, which holds still where each frame is shown alone.
+   */
+  temporal?: boolean;
 }
 
 export interface Flora {
@@ -260,7 +266,8 @@ export interface Flora {
   moved(): void;
   /** Toggle alpha-tested depth shadow pass mode (`Wind` spring stays frozen across shadow + main renders of the same `timeS`). */
   setShadowPass(active: boolean): void;
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number): void;
+  /** Once a frame, before rendering. `pictureHeight`: the height in pixels of the picture it is drawn into, where that is not the drawing buffer's (a host that draws a smaller picture and scales it up). */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, pictureHeight?: number): void;
   dispose(): void;
 }
 
@@ -623,6 +630,9 @@ export function createFlora(options: FloraOptions): Flora {
   /** `(rangeScale, densityScale, frustumCull, minScreenPx)` */
   const uDetail = uniform(new THREE.Vector4(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx));
   const uLodDist = uniform(detail.lodDistance);
+  /** How far the pattern by which one level hands over to the next is moved on this frame (`FloraOptions.temporal`), 0 to 1. */
+  const uPattern = uniform(0);
+  let patterns = 0;
   /** `(activeCount, showMask, 0, 0)` */
   const uCtrl = uniform(new THREE.Vector4(0, 0b1111111, 0, 0));
 
@@ -1445,7 +1455,7 @@ export function createFlora(options: FloraOptions): Flora {
       const h0 = bitXor(sxU.mul(uint(0x27d4eb2d)), syU.mul(uint(0x165667b1)));
       const h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d));
       const h2 = bitXor(h1, shiftRight(h1, uint(12)));
-      const pxShare = float(h2.bitAnd(uint(0xffff))).div(65536);
+      const pxShare = fract(float(h2.bitAnd(uint(0xffff))).div(65536).add(uPattern));
 
       // Compute derivatives uniformly BEFORE any conditional control flow / Discard.
       const uvDx = max(fwidth(vUv.x), float(1e-4));
@@ -3031,7 +3041,7 @@ export function createFlora(options: FloraOptions): Flora {
     if (herbs) { group.remove(herbs.object); herbs.dispose(); }
     herbs = createHerbLayer(
       {
-        world, camPos: uCamPos, camFwd: uCamFwd, camRight: uCamRight, camUp: uCamUp, frustum: uFrustum, detail: uDetail, lodDistance: uLodDist, shadowPass: uShadowPass,
+        world, camPos: uCamPos, camFwd: uCamFwd, camRight: uCamRight, camUp: uCamUp, frustum: uFrustum, detail: uDetail, lodDistance: uLodDist, shadowPass: uShadowPass, pattern: uPattern,
         sun: uSun, sunTint: uSunTint, shadeTint: uShadeTint, wind: uWindTime, windStep: uWindStep, wetSnow: uWetSnow,
         thingDeform: (base, r, h, arch) => evalThingDeformGpu(base, r, h, arch) as unknown as Vec4,
         localForces: (x, z) => evalLocalForcesGpu(x, z) as unknown as Vec3,
@@ -3229,14 +3239,16 @@ export function createFlora(options: FloraOptions): Flora {
     setShadowPass(active) {
       uShadowPass.value = active ? 1 : 0;
     },
-    update(renderer, camera, timeS) {
+    update(renderer, camera, timeS, pictureHeight) {
       if (disposed) return;
       toCard.sweep(renderer);
       Object.assign(detail, resolveFloraDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
       uLodDist.value = detail.lodDistance;
+      // (By the golden section, so that however few frames are gathered, each dot's shares lie evenly.)
+      if (options.temporal) uPattern.value = uShadowPass.value > 0.5 ? 0 : (patterns = (patterns + 0.6180339887) % 1);
 
-      const view = cameraCullView(camera, renderer.getDrawingBufferSize(sizeVec).y, cullView);
+      const view = cameraCullView(camera, pictureHeight ?? renderer.getDrawingBufferSize(sizeVec).y, cullView);
       uCamPos.value.copy(view.position);
       uCamFwd.value.copy(view.forward);
       uCamRight.value.copy(view.right);

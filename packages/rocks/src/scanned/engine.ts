@@ -88,7 +88,8 @@ export interface ScannedRocks {
   setInstances(instances: Float32Array): void;
   /** Until it is called with `false`, the next `update` and render are for a shadow map: depth only, coarser. */
   setShadowPass(on: boolean): void;
-  update(renderer: THREE.WebGPURenderer, camera: THREE.Camera): void;
+  /** Once a frame, before rendering. `pictureHeight`: the height in pixels of the picture it is drawn into, where that is not the drawing buffer's (a host that draws a smaller picture and scales it up). */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.Camera, pictureHeight?: number): void;
   dispose(): void;
 }
 
@@ -447,10 +448,10 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       if (mesh) mesh.visible = !on;
       if (caster) caster.visible = on;
     },
-    update(renderer, camera) {
+    update(renderer, camera, pictureHeight) {
       if (disposed || !mesh || !count) return;
       toCard.sweep(renderer);
-      cameraCullView(camera as THREE.PerspectiveCamera, renderer.getDrawingBufferSize(dots).y, view);
+      cameraCullView(camera as THREE.PerspectiveCamera, pictureHeight ?? renderer.getDrawingBufferSize(dots).y, view);
       uEye.value.copy(view.position); uAhead.value.copy(view.forward); uRight.value.copy(view.right); uUp.value.copy(view.up);
       uView.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, detail.frustumCull ? 1 : 0);
       uDetail.value.set(detail.tolerance * (shadow ? detail.shadowTolerance : 1), detail.minScreenPx, count);

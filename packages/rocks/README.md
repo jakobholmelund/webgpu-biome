@@ -30,6 +30,8 @@ rocks.update(renderer, camera);
 rocks.dispose();
 ```
 
+A host that draws a smaller picture and scales it up gives its height too: `rocks.update(renderer, camera, pictureHeight)`, for the scanned rocks as well.
+
 What each placement field does:
 
 | Field | Meaning | Default |

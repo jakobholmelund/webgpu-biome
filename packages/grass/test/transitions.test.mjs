@@ -141,3 +141,9 @@ test("by default, tufts are drawn as wide as before they were settings, so a thi
   // A fescue's tuft (0.6 mm leaf) is held at the 5.5 mm least, not drawn at under half of it.
   assert.ok(tuftWidth(0.0006, 4, 8.96, 1) > 0.004);
 });
+
+test("the tufts are all drawn unless a host asks for fewer", () => {
+  assert.equal(DEFAULT_TRANSITIONS.tuftShare, 1);
+  assert.equal(resolveTransitions({ tuftShare: 0.5 }).tuftShare, 0.5);
+  for (const [asked, got] of [[0, 0.15], [-1, 0.15], [2, 1], [Number.NaN, 1], [undefined, 1]]) assert.equal(resolveTransitions({ tuftShare: asked }).tuftShare, got);
+});
