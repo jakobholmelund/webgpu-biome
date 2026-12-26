@@ -1,7 +1,7 @@
 // The ground maker, without a browser: its pictures here are plain shapes, for what is tested is what it does with them.
 
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -42,6 +42,10 @@ test("every picture a ground asks for is there: the ready ones, and the floor un
     for (const f of r.falls) if (f.fall === "leaves") for (const id of f.of) assert.ok(id in FALLEN_LEAVES, `${r.id}: ${id} has a length and colours of its own`);
   }
   for (const [id, r] of Object.entries(GROUND_RECIPES)) assert.equal(r.id, id);
+  // (The little pictures of them all lie in this order: `tools/scans/ground-cards.mjs` lays them, and the front page reads their names.)
+  const laid = JSON.parse(readFileSync(new URL("../lab/assets/ground/cards.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.entries(laid.grounds), recipes.map((r) => [r.id, r.name]));
+  assert.equal(laid.trees.length, ALL_SPECIES.length);
   assert.throws(() => pictureUrls({ ...PLAIN, falls: [{ fall: "leaves", of: ["nobody"], deep: 1 }] }), /no leaf picture is called nobody/);
   assert.equal(pictureUrls({ ...PLAIN, falls: [{ fall: "leaves", of: ["mine"], deep: 1 }] }, { leaves: { mine: { color: "/mine.png" } } }).leaves!.mine.color, "/mine.png");
 });

@@ -1,12 +1,13 @@
 // The little pictures of the ground maker's page: every ready ground, and the floor under every tree, each made and seen
-// from above in a low sun. `lab/assets/ground/{grounds,trees}.avif`, eight to a row, in the order the page has them.
+// from above in a low sun. `lab/assets/ground/{grounds,trees}.avif`, eight to a row, in the order the page has them;
+// `cards.json` beside them says what each is, for a page that shows them without the maker (../../index.html).
 //
-//   node --import ./test/dedupe-three.mjs tools/scans/ground-cards.mjs [grounds|trees] [id ...]     (in packages/biome)
+//   node --import ./test/dedupe-three.mjs tools/scans/ground-cards.mjs [grounds|trees|names] [id ...]     (in packages/biome)
 //
-// With ids, only those are made anew. It takes a few minutes; `avifdec` and `avifenc` as for the other pictures.
+// With ids, only those are made anew; `names` writes cards.json alone. It takes a few minutes; `avifdec` and `avifenc` as for the other pictures.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,8 @@ function lay(sheet, at, scan, share) {
 
 const [which, ...ids] = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
+writeFileSync(join(OUT, "cards.json"), `${JSON.stringify({ grounds: Object.fromEntries(Object.values(GROUND_RECIPES).map((r) => [r.id, r.name])), trees: SETS.trees.map(([name]) => name) })}\n`);
+if (which === "names") process.exit(0);
 for (const [name, all] of Object.entries(SETS)) {
   if (which && which !== name) continue;
   const sheet = new Img(ACROSS * CARD, Math.ceil(all.length / ACROSS) * CARD, 3), file = join(OUT, `${name}.avif`);
