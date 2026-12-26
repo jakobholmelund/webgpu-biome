@@ -172,7 +172,7 @@ These are no pictures of a whole plant but its scans above laid on paper, like a
 | Shipped files | Made from |
 |---|---|
 | `herb_dryRibs.albedo.avif`, `herb_dryRibs.normal.avif` | `raw/herb_dry_saguaro_ribs.jpg`, `raw/herb_dry_saguaro_skin.jpg`, `raw/herb_dry_barrel_ribs.jpg`, `raw/herb_dry_barrel_skin.jpg` |
-| `herb_drySpines.albedo.avif`, `herb_drySpines.normal.avif` | `raw/herb_dry_fringes.jpg`, `raw/herb_dry_spines.jpg`, `raw/herb_dry_saguaro_far.jpg`, `raw/herb_dry_saguaro_skin.jpg` |
+| `herb_drySpines.albedo.avif`, `herb_drySpines.normal.avif` | `raw/herb_dry_fringes.jpg`, `raw/herb_dry_spines.jpg`, `raw/herb_dry_saguaro_far.jpg`, `raw/herb_dry_saguaro_skin.jpg`, `raw/herb_dry_barrel_ribs.jpg`, `raw/herb_dry_barrel_skin.jpg` |
 | `herb_dryPads.albedo.avif`, `herb_dryPads.normal.avif` | `raw/herb_dry_pads.jpg` |
 | `herb_dryLeaves.albedo.avif`, `herb_dryLeaves.normal.avif` | `raw/herb_dry_agave.jpg`, `raw/herb_dry_aloe.jpg` |
 | `herb_dryYucca.albedo.avif`, `herb_dryYucca.normal.avif` | `raw/herb_dry_yucca.jpg`, `raw/herb_dry_agave.jpg` |

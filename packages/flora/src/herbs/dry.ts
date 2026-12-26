@@ -107,23 +107,25 @@ function ribbed(pen: Pen, b: Ribbed) {
     for (let i = 0; i < cut.length - 1; i++) pen.face(row[0][i], row[0][i + 1], row[1][i], row[0][i + 1], row[1][i + 1], row[1][i]);
   }
 }
-/** A band that turns to the eye and wears its picture once from its foot to its end. */
-function ribbon(pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName, v0 = 0, v1 = 1) {
+/** A band that turns to the eye and wears its picture (from its left side to its right) once from its foot to its end. */
+function ribbon(pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName, v0 = 0, v1 = 1, sides: readonly [number, number] = [0, 1]) {
   let was: number[] = [];
   path.forEach((p, i) => {
     const way = unit(add(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)], -1)), t = i / (path.length - 1), r = Math.max(2e-4, half(t)), v = v0 + (v1 - v0) * t;
-    const pair = [pen.point(p, way, cell, 0, v, HERB_SETUP.band, -r), pen.point(p, way, cell, 1, v, HERB_SETUP.band, r)];
+    const pair = [pen.point(p, way, cell, sides[0], v, HERB_SETUP.band, -r), pen.point(p, way, cell, sides[1], v, HERB_SETUP.band, r)];
     if (i) pen.face(was[0], was[1], pair[0], was[1], pair[1], pair[0]);
     was = pair;
   });
 }
-/** Fringes of spines standing on the crests: `out` metres at a place, less than 3 mm is none. */
+/** A spine. It takes its colour from the middle of its picture alone: read right across, one finer than a pixel has the colour of whatever lies beside it on the sheet as well. */
+const bristle = (pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName) => ribbon(pen, path, half, cell, 0.04, 0.96, [0.5, 0.5]);
+/** Fringes of spines standing on the crests: `out` metres at a place, less than 3 mm is none. (The spines are the left half of their picture.) */
 function fringes(pen: Pen, b: Ribbed, cell: HerbCellName, out: (s: number) => number) {
   const root = (s: number, k: number) => { const f = b.axis.at(s), a = ((k + 0.5) / b.count) * TAU, n = add([f.side[0] * Math.cos(a), f.side[1] * Math.cos(a), f.side[2] * Math.cos(a)] as V3, f.other, Math.sin(a)); return { p: add(f.p, n, b.half(s) - 0.003), n }; };
   for (let k = 0; k < b.count; k++) for (let j = 0; j < b.rows.length - 1; j++) {
     const [, , v0, v1] = b.skin(k, j), q: number[] = [], a = b.rows[j] + (b.slip?.(k, b.rows[j]) ?? 0), c = b.rows[j + 1] + (b.slip?.(k, b.rows[j + 1]) ?? 0);
     if (Math.max(out(a), out(c)) < 0.003) continue;
-    for (const [s, v] of [[a, v0], [c, v1]] as const) { const { p, n } = root(s, k); q.push(pen.point(p, n, cell, 0, v), pen.point(add(p, n, Math.max(0.003, out(s))), n, cell, 1, v)); }
+    for (const [s, v] of [[a, v0], [c, v1]] as const) { const { p, n } = root(s, k); q.push(pen.point(p, n, cell, 0, v), pen.point(add(p, n, Math.max(0.003, out(s)) * 1.04), n, cell, 0.52, v)); }
     pen.face(q[0], q[1], q[2], q[1], q[3], q[2]);
   }
 }
@@ -149,8 +151,8 @@ const saguaro: Grower = (pen, rnd, tier) => {
   if (tier === 2) {
     const places = (axis: Axis, at: readonly number[]) => at.map((t) => axis.at(t * axis.long).p);
     const up = [0, 0.25, 0.5, 0.75, 1 - (0.8 * R) / L, 1 - (0.3 * R) / L, 1];
-    ribbon(pen, places(trunk, up), (t) => half(up[Math.round(t * 6)] * L) + 0.012, "columnSaguaro");
-    for (const a of arms) { const l = a.axis.long, at = [0.1 / l, 0.42 / l, 0.78 / l, 0.6, 1 - 0.12 / l, 1 - 0.04 / l, 1]; ribbon(pen, places(a.axis, at), (t) => a.half(at[Math.round(t * 6)] * l) + 0.012, "columnSaguaro", 0.3, 0.8); }
+    ribbon(pen, places(trunk, up), (t) => half(up[Math.round(t * 6)] * L) + 0.012, "columnSaguaro", 0, 1, [0.06, 0.94]);
+    for (const a of arms) { const l = a.axis.long, at = [0.1 / l, 0.42 / l, 0.78 / l, 0.6, 1 - 0.12 / l, 1 - 0.04 / l, 1]; ribbon(pen, places(a.axis, at), (t) => a.half(at[Math.round(t * 6)] * l) + 0.012, "columnSaguaro", 0.3, 0.8, [0.06, 0.94]); }
   }
   // Its crown, on every top: buds and white flowers in a ring round the end of the column, more on the side of the morning sun; then red fruit.
   const crown = fork(rnd);
@@ -204,12 +206,12 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
   // From a ball to a short column; the old ones lean south, to the sun.
   const age = rnd(), high = between(age, 0.4, 0.95), R = between(rnd(), 0.17, 0.2) * (0.84 + 0.36 * age), lean = between(rnd(), 0.02, 0.2) * age, yaw = rnd() * TAU, near = tier === 0, die = fork(rnd), pick = Array.from({ length: 499 }, () => die());
   const out = toward(yaw, 0), axis = axisOf([-0.06, 0.3, 0.65, 1].map((t) => add([0, t < 0 ? t : t * high, 0], out, lean * Math.max(0, t) ** 1.5) as V3), rnd() * TAU), L = axis.long, dome = Math.min(L * 0.62, R * 1.25);
-  const half = (s: number) => { const t = (s - (L - dome)) / dome; return R * (0.84 + 0.16 * eased(s / (L * 0.45))) * (t <= 0 ? 1 : Math.sqrt(Math.max(0, 1 - t * t)) * 0.97 + 0.03); };
-  pen.tone = 0.5; pen.sway = 0; pen.shade = SKIN;
-  const count = near ? Math.round(between(age, 15, 21)) : tier === 1 ? 12 : 8, side = L - dome, one = 0.24, rows = [0], v: [number, number][] = [], n = tier === 2 ? 1 : Math.max(1, Math.round((side / one) * (near ? 1.5 : 1)));
+  const half = (s: number) => { const t = (s - (L - dome)) / dome; return R * (0.84 + 0.16 * eased(s / (L * 0.45))) * (t <= 0 ? 1 : Math.sqrt(Math.max(0, 1 - t * t)) * 0.97 + 0.03) * (tier === 2 ? 1.2 : 1); };
+  pen.tone = tier === 1 ? 1 : 0.5; pen.sway = 0; pen.shade = SKIN;
+  const count = near ? Math.round(between(age, 15, 21)) : tier === 1 ? 14 : 8, side = L - dome, one = 0.24, rows = [0], v: [number, number][] = [], n = tier === 2 ? 1 : Math.max(1, Math.round((side / one) * (near ? 1.5 : 1)));
   for (let i = 1; i <= n; i++) { rows.push((side * i) / n); v.push([((i - 1) % 2) * 0.5, ((i - 1) % 2) * 0.5 + 0.5]); }
   let at = (n % 2) * 0.5; for (const t of tier === 0 ? [0.34, 0.62, 0.84, 0.97] : tier === 1 ? [0.5, 0.82, 0.97] : [0.62, 1]) { rows.push(side + dome * t); const step = tier === 0 ? 0.1 : 0.16; v.push([at, at + step]); at += step; }
-  const b: Ribbed = { axis, count, half, deep: (s) => 0.2 + 0.03 * eased(s / 0.2), rows, skin: (k, j) => ["ribBarrel", pick[k * 7 % 499] < 0.5, 1 - v[j][1], 1 - v[j][0]], cut: () => (near ? [0, 0.18, 0.5, 0.82, 1] : [0, 0.5, 1]), slip: (k, s) => (s < 0.01 || s >= side ? 0 : (pick[(k * 13 + 5) % 499] - 0.5) * 0.05) };
+  const b: Ribbed = { axis, count, half, deep: (s) => (tier ? 0.08 : 0.2 + 0.03 * eased(s / 0.2)), rows, skin: (k, j) => [tier === 2 ? "ribBarrelFar" : "ribBarrel", pick[k * 7 % 499] < 0.5, 1 - v[j][1], 1 - v[j][0]], cut: () => (near ? [0, 0.18, 0.5, 0.82, 1] : [0, 0.5, 1]), slip: (k, s) => (s < 0.01 || s >= side ? 0 : (pick[(k * 13 + 5) % 499] - 0.5) * 0.05) };
   ribbed(pen, b);
   // Its top is felt, with the flowers in a ring round it; the yellow fruit stays there until the next ones come.
   const tip = axis.at(L), ring = between(rnd(), 0, TAU), many = Math.round(between(age, 7, 13));
@@ -217,7 +219,7 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
     cap(pen, add(tip.p, tip.way, -R * 0.075), tip.way, R * 0.32, R * 0.11, "woolBarrel", near ? 10 : 6, near ? 2 : 1);
     // (Young spines crowd out of the felt and lean over its edge.)
     pen.shade = SPINE; const d = fork(rnd), young = near ? 52 : 12;
-    for (let i = 0; i < young; i++) { const a = i * 2.39996, r = ((i + 0.5) / young) ** 0.42 * R * 0.35, out = add(share(tip.side, Math.cos(a)), tip.other, Math.sin(a)), foot = add(add(tip.p, out, r), tip.way, -R * (0.03 + 0.05 * (r / (R * 0.35)) ** 2)); pen.tone = d(); pen.band([foot, add(foot, unit(add(add(tip.way, out, 0.15 + (1.6 * r) / R), any(d, 0.35))), between(d(), 0.024, 0.046) * (near ? 1 : 1.3))], (t) => (near ? 0.0013 : 0.0022) * (1 - 0.7 * t), "needleRed", 0, 0.04, 0.96); }
+    for (let i = 0; i < young; i++) { const a = i * 2.39996, r = ((i + 0.5) / young) ** 0.42 * R * 0.35, out = add(share(tip.side, Math.cos(a)), tip.other, Math.sin(a)), foot = add(add(tip.p, out, r), tip.way, -R * (0.03 + 0.05 * (r / (R * 0.35)) ** 2)); pen.tone = d(); bristle(pen, [foot, add(foot, unit(add(add(tip.way, out, 0.15 + (1.6 * r) / R), any(d, 0.35))), between(d(), 0.024, 0.046) * (near ? 1 : 1.3))], (t) => (near ? 0.0013 : 0.0022) * (1 - 0.7 * t), i % 3 ? "needleRed" : "needlePale"); }
     pen.tone = 0.5;
   }
   for (let i = 0; i < many; i++) {
@@ -231,7 +233,7 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
   if (tier === 2) return;
   // The spines: from each cushion a stout hook, straight ones round it.
   pen.shade = SPINE; pen.tone = 0.5;
-  const rich = age < 0.5, step = near ? (rich ? 0.043 : 0.052) : 0.09;
+  const rich = age < 0.5, step = near ? (rich ? 0.043 : 0.057) : 0.09;
   for (let k = 0; k < count; k++) {
     const d = fork(rnd);
     for (let s = between(d(), 0.03, 0.06), i = 0; s < L - dome * 0.06 && i < 60; i++) {
@@ -239,11 +241,12 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
       const n = unit(add(flat, f.way, -slope)), up = unit(add(f.way, flat, slope)), across = cross(n, up), foot = add(add(f.p, flat, r), n, -0.004), size = between(d(), 0.85, 1.12) * (0.75 + 0.25 * Math.min(1, r / R)) * (near ? 1 : 1.5);
       const spine = (x: number, y: number, z: number, long: number, wide: number, cell: HerbCellName, hook = 0) => {
         const way = unit(add(add([n[0] * z, n[1] * z, n[2] * z] as V3, up, y), across, x)), end = add(foot, way, long);
-        pen.band(!hook ? [foot, end] : rich ? [foot, add(foot, way, long * 0.62), add(add(foot, way, long * 0.95), up, -hook * 0.25), add(add(foot, way, long * 0.86), up, -hook)] : [foot, add(add(foot, way, long * 0.86), up, -hook * 0.08), add(add(foot, way, long * 0.88), up, -hook)], (t) => wide * (1 - 0.72 * t), cell, 0, 0.04, 0.96);
+        bristle(pen, !hook ? [foot, end] : [foot, add(add(foot, way, long * 0.74), up, hook * 0.05), add(add(foot, way, long * 0.96), up, -hook * 0.3), add(add(foot, way, long * 0.86), up, -hook)], (t) => wide * (1 - 0.72 * t), cell);
       };
       const w = [d(), d(), d(), d(), d(), d()];
       spine((w[0] - 0.5) * 0.3, 0.1 + (w[1] - 0.5) * 0.3, 1, 0.05 * size, 0.0017, "needleRed", near ? 0.015 : 0);
-      if (near) for (const [x, y, q] of [[0.9, 0.62, 2], [-0.9, 0.62, 3], [0.8, -0.75, 4], [-0.8, -0.75, 5]].slice(0, rich ? 4 : 2)) spine(x + (w[q] - 0.5) * 0.4, y + (w[(q + 1) % 6] - 0.5) * 0.4, 0.62, 0.038 * size * (0.85 + 0.3 * w[q]), 0.0009, "needleRed");
+      if (near) for (const [x, y, q] of [[0.9, 0.62, 2], [-0.9, 0.62, 3], [0.8, -0.75, 4], [-0.8, -0.75, 5]].slice(0, rich ? 4 : 2)) spine(x + (w[q] - 0.5) * 0.4, y + (w[(q + 1) % 6] - 0.5) * 0.4, 0.62, 0.038 * size * (0.85 + 0.3 * w[q]), 0.0009, q % 2 ? "needleRed" : "needlePale");
+      else spine(i % 2 ? 0.9 : -0.9, (w[2] - 0.5) * 1.5, 0.62, 0.04 * size, 0.0013, "needlePale");
       s += (step * (0.62 + 0.38 * Math.min(1, r / R))) / Math.hypot(1, slope) ;
     }
   }
@@ -319,7 +322,7 @@ const pricklyPear: Grower = (pen, rnd, tier) => {
     } else {
       pen.shade = SKIN; pad(pen, p, near ? 14 : 8, !near);
       pen.shade = SPINE;
-      const needle = (at: V3, way: V3, long: number) => pen.band([at, add(at, unit(way), long)], (t) => 0.0011 - 0.0008 * t, "needlePale");
+      const needle = (at: V3, way: V3, long: number) => bristle(pen, [at, add(at, unit(way), long)], (t) => 0.0011 - 0.0008 * t, "needlePale");
       for (let k = 0; k < 10; k++) {
         const a = Math.PI * (0.5 + (k / 9 - 0.5) * 1.62) + (d() - 0.5) * 0.12, g = padEdge(p, a), long = between(d(), 0.018, 0.042), two = d(), w = any(d, 0.55);
         if (near || k % 3 === 0) needle(add(g.at, g.out, -0.003), add(g.out, w, 0.75), long);
@@ -390,12 +393,13 @@ function rosette(pen: Pen, rnd: Roll, tier: number, many: number, big: number, g
   pen.sway = 0;
   for (let i = 0; i < many; i++) {
     const d = fork(dice), out = i / (many - 1), yaw = spin + i * GOLDEN, dead = i >= many - gone, r = [d(), d(), d(), d(), d(), d()];
-    // From the spear in the middle, whose leaves are still wrapped round each other, to the old ones along the ground.
-    const rise = (dead ? between(r[0], -0.12, 0.14) + (limp ? 0.5 * (1 - out) : 0) : 1.52 - 1.4 * out ** 0.72 + (r[0] - 0.5) * 0.14), dir = unit(add(toward(yaw, rise), lean, tilt * (1 - out))), long = big * between(eased(out / 0.45), limp ? 0.7 : 0.52, 0.84) * between(r[1], 0.92, 1.08) * (dead ? 0.9 : 1), wide = big * between(eased(out / 0.5), 0.15, 0.215) * between(r[2], 0.92, 1.08) * (dead ? 0.85 : 1);
-    const at: V3 = add([0, big * (0.2 - 0.165 * out ** 0.8), 0], toward(yaw, 0), big * (0.012 + 0.085 * out)), pick = r[3] < 0.5, cell: HerbCellName = dead ? "leafAgaveDead" : pick ? "leafAgaveA" : "leafAgaveB", up: V3 = add([0, 1, 0], toward(yaw, 0), -0.9);
-    if (tier === 2 && i % 2 && i > 6) continue;
+    // From the spear in the middle, whose leaves are still wrapped round each other, to the old ones along the ground. (It sits in the ground, not on it: the foot of its lowest leaves is out of sight.)
+    const rise = (dead ? between(r[0], -0.08, 0.08) + (limp ? 0.5 * (1 - out) : 0) : limp ? 1.52 - 1.4 * out ** 0.72 + (r[0] - 0.5) * 0.14 : Math.max(0.03, 1.52 * (1 - (out / 0.86) ** 0.8) + (r[0] - 0.5) * 0.14)), dir = unit(add(toward(yaw, rise), lean, tilt * (1 - out))), long = big * between(eased(out / 0.45), limp ? 0.7 : 0.52, 0.84) * between(r[1], 0.92, 1.08) * (dead ? 0.9 : 1), wide = big * between(eased(out / 0.5), 0.15, 0.215) * between(r[2], 0.92, 1.08) * (dead ? 0.85 : 1);
+    const at: V3 = add([0, dead && !limp ? 0.014 : big * (0.14 - 0.15 * out ** 0.8), 0], toward(yaw, 0), big * (0.012 + 0.085 * out)), pick = r[3] < 0.5, cell: HerbCellName = dead ? "leafAgaveDead" : pick ? "leafAgaveA" : "leafAgaveB", up: V3 = add([0, 1, 0], toward(yaw, 0), -0.9);
     pen.shade = dead ? WOOL : WAXY; pen.tone = dead ? between(r[4], 0.42, 0.6) : between(r[4], 0.36, 0.6) + (i < 6 ? 0.06 : 0);
-    fleshy(pen, { at, dir, up, long, wide: wide * (tier === 2 ? 1.35 : 1), cell, body: dead ? AGAVE.dead : pick ? AGAVE.a : AGAVE.b, fat: dead ? 0.012 : big * 0.052, trough: dead ? 0.3 : between(eased(out / 0.35), 1.1, 0.42), curl: dead ? (r[5] - 0.7) * 0.5 : between(out, 0.1, 0.42) * (r[5] < 0.18 ? -1.4 : 1) * (0.6 + r[5] * 0.7), sag: dead ? 0.35 + limp : 0.16 * out, twist: (r[1] - 0.5) * (dead ? 0.8 : 0.24), seg: near ? 6 : tier === 1 ? 3 : 1, v0: 0.05, lies: dead }, !near || dead);
+    // (Far off each turns its face to the eye: a flat blade seen from its edge is nothing.)
+    if (tier === 2) { if (!dead) pen.tone *= 0.1 + 0.5 * (1 - out); ribbon(pen, [at, add(at, dir, long)], () => wide * (dead ? 0.3 : 0.28), cell, 0.05); continue; }
+    fleshy(pen, { at, dir, up, long, wide: wide * (near ? 1 : 1.1), cell, body: dead ? AGAVE.dead : pick ? AGAVE.a : AGAVE.b, fat: dead ? 0.012 : big * 0.052, trough: dead ? 0.3 : between(eased(out / 0.35), 1.1, 0.42), curl: dead ? (r[5] - 0.7) * 0.5 : between(out, 0.1, 0.42) * (r[5] < 0.18 ? -1.4 : 1) * (0.6 + r[5] * 0.7), sag: dead ? 0.35 + limp : 0.16 * out, twist: (r[1] - 0.5) * (dead ? 0.8 : 0.24), seg: near ? 6 : 3, v0: 0.1, lies: true }, !near || dead);
   }
 }
 const agave: Grower = (pen, rnd, tier) => { const many = Math.round(between(rnd(), 34, 44)), big = between(rnd(), 0.88, 1.08); rosette(pen, rnd, tier, many, big, 5 + Math.floor(rnd() * 3), 0); };
@@ -403,10 +407,10 @@ const agave: Grower = (pen, rnd, tier) => { const many = Math.round(between(rnd(
 /** The same plant after its one flowering: the rosette dying round the foot of a dry mast as tall as a house's first floor. */
 const agaveMast: Grower = (pen, rnd, tier) => {
   const near = tier === 0, high = between(rnd(), 4.5, 5.7), big = between(rnd(), 0.92, 1.05), many = 30;
-  rosette(pen, rnd, tier === 2 ? 2 : Math.max(tier, 0), tier === 2 ? 18 : many, big, Math.round((tier === 2 ? 18 : many) * between(rnd(), 0.62, 0.9)), 0.35);
+  rosette(pen, rnd, tier, many, big, Math.round(many * between(rnd(), 0.62, 0.9)), 0.35);
   const lean = toward(rnd() * TAU, 0), off = between(rnd(), 0.05, 0.4), axis = axisOf([-0.02, 0.3, 0.6, 0.85, 1].map((t, i) => add(add([0, high * t, 0], lean, off * Math.max(0, t) ** 1.7), toward(i * 2.2, 0), 0.015) as V3), rnd() * TAU), L = axis.long, r = (s: number) => between(eased(s / L), 0.056, 0.02) * (1 + 0.25 * eased(1 - s / 0.3));
   pen.shade = SKIN; pen.tone = 0.5; pen.sway = 0;
-  if (tier === 2) ribbon(pen, [0, 0.35, 0.7, 1].map((t) => axis.at(t * L).p), (t) => r(t * L) * 1.15, "mastAgave"); else pole(pen, axis, r, "mastAgave", near ? 4 : 3, 2, near ? 9 : 4, near ? 1 : 0.5);
+  if (tier === 2) ribbon(pen, [0, 0.35, 0.7, 1].map((t) => axis.at(t * L).p), (t) => r(t * L) * 1.15, "mastAgave"); else pole(pen, axis, r, "mastAgave", near ? 4 : 3, 2, near ? 9 : 4, 1);
   const dice = fork(rnd), arms = Math.round(between(rnd(), 19, 26)), turn = rnd() * TAU;
   // Dry scales up the bare part, where the leaves of the mast sat.
   if (near) { const d = fork(rnd); pen.shade = WOOL; for (let i = 0; i < 15; i++) { const s = L * (0.09 + 0.032 * i + 0.01 * d()), f = axis.at(s), a = i * GOLDEN, out = add(share(f.side, Math.cos(a)), f.other, Math.sin(a)), long = between(d(), 0.12, 0.2) * (1 - 0.03 * i); pen.tone = d(); pen.leaf(add(f.p, out, r(s) - 0.004), unit(add(add(f.way, out, 0.22), any(d, 0.1))), out, { long, wide: long * 0.42, cell: "leafAgaveDead", seg: 1, cols: 2, fold: 0.7, v0: 0.62 }); } }
@@ -415,13 +419,13 @@ const agaveMast: Grower = (pen, rnd, tier) => {
     // A branch leaves level and turns up at its end, where the pods stand in a flat crowd.
     const path = (near ? [0, 0.2, 0.4, 0.58, 0.74, 0.88, 1] : [0, 0.6, 1]).map((q) => add(add(f.p, yaw, r(s) * 0.6 + reach * q * (1 - 0.12 * q)), UP, reach * (0.1 * q + 0.42 * q * q))), end = path[path.length - 1];
     pen.shade = SKIN; pen.tone = 0.5;
-    if (tier === 2) { const l = size * 0.56; pen.shade = WAXY; ribbon(pen, [add(end, UP, -0.35 * l), add(end, UP, 0.65 * l)], () => l * 1.05, "podsAgave"); continue; }
+    if (tier === 2) { const l = size * 0.52; pen.shade = WAXY; ribbon(pen, [add(end, UP, -0.35 * l), add(end, UP, 0.65 * l)], () => l * 0.95, "podsAgave"); continue; }
     pen.band(path, (q) => between(q, 0.015, 0.008) * (1 - 0.3 * t), "mastAgave", 0, 0.1, 0.3);
     pen.shade = WAXY;
     const n = near ? 5 : 2, turnAt = d() * TAU;
     for (let k = 0; k < n; k++) {
-      const q = fork(d), y = turnAt + (k / n) * Math.PI * (near ? 2 : 1) + (q() - 0.5) * 0.4, way = unit(add(add(UP, yaw, 0.12), toward(y, 0), near ? 0.34 : 0)), l = size * (near ? 0.44 : 0.56) * between(q(), 0.9, 1.1), cell: HerbCellName = "podsAgave";
-      pen.tone = q(); pen.leaf(add(add(end, UP, -0.35 * l), toward(y, 0), near ? size * 0.1 : 0), way, toward(y, 0.1), { long: l, wide: l * 2.0 * (near ? 0.9 : 1.05), cell, seg: 1, cols: near ? 2 : 1, fold: near ? -0.5 : 0 });
+      const q = fork(d), y = turnAt + (k / n) * Math.PI * (near ? 2 : 1) + (q() - 0.5) * 0.4, way = unit(add(add(UP, yaw, 0.12), toward(y, 0), near ? 0.34 : 0)), l = size * (near ? 0.44 : 0.48) * between(q(), 0.9, 1.1), cell: HerbCellName = "podsAgave";
+      pen.tone = q(); pen.leaf(add(add(end, UP, -0.35 * l), toward(y, 0), near ? size * 0.1 : 0), way, toward(y, 0.1), { long: l, wide: l * 1.8, cell, seg: 1, cols: near ? 2 : 1, fold: near ? -0.5 : 0 });
     }
   }
 };
@@ -454,7 +458,7 @@ const yucca: Grower = (pen, rnd, tier) => {
       pen.tone = between(q(), 0.34, 0.62) + (out < 0.15 ? 0.06 : 0); pen.shade = dry ? WOOL : WAXY;
       const foot = add(add(top.p, top.way, 0.06 - 0.24 * out), toward(a, 0), 0.02 + 0.03 * out);
       // (A flat sword is nothing seen from its edge: far off they turn to the eye, half of them already in the middle distance.)
-      if (tier === 2 || (tier === 1 && i % 2)) { ribbon(pen, [foot, add(foot, unit(add(toward(a, rise - (dry ? 0.35 : 0.03)), top.way, 0.14)), long)], () => size * 0.031 * (tier === 1 ? 1.1 : 1.75), dry ? "leafYuccaDeadA" : i % 4 > 1 ? "leafYuccaA" : "leafYuccaB", 0.03); continue; }
+      if (tier === 2 || (tier === 1 && i % 2)) { ribbon(pen, [foot, add(foot, unit(add(toward(a, rise - (dry ? 0.35 : 0.03)), top.way, 0.14)), long)], () => size * 0.031 * (tier === 1 ? 1.1 : 1.9), dry ? "leafYuccaDeadA" : i % 4 > 1 ? "leafYuccaA" : "leafYuccaB", 0.03); continue; }
       pen.leaf(foot, unit(add(toward(a, rise), top.way, 0.14)), unit(add(UP, toward(a, 0), -0.6)), { long, wide: size * 0.062 * (near ? 1 : tier === 1 ? 1.4 : 2.4), cell: dry ? "leafYuccaDeadA" : q() < 0.5 ? "leafYuccaA" : "leafYuccaB", seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.55 : 0, curl: (q() - 0.35) * 0.24, sag: dry ? 0.9 : 0.06 * out, v0: 0.03 });
     }
     // In spring some heads carry a stout spike of cream-white bells.
@@ -480,9 +484,11 @@ const aloe: Grower = (pen, rnd, tier) => {
     pen.shade = WAXY; pen.sway = 0;
     for (let i = 0; i < many; i++) {
       const q = fork(d), out = i / (many - 1), yaw = spin + i * GOLDEN, r = [q(), q(), q(), q(), q()], long = size * between(eased(out / 0.4), 0.2, 0.31) * between(r[0], 0.9, 1.1), pick = r[1] < 0.55;
-      if (tier === 2 && (h > 1 || i % 2)) continue;
+      if (tier === 2 && h && i % 2) continue;
       pen.tone = between(r[2], 0.36, 0.62);
-      fleshy(pen, { at: add(add(c, UP, size * (0.05 - 0.04 * out)), toward(yaw, 0), size * (0.006 + 0.03 * out)), dir: toward(yaw, 1.42 - 1.12 * out ** 0.8 + (r[3] - 0.5) * 0.16), up: add(UP, toward(yaw, 0), -0.8), long, wide: size * 0.098 * (tier === 2 ? 1.4 : 1), cell: pick ? "leafAloeA" : "leafAloeB", body: pick ? ALOE.a : ALOE.b, fat: size * 0.024, trough: between(out, 0.75, 0.42), curl: -0.55 * out * r[4] + 0.12, sag: 0.1, twist: (r[0] - 0.5) * 0.4, seg: near ? 5 : tier === 1 ? 2 : 1, v0: 0.04 }, !near);
+      const rise = 1.42 - 1.28 * out ** 0.8 + (r[3] - 0.5) * 0.16;
+      if (tier === 2) { const foot = add(add(c, UP, size * 0.01), toward(yaw, 0), size * 0.03); ribbon(pen, [foot, add(foot, toward(yaw, rise), long)], () => size * 0.052, pick ? "leafAloeA" : "leafAloeB", 0.04); continue; }
+      fleshy(pen, { at: add(add(c, UP, size * (0.036 - 0.036 * out)), toward(yaw, 0), size * (0.006 + 0.03 * out)), dir: toward(yaw, rise), up: add(UP, toward(yaw, 0), -0.8), long, wide: size * 0.098, cell: pick ? "leafAloeA" : "leafAloeB", body: pick ? ALOE.a : ALOE.b, fat: size * 0.024, trough: between(out, 0.75, 0.42), curl: -0.55 * out * r[4] + 0.12, sag: 0.1, twist: (r[0] - 0.5) * 0.4, seg: near ? 5 : 2, v0: 0.04, lies: true }, !near);
     }
     // The flower stalk: bare, forked under the top, each arm with a flat head of bells that hang once they are open.
     const g = fork(d), has = (h === 0 || g() < 0.45) && (tier < 2 || h < 2), long = size * between(g(), 0.56, 0.72), stalk = course(add(c, UP, size * 0.06), unit(add(UP, toward(g() * TAU, 0), 0.16)), long, 4, 0.2, g, 0.07);
@@ -494,7 +500,7 @@ const aloe: Grower = (pen, rnd, tier) => {
     for (const [at, way, k] of ends) {
       const q0 = fork(g), wide = size * 0.13 * k;
       if (tier === 2) { ribbon(pen, [add(at, way, -wide * 0.5), add(at, way, wide * 0.44)], () => wide * 0.46, "headAloe"); continue; }
-      if (tier === 1) { const a0 = squared(way, toward(q0() * TAU, 0)); for (let j = 0; j < 3; j++) pen.leaf(add(at, way, -wide * 0.55), way, turned(a0, way, j * 1.05), { long: wide * 0.98, wide: wide * 0.94, cell: "headAloe", seg: 1, cols: 1 }); continue; }
+      if (tier === 1) { const a0 = squared(way, toward(q0() * TAU, 0)); for (let j = 0; j < 3; j++) pen.leaf(add(at, way, -wide * 0.55), way, turned(a0, way, j * 1.05), { long: wide * 0.96, wide: wide * 0.78, cell: "headAloe", seg: 1, cols: 1 }); continue; }
       const bells = Math.round(30 * k + 4); pen.sway = 0;
       for (let j = 0; j < bells; j++) {
         const q = fork(q0), t = j / (bells - 1), side = turned(squared(way, [1, 0, 0.2]), way, j * GOLDEN), l = size * between(t, 0.046, 0.03) * between(q(), 0.9, 1.1), from = add(at, way, wide * (-0.1 + 0.36 * t)), tip = add(add(from, side, wide * between(t, 0.34, 0.07)), UP, wide * between(t, 0.16, 0.12));
@@ -521,10 +527,10 @@ const sagebrush: Grower = (pen, rnd, tier) => {
       // Each bough ends in a clump of leafy twigs, fanned out and up; some stand along it.
       const clump = near ? 11 : tier === 1 ? 5 : 1, hub = bough[3], from = unit([hub[0], 0.35, hub[2]]);
       for (let j = 0; j < clump; j++) {
-        const q = fork(e), a = q() * TAU, low = near ? j > 7 : j > 3, at = low ? along(bough, 0.2 + 0.6 * q()).at : hub, way = unit(add(add(toward(a, between(q(), -0.1, 1.2)), unit(add(hub, f.at, -1)), 0.5), from, 0.65)), l = big * between(q(), 0.12, 0.19) * [1, 1.45, 2.3][tier], t = q(), cell = sprays[Math.floor(q() * 2.6)];
+        const q = fork(e), a = q() * TAU, low = near ? j > 7 : j > 3, at = low ? along(bough, 0.2 + 0.6 * q()).at : hub, way = unit(add(add(toward(a, between(q(), -0.1, 1.2)), unit(add(hub, f.at, -1)), 0.5), from, 0.65)), l = big * between(q(), 0.12, 0.19) * [1, 1.45, 2.3][tier], t = q(), own = sprays[Math.floor(q() * 2.6)], cell: HerbCellName = tier === 2 || (tier === 1 && j % 2) ? "spraySageFar" : own;
         pen.shade = WOOL; pen.tone = 0.34 + 0.32 * t; pen.phase = t * 40; pen.sway = 0.006;
-        // (Lit as the side of the crown it stands on, whichever way the twig itself is turned.)
-        pen.leaf(add(at, way, -l * 0.2), way, unit(add(add(toward(a + 1.6, 0.3), any(q, 0.5)), from, 0.7)), { long: l, wide: l * HERB_CELLS[cell].aspect * 1.04, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.42 : 0, sag: 0.3, curl: (q() - 0.5) * 0.5 });
+        // (Lit as the side of the crown it stands on, whichever way the twig itself is turned. The long ones of the far shapes reach back into the crown and no further out of it than the short ones.)
+        pen.leaf(add(at, way, -l * [0.2, 0.42, 0.6][tier]), way, unit(add(add(toward(a + 1.6, 0.3), any(q, 0.5)), from, 0.7)), { long: l, wide: l * HERB_CELLS[cell].aspect * 1.04, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.42 : 0, sag: 0.3, curl: (q() - 0.5) * 0.5 });
       }
       // Late in summer thin yellow-grey flower spikes stand out of the crown.
       if (k % 2 && tier < 2) { const q = fork(e), way = unit(add(add(UP, from, 0.35), any(q, 0.25))), l = big * between(q(), 0.2, 0.28); pen.shade = FLOWER; pen.tone = q(); pen.leaf(hub, way, toward(q() * TAU, 0), { long: l, wide: l * 0.685, cell: "spraySageFlower", seg: 1, cols: 1 }); }
@@ -561,21 +567,26 @@ const lavender: Grower = (pen, rnd, tier) => {
 const brittlebush: Grower = (pen, rnd, tier) => {
   const near = tier === 0, big = between(rnd(), 0.9, 1.08), dice = fork(rnd), spin = rnd() * TAU, R = 0.44 * big, H = 0.46 * big;
   if (tier < 2) { pen.shade = SKIN; pen.sway = 0; const d = fork(rnd); for (let i = 0; i < 13; i++) { const y = spin + i * GOLDEN, path = course(add([0, -0.03, 0], toward(y, 0), 0.03), toward(y, between(d(), 0.35, 1.35)), between(d(), 0.3, 0.42) * big, 4, 0.5, d, 0.24); pen.tone = 0.4; pen.band(near ? path : [path[0], path[2], path[4]], (t) => 0.0075 - 0.0045 * t, "barkSage", 0, 0.1, 0.4); } }
-  const shoots = near ? 235 : tier === 1 ? 96 : 26;
+  const shoots = near ? 235 : tier === 1 ? 104 : 40;
   for (let i = 0; i < shoots; i++) {
-    const d = fork(dice), u = (i + 0.5) / shoots, y = spin + i * GOLDEN, rise = Math.asin(1 - 0.98 * u), dir = toward(y, rise), deep = d() < 0.3 ? between(d(), 0.4, 0.7) : between(d(), 0.74, 0.92), l = big * between(d(), 0.12, 0.18) * [1, 1.4, 2.3][tier], cell: HerbCellName = d() < 0.5 ? "leafBrittleA" : "leafBrittleB", at: V3 = [dir[0] * R * deep, Math.max(0.03, dir[1] * H * deep + 0.03), dir[2] * R * deep];
+    const d = fork(dice), u = (i + 0.5) / shoots, y = spin + i * GOLDEN, rise = Math.asin(1 - 0.92 * u), dir = toward(y, rise), deep = d() < 0.3 ? between(d(), 0.4, 0.7) : between(d(), 0.74, 0.92), l = big * between(d(), 0.12, 0.18) * [1, 1.4, 2.3][tier], cell: HerbCellName = d() < 0.5 ? "leafBrittleA" : "leafBrittleB";
+    // (It draws in toward its foot, and the big tufts of the far shape stay clear of the ground.)
+    const out = R * deep * (0.76 + 0.24 * eased(dir[1] / 0.4)), at: V3 = [dir[0] * out, Math.max(tier === 2 ? l * 0.45 : 0.035, dir[1] * H * deep + 0.03), dir[2] * out];
     pen.shade = WOOL; pen.tone = d(); pen.phase = pen.tone * 40; pen.sway = 0.006;
     const way = unit(add(add(dir, UP, 0.3), any(d, 0.5)));
+    // (Far off they turn to the eye, or half the bush is seen from its edge, and the ones further in are darker, as there is no shade between so few.)
+    if (tier === 2) { pen.tone = (0.12 + 0.55 * d()) * deep; ribbon(pen, [add(at, way, -l * 0.48), add(at, way, l * 0.62)], () => l * HERB_CELLS[cell].aspect * 0.7, cell); continue; }
     // (Each tuft leans back so far that its leaves lie open to the sky.)
     pen.leaf(add(at, way, -l * 0.3), way, unit(add(add(dir, UP, 0.4), any(d, 0.8))), { long: l, wide: l * HERB_CELLS[cell].aspect, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.5 : 0, curl: -0.5, sag: 0.2 });
   }
-  const stalks = near ? 30 : tier === 1 ? 24 : 13;
+  const stalks = near ? 30 : tier === 1 ? 24 : 17;
   for (let i = 0; i < stalks; i++) {
     const d = fork(dice), u = (i + 0.5) / stalks, y = spin + 2 + i * GOLDEN, rise = Math.asin(1 - 0.78 * u), dir = toward(y, rise), from: V3 = [dir[0] * R * 0.8, dir[1] * H * 0.85 + 0.05, dir[2] * R * 0.8], path = course(from, unit(add(add(dir, UP, 0.6), any(d, 0.2))), big * between(d(), 0.2, 0.33), 3, 0.35, d, 0.12), tone = d(), forks = 1 + Math.floor(d() * 2.6);
     pen.shade = FLOWER; pen.sway = 0.014; pen.phase = tone * 40;
     pen.tone = tone; if (tier < 2) pen.band(near ? path : [path[0], path[3]], () => 0.0014 * (tier ? 1.4 : 1), "stalkGreen", 0.014);
     for (let k = 0; k < (tier === 2 ? 1 : forks); k++) {
-      const q = fork(d), f = along(path, 0.55), end = k ? add(add(f.at, toward(y + k * 2.4 + q(), 0.75), big * between(q(), 0.07, 0.12)), UP, 0.02) : path[3], face = unit(add(add(UP, dir, 0.55), any(q, 0.35))), half = between(q(), 0.019, 0.026) * [1, 1.15, 2.1][tier];
+      const q = fork(d), f = along(path, 0.55), end = k ? add(add(f.at, toward(y + k * 2.4 + q(), 0.75), big * between(q(), 0.07, 0.12)), UP, 0.02) : path[3], face = unit(add(add(UP, dir, 0.55), any(q, 0.35))), half = between(q(), 0.019, 0.026) * [1, 1.15, 1.6][tier];
+      if (tier === 2) { pen.card(add(end, UP, -half), half * 3, half * 2.3, "brittleSide"); continue; }
       if (k && tier < 2) pen.band([f.at, end], () => 0.001 * (tier ? 1.4 : 1), "stalkGreen", 0.012);
       pen.dome(end, face, half, near ? -half * 0.35 : -half * 0.2, "brittleTop", q() * TAU, near ? 2 : 1);
       if (near) ribbon(pen, [add(end, face, -half * 0.75), add(end, face, half * 0.2)], () => half * 0.62, "brittleSide", 0.35, 0.98);
@@ -588,20 +599,22 @@ const tumbleweed: Grower = (pen, rnd, tier) => {
   const near = tier === 0, R = 0.33 * between(rnd(), 0.85, 1.12), dice = fork(rnd), flat = between(rnd(), 0.8, 0.95);
   // (It has come to rest somehow: its stump may point anywhere but straight down.)
   const up = toward(rnd() * TAU, between(rnd(), -0.25, 1.35)), a0 = squared(up, [0.3, 0, 1]), b0 = cross(up, a0), low = R * flat * 0.95, stump = add([0, low, 0], up, -R * 0.78);
-  const lay = (p: V3): V3 => [p[0], low + (p[1] - low) * flat, p[2]], n = near ? 34 : tier === 1 ? 20 : 11;
-  pen.shade = SKIN; pen.tone = 0.4; pen.sway = 0;
-  if (tier < 2) pen.band([lay(add(stump, up, -R * 0.26)), lay(stump), lay(add(stump, up, R * 0.5))], (t) => 0.009 - 0.006 * t, "stalkDry");
+  const lay = (p: V3): V3 => [p[0], low + (p[1] - low) * flat, p[2]], n = near ? 34 : tier === 1 ? 32 : 28;
+  // (Its stump is a piece of a fan's own stem.)
+  pen.shade = SKIN; pen.tone = 0.35; pen.sway = 0;
+  if (tier < 2) ribbon(pen, [lay(add(stump, up, -R * 0.13)), lay(add(stump, up, R * 0.02)), lay(add(stump, up, R * 0.4))], (t) => 0.0085 - 0.005 * t, "fanTumbleA", 0.035, 0.085, [0.478, 0.498]);
   for (let i = 0; i < n; i++) {
     // Fans of twigs from the stump, some near its axis and some far out, and each bent round with the ball.
     const d = fork(dice), a = i * GOLDEN + (d() - 0.5) * 0.4, t0 = 0.08 + 1.25 * Math.sqrt((i + 0.5) / n) + (d() - 0.5) * 0.2, out = add(share(a0, Math.cos(a)), b0, Math.sin(a)), way = unit(add(share(up, Math.cos(t0)), out, Math.sin(t0))), cell: HerbCellName = d() < 0.5 ? "fanTumbleA" : "fanTumbleB";
-    const bow = 0.55 + 0.75 * t0, long = R * between(d(), 1.75, 2.0) * (1 - 0.12 * t0), wide = long * HERB_CELLS[cell].aspect * (tier === 2 ? 1.15 : 0.95), s1 = turned(squared(way, cross(up, out)), way, (d() - 0.5) * 2.6);
+    const bow = 0.55 + 0.75 * t0, long = R * between(d(), 1.75, 2.0) * (1 - 0.12 * t0), wide = long * HERB_CELLS[cell].aspect * [0.95, 1.05, 1.32][tier], s1 = turned(squared(way, cross(up, out)), way, (d() - 0.5) * 2.6);
     // (Its face the way it bends: in toward the ball's axis.)
     const n0 = cross(s1, way), inward = dot(n0, out) > 0 ? -1 : 1;
-    pen.shade = WOOL; pen.tone = d(); pen.phase = pen.tone * 40;
+    pen.shade = WOOL; pen.tone = d(); pen.phase = pen.tone * 40; pen.tone *= [1, 0.6, 0.75][tier];
     const seg = near ? 4 : tier === 1 ? 2 : 1, cols = near ? 2 : 1, rows: number[][] = [];
     let p = stump, w = way, m = share(n0, inward);
     for (let j = 0; j <= seg; j++) {
-      const v = j / seg, half = wide / 2, cup = 0.42 * Math.sin(Math.PI * Math.min(1, v * 1.1));
+      // (Drawn in where they start, or the stems of all of them make a thick knot there.)
+      const v = j / seg, half = (wide / 2) * (0.42 + 0.58 * eased(v / 0.55)), cup = 0.42 * Math.sin(Math.PI * Math.min(1, v * 1.1));
       rows.push(Array.from({ length: cols + 1 }, (_, k) => {
         const c = (k / cols) * 2 - 1; let at = add(add(p, s1, c * half), m, cols > 1 ? cup * half * Math.abs(c) : 0);
         const off = add(at, [0, low, 0], -1), l = Math.hypot(...off); if (l > R) at = add([0, low, 0], off, (R + (l - R) * 0.25) / l);

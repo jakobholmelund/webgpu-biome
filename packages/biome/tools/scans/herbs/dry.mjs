@@ -8,10 +8,13 @@ export const SHEETS = {
     ["ribBarrel", "herb_dry_barrel_ribs", 0, [384, 0, 128, 512], { strip: true, grey: 0.36, cut: [0, 0.0215, 1, 0.9785] }],
   ],
   drySpines: [
-    ["spinesSaguaro", "herb_dry_fringes", "all", [0, 0, 64, 512], { grey: 0.05, cut: [0.0035, 0.0532, 0.1282, 0.9468] }],
-    ["columnSaguaro", "herb_dry_saguaro_far", "all", [64, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.62, 1.6, 1.6], cut: [0, 0.0036, 1, 0.9964] }],
+    // (Its spines fill the left half. Beside something opaque their free side would have a line of it along it from afar.)
+    ["spinesSaguaro", "herb_dry_fringes", "all", [0, 0, 128, 512], { grey: 0.05, cut: [0.0035, 0.0532, 0.2529, 0.9468] }],
+    ["columnSaguaro", "herb_dry_saguaro_far", "all", [384, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.32, 1.24, 1.14], cut: [0, 0.0036, 1, 0.9964] }],
+    // (A barrel cactus from afar: its skin with the red of the spines in it.)
+    ["ribBarrelFar", "herb_dry_barrel_ribs", 0, [256, 0, 64, 256], { strip: true, grey: 0.36, tint: [1.03, 0.86, 0.96], cut: [0, 0.0215, 1, 0.9785] }],
     ["needlePale", "herb_dry_fringes", 0, [192, 0, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
-    ["needleRed", "herb_dry_fringes", 1, [224, 0, 32, 128], { strip: true, grey: 0.36, tint: [0.74, 0.56, 0.5], cut: [0, 0.02, 1, 0.98] }],
+    ["needleRed", "herb_dry_fringes", 1, [224, 0, 32, 128], { strip: true, grey: 0.36, cut: [0, 0.02, 1, 0.98] }],
   ],
   dryPads: [
     ["padOld", "herb_dry_pads", 0, [0, 0, 256, 256], { grey: 0.15 }],
@@ -53,16 +56,18 @@ export const SHEETS = {
     ["stalkDry", "herb_dry_fringes", 4, [480, 384, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
   ],
   drySage: [
-    ["spraySageA", "herb_dry_sage", 1, [0, 0, 256, 256], { grey: 0.05, tint: [0.74, 0.88, 0.92] }],
-    ["spraySageB", "herb_dry_sage", 3, [256, 0, 256, 256], { grey: 0.05, tint: [0.72, 0.86, 0.9] }],
-    ["spraySageC", "herb_dry_sage", 0, [0, 256, 256, 256], { grey: 0.05, tint: [0.64, 0.79, 0.78] }],
-    ["spraySageFlower", "herb_dry_sage", 2, [256, 256, 256, 256], { grey: 0.05, tint: [0.84, 0.94, 0.88] }],
+    ["spraySageA", "herb_dry_sage", 1, [0, 0, 256, 256], { grey: 0.05, tint: [0.9, 1, 1.15] }],
+    ["spraySageB", "herb_dry_sage", 3, [256, 0, 256, 256], { grey: 0.05, tint: [0.88, 0.98, 1.12] }],
+    ["spraySageC", "herb_dry_sage", 0, [0, 256, 256, 256], { grey: 0.05, tint: [0.75, 0.86, 0.94] }],
+    ["spraySageFlower", "herb_dry_sage", 2, [256, 256, 128, 256], { grey: 0.05, tint: [0.92, 0.98, 0.94] }],
+    // (From afar a crown of few sprays has too little shade in it, so they have it in their picture.)
+    ["spraySageFar", "herb_dry_sage", 0, [384, 256, 128, 128], { grey: 0.05, tint: [0.59, 0.67, 0.73] }],
   ],
   dryLavender: [
-    ["spikeLavenderA", "herb_dry_lavender", 0, [0, 0, 64, 256], { grey: 0.22, tint: [1.05, 1.06, 0.88] }],
-    ["spikeLavenderB", "herb_dry_lavender", 2, [64, 0, 64, 256], { grey: 0.22, tint: [1.05, 1.06, 0.88] }],
-    ["spikeLavenderC", "herb_dry_lavender", 4, [128, 0, 64, 256], { grey: 0.22, tint: [1.05, 1.06, 0.88] }],
-    ["spikeLavenderD", "herb_dry_lavender", 5, [192, 0, 64, 256], { grey: 0.22, tint: [1.05, 1.06, 0.88] }],
+    ["spikeLavenderA", "herb_dry_lavender", 0, [0, 0, 64, 256], { grey: 0.22, tint: [1.11, 1.06, 0.85] }],
+    ["spikeLavenderB", "herb_dry_lavender", 2, [64, 0, 64, 256], { grey: 0.22, tint: [1.11, 1.06, 0.85] }],
+    ["spikeLavenderC", "herb_dry_lavender", 4, [128, 0, 64, 256], { grey: 0.22, tint: [1.11, 1.06, 0.85] }],
+    ["spikeLavenderD", "herb_dry_lavender", 5, [192, 0, 64, 256], { grey: 0.22, tint: [1.11, 1.06, 0.85] }],
     ["spikeLavenderDry", "herb_dry_lavender", 7, [256, 0, 64, 256], { grey: 0.22 }],
     ["shootLavenderA", "herb_dry_lavender", 1, [0, 256, 128, 256], { grey: 0.22 }],
     ["shootLavenderB", "herb_dry_lavender", 3, [128, 256, 128, 256], { grey: 0.22 }],
@@ -71,10 +76,10 @@ export const SHEETS = {
     ["mastAgave", "herb_dry_barrel_skin", 2, [448, 0, 64, 512], { strip: true, grey: 0.2, cut: [0, 0.01, 1, 0.99] }],
   ],
   dryShrubs: [
-    ["leafBrittleA", "herb_dry_brittle", 1, [0, 0, 256, 256], { grey: 0.05, tint: [1.18, 1.15, 1.12] }],
-    ["leafBrittleB", "herb_dry_brittle", 2, [256, 0, 256, 256], { grey: 0.05, tint: [1.18, 1.15, 1.12] }],
-    ["fanTumbleA", "herb_dry_tumble", 0, [0, 256, 256, 256], { grey: 0.1, tint: [0.88, 1.1, 1.08] }],
-    ["fanTumbleB", "herb_dry_tumble", 1, [256, 256, 256, 256], { grey: 0.1, tint: [0.88, 1.1, 1.08] }],
+    ["leafBrittleA", "herb_dry_brittle", 1, [0, 0, 256, 256], { grey: 0.05, tint: [1.38, 1.31, 1.24] }],
+    ["leafBrittleB", "herb_dry_brittle", 2, [256, 0, 256, 256], { grey: 0.05, tint: [1.38, 1.31, 1.24] }],
+    ["fanTumbleA", "herb_dry_tumble", 0, [0, 256, 256, 256], { grey: 0.1, thin: true, tint: [0.88, 1.1, 1.08] }],
+    ["fanTumbleB", "herb_dry_tumble", 1, [256, 256, 256, 256], { grey: 0.1, thin: true, tint: [0.88, 1.1, 1.08] }],
   ],
   dryMasts: [
     ["podsAgave", "herb_dry_mast", 0, [0, 0, 256, 128], { grey: 0.2, cut: [0, 0, 1, 0.3] }],
