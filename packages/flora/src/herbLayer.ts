@@ -285,6 +285,9 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const cover = select(isStem, share, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater).or(isWool), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1)).mul(select(isSpine, share, float(1)))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
+      // (A host that gathers frames takes one sample to a dot in each, and has none to spread a stem's share over: it is there
+      // in so many of the frames instead, each part and each plant in others. Without this it would be a whole dot wide, however thin.)
+      Discard(isStem.or(isSpine).and(shared.pattern.greaterThan(0)).and(fract(screenCoordinate.x.mul(0.75488).add(screenCoordinate.y.mul(0.56984)).add(shared.pattern).add(vPart.y.mul(17)).add(vShare.z.mul(31))).greaterThanEqual(share.mul(1.2))));
       const out = vec3(0, 0, 0).toVar();
       If(shadowPass.lessThan(0.5), () => {
         const view = normalize(camPos.sub(vAt)).toConst(), n0 = normalize(vNormal).toConst(), under = isLeaf.or(isFlower).or(isWool).and(frontFacing.not());

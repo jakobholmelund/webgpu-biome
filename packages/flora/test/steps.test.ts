@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 
-// Known to be out of step: their own branch is putting them right. Whoever merges that takes them out here.
-const KNOWN = new Set(["poppy", "lupin", "fireweed", "marshMarigold"]);
+// Known to be out of step, until somebody puts them right and takes them out here.
+const KNOWN = new Set<string>([]);
 
 // A grower makes a new stream of dice with `fork`. Here `fork` asks the dice first, so that the watched ones below can say whose stream it
 // is. (The source is changed on its way into this process alone; no file is written, and the package has nothing in it for this.)
