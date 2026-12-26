@@ -127,6 +127,7 @@ the same, and the double runs down the stone like wax); barnacles, which need a 
 
 To be known: the grain the engine lays over all stones is granite's, so each thing here but the tor says how much of it shows (`grain` in its row, from `GRAIN` in the script). Lichen is set for a
 whole scene, and what suits limestone is too much on chalk: 0.15 there, with moss at 0.4. The shore is at its best wet (`wetness` 0.9).
+Closer than about 0.7 m two of the flints show streaks round the rim of their black break: `discs` gives it little room (8 percent of their skin is drawn out). A piece of the map of its own for each break would mend it.
 
 ### Prompts, coast
 
