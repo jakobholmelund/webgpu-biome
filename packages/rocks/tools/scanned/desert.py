@@ -74,7 +74,10 @@ def without(a, b, r=0.0): return both(a, -b, r)
 def both_out(a, b, r=0.0): return -both(-a, -b, r)
 
 def slit(f, off, wide, deep):
-    """A crack along where `off` is 0, `wide`, going `deep` in from the surface and wider at its mouth."""
+    """
+    A crack along where `off` is 0, `wide`, going `deep` in from the surface and wider at its mouth. Let it end by getting
+    shallow, not thin: where its mouth (2.8 times `wide`) is less than a cell and a half, it breaks into dashes.
+    """
     return np.maximum(f, np.minimum(wide * (0.5 + 0.9 * np.exp(np.minimum(f, 0) / 0.02)) - np.abs(off), f + deep))
 
 def hull(n, d, r):
@@ -178,7 +181,7 @@ def solid(body, shape, lo, hi, cell, reach, crumbs=0.002, gap=0.012):
     """
     The surface where `shape` is 0, in triangles about `cell` wide. `body` is the same thing in the rough: only where it
     has its surface within `reach` is `shape` asked at all. What lies at the box's floor is left open: it is under the ground.
-    With it goes its `cage`, what the levels of detail are made from: the same, its narrow cracks (`gap`) bridged.
+    With it goes its `cage`, what the levels of detail are made from: the same, its narrow cracks (`gap`; 0: none) bridged.
     """
     B, cell, lo = 16, cell * COARSE, np.array(lo, float)
     n = np.ceil((np.array(hi) - lo) / cell / B).astype(int)
@@ -193,7 +196,7 @@ def solid(body, shape, lo, hi, cell, reach, crumbs=0.002, gap=0.012):
         for k, got in zip(range(0, len(todo), 24), pool.map(one, range(0, len(todo), 24))):
             for i, a in zip(todo[k:k + 24].tolist(), got): g.copyFromArray(a, ijk=tuple(i))
     whole = lambda g: outward(Tri(*(lambda p, t: (p * cell + lo, t))(*surface(g))), lo[2] + cell * 1.01, crumbs)
-    m = whole(g); m.cage = whole(bridged(g, n * B, max(1, round(gap / cell))))
+    m = whole(g); m.cage = whole(bridged(g, n * B, max(1, round(gap / cell)))) if gap else m
     print(f"  solid: {len(todo) * B ** 3 / 1e6:.1f} M places asked, {len(m.t)} triangles, {len(m.cage.t)} with its cracks bridged", flush=True)
     return m
 
@@ -352,13 +355,13 @@ def mapped(w=1024, h=1024, gap=5, **how):
     """How `make` is to lay a thing out on its `w` by `h` dots. What is under the ground gets less of them."""
     return lambda m: laid_out(cut_open(m, **how), w, h, gap)
 
-def heap_mapped(w=512, h=512, gap=4, down=0.45, ease=3, up=-0.25):
-    """The same for loose stones: each in two, what is seen of it from above and, smaller, what is not."""
+def heap_mapped(whose, w=512, h=512, gap=4, down=0.45, ease=3, up=-0.25):
+    """The same for loose stones: each in two, what is seen of it from above and, smaller, what is not. `whose`: which stone is where."""
     def lay(m):
         t = m.t; a, b, c = (m.p[t[:, k]] for k in range(3)); n = np.cross(b - a, c - a); area = np.linalg.norm(n, axis=1) / 2 + EPS
         for _ in range(ease): v = np.stack([sum(np.bincount(t[:, k], n[:, i], len(m.p)) for k in range(3)) for i in range(3)], 1); n = unit(v[t].sum(1)) * area[:, None]
-        low = unit(n)[:, 2] < up; o = to_blender(Tri(m.p, t), "heap"); only(o); bpy.ops.object.mode_set(mode="EDIT"); bm = bmesh.from_edit_mesh(o.data)
-        for e in bm.edges: l = e.link_faces; e.seam = len(l) != 2 or bool(low[l[0].index] != low[l[1].index])
+        low = unit(n)[:, 2] < up; kind = whose((a + b + c) / 3) * 2 + low; o = to_blender(Tri(m.p, t), "heap"); only(o); bpy.ops.object.mode_set(mode="EDIT"); bm = bmesh.from_edit_mesh(o.data)
+        for e in bm.edges: l = e.link_faces; e.seam = len(l) != 2 or bool(kind[l[0].index] != kind[l[1].index])
         bmesh.update_edit_mesh(o.data); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.unwrap(method="CONFORMAL", margin=0.001); bpy.ops.uv.minimize_stretch(iterations=20)
         bpy.ops.uv.select_all(action="SELECT"); bpy.ops.uv.average_islands_scale(); bpy.ops.object.mode_set(mode="OBJECT")
         out = from_blender(o); bpy.data.objects.remove(o); out.uv[low] *= down
@@ -460,10 +463,10 @@ def flaked(p, at, seed, beds=None):
 
 def hollows(f, p, at, seed, flat=1.35, lip=0.012, inside=0.25):
     """Holes the wind and the salt have eaten (tafoni): round, wider than high, run together."""
-    wob = 0.22 * hum(p * 8, seed) + 0.12 * hum(p * 21, seed + 1)
-    for c, r in at:
+    wob = 0.40 * hum(p * 5, seed) + 0.26 * hum(p * 13, seed + 1) + 0.12 * hum(p * 31, seed + 2)
+    for i, (c, r) in enumerate(at):
         d = p - (c + unit(np.array([c[0], c[1], 0])) * r * inside)
-        f = without(f, np.sqrt(d[:, 0] ** 2 + d[:, 1] ** 2 + (d[:, 2] * flat) ** 2) - r * (1 + wob), lip)
+        f = without(f, np.sqrt(d[:, 0] ** 2 + d[:, 1] ** 2 + (d[:, 2] * flat * (0.85 + 0.25 * (i % 4))) ** 2) - r * (1 + wob), lip)
     return f
 
 def sanded(m, B, dot, metres=1.0, grain=0.003, etch=0.006, lamina=0.0014, side="desert-bedded", where=None, homes=None):
@@ -487,7 +490,7 @@ def sanded(m, B, dot, metres=1.0, grain=0.003, etch=0.006, lamina=0.0014, side="
     out = as_was(m, Tri(m.p + n * d[:, None], m.t)); out.tag = np.concatenate([q, k, np.stack([m.tag[:, 0], bulge(out, 0.014), d], 1)], 1)
     return out
 
-def sand_colour(r, B, dot, metres=1.0, fresh=None, varnish=0.0, tall=2.0, mean_side="desert-bedded"):
+def sand_colour(r, B, dot, metres=1.0, fresh=None, varnish=0.0, tall=2.0, stain=0.0, mean_side="desert-bedded"):
     """
     Sandstone's colour, dot by dot: its beds', times the pictures' own; paler where it breaks at an edge, orange where a
     skin has just come off, dust in the hollows, and blue-black desert varnish run down from its top.
@@ -499,7 +502,7 @@ def sand_colour(r, B, dot, metres=1.0, fresh=None, varnish=0.0, tall=2.0, mean_s
         c = np.stack([B.look(B.colours[:, k], s) for k in range(3)], 1)
         k = (fresh(p) if fresh is not None else np.zeros(len(p)))[:, None]
         young = laid(shown("desert-fresh", dot / 0.6), shown("desert-fresh", dot / 0.6), B, p, n, 0.6)
-        c = c * t ** 0.95 * (1 - k) + (c * 0.45 + SALMON * 0.70) * young * k
+        c = c * t ** 0.95 * (1 - k) + (c * 0.28 + ORANGE * 0.52 + SALMON * 0.12) * young * k
         c = c * (1 + 0.16 * hums(p * 1.3, 3, B.seed + 20) + 0.10 * hums(p * 7, 3, B.seed + 21))[:, None]
         # (The weather bleaches what faces it.)
         l = luma(c)[:, None]; c = c + (l * np.array([1.16, 0.97, 0.82]) - c) * 0.22 * step(0.2, 0.9, up)[:, None] * (1 - k)
@@ -511,9 +514,12 @@ def sand_colour(r, B, dot, metres=1.0, fresh=None, varnish=0.0, tall=2.0, mean_s
             v = step(0.0, 0.45, 1.05 * np.clip(p[:, 2] / tall, 0, 1.1) + 1.15 * (dark - 0.5) + 0.75 * broad - 0.75 + 0.2 * varnish) * step(-0.35, 0.05, up) * (1 - 0.35 * step(0.5, 0.95, up))
             v = (v * (1 - 0.75 * step(0.10, 0.45, b)) * varnish)[:, None] * (1 - k)
             c = c * (1 - v) + VARNISH * np.clip(run * 2.6, 0.55, 1.7)[:, None] * v
+        if stain:
+            # (Loose stones have no top of their own to run from: theirs is a brown bloom on whatever faces the sky.)
+            v = (stain * step(-0.05, 0.6, hums(p * 4.1, 4, B.seed + 33)) * step(0.35, 0.85, up))[:, None]; c = c * (1 - v) + (c * 0.3 + VARNISH * 1.5) * v
         edge = (step(0.08, 0.5, b) * 0.26 + step(0.10, 0.6, fine) * 0.22)[:, None]
         c = c * (1 + edge) + CREAM * 0.05 * edge
-        hollow = np.clip(0.55 * step(0.25, 0.95, 1 - np.clip(ao, 0, 1)) + 0.45 * step(-0.05, -0.6, fine), 0, 0.7)[:, None]
+        hollow = np.clip(0.50 * step(0.25, 0.95, 1 - np.clip(ao, 0, 1)) + 0.45 * step(-0.05, -0.6, fine), 0, 0.62)[:, None]
         return c * (1 - hollow * np.array([0.72, 0.95, 1.0]))
     out = np.zeros_like(r["place"]); out[on] = shared(one, r["tag"][on], r["ao"][on], r["normal"][on][:, 1])
     return out
@@ -539,26 +545,29 @@ def boulder():
         off, deep = flaked(p, scales, 61, B); f = f + 0.028 * deep * (off < 0)
         return hollows(f, p, pits, 71) + 0.006 * hums(p * 5, 4, 81)
     def fresh(p): off, deep = flaked(p, scales, 61, B); return step(0.004, -0.004, off) * step(0.05, 0.5, deep)
-    m = sanded(solid(body, shape, (-1.9, -1.7, -0.3), (1.9, 1.7, 2.1), 0.010, 0.2), B, 0.005, where=lambda p: 1 - 0.8 * fresh(p))
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.005, fresh=fresh, varnish=0.9, tall=1.7), grade=dict(mean=0.20, chroma=1.0), credit=MADE, whole=mapped(ease=8, crumbs=0.006), grain=0.2)
+    m = sanded(solid(body, shape, (-1.9, -1.7, -0.3), (1.9, 1.7, 2.1), 0.014, 0.2), B, 0.005, where=lambda p: 1 - 0.8 * fresh(p))
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.005, fresh=fresh, varnish=0.9, tall=1.7), grade=dict(mean=0.20, chroma=1.0), credit=MADE, whole=mapped(ease=8, crumbs=0.006), grain=0.2, wear=0.5)
 
 
 def old_block():
-    # A block that came down long ago: its corners gone, its faces black with varnish but where a piece has come off since.
-    B = Beds(29, -0.9, 1.6, thick=(0.10, 0.30), tilt=14, toward=250, wave=0.006, colours=(ORANGE, RED, SALMON), plate=0.03)
-    sides = [(az(12, 0.12), 0.50), (az(80, -0.05), 0.36), (az(141, 0.18), 0.42), (az(188, 0.02), 0.47), (az(262, 0.10), 0.37), (az(318, 0.30), 0.46), ((*az(250)[:2] * np.array([0.25, 0.25]), 1), 0.30), ((0, 0, -1), 0.5)]
+    # A block that came down long ago and lies askew, half in the ground: its corners gone, its faces black with varnish
+    # but where a piece has come off since. (With its beds level it looked like a cake.)
+    B = Beds(29, -0.9, 1.6, thick=(0.07, 0.40), tilt=20, toward=250, wave=0.008, colours=(RED, BRICK, SALMON, RED), pale=0.02, plate=0.03)
+    R, at = frame(0, 13, 200), np.array([0, 0, -0.03])
+    sides = [(az(12, 0.12), 0.50), (az(80, -0.05), 0.36), (az(141, 0.18), 0.42), (az(188, 0.02), 0.47), (az(262, 0.10), 0.37), (az(318, 0.30), 0.46), ((*az(250)[:2] * np.array([0.36, 0.36]), 1), 0.28), ((0, 0, -1), 0.66)]
     K = Block(sides, 3, r=0.022, bevels=16, deep=(0.015, 0.11), scars=22, wide=(0.10, 0.6), bite=(0.008, 0.04), beds=B, at=(0, 0, 0.24))
     # (On one side its top bed is gone, back to a joint.)
-    cut, way = B.parting(0.44), unit(np.array([*az(158)[:2], 0.12])); gone = lambda p, s, by=0.0: np.minimum(s - cut, p @ way - 0.10 + by); body = lambda p: np.maximum(K(p, whole=True), gone(p, B.at(p)))
-    pits = spots(body, 4, 9, (0.015, 0.05), (150, 260), (0.12, 0.45), 1.8); scales = spots(body, 6, 5, (0.08, 0.2), (0, 360), (0.15, 0.5))
+    cut, way = B.parting(0.42), unit(np.array([*az(158)[:2], 0.12])); gone = lambda p, s, by=0.0: np.minimum(s - cut, p @ way - 0.10 + by); body = lambda p: np.maximum(K(p, whole=True), gone(p, B.at(p)))
+    pits = spots(body, 4, 9, (0.015, 0.05), (150, 260), (0.12, 0.45), 1.8); scales = spots(body, 6, 6, (0.08, 0.2), (0, 360), (0.10, 0.36))
     def shape(p):
         s = B.at(p); f = K(pulled(p, 0.5, 0.018, 31, 3), s) + 0.018 * B.worn(s, 0.45); off, deep = flaked(p, scales, 61, B)
         f = both(f, gone(p, s, 0.035 * hums(p * 3.1, 3, 98) + 0.010 * hum(p * 13, 99)), 0.010)
         f = slit(f + 0.012 * deep * (off < 0), B.look(B.gap, s), 0.006, 0.03 * step(-0.2, 0.3, hum(p * 3.1, 41)))
         return hollows(f, p, pits, 71, lip=0.008) + 0.0035 * hums(p * 9, 4, 81)
     def fresh(p): off, deep = flaked(p, scales, 61, B); return step(0.004, -0.004, off) * step(0.05, 0.5, deep)
-    m = sanded(solid(body, shape, (-0.8, -0.75, -0.13), (0.8, 0.75, 0.75), 0.0055, 0.13), B, 0.0045, metres=0.7, grain=0.0020, etch=0.0030, where=lambda p: 1 - 0.8 * fresh(p))
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0045, metres=0.7, fresh=fresh, varnish=0.95, tall=0.45), grade=dict(mean=0.18, chroma=1.0), credit=MADE, whole=mapped(512, 512, 4, ease=6, crumbs=0.005), grain=0.2)
+    m = heaped([(R, at, 1.0, body, shape)], (-0.85, -0.85, -0.13), (0.85, 0.85, 0.95), 0.0077, 0.13, gap=0.012)
+    m = sanded(m, B, 0.0045, metres=0.7, grain=0.0020, etch=0.0030, where=lambda p: 1 - 0.8 * fresh(p), homes=[(R, at, np.zeros(3))])
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0045, metres=0.7, fresh=fresh, varnish=1.0, tall=0.42), grade=dict(mean=0.16, chroma=1.05), credit=MADE, whole=mapped(512, 512, 4, ease=6, crumbs=0.005), grain=0.2, wear=0.5)
 
 
 def pile(xy, s, beds, whole=False, p=None, shells=()):
@@ -624,12 +633,12 @@ def ledge():
         lean = 0.20 * hum(np.c_[xy * 0.55, i * 3.7], 94) * (s - (B.cuts[i] + B.cuts[i + 1]) / 2)
         soft = 0.035 * plates + 0.05 * hums(p * [2.0, 2.0, 7], 3, 91); hard = 0.007 * plates + 0.014 * hums(p * [2.2, 2.2, 5], 3, 93) + lean
         f = pile(xy, s, [(*b, soft if k in (1, 3) else hard) for k, b in enumerate(beds)], False, pulled(p, 0.4, 0.02, 33), shells)
-        for way, o, (low, high) in joints: f = np.where((i > low) & (i <= high), slit(f, p @ unit(np.array(way)) - o + 0.07 * hums(p * 0.9, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.012 * step(-0.4, 0.5, hum(p * 0.9 + 9, 97)), 0.042), f)
+        for way, o, (low, high) in joints: f = np.where((i > low) & (i <= high), slit(f, p @ unit(np.array(way)) - o + 0.07 * hums(p * 0.9, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.0105, 0.042 * step(-0.35, 0.25, hum(p * 0.9 + 9, 97))), f)
         return f + 0.006 * hums(p * 6, 4, 81)
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-2.9, -1.8, -0.35), (2.9, 1.9, 1.7), 0.011, 0.22)
+    m = solid(body, shape, (-2.9, -1.8, -0.35), (2.9, 1.9, 1.7), 0.0154, 0.22)
     m = sanded(m, B, 0.006)
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.006, varnish=0.7, tall=1.2), grade=dict(mean=0.19, chroma=1.0), credit=MADE, whole=mapped(ease=3, crumbs=0.003), grain=0.2)
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.006, varnish=0.7, tall=1.2), grade=dict(mean=0.19, chroma=1.0), credit=MADE, whole=mapped(ease=3, crumbs=0.003), grain=0.2, wear=0.5)
 
 
 def round_plan(rng, r, flat=0.16, n=11, wide=1.0):
@@ -661,18 +670,18 @@ def hoodoo():
         d = d + 0.11 * B.worn(s, 0.5) - 0.012 * plates * (1 + soft) - 0.03 * hums(p * [2.0, 2.0, 4], 3, 91) + 0.035 * step(0.14, 0.0, rills) * (0.3 + soft) + 0.03 * np.exp(-B.look(B.gap, s) / 0.02) * step(-0.3, 0.3, hum(p * 1.6, 44))
         hard = 0.007 * plates + 0.012 * hums(p * [2.2, 2.2, 5], 3, 93) + 0.25 * hum(np.c_[xy * 0.7, i * 3.7], 94) * (s - (B.cuts[i] + B.cuts[i + 1]) / 2)
         f = np.minimum(both(d, s - capped - 0.03), pile(xy, s, [(*b, hard) for b in slab], False, pulled(p, 0.4, 0.02, 33), shells))
-        for way, o in (((*az(25)[:2], 0.10), 0.12), ((*az(100)[:2], -0.08), -0.05)): f = slit(f, p @ unit(np.array(way)) - o + 0.08 * hums(p * 0.8, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.012 * step(-0.2, 0.5, hum(p * 0.8 + 9, 97)), 0.042)
+        for way, o in (((*az(25)[:2], 0.10), 0.12), ((*az(100)[:2], -0.08), -0.05)): f = slit(f, p @ unit(np.array(way)) - o + 0.08 * hums(p * 0.8, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.0095, 0.042 * step(-0.2, 0.35, hum(p * 0.8 + 9, 97)))
         return f + 0.008 * hums(p * 6, 4, 81)
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-1.5, -1.5, -0.35), (1.5, 1.5, 4.1), 0.010, 0.25)
+    m = solid(body, shape, (-1.5, -1.5, -0.35), (1.5, 1.5, 4.1), 0.014, 0.25)
     m = sanded(m, B, 0.0055)
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0055, varnish=0.75, tall=3.6), grade=dict(mean=0.21, chroma=1.0), credit=MADE, whole=mapped(ease=6, crumbs=0.005), grain=0.2)
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0055, varnish=0.75, tall=3.6), grade=dict(mean=0.21, chroma=1.0), credit=MADE, whole=mapped(ease=6, crumbs=0.005), grain=0.2, wear=0.5)
 
 
-def heaped(pieces, lo, hi, cell, reach, crumbs=0.002, gap=0.004):
+def heaped(pieces, lo, hi, cell, reach, crumbs=0.002, gap=0.0):
     """
     Several stones lying together as one surface: [(axes as rows, where, how far out it goes at most, body, shape)],
-    each a solid in axes of its own. `of` says of which stone each corner is.
+    each a solid in axes of its own. `of` says of which stone each corner is, and `whose` tells it of any place.
     """
     def nearest(p, k, who=None):
         f = np.ones(len(p), np.float32)
@@ -683,10 +692,11 @@ def heaped(pieces, lo, hi, cell, reach, crumbs=0.002, gap=0.004):
             if who is not None: who[i[less]] = j
         return f
     m = solid(lambda p: nearest(p, 0), lambda p: nearest(p, 1), lo, hi, cell, reach, crumbs, gap)
-    m.of = np.zeros(len(m.p), int); nearest(m.p, 1, m.of)
+    def whose(p): who = np.zeros(len(p), int); nearest(p, 1, who); return who
+    m.whose = whose; m.of = whose(m.p)
     return m
 
-def dropped(stones, seed, spread=0.2, gap=0.25, frames=220, rough_=0.9):
+def dropped(stones, seed, spread=0.2, gap=0.25, frames=220, rough_=0.9, even_=0.5):
     """Let stones fall one after another and lie as they come to rest: [corners of each] in, [(axes as rows, where)] out."""
     rng = np.random.default_rng(seed); sc = bpy.context.scene
     bpy.ops.rigidbody.world_add(); world = sc.rigidbody_world; world.collection = bpy.data.collections.new("fall"); world.substeps_per_frame = 20; world.solver_iterations = 40
@@ -699,7 +709,7 @@ def dropped(stones, seed, spread=0.2, gap=0.25, frames=220, rough_=0.9):
         return o
     c = np.array([(x, y, z) for x in (-9, 9) for y in (-9, 9) for z in (-1, 0)], float); all_ = [thing(c, "PASSIVE", (0, 0, 0), (0, 0, 0))]; up = 0.0
     for v in stones:
-        r = np.linalg.norm(v, axis=1).max(); up += gap * r + 0.02; a, d = rng.random() * 6.28, spread * math.sqrt(rng.random())
+        r = np.linalg.norm(v, axis=1).max(); up += gap * r + 0.02; a, d = rng.random() * 6.28, spread * rng.random() ** even_
         all_.append(thing(v, "ACTIVE", (d * math.cos(a), d * math.sin(a), up + r * 0.5), (rng.normal(0, 0.35), rng.normal(0, 0.35), rng.random() * 6.28)))
     world.point_cache.frame_start, world.point_cache.frame_end = 1, frames
     for k in range(1, frames + 1): sc.frame_set(k)
@@ -722,9 +732,9 @@ def block():
         f = K(pulled(q, 0.6, 0.012, 21, 3) - (s > cut)[:, None] * np.array([0.022, -0.016, 0.0]))
         f = slit(f, s - cut, 0.009, 0.042 * step(-0.3, 0.2, hum(q * 1.9, 41))) + 0.02 * B.worn(s, 0.35) * step(-0.1, 0.4, hum(q * 2.1, 42))
         return f + 0.008 * facets(q, 0.16, 5) + 0.0035 * hums(q * 11, 4, 81)
-    m = heaped([(R, at, 1.15, lambda q: K(q, whole=True), shape)], (-1.1, -1.0, -0.16), (1.1, 1.0, 1.1), 0.0065, 0.1)
+    m = heaped([(R, at, 1.15, lambda q: K(q, whole=True), shape)], (-1.1, -1.0, -0.16), (1.1, 1.0, 1.1), 0.0075, 0.1, gap=0.012)
     m = sanded(m, B, 0.006, grain=0.0022, etch=0.0025, lamina=0.0010, side="desert-fresh", metres=0.6, homes=[(R, at, np.zeros(3))])
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.006, metres=0.6, mean_side="desert-fresh"), grade=dict(mean=0.22, chroma=1.0), credit=MADE, whole=mapped(512, 512, 4, ease=5, crumbs=0.004), grain=0.2)
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.006, metres=0.6, mean_side="desert-fresh"), grade=dict(mean=0.22, chroma=1.0), credit=MADE, whole=mapped(512, 512, 4, ease=5, crumbs=0.004), grain=0.2, wear=0.5)
 
 def broken_plates(B, sizes, seed, squat=1.0, r=0.004):
     """Flat pieces of bedded stone, each a few-sided plate so wide and so thick: [(corners, how far out, body, shape, where in the beds)]."""
@@ -744,22 +754,23 @@ def broken_plates(B, sizes, seed, squat=1.0, r=0.004):
 
 def slabs_():
     # Flags the weather has lifted off a bed and let slide into a heap.
-    B = Beds(61, 0, 2.6, thick=(0.08, 0.3), wave=0.004, colours=(SALMON, ORANGE, RED, BUFF), pale=0.05, plate=0.022, lamina=0.008)
+    B = Beds(61, 0, 2.6, thick=(0.08, 0.3), wave=0.004, colours=(ORANGE, RED, SALMON), pale=0.03, plate=0.022, lamina=0.008)
     bits = broken_plates(B, [(0.86, 0.075), (0.78, 0.055), (0.66, 0.07), (0.6, 0.04), (0.5, 0.055), (0.42, 0.035), (0.36, 0.05), (0.26, 0.03), (0.2, 0.035), (0.17, 0.03), (0.14, 0.025), (0.12, 0.03)], 5)
     lie = dropped([b[0] for b in bits], 3, spread=0.42)
     lie = [(R, at - [0, 0, 0.018]) for R, at in lie]
-    m = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-1.4, -1.4, -0.05), (1.4, 1.4, 0.7), 0.0055, 0.04, 0.0004)
+    m = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-1.4, -1.4, -0.05), (1.4, 1.4, 0.7), 0.0065, 0.04, 0.0004)
     m = sanded(m, B, 0.005, grain=0.0016, etch=0.0012, lamina=0.0008, side="desert-fresh", metres=0.6, homes=[(R, at, b[4]) for (R, at), b in zip(lie, bits)])
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.005, metres=0.6, mean_side="desert-fresh"), grade=dict(mean=0.22, chroma=1.0), credit=MADE, whole=mapped(512, 512, 4, ease=4, crumbs=0.002), grain=0.2)
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.005, metres=0.6, stain=0.6, mean_side="desert-fresh"), grade=dict(mean=0.19, chroma=1.15), credit=MADE, whole=mapped(512, 512, 4, ease=4, crumbs=0.002), grain=0.2, wear=0.5)
 
 def rubble():
     # What a ledge sheds: blocky bits and chips of its beds, from a fist to a head, lying as they fell.
-    B = Beds(67, 0, 2.6, thick=(0.08, 0.3), wave=0.004, colours=(SALMON, ORANGE, RED, BUFF), pale=0.05, plate=0.022, lamina=0.008); rng = np.random.default_rng(2)
-    sizes = [(w, w * (0.28 + 0.38 * rng.random())) for w in 0.055 + 0.22 * rng.random(40) ** 2.4]
-    bits = broken_plates(B, sorted(sizes, reverse=True), 9); lie = [(R, at - [0, 0, 0.010]) for R, at in dropped([b[0] for b in bits], 6, spread=0.62, gap=0.12)]
-    m = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-1.1, -1.1, -0.03), (1.1, 1.1, 0.5), 0.0038, 0.03, 0.0002)
-    m = sanded(m, B, 0.004, grain=0.0013, etch=0.0010, lamina=0.0006, side="desert-fresh", metres=0.6, homes=[(R, at, b[4]) for (R, at), b in zip(lie, bits)])
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.004, metres=0.6, mean_side="desert-fresh"), grade=dict(mean=0.22, chroma=1.0), credit=MADE, whole=heap_mapped(), grain=0.2)
+    B = Beds(67, 0, 2.6, thick=(0.08, 0.3), wave=0.004, colours=(SALMON, ORANGE, RED), pale=0.04, plate=0.022, lamina=0.008); rng = np.random.default_rng(2)
+    # (The small ones are the blocky ones: a flat chip would be lost in the sand.)
+    sizes = [(w, w * (0.30 + 0.35 * rng.random() + 0.35 * step(0.13, 0.07, w))) for w in 0.06 + 0.21 * rng.random(56) ** 2.8]
+    bits = broken_plates(B, sorted(sizes, reverse=True), 9); lie = [(R, at - [0, 0, 0.005]) for R, at in dropped([b[0] for b in bits], 6, spread=0.72, gap=0.12, even_=0.75)]
+    h = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-1.1, -1.1, -0.03), (1.1, 1.1, 0.5), 0.00532, 0.03, 0.0002)
+    m = sanded(h, B, 0.004, grain=0.0013, etch=0.0010, lamina=0.0006, side="desert-fresh", metres=0.6, homes=[(R, at, b[4]) for (R, at), b in zip(lie, bits)])
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.004, metres=0.6, stain=0.3, mean_side="desert-fresh"), grade=dict(mean=0.20, chroma=1.1), credit=MADE, whole=heap_mapped(h.whose), grain=0.2, wear=0.5)
 
 
 # --- what volcanoes leave -----------------------------------------------------------------------------------------------
@@ -845,12 +856,13 @@ def columns():
             if whole: f[near] = np.minimum(f[near], np.maximum(d[near], zz - top)); continue
             c = chips[near]; h = both(prism(e[near], y, zz, k, 1 - np.clip((top - zz) / 0.30, 0, 1), c) + slack[k], zz - top + 0.006 * c, 0.010)
             J = joints[k]; i = np.argmin(np.abs(zz[:, None] - J[None]), 1); gap = zz - J[i] - bowl - 0.012 * hum(np.c_[y * 5, i * 1.7], 50 + k)
-            f[near] = np.minimum(f[near], slit(h, gap, 0.006 + 0.006 * hum(np.c_[y * 2, i * 3.1], 60 + k), 0.030))
+            open_ = step(-0.55, 0.0, hum(np.c_[y * 2, i * 3.1], 60 + k))
+            f[near] = np.minimum(f[near], slit(h + 0.007 * open_ * np.exp(-(gap / 0.024) ** 2), gap, 0.0085, 0.030 * open_))
         # (The cracks between them close a hand in.)
         # (No deeper than this, or `solid` takes what lies near a column's face for its heart.)
         return np.minimum(f, np.where(roof > 8, 1, np.maximum(z - roof + 0.05, -0.1)))
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-1.9, -1.5, -0.3), (2.0, 1.6, 3.6), 0.0095, 0.14)
+    m = solid(body, shape, (-1.9, -1.5, -0.3), (2.0, 1.6, 3.6), 0.0133, 0.14)
     def tag(m, q):
         def one(p):
             x, z = ground_plan(p), p[:, 2]; best, edge, cross = np.full(len(p), 9.0), np.zeros(len(p)), np.zeros(len(p))
@@ -860,7 +872,7 @@ def columns():
             return np.stack([np.minimum(cross, np.maximum(edge, 0.0)), 0.75 + 0.25 * np.clip(z / 1.5, 0, 1), best], 1)
         return shared(one, q)
     m = basalt_skin(m, tag, 0.0055)
-    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0055, seed=5), grade=dict(mean=0.070, chroma=1.0), credit=MADE, whole=mapped(ease=4, crumbs=0.002), grain=0.28)
+    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0055, seed=5), grade=dict(mean=0.056, chroma=1.0), credit=MADE, whole=mapped(ease=4, crumbs=0.002), grain=0.28)
 
 
 def fallen():
@@ -873,7 +885,7 @@ def fallen():
             low, high = -long / 2 + dish[0] * bowl + y @ lean[0], long / 2 + dish[1] * bowl + y @ lean[1]
             if whole: return np.maximum(e.max(1), np.maximum(z - high, low - z))
             c = 0.7 * hums(q * 8 + k, 3, 31) + 0.3 * hums(q * 27 + k, 2, 32); near = np.minimum(high - z, z - low); y = y + 0.010 * hum(q * 1.6 + k, 12)[:, None]
-            return both(prism(y @ n.T - off, y, z + k, k, 1 - np.clip(near / 0.20, 0, 1), c), -near + 0.006 * c, 0.012)
+            return both(prism(y @ n.T - off, y, z + k, k, 0.8 - np.clip(near / 0.10, 0, 0.8), c), -near + 0.006 * c, 0.009)
         pieces.append((R, at, math.hypot(long / 2, off.max() * 1.25) + 0.05, lambda q: shape(q, True), shape)); longs.append(long)
     k = 0
     for start, yaw, w, count, up in (((-1.18, -0.30), 9, 0.235, 5, 0.0), ((0.18, 0.21), 58, 0.205, 2, 0.0)):
@@ -886,10 +898,10 @@ def fallen():
             drum(n, off, long, np.stack([side, lift, along]), np.array([*mid, w - 0.055 + up]), k); x += long + 0.012 + 0.05 * rng.random() ** 2; k += 1
     # (The one that rolled, tipped on its end in the ground.)
     a = np.radians(np.arange(6) * 60 + rng.normal(0, 6, 6)); drum(np.stack([np.cos(a), np.sin(a)], 1), 0.215 * (1 + 0.07 * rng.normal(size=6)), 0.42, frame(20, 24, 200), np.array([0.70, -0.62, 0.13]), k)
-    m = heaped(pieces, (-1.7, -1.3, -0.12), (1.7, 1.3, 0.75), 0.0075, 0.06)
+    m = heaped(pieces, (-1.7, -1.3, -0.12), (1.7, 1.3, 0.75), 0.0105, 0.06, gap=0.012)
     long = np.array(longs)
     m = basalt_skin(m, lambda m, q: np.stack([np.maximum(long[m.of] / 2 - np.abs(q[:, 2]), 0), np.full(len(q), 0.9), np.zeros(len(q))], 1), 0.0065, turn=[(R, at, np.array([1.7 * j, 0, 0])) for j, (R, at, *_) in enumerate(pieces)])
-    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0065, seed=9), grade=dict(mean=0.074, chroma=1.0), credit=MADE, whole=mapped(1024, 512, ease=4, crumbs=0.002), grain=0.28)
+    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0065, seed=9), grade=dict(mean=0.056, chroma=1.0), credit=MADE, whole=mapped(1024, 512, ease=4, crumbs=0.002), grain=0.28)
 
 
 def dice(i, seed, n):
@@ -948,7 +960,7 @@ def clinker():
     def shape(p):
         q = pulled(pulled(p, 0.75, 0.13, 31), 0.22, 0.045, 32, 3)
         return clinkered(K(q) + 0.05 - 0.07 * ridged(p * [2.2, 2.2, 3.0], 81, 2), p, 7, holes=(0.19, 0.115, 0.062, 0.036))
-    m = solid(lambda p: K(p, whole=True), shape, (-1.2, -1.1, -0.2), (1.2, 1.1, 1.3), 0.0068, 0.26, 0.05, 0.024)
+    m = solid(lambda p: K(p, whole=True), shape, (-1.2, -1.1, -0.2), (1.2, 1.1, 1.3), 0.00952, 0.26, 0.05, 0.024)
     m = lava_skin(m, 0.0065)
     return dict(high=m, colour=lambda r: clinker_colour(r, 0.0065, seed=3), grade=dict(mean=0.037, chroma=1.0), credit=MADE, whole=mapped(1024, 512), grain=0.5)
 
@@ -993,20 +1005,20 @@ def rope():
         f = f + 0.022 * k - 0.010 * k * ridged(p * 16, 73, 2)
         for c, cell in ((0, 0.062), (1, 0.036)): f = np.maximum(f, np.minimum(bubbles(p, cell, 74 + c, 0.8), 1) - (1 - k) * cell)
         return f
-    m = solid(lambda p: shape(p, True), full, (-1.85, -1.2, -0.12), (1.7, 1.3, 0.5), 0.0085, 0.12)
+    m = solid(lambda p: shape(p, True), full, (-1.85, -1.2, -0.12), (1.7, 1.3, 0.5), 0.0119, 0.12)
     m = lava_skin(m, 0.005, "desert-ropeskin", 0.4, 0.0009)
     def colour(r):
         on = r["on"]
         def one(tag, ao, up):
             p, n, b, fine = tag[:, :3], unit(tag[:, 3:6]), tag[:, 6], tag[:, 7]; k = broke(p)[:, None]
             t = boxed(shown("desert-ropeskin", 0.005 / 0.4), p, n, 0.4); u = boxed(shown("desert-clinker", 0.013), p, n, 0.5)
-            c = np.array([0.058, 0.059, 0.065]) * (luma(t)[:, None] * 0.8 + t * 0.2) ** 0.5 * (1 + 0.30 * hums(p * 2.1, 3, 77))[:, None] * (1 - k) + np.array([0.092, 0.054, 0.041]) * u * k
+            c = np.array([0.058, 0.059, 0.065]) * (luma(t)[:, None] * 0.8 + t * 0.2) ** 0.5 * (1 + 0.30 * hums(p * 2.1, 3, 77))[:, None] * (1 - k) + np.array([0.066, 0.040, 0.031]) * u * k
             c = c * (1 - 0.35 * step(0.0, 0.5, hums(p * 1.2, 3, 78)))[:, None] + np.array([0.034, 0.024, 0.015]) * (step(0.0, 0.5, hums(p * 1.2, 3, 78)) * step(0.2, 0.9, up))[:, None]
             edge = (step(0.05, 0.5, b) * 0.25 + step(0.08, 0.6, fine) * 0.2)[:, None]; hollow = np.clip(0.75 * step(0.15, 0.9, 1 - np.clip(ao, 0, 1)) + 0.4 * step(-0.05, -0.6, fine), 0, 0.85)[:, None]
             return c * (1 + edge) * (1 - hollow)
         out = np.zeros_like(r["place"]); out[on] = shared(one, r["tag"][on], r["ao"][on], r["normal"][on][:, 1])
         return out
-    return dict(high=m, colour=colour, grade=dict(mean=0.043, chroma=1.0), credit=MADE, whole=mapped(1024, 512), grain=0.25, shine=0.45)
+    return dict(high=m, colour=colour, grade=dict(mean=0.037, chroma=1.0), credit=MADE, whole=mapped(1024, 512), grain=0.25, shine=0.45)
 
 
 def spread_out(n, times=40):
@@ -1017,20 +1029,20 @@ def spread_out(n, times=40):
 def cinders():
     # What a cinder cone throws out: light, torn, full of holes; black ones, and ones that steam has rusted.
     rng = np.random.default_rng(31); bits, hue = [], []
-    for k, w in enumerate(sorted(0.022 + 0.10 * rng.random(84) ** 2.2, reverse=True)):
+    for k, w in enumerate(sorted(0.032 + 0.09 * rng.random(84) ** 2.4, reverse=True)):
         long = w / 2 * np.array([1.0, 0.55 + 0.35 * rng.random(), 0.45 + 0.25 * rng.random()])
         K = Block([(a, np.linalg.norm(a * long) * (0.66 + 0.36 * rng.random())) for a in spread_out(unit(rng.normal(size=(10, 3))))], 300 + k, r=0.03 * w, bevels=5, deep=(0.02 * w, 0.12 * w), scars=0); V = corners_of(K.n, K.d)
         def shape(q, K=K, w=w, k=k):
-            g = q + 1.7 * k; f = K(q + 0.12 * w * np.stack([hums(g * 1.7 / w + 31.7 * j, 2, 50 + j) for j in range(3)], 1)) - w * (0.055 * ridged(g * 2.3 / w, 7, 2) + 0.03 * ridged(g * 7 / w, 8, 2)) + 0.02 * w
-            for j, cell in enumerate((0.36, 0.21, 0.13)): f = np.maximum(f, bubbles(g, cell * w, 40 + j, 0.7))
+            g = q + 1.7 * k; f = K(q + 0.12 * w * np.stack([hums(g * 1.7 / w + 31.7 * j, 2, 50 + j) for j in range(3)], 1)) - w * (0.075 * ridged(g * 2.3 / w, 7, 2) + 0.045 * ridged(g * 7 / w, 8, 2)) + 0.03 * w
+            for j, cell in enumerate((0.23, 0.15, 0.10)): f = np.maximum(f, bubbles(g, cell * w, 40 + j, 0.7))  # (Bigger, and a cinder looks like a skull.)
             return f
         bits.append((V, np.linalg.norm(V, axis=1).max(), lambda q, K=K: K(q, whole=True), shape))
         red = rng.random() < 0.42; hue.append([*((np.array([0.150, 0.052, 0.030]) if rng.random() < 0.6 else np.array([0.095, 0.052, 0.046])) * (0.7 + 0.5 * rng.random())), (0.65 + 0.35 * rng.random()) if red else 0.25 * rng.random() ** 2])
-    lie = [(R, at - [0, 0, 0.006]) for R, at in dropped([b[0] for b in bits], 12, spread=0.42, gap=0.05)]; hue = np.array(hue)
-    m = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-0.8, -0.8, -0.02), (0.8, 0.8, 0.3), 0.0024, 0.02, 0.0001)
-    m = lava_skin(m, 0.003, metres=0.25, grain=0.0012, turn=[(R, at, np.full(3, 0.37 * j)) for j, (R, at) in enumerate(lie)])
+    lie = [(R, at - [0, 0, 0.004]) for R, at in dropped([b[0] for b in bits], 12, spread=0.5, gap=0.05, even_=0.7)]; hue = np.array(hue)
+    h = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-0.8, -0.8, -0.02), (0.8, 0.8, 0.3), 0.00336, 0.02, 0.0001)
+    m = lava_skin(h, 0.003, metres=0.25, grain=0.0012, turn=[(R, at, np.full(3, 0.37 * j)) for j, (R, at) in enumerate(lie)])
     own = lambda tag: hue[np.clip(np.round(tag[:, 9]).astype(int), 0, len(hue) - 1)]
-    return dict(high=m, colour=lambda r: clinker_colour(r, 0.003, 0.25, tint=lambda tag: (own(tag)[:, 3:], own(tag)[:, :3])), grade=dict(mean=0.050, chroma=1.0), credit=MADE, whole=heap_mapped(), grain=0.4)
+    return dict(high=m, colour=lambda r: clinker_colour(r, 0.003, 0.25, tint=lambda tag: (own(tag)[:, 3:], own(tag)[:, :3])), grade=dict(mean=0.043, chroma=1.0), credit=MADE, whole=heap_mapped(h.whose), grain=0.4)
 
 def obsidian():
     # Volcanic glass: it breaks in shells, each with rings round where it was struck, and its edges cut.
@@ -1038,7 +1050,7 @@ def obsidian():
     n = spread_out(unit(rng.normal(size=(9, 3)))); K = Block([(a, np.linalg.norm(a * [0.22, 0.26, 0.19]) * (0.85 + 0.3 * rng.random())) for a in n], 9, r=0.002, bevels=4, deep=(0.01, 0.05), scars=26, wide=(0.07, 0.34), bite=(0.012, 0.045), at=at)
     # (No face of it is flat: each is the inside of a wide shell.)
     for a, d in zip(K.n[:9], K.d): R = 0.35 + 0.5 * rng.random(); K.scars.insert(0, (a * d + unit(a + rng.normal(0, 0.12, 3)) * (R - 0.012 - 0.022 * rng.random()), R, (-9.0, 9.0)))
-    m = solid(lambda p: K(p, whole=True), lambda p: K(p) + 0.0015 * hums(p * 9, 2, 5), (-0.45, -0.45, -0.05), (0.45, 0.45, 0.5), 0.0030, 0.05)
+    m = solid(lambda p: K(p, whole=True), lambda p: K(p) + 0.0015 * hums(p * 9, 2, 5), (-0.45, -0.45, -0.05), (0.45, 0.45, 0.5), 0.0042, 0.05)
     m.tag = bulge(m, 0.02)[:, None]; m = finer(m); n = m.normals(); d, best = np.zeros(len(m.p)), np.full(len(m.p), 0.004)
     for c, R, _ in K.scars:
         q = m.p - at - c; off = np.abs(np.linalg.norm(q, axis=1) - R); near = off < best; best[near] = off[near]
