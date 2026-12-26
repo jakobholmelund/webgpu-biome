@@ -6,8 +6,17 @@ import { HERB_CELLS, type HerbCellName } from "./herbCells.ts";
 export type HerbTier = 0 | 1 | 2;
 export type V3 = [number, number, number];
 
-/** What a vertex is part of. Its light, its colour and when in the year it is there follow from this. */
-export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5 } as const;
+/**
+ * What a vertex is part of. Its light, its colour and when in the year it is there follow from this.
+ * From `spine` on they are for plants of open dry land, to which the bare ground round them throws the sun back:
+ * `spine`: thorns and bristles, cut out of a picture; always there, lit as the thin round things they are, aglow with the sun behind them.
+ * `skin`: a thick body, a cactus or a trunk: as a stem, but it sees half the sky.
+ * `wool`: a woolly or a dead leaf, there all year: what light comes through it keeps its own grey or straw, not a green leaf's yellow.
+ * `flesh`: a thick waxy leaf or pad, as `water`.
+ */
+export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5, spine: 6, skin: 7, wool: 8, flesh: 9 } as const;
+/** A vertex carries its setup and its shade in one number: setup * this + shade. */
+export const HERB_SHADES = 16;
 /** How the card is set up from a vertex: as it stands, as a band that turns to the eye, as a card that turns about the vertical. */
 export const HERB_SETUP = { plain: 0, band: 1, card: 2 } as const;
 
@@ -19,7 +28,7 @@ export interface HerbMesh {
   uv: number[];
   /** Which sheet each vertex reads. */
   sheet: string[];
-  /** Setup * 8 + shade, the part's own number 0 to 1, how much sky it sees 0 to 1, half width for a stem or band (m; a band's other side less than 0). */
+  /** Setup * HERB_SHADES + shade, the part's own number 0 to 1, how much sky it sees 0 to 1, half width for a stem or band (m; a band's other side less than 0). */
   part: number[];
   /** How far wind moves it beyond the plant's own bend (m), and its place in that swing (radians). */
   sway: number[];
@@ -65,7 +74,7 @@ export class Pen {
     m.normal.push(...n);
     m.uv.push((c.x + (0.02 + 0.96 * u) * c.w) / 512, (c.y + (0.006 + 0.988 * v) * c.h) / 512);
     m.sheet.push(c.sheet);
-    m.part.push(setup * 8 + this.shade, this.tone, 1, half);
+    m.part.push(setup * HERB_SHADES + this.shade, this.tone, 1, half);
     m.sway.push(sway, this.phase);
     return m.position.length / 3 - 1;
   }

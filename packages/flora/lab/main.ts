@@ -46,6 +46,7 @@ import {
   parseFloraSpecies,
   pickFloraVariants,
 } from "../src/index.ts";
+import { DRY_HABITS, DRY_YEAR } from "../src/herbs/drySpecies.ts";
 import { FLORA_FIELDS, SEASON_DAYS } from "./fields.ts";
 
 const VIEWS = ["plant", "patch", "seasons", "pool"] as const;
@@ -71,7 +72,9 @@ let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("lad
 let working: FloraSpecies = { ...base };
 
 /** A day of the year that shows a species well (its bloom or flush), for when it is first chosen. */
-const showingDay = (sp: FloraSpecies) => SEASON_DAYS[sp.season][2][0];
+const showingDay = (sp: FloraSpecies) => (sp.season === "evergreen" && DRY_YEAR[sp.habit ?? ""]?.bloom?.[1]) || SEASON_DAYS[sp.season][2][0];
+/** The plants of the dry lands stand on pale open ground, with company of their own. */
+const isDry = (sp: FloraSpecies) => sp.habit !== undefined && sp.habit in DRY_HABITS;
 
 const state = {
   view: pick("view", VIEWS, "plant"),
@@ -368,9 +371,10 @@ async function start(status: HTMLElement): Promise<void> {
   // --- Atmospheric Rayleigh/Mie sky dome + out-of-focus woodland/heathland bokeh horizon in real mode. ---
   const uRealHorizon = uniform(state.look === "real" ? 1 : 0);
   const uIsHeath = uniform(0);
+  const uIsDry = uniform(0);
   const skyGeo = new THREE.SphereGeometry(900, 32, 16);
   const evalRealHorizonFog = () =>
-    mix(vec3(0.022, 0.032, 0.018), vec3(0.075, 0.095, 0.055), uIsHeath).mul(uSunTint.mul(0.32).add(uShade.mul(0.68)));
+    mix(mix(vec3(0.022, 0.032, 0.018), vec3(0.075, 0.095, 0.055), uIsHeath), vec3(0.3, 0.27, 0.22), uIsDry).mul(uSunTint.mul(0.32).add(uShade.mul(0.68)));
   const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false });
   {
     const dir = normalizeSky(positionWorld.sub(uCamWorld));
@@ -469,12 +473,13 @@ async function start(status: HTMLElement): Promise<void> {
   const microFade = float(1).sub(smoothstep(float(1.2), float(3.8), camDistFl));
   const floorBaseMacro = mix(flTexA.rgb, flTexB.rgb, dualBlend);
   const floorMixedSrgb = mix(floorBaseMacro, floorBaseMacro.mul(0.42).add(flTexMicro.rgb.mul(0.58)), microFade.mul(0.52));
-  const floorAlbLin = pow(max(floorMixedSrgb, vec3(0, 0, 0)), vec3(2.2, 2.2, 2.2));
+  const floorWood = pow(max(floorMixedSrgb, vec3(0, 0, 0)), vec3(2.2, 2.2, 2.2));
+  const floorAlbLin = mix(floorWood, vec3(0.4, 0.3, 0.2).mul(dot(floorWood, vec3(1.2, 2.4, 0.6)).add(0.42)), uIsDry);
   const crumbRippleX = sin(p.x.mul(17.3).add(p.y.mul(11.9))).mul(0.14).mul(microFade);
   const crumbRippleY = cos(p.y.mul(19.1).sub(p.x.mul(13.7))).mul(0.14).mul(microFade);
   const floorNrmMacro = mix(flNrmA.xy, flNrmB.xy, dualBlend).sub(0.5).mul(2.0);
   const floorNrmMicroXY = flNrmMicro.xy.sub(0.5).mul(2.0).mul(microFade.mul(0.65));
-  const floorNrmXY = floorNrmMacro.add(floorNrmMicroXY);
+  const floorNrmXY = floorNrmMacro.add(floorNrmMicroXY).mul(float(1).sub(uIsDry.mul(0.72)));
   const floorGeoNorm = evalFloorNormalGpu(p);
   const floorNorm = normalize(floorGeoNorm.add(vec3(floorNrmXY.x.mul(0.48).add(crumbRippleX), float(0), floorNrmXY.y.mul(0.48).add(crumbRippleY))));
   const floorBase = floorAlbLin.mul(float(0.86).add(w2.mul(0.08))).mul(float(1).sub(wetGround.mul(0.32)));
@@ -773,7 +778,8 @@ async function start(status: HTMLElement): Promise<void> {
     habitatGroup.clear();
     labelHost.replaceChildren();
     uRealHorizon.value = state.look === "real" ? 1 : 0;
-    uIsHeath.value = HEATH_SPECIES.has(working.id) ? 1 : 0;
+    uIsHeath.value = HEATH_SPECIES.has(working.id) || isDry(working) ? 1 : 0;
+    uIsDry.value = isDry(working) ? 1 : 0;
     if (state.view === "pool") {
       const pool = ensurePool();
       const sp = poolSpacing();
@@ -843,7 +849,7 @@ async function start(status: HTMLElement): Promise<void> {
 
     // Build micro-habitat forest dressing (background trunks, fallen mossy branches & real companion understory) with zero leak overhead.
     if (state.view === "plant" || state.view === "patch") {
-      const isHeathEnv = HEATH_SPECIES.has(working.id);
+      const isHeathEnv = HEATH_SPECIES.has(working.id) || isDry(working);
       const clearR = state.view === "patch" ? Math.max(2.6, working.radius * 3.8) : Math.max(0.45, working.radius * 1.6 + 0.18);
       if (!isHeathEnv) {
         const bgTrunks: [number, number, number, number][] = [
@@ -882,7 +888,9 @@ async function start(status: HTMLElement): Promise<void> {
           habitatGroup.add(m);
         }
       }
-      const compSpecies: FloraSpecies[] = isHeathEnv
+      const compSpecies: FloraSpecies[] = isDry(working)
+        ? [shipped.get("tumbleweed")!, shipped.get("sagebrush")!]
+        : isHeathEnv
         ? [shipped.get("crowberry")!, shipped.get("forestSedge")!]
         : working.id === "nurseLog"
           ? [shipped.get("swordFern")!, shipped.get("woodSorrel")!, shipped.get("ladyFern")!]
