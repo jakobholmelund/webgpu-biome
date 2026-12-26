@@ -246,7 +246,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     world: { sun: (xz) => shade.cloudAt(xz), sun3d: (at) => shade.onLeaf(at), woodSun: (at, normal) => shade.onThing(at, normal, 8), air },
   };
   const found = checkCooked(wood);
-  if (found.use !== "meshes" || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
+  if ((found.use !== "meshes" && import.meta.env.DEV) || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
   const trees = await createTreesAsync(wood);
   // (The mirror and the sun's picture are drawn here with the very cameras the trees are picked for.)
   trees.detail.twigTrim = "all";

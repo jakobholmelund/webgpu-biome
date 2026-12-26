@@ -8,9 +8,10 @@ import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies } from "webgpu-grass";
 import { SCANNED, SCANNED_COAST, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { ALL_SPECIES } from "webgpu-trees";
 import { GROUND_RECIPES, type GroundRecipe, type MountainRange, raiseRange } from "../../src/index.ts";
-import { LEAVES, type Placed, SCANS, SHAPES, SPECIES } from "../grove/layout.ts";
+import type { Placed } from "../grove/layout.ts";
 import type { Place } from "./index.ts";
 import type { PlaceGrounds } from "./grounds.ts";
+import { LEAVES, SCANS, SHAPES, SPECIES } from "./lakeWood.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
 import { createRange, survey } from "./mountains.ts";
 import { distanceTo } from "./path.ts";
@@ -229,7 +230,7 @@ export function lakeLand(landAt: (x: number, z: number) => number, skyline: Plac
         return vec2(stands, mix(float(0.45), float(1), smoothstep(0.25, 0.95, light.mul(off).mul(shore))));
       },
     },
-    trees: { pack: "grove/trees.ctrees", shapes: SHAPES, stand, options: { species: SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; }), scans: SCANS } },
+    trees: { pack: "grove/lake.ctrees", shapes: SHAPES, stand, options: { species: SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; }), scans: SCANS } },
     water: { x: 0, z: -240, width: 1400, depth: 500, shallow: [0.1, 0.27, 0.25], deep: [0.012, 0.1, 0.125] },
     life: { meadow: [[4, 8], [-9, 12], [14, 4], [-20, 14], [24, 13], [-2, 18], [31, 9]], edge: [] },
     air: { turbidity: 2.2, hazeDensity: 0.34, hazeScaleHeight: 170 },

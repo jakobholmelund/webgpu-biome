@@ -2,71 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Ground maker · webgpu-biome</title>
-    <link rel="stylesheet" href="./maker.css" />
-    <style>
-      #points { margin: 8px 0 10px; }
-      #scale { display: grid; justify-items: center; gap: 2px; font-size: 13px; text-shadow: 0 1px 3px #000; pointer-events: none; }
-      #scale i { display: block; height: 5px; border: 2px solid #fffdf4; border-top: 0; box-sizing: border-box; filter: drop-shadow(0 1px 1px #000a); }
-      #drop { display: grid; place-items: center; min-height: 150px; padding: 16px; box-sizing: border-box; border: 2px dashed var(--line); border-radius: 14px; text-align: center; cursor: pointer; }
-      #drop:hover, body.over #drop { border-color: var(--lit); }
-      #drop.has { background: center / cover; border-style: solid; }
-      #drop.has span { padding: 6px 12px; border-radius: 999px; background: var(--pane); }
-      #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-      #photo p { margin-top: 12px; }
-      #drop:focus-within { outline: 3px solid var(--lit); outline-offset: 2px; }
-      @media (max-width: 1080px) { #scale { display: none; } }
-    </style>
+    <!-- The page has moved up: whoever kept this address is taken on, with what it asked for. -->
+    <script>location.replace("../ground.html" + location.search + location.hash);</script>
   </head>
-  <body>
-    <canvas id="view" aria-label="The ground from near by. Drag to walk round it, scroll to come closer, drag with the right button to move along."></canvas>
-    <div id="foot">
-      <div id="scale" aria-hidden="true"><span></span><i></i></div>
-      <fieldset id="kinds" class="pick" aria-label="What is shown"></fieldset>
-      <div id="light">
-        <label>Sun <input id="high" type="range" min="4" max="80" step="1" value="34" aria-label="How high the sun stands" /></label>
-        <label>From <input id="turn" type="range" min="0" max="360" step="1" value="150" aria-label="Where the sun shines from" /></label>
-        <button id="above" class="button" type="button" aria-pressed="false">From above</button>
-      </div>
-    </div>
-    <section id="change" class="pane" aria-label="This ground">
-      <div id="head">
-        <h2 id="name">Starting</h2>
-        <p id="about" role="status"></p>
-        <div id="far" role="progressbar" aria-label="How far it is made" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-      </div>
-      <div class="scroll">
-        <div class="pair"><button id="zip" class="button main" type="button" disabled>Textures, .zip</button><button id="glb" class="button main" type="button" disabled>Model, .glb</button></div>
-        <fieldset id="points" class="pick" aria-label="Points a side">
-          <label><input type="radio" name="points" value="512" /><span>512</span></label>
-          <label><input type="radio" name="points" value="1024" checked /><span>1024</span></label>
-          <label><input type="radio" name="points" value="2048" /><span>2048</span></label>
-        </fieldset>
-        <div id="knobs"></div>
-      </div>
-    </section>
-    <section id="shelf" class="pane" aria-label="Where to start">
-      <h1>Ground maker</h1>
-      <nav class="also"><a href="./studio.html">Trees, plants and rocks</a></nav>
-      <fieldset id="from" class="pick" aria-label="Made from">
-        <label><input type="radio" name="from" value="ground" checked /><span>Grounds</span></label>
-        <label><input type="radio" name="from" value="tree" /><span>Under a tree</span></label>
-        <label><input type="radio" name="from" value="photo" /><span>A photo</span></label>
-      </fieldset>
-      <div class="scroll">
-        <div id="grounds"></div>
-        <div id="trees" hidden>
-          <label class="check"><input id="mix" type="checkbox" />Let several trees stand together</label>
-          <div class="cards"></div>
-        </div>
-        <div id="photo" hidden>
-          <label id="drop"><span>Drop a photograph here, or click to choose one</span><input id="file" type="file" accept="image/*" /></label>
-          <p>Hold the camera straight over the ground, in even light. The picture stays on this computer.</p>
-        </div>
-      </div>
-    </section>
-    <div id="wrong" role="alert" hidden></div>
-    <script type="module" src="./ground.ts"></script>
-  </body>
+  <body><a href="../ground.html">Ground maker</a></body>
 </html>

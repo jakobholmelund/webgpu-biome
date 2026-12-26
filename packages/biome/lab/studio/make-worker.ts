@@ -2,23 +2,20 @@
 // as the `.glb` files it is taken away as.
 
 import { PLAIN_FLORA_SPECIES } from "webgpu-flora";
-import { type CookedTreesPack, type GrownTree, exportTreeGlb, growCambiumTree } from "webgpu-trees";
+import { type GrownTree, exportTreeGlb, growCambiumTree } from "webgpu-trees";
 import { type Taken, plantGlb, rockGlb } from "../../src/take/index.ts";
 import { openPack } from "../places/pack.ts";
 import { ROCKS, TREES } from "./words.ts";
 
 export interface TreeShape { height: number; crownRadius: number; crownBase: number; /** 1 as its kind stands at its best, 0 as chance has it. */ ideal: number }
 export type MakeOrder = { name: string } & (
-  | { kind: "tree"; id: string; seed: number; shape: TreeShape; day: number; /** Where the trees grown beforehand are. */ pack: string }
+  | { kind: "tree"; id: string; seed: number; shape: TreeShape; day: number; /** Where the one that was grown beforehand lies. */ pack: string[] }
   | { kind: "plant"; id: string; seed: number; size: number; day: number }
   | { kind: "rock"; id: string; seed: number; size: number; moss: number; lichen: number; texture: number }
 );
 export interface MadeLevel { name: string; triangles: number; vertices: number; bytes: Uint8Array<ArrayBuffer> }
 export type MakeAnswer = { levels: MadeLevel[]; credit?: string } | { why: string } | { growing: true };
 
-/** One tree of each kind, grown beforehand by `tools/cook-grove.mjs --place studio`: without the file, or for any other, it is grown here. */
-let ready: Promise<CookedTreesPack | null> | null = null;
-const specimens = (at: string) => (ready ??= openPack("grove/studio.ctrees", at).catch(() => null));
 const grown = new Map<string, GrownTree>();
 
 async function make(o: MakeOrder): Promise<{ taken: Taken; credit?: string }> {
@@ -29,7 +26,8 @@ async function make(o: MakeOrder): Promise<{ taken: Taken; credit?: string }> {
   }
   const species = TREES.find((s) => s.name === o.id)!, { height, crownRadius, crownBase, ideal } = o.shape, key = [o.id, o.seed, height, crownRadius, crownBase, ideal].join("/");
   let tree = grown.get(key);
-  if (!tree && o.seed === 1 && ideal === 1 && height === species.height && crownRadius === species.crownRadius && crownBase === species.crownBase) tree = (await specimens(o.pack))?.variants.find((v) => v.speciesName === o.id)?.grown;
+  // (One of each kind lies grown beforehand, `tools/cook-grove.mjs --place studio`: without its file, or for any other, it is grown here.)
+  if (!tree && o.seed === 1 && ideal === 1 && height === species.height && crownRadius === species.crownRadius && crownBase === species.crownBase) tree = (await openPack(o.id, o.pack).catch(() => null))?.variants[0]?.grown;
   if (!tree) {
     postMessage({ growing: true } satisfies MakeAnswer);
     // (A trunk as stout as its kind's, for its height and the crown it carries.)

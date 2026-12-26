@@ -3,7 +3,7 @@
 // the ground maker makes them while the rest of the place is laid out.
 
 import { type GroundRecipe, type PackedGround, createGroundMaker, packLayer } from "../../src/index.ts";
-import { publicFile } from "./pack.ts";
+import { fetchMade, piecesOf } from "./pack.ts";
 
 export interface PlaceGrounds {
   /** Where they lie made, under public/. */
@@ -52,10 +52,9 @@ async function pointsOf(picture: Uint8Array, n: number): Promise<Uint8Array> {
 
 /** The place's grounds, ready to be laid (`layGrounds`), and whether they came out of the file. */
 export async function groundsOf({ file, of }: PlaceGrounds): Promise<{ grounds: PackedGround[]; cooked: boolean }> {
-  const answer = await fetch(publicFile(file)).catch(() => null);
-  // (A dev server answers for a missing file with its own page.)
-  if (answer?.ok && !answer.headers.get("content-type")?.includes("html")) {
-    const there = unbundle(new Uint8Array(await answer.arrayBuffer())), wanted = of.map((g) => there.find((t) => t.key === keyOf(g)));
+  const bytes = await fetchMade(piecesOf(file));
+  if (bytes) {
+    const there = unbundle(bytes), wanted = of.map((g) => there.find((t) => t.key === keyOf(g)));
     if (wanted.every((g) => g !== undefined)) {
       return { cooked: true, grounds: await Promise.all(wanted.map(async ({ n, size, albedo, normal }) => { const [a, b] = await Promise.all([pointsOf(albedo, n), pointsOf(normal, n)]); return { n, size, albedo: a, normal: b }; })) };
     }

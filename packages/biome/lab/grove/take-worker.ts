@@ -1,14 +1,15 @@
 // A tree of the grove as .glb files, made beside the page so that the walk goes on (webgpu-trees, docs/EXPORT.md).
 
-import { ALL_SPECIES, type CookedTreesPack, exportTreeGlb, openCookedTrees, unpackCookedTrees } from "webgpu-trees";
+import { ALL_SPECIES, type CookedTreesPack, exportTreeGlb } from "webgpu-trees";
+import { openPack } from "../places/pack.ts";
 import { LEAVES, SCANS, SHAPES } from "./layout.ts";
 
-export interface TakeOrder { pack: string; shape: number; date: number; name: string }
+export interface TakeOrder { pack: string[]; shape: number; date: number; name: string }
 export interface TakenLevel { triangles: number; bytes: Uint8Array<ArrayBuffer> }
 
 let pack: Promise<CookedTreesPack> | null = null;
 const make = async ({ pack: from, shape, date, name }: TakeOrder): Promise<TakenLevel[]> => {
-  pack ??= fetch(from).then((r) => r.arrayBuffer()).then(async (b) => unpackCookedTrees(await openCookedTrees(b)));
+  pack ??= openPack("the grove's trees", from);
   const { grown, speciesName } = (await pack).variants[shape];
   const row = ALL_SPECIES.find((s) => s.name === speciesName)!, looks = SCANS.looks as Readonly<Record<string, object>>;
   if (SHAPES[shape].height !== grown.size.height) throw new Error(`shape ${shape} is not the one asked for`);

@@ -48,7 +48,7 @@ export interface StudioView {
 const SKIES = 32, ACROSS = 8, TILE = 512, SUN = 2048;
 /** So many pictures are added up at most, and so many patches of sky are moved for each. */
 const MOST = 80, MOVED = 8;
-const FOV = 30, SUNLIGHT = 3.4, EXPOSURE = 0.5;
+const FOV = 30, SUNLIGHT = 3.4, EXPOSURE = 0.4;
 /** Under things up to this large (m) a ground's relief is followed dot by dot; under larger ones it is laid so that its tile does not show. */
 const NEAR_BY = 1.5;
 /** Beside things no larger than this (m) a person would only be a wall. */

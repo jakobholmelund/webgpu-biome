@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { float, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
-import { SHAPES as GROVE_SHAPES } from "../lab/grove/layout.ts";
 import { clockFace, dateFace, lightAtHour } from "../lab/grove/hours.ts";
 import type { Shade } from "../lab/grove/shade.ts";
 import { createFalls } from "../lab/places/fall.ts";
@@ -12,6 +11,7 @@ import { MADE_BY, bundle, keyOf, unbundle } from "../lab/places/grounds.ts";
 import { PLACES } from "../lab/places/index.ts";
 import { JUNGLE_LAND, plant as plantJungle, shore } from "../lab/places/jungle.ts";
 import { SHAPES as JUNGLE_SHAPES, SPECIES as JUNGLE_SPECIES } from "../lab/places/jungleWood.ts";
+import { SHAPES as LAKE_SHAPES } from "../lab/places/lakeWood.ts";
 import { plant as plantLake, raiseLand } from "../lab/places/lake.ts";
 import { createMesas } from "../lab/places/mesas.ts";
 import { createVines } from "../lab/places/vines.ts";
@@ -73,7 +73,7 @@ test("the lake's mountains: every river runs down to the edge, the highest summi
 test("the lake's trees and the jungle's stand on dry land, clear of the views, each of a shape there is", () => {
   const { range, landAt } = raiseLand();
   const woods = [
-    { id: "lake", stand: plantLake(landAt, range), shapes: GROVE_SHAPES, wet: (x: number, z: number) => landAt(x, z) < 0.3 },
+    { id: "lake", stand: plantLake(landAt, range), shapes: LAKE_SHAPES, wet: (x: number, z: number) => landAt(x, z) < 0.3 },
     { id: "jungle", stand: plantJungle(), shapes: JUNGLE_SHAPES, wet: (x: number, z: number) => shore(x, z) < 1.02 },
   ];
   for (const w of woods) {

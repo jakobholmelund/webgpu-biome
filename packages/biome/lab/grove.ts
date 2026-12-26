@@ -4,7 +4,7 @@
 //   ?quality=low, medium, high or ultra keeps to that level, ?quality=auto has the page choose, as it does unasked (grove/pace.ts).
 
 import * as THREE from "three/webgpu";
-import { initWebGpuRenderer } from "webgpu-stage";
+import { initWebGpuRenderer, pipelinesOf } from "webgpu-stage";
 import { createFinish } from "./grove/finish.ts";
 import { clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
@@ -20,7 +20,7 @@ const canvas = document.querySelector<HTMLCanvasElement>("#view")!, say = docume
 // ---- Where ----
 const askedPlace = query.get("place") ?? "", placeName: PlaceName = Object.hasOwn(PLACES, askedPlace) ? (askedPlace as PlaceName) : "grove";
 const place = await PLACES[placeName].load(), { heightAt } = place;
-document.title = `${PLACES[placeName].name} · webgpu-biome`;
+document.title = `${PLACES[placeName].name} · Biome`;
 canvas.setAttribute("aria-label", place.says);
 const places = document.querySelector<HTMLSelectElement>("#place")!;
 for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, id === placeName));
@@ -37,7 +37,7 @@ const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;
 const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = document.querySelector<HTMLOutputElement>("#date")!;
 const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number>, /** Metres over a walker's eye, for a film. */ rise: 0 };
-const telling = (what: string) => { say.textContent = what; report.steps[what] = Math.round(performance.now()); };
+const telling = (what: string, far = "") => { say.textContent = far ? `${what}, ${far}` : what; report.steps[what] ??= Math.round(performance.now()); };
 Object.assign(window, { __grove: report });
 
 const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { say.textContent = why; } });
@@ -193,6 +193,17 @@ choice.addEventListener("change", () => {
 });
 Object.assign(report, { use, pace, levels: LEVELS, setShare: (to: number) => { share = to; } });
 
+/** The picture that stands there while the place is made (grove.html), and how many frames have been whole since. */
+let still = document.querySelector<HTMLElement>("#still"), whole = 0;
+const uncover = () => {
+  const gone = still!;
+  still = null;
+  canvas.classList.add("there");
+  setTimeout(() => gone.remove(), 900);
+};
+// (Whatever may be missing: a place that draws is shown.)
+setTimeout(() => { if (still) uncover(); }, 15000);
+
 const begun = performance.now();
 let last = begun, ground = heightAt(at.x, at.y);
 const draw = (now: number) => {
@@ -218,6 +229,7 @@ const draw = (now: number) => {
   grove.update(camera, seconds, off, hour, high);
   finish.render(hour, off);
   report.frames++;
+  if (still && report.pictures && !pipelinesOf(renderer)?.pending() && ++whole > 12) uncover();
   if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; document.querySelector<HTMLElement>("#fine")!.hidden = document.querySelector<HTMLElement>("#where")!.hidden = false; say.textContent = (matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk") + (take ? (matchMedia("(pointer: coarse)").matches ? ", tap a tree to take it home" : ", click a tree to take it home") : ""); }
 };
 /** When the graphics card was done with the last picture; and what the first ones took once bark and leaves had come, by which the page chooses its level. */

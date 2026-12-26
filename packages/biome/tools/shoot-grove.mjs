@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pictures of lab/grove.html from its set places, taken in a headless, silent Chrome, and what the page had to say.
+// Pictures of grove.html from its set places, taken in a headless, silent Chrome, and what the page had to say.
 //
 //   node tools/shoot-grove.mjs --out <folder> [--views 1,2,3] [--size 1600x900] [--wait 3] [--query cover=0.4]
 //        [--at x,z,towardX,towardZ,upDegrees;...] [--keep <folder>]
@@ -55,7 +55,7 @@ try {
   await ask("Runtime.enable");
   await ask("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   const t0 = performance.now();
-  await ask("Page.navigate", { url: `${arg("--url", `${vite.resolvedUrls.local[0]}lab/grove.html`)}?view=${views[0]}&${arg("--query", "")}` });
+  await ask("Page.navigate", { url: `${arg("--url", `${vite.resolvedUrls.local[0]}grove.html`)}?view=${views[0]}&${arg("--query", "")}` });
   while (!(await run("!!(window.__grove && __grove.ready && __grove.pictures && __grove.frames > 20)"))) {
     if (performance.now() - t0 > 90000 || said.some((s) => s.startsWith("exception"))) { said.push(`gave up at: ${await run("document.querySelector('#say')?.textContent")}`); failed = true; break; }
     await pause(400);

@@ -27,7 +27,7 @@ export function treeAlong(stand: Stand, from: { x: number; y: number; z: number 
   return which;
 }
 
-export function createTake(o: { stand: Stand; pack: string; date: () => number; card: HTMLElement; mark: HTMLElement }) {
+export function createTake(o: { stand: Stand; pack: string[]; date: () => number; card: HTMLElement; mark: HTMLElement }) {
   const title = o.card.querySelector<HTMLElement>("h2")!, about = o.card.querySelector<HTMLElement>("p")!, make = o.card.querySelector<HTMLButtonElement>("#make")!, files = o.card.querySelector<HTMLElement>("ul")!, studio = o.card.querySelector<HTMLAnchorElement>("#studio")!, close = o.card.querySelector<HTMLButtonElement>("#close")!;
   const place = new THREE.Vector3(), links: string[] = [];
   let chosen: number | null = null, worker: Worker | null = null, asked = 0;

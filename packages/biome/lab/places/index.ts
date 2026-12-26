@@ -25,8 +25,8 @@ export interface Made {
   /** What a walker goes round: posts, and stones by their shape. */
   posts: readonly { x: number; z: number; r: number }[];
   stones: ScannedCollider | null;
-  /** The grove's trees, which can be taken home: where each stands, and the file they are in. */
-  wood?: { stand: Placed[]; pack: string };
+  /** The grove's trees, which can be taken home: where each stands, and the pieces of the file they are in. */
+  wood?: { stand: Placed[]; pack: string[] };
   use(level: Level): void;
   /** Before a frame is drawn. `off`: parts left out, to see what each costs. `dots`: how high the picture is that its detail is chosen for. */
   update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight, dots: number): void;
@@ -52,7 +52,7 @@ export interface Place {
   grounds?: PlaceGrounds;
   /** Whether a walker may stand there. */
   dry(x: number, z: number): boolean;
-  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string) => void): Promise<Made>;
+  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string, far?: string) => void): Promise<Made>;
 }
 
 /** By their names in the page's address: `?place=desert`. */

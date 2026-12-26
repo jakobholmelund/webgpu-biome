@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Biome rocks for three.js</title>
+    <meta name="description" content="41 rocks and pieces of dead wood for three.js on WebGPU, from river stones to basalt columns. Take them home as files." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome rocks for three.js" />
+    <meta property="og:description" content="41 rocks and pieces of dead wood for three.js on WebGPU, from river stones to basalt columns. Take them home as files." />
+    <meta property="og:url" content="https://biome.graphics/rocks" />
+    <meta property="og:image" content="https://biome.graphics/share/rocks.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/front.css" />
+  </head>
+  <body data-kind="rock">
+    <header class="room">
+      <nav class="rooms" aria-label="Biome"><a href="./">Biome</a><a href="./trees.html">Trees</a><a href="./flora.html">Flora</a><a href="./rocks.html" aria-current="page">Rocks</a><a href="./ground.html">Ground</a><a href="./studio.html">Studio</a></nav>
+      <picture><img src="./lab/assets/front/rocks-1600.avif" srcset="./lab/assets/front/rocks-1600.avif 1600w, ./lab/assets/front/rocks-2560.avif 2560w" sizes="100vw" width="2560" height="1440" fetchpriority="high" alt="A wall of basalt columns in low sunlight, with broken ones at its foot" /></picture>
+      <div class="name">
+        <h1>Rocks</h1>
+        <p>41 rocks and pieces of dead wood for three.js on WebGPU, from river stones to basalt columns. Moss and lichen grow on them as thickly as you like.</p>
+        <nav aria-label="Start here"><a class="button main" href="./studio.html#rock/boulderErratic">Open the studio</a><a class="button" href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/rocks">Read the code</a></nav>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="choose">
+        <h2 id="choose">Choose a rock</h2>
+        <p class="lead">Press one to turn it round in the studio, let moss and lichen grow on it, and take it home as a <code>.glb</code> with four levels of detail.</p>
+        <div id="shelf"></div>
+      </section>
+
+      <section aria-labelledby="use" class="side">
+        <div>
+          <h2 id="use">Lay them in your own page</h2>
+          <p>Say where each rock lies, and give the height of your ground: it is laid along the slope and let down into it.</p>
+          <p>Soil and leaves bank up at its foot, rain makes it dark and shining, and a walker can be sent round the large ones and over the small.</p>
+        </div>
+        <pre tabindex="0"><code>pnpm add webgpu-rocks three
+
+import {
+  SCANNED, createScannedRocks, packScannedRocks,
+} from "webgpu-rocks/scanned";
+
+const assets = [SCANNED.boulderErratic, SCANNED.cobbles];
+const places = [
+  { x: 0, z: 0, asset: SCANNED.boulderErratic, moss: 1.2 },
+  { x: 1.6, z: 0.9, asset: SCANNED.cobbles },
+];
+const heightAt = (x, z) =&gt; 0;
+const instances = packScannedRocks(places, assets, heightAt);
+const rocks = createScannedRocks({ instances, assets });
+scene.add(rocks.object);
+
+// each frame, before the render
+rocks.update(renderer, camera);</code></pre>
+      </section>
+    </main>
+
+    <footer><p>Free to use under the MIT licence.</p></footer>
+    <script type="module" src="./lab/library.ts"></script>
+  </body>
+</html>

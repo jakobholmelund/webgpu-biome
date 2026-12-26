@@ -31,7 +31,7 @@ pnpm install
 pnpm dev
 ```
 
-Open `/` in a WebGPU-capable browser for the front page: four places to walk in (`/lab/grove.html`), the studio that hands out trees, plants and rocks as files (`/lab/studio.html`) and the ground maker (`/lab/ground.html`). `/lab/` is the lab itself. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
+Open `/` in a WebGPU-capable browser for the front page: four places to walk in (`/grove.html`), the studio that hands out trees, plants and rocks as files (`/studio.html`) and the ground maker (`/ground.html`). `/lab/` is the lab itself. Drag to look, `W A S D` / arrows to walk over the terrain, scroll wheel to adjust eye height (`0.18 m` forest floor up to `80 m` vista), and `H` to hide panels.
 
 ## From the libraries to a recipe
 
@@ -64,7 +64,7 @@ biome.update(renderer, camera, timeSeconds);
 - **Climate & Phenology (`src/climate.ts`)** drives solar direction, `createAtmosphere()` Sky-View LUT & aerial perspective, sun/shade daylight tints, drifting `cloudSunAt` shadows, `effectiveSnow`, and 365-day seasonal curves (`foliageRetention`, `heatherBloom`, `fungiSeason`, `winterSnow`, `strains`) synced into `webgpu-trees` per-species budburst/autumn/leaf-drop & impostors across all strata at once.
 - **Photographed ground (`src/ground-scans.ts`)**: `loadGroundScans()` gives seven kinds of ground (oak litter, needles, moss, path, thatch, shore, soil) as one material piece: give `lay({ xz, share, noise, soft })` how much of each lies at a place, and the three that lie highest meet along their own leaves and stones, not in a fade.
 - **Loose litter (`src/ground-litter.ts`)**: `createGroundLitter({ ground, lies, sun, air })` strews leaves, twigs and cones round the walker, as geometry, without a list of where they are; call `litter.update(renderer, camera, seconds)` each frame, where the graphics card picks the pieces in view (`litter.detail.reach`, `0.1` to `1`, brings their edge nearer); `year.fresh` colours this autumn's and `year.falling` lets them come down through the air.
-- **The grove (`lab/grove.html`)** is where all five libraries stand together in one small wood to walk in, at any hour and from April to November: ten kinds of tree (920), about 31,000 plants of 22 kinds, 1,500 stones and pieces of dead wood, and a pond that mirrors them: `pnpm dev`, then `/lab/grove.html` (bake its trees once with `node tools/cook-grove.mjs`). Click a tree there to take it home as a `.glb`. `?date=` and `?time=` set the day of the year and the hour, `?view=1` to `6` where you stand. It has four levels of its own (`lab/grove/levels.ts`: `?quality=low`, `medium`, `high` or `ultra`, or the menu at the top right): the same place at each, drawn more or less finely. Left to itself it times its first pictures, takes the level the machine can hold, and holds an even 60 or 30 a second there (`lab/grove/pace.ts`).
+- **The grove (`grove.html`)** is where all five libraries stand together in one small wood to walk in, at any hour and from April to November: ten kinds of tree (920), about 31,000 plants of 22 kinds, 1,500 stones and pieces of dead wood, and a pond that mirrors them: `pnpm dev`, then `/grove.html` (bake its trees once with `node tools/cook-grove.mjs`). Click a tree there to take it home as a `.glb`. `?date=` and `?time=` set the day of the year and the hour, `?view=1` to `6` where you stand. It has four levels of its own (`lab/grove/levels.ts`: `?quality=low`, `medium`, `high` or `ultra`, or the menu at the top right): the same place at each, drawn more or less finely. Left to itself it times its first pictures, takes the level the machine can hold, and holds an even 60 or 30 a second there (`lab/grove/pace.ts`).
 - **Three more places to walk in (`lab/places/`)**, on the same page (the menu at the top left, or `?place=`): a dry river bed among red rock and saguaros (`desert`), a mountain lake with lupins down to its shore (`lake`), and a pool in the rain forest with a waterfall (`jungle`; bake its trees once with `node tools/cook-grove.mjs --place jungle`). Each is one file that says how its land lies, which grounds, stones, plants, grass and trees it has and where each likes to be, and `makePlace()` puts it up: a good start for a place of your own. Bake their grounds once with `node --import ./test/dedupe-three.mjs tools/cook-grounds.mjs` (half a minute a place, kept beside the trees in `public/grove/`) and they open in a few seconds; without that, or once a recipe has changed, each makes its own as it opens. The lake's mountains are raised by `raiseRange` (see Raising mountains), the desert's buttes are built slab by slab (`mesas.ts`), and the falling water and the lianas are worked out on the graphics card (`fall.ts`, `vines.ts`).
 - **Ecotone Solver (`src/ecotone.ts` & `src/recipes.ts`)** solves overstory trees, shrub mantles, undergrowth, tree-hosted epiphytes (`climbingIvy`, `tinderConk`, `sulphurShelf`, `beardLichen`), meadow/rough grass mixes, and bare rock/litter/sand thresholds (`NO_GRASS`) from declarative `NicheEnvelope` rules.
 - **Undergrowth & Epiphytes ([`webgpu-flora`](../flora))** implements 28 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and imports only `three`. Biome chooses the tree hosts for ivy and bracket fungi and decides which flora suppresses turf.
@@ -94,7 +94,7 @@ const material = new THREE.MeshStandardNodeMaterial(groundTextures(wood, { repea
 - **To take it elsewhere:** `groundMaps(scan)` gives colour, normal, height (16 bits), roughness and occlusion as PNG files, `groundGlb(scan)` a slab with its relief, `zipOf(files)` one file of them all.
 - **Without a page:** `makeGround(recipe, pictures, options)` is plain arithmetic and runs in Node too, given the pictures as pixels.
 
-`pnpm dev`, then `/lab/ground.html`, is all of it with sliders.
+`pnpm dev`, then `/ground.html`, is all of it with sliders.
 
 ## Raising mountains
 
@@ -116,7 +116,7 @@ It is plain arithmetic, a second or two of it, and gives the same range for the 
 
 ## Taking things away
 
-Every tree, plant, scanned rock and ground can leave as a `.glb`, for Blender, Godot, Unity, Unreal or your own page: `pnpm dev`, then `/lab/studio.html`. What stands on its table is the file itself, read back and lit by what is written in it, so what you see is what the other program gets. Pick a thing, change it (a tree's height, crown and lowest branches; a plant's day of the year; how much moss is on a rock), look at its levels, its pictures and its triangles, blow some wind through it, and take one level as a `.glb` or all of them as a `.zip`.
+Every tree, plant, scanned rock and ground can leave as a `.glb`, for Blender, Godot, Unity, Unreal or your own page: `pnpm dev`, then `/studio.html`. What stands on its table is the file itself, read back and lit by what is written in it, so what you see is what the other program gets. Pick a thing, change it (a tree's height, crown and lowest branches; a plant's day of the year; how much moss is on a rock), look at its levels, its pictures and its triangles, blow some wind through it, and take one level as a `.glb` or all of them as a `.zip`.
 
 ```ts
 import { FLORA_SPECIES } from "webgpu-flora";
@@ -137,6 +137,12 @@ boulder.together();    // all of its levels in one file, by MSFT_lod
 
 The studio's trees stand ready grown once `node tools/cook-grove.mjs --place studio` has run (some minutes); without that, or with another shape or seed, each is grown while you wait, which takes half a minute or more. `node tools/cook-cards.mjs` takes the pictures on its shelves anew.
 
+## The site
+
+The pages beside this file are a site of their own: the front page, the four places, the studio, the ground maker, and a page each for the trees, the plants and the rocks. `pnpm build:site` builds them alone into `dist-site/` (`pnpm build` takes the lab along), with nothing over 25 MiB in it, names that a visitor's browser may keep for good, a page for wrong addresses, and what Cloudflare reads of it (`_headers`; `cloudflare.config.ts` says the rest). A visitor fetches 1 MB for the front page, and for a place its trees without their meshes, which the page builds itself in a second or two.
+
+What it shows is made here, and once more when what it is made of has changed: the trees and grounds (`tools/cook-grove.mjs`, `tools/cook-grounds.mjs`), the little pictures on the shelves (`tools/cook-cards.mjs`), the large ones, the still that stands while a place opens and the ones a shared link has (`tools/cook-front.mjs`). `test/site.test.ts` holds the pages' numbers, names and links to what is there.
+
 ## Levels of detail
 
 `detail` (and `biome.setDetail()`, at any time) takes the name of a level or changes to one: `createBiome({ detail: "medium" })`, `createBiome({ detail: { preset: "low", grass: { amount: 0.7 } } })`. The place is the same at each; what changes is how far twigs, grass and plants are drawn in full, and what the light and the finished picture get.
@@ -148,7 +154,7 @@ The studio's trees stand ready grown once `node tools/cook-grove.mjs --place stu
 | `medium` | a light laptop | 16 ms |
 | `low` | a weak laptop: baked shade, no terrain subdivision | 11 ms |
 
-The grove (`lab/grove.html`) has the same four names and holds 60 frames a second at `high` on that machine: it draws half to two thirds of the window's dots and rebuilds the rest out of the frames before (`lab/grove/rebuild.ts`). `createBiome` draws every dot; that step is not in the library yet.
+The grove (`grove.html`) has the same four names and holds 60 frames a second at `high` on that machine: it draws half to two thirds of the window's dots and rebuilds the rest out of the frames before (`lab/grove/rebuild.ts`). `createBiome` draws every dot; that step is not in the library yet.
 
 `balanced` and `fast`, the names `high` and `low` had while there were three, are still taken. `biomeDetailForPreset(name)` gives a level's numbers, `BIOME_QUALITY_PRESETS` the names.
 

@@ -3,7 +3,7 @@
 
 import { PLAIN_FLORA_SPECIES, bestDayOf, bestSeedOf } from "webgpu-flora";
 import { GROUND_RECIPES, type GroundRecipeId, type GroundScan, createGroundMaker, floorUnder, zipOf } from "../src/index.ts";
-import { publicFile } from "./places/pack.ts";
+import { piecesOf } from "./places/pack.ts";
 import cards from "./assets/studio/cards.json";
 import plantCards from "./assets/studio/plants.avif";
 import rockCards from "./assets/studio/rocks.avif";
@@ -70,7 +70,7 @@ let worker: Worker | null = null, busy: MakeOrder | null = null, next: { order: 
 const say = (text: string) => { $("about").textContent = text; };
 const orderOf = (): MakeOrder => {
   const { thing: { kind, id }, seed, size, day } = at, name = id.replace(/\W+/g, "_");
-  return kind === "tree" ? { kind, id, name, seed, day, shape: { ...at.shape }, pack: publicFile("grove/studio.ctrees") } : kind === "plant" ? { kind, id, name, seed, size, day } : { kind, id, name, seed, size, moss: at.moss, lichen: at.lichen, texture: at.texture };
+  return kind === "tree" ? { kind, id, name, seed, day, shape: { ...at.shape }, pack: piecesOf(`grove/studio/${name}.ctrees`) } : kind === "plant" ? { kind, id, name, seed, size, day } : { kind, id, name, seed, size, moss: at.moss, lichen: at.lichen, texture: at.texture };
 };
 const grows = (a: MakeOrder, b: MakeOrder) => a.kind !== "tree" || b.kind !== "tree" || a.id !== b.id || a.seed !== b.seed || JSON.stringify(a.shape) !== JSON.stringify(b.shape);
 const taking = (on: boolean) => { for (const b of ["glb", "zip"]) $<HTMLButtonElement>(b).disabled = !on; };
@@ -188,7 +188,7 @@ function pick(thing: Thing, seed = thing.kind === "plant" ? bestSeedOf(plantOf(t
 
 // --- the shelves ---
 
-const pressed = new Map<string, HTMLButtonElement>(), SHEETS: Record<Kind, [string, readonly string[]]> = { tree: [treeCards, cards.tree], plant: [plantCards, cards.plant], rock: [rockCards, cards.rock] };
+const pressed = new Map<string, HTMLButtonElement>(), SHEETS: Record<Kind, [string, readonly string[]]> = { tree: [treeCards, cards.tree.map((c) => c.id)], plant: [plantCards, cards.plant.map((c) => c.id)], rock: [rockCards, cards.rock.map((c) => c.id)] };
 let open = "";
 function shelf(kind: Kind): void {
   if (open === kind) return;
@@ -232,7 +232,7 @@ const [kind, id, seed] = decodeURIComponent(location.hash.slice(1)).split("/");
 pick(thingOf(kind, id) ?? THINGS.tree[0], Number(seed) >= 1 ? Math.floor(Number(seed)) : undefined);
 // For the tools that take its pictures (tools/cook-cards.mjs).
 Object.assign(globalThis, { __studio: {
-  view, at, make, pick: (k: string, i: string) => pick(thingOf(k, i)!), levels: () => levels, things: (k: Kind) => THINGS[k].map((t) => t.id),
+  view, at, make, pick: (k: string, i: string) => pick(thingOf(k, i)!), levels: () => levels, things: (k: Kind) => THINGS[k].map(({ id, name, latin, shelf }) => ({ id, name, latin, shelf })),
   /** A square picture of a thing alone, and what is said of it. */
   async card(k: string, i: string, side: number) {
     const canvas = $<HTMLCanvasElement>("view"), page = document.documentElement, until = async (is: () => boolean) => { while (!is()) await new Promise((r) => setTimeout(r, 60)); };
