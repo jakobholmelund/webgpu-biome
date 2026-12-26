@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Grows the trees of a place (its `SHAPES`) with Cambium at its perfected setting and writes them to public/grove, where
-// lab/grove.html finds them: the grove's own (lab/grove/layout.ts) to trees.ctrees, and with --place jungle those of
-// lab/places/jungleWood.ts to jungle.ctrees. Growing takes minutes, so it is done here once and never on the page. Each
+// lab/grove.html finds them: the grove's own (lab/grove/layout.ts) to trees.ctrees, with --place jungle those of
+// lab/places/jungleWood.ts to jungle.ctrees, and with --place studio one of every kind (lab/studio/wood.ts, always
+// --compact) to studio.ctrees, for lab/studio.html. Growing takes minutes, so it is done here once and never on the page. Each
 // tree is kept in node_modules/.cache/grove, so only what is new or changed is grown; --fresh grows them all, which a
 // change to the grower itself asks for.
 // --compact leaves the meshes out: a file a fraction of the size, and a page that spends its start making them.
 //
-//   node tools/cook-grove.mjs [--place jungle] [--jobs 4] [--nodes 1500] [--fresh] [--compact]
+//   node tools/cook-grove.mjs [--place jungle|studio] [--jobs 4] [--nodes 1500] [--fresh] [--compact]
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -15,7 +16,7 @@ import { deserialize, serialize } from "node:v8";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { ALL_SPECIES, TREES_VERSION, checkGrownSize, cookTrees, growCambiumTree, packCookedTrees, squeezeCookedTrees } from "../../trees/src/index.ts";
 
-const WOODS = { grove: { from: "../lab/grove/layout.ts", to: "trees.ctrees" }, jungle: { from: "../lab/places/jungleWood.ts", to: "jungle.ctrees" } };
+const WOODS = { grove: { from: "../lab/grove/layout.ts", to: "trees.ctrees" }, jungle: { from: "../lab/places/jungleWood.ts", to: "jungle.ctrees" }, studio: { from: "../lab/studio/wood.ts", to: "studio.ctrees", compact: true } };
 const place = isMainThread ? (process.argv.includes("--place") ? process.argv[process.argv.indexOf("--place") + 1] : "grove") : workerData.place, wood = WOODS[place];
 if (!wood) throw new Error(`[cook-grove] no place "${place}": ${Object.keys(WOODS).join(", ")}`);
 const { LEAVES, SCANS, SHAPES, SPECIES } = await import(wood.from);
@@ -54,7 +55,7 @@ if (!isMainThread) {
     look: "real", growthModel: "cambium", species, trees: [], scans: SCANS,
     shapes: SHAPES.map((s) => ({ species: s.species, seed: s.seed, ...sizeOf(s) })),
     grow: (sp, _size, seed) => { const i = SHAPES.findIndex((s) => species[s.species].name === sp.name && s.seed === seed); if (i < 0) throw new Error(`${sp.name} ${seed} was not grown`); return { ...grown[i], species: sp }; },
-  }, { includeGeometry: !process.argv.includes("--compact") });
+  }, { includeGeometry: !wood.compact && !process.argv.includes("--compact") });
   for (const [i, v] of pack.variants.entries()) for (const w of checkGrownSize(v.card)) console.log(`[cook-grove] ${SHAPES[i].id}: ${w.says}`);
   const raw = packCookedTrees(pack), file = await squeezeCookedTrees(raw);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), `../public/grove/${wood.to}`);

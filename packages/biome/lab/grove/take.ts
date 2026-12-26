@@ -28,7 +28,7 @@ export function treeAlong(stand: Stand, from: { x: number; y: number; z: number 
 }
 
 export function createTake(o: { stand: Stand; pack: string; date: () => number; card: HTMLElement; mark: HTMLElement }) {
-  const title = o.card.querySelector<HTMLElement>("h2")!, about = o.card.querySelector<HTMLElement>("p")!, make = o.card.querySelector<HTMLButtonElement>("#make")!, files = o.card.querySelector<HTMLElement>("ul")!, close = o.card.querySelector<HTMLButtonElement>("#close")!;
+  const title = o.card.querySelector<HTMLElement>("h2")!, about = o.card.querySelector<HTMLElement>("p")!, make = o.card.querySelector<HTMLButtonElement>("#make")!, files = o.card.querySelector<HTMLElement>("ul")!, studio = o.card.querySelector<HTMLAnchorElement>("#studio")!, close = o.card.querySelector<HTMLButtonElement>("#close")!;
   const place = new THREE.Vector3(), links: string[] = [];
   let chosen: number | null = null, worker: Worker | null = null, asked = 0;
   const clear = () => { files.replaceChildren(); for (const l of links.splice(0)) URL.revokeObjectURL(l); };
@@ -40,6 +40,8 @@ export function createTake(o: { stand: Stand; pack: string; date: () => number; 
     if (i === null) return;
     const t = o.stand[i], s = SHAPES[t.shape];
     title.textContent = SPECIES[s.species];
+    // (The studio grows a tree of the kind anew, to whatever size is asked.)
+    studio.href = `./studio.html#tree/${encodeURIComponent(SPECIES[s.species])}`;
     about.textContent = `${(s.height * t.scale).toFixed(0)} m tall, ${(2 * s.crownRadius * t.scale).toFixed(0)} m across`;
     make.hidden = false;
     make.disabled = false;

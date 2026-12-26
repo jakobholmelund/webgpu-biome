@@ -40,8 +40,9 @@
       #take p { margin: 4px 0 0; padding: 0; text-align: left; color: #d5d6c6; }
       #take ul { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
       #take ul:empty { display: none; }
-      #take a, #make { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 0; border-radius: 12px; background: #f4f1e6; color: #1a211c; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-      #take a span { font-weight: 500; font-size: 13px; color: #4a5148; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #take li a, #make { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 0; border-radius: 12px; background: #f4f1e6; color: #1a211c; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+      #take li a span { font-weight: 500; font-size: 13px; color: #4a5148; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #studio { display: inline-block; margin-top: 8px; padding: 6px 0; color: #f4f1e6; text-underline-offset: 3px; }
       #make { justify-content: center; margin-top: 12px; }
       #make[hidden] { display: none; }
       #make:disabled { background: #f4f1e633; color: #f4f1e6; cursor: default; }
@@ -72,6 +73,7 @@
       <p></p>
       <button id="make" type="button"></button>
       <ul></ul>
+      <a id="studio" href="./studio.html" target="_blank" rel="noopener">Change it in the studio</a>
       <button id="close" type="button" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg></button>
     </section>
     <div id="foot">

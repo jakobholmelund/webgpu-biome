@@ -96,6 +96,29 @@ const material = new THREE.MeshStandardNodeMaterial(groundTextures(wood, { repea
 
 `pnpm dev`, then `/lab/ground.html`, is all of it with sliders.
 
+## Taking things away
+
+Every tree, plant, scanned rock and ground can leave as a `.glb`, for Blender, Godot, Unity, Unreal or your own page: `pnpm dev`, then `/lab/studio.html`. What stands on its table is the file itself, read back and lit by what is written in it, so what you see is what the other program gets. Pick a thing, change it (a tree's height, crown and lowest branches; a plant's day of the year; how much moss is on a rock), look at its levels, its pictures and its triangles, blow some wind through it, and take one level as a `.glb` or all of them as a `.zip`.
+
+```ts
+import { FLORA_SPECIES } from "webgpu-flora";
+import { SCANNED } from "webgpu-rocks/scanned";
+import { groundGlb, plantGlb, rockGlb } from "webgpu-biome";
+
+const parsley = await plantGlb(FLORA_SPECIES.cowParsley, { seed: 3, day: 150 });
+const boulder = await rockGlb(SCANNED.boulderErratic, { moss: 1.2, texture: 2048 });
+boulder.levels;        // [{ name: "boulderErratic_LOD0", triangles: 12000, vertices }, ...]
+boulder.file(0);       // a Uint8Array: the thing at its best
+boulder.together();    // all of its levels in one file, by MSFT_lod
+```
+
+- **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels. [Its notes](../trees/docs/EXPORT.md) say what is in a file, how to set up a wind from it, and what each program does with it; plants keep to the same rules.
+- **Plants**: `plantGlb`, three levels, one material, cut out at 0.4 of its alpha. 61 of the 83 species can be taken (`PLAIN_FLORA_SPECIES`): those with a habit of their own, foxglove, and the five ferns. The 22 others (heather, bluebell, the mushrooms, moss and ivy), which the library draws in another way, cannot, and `plantGlb` says so.
+- **Rocks and dead wood**: `rockGlb`, four levels. The grain, the moss and the lichen the library adds while it draws are baked into the rock's own pictures, and the file names who scanned it.
+- **Grounds**: `groundGlb`, or its pictures alone: see above.
+
+The studio's trees stand ready grown once `node tools/cook-grove.mjs --place studio` has run (some minutes); without that, or with another shape or seed, each is grown while you wait, which takes half a minute or more. `node tools/cook-cards.mjs` takes the pictures on its shelves anew.
+
 ## Levels of detail
 
 `detail` (and `biome.setDetail()`, at any time) takes the name of a level or changes to one: `createBiome({ detail: "medium" })`, `createBiome({ detail: { preset: "low", grass: { amount: 0.7 } } })`. The place is the same at each; what changes is how far twigs, grass and plants are drawn in full, and what the light and the finished picture get.
