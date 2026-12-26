@@ -1,6 +1,6 @@
 # Flora
 
-Undergrowth for three.js on WebGPU, written in TSL. It draws 44 species. 27 are in seven archetypes:
+Undergrowth for three.js on WebGPU, written in TSL. It draws 83 species. 27 are in seven archetypes:
 
 - cushions, such as heather and bilberry
 - rosettes, such as lady fern and bracken
@@ -10,7 +10,7 @@ Undergrowth for three.js on WebGPU, written in TSL. It draws 44 species. 27 are 
 - bracket fungi
 - epiphytes, such as ivy and beard lichen
 
-and 17 are tall herbs, water plants, shrubs and ground covers, each with a growth `habit` of its own:
+and 56 are tall herbs, water plants, shrubs, cacti and ground covers, each with a growth `habit` of its own. Those of a northern wood and meadow:
 
 | Species | Habit | What is drawn | Size (m) |
 | --- | --- | --- | --- |
@@ -32,6 +32,62 @@ and 17 are tall herbs, water plants, shrubs and ground covers, each with a growt
 | `spearThistle` | `thistle` | spiny leaves, purple heads | 1.05 high, 0.6 across |
 | `broadDock` | `dock` | broad leaves, rusty seed spikes | 1 high, 0.56 across |
 
+<!-- more kinds -->
+Of dry land (`DRY_SPECIES`):
+
+| Species | Habit | What is drawn | Size (m) |
+| --- | --- | --- | --- |
+| `saguaro` | `saguaro` | a ribbed column with arms, rows of spines, a crown of white flowers | 6.6 high, 2.2 across |
+| `pricklyPear` | `pricklyPear` | pads that grow out of pads, spines, flowers and red fruit on their rims | 0.88 high, 1.48 across |
+| `barrelCactus` | `barrelCactus` | a leaning ribbed barrel, hooked spines, a ring of flowers or fruit on top | 0.66 high, 0.52 across |
+| `agave` | `agave` | a rosette of thick grey blades with toothed edges and dark points | 0.71 high, 1.82 across |
+| `agaveMast` | `agaveMast` | the same plant after its one flowering: a dying rosette under a dry mast | 5.3 high, 1.76 across |
+| `yucca` | `yucca` | a trunk or two under a skirt of dead leaves, heads of stiff swords, a tower of white bells | 2.2 high, 2.16 across |
+| `aloe` | `aloe` | a rosette of fleshy toothed leaves, flower stalks in orange and red | 0.78 high, 0.96 across |
+| `sagebrush` | `sagebrush` | twisted trunks in shredding bark, a grey crown in clumps | 0.86 high, 1.34 across |
+| `lavender` | `lavender` | a round cushion of grey needles, a sheaf of spikes in summer | 0.6 high, 0.94 across |
+| `brittlebush` | `brittlebush` | a round grey bush, yellow daisies on bare stalks above it | 0.71 high, 1.12 across |
+| `tumbleweed` | `tumbleweed` | a ball of dry twigs, broken off at the foot | 0.6 high, 0.78 across |
+
+Of the tropics (`TROPIC_SPECIES`):
+
+| Species | Habit | What is drawn | Size (m) |
+| --- | --- | --- | --- |
+| `monstera` | `monstera` | thick leaning stems on let-down roots, big slit leaves | 1.55 high, 2.3 across |
+| `banana` | `banana` | a stem of wrapped sheaths, paddles the wind has torn, dead leaves hanging, young plants beside it | 4.1 high, 4 across |
+| `elephantEar` | `elephantEar` | a sheaf of thick stalks, each with one huge arrow of a leaf | 1.55 high, 2.4 across |
+| `treeFern` | `treeFern` | a trunk matted with black roots, a wide crown of fronds, the new ones rolled up | 3.3 high, 4.2 across |
+| `birdsNestFern` | `birdsNestFern` | a funnel of whole, wavy, shining fronds | 0.95 high, 1.9 across |
+| `heliconia` | `heliconia` | a clump of paddles, hanging spikes of scarlet and yellow bracts | 2.3 high, 2.4 across |
+| `bamboo` | `bamboo` | a clump of jointed canes that lean out at the top, hanging sprays of leaves | 6.5 high, 5.2 across |
+| `bromeliad` | `bromeliad` | a wide funnel of stiff straps, its heart scarlet in flower | 0.3 high, 0.76 across |
+| `calathea` | `calathea` | a tuft of velvety striped leaves | 0.6 high, 1.2 across |
+| `birdOfParadise` | `birdOfParadise` | fans of stiff paddles, and among them the beaked flowers | 1.35 high, 1.8 across |
+
+And wild flowers of meadows, mountains, coasts and wet ground (`WILD_SPECIES`):
+
+| Species | Habit | What is drawn | Size (m) |
+| --- | --- | --- | --- |
+| `poppy` | `poppy` | cut leaves, one flower to a hairy stalk, hanging buds, pepper-pot heads | 0.58 high, 0.4 across |
+| `cornflower` | `cornflower` | a thin grey stem that forks, ragged blue flowers on scaly heads | 0.68 high, 0.4 across |
+| `lupin` | `lupin` | leaves like open umbrellas, tapering spires in blue | 0.92 high, 0.68 across |
+| `lupinPink` | `lupin` | the same in pink | 0.86 high, 0.66 across |
+| `lupinWhite` | `lupin` | the same in white | 0.92 high, 0.68 across |
+| `fireweed` | `fireweed` | straight red stems, a loose spire; in autumn its pods let go their silk | 1.36 high, 0.6 across |
+| `sunflower` | `sunflower` | one rough stem, heart-shaped leaves, a heavy head that nods | 2 high, 0.84 across |
+| `daffodil` | `daffodil` | a clump of straps, yellow trumpets that look out level | 0.38 high, 0.32 across |
+| `snowdrop` | `snowdrop` | a tuft of narrow leaves, one hanging bell to a stem | 0.16 high, 0.18 across |
+| `giantHorsetail` | `horsetail` | jointed stems with a whorl of rods at every joint | 1.4 high, 0.72 across |
+| `horsetail` | `horsetail` | the same, a third as high | 0.5 high, 0.3 across |
+| `lotus` | `lotus` | round leaves on stalks above the water, pink flowers, shower-head pods | 1.05 high, 1.5 across |
+| `thrift` | `thrift` | a tight cushion of needles, round pink heads on bare stalks | 0.18 high, 0.3 across |
+| `marshMarigold` | `marshMarigold` | a low clump of glossy round leaves, golden cups | 0.26 high, 0.44 across |
+| `yarrow` | `yarrow` | stiff stems out of feathery leaves, flat white heads | 0.5 high, 0.32 across |
+| `goldenrod` | `goldenrod` | tall leafy stems under a pyramid of golden sprays | 1.05 high, 0.5 across |
+| `edelweiss` | `edelweiss` | a grey woolly tuft, stars of white felt | 0.14 high, 0.16 across |
+| `gentian` | `gentian` | leaves flat on the turf, big deep blue trumpets | 0.08 high, 0.14 across |
+<!-- /more kinds -->
+
 Each species follows its own season through the year. A compute pass culls plants and sizes them for distance on the graphics card, and a deterministic scatterer places colonies on a host's terrain.
 
 It was developed inside [webgpu-biome](../biome), which still uses it for its forest floors and Flora Studio. It imports only `three`. Its own lab is `pnpm lab:flora` (see [Your own species](#your-own-species)).
@@ -45,7 +101,7 @@ import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
 
 // Your terrain's height, on the CPU (to place the plant) and in TSL (with its normal, to stand and lean on).
 const groundAt = (x: number, z: number) => -0.12 * z;
-const species = [FLORA_SPECIES.ladyFern]; // FLORA_SPECIES has all 44; ALL_FLORA_SPECIES lists the 28 of the biomes, HERB_FLORA_SPECIES the 16 tall herbs, shrubs and water plants
+const species = [FLORA_SPECIES.ladyFern]; // FLORA_SPECIES has all 83; ALL_FLORA_SPECIES lists the 28 of the biomes, HERB_FLORA_SPECIES the 55 others
 
 const instances = packFlora([{ x: 0, z: 0, species: species[0], scale: 1.2, yaw: 0.4, seed: 7 }], species, groundAt);
 const flora = createFlora({
@@ -81,7 +137,7 @@ What each placement field does:
 
 ## Your own species
 
-A species is plain data, so a preset is a JSON file of one (or a list of up to 64). Start from a shipped one in the lab, change it, and export it:
+A species is plain data, so a preset is a JSON file of one (or a list of up to 96). Start from a shipped one in the lab, change it, and export it:
 
 ```bash
 pnpm lab:flora    # in the workspace, then open http://localhost:5177/lab/
@@ -161,7 +217,7 @@ You can also grow, cross-breed (`breedFloraCohort` with optional `FLORA_LOCUS_NA
 
 ## Assets
 
-The herbs have thirteen sheets of their own, `herb_<sheet>`, `512×512` with an albedo and normal `.avif` each; a set loads those its habits need, into one texture for colour and one for relief. `node packages/biome/tools/scans/herbs.mjs [sheet ...]` rebuilds them.
+The herbs have 47 sheets of their own, `herb_<sheet>`, `512×512` with an albedo and normal `.avif` each; a set loads those its habits need, into one texture for colour and one for relief. `node packages/biome/tools/scans/herbs.mjs [sheet ...]` rebuilds them.
 
 The 64 botanical and mycological scan pictures in `assets/` (32 cells, each `256×256` with an albedo and normal `.avif`; `ASSETS.md` says where each came from) ship with the package. Only the cells needed by the active `species` list are fetched and decoded (once per cell per page) into shared `DataArrayTexture`s (`256×256×K` on `"full"`, `128×128×K` on `"half"`). Sets sharing the same resolution and cell subset share those GPU textures, the last instance to be disposed disposes them, and an instance made after that rebuilds them from the cached pixels with no second fetch. Until they arrive, plants draw with procedural `128×128×K` array layers. `flora.ready` settles when the photographs are in, and `scans: false` skips loading them.
 

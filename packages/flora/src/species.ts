@@ -967,4 +967,4 @@ export const HERB_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) =>
 /** The 28 species a biome is made of. */
 export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => !HERB_FLORA_SPECIES.includes(s));
 /** How many species one `createFlora` can draw: all that ship, and some of your own. */
-export const MAX_FLORA_SPECIES = 64;
+export const MAX_FLORA_SPECIES = 96;
