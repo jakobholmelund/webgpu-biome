@@ -570,6 +570,7 @@ def make(sheet, sheets=None):
         more[y0:y0 + h, x0:x0 + w, 0], more[y0:y0 + h, x0:x0 + w, 1] = a, g
         ladder = [low]
         for k in levels[1:]: ladder.append(fewer(ladder[-1], k))
+        if s.get("remap"): ladder = [low] + [s["remap"](low, m) for m in ladder[1:]]
         off = [apart(base, m) for m in ladder]
         data, size, counts = pack_mesh(ladder, a, rect)
         open(os.path.join(OUT, name + ".mesh"), "wb").write(data)

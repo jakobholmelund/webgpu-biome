@@ -77,11 +77,64 @@ node packages/rocks/tools/scanned/catalogue.mjs
 
 ## The dry lands (`SCANNED_DESERT`)
 
-Baked by `tools/scanned/desert.py`.
+Baked by `tools/scanned/desert.py`. 13 things on 7 sheets.
 
 ### Things, desert
 
+**Modelled for this package**, all of them; no scan is in any. Red sandstone: `sandstoneBoulder` (3 m, wind-rounded, black with desert varnish from its top),
+`sandstoneLedge` (5.4 m of stacked beds, to be set into a slope), `sandstoneHoodoo` (3.7 m), `sandstoneBlock` (1.7 m, freshly broken),
+`sandstoneStone` (1 m, long fallen), `sandstoneSlabs`, `sandstoneRubble`. What volcanoes leave: `basaltColumns` (3.2 m), `basaltColumnFallen`,
+`lavaBlock` (a'a clinker), `lavaRope` (pahoehoe), `lavaCinders`, `obsidianChunk`.
+
+How: a stone here is not a body pushed about but a **solid**: a function of place that says how far a place lies outside it. So a bed is a plane
+through the whole of it, a soft bed is worn back under the hard one over it, a column is a prism of a cracked floor's cells, a bubble is a hole.
+OpenVDB (which Blender brings along) finds the surface at about a centimetre; each triangle is then cut in four and the last millimetres of relief
+are laid on along the normals, out of the pictures and the beds' own plates. The colour is worked out dot by dot from where a dot lies: which bed,
+how near a joint, an edge or a hollow, how open to the sky. Loose stones are dropped by Blender's rigid bodies and lie as they came to rest.
+
+What worked, and what did not:
+
+- Beds, joints and columns from planes and cells look right at once and from every side. Bedding painted on, or pushed out along normals, looks like clay.
+- `cage`: the levels of detail are made from a skin drawn straight over all cracks narrower than about 2 cm (on the grid itself: the least of each
+  place's neighbours, then the most of that). Without it a crack's own walls and tunnels eat the triangles, and the third level cannot go under
+  2,300 of them. So no crack is deeper than about 4 cm, or the bake does not see its floor. (Swelling and shrinking the skin with OpenVDB's
+  `createLevelSetFromPolygons` was tried first: it fills open hollows a hand high.)
+- `cut_open` and `laid_out` in place of kit's `unwrap`: pieces that will not lie flat are cut again, and packed by trying every place. Two thirds of a sheet
+  is used, where Blender's own packing uses about half; and two things can share a sheet as halves.
+- Loose stones get no such skin, and every stone a map piece of its own (`whose`): bridged, or mapped as one, two stones that touch show a black rag between them.
+- A map piece that lies over itself is written twice by the bake, and shows as black shards. `twice` finds them, `cut_open` cuts them.
+- Blender's thinning drags the rims of the map's pieces about: on a coarser level a triangle comes to reach over a rim, into the next piece, and shows as a
+  dark shard. `remapped` lays the coarser levels' maps again from the finest one's, every triangle on one piece only. It needs no new bake.
+- Where a side looks half-way between two of the world's six directions, its map is cut down its middle, and the seam shows. Columns and drums are cut by
+  axes of their own (`own`), so the seams lie on their edges.
+- What stands less than about 2 cm out of the ground is left out of a heap (`standing`): the ground's colour climbs that far up everything, and what is lower
+  is only a pale ghost of a stone.
+- Wind pits come in crowds, with walls left between them. One by itself is an eye, and two are nostrils.
+- What is thinner than the grid breaks up into rows of teeth: under a lip, between two scars, along a slab. `trimmed` lets nothing thinner than two cells
+  (four on the big sandstones) stand out from the rest; sides, edges and corners stay as they are. A plate's beds do not show within 2 cm of its faces:
+  a soft one there is a void, with a leaf under it that hangs on pegs.
+- A crack ends by getting shallow, not thin. Where it is thinner than the grid it breaks into a row of dashes.
+- What is knocked out of a bed's lip belongs to that bed alone, or it leaves a ring in the top of the one below.
+- A stone with level beds of contrasting colours looks like a cake. Tip it, make the beds uneven, and keep their colours close.
+- Bubble holes stay under a third of a cinder's width: with bigger ones they look like skulls. The levels of detail are made from the same cinders
+  without their holes (a third shape in `heaped`): joined up in tunnels they let no level get under 2,600 triangles, and as mere dents a cinder looks like
+  a clod. The bake then has to look further in than out, or it paints the holes over: `reach` as a pair, 4 mm out (the next stone is close) and 25 mm in.
+- The grain that the engine lays on close by is a grey woodland stone's: on sandstone it looked like stucco. `grain` turns it down, thing by thing.
+- Scars as round spots of noise look like pressed coins. A skin comes off with one steep side, runs out toward the other, and stops at a parting.
+- Lichen: leave it out (`environment.lichen` 0 to 0.1) on red rock; at 0.3 it looks teal there.
+
 ### Prompts, desert
+
+**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text prompts alone, kept in `packages/rocks/tools/scanned/raw/`; licence as for the woodland's
+pictures above. T is "seen straight on, orthographic flat scan filling the whole frame edge to edge, perfectly even overcast light, no cast shadows, no perspective, no vignette, seamless tileable."
+
+- `rocks-desert-bedded`: "Texture scan of a weathered upright face of red desert sandstone, as in the canyons of Utah: many fine bedding laminae running dead level from the left edge to the right edge, some standing out a few millimetres and some worn back, orange to brick red with a few thin pale cream ones, sandy grain, scattered small pits, two or three shallow flaked patches; no plants, no big cracks; the frame is 100 centimetres wide, " and T
+- `rocks-desert-bedtop`: "Texture scan of the weathered top of a slab of red desert sandstone, the flat bedding surface itself seen from above: salmon to orange-red sandy skin, softly mottled, thin flakes come off here and there leaving low curved edges a few millimetres high and fresher orange patches, small round weathering pits, a few dark brown varnish spots; no stripes, no bands, no plants, no loose stones; the frame is 100 centimetres wide, " and T
+- `rocks-desert-fresh`: "Texture scan of a freshly broken upright face of fine-grained red sandstone: even sugary sand grain, clean salmon and orange-red, with faint dead level bands slightly paler or darker, 3 to 40 millimetres apart, a few shallow shell-like ripples and tiny chips, no weathering, no stains, no pits, no plants; the frame is 60 centimetres wide, " and T
+- `rocks-desert-varnish`: "Texture scan of an upright cliff face of red sandstone streaked with desert varnish: blue-black and dark brown streaks of many widths running straight down the frame from top to bottom, with bare orange-red sandstone showing between them on about half of the area; no plants, no cracks; the frame is 200 centimetres wide, " and T (only its darkness is used, as the streaks' shape)
+- `rocks-desert-basalt`: "Texture scan of the weathered side of an old basalt column: fine-grained dark grey basalt with a thin paler grey weathering skin, fine pitting, hairline cracks, small flat chips broken out along level lines, faint rusty orange-brown stains; no moss, no lichen, no plants; the frame is 60 centimetres wide, " and T
+- `rocks-desert-clinker`: "Texture scan of the surface of a block of aa lava clinker: very rough, torn and spiny dark grey-black scoria, crowded with round and stretched bubble holes from 1 to 25 millimetres wide, crumbly, with patches oxidised rust-red and purple-brown; no plants, no lichen; the frame is 50 centimetres wide, " and T
+- `rocks-desert-ropeskin`: "Texture scan of the glassy skin of young pahoehoe lava: silvery charcoal-black, drawn out in fine parallel threads and shallow wrinkles that run level across the frame, pinprick bubbles, some flakes of the skin fallen away showing dull red-brown bubbly rock beneath; no plants; the frame is 40 centimetres wide, " and T
 
 ## The coast and the hills (`SCANNED_COAST`)
 
