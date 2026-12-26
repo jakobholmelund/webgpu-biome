@@ -214,7 +214,7 @@ export async function plainRock(asset: ScannedAsset, { moss = 0.6, lichen = 0.4,
     if (lichen > 0) {
       lay(LICHEN, 0.62, 1, g, gg, cr);
       const dry = smooth(-0.35, 0.35, N[1]) * smooth(0.35, 0.8, open) * smooth(0.05, 0.4, y), want = clamp(lichen, 0, 1.5);
-      crust = smooth(0.35, 0.65, cr[3] * smooth(0.72 - want * 0.3, 0.84 - want * 0.3, spread)) * dry * clamp(want * 3, 0, 1) * (wood ? 0.55 : 0.92);
+      crust = smooth(0.35, 0.65, cr[3] * smooth(0.72 - want * 0.3, 0.84 - want * 0.3, spread)) * dry * clamp(want * 3, 0, 1) * (wood ? 0.55 : 0.92) * (1 - smooth(0.5, 0.85, shine));
       for (let k = 0; k < 3; k++) c[k] = mix(c[k], Math.max(0.002, cr[k]) ** 2.2 * 0.62, crust);
     }
     // Moss: where the scan wore it first, then wherever it would come next.

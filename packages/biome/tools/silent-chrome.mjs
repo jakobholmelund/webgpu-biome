@@ -36,9 +36,11 @@ export async function silentChrome({ width = 1600, height = 900, keep = "", free
     if (d.id) { waiting.get(d.id)?.(d); waiting.delete(d.id); }
     else if (d.method === "Runtime.consoleAPICalled" && d.params.type !== "debug") said.push(`${d.params.type}: ${d.params.args.map((a) => a.value ?? a.description).join(" ").slice(0, 900)}`);
     else if (d.method === "Runtime.exceptionThrown") said.push(`exception: ${(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text).slice(0, 900)}`);
+    else if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !d.params.entry.url?.endsWith("/favicon.ico")) said.push(`error: ${d.params.entry.text} ${d.params.entry.url ?? ""}`.slice(0, 900));
   };
   const ask = (method, params = {}) => new Promise((done) => { waiting.set(++id, done); ws.send(JSON.stringify({ id, method, params })); });
   await ask("Runtime.enable");
+  await ask("Log.enable");
   await ask("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   return {
     /** This checkout's address, with a slash at its end. */

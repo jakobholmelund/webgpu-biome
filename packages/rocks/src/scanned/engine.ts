@@ -312,7 +312,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       // Lichen, on what is dry, open and never quite upright under moss.
       const crust = lay(LICHEN, 0.62, 1).all;
       const wantL = clamp(uEnv.y, 0, 1.5), dry = smoothstep(-0.35, 0.35, nWide.y).mul(smoothstep(0.35, 0.8, open)).mul(smoothstep(0.05, 0.4, over));
-      const lichen = smoothstep(0.35, 0.65, crust.a.mul(smoothstep(float(0.72).sub(wantL.mul(0.3)), float(0.84).sub(wantL.mul(0.3)), spread))).mul(dry).mul(clamp(wantL.mul(3), 0, 1)).mul(mix(float(0.92), float(0.55), isWood)).toConst();
+      const lichen = smoothstep(0.35, 0.65, crust.a.mul(smoothstep(float(0.72).sub(wantL.mul(0.3)), float(0.84).sub(wantL.mul(0.3)), spread))).mul(dry).mul(clamp(wantL.mul(3), 0, 1)).mul(mix(float(0.92), float(0.55), isWood)).mul(float(1).sub(smoothstep(0.5, 0.85, shine))).toConst();
       albedo.assign(mix(albedo, pow(max(crust.rgb, vec3(0.002)), vec3(2.2)).mul(0.62), lichen));
 
       // Moss: the scan's own patches first, then wherever it would come next. Its edge follows its own tufts.

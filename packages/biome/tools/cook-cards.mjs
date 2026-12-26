@@ -21,7 +21,12 @@ const chrome = await silentChrome({ width: 1400, height: 900, keep: arg("--keep"
 let failed = false;
 try {
   await chrome.ask("Page.navigate", { url: `${chrome.home}lab/studio.html#rock/stoneRound/1` });
-  for (let t = 0; !(await chrome.run("!!globalThis.__studio && document.documentElement.dataset.studio === 'made'")); t++) { if (t > 1200) throw new Error("the studio did not open"); await pause(500); }
+  for (let t = 0; !(await chrome.run("!!globalThis.__studio && document.documentElement.dataset.studio === 'made'")); t++) {
+    // (A cold server may take minutes over it; a module that cannot be served never comes.)
+    const why = chrome.said.find((s) => s.startsWith("exception") || s.includes("status of 5"));
+    if (why || t > 1200) throw new Error(`the studio did not open: ${why ?? "ten minutes gone"}`);
+    await pause(500);
+  }
   for (const kind of kinds) {
     const ids = (await chrome.run(`__studio.things(${JSON.stringify(kind)})`)).filter((id) => !only.length || only.includes(id)), done = [];
     for (const id of ids) {

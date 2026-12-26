@@ -42,18 +42,26 @@ export const ROCKS: readonly ScannedAsset[] = [...all(SCANNED), ...all(SCANNED_D
 const ROCK_NAMES: Readonly<Record<string, string>> = {
   boulderRugged: "Rugged boulder", boulderErratic: "Boulder left by the ice", boulderSplit: "Split boulder", outcropSlabs: "Outcrop in slabs", stoneAngular: "Angular stone", stoneRound: "Round stone", stoneSlab: "Flat stone", stoneTall: "Tall stone",
   branchForked: "Forked branch", branchShort: "Short branch", trunkDown: "Fallen trunk", snag: "Dead standing trunk",
+  sandstoneHoodoo: "Balanced rock", basaltColumnFallen: "Fallen basalt column", lavaRope: "Ropy lava", lavaCinders: "Cinders", obsidianChunk: "Obsidian",
 };
-const rockShelf = (a: ScannedAsset): [string, GroundRecipeId] => {
-  if (all(SCANNED_DESERT).includes(a)) return /lava|basalt/i.test(a.name) ? ["Volcanic rock", "lavaGravel"] : ["Red sandstone", "redDesert"];
-  if (all(SCANNED_COAST).includes(a)) return /slate/i.test(a.name) ? ["Chalk, limestone and slate", "slateChips"] : /sea|beach|flint/i.test(a.name) ? ["Worn by the sea", "shingle"] : ["Chalk, limestone and slate", "scree"];
-  return a.stuff === "wood" ? ["Deadwood", "leafMould"] : ["Stones of the woods", "mixedWood"];
-};
-const ROCK_ORDER = ["Stones of the woods", "Deadwood", "Red sandstone", "Volcanic rock", "Chalk, limestone and slate", "Worn by the sea"];
+const ROCK_SHELVES: [string, string[], Floor][] = [
+  ["Stones of the woods", all(SCANNED).filter((a) => a.stuff === "stone").map((a) => a.name), "mixedWood"],
+  ["Deadwood", all(SCANNED).filter((a) => a.stuff === "wood").map((a) => a.name), "leafMould"],
+  ["Red sandstone", ["sandstoneHoodoo", "sandstoneLedge", "sandstoneBoulder", "sandstoneBlock", "sandstoneStone", "sandstoneSlabs", "sandstoneRubble"], "redDesert"],
+  ["Volcanic rock", ["basaltColumns", "basaltColumnFallen", "lavaBlock", "lavaRope", "lavaCinders", "obsidianChunk"], "lavaGravel"],
+  ["Limestone and chalk", ["limestoneBoulder", "limestoneStack", "limestonePavement", "limestoneRubble", "chalkBlock"], "scree"],
+  ["Granite and slate", ["graniteTor", "slateOutcrop", "slateStack", "slateChips"], "slateChips"],
+  ["Shore", ["seaBoulder", "seaCobbles", "flints"], "shingle"],
+];
+
+/** How much moss and lichen has grown on a rock when it is taken from its shelf (0..2 and 0..1.5); on all others 0.6 and 0.4. */
+const GROWN: Readonly<Record<string, readonly [number, number]>> = { "Red sandstone": [0, 0.08], "Volcanic rock": [0, 0.25], "Limestone and chalk": [0.45, 0.25], Shore: [0, 0.15] };
+export const grownOn = (thing: Thing): readonly [number, number] => GROWN[thing.shelf] ?? [0.6, 0.4];
 
 export const THINGS: Readonly<Record<Kind, readonly Thing[]>> = {
   tree: shelved(TREE_SHELVES, TREES.map((s) => s.name), "More trees").map((t) => ({ ...t, kind: "tree", name: t.id === "Spruce" ? "Norway spruce" : t.id, latin: TREES.find((s) => s.name === t.id)!.latin })),
   plant: shelved(PLANT_SHELVES, PLAIN_FLORA_SPECIES.map((s) => s.id), "More plants").map((t) => { const s = PLAIN_FLORA_SPECIES.find((k) => k.id === t.id)!; return { ground: "meadowThatch", ...t, kind: "plant", name: s.name, latin: s.latin }; }),
-  rock: ROCKS.map((a): Thing => { const [shelf, ground] = rockShelf(a); return { kind: "rock", id: a.name, name: ROCK_NAMES[a.name] ?? spoken(a.name), shelf, ground }; }).sort((a, b) => ROCK_ORDER.indexOf(a.shelf) - ROCK_ORDER.indexOf(b.shelf)),
+  rock: shelved(ROCK_SHELVES, ROCKS.map((a) => a.name), "More rocks").map((t) => ({ ground: "scree", ...t, kind: "rock", name: ROCK_NAMES[t.id] ?? spoken(t.id) })),
 };
 export const thingOf = (kind: string, id: string): Thing | undefined => THINGS[kind as Kind]?.find((t) => t.id === id);
 

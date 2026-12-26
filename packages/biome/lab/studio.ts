@@ -10,7 +10,7 @@ import rockCards from "./assets/studio/rocks.avif";
 import treeCards from "./assets/studio/trees.avif";
 import type { MadeLevel, MakeAnswer, MakeOrder, TreeShape } from "./studio/make-worker.ts";
 import { SHOWN, SMALL, type Shown, createView } from "./studio/view.ts";
-import { type Kind, LEVELS, ROCKS, THINGS, TREES, type Thing, dayName, long, thingOf } from "./studio/words.ts";
+import { type Kind, LEVELS, ROCKS, THINGS, TREES, type Thing, dayName, grownOn, long, thingOf } from "./studio/words.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const made = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Record<string, unknown> = {}, ...inside: (Node | string)[]): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); Object.assign(e, set); e.append(...inside); return e; };
@@ -170,8 +170,8 @@ function knobs(): void {
 }
 
 function pick(thing: Thing, seed = thing.kind === "plant" ? bestSeedOf(plantOf(thing.id)) : 1): void {
-  const dry = thing.kind === "rock" && rockOf(thing.id).moss === 0;
-  Object.assign(at, { thing, seed, size: 1, level: 0, moss: dry || /sandstone|lava|volcan/i.test(`${thing.shelf} ${thing.id}`) ? 0 : 0.6, lichen: 0.4 });
+  const [moss, lichen] = grownOn(thing);
+  Object.assign(at, { thing, seed, size: 1, level: 0, moss: thing.kind === "rock" && rockOf(thing.id).moss === 0 ? 0 : moss, lichen });
   if (thing.kind === "tree") { at.shape = own(thing.id); at.day = 200; }
   if (thing.kind === "plant") at.day = bestDayOf(plantOf(thing.id));
   if (thing.kind === "rock") view.wind(0); else view.wind(+wind.value);

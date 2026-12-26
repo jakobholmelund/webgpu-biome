@@ -377,6 +377,27 @@ export async function createView(canvas: HTMLCanvasElement): Promise<StudioView>
   const loader = new GLTFLoader(), measure = new THREE.Vector3();
   let standing = false;
   /** Puts the person to the left of the thing as one sees it, the eye stepping back until both have room between the panes; beside a tree they stand under its crown. */
+  /** For a card: moves the camera, turned as it is, to where every corner of a thing over the ground just fits into `share` of the picture. */
+  const fitIn = (group: THREE.Object3D, share: number) => {
+    const up = Math.tan((camera.fov * Math.PI) / 360) * share, wide = up * camera.aspect, v = new THREE.Vector3();
+    let right = -Infinity, left = -Infinity, top = -Infinity, foot = -Infinity;
+    camera.updateMatrixWorld();
+    group.updateWorldMatrix(true, true);
+    group.traverse((o) => {
+      const corners = (o as THREE.Mesh).geometry?.getAttribute("position");
+      if (corners) for (let i = 0; i < corners.count; i++) {
+        v.fromBufferAttribute(corners, i).applyMatrix4(o.matrixWorld);
+        v.y = Math.max(0, v.y);
+        v.applyMatrix4(camera.matrixWorldInverse);
+        right = Math.max(right, v.x + wide * v.z); left = Math.max(left, wide * v.z - v.x);
+        top = Math.max(top, v.y + up * v.z); foot = Math.max(foot, up * v.z - v.y);
+      }
+    });
+    const before = camera.position.clone();
+    camera.position.copy(v.set((right - left) / 2, (top - foot) / 2, Math.max((right + left) / (2 * wide), (top + foot) / (2 * up))).applyMatrix4(camera.matrixWorld));
+    controls.target.add(before.subVectors(camera.position, before));
+    controls.update();
+  };
   const beside = () => {
     const back = camera.position.clone().sub(controls.target), far = back.length(), slope = Math.tan((camera.fov * Math.PI) / 360), c = new THREE.Vector2(back.x, back.z).normalize();
     const across = (Math.abs(c.y) * measure.x + Math.abs(c.x) * measure.z) / 2, seen = far * slope * camera.aspect * (canvas.clientWidth > 1080 ? 1 - 720 / canvas.clientWidth : 0.92);
@@ -423,6 +444,7 @@ export async function createView(canvas: HTMLCanvasElement): Promise<StudioView>
         camera.near = size * 0.01; camera.far = size * 60;
         camera.updateProjectionMatrix();
         controls.update();
+        if (card) fitIn(group, 0.93);
         far.value = size * 3;
         crown.value = wide / 2;
         groundMesh.scale.setScalar(size * 40);
