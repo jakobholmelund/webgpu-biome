@@ -21,7 +21,7 @@ import {
   max,
   mul,
   positionLocal,
-  screenCoordinate,
+  screenUV,
   select,
   sqrt,
   texture,
@@ -1762,6 +1762,10 @@ export interface VolumetricSkyUpdateEnv {
   sunDir?: readonly [number, number, number];
   /** The preset itself, in place of the one `presetId` names: for a sky between two of them (`mixSkyPresets`), as a day goes by. */
   preset?: SkyPresetSpec;
+  /** The height in pixels of the sky's picture, where it need not be the drawing buffer's: clouds are soft, and a smaller one costs less by its square. */
+  pictureHeight?: number;
+  /** Steps along a ray through the clouds, in place of the `qualitySteps` it was made with. */
+  steps?: number;
 }
 
 export interface VolumetricSkyReflectionState {
@@ -2348,8 +2352,9 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       if (initFailed || !device || !uniformBuf || !extraBuf) return;
 
       renderer.getDrawingBufferSize(_drawSize);
-      const dw = Math.max(320, Math.round(_drawSize.x || 1280));
-      const dh = Math.max(200, Math.round(_drawSize.y || 720));
+      const share = env.pictureHeight && _drawSize.y ? env.pictureHeight / _drawSize.y : 1;
+      const dw = Math.max(320, Math.round((_drawSize.x || 1280) * share));
+      const dh = Math.max(200, Math.round((_drawSize.y || 720) * share));
       ensureRenderTargets(dw, dh);
       if (!currView || !historyViews || !taaBgs) return;
 
@@ -2436,7 +2441,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       uniF32[56] = ((seed * 37.13) % 400) - 200;
       uniF32[57] = ((seed * 73.91) % 400) - 200;
       uniF32[58] = preset.brightnessCeiling;
-      uniF32[59] = qualitySteps;
+      uniF32[59] = env.steps ?? qualitySteps;
       uniF32[60] = preset.isNight ? 1 : 0;
       uniF32[61] = opts.tidy ?? 0;
       uniF32[62] = 0;
@@ -2638,7 +2643,7 @@ function buildSkyCompositeMesh(
   uSkyGain: THREE.UniformNode<"float", number>,
 ): THREE.Mesh {
   const texNode = texture(initialTex);
-  const px = ivec2(clamp(floor(screenCoordinate.xy), vec2(0, 0), uSkySize.sub(1)));
+  const px = ivec2(clamp(floor(screenUV.mul(uSkySize)), vec2(0, 0), uSkySize.sub(1)));
   const hdr = textureLoad(texNode as unknown as THREE.Texture, px, int(0));
   const mat = new THREE.MeshBasicNodeMaterial();
   mat.side = THREE.DoubleSide;

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDetail } from "webgpu-trees";
-import { BIOME_QUALITY_PRESETS, biomeDetailForPreset, resolveBiomeDetail } from "../src/index.ts";
+import {
+  BIOME_PRESET_ALIASES,
+  BIOME_QUALITY_PRESETS,
+  biomeDetailForPreset,
+  biomeQualityLevel,
+  resolveBiomeDetail,
+} from "../src/index.ts";
 import { DEFAULT_ROCK_DETAIL, evalRockVertexWorld, evalRockVisibility, resolveRockDetail } from "webgpu-rocks";
 import { DEFAULT_FLORA_DETAIL, evalFloraVisibility, resolveFloraDetail } from "webgpu-flora";
 
@@ -138,4 +144,39 @@ test("biomeDetailForPreset and resolveBiomeDetail validate all presets and neste
   assert.ok(fast.trees.impostorPx <= 64);
   assert.equal(resolveBiomeDetail(biomeDetailForPreset("balanced"), fast).preset, "fast");
   assert.equal(resolveBiomeDetail(biomeDetailForPreset("balanced"), { preset: "fast", trees: { farMode: "splat" } }).preset, "custom");
+});
+
+test("the four levels go from dear to cheap in everything they set, and the two old names still mean what they did", () => {
+  assert.deepEqual([...BIOME_QUALITY_PRESETS], ["ultra", "high", "medium", "low"]);
+  const all = BIOME_QUALITY_PRESETS.map((name) => biomeDetailForPreset(name));
+  const falls = (what: string, of: (d: (typeof all)[number]) => number) => all.slice(1).forEach((d, i) => assert.ok(of(d) <= of(all[i]), `${what}: ${d.preset} has more than ${all[i].preset}`));
+  falls("grass", (d) => d.grass.amount);
+  falls("the grass's reach", (d) => d.grass.transitions.reachScale);
+  falls("tufts", (d) => d.grass.transitions.tuftShare);
+  falls("the plants' reach", (d) => d.flora.rangeScale);
+  falls("plants", (d) => d.flora.densityScale);
+  falls("the rocks' reach", (d) => d.rocks.rangeScale);
+  falls("the twigs' reach", (d) => d.trees.twigReach);
+  falls("the trees' reach", (d) => d.trees.range);
+  falls("near trees", (d) => -d.trees.nearPx);
+  falls("mid trees", (d) => -d.trees.farPx);
+  falls("the ground's edges", (d) => (d.cbt.enabled ? 1 / d.cbt.targetEdgePx : 0));
+  falls("the shadow's pages", (d) => (d.vsm.enabled ? d.vsm.maxDirtyPagesPerFrame : 0));
+  falls("motes", (d) => d.post.particles);
+
+  for (const [old, level] of Object.entries(BIOME_PRESET_ALIASES) as [keyof typeof BIOME_PRESET_ALIASES, "high" | "low"][]) {
+    const { preset, ...body } = biomeDetailForPreset(old), { preset: name, ...same } = biomeDetailForPreset(level);
+    assert.deepEqual([preset, name], [old, level]);
+    assert.deepEqual(body, same);
+    assert.equal(biomeQualityLevel(old), level);
+    // (A host that keeps the old name gets it back, also through a change and back.)
+    assert.equal(resolveBiomeDetail(undefined, old).preset, old);
+    assert.equal(resolveBiomeDetail(undefined, { preset: old }).preset, old);
+    const changed = resolveBiomeDetail(biomeDetailForPreset(old), { grass: { amount: 0.3 } });
+    assert.equal(changed.preset, "custom");
+    assert.equal(resolveBiomeDetail(biomeDetailForPreset(old), { grass: { amount: body.grass.amount } }).preset, old);
+  }
+  assert.equal(resolveBiomeDetail().preset, "high");
+  for (const word of ["custom", "best", "", "toString", undefined, null, 3]) assert.equal(biomeQualityLevel(word), undefined);
+  assert.equal(resolveBiomeDetail(undefined, "best" as "low").preset, "high");
 });

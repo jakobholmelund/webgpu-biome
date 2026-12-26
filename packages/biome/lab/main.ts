@@ -64,6 +64,7 @@ import {
   type BiomeVsmDetail,
   type TreeGrowthModel,
   biomeDetailForPreset,
+  biomeQualityLevel,
   cbtDetailForTier,
   createBiome,
   createBiomePostPipeline,
@@ -245,7 +246,7 @@ async function start() {
   const initialHour = Number.isFinite(Number(query.get("hour"))) && query.has("hour") ? Number(query.get("hour")) : 9.5;
   const initialDay = Number.isFinite(Number(query.get("day"))) && query.has("day") ? Number(query.get("day")) : 172;
   const initialQuality = (
-    BIOME_QUALITY_PRESETS.includes(query.get("quality") as BiomeQualityPreset) ? query.get("quality") : "balanced"
+    biomeQualityLevel(query.get("quality")) ?? "high"
   ) as BiomeQualityPreset;
   const initialFarMode = query.get("far") && FAR_MODES.includes(query.get("far") as FarMode) ? (query.get("far") as FarMode) : undefined;
   const initialOcclusion = query.get("occlusion") && OCCLUSION_MODES.includes(query.get("occlusion") as OcclusionMode)
@@ -2362,12 +2363,17 @@ async function start() {
       const wasPaused = paused;
       paused = true;
       try {
+        // (three.js draws a pass once for each of its own frames, and several of these fall between two of the screen's: without
+        // a frame of its own each, all but one would leave the scene out.)
+        const nodeFrame = (renderer as unknown as { _nodes: { nodeFrame: { update(): void } } })._nodes.nodeFrame;
         for (let i = 0; i < 3; i++) {
+          nodeFrame.update();
           renderOnce(startMs);
           await waitGpu();
         }
         const times: number[] = [];
         for (let i = 0; i < count; i++) {
+          nodeFrame.update();
           const t0 = performance.now();
           renderOnce(startMs + i * 16.67);
           await waitGpu();

@@ -63,13 +63,28 @@ biome.update(renderer, camera, timeSeconds);
 - **Canopy (`src/canopy.ts`)** bakes sun-invariant daily `shelter`, hemispherical `sky`, `litter` + `coniferShare`, tight root-collar humus/moss aprons, and ectomycorrhizal root zones (`mycorrhiza`) from the placed trees, feeding `webgpu-grass`'s `WorldLight` (`shelter`, `sky`, `tint`, `light`) and the forest floor.
 - **Climate & Phenology (`src/climate.ts`)** drives solar direction, `createAtmosphere()` Sky-View LUT & aerial perspective, sun/shade daylight tints, drifting `cloudSunAt` shadows, `effectiveSnow`, and 365-day seasonal curves (`foliageRetention`, `heatherBloom`, `fungiSeason`, `winterSnow`, `strains`) synced into `webgpu-trees` per-species budburst/autumn/leaf-drop & impostors across all strata at once.
 - **Photographed ground (`src/ground-scans.ts`)**: `loadGroundScans()` gives seven kinds of ground (oak litter, needles, moss, path, thatch, shore, soil) as one material piece: give `lay({ xz, share, noise, soft })` how much of each lies at a place, and the three that lie highest meet along their own leaves and stones, not in a fade.
-- **Loose litter (`src/ground-litter.ts`)**: `createGroundLitter({ ground, lies, sun, air })` strews leaves, twigs and cones round the walker, as geometry, without a list of where they are; `year.fresh` colours this autumn's and `year.falling` lets them come down through the air.
-- **The grove (`lab/grove.html`)** is where all five libraries stand together in one small wood to walk in, at any hour and from April to November: ten kinds of tree (920), about 31,000 plants of 22 kinds, 1,500 stones and pieces of dead wood, and a pond that mirrors them: `pnpm dev`, then `/lab/grove.html` (bake its trees once with `node tools/cook-grove.mjs`). Click a tree there to take it home as a `.glb`. `?date=` and `?time=` set the day of the year and the hour, `?view=1` to `6` where you stand.
+- **Loose litter (`src/ground-litter.ts`)**: `createGroundLitter({ ground, lies, sun, air })` strews leaves, twigs and cones round the walker, as geometry, without a list of where they are; call `litter.update(renderer, camera, seconds)` each frame, where the graphics card picks the pieces in view (`litter.detail.reach`, `0.1` to `1`, brings their edge nearer); `year.fresh` colours this autumn's and `year.falling` lets them come down through the air.
+- **The grove (`lab/grove.html`)** is where all five libraries stand together in one small wood to walk in, at any hour and from April to November: ten kinds of tree (920), about 31,000 plants of 22 kinds, 1,500 stones and pieces of dead wood, and a pond that mirrors them: `pnpm dev`, then `/lab/grove.html` (bake its trees once with `node tools/cook-grove.mjs`). Click a tree there to take it home as a `.glb`. `?date=` and `?time=` set the day of the year and the hour, `?view=1` to `6` where you stand. It has four levels of its own (`lab/grove/levels.ts`: `?quality=low`, `medium`, `high` or `ultra`, or the menu at the top right): the same place at each, drawn more or less finely. Left to itself it times its first pictures, takes the level the machine can hold, and holds an even 60 or 30 a second there (`lab/grove/pace.ts`).
 - **Ecotone Solver (`src/ecotone.ts` & `src/recipes.ts`)** solves overstory trees, shrub mantles, undergrowth, tree-hosted epiphytes (`climbingIvy`, `tinderConk`, `sulphurShelf`, `beardLichen`), meadow/rough grass mixes, and bare rock/litter/sand thresholds (`NO_GRASS`) from declarative `NicheEnvelope` rules.
 - **Undergrowth & Epiphytes ([`webgpu-flora`](../flora))** implements 28 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and imports only `three`. Biome chooses the tree hosts for ivy and bracket fungi and decides which flora suppresses turf.
 - **Geology ([`webgpu-rocks`](../rocks))** implements 8 plain-data `ROCK_SPECIES` across 4 procedural archetypes (`erratic`, `cliff`, `talus`, `cobble`) with Voronoi/jointed fracturing, world-space mineral strata, directional moss & lichen, ground-contact collars, `BARE_GROUND` & tree exclusion footprints, fern micro-habitat halos, and `depthScene` Hi-Z occlusion.
 - **Water (`src/water.ts`)** builds a pruned submerged-basin mesh with Beer-Lambert depth absorption, animated wind ripples, Schlick Fresnel sky reflections, solar glints, winter lake ice, and shoreline darkening in `ground.ts`.
 - **Forest Floor (`src/ground.ts`)** blends mineral sand, peat, loam, triplanar steep mountain rock strata & scree aprons, deciduous duff, pine needle mat, bryophyte moss, wet shorelines, and `grass.groundColor(xz)` without seams while staying well inside WebGPU's 16-sampled-textures-per-stage limit.
+
+## Levels of detail
+
+`detail` (and `biome.setDetail()`, at any time) takes the name of a level or changes to one: `createBiome({ detail: "medium" })`, `createBiome({ detail: { preset: "low", grass: { amount: 0.7 } } })`. The place is the same at each; what changes is how far twigs, grass and plants are drawn in full, and what the light and the finished picture get.
+
+| Level | Meant for | A frame of the woodland meadow (M3 Max, 1600x900) |
+| --- | --- | --- |
+| `ultra` | a desktop card with power to spare: ambient occlusion, sun shafts, mirrored water | 30 to 32 ms |
+| `high` (the default) | a strong laptop or desktop | 28 ms |
+| `medium` | a light laptop | 16 ms |
+| `low` | a weak laptop: baked shade, no terrain subdivision | 11 ms |
+
+The grove (`lab/grove.html`) has the same four names and holds 60 frames a second at `high` on that machine: it draws half to two thirds of the window's dots and rebuilds the rest out of the frames before (`lab/grove/rebuild.ts`). `createBiome` draws every dot; that step is not in the library yet.
+
+`balanced` and `fast`, the names `high` and `low` had while there were three, are still taken. `biomeDetailForPreset(name)` gives a level's numbers, `BIOME_QUALITY_PRESETS` the names.
 
 ## Global Biomes (`BIOME_RECIPES`)
 

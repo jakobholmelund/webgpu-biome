@@ -1,6 +1,7 @@
 // Public API for `webgpu-biome`. Both `lab/` and external hosts import strictly from here.
 
 export {
+  BIOME_PRESET_ALIASES,
   BIOME_QUALITY_PRESETS,
   type BiomeCbtDetail,
   type BiomeClusterDetail,
@@ -9,6 +10,7 @@ export {
   type BiomeGrassDetail,
   type BiomePipelineModes,
   type BiomePostDetail,
+  type BiomeQualityLevel,
   type BiomeQualityPreset,
   type BiomeVsmDetail,
   CBT_DEBUG_MODES,
@@ -33,6 +35,7 @@ export {
   VSM_DYNAMIC_MODES,
   type VsmDynamicMode,
   biomeDetailForPreset,
+  biomeQualityLevel,
   cbtDetailForTier,
   resolveBiomeDetail,
   resolveCbtDetail,
@@ -369,7 +372,7 @@ export {
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
+export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions, TwigTrim } from "webgpu-trees";
 export type { Grass, GrassDistance, GrassMap, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, FloraSpecies, TurfSuppressionGrid } from "webgpu-flora";
