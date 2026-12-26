@@ -11,7 +11,9 @@ import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, crea
 import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
 import type { lightAtHour } from "./hours.ts";
 import { createHills } from "./hills.ts";
+import { evenMesh } from "./land.ts";
 import { createLife } from "./life.ts";
+import { LEVELS, type Level } from "./levels.ts";
 import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt as pathFrom, plant, shore as shoreFrom } from "./layout.ts";
 import { createShade } from "./shade.ts";
 import { STONES, layStones } from "./stones.ts";
@@ -234,7 +236,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const species = SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; });
   const keys = cooked.variants.map((v) => v.key);
   const wood: TreesOptions = {
-    species, look: "real", growthModel: "cambium", cooked, shapes: "pack",
+    species, look: "real", growthModel: "cambium", cooked, shapes: "pack", sparseTwigs: true, midBark: true, temporal: true,
     scans: SCANS,
     trees: site.stand.map((t) => {
       const s = SHAPES[t.shape];
@@ -245,6 +247,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const found = checkCooked(wood);
   if (found.use !== "meshes" || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
   const trees = await createTreesAsync(wood);
+  // (The mirror and the sun's picture are drawn here with the very cameras the trees are picked for.)
+  trees.detail.twigTrim = "all";
   light(trees.environment);
   trees.environment.day = first.season.date;
   scene.add(trees.object);
@@ -294,7 +298,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   scene.add(rocks.object);
 
   const flora = createFlora({
-    instances: site.plants, species: site.plantSpecies,
+    instances: site.plants, species: site.plantSpecies, temporal: true,
     world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
   });
   light(flora.environment);
@@ -304,10 +308,10 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   // The ground: photographs of leaf litter, needles, moss, earth, thatch and pebbles, laid into each other by their heights
   // (src/ground-scans.ts), and far off the grass's own colour.
   const scans = await loadGroundScans();
-  const plane = new THREE.PlaneGeometry(SIDE, SIDE, N - 1, N - 1).rotateX(-Math.PI / 2);
-  const pos = plane.getAttribute("position") as THREE.BufferAttribute;
-  for (let k = 0; k < pos.count; k++) pos.setY(k, site.heights[k]);
-  plane.computeVertexNormals();
+  // (A tenth of the grid's triangles: within a centimetre of it, and half of that at the water's edge, which it draws.)
+  const { corners, triangles } = evenMesh(site.heights, N, (i, j) => (Math.abs(shore(X0 + i * CELL, X0 + j * CELL) - 1) < 0.2 ? 0.004 : 0.008));
+  const plane = new THREE.BufferGeometry().setIndex(new THREE.BufferAttribute(triangles, 1));
+  plane.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: corners.length * 3 }, (_, q) => { const k = corners[Math.floor(q / 3)]; return q % 3 === 0 ? X0 + (k % N) * CELL : q % 3 === 1 ? site.heights[k] : X0 + Math.floor(k / N) * CELL; }), 3));
   plane.computeBoundingSphere();
   /** How much of each layer lies at a place, in the order of `GROUND_LAYERS`; and how wet it is. */
   const lies = (xz: Vec2) => {
@@ -361,6 +365,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   })();
   const land = new THREE.Mesh(plane, soil);
   land.name = "grove-ground";
+  // (Last, with the hills and the sky after it: what stands on it hides most of it, and a dot that is hidden costs nothing.)
+  land.renderOrder = 2;
   scene.add(land);
 
   // Loose on top of it: fallen leaves, twigs, cones.
@@ -383,11 +389,11 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   })();
   dome.name = "grove-sky";
   dome.frustumCulled = false;
-  dome.renderOrder = -10;
+  dome.renderOrder = 4;
   scene.add(dome);
 
   const hills = createHills({ noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), turned: float(uTurned), air });
-  scene.add(hills);
+  scene.add(hills.object);
 
   const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: [0.012, 0.03, 0.03], day: uDay, glint: uGlint, x: 0, z: -4, width: 84, depth: 52 });
   scene.add(pond.mesh);
@@ -420,6 +426,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const looks = new THREE.Frustum(), through = new THREE.Matrix4(), water = new THREE.Box3(new THREE.Vector3(-42, -0.1, -30), new THREE.Vector3(42, 0.1, 22));
   const pondSeen = (camera: THREE.PerspectiveCamera) => looks.setFromProjectionMatrix(through.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGPUCoordinateSystem, true).intersectsBox(water);
 
+  /** How finely all of it is drawn (levels.ts), and how high the picture is that its detail is chosen for (dots). */
+  let level: Level = LEVELS.ultra, high = 900;
   let turn = 0, mirrored = false;
   const ahead = new THREE.Vector3(), lastAhead = new THREE.Vector3(), lastAt = new THREE.Vector3();
 
@@ -427,35 +435,51 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const walker = new THREE.PerspectiveCamera();
   let seconds = 0;
   function casters(eye: THREE.OrthographicCamera, whole: boolean) {
-    const kept = { trees: trees.object.visible, rocks: rocks.object.visible, flora: flora.object.visible }, hidden = [dome, hills, land, pond.mesh, grass.object, life.group, litter.object];
+    const hidden = [dome, hills.object, land, pond.mesh, grass.object, life.group, litter.object], kept = [...hidden, trees.object, rocks.object, flora.object].map((o) => [o, o.visible] as const);
     for (const o of hidden) o.visible = false;
     rocks.object.visible &&= !whole;
     flora.object.visible &&= !whole;
     // (The whole wood as cards that face the sun: a leaf is less than a dot there.)
     trees.setShadowPass(true, whole ? null : walker.position, whole);
-    if (trees.object.visible) { if (whole) trees.update(renderer, eye, seconds, true); else plainer(460, 32, () => trees.update(renderer, eye, seconds, true)); }
+    if (trees.object.visible) { if (whole) trees.update(renderer, eye, seconds, true); else plainer(level.shade.near, level.shade.card, () => trees.update(renderer, eye, seconds, true)); }
     if (!whole) {
       flora.setShadowPass(true);
       rocks.setShadowPass(true);
       rocks.detail.frustumCull = flora.detail.frustumCull = false;
-      if (rocks.object.visible) rocks.update(renderer, walker);
-      if (flora.object.visible) flora.update(renderer, walker, seconds);
+      if (rocks.object.visible) rocks.update(renderer, walker, high);
+      if (flora.object.visible) flora.update(renderer, walker, seconds, high);
     }
     renderer.render(scene, eye);
     trees.setShadowPass(false);
     flora.setShadowPass(false);
     rocks.setShadowPass(false);
     rocks.detail.frustumCull = flora.detail.frustumCull = true;
-    for (const o of hidden) o.visible = true;
-    trees.object.visible = kept.trees; rocks.object.visible = kept.rocks; flora.object.visible = kept.flora;
+    for (const [o, was] of kept) o.visible = was;
   }
 
   const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
     scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand, stones: site.stones,
     counts: { trees: site.stand.length, rocks: rocks.count, plants: site.plants.length / 8 },
-    /** `off`: parts left out (mirror, grass, flora, rocks, trees), to see what each costs. */
-    update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight) {
+    /** Draw as `to` says from now on. */
+    use(to: Level) {
+      level = to;
+      Object.assign(trees.detail, to.trees);
+      Object.assign(flora.detail, to.flora);
+      grass.look.amount = to.grass.amount;
+      grass.look.leafShadows = to.grass.shadows;
+      grass.transitions.reachScale = to.grass.reach;
+      grass.transitions.tuftShare = to.grass.tufts;
+      grass.distance.horizonLod = to.grass.horizon;
+      shade.use(to.shade);
+      mirrored = false;
+    },
+    /**
+     * Before a frame is drawn. `off`: parts left out (mirror, grass, flora, rocks, trees), to see what each costs. `dots`: how
+     * high the picture is that its detail is chosen for.
+     */
+    update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight, dots: number) {
+      high = dots;
       uTime.value = seconds = now;
       dawn(hour, false);
       life.update(hour, camera);
@@ -465,38 +489,38 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       grass.look.blooms = season.flowers;
       Object.assign(litter.year, { fresh: season.fresh, falling: season.falling });
       const parts = { trees, rocks, flora, grass, litter };
-      const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name); };
+      const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name) && (part !== litter || level.litter); };
       show();
       walker.copy(camera, false);
       if (!off.has("shade")) shade.update(camera, sun);
-      // (Every other frame, the ones the near shadow is not drawn in: the water looks things up as the eye that drew the
+      // (Not in the frames the near shadow is drawn in, and not in every other either: the water looks things up as the eye that drew the
       // picture saw them, so a step between is not seen. A turn would bring in what it never had.)
       camera.getWorldDirection(ahead);
-      const wet = !off.has("mirror") && pondSeen(camera), late = turn++ % 2 === 1 || !mirrored || ahead.dot(lastAhead) < 0.99985 || camera.position.distanceTo(lastAt) > 0.25;
+      const wet = !off.has("mirror") && pondSeen(camera), late = turn++ % level.mirror.every === 1 || !mirrored || ahead.dot(lastAhead) < 0.99985 || camera.position.distanceTo(lastAt) > 0.25;
       if (!wet) mirrored = false;
       else if (late) { mirrored = true; lastAhead.copy(ahead); lastAt.copy(camera.position); }
-      if (wet && late) pond.reflect(renderer, camera, (eye) => {
+      if (wet && late) pond.reflect(renderer, camera, high * level.mirror.size, (eye) => {
         pond.mesh.visible = grass.object.visible = flora.object.visible = life.group.visible = litter.object.visible = false;
         dome.position.copy(eye.position);
         clouds.mirrored(true);
         // (Ripples and half the size: only a tree near the water needs its own twigs there.)
-        plainer(900, 120, () => trees.update(renderer, eye, seconds, true));
-        rocks.update(renderer, eye);
+        plainer(level.mirror.near, level.mirror.card, () => trees.update(renderer, eye, seconds, true, high * level.mirror.size));
+        rocks.update(renderer, eye, high * level.mirror.size);
         renderer.render(scene, eye);
         clouds.mirrored(false);
         pond.mesh.visible = life.group.visible = true;
         show();
       });
       dome.position.copy(camera.position);
-      litter.update(camera, seconds);
-      if (!off.has("trees")) trees.update(renderer, camera, seconds);
-      if (!off.has("rocks")) rocks.update(renderer, camera);
-      if (!off.has("flora")) flora.update(renderer, camera, seconds);
-      if (!off.has("grass")) grass.update(renderer, camera, seconds);
+      if (litter.object.visible) litter.update(renderer, camera, seconds);
+      if (!off.has("trees")) trees.update(renderer, camera, seconds, false, high);
+      if (!off.has("rocks")) rocks.update(renderer, camera, high);
+      if (!off.has("flora")) flora.update(renderer, camera, seconds, high);
+      if (!off.has("grass")) grass.update(renderer, camera, seconds, undefined, high);
     },
     dispose() {
       trees.dispose(); litter.dispose(); rocks.dispose(); flora.dispose(); grass.dispose(); pond.dispose(); life.dispose(); shade.dispose(); sky.dispose(); map.dispose();
-      plane.dispose(); soil.dispose(); scans.dispose(); soils.dispose(); dome.geometry.dispose(); dome.material.dispose(); hills.geometry.dispose(); hills.material.dispose();
+      plane.dispose(); soil.dispose(); scans.dispose(); soils.dispose(); dome.geometry.dispose(); dome.material.dispose(); hills.dispose();
     },
   };
 }

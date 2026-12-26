@@ -1,5 +1,6 @@
 // The grove: a small wood round a pond, to walk in. Everything in it is the workspace's own (grove/scene.ts).
 //   ?view=1..6 starts at a set place, ?time=5.5 at an hour of the day (5:30 in the morning), ?date=290 on a day of the year (17 October).
+//   ?quality=low, medium, high or ultra keeps to that level, ?quality=auto has the page choose, as it does unasked (grove/pace.ts).
 
 import * as THREE from "three/webgpu";
 import { initWebGpuRenderer } from "webgpu-stage";
@@ -7,6 +8,8 @@ import { openCookedTrees, unpackCookedTrees } from "webgpu-trees";
 import { createFinish } from "./grove/finish.ts";
 import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { SHAPES, SIDE, heightAt, shore } from "./grove/layout.ts";
+import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
+import { createPace, levelName } from "./grove/pace.ts";
 import { WIND, makeGrove } from "./grove/scene.ts";
 import { type GroveDay, createGroveSky } from "./grove/sky.ts";
 import { createTake } from "./grove/take.ts";
@@ -42,8 +45,6 @@ telling("Fetching the trees");
 const pack = new URL("../grove/trees.ctrees", import.meta.env.DEV ? new URL("/grove/x", location.origin) : document.baseURI).href, file = await fetch(pack);
 if (!file.ok) throw new Error("grove/trees.ctrees is missing: run node tools/cook-grove.mjs");
 const grove = await makeGrove(renderer, clouds, unpackCookedTrees(await openCookedTrees(await file.arrayBuffer())), lightAtHour(DAY.clock, DAY.date), telling);
-// Of 920 trees some hundred are near enough for every leaf: past 12 m theirs give way to plainer ones sooner. (`?twigs=1`: the finest.)
-grove.trees.detail.twigReach = Math.min(1, Math.max(0.05, Number(query.get("twigs")) || 0.7));
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
@@ -59,9 +60,10 @@ const stand = (n: number | readonly number[]) => {
   at.set(x, z);
   yaw = Math.atan2(x - tx, z - tz);
   pitch = (up * Math.PI) / 180;
+  finish.jumped();
 };
 stand(asked || 1);
-Object.assign(report, { stand, at });
+Object.assign(report, { stand, at, turn: (by: number) => { yaw += by; } });
 const off = new Set((query.get("off") ?? "").split(","));
 Object.assign(report, { off, day: DAY, grove, renderer });
 
@@ -99,7 +101,7 @@ const keys = new Set<string>();
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   // (The slider's own keys do not walk.)
-  if (e.target instanceof Element && e.target.closest("#day, #take") && /^Arrow|^Page|^Space|^Enter|^Home|^End|^Tab/.test(e.code)) return;
+  if (e.target instanceof Element && e.target.closest("#day, #take, #fine") && /^Arrow|^Page|^Space|^Enter|^Home|^End|^Tab/.test(e.code)) return;
   keys.add(e.code);
   if (/^Digit[1-6]$/.test(e.code)) stand(Number(e.code[5]));
   if (e.code === "Escape") take.show(null);
@@ -144,34 +146,52 @@ const walk = (dt: number) => {
   at.fromArray(stones.push(at.x, at.y, 0.3, heightAt(at.x, at.y), 0.35));
 };
 
-// As sharp as the screen where the graphics card keeps up, and never under one dot to a dot of the page. (`?sharp=2` holds it.)
-let sharp = Number(query.get("sharp")) || Math.min(devicePixelRatio, 1.5), took = 16, since = 0;
-const keepUp = (ms: number) => {
-  if (query.has("sharp") || document.hidden || ms > 250) return;
-  took += (ms - took) * 0.04;
-  if (++since < 90) return;
-  const most = Math.min(devicePixelRatio, 2), want = took > 21 ? sharp * 0.85 : took < 13.5 ? sharp * 1.1 : sharp, next = Math.min(most, Math.max(Math.min(1, most), want));
-  since = 0;
-  if (Math.abs(next - sharp) < 0.03) return;
-  sharp = next;
-  resize();
-};
+// ---- How finely it is drawn (grove/levels.ts), and how often (grove/pace.ts) ----
+const choice = document.querySelector<HTMLSelectElement>("#quality")!, KEPT = "grove-quality";
+const levelOf = (name: string | null | undefined) => LEVEL_NAMES.find((n) => n === name) ?? null;
+const remembered = () => { try { return localStorage.getItem(KEPT); } catch { return null; } };
+const chosen = levelOf(query.get("quality") ?? remembered());
+let level: LevelName = chosen ?? "medium";
+/** The drawn picture's size beside the finished one's, and how high the picture is that detail is chosen for (dots). */
+let share = LEVELS[level].share[1], high = 1;
 const resize = () => {
   if (!innerWidth || !innerHeight) return;
-  renderer.setPixelRatio(sharp);
+  const l = LEVELS[level], ratio = Number(query.get("sharp")) || Math.min(devicePixelRatio, l.sharp);
+  renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
+  high = Math.round(innerHeight * ratio * l.share[1]);
+  clouds.use(high * l.sky.size, l.sky.steps);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 };
+const use = (name: LevelName) => {
+  const l = LEVELS[level = name];
+  share = Number(query.get("share")) || l.share[1];
+  grove.use(l);
+  finish.use(l.beams, l.corners);
+  resize();
+};
 addEventListener("resize", resize);
-resize();
+use(level);
+const showLevel = () => {
+  choice.options[0].textContent = pace.chosen ? "Automatic" : `Automatic (${levelName(level)})`;
+  choice.value = pace.chosen ?? "auto";
+};
+const pace = createPace({ use: (name) => { use(name); showLevel(); }, share: (to) => { share = Number(query.get("share")) || to; } }, chosen);
+showLevel();
+choice.addEventListener("change", () => {
+  const name = levelOf(choice.value);
+  try { if (name) localStorage.setItem(KEPT, name); else localStorage.removeItem(KEPT); } catch { /* (A page that may not remember asks again next time.) */ }
+  pace.choose(name);
+  showLevel();
+});
+Object.assign(report, { use, pace, levels: LEVELS, setShare: (to: number) => { share = to; } });
 
 const begun = performance.now();
 let last = begun, ground = heightAt(at.x, at.y);
 const draw = (now: number) => {
   if (!innerWidth || !innerHeight) return;
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)), seconds = (now - begun) / 1000;
-  keepUp(now - last);
   last = now;
   walk(dt);
   const y = heightAt(at.x, at.y);
@@ -188,13 +208,33 @@ const draw = (now: number) => {
   }
   const hour = lightAtHour(DAY.clock, DAY.date);
   if (!off.has("clouds")) clouds.update(seconds, hour);
-  grove.update(camera, seconds, off, hour);
+  finish.begin(share);
+  grove.update(camera, seconds, off, hour, high);
   finish.render(hour, off);
   report.frames++;
-  if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; say.textContent = matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk, tap a tree to take it home" : "Drag to look, W A S D to walk, click a tree to take it home"; }
+  if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; document.querySelector<HTMLElement>("#fine")!.hidden = false; say.textContent = matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk, tap a tree to take it home" : "Drag to look, W A S D to walk, click a tree to take it home"; }
 };
-Object.assign(report, { draw });
-renderer.setAnimationLoop(draw);
+/** When the graphics card was done with the last picture; and what the first ones took once bark and leaves had come, by which the page chooses its level. */
+let free = 0, first: number[] | null = [];
+const FIRST_PICTURES = 24;
+const tick = (now: number) => {
+  if (!innerWidth || !innerHeight || !pace.due(now)) return;
+  draw(now);
+  const from = performance.now();
+  void device.queue.onSubmittedWorkDone().then(() => {
+    const done = performance.now(), took = done - Math.max(from, free);
+    free = done;
+    if (!first) return pace.took(took);
+    if (report.pictures) first.push(took);
+    if (first.length < FIRST_PICTURES) return;
+    // (The first of them wait for the shaders and the pictures' way to the card.)
+    pace.begin(first.slice(-15).sort((a, b) => a - b)[7]);
+    first = null;
+    showLevel();
+  });
+};
+Object.assign(report, { draw, begun });
+renderer.setAnimationLoop(tick);
 
 addEventListener("pagehide", (e) => {
   if (e.persisted) return;

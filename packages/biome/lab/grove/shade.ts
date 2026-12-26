@@ -24,7 +24,8 @@ const LOWEST = 0.035;
 /** Where `n` taps go in a round patch, evenly. */
 const spiral = (n: number) => Array.from({ length: n }, (_, i) => { const r = Math.sqrt((i + 0.5) / n), a = i * 2.39996323; return [Math.cos(a) * r, Math.sin(a) * r] as const; });
 
-function depthPicture(renderer: THREE.WebGPURenderer, half: number, size: number, away: number, name: string) {
+function depthPicture(renderer: THREE.WebGPURenderer, half: number, first: number, away: number, name: string) {
+  let size = first;
   const make = (what: string) => {
     const depth = new THREE.DepthTexture(size, size);
     depth.type = THREE.FloatType;
@@ -32,11 +33,22 @@ function depthPicture(renderer: THREE.WebGPURenderer, half: number, size: number
     return new THREE.RenderTarget(size, size, { count: 0, samples: 0, depthBuffer: true, depthTexture: depth });
   };
   // (Bark is lit from the picture and drawn into it: so it is drawn into one and read from another.)
-  const drawn = make("drawn"), read = make("read"), map = texture(read.depthTexture!);
+  let drawn = make("drawn"), read = make("read");
+  const map = texture(read.depthTexture!), side = uniform(size);
   const eye = new THREE.OrthographicCamera(-half, half, half, -half, 1, 2 * away), seen = uniform(new THREE.Matrix4()), focus = new THREE.Vector3();
   let begun = false;
+  const drop = () => { for (const t of [drawn, read]) { t.depthTexture!.dispose(); t.dispose(); } };
   return {
-    half, size, eye, seen, map, away,
+    half, /** Dots along a side. */ side, eye, seen, map, away,
+    /** Another size: it is empty until it is drawn. */
+    resize(to: number) {
+      if (to === size) return;
+      drop();
+      size = side.value = to;
+      drawn = make("drawn"); read = make("read");
+      map.value = read.depthTexture!;
+      begun = false;
+    },
     draw(sun: THREE.Vector3, at: THREE.Vector3, casters: (eye: THREE.OrthographicCamera) => void) {
       snapOrthoShadowCamera({ camera: eye, sunDir: sun, focus: focus.copy(at), halfExtent: half, resolution: size, distance: away, reversedDepth: true, outViewProj: seen.value });
       const before = renderer.getRenderTarget(), clears = renderer.autoClear;
@@ -48,14 +60,14 @@ function depthPicture(renderer: THREE.WebGPURenderer, half: number, size: number
       renderer.autoClear = clears;
       renderer.copyTextureToTexture(drawn.depthTexture!, read.depthTexture!);
     },
-    dispose() { for (const t of [drawn, read]) { t.depthTexture!.dispose(); t.dispose(); } },
+    dispose: drop,
   };
 }
 type DepthPicture = ReturnType<typeof depthPicture>;
 
 /** A place in a picture: across (0..1), and its depth there (1 at the sun's end). */
 const placeIn = (p: DepthPicture, at: Vec3) => { const c = p.seen.mul(vec4(at, 1)).toConst(); return vec3(c.x.mul(0.5).add(0.5), float(0.5).sub(c.y.mul(0.5)), c.z).toConst(); };
-const depthAt = (p: DepthPicture, at: Vec2) => textureLoad(p.map, ivec2(clamp(floor(at.mul(p.size)), vec2(0), vec2(p.size - 1))), int(0)).r as unknown as Float;
+const depthAt = (p: DepthPicture, at: Vec2) => textureLoad(p.map, ivec2(clamp(floor(at.mul(p.side)), vec2(0), vec2(p.side.sub(1)))), int(0)).r as unknown as Float;
 
 export interface ShadeOptions {
   /** The ground's height by place, and what the clouds let through. */
@@ -76,8 +88,9 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
     t.texture.name = `grove-ground-light-${name}`;
     return t;
   };
-  const NEAR_SIZE = 1536, FAR_SIZE = 1024;
-  const nearGround = target(NEAR_SIZE, "near"), farGround = target(FAR_SIZE, "far");
+  const FAR_SIZE = 1024;
+  let laid = 1536, every = 2;
+  const nearGround = target(laid, "near"), farGround = target(FAR_SIZE, "far");
   const middle = uniform(new THREE.Vector2());
 
   /**
@@ -85,14 +98,14 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
    * is from there: a twig close by draws a line, a crown high up only a dapple.
    */
   const discAt = (p: DepthPicture, at: Vec3, first: number, then: number, slack: number): Float => {
-    const here = placeIn(p, at), perM = 0.5 / p.half, long = 2 * p.away - 1, texel = (2 * p.half) / p.size;
-    const reach = Math.max(0.3, texel * 1.5) * perM, hidden = float(0).toVar(), off = float(0).toVar();
+    const here = placeIn(p, at), perM = 0.5 / p.half, long = 2 * p.away - 1, texel = float(2 * p.half).div(p.side);
+    const reach = max(float(0.3), texel.mul(1.5)).mul(perM).toConst(), hidden = float(0).toVar(), off = float(0).toVar();
     for (const [x, y] of spiral(first)) {
-      const d = depthAt(p, here.xy.add(vec2(x * reach, y * reach))).sub(here.z).mul(long), is = step(slack, d);
+      const d = depthAt(p, here.xy.add(vec2(x, y).mul(reach))).sub(here.z).mul(long), is = step(slack, d);
       hidden.addAssign(is);
       off.addAssign(is.mul(d));
     }
-    const wide = clamp(off.div(max(hidden, 1)).mul(SUN_WIDTH), texel * 0.8, Math.max(0.42, texel * 1.5)).mul(perM).toConst();
+    const wide = clamp(off.div(max(hidden, 1)).mul(SUN_WIDTH), texel.mul(0.8), max(float(0.42), texel.mul(1.5))).mul(perM).toConst();
     const free = float(1).toVar();
     If(hidden.greaterThan(0.5), () => {
       const sum = float(0).toVar();
@@ -174,6 +187,13 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
     middle,
     /** The trees have changed: draw the whole wood again. */
     again() { asked = 3; },
+    /** The near picture's side and that of the light laid out from it (dots), and every how many frames they are drawn. */
+    use(o: { side: number; ground: number; every: number }) {
+      every = o.every;
+      near.resize(o.side); far.resize(Math.max(1536, o.side));
+      if (o.ground !== laid) { laid = o.ground; nearGround.setSize(laid, laid); }
+      asked = 3;
+    },
     /** Before the frame is drawn, once the day has its sun. */
     update(camera: THREE.PerspectiveCamera, toward: THREE.Vector3) {
       sun.copy(toward);
@@ -190,10 +210,10 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
         asked = Math.max(0, asked - 1);
       } else if (frame % 16 === 7) farLaid.draw();
       camera.getWorldDirection(ahead);
-      const flat = Math.hypot(ahead.x, ahead.z) || 1, cell = (2 * NEAR) / NEAR_SIZE;
+      const flat = Math.hypot(ahead.x, ahead.z) || 1, cell = (2 * NEAR) / laid;
       const x = Math.round((camera.position.x + (ahead.x / flat) * BEFORE) / cell) * cell, z = Math.round((camera.position.z + (ahead.z / flat) * BEFORE) / cell) * cell;
-      // (Every other frame: leaves stir no faster than that. But at once where the walker has gone or turned far.)
-      if (!whole && (frame % 2 === 0 || moved || waits || Math.hypot(x - middle.value.x, z - middle.value.y) > 3)) {
+      // (Every other frame at most: leaves stir no faster than that. But at once where the walker has gone or turned far.)
+      if (!whole && (frame % every === 0 || moved || waits || Math.hypot(x - middle.value.x, z - middle.value.y) > 3)) {
         waits = false;
         near.draw(sun, at.set(x, camera.position.y, z), (eye) => o.casters(eye, false));
         middle.value.set(x, z);

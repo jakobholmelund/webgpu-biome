@@ -72,9 +72,9 @@ export function createPond(o: PondOptions) {
   const size = new THREE.Vector2(), ahead = new THREE.Vector3();
   return {
     mesh,
-    /** Draw the mirror picture for `camera`. `draw` renders the scene (without the pond and the grass) for the camera given, into the bound target. */
-    reflect(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, draw: (eye: THREE.PerspectiveCamera) => void) {
-      renderer.getDrawingBufferSize(size).multiplyScalar(0.5).floor();
+    /** Draw the mirror picture for `camera`, `high` dots high. `draw` renders the scene (without the pond and the grass) for the camera given, into the bound target. */
+    reflect(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, high: number, draw: (eye: THREE.PerspectiveCamera) => void) {
+      size.set(Math.floor(high * camera.aspect), Math.floor(high));
       if (size.x < 2 || size.y < 2) return;
       if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
       // The eye turned over the water: as far under it, looking as far up as this one looks down. (No roll, so no flip.)

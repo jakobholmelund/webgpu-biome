@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace, lightAtHour, seasonOn, sunAtHour } from "../lab/grove/hours.ts";
+import { evenMesh } from "../lab/grove/land.ts";
 import { SHAPES, SIDE, SPECIES, SUN, heightAt, pathAt, plant, shore } from "../lab/grove/layout.ts";
 import { treeAlong } from "../lab/grove/take.ts";
 import { GROUND_LAYERS, SKY_PRESETS, mixSkyPresets } from "../src/index.ts";
@@ -92,4 +93,35 @@ test("a click finds the tree it falls on: a trunk before a crown behind it, a cr
   assert.equal(treeAlong(stand, a, { x: 0, y: 1, z: 0 }), null);
   const under = eye(3, -20);
   assert.equal(treeAlong(stand, under, { x: 1, y: 0.2, z: 0 }), null);
+});
+
+test("the ground's mesh has few triangles where it lies even, is nowhere farther from its heights than asked, and has no crack", () => {
+  const n = 129, bend = (x: number, z: number) => (Math.hypot(x - 40, z - 70) < 30 ? 1.4 * Math.cos((Math.hypot(x - 40, z - 70) / 30) * (Math.PI / 2)) ** 2 : 0) + 0.02 * x;
+  const heights = Float32Array.from({ length: n * n }, (_, k) => bend(k % n, Math.floor(k / n))), off = 0.03;
+  const { corners, triangles } = evenMesh(heights, n, () => off);
+  assert.ok(triangles.length / 3 < (n - 1) ** 2 * 2 * 0.2, `${triangles.length / 3} triangles`);
+  assert.equal(new Set(corners).size, corners.length);
+  let covered = 0, worst = 0;
+  const edges = new Map<string, number>();
+  for (let t = 0; t < triangles.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((i) => corners[triangles[t + i]]), at = (k: number) => [k % n, Math.floor(k / n), heights[k]] as const;
+    const [ax, az, ay] = at(a), [bx, bz, by] = at(b), [cx, cz, cy] = at(c), twice = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+    // (Seen from above each turns the same way.)
+    assert.ok(twice < 0, "a triangle faces down");
+    covered -= twice / 2;
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) edges.set(`${p}>${q}`, (edges.get(`${p}>${q}`) ?? 0) + 1);
+    for (let z = Math.min(az, bz, cz); z <= Math.max(az, bz, cz); z++) for (let x = Math.min(ax, bx, cx); x <= Math.max(ax, bx, cx); x++) {
+      const u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / twice, v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / twice, w = 1 - u - v;
+      if (u >= 0 && v >= 0 && w >= 0) worst = Math.max(worst, Math.abs(u * ay + v * by + w * cy - heights[z * n + x]));
+    }
+  }
+  assert.equal(covered, (n - 1) ** 2);
+  assert.ok(worst < off * 2, `${worst.toFixed(3)} m off`);
+  // (An edge inside has a triangle on each side, the same two corners both ways: with a corner in its middle on one side it would be a crack.)
+  for (const [edge, times] of edges) {
+    const [p, q] = edge.split(">").map(Number), rim = (k: number) => [k % n === 0, k % n === n - 1, k < n, k >= n * (n - 1)];
+    assert.equal(times, 1);
+    if (!rim(p).some((r, i) => r && rim(q)[i])) assert.ok(edges.has(`${q}>${p}`), `a crack at ${p % n}, ${Math.floor(p / n)}`);
+  }
+  assert.throws(() => evenMesh(heights, 100, () => 1), /2\^k \+ 1/);
 });

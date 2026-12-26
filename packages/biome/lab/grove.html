@@ -26,6 +26,10 @@
       #year::-moz-range-track { background: linear-gradient(90deg, #b9d77a, #86b84d 18%, #5f9440 45%, #7f9a3e 62%, #d9a432 76%, #cf6a2b 88%, #7a5a48); }
       #clock, #date { flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
       :is(#play, #hour, #year):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; border-radius: 999px; }
+      #fine { position: fixed; top: max(18px, env(safe-area-inset-top)); right: 18px; display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 0 6px 0 18px; border-radius: 22px; background: #10160fa6; backdrop-filter: blur(10px); color: #f4f1e6; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      #fine[hidden] { display: none; }
+      #quality { min-height: 34px; padding: 0 10px; border: 0; border-radius: 17px; background: #f4f1e6; color: #1a211c; font: inherit; cursor: pointer; }
+      #quality:focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
       #mark { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; transition: opacity 0.2s; }
       #mark::before { content: ""; position: absolute; left: -11px; top: -11px; width: 18px; height: 18px; border: 2px solid #fffdf4; border-radius: 50%; background: #fffdf455; box-shadow: 0 0 0 1px #0006, 0 1px 8px #000a; }
       :is(#mark, #take)[hidden] { display: none; }
@@ -41,12 +45,23 @@
       #make:disabled { background: #f4f1e633; color: #f4f1e6; cursor: default; }
       #close { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: #f4f1e6; cursor: pointer; display: grid; place-items: center; }
       #close svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+      /* (On a narrow screen the card of a tree lies under the menu, not over it.) */
+      @media (max-width: 620px) { #take { top: calc(max(18px, env(safe-area-inset-top)) + 56px); } }
       :is(#make, #close, #take a):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
     </style>
   </head>
   <body>
     <canvas id="view" aria-label="A wood round a pond, at any hour from April to November"></canvas>
     <div id="mark" hidden></div>
+    <label id="fine" hidden>Detail
+      <select id="quality">
+        <option value="auto">Automatic</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+        <option value="high">High</option>
+        <option value="ultra">Ultra</option>
+      </select>
+    </label>
     <section id="take" aria-live="polite" hidden>
       <h2></h2>
       <p></p>

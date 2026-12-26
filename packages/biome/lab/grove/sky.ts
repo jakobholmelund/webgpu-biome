@@ -27,10 +27,11 @@ type HourLight = ReturnType<typeof lightAtHour>;
 
 export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, day: GroveDay, wind: THREE.Vector3, first: HourLight) {
   const sky = createEndlessVolumetricSky({ qualitySteps: 64, tidy: 1 });
+  let pictureHeight: number | undefined, steps = 64;
   const update = (seconds: number, light: HourLight) => sky.update(renderer, camera, {
     // (It stays where it is while a walker goes about: a hundred metres are nothing to a cloud.)
     timeS: seconds + day.later, camWorldX: 0, camWorldY: 2, camWorldZ: 0, sunDir: light.skySun, preset: light.preset, formationId: "fair-cumulus",
-    coverage: day.cover, valleyMist: 0, windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
+    pictureHeight, steps, coverage: day.cover, valleyMist: 0, windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
   });
   update(0, first);
 
@@ -82,6 +83,8 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
     transmission,
     /** For the pond's mirror, which looks over the picture's top as the eye turns down: let the clouds go out softly there. */
     mirrored(on: boolean) { fade.value = on ? 0.45 : 0; },
+    /** How high its picture is to be (dots), and in how many steps a ray goes through the clouds. */
+    use(high: number, stepsAlong: number) { pictureHeight = high; steps = stepsAlong; },
     update(seconds: number, light: HourLight) { update(seconds, light); follow(light); },
     dispose() { sky.dispose(); },
   };

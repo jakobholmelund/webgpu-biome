@@ -17,7 +17,7 @@ export interface HillsOptions {
   air(colour: Vec3, at: Vec3): Vec3;
 }
 
-const ROUND = 720, OUT = 84, FAR = 1250;
+const ROUND = 720, OUT = 84, FAR = 1250, SLICES = 16;
 const roll = (i: number, j: number, k: number) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
 const ease = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -66,7 +66,6 @@ export function createHills(o: HillsOptions) {
   shape.setAttribute("crown", new THREE.BufferAttribute(crown, 2));
   shape.setIndex(index);
   shape.computeVertexNormals();
-  shape.computeBoundingSphere();
 
   const look = new THREE.MeshBasicNodeMaterial({ fog: false, side: THREE.DoubleSide });
   look.colorNode = Fn(() => {
@@ -94,8 +93,21 @@ export function createHills(o: HillsOptions) {
     const lit = max(dot(n, o.sun), 0).mul(open).mul(0.62), through = max(dot(normalize(here.sub(cameraPosition)), o.sun), 0).pow(4).mul(0.18).mul(open);
     return vec4(o.air(vec3(colour.mul(o.sunTint.mul(lit.add(through)).add(o.shadeTint.mul(n.y.mul(0.35).add(0.65)).mul(open)))), here), 1);
   })();
-  const mesh = new THREE.Mesh(shape, look);
-  mesh.name = "grove-hills";
-  mesh.frustumCulled = false;
-  return mesh;
+  // (In slices, so that what is behind the walker is not drawn: they share the shape's corners.)
+  const object = new THREE.Group();
+  object.name = "grove-hills";
+  const slices = Array.from({ length: SLICES }, (_, k) => {
+    const slice = new THREE.BufferGeometry(), wide = ROUND / SLICES;
+    for (const name of ["position", "normal", "crown"]) slice.setAttribute(name, shape.getAttribute(name));
+    const mine: number[] = [], low = new THREE.Vector3(), box = new THREE.Box3();
+    for (let q = 0; q < index.length; q += 6) if (Math.floor((((index[q] % (ROUND + 1)) - 1) / wide)) === k) for (let c = q; c < q + 6; c++) { mine.push(index[c]); box.expandByPoint(low.fromArray(at, index[c] * 3)); }
+    slice.setIndex(mine);
+    slice.boundingBox = box;
+    slice.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(slice, look);
+    mesh.renderOrder = 3;
+    object.add(mesh);
+    return slice;
+  });
+  return { object, dispose() { for (const s of slices) s.dispose(); shape.dispose(); look.dispose(); } };
 }
