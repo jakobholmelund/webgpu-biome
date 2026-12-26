@@ -7,6 +7,7 @@ export const COAST_SHEETS = {
   coastPavement: { name: "coastPavement", colour: new URL("./assets/coastPavement.colour.avif", import.meta.url).href, normal: new URL("./assets/coastPavement.normal.avif", import.meta.url).href, more: new URL("./assets/coastPavement.more.avif", import.meta.url).href },
   coastStack: { name: "coastStack", colour: new URL("./assets/coastStack.colour.avif", import.meta.url).href, normal: new URL("./assets/coastStack.normal.avif", import.meta.url).href, more: new URL("./assets/coastStack.more.avif", import.meta.url).href },
   coastTor: { name: "coastTor", colour: new URL("./assets/coastTor.colour.avif", import.meta.url).href, normal: new URL("./assets/coastTor.normal.avif", import.meta.url).href, more: new URL("./assets/coastTor.more.avif", import.meta.url).href },
+  coastBeach: { name: "coastBeach", colour: new URL("./assets/coastBeach.colour.avif", import.meta.url).href, normal: new URL("./assets/coastBeach.normal.avif", import.meta.url).href, more: new URL("./assets/coastBeach.more.avif", import.meta.url).href },
   coastShore: { name: "coastShore", colour: new URL("./assets/coastShore.colour.avif", import.meta.url).href, normal: new URL("./assets/coastShore.normal.avif", import.meta.url).href, more: new URL("./assets/coastShore.more.avif", import.meta.url).href },
 } as const satisfies Record<string, ScannedSheet>;
 
@@ -38,6 +39,27 @@ export const SCANNED_COAST = {
     size: 3.4006, bounds: { radius: 1.717, top: 3.403, under: 0.505, foot: 1.592 },
     levels: [{ vertices: 7793, corners: 38958, off: 0.00494 }, { vertices: 2775, corners: 12000, off: 0.01224 }, { vertices: 902, corners: 3000, off: 0.02791 }, { vertices: 296, corners: 720, off: 0.09242 }],
     top: { half: 1.7113, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACxIRAAAAAAAAAAAAAAAAAAAAAAAMEBMWGBkaFQAAAAAAAAAAAAAAAAAAERQVFhgZGhsbGA8AAAAAAAAAAAAAAAASFhgYGBgaGxscGREAAAAAAAAAAAAAAAAUFxkZGBkaGhsbGDU3ODo6AAAAAAAAAAAVFxkZGBgYNTk5O1xfXjw8NgAAAAAAAAASFxgtLEmDhVVfYWNkY149OAAAAAAAAAAsNmqBmoeIiHpiY2RkZGE+OwAAAAAHUmiXnp+jpaWjiodjZGRkZWNKPREAMEWAhKKkpKWnqaimiol9ZGRmZmVgPxYANESAhaOmpqeoqamooomGZWVmZ2ZjPxoPMzdmhKOmp6eoqamppYqJZWZnZ2ZjPjsSMTZHhKOmp6ipqampp4qJZWZmZGI9PhkOADVGgqCnqKipqamopYmJYmJgOzoyGhUAADRDSoelpqampaOhiIZuLykaGBUOAAAAADI4S4SGnYeHh4eGcW8TGBgSAAAAAAAAAAs3S4GEhIOAazgmFxocHR0bAAAAAAAAAAA1SUtqazk3EBcaHB4fHx8cEgAAAAAAAAAANzk2AAAUGRwdHh8fHx8dGAAAAAAAAAAAAAAAAAAWHB0eHh4fHx4dAAAAAAAAAAAAAAAAAAAXHB0eHRwcHBYAAAAAAAAAAAAAAAAAAAARGh0cGBgUAAAAAAAAAAAAAAAAAAAAAAAAExcVAAAAAAAAAAAAAAAA" },
+    credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
+  },
+  chalkBlock: {
+    name: "chalkBlock", sheet: COAST_SHEETS.coastBeach, stuff: "stone", moss: 0.2, grain: 0.35, mesh: new URL("./assets/chalkBlock.mesh", import.meta.url).href,
+    size: 0.93015, bounds: { radius: 0.799, top: 0.932, under: 0.243, foot: 0.667 },
+    levels: [{ vertices: 4955, corners: 27000, off: 0.00161 }, { vertices: 1751, corners: 9000, off: 0.00366 }, { vertices: 577, corners: 2700, off: 0.00866 }, { vertices: 170, corners: 660, off: 0.01835 }],
+    top: { half: 0.7175, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAADhEPAAAAAAAAAAAAAAAAAAAAAAAAAAAAHR4eFxYVAAAAAAAAAAAAAAAAAAAAHyAgISIiFxYWAAAAAAAAAAAAAAAAJCQlJSUlJSQjIxciIQAAAAAAAAAAIScmKCgoJycmJSQjIyMjIgAAAAAAABccJikqKSkpKCcnJiUkIyQjIgAAAAAADBciKSsrKyspKCgnJyYlJCMkIwAAAAAIDhkkLCwsLCwrKigoJycmJSQkJCAAAAAJFRomLS0tLSwsKikpKCcmJiYlJCEdAAALFxkjLC0tLS0sKyopKSgnJycmJSEQAAQPFhUhKy0tLS0sLCsqKSgoKCgnJh4SAAcRFiUqKywtLS4tLSwrKiopKSgoJhYAAAkSHCYqKywsLC4uLiwrKysqKSkoJhMAAAoUHicpKisrLCwuLi4sKysrKiopHQUAAAYVIicoKSorLCwtLi4tLSwsKyspGAIAAAATJicnKCkqKysrLC4uLS0sLCskFQAAAAAUGyMmJygpKiorLC0uLi0tLCwaCgAAAAACGBokJScoKCgpKissLScuLSwWAAAAAAAAERISHR0hJSUoKCgjIiItLRsAAAAAAAAACQsNFRcYGh0hIyQjIx4WFgAAAAAAAAAAAAEHBxEREhAODg0NAAAAAAAAAAAAAAAAAAAAAAQGDAwKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+    credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
+  },
+  flints: {
+    name: "flints", sheet: COAST_SHEETS.coastBeach, stuff: "stone", moss: 0.15, grain: 0.2, mesh: new URL("./assets/flints.mesh", import.meta.url).href,
+    size: 0.37207, bounds: { radius: 0.405, top: 0.084, under: 0.006, foot: 0.34 },
+    levels: [{ vertices: 1988, corners: 10800, off: 0.00108 }, { vertices: 808, corners: 3897, off: 0.00212 }, { vertices: 293, corners: 1200, off: 0.00706 }, { vertices: 101, corners: 327, off: 0.05696 }],
+    top: { half: 0.3721, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAQAAAAAAAQAAAAAAAAAAAAAAAAAAAQICAAAAAAAAAAAAAAAAAAAAAAAAAAABAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAIDAgIAAAABAAAAAAAAAAAAAAAAAAAAAQMEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgQEAAAAAAAAAAABAQAAAAAAAQAAAAAAAQMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAgMBAgICAAAAAAAAAAAAAAAAAAEBAgIBAgIBAgICAAAAAAAAAAAAAgIBAAEBAQMEBAEAAAICAAAAAAAAAAACAgMDAwIAAAMEBAAAAAEBAAEBAAAAAAACAwMDAwMAAAAAAAACAgAAAAEBAAAAAgIAAAICAwMAAAAAAAADAwMAAAAAAAACAgICAAAAAAAAAAAAAAAAAwMCAAAAAAACAgIAAAAABAMDAAAAAAAAAAIAAAAAAAAAAAAAAAADAwQEBAAAAAAAAAAAAAAAAAAAAAAAAAACAwMDAwAAAAAAAQEAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+    credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
+  },
+  seaCobbles: {
+    name: "seaCobbles", sheet: COAST_SHEETS.coastBeach, stuff: "stone", moss: 0.12, grain: 0.35, mesh: new URL("./assets/seaCobbles.mesh", import.meta.url).href,
+    size: 0.49578, bounds: { radius: 0.51, top: 0.129, under: 0.006, foot: 0.468 },
+    levels: [{ vertices: 2315, corners: 12600, off: 0.00129 }, { vertices: 950, corners: 4500, off: 0.00332 }, { vertices: 348, corners: 1347, off: 0.01223 }, { vertices: 140, corners: 390, off: 0.04949 }],
+    top: { half: 0.494, cells: 24, step: 0.02, values: "AAAAAAAAAAACAgMDAAACAgEAAAAAAAAAAAAAAAAAAAACAwMDAgQEBAMAAAAAAAAAAAAAAAAAAAACAwMDAwQEBAMAAAAAAAAAAAAAAAACAQEBAgIAAwQEBAMAAAAAAAAAAAAAAAACAgIDAwEAAAQEAwAAAAAAAAAAAAAAAAACAQMEAwUEAwAAAQEAAAAAAAAAAAICAgIDAwMEBQYFBAQEBAQEBQUEAAAAAAICAgIDBAADBQYGBAQFBQQFBQUEAAAAAAICAgAFBgUDAwUFBAUFBAMFBQUEAAAAAAAAAAAFBgYDAwQEBAQEBAIEBQUEAAAAAAEBAAAFBgYAAAQDAgMDAAADBAQDAAAAAAEBAQACBAQAAAAEBAQAAAMDAAAAAAEAAAECAgIDAwMCAAMFBQUEAAMDAAAAAgIBAAABAwUFBQMCAAIFBQUEAAMDAAAAAgIBAAAABAUGBQMAAAAEBQUEAAAAAAAAAAAAAAAAAwQFBQMAAAAABAQEAAEAAAAAAAAAAAABAgMEBAAAAQEAAAAFBgUAAAABAQEAAAECAwMAAAAAAAEAAAUGBgYAAAACAgEAAAACAwMAAAAAAAAABAYGBgUAAAACAgAAAAAAAAAAAAAAAAAAAwYGBgAAAAAAAAAAAAAAAAABAAAAAAAAAAQEAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
     credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
   },
   seaBoulder: {

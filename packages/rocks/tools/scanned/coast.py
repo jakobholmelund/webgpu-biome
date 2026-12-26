@@ -201,9 +201,43 @@ def told(m, say=True):
     if say: a, b = m.uv[:, 1] - m.uv[:, 0], m.uv[:, 2] - m.uv[:, 0]; print(f"  map: {np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2:.0%} of the sheet used, {1000 / each:.0f} mm across it, {out:.1%} of the skin drawn out", flush=True)
     return out
 
+def twice(m, side=1024):
+    """The pairs of triangles that lie over each other on the map, once for each dot they share, and how many dots are in use."""
+    first, got = np.full((side, side), -1), []
+    for j, q in enumerate(m.uv * side - 0.5):
+        lo, hi = np.maximum(np.ceil(q.min(0)), 0).astype(int), np.minimum(np.floor(q.max(0)) + 1, side).astype(int); e, f = q[1] - q[0], q[2] - q[0]; s = e[0] * f[1] - e[1] * f[0]
+        if abs(s) < 1e-9 or (hi <= lo).any(): continue
+        y, x = np.mgrid[lo[1]:hi[1], lo[0]:hi[0]]; dx, dy = x - q[0, 0], y - q[0, 1]; b, c = (dx * f[1] - dy * f[0]) / s, (dy * e[0] - dx * e[1]) / s; i = (b > 1e-3) & (c > 1e-3) & (b + c < 1 - 1e-3); y, x = y[i], x[i]; o = first[y, x]; k = o >= 0
+        got += [(a, j) for a in o[k].tolist()]; first[y[~k], x[~k]] = j
+    return got, int((first >= 0).sum())
+
 def patches(m):
-    """Which piece of its map each triangle is in: 0, 1, 2 .."""
-    k = np.unique(np.c_[m.t.ravel(), np.round(m.uv.reshape(-1, 2) * 1e6)], axis=0, return_inverse=True)[1].reshape(-1, 3); return pieces(Tri(np.zeros((k.max() + 1, 3)), k))[k[:, 0]]
+    """
+    Which piece of its map each triangle is in: 0, 1, 2 .. A piece that lies over itself is taken as several: from its
+    biggest triangle out, what would lie over what is there already is left for the next. (Else what is out of sight lends
+    its dark to what is not: black blots on the face of a sheet of slate.)
+    """
+    k = np.unique(np.c_[m.t.ravel(), np.round(m.uv.reshape(-1, 2) * 1e6)], axis=0, return_inverse=True)[1].reshape(-1, 3); of = pieces(Tri(np.zeros((k.max() + 1, 3)), k))[k[:, 0]]; over, by, at = {}, [[] for _ in k], {}
+    for a, b in set(twice(m)[0]): over.setdefault(a, set()).add(b); over.setdefault(b, set()).add(a)
+    for j, t in enumerate(k.tolist()):
+        for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            i = at.setdefault((min(e), max(e)), j)
+            if i != j: by[i].append(j); by[j].append(i)
+    big = np.linalg.norm(np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]]), axis=1); new = of.max() + 1
+    for o in {int(of[j]) for j in over}:
+        left = set(np.nonzero(of == o)[0].tolist()); one = True
+        while left:
+            j = max(left, key=lambda i: big[i]); got, edge = {j}, [j]
+            while edge:
+                more_ = []
+                for i in edge:
+                    for n in by[i]:
+                        if n in left and n not in got and not (over.get(n, set()) & got): got.add(n); more_.append(n)
+                edge = more_
+            left -= got
+            if not one: of[list(got)] = new; new += 1
+            one = False
+    return of
 
 def in_uv(o, *steps):
     """Runs Blender's map tools on all of it."""
@@ -231,9 +265,9 @@ def laid_out(m, shrink_below=0.02, margin=0.006, wide=1, frame=None):
         if wide != 1:
             # (Its long way along the sheet's, then squeezed, since the packing knows only squares.)
             r = min((a for a in np.radians(np.arange(0, 180, 5))), key=lambda a: np.ptp((q @ np.array([-math.sin(a), math.cos(a)])))); q = np.stack([(q[..., 0] * math.cos(r) + q[..., 1] * math.sin(r)) / wide, q[..., 1] * math.cos(r) - q[..., 0] * math.sin(r)], -1)
-        m.uv[i] = q + mid
+        m.uv[i] = q + np.array([20.0 * j, 0])
     o = to_blender(m, "laid"); m = in_uv(o, (bpy.ops.uv.pack_islands, dict(rotate=wide == 1, rotate_method="ANY", scale=True, margin_method="FRACTION", margin=margin, shape_method="CONCAVE"))); bpy.data.objects.remove(o)
-    print(f"  {of.max() + 1} pieces, laid on the sheet:", flush=True); told(Tri(m.p, m.t, m.uv * np.array([wide, 1.0]))); return m
+    g, n = twice(m); print(f"  {of.max() + 1} pieces, laid on the sheet, {len(g) / n:.1%} of it twice:", flush=True); told(Tri(m.p, m.t, m.uv * np.array([wide, 1.0]))); return m
 
 #: (A thing can bring how it is laid out: `lay` in its map.)
 bake_module.unwrap = lambda m, lay=laid_out, shrink_below=None, **how: lay(m, **how)
