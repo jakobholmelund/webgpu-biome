@@ -96,8 +96,12 @@ export interface ScanLook {
   barkGrow?: number;
   /** Its colour at its foot, where not the species' bark colour (a birch's black foot). */
   barkFoot?: string;
-  /** sRGB colour of slender twig bark, including young leaf-bearing shoots. */
+  /**
+   * sRGB colour of its thin branches and leaf-bearing shoots, where it is not its bark's, a little darker (a birch's
+   * are purple brown under its white trunk), and how thick a branch is that has lost it (cm across; else 5.6).
+   */
   twigColor?: string;
+  twigCm?: number;
   /**
    * The bark it takes on up the stem: from `from` to `to` (shares of the tree's height) the one gives way to
    * the other, raggedly, in tongues up and down the furrows; and its colour (sRGB), where not the species' bark
@@ -306,8 +310,9 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   "Scots pine": { bark: "pine", barkFoot: "#66594d", upper: { set: "pineFlakes", from: 0.2, to: 0.44, color: "#c86b38" }, leaves: "scotsPineShoot", leafCm: 28, spray: "tufts", needleCm: 6.5, brush: 1.85, tuftPicture: true, tuftShoot: 1.7, tuftFrom: 0.34, tuftFan: 3 },
   Shrub: { bark: "ridged", barkScale: 0.4, leaves: "elliptic", leafCm: 5, spray: "alternate" },
   Beech: { bark: "beech", leaves: "beech", leafCm: 8, spray: "alternate", perSpray: 10 },
-  // (Its own rugged blackish foot giving way to its white upper bark; its own leaves, 3–6 cm and a thin stalk.)
-  "Silver birch": { bark: "birchFoot", barkFoot: "#3e3934", upper: { set: "birch", from: 0.015, to: 0.22 }, leaves: "birch", leafCm: 5.5, spray: "weeping", hang: 0.82, perSpray: 11 },
+  // (Its own rugged blackish foot giving way to its white upper bark, its thin branches dark purple brown until they
+  // are some 8 cm through; its own leaves, 3–6 cm and a thin stalk.)
+  "Silver birch": { bark: "birchFoot", barkFoot: "#3e3934", twigColor: "#4a3832", twigCm: 8, upper: { set: "birch", from: 0.015, to: 0.22 }, leaves: "birch", leafCm: 5.5, spray: "weeping", hang: 0.82, perSpray: 11 },
   // (Its own leaves, almost round, 5–9 cm and a short stalk; its own dark bark of small squarish plates.)
   "Black alder": { bark: "alder", leaves: "alder", leafCm: 7.5, spray: "alternate", perSpray: 10 },
   // (Its own leaves, 5–8 cm on a long flattened stalk.)
@@ -445,6 +450,19 @@ export function fascicleSize(count?: number): 2 | 3 | 5 {
   return count === 3 || count === 5 ? count : 2;
 }
 
+/**
+ * A species' thin branches, in the game's look and the realistic one: their own colour (sRGB; null: their bark's, a
+ * little darker, `TWIG_DIM` of it), theirs alone up to a radius of `from` (m) and gone by `to`.
+ */
+export function twigOf(look: ScanLook): { color: string | null; from: number; to: number } {
+  const to = look.twigColor && look.twigCm ? look.twigCm / 200 : TWIG_TO;
+  return { color: look.twigColor ?? null, from: to * TWIG_FROM, to };
+}
+export const TWIG_DIM = 0.78;
+/** The radius (m) at which a branch has its bark (`ScanLook.twigCm`), and the share of it up to which it is all twig. */
+export const TWIG_TO = 0.028;
+export const TWIG_FROM = 0.21;
+
 /** Validate a partial or complete `ScanLook` against known bark/leaf sets and parameter ranges. */
 export function checkScanLook(look: Partial<ScanLook>): string[] {
   const out: string[] = [];
@@ -454,6 +472,9 @@ export function checkScanLook(look: Partial<ScanLook>): string[] {
   const hex = /^#[0-9a-f]{6}$/i;
   if (look.twigColor !== undefined && (typeof look.twigColor !== "string" || !hex.test(look.twigColor))) {
     out.push("twigColor must be a hex colour like #ac8f42");
+  }
+  if (look.twigCm !== undefined && !(typeof look.twigCm === "number" && Number.isFinite(look.twigCm) && look.twigCm > 0 && look.twigCm <= 60)) {
+    out.push("twigCm must be > 0 and <= 60");
   }
   if (look.bark !== undefined && (typeof look.bark !== "string" || !barkSet(look.bark))) {
     out.push(`bark "${String(look.bark)}" is not a known bark set`);

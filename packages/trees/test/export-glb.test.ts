@@ -9,6 +9,7 @@ import { bleed, holdCover, shrink } from "../src/export/picture.ts";
 import { simplify } from "../src/export/simplify.ts";
 import { exportTreeGlb } from "../src/export/treeGlb.ts";
 import { type Pixels } from "../src/mips.ts";
+import { TWIG_DIM } from "../src/scans.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 
 const named = (name: string) => ALL_SPECIES.find((s) => s.name === name)!;
@@ -141,6 +142,22 @@ test("wood faces outward, its two barks meet in a cut-out skin, and only leaves 
     // The whole tree's sway is its height (wood's, its middle's: a ring of it moves as one).
     for (let i = 0; i < P.length / 3; i += 97) assert.ok(Math.abs(p.TEXCOORD_1.a[i * 2] / 65535 - Math.min(1, Math.max(0, P[i * 3 + 1] / tree.size.height))) < 0.03);
   }
+});
+
+test("a thin branch has its own tree's bark, a little darker, or its species' own colour: no near black for all", async () => {
+  // (By the colours over the bark's picture, which say how much of it a point has: 1, all.)
+  const darkest = (file: Uint8Array, bark: RegExp) => {
+    const { json, meshes } = check(file), wood = meshes[0].filter((p: any) => bark.test(p.name)), least = [1, 1, 1];
+    assert.ok(wood.length, json.materials.map((m: any) => m.name).join());
+    for (const { COLOR_0: { a, wide } } of wood) for (let i = 0; i < a.length; i += wide) for (let k = 0; k < 3; k++) least[k] = Math.min(least[k], a[i + k] / (a instanceof Uint8Array ? 255 : a instanceof Uint16Array ? 65535 : 1));
+    return least;
+  };
+  const oak = named("Oak"), grown = growCambiumTree(oak, { height: 7, crownRadius: 3, crownBase: 1.4, trunkRadius: 0.12 }, 5, undefined, { targetWoodNodes: 400 });
+  const own = darkest((await exportTreeGlb(grown, oak, { ...small, levels: [{ triangles: 9_000, cards: 3, thinnest: 0.004 }] })).file(0), /Bark/);
+  own.forEach((c) => assert.ok(Math.abs(c - TWIG_DIM) < 0.03, `an oak's ${own.map((x) => x.toFixed(2))}`));
+  // (A birch's thin branches are dark purple brown under its white.)
+  const dark = darkest(out.file(0), /Bark/);
+  assert.ok(dark[1] < 0.5 && dark[1] < dark[0], `a birch's ${dark.map((x) => x.toFixed(2))}`);
 });
 
 test("leaves as triangles, for a film", async () => {

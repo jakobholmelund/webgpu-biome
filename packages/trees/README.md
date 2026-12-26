@@ -326,6 +326,14 @@ replaces them.
 | `sculpted` | soft lumpy clay discs, and sprigs of two or three leaves on the tops of its lobes | the lobes as clay balls, each dab a small ball on its lobe |
 | `real` | leaf cards set in the crown, each a spray of the species' leaves; a conifer's boughs as sheets carrying its sprays | as the sun gives it, with light through the leaves |
 
+**Leaves before their twigs.** A `stylized` dab is a flat picture of a ball
+of leaves. Drawn at the ball's middle, it let every twig in the ball's near
+half show over its leaves, and the crown of a big gum was crossed by bare
+dark wires. So it is drawn at the ball's near side (`DAB_FRONT`), along the
+line of sight: in the picture its leaves stand where they stood and are as
+big as they were, before their own twigs and still behind a limb that runs
+outside them. Its shadow falls from its middle.
+
 **Lobes.** The painterly and sculpted looks light a crown as a painter does,
 as a handful of masses before any leaf. Each crown's clumps are gathered
 into lobes (`lobes.ts`: k-means, about half the crown's mean radius each,
@@ -1545,9 +1553,15 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   at two sizes, and a foot's own colour lightens up the stem as it gives way,
   so a birch's foot is black and rough at the ground and greys into white
   plates, not a black sock. A birch's white tile has black diamond fissures
-  laid into it by the build (`fissures`), where the picture had none. Twigs
-  stay a twig's dark grey-brown. Only the near tier's wood wears the
-  photographs; further off the bark is drawn as before, in the colours they
+  laid into it by the build (`fissures`), where the picture had none. A thin
+  branch keeps its own tree's bark, smoother, and a fifth darker at its
+  thinnest (`scans.ts` `twigOf`; so too in the `stylized` look): one near
+  black served every species on wood up to 22 cm across, and a beech's or an
+  oak's thin branches stood before its pale limbs like wires. A species whose
+  thin branches have another colour says so (`twigColor`, `twigCm`): a
+  birch's are a dark purple brown under its white, until they are some 8 cm
+  through. The painterly and sculpted looks keep the near black. Only the
+  near tier's wood wears the photographs; further off the bark is drawn as before, in the colours they
   have close to (a foot's, an upper bark's), so a pine's copper does not go
   grey-brown as it passes from near to mid.
 - **Leaves** are a sheet of single leaves a species wears, cut from a scan
@@ -1878,7 +1892,20 @@ above), so none is left out for that. So:
   and half way to its sides at its edges, so it is lit as a round twig. Where
   a tube thins into a twig it is closed with its tip and the ribbon starts
   there; a ribbon ends in a point. A twig's rings come every 20 degrees of
-  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes.
+  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes,
+  but for a Cambium tree's thinner limbs.
+- **A Cambium tree's mid wood is lean** (`TierShape.lean`, `leanRings`). It is
+  grown with a node every few decimetres, and each had its ring, a pixel or
+  two from the next: some 3,000 triangles a tree in a mixed wood, three times
+  another grower's. A limb now keeps the fewest of its own rings that hold
+  both its sides within 0.0014 of the tree's height of where all of them put
+  it (under a pixel on a tree 640 tall), no two further apart than a fifth of
+  that height. Limbs under 0.006 of it in radius are ribbons, thicker ones
+  tubes of five sides, and of seven from 0.014. Every branch is still drawn:
+  one left out shows on a bare tree. That leaves about 1,100 of the 3,000.
+  Of a thin branch the last twentieth of the height is left off, as leaves
+  hide it; where none would, it is drawn on until it is among them
+  (`outToLeaves`).
 - **The near wood is in bands by thickness** (`WOOD_BANDS`: 16 mm and up,
   6 to 16, under 6, as grown), each variant's triangles laid out thickest
   first and its vertices in the order they are first used. The cull pass puts

@@ -9,7 +9,7 @@ import { clusterTufts } from "../cambium/tuftAtlas.ts";
 import { buildTwigPrototypes, buildTwigPrototypesLod } from "../cambium/twigs.ts";
 import { type Pixels } from "../mips.ts";
 import { evalTreeSpeciesPhenology } from "../phenology.ts";
-import { type BarkSet, type ScanLook, barkSet, bloomShare, leafSet, loadBark, loadLeaves, scanLookOf } from "../scans.ts";
+import { type BarkSet, type ScanLook, TWIG_DIM, barkSet, bloomShare, leafSet, loadBark, loadLeaves, scanLookOf, twigOf } from "../scans.ts";
 import { type TreeSpecies } from "../species.ts";
 import { REAL_STYLE } from "../styles.ts";
 import { type GrownTree } from "../tree.ts";
@@ -233,14 +233,17 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const lowerTone = toneOf(lower, look.barkFoot ? linearRgb(look.barkFoot) : barkColor, 0.26);
   const upperTone = high ? toneOf(high, look.upper?.color ? linearRgb(look.upper.color) : each((k) => barkColor[k] + ([0.42, 0.4, 0.35][k] - barkColor[k]) * (species.barkPale ?? 0) * 0.7), 0.32) : lowerTone;
   const barkMean = each((k) => lower.meanLinear[k] * lowerTone[k]);
-  const twigColor: Rgb = look.twigColor ? linearRgb(look.twigColor) : [0.055, 0.047, 0.038];
+  const crownMean = high ? each((k) => high.meanLinear[k] * upperTone[k]) : barkMean;
+  // (A thin branch has its species' own colour, else its bark's a little darker, as in a scene: engine.ts `twigBarkColor`.)
+  const slender = twigOf(look);
+  const twigOn = (mean: Rgb): Rgb => (slender.color ? linearRgb(slender.color) : each((k) => mean[k] * TWIG_DIM));
+  const over = (color: Rgb, mean: Rgb): Rgb => each((k) => color[k] / Math.max(0.01, mean[k]));
   const wood: WoodStyle = {
     look,
     bark: lower,
     ...(high ? { upper: high } : {}),
-    twig: each((k) => twigColor[k] / Math.max(0.01, barkMean[k])),
-    ownTwig: Boolean(look.twigColor),
-    dead: each((k) => [0.45, 0.43, 0.39][k] / Math.max(0.01, barkMean[k])),
+    twig: { from: slender.from, to: slender.to, lower: over(twigOn(barkMean), barkMean), upper: over(twigOn(crownMean), crownMean) },
+    dead: over([0.45, 0.43, 0.39], barkMean),
   };
 
   // ---- Its leaves. ----
@@ -279,7 +282,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const leaf: LeafStyle = {
     ...leafPictures,
     gain: [gain[0] * (1 + through), gain[1] * (1 + 1.1 * through), gain[2] * (1 + (pine ? 0 : 0.4) * through)],
-    wood: each((k) => (barkColor[k] + twigColor[k]) / 2),
+    wood: twigOn(crownMean),
     ...(look.flowers ? { flowers: bloomShare(look, options.day ?? null, REAL_STYLE.bloom) } : {}),
   };
   // (Those that hold their leaves on the day: engine.ts `keepSeason`.)
@@ -354,7 +357,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
     if (sprays.length === 0) nodes.push({ name: label, primitives });
     else if (level.leaves === "mesh") {
       const flat = buildTwigPrototypesLod(cambium.twigForm, 1, 3, build, near);
-      nodes.push({ name: label, primitives: [...primitives, ...leafMesh(tw, sprays, near, flat, wind, left, { leaves: meshAt, wood: barkAt }, wood.twig)] });
+      nodes.push({ name: label, primitives: [...primitives, ...leafMesh(tw, sprays, near, flat, wind, left, { leaves: meshAt, wood: barkAt }, wood.twig.lower)] });
     } else nodes.push({ name: label, primitives: [...primitives, await crown(level, left)] });
   }
 

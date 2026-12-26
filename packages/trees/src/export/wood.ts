@@ -28,10 +28,8 @@ export interface WoodStyle {
   bark: BarkSet;
   /** The bark further up, where it has one. */
   upper?: BarkSet;
-  /** Slender wood's colour over the bark's (linear, 0..1). */
-  twig: [number, number, number];
-  /** Whether the species says its own twig colour, which starts thinner (engine.ts `twigBarkShare`). */
-  ownTwig: boolean;
+  /** Slender wood's colour over each bark's (linear, 0..1): all of it up to a radius of `from` (m), none by `to` (scans.ts `twigOf`). */
+  twig: { from: number; to: number; lower: [number, number, number]; upper: [number, number, number] };
   /** Dead stubs' colour over the bark's. */
   dead: [number, number, number];
 }
@@ -302,9 +300,9 @@ export function woodMesh(points: WoodPoints, grown: GrownTree, style: WoodStyle,
         o.normal.push(points.normal[i * 3], points.normal[i * 3 + 1], points.normal[i * 3 + 2]);
         o.uv.push(u, v);
         if (skin) o.alpha.push(0.5 / (1 - upTo(i) / 2));
-        const thin = points.dead[i] ? 1 : 1 - (style.ownTwig ? smooth(0.006, 0.028, radius[i]) : smooth(0.03, 0.11, radius[i]));
-        const tint = points.dead[i] ? style.dead : style.twig;
-        for (let j = 0; j < 3; j++) o.color.push(1 + (Math.min(1, tint[j]) - 1) * thin * 0.85);
+        const thin = points.dead[i] ? 0.85 : 1 - smooth(style.twig.from, style.twig.to, radius[i]);
+        const tint = points.dead[i] ? style.dead : upper ? style.twig.upper : style.twig.lower;
+        for (let j = 0; j < 3; j++) o.color.push(1 + (Math.min(1, tint[j]) - 1) * thin);
         wind.wood(points.node[i], centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2], w);
         o.uv1.push(w[0], w[1]);
         o.uv2.push(w[2], w[3]);

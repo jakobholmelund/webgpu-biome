@@ -17,7 +17,7 @@ import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
 import { shootAtClump } from "./canopy.ts";
-import { type CambiumNativeData, type GrownTree } from "./tree.ts";
+import { type CambiumNativeData, type GrownTree, type TreeGrafts } from "./tree.ts";
 
 /** How each distance draws a tree. */
 export interface TierShape {
@@ -44,6 +44,13 @@ export interface TierShape {
   twig: { sides: number; rings: number; turn: number };
   /** Rounded wood: a collar where a limb leaves its parent, buttresses round a stem's foot. */
   round: boolean;
+  /**
+   * How a Cambium tree's wood is made light further off (`leanRings`, `woodPieces`); not given, or another grower's
+   * tree: every ring of it is drawn. As shares of the tree's height, so each is so many pixels on a tree drawn so many
+   * tall: how far its sides may stray from where all its rings would put them, and the most between two rings; the
+   * radius under which it is a ribbon and not a tube, and over which a tube has `sides[0]` sides and not five.
+   */
+  lean?: { stray: number; piece: number; ribbon: number; stout: number };
 }
 
 // (Near, all the wood: every leaf grows from a twig, and a twig left out leaves its leaves in the air and the
@@ -52,7 +59,7 @@ export interface TierShape {
 // up into the leaves; its twigs would be under a pixel there, and only cost.)
 export const TIER_SHAPES: readonly TierShape[] = [
   { dabsPerClump: 3, dabSize: 1.0, gather: 0, woodFrom: 0, sides: [16, 4], turn: 9, rings: [8, 3], twig: { sides: 2, rings: 3, turn: 20 }, round: true },
-  { dabsPerClump: 0, dabSize: 1, gather: 56, woodFrom: 0.1, sides: [7, 3], turn: 18, rings: [3, 1], twig: { sides: 3, rings: 1, turn: 28.8 }, round: false },
+  { dabsPerClump: 0, dabSize: 1, gather: 56, woodFrom: 0.1, sides: [7, 3], turn: 18, rings: [3, 1], twig: { sides: 3, rings: 1, turn: 28.8 }, round: false, lean: { stray: 0.0014, piece: 0.2, ribbon: 0.006, stout: 0.014 } },
   { dabsPerClump: 0, dabSize: 1, gather: 16, woodFrom: 9, sides: [3, 3], turn: 30, rings: [1, 1], twig: { sides: 3, rings: 1, turn: 48 }, round: false },
 ];
 
@@ -591,6 +598,65 @@ export function drawnRadii(sk: GrownTree["skeleton"], main: Int32Array): Float32
   return out;
 }
 
+/** How far a spray's leaves stand from its own twig (metres), and how far clear of them a branch may end (of the height). */
+const LEAF_REACH = 0.15;
+const END_CLEAR = 0.005;
+/** The side of the cells the sprays are looked up in (metres): about as long as a spray. */
+const LEAF_CELL = 1.5;
+
+/**
+ * Which pieces to draw past where a tree's thin wood is left off at middle distance, so that no branch is seen to
+ * end in the open: one whose last piece kept (`kept`) stands clear of every spray goes on, along its longest way
+ * (`support`), until it is among leaves. (Leaves mostly hide such an end; a gum's hang away from it.)
+ */
+function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean): Uint8Array {
+  const sk = tree.skeleton;
+  const n = sk.count;
+  const goesOn = new Uint8Array(n);
+  const next = new Int32Array(n).fill(-1);
+  for (let i = 1; i < n; i++) {
+    const p = sk.parent[i];
+    if (p < 0) continue;
+    if (kept(i)) goesOn[p] = 1;
+    else if (tree.nodeState?.[i] !== 2 && (next[p] < 0 || support[i] > support[next[p]])) next[p] = i;
+  }
+  // (Each spray in every cell its leaves reach, so that an end asks only the sprays of its own cell.)
+  const clear = LEAF_REACH + END_CLEAR * tree.size.height;
+  const cellOf = (v: number) => Math.floor(v / LEAF_CELL) + 512;
+  const cells = new Map<number, number[]>();
+  for (let k = 0; k < sprays.count; k++) {
+    const L = sprays.scale[k];
+    const [x0, y0, z0] = [sprays.x[k], sprays.y[k], sprays.z[k]];
+    const [x1, y1, z1] = [x0 + L * sprays.dx[k], y0 + L * sprays.dy[k], z0 + L * sprays.dz[k]];
+    for (let x = cellOf(Math.min(x0, x1) - clear); x <= cellOf(Math.max(x0, x1) + clear); x++) {
+      for (let y = cellOf(Math.min(y0, y1) - clear); y <= cellOf(Math.max(y0, y1) + clear); y++) {
+        for (let z = cellOf(Math.min(z0, z1) - clear); z <= cellOf(Math.max(z0, z1) + clear); z++) {
+          const key = (x * 1024 + y) * 1024 + z;
+          const cell = cells.get(key);
+          if (cell) cell.push(k);
+          else cells.set(key, [k]);
+        }
+      }
+    }
+  }
+  const amongLeaves = (i: number) => {
+    for (const k of cells.get((cellOf(sk.x[i]) * 1024 + cellOf(sk.y[i])) * 1024 + cellOf(sk.z[i])) ?? []) {
+      const x = sk.x[i] - sprays.x[k];
+      const y = sk.y[i] - sprays.y[k];
+      const z = sk.z[i] - sprays.z[k];
+      const f = Math.min(sprays.scale[k], Math.max(0, x * sprays.dx[k] + y * sprays.dy[k] + z * sprays.dz[k]));
+      if (Math.hypot(x - f * sprays.dx[k], y - f * sprays.dy[k], z - f * sprays.dz[k]) <= clear) return true;
+    }
+    return false;
+  };
+  const on = new Uint8Array(n);
+  for (let end = 1; end < n; end++) {
+    if (!kept(end) || goesOn[end]) continue;
+    for (let i = end; next[i] >= 0 && !amongLeaves(i); i = next[i]) on[next[i]] = 1;
+  }
+  return on;
+}
+
 function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const sk = tree.skeleton;
   const n = sk.count;
@@ -619,8 +685,10 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       support[p] = Math.max(support[p], support[i]);
     }
   }
-  const drawn = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
+  const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
     (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
+  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept) : undefined;
+  const drawn = (i: number) => kept(i) || (i >= 0 && on?.[i] === 1);
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -1117,6 +1185,41 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
   return buildWoodPieces(trees, shape, ownRoots, footMesh, false).upper;
 }
 
+/** Sides to a lean tier's thinner tubes: an odd count, whose width hardly changes as it is walked round (four sides': by 1.4). */
+const LEAN_SIDES = 5;
+/** Half a ribbon's width, over its radius, where it stands for a limb that is a tube of six to nine sides near (a twig's, a ribbon near too: `RIBBON_WIDE`). */
+const LIMB_RIBBON_WIDE = 0.97;
+
+/**
+ * The fewest of a tube's rings that keep both its sides within `stray` of where all of them put it, and no two further
+ * apart along it than `piece`. A grown limb has a ring at every node, some of them a pixel or two apart further off.
+ * Each ring kept is one of its own, so what is tied to it (its node, its bone in the wind) stays true.
+ */
+export function leanRings<T extends { c: number[]; r: number; along: number; breakBefore: boolean; dead: boolean }>(rings: readonly T[], stray: number, piece: number): T[] {
+  const kept: T[] = [];
+  for (let i = 0; i < rings.length; ) {
+    const a = rings[i];
+    kept.push(a);
+    let next = i + 1;
+    // (On from this ring as far as one straight piece will do, up to a break in the tube or where it turns dead.)
+    for (let j = i + 2; j < rings.length; j++) {
+      const b = rings[j];
+      if (rings[j - 1].breakBefore || b.breakBefore || rings[j - 1].dead !== a.dead || b.dead !== a.dead || b.along - a.along > piece) break;
+      const x = b.c[0] - a.c[0], y = b.c[1] - a.c[1], z = b.c[2] - a.c[2], l2 = Math.max(1e-12, x * x + y * y + z * z);
+      let off = 0;
+      for (let k = i + 1; k < j && off <= stray; k++) {
+        const { c, r } = rings[k];
+        const u = c[0] - a.c[0], v = c[1] - a.c[1], w = c[2] - a.c[2], t = Math.min(1, Math.max(0, (u * x + v * y + w * z) / l2));
+        off = Math.hypot(u - x * t, v - y * t, w - z * t) + Math.abs(r - a.r - (b.r - a.r) * t);
+      }
+      if (off > stray) break;
+      next = j;
+    }
+    i = next;
+  }
+  return kept;
+}
+
 function buildWoodPieces(
   trees: readonly GrownTree[],
   shape: TierShape,
@@ -1157,13 +1260,12 @@ function buildWoodPieces(
     const W = woodLines(tree, shape);
     // The extra supporting runs at middle distance only need two
     // vertices per ring. Preserve the existing tubes on thick limbs.
-    const ribbonBelow = shape.twig.sides === 2 ? TWIG
-      : tree.cambium?.scaffold && shape.woodFrom > 0 && shape.woodFrom < 1
-        ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.003) : 0;
+    const lean = tree.cambium ? shape.lean : undefined;
+    const ribbonBelow = shape.twig.sides === 2 ? TWIG : lean ? tree.size.height * lean.ribbon : 0;
     // A middle ribbon represents the whole fine branch. Keep it about
     // one pixel wide at a projected height of 400 px. Otherwise the
     // subpixel fade removes it while its cluster is still plainly visible.
-    const supportRadius = shape.twig.sides === 2 ? 0 : Math.min(ribbonBelow, tree.size.height * 0.0012);
+    const supportRadius = lean && tree.cambium?.scaffold ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.0012) : 0;
     const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState) : undefined;
     const forkFrames = joins ? new Map<number, number[]>() : undefined;
     const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
@@ -1304,7 +1406,7 @@ function buildWoodPieces(
           const swells = (lobe !== null || cbSpec !== null) && h < 2.5 * collarHf;
           const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
           const ribbed = ribs !== null && h > 0 && h < ribs.top;
-          const baseSides = sidesFor(shape, r, trunk) + (swells || ribbed ? BUTTRESS_SIDES : 0);
+          const baseSides = (lean ? (r < lean.stout * tree.size.height ? LEAN_SIDES : shape.sides[0]) : sidesFor(shape, r, trunk)) + (swells || ribbed ? BUTTRESS_SIDES : 0);
           let footRingSides = baseSides;
           if (idx !== forceSeamIdx && shape.round && foot >= 0 && h <= 2.65) {
             if (useFootClose) {
@@ -1483,7 +1585,8 @@ function buildWoodPieces(
           const ownV = ownAt(along);
           const woodW = dead ? 4 : 1;
           let k = -1;
-          for (const side of [-RIBBON_WIDE, RIBBON_WIDE]) {
+          const wide = lean && r >= TWIG ? LIMB_RIBBON_WIDE : RIBBON_WIDE;
+          for (const side of [-wide, wide]) {
             b.putAt(P, c[0], c[1], c[2]);
             b.putAt(RADIAL, side, 0, 0, r);
             b.putAt(NORMAL, 0, 0, 0);
@@ -1518,9 +1621,10 @@ function buildWoodPieces(
             if (!inRibbon) {
               inRibbon = true;
               if (last >= 0) {
-                capTube();
+                // (Lean, its open end is a few pixels across, and its ribbon runs on out of it.)
+                if (!lean) capTube();
                 last = -1;
-                ribbonRing(end.c, end.d, smp.r, end.attrs.limb, end.attrs.order, end.attrs.along, end.dead);
+                ribbonRing(end.c, end.d, lean ? end.r : smp.r, end.attrs.limb, end.attrs.order, end.attrs.along, end.dead);
               }
             }
             ribbonRing(smp.c, smp.d, smp.r, smp.limb, smp.order, smp.along, smp.dead);
@@ -1532,8 +1636,8 @@ function buildWoodPieces(
           }
         }
         if (capEnd) {
-          if (inRibbon) ribbonTip();
-          else capTube();
+          if (!inRibbon) capTube();
+          else if (!lean) ribbonTip();
         }
       };
 
@@ -1647,7 +1751,8 @@ function buildWoodPieces(
           emitChainTo(bUpper, upperBands, chainSamples, preU, false, false, seamIdx, seamIdx, chainSamples.length - 1, true);
         }
       } else {
-        emitChainTo(bUpper, upperBands, chainSamples, null, footMesh && foot >= 0, false, -1, 0, chainSamples.length - 1, true, forkFrames?.get(p));
+        const rings = lean ? leanRings(chainSamples, lean.stray * tree.size.height, lean.piece * tree.size.height) : chainSamples;
+        emitChainTo(bUpper, upperBands, rings, null, footMesh && foot >= 0, false, -1, 0, rings.length - 1, true, forkFrames?.get(p));
       }
 
       // (Not Cambium's: its collar's ridges are its roots, and a tube laid through each came out the other side as a peg.)
