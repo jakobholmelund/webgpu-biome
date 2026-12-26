@@ -94,11 +94,13 @@ export function seasonOn(date: number): Season {
 
 /** The light at an hour of the clock. The mist is the morning's: by evening the ground is too warm for much of it. */
 export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE): Light & { season: Season } & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
-  const toward = sunAtHour(clock, date, where), season = (where.season ?? seasonOn)(date), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
+  const toward = sunAtHour(clock, date, where), season = (where.season ?? seasonOn)(date), degrees = Math.asin(toward[1]) / RAD, eve = smooth(12, 14, clock);
   const over = ROWS.findIndex(([d]) => d > degrees), at = over < 0 ? ROWS.length - 2 : Math.max(0, over - 1);
   const [d0, a] = ROWS[at], [d1, b] = ROWS[at + 1], t = Math.min(1, Math.max(0, (degrees - d0) / (d1 - d0)));
   const light = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof Light], t)])) as unknown as Light;
-  if (morning) { light.sparks *= 0.15; light.mist = Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned); } else light.mist *= 0.3 + 0.7 * season.turned;
+  // (A morning has more mist than an evening and hardly a firefly. Through noon the one becomes the other.)
+  light.sparks *= between(0.15, 1, eve);
+  light.mist = between(Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned), light.mist * (0.3 + 0.7 * season.turned), eve);
   const by = (c: Rgb, k?: Rgb): Rgb => (k ? [c[0] * k[0], c[1] * k[1], c[2] * k[2]] : c);
   light.sun = by(light.sun, where.sun);
   light.shade = by(light.shade, where.shade);
@@ -106,10 +108,10 @@ export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE):
   light.gain *= 1 + ((where.eye ?? 1) - 1) * smooth(12, 48, degrees);
   light.mist = Math.min(1.6, light.mist * (where.mist ?? 1));
   // (The library's low suns are painted for a flight above the clouds. Under them a good part of the day's own blue is kept.)
-  const day = SKY_PRESETS["daylight-summer"], low = mixSkyPresets(day, SKY_PRESETS[morning ? "pastel-dawn" : "golden-cumulus"], morning ? 0.3 : 0.4);
+  const day = SKY_PRESETS["daylight-summer"], dawn = mixSkyPresets(day, SKY_PRESETS["pastel-dawn"], 0.3), low = eve > 0 ? mixSkyPresets(dawn, mixSkyPresets(day, SKY_PRESETS["golden-cumulus"], 0.4), eve) : dawn;
   const preset = mixSkyPresets(mixSkyPresets(mixSkyPresets(day, SKY_PRESETS["rose-twilight"], 0.25), low, smooth(-2, 5, degrees)), day, smooth(8, 21, degrees));
   // (The sky's own light is worked out for a sun that is up: past that it is held there, and `sky` and `hue` do the rest.)
-  const flat = Math.hypot(toward[0], toward[2]), up = Math.max(Math.sin(1.4 * RAD), toward[1]), out = Math.sqrt(1 - up * up) / flat;
+  const flat = Math.hypot(toward[0], toward[2]) || 1, up = Math.max(Math.sin(1.4 * RAD), toward[1]), out = Math.sqrt(1 - up * up) / flat;
   return { ...light, season, toward, degrees, preset, skySun: [toward[0] * out, up, toward[2] * out] };
 }
 

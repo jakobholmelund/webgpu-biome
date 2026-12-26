@@ -17,8 +17,10 @@ import { createLife } from "../grove/life.ts";
 import { createShade } from "../grove/shade.ts";
 import type { GroveSky } from "../grove/sky.ts";
 import { type PondOptions, createPond } from "../grove/water.ts";
+import { type Lip, createFalls } from "./fall.ts";
 import type { HourLight, Made } from "./index.ts";
 import { openPack } from "./pack.ts";
+import { type Vine, createVines } from "./vines.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -85,6 +87,8 @@ export interface PlaceOf {
   wet?(o: Spot): Float;
   /** The land throws shade of its own: for hills under a low sun. */
   landShades?: boolean;
+  /** Which way its upright faces look (x, z). The grounds are laid from above, which draws them out down a wall: there they run on with its height instead. */
+  faces?: readonly [number, number];
   stones?: {
     assets: readonly ScannedAsset[];
     /** Half the side of the square they lie in (m). */
@@ -104,8 +108,12 @@ export interface PlaceOf {
   grass?: GrassOf;
   trees?: { pack: string; options: Pick<TreesOptions, "species" | "scans">; shapes: readonly Shape[]; stand: readonly Placed[] };
   water?: Pick<PondOptions, "shallow" | "deep" | "width" | "depth" | "x" | "z">;
+  /** Where water comes down into it. */
+  falls?: readonly Lip[];
+  /** What hangs from the trees. */
+  vines?: readonly Vine[];
   /** Butterflies, fireflies, swallows, by where they are at home. Motes are everywhere. */
-  life?: { meadow: readonly (readonly [number, number])[]; edge: readonly (readonly [number, number])[] };
+  life?: { meadow: readonly (readonly [number, number])[]; edge: readonly (readonly [number, number])[]; swallows?: boolean };
   air?: Partial<AtmosphereOptions>;
   /** What stands past the drawn ground. */
   skyline?(o: SkylineOptions): Skyline;
@@ -320,7 +328,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   await new Promise((r) => setTimeout(r));
   const flora = createFlora({
     instances: site.plants, species: o.plants.species, temporal: true,
-    world: { height: (xz) => ({ height: field(xz).r, normal: slope(xz) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
+    world: { height: (xz) => ({ height: field(xz).r, normal: slope(xz) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8, true), air },
   });
   light(flora.environment);
   flora.environment.day = first.season.date;
@@ -341,7 +349,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     const at = positionWorld, xz = vec2(at.x, at.z).toVar(), away = cameraPosition.distance(at).toVar(), outside = outsideAt(xz as unknown as Vec2).toVar();
     const up = normalize(mix(slope(xz), attribute("normal", "vec3") as unknown as Vec3, outside)).toVar();
     const spot = spotAt(xz as unknown as Vec2, at as unknown as Vec3, up as unknown as Vec3, outside as unknown as Float);
-    const laid = scans.lay({ xz, share: o.lies(spot), noise }), lean = laid.normal;
+    const laid = scans.lay({ xz: o.faces ? xz.sub(vec2(...o.faces).mul(at.y)) as unknown as Vec2 : xz, share: o.lies(spot), noise }), lean = laid.normal;
     const n = normalize(vec3(up.x.add(lean.x), up.y.mul(max(lean.y, 0.2)), up.z.add(lean.z))).toVar();
     const wet = (o.wet ? o.wet(spot) : float(0)).toVar();
     const slow = texture(noise, vec2(xz.x.mul(0.81).add(xz.y.mul(0.59)), xz.y.mul(0.81).sub(xz.x.mul(0.59))).div(41)).level(float(0)), tone = slow.r.sub(0.5).mul(0.4).add(1);
@@ -375,7 +383,11 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   if (skyline) scene.add(skyline.object);
   const pond = o.water ? createPond({ ground: (xz) => field(xz).r, sunAt: (xz) => mix(sunAt(xz), cloud(xz), outsideAt(xz)) as unknown as Float, noise, sun: uSun, time: uTime, air, day: uDay, glint: uGlint, solid: true, ...o.water }) : null;
   if (pond) scene.add(pond.mesh);
-  const life = createLife({ shade, ground: (xz) => field(xz).r, sun, wind, time: uTime, meadow: o.life?.meadow ?? [], edge: o.life?.edge ?? [], swallows: Boolean(o.water) });
+  const falls = o.falls?.length ? createFalls({ shade, noise, time: uTime, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), air, lips: o.falls }) : null;
+  if (falls) scene.add(falls.object, falls.flat);
+  const vines = o.vines?.length ? createVines({ shade, noise, time: uTime, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), air, vines: o.vines }) : null;
+  if (vines) scene.add(vines.object);
+  const life = createLife({ shade, ground: (xz) => field(xz).r, sun, wind, time: uTime, meadow: o.life?.meadow ?? [], edge: o.life?.edge ?? [], swallows: o.life?.swallows ?? Boolean(o.water) });
   scene.add(life.group);
 
   // ---- Frame by frame ----
@@ -392,7 +404,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
 
   let level: Level = LEVELS.ultra, high = 900, turn = 0, mirrored = false, seconds = 0;
   const ahead = new THREE.Vector3(), lastAhead = new THREE.Vector3(), lastAt = new THREE.Vector3(), walker = new THREE.PerspectiveCamera(), shadedFrom = new THREE.Vector3(1e6, 0, 0);
-  const unseen = [dome, skyline?.object, pond?.mesh, grass?.object, life.group].filter((x) => x !== undefined && x !== null) as THREE.Object3D[], solid = [trees?.object, rocks?.object, flora.object, land, beyond].filter((x) => x !== undefined && x !== null) as THREE.Object3D[];
+  const unseen = [dome, skyline?.object, pond?.mesh, falls?.object, falls?.flat, vines?.object, grass?.object, life.group].filter((x) => x !== undefined && x !== null) as THREE.Object3D[], solid = [trees?.object, rocks?.object, flora.object, land, beyond].filter((x) => x !== undefined && x !== null) as THREE.Object3D[];
   function casters(eye: THREE.OrthographicCamera, whole: boolean) {
     const kept = [...unseen, ...solid].map((x) => [x, x.visible] as const);
     for (const x of unseen) x.visible = false;
@@ -462,6 +474,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       if (pond && seen && late) pond.reflect(renderer, camera, high * level.mirror.size, (eye) => {
         pond.mesh.visible = flora.object.visible = life.group.visible = false;
         if (grass) grass.object.visible = false;
+        if (falls) falls.flat.visible = false;
         dome.position.copy(eye.position);
         clouds.mirrored(true);
         plainer(level.mirror.near, level.mirror.card, () => trees!.update(renderer, eye, seconds, true, high * level.mirror.size));
@@ -469,6 +482,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
         renderer.render(scene, eye);
         clouds.mirrored(false);
         pond.mesh.visible = life.group.visible = true;
+        if (falls) falls.flat.visible = true;
         show();
       });
       dome.position.copy(camera.position);
@@ -478,7 +492,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       if (!off.has("grass")) grass?.update(renderer, camera, seconds, undefined, high);
     },
     dispose() {
-      trees?.dispose(); rocks?.dispose(); flora.dispose(); grass?.dispose(); pond?.dispose(); life.dispose(); shade.dispose(); sky.dispose(); skyline?.dispose();
+      trees?.dispose(); rocks?.dispose(); flora.dispose(); grass?.dispose(); pond?.dispose(); falls?.dispose(); vines?.dispose(); life.dispose(); shade.dispose(); sky.dispose(); skyline?.dispose();
       plane.dispose(); beyond.geometry.dispose(); soil.dispose(); scans.dispose(); dome.geometry.dispose(); dome.material.dispose();
       for (const d of done) d();
     },

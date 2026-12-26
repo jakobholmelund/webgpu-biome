@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Grows the grove's trees (lab/grove/layout.ts `SHAPES`) with Cambium at its perfected setting and writes them
-// to public/grove/trees.ctrees, which lab/grove.html draws. Growing takes minutes, so it is done here once
-// and never on the page. Each tree is kept in node_modules/.cache/grove, so only what is new or changed is grown;
-// --fresh grows them all, which a change to the grower itself asks for.
+// Grows the trees of a place (its `SHAPES`) with Cambium at its perfected setting and writes them to public/grove, where
+// lab/grove.html finds them: the grove's own (lab/grove/layout.ts) to trees.ctrees, and with --place jungle those of
+// lab/places/jungleWood.ts to jungle.ctrees. Growing takes minutes, so it is done here once and never on the page. Each
+// tree is kept in node_modules/.cache/grove, so only what is new or changed is grown; --fresh grows them all, which a
+// change to the grower itself asks for.
 // --compact leaves the meshes out: a file a fraction of the size, and a page that spends its start making them.
 //
-//   node tools/cook-grove.mjs [--jobs 4] [--nodes 1500] [--fresh] [--compact]
+//   node tools/cook-grove.mjs [--place jungle] [--jobs 4] [--nodes 1500] [--fresh] [--compact]
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -13,8 +14,11 @@ import { fileURLToPath } from "node:url";
 import { deserialize, serialize } from "node:v8";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { ALL_SPECIES, TREES_VERSION, checkGrownSize, cookTrees, growCambiumTree, packCookedTrees, squeezeCookedTrees } from "../../trees/src/index.ts";
-import { LEAVES, SCANS, SHAPES, SPECIES } from "../lab/grove/layout.ts";
 
+const WOODS = { grove: { from: "../lab/grove/layout.ts", to: "trees.ctrees" }, jungle: { from: "../lab/places/jungleWood.ts", to: "jungle.ctrees" } };
+const place = isMainThread ? (process.argv.includes("--place") ? process.argv[process.argv.indexOf("--place") + 1] : "grove") : workerData.place, wood = WOODS[place];
+if (!wood) throw new Error(`[cook-grove] no place "${place}": ${Object.keys(WOODS).join(", ")}`);
+const { LEAVES, SCANS, SHAPES, SPECIES } = await import(wood.from);
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? Number(process.argv[i + 1]) : fallback; };
 const species = SPECIES.map((name) => { const s = ALL_SPECIES.find((q) => q.name === name); return LEAVES[name] ? { ...s, leafColor: LEAVES[name] } : s; });
 const sizeOf = ({ height, crownRadius, crownBase, trunkRadius }) => ({ height, crownRadius, crownBase, trunkRadius });
@@ -35,7 +39,7 @@ if (!isMainThread) {
   const queue = SHAPES.map((_, i) => i).filter((i) => !grown[i]).sort((a, b) => SHAPES[b].height - SHAPES[a].height);
   console.log(`[cook-grove] ${SHAPES.length - queue.length} kept, ${queue.length} to grow`);
   await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, () => new Promise((done, fail) => {
-    const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { nodes } });
+    const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { nodes, place } });
     const next = () => (queue.length ? worker.postMessage(queue.shift()) : void worker.terminate().then(done));
     worker.on("error", fail);
     worker.on("message", ({ i, tree, ms }) => {
@@ -53,7 +57,7 @@ if (!isMainThread) {
   }, { includeGeometry: !process.argv.includes("--compact") });
   for (const [i, v] of pack.variants.entries()) for (const w of checkGrownSize(v.card)) console.log(`[cook-grove] ${SHAPES[i].id}: ${w.says}`);
   const raw = packCookedTrees(pack), file = await squeezeCookedTrees(raw);
-  const out = resolve(dirname(fileURLToPath(import.meta.url)), "../public/grove/trees.ctrees");
+  const out = resolve(dirname(fileURLToPath(import.meta.url)), `../public/grove/${wood.to}`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, file);
   console.log(`[cook-grove] ${pack.variants.length} shapes, ${(raw.byteLength / 1e6).toFixed(1)} MB, squeezed to ${(file.byteLength / 1e6).toFixed(2)} MB -> ${out}`);

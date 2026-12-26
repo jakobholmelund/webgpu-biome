@@ -50,13 +50,18 @@ const massif = (x: number, z: number, cx: number, cz: number, long: number, wide
   return Math.max(0, 1 - u * u - v * v) ** 1.2;
 };
 /** How fast the land rises at a place: three summits and a lower ridge behind them across the water, one mountain on either hand, hills behind the meadow. */
-export function rise(x: number, z: number): number {
+function rise(x: number, z: number): number {
   const away = z < -240 ? smooth(20, 240, inland(x, z)) : smooth(330, 620, Math.hypot(x, z));
   return away * (0.03 + Math.max(
     massif(x, z, -270, -1030, 300, 210, 0.9), 0.72 * massif(x, z, -640, -1010, 280, 200, -0.6), 0.7 * massif(x, z, 300, -1000, 380, 250, -1), 0.5 * massif(x, z, 30, -1340, 330, 180, 1.4),
     0.7 * massif(x, z, -1010, -430, 460, 300, 0.3), 0.6 * massif(x, z, 1010, -420, 430, 300, -0.3), 0.25 * massif(x, z, 0, 900, 1200, 420, 1.57)));
 }
-export const RANGE = { seed: 41, x: 0, z: -250, side: 2660, top: 400, beds: 30, lean: 1.15, rivers: 1 } as const;
+const RANGE = { seed: 41, x: 0, z: -250, side: 2660, top: 400, beds: 30, lean: 1.15, rivers: 1 } as const;
+/** The mountains, and the whole land with them: what lies near is as `heightAt` has it, and theirs from 420 m out. */
+export function raiseLand() {
+  const range = raiseRange({ ...RANGE, land: heightAt, rise });
+  return { range, landAt: (x: number, z: number) => { const r = Math.hypot(x, z); if (r < 300) return heightAt(x, z); const t = smooth(300, 420, r); return heightAt(x, z) * (1 - t) + range.at(x, z) * t; } };
+}
 /** No tree stands higher (m over the water). */
 const TREES_END = 150;
 /** How thick the wood stands on the mountains (0..1): thinner toward its upper edge, in no place where stones or snow come down. */
@@ -68,7 +73,7 @@ function woodAt(x: number, z: number, y: number, steep: number, hollow: number):
 }
 
 // ---- Trees: the grove's own spruces, pines and birches ----
-function plant(landAt: (x: number, z: number) => number, range: Range): Placed[] {
+export function plant(landAt: (x: number, z: number) => number, range: Range): Placed[] {
   const out: Placed[] = [], roll = dice(4711), shape = (id: string) => SHAPES.findIndex((s) => s.id === id), near = new Map<number, Placed[]>(), cellOf = (x: number, z: number) => Math.floor(x / 8) * 4096 + Math.floor(z / 8);
   const put = (x: number, z: number, id: string, scale: number) => {
     const t = { x, z, y: landAt(x, z) - 0.05, shape: shape(id), scale, yaw: roll() * Math.PI * 2 }, c = cellOf(x, z);
@@ -92,7 +97,7 @@ function plant(landAt: (x: number, z: number) => number, range: Range): Placed[]
     if (r > 940 || (z > -240 && r < 380) || roll() > smooth(1000, 560, r)) continue;
     const k = Math.round((z - z0) / cell) * n + Math.round((x - x0) / cell), [gx, gz] = lies.fall(k);
     // (Not on a slope that is turned away: it is not seen.)
-    if ((gx * x + gz * z) / r < -0.12 || roll() > woodAt(x, z, heights[k], 1 - 1 / Math.hypot(gx, 1, gz), -lies.near(k) / 12) || !free(x, z, 3.6)) continue;
+    if ((gx * x + gz * z) / r < -0.12 || roll() > woodAt(x, z, heights[k], 1 - 1 / Math.hypot(gx, 1, gz), -lies.near(k) / 12) || landAt(x, z) < 0.6 || !free(x, z, 3.6)) continue;
     put(x, z, roll() < 0.16 ? "spruceYoung" : "spruceTall", (0.5 + 0.72 * roll() ** 1.4) * (1 - 0.45 * smooth(90, TREES_END, heights[k])));
   }
   return out;
@@ -240,8 +245,7 @@ export const LAKE: Place = {
   async make(renderer, clouds, first, telling) {
     telling("Raising the mountains");
     await new Promise((r) => setTimeout(r));
-    const range = raiseRange({ ...RANGE, land: heightAt, rise });
-    const landAt = (x: number, z: number) => { const r = Math.hypot(x, z); if (r < 300) return heightAt(x, z); const t = smooth(300, 420, r); return heightAt(x, z) * (1 - t) + range.at(x, z) * t; };
+    const { range, landAt } = raiseLand();
     return makePlace(lakeLand(landAt, (o) => createRange(o, range, { wood: woodAt, bare: 150, snow: 196, from: FAR - 14, to: 1390 }), plant(landAt, range)), renderer, clouds, LAKE.wind, first, telling);
   },
 };

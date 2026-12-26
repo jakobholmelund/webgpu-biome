@@ -3,7 +3,7 @@
 // laid out over the ground as plain pictures from above, all the light the grass, the soil and the pond stand in.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, abs, clamp, float, floor, int, ivec2, max, mix, smoothstep, step, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, abs, clamp, float, floor, int, interleavedGradientNoise, ivec2, max, mix, screenCoordinate, smoothstep, step, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import { snapOrthoShadowCamera } from "webgpu-stage";
 
 type Float = THREE.Node<"float">;
@@ -95,10 +95,11 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
 
   /**
    * How much of the sun's disc is seen from a place. First how far off what hides it is, then as wide a look as the sun
-   * is from there: a twig close by draws a line, a crown high up only a dapple.
+   * is from there: a twig close by draws a line, a crown high up only a dapple. `stray`: how far beside the place to look
+   * (dots of the picture).
    */
-  const discAt = (p: DepthPicture, at: Vec3, first: number, then: number, slack: number): Float => {
-    const here = placeIn(p, at), perM = 0.5 / p.half, long = 2 * p.away - 1, texel = float(2 * p.half).div(p.side);
+  const discAt = (p: DepthPicture, at: Vec3, first: number, then: number, slack: number, stray?: Vec2): Float => {
+    const there = placeIn(p, at), here = stray ? vec3(there.xy.add(stray.div(p.side)), there.z).toConst() : there, perM = 0.5 / p.half, long = 2 * p.away - 1, texel = float(2 * p.half).div(p.side);
     const reach = max(float(0.3), texel.mul(1.5)).mul(perM).toConst(), hidden = float(0).toVar(), off = float(0).toVar();
     for (const [x, y] of spiral(first)) {
       const d = depthAt(p, here.xy.add(vec2(x, y).mul(reach))).sub(here.z).mul(long), is = step(slack, d);
@@ -147,6 +148,10 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
   /** 1 well inside the walker's square, 0 out of it. */
   const inside = (xz: Vec2) => { const d = abs(xz.sub(middle)); return float(1).sub(smoothstep(NEAR - 6, NEAR - 1, max(d.x, d.y))); };
 
+  /** Where each dot on the screen looks beside its place, another way each frame: over a few frames the picture's own squares are gone from a broad leaf. */
+  const beat = uniform(0);
+  const stray = () => { const dot = screenCoordinate.xy.add(beat); return vec2(interleavedGradientNoise(dot), interleavedGradientNoise(dot.add(vec2(47, 17)))).sub(0.5).mul(1.6).toConst() as unknown as Vec2; };
+
   const sun = new THREE.Vector3(), drawnFor = new THREE.Vector3(0, -1, 0), at = new THREE.Vector3(), ahead = new THREE.Vector3();
   let frame = 0, asked = 3;
   /** The last frame drew the whole wood; the near picture is owed. */
@@ -158,11 +163,11 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
     },
     /** What the clouds alone let through. */
     cloudAt: (xz: Vec2) => farAt(xz).g as unknown as Float,
-    /** How much of the sun the wood round the walker lets through to a place on a thing, its side turned as `normal`: all of it where that square ends. */
-    onThing(place: Vec3, normal: Vec3, taps: number): Float {
+    /** How much of the sun the wood round the walker lets through to a place on a thing, its side turned as `normal`: all of it where that square ends. `broad`: for wide even faces (asked for by dot, not by corner). */
+    onThing(place: Vec3, normal: Vec3, taps: number, broad = false): Float {
       return Fn(() => {
         const on = inside(vec2(place.x, place.z)).toConst(), out = float(1).toVar();
-        If(on.greaterThan(0), () => { out.assign(mix(float(1), discAt(near, place.add(normal.mul(0.05)), Math.ceil(taps / 2), taps, 0.07), on)); });
+        If(on.greaterThan(0), () => { out.assign(mix(float(1), discAt(near, place.add(normal.mul(0.05)), Math.ceil(taps / 2), taps, 0.07, broad ? stray() : undefined), on)); });
         return out;
       })() as unknown as Float;
     },
@@ -220,6 +225,7 @@ export function createShade(renderer: THREE.WebGPURenderer, o: ShadeOptions) {
         nearLaid.draw();
       } else if (whole) waits = true;
       frame++;
+      beat.value = (frame * 5.588238) % 64;
     },
     /** For looking at them alone. */
     pictures: { near: nearGround.texture, far: farGround.texture },
