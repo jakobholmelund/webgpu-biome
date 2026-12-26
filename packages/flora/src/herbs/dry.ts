@@ -544,9 +544,9 @@ const sagebrush: Grower = (pen, rnd, tier) => {
       for (let j = 0; j < 11; j++) {
         const q = fork(e), a = q() * TAU, low = j > 7, at = low ? along(bough, 0.2 + 0.6 * q()).at : hub, way = unit(add(add(toward(a, between(q(), -0.1, 1.2)), unit(add(hub, f.at, -1)), 0.5), from, 0.65)), l = big * between(q(), 0.12, 0.19) * [1, 1.36, 2][tier], t = q(), own = sprays[Math.floor(q() * 2.6)], cell: HerbCellName = tier === 2 || (tier === 1 && j % 5 === 3) ? "spraySageFar" : own;
         if (!stays(j, [1, 5 / 11, 1 / 11][tier])) continue;
-        pen.shade = WOOL; pen.tone = 0.34 + 0.32 * t; pen.phase = t * 40; pen.sway = 0.006;
-        // (Lit as the side of the crown it stands on, whichever way the twig itself is turned. The long ones of the far shapes reach back into the crown and no further out of it than the short ones.)
-        pen.leaf(add(at, way, -l * [0.2, 0.42, 0.6][tier]), way, unit(add(add(toward(a + 1.6, 0.3), any(q, 0.5)), from, 0.7)), { long: l, wide: l * HERB_CELLS[cell].aspect * 1.04, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.42 : 0, sag: 0.3, curl: (q() - 0.5) * 0.5 });
+        pen.shade = WOOL; pen.tone = (tier === 1 ? 0.18 : 0.34) + 0.32 * t; pen.phase = t * 40; pen.sway = 0.006;
+        // (Lit as the side of the crown it stands on, whichever way the twig itself is turned; a flat one stands as one half of a folded one does. The long ones of the far shapes reach back into the crown and no further out of it than the short ones.)
+        pen.leaf(add(at, way, -l * [0.2, 0.42, 0.6][tier]), way, turned(unit(add(add(toward(a + 1.6, 0.3), any(q, 0.5)), from, 0.7)), way, tier === 1 ? (j % 2 ? 0.42 : -0.42) : 0), { long: l, wide: l * HERB_CELLS[cell].aspect * [1.04, 1.08, 1.2][tier], cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.42 : 0, sag: 0.3, curl: (q() - 0.5) * 0.5 });
       }
       // Late in summer thin yellow-grey flower spikes stand out of the crown.
       if (k % 2 && tier < 2) { const q = fork(e), way = unit(add(add(UP, from, 0.35), any(q, 0.25))), l = big * between(q(), 0.2, 0.28); pen.shade = FLOWER; pen.tone = q(); pen.leaf(hub, way, toward(q() * TAU, 0), { long: l, wide: l * 0.685, cell: "spraySageFlower", seg: 1, cols: 1 }); }
@@ -563,21 +563,27 @@ const lavender: Grower = (pen, rnd, tier) => {
   const shoots = 236;
   for (let i = 0; i < shoots; i++) {
     // (Down to the ground all round, so that the cushion lies on it; one in seven is an old one low in its heart.)
-    const d = fork(dice); if (!stays(i, [1, 0.415, 0.102][tier])) continue;
+    const d = fork(dice); if (!stays(i, [1, 0.415, 0.068][tier])) continue;
     const old = i % 7 === 6, u = (i + 0.5) / shoots, y = spin + i * GOLDEN, rise = old ? between(d(), 0.05, 0.5) : Math.asin(1 - 0.99 * u), way = unit(add(toward(y, Math.max(0.16, rise)), any(d, 0.3))), deep = old ? between(d(), 0.12, 0.45) : between(d(), 0.36, 0.72), dir = toward(y, rise), at: V3 = [dir[0] * R * deep * spread(y), Math.max(0.012, dir[1] * H * deep), dir[2] * R * deep * spread(y)], l = big * between(d(), 0.115, 0.165) * [1, 1.3, 2.1][tier], cell = SHOOTS[i % 3];
     pen.shade = WOOL; pen.tone = old ? 0.12 : d(); pen.phase = pen.tone * 40; pen.sway = 0.004;
-    pen.leaf(at, unit(add(way, UP, 0.35)), unit(add(add(toward(y + d() * 3, 0.2), any(d, 0.5)), dir, 0.5)), { long: l, wide: l * HERB_CELLS[cell].aspect * (tier === 2 ? 1.2 : 1), cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.5 : 0, curl: 0.15 });
+    // (Far off there are too few stems to shade it.)
+    if (tier === 2) pen.tone *= 0.45;
+    // (The long ones of the plainer shapes start further in and end where the short ones do, or the cushion would swell.)
+    const go = unit(add(way, UP, 0.35));
+    pen.leaf(add(at, go, -l * [0, 0.21, 0.42][tier]), go, unit(add(add(toward(y + d() * 3, 0.2), any(d, 0.5)), dir, 0.5)), { long: l, wide: l * HERB_CELLS[cell].aspect * [1, 1.08, 1.7][tier], cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.5 : 0, curl: 0.15 });
   }
   // The stems all come from the cushion and part like a sheaf, no two as long; the dry ones stay till they are cut.
   const stems = 250;
   for (let i = 0; i < stems; i++) {
-    const d = fork(dice); if (!stays(i, [1, 0.48, 0.112][tier])) continue;
-    const u = (i + 0.5) / stems, y = spin + 1 + i * GOLDEN, rise = Math.asin(1 - 0.6 * u) + (d() - 0.5) * 0.14, dir = toward(y, rise), from: V3 = [dir[0] * R * 0.62 * spread(y), dir[1] * H * 0.7, dir[2] * R * 0.62 * spread(y)], long = big * between(d(), 0.25, 0.34) * (0.94 + 0.08 * Math.sin(y * 2 + spin)), way = unit(add(add(dir, UP, 0.25), any(d, 0.13))), end = add(add(from, way, long), UP, -0.012 * u), mid = add(add(from, way, long * 0.55), UP, 0.004), l = big * between(d(), 0.062, 0.092) * [1, 1.25, 2][tier], tone = 0.2 + 0.6 * d(), dry = i % (tier === 2 ? 4 : 2) === 0;
+    // (Every second one has dried. Of those the far shape takes eleven of its own choice, or they would stand to one side in autumn.)
+    const d = fork(dice), fresh = stays(i, [1, 0.48, 0.08][tier]), dry = i % 2 === 0 && (tier < 2 ? fresh : (i * 0.3618 + 0.5) % 1 < 0.088); if (!fresh && !dry) continue;
+    const u = (i + 0.5) / stems, y = spin + 1 + i * GOLDEN, rise = Math.asin(1 - 0.6 * u) + (d() - 0.5) * 0.14, dir = toward(y, rise), from: V3 = [dir[0] * R * 0.62 * spread(y), dir[1] * H * 0.7, dir[2] * R * 0.62 * spread(y)], long = big * between(d(), 0.25, 0.34) * (0.94 + 0.08 * Math.sin(y * 2 + spin)), way = unit(add(add(dir, UP, 0.25), any(d, 0.13))), end = add(add(from, way, long), UP, -0.012 * u), mid = add(add(from, way, long * 0.55), UP, 0.004), l = big * between(d(), 0.062, 0.092) * [1, 1.25, 2][tier], tone = 0.2 + 0.6 * d();
     pen.tone = tone; pen.phase = tone * 40; pen.sway = 0.012;
-    const stem = (cell: HerbCellName) => { if (tier < 2) pen.band(near ? [from, mid, end] : [from, end], () => 0.0011 * (tier ? 1.5 : 1), cell, 0.012); };
-    const spike = (cell: HerbCellName) => ribbon(pen, [add(end, way, -l * 0.2), add(end, way, l * 0.8)], () => (l * HERB_CELLS[cell].aspect * (tier === 2 ? 1.5 : 1.08)) / 2, cell, 0.12);
-    pen.shade = FLOWER; stem("stalkGreen"); spike(SPIKES[i % 4]);
-    if (dry) { pen.shade = FRUIT; pen.tone = tone * 0.9; stem("stalkDry"); spike("spikeLavenderDry"); }
+    const stem = (cell: HerbCellName) => pen.band(near ? [from, mid, end] : [from, end], () => 0.0011 * (tier ? 1.5 : 1), cell, 0.012);
+    const spike = (cell: HerbCellName) => ribbon(pen, [add(end, way, -l * [0.2, 0.34, 0.56][tier]), add(end, way, l * [0.8, 0.66, 0.44][tier])], () => (l * HERB_CELLS[cell].aspect * (tier === 2 ? 2.1 : 1.08)) / 2, cell, 0.12);
+    // (Far off a few shoots drawn out thin stand for the whole sheaf, or one would see through between the cushion and the flowers; a dry stem and its spike are one there.)
+    if (fresh) { pen.shade = FLOWER; if (tier < 2) stem("stalkGreen"); else if (stays(i, 0.048)) { pen.tone = 0.75; ribbon(pen, [from, end], (t) => 0.02 + 0.03 * t, SHOOTS[i % 3], 0.1); pen.tone = tone; } spike(SPIKES[i % 4]); }
+    if (dry) { pen.shade = FRUIT; pen.tone = tone * 0.9; if (tier === 2) ribbon(pen, [from, add(end, way, l * 0.4)], (t) => 0.008 + 0.024 * t, "spikeLavenderDry"); else { stem("stalkDry"); spike("spikeLavenderDry"); } }
   }
 };
 
@@ -587,22 +593,23 @@ const brittlebush: Grower = (pen, rnd, tier) => {
   if (tier < 2) { pen.shade = SKIN; pen.sway = 0; const d = fork(rnd); for (let i = 0; i < 13; i++) { const y = spin + i * GOLDEN, path = course(add([0, -0.03, 0], toward(y, 0), 0.03), toward(y, between(d(), 0.35, 1.35)), between(d(), 0.3, 0.42) * big, 4, 0.5, d, 0.24); pen.tone = 0.4; pen.band(near ? path : [path[0], path[2], path[4]], (t) => 0.0075 - 0.0045 * t, "barkSage", 0, 0.1, 0.4); } }
   const shoots = 235, stalks = 30;
   for (let i = 0; i < shoots; i++) {
-    const d = fork(dice); if (!stays(i, [1, 0.443, 0.17][tier])) continue;
+    const d = fork(dice); if (!stays(i, [1, 0.443, 0.132][tier])) continue;
     const u = (i + 0.5) / shoots, y = spin + i * GOLDEN, rise = Math.asin(1 - 0.92 * u), dir = toward(y, rise), deep = d() < 0.3 ? between(d(), 0.4, 0.7) : between(d(), 0.74, 0.92), l = big * between(d(), 0.12, 0.18) * [1, 1.4, 2.3][tier], cell: HerbCellName = d() < 0.5 ? "leafBrittleA" : "leafBrittleB";
-    // (It draws in toward its foot, and the big tufts of the far shape stay clear of the ground.)
-    const out = R * deep * (0.76 + 0.24 * eased(dir[1] / 0.4)), at: V3 = [dir[0] * out, Math.max(tier === 2 ? l * 0.45 : 0.035, dir[1] * H * deep + 0.03), dir[2] * out];
+    // (It draws in toward its foot, the far shape more, as its tufts are so broad; and they stay clear of the ground.)
+    const foot = tier === 2 ? 0.56 : 0.76, out = R * deep * (foot + (1 - foot) * eased(dir[1] / 0.4)), at: V3 = [dir[0] * out, Math.max(tier === 2 ? l * 0.45 : 0.035, dir[1] * H * deep + 0.03), dir[2] * out];
     pen.shade = WOOL; pen.tone = d(); pen.phase = pen.tone * 40; pen.sway = 0.006;
     const way = unit(add(add(dir, UP, 0.3), any(d, 0.5)));
     // (Far off they turn to the eye, or half the bush is seen from its edge, and the ones further in are darker, as there is no shade between so few.)
-    if (tier === 2) { pen.tone = (0.12 + 0.55 * pen.tone) * deep; ribbon(pen, [add(at, way, -l * 0.48), add(at, way, l * 0.62)], () => l * HERB_CELLS[cell].aspect * 0.7, cell); continue; }
-    // (Each tuft leans back so far that its leaves lie open to the sky.)
-    pen.leaf(add(at, way, -l * 0.3), way, unit(add(add(dir, UP, 0.4), any(d, 0.8))), { long: l, wide: l * HERB_CELLS[cell].aspect, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.5 : 0, curl: -0.5, sag: 0.2 });
+    if (tier === 2) { pen.tone = (0.12 + 0.55 * pen.tone) * deep; ribbon(pen, [add(at, way, -l * 0.72), add(at, way, l * 0.38)], () => l * HERB_CELLS[cell].aspect * 0.86, cell); continue; }
+    // (Each tuft leans back so far that its leaves lie open to the sky. The long ones of the plainer shapes reach further in, not further out.)
+    pen.leaf(add(at, way, -l * (near ? 0.3 : 0.46)), way, unit(add(add(dir, UP, 0.4), any(d, 0.8))), { long: l, wide: l * HERB_CELLS[cell].aspect, cell, seg: near ? 2 : 1, cols: near ? 2 : 1, fold: near ? 0.5 : 0, curl: -0.5, sag: 0.2 });
   }
   for (let i = 0; i < stalks; i++) {
     const d = fork(dice); if (!stays(i, [1, 0.8, 0.567][tier])) continue;
     const u = (i + 0.5) / stalks, y = spin + 2 + i * GOLDEN, rise = Math.asin(1 - 0.78 * u), dir = toward(y, rise), from: V3 = [dir[0] * R * 0.8, dir[1] * H * 0.85 + 0.05, dir[2] * R * 0.8], path = course(from, unit(add(add(dir, UP, 0.6), any(d, 0.2))), big * between(d(), 0.2, 0.33), 3, 0.35, d, 0.12), tone = d(), forks = 1 + Math.floor(d() * 2.6);
     pen.shade = FLOWER; pen.sway = 0.014; pen.phase = tone * 40;
-    pen.tone = tone; if (tier < 2) pen.band(near ? path : [path[0], path[3]], () => 0.0014 * (tier ? 1.4 : 1), "stalkGreen", 0.014);
+    // (Far off every other one is drawn, broad enough for its neighbour too, or the flowers would hang in the air.)
+    pen.tone = tone; if (tier < 2 || stays(i, 0.3)) pen.band(near ? path : [path[0], path[3]], () => 0.0014 * [1, 1.4, 4][tier], "stalkGreen", 0.014);
     for (let k = 0; k < (tier === 2 ? 1 : forks); k++) {
       const q = fork(d), f = along(path, 0.55), end = k ? add(add(f.at, toward(y + k * 2.4 + q(), 0.75), big * between(q(), 0.07, 0.12)), UP, 0.02) : path[3], face = unit(add(add(UP, dir, 0.55), any(q, 0.35))), half = between(q(), 0.019, 0.026) * [1, 1.15, 1.6][tier];
       if (tier === 2) { pen.card(add(end, UP, -half), half * 3, half * 2.3, "brittleSide"); continue; }

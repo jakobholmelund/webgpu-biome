@@ -450,7 +450,8 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
       if (rose && w % 3 !== 0) for (let k = 0; k < 2; k++) {
         const y = yaw + w * 2.4 + k * 2, at = add(add(tip, UP, 0.045), toward(y, 0.3), 0.035 * k), up = unit(add(UP, toward(y, 0), 0.8));
         pen.shade = HERB_SHADE.flower; pen.tone = rnd(); pen.sway = 0.004;
-        if (tier === 2) { if (!k && (w + s) % 2) pen.leaf(add(at, squared(up, UP), -0.035), squared(up, UP), up, { long: 0.075, wide: 0.075, cell: "roseFlower", seg: 1, cols: 1 }); }
+        // (Far off on the twigs that have their leaves there, or they would hang in the air.)
+        if (tier === 2) { if (!k && (w + s) % 2 === 0) pen.leaf(add(at, squared(up, UP), -0.035), squared(up, UP), up, { long: 0.075, wide: 0.075, cell: "roseFlower", seg: 1, cols: 1 }); }
         else pen.dome(at, up, 0.028, -0.01, "roseFlower", w + k, tier === 0 ? 2 : 1);
       }
     });
