@@ -71,6 +71,12 @@ const TIERS = 3;
 export const HERB_VARIANTS = 4;
 /** The species a habit's photographs and sizes were made for: the shipped one. */
 const HABIT_MODEL = new Map<FloraHabit, FloraSpecies>((Object.values(FLORA_SPECIES) as FloraSpecies[]).filter((s) => s.habit).map((s) => [s.habit!, s]));
+export const herbModel = (habit: FloraHabit): FloraSpecies | undefined => HABIT_MODEL.get(habit);
+/** What a photograph's colour is multiplied by, linear, for a species of colour `wanted` where the habit's own has `shipped`. */
+export function herbTint(wanted: string, shipped: string): [number, number, number] {
+  const p = new THREE.Color(wanted), q = new THREE.Color(shipped), k = (x: number, y: number) => Math.min(5, Math.max(0.1, (x + 0.004) / (y + 0.004)));
+  return [k(p.r, q.r), k(p.g, q.g), k(p.b, q.b)];
+}
 
 /** How far into a spell of the year a day is: [first day, full, last full day, over], over the new year too. */
 const spell = (w: readonly [number, number, number, number] | undefined, day: number) => {
@@ -342,13 +348,12 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   size(room);
 
   let species: readonly FloraSpecies[] = [], ids: readonly number[] = [];
-  const linear = (hex: string) => new THREE.Color(hex);
   const loadSpecies = (list: readonly FloraSpecies[]) => {
     species = list;
     list.forEach((sp, i) => {
       if (!sp.habit) return;
       const model = HABIT_MODEL.get(sp.habit) ?? sp;
-      const tint = (to: THREE.Vector4, a: string, b: string, w: number) => { const p = linear(a), q = linear(b), k = (x: number, y: number) => Math.min(5, Math.max(0.1, (x + 0.004) / (y + 0.004))); to.set(k(p.r, q.r), k(p.g, q.g), k(p.b, q.b), w); };
+      const tint = (to: THREE.Vector4, a: string, b: string, w: number) => { to.set(...herbTint(a, b), w); };
       const wind = FLORA_WIND_PRESETS[sp.archetype], tallest = Math.max(sp.height, sp.radius), near = Math.min(1.35, Math.max(0.42, Math.sqrt(tallest)));
       // (Stiffness 1 is a post: nothing that goes by bends it, and a gale moves its top a hand's breadth.)
       const post = sp.stiffness >= 1;

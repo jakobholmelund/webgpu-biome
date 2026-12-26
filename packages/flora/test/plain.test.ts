@@ -1,0 +1,103 @@
+// A plant as plain triangles and pictures (src/plain.ts): what a file of it holds.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, type FloraSpecies, bestDayOf, plainPlant, plainPlantPictures } from "../src/index.ts";
+
+const of = (id: string): FloraSpecies => HERB_FLORA_SPECIES.find((s) => s.id === id)!;
+/** Leaves and stems, a cactus, a palm-like crown, what floats, and the smallest. */
+const SOME = ["cowParsley", "saguaro", "heliconia", "waterLily", "dogRose", "horsetail", "gentian", "agave"].map(of);
+
+test("every plant with a habit of its own comes at three distances, its foot on the ground", () => {
+  for (const s of SOME) {
+    const p = plainPlant(s);
+    assert.equal(p.levels.length, 3, s.id);
+    let last = Infinity;
+    for (const [i, l] of p.levels.entries()) {
+      const n = l.position.length / 3, triangles = l.index.length / 3;
+      assert.ok(triangles > 10 && triangles < last, `${s.id} ${i}: ${triangles} triangles, under ${last}`);
+      last = triangles;
+      for (const [name, a, each] of [["normal", l.normal, 3], ["uv", l.uv, 2], ["color", l.color, 3], ["sway", l.sway, 2], ["flutter", l.flutter, 2]] as const) assert.equal(a.length, n * each, `${s.id} ${name}`);
+      for (const a of [l.position, l.normal, l.uv, l.color, l.sway, l.flutter]) assert.ok(a.every(Number.isFinite), `${s.id} ${i}: every number is one`);
+      for (const a of [l.uv, l.color, l.sway, l.flutter]) assert.ok(a.every((x) => x >= 0 && x <= 1), `${s.id} ${i}: a share is 0..1`);
+      assert.ok(l.index.every((v) => v < n));
+      let low = Infinity, high = -Infinity;
+      for (let v = 1; v < l.position.length; v += 3) { low = Math.min(low, l.position[v]); high = Math.max(high, l.position[v]); }
+      // (A drooping leaf may dip its tip into the soil.)
+      assert.ok(low > -0.2 * Math.max(0.3, high) && low < 0.1 * Math.max(0.3, high), `${s.id} ${i}: its foot is at ${low.toFixed(3)} m`);
+      assert.ok(high > 0.6 * s.height && high < 1.9 * s.height + 0.12, `${s.id} ${i}: ${high.toFixed(2)} m tall, its kind ${s.height}`);
+    }
+  }
+});
+
+test("a triangle's front is the side its normals are on", () => {
+  for (const s of SOME) for (const l of plainPlant(s).levels.slice(0, 2)) {
+    let right = 0, wrong = 0;
+    const at = (i: number) => [l.position[i * 3], l.position[i * 3 + 1], l.position[i * 3 + 2]];
+    for (let t = 0; t < l.index.length; t += 3) {
+      const [a, b, c] = [l.index[t], l.index[t + 1], l.index[t + 2]], A = at(a), B = at(b).map((x, k) => x - A[k]), C = at(c).map((x, k) => x - A[k]);
+      const N = [B[1] * C[2] - B[2] * C[1], B[2] * C[0] - B[0] * C[2], B[0] * C[1] - B[1] * C[0]], long = Math.hypot(...N);
+      if (long < 1e-12) continue;
+      const facing = [a, b, c].reduce((sum, v) => sum + (N[0] * l.normal[v * 3] + N[1] * l.normal[v * 3 + 1] + N[2] * l.normal[v * 3 + 2]) / long, 0);
+      // (A picture that stands for something round has normals square to it, near enough.)
+      if (facing >= -0.02) right++; else wrong++;
+    }
+    assert.equal(wrong, 0, `${s.id}: ${wrong} of ${right + wrong} are turned inside out`);
+  }
+});
+
+test("its pictures lie beside each other on one sheet, and each triangle keeps to its own", () => {
+  for (const s of SOME) {
+    const p = plainPlant(s), power = (x: number) => Number.isInteger(Math.log2(x));
+    assert.ok(power(p.width) && power(p.height) && Math.max(p.width / p.height, p.height / p.width) <= 8, `${s.id}: ${p.width} x ${p.height}`);
+    const taken = new Uint8Array((p.width / 4) * (p.height / 4));
+    // (Where each picture lies, found from what the triangles read of it.)
+    const l = p.levels[0], boxes: [number, number, number, number][] = [];
+    for (let t = 0; t < l.index.length; t += 3) {
+      const u = [0, 1, 2].map((k) => l.uv[l.index[t + k] * 2] * p.width), v = [0, 1, 2].map((k) => l.uv[l.index[t + k] * 2 + 1] * p.height);
+      boxes.push([Math.min(...u), Math.min(...v), Math.max(...u), Math.max(...v)]);
+    }
+    const starts = p.cells.map((c) => [c.x, c.y] as const);
+    assert.equal(new Set(starts.map(String)).size, starts.length, `${s.id}: two pictures in one place`);
+    for (const [x0, y0, x1, y1] of boxes) {
+      const home = starts.filter(([x, y]) => x <= x0 + 0.01 && y <= y0 + 0.01).sort((a, b) => b[0] + b[1] - a[0] - a[1]);
+      assert.ok(home.length, `${s.id}: a triangle reads outside every picture`);
+      // (None reaches over the start of a picture to its right or under it.)
+      const next = starts.some(([x, y]) => x > x0 + 0.01 && x < x1 - 0.01 && y > y0 + 0.01 && y < y1 - 0.01);
+      assert.ok(!next, `${s.id}: a triangle runs into another picture`);
+    }
+    assert.ok(taken.length > 0);
+  }
+});
+
+test("the same seed is the same plant, another one is another, and size and day are kept to", () => {
+  const s = of("cowParsley"), a = plainPlant(s, { seed: 4 }), b = plainPlant(s, { seed: 4 }), c = plainPlant(s, { seed: 5 }), large = plainPlant(s, { seed: 4, size: 2 });
+  assert.deepEqual(a.levels[0].position, b.levels[0].position);
+  assert.notDeepEqual(a.levels[0].position, c.levels[0].position);
+  for (let i = 0; i < 300; i++) assert.ok(Math.abs(large.levels[0].position[i] - 2 * a.levels[0].position[i]) < 1e-4);
+  const best = bestDayOf(s), june = plainPlant(s, { day: best }), winter = plainPlant(s, { day: 330 });
+  assert.equal(june.day, best);
+  assert.ok(best > 100 && best < 260, `cow parsley is out on day ${best}`);
+  assert.notDeepEqual(june.levels[0].color.slice(0, 600), winter.levels[0].color.slice(0, 600));
+  const one = plainPlant(s, { bothSides: false }), two = plainPlant(s);
+  assert.ok(two.levels[0].index.length > one.levels[0].index.length * 1.2, "a leaf has a lower side of its own");
+});
+
+test("its photographs are laid on that sheet, cut out where the leaf ends", async () => {
+  // (A leaf that fills the middle half of its cell.)
+  const read = async () => {
+    const colour = new Uint8Array(512 * 512 * 4), bumps = new Uint8Array(256 * 256 * 4).fill(128);
+    for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) { const o = (y * 512 + x) * 4, on = x % 128 > 32 && x % 128 < 96; colour[o] = 60; colour[o + 1] = 120; colour[o + 2] = 30; colour[o + 3] = on ? 255 : 0; }
+    return { colour, bumps };
+  };
+  const p = plainPlant(of("dogRose")), { color, normal, surface } = await plainPlantPictures(p, read as never);
+  for (const k of [color, normal, surface]) { assert.equal(k.width, p.width); assert.equal(k.height, p.height); assert.equal(k.data.length, p.width * p.height * 4); }
+  let clear = 0, full = 0;
+  for (let i = 3; i < color.data.length; i += 4) if (color.data[i] < 40) clear++; else if (color.data[i] > 215) full++;
+  assert.ok(clear > 0.1 * p.width * p.height && full > 0.1 * p.width * p.height, `${clear} clear, ${full} full`);
+});
+
+test("a plant the library draws in its own way only is refused by name", () => {
+  const other = ALL_FLORA_SPECIES.find((s) => !s.habit)!;
+  assert.throws(() => plainPlant(other), new RegExp(other.id));
+});

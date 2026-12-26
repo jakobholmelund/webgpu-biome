@@ -121,6 +121,12 @@ function sheetPixels(sheet: string, side: number): Promise<{ levels: Uint8Array[
   return p;
 }
 
+/** One sheet's own pixels, colour (512 x 512) and bumps (256 x 256), for `plain.ts`. */
+export async function readHerbSheet(sheet: string): Promise<{ colour: Uint8Array; bumps: Uint8Array }> {
+  const [colour, bumps] = urls(sheet), [a, b] = await Promise.all([decode(colour, SHEET), decode(bumps, SHEET / 2)]);
+  return { colour: a, bumps: b };
+}
+
 /** The photographs of `plan`, shared by every flora set that asks for the same ones; the last to let go frees them. Null where pictures cannot be read. */
 export async function acquireHerbAtlas(plan: HerbAtlasPlan, resolution: FloraScanResolution): Promise<HerbAtlas | null> {
   if (typeof fetch !== "function" || typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") return null;
