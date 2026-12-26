@@ -6,9 +6,9 @@ import type { HerbCell, HerbSheetFiles } from "../herbCells.ts";
 
 export const WILD_CELLS = {
   "stemPoppy": {"sheet":"wildStems","x":0,"y":0,"w":64,"h":512,"aspect":0.068,"mean":[0.1419,0.232,0.0691]},
-  "stemCornflower": {"sheet":"wildStems","x":64,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.1317,0.2032,0.11]},
-  "stemFireweed": {"sheet":"wildStems","x":128,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.2054,0.0782,0.0482]},
-  "stemSunflower": {"sheet":"wildStems","x":192,"y":0,"w":64,"h":512,"aspect":0.116,"mean":[0.1958,0.2789,0.0861]},
+  "stemCornflower": {"sheet":"wildStems","x":64,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.182,0.2599,0.1375]},
+  "stemFireweed": {"sheet":"wildStems","x":128,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.1952,0.1213,0.0578]},
+  "stemSunflower": {"sheet":"wildStems","x":192,"y":0,"w":64,"h":512,"aspect":0.116,"mean":[0.261,0.3613,0.1134]},
   "stemDaffodil": {"sheet":"wildStems","x":256,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.1446,0.2446,0.1085]},
   "stemLotus": {"sheet":"wildStems","x":320,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.2395,0.2969,0.0818]},
   "poppyPetalA": {"sheet":"wildPoppy","x":0,"y":256,"w":256,"h":256,"aspect":1.272,"mean":[0.5008,0.0308,0.0253]},
@@ -24,7 +24,7 @@ export const WILD_CELLS = {
   "cornflowerFloret": {"sheet":"wildCornflower","x":256,"y":256,"w":128,"h":256,"aspect":0.588,"mean":[0.107,0.1268,0.6111]},
   "cornflowerSide": {"sheet":"wildCornflower","x":0,"y":0,"w":256,"h":256,"aspect":0.877,"mean":[0.1085,0.1096,0.4048]},
   "cornflowerBud": {"sheet":"wildCornflower","x":256,"y":0,"w":64,"h":256,"aspect":0.319,"mean":[0.2123,0.1857,0.1601]},
-  "cornflowerLeaf": {"sheet":"wildCornflower","x":320,"y":0,"w":64,"h":256,"aspect":0.157,"mean":[0.1608,0.2128,0.0885]},
+  "cornflowerLeaf": {"sheet":"wildCornflower","x":320,"y":0,"w":64,"h":256,"aspect":0.157,"mean":[0.1849,0.2511,0.1106]},
   "lupinSpire": {"sheet":"wildLupin","x":0,"y":0,"w":128,"h":512,"aspect":0.269,"mean":[0.5318,0.521,0.4561]},
   "lupinLeaf": {"sheet":"wildLupin","x":128,"y":256,"w":256,"h":256,"aspect":1.034,"mean":[0.1225,0.1954,0.061]},
   "lupinLeaflet": {"sheet":"wildLupin","x":384,"y":256,"w":64,"h":256,"aspect":0.253,"mean":[0.1159,0.1885,0.0506]},
@@ -34,7 +34,7 @@ export const WILD_CELLS = {
   "fireweedSpire": {"sheet":"wildFireweed","x":0,"y":0,"w":256,"h":512,"aspect":0.338,"mean":[0.342,0.1146,0.2577]},
   "fireweedFlower": {"sheet":"wildFireweed","x":256,"y":384,"w":128,"h":128,"aspect":0.941,"mean":[0.4109,0.118,0.3727]},
   "fireweedSilk": {"sheet":"wildFireweed","x":384,"y":256,"w":128,"h":256,"aspect":0.593,"mean":[0.361,0.2481,0.2379]},
-  "fireweedLeaf": {"sheet":"wildFireweed","x":256,"y":0,"w":64,"h":256,"aspect":0.222,"mean":[0.0905,0.1626,0.0515]},
+  "fireweedLeaf": {"sheet":"wildFireweed","x":256,"y":0,"w":64,"h":256,"aspect":0.222,"mean":[0.0995,0.1984,0.0489]},
   "fireweedBud": {"sheet":"wildFireweed","x":320,"y":128,"w":64,"h":128,"aspect":0.211,"mean":[0.3439,0.1077,0.1963]},
   "sunflowerHead": {"sheet":"wildSunflower","x":0,"y":256,"w":256,"h":256,"aspect":0.987,"mean":[0.5923,0.3033,0.0107]},
   "sunflowerDisc": {"sheet":"wildSunflower","x":256,"y":256,"w":256,"h":256,"aspect":1,"mean":[0.1228,0.0597,0.0238]},
@@ -64,7 +64,7 @@ export const WILD_CELLS = {
   "yarrowLeaf": {"sheet":"wildYarrow","x":384,"y":256,"w":128,"h":256,"aspect":0.374,"mean":[0.1104,0.1869,0.0651]},
   "goldenrodPlume": {"sheet":"wildYarrow","x":0,"y":0,"w":256,"h":256,"aspect":0.622,"mean":[0.2754,0.2306,0.0543]},
   "goldenrodSpray": {"sheet":"wildYarrow","x":256,"y":128,"w":128,"h":128,"aspect":1.07,"mean":[0.2955,0.2353,0.0582]},
-  "goldenrodLeaf": {"sheet":"wildYarrow","x":448,"y":0,"w":64,"h":256,"aspect":0.249,"mean":[0.0721,0.1416,0.048]},
+  "goldenrodLeaf": {"sheet":"wildYarrow","x":448,"y":0,"w":64,"h":256,"aspect":0.249,"mean":[0.1153,0.2266,0.049]},
   "edelweissA": {"sheet":"wildAlpine","x":0,"y":256,"w":256,"h":256,"aspect":0.966,"mean":[0.4633,0.4606,0.3977]},
   "edelweissB": {"sheet":"wildAlpine","x":256,"y":384,"w":128,"h":128,"aspect":1,"mean":[0.461,0.4597,0.3967]},
   "edelweissLeaf": {"sheet":"wildAlpine","x":448,"y":256,"w":64,"h":256,"aspect":0.224,"mean":[0.2165,0.2538,0.1628]},
@@ -77,6 +77,12 @@ export const WILD_CELLS = {
   "stemThrift": {"sheet":"wildStems","x":448,"y":0,"w":64,"h":512,"aspect":0.112,"mean":[0.1084,0.1444,0.0558]},
   "stemHorsetail": {"sheet":"wildShore","x":256,"y":0,"w":64,"h":256,"aspect":0.121,"mean":[0.1704,0.2669,0.0714]},
   "horsetailCone": {"sheet":"wildShore","x":320,"y":128,"w":64,"h":128,"aspect":0.439,"mean":[0.6418,0.3487,0.1867]},
+  "fireweedShoot": {"sheet":"wildFireweed","x":384,"y":0,"w":128,"h":256,"aspect":0.345,"mean":[0.1143,0.1924,0.075]},
+  "fireweedTuft": {"sheet":"wildFireweed","x":256,"y":256,"w":128,"h":128,"aspect":1.017,"mean":[0.0623,0.1272,0.0364]},
+  "goldenrodShoot": {"sheet":"wildYarrow","x":384,"y":0,"w":64,"h":256,"aspect":0.313,"mean":[0.1379,0.2414,0.0954]},
+  "goldenrodTuft": {"sheet":"wildYarrow","x":256,"y":0,"w":128,"h":128,"aspect":1.091,"mean":[0.079,0.1572,0.0381]},
+  "lupinBuds": {"sheet":"wildLupin","x":448,"y":0,"w":64,"h":512,"aspect":0.269,"mean":[0.0551,0.0998,0.0465]},
+  "fireweedLeafAfar": {"sheet":"wildFireweed","x":320,"y":0,"w":64,"h":128,"aspect":0.222,"mean":[0.0996,0.1985,0.049]},
 } as const satisfies Record<string, HerbCell>;
 
 export const WILD_SHEETS: Readonly<Record<string, HerbSheetFiles>> = {

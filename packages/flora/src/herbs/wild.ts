@@ -10,9 +10,9 @@ const { stem: STEM, leaf: LEAF, flower: FLOWER, heart: HEART, fruit: FRUIT, wate
 /** The next part's own number, and with it how it moves in the wind (m) and what it is. */
 const part = (pen: Pen, shade: number, tone: number, sway: number) => { pen.shade = shade; pen.tone = tone; pen.phase = tone * 40; pen.sway = sway; };
 
-/** A thin stem, drawn thicker the farther off it is: it has to be seen as long as its flower is, or that floats. */
-const stalk = (pen: Pen, path: readonly V3[], r0: number, r1: number, cell: HerbCellName, tier: HerbTier) => {
-  const k = [1, 1.4, 2][tier], n = path.length - 1;
+/** A thin stem. (Farther off it is at least a dot wide by itself, see ../herbLayer.ts. `more`: of how many it is the only one left there.) */
+const stalk = (pen: Pen, path: readonly V3[], r0: number, r1: number, cell: HerbCellName, tier: HerbTier, more = 1) => {
+  const k = tier === 2 ? more : 1, n = path.length - 1;
   part(pen, STEM, 0.5, 0);
   pen.band(tier === 2 ? (n > 3 ? [path[0], path[n >> 1], path[n]] : [path[0], path[n]]) : tier ? thinned(path, 2) : path, (t) => (r0 + (r1 - r0) * t) * k, cell);
 };
@@ -93,6 +93,28 @@ const strap = (pen: Pen, at: V3, dir: V3, up: V3, o: { long: number; wide: numbe
   }
 };
 
+/** A leaf with a number over this is there only until its plant flowers; one that stays has a number well under it. */
+const SPROUT = 0.98, lasting = (own: number) => Math.min(own, 0.96);
+
+/** A leaf on a tall stem. The middle shape has every other one: flat, from its foot to where its tip hangs, and wider for the one left out. */
+const bear = (pen: Pen, tier: HerbTier, at: V3, dir: V3, up: V3, o: { long: number; wide: number; cell: HerbCellName; cols: number; sag: number; fold?: number }) =>
+  pen.leaf(at, tier ? unit(add(dir, UP, -0.2)) : dir, up, tier ? { long: o.long, wide: o.wide * 1.8, cell: o.cell, seg: 1, cols: 1 } : { ...o, seg: 2 });
+
+/**
+ * What such a stem bears besides its large leaves: `many` between those, up to the share `start` of it, and until it flowers
+ * `more` from there to a tuft at its tip, closer and steeper the higher they sit. No dice: the flowers' are thrown after these, and would fall otherwise.
+ */
+const foliage = (pen: Pen, tier: HerbTier, path: readonly V3[], start: number, yaw: number, seed: number, o: { many: number; more: number; long: number; young: number; slim: number; cell: HerbCellName; tuft: HerbCellName; crown: number }) => {
+  for (let i = 0; i < o.many + o.more; i += tier ? 2 : 1) {
+    const young = i >= o.many, f = young ? (i - o.many + 0.5) / o.more : (i + 0.5) / o.many, own = (i * 0.618 + seed) % 1, e = along(path, young ? start + (0.99 - start) * f ** 0.85 : 0.1 + (start - 0.1) * f), long = (young ? o.young * (1 - 0.68 * f) : o.long * (1 - 0.4 * f)) * (0.85 + 0.3 * own);
+    part(pen, LEAF, young ? SPROUT + (1 - SPROUT) * own : 0.95 * own, 0.005);
+    bear(pen, tier, e.at, unit(add(e.way, toward(yaw + 1.1 + i * 2.4 + own, 0), young ? 1.25 - 0.85 * f : 1.15 + 0.4 * own)), unit(add(UP, toward(own * 40, 0), 0.8)), { long, wide: long * o.slim, cell: o.cell, cols: 1, sag: young ? 0.7 * (1 - f) : 0.9 });
+  }
+  const end = along(path, 0.96);
+  part(pen, LEAF, SPROUT, 0.004);
+  for (let k = 0; k < 2; k++) pen.leaf(end.at, end.way, toward(yaw + 0.5 + k * 1.57, 0), { long: o.crown, wide: o.crown * 0.85, cell: o.tuft, seg: 1, cols: tier ? 1 : 2, fold: tier ? 0 : 0.15 });
+};
+
 /** Petals, florets or rays about the way `n`: the direction of one at `yaw` round it, raised `up` radians toward `n`. */
 const about = (n: V3, yaw: number, up: number): V3 => {
   const a = squared(n, [1, 0, 0]), out = turned(a, n, yaw);
@@ -113,10 +135,11 @@ const poppy: Grower = (pen, dice, tier) => {
     const rnd = fork(dice), kind = [0, 1, 0, 2, 0, rnd() < 0.5 ? 0 : 1][(s + first) % 6], yaw = turn + s * 2.4 + rnd(), r = 0.035 * Math.sqrt(s / stems), high = (kind === 1 ? 0.4 : 0.47) + 0.12 * rnd();
     const path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.22 + 0.2 * rnd()), high, 8, 0.3, rnd, 0.1), lean = rnd() * TAU, tone = rnd();
     if (kind === 1) { const e = along(path, 1), top = path[8], out = toward(lean, 0); for (const [far, up] of [[0.0035, 0.0075], [0.0095, 0.012], [0.0165, 0.0115], [0.022, 0.006], [0.0245, -0.002], [0.025, -0.011]]) path.push(add(add(top, out, far), e.way, up)); }
-    stalk(pen, path, 0.0016, 0.0011, "stemPoppy", tier);
-    if (tier < 2) for (let k = 0; k < 3; k++) {
-      const e = along(path, 0.1 + 0.16 * k + 0.05 * rnd()), long = 0.1 - 0.022 * k;
-      part(pen, LEAF, rnd(), 0.004);
+    if (tier < 2 || s % 2 === 0) stalk(pen, path, 0.0016, 0.0011, "stemPoppy", tier, 2);
+    for (let k = 0; k < 3; k++) {
+      const e = along(path, 0.1 + 0.16 * k + 0.05 * rnd()), long = 0.1 - 0.022 * k, own = rnd();
+      if (tier === 2) continue;
+      part(pen, LEAF, own, 0.004);
       pen.leaf(e.at, unit(add(toward(yaw + 1.2 + k * 2.4, 0.4), e.way, 0.5)), UP, { long, wide: long * 0.5, cell: k ? "poppyLeafB" : "poppyLeafA", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.9, fold: 0.25 });
     }
     const top = path[path.length - 1], n = unit(add(along(path, 1).way, toward(lean, 0), 0.15 + 0.55 * rnd())), size = 0.88 + 0.26 * rnd(), spin = rnd() * TAU;
@@ -169,7 +192,7 @@ const cornflower: Grower = (pen, dice, tier) => {
   });
   arms.forEach((arm, i) => {
     const { path, kind, tone } = arm, n0 = path.length - 1, top = path[n0], rnd = fork(dice), n = unit(add(along(path, 1).way, toward(rnd() * TAU, 0.2), 0.35 * rnd())), size = (i ? 0.88 : 1) + 0.14 * rnd(), spin = rnd() * TAU;
-    if (tier < 2 || i < 4) stalk(pen, path, i ? 0.0013 : 0.0021, 0.0011, "stemCornflower", tier);
+    if (tier < 2 || i < 3) stalk(pen, path, i ? 0.0013 : 0.0021, 0.0011, "stemCornflower", tier, i ? 3 : 1);
     if (kind) {
       part(pen, HEART, tone * 0.6, 0.002);
       if (tier) pen.card(top, 0.012, 0.029, "cornflowerBud", -0.011);
@@ -203,7 +226,7 @@ const lupin: Grower = (pen, dice, tier) => {
   /** One leaf: leaflets spread from the stalk's end about the way `n`, a little raised and arching over. */
   const umbrella = (at: V3, n: V3, size: number, rnd: () => number, few = false) => {
     const tone = rnd(), spin = rnd() * TAU, count = few ? 7 : 10 + Math.floor(rnd() * 3);
-    part(pen, LEAF, tone, 0.004);
+    part(pen, LEAF, lasting(tone), 0.004);
     if (tier) { if (tier === 1) rings(pen, at, n, spin, 6, [[0, 0, 0, 0], [size * 1.02, size * 0.18, -0.2, 1]], "lupinLeaf"); else pen.dome(at, n, size * 1.1, 0, "lupinLeaf", spin, 1); return; }
     for (let k = 0; k < count; k++) {
       // (The leaflets toward the stalk are shorter, and one is missing where it joins.)
@@ -227,9 +250,12 @@ const lupin: Grower = (pen, dice, tier) => {
       if (!tier) stalk(pen, arm, 0.0014, 0.0011, "stemPoppy", tier);
       umbrella(arm[2], unit(add(UP, toward(y, 0), 0.5)), 0.066 - 0.008 * k, own, true);
     }
-    if (tier) { part(pen, FLOWER, rnd() * 0.5, 0.003); spireOf(pen, path, start, "lupinSpire", tier === 1 ? [[-0.04, 0.31, 0, 0.33, long * 0.2], [0.31, 0.67, 0.33, 0.67, long * 0.2], [0.67, 1.02, 0.67, 1, long * 0.2]] : [[-0.04, 1.02, 0, 1, long * 0.2]]); continue; }
+    if (tier) { part(pen, FLOWER, 0.3, 0.003); spireOf(pen, path, start, "lupinSpire", tier === 1 ? [[-0.04, 0.31, 0, 0.33, long * 0.2], [0.31, 0.67, 0.33, 0.67, long * 0.2], [0.67, 1.02, 0.67, 1, long * 0.2]] : [[-0.04, 1.02, 0, 1, long * 0.2]]); part(pen, LEAF, SPROUT, 0.003); spireOf(pen, path, start, "lupinBuds", [[-0.02, 1.02, 0, 1, 0.042]]); continue; }
     // (Its stem goes on to the tip, beside that picture and not in it: what is left before and after the flowers.)
     stalk(pen, [path[bare], ...path.slice(bare + 1, 8).map((p) => add(p, toward(yaw + 2, 0), 0.0032)), along(path, 0.955).at], 0.0024, 0.0012, "stemPoppy", tier);
+    // (In green bud until they open. No dice: the flowers' would fall otherwise.)
+    part(pen, LEAF, SPROUT, 0.002);
+    for (let q = 0; q < 6; q++) { const f = 0.33 * (q >> 1), a = along(path, start + (1 - start) * f); pen.leaf(a.at, a.way, toward(yaw + q * 1.57 + (q >> 1), 0), { long: long * 0.33, wide: 0.036, cell: "lupinBuds", seg: 1, cols: 2, fold: 0.15, v0: f, v1: f + 0.33 }); }
     // (Their picture stands behind them and turns to the eye, so that there is no looking through between them.)
     part(pen, FLOWER, 0.3, 0.0012);
     pen.band([along(path, start + (1 - start) * 0.01).at, along(path, start + (1 - start) * 0.5).at], () => 0.0165, "lupinSpire", 0, 0.12, 0.44);
@@ -256,27 +282,34 @@ const lupin: Grower = (pen, dice, tier) => {
   }
 };
 
-/** Fireweed: straight red stems thick with narrow leaves; above them the loose spire, long pods below, open flowers, then hanging buds. In autumn the pods split and let go their silk. */
+/** Fireweed: straight red stems thick with narrow leaves; above them the loose spire, long pods below, open flowers, then hanging buds; before it flowers, leaves to the tip. In autumn the pods split and let go their silk. */
 const fireweed: Grower = (pen, dice, tier) => {
   const turn = dice() * TAU;
   for (let s = 0; s < 3; s++) {
     const rnd = fork(dice), yaw = turn + s * 2.4, tall = [1.34, 1.14, 0.95][s] * (0.94 + 0.08 * rnd()), r = s ? 0.07 + 0.06 * rnd() : 0.01, start = 0.63 + 0.04 * rnd(), span = (1 - start) * tall;
     const path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.45 + 0.08 * rnd()), tall, 10, 0.1, rnd, 0.04);
-    const thin = (t: number) => (t < start ? 0.0042 - 0.0014 * (t / start) : 0.0028 - 0.0022 * ((t - start) / (1 - start))) * [1, 1.4, 1.8][tier];
-    part(pen, STEM, 0.5, 0);
-    if (tier) pen.band(thinned(upTo(path, start + 0.06), tier === 1 ? 2 : 4), (t) => thin(t * (start + 0.06)), "stemFireweed"); else pen.band(path, thin, "stemFireweed");
-    const many = 36;
+    const thick = (t: number) => (t < start ? 0.0042 - 0.0014 * (t / start) : 0.0028 - 0.0022 * ((t - start) / (1 - start)));
+    if (tier === 2) {
+      // (The picture of a whole leafy stem, with the stem in it; the top of it until there are flowers.)
+      part(pen, LEAF, 0.8, 0.006);
+      spireOf(pen, path, 0, "fireweedShoot", [[0.02, start + 0.02, 0.02, 0.6, 0.11]]);
+      part(pen, LEAF, SPROUT, 0.005);
+      spireOf(pen, path, 0, "fireweedShoot", [[start + 0.02, 1.02, 0.55, 1, 0.095]]);
+    } else { part(pen, STEM, 0.5, 0); if (tier) pen.tube(thinned(path, 3), (t) => thick(t) * 0.55, "stemFireweed", 3); else pen.band(path, thick, "stemFireweed"); }
+    const many = 36, blade = tier ? "fireweedLeafAfar" : "fireweedLeaf";
     for (let i = 0; i < many; i++) {
       const own = fork(rnd), e = along(path, 0.06 + (start - 0.05) * (i / many)), y = yaw + i * 2.4 + own() * 0.5, long = 0.06 + 0.075 * Math.sin(Math.PI * ((i + 2) / (many + 4))) + 0.015 * own();
-      if ((tier === 1 && i % 2) || (tier === 2 && i % 5)) continue;
-      part(pen, LEAF, own(), 0.006);
-      pen.leaf(e.at, unit(add(e.way, toward(y, 0), 1.1 + 0.6 * own())), UP, { long, wide: long * [0.19, 0.3, 0.6][tier], cell: "fireweedLeaf", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.95, fold: 0.3 });
+      if (tier && (tier === 2 || i % 2)) continue;
+      part(pen, LEAF, lasting(own()), 0.006);
+      bear(pen, tier, e.at, unit(add(e.way, toward(y, 0), 1.1 + 0.6 * own())), UP, { long, wide: long * 0.19, cell: blade, cols: 2, sag: 0.95, fold: 0.3 });
     }
+    if (tier < 2) foliage(pen, tier, path, start, yaw, 0.3, { many: 24, more: 24, long: 0.13, young: 0.115, slim: 0.25, cell: blade, tuft: "fireweedTuft", crown: 0.075 });
     if (tier) {
-      part(pen, FLOWER, rnd() * 0.5, 0.004);
+      // (No dice here: the near spire has thrown none for this, and theirs would no longer be the same plant.)
+      part(pen, FLOWER, 0.3, 0.004);
       // (The photographed spire has few flowers open and long pods below them: the flowers are there twice, or they would fill a third of it.)
       spireOf(pen, path, start, "fireweedSpire", tier === 1 ? [[0, 0.12, 0.02, 0.28, 0.1], [0.12, 0.4, 0.28, 0.66, 0.1], [0.4, 0.68, 0.42, 0.66, 0.09], [0.68, 1.01, 0.66, 1, span * 0.3]] : [[0.06, 0.68, 0.3, 0.66, 0.096], [0.68, 1.01, 0.66, 1, span * 0.3]]);
-      for (let k = 0; k < (tier === 1 ? 5 : 2); k++) { const e = along(path, start + (1 - start) * (0.1 + k * (tier === 1 ? 0.16 : 0.36))); part(pen, SEED, 0.1 + 0.6 * rnd(), 0.004); pen.card(e.at, span * 0.24, span * 0.24, "fireweedSilk", -span * 0.03); }
+      for (let k = 0; k < (tier === 1 ? 5 : 2); k++) { const e = along(path, start + (1 - start) * (0.1 + k * (tier === 1 ? 0.16 : 0.36))); part(pen, SEED, 0.1 + 0.6 * ((yaw + k * 0.618) % 1), 0.004); pen.card(e.at, span * 0.24, span * 0.24, "fireweedSilk", -span * 0.03); }
       continue;
     }
     const on = (f: number) => along(path, start + (1 - start) * f), flowers = 26, buds = 12;
@@ -433,17 +466,17 @@ const horsetail: Grower = (pen, dice, tier) => {
   for (let s = 0; s < 3; s++) {
     const rnd = fork(dice), yaw = turn + s * 2.3, tall = [0.49, 0.41, 0.33][s] * (0.94 + 0.1 * rnd()), r = s ? 0.03 + 0.03 * rnd() : 0.004, joints = Math.round(tall / 0.031), path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.4 + 0.12 * rnd()), tall, joints, 0.12, rnd, 0.025);
     // (Its strip holds two joints: from the teeth of one sheath to the ring under the next is one length of stem.)
-    const half = (t: number) => (0.0024 * (1 - t) + 0.0007) * [1, 1.3, 2][tier], tone = rnd();
+    const half = (t: number) => 0.0024 * (1 - t) + 0.0007, tone = rnd();
     part(pen, STEM, 0.5, 0);
     pen.band(tier === 2 ? [path[0], path[joints >> 1], path[joints - 2]] : tier ? thinned(path, 4) : path, half, "stemHorsetail", 0, 0.09, 0.55);
     // Farther off fewer rods stand for all of them, as much thicker (a cut-out of rods this fine clots into leaves far off).
     for (let j = 2; j < joints; j++) {
-      const t = j / joints, at = path[j], up = along(path, t).way, long = 0.115 * (tall / 0.49) * Math.min(1, 0.45 + 1.9 * (t - 0.08)) * Math.max(0.1, 1 - ((t - 0.3) / 0.76) ** 2), own = fork(rnd), first = own() * TAU, count = [11, 5, 2][tier];
+      const t = j / joints, at = path[j], up = along(path, t).way, long = 0.115 * (tall / 0.49) * Math.min(1, 0.45 + 1.9 * (t - 0.08)) * Math.max(0.1, 1 - ((t - 0.3) / 0.76) ** 2), own = fork(rnd), first = own() * TAU, count = [11, 4, 2][tier];
       if (tier === 2 && j % 2) continue;
       part(pen, STEM, own(), 0);
       for (let k = 0; k < count; k++) {
         const out = squared(up, toward(first + ((k + own() * 0.5) / count) * TAU, 0)), l = long * (0.8 + 0.3 * own()), a = add(at, out, 0.0015), b = add(add(a, out, l * 0.4), up, l * (0.18 + 0.1 * own())), c = add(add(b, out, l * 0.32), up, l * (0.36 + 0.12 * own()));
-        pen.band(tier ? [a, c] : [a, b, c], (q) => (0.00095 - 0.0003 * q) * [1, 2, 6.5][tier], "stemHorsetail", 0.003, 0.14, 0.93);
+        pen.band(tier ? [a, c] : [a, b, c], (q) => (0.00095 - 0.0003 * q) * [1, 2.5, 6.5][tier], "stemHorsetail", 0.003, 0.14, 0.93);
       }
     }
     if (s === 0) { part(pen, HEART, tone * 0.5, 0.002); const e = along(path, 1); if (tier) pen.card(e.at, 0.009, 0.022, "horsetailCone", -0.002); else body(pen, e.at, e.way, 0.022, [[0, 0.0028], [0.25, 0.0042], [0.65, 0.0038], [1, 0.0008]], "horsetailCone", 8, outline([[0, 0.05, 0.24], [0.25, 0.25, 0.29], [0.65, 0.65, 0.28], [1, 0.94, 0.06]])); }
@@ -545,7 +578,7 @@ const marshMarigold: Grower = (pen, dice, tier) => {
   }
   for (let s = 0; s < 5; s++) {
     const rnd = fork(dice), yaw = turn + 0.5 + s * 1.26, foot = 0.01 + 0.035 * rnd(), path = course([Math.cos(yaw) * foot, 0, Math.sin(yaw) * foot], toward(yaw, 0.7 + 0.5 * rnd()), 0.17 + 0.07 * rnd(), 5, 0.75, rnd, 0.12), ends: V3[][] = [path];
-    for (const t of [0.5, 0.72]) { const e = along(path, t), y = yaw + (t < 0.6 ? 1.2 : -1.1) + rnd() * 0.5; ends.push(course(e.at, unit(add(e.way, toward(y, 0.3), 0.8)), 0.055 + 0.04 * rnd(), 3, 0.35, rnd, 0.08)); if (tier < 2) { const own = fork(rnd); blade(add(e.at, e.way, 0.004), toward(y + 0.5, 0.3), 0.045, own); } }
+    for (const t of [0.5, 0.72]) { const e = along(path, t), y = yaw + (t < 0.6 ? 1.2 : -1.1) + rnd() * 0.5; ends.push(course(e.at, unit(add(e.way, toward(y, 0.3), 0.8)), 0.055 + 0.04 * rnd(), 3, 0.35, rnd, 0.08)); const own = fork(rnd); if (tier < 2) blade(add(e.at, e.way, 0.004), toward(y + 0.5, 0.3), 0.045, own); }
     stalk(pen, tier === 2 ? [path[0], path[5]] : path, 0.0024, 0.0014, "stemDaffodil", tier);
     ends.forEach((end, k) => {
       const own = fork(rnd), top = end[end.length - 1], n = unit(add(add(UP, along(end, 1).way, 0.4), toward(own() * TAU, 0), 0.5 * own())), size = 0.0215 * (0.85 + 0.3 * own()), tone = 0.02 + 0.8 * own(), spin = own() * TAU, open = own();
@@ -568,7 +601,7 @@ const yarrow: Grower = (pen, dice, tier) => {
   for (let i = 0; i < 14; i++) { const rnd = fork(dice), yaw = turn + i * 2.4 + rnd() * 0.5, r = 0.05 * Math.sqrt(i / 14); if (tier < 2 || i % 3 === 0) feather([Math.cos(yaw) * r, 0.002, Math.sin(yaw) * r], toward(yaw, 0.5 + 0.7 * rnd()), 0.1 + 0.07 * rnd(), rnd()); }
   for (let s = 0; s < 4; s++) {
     const rnd = fork(dice), yaw = turn + 0.7 + s * 2.4, r = 0.045 * Math.sqrt(s / 4), tall = (s ? 0.35 + 0.1 * rnd() : 0.47), path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.36 + 0.16 * rnd()), tall, 7, 0.2, rnd, 0.05), top = path[7], n = unit(add(along(path, 1).way, toward(rnd() * TAU, 0), 0.22 * rnd())), wide = 0.034 * (0.8 + 0.4 * rnd()), tone = 0.02 + 0.6 * rnd(), spin = rnd() * TAU;
-    stalk(pen, path, 0.0022, 0.0016, "stemNettle", tier);
+    stalk(pen, path, 0.0022, 0.0016, "stemCornflower", tier);
     if (tier < 2) for (let k = 0; k < 7; k++) { const own = fork(rnd), e = along(path, 0.12 + 0.12 * k), y = yaw + 1 + k * 2.4 + own() * 0.5; feather(e.at, unit(add(e.way, toward(y, 0), 0.75)), 0.075 - 0.007 * k, own()); }
     part(pen, FLOWER, tone, 0.002);
     if (tier) { pen.card(top, wide * 2.15, wide * 1.8, "yarrowSide", -wide * 0.72); if (tier === 1) pen.dome(add(top, n, wide * 0.72), n, wide, wide * 0.2, "yarrowTop", spin, 2, 0.5); continue; }
@@ -577,20 +610,30 @@ const yarrow: Grower = (pen, dice, tier) => {
   }
 };
 
-/** Goldenrod: tall leafy stems, and at each top a pyramid of arching sprays, golden along their upper side. */
+/**
+ * Goldenrod: tall leafy stems, and at each top a pyramid of arching sprays, golden along their upper side. Until it flowers
+ * the stem is leafy to a green tuft at its tip: leaves with a number over `SPROUT` go when the flowers come (see YEARS in ./wildSpecies.ts).
+ */
 const goldenrod: Grower = (pen, dice, tier) => {
   const turn = dice() * TAU;
   for (let s = 0; s < 4; s++) {
     const rnd = fork(dice), yaw = turn + s * 2.4, tall = [1.02, 0.9, 0.8, 0.66][s] * (0.92 + 0.1 * rnd()), r = 0.055 * Math.sqrt(s / 4), start = 0.74 + 0.03 * rnd(), tone = 0.6 * rnd();
     const path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.4 + 0.12 * rnd()), tall, 9, 0.12, rnd, 0.04);
-    stalk(pen, tier ? upTo(path, start + 0.04) : path, 0.0034, tier ? 0.002 : 0.0011, "stemNettle", tier);
+    if (tier === 2) {
+      // (The picture of a whole leafy stem, with the stem in it; the top of it until there are flowers.)
+      part(pen, LEAF, 0.8, 0.005);
+      spireOf(pen, path, 0, "goldenrodShoot", [[0.01, start, 0.01, start, 0.085]]);
+      part(pen, LEAF, SPROUT, 0.005);
+      spireOf(pen, path, 0, "goldenrodShoot", [[start, 1.02, start, 1, 0.075]]);
+    } else if (tier) { part(pen, STEM, 0.5, 0); pen.tube(thinned(path, 3), (t) => 0.0034 - 0.0023 * t, "stemSunflower", 3); } else stalk(pen, path, 0.0034, 0.0011, "stemSunflower", tier);
     const many = 26;
     for (let i = 0; i < many; i++) {
       const own = fork(rnd), f = i / many, e = along(path, 0.08 + (start - 0.04) * f), y = yaw + i * 2.4 + own() * 0.4, long = (0.11 - 0.055 * f) * (0.85 + 0.3 * own());
-      if ((tier === 1 && i % 2) || (tier === 2 && i % 6)) continue;
-      part(pen, LEAF, own(), 0.005);
-      pen.leaf(e.at, unit(add(e.way, toward(y, 0), 1.2 + 0.5 * own())), UP, { long, wide: long * [0.23, 0.34, 0.7][tier], cell: "goldenrodLeaf", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.9, fold: 0.3 });
+      if (tier && (tier === 2 || i % 2)) continue;
+      part(pen, LEAF, lasting(own()), 0.005);
+      bear(pen, tier, e.at, unit(add(e.way, toward(y, 0), 1.2 + 0.5 * own())), UP, { long, wide: long * 0.23, cell: "goldenrodLeaf", cols: 2, sag: 0.9, fold: 0.3 });
     }
+    if (tier < 2) foliage(pen, tier, path, start, yaw, tone, { many: 28, more: 26, long: 0.105, young: 0.082, slim: 0.24, cell: "goldenrodLeaf", tuft: "goldenrodTuft", crown: 0.05 });
     if (tier) { part(pen, FLOWER, tone, 0.004); spireOf(pen, path, start, "goldenrodPlume", tier === 1 ? [[-0.05, 0.5, 0.36, 0.68, 0.19], [0.5, 1.03, 0.68, 1, 0.19]] : [[-0.05, 1.03, 0.36, 1, 0.19]]); continue; }
     // Each spray keeps the arc it has in its picture, on two leaves that lean apart; the longest at the foot of the plume.
     const sprays = 24;
@@ -643,7 +686,7 @@ const gentian: Grower = (pen, dice, tier) => {
   }
   for (let s = 0; s < 4; s++) {
     const rnd = fork(dice), yaw = turn + 0.6 + s * 2.1, r = 0.012 + 0.022 * rnd(), foot: V3 = [Math.cos(yaw) * r, 0, Math.sin(yaw) * r], n = unit(add(UP, toward(yaw + (rnd() - 0.5), 0), 0.15 + 0.4 * rnd())), at = add(foot, n, 0.006 + 0.022 * rnd()), long = 0.042 * (0.88 + 0.24 * rnd()), tone = 0.02 + 0.75 * rnd(), spin = rnd() * TAU, wide = 0.0215 * (0.88 + 0.24 * rnd());
-    if (tier < 2) stalk(pen, [foot, at], 0.0016, 0.0015, "stemNettle", tier);
+    if (tier < 2) stalk(pen, [foot, at], 0.0016, 0.0015, "stemPoppy", tier);
     part(pen, FLOWER, tone, 0.001);
     if (tier === 2) { pen.card(at, wide * 2, long * 1.12, "gentianSide", -0.002); continue; }
     const skin = outline([[0, 0.03, 0.07], [0.12, 0.14, 0.17], [0.34, 0.37, 0.28], [0.6, 0.63, 0.34], [0.85, 0.87, 0.38], [1, 0.97, 0.4]]);

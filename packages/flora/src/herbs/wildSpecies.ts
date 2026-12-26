@@ -27,21 +27,27 @@ export const WILD_WOODY: readonly (keyof typeof WILD_HABITS)[] = [];
 /**
  * Some keep to none of the season modes. The day they begin to come up and are up, the first flower and all of them, the
  * flowers begin to go and are over, the plant begins to go back and is gone. (Up from day 0 and never back: there all year.)
+ * It turns yellow as it goes back, or from the ninth of these days to the tenth.
  */
-const YEARS: Partial<Record<keyof typeof WILD_HABITS, readonly [number, number, number, number, number, number, number, number]>> = {
+const YEARS: Partial<Record<keyof typeof WILD_HABITS, readonly [number, number, number, number, number, number, number, number, number?, number?]>> = {
   daffodil: [36, 78, 72, 92, 112, 134, 150, 196],
   snowdrop: [4, 38, 26, 44, 78, 98, 108, 146],
   thrift: [0, 0, 118, 145, 196, 226, 999, 999],
   marshMarigold: [58, 108, 84, 112, 150, 188, 255, 318],
-  goldenrod: [82, 150, 196, 226, 262, 294, 290, 342],
+  goldenrod: [82, 215, 196, 226, 262, 294, 290, 342],
+  // (`summerHerb` as it is, for these two are in SPROUTS.)
+  lupin: [85, 145, 140, 168, 225, 260, 290, 340, 235, 290],
+  fireweed: [85, 145, 140, 168, 225, 260, 290, 340, 235, 290],
 };
+/** Green to the tip until they flower: over these days the leaves with a number over 0.97 (`SPROUT` in ./wild.ts) give way to the flowers. */
+const SPROUTS: Partial<Record<keyof typeof WILD_HABITS, readonly [number, number]>> = { goldenrod: [190, 222], lupin: [138, 166], fireweed: [138, 166] };
 const ease = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** What `evalFloraSeason` says, for a habit with a year of its own. */
-export function wildYear(habit: string, day: number): { scale: number; bloom: number; autumn: number } | undefined {
-  const y = YEARS[habit as keyof typeof YEARS];
+export function wildYear(habit: string, day: number): { scale: number; bloom: number; autumn: number; leaf: number } | undefined {
+  const y = YEARS[habit as keyof typeof YEARS], green = SPROUTS[habit as keyof typeof SPROUTS];
   if (!y) return undefined;
   const d = (((day - 1) % 365) + 365) % 365 + 1, stays = y[7] > 365;
-  return { scale: stays ? 1 : Math.min(ease(y[0], y[1], d), 1 - ease(y[6], y[7], d)), bloom: ease(y[2], y[3], d) * (1 - ease(y[4], y[5], d)), autumn: stays ? 0 : ease(y[6] - 12, (y[6] + y[7]) / 2, d) };
+  return { leaf: green ? 1 - 0.05 * ease(...green, d) : 1, scale: stays ? 1 : Math.min(ease(y[0], y[1], d), 1 - ease(y[6], y[7], d)), bloom: ease(y[2], y[3], d) * (1 - ease(y[4], y[5], d)), autumn: stays ? 0 : ease(y[8] ?? y[6] - 12, y[9] ?? (y[6] + y[7]) / 2, d) };
 }
 
 export const WILD_SPECIES = {
