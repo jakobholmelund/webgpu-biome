@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { growCambiumTree } from "../src/cambium.ts";
+import { cambiumTreeAsGrown, growCambiumTree } from "../src/cambium.ts";
 import { variantShapeKeyOf } from "../src/cooked.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { CAMBIUM_GROWTH_RECIPE, type GrownTree } from "../src/tree.ts";
@@ -28,7 +28,7 @@ function firstFork({ skeleton: sk }: GrownTree): number {
 
 test("a slightly wider crown does not move the first fork", () => {
   const forks = [12.4, 12.8, 13.6].map((crownRadius) =>
-    firstFork(growCambiumTree(species("California sycamore"), { ...sizeOf("California sycamore"), height: 25, crownBase: 3, crownRadius }, 1)));
+    firstFork(cambiumTreeAsGrown(species("California sycamore"), { ...sizeOf("California sycamore"), height: 25, crownBase: 3, crownRadius }, 1).tree));
   assert.ok(Math.max(...forks) - Math.min(...forks) < 1, `first forks at ${forks.map((y) => y.toFixed(2)).join(", ")} m`);
 });
 

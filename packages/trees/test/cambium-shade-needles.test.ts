@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_SPECIES, growCambiumTree } from "../src/index.ts";
+import { cambiumTreeAsGrown } from "../src/cambium.ts";
 import { decodeCambiumDna, encodeCambiumDna, speciesToCambiumDna } from "../src/cambium/dna.ts";
 
 const species = (name: string) => ALL_SPECIES.find((s) => s.name === name)!;
@@ -14,8 +15,12 @@ const sizeOf = (name: string) => {
 };
 type Tree = ReturnType<typeof growCambiumTree>;
 
-/** The sprays borne where the light reading is at its floor, on shoots that go on (a shoot's very end keeps its spray whatever the light). */
-const shadedSprays = (tree: Tree): number => {
+/**
+ * The sprays borne where the light reading is at its floor, on shoots that go on (a shoot's very end keeps its spray
+ * whatever the light), on the tree as it grew: the wood laid after that (src/cambium/ramify.ts) passes by such ends too.
+ */
+const shadedSprays = (name: string, seed: number): number => {
+  const { tree } = cambiumTreeAsGrown(species(name), sizeOf(name), seed);
   const s = tree.skeleton, t = tree.cambium!.twigs, goesOn = new Uint8Array(s.count);
   for (let i = 1; i < s.count; i++) goesOn[s.parent[i]] = 1;
   let n = 0;
@@ -39,12 +44,12 @@ const whorls = (tree: Tree): { boughs: number; heights: number[] } => {
 test("a shade-bearing conifer on a tiered leader keeps needles on its shaded side shoots, and a light-demanding one sheds them", () => {
   for (const name of ["Subalpine fir", "White spruce", "Western hemlock", "Spruce"]) {
     for (const seed of [4, 19]) {
-      const n = shadedSprays(growCambiumTree(species(name), sizeOf(name), seed));
+      const n = shadedSprays(name, seed);
       assert.ok(n > 150, `${name}, seed ${seed}: ${n} sprays on shaded side shoots`);
     }
   }
   for (const name of ["European larch", "Corsican pine"]) {
-    const n = shadedSprays(growCambiumTree(species(name), sizeOf(name), 4));
+    const n = shadedSprays(name, 4);
     assert.ok(n < 20, `${name}: ${n} sprays on shaded side shoots`);
   }
 });

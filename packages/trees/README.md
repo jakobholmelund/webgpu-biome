@@ -964,6 +964,39 @@ const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
   boughs the natural tree had not.
 - The gallery shows it: `/lab/gallery.html?growth=cambium&ideal=1&look=painterly`.
 
+## How a Cambium tree divides
+
+The simulation decides where a tree's limbs go, where its leaves are and how thick its trunk is. The
+wood between the main limbs and the leaves is then laid anew (`src/cambium/ramify.ts`), so that it
+divides as a bare tree does in winter: step by step, each branch giving off smaller ones all along
+it that lean the way it grows, and getting thinner at every one.
+
+- **What stays.** The stems, the plan's main limbs, the leaves (nine sprays in ten keep theirs within
+  16 cm of where they grew), the strands of a tree that hangs, the boughs and the side shoots on them of
+  spruces, firs, larches and the like, and dead stubs.
+- **What is laid.** A branch to the spray farthest from any wood, then to the next: the first come out
+  long and the later spring from them. Each leaves the wood there is where it costs it least: close by,
+  at the species' own angle (38 to 66 degrees) from the way its limb grows, heading outward, not where
+  others leave already, not straight down to leaves that do not hang, and sooner from thin wood than
+  from thick.
+- **What is put right on a limb.** A fold back on itself is drawn straight. An arm that leaves its limb
+  backward leaves it nearer the stem instead, and a limb ends where it swings back on itself: the rest
+  of it is a branch of its own, or goes, and other wood comes to its leaves. Thick wood bends round,
+  not square. A tree that weeps keeps its arches.
+- **How thick it is.** By the sprays a branch bears, as the tree's own stem thickens with them. One that
+  reaches far and bears little is slender but no wire, and none ends in a blunt stub.
+- **The tree as it grew**, before this step, is `cambiumTreeAsGrown` in `src/cambium.ts`: for tests and
+  tools, not for drawing.
+- It has no option: it is part of `growCambiumTree` and `growCambiumGrove`, for a natural tree and an
+  ideal one, and a seed gives the same tree every time.
+- **Trees baked before it have to be baked again.** It raised `CAMBIUM_GROWTH_RECIPE` to 7. The recipe
+  is part of the key of every tree that is cooked or kept, so a tree of recipe 6 is not drawn where one
+  of recipe 7 is asked for. A host that takes its collisions from the baked wood changes the library,
+  the baked trees and the collisions in one step.
+
+What it is held to, with the photographs and the measures, is in
+[docs/CAMBIUM_BENCHMARK.md](docs/CAMBIUM_BENCHMARK.md).
+
 ## Thinning mature Cambium trees
 
 Pass `targetWoodNodes` to `growCambiumTree` or to a member of
