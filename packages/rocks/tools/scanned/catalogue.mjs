@@ -25,7 +25,7 @@ export const ${name} = {`);
   for (const t of things) {
     const top = Buffer.from(t.top.values).toString("base64");
     out.push(`  ${t.name}: {
-    name: "${t.name}", sheet: ${sheetsName}.${t.sheet}, stuff: "${t.stuff}", moss: ${t.moss ?? 1}, mesh: ${url(`${t.name}.mesh`)},
+    name: "${t.name}", sheet: ${sheetsName}.${t.sheet}, stuff: "${t.stuff}", moss: ${t.moss ?? 1},${t.grain === undefined ? "" : ` grain: ${t.grain},`} mesh: ${url(`${t.name}.mesh`)},
     size: ${t.size}, bounds: { radius: ${t.bounds.radius}, top: ${t.bounds.top}, under: ${t.bounds.under}, foot: ${t.bounds.foot} },
     levels: [${t.levels.map((l) => `{ vertices: ${l.vertices}, corners: ${l.corners}, off: ${l.off} }`).join(", ")}],
     top: { half: ${t.top.half}, cells: ${t.top.cells}, step: ${t.top.step}, values: "${top}" },

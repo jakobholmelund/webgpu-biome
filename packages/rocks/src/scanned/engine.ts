@@ -126,7 +126,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   // (half the side its corners are counted in, its radius, its top, its sheet)
   const uShape = fill((a) => new THREE.Vector4(a.size, a.bounds.radius, a.bounds.top, sheets.indexOf(a.sheet)));
   const uOff = fill((a) => new THREE.Vector4(...Array.from({ length: LEVELS }, (_, l) => (a.levels[l] ?? { off: 1e9 }).off)));
-  const uStuff = fill((a) => new THREE.Vector4(a.stuff === "wood" ? 1 : 0, 0, 0, 0));
+  const uStuff = fill((a) => new THREE.Vector4(a.stuff === "wood" ? 1 : 0, a.grain ?? 1, 0, 0));
 
   const uEye = uniform(new THREE.Vector3()), uAhead = uniform(new THREE.Vector3(0, 0, -1)), uRight = uniform(new THREE.Vector3(1, 0, 0)), uUp = uniform(new THREE.Vector3(0, 1, 0));
   /** (tan of half the width, of half the height, dots a metre covers at one metre, 1 to cull by the view) */
@@ -234,6 +234,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     const vUp = varying(vec4(s.up, s.b.y), "vScanUp") as unknown as Vec4, vOwn = varying(vec4(s.own, s.b.z), "vScanOwn") as unknown as Vec4, vTurn = varying(s.q, "vScanTurn") as unknown as Vec4;
     const vFaces = varying(vec4(s.faces, s.b.w), "vScanFaces") as unknown as Vec4;
     const vMap = varying(vec4(attribute("map", "vec2") as unknown as Vec2, s.shape.w, wood), "vScanMap") as unknown as Vec4;
+    const vGrain = varying((uStuff.element(s.which) as unknown as Vec4).y, "vScanGrain") as unknown as Float;
     const vLong = varying(vec4(s.long, s.shape.z.mul(s.b.x)), "vScanLong") as unknown as Vec4;
 
     skin.colorNode = Fn(() => {
@@ -284,8 +285,8 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       // (Twice: a sheet's dot is 5 mm on a boulder and the tile's crystals under one, and from a step away the gap between shows.)
       const close = float(1).sub(smoothstep(2.5, 7, away)).mul(float(1).sub(isWood)).toConst();
       const grain = lay(GRAIN, 0.34, 0), coarse = lay(GRAIN, 1.21, 3), ratio = grain.all.x.mul(grain.all.x).mul(2.5), broad = coarse.all.x.mul(coarse.all.x).mul(2.5);
-      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood))).mul(mix(float(1), broad, close.mul(0.7))));
-      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))));
+      albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood)).mul(vGrain)).mul(mix(float(1), broad, close.mul(0.7).mul(vGrain))));
+      nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))).mul(vGrain));
 
       const n = normalize(turn(q as unknown as Vec4, nOwn as unknown as Vec3)).toVar();
       const bare = n.toConst();
