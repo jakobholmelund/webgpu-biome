@@ -105,6 +105,13 @@ function sheetFiles(id: FernSheetId): Promise<Blob[]> {
   return p;
 }
 
+/** One sheet's own pixels at its full size, colour with cover in alpha, and relief, for `plainFern.ts`. */
+export async function readFernSheet(id: FernSheetId): Promise<{ colour: Uint8Array; bumps: Uint8Array }> {
+  const { albedo, relief } = await build("full", [id]), top = (t: THREE.DataTexture) => (t.mipmaps![0] as unknown as { data: Uint8Array }).data, got = { colour: top(albedo), bumps: top(relief) };
+  albedo.dispose(); relief.dispose();
+  return got;
+}
+
 async function build(res: FloraScanResolution, sheets: readonly FernSheetId[]): Promise<FernTextures> {
   const top = res === "half" ? FERN_SHEET_SIZE / 2 : FERN_SHEET_SIZE, W = FERN_SHEET_SIZE * 1.5, n = sheets.length;
   const levels: { size: number; albedo: Uint8Array; relief: Uint8Array }[] = [];

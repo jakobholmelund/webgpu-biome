@@ -15,7 +15,7 @@ export interface PlantGlbOptions extends PlainPlantOptions {
 }
 
 /**
- * One of the plants with a habit of its own (`HERB_FLORA_SPECIES`) at three levels of detail, as it stands on a day of the
+ * One of the plants that can be taken away (`PLAIN_FLORA_SPECIES`) at three levels of detail, as it stands on a day of the
  * year: one material, one set of pictures, its stems solid, each leaf's tone and shade in its vertex colours, and the four
  * numbers for a wind that `webgpu-trees`' files have (docs/EXPORT.md there).
  */

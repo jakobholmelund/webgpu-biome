@@ -1,13 +1,15 @@
 // A plant with a habit (`herbs.ts`) as plain triangles and pictures, for a file or for another renderer: what the herb
 // layer's shader works out for each vertex and each dot (its colour that day, the stems that turn to the eye, the shade
-// inside the plant) is worked out here once, and a reader needs to know nothing of it.
+// inside the plant) is worked out here once, and a reader needs to know nothing of it. Ferns are in `plainFern.ts`.
 
 import { HERB_CELLS, type HerbCell } from "./herbCells.ts";
 import { HERB_SETUP, HERB_SHADE, HERB_SHADES, type HerbMesh, growHerb } from "./herbs.ts";
 import { evalHerbYear, herbModel, herbTint } from "./herbLayer.ts";
 import { readHerbSheet } from "./herbScans.ts";
 import { type V3, add, cross, dot, squared, unit } from "./herbPen.ts";
-import type { FloraSpecies } from "./species.ts";
+import { fernSheetOf } from "./fernPictures.ts";
+import { type PlainFern, plainFern, plainFernPictures } from "./plainFern.ts";
+import { ALL_FLORA_SPECIES, type FloraSpecies, HERB_FLORA_SPECIES } from "./species.ts";
 
 export interface PlainPlantOptions {
   /** Which of its shapes: any whole number (1). The same number gives the same plant. */
@@ -53,8 +55,13 @@ export interface PlainPlant {
   width: number;
   height: number;
   cells: PlainPlantCell[];
+  /** A fern wears its own sheet whole, and has no cells. */
+  fern?: PlainFern;
   day: number;
 }
+
+/** The kinds that can be taken away: those with a habit of their own (`HERB_FLORA_SPECIES`, and foxglove), and the ferns. */
+export const PLAIN_FLORA_SPECIES: readonly FloraSpecies[] = [...ALL_FLORA_SPECIES.filter((s) => s.habit || fernSheetOf(s)), ...HERB_FLORA_SPECIES];
 
 export interface PlainPicture { width: number; height: number; data: Uint8Array }
 
@@ -71,6 +78,8 @@ const lightOf = (c: V3) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
 /** The day on which most of its flowers are out, or else of its fruit, or its leaves. */
 export function bestDayOf(species: FloraSpecies): number {
+  // (A fern has neither: midsummer, when its fronds are all out and still green.)
+  if (fernSheetOf(species)) return 180;
   let best = 180, most = -1, last = 180;
   for (let day = 1; day <= 365; day += 2) {
     const y = evalHerbYear(species, day), good = y.scale * (1 + y.leaf + 4 * (species.accentShare > 0 ? y.bloom : 0) + y.fruit - 3 * y.autumn);
@@ -155,7 +164,8 @@ function bandFrames(m: HerbMesh, isBand: (i: number) => boolean): Map<number, [V
 /** A plant of `species`, at three distances, as it stands on a day of the year. */
 export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(species), size = 1, bothSides = true }: PlainPlantOptions = {}): PlainPlant {
   const { habit } = species;
-  if (!habit) throw new Error(`plainPlant: ${species.id} has no habit of its own; only the kinds in HERB_FLORA_SPECIES can be taken away`);
+  if (!habit && fernSheetOf(species)) return plainFern(species, { seed, day, size, bothSides });
+  if (!habit) throw new Error(`plainPlant: ${species.id} cannot be taken away; the kinds in PLAIN_FLORA_SPECIES can`);
   const model = herbModel(habit) ?? species, year = evalHerbYear(species, day), S = HERB_SHADE;
   const wide = (species.radius / model.radius) * year.scale * size, tall = (species.height / model.height) * year.scale * size, top = Math.max(0.01, model.height * tall);
   const leafTint = herbTint(species.foliageColor, model.foliageColor), stemTint = herbTint(species.baseColor, model.baseColor), headTint = herbTint(species.accentColor, model.accentColor);
@@ -260,9 +270,11 @@ const byte = (l: number) => Math.round(255 * Math.min(1, l <= 0.0031308 ? l * 12
 
 /**
  * What the plant wears: `color` (sRGB, cut out at an alpha of 0.4), `normal` (y up the picture, as glTF has it) and
- * `surface` (occlusion in red, roughness in green), of one size. `read` gets a sheet's pixels where pictures cannot be fetched.
+ * `surface` (occlusion in red, roughness in green), of one size. `readFrom` gets a sheet's pixels where pictures cannot be fetched (a fern's, `fern_lady` and the like, are 1024 x 1024 of both).
  */
-export async function plainPlantPictures(plant: PlainPlant, read: (sheet: string) => Promise<HerbSheetPixels> = readHerbSheet): Promise<{ color: PlainPicture; normal: PlainPicture; surface: PlainPicture }> {
+export async function plainPlantPictures(plant: PlainPlant, readFrom?: (sheet: string) => Promise<HerbSheetPixels>): Promise<{ color: PlainPicture; normal: PlainPicture; surface: PlainPicture }> {
+  if (plant.fern) return plainFernPictures(plant.fern, readFrom);
+  const read = readFrom ?? readHerbSheet;
   const { width, height } = plant, blank = (fill: readonly number[]): PlainPicture => { const data = new Uint8Array(width * height * 4); for (let i = 0; i < data.length; i++) data[i] = fill[i % 4]; return { width, height, data }; };
   const color = blank([90, 100, 60, 0]), normal = blank([128, 128, 255, 255]), surface = blank([255, 204, 0, 255]);
   const sheets = new Map(await Promise.all([...new Set(plant.cells.map((c) => c.cell.sheet))].map(async (s) => [s, await read(s)] as const)));

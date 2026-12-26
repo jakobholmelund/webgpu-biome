@@ -70,6 +70,7 @@ export {
   type PlainPlantCell,
   type PlainPlantLevel,
   type PlainPlantOptions,
+  PLAIN_FLORA_SPECIES,
   bestDayOf,
   bestSeedOf,
   plainPlant,

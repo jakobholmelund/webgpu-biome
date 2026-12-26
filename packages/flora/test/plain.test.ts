@@ -2,14 +2,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, type FloraSpecies, bestDayOf, bestSeedOf, plainPlant, plainPlantPictures } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, PLAIN_FLORA_SPECIES, type FloraSpecies, bestDayOf, bestSeedOf, plainPlant, plainPlantPictures } from "../src/index.ts";
 
-const of = (id: string): FloraSpecies => HERB_FLORA_SPECIES.find((s) => s.id === id)!;
+const of = (id: string): FloraSpecies => PLAIN_FLORA_SPECIES.find((s) => s.id === id)!;
 /** Leaves and stems, a cactus, a palm-like crown, what floats, and the smallest. */
 const SOME = ["cowParsley", "saguaro", "heliconia", "waterLily", "dogRose", "horsetail", "gentian", "agave"].map(of);
 
-test("every plant with a habit of its own comes at three distances, its foot on the ground", () => {
-  for (const s of SOME) {
+/** The ferns, which wear a sheet of their own. */
+const FERNS = ["ladyFern", "bracken", "swordFern", "royalFern", "hartstongueFern"].map(of);
+
+test("every plant with a habit of its own, and every fern, comes at three distances, its foot on the ground", () => {
+  assert.equal(PLAIN_FLORA_SPECIES.length, HERB_FLORA_SPECIES.length + 6);
+  for (const s of [...SOME, ...FERNS]) {
     const p = plainPlant(s);
     assert.equal(p.levels.length, 3, s.id);
     let last = Infinity;
@@ -31,7 +35,7 @@ test("every plant with a habit of its own comes at three distances, its foot on 
 });
 
 test("a triangle's front is the side its normals are on", () => {
-  for (const s of SOME) for (const l of plainPlant(s).levels.slice(0, 2)) {
+  for (const s of [...SOME, ...FERNS]) for (const l of plainPlant(s).levels.slice(0, 2)) {
     let right = 0, wrong = 0;
     const at = (i: number) => [l.position[i * 3], l.position[i * 3 + 1], l.position[i * 3 + 2]];
     for (let t = 0; t < l.index.length; t += 3) {
@@ -97,6 +101,26 @@ test("its photographs are laid on that sheet, cut out where the leaf ends", asyn
   assert.ok(clear > 0.1 * p.width * p.height && full > 0.1 * p.width * p.height, `${clear} clear, ${full} full`);
 });
 
+test("a fern wears its own sheet: green in summer, its withered half once its year is over, and its stalks a patch where nothing lies", async () => {
+  const S = 1024, colour = new Uint8Array(S * S * 4).fill(100), bumps = new Uint8Array(S * S * 4).fill(128);
+  const withered = (s: FloraSpecies, day: number) => {
+    const { levels: [l], fern } = plainPlant(s, { day }), across = s.pinnate === 2 ? 1 : 0;
+    let dead = 0, blade = 0;
+    for (let v = 0; v < l.uv.length; v += 2) { if (l.uv[v] < fern!.patch.size / S && l.uv[v + 1] < fern!.patch.size / S) continue; blade++; if (l.uv[v + across] >= 0.5) dead++; }
+    return dead / blade;
+  };
+  for (const s of FERNS) {
+    const p = plainPlant(s), summer = withered(s, 180);
+    assert.equal(p.day, 180);
+    assert.ok(summer < 0.4, `${s.id}: ${summer.toFixed(2)} of it is withered at midsummer`);
+    if (s.season === "herbaceous") assert.ok(withered(s, 288) > summer + 0.3, `${s.id}: it turns in autumn`);
+    const { color, normal } = await plainPlantPictures(p, async (sheet) => { assert.equal(sheet, `fern_${p.fern!.sheet}`); return { colour, bumps }; });
+    assert.deepEqual([color.width, color.height, normal.width], [S, S, S]);
+    assert.deepEqual([...color.data.slice(0, 4)], [255, 255, 255, 255], "the stalks' patch is plain and whole");
+    assert.equal(color.data[(500 * S + 500) * 4 + 3], 100, "elsewhere the sheet's own cover");
+  }
+});
+
 test("the seed it is shown from bears what the kind is known by", () => {
   // (Of the flag's and the reedmace's plants the first has leaves alone.)
   for (const id of ["yellowFlag", "reedmace"]) {
@@ -108,6 +132,7 @@ test("the seed it is shown from bears what the kind is known by", () => {
 });
 
 test("a plant the library draws in its own way only is refused by name", () => {
-  const other = ALL_FLORA_SPECIES.find((s) => !s.habit)!;
-  assert.throws(() => plainPlant(other), new RegExp(other.id));
+  const others = ALL_FLORA_SPECIES.filter((s) => !PLAIN_FLORA_SPECIES.includes(s));
+  assert.equal(others.length, 22);
+  for (const s of others) assert.throws(() => plainPlant(s), new RegExp(s.id));
 });
