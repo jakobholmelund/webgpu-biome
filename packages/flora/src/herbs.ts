@@ -504,7 +504,7 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
     pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.003;
     if (kind === "daisy") {
       const n = unit(add(way, toward(rnd() * TAU, 0), 0.45)), spin = rnd() * TAU;
-      if (tier === 0) daisyHead(pen, add(top, n, 0.003), n, 0.0235, spin); else { pen.shade = HERB_SHADE.flower; pen.dome(top, n, 0.0235, 0.004, "daisyFlower", spin, 1); }
+      if (tier === 0) daisyHead(pen, add(top, n, 0.003), n, 0.0235, spin); else { pen.shade = HERB_SHADE.flower; pen.dome(add(top, n, 0.0078), n, 0.0235, 0.004, "daisyFlower", spin, 1); } // (as high as the near one's rays: where one hands over to the other they have to cover each other)
     }
     else if (kind === "campion") for (let k = 0; k < 4; k++) {
       const y = yaw + k * 1.7, at = add(top, toward(y, k ? 0.5 : 1.4), 0.028 + 0.03 * rnd());
