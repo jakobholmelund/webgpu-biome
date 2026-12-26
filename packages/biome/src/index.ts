@@ -252,7 +252,38 @@ export {
   clearBiomeFloorCaches,
   makePlaceholderBiomeFloorScans,
 } from "./floor-scans.ts";
-export { GROUND_LAYERS, type GroundLay, type GroundLayer, type GroundScans, type GroundThere, loadGroundScans } from "./ground-scans.ts";
+export { GROUND_LAYERS, type GroundLay, type GroundLayer, type GroundScans, type GroundThere, layGrounds, loadGroundScans } from "./ground-scans.ts";
+export { GROUND_KINDS, type GroundKind } from "./ground-maker/field.ts";
+export type {
+  BitsFall,
+  BladesFall,
+  FillFall,
+  GroundBed,
+  GroundFall,
+  GroundPatch,
+  GroundPaving,
+  GroundRecipe,
+  LeavesFall,
+  MossFall,
+  NeedlesFall,
+  PressFall,
+  RootsFall,
+  Span,
+  SticksFall,
+  StonesFall,
+} from "./ground-maker/recipe.ts";
+export { GROUND_RECIPES, type GroundRecipeId } from "./ground-maker/recipes.ts";
+export { FALLEN_LEAVES, type FallenLeaf, type FallenLeafName } from "./ground-maker/leaves.ts";
+export { type FloorOptions, floorUnder } from "./ground-maker/under.ts";
+export { type GroundMaker, type GroundMakerOptions, type OrderOptions, createGroundMaker } from "./ground-maker/maker.ts";
+export { type GroundPictures, type MakeOptions, growGround, makeGround, picturesOf } from "./ground-maker/make.ts";
+export { type CutLevel, type GroundCut, type GroundPicture, type GroundTile, cutSheet, tileOf } from "./ground-maker/cuts.ts";
+export { GROUND_BITS, pictureUrls } from "./ground-maker/addresses.ts";
+export { type GroundPictureUrls, fetchPictures } from "./ground-maker/pictures.ts";
+export { type PhotoOptions, groundFromPhoto } from "./ground-maker/photo.ts";
+export { type FinishOptions, type GroundScan, packLayer } from "./ground-maker/finish.ts";
+export { type GroundRelief, type GroundSeen, type GroundTextures, groundTextures, seeGround } from "./ground-maker/textures.ts";
+export { type GroundFile, type GroundGlbOptions, groundGlb, groundMaps, zipOf } from "./ground-maker/export.ts";
 export { type GroundLitter, type GroundLitterOptions, type LitterLies, createGroundLitter } from "./ground-litter.ts";
 export { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 export { type BiomeLitter, type BiomeLitterCounts, type CreateBiomeLitterOptions, createBiomeLitter } from "./litter.ts";

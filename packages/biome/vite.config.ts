@@ -59,6 +59,7 @@ export default defineConfig({
         lab: resolve(import.meta.dirname, "lab/index.html"),
         gallery: resolve(import.meta.dirname, "lab/gallery.html"),
         grove: resolve(import.meta.dirname, "lab/grove.html"),
+        ground: resolve(import.meta.dirname, "lab/ground.html"),
         redwood: resolve(import.meta.dirname, "lab/redwood.html"),
         flythrough: resolve(import.meta.dirname, "lab/flythrough.html"),
         photogrammetry: resolve(import.meta.dirname, "lab/photogrammetry.html"),

@@ -594,6 +594,11 @@ export function scanSource(base?: string | null): ScanSource {
 /** The pictures of trees made without a `base`: from where `setScanBase` says, else beside the package. */
 export const DEFAULT_SCAN_SOURCE: ScanSource = scanSource();
 
+/** Where a leaf sheet's picture is (`LEAF_SETS`): its colour with its outline in alpha, or its relief. For a host that draws with the leaves itself. */
+export function leafPictureUrl(id: string, map: "albedo" | "normal"): string {
+  return DEFAULT_SCAN_SOURCE.picture("leaves", id, map);
+}
+
 /** A file of assets/ at `path` there: from where `setScanBase` says, if it was set, else `here` (its URL beside the package). */
 export function assetUrl(path: string, here: string): string {
   return DEFAULT_SCAN_SOURCE.asset(path, here);

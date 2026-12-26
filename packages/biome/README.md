@@ -71,6 +71,30 @@ biome.update(renderer, camera, timeSeconds);
 - **Water (`src/water.ts`)** builds a pruned submerged-basin mesh with Beer-Lambert depth absorption, animated wind ripples, Schlick Fresnel sky reflections, solar glints, winter lake ice, and shoreline darkening in `ground.ts`.
 - **Forest Floor (`src/ground.ts`)** blends mineral sand, peat, loam, triplanar steep mountain rock strata & scree aprons, deciduous duff, pine needle mat, bryophyte moss, wet shorelines, and `grass.groundColor(xz)` without seams while staying well inside WebGPU's 16-sampled-textures-per-stage limit.
 
+## Making grounds
+
+Ground textures are usually photographed. These are grown: a bed of soil, sand or paving, and on it, one by one, the things that fall there (the trees' own leaves, needles, twigs, cones, moss, stones, shells), each tipping until it rests on what lies under it. So a ground has a true height at every point, no light in its colour, and edges that meet because it was laid on a ring to begin with.
+
+```ts
+import { GROUND_RECIPES, createGroundMaker, floorUnder, groundTextures } from "webgpu-biome";
+
+const maker = createGroundMaker();                                     // works in a Web Worker
+const wood = await maker.make(GROUND_RECIPES.mixedWood, { seed: 7 });  // 1024 points a side
+const mine = await maker.make(floorUnder(["Beech", "Scots pine"], { fresh: 0.8 }));
+const yard = await maker.fromPhoto(file, { size: 1.5 });               // your own picture, taken from straight above
+
+const material = new THREE.MeshStandardNodeMaterial(groundTextures(wood, { repeat: 8 }).maps);
+```
+
+- **46 ready grounds** (`GROUND_RECIPES`): the floors of woods, paths and paving, fields, bog and reeds, beaches and river beds, dry land, snow and frost. A recipe is plain data: change a number, add a `fall`, keep it as JSON. The same recipe and seed give the same ground, and asking for more of something leaves what lies there where it lies.
+- **A floor for every tree** (`floorUnder`): what each of `webgpu-trees`' species lets fall, on the soil it likes, for one tree or several that stand together.
+- **Weather** in the recipe: `wet`, `water` (standing in the hollows), `snow`, `frost`.
+- **To draw it:** `groundTextures(scan).maps` for any three.js material; `seeGround()` for a floor looked at from near by, where the eye follows its true relief and the sun throws shadows within it; `layGrounds([a, b, c])` for a landscape, where grounds meet along their own leaves and stones.
+- **To take it elsewhere:** `groundMaps(scan)` gives colour, normal, height (16 bits), roughness and occlusion as PNG files, `groundGlb(scan)` a slab with its relief, `zipOf(files)` one file of them all.
+- **Without a page:** `makeGround(recipe, pictures, options)` is plain arithmetic and runs in Node too, given the pictures as pixels.
+
+`pnpm dev`, then `/lab/ground.html`, is all of it with sliders.
+
 ## Levels of detail
 
 `detail` (and `biome.setDetail()`, at any time) takes the name of a level or changes to one: `createBiome({ detail: "medium" })`, `createBiome({ detail: { preset: "low", grass: { amount: 0.7 } } })`. The place is the same at each; what changes is how far twigs, grass and plants are drawn in full, and what the light and the finished picture get.

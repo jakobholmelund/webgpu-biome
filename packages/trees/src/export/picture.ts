@@ -114,14 +114,42 @@ async function deflated(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+/** A picture for `writePng`: its rows from the top, `channels` numbers a point, a byte each or two. */
+export interface PngPicture {
+  width: number;
+  height: number;
+  /** 1 grey, 3 colour, 4 colour and alpha. */
+  channels: 1 | 3 | 4;
+  data: Uint8Array | Uint8ClampedArray | Uint16Array;
+}
+
+/** A picture as a PNG file: 8 bits a number, or 16 if it is kept in a `Uint16Array` (a height map's). */
+export async function writePng(p: PngPicture): Promise<Uint8Array> {
+  const deep = p.data instanceof Uint16Array, n = p.channels * (deep ? 2 : 1), row = p.width * n;
+  if (p.data.length !== p.width * p.height * p.channels) throw new Error(`writePng: ${p.data.length} numbers for ${p.width} by ${p.height} of ${p.channels}`);
+  return pngOf(p.width, p.height, n, deep ? 16 : 8, p.channels === 1 ? 0 : p.channels === 3 ? 2 : 6, (y, line) => {
+    const from = y * p.width * p.channels;
+    if (!deep) line.set(p.data.subarray(from, from + row) as Uint8Array);
+    else for (let i = 0; i < p.width * p.channels; i++) { const v = p.data[from + i]; line[i * 2] = v >> 8; line[i * 2 + 1] = v & 255; }
+  });
+}
+
 /** A picture as a PNG file; without its alpha unless `alpha`. */
 export async function encodePng(p: Pixels, alpha = false): Promise<Uint8Array> {
-  const n = alpha ? 4 : 3, row = p.width * n;
-  const raw = new Uint8Array((row + 1) * p.height);
+  const n = alpha ? 4 : 3;
+  return pngOf(p.width, p.height, n, 8, alpha ? 6 : 2, (y, line) => {
+    for (let x = 0; x < p.width; x++) for (let k = 0; k < n; k++) line[x * n + k] = p.data[(y * p.width + x) * 4 + k];
+  });
+}
+
+/** `n`: bytes a point. `read` fills a row. */
+async function pngOf(width: number, height: number, n: number, depth: 8 | 16, kind: 0 | 2 | 6, read: (y: number, line: Uint8Array) => void): Promise<Uint8Array> {
+  const row = width * n;
+  const raw = new Uint8Array((row + 1) * height);
   let before = new Uint8Array(row), line = new Uint8Array(row);
   const tried = Array.from({ length: 5 }, () => new Uint8Array(row));
-  for (let y = 0; y < p.height; y++) {
-    for (let x = 0; x < p.width; x++) for (let k = 0; k < n; k++) line[x * n + k] = p.data[(y * p.width + x) * 4 + k];
+  for (let y = 0; y < height; y++) {
+    read(y, line);
     // (Each row by whichever of PNG's five ways leaves the least of it.)
     let best = 0, least = Infinity;
     for (let f = 0; f < 5; f++) {
@@ -149,10 +177,10 @@ export async function encodePng(p: Pixels, alpha = false): Promise<Uint8Array> {
   }
   const head = new Uint8Array(13);
   const hv = new DataView(head.buffer);
-  hv.setUint32(0, p.width);
-  hv.setUint32(4, p.height);
-  head[8] = 8;
-  head[9] = alpha ? 6 : 2;
+  hv.setUint32(0, width);
+  hv.setUint32(4, height);
+  head[8] = depth;
+  head[9] = kind;
   const parts: [string, Uint8Array][] = [["IHDR", head], ["IDAT", await deflated(raw)], ["IEND", new Uint8Array(0)]];
   const out = new Uint8Array(8 + parts.reduce((s, [, b]) => s + 12 + b.length, 0));
   out.set([137, 80, 78, 71, 13, 10, 26, 10]);

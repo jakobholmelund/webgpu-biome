@@ -39,6 +39,11 @@ export function scanMeanLuminance(albedo: Uint8Array, size: number, layers: numb
   return out;
 }
 
+/** Where a rock face's picture is (`ROCK_SCAN_IDS`): its colour, or its relief. For a host that draws with it itself. */
+export function rockPictureUrl(id: RockScanId, map: "albedo" | "normal"): string {
+  return assetUrlFor(id, map);
+}
+
 function assetUrlFor(id: RockScanId, kind: "albedo" | "normal"): string {
   switch (`${id}.${kind}`) {
     case "granite.albedo":

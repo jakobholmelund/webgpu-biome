@@ -123,6 +123,7 @@ export {
   barkSet,
   bloomShare,
   checkScanLook,
+  leafPictureUrl,
   leafSet,
   scanLookOf,
 } from "./scans.ts";
@@ -215,4 +216,6 @@ export {
   evalSggxProjectedArea,
   speciesSggxParams,
 } from "./sggx.ts";
+export { type GlbMaterial, type GlbNode, type GlbPicture, type GlbPrimitive, type GlbScene, writeGlb } from "./export/glb.ts";
+export { type PngPicture, writePng } from "./export/picture.ts";
 export { FILM_LEVELS, GAME_LEVELS, type ScanPictures, type TreeGlb, type TreeGlbLevel, type TreeGlbOptions, exportTreeGlb } from "./export/treeGlb.ts";

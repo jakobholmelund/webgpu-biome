@@ -32,6 +32,7 @@ export {
   clearRockCaches,
   loadRockScanArrays,
   makePlaceholderRockArrays,
+  rockPictureUrl,
 } from "./scans.ts";
 export {
   ROCK_STRIDE,

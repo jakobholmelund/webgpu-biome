@@ -6,10 +6,13 @@
 //   const scans = await loadGroundScans();
 //   const at = scans.lay({ xz, share: [litter, needles, moss, path, thatch, shore, soil], noise });
 //   material.colorNode = at.color.mul(light(at.normal)).mul(at.open);
+//
+// Or grounds of your own, made by a `GroundMaker`: `layGrounds([meadow, path, scree])`, as many as you like.
 
 import * as THREE from "three/webgpu";
 import { dFdx, dFdy, dot, float, floor, fract, int, max, mix, normalize, pow, select, sin, smoothstep, sqrt, texture, vec2, vec3 } from "three/tsl";
 import { freedOnceUploaded } from "./floor-scans.ts";
+import { type GroundScan, packLayer } from "./ground-maker/finish.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -45,7 +48,7 @@ async function texels(url: URL, size: number, into: Uint8Array): Promise<void> {
 export interface GroundLay {
   /** The place (m). */
   xz: Vec2;
-  /** How much of each layer lies there, in the order of `GROUND_LAYERS`: 0 none, 1 all it can. They need not add up to one. */
+  /** How much of each layer lies there, in the order of `GROUND_LAYERS` (or of what `layGrounds` was given): 0 none, 1 all it can. They need not add up to one. */
   share: readonly Float[];
   /** Any tileable noise with four unlike channels (`noiseTexture()` of webgpu-stage). */
   noise: THREE.Texture;
@@ -79,8 +82,27 @@ export async function loadGroundScans(size = 1024): Promise<GroundScans> {
   const n = GROUND_LAYERS.length, bytes = size * size * 4;
   const data = [new Uint8Array(bytes * n), new Uint8Array(bytes * n)];
   await Promise.all(GROUND_LAYERS.flatMap((id, i) => urls[id].map((url, k) => texels(url, size, data[k].subarray(i * bytes, (i + 1) * bytes)))));
+  return layersOf(data, size, GROUND_LAYERS.map((id) => TILE[id]));
+}
+
+/**
+ * Grounds of your own as such layers, laid into each other by their heights: made ones (`GroundMaker`), or ones from
+ * photographs. All must have as many points a side; each keeps its own width.
+ */
+export function layGrounds(scans: readonly GroundScan[]): GroundScans {
+  const size = scans[0]?.n ?? 0, bytes = size * size * 4;
+  if (!size) throw new Error("ground: no grounds to lay");
+  if (scans.some((s) => s.n !== size)) throw new Error(`ground: layers of ${[...new Set(scans.map((s) => s.n))].join(" and ")} points a side cannot lie in one texture: make them alike`);
+  const data = [new Uint8Array(bytes * scans.length), new Uint8Array(bytes * scans.length)];
+  scans.forEach((s, i) => { const { albedo, normal } = packLayer(s); data[0].set(albedo, i * bytes); data[1].set(normal, i * bytes); });
+  return layersOf(data, size, scans.map((s) => s.size));
+}
+
+/** `data`: what `GroundScans.albedo` and `.normal` hold, a layer after the other; `wide`: how wide each lies (m). */
+function layersOf(data: Uint8Array[], size: number, wide: readonly number[]): GroundScans {
+  const n = wide.length;
   const [albedo, normal] = data.map((d) => {
-    const t = new THREE.DataArrayTexture(d, size, size, n);
+    const t = new THREE.DataArrayTexture(d as Uint8Array<ArrayBuffer>, size, size, n);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter;
     t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -89,7 +111,7 @@ export async function loadGroundScans(size = 1024): Promise<GroundScans> {
     t.needsUpdate = true;
     return freedOnceUploaded(t);
   });
-  const tiles = GROUND_LAYERS.map((id) => 1 / TILE[id]);
+  const tiles = wide.map((w) => 1 / w);
   /** The layer's own scale, by its number. */
   const scaleOf = (layer: Float): Float => tiles.reduceRight<Float>((rest, s, i) => (i === tiles.length - 1 ? float(s) : select(layer.lessThan(i + 0.5), float(s), rest)), float(tiles[0]));
 
