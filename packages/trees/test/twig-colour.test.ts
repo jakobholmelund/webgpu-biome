@@ -1,0 +1,100 @@
+// Thin branches and the leaves over them, as the shaders draw them. Two faults are held off here: every species' thin
+// branches were one near black on wood up to 22 cm across, dark wires before a beech's or an oak's pale limbs; and in
+// the game's look a mass of leaves, drawn as a flat picture at the middle of its ball, let every twig in the ball's
+// near half show over it. The painted look keeps both as they were: its pictures were approved with them.
+//
+//   node --test test/twig-colour.test.ts
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three/webgpu";
+import { type TreeLook, createTrees } from "../src/index.ts";
+import { SCAN_LOOKS, checkScanLook, twigOf } from "../src/scans.ts";
+import { ALL_SPECIES } from "../src/species.ts";
+
+const luminance = (hex: string) => {
+  const c = new THREE.Color(hex);
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+};
+
+test("a thin branch has its bark's colour, or its species' own", () => {
+  for (const [name, look] of Object.entries(SCAN_LOOKS)) {
+    const twig = twigOf(look);
+    assert.ok(twig.from > 0 && twig.from < twig.to, `${name}: from ${twig.from} to ${twig.to}`);
+    assert.equal(twig.color, look.twigColor ?? null, name);
+  }
+  // Two to six centimetres through is a branch in its bark: no species' twig colour climbs its limbs.
+  assert.equal(twigOf(SCAN_LOOKS.Beech).color, null);
+  assert.equal(twigOf(SCAN_LOOKS.Beech).to, 0.028);
+  // A birch's are dark under its white trunk, and on a little thicker wood.
+  const birch = twigOf(SCAN_LOOKS["Silver birch"]);
+  assert.equal(birch.to, 0.04);
+  assert.ok(luminance(birch.color!) < 0.1 * luminance(ALL_SPECIES.find((s) => s.name === "Silver birch")!.barkColor));
+});
+
+test("a look's twig colour and thickness are checked", () => {
+  assert.deepEqual(checkScanLook({ twigColor: "#4a3832", twigCm: 8 }), []);
+  for (const twigCm of [0, -2, 61, Number.NaN, "8"]) assert.ok(checkScanLook({ twigCm } as never).length > 0, String(twigCm));
+});
+
+/** The shaders of a look's trees, by the mesh's name: built, not run. */
+function shadersOf(look: TreeLook): Map<string, string> {
+  Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
+  (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
+  const renderer = new THREE.WebGPURenderer({ reversedDepthBuffer: true }) as THREE.WebGPURenderer & Record<string, unknown>;
+  renderer._initialized = true;
+  renderer.hasFeature = () => false;
+  renderer._bindings = { getSharedBindGroup: (b: unknown) => b };
+  Object.assign(renderer.backend, { renderer, isWebGPUBackend: true, hasFeature: () => false, isStandardDerivatives: () => true, getMaxAnisotropy: () => 1 });
+  renderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 720);
+  for (const k of ["clear", "copyTextureToTexture", "compute", "render"]) (renderer as Record<string, unknown>)[k] = () => {};
+  const species = ["Oak", "Silver birch"].map((n) => ALL_SPECIES.find((s) => s.name === n)!);
+  const trees = createTrees({
+    species,
+    look,
+    scans: false,
+    variants: { perSpecies: 1, buckets: 1 },
+    trees: species.map((s, i) => ({ x: i * 20, y: 0, z: -30, species: i, height: s.height * 0.4, crownRadius: s.crownRadius * 0.4, crownBase: s.crownBase * 0.4, trunkRadius: s.trunkRadius * 0.4 })),
+  } as never);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
+  scene.add(trees.object);
+  trees.update(renderer, camera, 0.5);
+  const out = new Map<string, string>();
+  for (const child of trees.object.children) {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !/^trees-(wood|dabs)-/.test(mesh.name)) continue;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; material: THREE.Material; context: Record<string, unknown>; vertexShader: string; fragmentShader: string; build(): void };
+    Object.assign(b, { scene, camera, material: mesh.material });
+    b.context.material = mesh.material;
+    b.build();
+    out.set(mesh.name, `${b.vertexShader}\n${b.fragmentShader}`);
+  }
+  trees.dispose();
+  return out;
+}
+
+const NEAR_BLACK = /vec3<f32>\( 0\.055, 0\.047, 0\.038 \)/;
+const TO_22_CM = /0\.03, 0\.11/;
+
+test("the game's and the realistic look draw thin branches in their bark, the painted ones as they were", () => {
+  for (const [look, own] of [["stylized", true], ["real", true], ["painterly", false], ["sculpted", false]] as const) {
+    const wood = [...shadersOf(look)].filter(([name]) => name.startsWith("trees-wood-"));
+    assert.ok(wood.length >= 2, `${look}: ${wood.length} tiers of wood`);
+    for (const [name, code] of wood) {
+      assert.equal(TO_22_CM.test(code), !own, `${look} ${name}: the near black up to 22 cm`);
+      assert.equal(NEAR_BLACK.test(code), !own, `${look} ${name}: near black`);
+      assert.equal(/0\.78/.test(code), own, `${look} ${name}: its own bark, a little darker`);
+    }
+  }
+});
+
+test("in the game's look a mass of leaves is drawn at the near side of its ball, in every tier", () => {
+  // (The projection's corner says whether the camera has a vanishing point: only this asks for it.)
+  const LEVEL = /cameraProjectionMatrix \* vec4<f32>\( 0\.0, 0\.0, 0\.0, 1\.0 \)/;
+  for (const [look, front] of [["stylized", true], ["painterly", false], ["sculpted", false]] as const) {
+    const dabs = [...shadersOf(look)].filter(([name]) => name.startsWith("trees-dabs-"));
+    assert.ok(dabs.length >= 2, `${look}: ${dabs.length} tiers of leaves`);
+    for (const [name, code] of dabs) assert.equal(LEVEL.test(code), front, `${look} ${name}`);
+  }
+});

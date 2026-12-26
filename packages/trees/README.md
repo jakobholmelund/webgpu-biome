@@ -1535,9 +1535,15 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   at two sizes, and a foot's own colour lightens up the stem as it gives way,
   so a birch's foot is black and rough at the ground and greys into white
   plates, not a black sock. A birch's white tile has black diamond fissures
-  laid into it by the build (`fissures`), where the picture had none. Twigs
-  stay a twig's dark grey-brown. Only the near tier's wood wears the
-  photographs; further off the bark is drawn as before, in the colours they
+  laid into it by the build (`fissures`), where the picture had none. A thin
+  branch keeps its own tree's bark, smoother, and a fifth darker at its
+  thinnest (`scans.ts` `twigOf`; so too in the `stylized` look): one near
+  black served every species on wood up to 22 cm across, and a beech's or an
+  oak's thin branches stood before its pale limbs like wires. A species whose
+  thin branches have another colour says so (`twigColor`, `twigCm`): a
+  birch's are a dark purple brown under its white, until they are some 8 cm
+  through. The painterly and sculpted looks keep the near black. Only the
+  near tier's wood wears the photographs; further off the bark is drawn as before, in the colours they
   have close to (a foot's, an upper bark's), so a pine's copper does not go
   grey-brown as it passes from near to mid.
 - **Leaves** are a sheet of single leaves a species wears, cut from a scan

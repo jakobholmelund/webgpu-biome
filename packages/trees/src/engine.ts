@@ -67,7 +67,7 @@ import {
 } from "./cooked.ts";
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
-import { BARK_SIZE, type LeafSet, type ScanLook, type ScanSource, barkSet, clearScanCache, bloomShare, leafSet, loadBark, loadLeaves, flowerColorCode, nearCardHalf, scanLookOf, scanSource, upperColorCode } from "./scans.ts";
+import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
@@ -2556,6 +2556,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const setup = resolveFoliageSetup(options);
   const isCambium = !setup.shared && options.growthModel === "cambium";
   const { look, real, scanOpts, scanned, source, useShootPads, foliageLook, detailFor, bakedPineConfig, bakedPineEnabled, useCambiumTwigs, lobed } = setup;
+  /** Thin branches in their own tree's bark (`TWIG_DIM`), not in the painterly and sculpted looks' near black. */
+  const twigsOwnBark = look === "stylized" || real;
   let looks = species.map(foliageLook);
   const activeTwigs = cap > 0 && V > 0 && (!!cookedGeom?.cambiumReal || hasTwigAssets(setup, grown));
   const activeCambiumTwigs = useCambiumTwigs && activeTwigs;
@@ -2706,8 +2708,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       speciesData.set([Math.max(0, lower), upper >= 0 ? upper : Math.max(0, lower), up && upper >= 0 ? up.from : 9, up && upper >= 0 ? up.to : 10, leafRowOf.get(i) ?? 0, sl.barkScale ?? 1, up?.scale ?? 1, upperColorCode(sl), foot?.r ?? 0, foot?.g ?? 0, foot?.b ?? 0, foot ? 1 : 0], (i * SPECIES_ROWS + 4) * 4);
       const ph = evalTreeSpeciesPhenology(s, bloomAt.leafDay);
       const bark = linear(s.barkColor);
-      const twig = scanned && sl.twigColor ? linear(sl.twigColor) : null;
-      speciesData.set(twig ? [twig.r, twig.g, twig.b, 1] : [0, 0, 0, 0], (i * SPECIES_ROWS + 10) * 4);
+      // (Its thin branches' own colour, and the radius they have it to: none, their bark's.)
+      const ownTwig = twigOf(sl);
+      const twig = twigsOwnBark && ownTwig.color ? linear(ownTwig.color) : null;
+      speciesData.set(twig ? [twig.r, twig.g, twig.b, ownTwig.to] : [0, 0, 0, 0], (i * SPECIES_ROWS + 10) * 4);
       // (Leaf area per cubic metre of crown, about 0.3 in an open crown to 1.4 in a dense one, half of it
       // facing any one way: Monsi and Saeki's extinction through a crown, with G = 0.5.)
       const k = 0.5 * (0.3 + (1 - s.openness) * 1.1);
@@ -4065,11 +4069,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return treeById(t, id);
   };
   type TreeRows = ReturnType<typeof treeOf>;
-  // Smooth young shoot bark gives way to fissured bark as the stem thickens.
-  // Species with their own shoot pigment keep it on the slender growth only.
-  const twigBarkShare = (radius: Float, custom: Float) =>
-    float(1).sub(smoothstep(mix(float(0.03), float(0.006), custom), mix(float(0.11), float(0.028), custom), radius));
-  const twigBarkColor = (pigment: Vec4) => mix(vec3(0.055, 0.047, 0.038), pigment.xyz, pigment.w);
+  /**
+   * How far a branch this thick has its twigs' colour and not its bark's (`pigment`: its species' row 10). One near
+   * black served every species on wood up to 22 cm across, and a beech's or an oak's thin branches stood before
+   * its pale limbs like wires; the painterly and sculpted looks keep it, their dark line round a crown's light.
+   */
+  const twigBarkShare = (radius: Float, pigment: Vec4): Float => {
+    if (!twigsOwnBark) return float(1).sub(smoothstep(float(0.03), float(0.11), radius));
+    const to = select(pigment.w.greaterThan(0), pigment.w, float(TWIG_TO));
+    return float(1).sub(smoothstep(to.mul(TWIG_FROM), to, radius));
+  };
+  const TWIG_LINE = vec3(0.055, 0.047, 0.038);
+  /** A thin branch's colour: its species' own, else its bark's (`bark`), a little darker (none given: the near black, which a spray's wood takes a part of). */
+  const twigBarkColor = (pigment: Vec4, bark?: Vec3): Vec3 =>
+    select(pigment.w.greaterThan(0), pigment.xyz, twigsOwnBark && bark ? bark.mul(TWIG_DIM) : TWIG_LINE);
+  /** ... and how much of it shows at its thinnest. */
+  const TWIG_FULL = twigsOwnBark ? 1 : 0.85;
 
   // Share the draw-list cutoff with the foliage and its supporting wood. A zero
   // range belongs to a variant that only draws the ordinary cards.
@@ -4977,7 +4992,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         albedo = select(aOffset.w.equal(CONE_ORGAN), coneTint, albedo);
         const twig = mix(T.srow(1).xyz, vec3(0.18, 0.11, 0.055), float(0.54));
         const twigPigment = T.srow(10);
-        const twigTint = mix(mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69)), twigPigment.xyz, twigPigment.w);
+        const twigTint = select(twigPigment.w.greaterThan(0), twigPigment.xyz, mix(twig, vec3(0.27, 0.145, 0.070), fresh.mul(0.69)));
         const budTint = mix(vec3(0.19, 0.063, 0.022), vec3(0.54, 0.29, 0.10), clamp(aDab.x.sub(1), 0, 1));
         albedo = select(aOffset.w.equal(SHOOT_WOOD), select(aDab.x.greaterThan(1), budTint, twigTint), albedo);
       }
@@ -5883,7 +5898,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const retoned = isCambium
         ? mix(albedo, albedo.mul(target).div(max(L0.xyz, vec3(0.02))), mix(float(0.26), float(0.32), upSoft))
         : albedo.mul(target).div(max(L0.xyz, vec3(0.005)));
-      const tintedLive = mix(retoned, target, float(1).sub(uBarkOn)).mul(vInfo.y);
+      // (A thin branch's in its twigs' colour, with half its bark's own grain: the mean of the bark drawn here.)
+      const light = vec3(0.2126, 0.7152, 0.0722);
+      const barkMean = isCambium ? mix(L0.xyz, target, mix(float(0.26), float(0.32), upSoft)) : target;
+      const ownTone = clamp(dot(albedo, light).div(max(dot(L0.xyz, light), float(0.01))), 0.45, 1.7);
+      const twigSkin = twigBarkColor(speciesR.element(sp.add(10)), barkMean).mul(mix(float(1), ownTone, uBarkOn.mul(0.5)));
+      const tintedLive = mix(mix(retoned, target, float(1).sub(uBarkOn)), twigSkin, vGeo.w.mul(TWIG_FULL)).mul(vInfo.y);
       const tinted = mix(tintedLive, vec3(0.45, 0.43, 0.39).mul(vInfo.y), isDeadStub);
       const relief = (nt: Vec4, across: Vec3): Vec3 => {
         const x = nt.r.mul(2).sub(1);
@@ -5917,9 +5937,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const barkSpec = pow(max(dot(n, halfDir), float(0)), float(14)).mul(0.045).mul(uBarkOn).mul(effWoodSun).mul(vLight.y).mul(vLight.z);
         lit = lit.add(uSunTint.mul(barkSpec));
       }
-      const twigPigment = speciesR.element(sp.add(10));
-      const twigCol = twigBarkColor(twigPigment).mul(vInfo.y).mul(wetMul).mul(uShadeTint.mul(vLight.x.mul(cbVolSkyMul)).add(sunOf(e)));
-      lit = mix(lit, twigCol, vGeo.w.mul(0.85));
       const patch = sin(round.mul(7).add(alongW.mul(4.3))).mul(sin(round.mul(4).sub(alongW.mul(6.1)))).mul(0.22).add(sin(alongW.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(alongW.mul(27.1)))).mul(0.16)).add(0.5);
       const mossHere = smoothstep(float(1).sub(vMossRaw.w), float(1.18).sub(vMossRaw.w), patch.mul(0.55).add(float(1).sub(height).mul(0.45)));
       lit = mix(lit, vMossRaw.xyz.mul(patch.mul(0.5).add(0.75)).mul(skyLight.add(sunOf(e))), mossHere);
@@ -6162,7 +6179,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const pale = bark.w.mul(smoothstep(float(0.05), float(0.5), surface.y.div(T.r1.x)));
     const thick = rEff;
     const twigPigment = T.srow(10);
-    const twig = twigBarkShare(thick, twigPigment.w);
+    const twig = twigBarkShare(thick, twigPigment);
     // (Fresh trimmed bases #b8a27a, old boots #8a6f52: MORPHOLOGY.md.)
     const basesCol = mix(vec3(0.48, 0.37, 0.2), vec3(0.25, 0.16, 0.085), boots);
     // (Realistic, its foot's own colour and, up the stem, its upper bark's, where it has them, as its photographs
@@ -6184,7 +6201,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const footOrBark = select(S6w.w.greaterThan(0.5), footed, barkCol);
       barkCol = select(code.greaterThan(0.5), mix(footOrBark, pow(max(vec3(r, g, b), vec3(0)).div(255), vec3(2.2)), along), footOrBark);
     }
-    const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment, barkCol), twig.mul(TWIG_FULL)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
     const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
     const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
     const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
@@ -6310,7 +6327,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // the photographs come, the bark is drawn as without them.)
     if (scanned && t === 0 && scannedFrame) {
       const vE = varying(nWorld, "vWoodE");
-      const vR = varying(radialDirWorld, "vWoodR");
+      // (A ribbon's sides both point along it, and the photograph wrapped round it was drawn out across: it is wrapped
+      // by the way it faces, as the round twig it stands for is.)
+      const vR = varying(normalize(mix(radialDirWorld, nWorld, ribbon)), "vWoodR");
       const vU = varying(scannedFrame.uDir, "vWoodU");
       const vD = varying(scannedFrame.dDir, "vWoodD");
       const vGeo = varying(vec4(scannedFrame.rBark, scannedFrame.alongW, scannedFrame.upper, twig), "vWoodGeo");
@@ -7602,7 +7621,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const S1 = speciesR.element(sp.add(1));
       const pale = S1.w.mul(smoothstep(float(0.05), float(0.5), pVar.y.div(max(vrow0.x, float(0.1)))));
       const twigPigment = speciesR.element(sp.add(10));
-      const twig = twigBarkShare(aRadial.w, twigPigment.w);
+      const twig = twigBarkShare(aRadial.w, twigPigment);
       const deadStub = step(float(3.5), aWood.w);
       const special = step(float(1.5), aWood.w).mul(float(1).sub(deadStub));
       const boots = step(float(2.5), aWood.w).mul(float(1).sub(deadStub));
@@ -7611,7 +7630,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const S4b = speciesR.element(sp.add(4));
       const upB = smoothstep(S4b.z, S4b.w, pVar.y.div(max(vrow0.x, float(0.1))));
       const barkCol = farBark(S4b, upB, flatBark);
-      const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment), twig.mul(0.85)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(float(0.9).add(aWood.z.mul(0.2)));
+      const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment, barkCol), twig.mul(TWIG_FULL)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(float(0.9).add(aWood.z.mul(0.2)));
       const vCol = varying(albedo, "vBakeWoodCol");
       setupMrt(m, proj.vFrag, proj.vBounds, vCol, float(1), proj.vNorm, proj.vInfo);
       addBakePiece(woodSets[0], m);
