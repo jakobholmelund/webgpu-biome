@@ -77,10 +77,11 @@ const cinders: GroundRecipe = {
 const mud: GroundRecipe = { ...GROUND_RECIPES.crackedMud, id: "washMud", bed: { ...GROUND_RECIPES.crackedMud.bed, tone: "#965f43", tone2: "#ab7657" } };
 
 // ---- Rock ----
-const R = SCANNED_DESERT as Readonly<Record<string, ScannedAsset>>;
-const has = (...names: string[]) => names.map((n) => R[n]).filter((a) => a !== undefined);
-const LEDGES = has("sandstoneLedge", "sandstoneBlock"), BOULDERS = has("sandstoneBoulder", "sandstoneBlock", "sandstoneStone"), TOWERS = has("sandstoneHoodoo"), CRUMBS = has("sandstoneSlabs", "sandstoneRubble");
-const COLUMNS = has("basaltColumns"), FALLEN = has("basaltColumnFallen", "basaltColumnFallen", "lavaBlock", "obsidianChunk"), LAVA = has("lavaBlock", "lavaRope"), CINDERS = has("lavaCinders");
+const R = SCANNED_DESERT;
+const LEDGES: ScannedAsset[] = [R.sandstoneLedge, R.sandstoneBlock], BOULDERS: ScannedAsset[] = [R.sandstoneBoulder, R.sandstoneBlock, R.sandstoneStone], CRUMBS: ScannedAsset[] = [R.sandstoneSlabs, R.sandstoneRubble];
+const FALLEN: ScannedAsset[] = [R.basaltColumnFallen, R.basaltColumnFallen, R.lavaBlock, R.obsidianChunk], LAVA: ScannedAsset[] = [R.lavaBlock, R.lavaRope];
+/** What wind has left standing on the crests, x, z, size and turn: few, for they are all of one shape, and no two of a size or turned alike. */
+const TOWERS = [[-37, -21, 1.9, 0.5], [-33.5, -29, 1.05, 2.8], [35, -45, 1.4, 4.4]] as const;
 
 function layStones(): ScannedPlacement[] {
   const all: ScannedPlacement[] = [], area = { x0: -SIDE / 2 + 20, z0: -SIDE / 2 + 20, width: SIDE - 40, depth: SIDE - 40 };
@@ -93,14 +94,13 @@ function layStones(): ScannedPlacement[] {
     const yaw = Math.atan2(-gz, -gx) + Math.PI / 2 + (roll() - 0.5) * 0.7, scale = 1.05 + 1.15 * roll() * k;
     return scannedGroup({ x, z, main: pick(LEDGES, roll), scale, yaw, moss: 0, beside: BOULDERS, crumbs: CRUMBS, count: [Math.floor(roll() * 3), 2 + Math.floor(roll() * 4)], roll });
   } }));
-  // On its crest what wind has left standing.
-  if (TOWERS.length) all.push(...strewScanned({ ...area, spacing: 11, seed: 5, at: (x, z, roll) => (ridge(x, z) > 0.62 && roll() < 0.65 ? { x, z, asset: pick(TOWERS, roll), scale: 1 + 0.9 * roll(), seed: roll(), moss: 0, follow: 0.1 } : null) }));
+  for (const [x, z, scale, yaw] of TOWERS) all.push({ x, z, asset: R.sandstoneHoodoo, scale, yaw, seed: yaw / 7, moss: 0, follow: 0.1 });
   // Out on the flat a boulder here and there, thicker toward the ridge.
   all.push(...strewScanned({ ...area, spacing: 10, seed: 8, at: (x, z, roll) => {
     if (roll() > 0.1 + 0.5 * smooth(0.02, 0.3, ridge(x, z)) || !free(x, z, 1.8) || flow(x, z) > -5) return null;
     return scannedGroup({ x, z, main: pick(BOULDERS, roll), scale: 0.4 + 0.95 * roll() ** 1.6, moss: 0, beside: BOULDERS, crumbs: CRUMBS, count: [Math.floor(roll() * 3), Math.floor(roll() * 5)], roll });
   } }));
-  if (CRUMBS.length) all.push(...strewScanned({ ...area, spacing: 3.2, seed: 14, at: (x, z, roll) => (roll() < 0.1 + 0.55 * smooth(0.05, 0.4, ridge(x, z)) && washAt(x, z) < 0 && flow(x, z) < -4 ? { x, z, asset: pick(CRUMBS, roll), scale: 0.7 + 0.8 * roll(), seed: roll(), moss: 0, sink: 0.02 * roll() } : null) }));
+  all.push(...strewScanned({ ...area, spacing: 3.2, seed: 14, at: (x, z, roll) => (roll() < 0.1 + 0.55 * smooth(0.05, 0.4, ridge(x, z)) && washAt(x, z) < 0 && flow(x, z) < -4 ? { x, z, asset: pick(CRUMBS, roll), scale: 0.7 + 0.8 * roll(), seed: roll(), moss: 0, sink: 0.02 * roll() } : null) }));
   // The black flow: columns shoulder to shoulder all along its wall, what has fallen from it at the foot, blown lumps on top.
   const roll = dice(77);
   // (A row at the foot of the wall, and one in its rim whose heads alone look out: seen from below, stone ends it and not earth.)
@@ -111,7 +111,7 @@ function layStones(): ScannedPlacement[] {
     if (Math.hypot(x - last[0], z - last[1]) < apart) continue;
     last = [x, z];
     // (The tall side of the picture's own group stands to the back, against the flow.)
-    const scale = 1.32 + 0.34 * roll(), asset = pick(COLUMNS, roll);
+    const scale = 1.32 + 0.34 * roll(), asset = R.basaltColumns;
     all.push({ x, z, asset, scale, yaw: u + Math.PI + 0.757 + (roll() - 0.5) * 0.7, seed: roll(), moss: 0, sink: rim ? asset.bounds.top * scale - 0.45 - 0.95 * roll() : 0.25 + 0.5 * roll(), follow: 0 });
     if (!rim) for (let k = 0; k < 4; k++) if (roll() < 0.6) {
       const d = r + 2.4 + 3.6 * roll() ** 1.6, b = u + (roll() - 0.5) * 0.2;
@@ -122,7 +122,7 @@ function layStones(): ScannedPlacement[] {
     if (flow(x, z) < 3.4 || roll() > 0.5) return null;
     return { x, z, asset: pick(LAVA, roll), scale: 0.6 + 0.9 * roll(), seed: roll(), moss: 0 };
   } }));
-  if (CINDERS.length) all.push(...strewScanned({ ...area, spacing: 2, seed: 22, at: (x, z, roll) => (roll() < 0.6 * smooth(-7, -1, flow(x, z)) ? { x, z, asset: pick(CINDERS, roll), scale: 0.8 + 0.6 * roll(), seed: roll(), moss: 0 } : null) }));
+  all.push(...strewScanned({ ...area, spacing: 2, seed: 22, at: (x, z, roll) => (roll() < 0.6 * smooth(-7, -1, flow(x, z)) ? { x, z, asset: R.lavaCinders, scale: 0.8 + 0.6 * roll(), seed: roll(), moss: 0 } : null) }));
   return all;
 }
 
