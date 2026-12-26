@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   }
   const canvas = document.querySelector("canvas")!;
   // Reversed depth keeps distant leaves and stones from flickering (see the trees README).
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, reversedDepthBuffer: true });
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false, reversedDepthBuffer: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();

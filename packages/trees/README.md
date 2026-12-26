@@ -45,6 +45,10 @@ trees.update(renderer, camera, timeSeconds);
   distance. In the lab's grove, 1609 pixels flickering over a dozen frames
   became 191 (scattered edge pixels), and the near plane no longer matters.
   `update` says so once on the console if it is not.
+- **Its canvas should be opaque** (`alpha: false`). A twig thinner than a dot
+  is drawn a dot wide and that much see-through; on a canvas that keeps its
+  alpha, which is three's default, the page behind shows through it, and thin
+  wood and the edges of leaves stand pale before the crown.
 - **A tree on the ground** is a place and the four numbers a survey
   measures of it: height, crown radius, the height of its crown's base, its
   trunk's radius (all optional; left out, they are its species'). A yaw and

@@ -99,6 +99,7 @@ One lady fern on your terrain, in a scene you already have. [examples/ferns-on-a
 ```ts
 import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
 
+// (Make the renderer with `alpha: false`: on a see-through canvas, three's default, the page shows through the leaves' edges.)
 // Your terrain's height, on the CPU (to place the plant) and in TSL (with its normal, to stand and lean on).
 const groundAt = (x: number, z: number) => -0.12 * z;
 const species = [FLORA_SPECIES.ladyFern]; // FLORA_SPECIES has all 83; ALL_FLORA_SPECIES lists the 28 of the biomes, HERB_FLORA_SPECIES the 55 others
