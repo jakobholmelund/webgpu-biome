@@ -64,22 +64,23 @@ function cutout(name) {
   return Object.assign(cut, { buf, back, hues: {} });
 }
 
-/** The same cut by the backdrop's hue and not by its lightness, for a thing whose own colour leans `own` of the way (0 to 1) to that hue. */
-function byHue(c, own) {
-  if (c.hues[own]) return c.hues[own];
+/** The same cut by the backdrop's hue and not by its lightness, for a thing whose own colour leans `own` of the way (0 to 1) to that hue; `thin`: cut closer. */
+function byHue(c, own, thin) {
+  const key = `${own} ${thin}`;
+  if (c.hues[key]) return c.hues[key];
   const { buf, back } = c, n = c.alpha.length, m = (back[0] + back[1] + back[2]) / 3, way = back.map((v) => v - m), size = way[0] ** 2 + way[1] ** 2 + way[2] ** 2, rgb = new Float32Array(n * 3), alpha = new Float32Array(n);
   for (let k = 0; k < n; k++) {
     const p = [buf[k * 3] / 255, buf[k * 3 + 1] / 255, buf[k * 3 + 2] / 255], most = Math.max(...p, 0.02), leans = (p[0] * way[0] + p[1] * way[1] + p[2] * way[2]) / (size * most), much = clamp01((leans - own) / (0.86 - own));
-    alpha[k] = clamp01((0.9 - much) / 0.6);
+    alpha[k] = clamp01(((thin ? 0.75 : 0.9) - much) / 0.6);
     for (let q = 0; q < 3; q++) rgb[k * 3 + q] = toLinear(clamp01((p[q] - much * most * back[q]) / Math.max(0.3, 1 - much)));
   }
-  return (c.hues[own] = { rgb, alpha });
+  return (c.hues[key] = { rgb, alpha });
 }
 
 /** One piece at its size on the sheet: linear colour spread out under the clear parts, and alpha. */
 function piece([name, raw, part, [, , w, h], opt]) {
   // (`grey`: a grey, dusty or violet thing is cut by the backdrop's hue; by its lightness a middling grey is taken for something half clear.)
-  const whole = cutout(raw), c = !whole || opt.grey === undefined ? whole : { ...whole, ...byHue(whole, opt.grey) };
+  const whole = cutout(raw), c = !whole || opt.grey === undefined ? whole : { ...whole, ...byHue(whole, opt.grey, !!opt.thin) };
   if (!c) return null;
   const { W, Q } = c, boxes = part === "all" ? c.all : [c.parts[part]];
   if (!boxes[0]) throw new Error(`${name}: ${raw} has ${c.parts.length} parts, no part ${part}`);
@@ -123,7 +124,8 @@ function piece([name, raw, part, [, , w, h], opt]) {
   // the rim's, so that nothing shows where a texel is half clear. (A stalk too thin to have a whole middle keeps its own.)
   const near = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
   const full = (i, j) => i < 0 || j < 0 || i >= w || j >= h || alpha[j * w + i] > 0.96;
-  const known = Float32Array.from(alpha, (_, o) => (near.every(([di, dj]) => full((o % w) + di, ((o / w) | 0) + dj)) && alpha[o] > 0.96 ? 1 : 0));
+  // (`thin`: twigs have hardly a texel with whole ones all round it, so there each keeps its own colour.)
+  const known = Float32Array.from(alpha, (_, o) => ((opt.thin ? alpha[o] > 0.2 : near.every(([di, dj]) => full((o % w) + di, ((o / w) | 0) + dj)) && alpha[o] > 0.96) ? 1 : 0));
   for (let pass = 0; pass < 28; pass++) {
     if (pass === 3) for (let o = 0; o < w * h; o++) if (alpha[o] > 0.35) known[o] = 1;
     const was = known.slice();
