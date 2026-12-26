@@ -1,4 +1,5 @@
 // The pictures of the plants of the dry lands (packages/flora/src/herbs/dry.ts), for ../herbs.mjs. How a piece is written down: see base.mjs.
+// And `grey`: a grey, dusty or violet thing, cut out by the backdrop's hue and not by how light it is; the number is how far its own colour leans to that hue, 0 to 1.
 export const SHEETS = {
   dryRibs: [
     ["ribSaguaroA", "herb_dry_saguaro_ribs", 0, [0, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.1, 1.12, 1.08], cut: [0, 0.0215, 1, 0.9785] }],
@@ -10,7 +11,7 @@ export const SHEETS = {
     ["spinesSaguaro", "herb_dry_fringes", "all", [0, 0, 64, 512], { grey: 0.05, cut: [0.0035, 0.0532, 0.1282, 0.9468] }],
     ["columnSaguaro", "herb_dry_saguaro_far", "all", [64, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.62, 1.6, 1.6], cut: [0, 0.0036, 1, 0.9964] }],
     ["needlePale", "herb_dry_fringes", 0, [192, 0, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
-    ["needleRed", "herb_dry_fringes", 1, [224, 0, 32, 128], { strip: true, grey: 0.36, cut: [0, 0.02, 1, 0.98] }],
+    ["needleRed", "herb_dry_fringes", 1, [224, 0, 32, 128], { strip: true, grey: 0.36, tint: [0.74, 0.56, 0.5], cut: [0, 0.02, 1, 0.98] }],
   ],
   dryPads: [
     ["padOld", "herb_dry_pads", 0, [0, 0, 256, 256], { grey: 0.15 }],
@@ -47,15 +48,15 @@ export const SHEETS = {
     ["bellAloe", "herb_dry_aloe", 2, [0, 384, 64, 128], {}],
     ["stalkAloe", "herb_dry_aloe", 1, [64, 384, 64, 128], { strip: true, grey: 0.25, cut: [0, 0.565, 1, 0.67] }],
     ["headAloe", "herb_dry_aloe", 1, [128, 384, 128, 128], { cut: [0, 0, 1, 0.5456], tint: [1.12, 1.5, 1.6] }],
-    ["woolBarrel", "herb_dry_spines", "all", [384, 384, 64, 64], { fill: true, grey: 0.05, tint: [1, 1.04, 0.92], cut: [0.3773, 0.5353, 0.4116, 0.5835] }],
+    ["woolBarrel", "herb_dry_spines", "all", [384, 384, 64, 64], { fill: true, grey: 0.05, tint: [0.7, 0.94, 1.06], cut: [0.3773, 0.5353, 0.4116, 0.5835] }],
     ["stalkGreen", "herb_dry_fringes", 3, [448, 384, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
     ["stalkDry", "herb_dry_fringes", 4, [480, 384, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
   ],
   drySage: [
-    ["spraySageA", "herb_dry_sage", 1, [0, 0, 256, 256], { grey: 0.05, tint: [1.1, 1.14, 1.12] }],
-    ["spraySageB", "herb_dry_sage", 3, [256, 0, 256, 256], { grey: 0.05, tint: [1.1, 1.14, 1.12] }],
-    ["spraySageC", "herb_dry_sage", 0, [0, 256, 256, 256], { grey: 0.05, tint: [1.1, 1.14, 1.12] }],
-    ["spraySageFlower", "herb_dry_sage", 2, [256, 256, 256, 256], { grey: 0.05 }],
+    ["spraySageA", "herb_dry_sage", 1, [0, 0, 256, 256], { grey: 0.05, tint: [0.74, 0.88, 0.92] }],
+    ["spraySageB", "herb_dry_sage", 3, [256, 0, 256, 256], { grey: 0.05, tint: [0.72, 0.86, 0.9] }],
+    ["spraySageC", "herb_dry_sage", 0, [0, 256, 256, 256], { grey: 0.05, tint: [0.64, 0.79, 0.78] }],
+    ["spraySageFlower", "herb_dry_sage", 2, [256, 256, 256, 256], { grey: 0.05, tint: [0.84, 0.94, 0.88] }],
   ],
   dryLavender: [
     ["spikeLavenderA", "herb_dry_lavender", 0, [0, 0, 64, 256], { grey: 0.22, tint: [1.05, 1.06, 0.88] }],
@@ -70,8 +71,8 @@ export const SHEETS = {
     ["mastAgave", "herb_dry_barrel_skin", 2, [448, 0, 64, 512], { strip: true, grey: 0.2, cut: [0, 0.01, 1, 0.99] }],
   ],
   dryShrubs: [
-    ["leafBrittleA", "herb_dry_brittle", 1, [0, 0, 256, 256], { grey: 0.05, tint: [1.38, 1.31, 1.24] }],
-    ["leafBrittleB", "herb_dry_brittle", 2, [256, 0, 256, 256], { grey: 0.05, tint: [1.38, 1.31, 1.24] }],
+    ["leafBrittleA", "herb_dry_brittle", 1, [0, 0, 256, 256], { grey: 0.05, tint: [1.18, 1.15, 1.12] }],
+    ["leafBrittleB", "herb_dry_brittle", 2, [256, 0, 256, 256], { grey: 0.05, tint: [1.18, 1.15, 1.12] }],
     ["fanTumbleA", "herb_dry_tumble", 0, [0, 256, 256, 256], { grey: 0.1, tint: [0.88, 1.1, 1.08] }],
     ["fanTumbleB", "herb_dry_tumble", 1, [256, 256, 256, 256], { grey: 0.1, tint: [0.88, 1.1, 1.08] }],
   ],

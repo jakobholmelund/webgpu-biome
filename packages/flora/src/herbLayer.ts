@@ -298,7 +298,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const sunHere = (world?.sun ? world.sun(xz) : float(1)).mul(world?.sun3d ? world.sun3d(vAt, face) : float(1)).toConst(), sky = world?.sky ? world.sky(xz) : float(1), leafTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
         const wrap = select(isFlower, float(0.85), select(isStem.or(isLeaf).or(isWater), float(0.25), float(0.6))), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
         // (An upright leaf sees half the sky, and through it comes some of what falls on its other side, yellower.)
-        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.72, 0.68), vec3(0.42, 0.42, 0.42)), vec3(0.72, 0.68, 0.6)))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
+        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.7, 0.54), vec3(0.42, 0.42, 0.42)), select(shade.greaterThan(HERB_SHADE.water), vec3(0.72, 0.67, 0.46), vec3(0.72, 0.68, 0.6))))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
         const lit = albedo.mul(leafTint).mul(mix(skyFill, shared.sunTint, clamp(direct.mul(0.9).add(0.08).mul(sunHere), float(0), float(1)))).mul(dim).toVar();
         // Bare dry ground is pale: what stands on it is lit from below as well.
         const ground = select(shade.greaterThan(HERB_SHADE.water), max(shared.sun.y, float(0)).mul(float(0.5).sub(n.y.mul(0.5))), float(0)).mul(world?.sun ? world.sun(xz) : float(1));
@@ -342,9 +342,11 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const model = HABIT_MODEL.get(sp.habit) ?? sp;
       const tint = (to: THREE.Vector4, a: string, b: string, w: number) => { const p = linear(a), q = linear(b), k = (x: number, y: number) => Math.min(5, Math.max(0.1, (x + 0.004) / (y + 0.004))); to.set(k(p.r, q.r), k(p.g, q.g), k(p.b, q.b), w); };
       const wind = FLORA_WIND_PRESETS[sp.archetype], tallest = Math.max(sp.height, sp.radius), near = Math.min(1.35, Math.max(0.42, Math.sqrt(tallest)));
-      tint(leafRow[i], sp.foliageColor, model.foliageColor, sp.habit === "lily" ? 0 : Math.max(0.12, wind.drag) * (1 - 0.8 * sp.stiffness));
+      // (Stiffness 1 is a post: nothing that goes by bends it, and a gale moves its top a hand's breadth.)
+      const post = sp.stiffness >= 1;
+      tint(leafRow[i], sp.foliageColor, model.foliageColor, sp.habit === "lily" ? 0 : post ? 0.012 : Math.max(0.12, wind.drag) * (1 - 0.8 * sp.stiffness));
       tint(stemRow[i], sp.baseColor, model.baseColor, habits.indexOf(sp.habit) * HERB_VARIANTS);
-      tint(headRow[i], sp.accentColor, model.accentColor, FLORA_ARCHETYPES.indexOf(sp.archetype));
+      tint(headRow[i], sp.accentColor, model.accentColor, FLORA_ARCHETYPES.indexOf(post ? "deadwood" : sp.archetype));
       sizeRow[i].set(model.radius, model.height, 9 * near, 30 * near);
     });
     for (const u of [uLeaf, uStem, uHead, uSize]) u.needsUpdate = true;
