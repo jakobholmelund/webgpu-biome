@@ -1,5 +1,5 @@
-// Mesas and buttes on a desert's skyline: flat-topped rock in level beds, its walls fluted and streaked, on a skirt of what
-// has come down from them. Each is one closed mesh; the beds, the streaks and the cracks are drawn by place.
+// Mesas and buttes on a desert's skyline: a sheer wall of sandstone that has come away slab by slab along its cracks, on a
+// long slope of ledges and of what has fallen. Each is one closed mesh; the beds and the streaks are drawn by place.
 
 import * as THREE from "three/webgpu";
 import { Fn, attribute, clamp, dot, float, floor, fract, max, mix, normalize, positionWorld, sin, smoothstep, texture, vec2, vec3, vec4 } from "three/tsl";
@@ -18,92 +18,104 @@ export interface Mesa {
   seed: number;
 }
 
-const ROUND = 288, SKIRT = 9, WALL = 34, TOP = 4;
+const SKIRT = 15, WALL = 30, TOP = 4;
 const hash = (i: number, k: number) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
 /** Smooth noise along a closed line: `at` 0..1 round it, `n` bumps on it, -1..1. */
 const round1 = (at: number, n: number, k: number) => {
   const p = (((at % 1) + 1) % 1) * n, i = Math.floor(p), f = p - i, t = f * f * (3 - 2 * f);
   return (hash(i % n, k) * (1 - t) + hash((i + 1) % n, k) * t) * 2 - 1;
 };
+/** A closed line broken into `n` pieces of unlike length: which one a place is in, and how far from the nearest break (as a share of the line). */
+function pieces(n: number, k: number) {
+  const ends = [0];
+  for (let i = 0; i < n; i++) ends.push(ends[i] + 0.35 + hash(i, k) ** 2 * 1.6);
+  const all = ends[n];
+  return (at: number) => { const p = at * all; let i = 0; while (i < n - 1 && ends[i + 1] <= p) i++; return { i, off: Math.min(p - ends[i], ends[i + 1] - p) / all }; };
+}
 
 function shapeOf(m: Mesa, footAt: (x: number, z: number) => number): THREE.BufferGeometry {
-  const rows = SKIRT + WALL + TOP, at = new Float32Array((ROUND + 1) * rows * 3), wall = new Float32Array((ROUND + 1) * rows), index: number[] = [];
-  const share = m.wall ?? 0.55, skirt = m.high * (1 - share), base = Math.min(...Array.from({ length: 12 }, (_, i) => footAt(m.x + Math.cos(i * 0.5236) * m.long, m.z + Math.sin(i * 0.5236) * m.long))) - 3;
-  // Where the beds stand out and where they are worn back, the same all the way round.
-  const beds = Array.from({ length: WALL }, (_, j) => 0.6 * (hash(Math.floor(j / 3), m.seed + 5) - 0.5) + 0.4 * (hash(j, m.seed + 6) - 0.5));
-  for (let i = 0; i <= ROUND; i++) {
-    const u = (i % ROUND) / ROUND, a = u * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), p = 3.2;
+  const about = 4.4 * (m.long + m.wide), round = Math.round(Math.min(420, Math.max(170, about / 2.9))), rows = SKIRT + WALL + TOP, short = Math.min(m.long, m.wide);
+  const at = new Float32Array((round + 1) * rows * 3), kind = new Float32Array((round + 1) * rows * 2), index: number[] = [];
+  const share = m.wall ?? 0.55, skirt = m.high * (1 - share), reach = m.long + skirt * 1.8;
+  const base = Math.min(...Array.from({ length: 16 }, (_, i) => footAt(m.x + Math.cos(i * 0.3927) * reach, m.z + Math.sin(i * 0.3927) * reach))) - 2;
+  const great = pieces(Math.max(6, Math.round(about / 62)), m.seed + 20), small = pieces(Math.max(22, Math.round(about / 13)), m.seed + 21);
+  const beds = Array.from({ length: WALL }, (_, j) => hash(Math.floor(j / 4), m.seed + 5) - 0.5);
+  for (let i = 0; i <= round; i++) {
+    const u = (i % round) / round, a = u * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), p = 3;
     // (Nearer a box with worn corners than an ellipse, with bays and spurs.)
-    const box = (Math.abs(c / m.long) ** p + Math.abs(s / m.wide) ** p) ** (-1 / p);
-    const outline = box * (1 + 0.13 * round1(u, 7, m.seed) + 0.07 * round1(u, 17, m.seed + 1)), short = Math.min(m.long, m.wide);
-    const flute = (0.055 * Math.abs(round1(u, 41, m.seed + 2)) + 0.03 * Math.abs(round1(u, 97, m.seed + 3))) * short;
+    const outline = (Math.abs(c / m.long) ** p + Math.abs(s / m.wide) ** p) ** (-1 / p) * (1 + 0.12 * round1(u, 6, m.seed) + 0.06 * round1(u, 15, m.seed + 1));
+    const g = great(u), f = small(u), cleft = Math.exp(-(((g.off * about) / 3.4) ** 2)), crack = Math.exp(-(((f.off * about) / 1.7) ** 2));
+    const back = short * (0.17 * hash(g.i, m.seed + 30) + 0.05 * hash(f.i, m.seed + 31) + 0.15 * cleft + 0.05 * crack);
+    // How high this slab still stands, and the great piece it belongs to.
+    const lost = hash(g.i, m.seed + 32) < 0.34 ? 0.12 + 0.4 * hash(g.i, m.seed + 33) : 0, worn = hash(f.i, m.seed + 34) < 0.35 ? 0.16 * hash(f.i, m.seed + 35) : 0.02 * hash(f.i, m.seed + 36);
+    const stands = 1 - Math.min(0.62, lost + worn), next = short * (0.12 + 0.12 * hash(g.i, m.seed + 37));
+    const wall = (h: number) => outline - back - short * 0.075 * h + beds[Math.min(WALL - 1, Math.floor(h * WALL))] * short * 0.028 - (h > stands ? next : 0) - (h > 0.93 ? short * 0.03 : 0);
     for (let j = 0; j < rows; j++) {
-      let r: number, y: number, steep = 0;
+      let r: number, y: number, sheer = 0, deep = 0;
       if (j < SKIRT) {
-        // The skirt: steepest under the wall, its gullies deeper lower down.
-        const t = j / SKIRT, out = skirt * 1.75 * (1 - t) ** 1.35;
-        r = outline + out + (1 - t) * 0.05 * short * round1(u, 23, m.seed + 4) * 2 * t; y = skirt * t;
+        // The slope: ledge and scree by turns, gullies deeper lower down, a fan of rubble under every cleft.
+        const t = j / SKIRT, down = 1 - t, step = 0.034 * Math.sin(t * Math.PI * 2 * 3.5 + 0.6 * round1(u, 5, m.seed + 9)) * Math.sin(Math.PI * t);
+        r = wall(0) + skirt * 1.75 * down ** 1.3 + short * down * (0.07 * round1(u, 29, m.seed + 4) + 0.05 * round1(u, 67, m.seed + 7)) * (1 + down) + skirt * 0.32 * cleft * down * t * 3;
+        y = skirt * (t + step); deep = 0.35 * Math.max(0, -round1(u, 29, m.seed + 4)) * down;
       } else if (j < SKIRT + WALL) {
-        const t = (j - SKIRT) / (WALL - 1);
-        steep = 1;
-        // The wall leans back a little, a bed at a time; its flutes run up all of it and are worn away at the very top.
-        r = outline - short * 0.09 * t - flute * (1 - 0.45 * t ** 6) + beds[j - SKIRT] * short * 0.05 - (t > 0.97 ? short * 0.015 : 0);
-        y = skirt + (m.high - skirt) * t * (1 + 0.035 * round1(u, 11, m.seed + 8) * t);
+        const h = (j - SKIRT) / (WALL - 1);
+        r = wall(h); y = skirt + (m.high - skirt) * h; sheer = 1; deep = Math.max(cleft, 0.8 * crack) * (h > stands ? 0.3 : 1);
       } else {
         const t = (j - SKIRT - WALL + 1) / TOP;
-        r = (outline - short * 0.12) * (1 - t); y = m.high * (1 + 0.012 * Math.sin(t * 7)) + (m.high - skirt) * 0.035 * round1(u, 11, m.seed + 8) * (1 - t);
+        r = wall(1) * (1 - t); y = m.high * (1 + 0.02 * Math.sin(t * 3 + m.seed) * t);
       }
-      const x = c * r, z = s * r, cs = Math.cos(m.turn), sn = Math.sin(m.turn), k = j * (ROUND + 1) + i;
+      const x = c * r, z = s * r, cs = Math.cos(m.turn), sn = Math.sin(m.turn), k = j * (round + 1) + i;
       at.set([m.x + x * cs - z * sn, base + y, m.z + x * sn + z * cs], k * 3);
-      wall[k] = steep;
-      if (i && j) index.push(k, k - ROUND - 2, k - 1, k, k - ROUND - 1, k - ROUND - 2);
+      kind.set([sheer, 1 - Math.min(1, deep)], k * 2);
+      if (i && j) index.push(k, k - round - 2, k - 1, k, k - round - 1, k - round - 2);
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(at, 3));
-  g.setAttribute("wall", new THREE.BufferAttribute(wall, 1));
+  g.setAttribute("kind", new THREE.BufferAttribute(kind, 2));
   g.setIndex(index);
   g.computeVertexNormals();
   // (The first and the last line stand in one place and must shine alike.)
   const n = g.getAttribute("normal") as THREE.BufferAttribute, v = new THREE.Vector3();
   for (let j = 0; j < rows; j++) {
-    const a = j * (ROUND + 1), b = a + ROUND;
+    const a = j * (round + 1), b = a + round;
     v.set(n.getX(a) + n.getX(b), n.getY(a) + n.getY(b), n.getZ(a) + n.getZ(b)).normalize();
-    n.setXYZ(a, v.x, v.y, v.z); n.setXYZ(b, v.x, v.y, v.z);
+    n.setXYZ(a, v.x, v.y, v.z);
+    n.setXYZ(b, v.x, v.y, v.z);
   }
   g.computeBoundingSphere();
   return g;
 }
 
-/** Linear colours of the beds, from the foot of the wall up. */
-const BEDS: readonly (readonly [number, number, number])[] = [[0.27, 0.075, 0.034], [0.36, 0.115, 0.048], [0.2, 0.055, 0.03], [0.42, 0.16, 0.07], [0.31, 0.09, 0.04], [0.48, 0.225, 0.115]];
+/** Linear colours: the wall, its darker and its paler beds, the shale of the slope and its thin pale ledges. */
+const STONE = vec3(0.39, 0.15, 0.075), DARK = vec3(0.27, 0.094, 0.05), PALE = vec3(0.47, 0.23, 0.13), SHALE = vec3(0.25, 0.088, 0.05), LEDGE = vec3(0.42, 0.24, 0.15);
 
 export function createMesas(o: SkylineOptions, mesas: readonly Mesa[], footAt: (x: number, z: number) => number, sand: readonly [number, number, number]): Skyline {
   const look = new THREE.MeshBasicNodeMaterial({ fog: false });
   look.colorNode = Fn(() => {
-    const at = positionWorld, wall = attribute("wall", "float") as unknown as Float, own = normalize(attribute("normal", "vec3") as unknown as Vec3).toVar();
-    const flat = vec2(at.x, at.z), wide = texture(o.noise, flat.div(310)), side = vec2(at.x.mul(0.7).add(at.z.mul(0.7)), at.y);
-    // Beds a few metres thick, not quite level, each with thinner ones in it.
-    const y = at.y.add(wide.r.sub(0.5).mul(9)), row = y.div(8.5).toVar(), bed = floor(row), t = smoothstep(0.42, 0.58, fract(row));
-    const pick = (i: Float) => { const k = fract(sin(i.mul(12.9898).add(3.1)).mul(43758.5453)).mul(BEDS.length); return BEDS.reduce<Vec3>((c, b, j) => mix(c, vec3(...b), smoothstep(j - 0.02, j + 0.02, k)) as unknown as Vec3, vec3(...BEDS[0])); };
-    const thin = texture(o.noise, vec2(side.x.div(170), y.div(5.2))), fine = texture(o.noise, vec2(side.x.div(46), y.div(1.7))), pits = texture(o.noise, vec2(side.x.div(17), at.y.div(23)));
-    const stone = mix(pick(bed), pick(bed.add(1)), t).mul(thin.g.mul(0.55).add(0.74)).mul(fine.r.mul(0.35).add(0.83)).toVar();
-    // Dark streaks where water runs down, and cracks down the wall.
-    const streak = texture(o.noise, vec2(side.x.div(24), at.y.div(260))), crack = texture(o.noise, vec2(side.x.div(9.5), at.y.div(120)));
-    stone.mulAssign(mix(float(1), float(0.5), smoothstep(0.56, 0.78, streak.b).mul(0.8)));
-    const split = smoothstep(0.3, 0.42, crack.r).toVar();
-    // The skirt: sand and fallen rock, darker where gullies run.
-    const rubble = texture(o.noise, flat.div(13)), gully = texture(o.noise, vec2(flat.x.sub(flat.y).div(33), at.y.div(90)));
-    const loose = mix(vec3(...sand), vec3(0.25, 0.085, 0.042), rubble.g.mul(0.8).add(gully.r.mul(0.35)).clamp(0, 1)).mul(rubble.b.mul(0.4).add(0.78));
-    // (Bushes on it, from so far only dots.)
-    const green = smoothstep(0.66, 0.74, texture(o.noise, flat.div(5.3)).r).mul(0.5);
-    const on = smoothstep(0.25, 0.75, wall.add(pits.g.sub(0.5).mul(0.5))).toVar(), top = smoothstep(0.75, 0.92, own.y);
-    const colour = mix(mix(loose, vec3(0.06, 0.065, 0.03), green), stone, on.mul(float(1).sub(top))).toVar();
-    // Its small shapes, which the mesh does not have: the beds' edges and the cracks turn it about.
-    const lean = vec3(crack.r.sub(0.5).mul(1.1).add(pits.r.sub(0.5).mul(0.7)), fine.r.sub(0.5).mul(0.9).add(thin.b.sub(0.5).mul(0.7)), crack.g.sub(0.5).mul(1.1).add(pits.b.sub(0.5).mul(0.7))).mul(mix(float(0.35), float(0.8), on));
-    const n = normalize(own.add(lean)).toVar(), open = mix(float(0.42), float(1), split.mul(on).add(float(1).sub(on))).mul(mix(float(0.75), float(1), smoothstep(-0.2, 0.5, n.y)));
-    const facing = max(dot(n, o.sun), 0).mul(smoothstep(-0.12, 0.22, dot(own, o.sun)));
-    const lit = colour.mul(o.sunTint.mul(facing).mul(o.cloud(flat)).mul(mix(float(0.5), float(1), split)).add(o.shadeTint.mul(n.y.mul(0.35).add(0.65)).mul(open)).add(vec3(...sand).mul(o.sunTint).mul(max(o.sun.y, 0)).mul(clamp(float(0.5).sub(own.y.mul(0.5)), 0, 1)).mul(0.55)));
+    const at = positionWorld, kind = attribute("kind", "vec2") as unknown as THREE.Node<"vec2">, own = normalize(attribute("normal", "vec3") as unknown as Vec3).toVar();
+    const flat = vec2(at.x, at.z), wide = texture(o.noise, flat.div(310)), side = at.x.mul(0.7).add(at.z.mul(0.7));
+    // Beds a few metres thick and not quite level, thinner ones in them.
+    const y = at.y.add(wide.r.sub(0.5).mul(7)), bed = floor(y.div(9.5)), lot = (i: Float) => fract(sin(i.mul(12.9898).add(3.1)).mul(43758.5453)), roll = mix(lot(bed), lot(bed.add(1)), smoothstep(0.86, 0.98, fract(y.div(9.5))));
+    const thin = texture(o.noise, vec2(side.div(190), y.div(4.6))), fine = texture(o.noise, vec2(side.div(52), y.div(1.5))), pits = texture(o.noise, vec2(side.div(17), at.y.div(23)));
+    const cliff = mix(mix(STONE, DARK, smoothstep(0.55, 0.95, roll).mul(0.7)), PALE, smoothstep(0.24, 0.05, roll).mul(0.6)).mul(thin.g.mul(0.34).add(0.84)).mul(fine.r.mul(0.24).add(0.88)).toVar();
+    // Dark where water runs down it, from the rim, and down some of the slabs all the way.
+    const streak = texture(o.noise, vec2(side.div(31), at.y.div(420))), crack = texture(o.noise, vec2(side.div(11), at.y.div(150)));
+    cliff.mulAssign(mix(vec3(1), vec3(0.42, 0.44, 0.5), smoothstep(0.52, 0.76, streak.b.mul(0.7).add(pits.b.mul(0.3))).mul(0.75)));
+    // The slope: shale with thin pale ledges across it, sand and rubble over most of both.
+    const rubble = texture(o.noise, flat.div(13)), drift = texture(o.noise, flat.div(47)), rib = smoothstep(0.7, 0.86, texture(o.noise, vec2(side.div(260), y.div(7.4))).g.mul(0.7).add(thin.r.mul(0.3)));
+    const covered = smoothstep(0.35, 0.6, drift.g.mul(0.6).add(rubble.g.mul(0.4)).add(own.y.sub(0.8).mul(1.2)));
+    const loose = mix(mix(SHALE, LEDGE, rib.mul(0.8)), vec3(...sand).mul(0.92), covered.mul(0.8)).mul(rubble.b.mul(0.5).add(0.72));
+    const green = smoothstep(0.64, 0.73, texture(o.noise, flat.div(5.3)).r.mul(0.7).add(drift.b.mul(0.3))).mul(0.55);
+    const on = smoothstep(0.3, 0.7, kind.x.add(pits.g.sub(0.5).mul(0.4))).toVar(), top = smoothstep(0.72, 0.9, own.y);
+    const colour = mix(mix(loose, vec3(0.075, 0.075, 0.035), green), cliff, on.mul(float(1).sub(top))).toVar();
+    // Its small shapes, which the mesh does not have.
+    const lean = vec3(crack.r.sub(0.5).add(pits.r.sub(0.5).mul(0.6)), fine.r.sub(0.5).mul(0.6).add(thin.b.sub(0.5).mul(0.5)), crack.g.sub(0.5).add(pits.b.sub(0.5).mul(0.6))).mul(mix(float(0.45), float(0.75), on));
+    const n = normalize(own.add(lean)).toVar(), open = kind.y.mul(0.68).add(0.32).mul(mix(float(0.75), float(1), smoothstep(-0.2, 0.5, n.y))).toVar();
+    const facing = max(dot(n, o.sun), 0).mul(smoothstep(-0.12, 0.22, dot(own, o.sun))).mul(smoothstep(0.1, 0.65, kind.y));
+    // (And what the sand below throws back at it.)
+    const back = vec3(...sand).mul(o.sunTint).mul(max(o.sun.y, 0).mul(0.6).add(0.06)).mul(clamp(float(0.6).sub(own.y.mul(0.6)), 0, 1)).mul(open).mul(0.6);
+    const lit = colour.mul(o.sunTint.mul(facing).mul(o.cloud(flat)).add(o.shadeTint.mul(n.y.mul(0.35).add(0.65)).mul(open)).add(back));
     return vec4(o.air(lit as unknown as Vec3, at), 1);
   })();
   const object = new THREE.Group(), shapes = mesas.map((m) => shapeOf(m, footAt));

@@ -3,13 +3,13 @@
 // last touch are the grove's (../grove).
 
 import * as THREE from "three/webgpu";
-import { Fn, If, abs, attribute, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, abs, attribute, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { type FloraScatterRule, type FloraSiteSample, type FloraSpecies, createFlora, scatterFlora } from "webgpu-flora";
-import { type GrassSpecies, NO_GRASS, createGrass, heightGrid, speciesMap } from "webgpu-grass";
+import { NO_GRASS, type Species, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, packScannedRocks, scannedCover } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
 import { type AtmosphereOptions, type TreesOptions, createAtmosphere, createTreesAsync, openCookedTrees, unpackCookedTrees } from "webgpu-trees";
-import { type GroundRecipe, type GroundThere, createGroundMaker, layGrounds } from "../../src/index.ts";
+import { type GroundRecipe, type GroundScan, type GroundThere, createGroundMaker, layGrounds } from "../../src/index.ts";
 import { evenMesh } from "../grove/land.ts";
 import type { Placed, Shape } from "../grove/layout.ts";
 import { LEVELS, type Level } from "../grove/levels.ts";
@@ -52,10 +52,12 @@ export interface Spot {
   small: Vec4;
   /** 0 in the fine square, 1 outside it. */
   outside: Float;
+  /** The noise itself, four unlike channels that tile. */
+  noise: THREE.Texture;
 }
 
 export interface GrassOf {
-  species: readonly GrassSpecies[];
+  species: readonly Species[];
   /** Which of them grows there (a row of `species`), or `NO_GRASS`. */
   kindAt(x: number, z: number, site: Site): number;
   /** How thick it stands there (x) and how well it does (y), 0..1: asked by the grass and by the ground under it. */
@@ -88,8 +90,6 @@ export interface PlaceOf {
     half: number;
     lay(site: Pick<Site, "heightAt" | "coverAt" | "nearTrunk">): ScannedPlacement[];
     moss?: number; lichen?: number; litter?: number;
-    /** The ground's colour at a stone's foot (linear). */
-    soil?(xz: Vec2, leaves: Vec3): Vec3;
   };
   plants: {
     species: readonly FloraSpecies[];
@@ -119,6 +119,13 @@ export interface SkylineOptions {
 }
 export interface Skyline { object: THREE.Object3D; dispose(): void }
 
+/** A made ground's colour on the whole (linear). */
+function meanOf(ground: GroundScan): [number, number, number] {
+  const sum = [0, 0, 0], { color } = ground;
+  let n = 0;
+  for (let k = 0; k < color.length; k += 3 * 61, n++) for (let c = 0; c < 3; c++) sum[c] += (color[k + c] / 255) ** 2.2;
+  return [sum[0] / n, sum[1] / n, sum[2] / n];
+}
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 /** The sun on the water, beside its light on a leaf. */
 const GLINT = new THREE.Vector3(2.27, 2.18, 1.96);
@@ -266,13 +273,26 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     scene.add(grass.object);
   }
 
+  const spotAt = (xz: Vec2, at: Vec3, up: Vec3, outside: Float): Spot => ({
+    at, xz, up, outside, noise, field: field(xz).toVar(), marks: marks(xz).toVar(),
+    wide: texture(noise, xz.div(8.3).add(0.71)).level(float(0)).toVar() as unknown as Vec4, small: texture(noise, xz.div(1.3).add(0.27)).level(float(0)).toVar() as unknown as Vec4,
+  });
+  /** The grounds' colours on the whole, for the foot of a stone: known once they are made. */
+  const means = o.grounds.map(() => uniform(new THREE.Vector3(0.2, 0.15, 0.1)));
+  const soilAt = (xz: Vec2, leaves: Vec3): Vec3 => {
+    const spot = spotAt(xz, vec3(xz.x, 0, xz.y) as unknown as Vec3, vec3(0, 1, 0) as unknown as Vec3, float(0) as unknown as Float), shares = o.lies(spot).map((v) => max(v, 0).toVar());
+    const all = shares.reduce<Float>((a, b) => a.add(b) as unknown as Float, float(1e-4) as unknown as Float), mean = shares.reduce<Vec3>((a, s, i) => a.add(vec3(means[i]).mul(s)) as unknown as Vec3, vec3(0) as unknown as Vec3).div(all);
+    const grain = texture(noise, xz.div(0.37));
+    return mean.mul(grain.b.mul(0.5).add(grain.g.mul(0.5)).add(0.5)).mul(mix(float(1), dot(leaves, vec3(3)).clamp(0.5, 1.5), 0.3)) as unknown as Vec3;
+  };
+
   // ---- Stones and plants ----
   let rocks: ReturnType<typeof createScannedRocks> | null = null;
   if (o.stones && site.stones) {
     const s = o.stones;
     rocks = createScannedRocks({
       instances: site.stones.instances, assets: s.assets,
-      world: { ground: (xz) => field(xz).r, air, sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 10), soil: s.soil, litter: () => float(s.litter ?? 0) },
+      world: { ground: (xz) => field(xz).r, air, sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 10), soil: soilAt, litter: () => float(s.litter ?? 0) },
     });
     light(rocks.environment);
     Object.assign(rocks.environment, { moss: s.moss ?? 0, lichen: s.lichen ?? 0.3, litter: s.litter ?? 0, waterLevel: o.water ? 0 : -1000 });
@@ -290,7 +310,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
 
   // ---- The ground ----
   telling("Making the ground");
-  const scans = layGrounds(await made);
+  const grounds = await made, scans = layGrounds(grounds);
+  grounds.forEach((g, i) => means[i].value.set(...meanOf(g)));
   maker.dispose();
   const { corners, triangles } = evenMesh(site.heights, N, (i, j) => (o.water && Math.abs(site.heights[j * N + i]) < 0.2 ? 0.004 : 0.008));
   const plane = new THREE.BufferGeometry().setIndex(new THREE.BufferAttribute(triangles, 1));
@@ -302,10 +323,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     const at = positionWorld, xz = vec2(at.x, at.z).toVar(), away = cameraPosition.distance(at).toVar(), edge = side / 2;
     const outside = smoothstep(edge - 9, edge - 3, max(abs(xz.x), abs(xz.y))).toVar();
     const up = normalize(mix(slope(xz), attribute("normal", "vec3") as unknown as Vec3, outside)).toVar();
-    const spot: Spot = {
-      at, xz, up, outside, field: field(xz).toVar(), marks: marks(xz).toVar(),
-      wide: texture(noise, xz.div(8.3).add(0.71)).level(float(0)).toVar() as unknown as Vec4, small: texture(noise, xz.div(1.3).add(0.27)).level(float(0)).toVar() as unknown as Vec4,
-    };
+    const spot = spotAt(xz as unknown as Vec2, at as unknown as Vec3, up as unknown as Vec3, outside as unknown as Float);
     const laid = scans.lay({ xz, share: o.lies(spot), noise }), lean = laid.normal;
     const n = normalize(vec3(up.x.add(lean.x), up.y.mul(max(lean.y, 0.2)), up.z.add(lean.z))).toVar();
     const wet = (o.wet ? o.wet(spot) : float(0)).toVar();

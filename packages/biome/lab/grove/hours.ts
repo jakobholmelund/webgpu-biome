@@ -24,6 +24,8 @@ export interface Where {
   turn: number;
   /** What its ground and its air make of the light: the sun's and the shade's colour, how much a beam shows, how much mist lies (each beside the grove's own). */
   sun?: Rgb; shade?: Rgb; beams?: number; mist?: number;
+  /** How far an eye closes to a high sun there, where the ground itself is bright: what is left of the picture's brightness at noon (1). */
+  eye?: number;
   /** What a day of its year does to it (`seasonOn`, a northern wood's). */
   season?: (date: number) => Season;
 }
@@ -93,7 +95,7 @@ export function seasonOn(date: number): Season {
 /** The light at an hour of the clock. The mist is the morning's: by evening the ground is too warm for much of it. */
 export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE): Light & { season: Season } & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
   const toward = sunAtHour(clock, date, where), season = (where.season ?? seasonOn)(date), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
-  const at = Math.min(ROWS.length - 2, Math.max(0, ROWS.findIndex(([d]) => d > degrees) - 1));
+  const over = ROWS.findIndex(([d]) => d > degrees), at = over < 0 ? ROWS.length - 2 : Math.max(0, over - 1);
   const [d0, a] = ROWS[at], [d1, b] = ROWS[at + 1], t = Math.min(1, Math.max(0, (degrees - d0) / (d1 - d0)));
   const light = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof Light], t)])) as unknown as Light;
   if (morning) { light.sparks *= 0.15; light.mist = Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned); } else light.mist *= 0.3 + 0.7 * season.turned;
@@ -101,6 +103,7 @@ export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE):
   light.sun = by(light.sun, where.sun);
   light.shade = by(light.shade, where.shade);
   light.beams *= where.beams ?? 1;
+  light.gain *= 1 + ((where.eye ?? 1) - 1) * smooth(12, 48, degrees);
   light.mist = Math.min(1.6, light.mist * (where.mist ?? 1));
   // (The library's low suns are painted for a flight above the clouds. Under them a good part of the day's own blue is kept.)
   const day = SKY_PRESETS["daylight-summer"], low = mixSkyPresets(day, SKY_PRESETS[morning ? "pastel-dawn" : "golden-cumulus"], morning ? 0.3 : 0.4);
