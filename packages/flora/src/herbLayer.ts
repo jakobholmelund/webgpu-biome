@@ -259,7 +259,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       vShare.assign(vec4(from, until, seed, tell.x));
       // (The young leaves at the top are paler and yellower than the old ones low down.)
       const youth = mix(vec3(1, 1, 1), mix(vec3(0.76, 0.82, 0.96), vec3(1.34, 1.26, 0.92), smoothstep(float(0.1), float(1), high)), smoothstep(float(0.3), float(0.6), size.y));
-      vTint.assign(select(isLeaf.or(shade.equal(HERB_SHADE.water)).or(shade.equal(HERB_SHADE.spine)).or(shade.greaterThan(HERB_SHADE.skin)), leaf.xyz.mul(select(isLeaf, youth, vec3(1, 1, 1))), select(shade.equal(HERB_SHADE.stem).or(shade.equal(HERB_SHADE.skin)), stem.xyz, head.xyz)));
+      vTint.assign(select(isLeaf.or(shade.equal(HERB_SHADE.water)).or(shade.equal(HERB_SHADE.spine)).or(shade.equal(HERB_SHADE.wool)).or(shade.equal(HERB_SHADE.flesh)), leaf.xyz.mul(select(isLeaf, youth, vec3(1, 1, 1))), select(shade.equal(HERB_SHADE.stem).or(shade.equal(HERB_SHADE.skin)), stem.xyz, head.xyz)));
       return select(there, base.add(p), base);
     })() as unknown as Vec3;
 
@@ -267,7 +267,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const x = uint(screenCoordinate.x), y = uint(screenCoordinate.y), h0 = bitXor(x.mul(uint(0x27d4eb2d)), y.mul(uint(0x165667b1))), h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d)), h2 = bitXor(h1, shiftRight(h1, uint(12)));
       const pixel = fract(float(h2.bitAnd(uint(0xffff))).div(65536).add(shared.pattern));
       const shade = floor(vPart.x.add(0.5)).toConst(), photo = (albedoAt as unknown as Vec4).toConst(), bumps = (bumpsAt as unknown as Vec4).toConst();
-      const isSkin = shade.equal(HERB_SHADE.skin), isStem = shade.equal(HERB_SHADE.stem).or(isSkin), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water).or(shade.equal(HERB_SHADE.flesh)), isSpine = shade.equal(HERB_SHADE.spine), isWool = shade.equal(HERB_SHADE.wool);
+      const isSkin = shade.equal(HERB_SHADE.skin), isStem = shade.equal(HERB_SHADE.stem).or(isSkin), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water).or(shade.equal(HERB_SHADE.flesh)), isSpine = shade.equal(HERB_SHADE.spine), isWool = shade.equal(HERB_SHADE.wool), isDry = isSpine.or(isSkin).or(isWool).or(shade.equal(HERB_SHADE.flesh)).toConst();
       const dpx = dFdx(vAt).toConst(), dpy = dFdy(vAt).toConst(), dux = dFdx(uv0).toConst(), duy = dFdy(uv0).toConst();
       const soft = fwidth(photo.a).toConst();
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
@@ -298,10 +298,10 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const sunHere = (world?.sun ? world.sun(xz) : float(1)).mul(world?.sun3d ? world.sun3d(vAt, face) : float(1)).toConst(), sky = world?.sky ? world.sky(xz) : float(1), leafTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
         const wrap = select(isFlower, float(0.85), select(isStem.or(isLeaf).or(isWater), float(0.25), float(0.6))), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
         // (An upright leaf sees half the sky, and through it comes some of what falls on its other side, yellower.)
-        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.7, 0.54), vec3(0.42, 0.42, 0.42)), select(shade.greaterThan(HERB_SHADE.water), vec3(0.72, 0.67, 0.46), vec3(0.72, 0.68, 0.6))))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
+        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.7, 0.54), vec3(0.42, 0.42, 0.42)), select(isDry, vec3(0.72, 0.67, 0.46), vec3(0.72, 0.68, 0.6))))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
         const lit = albedo.mul(leafTint).mul(mix(skyFill, shared.sunTint, clamp(direct.mul(0.9).add(0.08).mul(sunHere), float(0), float(1)))).mul(dim).toVar();
         // Bare dry ground is pale: what stands on it is lit from below as well.
-        const ground = select(shade.greaterThan(HERB_SHADE.water), max(shared.sun.y, float(0)).mul(float(0.5).sub(n.y.mul(0.5))), float(0)).mul(world?.sun ? world.sun(xz) : float(1));
+        const ground = select(isDry, max(shared.sun.y, float(0)).mul(float(0.5).sub(n.y.mul(0.5))), float(0)).mul(world?.sun ? world.sun(xz) : float(1));
         lit.addAssign(albedo.mul(shared.sunTint).mul(vec3(0.42, 0.32, 0.2)).mul(ground).mul(dim));
         // Light that comes through a leaf from behind, and straight at the eye when the sun stands behind the plant.
         const low = smoothstep(float(0.54), float(0.06), shared.sun.y), ahead = pow(max(dot(view, shared.sun.negate()), float(0)), float(3)), through = max(facing.negate(), float(0)).mul(0.62).add(ahead.mul(float(0.3).add(low.mul(0.35))));
