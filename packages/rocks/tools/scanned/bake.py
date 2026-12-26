@@ -3,6 +3,9 @@
 #   /Applications/Blender.app/Contents/MacOS/Blender -b -noaudio -P packages/rocks/tools/scanned/bake.py -- all
 #   ... -- boulder log           (only these sheets; the others keep what they have)
 #
+# This file holds the woodland's rocks and what every group is made with. The other groups are files beside it (desert.py,
+# coast.py), each with sheets, a book (<group>.json) and a list in src/scanned/<group>.ts of its own.
+#
 # A sheet is one square picture set (colour, normal, hollows + moss) that one or more things share. For each thing: its
 # levels of detail as one packed file, and a row in catalogue.json, from which catalogue.ts is written.
 
@@ -530,8 +533,8 @@ SHEETS = {
 }
 
 
-def make(sheet):
-    side, things = SHEETS[sheet]
+def make(sheet, sheets=None):
+    side, things = (sheets or SHEETS)[sheet]
     colour, normal, more, on = np.zeros((side, side, 3)), np.zeros((side, side, 3)), np.zeros((side, side, 3)), np.zeros((side, side), bool)
     rows = []
     for name, source, rect, levels, reach, how in things:
@@ -594,13 +597,17 @@ def unwrap_whole(m):
     return out
 
 
-if __name__ == "__main__":
+def run(sheets, book_):
+    """Bakes the sheets named after `--` (`all`: each) into the group's book."""
     setup()
     want = [a for a in sys.argv[sys.argv.index("--") + 1:]]
-    want = list(SHEETS) if "all" in want else want
-    path = os.path.join(HERE, "catalogue.json")
+    want = list(sheets) if "all" in want else want
+    path = os.path.join(HERE, book_)
     for s in want:
-        rows = make(s)
+        rows = make(s, sheets)
         book = json.load(open(path)) if os.path.exists(path) else {}
         for r in rows: book[r["name"]] = r
         json.dump(book, open(path, "w"), indent=1)
+
+
+if __name__ == "__main__": run(SHEETS, "catalogue.json")

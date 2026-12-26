@@ -1,12 +1,12 @@
-// Every scanned rock and log on a leafy floor by a pool, under a sun that casts shadows: for looking at them closely.
-//   ?light=morning|noon|late|overcast  &only=<name,name>  &at=x,z,towardX,towardZ,upDegrees,eye  &moss= &lichen= &litter= &wetness=
+// Every scanned rock and log of a group on the ground by a pool, under a sun that casts shadows: for looking at them closely.
+//   ?set=woodland|desert|coast  &floor=leaves|redSand|paleSand|ash|turf|shingle  &light=morning|noon|late|overcast  &only=<name,name>  &at=x,z,towardX,towardZ,upDegrees,eye  &moss= &lichen= &litter= &wetness=
 //   &bare=1 the asset as baked, nothing laid on  &level=<0..3> one level of detail only  &cycle=N builds and drops it N times
 
 import * as THREE from "three/webgpu";
 import { Fn, clamp, dot, float, floor, int, ivec2, max, min, mix, normalize, pass, positionLocal, positionWorld, pow, sRGBTransferOETF, sin, smoothstep, step, texture, textureLoad, uniform, vec2, vec3, vec4 } from "three/tsl";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { COVER } from "../src/scanned/catalogue.ts";
-import { SCANNED, type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, packScannedRocks } from "../src/scanned/index.ts";
+import { SCANNED, SCANNED_COAST, SCANNED_DESERT, type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, packScannedRocks } from "../src/scanned/index.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -30,7 +30,8 @@ const sun = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.c
 const heightAt = (x: number, z: number) => 0.55 + 0.1 * Math.sin(x * 0.42 + 0.7) * Math.sin(z * 0.37) - 0.13 * Math.max(0, z - 5) + 0.05 * Math.sin(x * 1.3 + z * 0.8) + 0.16 * Math.max(0, -z - 3);
 const heightOf = (p: Vec2): Float => float(0.55).add(sin(p.x.mul(0.42).add(0.7)).mul(sin(p.y.mul(0.37))).mul(0.1)).sub(p.y.sub(5).max(0).mul(0.13)).add(sin(p.x.mul(1.3).add(p.y.mul(0.8))).mul(0.05)).add(p.y.negate().sub(3).max(0).mul(0.16)) as unknown as Float;
 
-const all = Object.values(SCANNED) as ScannedAsset[], only = q.get("only")?.split(",");
+const SETS = { woodland: SCANNED, desert: SCANNED_DESERT, coast: SCANNED_COAST }, set = (q.get("set") ?? "woodland") as keyof typeof SETS;
+const all = Object.values(SETS[set] ?? SCANNED) as ScannedAsset[], only = q.get("only")?.split(",");
 const assets = only ? all.filter((a) => only.includes(a.name)) : all;
 const placements: ScannedPlacement[] = [];
 if (only) assets.forEach((a, i) => placements.push({ x: (i - (assets.length - 1) / 2) * 3, z: 0, asset: a, yaw: num("yaw", 0.4), seed: num("seed", 0.37), scale: num("scale", 1) }));
@@ -73,7 +74,16 @@ tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
 tile.anisotropy = 8;
 tile.flipY = false;
 tile.colorSpace = THREE.NoColorSpace;
-const floorColour = (xz: Vec2): Vec3 => pow(mix(texture(tile, xz.mul(0.93)).rgb, texture(tile, vec2(xz.y, xz.x.negate()).mul(0.71).add(0.37)).rgb, smoothstep(0.35, 0.65, sin(xz.x.mul(0.9).add(sin(xz.y.mul(1.1)))).mul(0.5).add(0.5))), vec3(2.2)).mul(0.8) as unknown as Vec3;
+/** Plain grounds for the stones that do not lie in a wood: a colour, broken up by the stones' own grain at two sizes. */
+const FLOOR = { redSand: [0.29, 0.118, 0.056], paleSand: [0.36, 0.28, 0.185], ash: [0.055, 0.05, 0.047], turf: [0.07, 0.095, 0.026], shingle: [0.21, 0.2, 0.18] } as const;
+const kind = q.get("floor") ?? { woodland: "leaves", desert: "redSand", coast: "turf" }[set], plain = FLOOR[kind as keyof typeof FLOOR];
+const speck = await new THREE.TextureLoader().loadAsync(COVER.layers[3][0]);
+speck.wrapS = speck.wrapT = THREE.RepeatWrapping;
+speck.anisotropy = 8;
+speck.flipY = false;
+speck.colorSpace = THREE.NoColorSpace;
+const grainAt = (p: Vec2): Float => { const g = texture(speck, p).r; return g.mul(g).mul(2.5) as unknown as Float; };
+const floorColour = (xz: Vec2): Vec3 => plain ? vec3(...plain).mul(grainAt(xz.mul(1.9) as unknown as Vec2).mul(0.6).add(0.4)).mul(grainAt(xz.mul(0.31).add(0.4) as unknown as Vec2).mul(0.45).add(0.55)) as unknown as Vec3 : pow(mix(texture(tile, xz.mul(0.93)).rgb, texture(tile, vec2(xz.y, xz.x.negate()).mul(0.71).add(0.37)).rgb, smoothstep(0.35, 0.65, sin(xz.x.mul(0.9).add(sin(xz.y.mul(1.1)))).mul(0.5).add(0.5))), vec3(2.2)).mul(0.8) as unknown as Vec3;
 const land = new THREE.Mesh(new THREE.PlaneGeometry(60, 60, 240, 240).rotateX(-Math.PI / 2), new THREE.MeshBasicNodeMaterial());
 {
   const p = land.geometry.getAttribute("position");
@@ -97,7 +107,7 @@ Object.assign(report, { collider });
 const build = () => {
   const r = createScannedRocks({ instances, assets, world: { ground: heightOf, soil: floorColour, sun3d: sunOn } });
   r.environment.sun.copy(sun); r.environment.sunTint.fromArray(light.sun); r.environment.shadeTint.fromArray(light.shade);
-  Object.assign(r.environment, { moss: num("moss", 1), lichen: num("lichen", 0.6), litter: num("litter", 0.6), wetness: num("wetness", 0), waterLevel: only ? -999 : 0 });
+  Object.assign(r.environment, { moss: num("moss", { woodland: 1, desert: 0, coast: 0.45 }[set]), lichen: num("lichen", { woodland: 0.6, desert: 0.3, coast: 0.8 }[set]), litter: num("litter", set === "woodland" ? 0.6 : 0), wetness: num("wetness", 0), waterLevel: only ? -999 : 0 });
   if (q.has("bare")) Object.assign(r.environment, { moss: 0, lichen: 0, litter: 0 });
   if (q.has("level")) r.detail.tolerance = [0, 1e3, 1e3, 1e9][num("level", 0)];
   scene.add(r.object);
