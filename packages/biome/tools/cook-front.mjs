@@ -25,7 +25,7 @@ const SHOTS = {
   pond: { place: "grove", at: [20, 30, 4, 8, 9], size: WIDE, to: [["front/pond-2560.avif", 2560, 1440, 52], ["front/pond-1440.avif", 1440, 810, 55], ["share/front.jpg", 1200, 630, 84]] },
   pondTall: { place: "grove", at: [20, 30, 4, 8, 9], size: TALL, to: [["front/pond-tall.avif", 900, 1600, 52]] },
   grove: { place: "grove", at: 3, size: WIDE, to: card("grove") },
-  trees: { place: "grove", at: 3, size: WIDE, to: top("trees") },
+  trees: { place: "grove", at: [33, 20, 27, 24, 21], size: WIDE, to: top("trees") },
   groveOpening: { place: "grove", at: 1, size: LONG, to: [opening("grove")] },
   desert: { place: "desert", at: 1, size: LONG, to: [...card("desert"), opening("desert")] },
   rocks: { place: "desert", at: 4, size: WIDE, to: top("rocks") },

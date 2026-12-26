@@ -5,6 +5,7 @@ import type { Shape } from "../grove/layout.ts";
 import { TREES } from "./words.ts";
 
 export const SPECIES = TREES.map((s) => s.name);
-export const LEAVES: Readonly<Record<string, string>> = {};
+/** Its own green is a spring's, too loud for a tree that stands alone: as the grove has it. */
+export const LEAVES: Readonly<Record<string, string>> = { "Weeping willow": "#8b9f46" };
 export const SCANS = {} as const;
 export const SHAPES: readonly Shape[] = TREES.map(({ name, height, crownRadius, crownBase, trunkRadius }, species) => ({ id: name.replace(/\W+/g, "_"), species, height, crownRadius, crownBase, trunkRadius, seed: 1, ideal: 1 }));

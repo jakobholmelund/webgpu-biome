@@ -5,6 +5,7 @@ import { PLAIN_FLORA_SPECIES } from "webgpu-flora";
 import { type GrownTree, exportTreeGlb, growCambiumTree } from "webgpu-trees";
 import { type Taken, plantGlb, rockGlb } from "../../src/take/index.ts";
 import { openPack } from "../places/pack.ts";
+import { LEAVES } from "./wood.ts";
 import { ROCKS, TREES } from "./words.ts";
 
 export interface TreeShape { height: number; crownRadius: number; crownBase: number; /** 1 as its kind stands at its best, 0 as chance has it. */ ideal: number }
@@ -24,7 +25,7 @@ async function make(o: MakeOrder): Promise<{ taken: Taken; credit?: string }> {
     const asset = ROCKS.find((a) => a.name === o.id)!;
     return { taken: await rockGlb(asset, { name: o.name, seed: o.seed, size: o.size, moss: o.moss, lichen: o.lichen, texture: o.texture }), credit: asset.credit };
   }
-  const species = TREES.find((s) => s.name === o.id)!, { height, crownRadius, crownBase, ideal } = o.shape, key = [o.id, o.seed, height, crownRadius, crownBase, ideal].join("/");
+  const kind = TREES.find((s) => s.name === o.id)!, species = LEAVES[o.id] ? { ...kind, leafColor: LEAVES[o.id] } : kind, { height, crownRadius, crownBase, ideal } = o.shape, key = [o.id, o.seed, height, crownRadius, crownBase, ideal].join("/");
   let tree = grown.get(key);
   // (One of each kind lies grown beforehand, `tools/cook-grove.mjs --place studio`: without its file, or for any other, it is grown here.)
   if (!tree && o.seed === 1 && ideal === 1 && height === species.height && crownRadius === species.crownRadius && crownBase === species.crownBase) tree = (await openPack(o.id, o.pack).catch(() => null))?.variants[0]?.grown;
