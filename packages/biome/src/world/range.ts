@@ -3,9 +3,9 @@
 // finer ones. (The river's law as in Braun and Willett 2013, each step solved from the river's mouth up; the steepest a
 // slope may stand as in Cordonnier and others 2016.)
 
-import { fbm2, gradNoise2 } from "../../src/world/noise.ts";
+import { fbm2, gradNoise2 } from "./noise.ts";
 
-export interface RangeOptions {
+export interface MountainRangeOptions {
   seed: number;
   /** Middle of the square it is raised in, and the square's side (m). */
   x: number; z: number; side: number;
@@ -22,7 +22,7 @@ export interface RangeOptions {
   /** Rivers' strength against the lifting: high for deep valleys far apart, low for one great wall. */
   rivers?: number;
 }
-export interface Range {
+export interface MountainRange {
   /** A square grid, `n` points a side and `cell` metres between them, from (x0, z0). */
   readonly n: number; readonly cell: number; readonly x0: number; readonly z0: number;
   readonly heights: Float32Array;
@@ -32,7 +32,7 @@ export interface Range {
   at(x: number, z: number): number;
 }
 /** Which bed of the rock a place lies in: 1 in one that stands as a wall, 0 in one that lies back as a ledge. (The beds are of no even thickness, and lie a little aslant.) */
-export const bedAt = (x: number, y: number, z: number, beds: number) => { const b = (y + 0.11 * x - 0.06 * z) / beds; return 0.5 + 0.5 * Math.sin(b * 3.14 + 1.3 * Math.sin(b * 1.37) + 0.8 * Math.sin(b * 0.61 + 2)); };
+const bedAt = (x: number, y: number, z: number, beds: number) => { const b = (y + 0.11 * x - 0.06 * z) / beds; return 0.5 + 0.5 * Math.sin(b * 3.14 + 1.3 * Math.sin(b * 1.37) + 0.8 * Math.sin(b * 0.61 + 2)); };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -40,7 +40,8 @@ const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) 
 /** [cells a side, steps] of each round, coarse to fine: 2^k + 1 a side. */
 const ROUNDS = [[129, 70], [257, 18], [513, 6]] as const;
 
-export function raiseRange(o: RangeOptions): Range {
+/** The mountains `rise` asks for, with the valleys their rivers cut. A second or two of plain arithmetic: the same options give the same range, in a page, a Web Worker or Node. */
+export function raiseRange(o: MountainRangeOptions): MountainRange {
   const x0 = o.x - o.side / 2, z0 = o.z - o.side / 2, beds = o.beds ?? 34, rivers = o.rivers ?? 1;
   let h: Float32Array = new Float32Array(0), flow = h, from = 0;
   // (How fast it all rises, found on the way: as fast as makes the highest summit as high as it should be.)

@@ -3,6 +3,7 @@
 export * from "./noise.ts";
 export * from "./scheduler.ts";
 export * from "./macro.ts";
+export * from "./range.ts";
 export * from "./riverGraph.ts";
 export * from "./erosionGpu.ts";
 export * from "./tileAtlas.ts";

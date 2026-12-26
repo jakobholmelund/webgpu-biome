@@ -1,13 +1,13 @@
-// A range (range.ts) as the skyline of a place: one mesh, fine where the land is broken; walls, ledges, fallen rock, snow,
+// A range (`raiseRange`) as the skyline of a place: one mesh, fine where the land is broken; walls, ledges, fallen rock, snow,
 // grass and wood by where each would be. It throws its shade over the whole valley, so that at evening the meadow is dark
 // while the summits still stand in the sun.
 
 import * as THREE from "three/webgpu";
 import { Fn, Loop, clamp, dot, float, length, max, min, mix, normalize, positionWorld, pow, sin, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import { pipelinesOf } from "webgpu-stage";
+import type { MountainRange } from "../../src/index.ts";
 import { evenMesh } from "../grove/land.ts";
 import type { Skyline, SkylineOptions } from "./make.ts";
-import type { Range } from "./range.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -28,7 +28,7 @@ const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) 
 const SHADE = 512;
 
 /** What a grid of heights says of each of its points: its slope, and how it lies to what is round it, near and far. */
-export function survey(range: Range) {
+export function survey(range: MountainRange) {
   const { n, cell, heights: h } = range, soft = blurred(blurred(h, n, 5), n, 5), broad = blurred(blurred(h, n, 20), n, 20);
   return {
     /** How it falls toward east and south (m a metre). */
@@ -38,7 +38,7 @@ export function survey(range: Range) {
   };
 }
 
-export function createRange(o: SkylineOptions, range: Range, look: RangeLook): Skyline {
+export function createRange(o: SkylineOptions, range: MountainRange, look: RangeLook): Skyline {
   const { n, cell, x0, z0, heights: h, flow } = range, all = n * n, side = n * cell;
   const lies = survey(range), land = new Uint8Array(all * 4), grown = new Uint8Array(all * 4), high = new Uint16Array(all);
   for (let k = 0; k < all; k++) {
@@ -103,7 +103,7 @@ export function createRange(o: SkylineOptions, range: Range, look: RangeLook): S
     const onWall = (across: number, high: number, off: number) => mix(texture(o.noise, vec2(flat.x.div(across), at.y.div(high)).add(off)), texture(o.noise, vec2(flat.y.div(across), at.y.div(high)).add(off + 0.41)), east);
     const wall = onWall(330, 250, 0), crag = onWall(137, 118, 0.37), stain = onWall(150, 900, 0.13);
     const rag = wide.g.sub(0.5).mul(0.9).add(mid.g.sub(0.5).mul(0.8)).add(small.g.sub(0.5).mul(0.5)).toVar(), up = at.y.add(rag.mul(60)).toVar();
-    // Its beds as they were laid (`bedAt`), and thinner ones in them.
+    // Its beds as they were laid (`bedAt` in src/world/range.ts), and thinner ones in them.
     const b = at.y.add(flat.x.mul(0.11)).sub(flat.y.mul(0.06)).div(range.beds).toVar(), bed = sin(b.mul(3.14).add(sin(b.mul(1.37)).mul(1.3)).add(sin(b.mul(0.61).add(2)).mul(0.8))).mul(0.5).add(0.5);
     const thin = sin(b.mul(21).add(wall.g.mul(5)).add(sin(b.mul(8.3)).mul(2))).mul(0.5).add(0.5);
 

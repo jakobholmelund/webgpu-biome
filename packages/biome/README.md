@@ -65,7 +65,7 @@ biome.update(renderer, camera, timeSeconds);
 - **Photographed ground (`src/ground-scans.ts`)**: `loadGroundScans()` gives seven kinds of ground (oak litter, needles, moss, path, thatch, shore, soil) as one material piece: give `lay({ xz, share, noise, soft })` how much of each lies at a place, and the three that lie highest meet along their own leaves and stones, not in a fade.
 - **Loose litter (`src/ground-litter.ts`)**: `createGroundLitter({ ground, lies, sun, air })` strews leaves, twigs and cones round the walker, as geometry, without a list of where they are; call `litter.update(renderer, camera, seconds)` each frame, where the graphics card picks the pieces in view (`litter.detail.reach`, `0.1` to `1`, brings their edge nearer); `year.fresh` colours this autumn's and `year.falling` lets them come down through the air.
 - **The grove (`lab/grove.html`)** is where all five libraries stand together in one small wood to walk in, at any hour and from April to November: ten kinds of tree (920), about 31,000 plants of 22 kinds, 1,500 stones and pieces of dead wood, and a pond that mirrors them: `pnpm dev`, then `/lab/grove.html` (bake its trees once with `node tools/cook-grove.mjs`). Click a tree there to take it home as a `.glb`. `?date=` and `?time=` set the day of the year and the hour, `?view=1` to `6` where you stand. It has four levels of its own (`lab/grove/levels.ts`: `?quality=low`, `medium`, `high` or `ultra`, or the menu at the top right): the same place at each, drawn more or less finely. Left to itself it times its first pictures, takes the level the machine can hold, and holds an even 60 or 30 a second there (`lab/grove/pace.ts`).
-- **Three more places to walk in (`lab/places/`)**, on the same page (the menu at the top left, or `?place=`): a dry river bed among red rock and saguaros (`desert`), a mountain lake with lupins down to its shore (`lake`), and a pool in the rain forest with a waterfall (`jungle`; bake its trees once with `node tools/cook-grove.mjs --place jungle`). Each is one file that says how its land lies, which grounds, stones, plants, grass and trees it has and where each likes to be, and `makePlace()` puts it up: a good start for a place of your own. The lake's mountains are raised by a small model of rivers cutting into rising land (`range.ts`), the desert's buttes are built slab by slab (`mesas.ts`), and the falling water and the lianas are worked out on the graphics card (`fall.ts`, `vines.ts`).
+- **Three more places to walk in (`lab/places/`)**, on the same page (the menu at the top left, or `?place=`): a dry river bed among red rock and saguaros (`desert`), a mountain lake with lupins down to its shore (`lake`), and a pool in the rain forest with a waterfall (`jungle`; bake its trees once with `node tools/cook-grove.mjs --place jungle`). Each is one file that says how its land lies, which grounds, stones, plants, grass and trees it has and where each likes to be, and `makePlace()` puts it up: a good start for a place of your own. The lake's mountains are raised by `raiseRange` (see Raising mountains), the desert's buttes are built slab by slab (`mesas.ts`), and the falling water and the lianas are worked out on the graphics card (`fall.ts`, `vines.ts`).
 - **Ecotone Solver (`src/ecotone.ts` & `src/recipes.ts`)** solves overstory trees, shrub mantles, undergrowth, tree-hosted epiphytes (`climbingIvy`, `tinderConk`, `sulphurShelf`, `beardLichen`), meadow/rough grass mixes, and bare rock/litter/sand thresholds (`NO_GRASS`) from declarative `NicheEnvelope` rules.
 - **Undergrowth & Epiphytes ([`webgpu-flora`](../flora))** implements 28 plain-data `FLORA_SPECIES` across 7 parametric archetypes (`cushion`, `rosette`, `forb`, `fungi`, `deadwood`, `bracket`, `epiphyte`) with GPU compute frustum/season compaction and imports only `three`. Biome chooses the tree hosts for ivy and bracket fungi and decides which flora suppresses turf.
 - **Geology ([`webgpu-rocks`](../rocks))** implements 8 plain-data `ROCK_SPECIES` across 4 procedural archetypes (`erratic`, `cliff`, `talus`, `cobble`) with Voronoi/jointed fracturing, world-space mineral strata, directional moss & lichen, ground-contact collars, `BARE_GROUND` & tree exclusion footprints, fern micro-habitat halos, and `depthScene` Hi-Z occlusion.
@@ -95,6 +95,24 @@ const material = new THREE.MeshStandardNodeMaterial(groundTextures(wood, { repea
 - **Without a page:** `makeGround(recipe, pictures, options)` is plain arithmetic and runs in Node too, given the pictures as pixels.
 
 `pnpm dev`, then `/lab/ground.html`, is all of it with sliders.
+
+## Raising mountains
+
+Noise makes hills that nobody has ever walked down. `raiseRange` lifts the land where you say, lets every drop of rain find its way to the edge, lets the rivers cut and the walls come down where they grow too steep: so its valleys join as valleys do, and its ridges run between them.
+
+```ts
+import { raiseRange } from "webgpu-biome";
+
+const range = raiseRange({
+  seed: 41, x: 0, z: 0, side: 2600, top: 400,                  // a square 2.6 km a side; the highest summit, in metres
+  land: () => 0,                                               // the land there was before, which its rivers run out into
+  rise: (x, z) => Math.max(0, 1 - Math.hypot(x / 1100, z / 700)), // how fast it lifts at each place, from 0 to about 1
+});
+range.at(120, -340);  // how high it is there; range.heights is the whole grid, 513 points a side
+range.flow;           // how much land drains through each point: where the gullies, the snow and the trees should go
+```
+
+It is plain arithmetic, a second or two of it, and gives the same range for the same options in a page, in a Web Worker and in Node. `lab/places/lake.ts` raises one round its lake, and `lab/places/mountains.ts` draws it, with ledges, fallen rock, snow and woods.
 
 ## Taking things away
 

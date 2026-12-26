@@ -7,12 +7,11 @@ import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies } from "webgpu-f
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies } from "webgpu-grass";
 import { SCANNED, SCANNED_COAST, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { ALL_SPECIES } from "webgpu-trees";
-import { GROUND_RECIPES, type GroundRecipe } from "../../src/index.ts";
+import { GROUND_RECIPES, type GroundRecipe, type MountainRange, raiseRange } from "../../src/index.ts";
 import { LEAVES, type Placed, SCANS, SHAPES, SPECIES } from "../grove/layout.ts";
 import type { Place } from "./index.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
 import { createRange, survey } from "./mountains.ts";
-import { type Range, raiseRange } from "./range.ts";
 
 const SIDE = 384, FAR = 440;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -73,7 +72,7 @@ function woodAt(x: number, z: number, y: number, steep: number, hollow: number):
 }
 
 // ---- Trees: the grove's own spruces, pines and birches ----
-export function plant(landAt: (x: number, z: number) => number, range: Range): Placed[] {
+export function plant(landAt: (x: number, z: number) => number, range: MountainRange): Placed[] {
   const out: Placed[] = [], roll = dice(4711), shape = (id: string) => SHAPES.findIndex((s) => s.id === id), near = new Map<number, Placed[]>(), cellOf = (x: number, z: number) => Math.floor(x / 8) * 4096 + Math.floor(z / 8);
   const put = (x: number, z: number, id: string, scale: number) => {
     const t = { x, z, y: landAt(x, z) - 0.05, shape: shape(id), scale, yaw: roll() * Math.PI * 2 }, c = cellOf(x, z);
