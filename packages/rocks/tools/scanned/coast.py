@@ -172,10 +172,10 @@ def chief(m, share=0.01):
     """As `Tri.largest`, for bodies of millions of triangles: the pieces with at least `share` of them."""
     of = pieces(m)[m.t[:, 0]]; return m.keep((np.bincount(of) >= share * len(m.t))[of])
 
-def flared(m, flare=0.4, ease=6, margin=0.004):
+def flared(m, flare=0.4, ease=6, margin=0.004, lip=0.02):
     """
     The map of flat blocks without undersides: each as seen from above, its walls laid out round it, `flare` times as
-    wide as they are high and hardly any below the ground. (What unwrapping makes of a dish is nearly all wall.)
+    wide as they are high (from `lip` m under the top on) and hardly any below the ground. (What unwrapping makes of a dish is nearly all wall.)
     """
     of, n = pieces(m), m.normals(); e = np.concatenate([m.t[:, [0, 1]], m.t[:, [1, 2]], m.t[:, [2, 0]]]); way, q = n[:, :2].copy(), m.p[:, :2].copy()
     for _ in range(ease):
@@ -185,7 +185,7 @@ def flared(m, flare=0.4, ease=6, margin=0.004):
     for k in range(of.max() + 1):
         i = np.nonzero(of == k)[0]; j = i[n[i, 2] > 0.7]; j = j if len(j) > 3 else i
         lid = np.linalg.lstsq(np.c_[m.p[j, :2], np.ones(len(j))], m.p[j, 2], rcond=None)[0]; z = m.p[i, 2]
-        deep = np.maximum(0, np.c_[m.p[i, :2], np.ones(len(i))] @ lid - 0.02 - np.maximum(z, -0.04)) + 0.25 * np.maximum(0, -0.04 - z)
+        deep = np.maximum(0, np.c_[m.p[i, :2], np.ones(len(i))] @ lid - lip - np.maximum(z, -0.04)) + 0.25 * np.maximum(0, -0.04 - z)
         q[i] += way[i] * (flare * deep)[:, None] + np.array([10.0 * k, 0])
     return packed_(m, q, margin)
 
@@ -211,13 +211,17 @@ def twice(m, side=1024):
         got += [(a, j) for a in o[k].tolist()]; first[y[~k], x[~k]] = j
     return got, int((first >= 0).sum())
 
+def on_map(m):
+    """Which piece of its map each triangle is in, and its corners there."""
+    k = np.unique(np.c_[m.t.ravel(), np.round(m.uv.reshape(-1, 2) * 1e6)], axis=0, return_inverse=True)[1].reshape(-1, 3); return pieces(Tri(np.zeros((k.max() + 1, 3)), k))[k[:, 0]], k
+
 def patches(m):
     """
     Which piece of its map each triangle is in: 0, 1, 2 .. A piece that lies over itself is taken as several: from its
     biggest triangle out, what would lie over what is there already is left for the next. (Else what is out of sight lends
     its dark to what is not: black blots on the face of a sheet of slate.)
     """
-    k = np.unique(np.c_[m.t.ravel(), np.round(m.uv.reshape(-1, 2) * 1e6)], axis=0, return_inverse=True)[1].reshape(-1, 3); of = pieces(Tri(np.zeros((k.max() + 1, 3)), k))[k[:, 0]]; over, by, at = {}, [[] for _ in k], {}
+    of, k = on_map(m); over, by, at = {}, [[] for _ in k], {}
     for a, b in set(twice(m)[0]): over.setdefault(a, set()).add(b); over.setdefault(b, set()).add(a)
     for j, t in enumerate(k.tolist()):
         for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
@@ -279,7 +283,8 @@ bake_module.unwrap = lambda m, lay=laid_out, shrink_below=None, **how: lay(m, **
 doubles = {}
 def doubled(m, other): doubles[id(m.t)] = m.t, chief(other); return m
 def boxes(m, of, corners):
-    """Flat blocks (`of`: which each corner is of) each as a lid of so many corners and its walls: `fewer` eats them up whole when it comes to so little. For a map of one patch a block."""
+    """Flat blocks (`of`: which each corner is of) each as a lid of so many corners and its walls: `fewer` eats them up whole when it comes to so little. Its map is the biggest patch of the block's own."""
+    own, big = on_map(m)[0], of[m.t[:, 0]]; size = np.bincount(own, np.linalg.norm(np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]]), axis=1)); best = np.zeros(of.max() + 1, int); o = np.argsort(size[own], kind="stable"); best[big[o]] = own[o]; m = m.keep(best[big] == own); of = pieces(m)
     at, p, uv, t = np.zeros((len(m.p), 2)), [], [], []; at[m.t] = m.uv; q = m.p[:, :2]
     cut = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     for k in range(of.max() + 1):
@@ -491,7 +496,8 @@ def heaped(parts, spread, seed, sunk=0.0, sheets=False, apart_=0.03):
             # (How it faces at large, not corner by corner: its broken edges have lips, and without what is under those they were all slits.)
             face, many_ = m.normals(), np.maximum(np.bincount(m.t.ravel(), minlength=len(m.p)), 1)
             for _ in range(16): face = np.stack([np.bincount(m.t.ravel(), np.repeat(face[m.t][..., a].mean(1), 3), len(m.p)) for a in range(3)], 1) / many_[:, None]
-            m = m.keep(unit(face)[m.t][..., 2].mean(1) > -0.5)
+            # Only the underside itself: a hollow in its top faces down somewhere too, and that taken off was a hole one saw the grass through.
+            gone = unit(face)[m.t][..., 2].mean(1) <= -0.5; of = pieces(Tri(m.p, m.t[gone]))[m.t[gone][:, 0]]; gone[gone] = np.bincount(of)[of] > 0.1 * len(of); m = m.keep(~gone)
         else: m = m.keep((z > max(-0.006, z.min() + 0.06 * np.ptp(z)))[m.t].all(1))
         # (A splinter of which hardly anything is left is left out.)
         if len(m.t) and np.ptp((m := hemmed(chief(m, 0.3))).p, 0).max() > 0.02: out.append(m)
@@ -505,16 +511,23 @@ def discs(m, margin=0.006):
         # (Its middle is as high as its sides are.)
         c = np.r_[(lo + hi)[:2] / 2, np.median(m.p[j, 2]) if len(j) > 3 else (lo + hi)[2] / 2]; d = unit((m.p[i] - c) / np.r_[half[:2], max(hi[2] - c[2], 0.3 * half[2])]); a = np.arccos(np.clip(d[:, 2], -1, 1))
         q[i] = d[:, :2] * half[:2] * (a / np.maximum(np.sin(a), 0.02))[:, None] + np.array([10.0 * k, 0])
-    return packed_(m, q, margin)
+    # (What spans its open underside from rim to rim would lie over all of its picture. It is in the ground: it goes.)
+    e, f = (q[m.t[:, k]] - q[m.t[:, 0]] for k in (1, 2)); t = m.t[(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0] > 0) | (m.p[m.t][..., 2].max(1) > 0.012)]; used, t = np.unique(t, return_inverse=True)
+    return packed_(Tri(m.p[used], t.reshape(-1, 3)), q[used], margin, True)
 
-def packed_(m, q, margin):
-    """Lays the pieces of a map given in metres by corner on the sheet."""
-    uv = q[m.t]; uv = (uv - uv.min((0, 1))) / np.ptp(uv.reshape(-1, 2), 0).max()
+def packed_(m, q, margin, cut=False):
+    """Lays the pieces of a map given in metres by corner, ten from each other, on the sheet; `cut`: none of them over itself."""
+    uv = q[m.t]; k = np.rint(uv[:, 0, 0] / 10).astype(int); of = k
+    if cut:
+        # (Each in a square of its own first: in one long row there would be no dots to see that by.)
+        uv = uv - np.array([10.0, 0]) * k[:, None, None]; side = math.ceil(math.sqrt(k.max() + 1)); cell = 1.02 * np.ptp(uv.reshape(-1, 2), 0).max()
+        uv = (uv - uv.min((0, 1)) + cell * np.stack([k % side, k // side], 1)[:, None]) / (cell * side); of = patches(Tri(m.p, m.t, uv)); uv = uv + np.array([1.1, 0]) * of[:, None, None]
+    else: uv = (uv - uv.min((0, 1))) / np.ptp(uv.reshape(-1, 2), 0).max()
     o = to_blender(Tri(m.p, m.t, uv), "packed"); only(o)
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=margin, shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
-    out = from_blender(o); bpy.data.objects.remove(o); told(out); return out
+    out = from_blender(o); bpy.data.objects.remove(o); g, n = twice(out); print(f"  {k.max() + 1} stones in {of.max() + 1} pieces, {len(g) / n:.1%} of them twice:", flush=True); told(out); return out
 
 
 # --- limestone --------------------------------------------------------------------------------------------------------
@@ -958,9 +971,9 @@ def slate_chips():
         a = np.sort(np.arange(sides) / sides * 6.28 + rng.uniform(-0.42, 0.42, sides)); n = np.stack([np.cos(a), np.sin(a)], 1); h = s / 2 * np.hypot(n[:, 0], n[:, 1] * long) * rng.uniform(0.78, 1.0, sides)
         one = plate(rng, 0.0, t / 2, n, h, 0.0, 0.0, (1, 4), s * 0.22)
         # (What has flaked off one side comes to less than half of that side, and its skin is the finer the thinner it is: or there are holes in it.)
-        one = (*one[:5], [(*o[:3], min(o[3], 0.45 * t / 2 / sum(b[0] == o[0] for b in one[5]))) for o in one[5]]); at = rng.uniform(-9, 9, 3) * np.array([1, 1, 0.1])
-        # (Its edge worn a little, thinner at one end than at the other.)
-        lean = rng.normal(0, 0.03, 2)
+        one = (*one[:5], [(*o[:3], min(o[3], 0.35 * t / 2 / sum(b[0] == o[0] for b in one[5]))) for o in one[5]]); at = rng.uniform(-9, 9, 3) * np.array([1, 1, 0.1])
+        # (Its edge worn a little, thinner at one end than at the other, by no more than a third.)
+        lean = rng.normal(0, 0.03, 2); lean *= min(1, 0.33 * t / s / np.linalg.norm(lean))
         body = lambda p: sheets_(p * np.array([1, 1, 1]) + (p[:, :2] @ lean)[:, None] * np.array([0, 0, 1.0]) * np.sign(p[:, 2:3]) + 0.05 * s * drift(p / s * 1.3, 40 + k), F, [one], 0, 41 + k, shut=0, rag=0.05 * s) - 0.0008
         m = carved(body, (-s * 0.75, -s * 0.75, -t - 0.012), (s * 0.75, s * 0.75, t + 0.012), max(0.0016, s / 130), halvings=2)
         local = Tri(m.p + at, m.t); m = slaty(local, F, 55, (0.75, 0.5), (min(0.0022, 0.16 * t), 0.0028)); m.p = m.p - at; parts.append(m)
@@ -1103,7 +1116,7 @@ SHEETS = {
     "coastPavement": (1024, [("limestonePavement", limestone_pavement, FULL, (13000, 4000, 1000, 240), 0.03, dict(lay=flared, flare=0.7))]),
     "coastStack": (1024, [("limestoneStack", limestone_stack, FULL, (13000, 4000, 1000, 240), 0.03, {})]),
     "slateOutcrop": (1024, [("slateOutcrop", slate_outcrop, FULL, (14000, 4500, 1200, 280), 0.025, dict(frame=leaning(12, 20)))]),
-    "slateSmall": (1024, [("slateStack", slate_stack, (0, 0, 1, .5), (9000, 3000, 900, 220), 0.025, dict(wide=2, frame=leaning(24, 81))), ("slateChips", slate_chips, (0, .5, .5, .5), (5000, 1800, 550, 150), 0.006, dict(lay=flared)), ("limestoneRubble", limestone_rubble, (.5, .5, .5, .5), (4200, 1500, 450, 130), 0.008, dict(lay=discs))]),
+    "slateSmall": (1024, [("slateStack", slate_stack, (0, 0, 1, .5), (9000, 3000, 900, 220), 0.025, dict(wide=2, frame=leaning(24, 81))), ("slateChips", slate_chips, (0, .5, .5, .5), (5000, 1800, 550, 150), 0.006, dict(lay=flared, flare=1.3, lip=0.003)), ("limestoneRubble", limestone_rubble, (.5, .5, .5, .5), (4200, 1500, 450, 130), 0.008, dict(lay=discs))]),
     "coastBeach": (1024, [("chalkBlock", chalk_block, (0, 0, 1, .5), (9000, 3000, 900, 220), 0.02, dict(wide=2)), ("flints", flints, (0, .5, .5, .5), (3600, 1300, 400, 110), 0.005, dict(lay=discs)), ("seaCobbles", sea_cobbles, (.5, .5, .5, .5), (4200, 1500, 450, 130), 0.008, dict(lay=discs))]),
     "coastShore": (1024, [("seaBoulder", sea_boulder, FULL, (9000, 3000, 900, 220), 0.02, {})]),
     "coastTor": (1024, [("graniteTor", granite_tor, FULL, (13000, 4000, 1000, 240), 0.03, {})]),

@@ -8,6 +8,7 @@ export const COAST_SHEETS = {
   coastStack: { name: "coastStack", colour: new URL("./assets/coastStack.colour.avif", import.meta.url).href, normal: new URL("./assets/coastStack.normal.avif", import.meta.url).href, more: new URL("./assets/coastStack.more.avif", import.meta.url).href },
   coastTor: { name: "coastTor", colour: new URL("./assets/coastTor.colour.avif", import.meta.url).href, normal: new URL("./assets/coastTor.normal.avif", import.meta.url).href, more: new URL("./assets/coastTor.more.avif", import.meta.url).href },
   coastBeach: { name: "coastBeach", colour: new URL("./assets/coastBeach.colour.avif", import.meta.url).href, normal: new URL("./assets/coastBeach.normal.avif", import.meta.url).href, more: new URL("./assets/coastBeach.more.avif", import.meta.url).href },
+  slateOutcrop: { name: "slateOutcrop", colour: new URL("./assets/slateOutcrop.colour.avif", import.meta.url).href, normal: new URL("./assets/slateOutcrop.normal.avif", import.meta.url).href, more: new URL("./assets/slateOutcrop.more.avif", import.meta.url).href },
   coastShore: { name: "coastShore", colour: new URL("./assets/coastShore.colour.avif", import.meta.url).href, normal: new URL("./assets/coastShore.normal.avif", import.meta.url).href, more: new URL("./assets/coastShore.more.avif", import.meta.url).href },
 } as const satisfies Record<string, ScannedSheet>;
 
@@ -60,6 +61,13 @@ export const SCANNED_COAST = {
     size: 0.49578, bounds: { radius: 0.51, top: 0.129, under: 0.006, foot: 0.468 },
     levels: [{ vertices: 2315, corners: 12600, off: 0.00129 }, { vertices: 950, corners: 4500, off: 0.00332 }, { vertices: 348, corners: 1347, off: 0.01223 }, { vertices: 140, corners: 390, off: 0.04949 }],
     top: { half: 0.494, cells: 24, step: 0.02, values: "AAAAAAAAAAACAgMDAAACAgEAAAAAAAAAAAAAAAAAAAACAwMDAgQEBAMAAAAAAAAAAAAAAAAAAAACAwMDAwQEBAMAAAAAAAAAAAAAAAACAQEBAgIAAwQEBAMAAAAAAAAAAAAAAAACAgIDAwEAAAQEAwAAAAAAAAAAAAAAAAACAQMEAwUEAwAAAQEAAAAAAAAAAAICAgIDAwMEBQYFBAQEBAQEBQUEAAAAAAICAgIDBAADBQYGBAQFBQQFBQUEAAAAAAICAgAFBgUDAwUFBAUFBAMFBQUEAAAAAAAAAAAFBgYDAwQEBAQEBAIEBQUEAAAAAAEBAAAFBgYAAAQDAgMDAAADBAQDAAAAAAEBAQACBAQAAAAEBAQAAAMDAAAAAAEAAAECAgIDAwMCAAMFBQUEAAMDAAAAAgIBAAABAwUFBQMCAAIFBQUEAAMDAAAAAgIBAAAABAUGBQMAAAAEBQUEAAAAAAAAAAAAAAAAAwQFBQMAAAAABAQEAAEAAAAAAAAAAAABAgMEBAAAAQEAAAAFBgUAAAABAQEAAAECAwMAAAAAAAEAAAUGBgYAAAACAgEAAAACAwMAAAAAAAAABAYGBgUAAAACAgAAAAAAAAAAAAAAAAAAAwYGBgAAAAAAAAAAAAAAAAABAAAAAAAAAAQEAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+    credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
+  },
+  slateOutcrop: {
+    name: "slateOutcrop", sheet: COAST_SHEETS.slateOutcrop, stuff: "stone", moss: 1, grain: 0.3, mesh: new URL("./assets/slateOutcrop.mesh", import.meta.url).href,
+    size: 1.78447, bounds: { radius: 1.841, top: 1.542, under: 0.351, foot: 1.545 },
+    levels: [{ vertices: 9140, corners: 42000, off: 0.00332 }, { vertices: 3539, corners: 13500, off: 0.0059 }, { vertices: 1223, corners: 3600, off: 0.01373 }, { vertices: 402, corners: 840, off: 0.06583 }],
+    top: { half: 1.7844, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBgsRCgAAAAAAAAAAAAAAAAAAAwcLDQkEEBYZFQAAAAAAAAAAAAAAAAESFxQREBMWFg8SDw8AAAAAAAAAAAIIDQ8UGRUTGBgXFRUTEQ8TFwAAAAAADxUYFA8WFBYYGBUUFhYZHiETFhEAAAAAABcXCQ0RFBYWGx0dHCAkJCIbHB8AAAgLDRIWGhkYFxEOHh4cGhkeISYrMTMXAA0dHRwbFhQTDhMWGx0hIyouMzMzMzIZBQgUFxcUFxscHyMnKysoJTIxMDAiHhwWFxkcHyEkKCokKzUzMC4sLy0qJyMeGgAAGh0gJSgsLiwxNTk8P0I7MCsqLC4oFQAAAAAAAyQpLjM5PkNIS0g6NzM0Mi4pGAAAAAMPEx8lKjA2O0FHS0U8NjQzGRweHAAAAAAdHR4fHh8iJicrSjA1NTYlAAIAAAAAAAIbGhsQHB8hIyYoKy4wMjQmAAAAAAAAAAAAAAAAFhYgIiUAAAAABgEAAAAAAAAAAAAAAAAAEhUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
     credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
   },
   seaBoulder: {
