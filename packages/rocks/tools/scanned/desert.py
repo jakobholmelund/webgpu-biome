@@ -319,15 +319,16 @@ def twice(uv, of, n, dots=640):
     key, count = np.unique(np.concatenate(cells), return_counts=True); own = key // (dots + 2) ** 2
     return np.bincount(own, count > 1, n) / np.maximum(np.bincount(own, minlength=n), 1)
 
-def cut_open(m, ease=14, crumbs=0.012, under=0.02, rounds=7):
+def cut_open(m, ease=14, crumbs=0.012, under=0.02, rounds=7, whose=None):
     """
     Lay a surface out flat in pieces, as kit's `unwrap` does: faces that, smoothed, look the same way of six, the small
     pieces joined to the neighbour they share most of their rim with. A piece that will not lie flat, or comes to lie over
-    itself, is cut across, and again.
+    itself, is cut across, and again. No piece goes over from one stone to the next (`whose`, as `heaped` gives it).
     """
     p, t = m.p, m.t; a, b, c = (p[t[:, k]] for k in range(3)); f = np.cross(b - a, c - a); area = np.linalg.norm(f, axis=1) / 2 + EPS; mid = (a + b + c) / 3
     e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1); who = np.tile(np.arange(len(t)), 3); key = e[:, 0] * len(p) + e[:, 1]; order = np.argsort(key, kind="stable")
     same = np.nonzero(key[order][1:] == key[order][:-1])[0]; pairs = np.stack([who[order[same]], who[order[same + 1]]], 1); long = np.linalg.norm(p[e[order[same], 0]] - p[e[order[same], 1]], axis=1)
+    if whose is not None: j = whose(mid); one = j[pairs[:, 0]] == j[pairs[:, 1]]; pairs, long = pairs[one], long[one]
     n = f.copy()
     for _ in range(ease): n = unit(n + np.stack([np.bincount(pairs[:, 0], n[pairs[:, 1], i], len(t)) + np.bincount(pairs[:, 1], n[pairs[:, 0], i], len(t)) for i in range(3)], 1)) * area[:, None]
     label = np.argmax(np.concatenate([unit(n), -unit(n)], 1), 1)
@@ -693,7 +694,8 @@ def hoodoo():
 def heaped(pieces, lo, hi, cell, reach, crumbs=0.002, gap=0.0):
     """
     Several stones lying together as one surface: [(axes as rows, where, how far out it goes at most, body, shape)],
-    each a solid in axes of its own. `of` says of which stone each corner is, and `whose` tells it of any place.
+    each a solid in axes of its own. `of` says of which stone each corner is, and `whose` tells it of any place. With a
+    third, plainer shape the levels of detail are made from that: a hole no wider than their triangles is only in the pictures.
     """
     def nearest(p, k, who=None):
         f = np.ones(len(p), np.float32)
@@ -704,6 +706,7 @@ def heaped(pieces, lo, hi, cell, reach, crumbs=0.002, gap=0.0):
             if who is not None: who[i[less]] = j
         return f
     m = solid(lambda p: nearest(p, 0), lambda p: nearest(p, 1), lo, hi, cell, reach, crumbs, gap)
+    if len(pieces[0]) > 5: m.cage = solid(lambda p: nearest(p, 0), lambda p: nearest(p, 2), lo, hi, cell, reach, crumbs, 0)
     def whose(p): who = np.zeros(len(p), int); nearest(p, 1, who); return who
     m.whose = whose; m.of = whose(m.p)
     return m
@@ -758,8 +761,9 @@ def broken_plates(B, sizes, seed, squat=1.0, r=0.004):
         at = np.array([rng.random() * 9, rng.random() * 9, B.x[0] + 0.3 + (B.x[-1] - B.x[0] - 0.6) * rng.random()])
         def shape(q, K=K, at=at, thick=thick):
             g = q + at; s = B.at(g); i = B.look(B.plates, s); w = min(1.0, thick / 0.06)
-            # (Its edge is the beds' own, and its faces have lost a lamina here and there.)
-            f = K(pulled(q, 0.25, 0.010 * w, 21, 3)) - 0.006 * w * i + 0.004 * w * (hums(g * 5, 3, 33) > 0.15)
+            # (Its edge is the beds' own, and its faces have lost a lamina here and there. Right under a face the beds must not
+            # show: a soft one there is a void, and what is left below it a leaf that hangs on pegs.)
+            i = i * step(0.012, 0.028, thick / 2 - np.abs(q[:, 2])); f = K(pulled(q, 0.25, 0.010 * w, 21, 3)) - 0.006 * w * i + 0.004 * w * (hums(g * 5, 3, 33) > 0.15)
             return f + 0.006 * w * facets(g, 0.07, 5) + 0.0025 * w * hums(g * 16, 3, 81)
         V = corners_of(K.n, K.d); out.append((V, np.linalg.norm(V, axis=1).max(), lambda q, K=K: K(q, whole=True), shape, at))
     return out
@@ -910,10 +914,10 @@ def fallen():
             drum(n, off, long, np.stack([side, lift, along]), np.array([*mid, w - 0.055 + up]), k); x += long + 0.012 + 0.05 * rng.random() ** 2; k += 1
     # (The one that rolled, tipped on its end in the ground.)
     a = np.radians(np.arange(6) * 60 + rng.normal(0, 6, 6)); drum(np.stack([np.cos(a), np.sin(a)], 1), 0.215 * (1 + 0.07 * rng.normal(size=6)), 0.42, frame(20, 24, 200), np.array([0.70, -0.62, 0.13]), k)
-    m = heaped(pieces, (-1.7, -1.3, -0.12), (1.7, 1.3, 0.75), 0.0105, 0.06, gap=0.012)
+    h = heaped(pieces, (-1.7, -1.3, -0.12), (1.7, 1.3, 0.75), 0.0105, 0.06)
     long = np.array(longs)
-    m = basalt_skin(m, lambda m, q: np.stack([np.maximum(long[m.of] / 2 - np.abs(q[:, 2]), 0), np.full(len(q), 0.9), np.zeros(len(q))], 1), 0.0065, turn=[(R, at, np.array([1.7 * j, 0, 0])) for j, (R, at, *_) in enumerate(pieces)])
-    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0065, seed=9), grade=dict(mean=0.056, chroma=1.0), credit=MADE, whole=mapped(1024, 512, ease=4, crumbs=0.002), grain=0.28)
+    m = basalt_skin(h, lambda m, q: np.stack([np.maximum(long[m.of] / 2 - np.abs(q[:, 2]), 0), np.full(len(q), 0.9), np.zeros(len(q))], 1), 0.0065, turn=[(R, at, np.array([1.7 * j, 0, 0])) for j, (R, at, *_) in enumerate(pieces)])
+    return dict(high=m, colour=lambda r: basalt_colour(r, 0.0065, seed=9), grade=dict(mean=0.056, chroma=1.0), credit=MADE, whole=mapped(1024, 512, ease=4, crumbs=0.002, whose=h.whose), grain=0.28)
 
 
 def dice(i, seed, n):
@@ -1044,17 +1048,17 @@ def cinders():
     for k, w in enumerate(sorted(0.032 + 0.09 * rng.random(84) ** 2.4, reverse=True)):
         long = w / 2 * np.array([1.0, 0.55 + 0.35 * rng.random(), 0.45 + 0.25 * rng.random()])
         K = Block([(a, np.linalg.norm(a * long) * (0.66 + 0.36 * rng.random())) for a in spread_out(unit(rng.normal(size=(10, 3))))], 300 + k, r=0.03 * w, bevels=5, deep=(0.02 * w, 0.12 * w), scars=0); V = corners_of(K.n, K.d)
-        def shape(q, K=K, w=w, k=k):
-            g = q + 1.7 * k; f = K(q + 0.12 * w * np.stack([hums(g * 1.7 / w + 31.7 * j, 2, 50 + j) for j in range(3)], 1)) - w * (0.075 * ridged(g * 2.3 / w, 7, 2) + 0.045 * ridged(g * 7 / w, 8, 2)) + 0.03 * w
-            # (Bigger ones, and a cinder looks like a skull; deeper than bowls, and they join up in tunnels that no level of detail gets rid of.)
-            return np.maximum.reduce([f] + [np.minimum(bubbles(g, c * w, 40 + j, 0.7), f + 0.3 * c * w) for j, c in enumerate((0.25, 0.16, 0.11)) if c * w > 0.010])
-        bits.append((V, np.linalg.norm(V, axis=1).max(), lambda q, K=K: K(q, whole=True), shape))
+        def shape(q, K=K, w=w, k=k, holes=True):
+            g = q + 1.7 * k; f = K(q + 0.12 * w * np.stack([hums(g * 1.7 / w + 31.7 * j, 2, 50 + j) for j in range(3)], 1)) - w * (0.06 * ridged(g * 2.3 / w, 7, 2) + 0.035 * ridged(g * 7 / w, 8, 2)) + 0.022 * w
+            # (With bigger ones a cinder looks like a skull.)
+            return np.maximum.reduce([f] + [bubbles(g, c * w, 40 + j, 0.85) for j, c in enumerate((0.30, 0.20, 0.13)) if holes and c * w > 0.008])
+        bits.append((V, np.linalg.norm(V, axis=1).max(), lambda q, K=K: K(q, whole=True), shape, lambda q, f=shape: f(q, holes=False)))
         red = rng.random() < 0.42; hue.append([*((np.array([0.150, 0.052, 0.030]) if rng.random() < 0.6 else np.array([0.095, 0.052, 0.046])) * (0.7 + 0.5 * rng.random())), (0.65 + 0.35 * rng.random()) if red else 0.25 * rng.random() ** 2])
     lie = [(R, at - [0, 0, 0.004]) for R, at in dropped([b[0] for b in bits], 12, spread=0.5, gap=0.05, even_=0.7)]; hue = np.array(hue)
-    h = heaped([(R, at, b[1], b[2], b[3]) for (R, at), b in zip(lie, bits)], (-0.8, -0.8, -0.02), (0.8, 0.8, 0.3), 0.00336, 0.02, 0.0001)
+    h = heaped([(R, at, *b[1:]) for (R, at), b in zip(lie, bits)], (-0.8, -0.8, -0.02), (0.8, 0.8, 0.3), 0.00336, 0.02, 0.0001)
     m = lava_skin(h, 0.003, metres=0.25, grain=0.0012, turn=[(R, at, np.full(3, 0.37 * j)) for j, (R, at) in enumerate(lie)])
     own = lambda tag: hue[np.clip(np.round(tag[:, 9]).astype(int), 0, len(hue) - 1)]
-    return dict(high=m, colour=lambda r: clinker_colour(r, 0.003, 0.25, tint=lambda tag: (own(tag)[:, 3:], own(tag)[:, :3])), grade=dict(mean=0.043, chroma=1.0), credit=MADE, whole=heap_mapped(h.whose), grain=0.4)
+    return dict(high=m, colour=lambda r: clinker_colour(r, 0.003, 0.25, tint=lambda tag: (own(tag)[:, 3:], own(tag)[:, :3])), grade=dict(mean=0.030, chroma=1.1), credit=MADE, whole=heap_mapped(h.whose), grain=0.4)
 
 def obsidian():
     # Volcanic glass: it breaks in shells, each with rings round where it was struck, and its edges cut.
@@ -1084,12 +1088,12 @@ SHEETS = {
     "desertLedge": (1024, [("sandstoneLedge", ledge, FULL, (14000, 4500, 1200, 300), 0.03, {})]),
     "desertHoodoo": (1024, [("sandstoneHoodoo", hoodoo, FULL, (13000, 4000, 1000, 240), 0.03, {})]),
     "desertLoose": (1024, [
-        ("sandstoneBlock", block, (0, 0, .5, .5), (6000, 2000, 600, 160), 0.02, {}), ("sandstoneSlabs", slabs_, (.5, 0, .5, .5), (6000, 2200, 700, 200), 0.012, {}),
+        ("sandstoneBlock", block, (0, 0, .5, .5), (6000, 2000, 600, 160), 0.02, {}), ("sandstoneSlabs", slabs_, (.5, 0, .5, .5), (6000, 2200, 700, 300), 0.012, {}),
         ("sandstoneRubble", rubble, (0, .5, .5, .5), (5000, 1800, 550, 150), 0.006, {}), ("sandstoneStone", old_block, (.5, .5, .5, .5), (5000, 1700, 500, 140), 0.02, {})]),
     "lavaColumns": (1024, [("basaltColumns", columns, FULL, (14000, 4500, 1200, 300), 0.03, {})]),
     "lavaFallen": (1024, [
         ("basaltColumnFallen", fallen, LOW, (8000, 2600, 750, 200), 0.02, {}),
-        ("lavaCinders", cinders, (0, .5, .5, .5), (5000, 1800, 550, 150), 0.004, {}), ("obsidianChunk", obsidian, (.5, .5, .5, .5), (3000, 1000, 300, 90), 0.006, {})]),
+        ("lavaCinders", cinders, (0, .5, .5, .5), (5000, 1800, 600, 260), 0.004, {}), ("obsidianChunk", obsidian, (.5, .5, .5, .5), (3000, 1000, 300, 90), 0.006, {})]),
     "lavaFlow": (1024, [("lavaRope", rope, LOW, (10000, 3200, 900, 220), 0.02, {}), ("lavaBlock", clinker, HIGH, (10000, 3200, 900, 220), 0.045, {})]),
 }
 
