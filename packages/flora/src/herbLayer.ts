@@ -194,7 +194,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
     mat.name = "flora-herbs";
     const got = storage(outAttr, "vec4", capacity * TIERS * 2).toReadOnly();
     const vAt = varyingProperty("vec3", "vHerbAt"), vNormal = varyingProperty("vec3", "vHerbNormal"), vTint = varyingProperty("vec3", "vHerbTint");
-    // (shade, own number, sky seen, how much of a too thin stem is there) (this distance's pixels from, to; the plant's own number; yellow)
+    // (shade, own number, sky seen, how much of a too thin stem is there; over 1, how waxy the part is) (this distance's pixels from, to; the plant's own number; yellow)
     const vPart = varyingProperty("vec4", "vHerbPart"), vShare = varyingProperty("vec4", "vHerbShare");
 
     mat.positionNode = Fn(() => {
@@ -241,8 +241,10 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         p.addAssign(side.mul(nor.x.mul(wide)));
         n.assign(normalize(flat.mul(0.55).add(vec3(0, 0.75, 0)).add(side.mul(nor.x.sign().mul(0.35)))));
       }).Else(() => {
-        const flap = sin(shared.wind.w.mul(speed.mul(0.55).add(4.5)).add(sway.y).add(seed.mul(30))).mul(sway.x).mul(press.mul(2.2)).mul(shelter);
+        // (What stands higher than 2 m has larger leaves, and they swing slower.)
+        const flap = sin(shared.wind.w.mul(speed.mul(0.55).add(4.5)).mul(min(sqrt(float(2).div(size.y)), float(1))).add(sway.y).add(seed.mul(30))).mul(sway.x).mul(press.mul(2.2)).mul(shelter);
         p.addAssign(n.mul(flap));
+        thin.assign(max(part.w.negate(), float(0)).add(1));
       });
       vAt.assign(base.add(p));
       vNormal.assign(n);
@@ -263,7 +265,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const soft = fwidth(photo.a).toConst();
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
       // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
-      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1))).toConst();
+      const cover = select(isStem, min(vPart.w, float(1)), clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
       const out = vec3(0, 0, 0).toVar();
@@ -296,9 +298,13 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const thinness = select(isLeaf, float(1), select(isFlower, float(0.95), float(0)));
         lit.addAssign(albedo.mul(select(isFlower, vec3(1.05, 1.02, 0.9), vec3(1.26, 1.44, 0.44))).mul(shared.sunTint).mul(through).mul(thinness).mul(sunHere).mul(mix(float(0.35), float(1), open)));
         // A leaf's skin: a soft shine of the sun, and of the sky where it is seen along its face.
-        const half = normalize(shared.sun.add(view)), rough = select(isWater, float(0.26), select(isStem, float(0.55), float(0.46))).sub(wet.mul(0.2)), a2 = pow(max(rough, float(0.12)), float(4)), nh = max(dot(n, half), float(0)), q = nh.mul(nh).mul(a2.sub(1)).add(1);
-        const shine = a2.div(q.mul(q).mul(Math.PI)).mul(0.04).mul(select(isFlower, float(0.1), float(0.34))).mul(sunHere).mul(open), edge = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(4));
-        lit.addAssign(shared.sunTint.mul(min(shine, float(0.9))));
+        // (A waxy one is a weak mirror: a small hard sun, and the sky it leans toward, the more of it the flatter one looks along the leaf.)
+        const waxy = clamp(vPart.w.sub(1), float(0), float(1)).toConst();
+        const half = normalize(shared.sun.add(view)), rough = mix(select(isWater, float(0.26), select(isStem, float(0.55), float(0.46))), float(0.33), waxy).sub(wet.mul(mix(float(0.2), float(0.1), waxy))), a2 = pow(max(rough, float(0.12)), float(4)), nh = max(dot(n, half), float(0)), q = nh.mul(nh).mul(a2.sub(1)).add(1);
+        const shine = a2.div(q.mul(q).mul(Math.PI)).mul(0.04).mul(mix(select(isFlower, float(0.1), float(0.34)), float(0.95), waxy)).mul(sunHere).mul(open), edge = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(4));
+        lit.addAssign(shared.sunTint.mul(min(shine, mix(float(0.9), float(1.3), waxy))));
+        const mirror = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(5)).mul(0.96).add(0.04), above = smoothstep(float(-0.05), float(0.7), n.y.mul(dot(n, view)).mul(2).sub(view.y));
+        lit.addAssign(shared.shadeTint.mul(mirror.mul(above).mul(waxy)).mul(sky).mul(open));
         lit.addAssign(shared.shadeTint.mul(edge.mul(0.09).add(0.012)).mul(select(isFlower, float(0.3), float(1))).mul(sky).mul(open).mul(max(n.y.mul(0.5).add(0.5), float(0))));
         out.assign(world?.air ? world.air(lit, vAt) : lit);
       });

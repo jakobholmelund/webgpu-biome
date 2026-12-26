@@ -19,7 +19,7 @@ export interface HerbMesh {
   uv: number[];
   /** Which sheet each vertex reads. */
   sheet: string[];
-  /** Setup * 8 + shade, the part's own number 0 to 1, how much sky it sees 0 to 1, half width for a stem or band (m; a band's other side less than 0). */
+  /** Setup * 8 + shade, the part's own number 0 to 1, how much sky it sees 0 to 1, half width for a stem or band (m; a band's other side less than 0), or how waxy a leaf is (less than 0: `Pen.gloss`). */
   part: number[];
   /** How far wind moves it beyond the plant's own bend (m), and its place in that swing (radians). */
   sway: number[];
@@ -56,6 +56,8 @@ export class Pen {
   shade: number = HERB_SHADE.leaf;
   sway = 0;
   phase = 0;
+  /** How waxy the part is, 0 to 1: a waxy leaf or cane throws back the sky and the sun. (Not on bands and cards.) */
+  gloss = 0;
 
   point(p: V3, n: V3, cell: HerbCellName, u: number, v: number, setup = 0, half = 0, sway = this.sway): number {
     const m = this.mesh, c = HERB_CELLS[cell];
@@ -65,7 +67,7 @@ export class Pen {
     m.normal.push(...n);
     m.uv.push((c.x + (0.02 + 0.96 * u) * c.w) / 512, (c.y + (0.006 + 0.988 * v) * c.h) / 512);
     m.sheet.push(c.sheet);
-    m.part.push(setup * 8 + this.shade, this.tone, 1, half);
+    m.part.push(setup * 8 + this.shade, this.tone, 1, this.gloss && setup === HERB_SETUP.plain ? -this.gloss : half);
     m.sway.push(sway, this.phase);
     return m.position.length / 3 - 1;
   }
