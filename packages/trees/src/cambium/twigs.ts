@@ -536,8 +536,9 @@ function addSimpleProceduralBlade(
     varId,
     flutter,
   );
-  acc.addTri(b, t, l);
+  // (The tip third: the engine lights a plain leaf at the middle between the first and the third of its six corners.)
   acc.addTri(b, r, t);
+  acc.addTri(b, t, l);
 }
 
 /**

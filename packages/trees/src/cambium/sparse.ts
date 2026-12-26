@@ -1,0 +1,121 @@
+// Two twigs plainer than the plain one, made from a bank's own, so that a pack baked before them has them too. The
+// sparse one stands between the plain one and the last: half the plain one's leaves, each half as large again in area as
+// it needs to cover for its neighbour, and no wood. The few are three leaves in ten of the last one's, as far apart as
+// they come and with the area of them all, for a tree so far off that a leaf of the last one is a dot.
+//
+// Plain arithmetic, no three: the tests read it as it is.
+
+/** Numbers to a corner in the bank of twigs (`buildTwigPrototypeBank`): place and u, turn and v, a leaf's own four. */
+const ROW = 12;
+/** What a sparse twig's leaf grows by, along and across, to cover for the one beside it that is left out. */
+const GROW = Math.SQRT2;
+/** How many of the last twig's leaves the few are. */
+const FEW = 0.3;
+
+export interface PlainerShoots {
+  /** Corners, six to a leaf (a, b, c, a, c, d), one shape after another, each filled up to its slot. */
+  verts: Float32Array;
+  /** The first corner of each species' first shape. */
+  from: Int32Array;
+  /** Corners to a shape, by form. */
+  slots: number[];
+}
+
+/** Where a bank keeps the twigs to start from. */
+export interface ShootBank {
+  verts: Float32Array;
+  /** The first corner of a species' first shape, null where it has none. */
+  from: (si: number) => number | null;
+  /** Each species' form. */
+  formOf: ArrayLike<number>;
+  /** Corners to a shape of each form. */
+  slots: readonly number[];
+  /** How many shapes a species has. */
+  shapes: number;
+}
+
+/** The sparse twigs of a bank's plain ones. */
+export function sparseShoots(plain: ShootBank): PlainerShoots {
+  // (Two by two: leaves stand by turns left and right of a shoot, and every other one would be all of one side. Grown about
+  // its foot: where it flutters least, a corner or the middle of an edge.)
+  return chosen(plain, (leaves) => ({ leaves: leaves.filter((_, i) => i % 4 === 0 || i % 4 === 3), grow: GROW }), (P, k) => {
+    const corners = [0, 1, 2, 5], still = Math.min(...corners.map((j) => P[(k + j) * ROW + 11]));
+    return corners.filter((j) => P[(k + j) * ROW + 11] <= still + 1e-6);
+  });
+}
+
+/** The few twigs of a bank's last ones. */
+export function fewShoots(last: ShootBank): PlainerShoots {
+  const P = last.verts;
+  return chosen(last, (all) => {
+    const middle = all.map((k) => [0, 1, 2].map((i) => (P[k * ROW + i] + P[(k + 2) * ROW + i]) / 2));
+    const turn = all.map((k) => square(P, k));
+    // (The first the one farthest from the shoot's foot, then each time the one farthest from those there are. Two that
+    // cross each other in one place count as apart too: seen along the one, the other is what is left of the shoot.)
+    const apart = (i: number, j: number) => Math.hypot(...[0, 1, 2].map((x) => middle[i][x] - middle[j][x])) + 0.4 * (1 - Math.abs([0, 1, 2].reduce((sum, x) => sum + turn[i].n[x] * turn[j].n[x], 0)));
+    const want = Math.min(all.length, Math.max(2, Math.round(all.length * FEW))), taken: number[] = [];
+    while (taken.length < want) {
+      let best = -1, most = -1;
+      all.forEach((_, i) => {
+        if (taken.includes(i)) return;
+        const far = taken.length ? Math.min(...taken.map((j) => apart(i, j))) : Math.hypot(...middle[i]);
+        if (far > most) { most = far; best = i; }
+      });
+      taken.push(best);
+    }
+    const area = (list: number[]) => list.reduce((sum, i) => sum + turn[i].area, 0);
+    return { leaves: taken.sort((a, b) => a - b).map((i) => all[i]), grow: Math.sqrt(area(all.map((_, i) => i)) / Math.max(area(taken), 1e-9)) };
+  }, () => [0, 1, 2, 5]);
+}
+
+/** Twigs of some of a bank's leaves, each grown about the middle of the corners `about` names. */
+function chosen(bank: ShootBank, pick: (leaves: number[]) => { leaves: number[]; grow: number }, about: (P: Float32Array, k: number) => number[]): PlainerShoots {
+  const { verts, from, formOf, slots, shapes } = bank;
+  const kept: { si: number; leaves: number[]; grow: number }[] = [];
+  const room = slots.map(() => 0), first = new Int32Array(formOf.length);
+  for (let si = 0; si < formOf.length; si++) {
+    const start = from(si), slot = slots[formOf[si]];
+    if (start === null) continue;
+    for (let v = 0; v < shapes; v++) {
+      const at = start + v * slot, all: number[] = [];
+      // (Not its wood, nor the corners that fill a slot up: all in one place.)
+      for (let k = 0; k + 5 < slot; k += 6) if (verts[(at + k) * ROW + 8] >= 0.5 && span(verts, at + k) >= 1e-12) all.push(at + k);
+      const some = pick(all);
+      kept.push({ si, ...some });
+      room[formOf[si]] = Math.max(room[formOf[si]], some.leaves.length * 6);
+    }
+  }
+  const out = new Float32Array(Math.max(3, kept.reduce((sum, { si }) => sum + room[formOf[si]], 0)) * ROW);
+  let at = 0, last = -1;
+  for (const { si, leaves, grow } of kept) {
+    if (si !== last) first[last = si] = at;
+    leaves.forEach((k, i) => grown(verts, k, out, at + i * 6, grow, about(verts, k)));
+    const full = at + leaves.length * 6;
+    if (leaves.length) for (let k = full; k < at + room[formOf[si]]; k++) out.copyWithin(k * ROW, (full - 1) * ROW, full * ROW);
+    at += room[formOf[si]];
+  }
+  return { verts: out, from: first, slots: room };
+}
+
+/** The square of the first side of a corner's triangle. */
+function span(P: Float32Array, k: number): number {
+  const a = k * ROW, b = a + ROW;
+  return (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2;
+}
+
+/** A leaf's area, and which way it faces. */
+function square(P: Float32Array, k: number): { area: number; n: number[] } {
+  const side = (i: number, j: number) => [0, 1, 2].map((x) => P[(k + j) * ROW + x] - P[(k + i) * ROW + x]);
+  const over = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const one = over(side(0, 1), side(0, 2)), two = over(side(0, 2), side(0, 5)), long = Math.hypot(...one);
+  return { area: (long + Math.hypot(...two)) / 2, n: one.map((x) => x / Math.max(long, 1e-12)) };
+}
+
+/** A leaf's six corners, grown about the middle of some of them. */
+function grown(P: Float32Array, k: number, out: Float32Array, at: number, by: number, about: number[]): void {
+  out.set(P.subarray(k * ROW, (k + 6) * ROW), at * ROW);
+  for (let i = 0; i < 3; i++) {
+    const f = about.reduce((sum, j) => sum + P[(k + j) * ROW + i], 0) / about.length;
+    for (let j = 0; j < 6; j++) out[(at + j) * ROW + i] = f + (P[(k + j) * ROW + i] - f) * by;
+  }
+}
