@@ -976,9 +976,9 @@ it that lean the way it grows, and getting thinner at every one.
   spruces, firs, larches and the like, and dead stubs.
 - **What is laid.** A branch to the spray farthest from any wood, then to the next: the first come out
   long and the later spring from them. Each leaves the wood there is where it costs it least: close by,
-  at the species' own angle (38 to 66 degrees) from the way its limb grows, heading outward, not where
-  others leave already, not straight down to leaves that do not hang, and sooner from thin wood than
-  from thick.
+  at the species' own angle (38 to 66 degrees) from the way its limb grows, heading outward and not
+  back in from farther out than where it goes, not where others leave already, not straight down to
+  leaves that do not hang, and sooner from thin wood than from thick.
 - **What is put right on a limb.** A fold back on itself is drawn straight. An arm that leaves its limb
   backward leaves it nearer the stem instead, and a limb ends where it swings back on itself: the rest
   of it is a branch of its own, or goes, and other wood comes to its leaves. Thick wood bends round,
