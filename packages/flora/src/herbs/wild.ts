@@ -122,7 +122,7 @@ const poppy: Grower = (pen, dice, tier) => {
     const top = path[path.length - 1], n = unit(add(along(path, 1).way, toward(lean, 0), 0.15 + 0.55 * rnd())), size = 0.88 + 0.26 * rnd(), spin = rnd() * TAU;
     if (kind === 1) {
       part(pen, HEART, tone * 0.5, 0.003);
-      if (tier) pen.leaf(add(top, UP, 0.004), [0, -1, 0], toward(lean, 0), { long: 0.026, wide: 0.02, cell: "poppyBud", seg: 1, cols: 1, v0: 0.42 });
+      if (tier) pen.band([add(top, UP, 0.003), add(top, UP, -0.022)], () => 0.0088, "poppyBud", 0, 0.42, 1);
       else for (let k = 0; k < 3; k++) pen.leaf(add(top, UP, 0.002), unit([Math.cos(lean) * 0.12, -1, Math.sin(lean) * 0.12]), toward(lean + k * 1.05, 0), { long: 0.024, wide: 0.0195, cell: "poppyBud", seg: 1, cols: 2, fold: 0.3, v0: 0.42 });
       continue;
     }
@@ -139,9 +139,9 @@ const poppy: Grower = (pen, dice, tier) => {
     part(pen, HEART, tone, 0.002);
     if (tier === 0) rings(pen, add(top, n, 0.002), n, spin, 8, [[0.0036, 0.0045, 0, 0.34], [0.0132, 0.0092, -0.5, 1]], "poppyHeart");
     part(pen, FLOWER, tone, 0.0035);
-    if (tier) { rings(pen, top, n, spin, 6, [[0, 0.001, 0, 0], [0.02 * size, 0.004, -0.5, 0.6], [0.034 * size, 0.0155, -0.9, 1]], "poppyFlower"); continue; }
     // Four petals, two and two: a bowl of crumpled silk, some of them opened nearly flat.
     const open = rnd();
+    if (tier) { rings(pen, top, n, spin, 6, [[0, 0.001, 0, 0], [(0.0165 + 0.0035 * open) * size, 0.0105 - 0.0065 * open, -0.5, 0.6], [(0.0305 + 0.0065 * open) * size, 0.026 - 0.017 * open, -0.9, 1]], "poppyFlower"); continue; }
     for (let k = 0; k < 4; k++) {
       const inner = k % 2, yaw2 = spin + (k * Math.PI) / 2 + (rnd() - 0.5) * 0.2, long = (inner ? 0.035 : 0.04) * size;
       pen.phase = tone * 40 + k * 1.7;
@@ -374,21 +374,19 @@ const daffodil: Grower = (pen, dice, tier) => {
     part(pen, FLOWER, tone, 0.003);
     if (tier === 2) { pen.dome(add(mouth, n, 0.01), n, 0.042 * size, 0, "daffodilFront", spin, 1); continue; }
     const trumpet = outline([[0, 0.05, 0.08], [0.28, 0.22, 0.16], [0.62, 0.5, 0.215], [0.84, 0.7, 0.265], [0.94, 0.83, 0.42], [1, 0.94, 0.38]]);
-    if (tier) {
-      rings(pen, mouth, n, spin, 6, [[0, 0, 0, 0], [0.038 * size, 0.004, -0.1, 1]], "daffodilFront");
-      body(pen, mouth, n, 0.031 * size, [[0, 0.007], [0.7, 0.0088], [1, 0.0155]], "daffodilTrumpet", 8, trumpet);
-      continue;
-    }
     for (let k = 0; k < 6; k++) {
-      const inner = k % 2, long = (0.036 + 0.003 * rnd()) * size;
+      const inner = k % 2, long = (0.036 + 0.003 * rnd()) * size, round = spin + (k / 6) * TAU + (rnd() - 0.5) * 0.12, rise = 0.05 + 0.3 * rnd(), curl = -0.3 + 0.8 * rnd(), twist = (rnd() - 0.5) * 0.7;
       pen.phase = tone * 40 + k;
-      pen.leaf(add(mouth, n, inner ? 0.0015 : 0), about(n, spin + (k / 6) * TAU + (rnd() - 0.5) * 0.12, 0.05 + 0.3 * rnd()), n, { long, wide: long * 0.63, cell: "daffodilTepal", seg: 3, cols: 2, curl: -0.3 + 0.8 * rnd(), fold: 0.28, twist: (rnd() - 0.5) * 0.7 });
+      // (Farther off the same six, flat: a picture of the whole front would show its trumpet from behind as well.)
+      pen.leaf(add(mouth, n, inner ? 0.0015 : 0), about(n, round, tier ? rise - curl / 3 : rise), n, { long, wide: long * 0.63, cell: "daffodilTepal", ...(tier ? { seg: 1, cols: 1 } : { seg: 3, cols: 2, curl, fold: 0.28, twist }) });
     }
-    // (Behind them the green of the ovary, where the stem comes in.)
-    part(pen, HEART, tone, 0.003);
-    body(pen, add(top, n, -0.009), n, 0.0135, [[0, 0.0021], [0.45, 0.0043], [1, 0.0034]], "stemDaffodil", 4, (t, c) => [0.5 + 0.4 * c, 0.4 + 0.1 * t]);
+    if (!tier) {
+      // (Behind them the green of the ovary, where the stem comes in.)
+      part(pen, HEART, tone, 0.003);
+      body(pen, add(top, n, -0.009), n, 0.0135, [[0, 0.0021], [0.45, 0.0043], [1, 0.0034]], "stemDaffodil", 4, (t, c) => [0.5 + 0.4 * c, 0.4 + 0.1 * t]);
+    }
     part(pen, FLOWER, tone, 0.003);
-    body(pen, mouth, n, 0.031 * size, [[0, 0.006], [0.28, 0.0072], [0.62, 0.0084], [0.84, 0.0104], [0.94, 0.0138], [1, 0.0168]], "daffodilTrumpet", 12, trumpet);
+    body(pen, mouth, n, 0.031 * size, tier ? [[0, 0.007], [0.7, 0.0088], [1, 0.0162]] : [[0, 0.006], [0.28, 0.0072], [0.62, 0.0084], [0.84, 0.0104], [0.94, 0.0138], [1, 0.0168]], "daffodilTrumpet", tier ? 6 : 12, trumpet);
     part(pen, HEART, tone, 0.003);
     rings(pen, add(mouth, n, 0.013 * size), n, spin, 6, [[0, 0.003, 0, 0], [0.0074, 0, 0.3, 0.17]], "daffodilFront"); // (down in the throat)
   }
@@ -479,20 +477,25 @@ const lotus: Grower = (pen, dice, tier) => {
     }
     if (kind === 1) {
       part(pen, HEART, tone * 0.5, 0.003);
-      if (tier) { pen.leaf(top, n, toward(yaw, 0), { long: 0.095, wide: 0.05, cell: "lotusPetal", seg: 1, cols: 1 }); continue; }
+      if (tier) { pen.band([top, add(top, n, 0.095)], () => 0.025, "lotusPetal", 0, 0, 1); continue; }
       for (let k = 0; k < 5; k++) pen.leaf(top, about(n, spin + (k / 5) * TAU, 1.12), n, { long: 0.098, wide: 0.062, cell: "lotusPetal", seg: 3, cols: 2, curl: -0.62, fold: 0.7 });
       continue;
     }
     if (tier === 2) { part(pen, FLOWER, tone, 0.003); pen.card(top, 0.17, 0.105, "lotusFlower", -0.022); continue; }
     part(pen, HEART, tone, 0.003);
     rings(pen, add(top, n, 0.028), n, spin, tier ? 5 : 8, [[0, 0.001, 0, 0], [0.0145, 0, 0.4, 0.98]], "lotusPodTop");
-    if (!tier) for (let k = 0; k < 12; k++) pen.leaf(add(top, n, 0.006), about(n, spin + (k / 12) * TAU, 0.95 + 0.2 * rnd()), n, { long: 0.034, wide: 0.006, cell: "daffodilTrumpet", seg: 1, cols: 1, v0: 0.3, v1: 0.6 }); // (its yellow threads)
+    for (let k = 0; k < 12; k++) { // (its yellow threads)
+      const lean = 0.95 + 0.2 * rnd();
+      if (!tier) pen.leaf(add(top, n, 0.006), about(n, spin + (k / 12) * TAU, lean), n, { long: 0.034, wide: 0.006, cell: "daffodilTrumpet", seg: 1, cols: 1, v0: 0.3, v1: 0.6 });
+    }
     for (let row = 0; row < 3; row++) {
       const count = [6, 7, 5][row], up = [0.22, 0.62, 1.0][row];
       for (let k = 0; k < count; k++) {
         const long = (0.108 - 0.012 * row) * (0.93 + 0.14 * rnd());
         part(pen, FLOWER, Math.min(0.95, tone + 0.25 * rnd()), 0.003); pen.phase = spin + k + row * 2;
-        pen.leaf(add(top, n, 0.004 * row), about(n, spin + ((k + row * 0.45 + (rnd() - 0.5) * 0.25) / count) * TAU, up + 0.16 * (rnd() - 0.5)), n, { long, wide: long * 0.72, cell: "lotusPetal", seg: tier ? 1 : 3, cols: tier ? 1 : 2, curl: -0.5 - 0.35 * rnd(), fold: 0.55 });
+        const round = spin + ((k + row * 0.45 + (rnd() - 0.5) * 0.25) / count) * TAU, rise = up + 0.16 * (rnd() - 0.5), curl = -0.5 - 0.35 * rnd();
+        // (Farther off a petal is straight, from its foot to where the curled one's tip is; but still a trough, or those to either side would be seen on edge.)
+        pen.leaf(add(top, n, 0.004 * row), about(n, round, tier ? rise - curl / 3 : rise), n, { long, wide: long * 0.72, cell: "lotusPetal", seg: tier ? 1 : 3, cols: 2, curl: tier ? 0 : curl, fold: 0.55 });
       }
     }
   }
