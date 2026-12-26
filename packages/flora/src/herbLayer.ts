@@ -15,6 +15,7 @@ import type { FloraWorld } from "./engine.ts";
 import { DRY_YEAR } from "./herbs/drySpecies.ts";
 import { halfAttribute, indexAttribute } from "./half.ts";
 import { HERB_SHADE, HERB_SHADES, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
+import { wildYear } from "./herbs/wildSpecies.ts";
 import { type HerbAtlas, acquireHerbAtlas, placeholderHerbAtlas, planHerbAtlas } from "./herbScans.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
@@ -81,7 +82,7 @@ const spell = (w: readonly [number, number, number, number] | undefined, day: nu
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
   const own = sp.season === "evergreen" && sp.habit !== undefined ? DRY_YEAR[sp.habit] : undefined;
   if (own) return { scale: 1, leaf: 1, bloom: spell(own.bloom, day), fruit: spell(own.fruit, day), autumn: 0 };
-  const s = evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
+  const s = (sp.habit && wildYear(sp.habit, day)) ?? evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
   const fruit = sp.season === "evergreen" ? 0 : Math.max(s.bloom, s.autumn > 0 && day > 200 ? 1 : 0);
   if (!woody) return { scale: s.scale, leaf: 1, bloom: s.bloom, fruit, autumn: s.autumn };
   const grown = Math.min(1, Math.max(0, (s.scale - 0.4) / 0.55));
@@ -215,7 +216,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
 
       // Is this leaf, flower or berry there today?
       const isLeaf = shade.equal(HERB_SHADE.leaf), isHead = shade.equal(HERB_SHADE.flower).or(shade.equal(HERB_SHADE.heart)), isFruit = shade.equal(HERB_SHADE.fruit);
-      const there = select(isLeaf, year.y, select(isHead, year.z, select(isFruit, year.w, float(1)))).mul(1.02).greaterThan(part.y.mul(0.98).add(0.02));
+      const there = select(isLeaf, year.y, select(isHead, year.z, select(isFruit, year.w, select(shade.equal(HERB_SHADE.seed), tell.x, float(1))))).mul(1.02).greaterThan(part.y.mul(0.98).add(0.02));
 
       const away = length(base.sub(camPos)).toConst(), range = tell.z.mul(detail.x), d = changes(size, tell, a1.x).toConst();
       const to1 = smoothstep(d.x.mul(0.88), d.x.mul(1.12), away), to2 = smoothstep(d.y.mul(0.88), d.y.mul(1.12), away), keep = float(1).sub(smoothstep(range.mul(0.82), range, away));

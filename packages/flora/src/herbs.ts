@@ -183,7 +183,40 @@ const nettle: Grower = (pen, dice, tier) => {
   }
 };
 
-/** Foxglove: a rosette of soft leaves and a leaning spire, its bells all to the light side, open below, green buds at the tip. */
+/**
+ * One bell of a foxglove, hung by its neck at `at`: `way` runs from the stalk to the mouth. Its underside is fuller and
+ * bends down a little; an open one's lip turns out round the spotted throat, longest below, with the photograph's outline.
+ */
+const foxgloveBell = (pen: Pen, at: V3, way: V3, long: number, r: number, open: boolean, plain: boolean) => {
+  const down = squared(way, [0, -1, 0]), side = cross(way, down), sides = plain ? (open ? 5 : 4) : open ? 7 : 6;
+  const ring: readonly (readonly [number, number])[] = open ? (plain ? [[0, 0.4], [0.42, 0.9], [1, 1.02]] : [[0, 0.36], [0.16, 0.62], [0.55, 0.98], [1, 1.02]]) : plain ? [[0, 0.4], [0.6, 0.9], [1, 0.15]] : [[0, 0.38], [0.3, 0.74], [0.72, 0.9], [1, 0.15]];
+  const place = (t: number, f: number, c: number, d: number, on = 0): V3 => add(add(add(at, way, t * long + on), down, long * 0.1 * t * t + c * r * f * (1 + 0.2 * Math.max(0, c) * Math.sin(Math.PI * t))), side, d * r * f);
+  let was: number[] = [];
+  ring.forEach(([t, f], j) => {
+    const before = ring[Math.max(0, j - 1)], after = ring[Math.min(ring.length - 1, j + 1)], slope = ((after[1] - before[1]) * r) / ((after[0] - before[0]) * long), row: number[] = [];
+    for (let q = 0; q <= sides; q++) {
+      const a = (q / sides) * TAU, c = Math.cos(a), d = Math.sin(a);
+      // (Off the picture's clean middle: its left side is where the backdrop was.)
+      row.push(pen.point(place(t, f, c, d), unit(add(add(add([0, 0, 0], down, c), side, d), way, -slope)), "foxgloveBell", 0.78 + 0.17 * d, 0.92 - (open ? 0.76 : 0.5) * t));
+    }
+    if (j) for (let q = 0; q < sides; q++) pen.face(was[q], was[q + 1], row[q], was[q + 1], row[q + 1], row[q]);
+    was = row;
+  });
+  if (!open) return;
+  const deep = pen.point(place(0.5, 0, 0, 0), way, "foxgloveMouth", 0.5, 0.6), throat: number[] = [], lip: number[] = [];
+  for (let q = 0; q <= sides; q++) {
+    const a = (q / sides) * TAU, c = Math.cos(a), d = Math.sin(a), low = Math.max(0, c) ** 2, out = add(add([0, 0, 0], down, c), side, d), wide = Math.min(1.12, 1 / Math.max(Math.abs(c), Math.abs(d)));
+    if (!plain) throat.push(pen.point(place(1, 1, c, d), unit(add(way, out, -0.5)), "foxgloveMouth", 0.5 + 0.3 * d, 0.5 - 0.3 * c));
+    lip.push(pen.point(place(1, (1.52 + 0.3 * low) * wide, c, d, long * (0.17 * low - 0.015)), unit(add(way, out, 0.5)), "foxgloveMouth", 0.5 + 0.49 * d * wide, 0.5 - 0.49 * c * wide));
+  }
+  for (let q = 0; q < sides; q++) {
+    if (plain) { pen.face(deep, lip[q], lip[q + 1]); continue; }
+    pen.face(deep, throat[q], throat[q + 1]);
+    pen.face(throat[q], lip[q], throat[q + 1], throat[q + 1], lip[q], lip[q + 1]);
+  }
+};
+
+/** Foxglove: a rosette of soft leaves and a leaning spire. Its bells hang on short stalks to the light side, one over the next like tiles: big and open below, smaller and still shut higher up, then green buds to a tip that nods. */
 const spire: Grower = (pen, dice, tier) => {
   const turn = dice() * TAU, low = 8 + Math.floor(dice() * 3), n = dice() < 0.42 ? 2 : 1;
   for (let i = 0; i < low; i++) {
@@ -196,9 +229,9 @@ const spire: Grower = (pen, dice, tier) => {
     const rnd = fork(dice), face = turn + 0.8 + (s ? 0.7 : 0), tall = s ? 0.66 + 0.14 * rnd() : 0.96, from: V3 = s ? [Math.cos(face + 2) * 0.05, 0, Math.sin(face + 2) * 0.05] : [0, 0, 0];
     const path = course(from, toward(face + Math.PI * 0.9 + rnd(), 1.36 + 0.12 * rnd()), tall, 10, 0.16, rnd, 0.045), start = 0.36 + 0.06 * rnd();
     // (The tip nods the way the bells hang.)
-    for (let i = 8; i <= 10; i++) path[i] = add(path[i], toward(face, 0), 0.008 * (i - 7) ** 1.5);
+    for (const [i, out, drop] of [[8, 0.006, 0], [9, 0.024, 0.002], [10, 0.064, 0.016]] as const) path[i] = add(add(path[i], toward(face, 0), out), UP, -drop);
     pen.shade = HERB_SHADE.stem; pen.tone = 0.45; pen.sway = 0;
-    if (tier === 0) pen.tube(path, (t) => 0.0062 - 0.0046 * t, "stemUmbel", 6); else pen.band(tier === 2 ? [path[0], path[5]] : thinned(path, 2), (t) => 0.006 - 0.004 * t, "stemUmbel");
+    if (tier === 0) pen.tube(path, (t) => 0.0062 - 0.0046 * t, "stemNettle", 6); else pen.band(tier === 2 ? [path[0], path[5]] : thinned(path, 2), (t) => 0.006 - 0.004 * t, "stemNettle");
     for (let i = 0; i < 6; i++) {
       const t = 0.07 + 0.055 * i, e = along(path, t), y = face + i * 2.4 + rnd() * 0.4, long = 0.17 - 0.021 * i;
       if (tier === 2) break;
@@ -211,32 +244,25 @@ const spire: Grower = (pen, dice, tier) => {
       pen.card([(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2], (b[1] - a[1]) * 0.24, b[1] - a[1] + 0.02, "foxgloveSpire", a[1]);
       continue;
     }
-    const bells = 40;
+    // (A shorter stem has fewer, not smaller, ones.)
+    const bells = Math.round((1 - start) * tall * 70);
     for (let k = 0; k < bells; k++) {
-      const f = k / (bells - 1), t = start + (1 - start) * (1 - (1 - f) ** 1.3), e = along(path, t), swing = Math.sin(k * 2.4 + s) * (1.05 + 1.3 * Math.max(0, f - 0.6)) + (rnd() - 0.5) * 0.35, y = face + swing;
-      // Open to seven tenths of the way up; then closed bells, paler and smaller; then green buds.
-      const open = f < 0.6, bud = f > 0.76, size = open ? 1 - 0.3 * f : 0.74 - 0.5 * ((f - 0.6) / 0.4) ** 0.8;
-      const hang = open ? -0.55 - 0.25 * rnd() : -0.4 + 2.2 * (f - 0.6), out = toward(y, hang), at = add(e.at, add(toward(y, 0.35), [0, 0, 0]), 0.007 * size + 0.002);
+      const f = k / (bells - 1), t = start + (1 - start) * (1 - (1 - f) ** 1.6), e = along(path, t), open = f < 0.56, bud = f > 0.7;
+      // Set all round the stem, turned to the light side; only the buds at the tip still stand out every way.
+      const swing = (((k * 0.381966) % 1) * 2 - 1) * (1.05 + 6 * Math.max(0, f - 0.64)) + (rnd() - 0.5) * 0.3, y = face + swing, size = open ? 1 - 0.4 * f : 0.72 - 0.56 * ((f - 0.56) / 0.44) ** 0.75;
+      const out = toward(y, open ? -0.98 + 0.55 * f + 0.26 * rnd() : -0.42 + 3 * (f - 0.56)), at = add(e.at, toward(y, open ? 0.12 : 0.3), 0.012 * size);
       pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.0022 * size;
-      pen.shade = HERB_SHADE.stem;
+      if (tier && bud && k % 2) continue;
       if (tier === 0) {
-        pen.band([e.at, at], () => 0.0009, "stemUmbel");
-        // (The green cup: a few pointed leaves over the bell's top.)
-        for (let q = 0; q < 3; q++) pen.leaf(at, unit(add(out, turned(squared(out, UP), out, q * 2.1), 0.75)), turned(squared(out, UP), out, q * 2.1), { long: 0.014 * (0.5 + 0.5 * size), wide: 0.008, cell: "leafFoxglove", seg: 1, cols: 2, fold: -0.4, v0: 0.3 });
+        pen.shade = HERB_SHADE.stem;
+        pen.band([e.at, at], () => 0.0011, "stemNettle");
+        // (The green cup: broad pointed leaves close over the bell's neck.)
+        pen.shade = HERB_SHADE.leaf;
+        if (!bud) for (let q = 0; q < 3; q++) { const off = turned(squared(out, UP), out, q * 2.1 + 0.3); pen.leaf(add(at, out, -0.002), unit(add(out, off, 0.5)), off, { long: 0.013 + 0.007 * size, wide: 0.0105, cell: "leafRamsons", seg: 1, cols: 1, v0: 0.28 }); }
       }
-      const long = 0.047 * size, r = 0.0105 * size;
-      if (bud) { pen.shade = HERB_SHADE.leaf; pen.turnedBody(at, out, 0.009 + 0.022 * size, [[0, 0.0016 + r * 0.4], [0.5, 0.0022 + r * 0.6], [1, 0.0006]], "leafFoxglove", tier ? 3 : 4, (t2) => 0.35 + 0.3 * t2, UP); continue; }
+      if (bud) { pen.shade = HERB_SHADE.leaf; pen.turnedBody(at, out, 0.007 + 0.02 * size, [[0, 0.0022 + 0.004 * size], [0.5, 0.0024 + 0.0055 * size], [1, 0.0005]], "stemNettle", tier ? 3 : 5, (t2) => 0.3 + 0.1 * t2, UP); continue; }
       pen.shade = HERB_SHADE.flower;
-      const bell: [number, number][] = open ? [[0, r * 0.42], [0.18, r * 0.66], [0.45, r * 1], [0.84, r * 1.1], [1, r * 1.42]] : [[0, r * 0.42], [0.35, r * 0.8], [0.75, r * 0.86], [1, r * 0.2]];
-      pen.turnedBody(at, out, long, tier ? [bell[0], bell[2] ?? bell[1], bell[bell.length - 1]] : bell, "foxgloveBell", tier ? 4 : 6, (t2) => 0.9 - (open ? 0.88 : 0.6) * t2, UP);
-      if (open) {
-        // (The mouth, looked into: a dish set in it, its long lip below.)
-        pen.shade = HERB_SHADE.heart;
-        const lip = add(at, out, long * 0.985), down = squared(out, [0, -1, 0]), across = cross(out, down);
-        const m = pen.point(add(lip, out, -long * 0.42), out, "foxgloveMouth", 0.5, 0.52), rim: number[] = [], sides = tier ? 4 : 6;
-        for (let q = 0; q <= sides; q++) { const a = (q / sides) * TAU, c = Math.cos(a), d = Math.sin(a), big = r * 1.44 * (1 + 0.24 * Math.max(0, c) ** 2); rim.push(pen.point(add(add(add(lip, down, c * big), across, d * big), out, r * 0.35 * Math.max(0, c)), unit(add(out, add([0, 0, 0], down, -c * 0.4), 1)), "foxgloveMouth", 0.5 + 0.46 * d, 0.5 - 0.47 * c)); }
-        for (let q = 0; q < sides; q++) pen.face(m, rim[q], rim[q + 1]);
-      }
+      foxgloveBell(pen, at, out, (open ? 0.047 : 0.041) * size, 0.0102 * size, open, tier > 0);
     }
   }
 };
@@ -428,11 +454,29 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
   }
 };
 
+/** An oxeye daisy's head: its yellow middle a dome, the rays a shallow saucer about it, a green cup under them that the stem runs into. */
+const daisyHead = (pen: Pen, at: V3, n: V3, half: number, spin: number) => {
+  const a = squared(n, [Math.cos(spin), 0, Math.sin(spin)]), b = cross(n, a), sides = 9;
+  const ring = (r: number, high: number, lean: number, cell: HerbCellName, uv: (c: number, d: number, wide: number) => [number, number]) => Array.from({ length: sides + 1 }, (_, q) => {
+    const c = Math.cos((q / sides) * TAU), d = Math.sin((q / sides) * TAU), wide = Math.min(1.1, 1 / Math.max(Math.abs(c), Math.abs(d))), out = add(add([0, 0, 0], a, c), b, d);
+    return pen.point(add(add(at, out, r * (r === half ? wide : 1)), n, high), unit(add(n, out, lean)), cell, ...uv(c, d, wide));
+  });
+  const face = (inner: number[], outer: number[]) => { for (let q = 0; q < sides; q++) pen.face(inner[q], outer[q], inner[q + 1], inner[q + 1], outer[q], outer[q + 1]); };
+  pen.shade = HERB_SHADE.heart;
+  const top = pen.point(add(at, n, half * 0.2), n, "daisyFlower", 0.5, 0.5), edge = ring(half * 0.35, half * 0.09, 0.9, "daisyFlower", (c, d) => [0.5 + 0.175 * c, 0.5 + 0.175 * d]);
+  for (let q = 0; q < sides; q++) pen.face(top, edge[q], edge[q + 1]);
+  pen.shade = HERB_SHADE.flower;
+  face(ring(half * 0.34, half * 0.05, -0.35, "daisyFlower", (c, d) => [0.5 + 0.17 * c, 0.5 + 0.17 * d]), ring(half, half * 0.13, -0.2, "daisyFlower", (c, d, wide) => [0.5 + 0.49 * c * wide, 0.5 + 0.49 * d * wide]));
+  pen.shade = HERB_SHADE.leaf;
+  const green = (v: number) => (c: number): [number, number] => [0.5 + 0.2 * c, v];
+  face(ring(half * 0.4, half * 0.055, 1.2, "leafDaisyA", green(0.82)), ring(0.001, -half * 0.19, 1.6, "leafDaisyA", green(0.72)));
+};
+
 /** Meadow herbs: a tuft of leaves at the foot, thin stems, and each kind's own flower or seed head on top. */
 const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): Grower => (pen, dice, tier) => {
   const turn = dice() * TAU;
   const K = {
-    daisy: { stems: 6, high: 0.55, spread: 0.1, leaf: "leafDaisyA", leaves: 14, long: 0.115, broad: 0.3, up: 8, stem: "bladeIrisB", r: 0.0016 },
+    daisy: { stems: 6, high: 0.55, spread: 0.1, leaf: "leafDaisyA", leaves: 14, long: 0.115, broad: 0.3, up: 8, stem: "bladeReedC", r: 0.0019 },
     campion: { stems: 5, high: 0.66, spread: 0.09, leaf: "leafMercuryA", leaves: 7, long: 0.09, broad: 0.46, up: 8, stem: "stemNettle", r: 0.0018 },
     meadowsweet: { stems: 4, high: 1.02, spread: 0.12, leaf: "leafRose", leaves: 6, long: 0.24, broad: 0.62, up: 6, stem: "stemNettle", r: 0.0028 },
     thistle: { stems: 3, high: 1.05, spread: 0.07, leaf: "leafThistle", leaves: 9, long: 0.3, broad: 0.5, up: 13, stem: "stemUmbel", r: 0.0052 },
@@ -447,7 +491,8 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
   for (let s = 0; s < K.stems; s++) {
     const rnd = fork(dice), yaw = turn + s * 2.4, r = K.spread * Math.sqrt((s + 0.2) / K.stems), high = K.high * (s ? 0.68 + 0.3 * rnd() : 1), path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.3 + 0.15 * rnd()), high, 6, 0.1, rnd, 0.07);
     pen.shade = HERB_SHADE.stem; pen.tone = rnd(); pen.sway = 0;
-    const half = (t: number) => K.r * (1 - 0.55 * t);
+    // (A daisy's stem hardly thins, and is drawn thicker the farther off it is: it has to be seen as long as its white flower is, or that floats.)
+    const half = kind === "daisy" ? (t: number) => K.r * (1 - 0.3 * t) * [1, 1.4, 2][tier] : (t: number) => K.r * (1 - 0.55 * t);
     if (tier === 0 && K.r > 0.003) pen.tube(path, half, K.stem, 5); else pen.band(tier === 2 ? [path[0], path[6]] : tier === 1 ? thinned(path, 2) : path, half, K.stem);
     if (tier < 2) for (let k = 0; k < K.up; k++) {
       const t = 0.12 + (0.72 * k) / K.up, e = along(path, t), pair = kind === "campion" ? Math.floor(k / 2) * 1.57 + (k % 2) * Math.PI : k * 2.4, e2 = kind === "campion" ? along(path, 0.2 + 0.18 * Math.floor(k / 2)) : e;
@@ -457,7 +502,10 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
     }
     const top = path[6], way = along(path, 1).way;
     pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.003;
-    if (kind === "daisy") { pen.shade = HERB_SHADE.flower; pen.dome(top, unit(add(way, toward(rnd() * TAU, 0), 0.45)), 0.0235, 0.004, "daisyFlower", rnd() * TAU, tier === 0 ? 3 : 1); }
+    if (kind === "daisy") {
+      const n = unit(add(way, toward(rnd() * TAU, 0), 0.45)), spin = rnd() * TAU;
+      if (tier === 0) daisyHead(pen, add(top, n, 0.003), n, 0.0235, spin); else { pen.shade = HERB_SHADE.flower; pen.dome(add(top, n, 0.0078), n, 0.0235, 0.004, "daisyFlower", spin, 1); } // (as high as the near one's rays: where one hands over to the other they have to cover each other)
+    }
     else if (kind === "campion") for (let k = 0; k < 4; k++) {
       const y = yaw + k * 1.7, at = add(top, toward(y, k ? 0.5 : 1.4), 0.028 + 0.03 * rnd());
       pen.shade = HERB_SHADE.stem;

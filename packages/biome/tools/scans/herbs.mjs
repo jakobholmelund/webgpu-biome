@@ -31,14 +31,15 @@ function cutout(name) {
   const rim = [[], [], []];
   for (let i = 0; i < W; i += 3) for (const k of [i + W * 3, i + W * (W - 4), 3 + W * i, W - 4 + W * i]) for (let c = 0; c < 3; c++) rim[c].push(buf[k * 3 + c] / 255);
   const back = rim.map((v) => v.sort((a, b) => a - b)[v.length >> 1]);
-  const rgb = new Float32Array(n * 3), alpha = new Float32Array(n);
+  const rgb = new Float32Array(n * 3), alpha = new Float32Array(n), light = new Float32Array(n);
   for (let k = 0; k < n; k++) {
     const p = [buf[k * 3] / 255, buf[k * 3 + 1] / 255, buf[k * 3 + 2] / 255];
     // The least a thing in front must cover for the backdrop to look like this through it.
     let least = 0;
     for (let c = 0; c < 3; c++) least = Math.max(least, p[c] > back[c] ? (p[c] - back[c]) / Math.max(0.12, 1 - back[c]) : (back[c] - p[c]) / Math.max(0.12, back[c]));
-    const a = clamp01((least - 0.1) / 0.5);
+    const a = clamp01((least - 0.1) / (SOLID[name] ?? 0.5));
     alpha[k] = a;
+    light[k] = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
     for (let c = 0; c < 3; c++) rgb[k * 3 + c] = toLinear(a > 0.02 ? clamp01((p[c] - (1 - a) * back[c]) / a) : 0);
   }
   // Parts: patches of the cut-out that hang together, looked for at a quarter of the size.
@@ -59,7 +60,7 @@ function cutout(name) {
     parts.push(box);
   }
   const most = Math.max(...parts.map((p) => p.size));
-  const cut = { W, rgb, alpha, magenta: back[0] > 0.5, seen, Q, parts: parts.filter((p) => p.size > most * 0.12).sort((a, b) => a.x0 + a.x1 - b.x0 - b.x1), all: parts.filter((p) => p.size > 6) };
+  const cut = { W, rgb, alpha, light, magenta: back[0] > 0.5, seen, Q, parts: parts.filter((p) => p.size > most * 0.12).sort((a, b) => a.x0 + a.x1 - b.x0 - b.x1), all: parts.filter((p) => p.size > 6) };
   cutouts.set(name, cut);
   return Object.assign(cut, { buf, back, hues: {} });
 }
@@ -87,7 +88,7 @@ function piece([name, raw, part, [, , w, h], opt]) {
   let x0 = Math.min(...boxes.map((b) => b.x0)) * 4 - 3, x1 = Math.max(...boxes.map((b) => b.x1)) * 4 + 7, y0 = Math.min(...boxes.map((b) => b.y0)) * 4 - 3, y1 = Math.max(...boxes.map((b) => b.y1)) * 4 + 7;
   if (opt.cut) { const [a, b, d, e] = opt.cut, bw = x1 - x0, bh = y1 - y0; x1 = x0 + d * bw; x0 += a * bw; y1 = y0 + e * bh; y0 += b * bh; }
   const mine = (x, y) => { const q = c.seen[Math.min(Q - 1, y >> 2) * Q + Math.min(Q - 1, x >> 2)]; return q === 0 || ids.has(q); };
-  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= W || !mine(x, y) ? 0 : c.alpha[y * W + x]);
+  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= W || !mine(x, y) ? 0 : opt.fine ? clamp01((c.light[y * W + x] - 0.17) / 0.13) : c.alpha[y * W + x]);
   // (A stem fills its strip: each row from its left side to its right.)
   const rows = [];
   if (opt.strip) {
@@ -103,7 +104,8 @@ function piece([name, raw, part, [, , w, h], opt]) {
       const y = Math.min(W - 1, Math.floor(y0 + v * (y1 - y0))), row = rows[y - Math.floor(y0)];
       const x = Math.floor(row ? row[0] + u * (row[1] - row[0]) : x0 + u * (x1 - x0)), a = row ? 1 : at(x, y), k = (y * W + x) * 3;
       if (a <= 0) continue;
-      r += c.rgb[k] * a; g += c.rgb[k + 1] * a; b += c.rgb[k + 2] * a; sum += a;
+      const [cr, cg, cb] = opt.fine ? opt.fine.map((v) => v * toLinear(c.light[k / 3])) : [c.rgb[k], c.rgb[k + 1], c.rgb[k + 2]];
+      r += cr * a; g += cg * a; b += cb * a; sum += a;
     }
     const o = j * w + i;
     alpha[o] = opt.strip ? 1 : sum / (sub * sub);
@@ -113,6 +115,7 @@ function piece([name, raw, part, [, , w, h], opt]) {
     if (c.magenta) { const spill = Math.max(0, Math.min(rgb[o * 3], rgb[o * 3 + 2]) - rgb[o * 3 + 1]); rgb[o * 3] -= spill; rgb[o * 3 + 2] -= spill; }
     if (opt.leafy) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * opt.leafy);
     if (opt.white) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * 1.04);
+    if (opt.plain) { const grey = Math.max(rgb[o * 3], rgb[o * 3 + 1]), blue = Math.max(0, rgb[o * 3 + 2] - grey); if (blue > 0) { const k = clamp01(blue / 0.08), v = (grey + blue) * (1 - (1 - opt.plain) * k); rgb[o * 3] += (v - rgb[o * 3]) * k; rgb[o * 3 + 1] += (v - rgb[o * 3 + 1]) * k; rgb[o * 3 + 2] = v; } }
     if (!c.magenta) rgb[o * 3 + 2] = Math.min(rgb[o * 3 + 2], Math.max(rgb[o * 3], rgb[o * 3 + 1]));
   }
   const mean = [0, 0, 0], tint = opt.tint ?? [1, 1, 1];
@@ -159,7 +162,8 @@ const save = (rgba, side, name, quality) => {
 
 const [group, ...wanted] = process.argv.slice(2);
 if (!group || !existsSync(join(HERE, "herbs", `${group}.mjs`))) throw new Error("which group? base, dry, tropic or wild");
-const { SHEETS } = await import(`./herbs/${group}.mjs`), TABLE = join(FLORA, "herbs", `${group}Cells.ts`), GROUP = group.toUpperCase();
+// (SOLID: raw pictures of pale things near their backdrop's colour, a blue flower on magenta: how far from it they are already whole, 0.5 if not said.)
+const { SHEETS, SOLID = {} } = await import(`./herbs/${group}.mjs`), TABLE = join(FLORA, "herbs", `${group}Cells.ts`), GROUP = group.toUpperCase();
 mkdirSync(OUT, { recursive: true });
 const table = {};
 if (existsSync(TABLE)) Object.assign(table, JSON.parse(readFileSync(TABLE, "utf8").match(new RegExp(`${GROUP}_CELLS = (\\{[\\s\\S]*?\\n?\\}) as const`))?.[1].replace(/,(\s*[}\]])/g, "$1") ?? "{}"));

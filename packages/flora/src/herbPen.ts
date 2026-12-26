@@ -8,13 +8,14 @@ export type V3 = [number, number, number];
 
 /**
  * What a vertex is part of. Its light, its colour and when in the year it is there follow from this.
- * From `spine` on they are for plants of open dry land, to which the bare ground round them throws the sun back:
+ * From `spine` to `flesh` they are for plants of open dry land, to which the bare ground round them throws the sun back:
  * `spine`: thorns and bristles, cut out of a picture; always there, lit as the thin round things they are, aglow with the sun behind them.
  * `skin`: a thick body, a cactus or a trunk: as a stem, but it sees half the sky.
  * `wool`: a woolly or a dead leaf, there all year: what light comes through it keeps its own grey or straw, not a green leaf's yellow.
  * `flesh`: a thick waxy leaf or pad, as `water`.
+ * `seed`: like fruit, but only once the plant is turning.
  */
-export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5, spine: 6, skin: 7, wool: 8, flesh: 9 } as const;
+export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5, spine: 6, skin: 7, wool: 8, flesh: 9, seed: 10 } as const;
 /** A vertex carries its setup and its shade in one number: setup * this + shade. */
 export const HERB_SHADES = 16;
 /** How the card is set up from a vertex: as it stands, as a band that turns to the eye, as a card that turns about the vertical. */
