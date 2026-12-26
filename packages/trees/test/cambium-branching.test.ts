@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { cambiumTreeAsGrown } from "../src/cambium.ts";
 import { planScaffold } from "../src/cambium/scaffold.ts";
 import {
   ALL_SPECIES,
@@ -12,6 +13,9 @@ import {
 } from "../src/index.ts";
 import { countBoughForks, measureBoughLaterals, measureBoughSweep } from "../tools/boughs.mjs";
 import { LEGACY_BEECH_DNA, LEGACY_OAK_DNA } from "./legacyFixture.ts";
+
+/** A tree as its plan, its growth and the fit to its size leave it, before the wood between its limbs and its leaves is laid (src/cambium/ramify.ts): there a plan's forks are counted. */
+const asGrown = (...args: Parameters<typeof cambiumTreeAsGrown>) => cambiumTreeAsGrown(...args).tree;
 
 const beech = { ...ALL_SPECIES.find((species) => species.name === "Beech")!, dna: LEGACY_BEECH_DNA };
 const oakLegacy = { ...ALL_SPECIES.find((species) => species.name === "Oak")!, dna: LEGACY_OAK_DNA };
@@ -368,7 +372,7 @@ test("a seeded scaffold matures in stages and holds the woody fork count through
   assert.ok(immature.scaffold.establishedForks < 36);
   for (const seed of [7, 17, 29]) {
     const mature = grow(dna, seed);
-    const fitted = growCambiumTree(oak, oak, seed, undefined, { dna });
+    const fitted = asGrown(oak, oak, seed, undefined, { dna });
     assert.deepEqual(mature.scaffold, { plannedForks: 36, establishedForks: 36 });
     assert.deepEqual(fitted.cambium?.scaffold, mature.scaffold);
     assert.equal(countBoughForks({ ...mature, size: { height: mature.height } }).substantialForks, 36);
@@ -393,7 +397,7 @@ test("planned sweep widens the low run without adding substantial forks", () => 
   assert.equal(encodeCambiumDna(decodeCambiumDna(swept)), swept);
   assert.equal(encodeCambiumDna({ ...decodeCambiumDna(swept), scaffoldSweep: 0 }), previous);
 
-  const grow = (code: string, seed: number) => growCambiumTree(oak, oak, seed, undefined, { dna: decodeCambiumDna(code) });
+  const grow = (code: string, seed: number) => asGrown(oak, oak, seed, undefined, { dna: decodeCambiumDna(code) });
   const run = (tree: ReturnType<typeof grow>) => {
     assert.deepEqual(tree.cambium?.scaffold, { plannedForks: 66, establishedForks: 66 });
     assert.equal(countBoughForks(tree).substantialForks, 66);
@@ -416,7 +420,7 @@ test("planned laterals carry foliage above bare runs while the major forks stay 
     scaffoldPlanForks: 66, scaffoldPlanBoughs: 5, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8, scaffoldSweep: 0.85,
   };
   // (At its natural size: a tree given a crown radius plans its forks for that, and the two would differ in width.)
-  const grow = (input: CambiumDna, seed: number) => growCambiumTree(oak, oak, seed, undefined, { dna: input, naturalSize: true });
+  const grow = (input: CambiumDna, seed: number) => asGrown(oak, oak, seed, undefined, { dna: input, naturalSize: true });
   const filled = { ...dna, scaffoldSideBranching: 1 };
   for (const seed of [7, 17, 29]) {
     const before = grow(dna, seed), after = grow(filled, seed);
@@ -439,7 +443,7 @@ test("co-dominant leaders rise from one collar and share the planned forks", () 
     scaffoldPlanForks: 66, scaffoldForkRun: 0.188, scaffoldDaughterRatio: 0.8, scaffoldSideBranching: 1,
     clearStemFraction: 0.245, roofFlattening: 0.83, scaffoldSweep: 0.85,
   };
-  const grow = (dna: CambiumDna, seed: number) => growCambiumTree(oak, oak, seed, undefined, { dna });
+  const grow = (dna: CambiumDna, seed: number) => asGrown(oak, oak, seed, undefined, { dna });
   for (const n of [2, 3]) {
     const previous = encodeCambiumDna({ ...ordinary, scaffoldPlanBoughs: n });
     const code = encodeCambiumDna({ ...decodeCambiumDna(previous), scaffoldLeaderRise: 0.86 });
@@ -500,7 +504,7 @@ test("load response reinforces and bends the wood between fixed scaffold junctio
   }
   const dna = { ...base, scaffoldSideBranching: 1, scaffoldLoadResponse: 1 };
   for (const seed of [7, 17, 29]) {
-    const tree = growCambiumTree(oak, oak, seed, undefined, { dna });
+    const tree = asGrown(oak, oak, seed, undefined, { dna });
     assert.equal(tree.cambium?.scaffold?.establishedForks, 66);
     assert.equal(countBoughForks(tree).substantialForks, 66);
   }
@@ -523,7 +527,7 @@ test("a crown scale limit lifts the crown no further than the clear stem and pre
   assert.equal(encodeCambiumDna({ ...dna, scaffoldCrownLimit: 0 }), previous);
 
   for (const seed of [7, 17, 29]) {
-    const grow = (factor: number, dnaCode = code) => growCambiumTree({ ...oak, dna: dnaCode }, {
+    const grow = (factor: number, dnaCode = code) => asGrown({ ...oak, dna: dnaCode }, {
       height: oak.height * factor, crownRadius: oak.crownRadius * factor,
       crownBase: oak.crownBase * factor, trunkRadius: oak.trunkRadius * factor,
     }, seed);

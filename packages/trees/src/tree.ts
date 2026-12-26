@@ -17,7 +17,7 @@ export type TreeGrowthModel = (typeof TREE_GROWTH_MODELS)[number];
  * The recipe Cambium grows by, part of the key of every Cambium tree that is cooked or kept in a browser. Raise it when
  * the same species, size and seed grow another tree, or trees of the old growth go on being drawn for the new.
  */
-export const CAMBIUM_GROWTH_RECIPE = 6;
+export const CAMBIUM_GROWTH_RECIPE = 7;
 
 /** How big one tree is (m): what a survey measures of it, and what a ball hitting it meets. */
 export interface TreeSize {
@@ -251,6 +251,8 @@ export interface CambiumNativeData {
   buttSigma: number;
   buttLobes: CambiumButtressLobe[];
   nodeSunVis4: Float32Array;
+  /** 1 for each node of a stem or one of the plan's main limbs; of a bush without a plan, its limbs and what they divide into first. */
+  planned?: Uint8Array;
   twigs: CambiumNativeTwigData;
   lightVolume: CambiumLightVolumeData;
 }

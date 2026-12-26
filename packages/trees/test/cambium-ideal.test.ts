@@ -19,7 +19,7 @@ const crown = (g: GrownTree) => {
   return leafReachAndBase(ends);
 };
 
-/** Whole and joined: every number finite, each node after its parent and no thicker, each spray within `near` metres of its node. */
+/** Whole and joined: every number finite, each node after its parent and no thicker, each spray within `near` metres of the wood it hangs from. */
 function sound(g: GrownTree, near: number): void {
   const { skeleton: sk, cambium, nodeState } = g, t = cambium!.twigs;
   for (const [name, a] of Object.entries({ ...sk, ...t })) if (ArrayBuffer.isView(a)) assert.ok((a as Float32Array).every(Number.isFinite), name);
@@ -31,7 +31,9 @@ function sound(g: GrownTree, near: number): void {
   for (let i = 0; i < t.count; i++) {
     const j = t.nodeIndex[i];
     assert.ok(j >= 0 && j < sk.count);
-    assert.ok(Math.hypot(t.x[i] - sk.x[j], t.y[i] - sk.y[j], t.z[i] - sk.z[j]) < near, `spray ${i} stands on its wood`);
+    const p = Math.max(0, sk.parent[j]), u = sk.x[j] - sk.x[p], v = sk.y[j] - sk.y[p], w = sk.z[j] - sk.z[p], x = t.x[i] - sk.x[p], y = t.y[i] - sk.y[p], z = t.z[i] - sk.z[p];
+    const at = Math.max(0, Math.min(1, (x * u + y * v + z * w) / (u * u + v * v + w * w || 1))), off = Math.hypot(x - at * u, y - at * v, z - at * w);
+    assert.ok(off < near, `spray ${i} stands ${off.toFixed(3)} m off its wood`);
     assert.ok(Math.abs(Math.hypot(t.dx[i], t.dy[i], t.dz[i]) - 1) < 1e-3);
   }
 }
@@ -51,8 +53,8 @@ for (const name of ["Oak", "Scots pine", "Spruce", "Weeping willow", "Silver bir
   // (A willow's own leaves end 1.6 m under the height asked for; its ideal's top is held to within that.)
   test(`an ideal ${name} is whole, thinned or not, and holds the size asked for`, () => {
     const was = grow(name), now = grow(name, 1);
-    sound(now, 0.5);
-    // (Thinning leaves some farther from the nodes it keeps, a natural tree's too: a willow's 1.13 m.)
+    sound(now, 0.002);
+    // (Thinning leaves some off the wood it keeps, a natural tree's too.)
     sound(pruneCambiumTree(now, 900), 1.2);
     assert.ok(now.cambium!.twigs.scale.every((s) => s > 0.05), "no spray shrunk to nothing");
     assert.deepEqual(now.size, was.size);

@@ -287,7 +287,8 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     const x = sk.x[i], y = sk.y[i], z = sk.z[i], [d, a, b] = bearing(x, y, z), now = own(a, b);
     if (now < 0.5 || d < 1e-3) continue;
     const f = d / now, far = f <= 0.92 ? f : 0.92 + 0.12 * (1 - Math.exp(-(f - 0.92) / 0.12));
-    const w = k * r.dome * smooth(0.25, 0.95, f) * (r.spire ? 1 : Math.max(smooth(0.08 * wide, 0.3 * wide, Math.hypot(x - cx, z - cz)), smooth(0.3, 0.8, (y - mid) / (height - mid))));
+    // (Where the crown hardly reaches a way at all, the wood there is not thrown out while its neighbour stays.)
+    const w = k * r.dome * smooth(0.25, 0.95, f) * smooth(0.5, 1.5, now) * (r.spire ? 1 : Math.max(smooth(0.08 * wide, 0.3 * wide, Math.hypot(x - cx, z - cz)), smooth(0.3, 0.8, (y - mid) / (height - mid))));
     const s = 1 + w * ((far * ideal(b)) / d - 1), [ox, oy, oz] = line.from(y);
     sk.x[i] = ox + (x - ox) * s;
     sk.y[i] = oy + (y - oy) * s;
@@ -616,10 +617,13 @@ class Growth {
     sk.order = longer(sk.order);
     sk.limb = longer(sk.limb);
     sk.along = longer(sk.along);
+    // (A new branch is one branch along what bears most of it, as a grown one is.)
+    const on = new Int32Array(all).fill(-1);
+    for (let i = old; i < all; i++) if (parent[i] >= old && (on[parent[i]] < 0 || carried[i] > carried[on[parent[i]]])) on[parent[i]] = i;
     for (let i = old; i < all; i++) {
       const p = parent[i];
       sk.radius[i] = Math.min(sk.radius[p], Math.max(this.least.get(i) ?? 0, 0.0022 * Math.sqrt(1 + carried[i]) + 0.0008));
-      sk.order[i] = Math.min(9, sk.order[p] + 1);
+      sk.order[i] = on[p] === i ? sk.order[p] : Math.min(9, sk.order[p] + 1);
       sk.limb[i] = sk.order[p] ? sk.limb[p] : i;
       sk.along[i] = sk.along[p] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
     }

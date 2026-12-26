@@ -4,6 +4,7 @@ import {
   ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode,
   growCambiumTree, simulateCambiumGrove, simulateCambiumTree,
 } from "../src/index.ts";
+import { cambiumTreeAsGrown } from "../src/cambium.ts";
 import { BoughGrowth } from "../src/cambium/boughs.ts";
 import { countBoughForks } from "../tools/boughs.mjs";
 import { variantFor } from "../tools/calibration/metrics.mjs";
@@ -116,7 +117,8 @@ test("annual competition leaves the planned forks in place", () => {
     boughCoordination: .72, shadeResponse: .8 });
   for (const seed of [44027, 532819, 934561]) {
     const v = variantFor(sp, seed);
-    const tree = growCambiumTree({ ...sp, dna: code }, v.size, v.seed);
+    // (As grown: the wood laid after it, src/cambium/ramify.ts, thins a limb to what it bears.)
+    const { tree } = cambiumTreeAsGrown({ ...sp, dna: code }, v.size, v.seed);
     assert.equal(countBoughForks(tree).substantialForks, 66);
   }
 });

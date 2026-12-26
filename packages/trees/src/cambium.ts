@@ -1,6 +1,8 @@
 import { keepWood, pruneCambiumTree } from "./cambium/prune.ts";
+import { ramify } from "./cambium/ramify.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
+import { slenderEnds } from "./cambium/slender.ts";
 import { capSprays, fillSprays } from "./cambium/sprayFill.ts";
 import { habitAt, leastCrownRadius } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
@@ -132,42 +134,6 @@ function taperRuns(sk: Skeleton, pipe: number): void {
   for (let i = count - 1; i >= 1; i--) {
     const p = parent[i];
     if (p >= 0 && order[i] > 0) radius[p] = Math.max(radius[p], Math.min(grown[p], radius[i]));
-  }
-}
-
-/**
- * How long wood is for its thickness, and how thick a twig's end may be (m). Elastic similarity (McMahon, "Size and
- * Shape in Biology", Science 179, 1973, eq. 2 and 3; McMahon & Kronauer 1976 measured it on branches): the length of
- * wood beyond a section goes as that section's diameter to the 2/3 power, reach = `SLENDER_REACH` * diameter^(2/3).
- * The power is theirs. The constants are not: McMahon's trunks stand at 23.6 (a quarter of the buckling height, 94.5,
- * with his green wood), which thinned the main limbs here; 17 was chosen blind against 13 and against none.
- * `SLENDER_REACH_PLANNED` is for the scaffold plan's limbs (not its side shoots), whose forks are counted against photographs
- * of the species as arms of 0.0029 of the tree's height in radius with 1.5 m of wood beyond them
- * (tools/boughs.mjs): 7 is the most that keeps every such arm of an 18 m tree.
- */
-const SLENDER_REACH = 17;
-const SLENDER_REACH_PLANNED = 7;
-const SLENDER_TIP = 0.002;
-
-/**
- * No wood thicker than its reach allows. A run of wood is thinned evenly along its length (`taperRuns`), and the last
- * metre of one in five branches came out three to six times too thick for what it still had to carry: 3 cm of wood two
- * steps from a twig's end, a blunt stub among the leaves. Wood beyond a section, to its farthest tip, sets the most
- * that section may be: the limbs the scaffold plan placed are held to a stouter measure than what grew on them.
- */
-function slenderEnds(sk: Skeleton, planned: (i: number) => boolean): void {
-  const { count, parent, radius, order, x, y, z } = sk;
-  // How far it is to each section's farthest tip, and how thick that tip grew: a shoot that carries a cluster of
-  // leaves ends as thick as the spray that sits on it, and the rule sizes the wood behind it, not the end itself.
-  const reach = new Float64Array(count), tip = Float32Array.from(radius);
-  for (let i = count - 1; i >= 1; i--) {
-    const p = parent[i];
-    if (p < 0) continue;
-    const far = reach[i] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
-    if (far > reach[p]) [reach[p], tip[p]] = [far, tip[i]];
-  }
-  for (let i = 1; i < count; i++) {
-    if (order[i] > 0) radius[i] = Math.min(radius[i], Math.max(SLENDER_TIP, tip[i]) + 0.5 * (reach[i] / (planned(i) ? SLENDER_REACH_PLANNED : SLENDER_REACH)) ** 1.5);
   }
 }
 
@@ -1305,14 +1271,6 @@ function fitCambiumToGrownTree(
     }
   }
 
-  const botClamp = clamp(
-    Math.max(dna.foliageLobeDensity ?? 0, dna.limbSubdivision ?? 0, dna.crownEnvelope ?? 0, dna.appressedHabit ?? 0),
-    0,
-    1,
-  );
-  if (dna.sprayFill) fillSprays(twigs, sk, size.height, dna.sprayFill, botClamp);
-  // (A broadleaf's shoots. A birch's or a willow's hanging strands, and a conifer's sprays, keep the size they grew to.)
-  if (hasBroadShoots(dna)) capSprays(twigs);
   const lv = sim.lightVolume;
   const cambium: CambiumNativeData = {
     ...(sim.scaffold ? { scaffold: sim.scaffold } : {}),
@@ -1327,6 +1285,7 @@ function fitCambiumToGrownTree(
     buttSigma,
     buttLobes,
     nodeSunVis4,
+    planned: Uint8Array.from(subWood, (w) => (w.planned || w.order <= (sim.scaffold ? 0 : 2) ? 1 : 0)),
     twigs,
     lightVolume: {
       nx: lv.nx,
@@ -1441,7 +1400,7 @@ export function growCambiumGrove(
       dna: prep[idx].dna,
       clearHeight: target.crownBase,
     });
-    const tree = m.naturalSize ? { ...fitted, size: target } : fitted;
+    const { dna } = prep[idx], tree = fullSprays(ramify(m.naturalSize ? { ...fitted, size: target } : fitted, dna, m.seed), dna);
     return m.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, m.targetWoodNodes);
   });
 }
@@ -1480,12 +1439,27 @@ export function rockCollidersToObstacles(
   });
 }
 
+/**
+ * A tree with its sprays at their full size: each fills the room about it, and a broadleaf's largest are held to its
+ * others'. (A birch's or a willow's hanging strands, and a conifer's sprays, keep the size they grew to.) It comes last,
+ * on the tree's own wood, which is laid by the sprays as they grew: so what they fill changes no branch.
+ */
+function fullSprays(tree: GrownTree, dna: CambiumDna): GrownTree {
+  const native = tree.cambium;
+  if (!native?.twigs.count) return tree;
+  const twigs = { ...native.twigs, scale: native.twigs.scale.slice() };
+  const botanical = clamp(Math.max(dna.foliageLobeDensity ?? 0, dna.limbSubdivision ?? 0, dna.crownEnvelope ?? 0, dna.appressedHabit ?? 0), 0, 1);
+  if (dna.sprayFill) fillSprays(twigs, tree.skeleton, tree.size.height, dna.sprayFill, botanical);
+  if (hasBroadShoots(dna)) capSprays(twigs);
+  return { ...tree, cambium: { ...native, twigs } };
+}
+
 /** A tree grown from its ideal genes, its crown then drawn to its ideal (cambium/ideal.ts). */
-function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, k: number): GrownTree {
-  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), stand), ...options.dna });
+function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, dna: CambiumDna, k: number): GrownTree {
   const recipe = idealRecipe(dna);
   if (!recipe) return matureCambiumTree(species, size, seed, stand, options);
-  const tree = matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...idealGenes(dna, k) } });
+  // (Its crown is drawn with its sprays at their full size, and they keep the one they get there.)
+  const genes = idealGenes(dna, k), tree = fullSprays(matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...genes } }), { ...dna, ...genes });
   const native = tree.cambium;
   if (!native?.twigs.count) return tree;
   const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k);
@@ -1494,6 +1468,7 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   sun.set(native.nodeSunVis4.subarray(0, 4 * old));
   from.forEach((j, i) => sun.set(native.nodeSunVis4.subarray(4 * j, 4 * j + 4), 4 * (old + i)));
   const state = tree.nodeState && Uint8Array.from({ length: old + from.length }, (_, i) => tree.nodeState![i < old ? i : from[i - old]]);
+  const planned = native.planned && Uint8Array.from({ length: old + from.length }, (_, i) => native.planned![i] ?? 0);
   // (The shoots go with their wood; the clumps the other looks draw are gathered again, from where the sprays are now.)
   const moved = <T extends { node: Int32Array; x: Float32Array; y: Float32Array; z: Float32Array }>(a: T): T => ({
     ...a,
@@ -1506,13 +1481,32 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
     cone: recipe.spire,
     billows: recipe.spire || recipe.pads || recipe.hung || k < 0.5 ? 0 : lobeCount(tree, 0.52, 5, 20),
   });
-  const drawn = { ...tree, clumps, ...(tree.clumpEthylene ? { clumpEthylene: fromNearest(clumps, carried, tree.clumpEthylene) } : {}), ...(tree.grafts ? { grafts: moved(tree.grafts) } : {}), ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun } };
+  const drawn = { ...tree, clumps, ...(tree.clumpEthylene ? { clumpEthylene: fromNearest(clumps, carried, tree.clumpEthylene) } : {}), ...(tree.grafts ? { grafts: moved(tree.grafts) } : {}), ...(state ? { nodeState: state } : {}), cambium: { ...native, twigs, nodeSunVis4: sun, ...(planned ? { planned } : {}) } };
   // Limbs the crown left without a leaf go: bare ends under a clean outline. (Short of the whole way they keep some.)
   const sk = drawn.skeleton, keep = new Uint8Array(sk.count);
   for (const j of twigs.nodeIndex) keep[j] = 1;
   for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0 && (keep[i] ||= sk.order[i] ? 0 : 1)) keep[sk.parent[i]] = 1;
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] < 0) keep[i] = 1;
   return keepWood(drawn, keep);
+}
+
+/**
+ * A tree as its growth and the fit to its size leave it, and the genes it grew by: its limbs and its leaves are where
+ * they stay, and the wood between them is still to be laid (cambium/ramify.ts). `drawn`: its crown was drawn to its ideal,
+ * and its sprays have their full size. For what follows, and the tests that hold it.
+ */
+export function cambiumTreeAsGrown(
+  species: TreeSpecies,
+  size: TreeSize,
+  seed: number,
+  stand?: Stand,
+  options: CambiumGrowthOptions = {},
+): { tree: GrownTree; dna: CambiumDna; drawn: boolean } {
+  const k = clamp(options.ideal ?? 0, 0, 1);
+  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), stand), ...options.dna });
+  return k > 0
+    ? { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) }
+    : { tree: matureCambiumTree(species, size, seed, stand, options), dna, drawn: false };
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
@@ -1523,8 +1517,8 @@ export function growCambiumTree(
   stand?: Stand,
   options: CambiumGrowthOptions = {},
 ): GrownTree {
-  const k = clamp(options.ideal ?? 0, 0, 1);
-  const tree = k > 0 ? idealTree(species, size, seed, stand, options, k) : matureCambiumTree(species, size, seed, stand, options);
+  const { tree: grown, dna, drawn } = cambiumTreeAsGrown(species, size, seed, stand, options), laid = ramify(grown, dna, seed);
+  const tree = drawn ? laid : fullSprays(laid, dna);
   return options.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, options.targetWoodNodes);
 }
 
