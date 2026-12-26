@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, type FloraSpecies, bestDayOf, plainPlant, plainPlantPictures } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, type FloraSpecies, bestDayOf, bestSeedOf, plainPlant, plainPlantPictures } from "../src/index.ts";
 
 const of = (id: string): FloraSpecies => HERB_FLORA_SPECIES.find((s) => s.id === id)!;
 /** Leaves and stems, a cactus, a palm-like crown, what floats, and the smallest. */
@@ -95,6 +95,16 @@ test("its photographs are laid on that sheet, cut out where the leaf ends", asyn
   let clear = 0, full = 0;
   for (let i = 3; i < color.data.length; i += 4) if (color.data[i] < 40) clear++; else if (color.data[i] > 215) full++;
   assert.ok(clear > 0.1 * p.width * p.height && full > 0.1 * p.width * p.height, `${clear} clear, ${full} full`);
+});
+
+test("the seed it is shown from bears what the kind is known by", () => {
+  // (Of the flag's and the reedmace's plants the first has leaves alone.)
+  for (const id of ["yellowFlag", "reedmace"]) {
+    const s = of(id), best = bestSeedOf(s), day = bestDayOf(s);
+    assert.ok(best > 1 && best <= 6, `${id}: ${best}`);
+    assert.ok(plainPlant(s, { seed: best, day }).levels[0].index.length > plainPlant(s, { seed: 1, day }).levels[0].index.length);
+  }
+  assert.equal(bestSeedOf(of("lavender")), 1);
 });
 
 test("a plant the library draws in its own way only is refused by name", () => {

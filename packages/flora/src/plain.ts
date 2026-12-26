@@ -80,6 +80,19 @@ export function bestDayOf(species: FloraSpecies): number {
   return Math.round((best + last) / 2);
 }
 
+/** Of its first few plants the one with the most of what its kind is known by, flowers and fruit: in many kinds not every plant bears them. */
+export function bestSeedOf(species: FloraSpecies, among = 6): number {
+  if (!species.habit || !(species.accentShare > 0)) return 1;
+  let best = 1, most = 0;
+  for (let seed = 1; seed <= among; seed++) {
+    const { part, index } = growHerb(species.habit, seed)[0], S = HERB_SHADE;
+    let borne = 0;
+    for (let t = 0; t < index.length; t += 3) { const shade = part[index[t] * 4] % HERB_SHADES; if (shade === S.flower || shade === S.heart || shade === S.fruit) borne++; }
+    if (borne > most) { most = borne; best = seed; }
+  }
+  return best;
+}
+
 /** Rough as the part's skin is in the light of a common material. */
 function roughnessOf(shade: number, waxy: number): number {
   const s = HERB_SHADE, plain = shade === s.water || shade === s.flesh ? 0.42 : shade === s.wool || shade === s.flower ? 0.92 : shade === s.leaf ? 0.72 : 0.78;

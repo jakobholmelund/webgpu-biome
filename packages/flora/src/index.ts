@@ -71,6 +71,7 @@ export {
   type PlainPlantLevel,
   type PlainPlantOptions,
   bestDayOf,
+  bestSeedOf,
   plainPlant,
   plainPlantPictures,
 } from "./plain.ts";
