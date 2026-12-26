@@ -5,13 +5,13 @@
 // More kinds, by where they grow, are in `herbs/`: dry lands, the tropics, wild flowers.
 
 import type { HerbCellName } from "./herbCells.ts";
-import { type Grower, HERB_SETUP, HERB_SHADE, type HerbMesh, type HerbTier, Pen, TAU, UP, type V3, add, along, course, cross, fork, random, squared, thinned, toward, turned, unit } from "./herbPen.ts";
+import { type Grower, HERB_SETUP, HERB_SHADE, HERB_SHADES, type HerbMesh, type HerbTier, Pen, TAU, UP, type V3, add, along, course, cross, fork, random, squared, thinned, toward, turned, unit } from "./herbPen.ts";
 import { DRY_GROWERS } from "./herbs/dry.ts";
 import { TROPIC_GROWERS } from "./herbs/tropic.ts";
 import { WILD_GROWERS } from "./herbs/wild.ts";
 import type { FloraHabit } from "./species.ts";
 
-export { HERB_SETUP, HERB_SHADE, type HerbMesh, type HerbTier } from "./herbPen.ts";
+export { HERB_SETUP, HERB_SHADE, HERB_SHADES, type HerbMesh, type HerbTier } from "./herbPen.ts";
 
 /** Cow parsley: hollow stems that fork at every joint, each fork ending in a flat head of small white clusters; feathery leaves low down. */
 const umbel: Grower = (pen, rnd, tier) => {
@@ -533,7 +533,7 @@ export function growHerb(habit: FloraHabit, seed: number): HerbTierMesh[] {
     const m = pen.mesh;
     sky ??= fullness(m);
     for (let i = 0; i < m.position.length / 3; i++) {
-      const card = m.part[i * 4] >= HERB_SETUP.card * 8, raise = card ? m.normal[i * 3 + 1] : 0;
+      const card = m.part[i * 4] >= HERB_SETUP.card * HERB_SHADES, raise = card ? m.normal[i * 3 + 1] : 0;
       m.part[i * 4 + 2] = (card ? 0.8 : 1) * Math.min(1, 0.2 + 0.9 * sky(m.position[i * 3], m.position[i * 3 + 1] + raise, m.position[i * 3 + 2]));
     }
     return { ...m, tier };

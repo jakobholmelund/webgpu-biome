@@ -12,8 +12,9 @@ import {
 } from "three/tsl";
 import type { FloraScanResolution } from "./atlas.ts";
 import type { FloraWorld } from "./engine.ts";
+import { DRY_YEAR } from "./herbs/drySpecies.ts";
 import { halfAttribute, indexAttribute } from "./half.ts";
-import { HERB_SHADE, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
+import { HERB_SHADE, HERB_SHADES, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
 import { type HerbAtlas, acquireHerbAtlas, placeholderHerbAtlas, planHerbAtlas } from "./herbScans.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
@@ -70,8 +71,16 @@ export const HERB_VARIANTS = 4;
 /** The species a habit's photographs and sizes were made for: the shipped one. */
 const HABIT_MODEL = new Map<FloraHabit, FloraSpecies>((Object.values(FLORA_SPECIES) as FloraSpecies[]).filter((s) => s.habit).map((s) => [s.habit!, s]));
 
+/** How far into a spell of the year a day is: [first day, full, last full day, over], over the new year too. */
+const spell = (w: readonly [number, number, number, number] | undefined, day: number) => {
+  const at = (d: number) => { if (!w) return 0; const u = Math.min(1, Math.max(0, d < w[2] ? (d - w[0]) / (w[1] - w[0]) : (w[3] - d) / (w[3] - w[2]))); return u * u * (3 - 2 * u); };
+  return Math.max(at(day), at(day + 365));
+};
+
 /** What there is of a herb on a day: how far it has grown, and the shares of its leaves, flowers and fruit; how yellow it is. */
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
+  const own = sp.season === "evergreen" && sp.habit !== undefined ? DRY_YEAR[sp.habit] : undefined;
+  if (own) return { scale: 1, leaf: 1, bloom: spell(own.bloom, day), fruit: spell(own.fruit, day), autumn: 0 };
   const s = evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
   const fruit = sp.season === "evergreen" ? 0 : Math.max(s.bloom, s.autumn > 0 && day > 200 ? 1 : 0);
   if (!woody) return { scale: s.scale, leaf: 1, bloom: s.bloom, fruit, autumn: s.autumn };
@@ -202,7 +211,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const tier = floor(a0.w.div(1000).add(1e-4)).toConst(), sp = int(a0.w.sub(tier.mul(1000)).add(0.5)).toConst();
       const leaf = row(uLeaf, sp).toConst(), stem = row(uStem, sp).toConst(), head = row(uHead, sp).toConst(), year = row(uYear, sp).toConst(), tell = row(uTell, sp).toConst(), size = row(uSize, sp).toConst();
       const part = (attribute("aHerbPart", "vec4") as unknown as Vec4).toConst(), sway = (attribute("aHerbSway", "vec2") as unknown as Vec2).toConst(), nor = (attribute("aHerbNormal", "vec3") as unknown as Vec3).toConst(), local = positionGeometry as unknown as Vec3;
-      const setup = floor(part.x.div(8).add(0.01)).toConst(), shade = part.x.sub(setup.mul(8)).toConst(), base = vec3(a0.x, a0.y, a0.z).toConst(), seed = fract(a1.w.mul(0.754877)).toConst();
+      const setup = floor(part.x.div(HERB_SHADES).add(0.01)).toConst(), shade = part.x.sub(setup.mul(HERB_SHADES)).toConst(), base = vec3(a0.x, a0.y, a0.z).toConst(), seed = fract(a1.w.mul(0.754877)).toConst();
 
       // Is this leaf, flower or berry there today?
       const isLeaf = shade.equal(HERB_SHADE.leaf), isHead = shade.equal(HERB_SHADE.flower).or(shade.equal(HERB_SHADE.heart)), isFruit = shade.equal(HERB_SHADE.fruit);
@@ -250,7 +259,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       vShare.assign(vec4(from, until, seed, tell.x));
       // (The young leaves at the top are paler and yellower than the old ones low down.)
       const youth = mix(vec3(1, 1, 1), mix(vec3(0.76, 0.82, 0.96), vec3(1.34, 1.26, 0.92), smoothstep(float(0.1), float(1), high)), smoothstep(float(0.3), float(0.6), size.y));
-      vTint.assign(select(isLeaf.or(shade.equal(HERB_SHADE.water)), leaf.xyz.mul(select(isLeaf, youth, vec3(1, 1, 1))), select(shade.equal(HERB_SHADE.stem), stem.xyz, head.xyz)));
+      vTint.assign(select(isLeaf.or(shade.equal(HERB_SHADE.water)).or(shade.equal(HERB_SHADE.spine)).or(shade.greaterThan(HERB_SHADE.skin)), leaf.xyz.mul(select(isLeaf, youth, vec3(1, 1, 1))), select(shade.equal(HERB_SHADE.stem).or(shade.equal(HERB_SHADE.skin)), stem.xyz, head.xyz)));
       return select(there, base.add(p), base);
     })() as unknown as Vec3;
 
@@ -258,18 +267,18 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       const x = uint(screenCoordinate.x), y = uint(screenCoordinate.y), h0 = bitXor(x.mul(uint(0x27d4eb2d)), y.mul(uint(0x165667b1))), h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d)), h2 = bitXor(h1, shiftRight(h1, uint(12)));
       const pixel = fract(float(h2.bitAnd(uint(0xffff))).div(65536).add(shared.pattern));
       const shade = floor(vPart.x.add(0.5)).toConst(), photo = (albedoAt as unknown as Vec4).toConst(), bumps = (bumpsAt as unknown as Vec4).toConst();
-      const isStem = shade.equal(HERB_SHADE.stem), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water);
+      const isSkin = shade.equal(HERB_SHADE.skin), isStem = shade.equal(HERB_SHADE.stem).or(isSkin), isLeaf = shade.equal(HERB_SHADE.leaf), isFlower = shade.equal(HERB_SHADE.flower), isWater = shade.equal(HERB_SHADE.water).or(shade.equal(HERB_SHADE.flesh)), isSpine = shade.equal(HERB_SHADE.spine), isWool = shade.equal(HERB_SHADE.wool);
       const dpx = dFdx(vAt).toConst(), dpy = dFdy(vAt).toConst(), dux = dFdx(uv0).toConst(), duy = dFdy(uv0).toConst();
       const soft = fwidth(photo.a).toConst();
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
       // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
-      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1))).toConst();
+      const cover = select(isStem, vPart.w, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater).or(isWool), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1)).mul(select(isSpine, vPart.w, float(1)))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
       Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
       const out = vec3(0, 0, 0).toVar();
       If(shadowPass.lessThan(0.5), () => {
-        const view = normalize(camPos.sub(vAt)).toConst(), n0 = normalize(vNormal).toConst(), under = isLeaf.or(isFlower).and(frontFacing.not());
-        const face = select(under.or(isStem.not().and(isLeaf.not()).and(isFlower.not()).and(dot(n0, view).lessThan(0))), n0.negate(), n0).toConst();
+        const view = normalize(camPos.sub(vAt)).toConst(), n0 = normalize(vNormal).toConst(), under = isLeaf.or(isFlower).or(isWool).and(frontFacing.not());
+        const face = select(isSpine, normalize(n0.add(view)), select(under.or(isStem.not().and(isLeaf.not()).and(isFlower.not()).and(dot(n0, view).lessThan(0))), n0.negate(), n0)).toConst();
         // The photograph's own ribs and folds, laid on the surface (its directions from the picture's place on it).
         const across = cross(dpy, face), along = cross(face, dpx), tu = across.mul(dux.x).add(along.mul(duy.x)), tv = across.mul(dux.y).add(along.mul(duy.y)), big = max(max(dot(tu, tu), dot(tv, tv)), float(1e-20)), rib = bumps.xy.sub(0.5).mul(1.5);
         const n = normalize(face.add(tu.mul(rib.x).add(tv.mul(rib.y)).div(sqrt(big)))).toConst();
@@ -289,12 +298,15 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const sunHere = (world?.sun ? world.sun(xz) : float(1)).mul(world?.sun3d ? world.sun3d(vAt, face) : float(1)).toConst(), sky = world?.sky ? world.sky(xz) : float(1), leafTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
         const wrap = select(isFlower, float(0.85), select(isStem.or(isLeaf).or(isWater), float(0.25), float(0.6))), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
         // (An upright leaf sees half the sky, and through it comes some of what falls on its other side, yellower.)
-        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, vec3(0.42, 0.42, 0.42), vec3(0.72, 0.68, 0.6)))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
+        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.72, 0.68), vec3(0.42, 0.42, 0.42)), vec3(0.72, 0.68, 0.6)))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
         const lit = albedo.mul(leafTint).mul(mix(skyFill, shared.sunTint, clamp(direct.mul(0.9).add(0.08).mul(sunHere), float(0), float(1)))).mul(dim).toVar();
+        // Bare dry ground is pale: what stands on it is lit from below as well.
+        const ground = select(shade.greaterThan(HERB_SHADE.water), max(shared.sun.y, float(0)).mul(float(0.5).sub(n.y.mul(0.5))), float(0)).mul(world?.sun ? world.sun(xz) : float(1));
+        lit.addAssign(albedo.mul(shared.sunTint).mul(vec3(0.42, 0.32, 0.2)).mul(ground).mul(dim));
         // Light that comes through a leaf from behind, and straight at the eye when the sun stands behind the plant.
         const low = smoothstep(float(0.54), float(0.06), shared.sun.y), ahead = pow(max(dot(view, shared.sun.negate()), float(0)), float(3)), through = max(facing.negate(), float(0)).mul(0.62).add(ahead.mul(float(0.3).add(low.mul(0.35))));
-        const thinness = select(isLeaf, float(1), select(isFlower, float(0.95), float(0)));
-        lit.addAssign(albedo.mul(select(isFlower, vec3(1.05, 1.02, 0.9), vec3(1.26, 1.44, 0.44))).mul(shared.sunTint).mul(through).mul(thinness).mul(sunHere).mul(mix(float(0.35), float(1), open)));
+        const thinness = select(isLeaf, float(1), select(isFlower.or(isSpine), float(0.95), select(isWool, float(0.6), float(0))));
+        lit.addAssign(albedo.mul(select(isFlower.or(isSpine).or(isWool), vec3(1.05, 1.02, 0.9), vec3(1.26, 1.44, 0.44))).mul(shared.sunTint).mul(through).mul(thinness).mul(sunHere).mul(mix(float(0.35), float(1), open)));
         // A leaf's skin: a soft shine of the sun, and of the sky where it is seen along its face.
         const half = normalize(shared.sun.add(view)), rough = select(isWater, float(0.26), select(isStem, float(0.55), float(0.46))).sub(wet.mul(0.2)), a2 = pow(max(rough, float(0.12)), float(4)), nh = max(dot(n, half), float(0)), q = nh.mul(nh).mul(a2.sub(1)).add(1);
         const shine = a2.div(q.mul(q).mul(Math.PI)).mul(0.04).mul(select(isFlower, float(0.1), float(0.34))).mul(sunHere).mul(open), edge = pow(clamp(float(1).sub(abs(dot(n, view))), float(0), float(1)), float(4));
