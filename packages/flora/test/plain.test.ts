@@ -50,6 +50,14 @@ test("a triangle's front is the side its normals are on", () => {
   }
 });
 
+test("every corner of all of them has a direction to be lit from", () => {
+  for (const species of PLAIN_FLORA_SPECIES) for (const seed of [1, 2]) for (const [tier, { normal }] of plainPlant(species, { seed }).levels.entries()) {
+    let without = 0;
+    for (let i = 0; i < normal.length; i += 3) if (!(Math.abs(Math.hypot(normal[i], normal[i + 1], normal[i + 2]) - 1) < 1e-3)) without++;
+    assert.equal(without, 0, `${species.id}, seed ${seed}, shape ${tier}`);
+  }
+});
+
 test("no two triangles lie in one place: each would shade the other where light is followed ray by ray", () => {
   for (const species of [...SOME, ...FERNS]) for (const [tier, { position, index }] of plainPlant(species).levels.entries()) {
     const seen = new Set<string>();

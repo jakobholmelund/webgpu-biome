@@ -34,12 +34,13 @@ function blade(pen: Pen, at: V3, way: V3, up: V3, o: Blade) {
   // A row of the surface follows the veins: at the midrib it is at `w` of the leaf's height, at the edge higher (behind the joint lower).
   const high = (w: number, a: number) => Math.min(1, Math.max(0, w + a * (w >= joint ? slant * Math.sqrt((w - joint) / (1 - joint)) : (-0.45 * slant * (joint - w)) / joint)));
   const fold0 = (w: number) => { let k = 0; while (k < folds.length - 2 && w > folds[k + 1]) k++; return k + (w - folds[k]) / (folds[k + 1] - folds[k]); };
-  const place = (u: number, w: number): V3 => {
-    const c = u * 2 - 1, a = Math.abs(c), v = high(w, a), s = (v - joint) * o.long, bend = (s < 0 ? back : sag) / o.long || 1e-4, q = bend * s, run = Math.sin(q) / bend, down = (1 - Math.cos(q)) / bend;
+  const spot = (u: number, v: number, w: number): V3 => {
+    const c = u * 2 - 1, a = Math.abs(c), s = (v - joint) * o.long, bend = (s < 0 ? back : sag) / o.long || 1e-4, q = bend * s, run = Math.sin(q) / bend, down = (1 - Math.cos(q)) / bend;
     const l = add(scaled(W, Math.cos(q)), N, -Math.sin(q)), n = turned(add(scaled(N, Math.cos(q)), W, Math.sin(q)), l, ((o.twist ?? 0) * s) / o.long), b = cross(l, n);
     const out = (Math.sin(fold) - Math.sin(fold - droop * a)) / droop, lift = (Math.cos(fold - droop * a) - Math.cos(fold)) / droop, swell = o.ripple && folds.length > 1 ? o.ripple * a ** 1.2 * (0.5 - 0.5 * Math.cos(TAU * fold0(w))) : 0;
     return add(add(add(add(at, W, run), N, -down), b, Math.sign(c) * out * half), n, (lift + swell) * half);
   };
+  const place = (u: number, w: number): V3 => spot(u, high(w, Math.abs(u * 2 - 1)), w);
   // Whole: a row on every low line and one between each two. Plainer: evenly spaced.
   const rows = o.ripple && folds.length > 1 ? [0, joint * 0.55, ...(folds[0] - joint > 0.03 ? [joint] : []), ...folds.flatMap((f, k) => (k + 1 < folds.length ? [f, (f + folds[k + 1]) / 2] : [f])), 1] : Array.from({ length: o.seg + 1 }, (_, i) => i / o.seg);
   const e = 2e-3;
@@ -47,7 +48,11 @@ function blade(pen: Pen, at: V3, way: V3, up: V3, o: Blade) {
   rows.forEach((w, i) => {
     const row: number[] = [];
     for (let k = 0; k <= o.cols; k++) {
-      const u = k / o.cols, v = high(w, Math.abs(u * 2 - 1)), n = unit(cross(add(place(u + e, w), place(u - e, w), -1), add(place(u, Math.min(1, w + e)), place(u, Math.max(0, w - e)), -1)));
+      const u = k / o.cols, v = high(w, Math.abs(u * 2 - 1));
+      let along = add(place(u, Math.min(1, w + e)), place(u, Math.max(0, w - e)), -1);
+      // (Where slanting rows run into the leaf's end they lie one on the next, and the way up it has to be asked of the leaf.)
+      if (Math.hypot(...along) < 1e-7) along = add(spot(u, Math.min(1, v + e), w), spot(u, Math.max(0, v - e), w), -1);
+      const n = unit(cross(add(place(u + e, w), place(u - e, w), -1), along));
       row.push(pen.point(place(u, w), n, o.cell, o.flip ? 1 - u : u, v, HERB_SETUP.plain, 0, pen.sway * Math.abs(v - joint)));
     }
     if (i) for (let k = 0; k < o.cols; k++) pen.face(was[k], was[k + 1], row[k], was[k + 1], row[k + 1], row[k]);
