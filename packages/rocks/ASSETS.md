@@ -142,4 +142,54 @@ Baked by `tools/scanned/coast.py`.
 
 ### Things, coast
 
+Twelve things on eight sheets, all **modelled for this package** by the script (Blender); no scan is in them. The shape is arithmetic, the skin
+comes from the pictures below and two that were here already.
+
+| Thing | Size (m; high: over the ground) | What it is |
+|---|---|---|
+| `limestoneBoulder` | 2.3 by 1.9, 1.5 high | Pale grey, three beds, fallen a little askew; rain has cut flutes down from its rims |
+| `limestonePavement` | 4.7 by 3.6, 0.3 high | Clints between deep straight grikes, with runnels and pans |
+| `limestoneStack` | 3 by 2.5, 2.7 high | Beds like uneven masonry, in three heads; for the foot of a cliff, or a tor |
+| `limestoneRubble` | 1 across | 32 pieces, 5 to 25 cm |
+| `chalkBlock` | 1.4 by 1.3, 0.9 high | Broken white block with a band of black flints through it |
+| `flints` | 0.7 across | 24 loose nodules in a white rind, black glass where they are broken |
+| `slateOutcrop` | 3.6 by 2.6, 1.5 high | Sheets on edge, leaning, broken off at all heights |
+| `slateStack` | 1.6 by 1.4, 1.1 high | Sheets lying nearly level, their edges gone back in steps |
+| `slateChips` | 1 across | 44 flat pieces, 5 to 30 cm, lying over each other |
+| `seaBoulder` | 2.1 by 1.8, 1.1 high | Dark, wave-worn, a vein of white quartz through it, a pool on top |
+| `seaCobbles` | 1 across | 34 stones of many kinds, 5 to 25 cm |
+| `graniteTor` | 3.4 by 3.2, 3.4 high | Pillows of granite on level joints |
+
+What worked: bodies as distance rules, looked for only in a narrow band round their skin (`carved`: millions of triangles in a minute); beds, joints and
+cleavage as planes through the whole body; troughs cut the way water runs down the skin (`runnel`); loose pieces dropped and left to come to rest
+(`heaped`: Blender's own rigid bodies), each without its underside; the breaks of the flints chosen once they lie, so that they can be seen. For what has narrow
+gaps, a double of it with the gaps filled (`shut`, `cored`), from which its levels are cut down, the gaps being dark in the picture; without that the first level lies further from the
+stone than the bake looks, and whole faces come out smeared. The few dots the bake's rays still miss are given the skin nearest to them (`filled`). Little tunnels cut through and closed
+(`untied`), or the cutting down gets stuck on them. Each level cut from the first, not from the one before it, and the coarsest of loose blocks made anew as lids and walls (`boxes`).
+
+The map matters as much as the shape (`laid_out`): its pieces are made smaller until hardly any skin is drawn out (`told` says how much), for split rock along the rock's own sheets
+(`frame`), and a piece that lies over itself is cut there (`patches`). Before that the slate had faces of one flat colour, and black blots where a hidden side lay under a face. The same for
+loose lumps (`discs`), or the black of a broken flint shows in triangles on its white rind. Flat blocks (`flared`) are laid down as they lie with their walls round them; a chip two
+centimetres thick is all wall, so its walls begin right under its top (`lip`).
+
+What did not: rain worked out over the stone, and flutes made of noise (both look like wax; the troughs are drawn one by one); holes bored through the boulder; one map for a whole
+pavement by Blender's own unwrapping (30 percent of the sheet used; `flared` 74), or its walls in rows of their own beside its tops (half the dots on the straight ones); `discs` on flat
+chips that lie tilted: it draws streaks; chips under a centimetre thick, or flaked and thinned till hardly anything is left (their skin's relief goes through them); taking off a chip all that
+faces down (hollows in its top do so too, and one saw the grass through them: only the underside itself goes); lists handed to OpenVDB that are not row by row in memory (it reads them so all
+the same, and the double runs down the stone like wax); barnacles, which need a picture we do not have, and are smaller than a dot of the sheet.
+
+To be known: the grain the engine lays over all stones is granite's, so each thing here but the tor says how much of it shows (`grain` in its row, from `GRAIN` in the script). Lichen is set for a
+whole scene, and what suits limestone is too much on chalk: 0.15 there, with moss at 0.4. The shore is at its best wet (`wetness` 0.9).
+Closer than about 0.7 m two of the flints show streaks round the rim of their black break: `discs` gives it little room (8 percent of their skin is drawn out). A piece of the map of its own for each break would mend it.
+
 ### Prompts, coast
+
+**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text alone, kept in `packages/rocks/tools/scanned/raw/`. T is as above. `rocks-cobbles.jpg` (above) is the skin of
+`seaCobbles`, and `packages/biome/tools/scans/raw/granite.png` that of `graniteTor`. A picture of beach cobbles and one of barnacles were not made: the tool's daily allowance was used up.
+
+- `rocks-coast-limestone`: "Texture scan of the natural weathered surface of a pale grey limestone outcrop on an open hillside: light silver-grey rough dissolved rock with small sharp solution pits and shallow cups, fine hairline cracks, faint darker grey algae films in the hollows, thin white and pale grey crusts of lichen in patches, a few faint warm buff spots; no moss, no plants; the frame is 100 centimetres wide, " and T
+- `rocks-coast-slate-face`: "Texture scan of the natural cleavage face of a slate outcrop long open to the weather: flat dark blue-grey slate with thin flaked steps where sheets have split off, fine parallel grain, patches of rust-orange and ochre iron staining, pale grey-green lichen spots and a faint green algae film; the frame is 120 centimetres wide, " and T
+- `rocks-coast-slate-edge`: "Texture scan of the broken edge of a natural slate outcrop: hundreds of thin parallel sheets 1 to 15 millimetres thick seen end on, their layers running exactly horizontally, splintered and uneven, dark blue-grey with rusty brown and grey-green tints and narrow black gaps between some of the sheets; the frame is 60 centimetres wide, " and T
+- `rocks-coast-searock`: "Texture scan of the surface of a dark wave-worn boulder on a rocky shore: dense charcoal grey rock with a faint green-brown cast, smoothed by the sea, fine speckled grain, tiny pits, a few hair-thin white quartz veinlets, soft paler scuffs, dry and matt; no seaweed, no barnacles, no water; the frame is 100 centimetres wide, " and T
+- `rocks-coast-chalk`: "Texture scan of a natural white chalk rock face: soft matt off-white chalk, broken in small blocks with fine irregular fractures and shallow shell-shaped chips, powdery crumbs, faint cream and pale grey-green staining here and there, a few rusty specks; the frame is 80 centimetres wide, " and T
+- `rocks-coast-flint`: "Exactly two flat texture scans side by side, each filling its half of the frame from edge to edge, divided by one straight vertical line down the middle. Left half: the natural outer rind of flint nodules, a matt white to cream chalky crust with grey mottling, small knobs, pits and dark scratches where the black flint shows through. Right half: the freshly broken inside of black flint, glassy, almost black with smoky grey cloudy patches, pale grey spots and gentle curved fracture ripples. Macro, each half shows 8 centimetres, seen straight on, orthographic flat scan, perfectly even overcast light, no cast shadows, no highlights, no vignette, no text, no border."

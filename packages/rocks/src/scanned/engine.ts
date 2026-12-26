@@ -219,7 +219,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     const p = own.add(vec3(seed.mul(37.1), seed.mul(11.7), seed.mul(23.3)));
     const patch = noise(p.mul(1.55) as unknown as Vec3).mul(0.62).add(noise(p.mul(4.7) as unknown as Vec3).mul(0.38)).sub(0.5);
     // (Where the host wants none there is none, not even in the deepest hollow.)
-    return up.mul(0.72).add(float(1).sub(open).mul(0.45)).add(patch.mul(1.5)).add(wanted.mul(0.95)).sub(float(1.47)).add(wood.mul(0.12)).sub(smoothstep(0.05, 0, uEnv.x).mul(0.8)) as unknown as Float;
+    return up.mul(0.72).add(float(1).sub(open).mul(0.45)).add(patch.mul(1.5)).add(wanted.mul(0.95)).sub(float(1.47)).add(wood.mul(0.12)).sub(float(1).sub(smoothstep(0, 0.05, uEnv.x)).mul(0.8)) as unknown as Float;
   };
 
   function makeMeshes(geo: THREE.BufferGeometry, pic: ScannedPictures) {

@@ -57,10 +57,10 @@ function noise(x: number, y: number, z: number): number {
   return mix(mix(mix(hash(i, j, k), hash(i + 1, j, k), u), mix(hash(i, j + 1, k), hash(i + 1, j + 1, k), u), v), mix(mix(hash(i, j, k + 1), hash(i + 1, j, k + 1), u), mix(hash(i, j + 1, k + 1), hash(i + 1, j + 1, k + 1), u), v), w);
 }
 
-/** How ready a place is for moss, over 0 where it grows (`mossAt` in `engine.ts`). */
-function mossAt(x: number, y: number, z: number, up: number, open: number, seed: number, wanted: number, wood: number): number {
+/** How ready a place is for moss, over 0 where it grows (`mossAt` in `engine.ts`): where the host wants none there is none. */
+function mossAt(x: number, y: number, z: number, up: number, open: number, seed: number, wanted: number, wood: number, host: number): number {
   const a = x + seed * 37.1, b = y + seed * 11.7, c = z + seed * 23.3;
-  return up * 0.72 + (1 - open) * 0.45 + (noise(a * 1.55, b * 1.55, c * 1.55) * 0.62 + noise(a * 4.7, b * 4.7, c * 4.7) * 0.38 - 0.5) * 1.5 + wanted * 0.95 - 1.47 + wood * 0.12;
+  return up * 0.72 + (1 - open) * 0.45 + (noise(a * 1.55, b * 1.55, c * 1.55) * 0.62 + noise(a * 4.7, b * 4.7, c * 4.7) * 0.38 - 0.5) * 1.5 + wanted * 0.95 - 1.47 + wood * 0.12 - (1 - smooth(0, 0.05, host)) * 0.8;
 }
 
 /** A tile's own two ways on what faces one of thirteen ways: across, and up it. */
@@ -157,7 +157,7 @@ export async function plainRock(asset: ScannedAsset, { moss = 0.6, lichen = 0.4,
     for (let i = 0; i < n; i++) {
       const v = l.firstVertex + i, N = unit(mesh.normal[v * 4], mesh.normal[v * 4 + 1], mesh.normal[v * 4 + 2]), P = [0, 1, 2].map((k) => place(v, k));
       // (Moss stands a finger off the stone, in the outline too.)
-      const off = smooth(0, 0.4, mossAt(P[0], P[1], P[2], N[1], mesh.place[v * 4 + 3] / 32767, seed, wanted, wood)) * 0.016 * smooth(0.1, 0.5, asset.bounds.radius) * (moss > 0 ? 1 : 0);
+      const off = smooth(0, 0.4, mossAt(P[0], P[1], P[2], N[1], mesh.place[v * 4 + 3] / 32767, seed, wanted, wood, moss)) * 0.016 * smooth(0.1, 0.5, asset.bounds.radius) * (moss > 0 ? 1 : 0);
       for (let k = 0; k < 3; k++) { position[i * 3 + k] = (P[k] + N[k] * off) * size; normal[i * 3 + k] = N[k]; }
       uv[i * 2] = (mesh.map[v * 2] / 65535 - u0) / wide; uv[i * 2 + 1] = (mesh.map[v * 2 + 1] / 65535 - v0) / tall;
     }
@@ -223,7 +223,7 @@ export async function plainRock(asset: ScannedAsset, { moss = 0.6, lichen = 0.4,
     if (moss > 0) {
       lay(MOSS, clamp(asset.bounds.top * 0.7, 0.17, 0.46), 2, pad, pad2, all);
       tuft = all[0];
-      const ready = mossAt(x, y, z, mix(N[1], nn[1], 0.35), open, seed, wanted, wood) + wore * smooth(0, 0.25, moss) * 0.9 + smooth(0.45, 0.05, y) * 0.16, thick = ready + (tuft - 0.5) * 0.3;
+      const ready = mossAt(x, y, z, mix(N[1], nn[1], 0.35), open, seed, wanted, wood, moss) + wore * smooth(0, 0.25, moss) * 0.9 + smooth(0.45, 0.05, y) * 0.16, thick = ready + (tuft - 0.5) * 0.3;
       green = smooth(0, 0.12, thick);
       const deep = smooth(0.02, 0.5, ready), patch = smooth(0.3, 0.68, spread), foot = 1 - smooth(-0.16, 0, thick) * (1 - green) * 0.45;
       const m = [0, 1, 2].map((k) => Math.max(0.004, M.base[k] + M.first[k] * all[0] + M.second[k] * all[1]) ** 2.2 * mix([1.02, 1.24, 0.78][k], [0.68, 1.12, 0.74][k], patch) * mix(0.86, 1.2, deep)), l = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
