@@ -12,7 +12,7 @@
 import * as THREE from "three/webgpu";
 import { dFdx, dFdy, dot, float, floor, fract, int, max, mix, normalize, pow, select, sin, smoothstep, sqrt, texture, vec2, vec3 } from "three/tsl";
 import { freedOnceUploaded } from "./floor-scans.ts";
-import { type GroundScan, packLayer } from "./ground-maker/finish.ts";
+import { type GroundScan, type PackedGround, packLayer } from "./ground-maker/finish.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -86,15 +86,15 @@ export async function loadGroundScans(size = 1024): Promise<GroundScans> {
 }
 
 /**
- * Grounds of your own as such layers, laid into each other by their heights: made ones (`GroundMaker`), or ones from
- * photographs. All must have as many points a side; each keeps its own width.
+ * Grounds of your own as such layers, laid into each other by their heights: made ones (`GroundMaker`), ones from
+ * photographs, or ones packed before (`packLayer`). All must have as many points a side; each keeps its own width.
  */
-export function layGrounds(scans: readonly GroundScan[]): GroundScans {
+export function layGrounds(scans: readonly (GroundScan | PackedGround)[]): GroundScans {
   const size = scans[0]?.n ?? 0, bytes = size * size * 4;
   if (!size) throw new Error("ground: no grounds to lay");
   if (scans.some((s) => s.n !== size)) throw new Error(`ground: layers of ${[...new Set(scans.map((s) => s.n))].join(" and ")} points a side cannot lie in one texture: make them alike`);
   const data = [new Uint8Array(bytes * scans.length), new Uint8Array(bytes * scans.length)];
-  scans.forEach((s, i) => { const { albedo, normal } = packLayer(s); data[0].set(albedo, i * bytes); data[1].set(normal, i * bytes); });
+  scans.forEach((s, i) => { const { albedo, normal } = "albedo" in s ? s : packLayer(s); data[0].set(albedo, i * bytes); data[1].set(normal, i * bytes); });
   return layersOf(data, size, scans.map((s) => s.size));
 }
 

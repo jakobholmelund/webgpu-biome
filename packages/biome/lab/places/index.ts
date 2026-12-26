@@ -7,6 +7,7 @@ import type { Level } from "../grove/levels.ts";
 import type { Placed } from "../grove/layout.ts";
 import type { Shade } from "../grove/shade.ts";
 import type { GroveSky } from "../grove/sky.ts";
+import type { PlaceGrounds } from "./grounds.ts";
 
 export type HourLight = ReturnType<typeof lightAtHour>;
 
@@ -47,6 +48,8 @@ export interface Place {
   /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
   views: readonly (readonly [number, number, number, number, number])[];
   heightAt(x: number, z: number): number;
+  /** The grounds it is laid with, where they are its own (tools/cook-grounds.mjs makes them beforehand). */
+  grounds?: PlaceGrounds;
   /** Whether a walker may stand there. */
   dry(x: number, z: number): boolean;
   make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string) => void): Promise<Made>;

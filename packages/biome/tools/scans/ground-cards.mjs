@@ -12,30 +12,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_SPECIES } from "webgpu-trees";
-import { cutSheet, tileOf } from "../../src/ground-maker/cuts.ts";
 import { toLinear, toSrgb } from "../../src/ground-maker/field.ts";
 import { makeGround } from "../../src/ground-maker/make.ts";
-import { pictureUrls } from "../../src/ground-maker/addresses.ts";
 import { GROUND_RECIPES } from "../../src/ground-maker/recipes.ts";
 import { floorUnder } from "../../src/ground-maker/under.ts";
 import { Img, encode, readImg } from "./build.mjs";
+import { picturesFor } from "./ground-pictures.mjs";
 
 const CARD = 176, ACROSS = 8, POINTS = 512, OUT = fileURLToPath(new URL("../../lab/assets/ground/", import.meta.url));
 const SETS = {
   grounds: Object.values(GROUND_RECIPES).map((r) => [r.id, r]),
   trees: [...ALL_SPECIES].map((s) => s.name).sort((a, b) => a.localeCompare(b)).map((name) => [name, floorUnder(name, { fresh: 0.6 })]),
 };
-const work = mkdtempSync(join(tmpdir(), "ground-cards-")), read = new Map();
-/** A shipped picture's points, 8 bits, RGBA. */
-const pixels = (url, size) => {
-  const png = join(work, `${url.replace(/\W+/g, "_")}.png`);
-  if (!existsSync(png)) execFileSync("avifdec", [fileURLToPath(url), png], { stdio: "ignore" });
-  const { w, h, data } = readImg(png, { channels: 4, ...(size ? { resize: [size, size] } : {}) });
-  return { width: w, height: h, data: Uint8Array.from(data, (v) => Math.round(v * 255)) };
-};
-const once = (key, make) => { if (!read.has(key)) read.set(key, make()); return read.get(key); };
-const each = (urls, one) => Object.fromEntries(Object.entries(urls).map(([id, url]) => [id, one(id, url)]));
-const picturesFor = (recipe) => { const u = pictureUrls(recipe); return { leaves: each(u.leaves, (_, l) => once(l.color, () => cutSheet(pixels(l.color), { relief: l.relief ? pixels(l.relief) : undefined }))), bits: each(u.bits, (id, url) => once(url, () => cutSheet(pixels(url), { across: id === "twigs" }))), rocks: each(u.rocks, (_, url) => once(url, () => tileOf(pixels(url, 512)))) }; };
+const work = mkdtempSync(join(tmpdir(), "ground-cards-"));
 
 /** The middle of a ground in the sun, with the shadows its own heights throw, laid into `sheet` at a card's place. */
 function lay(sheet, at, scan, share) {

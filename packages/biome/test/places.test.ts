@@ -8,6 +8,7 @@ import { SHAPES as GROVE_SHAPES } from "../lab/grove/layout.ts";
 import { clockFace, dateFace, lightAtHour } from "../lab/grove/hours.ts";
 import type { Shade } from "../lab/grove/shade.ts";
 import { createFalls } from "../lab/places/fall.ts";
+import { MADE_BY, bundle, keyOf, unbundle } from "../lab/places/grounds.ts";
 import { PLACES } from "../lab/places/index.ts";
 import { JUNGLE_LAND, plant as plantJungle, shore } from "../lab/places/jungle.ts";
 import { SHAPES as JUNGLE_SHAPES, SPECIES as JUNGLE_SPECIES } from "../lab/places/jungleWood.ts";
@@ -124,4 +125,23 @@ test("a mesa is one closed skin, wider at its foot than at its top", () => {
   const open = [...edges].filter(([, n]) => n === 1).map(([e]) => Number(e.split("|")[0].split(",")[1]));
   assert.ok(open.every((y) => y < 1), `open edges up to ${Math.max(...open)} m`);
   made.dispose();
+});
+
+test("the grounds made beforehand for a place come out of their file as they went in, and are known by all that made them", () => {
+  const picture = (n: number, k: number) => Uint8Array.from({ length: n }, (_, i) => (i * k) % 251);
+  const kept = [{ key: "a", n: 4, size: 1.6, albedo: picture(37, 3), normal: picture(11, 5) }, { key: "b", n: 4, size: 2, albedo: picture(1, 7), normal: picture(64, 9) }];
+  const file = bundle(kept);
+  assert.deepEqual(unbundle(file).map((g) => ({ ...g, albedo: [...g.albedo], normal: [...g.normal] })), kept.map((g) => ({ ...g, albedo: [...g.albedo], normal: [...g.normal] })));
+  // (Read out of the middle of something larger, too.)
+  const wide = new Uint8Array(file.length + 9); wide.set(file, 5);
+  assert.deepEqual([...unbundle(wide.subarray(5, 5 + file.length))[1].normal], [...kept[1].normal]);
+  for (const { id, grounds } of places) {
+    if (!grounds) { assert.equal(id, "grove", `${id} has its grounds made each time it opens`); continue; }
+    assert.equal(grounds.file, `grove/${id}.grounds`);
+    assert.equal(new Set(grounds.of.map(keyOf)).size, grounds.of.length);
+    const [g] = grounds.of, first = g.recipe.falls[0];
+    assert.equal(keyOf({ recipe: structuredClone(g.recipe), seed: g.seed }), keyOf(g));
+    assert.notEqual(keyOf({ ...g, seed: g.seed + 1 }), keyOf(g));
+    assert.notEqual(keyOf({ ...g, recipe: { ...g.recipe, falls: [{ ...first, cover: (first?.cover ?? 0) + 0.01 }, ...g.recipe.falls.slice(1)] } }), keyOf(g));
+  }
 });

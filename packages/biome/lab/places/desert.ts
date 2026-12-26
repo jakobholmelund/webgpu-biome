@@ -7,6 +7,7 @@ import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies } from "webgpu-f
 import { SCANNED_DESERT, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { GROUND_RECIPES, type GroundRecipe } from "../../src/index.ts";
 import type { Place } from "./index.ts";
+import type { PlaceGrounds } from "./grounds.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
 import { type Mesa, createMesas } from "./mesas.ts";
 
@@ -133,10 +134,21 @@ const row = (id: string) => PLANTS.findIndex((s) => s.id === id);
 /** Slow patches, 0 to 1, each kind of plant its own. */
 const patch = (s: FloraSiteSample, k: number, size = 1) => clamp01(0.5 + 1.1 * Math.sin((s.x * 0.13 + k * 2.1) / size + 1.4 * Math.sin((s.z * 0.1 + k) / size)) * Math.sin((s.z * 0.15 - k * 1.3) / size + 1.2 * Math.sin((s.x * 0.08 - k) / size)));
 
-const DESERT_LAND: PlaceOf = {
+const GROUNDS: PlaceGrounds = {
+  file: "grove/desert.grounds",
+  of: [
+    { recipe: sand, seed: 3 },
+    { recipe: pavement, seed: 5 },
+    { recipe: rubble, seed: 7 },
+    { recipe: mud, seed: 2 },
+    { recipe: cinders, seed: 4 },
+  ],
+};
+
+export const DESERT_LAND: PlaceOf = {
   side: SIDE, cell: 0.75, far: 1250, heightAt, pathAt: washAt, landShades: true,
   marksAt: (x, z, site) => [Math.max(smooth(0.12, 0.5, ridge(x, z)), site.halo(x, z)), smooth(-5, 0, flow(x, z)), smooth(0.3, 0.75, Math.sin(x * 0.21 + 1.3 * Math.sin(z * 0.09)) * Math.sin(z * 0.085 + 0.8)) * smooth(0.6, 2, washAt(x, z))],
-  grounds: [{ recipe: sand, seed: 3 }, { recipe: pavement, seed: 5 }, { recipe: rubble, seed: 7 }, { recipe: mud, seed: 2 }, { recipe: cinders, seed: 4 }],
+  grounds: GROUNDS,
   lies: ({ field, marks, wide, small, outside, up }) => {
     const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.5)), inner = float(1).sub(outside);
     const bed = smoothstep(-0.7, 0.5, field.g.add(rag.mul(1.4))).mul(inner), rock = smoothstep(0.2, 0.7, marks.x.add(rag.mul(0.7))).mul(inner).toVar(), lava = smoothstep(0.25, 0.65, marks.y.add(rag.mul(0.6))).mul(inner).toVar();
@@ -186,6 +198,7 @@ export const DESERT: Place = {
   wind: new THREE.Vector3(0.8, -0.6, 2.2),
   views: [[4, 26, -4, -30, 1], [-20, 4, -40, -18, 6], [6, -8, -2, -60, 4], [27, 26, 46, 37, 4], [-25, 8, 6, -60, -3], [10, 60, 30, 0, 3]],
   heightAt,
+  grounds: GROUNDS,
   dry: (x, z) => Math.max(Math.abs(x), Math.abs(z)) < SIDE / 2 - 60,
   make: (renderer, clouds, first, telling) => makePlace(DESERT_LAND, renderer, clouds, DESERT.wind, first, telling),
 };

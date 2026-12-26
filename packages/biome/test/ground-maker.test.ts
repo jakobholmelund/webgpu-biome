@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { ALL_SPECIES } from "webgpu-trees";
 import { FALLEN_LEAVES, GROUND_KINDS, GROUND_RECIPES, type GroundPicture, type GroundPictures, type GroundRecipe, type GroundScan, createGroundMaker, cutSheet, floorUnder, groundFromPhoto, groundGlb, groundMaps, groundTextures, layGrounds, makeGround, packLayer, pictureUrls, picturesOf, tileOf, zipOf } from "../src/index.ts";
+import { MADE_BY } from "../lab/places/grounds.ts";
 
 /** A sheet of three things to a row on nothing: ovals, each of a colour of its own. */
 function sheet(rows = 3, size = 192): GroundPicture {
@@ -130,12 +131,29 @@ test("a photograph becomes a ground that tiles, its light evened out", () => {
   assert.throws(() => groundFromPhoto({ width: 20, height: 20, data: new Uint8Array(1600) }), /too small/);
 });
 
+// Each ready ground in eight digits: its mean colour, and how its height spreads.
+const LIKENESS = "7a613425 6e543524 b87b2c2a a98f372c 8c77372b 4e441d2f 78523120 6755291b 7862352d 9a733d2a b2956e1d 5f692431 6069232b 503e1a29 815b402d 5c43262c 77614936 5d4a382f a38b6e39 5a483349 a58b5b30 75713f2d 7376352d 716b5b35 827b7039 8b5a412c 6d6f4f2d dbd6cb33 40393226 aa5b3434 938d862b 928a7f2f 99846b28 807a7428 5f62682e 4f403b2e a7815f2d d0b08033 917f5b22 39363720 af9f7929 6f61273e 64573648 a8a1932d c0bdbb29 dfe1e32a";
+test("the maker makes the grounds it made when the lab's places had theirs baked", () => {
+  assert.equal(MADE_BY, 1);
+  const byte = (v: number) => Math.round(v).toString(16).padStart(2, "0");
+  const now = recipes.map((r) => {
+    const g = make(r, 64), P = 64 * 64, mean = (of: (i: number) => number) => { let sum = 0; for (let i = 0; i < P; i++) sum += of(i); return sum / P; }, middle = mean((i) => g.height[i]);
+    return [0, 1, 2].map((k) => byte(mean((i) => g.color[i * 3 + k]))).join("") + byte(255 * Math.sqrt(mean((i) => (g.height[i] - middle) ** 2)));
+  });
+  const was = LIKENESS.split(" "), bytes = (t: string) => (t.match(/../g) ?? []).map((v) => Number.parseInt(v, 16));
+  const other = recipes.filter((_, i) => { const a = bytes(now[i]), b = bytes(was[i] ?? ""); return a.length !== b.length || a.some((v, k) => Math.abs(v - b[k]) > 2); });
+  assert.deepEqual(other.map((r) => r.id), [], `these come out otherwise than before. If that is meant, raise MADE_BY in lab/places/grounds.ts, bake the places' grounds again (tools/cook-grounds.mjs), and write here: ${now.join(" ")}`);
+});
+
 test("grounds lie in a texture array as the ready ones do, each its own width", () => {
   const a = make(PLAIN, 64), b = { ...make(PLAIN, 64, 2), size: 2 }, { albedo, normal } = packLayer(a);
   for (const i of [0, 1000, 4095]) { assert.deepEqual([...albedo.subarray(i * 4, i * 4 + 3)], [...a.color.subarray(i * 3, i * 3 + 3)]); assert.ok(Math.abs(albedo[i * 4 + 3] / 255 - (0.25 + 0.75 * a.height[i])) < 0.01); assert.equal(normal[i * 4 + 2], a.roughness[i]); }
   const both = layGrounds([a, b]);
   assert.equal(both.albedo.image.depth, 2); assert.equal(both.albedo.image.width, 64);
-  both.dispose();
+  // One packed before, and kept, lies as the made one does.
+  const kept = layGrounds([packLayer(a), b]);
+  assert.deepEqual(kept.albedo.image.data, both.albedo.image.data); assert.deepEqual(kept.normal.image.data, both.normal.image.data);
+  both.dispose(); kept.dispose();
   assert.throws(() => layGrounds([a, make(PLAIN, 32)]), /64 and 32 points a side/);
   assert.throws(() => layGrounds([]), /no grounds/);
 });

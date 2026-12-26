@@ -93,12 +93,22 @@ export function finishGround(field: GroundField, { halve = true, relief = 1 }: F
   return { n: N, size, depth, color, normal, height, roughness, open, kind };
 }
 
-/** The two pictures `loadGroundScans` keeps a layer as: colour with height, and relief, roughness and openness. RGBA, a byte each. */
-export function packLayer(scan: GroundScan): { albedo: Uint8Array; normal: Uint8Array } {
+/** A ground as `layGrounds` lays it: two pictures, RGBA, a byte each. Keep them as files of your own and a page need not make the ground again. */
+export interface PackedGround {
+  n: number;
+  /** How wide it lies (m). */
+  size: number;
+  /** Its colour, with its height in alpha (a quarter for the lowest point). */
+  albedo: Uint8Array;
+  /** Its relief (x, y), its roughness, and in alpha how open to the sky it is (a quarter for not at all). */
+  normal: Uint8Array;
+}
+/** Packs a made ground, as the ones `loadGroundScans` reads are packed. */
+export function packLayer(scan: GroundScan): PackedGround {
   const P = scan.n * scan.n, albedo = new Uint8Array(P * 4), normal = new Uint8Array(P * 4);
   for (let i = 0; i < P; i++) {
     albedo[i * 4] = scan.color[i * 3]; albedo[i * 4 + 1] = scan.color[i * 3 + 1]; albedo[i * 4 + 2] = scan.color[i * 3 + 2]; albedo[i * 4 + 3] = Math.round((0.25 + 0.75 * scan.height[i]) * 255);
     normal[i * 4] = scan.normal[i * 3]; normal[i * 4 + 1] = scan.normal[i * 3 + 1]; normal[i * 4 + 2] = scan.roughness[i]; normal[i * 4 + 3] = Math.round((0.25 + (0.75 * scan.open[i]) / 255) * 255);
   }
-  return { albedo, normal };
+  return { n: scan.n, size: scan.size, albedo, normal };
 }

@@ -281,7 +281,7 @@ export { type CutLevel, type GroundCut, type GroundPicture, type GroundTile, cut
 export { GROUND_BITS, pictureUrls } from "./ground-maker/addresses.ts";
 export { type GroundPictureUrls, fetchPictures } from "./ground-maker/pictures.ts";
 export { type PhotoOptions, groundFromPhoto } from "./ground-maker/photo.ts";
-export { type FinishOptions, type GroundScan, packLayer } from "./ground-maker/finish.ts";
+export { type FinishOptions, type GroundScan, type PackedGround, packLayer } from "./ground-maker/finish.ts";
 export { type GroundRelief, type GroundSeen, type GroundTextures, groundTextures, seeGround } from "./ground-maker/textures.ts";
 export { type GroundFile, type GroundGlbOptions, groundGlb, groundMaps, zipOf } from "./ground-maker/export.ts";
 export { type GroundLitter, type GroundLitterOptions, type LitterLies, createGroundLitter } from "./ground-litter.ts";

@@ -1,23 +1,25 @@
-// Makes a place out of a description of it: its land, the grounds it is laid with (made on the spot by the ground maker),
+// Makes a place out of a description of it: its land, the grounds it is laid with (of the ground maker's: grounds.ts),
 // the stones, plants, grass and trees on it, its water, and what stands on its skyline. The sun, the shade, the air and the
 // last touch are the grove's (../grove).
 
 import * as THREE from "three/webgpu";
 import { Fn, abs, attribute, cameraPosition, dot, float, max, mix, normalize, positionLocal, positionWorld, pow, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
-import { type FloraScatterRule, type FloraSiteSample, type FloraSpecies, createFlora, scatterFlora } from "webgpu-flora";
+import { type FloraScatterRule, type FloraSpecies, createFlora, scatterFlora } from "webgpu-flora";
 import { NO_GRASS, type Species, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, packScannedRocks, scannedCover } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
 import { type AtmosphereOptions, type TreesOptions, createAtmosphere, createTreesAsync } from "webgpu-trees";
-import { type GroundRecipe, type GroundScan, type GroundThere, createGroundMaker, layGrounds } from "../../src/index.ts";
+import { type GroundThere, type PackedGround, layGrounds } from "../../src/index.ts";
 import { evenMesh } from "../grove/land.ts";
 import type { Placed, Shape } from "../grove/layout.ts";
 import { LEVELS, type Level } from "../grove/levels.ts";
 import { createLife } from "../grove/life.ts";
 import { createShade } from "../grove/shade.ts";
+import { PlantSite } from "../grove/site.ts";
 import type { GroveSky } from "../grove/sky.ts";
 import { type PondOptions, createPond } from "../grove/water.ts";
 import { type Lip, createFalls } from "./fall.ts";
+import { type PlaceGrounds, groundsOf } from "./grounds.ts";
 import type { HourLight, Made } from "./index.ts";
 import { openPack } from "./pack.ts";
 import { type Vine, createVines } from "./vines.ts";
@@ -79,7 +81,7 @@ export interface PlaceOf {
   /** Three numbers of the place's own for each spot (0..1), read back in `lies`. */
   marksAt(x: number, z: number, site: Site): readonly [number, number, number];
   /** What it is laid with, and how much of each lies at a spot. */
-  grounds: readonly { recipe: GroundRecipe; seed?: number }[];
+  grounds: PlaceGrounds;
   lies(o: Spot): readonly Float[];
   /** What the ground's colour is multiplied by at a spot. */
   tone?(o: Spot, laid: GroundThere): Vec3;
@@ -137,10 +139,10 @@ export interface Skyline {
 }
 
 /** A made ground's colour on the whole (linear). */
-function meanOf(ground: GroundScan): [number, number, number] {
-  const sum = [0, 0, 0], { color } = ground;
+function meanOf({ albedo }: PackedGround): [number, number, number] {
+  const sum = [0, 0, 0];
   let n = 0;
-  for (let k = 0; k < color.length; k += 3 * 61, n++) for (let c = 0; c < 3; c++) sum[c] += (color[k + c] / 255) ** 2.2;
+  for (let k = 0; k < albedo.length; k += 4 * 61, n++) for (let c = 0; c < 3; c++) sum[c] += (albedo[k + c] / 255) ** 2.2;
   return [sum[0] / n, sum[1] / n, sum[2] / n];
 }
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -171,7 +173,7 @@ function farLand(o: Pick<PlaceOf, "side" | "far" | "heightAt">): THREE.BufferGeo
 }
 
 /** What the CPU works out: heights, crowns, stones, plants, and what grass grows where. */
-function survey(o: PlaceOf) {
+export function survey(o: PlaceOf) {
   const { side, cell } = o, X0 = -side / 2, N = side / cell + 1, shapes = o.trees?.shapes ?? [], stand = o.trees?.stand ?? [];
   const heightAt = o.heightAt, M = side + 1, crowns = new Float32Array(stand.length ? M * M : 0);
   for (const t of stand) {
@@ -182,7 +184,14 @@ function survey(o: PlaceOf) {
   }
   const coverAt = (x: number, z: number) => (stand.length ? crowns[Math.min(M - 1, Math.max(0, Math.round(z - X0))) * M + Math.min(M - 1, Math.max(0, Math.round(x - X0)))] : 0);
   const inside = stand.filter((t) => Math.abs(t.x) < side / 2 && Math.abs(t.z) < side / 2);
-  const nearTrunk = (x: number, z: number, r: number) => inside.some((t) => Math.abs(x - t.x) < r + 1.5 && Math.hypot(x - t.x, z - t.z) < r + shapes[t.shape].trunkRadius * t.scale);
+  // (The trees by the square of 8 m they stand in: there are hundreds, and every plant asks.)
+  const squares = new Map<number, Placed[]>(), square = (v: number) => Math.floor((v - X0) / 8), thickest = inside.reduce((r, t) => Math.max(r, shapes[t.shape].trunkRadius * t.scale), 0);
+  for (const t of inside) { const k = square(t.z) * 4096 + square(t.x), there = squares.get(k); if (there) there.push(t); else squares.set(k, [t]); }
+  const nearTrunk = (x: number, z: number, r: number) => {
+    const q = r + thickest, west = square(x - q), east = square(x + q), south = square(z + q);
+    for (let j = square(z - q); j <= south; j++) for (let i = west; i <= east; i++) if (squares.get(j * 4096 + i)?.some((t) => Math.abs(x - t.x) < r + 1.5 && Math.hypot(x - t.x, z - t.z) < r + shapes[t.shape].trunkRadius * t.scale)) return true;
+    return false;
+  };
   const slopeAt = (x: number, z: number) => THREE.MathUtils.radToDeg(Math.atan(Math.hypot(heightAt(x + 0.4, z) - heightAt(x - 0.4, z), heightAt(x, z + 0.4) - heightAt(x, z - 0.4)) / 0.8));
 
   const laid = o.stones ? packScannedRocks(o.stones.lay({ heightAt, coverAt, nearTrunk }), o.stones.assets, heightAt) : new Float32Array(0);
@@ -196,7 +205,7 @@ function survey(o: PlaceOf) {
   const p = o.plants;
   const plants = scatterFlora({
     x0: -p.half, z0: -p.half, width: 2 * p.half, depth: 2 * p.half, maxInstances: p.most, seed: p.seed ?? 9, species: p.species, rules: p.rules(site),
-    sampleAt: (x, z): FloraSiteSample => { const c = coverAt(x, z), h = halo(x, z); return { x, z, height: heightAt(x, z), get slopeDeg() { return slopeAt(x, z); }, moisture: 0.4 + 0.3 * c, soilPh: 6, fertility: 0.5, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: c, coniferShare: 0, mycorrhiza: 0.5 * c }; },
+    sampleAt: (x, z) => { const c = coverAt(x, z), shelter = Math.max(c, halo(x, z)); return new PlantSite(x, z, heightAt(x, z), { moisture: 0.4 + 0.3 * c, soilPh: 6, fertility: 0.5, exposure: 1 - shelter, shelter, litter: c, coniferShare: 0, mycorrhiza: 0.5 * c }, slopeAt); },
   });
   const under = (x: number, z: number) => Math.abs(x) < p.half && Math.abs(z) < p.half && plants.turfSuppressGrid[Math.min(plants.gridNz - 1, Math.floor((z + p.half) / plants.gridCell)) * plants.gridNx + Math.min(plants.gridNx - 1, Math.floor((x + p.half) / plants.gridCell))] === 1;
   const posts = inside.map((t) => ({ x: t.x, z: t.z, r: shapes[t.shape].trunkRadius * t.scale + 0.35 }));
@@ -218,9 +227,8 @@ function survey(o: PlaceOf) {
 }
 
 export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clouds: GroveSky, wind: THREE.Vector3, first: HourLight, telling: (what: string) => void): Promise<Made> {
-  // (The grounds are made in workers while the rest is laid out.)
-  const maker = createGroundMaker({ workers: Math.min(o.grounds.length, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1), 4) });
-  const made = Promise.all(o.grounds.map((g, i) => maker.make(g.recipe, { points: 1024, seed: g.seed ?? i + 1 })));
+  // (The grounds come, or are made in workers, while the rest is laid out.)
+  const made = groundsOf(o.grounds);
   const packed = o.trees ? openPack(o.trees.pack) : null;
   made.catch(() => {});
   packed?.catch(() => {});
@@ -304,7 +312,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     wide: texture(noise, xz.div(8.3).add(0.71)).level(float(0)).toVar() as unknown as Vec4, small: texture(noise, xz.div(1.3).add(0.27)).level(float(0)).toVar() as unknown as Vec4,
   });
   /** The grounds' colours on the whole, for the foot of a stone: known once they are made. */
-  const means = o.grounds.map(() => uniform(new THREE.Vector3(0.2, 0.15, 0.1)));
+  const means = o.grounds.of.map(() => uniform(new THREE.Vector3(0.2, 0.15, 0.1)));
   const soilAt = (xz: Vec2, leaves: Vec3): Vec3 => {
     const spot = spotAt(xz, vec3(xz.x, 0, xz.y) as unknown as Vec3, vec3(0, 1, 0) as unknown as Vec3, float(0) as unknown as Float), shares = o.lies(spot).map((v) => max(v, 0).toVar());
     const all = shares.reduce<Float>((a, b) => a.add(b) as unknown as Float, float(1e-4) as unknown as Float), mean = shares.reduce<Vec3>((a, s, i) => a.add(vec3(means[i]).mul(s)) as unknown as Vec3, vec3(0) as unknown as Vec3).div(all);
@@ -336,9 +344,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
 
   // ---- The ground ----
   telling("Making the ground");
-  const grounds = await made, scans = layGrounds(grounds);
+  const { grounds, cooked } = await made, scans = layGrounds(grounds);
   grounds.forEach((g, i) => means[i].value.set(...meanOf(g)));
-  maker.dispose();
   const { corners, triangles } = evenMesh(site.heights, N, (i, j) => (o.water && Math.abs(site.heights[j * N + i]) < 0.2 ? 0.004 : 0.008));
   const plane = new THREE.BufferGeometry().setIndex(new THREE.BufferAttribute(triangles, 1));
   plane.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: corners.length * 3 }, (_, q) => { const k = corners[Math.floor(q / 3)]; return q % 3 === 0 ? X0 + (k % N) * cell : q % 3 === 1 ? site.heights[k] : X0 + Math.floor(k / N) * cell; }), 3));
@@ -435,7 +442,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   const ready = Promise.all([trees?.ready ?? true, rocks?.ready ?? true, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
     scene, shade, sun, noise, time: uTime, ready, posts: site.posts, stones: site.stones?.collider ?? null,
-    counts: { trees: site.stand.length, rocks: rocks?.count ?? 0, plants: site.plants.length / 8 },
+    counts: { trees: site.stand.length, rocks: rocks?.count ?? 0, plants: site.plants.length / 8, cookedGrounds: cooked ? grounds.length : 0 },
     use(to) {
       level = to;
       if (trees) Object.assign(trees.detail, to.trees);

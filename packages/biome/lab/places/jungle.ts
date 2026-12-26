@@ -11,7 +11,9 @@ import { seasonOn } from "../grove/hours.ts";
 import type { Placed } from "../grove/layout.ts";
 import type { Place } from "./index.ts";
 import { LEAVES, SCANS, SHAPES, SPECIES } from "./jungleWood.ts";
+import type { PlaceGrounds } from "./grounds.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
+import { distanceTo } from "./path.ts";
 import type { Vine } from "./vines.ts";
 
 const SIDE = 256, FAR = 230, TAU = Math.PI * 2;
@@ -45,15 +47,8 @@ export function heightAt(x: number, z: number): number {
   return run > 0 ? y + (Math.min(y, -0.62) * (1 - smooth(1.15, 1.6, b)) + (TOP - 0.12 + 0.05 * Math.max(0, b - 1.6)) * smooth(1.15, 1.6, b) - y) * run : y;
 }
 
-const PATH: readonly (readonly [number, number])[] = [[26, 92], [17, 66], [9, 44], [4, 27], [-6, 15.5], [-17.5, 9], [-23, -2], [-29, -14], [-39, -26], [-54, -36], [-78, -44]];
-function pathAt(x: number, z: number): number {
-  let d = Infinity;
-  for (let i = 1; i < PATH.length; i++) {
-    const [ax, az] = PATH[i - 1], [bx, bz] = PATH[i], u = bx - ax, v = bz - az, t = clamp01(((x - ax) * u + (z - az) * v) / (u * u + v * v));
-    d = Math.min(d, Math.hypot(x - ax - u * t, z - az - v * t));
-  }
-  return 0.7 + 0.2 * Math.sin(x * 0.8 + z * 0.7) - d;
-}
+const fromPath = distanceTo([[26, 92], [17, 66], [9, 44], [4, 27], [-6, 15.5], [-17.5, 9], [-23, -2], [-29, -14], [-39, -26], [-54, -36], [-78, -44]]);
+const pathAt = (x: number, z: number) => 0.7 + 0.2 * Math.sin(x * 0.8 + z * 0.7) - fromPath(x, z);
 const patch = (x: number, z: number, k: number, size = 1) => clamp01(0.5 + 1.1 * Math.sin((x * 0.17 + k * 2.1) / size + 1.4 * Math.sin((z * 0.13 + k) / size)) * Math.sin((z * 0.19 - k * 1.3) / size + 1.2 * Math.sin((x * 0.1 - k) / size)));
 
 // ---- Trees ----
@@ -159,13 +154,24 @@ const litter: GroundRecipe = { ...GROUND_RECIPES.rainforest, id: "jungleLitter",
 /** And what has lain longest: nearly soil, with moss on it. */
 const mould: GroundRecipe = { ...litter, id: "jungleMould", bed: { ...litter.bed, tone: "#2b2118", tone2: "#392c1f" }, falls: litter.falls.map((f) => (f.fall === "leaves" ? { ...f, deep: (f.deep ?? 1) * 0.55, tones: ["#46392b", "#574733", "#3b3024", "#5f5340"], rot: [0.75, 1] as [number, number] } : f.fall === "moss" ? { ...f, patch: { cells: 3, share: 0.4, sharp: 0.7 } } : f)) };
 
+const GROUNDS: PlaceGrounds = {
+  file: "grove/jungle.grounds",
+  of: [
+    { recipe: litter, seed: 3 },
+    { recipe: mould, seed: 5 },
+    { recipe: GROUND_RECIPES.featherMoss, seed: 2 },
+    { recipe: wetter(GROUND_RECIPES.riverBed, "#4b4231", "#5c523d"), seed: 4 },
+    { recipe: GROUND_RECIPES.woodPath, seed: 6 },
+  ],
+};
+
 const STAND = plant();
 export const JUNGLE_LAND: PlaceOf = {
   side: SIDE, cell: 0.5, far: FAR, heightAt, pathAt,
   // (Wet stones by the water and in the stream; rock near by; where moss lies.)
   marksAt: (x, z, site) => [Math.max(smooth(1.32, 1.04, shore(x, z) + 0.16 * (patch(x, z, 5, 0.5) - 0.5)), smooth(2.5, 1.5, beside(x, behind(x, z))) * smooth(-1, 0.5, behind(x, z)) * smooth(24, 16, behind(x, z))), site.halo(x, z), clamp01(0.75 * patch(x, z, 9, 0.8) + 0.8 * smooth(18, 34, site.slopeAt(x, z)))],
   laidAt: (xz, height) => vec2(xz.x, xz.y.sub(height)) as unknown as THREE.Node<"vec2">,
-  grounds: [{ recipe: litter, seed: 3 }, { recipe: mould, seed: 5 }, { recipe: GROUND_RECIPES.featherMoss, seed: 2 }, { recipe: wetter(GROUND_RECIPES.riverBed, "#4b4231", "#5c523d"), seed: 4 }, { recipe: GROUND_RECIPES.woodPath, seed: 6 }],
+  grounds: GROUNDS,
   lies: ({ field, marks, wide, small, outside }) => {
     const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.6)), inner = float(1).sub(outside);
     const mud = smoothstep(0.25, 0.75, marks.x.add(rag.mul(0.7))).toVar(), trod = smoothstep(-0.4, 0.4, field.g.add(rag.mul(0.8))).mul(inner).toVar(), moss = smoothstep(0.42, 0.72, max(marks.y.mul(0.85), marks.z.mul(0.8)).add(rag.mul(0.6))).mul(float(1).sub(mud)).mul(float(1).sub(trod)).toVar();
@@ -183,7 +189,7 @@ export const JUNGLE_LAND: PlaceOf = {
     species: PLANTS, half: 100, most: 36000, seed: 12, posts: { treeFern: 0.2, bamboo: 0.7, banana: 0.2 },
     rules: (site) => {
       type At = FloraSiteSample;
-      const soil = (s: At, r = 0.5) => (s.height > 0.1 && (Math.abs(s.x - FALL) > 1.25 || Math.abs(behind(s.x, s.z) - 8) > 9.5) && pathAt(s.x, s.z) < -r && !site.onRock(s.x, s.z) && !site.nearTrunk(s.x, s.z, 0.35) ? 1 : 0), cover = (s: At) => site.coverAt(s.x, s.z), out = (s: At) => shore(s.x, s.z);
+      const soil = (s: At, r = 0.5) => (s.height > 0.1 && (Math.abs(s.x - FALL) > 1.25 || Math.abs(behind(s.x, s.z) - 8) > 9.5) && !site.onRock(s.x, s.z) && !site.nearTrunk(s.x, s.z, 0.35) && pathAt(s.x, s.z) < -r ? 1 : 0), cover = (s: At) => site.coverAt(s.x, s.z), out = (s: At) => shore(s.x, s.z);
       const near = (s: At, r: number) => 1 - smooth(r * 0.7, r, Math.hypot(s.x, s.z)), edge = (s: At) => { const c = cover(s); return clamp01(1.3 - 1.2 * c) * smooth(1.18, 1.5, out(s)); }, verge = (s: At) => smooth(-5, -1.2, pathAt(s.x, s.z)), wet = (s: At) => 1 - smooth(1.25, 1.8, out(s));
       /** Nothing tall between the south bank and the water: it is what one has come to see. */
       const sight = (s: At) => 1 - bump(s.x, s.z, -1, 12, 9, 7), ledge = (s: At) => wall(s.x) * bump(behind(s.x, s.z), 0, 2, 0, 1.3, 1), bamboos = (s: At) => bump(s.x, s.z, -41, -22, 17, 14);
@@ -229,6 +235,7 @@ export const JUNGLE: Place = {
   wind: new THREE.Vector3(0.4, 0.5, 0.9),
   views: [[-1, 13, -2, -12, 6], [6, 36, -2, 8, 0], [12.5, 6.5, 2, -6, -7], [-17.5, 9, 0, -8, 2], [-9.5, -18.8, 2, 8, -12], [14.5, 9, 26, -30, 20]],
   heightAt,
+  grounds: GROUNDS,
   dry: (x, z) => shore(x, z) > 1.03 && Math.hypot(x, z) < 66 && Math.abs(behind(x, z) - 2) > 2.4 * wall(x),
   make: (renderer, clouds, first, telling) => makePlace(JUNGLE_LAND, renderer, clouds, JUNGLE.wind, first, telling),
 };

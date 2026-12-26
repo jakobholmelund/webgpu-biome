@@ -10,8 +10,10 @@ import { ALL_SPECIES } from "webgpu-trees";
 import { GROUND_RECIPES, type GroundRecipe, type MountainRange, raiseRange } from "../../src/index.ts";
 import { LEAVES, type Placed, SCANS, SHAPES, SPECIES } from "../grove/layout.ts";
 import type { Place } from "./index.ts";
+import type { PlaceGrounds } from "./grounds.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
 import { createRange, survey } from "./mountains.ts";
+import { distanceTo } from "./path.ts";
 
 const SIDE = 384, FAR = 440;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -32,15 +34,8 @@ export function heightAt(x: number, z: number): number {
   return 0.072 * Math.min(d, 8) + 0.8 * smooth(6, 10.5, d + 0.7 * Math.sin(x * 0.19) + 0.4 * Math.sin(x * 0.53)) + 0.016 * Math.max(0, d - 9) + roll + hills * smooth(9, 24, d);
 }
 
-const PATH: readonly (readonly [number, number])[] = [[-150, 44], [-104, 22], [-72, 8], [-40, 6], [-14, 1.5], [10, 5.5], [36, 7], [66, -1], [104, 6], [150, 20]];
-function pathAt(x: number, z: number): number {
-  let d = Infinity;
-  for (let i = 1; i < PATH.length; i++) {
-    const [ax, az] = PATH[i - 1], [bx, bz] = PATH[i], u = bx - ax, v = bz - az, t = clamp01(((x - ax) * u + (z - az) * v) / (u * u + v * v));
-    d = Math.min(d, Math.hypot(x - ax - u * t, z - az - v * t));
-  }
-  return 0.55 + 0.16 * Math.sin(x * 0.9 + z * 0.6) - d;
-}
+const fromPath = distanceTo([[-150, 44], [-104, 22], [-72, 8], [-40, 6], [-14, 1.5], [10, 5.5], [36, 7], [66, -1], [104, 6], [150, 20]]);
+const pathAt = (x: number, z: number) => 0.55 + 0.16 * Math.sin(x * 0.9 + z * 0.6) - fromPath(x, z);
 
 // ---- The mountains ----
 /** One massif: how much of it is at a place. `turn` is the bearing of its long side. */
@@ -166,11 +161,22 @@ const pebbles: GroundRecipe = {
 const bed: GroundRecipe = { ...GROUND_RECIPES.riverBed, id: "lakeBed", bed: { ...GROUND_RECIPES.riverBed.bed, tone: "#a8a392", tone2: "#b9b4a4" }, falls: GROUND_RECIPES.riverBed.falls.map((f) => (f.fall === "stones" ? { ...f, cover: 0.6, tones: PALE, dustTone: "#a8a392" } : f.fall === "fill" ? { ...f, share: 0.3, tone: "#aaa594", tone2: "#bbb6a6" } : f)) };
 const mild = (r: GroundRecipe, tone: string, tone2: string): GroundRecipe => ({ ...r, bed: { ...r.bed, tone, tone2 } });
 
-function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["skyline"], stand: readonly Placed[]): PlaceOf {
+const GROUNDS: PlaceGrounds = {
+  file: "grove/lake.grounds",
+  of: [
+    { recipe: pebbles, seed: 4 },
+    { recipe: bed, seed: 2 },
+    { recipe: GROUND_RECIPES.meadowThatch, seed: 6 },
+    { recipe: mild(GROUND_RECIPES.gravel, "#7a7060", "#8b8070"), seed: 3 },
+    { recipe: GROUND_RECIPES.spruceFloor, seed: 5 },
+  ],
+};
+
+export function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["skyline"], stand: readonly Placed[]): PlaceOf {
   return {
     side: SIDE, cell: 0.75, far: FAR, heightAt: landAt, pathAt,
     marksAt: (x, z, site) => { const d = inland(x, z); return [smooth(9.6, 6, d + 1.6 * (patch(x, z, 5, 0.6) - 0.5)), Math.max(site.halo(x, z), 0), smooth(1.6, 0.4, d)]; },
-    grounds: [{ recipe: pebbles, seed: 4 }, { recipe: bed, seed: 2 }, { recipe: GROUND_RECIPES.meadowThatch, seed: 6 }, { recipe: mild(GROUND_RECIPES.gravel, "#7a7060", "#8b8070"), seed: 3 }, { recipe: GROUND_RECIPES.spruceFloor, seed: 5 }],
+    grounds: GROUNDS,
     lies: ({ field, marks, wide, small, outside }) => {
       const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.6)), inner = float(1).sub(outside);
       const beach = smoothstep(0.3, 0.7, marks.x.add(rag.mul(0.7))).toVar(), under = smoothstep(0.04, -0.1, field.r.add(rag.mul(0.06))).toVar(), trod = smoothstep(-0.35, 0.35, field.g.add(rag.mul(0.7))).mul(inner), wood = smoothstep(0.3, 0.75, max(field.b, outside.mul(0.85)).add(rag.mul(0.4)));
@@ -183,7 +189,7 @@ function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["sk
     plants: {
       species: PLANTS, half: 120, most: 42000, seed: 21,
       rules: (site) => {
-        const soil = (s: FloraSiteSample) => (s.height > 0.12 && pathAt(s.x, s.z) < -0.35 && !site.onRock(s.x, s.z) && !site.nearTrunk(s.x, s.z, 0.4) ? 1 : 0), open = (s: FloraSiteSample) => clamp01(1 - 2.2 * site.coverAt(s.x, s.z)) * smooth(8, 13, inland(s.x, s.z));
+        const soil = (s: FloraSiteSample) => (s.height > 0.12 && !site.onRock(s.x, s.z) && !site.nearTrunk(s.x, s.z, 0.4) && pathAt(s.x, s.z) < -0.35 ? 1 : 0), open = (s: FloraSiteSample) => clamp01(1 - 2.2 * site.coverAt(s.x, s.z)) * smooth(8, 13, inland(s.x, s.z));
         const wetEdge = (s: FloraSiteSample) => { const d = inland(s.x, s.z); return smooth(-1.6, 0.2, d) * (1 - smooth(2.6, 5, d)); }, near = (s: FloraSiteSample, r: number) => 1 - smooth(r * 0.7, r, Math.hypot(s.x, s.z - 6)), verge = (s: FloraSiteSample) => smooth(-3.4, -1, pathAt(s.x, s.z));
         const hue = (s: FloraSiteSample) => patch(s.x, s.z, 8.4, 0.7);
         return [
@@ -241,6 +247,7 @@ export const LAKE: Place = {
   wind: new THREE.Vector3(0.9, 0.4, 2),
   views: [[9, 19, -12, -40, -1], [-8, 1, -60, -60, 1], [22, -3, -30, -40, 0], [-30, 16, 20, -30, -2], [40, 26, -20, 0, -4], [2, 62, 0, 0, 1]],
   heightAt,
+  grounds: GROUNDS,
   dry: (x, z) => inland(x, z) > -0.4 && Math.abs(x) < 128 && z < 132,
   async make(renderer, clouds, first, telling) {
     telling("Raising the mountains");

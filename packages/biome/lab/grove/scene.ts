@@ -16,6 +16,7 @@ import { createLife } from "./life.ts";
 import { LEVELS, type Level } from "./levels.ts";
 import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt as pathFrom, plant, shore as shoreFrom } from "./layout.ts";
 import { createShade } from "./shade.ts";
+import { PlantSite } from "./site.ts";
 import { STONES, layStones } from "./stones.ts";
 import type { GroveSky } from "./sky.ts";
 import { createPond } from "./water.ts";
@@ -118,9 +119,9 @@ export function survey() {
   const near = (s: FloraSiteSample, r: number) => clamp01((r - Math.hypot(s.x, s.z)) / 14);
   const plants = scatterFlora({
     ...square, maxInstances: 36000, seed: 9, species: plantSpecies,
-    sampleAt: (x, z): FloraSiteSample => {
+    sampleAt: (x, z) => {
       const c = canopyAt(x, z), h = halo(x, z);
-      return { x, z, height: heightAt(x, z), get slopeDeg() { return slope(x, z).deg; }, moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c };
+      return new PlantSite(x, z, heightAt(x, z), { moisture: 0.4 + 0.25 * c + 0.35 * h, soilPh: 5.4, fertility: 0.5 + 0.2 * c, exposure: 1 - Math.max(c, h), shelter: Math.max(c, h), litter: 0.2 + 0.7 * c, coniferShare: 0.2, mycorrhiza: 0.5 * c }, (u, v) => slope(u, v).deg);
     },
     rules: [
       { speciesIndex: 0, spacing: 1.3, colonyRadius: 2.4, suitability: (s) => soil(s) * (canopyAt(s.x, s.z) * 0.75 + halo(s.x, s.z) * 1.4 + wet(s) * 0.3) },
