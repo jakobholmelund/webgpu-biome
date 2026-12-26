@@ -22,6 +22,8 @@ export interface PondOptions {
   /** How bright the hour is beside the grove's evening, and the colour of the sun's path on the water. */
   day: Vec3; glint: Vec3;
   width: number; depth: number; x: number; z: number;
+  /** The surface counts as a thing in the depth picture, for water that goes deep: the light in the air before it ends there, and not at a bed far below. */
+  solid?: boolean;
 }
 
 export function createPond(o: PondOptions) {
@@ -31,7 +33,7 @@ export function createPond(o: PondOptions) {
   const seen = uniform(new THREE.Matrix4());
   const mirror = texture(target.texture);
 
-  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: o.solid ?? false, fog: false });
   mat.colorNode = Fn(() => {
     const at = positionWorld, xz = vec2(at.x, at.z);
     const deep = o.ground(xz).negate();

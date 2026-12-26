@@ -112,13 +112,21 @@ export interface PlaceOf {
 }
 
 export interface SkylineOptions {
+  renderer: THREE.WebGPURenderer;
   noise: THREE.Texture;
   sun: Vec3; sunTint: Vec3; shadeTint: Vec3;
   /** How much of the sun the clouds let through. */
   cloud: (xz: Vec2) => Float;
   air: (colour: Vec3, at: Vec3) => Vec3;
 }
-export interface Skyline { object: THREE.Object3D; dispose(): void }
+export interface Skyline {
+  object: THREE.Object3D;
+  /** How much of the sun gets past it to a place (1 where it throws no shade). */
+  light?(xz: Vec2): Float;
+  /** Before each frame: whether what it shades has changed. */
+  update?(sun: THREE.Vector3): boolean;
+  dispose(): void;
+}
 
 /** A made ground's colour on the whole (linear). */
 function meanOf(ground: GroundScan): [number, number, number] {
@@ -241,7 +249,10 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   const field = grid(site.field), marks = grid(site.marks);
   const slope = (xz: Vec2): Vec3 => normalize(vec3(field(xz.sub(vec2(cell, 0))).r.sub(field(xz.add(vec2(cell, 0))).r), 2 * cell, field(xz.sub(vec2(0, cell))).r.sub(field(xz.add(vec2(0, cell))).r))) as unknown as Vec3;
 
-  const cloud = (xz: Vec2): Float => mix(float(0.42), float(1), clouds.transmission(xz)) as unknown as Float;
+  const veil = (xz: Vec2): Float => mix(float(0.42), float(1), clouds.transmission(xz)) as unknown as Float;
+  const skyline = o.skyline?.({ renderer, noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), cloud: veil, air }) ?? null;
+  /** What comes past the clouds and what stands at the skyline. */
+  const cloud = (xz: Vec2): Float => (skyline?.light ? veil(xz).mul(skyline.light(xz)) : veil(xz)) as unknown as Float;
   const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud, side, casters: (eye, whole) => casters(eye, whole) });
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
   /** 0 in the fine square, 1 outside it, where there is no shade but the clouds'. */
@@ -252,10 +263,12 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   if (o.trees && packed) {
     telling("Raising the trees");
     const cooked = await packed, keys = cooked.variants.map((v) => v.key), { shapes, options, stand } = o.trees;
+    // (Some may stand past the fine square, where only the clouds and the skyline shade them.)
+    const strays = stand.some((t) => Math.max(Math.abs(t.x), Math.abs(t.z)) > side / 2 - 9);
     trees = await createTreesAsync({
       ...options, look: "real", growthModel: "cambium", cooked, shapes: "pack", sparseTwigs: true, midBark: true, temporal: true,
       trees: stand.map((t) => { const s = shapes[t.shape]; return { x: t.x, y: t.y, z: t.z, yaw: t.yaw, species: s.species, shape: keys[t.shape], height: s.height * t.scale, crownRadius: s.crownRadius * t.scale, crownBase: s.crownBase * t.scale, trunkRadius: s.trunkRadius * t.scale }; }),
-      world: { sun: (xz) => shade.cloudAt(xz), sun3d: (at) => shade.onLeaf(at), woodSun: (at, normal) => shade.onThing(at, normal, 8), air },
+      world: { sun: (xz) => shade.cloudAt(xz), sun3d: strays ? (at) => { const xz = vec2(at.x, at.z) as unknown as Vec2; return mix(shade.onLeaf(at), cloud(xz), outsideAt(xz)) as unknown as Float; } : (at) => shade.onLeaf(at), woodSun: (at, normal) => shade.onThing(at, normal, 8), air },
     });
     trees.detail.twigTrim = "all";
     light(trees.environment);
@@ -359,9 +372,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   dome.renderOrder = 4;
   scene.add(dome);
 
-  const skyline = o.skyline?.({ noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), cloud, air }) ?? null;
   if (skyline) scene.add(skyline.object);
-  const pond = o.water ? createPond({ ground: (xz) => field(xz).r, sunAt: (xz) => mix(sunAt(xz), cloud(xz), outsideAt(xz)) as unknown as Float, noise, sun: uSun, time: uTime, air, day: uDay, glint: uGlint, ...o.water }) : null;
+  const pond = o.water ? createPond({ ground: (xz) => field(xz).r, sunAt: (xz) => mix(sunAt(xz), cloud(xz), outsideAt(xz)) as unknown as Float, noise, sun: uSun, time: uTime, air, day: uDay, glint: uGlint, solid: true, ...o.water }) : null;
   if (pond) scene.add(pond.mesh);
   const life = createLife({ shade, ground: (xz) => field(xz).r, sun, wind, time: uTime, meadow: o.life?.meadow ?? [], edge: o.life?.edge ?? [], swallows: Boolean(o.water) });
   scene.add(life.group);
@@ -441,6 +453,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       walker.copy(camera, false);
       // (What stood too far off to be in the whole place's shade when it was drawn is there once the walker has come nearer.)
       if (shadedFrom.distanceTo(camera.position) > 24) shade.again();
+      if (skyline?.update?.(sun)) shade.again();
       if (!off.has("shade")) shade.update(camera, sun);
       camera.getWorldDirection(ahead);
       const seen = pond !== null && !off.has("mirror") && poolSeen(camera), late = turn++ % level.mirror.every === 1 || !mirrored || ahead.dot(lastAhead) < 0.99985 || camera.position.distanceTo(lastAt) > 0.25;

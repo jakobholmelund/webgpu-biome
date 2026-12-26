@@ -1,5 +1,5 @@
-// A lake in the mountains, one evening in June: lupins down to a shore of pebbles, turquoise water, and the light going up
-// the snow on the other side.
+// A lake in the mountains in June: lupins down to a shore of pebbles, turquoise water, and across it the summits, which
+// have the first of the sun and the last of it.
 
 import * as THREE from "three/webgpu";
 import { float, max, mix, smoothstep, texture, vec2, vec3 } from "three/tsl";
@@ -11,7 +11,8 @@ import { GROUND_RECIPES, type GroundRecipe } from "../../src/index.ts";
 import { LEAVES, type Placed, SCANS, SHAPES, SPECIES } from "../grove/layout.ts";
 import type { Place } from "./index.ts";
 import { type PlaceOf, makePlace } from "./make.ts";
-import { createRange, raiseRange } from "./mountains.ts";
+import { createRange, survey } from "./mountains.ts";
+import { type Range, raiseRange } from "./range.ts";
 
 const SIDE = 384, FAR = 440;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -42,26 +43,57 @@ function pathAt(x: number, z: number): number {
   return 0.55 + 0.16 * Math.sin(x * 0.9 + z * 0.6) - d;
 }
 
-// ---- Trees: the grove's own spruces and pines ----
-function plant(landAt: (x: number, z: number) => number): Placed[] {
-  const out: Placed[] = [], roll = dice(4711), shape = (id: string) => SHAPES.findIndex((s) => s.id === id);
-  const put = (x: number, z: number, id: string, scale: number) => out.push({ x, z, y: landAt(x, z) - 0.05, shape: shape(id), scale, yaw: roll() * Math.PI * 2 });
-  const free = (x: number, z: number, r: number) => !out.some((t) => Math.hypot(t.x - x, t.z - z) < r);
-  for (const [x, z, id, s] of [[-54, 22, "pineTall", 0.95], [-61, 29, "pineWide", 0.9], [-48, 33, "pineLow", 0.95], [-66, 18, "spruceTall", 0.8], [-44, 25, "spruceYoung", 0.8], [58, 20, "spruceTall", 0.92], [66, 14, "spruceTall", 1.06], [72, 23, "pineTall", 1], [63, 28, "spruceTall", 0.84], [80, 17, "spruceTall", 0.98], [53, 26, "spruceYoung", 1], [76, 31, "birchSlim", 1], [49, 21, "spruceYoung", 0.6]] as const) put(x, z, id, s);
+// ---- The mountains ----
+/** One massif: how much of it is at a place. `turn` is the bearing of its long side. */
+const massif = (x: number, z: number, cx: number, cz: number, long: number, wide: number, turn: number) => {
+  const s = Math.sin(turn), c = Math.cos(turn), u = ((x - cx) * s - (z - cz) * c) / long, v = ((x - cx) * c + (z - cz) * s) / wide;
+  return Math.max(0, 1 - u * u - v * v) ** 1.2;
+};
+/** How fast the land rises at a place: three summits and a lower ridge behind them across the water, one mountain on either hand, hills behind the meadow. */
+export function rise(x: number, z: number): number {
+  const away = z < -240 ? smooth(20, 240, inland(x, z)) : smooth(330, 620, Math.hypot(x, z));
+  return away * (0.03 + Math.max(
+    massif(x, z, -270, -1030, 300, 210, 0.9), 0.72 * massif(x, z, -640, -1010, 280, 200, -0.6), 0.7 * massif(x, z, 300, -1000, 380, 250, -1), 0.5 * massif(x, z, 30, -1340, 330, 180, 1.4),
+    0.7 * massif(x, z, -1010, -430, 460, 300, 0.3), 0.6 * massif(x, z, 1010, -420, 430, 300, -0.3), 0.25 * massif(x, z, 0, 900, 1200, 420, 1.57)));
+}
+export const RANGE = { seed: 41, x: 0, z: -250, side: 2660, top: 400, beds: 30, lean: 1.15, rivers: 1 } as const;
+/** No tree stands higher (m over the water). */
+const TREES_END = 150;
+/** How thick the wood stands on the mountains (0..1): thinner toward its upper edge, in no place where stones or snow come down. */
+function woodAt(x: number, z: number, y: number, steep: number, hollow: number): number {
+  if (y < 1.2 || (z > -240 && Math.hypot(x, z) < 330)) return 0;
+  const patches = Math.sin(x * 0.0113 + 2) * Math.sin(z * 0.0147 + x * 0.0041) + 0.5 * Math.sin(x * 0.031 - z * 0.023 + 1);
+  const edge = TREES_END + 26 * patches + 14 * Math.sin(x * 0.047) * Math.sin(z * 0.053);
+  return smooth(edge, edge - 62, y) * (1 - smooth(0.2, 0.32, steep)) * (1 - 0.85 * smooth(0.3, 0.75, hollow)) * smooth(-1.35, -0.75, patches + 0.5 * smooth(70, 10, y));
+}
+
+// ---- Trees: the grove's own spruces, pines and birches ----
+function plant(landAt: (x: number, z: number) => number, range: Range): Placed[] {
+  const out: Placed[] = [], roll = dice(4711), shape = (id: string) => SHAPES.findIndex((s) => s.id === id), near = new Map<number, Placed[]>(), cellOf = (x: number, z: number) => Math.floor(x / 8) * 4096 + Math.floor(z / 8);
+  const put = (x: number, z: number, id: string, scale: number) => {
+    const t = { x, z, y: landAt(x, z) - 0.05, shape: shape(id), scale, yaw: roll() * Math.PI * 2 }, c = cellOf(x, z);
+    out.push(t);
+    (near.get(c) ?? near.set(c, []).get(c)!).push(t);
+  };
+  const free = (x: number, z: number, r: number) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) if (near.get(cellOf(x + a * 8, z + b * 8))?.some((t) => Math.hypot(t.x - x, t.z - z) < r)) return false; return true; };
+  // By hand, where a walker sees them close: spruces on both points, a birch or two before them.
+  for (const [x, z, id, s] of [[-54, 22, "spruceTall", 0.95], [-61, 29, "spruceTall", 0.82], [-48, 33, "birchTall", 0.9], [-66, 18, "spruceTall", 1.04], [-44, 25, "spruceYoung", 0.8], [-58, 14, "spruceYoung", 1], [58, 20, "spruceTall", 0.92], [66, 14, "spruceTall", 1.06], [72, 23, "spruceTall", 0.78], [63, 28, "spruceTall", 0.84], [80, 17, "spruceTall", 0.98], [53, 26, "spruceYoung", 1], [76, 31, "birchSlim", 1], [49, 21, "spruceYoung", 0.6]] as const) put(x, z, id, s);
   // The wood behind the meadow, and round both ends of it.
   for (let tries = 0; tries < 9000 && out.length < 430; tries++) {
     const x = (roll() - 0.5) * 372, z = -60 + roll() * 246, d = inland(x, z), edge = Math.max(smooth(66, 112, d), smooth(96, 150, Math.abs(x)) * smooth(16, 40, d));
     if (roll() > edge || pathAt(x, z) > -3) continue;
-    const young = roll() < 0.24, id = young ? "spruceYoung" : (["spruceTall", "spruceTall", "spruceTall", "pineTall", "pineLow", "birchTall"] as const)[Math.floor(roll() * 6)];
+    const young = roll() < 0.24, id = young ? "spruceYoung" : (["spruceTall", "spruceTall", "spruceTall", "spruceTall", "pineTall", "birchTall"] as const)[Math.floor(roll() * 6)];
     if (free(x, z, young ? 2 : 4.2)) put(x, z, id, (young ? 0.6 : 0.78) + 0.42 * roll());
   }
-  // Across the water: the lowest rows of the mountains' wood, which are near enough to be trees.
-  const here = out.length;
-  for (let tries = 0; tries < 16000 && out.length < here + 1500; tries++) {
-    const x = (roll() - 0.5) * 1150, z = farShore(x) - 5 - 150 * roll() ** 1.7, y = landAt(x, z);
-    if (y < 1 || Math.hypot(x, z) > 860 || Math.hypot(landAt(x + 4, z) - landAt(x - 4, z), landAt(x, z + 4) - landAt(x, z - 4)) / 8 > 0.95) continue;
-    if (roll() < 0.72 * smooth(-0.1, 0.5, Math.sin(x * 0.017 + 2) * Math.sin(z * 0.026 + x * 0.006))) continue;
-    put(x, z, roll() < 0.8 ? "spruceTall" : "pineTall", 0.72 + 0.5 * roll());
+  // The mountains' own, as far as one is more than a dot from the meadow: across the water, and on both flanks.
+  const { n, cell, x0, z0, heights } = range, lies = survey(range), here = out.length;
+  for (let tries = 0; tries < 60000 && out.length < here + 6200; tries++) {
+    const x = (roll() - 0.5) * 1800, z = -1000 + roll() * 1060, r = Math.hypot(x, z);
+    if (r > 940 || (z > -240 && r < 380) || roll() > smooth(1000, 560, r)) continue;
+    const k = Math.round((z - z0) / cell) * n + Math.round((x - x0) / cell), [gx, gz] = lies.fall(k);
+    // (Not on a slope that is turned away: it is not seen.)
+    if ((gx * x + gz * z) / r < -0.12 || roll() > woodAt(x, z, heights[k], 1 - 1 / Math.hypot(gx, 1, gz), -lies.near(k) / 12) || !free(x, z, 3.6)) continue;
+    put(x, z, roll() < 0.16 ? "spruceYoung" : "spruceTall", (0.5 + 0.72 * roll() ** 1.4) * (1 - 0.45 * smooth(90, TREES_END, heights[k])));
   }
   return out;
 }
@@ -96,7 +128,7 @@ function layStones(site: { nearTrunk(x: number, z: number, r: number): boolean }
 
 // ---- Plants ----
 const F = FLORA_SPECIES as Readonly<Record<string, FloraSpecies>>;
-const PLANTS = ["lupin", "lupinPink", "lupinWhite", "yarrow", "oxeyeDaisy", "poppy", "cornflower", "goldenrod", "fireweed", "gentian", "edelweiss", "marshMarigold", "horsetail", "giantHorsetail", "yellowFlag", "meadowsweet", "cottonGrassTussock", "ladyFern", "bilberry", "redCampion"].map((id) => F[id]);
+const PLANTS = ["lupin", "lupinPink", "lupinWhite", "yarrow", "oxeyeDaisy", "poppy", "cornflower", "fireweed", "gentian", "edelweiss", "marshMarigold", "horsetail", "giantHorsetail", "yellowFlag", "meadowsweet", "cottonGrassTussock", "ladyFern", "bilberry", "redCampion"].map((id) => F[id]);
 const row = (id: string) => { const i = PLANTS.findIndex((s) => s.id === id); if (i < 0) throw new Error(`no plant "${id}"`); return i; };
 const patch = (x: number, z: number, k: number, size = 1) => clamp01(0.5 + 1.1 * Math.sin((x * 0.13 + k * 2.1) / size + 1.4 * Math.sin((z * 0.1 + k) / size)) * Math.sin((z * 0.15 - k * 1.3) / size + 1.2 * Math.sin((x * 0.08 - k) / size)));
 /** Where lupins stand (0..1): in broad drifts from the pebbles up over the bank, and none on the path. */
@@ -107,21 +139,33 @@ const lupins = (x: number, z: number) => {
 
 const grasses = () => {
   const sown = cloneSpecies([GRASSES.rough, GRASSES.hayMeadow, GRASSES.fescueInSeed, MORE_PLANTS.rush]);
-  Object.assign(sown[0], { color: "#66803f", variation: 0.3, height: 0.11, dry: 0.1, blooms: [{ flower: "daisy", perM2: 18, cover: 0.24, site: 0, where: "drifts" }, { flower: "clover", perM2: 12, cover: 0.2, site: 0, where: "drifts" }, { flower: "selfheal", perM2: 9, cover: 0.14, site: 0, where: "drifts" }] });
-  Object.assign(sown[1], { color: "#6a8a42", height: 0.32, heightSpread: 0.75, variation: 0.34, dry: 0.1, seedShare: 0.1, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.78, 0.88, 0.8], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [
+  Object.assign(sown[0], { color: "#75823f", variation: 0.3, height: 0.11, dry: 0.1, blooms: [{ flower: "daisy", perM2: 18, cover: 0.24, site: 0, where: "drifts" }, { flower: "clover", perM2: 12, cover: 0.2, site: 0, where: "drifts" }, { flower: "selfheal", perM2: 9, cover: 0.14, site: 0, where: "drifts" }] });
+  Object.assign(sown[1], { color: "#7a8a47", height: 0.32, heightSpread: 0.75, variation: 0.34, dry: 0.1, seedShare: 0.1, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.84, 0.92, 0.82], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [
     { flower: "buttercup", perM2: 24, cover: 0.36, site: -0.3, where: "drifts" }, { flower: "redClover", perM2: 13, cover: 0.2, site: 0, where: "drifts" }, { flower: "oxeye", perM2: 15, cover: 0.24, site: 0.1, where: "drifts" }] });
   Object.assign(sown[2], { color: "#949c62", density: 0.95, height: 0.26, clump: 0.8, seedShare: 0.28, variation: 0.3 });
   for (const s of sown) s.edgeBlend = 1.1;
   return sown;
 };
 
+// What the ice ground off the mountains and the lake has washed: pale limestone, with slate and a little of what is brown.
+const PALE = ["#b3afa5", "#9c9a94", "#c6c2b6", "#84858a", "#a5aaa6", "#d0cbbd", "#99897a", "#8f938f"];
+const pebbles: GroundRecipe = {
+  id: "lakePebbles", name: "Pebbles of a mountain lake", size: 1.3,
+  bed: { as: "sand", tone: "#a39b8b", tone2: "#b3ab9b", broad: 0.025, fine: 0.006 },
+  falls: [
+    { fall: "stones", cover: 0.95, size: [0.012, 0.05], power: 1.5, round: 0.92, middle: [0.6, 0.95], least: [0.28, 0.55], tones: PALE, rock: "granite", own: 0.4, flecks: 0.15, bands: 0.3, rough: 0.6, sink: [0, 0.15], dust: 0.06 },
+    { fall: "stones", cover: 0.3, size: [0.045, 0.11], power: 2, round: 0.95, middle: [0.62, 0.92], least: [0.3, 0.5], tones: PALE, rock: "granite", own: 0.45, flecks: 0.15, bands: 0.4, rough: 0.6, sink: [0.1, 0.3], dust: 0.05 },
+    { fall: "sticks", many: 5, long: [0.04, 0.2], thick: [0.002, 0.007], tones: ["#a8a297", "#8f877a", "#beb8ab"] },
+  ],
+};
+const bed: GroundRecipe = { ...GROUND_RECIPES.riverBed, id: "lakeBed", bed: { ...GROUND_RECIPES.riverBed.bed, tone: "#a8a392", tone2: "#b9b4a4" }, falls: GROUND_RECIPES.riverBed.falls.map((f) => (f.fall === "stones" ? { ...f, cover: 0.6, tones: PALE, dustTone: "#a8a392" } : f.fall === "fill" ? { ...f, share: 0.3, tone: "#aaa594", tone2: "#bbb6a6" } : f)) };
 const mild = (r: GroundRecipe, tone: string, tone2: string): GroundRecipe => ({ ...r, bed: { ...r.bed, tone, tone2 } });
 
 function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["skyline"], stand: readonly Placed[]): PlaceOf {
   return {
     side: SIDE, cell: 0.75, far: FAR, heightAt: landAt, pathAt,
     marksAt: (x, z, site) => { const d = inland(x, z); return [smooth(9.6, 6, d + 1.6 * (patch(x, z, 5, 0.6) - 0.5)), Math.max(site.halo(x, z), 0), smooth(1.6, 0.4, d)]; },
-    grounds: [{ recipe: GROUND_RECIPES.shingle, seed: 4 }, { recipe: GROUND_RECIPES.riverBed, seed: 2 }, { recipe: GROUND_RECIPES.meadowThatch, seed: 6 }, { recipe: mild(GROUND_RECIPES.gravel, "#7a7060", "#8b8070"), seed: 3 }, { recipe: GROUND_RECIPES.spruceFloor, seed: 5 }],
+    grounds: [{ recipe: pebbles, seed: 4 }, { recipe: bed, seed: 2 }, { recipe: GROUND_RECIPES.meadowThatch, seed: 6 }, { recipe: mild(GROUND_RECIPES.gravel, "#7a7060", "#8b8070"), seed: 3 }, { recipe: GROUND_RECIPES.spruceFloor, seed: 5 }],
     lies: ({ field, marks, wide, small, outside }) => {
       const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.6)), inner = float(1).sub(outside);
       const beach = smoothstep(0.3, 0.7, marks.x.add(rag.mul(0.7))).toVar(), under = smoothstep(0.04, -0.1, field.r.add(rag.mul(0.06))).toVar(), trod = smoothstep(-0.35, 0.35, field.g.add(rag.mul(0.7))).mul(inner), wood = smoothstep(0.3, 0.75, max(field.b, outside.mul(0.85)).add(rag.mul(0.4)));
@@ -143,9 +187,8 @@ function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["sk
           { speciesIndex: row("lupinWhite"), spacing: 0.8, colonyRadius: 3, scaleRange: [0.7, 1.15], suitability: (s) => soil(s) * lupins(s.x, s.z) * (0.1 + 0.5 * patch(s.x, s.z, 11, 0.6)) },
           { speciesIndex: row("oxeyeDaisy"), spacing: 0.45, colonyRadius: 3.4, scaleRange: [0.8, 1.2], suitability: (s) => soil(s) * open(s) * patch(s.x, s.z, 13) ** 2 * 0.8 * near(s, 95) * (1 - 0.7 * lupins(s.x, s.z)) },
           { speciesIndex: row("poppy"), spacing: 0.5, colonyRadius: 3, scaleRange: [0.75, 1.2], suitability: (s) => soil(s) * open(s) * patch(s.x, s.z, 4.1, 0.9) ** 3 * near(s, 80) * (1 - lupins(s.x, s.z)) },
-          { speciesIndex: row("cornflower"), spacing: 0.5, colonyRadius: 3, scaleRange: [0.75, 1.15], suitability: (s) => soil(s) * open(s) * patch(s.x, s.z, 5.6, 0.9) ** 3 * near(s, 80) * (1 - lupins(s.x, s.z)) },
+          { speciesIndex: row("cornflower"), spacing: 0.6, colonyRadius: 3, scaleRange: [0.7, 1.05], suitability: (s) => soil(s) * open(s) * 0.7 * patch(s.x, s.z, 5.6, 0.9) ** 4 * near(s, 60) * (1 - lupins(s.x, s.z)) },
           { speciesIndex: row("yarrow"), spacing: 0.6, colonyRadius: 2.4, scaleRange: [0.7, 1.2], suitability: (s) => soil(s) * open(s) * (0.12 + 0.3 * verge(s)) * near(s, 80) },
-          { speciesIndex: row("goldenrod"), spacing: 0.8, colonyRadius: 3, scaleRange: [0.7, 1.05], suitability: (s) => soil(s) * open(s) * patch(s.x, s.z, 9) ** 3 * 0.8 * (1 - lupins(s.x, s.z)) },
           { speciesIndex: row("fireweed"), spacing: 0.6, colonyRadius: 4, scaleRange: [0.7, 1.15], suitability: (s) => { const c = site.coverAt(s.x, s.z); return soil(s) * smooth(0.02, 0.2, c) * (1 - smooth(0.4, 0.8, c)) * patch(s.x, s.z, 6) * 1.3; } },
           { speciesIndex: row("gentian"), spacing: 0.3, colonyRadius: 1.2, scaleRange: [0.9, 1.5], suitability: (s) => soil(s) * (0.7 * site.halo(s.x, s.z) + 0.24 * verge(s)) * patch(s.x, s.z, 15) * near(s, 46) },
           { speciesIndex: row("edelweiss"), spacing: 0.34, colonyRadius: 1, scaleRange: [0.9, 1.4], suitability: (s) => soil(s) * site.halo(s.x, s.z) * (1 - patch(s.x, s.z, 15)) * 0.9 * near(s, 46) },
@@ -178,21 +221,15 @@ function lakeLand(landAt: (x: number, z: number) => number, skyline: PlaceOf["sk
     trees: { pack: "grove/trees.ctrees", shapes: SHAPES, stand, options: { species: SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; }), scans: SCANS } },
     water: { x: 0, z: -240, width: 1400, depth: 500, shallow: [0.1, 0.27, 0.25], deep: [0.012, 0.1, 0.125] },
     life: { meadow: [[4, 8], [-9, 12], [14, 4], [-20, 14], [24, 13], [-2, 18], [31, 9]], edge: [] },
-    air: { turbidity: 2.4, hazeDensity: 0.5, hazeScaleHeight: 130 },
+    air: { turbidity: 2.2, hazeDensity: 0.34, hazeScaleHeight: 170 },
     skyline,
   };
 }
 
-/** How high the mountains may stand at a place (m over the land): highest across the water, lower to the east, hills behind. */
-function rise(x: number, z: number): number {
-  const d = inland(x, z), a = Math.atan2(x, -(z + 180)), north = Math.exp(-((a / 1.15) ** 2)), west = Math.exp(-(((a + 1.35) / 0.7) ** 2)), south = Math.exp(-(((Math.abs(a) - Math.PI) / 1.1) ** 2));
-  return (120 + 470 * north + 250 * west - 60 * south) * smooth(10, 560, d) ** 1.15;
-}
-
 export const LAKE: Place = {
-  says: "A mountain lake at evening: lupins down to a pebble shore, turquoise water, snow on the mountains across it",
+  says: "A mountain lake in June: lupins down to a pebble shore, turquoise water, snow on the summits across it",
   where: { latitude: 45, turn: -8, beams: 0.5, mist: 0 },
-  opens: { clock: 18.9, date: 168 },
+  opens: { clock: 8.6, date: 168 },
   day: [4.4, 21.9],
   year: [128, 262],
   clouds: { cover: 0.46, seed: 24 },
@@ -203,9 +240,8 @@ export const LAKE: Place = {
   async make(renderer, clouds, first, telling) {
     telling("Raising the mountains");
     await new Promise((r) => setTimeout(r));
-    const range = raiseRange({ seed: 12, x: 0, z: -250, side: 2660, fold: 560, land: heightAt, rise });
+    const range = raiseRange({ ...RANGE, land: heightAt, rise });
     const landAt = (x: number, z: number) => { const r = Math.hypot(x, z); if (r < 300) return heightAt(x, z); const t = smooth(300, 420, r); return heightAt(x, z) * (1 - t) + range.at(x, z) * t; };
-    const stand = plant(landAt);
-    return makePlace(lakeLand(landAt, (o) => createRange(o, range, { wood: 150, snow: 265, from: FAR - 14, to: 1390 }), stand), renderer, clouds, LAKE.wind, first, telling);
+    return makePlace(lakeLand(landAt, (o) => createRange(o, range, { wood: woodAt, bare: 150, snow: 196, from: FAR - 14, to: 1390 }), plant(landAt, range)), renderer, clouds, LAKE.wind, first, telling);
   },
 };

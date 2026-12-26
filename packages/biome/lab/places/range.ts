@@ -22,7 +22,17 @@ export interface RangeOptions {
   /** Rivers' strength against the lifting: high for deep valleys far apart, low for one great wall. */
   rivers?: number;
 }
-export interface Range { readonly n: number; readonly cell: number; readonly x0: number; readonly z0: number; readonly heights: Float32Array; at(x: number, z: number): number }
+export interface Range {
+  /** A square grid, `n` points a side and `cell` metres between them, from (x0, z0). */
+  readonly n: number; readonly cell: number; readonly x0: number; readonly z0: number;
+  readonly heights: Float32Array;
+  /** How much land drains through each point (m²): most of it in the gullies and along the valleys. */
+  readonly flow: Float32Array;
+  readonly top: number; readonly beds: number;
+  at(x: number, z: number): number;
+}
+/** Which bed of the rock a place lies in: 1 in one that stands as a wall, 0 in one that lies back as a ledge. (The beds are of no even thickness, and lie a little aslant.) */
+export const bedAt = (x: number, y: number, z: number, beds: number) => { const b = (y + 0.11 * x - 0.06 * z) / beds; return 0.5 + 0.5 * Math.sin(b * 3.14 + 1.3 * Math.sin(b * 1.37) + 0.8 * Math.sin(b * 0.61 + 2)); };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -32,7 +42,7 @@ const ROUNDS = [[129, 70], [257, 18], [513, 6]] as const;
 
 export function raiseRange(o: RangeOptions): Range {
   const x0 = o.x - o.side / 2, z0 = o.z - o.side / 2, beds = o.beds ?? 34, rivers = o.rivers ?? 1;
-  let h = new Float32Array(0), from = 0;
+  let h: Float32Array = new Float32Array(0), flow = h, from = 0;
   // (How fast it all rises, found on the way: as fast as makes the highest summit as high as it should be.)
   const pace = { up: o.top / 24 };
   for (const [n, steps] of ROUNDS) {
@@ -51,7 +61,7 @@ export function raiseRange(o: RangeOptions): Range {
       }
     }
     h = next;
-    cut(h, land, lift, hard, still, n, cell, steps, { seed: o.seed, top: o.top, beds, rivers, x0, z0, pace, lean: o.lean });
+    flow = cut(h, land, lift, hard, still, n, cell, steps, { seed: o.seed, top: o.top, beds, rivers, x0, z0, pace, lean: o.lean });
     from = n;
   }
   const n = from, cell = o.side / (n - 1), heights = h;
@@ -59,11 +69,11 @@ export function raiseRange(o: RangeOptions): Range {
     const u = Math.min(n - 1.001, Math.max(0, (x - x0) / cell)), v = Math.min(n - 1.001, Math.max(0, (z - z0) / cell)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = j * n + i;
     return (heights[k] * (1 - a) + heights[k + 1] * a) * (1 - b) + (heights[k + n] * (1 - a) + heights[k + n + 1] * a) * b;
   };
-  return { n, cell, x0, z0, heights, at };
+  return { n, cell, x0, z0, heights, flow, top: o.top, beds, at };
 }
 
 /** One round: `steps` times, find where every drop runs to, and let the land rise and the rivers cut. */
-function cut(h: Float32Array, land: Float32Array, lift: Float32Array, hard: Float32Array, still: Uint8Array, n: number, cell: number, steps: number, o: { seed: number; top: number; beds: number; rivers: number; x0: number; z0: number; pace: { up: number }; lean?: number }): void {
+function cut(h: Float32Array, land: Float32Array, lift: Float32Array, hard: Float32Array, still: Uint8Array, n: number, cell: number, steps: number, o: { seed: number; top: number; beds: number; rivers: number; x0: number; z0: number; pace: { up: number }; lean?: number }): Float32Array {
   const all = n * n, order = new Uint32Array(all), into = new Int32Array(all), far = new Float32Array(all), area = new Float32Array(all), rank = new Uint32Array(all), seen = new Uint8Array(all), jit = new Float32Array(all * 8);
   const heap = new Uint32Array(all + 1), key = new Float32Array(all);
   const DI = [1, 1, 0, -1, -1, -1, 0, 1], DJ = [0, 1, 1, 1, 0, -1, -1, -1], LONG = DI.map((d, q) => Math.hypot(d, DJ[q]) * cell);
@@ -126,8 +136,7 @@ function cut(h: Float32Array, land: Float32Array, lift: Float32Array, hard: Floa
       const k = order[c], r = into[k];
       if (r < 0) continue;
       const f = (bite * Math.sqrt(area[k])) / far[k] / hard[k], y = (h[k] + up * lift[k] + f * h[r]) / (1 + f);
-      // (Its beds are of no even thickness, and lie a little aslant.)
-      const b = (y + 0.11 * (o.x0 + (k % n) * cell) - 0.06 * (o.z0 + ((k / n) | 0) * cell)) / o.beds, bed = 0.5 + 0.5 * Math.sin(b * 3.14 + 1.3 * Math.sin(b * 1.37) + 0.8 * Math.sin(b * 0.61 + 2));
+      const bed = bedAt(o.x0 + (k % n) * cell, y, o.z0 + ((k / n) | 0) * cell, o.beds);
       // (Below, a slope of what has fallen; above it walls and the ledges between them, and the higher the steeper.)
       const up1 = y / o.top, steep = 0.6 + smooth(0.1, 0.36, up1) * (o.lean ?? 1) * (0.05 + 0.5 * up1 + 1.45 * hard[k] * smooth(0.42, 0.74, bed));
       h[k] = Math.min(y, h[r] + steep * far[k]);
@@ -135,4 +144,5 @@ function cut(h: Float32Array, land: Float32Array, lift: Float32Array, hard: Floa
     }
     o.pace.up *= Math.min(1.25, Math.max(0.8, Math.sqrt(o.top / most)));
   }
+  return area;
 }
