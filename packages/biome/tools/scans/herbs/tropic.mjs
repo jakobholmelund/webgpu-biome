@@ -1,5 +1,6 @@
 // The pictures of the plants of the tropics (packages/flora/src/herbs/tropic.ts), for ../herbs.mjs.
 // How a piece is written: see base.mjs. Sheets here have names that start with "tropic".
+// (`leafy` is for leaves with narrow gaps: the magenta behind them leaves crimson at the tears, where a dry edge is brown.)
 export const SHEETS = {
   tropicStems: [
     ["trunkBanana", "herb_tropic_stems", 0, [0, 0, 128, 512], { strip: true, cut: [0, 0.3, 1, 1] }],
@@ -15,7 +16,7 @@ export const SHEETS = {
   ],
   tropicMonsteraOld: [
     ["leafMonsteraYoung", "herb_tropic_monstera_two", 0, [0, 0, 256, 256], {}],
-    ["leafMonsteraTorn", "herb_tropic_monstera_two", 1, [256, 0, 256, 256], {}],
+    ["leafMonsteraTorn", "herb_tropic_monstera_two", 1, [256, 0, 256, 256], { leafy: 2 }],
     ["leafMonsteraOld", "herb_tropic_monstera_two", 2, [0, 256, 256, 256], {}],
   ],
   // (What is dry or lies at the foot of the tall ones: a yellow and two dead strips of banana leaf, the sheaths, a shoot and a cut cane of the bamboo.)
@@ -24,14 +25,14 @@ export const SHEETS = {
     ["stripBananaDeadA", "herb_tropic_banana_strips", 6, [64, 0, 64, 256], {}],
     ["stripBananaDeadB", "herb_tropic_banana_strips", 7, [128, 0, 64, 256], {}],
     ["canesBamboo", "herb_tropic_bamboo_canes", "all", [192, 0, 64, 256], {}],
-    ["boughBamboo", "herb_tropic_bamboo_bough", "all", [256, 0, 256, 256], { cut: [-0.045, -0.045, 1.045, 1.045] }],
+    ["boughBamboo", "herb_tropic_bamboo_bough", "all", [256, 0, 256, 256], { cut: [-0.045, -0.045, 1.045, 1.045], leafy: 1.9 }],
     ["shootBamboo", "herb_tropic_bamboo_foot", 0, [0, 256, 128, 256], { strip: true, cut: [0, 0.17, 1, 0.99] }],
     ["sheathBambooA", "herb_tropic_bamboo_foot", 1, [128, 256, 128, 256], {}],
     ["sheathBambooB", "herb_tropic_bamboo_foot", 2, [256, 256, 128, 256], {}],
     ["stumpBamboo", "herb_tropic_bamboo_foot", 3, [384, 256, 128, 256], { strip: true, cut: [0, 0.02, 1, 0.98] }],
   ],
   tropicBananaLeaf: [
-    ["leafBanana", "herb_tropic_banana_leaf", 0, [0, 0, 256, 512], { cut: [0, 0, 1, 0.92] }],
+    ["leafBanana", "herb_tropic_banana_leaf", 0, [0, 0, 256, 512], { cut: [0, 0, 1, 0.92], leafy: 1.7 }],
     ["leafBananaDead", "herb_tropic_banana_leaf", 1, [256, 0, 256, 512], {}],
   ],
   tropicTreeFern: [
@@ -68,18 +69,18 @@ export const SHEETS = {
     ["beakStrelitzia", "herb_tropic_strelitzia", 3, [448, 256, 64, 256], {}],
   ],
   tropicBamboo: [
-    ["sprayBambooA", "herb_tropic_bamboo", 0, [0, 0, 256, 256], { cut: [0, 0, 1, 0.88] }],
-    ["sprayBambooB", "herb_tropic_bamboo", 1, [256, 0, 256, 256], { cut: [0, 0, 1, 0.88] }],
-    ["sprayBambooC", "herb_tropic_bamboo", 2, [0, 256, 256, 256], { cut: [0, 0, 1, 0.88] }],
-    ["sprayBambooD", "herb_tropic_bamboo", 3, [256, 256, 256, 256], { cut: [0, 0, 1, 0.88] }],
+    ["sprayBambooA", "herb_tropic_bamboo", 0, [0, 0, 256, 256], { cut: [0, 0, 1, 0.88], leafy: 1.9 }],
+    ["sprayBambooB", "herb_tropic_bamboo", 1, [256, 0, 256, 256], { cut: [0, 0, 1, 0.88], leafy: 1.9 }],
+    ["sprayBambooC", "herb_tropic_bamboo", 2, [0, 256, 256, 256], { cut: [0, 0, 1, 0.88], leafy: 1.9 }],
+    ["sprayBambooD", "herb_tropic_bamboo", 3, [256, 256, 256, 256], { cut: [0, 0, 1, 0.88], leafy: 1.9 }],
   ],
   tropicBromeliad: [
     ["strapGreenA", "herb_tropic_bromeliad", 0, [0, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
     ["strapGreenB", "herb_tropic_bromeliad", 1, [96, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
     ["strapGreenC", "herb_tropic_bromeliad", 2, [192, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
-    ["strapHalf", "herb_tropic_bromeliad", 3, [288, 0, 96, 512], { tint: [0.95, 1.2, 0.95] }],
-    ["strapRedA", "herb_tropic_bromeliad", 4, [384, 0, 128, 256], { tint: [0.72, 1, 1] }],
-    ["strapRedB", "herb_tropic_bromeliad", 5, [384, 256, 128, 256], { tint: [0.72, 1, 1] }],
+    ["strapHalf", "herb_tropic_bromeliad", 3, [288, 0, 96, 512], { tint: [0.8, 1.2, 0.95] }],
+    ["strapRedA", "herb_tropic_bromeliad", 4, [384, 0, 128, 256], { tint: [0.46, 0.62, 0.95] }],
+    ["strapRedB", "herb_tropic_bromeliad", 5, [384, 256, 128, 256], { tint: [0.62, 0.9, 0.85] }],
   ],
   tropicCalathea: [
     ["leafCalatheaA", "herb_tropic_calathea", 0, [0, 0, 128, 512], { cut: [0, 0, 1, 0.925] }],
