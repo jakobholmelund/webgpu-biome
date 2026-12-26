@@ -234,7 +234,7 @@ const banana: Grower = (pen, dice, tier) => {
         }
         pen.tone = Math.min(1, Math.max(0, tone + (own() - 0.5) * 0.2)); pen.phase = own() * TAU;
         const sway = (t: number) => (0.012 + 0.03 * age) * t;
-        if (yellow) cloth(pen, rows, "stripBananaOld", sway);
+        if (yellow) { pen.gloss = -0.5; cloth(pen, rows, "stripBananaOld", sway); }
         else cloth(pen, rows, "leafBanana", sway, (q, c) => { const t = q / seg, s = (c === 0) === hand > 0 ? s1 : s0; return [0.5 + 0.5 * t * hand * (flip ? -1 : 1), Math.min(1, s + slant * t)]; });
       }
     }
@@ -247,7 +247,7 @@ const banana: Grower = (pen, dice, tier) => {
   for (let i = 0; i < 5; i++) {
     const rnd = fork(dice), yaw = heading + 1.1 + i * 1.45 + rnd() * 0.7, from = along(stem, 0.72 + 0.24 * rnd()), long = Math.min(from.at[1] - 0.05, 1.3 + 0.55 * rnd());
     if (tier === 2) continue;
-    pen.shade = HERB_SHADE.leaf; pen.gloss = 0; pen.tone = 0.15 + 0.6 * rnd(); pen.phase = rnd() * TAU;
+    pen.shade = HERB_SHADE.leaf; pen.gloss = -1; pen.tone = 0.15 + 0.6 * rnd(); pen.phase = rnd() * TAU;
     strap(pen, arch(add(from.at, toward(yaw, 0), 0.03), yaw, long, 0.75, -1.5 - 0.05 * rnd(), 14, 0.24 + 0.1 * rnd(), (rnd() - 0.5) * 0.8), yaw, long * (0.2 + 0.05 * rnd()), "leafBananaDead", { seg: tier ? 5 : 11, cols: tier ? 2 : 4, lift: (t) => -0.55 - 0.6 * t, wave: tier ? 0 : 0.22, waves: 2.6, twist: (rnd() - 0.5) * 1.8, sway: 0.03, mid: deadMid });
   }
   if (tier === 2) return;
@@ -313,24 +313,30 @@ const treeFern: Grower = (pen, dice, tier) => {
     const rnd = fork(dice), age = 1 - i / (fronds - 1), yaw = heading + i * 2.4 + (rnd() - 0.5) * 0.4, long = (2.0 + 0.45 * rnd()) * (i > fronds - 3 ? 0.72 : 1), bare = 0.13;
     if (tier === 2 && i % 4 === 3) continue;
     const path = arch(add(add(top, toward(yaw, 0), 0.05), UP, -0.16 * age), yaw, long, 1.32 - 0.72 * age + 0.16 * (rnd() - 0.5), -0.25 - 0.75 * age + 0.35 * (rnd() - 0.5), 10, 1.15, (rnd() - 0.5) * 0.7), tone = 0.15 + 0.6 * rnd() * (1.1 - 0.5 * age), reach = long * 0.21 * (0.92 + 0.16 * rnd()), hang = 0.25 + 0.5 * age * rnd();
-    pen.shade = HERB_SHADE.stem; pen.tone = 0.55; pen.sway = 0;
-    if (tier === 0) pen.band(path, (t) => 0.0105 * (1 - t) ** 0.8 + 0.0015, "rootAir");
+    pen.shade = HERB_SHADE.stem; pen.tone = 0.35; pen.sway = 0;
+    if (tier === 0) pen.band(path.slice(0, 10), (t) => 0.0105 * (1 - 0.94 * t) ** 0.8 + 0.001, "rootAir");
     pen.shade = HERB_SHADE.leaf; pen.tone = tone; pen.phase = rnd() * TAU;
     const yawAt = (way: V3): V3 => unit([-way[2], 0, way[0]]);
     if (tier === 0) {
-      const pairs = 20;
+      const pairs = 22;
       for (let k = 0; k < pairs; k++) {
-        const s = ((k + 0.5) / pairs) ** 0.94, { at, way } = along(path, bare + (1 - bare) * s), side = yawAt(way), n = cross(side, way), l = reach * pinnaLong(s), on = -0.22 + 0.42 * Math.min(1, s * 2.6) + 0.75 * Math.max(0, s - 0.5);
+        // (Closer together towards the tip, as they grow shorter there.)
+        const s = 0.84 * ((k + 0.5) / pairs) ** 0.84, { at, way } = along(path, bare + (1 - bare) * s), side = yawAt(way), n = cross(side, way), l = reach * pinnaLong(s), on = -0.22 + 0.42 * Math.min(1, s * 2.6) + 0.75 * Math.max(0, s - 0.5);
         for (const hand of [-1, 1]) {
           const wild = rnd();
           pen.tone = Math.min(1, tone + 0.16 * (wild - 0.5)); pen.sway = 0.012;
           pen.leaf(at, unit(add(add(scaled(side, hand * Math.cos(on)), way, Math.sin(on)), n, 0.16 - hang * 0.4 + 0.18 * (wild - 0.5))), n, { long: l * (0.94 + 0.1 * wild), wide: Math.max(l * 0.215, 0.02), cell: "pinnaFern", seg: 2, cols: 1, sag: hang + 0.3 * wild });
         }
       }
-    } else {
-      const seg = tier === 1 ? 6 : 2, cols = tier === 1 ? 4 : 2, rows: V3[][] = [];
-      for (let q = 0; q <= seg; q++) { const { at, way } = along(path, q / seg), side = yawAt(way), n = cross(side, way); rows.push(Array.from({ length: cols + 1 }, (_, k) => { const c = (k / cols) * 2 - 1; return add(add(at, side, c * reach * 1.02), n, 0.1 * reach * Math.abs(c) - (hang + 0.1) * reach * c * c * 0.7); })); }
-      cloth(pen, rows, "frondFern", (t) => 0.02 * t, (q, k) => [k / cols, 0.01 + 0.98 * (q / seg)]);
+      pen.tone = tone;
+    }
+    {
+      // Farther off the whole frond is one bent picture; near, only its tip is, where the leaflets are too small and close to be drawn one by one.
+      const seg = [4, 6, 2][tier], cols = tier === 1 ? 4 : 2, from = tier ? 0 : bare + (1 - bare) * 0.81, place = (q: number) => from + (1 - from) * (q / seg), rows: V3[][] = [];
+      // (The tip begins narrow, or the ends of the leaflets cut off below it hang in the air as crumbs.)
+      const open = (q: number) => (tier || q > 1 ? 1 : 0.3 + 0.4 * q);
+      for (let q = 0; q <= seg; q++) { const { at, way } = along(path, place(q)), side = yawAt(way), n = cross(side, way); rows.push(Array.from({ length: cols + 1 }, (_, k) => { const c = ((k / cols) * 2 - 1) * open(q); return add(add(at, side, c * reach * 1.02), n, 0.1 * reach * Math.abs(c) - (hang + 0.1) * reach * c * c * 0.7); })); }
+      cloth(pen, rows, "frondFern", (t) => (tier ? 0.02 * t : 0), (q, k) => [0.5 + (k / cols - 0.5) * open(q), 0.01 + 0.98 * place(q)]);
     }
   }
   // The next ones, rolled up in brown wool.
@@ -341,7 +347,7 @@ const treeFern: Grower = (pen, dice, tier) => {
     if (tier === 2 && i !== 2) continue;
     const path = arch(add(add(top, toward(yaw, 0), 0.08), UP, -0.1), yaw, long, 0.35 * rnd() - 0.2, -1.62, 7, 0.32, (rnd() - 0.5) * 0.9), side: V3 = [-Math.sin(yaw), 0, Math.cos(yaw)], seg = [7, 3, 1][tier], turn = (rnd() - 0.5) * 1.2, rows: V3[][] = [];
     for (let q = 0; q <= seg; q++) { const { at, way } = along(path, q / seg), b = turned(side, way, turn * (q / seg)), n = cross(b, way); rows.push([-1, 0, 1].map((c) => add(add(at, b, c * wide), n, -0.35 * wide * Math.abs(c)))); }
-    pen.shade = HERB_SHADE.leaf; pen.tone = 0.15 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = 0;
+    pen.shade = HERB_SHADE.leaf; pen.tone = 0.15 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = -1;
     cloth(pen, rows, "frondFernDead", (t) => 0.03 * t);
   }
 };
@@ -368,7 +374,7 @@ const birdsNestFern: Grower = (pen, dice, tier) => {
   for (let i = 0; i < 6; i++) {
     const rnd = fork(dice), yaw = heading + 0.7 + i * 1.05 + (rnd() - 0.5) * 0.8, long = 0.5 + 0.35 * rnd();
     if (tier === 2 && i % 3) continue;
-    pen.shade = HERB_SHADE.leaf; pen.tone = 0.1 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = 0;
+    pen.shade = HERB_SHADE.leaf; pen.tone = 0.1 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = -1;
     strap(pen, arch([Math.cos(yaw) * 0.09, 0.09, Math.sin(yaw) * 0.09], yaw, long, 0.55 + 0.4 * rnd(), -0.75 - 0.35 * rnd(), 10, 0.55, (rnd() - 0.5) * 0.9), yaw, long * 0.095, "frondNestDead", { seg: [9, 4, 1][tier], cols: 2, lift: () => 0.35, wave: tier ? 0 : 0.35, waves: 3, twist: (rnd() - 0.5) * 2, sway: 0.01 });
   }
   if (tier < 2) for (let i = 0; i < 4; i++) { const rnd = fork(dice), yaw = heading + 2 + i * 1.7; pen.shade = HERB_SHADE.stem; pen.tone = 0.55 + 0.4 * rnd(); pen.gloss = 0.3; crozier(pen, [Math.cos(yaw) * 0.03, 0.1, Math.sin(yaw) * 0.03], yaw, 0.06 + 0.16 * rnd(), 0.017 + 0.008 * rnd(), 0.0065, "stalkTaro", tier); }
@@ -404,6 +410,9 @@ function claws(pen: Pen, rnd: () => number, path: readonly V3[], yaw: number, ti
     const a = along(path, first).at, b = along(path, 0.72).at, c = add(path[path.length - 1], UP, -0.04), side = (p: V3, w: number): V3[] => [add(p, S, -w), add(p, S, w)];
     pen.shade = HERB_SHADE.flower; pen.tone = tone; pen.gloss = 0;
     cloth(pen, tier === 1 ? [side(a, 0.115), side(b, 0.115), side(c, 0.115)] : [side(a, 0.13), side(c, 0.13)], "spikeHeliconia");
+    // (Seen from its narrow side it is still as thick as its claws.)
+    const T: V3 = [-S[2], 0, S[0]], thin = (p: V3): V3[] => [add(p, T, -0.055), add(p, T, 0.055)];
+    cloth(pen, [thin(a), thin(c)], "spikeHeliconia");
     pen.shade = HERB_SHADE.stem; pen.tone = 0.5;
     pen.band(tier === 1 ? [path[0], path[3], path[path.length - 1]] : [path[0], path[path.length - 1]], () => (tier === 1 ? 0.011 : 0.016), "bractHeliconiaB", 0, 0.1, 0.28);
     return;
@@ -436,7 +445,7 @@ const heliconia: Grower = (pen, dice, tier) => {
       const path = arch(from.at, yaw, long, 1.46 - 0.42 * age + 0.14 * (own() - 0.5), 1.1 - 1.25 * age + 0.45 * (own() - 0.5), 12, 1.7, (own() - 0.5) * 0.5), old = i === 0 && own() < 0.22;
       pen.shade = HERB_SHADE.stem; pen.tone = 0.45 + 0.3 * own(); pen.gloss = 0.3;
       if (tier === 0) rib(pen, path, yaw, (t) => 0.0075 * (1 - t) ** 0.8 + 0.0008, "stalkTaro", 3, 5, 0.68); else if (tier === 1) pen.band([path[0], path[5]], () => 0.006, "stalkTaro");
-      pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.6 * own() * (1 - 0.4 * age); pen.phase = own() * TAU; pen.gloss = old ? 0 : 0.6;
+      pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.6 * own() * (1 - 0.4 * age); pen.phase = own() * TAU; pen.gloss = old ? -1 : 0.6;
       strap(pen, path, yaw, blade * (0.135 + 0.025 * own()) * (tier === 2 ? 1.3 : 1), old ? "leafPaddleDead" : own() < 0.6 - 0.3 * age ? "leafHeliconiaA" : "leafHeliconiaB", { seg: [7, 4, 2][tier], cols: [4, 2, 1][tier], lift: (t) => (0.5 - 0.35 * age) * (1 - 0.6 * t) + (old ? 0.5 : 0), wave: tier ? 0 : 0.11, waves: 3.5, twist: (own() - 0.5) * 0.8, from: tier === 2 ? 0 : stalk / long, neck: tier === 2 ? 0.12 : undefined, sway: 0.03, flip: own() < 0.5 });
     }
     // Every third shoot is old enough to flower: the spike bends out over the leaves' stalks and hangs from there.
@@ -485,10 +494,10 @@ const birdOfParadise: Grower = (pen, dice, tier) => {
       // Left and right in the fan, the older ones lower down and further out.
       const lean = 0.05 + 0.62 * age + 0.12 * (rnd() - 0.5), yaw = plane + (side < 0 ? Math.PI : 0) + (rnd() - 0.5) * 0.7, dir = unit(add(add(scaled(toward(yaw, 0), Math.sin(lean)), UP, Math.cos(lean)), toward(turn, 0), tilt)), go = Math.atan2(dir[2], dir[0]), rise = Math.asin(dir[1]);
       const at: V3 = [Math.cos(turn) * far + Math.cos(yaw) * 0.03 * age, -0.03, Math.sin(turn) * far + Math.sin(yaw) * 0.03 * age], path = arch(at, go, long, Math.min(1.5, rise + 0.1), rise - 0.1 - 0.45 * age * rnd() - (old ? 1.1 : 0), 10, 1.6, (rnd() - 0.5) * 0.3);
-      pen.shade = HERB_SHADE.stem; pen.tone = old ? 0.2 : 0.25 + 0.4 * rnd(); pen.sway = 0; pen.gloss = 0.25;
+      pen.shade = HERB_SHADE.stem; pen.tone = (old ? 0.2 : 0.25 + 0.4 * rnd()) * (tier ? 0.4 : 1); pen.sway = 0; pen.gloss = 0.25;
       const r = (t: number) => 0.0105 - 0.0035 * t - 0.0068 * Math.max(0, (t - stalk / long) / (1 - stalk / long)) ** 0.6, look = go + (rnd() - 0.5) * 1.6;
       if (tier === 0) rib(pen, path, look, r, "stalkTaro", 4, 5); else if (tier === 1) pen.band([path[0], path[6]], r, "stalkTaro");
-      pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = old ? 0 : 0.5;
+      pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.6 * rnd(); pen.phase = rnd() * TAU; pen.gloss = old ? -1 : 0.5;
       strap(pen, path, look, blade * (0.185 + 0.025 * rnd()) * (tier === 2 ? 1.25 : 1), old ? "leafPaddleDead" : "leafStrelitzia", { seg: [6, 3, 2][tier], cols: [4, 2, 1][tier], lift: (t) => 0.7 - 0.35 * t, wave: tier ? 0 : 0.09, waves: 2.5, twist: (rnd() - 0.5) * 0.5, from: tier === 2 ? 0.3 : stalk / long, neck: tier === 2 ? 0.12 : undefined, sway: 0.012, flip: rnd() < 0.5 });
     }
   }
@@ -499,12 +508,12 @@ const birdOfParadise: Grower = (pen, dice, tier) => {
   }
 };
 
-/** A cane as a band that turns to the eye, its joints as far apart as `per` metres to one height of the picture makes them. */
-function cane(pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName, per: number, from: number) {
-  let was: number[] = [], long = from;
+/** A cane as a band that turns to the eye, `half` as thick at so many metres up, its joints as far apart as `per` metres to one height of the picture makes them. */
+function cane(pen: Pen, path: readonly V3[], half: (at: number) => number, cell: HerbCellName, per: number, from: number) {
+  let was: number[] = [], long = 0;
   path.forEach((p, i) => {
-    if (i) long += Math.hypot(...add(p, path[i - 1], -1)) / per;
-    const way = unit(add(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)], -1)), v = 1 - Math.abs((long % 2) - 1), r = half(i / (path.length - 1));
+    if (i) long += Math.hypot(...add(p, path[i - 1], -1));
+    const way = unit(add(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)], -1)), v = 1 - Math.abs(((from + long / per) % 2) - 1), r = half(long);
     const pair = [pen.point(p, way, cell, 0.06, v, HERB_SETUP.band, -r), pen.point(p, way, cell, 0.94, v, HERB_SETUP.band, r)];
     if (i) pen.face(was[0], was[1], pair[0], was[1], pair[1], pair[0]);
     was = pair;
@@ -521,9 +530,10 @@ const bamboo: Grower = (pen, dice, tier) => {
   for (let i = 0; i < canes; i++) {
     const rnd = fork(dice), turn = heading + i * 2.4, far = 0.42 * Math.sqrt((i + 0.5) / canes), foot: V3 = [Math.cos(turn) * far, -0.05, Math.sin(turn) * far], yaw = turn + (rnd() - 0.5) * 2.2, long = (6.4 + 1.6 * rnd()) * (i % 6 === 5 ? 0.62 : 1), old = rnd(), r = 0.0165 + 0.009 * rnd();
     if (tier === 2 && i % 3) continue;
-    const path = arch(foot, yaw, long, 1.55 - 0.18 * rnd(), -0.15 - 1.15 * rnd(), 12, 3.6, (rnd() - 0.5) * 0.7), thick = (t: number) => r * (1 - 0.86 * t ** 1.3);
+    const path = arch(foot, yaw, long, 1.55 - 0.18 * rnd(), -0.15 - 1.15 * rnd(), 12, 3.6, (rnd() - 0.5) * 0.7), thick = (at: number) => r * (1 - 0.86 * Math.min(1, at / long) ** 1.3);
     pen.shade = HERB_SHADE.stem; pen.tone = 0.12 + 0.8 * old; pen.sway = 0;
-    cane(pen, tier === 0 ? path : tier === 1 ? thinned(path, 3) : [path[0], path[6], path[12]], thick, "caneBamboo", 1.15, rnd());
+    // (Farther off it ends short of its tip, which is thinner there than a pixel, and hidden by its leaves.)
+    cane(pen, tier === 0 ? path : (tier === 1 ? [0, 4, 7, 9, 11] : [0, 6, 10]).map((k) => path[k]), thick, "caneBamboo", 1.15, rnd());
     // Branches from the joints, two or three sprays to each.
     const first = 0.22 + 0.16 * rnd(), joints = tier === 2 ? 4 : 12;
     for (let j = 0; j < joints; j++) {
@@ -542,14 +552,14 @@ const bamboo: Grower = (pen, dice, tier) => {
     // Its lower joints still have their sheaths, dry and coming away.
     if (tier === 2 || i % 2) continue;
     const own = fork(rnd), up = 0.045 + 0.13 * own(), { at, way } = along(path, up), y = own() * TAU, out = toward(y, 0);
-    pen.shade = HERB_SHADE.leaf; pen.tone = 0.3 + 0.4 * own(); pen.phase = own() * TAU; pen.sway = 0.01; pen.gloss = 0;
+    pen.shade = HERB_SHADE.leaf; pen.tone = 0.3 + 0.4 * own(); pen.phase = own() * TAU; pen.sway = 0.01; pen.gloss = -1;
     blade(pen, add(at, out, r * 1.1), unit(add(way, out, 0.1 + 0.35 * own())), scaled(out, -1), { long: 0.2 + 0.12 * own(), wide: 0.085, cell: own() < 0.6 ? "sheathBambooA" : "sheathBambooB", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: -0.5 * own(), fold: tier ? 0 : 0.7, droop: 0.2 });
   }
   if (tier === 2) return;
   // Round the foot: sheaths that have dropped off, the stumps of cut canes and the shoots of new ones.
   for (let i = 0; i < 12; i++) {
     const rnd = fork(dice), turn = i * 2.4 + heading, far = 0.2 + 0.75 * rnd(), y = rnd() * TAU;
-    pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.5 * rnd(); pen.sway = 0; pen.gloss = 0;
+    pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.5 * rnd(); pen.sway = 0; pen.gloss = -1;
     blade(pen, [Math.cos(turn) * far, 0.012 + 0.03 * rnd(), Math.sin(turn) * far], toward(y, 0.1 * (rnd() - 0.4)), unit(add(UP, toward(y + 1.57, 0), 0.5 * (rnd() - 0.5))), { long: 0.22 + 0.12 * rnd(), wide: 0.09, cell: rnd() < 0.5 ? "sheathBambooA" : "sheathBambooB", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.2 - 0.6 * rnd(), fold: tier ? 0 : 0.35, droop: 0.1 });
   }
   for (let i = 0; i < 9; i++) {
@@ -580,7 +590,7 @@ const calathea: Grower = (pen, dice, tier) => {
     if (tier === 2 && i % 2) continue;
     const at: V3 = [Math.cos(yaw) * (0.02 + 0.13 * age), -0.01, Math.sin(yaw) * (0.02 + 0.13 * age)], path = arch(at, yaw, long, 1.45 - 0.55 * age + 0.2 * (rnd() - 0.5), 0.3 - 0.95 * age + 0.5 * (rnd() - 0.5) - (old ? 0.4 : 0), 10, 2, (rnd() - 0.5) * 0.6), pick = rnd();
     pen.shade = HERB_SHADE.stem; pen.tone = 0.12; pen.sway = 0;
-    if (tier === 0 || (tier === 1 && i % 3 === 0)) pen.band([path[0], path[3], path[tier ? 5 : 6]], (t) => 0.0032 - 0.0012 * t, "stalkTaro");
+    if (tier === 0 || (tier === 1 && i % 3 === 0)) pen.band([path[0], path[3], path[tier ? 5 : 6]], (t) => 0.0032 - 0.0012 * t, "caneBamboo", 0, 0.24, 0.45);
     pen.shade = HERB_SHADE.leaf; pen.tone = 0.2 + 0.6 * rnd() * (1.1 - 0.4 * age); pen.phase = rnd() * TAU; pen.gloss = 0.12;
     strap(pen, path, yaw + (rnd() - 0.5) * 0.8, blade * (0.245 + 0.03 * rnd()) * (tier === 2 ? 1.25 : 1), old ? "leafCalatheaOld" : i > leaves - 5 ? "leafCalatheaYoung" : pick < 0.55 ? "leafCalatheaA" : "leafCalatheaB", { seg: [7, 3, 2][tier], cols: [4, 2, 1][tier], lift: (t) => 0.4 - 0.45 * t, wave: tier ? 0 : 0.12, waves: 3, twist: (rnd() - 0.5) * 0.4, from: tier === 2 ? 0.25 : stalk / long, neck: tier === 2 ? 0.12 : undefined, sway: 0.01, flip: rnd() < 0.5 });
   }

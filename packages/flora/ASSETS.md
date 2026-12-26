@@ -195,7 +195,7 @@ These are no pictures of a whole plant but its scans above laid on paper, like a
 | `herb_tropicBromeliad.albedo.avif`, `herb_tropicBromeliad.normal.avif` | `raw/herb_tropic_bromeliad.jpg` |
 | `herb_tropicCalathea.albedo.avif`, `herb_tropicCalathea.normal.avif` | `raw/herb_tropic_calathea.jpg` |
 
-Four of the raw pictures were touched up before the sheet tool saw them: in `herb_tropic_monstera` two stubs of stalk were painted out in the backdrop's magenta; in `herb_tropic_stems` the pale rings of the monstera's stem were brought nearer to the green between them; in `herb_tropic_paddles` the grey-green third leaf lost some red and blue, or the tool takes it for a leaf half covered by the magenta behind it; in `herb_tropic_bromeliad` the pale spots of the lamps were taken off. What lies in `raw/` is the touched-up picture.
+Four of the raw pictures were touched up before the sheet tool saw them: in `herb_tropic_monstera` two stubs of stalk were painted out in the backdrop's magenta; in `herb_tropic_stems` the pale rings of the monstera's stem were brought nearer to the green between them; in `herb_tropic_paddles` the grey-green third leaf lost some red and blue, or the tool takes it for a leaf half covered by the magenta behind it; in `herb_tropic_bromeliad` the pale spots of the lamps were taken off, their blots evened, the red made less pure, and what the picture lacked close by was drawn in with noise: fine veins along the leaf, irregular darker mottles, a few pale scales. What lies in `raw/` is the touched-up picture.
 
 ### Prompts, tropic
 

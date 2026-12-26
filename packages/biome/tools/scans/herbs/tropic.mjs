@@ -35,7 +35,7 @@ export const SHEETS = {
   tropicTreeFern: [
     ["frondFern", "herb_tropic_fern_fronds", 0, [0, 0, 256, 512], { tint: [0.58, 0.64, 0.66] }],
     ["pinnaFern", "herb_tropic_fern_fronds", 2, [256, 0, 128, 512], { tint: [0.58, 0.64, 0.66] }],
-    ["frondFernDead", "herb_tropic_fern_fronds", 1, [384, 0, 128, 512], { tint: [0.8, 1.02, 0.72] }],
+    ["frondFernDead", "herb_tropic_fern_fronds", 1, [384, 0, 128, 512], { tint: [0.6, 1.02, 0.8] }],
   ],
   tropicNestFern: [
     ["frondNestA", "herb_tropic_nest_fern", 0, [0, 0, 128, 512], {}],
@@ -72,12 +72,12 @@ export const SHEETS = {
     ["sprayBambooD", "herb_tropic_bamboo", 3, [256, 256, 256, 256], { cut: [0, 0, 1, 0.88] }],
   ],
   tropicBromeliad: [
-    ["strapGreenA", "herb_tropic_bromeliad", 0, [0, 0, 64, 512], { tint: [1.35, 1.2, 0.9] }],
-    ["strapGreenB", "herb_tropic_bromeliad", 1, [64, 0, 64, 512], { tint: [1.35, 1.2, 0.9] }],
-    ["strapGreenC", "herb_tropic_bromeliad", 2, [128, 0, 64, 512], { tint: [1.35, 1.2, 0.9] }],
-    ["strapHalf", "herb_tropic_bromeliad", 3, [192, 0, 64, 512], { tint: [0.95, 1.2, 0.95] }],
-    ["strapRedA", "herb_tropic_bromeliad", 4, [256, 0, 128, 256], { tint: [0.72, 1, 1] }],
-    ["strapRedB", "herb_tropic_bromeliad", 5, [384, 0, 128, 256], { tint: [0.72, 1, 1] }],
+    ["strapGreenA", "herb_tropic_bromeliad", 0, [0, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
+    ["strapGreenB", "herb_tropic_bromeliad", 1, [96, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
+    ["strapGreenC", "herb_tropic_bromeliad", 2, [192, 0, 96, 512], { tint: [1.35, 1.2, 0.9] }],
+    ["strapHalf", "herb_tropic_bromeliad", 3, [288, 0, 96, 512], { tint: [0.95, 1.2, 0.95] }],
+    ["strapRedA", "herb_tropic_bromeliad", 4, [384, 0, 128, 256], { tint: [0.72, 1, 1] }],
+    ["strapRedB", "herb_tropic_bromeliad", 5, [384, 256, 128, 256], { tint: [0.72, 1, 1] }],
   ],
   tropicCalathea: [
     ["leafCalatheaA", "herb_tropic_calathea", 0, [0, 0, 128, 512], { cut: [0, 0, 1, 0.925] }],
