@@ -149,10 +149,11 @@ function slider(name: string, value: number, [min, max]: readonly [number, numbe
 }
 const percent = (v: number) => (v < 0.005 ? "None" : `${Math.round(v * 100)} %`);
 function knobs(): void {
-  const { thing } = at, box = $("knobs"), dice = made("button", { type: "button", className: "button", textContent: thing.kind === "rock" ? "Moss elsewhere" : "Another one" }), again = made("button", { type: "button", className: "button", textContent: "As it comes" });
+  // (Nothing grows on glass.)
+  const { thing } = at, bald = thing.kind === "rock" && (rockOf(thing.id).shine ?? 0) > 0.85, box = $("knobs"), dice = made("button", { type: "button", className: "button", textContent: thing.kind === "rock" ? "Moss elsewhere" : "Another one" }), again = made("button", { type: "button", className: "button", textContent: "As it comes" });
   dice.addEventListener("click", () => { at.seed++; make(); });
   again.addEventListener("click", () => pick(thing));
-  box.replaceChildren(made("div", { className: "pair", style: "margin-top: 8px" }, dice, again), made("h3", { textContent: thing.kind === "tree" ? "Its shape" : "How it stands" }));
+  box.replaceChildren(made("div", { className: "pair", style: "margin-top: 8px" }, ...(bald ? [] : [dice]), again), made("h3", { textContent: thing.kind === "tree" ? "Its shape" : "How it stands" }));
   if (thing.kind === "tree") {
     const sp = treeOf(thing.id), s = at.shape, grow = made("button", { id: "grow", type: "button", className: "button", textContent: "Grow it so", disabled: true }), changed = () => { grow.disabled = false; };
     grow.addEventListener("click", () => { grow.disabled = true; make(); });
@@ -164,7 +165,8 @@ function knobs(): void {
   if (thing.kind !== "rock") box.append(made("h3", { textContent: "The year" }), slider("Day", at.day, [1, 365], dayName, (v) => { at.day = Math.round(v); }));
   else {
     const sharp = made("fieldset", { className: "pick", ariaLabel: "Points a side of its pictures", style: "margin: 8px 0 0" }, ...[512, 1024, 2048].map((n) => { const input = made("input", { type: "radio", name: "texture", value: String(n), checked: n === at.texture }); input.addEventListener("change", () => { at.texture = n; make(); }); return made("label", {}, input, made("span", { textContent: String(n) })); }));
-    box.append(made("h3", { textContent: "What grows on it" }), slider("Moss", at.moss, [0, 2], percent, (v) => { at.moss = v; }), slider("Lichen", at.lichen, [0, 1.5], percent, (v) => { at.lichen = v; }), made("h3", { textContent: "Points a side of its pictures" }), sharp);
+    if (!bald) box.append(made("h3", { textContent: "What grows on it" }), slider("Moss", at.moss, [0, 2], percent, (v) => { at.moss = v; }), slider("Lichen", at.lichen, [0, 1.5], percent, (v) => { at.lichen = v; }));
+    box.append(made("h3", { textContent: "Points a side of its pictures" }), sharp);
   }
   $("windy").hidden = thing.kind === "rock";
 }
