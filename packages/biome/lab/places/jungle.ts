@@ -2,7 +2,7 @@
 // down through the steam, on tree ferns, bananas and lotus.
 
 import * as THREE from "three/webgpu";
-import { float, length, max, mix, smoothstep, texture, vec3 } from "three/tsl";
+import { float, length, max, mix, smoothstep, texture, vec2, vec3 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies } from "webgpu-flora";
 import { SCANNED, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { ALL_SPECIES } from "webgpu-trees";
@@ -124,6 +124,8 @@ function layStones(site: { coverAt(x: number, z: number): number; nearTrunk(x: n
   const by = (dx: number, b: number, asset: (typeof S)[keyof typeof S], scale: number, yaw: number, sink = 0.15) => { const x = FALL + dx; all.push({ x, z: behind(x, 0) - b, asset, scale, yaw, seed: Math.abs(Math.sin(dx * 7 + b)), moss: 1, sink, bed: 0.3 }); };
   by(-2.3, 0.5, S.outcropSlabs, 1.5, 0.3); by(-2.2, 2.1, S.boulderErratic, 1.7, 1.4); by(-2.5, 3.4, S.outcropSlabs, 1.6, 2.8); by(-1.75, 2.5, S.boulderRugged, 1.1, 0.9);
   by(2.4, 0.7, S.boulderErratic, 1.6, 4.1); by(2.2, 2.2, S.outcropSlabs, 1.7, 5.2); by(2.6, 3.6, S.boulderRugged, 1.8, 2.2); by(1.7, 2.7, S.boulderSplit, 0.9, 3.4);
+  // On its lip, by hand and by height, for the ground falls away beside it: one at either end, and one that parts the thin strand from the rest.
+  for (const [dx, b, asset, scale, yaw, y] of [[-1.3, 1.78, S.stoneAngular, 0.78, 2.6, 0.24], [-1.55, 2.75, S.boulderRugged, 0.72, 0.4, 0.2], [0.87, 1.62, S.stoneAngular, 0.44, 1.2, 0.14], [1.86, 1.86, S.stoneRound, 1.3, 3.3, 0.48], [1.7, 3, S.stoneAngular, 0.8, 4.4, 0.2]] as const) all.push({ x: FALL + dx, z: behind(FALL + dx, 0) - b, y: TOP - y, asset, scale, yaw, seed: Math.abs(Math.sin(dx * 5 + b)), moss: 0.9, bed: 0 });
   by(-2, -1.1, S.boulderSplit, 0.85, 2.1, 0.3); by(1.9, -1.5, S.boulderRugged, 0.95, 0.5, 0.25); by(0.7, -2.6, S.stoneRound, 0.9, 1.1, 0.2); by(-1.1, -2.2, S.stoneAngular, 0.7, 5, 0.2);
   // Round the pool: blocks with their feet in the water, and smaller ones between them.
   all.push(...strewScanned({ x0: -22, z0: -18, width: 44, depth: 32, spacing: 1.9, seed: 5, at: (x, z, roll) => {
@@ -162,7 +164,7 @@ export const JUNGLE_LAND: PlaceOf = {
   side: SIDE, cell: 0.5, far: FAR, heightAt, pathAt,
   // (Wet stones by the water and in the stream; rock near by; where moss lies.)
   marksAt: (x, z, site) => [Math.max(smooth(1.32, 1.04, shore(x, z) + 0.16 * (patch(x, z, 5, 0.5) - 0.5)), smooth(2.5, 1.5, beside(x, behind(x, z))) * smooth(-1, 0.5, behind(x, z)) * smooth(24, 16, behind(x, z))), site.halo(x, z), clamp01(0.75 * patch(x, z, 9, 0.8) + 0.8 * smooth(18, 34, site.slopeAt(x, z)))],
-  faces: [0, 1],
+  laidAt: (xz, height) => vec2(xz.x, xz.y.sub(height)) as unknown as THREE.Node<"vec2">,
   grounds: [{ recipe: litter, seed: 3 }, { recipe: mould, seed: 5 }, { recipe: GROUND_RECIPES.featherMoss, seed: 2 }, { recipe: wetter(GROUND_RECIPES.riverBed, "#4b4231", "#5c523d"), seed: 4 }, { recipe: GROUND_RECIPES.woodPath, seed: 6 }],
   lies: ({ field, marks, wide, small, outside }) => {
     const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.6)), inner = float(1).sub(outside);

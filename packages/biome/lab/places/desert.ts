@@ -2,7 +2,7 @@
 // at the end of the valley. A Sonoran wash; every plant in it grows there.
 
 import * as THREE from "three/webgpu";
-import { float, max, mix, smoothstep, texture, vec2, vec3 } from "three/tsl";
+import { float, length, max, mix, sin, smoothstep, texture, vec2, vec3 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies } from "webgpu-flora";
 import { SCANNED_DESERT, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { GROUND_RECIPES, type GroundRecipe } from "../../src/index.ts";
@@ -25,10 +25,12 @@ const ridge = (x: number, z: number) => Math.min(1.2, bump(x, z, -38, -16, 13, 3
 const knoll = (x: number, z: number) => bump(x, z, 47, 34, 15, 17);
 /** A flow of lava that has set in columns: metres in from the foot of its wall, which faces the river bed. */
 const flow = (x: number, z: number) => 13.5 + 1.6 * Math.sin(z * 0.21) + 0.9 * Math.sin(z * 0.47 + 1) - Math.hypot((x - 47) * 0.92, (z - 34) * 0.78);
+/** Its top, in from the rim: rubble and hollows, metres up and down. */
+const rubbly = (x: number, z: number) => 0.34 * Math.sin(x * 0.83 + 1.2 * Math.sin(z * 0.61)) * Math.sin(z * 0.93 + 0.8 * Math.sin(x * 0.57)) + 0.17 * Math.sin(x * 2.1 + z * 0.7) * Math.sin(z * 1.9 - x * 0.5);
 
 export function heightAt(x: number, z: number): number {
   const w = washAt(x, z), r = Math.hypot(x, z), bed = -1.2 * smooth(-1.9, 0.9, w), bars = 0.1 * Math.sin(x * 0.6 + z * 0.21) * Math.sin(z * 0.16) * smooth(0, 1.5, w);
-  const land = 9.5 * ridge(x, z) + 1.6 * knoll(x, z) + 4.2 * smooth(0, 1.6, flow(x, z)) + 0.4 * Math.sin(x * 0.061 + 0.6) * Math.sin(z * 0.068 - 0.3) + 0.15 * Math.sin(x * 0.19 + z * 0.13) + 0.06 * Math.sin(z * 0.47 - x * 0.33);
+  const land = 9.5 * ridge(x, z) + 1.6 * knoll(x, z) + (3.9 + rubbly(x, z) * smooth(3, 7, flow(x, z))) * smooth(0, 1.6, flow(x, z)) + 0.4 * Math.sin(x * 0.061 + 0.6) * Math.sin(z * 0.068 - 0.3) + 0.15 * Math.sin(x * 0.19 + z * 0.13) + 0.06 * Math.sin(z * 0.47 - x * 0.33);
   // (The valley falls away to the north, so that the buttes are seen down to their feet; past the drawn square it swells a little.)
   const fall = z < 0 ? -9 * smooth(0, 520, -z) : 4 * smooth(0, 200, z);
   return bed + bars + land * smooth(1.5, -3.5, w) + fall + 5.5 * Math.sin(x * 0.0061 + 1) * Math.sin(z * 0.0049 + 0.4) * smooth(190, 520, r);
@@ -77,8 +79,8 @@ const mud: GroundRecipe = { ...GROUND_RECIPES.crackedMud, id: "washMud", bed: { 
 // ---- Rock ----
 const R = SCANNED_DESERT as Readonly<Record<string, ScannedAsset>>;
 const has = (...names: string[]) => names.map((n) => R[n]).filter((a) => a !== undefined);
-const LEDGES = has("sandstoneLedge", "sandstoneBlock"), BOULDERS = has("sandstoneBoulder", "sandstoneOld", "sandstoneBlock"), TOWERS = has("sandstoneHoodoo", "hoodoo"), CRUMBS = has("sandstoneSlabs", "sandstoneRubble");
-const COLUMNS = has("basaltColumns", "basaltFallen"), LAVA = has("lavaBlock", "lavaRope", "lavaClinker"), CINDERS = has("lavaCinders", "cinders");
+const LEDGES = has("sandstoneLedge", "sandstoneBlock"), BOULDERS = has("sandstoneBoulder", "sandstoneBlock", "sandstoneStone"), TOWERS = has("sandstoneHoodoo"), CRUMBS = has("sandstoneSlabs", "sandstoneRubble");
+const COLUMNS = has("basaltColumns"), FALLEN = has("basaltColumnFallen", "basaltColumnFallen", "lavaBlock", "obsidianChunk"), LAVA = has("lavaBlock", "lavaRope"), CINDERS = has("lavaCinders");
 
 function layStones(): ScannedPlacement[] {
   const all: ScannedPlacement[] = [], area = { x0: -SIDE / 2 + 20, z0: -SIDE / 2 + 20, width: SIDE - 40, depth: SIDE - 40 };
@@ -101,17 +103,19 @@ function layStones(): ScannedPlacement[] {
   if (CRUMBS.length) all.push(...strewScanned({ ...area, spacing: 3.2, seed: 14, at: (x, z, roll) => (roll() < 0.1 + 0.55 * smooth(0.05, 0.4, ridge(x, z)) && washAt(x, z) < 0 && flow(x, z) < -4 ? { x, z, asset: pick(CRUMBS, roll), scale: 0.7 + 0.8 * roll(), seed: roll(), moss: 0, sink: 0.02 * roll() } : null) }));
   // The black flow: columns shoulder to shoulder all along its wall, what has fallen from it at the foot, blown lumps on top.
   const roll = dice(77);
-  for (let u = 0, last = [1e9, 0]; u < Math.PI * 2; u += 0.01) {
+  // (A row at the foot of the wall, and one in its rim whose heads alone look out: seen from below, stone ends it and not earth.)
+  for (const [deep, apart] of [[0.55, 2.35], [1.75, 2.1]]) for (let u = 0, last = [1e9, 0]; u < Math.PI * 2; u += 0.01) {
     let r = 30;
-    while (r > 4 && flow(47 + Math.cos(u) * r, 34 + Math.sin(u) * r) < 0.55) r -= 0.1;
-    const x = 47 + Math.cos(u) * r, z = 34 + Math.sin(u) * r;
-    if (Math.hypot(x - last[0], z - last[1]) < 2.35) continue;
+    while (r > 4 && flow(47 + Math.cos(u) * r, 34 + Math.sin(u) * r) < deep) r -= 0.1;
+    const x = 47 + Math.cos(u) * r, z = 34 + Math.sin(u) * r, rim = deep > 1;
+    if (Math.hypot(x - last[0], z - last[1]) < apart) continue;
     last = [x, z];
     // (The tall side of the picture's own group stands to the back, against the flow.)
-    all.push({ x, z, asset: pick(COLUMNS.slice(0, 1), roll), scale: 1.32 + 0.34 * roll(), yaw: u + Math.PI + 0.757 + (roll() - 0.5) * 0.7, seed: roll(), moss: 0, sink: 0.25 + 0.5 * roll(), follow: 0 });
-    for (let k = 0; k < 3; k++) if (roll() < 0.55) {
-      const d = r + 2.6 + 3.4 * roll() ** 1.6, b = u + (roll() - 0.5) * 0.2;
-      all.push({ x: 47 + Math.cos(b) * d, z: 34 + Math.sin(b) * d, asset: pick([...COLUMNS.slice(1), ...LAVA], roll), scale: 0.35 + 0.6 * roll(), seed: roll(), moss: 0, sink: 0.05 });
+    const scale = 1.32 + 0.34 * roll(), asset = pick(COLUMNS, roll);
+    all.push({ x, z, asset, scale, yaw: u + Math.PI + 0.757 + (roll() - 0.5) * 0.7, seed: roll(), moss: 0, sink: rim ? asset.bounds.top * scale - 0.45 - 0.95 * roll() : 0.25 + 0.5 * roll(), follow: 0 });
+    if (!rim) for (let k = 0; k < 4; k++) if (roll() < 0.6) {
+      const d = r + 2.4 + 3.6 * roll() ** 1.6, b = u + (roll() - 0.5) * 0.2;
+      all.push({ x: 47 + Math.cos(b) * d, z: 34 + Math.sin(b) * d, asset: pick(FALLEN, roll), scale: 0.6 + 0.6 * roll(), seed: roll(), moss: 0, sink: 0.05 });
     }
   }
   all.push(...strewScanned({ ...area, spacing: 4.4, seed: 21, at: (x, z, roll) => {
@@ -140,6 +144,8 @@ const DESERT_LAND: PlaceOf = {
     const flat = float(1).sub(bed).mul(float(1).sub(lava));
     return [max(bed.mul(float(1).sub(muddy.mul(0.9))), drift.mul(flat).mul(0.75)), flat.mul(float(1).sub(rock.mul(0.6))), max(rock, steep.mul(0.8)).mul(float(1).sub(lava)).mul(float(1).sub(bed.mul(0.7))), muddy, lava];
   },
+  // (The flow's wall looks at the river bed, to the west.)
+  laidAt: (xz) => vec2(xz.x.add(smoothstep(0, 1.6, float(13.5).add(sin(xz.y.mul(0.21)).mul(1.6)).add(sin(xz.y.mul(0.47).add(1)).mul(0.9)).sub(length(vec2(xz.x.sub(47).mul(0.92), xz.y.sub(34).mul(0.78))))).mul(3.9)), xz.y) as unknown as THREE.Node<"vec2">,
   tone: ({ xz, outside, noise }) => {
     const far = texture(noise, xz.div(117)), mid = texture(noise, vec2(xz.x.add(xz.y), xz.x.sub(xz.y)).div(29)), dots = texture(noise, xz.div(6.7)), more = texture(noise, xz.div(2.9));
     // (Past the last planted bush the ground goes on being bushy, as dots.)

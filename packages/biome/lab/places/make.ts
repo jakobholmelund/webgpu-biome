@@ -87,8 +87,8 @@ export interface PlaceOf {
   wet?(o: Spot): Float;
   /** The land throws shade of its own: for hills under a low sun. */
   landShades?: boolean;
-  /** Which way its upright faces look (x, z). The grounds are laid from above, which draws them out down a wall: there they run on with its height instead. */
-  faces?: readonly [number, number];
+  /** Where on the grounds a spot at some height lies; left out, straight below. They are laid from above, which draws them out down a wall: there let them run on with its height. */
+  laidAt?(xz: Vec2, height: Float): Vec2;
   stones?: {
     assets: readonly ScannedAsset[];
     /** Half the side of the square they lie in (m). */
@@ -349,7 +349,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     const at = positionWorld, xz = vec2(at.x, at.z).toVar(), away = cameraPosition.distance(at).toVar(), outside = outsideAt(xz as unknown as Vec2).toVar();
     const up = normalize(mix(slope(xz), attribute("normal", "vec3") as unknown as Vec3, outside)).toVar();
     const spot = spotAt(xz as unknown as Vec2, at as unknown as Vec3, up as unknown as Vec3, outside as unknown as Float);
-    const laid = scans.lay({ xz: o.faces ? xz.sub(vec2(...o.faces).mul(at.y)) as unknown as Vec2 : xz, share: o.lies(spot), noise }), lean = laid.normal;
+    const laid = scans.lay({ xz: o.laidAt ? o.laidAt(xz as unknown as Vec2, at.y as unknown as Float) : xz, share: o.lies(spot), noise }), lean = laid.normal;
     const n = normalize(vec3(up.x.add(lean.x), up.y.mul(max(lean.y, 0.2)), up.z.add(lean.z))).toVar();
     const wet = (o.wet ? o.wet(spot) : float(0)).toVar();
     const slow = texture(noise, vec2(xz.x.mul(0.81).add(xz.y.mul(0.59)), xz.y.mul(0.81).sub(xz.x.mul(0.59))).div(41)).level(float(0)), tone = slow.r.sub(0.5).mul(0.4).add(1);
