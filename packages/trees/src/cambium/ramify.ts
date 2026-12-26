@@ -32,6 +32,8 @@ const ANGLE_MOST = 66, ANGLE_LEAST = 38, ANGLE_PRESSED = 14;
 const CROWDED = 0.5, ROUND_ABOUT = 0.4, FROM_THICK = 0.35, AGAINST = 2;
 /** How steeply a branch may head down (as a share of its length) before that costs it, and how much; over so much of its way it may go down with what it comes to. */
 const LEVEL = 0.35, FALLS = 5, HANGING = 0.8;
+/** How far a branch may come back toward the stem from the farthest its wood has been from it (of the crown's radius) before that costs it, and how much each metre more does. */
+const BACK = 0.06, COMES_BACK = 2;
 /** A place between two nodes has to be better than the node by this much. */
 const BETWEEN = 0.9;
 /** How far a laid path may stray from what it was, and how long a piece may be before it is divided to bend in the wind. */
@@ -100,6 +102,8 @@ class Wood {
   /** The limb's node the wood at a node sprang from, and how far it has come since (m). */
   readonly base: number[] = [];
   readonly way: number[] = [];
+  /** The farthest from the stem's foot, on the level, that the way to a node has been (m). */
+  readonly out: number[] = [];
   /** The way its wood has come over its last metres (`SWING`), of a limb or a branch. */
   readonly hx: number[] = [];
   readonly hy: number[] = [];
@@ -122,6 +126,7 @@ class Wood {
     this.crowd.push(0);
     this.base.push(laid ? this.base[parent] : i);
     this.way.push(laid ? this.way[parent] + Math.hypot(x - this.x[parent], y - this.y[parent], z - this.z[parent]) : 0);
+    this.out.push(Math.max(parent < 0 ? 0 : this.out[parent], Math.sqrt(x * x + z * z)));
     this.wx.push(0); this.wy.push(1); this.wz.push(0);
     if (parent >= 0) {
       this.kids[parent].push(i);
@@ -194,8 +199,8 @@ class Wood {
    * that others leave there. `only`: an arm of a limb, and where it may leave.
    */
   from(to: Site, reach: number, angle: number, crownRadius: number, room = CROWDED, only?: (i: number) => boolean): number {
-    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way } = this;
-    const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180);
+    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out } = this;
+    const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180), home = Math.sqrt(to[0] * to[0] + to[2] * to[2]) + BACK * crownRadius;
     /** What a branch from a place on `i`'s own length costs: its length, less what it gains by leaning along the wood it leaves. */
     const cost = (i: number, px: number, py: number, pz: number, by: number): number => {
       const dx = to[0] - px, dy = to[1] - py, dz = to[2] - pz, L = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -223,6 +228,8 @@ class Wood {
         const gone = way[i] - Math.hypot(x[i] - px, y[i] - py, z[i] - pz) + L;
         v += ROUND_ABOUT * Math.max(0, gone - Math.hypot(to[0] - x[b], to[1] - y[b], to[2] - z[b]));
       }
+      // (Nor does what has gone out come back in.)
+      v += COMES_BACK * Math.max(0, out[i] - home);
       return only ? v : v * (1 + FROM_THICK * clamp((radius[i] - 0.02) / 0.08, 0, 1));
     };
     let pick = -1, low = Infinity;

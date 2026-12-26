@@ -134,6 +134,18 @@ function falls(t: GrownTree) {
   return { share: steep / all, bare };
 }
 
+/** How much nearer the stem than the farthest it had been wood of 0.0004 of the height and more comes to be, as a share of the crown's radius. */
+function comesBack(t: GrownTree): number {
+  const { s } = wood(t), far = new Float64Array(s.count);
+  let most = 0;
+  for (let i = 0; i < s.count; i++) {
+    const p = s.parent[i], out = Math.hypot(s.x[i], s.z[i]);
+    far[i] = Math.max(out, p < 0 ? 0 : far[p]);
+    if (s.radius[i] >= 0.0004 * t.size.height) most = Math.max(most, far[i] - out);
+  }
+  return most / t.size.crownRadius;
+}
+
 test("a broadleaf's branches lean the way their limb grows, and turn no sharp corners", () => {
   for (const name of ["Beech", "Oak", "Ash", "Rowan"]) {
     const was = habit(grown(name)), now = habit(laid(name)), share = (v: number) => `${(100 * v).toFixed(2)} %`;
@@ -150,6 +162,15 @@ test("no thick limb folds back on itself, and few swing back", () => {
     assert.ok(was >= 2 && now === 0, `${name}: ${now} folds over 100 degrees, ${was} as grown`);
     const back = swings(grown(name)), left = swings(laid(name));
     assert.ok(back > 20 && left < 0.25 * back, `${name}: ${left} branches swing back, ${back} as grown`);
+  }
+});
+
+test("what has gone out from the stem does not come back in", () => {
+  // (From one spray to the next by it, a branch had walked back in from a limb's end: 7.7 m, under the crown of a perfected
+  // oak. The sycamore has a leader that rises from the side to over the middle, as it grew.)
+  for (const [name, most] of [["Oak", 0.1], ["Beech", 0.1], ["Ash", 0.1], ["California sycamore", 0.18]] as const) {
+    const now = comesBack(laid(name));
+    assert.ok(now < most, `${name}: a branch comes back by ${(100 * now).toFixed(0)} % of the crown's radius, ${(100 * comesBack(grown(name))).toFixed(0)} % as grown`);
   }
 });
 
