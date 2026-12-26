@@ -345,8 +345,10 @@ def setup():
 def bake(high, low, w, h, reach, far=0.5, scan=None, ao_samples=96):
     """
     What `high` looks like from `low`, on the map of `low`: normal (y up), ambient light, `tag`, place, the scan's own
-    colour, and which dots are covered at all. `reach` (m): how far apart the two may be.
+    colour, and which dots are covered at all. `reach` (m): how far apart the two may be, or a pair: how far `high` may lie
+    outside `low`, and how far inside it (`low` may be without the holes, and other stones may stand close by).
     """
+    over, ray = (reach[0], reach[0] + reach[1]) if isinstance(reach, tuple) else (reach, reach * 2.2)
     s = bpy.context.scene
     a, b = to_blender(high, "high", "scan"), to_blender(low, "low")
     m = bpy.data.materials.new("high"); m.use_nodes = True
@@ -375,7 +377,7 @@ def bake(high, low, w, h, reach, far=0.5, scan=None, ao_samples=96):
         if source is not None: nt.links.new(source, emit.inputs[0]); nt.links.new(emit.outputs[0], out.inputs[0])
         else: nt.links.new(skin.outputs[0], out.inputs[0])
         s.cycles.samples = samples
-        bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=reach, max_ray_distance=reach * 2.2, use_clear=True, margin=0, **how)
+        bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=over, max_ray_distance=ray, use_clear=True, margin=0, **how)
         px = np.zeros(w * h * 4, np.float32); img.pixels.foreach_get(px)
         bpy.data.images.remove(img)
         return px.reshape(h, w, 4).astype(np.float64)

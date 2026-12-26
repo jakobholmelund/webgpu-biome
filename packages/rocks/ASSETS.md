@@ -103,13 +103,22 @@ What worked, and what did not:
   is used, where Blender's own packing uses about half; and two things can share a sheet as halves.
 - Loose stones get no such skin, and every stone a map piece of its own (`whose`): bridged, or mapped as one, two stones that touch show a black rag between them.
 - A map piece that lies over itself is written twice by the bake, and shows as black shards. `twice` finds them, `cut_open` cuts them.
+- Blender's thinning drags the rims of the map's pieces about: on a coarser level a triangle comes to reach over a rim, into the next piece, and shows as a
+  dark shard. `remapped` lays the coarser levels' maps again from the finest one's, every triangle on one piece only. It needs no new bake.
+- Where a side looks half-way between two of the world's six directions, its map is cut down its middle, and the seam shows. Columns and drums are cut by
+  axes of their own (`own`), so the seams lie on their edges.
+- What stands less than about 2 cm out of the ground is left out of a heap (`standing`): the ground's colour climbs that far up everything, and what is lower
+  is only a pale ghost of a stone.
+- Wind pits come in crowds, with walls left between them. One by itself is an eye, and two are nostrils.
 - What is thinner than the grid breaks up into rows of teeth: under a lip, between two scars, along a slab. `trimmed` lets nothing thinner than two cells
-  (four on the big sandstones) stand out from the rest; sides, edges and corners stay as they are.
+  (four on the big sandstones) stand out from the rest; sides, edges and corners stay as they are. A plate's beds do not show within 2 cm of its faces:
+  a soft one there is a void, with a leaf under it that hangs on pegs.
 - A crack ends by getting shallow, not thin. Where it is thinner than the grid it breaks into a row of dashes.
 - What is knocked out of a bed's lip belongs to that bed alone, or it leaves a ring in the top of the one below.
 - A stone with level beds of contrasting colours looks like a cake. Tip it, make the beds uneven, and keep their colours close.
-- Bubble holes stay under a quarter of a cinder's width: with bigger ones they look like skulls. And they are bowls: deeper ones join up in tunnels, and
-  no level of detail gets under 2,600 triangles.
+- Bubble holes stay under a third of a cinder's width: with bigger ones they look like skulls. The levels of detail are made from the same cinders
+  without their holes (a third shape in `heaped`): joined up in tunnels they let no level get under 2,600 triangles, and as mere dents a cinder looks like
+  a clod. The bake then has to look further in than out, or it paints the holes over: `reach` as a pair, 4 mm out (the next stone is close) and 25 mm in.
 - The grain that the engine lays on close by is a grey woodland stone's: on sandstone it looked like stucco. `grain` turns it down, thing by thing.
 - Scars as round spots of noise look like pressed coins. A skin comes off with one steep side, runs out toward the other, and stops at a parting.
 - Lichen: leave it out (`environment.lichen` 0 to 0.1) on red rock; at 0.3 it looks teal there.
