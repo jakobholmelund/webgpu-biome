@@ -11,18 +11,28 @@ export const FIRST = 4, LAST = 22.5;
 export const OPENS = 18.58;
 
 const RAD = Math.PI / 180;
-/** Southern Denmark. */
-const LATITUDE = 56 * RAD;
 /** The day of the year the grove opens on, the first week of July, and the ends of its year: the first leaves and the last. */
 export const SUMMER = 188, YEAR_FIRST = 104, YEAR_LAST = 322;
 /** How far north of the equator the sun stands on a day of the year. */
 const tiltOn = (date: number) => 23.505 * Math.sin(((date - 80.5) / 365.25) * Math.PI * 2) * RAD;
-/** The wood's own north lies this far round from the map's, so that the evening sun comes in over the pond. */
-const TURN = -26.2 * RAD;
+
+/** Where on Earth a place lies, and what its light and its year are like there. */
+export interface Where {
+  /** Degrees north. */
+  latitude: number;
+  /** How far round its own north lies from the map's (degrees), so that the sun comes in from where it is wanted. */
+  turn: number;
+  /** What its ground and its air make of the light: the sun's and the shade's colour, how much a beam shows, how much mist lies (each beside the grove's own). */
+  sun?: Rgb; shade?: Rgb; beams?: number; mist?: number;
+  /** What a day of its year does to it (`seasonOn`, a northern wood's). */
+  season?: (date: number) => Season;
+}
+/** Southern Denmark, its evening sun coming in over the pond. */
+export const GROVE: Where = { latitude: 56, turn: -26.2 };
 
 /** Toward the sun at an hour of the clock (unit length; east +x, south +z). Below the water's level before sunrise and after sunset. */
-export function sunAtHour(clock: number, date = SUMMER): [number, number, number] {
-  const TILT = tiltOn(date), h = (clock - 1 - 12) * 15 * RAD;
+export function sunAtHour(clock: number, date = SUMMER, where: Where = GROVE): [number, number, number] {
+  const TILT = tiltOn(date), h = (clock - 1 - 12) * 15 * RAD, LATITUDE = where.latitude * RAD, TURN = where.turn * RAD;
   const up = Math.sin(LATITUDE) * Math.sin(TILT) + Math.cos(LATITUDE) * Math.cos(TILT) * Math.cos(h);
   const east = -Math.cos(TILT) * Math.sin(h), north = Math.cos(LATITUDE) * Math.sin(TILT) - Math.sin(LATITUDE) * Math.cos(TILT) * Math.cos(h);
   const c = Math.cos(TURN), s = Math.sin(TURN);
@@ -81,12 +91,17 @@ export function seasonOn(date: number): Season {
 }
 
 /** The light at an hour of the clock. The mist is the morning's: by evening the ground is too warm for much of it. */
-export function lightAtHour(clock: number, date = SUMMER): Light & { season: Season } & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
-  const toward = sunAtHour(clock, date), season = seasonOn(date), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
+export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE): Light & { season: Season } & { toward: [number, number, number]; degrees: number; preset: SkyPresetSpec; skySun: [number, number, number] } {
+  const toward = sunAtHour(clock, date, where), season = (where.season ?? seasonOn)(date), degrees = Math.asin(toward[1]) / RAD, morning = clock < 13;
   const at = Math.min(ROWS.length - 2, Math.max(0, ROWS.findIndex(([d]) => d > degrees) - 1));
   const [d0, a] = ROWS[at], [d1, b] = ROWS[at + 1], t = Math.min(1, Math.max(0, (degrees - d0) / (d1 - d0)));
   const light = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof Light], t)])) as unknown as Light;
   if (morning) { light.sparks *= 0.15; light.mist = Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned); } else light.mist *= 0.3 + 0.7 * season.turned;
+  const by = (c: Rgb, k?: Rgb): Rgb => (k ? [c[0] * k[0], c[1] * k[1], c[2] * k[2]] : c);
+  light.sun = by(light.sun, where.sun);
+  light.shade = by(light.shade, where.shade);
+  light.beams *= where.beams ?? 1;
+  light.mist = Math.min(1.6, light.mist * (where.mist ?? 1));
   // (The library's low suns are painted for a flight above the clouds. Under them a good part of the day's own blue is kept.)
   const day = SKY_PRESETS["daylight-summer"], low = mixSkyPresets(day, SKY_PRESETS[morning ? "pastel-dawn" : "golden-cumulus"], morning ? 0.3 : 0.4);
   const preset = mixSkyPresets(mixSkyPresets(mixSkyPresets(day, SKY_PRESETS["rose-twilight"], 0.25), low, smooth(-2, 5, degrees)), day, smooth(8, 21, degrees));

@@ -1,0 +1,60 @@
+// The places there are to walk in, as the page (../grove.ts) needs to know them. Each is fetched when it is gone to.
+
+import type * as THREE from "three/webgpu";
+import type { ScannedCollider } from "webgpu-rocks/scanned";
+import type { Where, lightAtHour } from "../grove/hours.ts";
+import type { Level } from "../grove/levels.ts";
+import type { Placed } from "../grove/layout.ts";
+import type { Shade } from "../grove/shade.ts";
+import type { GroveSky } from "../grove/sky.ts";
+
+export type HourLight = ReturnType<typeof lightAtHour>;
+
+/** A place that is there, to be drawn frame by frame. */
+export interface Made {
+  scene: THREE.Scene;
+  shade: Shade;
+  /** Toward the sun, as the place is lit from. */
+  sun: THREE.Vector3;
+  noise: THREE.Texture;
+  time: THREE.Node<"float">;
+  /** Its pictures are in. */
+  ready: Promise<boolean>;
+  counts: Record<string, number>;
+  /** What a walker goes round: posts, and stones by their shape. */
+  posts: readonly { x: number; z: number; r: number }[];
+  stones: ScannedCollider | null;
+  /** The grove's trees, which can be taken home: where each stands, and the file they are in. */
+  wood?: { stand: Placed[]; pack: string };
+  use(level: Level): void;
+  /** Before a frame is drawn. `off`: parts left out, to see what each costs. `dots`: how high the picture is that its detail is chosen for. */
+  update(camera: THREE.PerspectiveCamera, now: number, off: ReadonlySet<string>, hour: HourLight, dots: number): void;
+  dispose(): void;
+}
+
+export interface Place {
+  /** What the picture shows, for those who have it read to them. */
+  says: string;
+  where: Where;
+  /** The hour and the day of the year it opens at, and the ends of the two sliders (no year where the year changes nothing). */
+  opens: { clock: number; date: number };
+  day: readonly [number, number];
+  year?: readonly [number, number];
+  /** How much of its sky the clouds take, and which day's they are. */
+  clouds: { cover: number; seed: number };
+  /** Where the wind blows to (x, z), and how fast (m/s). */
+  wind: THREE.Vector3;
+  /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
+  views: readonly (readonly [number, number, number, number, number])[];
+  heightAt(x: number, z: number): number;
+  /** Whether a walker may stand there. */
+  dry(x: number, z: number): boolean;
+  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string) => void): Promise<Made>;
+}
+
+/** By their names in the page's address: `?place=desert`. */
+export const PLACES = {
+  grove: { name: "The grove", load: async (): Promise<Place> => (await import("./grove.ts")).GROVE_PLACE },
+  desert: { name: "The desert", load: async (): Promise<Place> => (await import("./desert.ts")).DESERT },
+} as const;
+export type PlaceName = keyof typeof PLACES;

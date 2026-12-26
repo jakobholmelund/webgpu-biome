@@ -19,9 +19,11 @@ export interface LifeOptions {
   /** Where the wind blows to (x, z), and how fast. */
   wind: THREE.Vector3;
   time: THREE.Node<"float">;
-  /** Meadow for the butterflies, and the wood's edge for the fireflies: places (x, z). */
+  /** Meadow for the butterflies, and the wood's edge for the fireflies: places (x, z). None of them, none of those. */
   meadow: readonly (readonly [number, number])[];
   edge: readonly (readonly [number, number])[];
+  /** Swallows over the pond (yes). */
+  swallows?: boolean;
 }
 
 /** Numbers that look like chance, the same each time. */
@@ -99,7 +101,7 @@ export function createLife(o: LifeOptions) {
   }
 
   // ---- Fireflies: low along the wood's edge, each with its own slow beat. ----
-  {
+  if (o.edge.length) {
     const m = light(), t = o.time.mul(0.42), r = seed.z.mul(TAU);
     const roam = vec3(sin(t.mul(0.61).add(r)).add(sin(t.mul(1.37).add(r.mul(2.3))).mul(0.4)), sin(t.mul(0.83).add(r.mul(1.7))).mul(0.32), cos(t.mul(0.53).add(r.mul(1.3))).add(cos(t.mul(1.21).add(r)).mul(0.4))).mul(1.7);
     const xz = vec2(seed.x.add(roam.x), seed.y.add(roam.z));
@@ -130,7 +132,7 @@ export function createLife(o: LifeOptions) {
   };
 
   // ---- Butterflies: each keeps to its own patch of the meadow, and flies as if it could not make up its mind. ----
-  {
+  if (o.meadow.length) {
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false }), t = o.time.add(seed.z.mul(97));
     const path = (q: Float): Vec3 => {
       const a = q.mul(0.31), x = seed.x.add(sin(a).mul(3.4)).add(sin(a.mul(2.7).add(1)).mul(1.3)), z = seed.y.add(cos(a.mul(0.83)).mul(3.1)).add(cos(a.mul(3.1)).mul(1.1));
@@ -153,7 +155,7 @@ export function createLife(o: LifeOptions) {
   }
 
   // ---- Swallows: wide, fast rounds over the water, low and up again. ----
-  {
+  if (o.swallows !== false) {
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false }), t = o.time.mul(seed.w.mul(0.16).add(0.92)).add(seed.z.mul(140));
     const path = (q: Float): Vec3 => {
       const a = q.mul(0.36), x = sin(a).mul(seed.x.mul(14).add(25)).add(sin(a.mul(2.3).add(seed.y.mul(6))).mul(7)), z = cos(a.mul(1.17).add(seed.y.mul(TAU))).mul(seed.y.mul(9).add(15)).add(sin(a.mul(3.1)).mul(4)).sub(5);
