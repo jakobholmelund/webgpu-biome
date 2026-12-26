@@ -354,8 +354,11 @@ export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number) 
     if (sk.radius[i] >= FITTED_FROM && wood.line[i] && wood.main[p] !== i) limbs.push(i);
   }
   const flat = (r: number) => Math.cos(Math.PI / sidesOf(r));
-  /** The foot of limb `j` if it comes clear of the wood round it within so many of the two's radii. */
-  const footOf = (j: number, far: number): boolean => {
+  /**
+   * The foot of limb `j` if it comes clear of the wood round it within so many of the two's radii; `sure`, only where it
+   * does so before the wood it was laid on ends, past which it would lie over the end of wood that in truth goes on.
+   */
+  const footOf = (j: number, far: number, sure = false): boolean => {
     const p = sk.parent[j];
     const path: Station[] = [];
     const pieces: [number, number][] = [];
@@ -374,16 +377,17 @@ export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number) 
     const under = wood.line[p];
     const o = under ? under.length - LINE_STRIDE : 0;
     const grain = under ? barkGrain(under[o + 3], under[o + 4], under[o + 5]) : barkGrain(0, 1, 0);
-    const around = woodAround(sk, wood, kids, j, far * (2.5 * sk.radius[p] + 5 * sk.radius[j]), flat);
-    const foot = limbFoot(around, path, Math.min(most, sidesOf(1.8 * sk.radius[j]) + 2), grain);
+    const reach = far * (2.5 * sk.radius[p] + 5 * sk.radius[j]);
+    const foot = limbFoot(woodAround(sk, wood, kids, j, reach, flat), path, Math.min(most, sidesOf(1.8 * sk.radius[j]) + 2), grain);
     if (!foot) return false;
-    feet.of.set(j, foot);
     let to = 0;
     for (let k = 1; k <= foot.from; k++) to += Math.hypot(path[k].c[0] - path[k - 1].c[0], path[k].c[1] - path[k - 1].c[1], path[k].c[2] - path[k - 1].c[2]);
+    if (sure && to > reach) return false;
+    feet.of.set(j, foot);
     for (const [i, from] of pieces) if (from < to) feet.held.set(i, { limb: j, to: to - from });
     return true;
   };
   // (One that leaves nearly the way that wood goes on runs in it for long.)
-  for (const j of limbs) footOf(j, 1) || footOf(j, 2.5);
+  for (const j of limbs) footOf(j, 1, true) || footOf(j, 2.5) || footOf(j, 1);
   return feet;
 }
