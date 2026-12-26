@@ -12,6 +12,15 @@ export function facingNormal(normal: Vec3, eye: Vec3): Vec3 {
   return normalize(select(dot(normal, eye).greaterThanEqual(0), normal, normal.negate()));
 }
 
+/**
+ * How much of the sky that comes in through the crown (`sky`, 0 to 1) a branch has. The twigs of a shoot are one wood
+ * with the branch it grows from and take theirs from here too: by `shootSky` they had a sixth of its light in the
+ * shade, and stood on a grey limb like black wires.
+ */
+export function branchSky(sky: Float): Float {
+  return mix(float(0.38), float(0.96), sqrt(sky));
+}
+
 export function shootSky(sky: Float, clump: Float, leaf: Float): Float {
   const wood = pow(sky, float(1.60)).mul(clump);
   // Local shade and sky visibility measure overlapping occlusion. Retain
