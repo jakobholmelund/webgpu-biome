@@ -84,7 +84,10 @@ test("each level is a sound file of its own, within its triangles, and still the
   const most = [12_000, 3_000, 700, 8];
   out.levels.forEach((level, i) => {
     const { json, meshes } = check(out.file(i));
-    assert.equal(json.extensionsUsed, undefined, "nothing a reader may not know");
+    // (Light through its leaves is said in words a reader may leave out; nothing is asked of it that it may not know.)
+    assert.deepEqual(json.extensionsUsed, ["KHR_materials_diffuse_transmission"]);
+    assert.equal(json.extensionsRequired, undefined);
+    for (const m of json.materials) assert.equal(!!m.extensions, !/Bark/.test(m.name), `${m.name}: a leaf lets light through, bark none`);
     assert.equal(json.nodes.length, 1);
     assert.equal(json.asset.extras.species, "Silver birch");
     const triangles = meshes[0].reduce((s: number, p: any) => s + p.index.length / 3, 0);
@@ -101,7 +104,8 @@ test("all levels in one file hang on the first", () => {
   assert.deepEqual(json.scenes[0].nodes, [0]);
   assert.deepEqual(json.nodes[0].extensions.MSFT_lod.ids, [1, 2, 3]);
   assert.deepEqual(json.nodes[0].extras.MSFT_screencoverage, [0.5, 0.2, 0.06, 0.01]);
-  assert.deepEqual(json.extensionsUsed, ["MSFT_lod"]);
+  assert.deepEqual(json.extensionsUsed, ["MSFT_lod", "KHR_materials_diffuse_transmission"]);
+  assert.equal(json.extensionsRequired, undefined);
 });
 
 test("wood faces outward, its two barks meet in a cut-out skin, and only leaves flutter", () => {

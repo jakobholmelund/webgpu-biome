@@ -4,8 +4,11 @@ A tree grown by Cambium can leave this library as a `.glb`, the file every 3D pr
 as a mesh with the photographed bark, its crown as cards with its own leaves drawn on them, at four levels of detail,
 and the numbers a wind shader needs. One shape is one tree at rest, in metres, y up, its foot at the origin.
 
-What the library draws of a tree while it runs stays here: light through the leaves, moss, rain, its own wind, the seasons
-going by. A file holds one day of the year.
+What the library draws of a tree while it runs stays here: moss, rain, its own wind, the seasons going by. A file holds one
+day of the year.
+
+`webgpu-biome` takes its plants, rocks and grounds away in the same way, and its studio (`/lab/studio.html`) has all of them
+on one page: see [its README](../../biome/README.md#taking-things-away).
 
 **Palms cannot be exported.** They have no sprays to draw a crown from, and `exportTreeGlb` says so. Nor can trees of the
 older growers, or a pack baked without its sprays.
@@ -69,6 +72,10 @@ Where a level's triangles cannot follow wood that thin, the thinnest goes first 
 - **Materials**: `Bark`, on some species `BarkUpper` (a birch's white over its dark foot) and `BarkMeet`, a thin skin in
   which the one gives way to the other; `Leaves` (`Boughs` at `LOD2`, `Billboard` at `LOD3`). Leaves and `BarkMeet` are
   cut out at half their alpha (`MASK`, 0.5); nothing is blended.
+- **Light through the leaves**: `Leaves`, `Boughs` and `Billboard` say how much of the light that falls on one side comes out
+  of the other, and that it comes out yellower, in the words of a glTF extension that is still a draft,
+  `KHR_materials_diffuse_transmission`. It is named under `extensionsUsed` only, so a reader that does not know it leaves it
+  out and shows the rest. (`three.js` r187 keeps it unread in `material.userData.gltfExtensions`.)
 - **Pictures**: colour, normal, and for bark occlusion and roughness together. The bark's repeat.
   Each file holds all it needs, so `LOD1` brings the same pictures as `LOD0` again: in an engine give it the first's
   materials, and `LOD2` its bark, or they are kept in memory twice.

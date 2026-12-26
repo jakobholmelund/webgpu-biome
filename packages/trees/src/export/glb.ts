@@ -19,6 +19,12 @@ export interface GlbMaterial {
   /** Cut out where the picture's alpha is under this; left out, opaque. */
   alphaCutoff?: number;
   doubleSided?: boolean;
+  /**
+   * How much of the light it keeps goes through it to its other side, 0..1, and what its colour is multiplied by on the
+   * way: a leaf against the sun. Written as `KHR_materials_diffuse_transmission`, which a reader that does not know it
+   * leaves out.
+   */
+  through?: { share: number; tint: readonly [number, number, number] };
   /** The pictures run on past their edges (bark), or end there (an atlas). */
   repeat?: boolean;
 }
@@ -29,6 +35,8 @@ export interface GlbPrimitive {
   position: Float32Array;
   normal: Float32Array;
   uv: Float32Array;
+  /** Toward the picture's right, and which hand its up is on, four a vertex; left out, the reader works them out. */
+  tangent?: Float32Array;
   /** Linear colour the picture is multiplied by, 0..1, three a vertex. */
   color?: Float32Array;
   /** What the picture's alpha is multiplied by, 0..1, one a vertex (with `color`). */
@@ -61,6 +69,7 @@ export interface GlbScene {
 
 const FLOAT = 5126, UNSIGNED_BYTE = 5121, UNSIGNED_SHORT = 5123, UNSIGNED_INT = 5125;
 const ARRAY_BUFFER = 34962, ELEMENT_ARRAY_BUFFER = 34963;
+const THROUGH = "KHR_materials_diffuse_transmission";
 const LINEAR = 9729, LINEAR_MIPMAP_LINEAR = 9987, REPEAT = 10497, CLAMP = 33071;
 
 type Json = Record<string, unknown>;
@@ -107,6 +116,7 @@ export function writeGlb(scene: GlbScene): Uint8Array {
         NORMAL: accessor(p.normal, FLOAT, "VEC3", count, ARRAY_BUFFER),
         TEXCOORD_0: accessor(p.uv, FLOAT, "VEC2", count, ARRAY_BUFFER),
       };
+      if (p.tangent) attributes.TANGENT = accessor(p.tangent, FLOAT, "VEC4", count, ARRAY_BUFFER);
       if (p.uv1) attributes.TEXCOORD_1 = shares(p.uv1);
       if (p.uv2) attributes.TEXCOORD_2 = shares(p.uv2);
       if (p.color) {
@@ -151,6 +161,7 @@ export function writeGlb(scene: GlbScene): Uint8Array {
       ...(orm !== undefined ? { occlusionTexture: tex(orm) } : {}),
       ...(m.alphaCutoff !== undefined ? { alphaMode: "MASK", alphaCutoff: m.alphaCutoff } : {}),
       ...(m.doubleSided ? { doubleSided: true } : {}),
+      ...(m.through && m.baseColor !== undefined ? { extensions: { [THROUGH]: { diffuseTransmissionFactor: m.through.share, diffuseTransmissionColorFactor: [...m.through.tint], diffuseTransmissionColorTexture: tex(m.baseColor) } } } : {}),
     };
   });
 
@@ -160,9 +171,10 @@ export function writeGlb(scene: GlbScene): Uint8Array {
     nodes[0].extensions = { MSFT_lod: { ids: scene.levels.slice(1).map((_, i) => i + 1) } };
     if (scene.coverage) nodes[0].extras = { MSFT_screencoverage: scene.coverage };
   }
+  const extensionsUsed = [...(more ? ["MSFT_lod"] : []), ...(materials.some((m) => "extensions" in m) ? [THROUGH] : [])];
   const json: Json = {
     asset: { version: "2.0", generator: scene.generator ?? "webgpu-trees", ...(scene.extras ? { extras: scene.extras } : {}) },
-    ...(more ? { extensionsUsed: ["MSFT_lod"] } : {}),
+    ...(extensionsUsed.length ? { extensionsUsed } : {}),
     scene: 0,
     scenes: [{ name: scene.name, nodes: [0] }],
     nodes,

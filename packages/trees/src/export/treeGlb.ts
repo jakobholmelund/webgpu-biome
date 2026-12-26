@@ -311,16 +311,18 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const carded = levels.some((l) => l.leaves !== "mesh");
   const texture = options.leafTexture ?? 2048;
   const atlas = carded ? leafAtlas(near, leaf, texture) : null;
+  /** What a leaf lets through: warmer than it is from above, and a needle next to nothing. */
+  const letsThrough: GlbMaterial["through"] = { share: species.architecture === "conifer" ? 0.12 : 0.32, tint: [1, 1, 0.5] };
   let cardsAt = -1;
   if (atlas && sprays.length > 0) {
     drawn.set(materials.length, atlas.color);
-    materials.push({ name: "Leaves", baseColor: await picture("Leaves_color", atlas.color, "cutout"), normal: await picture("Leaves_normal", atlas.normal, "data"), roughness: 0.78, alphaCutoff: 0.5, doubleSided: !bothSides });
+    materials.push({ name: "Leaves", baseColor: await picture("Leaves_color", atlas.color, "cutout"), normal: await picture("Leaves_normal", atlas.normal, "data"), roughness: 0.78, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
     cardsAt = materials.length - 1;
   }
   let meshAt = -1;
   if (levels.some((l) => l.leaves === "mesh") && sprays.length > 0) {
     const p = tonedSheet(leaf);
-    materials.push({ name: "Leaf", baseColor: await picture("Leaf_color", p, "cutout"), roughness: 0.55, alphaCutoff: 0.4, doubleSided: true });
+    materials.push({ name: "Leaf", baseColor: await picture("Leaf_color", p, "cutout"), roughness: 0.55, alphaCutoff: 0.4, doubleSided: true, through: letsThrough });
     meshAt = materials.length - 1;
   }
 
@@ -344,7 +346,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
       const seen = trunkOf({ triangles: 60_000, thinnest: 0.015, wood: 0.15 });
       if (sprays.length > 0) seen.push(leafCards(sprayPlaces(tw, sprays, 12_000, near.length), atlas!, wind, 2, cardsAt, false));
       const b = billboard(seen, drawn, cardsAt, Math.min(1024, texture), materials.length, bothSides);
-      materials.push({ name: "Billboard", baseColor: await picture("Billboard_color", b.color, "cutout"), normal: await picture("Billboard_normal", b.normal, "data"), roughness: 0.8, alphaCutoff: 0.5, doubleSided: !bothSides });
+      materials.push({ name: "Billboard", baseColor: await picture("Billboard_color", b.color, "cutout"), normal: await picture("Billboard_normal", b.normal, "data"), roughness: 0.8, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
       nodes.push({ name: label, primitives: [b.primitive] });
       continue;
     }
