@@ -6,8 +6,8 @@ import { HERB_CELLS, type HerbCellName } from "./herbCells.ts";
 export type HerbTier = 0 | 1 | 2;
 export type V3 = [number, number, number];
 
-/** What a vertex is part of. Its light, its colour and when in the year it is there follow from this. */
-export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5 } as const;
+/** What a vertex is part of. Its light, its colour and when in the year it is there follow from this. (`seed`: like fruit, but only once the plant is turning.) */
+export const HERB_SHADE = { stem: 0, leaf: 1, flower: 2, heart: 3, fruit: 4, water: 5, seed: 6 } as const;
 /** How the card is set up from a vertex: as it stands, as a band that turns to the eye, as a card that turns about the vertical. */
 export const HERB_SETUP = { plain: 0, band: 1, card: 2 } as const;
 
