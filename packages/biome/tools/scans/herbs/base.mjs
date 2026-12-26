@@ -3,7 +3,6 @@
 // A piece: [name, raw picture, which part of it counted from the left ("all": everything in it), [x, y, w, h] on the sheet
 // (y from the top, sides powers of two), options]. `strip`: a stem, each row stretched to the full width, opaque.
 // `tint`: the picture came out darker or greyer than the plant in the open. `fill`: a skin to wrap round a body, no clear parts. `white`: a white flower, a last blush of the backdrop is taken out. `leafy`: a stem among leaves no redder than this many times its green. `cut`: [x0, y0, x1, y1] of the part to use, 0 to 1.
-// `grey`: a grey, dusty or violet thing, cut out by the backdrop's hue and not by how light it is (which takes a middling grey for something half clear); the number is how far its own colour leans to that hue, 0 to 1.
 export const SHEETS = {
   stems: [
     ["stemUmbel", "herb_stems", 0, [0, 0, 64, 512], { strip: true }],

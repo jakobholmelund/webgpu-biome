@@ -59,9 +59,9 @@ function cutout(name) {
     parts.push(box);
   }
   const most = Math.max(...parts.map((p) => p.size));
-  const cut = { W, buf, back, hues: {}, rgb, alpha, magenta: back[0] > 0.5, seen, Q, parts: parts.filter((p) => p.size > most * 0.12).sort((a, b) => a.x0 + a.x1 - b.x0 - b.x1), all: parts.filter((p) => p.size > 6) };
+  const cut = { W, rgb, alpha, magenta: back[0] > 0.5, seen, Q, parts: parts.filter((p) => p.size > most * 0.12).sort((a, b) => a.x0 + a.x1 - b.x0 - b.x1), all: parts.filter((p) => p.size > 6) };
   cutouts.set(name, cut);
-  return cut;
+  return Object.assign(cut, { buf, back, hues: {} });
 }
 
 /** The same cut by the backdrop's hue and not by its lightness, for a thing whose own colour leans `own` of the way (0 to 1) to that hue. */
@@ -78,16 +78,16 @@ function byHue(c, own) {
 
 /** One piece at its size on the sheet: linear colour spread out under the clear parts, and alpha. */
 function piece([name, raw, part, [, , w, h], opt]) {
-  const c = cutout(raw);
+  // (`grey`: a grey, dusty or violet thing is cut by the backdrop's hue; by its lightness a middling grey is taken for something half clear.)
+  const whole = cutout(raw), c = !whole || opt.grey === undefined ? whole : { ...whole, ...byHue(whole, opt.grey) };
   if (!c) return null;
   const { W, Q } = c, boxes = part === "all" ? c.all : [c.parts[part]];
   if (!boxes[0]) throw new Error(`${name}: ${raw} has ${c.parts.length} parts, no part ${part}`);
   const ids = new Set(boxes.map((b) => b.id));
   let x0 = Math.min(...boxes.map((b) => b.x0)) * 4 - 3, x1 = Math.max(...boxes.map((b) => b.x1)) * 4 + 7, y0 = Math.min(...boxes.map((b) => b.y0)) * 4 - 3, y1 = Math.max(...boxes.map((b) => b.y1)) * 4 + 7;
   if (opt.cut) { const [a, b, d, e] = opt.cut, bw = x1 - x0, bh = y1 - y0; x1 = x0 + d * bw; x0 += a * bw; y1 = y0 + e * bh; y0 += b * bh; }
-  const { alpha: clear, rgb: from } = opt.grey === undefined ? c : byHue(c, opt.grey);
   const mine = (x, y) => { const q = c.seen[Math.min(Q - 1, y >> 2) * Q + Math.min(Q - 1, x >> 2)]; return q === 0 || ids.has(q); };
-  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= W || !mine(x, y) ? 0 : clear[y * W + x]);
+  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= W || !mine(x, y) ? 0 : c.alpha[y * W + x]);
   // (A stem fills its strip: each row from its left side to its right.)
   const rows = [];
   if (opt.strip) {
@@ -103,16 +103,17 @@ function piece([name, raw, part, [, , w, h], opt]) {
       const y = Math.min(W - 1, Math.floor(y0 + v * (y1 - y0))), row = rows[y - Math.floor(y0)];
       const x = Math.floor(row ? row[0] + u * (row[1] - row[0]) : x0 + u * (x1 - x0)), a = row ? 1 : at(x, y), k = (y * W + x) * 3;
       if (a <= 0) continue;
-      r += from[k] * a; g += from[k + 1] * a; b += from[k + 2] * a; sum += a;
+      r += c.rgb[k] * a; g += c.rgb[k + 1] * a; b += c.rgb[k + 2] * a; sum += a;
     }
     const o = j * w + i;
     alpha[o] = opt.strip ? 1 : sum / (sub * sub);
     if (sum > 0) { rgb[o * 3] = r / sum; rgb[o * 3 + 1] = g / sum; rgb[o * 3 + 2] = b / sum; }
+    if (opt.grey !== undefined) continue; // (Cut by hue, it has none of its backdrop left.)
     // What the backdrop threw on it: pink from a magenta one, blue from a blue one.
-    if (c.magenta && opt.grey === undefined) { const spill = Math.max(0, Math.min(rgb[o * 3], rgb[o * 3 + 2]) - rgb[o * 3 + 1]); rgb[o * 3] -= spill; rgb[o * 3 + 2] -= spill; }
+    if (c.magenta) { const spill = Math.max(0, Math.min(rgb[o * 3], rgb[o * 3 + 2]) - rgb[o * 3 + 1]); rgb[o * 3] -= spill; rgb[o * 3 + 2] -= spill; }
     if (opt.leafy) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * opt.leafy);
     if (opt.white) rgb[o * 3] = Math.min(rgb[o * 3], rgb[o * 3 + 1] * 1.04);
-    if (!c.magenta && opt.grey === undefined) rgb[o * 3 + 2] = Math.min(rgb[o * 3 + 2], Math.max(rgb[o * 3], rgb[o * 3 + 1]));
+    if (!c.magenta) rgb[o * 3 + 2] = Math.min(rgb[o * 3 + 2], Math.max(rgb[o * 3], rgb[o * 3 + 1]));
   }
   const mean = [0, 0, 0], tint = opt.tint ?? [1, 1, 1];
   let area = 0;
