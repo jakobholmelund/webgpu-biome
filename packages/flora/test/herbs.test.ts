@@ -8,7 +8,11 @@ import { HERB_CELLS } from "../src/herbCells.ts";
 import { evalHerbYear } from "../src/herbLayer.ts";
 import { herbSheetLevels, planHerbAtlas } from "../src/herbScans.ts";
 import { growHerb, herbSheets } from "../src/herbs.ts";
-import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, checkFloraSpecies, scatterFlora } from "../src/index.ts";
+import { BASE_CELLS } from "../src/herbs/baseCells.ts";
+import { DRY_CELLS } from "../src/herbs/dryCells.ts";
+import { TROPIC_CELLS } from "../src/herbs/tropicCells.ts";
+import { WILD_CELLS } from "../src/herbs/wildCells.ts";
+import { ALL_FLORA_SPECIES, DRY_SPECIES, HERB_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, TROPIC_SPECIES, WILD_SPECIES, checkFloraSpecies, scatterFlora } from "../src/index.ts";
 
 const withHabit = [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES].filter((s) => s.habit);
 
@@ -18,8 +22,8 @@ test("every habit has a shipped species, and a species with a habit is a sound p
     assert.ok(sp, `no species grows as ${habit}`);
     assert.equal(checkFloraSpecies(sp), null);
   }
-  // (Hosts plant one of each of `ALL_FLORA_SPECIES`; the sixteen new ones are listed apart.)
-  assert.equal(HERB_FLORA_SPECIES.length, 16);
+  // (Hosts plant one of each of `ALL_FLORA_SPECIES`; those with pictures of their own are listed apart, group by group.)
+  assert.equal(HERB_FLORA_SPECIES.length, 16 + [DRY_SPECIES, TROPIC_SPECIES, WILD_SPECIES].reduce((n, g) => n + Object.keys(g).length, 0));
   assert.equal(ALL_FLORA_SPECIES.length + HERB_FLORA_SPECIES.length, Object.keys(FLORA_SPECIES).length);
   assert.match(checkFloraSpecies({ ...FLORA_SPECIES.cowParsley, habit: "oak" })!, /habit is not one of umbel/);
 });
@@ -53,13 +57,21 @@ test("each habit's shapes are whole, differ from plant to plant, and keep to the
 test("a set reads only the sheets its habits need, and every sheet is there and within its budget", () => {
   const umbel = planHerbAtlas(herbSheets("umbel"));
   assert.ok(umbel && herbSheets("umbel").length < new Set(Object.values(HERB_CELLS).map((c) => c.sheet)).size);
-  let sum = 0;
-  for (const sheet of new Set(Object.values(HERB_CELLS).map((c) => c.sheet))) for (const map of ["albedo", "normal"]) {
-    const size = statSync(new URL(`../src/assets/herb_${sheet}.${map}.avif`, import.meta.url)).size;
-    assert.ok(size > 500 && size < 200_000, `herb_${sheet}.${map}: ${size} bytes`);
-    sum += size;
+  // No two groups give a picture or a sheet the same name.
+  const groups = { base: BASE_CELLS, dry: DRY_CELLS, tropic: TROPIC_CELLS, wild: WILD_CELLS } as Record<string, Record<string, { sheet: string }>>;
+  const names = Object.values(groups).flatMap((g) => Object.keys(g)), sheets = Object.values(groups).flatMap((g) => [...new Set(Object.values(g).map((c) => c.sheet))]);
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(new Set(sheets).size, sheets.length);
+  assert.equal(Object.keys(HERB_CELLS).length, names.length);
+  for (const [group, cells] of Object.entries(groups)) {
+    let sum = 0;
+    for (const sheet of new Set(Object.values(cells).map((c) => c.sheet))) for (const map of ["albedo", "normal"]) {
+      const size = statSync(new URL(`../src/assets/herb_${sheet}.${map}.avif`, import.meta.url)).size;
+      assert.ok(size > 500 && size < 200_000, `herb_${sheet}.${map}: ${size} bytes`);
+      sum += size;
+    }
+    assert.ok(sum < 2_200_000, `the ${group} plants' pictures are ${sum} bytes`);
   }
-  assert.ok(sum < 2_200_000, `the herbs' pictures are ${sum} bytes`);
 });
 
 test("a fine flower head keeps its cover down the sheet's smaller copies", () => {

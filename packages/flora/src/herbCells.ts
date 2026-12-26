@@ -1,71 +1,15 @@
-// Written by packages/biome/tools/scans/herbs.mjs: where each picture lies on its 512 x 512 sheet (from the bottom left),
-// how wide the thing is for its height, and its mean colour (linear).
+// Where each picture of the plants with a habit lies, all groups together. The groups' own tables are written by
+// packages/biome/tools/scans/herbs.mjs.
+
+import { BASE_CELLS, BASE_SHEETS } from "./herbs/baseCells.ts";
+import { DRY_CELLS, DRY_SHEETS } from "./herbs/dryCells.ts";
+import { TROPIC_CELLS, TROPIC_SHEETS } from "./herbs/tropicCells.ts";
+import { WILD_CELLS, WILD_SHEETS } from "./herbs/wildCells.ts";
 
 export interface HerbCell { sheet: string; x: number; y: number; w: number; h: number; aspect: number; mean: readonly number[] }
+/** The addresses of a sheet's colour and of its bumps. */
+export type HerbSheetFiles = () => [string, string];
 
-export const HERB_CELLS = {
-  "stemUmbel": {"sheet":"stems","x":0,"y":0,"w":64,"h":512,"aspect":0.124,"mean":[0.241,0.2101,0.0758]},
-  "stemNettle": {"sheet":"stems","x":64,"y":0,"w":64,"h":512,"aspect":0.135,"mean":[0.0956,0.1497,0.0254]},
-  "stemCane": {"sheet":"stems","x":128,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.1522,0.0613,0.0365]},
-  "stemWood": {"sheet":"stems","x":192,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.2161,0.1684,0.0987]},
-  "leafIvyA": {"sheet":"stems","x":256,"y":256,"w":128,"h":256,"aspect":0.675,"mean":[0.0766,0.1214,0.0297]},
-  "leafIvyB": {"sheet":"stems","x":384,"y":256,"w":128,"h":256,"aspect":0.68,"mean":[0.0777,0.1201,0.0316]},
-  "leafRamsons": {"sheet":"stems","x":256,"y":0,"w":128,"h":256,"aspect":0.293,"mean":[0.0563,0.1002,0.0199]},
-  "leafSorrel": {"sheet":"stems","x":384,"y":128,"w":128,"h":128,"aspect":1.05,"mean":[0.0976,0.2868,0.0161]},
-  "leafAnemone": {"sheet":"stems","x":384,"y":0,"w":128,"h":128,"aspect":1.069,"mean":[0.1143,0.1824,0.0198]},
-  "umbelTop": {"sheet":"umbel","x":0,"y":256,"w":256,"h":256,"aspect":1.029,"mean":[0.3744,0.365,0.3069]},
-  "umbellet": {"sheet":"umbel","x":256,"y":256,"w":256,"h":256,"aspect":1.033,"mean":[0.5125,0.5048,0.4289]},
-  "umbelSide": {"sheet":"umbel","x":0,"y":0,"w":256,"h":256,"aspect":2.869,"mean":[0.3473,0.3421,0.2449]},
-  "leafUmbel": {"sheet":"umbel","x":256,"y":0,"w":256,"h":256,"aspect":0.742,"mean":[0.1315,0.1682,0.0375]},
-  "bladeIrisA": {"sheet":"iris","x":0,"y":0,"w":64,"h":512,"aspect":0.135,"mean":[0.1128,0.1876,0.0588]},
-  "bladeIrisB": {"sheet":"iris","x":64,"y":0,"w":64,"h":512,"aspect":0.128,"mean":[0.1284,0.1867,0.0667]},
-  "bladeIrisC": {"sheet":"iris","x":128,"y":0,"w":64,"h":512,"aspect":0.134,"mean":[0.1135,0.1854,0.0602]},
-  "bladeIrisD": {"sheet":"iris","x":192,"y":0,"w":64,"h":512,"aspect":0.138,"mean":[0.1061,0.1758,0.0604]},
-  "irisFall": {"sheet":"iris","x":256,"y":256,"w":256,"h":256,"aspect":0.663,"mean":[0.8318,0.5382,0.0614]},
-  "irisFlower": {"sheet":"iris","x":256,"y":0,"w":256,"h":256,"aspect":0.83,"mean":[0.5642,0.3712,0.0182]},
-  "bladeReedA": {"sheet":"reed","x":0,"y":0,"w":64,"h":512,"aspect":0.088,"mean":[0.1343,0.2105,0.075]},
-  "bladeReedB": {"sheet":"reed","x":64,"y":0,"w":64,"h":512,"aspect":0.088,"mean":[0.1356,0.2065,0.0727]},
-  "bladeReedC": {"sheet":"reed","x":128,"y":0,"w":64,"h":512,"aspect":0.092,"mean":[0.212,0.273,0.0813]},
-  "bladeReedD": {"sheet":"reed","x":192,"y":0,"w":64,"h":512,"aspect":0.088,"mean":[0.136,0.2058,0.0721]},
-  "reedHead": {"sheet":"reed","x":256,"y":0,"w":128,"h":512,"aspect":0.127,"mean":[0.1875,0.1284,0.0399]},
-  "reedSide": {"sheet":"reed","x":384,"y":0,"w":64,"h":512,"aspect":0.127,"mean":[0.1191,0.0634,0.0213]},
-  "leafFoxglove": {"sheet":"foxglove","x":0,"y":256,"w":128,"h":256,"aspect":0.495,"mean":[0.108,0.1711,0.0513]},
-  "foxgloveMouth": {"sheet":"foxglove","x":0,"y":128,"w":128,"h":128,"aspect":0.984,"mean":[0.4291,0.1431,0.3118]},
-  "foxgloveSpire": {"sheet":"foxglove","x":128,"y":0,"w":128,"h":512,"aspect":0.323,"mean":[0.2893,0.1563,0.1971]},
-  "foxgloveBell": {"sheet":"foxglove","x":256,"y":0,"w":256,"h":512,"aspect":0.394,"mean":[0.4981,0.2199,0.422]},
-  "leafletBrambleA": {"sheet":"bramble","x":0,"y":256,"w":128,"h":256,"aspect":0.594,"mean":[0.0777,0.1194,0.0245]},
-  "leafletBrambleB": {"sheet":"bramble","x":128,"y":256,"w":128,"h":256,"aspect":0.584,"mean":[0.0786,0.1188,0.0272]},
-  "leafletBrambleC": {"sheet":"bramble","x":256,"y":256,"w":128,"h":256,"aspect":0.62,"mean":[0.0895,0.1271,0.023]},
-  "brambleSpray": {"sheet":"bramble","x":384,"y":256,"w":128,"h":256,"aspect":0.761,"mean":[0.076,0.1164,0.0233]},
-  "brambleFlower": {"sheet":"bramble","x":0,"y":0,"w":256,"h":256,"aspect":1.02,"mean":[0.5853,0.5619,0.5268]},
-  "brambleBerries": {"sheet":"bramble","x":256,"y":0,"w":256,"h":256,"aspect":0.667,"mean":[0.2204,0.1197,0.0467]},
-  "lilyPad": {"sheet":"lily","x":0,"y":0,"w":512,"h":512,"aspect":0.981,"mean":[0.0804,0.1318,0.0354]},
-  "lilyFlower": {"sheet":"lilyFlower","x":0,"y":256,"w":256,"h":256,"aspect":0.996,"mean":[0.6335,0.5553,0.4464]},
-  "lilyPetal": {"sheet":"lilyFlower","x":256,"y":256,"w":128,"h":256,"aspect":0.404,"mean":[0.6736,0.6515,0.6278]},
-  "lilyHeart": {"sheet":"lilyFlower","x":384,"y":384,"w":128,"h":128,"aspect":0.996,"mean":[0.7821,0.459,0.1117]},
-  "leafNettleA": {"sheet":"nettle","x":0,"y":256,"w":256,"h":256,"aspect":0.486,"mean":[0.0988,0.1569,0.0332]},
-  "leafNettleB": {"sheet":"nettle","x":256,"y":256,"w":256,"h":256,"aspect":0.499,"mean":[0.0994,0.1583,0.034]},
-  "nettleTassel": {"sheet":"nettle","x":0,"y":0,"w":256,"h":256,"aspect":0.24,"mean":[0.2007,0.2284,0.0878]},
-  "nettleSide": {"sheet":"nettle","x":256,"y":0,"w":128,"h":256,"aspect":0.685,"mean":[0.0894,0.1368,0.0366]},
-  "leafClover": {"sheet":"floor","x":0,"y":256,"w":256,"h":256,"aspect":1.153,"mean":[0.1001,0.1852,0.0197]},
-  "cloverFlower": {"sheet":"floor","x":256,"y":256,"w":128,"h":256,"aspect":0.752,"mean":[0.4669,0.4115,0.2719]},
-  "leafMercuryA": {"sheet":"floor","x":0,"y":0,"w":128,"h":256,"aspect":0.419,"mean":[0.1277,0.2035,0.0321]},
-  "leafMercuryB": {"sheet":"floor","x":128,"y":0,"w":128,"h":256,"aspect":0.433,"mean":[0.1254,0.2035,0.0319]},
-  "leafHazelA": {"sheet":"shrub","x":0,"y":256,"w":128,"h":256,"aspect":0.714,"mean":[0.1166,0.1657,0.0311]},
-  "leafHazelB": {"sheet":"shrub","x":128,"y":256,"w":128,"h":256,"aspect":0.722,"mean":[0.1384,0.1756,0.0399]},
-  "hazelSpray": {"sheet":"shrub","x":256,"y":256,"w":256,"h":256,"aspect":0.606,"mean":[0.1239,0.1692,0.0291]},
-  "leafRose": {"sheet":"shrub","x":0,"y":0,"w":128,"h":256,"aspect":0.615,"mean":[0.111,0.1683,0.0337]},
-  "roseFlower": {"sheet":"shrub","x":256,"y":0,"w":256,"h":256,"aspect":1.02,"mean":[0.6407,0.4616,0.5307]},
-  "daisyFlower": {"sheet":"meadow","x":0,"y":256,"w":256,"h":256,"aspect":0.995,"mean":[0.6784,0.6297,0.5751]},
-  "campionFlower": {"sheet":"meadow","x":256,"y":384,"w":128,"h":128,"aspect":1.027,"mean":[0.5714,0.2015,0.446]},
-  "leafDaisyA": {"sheet":"meadow","x":384,"y":256,"w":64,"h":256,"aspect":0.35,"mean":[0.1083,0.1571,0.0243]},
-  "leafDaisyB": {"sheet":"meadow","x":448,"y":256,"w":64,"h":256,"aspect":0.333,"mean":[0.1047,0.1579,0.0274]},
-  "meadowsweet": {"sheet":"meadow","x":0,"y":0,"w":256,"h":256,"aspect":0.761,"mean":[0.3917,0.3786,0.2599]},
-  "thistleHead": {"sheet":"meadow","x":256,"y":256,"w":128,"h":128,"aspect":0.666,"mean":[0.2235,0.1432,0.1689]},
-  "leafThistle": {"sheet":"meadow","x":256,"y":0,"w":256,"h":256,"aspect":0.599,"mean":[0.1127,0.145,0.0397]},
-  "dockSpike": {"sheet":"dock","x":0,"y":0,"w":128,"h":512,"aspect":0.293,"mean":[0.2261,0.0757,0.0341]},
-  "leafDock": {"sheet":"dock","x":128,"y":0,"w":256,"h":512,"aspect":0.568,"mean":[0.1036,0.1698,0.0314]},
-  "roseSpray": {"sheet":"shrub","x":128,"y":0,"w":128,"h":256,"aspect":0.662,"mean":[0.0987,0.1642,0.0305]},
-} as const satisfies Record<string, HerbCell>;
-
+export const HERB_CELLS = { ...BASE_CELLS, ...DRY_CELLS, ...TROPIC_CELLS, ...WILD_CELLS };
 export type HerbCellName = keyof typeof HERB_CELLS;
+export const HERB_SHEETS: Readonly<Record<string, HerbSheetFiles>> = { ...BASE_SHEETS, ...DRY_SHEETS, ...TROPIC_SHEETS, ...WILD_SHEETS };

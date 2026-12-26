@@ -63,6 +63,9 @@ export {
   type SeasonMode,
   evalFloraSeason,
 } from "./species.ts";
+export { DRY_HABITS, DRY_SPECIES } from "./herbs/drySpecies.ts";
+export { TROPIC_HABITS, TROPIC_SPECIES } from "./herbs/tropicSpecies.ts";
+export { WILD_HABITS, WILD_SPECIES } from "./herbs/wildSpecies.ts";
 export {
   FLORA_PRESETS,
   FLORA_QUALITY_TIERS,

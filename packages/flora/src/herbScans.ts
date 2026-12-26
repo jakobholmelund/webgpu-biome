@@ -4,7 +4,7 @@
 
 import * as THREE from "three/webgpu";
 import type { FloraScanResolution } from "./atlas.ts";
-import { HERB_CELLS, type HerbCell } from "./herbCells.ts";
+import { HERB_CELLS, HERB_SHEETS, type HerbCell } from "./herbCells.ts";
 import { freedOnceUploaded } from "./release.ts";
 
 const SHEET = 512;
@@ -21,24 +21,10 @@ export function planHerbAtlas(sheets: readonly string[]): HerbAtlasPlan {
 
 export interface HerbAtlas { albedo: THREE.DataTexture; normal: THREE.DataTexture; release(): void }
 
-/** (One line a file: a bundler follows only addresses it can read here.) */
 function urls(sheet: string): [string, string] {
-  switch (sheet) {
-    case "stems": return [new URL("./assets/herb_stems.albedo.avif", import.meta.url).href, new URL("./assets/herb_stems.normal.avif", import.meta.url).href];
-    case "umbel": return [new URL("./assets/herb_umbel.albedo.avif", import.meta.url).href, new URL("./assets/herb_umbel.normal.avif", import.meta.url).href];
-    case "iris": return [new URL("./assets/herb_iris.albedo.avif", import.meta.url).href, new URL("./assets/herb_iris.normal.avif", import.meta.url).href];
-    case "reed": return [new URL("./assets/herb_reed.albedo.avif", import.meta.url).href, new URL("./assets/herb_reed.normal.avif", import.meta.url).href];
-    case "nettle": return [new URL("./assets/herb_nettle.albedo.avif", import.meta.url).href, new URL("./assets/herb_nettle.normal.avif", import.meta.url).href];
-    case "foxglove": return [new URL("./assets/herb_foxglove.albedo.avif", import.meta.url).href, new URL("./assets/herb_foxglove.normal.avif", import.meta.url).href];
-    case "bramble": return [new URL("./assets/herb_bramble.albedo.avif", import.meta.url).href, new URL("./assets/herb_bramble.normal.avif", import.meta.url).href];
-    case "lily": return [new URL("./assets/herb_lily.albedo.avif", import.meta.url).href, new URL("./assets/herb_lily.normal.avif", import.meta.url).href];
-    case "lilyFlower": return [new URL("./assets/herb_lilyFlower.albedo.avif", import.meta.url).href, new URL("./assets/herb_lilyFlower.normal.avif", import.meta.url).href];
-    case "floor": return [new URL("./assets/herb_floor.albedo.avif", import.meta.url).href, new URL("./assets/herb_floor.normal.avif", import.meta.url).href];
-    case "shrub": return [new URL("./assets/herb_shrub.albedo.avif", import.meta.url).href, new URL("./assets/herb_shrub.normal.avif", import.meta.url).href];
-    case "meadow": return [new URL("./assets/herb_meadow.albedo.avif", import.meta.url).href, new URL("./assets/herb_meadow.normal.avif", import.meta.url).href];
-    case "dock": return [new URL("./assets/herb_dock.albedo.avif", import.meta.url).href, new URL("./assets/herb_dock.normal.avif", import.meta.url).href];
-    default: throw new Error(`no herb sheet "${sheet}"`);
-  }
+  const files = HERB_SHEETS[sheet];
+  if (!files) throw new Error(`no herb sheet "${sheet}"`);
+  return files();
 }
 
 const cellsOf = (sheet: string): HerbCell[] => (Object.values(HERB_CELLS) as HerbCell[]).filter((c) => c.sheet === sheet);

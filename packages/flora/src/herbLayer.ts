@@ -17,7 +17,7 @@ import { HERB_SHADE, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
 import { type HerbAtlas, acquireHerbAtlas, placeholderHerbAtlas, planHerbAtlas } from "./herbScans.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
-import { FLORA_ARCHETYPES, FLORA_SPECIES, type FloraHabit, type FloraSpecies, MAX_FLORA_SPECIES, evalFloraSeason } from "./species.ts";
+import { FLORA_ARCHETYPES, FLORA_SPECIES, type FloraHabit, type FloraSpecies, MAX_FLORA_SPECIES, WOODY_HABITS, evalFloraSeason } from "./species.ts";
 import { FLORA_WIND_PRESETS, evalGustEnvelopeGpu, evalWorldGustPhaseGpu, rotateByBendVecGpu } from "./wind.ts";
 
 type Float = THREE.Node<"float">;
@@ -67,15 +67,12 @@ export interface HerbLayer {
 const TIERS = 3;
 /** Shapes grown of each kind. */
 export const HERB_VARIANTS = 4;
-/** The canes and trunks of these stay through the winter; only their leaves go. */
-const WOODY: ReadonlySet<FloraHabit> = new Set(["bramble", "hazel", "rose"]);
-
 /** The species a habit's photographs and sizes were made for: the shipped one. */
 const HABIT_MODEL = new Map<FloraHabit, FloraSpecies>((Object.values(FLORA_SPECIES) as FloraSpecies[]).filter((s) => s.habit).map((s) => [s.habit!, s]));
 
 /** What there is of a herb on a day: how far it has grown, and the shares of its leaves, flowers and fruit; how yellow it is. */
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
-  const s = evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY.has(sp.habit);
+  const s = evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
   const fruit = sp.season === "evergreen" ? 0 : Math.max(s.bloom, s.autumn > 0 && day > 200 ? 1 : 0);
   if (!woody) return { scale: s.scale, leaf: 1, bloom: s.bloom, fruit, autumn: s.autumn };
   const grown = Math.min(1, Math.max(0, (s.scale - 0.4) / 0.55));
@@ -376,7 +373,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         if (!sp.habit) return;
         const y = evalHerbYear(sp, day), on = visible[sp.archetype];
         yearRow[i].set(y.scale, y.leaf, sp.accentShare > 0 ? y.bloom : 0, y.fruit);
-        tellRow[i].set(y.autumn, on ? 1 : 0, sp.maxRange, sp.habit && WOODY.has(sp.habit) ? 4.5 : 2.5);
+        tellRow[i].set(y.autumn, on ? 1 : 0, sp.maxRange, sp.habit && WOODY_HABITS.has(sp.habit) ? 4.5 : 2.5);
         any ||= on;
       });
       uYear.needsUpdate = true; uTell.needsUpdate = true;

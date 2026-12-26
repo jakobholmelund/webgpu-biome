@@ -1,5 +1,9 @@
-// Declarative species table and seasonal phenology curves for `src/flora/`.
-// Imports nothing outside itself so `src/flora/` stays cleanly extractable to `webgpu-flora`.
+// Declarative species table and seasonal phenology curves. The plants of three groups (dry lands, the tropics, wild
+// flowers) have lists of their own in `herbs/`, and are part of the one table here.
+
+import { DRY_HABITS, DRY_SPECIES, DRY_WOODY } from "./herbs/drySpecies.ts";
+import { TROPIC_HABITS, TROPIC_SPECIES, TROPIC_WOODY } from "./herbs/tropicSpecies.ts";
+import { WILD_HABITS, WILD_SPECIES, WILD_WOODY } from "./herbs/wildSpecies.ts";
 
 export type FloraArchetype = "cushion" | "rosette" | "forb" | "fungi" | "deadwood" | "bracket" | "epiphyte";
 export const FLORA_ARCHETYPES: readonly FloraArchetype[] = ["cushion", "rosette", "forb", "fungi", "deadwood", "bracket", "epiphyte"];
@@ -27,11 +31,14 @@ export const SEASON_CODE: Record<SeasonMode, number> = {
  * photographs. A species with a habit is drawn by it, whatever its archetype; its colours recolour the photographs
  * (a species in the habit's own colours, those of the shipped one, has them as they were taken).
  */
-export const FLORA_HABITS = [
+const BASE_HABITS = [
   "umbel", "iris", "reed", "nettle", "spire", "bramble", "lily", "ivyCarpet", "mercury", "clover", "hazel", "rose",
   "daisy", "campion", "meadowsweet", "thistle", "dock",
 ] as const;
-export type FloraHabit = (typeof FLORA_HABITS)[number];
+export type FloraHabit = (typeof BASE_HABITS)[number] | keyof typeof DRY_HABITS | keyof typeof TROPIC_HABITS | keyof typeof WILD_HABITS;
+export const FLORA_HABITS: readonly FloraHabit[] = [...BASE_HABITS, ...(Object.keys({ ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS }) as FloraHabit[])];
+/** The canes, trunks and stems of these stay through the winter; only their leaves go. */
+export const WOODY_HABITS: ReadonlySet<FloraHabit> = new Set<FloraHabit>(["bramble", "hazel", "rose", ...DRY_WOODY, ...TROPIC_WOODY, ...WILD_WOODY]);
 
 export interface FloraSpecies {
   id: string;
@@ -949,6 +956,9 @@ export const FLORA_SPECIES = {
     maxRange: 90,
     habit: "dock",
   },
+  ...DRY_SPECIES,
+  ...TROPIC_SPECIES,
+  ...WILD_SPECIES,
 } satisfies Record<string, FloraSpecies>;
 
 const shipped: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
