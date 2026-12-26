@@ -104,9 +104,10 @@ export function plant(landAt: (x: number, z: number) => number, range: Range): P
 }
 
 // ---- Rock ----
-const COAST = SCANNED_COAST as Readonly<Record<string, ScannedAsset>>, has = (...names: string[]) => names.map((n) => COAST[n]).filter((a) => a !== undefined);
-const GREY = [SCANNED.boulderErratic, SCANNED.boulderRugged, SCANNED.stoneAngular, SCANNED.stoneRound, ...has("limestoneBoulder", "graniteTor")], FLAT = [SCANNED.stoneSlab, SCANNED.outcropSlabs, ...has("limestonePavement")];
-const SMALL = [SCANNED.stoneRound, SCANNED.stoneAngular, ...has("limestoneRubble")], PEBBLES = [SCANNED.cobbles, SCANNED.pebbles, ...has("beachStones", "beachCobbles")], STACKS = has("limestoneStack", "slateStack", "graniteTor");
+// Limestone country, with a granite boulder here and there that the ice brought from elsewhere.
+const { limestoneBoulder, limestonePavement, limestoneRubble, limestoneStack } = SCANNED_COAST, S = SCANNED;
+const GREY: ScannedAsset[] = [limestoneBoulder, limestoneBoulder, S.boulderErratic, S.stoneAngular, S.stoneRound], FLAT: ScannedAsset[] = [limestonePavement, S.stoneSlab];
+const SMALL: ScannedAsset[] = [limestoneRubble, S.stoneRound, S.stoneAngular], PEBBLES: ScannedAsset[] = [S.cobbles, S.pebbles], STACKS: ScannedAsset[] = [limestoneStack];
 const ASSETS = [...new Set([...GREY, ...FLAT, ...SMALL, ...PEBBLES, ...STACKS])];
 
 function layStones(site: { nearTrunk(x: number, z: number, r: number): boolean }): ScannedPlacement[] {
@@ -116,7 +117,7 @@ function layStones(site: { nearTrunk(x: number, z: number, r: number): boolean }
   all.push(...strewScanned({ ...area, spacing: 3.4, seed: 5, at: (x, z, roll) => {
     const head = Math.max(bump(x, z, -38, nearShore(-38) - 1, 11, 9), bump(x, z, 43, nearShore(43) - 2, 9, 8));
     if (head < 0.3 || inland(x, z) < -7 || roll() > 0.35 + 0.65 * head) return null;
-    const main = STACKS.length && head > 0.6 && roll() < 0.3 ? pick(STACKS, roll) : roll() < 0.3 ? pick(FLAT, roll) : pick(GREY, roll);
+    const main = head > 0.6 && roll() < 0.3 ? pick(STACKS, roll) : roll() < 0.3 ? pick(FLAT, roll) : pick(GREY, roll);
     return scannedGroup({ x, z, main, scale: 0.7 + 1.5 * head * roll(), moss: 0.4, beside: SMALL, crumbs: PEBBLES, count: [1 + Math.floor(roll() * 3), 2], roll });
   } }));
   // Along the edge of the water, some in it.
@@ -237,7 +238,7 @@ export const LAKE: Place = {
   opens: { clock: 8.6, date: 168 },
   day: [4.4, 21.9],
   year: [128, 262],
-  clouds: { cover: 0.46, seed: 24 },
+  clouds: { cover: 0.5, seed: 388 },
   wind: new THREE.Vector3(0.9, 0.4, 2),
   views: [[9, 19, -12, -40, -1], [-8, 1, -60, -60, 1], [22, -3, -30, -40, 0], [-30, 16, 20, -30, -2], [40, 26, -20, 0, -4], [2, 62, 0, 0, 1]],
   heightAt,
