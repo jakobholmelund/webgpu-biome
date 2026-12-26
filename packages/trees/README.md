@@ -1860,7 +1860,17 @@ above), so none is left out for that. So:
   and half way to its sides at its edges, so it is lit as a round twig. Where
   a tube thins into a twig it is closed with its tip and the ribbon starts
   there; a ribbon ends in a point. A twig's rings come every 20 degrees of
-  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes.
+  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes,
+  but for a Cambium tree's thinner limbs.
+- **A Cambium tree's mid wood is lean** (`TierShape.lean`, `leanRings`). It is
+  grown with a node every few decimetres, and each had its ring, a pixel or
+  two from the next: some 3,000 triangles a tree in a mixed wood, three times
+  another grower's. A limb now keeps the fewest of its own rings that hold
+  both its sides within 0.0014 of the tree's height of where all of them put
+  it (under a pixel on a tree 640 tall), no two further apart than a fifth of
+  that height. Limbs under 0.006 of it in radius are ribbons, thicker ones
+  tubes of five sides, and of seven from 0.014. Every branch is still drawn:
+  one left out shows on a bare tree. That leaves about 1,100 of the 3,000.
 - **The near wood is in bands by thickness** (`WOOD_BANDS`: 16 mm and up,
   6 to 16, under 6, as grown), each variant's triangles laid out thickest
   first and its vertices in the order they are first used. The cull pass puts

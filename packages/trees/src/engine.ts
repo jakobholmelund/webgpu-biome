@@ -5953,10 +5953,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       return vec4(mix(woodAndMoss, vLichen.xyz, lichenHere.mul(0.75)), 1);
     })();
 
+  // (A Cambium tree's thin branches are ribbons at middle distance too: geometry.ts `TierShape.lean`.)
+  const midRibbons = grown.some((tree) => tree.cambium);
   /** The wood of tier `t`, drawn for the trees on list `list` (or split foot lists with `withFoot = true`). */
-  const scaffoldWood = grown.some(tree => tree.cambium?.scaffold);
   const woodMaterial = (t: number, list: number | UInt = t, withFoot = false) => {
-    const ribbons = t === 0 || (t === 1 && scaffoldWood);
+    const ribbons = t === 0 || (t === 1 && midRibbons);
     const m = new THREE.MeshBasicNodeMaterial({ side: ribbons ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
     const aRadial = attribute<"vec4">("aRadial", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
