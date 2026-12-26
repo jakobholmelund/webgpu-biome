@@ -21,6 +21,10 @@ export interface ScannedAsset {
   readonly stuff: "stone" | "wood";
   /** How gladly moss takes to it, times the host's own. */
   readonly moss: number;
+  /** How much of the fine grain that is laid on close by it takes; 1 where it is left out. */
+  readonly grain?: number;
+  /** How glassy its skin is, 0 (left out) .. 1. */
+  readonly shine?: number;
   readonly mesh: string;
   /** Half the side of the cube its corners are counted in (m). */
   readonly size: number;

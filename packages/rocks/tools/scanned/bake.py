@@ -542,12 +542,13 @@ def make(sheet, sheets=None):
         s = source()
         high = s["high"]
         print(f"  from {len(high.t)} triangles, {np.round(np.ptp(high.p, 0), 2)} m, seat at {-high.p[:, 2].min():.2f} m", flush=True)
-        low = Tri(high.p, high.t, high.uv if s.get("mapped") else None)
+        base = getattr(high, "cage", high)
+        low = Tri(base.p, base.t, base.uv if s.get("mapped") else None)
         low = fewer(low, levels[0])
         if not s.get("mapped"): low = low.largest(0.0004)
         if s.get("mapped"): pass
         elif s.get("whole"):
-            low = unwrap_whole(low)
+            low = (s["whole"] if callable(s["whole"]) else unwrap_whole)(low)
         else: low = unwrap(low, shrink_below=0.02, **how)
         w, h = round(rect[2] * side), round(rect[3] * side)
         r = bake(high, low, w, h, reach, far=0.45, scan=s.get("scan"))
@@ -569,14 +570,14 @@ def make(sheet, sheets=None):
         more[y0:y0 + h, x0:x0 + w, 0], more[y0:y0 + h, x0:x0 + w, 1] = a, g
         ladder = [low]
         for k in levels[1:]: ladder.append(fewer(ladder[-1], k))
-        off = [apart(high, m) for m in ladder]
+        off = [apart(base, m) for m in ladder]
         data, size, counts = pack_mesh(ladder, a, rect)
         open(os.path.join(OUT, name + ".mesh"), "wb").write(data)
         radius, grid = top_grid(ladder[1])
         foot = high.p[np.abs(high.p[:, 2]) < 0.06 + 0.04 * np.ptp(high.p[:, 2])]
         rows.append(dict(name=name, sheet=sheet, stuff=s.get("stuff", "stone"), size=round(size, 5), levels=[dict(vertices=v, corners=i, off=round(o, 5)) for (v, i), o in zip(counts, off)],
             bounds=dict(radius=round(float(np.hypot(high.p[:, 0], high.p[:, 1]).max()), 3), top=round(float(high.p[:, 2].max()), 3), under=round(float(-high.p[:, 2].min()), 3), foot=round(float(np.percentile(np.hypot(foot[:, 0], foot[:, 1]), 90)), 3)),
-            top=dict(half=round(float(radius), 4), cells=grid.shape[0], step=0.02, values=np.clip(np.round(grid / 0.02), 0, 255).astype(int).ravel().tolist()), credit=s["credit"], moss=s.get("wear", 1.0)))
+            top=dict(half=round(float(radius), 4), cells=grid.shape[0], step=0.02, values=np.clip(np.round(grid / 0.02), 0, 255).astype(int).ravel().tolist()), credit=s["credit"], moss=s.get("wear", 1.0), **{k: s[k] for k in ("grain", "shine") if k in s}))
         print(f"  levels {[len(m.t) for m in ladder]}, off by {[f'{o * 1000:.1f}' for o in off]} mm, {len(data) // 1024} KB", flush=True)
     png(f"{WORK}/{sheet}.colour.png", to_srgb(colour)); png(f"{WORK}/{sheet}.normal.png", normal * 0.5 + 0.5)
     k = np.stack([more[..., i] for i in range(3)], -1).reshape(side // 2, 2, side // 2, 2, 3).mean((1, 3))
