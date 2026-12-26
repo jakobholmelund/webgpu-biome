@@ -301,6 +301,7 @@ def boxes(m, of, corners):
         c, mid = len(hull), q[hull].mean(0); foot = [low[np.linalg.norm(q[low] - q[v] - 0.05 * unit(q[v] - mid), axis=1).argmin()] for v in hull]; b = sum(map(len, p))
         p.append(m.p[[*hull, *foot]]); uv.append(at[[*hull, *foot]])
         t += [(b, b + a, b + a + 1) for a in range(1, c - 1)] + [x for a in range(c) for x in ((b + a, b + c + a, b + c + (a + 1) % c), (b + a, b + c + (a + 1) % c, b + (a + 1) % c))]
+    if not p: return None
     t = np.array(t); return Tri(np.concatenate(p), t, np.concatenate(uv)[t])
 def sound(m):
     """Without triangles that have no surface, or lie back to back: a corner of only such ones faces no way at all."""
@@ -377,7 +378,7 @@ def fewer_(m, n):
     """As `fewer`, but each level is cut down from the first, not from the one before it (which loses the shape much sooner), in two or three ways, and the one that stays nearest is kept."""
     if m.uv is None: return sound(fewer(untied(fewer(doubles.get(id(m.t), (0, m))[1], n)), n))
     m = firsts.get(id(m.t), (0, m))[1]; of = pieces(m); k = of.max() + 1; ways = [fewer(m, n), fewer(untied(fewer(m, min(len(m.t), round(2.5 * n)))), n)]
-    if k > 5 and 13 * k <= n < 40 * k: ways.append(boxes(m, of, round((n / k + 2) / 3)))
+    if k > 5 and 13 * k <= n < 40 * k and (b := boxes(m, of, round((n / k + 2) / 3))): ways.append(b)
     out = sound(min(ways, key=lambda w: (max(len(w.t), 1.03 * n), apart_over(m, w)))); firsts[id(out.t)] = out.t, m; return out
 bake_module.fewer = fewer_
 

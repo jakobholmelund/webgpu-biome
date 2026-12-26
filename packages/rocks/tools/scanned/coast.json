@@ -1866,17 +1866,17 @@
   "size": 3.4006,
   "levels": [
    {
-    "vertices": 7793,
+    "vertices": 7826,
     "corners": 38958,
     "off": 0.00494
    },
    {
-    "vertices": 2775,
+    "vertices": 2794,
     "corners": 12000,
     "off": 0.01224
    },
    {
-    "vertices": 902,
+    "vertices": 909,
     "corners": 3000,
     "off": 0.02791
    },
@@ -3105,24 +3105,24 @@
   "size": 0.37207,
   "levels": [
    {
-    "vertices": 1988,
-    "corners": 10800,
-    "off": 0.00108
+    "vertices": 2134,
+    "corners": 10581,
+    "off": 0.00111
    },
    {
-    "vertices": 808,
-    "corners": 3897,
-    "off": 0.00212
+    "vertices": 941,
+    "corners": 3900,
+    "off": 0.0022
    },
    {
-    "vertices": 293,
+    "vertices": 375,
     "corners": 1200,
-    "off": 0.00706
+    "off": 0.00868
    },
    {
-    "vertices": 101,
+    "vertices": 137,
     "corners": 327,
-    "off": 0.05696
+    "off": 0.08795
    }
   ],
   "bounds": {
@@ -3222,7 +3222,7 @@
     0,
     0,
     2,
-    0,
+    1,
     0,
     0,
     0,
@@ -3415,7 +3415,7 @@
     0,
     0,
     0,
-    2,
+    1,
     1,
     1,
     1,
@@ -3725,24 +3725,24 @@
   "size": 0.49578,
   "levels": [
    {
-    "vertices": 2315,
-    "corners": 12600,
-    "off": 0.00129
+    "vertices": 2349,
+    "corners": 12540,
+    "off": 0.0013
    },
    {
-    "vertices": 950,
-    "corners": 4500,
-    "off": 0.00332
+    "vertices": 975,
+    "corners": 4497,
+    "off": 0.00337
    },
    {
-    "vertices": 348,
+    "vertices": 361,
     "corners": 1347,
-    "off": 0.01223
+    "off": 0.01291
    },
    {
-    "vertices": 140,
-    "corners": 390,
-    "off": 0.04949
+    "vertices": 155,
+    "corners": 387,
+    "off": 0.04751
    }
   ],
   "bounds": {
@@ -3793,7 +3793,7 @@
     3,
     3,
     2,
-    4,
+    3,
     4,
     4,
     3,
