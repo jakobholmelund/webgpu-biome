@@ -93,7 +93,15 @@ To rebuild the scans from their raw inputs, run `node packages/biome/tools/scans
 
 ## Scanned rocks and dead wood
 
-`webgpu-rocks/scanned` is a second way to put stone in a scene, for pictures taken from a metre away: boulders, bedrock, cobbles, fallen trunks, a snag, a stump and broken branches, from two photo scans and from models with skins made from AI-generated pictures. It is a subpath of its own, so a page that does not import it ships none of its pictures.
+`webgpu-rocks/scanned` is a second way to put stone in a scene, for pictures taken from a metre away: 41 things in three sets, two of them photo scans, the others modelled here with skins made from AI-generated pictures. It is a subpath of its own, so a page that does not import it ships none of its pictures.
+
+| Set | What is in it |
+| --- | --- |
+| `SCANNED` (16) | The woods. Stones: `boulderErratic`, `boulderRugged`, `boulderSplit`, `outcropSlabs`, `stoneAngular`, `stoneRound`, `stoneSlab`, `stoneTall`, `cobbles`, `pebbles`. Dead wood: `trunkDown`, `fallenLog`, `snag`, `stump`, `branchForked`, `branchShort` |
+| `SCANNED_DESERT` (13) | Red sandstone: `sandstoneHoodoo` (a balanced rock, 3.7 m), `sandstoneLedge`, `sandstoneBoulder`, `sandstoneBlock`, `sandstoneStone`, `sandstoneSlabs`, `sandstoneRubble`. What volcanoes leave: `basaltColumns` (3.2 m), `basaltColumnFallen`, `lavaBlock`, `lavaRope`, `lavaCinders`, `obsidianChunk` |
+| `SCANNED_COAST` (12) | Limestone and chalk: `limestoneStack` (2.7 m), `limestoneBoulder`, `limestonePavement`, `limestoneRubble`, `chalkBlock`. Granite and slate: `graniteTor` (3.4 m), `slateOutcrop`, `slateStack`, `slateChips`. The shore: `seaBoulder`, `seaCobbles`, `flints` |
+
+Take from all three at will, up to 24 kinds in one `createScannedRocks`. Moss belongs in the woods and on limestone; sandstone wants none and hardly any lichen (0 to 0.1), basalt a little lichen (0.15 to 0.4), and the shore looks best wet (`wetness: 0.9`).
 
 ```ts
 import { SCANNED, createScannedCollider, createScannedRocks, packScannedRocks, scannedGroup, dice } from "webgpu-rocks/scanned";
