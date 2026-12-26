@@ -7,6 +7,7 @@ export const COAST_SHEETS = {
   coastPavement: { name: "coastPavement", colour: new URL("./assets/coastPavement.colour.avif", import.meta.url).href, normal: new URL("./assets/coastPavement.normal.avif", import.meta.url).href, more: new URL("./assets/coastPavement.more.avif", import.meta.url).href },
   coastStack: { name: "coastStack", colour: new URL("./assets/coastStack.colour.avif", import.meta.url).href, normal: new URL("./assets/coastStack.normal.avif", import.meta.url).href, more: new URL("./assets/coastStack.more.avif", import.meta.url).href },
   coastTor: { name: "coastTor", colour: new URL("./assets/coastTor.colour.avif", import.meta.url).href, normal: new URL("./assets/coastTor.normal.avif", import.meta.url).href, more: new URL("./assets/coastTor.more.avif", import.meta.url).href },
+  coastShore: { name: "coastShore", colour: new URL("./assets/coastShore.colour.avif", import.meta.url).href, normal: new URL("./assets/coastShore.normal.avif", import.meta.url).href, more: new URL("./assets/coastShore.more.avif", import.meta.url).href },
 } as const satisfies Record<string, ScannedSheet>;
 
 /** The rocks of the coast and the hills: chalk, limestone and slate. */
@@ -37,6 +38,13 @@ export const SCANNED_COAST = {
     size: 3.4006, bounds: { radius: 1.717, top: 3.403, under: 0.505, foot: 1.592 },
     levels: [{ vertices: 7793, corners: 38958, off: 0.00494 }, { vertices: 2775, corners: 12000, off: 0.01224 }, { vertices: 902, corners: 3000, off: 0.02791 }, { vertices: 296, corners: 720, off: 0.09242 }],
     top: { half: 1.7113, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACxIRAAAAAAAAAAAAAAAAAAAAAAAMEBMWGBkaFQAAAAAAAAAAAAAAAAAAERQVFhgZGhsbGA8AAAAAAAAAAAAAAAASFhgYGBgaGxscGREAAAAAAAAAAAAAAAAUFxkZGBkaGhsbGDU3ODo6AAAAAAAAAAAVFxkZGBgYNTk5O1xfXjw8NgAAAAAAAAASFxgtLEmDhVVfYWNkY149OAAAAAAAAAAsNmqBmoeIiHpiY2RkZGE+OwAAAAAHUmiXnp+jpaWjiodjZGRkZWNKPREAMEWAhKKkpKWnqaimiol9ZGRmZmVgPxYANESAhaOmpqeoqamooomGZWVmZ2ZjPxoPMzdmhKOmp6eoqamppYqJZWZnZ2ZjPjsSMTZHhKOmp6ipqampp4qJZWZmZGI9PhkOADVGgqCnqKipqamopYmJYmJgOzoyGhUAADRDSoelpqampaOhiIZuLykaGBUOAAAAADI4S4SGnYeHh4eGcW8TGBgSAAAAAAAAAAs3S4GEhIOAazgmFxocHR0bAAAAAAAAAAA1SUtqazk3EBcaHB4fHx8cEgAAAAAAAAAANzk2AAAUGRwdHh8fHx8dGAAAAAAAAAAAAAAAAAAWHB0eHh4fHx4dAAAAAAAAAAAAAAAAAAAXHB0eHRwcHBYAAAAAAAAAAAAAAAAAAAARGh0cGBgUAAAAAAAAAAAAAAAAAAAAAAAAExcVAAAAAAAAAAAAAAAA" },
+    credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
+  },
+  seaBoulder: {
+    name: "seaBoulder", sheet: COAST_SHEETS.coastShore, stuff: "stone", moss: 0.35, grain: 0.55, mesh: new URL("./assets/seaBoulder.mesh", import.meta.url).href,
+    size: 1.13961, bounds: { radius: 1.152, top: 1.14, under: 0.366, foot: 1.022 },
+    levels: [{ vertices: 4045, corners: 21636, off: 0.00356 }, { vertices: 1823, corners: 9000, off: 0.00399 }, { vertices: 621, corners: 2700, off: 0.00699 }, { vertices: 191, corners: 660, off: 0.0187 }],
+    top: { half: 1.0998, cells: 24, step: 0.02, values: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYFxUUEQ0MCQAAAAAAAAAAAAAAAAAAGiEiIB4cGhcUEhAPCgAAAAAAAAAAABIdJSssKSYkIR4dHBsYFQAAAAAAAAAAGCEpMjMyLy0rKCclIyAdGhYAAAAAABAcJS40NTQzMTAvLSwqKSYjHxwAAAAAFSAoMTY2NjU0MjEwLi0sKyknJB4SAAAeJS0yNjc3NzU0MzEwLy4sKyknJR8XABwlLTIyODk4NzY0MzIxMC4sKiknJR8YAB0lLTM2ODk5NTIyMjIyMCsrKigmJCAZAB0lLTM2ODg0MTAwMTIyMS8sKiknJSAZABskLTE0NjQyMC8wMjMzMS8tKyknJCEYABkhKzEzNTQxMDEzNTU0MjAuLCooJBwAABUeJzAyNDQzMzQ2NzY0MjAvLSsoHw4AABIcJS4xMjQ0NTc3NzY0MjEvLSofEQAAAAAZIisuMDEyNDU2NjU0MjEvLCEUAAAAAAAWHygrLC0uMDEzNDQzMjAtIxYAAAAAAAAAHSUnKCgqKy0uLzExMC0nGQsAAAAAAAAAGCAiIyQlJykqKywsKSQbDgAAAAAAAAAAAAAeHyAhIyQjBwMBAgMDAAAAAAAAAAAAAAAAABYXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
     credit: "modelled for this package; its surface from AI-generated pictures (Nano Banana via Antigravity)",
   },
 } as const satisfies Record<string, ScannedAsset>;
