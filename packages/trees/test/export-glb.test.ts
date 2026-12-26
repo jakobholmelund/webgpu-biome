@@ -99,6 +99,18 @@ test("each level is a sound file of its own, within its triangles, and still the
   });
 });
 
+test("the two sides of a leaf lie a hair apart, so that neither shades the other", () => {
+  for (const i of out.levels.keys()) {
+    const cards = check(out.file(i)).meshes[0].filter((p: any) => /Leaves|Boughs|Billboard/.test(p.name));
+    assert.ok(cards.length);
+    // (A card is eight corners: its one side, then its other.)
+    for (const { POSITION: { a } } of cards) for (let v = 0; v + 8 <= a.length / 3; v += 8) for (let c = 0; c < 4; c++) {
+      const far = Math.hypot(...[0, 1, 2].map((k) => a[(v + c) * 3 + k] - a[(v + 4 + c) * 3 + k]));
+      assert.ok(far > 0.0015 && far < 0.0025, `level ${i}: ${far}`);
+    }
+  }
+});
+
 test("all levels in one file hang on the first", () => {
   const { json } = check(out.together());
   assert.deepEqual(json.scenes[0].nodes, [0]);

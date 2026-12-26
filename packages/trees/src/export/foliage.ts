@@ -350,6 +350,9 @@ export function boughPlaces(tw: CambiumNativeTwigData, sprays: readonly number[]
   return { places, models };
 }
 
+/** How far each side of a card lies from the middle of it (m). */
+export const APART = 0.001;
+
 /** The cards that stand at one place, by model. */
 const cardsAt = (atlas: LeafAtlas, views: number): Card[][] =>
   // (The pictures with most leaf in them first: a flat spray's edge says little.)
@@ -358,7 +361,8 @@ const cardsAt = (atlas: LeafAtlas, views: number): Card[][] =>
 /**
  * The crown as cards, `views` crossed ones at each place. Each side of a card is its own two triangles (`bothSides`), both
  * lit as the crown is there: a reader that draws one surface from both sides turns the light round on its back, and half
- * a crown goes dark.
+ * a crown goes dark. The two lie a hair apart (`APART`): in one place each would shade the other wherever light is
+ * followed ray by ray, and in Blender's Cycles a crown came out black.
  */
 export function leafCards(places: readonly Place[], atlas: LeafAtlas, wind: TreeWind, views: number, material: number, bothSides: boolean): GlbPrimitive {
   const best = cardsAt(atlas, views);
@@ -371,7 +375,8 @@ export function leafCards(places: readonly Place[], atlas: LeafAtlas, wind: Tree
       const uv = [[card.uv[0], card.uv[3]], [card.uv[2], card.uv[3]], [card.uv[2], card.uv[1]], [card.uv[0], card.uv[1]]];
       const front = face[0] * lobe[0] + face[1] * lobe[1] + face[2] * lobe[2] >= 0;
       for (const side of bothSides ? [1, -1] : [front ? 1 : -1]) {
-        const ids = at.map((p, c) => {
+        const ids = at.map((middle, c) => {
+          const p = bothSides ? middle.map((x, q) => x + face[q] * side * APART) : middle;
           // (Lit mostly as the bough it is on and as the sky above has it, a little as itself, and a little rounded, as a
           // tuft is: a crown passes light on, and one lit by its boughs alone is black on the side away from the sun.)
           const puff = p.map((x, q) => x - mid[q]), pl = Math.hypot(...puff) || 1;

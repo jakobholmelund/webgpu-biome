@@ -130,9 +130,10 @@ to move too. In three.js on WebGPU, this library itself draws the tree better an
 ## Blender
 
 Tested in 4.3: File → Import → glTF 2.0, one level at a time. Materials, cut-outs, vertex colours and normals come in as
-they should, and it renders in EEVEE as it is. For light through the leaves, mix a Translucent BSDF into `Leaves`. The
-wind's numbers are the UV maps `UVMap.001` and `UVMap.002`, with their second number turned over (1 − y). For a still or a
-film use `--leaves mesh`.
+they should, and it renders in EEVEE and in Cycles as it is (the two sides of a leaf lie 2 mm apart, or in Cycles each
+would shade the other and the crown come out black). For light through the leaves, mix a Translucent BSDF into `Leaves`.
+The wind's numbers are the UV maps `UVMap.001` and `UVMap.002`, with their second number turned over (1 − y). For a still or
+a film use `--leaves mesh`.
 
 ## Godot
 

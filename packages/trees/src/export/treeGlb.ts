@@ -15,7 +15,7 @@ import { REAL_STYLE } from "../styles.ts";
 import { type GrownTree } from "../tree.ts";
 import { hash01, linearRgb } from "../variants.ts";
 import { type Drawing, type View, boundsIn, drawCell } from "./draw.ts";
-import { type LeafStyle, asBoughs, boughPlaces, leafAtlas, leafCards, leafMesh, sprayPlaces } from "./foliage.ts";
+import { APART, type LeafStyle, asBoughs, boughPlaces, leafAtlas, leafCards, leafMesh, sprayPlaces } from "./foliage.ts";
 import { type GlbMaterial, type GlbNode, type GlbPicture, type GlbPrimitive, writeGlb } from "./glb.ts";
 import { alphaAt, bleed, byteOf, encodePng, holdCover, linearOf, readAt, shrink } from "./picture.ts";
 import { treeWind } from "./wind.ts";
@@ -183,7 +183,7 @@ function billboard(from: readonly GlbPrimitive[], pictures: ReadonlyMap<number, 
       const at = position.length / 3;
       for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
         const right = box[0] + (box[2] - box[0]) * a, up = box[3] * b;
-        position.push(...each((k) => view.right[k] * right + view.up[k] * up));
+        position.push(...each((k) => view.right[k] * right + view.up[k] * up + (bothSides ? view.out[k] * side * APART : 0)));
         facing.push(...each((k) => view.out[k] * side));
         uv.push((x + w * a) / size, (gap + h * (1 - b)) / size);
         uv1.push(b, 0);

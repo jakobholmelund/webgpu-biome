@@ -50,6 +50,17 @@ test("a triangle's front is the side its normals are on", () => {
   }
 });
 
+test("no two triangles lie in one place: each would shade the other where light is followed ray by ray", () => {
+  for (const species of [...SOME, ...FERNS]) for (const [tier, { position, index }] of plainPlant(species).levels.entries()) {
+    const seen = new Set<string>();
+    for (let t = 0; t < index.length; t += 3) {
+      const key = [0, 1, 2].map((k) => [0, 1, 2].map((q) => Math.round(position[index[t + k] * 3 + q] * 2e4)).join()).sort().join(" ");
+      assert.ok(!seen.has(key), `${species.id}, shape ${tier}: two at ${key}`);
+      seen.add(key);
+    }
+  }
+});
+
 test("its pictures lie beside each other on one sheet, and each triangle keeps to its own", () => {
   for (const s of SOME) {
     const p = plainPlant(s), power = (x: number) => Number.isInteger(Math.log2(x));

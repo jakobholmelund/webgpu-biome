@@ -8,7 +8,7 @@ import { evalHerbYear, herbModel, herbTint } from "./herbLayer.ts";
 import { readHerbSheet } from "./herbScans.ts";
 import { type V3, add, cross, dot, squared, unit } from "./herbPen.ts";
 import { fernSheetOf } from "./fernPictures.ts";
-import { type PlainFern, plainFern, plainFernPictures } from "./plainFern.ts";
+import { APART, type PlainFern, plainFern, plainFernPictures } from "./plainFern.ts";
 import { ALL_FLORA_SPECIES, type FloraSpecies, HERB_FLORA_SPECIES } from "./species.ts";
 
 export interface PlainPlantOptions {
@@ -225,15 +225,15 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
         // A picture that turns to the eye: two that cross, each seen from both sides, lit as the round thing they stand for.
         for (let turn = 0; turn < 2; turn++) for (const front of [1, -1]) {
           const flat: V3 = turn ? [front, 0, 0] : [0, 0, front], along: V3 = turn ? [0, 0, 1] : [1, 0, 0];
-          const p = tri.map((_, k) => add(add(at[k], along, nor[k][0] * wide), [0, 1, 0], nor[k][1] * tall)), n = tri.map((_, k) => unit([flat[0] * 0.55 + along[0] * Math.sign(nor[k][0]) * 0.35, 0.75, flat[2] * 0.55 + along[2] * Math.sign(nor[k][0]) * 0.35]));
+          const p = tri.map((_, k) => add(add(add(at[k], along, nor[k][0] * wide), [0, 1, 0], nor[k][1] * tall), flat, APART)), n = tri.map((_, k) => unit([flat[0] * 0.55 + along[0] * Math.sign(nor[k][0]) * 0.35, 0.75, flat[2] * 0.55 + along[2] * Math.sign(nor[k][0]) * 0.35]));
           const way = dot(cross(add(p[1], p[0], -1), add(p[2], p[0], -1)), flat) >= 0 ? [0, 1, 2] : [0, 2, 1];
           lay(way.map((k) => ({ i: tri[k], p: p[k], n: n[k], under: false })), `c${turn}${front}`);
         }
       } else {
-        const n = nor.map(unit), w = m.part[tri[0] * 4 + 3], round = w > 0 && w < 0.99;
-        lay(face(tri, at, n), "u");
         // (A round stem has no inside to see.)
-        if (bothSides && !round) lay(face(tri, at, n.map((q): V3 => [-q[0], -q[1], -q[2]]), true), "d");
+        const n = nor.map(unit), w = m.part[tri[0] * 4 + 3], round = w > 0 && w < 0.99, off = bothSides && !round ? APART : 0;
+        lay(face(tri, at.map((p, k) => add(p, n[k], off)), n), "u");
+        if (off) lay(face(tri, at.map((p, k) => add(p, n[k], -off)), n.map((q): V3 => [-q[0], -q[1], -q[2]]), true), "d");
       }
     }
     return { out, m, worn };

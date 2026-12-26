@@ -24,6 +24,8 @@ const chance = (a: number, b: number) => { const s = Math.sin(a * 12.9898 + b * 
 
 /** Texels in the margin of every sheet's first cell, which no leaflet reaches: the stalks' patch lies there. */
 const PATCH = { x: 0, y: 0, size: 6 };
+/** How far each side of a leaf lies from the middle of it (m): with both in one place each shades the other wherever light is followed ray by ray (Blender's Cycles). */
+export const APART = 0.0002;
 
 export function plainFern(species: FloraSpecies, { seed, day, size, bothSides }: { seed: number; day: number; size: number; bothSides: boolean }): PlainPlant {
   const sheet = fernSheetOf(species)!, form = Number(Object.keys(FERN_FORMS).find((f) => FERN_FORMS[Number(f)].sheet === sheet)), year = evalHerbYear(species, day);
@@ -37,7 +39,7 @@ export function plainFern(species: FloraSpecies, { seed, day, size, bothSides }:
     const g = makeFernGeometry(form, seed - 1, tier, "high"), P = g.getAttribute("position").array, N = g.getAttribute("normal").array, UV = g.getAttribute("uv").array, part = g.getAttribute("aFloraPart").array, skin = g.getAttribute("aFloraSkin").array, ao = g.getAttribute("aFloraAo").array, from = g.getIndex()!.array;
     const n = P.length / 3, top = Math.max(0.01, tall), out = { position: [] as number[], normal: [] as number[], uv: [] as number[], color: [] as number[], sway: [] as number[], flutter: [] as number[], blade: [] as boolean[], under: [] as boolean[], index: [] as number[] };
     const put = (i: number, under: boolean): number => {
-      const stalk = part[i * 2] > FERN_STALK_KIND - 0.5, tag = part[i * 2 + 1] + 0.001, age = Math.floor(tag / 10), ones = tag - age * 10, frond = Math.floor(ones), chanced = clamp01((ones - frond) / 0.9), own = chance(frond + 2.3, luck * 61.7), s = skin[i * 4 + 1];
+      const stalk = part[i * 2] > FERN_STALK_KIND - 0.5, off = bothSides && !(stalk && tier === 0) ? (under ? -APART : APART) : 0, tag = part[i * 2 + 1] + 0.001, age = Math.floor(tag / 10), ones = tag - age * 10, frond = Math.floor(ones), chanced = clamp01((ones - frond) / 0.9), own = chance(frond + 2.3, luck * 61.7), s = skin[i * 4 + 1];
       // Autumn comes to one frond before another: green, gold, then the withered picture.
       const turn = year.autumn * 1.5 - chanced * 0.22 - own * 0.3, gold = smooth(0.08, 0.7, turn), withered = age > 1.5 || turn > 0.72, high = P[i * 3 + 1];
       const open = Math.min(1, ao[i * 4]), normal = [N[i * 3] / wide, N[i * 3 + 1] / tall, N[i * 3 + 2] / wide], long = Math.hypot(...normal) || 1;
@@ -48,7 +50,7 @@ export function plainFern(species: FloraSpecies, { seed, day, size, bothSides }:
         const fresh: V3 = age > 0.5 ? [1.3, 1.2, 0.86] : [1, 1, 1], turned = blend([1, 1, 1], [1.75, 1.12, 0.45], gold), k = (1.02 + own * 0.4) * (0.93 + chanced * 0.14) * mix(0.88, 1.08, clamp01(high));
         colour = [0, 1, 2].map((q) => green[q] * cool[q] * fresh[q] * turned[q] * k * (under ? UNDER[q] : 1)) as V3;
       }
-      out.position.push(P[i * 3] * wide, P[i * 3 + 1] * tall, P[i * 3 + 2] * wide);
+      out.position.push(P[i * 3] * wide + (normal[0] / long) * off, P[i * 3 + 1] * tall + (normal[1] / long) * off, P[i * 3 + 2] * wide + (normal[2] / long) * off);
       out.normal.push(...normal.map((x) => (x / long) * (under ? -1 : 1)));
       out.color.push(...colour.map((x) => x * open));
       out.uv.push(...(stalk ? [(PATCH.x + PATCH.size / 2) / FERN_SHEET_SIZE, (PATCH.y + PATCH.size / 2) / FERN_SHEET_SIZE] : [UV[i * 2] + (withered ? aside[0] : 0), UV[i * 2 + 1] + (withered ? aside[1] : 0)]));
