@@ -82,7 +82,7 @@
 
 ## The herbs, water plants and shrubs
 
-The plants with a `habit` (`src/herbs.ts`) are drawn from their own sheets: `herb_<sheet>.albedo.avif` (colour, cut-out in alpha) and `herb_<sheet>.normal.avif` (relief in `RG`, how deep in a fold a place lies in `B`), `512 × 512` and `256 × 256`, several pictures to a sheet. `packages/biome/tools/scans/herbs.mjs` cuts, cleans and packs them and writes `src/herbCells.ts`, which says what lies where.
+The plants with a `habit` (`src/herbs.ts`) are drawn from their own sheets: `herb_<sheet>.albedo.avif` (colour, cut-out in alpha) and `herb_<sheet>.normal.avif` (relief in `RG`, how deep in a fold a place lies in `B`), `512 × 512` and `256 × 256`, several pictures to a sheet. `packages/biome/tools/scans/herbs.mjs` cuts, cleans and packs them and writes `src/herbs/baseCells.ts`, which says what lies where.
 
 **Where they come from.** **AI-generated** (Nano Banana via Antigravity, 2026-12-26), from the text prompts below alone, no reference images. The owner has not said yet that these are dedicated to the public domain as the pictures above are: that is theirs to add here before a release.
 
@@ -162,6 +162,36 @@ Not shipped in the package: `lab/references/<species>.jpg`, what the lab shows b
 - `dog-rose.jpg`: "A botanical field photograph of a dog rose bush (Rosa canina) in flower, head high, arching stems, small pinnate leaves, pale pink five-petalled flowers. Soft daylight, eye level, the plant fills the frame, natural blurred background, no people, no text. Photorealistic."
 
 These are no pictures of a whole plant but its scans above laid on paper, like a herbarium sheet, until there is one: `hazel-sapling.jpg`, `oxeye-daisy.jpg`, `red-campion.jpg`, `meadowsweet.jpg`, `spear-thistle.jpg`, `broad-dock.jpg`.
+
+## The plants of the dry lands
+
+`src/herbs/dry.ts`; sheets laid out in `packages/biome/tools/scans/herbs/dry.mjs`. **AI-generated** (Nano Banana via Antigravity), as the herbs above are, with the same words about their licence.
+
+### Files, dry
+
+### Prompts, dry
+
+### Reference plates, dry
+
+## The plants of the tropics
+
+`src/herbs/tropic.ts`; sheets laid out in `packages/biome/tools/scans/herbs/tropic.mjs`. **AI-generated** (Nano Banana via Antigravity), as the herbs above are, with the same words about their licence.
+
+### Files, tropic
+
+### Prompts, tropic
+
+### Reference plates, tropic
+
+## The plants of meadows, mountains, coasts and wet ground
+
+`src/herbs/wild.ts`; sheets laid out in `packages/biome/tools/scans/herbs/wild.mjs`. **AI-generated** (Nano Banana via Antigravity), as the herbs above are, with the same words about their licence.
+
+### Files, wild
+
+### Prompts, wild
+
+### Reference plates, wild
 
 ## The ferns' sheets
 

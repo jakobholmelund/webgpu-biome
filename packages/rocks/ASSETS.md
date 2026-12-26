@@ -74,3 +74,19 @@ are holes) and "Tree Stump 01" (its wood is wax, without grain).
 /Applications/Blender.app/Contents/MacOS/Blender -b -noaudio -P packages/rocks/tools/scanned/cover.py
 node packages/rocks/tools/scanned/catalogue.mjs
 ```
+
+## The dry lands (`SCANNED_DESERT`)
+
+Baked by `tools/scanned/desert.py`.
+
+### Things, desert
+
+### Prompts, desert
+
+## The coast and the hills (`SCANNED_COAST`)
+
+Baked by `tools/scanned/coast.py`.
+
+### Things, coast
+
+### Prompts, coast
