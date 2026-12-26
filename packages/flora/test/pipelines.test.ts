@@ -8,7 +8,6 @@ import { float, vec3 } from "three/tsl";
 import {
   ALL_FLORA_SPECIES,
   HERB_FLORA_SPECIES,
-  MAX_FLORA_SPECIES,
   FLORA_SPECIES,
   FLORA_STRIDE,
   courseFlora,
@@ -96,7 +95,9 @@ function meshWgsl(group: THREE.Group, renderer: THREE.WebGPURenderer): Map<strin
 
 // (A set with a species that has a `habit` has the herbs' own two passes and one mesh besides; one without has neither.)
 for (const herbs of [true, false]) test(`flora ${herbs ? "with herbs uses 5 compute passes and 3" : "uses 3 unified compute passes and 2"} render meshes within WebGPU limits`, () => {
-  const all = herbs ? [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES].slice(0, MAX_FLORA_SPECIES) : ALL_FLORA_SPECIES.filter((s) => !s.habit);
+  // (Every shipped species in one set: were they ever more than there is room for, `createFlora` would say so.)
+  const all = herbs ? [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES] : ALL_FLORA_SPECIES.filter((s) => !s.habit);
+  if (herbs) assert.deepEqual(all.map((s) => s.id).sort(), Object.keys(FLORA_SPECIES).sort());
   const renderer = makeMockRenderer();
   const instances = packFlora(
     all.map((s, i) => ({ x: i * 2, z: -10, species: s })),
