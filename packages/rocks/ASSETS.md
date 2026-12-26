@@ -98,7 +98,7 @@ comes from the pictures below and two that were here already.
 | `limestonePavement` | 4.7 by 3.6, 0.3 high | Clints between deep straight grikes, with runnels and pans |
 | `limestoneStack` | 3 by 2.5, 2.7 high | Beds like uneven masonry, in three heads; for the foot of a cliff, or a tor |
 | `limestoneRubble` | 1 across | 32 pieces, 5 to 25 cm |
-| `chalkBlock` | 1.4 by 1.4, 0.9 high | Broken white block with a band of black flints through it |
+| `chalkBlock` | 1.4 by 1.3, 0.9 high | Broken white block with a band of black flints through it |
 | `flints` | 0.7 across | 24 loose nodules in a white rind, black glass where they are broken |
 | `slateOutcrop` | 3.6 by 2.6, 1.5 high | Sheets on edge, leaning, broken off at all heights |
 | `slateStack` | 1.6 by 1.4, 1.1 high | Sheets lying nearly level, their edges gone back in steps |
