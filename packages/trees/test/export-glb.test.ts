@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { growCambiumTree } from "../src/cambium.ts";
 import { type Drawing, drawCell } from "../src/export/draw.ts";
 import { readGlb } from "../src/export/glb.ts";
-import { bleed } from "../src/export/picture.ts";
+import { bleed, holdCover, shrink } from "../src/export/picture.ts";
 import { simplify } from "../src/export/simplify.ts";
 import { exportTreeGlb } from "../src/export/treeGlb.ts";
 import { type Pixels } from "../src/mips.ts";
@@ -160,6 +160,34 @@ test("fewer triangles keep a tube a tube", () => {
   // Held to a hundredth of its width, it stops before it is as few as asked.
   const held = simplify(P, Uint32Array.from(index), 10, new Float32Array(P.length / 3).fill(0.001));
   assert.ok(held.length / 3 > 60, String(held.length / 3));
+});
+
+test("thin leaves stay on at a distance, and from near by nothing is changed", () => {
+  // Needles two dots wide and twelve long, close together in some places and far apart in others.
+  const S = 256, cut = 0.5, p: Pixels = { data: new Uint8Array(S * S * 4), width: S, height: S };
+  let dice = 1;
+  const roll = () => ((dice = Math.imul(dice ^ (dice >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0) / 2 ** 32;
+  for (let n = 0; n < 700; n++) {
+    const x = Math.floor(roll() * (S - 2)), y = Math.floor(roll() * (S - 12));
+    if (roll() > 0.15 + 0.85 * Math.sin(x / 21) ** 2 * Math.sin(y / 17) ** 2) continue;
+    for (let j = 0; j < 12; j++) for (let i = 0; i < 2; i++) p.data.set([90, 140, 40, 255], ((y + j) * S + x + i) * 4);
+  }
+  const held = holdCover(p, cut);
+  const stands = (q: Pixels) => { let n = 0; for (let i = 3; i < q.data.length; i += 4) if (q.data[i] >= cut * 255) n++; return n / (q.width * q.height); };
+  const share = stands(p);
+  assert.ok(share > 0.05 && share < 0.2, String(share));
+  for (let i = 0; i < S * S; i++) {
+    assert.equal(held.data[i * 4 + 3] >= cut * 255, p.data[i * 4 + 3] >= cut * 255, "the same dots are cut away");
+    for (let k = 0; k < 3; k++) assert.equal(held.data[i * 4 + k], p.data[i * 4 + k]);
+  }
+  assert.ok(stands(shrink(p, 32, 32)) < share / 3, `as it was, hardly any is left at an eighth: ${stands(shrink(p, 32, 32))} of ${share}`);
+  let mean = 0;
+  for (const size of [128, 64, 32, 16, 8]) mean += Math.log2(Math.max(stands(shrink(held, size, size)), 1 / size / size) / share) / 5;
+  assert.ok(Math.abs(mean) < 0.5, `held, there is as much over the smaller sizes as there was: ${(2 ** mean).toFixed(2)} times`);
+  // Nothing in it, or nothing cut out of it: as it is.
+  const empty: Pixels = { data: new Uint8Array(16 * 16 * 4), width: 16, height: 16 }, full: Pixels = { data: new Uint8Array(16 * 16 * 4).fill(255), width: 16, height: 16 };
+  assert.deepEqual(holdCover(empty, cut).data, empty.data);
+  assert.deepEqual(holdCover(full, cut).data, full.data);
 });
 
 test("a drawing shows what is nearest, cuts out its holes, and its edges run on in colour", () => {

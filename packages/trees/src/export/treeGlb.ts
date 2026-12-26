@@ -17,7 +17,7 @@ import { hash01, linearRgb } from "../variants.ts";
 import { type Drawing, type View, boundsIn, drawCell } from "./draw.ts";
 import { type LeafStyle, asBoughs, boughPlaces, leafAtlas, leafCards, leafMesh, sprayPlaces } from "./foliage.ts";
 import { type GlbMaterial, type GlbNode, type GlbPicture, type GlbPrimitive, writeGlb } from "./glb.ts";
-import { alphaAt, bleed, byteOf, encodePng, linearOf, readAt, shrink } from "./picture.ts";
+import { alphaAt, bleed, byteOf, encodePng, holdCover, linearOf, readAt, shrink } from "./picture.ts";
 import { treeWind } from "./wind.ts";
 import { type WoodStyle, meetPicture, woodMesh, woodPoints } from "./wood.ts";
 
@@ -144,7 +144,7 @@ function billboard(from: readonly GlbPrimitive[], pictures: ReadonlyMap<number, 
     const { position, normal: N, uv, color: C, index } = p;
     // (Read small: a leaf is less than a dot from where this is seen.)
     const cut = p.material === leaves, seen = pictures.get(p.material)!;
-    const picture = shrink(seen, cut ? 512 : 128, cut ? 512 : 128);
+    const picture = shrink(seen, cut ? 512 : 128, cut ? 512 : 128), standing = cut ? shrink(holdCover(seen, 0.5), 512, 512) : picture;
     let u = 0, v = 0;
     const place = (t: number, b: number, c: number) => {
       const i = index[t * 3] * 2, j = index[t * 3 + 1] * 2, k = index[t * 3 + 2] * 2, a = 1 - b - c;
@@ -154,7 +154,7 @@ function billboard(from: readonly GlbPrimitive[], pictures: ReadonlyMap<number, 
     return {
       position,
       index,
-      ...(cut ? { open: (t: number, b: number, c: number) => (place(t, b, c), alphaAt(picture, u, v) >= 110) } : {}),
+      ...(cut ? { open: (t: number, b: number, c: number) => (place(t, b, c), alphaAt(standing, u, v) >= 127.5) } : {}),
       shade(t, b, c, rgb, n) {
         const i = index[t * 3] * 3, j = index[t * 3 + 1] * 3, k = index[t * 3 + 2] * 3, a = 1 - b - c;
         place(t, b, c);
@@ -316,13 +316,13 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   let cardsAt = -1;
   if (atlas && sprays.length > 0) {
     drawn.set(materials.length, atlas.color);
-    materials.push({ name: "Leaves", baseColor: await picture("Leaves_color", atlas.color, "cutout"), normal: await picture("Leaves_normal", atlas.normal, "data"), roughness: 0.78, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
+    materials.push({ name: "Leaves", baseColor: await picture("Leaves_color", holdCover(atlas.color, 0.5), "cutout"), normal: await picture("Leaves_normal", atlas.normal, "data"), roughness: 0.78, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
     cardsAt = materials.length - 1;
   }
   let meshAt = -1;
   if (levels.some((l) => l.leaves === "mesh") && sprays.length > 0) {
     const p = tonedSheet(leaf);
-    materials.push({ name: "Leaf", baseColor: await picture("Leaf_color", p, "cutout"), roughness: 0.55, alphaCutoff: 0.4, doubleSided: true, through: letsThrough });
+    materials.push({ name: "Leaf", baseColor: await picture("Leaf_color", holdCover(p, 0.4), "cutout"), roughness: 0.55, alphaCutoff: 0.4, doubleSided: true, through: letsThrough });
     meshAt = materials.length - 1;
   }
 
@@ -335,7 +335,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
     // (Too few cards to give each spray one: the sprays are drawn several together, on a picture of this level's own.)
     const { places, models } = boughPlaces(tw, sprays, near, count);
     const own = leafAtlas(models, leaf, Math.max(256, texture >> 1));
-    materials.push({ ...materials[cardsAt], name: "Boughs", baseColor: await picture("Boughs_color", own.color, "cutout"), normal: await picture("Boughs_normal", own.normal, "data") });
+    materials.push({ ...materials[cardsAt], name: "Boughs", baseColor: await picture("Boughs_color", holdCover(own.color, 0.5), "cutout"), normal: await picture("Boughs_normal", own.normal, "data") });
     return leafCards(places, own, wind, views, materials.length - 1, bothSides);
   };
   const nodes: GlbNode[] = [];
@@ -346,7 +346,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
       const seen = trunkOf({ triangles: 60_000, thinnest: 0.015, wood: 0.15 });
       if (sprays.length > 0) seen.push(leafCards(sprayPlaces(tw, sprays, 12_000, near.length), atlas!, wind, 2, cardsAt, false));
       const b = billboard(seen, drawn, cardsAt, Math.min(1024, texture), materials.length, bothSides);
-      materials.push({ name: "Billboard", baseColor: await picture("Billboard_color", b.color, "cutout"), normal: await picture("Billboard_normal", b.normal, "data"), roughness: 0.8, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
+      materials.push({ name: "Billboard", baseColor: await picture("Billboard_color", holdCover(b.color, 0.5), "cutout"), normal: await picture("Billboard_normal", b.normal, "data"), roughness: 0.8, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
       nodes.push({ name: label, primitives: [b.primitive] });
       continue;
     }

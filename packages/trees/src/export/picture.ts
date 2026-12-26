@@ -103,6 +103,52 @@ export function bleed(p: Pixels, reach = 12): void {
   for (let i = 0; i < w * h; i++) if (!known[i]) for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.round(mean[k] / covered);
 }
 
+/**
+ * `p` with a ground that keeps its leaves on at a distance. A reader draws a small picture for what is far off, each dot of
+ * it the mean of many: a thin leaf and the empty ground round it come out under the cut together, and a crown goes bare as
+ * one walks away from it. So its empty ground gets an alpha of its own, under the cut (`cut`, 0..1) but not by much: as much
+ * as leaves the same share of the picture standing at its half, quarter and further sizes. From near by it is what it was.
+ */
+export function holdCover(p: Pixels, cut: number): Pixels {
+  const { width: w, height: h } = p, n = w * h, data = new Uint8Array(p.data);
+  // What a dot of a smaller size holds is linear in the ground's alpha: how much leaf there is, and how much of it is ground.
+  let leaf = new Float32Array(n), ground = new Float32Array(n), all = 0;
+  for (let i = 0; i < n; i++) {
+    const a = p.data[i * 4 + 3] / 255;
+    leaf[i] = a, ground[i] = Math.max(0, 1 - a / cut), all += a;
+  }
+  if (all === 0 || all > n * 0.999) return { data, width: w, height: h };
+  const sizes: { leaf: Float32Array; ground: Float32Array }[] = [];
+  for (let x = w, y = h; sizes.length < 5 && x > 8 && y > 8; ) {
+    const X = x >> 1, Y = y >> 1, less = [leaf, ground].map((from) => {
+      const to = new Float32Array(X * Y);
+      for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) { const o = j * 2 * x + i * 2; to[j * X + i] = (from[o] + from[o + 1] + from[o + x] + from[o + x + 1]) / 4; }
+      return to;
+    });
+    [leaf, ground] = less, x = X, y = Y;
+    sizes.push({ leaf, ground });
+  }
+  /** How much more is left standing than there is, over those sizes: under 0 too little. */
+  const over = (alpha: number) => {
+    let sum = 0;
+    for (const s of sizes) {
+      let stands = 0;
+      for (let i = 0; i < s.leaf.length; i++) if (s.leaf[i] + alpha * s.ground[i] >= cut) stands++;
+      sum += Math.log(Math.max(1, stands) / s.leaf.length / (all / n));
+    }
+    return sum;
+  };
+  let lo = 0, hi = cut * 0.9;
+  if (over(hi) < 0) lo = hi;
+  else for (let k = 0; k < 9; k++) { const mid = (lo + hi) / 2; if (over(mid) < 0) lo = mid; else hi = mid; }
+  const alpha = (lo + hi) / 2, top = Math.ceil(cut * 255) - 1;
+  for (let i = 0; i < n; i++) {
+    const a = p.data[i * 4 + 3];
+    if (a <= top) data[i * 4 + 3] = Math.min(top, Math.round(a + 255 * alpha * Math.max(0, 1 - a / 255 / cut)));
+  }
+  return { data, width: w, height: h };
+}
+
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;

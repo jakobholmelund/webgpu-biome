@@ -71,7 +71,10 @@ Where a level's triangles cannot follow wood that thin, the thinnest goes first 
 
 - **Materials**: `Bark`, on some species `BarkUpper` (a birch's white over its dark foot) and `BarkMeet`, a thin skin in
   which the one gives way to the other; `Leaves` (`Boughs` at `LOD2`, `Billboard` at `LOD3`). Leaves and `BarkMeet` are
-  cut out at half their alpha (`MASK`, 0.5); nothing is blended.
+  cut out at half their alpha (`MASK`, 0.5); nothing is blended. The empty ground between leaves has an alpha too, a little
+  under the cut: a program draws a small picture for what is far off, and with nothing there thin leaves fall out of it and a
+  crown goes bare with distance. So cut these pictures, do not blend them. With MSAA, centre a soft edge on the cut:
+  `saturate((a - 0.5) / fwidth(a) + 0.5)` (`three.js`' own `alphaToCoverage` lays it on the leaf's side alone, and thins them).
 - **Light through the leaves**: `Leaves`, `Boughs` and `Billboard` say how much of the light that falls on one side comes out
   of the other, and that it comes out yellower, in the words of a glTF extension that is still a draft,
   `KHR_materials_diffuse_transmission`. It is named under `extensionsUsed` only, so a reader that does not know it leaves it
