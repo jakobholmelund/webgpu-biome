@@ -33,7 +33,7 @@ const stack = (size: number, layers: number, name: string, repeat: boolean): THR
 
 let canvas: OffscreenCanvas | null = null;
 /** A picture's dots, four bytes each, opaque: colour a canvas keeps as it was only where nothing is see-through. */
-async function dots(url: string, size: number): Promise<Uint8ClampedArray> {
+export async function readScannedPicture(url: string, size: number): Promise<Uint8ClampedArray> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const bmp = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none", resizeWidth: size, resizeHeight: size, resizeQuality: "high" });
@@ -58,11 +58,11 @@ export async function loadScannedPictures(sheets: readonly ScannedSheet[], size:
   };
   await Promise.all([
     ...sheets.map(async (s, i) => {
-      const [c, n, m] = await Promise.all([dots(s.colour, size), dots(s.normal, size), dots(s.more, size)]);
+      const [c, n, m] = await Promise.all([readScannedPicture(s.colour, size), readScannedPicture(s.normal, size), readScannedPicture(s.more, size)]);
       lay(colour, i, c, m, 0);
       lay(normal, i, n, m, 1);
     }),
-    ...COVER.layers.map(async ([rgb, a], i) => lay(cover, i, ...(await Promise.all([dots(rgb, coverSize), dots(a, coverSize)])), 0)),
+    ...COVER.layers.map(async ([rgb, a], i) => lay(cover, i, ...(await Promise.all([readScannedPicture(rgb, coverSize), readScannedPicture(a, coverSize)])), 0)),
   ]);
   for (const t of [colour, normal, cover]) { t.needsUpdate = true; freedOnceUploaded(t); }
   return { colour, normal, cover };

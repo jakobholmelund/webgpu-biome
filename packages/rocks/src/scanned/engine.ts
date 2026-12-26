@@ -245,33 +245,48 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const open = sheet.a.toConst(), wore = shape.a.toConst(), gritty = vSkin.x.toConst(), shine = vSkin.y.toConst();
       const nOwn = normalize(shape.xyz.mul(2).sub(1).div(vLong.xyz)).toVar(), nWide = normalize(vUp.xyz).toConst();
 
-      // Two layings of a tile, from the two sides the stone faces most (after Inigo Quilez's biplanar mapping).
-      const side = abs(normalize(vFaces.xyz)).toConst(), px = dFdx(own).toConst(), py = dFdy(own).toConst();
+      // Two layings of a tile, from the two ways the stone faces most (after Inigo Quilez's biplanar mapping), out of thirteen: a
+      // cube's sides, edges and corners. (Of its three sides alone, what faces between them wears it drawn out to 1.7 times, and
+      // looks combed; so it is 1.13 at most.)
+      const facing = normalize(vFaces.xyz).toConst(), side = abs(facing).toConst(), px = dFdx(own).toConst(), py = dFdy(own).toConst();
+      const hand = step(vec3(0), facing).mul(2).sub(1).toConst() as unknown as Vec3;
       const mx = side.x.greaterThan(side.y).and(side.x.greaterThan(side.z)).toConst(), my = mx.not().and(side.y.greaterThan(side.z)).toConst();
       const lx = side.x.lessThanEqual(side.y).and(side.x.lessThanEqual(side.z)).toConst(), ly = lx.not().and(side.y.lessThanEqual(side.z)).toConst();
-      const sx = mx.not().and(lx.not()).toConst(), sy = my.not().and(ly.not()).toConst();
-      const flat = (x: THREE.Node<"bool">, y: THREE.Node<"bool">, v: Vec3): Vec2 => select(x, vec2(v.z, v.y), select(y, vec2(v.x, v.z), vec2(v.x, v.y))) as unknown as Vec2;
-      const back = (x: THREE.Node<"bool">, y: THREE.Node<"bool">, v: Vec2): Vec3 => select(x, vec3(0, v.y, v.x), select(y, vec3(v.x, 0, v.y), vec3(v.x, v.y, 0))) as unknown as Vec3;
-      const most = max(side.x, max(side.y, side.z)), least = min(side.x, min(side.y, side.z)), mid = side.x.add(side.y).add(side.z).sub(most).sub(least);
-      const w1 = pow(clamp(most.sub(0.5773).div(0.4227), 0, 1), 0.9).add(0.0001), w2 = pow(clamp(mid.sub(0.5773).div(0.4227), 0, 1), 0.9);
+      const most = max(side.x, max(side.y, side.z)).toConst(), least = min(side.x, min(side.y, side.z)).toConst(), mid = side.x.add(side.y).add(side.z).sub(most).sub(least).toConst();
+      const toMost = select(mx, vec3(1, 0, 0), select(my, vec3(0, 1, 0), vec3(0, 0, 1))).toConst() as unknown as Vec3, toLeast = select(lx, vec3(1, 0, 0), select(ly, vec3(0, 1, 0), vec3(0, 0, 1))).toConst() as unknown as Vec3;
+      // (How squarely it faces each: the nearest side, edge and corner, and the next best of the ten others.)
+      const EDGE = Math.SQRT1_2, CORNER = 1 / Math.sqrt(3), s1 = most, s2 = most.add(mid).mul(EDGE).toConst(), s3 = most.add(mid).add(least).mul(CORNER).toConst();
+      const third = max(min(s1, min(s2, s3)), max(most.add(least).mul(EDGE), max(most.add(mid).sub(least).mul(CORNER), mid))).toConst();
+      const is1 = s1.greaterThanEqual(s2).and(s1.greaterThanEqual(s3)).toConst(), is2 = is1.not().and(s2.greaterThanEqual(s3)).toConst();
+      const ways = [toMost.mul(hand), float(1).sub(toLeast).mul(hand).mul(EDGE), hand.mul(CORNER)].map((v) => (v as unknown as Vec3).toConst());
+      const way1 = select(is1, ways[0], select(is2, ways[1], ways[2])).toConst() as unknown as Vec3;
+      const way2 = select(is1, select(s2.greaterThanEqual(s3), ways[1], ways[2]), select(is2, select(s1.greaterThanEqual(s3), ways[0], ways[2]), select(s1.greaterThanEqual(s2), ways[0], ways[1]))).toConst() as unknown as Vec3;
+      const squarely1 = max(s1, max(s2, s3)), squarely2 = s1.add(s2).add(s3).sub(squarely1).sub(min(s1, min(s2, s3)));
+      const over1 = squarely1.sub(third).max(0).toConst(), over2 = squarely2.sub(third).max(0).toConst(), w1 = over1.mul(over1).add(1e-7), w2 = over2.mul(over2);
       const first = w1.div(w1.add(w2)).toConst();
+      /** The tile's own two ways on what faces `v`: across, and up it. */
+      const axes = (v: Vec3): [Vec3, Vec3] => {
+        const across = select(abs(v.y).greaterThan(0.9), vec3(1, 0, 0), vec3(v.z, 0, v.x.negate()).div(max(length(vec2(v.x, v.z)), 1e-4))).toConst() as unknown as Vec3;
+        return [across, cross(v, across).toConst() as unknown as Vec3];
+      };
+      const frame1 = axes(way1), frame2 = axes(way2), flat = ([u, v]: [Vec3, Vec3], p: Vec3): Vec2 => vec2(dot(p, u), dot(p, v)) as unknown as Vec2, back = ([u, v]: [Vec3, Vec3], s: Vec2): Vec3 => u.mul(s.x).add(v.mul(s.y)) as unknown as Vec3;
       const slow = noise(own.mul(1.9).add(seed.mul(61)) as unknown as Vec3).toConst(), spread = slow.mul(0.65).add(noise(own.mul(6.1).add(seed.mul(17)) as unknown as Vec3).mul(0.35)).toConst();
       // (Where one side is all there is, the second laying is of the same side, turned a quarter and closer, in patches:
       // no second look at the card, and no tile seen to come again.)
       const alone = smoothstep(0.965, 0.995, first).toConst(), other = float(1).sub(alone.mul(smoothstep(0.42, 0.56, spread))).toConst(), same = alone.greaterThan(0).toConst();
-      const quarter = (v: Vec2): Vec2 => vec2(v.y.negate(), v.x).mul(1.27) as unknown as Vec2, picks = (v: Vec3): Vec2 => select(same, quarter(flat(mx, my, v)), flat(sx, sy, v)) as unknown as Vec2;
+      const quarter = (v: Vec2): Vec2 => vec2(v.y.negate(), v.x).mul(1.27) as unknown as Vec2, picks = (v: Vec3): Vec2 => select(same, quarter(flat(frame1, v)), flat(frame2, v)) as unknown as Vec2;
       const lay = (tile: number, metres: number | Float, shift: number, twice = false) => {
         // (Pulled about a little by a slow noise, in metres: a tenth of its own size at most, or the tile is combed out into streaks.)
-        const k = float(1).div(metres), off = vec2(seed.mul(5.3 + shift).add(slow.mul(0.05).mul(k)), seed.mul(3.1 + shift).add(shift).sub(slow.mul(0.04).mul(k))), way = (v: Vec3) => (twice ? picks(v) : flat(sx, sy, v)).mul(k);
-        const one = texture(pic.cover, flat(mx, my, own as unknown as Vec3).mul(k).add(off)).grad(flat(mx, my, px as unknown as Vec3).mul(k), flat(mx, my, py as unknown as Vec3).mul(k)).depth(int(tile)) as unknown as Vec4;
+        const k = float(1).div(metres), off = vec2(seed.mul(5.3 + shift).add(slow.mul(0.05).mul(k)), seed.mul(3.1 + shift).add(shift).sub(slow.mul(0.04).mul(k))), way = (v: Vec3) => (twice ? picks(v) : flat(frame2, v)).mul(k);
+        const one = texture(pic.cover, flat(frame1, own as unknown as Vec3).mul(k).add(off)).grad(flat(frame1, px as unknown as Vec3).mul(k), flat(frame1, py as unknown as Vec3).mul(k)).depth(int(tile)) as unknown as Vec4;
         const two = texture(pic.cover, way(own as unknown as Vec3).add(off)).grad(way(px as unknown as Vec3), way(py as unknown as Vec3)).depth(int(tile)) as unknown as Vec4;
         const a = one.toConst(), b = two.toConst(), share = twice ? select(same, other, first).toConst() : first;
         return { a, b, twice, share, all: mix(b, a, share).toConst() as unknown as Vec4 };
       };
       /** A tile's relief as a push on the normal, in the thing's own axes. (The tile's rows run down, its slopes up.) */
       const push = (t: ReturnType<typeof lay>): Vec3 => {
-        const of = (v: Vec4) => vec2(v.z.mul(2).sub(1), v.w.mul(-2).add(1)) as unknown as Vec2, b = of(t.b), aside = back(sx, sy, b);
-        return mix(t.twice ? select(same, back(mx, my, vec2(b.y, b.x.negate()) as unknown as Vec2), aside) : aside, back(mx, my, of(t.a)), t.share) as unknown as Vec3;
+        const of = (v: Vec4) => vec2(v.z.mul(2).sub(1), v.w.mul(-2).add(1)) as unknown as Vec2, b = of(t.b), aside = back(frame2, b);
+        return mix(t.twice ? select(same, back(frame1, vec2(b.y, b.x.negate()) as unknown as Vec2), aside) : aside, back(frame1, of(t.a)), t.share) as unknown as Vec3;
       };
 
       const albedo = pow(max(sheet.rgb, vec3(0.002)), vec3(2.2)).toVar();

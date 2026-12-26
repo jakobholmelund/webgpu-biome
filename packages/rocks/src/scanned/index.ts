@@ -10,4 +10,5 @@ export {
 export {
   type GroupOptions, type ScannedCollider, type ScannedCover, type ScannedPlacement, type StrewOptions, createScannedCollider, dice, packScannedRocks, scannedCover, scannedGroup, strewScanned,
 } from "./place.ts";
+export { type PlainRock, type PlainRockLevel, type PlainRockOptions, type PlainRockPicture, type PlainRockSource, type ReadPicture, plainRock } from "./plain.ts";
 export { SCANNED_STRIDE, type ScannedAsset, type ScannedLevel, type ScannedSheet } from "./types.ts";
