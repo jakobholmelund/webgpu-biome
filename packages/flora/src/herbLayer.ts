@@ -75,7 +75,7 @@ const HABIT_MODEL = new Map<FloraHabit, FloraSpecies>((Object.values(FLORA_SPECI
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
   const s = (sp.habit && wildYear(sp.habit, day)) ?? evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
   const fruit = sp.season === "evergreen" ? 0 : Math.max(s.bloom, s.autumn > 0 && day > 200 ? 1 : 0);
-  if (!woody) return { scale: s.scale, leaf: 1, bloom: s.bloom, fruit, autumn: s.autumn };
+  if (!woody) return { scale: s.scale, leaf: (s as { leaf?: number }).leaf ?? 1, bloom: s.bloom, fruit, autumn: s.autumn };
   const grown = Math.min(1, Math.max(0, (s.scale - 0.4) / 0.55));
   return { scale: 1, leaf: grown, bloom: s.bloom, fruit: fruit * (day > 200 ? Math.min(1, grown * 2) : 1), autumn: s.autumn };
 }
