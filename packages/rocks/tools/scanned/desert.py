@@ -160,16 +160,25 @@ def surface(g):
     p, q = g.convertToQuads(0); p, q = p.astype(np.float64), q.astype(np.int64)
     return p, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
 
-def bridged(g, size, r):
+def round_about(a, less, r):
+    """Each place takes the least (np.minimum) or the most (np.maximum) of those up to `r` steps from it."""
+    for axis in list(range(3)) * r:
+        b, x = a.copy(), np.moveaxis(a, axis, 0); y = np.moveaxis(b, axis, 0); less(y[1:], x[:-1], out=y[1:]); less(y[:-1], x[1:], out=y[:-1]); a = b
+    return a
+
+def bridged(a, r):
     """
     The same solid with every crack and hole narrower than `2 * r` steps drawn straight over: each place takes the least of
     those round it, and then the most of that. Flat and round sides come back to where they were, to a fraction of a step.
     """
-    a = np.ones(np.array(size) + 2 * r + 2, np.float32); g.copyToArray(a, ijk=(-r - 1,) * 3)
-    for less in (np.minimum, np.maximum):
-        for axis in list(range(3)) * r:
-            b, x, y = a.copy(), np.moveaxis(a, axis, 0), None; y = np.moveaxis(b, axis, 0); less(y[1:], x[:-1], out=y[1:]); less(y[:-1], x[1:], out=y[:-1]); a = b
-    h = vdb.FloatGrid(1.0); h.copyFromArray(a, ijk=(-r - 1,) * 3); return h
+    return round_about(round_about(a, np.minimum, r), np.maximum, r)
+
+def trimmed(a, r=1, more=2):
+    """
+    The same solid without its leaves and splinters: what is thinner than `2 * r` steps may stand out no more than `more`
+    steps from the rest. (The grid breaks such things up into rows of teeth.) Sides, edges and corners stay as they are.
+    """
+    return np.maximum(a, round_about(round_about(a, np.maximum, r), np.minimum, r + more))
 
 def outward(m, floor, crumbs):
     """Wound to face out, its floor off, and without crumbs and the holes that never break the surface: nobody sees those."""
@@ -177,11 +186,12 @@ def outward(m, floor, crumbs):
     m = m.largest(crumbs); m = m.keep((m.p[:, 2] > floor)[m.t].any(1)); a, b, c = (m.p[m.t[:, k]] - [*m.p[0, :2], floor] for k in range(3)); of = pieces_of(m.t, len(m.p))
     return m.keep((np.bincount(of, (np.cross(b, c) * a).sum(1)) > 0)[of])
 
-def solid(body, shape, lo, hi, cell, reach, crumbs=0.002, gap=0.012):
+def solid(body, shape, lo, hi, cell, reach, crumbs=0.002, gap=0.012, leaf=1):
     """
     The surface where `shape` is 0, in triangles about `cell` wide. `body` is the same thing in the rough: only where it
     has its surface within `reach` is `shape` asked at all. What lies at the box's floor is left open: it is under the ground.
     With it goes its `cage`, what the levels of detail are made from: the same, its narrow cracks (`gap`; 0: none) bridged.
+    `leaf`: what is thinner than twice so many cells is trimmed (0: nothing is).
     """
     B, cell, lo = 16, cell * COARSE, np.array(lo, float)
     n = np.ceil((np.array(hi) - lo) / cell / B).astype(int)
@@ -195,8 +205,10 @@ def solid(body, shape, lo, hi, cell, reach, crumbs=0.002, gap=0.012):
     with ThreadPoolExecutor(HANDS) as pool:
         for k, got in zip(range(0, len(todo), 24), pool.map(one, range(0, len(todo), 24))):
             for i, a in zip(todo[k:k + 24].tolist(), got): g.copyFromArray(a, ijk=tuple(i))
-    whole = lambda g: outward(Tri(*(lambda p, t: (p * cell + lo, t))(*surface(g))), lo[2] + cell * 1.01, crumbs)
-    m = whole(g); m.cage = whole(bridged(g, n * B, max(1, round(gap / cell)))) if gap else m
+    k = 4; a = np.ones(n * B + 2 * k, np.float32); g.copyToArray(a, ijk=(-k,) * 3)
+    def whole(a): h = vdb.FloatGrid(1.0); h.copyFromArray(a, ijk=(-k,) * 3); return outward(Tri(*(lambda p, t: (p * cell + lo, t))(*surface(h))), lo[2] + cell * 1.01, crumbs)
+    if leaf: a = trimmed(a, leaf)
+    m = whole(a); m.cage = whole(bridged(a, max(1, round(gap / cell)))) if gap else m
     print(f"  solid: {len(todo) * B ** 3 / 1e6:.1f} M places asked, {len(m.t)} triangles, {len(m.cage.t)} with its cracks bridged", flush=True)
     return m
 
@@ -502,7 +514,7 @@ def sand_colour(r, B, dot, metres=1.0, fresh=None, varnish=0.0, tall=2.0, stain=
         c = np.stack([B.look(B.colours[:, k], s) for k in range(3)], 1)
         k = (fresh(p) if fresh is not None else np.zeros(len(p)))[:, None]
         young = laid(shown("desert-fresh", dot / 0.6), shown("desert-fresh", dot / 0.6), B, p, n, 0.6)
-        c = c * t ** 0.95 * (1 - k) + (c * 0.28 + ORANGE * 0.52 + SALMON * 0.12) * young * k
+        c = c * t ** 0.95 * (1 - k) + (c * 0.30 + RED * 0.62 + ORANGE * 0.24) * young * k
         c = c * (1 + 0.16 * hums(p * 1.3, 3, B.seed + 20) + 0.10 * hums(p * 7, 3, B.seed + 21))[:, None]
         # (The weather bleaches what faces it.)
         l = luma(c)[:, None]; c = c + (l * np.array([1.16, 0.97, 0.82]) - c) * 0.22 * step(0.2, 0.9, up)[:, None] * (1 - k)
@@ -545,7 +557,7 @@ def boulder():
         off, deep = flaked(p, scales, 61, B); f = f + 0.028 * deep * (off < 0)
         return hollows(f, p, pits, 71) + 0.006 * hums(p * 5, 4, 81)
     def fresh(p): off, deep = flaked(p, scales, 61, B); return step(0.004, -0.004, off) * step(0.05, 0.5, deep)
-    m = sanded(solid(body, shape, (-1.9, -1.7, -0.3), (1.9, 1.7, 2.1), 0.014, 0.2), B, 0.005, where=lambda p: 1 - 0.8 * fresh(p))
+    m = sanded(solid(body, shape, (-1.9, -1.7, -0.3), (1.9, 1.7, 2.1), 0.014, 0.2, leaf=2), B, 0.005, where=lambda p: 1 - 0.8 * fresh(p))
     return dict(high=m, colour=lambda r: sand_colour(r, B, 0.005, fresh=fresh, varnish=0.9, tall=1.7), grade=dict(mean=0.20, chroma=1.0), credit=MADE, whole=mapped(ease=8, crumbs=0.006), grain=0.2, wear=0.5)
 
 
@@ -567,7 +579,7 @@ def old_block():
     def fresh(p): off, deep = flaked(p, scales, 61, B); return step(0.004, -0.004, off) * step(0.05, 0.5, deep)
     m = heaped([(R, at, 1.0, body, shape)], (-0.85, -0.85, -0.13), (0.85, 0.85, 0.95), 0.0077, 0.13, gap=0.012)
     m = sanded(m, B, 0.0045, metres=0.7, grain=0.0020, etch=0.0030, where=lambda p: 1 - 0.8 * fresh(p), homes=[(R, at, np.zeros(3))])
-    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0045, metres=0.7, fresh=fresh, varnish=1.0, tall=0.42), grade=dict(mean=0.16, chroma=1.05), credit=MADE, whole=mapped(512, 512, 4, ease=6, crumbs=0.005), grain=0.2, wear=0.5)
+    return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0045, metres=0.7, fresh=fresh, varnish=0.75, tall=0.42), grade=dict(mean=0.16, chroma=1.05), credit=MADE, whole=mapped(512, 512, 4, ease=6, crumbs=0.005), grain=0.2, wear=0.5)
 
 
 def pile(xy, s, beds, whole=False, p=None, shells=()):
@@ -636,7 +648,7 @@ def ledge():
         for way, o, (low, high) in joints: f = np.where((i > low) & (i <= high), slit(f, p @ unit(np.array(way)) - o + 0.07 * hums(p * 0.9, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.0105, 0.042 * step(-0.35, 0.25, hum(p * 0.9 + 9, 97))), f)
         return f + 0.006 * hums(p * 6, 4, 81)
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-2.9, -1.8, -0.35), (2.9, 1.9, 1.7), 0.0154, 0.22)
+    m = solid(body, shape, (-2.9, -1.8, -0.35), (2.9, 1.9, 1.7), 0.0154, 0.22, leaf=2)
     m = sanded(m, B, 0.006)
     return dict(high=m, colour=lambda r: sand_colour(r, B, 0.006, varnish=0.7, tall=1.2), grade=dict(mean=0.19, chroma=1.0), credit=MADE, whole=mapped(ease=3, crumbs=0.003), grain=0.2, wear=0.5)
 
@@ -673,7 +685,7 @@ def hoodoo():
         for way, o in (((*az(25)[:2], 0.10), 0.12), ((*az(100)[:2], -0.08), -0.05)): f = slit(f, p @ unit(np.array(way)) - o + 0.08 * hums(p * 0.8, 3, 95) + 0.02 * hum(p * [1, 1, 4], 96), 0.0095, 0.042 * step(-0.2, 0.35, hum(p * 0.8 + 9, 97)))
         return f + 0.008 * hums(p * 6, 4, 81)
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-1.5, -1.5, -0.35), (1.5, 1.5, 4.1), 0.014, 0.25)
+    m = solid(body, shape, (-1.5, -1.5, -0.35), (1.5, 1.5, 4.1), 0.014, 0.25, leaf=0)
     m = sanded(m, B, 0.0055)
     return dict(high=m, colour=lambda r: sand_colour(r, B, 0.0055, varnish=0.75, tall=3.6), grade=dict(mean=0.21, chroma=1.0), credit=MADE, whole=mapped(ease=6, crumbs=0.005), grain=0.2, wear=0.5)
 
@@ -862,7 +874,7 @@ def columns():
         # (No deeper than this, or `solid` takes what lies near a column's face for its heart.)
         return np.minimum(f, np.where(roof > 8, 1, np.maximum(z - roof + 0.05, -0.1)))
     body = lambda p: shape(p, True)
-    m = solid(body, shape, (-1.9, -1.5, -0.3), (2.0, 1.6, 3.6), 0.0133, 0.14)
+    m = solid(body, shape, (-1.9, -1.5, -0.3), (2.0, 1.6, 3.6), 0.0133, 0.14, leaf=0)
     def tag(m, q):
         def one(p):
             x, z = ground_plan(p), p[:, 2]; best, edge, cross = np.full(len(p), 9.0), np.zeros(len(p)), np.zeros(len(p))
@@ -960,7 +972,7 @@ def clinker():
     def shape(p):
         q = pulled(pulled(p, 0.75, 0.13, 31), 0.22, 0.045, 32, 3)
         return clinkered(K(q) + 0.05 - 0.07 * ridged(p * [2.2, 2.2, 3.0], 81, 2), p, 7, holes=(0.19, 0.115, 0.062, 0.036))
-    m = solid(lambda p: K(p, whole=True), shape, (-1.2, -1.1, -0.2), (1.2, 1.1, 1.3), 0.00952, 0.26, 0.05, 0.024)
+    m = solid(lambda p: K(p, whole=True), shape, (-1.2, -1.1, -0.2), (1.2, 1.1, 1.3), 0.00952, 0.26, 0.05, 0.024, 0)
     m = lava_skin(m, 0.0065)
     return dict(high=m, colour=lambda r: clinker_colour(r, 0.0065, seed=3), grade=dict(mean=0.037, chroma=1.0), credit=MADE, whole=mapped(1024, 512), grain=0.5)
 
@@ -1005,7 +1017,7 @@ def rope():
         f = f + 0.022 * k - 0.010 * k * ridged(p * 16, 73, 2)
         for c, cell in ((0, 0.062), (1, 0.036)): f = np.maximum(f, np.minimum(bubbles(p, cell, 74 + c, 0.8), 1) - (1 - k) * cell)
         return f
-    m = solid(lambda p: shape(p, True), full, (-1.85, -1.2, -0.12), (1.7, 1.3, 0.5), 0.0119, 0.12)
+    m = solid(lambda p: shape(p, True), full, (-1.85, -1.2, -0.12), (1.7, 1.3, 0.5), 0.0119, 0.12, leaf=0)
     m = lava_skin(m, 0.005, "desert-ropeskin", 0.4, 0.0009)
     def colour(r):
         on = r["on"]
@@ -1034,8 +1046,8 @@ def cinders():
         K = Block([(a, np.linalg.norm(a * long) * (0.66 + 0.36 * rng.random())) for a in spread_out(unit(rng.normal(size=(10, 3))))], 300 + k, r=0.03 * w, bevels=5, deep=(0.02 * w, 0.12 * w), scars=0); V = corners_of(K.n, K.d)
         def shape(q, K=K, w=w, k=k):
             g = q + 1.7 * k; f = K(q + 0.12 * w * np.stack([hums(g * 1.7 / w + 31.7 * j, 2, 50 + j) for j in range(3)], 1)) - w * (0.075 * ridged(g * 2.3 / w, 7, 2) + 0.045 * ridged(g * 7 / w, 8, 2)) + 0.03 * w
-            for j, cell in enumerate((0.23, 0.15, 0.10)): f = np.maximum(f, bubbles(g, cell * w, 40 + j, 0.7))  # (Bigger, and a cinder looks like a skull.)
-            return f
+            # (Bigger ones, and a cinder looks like a skull; deeper than bowls, and they join up in tunnels that no level of detail gets rid of.)
+            return np.maximum.reduce([f] + [np.minimum(bubbles(g, c * w, 40 + j, 0.7), f + 0.3 * c * w) for j, c in enumerate((0.25, 0.16, 0.11)) if c * w > 0.010])
         bits.append((V, np.linalg.norm(V, axis=1).max(), lambda q, K=K: K(q, whole=True), shape))
         red = rng.random() < 0.42; hue.append([*((np.array([0.150, 0.052, 0.030]) if rng.random() < 0.6 else np.array([0.095, 0.052, 0.046])) * (0.7 + 0.5 * rng.random())), (0.65 + 0.35 * rng.random()) if red else 0.25 * rng.random() ** 2])
     lie = [(R, at - [0, 0, 0.004]) for R, at in dropped([b[0] for b in bits], 12, spread=0.5, gap=0.05, even_=0.7)]; hue = np.array(hue)
@@ -1050,7 +1062,7 @@ def obsidian():
     n = spread_out(unit(rng.normal(size=(9, 3)))); K = Block([(a, np.linalg.norm(a * [0.22, 0.26, 0.19]) * (0.85 + 0.3 * rng.random())) for a in n], 9, r=0.002, bevels=4, deep=(0.01, 0.05), scars=26, wide=(0.07, 0.34), bite=(0.012, 0.045), at=at)
     # (No face of it is flat: each is the inside of a wide shell.)
     for a, d in zip(K.n[:9], K.d): R = 0.35 + 0.5 * rng.random(); K.scars.insert(0, (a * d + unit(a + rng.normal(0, 0.12, 3)) * (R - 0.012 - 0.022 * rng.random()), R, (-9.0, 9.0)))
-    m = solid(lambda p: K(p, whole=True), lambda p: K(p) + 0.0015 * hums(p * 9, 2, 5), (-0.45, -0.45, -0.05), (0.45, 0.45, 0.5), 0.0042, 0.05)
+    m = solid(lambda p: K(p, whole=True), lambda p: K(p) + 0.0015 * hums(p * 9, 2, 5), (-0.45, -0.45, -0.05), (0.45, 0.45, 0.5), 0.0042, 0.05, leaf=0)
     m.tag = bulge(m, 0.02)[:, None]; m = finer(m); n = m.normals(); d, best = np.zeros(len(m.p)), np.full(len(m.p), 0.004)
     for c, R, _ in K.scars:
         q = m.p - at - c; off = np.abs(np.linalg.norm(q, axis=1) - R); near = off < best; best[near] = off[near]

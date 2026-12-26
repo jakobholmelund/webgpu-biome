@@ -77,7 +77,7 @@ node packages/rocks/tools/scanned/catalogue.mjs
 
 ## The dry lands (`SCANNED_DESERT`)
 
-Baked by `tools/scanned/desert.py`. THINGS on SHEETS.
+Baked by `tools/scanned/desert.py`. 13 things on 7 sheets.
 
 ### Things, desert
 
@@ -103,10 +103,13 @@ What worked, and what did not:
   is used, where Blender's own packing uses about half; and two things can share a sheet as halves.
 - Loose stones get no such skin, and every stone a map piece of its own (`whose`): bridged, or mapped as one, two stones that touch show a black rag between them.
 - A map piece that lies over itself is written twice by the bake, and shows as black shards. `twice` finds them, `cut_open` cuts them.
+- What is thinner than the grid breaks up into rows of teeth: under a lip, between two scars, along a slab. `trimmed` lets nothing thinner than two cells
+  (four on the big sandstones) stand out from the rest; sides, edges and corners stay as they are.
 - A crack ends by getting shallow, not thin. Where it is thinner than the grid it breaks into a row of dashes.
 - What is knocked out of a bed's lip belongs to that bed alone, or it leaves a ring in the top of the one below.
 - A stone with level beds of contrasting colours looks like a cake. Tip it, make the beds uneven, and keep their colours close.
-- Bubble holes stay under a quarter of a cinder's width: with bigger ones they look like skulls.
+- Bubble holes stay under a quarter of a cinder's width: with bigger ones they look like skulls. And they are bowls: deeper ones join up in tunnels, and
+  no level of detail gets under 2,600 triangles.
 - The grain that the engine lays on close by is a grey woodland stone's: on sandstone it looked like stucco. `grain` turns it down, thing by thing.
 - Scars as round spots of noise look like pressed coins. A skin comes off with one steep side, runs out toward the other, and stops at a parting.
 - Lichen: leave it out (`environment.lichen` 0 to 0.1) on red rock; at 0.3 it looks teal there.
