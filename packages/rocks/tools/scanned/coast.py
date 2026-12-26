@@ -809,7 +809,7 @@ def chalk_block():
         w = np.array([math.cos(a), math.sin(a), 0]); at = onto(chalk, w * 0.95 + np.array([0, 0, z]))[0]; at = at * np.array([1, 1, 0]) + np.array([0, 0, z]); side = np.array([-w[1], w[0], 0]); turn = rng.normal(0, 0.35); X = side * math.cos(turn) + w * math.sin(turn); Y = np.cross([0, 0, 1.0], X)
         lumps.append((at - w * s * sink, nodule(rng, s, flat, (5, 9), (6, 12)), s, struck, np.stack([X, Y, [0, 0, 1.0]])))
     a = 0.0
-    # (One struck by the fall stands out to its middle, and shows black glass in a white ring.)
+    # (One struck by the fall stands out to its middle, and shows black glass in a white ring. A whole one hardly does: its knobs were horns on the block's outline.)
     while a < 6.1: s = rng.uniform(0.15, 0.33); hit = rng.random() < 0.72; put(a + s * 0.75, 0.40 + rng.normal(0, 0.012), s, rng.uniform(0.45, 0.65), rng.uniform(-0.03, 0.08) if hit else rng.uniform(0.12, 0.26), hit); a += s * rng.uniform(0.95, 1.35)
     for k in range(9): s = rng.uniform(0.04, 0.10); put(rng.random() * 6.28, rng.choice([0.66, 0.66, 0.13]) + rng.normal(0, 0.025), s, 0.7, 0.08, rng.random() < 0.6)
     def stones_(q, skin):
@@ -819,7 +819,7 @@ def chalk_block():
             i = np.nonzero((np.abs(q - c) < s).all(1))[0]
             if not len(i): continue
             d = f((q[i] - c) @ turn.T); deep[i] = np.minimum(deep[i], d)
-            out[i] = np.minimum(out[i], np.maximum(d, skin[i] - 0.016 - 0.10 * s * facets(q[i] - c, 0.45 * s, 99, ease=0.06)) if struck else d)
+            out[i] = np.minimum(out[i], np.maximum(d, skin[i] - 0.016 - 0.10 * s * facets(q[i] - c, 0.45 * s, 99, ease=0.06)) if struck else more(d, skin[i] - min(0.022, 0.22 * s), 0.006))
         return out, deep
     def body(p): q = bend(p); d = chalk(q); return np.maximum(np.minimum(d, stones_(q, d)[0]), -0.24 - p[:, 2])
     m = carved(body, (-1.1, -1.1, -0.26), (1.1, 1.1, 1.25), 0.0045); m = chief(m, 0.05); p, n = m.p, m.normals()
