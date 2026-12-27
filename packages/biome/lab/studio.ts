@@ -10,6 +10,8 @@ import rockCards from "./assets/studio/rocks.avif";
 import treeCards from "./assets/studio/trees.avif";
 import type { MadeLevel, MakeAnswer, MakeOrder, TreeShape } from "./studio/make-worker.ts";
 import { SHOWN, SMALL, type Shown, createView } from "./studio/view.ts";
+import { TERMS } from "./links.ts";
+import { shut } from "./shut.ts";
 import { type Kind, LEVELS, ROCKS, THINGS, TREES, type Thing, dayName, grownOn, long, thingOf } from "./studio/words.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,7 +23,53 @@ const own = (id: string): TreeShape => { const { height, crownRadius, crownBase 
 const at = { thing: THINGS.tree[0], seed: 1, size: 1, day: 200, moss: 0.6, lichen: 0.4, texture: 1024, shape: own("Oak") as TreeShape, level: 0 };
 let levels: MadeLevel[] = [], credit = "";
 
-const view = await createView($<HTMLCanvasElement>("view")).catch((e: Error) => { $("wrong").textContent = e.message; $("wrong").hidden = false; throw e; });
+const say = (text: string) => { $("about").textContent = text; };
+
+// --- the shelves ---
+
+const pressed = new Map<string, HTMLButtonElement>(), SHEETS: Record<Kind, [string, readonly string[]]> = { tree: [treeCards, cards.tree.map((c) => c.id)], plant: [plantCards, cards.plant.map((c) => c.id)], rock: [rockCards, cards.rock.map((c) => c.id)] };
+let open = "";
+function shelf(kind: Kind): void {
+  if (open === kind) return;
+  open = kind;
+  pressed.clear();
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="from"]')) r.checked = r.value === kind;
+  const [sheet, order] = SHEETS[kind], rows = Math.ceil(order.length / 8), groups = new Map<string, Thing[]>();
+  for (const t of THINGS[kind]) groups.set(t.shelf, [...(groups.get(t.shelf) ?? []), t]);
+  $("things").replaceChildren(...[...groups].flatMap(([name, things]) => [made("h3", { textContent: name }), made("div", { className: "cards" }, ...things.map((t) => {
+    const c = made("button", { type: "button", className: "card", title: t.latin ? `${t.name} (${t.latin})` : t.name }, made("span", {}, made("b", { textContent: t.name }))), i = order.indexOf(t.id);
+    if (i >= 0) c.style.background = `#2b352c url("${sheet}") ${((i % 8) / 7) * 100}% ${rows > 1 ? (Math.floor(i / 8) / (rows - 1)) * 100 : 0}% / 800% ${rows * 100}%`;
+    c.addEventListener("click", () => choose(t));
+    pressed.set(`${kind}/${t.id}`, c);
+    return c;
+  }))]));
+  $("things").scrollTop = 0;
+}
+for (const r of document.querySelectorAll<HTMLInputElement>('input[name="from"]')) r.addEventListener("change", () => { const { thing } = first ?? at; shelf(r.value as Kind); mark(`${thing.kind}/${thing.id}`); });
+
+const mark = (key: string) => { for (const [k, c] of pressed) c.setAttribute("aria-pressed", String(k === key)); };
+
+// --- where it begins: the shelf lies there before there is anything to draw with ---
+
+/** (A link may have been cut short or spoilt on its way: what cannot be read asks for nothing.) */
+const plain = (text: string) => { try { return decodeURIComponent(text); } catch { return ""; } };
+const [kind, id, seed] = plain(location.hash.slice(1)).split("/");
+let first: { thing: Thing; seed?: number } | null = { thing: thingOf(kind, id) ?? THINGS.tree[0], seed: Number(seed) >= 1 ? Math.floor(Number(seed)) : undefined };
+/** A press on a card: at once, or first of all when the table is there. */
+function choose(thing: Thing): void {
+  if (!first) return pick(thing);
+  first = { thing };
+  $("name").textContent = thing.name;
+  mark(`${thing.kind}/${thing.id}`);
+}
+shelf(first.thing.kind);
+$("name").textContent = first.thing.name;
+mark(`${first.thing.kind}/${first.thing.id}`);
+say("Starting");
+
+const there = await createView($<HTMLCanvasElement>("view"), () => shut("lost"));
+if (!there) { shut("gpu" in navigator ? "off" : "none"); throw new Error("no WebGPU"); }
+const view = there;
 const fill = (r: HTMLInputElement) => r.style.setProperty("--at", `${((+r.value - +r.min) / (+r.max - +r.min)) * 100}%`);
 
 // --- how it is looked at ---
@@ -67,7 +115,6 @@ async function lay(thing: Thing): Promise<void> {
 // --- making it ---
 
 let worker: Worker | null = null, busy: MakeOrder | null = null, next: { order: MakeOrder; anew: boolean } | null = null, soon = 0, counting = 0, stood = "";
-const say = (text: string) => { $("about").textContent = text; };
 const orderOf = (): MakeOrder => {
   const { thing: { kind, id }, seed, size, day } = at, name = id.replace(/\W+/g, "_");
   return kind === "tree" ? { kind, id, name, seed, day, shape: { ...at.shape }, pack: piecesOf(`grove/studio/${name}.ctrees`) } : kind === "plant" ? { kind, id, name, seed, size, day } : { kind, id, name, seed, size, moss: at.moss, lichen: at.lichen, texture: at.texture };
@@ -178,35 +225,13 @@ function pick(thing: Thing, seed = thing.kind === "plant" ? bestSeedOf(plantOf(t
   if (thing.kind === "plant") at.day = bestDayOf(plantOf(thing.id));
   if (thing.kind === "rock") view.wind(0); else view.wind(+wind.value);
   shelf(thing.kind);
-  for (const [key, c] of pressed) c.setAttribute("aria-pressed", String(key === `${thing.kind}/${thing.id}`));
+  mark(`${thing.kind}/${thing.id}`);
   // (Come from a link, it may stand further down its shelf. The shelf alone moves, never the page.)
   const box = $("things").getBoundingClientRect(), card = pressed.get(`${thing.kind}/${thing.id}`)?.getBoundingClientRect();
   if (card) $("things").scrollTop += card.bottom > box.bottom ? card.bottom - box.bottom + 14 : card.top < box.top ? card.top - box.top - 14 : 0;
   knobs();
   make();
 }
-
-// --- the shelves ---
-
-const pressed = new Map<string, HTMLButtonElement>(), SHEETS: Record<Kind, [string, readonly string[]]> = { tree: [treeCards, cards.tree.map((c) => c.id)], plant: [plantCards, cards.plant.map((c) => c.id)], rock: [rockCards, cards.rock.map((c) => c.id)] };
-let open = "";
-function shelf(kind: Kind): void {
-  if (open === kind) return;
-  open = kind;
-  pressed.clear();
-  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="from"]')) r.checked = r.value === kind;
-  const [sheet, order] = SHEETS[kind], rows = Math.ceil(order.length / 8), groups = new Map<string, Thing[]>();
-  for (const t of THINGS[kind]) groups.set(t.shelf, [...(groups.get(t.shelf) ?? []), t]);
-  $("things").replaceChildren(...[...groups].flatMap(([name, things]) => [made("h3", { textContent: name }), made("div", { className: "cards" }, ...things.map((t) => {
-    const c = made("button", { type: "button", className: "card", title: t.latin ? `${t.name} (${t.latin})` : t.name }, made("span", {}, made("b", { textContent: t.name }))), i = order.indexOf(t.id);
-    if (i >= 0) c.style.background = `#2b352c url("${sheet}") ${((i % 8) / 7) * 100}% ${rows > 1 ? (Math.floor(i / 8) / (rows - 1)) * 100 : 0}% / 800% ${rows * 100}%`;
-    c.addEventListener("click", () => pick(t));
-    pressed.set(`${kind}/${t.id}`, c);
-    return c;
-  }))]));
-  $("things").scrollTop = 0;
-}
-for (const r of document.querySelectorAll<HTMLInputElement>('input[name="from"]')) r.addEventListener("change", () => { shelf(r.value as Kind); for (const [key, c] of pressed) c.setAttribute("aria-pressed", String(key === `${at.thing.kind}/${at.thing.id}`)); });
 
 // --- taking it home ---
 
@@ -223,13 +248,15 @@ $("zip").addEventListener("click", () => {
     ...levels.map((l, i) => `${name}_LOD${i}.glb: ${LEVELS[thing.kind][i].toLowerCase()}, ${l.triangles.toLocaleString("en")} triangles`), "",
     "In metres, y up, its foot at the origin. Each file has all it needs. The levels share their pictures: in an engine give them the first's materials.",
     ...(thing.kind === "rock" ? [] : ["For a wind of your own: TEXCOORD_1 is the sway of the whole (x) and of the branch or stem (y), TEXCOORD_2 its own number (x) and the flutter of the leaf (y)."]), "",
-    `Made by webgpu-biome's studio from seed ${at.seed}. make.json says how.`, ...(credit ? ["", credit] : []), "",
+    `Made by webgpu-biome's studio from seed ${at.seed}. make.json says how.`,
+    ...(credit ? ["", credit.replace(/^./, (c) => c.toUpperCase())] : []), "", TERMS, "",
   ].join("\n"), text = new TextEncoder(), { name: _, ...how } = "pack" in order ? { ...order, pack: undefined } : order;
   save(zipOf([...levels.map((l, i) => ({ name: `${name}_LOD${i}.glb`, bytes: l.bytes })), { name: "README.txt", bytes: text.encode(read) }, { name: "make.json", bytes: text.encode(JSON.stringify(how, null, 2)) }]), `${name}.zip`, "application/zip");
 });
 
-const [kind, id, seed] = decodeURIComponent(location.hash.slice(1)).split("/");
-pick(thingOf(kind, id) ?? THINGS.tree[0], Number(seed) >= 1 ? Math.floor(Number(seed)) : undefined);
+const begin = first;
+first = null;
+pick(begin.thing, begin.seed);
 // For the tools that take its pictures (tools/cook-cards.mjs).
 Object.assign(globalThis, { __studio: {
   view, at, make, pick: (k: string, i: string) => pick(thingOf(k, i)!), levels: () => levels, things: (k: Kind) => THINGS[k].map(({ id, name, latin, shelf }) => ({ id, name, latin, shelf })),

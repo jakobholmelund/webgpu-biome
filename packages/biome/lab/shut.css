@@ -1,0 +1,12 @@
+/* What stands in a page's place when it cannot be drawn (shut.ts). */
+#shut { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; overflow: auto; box-sizing: border-box; padding: clamp(14px, 4vw, 56px); background: #1a211c 50% 50% / cover no-repeat; color: #f4f1e6; }
+#shut > div { box-sizing: border-box; width: min(520px, 100%); margin-top: auto; padding: clamp(20px, 3vw, 32px); border-radius: 18px; background: #10160fe6; backdrop-filter: blur(12px); font: 400 17px/1.5 ui-sans-serif, system-ui, sans-serif; }
+#shut h1 { margin: 0; padding: 0; font-size: clamp(30px, 4vw, 44px); font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; outline: none; }
+#shut p { margin: 12px 0 0; padding: 0; text-align: left; color: #d9dbcd; text-wrap: pretty; }
+#shut code { font: 500 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: #f4f1e6; overflow-wrap: anywhere; }
+#shut nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+#shut nav > * { display: inline-grid; place-items: center; min-height: 48px; box-sizing: border-box; padding: 0 20px; border: 0; border-radius: 14px; background: #f4f1e621; color: #f4f1e6; font: 620 16px/1.2 ui-sans-serif, system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+#shut nav > :first-child { background: #f4f1e6; color: #141a15; }
+#shut nav > :focus-visible { outline: 3px solid #ffd98a; outline-offset: 3px; }
+@media (hover: hover) { #shut nav > :hover { background: #f4f1e638; } #shut nav > :first-child:hover { background: #fffdf4; } }
+@media (max-width: 480px) { #shut nav > * { flex: 1 1 100%; } }

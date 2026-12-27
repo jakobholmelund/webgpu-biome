@@ -21,7 +21,7 @@ import { type PondOptions, createPond } from "../grove/water.ts";
 import { type Lip, createFalls } from "./fall.ts";
 import { type PlaceGrounds, groundsOf } from "./grounds.ts";
 import type { HourLight, Made } from "./index.ts";
-import { openPack, tellFar } from "./pack.ts";
+import { openPack } from "./pack.ts";
 import { type Vine, createVines } from "./vines.ts";
 
 type Float = THREE.Node<"float">;
@@ -226,11 +226,10 @@ export function survey(o: PlaceOf) {
   return { N, X0, stand, stones, plants: plants.instances.subarray(0, plants.count * 8), posts, heights, ids, field, marks };
 }
 
-export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clouds: GroveSky, wind: THREE.Vector3, first: HourLight, telling: (what: string, far?: string) => void): Promise<Made> {
+export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clouds: GroveSky, wind: THREE.Vector3, first: HourLight, telling: (what: string) => void): Promise<Made> {
   // (The grounds come, or are made in workers, while the rest is laid out.)
   const made = groundsOf(o.grounds);
-  let waiting = false;
-  const packed = o.trees ? openPack(o.trees.pack, undefined, (come, all) => { if (waiting) tellFar(telling)(come, all); }) : null;
+  const packed = o.trees ? openPack(o.trees.pack) : null;
   made.catch(() => {});
   packed?.catch(() => {});
 
@@ -278,9 +277,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   // ---- Trees ----
   let trees: Awaited<ReturnType<typeof createTreesAsync>> | null = null;
   if (o.trees && packed) {
-    waiting = true;
+    telling("Fetching the trees");
     const cooked = await packed;
-    waiting = false;
     telling("Raising the trees");
     const keys = cooked.variants.map((v) => v.key), { shapes, options, stand } = o.trees;
     // (Some may stand past the fine square, where only the clouds and the skyline shade them.)

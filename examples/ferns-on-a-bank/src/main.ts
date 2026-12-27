@@ -85,6 +85,7 @@ async function main(): Promise<void> {
     const f = createFlora({
       instances,
       species,
+      photographed: true, // fern fronds built from leaflet pictures, not the simple shapes
       world: {
         // The same terrain as `heightAt`, with its normal, for plants to stand on and lean with.
         height: (xz) => ({
@@ -119,10 +120,10 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let scans = "loading scans";
-  void flora.ready.then((ok) => (scans = ok ? "scans loaded" : "scans unavailable (drawn look)"));
+  let pictures = "loading pictures";
+  void flora.ready.then((ok) => (pictures = ok ? "pictures loaded" : "pictures unavailable (drawn look)"));
 
-  // The leak check: after each set has drawn with its scans, dispose it and make another. The renderer's
+  // The leak check: after each set has drawn with its pictures, dispose it and make another. The renderer's
   // counts after the second set (warmed up) and after the last should be the same.
   let cycled = 0;
   let cycling = false;
@@ -131,7 +132,7 @@ async function main(): Promise<void> {
   const cycleOnce = async () => {
     cycling = true;
     await flora.ready;
-    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the scans
+    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the pictures
     const m = memory();
     counts.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
     if (cycled < cycles) {
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
       lastReport = now;
       const c = counts.at(-1);
       const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
-      status.textContent = `${cycle ? cycle.slice(3) + " · " : ""}${flora.totalCount} plants (1 by hand${only ? "" : `, ${scattered.count} scattered`}) · fern ×${size} · day ${day} · wind ${windSpeed} m/s · ${scans} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${cycle ? cycle.slice(3) + " · " : ""}${flora.totalCount} plants (1 by hand${only ? "" : `, ${scattered.count} scattered`}) · fern ×${size} · day ${day} · wind ${windSpeed} m/s · ${pictures} · ${fps.toFixed(0)} fps`;
     }
   });
 

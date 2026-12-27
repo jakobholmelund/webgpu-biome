@@ -1,6 +1,7 @@
 // Click a tree of the grove to see what it is and take it home as .glb files, for Blender, Godot, Unity or Unreal.
 
 import * as THREE from "three/webgpu";
+import { pageAt } from "../links.ts";
 import { SHAPES, SPECIES, heightAt, type plant } from "./layout.ts";
 import type { TakeOrder, TakenLevel } from "./take-worker.ts";
 
@@ -41,7 +42,7 @@ export function createTake(o: { stand: Stand; pack: string[]; date: () => number
     const t = o.stand[i], s = SHAPES[t.shape];
     title.textContent = SPECIES[s.species];
     // (The studio grows a tree of the kind anew, to whatever size is asked.)
-    studio.href = `./studio.html#tree/${encodeURIComponent(SPECIES[s.species])}`;
+    studio.href = `${pageAt("studio")}#tree/${encodeURIComponent(SPECIES[s.species])}`;
     about.textContent = `${(s.height * t.scale).toFixed(0)} m tall, ${(2 * s.crownRadius * t.scale).toFixed(0)} m across`;
     make.hidden = false;
     make.disabled = false;

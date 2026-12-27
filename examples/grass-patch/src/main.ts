@@ -25,14 +25,14 @@ for (let j = 0; j < N; j++) {
 const terrain = { heights, nx: N, nz: N, x0: X0, z0: Z0, cell: CELL };
 
 // --- What grows where: rows of STARTER_SPECIES (2 "Rough", 4 "Fescue in seed"), and a bare path. ---
-const FAIRWAY = 2; // the short grass round the middle
-const ROUGH = 4; // the long grass beyond it
+const SHORT = 2; // the short grass round the middle
+const LONG = 4; // the long grass beyond it
 const ids = new Uint8Array(N * N);
 for (let j = 0; j < N; j++) {
   for (let i = 0; i < N; i++) {
     const x = X0 + i * CELL;
     const z = Z0 + j * CELL;
-    ids[j * N + i] = Math.abs(x - 0.3 * z) < 0.6 ? NO_GRASS : Math.hypot(x, z) < 7 ? FAIRWAY : ROUGH;
+    ids[j * N + i] = Math.abs(x - 0.3 * z) < 0.6 ? NO_GRASS : Math.hypot(x, z) < 7 ? SHORT : LONG;
   }
 }
 
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     (ground.material as THREE.Material).dispose();
     ground.material = groundMat;
     // (The grass's compute pipelines made while the ground's pictures are, not at the first frame: `prepare`.)
-    const ready = Promise.all([grass.prepare(renderer), grass.bakeGround(renderer, FAIRWAY), grass.bakeGround(renderer, ROUGH)]).then(() => true);
+    const ready = Promise.all([grass.prepare(renderer), grass.bakeGround(renderer, SHORT), grass.bakeGround(renderer, LONG)]).then(() => true);
     return {
       grass,
       ready,

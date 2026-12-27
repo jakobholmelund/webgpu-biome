@@ -326,7 +326,7 @@ Each species section below gives a crown spread and a height. The open-grown r/H
   - Excurrent and "open ovoid-conic when young" [S:GDB].
   - Old trees become decurrent: "dense, broadly domed or even flat-topped" [S:GDB].
 - Crown shape:
-  - Heathland and golf-course trees (Sunningdale and similar): a tall bare stem with a high, flat or umbrella-like, often lopsided crown [obs.].
+  - Heathland trees: a tall bare stem with a high, flat or umbrella-like, often lopsided crown [obs.].
   - Plantations: a short conic or rounded crown in the top third [est.].
   - Wild populations vary from level-branched to near-fastigiate [S:GDB].
 - Live crown ratio: plantation 0.25–0.40; open-grown 0.5–0.8 (lower branches die even in the open) [est.].
@@ -609,7 +609,7 @@ Each species section below gives a crown spread and a height. The open-grown r/H
   - Windward buds killed.
   - The stem leans 20–45° downwind.
   - The crown top is sheared into a smooth sloping wedge.
-  - This is the classic "wind-swept thorn" of coastal golf.
+  - This is the classic "wind-swept thorn" of the coast.
 
 **Foliage**
 - Leaf: about 2–6 cm, deeply 3–7-lobed, lobes cut at least halfway to the midrib [S:WT].
@@ -652,7 +652,7 @@ Each species section below gives a crown spread and a height. The open-grown r/H
 **Signature at a glance**
 1. Dark spiny mounds 1–2.5 m tall.
 2. Bright yellow flowers.
-3. Banks lining links fairways.
+3. Banks behind coastal dunes.
 
 **Sources:** Search summaries of the BSBI Fermanagh flora, the Burren flora and the NZ flora. Treat the sizes as approximate.
 
@@ -927,7 +927,7 @@ Each species section below gives a crown spread and a height. The open-grown r/H
 - Twig density: **coarse and sparse**. Few, thick limbs.
 
 **Wind and special forms**
-- Wind-sculpted, leaning and contorted trees on sandstone bluffs. This is the Torrey Pines golf course landscape [obs.].
+- Wind-sculpted, leaning and contorted trees on sandstone bluffs.  [obs.]
 
 **Foliage**
 - Needles: 5 per bundle, (15–)20–30(–33) cm long, about 2 mm wide, dark grey-green, **clustered at branch tips** in tufts [S:GDB].
@@ -1351,7 +1351,7 @@ Each species section below gives a crown spread and a height. The open-grown r/H
 
 ### 30. Generic "Shrub"
 
-This is not a species. For golf-course understorey and rough, model it as a multi-stem mound:
+This is not a species. As undergrowth, model it as a multi-stem mound:
 - Height 0.5–3 m.
 - Width 1–2 times the height.
 - 5–20 stems from the base at 10–40° from vertical, arching out.
@@ -1680,27 +1680,16 @@ A South American feather palm (Atlantic and semideciduous forests of the Paraná
 
 ## Young, old and narrow trees: what a fitted tree is
 
-The species sections above describe each kind's **specimen**: a grown tree old enough to show all it comes to. The game fits each tree to its own survey (height, crown radius, crown base from lidar), and most course trees are much smaller or narrower than that. Measured on the first holes of three courses in the game on 2026-11-25 (10th, 50th and 90th percentiles, each number on its own; lab/courseSizes.ts) [S:COURSE]:
+The species sections above describe each kind's **specimen**: a grown tree old enough to show all it comes to. A host may fit each tree to its own survey (height, crown radius, crown base from lidar), and most surveyed trees are much smaller or narrower than that.
 
-| Course | Species | n | Height (m) | Crown radius (m) | Crown base (m) |
-|---|---|---|---|---|---|
-| Riviera | Stone pine | 29 | 3.6 / 5.7 / 10.5 | 2.3 / 3 / 5 | 2 / 3.5 / 5.5 |
-| Riviera | Eucalyptus | 350 | 4.9 / 10.6 / 26.5 | 1.4 / 3.6 / 6 | 2 / 4.5 / 11.5 |
-| Riviera | Mexican fan palm | 66 | 6.8 / 14 / 31 | 1 / 1.4 / 4.7 | 4.6 / 9.3 / 22 |
-| Torrey Pines | Torrey pine | 179 | 3.4 / 4.8 / 14.1 | 1.9 / 2.9 / 5.2 | 0.8 / 2 / 6 |
-| Torrey Pines | Eucalyptus | 376 | 4.4 / 12.3 / 17.8 | 1.9 / 3.6 / 5.6 | 1 / 4.6 / 9.5 |
-| Torrey Pines | Mexican fan palm | 42 | 6.7 / 13.2 / 19.8 | 1 / 2.3 / 4.2 | 3.6 / 6.5 / 12 |
-| Walton Heath | Scots pine | 357 | 13.7 / 15.9 / 18.2 | 2.4 / 3.9 / 4.8 | 4.2 / 7.5 / 10.3 |
-| Walton Heath | Silver birch | 316 | 13.4 / 15.6 / 18 | 2.8 / 4.1 / 4.9 | 3.6 / 5.8 / 9.1 |
+A surveyed Torrey pine is mostly a young tree a third of its specimen's height, and a stone pine of 12 m may have a crown half as wide as its specimen's. The grower takes such a tree as a younger or narrower tree of its kind (src/age.ts). What the sources say changes with age, by species:
 
-So a Torrey pine on its own course is mostly a young tree a third of its specimen's height, and a Riviera stone pine of 12 m may have a crown half as wide as its specimen's. The grower takes such a tree as a younger or narrower tree of its kind (src/age.ts). What the sources say changes with age, by species:
-
-- **Stone pine.** "Globose and shrubby when young, umbrella-shaped in mid-age and flat and broad in maturity" [S:EUAT]; conic only in its first 2 years, and its juvenile glaucous needles last 3–10 years [S:GDB]. So the umbrella, its flat top and its bare underside on V-forked limbs, come with age; a young tree is a rounded crown on one short stem. A crown deep for its width (12 m tall, 5.9 m radius from 5.5 m) is a domed umbrella, not the flat slab of a wide old one stood on edge [obs.]. TALLO's stone pines of 3–10 m have r/H 0.35 (0.29–0.42), of 10–18 m 0.29 [S:TALLO]: the course's 0.5 is an open tree's.
+- **Stone pine.** "Globose and shrubby when young, umbrella-shaped in mid-age and flat and broad in maturity" [S:EUAT]; conic only in its first 2 years, and its juvenile glaucous needles last 3–10 years [S:GDB]. So the umbrella, its flat top and its bare underside on V-forked limbs, come with age; a young tree is a rounded crown on one short stem. A crown deep for its width (12 m tall, 5.9 m radius from 5.5 m) is a domed umbrella, not the flat slab of a wide old one stood on edge [obs.]. TALLO's stone pines of 3–10 m have r/H 0.35 (0.29–0.42), of 10–18 m 0.29 [S:TALLO]; an open tree's is about 0.5 [obs.].
 - **Torrey pine.** Wild crowns "rounded to flattened or irregular", trunks crooked and leaning in the wild, tall and straight in planted stands [S:GDB]. The sparse candelabra of long bare upcurved limbs with tufts at their ends is an old tree's [obs.]; a young tree is a rounded, bushy, irregular crown of tufts with branches low, its leader still leading [est.].
-- **Eucalyptus (blue gum).** Excurrent when young; mature trees have a long clean bole and an open irregular crown of a few big ascending limbs, the trunk often splitting in its upper third [est.; S:EUCLID for size]. Its juvenile foliage is opposite, sessile and glaucous on young trees and coppice [S:EUCLID]. TALLO's blue gums are narrow at every size: r/H 0.12 (0.11–0.16) at 3–10 m, 0.10 at 10–18 m [S:TALLO], about what the courses measure (3.6 m on 10.6–12.3 m). The hanging bunches with sky between are the open adult crown's [obs.].
-- **Scots pine.** "Open ovoid-conic when young", old trees "dense, broadly domed or even flat-topped" and often forking into sub-leaders [S:GDB]. TALLO's 10–18 m Scots pines have r/H 0.15 (0.10–0.21) [S:TALLO]: Walton Heath's 3.9 m on 15.9 m (0.25) is a wood's edge or a heath tree, not an old open one (the specimen's 0.42).
-- **Silver birch.** Excurrent while young, a single slender stem and a narrow conic-oval crown; the leader is lost in the top third with age, and the pendulous twigs hang in long curtains on mature trees [S:WT; est.]. TALLO's birches are r/H 0.12 at every height band [S:TALLO], the courses' 0.26 is an open or edge tree's.
-- **Mexican fan palm.** A palm's leaves are its kind's size at any height: blades 0.9–1.5 m across on stalks of 1.2–1.8 m [S:UFMF]; the head is about 3–5 m across [est.]. A head lidar measures 1.4 m round is a narrow one, most likely over-pruned ("feather-duster" heads, [S:UFPP]) or one whose spread lidar under-reads; its leaves are not a third of their size. The grower keeps a palm's leaves within a fifth of its specimen's length and, for a narrow head, cuts its hanging leaves and holds the rest up (palm.ts). Its stem does not thicken as it grows taller (a monocot has no secondary growth: a robusta's trunk is 0.6 m at its flared foot and 0.2–0.3 m up it at any height [S:UFMF]), and its collar of boots is 1–3 m deep in metres whatever its height (entry 23). A survey gives neither: the game's trunk is 3 % of a tree's height, a 27 m palm's 1.2 m through. So the grower keeps a palm's trunk within 0.75–1.3 of its kind's, its collar 1.2–2.2 m below its lowest green leaf and no more than a quarter wider than its stem, and a palm is grown near its height and stretched evenly up it (variants.ts), not a short palm's collar stretched into a carrot.
+- **Eucalyptus (blue gum).** Excurrent when young; mature trees have a long clean bole and an open irregular crown of a few big ascending limbs, the trunk often splitting in its upper third [est.; S:EUCLID for size]. Its juvenile foliage is opposite, sessile and glaucous on young trees and coppice [S:EUCLID]. TALLO's blue gums are narrow at every size: r/H 0.12 (0.11–0.16) at 3–10 m, 0.10 at 10–18 m  [S:TALLO]. The hanging bunches with sky between are the open adult crown's [obs.].
+- **Scots pine.** "Open ovoid-conic when young", old trees "dense, broadly domed or even flat-topped" and often forking into sub-leaders [S:GDB]. TALLO's 10–18 m Scots pines have r/H 0.15 (0.10–0.21) [S:TALLO]; a tree at a wood's edge or on a heath has about 0.25 [obs.], an old open one (the specimen) 0.42.
+- **Silver birch.** Excurrent while young, a single slender stem and a narrow conic-oval crown; the leader is lost in the top third with age, and the pendulous twigs hang in long curtains on mature trees [S:WT; est.]. TALLO's birches are r/H 0.12 at every height band [S:TALLO]; an open or edge tree's is about 0.26 [obs.].
+- **Mexican fan palm.** A palm's leaves are its kind's size at any height: blades 0.9–1.5 m across on stalks of 1.2–1.8 m [S:UFMF]; the head is about 3–5 m across [est.]. A head lidar measures 1.4 m round is a narrow one, most likely over-pruned ("feather-duster" heads, [S:UFPP]) or one whose spread lidar under-reads; its leaves are not a third of their size. The grower keeps a palm's leaves within a fifth of its specimen's length and, for a narrow head, cuts its hanging leaves and holds the rest up (palm.ts). Its stem does not thicken as it grows taller (a monocot has no secondary growth: a robusta's trunk is 0.6 m at its flared foot and 0.2–0.3 m up it at any height [S:UFMF]), and its collar of boots is 1–3 m deep in metres whatever its height (entry 23). A survey gives neither. So the grower keeps a palm's trunk within 0.75–1.3 of its kind's, its collar 1.2–2.2 m below its lowest green leaf and no more than a quarter wider than its stem, and a palm is grown near its height and stretched evenly up it (variants.ts), not a short palm's collar stretched into a carrot.
 
 A weeping willow is a cultivar that weeps from its first years [obs.]: its whips are not an old tree's, and are kept at any size.
 
@@ -1721,7 +1710,7 @@ Many trees divide low into a few great trunks, or rise as a clump of stems from 
 | Coast live oak (*Q. agrifolia*) | 0.45 | 0.45 ± 0.4 | 2–3 | 0.15 | 2–3 | Open-grown trunks are "usually 4 to 8 feet (1.2-2.8 m) tall" before the primary branches. A size table notes "Some trees had multiple stems". It sprouts from the root crown after top-kill or cutting [S:FEIS]. Several leaning trunks from near the ground are [obs.]. |
 | California sycamore (*P. racemosa*) | 0.45 | 0.35 ± 0.3 | 2–3 | 0.15 | 2–3 | Leaning, forked low or reclining in stream beds [obs.]. Search snippets from the CNPS San Diego and Glendale pages say "often multi-trunked", but those pages could not be read (403/404), so this is **not verified**. Neither TSO nor VT mentions trunk form. |
 
-**How the stems are shaped** (README, *How a tree grows*):
+**How the stems are shaped** ([GROWING.md](GROWING.md#the-classic-grower)):
 - The trunk is one root plate up to where the stems part:
   - a clump's stems part 1.4–2.2 flare heights up;
   - a fork is never under the root plate, and never within a stem's first piece (0.2–1.4 trunk radii, short enough that a fork just over the root plate still ends under it) of breast height.
@@ -1854,7 +1843,6 @@ At 1 m, the stems still lie within 0.1–0.3 m of a single trunk cylinder, and w
 | UFWF | Gilman E.F., Watson D.G., Klein R.W. & Hilbert D.R., *Washingtonia filifera: Desert Palm*, UF/IFAS ENH-826 (EDIS ST669), revised April 2024 | Height, spread, crown, leaf type and colour, petticoat skirt, fire hazard, removal by law | https://ask.ifas.ufl.edu/publication/ST669 | Free to read, © UF/IFAS. No licence stated in the copy read; ENH1182 from the same series is CC BY-NC-ND 4.0. |
 | UFQP | Broschat T.K., Klein R.W. & Hilbert D.R., *Syagrus romanzoffiana: Queen Palm*, UF/IFAS ENH-767 (EDIS ST609), revised March 2024 | Height, spread, trunk diameter, not self-cleaning, fruit, pruning cautions | https://ask.ifas.ufl.edu/publication/ST609 | As UFWF |
 | UFMF | Broschat T.K., Klein R.W. & Hilbert D.R., *Washingtonia robusta: Mexican Fan Palm*, UF/IFAS ENH-827 (EDIS ST670), revised April 2024 | Leaf count, leaf width, petiole length, trunk colour and taper, skirt shedding | https://ask.ifas.ufl.edu/publication/ST670 | As UFWF |
-| COURSE | Couch Golf Club's courses, measured in the game on 2026-11-25 (library a66c411): p10, p50 and p90 of each tree's lidar height, crown radius and crown base by species on the first holes of Riviera (c01), Torrey Pines (c03) and Walton Heath (c05) | The sizes the game fits trees to (lab/courseSizes.ts) | not public | the game's own data |
 | UFPC | Broschat T.K., *Phoenix canariensis: Canary Island Date Palm*, UF/IFAS ENH-598 (EDIS ST439), revised 2013 | Leaf count (130–150), leaf production, pineapple cut discouraged | https://ask.ifas.ufl.edu/publication/ST439 | As UFWF |
 | UFNA | Broschat T.K. & Elliott M.L., *Normal "Abnormalities" in Palms*, UF/IFAS ENH1077 (EDIS EP344), revised 2013 | *Washingtonia* skirt and leaf-base retention and shedding; booted versus smooth trunks | https://ask.ifas.ufl.edu/publication/EP344 | As UFWF |
 | UFPP | Broschat T.K., *Pruning Palms*, UF/IFAS ENH1182 (EDIS EP443), 2011, revised May 2014, doi:10.32473/EDIS-EP443-2011 | Proper canopy, pineapple and hurricane cuts, ANSI A300 9:00–3:00 rule, skirts and wildlife, leaf counts and leaf production table, wounding | https://ask.ifas.ufl.edu/publication/EP443 | CC BY-NC-ND 4.0 (stated in the PDF), © UF/IFAS |
@@ -1877,7 +1865,7 @@ At 1 m, the stems still lie within 0.1–0.3 m of a single trunk cylinder, and w
 | ACS / LBJ / CHAMP / DNR / MOBOT / TCV | American Conifer Society, LBJ Wildflower Center, National Champion Tree registry, WA DNR, Missouri Botanical Garden, TCV | *Larix decidua* spread, *Alnus rubra* spread/champion, *Tsuga heterophylla* record (82.8 m), *Salix alba* spread, *Carpinus betulus* spread | — | Free to read |
 
 **Not reached**
-- **Jepson eFlora**: the connection was refused from this machine (again on the palm pass, for *W. filifera*).
+- **Jepson eFlora**: could not be reached when this was written (nor again for *W. filifera*).
 - **Flora of North America** (floranorthamerica.org, efloras.org), **Calscape**, **Palmpedia**, **PalmWeb**, the USDA Woody Plant Seed Manual and the ISA "Pruning Palms" brochure copies: blocked by bot checks or 403 errors during the palm pass. The FNA text for *W. filifera* was read only as an excerpt on the SEINet portal.
 - **Cal Poly SelecTree**: the pages are JavaScript-only and returned no text.
 - **UK Forest Research species pages**: not fetched.

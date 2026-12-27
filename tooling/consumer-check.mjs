@@ -4,17 +4,21 @@
 //
 //   node tooling/consumer-check.mjs grass [--out <dir>]
 //   node tooling/consumer-check.mjs grass-under-trees      (an example that composes several libraries)
-//   node tooling/consumer-check.mjs biome                  (webgpu-biome alone; its four libraries come in
+//   node tooling/consumer-check.mjs biome                  (webgpu-biome alone; its six libraries come in
 //                                                           as its dependencies, from their packs)
 //   node tooling/consumer-check.mjs biome --libs-from-npm  (the same, with the libraries as published on npm)
+//   node tooling/consumer-check.mjs trees --as-written     (nothing packed: the example with the version ranges
+//                                                           it names, from npm, as a reader installs it)
 //
 // Steps: `pnpm pack` each library the example uses, copy examples/<example> to <out>/app, install the
 // tarballs there (no workspace, no links), type-check, build under /consumer/<name>/, then check:
 //   - each installed package is a real copy holding only its packed files, with no workspace paths;
-//   - every package and the app resolve the same `three`, and the bundle holds one copy of it.
+//   - every package and the app resolve the same `three`, and the bundle holds one copy of it;
+//   - every picture the installed packages ship is in the build, byte for byte, and no other picture is.
 // Then serve it with:  cd <out>/app && BASE=/consumer/<package>/ pnpm preview --port 5180 --strictPort
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -22,41 +26,42 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
-  stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null, assets: 0 },
-  clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, assets: 0, uses: ["stage"] },
-  grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch", assets: 0 },
-  // Rocks ships 12 scan pictures (6 lithologies and moss, albedo and normal) that the build must emit.
-  rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope", assets: 12 },
-  // Flora ships 64 scan pictures (32 cells × albedo + normal); 3 are < 4 KiB and Vite inlines them, emitting 61.
-  flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank", assets: 61 },
-  // Trees names its bark/leaf photographs with template literals (260) plus 2 painted mark atlases (262 total).
-  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree", assets: 262 },
-  // Composition examples: several libraries in one app (each library's emitted pictures).
-  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees", assets: 262 },
-  "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop", assets: 73 },
-  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand", assets: 335 },
+  stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null },
+  clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, uses: ["stage"] },
+  grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch" },
+  rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope" },
+  flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank" },
+  trees: { pkg: "webgpu-trees", dir: "packages/trees", example: "examples/one-tree" },
+  // Composition examples: several libraries in one app.
+  "grass-under-trees": { pkgs: ["grass", "trees"], example: "examples/grass-under-trees" },
+  "ferns-around-an-outcrop": { pkgs: ["rocks", "flora"], example: "examples/ferns-around-an-outcrop" },
+  "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand" },
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
-  // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm. Biome ships 4
-  // floor/bark scans of its own alongside its libraries' (trees 262, rocks 12, flora 61, biome 4 = 339).
-  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", assets: 339, uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
+  // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm.
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */
 const libsOf = (t) => (t.pkgs ? t.pkgs.map((k) => TARGETS[k]) : [t]);
 /** The libraries a target's packages bring in as their own dependencies. */
 const usedOf = (t) => (t.uses ?? []).map((k) => TARGETS[k]);
-const LIBS_FROM_NPM = process.argv.includes("--libs-from-npm");
+const AS_WRITTEN = process.argv.includes("--as-written");
+const LIBS_FROM_NPM = AS_WRITTEN || process.argv.includes("--libs-from-npm");
 const KEEP_OUT = process.argv.includes("--keep");
 
 const name = process.argv[2];
 const target = TARGETS[name];
 if (!target) {
-  process.stderr.write(`usage: consumer-check.mjs <${Object.keys(TARGETS).join("|")}> [--out <dir>] [--keep]\n`);
+  process.stderr.write(`usage: consumer-check.mjs <${Object.keys(TARGETS).join("|")}> [--out <dir>] [--keep] [--libs-from-npm] [--as-written]\n`);
+  process.exit(2);
+}
+if (AS_WRITTEN && !target.example) {
+  process.stderr.write(`--as-written installs an example with its own version ranges, and ${name} has none\n`);
   process.exit(2);
 }
 const outFlag = process.argv.indexOf("--out");
 const explicitOut = outFlag > 0;
-const out = explicitOut ? resolve(process.argv[outFlag + 1]) : mkdtempSync(join(tmpdir(), `consumer-${name}-`));
+const out = explicitOut ? resolve(process.argv[outFlag + 1]) : realpathSync(mkdtempSync(join(tmpdir(), `consumer-${name}-`)));
 if (out.startsWith(ROOT + "/")) {
   process.stderr.write(`--out must be outside the workspace (${ROOT})\n`);
   process.exit(2);
@@ -74,13 +79,13 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
-// 1. Pack each library the example uses.
+// 1. Pack each library the example uses (none with --as-written: it takes them all from npm).
 const packs = join(out, "packs");
 mkdirSync(packs);
 const libs = libsOf(target);
 const used = usedOf(target);
 const tarballs = {};
-for (const lib of LIBS_FROM_NPM ? libs : [...libs, ...used]) {
+for (const lib of AS_WRITTEN ? [] : LIBS_FROM_NPM ? libs : [...libs, ...used]) {
   const before = new Set(readdirSync(packs));
   run("pnpm", ["pack", "--pack-destination", packs], join(ROOT, lib.dir));
   tarballs[lib.pkg] = readdirSync(packs).find((f) => f.endsWith(".tgz") && !before.has(f));
@@ -145,7 +150,7 @@ if (target.example) {
 }
 const manifestPath = join(app, "package.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-for (const lib of libs) manifest.dependencies[lib.pkg] = `file:../packs/${tarballs[lib.pkg]}`;
+if (!AS_WRITTEN) for (const lib of libs) manifest.dependencies[lib.pkg] = `file:../packs/${tarballs[lib.pkg]}`;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 // The app's own pnpm settings, for every pnpm command run in it: versions published today are allowed (pnpm's
 // minimum release age would otherwise refuse a library released the same day as the check), and a dependency
@@ -161,24 +166,16 @@ const base = `/consumer/${name}/`;
 run("pnpm", ["run", "build"], app, { BASE: base });
 
 // 4. Inspect what was installed and built, library by library.
+const filesUnder = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+/** A file's text; of the package's own manifest, without the links for people that name its folder on GitHub. */
 const contents = (p, installed) => {
   const text = readFileSync(p, "latin1");
   if (p !== join(installed, "package.json")) return text;
   const { repository: _repository, homepage: _homepage, ...rest } = JSON.parse(text);
   return JSON.stringify(rest);
 };
-const grep = (dir, needle, installed) => {
-  const hits = [];
-  const walk = (d) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (contents(p, installed).includes(needle)) hits.push(p);
-    }
-  };
-  walk(dir);
-  return hits;
-};
+/** The files under `dir` whose text passes `test(text, file)`. */
+const find = (dir, test, installed) => filesUnder(dir).filter((p) => test(contents(p, installed), p));
 const appThree = realpathSync(join(app, "node_modules", "three"));
 const installedDirs = {};
 for (const lib of libs) installedDirs[lib.pkg] = realpathSync(join(app, "node_modules", lib.pkg));
@@ -187,7 +184,7 @@ for (const lib of used) installedDirs[lib.pkg] = realpathSync(join(installedDirs
 for (const lib of [...libs, ...used]) {
   const installed = installedDirs[lib.pkg];
   check(!installed.startsWith(ROOT), `installed ${lib.pkg} is outside the workspace (${installed})`);
-  if (used.includes(lib)) {
+  if (AS_WRITTEN || used.includes(lib)) {
     const version = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).version;
     const from = installed.includes("+packs+") || installed.includes("file+") ? "its pack" : "npm";
     check(LIBS_FROM_NPM ? from === "npm" : from === "its pack", `${lib.pkg} ${version} came from ${from}`);
@@ -195,12 +192,14 @@ for (const lib of [...libs, ...used]) {
   check(lstatSync(join(installed, "package.json")).isFile() && !existsSync(join(installed, "src")), `installed ${lib.pkg} holds its packed files only (no src/)`);
   const installedManifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
   check(JSON.stringify(installedManifest.exports).includes("./lib/index.js"), `installed ${lib.pkg}'s exports point at lib/`);
-  // (The manifest may name its folder in the repository on purpose, `repository.directory` and `homepage`:
-  // links for people, not paths the package resolves. Everything else is scanned.)
-  for (const needle of [ROOT, lib.dir, "workspace:"]) {
-    const hits = [...grep(installed, needle, installed), ...grep(join(app, "dist"), needle, installed)];
-    check(hits.length === 0, `no "${needle}" in ${lib.pkg} or the build${hits.length ? `: ${hits.slice(0, 3).join(", ")}` : ""}`);
-  }
+  const inBoth = (test) => [...find(installed, test, installed), ...find(join(app, "dist"), test, installed)];
+  const report = (hits, what) => check(hits.length === 0, `no ${what} in ${lib.pkg} or the build${hits.length ? `: ${hits.slice(0, 3).join(", ")}` : ""}`);
+  report(inBoth((text) => text.includes(ROOT)), `path on this machine ("${ROOT}")`);
+  report(inBoth((text) => text.includes("workspace:")), 'unresolved "workspace:" range');
+  // Code must not load anything by its place in the repository. That is a quoted path; the package's documents
+  // and comments (a shader's among them, which stay in the build) may say where in the repository a thing is.
+  const loadsFrom = new RegExp(`["'\`][^"'\`\\s]*${lib.dir}/[^"'\`\\s]*["'\`]`);
+  report(inBoth((text, file) => !/\.(md|map)$/.test(file) && loadsFrom.test(text)), `path into ${lib.dir}/`);
   const pkgThree = realpathSync(join(installed, "..", "three"));
   check(appThree === pkgThree, `${lib.pkg} and the app resolve one three (${appThree})`);
 }
@@ -208,8 +207,29 @@ const bundles = readdirSync(join(app, "dist", "assets")).filter((f) => f.endsWit
 // three's core warns about duplicate copies with this message, so each bundled copy carries it once.
 const copies = bundles.reduce((n, f) => n + (readFileSync(join(app, "dist", "assets", f), "utf8").match(/Multiple instances of Three\.js being imported/g) ?? []).length, 0);
 check(copies === 1, `the build holds one copy of three (${copies} found)`);
-const emitted = readdirSync(join(app, "dist", "assets")).filter((f) => /\.(avif|png|jpe?g|webp|ktx2)$/.test(f));
-check(emitted.length === target.assets, `the build emits the libraries' ${target.assets} runtime assets (${emitted.length} found)`);
+
+// The pictures: each library names its own with `new URL("./assets/…", import.meta.url)`, so a bundler carries every one,
+// needed by the page or not. What to expect is read from the installed packages. Vite writes a picture under 4 KiB into
+// the code instead of a file (`assetsInlineLimit`), so there it is looked for in the bundle.
+const isPicture = (p) => /\.(avif|png|jpe?g|webp|ktx2)$/.test(p);
+const hash = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
+const appSource = filesUnder(join(app, "src")).map((p) => readFileSync(p, "utf8")).join("\n");
+const shipped = new Map(); // a picture's contents → where it was found
+for (const dir of Object.values(installedDirs)) {
+  const { name: pkg, exports } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  // Entries the app does not import (`webgpu-rocks/scanned`) keep their pictures to themselves.
+  const notUsed = Object.entries(exports)
+    .filter(([entry]) => entry !== "." && !appSource.includes(`"${pkg}/${entry.slice(2)}"`))
+    .map(([, to]) => dirname(join(dir, to.import)) + "/");
+  for (const p of filesUnder(dir).filter(isPicture)) if (!notUsed.some((d) => p.startsWith(d))) shipped.set(hash(p), p);
+}
+const emitted = new Map(filesUnder(join(app, "dist")).filter(isPicture).map((p) => [hash(p), p]));
+const bundled = bundles.map((f) => readFileSync(join(app, "dist", "assets", f), "utf8")).join("\n");
+const lost = [...shipped].filter(([h, p]) => !emitted.has(h) && !bundled.includes(readFileSync(p).toString("base64")));
+const extra = [...emitted].filter(([h]) => !shipped.has(h));
+const names = (list) => (list.length ? `, not ${list.length}: ${list.slice(0, 3).map(([, p]) => p.slice(out.length + 1)).join(", ")}` : "");
+check(lost.length === 0, `the build has the ${shipped.size} pictures its libraries ship (${emitted.size} as files, the rest in the code)${names(lost)}`);
+check(extra.length === 0, `the build has no other picture${extra.length ? `, but for ${extra.length}: ${extra.slice(0, 3).map(([, p]) => p.slice(out.length + 1)).join(", ")}` : ""}`);
 const html = readFileSync(join(app, "dist", "index.html"), "utf8");
 check(html.includes(`${base}assets/`), `the build loads its assets from ${base}`);
 

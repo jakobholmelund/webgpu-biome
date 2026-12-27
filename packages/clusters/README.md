@@ -1,45 +1,97 @@
 # webgpu-clusters
 
-Virtualized Cluster-LOD meshlet DAG renderer for WebGPU:
+Draws meshes of very many triangles in the browser, by showing only as many of them as the picture needs. A mesh is cut beforehand into small clusters of triangles at many levels of fineness. Each frame the graphics card picks, cluster by cluster, the coarsest that still looks right from where you stand, and leaves out what is hidden or out of view.
 
-- `format`: Zero-copy `.cmesh` v1 binary parser (`16`-byte-aligned sections) and bit-exact packing/unpacking for mesh-global 21-bit quantized positions, octahedral normals, float16 UVs, BVH4 leaf references, and 32-bit `visId` values.
-- `math`: CPU parity mirrors for reversed-Z WebGPU frustum planes, BVH4/DAG cut evaluation, local-space backface cone culling, singularity-free analytic barycentric partial derivatives, Hi-Z mip downsampling, and `InstanceDesc` packing.
-- `shaders`: Raw WGSL compute and render pipelines (`INSTANCE_CULL_WGSL`, `BVH_TRAVERSE_WGSL`, `HW_VISBUFFER_WGSL`, `RESOLVE_VISBUFFER_WGSL`) staying within universal `<= 8` storage buffer bindings and using analytic `textureSampleGrad` without implicit screen-space derivatives.
-- `renderer`: `ClusterRenderer` running GPU instance culling, indirect BVH4/DAG cut traversal, single `drawIndirect` hardware VisBuffer (`r32uint` + reversed-Z `depth32float`), analytic barycentric resolve with `@builtin(frag_depth)`, GPU timestamp stats, and debug visualizers (`shaded`, `clusters`, `triangles`, `dagLevel`, `screenError`, plus culling-camera freeze).
-- `procedural`: Deterministic pure-TypeScript procedural `.cmesh` generator for asset-free testing and fallback.
+![Four hundred rocks in rows, each of tens of thousands of triangles](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/docs/pictures/clusters.jpg)
 
-## Usage
+[webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) uses it for large rocks. It draws with WebGPU itself, not through three.js' renderer: it takes a three.js camera and gives you a picture and its depth.
 
-```ts
-import { bootWebGpu } from "webgpu-stage";
-import { ClusterRenderer, parseCmesh } from "webgpu-clusters";
+## Install
 
-const boot = await bootWebGpu(canvas);
-const cmesh = parseCmesh(await (await fetch("/cliff.cmesh")).arrayBuffer());
-
-const clusters = new ClusterRenderer(boot.device);
-clusters.uploadMesh(cmesh);
-clusters.setInstances([{ x: 0, y: 0, z: 0, scale: 1 }]);
-
-// Each frame, passing a Three.js WebGPU reversed-Z camera and target views:
-clusters.render(camera, { colorView, colorFormat, depthView, depthFormat, width, height }, {
-  tau: 1.0,
-  debugMode: "shaded",
-});
-
-clusters.dispose();
+```bash
+pnpm add webgpu-clusters webgpu-stage three@^0.187.0
 ```
 
-## Offline Baker & Lab
+With Vite, tell the dev server to leave the package beside its files, and to load three.js once only, in `vite.config.js`:
 
-- Bake `.glb`/`.gltf` assets or procedural cliffs into `.cmesh` v1 with `tooling/cluster-baker` (from the workspace root):
-  - `pnpm --filter webgpu-clusters run bake:cliff` (bakes `lab/assets/cliff.cmesh` and verifies 100 random perspective/ortho cuts for 0 cracks)
-  - `pnpm --filter webgpu-clusters run bake:cliff:500k` (509k-triangle procedural cliff)
-- Run the interactive `/lab/` viewer on port `5178`:
-  - `pnpm lab:clusters`
-- Verify typecheck, unit tests, and headless WebGPU smoke check (`?cycle=2` leak check):
-  - `pnpm --filter webgpu-clusters typecheck && pnpm --filter webgpu-clusters test && pnpm smoke:clusters`
+```js
+import { defineConfig } from "vite";
 
-## License
+export default defineConfig({
+  optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-clusters"] },
+});
+```
+
+**Works in** browsers with WebGPU, on a computer. We test in Chrome. There is no WebGL fallback.
+
+## Your first meshes
+
+A whole page's script: the four hundred rocks above.
+
+```ts
+import * as THREE from "three/webgpu";
+import { ClusterRenderer, acquireRockArchetypeCmeshes, buildProceduralUnitRockCmesh } from "webgpu-clusters";
+import { buildWebGpuDeviceDescriptor } from "webgpu-stage";
+
+const adapter = await navigator.gpu.requestAdapter();
+if (!adapter) throw new Error("This browser has no WebGPU.");
+const device = await adapter.requestDevice(buildWebGpuDeviceDescriptor(adapter));
+
+const canvas = document.createElement("canvas");
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+document.body.append(canvas);
+const context = canvas.getContext("webgpu") as GPUCanvasContext;
+const format = navigator.gpu.getPreferredCanvasFormat();
+context.configure({ device, format });
+
+// The package's own rocks, or one made on the spot. Your own come from a `.cmesh` file: `parseCmesh(bytes)`.
+const rocks = (await acquireRockArchetypeCmeshes()) ?? [buildProceduralUnitRockCmesh()];
+const clusters = new ClusterRenderer(device);
+clusters.uploadMeshes(rocks);
+clusters.setInstances(
+  Array.from({ length: 400 }, (_, i) => ({
+    x: ((i % 20) - 9.5) * 4,
+    y: 0,
+    z: -Math.floor(i / 20) * 4,
+    yaw: i * 2.4,
+    scale: 1 + (i % 5) * 0.25,
+    meshId: i % rocks.length,
+  })),
+);
+
+const camera = new THREE.PerspectiveCamera(50, canvas.width / canvas.height, 0.1, 500);
+camera.position.set(0, 7, 14);
+camera.lookAt(0, 0, -12);
+camera.updateMatrixWorld();
+
+const frame = () => {
+  const target = { colorView: context.getCurrentTexture().createView(), colorFormat: format, width: canvas.width, height: canvas.height, loadColor: false };
+  clusters.render(camera, target, { tau: 1 }); // tau: how far from the full mesh a picture may be, in pixels
+  requestAnimationFrame(frame);
+};
+frame();
+```
+
+- `uploadMesh(mesh)` takes one mesh, `uploadMeshes(meshes)` several; `meshId` of an instance says which.
+- The camera is an ordinary three.js one. For a scene that three.js draws too, give `render` your picture's `colorView` and `depthView` (reversed depth) and leave `loadColor` out, and both hide each other rightly.
+- `debugMode` shows what it does: `"shaded"`, `"clusters"`, `"triangles"`, `"dagLevel"` (how coarse), `"screenError"` and more (`CLUSTER_DEBUG_MODES`).
+- `clusters.dispose()` frees what it holds on the graphics card.
+
+## Your own meshes
+
+The cutting is done beforehand, by a program in the repository written in Rust, which turns a `.glb` or `.gltf` into a `.cmesh`. From a [clone](https://github.com/jakobholmelund/webgpu-biome/blob/main/CONTRIBUTING.md), with Rust installed:
+
+```bash
+cargo run --release --manifest-path tooling/cluster-baker/Cargo.toml -- bake --input cliff.glb --output cliff.cmesh
+```
+
+In the page, `parseCmesh(await (await fetch("/cliff.cmesh")).arrayBuffer())` reads it, ready for `uploadMesh`. For a try without a file, `buildProceduralUnitRockCmesh()` makes a rock on the spot.
+
+## The lab
+
+`pnpm lab:clusters` in the repository opens a viewer at <http://localhost:5178/lab/>, with the debug views and a camera that can be frozen to see what is left out behind it. The parts of the package are `src/format.ts` (the file), `src/math.ts` (the same choices on the processor, for the tests), `src/shaders.ts` and `src/renderer.ts`.
+
+## Licence
 
 MIT (`LICENSE`).

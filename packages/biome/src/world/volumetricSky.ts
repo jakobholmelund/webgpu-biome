@@ -2,7 +2,6 @@
 // Hillaire (2020) Atmosphere LUTs, Live 64^3 Thermal Plumes, 512x512 BeerShadowMap,
 // Biome-Reactive Weather, and Height-Aware Valley Mist.
 //
-// Ported from /Users/jakob/Dev/guidedtrip/web/lab/clouds/.
 // Every WGSL stage stays strictly within <= 8 storage buffers and <= 16 sampled textures.
 
 import * as THREE from "three/webgpu";

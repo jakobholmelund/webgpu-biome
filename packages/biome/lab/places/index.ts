@@ -8,6 +8,7 @@ import type { Placed } from "../grove/layout.ts";
 import type { Shade } from "../grove/shade.ts";
 import type { GroveSky } from "../grove/sky.ts";
 import type { PlaceGrounds } from "./grounds.ts";
+import { PLACE_NAMES, type PlaceName } from "./names.ts";
 
 export type HourLight = ReturnType<typeof lightAtHour>;
 
@@ -52,14 +53,13 @@ export interface Place {
   grounds?: PlaceGrounds;
   /** Whether a walker may stand there. */
   dry(x: number, z: number): boolean;
-  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string, far?: string) => void): Promise<Made>;
+  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string) => void): Promise<Made>;
 }
 
 /** By their names in the page's address: `?place=desert`. */
 export const PLACES = {
-  grove: { name: "The grove", load: async (): Promise<Place> => (await import("./grove.ts")).GROVE_PLACE },
-  desert: { name: "The desert", load: async (): Promise<Place> => (await import("./desert.ts")).DESERT },
-  lake: { name: "The lake", load: async (): Promise<Place> => (await import("./lake.ts")).LAKE },
-  jungle: { name: "The jungle", load: async (): Promise<Place> => (await import("./jungle.ts")).JUNGLE },
-} as const;
-export type PlaceName = keyof typeof PLACES;
+  grove: { ...PLACE_NAMES.grove, load: async (): Promise<Place> => (await import("./grove.ts")).GROVE_PLACE },
+  desert: { ...PLACE_NAMES.desert, load: async (): Promise<Place> => (await import("./desert.ts")).DESERT },
+  lake: { ...PLACE_NAMES.lake, load: async (): Promise<Place> => (await import("./lake.ts")).LAKE },
+  jungle: { ...PLACE_NAMES.jungle, load: async (): Promise<Place> => (await import("./jungle.ts")).JUNGLE },
+} as const satisfies Record<PlaceName, { load: () => Promise<Place> }>;

@@ -15,12 +15,16 @@ export interface GroundPictureUrls {
   rocks?: Readonly<Record<string, string>>;
 }
 
+/** What is said where the address shows that Vite's dev server has cut the library off from its files. */
+const MOVED = `. Vite's dev server has bundled the library away from its pictures. In vite.config set optimizeDeps: { exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"], include: ["three/webgpu", "three/tsl"] }`;
 /** A picture's points as they are in its file: no conversion, its colour not multiplied by its alpha. */
 export async function pictureOf(from: string | Blob, size?: number): Promise<GroundPicture> {
   let blob = from;
   if (typeof blob === "string") {
     const answer = await fetch(blob);
-    if (!answer.ok) throw new Error(`${from}: ${answer.status}`);
+    // (A bundler that has moved a library away from its pictures leaves no address, or one where nothing lies: a dev server
+    // may answer that with its front page.)
+    if (!answer.ok || answer.headers.get("content-type")?.startsWith("text/html")) throw new Error(`ground: a picture did not come: ${from}: ${answer.status}${/\/undefined$|\/deps[^/]*\//.test(blob) ? MOVED : ""}`);
     blob = await answer.blob();
   }
   const map = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none", ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: "high" as const } : {}) });

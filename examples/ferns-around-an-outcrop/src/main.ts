@@ -125,6 +125,7 @@ async function main(): Promise<void> {
   const flora = createFlora({
     instances: floraOut.instances.subarray(0, floraOut.count * 8),
     species: floraSpecies,
+    photographed: true, // fern fronds built from leaflet pictures, not the simple shapes
     world: {
       height: (xz) => {
         // The terrain's normal by differences of the same function: what plants stand on and lean with.
@@ -165,8 +166,8 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let scans = "loading scans";
-  void Promise.all([rocks.ready, flora.ready]).then(([r, f]) => (scans = r && f ? "scans loaded" : "scans unavailable (drawn look)"));
+  let pictures = "loading pictures";
+  void Promise.all([rocks.ready, flora.ready]).then(([r, f]) => (pictures = r && f ? "pictures loaded" : "pictures unavailable (drawn look)"));
 
   let frames = 0;
   let lastReport = performance.now();
@@ -196,7 +197,7 @@ async function main(): Promise<void> {
       frames = 0;
       lastReport = now;
       const rules = `${useCover ? "cover" : "no cover rule"}, ${useHalo ? "halo" : "no halo rule"}`;
-      status.textContent = `${rocks.totalCount} rocks · ${flora.totalCount} plants (${onRock} on rock, ${ferns ? Math.round((fernsInHalo / ferns) * 100) : 0}% of ferns in the halo) · ${rules} · ${scans} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${rocks.totalCount} rocks · ${flora.totalCount} plants (${onRock} on rock, ${ferns ? Math.round((fernsInHalo / ferns) * 100) : 0}% of ferns in the halo) · ${rules} · ${pictures} · ${fps.toFixed(0)} fps`;
     }
   });
 

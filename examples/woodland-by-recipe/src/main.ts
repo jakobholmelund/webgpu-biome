@@ -17,7 +17,7 @@ import { type BiomeSandboxSnapshot, createBiome } from "webgpu-biome";
 
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number, lo: number, hi: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Math.min(hi, Math.max(lo, Number(q.get(k)))) : d);
-const view = (["edge", "under", "floor"] as const).find((v) => v === q.get("view")) ?? "under";
+const view = (["edge", "under", "floor"] as const).find((v) => v === q.get("view")) ?? "edge";
 const hour = num("hour", 10, 6, 20);
 const day = num("day", 172, 1, 365);
 const side = num("side", 240, 120, 320);
@@ -43,7 +43,8 @@ async function main(): Promise<void> {
   });
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(55, innerWidth / Math.max(1, innerHeight), 0.05, 2000);
+  // (A far plane past biome's sky, a dome 7.4 km out: nearer than that, the sky is cut away and stays black.)
+  const camera = new THREE.PerspectiveCamera(55, innerWidth / Math.max(1, innerHeight), 0.05, 20000);
   camera.rotation.order = "YXZ";
 
   // 1. The whole woodland: terrain, soil, climate, trees, rocks, plants, grass, sky and water, from a recipe.
@@ -70,8 +71,8 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let photos = "loading photographs";
-  void biome.ready.then((ok) => (photos = ok ? "photographs loaded" : "drawn look"));
+  let pictures = "loading pictures";
+  void biome.ready.then((ok) => (pictures = ok ? "pictures loaded" : "drawn look"));
 
   // 3. The edit and the restore: a snapshot before, three trees felled after 8 s, the snapshot back after 18 s.
   const counts = () => `${biome.stats.treeCount} trees, ${biome.stats.floraCount} plants`;
@@ -179,7 +180,7 @@ async function main(): Promise<void> {
       const s = biome.stats;
       const c = countsLog.at(-1);
       const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
-      status.textContent = `${biome.recipe.title} · ${view} · ${s.treeCount} trees, ${s.rockCount} rocks, ${s.floraCount} plants · ${phase} · ${photos}${cycle} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${biome.recipe.title} · ${view} · ${s.treeCount} trees, ${s.rockCount} rocks, ${s.floraCount} plants · ${phase} · ${pictures}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 

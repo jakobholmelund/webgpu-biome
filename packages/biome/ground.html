@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-page="ground">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,7 +9,8 @@
     <meta property="og:title" content="Biome ground maker" />
     <meta property="og:description" content="Make a ground that repeats without a seam: fallen leaves, needles, moss, sand, stones, or a photo of your own." />
     <meta property="og:url" content="https://biome.graphics/ground" />
-    <meta property="og:image" content="https://biome.graphics/share/front.jpg" />
+    <meta property="og:image" content="https://biome.graphics/share/ground.jpg" />
+    <meta property="og:image:alt" content="A floor of fallen beech leaves, seen from near by" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./lab/assets/front/icon.svg" />
     <link rel="stylesheet" href="./lab/maker.css" />
@@ -55,8 +56,8 @@
       </div>
     </section>
     <section id="shelf" class="pane" aria-label="Where to start">
-      <h1>Ground maker</h1>
-      <nav class="also"><a href="./studio.html">Trees, plants and rocks</a></nav>
+      <h1><a href="./">Biome</a> Ground maker</h1>
+      <nav class="also"><a href="./studio.html">Trees, plants and rocks</a><a href="https://github.com/jakobholmelund/webgpu-biome">Code</a><a href="./credits.html">Credits</a></nav>
       <fieldset id="from" class="pick" aria-label="Made from">
         <label><input type="radio" name="from" value="ground" checked /><span>Grounds</span></label>
         <label><input type="radio" name="from" value="tree" /><span>Under a tree</span></label>
@@ -74,7 +75,7 @@
         </div>
       </div>
     </section>
-    <div id="wrong" role="alert" hidden></div>
-    <script type="module" src="./lab/ground.ts"></script>
+    <noscript><p id="wrong">This page works with JavaScript, which is off in this browser. <a href="./">To the front page</a></p></noscript>
+    <script type="module" src="./lab/enter.ts"></script>
   </body>
 </html>

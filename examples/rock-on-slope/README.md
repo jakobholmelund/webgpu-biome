@@ -1,6 +1,6 @@
 # Rock on a slope
 
-One granite erratic from `webgpu-rocks` on a 14° hillside, in a plain three.js WebGPU scene. The app imports only installed packages (`three` and `webgpu-rocks`), and it checks that the packed library and its 12 scan pictures work outside the workspace.
+One granite erratic from `webgpu-rocks` on a 14° hillside, in a plain three.js WebGPU scene. The app imports only installed packages (`three` and `webgpu-rocks`).
 
 [src/main.ts](./src/main.ts) shows what the host owns:
 
@@ -12,12 +12,23 @@ One granite erratic from `webgpu-rocks` on a 14° hillside, in a plain three.js 
 
 [vite.config.ts](./vite.config.ts) excludes `webgpu-rocks` from Vite's dev-time dependency pre-bundling, so the package's `new URL("./assets/…", import.meta.url)` keeps pointing at its pictures.
 
-## Run it against the packed library
+## Run it
 
-From the workspace root:
+Copy this folder anywhere, and in it:
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Then open the address it prints in a browser with WebGPU.
+
+## For work on the libraries
+
+The versions in [package.json](./package.json) are this repository's, and npm has them once they are released. To try the example with the libraries as they are here, run this in the repository's root:
 
 ```bash
 pnpm consumer:rocks
 ```
 
-This packs `webgpu-rocks` and installs it into a copy of this folder outside the workspace. It type-checks, builds under `/consumer/rocks/`, and checks that the 12 scans are in the build. It then prints the command that serves it.
+It packs `webgpu-rocks`, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that every picture of the library is in the build. With `--keep` after the command it keeps the copy and prints how to serve it.

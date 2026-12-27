@@ -20,12 +20,23 @@ The same kind of scene as a single high-level call is [webgpu-biome](../../packa
 
 `?hour=10` (the sun's hour, 6 to 18), `?angle=2&eye=14` (stand still, up high).
 
-## Run it against the packed libraries
+## Run it
 
-From the workspace root:
+Copy this folder anywhere, and in it:
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Then open the address it prints in a browser with WebGPU.
+
+## For work on the libraries
+
+The versions in [package.json](./package.json) are this repository's, and npm has them once they are released. To try the example with the libraries as they are here, run this in the repository's root:
 
 ```bash
 pnpm consumer:woodland-by-hand
 ```
 
-This packs all four libraries and installs them into a copy of this folder outside the workspace, type-checks, builds under `/consumer/woodland-by-hand/`, and checks that the build carries every library's pictures (210). To use the published packages instead, run `pnpm install` and `pnpm dev` here.
+It packs all four libraries, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that every picture of the libraries is in the build. With `--keep` after the command it keeps the copy and prints how to serve it.

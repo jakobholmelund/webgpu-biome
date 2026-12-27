@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-page="grove">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,6 +10,7 @@
     <meta property="og:description" content="Four places to walk in, drawn live in the page: a wood round a pond, a red desert, a mountain lake and a jungle pool." />
     <meta property="og:url" content="https://biome.graphics/grove" />
     <meta property="og:image" content="https://biome.graphics/share/front.jpg" />
+    <meta property="og:image:alt" content="Evening by a pond with foxgloves and a weeping willow" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./lab/assets/front/icon.svg" />
     <style>
@@ -43,9 +44,14 @@
       #year::-moz-range-track { background: linear-gradient(90deg, #b9d77a, #86b84d 18%, #5f9440 45%, #7f9a3e 62%, #d9a432 76%, #cf6a2b 88%, #7a5a48); }
       #clock, #date { flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
       :is(#play, #hour, #year):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; border-radius: 999px; }
-      :is(#fine, #where) { position: fixed; top: max(18px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 0 6px 0 18px; border-radius: 22px; background: #10160fa6; backdrop-filter: blur(10px); color: #f4f1e6; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
-      #fine { right: 18px; }
-      #where { left: 18px; }
+      :is(#fine, #where) { display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 0 6px 0 18px; border-radius: 22px; background: #10160fa6; backdrop-filter: blur(10px); color: #f4f1e6; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      #fine { position: fixed; top: max(18px, env(safe-area-inset-top)); right: 18px; }
+      #bar { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 18px; display: flex; gap: 10px; }
+      #home { display: flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 0 8px; border-radius: 22px; background: #10160fa6; backdrop-filter: blur(10px); font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      #home a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 22px; color: #f4f1e6; text-decoration: none; }
+      #home a:first-child { font-size: 17px; font-weight: 720; letter-spacing: -0.03em; }
+      #home a:hover { text-decoration: underline; text-underline-offset: 4px; }
+      #home a:focus-visible { outline: 3px solid #ffd98a; outline-offset: -3px; }
       :is(#fine, #where)[hidden] { display: none; }
       :is(#quality, #place) { min-height: 34px; padding: 0 10px; border: 0; border-radius: 17px; background: #f4f1e6; color: #1a211c; font: inherit; cursor: pointer; }
       :is(#quality, #place):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
@@ -66,21 +72,25 @@
       #close { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: #f4f1e6; cursor: pointer; display: grid; place-items: center; }
       #close svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
       /* (On a narrow screen the two menus have to share its width.) */
-      @media (max-width: 480px) { :is(#fine, #where) { gap: 0; padding: 0 5px; } :is(#fine, #where) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #fine { right: 12px; } #where { left: 12px; } }
+      @media (max-width: 480px) { :is(#fine, #where) { gap: 0; padding: 0 5px; } :is(#fine, #where) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #fine { right: 12px; } #bar { left: 12px; gap: 6px; } #home { padding: 0 2px; } #home a + a { display: none; } #place { max-width: 104px; } #quality { max-width: 112px; } }
+      #noscript { padding: 10px 16px; border-radius: 18px; background: #10160fe6; text-shadow: none; } #noscript a { color: inherit; }
       :is(#make, #close, #take a):focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
     </style>
     <script>
       // (Before anything has come: only where it opens as it was pictured.)
-      { const asked = new URLSearchParams(location.search), place = asked.get("place") || "grove"; if (!["view", "time", "date", "sky", "cover"].some((k) => asked.has(k))) document.documentElement.dataset.opens = place; }
+      { const asked = new URLSearchParams(location.search), place = asked.get("place") || document.documentElement.dataset.place || "grove"; if (!["view", "time", "date", "sky", "cover"].some((k) => asked.has(k))) document.documentElement.dataset.opens = ["desert", "lake", "jungle"].includes(place) ? place : "grove"; }
     </script>
   </head>
   <body>
     <div id="still"></div>
     <canvas id="view" aria-label="A wood round a pond, at any hour from April to November"></canvas>
     <div id="mark" hidden></div>
-    <label id="where" hidden><span>Place</span>
-      <select id="place"></select>
-    </label>
+    <div id="bar">
+      <nav id="home" aria-label="Biome"><a href="./">Biome</a><a href="https://github.com/jakobholmelund/webgpu-biome">Code</a></nav>
+      <label id="where" hidden><span>Place</span>
+        <select id="place"></select>
+      </label>
+    </div>
     <label id="fine" hidden><span>Detail</span>
       <select id="quality">
         <option value="auto">Automatic</option>
@@ -100,6 +110,7 @@
     </section>
     <div id="foot">
       <p><span id="say" role="status">Opening</span></p>
+      <noscript><style>#say { display: none !important; } #home, #noscript { pointer-events: auto; }</style><p id="noscript">This place is drawn with JavaScript, which is off in this browser. <a href="./">To the front page</a></p></noscript>
       <div id="day" hidden>
         <button id="play" type="button" aria-pressed="false" aria-label="Let the day pass">
           <svg class="go" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 2.5v13l11-6.5z" /></svg>
@@ -111,6 +122,6 @@
         <output id="date" for="year"></output>
       </div>
     </div>
-    <script type="module" src="./lab/grove.ts"></script>
+    <script type="module" src="./lab/enter.ts"></script>
   </body>
 </html>

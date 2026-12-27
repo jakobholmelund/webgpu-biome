@@ -1,6 +1,6 @@
 # Grass patch
 
-A 24 m patch of `webgpu-grass` on a small hill in a plain three.js WebGPU scene: fairway in the middle, rough around it, and a bare path through. The app imports only installed packages (`three` and `webgpu-grass`). It is the first check that the packed library works outside this workspace.
+A 24 m patch of `webgpu-grass` on a small hill in a plain three.js WebGPU scene: short grass in the middle, long grass around it, and a bare path through. The app imports only installed packages (`three` and `webgpu-grass`).
 
 [src/main.ts](./src/main.ts) shows what the host owns:
 
@@ -9,14 +9,23 @@ A 24 m patch of `webgpu-grass` on a small hill in a plain three.js WebGPU scene:
 - **The ground mesh.** It is coloured with `grass.groundColor(xz)` and lit with `grass.light(normal)`, so the ground meets the leaves without a seam.
 - **The frame loop.** It calls `grass.update(renderer, camera, time, lookAt)` before each render, and `grass.dispose()` at teardown.
 
-## Run it against the packed library
+## Run it
 
-From the workspace root:
+Copy this folder anywhere, and in it:
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Then open the address it prints in a browser with WebGPU.
+
+## For work on the libraries
+
+The versions in [package.json](./package.json) are this repository's, and npm has them once they are released. To try the example with the libraries as they are here, run this in the repository's root:
 
 ```bash
 pnpm consumer:grass
 ```
 
-This packs `webgpu-grass` and copies this folder to a temporary directory outside the workspace. It installs the tarball there, then type-checks and builds under `/consumer/grass/`. Finally, it checks that the installed package has no workspace paths and that the app and the library share one copy of `three`. It prints the command that serves the build.
-
-The `webgpu-grass` version in [package.json](./package.json) is what an app would write once the package is published. Inside the workspace it is not installed, and the check replaces it with the tarball.
+It packs `webgpu-grass`, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that the app and the library share one copy of `three`. With `--keep` after the command it keeps the copy and prints how to serve it.

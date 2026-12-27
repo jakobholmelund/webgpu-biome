@@ -11,24 +11,33 @@ import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
 import { createPace, levelName } from "./grove/pace.ts";
 import { type GroveDay, createGroveSky } from "./grove/sky.ts";
 import { createTake } from "./grove/take.ts";
-import { PLACES, type PlaceName } from "./places/index.ts";
+import { placeAt } from "./links.ts";
+import { PLACES } from "./places/index.ts";
+import { type PlaceName, placeAsked } from "./places/names.ts";
+import { MissingFile, arrived } from "./places/pack.ts";
+import { type Why, shut } from "./shut.ts";
 
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!, say = document.querySelector<HTMLElement>("#say")!;
 
 // ---- Where ----
-const askedPlace = query.get("place") ?? "", placeName: PlaceName = Object.hasOwn(PLACES, askedPlace) ? (askedPlace as PlaceName) : "grove";
-const place = await PLACES[placeName].load(), { heightAt } = place;
+const placeName = placeAsked();
+/** The page ends here: it says why, and nothing after this runs. */
+const stop = (why: Why, fault: unknown): never => {
+  // (Who runs the page from its source is told how the file is made.)
+  shut(why, { note: import.meta.env.DEV && fault instanceof MissingFile ? fault.make : undefined });
+  throw fault;
+};
+const place = await PLACES[placeName].load().catch((fault) => stop("fetch", fault)), { heightAt } = place;
 document.title = `${PLACES[placeName].name} · Biome`;
 canvas.setAttribute("aria-label", place.says);
 const places = document.querySelector<HTMLSelectElement>("#place")!;
 for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, id === placeName));
 places.addEventListener("change", () => {
-  const to = new URLSearchParams();
-  if (places.value !== "grove") to.set("place", places.value);
-  if (query.has("quality")) to.set("quality", query.get("quality")!);
-  location.search = to.toString();
+  const to = new URL(placeAt(places.value as PlaceName), location.href);
+  if (query.has("quality")) to.searchParams.set("quality", query.get("quality")!);
+  location.href = to.href;
 });
 const [FIRST, LAST] = place.day, [YEAR_FIRST, YEAR_LAST] = place.year ?? [place.opens.date, place.opens.date];
 const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
@@ -37,21 +46,27 @@ const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;
 const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = document.querySelector<HTMLOutputElement>("#date")!;
 const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number>, /** Metres over a walker's eye, for a film. */ rise: 0 };
-const telling = (what: string, far = "") => { say.textContent = far ? `${what}, ${far}` : what; report.steps[what] ??= Math.round(performance.now()); };
+/** What is being done, and how much of all that is fetched has come: the trees and grounds as they come, the rest file by file. */
+const what = new Text("Opening"), far = Object.assign(document.createElement("span"), { ariaHidden: "true" });
+let come = 0, lost = false;
+say.replaceChildren(what, far);
+const ALL = PLACES[placeName].megabytes;
+// (A dev server has the files uncut, and the code in pieces: what comes there is another number.)
+const sayFar = () => { if (!import.meta.env.DEV) far.textContent = `, ${Math.min(ALL, Math.round((come + arrived.bytes) / 1e6))} of ${ALL} MB`; };
+const telling = (step: string) => { what.data = step; sayFar(); report.steps[step] ??= Math.round(performance.now()); };
+new PerformanceObserver((list) => { for (const e of list.getEntries() as PerformanceResourceTiming[]) if (!/\.(ctrees|grounds)(\?|$)/.test(e.name)) come += e.encodedBodySize; }).observe({ type: "resource", buffered: true });
+const sayOn = setInterval(sayFar, 250);
 Object.assign(window, { __grove: report });
 
-const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { say.textContent = why; } });
-if (!boot) {
-  say.textContent = "This page needs WebGPU: a recent Chrome, Edge or Safari.";
-  throw new Error("no WebGPU");
-}
+const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { console.warn(why); lost = true; shut("lost"); } });
+if (!boot) throw stop("gpu" in navigator ? "off" : "none", new Error("no WebGPU"));
 const { renderer, device } = boot;
 device.addEventListener("uncapturederror", (e) => { report.errors.push((e as GPUUncapturedErrorEvent).error.message); });
 renderer.toneMapping = THREE.NoToneMapping;
 
 const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHeight), 0.12, 1900);
 const clouds = createGroveSky(renderer, camera, DAY, place.wind, lightNow());
-const grove = await place.make(renderer, clouds, lightNow(), telling);
+const grove = await place.make(renderer, clouds, lightNow(), telling).catch((fault) => stop(fault instanceof MissingFile ? "fetch" : "broke", fault));
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
@@ -123,7 +138,7 @@ const held: number[] = [], pressed = { x: 0, y: 0, when: 0, alone: false };
 const take = grove.wood ? createTake({ ...grove.wood, date: () => DAY.date, card: document.querySelector<HTMLElement>("#take")!, mark: document.querySelector<HTMLElement>("#mark")! }) : null;
 Object.assign(report, { take, camera });
 const letGo = (e: PointerEvent) => { const i = held.indexOf(e.pointerId); if (i >= 0) held.splice(i, 1); };
-canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); Object.assign(pressed, { x: e.clientX, y: e.clientY, when: e.timeStamp, alone: held.length === 1 }); say.parentElement!.classList.add("gone"); });
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); Object.assign(pressed, { x: e.clientX, y: e.clientY, when: e.timeStamp, alone: held.length === 1 }); if (!still) say.parentElement!.classList.add("gone"); });
 canvas.addEventListener("pointerup", (e) => {
   letGo(e);
   // (A short press that has not turned the head chooses a tree.)
@@ -202,6 +217,11 @@ const uncover = () => {
   if (document.documentElement.dataset.opens) canvas.addEventListener("transitionend", () => gone.remove(), { once: true });
   else gone.remove();
   canvas.classList.add("there");
+  // (Only now does a drag turn anything that can be seen.)
+  clearInterval(sayOn);
+  const touch = matchMedia("(pointer: coarse)").matches;
+  say.textContent = `${touch ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk"}${take ? (touch ? ", tap a tree to take it home" : ", click a tree to take it home") : ""}`;
+  for (const id of ["day", "fine", "where"]) document.getElementById(id)!.hidden = false;
 };
 // (Whatever may be missing: a place that draws is shown.)
 setTimeout(() => { if (still) uncover(); }, 15000);
@@ -232,13 +252,13 @@ const draw = (now: number) => {
   finish.render(hour, off);
   report.frames++;
   if (still && report.pictures && !pipelinesOf(renderer)?.pending() && ++whole > 12) uncover();
-  if (report.frames === 3) { report.ready = true; document.querySelector<HTMLElement>("#day")!.hidden = false; document.querySelector<HTMLElement>("#fine")!.hidden = document.querySelector<HTMLElement>("#where")!.hidden = false; say.textContent = (matchMedia("(pointer: coarse)").matches ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk") + (take ? (matchMedia("(pointer: coarse)").matches ? ", tap a tree to take it home" : ", click a tree to take it home") : ""); }
+  if (report.frames === 3) { report.ready = true; if (still) telling("Nearly there"); }
 };
 /** When the graphics card was done with the last picture; and what the first ones took once bark and leaves had come, by which the page chooses its level. */
 let free = 0, first: number[] | null = [];
 const FIRST_PICTURES = 24;
 const tick = (now: number) => {
-  if (!innerWidth || !innerHeight || !pace.due(now)) return;
+  if (lost || !innerWidth || !innerHeight || !pace.due(now)) return;
   draw(now);
   const from = performance.now();
   void device.queue.onSubmittedWorkDone().then(() => {

@@ -8,3 +8,5 @@ packs/
 acceptance-out/
 *.tgz
 antigravity-trees/
+# An example installed where it stands makes one of these.
+examples/*/pnpm-lock.yaml

@@ -1,5 +1,6 @@
 // Packs a ground to take home, off the page: its maps in a .zip with its recipe, or a slab of it as a .glb.
 
+import { TERMS } from "../links.ts";
 import { type GroundRecipe, type GroundScan, groundGlb, groundMaps, zipOf } from "../../src/index.ts";
 
 export interface TakeOrder { scan: GroundScan; recipe: GroundRecipe | null; seed: number; name: string; as: "zip" | "glb" }
@@ -15,7 +16,7 @@ addEventListener("message", async ({ data: { scan, recipe, seed, name, as } }: M
         `It is ${scan.size} m wide and tiles both ways. White in the height map (16 bits) lies ${cm(scan.depth)} over black.`,
         "The normal map has y up the picture, as Blender, Unity, Godot and three.js want it. In Unreal, flip its green channel.",
         "The colour is sRGB and has no light in it. The other maps are plain numbers: set them to non-colour or linear.",
-        ...(recipe ? ["", `Made by webgpu-biome's ground maker from recipe.json, seed ${seed}. Change it and make another.`] : []), "",
+        ...(recipe ? ["", `Made by webgpu-biome's ground maker from recipe.json, seed ${seed}. Change it and make another.`, "", TERMS] : []), "",
       ].join("\n");
       bytes = zipOf([...(await groundMaps(scan, name)), { name: "README.txt", bytes: text.encode(read) }, ...(recipe ? [{ name: "recipe.json", bytes: text.encode(JSON.stringify(recipe, null, 2)) }] : [])]);
     }

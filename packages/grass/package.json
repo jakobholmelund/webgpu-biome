@@ -39,6 +39,7 @@
   "files": [
     "lib",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "sideEffects": false,

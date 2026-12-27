@@ -66,9 +66,10 @@ const depthPicture = (w: number, h: number, name: string) => {
   return new THREE.RenderTarget(w, h, { count: 0, samples: 0, depthBuffer: true, depthTexture: depth });
 };
 
-export async function createView(canvas: HTMLCanvasElement): Promise<StudioView> {
-  const boot = await initWebGpuRenderer(canvas, { antialias: false });
-  if (!boot) throw new Error("This page draws with WebGPU, which this browser does not have. A new Chrome, Edge or Safari does.");
+/** Null where there is no WebGPU to draw with. `lost`: called when the graphics card stops. */
+export async function createView(canvas: HTMLCanvasElement, lost: () => void): Promise<StudioView | null> {
+  const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { console.warn(why); lost(); } });
+  if (!boot) return null;
   const { renderer } = boot;
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene(), casters = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 400), controls = new OrbitControls(camera, canvas);

@@ -87,10 +87,10 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let scans = "loading scans";
-  void rocks.ready.then((ok) => (scans = ok ? "scans loaded" : "scans unavailable (placeholder look)"));
+  let pictures = "loading pictures";
+  void rocks.ready.then((ok) => (pictures = ok ? "pictures loaded" : "pictures unavailable (placeholder look)"));
 
-  // The leak check: after each set has drawn with its scans, dispose it and make another. The renderer's
+  // The leak check: after each set has drawn with its pictures, dispose it and make another. The renderer's
   // counts after the second set (warmed up) and after the last should be the same.
   let cycled = 0;
   let cycling = false;
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   const cycleOnce = async () => {
     cycling = true;
     await rocks.ready;
-    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the scans
+    await new Promise((r) => setTimeout(r, 300)); // a few frames drawn with the pictures
     const m = memory();
     counts.push({ cycle: cycled, geometries: m.geometries, textures: m.textures });
     if (cycled < cycles) {
@@ -149,7 +149,7 @@ async function main(): Promise<void> {
       lastReport = now;
       const c = counts.at(-1);
       const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
-      status.textContent = `${erratic.name} ×${scale} · yaw ${yaw} · sink ${sink} m · wet ${wet} · ${scans}${cycle} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${erratic.name} ×${scale} · yaw ${yaw} · sink ${sink} m · wet ${wet} · ${pictures}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 

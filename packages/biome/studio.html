@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-page="studio">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,7 +9,8 @@
     <meta property="og:title" content="Biome studio" />
     <meta property="og:description" content="Turn a tree, a plant or a rock round, change its shape, its size and its day of the year, and take it home as a .glb." />
     <meta property="og:url" content="https://biome.graphics/studio" />
-    <meta property="og:image" content="https://biome.graphics/share/trees.jpg" />
+    <meta property="og:image" content="https://biome.graphics/share/studio.jpg" />
+    <meta property="og:image:alt" content="A single oak in a meadow, in the sun" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./lab/assets/front/icon.svg" />
     <link rel="stylesheet" href="./lab/maker.css" />
@@ -50,8 +51,8 @@
       </div>
     </section>
     <section id="shelf" class="pane" aria-label="What there is">
-      <h1>Studio</h1>
-      <nav class="also"><a href="./ground.html">Make a ground</a><a href="./grove.html">Walk among them</a></nav>
+      <h1><a href="./">Biome</a> Studio</h1>
+      <nav class="also"><a href="./ground.html">Grounds</a><a href="./grove.html">The grove</a><a href="https://github.com/jakobholmelund/webgpu-biome">Code</a><a href="./credits.html">Credits</a></nav>
       <fieldset id="from" class="pick" aria-label="Kind">
         <label><input type="radio" name="from" value="tree" checked /><span>Trees</span></label>
         <label><input type="radio" name="from" value="plant" /><span>Plants</span></label>
@@ -59,7 +60,7 @@
       </fieldset>
       <div id="things" class="scroll"></div>
     </section>
-    <div id="wrong" role="alert" hidden></div>
-    <script type="module" src="./lab/studio.ts"></script>
+    <noscript><p id="wrong">This page works with JavaScript, which is off in this browser. <a href="./">To the front page</a></p></noscript>
+    <script type="module" src="./lab/enter.ts"></script>
   </body>
 </html>

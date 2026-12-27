@@ -47,6 +47,7 @@
   "files": [
     "lib",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "ASSETS.md"
   ],
@@ -76,6 +77,12 @@
     "vite": "^8.3.7"
   },
   "peerDependencies": {
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "@types/three": "^0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
   }
 }

@@ -10,6 +10,7 @@
     <meta property="og:description" content="Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them, or take them home as files." />
     <meta property="og:url" content="https://biome.graphics/" />
     <meta property="og:image" content="https://biome.graphics/share/front.jpg" />
+    <meta property="og:image:alt" content="Evening by a pond: foxgloves in the grass, a weeping willow and birches on the far bank" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./lab/assets/front/icon.svg" />
     <link rel="stylesheet" href="./lab/front.css" />
@@ -24,7 +25,7 @@
         <h1>Biome</h1>
         <p>Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them here, or take them home as files.</p>
         <nav aria-label="Start here"><a class="button main" href="./grove.html">Walk in the grove</a><a class="button" href="./studio.html">Open the studio</a></nav>
-        <p id="need" hidden>This browser has no WebGPU, which everything here is drawn with. A recent Chrome, Edge or Safari on a computer or a phone has it.</p>
+        <p id="need" role="status" hidden></p>
       </div>
     </header>
 
@@ -64,32 +65,16 @@
         <div>
           <h2 id="use">Grow it in your own page</h2>
           <p>Each part is a package of its own, <a href="./trees.html"><code>webgpu-trees</code></a>, <a href="./flora.html"><code>webgpu-flora</code></a>, <a href="./rocks.html"><code>webgpu-rocks</code></a> and <a href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass"><code>webgpu-grass</code></a>, and <code>webgpu-biome</code> puts them together in one land with its soil, water, weather and seasons.</p>
+          <p class="all"><a href="https://www.npmjs.com/package/webgpu-biome">webgpu-biome on npm</a></p>
           <a class="button" href="https://github.com/jakobholmelund/webgpu-biome">Read the code</a>
         </div>
-        <pre tabindex="0"><code>pnpm add webgpu-biome three
+        <pre tabindex="0" aria-label="The code"><code>pnpm add webgpu-biome three@^0.187.0
 
-import * as THREE from "three/webgpu";
-import { createBiome } from "webgpu-biome";
-
-const renderer = new THREE.WebGPURenderer({
-  antialias: true,
-  alpha: false, // or the page shows through thin twigs
-  reversedDepthBuffer: true, // or leaves close together flicker
-});
-
-const biome = createBiome({
-  recipe: "woodlandMeadow",
-  climate: { hour: 9.5, day: 172, windSpeed: 4.5 },
-});
-scene.add(biome.object);
-await biome.ready;
-
-// each frame, before the render
-biome.update(renderer, camera, seconds);</code></pre>
+<!-- sample biome --></code></pre>
       </section>
     </main>
 
-    <footer><p>Free to use under the MIT licence.</p></footer>
+    <footer><p>The code is free to use under the MIT licence. <a href="./credits.html">Where the pictures come from</a>, and their terms.</p><p>Biome runs in a browser with WebGPU, on a computer. It is tested in Chrome, and has no WebGL version.</p></footer>
     <script type="module" src="./lab/front.ts"></script>
   </body>
 </html>

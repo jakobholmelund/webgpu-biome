@@ -7,6 +7,7 @@ import treeCards from "./assets/ground/trees.avif";
 import type { TakeOrder } from "./ground/take-worker.ts";
 import { SHOWN, type Shown, createView } from "./ground/view.ts";
 import { EXTRAS, SHELVES, moreOf, nameOf } from "./ground/words.ts";
+import { shut } from "./shut.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const made = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Record<string, unknown> = {}, ...inside: (Node | string)[]): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); Object.assign(e, set); e.append(...inside); return e; };
@@ -29,7 +30,9 @@ const whole = (): GroundRecipe => {
 
 // --- the view ---
 
-const view = await createView($<HTMLCanvasElement>("view")).catch((e: Error) => { $("wrong").textContent = e.message; $("wrong").hidden = false; throw e; });
+const there = await createView($<HTMLCanvasElement>("view"), () => shut("lost"));
+if (!there) { shut("gpu" in navigator ? "off" : "none"); throw new Error("no WebGPU"); }
+const view = there;
 const kinds: Record<Shown, string> = { lit: "In the sun", color: "Colour", normal: "Normal", height: "Height", roughness: "Roughness", occlusion: "Occlusion" };
 for (const kind of SHOWN) {
   const input = made("input", { type: "radio", name: "kind", value: kind, checked: kind === "lit" });
@@ -208,8 +211,10 @@ Object.assign(globalThis, { __ground: { view, make } });
 
 // --- begin ---
 
+/** (A link may have been cut short or spoilt on its way: what cannot be read is no tree's name.) */
+const plain = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
 const [what, ...rest] = location.hash.slice(1).split("/");
-if (what === "under" && rest[0]) { const all = rest[0].split("+").map(decodeURIComponent).filter((t) => TREES.includes(t)); if (all.length) { at.from = "tree"; at.trees = all; } }
+if (what === "under" && rest[0]) { const all = rest[0].split("+").map(plain).filter((t) => TREES.includes(t)); if (all.length) { at.from = "tree"; at.trees = all; } }
 else if (what in GROUND_RECIPES) at.id = what as GroundRecipeId;
 at.seed = Math.max(1, Math.round(+(rest.at(-1) ?? 1)) || 1);
 start(() => {});

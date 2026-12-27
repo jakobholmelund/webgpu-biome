@@ -1,8 +1,8 @@
 // One oak in a plain three.js WebGPU scene, using only the installed `webgpu-trees` package.
 //
 // The host owns the ground, the camera, and the frame loop. Trees grows the oak from its species'
-// data to the size a survey would give, draws it in the realistic look (photographed bark and
-// leaves, fetched from the package's own assets), and sways it in the host's wind.
+// data to the size a survey would give, draws it in the realistic look (bark and leaf pictures,
+// fetched from the package's own assets), and sways it in the host's wind.
 
 import * as THREE from "three/webgpu";
 import { float, max, normalWorld, positionWorld, sin, uniform, vec3, vec4 } from "three/tsl";
@@ -43,6 +43,7 @@ async function main(): Promise<void> {
       trees: [{ x: 0, y: 0, z: 0, species: 0, height: 16, crownRadius: 7.5, crownBase: 3, trunkRadius: 0.45 }],
       species: [oak],
       look: "real",
+      growthModel: "cambium", // the grower the realistic look is made for: a full crown on boughs that carry it
     });
     t.environment.day = 172; // midsummer
     t.environment.wind.set(1, 0, 0.4).normalize().multiplyScalar(3); // a light breeze from the west
@@ -65,8 +66,8 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let photos = "loading photographs";
-  void trees.ready.then((ok) => (photos = ok ? "photographs loaded" : "photographs unavailable (drawn bark and leaves)"));
+  let pictures = "loading pictures";
+  void trees.ready.then((ok) => (pictures = ok ? "pictures loaded" : "pictures unavailable (drawn bark and leaves)"));
 
   let cycled = 0;
   let cycling = false;
@@ -124,7 +125,7 @@ async function main(): Promise<void> {
       lastReport = now;
       const c = counts.at(-1);
       const cycle = cycles > 0 ? ` · cycle ${cycled}/${cycles}${c ? ` (${c.geometries} geometries, ${c.textures} textures)` : ""}` : "";
-      status.textContent = `${oak.name} · ${trees.grown.length} tree · ${photos}${cycle} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${oak.name} · ${trees.grown.length} tree · ${pictures}${cycle} · ${fps.toFixed(0)} fps`;
     }
   });
 

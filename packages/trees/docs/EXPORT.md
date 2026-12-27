@@ -16,7 +16,7 @@ older growers, or a pack baked without its sprays.
 ## From the command line
 
 ```sh
-node tools/cook-trees.mjs ...                                  # bakes a pack: README, "Baking a set of shapes"
+node tools/cook-trees.mjs ...                                  # bakes a pack: LOADING.md, "Baking a set of shapes"
 node tools/export-glb.mjs forest.ctrees                        # what is in it
 node tools/export-glb.mjs forest.ctrees --shape 0 --out oak.glb
 node tools/export-glb.mjs forest.ctrees --all --out trees/     # every shape
@@ -44,13 +44,14 @@ once, one inside the other: that is why it is not the default.
 ## From code
 
 ```ts
-import { GAME_LEVELS, exportTreeGlb } from "webgpu-trees";
+import { ALL_SPECIES, exportTreeGlb, growCambiumTree } from "webgpu-trees";
 
-const { grown, speciesName } = pack.variants[0];               // or growCambiumTree(species, size, seed)
-const tree = await exportTreeGlb(grown, species, { name: "Oak" });
-tree.levels;        // [{ name: "Oak_LOD0", triangles, vertices }, ...]
-tree.file(0);       // a Uint8Array: the tree at its best
-tree.together();    // all of its levels
+const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+const grown = growCambiumTree(oak, oak, 7);                    // or a pack's `variants[0].grown`
+const tree = await exportTreeGlb(grown, oak, { name: "Oak" });
+export const levels = tree.levels;                             // [{ name: "Oak_LOD0", triangles, vertices }, ...]
+export const best = tree.file(0);                              // a Uint8Array: the tree at its best
+export const all = tree.together();                            // all of its levels
 ```
 
 It runs in a page as it stands. In Node, which has no pictures, give it `pictures` and `encode`:

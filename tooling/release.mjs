@@ -1,18 +1,26 @@
 #!/usr/bin/env node
-// Release the libraries to npm: webgpu-grass, webgpu-trees, webgpu-rocks, webgpu-flora, and then webgpu-biome,
-// which depends on them.
+// Release the libraries to npm, each after the ones it depends on:
 //
+//   webgpu-stage;  then webgpu-clusters, -grass, -rocks, -flora, -trees;  then webgpu-biome
+//
+//   pnpm release --plan     what is not on npm yet, in order, and the commands to publish it (runs no checks)
 //   pnpm release            check everything and show what each package would publish (nothing is published)
 //   pnpm release --publish  the same checks, then publish every package whose version is not on npm yet
 //   --only grass,trees      only these packages (by short or full name): their checks, blockers, and publishing
+//
+// Biome is checked against its libraries as published, so a release that changes them takes two commands: the
+// libraries first (`--only stage,clusters,… --publish`), then biome (`--only biome --publish`). `--plan` prints both.
 //
 // Before publishing it requires:
 //   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
 //   - typecheck, tests, and builds passing: for the whole workspace, or with --only, for the packages being
 //     released and every package that depends on them (releasing grass checks grass and biome, not trees);
 //   - the packed-install check passing for each package (tooling/consumer-check.mjs);
-//   - for webgpu-biome, every library version it depends on already on npm, and its packed-install check
-//     passing against those published versions (`consumer-check.mjs biome --libs-from-npm`);
+//   - every library version a package depends on already on npm, or published before it in the same run;
+//   - for webgpu-biome, all of them already on npm, and its packed-install check passing against those published
+//     versions (`consumer-check.mjs biome --libs-from-npm`);
+//   - the examples asking for the versions being released (`pnpm examples:versions --write` sets them);
+//   - a CHANGELOG.md in each package to publish, with a heading for its version ("## 0.5.8", not "## Unreleased");
 //   - for a package that ships pictures or scans, a provenance file (`provenance` below: ASSETS.md beside its
 //     package.json unless named) that says where they came from and under what terms they may be redistributed.
 // A version already on npm is skipped, never overwritten (npm does not allow reusing one).
@@ -22,19 +30,22 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { staleRanges } from "./examples-versions.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLISH = process.argv.includes("--publish");
+const PLAN = process.argv.includes("--plan");
 
+// In the order they are published: a package after every library it depends on.
 const PACKAGES = [
   { name: "webgpu-stage", dir: "packages/stage", check: "stage", provenance: null },
   { name: "webgpu-clusters", dir: "packages/clusters", check: "clusters", provenance: null },
-  { name: "webgpu-grass", dir: "packages/grass", check: "grass", provenance: null },
-  { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", provenance: "ASSETS.md" },
-  { name: "webgpu-flora", dir: "packages/flora", check: "flora", provenance: "ASSETS.md" },
-  { name: "webgpu-trees", dir: "packages/trees", check: "trees", provenance: "assets/SOURCES.md" },
-  // Last: it depends on the six above and ships 4 floor/bark scans (`ASSETS.md`).
-  { name: "webgpu-biome", dir: "packages/biome", check: "biome", provenance: "ASSETS.md", dependsOnPublished: true },
+  { name: "webgpu-grass", dir: "packages/grass", check: "grass", example: true, provenance: null },
+  { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", example: true, provenance: "ASSETS.md" },
+  { name: "webgpu-flora", dir: "packages/flora", check: "flora", example: true, provenance: "ASSETS.md" },
+  { name: "webgpu-trees", dir: "packages/trees", check: "trees", example: true, provenance: "assets/SOURCES.md" },
+  // Last, and in a run of its own when a library is new: its install check takes the six above from npm.
+  { name: "webgpu-biome", dir: "packages/biome", check: "biome", example: true, provenance: "ASSETS.md", libsFromNpm: true },
 ];
 
 // `--only a,b` (or `--only=a,b`): release only these, as their short names (grass) or package names (webgpu-grass).
@@ -76,10 +87,36 @@ function withDependents(names) {
   return PACKAGES.map((p) => p.name).filter((n) => set.has(n));
 }
 
-/** The version of `name` on npm, or null if it was never published. */
+/** `p`'s package.json. */
+const manifest = (p) => JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8"));
+/** The packages of this workspace that `p` installs as its own dependencies. */
+const libsOf = (p) => PACKAGES.filter((lib) => manifest(p).dependencies?.[lib.name]);
+
+/** Whether npm has this version of `name`. */
 function published(name, version) {
   const res = spawnSync("pnpm", ["view", `${name}@${version}`, "version"], { cwd: ROOT, encoding: "utf8" });
   return res.status === 0 && res.stdout.trim() === version;
+}
+
+// 0. The plan alone: what npm lacks, in the order to publish it.
+if (PLAN) {
+  if (PUBLISH) fail("--plan shows what a release would do; leave out one of --plan and --publish");
+  console.log("in this order:");
+  const missing = [];
+  PACKAGES.forEach((p, i) => {
+    const { version } = manifest(p), already = published(p.name, version), after = libsOf(p).map((d) => d.check);
+    if (!already && SELECTED.includes(p)) missing.push(p);
+    console.log(`  ${i + 1}. ${`${p.name}@${version}`.padEnd(24)} ${already ? "on npm" : "not on npm"}${after.length ? `; after ${after.join(", ")}` : ""}${SELECTED.includes(p) ? "" : "; not selected"}`);
+  });
+  const runs = [missing.filter((p) => !p.libsFromNpm), missing.filter((p) => p.libsFromNpm)].filter((r) => r.length > 0);
+  if (runs.length === 0) console.log("\nnothing to publish");
+  else {
+    console.log("\nto publish:");
+    for (const r of runs) console.log(`  pnpm release --only ${r.map((p) => p.check).join(",")} --publish`);
+    console.log("then install the examples as a reader would, from npm:");
+    for (const p of missing.filter((x) => x.example)) console.log(`  node tooling/consumer-check.mjs ${p.check} --as-written`);
+  }
+  process.exit(0);
 }
 
 // 1. What is being released is a pushed commit.
@@ -100,19 +137,28 @@ for (const p of SELECTED) {
   }
 }
 
-// 3. Biome is released against published libraries: each version it depends on must be on npm.
-for (const p of SELECTED.filter((x) => x.dependsOnPublished)) {
-  const deps = JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8")).dependencies ?? {};
-  for (const dep of Object.keys(deps).filter((d) => d.startsWith("webgpu-"))) {
-    const dir = PACKAGES.find((x) => x.name === dep)?.dir;
-    const version = dir ? JSON.parse(readFileSync(join(ROOT, dir, "package.json"), "utf8")).version : null;
-    if (!version || !published(dep, version)) blockers.push(`${p.name} depends on ${dep}@${version ?? "?"}, which is not on npm yet: release it first`);
+// 3. The libraries a package depends on are on npm before it is.
+for (const p of SELECTED) {
+  for (const lib of libsOf(p)) {
+    const { version } = manifest(lib);
+    if (published(lib.name, version)) continue;
+    if (p.libsFromNpm) blockers.push(`${p.name} is checked against ${lib.name}@${version} from npm, which does not have it yet: publish the libraries first (\`pnpm release --plan\` shows how)`);
+    else if (!SELECTED.includes(lib)) blockers.push(`${p.name} depends on ${lib.name}@${version}, which is not on npm yet: add it to --only (${lib.check}), or release it first`);
   }
+}
+
+// 4. The examples and the changelogs speak of the versions being released.
+for (const r of staleRanges()) blockers.push(`examples/${r.example} asks for ${r.library} ${r.asks}, not ${r.wants}: \`pnpm examples:versions --write\``);
+for (const p of SELECTED) {
+  const { version } = manifest(p), file = join(ROOT, p.dir, "CHANGELOG.md");
+  if (published(p.name, version)) continue;
+  const headings = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).split(" ")[0]) : [];
+  if (!headings.includes(version)) blockers.push(`${p.dir}/CHANGELOG.md has no "## ${version}"${headings.includes("Unreleased") ? ' (it still says "## Unreleased")' : ""}`);
 }
 
 if (PUBLISH && blockers.length > 0) fail(`not publishing:\n- ${blockers.join("\n- ")}`);
 
-// 4. The workspace checks (all of it, or with --only the packages released and those that depend on them: a
+// 5. The workspace checks (all of it, or with --only the packages released and those that depend on them: a
 // change to one cannot change the results of a package that does not use it), and each package installs from
 // its tarball outside it (biome also with its libraries as published).
 if (only === null) run("pnpm", ["run", "check"]);
@@ -125,13 +171,13 @@ else {
 }
 for (const p of SELECTED) {
   run("node", ["tooling/consumer-check.mjs", p.check]);
-  if (p.dependsOnPublished && blockers.length === 0) run("node", ["tooling/consumer-check.mjs", p.check, "--libs-from-npm"]);
+  if (p.libsFromNpm && blockers.length === 0) run("node", ["tooling/consumer-check.mjs", p.check, "--libs-from-npm"]);
 }
 
-// 5. Show (or publish) each package.
+// 6. Show (or publish) each package.
 const plan = [];
 for (const p of SELECTED) {
-  const { version, private: isPrivate } = JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"), "utf8"));
+  const { version, private: isPrivate } = manifest(p);
   if (isPrivate) fail(`${p.name} is marked private`);
   const already = published(p.name, version);
   plan.push({ ...p, version, already });

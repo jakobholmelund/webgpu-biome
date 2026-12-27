@@ -199,7 +199,7 @@ async function main(): Promise<void> {
     },
   };
 
-  const trees = createTrees({ trees: stand, species: treeSpecies, look: "real" });
+  const trees = createTrees({ trees: stand, species: treeSpecies, look: "real", growthModel: "cambium" });
   trees.environment.day = 140; // late May: in leaf, bluebells out
   trees.environment.sun.copy(sun);
   trees.bakeShade({ x0: X0, z0: Z0, width: SIDE, depth: SIDE, cell: 0.5 });
@@ -213,6 +213,7 @@ async function main(): Promise<void> {
   const flora = createFlora({
     instances: floraRows,
     species: floraSpecies,
+    photographed: true, // fern fronds built from leaflet pictures, and a foxglove of modelled leaves and bells
     world: { height: (xz) => ({ height: ground.height(xz), normal: ground.normal(xz) }), sun: (xz) => trees.sunAt(xz) },
   });
   flora.environment.day = 140;

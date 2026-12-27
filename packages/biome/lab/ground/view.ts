@@ -28,9 +28,10 @@ export interface GroundView {
 
 type Vec3 = THREE.Node<"vec3">;
 
-export async function createView(canvas: HTMLCanvasElement): Promise<GroundView> {
-  const boot = await initWebGpuRenderer(canvas, { antialias: false });
-  if (!boot) throw new Error("This page draws with WebGPU, which this browser does not have. A new Chrome, Edge or Safari does.");
+/** Null where there is no WebGPU to draw with. `lost`: called when the graphics card stops. */
+export async function createView(canvas: HTMLCanvasElement, lost: () => void): Promise<GroundView | null> {
+  const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { console.warn(why); lost(); } });
+  if (!boot) return null;
   const { renderer } = boot;
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1, 0.02, 60), controls = new OrbitControls(camera, canvas);

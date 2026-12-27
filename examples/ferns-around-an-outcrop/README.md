@@ -19,12 +19,23 @@ Turn each rule off to see which visible effect it owns. The status line counts p
 
 Try `?angle=0.8&eye=6` to stand still and look down on the outcrop.
 
-## Run it against the packed libraries
+## Run it
 
-From the workspace root:
+Copy this folder anywhere, and in it:
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Then open the address it prints in a browser with WebGPU.
+
+## For work on the libraries
+
+The versions in [package.json](./package.json) are this repository's, and npm has them once they are released. To try the example with the libraries as they are here, run this in the repository's root:
 
 ```bash
 pnpm consumer:ferns-around-an-outcrop
 ```
 
-This packs both libraries and installs them into a copy of this folder outside the workspace, type-checks, builds under `/consumer/ferns-around-an-outcrop/`, and checks that the build carries both libraries' pictures (12 rock scans and the flora atlas). To use the published packages instead, run `pnpm install` and `pnpm dev` here.
+It packs both libraries, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that every picture of the libraries is in the build. With `--keep` after the command it keeps the copy and prints how to serve it.

@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(50, innerWidth / Math.max(1, innerHeight), 0.1, 600);
 
   // 1. The trees, and the shade they cast over the whole terrain.
-  const trees = createTrees({ trees: grove, species: treeSpecies, look: "real" });
+  const trees = createTrees({ trees: grove, species: treeSpecies, look: "real", growthModel: "cambium" });
   trees.environment.day = 172; // midsummer, in full leaf
   scene.add(trees.object);
   const shadeArea = { x0: X0, z0: Z0, width: SIDE, depth: SIDE, cell: 0.5 };
@@ -137,8 +137,8 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
-  let photos = "loading photographs";
-  void trees.ready.then((ok) => (photos = ok ? "photographs loaded" : "drawn bark and leaves"));
+  let pictures = "loading pictures";
+  void trees.ready.then((ok) => (pictures = ok ? "pictures loaded" : "drawn bark and leaves"));
 
   // One sun for both libraries. Bake the shade again when it has moved more than a degree.
   const sun = new THREE.Vector3();
@@ -187,7 +187,7 @@ async function main(): Promise<void> {
       lastReport = now;
       const hh = Math.floor(hour);
       const mm = String(Math.floor((hour - hh) * 60)).padStart(2, "0");
-      status.textContent = `${hh}:${mm} · sun ${THREE.MathUtils.radToDeg(Math.asin(sun.y)).toFixed(0)}° up · shade ${shadeOn ? `baked ${bakes}×` : "off"} · ${grove.length} trees · ${photos} · ${fps.toFixed(0)} fps`;
+      status.textContent = `${hh}:${mm} · sun ${THREE.MathUtils.radToDeg(Math.asin(sun.y)).toFixed(0)}° up · shade ${shadeOn ? `baked ${bakes}×` : "off"} · ${grove.length} trees · ${pictures} · ${fps.toFixed(0)} fps`;
     }
   });
 

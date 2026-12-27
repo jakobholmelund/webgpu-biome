@@ -11,6 +11,19 @@ h2 { font-size: clamp(28px, 3.4vw, 46px); font-weight: 680; }
 p { margin: 0; max-width: 58ch; color: var(--soft); text-wrap: pretty; }
 code { font: 500 0.9em/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); white-space: nowrap; }
 
+/* A page of words (../credits.html). */
+.words section { display: grid; gap: 14px; justify-items: start; padding-top: clamp(36px, 5vw, 72px); }
+.words h1 { font-size: clamp(48px, 7vw, 92px); }
+.words h2 { font-size: clamp(24px, 2.4vw, 34px); }
+.words ul { margin: 0; padding: 0; list-style: none; }
+.words li a { display: inline-flex; align-items: center; min-height: 40px; color: var(--ink); text-underline-offset: 4px; }
+table { width: min(100%, 980px); margin-top: 10px; border-collapse: collapse; font-size: 16px; line-height: 1.4; }
+th, td { padding: 11px 24px 11px 0; border-top: 1px solid #f4f1e626; text-align: left; vertical-align: top; }
+th { border-top: 0; color: var(--soft); font-size: 14px; font-weight: 560; }
+td { color: var(--soft); }
+td a { color: var(--ink); text-underline-offset: 4px; text-decoration-color: #f4f1e680; }
+@media (max-width: 620px) { th, td { padding-right: 12px; } table { font-size: 15px; } }
+
 /* The picture has the first window to itself, but for a strip that says what this is. */
 header { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 100vh; min-height: 100svh; }
 header picture { position: relative; min-height: 46vh; }
@@ -60,6 +73,8 @@ main p a { color: var(--ink); text-underline-offset: 4px; text-decoration-color:
 @media (hover: hover) { main p a:hover { text-decoration-color: currentColor; } }
 pre { margin: 0; padding: clamp(18px, 2.2vw, 32px); border-radius: 16px; background: var(--lift); overflow-x: auto; }
 pre code { font-size: 15px; white-space: pre; }
+footer p + p { margin-top: 6px; }
+footer a { color: var(--ink); text-underline-offset: 4px; }
 footer { padding: clamp(48px, 7vw, 112px) var(--side) 40px; }
 :focus-visible { outline: 3px solid var(--lit); outline-offset: 3px; border-radius: 14px; }
 

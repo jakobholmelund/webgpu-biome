@@ -10,6 +10,7 @@
     <meta property="og:description" content="53 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take them home as files." />
     <meta property="og:url" content="https://biome.graphics/trees" />
     <meta property="og:image" content="https://biome.graphics/share/trees.jpg" />
+    <meta property="og:image:alt" content="The thick limbs of an old oak against morning mist" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./lab/assets/front/icon.svg" />
     <link rel="stylesheet" href="./lab/front.css" />
@@ -30,6 +31,7 @@
         <h2 id="choose">Choose a tree</h2>
         <p class="lead">Press one to turn it round in the studio, change its shape and take it home as a <code>.glb</code> with its bark, its leaves and four levels of detail.</p>
         <div id="shelf"></div>
+        <noscript><p class="lead">The trees are laid out here by JavaScript, which is off in this browser.</p></noscript>
       </section>
 
       <section aria-labelledby="use" class="side">
@@ -37,34 +39,15 @@
           <h2 id="use">Grow them in your own page</h2>
           <p>Say where each tree stands and how tall it is. What you leave out, such as the width of its crown, comes from its species.</p>
           <p>Leaves turn and fall with the day of the year, the crowns move in the wind you set, and a tree far away costs a small part of what a near one does.</p>
+          <p class="all"><a href="https://www.npmjs.com/package/webgpu-trees">webgpu-trees on npm</a></p>
         </div>
-        <pre tabindex="0"><code>pnpm add webgpu-trees three
+        <pre tabindex="0" aria-label="The code"><code>pnpm add webgpu-trees three@^0.187.0
 
-import * as THREE from "three/webgpu";
-import { ALL_SPECIES, createTreesAsync } from "webgpu-trees";
-
-const renderer = new THREE.WebGPURenderer({
-  antialias: true,
-  alpha: false, // or the page shows through thin twigs
-  reversedDepthBuffer: true, // or leaves close together flicker
-});
-
-const trees = await createTreesAsync({
-  species: ALL_SPECIES.filter((s) =&gt; s.name === "Oak"),
-  look: "real",
-  growthModel: "cambium",
-  trees: [{ x: 0, y: 0, z: 0, species: 0, height: 17 }],
-});
-trees.environment.day = 172;
-trees.environment.wind.set(3, 0, 1);
-scene.add(trees.object);
-
-// each frame, before the render
-trees.update(renderer, camera, seconds);</code></pre>
+<!-- sample trees --></code></pre>
       </section>
     </main>
 
-    <footer><p>Free to use under the MIT licence.</p></footer>
+    <footer><p>The code is free to use under the MIT licence. <a href="./credits.html">Where the pictures come from</a>, and their terms.</p><p>Biome runs in a browser with WebGPU, on a computer. It is tested in Chrome, and has no WebGL version.</p></footer>
     <script type="module" src="./lab/library.ts"></script>
   </body>
 </html>

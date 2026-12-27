@@ -4,7 +4,7 @@ Five species have measured silhouettes in [the outline dataset](../test/outlines
 
 ## Visual comparisons with AI reference images
 
-For branch structure and foliage grouping, compare the same four gallery views to the owner's [AI reference sets](../lab/references/SOURCES.md). Start the gallery daemon with `pnpm --dir packages/trees cambium:loop serve --cell 640`. The following commands produce contact sheets for the complete tree, its branch scaffold and its leafy shoots.
+For branch structure and foliage grouping, compare the same four gallery views to the [AI-generated reference sets](../lab/references/SOURCES.md). Start the gallery daemon with `pnpm --dir packages/trees cambium:loop serve --cell 640`. The following commands produce contact sheets for the complete tree, its branch scaffold and its leafy shoots.
 
 ```sh
 for parts in all wood foliage; do
@@ -13,7 +13,7 @@ done
 pnpm --dir packages/trees cambium:loop stop
 ```
 
-Select `stone-pine-2` to compare the second specimen. The gallery uses the manifest's tee and fairway assignments and the regular specimen dimensions for both sets. Isolating a layer preserves the summer camera, lighting and detail settings. The foliage layer includes the short shoots that carry the needles. A partially hidden tree is useful for inspecting construction. Compare the complete tree to the reference to judge its overall shape.
+Select `stone-pine-2` to compare the second specimen. The gallery uses the manifest's near and 60 m assignments and the regular specimen dimensions for both sets. Isolating a layer preserves the summer camera, lighting and detail settings. The foliage layer includes the short shoots that carry the needles. A partially hidden tree is useful for inspecting construction. Compare the complete tree to the reference to judge its overall shape.
 
 To inspect a trial without changing the species default, add `--dna CDNA1-...` to the single-species comparison. Use the same seed, reference set and camera across trials.
 
@@ -31,9 +31,9 @@ The [architecture test](../test/cambium-photo.test.ts) measures five 15 m trees.
 
 The stone pine preset also uses `axisPersistence` (0.65). When a lateral shoot divides, a continuing daughter can retain its parent's growth order. A running bough can release a vigorous side bud farther along the wood. On fine shoots, light exposure and local bud variation affect how strongly the forward daughter differs from its sibling in angle, length and taper. Zero keeps the previous growth behaviour. A nonzero value is stored as the 52nd numeric gene. The decoder also accepts the older formats.
 
-The visual target is the owner's AI reference, especially its sequence of medium-sized boughs seen from below. [Mutke et al. (2005)](https://doi.org/10.1007/s00468-004-0346-7) studied shoots on 27 grafted stone pines and found that the main stem tip had little initial vigour advantage over major lateral tips. This gives a reason to let multiple axes develop in the crown. The implementation does not reproduce the paper's fitted growth equations.
+The visual target is the AI-generated reference, especially its sequence of medium-sized boughs seen from below. [Mutke et al. (2005)](https://doi.org/10.1007/s00468-004-0346-7) studied shoots on 27 grafted stone pines and found that the main stem tip had little initial vigour advantage over major lateral tips. This gives a reason to let multiple axes develop in the crown. The implementation does not reproduce the paper's fitted growth equations.
 
-Across four catalogue simulations (seeds 7, 17, 42 and 89), 720 terminal forks qualified before the change and 932 afterwards. These are two-way forks of order two or higher whose daughters both terminate and have radii of at most 15 mm. The pooled mean ratio of shorter to longer daughter length fell from 0.999 to 0.798. The mean difference between the daughters' angles to their parent rose from 4.4° to 14.1°. These figures test for repeated symmetric forks in the generated tree. They do not measure agreement with the reference. The fairway views still show flatter foliage groups than the studio dome, and the lowest right-hand pad at gallery seed 89 remains visibly separate.
+Across four catalogue simulations (seeds 7, 17, 42 and 89), 720 terminal forks qualified before the change and 932 afterwards. These are two-way forks of order two or higher whose daughters both terminate and have radii of at most 15 mm. The pooled mean ratio of shorter to longer daughter length fell from 0.999 to 0.798. The mean difference between the daughters' angles to their parent rose from 4.4° to 14.1°. These figures test for repeated symmetric forks in the generated tree. They do not measure agreement with the reference. The 60 m views still show flatter foliage groups than the studio dome, and the lowest right-hand pad at gallery seed 89 remains visibly separate.
 
 ### Inspecting the bare stone pine
 
@@ -99,7 +99,7 @@ All three settings apply to primary laterals grown by Cambium. Zero restores the
 
 With a positive `scaffoldLeaderRise`, the trunk divides once into `scaffoldPlanBoughs` co-dominant leaders. Larger values give them a steeper first run. Each leader gets a share of the crown and fork budget. It releases outward arms at successive heights and keeps the inner crown. The pipe exponent divides wood between the arm and continuing leader according to the number of tips they support. The first internode of each daughter is retained when simplifying the skeleton so a short arm keeps its thick base. Zero retains the staggered bough arrangement and previous CDNA1 encoding.
 
-The initial trunk division is excluded from the count, as are all other order-zero junctions. Each arm released along a leader costs one planned fork. For comparisons, check both the established count and `countBoughForks` on the tree as grown (`cambiumTreeAsGrown`): the wood laid after that (README, "How a Cambium tree divides") thins a limb to what it bears, and gives other forks. View the same seed from two sides a quarter turn apart because leaders can overlap in projection.
+The initial trunk division is excluded from the count, as are all other order-zero junctions. Each arm released along a leader costs one planned fork. For comparisons, check both the established count and `countBoughForks` on the tree as grown (`cambiumTreeAsGrown`): the wood laid after that ([GROWING.md](GROWING.md#how-it-divides)) thins a limb to what it bears, and gives other forks. View the same seed from two sides a quarter turn apart because leaders can overlap in projection.
 
 `scaffoldSweep` controls how far planned limbs extend before turning upward. A value of zero leaves the previous plan and its CDNA1 encoding unchanged. Increasing it lowers the launch angle and moves early junctions farther toward the perimeter, with a smaller effect on inner daughters and later forks. The planner gives outer limbs a broader, lower target, adjusts the horizontal growth rate using `lateralPlagiotropism`, and allows buds along the lower outer crown. The fork budget and the daughter-radius rule stay fixed. Check the finished tree for loss of fine branching or empty gaps above the lower arms.
 
@@ -191,7 +191,7 @@ pnpm --dir packages/trees cambium:loop measure
 
 The WebGPU check measures the visible leaves and branches at 60 metres. For the measurement alone, it draws a second frame with the ground and sky hidden. This excludes ground shadows and gaps outside the crown. An empty, clipped, or too-small specimen receives no score. The normal gallery image remains available for inspection.
 
-Run the headless, muted gallery server in one terminal. The commands in the other terminal evaluate the five photographed species and save the measurements. A cell width of 320 and seed 7 reproduce the fairway comparison below. Stop this server when finished.
+Run the headless, muted gallery server in one terminal. The commands in the other terminal evaluate the five photographed species and save the measurements. A cell width of 320 and seed 7 reproduce the comparison at 60 m below. Stop this server when finished.
 
 ```sh
 pnpm --dir packages/trees cambium:loop serve --cell 320
@@ -206,7 +206,7 @@ Use `--species "Spruce"` to inspect one species. Optional `--with-classic` and `
 
 ## December 2026 comparison
 
-These are fairway render errors with leaf and bark scans enabled. The before column is commit `b3a578c`. Each percentage uses the widest half-width of that particular traced tree as its denominator.
+These are render errors at 60 m with leaf and bark scans enabled. The before column is commit `b3a578c`. Each percentage uses the widest half-width of that particular traced tree as its denominator.
 
 | Species | Before | After |
 | --- | ---: | ---: |
@@ -216,7 +216,7 @@ These are fairway render errors with leaf and bark scans enabled. The before col
 | Spruce | 9.64% | 9.64% |
 | Stone pine | 18.84% | 18.17% |
 
-Oak and Scots pine changed growth parameters. On the eight-seed CPU check their errors fell from 15.01% to 14.62% and 14.24% to 12.75%, respectively. Stone and Aleppo pine kept their growth parameters and gained foliage coverage at distance. Spruce kept both its growth parameters and its existing needle sprays. Its first candidate scored better in the CPU geometry check, but the fairway silhouette error rose from 9.64% to 12.19%. Additional rendered seeds also favoured keeping the existing spruce.
+Oak and Scots pine changed growth parameters. On the eight-seed CPU check their errors fell from 15.01% to 14.62% and 14.24% to 12.75%, respectively. Stone and Aleppo pine kept their growth parameters and gained foliage coverage at distance. Spruce kept both its growth parameters and its existing needle sprays. Its first candidate scored better in the CPU geometry check, but the silhouette error at 60 m rose from 9.64% to 12.19%. Additional rendered seeds also favoured keeping the existing spruce.
 
 ## Batch DNA calibration and review
 
