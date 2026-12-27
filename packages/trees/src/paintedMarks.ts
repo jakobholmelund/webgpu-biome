@@ -48,7 +48,7 @@ export function loadPaintedMarks(source: ScanSource = DEFAULT_SCAN_SOURCE): Prom
   if (!p) {
     p = (async () => {
       const [painted, sheets] = await Promise.all([decode(paintedUrl), decode(sheetsUrl)]);
-      const drawn = painterlyAtlasPixels();
+      const drawn = painterlyAtlasPixels(MARK_KINDS.filter((k) => !PAINTED_KINDS.includes(k)));
       if (painted.width !== drawn.width || painted.height !== drawn.height) throw new Error(`painted marks ${painted.width} x ${painted.height}, not ${drawn.width} x ${drawn.height}`);
       // (The kinds with no paintings keep the drawn rows.)
       const rowBytes = drawn.width * MARK_CELL * 4;
