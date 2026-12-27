@@ -134,16 +134,37 @@ function falls(t: GrownTree) {
   return { share: steep / all, bare };
 }
 
-/** How much nearer the stem than the farthest it had been wood of 0.0004 of the height and more comes to be, as a share of the crown's radius. */
-function comesBack(t: GrownTree): number {
-  const { s } = wood(t), far = new Float64Array(s.count);
-  let most = 0;
-  for (let i = 0; i < s.count; i++) {
-    const p = s.parent[i], out = Math.hypot(s.x[i], s.z[i]);
-    far[i] = Math.max(out, p < 0 ? 0 : far[p]);
-    if (s.radius[i] >= 0.0004 * t.size.height) most = Math.max(most, far[i] - out);
+/**
+ * How a tree's wood goes out from its middle, seen from above, of what is 0.0004 of the height thick and more: how much
+ * nearer it comes to be than the farthest it had been, how far on the other side from there (as shares of the crown's
+ * radius), and by how much it turns round the middle once it is a seventh of that radius from it (degrees). The middle
+ * goes up from the tree's foot through the mean place of its sprays, for a tree may lean.
+ */
+function outward(t: GrownTree): { back: number; across: number; round: number } {
+  const { s } = wood(t), tw = t.cambium!.twigs, n = s.count, R = t.size.crownRadius, far = new Int32Array(n), turned = new Float64Array(n);
+  let mx = 0, my = 0, mz = 0, back = 0, across = 0, round = 0;
+  for (let k = 0; k < tw.count; k++) {
+    mx += tw.x[k];
+    my += tw.y[k];
+    mz += tw.z[k];
   }
-  return most / t.size.crownRadius;
+  const x = Float64Array.from({ length: n }, (_, i) => s.x[i] - (mx / my) * s.y[i]), z = Float64Array.from({ length: n }, (_, i) => s.z[i] - (mz / my) * s.y[i]);
+  const off = x.map((v, i) => Math.hypot(v, z[i])), began = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = s.parent[i], f = p < 0 ? i : far[p];
+    far[i] = off[i] > off[f] ? i : f;
+    began[i] = (p >= 0 && began[p]) || off[i] > 0.15 * R ? 1 : 0;
+    if (p >= 0 && began[p]) {
+      const a = Math.atan2(x[p] * z[i] - z[p] * x[i], x[p] * x[i] + z[p] * z[i]);
+      turned[i] = turned[p] + (Math.min(off[i], off[p]) > 0.05 * R ? (a * 180) / Math.PI : 0);
+    }
+    if (s.order[i] === 0 || s.radius[i] < 0.0004 * t.size.height) continue;
+    back = Math.max(back, (off[f] - off[i]) / R);
+    // (What has hardly gone out yet has no side.)
+    if (off[f] > 0.15 * R) across = Math.max(across, -(x[i] * x[f] + z[i] * z[f]) / off[f] / R);
+    if (off[i] > 0.15 * R) round = Math.max(round, Math.abs(turned[i]));
+  }
+  return { back, across, round };
 }
 
 test("a broadleaf's branches lean the way their limb grows, and turn no sharp corners", () => {
@@ -165,12 +186,15 @@ test("no thick limb folds back on itself, and few swing back", () => {
   }
 });
 
-test("what has gone out from the stem does not come back in", () => {
-  // (From one spray to the next by it, a branch had walked back in from a limb's end: 7.7 m, under the crown of a perfected
-  // oak. The sycamore has a leader that rises from the side to over the middle, as it grew.)
-  for (const [name, most] of [["Oak", 0.1], ["Beech", 0.1], ["Ash", 0.1], ["California sycamore", 0.18]] as const) {
-    const now = comesBack(laid(name));
-    assert.ok(now < most, `${name}: a branch comes back by ${(100 * now).toFixed(0)} % of the crown's radius, ${(100 * comesBack(grown(name))).toFixed(0)} % as grown`);
+test("a branch grows outward: not back in, not past the middle of the tree, and not round it", () => {
+  // (Each spray joined the wood nearest to it, and one after another a branch had walked back in from a limb's end, 7.7 m
+  // under the crown of a perfected oak; behind the trunk of a perfected magnolia to its other side; and round it in half a
+  // circle. The sycamore has a leader that rises from the side to over the middle, as it grew.)
+  for (const [name, ideal, most] of [["Oak", 0, 0.12], ["Beech", 0, 0.12], ["Ash", 0, 0.12], ["California sycamore", 0, 0.2], ["Rowan", 0, 0.3], ["Rowan", 1, 0.3]] as const) {
+    const now = outward(both(name, ideal).laid), was = outward(both(name, ideal).grown), of = `${name}${ideal ? ", perfected" : ""}: a branch`, share = (v: number) => `${(100 * v).toFixed(0)} % of the crown's radius`;
+    assert.ok(now.back < most, `${of} comes back by ${share(now.back)}, ${share(was.back)} as grown`);
+    assert.ok(now.across < 0.08, `${of} goes ${share(now.across)} past the middle, ${share(was.across)} as grown`);
+    assert.ok(now.round < 115, `${of} goes ${now.round.toFixed(0)} degrees round the middle, ${was.round.toFixed(0)} as grown`);
   }
 });
 
