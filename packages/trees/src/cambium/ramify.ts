@@ -32,8 +32,11 @@ const ANGLE_MOST = 66, ANGLE_LEAST = 38, ANGLE_PRESSED = 14;
 const CROWDED = 0.5, ROUND_ABOUT = 0.4, FROM_THICK = 0.35, AGAINST = 2;
 /** How steeply a branch may head down (as a share of its length) before that costs it, and how much; over so much of its way it may go down with what it comes to. */
 const LEVEL = 0.35, FALLS = 5, HANGING = 0.8;
-/** How far a branch may come back toward the stem from the farthest its wood has been from it (of the crown's radius) before that costs it, and how much each metre more does. */
-const BACK = 0.06, COMES_BACK = 2;
+/**
+ * How much farther than straight out from the middle of the tree the wood of a branch may have come to where it goes, seen
+ * from above (as a share of that way, and of the crown's radius), before it costs it, and how much each metre more does.
+ */
+const WINDS = 0.25, SPARE = 0.06, DETOUR = 1.2;
 /** A place between two nodes has to be better than the node by this much. */
 const BETWEEN = 0.9;
 /** How far a laid path may stray from what it was, and how long a piece may be before it is divided to bend in the wind. */
@@ -102,7 +105,7 @@ class Wood {
   /** The limb's node the wood at a node sprang from, and how far it has come since (m). */
   readonly base: number[] = [];
   readonly way: number[] = [];
-  /** The farthest from the stem's foot, on the level, that the way to a node has been (m). */
+  /** How far the wood has come to a node from the middle of the tree, seen from above (m); of a stem's, how far that is from there. */
   readonly out: number[] = [];
   /** The way its wood has come over its last metres (`SWING`), of a limb or a branch. */
   readonly hx: number[] = [];
@@ -110,8 +113,13 @@ class Wood {
   readonly hz: number[] = [];
   /** What a length is here of what it is on a tall tree (`TALL`). */
   readonly fine: number;
-  constructor(fine: number) {
+  /** How far the middle of the tree moves over for each metre up: it runs from the tree's foot through its crown, as the tree leans. */
+  readonly overX: number;
+  readonly overZ: number;
+  constructor(fine: number, overX: number, overZ: number) {
     this.fine = fine;
+    this.overX = overX;
+    this.overZ = overZ;
   }
   add(x: number, y: number, z: number, parent: number, radius: number, old = -1, bears = true, stem = false): number {
     const i = this.x.length, laid = old === -1 && parent >= 0;
@@ -126,7 +134,7 @@ class Wood {
     this.crowd.push(0);
     this.base.push(laid ? this.base[parent] : i);
     this.way.push(laid ? this.way[parent] + Math.hypot(x - this.x[parent], y - this.y[parent], z - this.z[parent]) : 0);
-    this.out.push(Math.max(parent < 0 ? 0 : this.out[parent], Math.sqrt(x * x + z * z)));
+    this.out.push(parent < 0 || stem ? this.off(x, y, z) : this.out[parent] + this.off(x - this.x[parent], y - this.y[parent], z - this.z[parent]));
     this.wx.push(0); this.wy.push(1); this.wz.push(0);
     if (parent >= 0) {
       this.kids[parent].push(i);
@@ -138,6 +146,10 @@ class Wood {
     this.hx.push(cx / come); this.hy.push(cy / come); this.hz.push(cz / come);
     if (bears) this.near.put(i, x, y, z);
     return i;
+  }
+  /** How long a way is, seen from above, and as the tree leans: a place's, from the middle of the tree. */
+  off(x: number, y: number, z: number): number {
+    return Math.sqrt((x - this.overX * y) ** 2 + (z - this.overZ * y) ** 2);
   }
   /** How long a node's own length is. */
   long(i: number): number {
@@ -199,8 +211,8 @@ class Wood {
    * that others leave there. `only`: an arm of a limb, and where it may leave.
    */
   from(to: Site, reach: number, angle: number, crownRadius: number, room = CROWDED, only?: (i: number) => boolean): number {
-    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out } = this;
-    const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180), home = Math.sqrt(to[0] * to[0] + to[2] * to[2]) + BACK * crownRadius;
+    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out, overX, overZ } = this;
+    const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180), most = (1 + WINDS) * this.off(to[0], to[1], to[2]) + SPARE * crownRadius;
     /** What a branch from a place on `i`'s own length costs: its length, less what it gains by leaning along the wood it leaves. */
     const cost = (i: number, px: number, py: number, pz: number, by: number): number => {
       const dx = to[0] - px, dy = to[1] - py, dz = to[2] - pz, L = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -215,9 +227,9 @@ class Wood {
       // (Nor steeply down, but for the last of the way to what hangs.)
       const falls = -dy / L - Math.max(LEVEL, -to[4] * Math.min(1, (HANGING * this.fine) / L));
       if (falls > 0) v *= 1 + FALLS * falls * Math.min(1, L / this.fine);
-      // (Nor in toward the stem.)
-      const off = Math.sqrt(px * px + pz * pz);
-      if (off > 0.05 * crownRadius) v *= 1 + 0.7 * Math.max(0, -0.2 - (px * dx + pz * dz) / (off * L));
+      // (Nor in toward the middle of the tree.)
+      const ax = px - overX * py, az = pz - overZ * py, off = Math.sqrt(ax * ax + az * az);
+      if (off > 0.05 * crownRadius) v *= 1 + 0.7 * Math.max(0, -0.2 - (ax * dx + az * dz) / (off * L));
       // It comes to its end the way that points, and leaves thin wood sooner than thick.
       v *= 1 + 0.35 * (1 - (dx * to[3] + dy * to[4] + dz * to[5]) / L);
       // (Nor many from one spot.)
@@ -228,8 +240,8 @@ class Wood {
         const gone = way[i] - Math.hypot(x[i] - px, y[i] - py, z[i] - pz) + L;
         v += ROUND_ABOUT * Math.max(0, gone - Math.hypot(to[0] - x[b], to[1] - y[b], to[2] - z[b]));
       }
-      // (Nor does what has gone out come back in.)
-      v += COMES_BACK * Math.max(0, out[i] - home);
+      // (And it comes from wood that has grown outward, there: none that went out comes back in, or on past the middle, or round it.)
+      v += DETOUR * Math.max(0, out[i] - this.off(x[i] - px, y[i] - py, z[i] - pz) + this.off(dx, dy, dz) - most);
       return only ? v : v * (1 + FROM_THICK * clamp((radius[i] - 0.02) / 0.08, 0, 1));
     };
     let pick = -1, low = Infinity;
@@ -372,7 +384,11 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   let bare = Infinity;
   for (let i = 1; i < s.count; i++) if (bore[i] && s.order[i] > 0 && s.parent[i] >= 0 && s.order[s.parent[i]] === 0) bare = Math.min(bare, s.y[s.parent[i]]);
   for (let k = 0; k < tw.count; k++) if (s.order[tw.nodeIndex[k]] === 0) bare = Math.min(bare, tw.y[k]);
-  const fine = clamp(height / TALL, FINEST, 1), near = REACH * fine, wood = new Wood(fine);
+  const fine = clamp(height / TALL, FINEST, 1), near = REACH * fine;
+  // (The middle of the tree goes up through the mean place of its sprays.)
+  let mx = 0, my = 0, mz = 0;
+  for (let k = 0; k < tw.count; k++) { mx += tw.x[k]; my += tw.y[k]; mz += tw.z[k]; }
+  const wood = new Wood(fine, my > 0 ? mx / my : 0, my > 0 ? mz / my : 0);
   layLimbs({ s, thick, angle: dna.branchAngleDeg, crownRadius, hangs, habit: hangs || boughs, bend: BEND - GNARLED * crook }, stays, wood, bare - 1e-3);
 
   // Where wood has to come to: the foot of each spray, and of each strand.
