@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { FERN_BLADE_KIND, FERN_FORMS, FERN_STALK_KIND, makeFernGeometry } from "../src/ferns.ts";
 import { FERN_OUTLINES } from "../src/fernOutline.ts";
 import { FERN_SHEETS, FERN_SHEET_IDS } from "../src/fernSheet.ts";
+import { ALL_FLORA_SPECIES, FLORA_LOOKS, FLORA_SPECIES, createFlora, packFlora } from "../src/index.ts";
 
 const forms = Object.keys(FERN_FORMS).map(Number), QUALITIES = ["low", "medium", "high", "hero"] as const;
 
@@ -54,5 +55,29 @@ test("every cell of a fern sheet has its outline, inside the cell", () => {
     assert.ok(o, `${id}.${name}`);
     assert.ok(o.run > 0 && o.run <= cell.w, `${id}.${name}: run ${o.run}`);
     for (const r of [...o.up, ...o.down]) assert.ok(r >= 0 && r * o.run <= cell.h / 2 + 1e-3, `${id}.${name}: reach ${r}`);
+  }
+});
+
+test("photographed ferns and foxgloves come only when asked for, and only in the realistic look", () => {
+  const species = [FLORA_SPECIES.bracken, FLORA_SPECIES.ladyFern, FLORA_SPECIES.foxglove];
+  const rows = packFlora(species.map((_, i) => ({ x: i, z: 0, species: i })), species);
+  for (const look of FLORA_LOOKS) for (const photographed of [true, undefined]) {
+    const flora = createFlora({ instances: rows, species, scans: false, look, photographed }), real = look === "real" && photographed === true;
+    const blades = () => {
+      let n = 0;
+      flora.object.traverse((o) => {
+        const part = (o as { geometry?: { attributes: Record<string, { count: number; getX(i: number): number }> } }).geometry?.attributes.aFloraPart;
+        for (let i = 0; i < (part?.count ?? 0); i++) if (part!.getX(i) >= FERN_BLADE_KIND) n++;
+      });
+      return n;
+    };
+    const herbs = () => flora.object.getObjectByName("flora-herbs") !== undefined;
+    assert.equal(blades() > 0, real, `${look}: ferns' leaflets`);
+    assert.equal(herbs(), real, `${look}: a layer for herbs`);
+    flora.setInstances(rows, ALL_FLORA_SPECIES.slice(0, 3));
+    flora.setInstances(rows, species);
+    assert.equal(herbs(), real, `${look}: a layer for herbs, once the species were given again`);
+    assert.equal(flora.totalCount, 3, look);
+    flora.dispose();
   }
 });

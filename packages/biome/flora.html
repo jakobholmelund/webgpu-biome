@@ -54,7 +54,7 @@ const places = [
   { x: 0, z: 0, species: 0 },
   { x: 0.8, z: 0.3, species: 1, scale: 1.2 },
 ];
-const flora = createFlora({ species, instances: packFlora(places, species) });
+const flora = createFlora({ species, instances: packFlora(places, species), photographed: true });
 flora.environment.day = 172;
 flora.environment.wind.set(1, 0, 3);
 scene.add(flora.object);

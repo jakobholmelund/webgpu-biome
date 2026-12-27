@@ -504,6 +504,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
   const makeFloraInstance = () =>
     createFlora({
+      photographed: true,
       instances: currentSolved.flora,
       species: floraSpecies,
       ...(artistConkPool ? { variantPools: { turkeyTail: artistConkPool } } : {}),

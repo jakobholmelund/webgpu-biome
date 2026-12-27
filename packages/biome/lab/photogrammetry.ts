@@ -902,6 +902,7 @@ async function boot() {
   // Dense foreground `webgpu-flora` sword ferns, lady ferns & forest sedge
   const floraData = buildFloraInstances();
   const flora = createFlora({
+    photographed: true,
     instances: floraData.packed,
     species: floraData.species,
     look: "real",

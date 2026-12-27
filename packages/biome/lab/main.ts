@@ -956,6 +956,7 @@ async function start() {
       }
 
       studioFlora = createFlora({
+        photographed: true,
         instances: arr,
         species: ALL_FLORA_SPECIES,
         detail: detailState.flora,

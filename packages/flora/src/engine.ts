@@ -232,6 +232,12 @@ export interface FloraOptions {
   /** Rendering look preset (`"stylized" | "painterly" | "sculpted" | "real"`, default `"real"`). */
   look?: FloraLook;
   /**
+   * Ferns cut from photographed leaflets, and a foxglove of modelled leaves and bells, in place of the simple shapes of
+   * 0.4 (default `false`: a scene made with those keeps its picture). For the realistic look alone: beside the drawn
+   * looks' broad shapes the fine ones stand thin and dark.
+   */
+  photographed?: boolean;
+  /**
    * The host gathers several frames into each picture (temporal anti-aliasing or upscaling): the pattern of dots by which
    * one level of detail hands over to the next is another each frame, and the frames together come to an even mix. Left
    * out: always the same pattern, which holds still where each frame is shown alone.
@@ -421,7 +427,7 @@ function appendGeometryBuffers(
   };
 }
 
-function buildConcatenatedFloraGeometry(formCounts: readonly number[], tiers: number, halfVertices: boolean, customEntries: readonly CustomPoolEntry[], quality: FloraQualityTier) {
+function buildConcatenatedFloraGeometry(formCounts: readonly number[], tiers: number, halfVertices: boolean, customEntries: readonly CustomPoolEntry[], quality: FloraQualityTier, ferns: boolean) {
   const posList: number[] = [];
   const normList: number[] = [];
   const uvList: number[] = [];
@@ -440,7 +446,7 @@ function buildConcatenatedFloraGeometry(formCounts: readonly number[], tiers: nu
     for (let f = 0; f < FLORA_FORMS.length; f++) {
       const spec = FLORA_FORMS[f];
       for (let v = 0; v < formCounts[f]; v++) {
-        const fern = spec.archetype === "rosette" && FERN_FORMS[spec.form] !== undefined;
+        const fern = ferns && spec.archetype === "rosette" && FERN_FORMS[spec.form] !== undefined;
         if (t === 2 && !fern) {
           // Only ferns are drawn in the third tier.
           ranges.push(ranges[ranges.length - slots]);
@@ -518,6 +524,9 @@ function buildConcatenatedFloraGeometry(formCounts: readonly number[], tiers: nu
  * `bracket`, `epiphyte`) using 3 compute passes, 2 unified render pipelines, 16-bit vertex packing, and zero
  * retained CPU arrays.
  */
+/** A species in the simple shapes (`FloraOptions.photographed`): a foxglove as it was before it had a habit. */
+const simpleSpecies = (sp: FloraSpecies): FloraSpecies => (sp.habit === "spire" ? { ...sp, habit: undefined, maxRange: Math.min(sp.maxRange, 72) } : sp);
+
 export function createFlora(options: FloraOptions): Flora {
   if (options.species.length > MAX_FLORA_SPECIES) {
     throw new Error(`At most ${MAX_FLORA_SPECIES} flora species supported, got ${options.species.length}`);
@@ -555,16 +564,19 @@ export function createFlora(options: FloraOptions): Flora {
     bracket: 0,
     epiphyte: 0,
   };
-  let activeSpecies = options.species;
+  const look: FloraLook = options.look ?? "real";
+  const photographed = look === "real" && options.photographed === true, fernSheet = (sp: FloraSpecies) => (photographed ? fernSheetOf(sp) : null);
+  const asShaped = (list: readonly FloraSpecies[]) => (photographed ? list : list.map(simpleSpecies));
+  let activeSpecies = asShaped(options.species);
   let totalCount = 0;
   let classicCount = 0;
 
   const quality: FloraQualityTier = options.quality ?? "high";
   const variantsPerForm = Math.max(1, Math.min(3, Math.round(options.variants ?? 2)));
   // Ferns are the plants one sees most of side by side: a set with a fern in it holds more of that fern's plants.
-  const fernsHere = options.species.some((sp) => fernSheetOf(sp) !== null);
+  const fernsHere = options.species.some((sp) => fernSheet(sp) !== null);
   const tiers = fernsHere ? FERN_TIERS : FLORA_TIERS;
-  const fernFormsHere = new Set(options.species.filter((sp) => fernSheetOf(sp) !== null).map(floraFormIndex));
+  const fernFormsHere = new Set(options.species.filter((sp) => fernSheet(sp) !== null).map(floraFormIndex));
   const formCounts = FLORA_FORMS.map((_, f) => (fernFormsHere.has(f) ? Math.max(variantsPerForm, FERN_VARIANTS[quality]) : variantsPerForm));
   const formStart = formCounts.map((_, f) => formCounts.slice(0, f).reduce((a, b) => a + b, 0));
   const baseV = formCounts.reduce((a, b) => a + b, 0);
@@ -587,7 +599,7 @@ export function createFlora(options: FloraOptions): Flora {
   const isHerb = (sp: FloraSpecies, spIdx: number) => sp.habit !== undefined && !resolvedPools.byIndex.has(spIdx) && !resolvedPools.byId.has(sp.id);
   const classicOnly = (list: readonly FloraSpecies[]) => list.filter((sp, i) => !isHerb(sp, i));
   /** Whether a species is drawn in the ferns' three tiers (one grown from a DNA pool keeps the two it was grown with). */
-  const hasFernTiers = (sp: FloraSpecies, spIdx: number): boolean => fernsHere && fernSheetOf(sp) !== null && !(resolvedPools.byIndex.get(spIdx) ?? resolvedPools.byId.get(sp.id));
+  const hasFernTiers = (sp: FloraSpecies, spIdx: number): boolean => fernsHere && fernSheet(sp) !== null && !(resolvedPools.byIndex.get(spIdx) ?? resolvedPools.byId.get(sp.id));
 
   // Pack species uniform tables (`MAX_FLORA_SPECIES` slots).
   const foliageArr = Array.from({ length: MAX_FLORA_SPECIES }, () => new THREE.Vector4(0.2, 0.35, 0.1, 1));
@@ -680,7 +692,7 @@ export function createFlora(options: FloraOptions): Flora {
     normalNodes.push(n);
     return n.depth(resolveCellLayer(cellIdxNode)) as unknown as Vec4;
   };
-  const fern = makeFernShading(activeSpecies);
+  const fern = makeFernShading(photographed ? activeSpecies : []);
   let disposed = false;
   let placeholdersOwned = true;
   let scanLease: { release(): void } | null = null;
@@ -773,7 +785,6 @@ export function createFlora(options: FloraOptions): Flora {
   );
   /** `(wetness, snow)` */
   const uWetSnow = uniform(new THREE.Vector2(0, 0));
-  const look: FloraLook = options.look ?? "real";
   const style: FloraStyle = { ...FLORA_LOOK_STYLES[look] };
   /** `(steps, bands, wrap, through)` */
   const uStyleA = uniform(new THREE.Vector4(style.steps, style.bands, style.wrap, style.through));
@@ -934,7 +945,7 @@ export function createFlora(options: FloraOptions): Flora {
   const promotedMetaR = storage(promotedMetaAttr, "vec4", FLORA_PROMOTED_SLOTS).toReadOnly();
 
   const halfVertices = (options.vertices ?? "half") === "half";
-  const meshData = buildConcatenatedFloraGeometry(formCounts, tiers, halfVertices, resolvedPools.entries, quality);
+  const meshData = buildConcatenatedFloraGeometry(formCounts, tiers, halfVertices, resolvedPools.entries, quality, photographed);
 
   const drawArr = new Uint32Array(DRAWS * 5);
   for (let d = 0; d < DRAWS; d++) {
@@ -3057,7 +3068,7 @@ export function createFlora(options: FloraOptions): Flora {
       if (nextSpecies.length > MAX_FLORA_SPECIES) {
         throw new Error(`At most ${MAX_FLORA_SPECIES} flora species supported, got ${nextSpecies.length}`);
       }
-      activeSpecies = nextSpecies;
+      activeSpecies = asShaped(nextSpecies);
       packSpeciesTable(activeSpecies);
       uFoliage.needsUpdate = true;
       uBase.needsUpdate = true;
@@ -3070,7 +3081,7 @@ export function createFlora(options: FloraOptions): Flora {
         syncCellRemap(currentCells);
         void syncScansForCells(currentCells);
       }
-      if (fern.setSpecies(activeSpecies)) void fern.load(scanRes);
+      if (photographed && fern.setSpecies(activeSpecies)) void fern.load(scanRes);
     }
 
     const rawCount = Math.floor(instances.length / FLORA_STRIDE);
@@ -3347,7 +3358,8 @@ export function createFlora(options: FloraOptions): Flora {
  */
 export async function createFloraStandIn(options: FloraOptions): Promise<FloraStandIn> {
   // One plant for each of the two sets of shaders: an archetype's own shapes, and the kinds with a habit.
-  const kept = [options.species.find((sp) => !sp.habit), options.species.find((sp) => sp.habit)].filter((sp) => sp !== undefined);
+  const own = (sp: FloraSpecies) => sp.habit !== undefined && (sp.habit !== "spire" || (options.photographed === true && (options.look ?? "real") === "real"));
+  const kept = [options.species.find((sp) => !own(sp)), options.species.find(own)].filter((sp) => sp !== undefined);
   const rows = new Float32Array(FLORA_STRIDE * kept.length);
   kept.forEach((sp, i) => rows.set([0, 0, 0, i, sp.height, sp.radius, 0, 1], i * FLORA_STRIDE));
   const stand = createFlora({

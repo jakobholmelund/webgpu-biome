@@ -339,6 +339,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   telling("Setting the plants");
   await new Promise((r) => setTimeout(r));
   const flora = createFlora({
+    photographed: true,
     instances: site.plants, species: o.plants.species, temporal: true,
     world: { height: (xz) => ({ height: field(xz).r, normal: slope(xz) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8, true), air },
   });

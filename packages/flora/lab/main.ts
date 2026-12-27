@@ -750,6 +750,7 @@ async function start(status: HTMLElement): Promise<void> {
   const make = (placements: FloraPlacement[], useWholePool = false) => {
     const pool = useWholePool ? activePool : activePickedSet;
     const f = createFlora({
+      photographed: true,
       instances: packFlora(placements, [working]),
       species: [working],
       variantPools: pool ? { [working.id]: pool } : undefined,
@@ -918,6 +919,7 @@ async function start(status: HTMLElement): Promise<void> {
       }
       if (compPlacements.length > 0) {
         habitatFlora = createFlora({
+          photographed: true,
           instances: packFlora(compPlacements, compSpecies),
           species: compSpecies,
           world,

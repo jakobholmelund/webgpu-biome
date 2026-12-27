@@ -957,6 +957,7 @@ export async function createHeroGorgeForest(opts: {
 
   // Understory flora (`webgpu-flora`: nurse logs, ferns, sedges, wildflowers, epiphytes)
   const flora = createFlora({
+    photographed: true,
     instances: plan.floraPacked,
     species: plan.floraSpecies,
     look: "real",

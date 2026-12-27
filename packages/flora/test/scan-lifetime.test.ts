@@ -50,7 +50,7 @@ const fernCells = floraCellsForSpecies(species);
 // (A fern also has a picture sheet of its own: three files, colour, relief and cover.)
 const FERN_SHEET_FILES = 3;
 const expectedFetches = fernCells.length * 2 + FERN_SHEET_FILES;
-const make = () => createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species });
+const make = () => createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true });
 
 test("two flora sets share one pair of scan DataArrayTextures, disposed once, with the last", async () => {
   assert.notEqual(FLORA_SCAN_CELL, FLORA_ATLAS_CELL, "full scan layers and procedural layers differ in size");
@@ -105,8 +105,8 @@ test("a set disposed before its scans arrive holds nothing afterwards, beside a 
 
 test("scans: \"half\" shares 128x128 DataArrayTextures without extra fetches and disposes cleanly", async () => {
   disposals.clear();
-  const h1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, scans: "half" });
-  const h2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, scans: "half" });
+  const h1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true, scans: "half" });
+  const h2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, photographed: true, scans: "half" });
   assert.equal(await h1.ready, true);
   assert.equal(await h2.ready, true);
   assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");
@@ -124,8 +124,8 @@ test("scans: \"half\" shares 128x128 DataArrayTextures without extra fetches and
 
 test("quality: \"hero\" and quality: \"high\" share \"full\" 256x256 DataArrayTextures without extra fetches and dispose cleanly", async () => {
   disposals.clear();
-  const k1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, quality: "high" });
-  const k2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, quality: "hero" });
+  const k1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true, quality: "high" });
+  const k2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, photographed: true, quality: "hero" });
   assert.equal(await k1.ready, true);
   assert.equal(await k2.ready, true);
   assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");

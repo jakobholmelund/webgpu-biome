@@ -299,6 +299,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   scene.add(rocks.object);
 
   const flora = createFlora({
+    photographed: true,
     instances: site.plants, species: site.plantSpecies, temporal: true,
     world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
   });

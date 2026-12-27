@@ -1890,6 +1890,7 @@ async function buildRedwoodScene(
   }
 
   const flora: Flora = createFlora({
+    photographed: true,
     instances: packFlora(floraPlacements, floraSpecies),
     species: floraSpecies,
     variantPools: { warmArtistConk: artistConkPool },
