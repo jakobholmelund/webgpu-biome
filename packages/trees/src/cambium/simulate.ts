@@ -679,8 +679,8 @@ export class TreeArena {
     const wantsPlan = (dna.scaffoldPlanForks ?? 0) >= 1 || (dna.crownEnvelope ?? 0) > 0 || (dna.appressedHabit ?? 0) > 0;
     if ((multiStem === 1 || allowMultiPlan) && wantsPlan && Number.isFinite(dna.scaffoldPlanForks ?? 0)) {
       const lean = Math.sin(this.activeLeanRad);
-      const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, 6) : multiStem;
-      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems);
+      const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, dna.stoolShoots ? 16 : 6) : multiStem;
+      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems, this.totalYears);
       if (nodes.length < this.maxNodes) {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
@@ -2397,9 +2397,9 @@ export class TreeArena {
           const woodIdx = this.flushWood;
           const fitsAnnual = (tx: number, ty: number, tz: number) => {
             const rCheck = tipR * (1 + 0.5 * review);
-            for (const e of woodIdx.near([x, y, z], [tx, ty, tz], 1.25 * rCheck)) {
-              if (this.joined(at, e.to)) continue;
-              if (separation([x, y, z], [tx, ty, tz], 1.25 * rCheck, rCheck, e) < 0) return false;
+            const a: Point = [x, y, z], b: Point = [tx, ty, tz];
+            for (const e of woodIdx.near(a, b, 1.25 * rCheck, 0)) {
+              if (separation(a, b, 1.25 * rCheck, rCheck, e) < 0 && !this.joined(at, e.to)) return false;
             }
             return true;
           };
@@ -4836,7 +4836,7 @@ function extractCambiumTree(
       if (!filigreeWood) return true;
       const a: Point = [wX[j], wY[j], wZ[j]];
       const pad = review * fineReserveRef * 2.5;
-      for (const e of filigreeWood.near(a, [tx, ty, tz], Math.max(r0, r1) + pad)) {
+      for (const e of filigreeWood.near(a, [tx, ty, tz], Math.max(r0, r1) + pad, 0.16 * review)) {
         if (collar5(j, e.to)) continue;
         const room = review * (0.16 * Math.max(e.r0, e.r1) + 0.16 * fineReserveRef);
         if (separation(a, [tx, ty, tz], r0 + room, r1 + room, e) < 0) return false;
@@ -5074,7 +5074,7 @@ function extractCambiumTree(
       const crossesWood = (index: WoodIndex, i: number, b: Point, r: number, endRadius = budRadius, reserve = 0) => {
         const a = position(i), p = wP[i], g = wP[p];
         const pad = reserve ? reserve * fineReserveRef * 3 : 0;
-        for (const edge of index.near(a, b, Math.max(r, endRadius) + pad)) {
+        for (const edge of index.near(a, b, Math.max(r, endRadius) + pad, 0)) {
           if (reserve ? collar5(i, edge.to) : (edge.to === i || edge.to === p || edge.to === g ||
               edge.from === i || edge.from === p || edge.from === g)) continue;
           const room = reserve ? Math.min(pad, reserve * (0.16 * Math.max(edge.r0, edge.r1) + 0.16 * fineReserveRef)) : 0;
@@ -5434,7 +5434,7 @@ function extractCambiumTree(
             if (!filWood) return true;
             const a: Point = [wX[j], wY[j], wZ[j]];
             const pad = review * fineReserveRef * 2.0;
-            for (const e of filWood.near(a, [ax, ay, azp], Math.max(rBase, rChild) + pad)) {
+            for (const e of filWood.near(a, [ax, ay, azp], Math.max(rBase, rChild) + pad, 0.14 * review)) {
               if (collar5(j, e.to)) continue;
               const room = review * (0.14 * Math.max(e.r0, e.r1) + 0.12 * fineReserveRef);
               if (separation(a, [ax, ay, azp], rBase + room, rChild + room, e) < 0) return false;
@@ -6054,6 +6054,8 @@ function extractCambiumTree(
     ethylene: new Float32Array(tc),
   };
 
+  // A stool's shoots go on the way their wood grows; a tree's boughs hold theirs nearly level.
+  const stool = (dna.stoolShoots ?? 0) > 0 && dna.basitony > 0.65;
   // A bough's sprays by the age of the wood that bears them (`sprayTaper`), read from how far along its limb each
   // is borne, from the stem to the limb's farthest wood.
   const sprayTaper = isExcurrentWhorled ? clamp(dna.sprayTaper ?? 0, 0, 1) : 0;
@@ -6092,7 +6094,7 @@ function extractCambiumTree(
           : 0.08 * (1 - dna.leafDroop);
     let outDx = twDx;
     let outDz = twDz;
-    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled) {
+    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled && !stool) {
       const rRad = len2(twX, twZ);
       if (rRad > 0.25) {
         outDx = twDx * 0.65 + (twX / rRad) * 0.35;
@@ -6115,6 +6117,8 @@ function extractCambiumTree(
         ? hang > 0.50
           ? Math.min(-0.12, twDy * 0.45 + pitch)
           : twDy + pitch
+        : stool
+          ? twDy
         : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
           : sprayTaper > 0
@@ -6158,6 +6162,16 @@ function extractCambiumTree(
       const az = dzv + cohesion * targets[3*k+2];
       const len = len3(ax, ay, az);
       if (len > 1e-5) { dxv = ax / len; dyv = ay / len; dzv = az / len; }
+    }
+    if (stool) {
+      // (Its lowest shoots lie along the ground, and do not dig into it.)
+      const down = Math.max(-0.9, (0.03 - twY) / (0.75 * twScale)), flat = len2(dxv, dzv), out = len2(twX, twZ);
+      if (dyv < down) {
+        const run = Math.sqrt(1 - Math.min(0.81, down * down)), [ax, az, l] = flat > 0.05 ? [dxv, dzv, flat] : out > 1e-3 ? [twX, twZ, out] : [1, 0, 1];
+        dyv = clamp(down, -0.9, 0.9);
+        dxv = ax / l * run;
+        dzv = az / l * run;
+      }
     }
     twigs.dx[k] = dxv;
     twigs.dy[k] = dyv;

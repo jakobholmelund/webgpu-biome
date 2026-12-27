@@ -61,7 +61,7 @@ export function reviewGrowth(tree: GrownTree, slots: Int32Array, live?: Map<numb
     }
     if (p < 0 || y[j] < height * 0.17 || radius[j] < height * 0.00075) continue;
     const a = point(p), b = point(j), r1 = radius[j], r0 = Math.min(radius[p], 1.25 * r1);
-    for (const e of wood.near(a, b, Math.max(r0, r1))) {
+    for (const e of wood.near(a, b, Math.max(r0, r1), 0)) {
       if (collar(j, e.to) || separation(a, b, r0, r1, e) >= 0) continue;
       flags.push([j, e.to]);
       groups.set(j, []);

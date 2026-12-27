@@ -1049,7 +1049,8 @@
         "origin": "generated",
         "look": "smooth thin grey to grey-brown bark, small flat scales flaking near the foot, a few lichen patches (a southern magnolia's)",
         "for": [
-          "Southern magnolia"
+          "Southern magnolia",
+          "Grey willow"
         ],
         "source": "ai_magnolia_bark"
       },
@@ -8352,6 +8353,59 @@
           "Pacific madrone"
         ],
         "source": "ai_madrone_leaves"
+      },
+      {
+        "id": "greyWillowSprig",
+        "size": [
+          768,
+          544
+        ],
+        "lengthCm": 24,
+        "tone": false,
+        "meanLinear": [
+          0.18,
+          0.203,
+          0.1
+        ],
+        "meanColor": "#767d59",
+        "origin": "generated",
+        "sprites": [
+          {
+            "x": 4,
+            "y": 4,
+            "w": 339,
+            "h": 524,
+            "base": [
+              168,
+              518
+            ],
+            "tip": [
+              129,
+              6
+            ],
+            "size": 1
+          },
+          {
+            "x": 347,
+            "y": 4,
+            "w": 301,
+            "h": 518,
+            "base": [
+              131,
+              511
+            ],
+            "tip": [
+              55,
+              6
+            ],
+            "size": 0.987
+          }
+        ],
+        "look": "a grey willow twig of oval dull grey-green leaves, some turned to show the pale felted underside",
+        "for": [
+          "Grey willow"
+        ],
+        "source": "ai_greywillow_sprig"
       }
     ]
   }

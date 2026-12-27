@@ -377,12 +377,16 @@ function put(data: Uint8Array, width: number, col: number, row: number, L: Layer
   }
 }
 
-/** The painterly atlas's texels, RGBA8: a row to each kind of leaf, three clusters at each density. */
-export function painterlyAtlasPixels(): { data: Uint8Array; width: number; height: number } {
+/**
+ * The painterly atlas's texels, RGBA8: a row to each kind of leaf, three clusters at each density. All of it takes
+ * seconds: `kinds` are those to draw, where the others' rows are to come from elsewhere (they stay empty).
+ */
+export function painterlyAtlasPixels(kinds: readonly (typeof KINDS)[number][] = KINDS): { data: Uint8Array; width: number; height: number } {
   const width = MARK_CELL * PAINTERLY_COLS;
   const height = MARK_CELL * PAINTERLY_ROWS;
   const data = new Uint8Array(width * height * 4);
   KINDS.forEach((kind, row) => {
+    if (!kinds.includes(kind)) return;
     for (let col = 0; col < PAINTERLY_COLS; col++) {
       const L = layer();
       const density = PAINTERLY_DENSITIES[Math.floor(col / PAINTERLY_VARIANTS)];

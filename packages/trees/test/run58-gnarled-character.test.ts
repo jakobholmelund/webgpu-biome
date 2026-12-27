@@ -59,12 +59,12 @@ function skelSha(sp: typeof ALL_SPECIES[number], code: string, seed: number): st
   return h.digest("hex");
 }
 
-test("Run 58: GENE_SCHEMA strictly 121 loci and simulate.ts stays zero-hack (no twigForm)", () => {
+test("Run 58: GENE_SCHEMA strictly 122 loci and simulate.ts stays zero-hack (no twigForm)", () => {
   const dnaSrc = fs.readFileSync(new URL("../src/cambium/dna.ts", import.meta.url), "utf8");
   const m = dnaSrc.match(/const GENE_SCHEMA[^=]*=\s*\[([\s\S]*?)\n\];/);
   assert.ok(m, "GENE_SCHEMA table present");
   const keys = [...m[1].matchAll(/key:\s*"([^"]+)"/g)].map((x) => x[1]);
-  assert.equal(keys.length, 121, `Expected strictly 121 GENE_SCHEMA loci, got ${keys.length}`);
+  assert.equal(keys.length, 122, `Expected strictly 122 GENE_SCHEMA loci, got ${keys.length}`);
   const simSrc = fs.readFileSync(new URL("../src/cambium/simulate.ts", import.meta.url), "utf8");
   assert.equal(/\bdna\.twigForm\b/.test(simSrc), false, "simulate.ts must not inspect dna.twigForm");
 });

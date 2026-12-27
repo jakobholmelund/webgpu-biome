@@ -270,6 +270,7 @@ export const SOURCES = {
   ai_madrone_foot_bark: generated("real-madrone-bark-foot", "real-madrone-bark-foot.png", "Pacific madrone bark at the foot", "Bark at the foot of an old Pacific madrone (square): grey-brown, broken into small rough rectangular plates by fine dark cracks, a little reddish-brown showing between them. A straight-on photographic texture filling the whole square frame edge to edge, very sharp, even diffuse light, no shadows, no perspective, no trunk edges visible.", { ...NANO3, crop: { x: 0.5, size: 1, overlap: 0.16 } }),
   ai_bigleafmaple_leaves: generated("real-bigleafmaple-leaves", "real-bigleafmaple-leaves.png", "Bigleaf maple leaves", "Bigleaf maple (Acer macrophyllum) leaves: six very large palmate leaves, 20 to 30 cm across, five very deeply cut lobes, the middle lobe narrowing to a waist at its base, a few large blunt teeth, dark green, very long stalks. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, no text, very sharp, even light; leaves laid flat, upright, stalk down, side by side, not touching. Aspect ratio 1:1.", { ...NANO3, key: "magenta", unmix: true }),
   ai_madrone_leaves: generated("real-madrone-leaves", "real-madrone-leaves.png", "Pacific madrone leaves", "Pacific madrone (Arbutus menziesii) leaves: ten thick leathery oval leaves, 8 to 13 cm, smooth untoothed edges, blunt tips, short stalks; eight showing the glossy dark green upper side, two the pale silvery-green underside. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, no text, very sharp, even light; leaves laid flat, upright, stalk down, side by side, not touching. Aspect ratio 1:1.", { ...NANO3, key: "magenta", unmix: true }),
+  ai_greywillow_sprig: generated("real-greywillow-sprig", ["real-greywillow-sprig-1.jpg", "real-greywillow-sprig-2.jpg"], "Grey willow twigs", "One single real grey willow twig (Salix cinerea) in summer leaf, photographed flat from directly above like a botanical herbarium scan, on a pure flat magenta #FF00FF background with no gradient and no shadow. The whole twig is about 24 cm long and stands upright, its cut end at the bottom centre, its tip at the top. (1) About sixteen leaves, set alternately and close together along the whole twig, three of them turned to show the pale underside, two short side shoots with a few smaller leaves. (2) The twig forks once a third of the way up into two leafy shoots of unequal length, together about twenty leaves, four of them turned to show the pale underside. Leaves oval, broadest a little above the middle, about twice as long as wide, dull matte grey-green above with fine short hairs and a net of sunken veins, pale ash-grey felted beneath, edges almost untoothed and gently wavy. Thin grey-brown downy twig. No flowers, no catkins, no text. Portrait format, 3:4.", { ...NANO3, date: "2026-12-27", key: "magenta", unmix: true }),
 };
 
 /**
@@ -662,7 +663,7 @@ export const BARK = [
     id: "magnolia",
     source: "ai_magnolia_bark",
     look: "smooth thin grey to grey-brown bark, small flat scales flaking near the foot, a few lichen patches (a southern magnolia's)",
-    for: ["Southern magnolia"],
+    for: ["Southern magnolia", "Grey willow"],
     tileCm: [60, 60],
     tileFrom: "estimated: scales 1–3 cm and lichen patches 5–10 cm across on a smooth stem",
     delight: 0.6,
@@ -984,4 +985,5 @@ export const LEAVES = [
   { id: "redCedarSpray", source: "ai_redcedar_spray", look: "a flat fern-like spray of glossy braided western red cedar scale leaves", for: ["Western red cedar"], base: "down", px: 512, lengthCm: 28, deskew: false, whole: true },
   { id: "bigleafMaple", source: "ai_bigleafmaple_leaves", look: "very large dark green bigleaf maple leaves, five deeply cut lobes, on long stalks", for: ["Bigleaf maple"], base: "down", px: 384, lengthCm: 36 },
   { id: "madrone", source: "ai_madrone_leaves", look: "thick glossy oval Pacific madrone leaves, untoothed, two showing the pale silvery-green underside", for: ["Pacific madrone"], base: "down", px: 288, lengthCm: 12 },
+  { id: "greyWillowSprig", source: "ai_greywillow_sprig", look: "a grey willow twig of oval dull grey-green leaves, some turned to show the pale felted underside", for: ["Grey willow"], base: "down", px: 512, lengthCm: 24, deskew: false, whole: true },
 ];

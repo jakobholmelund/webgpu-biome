@@ -55,13 +55,17 @@ export function sharedCollar(
   parent: ArrayLike<number>, x: ArrayLike<number>, y: ArrayLike<number>, z: ArrayLike<number>,
   radius: (node: number) => number, at: number, to: number,
 ): boolean {
-  const step = (i: number, p: number) => (p < 0 ? 0 : Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]));
-  for (let u = at, i = 0, run = 0; u >= 0 && i <= 5; run += step(u, parent[u]), u = parent[u], i++) {
-    for (let v = to, l = 0, side = 0; v >= 0 && l <= 5; side += l ? step(v, parent[v]) : 0, v = parent[v], l++) {
-      if (u === v) return Math.max(run, side) <= 3 * radius(u);
-    }
+  // (The fork first, by its number: most pairs share none, and it is the lengths that cost.)
+  let fork = -1;
+  for (let u = at, i = 0; fork < 0 && u >= 0 && i <= 5; u = parent[u], i++) {
+    for (let v = to, l = 0; v >= 0 && l <= 5; v = parent[v], l++) if (u === v) { fork = u; break; }
   }
-  return false;
+  if (fork < 0) return false;
+  const step = (i: number, p: number) => (p < 0 ? 0 : Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]));
+  let run = 0, side = 0;
+  for (let u = at; u !== fork; u = parent[u]) run += step(u, parent[u]);
+  for (let v = to; v !== fork; v = parent[v]) if (v !== to) side += step(v, parent[v]);
+  return Math.max(run, side) <= 3 * radius(fork);
 }
 
 // A swept radius against a padded box or ellipsoid, including the endpoints.
@@ -91,48 +95,71 @@ export function hitsObstacle(a: Point, b: Point, radius: number, obstacle: Envir
   return pp + t * (2 * pv + t * vv) <= 1;
 }
 
+/** A segment as the index holds it: the box its axis fills, its greatest radius, and the last search that met it. */
+interface Held {
+  segment: WoodSegment;
+  x0: number; x1: number; y0: number; y1: number; z0: number; z1: number;
+  r: number;
+  stamp: number;
+}
+/** Rounding never decides whether a segment is within reach (m). */
+const REACH_SLACK = 1e-6;
+const cellKey = (x: number, y: number, z: number) => Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+
 /** Sparse world-space broad phase for woody segments. The light grid
  * contains leaf density only and cannot distinguish two crossing axes. */
 export class WoodIndex {
-  private bins = new Map<number, WoodSegment[]>();
+  private readonly bins = new Map<number, Held[]>();
   private readonly inv: number;
   private stamp = 0;
-  private seen = new Map<WoodSegment, number>();
 
   constructor(cell: number) {
     this.inv = 1 / Math.max(0.1, cell);
   }
 
-  private visit(a: Point, b: Point, pad: number, visit: (key: number) => void): void {
-    const low = (i: number) => Math.floor((Math.min(a[i], b[i]) - pad) * this.inv);
-    const high = (i: number) => Math.floor((Math.max(a[i], b[i]) + pad) * this.inv);
-    const x0 = low(0), x1 = high(0), y0 = low(1), y1 = high(1), z0 = low(2), z1 = high(2);
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
-      visit(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791));
+  add(segment: WoodSegment): void {
+    const { a, b, r0, r1 } = segment, { inv, bins } = this, r = Math.max(r0, r1);
+    const held: Held = {
+      segment, r, stamp: 0,
+      x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]),
+      z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]),
+    };
+    const i1 = Math.floor((held.x1 + r) * inv), j1 = Math.floor((held.y1 + r) * inv), k1 = Math.floor((held.z1 + r) * inv);
+    const j0 = Math.floor((held.y0 - r) * inv), k0 = Math.floor((held.z0 - r) * inv);
+    for (let i = Math.floor((held.x0 - r) * inv); i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+      const key = cellKey(i, j, k), bin = bins.get(key);
+      if (bin) bin.push(held);
+      else bins.set(key, [held]);
     }
   }
 
-  add(segment: WoodSegment): void {
-    this.visit(segment.a, segment.b, Math.max(segment.r0, segment.r1), key => {
-      const bin = this.bins.get(key);
-      if (bin) bin.push(segment);
-      else this.bins.set(key, [segment]);
-    });
-  }
-
-  near(a: Point, b: Point, pad: number): WoodSegment[] {
-    const stamp = ++this.stamp;
-    const out: WoodSegment[] = [];
-    this.visit(a, b, pad, key => {
-      const bin = this.bins.get(key);
-      if (!bin) return;
-      for (let i = 0; i < bin.length; i++) {
-        const segment = bin[i];
-        if (this.seen.get(segment) === stamp) continue;
-        this.seen.set(segment, stamp);
-        out.push(segment);
+  /** The segments in the cells round an axis from `a` to `b` with a margin `pad`. With `share`, only those whose bark
+   * can be within `pad` of that axis and `share` of their own radius more: for who asks what is that near, not how far
+   * the nearest is. */
+  near(a: Point, b: Point, pad: number, share?: number): WoodSegment[] {
+    const { inv, bins } = this, stamp = ++this.stamp, out: WoodSegment[] = [];
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    const z0 = Math.min(a[2], b[2]), z1 = Math.max(a[2], b[2]);
+    const i1 = Math.floor((x1 + pad) * inv), j1 = Math.floor((y1 + pad) * inv), k1 = Math.floor((z1 + pad) * inv);
+    const j0 = Math.floor((y0 - pad) * inv), k0 = Math.floor((z0 - pad) * inv);
+    const close = share !== undefined, own = 1 + (share ?? 0), reach = pad + REACH_SLACK;
+    for (let i = Math.floor((x0 - pad) * inv); i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+      const bin = bins.get(cellKey(i, j, k));
+      if (!bin) continue;
+      for (let q = 0; q < bin.length; q++) {
+        const h = bin[q];
+        if (h.stamp === stamp) continue;
+        h.stamp = stamp;
+        if (close) {
+          const dx = h.x0 > x1 ? h.x0 - x1 : x0 > h.x1 ? x0 - h.x1 : 0;
+          const dy = h.y0 > y1 ? h.y0 - y1 : y0 > h.y1 ? y0 - h.y1 : 0;
+          const dz = h.z0 > z1 ? h.z0 - z1 : z0 > h.z1 ? z0 - h.z1 : 0;
+          const most = reach + own * h.r;
+          if (dx * dx + dy * dy + dz * dz > most * most) continue;
+        }
+        out.push(h.segment);
       }
-    });
+    }
     return out;
   }
 }

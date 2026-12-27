@@ -587,6 +587,7 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Leyland cypress | *× Cuprocyparis leylandii* | a dense narrow column-cone to the ground | great-britain, california | 20 | 3.2 | 0.5 |
 | Bigleaf maple | *Acer macrophyllum* | a broad round crown on a short stout trunk, very large deeply lobed leaves | pacific-northwest | 18 | 9 | 2.9 |
 | Pacific madrone | *Arbutus menziesii* | leaning and crooked, smooth cinnamon-red boughs over a dark plated foot, evergreen | pacific-northwest, california | 14 | 6.4 | 2.4 |
+| Grey willow | *Salix cinerea* | a broad rounded dome of many stems from one foot, no trunk, leaves nearly to the ground, dull grey-green and pale beneath | great-britain, france, netherlands, denmark | 3.6 | 2.7 | 0.12 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are
@@ -990,7 +991,9 @@ it that lean the way it grows, and getting thinner at every one.
 - **How thick it is.** By the sprays a branch bears, as the tree's own stem thickens with them. One that
   reaches far and bears little is slender but no wire, and none ends in a blunt stub.
 - **The tree as it grew**, before this step, is `cambiumTreeAsGrown` in `src/cambium.ts`: for tests and
-  tools, not for drawing.
+  tools, not for drawing. `finishCambiumTree`
+  takes it the rest of the way. A game that fits a tree to a survey moves its limbs between the two, so that the
+  branches are laid where the limbs and leaves end up.
 - It has no option: it is part of `growCambiumTree` and `growCambiumGrove`, for a natural tree and an
   ideal one, and a seed gives the same tree every time.
 - **Trees baked before it have to be baked again.** It raised `CAMBIUM_GROWTH_RECIPE` to 7. The recipe

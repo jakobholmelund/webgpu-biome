@@ -124,10 +124,13 @@ function facing(m: Mass, x: number, y: number, z: number): Vec {
 }
 
 function nearestMass(masses: readonly Mass[], x: number, y: number, z: number): [number, number] {
-  let best = 0, least = Infinity;
+  let best = 0, least = Infinity, most = Infinity;
   for (let i = 0; i < masses.length; i++) {
-    const v = outOf(masses[i], x, y, z);
-    if (v < least) [least, best] = [v, i];
+    const m = masses[i], a = (x - m.x) / m.r, b = (y - m.y) / (y < m.y ? m.b : m.h), c = (z - m.z) / m.r;
+    // (Its square first, with room for rounding: the root is only taken of what may be nearer.)
+    if (a * a + b * b + c * c > most) continue;
+    const v = Math.hypot(a, b, c);
+    if (v < least) { least = v; best = i; most = v * v * (1 + 1e-12); }
   }
   return [best, least];
 }

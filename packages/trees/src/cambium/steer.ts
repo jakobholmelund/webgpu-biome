@@ -23,7 +23,7 @@ export function steer(
 ): { direction: Heading; length: number; score: number } | undefined {
   const blocks = field.obstacleShapes?.filter(o => o.kind === "block") ?? [];
   const margin = length * 0.4;
-  const near = clearance && wood ? wood.index.near(p, p, length + r0 + margin) : [];
+  const near = clearance && wood ? wood.index.near(p, p, length + r0 + margin, 0) : [];
   const source = wood?.parent(parent);
   const collar = source === undefined ? undefined : wood?.parentOf?.(source);
   const horizontal = Math.hypot(heading[0], heading[2]);
