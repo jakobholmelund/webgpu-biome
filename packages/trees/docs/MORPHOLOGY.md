@@ -1665,6 +1665,19 @@ A South American feather palm (Atlantic and semideciduous forests of the Paraná
 
 **Sources:** Oregon Wood Innovation Center (OWIC); Virginia Tech (#194); British Columbia tree species compendium; Oregon State University landscape plants. Lady Bird Johnson Wildflower Center (LBJ); Canberra tree standards. Limb angles: none found [est., from photographs on Wikimedia Commons].
 
+### 49. Grey willow (grey sallow) — *Salix cinerea*
+
+**Form**
+- Height: about 5 m [S:RHS]; a shrub or small tree to 6 m in the Burren, about 7 m in New Zealand and often only 1–2 m there, in thickets; rarely 10 m.
+- Architecture: no trunk. Many stems leave one foot and lean out, the lowest nearly along the ground; each forks again and again.
+- Crown: broad and rounded or flattened, 2.5–4 m across [S:RHS] to 6–8 m in old bushes; wider than it is tall, with leaves nearly to the ground.
+
+**Branching & Foliage**
+- Arrangement: spiral. Leaves oval, broadest at or above the middle, about twice as long as wide, 5–10 × up to 4.5 cm, dull grey-green above with a net of sunken veins, ash-grey felt beneath.
+- Bark: smooth and dark grey when young, later fissured, grey-brown.
+
+**Sources:** Royal Horticultural Society; Woodland Trust; The Conservation Volunteers; Flora of the Burren; New Zealand Plant Conservation Network; Trees and Shrubs Online. Number of stems (9–14) and their angles: none found [est., from the two reference pictures].
+
 ## Young, old and narrow trees: what a fitted tree is
 
 The species sections above describe each kind's **specimen**: a grown tree old enough to show all it comes to. The game fits each tree to its own survey (height, crown radius, crown base from lidar), and most course trees are much smaller or narrower than that. Measured on the first holes of three courses in the game on 2026-11-25 (10th, 50th and 90th percentiles, each number on its own; lab/courseSizes.ts) [S:COURSE]:

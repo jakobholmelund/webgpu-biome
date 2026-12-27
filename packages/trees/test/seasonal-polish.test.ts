@@ -11,7 +11,7 @@ import type { Skeleton } from "../src/tree.ts";
 
 const CROWN_PINES = ["Stone pine", "Aleppo pine", "Scots pine", "Monterey pine", "Torrey pine"] as const;
 const WHORLED_PINES = ["Canary Island pine", "Corsican pine", "Eastern white pine"] as const;
-const SHRUBS = ["Shrub", "Gorse", "Sea buckthorn", "Elder", "Scotch broom", "Blackthorn"] as const;
+const SHRUBS = ["Shrub", "Gorse", "Sea buckthorn", "Elder", "Scotch broom", "Blackthorn", "Grey willow"] as const;
 
 function trunkRadiusAt(sk: Skeleton, height: number): number {
   let area = 0;

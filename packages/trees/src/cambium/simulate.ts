@@ -679,8 +679,8 @@ export class TreeArena {
     const wantsPlan = (dna.scaffoldPlanForks ?? 0) >= 1 || (dna.crownEnvelope ?? 0) > 0 || (dna.appressedHabit ?? 0) > 0;
     if ((multiStem === 1 || allowMultiPlan) && wantsPlan && Number.isFinite(dna.scaffoldPlanForks ?? 0)) {
       const lean = Math.sin(this.activeLeanRad);
-      const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, 6) : multiStem;
-      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems);
+      const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, dna.stoolShoots ? 16 : 6) : multiStem;
+      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems, this.totalYears);
       if (nodes.length < this.maxNodes) {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
@@ -6054,6 +6054,8 @@ function extractCambiumTree(
     ethylene: new Float32Array(tc),
   };
 
+  // A stool's shoots go on the way their wood grows; a tree's boughs hold theirs nearly level.
+  const stool = (dna.stoolShoots ?? 0) > 0 && dna.basitony > 0.65;
   // A bough's sprays by the age of the wood that bears them (`sprayTaper`), read from how far along its limb each
   // is borne, from the stem to the limb's farthest wood.
   const sprayTaper = isExcurrentWhorled ? clamp(dna.sprayTaper ?? 0, 0, 1) : 0;
@@ -6092,7 +6094,7 @@ function extractCambiumTree(
           : 0.08 * (1 - dna.leafDroop);
     let outDx = twDx;
     let outDz = twDz;
-    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled) {
+    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled && !stool) {
       const rRad = len2(twX, twZ);
       if (rRad > 0.25) {
         outDx = twDx * 0.65 + (twX / rRad) * 0.35;
@@ -6115,6 +6117,8 @@ function extractCambiumTree(
         ? hang > 0.50
           ? Math.min(-0.12, twDy * 0.45 + pitch)
           : twDy + pitch
+        : stool
+          ? twDy
         : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
           : sprayTaper > 0
@@ -6158,6 +6162,16 @@ function extractCambiumTree(
       const az = dzv + cohesion * targets[3*k+2];
       const len = len3(ax, ay, az);
       if (len > 1e-5) { dxv = ax / len; dyv = ay / len; dzv = az / len; }
+    }
+    if (stool) {
+      // (Its lowest shoots lie along the ground, and do not dig into it.)
+      const down = Math.max(-0.9, (0.03 - twY) / (0.75 * twScale)), flat = len2(dxv, dzv), out = len2(twX, twZ);
+      if (dyv < down) {
+        const run = Math.sqrt(1 - Math.min(0.81, down * down)), [ax, az, l] = flat > 0.05 ? [dxv, dzv, flat] : out > 1e-3 ? [twX, twZ, out] : [1, 0, 1];
+        dyv = clamp(down, -0.9, 0.9);
+        dxv = ax / l * run;
+        dzv = az / l * run;
+      }
     }
     twigs.dx[k] = dxv;
     twigs.dy[k] = dyv;

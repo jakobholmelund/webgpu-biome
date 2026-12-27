@@ -827,6 +827,19 @@
       "species": "Pacific madrone",
       "note": "sapling to mature lineup",
       "ages": true
+    },
+    "grey-willow": {
+      "species": "Grey willow",
+      "note": ""
+    },
+    "grey-willow-bare": {
+      "species": "Grey willow",
+      "note": "winter, leafless",
+      "bare": true
+    },
+    "leyland-cypress": {
+      "species": "Leyland cypress",
+      "note": ""
     }
   },
   "references": [
@@ -4258,6 +4271,42 @@
       "source": "pacific-madrone-ages.png",
       "width": 1024,
       "height": 576
+    },
+    {
+      "set": "grey-willow",
+      "species": "Grey willow",
+      "view": "tee",
+      "file": "grey-willow-tee.avif",
+      "source": "grey-willow-tee.jpg",
+      "width": 1024,
+      "height": 683
+    },
+    {
+      "set": "grey-willow-bare",
+      "species": "Grey willow",
+      "view": "tee",
+      "file": "grey-willow-bare-tee.avif",
+      "source": "grey-willow-bare-tee.jpg",
+      "width": 1024,
+      "height": 683
+    },
+    {
+      "set": "leyland-cypress",
+      "species": "Leyland cypress",
+      "view": "tee",
+      "file": "leyland-cypress-tee.avif",
+      "source": "leyland-cypress-tee.jpg",
+      "width": 1024,
+      "height": 683
+    },
+    {
+      "set": "leyland-cypress",
+      "species": "Leyland cypress",
+      "view": "foot",
+      "file": "leyland-cypress-foot.avif",
+      "source": "leyland-cypress-foot.jpg",
+      "width": 1024,
+      "height": 683
     }
   ]
 }

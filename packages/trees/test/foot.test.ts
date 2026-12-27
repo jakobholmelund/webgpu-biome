@@ -1,5 +1,5 @@
 // Verifies plain-number trunk/clump foot geometry (`footOf`, `TreeFoot`) and exact GPU wood
-// mesh agreement across all 58 species at 3 sizes + multi-stem clumps, stored `foot` invariance,
+// mesh agreement across all 59 species at 3 sizes + multi-stem clumps, stored `foot` invariance,
 // `0.0213 m` golf-ball ground contact at 24 angles round each stem, binary round-trips,
 // `speciesFootFacts`, `stump` backward compatibility, WGSL compilation, and 40,000-tree speed.
 //
@@ -103,7 +103,7 @@ function makeMockRenderer() {
   return renderer;
 }
 
-test("all 58 species x 3 sizes + clumps: drawn wood matches TreeFoot within <= 5 mm everywhere below 1.4 m & 24-angle 0.0213 m ball test", () => {
+test("all 59 species x 3 sizes + clumps: drawn wood matches TreeFoot within <= 5 mm everywhere below 1.4 m & 24-angle 0.0213 m ball test", () => {
   const scales = [0.55, 1.0, 1.35] as const;
   const instances: TreeInstance[] = [];
   const labels: string[] = [];
@@ -252,7 +252,7 @@ test("all 58 species x 3 sizes + clumps: drawn wood matches TreeFoot within <= 5
 
   trees.dispose();
   console.log(
-    `foot.test: checked ${instances.length} trees (58 species x 3 sizes + clumps), ${totalBallChecks} 0.0213m ground ball placements; worst surface error ${worstVertexErrMm.toFixed(2)} mm, worst ball delta ${worstBallErrMm.toFixed(2)} mm`,
+    `foot.test: checked ${instances.length} trees (59 species x 3 sizes + clumps), ${totalBallChecks} 0.0213m ground ball placements; worst surface error ${worstVertexErrMm.toFixed(2)} mm, worst ball delta ${worstBallErrMm.toFixed(2)} mm`,
   );
 });
 
@@ -458,7 +458,7 @@ test("packFoot/unpackFoot and packFeet/unpackFeet round-trip cleanly", () => {
   assert.equal(unpackedAll[3]!.stems.length, samples[3]!.stems.length);
 });
 
-test("speciesFootFacts accurately classifies all 58 species and stump backward compatibility holds", () => {
+test("speciesFootFacts accurately classifies all 59 species and stump backward compatibility holds", () => {
   const facts = allSpeciesFootFacts();
   assert.equal(facts.length, ALL_SPECIES.length);
   const palms = facts.filter((f) => f.isPalm);

@@ -79,6 +79,8 @@ export const SETS = {
   "subalpine-fir": { species: "Subalpine fir", note: "" },
   "bigleaf-maple": { species: "Bigleaf maple", note: "" },
   "pacific-madrone": { species: "Pacific madrone", note: "" },
+  "grey-willow": { species: "Grey willow", note: "" },
+  "leyland-cypress": { species: "Leyland cypress", note: "" },
 };
 /** The views, in the gallery's order, and the gallery's view each is set beside. */
 export const REF_VIEWS = [

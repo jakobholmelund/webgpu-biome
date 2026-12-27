@@ -145,15 +145,16 @@ function scaleTo(sim: CambiumTree, height: number): number {
     if (src.y[i] > rawTopY) rawTopY = src.y[i];
   }
   const isPlannedShrub = (sim.dna.scaffoldPlanForks ?? 0) >= 1 && sim.dna.basitony > 0.65;
+  const stool = isPlannedShrub && (sim.dna.stoolShoots ?? 0) > 0;
   if (isPlannedShrub && tw.count > 0) {
     const sprigReach = 0.72 * (1 + 0.20 * clamp(sim.dna.sprayFill ?? 0, 0, 1));
     for (let k = 0; k < tw.count; k++) {
       const nd = norm3(tw.dx[k], tw.dy[k], tw.dz[k]);
-      const tipTop = tw.y[k] + (0.36 + 0.64 * Math.max(0, nd[1])) * sprigReach * tw.scale[k];
+      const tipTop = tw.y[k] + (stool ? Math.max(0, nd[1]) : 0.36 + 0.64 * Math.max(0, nd[1])) * sprigReach * tw.scale[k];
       if (tipTop > rawTopY) rawTopY = tipTop;
     }
   }
-  return ((isPlannedShrub ? 0.965 : 0.992) * height) / rawTopY;
+  return ((isPlannedShrub && !stool ? 0.965 : 0.992) * height) / rawTopY;
 }
 
 /** The radius of the one trunk with as much wood as all of a tree's stems together, at breast height: what `TreeSize.trunkRadius` means. */
@@ -261,6 +262,10 @@ function fitCambiumToGrownTree(
   const shrubPlanned = (sim.dna.scaffoldPlanForks ?? 0) >= 1 && sim.dna.basitony > 0.65 && rootKids.length >= 2;
   const effStems = shrubPlanned ? rootKids.length : (reqStems ?? (rootKids.length >= 2 ? rootKids.length : 1));
   const singleClearY = options.singleStem ? Math.max(options.clearHeight ?? size.crownBase, 1.3716) : 0;
+  // How far from its middle a shrub's outermost stem leaves the ground: a stool's foot is as wide as it is old.
+  const plate = sim.dna.stoolShoots
+    ? Math.min(0.42, Math.max(0.03, size.crownRadius * 0.095))
+    : Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055));
   // (A tree's stem is carried on through breast height, where its foot is measured. A shrub's stems fork below it.)
   const stemMinTop = shrubPlanned ? 0 : Math.min(size.height * 0.85, Math.max(hostFoot && sp.architecture !== "shrub" ? 1.48 : 0.48, singleClearY));
 
@@ -303,13 +308,15 @@ function fitCambiumToGrownTree(
         const baseAz = Math.atan2(src.z[ch], src.x[ch]);
         const rPlate =
           shrubPlanned
-            ? Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055)) * Math.sqrt((s + 0.5) / K)
+            ? plate * Math.sqrt((s + 0.5) / K)
             : sp.architecture === "shrub"
               ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
               : size.trunkRadius * 0.28;
         const footIdx = wood.length;
-        const offX = rPlate * Math.cos(baseAz) - src.x[ch] * iso;
-        const offZ = rPlate * Math.sin(baseAz) - src.z[ch] * iso;
+        // (A stool's stem leans from the ground up; the others stand on a short upright foot.)
+        const upright = sim.dna.stoolShoots ? 0 : iso;
+        const offX = rPlate * Math.cos(baseAz) - src.x[ch] * upright;
+        const offZ = rPlate * Math.sin(baseAz) - src.z[ch] * upright;
         wood.push({
           parent: -1,
           order: 0,
@@ -367,7 +374,7 @@ function fitCambiumToGrownTree(
         const az = (s * 2.399963229728653) % (Math.PI * 2);
         const rPlate =
           shrubPlanned
-            ? Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055)) * Math.sqrt((s + 0.5) / K)
+            ? plate * Math.sqrt((s + 0.5) / K)
             : sp.architecture === "shrub"
               ? Math.min(0.26, Math.max(0.05, size.crownRadius * 0.18)) * Math.sqrt((s + 0.5) / K)
               : size.trunkRadius * 0.28;

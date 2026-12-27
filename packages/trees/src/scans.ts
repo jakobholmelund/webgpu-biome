@@ -382,6 +382,8 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // madrone's old plated foot gives way to the smooth red bark a little way up.)
   "Bigleaf maple": { bark: "bigleafMaple", barkFoot: "#85796a", leaves: "bigleafMaple", leafCm: 34, spray: "opposite", hang: 0.3 },
   "Pacific madrone": { bark: "madroneFoot", barkFoot: "#6a5c4e", upper: { set: "madrone", from: 0.04, to: 0.22, color: "#b0603c" }, leaves: "madrone", leafCm: 12, spray: "alternate", perSpray: 10, gather: 0.8 },
+  // (Its own felted leaves, a twig of them to a picture; its smooth grey bark is the magnolia's, on far thinner stems.)
+  "Grey willow": { bark: "magnolia", barkScale: 0.45, leaves: "greyWillowSprig", leafCm: 22, spray: "sprays" },
 };
 
 /**
