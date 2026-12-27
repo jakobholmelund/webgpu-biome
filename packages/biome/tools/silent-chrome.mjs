@@ -2,16 +2,27 @@
 // file: its own Vite server, the page's console, and a way to run things in it.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "vite";
 
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** `keep`: a folder that holds Vite's and Chrome's caches from one run to the next, which starts a page sooner. */
+/**
+ * `keep`: a folder that holds Vite's and Chrome's caches from one run to the next, which starts a page sooner. Without
+ * it they lie in folders of this run's own, some 150 MB, which go when the run ends.
+ */
 export async function silentChrome({ width = 1600, height = 900, keep = "", free = false } = {}) {
-  const folder = (name) => (keep ? resolve(keep, name) : mkdtempSync(join(tmpdir(), `biome-${name}-`)));
+  const own = [];
+  const folder = (name) => {
+    if (keep) return resolve(keep, name);
+    own.push(mkdtempSync(join(tmpdir(), `biome-${name}-`)));
+    return own.at(-1);
+  };
+  // (Chrome may still write as it closes: tried again for a moment, and never a reason to fail.)
+  const tidy = () => { for (const f of own.splice(0)) try { rmSync(f, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); } catch {} };
+  process.on("exit", tidy);
   if (keep) mkdirSync(resolve(keep), { recursive: true });
   const vite = await createServer({ root: resolve(import.meta.dirname, ".."), logLevel: "error", cacheDir: folder("vite"), server: { port: 0, host: "127.0.0.1", hmr: false } });
   await vite.listen();
@@ -51,6 +62,6 @@ export async function silentChrome({ width = 1600, height = 900, keep = "", free
       if (r?.exceptionDetails) said.push(`exception: ${(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).slice(0, 900)}`);
       return r?.result?.value;
     },
-    async close() { ws.close(); chrome.kill(); await Promise.race([vite.close(), pause(1500)]); },
+    async close() { ws.close(); const gone = new Promise((r) => chrome.once("exit", r)); chrome.kill(); await Promise.race([Promise.all([gone, vite.close()]), pause(3000)]); tidy(); },
   };
 }
