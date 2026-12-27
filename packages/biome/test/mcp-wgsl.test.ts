@@ -164,7 +164,9 @@ test("Biome Studio MCP server handles initialize, tools/list, guide, inspect, de
   assert.equal(imgBlocks[0].data, fakePng);
 });
 
-test("all 7 createFlora archetype compute & render WGSL shaders compile and obey WebGPU resource limits", () => {
+// Drawn both ways: a foxglove in its simple shape goes with the other plants, a photographed one is drawn by the herb
+// layer, which has two passes and a mesh of its own.
+for (const photographed of [false, true]) test(`all 7 createFlora archetype compute & render WGSL shaders compile and obey WebGPU resource limits (photographed: ${photographed})`, () => {
   const renderer = makeMockRenderer();
   const capturedComputes: THREE.Node[] = [];
   renderer.compute = ((passes: THREE.Node | THREE.Node[]) => {
@@ -200,6 +202,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
   const flora = createFlora({
     instances,
     species: ALL_FLORA_SPECIES,
+    photographed,
     world: {
       height: (xz) => substrate.sample(xz),
       sun: () => float(0.82),
@@ -214,8 +217,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
   flora.update(renderer, cam, 1.25);
 
-  // (The foxglove is one of these species and is drawn by the herb layer, which has two passes and a mesh of its own.)
-  assert.equal(capturedComputes.length, 5, "expected unified flora-reset, flora-cull, and flora-wind compute passes, and the herb layer's two");
+  assert.equal(capturedComputes.length, photographed ? 5 : 3, "expected unified flora-reset, flora-cull, and flora-wind compute passes, and the herb layer's two when photographed");
   for (const [idx, comp] of capturedComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -228,7 +230,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
     assert.ok(stor <= 8, `flora compute[${idx}] binds ${stor} storage buffers (> 8)`);
   }
 
-  assert.equal(flora.object.children.length, 3, "expected unified flora-cutout and flora-solid meshes, and the herbs'");
+  assert.equal(flora.object.children.length, photographed ? 3 : 2, "expected unified flora-cutout and flora-solid meshes, and the herbs' when photographed");
   for (const child of flora.object.children) {
     const mesh = child as THREE.Mesh;
     const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
