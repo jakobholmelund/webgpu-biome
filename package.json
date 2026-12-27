@@ -11,7 +11,8 @@
   },
   "scripts": {
     "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
-    "test": "pnpm -r --workspace-concurrency=1 run test",
+    "test": "node --test tooling/one-browser.test.mjs && pnpm -r --workspace-concurrency=1 run test",
+    "test:browser": "node --test tooling/browser.test.mjs",
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "lab:trees": "pnpm --filter webgpu-trees exec vite --port 5173 --strictPort --open /lab/",

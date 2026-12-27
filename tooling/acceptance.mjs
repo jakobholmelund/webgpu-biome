@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Repeatable local WebGPU visual, performance, and memory acceptance runner.
-// Uses headless Google Chrome (`--headless=new` by default; pass `--headed` for a visible window)
+// Uses the headless Chrome all checks share (browser.mjs; pass `--headed` for a visible window)
 // over Chrome DevTools Protocol against the live workspace Vite dev server (or packed tarballs with `--packed`)
 // to test:
 //   1. All 4 standalone demos (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
@@ -18,7 +18,7 @@
 //   pnpm acceptance:record grass woodlandMeadow/floor # re-record only selected targets and merge into baseline.json
 //   node tooling/acceptance.mjs --only biomes       # filter by category (demos|biomes|cycles), pkg, recipe, or view
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -26,6 +26,8 @@ import { createRequire } from "node:module";
 import { cpus, tmpdir, totalmem } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { openPage } from "./browser.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INVOKED_FROM = process.env.INIT_CWD ?? process.cwd();
@@ -38,7 +40,7 @@ Options:
   --check [file.json]     Compare against baseline (default mode)
   --record [file.json]    Record PNGs/timings and merge into baseline JSON
   --smoke                 Fast headless GPU/console error + ?cycle leak check (skips PNG diffs & timings)
-  --headed                Open a visible Chrome window (default is --headless=new)
+  --headed                Open a visible Chrome window (default is headless)
   --packed                Pack tarballs & build isolated /tmp consumer apps instead of workspace Vite
   --baseline <path>       Explicit baseline JSON path (default: docs/acceptance/baseline.json)
   --out <dir>             Diff output directory (default: acceptance-out)
@@ -166,13 +168,6 @@ const CYCLES = [
   { key: "clusters-forest", pkg: "webgpu-clusters", dir: "packages/clusters", example: "packages/clusters/lab", query: "?scene=forest&trees=64&cycle=2", cycles: 2, uses: ["stage"] },
 ];
 
-const CHROME_CANDIDATES = [
-  process.env.CHROME_PATH,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-  "/Applications/Chromium.app/Contents/MacOS/Chromium",
-].filter(Boolean);
-
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -194,11 +189,6 @@ const runSync = (cmd, argv, cwd = ROOT, env = {}) => {
   process.stdout.write(`$ ${cmd} ${argv.join(" ")}\n`);
   return execFileSync(cmd, argv, { cwd, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...env }, encoding: "utf8" });
 };
-
-function findChrome() {
-  for (const p of CHROME_CANDIDATES) if (existsSync(p)) return p;
-  throw new Error(`No Chrome/Chromium binary found (tried: ${CHROME_CANDIDATES.join(", ")}). Set CHROME_PATH.`);
-}
 
 function sha256(buf) {
   return createHash("sha256").update(buf).digest("hex");
@@ -427,185 +417,6 @@ function startStaticServer(biomeDist, consumerDists, baselineDir) {
   });
 }
 
-async function launchChromeCdp(chromePath, profileDir, headed = false) {
-  mkdirSync(profileDir, { recursive: true });
-  const proc = spawn(
-    chromePath,
-    [
-      ...(headed ? [] : ["--headless=new"]),
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      // No run makes a sound: Jakob works beside them.
-      "--mute-audio",
-      "--window-size=1280,1040",
-      "--enable-unsafe-webgpu",
-      "--disable-background-timer-throttling",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      ...(headed ? ["--new-window"] : []),
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-
-  const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
-    const timer = setTimeout(() => rejectUrl(new Error("Chrome did not open DevTools WebSocket within 15 s")), 15000);
-    let stderr = "";
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
-      const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
-      if (m) {
-        clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
-    });
-    proc.on("exit", (code) => {
-      clearTimeout(timer);
-      rejectUrl(new Error(`Chrome exited early (${code}): ${stderr}`));
-    });
-  });
-
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolveOpen, rejectOpen) => {
-    ws.addEventListener("open", () => resolveOpen(), { once: true });
-    ws.addEventListener("error", (e) => rejectOpen(new Error(`WebSocket error: ${String(e)}`)), { once: true });
-  });
-
-  let nextId = 1;
-  const pending = new Map();
-  const listeners = new Map();
-  ws.addEventListener("close", () => {
-    for (const p of pending.values()) p.reject(new Error("DevTools WebSocket closed"));
-    pending.clear();
-  });
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(String(ev.data));
-    if (msg.id) {
-      const p = pending.get(msg.id);
-      if (!p) return;
-      pending.delete(msg.id);
-      if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
-      else p.resolve(msg.result);
-      return;
-    }
-    const set = listeners.get(msg.method);
-    if (set) for (const fn of set) fn(msg.params, msg.sessionId);
-  });
-
-  const send = (method, params = {}, sessionId = undefined) =>
-    new Promise((resolveMsg, rejectMsg) => {
-      const id = nextId++;
-      pending.set(id, { resolve: resolveMsg, reject: rejectMsg });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    });
-
-  const on = (method, fn) => {
-    let set = listeners.get(method);
-    if (!set) listeners.set(method, (set = new Set()));
-    set.add(fn);
-    return () => set.delete(fn);
-  };
-
-  const { targetInfos } = await send("Target.getTargets");
-  let pageTarget = targetInfos.find((t) => t.type === "page");
-  if (!pageTarget) {
-    const created = await send("Target.createTarget", { url: "about:blank" });
-    pageTarget = { targetId: created.targetId };
-  }
-  const { sessionId } = await send("Target.attachToTarget", { targetId: pageTarget.targetId, flatten: true });
-  await send("Page.enable", {}, sessionId);
-  await send("Runtime.enable", {}, sessionId);
-  await send("Log.enable", {}, sessionId);
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 960, deviceScaleFactor: 1, mobile: false }, sessionId);
-  if (headed) await send("Page.bringToFront", {}, sessionId);
-
-  const pageErrors = [];
-  on("Runtime.exceptionThrown", (p) => {
-    const msg = p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text ?? "Runtime exception";
-    pageErrors.push(msg);
-  });
-  on("Runtime.consoleAPICalled", (p) => {
-    if (p.type === "error") {
-      const text = (p.args ?? []).map((a) => a.value ?? a.description ?? "").join(" ");
-      pageErrors.push(`console.error: ${text}`);
-    }
-  });
-  on("Log.entryAdded", (p) => {
-    if (p.entry?.level === "error") pageErrors.push(`log.error: ${p.entry.text}`);
-  });
-
-  const evalJs = async (body, timeoutMs = 45000) => {
-    const res = await Promise.race([
-      send(
-        "Runtime.evaluate",
-        {
-          expression: `(async () => {\n${body}\n})()`,
-          awaitPromise: true,
-          returnByValue: true,
-        },
-        sessionId,
-      ),
-      new Promise((_, rejectTimeout) => setTimeout(() => rejectTimeout(new Error(`eval timed out after ${timeoutMs} ms`)), timeoutMs)),
-    ]);
-    if (res.exceptionDetails) {
-      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "Evaluation failed");
-    }
-    return res.result?.value;
-  };
-
-  const navigate = async (url) => {
-    pageErrors.length = 0;
-    const loaded = new Promise((resolveLoad) => {
-      const off = on("Page.loadEventFired", () => {
-        off();
-        resolveLoad();
-      });
-    });
-    await send("Page.navigate", { url }, sessionId);
-    await loaded;
-    if (headed) await send("Page.bringToFront", {}, sessionId);
-  };
-
-  const browserVersion = await send("Browser.getVersion");
-
-  return {
-    browserVersion,
-    pageErrors,
-    evalJs,
-    navigate,
-    async close() {
-      const exited = new Promise((res) => {
-        if (proc.exitCode !== null || proc.signalCode !== null) {
-          res();
-          return;
-        }
-        proc.once("exit", () => res());
-      });
-      try {
-        await Promise.race([
-          send("Browser.close"),
-          new Promise((res) => setTimeout(res, 1000)),
-        ]);
-      } catch {
-        // Ignore if already exiting.
-      }
-      try { ws.close(); } catch {}
-      try { proc.kill("SIGTERM"); } catch {}
-      await Promise.race([
-        exited,
-        new Promise((res) => setTimeout(() => {
-          try { proc.kill("SIGKILL"); } catch {}
-          res();
-        }, 3000)),
-      ]);
-      // Ensure Node doesn't hang on stdio handles left by child/Vite after teardown.
-      proc.stderr?.destroy();
-    },
-  };
-}
-
 function measureRafScript(frameCount = 60) {
   return `
     return await new Promise((resolve) => {
@@ -782,7 +593,7 @@ async function runDemo(cdp, serverObj, demo, smoke = false) {
     height: cap.height,
     data: cap.data,
     gpuErrors: cap.gpuErrors,
-    consoleErrors: [...cdp.pageErrors],
+    consoleErrors: [...cdp.errors],
     ...raf,
   };
 }
@@ -827,7 +638,7 @@ async function runBiomeRecipe(cdp, serverObj, recipeId, viewKeys, smoke = false)
       gpuMedianMs,
       ...raf,
       gpuErrors,
-      consoleErrors: [...cdp.pageErrors],
+      consoleErrors: [...cdp.errors],
     };
   }
   return {
@@ -859,7 +670,7 @@ async function runCycleCheck(cdp, serverObj, entry, smoke = false) {
     final: res.report[res.report.length - 1],
     report: res.report,
     gpuErrors: res.gpuErrors,
-    consoleErrors: [...cdp.pageErrors],
+    consoleErrors: [...cdp.errors],
   };
 }
 
@@ -1071,7 +882,14 @@ async function main() {
     } else {
       serverObj = await startWorkspaceViteServer(BASELINE_DIR);
     }
-    cdp = await launchChromeCdp(findChrome(), join(tmpDir, "chrome-profile"), HEADED);
+    cdp = await openPage({
+      name: `${SMOKE ? "smoke" : "acceptance"} ${onlyTokens.join(" ")}`.trim(),
+      width: 1280,
+      height: 960,
+      headed: HEADED,
+      // (Acceptance measures frame times: nothing beside it, and Chrome's own frame timing.)
+      ...(SMOKE ? {} : { alone: true, vsync: true, minutes: 60 }),
+    });
 
     await cdp.navigate(`${serverObj.baseUrl}/__probe`);
     const deviceInfo = await cdp.evalJs(`

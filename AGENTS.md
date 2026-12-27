@@ -1,7 +1,7 @@
 # Workspace Agent Guidelines
 
 - **Package manager:** Always use `pnpm` (never `npm`).
-- **Never steal focus:** All automated browser verification (`tooling/acceptance.mjs`, `packages/trees/tools/calibrate-references.mjs`, or custom CDP probes) runs with `--headless=new` by default. Never pass `--headed` or `--new-window` during automated agent runs.
+- **Never steal focus, never start a browser:** Every check opens its page with `openPage` (`tooling/browser.mjs`): a clean tab in one headless, muted Chrome that all checks on the machine share, three at a time, at most 30 frames a second. The others wait in line and say so ("waiting for a place"); that is no fault, so let them wait. Anything that measures time asks for `{ alone: true, vsync: true }`. `pnpm test` fails if a new script starts a browser itself (`tooling/one-browser.test.mjs` lists the old ones still to move). Never pass `--headed` during automated agent runs. After a change to the launcher: `pnpm test:browser`.
 
 ## Two-Tier Verification Policy
 
