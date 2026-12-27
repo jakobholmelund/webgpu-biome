@@ -1603,12 +1603,14 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   plates, not a black sock. A birch's white tile has black diamond fissures
   laid into it by the build (`fissures`), where the picture had none. A thin
   branch keeps its own tree's bark, smoother, and a fifth darker at its
-  thinnest (`scans.ts` `twigOf`; so too in the `stylized` look): one near
+  thinnest (`scans.ts` `twigOf`): one near
   black served every species on wood up to 22 cm across, and a beech's or an
   oak's thin branches stood before its pale limbs like wires. A species whose
   thin branches have another colour says so (`twigColor`, `twigCm`): a
   birch's are a dark purple brown under its white, until they are some 8 cm
-  through. The painterly and sculpted looks keep the near black. Only the
+  through. The drawn looks (stylized, painterly, sculpted) keep the near
+  black: before their flat, dark leaves pale branches stand out like white
+  sticks. Only the
   near tier's wood wears the photographs; further off the bark is drawn as before, in the colours they
   have close to (a foot's, an upper bark's), so a pine's copper does not go
   grey-brown as it passes from near to mid.

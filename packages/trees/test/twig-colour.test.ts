@@ -87,8 +87,8 @@ function shadersOf(look: TreeLook, names = ["Oak", "Silver birch"], only = /^tre
 const NEAR_BLACK = /vec3<f32>\( 0\.055, 0\.047, 0\.038 \)/;
 const TO_22_CM = /0\.03, 0\.11/;
 
-test("the game's and the realistic look draw thin branches in their bark, the painted ones as they were", () => {
-  for (const [look, own] of [["stylized", true], ["real", true], ["painterly", false], ["sculpted", false]] as const) {
+test("the realistic look draws thin branches in their bark, the drawn ones in one near black", () => {
+  for (const [look, own] of [["stylized", false], ["real", true], ["painterly", false], ["sculpted", false]] as const) {
     const wood = [...shadersOf(look)].filter(([name]) => name.startsWith("trees-wood-"));
     assert.ok(wood.length >= 2, `${look}: ${wood.length} tiers of wood`);
     for (const [name, { code }] of wood) {

@@ -454,7 +454,7 @@ export function fascicleSize(count?: number): 2 | 3 | 5 {
 }
 
 /**
- * A species' thin branches, in the game's look and the realistic one: their own colour (sRGB; null: their bark's, a
+ * A species' thin branches, in the realistic look: their own colour (sRGB; null: their bark's, a
  * little darker, `TWIG_DIM` of it), theirs alone up to a radius of `from` (m) and gone by `to`.
  */
 export function twigOf(look: ScanLook): { color: string | null; from: number; to: number } {

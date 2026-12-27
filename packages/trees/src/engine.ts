@@ -2613,8 +2613,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const setup = resolveFoliageSetup(options);
   const isCambium = !setup.shared && options.growthModel === "cambium";
   const { look, real, scanOpts, scanned, source, useShootPads, foliageLook, detailFor, bakedPineConfig, bakedPineEnabled, useCambiumTwigs, lobed } = setup;
-  /** Thin branches in their own tree's bark (`TWIG_DIM`), not in the painterly and sculpted looks' near black. */
-  const twigsOwnBark = look === "stylized" || real;
+  /**
+   * Thin branches in their own tree's bark (`TWIG_DIM`), in the realistic look. The drawn looks keep one near black:
+   * before their flat, dark leaves a beech's or a birch's pale branches stood out inside its crown like white sticks.
+   */
+  const twigsOwnBark = real;
   let looks = species.map(foliageLook);
   const activeTwigs = cap > 0 && V > 0 && (!!cookedGeom?.cambiumReal || hasTwigAssets(setup, grown));
   const activeCambiumTwigs = useCambiumTwigs && activeTwigs;
@@ -4163,7 +4166,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /**
    * How far a branch this thick has its twigs' colour and not its bark's (`pigment`: its species' row 10). One near
    * black served every species on wood up to 22 cm across, and a beech's or an oak's thin branches stood before
-   * its pale limbs like wires; the painterly and sculpted looks keep it, their dark line round a crown's light.
+   * its pale limbs like wires; the drawn looks keep it, their dark line round a crown's light.
    */
   const twigBarkShare = (radius: Float, pigment: Vec4): Float => {
     if (!twigsOwnBark) return float(1).sub(smoothstep(float(0.03), float(0.11), radius));
