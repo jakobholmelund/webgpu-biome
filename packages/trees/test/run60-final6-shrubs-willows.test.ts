@@ -35,6 +35,8 @@ test("Run 60: shrubPlanned removes synthetic 8deg fallback rods and splays V-vas
     const dna = clampDna({
       ...decodeCambiumDna(sp.dna!),
       basalStems,
+      // (The plan of a few stems, not a stool's.)
+      stoolShoots: 0,
       basalShootRate: 0,
       basitony: 0.90,
       clearStemFraction: 0.025,

@@ -11,10 +11,10 @@ import {
   speciesToCambiumDna,
 } from "../src/index.ts";
 
-test("all 54 woody species carry valid CDNA1 genotypes while the 4 palms omit dna", () => {
+test("all 55 woody species carry valid CDNA1 genotypes while the 4 palms omit dna", () => {
   const woody = ALL_SPECIES.filter((s) => s.architecture !== "palm");
   const palms = ALL_SPECIES.filter((s) => s.architecture === "palm");
-  assert.equal(woody.length, 54);
+  assert.equal(woody.length, 55);
   assert.equal(palms.length, 4);
 
   for (const sp of woody) {
@@ -30,7 +30,7 @@ test("all 54 woody species carry valid CDNA1 genotypes while the 4 palms omit dn
   }
 });
 
-test("Tuned species DNA achieves low 1:1 emergent height, R/H, and base/H error across all 54 woody species", () => {
+test("Tuned species DNA achieves low 1:1 emergent height, R/H, and base/H error across all 55 woody species", () => {
   const woody = ALL_SPECIES.filter((s) => s.architecture !== "palm");
   let sumRelH = 0;
   let sumErrR = 0;

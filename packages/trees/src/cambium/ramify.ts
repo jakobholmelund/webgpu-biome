@@ -37,6 +37,13 @@ const LEVEL = 0.35, FALLS = 5, HANGING = 0.8;
  * from above (as a share of that way, and of the crown's radius), before it costs it, and how much each metre more does.
  */
 const WINDS = 0.25, SPARE = 0.06, DETOUR = 1.2;
+/**
+ * Fewer sprays than `FEW` do not hang from wood that goes `BARE` with no spray within `BY` of it, where other wood is
+ * nearer: they are laid again from there, though that came a way round (at no cost, or at some of it). `BETTER`:
+ * by how much less bare that has to be; `IN` and `PAST`: how far back in, and on past the middle, its wood may come (of
+ * the crown's radius).
+ */
+const FEW = 20, BARE = 1, BY = 0.5, AGAIN = [0, 0.4], BETTER = 0.15, IN = 0.11, PAST = 0.07;
 /** A place between two nodes has to be better than the node by this much. */
 const BETWEEN = 0.9;
 /** How far a laid path may stray from what it was, and how long a piece may be before it is divided to bend in the wind. */
@@ -208,9 +215,9 @@ class Wood {
   }
   /**
    * The node a branch to a place is best to come from, no farther off than `reach`; -1 for none. `room`: what it counts
-   * that others leave there. `only`: an arm of a limb, and where it may leave.
+   * that others leave there. `only`: an arm of a limb, and where it may leave. `detour`: what a way round costs it.
    */
-  from(to: Site, reach: number, angle: number, crownRadius: number, room = CROWDED, only?: (i: number) => boolean): number {
+  from(to: Site, reach: number, angle: number, crownRadius: number, room = CROWDED, only?: (i: number) => boolean, detour = DETOUR): number {
     const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out, overX, overZ } = this;
     const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180), most = (1 + WINDS) * this.off(to[0], to[1], to[2]) + SPARE * crownRadius;
     /** What a branch from a place on `i`'s own length costs: its length, less what it gains by leaning along the wood it leaves. */
@@ -241,7 +248,7 @@ class Wood {
         v += ROUND_ABOUT * Math.max(0, gone - Math.hypot(to[0] - x[b], to[1] - y[b], to[2] - z[b]));
       }
       // (And it comes from wood that has grown outward, there: none that went out comes back in, or on past the middle, or round it.)
-      v += DETOUR * Math.max(0, out[i] - this.off(x[i] - px, y[i] - py, z[i] - pz) + this.off(dx, dy, dz) - most);
+      v += detour * Math.max(0, out[i] - this.off(x[i] - px, y[i] - py, z[i] - pz) + this.off(dx, dy, dz) - most);
       return only ? v : v * (1 + FROM_THICK * clamp((radius[i] - 0.02) / 0.08, 0, 1));
     };
     let pick = -1, low = Infinity;
@@ -406,21 +413,25 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   const angle = (gap: number): number => clamp(dna.branchAngleDeg * (1 + 0.6 * Math.exp(-gap / 0.6)), narrow, ANGLE_MOST);
 
   // The farthest first, so that the first branches are the long ones and the later spring from them.
-  const heap = new Heap(), far = new Float64Array(n), seen = new Int32Array(n).fill(wood.x.length), end = new Int32Array(n).fill(-1);
-  for (let k = 0; k < n; k++) heap.push(k, (far[k] = wood.gap(site[k], height)));
-  while (heap.size && heap.top > near) {
-    const k = heap.pop(), was = far[k], now = (far[k] = wood.gap(site[k], was, seen[k]));
-    seen[k] = wood.x.length;
-    if (now <= near) continue;
-    // (Wood has come nearer since: it waits its turn.)
-    if (now < was && heap.size && now < heap.top) {
-      heap.push(k, now);
-      continue;
+  const end = new Int32Array(n).fill(-1);
+  const lay = (sites: readonly number[], again = -1): void => {
+    const heap = new Heap(), far = new Float64Array(n), seen = new Int32Array(n).fill(wood.x.length);
+    for (const k of sites) heap.push(k, (far[k] = wood.gap(site[k], height)));
+    while (heap.size && heap.top > near) {
+      const k = heap.pop(), was = far[k], now = (far[k] = wood.gap(site[k], was, seen[k]));
+      seen[k] = wood.x.length;
+      if (now <= near) continue;
+      // (Wood has come nearer since: it waits its turn.)
+      if (now < was && heap.size && now < heap.top) {
+        heap.push(k, now);
+        continue;
+      }
+      const j = again >= 0 ? wood.from(site[k], 1.4 * now + 0.3 * fine, angle(now), crownRadius, CROWDED, undefined, again) : wood.from(site[k], 2.6 * now + 0.6, angle(now), crownRadius);
+      if (j < 0) continue;
+      end[k] = reachOut(wood, j, site[k], 0.002, -1);
     }
-    const j = wood.from(site[k], 2.6 * now + 0.6, angle(now), crownRadius);
-    if (j < 0) continue;
-    end[k] = reachOut(wood, j, site[k], 0.002, -1);
-  }
+  };
+  lay(Array.from({ length: n }, (_, k) => k));
   // A long bare way to a spray that other wood has come near since is given up for a short one from there.
   for (let k = 0; k < n; k++) {
     if (end[k] < 0 || wood.kids[end[k]].length) continue;
@@ -444,7 +455,14 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   }
   // Every spray and strand springs from the wood by it.
   const foot = new Int32Array(n);
-  for (let k = 0; k < n; k++) for (let r = 0.3, j = -1; j < 0; r *= 2) foot[k] = j = wood.from(site[k], r, angle(0), crownRadius, 0);
+  const spring = (k: number): void => { for (let r = 0.3, j = -1; j < 0; r *= 2) foot[k] = j = wood.from(site[k], r, angle(0), crownRadius, 0); };
+  for (let k = 0; k < n; k++) spring(k);
+  // What hangs from a long bare wire is laid again from the wood nearest to it, though that came a way round.
+  const middle = of.map((k) => (k >= 0 ? [tw.x[k] + 0.4 * tw.scale[k] * tw.dx[k], tw.y[k] + 0.4 * tw.scale[k] * tw.dy[k], tw.z[k] + 0.4 * tw.scale[k] * tw.dz[k]] : null));
+  unwire(wood, foot, middle, crownRadius, (sites, detour) => {
+    lay(sites, detour);
+    sites.forEach(spring);
+  });
   settle(wood, site, foot, of.map((k) => (k >= 0 ? 1 : bore[-1 - k])), of.map((k) => (k >= 0 ? 0.6 * tw.scale[k] : HANGS * went[-1 - k])), crook, tip);
   // (A crooked species' twigs are not drawn with a curve.)
   const kink = 0.03 * crook * fine, rng = new Random(hashSeed(seed) ^ 0x3b1f7a55);
@@ -456,6 +474,93 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
     wood.z[i] += r * c * Math.sin(a);
   }
   return finish(tree, native, wood, strand, of, foot, tip);
+}
+
+/**
+ * The laid branches that are long bare wires to a few sprays, each taken away and its sprays laid again (`lay`), where
+ * that is less bare and grows no worse. `at`: where each site's spray is (a strand has none, and keeps its wood).
+ */
+function unwire(wood: Wood, foot: Int32Array, at: readonly (readonly number[] | null)[], crownRadius: number, lay: (sites: number[], detour: number) => void): void {
+  const { x, y, z, parent, kids, old, gone, stem, fine } = wood, by = BY * fine, sprays = new Near(by);
+  at.forEach((p, k) => { if (p) sprays.put(k, p[0], p[1], p[2]); });
+  const clothed = (i: number): boolean => {
+    let is = false;
+    const see = (k: number): void => { is ||= (at[k]![0] - x[i]) ** 2 + (at[k]![1] - y[i]) ** 2 + (at[k]![2] - z[i]) ** 2 < by * by; };
+    for (let r = 0; r <= 1 && !is; r++) sprays.ring(x[i], y[i], z[i], r, see);
+    return is;
+  };
+  /** What hangs from every node: a strand counts as enough. */
+  const count = (): Float64Array => {
+    const bears = new Float64Array(x.length), line = wood.line();
+    foot.forEach((j, k) => { bears[j] += at[k] ? 1 : FEW; });
+    for (let q = line.length - 1; q >= 0; q--) if (parent[line[q]] >= 0) bears[parent[line[q]]] += bears[line[q]];
+    return bears;
+  };
+  /** Of the ways to some sites: the longest bare one to a few sprays (m), and how far over what they may (`IN`, `PAST`) they come back in or go past the middle (of the crown's radius). */
+  const worst = (sites: readonly number[], bears: Float64Array): { bare: number; aside: number } => {
+    let bare = 0, aside = 0;
+    for (const k of sites) {
+      const line: number[] = [];
+      for (let i = foot[k]; i >= 0; i = parent[i]) line.push(i);
+      for (let q = line.length - 1, run = 0, far = 0, fx = 0, fz = 0; q >= 0; q--) {
+        const i = line[q], ax = x[i] - wood.overX * y[i], az = z[i] - wood.overZ * y[i], off = Math.sqrt(ax * ax + az * az);
+        if (off > far) [far, fx, fz] = [off, ax, az];
+        if (stem[i]) continue;
+        aside = Math.max(aside, (far - off) / crownRadius - IN, far > 0.15 * crownRadius ? -(ax * fx + az * fz) / far / crownRadius - PAST : 0);
+        run = old[i] !== -1 || bears[i] >= FEW || clothed(i) ? 0 : run + wood.long(i);
+        bare = Math.max(bare, run);
+      }
+    }
+    return { bare, aside };
+  };
+  const wires: number[] = [];
+  let bears = count();
+  {
+    const bare = new Float64Array(x.length), top = new Int32Array(x.length).fill(-1), found = new Set<number>();
+    for (const i of wood.line()) {
+      const p = parent[i];
+      if (p < 0 || old[i] !== -1 || !bears[i] || bears[i] >= FEW || clothed(i)) continue;
+      bare[i] = bare[p] + wood.long(i);
+      top[i] = top[p] >= 0 ? top[p] : i;
+      if (bare[i] > BARE * fine) found.add(top[i]);
+    }
+    wires.push(...found);
+  }
+  for (const wire of wires) {
+    // (With what bears nothing else. A limb that would be left with nothing keeps it.)
+    let t = wire;
+    while (old[parent[t]] === -1 && bears[parent[t]] <= bears[wire]) t = parent[t];
+    const p = parent[t];
+    if (gone[t] || bears[p] <= bears[wire]) continue;
+    const under: number[] = [t];
+    for (let q = 0; q < under.length; q++) under.push(...kids[under[q]]);
+    const is = new Set(under), sites = Array.from(foot.keys()).filter((k) => is.has(foot[k])), was = worst(sites, bears), stood = sites.map((k) => foot[k]);
+    const place = kids[p].indexOf(t);
+    kids[p].splice(place, 1);
+    for (const i of under) gone[i] = true;
+    const first = x.length, crowd = wood.crowd.slice(), tries = AGAIN.map((detour) => {
+      lay(sites, detour);
+      const now = worst(sites, count());
+      // (And the new wood goes again, from its ends in. What parted old wood in two stays.)
+      for (let more = true; more; ) {
+        more = false;
+        for (let i = x.length - 1; i >= first; i--) if (!gone[i] && !kids[i].length) {
+          gone[i] = more = true;
+          kids[parent[i]].splice(kids[parent[i]].indexOf(i), 1);
+        }
+      }
+      crowd.forEach((c, i) => { wood.crowd[i] = c; });
+      sites.forEach((k, q) => { foot[k] = stood[q]; });
+      return now.aside <= was.aside ? now.bare : Infinity;
+    });
+    const best = Math.min(...tries);
+    if (best < was.bare - BETTER * fine) lay(sites, AGAIN[tries.indexOf(best)]);
+    else {
+      for (const i of under) gone[i] = false;
+      kids[p].splice(place, 0, t);
+    }
+    bears = count();
+  }
 }
 
 /** A place on the way of a limb: x, y, z, its radius, the node it is (-2: none, between two) and whether it is a stem's. */
