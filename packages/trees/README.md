@@ -987,7 +987,9 @@ it that lean the way it grows, and getting thinner at every one.
 - **How thick it is.** By the sprays a branch bears, as the tree's own stem thickens with them. One that
   reaches far and bears little is slender but no wire, and none ends in a blunt stub.
 - **The tree as it grew**, before this step, is `cambiumTreeAsGrown` in `src/cambium.ts`: for tests and
-  tools, not for drawing.
+  tools, not for drawing. `finishCambiumTree`
+  takes it the rest of the way. A game that fits a tree to a survey moves its limbs between the two, so that the
+  branches are laid where the limbs and leaves end up.
 - It has no option: it is part of `growCambiumTree` and `growCambiumGrove`, for a natural tree and an
   ideal one, and a seed gives the same tree every time.
 - **Trees baked before it have to be baked again.** It raised `CAMBIUM_GROWTH_RECIPE` to 7. The recipe

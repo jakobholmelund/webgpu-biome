@@ -1516,6 +1516,15 @@ export function cambiumTreeAsGrown(
     : { tree: matureCambiumTree(species, size, seed, stand, options), dna, drawn: false };
 }
 
+/**
+ * A tree from `cambiumTreeAsGrown` finished: its wood laid between its limbs and its leaves, and its sprays at their full
+ * size. What moves limbs or leaves (a fit to a survey) comes before this, so that the wood is laid where they end up.
+ */
+export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiumTreeAsGrown>, seed: number): GrownTree {
+  const laid = ramify(tree, dna, seed);
+  return drawn ? laid : fullSprays(laid, dna);
+}
+
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
 export function growCambiumTree(
   species: TreeSpecies,
@@ -1524,8 +1533,7 @@ export function growCambiumTree(
   stand?: Stand,
   options: CambiumGrowthOptions = {},
 ): GrownTree {
-  const { tree: grown, dna, drawn } = cambiumTreeAsGrown(species, size, seed, stand, options), laid = ramify(grown, dna, seed);
-  const tree = drawn ? laid : fullSprays(laid, dna);
+  const tree = finishCambiumTree(cambiumTreeAsGrown(species, size, seed, stand, options), seed);
   return options.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, options.targetWoodNodes);
 }
 

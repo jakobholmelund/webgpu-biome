@@ -468,7 +468,7 @@ test("speciesFootFacts accurately classifies all 59 species and stump backward c
   const birch = facts.find((f) => f.name === "Silver birch")!;
   assert.equal(palms.length, 4);
   for (const p of palms) assert.equal(p.hasButtresses, false);
-  assert.equal(shrubs.length, 6);
+  assert.equal(shrubs.length, 7);
   for (const s of shrubs) assert.ok(s.stemRange[0] >= 2);
   assert.ok(clumps.length >= 6);
   assert.equal(oaks.hasButtresses, true);
