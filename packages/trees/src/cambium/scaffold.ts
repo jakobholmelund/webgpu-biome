@@ -86,6 +86,12 @@ function supportArms(nodes: ScaffoldNode[], dna: CambiumDna, seed: number, respo
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** The smaller of `most` and `scale` times the way between two points. (Most points are far: their square says so, with
+ * room for its rounding, and the slower root is only taken of the others.) */
+const within = (most: number, a: Point, b: Point, scale = 1): number => {
+  const x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2], reach = most / scale;
+  return (x * x + y * y + z * z) * (1 - 1e-12) > reach * reach ? most : Math.min(most, scale * distance(a, b));
+};
 
 /** For every node, the thickest branch that goes on from it, or -1 at a tip. The original axis wins a tie. */
 function thickestNext(nodes: ScaffoldNode[]): Int32Array {
@@ -1732,13 +1738,13 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         let clearance = crownScale * 0.21;
         for (let ux = -1; ux <= 1; ux++) for (let uy = -1; uy <= 1; uy++) for (let uz = -1; uz <= 1; uz++) {
           const list = tipGrid.get(tipKey(gx + ux, gy + uy, gz + uz));
-          if (list) for (const tip of list) clearance = Math.min(clearance, distance(tip, candidate));
+          if (list) for (const tip of list) clearance = within(clearance, tip, candidate);
         }
         if (secondary && clearance > best) {
           const mid: Point = [mix(p[0], x, 0.58), mix(p[1], y, 0.50), mix(p[2], z, 0.58)];
           let room = clearance;
           for (const point of occupied) {
-            room = Math.min(room, 1.6 * distance(mid, point));
+            room = within(room, mid, point, 1.6);
             if (room < 0.02 * crownScale) break;
           }
           clearance = mix(clearance, room, secondary);

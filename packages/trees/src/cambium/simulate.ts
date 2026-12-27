@@ -2397,9 +2397,9 @@ export class TreeArena {
           const woodIdx = this.flushWood;
           const fitsAnnual = (tx: number, ty: number, tz: number) => {
             const rCheck = tipR * (1 + 0.5 * review);
-            for (const e of woodIdx.near([x, y, z], [tx, ty, tz], 1.25 * rCheck)) {
-              if (this.joined(at, e.to)) continue;
-              if (separation([x, y, z], [tx, ty, tz], 1.25 * rCheck, rCheck, e) < 0) return false;
+            const a: Point = [x, y, z], b: Point = [tx, ty, tz];
+            for (const e of woodIdx.near(a, b, 1.25 * rCheck, 0)) {
+              if (separation(a, b, 1.25 * rCheck, rCheck, e) < 0 && !this.joined(at, e.to)) return false;
             }
             return true;
           };
@@ -4836,7 +4836,7 @@ function extractCambiumTree(
       if (!filigreeWood) return true;
       const a: Point = [wX[j], wY[j], wZ[j]];
       const pad = review * fineReserveRef * 2.5;
-      for (const e of filigreeWood.near(a, [tx, ty, tz], Math.max(r0, r1) + pad)) {
+      for (const e of filigreeWood.near(a, [tx, ty, tz], Math.max(r0, r1) + pad, 0.16 * review)) {
         if (collar5(j, e.to)) continue;
         const room = review * (0.16 * Math.max(e.r0, e.r1) + 0.16 * fineReserveRef);
         if (separation(a, [tx, ty, tz], r0 + room, r1 + room, e) < 0) return false;
@@ -5074,7 +5074,7 @@ function extractCambiumTree(
       const crossesWood = (index: WoodIndex, i: number, b: Point, r: number, endRadius = budRadius, reserve = 0) => {
         const a = position(i), p = wP[i], g = wP[p];
         const pad = reserve ? reserve * fineReserveRef * 3 : 0;
-        for (const edge of index.near(a, b, Math.max(r, endRadius) + pad)) {
+        for (const edge of index.near(a, b, Math.max(r, endRadius) + pad, 0)) {
           if (reserve ? collar5(i, edge.to) : (edge.to === i || edge.to === p || edge.to === g ||
               edge.from === i || edge.from === p || edge.from === g)) continue;
           const room = reserve ? Math.min(pad, reserve * (0.16 * Math.max(edge.r0, edge.r1) + 0.16 * fineReserveRef)) : 0;
@@ -5434,7 +5434,7 @@ function extractCambiumTree(
             if (!filWood) return true;
             const a: Point = [wX[j], wY[j], wZ[j]];
             const pad = review * fineReserveRef * 2.0;
-            for (const e of filWood.near(a, [ax, ay, azp], Math.max(rBase, rChild) + pad)) {
+            for (const e of filWood.near(a, [ax, ay, azp], Math.max(rBase, rChild) + pad, 0.14 * review)) {
               if (collar5(j, e.to)) continue;
               const room = review * (0.14 * Math.max(e.r0, e.r1) + 0.12 * fineReserveRef);
               if (separation(a, [ax, ay, azp], rBase + room, rChild + room, e) < 0) return false;

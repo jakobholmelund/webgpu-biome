@@ -261,18 +261,9 @@ export class CrownSpace {
     const margin = length * 0.48;
     const source = wood.parent(parent);
     const reachLimit = length * (daughters.length ? 2 : 1) + margin + radius;
-    // The wood grid returns whole cells. Reject segments beyond the
-    // furthest possible daughter before testing alternative bearings.
-    const near = clearance ? wood.index.near(at, at, reachLimit).filter(s => {
-      if (s.tree === wood.tree && (s.from === source || s.to === source)) return false;
-      const bound = reachLimit + Math.max(s.r0, s.r1);
-      let distance2 = 0;
-      for (let i = 0; i < 3; i++) {
-        const gap = Math.max(0, Math.min(s.a[i], s.b[i]) - at[i], at[i] - Math.max(s.a[i], s.b[i]));
-        distance2 += gap * gap;
-      }
-      return distance2 <= bound * bound;
-    }) : [];
+    // Only what the furthest possible daughter can come near.
+    const near = clearance ? wood.index.near(at, at, reachLimit, 0)
+      .filter(s => !(s.tree === wood.tree && (s.from === source || s.to === source))) : [];
     const side = unit(-z, 0, x);
     function room(a: Point, b: Point, r: number): number {
       if (!near.length) return 1;
