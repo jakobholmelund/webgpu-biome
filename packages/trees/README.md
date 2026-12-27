@@ -583,7 +583,7 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Leyland cypress | *× Cuprocyparis leylandii* | a dense narrow column-cone to the ground | great-britain, california | 20 | 3.2 | 0.5 |
 | Bigleaf maple | *Acer macrophyllum* | a broad round crown on a short stout trunk, very large deeply lobed leaves | pacific-northwest | 18 | 9 | 2.9 |
 | Pacific madrone | *Arbutus menziesii* | leaning and crooked, smooth cinnamon-red boughs over a dark plated foot, evergreen | pacific-northwest, california | 14 | 6.4 | 2.4 |
-| Grey willow | *Salix cinerea* | a broad rounded dome of many stems from one foot, no trunk, leaves nearly to the ground, dull grey-green and pale beneath | great-britain, france, netherlands, denmark | 3.6 | 2.7 | 0.12 |
+| Grey willow | *Salix cinerea* | a low broad dome on many stems that sweep up from one wide foot, no trunk, a young one leafy to the ground, dull grey-green and pale beneath | great-britain, france, netherlands, denmark | 3.6 | 2.7 | 0.12 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are

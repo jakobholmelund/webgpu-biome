@@ -262,9 +262,10 @@ function fitCambiumToGrownTree(
   const shrubPlanned = (sim.dna.scaffoldPlanForks ?? 0) >= 1 && sim.dna.basitony > 0.65 && rootKids.length >= 2;
   const effStems = shrubPlanned ? rootKids.length : (reqStems ?? (rootKids.length >= 2 ? rootKids.length : 1));
   const singleClearY = options.singleStem ? Math.max(options.clearHeight ?? size.crownBase, 1.3716) : 0;
-  // How far from its middle a shrub's outermost stem leaves the ground: a stool's foot is as wide as it is old.
+  // How far from its middle a shrub's outermost stem leaves the ground: a stool's foot is as wide as it is old, and
+  // wider on a kind whose low shoots take root (a `rootFlare` over 0.12).
   const plate = sim.dna.stoolShoots
-    ? Math.min(0.42, Math.max(0.03, size.crownRadius * 0.095))
+    ? Math.max(0.03, Math.min(4.42, size.crownRadius) * (0.095 + 0.95 * Math.max(0, sim.dna.rootFlare - 0.12)))
     : Math.min(0.11, Math.max(0.025, size.crownRadius * 0.055));
   // (A tree's stem is carried on through breast height, where its foot is measured. A shrub's stems fork below it.)
   const stemMinTop = shrubPlanned ? 0 : Math.min(size.height * 0.85, Math.max(hostFoot && sp.architecture !== "shrub" ? 1.48 : 0.48, singleClearY));

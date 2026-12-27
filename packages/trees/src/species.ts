@@ -3445,13 +3445,13 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   },
 
   // RHS, TCV and the floras of the Burren and New Zealand (Salix cinerea): a shrub or small tree of wet ground, 4-8 m
-  // and to about 10, often only 1-2 m in a thicket. No trunk: many stems from one foot, spreading and forking into a
-  // low broad dome, clothed almost to the ground in the open. Leaves oval, about twice as long as wide, dull
-  // grey-green above and felted grey beneath; bark smooth and dark grey.
+  // and to about 10, often only 1-2 m in a thicket. No trunk: many stems from one wide foot, spreading and forking
+  // into a low broad dome, clear of the ground on an old bush and down to it on a young one. Leaves oval, about twice
+  // as long as wide, dull grey-green above and felted grey beneath; bark smooth and dark grey.
   greyWillow: {
     name: "Grey willow",
     latin: "Salix cinerea",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiR3JleSB3aWxsb3ciLCJwIjowLCJ0ZiI6NywibGMiOiIjNmE3YTU1IiwiYmMiOiIjNzc3MzZhIiwidHQiOlswLjg4LDAuOTYsMC41OF0sInNzIjoiR3JleSB3aWxsb3ciLCJnIjpbMy41NSwyNCwxMzcuNSwyLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xLDAuODI1LDEsNCwwLDcsMC4xNSwwLDAuMzYsMC4wOCw3NCw5LDAsMC4xNiwxLjQsMC44NzMsMC43MjEsMS43NiwxMSwwLjg2LDAuMjQsMCwwLDAuNzQsMC41NTYsMC41MzcsMCwwLjAyNSwwLjYyLDAuNywwLDAsMCwwLDAsMzQsNiwwLjcyLDAsMCwwLDAsMC40LDAsMCwwLjc2LDAsMCwwLjY0LDAuMTgsMC41NCwwLDAsMCwwLjI2LDAsMC41NSwwLDAsMCwwLDAsMCwwLDAuNjYsMC4yLDAuMzgsMC41NCwwLDAsMC42OCwwLDAsMCwwLDEsMC43MiwwLjY4LDAuOSwwLjk5LDAuNiwwLjI4LDAuNzIsMC40NSwwLjMyLDAuMzIsMCwwLjU4LDAuNDIsMCwwLDAsMC42OCwwLDAuODQsMCwwLDAsMTMwXX0",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiR3JleSB3aWxsb3ciLCJwIjowLCJ0ZiI6NywibGMiOiIjNWY3MDUzIiwiYmMiOiIjNjI1ZDUyIiwidHQiOlswLjg2LDAuOTUsMC42OF0sInNzIjoiR3JleSB3aWxsb3ciLCJnIjpbMy41NSwyNCwxMzcuNSwyLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xOCwwLjgyNSwxLDQsMCw3LDAuMTUsMCwwLjM2LDAuMDgsNTgsOSwwLDAuMTYsMS40LDAuODczLDAuNzIxLDEuNCwxMSwwLjg2LDAuMjQsMCwwLDAuNzQsMC41NTYsMC41MzcsMCwwLjAyNSwwLjYyLDAuNywwLDAsMCwwLDAsMzQsNiwwLjcyLDAsMCwwLDAsMC40LDAsMCwwLjQsMCwwLDAuNjQsMC4xOCwwLjU0LDAsMCwwLDAuMjYsMCwwLjU1LDAsMCwwLDAsMCwwLDAsMC42NiwwLjIsMC4zOCwwLjU0LDAsMCwwLjY4LDAsMCwwLDAsMSwwLjcyLDAuNjgsMC45LDAuOTksMC42LDAuMjgsMSwwLDAuMzIsMC4zMiwwLDAuNTgsMC40MiwxLDAsMCwwLjY4LDAsMC44NCwwLDAsMCwxMzBdfQ",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     heightRange: [2, 10],
     architecture: "shrub",
@@ -3461,7 +3461,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     trunkRadius: 0.075,
     shape: "hemispherical",
     foliageDepth: 0.6,
-    openness: 0.24,
+    openness: 0.34,
     stems: 11,
     branchAngle: 40,
     branchAngleSpread: 15,
@@ -3475,11 +3475,11 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     leafKind: "broad",
     clumpSize: 0.55,
     clumpSpread: 0.35,
-    leafColor: "#6a7a55",
+    leafColor: "#5f7053",
     leafVariation: 0.22,
     treeVariation: 0.18,
-    throughTint: [0.88, 0.96, 0.58],
-    barkColor: "#77736a",
+    throughTint: [0.86, 0.95, 0.68],
+    barkColor: "#625d52",
     barkPale: 0,
     stiffness: 0.5,
   },

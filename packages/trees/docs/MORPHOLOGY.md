@@ -1669,8 +1669,8 @@ A South American feather palm (Atlantic and semideciduous forests of the Paraná
 
 **Form**
 - Height: about 5 m [S:RHS]; a shrub or small tree to 6 m in the Burren, about 7 m in New Zealand and often only 1–2 m there, in thickets; rarely 10 m.
-- Architecture: no trunk. Many stems leave one foot and lean out, the lowest nearly along the ground; each forks again and again.
-- Crown: broad and rounded or flattened, 2.5–4 m across [S:RHS] to 6–8 m in old bushes; wider than it is tall, with leaves nearly to the ground.
+- Architecture: no trunk. Many stems leave one wide foot, the outer ones low, and turn up on their way; each forks again and again.
+- Crown: broad and rounded or flattened, 2.5–4 m across [S:RHS] to 6–8 m in old bushes; wider than it is tall. A young bush has leaves to the ground; on an old one the stems show below a rim at about a fifth of its height [est., from the two reference pictures].
 
 **Branching & Foliage**
 - Arrangement: spiral. Leaves oval, broadest at or above the middle, about twice as long as wide, 5–10 × up to 4.5 cm, dull grey-green above with a net of sunken veins, ash-grey felt beneath.
