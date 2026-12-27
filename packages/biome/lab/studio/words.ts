@@ -17,16 +17,16 @@ const shelved = (shelves: readonly (readonly [string, readonly string[], Floor?]
 };
 
 /** Grown too thin or too square as the grower has them now (December 2026): look at them again when it has changed. */
-const NOT_YET: ReadonlySet<string> = new Set(["Subalpine fir", "Leyland cypress", "Elder", "Gorse", "Scotch broom"]);
+const NOT_YET: ReadonlySet<string> = new Set(["Subalpine fir"]);
 /** As wide as its photograph has it: the library's own row for it makes a spire. */
-const WIDER: Readonly<Record<string, Partial<TreeSpecies>>> = { "Western hemlock": { height: 28, crownRadius: 6.96, crownBase: 2.48 } };
+const WIDER: Readonly<Record<string, Partial<TreeSpecies>>> = { "Western hemlock": { height: 28, crownRadius: 6.96, crownBase: 2.48 }, "Grey willow": { height: 5, crownRadius: 3.9, crownBase: 1, trunkRadius: 0.1 } };
 /** Palms are drawn by the library, but their fronds have no file yet. */
 export const TREES: readonly TreeSpecies[] = ALL_SPECIES.filter((s) => s.architecture !== "palm" && s.name !== "Shrub" && !NOT_YET.has(s.name)).map((s) => ({ ...s, ...WIDER[s.name] }));
 const TREE_SHELVES: [string, string[]][] = [
   ["Broadleaved", ["Oak", "Beech", "Ash", "Silver birch", "Hornbeam", "Small-leaved lime", "Sycamore maple", "Norway maple", "Sugar maple", "Bigleaf maple", "Red oak", "Sweet chestnut", "Aspen", "Rowan", "Black alder", "Red alder", "White willow", "Crack willow", "Weeping willow", "Black poplar", "Lombardy poplar", "Plane", "California sycamore", "American sweetgum"]],
   ["Evergreen", ["Holm oak", "Coast live oak", "Eucalyptus", "Southern magnolia", "Pacific madrone"]],
   ["Conifers", ["Scots pine", "Stone pine", "Corsican pine", "Aleppo pine", "Monterey pine", "Torrey pine", "Canary Island pine", "Eastern white pine", "Spruce", "Sitka spruce", "White spruce", "Douglas fir", "Subalpine fir", "Western hemlock", "Western red cedar", "European larch", "Monterey cypress", "Leyland cypress"]],
-  ["Small trees and shrubs", ["Hawthorn", "Blackthorn", "Elder", "Sea buckthorn", "Gorse", "Scotch broom"]],
+  ["Small trees and shrubs", ["Hawthorn", "Blackthorn", "Elder", "Grey willow", "Sea buckthorn", "Gorse", "Scotch broom"]],
 ];
 const PLANT_SHELVES: [string, string[], Floor][] = [
   ["Ferns", ["ladyFern", "bracken", "royalFern", "swordFern", "hartstongueFern"], "leafMould"],
