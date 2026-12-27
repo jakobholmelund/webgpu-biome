@@ -200,17 +200,29 @@ async function chromeFor(request) {
 let line = [];
 const running = new Set();
 
+// How long a check of each name took the last time, in ms.
+const timesPath = join(dir, "times.json");
+let times = {};
+try { times = JSON.parse(readFileSync(timesPath, "utf8")); } catch {}
+
 const tell = (check, msg) => { if (!check.gone) check.socket.write(JSON.stringify(msg) + "\n"); };
 
 function next() {
-  while (line.length > 0) {
-    const first = line[0];
-    // A check that runs alone waits for the rest to finish, and those behind it wait for it.
-    const free = [...running].some((c) => c.alone) ? false : first.alone ? running.size === 0 : running.size < SLOTS;
-    if (!free) break;
-    line.shift();
-    running.add(first);
-    void begin(first);
+  // A check that runs alone waits for the rest to finish, and those behind it wait for it: except one that will be done,
+  // as long as it took last time, before the rest is. It costs the lone check nothing, and the places are free anyway.
+  let restDone = Infinity;
+  for (let i = 0; i < line.length && ![...running].some((c) => c.alone); ) {
+    const check = line[i];
+    const inTime = restDone === Infinity || Date.now() + (times[check.name] ?? Infinity) <= restDone;
+    if (inTime && (check.alone ? running.size === 0 : running.size < SLOTS)) {
+      line.splice(i, 1);
+      running.add(check);
+      void begin(check);
+      continue;
+    }
+    if (check.alone && restDone === Infinity) restDone = Math.max(...[...running].map((c) => (c.began ?? Date.now()) + (times[c.name] ?? 0)));
+    else if (restDone === Infinity) break;
+    i++;
   }
   line.forEach((check, i) => tell(check, { type: "wait", ahead: i, running: [...running].map((c) => c.name) }));
 }
@@ -223,6 +235,7 @@ async function begin(check) {
       return;
     }
     check.chrome = chrome;
+    check.began = Date.now();
     check.timer = setTimeout(() => {
       log(`${check.name}: its ${check.minutes} minutes are over`);
       tell(check, { type: "expired", message: `This check held its place for ${check.minutes} minutes and lost it (openPage's \`minutes\`)` });
@@ -250,6 +263,10 @@ function end(check) {
   clearTimeout(check.timer);
   line = line.filter((c) => c !== check);
   running.delete(check);
+  if (check.began) {
+    times[check.name] = Date.now() - check.began;
+    try { writeFileSync(timesPath, JSON.stringify(times)); } catch {}
+  }
   if (check.chrome) leaveChrome(check.chrome);
   next();
   restIfIdle();
@@ -266,7 +283,7 @@ const server = createServer((socket) => {
     if (at < 0) return;
     const r = JSON.parse(buffer.slice(0, at));
     check = {
-      socket, chrome: null, timer: null, gone: false,
+      socket, chrome: null, timer: null, began: null, gone: false,
       name: String(r.name).slice(0, 80), alone: r.alone === true, vsync: r.vsync === true, headed: r.headed === true,
       args: Array.isArray(r.args) ? r.args.map(String) : [], minutes: Number(r.minutes) > 0 ? Number(r.minutes) : 15,
     };

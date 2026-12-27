@@ -134,6 +134,26 @@ test("a third check waits, and the line keeps its order", async () => {
   assert.deepEqual(came, ["c", "alone", "d"]);
 });
 
+test("a short check does not wait behind one that waits for a long one", async () => {
+  // (Each once, for the keeper to know how long it takes.)
+  const long = await openPage({ name: "long" });
+  await (await openPage({ name: "short" })).close();
+  await sleep(4000);
+  await long.close();
+  const again = await openPage({ name: "long" });
+  let ran = false;
+  const alone = openPage({ name: "wants it all", alone: true }).then((p) => ((ran = true), p));
+  await sleep(150);
+  const unknown = openPage({ name: "never seen" });
+  const short = await openPage({ name: "short" }); // (would hang here if it waited)
+  await short.close();
+  assert.equal(await settled(unknown, 300), false, "one never seen may be long, and waits");
+  assert.equal(ran, false);
+  await again.close();
+  await (await alone).close();
+  await (await unknown).close();
+});
+
 test("a check that is killed gives its place back, and its tab goes", async () => {
   const child = spawn(process.execPath, ["--input-type=module", "-e",
     `const { openPage } = await import(${JSON.stringify(fileURLToPath(new URL("./browser.mjs", import.meta.url)))});
