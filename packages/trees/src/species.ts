@@ -1062,7 +1062,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   gorse: {
     name: "Gorse",
     latin: "Ulex europaeus",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiR29yc2UiLCJwIjowLCJ0ZiI6NywibGMiOiIjNDE1NzJjIiwiYmMiOiIjNWE0YTNhIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiR29yc2UiLCJnIjpbMS41OCwxOCwxMzcuNSwzLDAuOCwwLjE4LDAsMC4yNywwLjY1LDAuNjUsMC4xLDAuNSwwLjA2LDAuNjQsMC42NjEsMC4xNiwzNSwxNSwwLjQ2OSwyLjI4LDIuMiwwLjYyLDAuMzQsMC4xMiwwLjg4MiwxLDQsMC4wNSw1LjUsMC4xMiwwLDAuMzYsMC4wOCw5NCw5LDAsMC4yOCwxLjI4LDAuODQsMC43MiwxLjgsNiwwLjk0LDAuMDYsMCwwLDEuMTUsMC43NzUsMC43MzEsMCwwLjAyNSwwLDAsMCwwLDAsMCwwLDMyLDcsMC44OCwwLDAsMCwwLDAuOCwwLDAsMC45MiwwLDAsMC42MiwwLjI0LDAuNDEsMC4zNCwwLDAsMC4yNCwwLDAuMzYsMCwwLDAsMCwwLDAsMCwwLjc2LDAsMCwwLjU2LDAsMCwwLjY4LDAsMCwwLDAsMSwwLDAsMC44NCwwLjk5LDAuNzIsMC4yNCwwLjc4LDAuNzIsMC40MiwwLjM0LDAsMC41LDAuMzgsMCwwLDAsMC42LDAsMC45Nl19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiR29yc2UiLCJwIjowLCJ0ZiI6NywibGMiOiIjNDE1NzJjIiwiYmMiOiIjNWE0YTNhIiwidHQiOlswLjc1LDAuOTUsMC40NV0sInNzIjoiR29yc2UiLCJnIjpbMS41OCwxOCwxMzcuNSwzLDAuOCwwLjE4LDAsMC4yNywwLjY1LDAuNjUsMC4xLDAuNSwwLjA2LDAuNjQsMC42NjEsMC4xNiwzNSwxNSwwLjQ2OSwyLjI4LDIuMiwwLjYyLDAuMzQsMC4xMiwwLjg4MiwxLDQsMC4wNSw1LjUsMC4xMiwwLDAuMzYsMC4wOCw4Nyw5LDAsMC4yOCwwLjcsMC44NCwwLjcyLDEuOCwxMiwwLjk0LDAuMDYsMCwwLDEuMTUsMC43NzUsMC43MzEsMCwwLjAyNSwwLDAsMCwwLDAsMCwwLDMyLDcsMC44OCwwLDAsMCwwLDAuNSwwLDAsMC45MiwwLDAsMC42MiwwLjI0LDAuNDEsMC4zNCwwLDAsMC4yNCwwLDAuMzYsMCwwLDAsMCwwLDAsMCwwLjc2LDAsMCwwLjU2LDAsMCwwLjY4LDAsMCwwLDAsMSwwLDAsMC44NCwwLjk5LDAuNzIsMC4yNCwwLjc4LDAsMC40MiwwLjM0LDAsMC41LDAuMzgsMCwwLDAsMC42LDAsMC45NiwwLDAsMCwxMzBdfQ",
     regions: ["great-britain", "denmark", "netherlands"],
     // Height (docs/MORPHOLOGY.md): usually about 2 m, up to 4 m left uncut (BSBI).
     heightRange: [1.5, 4],
@@ -2693,7 +2693,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   elder: {
     name: "Elder",
     latin: "Sambucus nigra",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWxkZXIiLCJwIjoxLCJ0ZiI6NywibGMiOiIjNDY2YjJkIiwiYmMiOiIjOGE4MDZlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRWxkZXIiLCJnIjpbNC40NCwyNCw5MCwzLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xLDAuODI1LDEsNCwwLDguOCwwLjE1LDAsMC4zNiwwLjA4LDgyLDksMCwwLjE2LDEuMDgsMC44NzMsMC43MjEsMS43Niw1LDAuODYsMC4yNCwwLDAsMC43NCwwLjU1NiwwLjUzNywwLDAuMDI1LDAuNjIsMC43LDAsMCwwLDAsMCwzNCw2LDAuNzIsMCwwLDAsMCwwLjY0LDAsMCwwLjc2LDAsMCwwLjY0LDAuMTgsMC41NCwwLDAsMCwwLjI2LDAsMC41NSwwLDAsMCwwLDAsMCwwLDAuNjYsMC4yLDAuMzgsMC41NCwwLDAsMC42OCwwLDAsMCwwLDEsMC43MiwwLjY4LDAuOSwwLjk5LDAuNiwwLjI4LDAuNzIsMC42MiwwLjMyLDAuMzIsMCwwLjU4LDAuNDIsMCwwLDAsMC42OCwwLDAuODRdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiRWxkZXIiLCJwIjoxLCJ0ZiI6NywibGMiOiIjNDY2YjJkIiwiYmMiOiIjOGE4MDZlIiwidHQiOlswLjg1LDEsMC40NV0sInNzIjoiRWxkZXIiLCJnIjpbNC40NCwyNCw5MCwzLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xLDAuODI1LDEsNCwwLDguOCwwLjE1LDAsMC4zNiwwLjA4LDcwLDksMCwwLjE2LDEsMC44NzMsMC43MjEsMS43Niw5LDAuODYsMC4yNCwwLDAsMC43NCwwLjU1NiwwLjUzNywwLDAuMDI1LDAuNjIsMC43LDAsMCwwLDAsMCwzNCw2LDAuNzIsMCwwLDAsMCwwLjY0LDAsMCwwLjc2LDAsMCwwLjY0LDAuMTgsMC41NCwwLDAsMCwwLjI2LDAsMC41NSwwLDAsMCwwLDAsMCwwLDAuNjYsMC4yLDAuMzgsMC41NCwwLDAsMC42OCwwLDAsMCwwLDEsMC43MiwwLjY4LDAuOSwwLjk5LDAuNiwwLjI4LDAuNzIsMC42MiwwLjMyLDAuMzIsMCwwLjU4LDAuNDIsMCwwLDAsMC42OCwwLDAuODQsMCwwLDAsMTIwXX0",
     regions: ["great-britain", "france", "netherlands", "denmark"],
     // Height (docs/MORPHOLOGY.md): 4–8 m (RHS), up to 10 m (WT), 4.5–9 m (TSO).
     heightRange: [3, 10],
@@ -2705,7 +2705,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     shape: "hemispherical",
     foliageDepth: 0.48,
     openness: 0.34,
-    stems: 6,
+    stems: 9,
     branchAngle: 42,
     branchAngleSpread: 15,
     bend: -0.22,
@@ -2732,7 +2732,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   scotchBroom: {
     name: "Scotch broom",
     latin: "Cytisus scoparius",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdGNoIGJyb29tIiwicCI6MCwidGYiOjcsImxjIjoiIzRjNzMyZSIsImJjIjoiIzRiNjAzNiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IlNjb3RjaCBicm9vbSIsImciOlsxLjc2LDE4LDEzNy41LDIsMC44MTMsMC4xMywwLDAuNDgsMC44MiwwLjUxOCwwLjA4NiwwLjY0LDAuMDYsMC43MiwwLjY4NSwwLjM0NiwyMiwxMiwwLjMxNywyLjA2LDIuNCwwLjQ1NiwwLjQ3OCwwLjEsMC44NiwxLDQsMCw2LDAuMTUsMCwwLjM2LDAuMDgsODYsOSwwLDAuMTYsMS4xNCwwLjg1MSwwLjYwMiwxLjgsNiwwLjkyLDAuMDYsMCwwLDAuOTgsMC42NjIsMC41MTYsMCwwLjAyNSwwLjEwMSwwLDAsMCwwLDAsMCwzMCw3LDAuNzYsMCwwLDEuODEsMCwwLjY2LDAsMC4xMDQsMC44OCwwLDAsMC43LDAuMjIsMC4yODIsMC4zNCwwLDAsMC4yNiwwLjkyLDAuMzYsMCwwLDAsMCwwLDAsMCwwLjcyLDAsMCwwLjU0LDAsMCwwLjY0LDAsMCwwLDAsMSwwLjcyLDAsMC44NCwwLjk5LDAuOCwwLjIyLDAuODIsMC42NiwwLjM2LDAuMzQsMCwwLjUsMC4zNiwwLDAsMCwwLjY0LDAsMC45Ml19",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiU2NvdGNoIGJyb29tIiwicCI6MCwidGYiOjcsImxjIjoiIzRjNzMyZSIsImJjIjoiIzRiNjAzNiIsInR0IjpbMC44NSwxLDAuNDVdLCJzcyI6IlNjb3RjaCBicm9vbSIsImciOlsxLjc2LDE4LDEzNy41LDIsMC44MTMsMC4xMywwLDAuNDgsMC44MiwwLjUxOCwwLjA4NiwwLjY0LDAuMDYsMC43MiwwLjY4NSwwLjM0NiwyMiwxMiwwLjEyLDIuMDYsMi40LDAuNDU2LDAuNDc4LDAuMSwwLjg2LDEsNCwwLDYsMC4xNSwwLDAuMzYsMC4wOCw0NCw5LDAsMC4xNiwwLjgsMC44NTEsMC42MDIsMS44LDEyLDAuOTIsMC4wNiwwLDAsMC45OCwwLjY2MiwwLjUxNiwwLDAuMDI1LDAuMTAxLDAsMCwwLDAsMCwwLDMwLDcsMC43NiwwLDAsMS44MSwwLDAuMTIsMCwwLjEwNCwwLjg4LDAsMCwwLjcsMC4yMiwwLjI4MiwwLjM0LDAsMCwwLjI2LDAuOTIsMC4zNiwwLDAsMCwwLDAsMCwwLDAuMTUsMCwwLDAuMTIsMCwwLDAuNjQsMCwwLDAsMCwxLDAuNzIsMCwwLjg0LDAuOTksMC44LDAuMjIsMC44MiwwLDAuMSwwLjM0LDAsMC41LDAuMzYsMCwwLDAsMC42NCwwLDAuOTIsMCwwLDAsMTcwXX0",
     regions: ["great-britain", "france", "netherlands", "denmark", "pacific-northwest"],
     // Height (docs/MORPHOLOGY.md): 1–1.5 m (RHS), 2.4 m (PFAF), 2–4 m (FEIS).
     heightRange: [1, 4],
@@ -3230,7 +3230,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
   leylandCypress: {
     name: "Leyland cypress",
     latin: "× Cuprocyparis leylandii",
-    dna: "CDNA1-eyJ2IjoxLCJuIjoiU3ViYWxwaW5lIGZpciIsInAiOjMsInRmIjo2LCJsYyI6IiMzNDRlMzAiLCJiYyI6IiM2ZTcwNmMiLCJ0dCI6WzAuNzIsMC45MiwwLjQ1XSwic3MiOiJTdWJhbHBpbmUgZmlyIiwiZyI6WzIwLjQsMzQsMTM3LjUsMywwLjAzLDAuNTE4LDAsMC45NSwwLjIsMC41MDMsMC4xMjIsMC4wMiwwLjEyLDAuMzYsMC45OCwwLjc4LDcxLjUsOCwwLjExMywyLjM2LDIuOCwwLjY3OCwwLjY0NiwwLjU4LDAuNzgsNSw1LDAsMTQsMC4xNSwwLjEsMC45NiwwLjA4LDEwOCwyLDAsMC4wNDQsMC40LDIuMTUsMC44NiwxLjgsMSwwLDAsMCwwLDAsMC42MjQsMC41OTEsMCwwLjAyLDAsMCwwLDAsMCwwLDAsNDYsMTAsMCwwLDAsMjEuMDEsMC4wNDYsMCwwLDAsMC45MiwwLDAsMC4xMzgsMCwwLDAuMDI2LDAsMCwwLjY1LDAuOTYsMCwwLDAsMCwwLDAsMC4zNCwwLDAsMCwwLDAsMCwwLDAsMC40NiwwLDAsMCwxLDAsMCwwLDAuOTksMC40MiwwLDAsMCwwLDAuNTIsMCwwLjcyLDAuNDYsMCwwLDAuOTIsMC44OCwwLjgyLDAuOThdfQ",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiTGV5bGFuZCBjeXByZXNzIiwicCI6MywidGYiOjYsImxjIjoiIzM0NGUzMCIsImJjIjoiIzZmNTI0NCIsInR0IjpbMC43MiwwLjkyLDAuNDVdLCJzcyI6IkxleWxhbmQgY3lwcmVzcyIsImciOlsyMC40LDM0LDEzNy41LDMsMC4wMywwLjUxOCwwLDAuOTUsMC4yLDAuNTAzLDAuMTIyLDAuMDIsMC4xMiwwLjM2LDAuOTgsMC43OCw3MS41LDgsMC4xMTMsMi4zNiwyLjgsMC42NzgsMC42NDYsMC41OCwwLjksNSw3LDAuMzUsMTQsMC4xNSwwLjEsMC45NiwwLjA4LDEwOCwyLDAsMC4wNDQsMC40LDIuMTUsMC44NiwxLjgsMSwwLDAsMCwwLDAsMC42MjQsMC41OTEsMCwwLjAyLDAsMCwwLDAsMCwwLDAsNDYsMTAsMCwwLDAsMjEuMDEsMC4wNDYsMCwwLDAsMC45MiwwLDAsMC4xMzgsMCwwLDAuMDI2LDAsMCwwLjY1LDAuOTYsMCwwLDAsMCwwLDAsMC4zNCwwLDAsMCwwLDAsMCwwLDAsMC40NiwwLDAsMCwxLDAsMCwwLDAuOTksMCwwLDAsMCwwLDAuNTIsMCwwLjcyLDAuNDYsMCwwLDAuOTIsMC44OCwwLjgyLDAuOThdfQ",
     regions: ["great-britain", "california"],
     // Real crowns: columnar in a hedge-like row to RHS's 4–8 m across open-grown, about 0.1–0.25 of its
     // height [est.]. Base: feathered to the ground unless limbed up [est.].
@@ -3442,6 +3442,46 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     barkColor: "#a65a3c",
     barkPale: 0,
     stiffness: 0.75,
+  },
+
+  // RHS, TCV and the floras of the Burren and New Zealand (Salix cinerea): a shrub or small tree of wet ground, 4-8 m
+  // and to about 10, often only 1-2 m in a thicket. No trunk: many stems from one wide foot, spreading and forking
+  // into a low broad dome, clear of the ground on an old bush and down to it on a young one. Leaves oval, about twice
+  // as long as wide, dull grey-green above and felted grey beneath; bark smooth and dark grey.
+  greyWillow: {
+    name: "Grey willow",
+    latin: "Salix cinerea",
+    dna: "CDNA1-eyJ2IjoxLCJuIjoiR3JleSB3aWxsb3ciLCJwIjowLCJ0ZiI6NywibGMiOiIjNWY3MDUzIiwiYmMiOiIjNjI1ZDUyIiwidHQiOlswLjg2LDAuOTUsMC42OF0sInNzIjoiR3JleSB3aWxsb3ciLCJnIjpbMy41NSwyNCwxMzcuNSwyLDAuNzk5LDAuMjMyLDAsMC4yNCwwLjgyLDAuNTc5LDAuMDk4LDAuNjQsMC41NiwwLjcyLDAuNjQsMC4zNTMsNDIsMTIuOTQsMC40OTIsMi4wNiwyLjQsMC41MzcsMC4zOTcsMC4xOCwwLjgyNSwxLDQsMCw3LDAuMTUsMCwwLjM2LDAuMDgsNTgsOSwwLDAuMTYsMS40LDAuODczLDAuNzIxLDEuNCwxMSwwLjg2LDAuMjQsMCwwLDAuNzQsMC41NTYsMC41MzcsMCwwLjAyNSwwLjYyLDAuNywwLDAsMCwwLDAsMzQsNiwwLjcyLDAsMCwwLDAsMC40LDAsMCwwLjQsMCwwLDAuNjQsMC4xOCwwLjU0LDAsMCwwLDAuMjYsMCwwLjU1LDAsMCwwLDAsMCwwLDAsMC42NiwwLjIsMC4zOCwwLjU0LDAsMCwwLjY4LDAsMCwwLDAsMSwwLjcyLDAuNjgsMC45LDAuOTksMC42LDAuMjgsMSwwLDAuMzIsMC4zMiwwLDAuNTgsMC40MiwxLDAsMCwwLjY4LDAsMC44NCwwLDAsMCwxMzBdfQ",
+    regions: ["great-britain", "france", "netherlands", "denmark"],
+    heightRange: [2, 10],
+    architecture: "shrub",
+    height: 3.6,
+    crownRadius: 2.7,
+    crownBase: 0.12,
+    trunkRadius: 0.075,
+    shape: "hemispherical",
+    foliageDepth: 0.6,
+    openness: 0.34,
+    stems: 11,
+    branchAngle: 40,
+    branchAngleSpread: 15,
+    bend: -0.1,
+    crooked: 0.45,
+    leader: 0,
+    whorl: 0,
+    whorlsPerMetre: 0,
+    branchiness: 0.9,
+    phyllotaxis: "spiral",
+    leafKind: "broad",
+    clumpSize: 0.55,
+    clumpSpread: 0.35,
+    leafColor: "#5f7053",
+    leafVariation: 0.22,
+    treeVariation: 0.18,
+    throughTint: [0.86, 0.95, 0.68],
+    barkColor: "#625d52",
+    barkPale: 0,
+    stiffness: 0.5,
   },
 };
 

@@ -51,15 +51,34 @@ export {
 } from "./engine.ts";
 export {
   ALL_FLORA_SPECIES,
+  HERB_FLORA_SPECIES,
   FLORA_ARCHETYPES,
+  FLORA_HABITS,
   FLORA_SPECIES,
   type FloraArchetype,
+  type FloraHabit,
   type FloraSpecies,
   MAX_FLORA_SPECIES,
   SEASON_CODE,
   type SeasonMode,
   evalFloraSeason,
 } from "./species.ts";
+export {
+  type HerbSheetPixels,
+  type PlainPicture,
+  type PlainPlant,
+  type PlainPlantCell,
+  type PlainPlantLevel,
+  type PlainPlantOptions,
+  PLAIN_FLORA_SPECIES,
+  bestDayOf,
+  bestSeedOf,
+  plainPlant,
+  plainPlantPictures,
+} from "./plain.ts";
+export { DRY_HABITS, DRY_SPECIES } from "./herbs/drySpecies.ts";
+export { TROPIC_HABITS, TROPIC_SPECIES } from "./herbs/tropicSpecies.ts";
+export { WILD_HABITS, WILD_SPECIES } from "./herbs/wildSpecies.ts";
 export {
   FLORA_PRESETS,
   FLORA_QUALITY_TIERS,

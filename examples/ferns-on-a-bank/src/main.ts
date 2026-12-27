@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   }
 
   const canvas = document.querySelector("canvas")!;
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   if (innerWidth && innerHeight) renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();

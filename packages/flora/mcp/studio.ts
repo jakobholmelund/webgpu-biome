@@ -4,7 +4,10 @@
 
 import { McpServer, type McpContentBlock, type McpToolResult } from "../../../tooling/studio/protocol.ts";
 import { postToLab } from "../../../tooling/studio/post.ts";
-import { ALL_FLORA_SPECIES, FLORA_SPECIES_RULES, evalFloraSeason, parseFloraSpecies } from "../src/index.ts";
+import { ALL_FLORA_SPECIES, HERB_FLORA_SPECIES, FLORA_SPECIES_RULES, MAX_FLORA_SPECIES, evalFloraSeason, parseFloraSpecies } from "../src/index.ts";
+
+/** All that ship. */
+const EVERY_SPECIES = [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES];
 
 export interface FloraStudioOptions {
   labUrls?: string[];
@@ -37,7 +40,7 @@ function sceneArgs(args: Record<string, unknown>): { body: Record<string, unknow
     if (read.error !== null) return { error: `The preset is not valid: ${read.error}` };
     body.species = read.species;
   } else if (typeof args.speciesId === "string") {
-    if (!ALL_FLORA_SPECIES.some((s) => s.id === args.speciesId)) return { error: `No shipped species "${args.speciesId}" (list_flora_species lists them).` };
+    if (!EVERY_SPECIES.some((s) => s.id === args.speciesId)) return { error: `No shipped species "${args.speciesId}" (list_flora_species lists them).` };
     body.speciesId = args.speciesId;
   }
   for (const key of Object.keys(SCENE_PROPS)) if (args[key] !== undefined) body[key] = args[key];
@@ -55,7 +58,7 @@ export function createFloraStudio(options: FloraStudioOptions = {}): McpServer {
     description: "The shipped flora species: id, name, latin name, form (cushion, rosette, forb, fungi, deadwood, bracket, epiphyte), season mode and size. A species is a preset's starting point.",
     inputSchema: { type: "object", properties: {} },
     handler() {
-      const rows = ALL_FLORA_SPECIES.map((s) => ({ id: s.id, name: s.name, latin: s.latin, archetype: s.archetype, season: s.season, height: s.height, radius: s.radius }));
+      const rows = EVERY_SPECIES.map((s) => ({ id: s.id, name: s.name, latin: s.latin, archetype: s.archetype, season: s.season, height: s.height, radius: s.radius }));
       return text(rows.map((r) => `${r.id}: ${r.name} (${r.latin}; ${r.archetype}, ${r.season}, ${r.height} m)`).join("\n"), { species: rows });
     },
   });
@@ -66,7 +69,7 @@ export function createFloraStudio(options: FloraStudioOptions = {}): McpServer {
     description: "One shipped species, as the JSON preset the lab exports and validate_flora_preset reads.",
     inputSchema: { type: "object", properties: { speciesId: { type: "string" } }, required: ["speciesId"] },
     handler(args) {
-      const sp = ALL_FLORA_SPECIES.find((s) => s.id === args.speciesId);
+      const sp = EVERY_SPECIES.find((s) => s.id === args.speciesId);
       if (!sp) return fail(`No shipped species "${String(args.speciesId)}".`);
       return text(JSON.stringify(sp, null, 2), { preset: { ...sp } });
     },
@@ -75,7 +78,7 @@ export function createFloraStudio(options: FloraStudioOptions = {}): McpServer {
   server.registerTool({
     name: "validate_flora_preset",
     title: "Check a flora preset",
-    description: `Check a preset (one species object, or a list of up to 32 with different ids) with the package's own validator. Every setting is required and range-checked; unknown settings are refused. Settings: ${Object.keys(FLORA_SPECIES_RULES).join(", ")}. Also gives its growth, bloom and autumn turn through the year.`,
+    description: `Check a preset (one species object, or a list of up to ${MAX_FLORA_SPECIES} with different ids) with the package's own validator. Every setting is required and range-checked; unknown settings are refused. Settings: ${Object.keys(FLORA_SPECIES_RULES).join(", ")}. Also gives its growth, bloom and autumn turn through the year.`,
     inputSchema: { type: "object", properties: { preset: { description: "A FloraSpecies object or a list of them" } }, required: ["preset"] },
     handler(args) {
       const read = parseFloraSpecies(args.preset);

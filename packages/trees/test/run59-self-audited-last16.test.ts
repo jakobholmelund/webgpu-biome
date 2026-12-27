@@ -11,12 +11,12 @@ import { features } from "../tools/benchmark/profile.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(HERE, "..");
 
-test("Run 59: GENE_SCHEMA strictly 121 loci, zero twigForm token in simulate.ts, zero species-name branches in src/cambium", () => {
+test("Run 59: GENE_SCHEMA strictly 122 loci, zero twigForm token in simulate.ts, zero species-name branches in src/cambium", () => {
   const dnaSrc = fs.readFileSync(path.join(PKG, "src/cambium/dna.ts"), "utf8");
   const schemaMatch = dnaSrc.match(/const GENE_SCHEMA = \[([\s\S]*?)\] as const/);
   assert.ok(schemaMatch, "GENE_SCHEMA missing");
   const keys = [...schemaMatch[1].matchAll(/\bkey:\s*"([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(keys.length, 121, `Expected 121 GENE_SCHEMA loci, got ${keys.length}`);
+  assert.equal(keys.length, 122, `Expected 122 GENE_SCHEMA loci, got ${keys.length}`);
 
   const simSrc = fs.readFileSync(path.join(PKG, "src/cambium/simulate.ts"), "utf8");
   assert.equal(/twigForm/.test(simSrc), false, "simulate.ts must not reference twigForm");
@@ -119,9 +119,9 @@ test("Run 59: open-shelf pinePlate, denseColumn fastigiate, and shrubMound multi
   assert.ok(minTwigY <= goSp.height * 0.35, `Expected ground-hugging shrub twigs, got minY=${minTwigY.toFixed(2)}m`);
 });
 
-test("Run 59: 54/54 species grow deterministically with 0 NaNs and valid pipe-model radii", () => {
+test("Run 59: 55/55 species grow deterministically with 0 NaNs and valid pipe-model radii", () => {
   const nonPalm = ALL_SPECIES.filter((s) => s.architecture !== "palm");
-  assert.equal(nonPalm.length, 54);
+  assert.equal(nonPalm.length, 55);
   for (const sp of nonPalm) {
     const t = growCambiumTree(sp, { height: sp.height, crownRadius: sp.crownRadius, crownBase: sp.crownBase, trunkRadius: sp.trunkRadius }, 61823047);
     assert.ok(t.skeleton.count > 4, `${sp.name} empty skeleton`);

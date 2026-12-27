@@ -2,7 +2,7 @@
 // hand, checked setting by setting before `createFlora` is given it. The lab's import and the studio's MCP
 // tools read presets through this, and nothing else.
 
-import { FLORA_ARCHETYPES, type FloraSpecies, MAX_FLORA_SPECIES, SEASON_CODE } from "./species.ts";
+import { FLORA_ARCHETYPES, FLORA_HABITS, type FloraSpecies, MAX_FLORA_SPECIES, SEASON_CODE } from "./species.ts";
 
 /** What one setting must be. */
 export type FloraSpeciesRule =
@@ -10,6 +10,7 @@ export type FloraSpeciesRule =
   | { kind: "hex" }
   | { kind: "archetype" }
   | { kind: "season" }
+  | { kind: "habit"; optional: true }
   | { kind: "number"; min: number; max: number; integer?: boolean };
 
 const num = (min: number, max: number, integer = false): FloraSpeciesRule => ({ kind: "number", min, max, integer });
@@ -35,6 +36,7 @@ export const FLORA_SPECIES_RULES: { readonly [K in keyof FloraSpecies]-?: FloraS
   pinnate: num(0, 2, true),
   stiffness: num(0, 1),
   maxRange: num(1, 2000),
+  habit: { kind: "habit", optional: true },
 };
 
 const SEASONS = Object.keys(SEASON_CODE);
@@ -54,6 +56,8 @@ function problem(rule: FloraSpeciesRule, v: unknown): string | null {
       return typeof v === "string" && (FLORA_ARCHETYPES as readonly string[]).includes(v) ? null : `is not one of ${FLORA_ARCHETYPES.join(", ")} (got ${describe(v)})`;
     case "season":
       return typeof v === "string" && SEASONS.includes(v) ? null : `is not one of ${SEASONS.join(", ")} (got ${describe(v)})`;
+    case "habit":
+      return typeof v === "string" && (FLORA_HABITS as readonly string[]).includes(v) ? null : `is not one of ${FLORA_HABITS.join(", ")} (got ${describe(v)})`;
     case "number":
       if (typeof v !== "number" || !Number.isFinite(v)) return `is not a number (got ${describe(v)})`;
       if (rule.integer && !Number.isInteger(v)) return `is not a whole number (got ${v})`;
@@ -65,7 +69,7 @@ export type FloraPresetResult = { species: FloraSpecies[]; error: null } | { spe
 
 /**
  * Read a parsed flora preset: one species, or a list of up to `MAX_FLORA_SPECIES` with different ids. Every
- * setting must be present and within its range (`FLORA_SPECIES_RULES`), and a setting this version does not
+ * setting but `habit` must be present and within its range (`FLORA_SPECIES_RULES`), and a setting this version does not
  * know is refused, so a misspelt one is not silently dropped. What comes back shares nothing with `value`.
  */
 export function parseFloraSpecies(value: unknown): FloraPresetResult {
@@ -84,6 +88,7 @@ export function parseFloraSpecies(value: unknown): FloraPresetResult {
     }
     const copy: Record<string, unknown> = {};
     for (const [key, rule] of Object.entries(FLORA_SPECIES_RULES) as [string, FloraSpeciesRule][]) {
+      if ("optional" in rule && (!Object.hasOwn(row, key) || row[key] === undefined)) continue;
       if (!Object.hasOwn(row, key) || row[key] === undefined) return fail(`species ${i}${named}: ${key} is missing`);
       const why = problem(rule, row[key]);
       if (why) return fail(`species ${i}${named}: ${key} ${why}`);

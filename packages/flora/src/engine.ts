@@ -69,6 +69,7 @@ import { type FloraDetail, resolveFloraDetail } from "./detail.ts";
 import { makeArchetypeGeometry } from "./geometry.ts";
 import { type FloraPoolRecipe, type FloraVariantSet, floraPoolFromRecipe } from "./grow.ts";
 import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
+import { type HerbLayer, createHerbLayer, herbHabitsOf } from "./herbLayer.ts";
 import { type FloraQualityTier, resolveFloraQualityScan } from "./presets.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
@@ -101,6 +102,9 @@ import {
   packWindForces,
   rotateByBendVecGpu,
 } from "./wind.ts";
+import { FERN_BLADE_KIND, FERN_FORMS, makeFernGeometry } from "./ferns.ts";
+import { fernSheetOf } from "./fernPictures.ts";
+import { fernPosture, makeFernShading } from "./fernShade.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -111,6 +115,13 @@ type ComputePass = THREE.ComputeNode;
 export const FLORA_PASSES = Symbol("flora-passes");
 
 const FLORA_TIERS = 2;
+/** Ferns have a tier of their own between these two, and more standing plants to a species, when a set has any. */
+const FERN_TIERS = 3;
+const FERN_VARIANTS: Readonly<Record<FloraQualityTier, number>> = { low: 3, medium: 4, high: 6, hero: 8 };
+/** Where a fern's leaflet tier hands over to its frond strips, and those to the far strips, in `detail.lodDistance`s. */
+const FERN_SPLITS = [0.4, 1.35] as const;
+/** Marks a species with the fern tiers in its packed variant slice (`uSpecMeta.y`). */
+const FERN_BIT = 131072;
 
 interface FloraFormSpec {
   archetype: FloraArchetype;
@@ -220,6 +231,18 @@ export interface FloraOptions {
   variantPools?: Readonly<Record<string, FloraVariantSet | FloraPoolRecipe>> | readonly (FloraVariantSet | FloraPoolRecipe | null | undefined)[];
   /** Rendering look preset (`"stylized" | "painterly" | "sculpted" | "real"`, default `"real"`). */
   look?: FloraLook;
+  /**
+   * Ferns cut from photographed leaflets, and a foxglove of modelled leaves and bells, in place of the simple shapes of
+   * 0.4 (default `false`: a scene made with those keeps its picture). For the realistic look alone: beside the drawn
+   * looks' broad shapes the fine ones stand thin and dark.
+   */
+  photographed?: boolean;
+  /**
+   * The host gathers several frames into each picture (temporal anti-aliasing or upscaling): the pattern of dots by which
+   * one level of detail hands over to the next is another each frame, and the frames together come to an even mix. Left
+   * out: always the same pattern, which holds still where each frame is shown alone.
+   */
+  temporal?: boolean;
 }
 
 export interface Flora {
@@ -249,7 +272,8 @@ export interface Flora {
   moved(): void;
   /** Toggle alpha-tested depth shadow pass mode (`Wind` spring stays frozen across shadow + main renders of the same `timeS`). */
   setShadowPass(active: boolean): void;
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number): void;
+  /** Once a frame, before rendering. `pictureHeight`: the height in pixels of the picture it is drawn into, where that is not the drawing buffer's (a host that draws a smaller picture and scales it up). */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, timeS: number, pictureHeight?: number): void;
   dispose(): void;
 }
 
@@ -403,7 +427,7 @@ function appendGeometryBuffers(
   };
 }
 
-function buildConcatenatedFloraGeometry(variantsPerForm: number, halfVertices: boolean, customEntries: readonly CustomPoolEntry[], quality: FloraQualityTier) {
+function buildConcatenatedFloraGeometry(formCounts: readonly number[], tiers: number, halfVertices: boolean, customEntries: readonly CustomPoolEntry[], quality: FloraQualityTier, ferns: boolean) {
   const posList: number[] = [];
   const normList: number[] = [];
   const uvList: number[] = [];
@@ -417,11 +441,18 @@ function buildConcatenatedFloraGeometry(variantsPerForm: number, halfVertices: b
   let vertexCursor = 0;
   let indexCursor = 0;
 
-  for (let t = 0; t < FLORA_TIERS; t++) {
+  const slots = formCounts.reduce((a, b) => a + b, 0) + customEntries.reduce((a, e) => a + e.count, 0);
+  for (let t = 0; t < tiers; t++) {
     for (let f = 0; f < FLORA_FORMS.length; f++) {
       const spec = FLORA_FORMS[f];
-      for (let v = 0; v < variantsPerForm; v++) {
-        const g = makeArchetypeGeometry(spec.archetype, {
+      for (let v = 0; v < formCounts[f]; v++) {
+        const fern = ferns && spec.archetype === "rosette" && FERN_FORMS[spec.form] !== undefined;
+        if (t === 2 && !fern) {
+          // Only ferns are drawn in the third tier.
+          ranges.push(ranges[ranges.length - slots]);
+          continue;
+        }
+        const g = fern ? makeFernGeometry(spec.form, v, t as 0 | 1 | 2, quality) : makeArchetypeGeometry(spec.archetype, {
           variant: v,
           tier: t as 0 | 1,
           form: spec.form,
@@ -446,6 +477,10 @@ function buildConcatenatedFloraGeometry(variantsPerForm: number, halfVertices: b
     }
     for (const entry of customEntries) {
       for (let k = 0; k < entry.count; k++) {
+        if (t === 2) {
+          ranges.push(ranges[ranges.length - slots]);
+          continue;
+        }
         const g = t === 0 ? entry.set.variants[k].tier0 : entry.set.variants[k].tier1;
         ({ vertexCursor, indexCursor } = appendGeometryBuffers(
           g,
@@ -489,6 +524,9 @@ function buildConcatenatedFloraGeometry(variantsPerForm: number, halfVertices: b
  * `bracket`, `epiphyte`) using 3 compute passes, 2 unified render pipelines, 16-bit vertex packing, and zero
  * retained CPU arrays.
  */
+/** A species in the simple shapes (`FloraOptions.photographed`): a foxglove as it was before it had a habit. */
+const simpleSpecies = (sp: FloraSpecies): FloraSpecies => (sp.habit === "spire" ? { ...sp, habit: undefined, maxRange: Math.min(sp.maxRange, 72) } : sp);
+
 export function createFlora(options: FloraOptions): Flora {
   if (options.species.length > MAX_FLORA_SPECIES) {
     throw new Error(`At most ${MAX_FLORA_SPECIES} flora species supported, got ${options.species.length}`);
@@ -526,26 +564,42 @@ export function createFlora(options: FloraOptions): Flora {
     bracket: 0,
     epiphyte: 0,
   };
-  let activeSpecies = options.species;
+  const look: FloraLook = options.look ?? "real";
+  const photographed = look === "real" && options.photographed === true, fernSheet = (sp: FloraSpecies) => (photographed ? fernSheetOf(sp) : null);
+  const asShaped = (list: readonly FloraSpecies[]) => (photographed ? list : list.map(simpleSpecies));
+  let activeSpecies = asShaped(options.species);
   let totalCount = 0;
+  let classicCount = 0;
 
   const quality: FloraQualityTier = options.quality ?? "high";
   const variantsPerForm = Math.max(1, Math.min(3, Math.round(options.variants ?? 2)));
-  const baseV = FLORA_FORMS.length * variantsPerForm;
+  // Ferns are the plants one sees most of side by side: a set with a fern in it holds more of that fern's plants.
+  const fernsHere = options.species.some((sp) => fernSheet(sp) !== null);
+  const tiers = fernsHere ? FERN_TIERS : FLORA_TIERS;
+  const fernFormsHere = new Set(options.species.filter((sp) => fernSheet(sp) !== null).map(floraFormIndex));
+  const formCounts = FLORA_FORMS.map((_, f) => (fernFormsHere.has(f) ? Math.max(variantsPerForm, FERN_VARIANTS[quality]) : variantsPerForm));
+  const formStart = formCounts.map((_, f) => formCounts.slice(0, f).reduce((a, b) => a + b, 0));
+  const baseV = formCounts.reduce((a, b) => a + b, 0);
   const resolvedPools = resolveCustomPools(options.variantPools, baseV);
   const slotCutout: boolean[] = [];
   for (let f = 0; f < FLORA_FORMS.length; f++) {
-    for (let v = 0; v < variantsPerForm; v++) slotCutout.push(FLORA_FORMS[f].cutout);
+    for (let v = 0; v < formCounts[f]; v++) slotCutout.push(FLORA_FORMS[f].cutout);
   }
   for (const c of resolvedPools.slotCutout) slotCutout.push(c);
   const V = slotCutout.length;
-  const DRAWS = FLORA_TIERS * V;
+  const DRAWS = tiers * V;
 
   const speciesVariantSlice = (sp: FloraSpecies, spIdx: number): { start: number; count: number } => {
     const custom = resolvedPools.byIndex.get(spIdx) ?? resolvedPools.byId.get(sp.id);
     if (custom) return custom;
-    return { start: floraFormIndex(sp) * variantsPerForm, count: variantsPerForm };
+    const f = floraFormIndex(sp);
+    return { start: formStart[f], count: formCounts[f] };
   };
+  /** Species drawn by herbLayer.ts: those with a habit, unless the host gave its own shapes for them. */
+  const isHerb = (sp: FloraSpecies, spIdx: number) => sp.habit !== undefined && !resolvedPools.byIndex.has(spIdx) && !resolvedPools.byId.has(sp.id);
+  const classicOnly = (list: readonly FloraSpecies[]) => list.filter((sp, i) => !isHerb(sp, i));
+  /** Whether a species is drawn in the ferns' three tiers (one grown from a DNA pool keeps the two it was grown with). */
+  const hasFernTiers = (sp: FloraSpecies, spIdx: number): boolean => fernsHere && fernSheet(sp) !== null && !(resolvedPools.byIndex.get(spIdx) ?? resolvedPools.byId.get(sp.id));
 
   // Pack species uniform tables (`MAX_FLORA_SPECIES` slots).
   const foliageArr = Array.from({ length: MAX_FLORA_SPECIES }, () => new THREE.Vector4(0.2, 0.35, 0.1, 1));
@@ -567,7 +621,7 @@ export function createFlora(options: FloraOptions): Flora {
       baseArr[i].set(bc.r, bc.g, bc.b, sp.arch);
       accentArr[i].set(ac.r, ac.g, ac.b, sp.accentShare);
       traitsArr[i].set(SEASON_CODE[sp.season], sp.pinnate, sp.stiffness, sp.maxRange);
-      metaSpecArr[i].set(archetypeIndex(sp.archetype), slice.start * 64 + slice.count, preset.bellPendulumGain, preset.maxBendScale);
+      metaSpecArr[i].set(archetypeIndex(sp.archetype), slice.start * 64 + slice.count + (hasFernTiers(sp, i) ? FERN_BIT : 0), preset.bellPendulumGain, preset.maxBendScale);
     }
   };
   packSpeciesTable(activeSpecies);
@@ -588,10 +642,13 @@ export function createFlora(options: FloraOptions): Flora {
   /** `(rangeScale, densityScale, frustumCull, minScreenPx)` */
   const uDetail = uniform(new THREE.Vector4(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx));
   const uLodDist = uniform(detail.lodDistance);
+  /** How far the pattern by which one level hands over to the next is moved on this frame (`FloraOptions.temporal`), 0 to 1. */
+  const uPattern = uniform(0);
+  let patterns = 0;
   /** `(activeCount, showMask, 0, 0)` */
   const uCtrl = uniform(new THREE.Vector4(0, 0b1111111, 0, 0));
 
-  let currentCells = floraCellsForSpecies(activeSpecies);
+  let currentCells = floraCellsForSpecies(classicOnly(activeSpecies));
   const cellRemapArr = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0));
   const uCellRemap = uniformArray(cellRemapArr, "vec4");
   const syncCellRemap = (cells: readonly number[]) => {
@@ -635,6 +692,7 @@ export function createFlora(options: FloraOptions): Flora {
     normalNodes.push(n);
     return n.depth(resolveCellLayer(cellIdxNode)) as unknown as Vec4;
   };
+  const fern = makeFernShading(photographed ? activeSpecies : []);
   let disposed = false;
   let placeholdersOwned = true;
   let scanLease: { release(): void } | null = null;
@@ -679,7 +737,7 @@ export function createFlora(options: FloraOptions): Flora {
       return true;
     });
   };
-  const ready: Promise<boolean> =
+  const classicReady: Promise<boolean> =
     scanRes === false
       ? Promise.resolve(false)
       : acquireFloraScanAtlases(scanRes, currentCells).then((lease) => {
@@ -701,6 +759,7 @@ export function createFlora(options: FloraOptions): Flora {
           placeholdersOwned = false;
           return true;
         });
+  const fernsReady = fern.load(scanRes);
 
   const uSun = uniform(environment.sun.clone());
   const uSunTint = uniform(environment.sunTint.clone());
@@ -726,7 +785,6 @@ export function createFlora(options: FloraOptions): Flora {
   );
   /** `(wetness, snow)` */
   const uWetSnow = uniform(new THREE.Vector2(0, 0));
-  const look: FloraLook = options.look ?? "real";
   const style: FloraStyle = { ...FLORA_LOOK_STYLES[look] };
   /** `(steps, bands, wrap, through)` */
   const uStyleA = uniform(new THREE.Vector4(style.steps, style.bands, style.wrap, style.through));
@@ -887,7 +945,7 @@ export function createFlora(options: FloraOptions): Flora {
   const promotedMetaR = storage(promotedMetaAttr, "vec4", FLORA_PROMOTED_SLOTS).toReadOnly();
 
   const halfVertices = (options.vertices ?? "half") === "half";
-  const meshData = buildConcatenatedFloraGeometry(variantsPerForm, halfVertices, resolvedPools.entries, quality);
+  const meshData = buildConcatenatedFloraGeometry(formCounts, tiers, halfVertices, resolvedPools.entries, quality, photographed);
 
   const drawArr = new Uint32Array(DRAWS * 5);
   for (let d = 0; d < DRAWS; d++) {
@@ -1055,18 +1113,26 @@ export function createFlora(options: FloraOptions): Flora {
     const is3 = step(float(2.5), seasonCode);
     const is4 = step(float(3.5), seasonCode);
     const is5 = step(float(4.5), seasonCode);
+    const is6 = step(float(5.5), seasonCode);
 
-    const scale = mix(mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4), sHerb, is5);
-    const bloom = mix(mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4), float(0), is5);
-    const autumn = mix(mix(aEver, aDecid, is1.mul(float(1).sub(is2))), aHerb, is5);
+    const inSummer = step(float(85), d).mul(step(d, float(345)));
+    const sSummer = min(smoothstep(float(85), float(145), d), float(1).sub(smoothstep(float(290), float(340), d).mul(0.9))).mul(inSummer);
+    const bSummer = smoothstep(float(140), float(168), d).mul(float(1).sub(smoothstep(float(225), float(260), d)));
+    const aSummer = smoothstep(float(235), float(290), d).mul(inSummer);
+
+    const scale = mix(mix(mix(mix(mix(mix(sEver, sDecid, is1), sVernal, is2), float(1), is3), sFungi, is4), sHerb, is5), sSummer, is6);
+    const bloom = mix(mix(mix(mix(mix(mix(bEver, bDecid, is1), bVernal, is2), bHeather, is3), float(1), is4), float(0), is5), bSummer, is6);
+    const autumn = mix(mix(mix(aEver, aDecid, is1.mul(float(1).sub(is2))), aHerb, is5), aSummer, is6);
 
     return { scale, bloom, autumn };
   };
 
   const cutoutOffsets: number[] = [];
   const solidOffsets: number[] = [];
-  for (let t = 0; t < FLORA_TIERS; t++) {
+  const fernSlot = (v: number): boolean => FLORA_FORMS.some((spec, f) => spec.archetype === "rosette" && FERN_FORMS[spec.form] !== undefined && v >= formStart[f] && v < formStart[f] + formCounts[f]);
+  for (let t = 0; t < tiers; t++) {
     for (let v = 0; v < V; v++) {
+      if (t === 2 && !fernSlot(v)) continue;
       const target = slotCutout[v] ? cutoutOffsets : solidOffsets;
       target.push((t * V + v) * 20);
     }
@@ -1145,12 +1211,18 @@ export function createFlora(options: FloraOptions): Flora {
     const lodDistEff = uLodDist.mul(select(uShadowPass.greaterThan(0.5), float(0.45), float(1.0)));
     const lodFold = smoothstep(lodDistEff.mul(0.65), lodDistEff.mul(1.28), instAway);
     const isTier1 = aWind.y.greaterThan(0.5);
+    const isTier2 = aWind.y.greaterThan(1.5);
+    const isFernSp = specMeta.y.greaterThan(FERN_BIT - 0.5);
+    const isFernPart = aPart.x.greaterThan(FERN_BLADE_KIND - 0.5);
     const maxRangeV = trNode.w.mul(uDetail.x);
-    const lodSplit = smoothstep(lodDistEff.mul(0.84), lodDistEff.mul(1.16), instAway);
+    const split1 = lodDistEff.mul(select(isFernSp, float(FERN_SPLITS[0]), float(1)));
+    const split2 = lodDistEff.mul(FERN_SPLITS[1]);
+    const lodSplit = smoothstep(split1.mul(0.84), split1.mul(1.16), instAway);
     const farKeep = float(1).sub(smoothstep(maxRangeV.mul(0.84), maxRangeV, instAway));
     const splitKeep = lodSplit.mul(farKeep);
-    const shareLo = select(isTier1, float(0), splitKeep);
-    const shareHi = select(isTier1, splitKeep, farKeep);
+    const farSplitKeep = select(isFernSp, smoothstep(split2.mul(0.84), split2.mul(1.16), instAway).mul(farKeep), float(0));
+    const shareLo = select(isTier2, float(0), select(isTier1, farSplitKeep, splitKeep));
+    const shareHi = select(isTier2, farSplitKeep, select(isTier1, splitKeep, farKeep));
 
     let localP = rawP;
     let localN = rawN;
@@ -1230,6 +1302,10 @@ export function createFlora(options: FloraOptions): Flora {
       activeMul = select(isFungi, fungiAct, select(isBracket, partActive, float(1)));
     }
 
+    // No two ferns stand alike: each plant leans, opens and drops a frond or two in its own way.
+    const fernPose = isCutout ? (fernPosture(aSkin.x, aMeta.w) as Vec4) : vec4(0, 0, 1, 1);
+    if (isCutout) activeMul = select(isFernPart, activeMul.mul(fernPose.w), activeMul);
+
     const yaw = aMeta.z.toConst();
     const cy = cos(yaw).toConst();
     const sy = sin(yaw).toConst();
@@ -1256,13 +1332,14 @@ export function createFlora(options: FloraOptions): Flora {
     const bLocalX = st0.x.mul(cy).add(st0.y.mul(sy)).mul(flexGain);
     const bLocalZ = st0.x.negate().mul(sy).add(st0.y.mul(cy)).mul(flexGain);
     const sWeight = aSkin.y.mul(float(0.45).add(aSkin.y.mul(0.55)));
-    const radPre = aMeta.y.mul(activeMul);
-    const hPre = aMeta.x.mul(activeMul);
+    const radPre = aMeta.y.mul(activeMul).mul(select(isFernSp, float(2).sub(fernPose.z), float(1)));
+    const hPre = aMeta.x.mul(activeMul).mul(select(isFernSp, fernPose.z, float(1)));
     const thingDeform = (evalThingDeformGpu(vBaseWorld, radPre, hPre, archId) as unknown as Vec4).toConst();
     const thingLocalX = thingDeform.x.mul(cy).add(thingDeform.y.mul(sy));
     const thingLocalZ = thingDeform.x.negate().mul(sy).add(thingDeform.y.mul(cy));
     const thingSWeight = select(archId.greaterThan(2.5).and(archId.lessThan(3.5)), clamp(aSkin.y.mul(2.2).add(0.15), float(0), float(1)), sWeight);
-    const bendStep = vec2(bLocalX.mul(sWeight).add(thingLocalX.mul(thingSWeight)), bLocalZ.mul(sWeight).add(thingLocalZ.mul(thingSWeight)));
+    const windStep = vec2(bLocalX.mul(sWeight).add(thingLocalX.mul(thingSWeight)), bLocalZ.mul(sWeight).add(thingLocalZ.mul(thingSWeight)));
+    const bendStep = isCutout ? (select(isFernPart, windStep.add(fernPose.xy.mul(aSkin.y)), windStep) as Vec2) : windStep;
 
     const arm0 = localP.sub(aPivot);
     const bentArm = rotateByBendVecGpu(arm0, bendStep);
@@ -1293,7 +1370,7 @@ export function createFlora(options: FloraOptions): Flora {
     const bentP = skinnedPos.add(skinnedNorm.mul(flutterWave.mul(0.28))).add(vec3(0, flutterWave.mul(0.14), 0));
     const bentN = normalize(skinnedNorm);
     const bentB = normalize(skinnedBent);
-    const activeBendOrThing = maxBendScaleV.greaterThan(0.001).or(length(vec2(thingDeform.x, thingDeform.y)).greaterThan(1e-4));
+    const activeBendOrThing = maxBendScaleV.greaterThan(0.001).or(isFernPart).or(length(vec2(thingDeform.x, thingDeform.y)).greaterThan(1e-4));
     localP = select(activeBendOrThing, bentP, localP) as Vec3;
     localN = select(activeBendOrThing, bentN, localN) as Vec3;
     localBent = select(activeBendOrThing, bentB, localBent) as Vec3;
@@ -1354,7 +1431,7 @@ export function createFlora(options: FloraOptions): Flora {
     const vWorldPos = varying(worldPos, `vFloraWPos_${tag}`) as unknown as Vec3;
     const vWorldNorm = varying(alignedNorm, `vFloraWNorm_${tag}`) as unknown as Vec3;
     const vAoBent = varying(vec4(clamp(aAo.x, float(0.05), float(1)), alignedBent), `vFloraAo_${tag}`) as unknown as Vec4;
-    const vUv = varying(uv(), `vFloraUv_${tag}`) as unknown as Vec2;
+    const vUv = varying(isCutout ? fern.sheetUv(uv() as unknown as Vec2, aPart.x) : uv(), `vFloraUv_${tag}`) as unknown as Vec2;
     const vPart = varying(aPart, `vFloraPart_${tag}`) as unknown as Vec2;
     const isGroundArchV = isCutout ? archId.lessThan(5.5) : archId.lessThan(4.5);
     const localGroundH = select(isGroundArchV, clamp(localP.y, float(0), float(1)), float(1));
@@ -1389,7 +1466,7 @@ export function createFlora(options: FloraOptions): Flora {
       const h0 = bitXor(sxU.mul(uint(0x27d4eb2d)), syU.mul(uint(0x165667b1)));
       const h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d));
       const h2 = bitXor(h1, shiftRight(h1, uint(12)));
-      const pxShare = float(h2.bitAnd(uint(0xffff))).div(65536);
+      const pxShare = fract(float(h2.bitAnd(uint(0xffff))).div(65536).add(uPattern));
 
       // Compute derivatives uniformly BEFORE any conditional control flow / Discard.
       const uvDx = max(fwidth(vUv.x), float(1e-4));
@@ -1438,6 +1515,8 @@ export function createFlora(options: FloraOptions): Flora {
       const glossBoost = float(0).toVar();
       const pubescence = float(0).toVar();
       const texRough = float(0.68).toVar();
+      /** How much light a fern's blade lets through (0 on everything else). */
+      const through = float(0).toVar();
       const scanActive = uScanOn.greaterThan(0.5);
 
       if (isCutout) {
@@ -1690,7 +1769,16 @@ export function createFlora(options: FloraOptions): Flora {
         // Dual-tier stochastic LOD crossfade & smooth distance melt.
         Discard(pxShare.lessThan(vShareLo).or(pxShare.greaterThanEqual(vShareHi)));
 
-        If(isCush, () => {
+        If(pKind.greaterThan(FERN_BLADE_KIND - 0.5), () => {
+          const leaf = fern.shade({ kind: pKind, uv: vUv, dx: duv1, dy: duv2, cohort, ones: partOnes, seed: seedF, autumn: autumnAmt, fol: folCol, height: vGroundH, on: uScanOn });
+          albedo.assign(leaf.albedo);
+          alphaOut.assign(leaf.alpha);
+          nrmShift.assign(leaf.bump);
+          texRough.assign(leaf.rough);
+          glossBoost.assign(leaf.gloss);
+          through.assign(leaf.through);
+          Discard(alphaOut.lessThan(0.06));
+        }).ElseIf(isCush, () => {
           const isBerryC = pKind.greaterThan(2.5);
           const isFlowerCup = pKind.greaterThan(1.5).and(pKind.lessThan(2.5));
           const isSprig = pKind.greaterThan(0.5).and(pKind.lessThan(1.5));
@@ -2696,8 +2784,12 @@ export function createFlora(options: FloraOptions): Flora {
         const sunWeight = clamp(ndl.mul(0.86).add(0.14).mul(orenNayar).mul(directSun).mul(bellSunMask).mul(selfShadow).mul(bentDirect), float(0), float(1));
         const warmSunTint = uSunTint.mul(mix(vec3(1, 1, 1), vec3(1.16, 1.06, 0.82), uStyleB.w)).mul(uStyleC.w);
         const coolShade = uShadeTint.mul(mix(vec3(1, 1, 1), vec3(0.8, 0.96, 1.2), uStyleC.x));
-        const skyFill = coolShade.mul(float(0.24).add(max(bentN.y, float(0)).mul(0.72))).mul(skyVis);
-        const lighting = mix(skyFill, warmSunTint, sunWeight).mul(multiBounceAo);
+        // (A fern's leaflets each lie their own way: those that look to the sky are the lighter ones, also in the shade.)
+        const isFern = through.greaterThan(0.001), fernSky = isCutout ? (select(isFern, mix(float(0.34), float(1.22), smoothstep(float(-0.55), float(0.9), n.y)), float(1)) as unknown as Float) : float(1);
+        const skyFill = coolShade.mul(float(0.24).add(max(bentN.y, float(0)).mul(0.72))).mul(skyVis).mul(fernSky);
+        // (What hides the sky from a fern's leaflet hides the sun from it only in part: that is the shadows' own work.)
+        const sunAo = mix(multiBounceAo, vec3(1, 1, 1), select(isFern, float(0.42), float(0))) as unknown as Vec3;
+        const lighting = skyFill.mul(float(1).sub(sunWeight)).mul(multiBounceAo).add(warmSunTint.mul(sunWeight).mul(sunAo));
         const sss = groundedAlb
           .mul(vec3(1.24, 1.38, 0.48))
           .mul(warmSunTint)
@@ -2706,6 +2798,18 @@ export function createFlora(options: FloraOptions): Flora {
           .mul(multiBounceAo)
           .mul(float(1).sub(clamp(uWetSnow.y, float(0), float(1))))
           .mul(uStyleA.w);
+        // A fern's blade is thin: with the sun behind it, it glows yellow-green in its own light and dark, veins and all.
+        const glow = groundedAlb
+          .mul(vec3(1.4, 1.56, 0.42))
+          .mul(warmSunTint)
+          .mul(max(dot(n.negate(), uSun), float(0)).mul(1.1).add(fwdMie.mul(0.42)))
+          .mul(through)
+          .mul(directSun)
+          .mul(sunAo)
+          .add(groundedAlb.mul(vec3(1.3, 1.5, 0.45)).mul(coolShade).mul(max(n.y.negate(), float(0))).mul(through).mul(skyVis).mul(multiBounceAo).mul(0.9))
+          .mul(float(1).sub(clamp(uWetSnow.y, float(0), float(1))))
+          .mul(uStyleA.w);
+        const passed = isCutout ? (select(through.greaterThan(0.001), glow, sss) as Vec3) : sss;
         const fres = clamp(float(1).sub(abs(dot(n, viewDir))), float(0), float(1));
         const rimStyle = groundedAlb.mul(warmSunTint.add(coolShade).mul(0.5)).mul(pow(fres, float(2.2))).mul(uStyleC.z).mul(0.42);
         const charliePow = mix(float(2.2), float(3.4), effRough);
@@ -2753,7 +2857,7 @@ export function createFlora(options: FloraOptions): Flora {
           vec3(0, 0, 0),
         );
         const wetMul = float(1).sub(wet.mul(0.2));
-        let lit = groundedAlb.mul(canopyTint).mul(lighting).mul(wetMul).add(sss.mul(0.9)).add(uSunTint.mul(cuticle)).add(specIbl).add(kkFiber).add(rimStyle).add(trichomeSheen) as Vec3;
+        let lit = groundedAlb.mul(canopyTint).mul(lighting).mul(wetMul).add(passed.mul(0.9)).add(uSunTint.mul(cuticle)).add(specIbl).add(kkFiber).add(rimStyle).add(trichomeSheen) as Vec3;
         if (world?.air) lit = world.air(lit, vWorldPos);
         litOut.assign(lit);
       });
@@ -2771,15 +2875,15 @@ export function createFlora(options: FloraOptions): Flora {
 
     inAttr = new THREE.StorageBufferAttribute(inData, 4);
     shownAttr = new THREE.StorageBufferAttribute(shownData, 1);
-    outInstAttr = toCard.add(new THREE.StorageBufferAttribute(capacity * 4, 4));
-    outWindAttr = toCard.add(new THREE.StorageBufferAttribute(capacity * 2, 4));
+    outInstAttr = toCard.add(new THREE.StorageBufferAttribute(capacity * 2 * tiers, 4));
+    outWindAttr = toCard.add(new THREE.StorageBufferAttribute(capacity * tiers, 4));
 
     const inStore = storage(inAttr, "vec4", capacity * 2).toReadOnly();
     const shownStore = storage(shownAttr, "uint", shownWords).toReadOnly();
-    const outInstStore = storage(outInstAttr, "vec4", capacity * 4);
-    const outWindStore = storage(outWindAttr, "vec4", capacity * 2);
-    const outInstR = storage(outInstAttr, "vec4", capacity * 4).toReadOnly();
-    const outWindR = storage(outWindAttr, "vec4", capacity * 2).toReadOnly();
+    const outInstStore = storage(outInstAttr, "vec4", capacity * 2 * tiers);
+    const outWindStore = storage(outWindAttr, "vec4", capacity * tiers);
+    const outInstR = storage(outInstAttr, "vec4", capacity * 2 * tiers).toReadOnly();
+    const outWindR = storage(outWindAttr, "vec4", capacity * tiers).toReadOnly();
 
     // Pass 2: unified frustum/season/LOD culling + wind slot promotion.
     cullPass = Fn(() => {
@@ -2853,7 +2957,8 @@ export function createFlora(options: FloraOptions): Flora {
               const fade = float(1).sub(smoothstep(maxRange.mul(0.82), maxRange, away));
               const hEff = p1.x.mul(seas.scale).mul(float(0.76).add(fade.mul(0.24)));
               const rEff = p1.y.mul(float(0.82).add(fade.mul(0.18)));
-              const packedVar = uint(specMeta.y.add(0.5));
+              const packedVar = uint(specMeta.y.add(0.5)).mod(uint(FERN_BIT));
+              const isFernC = specMeta.y.greaterThan(FERN_BIT - 0.5);
               const varStart = packedVar.div(uint(64));
               const rawVarCount = packedVar.mod(uint(64));
               const varCount = select(rawVarCount.greaterThan(uint(0)), rawVarCount, uint(1));
@@ -2865,7 +2970,9 @@ export function createFlora(options: FloraOptions): Flora {
                 promotedMetaW.element(pHash).assign(vec4(pos.x, pos.z, archIdxF.add(seed01.mul(0.5)), float(ownerU)));
               });
               const cullLodDist = uLodDist.mul(select(uShadowPass.greaterThan(0.5), float(0.45), float(1.0)));
-              If(away.lessThan(cullLodDist.mul(1.16)), () => {
+              const firstSplit = cullLodDist.mul(select(isFernC, float(FERN_SPLITS[0]), float(1)));
+              const lastSplit = cullLodDist.mul(FERN_SPLITS[1]);
+              If(away.lessThan(firstSplit.mul(1.16)), () => {
                 const first0 = atomicLoad(drawStore.element(variantIdx.mul(uint(5)).add(uint(4))));
                 const slot0 = atomicAdd(drawStore.element(variantIdx.mul(uint(5)).add(uint(1))), uint(1));
                 const outIdx0 = first0.add(slot0);
@@ -2873,7 +2980,18 @@ export function createFlora(options: FloraOptions): Flora {
                 outInstStore.element(outIdx0.mul(uint(2)).add(uint(1))).assign(vec4(hEff, rEff, p1.z, seed01));
                 outWindStore.element(outIdx0).assign(vec4(windSlotVal, float(0), shelterC, promoFlag));
               });
-              If(away.greaterThan(cullLodDist.mul(0.84)), () => {
+              if (tiers > FLORA_TIERS) {
+                If(isFernC.and(away.greaterThan(lastSplit.mul(0.84))), () => {
+                  const drawIdx2 = uint(2 * V).add(variantIdx);
+                  const first2 = atomicLoad(drawStore.element(drawIdx2.mul(uint(5)).add(uint(4))));
+                  const slot2 = atomicAdd(drawStore.element(drawIdx2.mul(uint(5)).add(uint(1))), uint(1));
+                  const outIdx2 = first2.add(slot2);
+                  outInstStore.element(outIdx2.mul(uint(2))).assign(vec4(pos, p0.w));
+                  outInstStore.element(outIdx2.mul(uint(2)).add(uint(1))).assign(vec4(hEff, rEff, p1.z, seed01));
+                  outWindStore.element(outIdx2).assign(vec4(windSlotVal, float(2), shelterC, promoFlag));
+                });
+              }
+              If(away.greaterThan(firstSplit.mul(0.84)).and(isFernC.not().or(away.lessThan(lastSplit.mul(1.16)))), () => {
                 const drawIdx1 = uint(V).add(variantIdx);
                 const first1 = atomicLoad(drawStore.element(drawIdx1.mul(uint(5)).add(uint(4))));
                 const slot1 = atomicAdd(drawStore.element(drawIdx1.mul(uint(5)).add(uint(1))), uint(1));
@@ -2912,6 +3030,7 @@ export function createFlora(options: FloraOptions): Flora {
     letGoOfNodes(solidMat);
     albedoNodes.length = 0;
     normalNodes.length = 0;
+    fern.forgetNodes();
     inAttr.dispose();
     shownAttr.dispose();
     outInstAttr.dispose();
@@ -2922,28 +3041,55 @@ export function createFlora(options: FloraOptions): Flora {
   let gustPhase = 0;
   let forceCount = 0;
 
+  // The species with a habit are drawn by a layer of their own, made once one of them is planted (again if a new habit
+  // comes): a host that lists every species there is fetches pictures only for those it plants.
+  let herbs: HerbLayer | null = null;
+  /** For `showFlora`, when there are herbs: which plant each of the classic rows is. */
+  let classicIds: number[] | null = null;
+  const herbsFor = (rows: number, planted: readonly FloraSpecies[]): HerbLayer | null => {
+    const now = herbHabitsOf(planted), wanted = [...new Set([...(herbs?.habits ?? []), ...now])];
+    if (now.length === 0 || (herbs && wanted.length === herbs.habits.length)) return herbs;
+    if (herbs) { group.remove(herbs.object); herbs.dispose(); }
+    herbs = createHerbLayer(
+      {
+        world, camPos: uCamPos, camFwd: uCamFwd, camRight: uCamRight, camUp: uCamUp, frustum: uFrustum, detail: uDetail, lodDistance: uLodDist, shadowPass: uShadowPass, pattern: uPattern,
+        sun: uSun, sunTint: uSunTint, shadeTint: uShadeTint, wind: uWindTime, windStep: uWindStep, wetSnow: uWetSnow,
+        thingDeform: (base, r, h, arch) => evalThingDeformGpu(base, r, h, arch) as unknown as Vec4,
+        localForces: (x, z) => evalLocalForcesGpu(x, z) as unknown as Vec3,
+      },
+      wanted, rows, scanRes,
+    );
+    group.add(herbs.object);
+    return herbs;
+  };
+
   const loadIntoBuffers = (instances: Float32Array, nextSpecies?: readonly FloraSpecies[]) => {
     if (nextSpecies) {
       if (nextSpecies.length > MAX_FLORA_SPECIES) {
         throw new Error(`At most ${MAX_FLORA_SPECIES} flora species supported, got ${nextSpecies.length}`);
       }
-      activeSpecies = nextSpecies;
+      activeSpecies = asShaped(nextSpecies);
       packSpeciesTable(activeSpecies);
       uFoliage.needsUpdate = true;
       uBase.needsUpdate = true;
       uAccent.needsUpdate = true;
       uTraits.needsUpdate = true;
       uSpecMeta.needsUpdate = true;
-      const nextCells = floraCellsForSpecies(activeSpecies);
+      const nextCells = floraCellsForSpecies(classicOnly(activeSpecies));
       if (nextCells.length !== currentCells.length || nextCells.some((c, i) => c !== currentCells[i])) {
         currentCells = nextCells;
         syncCellRemap(currentCells);
         void syncScansForCells(currentCells);
       }
+      if (photographed && fern.setSpecies(activeSpecies)) void fern.load(scanRes);
     }
 
     const rawCount = Math.floor(instances.length / FLORA_STRIDE);
     const valid: number[] = [];
+    const herbRows: number[] = [];
+    const herbIds: number[] = [];
+    const planted = new Set<number>();
+    const ids: number[] = [];
     const varCounts = new Uint32Array(V);
     for (const a of FLORA_ARCHETYPES) counts[a] = 0;
 
@@ -2953,6 +3099,14 @@ export function createFlora(options: FloraOptions): Flora {
       const sp = activeSpecies[spIdx];
       if (!sp) continue;
       counts[sp.archetype]++;
+      const id = valid.length + herbRows.length;
+      if (isHerb(sp, spIdx)) {
+        herbRows.push(i);
+        herbIds.push(id);
+        planted.add(spIdx);
+        continue;
+      }
+      ids.push(id);
       const slice = speciesVariantSlice(sp, spIdx);
       const localVar = Math.abs(Math.round(instances[o + 7])) % slice.count;
       varCounts[slice.start + localVar]++;
@@ -2960,7 +3114,10 @@ export function createFlora(options: FloraOptions): Flora {
     }
 
     const nextCount = valid.length;
-    totalCount = nextCount;
+    totalCount = nextCount + herbRows.length;
+    classicCount = nextCount;
+    classicIds = herbRows.length ? ids : null;
+    herbsFor(Math.max(herbRows.length, options.capacity ?? 0), activeSpecies.filter((_, i) => planted.has(i)))?.load(instances, activeSpecies, herbRows, herbIds);
     if (nextCount > capacity) {
       disposeBuffersAndMeshes();
       buildBuffersAndMeshes(Math.max(nextCount, capacity * 2));
@@ -2982,7 +3139,7 @@ export function createFlora(options: FloraOptions): Flora {
     const drawU32 = drawArgs.array as Uint32Array;
     for (let v = 0; v < V; v++) {
       drawU32[v * 5 + 4] = prefix;
-      drawU32[(V + v) * 5 + 4] = nextCount + prefix;
+      for (let t = 1; t < tiers; t++) drawU32[(t * V + v) * 5 + 4] = t * nextCount + prefix;
       prefix += varCounts[v];
     }
     drawArgs.needsUpdate = true;
@@ -2994,6 +3151,7 @@ export function createFlora(options: FloraOptions): Flora {
   const initCount = Math.floor(options.instances.length / FLORA_STRIDE);
   buildBuffersAndMeshes(Math.max(1, options.capacity ?? initCount));
   loadIntoBuffers(options.instances);
+  const ready: Promise<boolean> = Promise.all([classicReady, (herbs as HerbLayer | null)?.ready ?? true, fernsReady]).then(([a, b]) => a && b);
 
   const cullView = cameraCullView(new THREE.PerspectiveCamera(), 0);
   const sizeVec = new THREE.Vector2();
@@ -3003,7 +3161,7 @@ export function createFlora(options: FloraOptions): Flora {
     return Math.min(r.max, Math.max(r.min, Number.isFinite(v) ? v : FLORA_LOOK_STYLES[look][k]));
   };
 
-  const api: Flora & { [FLORA_PASSES]?: () => { reset: ComputePass; cull: ComputePass; wind: ComputePass } } = {
+  const api: Flora & { [FLORA_PASSES]?: () => { reset: ComputePass; cull: ComputePass; wind: ComputePass; herbReset?: ComputePass; herbCull?: ComputePass } } = {
     object: group,
     environment,
     detail,
@@ -3056,6 +3214,17 @@ export function createFlora(options: FloraOptions): Flora {
     showFlora(which) {
       if (disposed) return;
       const arr = shownAttr.array as Uint32Array;
+      if (herbs) {
+        const mask = which === null ? null : new Uint32Array(Math.ceil(totalCount / 32));
+        if (mask) for (let i = 0; i < which!.length; i++) if (which![i] >= 0 && which![i] < totalCount) mask[which![i] >>> 5] |= 1 << (which![i] & 31);
+        herbs.show(mask);
+        if (mask && classicIds) {
+          arr.fill(0);
+          classicIds.forEach((id, k) => { if (mask[id >>> 5] & (1 << (id & 31))) arr[k >>> 5] |= 1 << (k & 31); });
+          shownAttr.needsUpdate = true;
+          return;
+        }
+      }
       if (which === null) {
         arr.fill(0xffffffff);
       } else {
@@ -3081,14 +3250,16 @@ export function createFlora(options: FloraOptions): Flora {
     setShadowPass(active) {
       uShadowPass.value = active ? 1 : 0;
     },
-    update(renderer, camera, timeS) {
+    update(renderer, camera, timeS, pictureHeight) {
       if (disposed) return;
       toCard.sweep(renderer);
       Object.assign(detail, resolveFloraDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
       uLodDist.value = detail.lodDistance;
+      // (By the golden section, so that however few frames are gathered, each dot's shares lie evenly.)
+      if (options.temporal) uPattern.value = uShadowPass.value > 0.5 ? 0 : (patterns = (patterns + 0.6180339887) % 1);
 
-      const view = cameraCullView(camera, renderer.getDrawingBufferSize(sizeVec).y, cullView);
+      const view = cameraCullView(camera, pictureHeight ?? renderer.getDrawingBufferSize(sizeVec).y, cullView);
       uCamPos.value.copy(view.position);
       uCamFwd.value.copy(view.forward);
       uCamRight.value.copy(view.right);
@@ -3131,17 +3302,21 @@ export function createFlora(options: FloraOptions): Flora {
       }
       uCtrl.value.y = mask;
 
-      cutoutMesh.visible = cutoutOn && totalCount > 0;
-      solidMesh.visible = solidOn && totalCount > 0;
+      cutoutMesh.visible = cutoutOn && classicCount > 0;
+      solidMesh.visible = solidOn && classicCount > 0;
 
-      if (mask !== 0 && totalCount > 0) {
-        cullPass.count = Math.max(1, totalCount);
-        renderer.compute(shouldStepWind ? [resetPass, cullPass, windStepPass] : [resetPass, cullPass]);
+      const passes: ComputePass[] = herbs ? herbs.passes(renderer, environment.day, show) : [];
+      if (mask !== 0 && classicCount > 0) {
+        cullPass.count = Math.max(1, classicCount);
+        passes.push(resetPass, cullPass);
+        if (shouldStepWind) passes.push(windStepPass);
       }
+      if (passes.length) renderer.compute(passes);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      herbs?.dispose();
       toCard.clear();
       if (placeholdersOwned) {
         floraAtlasTex.dispose();
@@ -3150,6 +3325,7 @@ export function createFlora(options: FloraOptions): Flora {
       }
       scanLease?.release();
       scanLease = null;
+      fern.dispose();
       resetPass.dispose();
       windStepPass.dispose();
       boneStateAttr.dispose();
@@ -3168,7 +3344,8 @@ export function createFlora(options: FloraOptions): Flora {
       meshData.indexAttr.dispose();
     },
     [FLORA_PASSES]() {
-      return { reset: resetPass, cull: cullPass, wind: windStepPass };
+      const more = herbs?.allPasses;
+      return { reset: resetPass, cull: cullPass, wind: windStepPass, ...(more && { herbReset: more[0], herbCull: more[1] }) };
     },
   };
 
@@ -3180,18 +3357,16 @@ export function createFlora(options: FloraOptions): Flora {
  * so a host can precompile pipelines via `renderer.compileAsync` ahead of populating a full scene.
  */
 export async function createFloraStandIn(options: FloraOptions): Promise<FloraStandIn> {
-  const sp = options.species[0];
-  const row = new Float32Array(FLORA_STRIDE);
-  if (sp) {
-    row[3] = 0;
-    row[4] = sp.height;
-    row[5] = sp.radius;
-    row[7] = 1;
-  }
+  // One plant for each of the two sets of shaders: an archetype's own shapes, and the kinds with a habit.
+  const own = (sp: FloraSpecies) => sp.habit !== undefined && (sp.habit !== "spire" || (options.photographed === true && (options.look ?? "real") === "real"));
+  const kept = [options.species.find((sp) => !own(sp)), options.species.find(own)].filter((sp) => sp !== undefined);
+  const rows = new Float32Array(FLORA_STRIDE * kept.length);
+  kept.forEach((sp, i) => rows.set([0, 0, 0, i, sp.height, sp.radius, 0, 1], i * FLORA_STRIDE));
   const stand = createFlora({
     ...options,
+    species: kept,
     variantPools: undefined,
-    instances: sp ? row : new Float32Array(0),
+    instances: rows,
     capacity: 1,
     scans: false,
   });

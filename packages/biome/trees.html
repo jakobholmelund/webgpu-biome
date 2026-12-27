@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Biome trees for three.js</title>
+    <meta name="description" content="53 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take them home as files." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome trees for three.js" />
+    <meta property="og:description" content="53 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take them home as files." />
+    <meta property="og:url" content="https://biome.graphics/trees" />
+    <meta property="og:image" content="https://biome.graphics/share/trees.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/front.css" />
+  </head>
+  <body data-kind="tree">
+    <header class="room">
+      <nav class="rooms" aria-label="Biome"><a href="./">Biome</a><a href="./trees.html" aria-current="page">Trees</a><a href="./flora.html">Flora</a><a href="./rocks.html">Rocks</a><a href="./ground.html">Ground</a><a href="./studio.html">Studio</a></nav>
+      <picture><img src="./lab/assets/front/trees-1600.avif" srcset="./lab/assets/front/trees-1600.avif 1600w, ./lab/assets/front/trees-2560.avif 2560w" sizes="100vw" width="2560" height="1440" fetchpriority="high" alt="The thick limbs of an old oak against morning mist, with birches on the far side of the clearing" /></picture>
+      <div class="name">
+        <h1>Trees</h1>
+        <p>53 kinds of tree for three.js on WebGPU. Each is grown branch by branch to the size you ask for, so no two are alike.</p>
+        <nav aria-label="Start here"><a class="button main" href="./studio.html#tree/Oak">Open the studio</a><a class="button" href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/trees">Read the code</a></nav>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="choose">
+        <h2 id="choose">Choose a tree</h2>
+        <p class="lead">Press one to turn it round in the studio, change its shape and take it home as a <code>.glb</code> with its bark, its leaves and four levels of detail.</p>
+        <div id="shelf"></div>
+      </section>
+
+      <section aria-labelledby="use" class="side">
+        <div>
+          <h2 id="use">Grow them in your own page</h2>
+          <p>Say where each tree stands and how tall it is. What you leave out, such as the width of its crown, comes from its species.</p>
+          <p>Leaves turn and fall with the day of the year, the crowns move in the wind you set, and a tree far away costs a small part of what a near one does.</p>
+        </div>
+        <pre tabindex="0"><code>pnpm add webgpu-trees three
+
+import * as THREE from "three/webgpu";
+import { ALL_SPECIES, createTreesAsync } from "webgpu-trees";
+
+const renderer = new THREE.WebGPURenderer({
+  antialias: true,
+  alpha: false, // or the page shows through thin twigs
+  reversedDepthBuffer: true, // or leaves close together flicker
+});
+
+const trees = await createTreesAsync({
+  species: ALL_SPECIES.filter((s) =&gt; s.name === "Oak"),
+  look: "real",
+  growthModel: "cambium",
+  trees: [{ x: 0, y: 0, z: 0, species: 0, height: 17 }],
+});
+trees.environment.day = 172;
+trees.environment.wind.set(3, 0, 1);
+scene.add(trees.object);
+
+// each frame, before the render
+trees.update(renderer, camera, seconds);</code></pre>
+      </section>
+    </main>
+
+    <footer><p>Free to use under the MIT licence.</p></footer>
+    <script type="module" src="./lab/library.ts"></script>
+  </body>
+</html>

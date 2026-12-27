@@ -638,6 +638,7 @@ async function boot() {
     }
 
     const flora: Flora = createFlora({
+      photographed: true,
       instances: arr,
       species: [sp],
       detail: { lodDistance: 120, rangeScale: 2.0 },

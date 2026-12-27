@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Biome: trees, plants, rocks and ground for the web</title>
+    <meta name="description" content="Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them, or take them home as files." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome: trees, plants, rocks and ground for the web" />
+    <meta property="og:description" content="Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them, or take them home as files." />
+    <meta property="og:url" content="https://biome.graphics/" />
+    <meta property="og:image" content="https://biome.graphics/share/front.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/front.css" />
+  </head>
+  <body>
+    <header>
+      <picture>
+        <source media="(orientation: portrait)" srcset="./lab/assets/front/pond-tall.avif" />
+        <img src="./lab/assets/front/pond-1440.avif" srcset="./lab/assets/front/pond-1440.avif 1440w, ./lab/assets/front/pond-2560.avif 2560w" sizes="100vw" width="2560" height="1440" fetchpriority="high" alt="Evening by a pond: cow parsley and foxgloves in the grass, a weeping willow and birches on the far bank, tall clouds behind them" />
+      </picture>
+      <div class="name">
+        <h1>Biome</h1>
+        <p>Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them here, or take them home as files.</p>
+        <nav aria-label="Start here"><a class="button main" href="./grove.html">Walk in the grove</a><a class="button" href="./studio.html">Open the studio</a></nav>
+        <p id="need" hidden>This browser has no WebGPU, which everything here is drawn with. A recent Chrome, Edge or Safari on a computer or a phone has it.</p>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="walk">
+        <h2 id="walk">Four places to walk in</h2>
+        <div class="places">
+          <a href="./grove.html"><img loading="lazy" src="./lab/assets/front/grove-800.avif" srcset="./lab/assets/front/grove-800.avif 800w, ./lab/assets/front/grove-1600.avif 1600w" sizes="(max-width: 820px) 100vw, 50vw" width="1600" height="900" alt="A gravel path between tall beeches, ferns and foxgloves beside it" /><b>The grove</b><span>Beeches, birches and a willow by a pond. Turn the hour and the time of year, and take home any tree you click.</span></a>
+          <a href="./grove.html?place=desert"><img loading="lazy" src="./lab/assets/front/desert-800.avif" srcset="./lab/assets/front/desert-800.avif 800w, ./lab/assets/front/desert-1600.avif 1600w" sizes="(max-width: 820px) 100vw, 50vw" width="1600" height="900" alt="A dry river bed of rippled sand between red rocks, saguaros and two towers of sandstone under one tall cloud" /><b>The desert</b><span>A dry river bed under red towers, with saguaros, a balanced rock and a wall of basalt columns.</span></a>
+          <a href="./grove.html?place=lake"><img loading="lazy" src="./lab/assets/front/lake-800.avif" srcset="./lab/assets/front/lake-800.avif 800w, ./lab/assets/front/lake-1600.avif 1600w" sizes="(max-width: 820px) 100vw, 50vw" width="1600" height="900" alt="Lupins down to a lake, dark spruces on the far shore and grey peaks with snow behind them" /><b>The lake</b><span>Lupins down to the water, and mountains that were raised here and worn by their own rivers.</span></a>
+          <a href="./grove.html?place=jungle"><img loading="lazy" src="./lab/assets/front/jungle-800.avif" srcset="./lab/assets/front/jungle-800.avif 800w, ./lab/assets/front/jungle-1600.avif 1600w" sizes="(max-width: 820px) 100vw, 50vw" width="1600" height="900" alt="A waterfall over mossy boulders into a still pool, sunbeams through tall trees above it" /><b>The jungle</b><span>A pool under a waterfall, with lotus, lianas, tree ferns and morning sun through the crowns.</span></a>
+        </div>
+      </section>
+
+      <section aria-labelledby="things" class="side">
+        <div>
+          <h2 id="things">Take home a tree, a plant or a rock</h2>
+          <p>The studio has 53 kinds of tree, 61 plants and 41 rocks and pieces of dead wood. Trees and plants grow anew each time you ask, to the size, the shape and the day of the year you choose.</p>
+          <p>What stands there is the file itself: a <code>.glb</code> with its pictures, its levels of detail and its wind, for Blender, a game engine or your own page.</p>
+          <p class="all"><a href="./trees.html">All trees</a><a href="./flora.html">All plants</a><a href="./rocks.html">All rocks</a></p>
+          <a class="button" href="./studio.html">Open the studio</a>
+        </div>
+        <div class="cards" id="shelves"></div>
+      </section>
+
+      <section aria-labelledby="ground" class="side">
+        <div>
+          <h2 id="ground">Make the ground they stand on</h2>
+          <p>46 grounds to start from, from beech leaves in autumn to black sand with shells. Say what has fallen, how much, and how long ago; or start from the tree that stands there, or from a photo of your own.</p>
+          <p>You get colour, height, normals, roughness and shade that repeat without a seam, made in seconds in the page.</p>
+          <a class="button" href="./ground.html">Make a ground</a>
+        </div>
+        <div class="cards" id="grounds"></div>
+      </section>
+
+      <section aria-labelledby="use" class="side">
+        <div>
+          <h2 id="use">Grow it in your own page</h2>
+          <p>Each part is a package of its own, <a href="./trees.html"><code>webgpu-trees</code></a>, <a href="./flora.html"><code>webgpu-flora</code></a>, <a href="./rocks.html"><code>webgpu-rocks</code></a> and <a href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass"><code>webgpu-grass</code></a>, and <code>webgpu-biome</code> puts them together in one land with its soil, water, weather and seasons.</p>
+          <a class="button" href="https://github.com/jakobholmelund/webgpu-biome">Read the code</a>
+        </div>
+        <pre tabindex="0"><code>pnpm add webgpu-biome three
+
+import * as THREE from "three/webgpu";
+import { createBiome } from "webgpu-biome";
+
+const renderer = new THREE.WebGPURenderer({
+  antialias: true,
+  alpha: false, // or the page shows through thin twigs
+  reversedDepthBuffer: true, // or leaves close together flicker
+});
+
+const biome = createBiome({
+  recipe: "woodlandMeadow",
+  climate: { hour: 9.5, day: 172, windSpeed: 4.5 },
+});
+scene.add(biome.object);
+await biome.ready;
+
+// each frame, before the render
+biome.update(renderer, camera, seconds);</code></pre>
+      </section>
+    </main>
+
+    <footer><p>Free to use under the MIT licence.</p></footer>
+    <script type="module" src="./lab/front.ts"></script>
+  </body>
+</html>

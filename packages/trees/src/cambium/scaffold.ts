@@ -28,6 +28,8 @@ interface CrownSector {
   shelf?: number;
 }
 
+/** The turn from one leaf to the next on a spiral shoot (radians): points turned by it lie evenly round a circle. */
+const GOLDEN_ANGLE = 2.399963229728653;
 const TAU = 2 * Math.PI;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -86,6 +88,12 @@ function supportArms(nodes: ScaffoldNode[], dna: CambiumDna, seed: number, respo
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** The smaller of `most` and `scale` times the way between two points. (Most points are far: their square says so, with
+ * room for its rounding, and the slower root is only taken of the others.) */
+const within = (most: number, a: Point, b: Point, scale = 1): number => {
+  const x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2], reach = most / scale;
+  return (x * x + y * y + z * z) * (1 - 1e-12) > reach * reach ? most : Math.min(most, scale * distance(a, b));
+};
 
 /** For every node, the thickest branch that goes on from it, or -1 at a tip. The original axis wins a tie. */
 function thickestNext(nodes: ScaffoldNode[]): Int32Array {
@@ -213,6 +221,9 @@ function ovalCrown(nodes: ScaffoldNode[], amount: number, leanX: number, leanZ: 
     n.point[2] = leanZ * y + (n.point[2] - leanZ * y) * share;
   }
 }
+
+/** From this `crownDomeTaper` on, a shrub's round crown is drawn in to a dome, all the way at 1. */
+const DRAWN_IN_FROM = 0.82;
 
 /** Where up a narrow crown is widest, and its width at its foot and its top beside that. */
 const OVAL_WIDEST = 0.5, OVAL_FOOT = 0.35, OVAL_TOP = 0.6;
@@ -588,8 +599,11 @@ export function hasSpireTop(dna: CambiumDna): boolean {
     !(tier > 0.70 && dna.apicalDominance < 0.89);
 }
 
-/** Allocate the woody forks before the fine shoots can compete for space. */
-export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number, maxNodes = 9600, stemCount = 1): ScaffoldNode[] {
+/**
+ * Allocate the woody forks before the fine shoots can compete for space. `grown`: the years the tree is grown for, fewer
+ * than its genes' own for a young one; a stool and a dense column are planned to be done within them.
+ */
+export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number, maxNodes = 9600, stemCount = 1, grown = dna.matureYears): ScaffoldNode[] {
   const rng = new Random(hashSeed(seed) ^ 0x43ad9fae);
   // Plan in crown-local units. Beyond the encoded scale, additional
   // height extends the clear stem while the crown keeps its proportions.
@@ -631,7 +645,10 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
   const taper = Math.sqrt(crownScale / dna.matureHeight);
   const boughWidth = (0.012 + 0.003 * (1 - dna.apicalDominance)) * dna.matureHeight * taper;
   const trunkWidth = (0.027 + 0.010 * dna.rootFlare) * dna.matureHeight;
-  const internode = Math.max(dna.internodeLen, 0.027 * crownScale);
+  /** Whether this is a dense evergreen column, boughed from the ground up (`planDenseColumn`). */
+  const denseColumn = stemCount < 2 && app >= 0.35 && (dna.budsPerNode ?? 2) >= 3;
+  // (A dense column's boughs are short and set with shoots all along, so their pieces are shorter too.)
+  const internode = denseColumn ? 0.0105 * crownScale : Math.max(dna.internodeLen, 0.027 * crownScale);
   const splitRatio = clamp(dna.scaffoldDaughterRatio || 0.77, 0.54, 0.94);
   // Keep trunk curvature independent of the random choices in the crown.
   const stemRng = new Random(hashSeed(seed) ^ 0x6ba10936);
@@ -687,6 +704,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
 
   /** Set while a leader's last shoot is drawn: it ends in no side buds (see LEADER_TOP_RISE). */
   let singleShootTip = false;
+  /** Whether this is a shrub drawn as a stool of shoots (`stoolShoots`). */
+  const stool = stemCount >= 2 && dna.basitony > 0.65 && (dna.stoolShoots ?? 0) >= stemCount;
   function branch(parent: number, end: Point, order: number, continuation: boolean, fromRadius: number, toRadius: number,
     kind: "leader" | "primary" | "bough" | "lateral", terminal: boolean, parentYear = nodes[parent].year): number {
     const early = kind === "primary", sideShoot = kind === "lateral";
@@ -704,7 +723,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
       (1 + (sideShoot ? 0 : lobing * 0.92)) * (1 - 0.70 * irregular) : 0;
     const dxz = Math.max(1e-6, Math.hypot(dx, dz));
     // The outer shelf also carries shoot buds where it dips below the central crown.
-    const budFloor = lift + crownScale * (0.54 + 0.05 * dna.undersideLift) - 0.14 * sweep * Math.hypot(end[0], end[2]);
+    const budFloor = stool || denseColumn ? lift + 0.05 * crownScale : lift + crownScale * (0.54 + 0.05 * dna.undersideLift) - 0.14 * sweep * Math.hypot(end[0], end[2]);
     const emergence = kind === "leader" ? -0.22 : early ? 0.46 + 0.2 * dna.lateralPlagiotropism : 0.24;
     const archEff = archFactor > 0 && order > 0 && kind !== "leader" ? archFactor : 0;
     const effEmergence = archEff > 0 ? mix(emergence, -0.58 - 0.35 * archEff, archEff) : emergence;
@@ -744,7 +763,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         }
       }
       const y = (distalDroop > 0 || diveAmp > 0) ? Math.max(lift + (diveAmp > 0 ? 0.06 : 0.08) * crownScale, yRaw) : yRaw;
-      const budCount = terminal && i === steps ? (singleShootTip ? 0 : archEff > 0.55 && sideShoot ? 1 : 3) : order > 0 && y > budFloor && i % 2 === 1 ? 1 : 0;
+      const budCount = terminal && i === steps ? (singleShootTip ? 0 : archEff > 0.55 && sideShoot ? 1 : 3) : order > 0 && y > budFloor && (denseColumn || i % 2 === 1) ? 1 : 0;
       // A daughter starts as a structural axis, with room to taper into the fine shoots.
       const collarOrderScale = sub > 0
         ? mix(1, order <= 1 ? 1.0 : order === 2 ? 0.40 : order === 3 ? 0.16 : 0, sub)
@@ -1405,9 +1424,189 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     }
   }
 
+  // A shrub has no trunk to bear boughs. Its stems fan out from one foot, and each divides in two again and again,
+  // both arms going on: so its shoots end all over a dome, evenly, and its wood is thin wherever it is seen. Drawn the
+  // other way round, from the shoots: they are laid over the dome first, each goes to the stem that points nearest to
+  // it, and a stem's shoots are parted in two groups wherever it forks, down to one.
+  function planStool(stems: number): void {
+    const r = new Random(hashSeed(seed) ^ 0x51f0c3a9);
+    const count = Math.max(stems, Math.round(dna.stoolShoots!));
+    const rough = clamp(dna.woodCrook ?? 0, 0, 1);
+    // (Its leaves reach on past its shoots' ends, on a low bush by a third of its width.)
+    const spread = width * (1 - 0.32 * Math.min(1, Math.pow(1.7 / Math.max(0.5, crownScale), 1.5)));
+    // The dome: widest a third of the way up from its lowest shoots, which leave the foot at `lowerLimbAngleDeg`.
+    const low = clamp(spread / Math.tan(clamp(dna.lowerLimbAngleDeg, 25, 89) * Math.PI / 180), 0.03, 0.6);
+    // Above that a half ellipse, or, on a crown that is a dome through and through (the last of `crownDomeTaper`),
+    // widest lower and drawn in to the top.
+    const drawnIn = clamp(((dna.crownDomeTaper ?? 0) - DRAWN_IN_FROM) / (1 - DRAWN_IN_FROM), 0, 1);
+    const middle = low + mix(0.34, 0.16, drawnIn) * (1 - low), top = 0.97;
+    const cosLow = (low - middle) / (top - middle);
+    const wideAt = (c: number): number => {
+      const round = Math.max(0, 1 - c * c);
+      return spread * (c > 0 && drawnIn > 0 ? Math.pow(round, 0.5 + 0.9 * drawnIn) : Math.sqrt(round));
+    };
+    const bearing = r.range(0, TAU);
+    const aims = Array.from({ length: stems }, (_, s): Point => {
+      const y = mix(low, top, 1 - (s + 0.5) / stems), c = (y - middle) / (top - middle);
+      const reach = wideAt(c);
+      const az = bearing + s * GOLDEN_ANGLE + r.range(-0.3, 0.3);
+      const l = Math.hypot(reach, y);
+      return [reach * Math.cos(az) / l, y / l, reach * Math.sin(az) / l];
+    });
+    // Some stems outgrow the others: the dome's outline is theirs, not a drawn one.
+    const uneven = clamp(dna.boughIrregularity ?? 0, 0, 1);
+    const vigour = aims.map(() => r.range(0.93 - 0.4 * uneven, 1.07));
+    // And each carries its leaves in a few rounded heads, with shade between them: the further between, the deeper in.
+    const heads = Array.from({ length: 2 * stems }, (_, i): Point => {
+      const y = mix(0.98, 0.04, (i + r.range(0.2, 0.8)) / (2 * stems)), az = bearing + i * GOLDEN_ANGLE + r.range(-0.4, 0.4), h = Math.sqrt(1 - y * y);
+      return [h * Math.cos(az), y, h * Math.sin(az)];
+    });
+    const between = (way: Point): number => {
+      const near = heads.reduce((most, h) => Math.max(most, way[0] * h[0] + way[1] * h[1] + way[2] * h[2]), -1);
+      return Math.min(1, (1 - near) * stems / 2.2);
+    };
+    const groups: Point[][] = aims.map(() => []);
+    const spin = r.range(0, TAU);
+    for (let i = 0; i < count; i++) {
+      const c = clamp(1 - (1 - cosLow) * (i + r.range(0.1, 0.9)) / count, cosLow, 1);
+      const az = spin + i * GOLDEN_ANGLE + r.range(-0.35, 0.35);
+      const out = wideAt(c), y = middle + c * (top - middle);
+      const l = Math.hypot(out, y), way: Point = [out * Math.cos(az) / l, y / l, out * Math.sin(az) / l];
+      let best = -2, own = 0;
+      for (let s = 0; s < stems; s++) {
+        const dot = way[0] * aims[s][0] + way[1] * aims[s][1] + way[2] * aims[s][2];
+        if (dot > best) [best, own] = [dot, s];
+      }
+      // One in four ends inside, where the leaves behind the outer ones hang.
+      const reach = vigour[own] * (1 - 0.95 * uneven * between(way)) * (i % 4 === 3 ? r.range(0.6, 0.84) : r.range(0.9, 1.04));
+      groups[own].push([way[0] * l * reach * crownScale, lift + Math.min(1, y * reach) * crownScale, way[2] * l * reach * crownScale]);
+    }
+    const thick = (n: number) => trunkWidth * Math.pow(n / count, 1 / dna.pipeExponent);
+    const grow = (parent: number, shoots: Point[], order: number, continuation: boolean, depth: number): void => {
+      const from = nodes[parent].point, n = shoots.length, radius = thick(n);
+      if (n === 1) {
+        branch(parent, shoots[0], Math.max(1, order), continuation, radius, radius * 0.4, "bough", true);
+        return;
+      }
+      const middleOf = [0, 1, 2].map((k) => shoots.reduce((sum, p) => sum + p[k], 0) / n) as Point;
+      // The way there is shared out over the forks still to come, the first piece a little the longest.
+      const share = clamp(1.2 / (Math.log2(n) + 1.7), 0.2, 0.52) * r.range(0.8, 1.2);
+      const run = distance(from, middleOf) * share;
+      // Bent a little on the way: more on crooked wood, and an arching kind climbs before it leans out.
+      const side = r.range(0, TAU), bend = run * (0.05 + 0.16 * rough) * r.range(0.3, 1);
+      const fork: Point = [
+        mix(from[0], middleOf[0], share) + bend * Math.cos(side),
+        Math.max(lift + 0.02 * crownScale, mix(from[1], middleOf[1], share) + run * 0.32 * archFactor * (1 - share)),
+        mix(from[2], middleOf[2], share) + bend * Math.sin(side),
+      ];
+      // Or it sets out low and turns up on its way, as a stem does that has lain over and looked for the light.
+      if (dna.boughSwoop) {
+        const dx = middleOf[0] - from[0], dz = middleOf[2] - from[2], flat = Math.hypot(dx, dz) || 1, far = Math.hypot(flat, middleOf[1] - from[1]) || 1;
+        const sag = run * 0.5 * dna.boughSwoop * (1 - share) / (1 + depth), rise = (middleOf[1] - from[1]) / far;
+        fork[0] += sag * rise * dx / flat;
+        fork[1] = Math.max(lift + 0.02 * crownScale, fork[1] - sag * flat / far);
+        fork[2] += sag * rise * dz / flat;
+      }
+      const node = branch(parent, fork, order, continuation, radius, radius * 0.95, order === 0 ? "leader" : "bough", false);
+      // Parted across the way its shoots are spread the widest, as seen from the fork.
+      const ways = shoots.map((p) => {
+        const d = [p[0] - fork[0], p[1] - fork[1], p[2] - fork[2]], l = Math.hypot(d[0], d[1], d[2]) || 1;
+        return d.map((v) => v / l);
+      });
+      const mean = [0, 1, 2].map((k) => ways.reduce((sum, w) => sum + w[k], 0) / n);
+      let axis = [r.range(-1, 1), r.range(-0.6, 0.6), r.range(-1, 1)];
+      for (let turn = 0; turn < 12; turn++) {
+        const next = [0, 0, 0];
+        for (const w of ways) {
+          const e = [w[0] - mean[0], w[1] - mean[1], w[2] - mean[2]], along = e[0] * axis[0] + e[1] * axis[1] + e[2] * axis[2];
+          for (let k = 0; k < 3; k++) next[k] += along * e[k];
+        }
+        const l = Math.hypot(next[0], next[1], next[2]);
+        if (l < 1e-12) break;
+        axis = next.map((v) => v / l);
+      }
+      const row = shoots.map((p, i) => ({ p, at: ways[i][0] * axis[0] + ways[i][1] * axis[1] + ways[i][2] * axis[2] })).sort((a, b) => a.at - b.at);
+      const cut = clamp(Math.round(n * r.range(0.34, 0.66)), 1, n - 1);
+      const [major, minor] = cut * 2 >= n ? [row.slice(0, cut), row.slice(cut)] : [row.slice(cut), row.slice(0, cut)];
+      grow(node, major.map((s) => s.p), depth >= 2 ? Math.max(1, order) : order, true, depth + 1);
+      grow(node, minor.map((s) => s.p), Math.min(4, order + 1), false, depth + 1);
+    };
+    for (const shoots of groups) if (shoots.length) grow(0, shoots, 0, false, 0);
+    // Every shoot is out in time to clothe itself.
+    const years = 0.72 * Math.max(8, grown);
+    let last = 0;
+    for (const node of nodes) last = Math.max(last, node.year);
+    if (last > years) for (const node of nodes) node.year = Math.round(node.year * years / last);
+  }
+
+  // A Leyland cypress is a hedge's tree: its leader keeps every bough it ever made. They stand one by one up the whole
+  // stem, a turn of a spiral apart, the lowest nearly level and the higher ones steeper, their ends turned up; and each
+  // is feathered with side boughs along its outer half, where its light is, forked in two or three. A fifth to a third
+  // of the stem is seen between them (with one shoot to a side bough, more than half).
+  function planDenseColumn(): void {
+    const clearBase = clamp(Math.max((clearHeight - lift) / crownScale, clearStem), 0.012, 0.6);
+    // (Its last metre is the leader alone: this year's shoot, bare of boughs yet.)
+    const top = 1 - clamp(0.9 / crownScale, 0.04, 0.12), apexY = 0.992, tipR = dna.tipRadiusMm / 1000;
+    // Broadest a fifth of the way up and a cone to its tip above. Under that it is planned narrower: its lowest boughs
+    // are its oldest, and have the most years to grow out by themselves.
+    const envelopeAt = (y: number): number => {
+      const t = clamp((y - clearBase) / (1 - clearBase), 0, 1);
+      return width * (t < 0.2 ? mix(0.66, 1, Math.sin(Math.PI * 0.5 * t / 0.2)) : Math.pow(Math.max(0, 1 - (t - 0.2) / 0.82), 0.7));
+    };
+    const count = Math.round(clamp(170 * Math.pow(crownScale / 20, 0.4) * (top - clearBase), 40, 200));
+    let trunk = branch(0, stemAt(clearBase, clearBase), 0, true, trunkWidth, trunkWidth * (1 - 0.1 * clearBase) * taper, "bough", false);
+    for (let i = 0; i < count && nodes.length < maxNodes - 60; i++) {
+      const level = (i + 0.5) / count;
+      // (Its youngest boughs stand closest: a year's shoot at the top is shorter than one it made in its prime.)
+      const y = clearBase + (top - clearBase) * Math.pow(level, 0.9);
+      const carry = Math.max(tipR * 1.8, trunkWidth * Math.pow(1 - y, 0.86) * taper);
+      if (i) trunk = branch(trunk, at(0, y, 0), 0, true, nodes[trunk].radius, Math.min(nodes[trunk].radius, carry), "leader", false);
+      const az = startAngle + i * GOLDEN_ANGLE + families.range(-0.28, 0.28);
+      const steep = (mix(4, 64, Math.pow(level, 0.8)) + families.range(-7, 7)) * Math.PI / 180;
+      let reach = envelopeAt(y);
+      for (let k = 0; k < 4; k++) reach = 0.5 * (reach + envelopeAt(Math.min(1, y + reach * Math.tan(steep))));
+      reach *= families.range(0.98, 1.3);
+      const rise = Math.min(reach * Math.tan(steep), 0.985 - y);
+      const long = reach * crownScale;
+      const base = clamp(Math.hypot(reach, rise) * crownScale * 0.0115 * (0.65 + 0.75 * clamp(dna.limbGirth ?? 0.22, 0, 1)), tipR * 1.4, nodes[trunk].radius * 0.5);
+      const path = (u: number, side = 0, out = 0): Point => {
+        const turn = az + side, u1 = Math.min(1.05, u);
+        const x = reach * u1 * Math.cos(az) + out * Math.cos(turn), z = reach * u1 * Math.sin(az) + out * Math.sin(turn);
+        return at(Math.hypot(x, z), Math.max(0.012, y + rise * (0.45 * u1 + 0.55 * u1 * u1) + out * (0.12 + 0.5 * Math.sin(steep))), Math.atan2(z, x));
+      };
+      // (A pair of side boughs every forty centimetres on a grown tree, closer on a young one: a spray is as long on both.)
+      const pieces = Math.round(clamp(long / Math.max(0.2, 0.0205 * crownScale), 2, 9));
+      let node = trunk;
+      for (let s = 1; s <= pieces; s++) {
+        const u = s / pieces, r1 = mix(base, tipR, Math.pow(u, 0.85));
+        node = branch(node, path(u), 1, s > 1, s > 1 ? nodes[node].radius : base, r1, "bough", s === pieces);
+        if (s === pieces || (u < 0.2 && level > 0.12)) continue;
+        for (const side of [-1, 1]) {
+          const out = reach * mix(0.56, 0.22, u) * families.range(0.75, 1.1);
+          if (out * crownScale < 0.12) continue;
+          const turn = side * families.range(0.75, 1.1), end = Math.min(1, u + 0.14), wide = Math.max(tipR, r1 * 0.66);
+          if (out * crownScale < 0.2) {
+            branch(node, path(end, turn, out), 2, false, wide, tipR, "bough", true);
+            continue;
+          }
+          const half = mix(u, end, 0.5), fork = branch(node, path(half, turn, 0.5 * out), 2, false, wide, tipR, "bough", false);
+          branch(fork, path(end, turn, out), 2, true, nodes[fork].radius, tipR, "bough", true);
+          for (const way of out * crownScale > 0.6 ? [-1, 1] : [side]) branch(fork, path(Math.min(1, half + (way === side ? 0.02 : 0.2)), turn + 0.35 * way, 0.8 * out), 3, false, tipR, tipR, "bough", true);
+        }
+      }
+    }
+    singleShootTip = true;
+    branch(trunk, at(0, apexY, 0), 0, true, nodes[trunk].radius, tipR, "leader", true);
+    singleShootTip = false;
+    // (Out in time to clothe itself: see the end of a whorled leader's plan.)
+    const age = 0.9 * Math.max(8, grown);
+    let last = 0;
+    for (const node of nodes) last = Math.max(last, node.year);
+    if (last > age) for (const node of nodes) node.year = Math.floor(node.year * age / last);
+  }
+
   function planExcurrentOrColumn(): void {
     const isFastigiate = app >= 0.35;
-    const denseColumn = isFastigiate && (dna.budsPerNode ?? 2) >= 3;
     const isWhorled = !isFastigiate && (dna.phyllotaxis === "whorled" || (dna.whorlTiering ?? 0) > 0.20);
     const wTier = clamp(dna.whorlTiering ?? 0, 0, 1);
     const isPinePlate = !isFastigiate && wTier > 0.70 && dna.apicalDominance < 0.89;
@@ -1415,12 +1614,10 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     const lGirth = clamp(dna.limbGirth ?? 0.22, 0, 1);
     const irreg = adult * (dna.boughIrregularity ?? 0);
     const clearBase = clamp(Math.max((clearHeight - lift) / crownScale, (dna.clearStemFraction ?? 0) > 0 ? clearStem : dna.crownBreakFrac), 0.03, clamp((clearHeight - lift) / crownScale, 0.58, 0.80));
-    const tierTop = denseColumn ? 0.975 : isFastigiate ? 0.94 : isPinePlate ? 0.93 : 0.92;
+    const tierTop = isFastigiate ? 0.94 : isPinePlate ? 0.93 : 0.92;
     const drawnWhorls = Math.round(mix(9, 15, env) * (1 - 0.18 * wTier));
     const whorlClose = clamp(dna.whorlClose ?? 0, 0, 1);
-    const numTiers = denseColumn
-      ? Math.round(mix(16, 24, app))
-      : isFastigiate
+    const numTiers = isFastigiate
         ? Math.round(mix(13, 21, app))
         : isPinePlate
           ? Math.round(mix(5, 7, env * (1 - 0.30 * clamp((wTier - 0.70) / 0.30, 0, 1))))
@@ -1436,9 +1633,6 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     const conePower = isPinePlate ? 0.40 : mix(0.54, 0.86, clamp((dna.apicalDominance - 0.58) / 0.38, 0, 1));
     const envelopeAt = (yNorm: number): number => {
       const t = clamp((yNorm - clearBase) / Math.max(0.05, 0.98 - clearBase), 0, 1);
-      if (denseColumn) {
-        return width * Math.pow(Math.sin(Math.PI * (0.14 + 0.84 * t)), 0.42) * (1 - 0.48 * Math.pow(t, 1.85));
-      }
       if (isFastigiate) {
         return width * Math.pow(Math.sin(Math.PI * (0.14 + 0.84 * t)), 0.42) * (1 - 0.60 * Math.pow(t, 2.45));
       }
@@ -1452,7 +1646,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
 
     // Grow straight/gently-gnarled central trunk through clearBase to first tier
     let trunk = branch(0, stemAt(clearBase, clearBase), 0, true, trunkWidth, trunkWidth * (1 - 0.14 * clearBase) * taper, "bough", false);
-    const perBase = denseColumn ? clamp(Math.round(dna.budsPerNode) - 1, 2, 4) : isWhorled ? clamp(Math.round(dna.budsPerNode || 4), 3, 5) : isFastigiate ? 2 : 1;
+    const perBase = isWhorled ? clamp(Math.round(dna.budsPerNode || 4), 3, 5) : isFastigiate ? 2 : 1;
 
     for (let j = 0; j < numTiers && nodes.length < maxNodes - 24; j++) {
       const level = j / Math.max(1, numTiers - 1);
@@ -1479,10 +1673,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         const wedgeHalf = Math.min(0.62, (Math.PI / Math.max(2, perTier)) * 0.86);
 
         if (isFastigiate) {
-          const rise = denseColumn && level < 0.20
-            ? clamp(0.04 + 0.12 * (level / 0.20), 0.04, 0.16) * families.range(0.88, 1.12)
-            : clamp(0.12 + 0.14 * (1 - level), denseColumn ? 0.04 : 0.07, 0.23) * families.range(0.84, 1.16);
-          const yTip = Math.min(denseColumn ? 0.99 : 0.975, yClamped + rise);
+          const rise = clamp(0.12 + 0.14 * (1 - level), 0.07, 0.23) * families.range(0.84, 1.16);
+          const yTip = Math.min(0.975, yClamped + rise);
           const reachR = envelopeAt(yTip) * families.range(0.76, 0.96);
           const boughR = clamp(trunkWidth * mix(0.22, 0.09, level) * (0.68 + 0.52 * lGirth), 0.0045, carryR * 0.44);
           let cur = trunk;
@@ -1496,15 +1688,15 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
             const rSeg1 = mix(boughR, boughR * 0.24, u);
             cur = branch(cur, pt, 1, s > 1, rSeg0, rSeg1, "bough", s === segs);
 
-            const allowSub = denseColumn ? level <= 0.985 && s < segs : (s < segs || level > 0.45) && level < 0.96;
+            const allowSub = (s < segs || level > 0.45) && level < 0.96;
             if (sub > 0 && allowSub && nodes.length < maxNodes - 12) {
               const subSign = s === 1 ? 1 : -1;
-              const subAz = az + subSign * (denseColumn ? families.range(0.18, 0.34) : families.range(0.32, 0.58)) * wedgeHalf;
-              const subY = Math.min(denseColumn ? 0.992 : 0.985, yu + rise * (denseColumn ? families.range(0.24, 0.42) : families.range(0.42, 0.72)));
-              const subR = Math.min(envelopeAt(subY) * 0.96, ru + reachR * (denseColumn ? 0.16 : level > 0.5 ? 0.34 : 0.26) * sub);
+              const subAz = az + subSign * families.range(0.32, 0.58) * wedgeHalf;
+              const subY = Math.min(0.985, yu + rise * families.range(0.42, 0.72));
+              const subR = Math.min(envelopeAt(subY) * 0.96, ru + reachR * (level > 0.5 ? 0.34 : 0.26) * sub);
               const subBaseR = Math.max(0.0035, rSeg1 * 0.64);
               const midSub = branch(cur, at(mix(ru, subR, 0.55), mix(yu, subY, 0.55), subAz), 2, false, subBaseR, subBaseR * 0.66, "bough", false);
-              branch(midSub, at(subR, subY, subAz + subSign * (denseColumn ? 0.04 : 0.12)), 3, true, subBaseR * 0.62, subBaseR * 0.24, "bough", true);
+              branch(midSub, at(subR, subY, subAz + subSign * 0.12), 3, true, subBaseR * 0.62, subBaseR * 0.24, "bough", true);
             }
           }
         } else {
@@ -1614,8 +1806,12 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     }
   }
 
-  if (stemCount >= 2) {
+  if (stool) {
+    planStool(stemCount);
+  } else if (stemCount >= 2) {
     planMultiStems(stemCount);
+  } else if (denseColumn) {
+    planDenseColumn();
   } else if (env >= 0.35 || app >= 0.35) {
     planExcurrentOrColumn();
   } else if (leaderRise > 0 && succession > 0) {
@@ -1732,13 +1928,13 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         let clearance = crownScale * 0.21;
         for (let ux = -1; ux <= 1; ux++) for (let uy = -1; uy <= 1; uy++) for (let uz = -1; uz <= 1; uz++) {
           const list = tipGrid.get(tipKey(gx + ux, gy + uy, gz + uz));
-          if (list) for (const tip of list) clearance = Math.min(clearance, distance(tip, candidate));
+          if (list) for (const tip of list) clearance = within(clearance, tip, candidate);
         }
         if (secondary && clearance > best) {
           const mid: Point = [mix(p[0], x, 0.58), mix(p[1], y, 0.50), mix(p[2], z, 0.58)];
           let room = clearance;
           for (const point of occupied) {
-            room = Math.min(room, 1.6 * distance(mid, point));
+            room = within(room, mid, point, 1.6);
             if (room < 0.02 * crownScale) break;
           }
           clearance = mix(clearance, room, secondary);

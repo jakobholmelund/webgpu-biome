@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Biome flora for three.js</title>
+    <meta name="description" content="83 plants for three.js on WebGPU, from bluebells and ferns to lotus, saguaros and bamboo. Take 61 of them home as files." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome flora for three.js" />
+    <meta property="og:description" content="83 plants for three.js on WebGPU, from bluebells and ferns to lotus, saguaros and bamboo. Take 61 of them home as files." />
+    <meta property="og:url" content="https://biome.graphics/flora" />
+    <meta property="og:image" content="https://biome.graphics/share/flora.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/front.css" />
+  </head>
+  <body data-kind="plant">
+    <header class="room">
+      <nav class="rooms" aria-label="Biome"><a href="./">Biome</a><a href="./trees.html">Trees</a><a href="./flora.html" aria-current="page">Flora</a><a href="./rocks.html">Rocks</a><a href="./ground.html">Ground</a><a href="./studio.html">Studio</a></nav>
+      <picture><img src="./lab/assets/front/flora-1600.avif" srcset="./lab/assets/front/flora-1600.avif 1600w, ./lab/assets/front/flora-2560.avif 2560w" sizes="100vw" width="2560" height="1440" fetchpriority="high" alt="Blue, pink and white lupins in a meadow before a mountain lake" /></picture>
+      <div class="name">
+        <h1>Flora</h1>
+        <p>83 plants for three.js on WebGPU, from bluebells and ferns to lotus, saguaros and bamboo. They flower and wither with the day of the year.</p>
+        <nav aria-label="Start here"><a class="button main" href="./studio.html#plant/foxglove">Open the studio</a><a class="button" href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/flora">Read the code</a></nav>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="choose">
+        <h2 id="choose">Choose a plant</h2>
+        <p class="lead">These 61 can be taken home. Press one to turn it round in the studio, let another grow, and take it as a <code>.glb</code> with its leaves and three levels of detail.</p>
+        <div id="shelf"></div>
+      </section>
+
+      <section aria-labelledby="use" class="side">
+        <div>
+          <h2 id="use">Grow them in your own page</h2>
+          <p>Say where each plant stands. Its height, its lean and its number of flowers are its own, from a seed you can set.</p>
+          <p>One buffer holds them all, and the graphics card leaves out what the eye cannot see, so a meadow of many thousands draws in one go.</p>
+        </div>
+        <pre tabindex="0"><code>pnpm add webgpu-flora three
+
+import * as THREE from "three/webgpu";
+import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
+
+const renderer = new THREE.WebGPURenderer({
+  antialias: true,
+  alpha: false, // or the page shows through the edges of leaves
+  reversedDepthBuffer: true, // or leaves close together flicker
+});
+
+const species = [FLORA_SPECIES.foxglove, FLORA_SPECIES.ladyFern];
+const places = [
+  { x: 0, z: 0, species: 0 },
+  { x: 0.8, z: 0.3, species: 1, scale: 1.2 },
+];
+const flora = createFlora({ species, instances: packFlora(places, species), photographed: true });
+flora.environment.day = 172;
+flora.environment.wind.set(1, 0, 3);
+scene.add(flora.object);
+
+// each frame, before the render
+flora.update(renderer, camera, seconds);</code></pre>
+      </section>
+    </main>
+
+    <footer><p>Free to use under the MIT licence.</p></footer>
+    <script type="module" src="./lab/library.ts"></script>
+  </body>
+</html>

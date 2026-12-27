@@ -82,6 +82,7 @@ export function keepWood(tree: GrownTree, keep: Uint8Array): GrownTree {
     cambium: {
       ...cambium,
       nodeSunVis4: nodeSunVis4.filter((_, i) => !!keep[i >> 2]),
+      ...(cambium.planned ? { planned: cambium.planned.filter(kept) } : {}),
       twigs: {
         ...twigs,
         nodeIndex: twigs.nodeIndex.map(remap),

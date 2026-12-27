@@ -1,5 +1,9 @@
-// Declarative species table and seasonal phenology curves for `src/flora/`.
-// Imports nothing outside itself so `src/flora/` stays cleanly extractable to `webgpu-flora`.
+// Declarative species table and seasonal phenology curves. The plants of three groups (dry lands, the tropics, wild
+// flowers) have lists of their own in `herbs/`, and are part of the one table here.
+
+import { DRY_HABITS, DRY_SPECIES, DRY_WOODY } from "./herbs/drySpecies.ts";
+import { TROPIC_HABITS, TROPIC_SPECIES, TROPIC_WOODY } from "./herbs/tropicSpecies.ts";
+import { WILD_HABITS, WILD_SPECIES, WILD_WOODY } from "./herbs/wildSpecies.ts";
 
 export type FloraArchetype = "cushion" | "rosette" | "forb" | "fungi" | "deadwood" | "bracket" | "epiphyte";
 export const FLORA_ARCHETYPES: readonly FloraArchetype[] = ["cushion", "rosette", "forb", "fungi", "deadwood", "bracket", "epiphyte"];
@@ -7,9 +11,10 @@ export const FLORA_ARCHETYPES: readonly FloraArchetype[] = ["cushion", "rosette"
 /**
  * How a species changes through the year. `deciduous`: shrinks back in winter, leafs out in spring, turns
  * in autumn (bilberry, foxglove, cloudberry). `herbaceous`: dies back to the crown, its dead fronds lying
- * brown and low through winter, unfurling again in late spring (lady fern, royal fern, bracken).
+ * brown and low through winter, unfurling again in late spring (lady fern, royal fern, bracken). `summerHerb`: up from
+ * the root in April, in flower from June to August, yellowing from September, gone by December (the tall herbs).
  */
-export type SeasonMode = "evergreen" | "deciduous" | "vernal" | "heather" | "autumnFungi" | "herbaceous";
+export type SeasonMode = "evergreen" | "deciduous" | "vernal" | "heather" | "autumnFungi" | "herbaceous" | "summerHerb";
 
 export const SEASON_CODE: Record<SeasonMode, number> = {
   evergreen: 0,
@@ -18,7 +23,22 @@ export const SEASON_CODE: Record<SeasonMode, number> = {
   heather: 3,
   autumnFungi: 4,
   herbaceous: 5,
+  summerHerb: 6,
 };
+
+/**
+ * How the plants of `herbs.ts` grow: each habit is its own way of branching, leafing and flowering, drawn from its own
+ * photographs. A species with a habit is drawn by it, whatever its archetype; its colours recolour the photographs
+ * (a species in the habit's own colours, those of the shipped one, has them as they were taken).
+ */
+const BASE_HABITS = [
+  "umbel", "iris", "reed", "nettle", "spire", "bramble", "lily", "ivyCarpet", "mercury", "clover", "hazel", "rose",
+  "daisy", "campion", "meadowsweet", "thistle", "dock",
+] as const;
+export type FloraHabit = (typeof BASE_HABITS)[number] | keyof typeof DRY_HABITS | keyof typeof TROPIC_HABITS | keyof typeof WILD_HABITS;
+export const FLORA_HABITS: readonly FloraHabit[] = [...BASE_HABITS, ...(Object.keys({ ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS }) as FloraHabit[])];
+/** The canes, trunks and stems of these stay through the winter; only their leaves go. */
+export const WOODY_HABITS: ReadonlySet<FloraHabit> = new Set<FloraHabit>(["bramble", "hazel", "rose", ...DRY_WOODY, ...TROPIC_WOODY, ...WILD_WOODY]);
 
 export interface FloraSpecies {
   id: string;
@@ -48,6 +68,8 @@ export interface FloraSpecies {
   stiffness: number;
   /** Maximum draw distance (m) before melting into the ground. */
   maxRange: number;
+  /** Drawn as a tall herb, water plant or bramble of this habit (`FLORA_HABITS`). Left out: the archetype's own shapes. */
+  habit?: FloraHabit;
 }
 
 export interface FloraSeasonState {
@@ -100,6 +122,12 @@ export function evalFloraSeason(season: SeasonMode, dayOfYear: number): FloraSea
     const scale = clamp01(0.12 + 0.88 * Math.min(emerge, dieback));
     const autumn = clamp01(Math.max(smoothstep(250, 290, d), 1 - emerge));
     return { scale, bloom: 0, autumn };
+  }
+
+  if (season === "summerHerb") {
+    if (d < 85 || d > 345) return { scale: 0, bloom: 0, autumn: 0 };
+    const scale = clamp01(Math.min(smoothstep(85, 145, d), 1 - 0.9 * smoothstep(290, 340, d)));
+    return { scale, bloom: clamp01(smoothstep(140, 168, d) * (1 - smoothstep(225, 260, d))), autumn: clamp01(smoothstep(235, 290, d)) };
   }
 
   if (season === "vernal") {
@@ -333,7 +361,8 @@ export const FLORA_SPECIES = {
     arch: 0.45,
     pinnate: 0,
     stiffness: 0.55,
-    maxRange: 72,
+    maxRange: 90,
+    habit: "spire",
   },
   flyAgaric: {
     id: "flyAgaric",
@@ -623,7 +652,319 @@ export const FLORA_SPECIES = {
     stiffness: 0.99,
     maxRange: 34,
   },
+  cowParsley: {
+    id: "cowParsley",
+    name: "Cow parsley",
+    latin: "Anthriscus sylvestris",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 1.05,
+    radius: 0.42,
+    foliageColor: "#5d7431",
+    baseColor: "#838050",
+    accentColor: "#e2e0d2",
+    accentShare: 0.9,
+    parts: 3,
+    arch: 0.5,
+    pinnate: 0,
+    stiffness: 0.34,
+    maxRange: 120,
+    habit: "umbel",
+  },
+  yellowFlag: {
+    id: "yellowFlag",
+    name: "Yellow flag iris",
+    latin: "Iris pseudacorus",
+    archetype: "rosette",
+    season: "summerHerb",
+    height: 0.95,
+    radius: 0.24,
+    foliageColor: "#5e7745",
+    baseColor: "#83803f",
+    accentColor: "#e9bf43",
+    accentShare: 0.75,
+    parts: 4,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.5,
+    maxRange: 110,
+    habit: "iris",
+  },
+  reedmace: {
+    id: "reedmace",
+    name: "Bulrush (Reedmace)",
+    latin: "Typha latifolia",
+    archetype: "rosette",
+    season: "summerHerb",
+    height: 1.75,
+    radius: 0.3,
+    foliageColor: "#67765a",
+    baseColor: "#5f6f4c",
+    accentColor: "#6b4326",
+    accentShare: 0.7,
+    parts: 2,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.42,
+    maxRange: 150,
+    habit: "reed",
+  },
+  stingingNettle: {
+    id: "stingingNettle",
+    name: "Stinging nettle",
+    latin: "Urtica dioica",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 0.95,
+    radius: 0.2,
+    foliageColor: "#3f5b26",
+    baseColor: "#4e5726",
+    accentColor: "#a9ab74",
+    accentShare: 0.4,
+    parts: 5,
+    arch: 0.3,
+    pinnate: 0,
+    stiffness: 0.55,
+    maxRange: 90,
+    habit: "nettle",
+  },
+  bramble: {
+    id: "bramble",
+    name: "Bramble (Blackberry)",
+    latin: "Rubus fruticosus",
+    archetype: "cushion",
+    season: "deciduous",
+    height: 0.62,
+    radius: 1.0,
+    foliageColor: "#40602b",
+    baseColor: "#6d4636",
+    accentColor: "#f0e6e6",
+    accentShare: 0.6,
+    parts: 7,
+    arch: 0.8,
+    pinnate: 0,
+    stiffness: 0.6,
+    maxRange: 100,
+    habit: "bramble",
+  },
+  waterLily: {
+    id: "waterLily",
+    name: "White water-lily",
+    latin: "Nymphaea alba",
+    archetype: "rosette",
+    season: "summerHerb",
+    height: 0.06,
+    radius: 0.68,
+    foliageColor: "#476a2f",
+    baseColor: "#5c6a35",
+    accentColor: "#f3f3ea",
+    accentShare: 0.7,
+    parts: 2,
+    arch: 0,
+    pinnate: 0,
+    stiffness: 0.95,
+    maxRange: 110,
+    habit: "lily",
+  },
+  groundIvy: {
+    id: "groundIvy",
+    name: "Ivy on the ground",
+    latin: "Hedera helix",
+    archetype: "cushion",
+    season: "evergreen",
+    height: 0.1,
+    radius: 0.5,
+    foliageColor: "#48602f",
+    baseColor: "#7f7359",
+    accentColor: "#598245",
+    accentShare: 0.1,
+    parts: 7,
+    arch: 0,
+    pinnate: 0,
+    stiffness: 0.9,
+    maxRange: 45,
+    habit: "ivyCarpet",
+  },
+  dogsMercury: {
+    id: "dogsMercury",
+    name: "Dog's mercury",
+    latin: "Mercurialis perennis",
+    archetype: "forb",
+    season: "deciduous",
+    height: 0.25,
+    radius: 0.27,
+    foliageColor: "#4a7031",
+    baseColor: "#4e5726",
+    accentColor: "#9aa860",
+    accentShare: 0.1,
+    parts: 8,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.6,
+    maxRange: 50,
+    habit: "mercury",
+  },
+  whiteClover: {
+    id: "whiteClover",
+    name: "White clover",
+    latin: "Trifolium repens",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 0.12,
+    radius: 0.29,
+    foliageColor: "#5f8a3c",
+    baseColor: "#83803f",
+    accentColor: "#efece0",
+    accentShare: 0.7,
+    parts: 4,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.7,
+    maxRange: 40,
+    habit: "clover",
+  },
+  hazelSapling: {
+    id: "hazelSapling",
+    name: "Hazel sapling",
+    latin: "Corylus avellana",
+    archetype: "cushion",
+    season: "deciduous",
+    height: 1.6,
+    radius: 0.75,
+    foliageColor: "#5d7c3a",
+    baseColor: "#7f7359",
+    accentColor: "#c8b070",
+    accentShare: 0.1,
+    parts: 5,
+    arch: 0.3,
+    pinnate: 0,
+    stiffness: 0.55,
+    maxRange: 140,
+    habit: "hazel",
+  },
+  dogRose: {
+    id: "dogRose",
+    name: "Dog rose",
+    latin: "Rosa canina",
+    archetype: "cushion",
+    season: "deciduous",
+    height: 1.15,
+    radius: 0.95,
+    foliageColor: "#5a7a3c",
+    baseColor: "#6d4636",
+    accentColor: "#f0c3cd",
+    accentShare: 0.75,
+    parts: 6,
+    arch: 0.7,
+    pinnate: 0,
+    stiffness: 0.58,
+    maxRange: 120,
+    habit: "rose",
+  },
+  oxeyeDaisy: {
+    id: "oxeyeDaisy",
+    name: "Oxeye daisy",
+    latin: "Leucanthemum vulgare",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 0.55,
+    radius: 0.18,
+    foliageColor: "#4c6b33",
+    baseColor: "#838050",
+    accentColor: "#f4f2ea",
+    accentShare: 0.9,
+    parts: 6,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.4,
+    maxRange: 70,
+    habit: "daisy",
+  },
+  redCampion: {
+    id: "redCampion",
+    name: "Red campion",
+    latin: "Silene dioica",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 0.68,
+    radius: 0.18,
+    foliageColor: "#4a7031",
+    baseColor: "#6d4636",
+    accentColor: "#d4568e",
+    accentShare: 0.9,
+    parts: 5,
+    arch: 0.2,
+    pinnate: 0,
+    stiffness: 0.4,
+    maxRange: 70,
+    habit: "campion",
+  },
+  meadowsweet: {
+    id: "meadowsweet",
+    name: "Meadowsweet",
+    latin: "Filipendula ulmaria",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 1.1,
+    radius: 0.26,
+    foliageColor: "#5a7a3c",
+    baseColor: "#6d4636",
+    accentColor: "#ece4c8",
+    accentShare: 0.85,
+    parts: 4,
+    arch: 0.3,
+    pinnate: 0,
+    stiffness: 0.42,
+    maxRange: 110,
+    habit: "meadowsweet",
+  },
+  spearThistle: {
+    id: "spearThistle",
+    name: "Spear thistle",
+    latin: "Cirsium vulgare",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 1.05,
+    radius: 0.3,
+    foliageColor: "#5a7442",
+    baseColor: "#838050",
+    accentColor: "#a8559a",
+    accentShare: 0.8,
+    parts: 2,
+    arch: 0.3,
+    pinnate: 0,
+    stiffness: 0.62,
+    maxRange: 90,
+    habit: "thistle",
+  },
+  broadDock: {
+    id: "broadDock",
+    name: "Broad-leaved dock",
+    latin: "Rumex obtusifolius",
+    archetype: "forb",
+    season: "summerHerb",
+    height: 1.0,
+    radius: 0.28,
+    foliageColor: "#5b7638",
+    baseColor: "#6d4636",
+    accentColor: "#8a4a2a",
+    accentShare: 0.8,
+    parts: 2,
+    arch: 0.3,
+    pinnate: 0,
+    stiffness: 0.6,
+    maxRange: 90,
+    habit: "dock",
+  },
+  ...DRY_SPECIES,
+  ...TROPIC_SPECIES,
+  ...WILD_SPECIES,
 } satisfies Record<string, FloraSpecies>;
 
-export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
-export const MAX_FLORA_SPECIES = 32;
+const shipped: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+/** The herbs, shrubs and water plants with a habit of their own. Apart from `ALL_FLORA_SPECIES`, which hosts plant one of each of: they would fetch every herb's pictures. */
+export const HERB_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => s.habit && s.id !== "foxglove");
+/** The 28 species a biome is made of. */
+export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => !HERB_FLORA_SPECIES.includes(s));
+/** How many species one `createFlora` can draw: all that ship, and some of your own. */
+export const MAX_FLORA_SPECIES = 96;

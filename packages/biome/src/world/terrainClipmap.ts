@@ -605,8 +605,8 @@ export function createEndlessTerrainClipmap(
     rockScanNodes.push({ node: rockNrmCliffFarNode, isNormal: true });
     const rockNrmCliffFar = rockNrmCliffFarNode.depth(rockLayerNode).level(scanLod);
 
-    let floorAlbRaw = floorAlbFar;
-    let floorNrmRaw = floorNrmFar;
+    let floorAlbRaw: THREE.Node<"vec4"> = floorAlbFar;
+    let floorNrmRaw: THREE.Node<"vec4"> = floorNrmFar;
     let rockAlbRaw = mix(rockAlbPlanarFar, rockAlbCliffFar, steepMix);
     let rockNrmRaw = mix(rockNrmPlanarFar, rockNrmCliffFar, steepMix);
     if (spec.id <= 1) {

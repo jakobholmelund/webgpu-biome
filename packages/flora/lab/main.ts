@@ -17,7 +17,7 @@ import labFloorNormalUrl from "./assets/lab_woodland_floor.normal.avif";
 import labBarkAlbedoUrl from "./assets/lab_oak_moss_bark.albedo.avif";
 import labBarkNormalUrl from "./assets/lab_oak_moss_bark.normal.avif";
 import {
-  ALL_FLORA_SPECIES,
+  FLORA_SPECIES,
   FLORA_ARCHETYPES,
   FLORA_LOCUS_NAMES,
   FLORA_LOOKS,
@@ -46,6 +46,7 @@ import {
   parseFloraSpecies,
   pickFloraVariants,
 } from "../src/index.ts";
+import { DRY_HABITS, DRY_YEAR } from "../src/herbs/drySpecies.ts";
 import { FLORA_FIELDS, SEASON_DAYS } from "./fields.ts";
 
 const VIEWS = ["plant", "patch", "seasons", "pool"] as const;
@@ -64,13 +65,16 @@ const pickPreset = (raw: string | null): PresetName => {
 };
 const num = (k: string, d: number, lo: number, hi: number) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? THREE.MathUtils.clamp(Number(q.get(k)), lo, hi) : d);
 
-const shipped = new Map(ALL_FLORA_SPECIES.map((s) => [s.id, s]));
+const everySpecies: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
+const shipped = new Map(everySpecies.map((s) => [s.id, s]));
 const imported = new Map<string, FloraSpecies>();
-let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? ALL_FLORA_SPECIES[0];
+let base: FloraSpecies = shipped.get(q.get("species") ?? "") ?? shipped.get("ladyFern") ?? everySpecies[0];
 let working: FloraSpecies = { ...base };
 
 /** A day of the year that shows a species well (its bloom or flush), for when it is first chosen. */
-const showingDay = (sp: FloraSpecies) => SEASON_DAYS[sp.season][2][0];
+const showingDay = (sp: FloraSpecies) => (sp.season === "evergreen" && DRY_YEAR[sp.habit ?? ""]?.bloom?.[1]) || SEASON_DAYS[sp.season][2][0];
+/** The plants of the dry lands stand on pale open ground, with company of their own. */
+const isDry = (sp: FloraSpecies) => sp.habit !== undefined && sp.habit in DRY_HABITS;
 
 const state = {
   view: pick("view", VIEWS, "plant"),
@@ -367,9 +371,10 @@ async function start(status: HTMLElement): Promise<void> {
   // --- Atmospheric Rayleigh/Mie sky dome + out-of-focus woodland/heathland bokeh horizon in real mode. ---
   const uRealHorizon = uniform(state.look === "real" ? 1 : 0);
   const uIsHeath = uniform(0);
+  const uIsDry = uniform(0);
   const skyGeo = new THREE.SphereGeometry(900, 32, 16);
   const evalRealHorizonFog = () =>
-    mix(vec3(0.022, 0.032, 0.018), vec3(0.075, 0.095, 0.055), uIsHeath).mul(uSunTint.mul(0.32).add(uShade.mul(0.68)));
+    mix(mix(vec3(0.022, 0.032, 0.018), vec3(0.075, 0.095, 0.055), uIsHeath), vec3(0.3, 0.27, 0.22), uIsDry).mul(uSunTint.mul(0.32).add(uShade.mul(0.68)));
   const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false });
   {
     const dir = normalizeSky(positionWorld.sub(uCamWorld));
@@ -468,12 +473,13 @@ async function start(status: HTMLElement): Promise<void> {
   const microFade = float(1).sub(smoothstep(float(1.2), float(3.8), camDistFl));
   const floorBaseMacro = mix(flTexA.rgb, flTexB.rgb, dualBlend);
   const floorMixedSrgb = mix(floorBaseMacro, floorBaseMacro.mul(0.42).add(flTexMicro.rgb.mul(0.58)), microFade.mul(0.52));
-  const floorAlbLin = pow(max(floorMixedSrgb, vec3(0, 0, 0)), vec3(2.2, 2.2, 2.2));
+  const floorWood = pow(max(floorMixedSrgb, vec3(0, 0, 0)), vec3(2.2, 2.2, 2.2));
+  const floorAlbLin = mix(floorWood, vec3(0.4, 0.3, 0.2).mul(dot(floorWood, vec3(1.2, 2.4, 0.6)).add(0.42)), uIsDry);
   const crumbRippleX = sin(p.x.mul(17.3).add(p.y.mul(11.9))).mul(0.14).mul(microFade);
   const crumbRippleY = cos(p.y.mul(19.1).sub(p.x.mul(13.7))).mul(0.14).mul(microFade);
   const floorNrmMacro = mix(flNrmA.xy, flNrmB.xy, dualBlend).sub(0.5).mul(2.0);
   const floorNrmMicroXY = flNrmMicro.xy.sub(0.5).mul(2.0).mul(microFade.mul(0.65));
-  const floorNrmXY = floorNrmMacro.add(floorNrmMicroXY);
+  const floorNrmXY = floorNrmMacro.add(floorNrmMicroXY).mul(float(1).sub(uIsDry.mul(0.72)));
   const floorGeoNorm = evalFloorNormalGpu(p);
   const floorNorm = normalize(floorGeoNorm.add(vec3(floorNrmXY.x.mul(0.48).add(crumbRippleX), float(0), floorNrmXY.y.mul(0.48).add(crumbRippleY))));
   const floorBase = floorAlbLin.mul(float(0.86).add(w2.mul(0.08))).mul(float(1).sub(wetGround.mul(0.32)));
@@ -744,6 +750,7 @@ async function start(status: HTMLElement): Promise<void> {
   const make = (placements: FloraPlacement[], useWholePool = false) => {
     const pool = useWholePool ? activePool : activePickedSet;
     const f = createFlora({
+      photographed: true,
       instances: packFlora(placements, [working]),
       species: [working],
       variantPools: pool ? { [working.id]: pool } : undefined,
@@ -772,7 +779,8 @@ async function start(status: HTMLElement): Promise<void> {
     habitatGroup.clear();
     labelHost.replaceChildren();
     uRealHorizon.value = state.look === "real" ? 1 : 0;
-    uIsHeath.value = HEATH_SPECIES.has(working.id) ? 1 : 0;
+    uIsHeath.value = HEATH_SPECIES.has(working.id) || isDry(working) ? 1 : 0;
+    uIsDry.value = isDry(working) ? 1 : 0;
     if (state.view === "pool") {
       const pool = ensurePool();
       const sp = poolSpacing();
@@ -842,7 +850,7 @@ async function start(status: HTMLElement): Promise<void> {
 
     // Build micro-habitat forest dressing (background trunks, fallen mossy branches & real companion understory) with zero leak overhead.
     if (state.view === "plant" || state.view === "patch") {
-      const isHeathEnv = HEATH_SPECIES.has(working.id);
+      const isHeathEnv = HEATH_SPECIES.has(working.id) || isDry(working);
       const clearR = state.view === "patch" ? Math.max(2.6, working.radius * 3.8) : Math.max(0.45, working.radius * 1.6 + 0.18);
       if (!isHeathEnv) {
         const bgTrunks: [number, number, number, number][] = [
@@ -881,7 +889,9 @@ async function start(status: HTMLElement): Promise<void> {
           habitatGroup.add(m);
         }
       }
-      const compSpecies: FloraSpecies[] = isHeathEnv
+      const compSpecies: FloraSpecies[] = isDry(working)
+        ? [shipped.get("tumbleweed")!, shipped.get("sagebrush")!]
+        : isHeathEnv
         ? [shipped.get("crowberry")!, shipped.get("forestSedge")!]
         : working.id === "nurseLog"
           ? [shipped.get("swordFern")!, shipped.get("woodSorrel")!, shipped.get("ladyFern")!]
@@ -909,6 +919,7 @@ async function start(status: HTMLElement): Promise<void> {
       }
       if (compPlacements.length > 0) {
         habitatFlora = createFlora({
+          photographed: true,
           instances: packFlora(compPlacements, compSpecies),
           species: compSpecies,
           world,
@@ -984,7 +995,8 @@ async function start(status: HTMLElement): Promise<void> {
     const tanHalfX = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     return Math.max(1.5, halfWidth / tanHalfX);
   };
-  const setView = (view: View) => {
+  const setView = (wanted: View) => {
+    const view = wanted === "pool" && working.habit ? "plant" : wanted; // (a species with a habit of its own has its own shapes, no pool)
     const was = state.view;
     state.view = view;
     if (was !== view) dirty = true;
@@ -1044,7 +1056,7 @@ async function start(status: HTMLElement): Promise<void> {
   const fillPicker = () => {
     speciesSel.replaceChildren();
     for (const arch of FLORA_ARCHETYPES) {
-      const list = ALL_FLORA_SPECIES.filter((x) => x.archetype === arch);
+      const list = everySpecies.filter((x) => x.archetype === arch);
       if (!list.length) continue;
       const g = document.createElement("optgroup");
       g.label = arch[0].toUpperCase() + arch.slice(1);
@@ -1097,7 +1109,7 @@ async function start(status: HTMLElement): Promise<void> {
 
   let dirty = true;
   const traitForm = buildSpeciesForm(document.getElementById("traits")!, FLORA_FIELDS, (key, value) => {
-    const read = parseFloraSpecies({ ...working, [key]: value });
+    const read = parseFloraSpecies({ ...working, [key]: key === "habit" && value === "" ? undefined : value });
     if (read.error !== null) {
       message(read.error, "bad");
       return;
@@ -1158,8 +1170,11 @@ async function start(status: HTMLElement): Promise<void> {
   };
 
   const refreshPanel = () => {
-    traitForm.show(working as unknown as Record<string, unknown>, base as unknown as Record<string, unknown>);
+    traitForm.show({ habit: "", ...working }, { habit: "", ...base });
     weatherForm.show(state as unknown as Record<string, unknown>, state as unknown as Record<string, unknown>);
+    // A species with a habit has its own shapes and one look: no pool to grow, no other look to choose.
+    document.getElementById("pool-sec")!.hidden = document.querySelector<HTMLElement>('[data-view="pool"]')!.hidden = !!working.habit;
+    document.getElementById("look-seg")!.style.display = working.habit ? "none" : "";
     editedNote.hidden = JSON.stringify(working) === JSON.stringify(base);
     if (document.activeElement !== presetText) presetText.value = JSON.stringify(working, null, 2);
     const url = plateFor(working.id);

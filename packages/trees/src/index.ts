@@ -1,4 +1,4 @@
-export { CLUSTER_BONES_PER_TREE, DEFAULT_DETAIL, FAR_MODES, WIND_MODES, type ClusterWindBridge, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, type CookedCheck, checkCooked, checkDetail, clearTreeCaches, cookTrees, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
+export { CLUSTER_BONES_PER_TREE, DEFAULT_DETAIL, FAR_MODES, TWIG_TRIMS, WIND_MODES, type ClusterWindBridge, type ExtractedNearWoodMesh, type FarMode, type MakeTreesOptions, type TreeDetail, type TreeEnvironment, type TreeWindMode, type TreeWorld, type Trees, type TreesOptions, type TwigTrim, type CookedCheck, checkCooked, checkDetail, clearTreeCaches, cookTrees, createTrees, createTreesAsync, createTreesStandIn, extractNearWoodTrianglesCpu, leafDayOf } from "./engine.ts";
 export { COOKED_TREES_MAGIC, COOKED_TREES_VERSION, type CookTreesOptions, type CookedGeometryData, type CookedTreesPack, type CookedVariantEntry, type ShapeCard, isCookedTrees, packCookedTrees, unpackCookedTrees } from "./cooked.ts";
 export { type CrownSize, type GrownWarning, type SizeCheck, type SizeWarning, checkGrownSize, checkTreeSize, grownSizeOf } from "./sizes.ts";
 export { isSqueezedTrees, openCookedTrees, squeezeCookedTrees } from "./squeeze.ts";
@@ -123,6 +123,7 @@ export {
   barkSet,
   bloomShare,
   checkScanLook,
+  leafPictureUrl,
   leafSet,
   scanLookOf,
 } from "./scans.ts";
@@ -215,3 +216,6 @@ export {
   evalSggxProjectedArea,
   speciesSggxParams,
 } from "./sggx.ts";
+export { type GlbMaterial, type GlbNode, type GlbPicture, type GlbPrimitive, type GlbScene, writeGlb } from "./export/glb.ts";
+export { type PngPicture, holdCover, writePng } from "./export/picture.ts";
+export { FILM_LEVELS, GAME_LEVELS, type ScanPictures, type TreeGlb, type TreeGlbLevel, type TreeGlbOptions, exportTreeGlb } from "./export/treeGlb.ts";

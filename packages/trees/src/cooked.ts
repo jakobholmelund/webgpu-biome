@@ -302,6 +302,12 @@ export function variantShapeKeyOf(args: GrowArgs, lai: number): string {
   return hashStr64(payload);
 }
 
+/**
+ * Raised when the meshes of a Cambium tree's wood change, so that a pack with older ones has them built again from its shapes.
+ * (2: a limb grows out of the wood it leaves, and the way bark runs over a fork is told in a number its vertices hold.)
+ */
+const WOOD_RECIPE = 2;
+
 /** Canonical signature for scan options that alter geometry/shoots/close organs. */
 export function scansSigOf(
   scans:
@@ -316,18 +322,18 @@ export function scansSigOf(
   model: TreeGrowthModel,
   foliage: "native" | "shared" | "instanced" = "native",
 ): string {
-  if (look !== "real") return look;
+  if (look !== "real") return model === "cambium" ? `${look}:wood-${WOOD_RECIPE}` : look;
   const instanced = foliage === "instanced";
   const shared = instanced || foliage === "shared";
   // Both native Cambium and instanced packs contain shoot prototypes: their geometry is built again from older recipes.
   // (Whether the grown variants are kept is up to their own key, which holds the growth recipe.)
-  const twigRecipe = !shared && model === "cambium" ? (scans === false ? 4 : 5) : undefined;
-  const instancedRecipe = scans === false ? 3 : 4;
+  const twigRecipe = !shared && model === "cambium" ? 5 : undefined;
+  const instancedRecipe = 4;
   if (scans === false) return instanced ? `real:none:instanced-${instancedRecipe}` : shared ? "real:none:shared" : twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
   const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
   const looks = scans?.looks ? cleanValue(scans.looks) : null;
-  return JSON.stringify({ real: true, shootFoliage, baked, looks, twigRecipe, shared: shared || undefined, instanced: instanced ? instancedRecipe : undefined });
+  return JSON.stringify({ real: true, wood: WOOD_RECIPE, shootFoliage, baked, looks, twigRecipe, shared: shared || undefined, instanced: instanced ? instancedRecipe : undefined });
 }
 
 export function seasonalSigOf(seasonal: unknown): string {

@@ -1,7 +1,9 @@
 // On-demand `256x256` (`"full"`) / `128x128` (`"half"`) `DataArrayTexture` scan loader and `128x128`
 // procedural array fallback for `webgpu-flora` v4. Costs 2 fragment texture array slots and imports only `three/webgpu`.
 
+import { clearFernFiles } from "./fernPictures.ts";
 import * as THREE from "three/webgpu";
+import { clearHerbCaches } from "./herbScans.ts";
 import { buildFloraCoverageMips } from "./mips.ts";
 import { freedOnceUploaded } from "./release.ts";
 import type { FloraSpecies } from "./species.ts";
@@ -921,8 +923,10 @@ export function floraScanAtlasesInUse(): number {
 
 /** Drop fetched blobs and decoded scan pixels across flora sets so a host done with flora frees CPU memory. */
 export function clearFloraCaches(): void {
+  clearFernFiles();
   blobsByCell.clear();
   pixelsByCell.full.clear();
   pixelsByCell.half.clear();
   cachedByKey.clear();
+  clearHerbCaches();
 }

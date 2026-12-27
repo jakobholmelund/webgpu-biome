@@ -386,3 +386,9 @@ American sweetgum leaves: eight star-shaped leaves, 10 to 18 cm, five to seven l
 ### Leyland cypress spray — file: `real-leyland-spray` (tall portrait; built 2026-12-02)
 Leyland cypress spray: one flat fan-shaped branchlet spray about 25 cm long, of tiny overlapping dark grey-green scale leaves on slender flattened shoots, all held in one plane. Shown as a top-down botanical herbarium scan on a pure flat magenta #FF00FF background with no gradient and no shadow, everything fully inside the frame with a clear margin, nothing else in frame, no text, very sharp, even light; leaves laid flat, upright, side by side, not touching. Aspect ratio 2:3.
 
+## Grey willow (asked for 2026-12-27)
+
+Made with Nano Banana 3 through Antigravity's command line, saved as `real-greywillow-sprig-1.jpg` and `-2.jpg`.
+
+### Grey willow twigs — file: `real-greywillow-sprig`
+One single real grey willow twig (Salix cinerea) in summer leaf, photographed flat from directly above like a botanical herbarium scan, on a pure flat magenta #FF00FF background with no gradient and no shadow. The whole twig is about 24 cm long and stands upright, its cut end at the bottom centre, its tip at the top. (1) About sixteen leaves, set alternately and close together along the whole twig, three of them turned to show the pale underside, two short side shoots with a few smaller leaves. (2) The twig forks once a third of the way up into two leafy shoots of unequal length, together about twenty leaves, four of them turned to show the pale underside. Leaves oval, broadest a little above the middle, about twice as long as wide, dull matte grey-green above with fine short hairs and a net of sunken veins, pale ash-grey felted beneath, edges almost untoothed and gently wavy. Thin grey-brown downy twig. No flowers, no catkins, no text. Portrait format, 3:4.

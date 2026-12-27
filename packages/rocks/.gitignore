@@ -1,3 +1,5 @@
 node_modules
 lib/
 .DS_Store
+tools/scanned/.work/
+__pycache__/

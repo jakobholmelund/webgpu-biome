@@ -125,7 +125,8 @@ export interface Rocks {
   showRocks(which: ArrayLike<number> | null): void;
   /** Reset per-scene transient state after moving/re-showing rocks on new ground. */
   moved(): void;
-  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera): void;
+  /** Once a frame, before rendering. `pictureHeight`: the height in pixels of the picture it is drawn into, where that is not the drawing buffer's (a host that draws a smaller picture and scales it up). */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, pictureHeight?: number): void;
   dispose(): void;
 }
 
@@ -1075,13 +1076,13 @@ export function createRocks(options: RockOptions): Rocks {
       for (let d = 0; d < DRAWS; d++) drawU32[d * 5 + 1] = 0;
       drawArgs.needsUpdate = true;
     },
-    update(renderer, camera) {
+    update(renderer, camera, pictureHeight) {
       if (disposed) return;
       toCard.sweep(renderer);
       Object.assign(detail, resolveRockDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
 
-      const view = cameraCullView(camera, renderer.getDrawingBufferSize(sizeVec).y, cullView);
+      const view = cameraCullView(camera, pictureHeight ?? renderer.getDrawingBufferSize(sizeVec).y, cullView);
       uCamPos.value.copy(view.position);
       uCamFwd.value.copy(view.forward);
       uCamRight.value.copy(view.right);

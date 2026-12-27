@@ -8,7 +8,7 @@ export const cohorts={
  'Hanging and arching branches':'Weeping willow|White willow|Crack willow',
  'Spreading conifers':'Stone pine|Scots pine|Monterey cypress|Monterey pine|Torrey pine|Aleppo pine',
  'Conifers with a central leader':'Spruce|Sitka spruce|Corsican pine|Douglas fir|Western red cedar|Eastern white pine|White spruce|European larch|Western hemlock|Subalpine fir|Canary Island pine',
- 'Shrubs and low branching':'Shrub|Hawthorn|Gorse|Sea buckthorn|Elder|Scotch broom|Blackthorn'
+ 'Shrubs and low branching':'Shrub|Hawthorn|Gorse|Sea buckthorn|Elder|Scotch broom|Blackthorn|Grey willow'
 };
 
 // Working intervals, not measured botanical constants. These encode the

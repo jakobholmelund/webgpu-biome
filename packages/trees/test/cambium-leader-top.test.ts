@@ -13,7 +13,7 @@ type Tree = ReturnType<typeof grow>;
 
 const SPIRES = ["Spruce", "Sitka spruce", "Douglas fir", "Western red cedar", "European larch", "White spruce", "Western hemlock", "Subalpine fir"];
 
-/** The leader's end, the whorls under it (where its boughs leave it, with the leader's radius and the boughs' reach there), and the highest wood that is not the leader. */
+/** The leader's end, the whorls under it (where its boughs leave it, with the leader's radius and how far they reach from it there), and the highest wood that is not the leader. */
 const top = (tree: Tree) => {
   const s = tree.skeleton, kids = new Uint16Array(s.count);
   for (let i = 1; i < s.count; i++) kids[s.parent[i]]++;
@@ -25,7 +25,7 @@ const top = (tree: Tree) => {
   const reach = new Map<number, number>();
   for (let i = 1; i < s.count; i++) {
     if (s.order[i] === 0) continue;
-    const limb = s.limb[i], d = Math.hypot(s.x[i] - s.x[limb], s.z[i] - s.z[limb]);
+    const limb = s.limb[i], from = s.parent[limb], d = Math.hypot(s.x[i] - s.x[from], s.z[i] - s.z[from]);
     reach.set(limb, Math.max(reach.get(limb) ?? 0, d));
   }
   const whorls: { y: number; radius: number; reach: number }[] = [];

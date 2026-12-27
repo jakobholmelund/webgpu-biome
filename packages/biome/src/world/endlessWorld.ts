@@ -345,6 +345,7 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
     seedFlora[i * FLORA_STRIDE + 7] = 20 + i;
   }
   const flora = createFlora({
+    photographed: true,
     instances: seedFlora,
     species: ALL_FLORA_SPECIES,
     capacity: MAX_FLORA_CAPACITY,

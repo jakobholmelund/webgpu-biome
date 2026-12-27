@@ -23,6 +23,8 @@ struct Frame {
 const base = ${CLOUD_BASE}.0;
 const top = ${CLOUD_TOP}.0;
 const radius = 6371000.0;
+// From shell to shell: a ray crosses the layer in at most 78 of them.
+const grow = 1.0125;
 
 // Positive root of the intersection with the lower/upper cloud boundary.
 fn interval(ro: vec3f, rd: vec3f) -> vec2f {
@@ -99,14 +101,17 @@ fn sky(@builtin(global_invocation_id) id: vec3u) {
   let rd = vec3f(cos(az)*cos(el),sin(el),sin(az)*cos(el));
   let ro = vec3f(0.0,f.origin.y,0.0);
   let ray = interval(ro,rd);
-  let ds = max(43.0,(ray.y-ray.x)/68.0);
-  var t = ray.x+ds*0.5;
+  // Samples lie on shells that every ray shares, each a little farther than the
+  // last. Counted from the ray's own entry they shift by a noise cell from one
+  // row to the next, and the clouds' edges come out combed.
+  var t = base*pow(grow,ceil(log(ray.x/base)/log(grow)));
   var trans = 1.0;
   var lit = 0.0;
   var height = 0.0;
   var depth = 0.0;
-  for (var i=0; i<68; i++) {
+  for (var i=0; i<80; i++) {
     if (t>ray.y || trans<0.012) { break; }
+    let ds = t*(grow-1.0);
     let p = ro + rd*t;
     let rho = density(p,true);
     if (rho>0.001) {

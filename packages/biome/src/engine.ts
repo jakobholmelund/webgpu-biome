@@ -7,7 +7,7 @@ import { type Grass, type GrassThing, type MapSource, cloneSpecies, createGrass,
 import { ALL_SPECIES, type Atmosphere, type OcclusionMode, TREE_STRIDE, type TreeGrowthModel, type TreeLook, type Trees, type TreesOptions, createAtmosphere, createTrees, leafDayOf } from "webgpu-trees";
 import { type BiomeCanopy, bakeCanopyCpu, createCanopyMap } from "./canopy.ts";
 import { type ClimateOptions, DEFAULT_CLIMATE, type PhenologyState, effectiveSnow, evalDaylightTints, evalPhenology, evalSolarDirection, windVectorFrom } from "./climate.ts";
-import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, resolveBiomeDetail } from "./detail.ts";
+import { type BiomeDetail, type BiomeDetailPatch, type BiomeQualityPreset, biomeDetailForPreset, biomeQualityLevel, resolveBiomeDetail } from "./detail.ts";
 import { type SolvedBiome, solveBiomeStrata } from "./ecotone.ts";
 import { ALL_FLORA_SPECIES, type Flora, createFlora, makeArtistConkGeometry } from "webgpu-flora";
 import { type BiomeGround, createBiomeGround, makeSharedNoiseTexture } from "./ground.ts";
@@ -453,7 +453,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     recipe.grassMixes && recipe.grassMixes.length > 0 ? mixedMap(baseMap, recipe.grassMixes) : baseMap;
   const mow = recipe.mow ? mowStripes(recipe.mow) : undefined;
 
-  const baseDetail = resolveBiomeDetail(biomeDetailForPreset("balanced"), options.detail);
+  const baseDetail = resolveBiomeDetail(biomeDetailForPreset("high"), options.detail);
   const detail = options.occlusion
     ? resolveBiomeDetail(baseDetail, { trees: { occlusion: options.occlusion } })
     : baseDetail;
@@ -504,6 +504,7 @@ export function createBiome(options: BiomeOptions = {}): Biome {
 
   const makeFloraInstance = () =>
     createFlora({
+      photographed: true,
       instances: currentSolved.flora,
       species: floraSpecies,
       ...(artistConkPool ? { variantPools: { turkeyTail: artistConkPool } } : {}),
@@ -878,8 +879,9 @@ export function createBiome(options: BiomeOptions = {}): Biome {
     Object.assign(detail.post, resolved.post);
 
     horizon.object.visible = detail.post.horizon;
-    ground.setPomStrength(detail.post.groundPom ? (detail.preset === "ultra" ? 1.0 : 0.85) : 0);
-    litter.setQuality(detail.preset === "fast" ? 0.35 : detail.preset === "ultra" ? 1.0 : 0.85);
+    const level = biomeQualityLevel(detail.preset);
+    ground.setPomStrength(detail.post.groundPom ? (level === "ultra" ? 1.0 : 0.85) : 0);
+    litter.setQuality(level === "low" ? 0.35 : level === "medium" ? 0.6 : level === "ultra" ? 1.0 : 0.85);
 
     Object.assign(trees.detail, detail.trees);
     occlusionMode = detail.trees.occlusion;

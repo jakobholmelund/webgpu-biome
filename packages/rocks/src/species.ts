@@ -56,7 +56,7 @@ export const ROCK_SPECIES: Record<string, RockSpecies> = {
     veinColor: "#8c867e",
     lichenColor: "#b8b472",
     scanLayer: 0,
-    texScale: 0.42,
+    texScale: 1.05,
   },
   mossyWoodlandBoulder: {
     id: "mossyWoodlandBoulder",
@@ -75,7 +75,7 @@ export const ROCK_SPECIES: Record<string, RockSpecies> = {
     veinColor: "#6e6c64",
     lichenColor: "#8ea076",
     scanLayer: 0,
-    texScale: 0.44,
+    texScale: 1.1,
   },
   coastalGraniteOutcrop: {
     id: "coastalGraniteOutcrop",
@@ -94,7 +94,7 @@ export const ROCK_SPECIES: Record<string, RockSpecies> = {
     veinColor: "#998f82",
     lichenColor: "#d2a23c",
     scanLayer: 0,
-    texScale: 0.38,
+    texScale: 0.9,
   },
   alpineSchistCrag: {
     id: "alpineSchistCrag",
@@ -170,7 +170,7 @@ export const ROCK_SPECIES: Record<string, RockSpecies> = {
     veinColor: "#7d776d",
     lichenColor: "#6e7f5c",
     scanLayer: 0,
-    texScale: 0.85,
+    texScale: 1.5,
   },
   coastalShingle: {
     id: "coastalShingle",

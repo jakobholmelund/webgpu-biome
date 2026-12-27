@@ -261,6 +261,12 @@ export interface CambiumDna {
    * the trunk bare between them.
    */
   whorlClose?: number;
+  /**
+   * How many shoots a shrub's stool is planned with (0..240). At 0 its stems are drawn as small trunks that bear boughs.
+   * Above 0 `basalStems` stems fan out from one foot, up to `lowerLimbAngleDeg` from the vertical, and each divides in
+   * two again and again until every arm is one shoot, the shoots spread evenly over a dome.
+   */
+  stoolShoots?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -298,9 +304,9 @@ interface GeneSchemaSpec {
 }
 
 /**
- * Single ordered schema of all 121 numeric Cambium DNA genes (`0..120`).
+ * Single ordered schema of all 122 numeric Cambium DNA genes (`0..121`).
  * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
- * truncation/decoding boundaries `[49, 51, 52, ..., 121]`.
+ * truncation/decoding boundaries `[49, 51, 52, ..., 122]`.
  */
 const GENE_SCHEMA = [
   // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
@@ -427,6 +433,7 @@ const GENE_SCHEMA = [
   { key: "forkFlow", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "sprayTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "whorlClose", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "stoolShoots", span: [0, 240], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -581,6 +588,7 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     forkFlow: Number.isFinite(d.forkFlow) ? clamp(d.forkFlow!, 0, 1) : 0,
     sprayTaper: Number.isFinite(d.sprayTaper) ? clamp(d.sprayTaper!, 0, 1) : 0,
     whorlClose: Number.isFinite(d.whorlClose) ? clamp(d.whorlClose!, 0, 1) : 0,
+    stoolShoots: Number.isFinite(d.stoolShoots) ? Math.round(clamp(d.stoolShoots!, 0, 240)) : 0,
   };
 }
 

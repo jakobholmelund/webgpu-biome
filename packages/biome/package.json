@@ -26,7 +26,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./take": "./src/take/index.ts"
   },
   "publishConfig": {
     "main": "./lib/index.js",
@@ -35,6 +36,10 @@
       ".": {
         "types": "./lib/index.d.ts",
         "import": "./lib/index.js"
+      },
+      "./take": {
+        "types": "./lib/take/index.d.ts",
+        "import": "./lib/take/index.js"
       }
     },
     "access": "public"
@@ -49,10 +54,11 @@
   "scripts": {
     "dev": "vite --open /lab/",
     "build": "vite build",
+    "build:site": "vite build --mode site",
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
     "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
-    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && cp -R src/assets lib/assets",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && node ../../tooling/lib-worker-urls.mjs lib 2 && cp -R src/assets lib/assets && cp -R src/world/assets lib/world/assets",
     "prepack": "pnpm run build:lib"
   },
   "dependencies": {

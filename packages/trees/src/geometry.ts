@@ -14,10 +14,11 @@ import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "
 import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
 import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
+import { FITTED_FROM, FOOT_STRIDE, type FootRing, limbFeet } from "./limbFoot.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
 import { shootAtClump } from "./canopy.ts";
-import { type CambiumNativeData, type GrownTree } from "./tree.ts";
+import { type CambiumNativeData, type GrownTree, type TreeGrafts } from "./tree.ts";
 
 /** How each distance draws a tree. */
 export interface TierShape {
@@ -44,6 +45,18 @@ export interface TierShape {
   twig: { sides: number; rings: number; turn: number };
   /** Rounded wood: a collar where a limb leaves its parent, buttresses round a stem's foot. */
   round: boolean;
+  /**
+   * A Cambium tree's thick limbs grow out of the wood they leave: each stands on a foot fitted to it (`limbFoot.ts`)
+   * instead of a collar, and a trunk that ends in its limbs opens into them. The realistic look's (`tierShapesOf`).
+   */
+  fitted?: boolean;
+  /**
+   * How a Cambium tree's wood is made light further off (`leanRings`, `woodPieces`); not given, or another grower's
+   * tree: every ring of it is drawn. As shares of the tree's height, so each is so many pixels on a tree drawn so many
+   * tall: how far its sides may stray from where all its rings would put them, and the most between two rings; the
+   * radius under which it is a ribbon and not a tube, and over which a tube has `sides[0]` sides and not five.
+   */
+  lean?: { stray: number; piece: number; ribbon: number; stout: number };
 }
 
 // (Near, all the wood: every leaf grows from a twig, and a twig left out leaves its leaves in the air and the
@@ -52,9 +65,19 @@ export interface TierShape {
 // up into the leaves; its twigs would be under a pixel there, and only cost.)
 export const TIER_SHAPES: readonly TierShape[] = [
   { dabsPerClump: 3, dabSize: 1.0, gather: 0, woodFrom: 0, sides: [16, 4], turn: 9, rings: [8, 3], twig: { sides: 2, rings: 3, turn: 20 }, round: true },
-  { dabsPerClump: 0, dabSize: 1, gather: 56, woodFrom: 0.1, sides: [7, 3], turn: 18, rings: [3, 1], twig: { sides: 3, rings: 1, turn: 28.8 }, round: false },
+  { dabsPerClump: 0, dabSize: 1, gather: 56, woodFrom: 0.1, sides: [7, 3], turn: 18, rings: [3, 1], twig: { sides: 3, rings: 1, turn: 28.8 }, round: false, lean: { stray: 0.0014, piece: 0.2, ribbon: 0.006, stout: 0.014 } },
   { dabsPerClump: 0, dabSize: 1, gather: 16, woodFrom: 9, sides: [3, 3], turn: 30, rings: [1, 1], twig: { sides: 3, rings: 1, turn: 48 }, round: false },
 ];
+
+/** The same for the realistic look (`fitted`). */
+export const FITTED_SHAPES: readonly TierShape[] = TIER_SHAPES.map((s) => ({ ...s, fitted: true }));
+
+/**
+ * The shapes a look's trees are drawn with. (The drawn looks paint a limb's bark along it, right to its end, and are
+ * made for a collar, which flares into the wood it leaves: close by, a foot's edge cut those strokes off, and the limb
+ * looked blunt.)
+ */
+export const tierShapesOf = (real: boolean): readonly TierShape[] => (real ? FITTED_SHAPES : TIER_SHAPES);
 
 /** Side subdivisions round the trunk foot when `stump` is active (`R * (1 - cos(pi / 40))` = 1.9 mm at R = 0.63 m). */
 export const STUMP_FOOT_SIDES = 40;
@@ -507,6 +530,21 @@ const LEAVE = 0.35;
  * parent's radius back, running the parent's way, and bends out of it.
  */
 const FORK: [number, number] = [0.35, 0.85];
+/** Wood at least this thick (m) ends where the thickest of the limbs it divides into is under this share of it: they are what it divides into, and none is it going on. (In the realistic look it closes over there in a round top.) */
+const ENDS_FROM = 0.08;
+const ENDS_UNDER = 0.62;
+/**
+ * The limbs such wood divides into each start in their own part of it, a radius back from its end, their outer side
+ * just under its own (this share of its radius) and running its way, so its side runs on into theirs in one sweep; all
+ * of that for a limb at least the second of these shares of it thick, nothing of it under the first (a bough on it).
+ */
+const ENDS_IN = 0.05;
+const ENDS_LIMB: [number, number] = [0.18, 0.32];
+/** How much more they start its way than their own. */
+const ENDS_WAY = 5;
+/** And in the realistic look it closes over between them in a dome, from this many of its radii before its end to this many past it, drawn in so many rings. */
+const ENDS_DOME: [number, number] = [0.8, 0.8];
+const ENDS_RINGS = 5;
 /** A limb's collar: how much thicker it is where it leaves its parent (at most), in how many of its radii past its parent's surface the swelling falls by e (a trumpet's flare, not a bulb), and the thinnest that has one (m). */
 const COLLAR = 0.5;
 const COLLAR_FALL = 0.9;
@@ -557,6 +595,8 @@ export interface WoodLines {
   from: Int32Array;
   /** Optional local elliptical sections aligned with a major fork, in centre-line sample order. */
   forkRings?: Map<number, (ForkRing | undefined)[]>;
+  /** Where thick wood ends in the limbs it divides into: the rest of its line, past its last node, to where it closes over. */
+  tips?: Map<number, Float64Array>;
 }
 
 /** Each grown tree's wood lines, by tier: the near cards, the near wood and the clumps' shoots all ask for the same ones. */
@@ -570,6 +610,86 @@ export function woodLines(tree: GrownTree, shape: TierShape): WoodLines {
   return lines;
 }
 
+/**
+ * How fast wood narrows past a fork, at most (its radius, over its length). A stem has less wood above a limb than
+ * under it, and grown, the one gives way to the other at the next node: drawn so, an old oak's barrel ended in a
+ * shoulder, 81 cm to 63 in a hand's breadth, and its limbs stood on a neck. Wood runs on into both arms and thins along them.
+ */
+const FORK_TAPER = 0.2;
+
+/** The wood's radii as they are drawn: a node's own, but past a fork no thinner than `FORK_TAPER` lets it be yet. */
+export function drawnRadii(sk: GrownTree["skeleton"], main: Int32Array): Float32Array {
+  const out = Float32Array.from(sk.radius), eased = new Uint8Array(sk.count), arms = new Uint8Array(sk.count);
+  for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0 && sk.radius[i] >= 0.3 * sk.radius[sk.parent[i]]) arms[sk.parent[i]] = Math.min(2, arms[sk.parent[i]] + 1);
+  // (Parents come first.)
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || main[p] !== i || !(eased[p] || (arms[p] > 1 && sk.parent[p] >= 0))) continue;
+    const least = out[p] - FORK_TAPER * Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]);
+    if (least > out[i]) (out[i] = least), (eased[i] = 1);
+  }
+  return out;
+}
+
+/** How far a spray's leaves stand from its own twig (metres), and how far clear of them a branch may end (of the height). */
+const LEAF_REACH = 0.15;
+const END_CLEAR = 0.005;
+/** The side of the cells the sprays are looked up in (metres): about as long as a spray. */
+const LEAF_CELL = 1.5;
+
+/**
+ * Which pieces to draw past where a tree's thin wood is left off at middle distance, so that no branch is seen to
+ * end in the open: one whose last piece kept (`kept`) stands clear of every spray goes on, along its longest way
+ * (`support`), until it is among leaves. (Leaves mostly hide such an end; a gum's hang away from it.)
+ */
+function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean): Uint8Array {
+  const sk = tree.skeleton;
+  const n = sk.count;
+  const goesOn = new Uint8Array(n);
+  const next = new Int32Array(n).fill(-1);
+  for (let i = 1; i < n; i++) {
+    const p = sk.parent[i];
+    if (p < 0) continue;
+    if (kept(i)) goesOn[p] = 1;
+    else if (tree.nodeState?.[i] !== 2 && (next[p] < 0 || support[i] > support[next[p]])) next[p] = i;
+  }
+  // (Each spray in every cell its leaves reach, so that an end asks only the sprays of its own cell.)
+  const clear = LEAF_REACH + END_CLEAR * tree.size.height;
+  const cellOf = (v: number) => Math.floor(v / LEAF_CELL) + 512;
+  const cells = new Map<number, number[]>();
+  for (let k = 0; k < sprays.count; k++) {
+    const L = sprays.scale[k];
+    const [x0, y0, z0] = [sprays.x[k], sprays.y[k], sprays.z[k]];
+    const [x1, y1, z1] = [x0 + L * sprays.dx[k], y0 + L * sprays.dy[k], z0 + L * sprays.dz[k]];
+    for (let x = cellOf(Math.min(x0, x1) - clear); x <= cellOf(Math.max(x0, x1) + clear); x++) {
+      for (let y = cellOf(Math.min(y0, y1) - clear); y <= cellOf(Math.max(y0, y1) + clear); y++) {
+        for (let z = cellOf(Math.min(z0, z1) - clear); z <= cellOf(Math.max(z0, z1) + clear); z++) {
+          const key = (x * 1024 + y) * 1024 + z;
+          const cell = cells.get(key);
+          if (cell) cell.push(k);
+          else cells.set(key, [k]);
+        }
+      }
+    }
+  }
+  const amongLeaves = (i: number) => {
+    for (const k of cells.get((cellOf(sk.x[i]) * 1024 + cellOf(sk.y[i])) * 1024 + cellOf(sk.z[i])) ?? []) {
+      const x = sk.x[i] - sprays.x[k];
+      const y = sk.y[i] - sprays.y[k];
+      const z = sk.z[i] - sprays.z[k];
+      const f = Math.min(sprays.scale[k], Math.max(0, x * sprays.dx[k] + y * sprays.dy[k] + z * sprays.dz[k]));
+      if (Math.hypot(x - f * sprays.dx[k], y - f * sprays.dy[k], z - f * sprays.dz[k]) <= clear) return true;
+    }
+    return false;
+  };
+  const on = new Uint8Array(n);
+  for (let end = 1; end < n; end++) {
+    if (!kept(end) || goesOn[end]) continue;
+    for (let i = end; next[i] >= 0 && !amongLeaves(i); i = next[i]) on[next[i]] = 1;
+  }
+  return on;
+}
+
 function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const sk = tree.skeleton;
   const n = sk.count;
@@ -578,8 +698,18 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const thinnest = trunk * shape.woodFrom;
   const line: (Float64Array | null)[] = new Array(n).fill(null);
   const main = mainChildren(sk);
+  const fitted = Boolean(tree.cambium && shape.fitted);
+  // (Where wood ends in the limbs it divides into. In the drawn looks its tube runs on into the thickest of them all the same, and
+  // the others start inside it as they do in the realistic one: their collars, round one place, stood out of its sides as lumps.)
+  const ended = new Uint8Array(n);
+  if (tree.cambium) for (let i = 0; i < n; i++) {
+    if (main[i] < 0 || sk.parent[i] < 0 || R[i] < ENDS_FROM || R[main[i]] >= ENDS_UNDER * R[i]) continue;
+    ended[i] = 1;
+    if (fitted) main[i] = -1;
+  }
   const from = new Int32Array(n).fill(-1);
   if (shape.woodFrom >= 1) return { line, main, from };
+  const D = tree.cambium ? drawnRadii(sk, main) : R;
   // A heavy trunk can make even a long supporting arm fall below the
   // middle tier's relative cut. Keep its path until only the last spray's
   // worth of extension is left. The skeleton also exists in cooked trees
@@ -597,8 +727,10 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       support[p] = Math.max(support[p], support[i]);
     }
   }
-  const drawn = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
+  const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
     (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
+  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept) : undefined;
+  const drawn = (i: number) => kept(i) || (i >= 0 && on?.[i] === 1);
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -620,23 +752,31 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     tan[i] = sk.parent[i] >= 0 && drawn(c) ? norm(add(dirIn[i], dirIn[c])) : dirIn[i];
   }
   if (forks?.size) steerForks(forks, sk, main, dirIn, len, tan);
-  const forkRings = forks?.size ? new Map<number, (ForkRing | undefined)[]>() : undefined;
+  // (A limb's foot, `limbFoot`, stands on round wood: made oval at the fork, the trunk drew in under it on the two sides across.)
+  const forkRings = forks?.size && !fitted ? new Map<number, (ForkRing | undefined)[]>() : undefined;
   // (How fast its radius falls along it there: between the pieces either side, flat where it swells.)
   const slope = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const p = sk.parent[i];
     const c = main[i];
     if (p < 0) {
-      slope[i] = c >= 0 && len[c] > 1e-6 ? (R[c] - R[i]) / len[c] : 0;
+      slope[i] = c >= 0 && len[c] > 1e-6 ? (D[c] - D[i]) / len[c] : 0;
       continue;
     }
-    const before = main[p] === i ? R[p] : R[i];
+    const before = main[p] === i ? D[p] : D[i];
     if (drawn(c)) {
-      const g = (R[c] - before) / Math.max(1e-6, len[i] + len[c]);
-      slope[i] = (before - R[i]) * (R[i] - R[c]) >= 0 ? g : 0;
-    } else slope[i] = (R[i] - before) / Math.max(1e-6, len[i]);
+      const g = (D[c] - before) / Math.max(1e-6, len[i] + len[c]);
+      slope[i] = (before - D[i]) * (D[i] - D[c]) >= 0 ? g : 0;
+    } else slope[i] = (D[i] - before) / Math.max(1e-6, len[i]);
   }
   const hf = flareHeight(tree.size, tree.buttress ?? 0);
+  // (Wood that ends in the limbs it divides into: those of them that take their part of it.)
+  const tips = fitted && shape.round ? new Map<number, Float64Array>() : undefined;
+  const divides = new Uint8Array(n);
+  if (shape.round) for (let i = 0; i < n; i++) {
+    const p = sk.parent[i];
+    if (p >= 0 && ended[p] && R[i] > ENDS_LIMB[0] * R[p] && tree.nodeState?.[i] !== 2 && drawn(i)) divides[p] = 1;
+  }
   for (let i = 0; i < n; i++) {
     if (!drawn(i)) continue;
     const p = sk.parent[i];
@@ -648,7 +788,9 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     let fork = 0;
     if (lateral) {
       // (A fork's tube starts back inside its parent's, so the two part as one divides; a limb's at its parent's centre.)
-      const u = Math.min(1, Math.max(0, (R[i] / R[p] - FORK[0]) / (FORK[1] - FORK[0])));
+      const ends = divides[p] === 1 && tree.nodeState?.[i] !== 2;
+      const [least, most] = ends ? ENDS_LIMB : FORK;
+      const u = Math.min(1, Math.max(0, (R[i] / R[p] - least) / (most - least)));
       fork = u * u * (3 - 2 * u);
       back = fork * Math.min(R[p], sk.parent[p] >= 0 ? 0.8 * len[p] : R[p]);
       // (Back along the parent's own line as drawn, so it starts on the parent's wood.)
@@ -671,15 +813,25 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
           o = q;
         }
       } else if (back > 0) a = sub(a, scale(tan[p], back));
+      if (ends && fork > 0) {
+        // (As far out as its way takes it: one going straight on starts in the middle.)
+        const away = sub(b, a);
+        const aside = sub(away, scale(way, dot(away, way)));
+        const far = Math.hypot(aside[0], aside[1], aside[2]);
+        const room = fork * Math.max(0, (1 - ENDS_IN) * R[p] - R[i]);
+        if (far > 1e-6) a = add(a, scale(aside, Math.min(room, 0.85 * far) / far));
+        // (And bends out of its way over the pieces either side of its first node, not all at once before it.)
+        if (drawn(main[i])) tan[i] = norm(add(tan[i], scale(add(norm(sub(b, a)), dirIn[main[i]]), 4 * fork)));
+      }
       const chord = norm(sub(b, a));
-      ta = norm(add(chord, scale(way, LEAVE + 1.5 * fork)));
+      ta = norm(add(chord, scale(way, LEAVE + (ends ? ENDS_WAY : 1.5) * fork)));
       if (dot(ta, chord) < 0.3) ta = chord;
     }
     const L = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 1e-6);
     const tb = tan[i];
-    const r0 = lateral ? R[i] : R[p];
+    const r0 = lateral ? D[i] : D[p];
     const g0 = lateral ? 0 : slope[p];
-    const r1 = R[i];
+    const r1 = D[i];
     const g1 = slope[i];
     const thick = Math.max(r0, r1) >= THICK;
     const twig = Math.max(r0, r1) < TWIG;
@@ -714,22 +866,30 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     const parentFork = forks?.get(p);
     const lowerFork = parentFork?.limbs.includes(i) ? parentFork : undefined;
     // Give both shoulders rings even on a perfectly straight internode.
-    if (upperFork || lowerFork) {
+    if (forkRings && (upperFork || lowerFork)) {
       for (const f of [0, 0.5, 1]) {
         if (upperFork) ts.push(1 - f * Math.min(0.47, upperFork.reach / L));
         if (lowerFork) ts.push((back + f * Math.min(0.47 * L, lowerFork.reach)) / L);
       }
     }
+    // (The dome it ends in: where it starts, and how far on it closes.)
+    const dome = tips && divides[i] ? [Math.min(ENDS_DOME[0] * r1, 0.7 * L), ENDS_DOME[1] * r1] : undefined;
+    if (dome) for (const f of [1, 0.6, 0.3]) ts.push(1 - (f * dome[0]) / L);
     // (A stem's foot in finer rings, where its buttresses ease away.)
     if (shape.round && sk.order[i] === 0 && sk.y[p] - sk.y[sk.limb[i]] < 2 * hf) {
       const m = Math.min(6, Math.ceil(L / (0.3 * hf)));
       for (let q = 1; q < m; q++) ts.push(q / m);
     }
+    // (And on up to its limbs, where it is ribbed under them: `limbRibs`.)
+    else if (shape.round && tree.cambium && !lateral && sk.order[i] <= 1 && r0 >= 0.12 && r1 > 0.35 * trunk) {
+      const m = Math.min(5, Math.ceil(L / (0.7 * r0)));
+      for (let q = 1; q < m; q++) ts.push(q / m);
+    }
     // (A limb's collar: swollen inside its parent and where it leaves its surface, falling away fast out of
     // it and then slowly, as a trumpet flares, to nothing by the next node.)
     let collar = { from: 0, C: 0, fall: 1, gone: 1, C2: 0, fall2: 1, gone2: 1 };
-    if (lateral && shape.round && r1 >= COLLAR_FROM) {
-      const rp = R[p];
+    if (lateral && shape.round && r1 >= COLLAR_FROM && !(fitted && r1 >= FITTED_FROM && tree.nodeState?.[i] !== 2)) {
+      const rp = D[p];
       const c = dot(norm(sub(b, a)), tan[p]);
       const sinA = Math.sqrt(Math.max(0, 1 - c * c));
       const from = Math.min(back + rp / Math.max(sinA, 0.25) - 0.5 * r1, 0.6 * L);
@@ -793,15 +953,96 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
         g = g * f + r * df;
         r *= f;
       }
+      if (dome && s > L - dome[0]) {
+        const x = (s - L + dome[0]) / (dome[0] + dome[1]);
+        const f = Math.sqrt(1 - x * x);
+        g = g * f - (r * x) / (f * (dome[0] + dome[1]));
+        r *= f;
+      }
       out[o + 6] = r;
       out[o + 7] = g;
       out[o + 8] = sk.along[p] + s - back;
     });
+    if (dome) {
+      const tip = new Float64Array(ENDS_RINGS * LINE_STRIDE);
+      const first = Math.asin(dome[0] / (dome[0] + dome[1]));
+      for (let q = 0; q < ENDS_RINGS; q++) {
+        const way = first + ((q + 1) / ENDS_RINGS) * (1.5 - first);
+        const x = Math.sin(way);
+        const f = Math.cos(way);
+        const on = x * (dome[0] + dome[1]) - dome[0];
+        // (Its bark goes on over it by how far its surface runs, not how far up it is.)
+        tip.set([b[0] + on * tb[0], b[1] + on * tb[1], b[2] + on * tb[2], tb[0], tb[1], tb[2], r1 * f, (-r1 * x) / (f * (dome[0] + dome[1])), sk.along[i] + r1 * (way - first)], q * LINE_STRIDE);
+      }
+      tips!.set(i, tip);
+    }
     line[i] = out;
     if (forkRings && (lowerFork || upperFork)) forkRings.set(i, kept.map(t =>
       forkRing(lowerFork, t * L - back, L) ?? forkRing(upperFork, (t - 1) * L, L)));
   }
-  return forkRings ? { line, main, from, forkRings } : { line, main, from };
+  if (fitted) evenOut(tree, line, main);
+  return { line, main, from, ...(forkRings ? { forkRings } : {}), ...(tips?.size ? { tips } : {}) };
+}
+
+/** Wood is evened out over so many of its radii either way (`evenOut`), a tube at least this thick (m) at its start, as far as it is this thick. */
+const EVEN = 1;
+const EVEN_FROM = 0.03;
+const EVEN_TO = 0.015;
+
+/**
+ * Thick wood's lines, evened out over their own thickness: each place moved to the middle of its line as far as its
+ * radius either way, its ring square to how the line runs from the one end of that to the other. (Between two limbs
+ * close together a trunk's line may step aside by a hand within half its own width: rings tilted into each other there
+ * drew folds on the one side of it, and its bark dragged out in streaks on the other.) A tube's two ends stay.
+ */
+function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: Int32Array): void {
+  const sk = tree.skeleton;
+  for (let j = 0; j < sk.count; j++) {
+    const p = sk.parent[j];
+    const first = p < 0 ? main[j] : line[j] && main[p] !== j ? j : -1;
+    if (first < 0 || sk.radius[first] < EVEN_FROM) continue;
+    // (The tube's places, each once, where they are written, how far along it they are, and the sum of its places up to there.)
+    const at: number[][] = [];
+    const written: [Float64Array, number][][] = [];
+    const S: number[] = [];
+    const sum: number[][] = [];
+    for (let i = first; i >= 0 && line[i] && tree.nodeState?.[i] !== 2; i = main[i]) {
+      const l = line[i]!;
+      for (let o = 0; o < l.length; o += LINE_STRIDE) {
+        const was = at[at.length - 1];
+        const step = was ? Math.hypot(l[o] - was[0], l[o + 1] - was[1], l[o + 2] - was[2]) : 0;
+        if (was && step < 1e-6) {
+          written[written.length - 1].push([l, o]);
+          continue;
+        }
+        const q = [l[o], l[o + 1], l[o + 2]];
+        S.push(was ? S[S.length - 1] + step : 0);
+        sum.push(was ? sum[sum.length - 1].map((v, x) => v + 0.5 * step * (was[x] + q[x])) : [0, 0, 0]);
+        at.push(q);
+        written.push([[l, o]]);
+      }
+    }
+    const end = S[S.length - 1];
+    let k = 1;
+    // (The line's place at `s`, and the sum of its places up to there.)
+    const to = (s: number): [number[], number[]] => {
+      while (k < S.length - 1 && S[k] < s) k++;
+      while (k > 1 && S[k - 1] > s) k--;
+      const step = S[k] - S[k - 1];
+      const f = Math.min(1, Math.max(0, (s - S[k - 1]) / step));
+      const [a, b] = [at[k - 1], at[k]];
+      return [a.map((v, x) => v + (b[x] - v) * f), sum[k - 1].map((v, x) => v + step * f * (a[x] + 0.5 * f * (b[x] - a[x])))];
+    };
+    for (let q = 1; q < S.length - 1; q++) {
+      const [l, o] = written[q][0];
+      const h = Math.min(EVEN * l[o + 6], S[q], end - S[q]);
+      if (l[o + 6] < EVEN_TO || h < 1e-4) continue;
+      const [a, sa] = to(S[q] - h);
+      const [b, sb] = to(S[q] + h);
+      const d = norm(sub(b, a));
+      for (const [m, w] of written[q]) for (let x = 0; x < 3; x++) [m[w + x], m[w + 3 + x]] = [(sb[x] - sa[x]) / (2 * h), d[x]];
+    }
+  }
 }
 
 /**
@@ -931,6 +1172,69 @@ function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
 }
 
 /**
+ * The wood under a stem's great limbs. The wood that feeds a limb runs down the stem beneath it, and an old trunk
+ * is ribbed there: it widens into each limb it bears, more on the one side than on the other, and is no round post.
+ */
+const RIB = 0.55;
+const RIB_LONG = 3;
+const RIB_WIDTH = 0.42;
+
+/**
+ * The ribs a cambium stem has under the limbs of its first forks (`cambiumButtresses`' measures: by angle, and height
+ * over its foot), or null. A joined fork (joinedForks.ts) is a surface of its own that flows into its arms already: no
+ * rib under its limbs, and the stem is round again where one takes over.
+ */
+function limbRibs(sk: GrownTree["skeleton"], main: Int32Array, foot: number, joins?: ReturnType<typeof planJoinedForks>): { at: (theta: number, h: number) => [number, number, number]; top: number } | null {
+  const base = sk.radius[foot];
+  if (!(base >= 0.12)) return null;
+  const joined = new Set(joins?.junctions.map((k) => k.node)), seams: number[] = [];
+  const on = new Set<number>(), ribs: { angle: number; out: number; h: number; long: number }[] = [];
+  for (let i = main[foot]; i >= 0 && sk.y[i] - sk.y[foot] < 16 * base; i = main[i]) {
+    on.add(i);
+    const cut = joins?.cuts.get(i);
+    for (const port of [cut?.start, cut?.end]) if (port) seams.push(port.row[1] - sk.y[foot]);
+  }
+  for (let i = 0; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || !on.has(p) || on.has(i) || joined.has(p) || joins?.hidden.has(p) || sk.radius[i] < 0.3 * sk.radius[p]) continue;
+    const x = sk.x[i] - sk.x[p], z = sk.z[i] - sk.z[p];
+    const flat = Math.hypot(x, z), long = Math.hypot(flat, sk.y[i] - sk.y[p]), rise = Math.max(0, sk.y[i] - sk.y[p]) / Math.max(1e-6, flat);
+    if (flat < 0.2 * long) continue;
+    // (Widest where the limb's under side comes out of the stem, and what is over that lies inside the limb.)
+    const out = sk.radius[p] * rise - (0.5 * sk.radius[i] * long) / flat;
+    ribs.push({ angle: Math.atan2(z, x), out: RIB * sk.radius[i] * (0.8 + 0.4 * hash01(i, 71)), h: sk.y[p] - sk.y[foot] + Math.min(1.5 * sk.radius[p], Math.max(0, out)), long: RIB_LONG * sk.radius[p] * (0.8 + 0.5 * hash01(i, 73)) });
+  }
+  if (!ribs.length) return null;
+  return {
+    top: Math.max(...ribs.map((k) => k.h + 0.35 * k.long)),
+    at: (theta, h) => {
+      let r = 0, dTheta = 0, dH = 0;
+      for (const k of ribs) {
+        // (Up from nothing to the limb, and soon gone above it.)
+        const under = h <= k.h, over = under ? k.long : 0.35 * k.long, u = 1 - Math.abs(k.h - h) / over;
+        if (u <= 0) continue;
+        const v = under ? u * u : u * u * (3 - 2 * u), dv = (under ? 2 * u : -6 * u * (1 - u)) / over;
+        let d = theta - k.angle;
+        d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+        const g = k.out * Math.exp(-0.5 * (d / RIB_WIDTH) ** 2);
+        r += g * v;
+        dTheta -= (g * v * d) / (RIB_WIDTH * RIB_WIDTH);
+        dH += g * dv;
+      }
+      for (const seam of seams) {
+        const x = Math.abs(h - seam) / base;
+        if (x >= 1) continue;
+        const f = x * x * (3 - 2 * x);
+        dH = dH * f + (r * 6 * x * (1 - x) * Math.sign(h - seam)) / base;
+        r *= f;
+        dTheta *= f;
+      }
+      return [r, dTheta, dH];
+    },
+  };
+}
+
+/**
  * How a stem's bark is laid over its root flare, from its centre lines (its first pieces, from its foot at
  * `y0`), the flare's height `hf` and its buttresses (`swell`, as `buttresses`): `along(a, angle)`, how far along
  * the wood a point is over its surface (not up its centre line: where the flare widens, and more on a
@@ -1027,6 +1331,41 @@ export function woodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoo
   return buildWoodPieces(trees, shape, ownRoots, footMesh, false).upper;
 }
 
+/** Sides to a lean tier's thinner tubes: an odd count, whose width hardly changes as it is walked round (four sides': by 1.4). */
+const LEAN_SIDES = 5;
+/** Half a ribbon's width, over its radius, where it stands for a limb that is a tube of six to nine sides near (a twig's, a ribbon near too: `RIBBON_WIDE`). */
+const LIMB_RIBBON_WIDE = 0.97;
+
+/**
+ * The fewest of a tube's rings that keep both its sides within `stray` of where all of them put it, and no two further
+ * apart along it than `piece`. A grown limb has a ring at every node, some of them a pixel or two apart further off.
+ * Each ring kept is one of its own, so what is tied to it (its node, its bone in the wind) stays true.
+ */
+export function leanRings<T extends { c: number[]; r: number; along: number; breakBefore: boolean; dead: boolean }>(rings: readonly T[], stray: number, piece: number): T[] {
+  const kept: T[] = [];
+  for (let i = 0; i < rings.length; ) {
+    const a = rings[i];
+    kept.push(a);
+    let next = i + 1;
+    // (On from this ring as far as one straight piece will do, up to a break in the tube or where it turns dead.)
+    for (let j = i + 2; j < rings.length; j++) {
+      const b = rings[j];
+      if (rings[j - 1].breakBefore || b.breakBefore || rings[j - 1].dead !== a.dead || b.dead !== a.dead || b.along - a.along > piece) break;
+      const x = b.c[0] - a.c[0], y = b.c[1] - a.c[1], z = b.c[2] - a.c[2], l2 = Math.max(1e-12, x * x + y * y + z * z);
+      let off = 0;
+      for (let k = i + 1; k < j && off <= stray; k++) {
+        const { c, r } = rings[k];
+        const u = c[0] - a.c[0], v = c[1] - a.c[1], w = c[2] - a.c[2], t = Math.min(1, Math.max(0, (u * x + v * y + w * z) / l2));
+        off = Math.hypot(u - x * t, v - y * t, w - z * t) + Math.abs(r - a.r - (b.r - a.r) * t);
+      }
+      if (off > stray) break;
+      next = j;
+    }
+    i = next;
+  }
+  return kept;
+}
+
 function buildWoodPieces(
   trees: readonly GrownTree[],
   shape: TierShape,
@@ -1067,17 +1406,17 @@ function buildWoodPieces(
     const W = woodLines(tree, shape);
     // The extra supporting runs at middle distance only need two
     // vertices per ring. Preserve the existing tubes on thick limbs.
-    const ribbonBelow = shape.twig.sides === 2 ? TWIG
-      : tree.cambium?.scaffold && shape.woodFrom > 0 && shape.woodFrom < 1
-        ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.003) : 0;
+    const lean = tree.cambium ? shape.lean : undefined;
+    const ribbonBelow = shape.twig.sides === 2 ? TWIG : lean ? tree.size.height * lean.ribbon : 0;
     // A middle ribbon represents the whole fine branch. Keep it about
     // one pixel wide at a projected height of 400 px. Otherwise the
     // subpixel fade removes it while its cluster is still plainly visible.
-    const supportRadius = shape.twig.sides === 2 ? 0 : Math.min(ribbonBelow, tree.size.height * 0.0012);
-    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState) : undefined;
+    const supportRadius = lean && tree.cambium?.scaffold ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.0012) : 0;
+    const trunk = sk.radius[0] || tree.size.trunkRadius;
+    const feet = tree.cambium && shape.fitted && shape.round ? limbFeet(tree, W, (r) => sidesFor(shape, r, trunk), shape.sides[0]) : undefined;
+    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState, feet?.held) : undefined;
     const forkFrames = joins ? new Map<number, number[]>() : undefined;
     const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
-    const trunk = sk.radius[0] || tree.size.trunkRadius;
     const hf = flareHeight(tree.size, tree.buttress ?? 0);
     const ownOf = new Float64Array(sk.count).fill(0.5);
     const kidCount = new Uint16Array(sk.count);
@@ -1122,6 +1461,7 @@ function buildWoodPieces(
       const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04)) : null;
       const flared = !cambiumCollar && foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
+      const ribs = cambiumCollar ? limbRibs(sk, W.main, foot, joins) : null;
       const collarHf = cbSpec ? cbSpec.hf : hf;
       const lobe = buttSpec ? buttSpec.swell : null;
       const startAlong = W.line[chain[0]]![8];
@@ -1141,7 +1481,7 @@ function buildWoodPieces(
         return ownFrom + (own - ownFrom) * f * f * (3 - 2 * f);
       };
 
-      const parentLines = p >= 0 && shape.round ? [W.line[p], W.line[W.main[p]]].filter((l): l is Float64Array => l !== null) : [];
+      const parentLines = p >= 0 && shape.round ? [W.line[p], W.line[W.main[p]]].filter((l): l is Float64Array => !!l) : [];
       const leaving = (x: number[], rLimb: number): { n: number[]; w: number } | null => {
         let best = Infinity;
         let n: number[] = [];
@@ -1178,6 +1518,8 @@ function buildWoodPieces(
         dead: boolean;
         fork?: ForkRing;
         boundary?: { first: number; sides: number };
+        /** A ring of the limb's foot (`limbFoot`), laid as it stands. */
+        foot?: FootRing;
       }
 
       const emitChainTo = (
@@ -1201,7 +1543,29 @@ function buildWoodPieces(
         let inRibbon = false;
 
         const emitRing = (idx: number, smp: ChainSample): number => {
-          const { c, d, r, g, limb, order, along, doBlend, dead, fork, boundary } = smp;
+          const { c, d, r, g, limb, order, along, doBlend, dead, fork, boundary, foot: laid } = smp;
+          if (laid) {
+            const A = laid.at;
+            let first = -1;
+            for (let s = 0, o = 0; s < laid.sides; s++, o += FOOT_STRIDE) {
+              b.putAt(P, A[o], A[o + 1], A[o + 2]);
+              b.putAt(RADIAL, A[o + 10], A[o + 11], A[o + 12], A[o + 13]);
+              b.putAt(NORMAL, A[o + 14], A[o + 15], A[o + 16]);
+              b.putAt(LIMB, limb[0], limb[1], limb[2], v);
+              b.putAt(WOOD, A[o + 9], order, ownAt(A[o + 9]), A[o + 17]);
+              b.putAt(FRAME, A[o + 6], A[o + 7], A[o + 8]);
+              b.putAt(AXIS, A[o + 3], A[o + 4], A[o + 5]);
+              const k = b.next();
+              if (first < 0) first = k;
+            }
+            if (last >= 0) stitchInto(bands[bands.length === 1 ? 0 : bandOf(Math.max(lastR, r))], last, lastSides, first, laid.sides);
+            last = first;
+            lastSides = laid.sides;
+            lastR = r;
+            u = smp.d;
+            end = { c, d, r, attrs: { limb, order, along }, dead };
+            return first;
+          }
           if (precomputedU) {
             u = precomputedU[idx];
           } else {
@@ -1212,7 +1576,8 @@ function buildWoodPieces(
           const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
           const swells = (lobe !== null || cbSpec !== null) && h < 2.5 * collarHf;
           const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
-          const baseSides = sidesFor(shape, r, trunk) + (swells ? BUTTRESS_SIDES : 0);
+          const ribbed = ribs !== null && h > 0 && h < ribs.top;
+          const baseSides = (lean ? (r < lean.stout * tree.size.height ? LEAN_SIDES : shape.sides[0]) : sidesFor(shape, r, trunk)) + (swells || ribbed ? BUTTRESS_SIDES : 0);
           let footRingSides = baseSides;
           if (idx !== forceSeamIdx && shape.round && foot >= 0 && h <= 2.65) {
             if (useFootClose) {
@@ -1286,12 +1651,18 @@ function buildWoodPieces(
             let m = 1;
             let mA = 0;
             let mH = 0;
-            if (swells) {
+            if (swells || ribbed) {
               if (cbSpec) {
                 const theta = Math.atan2(e2, e0);
                 const h2 = e0 * e0 + e2 * e2;
                 const dthetaDa = h2 > 1e-6 ? (e0 * r2 - e2 * r0) / h2 : 0;
-                const [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                let [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                if (ribbed) {
+                  const [r, th, up] = ribs.at(theta, h);
+                  rDelta += r;
+                  drDth += th;
+                  drDh += up;
+                }
                 const rSafe = Math.max(1e-4, r);
                 const mRaw = 1 + rDelta / rSafe;
                 if (mRaw >= 0.84) {
@@ -1385,7 +1756,8 @@ function buildWoodPieces(
           const ownV = ownAt(along);
           const woodW = dead ? 4 : 1;
           let k = -1;
-          for (const side of [-RIBBON_WIDE, RIBBON_WIDE]) {
+          const wide = lean && r >= TWIG ? LIMB_RIBBON_WIDE : RIBBON_WIDE;
+          for (const side of [-wide, wide]) {
             b.putAt(P, c[0], c[1], c[2]);
             b.putAt(RADIAL, side, 0, 0, r);
             b.putAt(NORMAL, 0, 0, 0);
@@ -1420,9 +1792,10 @@ function buildWoodPieces(
             if (!inRibbon) {
               inRibbon = true;
               if (last >= 0) {
-                capTube();
+                // (Lean, its open end is a few pixels across, and its ribbon runs on out of it.)
+                if (!lean) capTube();
                 last = -1;
-                ribbonRing(end.c, end.d, smp.r, end.attrs.limb, end.attrs.order, end.attrs.along, end.dead);
+                ribbonRing(end.c, end.d, lean ? end.r : smp.r, end.attrs.limb, end.attrs.order, end.attrs.along, end.dead);
               }
             }
             ribbonRing(smp.c, smp.d, smp.r, smp.limb, smp.order, smp.along, smp.dead);
@@ -1434,8 +1807,8 @@ function buildWoodPieces(
           }
         }
         if (capEnd) {
-          if (inRibbon) ribbonTip();
-          else capTube();
+          if (!inRibbon) capTube();
+          else if (!lean) ribbonTip();
         }
       };
 
@@ -1503,6 +1876,21 @@ function buildWoodPieces(
         }
         lastKey = key;
       }
+      const tip = W.tips?.get(chain[chain.length - 1]);
+      if (tip && chainSamples.length > 0 && !chainSamples[chainSamples.length - 1].boundary) {
+        const at = chainSamples[chainSamples.length - 1];
+        for (let o = 0; o < tip.length; o += LINE_STRIDE) {
+          chainSamples.push({ ...at, breakBefore: false, c: [tip[o], tip[o + 1], tip[o + 2]], d: [tip[o + 3], tip[o + 4], tip[o + 5]], r: tip[o + 6], g: tip[o + 7], along: tip[o + 8], fork: undefined });
+        }
+      }
+
+      const stands = p >= 0 && chainSamples.length > 1 && !chainSamples[0].boundary ? feet?.of.get(j) : undefined;
+      if (stands) {
+        // (On from the foot, the tube's own rings past it.)
+        const from = chainSamples.findIndex((smp) => smp.along > stands.along - 1e-6);
+        const { limb, order, node, along, r, c } = chainSamples[from];
+        chainSamples.splice(0, from, ...stands.rings.map((foot): ChainSample => ({ node, breakBefore: false, c, d: stands.u, r, g: 0, limb, order, along, doBlend: false, dead: false, foot })));
+      }
 
       if (split && foot >= 0 && chainSamples.length > 0) {
         // Compute exact parallel-transported frame `u` across the full stem once so close/far/upper agree at the seam.
@@ -1549,7 +1937,8 @@ function buildWoodPieces(
           emitChainTo(bUpper, upperBands, chainSamples, preU, false, false, seamIdx, seamIdx, chainSamples.length - 1, true);
         }
       } else {
-        emitChainTo(bUpper, upperBands, chainSamples, null, footMesh && foot >= 0, false, -1, 0, chainSamples.length - 1, true, forkFrames?.get(p));
+        const rings = lean ? leanRings(chainSamples, lean.stray * tree.size.height, lean.piece * tree.size.height) : chainSamples;
+        emitChainTo(bUpper, upperBands, rings, null, footMesh && foot >= 0, false, -1, 0, rings.length - 1, true, forkFrames?.get(p));
       }
 
       // (Not Cambium's: its collar's ridges are its roots, and a tube laid through each came out the other side as a peg.)
@@ -1888,7 +2277,7 @@ const BOUGH_STEP = 0.62;
  * and depth; `aOffset` the sheet's own normal there (its top's side) and its kind; `aLimb` the foot of its
  * limb and its variant; `aSpine` from it to the sheet's middle line, across.
  */
-export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[], coarse = false): Pieces {
+export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[], coarse = false, near: TierShape = TIER_SHAPES[0]): Pieces {
   // (Doubles: `coverEnds` reads the sheets laid so far back, as they were worked out.)
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aLimb: 4, aSpine: 3 }, { exact: true });
   trees.forEach((tree, v) => {
@@ -1897,7 +2286,7 @@ export function sheetPieces(trees: readonly GrownTree[], kinds: readonly number[
     const { clumps: cl, skeleton: sk, grafts } = tree;
     const hasGrafts = Boolean(grafts && grafts.count > 0);
     if (kind >= 0) {
-      const lines = woodLines(tree, TIER_SHAPES[0]);
+      const lines = woodLines(tree, near);
       const covered = new Uint8Array(cl.count);
       boughSheets(b, tree, lines, kind, v, covered, coarse);
       const twigs = clumpTwigs(tree);
@@ -2449,7 +2838,7 @@ export const INSTANCED_NEIGHBOUR = 3 / 16;
 export function cardPieces(
   trees: readonly GrownTree[], perClump: number, size: number, skip?: readonly boolean[],
   fixed?: readonly (FixedCards | null)[], rises?: readonly number[], upright?: readonly boolean[],
-  sizes?: readonly number[], cambered = false, midPose?: readonly (FixedCards | null)[],
+  sizes?: readonly number[], cambered = false, midPose?: readonly (FixedCards | null)[], near: TierShape = TIER_SHAPES[0],
 ): Pieces {
   const b = new Builder({ position: 3, aDab: 4, aNormal: 4, aOffset: 4, aTangent: 4, aLimb: 4 });
   const [P, DAB, NORMAL, OFFSET, TANGENT, LIMB] = ["position", "aDab", "aNormal", "aOffset", "aTangent", "aLimb"].map((k) => b.slot(k));
@@ -2463,7 +2852,7 @@ export function cardPieces(
     const { clumps: cl, skeleton: sk } = tree;
     const wl = windLimbs(sk);
     const twigs = clumpTwigs(tree);
-    const lines = woodLines(tree, TIER_SHAPES[0]);
+    const lines = woodLines(tree, near);
     const pads = Math.min(1, Math.max(0, tree.habit?.pads ?? 0));
     const detail = fixed?.[v]?.close;
     const closeSites: { node: number; root: number[]; tangent: number[]; canopy: number[]; depth: number; limb: number[]; key: number }[] = [];

@@ -141,7 +141,7 @@ export function createBiomePostPipeline(
   camera: THREE.PerspectiveCamera,
   initial?: Partial<BiomePostDetail>,
 ): BiomePostPipeline {
-  const settings: BiomePostDetail = resolvePostDetail(biomeDetailForPreset("balanced").post, initial);
+  const settings: BiomePostDetail = resolvePostDetail(biomeDetailForPreset("high").post, initial);
 
   const uExposure = uniform(1.0);
   const uAoStrength = uniform(settings.ao ? settings.aoStrength : 0.0);

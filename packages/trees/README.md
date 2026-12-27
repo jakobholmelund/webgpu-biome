@@ -45,6 +45,10 @@ trees.update(renderer, camera, timeSeconds);
   distance. In the lab's grove, 1609 pixels flickering over a dozen frames
   became 191 (scattered edge pixels), and the near plane no longer matters.
   `update` says so once on the console if it is not.
+- **Its canvas should be opaque** (`alpha: false`). A twig thinner than a dot
+  is drawn a dot wide and that much see-through; on a canvas that keeps its
+  alpha, which is three's default, the page behind shows through it, and thin
+  wood and the edges of leaves stand pale before the crown.
 - **A tree on the ground** is a place and the four numbers a survey
   measures of it: height, crown radius, the height of its crown's base, its
   trunk's radius (all optional; left out, they are its species'). A yaw and
@@ -326,6 +330,14 @@ replaces them.
 | `sculpted` | soft lumpy clay discs, and sprigs of two or three leaves on the tops of its lobes | the lobes as clay balls, each dab a small ball on its lobe |
 | `real` | leaf cards set in the crown, each a spray of the species' leaves; a conifer's boughs as sheets carrying its sprays | as the sun gives it, with light through the leaves |
 
+**Leaves before their twigs.** A `stylized` dab is a flat picture of a ball
+of leaves. Drawn at the ball's middle, it let every twig in the ball's near
+half show over its leaves, and the crown of a big gum was crossed by bare
+dark wires. So it is drawn at the ball's near side (`DAB_FRONT`), along the
+line of sight: in the picture its leaves stand where they stood and are as
+big as they were, before their own twigs and still behind a limb that runs
+outside them. Its shadow falls from its middle.
+
 **Lobes.** The painterly and sculpted looks light a crown as a painter does,
 as a handful of masses before any leaf. Each crown's clumps are gathered
 into lobes (`lobes.ts`: k-means, about half the crown's mean radius each,
@@ -575,6 +587,7 @@ fan and queen palms' crown base), and a host has only the specimen's.
 | Leyland cypress | *× Cuprocyparis leylandii* | a dense narrow column-cone to the ground | great-britain, california | 20 | 3.2 | 0.5 |
 | Bigleaf maple | *Acer macrophyllum* | a broad round crown on a short stout trunk, very large deeply lobed leaves | pacific-northwest | 18 | 9 | 2.9 |
 | Pacific madrone | *Arbutus menziesii* | leaning and crooked, smooth cinnamon-red boughs over a dark plated foot, evergreen | pacific-northwest, california | 14 | 6.4 | 2.4 |
+| Grey willow | *Salix cinerea* | a low broad dome on many stems that sweep up from one wide foot, no trunk, a young one leafy to the ground, dull grey-green and pale beneath | great-britain, france, netherlands, denmark | 3.6 | 2.7 | 0.12 |
 
 The oak's, the Scots pine's, the spruce's, the Aleppo pine's and the stone
 pine's proportions (crown reach and base for height) and outlines are
@@ -956,6 +969,42 @@ const oak = growCambiumTree(species, size, seed, undefined, { ideal: 1 });
   boughs the natural tree had not.
 - The gallery shows it: `/lab/gallery.html?growth=cambium&ideal=1&look=painterly`.
 
+## How a Cambium tree divides
+
+The simulation decides where a tree's limbs go, where its leaves are and how thick its trunk is. The
+wood between the main limbs and the leaves is then laid anew (`src/cambium/ramify.ts`), so that it
+divides as a bare tree does in winter: step by step, each branch giving off smaller ones all along
+it that lean the way it grows, and getting thinner at every one.
+
+- **What stays.** The stems, the plan's main limbs, the leaves (nine sprays in ten keep theirs within
+  16 cm of where they grew), the strands of a tree that hangs, the boughs and the side shoots on them of
+  spruces, firs, larches and the like, and dead stubs.
+- **What is laid.** A branch to the spray farthest from any wood, then to the next: the first come out
+  long and the later spring from them. Each leaves the wood there is where it costs it least: close by,
+  at the species' own angle (38 to 66 degrees) from the way its limb grows, from wood that has grown
+  outward to there and not back in, past the trunk or round it, not where others leave already, not
+  straight down to leaves that do not hang, and sooner from thin wood than from thick. A few leaves left
+  at the end of a long bare branch are then laid again from nearer wood, where there is any.
+- **What is put right on a limb.** A fold back on itself is drawn straight. An arm that leaves its limb
+  backward leaves it nearer the stem instead, and a limb ends where it swings back on itself: the rest
+  of it is a branch of its own, or goes, and other wood comes to its leaves. Thick wood bends round,
+  not square. A tree that weeps keeps its arches.
+- **How thick it is.** By the sprays a branch bears, as the tree's own stem thickens with them. One that
+  reaches far and bears little is slender but no wire, and none ends in a blunt stub.
+- **The tree as it grew**, before this step, is `cambiumTreeAsGrown` in `src/cambium.ts`: for tests and
+  tools, not for drawing. `finishCambiumTree`
+  takes it the rest of the way. A game that fits a tree to a survey moves its limbs between the two, so that the
+  branches are laid where the limbs and leaves end up.
+- It has no option: it is part of `growCambiumTree` and `growCambiumGrove`, for a natural tree and an
+  ideal one, and a seed gives the same tree every time.
+- **Trees baked before it have to be baked again.** It raised `CAMBIUM_GROWTH_RECIPE` to 7. The recipe
+  is part of the key of every tree that is cooked or kept, so a tree of recipe 6 is not drawn where one
+  of recipe 7 is asked for. A host that takes its collisions from the baked wood changes the library,
+  the baked trees and the collisions in one step.
+
+What it is held to, with the photographs and the measures, is in
+[docs/CAMBIUM_BENCHMARK.md](docs/CAMBIUM_BENCHMARK.md).
+
 ## Thinning mature Cambium trees
 
 Pass `targetWoodNodes` to `growCambiumTree` or to a member of
@@ -1014,6 +1063,18 @@ const trees = createTrees({ look: "real", growthModel: "cambium", species, cooke
   gives back the same bytes in some hundredths of a second (it passes a plain pack through). A
   mature oak with its meshes is 14.5 MB, 5.0 gzipped and 3.9 squeezed. In memory it is as large
   as ever. `tools/cook-trees.mjs --squeeze` writes one.
+
+## Trees for other programs
+
+A baked shape can be written as a `.glb` for Blender, Godot, Unity, Unreal or plain three.js: bark, leaves on cards, four
+levels of detail from 80,000 triangles to 8, and the numbers a wind shader needs.
+
+```sh
+node tools/export-glb.mjs forest.ctrees --shape 0 --out oak.glb
+```
+
+`exportTreeGlb(grown, species, options)` does the same from code. Palms cannot be exported.
+[docs/EXPORT.md](docs/EXPORT.md) has the options, what is in a file, and what has been tested in which program.
 
 ## Comparing foliage across growers
 
@@ -1301,6 +1362,12 @@ upper crowns to Rautiainen's exponents.
 - **Stochastic vertical bark tiling (`detail.stochasticBark`)**: breaks periodic tile seams along tall trunks in the `real` look (live boolean toggle, `true` by default).
 - **Two-tier GPU wind (`detail.windMode`, `TreesOptions.maxBones`)**: `"skeleton"` (default) promotes trees within `34..42 m` to 3D `SO(3)` bone rigs (`maxBones` `64` default, `1..256`) while mid/far and distant near trees use a compact `V × 4` coupled spring pass (`treeAmbientWindStep`); `"sway"` runs the ambient spring only; `"off"` disables wind compute and vertex evaluation.
 - **Distance-tiered near feet (`detail.footDetailDist`)**: near trees within `footDetailDist` (`35` m default) draw 128-sided contoured `TreeFoot` bases below `2.55 m` (`trees-foot-close`), while more distant near trees draw sparse 20-sided / 12-sided bases (`trees-foot-far`); `0` forces sparse feet everywhere.
+- **Detailed twigs' reach (`detail.twigReach`)**: a wood with many Cambium trees in reach can let their detailed twigs give way to plain ones sooner, `0.05` to `1` (default `1`: at 58 to 84 m). Twigs within 12 m, trees without leaves and the shadow pass keep their own. In `webgpu-biome`'s woodland meadow (950 trees, 1600x900, M3 Max) `0.7` takes a frame of 23.4 ms down to 19.8, and `0.45` one of 11.2 ms at the `low` level to 7.5.
+- **Twigs outside the picture (`detail.twigTrim`)**: `"view"` (default) leaves out, one by one, the twigs that stand outside the picture, of trees that reach into it: under a crown that is most of them. `"all"` does so for mirrors and shadows as well, for a host that draws each of those with the very camera it gives `update()`; `"off"` leaves out whole trees alone.
+- **Fewer twigs far off (`TreesOptions.sparseTwigs`)**: two more steps for a Cambium tree. From 22 to 36 m (nearer with `twigReach`), and in shadows, half the leaves, each 1.4 times as long and wide, and no wood; and under `detail.farPx` three in ten of the last step's, with the area of them all. Made at load from a tree's own twigs, so an older `.ctrees` has them too.
+- **Photographed bark past the near trees (`TreesOptions.midBark`)**: a Cambium tree's plainer wood keeps the photograph's colour, without its relief, and a far tree keeps its trunk and thick limbs in place of one upright stroke. A trunk then looks the same at every step, so `detail.nearPx` can be two to four times as tall, which is where the time is saved.
+- **Pictures gathered over several frames (`TreesOptions.temporal`)**: for a host with temporal anti-aliasing or upscaling. The pattern of dots by which one step hands over to the next is another each frame, and comes out as an even mix; without it a pale trunk shows the pattern as speckles.
+- **A smaller picture (`trees.update(renderer, camera, time, auxiliary, pictureHeight)`)**: a host that draws fewer dots than the page has, and scales them up, gives the height it draws at, and every step is chosen for that.
 - **Physically based atmosphere (`createAtmosphere`) & biome scatterer (`scatterTrees`, `createGpuScatter`)**: Rayleigh + Mie + ozone Sky-View LUT and height-integrated aerial perspective wired into `world.air`, plus deterministic CPU and WebGPU compute biome scattering. Every SOTA technique can also be toggled or tuned live in the Tree Lab (`Techniques (SOTA)` panel, `Hills` scene, and URL parameters).
   tree in view on the list of the tier its size in the picture calls for:
   near (all its wood, down to the twigs, and three dabs to a clump of
@@ -1328,7 +1395,14 @@ upper crowns to Rautiainen's exponents.
   is a ribbon turned to the eye, two vertices a ring, as wide as a round
   twig and lit as one (see *What the wood costs*). A limb starts inside its parent and bends out of it,
   flaring where it leaves (its collar); a fork starts back along its
-  parent, and the two part as one divides. Where a limb leaves, its
+  parent, and the two part as one divides. In the realistic look a Cambium
+  tree's limb of 3 cm and more in radius has a foot instead
+  (`limbFoot.ts`): its first rings lie on the surface of the wood it leaves,
+  whatever its shape there, and rise off it in a hollow sweep; and a trunk
+  that ends in its limbs opens into them and closes over between them. (The
+  drawn looks paint bark along each limb right to its end, and keep the
+  collar, which flares into that wood; only a trunk's end has none, for
+  there the limbs start inside it as in the realistic look.) Where a limb leaves, its
   surface is lit and furrowed as its parent's is, easing to its own: two
   tubes meet in a crease, and lit as one they read as one wood. A trunk
   stands on four to six buttresses, gone by breast height, and every end
@@ -1527,9 +1601,17 @@ spoil). Where the owner gave a picture again at 2048 pixels, that one is used.
   at two sizes, and a foot's own colour lightens up the stem as it gives way,
   so a birch's foot is black and rough at the ground and greys into white
   plates, not a black sock. A birch's white tile has black diamond fissures
-  laid into it by the build (`fissures`), where the picture had none. Twigs
-  stay a twig's dark grey-brown. Only the near tier's wood wears the
-  photographs; further off the bark is drawn as before, in the colours they
+  laid into it by the build (`fissures`), where the picture had none. A thin
+  branch keeps its own tree's bark, smoother, and a fifth darker at its
+  thinnest (`scans.ts` `twigOf`): one near
+  black served every species on wood up to 22 cm across, and a beech's or an
+  oak's thin branches stood before its pale limbs like wires. A species whose
+  thin branches have another colour says so (`twigColor`, `twigCm`): a
+  birch's are a dark purple brown under its white, until they are some 8 cm
+  through. The drawn looks (stylized, painterly, sculpted) keep the near
+  black: before their flat, dark leaves pale branches stand out like white
+  sticks. Only the
+  near tier's wood wears the photographs; further off the bark is drawn as before, in the colours they
   have close to (a foot's, an upper bark's), so a pine's copper does not go
   grey-brown as it passes from near to mid.
 - **Leaves** are a sheet of single leaves a species wears, cut from a scan
@@ -1860,7 +1942,20 @@ above), so none is left out for that. So:
   and half way to its sides at its edges, so it is lit as a round twig. Where
   a tube thins into a twig it is closed with its tip and the ribbon starts
   there; a ribbon ends in a point. A twig's rings come every 20 degrees of
-  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes.
+  its turning, not 14 (`TierShape.twig`). A mid tree's wood is still tubes,
+  but for a Cambium tree's thinner limbs.
+- **A Cambium tree's mid wood is lean** (`TierShape.lean`, `leanRings`). It is
+  grown with a node every few decimetres, and each had its ring, a pixel or
+  two from the next: some 3,000 triangles a tree in a mixed wood, three times
+  another grower's. A limb now keeps the fewest of its own rings that hold
+  both its sides within 0.0014 of the tree's height of where all of them put
+  it (under a pixel on a tree 640 tall), no two further apart than a fifth of
+  that height. Limbs under 0.006 of it in radius are ribbons, thicker ones
+  tubes of five sides, and of seven from 0.014. Every branch is still drawn:
+  one left out shows on a bare tree. That leaves about 1,100 of the 3,000.
+  Of a thin branch the last twentieth of the height is left off, as leaves
+  hide it; where none would, it is drawn on until it is among them
+  (`outToLeaves`).
 - **The near wood is in bands by thickness** (`WOOD_BANDS`: 16 mm and up,
   6 to 16, under 6, as grown), each variant's triangles laid out thickest
   first and its vertices in the order they are first used. The cull pass puts

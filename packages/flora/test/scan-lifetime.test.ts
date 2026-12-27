@@ -47,8 +47,10 @@ const scanDisposals = (size = FLORA_SCAN_CELL) =>
 
 const species = [FLORA_SPECIES.ladyFern];
 const fernCells = floraCellsForSpecies(species);
-const expectedFetches = fernCells.length * 2;
-const make = () => createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species });
+// (A fern also has a picture sheet of its own: three files, colour, relief and cover.)
+const FERN_SHEET_FILES = 3;
+const expectedFetches = fernCells.length * 2 + FERN_SHEET_FILES;
+const make = () => createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true });
 
 test("two flora sets share one pair of scan DataArrayTextures, disposed once, with the last", async () => {
   assert.notEqual(FLORA_SCAN_CELL, FLORA_ATLAS_CELL, "full scan layers and procedural layers differ in size");
@@ -56,7 +58,7 @@ test("two flora sets share one pair of scan DataArrayTextures, disposed once, wi
   const b = make();
   assert.equal(await a.ready, true);
   assert.equal(await b.ready, true);
-  assert.equal(fetches, expectedFetches, `only the ${fernCells.length} needed cell pairs are fetched once for both`);
+  assert.equal(fetches, expectedFetches, `only the ${fernCells.length} needed cell pairs and the fern sheet are fetched once for both`);
   assert.equal(floraScanAtlasesInUse(), 2);
   a.dispose();
   assert.equal(floraScanAtlasesInUse(), 1);
@@ -66,6 +68,10 @@ test("two flora sets share one pair of scan DataArrayTextures, disposed once, wi
   const shared = scanDisposals();
   assert.equal(shared.length, 2, "both scan arrays disposed with the last set");
   assert.equal((shared[0][0].image as { depth?: number }).depth, fernCells.length);
+  // The ferns' sheets are shared and let go in the same way.
+  await new Promise((r) => setTimeout(r));
+  const sheets = [...disposals.entries()].filter(([t]) => t.name.startsWith("fern-sheet-"));
+  assert.deepEqual(sheets.map(([t]) => t.name).sort(), ["fern-sheet-albedo", "fern-sheet-relief"]);
   // No texture, placeholders included, is disposed twice.
   for (const [t, n] of disposals) assert.equal(n, 1, `${t.constructor.name} ${t.image?.width}x${t.image?.height} disposed ${n} times`);
   b.dispose(); // twice is harmless
@@ -99,8 +105,8 @@ test("a set disposed before its scans arrive holds nothing afterwards, beside a 
 
 test("scans: \"half\" shares 128x128 DataArrayTextures without extra fetches and disposes cleanly", async () => {
   disposals.clear();
-  const h1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, scans: "half" });
-  const h2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, scans: "half" });
+  const h1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true, scans: "half" });
+  const h2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, photographed: true, scans: "half" });
   assert.equal(await h1.ready, true);
   assert.equal(await h2.ready, true);
   assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");
@@ -118,8 +124,8 @@ test("scans: \"half\" shares 128x128 DataArrayTextures without extra fetches and
 
 test("quality: \"hero\" and quality: \"high\" share \"full\" 256x256 DataArrayTextures without extra fetches and dispose cleanly", async () => {
   disposals.clear();
-  const k1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, quality: "high" });
-  const k2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, quality: "hero" });
+  const k1 = createFlora({ instances: packFlora([{ x: 0, z: 0, species: 0 }], species), species, photographed: true, quality: "high" });
+  const k2 = createFlora({ instances: packFlora([{ x: 1, z: 0, species: 0 }], species), species, photographed: true, quality: "hero" });
   assert.equal(await k1.ready, true);
   assert.equal(await k2.ready, true);
   assert.equal(fetches, expectedFetches, "cached cell blobs reused without extra network fetches");

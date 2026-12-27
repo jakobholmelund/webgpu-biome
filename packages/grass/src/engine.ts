@@ -1287,6 +1287,8 @@ export function createGrass(options: GrassOptions): Grass {
   const uTransTuftA = uniform(new THREE.Vector4(transitions.tuftStart, transitions.tuftFull, transitions.tuftMinDist, transitions.unseenTufts));
   /** tuftWidthScale, tuftMinWidth, tuftWidenMax, tuftShadeMatch. */
   const uTransTuftB = uniform(new THREE.Vector4(transitions.tuftWidthScale, transitions.tuftMinWidth, transitions.tuftWidenMax, transitions.tuftShadeMatch));
+  /** `transitions.tuftShare`. */
+  const uTuftShare = uniform(transitions.tuftShare);
   /** tuftsToGroundStart, tuftsToGroundEnd, horizonStart, horizonEnd. */
   const uTransTuftC = uniform(new THREE.Vector4(transitions.tuftsToGroundStart, transitions.tuftsToGroundEnd, transitions.horizonStart, transitions.horizonEnd));
   /** groundShadeLift, groundDetailTo, groundGrainTo, edgeRamp. */
@@ -1319,7 +1321,7 @@ export function createGrass(options: GrassOptions): Grass {
     const [from, to] = typeof range === "number" ? [float(range * 0.3), float(range * 0.8)] : [range.x, range.y];
     const baseKept = float(1).sub(smoothstep(from, to, dist).mul(0.55))
       .mul(mix(float(1.0), float(0.45), smoothstep(float(18), float(38), dist)))
-      .mul(heightShare());
+      .mul(heightShare()).mul(uTuftShare);
     const ridgeBoost = mix(float(1), float(1.45), float(1).sub(smoothstep(float(0.08), float(0.45), cosView)));
     const overheadThin = mix(float(1), float(0.42), smoothstep(float(0.65), float(0.95), cosView).mul(smoothstep(float(6), float(18), dist)));
     return clamp(baseKept.mul(mix(float(1), ridgeBoost.mul(overheadThin), uDistCull.z)), float(0.04), float(1));
@@ -5721,7 +5723,8 @@ export function createGrass(options: GrassOptions): Grass {
             chosen.assign(chosen.lessThan(0).and(pick.lessThan(upTo)).select(at(ids), chosen));
           });
           const aliveBase = step(here.species, float(MAX_SPECIES - 0.5)).mul(step(float(0), chosen)).mul(step(float(0.12), here.edge));
-          const alive = (here.density ? aliveBase.mul(smoothstep(float(0.18), float(0.45), clamp(here.density, float(0), float(1)))) : aliveBase).toVar();
+          // (Where the grass thins out a flower stands whole or not at all: `key` below is a number, and half of one is another flower's.)
+          const alive = (here.density ? aliveBase.mul(step(moved(53.3).add(1e-3), smoothstep(float(0.18), float(0.45), clamp(here.density, float(0), float(1))))) : aliveBase).toVar();
           const f = int(max(chosen, float(0)));
           // How tall it stands: its own height, some more and some less; and in grass as tall as it or taller,
           // drawn up towards the light by as much as two fifths again, and no more: a short flower in long
@@ -6386,6 +6389,7 @@ export function createGrass(options: GrassOptions): Grass {
       uTransTuftA.value.set(tr.tuftStart, tuftFull, tr.tuftMinDist, tr.unseenTufts);
       uTransTuftB.value.set(tr.tuftWidthScale, tr.tuftMinWidth, tr.tuftWidenMax, tr.tuftShadeMatch);
       uTransTuftC.value.set(tr.tuftsToGroundStart, tgEnd, tr.horizonStart, hEnd);
+      uTuftShare.value = tr.tuftShare;
       uTransGround.value.set(tr.groundShadeLift, tr.groundDetailTo, tr.groundGrainTo, tr.edgeRamp);
       uTransRelief.value.set(Math.round(tr.groundMarch), tr.groundShadow, tr.groundGraze);
       uEdgeBlendScale.value = tr.edgeBlendScale;

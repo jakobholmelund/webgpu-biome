@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   ALL_SPECIES, decodeCambiumDna as decode, encodeCambiumDna as encode, growCambiumTree, simulateCambiumTree,
 } from "../src/index.ts";
+import { cambiumTreeAsGrown } from "../src/cambium.ts";
 import { MAX_RECRUITS, competeForLight, recruitCrown } from "../src/cambium/recruit.ts";
 import { countBoughForks } from "../tools/boughs.mjs";
 import { variantFor } from "../tools/calibration/metrics.mjs";
@@ -94,7 +95,8 @@ test("fine recruitment preserves all 66 substantial forks in a planned crown", (
     scaffoldSideBranching:1,scaffoldLoadResponse:.94,crownRecruitment:1});
   for (const seed of [96137,242117,559411]) {
     const v = variantFor(sp,seed);
-    const tree = growCambiumTree({...sp,dna},v.size,v.seed);
+    // (As grown: the wood laid after it, src/cambium/ramify.ts, thins a limb to what it bears.)
+    const {tree} = cambiumTreeAsGrown({...sp,dna},v.size,v.seed);
     assert.equal(countBoughForks(tree).substantialForks,66);
   }
 });

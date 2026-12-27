@@ -19,4 +19,7 @@ test("ASSETS.md names every shipped picture, says how it may be used, and gives 
   assert.ok(sources.length > 0, "the table names its sources");
   const prompts = md.slice(md.indexOf("## Prompts"));
   for (const s of sources) assert.match(prompts, new RegExp(`- \`${s}\` \\([^)]*\\): "[^"]{200,}"`), `${s} has no whole prompt`);
+  const herbs = new Set([...md.matchAll(/`raw\/(herb_[a-z_]+)\.jpg`/g)].map((m) => m[1]));
+  assert.ok(herbs.size > 30, "the herbs' table names its sources");
+  for (const s of herbs) assert.match(prompts, new RegExp(`- \`${s}\` \\([^)]*\\): "[^"]{200,}"`), `${s} has no whole prompt`);
 });

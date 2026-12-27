@@ -454,6 +454,7 @@ async function start() {
   transitionsPanel.add(grass.transitions, "tuftWidthScale", 0.8, 5, 0.1).name("tuft width (x leaf)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "tuftMinWidth", 1000, 0, 12, "min tuft width (mm)", 1).onChange(save);
   transitionsPanel.add(grass.transitions, "tuftWidenMax", 1, 4.5, 0.1).name("max far tuft widen (x)").onChange(save);
+  transitionsPanel.add(grass.transitions, "tuftShare", 0.15, 1, 0.05).name("far tufts drawn (share)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "tuftShadeMatch", 100, 0, 100, "near tuft shade match (%)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "tuftsToGroundStart", 100, 15, 98, "tufts to ground start (%)").onChange(save);
   shownAs(transitionsPanel, grass.transitions, "tuftsToGroundEnd", 100, 20, 100, "tufts to ground end (%)").onChange(save);

@@ -214,7 +214,8 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 2000);
   flora.update(renderer, cam, 1.25);
 
-  assert.equal(capturedComputes.length, 3, "expected unified flora-reset, flora-cull, and flora-wind compute passes");
+  // (The foxglove is one of these species and is drawn by the herb layer, which has two passes and a mesh of its own.)
+  assert.equal(capturedComputes.length, 5, "expected unified flora-reset, flora-cull, and flora-wind compute passes, and the herb layer's two");
   for (const [idx, comp] of capturedComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, renderer) as unknown as {
       compute: THREE.Node;
@@ -227,7 +228,7 @@ test("all 7 createFlora archetype compute & render WGSL shaders compile and obey
     assert.ok(stor <= 8, `flora compute[${idx}] binds ${stor} storage buffers (> 8)`);
   }
 
-  assert.equal(flora.object.children.length, 2, "expected unified flora-cutout and flora-solid meshes");
+  assert.equal(flora.object.children.length, 3, "expected unified flora-cutout and flora-solid meshes, and the herbs'");
   for (const child of flora.object.children) {
     const mesh = child as THREE.Mesh;
     const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {

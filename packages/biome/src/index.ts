@@ -1,6 +1,7 @@
 // Public API for `webgpu-biome`. Both `lab/` and external hosts import strictly from here.
 
 export {
+  BIOME_PRESET_ALIASES,
   BIOME_QUALITY_PRESETS,
   type BiomeCbtDetail,
   type BiomeClusterDetail,
@@ -9,6 +10,7 @@ export {
   type BiomeGrassDetail,
   type BiomePipelineModes,
   type BiomePostDetail,
+  type BiomeQualityLevel,
   type BiomeQualityPreset,
   type BiomeVsmDetail,
   CBT_DEBUG_MODES,
@@ -33,6 +35,7 @@ export {
   VSM_DYNAMIC_MODES,
   type VsmDynamicMode,
   biomeDetailForPreset,
+  biomeQualityLevel,
   cbtDetailForTier,
   resolveBiomeDetail,
   resolveCbtDetail,
@@ -249,6 +252,39 @@ export {
   clearBiomeFloorCaches,
   makePlaceholderBiomeFloorScans,
 } from "./floor-scans.ts";
+export { GROUND_LAYERS, type GroundLay, type GroundLayer, type GroundScans, type GroundThere, layGrounds, loadGroundScans } from "./ground-scans.ts";
+export { GROUND_KINDS, type GroundKind } from "./ground-maker/field.ts";
+export type {
+  BitsFall,
+  BladesFall,
+  FillFall,
+  GroundBed,
+  GroundFall,
+  GroundPatch,
+  GroundPaving,
+  GroundRecipe,
+  LeavesFall,
+  MossFall,
+  NeedlesFall,
+  PressFall,
+  RootsFall,
+  Span,
+  SticksFall,
+  StonesFall,
+} from "./ground-maker/recipe.ts";
+export { GROUND_RECIPES, type GroundRecipeId } from "./ground-maker/recipes.ts";
+export { FALLEN_LEAVES, type FallenLeaf, type FallenLeafName } from "./ground-maker/leaves.ts";
+export { type FloorOptions, floorUnder } from "./ground-maker/under.ts";
+export { type GroundMaker, type GroundMakerOptions, type OrderOptions, createGroundMaker } from "./ground-maker/maker.ts";
+export { type GroundPictures, type MakeOptions, growGround, makeGround, picturesOf } from "./ground-maker/make.ts";
+export { type CutLevel, type GroundCut, type GroundPicture, type GroundTile, cutSheet, tileOf } from "./ground-maker/cuts.ts";
+export { GROUND_BITS, pictureUrls } from "./ground-maker/addresses.ts";
+export { type GroundPictureUrls, fetchPictures } from "./ground-maker/pictures.ts";
+export { type PhotoOptions, groundFromPhoto } from "./ground-maker/photo.ts";
+export { type FinishOptions, type GroundScan, type PackedGround, packLayer } from "./ground-maker/finish.ts";
+export { type GroundRelief, type GroundSeen, type GroundTextures, groundTextures, seeGround } from "./ground-maker/textures.ts";
+export { type GroundFile, type GroundGlbOptions, groundGlb, groundMaps, zipOf } from "./ground-maker/export.ts";
+export { type GroundLitter, type GroundLitterOptions, type LitterLies, createGroundLitter } from "./ground-litter.ts";
 export { type BiomeHorizon, createBiomeHorizon } from "./horizon.ts";
 export { type BiomeLitter, type BiomeLitterCounts, type CreateBiomeLitterOptions, createBiomeLitter } from "./litter.ts";
 export { type BiomeParticles, createBiomeParticles } from "./particles.ts";
@@ -260,6 +296,8 @@ export { type BiomeWind, type UnderstoryWindShelterSample, type WindForce, type 
 export {
   ATMOS_CONSTANTS,
   CLOUD_FORMATIONS,
+  SKY_HDR_GAIN,
+  mixSkyPresets,
   type CloudFormationId,
   type CloudFormationSpec,
   type DistantForestEnv,
@@ -321,6 +359,8 @@ export {
   Layer1TileAtlas,
   type MacroSample,
   type MacroWorldConfig,
+  type MountainRange,
+  type MountainRangeOptions,
   PROVINCE_IDS,
   PROVINCES,
   type ProvinceAnchor,
@@ -335,6 +375,7 @@ export {
   buildGorgeSkylineTable,
   buildHeroGorgeCliffAssemblies,
   buildHeroGorgeRiverRibbon,
+  computeBeerShadowBasis,
   computeSunDirection,
   createEndlessMicroDetail,
   createEndlessTerrainClipmap,
@@ -355,7 +396,9 @@ export {
   planHeroGorgeRiverBoulders,
   queryHeroGorgeFlightCorridor,
   queryHeroGorgeRiver,
+  raiseRange,
   sampleMacroField,
+  sampleSkyViewLutTsl,
   selectBiomeCloudState,
   solveHeroGorgeDemCpu,
   unpackHeroGorgeVoxelBundle,
@@ -363,7 +406,7 @@ export {
 // The libraries' types that biome's own options and results name, so a host that installs only
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
-export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions } from "webgpu-trees";
+export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions, TwigTrim } from "webgpu-trees";
 export type { Grass, GrassDistance, GrassMap, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, FloraSpecies, TurfSuppressionGrid } from "webgpu-flora";

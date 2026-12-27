@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Studio · Biome</title>
+    <meta name="description" content="Turn a tree, a plant or a rock round, change its shape, its size and its day of the year, and take it home as a .glb." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome studio" />
+    <meta property="og:description" content="Turn a tree, a plant or a rock round, change its shape, its size and its day of the year, and take it home as a .glb." />
+    <meta property="og:url" content="https://biome.graphics/studio" />
+    <meta property="og:image" content="https://biome.graphics/share/trees.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/maker.css" />
+    <style>
+      #levels { display: grid; gap: 2px; margin: 12px 0 0; padding: 0; border: 0; }
+      #levels label { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+      #levels input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+      #levels output { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+      #levels:empty { display: none; }
+      #grow { width: 100%; margin: 6px 0 2px; }
+      #credit { font-size: 12px; margin-top: 14px; }
+      .card { background-size: cover; }
+      #light .check { min-height: 38px; }
+      #light .check input { width: 20px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" aria-label="The thing from near by. Drag to walk round it, scroll to come closer, drag with the right button to move along."></canvas>
+    <div id="foot">
+      <fieldset id="kinds" class="pick" aria-label="What is shown"></fieldset>
+      <div id="light">
+        <label>Sun <input id="high" type="range" min="4" max="80" step="1" value="38" aria-label="How high the sun stands" /></label>
+        <label>From <input id="turn" type="range" min="0" max="360" step="1" value="238" aria-label="Where the sun shines from" /></label>
+        <label id="windy">Wind <input id="wind" type="range" min="0" max="1" step="0.01" value="0" aria-label="How hard the wind blows" /></label>
+        <label id="scale" class="check"><input id="person" type="checkbox" />A person beside it</label>
+      </div>
+    </div>
+    <section id="change" class="pane" aria-label="This thing">
+      <div id="head">
+        <h2 id="name">Starting</h2>
+        <p id="about" role="status"></p>
+        <fieldset id="levels" aria-label="Level of detail"></fieldset>
+      </div>
+      <div class="scroll">
+        <div class="pair"><button id="glb" class="button main" type="button" disabled>Model, .glb</button><button id="zip" class="button main" type="button" disabled>All levels, .zip</button></div>
+        <div id="knobs"></div>
+        <p id="credit" hidden></p>
+      </div>
+    </section>
+    <section id="shelf" class="pane" aria-label="What there is">
+      <h1>Studio</h1>
+      <nav class="also"><a href="./ground.html">Make a ground</a><a href="./grove.html">Walk among them</a></nav>
+      <fieldset id="from" class="pick" aria-label="Kind">
+        <label><input type="radio" name="from" value="tree" checked /><span>Trees</span></label>
+        <label><input type="radio" name="from" value="plant" /><span>Plants</span></label>
+        <label><input type="radio" name="from" value="rock" /><span>Rocks</span></label>
+      </fieldset>
+      <div id="things" class="scroll"></div>
+    </section>
+    <div id="wrong" role="alert" hidden></div>
+    <script type="module" src="./lab/studio.ts"></script>
+  </body>
+</html>

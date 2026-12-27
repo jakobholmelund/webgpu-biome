@@ -7,6 +7,7 @@ import * as THREE from "three/webgpu";
 import { float, vec3 } from "three/tsl";
 import {
   ALL_FLORA_SPECIES,
+  HERB_FLORA_SPECIES,
   FLORA_SPECIES,
   FLORA_STRIDE,
   courseFlora,
@@ -92,15 +93,19 @@ function meshWgsl(group: THREE.Group, renderer: THREE.WebGPURenderer): Map<strin
   return out;
 }
 
-test("flora uses 3 unified compute passes and 2 render meshes within WebGPU limits", () => {
+// (A set with a species that has a `habit` has the herbs' own two passes and one mesh besides; one without has neither.)
+for (const herbs of [true, false]) test(`flora ${herbs ? "with herbs uses 5 compute passes and 3" : "uses 3 unified compute passes and 2"} render meshes within WebGPU limits`, () => {
+  // (Every shipped species in one set: were they ever more than there is room for, `createFlora` would say so.)
+  const all = herbs ? [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES] : ALL_FLORA_SPECIES.filter((s) => !s.habit);
+  if (herbs) assert.deepEqual(all.map((s) => s.id).sort(), Object.keys(FLORA_SPECIES).sort());
   const renderer = makeMockRenderer();
   const instances = packFlora(
-    ALL_FLORA_SPECIES.map((s, i) => ({ x: i * 2, z: -10, species: s })),
-    ALL_FLORA_SPECIES,
+    all.map((s, i) => ({ x: i * 2, z: -10, species: s })),
+    all,
   );
   const flora = createFlora({
     instances,
-    species: ALL_FLORA_SPECIES,
+    species: all,
     scans: false,
     world: {
       height: () => ({ height: float(0), normal: vec3(0, 1, 0) }),
@@ -109,7 +114,7 @@ test("flora uses 3 unified compute passes and 2 render meshes within WebGPU limi
   });
 
   const passes = (flora as unknown as Record<symbol, () => Record<string, THREE.Node>>)[FLORA_PASSES]();
-  assert.deepEqual(Object.keys(passes).sort(), ["cull", "reset", "wind"]);
+  assert.deepEqual(Object.keys(passes).sort(), herbs ? ["cull", "herbCull", "herbReset", "reset", "wind"] : ["cull", "reset", "wind"]);
   for (const [name, node] of Object.entries(passes)) {
     const wgsl = computeWgsl(node, renderer);
     const stor = (wgsl.match(/var<storage/g) || []).length;
@@ -118,7 +123,7 @@ test("flora uses 3 unified compute passes and 2 render meshes within WebGPU limi
   }
 
   const meshes = meshWgsl(flora.object, renderer);
-  assert.deepEqual([...meshes.keys()].sort(), ["flora-cutout", "flora-solid"]);
+  assert.deepEqual([...meshes.keys()].sort(), herbs ? ["flora-cutout", "flora-herbs", "flora-solid"] : ["flora-cutout", "flora-solid"]);
   for (const [name, info] of meshes) {
     assert.ok(info.vAttrs <= 8, `${name} binds ${info.vAttrs} vertex attributes`);
     assert.ok(info.vStor <= 8 && info.fStor <= 8, `${name} exceeds 8 storage buffers`);

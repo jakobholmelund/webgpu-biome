@@ -229,3 +229,6 @@ bases trimmed into a pineapple shape".
 | bigleaf-maple-ages-bare | Bigleaf maple (*Acer macrophyllum*) | winter, leafless sapling to mature lineup |
 | pacific-madrone | Pacific madrone (*Arbutus menziesii*) | made 2026-12-25 with Nano Banana 3 in Antigravity |
 | pacific-madrone-ages | Pacific madrone (*Arbutus menziesii*) | sapling to mature lineup |
+| grey-willow | Grey willow (*Salix cinerea*) | made 2026-12-27 with Nano Banana 3 via `agy` |
+| grey-willow-bare | Grey willow (*Salix cinerea*) | winter, leafless; tee only, made 2026-12-27 with Nano Banana 3 via `agy` |
+| leyland-cypress | Leyland cypress (*× Cuprocyparis leylandii*) | evergreen 4 views, made 2026-12-27 with Nano Banana 3 via `agy` |

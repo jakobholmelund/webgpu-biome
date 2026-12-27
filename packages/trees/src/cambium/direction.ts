@@ -257,7 +257,7 @@ export function escapeHeading(
     direction: child.direction,
     radius: Math.min(radius, child.radius) + allowance(Math.min(radius, child.radius)),
   }));
-  const near = (a: Point, b: Point, pad: number) => wood.index.near(a, b, pad + cap).filter(s => !related(s));
+  const near = (a: Point, b: Point, pad: number) => wood.index.near(a, b, pad + cap, 0).filter(s => !related(s));
   const obstacle = (a: Point, b: Point, r: number) => field.hasObstacles &&
     (field.obstacleForce(...b).blocked || field.obstacleShapes?.some(o =>
       o.kind === "block" && hitsObstacle(a, b, Math.max(0.08, r), o)));

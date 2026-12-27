@@ -32,28 +32,14 @@ export function clumpsOfSprays(t: TwigInstances, sk: Skeleton, grown: Clumps, { 
     area[i] = t.scale[i] * t.scale[i];
   }
   // Starts: each the spray farthest from those before it, so the crown's rim and its small masses have theirs.
-  const least = new Float32Array(n).fill(Infinity), seeds: number[] = [];
-  let next = 0;
-  for (let i = 1; i < n; i++) if (py[i] > py[next]) next = i;
-  let width = 1;
-  for (let k = 0; k < want; k++) {
-    seeds.push(next);
-    const s = next;
-    let far = -1;
-    for (let i = 0; i < n; i++) {
-      const d = (px[i] - px[s]) ** 2 + (py[i] - py[s]) ** 2 + (pz[i] - pz[s]) ** 2;
-      if (d < least[i]) least[i] = d;
-      if (least[i] > far) [far, next] = [least[i], i];
-    }
-    width = Math.sqrt(far);
-  }
+  const { seeds, width } = apart(px, py, pz, want);
   const turn = (FACES * Math.max(width, 0.05)) ** 2;
   const c = seeds.map((i) => [px[i], py[i], pz[i], t.lobeNx[i], t.lobeNy[i], t.lobeNz[i]]);
   const of = new Int32Array(n), sum = new Float64Array(want * 11);
   for (let round = 0; ; round++) {
     // (Each clump by the cube it is in: a spray looks only at those near it.)
-    const cube = Math.max(0.1, 1.6 * width), cubes = new Map<string, number[]>();
-    const at = (x: number, y: number, z: number) => `${Math.floor(x / cube)},${Math.floor(y / cube)},${Math.floor(z / cube)}`;
+    const cube = Math.max(0.1, 1.6 * width), cubes = new Map<number, number[]>();
+    const at = (x: number, y: number, z: number) => ((Math.floor(x / cube) + 65536) * 131072 + Math.floor(y / cube) + 65536) * 131072 + Math.floor(z / cube) + 65536;
     c.forEach((m, k) => { const key = at(m[0], m[1], m[2]), list = cubes.get(key); if (list) list.push(k); else cubes.set(key, [k]); });
     sum.fill(0);
     for (let i = 0; i < n; i++) {
@@ -117,6 +103,53 @@ export function clumpsOfSprays(t: TwigInstances, sk: Skeleton, grown: Clumps, { 
   });
   if (billows > 1) billow(out, billows);
   return out;
+}
+
+/**
+ * `want` of these points, the highest first and then each time the one farthest from those before it (of two as far,
+ * the first in their list), and how far off the last look found the farthest left (`width`). The points stand in cubes,
+ * each with its farthest: a new start is no nearer to those in most of them than what they have.
+ */
+function apart(px: Float32Array, py: Float32Array, pz: Float32Array, want: number): { seeds: number[]; width: number } {
+  const n = px.length, least = new Float32Array(n).fill(Infinity), seeds: number[] = [];
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  [px, py, pz].forEach((p, k) => { for (let i = 0; i < n; i++) { low[k] = Math.min(low[k], p[i]); high[k] = Math.max(high[k], p[i]); } });
+  const side = Math.max(1e-6, Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 12), cubes = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const key = (Math.floor((px[i] - low[0]) / side) * 16 + Math.floor((py[i] - low[1]) / side)) * 16 + Math.floor((pz[i] - low[2]) / side), at = cubes.get(key);
+    if (at) at.push(i);
+    else cubes.set(key, [i]);
+  }
+  /** A cube's points in their order, the box they fill, and the farthest of them. */
+  const held = [...cubes.values()].map((of) => {
+    const box = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+    for (const i of of) [px, py, pz].forEach((p, k) => { box[2 * k] = Math.min(box[2 * k], p[i]); box[2 * k + 1] = Math.max(box[2 * k + 1], p[i]); });
+    return { of, box, far: Infinity, first: of[0] };
+  });
+  const beyond = (v: number, a: number, b: number) => (v < a ? a - v : v > b ? v - b : 0);
+  let next = 0, width = 1;
+  for (let i = 1; i < n; i++) if (py[i] > py[next]) next = i;
+  for (let k = 0; k < want; k++) {
+    seeds.push(next);
+    const x = px[next], y = py[next], z = pz[next];
+    let far = -1, at = 0;
+    for (const h of held) {
+      const { of, box } = h, dx = beyond(x, box[0], box[1]), dy = beyond(y, box[2], box[3]), dz = beyond(z, box[4], box[5]);
+      // (With room for the rounding of what is kept.)
+      if ((dx * dx + dy * dy + dz * dz) * (1 - 1e-6) <= h.far) {
+        h.far = -1;
+        for (const i of of) {
+          const d = (px[i] - x) ** 2 + (py[i] - y) ** 2 + (pz[i] - z) ** 2;
+          if (d < least[i]) least[i] = d;
+          if (least[i] > h.far) [h.far, h.first] = [least[i], i];
+        }
+      }
+      if (h.far > far || (h.far === far && h.first < at)) [far, at] = [h.far, h.first];
+    }
+    next = at;
+    width = Math.sqrt(far);
+  }
+  return { seeds, width };
 }
 
 /** Turn the clumps of each of the crown's great masses to face out of it, and draw in those that stand out of its round skin. (None is pushed out: that broke the crown's outline.) */

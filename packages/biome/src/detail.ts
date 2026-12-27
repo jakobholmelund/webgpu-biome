@@ -13,6 +13,7 @@ import {
   FAR_MODES,
   OCCLUSION_MODES,
   type TreeDetail,
+  TWIG_TRIMS,
   WIND_MODES,
   checkDetail,
 } from "webgpu-trees";
@@ -125,8 +126,19 @@ export function cbtDetailForTier(tier: CbtQualityTier): BiomeCbtDetail {
 
 export const DEFAULT_CBT_DETAIL: BiomeCbtDetail = cbtDetailForTier("high");
 
-export const BIOME_QUALITY_PRESETS = ["ultra", "balanced", "fast"] as const;
-export type BiomeQualityPreset = (typeof BIOME_QUALITY_PRESETS)[number];
+/** The four levels, dearest first: a card with power to spare, a strong laptop or desktop, a light laptop, a weak one. */
+export const BIOME_QUALITY_PRESETS = ["ultra", "high", "medium", "low"] as const;
+export type BiomeQualityLevel = (typeof BIOME_QUALITY_PRESETS)[number];
+/** What two of them were called while there were three. Both names are still taken, and `preset` then holds the one asked for. */
+export const BIOME_PRESET_ALIASES = { balanced: "high", fast: "low" } as const satisfies Readonly<Record<string, BiomeQualityLevel>>;
+export type BiomeQualityPreset = BiomeQualityLevel | keyof typeof BIOME_PRESET_ALIASES;
+
+/** The level a preset's name stands for, old names included; undefined for any other word. */
+export function biomeQualityLevel(name: unknown): BiomeQualityLevel | undefined {
+  if (typeof name !== "string") return undefined;
+  if (Object.prototype.hasOwnProperty.call(BIOME_PRESET_ALIASES, name)) return BIOME_PRESET_ALIASES[name as keyof typeof BIOME_PRESET_ALIASES];
+  return BIOME_QUALITY_PRESETS.find((level) => level === name);
+}
 
 export const TERRAIN_MODES = ["standard", "standard+pom", "cbt"] as const;
 export type TerrainMode = (typeof TERRAIN_MODES)[number];
@@ -268,9 +280,10 @@ function derivePipelineModes(cbt: BiomeCbtDetail, clusters: BiomeClusterDetail, 
   return { terrain, rocks, shadows, post: postMode };
 }
 
-/** Canonical preset defaults for `ultra`, `balanced`, and `fast` LOD, culling & post tiers. */
+/** Canonical preset defaults for the `ultra`, `high`, `medium` and `low` LOD, culling & post tiers (and `balanced` and `fast`, the old names of `high` and `low`). */
 export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
-  if (preset === "ultra") {
+  const level = biomeQualityLevel(preset);
+  if (level === "ultra") {
     return {
       preset: "ultra",
       modes: { terrain: "cbt", rocks: "clusters", shadows: "vsm", post: "cinematic" },
@@ -316,9 +329,55 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
       },
     };
   }
-  if (preset === "fast") {
+  if (level === "medium") {
     return {
-      preset: "fast",
+      preset,
+      modes: { terrain: "cbt", rocks: "instanced", shadows: "vsm", post: "filmic" },
+      trees: {
+        ...DEFAULT_DETAIL,
+        nearPx: 330,
+        farPx: 92,
+        impostorPx: 48,
+        band: 0.18,
+        range: 2600,
+        occlusion: "depth",
+        windMode: "sway",
+        twigReach: 0.6,
+      },
+      grass: {
+        amount: 0.75,
+        tufts: true,
+        fineLeaves: true,
+        leafShadows: false,
+        distance: { ...DEFAULT_DISTANCE },
+        transitions: { ...DEFAULT_TRANSITIONS, reachScale: 0.78, tuftShare: 0.6, heightThinFrom: 2.6, heightThinLeast: 0.2 },
+      },
+      flora: { rangeScale: 0.8, densityScale: 0.8, frustumCull: true, minScreenPx: 1.1, lodDistance: 17 },
+      rocks: { rangeScale: 0.85, densityScale: 0.9, frustumCull: true, minScreenPx: 1.2, depthPrepass: false, lodDistance: 44 },
+      clusters: { ...DEFAULT_CLUSTER_DETAIL, enabled: false, tau: 1.4, shadowErrorTexels: 1.9 },
+      cbt: cbtDetailForTier("low"),
+      vsm: { ...DEFAULT_VSM_DETAIL, enabled: true, dynamicMode: "static", maxDirtyPagesPerFrame: 16 },
+      post: {
+        enabled: true,
+        toneMapping: "neutral",
+        autoExposure: true,
+        ao: false,
+        aoStrength: 0,
+        contactShadows: false,
+        bloom: 0,
+        godRays: 0,
+        planarReflections: false,
+        nearShadows: true,
+        groundPom: false,
+        horizon: true,
+        particles: 0.1,
+        taa: false,
+      },
+    };
+  }
+  if (level === "low") {
+    return {
+      preset,
       modes: { terrain: "standard", rocks: "instanced", shadows: "baked", post: "filmic" },
       trees: {
         ...DEFAULT_DETAIL,
@@ -332,6 +391,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         stochasticBark: false,
         windMode: "sway",
         footDetailDist: 0,
+        twigReach: 0.4,
       },
       grass: {
         amount: 0.55,
@@ -339,7 +399,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
         fineLeaves: true,
         leafShadows: false,
         distance: { ...DEFAULT_DISTANCE, horizonLod: false, hexGround: false, windSheen: false },
-        transitions: { ...DEFAULT_TRANSITIONS, reachScale: 0.72, heightThinFrom: 2.0, heightThinLeast: 0.2 },
+        transitions: { ...DEFAULT_TRANSITIONS, reachScale: 0.72, tuftShare: 0.5, heightThinFrom: 2.0, heightThinLeast: 0.2 },
       },
       flora: { rangeScale: 0.62, densityScale: 0.6, frustumCull: true, minScreenPx: 1.6, lodDistance: 14 },
       rocks: { rangeScale: 0.7, densityScale: 0.75, frustumCull: true, minScreenPx: 1.8, depthPrepass: false, lodDistance: 34 },
@@ -365,7 +425,7 @@ export function biomeDetailForPreset(preset: BiomeQualityPreset): BiomeDetail {
     };
   }
   return {
-    preset: "balanced",
+    preset: level ? preset : "high",
     modes: { terrain: "cbt", rocks: "instanced", shadows: "vsm", post: "filmic" },
     trees: {
       ...DEFAULT_DETAIL,
@@ -424,6 +484,8 @@ function resolveTreeDetail(base: TreeDetail, patch?: Partial<TreeDetail>): TreeD
     stochasticBark: patch?.stochasticBark !== undefined ? Boolean(patch.stochasticBark) : base.stochasticBark,
     windMode: patch?.windMode && WIND_MODES.includes(patch.windMode) ? patch.windMode : base.windMode,
     footDetailDist: clampNum(patch?.footDetailDist, base.footDetailDist, 0, 500),
+    twigReach: clampNum(patch?.twigReach, base.twigReach, 0.05, 1),
+    twigTrim: patch?.twigTrim && TWIG_TRIMS.includes(patch.twigTrim) ? patch.twigTrim : base.twigTrim,
   };
   merged.farPx = Math.min(merged.farPx, Math.max(8, merged.nearPx - 4));
   merged.impostorPx = Math.min(merged.impostorPx, Math.max(4, Math.floor(merged.farPx * 0.8)));
@@ -483,7 +545,7 @@ export function resolveVsmDetail(
 }
 
 export function resolvePostDetail(
-  base: BiomePostDetail = biomeDetailForPreset("balanced").post,
+  base: BiomePostDetail = biomeDetailForPreset("high").post,
   patch?: Partial<BiomePostDetail>,
 ): BiomePostDetail {
   return {
@@ -506,7 +568,7 @@ export function resolvePostDetail(
 
 /** Merge and clamp a `BiomeDetail` configuration from a preset name or partial nested overrides. */
 export function resolveBiomeDetail(
-  base: BiomeDetail = biomeDetailForPreset("balanced"),
+  base: BiomeDetail = biomeDetailForPreset("high"),
   patch?: BiomeQualityPreset | BiomeDetailPatch,
 ): BiomeDetail {
   if (!patch) {
@@ -540,12 +602,10 @@ export function resolveBiomeDetail(
   }
 
   if (typeof patch === "string") {
-    return biomeDetailForPreset(BIOME_QUALITY_PRESETS.includes(patch) ? patch : "balanced");
+    return biomeDetailForPreset(biomeQualityLevel(patch) ? patch : "high");
   }
 
-  const isExplicitPreset = Boolean(
-    patch.preset && patch.preset !== "custom" && BIOME_QUALITY_PRESETS.includes(patch.preset),
-  );
+  const isExplicitPreset = biomeQualityLevel(patch.preset) !== undefined;
   const start = isExplicitPreset
     ? biomeDetailForPreset(patch.preset as BiomeQualityPreset)
     : resolveBiomeDetail(base);

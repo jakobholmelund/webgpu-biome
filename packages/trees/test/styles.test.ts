@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { dabPieces, TIER_SHAPES } from "../src/geometry.ts";
 import { growTree } from "../src/grow.ts";
 import { crownLobes, lobeCount, withLobes } from "../src/lobes.ts";
-import { MARK_CELL, PAINTERLY_COLS, PAINTERLY_ROWS, SCULPTED_COLS, SCULPTED_ROWS, painterlyAtlasPixels, sculptedAtlasPixels } from "../src/marks.ts";
+import { MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTERLY_ROWS, SCULPTED_COLS, SCULPTED_ROWS, painterlyAtlasPixels, sculptedAtlasPixels } from "../src/marks.ts";
 import { LEAF_KIND_ROWS, STARTER_SPECIES } from "../src/species.ts";
 import { DEFAULT_STYLE, LOOK_LOBES, LOOK_STYLES, REAL_STYLE, STYLE_RANGES, TREE_LOOKS, checkStyle } from "../src/styles.ts";
 
@@ -127,6 +127,16 @@ test("the sculpted atlas: three discs nearly flat in tone, and a sprig", () => {
 
 test("the atlases are the same every time", () => {
   assert.deepEqual(painterlyAtlasPixels().data, painterlyAtlasPixels().data);
+});
+
+test("the painterly atlas draws only the kinds asked for, each as in the whole", () => {
+  const whole = painterlyAtlasPixels(), row = whole.width * MARK_CELL * 4;
+  const some = painterlyAtlasPixels(["frond", "small"]);
+  MARK_KINDS.forEach((kind, k) => {
+    const got = some.data.subarray(k * row, (k + 1) * row);
+    if (kind === "frond" || kind === "small") assert.deepEqual(got, whole.data.subarray(k * row, (k + 1) * row), kind);
+    else assert.ok(got.every((v) => v === 0), kind);
+  });
 });
 
 test("a crown's lobes: a few, round all its clumps, and every dab told its own", () => {
