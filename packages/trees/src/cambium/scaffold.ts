@@ -222,6 +222,9 @@ function ovalCrown(nodes: ScaffoldNode[], amount: number, leanX: number, leanZ: 
   }
 }
 
+/** From this `crownDomeTaper` on, a shrub's round crown is drawn in to a dome, all the way at 1. */
+const DRAWN_IN_FROM = 0.82;
+
 /** Where up a narrow crown is widest, and its width at its foot and its top beside that. */
 const OVAL_WIDEST = 0.5, OVAL_FOOT = 0.35, OVAL_TOP = 0.6;
 
@@ -1433,12 +1436,19 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     const spread = width * (1 - 0.32 * Math.min(1, Math.pow(1.7 / Math.max(0.5, crownScale), 1.5)));
     // The dome: widest a third of the way up from its lowest shoots, which leave the foot at `lowerLimbAngleDeg`.
     const low = clamp(spread / Math.tan(clamp(dna.lowerLimbAngleDeg, 25, 89) * Math.PI / 180), 0.03, 0.6);
-    const middle = low + 0.34 * (1 - low), top = 0.97;
+    // Above that a half ellipse, or, on a crown that is a dome through and through (the last of `crownDomeTaper`),
+    // widest lower and drawn in to the top.
+    const drawnIn = clamp(((dna.crownDomeTaper ?? 0) - DRAWN_IN_FROM) / (1 - DRAWN_IN_FROM), 0, 1);
+    const middle = low + mix(0.34, 0.16, drawnIn) * (1 - low), top = 0.97;
     const cosLow = (low - middle) / (top - middle);
+    const wideAt = (c: number): number => {
+      const round = Math.max(0, 1 - c * c);
+      return spread * (c > 0 && drawnIn > 0 ? Math.pow(round, 0.5 + 0.9 * drawnIn) : Math.sqrt(round));
+    };
     const bearing = r.range(0, TAU);
     const aims = Array.from({ length: stems }, (_, s): Point => {
       const y = mix(low, top, 1 - (s + 0.5) / stems), c = (y - middle) / (top - middle);
-      const reach = spread * Math.sqrt(Math.max(0, 1 - c * c));
+      const reach = wideAt(c);
       const az = bearing + s * GOLDEN_ANGLE + r.range(-0.3, 0.3);
       const l = Math.hypot(reach, y);
       return [reach * Math.cos(az) / l, y / l, reach * Math.sin(az) / l];
@@ -1460,7 +1470,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     for (let i = 0; i < count; i++) {
       const c = clamp(1 - (1 - cosLow) * (i + r.range(0.1, 0.9)) / count, cosLow, 1);
       const az = spin + i * GOLDEN_ANGLE + r.range(-0.35, 0.35);
-      const out = spread * Math.sqrt(Math.max(0, 1 - c * c)), y = middle + c * (top - middle);
+      const out = wideAt(c), y = middle + c * (top - middle);
       const l = Math.hypot(out, y), way: Point = [out * Math.cos(az) / l, y / l, out * Math.sin(az) / l];
       let best = -2, own = 0;
       for (let s = 0; s < stems; s++) {
@@ -1489,6 +1499,14 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         Math.max(lift + 0.02 * crownScale, mix(from[1], middleOf[1], share) + run * 0.32 * archFactor * (1 - share)),
         mix(from[2], middleOf[2], share) + bend * Math.sin(side),
       ];
+      // Or it sets out low and turns up on its way, as a stem does that has lain over and looked for the light.
+      if (dna.boughSwoop) {
+        const dx = middleOf[0] - from[0], dz = middleOf[2] - from[2], flat = Math.hypot(dx, dz) || 1, far = Math.hypot(flat, middleOf[1] - from[1]) || 1;
+        const sag = run * 0.5 * dna.boughSwoop * (1 - share) / (1 + depth), rise = (middleOf[1] - from[1]) / far;
+        fork[0] += sag * rise * dx / flat;
+        fork[1] = Math.max(lift + 0.02 * crownScale, fork[1] - sag * flat / far);
+        fork[2] += sag * rise * dz / flat;
+      }
       const node = branch(parent, fork, order, continuation, radius, radius * 0.95, order === 0 ? "leader" : "bough", false);
       // Parted across the way its shoots are spread the widest, as seen from the fork.
       const ways = shoots.map((p) => {
