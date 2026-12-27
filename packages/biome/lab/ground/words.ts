@@ -14,7 +14,7 @@ export const SHELVES: readonly (readonly [name: string, ids: readonly GroundReci
 
 const LEAVES: Readonly<Record<FallenLeafName, string>> = {
   hazel: "Hazel", beech: "Beech", oak: "Oak", redOak: "Red oak", maple: "Maple", norMaple: "Norway maple", sycMaple: "Sycamore maple", bigleafMaple: "Bigleaf maple", birch: "Birch", aspen: "Aspen", lime: "Lime", hornbeam: "Hornbeam",
-  alder: "Alder", redAlder: "Red alder", blackPoplar: "Black poplar", deltoid: "Cottonwood", whiteWillow: "White willow", crackWillow: "Crack willow", willow: "Willow", londonPlane: "Plane", sycamore: "California sycamore", sweetgum: "Sweetgum",
+  alder: "Alder", redAlder: "Red alder", blackPoplar: "Black poplar", deltoid: "Cottonwood", whiteWillow: "White willow", crackWillow: "Crack willow", greyWillow: "Grey willow", willow: "Willow", londonPlane: "Plane", sycamore: "California sycamore", sweetgum: "Sweetgum",
   sweetChestnut: "Sweet chestnut", magnolia: "Magnolia", holmOak: "Holm oak", liveOak: "Live oak", madrone: "Madrone", poplar: "Poplar", ash: "Ash", rowan: "Rowan", hawthorn: "Hawthorn", blackthorn: "Blackthorn", elder: "Elder", elliptic: "Shrub",
   seaBuckthorn: "Sea buckthorn", redCedarSpray: "Red cedar", cypress: "Cypress", leylandSpray: "Leyland cypress", tropic: "Rainforest", eucalyptus: "Eucalyptus",
 };

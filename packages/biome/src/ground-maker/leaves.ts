@@ -42,6 +42,7 @@ export const FALLEN_LEAVES = {
   whiteWillow: { long: [0.06, 0.1], tones: ["#c2ab57", "#a89350", "#8c7a49", "#cfc07d"], curl: [0, 0.4], veins: 14 },
   crackWillow: { long: [0.09, 0.14], tones: ["#bca350", "#a28a47", "#857043", "#cbb873"], curl: [0, 0.4], veins: 16 },
   willow: { long: [0.08, 0.13], tones: ["#c4a84c", "#ab9047", "#8b7541", "#d2bf73"], curl: [0, 0.4], veins: 16 },
+  greyWillow: { long: [0.03, 0.075], tones: ["#7a6640", "#695536", "#8c7d55", "#54432c"], curl: [0, 0.45], veins: 9, as: "elliptic" },
   londonPlane: { long: [0.13, 0.21], tones: ["#a87c43", "#bb9355", "#8d6638", "#c7a56b"], curl: [0.05, 0.45] },
   sycamore: { long: [0.14, 0.23], tones: ["#a97e47", "#bb9458", "#8f6a3d", "#c8a871"], curl: [0.05, 0.45] },
   sweetgum: { long: [0.09, 0.14], tones: ["#a5321f", "#c25a26", "#7d2a33", "#d98f33"], curl: [0, 0.35] },

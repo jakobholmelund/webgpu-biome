@@ -35,7 +35,7 @@ const SHEDS: Readonly<Record<string, Sheds>> = {
   Hawthorn: { leaf: "hawthorn", moss: 0.08 }, Blackthorn: { moss: 0.05 }, "Sea buckthorn": { leaf: "seaBuckthorn", soil: "sand" },
   "Silver birch": { few: [["bark", [4], [0.02, 0.06], 4, { high: 0.35, as: "wood" }]], moss: 0.2 },
   "Black alder": { few: [cones([4], 0.012, 0.022, 26)], soil: "peat", moss: 0.12 }, "Red alder": { few: [cones([4], 0.013, 0.024, 24)], moss: 0.35 },
-  "Small-leaved lime": {}, Hornbeam: {}, Aspen: { moss: 0.08 }, "Weeping willow": { soil: "peat" }, "White willow": { soil: "peat" }, "Crack willow": { soil: "peat" },
+  "Small-leaved lime": {}, Hornbeam: {}, Aspen: { moss: 0.08 }, "Weeping willow": { soil: "peat" }, "White willow": { soil: "peat" }, "Crack willow": { soil: "peat" }, "Grey willow": { leaf: "greyWillow", soil: "peat", moss: 0.15 },
   Eucalyptus: { few: [["bark", [3, 5, 6], [0.03, 0.12], 14, { high: 0.14, as: "wood", tint: "#c8a88f" }]], soil: "red" },
   "Pacific madrone": { few: [["bark", [0, 1, 2], [0.015, 0.05], 22, { high: 0.1, as: "wood", tint: "#d98a63" }]], moss: 0.1 },
   "Southern magnolia": { few: [cones([1], 0.05, 0.09, 1.6, { tint: "#a8937f" })] },
