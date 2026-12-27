@@ -5,7 +5,7 @@
 //
 //   node tools/cook-front.mjs [--only pond,trees] [--keep <folder>] [--raw <folder>]
 //
-// --keep holds Vite's and Chrome's caches from one run to the next, --raw keeps the pictures as they were taken.
+// --keep holds Vite's cache from one run to the next, --raw keeps the pictures as they were taken.
 // Needs `avifenc` (libavif) and `magick` (ImageMagick).
 
 import { execFileSync } from "node:child_process";
