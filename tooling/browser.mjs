@@ -16,6 +16,9 @@
 //   - Pages draw at most 30 frames a second. Chrome's own limit is off, because it stops frames while the
 //     display sleeps; without another limit one page takes a whole core or more.
 //
+// A check with several pages at once (two players, a phone and a big screen) takes one place for all of them with
+// `openBrowser`, which speaks the DevTools protocol itself.
+//
 // Each page has its own storage (a browser context), which goes when the check ends or dies. The line, the
 // limit and Chrome belong to a keeper process (browser-keeper.mjs) that the first check starts.
 
@@ -175,6 +178,130 @@ function limitFrames(fps) {
 }
 
 /**
+ * One place in line, and with it the shared Chrome as far as this check may use it: any number of pages, each made
+ * with the DevTools protocol's own commands. `openPage` below is simpler, for a check with one page.
+ *
+ *   const { cdp, listen, close } = await openBrowser({ name: "rooms" });
+ *   const { browserContextId } = await cdp("Target.createBrowserContext"); // storage of its own
+ *   const { targetId } = await cdp("Target.createTarget", { url: "about:blank", browserContextId });
+ *   const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+ *   await cdp("Page.navigate", { url }, sessionId);
+ *
+ * A page attached to draws at most `fps` frames a second and never counts as one behind the others; one made with no
+ * context named gets one of this check's own. `listen(fn)` hands over every event as it comes. All of it goes when
+ * the check closes, ends or dies.
+ *
+ * - `hideScrollbars`: what `--hide-scrollbars` did, for these pages alone.
+ * - The rest is as for `openPage`.
+ */
+export async function openBrowser({
+  name = process.argv[1]?.split("/").pop() ?? "check",
+  fps = 30,
+  alone = false,
+  vsync = false,
+  headed = false,
+  hideScrollbars = false,
+  args = [],
+  minutes = 15,
+} = {}) {
+  let ws;
+  let lost = null;
+  const pending = new Map();
+  const fail = (err) => {
+    lost ??= err;
+    for (const p of pending.values()) p.reject(lost);
+    pending.clear();
+    ws?.close();
+  };
+  const place = await takePlace({ name, alone, vsync, headed, args, minutes }, fail);
+  const listeners = new Set();
+  const contexts = new Set();
+  let ids = 0;
+  const command = (method, params = {}, sessionId) =>
+    new Promise((res, rej) => {
+      if (lost) return rej(lost);
+      const id = ++ids;
+      pending.set(id, { resolve: res, reject: rej });
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  const newContext = async (params = {}) => {
+    const made = await command("Target.createBrowserContext", { ...params, disposeOnDetach: true });
+    contexts.add(made.browserContextId);
+    return made;
+  };
+  let ownContext = null;
+
+  try {
+    ws = new WebSocket(place.wsUrl);
+    await new Promise((res, rej) => {
+      ws.addEventListener("open", res, { once: true });
+      ws.addEventListener("error", () => rej(new Error("Cannot reach the shared Chrome")), { once: true });
+    });
+  } catch (err) {
+    ws?.close();
+    place.release();
+    throw err;
+  }
+  ws.addEventListener("close", () => fail(new Error("The shared Chrome closed the connection")));
+  ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (!msg.id) {
+      for (const fn of listeners) fn(msg);
+      return;
+    }
+    const p = pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+    else p.resolve(msg.result);
+  });
+
+  /** Sends a DevTools command: to the browser, or to the page whose `sessionId` is given. */
+  const cdp = async (method, params = {}, sessionId) => {
+    if (method === "Browser.close" || method === "Browser.crash") throw new Error(`${method}: this Chrome is shared; use close()`);
+    if (method === "Target.createBrowserContext") return newContext(params);
+    if (method === "Target.createTarget") {
+      const browserContextId = params.browserContextId ?? (await (ownContext ??= newContext())).browserContextId;
+      return command(method, { ...params, browserContextId, newWindow: true });
+    }
+    const result = await command(method, params, sessionId);
+    if (method === "Target.attachToTarget") {
+      await Promise.all([
+        command("Page.enable", {}, result.sessionId),
+        // (Every tab is the one in front, however many there are: none is throttled or told it is hidden.)
+        command("Emulation.setFocusEmulationEnabled", { enabled: true }, result.sessionId),
+        ...(hideScrollbars ? [command("Emulation.setScrollbarsHidden", { hidden: true }, result.sessionId)] : []),
+        ...(fps > 0 && !vsync ? [command("Page.addScriptToEvaluateOnNewDocument", { source: `(${limitFrames})(${Number(fps)})`, runImmediately: true }, result.sessionId)] : []),
+      ]);
+    }
+    return result;
+  };
+
+  let closed = false;
+  return {
+    cdp,
+    /** Calls `fn` with every event (`{ method, params, sessionId }`), until the function it returns is called. */
+    listen(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    /** Which Chrome this is, as `Browser.getVersion` gives it. */
+    version: place.version,
+    /** Gives the browser up: every command waiting or still to come fails with `err`. */
+    fail,
+    async close() {
+      if (closed) return;
+      closed = true;
+      // (The tabs go before the place does, so the next check does not share the card with them.)
+      if (!lost) await Promise.race([Promise.all([...contexts].map((browserContextId) => command("Target.disposeBrowserContext", { browserContextId }).catch(() => {}))), sleep(3000)]);
+      lost ??= new Error("The page is closed");
+      ws.close();
+      place.release();
+    },
+  };
+}
+
+/**
  * A clean tab, once there is a place for it.
  *
  * - `name`: what the others in line are told is running.
@@ -198,58 +325,19 @@ export async function openPage({
   args = [],
   minutes = 15,
 } = {}) {
-  let ws;
-  let lost = null;
-  const pending = new Map();
-  const fail = (err) => {
-    lost ??= err;
-    for (const p of pending.values()) p.reject(lost);
-    pending.clear();
-    ws?.close();
-  };
-  const place = await takePlace({ name, alone, vsync, headed, args, minutes }, fail);
-
+  const browser = await openBrowser({ name, fps, alone, vsync, headed, args, minutes });
+  const { cdp } = browser;
   const listeners = new Map();
   const errors = [];
-  let contextId;
   try {
-    ws = new WebSocket(place.wsUrl);
-    await new Promise((res, rej) => {
-      ws.addEventListener("open", res, { once: true });
-      ws.addEventListener("error", () => rej(new Error("Cannot reach the shared Chrome")), { once: true });
+    browser.listen(({ method, params, sessionId: from }) => {
+      for (const fn of listeners.get(method) ?? []) fn(params, from);
     });
-    ws.addEventListener("close", () => fail(new Error("The shared Chrome closed the connection")));
-
-    let ids = 0;
-    const command = (method, params, sessionId) =>
-      new Promise((res, rej) => {
-        if (lost) return rej(lost);
-        const id = ++ids;
-        pending.set(id, { resolve: res, reject: rej });
-        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-      });
-    const emit = (method, params, sessionId) => {
-      for (const fn of listeners.get(method) ?? []) fn(params, sessionId);
-    };
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (!msg.id) return emit(msg.method, msg.params, msg.sessionId);
-      const p = pending.get(msg.id);
-      if (!p) return;
-      pending.delete(msg.id);
-      if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
-      else p.resolve(msg.result);
-    });
-
-    ({ browserContextId: contextId } = await command("Target.createBrowserContext", { disposeOnDetach: true }));
-    const { targetId } = await command("Target.createTarget", { url: "about:blank", browserContextId: contextId, newWindow: true, width, height });
-    const { sessionId } = await command("Target.attachToTarget", { targetId, flatten: true });
+    const { targetId } = await cdp("Target.createTarget", { url: "about:blank", width, height });
+    const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
 
     /** Sends a DevTools command to the page, or to another session if one is named. */
-    const send = (method, params = {}, to = sessionId) => {
-      if (method === "Browser.close" || method === "Browser.crash") throw new Error(`${method}: this Chrome is shared; use close()`);
-      return command(method, params, to);
-    };
+    const send = (method, params = {}, to = sessionId) => cdp(method, params, to);
     const on = (method, fn) => {
       if (!listeners.has(method)) listeners.set(method, new Set());
       listeners.get(method).add(fn);
@@ -268,18 +356,14 @@ export async function openPage({
       if (from === sessionId && p.entry?.level === "error") errors.push(`log.error: ${p.entry.text}`);
     });
     on("Inspector.targetCrashed", (_p, from) => {
-      if (from === sessionId) fail(new Error("The page crashed"));
+      if (from === sessionId) browser.fail(new Error("The page crashed"));
     });
 
     await Promise.all([
-      send("Page.enable"),
       send("Runtime.enable"),
       send("Log.enable"),
       send("Inspector.enable"),
       send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false }),
-      // (Every tab is the one in front, however many there are: none is throttled or told it is hidden.)
-      send("Emulation.setFocusEmulationEnabled", { enabled: true }),
-      ...(fps > 0 && !vsync ? [send("Page.addScriptToEvaluateOnNewDocument", { source: `(${limitFrames})(${Number(fps)})`, runImmediately: true })] : []),
     ]);
 
     /** Runs the body of an async function in the page and returns what it returns. */
@@ -307,31 +391,21 @@ export async function openPage({
       }
     };
 
-    let closed = false;
     return {
       sessionId,
       targetId,
       /** Which Chrome this is, as `Browser.getVersion` gives it. */
-      browserVersion: place.version,
+      browserVersion: browser.version,
       /** Exceptions, `console.error` and logged errors of the page that is open. */
       errors,
       send,
       on,
       evalJs,
       navigate,
-      async close() {
-        if (closed) return;
-        closed = true;
-        // (The tab goes before the place does, so the next check does not share the card with it.)
-        if (!lost) await Promise.race([command("Target.disposeBrowserContext", { browserContextId: contextId }).catch(() => {}), sleep(3000)]);
-        lost ??= new Error("The page is closed");
-        ws.close();
-        place.release();
-      },
+      close: () => browser.close(),
     };
   } catch (err) {
-    ws?.close();
-    place.release();
+    await browser.close();
     throw err;
   }
 }

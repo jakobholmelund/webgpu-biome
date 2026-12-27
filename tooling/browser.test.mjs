@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const dir = mkdtempSync(join(tmpdir(), "gck-"));
 Object.assign(process.env, { GPU_CHECK_DIR: dir, GPU_CHECK_SLOTS: "2", GPU_CHECK_IDLE_S: "3" });
-const { openPage } = await import("./browser.mjs");
+const { openBrowser, openPage } = await import("./browser.mjs");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (WebGPU is only there on a secure page, which about:blank is not and this address is.)
@@ -71,10 +71,45 @@ test("two checks share one Chrome, apart and at 30 frames a second", async () =>
     a.send("Runtime.evaluate", { expression: "console.error('from a')" });
     await sleep(200);
     assert.deepEqual([a.errors, b.errors], [["console.error: from a"], []]);
-    assert.throws(() => a.send("Browser.close"), /shared/);
+    await assert.rejects(a.send("Browser.close"), /shared/);
   } finally {
     await Promise.all([a.close(), b.close()]);
   }
+});
+
+test("a check may have several pages in one place", async () => {
+  const check = await openBrowser({ name: "two pages", hideScrollbars: true });
+  try {
+    const pageIn = async (browserContextId) => {
+      const { targetId } = await check.cdp("Target.createTarget", { url: "about:blank", ...(browserContextId ? { browserContextId } : {}) });
+      const { sessionId } = await check.cdp("Target.attachToTarget", { targetId, flatten: true });
+      const loaded = new Promise((done) => { const off = check.listen((m) => { if (m.sessionId === sessionId && m.method === "Page.loadEventFired") done(off()); }); });
+      await check.cdp("Page.navigate", { url }, sessionId);
+      await loaded;
+      return async (body) => (await check.cdp("Runtime.evaluate", { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+    };
+    const { browserContextId } = await check.cdp("Target.createBrowserContext");
+    const [one, two, three] = [await pageIn(browserContextId), await pageIn(), await pageIn()];
+    await two("localStorage.setItem('who', 'two');");
+    assert.deepEqual([await one("return localStorage.getItem('who');"), await three("return localStorage.getItem('who');")], [null, "two"], "a context's storage is its own, and pages with none named share one");
+    const looks = await Promise.all([one, two, three].map((run) => run(`
+      let frames = 0;
+      const from = performance.now();
+      while (performance.now() - from < 1200) { await new Promise(requestAnimationFrame); frames++; }
+      return { fps: frames / 1.2, hidden: document.hidden, focus: document.hasFocus() };`)));
+    for (const l of looks) {
+      assert.ok(l.fps > 8 && l.fps < 33, `${l.fps} frames a second`);
+      assert.deepEqual([l.hidden, l.focus], [false, true]);
+    }
+    // One place for the three: the second of the two is free.
+    const other = openPage({ name: "beside" });
+    assert.ok(await settled(other, 5000));
+    await (await other).close();
+    await assert.rejects(check.cdp("Browser.close"), /shared/);
+  } finally {
+    await check.close();
+  }
+  await assert.rejects(check.cdp("Target.getTargets"), /closed/);
 });
 
 test("a third check waits, and the line keeps its order", async () => {
