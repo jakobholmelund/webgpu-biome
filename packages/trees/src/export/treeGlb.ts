@@ -289,6 +289,8 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const sprays = Array.from({ length: tw.count }, (_, i) => i).filter((i) => hash01(i, 97) * 0.88 + 0.06 > 1 - season.retention);
 
   // ---- The levels. ----
+  // (A bush's sprigs have leaves all round them, and are large beside the bush.)
+  const roll = cambium.twigForm === "shrub-sprig" ? 0.8 : 0;
   const points = woodPoints(grown), wind = treeWind(grown);
   const files: GlbPicture[] = [], materials: GlbMaterial[] = [];
   const picture = async (label: string, p: Pixels, kind: "color" | "data" | "cutout"): Promise<number> => {
@@ -334,7 +336,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const trianglesOf = (list: readonly GlbPrimitive[]) => list.reduce((s, p) => s + p.index.length / 3, 0);
   const crown = async (level: TreeGlbLevel, left: number): Promise<GlbPrimitive> => {
     const views = level.cards ?? 2, count = Math.max(1, Math.floor(left / (views * (bothSides ? 4 : 2))));
-    if (!asBoughs(sprays.length, count)) return leafCards(sprayPlaces(tw, sprays, count, near.length), atlas!, wind, views, cardsAt, bothSides);
+    if (!asBoughs(sprays.length, count)) return leafCards(sprayPlaces(tw, sprays, count, near.length, roll), atlas!, wind, views, cardsAt, bothSides);
     // (Too few cards to give each spray one: the sprays are drawn several together, on a picture of this level's own.)
     const { places, models } = boughPlaces(tw, sprays, near, count);
     const own = leafAtlas(models, leaf, Math.max(256, texture >> 1));
@@ -347,7 +349,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
     if (level.leaves === "billboard") {
       // (Drawn from the whole crown, a card there one surface: a picture has it from either side.)
       const seen = trunkOf({ triangles: 60_000, thinnest: 0.015, wood: 0.15 });
-      if (sprays.length > 0) seen.push(leafCards(sprayPlaces(tw, sprays, 12_000, near.length), atlas!, wind, 2, cardsAt, false));
+      if (sprays.length > 0) seen.push(leafCards(sprayPlaces(tw, sprays, 12_000, near.length, roll), atlas!, wind, 2, cardsAt, false));
       const b = billboard(seen, drawn, cardsAt, Math.min(1024, texture), materials.length, bothSides);
       materials.push({ name: "Billboard", baseColor: await picture("Billboard_color", holdCover(b.color, 0.5), "cutout"), normal: await picture("Billboard_normal", b.normal, "data"), roughness: 0.8, alphaCutoff: 0.5, doubleSided: !bothSides, through: letsThrough });
       nodes.push({ name: label, primitives: [b.primitive] });

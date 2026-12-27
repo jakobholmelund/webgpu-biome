@@ -112,6 +112,26 @@ test("the two sides of a leaf lie a hair apart, so that neither shades the other
   }
 });
 
+test("a bush's sprigs, with leaves all round them, are not drawn as shelves; a tree's flat sprays lie as they grew", async () => {
+  /** How much of its cards' area lies level, to 25 degrees. */
+  const level = async (name: string, size: { height: number; crownRadius: number; crownBase: number; trunkRadius: number }) => {
+    const s = named(name), grown = growCambiumTree(s, size, 1, undefined, { targetWoodNodes: 200 });
+    const file = (await exportTreeGlb(grown, s, { ...small, levels: [{ triangles: 20_000, cards: 1 }] })).file(0);
+    let flat = 0, all = 0;
+    for (const { POSITION: { a: P }, index } of check(file).meshes[0].filter((p: any) => p.name === "Leaves")) for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3];
+      const u = [0, 1, 2].map((k) => P[b + k] - P[a + k]), v = [0, 1, 2].map((k) => P[c + k] - P[a + k]);
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], area = Math.hypot(...n);
+      all += area;
+      if (Math.abs(n[1]) > 0.906 * area) flat += area;
+    }
+    return flat / all;
+  };
+  const elder = await level("Elder", { height: 3, crownRadius: 1.8, crownBase: 0.2, trunkRadius: 0.05 }), beech = await level("Beech", { height: 5, crownRadius: 2.6, crownBase: 0.6, trunkRadius: 0.1 });
+  assert.ok(elder < 0.35, `an elder's ${elder.toFixed(2)}`);
+  assert.ok(beech > 0.35, `a beech's ${beech.toFixed(2)}`);
+});
+
 test("all levels in one file hang on the first", () => {
   const { json } = check(out.together());
   assert.deepEqual(json.scenes[0].nodes, [0]);

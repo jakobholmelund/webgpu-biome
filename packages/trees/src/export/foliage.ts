@@ -265,12 +265,22 @@ export interface Place {
   model: number;
 }
 
-/** The sprays that stand for the crown on `count` places: all of them, or the fewer grown to cover for the rest. */
-export function sprayPlaces(tw: CambiumNativeTwigData, sprays: readonly number[], count: number, models: number): Place[] {
+/** A frame turned about its own length by `angle`. */
+const rolled = ([s, u, f]: [V3, V3, V3], angle: number): [V3, V3, V3] => {
+  const c = Math.cos(angle), d = Math.sin(angle);
+  return [[0, 1, 2].map((q) => s[q] * c + u[q] * d) as V3, [0, 1, 2].map((q) => u[q] * c - s[q] * d) as V3, f];
+};
+
+/**
+ * The sprays that stand for the crown on `count` places: all of them, or the fewer grown to cover for the rest. `roll`
+ * turns each about its own length, by up to so much to either side (radians): a sprig with leaves all round it is no
+ * flat thing, and drawn on a card that lies as it does, a bush's level sprigs stood over each other like shelves.
+ */
+export function sprayPlaces(tw: CambiumNativeTwigData, sprays: readonly number[], count: number, models: number, roll = 0): Place[] {
   const kept = chosen(tw, sprays, Math.max(1, count));
   const grow = Math.min(MOST_GROWN, Math.sqrt(sprays.length / Math.max(1, kept.length)));
   return kept.map((i) => {
-    const frame = frameOf(tw, i), f = frame[2];
+    const frame = rolled(frameOf(tw, i), (hash01(i, 827) * 2 - 1) * roll), f = frame[2];
     // (Grown about its middle, not from its stalk, or the crown's outline grows with it.)
     const back = tw.scale[i] * (grow - 1) * 0.5;
     return { at: [tw.x[i] - f[0] * back, tw.y[i] - f[1] * back, tw.z[i] - f[2] * back], frame, scale: tw.scale[i] * grow, lobe: [tw.lobeNx[i], tw.lobeNy[i], tw.lobeNz[i]], light: lightOf(tw, i), node: tw.nodeIndex[i], model: tw.variant[i] % models };
