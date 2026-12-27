@@ -95,11 +95,14 @@ test("a limb's foot lies on the wood it leaves, and rises off it in a hollow: no
 });
 
 test("a limb that leaves nearly the way its trunk goes on, and runs in it for long, stands on a foot as well", () => {
-  const nodes = Array.from({ length: 13 }, (_, k) => [0, 0.5 * k, 0, 0.14, k - 1]);
-  limbOf(nodes, 4, 0.08, 9, 0);
-  const tree = made(nodes, 13);
-  const foot = feetOf(tree, woodLines(tree, NEAR)).of.get(13);
-  assert.ok(foot && foot.along - tree.skeleton.along[4] > 1.2, `it comes clear of the trunk ${foot && foot.along - tree.skeleton.along[4]} m on`);
+  // (The trunk in long pieces and in short ones: these end at once where the wood a foot is laid on is followed no farther,
+  // and past there the limb looked clear of a trunk that goes on.)
+  for (const [piece, from] of [[0.5, 4], [0.1, 20]]) {
+    const n = 6 / piece + 1, nodes = Array.from({ length: n }, (_, k) => [0, piece * k, 0, 0.14, k - 1]);
+    limbOf(nodes, from, 0.08, 9, 0);
+    const tree = made(nodes, n), foot = feetOf(tree, woodLines(tree, NEAR)).of.get(n), clear = foot && foot.along - tree.skeleton.along[from];
+    assert.ok(clear && clear > 1.2, `pieces of ${piece} m: it comes clear of the trunk ${clear} m on`);
+  }
 });
 
 test("a trunk that ends in its limbs opens into them: none stands out under its top, and it closes over between them", () => {

@@ -159,13 +159,13 @@ A collar swells a limb's own tube, round its own middle. That fits the side of a
 - *Round under a foot.* The oval that `forkSection.ts` gives the wood below and above a fork is for limbs that swell from it. Under a foot it drew the trunk in on the two sides across, and left a corner.
 - *The bark's way over a joined fork* (`joinedForks.ts`) was one number whose fraction, the share of it, was lost in 16 bits on every steep fork, so that bark was drawn out in bands. It keeps under 512 now. The dark patch those forks had round their middle is gone too, as each limb stood in one.
 
-**What it is held to.** On the 54 species that are not palms, at seed 7, each its species' height and with the crown of its photographs, each of 2,479 limbs has its foot, and each of 2,660 on their ideal trees. At every node the wood is drawn as thick as it grew, but where a trunk or a limb closes over its end; bark drawn out over three times is 0.23 % of it, from 0.47 %. `test/limb-foot.test.ts` holds a foot to the wood under it, to one sweep without a turn back, and the limbs of a trunk's end inside the line of its sides; `test/collar-foot.test.ts` holds it to 1.6 times the limb's radius where it lies on a much thicker parent, and thinner limbs to their collars. It costs 1.9 % more near-wood triangles (1,985,177 to 2,023,294 over the 54). Other growers' trees, wood under 3 cm and the middle distance have no feet. A trunk that ends and the lines evened out are the middle distance's too, so that a tree keeps its shape as it is handed over.
+**What it is held to.** On the 54 species that are not palms, at seed 7, each its species' height and with the crown of its photographs, each of 2,110 limbs has its foot, and each of 2,457 on their ideal trees. At every node the wood is drawn as thick as it grew, but where a trunk or a limb closes over its end; bark drawn out over three times is 0.24 % of it, from 0.46 %. `test/limb-foot.test.ts` holds a foot to the wood under it, to one sweep without a turn back, and the limbs of a trunk's end inside the line of its sides; `test/collar-foot.test.ts` holds it to 1.6 times the limb's radius where it lies on a much thicker parent, and thinner limbs to their collars. It costs 2.5 % more near-wood triangles (2,318,102 to 2,376,341 over the 54). Other growers' trees, wood under 3 cm and the middle distance have no feet. A trunk that ends and the lines evened out are the middle distance's too, so that a tree keeps its shape as it is handed over.
 
 It is built from a baked tree's shape when a page loads, so no tree has to be baked again. A pack that holds a Cambium tree's meshes has them built anew, once, from its shapes (`WOOD_RECIPE` in `src/cooked.ts`).
 
 **The drawn looks keep the collar** (stylized, painterly, sculpted: `tierShapesOf`). They paint a limb's bark along it, right to its end. On a painted course, seen from 3 m (2026-12-27), a foot's edge cut those strokes off in a line and the limb ended blunt, where the collar's flare had carried them into the trunk. Laying the trunk's own strokes on over the foot, and hollows from 0.8 to 1.5 of the limb's radius, did not bring it up to that.
 
-Where a trunk ends in its limbs, though, the collars were lumps in those looks too. There the limbs start inside the trunk as they do in the realistic look, with no collar and no foot, and its tube runs on into the thickest of them as it did: nothing cuts a stroke off. Only there does their near wood differ from what it was, on 18 of the 54 species' natural trees and 17 of their ideal ones (seed 7); the middle distance's is the same, number for number. Of the 403 shapes baked for six painted courses it is 4, seen from three or four sides each: as they were, or a step in their outline gone.
+Where a trunk ends in its limbs, though, the collars were lumps in those looks too. There the limbs start inside the trunk as they do in the realistic look, with no collar and no foot, and its tube runs on into the thickest of them as it did: nothing cuts a stroke off. Only there does their near wood differ from what it was, on 18 of the 54 species' natural trees and 17 of their ideal ones (seed 7); the middle distance's is the same, number for number. Of the 403 shapes baked for six painted courses it is 4, seen from three or four sides each: as they were, or a step in their outline gone. A small step stays where the trunk's end leans to its thickest limb: 3 cm on a hornbeam's trunk of 86, on the side away from that limb. With the end held level it was 5, with it leaning a fifth as far 6.
 
 ### Fine twigs: how wood runs out, and how its last twigs are drawn
 
@@ -205,18 +205,18 @@ Held against winter photographs of bare trees on 2026-12-26 (Wikimedia Commons: 
 
 | | natural, as grown | laid | ideal, as grown | laid |
 |---|---|---|---|---|
-| side branches that leave over 75 degrees from the way their limb grows | 11.2 % | 3.2 % | 18.3 % | 4.5 % |
+| side branches that leave over 75 degrees from the way their limb grows | 11.2 % | 3.1 % | 18.3 % | 4.4 % |
 | thick wood that turns by over 90 degrees (a twentieth of the height each way) | 103 | 12 | 157 | 12 |
 | thick wood that turns by over 60 degrees within two of its thicknesses each way | 48 | 4 | 67 | 4 |
-| branches that swing back by over 100 degrees (an eighth of the height each way) | 627 | 266 | 785 | 352 |
-| the same without weeping willow and silver birch, whose strands hang so | 368 | 19 | 452 | 33 |
-| side branches over 1 m that end back toward the trunk, without those two | 960 | 40 | 1,797 | 82 |
-| places many long branches leave from | 165 | 62 | 172 | 65 |
-| of the limbs' length, where half the wood is gone within half a metre | 15.6 % | 5.4 % | 16.0 % | 4.5 % |
-| corners over 40 degrees in wood over 16 mm across | 9,129 | 1,112 | 11,325 | 1,953 |
-| wood under 6 cm across that falls more steeply than 30 degrees, without the four species that hang | 2.4 % | 1.6 % | 5.9 % | 2.7 % |
-| branches of over 1.2 m that hang so with nothing on them, without those four | 3 | 2 | 90 | 20 |
-| nodes | 312,293 | 307,278 | 307,363 | 301,987 |
+| branches that swing back by over 100 degrees (an eighth of the height each way) | 627 | 260 | 785 | 352 |
+| the same without weeping willow and silver birch, whose strands hang so | 368 | 13 | 452 | 32 |
+| side branches over 1 m that end back toward the trunk, without those two | 960 | 40 | 1,797 | 72 |
+| places many long branches leave from | 165 | 61 | 172 | 65 |
+| of the limbs' length, where half the wood is gone within half a metre | 15.6 % | 5.3 % | 16.0 % | 4.5 % |
+| corners over 40 degrees in wood over 16 mm across | 9,129 | 1,098 | 11,325 | 1,948 |
+| wood under 6 cm across that falls more steeply than 30 degrees, without the four species that hang | 2.4 % | 1.6 % | 5.9 % | 2.8 % |
+| branches of over 1.2 m that hang so with nothing on them, without those four | 3 | 3 | 90 | 21 |
+| nodes | 312,293 | 307,346 | 307,363 | 302,192 |
 
 The trunk still flows into its limbs: all together they have 0.95 to 1.21 of its cross-section on the 35 broadleaves and pines that divide into limbs (0.93 to 1.25 as grown). The leaves stay about where they grew: on eleven species half of the sprays keep the middle of theirs within 5 cm, nine in ten within 16 cm (20 on a silver birch), and 99 in 100 within 40; the crown's reach and its lowest leaves are the same to half a per cent and two. Spruces, firs, larches and the like keep their boughs and the side shoots on them as they grew: laid anew like a broadleaf's, they lost their tiers. A tree takes a second or two for this, less than it takes to grow.
 
@@ -226,7 +226,7 @@ The trunk still flows into its limbs: all together they have 0.95 to 1.21 of its
 
 Two faults of the perfected crown came to light with it and were put right in `ideal.ts`: the points of a crown's outline moved single nodes up to a metre off their limb where the crown hardly reaches at all, and a bough the perfecting added had every length of it numbered as a branch on the last, so that a pine's were laid like side twigs.
 
-**What is left.** A sweet chestnut has 3 branches that swing back, and a perfected eucalyptus 11 and some 9 that hang bare: its leaves hang. Here and there an old limb still has an elbow it grew with (an oak's of 65 degrees, a sweet chestnut's of 74). The strands of weeping willow and silver birch are as they were.
+**What is left.** A sweet chestnut has 2 branches that swing back, and a perfected eucalyptus 13 and some 8 that hang bare: its leaves hang. Here and there an old limb still has an elbow it grew with (an oak's of 65 degrees, a sweet chestnut's of 74). The strands of weeping willow and silver birch are as they were.
 
 <a id="winter-photographs"></a>The photographs, to look at and not in this repository: [oak, Nuthurst, detail](https://commons.wikimedia.org/wiki/File:%27Quercus_robur%27_oak_in_Nuthurst_West_Sussex_England_-_detail.jpg), [Josefsbuche](https://commons.wikimedia.org/wiki/File:Josefsbuche_im_Winter.jpg), [copper beech](https://commons.wikimedia.org/wiki/File:20160307Fagus_sylvatica_Purpurea2.jpg), [ash, Ruhland](https://commons.wikimedia.org/wiki/File:Ruhand,_Goethestr._16,_Esche,_Winter,_01.jpg), [ash](https://commons.wikimedia.org/wiki/File:20140207Fraxinus_excelsior3.jpg).
 
