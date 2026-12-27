@@ -198,8 +198,10 @@ let still = document.querySelector<HTMLElement>("#still"), whole = 0;
 const uncover = () => {
   const gone = still!;
   still = null;
+  // (It goes when the place is wholly there, not after so long: a slow machine takes its time, and would show neither.)
+  if (document.documentElement.dataset.opens) canvas.addEventListener("transitionend", () => gone.remove(), { once: true });
+  else gone.remove();
   canvas.classList.add("there");
-  setTimeout(() => gone.remove(), 900);
 };
 // (Whatever may be missing: a place that draws is shown.)
 setTimeout(() => { if (still) uncover(); }, 15000);
