@@ -1429,14 +1429,16 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     const r = new Random(hashSeed(seed) ^ 0x51f0c3a9);
     const count = Math.max(stems, Math.round(dna.stoolShoots!));
     const rough = clamp(dna.woodCrook ?? 0, 0, 1);
+    // (Its leaves reach on past its shoots' ends, on a low bush by a third of its width.)
+    const spread = width * (1 - 0.32 * Math.min(1, Math.pow(1.7 / Math.max(0.5, crownScale), 1.5)));
     // The dome: widest a third of the way up from its lowest shoots, which leave the foot at `lowerLimbAngleDeg`.
-    const low = clamp(width / Math.tan(clamp(dna.lowerLimbAngleDeg, 25, 89) * Math.PI / 180), 0.03, 0.6);
+    const low = clamp(spread / Math.tan(clamp(dna.lowerLimbAngleDeg, 25, 89) * Math.PI / 180), 0.03, 0.6);
     const middle = low + 0.34 * (1 - low), top = 0.97;
     const cosLow = (low - middle) / (top - middle);
     const bearing = r.range(0, TAU);
     const aims = Array.from({ length: stems }, (_, s): Point => {
       const y = mix(low, top, 1 - (s + 0.5) / stems), c = (y - middle) / (top - middle);
-      const reach = width * Math.sqrt(Math.max(0, 1 - c * c));
+      const reach = spread * Math.sqrt(Math.max(0, 1 - c * c));
       const az = bearing + s * GOLDEN_ANGLE + r.range(-0.3, 0.3);
       const l = Math.hypot(reach, y);
       return [reach * Math.cos(az) / l, y / l, reach * Math.sin(az) / l];
@@ -1458,7 +1460,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     for (let i = 0; i < count; i++) {
       const c = clamp(1 - (1 - cosLow) * (i + r.range(0.1, 0.9)) / count, cosLow, 1);
       const az = spin + i * GOLDEN_ANGLE + r.range(-0.35, 0.35);
-      const out = width * Math.sqrt(Math.max(0, 1 - c * c)), y = middle + c * (top - middle);
+      const out = spread * Math.sqrt(Math.max(0, 1 - c * c)), y = middle + c * (top - middle);
       const l = Math.hypot(out, y), way: Point = [out * Math.cos(az) / l, y / l, out * Math.sin(az) / l];
       let best = -2, own = 0;
       for (let s = 0; s < stems; s++) {
@@ -1521,7 +1523,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
 
   // A Leyland cypress is a hedge's tree: its leader keeps every bough it ever made. They stand one by one up the whole
   // stem, a turn of a spiral apart, the lowest nearly level and the higher ones steeper, their ends turned up; and each
-  // is feathered with side boughs along its outer half, where its light is. No stretch of the stem is seen bare.
+  // is feathered with side boughs along its outer half, where its light is, forked in two or three. A fifth to a third
+  // of the stem is seen between them (with one shoot to a side bough, more than half).
   function planDenseColumn(): void {
     const clearBase = clamp(Math.max((clearHeight - lift) / crownScale, clearStem), 0.012, 0.6);
     // (Its last metre is the leader alone: this year's shoot, bare of boughs yet.)
@@ -1532,19 +1535,19 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
       const t = clamp((y - clearBase) / (1 - clearBase), 0, 1);
       return width * (t < 0.2 ? mix(0.66, 1, Math.sin(Math.PI * 0.5 * t / 0.2)) : Math.pow(Math.max(0, 1 - (t - 0.2) / 0.82), 0.7));
     };
-    const count = Math.round(clamp(132 * Math.pow(crownScale / 20, 0.5) * (top - clearBase), 28, 165));
+    const count = Math.round(clamp(170 * Math.pow(crownScale / 20, 0.4) * (top - clearBase), 40, 200));
     let trunk = branch(0, stemAt(clearBase, clearBase), 0, true, trunkWidth, trunkWidth * (1 - 0.1 * clearBase) * taper, "bough", false);
     for (let i = 0; i < count && nodes.length < maxNodes - 60; i++) {
       const level = (i + 0.5) / count;
       // (Its youngest boughs stand closest: a year's shoot at the top is shorter than one it made in its prime.)
-      const y = clearBase + (top - clearBase) * Math.pow(level, 0.94);
+      const y = clearBase + (top - clearBase) * Math.pow(level, 0.9);
       const carry = Math.max(tipR * 1.8, trunkWidth * Math.pow(1 - y, 0.86) * taper);
       if (i) trunk = branch(trunk, at(0, y, 0), 0, true, nodes[trunk].radius, Math.min(nodes[trunk].radius, carry), "leader", false);
       const az = startAngle + i * GOLDEN_ANGLE + families.range(-0.28, 0.28);
       const steep = (mix(4, 64, Math.pow(level, 0.8)) + families.range(-7, 7)) * Math.PI / 180;
       let reach = envelopeAt(y);
       for (let k = 0; k < 4; k++) reach = 0.5 * (reach + envelopeAt(Math.min(1, y + reach * Math.tan(steep))));
-      reach *= families.range(0.80, 1.06);
+      reach *= families.range(0.98, 1.3);
       const rise = Math.min(reach * Math.tan(steep), 0.985 - y);
       const long = reach * crownScale;
       const base = clamp(Math.hypot(reach, rise) * crownScale * 0.0115 * (0.65 + 0.75 * clamp(dna.limbGirth ?? 0.22, 0, 1)), tipR * 1.4, nodes[trunk].radius * 0.5);
@@ -1563,7 +1566,14 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
         for (const side of [-1, 1]) {
           const out = reach * mix(0.56, 0.22, u) * families.range(0.75, 1.1);
           if (out * crownScale < 0.12) continue;
-          branch(node, path(Math.min(1, u + 0.14), side * families.range(0.75, 1.1), out), 2, false, Math.max(tipR, r1 * 0.66), tipR, "bough", true);
+          const turn = side * families.range(0.75, 1.1), end = Math.min(1, u + 0.14), wide = Math.max(tipR, r1 * 0.66);
+          if (out * crownScale < 0.2) {
+            branch(node, path(end, turn, out), 2, false, wide, tipR, "bough", true);
+            continue;
+          }
+          const half = mix(u, end, 0.5), fork = branch(node, path(half, turn, 0.5 * out), 2, false, wide, tipR, "bough", false);
+          branch(fork, path(end, turn, out), 2, true, nodes[fork].radius, tipR, "bough", true);
+          for (const way of out * crownScale > 0.6 ? [-1, 1] : [side]) branch(fork, path(Math.min(1, half + (way === side ? 0.02 : 0.2)), turn + 0.35 * way, 0.8 * out), 3, false, tipR, tipR, "bough", true);
         }
       }
     }

@@ -156,7 +156,8 @@ for (const sp of ALL_SPECIES) {
   });
 
   test(`${sp.name}: its trunk stands on buttresses, which ease away up it`, () => {
-    if (sp.architecture === "palm") return;
+    // (A bush has many thin stems, and none at its middle.)
+    if (sp.architecture === "palm" || sp.architecture === "shrub") return;
     for (const t of trees) {
       const sk = t.skeleton;
       if (sk.radius[0] < 0.1) continue;
