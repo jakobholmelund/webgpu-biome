@@ -82,12 +82,11 @@ export const SOUTHERN_MAGNOLIA_RANGES = {
 
 /**
  * Colours, sRGB. Tepals "creamy white", stamen filaments "purple" [TSO]; the shades
- * themselves are [eye], from the photographs.
+ * themselves are [eye], from the photographs. (Its stalk is the colour of its shoot's own twigs.)
  */
 export const SOUTHERN_MAGNOLIA_COLOURS = {
   tepal: "#f5f1e4",
   stamen: "#efe6bd",
   filamentFoot: "#a8206f",
   cone: "#c9b26a",
-  stalk: "#7c6a3c",
 } as const;

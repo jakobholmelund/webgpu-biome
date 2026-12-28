@@ -56,16 +56,20 @@ export interface FlowerForm {
  * Its own twigs grow with distance, to `growth` times their length: so does the crown's radius, by the twigs' mean
  * length to it, and the flowers as much. The flat picture is drawn from twigs 1.12 long, and needs no more.
  *
- * With cards (`growth` null) the numbers are fitted to pictures of trees of 7 to 28 m from eight sides. The far cards'
+ * In cards the numbers are fitted to pictures of trees of 7 to 28 m from eight sides, four to a size. The far cards'
  * crown is wider than the near ones' by the fourth root of its radius over 4.35 m, narrower under it, and hides less
  * of a small tree's flowers, which stand further in for it. The flat picture hides less of a large tree's.
+ *
+ * With shoots near by and cards past them (`instanced`) a flower stands past its shoot, seen better than among cards,
+ * so a small tree's stand less far in and are larger in the flat picture (up to 1.13, fitted on trees 7 m tall).
  */
-export function farFlower(size: GrownTree["size"], twigs: TwigInstances, growth: number | null): { far: FlowerForm; flat: FlowerForm } {
+export function farFlower(size: GrownTree["size"], twigs: TwigInstances, growth: number | "cards" | "shoots"): { far: FlowerForm; flat: FlowerForm } {
   const radius = Math.sqrt(crownSurface(size) / (4 * Math.PI));
-  if (growth === null) {
+  if (typeof growth !== "number") {
+    const shoots = growth === "shoots";
     return {
-      far: { size: (radius / 4.35) ** 0.25, reach: Math.max(0, 1 - (2.6 / radius) ** 2.5) },
-      flat: { size: Math.min(1, (5.5 / radius) ** 0.5), reach: Math.min(1, 2.9 / radius) },
+      far: { size: (radius / 4.35) ** 0.25, reach: Math.max(shoots ? 0.25 : 0, 1 - (2.6 / radius) ** 2.5) },
+      flat: { size: shoots ? Math.min(1.13, (6 / radius) ** 0.5) : Math.min(1, (5.5 / radius) ** 0.5), reach: Math.min(1, 2.9 / radius) },
     };
   }
   let length = 0;

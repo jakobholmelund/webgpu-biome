@@ -102,17 +102,17 @@ test("a flower takes fewer triangles the further it stands, the full form only w
   assert.equal(bank.vertices.length / FLOWER_VERTEX_FLOATS, end.first + 4 * end.vertexCount);
 });
 
-test("far off a flower goes with its tree's crown: true size where that is not redrawn, larger as its twigs grow", () => {
+test("far off a flower goes with its tree's crown: larger as its twigs grow, and within bounds in cards", () => {
   const { far, flat } = farFlower(tree.size, twigs, 2);
   const length = twigs.scale.reduce((a, b) => a + b, 0) / twigs.count;
   assert.ok(Math.abs(far.size - 1 - length / Math.sqrt(crownSurface(tree.size) / (4 * Math.PI))) < 1e-4, `${far.size}`);
   assert.deepEqual([flat.size, far.reach], [far.size, 1], "no step in size where the impostor takes over");
-  assert.equal(farFlower(tree.size, twigs, 1).far.size, 1);
   // (The same twigs widen a large crown by less.)
   const grown = (by: number) => ({ height: tree.size.height * by, crownRadius: tree.size.crownRadius * by, crownBase: tree.size.crownBase * by, trunkRadius: tree.size.trunkRadius * by });
   assert.ok(farFlower(grown(3), twigs, 2).far.size < far.size);
-  for (const by of [0.3, 1, 3]) for (const f of Object.values(farFlower(grown(by), twigs, null))) {
-    assert.ok(f.size > 0.5 && f.size < 1.4 && f.reach >= 0 && f.reach <= 1, `${by}: ${f.size}, ${f.reach}`);
+  // (No further out than their shoots: the list has no room for more than 1.)
+  for (const by of [0.3, 1, 3]) for (const crown of ["cards", "shoots"] as const) for (const f of Object.values(farFlower(grown(by), twigs, crown))) {
+    assert.ok(f.size > 0.5 && f.size < 1.4 && f.reach >= 0 && f.reach <= 1, `${by}, ${crown}: ${f.size}, ${f.reach}`);
   }
 });
 

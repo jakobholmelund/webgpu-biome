@@ -390,7 +390,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // corky furrowed bark; and the Leyland cypress's own stringy bark and flat scale sprays.)
   "Southern magnolia": {
     bark: "magnolia", leaves: "magnolia", leafCm: 18, spray: "alternate", perSpray: 8, flowering: SOUTHERN_MAGNOLIA_CALENDAR,
-    // (How many: some 25 in sight on one side of a tree about 7 m tall in H. Zell's photograph, 0.6 to a square metre.)
+    // (How many: chosen from pictures of 0.3, 0.6 and all its shoots allow, beside H. Zell's photograph of a tree some 7 m tall.)
     shootFlowers: { form: "southern-magnolia", perM2: 0.3, petal: SOUTHERN_MAGNOLIA_COLOURS.tepal },
   },
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
