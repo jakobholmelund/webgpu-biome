@@ -6,7 +6,7 @@ import { CrownSpace } from "./crownSpace.ts";
 import { steer, type LateralField, type Neighborhood } from "./steer.ts";
 
 type Point = ScaffoldNode["point"];
-type Event = "emerge" | "hold" | "fork" | "release" | "shade" | "detour" | "recover";
+type Event = "emerge" | "hold" | "fork" | "release" | "shade" | "detour" | "recover" | "relay";
 
 interface Axis {
   direction: Point;
@@ -98,6 +98,31 @@ export class GrowthPath {
     return this.distal[i] === 1;
   }
 
+  /**
+   * The next piece of a limb that loses its leaders (`leaderLoss`). Where the leading bud dies, the one at its side goes
+   * on at the angle a side shoot leaves at, away from the limb it forks from, and bends back to the light piece by piece:
+   * a limb made so runs in short bows with a corner between them. The thinner the wood, the shorter they are.
+   */
+  private relay(i: number, main: boolean, load: number, rival: number, aim: Point, previous: Point, run: number, length: number, rng: Random): { direction: Point; lost: boolean } | undefined {
+    const { dna, nodes } = this, loss = dna.leaderLoss ?? 0;
+    if (!loss || !main) return undefined;
+    const n = nodes[i], thick = Math.min(1, n.radius / (0.009 * dna.matureHeight));
+    const bow = (3.2 + 5.2 * thick) * length / loss, forked = load > 0.3 && rival >= 0;
+    if (run < (forked ? 0.3 : 0.55) * bow || (!forked && !rng.chance(Math.min(1, 1.6 * length / bow)))) {
+      return { direction: blend(previous, aim, 0.2), lost: false };
+    }
+    // (The bud on the side the limb has not leaned to, the one with more sky before the one with less.)
+    const bud = rng.onSphere(), lean = add(previous, aim, -dot(previous, aim));
+    let side: Point = [0.55 * bud[0] - 1.6 * lean[0], 0.55 * bud[1] - 1.6 * lean[1] + 0.3 * dna.phototropism, 0.55 * bud[2] - 1.6 * lean[2]];
+    if (forked) {
+      const p = nodes[n.parent].guide!, other = unit(add(nodes[rival].guide!, p, -1), aim);
+      side = add(side, add(other, aim, -dot(other, aim)), -1.4 * load);
+    }
+    side = unit(add(side, aim, -dot(side, aim)), aim);
+    const turn = loss * rng.range(0.42, 0.92) * (forked ? 0.25 + 0.75 * load : 1);
+    return { direction: unit(add(add(zero, aim, Math.cos(turn)), side, Math.sin(turn)), aim), lost: true };
+  }
+
   extend(i: number, at: Point, field: LateralField, year: number, wood?: Neighborhood): Point | undefined {
     const { nodes, dna } = this;
     const n = nodes[i], p = n.parent, parent = nodes[p], prev = this.states[p];
@@ -140,7 +165,11 @@ export class GrowthPath {
     let event: Event = !prev ? "emerge" : contest || !main ? "fork" :
       prev.recovery ? "recover" : shade >= 2 && prev.year !== year ? "shade" : release ? "release" : "hold";
     let d: Point, followThrough: Point | undefined;
-    if (event === "hold") {
+    const relayed = prev && n.order > 0 ? this.relay(i, main, load, rival, aim, previous, distance, length, rng) : undefined;
+    if (relayed) {
+      d = relayed.direction;
+      event = relayed.lost ? "relay" : "hold";
+    } else if (event === "hold") {
       d = prev?.followThrough ? blend(previous, prev.followThrough, 0.74) : blend(previous, aim, 0.07);
     } else if (event === "recover") {
       d = blend(previous, prev!.recovery!, 0.72);
@@ -160,7 +189,7 @@ export class GrowthPath {
     }
     // Spread sharp course changes over the next growth increment as well.
     // Never pull a new daughter back into its sibling's collar.
-    if (main && prev && event !== "hold" && event !== "recover" && dot(d, previous) < 0.87) {
+    if (main && prev && !relayed && event !== "hold" && event !== "recover" && dot(d, previous) < 0.87) {
       followThrough = d;
       d = blend(previous, d, rng.range(0.54, 0.73));
     }

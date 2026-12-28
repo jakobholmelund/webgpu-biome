@@ -54,6 +54,14 @@ const TAPER = 0.03, CONE = 0.35;
 const SIDE_LIMB = 0.25, GOES_ON = 0.7, EASES = 0.2;
 /** Thick wood bends no more sharply than round a circle of this many times its own radius: of a straight species, and how many fewer of one whose limbs are as crooked as an oak's. */
 const BEND = 9, GNARLED = 4.5;
+/** And of one whose limbs lose their leaders (`leaderLoss`): where a new one took over the corner stays, rounded only by the wood grown over it since. */
+const CORNERED = 1.4, CORNER_WIDE = 1.2;
+/** How far such a one's branch stands off its line at a corner, of a piece's length. */
+const CORNER_OFF = 0.36;
+/** Its corners make no curl: over `CURL_OVER` metres no branch goes more than this many times the straight way. */
+const CURL = 1.12, CURL_OVER = 1.5;
+/** How much thicker a limb of it is where it turned, of its thickness, for a right angle: the wood that closed over the dead leader. */
+const SWELLS = 0.22;
 /** Corners are cut in sweeps along the limb, until none is over what it may be by more than this (radians). */
 const UNBENDS = 4000, UNBENT = 0.02;
 /** A limb folds back on itself where it goes this many times as far as it gets, over no more than this length of it. */
@@ -363,7 +371,7 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   const native = tree.cambium, planned = native?.planned;
   if (!native || !planned || !native.twigs.count) return tree;
   const s = tree.skeleton, tw = native.twigs, { height, crownRadius } = tree.size;
-  const crook = clamp(dna.woodCrook ?? 0, 0, 1), tip = 0.0006 * dna.tipRadiusMm;
+  const crook = clamp(dna.woodCrook ?? 0, 0, 1), loss = clamp(dna.leaderLoss ?? 0, 0, 1), tip = 0.0006 * dna.tipRadiusMm;
 
   // What stays: the stems, each strand that hangs, with the place it hangs from, and the plan's limbs, as far as they are limbs:
   // an end of one that carries little is thinner than it grew, and where it is a branch like any other it is laid like one.
@@ -396,7 +404,7 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   let mx = 0, my = 0, mz = 0;
   for (let k = 0; k < tw.count; k++) { mx += tw.x[k]; my += tw.y[k]; mz += tw.z[k]; }
   const wood = new Wood(fine, my > 0 ? mx / my : 0, my > 0 ? mz / my : 0);
-  layLimbs({ s, thick, angle: dna.branchAngleDeg, crownRadius, hangs, habit: hangs || boughs, bend: BEND - GNARLED * crook }, stays, wood, bare - 1e-3);
+  layLimbs({ s, thick, angle: dna.branchAngleDeg, crownRadius, hangs, habit: hangs || boughs, bend: loss ? (BEND - GNARLED * crook) * (1 - loss) + CORNERED * loss : BEND - GNARLED * crook }, stays, wood, bare - 1e-3);
 
   // Where wood has to come to: the foot of each spray, and of each strand.
   const site: Site[] = [], of: number[] = [];
@@ -463,7 +471,7 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
     lay(sites, detour);
     sites.forEach(spring);
   });
-  settle(wood, site, foot, of.map((k) => (k >= 0 ? 1 : bore[-1 - k])), of.map((k) => (k >= 0 ? 0.6 * tw.scale[k] : HANGS * went[-1 - k])), crook, tip);
+  settle(wood, site, foot, of.map((k) => (k >= 0 ? 1 : bore[-1 - k])), of.map((k) => (k >= 0 ? 0.6 * tw.scale[k] : HANGS * went[-1 - k])), 9 - 3 * crook - (9 - 3 * crook - CORNER_WIDE) * loss, tip);
   // (A crooked species' twigs are not drawn with a curve.)
   const kink = 0.03 * crook * fine, rng = new Random(hashSeed(seed) ^ 0x3b1f7a55);
   for (let i = 0; i < wood.x.length; i++) {
@@ -473,7 +481,83 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
     wood.y[i] += r * u;
     wood.z[i] += r * c * Math.sin(a);
   }
-  return finish(tree, native, wood, strand, of, foot, tip);
+  if (loss) {
+    corners(wood, loss, new Random(hashSeed(seed) ^ 0x19c6a4e3));
+    uncurl(wood, foot);
+  }
+  return finish(tree, native, wood, strand, of, foot, tip, loss);
+}
+
+/**
+ * The laid branches of a species whose shoots lose their leaders (`loss`) run straight for a piece or a few, turn where a
+ * leader died, to one side and then to another, and run straight again. What springs from one goes with it, and an end
+ * stays where its spray is. (Most turns are slight and a few are sharp: even ones would make it wind like a worm.)
+ */
+function corners(wood: Wood, loss: number, rng: Random): void {
+  const { x, y, z, old, kids, gone } = wood, m = x.length, off = new Float64Array(3 * m), far = new Float64Array(m), line = wood.line();
+  const goesOn = (i: number): number => kids[i].reduce((a, k) => (old[k] === -1 && !gone[k] && (a < 0 || far[k] > far[a]) ? k : a), -1);
+  for (let q = line.length - 1; q >= 0; q--) if (wood.parent[line[q]] >= 0) far[wood.parent[line[q]]] = Math.max(far[wood.parent[line[q]]], far[line[q]] + wood.long(line[q]));
+  const main = Int32Array.from({ length: m }, (_, i) => goesOn(i));
+  for (const i of line) {
+    const p = wood.parent[i];
+    if (p < 0 || old[i] !== -1 || (old[p] === -1 && main[p] === i)) continue;
+    let side = [0, 0, 0], from = p;
+    for (let next = i; next >= 0; ) {
+      // The straight way to the next corner, or to the end.
+      const run = [next];
+      for (let on = 1 + Math.floor(-1.9 * Math.log(1 - 0.95 * rng.next())); on > 0 && main[run[run.length - 1]] >= 0; on--) run.push(main[run[run.length - 1]]);
+      const to = run[run.length - 1], ux = x[to] - x[from], uy = y[to] - y[from], uz = z[to] - z[from], l = Math.hypot(ux, uy, uz) || 1, at = [0, 0, 0];
+      if (main[to] >= 0) {
+        const b = rng.onSphere(), v = side.map((c, k) => b[k] - 0.7 * c), a = (v[0] * ux + v[1] * uy + v[2] * uz) / (l * l);
+        const w = [v[0] - a * ux, v[1] - a * uy, v[2] - a * uz], n = Math.hypot(w[0], w[1], w[2]) || 1, d = loss * CORNER_OFF * Math.min(l, 0.9 * wood.fine) * (0.12 + 0.88 * rng.next() ** 2);
+        side = w.map((c) => c / n);
+        for (let c = 0; c < 3; c++) at[c] = d * side[c];
+      }
+      let along = 0;
+      const all = run.reduce((t, k) => t + wood.long(k), 0) || 1;
+      for (const k of run) {
+        along += wood.long(k) / all;
+        for (let c = 0; c < 3; c++) off[3 * k + c] = off[3 * from + c] + Math.min(1, along) * (at[c] - off[3 * from + c]);
+      }
+      from = to;
+      next = main[to];
+    }
+  }
+  for (let i = 0; i < m; i++) { x[i] += off[3 * i]; y[i] += off[3 * i + 1]; z[i] += off[3 * i + 2]; }
+}
+
+/** Opens the curls of a crooked species' branches: a stretch that goes too far round (`CURL`) comes nearer to its straight line. */
+function uncurl(wood: Wood, foot: Int32Array): void {
+  const { x, y, z, parent, gone, kids, stem } = wood, over = CURL_OVER * wood.fine, line = wood.line(), m = x.length, bears = new Float64Array(m);
+  for (const j of foot) if (j >= 0) bears[j]++;
+  for (let q = line.length - 1; q >= 0; q--) if (parent[line[q]] >= 0) bears[parent[line[q]]] += bears[line[q]];
+  // (A branch goes on in the one that bears the most.)
+  const on = Int32Array.from({ length: m }, (_, i) => kids[i].reduce((a, k) => (gone[k] || stem[k] || !bears[k] || (a >= 0 && bears[k] <= bears[a]) ? a : k), -1));
+  const gap = (a: number, b: number): number => Math.hypot(x[a] - x[b], y[a] - y[b], z[a] - z[b]);
+  for (const i of line) {
+    const p = parent[i];
+    if (p < 0 || stem[i] || gone[i] || (!stem[p] && on[p] === i)) continue;
+    const way = [p];
+    for (let k = i; k >= 0; k = on[k]) way.push(k);
+    for (let turn = 0; turn < 60; turn++) {
+      let most = 0.01 * over, from = -1, to = -1;
+      for (let a = 0; a < way.length - 2; a++) for (let b = a + 1, L = 0; b < way.length; b++) {
+        L += gap(way[b - 1], way[b]);
+        if (L > over) break;
+        const off = L - CURL * gap(way[a], way[b]);
+        if (off > most) [most, from, to] = [off, a, b];
+      }
+      if (from < 0) break;
+      const a = way[from], b = way[to], at = [0];
+      for (let k = from + 1; k <= to; k++) at.push(at[at.length - 1] + gap(way[k - 1], way[k]));
+      for (let k = from + 1; k < to; k++) {
+        const t = at[k - from] / at[to - from], j = way[k];
+        x[j] += 0.35 * (x[a] + t * (x[b] - x[a]) - x[j]);
+        y[j] += 0.35 * (y[a] + t * (y[b] - y[a]) - y[j]);
+        z[j] += 0.35 * (z[a] + t * (z[b] - z[a]) - z[j]);
+      }
+    }
+  }
 }
 
 /**
@@ -813,7 +897,7 @@ function reachOut(wood: Wood, j: number, to: Site, radius: number, old: number):
  * hang from there, and how far they reach.
  */
 const PULL = 1.4, HOLD = 0.004, HOLD_END = 8;
-function settle(wood: Wood, site: readonly Site[], foot: Int32Array, load: readonly number[], beyond: readonly number[], crook: number, tip: number): void {
+function settle(wood: Wood, site: readonly Site[], foot: Int32Array, load: readonly number[], beyond: readonly number[], rounds: number, tip: number): void {
   const m = wood.x.length, { x, y, z, parent, old } = wood, bears = new Float64Array(m), holds = new Float64Array(m), reach = new Float64Array(m);
   foot.forEach((j, k) => { bears[j] += load[k]; holds[j]++; reach[j] = Math.max(reach[j], beyond[k]); });
   const line = wood.line();
@@ -844,7 +928,7 @@ function settle(wood: Wood, site: readonly Site[], foot: Int32Array, load: reado
     }
     if (old[i] !== -1) {
       // (A limb rounds its corners over some of its own thicknesses, a crooked species' over fewer.)
-      const wide = clamp((9 - 3 * crook) * wood.radius[i], 0.3, 1.1);
+      const wide = clamp(rounds * wood.radius[i], Math.min(0.3, 0.05 * rounds), 1.1);
       limb = 2 * pull[i] * ((STEP * wood.fine) / wide) ** 2 * (stem(i) ? 1 : Math.min(1, goes[i]) ** 2);
       own += limb;
     }
@@ -904,7 +988,7 @@ function thickness(wood: Wood, line: readonly number[], bears: Float64Array, rea
 }
 
 /** The tree on its new wood: how thick it is, and all that sits on it. */
-function finish(tree: GrownTree, native: CambiumNativeData, wood: Wood, strand: Int32Array, of: readonly number[], foot: Int32Array, tip: number): GrownTree {
+function finish(tree: GrownTree, native: CambiumNativeData, wood: Wood, strand: Int32Array, of: readonly number[], foot: Int32Array, tip: number, loss: number): GrownTree {
   const s = tree.skeleton, t = native.twigs;
   // The strands hang from it as they did.
   const on = new Int32Array(t.count).fill(-1), shift = new Float32Array(3 * t.count), hung = new Int32Array(s.count).fill(-1);
@@ -1022,6 +1106,18 @@ function finish(tree: GrownTree, native: CambiumNativeData, wood: Wood, strand: 
     if (!eased[p] && (beside[p] < SIDE_LIMB * sk.radius[p] || beside[p] > sk.radius[q])) continue;
     sk.radius[q] = r;
     eased[q] = 1;
+  }
+  // (Where a limb turned at a dead leader, the wood that closed over it is a little thicker.)
+  if (loss) {
+    const swell = new Float32Array(count).fill(1);
+    for (let q = 0; q < count; q++) {
+      const p = sk.parent[q], g = p < 0 ? -1 : sk.parent[p];
+      if (g < 0 || first[p] !== q || sk.order[p] === 0 || !limb[p]) continue;
+      const turn = between(sk.x[p] - sk.x[g], sk.y[p] - sk.y[g], sk.z[p] - sk.z[g], sk.x[q] - sk.x[p], sk.y[q] - sk.y[p], sk.z[q] - sk.z[p]);
+      swell[p] = 1 + loss * SWELLS * clamp((turn - 12) / 78, 0, 1);
+    }
+    // (Not over the wood it leaves.)
+    for (let q = 0; q < count; q++) if (swell[q] > 1) sk.radius[q] = Math.min(sk.radius[q] * swell[q], sk.order[sk.parent[q]] === 0 ? sk.radius[sk.parent[q]] : Infinity);
   }
   // The leaves of a spray stay where they were; its foot is on the wood.
   const twigs = {

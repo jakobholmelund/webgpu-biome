@@ -267,6 +267,11 @@ export interface CambiumDna {
    * two again and again until every arm is one shoot, the shoots spread evenly over a dome.
    */
   stoolShoots?: number;
+  /**
+   * How often a limb loses its leading bud and goes on from one at its side, as an oak's do: it turns there at once, and
+   * the new leader comes back to the light by degrees. 0 never: a limb is one long line.
+   */
+  leaderLoss?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -434,6 +439,7 @@ const GENE_SCHEMA = [
   { key: "sprayTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "whorlClose", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "stoolShoots", span: [0, 240], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "leaderLoss", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -589,6 +595,7 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     sprayTaper: Number.isFinite(d.sprayTaper) ? clamp(d.sprayTaper!, 0, 1) : 0,
     whorlClose: Number.isFinite(d.whorlClose) ? clamp(d.whorlClose!, 0, 1) : 0,
     stoolShoots: Number.isFinite(d.stoolShoots) ? Math.round(clamp(d.stoolShoots!, 0, 240)) : 0,
+    leaderLoss: Number.isFinite(d.leaderLoss) ? clamp(d.leaderLoss!, 0, 1) : 0,
   };
 }
 
