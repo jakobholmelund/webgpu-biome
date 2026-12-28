@@ -20,7 +20,6 @@ import {
   createEndlessTerrainClipmap,
   createEndlessVsmShadows,
   createEndlessWaterSystem,
-  evalJohansenFastErosionCpu,
   makeWorldEnvSampler,
   queryHydrologyForBounds,
   solveLayer3Tile,
@@ -56,7 +55,7 @@ test("FloatingOrigin keeps local coordinates bounded within threshold across 50 
   assert.ok(origin.recenterCount > 50, "long flight should trigger clean quantized recenters");
 });
 
-test("4-ring clipmap geometries and Johansen fast erosion filter are finite and crack-free", () => {
+test("4-ring clipmap geometries are finite and crack-free", () => {
   assert.equal(CLIPMAP_RING_SPECS[0].stepM, 1);
   for (let i = 0; i < CLIPMAP_RING_SPECS.length; i++) {
     const built = buildClipmapRingGeometry(CLIPMAP_RING_SPECS[i]);
@@ -76,11 +75,6 @@ test("4-ring clipmap geometries and Johansen fast erosion filter are finite and 
       built.geometry.dispose();
     }
   }
-
-  const slopeGully = evalJohansenFastErosionCpu(123.4, -56.7, 0.32, -0.18, 0.25, 45);
-  const rockGully = evalJohansenFastErosionCpu(123.4, -56.7, 0.32, -0.18, 0.04, 45);
-  assert.ok(Number.isFinite(slopeGully) && Number.isFinite(rockGully));
-  assert.ok(Math.abs(slopeGully) > 0.01 && Math.abs(rockGully) > 0.005);
 });
 
 test("River ribbon, lake basin, ocean skirt, terrain clipmap, and water system dispose cleanly", () => {

@@ -1,5 +1,5 @@
 // Phase 4: 4-Ring Camera-Snapped Terrain Clipmap (0 -> 7.8 km inside 16 km toroidal Layer 1 atlas),
-// Johansen Fast Local Dendritic Erosion Filter, and Ring 2-3 Procedural Far Canopy Carpet.
+// small gullies close by, and Ring 2-3 Procedural Far Canopy Carpet.
 
 import * as THREE from "three/webgpu";
 import {
@@ -41,7 +41,6 @@ import { WOODLAND_FLOOR_LAYER, acquireBiomeFloorScans, makePlaceholderBiomeFloor
 import { makeSharedNoiseTexture } from "../ground.ts";
 import { LAYER1_CELL_M, type Layer1GpuResourceCounts } from "./erosionGpu.ts";
 import { sampleMacroField } from "./macro.ts";
-import { fbm2, smoothstep as cpuSmoothstep } from "./noise.ts";
 import { LAYER2_TEX_RES, LAYER2_TILE_M, type Layer2StandTile, solveLayer2Stands, type WorldEnvSampler } from "./standSolver.ts";
 import { type WorldWorkerClient } from "./worldWorkerClient.ts";
 import { LruTileCache, tileKey } from "./scheduler.ts";
@@ -64,40 +63,6 @@ export const CLIPMAP_RING_SPECS: readonly ClipmapRingSpec[] = [
   { id: 2, innerHalfM: 448, outerHalfM: 1856, stepM: 32, snapM: 32, skirtDropM: 64.0 },
   { id: 3, innerHalfM: 1856, outerHalfM: 7680, stepM: 192, snapM: 192, skirtDropM: 96.0 },
 ];
-
-/**
- * Analytic multi-octave downslope-aligned dendritic gully & strata micro-erosion offset
- * (adapted from Rune Skovbo Johansen's Fast Erosion Filter).
- */
-export function evalJohansenFastErosionCpu(
-  wx: number,
-  wz: number,
-  dhdx: number,
-  dhdz: number,
-  soilDepth: number,
-  elevM: number,
-): number {
-  const slopeMag = Math.hypot(dhdx, dhdz);
-  if (slopeMag < 0.04 || elevM < 0.5) return 0;
-
-  const invS = 1 / Math.max(0.05, slopeMag);
-  const perpX = -dhdz * invS;
-  const perpZ = dhdx * invS;
-  const acrossSlope = wx * perpX + wz * perpZ;
-  const downSlope = wx * (dhdx * invS) + wz * (dhdz * invS);
-
-  // Dendritic branching rills on intermediate slopes
-  const rill1 = Math.sin(acrossSlope * 0.42 + fbm2(wx * 0.06, wz * 0.06, 1301, 2) * 3.1);
-  const rill2 = Math.sin(acrossSlope * 1.05 + downSlope * 0.22 + fbm2(wx * 0.14, wz * 0.14, 1307, 2) * 2.4);
-  const gully = -(0.5 - 0.5 * rill1) * 0.28 - (0.5 - 0.5 * rill2) * 0.14;
-
-  // Exposed bedrock fracture ledges where soil is stripped thin (< 0.18 m)
-  const rockMask = 1 - cpuSmoothstep(0.05, 0.22, soilDepth);
-  const slopeWindow = cpuSmoothstep(0.08, 0.28, slopeMag) * (1 - cpuSmoothstep(0.85, 1.6, slopeMag));
-  const strataLedge = Math.tanh(Math.sin(elevM * 1.45 + downSlope * 0.18) * 2.4) * 0.22 * rockMask;
-
-  return gully * slopeWindow * (0.4 + 0.6 * (1 - rockMask * 0.4)) + strataLedge;
-}
 
 export interface ClipmapRingGeometryData {
   spec: ClipmapRingSpec;
@@ -482,7 +447,7 @@ export function createEndlessTerrainClipmap(
     const carpetRelief = add(float(0.76), mul(float(0.24), add(mul(waveA, float(0.6)), mul(waveB, float(0.4)))));
     const canopyExtrude = mul(mul(mul(fSample.r, float(10)), canopyCarpetBlend), carpetRelief);
 
-    // Analytic Johansen local dendritic gully & strata micro-displacement on near rings
+    // Small gullies on the near rings: a wave across the land
     const nearGullyFade = sub(float(1), smoothstep(float(160), float(420), camDist));
     const gullyWave = mul(
       sin(add(mul(wx, float(0.28)), mul(cos(mul(wz, float(0.11))), float(2.2)))),
@@ -492,7 +457,7 @@ export function createEndlessTerrainClipmap(
 
     const skirtY = attribute("aSkirt", "float");
 
-    // Combine base terrain + canopy carpet + Johansen micro-offset + edge skirt drop.
+    // Combine base terrain + canopy carpet + gullies + edge skirt drop.
     const finalY = add(add(tSample.r, canopyExtrude), add(microDisp, add(skirtY, float(spec.id === 0 ? 0 : -0.05))));
 
     mat.positionNode = vec3(ringXZ.x, finalY, ringXZ.y);
