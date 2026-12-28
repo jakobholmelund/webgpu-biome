@@ -199,10 +199,12 @@ You can say any of it yourself, tree by tree (`stand`, or `stands` beside a pack
 { x, y, z, species: 3, stand: { slopeX: -0.4, slopeZ: 0 } } // the ground falls 0.4 m for each metre along x
 ```
 
-- **The crown.** The tree is grown twice. The first time shows how much light each limb has on the hill, against the same limb on level ground. The second time each limb reaches and turns by that. No lean is set by hand. A tree alone leans a little out over the hill, and one in a wood more, as its neighbours up the hill shade it.
-- **The trunk** grows upright. Its base stands on the hill on every side, and `footOf` gives that same base.
+- **The trunk** grows up, not square to the ground, and leans a little down the hill, where the sky is open. How far is up to two genes: how strongly its kind turns to light (`phototropism`) and how strongly it holds itself upright (`leaderGravitropism`). On 30° an oak leans about 7° and a spruce about 4°. Its base stands on the hill on every side, and `footOf` gives that same base.
+- **The crown.** The tree is grown twice. The first time shows how much light each limb has on the hill, against the same limb on level ground. The second time each limb reaches and turns by that. A tree alone reaches a little out over the hill, and one in a wood more, as its neighbours up the hill shade it.
 - **Shapes.** Ground under 10° counts as level. From there, trees share shapes grown for a gentle slope or, from 25°, for a steep one, and each is turned so that its way down is the hill's. This makes up to three times as many shapes for a species that stands on all three.
 
 A tree with no slope given is the same as ever.
+
+No angle is set by hand, so it can be checked against what has been measured. Of some 299,000 leaning trunks in German woods, 77 % of the beeches and 74 % of the oaks leaned down the hill, and 52 % of the spruces ([Lamprecht and others, 2020](https://www.mdpi.com/2072-4292/12/22/3744)). Crowns stand down the hill of their trunks, broadleaves' further than conifers' (Getzin and Wiegand, 2007). Wind and snow, which bend trees on real hillsides too, are not in here.
 
 More kinds take longer to grow. They cost nothing more to draw. `variants: { stands: false }` turns this off.

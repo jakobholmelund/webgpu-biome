@@ -11,7 +11,7 @@ import { hashSeed } from "./random.ts";
 import { hash01 } from "./variants.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Slope, type Stand, levelStand, slopeOf } from "./stand.ts";
-import { type LimbAnswer, limbAnswers, riseAt } from "./cambium/slope.ts";
+import { type LimbAnswer, limbAnswers, riseAt, STEM, stemAnswer } from "./cambium/slope.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
@@ -1736,7 +1736,7 @@ function matureCambiumTree(
   const frac = clamp(target.height / Math.max(0.5, species.height), 0.12, 1.3);
   const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
   // (The tree its size was found with, to be taken the first time it is asked for as it stands.)
-  let found: CambiumTree | undefined, answers: ReadonlyMap<number, LimbAnswer> | undefined;
+  let found: CambiumTree | undefined, answers: Map<number, LimbAnswer> | undefined;
   const grow = (
     forecast?: SimulateTreeOptions["forecast"],
     observe?: SimulateTreeOptions["onGrowthYear"],
@@ -1776,10 +1776,13 @@ function matureCambiumTree(
   if (!options.naturalSize) ({ dna, sim: found } = crownAsAsked(dna, seed, target, ways));
   if (slope) {
     // (On a slope a tree has the genes it has on level ground. It is grown there once to see what light each of its limbs
-    // has, and then again with each where that light takes it: slope.ts.)
+    // has, and then again with its trunk and each limb where that light takes it: slope.ts.)
     const there = { ...ways, targetSize: target, computeShadows: false, computeLightVolume: true };
     const level = found ?? simulateCambiumTree(dna, seed, there);
-    if (level.limbs?.size) answers = limbAnswers(level.limbs, simulateCambiumTree(dna, seed, { ...there, slope }).limbs!, dna.phototropism);
+    if (level.limbs?.size) {
+      answers = limbAnswers(level.limbs, simulateCambiumTree(dna, seed, { ...there, slope }).limbs!, dna.phototropism);
+      answers.set(STEM, stemAnswer(slope, dna.phototropism, dna.leaderGravitropism));
+    }
   }
   const review = dna.pathReview ?? 0;
   if (!review || !dna.scaffoldPlanForks || target.height <= (dna.leaderReleaseHeight ?? 0)) {

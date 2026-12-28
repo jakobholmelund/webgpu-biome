@@ -1,11 +1,12 @@
 // Trees grown for a slope (stand.ts `slopeX`, `slopeZ`; cambium/slope.ts): on level ground nothing changes; on a hill the
-// crown clears it, the base stands on it all round, the ball's trunk is the drawn one, and a shape grown with its way
+// trunk leans a little down it, the crown clears it, the base stands on it all round, the ball's trunk is the drawn one, and a shape grown with its way
 // down along +x is set on the ground turned as the hill falls.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { growCambiumTree } from "../src/cambium.ts";
 import { cookTrees, packCookedTrees, unpackCookedTrees } from "../src/index.ts";
+import { stemAnswer } from "../src/cambium/slope.ts";
 import { cambiumFootOf, evalStemCenter, evalStemRadiusAndGrad } from "../src/foot.ts";
 import { TIER_SHAPES, woodPieces } from "../src/geometry.ts";
 import { ALL_SPECIES } from "../src/species.ts";
@@ -57,6 +58,36 @@ test("among others a tree leans out over the hill, further than one alone: from 
     among += middle(grow("Silver birch", seed, { ...wood, ...down })) - middle(grow("Silver birch", seed, wood));
   }
   assert.ok(among > 1 && among > 2 * alone, `${(among / 2).toFixed(2)} m down the hill in a wood, ${(alone / 2).toFixed(2)} m alone`);
+});
+
+/** Where its trunk's middle line is at a height, along x. */
+const stemAt = ({ skeleton: s }: GrownTree, y: number) => {
+  let a = -1;
+  for (let b = 0; b < s.count; b++) {
+    if (s.order[b] !== 0) continue;
+    if (a >= 0 && s.y[a] <= y && s.y[b] >= y) return s.x[a] + ((y - s.y[a]) / (s.y[b] - s.y[a])) * (s.x[b] - s.x[a]);
+    a = b;
+  }
+  throw new Error(`no trunk at ${y} m`);
+};
+
+test("a trunk leans down the hill: more on a steeper one, a broadleaf's more than a conifer's, and never square to it", () => {
+  const lean = (name: string, slopeX: number) => (Math.atan((stemAt(grow(name, 7, { slopeX, slopeZ: 0 }), 2) - stemAt(grow(name, 7), 2)) / 2) * 180) / Math.PI;
+  const [birch, spruce, gentle] = [lean("Silver birch", -STEEP), lean("Spruce", -STEEP), lean("Silver birch", -Math.tan(Math.PI / 12))];
+  assert.ok(birch > 4 && birch < 9, `a birch ${birch.toFixed(1)} degrees`);
+  assert.ok(spruce > 2 && spruce < 0.7 * birch, `a spruce ${spruce.toFixed(1)} degrees, a birch ${birch.toFixed(1)}`);
+  assert.ok(Math.abs(gentle / birch - 0.5) < 0.1, `${gentle.toFixed(1)} degrees on half the slope`);
+});
+
+test("a stem stands between upright and its light, as its two pulls are, and straight down the hill", () => {
+  const turn = (follows: number, upright: number) => { const a = stemAnswer([-STEEP, 0], follows, upright); return (Math.atan2(a.x, 1) * 180) / Math.PI; };
+  assert.equal(turn(0, 1), 0);
+  // (With nothing to hold it up it is turned as far as its light: half the hill's 30 degrees.)
+  assert.ok(Math.abs((Math.atan(stemAnswer([-STEEP, 0], 1, 0).x) * 180) / Math.PI - 15) < 1e-9);
+  assert.ok(turn(0.3, 1) < turn(0.6, 1) && turn(0.6, 1) < turn(0.6, 0.6));
+  const { x, z } = stemAnswer([0.3, -0.4], 0.6, 0.7);
+  assert.ok(x < 0 && Math.abs(z / x + 4 / 3) < 1e-12);
+  assert.deepEqual(stemAnswer([0, 0], 0.6, 0.7), { reach: 1, x: 0, z: 0 });
 });
 
 test("a trunk's base stands on the hill all round, and the ball's trunk is the drawn one", () => {
