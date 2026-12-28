@@ -310,4 +310,4 @@ The workspace's `.mcp.json` also lists an MCP server, `webgpu-grass`, that lets 
 
 ## Licence
 
-The code is MIT ([LICENSE](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/LICENSE)). The grass is drawn from numbers and carries no pictures but one: `src/rough.bin`, the ground texture that `loadRoughMaterial()` fetches. Where that one came from is not written down yet.
+The code is MIT ([LICENSE](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/LICENSE)). The grass is drawn from numbers and carries no pictures but one: `src/rough.bin`, the ground texture that `loadRoughMaterial()` fetches. It is made from two overhead pictures of the project owner's own, and is MIT like the code.

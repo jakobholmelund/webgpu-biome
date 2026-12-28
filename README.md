@@ -305,4 +305,4 @@ git clone --depth 1 https://github.com/jakobholmelund/webgpu-biome.git
 
 The code is [MIT](LICENSE). The pictures the packages carry are listed one by one, with where they come from and their terms, in [webgpu-trees](packages/trees/assets/SOURCES.md), [webgpu-flora](packages/flora/ASSETS.md), [webgpu-rocks](packages/rocks/ASSETS.md) and [webgpu-biome](packages/biome/ASSETS.md). Most of them are made from AI-generated pictures; some of the bark and leaves, and two of the rocks, are photo scans.
 
-Two packages carry files without such a list. [webgpu-grass](packages/grass) has one, `src/rough.bin`, a ground texture for an option that is off by default; where it came from is not written down yet. [webgpu-clusters](packages/clusters) has 14 meshes, all made by scripts in this repository.
+Two packages carry files without such a list. [webgpu-grass](packages/grass) has one, `src/rough.bin`, a ground texture for an option that is off by default, made from two overhead pictures of the project owner's own; it is MIT like the code. [webgpu-clusters](packages/clusters) has 14 meshes, all made by scripts in this repository.
