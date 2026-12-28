@@ -41,10 +41,11 @@ async function main() {
   const light = () => lightAtHour(day.clock, day.date);
 
   // ---- The grove ----
-  tell("Fetching the trees");
-  const file = await fetch(TREES);
-  if (!file.ok) throw new Error(`The trees did not come: ${file.status}`);
-  const trees = unpackCookedTrees(await openCookedTrees(new Uint8Array(await file.arrayBuffer())));
+  // (They come while the ground is laid out.)
+  const trees = fetch(TREES).then(async (file) => {
+    if (!file.ok) throw new Error(`The trees did not come: ${file.status}`);
+    return unpackCookedTrees(await openCookedTrees(new Uint8Array(await file.arrayBuffer())));
+  });
   const sky = createGroveSky(renderer, camera, day, WIND, light());
   const grove = await makeGrove(renderer, sky, trees, light(), tell);
   const finish = createFinish(renderer, { scene: grove.scene, camera, shade: grove.shade, sun: grove.sun, noise: grove.noise, time: grove.time });

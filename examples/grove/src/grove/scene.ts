@@ -182,7 +182,12 @@ export function survey() {
 
 type HourLight = ReturnType<typeof lightAtHour>;
 
-export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky, cooked: CookedTreesPack, first: HourLight, onStep: (say: string) => void) {
+export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky, coming: Promise<CookedTreesPack>, first: HourLight, onStep: (say: string) => void) {
+  // (The ground's pictures are asked for before everything else's. Nothing can be drawn without them, and only what is drawn gets
+  // its programs from the graphics card, which on a first visit take as long as all the other pictures: so the two go on together.)
+  const laying = loadGroundScans();
+  laying.catch(() => {});
+  coming.catch(() => {});
   onStep("Setting out the wood");
   await new Promise((r) => setTimeout(r));
   const site = survey();
@@ -240,6 +245,43 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const shade = createShade(renderer, { ground: (xz) => field(xz).r, cloud: (xz) => mix(float(0.42), float(1), clouds.transmission(xz)), side: SIDE, casters: (eye, whole) => casters(eye, whole) });
   const sunAt = (xz: Vec2): Float => shade.onGround(xz);
 
+  /** How much of each layer lies at a place, in the order of `GROUND_LAYERS`; and how wet it is. */
+  const lies = (xz: Vec2) => {
+    const f = field(xz).toVar(), s = soilAt(xz).toVar(), stand = grassAt(xz).x.toVar();
+    const wide = texture(noise, xz.div(8.3).add(0.71)).level(float(0)), small = texture(noise, xz.div(1.3).add(0.27)).level(float(0));
+    const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.5)).toVar();
+    const wood = smoothstep(0.12, 0.6, f.b.add(rag.mul(0.5))).toVar(), needles = smoothstep(0.3, 0.7, s.r.add(rag.mul(0.6))).toVar();
+    const path = smoothstep(-0.35, 0.35, f.g.add(rag.mul(0.8))).toVar(), under = float(1).sub(smoothstep(-0.08, 0.34, f.r.add(rag.mul(0.3)))).toVar();
+    const land = float(1).sub(under), bare = float(1).sub(path);
+    // (Moss where it is damp, on the shaded side of the wood's floor, and up to a trunk's foot.)
+    const damp = smoothstep(0.55, 0.78, wide.b.mul(0.7).add(small.b.mul(0.3)).add(s.g.mul(0.2)).add(s.b.mul(0.28)).add(wood.mul(0.06)));
+    const share: Record<(typeof GROUND_LAYERS)[number], Float> = {
+      "oak-litter": wood.mul(float(1).sub(needles)).mul(bare.mul(0.85).add(0.15)).mul(land),
+      needles: wood.mul(needles).mul(bare.mul(0.8).add(0.2)).mul(land),
+      moss: damp.mul(bare).mul(land).mul(wood.mul(0.65).add(0.3)),
+      path: path.mul(land),
+      thatch: stand.mul(0.9).mul(land),
+      shore: under,
+      soil: float(0.16).mul(land),
+    };
+    return { share: GROUND_LAYERS.map((id) => share[id]), stand, path, under, wet: s.g };
+  };
+
+  // Loose on top of the ground: fallen leaves, twigs, cones. (Begun here for its picture's sake: see above.)
+  const slopeAt = (xz: Vec2) => normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r)));
+  const strewn = createGroundLitter({
+    ground: (xz) => ({ height: field(xz).r, normal: slopeAt(xz) }), sun: sunAt, air,
+    lies: (xz) => {
+      const { share } = lies(xz), f = field(xz), wood = share[0].add(share[1]);
+      // (A few blow out onto the path and into the short grass round the wood.)
+      const under = smoothstep(0.02, 0.35, f.b).mul(step(0.06, f.r)).toVar(), blown = under.mul(uFresh.mul(0.5).add(0.1));
+      return { leaves: share[0].mul(0.95).add(share[1].mul(0.12)).add(blown), twigs: wood.mul(0.5).add(blown.mul(0.6)), cones: share[1].mul(0.4), over: smoothstep(0.02, 0.3, f.b).mul(float(1).sub(soilAt(xz).r)) };
+    },
+  });
+  strewn.catch(() => {});
+
+  onStep("Fetching the trees");
+  const cooked = await coming;
   onStep("Raising the trees");
   const species = SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; });
   // (Found by species and seed, not by its row: a shape added in between moves no other.)
@@ -319,33 +361,12 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
 
   // The ground: photographs of leaf litter, needles, moss, earth, thatch and pebbles, laid into each other by their heights
   // (webgpu-biome's ground-scans), and far off the grass's own colour.
-  const scans = await loadGroundScans();
+  const scans = await laying;
   // (A tenth of the grid's triangles: within a centimetre of it, and half of that at the water's edge, which it draws.)
   const { corners, triangles } = evenMesh(site.heights, N, (i, j) => (Math.abs(shore(X0 + i * CELL, X0 + j * CELL) - 1) < 0.2 ? 0.004 : 0.008));
   const plane = new THREE.BufferGeometry().setIndex(new THREE.BufferAttribute(triangles, 1));
   plane.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: corners.length * 3 }, (_, q) => { const k = corners[Math.floor(q / 3)]; return q % 3 === 0 ? X0 + (k % N) * CELL : q % 3 === 1 ? site.heights[k] : X0 + Math.floor(k / N) * CELL; }), 3));
   plane.computeBoundingSphere();
-  /** How much of each layer lies at a place, in the order of `GROUND_LAYERS`; and how wet it is. */
-  const lies = (xz: Vec2) => {
-    const f = field(xz).toVar(), s = soilAt(xz).toVar(), stand = grassAt(xz).x.toVar();
-    const wide = texture(noise, xz.div(8.3).add(0.71)).level(float(0)), small = texture(noise, xz.div(1.3).add(0.27)).level(float(0));
-    const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.5)).toVar();
-    const wood = smoothstep(0.12, 0.6, f.b.add(rag.mul(0.5))).toVar(), needles = smoothstep(0.3, 0.7, s.r.add(rag.mul(0.6))).toVar();
-    const path = smoothstep(-0.35, 0.35, f.g.add(rag.mul(0.8))).toVar(), under = float(1).sub(smoothstep(-0.08, 0.34, f.r.add(rag.mul(0.3)))).toVar();
-    const land = float(1).sub(under), bare = float(1).sub(path);
-    // (Moss where it is damp, on the shaded side of the wood's floor, and up to a trunk's foot.)
-    const damp = smoothstep(0.55, 0.78, wide.b.mul(0.7).add(small.b.mul(0.3)).add(s.g.mul(0.2)).add(s.b.mul(0.28)).add(wood.mul(0.06)));
-    const share: Record<(typeof GROUND_LAYERS)[number], Float> = {
-      "oak-litter": wood.mul(float(1).sub(needles)).mul(bare.mul(0.85).add(0.15)).mul(land),
-      needles: wood.mul(needles).mul(bare.mul(0.8).add(0.2)).mul(land),
-      moss: damp.mul(bare).mul(land).mul(wood.mul(0.65).add(0.3)),
-      path: path.mul(land),
-      thatch: stand.mul(0.9).mul(land),
-      shore: under,
-      soil: float(0.16).mul(land),
-    };
-    return { share: GROUND_LAYERS.map((id) => share[id]), stand, path, under, wet: s.g };
-  };
   const soil = new THREE.MeshBasicNodeMaterial({ fog: false });
   soil.colorNode = Fn(() => {
     const at = positionWorld, xz = vec2(at.x, at.z), away = cameraPosition.distance(at).toVar();
@@ -381,17 +402,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   land.renderOrder = 2;
   scene.add(land);
 
-  // Loose on top of it: fallen leaves, twigs, cones.
-  const slopeAt = (xz: Vec2) => normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r)));
-  const litter = await createGroundLitter({
-    ground: (xz) => ({ height: field(xz).r, normal: slopeAt(xz) }), sun: sunAt, air,
-    lies: (xz) => {
-      const { share } = lies(xz), f = field(xz), wood = share[0].add(share[1]);
-      // (A few blow out onto the path and into the short grass round the wood.)
-      const under = smoothstep(0.02, 0.35, f.b).mul(step(0.06, f.r)).toVar(), blown = under.mul(uFresh.mul(0.5).add(0.1));
-      return { leaves: share[0].mul(0.95).add(share[1].mul(0.12)).add(blown), twigs: wood.mul(0.5).add(blown.mul(0.6)), cones: share[1].mul(0.4), over: smoothstep(0.02, 0.3, f.b).mul(float(1).sub(soilAt(xz).r)) };
-    },
-  });
+  const litter = await strewn;
   light(litter.environment);
   scene.add(litter.object);
 
