@@ -5,6 +5,7 @@ import { type Plugin, defineConfig, searchForWorkspaceRoot } from "vite";
 import { studioBridge } from "../../tooling/studio/bridge.ts";
 import { createBridgeState } from "./lab/bridge-state.ts";
 import { PLACE_PAGES, SITE, placePage, plain, scanRows, sitePage, spareScans } from "./tools/site-pages.ts";
+import { starterZip } from "./tools/starter-zip.ts";
 
 /**
  * Biome Studio MCP dev bridge: lets the unified MCP server push biome/climate/camera updates
@@ -120,6 +121,7 @@ function pageParts(): Plugin {
         .replace(/<!-- sample (\w+) -->/g, (_, name: string) => plain(readFileSync(page(`tools/samples/${name}.ts`), "utf8").trimEnd()))
         .replace("<!-- scans -->", scanRows)
         .replace("<!-- spare scans -->", spareScans)
+        .replace("<!-- starter size -->", () => `${Math.round(starterZip().length / 1e6)} MB`)
         .replace("<!-- late -->", () => `<script>\n${readFileSync(page("lab/late.js"), "utf8").replace(/^\/\/.*\n/gm, "").trimEnd()}\n</script>`),
     },
   };
@@ -144,7 +146,9 @@ function siteFiles(): Plugin {
         for (const name of readdirSync(shared)) lay(`share/${name}`, readFileSync(resolve(shared, name)));
         for (const name of ["favicon.ico", "apple-touch-icon.png"]) lay(name, readFileSync(page(`lab/assets/front/${name}`)));
         // (An hour, not a year, though a file's name changes with what is in it: the header goes on a "not found" too, and one asked for while a new version is going up would stay missing for as long.)
-        lay("_headers", ["/assets/*", "  Cache-Control: public, max-age=3600", "/share/*", "  Cache-Control: public, max-age=86400", "/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", ""].join("\n"));
+        lay("_headers", ["/assets/*", "  Cache-Control: public, max-age=3600", "/share/*", "  Cache-Control: public, max-age=86400", "/grove-starter.zip", "  Cache-Control: public, max-age=3600", "/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", ""].join("\n"));
+        // (examples/grove, for whoever wants to begin from it.)
+        lay("grove-starter.zip", starterZip());
         lay("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}sitemap.xml\n`);
         lay("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${names.map((n) => `  <url><loc>${SITE}${n}</loc></url>`).join("\n")}\n</urlset>\n`);
 

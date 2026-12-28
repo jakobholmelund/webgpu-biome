@@ -1,7 +1,7 @@
 // The grove's stones and dead wood: which lie where. Plain numbers, worked out before anything is drawn.
 
 import { SCANNED, type ScannedAsset, type ScannedPlacement, createScannedCollider, packScannedRocks, scannedCover, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
-import { heightAt, pathAt, shore } from "./layout.ts";
+import { CLEARINGS, heightAt, isCleared, pathAt, shore } from "./layout.ts";
 
 const S = SCANNED;
 /** What is used: only these are fetched. */
@@ -75,6 +75,6 @@ export function layStones({ half, canopyAt, nearTrunk }: StoneSite) {
     return { x, z, asset: pick(TWIGS, roll), scale: 0.6 + 0.8 * roll(), seed: roll(), moss: 1.2 * roll(), bed: 0.5 };
   } }));
 
-  const instances = packScannedRocks(all, STONES, heightAt);
+  const instances = packScannedRocks(CLEARINGS.length ? all.filter((p) => !isCleared(p.x, p.z, Math.max(0.3, (p.asset as ScannedAsset).bounds.foot * (p.scale ?? 1)))) : all, STONES, heightAt);
   return { instances, cover: scannedCover(instances, STONES, { ...area, cell: 0.5 }, 1.1, heightAt), collider: createScannedCollider(instances, STONES) };
 }

@@ -79,6 +79,8 @@ renderer.setAnimationLoop((ms) => {
 
 Afterwards, `biome.setClimate({ day: 290, hour: 17 })` changes the season and the hour, `biome.setDetail("medium")` how finely it is drawn (see [Levels of detail](#levels-of-detail)), and `biome.dispose()` takes it down. `biome.sandbox` plants and fells trees, and keeps and restores a stand. The parts are there too: `biome.trees`, `biome.grass`, `biome.flora`, `biome.rocks`, `biome.water`, `biome.sky`.
 
+[The grove starter](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/grove) is the place to begin a game: the grove of [biome.graphics](https://biome.graphics/grove) as a folder that runs, laid out by hand from the libraries, with room for your own models.
+
 [woodland-by-recipe](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/woodland-by-recipe) is a small app with this, an edit and a restore. [woodland-by-hand](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/woodland-by-hand) makes a like wood from the four libraries without `createBiome`: read it when you want your own terrain and your own order of things.
 
 ## The recipes

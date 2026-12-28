@@ -1,0 +1,32 @@
+{
+  "name": "grove-starter",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The grove of biome.graphics as a folder to start from: a small wood round a pond, with its light, mist, water and seasons, on three.js and WebGPU.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "grow": "node tools/grow.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "webgpu-biome": "0.2.0",
+    "webgpu-flora": "0.5.0",
+    "webgpu-grass": "0.2.8",
+    "webgpu-rocks": "0.4.0",
+    "webgpu-stage": "0.2.0",
+    "webgpu-trees": "0.6.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  }
+}

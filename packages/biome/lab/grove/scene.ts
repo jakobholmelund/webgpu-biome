@@ -7,14 +7,14 @@ import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies, createFlora, sc
 import { GRASSES, MORE_PLANTS, NO_GRASS, cloneSpecies, createGrass, heightGrid, speciesMap } from "webgpu-grass";
 import { createScannedRocks } from "webgpu-rocks/scanned";
 import { noiseTexture } from "webgpu-stage";
-import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync } from "webgpu-trees";
+import { ALL_SPECIES, type CookedTreesPack, type TreesOptions, checkCooked, createAtmosphere, createTreesAsync, leastCrownRadius } from "webgpu-trees";
 import { GROUND_LAYERS, createGroundLitter, loadGroundScans } from "../../src/index.ts";
 import type { lightAtHour } from "./hours.ts";
 import { createHills } from "./hills.ts";
 import { evenMesh } from "./land.ts";
 import { createLife } from "./life.ts";
 import { LEVELS, type Level } from "./levels.ts";
-import { LEAVES, SCANS, SHAPES, SIDE, SPECIES, heightAt, pathAt as pathFrom, plant, shore as shoreFrom } from "./layout.ts";
+import { CLEARINGS, LEAVES, SCANS, SHAPES, SIDE, SPECIES, bareAt, heightAt, isCleared, pathAt as pathFrom, plant, shore as shoreFrom, staleShapes } from "./layout.ts";
 import { createShade } from "./shade.ts";
 import { PlantSite } from "./site.ts";
 import { STONES, layStones } from "./stones.ts";
@@ -170,7 +170,14 @@ export function survey() {
     const wild = Math.sin(x * 0.052 + 2.1 + 1.2 * Math.sin(z * 0.041)) + 0.8 * Math.sin(z * 0.069 - 0.7 + Math.sin(x * 0.083));
     ids[k] = y < -0.3 || onRock(x, z) ? NO_GRASS : s < 1.13 && drift > -0.1 ? 3 : c > 0.22 ? 5 : path > -1.1 ? 0 : drift > 0.42 && y > 1.6 ? 2 : wild > 0.1 && path < -2.4 ? 4 : 1;
   }
-  return { stand, stones, plantSpecies, plants: plants.instances.subarray(0, plants.count * 8), heights, ids, field, soils };
+  let grown = plants.instances.subarray(0, plants.count * 8);
+  if (CLEARINGS.length) {
+    // (0.85 is what `grassAt` takes off under a plant: here all of it goes.)
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const bare = bareAt(X0 + i * CELL, X0 + j * CELL), k = (j * N + i) * 4 + 3; if (bare > 0) field[k] = half(Math.max(bare / 0.85, THREE.DataUtils.fromHalfFloat(field[k]))); }
+    const free = Array.from({ length: plants.count }, (_, i) => i * 8).filter((o) => !isCleared(grown[o], grown[o + 2], 0.15));
+    grown = Float32Array.from({ length: free.length * 8 }, (_, k) => grown[free[k >> 3] + (k & 7)]);
+  }
+  return { stand, stones, plantSpecies, plants: grown, heights, ids, field, soils };
 }
 
 type HourLight = ReturnType<typeof lightAtHour>;
@@ -235,7 +242,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
 
   onStep("Raising the trees");
   const species = SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; });
-  const keys = cooked.variants.map((v) => v.key);
+  // (Found by species and seed, not by its row: a shape added in between moves no other.)
+  const keys = SHAPES.map((s) => cooked.variants.find((v) => v.speciesName === SPECIES[s.species] && v.card?.seed === s.seed)?.key);
   const wood: TreesOptions = {
     species, look: "real", growthModel: "cambium", cooked, shapes: "pack", sparseTwigs: true, midBark: true, temporal: true,
     scans: SCANS,
@@ -245,6 +253,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     }),
     world: { sun: (xz) => shade.cloudAt(xz), sun3d: (at) => shade.onLeaf(at), woodSun: (at, normal) => shade.onThing(at, normal, 8), air },
   };
+  const stale = staleShapes(cooked.variants, (s) => leastCrownRadius(species[s.species], s.height, s.crownBase));
+  if (stale.length) console.warn(`[grove] the trees' file does not have ${stale.map((id) => `"${id}"`).join(", ")} as layout.ts has it, and draws the nearest it has. Run node tools/cook-grove.mjs.`);
   const found = checkCooked(wood);
   if ((found.use !== "meshes" && import.meta.env.DEV) || found.missing.length) console.warn(`[grove] the trees' file is used as "${found.use}": ${found.why.join("; ")}. Run node tools/cook-grove.mjs.`);
   const trees = await createTreesAsync(wood);
@@ -462,6 +472,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
     scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand, stones: site.stones,
+    /** The hour's light and the haze, for anything else that is put here: toward the sun, its colour, the shade's, and a colour as it is seen from the eye through the air. */
+    light: { toward: uSun, sun: uSunTint, shade: uShade }, air,
     counts: { trees: site.stand.length, rocks: rocks.count, plants: site.plants.length / 8 },
     /** Draw as `to` says from now on. */
     use(to: Level) {
